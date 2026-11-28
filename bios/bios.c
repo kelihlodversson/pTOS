@@ -188,13 +188,12 @@ extern void usb_init(void); /* found in usb.h */
 extern void virtio_input_init(void); /* found in virtio_input.h */
 #endif
 
-#if CONF_WITH_PLUGGABLE_FS_TEST
-extern void pfs_test_init(void); /* found in fs/pfs_test.c */
+#if CONF_WITH_XFS_TEST
+extern void xfs_fixture_init(void); /* found in fs/xfs_fixture.c */
 #endif
 
 #if CONF_WITH_VIRTIO_9P
-extern void virtio_9p_init(void); /* found in virtio_9p.h */
-extern void v9p_pfs_init(void); /* found in fs/virtio_9p_pfs.c */
+#include "virtio_9p.h"
 #endif
 
 /*==== Declarations =======================================================*/
@@ -777,22 +776,6 @@ static void bios_init(void)
     blkdev_init();      /* floppy and harddisk initialisation */
     KDEBUG(("after blkdev_init()\n"));
 
-#if CONF_WITH_PLUGGABLE_FS_TEST
-    /* after blkdev_init(), which resets drvbits - see fs/pfs_test.c */
-    KDEBUG(("pfs_test_init()\n"));
-    pfs_test_init();
-    KDEBUG(("after pfs_test_init()\n"));
-#endif
-
-#if CONF_WITH_VIRTIO_9P
-    KDEBUG(("virtio_9p_init()\n"));
-    virtio_9p_init();
-    KDEBUG(("after virtio_9p_init()\n"));
-    KDEBUG(("v9p_pfs_init()\n"));
-    v9p_pfs_init();
-    KDEBUG(("after v9p_pfs_init()\n"));
-#endif
-
     /* initialize BIOS components */
 
     KDEBUG(("parport_init()\n"));
@@ -877,6 +860,23 @@ static void bios_init(void)
     osinit_after_xmaddalt();    /* initialize BDOS (part 2) */
     KDEBUG(("after osinit_after_xmaddalt()\n"));
     boot_status |= DOS_AVAILABLE;   /* track progress */
+
+    /* Pluggable drivers can allocate their root cookies from the BDOS pool. */
+#if CONF_WITH_XFS_TEST
+    /* after blkdev_init(), which resets drvbits - see fs/xfs_fixture.c */
+    KDEBUG(("xfs_fixture_init()\n"));
+    xfs_fixture_init();
+    KDEBUG(("after xfs_fixture_init()\n"));
+#endif
+
+#if CONF_WITH_VIRTIO_9P
+    KDEBUG(("virtio_9p_init()\n"));
+    virtio_9p_init();
+    KDEBUG(("after virtio_9p_init()\n"));
+    KDEBUG(("v9p_xfs_init()\n"));
+    v9p_xfs_init();
+    KDEBUG(("after v9p_xfs_init()\n"));
+#endif
 
     /* Enable VBL processing */
     swv_vec = os_header.reseth; /* reset system on monitor change & jump to _main */
@@ -1216,7 +1216,7 @@ static void autoexec(void)
      * A stack-local DTA doesn't work here on this arch: Fsetdta()
      * stores its address in p_xdta, a USERPTR_T (ULONG) field
      * (bdos/fsmain.c's xsetdta()), and the filesystem code (e.g.
-     * fs/fatfs_pfs.c's fat_sfirst()/fat_snext()) widens it back and
+     * fs/fatfs.c's fat_sfirst()/fat_snext()) widens it back and
      * dereferences it directly during Fsfirst()/Fsnext() -- an
      * ordinary kernel stack address is higher-half here, so that
      * reconstructed pointer is garbage regardless of whether the

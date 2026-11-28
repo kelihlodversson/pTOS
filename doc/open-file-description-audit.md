@@ -69,8 +69,8 @@ test option enables private test controls. USER_ASPACE can still be built
 with legacy handle routing. Non-MMU builds use the direct close path without
 incarnation, staged and residual fields. The 192 KiB profile defaults to
 traditional FAT deletion, while extended unlink lifetimes and backing pins
-have separate gates. PFS is optional and currently excluded on x32 because
-the pluggable FAT directory cookie stores a pointer in a 32-bit field.
+have separate gates. PFS is optional on x32. FAT keeps the full-width
+directory pointer in its cookie independently of the iterator slot.
 FAT works with and without PFS enabled. [bdos/Kconfig](../bdos/Kconfig) · [fs/Kconfig](../fs/Kconfig)
 
 ## Baseline open descriptions and dispatch
@@ -121,7 +121,7 @@ clunks the fid on final release. It has no flush hook. As implemented, a
 negative result after earlier successful chunks is returned as an error and
 the PFS cursor does not advance. A dispatch refactor must preserve existing
 partial-I/O and error conventions or change them in a separately tested
-increment. [fsio.c](../bdos/fsio.c) · [pfs.c](../fs/pfs.c) · [virtio_9p_pfs.c](../fs/virtio_9p_pfs.c)
+increment. [fsio.c](../bdos/fsio.c) · [pfs.c](../fs/pfs.c) · [virtio_9p_xfs.c](../fs/virtio_9p_xfs.c)
 
 ## Mapping pins, revocation and execution boundaries
 

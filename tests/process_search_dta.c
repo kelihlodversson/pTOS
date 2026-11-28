@@ -83,9 +83,9 @@ static LONG provider(DTAINFO *address,DTAINFO *out)
     if(action==3) {errcode=E_CHNG;errdrv=2;rwerr=E_CHNG;longjmp(errbuf,1);}
     return E_OK;
 }
-LONG pfs_do_sfirst_to(char *name,WORD attr,DTAINFO *address,DTAINFO *out)
+LONG xfs_do_sfirst_to(char *name,WORD attr,DTAINFO *address,DTAINFO *out)
 { (void)name;(void)attr;return provider(address,out); }
-LONG pfs_do_snext_to(DTAINFO *address,DTAINFO *out)
+LONG xfs_do_snext_to(DTAINFO *address,DTAINFO *out)
 { return provider(address,out); }
 int main(void)
 {

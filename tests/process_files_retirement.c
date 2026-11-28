@@ -1,12 +1,12 @@
 /* Actual KPROC registry/destroy plus canonical descriptor and FS owners.
- * Reuse only the existing hosted absent-MMU and disk/FAT/PFS providers. */
+ * Reuse only the existing hosted absent-MMU and disk/FAT/XFS providers. */
 #define main observer_fixture_main
 #define OBSERVER_WITH_CLOSE_FIXTURE
 #include "process_observer.c"
 #undef main
 #ifndef PROCESS_SEARCH_FIXTURE
-/* This fixture retires descriptors only; its PFS searches are empty. */
-void pfs_search_close(KPROC *process,DTAINFO *address)
+/* This fixture retires descriptors only; its XFS searches are empty. */
+void xfs_search_close(KPROC *process,DTAINFO *address)
 { (void)process;(void)address; }
 #endif
 #define main close_fixture_main
@@ -25,11 +25,9 @@ void pfs_search_close(KPROC *process,DTAINFO *address)
 #undef run
 #undef main
 static unsigned retirement_callbacks;
-static LONG retirement_close(PFSCOOKIE *cookie)
-{ CHECK(cookie==&sft[0].f_pfs);return E_OK; }
-static LONG retirement_release(PFSCOOKIE *cookie)
+static long _cdecl retirement_release(fcookie *cookie)
 {
-    CHECK(cookie==&sft[0].f_pfs && !kproc_find(&child));
+    CHECK(cookie == &descriptions[0].fp.fc && !kproc_find(&child));
     CHECK(!kproc_file_references_allowed(&child));
     retirement_callbacks++;
     kproc_destroy(&child); /* same PD must already be detached */
@@ -41,13 +39,12 @@ static LONG retirement_release(PFSCOOKIE *cookie)
 #endif
 int main(void)
 {
-    struct pfs_ops operations={0};
     WORD descriptor;
     /* The predecessor owns the live-list link used to locate child. */
     CHECK(kproc_create(&child) && kproc_create(&caller));run=&child;
     CHECK(fs_sft_claim(0));sft[0].f_own=&child;sft[0].f_use=1;
-    operations.close=retirement_close;operations.release_file=retirement_release;
-    sft[0].f_pfs.fs=&operations;
+    bind_xfs_file(0);
+    driver_fs.release = retirement_release;
     descriptor=(WORD)process_files_open_begin(&child,NUMSTD);
     CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,NUMSTD)==E_OK);
     kproc_destroy(&child);

@@ -1,4 +1,4 @@
-/* Compose production PROCESS CLOSE with the production consuming PFS backend.
+/* Compose production PROCESS CLOSE with the production consuming XFS backend.
  * Loader/CPU ownership is modeled; the driver close/finalizer is injected. */
 #define main close_backend_fixture_main
 #include "fs_close.c"
@@ -40,9 +40,8 @@ int main(void)
     struct process_exec_handle handle;
     memset(&handle,0,sizeof(handle));
     CHECK(fs_sft_claim(0));
-    driver.close=driver_close; driver.release_file=driver_release_file;
     release_error=EWRITF;
-    sft[0].f_own=&owner; sft[0].f_use=1; sft[0].f_pfs.fs=&driver;
+    sft[0].f_own=&owner; sft[0].f_use=1; bind_xfs_file(0);
     owner.p_uft[0]=NUMSTD;
     handle.number=1; handle.prepared=&sft[0];
     handle.observer=(KPROC *)&observer_identity; rights=&handle;
@@ -52,6 +51,6 @@ int main(void)
           owner.p_uft[0]<0 && closes==1 && releases==1);
     CHECK(proc_exec_handle_close((KPROC *)&owner,1)==EIHNDL &&
           observer_releases==1 && handle_frees==1 && closes==1 && releases==1 && exec_closes==1);
-    puts("Production prepared CLOSE: consuming PFS finalizer error, lost right and exactly-once release: PASS (host)");
+    puts("Production prepared CLOSE: consuming XFS finalizer error, lost right and exactly-once release: PASS (host)");
     return 0;
 }

@@ -59,7 +59,7 @@ static void owner_copy_operation(void)
     kcprintf("native B1 copy operation and checked rollback: PASS\n");
 }
 #endif
-#define REGION_FILE_TEST (CONF_WITH_MMAP && !CONF_WITH_PLUGGABLE_FS && \
+#define REGION_FILE_TEST (CONF_WITH_MMAP && !CONF_WITH_XFS && \
     (CONF_WITH_KCALL || CONF_WITH_VDI_SCALABLE_FONTS || CONF_WITH_ELF_SHARED))
 #if REGION_FILE_TEST
 static UQUAD file_reference_count(void)

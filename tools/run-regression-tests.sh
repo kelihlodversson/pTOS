@@ -5,9 +5,9 @@
 # Usage: run-regression-tests.sh <virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace|pc-x86_64|raspi2b|raspi2b-aspace> [timeout-seconds]
 #
 # Expects the matching configuration to be built and `make test-dir` to have
-# collected test programs into test-dir/. The virt boards use QEMU's FAT
-# directory driver. x32 uses a real FAT disk image (dosfstools and mtools)
-# so unlink lifetimes and shutdown writes are checked on block storage:
+# collected test programs into test-dir/. CI uses raw FAT disk images
+# (dosfstools and mtools) for unlink lifetime and shutdown checks. The virt
+# and Pi boards also support QEMU vvfat for local runs:
 #
 #   virt-arm     virt-arm-cli_defconfig       virt-arm.elf    qemu-system-arm
 #   virt-m68k    virt-m68k-cli-elf_defconfig  virt-m68k.elf   qemu-system-m68k
@@ -322,6 +322,19 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         fi
     fi
     case $machine in
+    raspi2b | raspi2b-aspace)
+        if [ "$raw_disk" = 1 ]; then
+            # 32 MiB: an SD card has to be a power of two in size
+            disk_image=$work/disk-$label.img
+            "$tools/mkhdisk.sh" "$disk_image" 33554432 "$disk"/* >"$work/image-$label.log" 2>&1 ||
+                die "cannot create regression disk" "disk creation failed"
+            sd="if=sd,format=raw,file=$disk_image"
+        else
+            sd="if=sd,driver=raw,size=256M,file.driver=vvfat,file.dir=$disk,file.rw=on"
+        fi
+        ;;
+    esac
+    case $machine in
     virt-arm | virt-m68k | virt-m68k-mmu | virt-m68k-aspace)
         if [ "$machine" = virt-arm ]; then
             set -- qemu-system-arm -M virt,highmem=off -cpu cortex-a7 -m 128 \
@@ -337,7 +350,7 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
             set -- "$@" -L "$QEMU_DATA_DIR"
         fi
         # a host directory over virtio-9p as well (Q:), for the suites
-        # that test the pluggable file system (pfs_seek)
+        # that test the pluggable file system (xfs_seek)
         host=$work/host-$label
         mkdir -p "$host"
         # stdin is a FIFO held open from here, so that QEMU's serial console
@@ -375,15 +388,6 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         rm -f "$work/in"
         mkfifo "$work/in"
         exec 3<>"$work/in"
-        if [ "$raw_disk" = 1 ]; then
-            # 32 MiB: an SD card has to be a power of two in size
-            disk_image=$work/disk-$label.img
-            "$tools/mkhdisk.sh" "$disk_image" 33554432 "$disk"/* >"$work/image-$label.log" 2>&1 ||
-                die "cannot create regression disk" "disk creation failed"
-            sd="if=sd,format=raw,file=$disk_image"
-        else
-            sd="if=sd,driver=raw,size=256M,file.driver=vvfat,file.dir=$disk,file.rw=on"
-        fi
         qemu-system-arm -M raspi2b -bios "$top/kernel7.img" \
             -drive "$sd" \
             -d guest_errors -serial stdio -display none -monitor none \
@@ -397,9 +401,8 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
     raspi2b)
         # the desktop, with the console on the UART too (rpi2_defconfig);
         # emudesk.inf's autorun line starts runtests.tos, whose output is the log.
-        # The SD card has to be a power of two in size: vvfat gets a window of 256M
         qemu-system-arm -M raspi2b -bios "$top/kernel7.img" \
-            -drive if=sd,driver=raw,size=256M,file.driver=vvfat,file.dir="$disk",file.rw=on \
+            -drive "$sd" \
             -d guest_errors -serial file:"$log" -display none -monitor none \
             >"${log%.log}.qemu" 2>&1 &
         qemu_pid=$!
@@ -923,6 +926,18 @@ if [ "${FPOLL_PROVIDER_TEST:-0}" = 1 ] &&
    ! grep -aq 'native Fpoll_time64 provider notifications and terminal events: PASS' "$suite_log"; then
     record "native Fpoll_time64 provider notifications" FAIL "notification-driven waits and terminal events did not pass"
 fi
+# The XFS probes run in the managed Pclone test worker.
+if grep -qx '#define CONF_WITH_MULTITHREADING 1' "$top/obj/autoconf.h" &&
+   grep -qx '#define CONF_WITH_XFS 1' "$top/obj/autoconf.h" &&
+   grep -qx '#define CONF_WITH_XFS_TEST 1' "$top/obj/autoconf.h"; then
+    if ! grep -aqF 'native FreeMiNT XFS over shared XFS descriptions: PASS' "$suite_log"; then
+        record "native FreeMiNT XFS bridge" FAIL "the XFS fixture did not pass"
+    fi
+    if grep -qx '#define CONF_WITH_FPOLL_TIME64 1' "$top/obj/autoconf.h" &&
+       ! grep -aqF 'native XFS Fcntl and pollable device ownership: PASS' "$suite_log"; then
+        record "native XFS Fcntl and pollable device" FAIL "the device ioctl, notify and close fixture did not pass"
+    fi
+fi
 
 # Native initial-entry marker: independent of the older machine-case matrix.
 case $machine in
@@ -935,6 +950,21 @@ virt-arm|virt-m68k-aspace|virt-m68k-mmu|raspi2b-aspace)
     ;;
 esac
 # End native initial-entry marker.
+
+if grep -qx '#define CONF_WITH_XFS 1' "$top/obj/autoconf.h" &&
+   ! grep -aqF 'native FAT through XFS directory and OFD: PASS' "$suite_log"; then
+    record "native FAT XFS" FAIL "the FAT directory and native-handle probe did not pass"
+fi
+
+case $machine in
+virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace)
+    if grep -qx '#define CONF_WITH_VIRTIO_9P 1' "$top/obj/autoconf.h" &&
+       grep -qx '#define CONF_VIRTIO_9P_DRIVE 16' "$top/obj/autoconf.h" &&
+       ! grep -aqF 'native virtio-9p through XFS: PASS' "$suite_log"; then
+        record "native virtio-9p XFS" FAIL "the default host drive did not pass filesystem tests"
+    fi
+    ;;
+esac
 
 
 if grep -q '^#define CONF_WITH_PREEMPTION 1' "$top/obj/autoconf.h"; then

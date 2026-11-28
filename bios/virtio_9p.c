@@ -10,7 +10,7 @@
  * the one generic request/response primitive every later stage reuses.
  * Stage 2 adds fid lifecycle management (a fixed pool, one slot per live
  * fid), Tattach (the persistent root fid), Twalk (fid resolution/dup) and
- * Tclunk (fid release) - still no fs/pfs.h registration or open/read/
+ * Tclunk (fid release) - still no fs/xfs_namespace.h registration or open/read/
  * write/readdir, which land in later stages.
  */
 
@@ -93,7 +93,6 @@
 #define V9P_MAX_MOUNT_TAG  32   /* QEMU's own MAX_TAG_LEN */
 #define V9P_NOFID    0xFFFFFFFFUL
 #define V9P_MAXWELEM 16         /* 9P2000.L's own per-Twalk component cap */
-#define V9P_QTDIR    0x80       /* qid.type bit: this qid is a directory */
 #define P9_GETATTR_BASIC  ((UQUAD)0x7ff)  /* mode|nlink|uid|gid|rdev|atime|mtime|ctime|ino|size|blocks */
 
 static VIRTIO_DEV v9p_dev;
@@ -115,9 +114,9 @@ static char v9p_mount_tag[V9P_MAX_MOUNT_TAG + 1];
 
 /* Fixed pool of fid numbers: the pool slot index doubles as the fid
  * number sent to the server, so allocation needs no counter - the same
- * index-as-handle idiom fs/fatfs_pfs.c uses for its own readdir-cursor
- * pool. Each PFSCOOKIE this driver ever hands out owns exactly one fid
- * (see the "empty path = dup" contract in fs/pfs.h - a dup is just
+ * index-as-handle idiom fs/fatfs.c uses for its own readdir-cursor
+ * pool. Each XFS_DIRREF this driver ever hands out owns exactly one fid
+ * (see the "empty path = dup" contract in fs/xfs_namespace.h - a dup is just
  * another pool slot from a fresh Twalk); there is no refcounting. */
 typedef struct
 {
@@ -1387,7 +1386,7 @@ LONG v9p_statfs(ULONG fid, P9STATFS *out)
 
     /* type[4] bsize[4] blocks[8] bfree[8] bavail[8] files[8] ffree[8]
      * fsid[8] namelen[4] - only bsize/blocks/bfree have a GEMDOS Dfree()
-     * use (see v9p_pfs_dfree() in fs/virtio_9p_pfs.c). */
+     * use (see v9p_xfs_dfree() in fs/virtio_9p_xfs.c). */
     if ((ULONG)rc < 7 + 4 + 4 + 8 + 8)
     {
         KDEBUG(("virtio_9p: Rstatfs reply too short\n"));

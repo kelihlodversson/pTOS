@@ -43,7 +43,7 @@ long kdos_fopen(long name, long mode)
  * been dropped, so closing again finds no more to do than release the
  * handle (or is interrupted by another drive's buffers, and is tried
  * again). MMU kernels use an explicit consumed/retained outcome: a normal
- * FAT close error can also retain the reference, whereas a PFS close error
+ * FAT close error can also retain the reference, whereas a XFS close error
  * can consume it. The first error is returned even if a later attempt frees
  * the reference. This wrapper never transfers caller ownership. Classic
  * kernels keep their historical bounded interrupted-close behavior (only an

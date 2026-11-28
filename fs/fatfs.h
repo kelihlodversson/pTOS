@@ -4,11 +4,11 @@
  * This file is distributed under the GPL, version 2 or at your
  * option any later version.  See doc/license.txt for details.
  *
- * Called from bdos/'s thin GEMDOS shims when CONF_WITH_PLUGGABLE_FS is
+ * Called from bdos/'s thin GEMDOS shims when CONF_WITH_XFS is
  * off (the majority case): there is then exactly one filesystem, so the
  * shims call the compiled-in FAT implementation directly instead of
- * going through fs/pfs.c.  When the option is on the shims call the
- * pfs_do_*() helpers (fs/pfs.h) instead and none of these are used.
+ * going through fs/xfs_namespace.c.  When the option is on the shims call the
+ * xfs_do_*() helpers (fs/xfs_namespace.h) instead and none of these are used.
  */
 
 #ifndef FATFS_H
@@ -32,5 +32,12 @@ LONG fat_sfirst_path_to(char *,WORD,DTAINFO *address,DTAINFO *output);
 LONG fat_sfirst_path_at(char *name, WORD att, DTAINFO *dt);
 LONG fat_snext_path_at(DTAINFO *dt);
 LONG fat_rename_path(char *p1, char *p2);
+
+#if CONF_WITH_XFS
+#include "xfs_namespace.h"
+struct _dnd;
+const struct ptos_xfs_mount *fat_xfs_backend(void);
+struct _dnd *fat_xfs_cookie_directory(const XFS_DIRREF *);
+#endif
 
 #endif /* FATFS_H */

@@ -28,7 +28,7 @@ ordinary standard inheritance without granting boot callers fork snapshots.
 
 One live filesystem binding owns one ordinary canonical SFT reference. Parent
 and child can close the same local number independently. They share that SFT's
-OFD or PFS cookie and cursor, never a copied driver cookie. Fforce and Fdup
+FAT OFD or native XFS FILEPTR and its cursor. Fforce and Fdup
 acquire the replacement exact reference before closing an old binding. Closing
 unpublishes a captured generation before backend work; callbacks can install a
 successor. A retained close restores only its exact empty generation, otherwise
@@ -114,8 +114,8 @@ registry. Current code does not enable either capability.
 Evidence and acceptance
 ------------------------
 tools/test-process-files.py executes the production descriptor owner, real SFT,
-FAT/PFS close and invalidation. Controls cover boot ordering/import, invalid-close
-ABI, displaced local/backend numbers, both close orders, OFD/PFS cursor sharing,
+FAT/XFS close and invalidation. Controls cover boot ordering/import, invalid-close
+ABI, displaced local/backend numbers, both close orders, OFD/XFS cursor sharing,
 competing mutation/snapshot rejection, allocation/acquisition rollback, media
 revocation, consuming and retained callbacks, source-first retirement and final
 reference conservation. A second harness uses production KPROC destruction and
@@ -123,20 +123,20 @@ a consuming file callback that reenters the same PD and destroys its live-list
 predecessor; identity, registry and file counters must return to baseline.
 Direct driver-create, mkdir and rename controls also require rejected admission
 before any directory scan/write. The initial dd541aa candidate failed mkdir with
-EACCDN after one write; early FAT/PFS admission now rejects before side effects.
+EACCDN after one write; early FAT/XFS admission now rejects before side effects.
 ASan/UBSan/leak and fortified variants run the same production controls.
 
 tests/pclone/process_files.h exercises actual user traps through the existing
 NEW_PROCESS constructor with private test transport selecting COPY_FILES. It
 checks nonstandard/standard inheritance, displaced Fdup/open numbers, real stdin
 redirects, shared cursor, both close orders, nine existing clone/factory failure
-prefixes, correct PID/TID and canonical one-time wait. PFS configurations repeat
+prefixes, correct PID/TID and canonical one-time wait. XFS configurations repeat
 the ownership cases on the actual Q: driver. Exact SFT use/staged/residual counts,
 positive descriptor bindings, pending admission/operations and KPROC identity/
 reference totals are checked before, after publication and after final reap.
 It is a descriptor prerequisite test, not public fork execution.
 
-Build adds five positive lanes: x32 FAT, A7 FAT/PFS, 040 FAT/PFS, full regression
+Build adds five positive lanes: x32 FAT, A7 FAT/XFS, 040 FAT/XFS, full regression
 and five shutdown checks each. Existing gate-off compatibility lanes stay intact.
 Positive lanes use the harness's existing raw-disk backend; vvfat aborted inside
 its host directory consistency assertion during an initial local ARM experiment.

@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-phase6-') as directory:
         config.load_config('configs/' + preset + '_defconfig')
         config.load_config('tools/hosted-legacy-profile.config', replace=False)
         if name == 'fs':
-            config.syms['CONF_WITH_PLUGGABLE_FS'].set_value(2)
+            config.syms['CONF_WITH_XFS'].set_value(2)
         else:
             for symbol in ('CONF_WITH_ELF_SHARED', 'CONF_WITH_X32_VDI', 'CONF_WITH_USER_CALLBACKS'):
                 config.syms[symbol].set_value(0)

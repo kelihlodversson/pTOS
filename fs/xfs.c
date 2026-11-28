@@ -1,0 +1,738 @@
+/* Native FILESYS and DEVDRV operations for the GEMDOS namespace and SFT.
+ * GPL version 2 or later. See doc/license.txt. */
+#include "emutos.h"
+#include "xfs.h"
+#include "bdosstub.h"
+#include "fs.h"
+#include "gemerror.h"
+#include "kheap.h"
+#include "kproc.h"
+#include "mem.h"
+#include "string.h"
+#include "xfs_disk.h"
+
+/* One independently owned cookie per directory owner. The search's cookie
+ * keeps its native cursor in that DIR. */
+typedef struct xfs_directory {
+    DIR dir;
+    BOOL opened;
+} XFS_DIRECTORY;
+
+#if !CONF_WITH_KHEAP
+typedef char XFS_DIRECTORY_fits_osmem[(sizeof(XFS_DIRECTORY) <= OSM_PAYLOAD_BYTES) ? 1 : -1];
+typedef char XFS_FILE_fits_osmem[(sizeof(XFS_FILE) <= OSM_PAYLOAD_BYTES) ? 1 : -1];
+#endif
+
+static LONG xfs_result(long result)
+{
+    return result < INT32_MIN || result > INT32_MAX ? ERANGE : (LONG)result;
+}
+
+#if CONF_WITH_MFASTCALL
+/* The m68k SDK reads indirect cdecl pointer results in A0 in a
+ * fastcall function. The XFS stack ABI returns them in D0. */
+FILESYS *ptos_xfs_call_init(PTOS_XFS_INIT init, struct kerinfo *services);
+DEVDRV *ptos_xfs_call_getdev(DEVDRV * _cdecl (*getdev)(fcookie *, long *),
+                            fcookie *cookie, long *special);
+void * _cdecl ptos_xfs_cdecl_kmalloc(ulong bytes);
+void _cdecl ptos_xfs_cdecl_kfree(void *address);
+#endif
+void *ptos_xfs_alloc(ulong bytes)
+{
+#if CONF_WITH_KHEAP
+    return bytes <= UINT32_MAX ? kalloc((ULONG)bytes) : NULL;
+#else
+    return bytes && bytes <= OSM_PAYLOAD_BYTES ? xmgetblk(MEMTYPE_XFS) : NULL;
+#endif
+}
+
+void ptos_xfs_free(void *address)
+{
+#if CONF_WITH_KHEAP
+    kfree(address);
+#else
+    if (address)
+        xmfreblk(address);
+#endif
+}
+
+FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT init)
+{
+    static struct kerinfo services = {
+        .default_perm = 0666,
+#if CONF_WITH_MFASTCALL
+        .kmalloc = ptos_xfs_cdecl_kmalloc,
+        .kfree = ptos_xfs_cdecl_kfree
+#else
+        .kmalloc = ptos_xfs_alloc,
+        .kfree = ptos_xfs_free
+#endif
+    };
+
+#if CONF_WITH_MFASTCALL
+    return init ? ptos_xfs_call_init(init, &services) : NULL;
+#else
+    return init ? init(&services) : NULL;
+#endif
+}
+
+#define XFS_HAS(ext, field) ((ext) && (ext)->size >= \
+                            offsetof(struct ptos_xfs_extensions, field) + sizeof((ext)->field))
+
+static UWORD xfs_extension_flags(const struct ptos_xfs_extensions *ext)
+{
+    return XFS_HAS(ext, flags) ? ext->flags : 0;
+}
+
+static UWORD xfs_flags(const struct ptos_xfs_mount *mount)
+{
+    return xfs_extension_flags(mount->extensions);
+}
+
+fcookie *ptos_xfs_dir_cookie(const XFS_DIRREF *ref)
+{
+    return &ref->directory->dir.fc;
+}
+
+static LONG xfs_release(fcookie *cookie)
+{
+    return cookie->fs && cookie->fs->release ? xfs_result(cookie->fs->release(cookie)) : E_OK;
+}
+
+static LONG xfs_validate(FILESYS *driver, fcookie *cookie)
+{
+    if (cookie->fs == driver)
+        return E_OK;
+    xfs_release(cookie);
+    return ENSAME;
+}
+
+static LONG xfs_dup(fcookie *source, fcookie *target)
+{
+    FILESYS *driver = source->fs;
+    LONG rc;
+
+    if (!driver->dupcookie) {
+        *target = *source; /* Admitted only when there is no release right. */
+        return E_OK;
+    }
+    rc = xfs_result(driver->dupcookie(target, source));
+    return rc < 0 ? rc : xfs_validate(driver, target);
+}
+
+static LONG xfs_wrap_directory(const struct ptos_xfs_mount *mount, fcookie *owned, XFS_DIRREF *out)
+{
+    XFS_DIRECTORY *directory = ptos_xfs_alloc(sizeof(*directory));
+
+    if (!directory) {
+        xfs_release(owned);
+        return ENSMEM;
+    }
+    memset(directory, 0, sizeof(*directory));
+    directory->dir.fc = *owned;
+    *out = (XFS_DIRREF){ mount, directory };
+    return E_OK;
+}
+
+LONG xfs_root(const struct ptos_xfs_mount *mount, WORD drive, XFS_DIRREF *out)
+{
+    FILESYS *driver = mount->driver;
+    fcookie root = {0};
+    LONG rc = xfs_result(driver->root(drive, &root));
+
+    if (rc >= 0)
+        rc = xfs_validate(driver, &root);
+    return rc < 0 ? rc : xfs_wrap_directory(mount, &root, out);
+}
+
+static LONG xfs_lookup_component(fcookie *dir, const char *name, fcookie *out)
+{
+    LONG rc = xfs_result(dir->fs->lookup(dir, name, out));
+
+    return rc < 0 ? rc : xfs_validate(dir->fs, out);
+}
+
+static LONG xfs_try_lookup(fcookie *dir, const char *name, fcookie *out,
+                           XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_lookup_component(dir, name, out), failure);
+}
+
+static LONG xfs_try_getxattr(fcookie *cookie, XATTR *attr, XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_result(cookie->fs->getxattr(cookie, attr)), failure);
+}
+
+static LONG xfs_descend(fcookie *start, const char *path, fcookie *out)
+{
+    char name[LEN_ZPATH];
+    fcookie current = {0};
+    LONG rc;
+
+    if (!*path)
+        return xfs_dup(start, out);
+    while (*path) {
+        size_t length = 0;
+        fcookie child = {0};
+        XATTR attr;
+
+        while (*path == SLASH || *path == '/')
+            path++;
+        if (!*path)
+            break;
+        while (*path && *path != SLASH && *path != '/') {
+            if (length == sizeof(name) - 1) {
+                xfs_release(&current);
+                return ERANGE;
+            }
+            name[length++] = *path++;
+        }
+        name[length] = '\0';
+        rc = XFS_GUARD(xfs_try_lookup(current.fs ? &current : start, name, &child, &_xfs_failure),
+                       xfs_release(&current));
+        xfs_release(&current);
+        if (rc < 0)
+            return rc == EFILNF ? EPTHNF : rc;
+
+        rc = XFS_GUARD(xfs_try_getxattr(&child, &attr, &_xfs_failure), xfs_release(&child));
+        if (rc < 0 || (attr.mode & XFS_IFMT) != XFS_IFDIR) {
+            xfs_release(&child);
+            return rc < 0 ? rc : EPTHNF;
+        }
+        current = child;
+    }
+    if (!current.fs)
+        return xfs_dup(start, out);
+    *out = current;
+    return E_OK;
+}
+
+LONG xfs_lookup_dir(const XFS_DIRREF *dir, const char *path, XFS_DIRREF *out)
+{
+    const struct ptos_xfs_extensions *ext = dir->mount->extensions;
+    fcookie *start = ptos_xfs_dir_cookie(dir);
+    fcookie owned;
+    LONG rc;
+
+    if (XFS_HAS(ext, lookup_directory) && ext->lookup_directory && *path) {
+        rc = xfs_result(ext->lookup_directory(start, path, &owned));
+        if (rc >= 0)
+            rc = xfs_validate(start->fs, &owned);
+    } else {
+        rc = xfs_descend(start, path, &owned);
+    }
+
+    return rc < 0 ? rc : xfs_wrap_directory(dir->mount, &owned, out);
+}
+
+LONG xfs_close_directory(XFS_DIRREF *ref)
+{
+    XFS_DIRECTORY *directory = ref->directory;
+    LONG rc = E_OK, released;
+
+    *ref = (XFS_DIRREF){ NULL, NULL };
+    if (directory->opened)
+        rc = xfs_result(directory->dir.fc.fs->closedir(&directory->dir));
+    released = xfs_release(&directory->dir.fc);
+    ptos_xfs_free(directory);
+    return rc < 0 ? rc : released;
+}
+
+void xfs_release_directory(XFS_DIRREF *ref)
+{
+    xfs_close_directory(ref);
+}
+
+static LONG xfs_stat(fcookie *fc, const struct ptos_xfs_extensions *ext, XFS_DOS_ATTR *out)
+{
+    XATTR attr;
+    LONG rc = xfs_result(fc->fs->getxattr(fc, &attr));
+
+    if (rc < 0)
+        return rc;
+    if (attr.size < 0 && (sizeof(long) > sizeof(ULONG) ||
+                          !(xfs_extension_flags(ext) & PTOS_XFS_UNSIGNED_DOS_FIELDS)))
+        return ERANGE;
+    out->size = (ulong)attr.size > UINT32_MAX ? UINT32_MAX : (ULONG)attr.size;
+    out->dos_attr = attr.attr;
+    out->date = attr.mdate;
+    out->time = attr.mtime;
+    return E_OK;
+}
+
+static LONG xfs_try_stat(fcookie *cookie, const struct ptos_xfs_extensions *ext,
+                         XFS_DOS_ATTR *out, XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_stat(cookie, ext, out), failure);
+}
+
+LONG xfs_readdir(XFS_DIRREF *fc, char *name, int size,
+                        XFS_DOS_ATTR *attr)
+{
+    XFS_DIRECTORY *directory = fc->directory;
+    FILESYS *driver = directory->dir.fc.fs;
+    fcookie entry = {0};
+    LONG rc;
+
+    if (!driver->opendir || !driver->readdir || !driver->closedir)
+        return EINVFN;
+    if (!directory->opened) {
+        directory->dir.flags = TOS_SEARCH;
+        directory->dir.fd = -1;
+        rc = xfs_result(driver->opendir(&directory->dir, TOS_SEARCH));
+        if (rc < 0)
+            return rc;
+        directory->opened = TRUE;
+    }
+    rc = xfs_result(driver->readdir(&directory->dir, name, size, &entry));
+    if (rc < 0)
+        return rc;
+    rc = xfs_validate(driver, &entry);
+    if (rc < 0)
+        return rc;
+    rc = XFS_GUARD(xfs_try_stat(&entry, fc->mount->extensions, attr, &_xfs_failure),
+                   xfs_release(&entry));
+    xfs_release(&entry);
+    return rc;
+}
+
+BOOL xfs_directory_opened(const XFS_DIRREF *ref)
+{
+    return ref->directory && ref->directory->opened;
+}
+
+static LONG xfs_try_clone_directory(const struct ptos_xfs_extensions *ext,
+                                   DIR *directory, const DIR *original,
+                                   XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_result(ext->clone_dir(directory, original)), failure);
+}
+
+LONG xfs_clone_directory(const XFS_DIRREF *source, XFS_DIRREF *out)
+{
+    const struct ptos_xfs_extensions *ext = source->mount->extensions;
+    const XFS_DIRECTORY *original = source->directory;
+    XFS_DIRECTORY *directory;
+    XFS_DIRREF copy;
+    LONG rc;
+
+    if (!ext || !ext->clone_dir)
+        return EINVFN;
+    if (!xfs_directory_opened(source))
+        return E_CHNG;
+    rc = xfs_lookup_dir(source, "", &copy);
+    if (rc < 0)
+        return rc;
+    directory = copy.directory;
+    directory->dir.flags = original->dir.flags;
+    directory->dir.fd = -1;
+    rc = XFS_GUARD(xfs_try_clone_directory(ext, &directory->dir, &original->dir, &_xfs_failure),
+                   xfs_release_directory(&copy));
+    if (rc < 0) {
+        xfs_release_directory(&copy);
+        return rc;
+    }
+    directory->opened = TRUE;
+    *out = copy;
+    return E_OK;
+}
+
+LONG xfs_close_file(XFS_FILE *description)
+{
+    FILEPTR *file = &description->fp;
+    LONG rc, released;
+
+    file->links = 0;
+#if CONF_WITH_KPROC
+    rc = xfs_result(file->dev->close(file, run ? kproc_pid(run) : 0));
+#else
+    rc = xfs_result(file->dev->close(file, 0));
+#endif
+    released = xfs_release(&file->fc);
+    ptos_xfs_free(description);
+    return rc < 0 ? rc : released;
+}
+
+static LONG xfs_try_creat(fcookie *parent, const char *name, UWORD attr,
+                          fcookie *out, XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_result(parent->fs->creat(parent, name, XFS_IFREG | 0666, attr, out)),
+                   failure);
+}
+
+static LONG xfs_device_open(FILEPTR *file)
+{
+    FILESYS *driver = file->fc.fs;
+
+#if CONF_WITH_MFASTCALL
+    file->dev = ptos_xfs_call_getdev(driver->getdev, &file->fc, &file->devinfo);
+#else
+    file->dev = driver->getdev(&file->fc, &file->devinfo);
+#endif
+    if (!file->dev)
+        return file->devinfo < 0 ? xfs_result(file->devinfo) : EINVFN;
+    if (!file->dev->open || !file->dev->close)
+        return EINVFN;
+    return xfs_result(file->dev->open(file));
+}
+
+static LONG xfs_try_device_open(FILEPTR *file, XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_device_open(file), failure);
+}
+
+static LONG xfs_try_set_attr(fcookie *cookie, UWORD attr, XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_result(cookie->fs->chattr(cookie, attr)), failure);
+}
+
+static LONG xfs_open_file(XFS_DIRREF *dir, const char *name, UWORD flags,
+                          UWORD dos_attr, XFS_FILE **out)
+{
+    fcookie *parent = ptos_xfs_dir_cookie(dir);
+    FILESYS *driver = parent->fs;
+    XFS_FILE *description;
+    FILEPTR *file;
+    XATTR attr;
+    LONG rc;
+    BOOL created = FALSE;
+    BOOL change_attr = FALSE;
+
+    description = ptos_xfs_alloc(sizeof(*description));
+    if (!description)
+        return ENSMEM;
+    memset(description, 0, sizeof(*description));
+    description->extensions = dir->mount->extensions;
+    file = &description->fp;
+    rc = XFS_GUARD(xfs_try_lookup(parent, name, &file->fc, &_xfs_failure),
+                   ptos_xfs_free(description));
+    if (rc == EFILNF && (flags & XFS_CREAT) && driver->creat) {
+        rc = XFS_GUARD(xfs_try_creat(parent, name, dos_attr, &file->fc, &_xfs_failure),
+                       ptos_xfs_free(description));
+        if (rc >= 0) {
+            created = TRUE;
+            rc = xfs_validate(driver, &file->fc);
+        }
+    }
+    if (rc < 0)
+        goto failed;
+
+    if (!(xfs_flags(dir->mount) & PTOS_XFS_LEGACY_OPEN)) {
+        rc = XFS_GUARD(xfs_try_getxattr(&file->fc, &attr, &_xfs_failure),
+                       xfs_release(&file->fc); ptos_xfs_free(description));
+        if (rc < 0)
+            goto release;
+        if ((attr.mode & XFS_IFMT) != XFS_IFREG ||
+            (!created && (flags & MODE_FAC) != RO_MODE && (attr.attr & FA_RO))) {
+            rc = EACCDN;
+            goto release;
+        }
+        change_attr = !created && (flags & XFS_TRUNC) && (UWORD)attr.attr != dos_attr;
+        if (change_attr && !driver->chattr) {
+            rc = EACCDN;
+            goto release;
+        }
+    }
+
+    file->links = 1;
+    file->flags = flags;
+    rc = XFS_GUARD(xfs_try_device_open(file, &_xfs_failure),
+                   xfs_release(&file->fc); ptos_xfs_free(description));
+    if (rc < 0)
+        goto release;
+    /* Open the writable file before applying attributes such as FA_RO. */
+    if (change_attr) {
+        rc = XFS_GUARD(xfs_try_set_attr(&file->fc, dos_attr, &_xfs_failure),
+                       xfs_close_file(description));
+        if (rc < 0) {
+            xfs_close_file(description);
+            return rc;
+        }
+    }
+    file->pos = 0;
+    *out = description;
+    return E_OK;
+
+release:
+    xfs_release(&file->fc);
+failed:
+    ptos_xfs_free(description);
+    return rc;
+}
+
+LONG xfs_open(XFS_DIRREF *dir, const char *name, UWORD mode,
+              UWORD attr, BOOL create, XFS_FILE **out)
+{
+    const struct ptos_xfs_extensions *ext = dir->mount->extensions;
+    BOOL legacy = xfs_flags(dir->mount) & PTOS_XFS_LEGACY_OPEN;
+
+    *out = NULL;
+    if (create)
+        mode = RW_MODE;
+    if (XFS_HAS(ext, open_native) && ext->open_native)
+        return xfs_result(ext->open_native(ptos_xfs_dir_cookie(dir), name,
+                                            mode & VALID_FOPEN_BITS, attr, create));
+    if (legacy)
+        mode &= VALID_FOPEN_BITS;
+    else if ((mode & ~(MODE_FAC | XFS_DENY_NONE)) || (mode & MODE_FAC) > RW_MODE)
+        return EINVFN;
+    if (create)
+        mode |= XFS_CREAT | XFS_TRUNC;
+    return xfs_open_file(dir, name, mode, attr, out);
+}
+
+static LONG xfs_transfer_result(FILEPTR *file, long result, LONG position, LONG len)
+{
+    LONG rc = result > len ? EGENRL : xfs_result(result);
+
+    file->pos = rc > 0 ? position + rc : position;
+    return rc;
+}
+
+LONG xfs_read(XFS_FILE *description, LONG len, UBYTE *buf)
+{
+    FILEPTR *file = &description->fp;
+    LONG pos = file->pos;
+    LONG available;
+    long result;
+
+    if ((file->flags & MODE_FAC) == WO_MODE || !file->dev->read)
+        return EACCDN;
+    if (len < 0 || pos < 0)
+        return ERANGE;
+    available = INT32_MAX - pos;
+    if (len > available) {
+        /* Keep the driver's cursor representable and report EOF at the limit. */
+        if (!available) {
+            XFS_DOS_ATTR attr;
+            LONG rc = xfs_fstat(description, &attr);
+
+            if (rc < 0)
+                return rc;
+            return attr.size <= (ULONG)pos ? 0 : ERANGE;
+        }
+        len = available;
+    }
+    result = file->dev->read(file, (char *)buf, len);
+    return xfs_transfer_result(file, result, pos, len);
+}
+
+LONG xfs_write(XFS_FILE *description, LONG len, const UBYTE *buf)
+{
+    FILEPTR *file = &description->fp;
+    LONG pos = file->pos;
+    long result;
+
+    if ((file->flags & MODE_FAC) == RO_MODE || !file->dev->write)
+        return EACCDN;
+    if (len < 0 || pos < 0 || len > INT32_MAX - pos)
+        return ERANGE;
+    result = file->dev->write(file, (const char *)buf, len);
+    return xfs_transfer_result(file, result, pos, len);
+}
+
+LONG xfs_seek(XFS_FILE *description, LONG offset, WORD whence)
+{
+    FILEPTR *file = &description->fp;
+    LONG pos = file->pos;
+    LONG rc;
+
+    if (whence < 0 || whence > 2 || !file->dev->lseek)
+        return EINVFN;
+    rc = xfs_result(file->dev->lseek(file, offset, whence));
+    file->pos = rc < 0 ? pos : rc;
+    return rc;
+}
+
+LONG xfs_fstat(XFS_FILE *description, XFS_DOS_ATTR *out)
+{
+    return xfs_stat(&description->fp.fc, description->extensions, out);
+}
+
+LONG xfs_ready(const XFS_FILE *description, UWORD events)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+    const FILEPTR *file = &description->fp;
+    LONG ready = 0;
+
+    if (ext && ext->ready)
+        return xfs_result(ext->ready(file, events));
+    if (file->dev->read)
+        ready |= FS_READY_READ;
+    if (file->dev->write)
+        ready |= FS_READY_WRITE;
+    return events & ready;
+}
+
+LONG xfs_ioctl(XFS_FILE *description, UWORD command, void *buffer, ULONG size)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+    long pos = description->fp.pos;
+    LONG rc;
+
+    if (!ext || !ext->ioctl)
+        return EINVFN;
+    rc = xfs_result(ext->ioctl(&description->fp, command, buffer, size));
+    /* Public Fcntl extensions preserve the shared file offset. */
+    description->fp.pos = pos;
+    return rc;
+}
+
+LONG xfs_ioctl_spec(const XFS_FILE *description, UWORD command, XFS_IOCTL_SPEC *spec)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+
+    if (!ext || !ext->ioctl_spec || !ext->ioctl)
+        return EINVFN;
+    return xfs_result(ext->ioctl_spec(&description->fp, command, spec));
+}
+
+LONG xfs_mkdir(XFS_DIRREF *dir, const char *name)
+{
+    fcookie *fc = ptos_xfs_dir_cookie(dir);
+
+    return fc->fs->mkdir ? xfs_result(fc->fs->mkdir(fc, name, 0777)) : EACCDN;
+}
+
+LONG xfs_rmdir(XFS_DIRREF *dir, const char *name)
+{
+    fcookie *fc = ptos_xfs_dir_cookie(dir);
+
+    return fc->fs->rmdir ? xfs_result(fc->fs->rmdir(fc, name)) : EACCDN;
+}
+
+LONG xfs_remove(XFS_DIRREF *dir, const char *name)
+{
+    fcookie *fc = ptos_xfs_dir_cookie(dir);
+
+    return fc->fs->remove ? xfs_result(fc->fs->remove(fc, name)) : EACCDN;
+}
+
+LONG xfs_rename(XFS_DIRREF *from, const char *oldname,
+                       XFS_DIRREF *to, const char *newname)
+{
+    fcookie *old_dir = ptos_xfs_dir_cookie(from);
+    fcookie *new_dir = ptos_xfs_dir_cookie(to);
+    char name[LEN_ZPATH];
+
+    if (!old_dir->fs->rename)
+        return EACCDN;
+    if (old_dir->dev != new_dir->dev)
+        return ENSAME;
+    if (strlcpy(name, oldname, sizeof(name)) >= sizeof(name))
+        return ERANGE;
+    return xfs_result(old_dir->fs->rename(old_dir, name, new_dir, newname));
+}
+
+LONG xfs_chattr(XFS_DIRREF *dir, const char *name, BOOL set, UWORD *flags)
+{
+    const struct ptos_xfs_extensions *ext = dir->mount->extensions;
+    fcookie *parent = ptos_xfs_dir_cookie(dir);
+    fcookie fc = {0};
+    XFS_DOS_ATTR attr;
+    LONG rc;
+
+    if (xfs_extension_flags(ext) & PTOS_XFS_NO_DOS_ATTRIB)
+        return set ? EACCDN : EINVFN;
+    if (XFS_HAS(ext, attrib_by_name) && ext->attrib_by_name)
+        return xfs_result(ext->attrib_by_name(parent, name, set, flags));
+    rc = xfs_lookup_component(parent, name, &fc);
+    if (rc < 0)
+        return rc;
+    if (set)
+        rc = fc.fs->chattr ? XFS_GUARD(xfs_try_set_attr(&fc, *flags, &_xfs_failure),
+                                        xfs_release(&fc)) : EACCDN;
+    else {
+        rc = XFS_GUARD(xfs_try_stat(&fc, ext, &attr, &_xfs_failure), xfs_release(&fc));
+        if (rc >= 0)
+            *flags = attr.dos_attr;
+    }
+    xfs_release(&fc);
+    return rc;
+}
+
+static LONG xfs_try_dfree(fcookie *directory, long counts[4], XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_result(directory->fs->dfree(directory, counts)), failure);
+}
+
+LONG xfs_dfree(const struct ptos_xfs_mount *mount, WORD drive, ULONG out[4])
+{
+    FILESYS *driver = mount->driver;
+    XFS_DIRREF root;
+    long counts[4];
+    LONG rc;
+    int i;
+
+    if (!driver->dfree)
+        return EINVFN;
+    if (xfs_flags(mount) & PTOS_XFS_DFREE_BY_DRIVE) {
+        fcookie volume = { driver, drive, 0, 0 };
+
+        rc = xfs_result(driver->dfree(&volume, counts));
+    } else {
+        rc = xfs_root(mount, drive, &root);
+        if (rc < 0)
+            return rc;
+        rc = XFS_GUARD(xfs_try_dfree(ptos_xfs_dir_cookie(&root), counts, &_xfs_failure),
+                       xfs_release_directory(&root));
+        xfs_release_directory(&root);
+    }
+    if (rc >= 0) {
+        for (i = 0; i < 4; i++) {
+            if ((counts[i] < 0 && (sizeof(long) > sizeof(ULONG) ||
+                                  !(xfs_flags(mount) & PTOS_XFS_UNSIGNED_DOS_FIELDS))) ||
+                (ulong)counts[i] > UINT32_MAX) {
+                rc = ERANGE;
+                break;
+            }
+        }
+        if (rc >= 0)
+            for (i = 0; i < 4; i++)
+                out[i] = (ULONG)counts[i];
+    }
+    return rc;
+}
+
+LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *mount, FILESYS *driver,
+                            const struct ptos_xfs_extensions *ext)
+{
+    const long supported = FS_CASESENSITIVE | FS_NOXBIT | FS_LONGPATH |
+                           FS_REENTRANT_L1 | FS_REENTRANT_L2 | FS_EXT_1 | FS_EXT_2;
+    UWORD flags;
+    BOOL native_handles;
+
+    if (!mount || !driver)
+        return EINVAL;
+    if (mount->driver)
+        return EACCDN;
+    native_handles = XFS_HAS(ext, open_native) && ext->open_native;
+    if (!driver->root || !driver->lookup || !driver->getxattr ||
+        (!native_handles && !driver->getdev) ||
+        (driver->release && !driver->dupcookie) || (driver->fsflags & ~supported))
+        return EINVFN;
+    if (ext && (ext->version != PTOS_XFS_EXT_VERSION ||
+                ext->size < offsetof(struct ptos_xfs_extensions, flags)))
+        return EINVFN;
+    flags = xfs_extension_flags(ext);
+    if (flags & ~PTOS_XFS_EXT_FLAGS)
+        return EINVFN;
+    mount->driver = driver;
+    mount->extensions = ext;
+    return E_OK;
+}
+
+LONG ptos_xfs_mount_drive(WORD drive, struct ptos_xfs_mount *mount, FILESYS *driver,
+                          const struct ptos_xfs_extensions *ext)
+{
+    LONG rc = ptos_xfs_prepare_mount(mount, driver, ext);
+
+    if (rc < 0)
+        return rc;
+    rc = xfs_register_drive(drive, mount);
+    if (rc < 0) {
+        mount->driver = NULL;
+        mount->extensions = NULL;
+    }
+    return rc;
+}

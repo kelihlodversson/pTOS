@@ -1,18 +1,15 @@
 /*
- * fatfs_pfs.c - built-in FAT filesystem implementation
+ * fatfs.c - built-in FAT filesystem implementation
  *
  * This file is distributed under the GPL, version 2 or at your
  * option any later version.  See doc/license.txt for details.
  *
  * Holds the DND/name-shaped FAT cores and path-level wrappers used when
- * pluggable filesystem support is off.  When it is on, fat_pfs_ops exposes
- * those cores through the vtable; root, lookup and readdir support remain
- * specific to that vtable path.
+ * XFS is disabled. Both paths share the native FAT open-file description.
  */
 
 #include "config.h"
 #include "portab.h"
-#include "pfs.h"
 #include "fs.h"
 #include "fs_internal.h"
 #include "fatfs.h"
@@ -24,6 +21,9 @@
 #include "mem.h"
 #include "endian.h"
 #include "time.h"
+#if CONF_WITH_XFS
+#include "xfs.h"
+#endif
 #include "../bdos/bdosstub.h"
 #if CONF_WITH_PROCESS_FILES
 #include "../bdos/process_files.h"
@@ -105,13 +105,12 @@ static CLNO fat_countfree(DMD *dm)
     return free;
 }
 
-static LONG fat_dfree(struct pfs_ops *fs, WORD drive, ULONG out[4])
+static LONG fat_dfree(WORD drive, ULONG out[4])
 {
     CLNO i, free;
     long n;
     DMD *dm;
 
-    (void)fs;
     if ((n = ckdrv(drive, TRUE)) < 0)
         return ERR;
     dm = drvtbl[n];
@@ -131,65 +130,21 @@ static LONG fat_dfree(struct pfs_ops *fs, WORD drive, ULONG out[4])
     return E_OK;
 }
 
-/*
- * A directory/file cookie's DND* lives in PFSCOOKIE's plain LONG "index"
- * field (fs/pfs.h: "the core never looks inside index/aux; a driver is
- * free to store whatever it needs there"). LONG is a fixed 32 bits
- * (portab.h) but a DND* is a native pointer, 64 bits on x86-64's
- * higher-half kernel -- a plain (LONG)dn / (DND *)index round-trip there
- * only works because every DND happens to live in the kernel image's own
- * narrow, sign-extension-safe address range; nothing enforces that.
- *
- * When CONF_WITH_PLUGGABLE_FS is off, "aux" is otherwise unused on a
- * directory/file cookie in this file (fat_readdir()'s pool-slot
- * bookkeeping in aux only exists in the pluggable build below), so it's
- * free to spend on the pointer's high 32 bits and make the round-trip
- * exact on every arch. When CONF_WITH_PLUGGABLE_FS is on, aux already
- * means something else there, so this reduces to the previous plain
- * cast -- correct on today's only pluggable-FS-capable archs (m68k/ARM,
- * both 32-bit); the assertion below catches it at compile time if that
- * ever changes.
- *
- * dn/c are expanded more than once: pass plain variables, never an
- * expression with side effects.
- */
-#if CONF_WITH_PLUGGABLE_FS
-typedef char pfscookie_dnd_must_fit_index[BUILD_BUG_ON_ZERO(sizeof(DND *) > sizeof(LONG)) + 1];
-#define DND_TO_COOKIE(dn, c) ((c)->index = (LONG)(dn), (c)->aux = 0)
-#define COOKIE_TO_DND(c) ((DND *)(c)->index)
-#else
-#define DND_TO_COOKIE(dn, c) \
-    ((c)->index = (LONG)(ULONG)(UQUAD)(uintptr_t)(dn), \
-     (c)->aux   = (LONG)(ULONG)((UQUAD)(uintptr_t)(dn) >> 32))
-#define COOKIE_TO_DND(c) \
-    ((DND *)(uintptr_t)(((UQUAD)(ULONG)(c)->aux << 32) | (UQUAD)(ULONG)(c)->index))
-#endif
-
-static LONG fat_open(PFSCOOKIE *dir, const char *name, WORD mode, PFSCOOKIE *out)
+static LONG fat_open(DND *dn, const char *name, WORD mode)
 {
     FCB *f;
-    DND *dn = COOKIE_TO_DND(dir);
     LONG pos;
-    LONG rc;
 
     pos = 0;
     if (!(f = scan(dn, name, FA_NORM, &pos)))
         return EFILNF;
     if ((f->f_attrib & FA_RO) && (mode != 0))
         return EACCDN;
-    rc = opnfil(f, dn, mode);
-    if (rc < 0)
-        return rc;
-    out->fs = dir->fs;
-    out->index = rc;
-    out->aux = 0;
-    out->pos = 0;
-    return E_OK;
+    return opnfil(f, dn, mode);
 }
 
-static LONG fat_create(PFSCOOKIE *dir, const char *name, UWORD attr, PFSCOOKIE *out)
+static LONG fat_create(DND *dn, const char *name, UWORD attr)
 {
-    DND *dn = COOKIE_TO_DND(dir);
     OFD *fd;
     FCB *f;
     const char *s = name;
@@ -291,11 +246,7 @@ static LONG fat_create(PFSCOOKIE *dir, const char *name, UWORD attr, PFSCOOKIE *
 
     getofd(f2)->o_dfd->o_flag |= O_DIRTY;
 
-    out->fs = dir->fs;
-    out->index = f2;
-    out->aux = 0;
-    out->pos = 0;
-    return E_OK;
+    return f2;
 }
 
 /*
@@ -332,7 +283,7 @@ static int namlen(char *s11)                            /* M01.01.1107.01 */
  *  Body is the verbatim xmkdir() from bdos/fsdir.c (M01.01.1107.01 etc.)
  *  with its original create open replaced by fat_create().
  */
-static LONG fat_mkdir(PFSCOOKIE *dir, const char *name)
+static LONG fat_mkdir(DND *dir, const char *name)
 {
     OFD *f;
     FCB *f2;
@@ -342,12 +293,11 @@ static LONG fat_mkdir(PFSCOOKIE *dir, const char *name)
     DND *dn, *parent;
     int h,cl,plen;
     long rc;
-    PFSCOOKIE newfc;
 
-    rc = fat_create(dir, name, FA_SUBDIR, &newfc);
+    rc = fat_create(dir, name, FA_SUBDIR);
     if (rc < 0)
         return rc;
-    h = (int)newfc.index;
+    h = (int)rc;
 
     f = getofd(h);
     parent = f->o_dnode;
@@ -422,9 +372,8 @@ static LONG fat_mkdir(PFSCOOKIE *dir, const char *name)
     return xclose(h);
 }
 
-static LONG fat_remove(PFSCOOKIE *dir, const char *name)
+static LONG fat_remove(DND *dn, const char *name)
 {
-    DND *dn = COOKIE_TO_DND(dir);
     FCB *f;
     LONG pos;
 
@@ -447,7 +396,7 @@ static LONG fat_rmdir_dnd(DND *d)
 
     if (!d->d_parent)
         return EACCDN;
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_PROCESS_FILES
+#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     if (d->d_cookie_refs) return EACCDN;
 #endif
 
@@ -489,14 +438,13 @@ static LONG fat_rmdir_dnd(DND *d)
     return ixdel(d1, f, pos);
 }
 
-static LONG __attribute__((unused)) fat_rmdir(PFSCOOKIE *dir, const char *name)
+static LONG __attribute__((unused)) fat_rmdir(DND *parent, const char *name)
 {
-    DND *parent = COOKIE_TO_DND(dir);
     DND *d;
     FCB *f;
     LONG pos;
 
-    /* pfs_resolve_dir() resolves a trailing slash to the target directory. */
+    /* xfs_resolve_dir() resolves a trailing slash to the target directory. */
     if (!*name)
         return fat_rmdir_dnd(parent);
 
@@ -514,9 +462,8 @@ static LONG __attribute__((unused)) fat_rmdir(PFSCOOKIE *dir, const char *name)
     return fat_rmdir_dnd(d);
 }
 
-static LONG fat_chattr(PFSCOOKIE *dir, const char *name, BOOL set, UWORD *dos_attr)
+static LONG fat_chattr(DND *dn, const char *name, BOOL set, UWORD *dos_attr)
 {
-    DND *dn = COOKIE_TO_DND(dir);
     OFD *fd;
     char mod = (char)*dos_attr;
     LONG pos;
@@ -547,7 +494,7 @@ static BOOL fat_open_descendants(const DND *dn)
 {
     const DND *child;
     if (dn->d_files) return TRUE;
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_PROCESS_FILES
+#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     if (dn->d_cookie_refs) return TRUE;
 #endif
     for (child = dn->d_left; child; child = child->d_right)
@@ -555,14 +502,12 @@ static BOOL fat_open_descendants(const DND *dn)
     return FALSE;
 }
 
-static LONG fat_rename(PFSCOOKIE *olddir, const char *oldname,
-                       PFSCOOKIE *newdir, const char *newname)
+static LONG fat_rename(DND *dn1, const char *oldname,
+                       DND *dn2, const char *newname)
 {
     OFD *fd, *source = NULL;
     DFD *dfd;
     FCB *f;
-    DND *dn1 = COOKIE_TO_DND(olddir);
-    DND *dn2 = COOKIE_TO_DND(newdir);
     DMD *dmd1, *dmd2;
     CLNO strtcl1, strtcl2, temp;
     const char *s1 = oldname, *s2 = newname;
@@ -572,7 +517,6 @@ static LONG fat_rename(PFSCOOKIE *olddir, const char *oldname,
     UWORD filetime, filedate;
     CLNO clust;
     LONG fileln, rc;
-    PFSCOOKIE newfc;
     BOOL was_locked, destination_locked;
 #if CONF_WITH_PROCESS_FILES
     rc=process_files_change_admission(run);if (rc<0) return rc;
@@ -642,14 +586,14 @@ static LONG fat_rename(PFSCOOKIE *olddir, const char *oldname,
         dn2_was_locked = dn2->d_flag & DND_LOCKED;
         dn1->d_flag |= DND_LOCKED;
         dn2->d_flag |= DND_LOCKED;
-        rc = fat_create(newdir, newname, (UWORD)(UBYTE)att, &newfc);
+        rc = fat_create(dn2, newname, (UWORD)(UBYTE)att);
         if (!dn1_was_locked)
             dn1->d_flag &= ~DND_LOCKED;
         if (!dn2_was_locked)
             dn2->d_flag &= ~DND_LOCKED;
         if (rc < 0)
             return EPTHNF;
-        hnew = (int)newfc.index;
+        hnew = (int)rc;
         fd2 = getofd(hnew);
 
         buf[0] = (char)ERASE_MARKER;
@@ -747,7 +691,7 @@ static LONG fat_rename(PFSCOOKIE *olddir, const char *oldname,
     return ixclose(fd,CL_DIR);
 }
 
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
 
 #define FAT_ALL_ATTR (FA_RO | FA_HIDDEN | FA_SYSTEM | FA_VOL | FA_SUBDIR | FA_ARCHIVE)
 
@@ -756,9 +700,8 @@ static LONG fat_rename(PFSCOOKIE *olddir, const char *oldname,
  * dopath(), and the drive letter from that DND's own DMD - never from
  * ambient process state.
  */
-static LONG fat_abspath(PFSCOOKIE *dir, const char *tail, char *buf, int buflen)
+static LONG fat_abspath(DND *dn, const char *tail, char *buf, int buflen)
 {
-    DND *dn = COOKIE_TO_DND(dir);
     char *p = buf;
     char *end;
     int len;
@@ -792,258 +735,321 @@ static LONG fat_abspath(PFSCOOKIE *dir, const char *tail, char *buf, int buflen)
     return E_OK;
 }
 
-/* Every durable directory cookie owns one cache hold. The cache cannot
- * recycle its DND while a CWD/search/temporary lookup still references it.
- * File cookies remain ordinary SFT handles (pos >= 0), not directory holds. */
-static LONG fat_directory_cookie(DND *dn, PFSCOOKIE *out)
+static void fat_readdir_result(XFS_DOS_ATTR *out, const DTAINFO *dt)
 {
-    if (dn->d_cookie_refs == ~(ULONG)0) return ENSMEM;
+    out->size = (ULONG)dt->dt_fileln;
+    out->dos_attr = (UWORD)(UBYTE)dt->dt_fattr;
+    out->date = dt->dt_td.date;
+    out->time = dt->dt_td.time;
+}
+
+static LONG fat_hold_directory(DND *dn)
+{
+    if (dn->d_cookie_refs == ~(ULONG)0)
+        return ENSMEM;
     dn->d_cookie_refs++;
-    out->fs = &fat_pfs_ops;
-    DND_TO_COOKIE(dn, out);
-    out->pos = -1;
     return E_OK;
 }
 
-static LONG fat_root(struct pfs_ops *fs, WORD drive, PFSCOOKIE *out)
+static void fat_drop_directory(DND *dn)
 {
-    char path[4];
-    const char *sp;
-    DND *dn;
-
-    (void)fs;
-
-    path[0] = (char)('A' + drive);
-    path[1] = ':';
-    path[2] = SLASH;
-    path[3] = 0;
-
-    dn = findit(path, &sp, 1);
-    if (DND_IS_ERRCODE(dn))
-        return (LONG)dn;
-    if (!dn)
-        return EPTHNF;
-
-    return fat_directory_cookie(dn, out);
+    if (!dn || !dn->d_cookie_refs)
+        panic("FAT directory cookie underflow");
+    dn->d_cookie_refs--;
 }
 
-static LONG fat_lookup(PFSCOOKIE *dir, const char *path, PFSCOOKIE *out)
+static DND *fat_root_directory(WORD drive)
 {
-    char abspath[LEN_ZPATH];
-    const char *sp;
-    DND *dn;
+    char path[] = "A:\\";
+    const char *tail;
+
+    path[0] += drive;
+    return findit(path, &tail, 1);
+}
+
+
+/* Directory cookies hold a DND. Entry cookies own a metadata snapshot,
+ * independent of both the directory cursor and the FAT sector buffer. */
+#define FAT_XFS_ENTRY 1
+static FILESYS fat_filesys;
+
+static LONG fat_xfs_directory(DND *dn, fcookie *out)
+{
     LONG rc;
 
-    rc = fat_abspath(dir, path, abspath, sizeof(abspath));
-    if (rc < 0)
-        return rc;
-
-    dn = findit(abspath, &sp, 1);
-    if (DND_IS_ERRCODE(dn))
-        return (LONG)dn;
     if (!dn)
         return EPTHNF;
-
-    return fat_directory_cookie(dn, out);
+    rc = fat_hold_directory(dn);
+    if (rc == E_OK)
+        *out = (fcookie){ &fat_filesys, dn->d_drv->m_drvnum, 0, (long)(intptr_t)dn };
+    return rc;
 }
 
-static LONG fat_close(PFSCOOKIE *fc)
+static LONG fat_xfs_entry(ushort drive, const XFS_DOS_ATTR *attr, fcookie *out)
 {
-    return xclose((int)fc->index);
+    XFS_DOS_ATTR *copy = ptos_xfs_alloc(sizeof(*copy));
+
+    if (!copy)
+        return ENSMEM;
+    *copy = *attr;
+    *out = (fcookie){ &fat_filesys, drive, FAT_XFS_ENTRY, (long)(intptr_t)copy };
+    return E_OK;
 }
 
-static LONG fat_read(PFSCOOKIE *fc, LONG pos, LONG len, UBYTE *buf)
+static long _cdecl fat_xfs_root(int drive, fcookie *out)
 {
-    OFD *ofd = getofd((int)fc->index);
+    DND *dn;
 
-    if (!ofd)
-        return EIHNDL;
-    if (ixlseek(ofd, pos) != pos)
-        return EREADF;
-
-    return ixread(ofd, len, buf);
+    if (drive < 0 || drive >= BLKDEVNUM)
+        return EDRIVE;
+    dn = fat_root_directory((WORD)drive);
+    return DND_IS_ERRCODE(dn) ? (long)(intptr_t)dn : fat_xfs_directory(dn, out);
 }
 
-static LONG fat_write(PFSCOOKIE *fc, LONG pos, LONG len, const UBYTE *buf)
+static long _cdecl fat_xfs_dup(fcookie *out, fcookie *source)
 {
-    OFD *ofd = getofd((int)fc->index);
-
-    if (!ofd)
-        return EIHNDL;
-    if (ixlseek(ofd, pos) != pos)
-        return EWRITF;
-
-    return ixwrite(ofd, len, (void *)buf);
+    if (source->aux == FAT_XFS_ENTRY)
+        return fat_xfs_entry(source->dev, (const XFS_DOS_ATTR *)(intptr_t)source->index, out);
+    return fat_xfs_directory((DND *)(intptr_t)source->index, out);
 }
 
-/* Private pool of DTAINFO search cursors, one per concurrent
- * fs/pfs.c-driven directory listing on a FAT drive - independent of the
- * caller's own DTA, since readdir()'s cursor contract is a single LONG,
- * not a whole DTA buffer.  '*cursor' is (pool index + 1); 0 means
- * "start a new listing".
- */
-typedef struct {
-    BOOL used;
-    DTAINFO dta;
-} FAT_READDIR_SLOT;
-
-static FAT_READDIR_SLOT fat_readdir_pool[CONF_PFS_MAX_SEARCHES];
-
-static void fat_readdir_result(char *name, int namelen, PFSATTR *outattr, const DTAINFO *dt)
+static long _cdecl fat_xfs_release(fcookie *fc)
 {
-    strlcpy(name, dt->dt_fname, namelen);
-    outattr->size = (ULONG)dt->dt_fileln;
-    outattr->dos_attr = (UWORD)(UBYTE)dt->dt_fattr;
-    outattr->date = dt->dt_td.date;
-    outattr->time = dt->dt_td.time;
+    if (fc->aux == FAT_XFS_ENTRY)
+        ptos_xfs_free((void *)(intptr_t)fc->index);
+    else
+        fat_drop_directory((DND *)(intptr_t)fc->index);
+    fc->index = 0;
+    return E_OK;
 }
 
-static LONG fat_readdir(PFSCOOKIE *dir, LONG *cursor, char *name, int namelen, PFSATTR *outattr)
+static long _cdecl fat_xfs_lookup(fcookie *dir, const char *name, fcookie *out)
 {
-    WORD slot;
+    DND *dn = (DND *)(intptr_t)dir->index;
+    LONG position = 0;
+    FCB *entry;
+    DTAINFO dt;
+    XFS_DOS_ATTR attr;
+    LONG rc;
 
-    if (*cursor == 0)
-    {
-        char path[LEN_ZPATH];
-        WORD i;
-        LONG rc;
+    if (dir->aux == FAT_XFS_ENTRY)
+        return EPTHNF;
+    rc = ckdrv(dir->dev, TRUE);
+    if (rc < 0)
+        return rc;
+    if (!strcmp(name, "."))
+        return fat_xfs_directory(dn, out);
+    if (!strcmp(name, ".."))
+        return fat_xfs_directory(dn->d_parent, out);
 
-        for (i = 0; i < CONF_PFS_MAX_SEARCHES; i++)
-            if (!fat_readdir_pool[i].used)
-                break;
-        if (i == CONF_PFS_MAX_SEARCHES)
-            return ENHNDL;
+    entry = scan(dn, name, FA_NORM | FA_SUBDIR, &position);
+    if (!entry)
+        return EFILNF;
+    if (entry->f_attrib & FA_SUBDIR)
+        return fat_xfs_directory(getdnd(entry->f_name, dn), out);
+    makbuf(entry, &dt);
+    fat_readdir_result(&attr, &dt);
+    return fat_xfs_entry(dir->dev, &attr, out);
+}
 
-        rc = fat_abspath(dir, "*.*", path, sizeof(path));
-        if (rc < 0)
-            return rc;
+static long _cdecl fat_xfs_lookup_directory(fcookie *dir, const char *path, fcookie *out)
+{
+    char absolute[LEN_ZPATH];
+    const char *tail;
+    DND *dn;
+    LONG rc = fat_abspath((DND *)(intptr_t)dir->index, path, absolute, sizeof(absolute));
 
-        fat_readdir_pool[i].dta.dt_offset_drive = -1;
-        rc = ixsfirst(path, FAT_ALL_ATTR, &fat_readdir_pool[i].dta);
-        if (rc < 0)
-            return rc;
+    if (rc < 0)
+        return rc;
+    dn = findit(absolute, &tail, 1);
+    return DND_IS_ERRCODE(dn) ? (long)(intptr_t)dn : fat_xfs_directory(dn, out);
+}
 
-        fat_readdir_pool[i].used = TRUE;
-        *cursor = i + 1;
-        /* remember which pool slot this cookie's search owns, so
-         * fat_release() can free it if the search is abandoned before
-         * running to end-of-directory (a new Fsfirst() on the same DTA,
-         * or the owning process exiting - see fs/pfs.c's
-         * pfs_search_free()). */
-        dir->aux = i + 1;
+static long _cdecl fat_xfs_getxattr(fcookie *fc, XATTR *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->dev = fc->dev;
+    if (fc->aux == FAT_XFS_ENTRY) {
+        const XFS_DOS_ATTR *attr = (const XFS_DOS_ATTR *)(intptr_t)fc->index;
 
-        fat_readdir_result(name, namelen, outattr, &fat_readdir_pool[i].dta);
-        return E_OK;
+        out->mode = attr->dos_attr & FA_SUBDIR ? XFS_IFDIR : XFS_IFREG;
+        out->attr = attr->dos_attr;
+        out->size = (long)attr->size;
+        out->mdate = attr->date;
+        out->mtime = attr->time;
+    } else {
+        out->mode = XFS_IFDIR;
+        out->attr = FA_SUBDIR;
     }
+    return E_OK;
+}
 
-    slot = (WORD)(*cursor - 1);
-    if ((slot < 0) || (slot >= CONF_PFS_MAX_SEARCHES) || !fat_readdir_pool[slot].used)
-        return ENMFIL;
+/* FILESYS operations take fcookie. The existing mutation and open cores
+ * use a temporary directory view and publish their normal SFT handle. */
+static long _cdecl fat_xfs_open_native(fcookie *fc, const char *name, UWORD mode,
+                                       UWORD attr, BOOL create)
+{
+    DND *dir = (DND *)(intptr_t)fc->index;
 
-    {
-        FCB *f = ixsnext(&fat_readdir_pool[slot].dta);
+    return create ? fat_create(dir, name, attr) : fat_open(dir, name, mode);
+}
 
-        if (!f)
-        {
-            fat_readdir_pool[slot].used = FALSE;
-            dir->aux = 0;
+static long _cdecl fat_xfs_attrib(fcookie *fc, const char *name, BOOL set, UWORD *attr)
+{
+    DND *dir = (DND *)(intptr_t)fc->index;
+
+    return fat_chattr(dir, name, set, attr);
+}
+
+static long _cdecl fat_xfs_mkdir(fcookie *fc, const char *name, unsigned mode)
+{
+    DND *dir = (DND *)(intptr_t)fc->index;
+
+    (void)mode;
+    return fat_mkdir(dir, name);
+}
+
+static long _cdecl fat_xfs_rmdir(fcookie *fc, const char *name)
+{
+    DND *dir = (DND *)(intptr_t)fc->index;
+
+    return fat_rmdir(dir, name);
+}
+
+static long _cdecl fat_xfs_remove(fcookie *fc, const char *name)
+{
+    DND *dir = (DND *)(intptr_t)fc->index;
+
+    return fat_remove(dir, name);
+}
+
+static long _cdecl fat_xfs_rename(fcookie *from, char *name, fcookie *to, const char *newname)
+{
+    DND *olddir = (DND *)(intptr_t)from->index;
+    DND *newdir = (DND *)(intptr_t)to->index;
+
+    return fat_rename(olddir, name, newdir, newname);
+}
+
+static long _cdecl fat_xfs_dfree(fcookie *dir, long *out)
+{
+    ULONG counts[4];
+    LONG rc = fat_dfree(dir->dev, counts);
+    int i;
+
+    if (rc == E_OK)
+        for (i = 0; i < 4; i++)
+            out[i] = (long)counts[i];
+    return rc;
+}
+
+/* A DIR contains the cursor bytes. Access via an aligned local copy. */
+typedef char FAT_DTA_fits_xfs_dir[(sizeof(DTAINFO) <= sizeof(((DIR *)0)->fsstuff)) ? 1 : -1];
+
+static long _cdecl fat_xfs_opendir(DIR *dir, int flags)
+{
+    DTAINFO state = {0};
+
+    if (flags != TOS_SEARCH || dir->fc.aux == FAT_XFS_ENTRY)
+        return EINVFN;
+    state.dt_offset_drive = -1;
+    memcpy(dir->fsstuff, &state, sizeof(state));
+    dir->flags = flags;
+    dir->index = 0;
+    return E_OK;
+}
+
+static long _cdecl fat_xfs_readdir(DIR *dir, char *name, int size, fcookie *out)
+{
+    DTAINFO state;
+    XFS_DOS_ATTR attr;
+    LONG rc;
+
+    memcpy(&state, dir->fsstuff, sizeof(state));
+    if (state.dt_offset_drive == -1) {
+        rc = ckdrv(dir->fc.dev, TRUE);
+        if (rc < 0)
+            return rc;
+        rc = fs_fat_first_in_directory((DND *)(intptr_t)dir->fc.index, "*.*", FAT_ALL_ATTR, &state);
+        if (rc < 0)
+            return rc == EFILNF ? ENMFIL : rc;
+    } else {
+        FCB *entry = ixsnext(&state);
+
+        if (!entry)
             return ENMFIL;
-        }
-
-        makbuf(f, &fat_readdir_pool[slot].dta);
-        fat_readdir_result(name, namelen, outattr, &fat_readdir_pool[slot].dta);
+        makbuf(entry, &state);
     }
+    if (size <= 0 || strlcpy(name, state.dt_fname, size) >= (size_t)size)
+        return ERANGE;
+    fat_readdir_result(&attr, &state);
+    rc = fat_xfs_entry(dir->fc.dev, &attr, out);
+    if (rc == E_OK) {
+        memcpy(dir->fsstuff, &state, sizeof(state));
+        dir->index++;
+    }
+    return rc;
+}
 
+static long _cdecl fat_xfs_closedir(DIR *dir)
+{
+    (void)dir; /* The directory cookie retains the only DND hold. */
     return E_OK;
 }
 
-static LONG fat_mediach(struct pfs_ops *fs, WORD drive)
+static long _cdecl fat_xfs_clone_dir(DIR *out, const DIR *source)
 {
-    (void)fs;
-    return Mediach(drive);
-}
+    LONG rc = fat_xfs_opendir(out, source->flags);
 
-/* Consume one independently acquired directory hold and any search cursor.
- * Media invalidation releases durable cookies before freeing the DND tree. */
-static void fat_release(PFSCOOKIE *fc)
-{
-    if (fc->pos == -1)
-    {
-        DND *dn = COOKIE_TO_DND(fc);
-        if (!dn || !dn->d_cookie_refs) panic("FAT directory cookie underflow");
-        dn->d_cookie_refs--;
-        fc->pos = 0;
-        fc->index = 0;
-    }
-    if (fc->aux > 0)
-    {
-        WORD slot = (WORD)(fc->aux - 1);
-
-        if ((slot >= 0) && (slot < CONF_PFS_MAX_SEARCHES))
-            fat_readdir_pool[slot].used = FALSE;
-        fc->aux = 0;
-    }
-}
-
-static BOOL fat_iterator_valid(const PFSCOOKIE *directory,LONG position)
-{
-    WORD slot;
-    if(position<=0 || position>CONF_PFS_MAX_SEARCHES) return FALSE;
-    slot=(WORD)(position-1);
-    return directory && directory->fs==&fat_pfs_ops && directory->pos==-1 &&
-        directory->aux==position && position>0 && position<=CONF_PFS_MAX_SEARCHES &&
-        fat_readdir_pool[slot].used;
-}
-static LONG fat_iterator_clone(const PFSCOOKIE *source,LONG position,PFSCOOKIE *out,LONG *cursor)
-{
-    WORD slot;
-    LONG error;
-    DND *directory=COOKIE_TO_DND(source);
-    if (!fat_iterator_valid(source,position)) return E_CHNG;
-    for(slot=0;slot<CONF_PFS_MAX_SEARCHES;slot++) if(!fat_readdir_pool[slot].used) break;
-    if(slot==CONF_PFS_MAX_SEARCHES) return ENHNDL;
-    error=fat_directory_cookie(directory,out);
-    if(error) return error;
-    memset(&fat_readdir_pool[slot].dta,0,sizeof(DTAINFO));
-    /* Logical FAT continuation fields only, never the source slot's owner. */
-    memcpy(&fat_readdir_pool[slot].dta,&fat_readdir_pool[position-1].dta,offsetof(DTAINFO,dt_fattr));
-    fat_readdir_pool[slot].used=TRUE;
-    out->aux=slot+1;*cursor=slot+1;
+    if (rc < 0)
+        return rc;
+    memcpy(out->fsstuff, source->fsstuff, offsetof(DTAINFO, dt_fattr));
+    out->index = source->index;
     return E_OK;
 }
-static LONG fat_iterator_close(PFSCOOKIE *directory,LONG position)
-{
-    (void)position;fat_release(directory);return E_OK;
-}
 
-struct pfs_ops fat_pfs_ops = {
-    fat_root,
-    fat_lookup,
-    fat_open,
-    fat_create,
-    fat_close,
-    fat_read,
-    fat_write,
-    fat_readdir,
-    fat_mkdir,
-    fat_rmdir,
-    fat_remove,
-    fat_rename,
-    fat_chattr,
-    fat_dfree,
-    fat_mediach,
-    fat_release,
-    TRUE            /* native_handles: fat_open()/fat_create() already
-                     * allocate a real sft[] slot - see fat_open()/
-                     * fat_create() and pfs_do_open()/pfs_do_create()
-                     * in fs/pfs.c. */,
-    NULL, NULL, fat_iterator_clone, fat_iterator_valid, fat_iterator_close,
-    NULL, NULL          /* native FAT handles provide readiness */
+static FILESYS fat_filesys = {
+    .root = fat_xfs_root,
+    .lookup = fat_xfs_lookup,
+    .getxattr = fat_xfs_getxattr,
+    .mkdir = fat_xfs_mkdir,
+    .rmdir = fat_xfs_rmdir,
+    .remove = fat_xfs_remove,
+    .rename = fat_xfs_rename,
+    .opendir = fat_xfs_opendir,
+    .readdir = fat_xfs_readdir,
+    .closedir = fat_xfs_closedir,
+    .dfree = fat_xfs_dfree,
+    .release = fat_xfs_release,
+    .dupcookie = fat_xfs_dup
 };
 
-#endif /* CONF_WITH_PLUGGABLE_FS */
+const struct ptos_xfs_mount *fat_xfs_backend(void)
+{
+    static struct ptos_xfs_mount mount;
+    static const struct ptos_xfs_extensions extensions = {
+        .version = PTOS_XFS_EXT_VERSION,
+        .size = sizeof(extensions),
+        .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DFREE_BY_DRIVE,
+        .clone_dir = fat_xfs_clone_dir,
+        .open_native = fat_xfs_open_native,
+        .attrib_by_name = fat_xfs_attrib,
+        .lookup_directory = fat_xfs_lookup_directory
+    };
 
-#if !CONF_WITH_PLUGGABLE_FS
+    if (!mount.driver && ptos_xfs_prepare_mount(&mount, &fat_filesys, &extensions) < 0)
+        panic("cannot prepare FAT XFS fallback");
+    return &mount;
+}
+
+DND *fat_xfs_cookie_directory(const XFS_DIRREF *cookie)
+{
+    return (DND *)(intptr_t)ptos_xfs_dir_cookie(cookie)->index;
+}
+
+#endif /* CONF_WITH_XFS */
+
+#if !CONF_WITH_XFS
 /*
  * contains_wildcard_characters - check for wildcard chars in specified string
  */
@@ -1091,66 +1097,46 @@ LONG fat_snext_path_at(DTAINFO *dt)
 LONG fat_getfree_path(LONG *buf, int drv)
 {
     WORD drive = drv ? (WORD)(drv - 1) : run->p_curdrv;
-    return fat_dfree(NULL, drive, (ULONG *)buf);
+    return fat_dfree(drive, (ULONG *)buf);
 }
 
 LONG fat_open_path(char *name, int mod)
 {
     DND *dn;
     const char *s;
-    PFSCOOKIE dir, out;
-    LONG rc;
 
     dn = findit(name, &s, 0);
     if (DND_IS_ERRCODE(dn))
         return (long)dn;
     if (!dn)
         return EFILNF;
-    dir.fs = NULL;
-    DND_TO_COOKIE(dn, &dir);
-    dir.pos = 0;
-    rc = fat_open(&dir, s, mod, &out);
-    if (rc < 0)
-        return rc;
-    return out.index;
+    return fat_open(dn, s, mod);
 }
 
 LONG fat_creat_path(char *name, char attr)
 {
     DND *dn;
     const char *s;
-    PFSCOOKIE dir, out;
-    LONG rc;
 
     dn = findit(name, &s, 0);
     if (DND_IS_ERRCODE(dn))
         return (long)dn;
     if (!dn)
         return EPTHNF;
-    dir.fs = NULL;
-    DND_TO_COOKIE(dn, &dir);
-    dir.pos = 0;
-    rc = fat_create(&dir, s, (UWORD)(UBYTE)attr, &out);
-    if (rc < 0)
-        return rc;
-    return out.index;
+    return fat_create(dn, s, (UWORD)(UBYTE)attr);
 }
 
 LONG fat_mkdir_path(char *s)
 {
     DND *dn;
     const char *sp;
-    PFSCOOKIE dir;
 
     dn = findit(s, &sp, 0);
     if (DND_IS_ERRCODE(dn))
         return (long)dn;
     if (!dn)
         return EPTHNF;
-    dir.fs = NULL;
-    DND_TO_COOKIE(dn, &dir);
-    dir.pos = 0;
-    return fat_mkdir(&dir, sp);
+    return fat_mkdir(dn, sp);
 }
 
 LONG fat_rmdir_path(char *p)
@@ -1168,15 +1154,15 @@ LONG fat_rmdir_path(char *p)
     return fat_rmdir_dnd(d);
 }
 
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
 LONG fat_chdir_path(char *path)
 {
-    return pfs_do_chdir(path); /* Dsetpath never selects the named drive. */
+    return xfs_do_chdir(path); /* Dsetpath never selects the named drive. */
 }
 #if CONF_WITH_CUIS || CONF_WITH_MULTITHREADING
 LONG fat_set_process_directory(char *path, PD *process)
 {
-    return pfs_set_process_directory(path, process);
+    return xfs_set_process_directory(path, process);
 }
 #endif
 #else
@@ -1240,12 +1226,12 @@ LONG fat_set_process_directory(char *path, PD *process)
 }
 #endif
 
-#endif /* CONF_WITH_PLUGGABLE_FS */
+#endif /* CONF_WITH_XFS */
 
 LONG fat_getdir_path(char *buf, int drv)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_getdir(buf, drv);
+#if CONF_WITH_XFS
+    return xfs_do_getdir(buf, drv);
 #else
     DND *p;
     int n;
@@ -1273,24 +1259,19 @@ LONG fat_unlink_path(char *name)
 {
     DND *dn;
     const char *s;
-    PFSCOOKIE dir;
 
     dn = findit(name, &s, 0);
     if (DND_IS_ERRCODE(dn))
         return (long)dn;
     if (!dn)
         return EFILNF;
-    dir.fs = NULL;
-    DND_TO_COOKIE(dn, &dir);
-    dir.pos = 0;
-    return fat_remove(&dir, s);
+    return fat_remove(dn, s);
 }
 
 LONG fat_chmod_path(char *p, int wrt, char mod)
 {
     DND *dn;
     const char *s;
-    PFSCOOKIE dir;
     UWORD attr = (UWORD)(UBYTE)mod;
     LONG rc;
 
@@ -1299,10 +1280,7 @@ LONG fat_chmod_path(char *p, int wrt, char mod)
         return (long)dn;
     if (!dn)
         return EPTHNF;
-    dir.fs = NULL;
-    DND_TO_COOKIE(dn, &dir);
-    dir.pos = 0;
-    rc = fat_chattr(&dir, s, wrt ? TRUE : FALSE, &attr);
+    rc = fat_chattr(dn, s, wrt ? TRUE : FALSE, &attr);
     if (rc < 0)
         return rc;
     return (long)(char)attr;
@@ -1312,7 +1290,6 @@ LONG fat_rename_path(char *p1, char *p2)
 {
     DND *dn1, *dn2;
     const char *s1, *s2;
-    PFSCOOKIE old, new;
     BOOL was_locked;
 
     dn1 = findit(p1, &s1, 0);
@@ -1329,12 +1306,6 @@ LONG fat_rename_path(char *p1, char *p2)
         return (long)dn2;
     if (!dn2)
         return EPTHNF;
-    old.fs = NULL;
-    DND_TO_COOKIE(dn1, &old);
-    old.pos = 0;
-    new.fs = NULL;
-    DND_TO_COOKIE(dn2, &new);
-    new.pos = 0;
-    return fat_rename(&old, s1, &new, s2);
+    return fat_rename(dn1, s1, dn2, s2);
 }
 #endif

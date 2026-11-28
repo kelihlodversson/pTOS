@@ -24,8 +24,8 @@
 #include "biosdefs.h"
 #include "bdosdefs.h"
 
-#if CONF_WITH_PLUGGABLE_FS
-#include "pfs.h"        /* PFSCOOKIE is embedded by value in FTAB below */
+#if CONF_WITH_XFS
+#include "../fs/xfs_namespace.h"
 #endif
 /* The structures that mirror on-disk records (FCB, DFD's three FCB fields)
  * are packed wherever LONG is aligned to 4: fsopnclo.c copies 10 bytes from
@@ -313,7 +313,7 @@ struct _dnd         /* directory node descriptor */
 
     long d_scan;        /*  current posn in dir for DND tree    */
     OFD  *d_files;      /* open files on this node              */
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_PROCESS_FILES
+#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     ULONG d_cookie_refs; /* independently owned FAT directory cookies */
 #endif
 }  ;
@@ -421,17 +421,13 @@ typedef struct
     LONG f_cleanup_first_error, f_cleanup_last_error;
     UWORD f_cleanup_state;
     BOOL f_close_busy, f_close_cleanup, f_close_staged;
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
     BOOL f_io_busy;
     UWORD f_open_mode;
 #endif
 #endif
-#if CONF_WITH_PLUGGABLE_FS
-    PFSCOOKIE f_pfs;    /* f_pfs.fs != NULL marks a handle owned by a
-                         * pluggable filesystem driver with no legacy OFD
-                         * of its own; see fs/pfs.c.  Embedded by value,
-                         * not a pointer, so there is nothing to allocate
-                         * or free alongside the slot itself. */
+#if CONF_WITH_XFS
+    XFS_FILE *f_xfs;     /* Native XFS description owned by this SFT slot. */
 #endif
 } FTAB;
 
@@ -446,6 +442,13 @@ typedef struct fs_handle {
 } FS_HANDLE;
 
 #include "fs_close.h"
+/* Readiness bits shared with filesystem providers. */
+#define FS_READY_READ     0x01
+#define FS_READY_WRITE    0x02
+#define FS_READY_PRIORITY 0x04
+#define FS_READY_ERROR    0x08
+#define FS_READY_HANGUP   0x10
+
 #if CONF_WITH_USER_ASPACE
 /* Retain an admitted file for I/O or readiness across callback boundaries.
  * Acquire before yielding, and revalidate before using a retained owner. */
@@ -459,7 +462,7 @@ LONG fs_reference_unpin(FS_FILE_REFERENCE *reference);
 
 #define GEMDOS_FCNTL  0x104
 #define GEMDOS_F_GETFL 3
-LONG xfcntl(WORD descriptor, UWORD command);
+LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command);
 
 /* Provider control with a kernel-owned buffer and an installed disk-error
  * scope. A provider may return a status or raise a normal disk error. */
@@ -468,11 +471,6 @@ LONG fs_file_ioctl(WORD descriptor, UWORD command, void *arg, ULONG size);
 /* Readiness is a level check on a retained file. The caller owns the
  * reference across registration and rechecks it after waking. A close
  * in progress reports EAGAIN so the waiter can retry the level check. */
-#define FS_READY_READ     0x01
-#define FS_READY_WRITE    0x02
-#define FS_READY_PRIORITY 0x04
-#define FS_READY_ERROR    0x08
-#define FS_READY_HANGUP   0x10
 LONG fs_reference_ready(const FS_FILE_REFERENCE *reference, UWORD events);
 #endif
 
@@ -650,6 +648,7 @@ long xmkdir(char *s);
 long xrmdir(char *p);
 long xchmod(char *p, WORD wrt, UBYTE mod);
 long ixsfirst(char *name, WORD att, DTAINFO *addr);
+LONG fs_fat_first_in_directory(DND *dn, const char *name, WORD att, DTAINFO *addr);
 #if CONF_WITH_EXEC_REPLACE
 void fs_exec_rekey_owner(PD *old, PD *new);
 #endif

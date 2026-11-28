@@ -5,7 +5,7 @@
 #define BIOSBIND_H
 #define Mediach(drive) ((void)(drive), 0L)
 #define Drvmap() 0L
-#include "../../fs/fatfs_pfs.c"
+#include "../../fs/fatfs.c"
 #include "../../bdos/process_files.h"
 static PD source_pd;
 PD *run=&source_pd;
@@ -84,17 +84,13 @@ void panic(const char *format,...) { (void)format;__builtin_trap(); }
 extern int printf(const char *,...);
 int main(void)
 {
-    PFSCOOKIE cookie,destination;
     LONG result;
-    memset(&cookie,0,sizeof(cookie));
     parent.d_ofd=&directory;
-    DND_TO_COOKIE(&parent,&cookie);
     source_files.snapshot=1;
-    DND_TO_COOKIE(&child,&destination);
-    result=fat_mkdir(&cookie,"DENIED");
+    result=fat_mkdir(&parent,"DENIED");
     printf("fat_mkdir: return=%ld, directory writes before descriptor admission rejection=%d\n",(long)result,writes);
     if (result!=EACCDN || writes || scans || deleted || released || late_opens) return 1;
-    result=fat_rename(&cookie,"SOURCE",&destination,"DEST");
+    result=fat_rename(&parent,"SOURCE",&child,"DEST");
     printf("fat_rename: return=%ld, directory writes/scans before admission rejection=%d/%d\n",(long)result,writes,scans);
     return result==EACCDN && writes==0 && !scans && !deleted && !released && !late_opens ? 0 : 1;
 }

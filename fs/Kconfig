@@ -5,35 +5,21 @@
 # option any later version.  See doc/license.txt for details.
 #
 
-menu "Pluggable filesystems"
+menu "Filesystems"
 
-config CONF_WITH_PLUGGABLE_FS
-	bool "Pluggable filesystem driver support"
-	depends on !ARCH_X86_64
+config CONF_WITH_XFS
+	bool "FreeMiNT XFS source compatibility for built-in drivers"
 	default n
 	help
-	  Routes GEMDOS filesystem calls (Fopen, Fread, Dsetpath, Fsfirst,
-	  ...) through a pluggable interface so a driver can expose a whole
-	  filesystem as a GEMDOS drive.  The built-in FAT filesystem keeps
-	  working either way: when off, the GEMDOS shims call fatfs_pfs.c's
-	  fat_*_path() entry points directly; when on, they call the pfs_do_*()
-	  helpers here, which dispatch through a per-drive vtable (with the
-	  FAT implementation available as fat_pfs_ops).  Say n unless a driver
-	  needs this.
+	  Route GEMDOS drive and file operations through native FILESYS and
+	  DEVDRV callbacks. Built-in FAT keeps its existing OFD and SFT
+	  ownership. With this option disabled, GEMDOS calls FAT directly.
+	  Drivers are statically linked and use native pointer widths and the
+	  XFS stack convention on m68k.
 
-	  Not offered on x86-64: fatfs_pfs.c's PFSCOOKIE-based directory/file
-	  cookies pack a DND* into a plain 32-bit LONG when this is off,
-	  spending the cookie's otherwise-unused "aux" field on the pointer's
-	  high 32 bits to make that exact on every arch. This build's cookies
-	  can't do the same, because aux already holds fat_readdir()'s
-	  search-pool-slot bookkeeping here -- so a 64-bit DND* would silently
-	  truncate. Revisit once fatfs_pfs.c's pluggable-mode cookie
-	  representation is made pointer-width-safe without losing that
-	  bookkeeping.
-
-config CONF_WITH_PLUGGABLE_FS_TEST
+config CONF_WITH_XFS_TEST
 	bool "Pluggable filesystem self-test driver"
-	depends on CONF_WITH_PLUGGABLE_FS
+	depends on CONF_WITH_XFS
 	default n
 	help
 	  Registers a tiny built-in in-memory filesystem driver exposing a
@@ -42,9 +28,9 @@ config CONF_WITH_PLUGGABLE_FS_TEST
 	  a real driver.  Development/test scaffolding only; say n unless
 	  you are testing the pluggable filesystem layer itself.
 
-config CONF_PFS_MAX_SEARCHES
+config CONF_XFS_MAX_SEARCHES
 	int "Maximum concurrent pluggable Fsfirst/Fsnext searches"
-	depends on CONF_WITH_PLUGGABLE_FS
+	depends on CONF_WITH_XFS
 	default 8
 	range 1 40
 	help
@@ -54,9 +40,9 @@ config CONF_PFS_MAX_SEARCHES
 	  bytes; raise this only if an application legitimately keeps many
 	  directory searches open at the same time.
 
-config CONF_PFS_MAX_CWD
+config CONF_XFS_MAX_CWD
 	int "Maximum cached pluggable current directories"
-	depends on CONF_WITH_PLUGGABLE_FS
+	depends on CONF_WITH_XFS
 	default 40
 	range 1 40
 	help
@@ -65,7 +51,7 @@ config CONF_PFS_MAX_CWD
 	  once - the pluggable-fs equivalent of the legacy dirtbl[]'s fixed
 	  NCURDIR (40) capacity. Each slot costs a path buffer plus a
 	  cookie, so lower this for a ROM/RAM-tight build that enables
-	  CONF_WITH_PLUGGABLE_FS but doesn't need the full legacy capacity;
+	  CONF_WITH_XFS but doesn't need the full legacy capacity;
 	  the default matches dirtbl[] so enabling pluggable fs support
 	  doesn't reduce this system limit.
 

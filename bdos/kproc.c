@@ -72,7 +72,7 @@ typedef struct {
     ULONG stamp;
     UBYTE state[offsetof(DTAINFO,dt_fattr)];
 #if CONF_WITH_PROCESS_FILES
-    DND *directory; /* independent legacy FAT hold; NULL for PFS */
+    DND *directory; /* independent legacy FAT hold; NULL for XFS */
 #endif
 } PROCESS_DTA_ENTRY;
 
@@ -3855,20 +3855,20 @@ static void dta_entry_close(KPROC *process,PROCESS_DTA_ENTRY *entry)
     VADDR address=entry->va;
     entry->va=0;entry->stamp=0;
     dta_directory_drop(entry);
-#if CONF_WITH_PLUGGABLE_FS
-    if(address) pfs_search_close(process,(DTAINFO *)(uintptr_t)address);
+#if CONF_WITH_XFS
+    if(address) xfs_search_close(process,(DTAINFO *)(uintptr_t)address);
 #else
     UNUSED(process);UNUSED(address);
 #endif
 }
-/* Authoritative invalidation bypasses snapshot admission. PFS closes its
+/* Authoritative invalidation bypasses snapshot admission. XFS closes its
  * exact owner separately; this removes only that owner's trusted witness. */
 void kproc_dta_invalidate(KPROC *process,const DTAINFO *address)
 {
     WORD i;
     if(!kproc_live_pd(process)) return;
     for(i=0;i<KPROC_DTAS;i++) if(process->dtas[i].va==(VADDR)(uintptr_t)address) {
-        if(process->dtas[i].directory) panic("PFS witness owns a FAT directory");
+        if(process->dtas[i].directory) panic("XFS witness owns a FAT directory");
         process->dtas[i].va=0;process->dtas[i].stamp=0;
     }
 }
@@ -3901,7 +3901,7 @@ static PROCESS_DTA_ENTRY *dta_entry(KPROC *process,VADDR address)
 }
 LONG kproc_search_fat_attach(PD *pd,DTAINFO *dta,DND *directory)
 {
-#if !CONF_WITH_PLUGGABLE_FS
+#if !CONF_WITH_XFS
     KPROC *process=kproc_find(pd);
     PROCESS_DTA_ENTRY *entry;
     if(!process || !process->aspace || process->dta!=dta ||
@@ -3916,19 +3916,19 @@ LONG kproc_search_fat_attach(PD *pd,DTAINFO *dta,DND *directory)
 #endif
     return E_OK;
 }
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
 static LONG search_prepare_guard(KPROC *source,KPROC *target,UQUAD ticket,
                                 DTAINFO **addresses,WORD count,WORD *prepared)
 {
     DISK_ERROR disk={0};
-    return DISK_CALL_ERROR(pfs_search_snapshot_prepare(source,target,ticket,addresses,count,prepared),&disk);
+    return DISK_CALL_ERROR(xfs_search_snapshot_prepare(source,target,ticket,addresses,count,prepared),&disk);
 }
 #endif
 LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,KPROC_SEARCH_SNAPSHOT **out)
 {
     KPROC_SEARCH_SNAPSHOT *draft;
     WORD i;
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
     WORD count=0;
     DTAINFO *addresses[KPROC_DTAS];
     LONG error;
@@ -3942,8 +3942,8 @@ LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,KPRO
         PROCESS_DTA_ENTRY *entry=&draft->entries[i],*original=&source->dtas[i];
         entry->va=original->va;entry->stamp=original->stamp;
         memcpy(entry->state,original->state,sizeof(entry->state));
-#if CONF_WITH_PLUGGABLE_FS
-        /* Trusted header bytes carry no PFS iterator/cleanup authority.
+#if CONF_WITH_XFS
+        /* Trusted header bytes carry no XFS iterator/cleanup authority.
          * Positions live in the independently cloned provider owner. */
         addresses[count++]=(DTAINFO *)(uintptr_t)entry->va;
 #else
@@ -3951,7 +3951,7 @@ LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,KPRO
         original->directory->d_cookie_refs++;entry->directory=original->directory;
 #endif
     }
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
     error=search_prepare_guard(source,target,ticket,addresses,count,&draft->provider_count);
     if(error) return error;
 #endif
@@ -3963,20 +3963,20 @@ BOOL kproc_search_snapshot_valid(const KPROC_SEARCH_SNAPSHOT *draft)
     if(!draft || draft->committed || draft->revoked || !kproc_live_pd(draft->source) || !kproc_live_pd(draft->target)) return FALSE;
     for(i=0;i<KPROC_DTAS;i++) {
         if(draft->target->dtas[i].va || draft->target->dtas[i].directory) return FALSE;
-#if !CONF_WITH_PLUGGABLE_FS
+#if !CONF_WITH_XFS
         if(draft->entries[i].va && (!draft->entries[i].directory || !draft->entries[i].directory->d_cookie_refs)) return FALSE;
 #endif
     }
-#if CONF_WITH_PLUGGABLE_FS
-    if(!pfs_search_snapshot_valid(draft->target,draft->ticket,draft->provider_count)) return FALSE;
+#if CONF_WITH_XFS
+    if(!xfs_search_snapshot_valid(draft->target,draft->ticket,draft->provider_count)) return FALSE;
 #endif
     return TRUE;
 }
 void kproc_search_snapshot_commit(KPROC_SEARCH_SNAPSHOT *draft)
 {
     if(!kproc_search_snapshot_valid(draft)) panic("unprepared PROCESS search commit");
-#if CONF_WITH_PLUGGABLE_FS
-    pfs_search_snapshot_commit(draft->target,draft->ticket,draft->provider_count);
+#if CONF_WITH_XFS
+    xfs_search_snapshot_commit(draft->target,draft->ticket,draft->provider_count);
 #endif
     memcpy(draft->target->dtas,draft->entries,sizeof(draft->entries));
     memset(draft->entries,0,sizeof(draft->entries));
@@ -3989,8 +3989,8 @@ void kproc_search_snapshot_end(KPROC_SEARCH_SNAPSHOT **handle)
     if(!handle || !(draft=*handle)) return;
     *handle=NULL;
     if(!draft->committed) {
-#if CONF_WITH_PLUGGABLE_FS
-        pfs_search_snapshot_abort(draft->target,draft->ticket);
+#if CONF_WITH_XFS
+        xfs_search_snapshot_abort(draft->target,draft->ticket);
 #endif
         for(i=0;i<KPROC_DTAS;i++) dta_directory_drop(&draft->entries[i]);
     }
@@ -4078,10 +4078,10 @@ void kproc_dta_save_from(PD *pd,const DTAINFO *address,const DTAINFO *dta)
     if(process_files_cache_begin(pd,&operation)) return;
     entry=dta_entry(process,(VADDR)(uintptr_t)address);
     if(!entry) {
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
         /* Fsfirst may already own an iterator at this address. Eviction can
          * retire the PROCESS before that iterator gains a cache witness. */
-        pfs_search_close(operation.owner,(DTAINFO *)address);
+        xfs_search_close(operation.owner,(DTAINFO *)address);
 #endif
         process_files_operation_end(&operation);return;
     }

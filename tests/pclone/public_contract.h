@@ -148,7 +148,7 @@ static void phase1_resource_matrix(struct ptos_clone_args good)
                      Fdelete("C:\\PCLABI.TMP") == 0,"resource-copy fixture once-only cleanup");
     ptest_assert_msg(Dcreate("C:\\PCLDIR") == 0 && Ddelete("C:\\PCLDIR\\") == 0,
                      "trailing-slash removal releases only its parent lookup cookie");
-#if defined(TEST_WITH_PLUGGABLE_FS)
+#if defined(TEST_WITH_XFS)
     ptest_assert_msg(Dcreate("C:\\PCLDIR") == 0 && Dsetpath("C:\\PCLDIR") == 0 &&
                      Ddelete("C:\\PCLDIR") == -36L && Ddelete("C:\\PCLDIR\\") == -36L,
                      "an independently retained CWD blocks removal with or without trailing slash");
@@ -500,7 +500,7 @@ static void test_public_contract(unsigned char *stack)
     result = pclone_trap(&good,32);
     phase1_finish(result,pid); /* retry after every failure */
     phase1_account("cross/retry",baseline);
-#if defined(TEST_WITH_IMAGE_POLICY_TEST)
+#if defined(TEST_WITH_PRIVATE_CLONE_TEST)
 #define PHASE1_SMALL_PROBE "IMAGEPOL.TOS"
 #else
 #define PHASE1_SMALL_PROBE "runtests.tos"
@@ -508,13 +508,17 @@ static void test_public_contract(unsigned char *stack)
 #if PCLONE_NESTED_CARRIER
     {
         static const char tail[] = "\017--abi-unmanaged";
+        long status;
+
         ptest_log_flush();
         /* Keep the unsupported-context probe small when the full optional
          * staging/ownership suite occupies m68k's bounded classic window.
          * Only a nested carrier execution is unmanaged (#1015). */
         pclone_nest_synchronous(1);
-        ptest_assert_msg(Pexec(0,PHASE1_SMALL_PROBE,tail,0) == 0,
-                         "nested synchronous launcher is not a managed THREAD");
+        status = Pexec(0,PHASE1_SMALL_PROBE,tail,0);
+        if (status)
+            printf("nested Pexec(0) ABI probe status: %ld\r\n", status);
+        ptest_assert_msg(status == 0, "nested synchronous launcher is not a managed THREAD");
         pclone_nest_synchronous(0);
     }
     phase1_account("nested",baseline);
@@ -557,7 +561,6 @@ static void test_public_contract(unsigned char *stack)
             conws("native anchored Pexec(0) child owns dependents: PASS\r\n");
     }
     phase1_account("anchored",baseline);
-#undef PHASE1_SMALL_PROBE
     {
         /* The image's own text must pass the native Pclone policy, from its
          * loader PROCESS, a CLONE_VM child and an orphan after the owner has
@@ -582,13 +585,7 @@ static void test_public_contract(unsigned char *stack)
                          Fclose(report) == 0,"prepare full unpublished orphan policy report");
         ptest_log_flush();
 #if defined(TEST_WITH_LEGACY_PEXEC) && defined(TEST_IS_PRG)
-        image = Pexec(3,
-#if defined(TEST_WITH_IMAGE_POLICY_TEST)
-                      "C:\\IMAGEPOL.TOS",
-#else
-                      "C:\\RUNTESTS.TOS",
-#endif
-                      tail,0);
+        image = Pexec(3,"C:\\" PHASE1_SMALL_PROBE,tail,0);
         ptest_assert_msg(image > 0,"stage a PRG in loader-owned memory");
         child = image > 0 ? Pexec(106,0,(void *)image,0) : 0;
 #else
@@ -604,6 +601,7 @@ static void test_public_contract(unsigned char *stack)
             if ((status >> 16) == child && !(status & 65535)) phase1_policy_observe(child);
         }
     }
+#undef PHASE1_SMALL_PROBE
     phase1_account("staged",baseline);
     phase1_resource_matrix(good);
     phase1_account("resources",baseline);

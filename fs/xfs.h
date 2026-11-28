@@ -1,0 +1,90 @@
+/* GPL version 2 or later. See doc/license.txt. */
+#ifndef XFS_XFS_H
+#define XFS_XFS_H
+
+#include "xfs_namespace.h"
+#include "ptos_xfs.h"
+
+#define PTOS_XFS_EXT_VERSION 1
+
+#define XFS_IFMT      0170000
+#define XFS_IFDIR     0040000
+#define XFS_IFREG     0100000
+#define XFS_DENY_NONE 0x0040
+#define XFS_CREAT     0x0200
+#define XFS_TRUNC     0x0400
+
+/* Optional GEMDOS compatibility policies for built-in drivers. */
+#define PTOS_XFS_LEGACY_OPEN          0x0001
+#define PTOS_XFS_UNSIGNED_DOS_FIELDS 0x0002
+#define PTOS_XFS_NO_DOS_ATTRIB        0x0004
+#define PTOS_XFS_DFREE_BY_DRIVE       0x0008 /* dfree consumes only fc.dev */
+#define PTOS_XFS_EXT_FLAGS            0x000f
+
+/* Optional pTOS services outside the upstream vtables. A provider's
+ * clone_dir gets a fresh owned fc in dst. On failure it must leave no
+ * iterator state to close. ready is a nonblocking level query. */
+struct ptos_xfs_extensions {
+    UWORD version;
+    UWORD size;
+    long _cdecl (*clone_dir)(DIR *dst, const DIR *src);
+    long _cdecl (*ready)(const FILEPTR *, UWORD events);
+    long _cdecl (*ioctl)(FILEPTR *, UWORD command, void *buffer, ULONG size);
+    long _cdecl (*ioctl_spec)(const FILEPTR *, UWORD command, XFS_IOCTL_SPEC *);
+    UWORD flags;
+    /* Built-in providers can publish an existing native GEMDOS handle.
+     * A successful open transfers exactly one handle to the caller. */
+    long _cdecl (*open_native)(fcookie *, const char *, UWORD mode, UWORD attr, BOOL create);
+    long _cdecl (*attrib_by_name)(fcookie *, const char *, BOOL set, UWORD *);
+    /* A native directory walk resolves the entire GEMDOS path. */
+    long _cdecl (*lookup_directory)(fcookie *, const char *, fcookie *);
+};
+
+/* Mounted driver and extension metadata stay live while the drive is mounted. */
+struct ptos_xfs_mount {
+    FILESYS *driver;
+    const struct ptos_xfs_extensions *extensions;
+};
+
+struct xfs_file {
+    FILEPTR fp;
+    const struct ptos_xfs_extensions *extensions;
+};
+
+LONG xfs_register_drive(WORD drive, const struct ptos_xfs_mount *mount);
+LONG xfs_root(const struct ptos_xfs_mount *, WORD, XFS_DIRREF *);
+LONG xfs_lookup_dir(const XFS_DIRREF *, const char *, XFS_DIRREF *);
+void xfs_release_directory(XFS_DIRREF *);
+LONG xfs_close_directory(XFS_DIRREF *);
+LONG xfs_readdir(XFS_DIRREF *, char *, int, XFS_DOS_ATTR *);
+BOOL xfs_directory_opened(const XFS_DIRREF *);
+LONG xfs_clone_directory(const XFS_DIRREF *, XFS_DIRREF *);
+LONG xfs_mkdir(XFS_DIRREF *, const char *);
+LONG xfs_rmdir(XFS_DIRREF *, const char *);
+LONG xfs_remove(XFS_DIRREF *, const char *);
+LONG xfs_rename(XFS_DIRREF *, const char *, XFS_DIRREF *, const char *);
+LONG xfs_chattr(XFS_DIRREF *, const char *, BOOL, UWORD *);
+LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
+
+/* On success, either transfers a new file description in out, or returns
+ * a live native FAT handle with out left empty. */
+LONG xfs_open(XFS_DIRREF *, const char *, UWORD, UWORD, BOOL, XFS_FILE **);
+LONG xfs_close_file(XFS_FILE *);
+LONG xfs_read(XFS_FILE *, LONG, UBYTE *);
+LONG xfs_write(XFS_FILE *, LONG, const UBYTE *);
+LONG xfs_seek(XFS_FILE *, LONG, WORD);
+LONG xfs_fstat(XFS_FILE *, XFS_DOS_ATTR *);
+LONG xfs_ready(const XFS_FILE *, UWORD);
+LONG xfs_ioctl(XFS_FILE *, UWORD, void *, ULONG);
+LONG xfs_ioctl_spec(const XFS_FILE *, UWORD, XFS_IOCTL_SPEC *);
+
+FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT);
+void *ptos_xfs_alloc(ulong);
+void ptos_xfs_free(void *);
+fcookie *ptos_xfs_dir_cookie(const XFS_DIRREF *);
+LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *, FILESYS *,
+                            const struct ptos_xfs_extensions *);
+LONG ptos_xfs_mount_drive(WORD, struct ptos_xfs_mount *, FILESYS *,
+                          const struct ptos_xfs_extensions *);
+
+#endif

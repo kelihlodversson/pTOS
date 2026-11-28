@@ -114,14 +114,14 @@ jobs:
         run: X32CC=gcc-13 sh tools/check-publication-receipt-layout.sh x32
       - name: Execution cleanup guard ownership
         run: /tmp/elf-shared-venv/bin/python tools/test-cleanup-guard.py
-      - name: Test PROCESS-owned PFS directory preparation and FAT cache lifetime
+      - name: Test PROCESS-owned XFS directory preparation and FAT cache lifetime
         run: |
           /tmp/elf-shared-venv/bin/python tools/test-process-search.py
           HOSTCC='gcc-13 -D_FORTIFY_SOURCE=3 -fstack-protector-strong' /tmp/elf-shared-venv/bin/python tools/test-process-search.py
           ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/elf-shared-venv/bin/python tools/test-process-search.py --sanitize
-          /tmp/elf-shared-venv/bin/python tools/test-process-directory-pfs.py
-          HOSTCC="gcc-13 -D_FORTIFY_SOURCE=3 -fstack-protector-strong" /tmp/elf-shared-venv/bin/python tools/test-process-directory-pfs.py
-          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/elf-shared-venv/bin/python tools/test-process-directory-pfs.py --sanitize
+          /tmp/elf-shared-venv/bin/python tools/test-process-directory-xfs.py
+          HOSTCC="gcc-13 -D_FORTIFY_SOURCE=3 -fstack-protector-strong" /tmp/elf-shared-venv/bin/python tools/test-process-directory-xfs.py
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/elf-shared-venv/bin/python tools/test-process-directory-xfs.py --sanitize
       - name: Test regression worker log preservation
         run: python3 tools/test-testlib-log.py
       - name: Test clone ABI layout and pointer decoding
@@ -524,11 +524,11 @@ jobs:
         include:
           - {arch: x86_64, machine: pc-x86_64, fs: fat, qemu: qemu-system-x86}
           - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
-          - {arch: arm, machine: virt-arm-aspace, fs: pfs, qemu: qemu-system-arm}
+          - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: pfs, qemu: qemu-system-misc}
+          - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, loader: prg-only, qemu: qemu-system-misc}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: pfs, loader: prg-only, qemu: qemu-system-misc}
+          - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, loader: prg-only, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -553,7 +553,7 @@ jobs:
           PROCESS_FILES_TEST: '1'
           PROCESS_FILES_FS: ${{ matrix.fs }}
           # This m68k profile uses the small nested probe to fit the classic window.
-          FPOLL_PROVIDER_TEST: ${{ matrix.arch == 'm68k' && matrix.fs == 'pfs' && matrix.loader != 'prg-only' && '1' || '0' }}
+          FPOLL_PROVIDER_TEST: ${{ matrix.arch == 'm68k' && matrix.fs == 'xfs' && matrix.loader != 'prg-only' && '1' || '0' }}
         run: tools/ci-regression.sh "${{ matrix.machine }}"
 
   process-files:
@@ -564,10 +564,11 @@ jobs:
       matrix:
         include:
           - {arch: x86_64, machine: pc-x86_64, fs: fat, qemu: qemu-system-x86 ovmf}
+          - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86 ovmf}
           - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
-          - {arch: arm, machine: virt-arm-aspace, fs: pfs, qemu: qemu-system-arm}
+          - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: pfs, qemu: qemu-system-misc}
+          - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -586,7 +587,7 @@ jobs:
           EXEC_HANDOFF_TEST: '1'
           PROCESS_FILES_TEST: '1'
           PROCESS_FILES_FS: ${{ matrix.fs }}
-          FPOLL_PROVIDER_TEST: ${{ matrix.arch == 'arm' && matrix.fs == 'pfs' && '1' || '0' }}
+          FPOLL_PROVIDER_TEST: ${{ matrix.arch != 'm68k' && matrix.fs == 'xfs' && '1' || '0' }}
           REGRESSION_RAW_DISK: '1'
         run: tools/ci-group.sh --names "${{ matrix.machine }}" tools/ci-regression.sh
 
@@ -599,9 +600,9 @@ jobs:
         include:
           - {arch: x86_64, machine: pc-x86_64, fs: fat, qemu: qemu-system-x86 ovmf}
           - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
-          - {arch: arm, machine: virt-arm-aspace, fs: pfs, qemu: qemu-system-arm}
+          - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: pfs, qemu: qemu-system-misc}
+          - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -708,9 +709,9 @@ jobs:
         include:
           - {arch: x86_64, machine: pc-x86_64, fs: fat, qemu: qemu-system-x86 ovmf}
           - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
-          - {arch: arm, machine: virt-arm-aspace, fs: pfs, qemu: qemu-system-arm}
+          - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: pfs, qemu: qemu-system-misc}
+          - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -889,7 +890,7 @@ jobs:
         include:
           # 68k compatibility only (#1018)
           - { arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc }
-          - { arch: m68k, machine: virt-m68k-aspace, fs: pfs, qemu: qemu-system-misc }
+          - { arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc }
     steps:
       - uses: actions/checkout@v4
         with:

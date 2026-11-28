@@ -47,4 +47,4 @@ CONF_WITH_AES=n
 # CONF_WITH_VIRTIO_9P) - lets CI build and boot-test a QEMU
 # virtio-9p-device host directory as drive Q: (see #157). No effect
 # without a matching -fsdev/-device on the QEMU command line.
-CONF_WITH_PLUGGABLE_FS=y
+CONF_WITH_XFS=y
