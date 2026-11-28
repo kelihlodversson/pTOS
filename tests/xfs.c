@@ -13,6 +13,7 @@ PD *run = &owner;
 static unsigned allocations;
 static BOOL fail_alloc;
 static unsigned created_mode;
+static long large_file_size;
 #if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE test_disk_error;
 FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
@@ -173,6 +174,46 @@ static void test_recreate_attributes(XFS_DIRREF *dir)
           !node_refs[2] && allocations == before);
 }
 
+static long _cdecl stat_large_file(fcookie *cookie, XATTR *attr)
+{
+    long rc = test_stat(cookie, attr);
+
+    if (rc == E_OK)
+        attr->size = large_file_size;
+    return rc;
+}
+
+static long _cdecl read_last_byte(FILEPTR *file, char *buffer, long size)
+{
+    if (!size)
+        return 0;
+    CHECK(file->pos == INT32_MAX - 1 && size == 1);
+    *buffer = 'z';
+    file->pos++;
+    return 1;
+}
+
+static void test_read_at_position_limit(XFS_DIRREF *dir)
+{
+    XFS_FILE *file;
+    UBYTE buffer[] = {0, 'x'};
+
+    CHECK(xfs_open(dir, "DATA.TXT", RO_MODE, 0, FALSE, &file) == E_OK);
+    test_driver.getxattr = stat_large_file;
+    data_device.read = read_last_byte;
+    large_file_size = INT32_MAX;
+    file->fp.pos = INT32_MAX - 1;
+    CHECK(xfs_read(file, 2, buffer) == 1);
+    CHECK(buffer[0] == 'z' && buffer[1] == 'x');
+    CHECK(file->fp.pos == INT32_MAX && xfs_read(file, 1, buffer) == 0);
+    large_file_size = (long)INT32_MAX + 1;
+    CHECK(xfs_read(file, 0, buffer) == 0 && xfs_read(file, 1, buffer) == ERANGE);
+    CHECK(file->fp.pos == INT32_MAX);
+    CHECK(xfs_close_file(file) == E_OK);
+    data_device.read = test_read;
+    test_driver.getxattr = test_stat;
+}
+
 int main(void)
 {
     XFS_DIRREF root, dir, child;
@@ -201,6 +242,7 @@ int main(void)
     test_driver.creat = NULL;
 
     test_recreate_attributes(&dir);
+    test_read_at_position_limit(&dir);
 
     open_error = EWRITF;
     CHECK(xfs_open(&dir, "DATA.TXT", RO_MODE, 0, FALSE, &file) == EWRITF);

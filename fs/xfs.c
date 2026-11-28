@@ -493,12 +493,26 @@ LONG xfs_read(XFS_FILE *description, LONG len, UBYTE *buf)
 {
     FILEPTR *file = &description->fp;
     LONG pos = file->pos;
+    LONG available;
     long result;
 
     if ((file->flags & MODE_FAC) == WO_MODE || !file->dev->read)
         return EACCDN;
-    if (len < 0 || pos < 0 || len > INT32_MAX - pos)
+    if (len < 0 || pos < 0)
         return ERANGE;
+    available = INT32_MAX - pos;
+    if (len > available) {
+        /* Keep the driver's cursor representable and report EOF at the limit. */
+        if (!available) {
+            XFS_DOS_ATTR attr;
+            LONG rc = xfs_fstat(description, &attr);
+
+            if (rc < 0)
+                return rc;
+            return attr.size <= (ULONG)pos ? 0 : ERANGE;
+        }
+        len = available;
+    }
     result = file->dev->read(file, (char *)buf, len);
     return xfs_transfer_result(file, result, pos, len);
 }
