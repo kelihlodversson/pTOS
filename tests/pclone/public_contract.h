@@ -561,7 +561,6 @@ static void test_public_contract(unsigned char *stack)
             conws("native anchored Pexec(0) child owns dependents: PASS\r\n");
     }
     phase1_account("anchored",baseline);
-#undef PHASE1_SMALL_PROBE
     {
         /* The image's own text must pass the native Pclone policy, from its
          * loader PROCESS, a CLONE_VM child and an orphan after the owner has
@@ -586,13 +585,7 @@ static void test_public_contract(unsigned char *stack)
                          Fclose(report) == 0,"prepare full unpublished orphan policy report");
         ptest_log_flush();
 #if defined(TEST_WITH_LEGACY_PEXEC) && defined(TEST_IS_PRG)
-        image = Pexec(3,
-#if defined(TEST_WITH_IMAGE_POLICY_TEST)
-                      "C:\\IMAGEPOL.TOS",
-#else
-                      "C:\\RUNTESTS.TOS",
-#endif
-                      tail,0);
+        image = Pexec(3,"C:\\" PHASE1_SMALL_PROBE,tail,0);
         ptest_assert_msg(image > 0,"stage a PRG in loader-owned memory");
         child = image > 0 ? Pexec(106,0,(void *)image,0) : 0;
 #else
@@ -608,6 +601,7 @@ static void test_public_contract(unsigned char *stack)
             if ((status >> 16) == child && !(status & 65535)) phase1_policy_observe(child);
         }
     }
+#undef PHASE1_SMALL_PROBE
     phase1_account("staged",baseline);
     phase1_resource_matrix(good);
     phase1_account("resources",baseline);
