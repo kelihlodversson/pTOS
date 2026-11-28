@@ -80,16 +80,16 @@ static void test_fat_directory_and_ofd(void)
         ptest_assert_msg(bound == 0, "bind the native FAT handle as standard input");
         alias = bound == 0 ? Fdup(0) : -1;
         ptest_assert_msg(alias >= 0, "duplicate the native FAT standard handle");
+        if (alias >= 0)
+            ptest_assert_msg(Fread((short)fd, 1, &byte) == 1 && byte == 'a',
+                             "read the first byte through the original FAT handle");
+        ptest_assert_msg(Fclose((short)fd) == 0, "release the original FAT handle");
         if (alias >= 0) {
-            ptest_assert_msg(Fread((short)fd, 1, &byte) == 1 && byte == 'a' &&
-                             Fclose((short)fd) == 0 &&
-                             Fread((short)alias, 1, &byte) == 1 && byte == 'b' &&
+            ptest_assert_msg(Fread((short)alias, 1, &byte) == 1 && byte == 'b' &&
                              Fdatime(&readback, (short)alias, 0) == 0 &&
                              readback.date == stamp.date && readback.time == stamp.time,
                              "the alias survives close with the same cursor and timestamp");
             ptest_assert_msg(Fclose((short)alias) == 0, "release the final FAT handle");
-        } else {
-            Fclose((short)fd);
         }
         if (bound == 0) {
             Fclose(0);
