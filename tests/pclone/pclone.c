@@ -2292,7 +2292,7 @@ void pclone_run_unmanaged_tests(void)
 #if defined(TEST_WITH_FPOLL_TIME64)
 #include "fpoll_time64.h"
 #endif
-#if defined(TEST_WITH_XFS)
+#if defined(TEST_WITH_XFS_TEST)
 #include "xfs_bridge.h"
 #endif
 void pclone_run_managed_tests(void);
@@ -2301,7 +2301,7 @@ void pclone_run_managed_tests(void)
 #if defined(TEST_WITH_FPOLL_TIME64)
     test_fpoll_time64();
 #endif
-#if defined(TEST_WITH_XFS)
+#if defined(TEST_WITH_XFS_TEST)
     test_xfs_bridge();
 #if defined(TEST_WITH_FPOLL_TIME64)
     test_xfs_ioctl();
