@@ -97,6 +97,16 @@ static void injected(unsigned kind, unsigned stage, long expected)
 {
     injected_target(EXEC200_TARGET, kind, stage, expected);
 }
+/* Both loaders can materialize tables for temporary supervisor borrows in
+ * the caller's address space. Warm each path before the exact baseline. */
+static void warm_replacement(void)
+{
+    injected(2, 10, -39L);
+#ifdef TEST_IS_PRG
+    injected_target("EXEC200.TOS", 2, 10, -39L);
+#endif
+}
+
 /* The last program of the chain, after the companion execs the subject. */
 static void final_program(const char *argument)
 {
@@ -173,7 +183,7 @@ static void clone_entry(void *argument)
     if (original.pid != (unsigned long)Pgetpid()) fail("clone PID", Pgetpid());
     descriptor = Fcreate("EXEC200C.TMP", 0);
     if (descriptor < 0) fail("clone descriptor", descriptor);
-    injected(2, 10, -39L);
+    warm_replacement();
     snapshot(&before);
     baseline = 1;
     failures();
@@ -249,12 +259,7 @@ int main(int argc, char **argv)
     if (original.pid != (unsigned long)Pgetpid()) fail("initial PID", Pgetpid());
     descriptor = Fcreate("EXEC200.TMP", 0);
     if (descriptor < 0) fail("descriptor open", descriptor);
-    /* Warm every allocation cache a successful preparation touches, then
-     * take the baseline every later failure is compared against. */
-    injected(2, 10, -39L);
-#ifdef TEST_IS_PRG
-    injected_target("EXEC200.TOS", 2, 10, -39L);
-#endif
+    warm_replacement();
 #if defined(TEST_WITH_PRIVATE_CLONE_TEST)
     if (!nested) {
         /* The clone's stack is this program's first Malloc block: grow the

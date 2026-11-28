@@ -2138,7 +2138,9 @@ PREEMPT.TOS: $(TEST_STARTUP) obj/preempt_image.o obj/preempt_registers.o obj/pre
 endif
 TOCLEAN += PREEMPT.TOS
 
-ifeq ($(and $(CONF_WITH_IMAGE_POLICY_TEST),$(CONF_WITH_PRIVATE_CLONE_TEST),$(CONF_WITH_PRIVATE_CLONE)),y)
+# The small companion also exercises launch context on descriptor profiles
+# that leave the optional image-policy tests disabled.
+ifeq ($(and $(CONF_WITH_PRIVATE_CLONE_TEST),$(CONF_WITH_PRIVATE_CLONE)),y)
 TEST_IMAGE_POLICY_FILES = IMAGEPOL.TOS
 obj/image_policy_native.o: tests/pclone/image_policy_native.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@

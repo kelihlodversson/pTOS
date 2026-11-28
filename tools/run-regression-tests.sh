@@ -5,9 +5,9 @@
 # Usage: run-regression-tests.sh <virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace|pc-x86_64|raspi2b|raspi2b-aspace> [timeout-seconds]
 #
 # Expects the matching configuration to be built and `make test-dir` to have
-# collected test programs into test-dir/. The virt boards use QEMU's FAT
-# directory driver. x32 uses a real FAT disk image (dosfstools and mtools)
-# so unlink lifetimes and shutdown writes are checked on block storage:
+# collected test programs into test-dir/. CI uses raw FAT disk images
+# (dosfstools and mtools) for unlink lifetime and shutdown checks. The virt
+# and Pi boards also support QEMU vvfat for local runs:
 #
 #   virt-arm     virt-arm-cli_defconfig       virt-arm.elf    qemu-system-arm
 #   virt-m68k    virt-m68k-cli-elf_defconfig  virt-m68k.elf   qemu-system-m68k
@@ -322,6 +322,19 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         fi
     fi
     case $machine in
+    raspi2b | raspi2b-aspace)
+        if [ "$raw_disk" = 1 ]; then
+            # 32 MiB: an SD card has to be a power of two in size
+            disk_image=$work/disk-$label.img
+            "$tools/mkhdisk.sh" "$disk_image" 33554432 "$disk"/* >"$work/image-$label.log" 2>&1 ||
+                die "cannot create regression disk" "disk creation failed"
+            sd="if=sd,format=raw,file=$disk_image"
+        else
+            sd="if=sd,driver=raw,size=256M,file.driver=vvfat,file.dir=$disk,file.rw=on"
+        fi
+        ;;
+    esac
+    case $machine in
     virt-arm | virt-m68k | virt-m68k-mmu | virt-m68k-aspace)
         if [ "$machine" = virt-arm ]; then
             set -- qemu-system-arm -M virt,highmem=off -cpu cortex-a7 -m 128 \
@@ -375,15 +388,6 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         rm -f "$work/in"
         mkfifo "$work/in"
         exec 3<>"$work/in"
-        if [ "$raw_disk" = 1 ]; then
-            # 32 MiB: an SD card has to be a power of two in size
-            disk_image=$work/disk-$label.img
-            "$tools/mkhdisk.sh" "$disk_image" 33554432 "$disk"/* >"$work/image-$label.log" 2>&1 ||
-                die "cannot create regression disk" "disk creation failed"
-            sd="if=sd,format=raw,file=$disk_image"
-        else
-            sd="if=sd,driver=raw,size=256M,file.driver=vvfat,file.dir=$disk,file.rw=on"
-        fi
         qemu-system-arm -M raspi2b -bios "$top/kernel7.img" \
             -drive "$sd" \
             -d guest_errors -serial stdio -display none -monitor none \
@@ -397,9 +401,8 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
     raspi2b)
         # the desktop, with the console on the UART too (rpi2_defconfig);
         # emudesk.inf's autorun line starts runtests.tos, whose output is the log.
-        # The SD card has to be a power of two in size: vvfat gets a window of 256M
         qemu-system-arm -M raspi2b -bios "$top/kernel7.img" \
-            -drive if=sd,driver=raw,size=256M,file.driver=vvfat,file.dir="$disk",file.rw=on \
+            -drive "$sd" \
             -d guest_errors -serial file:"$log" -display none -monitor none \
             >"${log%.log}.qemu" 2>&1 &
         qemu_pid=$!

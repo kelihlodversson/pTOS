@@ -196,7 +196,9 @@ if [ "${SHARED_VM_PEXEC:-0}" = 1 ]; then
 fi
 make $make_args test-dir
 
-tools/run-regression-tests.sh "$script_machine"
+# Directory mutation tests require actual FAT sectors. QEMU vvfat can abort
+# while checking directory consistency on writable host-backed images.
+REGRESSION_RAW_DISK="${REGRESSION_RAW_DISK:-1}" tools/run-regression-tests.sh "$script_machine"
 
 if [ "$pmmu_check" = true ]; then
     if ! tools/test-pmmu-check.sh virt-m68k.elf; then
