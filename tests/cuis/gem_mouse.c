@@ -38,9 +38,12 @@ int main(int argc, char **argv, char **envp)
         window = wind_create(0,0,0,300,300);
         VERIFY(window > 0 && wind_open(window,200,200,50,50) == 1);
         VERIFY(wind_update(BEG_MCTRL|NO_BLOCK) == 0);
+        /* Keep the display locked until the mouse owner has tested contention. */
+        VERIFY(wind_update(BEG_UPDATE) == 1);
         message[0] = 900; message[1] = id; message[3] = window;
         VERIFY(appl_write(parent,16,message) == 1);
         VERIFY(control_message(message) == 1 && message[0] == 1);
+        VERIFY(wind_update(END_UPDATE) == 1);
         message[0] = 901; message[1] = id;
         VERIFY(appl_write(parent,16,message) == 1);
         VERIFY(mt_wind_update(BEG_MCTRL,&global) == 1 && input(&global));
@@ -58,10 +61,12 @@ int main(int argc, char **argv, char **envp)
     peer = message[1];
     VERIFY(peer > 0 && appl_find((const char *)(uintptr_t)(0xfffe0000UL | (UWORD)peer)) == child);
     VERIFY(wind_get(0,WF_TOP,&top,&owner,&below,&spare) == 1 && top == message[3] && owner == peer);
-    VERIFY(wind_update(BEG_UPDATE) == 1 && wind_update(END_UPDATE) == 1);
+    /* Waiting for the child's display lock while holding the mouse would deadlock. */
+    VERIFY(wind_update(BEG_UPDATE) == 0);
     message[0] = 1; message[1] = id;
     VERIFY(appl_write(peer,16,message) == 1);
     VERIFY(control_message(message) == 1 && message[0] == 901);
+    VERIFY(wind_update(BEG_UPDATE) == 1 && wind_update(END_UPDATE) == 1);
     VERIFY(appl_yield() == 1 && appl_read(APR_NOWAIT,16,message) == 0);
     VERIFY(wind_update(END_MCTRL) == 1);
     VERIFY(appl_yield() == 1 && appl_read(APR_NOWAIT,16,message) == 0);
