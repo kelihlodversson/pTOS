@@ -17,7 +17,7 @@ LONG drvbits;
 static UBYTE parent_dirs[NUMCURDIR], child_dirs[NUMCURDIR], grandchild_dirs[NUMCURDIR];
 static unsigned char live[4096];
 static BOOL release_reentry, removing;
-static unsigned acquired, released;
+static unsigned acquired, released, heap_objects;
 static LONG lookup_error;
 static unsigned fault_kind, root_calls;
 static LONG fault_code;
@@ -36,8 +36,23 @@ static FILESYS model_fs;
 static struct ptos_xfs_mount model_mount;
 const struct ptos_xfs_mount *fat_xfs_backend(void) { return &model_mount; }
 
-void *kalloc(ULONG size) { return malloc(size); }
-void kfree(void *memory) { free(memory); }
+void *kalloc(ULONG size)
+{
+    void *memory = malloc(size);
+
+    if (memory)
+        heap_objects++;
+    return memory;
+}
+
+void kfree(void *memory)
+{
+    if (memory) {
+        CHECK(heap_objects);
+        heap_objects--;
+        free(memory);
+    }
+}
 WORD kproc_pid(PD *process) { CHECK(process == run); return 7; }
 UBYTE *kproc_curdir(PD *process)
 {
@@ -165,6 +180,7 @@ static const struct ptos_xfs_extensions model_extensions = {
 static void check_disk_cleanup(unsigned kind, LONG code)
 {
     const unsigned baseline=acquired-released;
+    const unsigned heap_baseline = heap_objects;
     UBYTE directories[NUMCURDIR];
     FS_ERROR_SCOPE enclosing;
     DTAINFO dta;
@@ -194,6 +210,7 @@ static void check_disk_cleanup(unsigned kind, LONG code)
     CHECK(acquired-released == baseline-(kind==14 ? 1U:0U) &&
           !memcmp(directories,parent_dirs,sizeof(directories)));
     CHECK(!xfs_searches[0].owner && !xfs_searches[0].proc);
+    CHECK(heap_objects == heap_baseline - (kind == 14 ? 1U : 0U));
     fault_kind=0;
     fs_error_scope_restore(enclosing);
 }
@@ -313,6 +330,7 @@ int main(void)
     CHECK(xfs_do_open("C:\\A", RW_MODE) == ENHNDL && acquired == released);
     CHECK(xfs_do_create("C:\\A", 0) == ENHNDL && acquired == released);
     CHECK(unpublished_closes == 2 && unpublished_releases == 2 && !sft[0].f_own);
+    CHECK(!heap_objects);
     __builtin_printf("Failed XFS file publication releases its driver cookie after consuming close returns an error: PASS\n");
     __builtin_printf("Production XFS child CWD: isolation, shared ownership, full-table rollback cookie reclamation and disk-error unwind: PASS\n");
     return 0;
