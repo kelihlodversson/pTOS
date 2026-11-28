@@ -33,23 +33,32 @@
 
 void test_fseek_rewind(void);
 
+static long save_fat_cwd(char *path)
+{
+    long rc;
+
+    strcpy(path, "C:\\");
+    rc = Dgetpath(path + 3, 3);
+    if (!rc && path[3] == '\\')
+        memmove(path + 2, path + 3, strlen(path + 3) + 1);
+    return rc;
+}
+
 static void test_fat_directory_and_ofd(void)
 {
     static const char directory[] = "C:\\FATXFS";
     static const char file[] = "C:DATA.TXT";
-    char saved[128] = "C:\\";
+    char saved[3 + 128];
     char byte;
     _DISKINFO disk;
     _DOSTIME stamp, readback;
     _DTA entry, *original = (_DTA *)Fgetdta();
     long fd, alias, standard, bound;
 
-    if (Dgetpath(saved + 2, 3) || Dcreate(directory)) {
+    if (save_fat_cwd(saved) || Dcreate(directory)) {
         ptest_fail("prepare the FAT directory and record its parent CWD");
         return;
     }
-    if (!saved[2])
-        saved[2] = '\\';
     if (Dsetpath(directory)) {
         ptest_fail("enter the newly created FAT directory");
         Ddelete(directory);
@@ -98,6 +107,26 @@ static void test_fat_directory_and_ofd(void)
     }
     ptest_assert_msg(Dsetpath(saved) == 0 && Ddelete(directory) == 0,
                      "release the FAT CWD hold and remove its directory");
+}
+
+static void test_fat_from_nonroot_cwd(void)
+{
+    static const char parent[] = "C:\\FATPAR";
+    char original[3 + 128], current[3 + 128];
+
+    if (save_fat_cwd(original) || Dcreate(parent)) {
+        ptest_fail("prepare a non-root FAT CWD");
+        return;
+    }
+    if (Dsetpath(parent)) {
+        ptest_fail("enter the non-root FAT CWD");
+    } else {
+        test_fat_directory_and_ofd();
+        ptest_assert_msg(save_fat_cwd(current) == 0 && !strcmp(current, parent),
+                         "restore the non-root FAT CWD");
+    }
+    ptest_assert_msg(Dsetpath(original) == 0 && Ddelete(parent) == 0,
+                     "restore the caller's CWD and remove the parent fixture");
 }
 
 void test_fseek_rewind(void)
@@ -176,7 +205,7 @@ void test_fseek_rewind(void)
     Fclose(fd);
     Fdelete(FIXTURE);
 
-    test_fat_directory_and_ofd();
+    test_fat_from_nonroot_cwd();
     ptest_pass();
 #ifdef TEST_WITH_FAT_XFS
     if (ptest_failures() == failures)
