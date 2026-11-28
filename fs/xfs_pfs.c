@@ -226,8 +226,18 @@ static LONG xfs_descend(fcookie *start, const char *path, fcookie *out)
 
 static LONG xfs_lookup_dir(const PFSCOOKIE *dir, const char *path, PFSCOOKIE *out)
 {
+    const struct ptos_xfs_extensions *ext = xfs_mount(dir->fs)->extensions;
+    fcookie *start = ptos_xfs_dir_cookie(dir);
     fcookie owned;
-    LONG rc = xfs_descend(ptos_xfs_dir_cookie(dir), path, &owned);
+    LONG rc;
+
+    if (XFS_HAS(ext, lookup_directory) && ext->lookup_directory && *path) {
+        rc = xfs_result(ext->lookup_directory(start, path, &owned));
+        if (rc >= 0)
+            rc = xfs_validate(start->fs, &owned);
+    } else {
+        rc = xfs_descend(start, path, &owned);
+    }
 
     return rc < 0 ? rc : xfs_wrap_directory(dir->fs, &owned, out);
 }

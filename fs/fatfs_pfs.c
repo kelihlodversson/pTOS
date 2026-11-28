@@ -882,6 +882,19 @@ static long _cdecl fat_xfs_lookup(fcookie *dir, const char *name, fcookie *out)
     return fat_xfs_entry(dir->dev, &attr, out);
 }
 
+static long _cdecl fat_xfs_lookup_directory(fcookie *dir, const char *path, fcookie *out)
+{
+    char absolute[LEN_ZPATH];
+    const char *tail;
+    DND *dn;
+    LONG rc = fat_abspath((DND *)(intptr_t)dir->index, path, absolute, sizeof(absolute));
+
+    if (rc < 0)
+        return rc;
+    dn = findit(absolute, &tail, 1);
+    return DND_IS_ERRCODE(dn) ? (long)(intptr_t)dn : fat_xfs_directory(dn, out);
+}
+
 static long _cdecl fat_xfs_getxattr(fcookie *fc, XATTR *out)
 {
     memset(out, 0, sizeof(*out));
@@ -991,12 +1004,10 @@ static long _cdecl fat_xfs_readdir(DIR *dir, char *name, int size, fcookie *out)
 
     memcpy(&state, dir->fsstuff, sizeof(state));
     if (state.dt_offset_drive == -1) {
-        char path[LEN_ZPATH];
-
-        rc = fat_abspath((DND *)(intptr_t)dir->fc.index, "*.*", path, sizeof(path));
+        rc = ckdrv(dir->fc.dev, TRUE);
         if (rc < 0)
             return rc;
-        rc = ixsfirst(path, FAT_ALL_ATTR, &state);
+        rc = fs_fat_first_in_directory((DND *)(intptr_t)dir->fc.index, "*.*", FAT_ALL_ATTR, &state);
         if (rc < 0)
             return rc == EFILNF ? ENMFIL : rc;
     } else {
@@ -1059,7 +1070,8 @@ struct pfs_ops *fat_xfs_backend(void)
         .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DFREE_BY_DRIVE,
         .clone_dir = fat_xfs_clone_dir,
         .open_native = fat_xfs_open_native,
-        .attrib_by_name = fat_xfs_attrib
+        .attrib_by_name = fat_xfs_attrib,
+        .lookup_directory = fat_xfs_lookup_directory
     };
 
     if (!mount.driver && ptos_xfs_prepare_mount(&mount, &fat_filesys, &extensions) < 0)

@@ -36,6 +36,8 @@ struct ptos_xfs_extensions {
      * A successful open transfers exactly one handle to the caller. */
     long _cdecl (*open_native)(fcookie *, const char *, UWORD mode, UWORD attr, BOOL create);
     long _cdecl (*attrib_by_name)(fcookie *, const char *, BOOL set, UWORD *);
+    /* A native directory walk resolves the entire GEMDOS path. */
+    long _cdecl (*lookup_directory)(fcookie *, const char *, fcookie *);
 };
 
 /* Static storage, initially zero. The existing PFS drive table is the

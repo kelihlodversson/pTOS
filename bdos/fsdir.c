@@ -241,41 +241,25 @@ long xchmod(char *p, WORD wrt, UBYTE mod)
  *  returns:
  *      error code.
  */
-long ixsfirst_to(char *name, WORD att, DTAINFO *addr,DTAINFO *owner)
+LONG fs_fat_first_in_directory(DND *dn, const char *name, WORD att, DTAINFO *addr)
 {
-    const char *s;              /*  M01.01.03                   */
-    DND *dn;
     FCB *f;
-    LONG pos;
+    LONG pos = 0;
 
     if (att != FA_VOL)
         att |= (FA_ARCHIVE|FA_RO);
-
-    dn = findit(name,&s,0); /* M01.01.1212.01 */
-    if (DND_IS_ERRCODE(dn))
-        return (long)dn;
-    if (!dn)
-        return EPTHNF;
-
-#if CONF_WITH_PROCESS_FILES && !CONF_WITH_PLUGGABLE_FS
-    if(addr) {
-        LONG held=kproc_search_fat_attach(run,owner,dn);
-        if(held) return held;
-    }
-#else
-    UNUSED(owner);
-#endif
-    /* now scan for filename from start of directory */
-
-    pos = 0;
-
-    if ((f = scan(dn,s,att,&pos)) == (FCB*)NULL)
+    f = scan(dn, name, att, &pos);
+    if (!f)
         return EFILNF;
 
     if (addr)
     {
         OFD *ofd = dn->d_ofd;
-        memcpy(addr->dt_name, s, 12);
+        unsigned i;
+
+        for (i = 0; i < sizeof(addr->dt_name) && name[i]; i++)
+            addr->dt_name[i] = name[i];
+        memset(addr->dt_name + i, 0, sizeof(addr->dt_name) - i);
         if (!ofd->o_dnode)              /* i.e. root directory */
         {
             addr->dt_offset_drive = pos;
@@ -298,6 +282,26 @@ long ixsfirst_to(char *name, WORD att, DTAINFO *addr,DTAINFO *owner)
     }
 
     return E_OK;
+}
+
+long ixsfirst_to(char *name, WORD att, DTAINFO *addr,DTAINFO *owner)
+{
+    const char *tail;
+    DND *dn = findit(name, &tail, 0);
+
+    if (DND_IS_ERRCODE(dn))
+        return (long)dn;
+    if (!dn)
+        return EPTHNF;
+#if CONF_WITH_PROCESS_FILES && !CONF_WITH_PLUGGABLE_FS
+    if(addr) {
+        LONG held=kproc_search_fat_attach(run,owner,dn);
+        if(held) return held;
+    }
+#else
+    UNUSED(owner);
+#endif
+    return fs_fat_first_in_directory(dn, tail, att, addr);
 }
 
 long ixsfirst(char *name,WORD att,DTAINFO *addr)

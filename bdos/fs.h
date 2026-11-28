@@ -652,6 +652,7 @@ long xmkdir(char *s);
 long xrmdir(char *p);
 long xchmod(char *p, WORD wrt, UBYTE mod);
 long ixsfirst(char *name, WORD att, DTAINFO *addr);
+LONG fs_fat_first_in_directory(DND *dn, const char *name, WORD att, DTAINFO *addr);
 #if CONF_WITH_EXEC_REPLACE
 void fs_exec_rekey_owner(PD *old, PD *new);
 #endif
