@@ -7,8 +7,8 @@
  * A drive letter can be claimed by a driver implementing 'struct pfs_ops'
  * instead of by the built-in FAT filesystem.  When CONF_WITH_PLUGGABLE_FS
  * is set, the bdos/ x* filesystem shims call the pfs_do_*() helpers below;
- * they resolve every drive, including built-in FAT drives served by
- * fat_pfs_ops, through this interface.
+ * they resolve every drive through this interface, including the configured
+ * built-in FAT frontend.
  */
 
 #ifndef PFS_H
@@ -74,7 +74,7 @@ typedef struct {
  */
 struct pfs_ops {
     /* Root directory cookie for 'drive' on this driver instance.  A
-     * single 'fat_pfs_ops' instance serves every FAT drive letter, so
+     * single provider instance serves every FAT drive letter, so
      * 'drive' - not just 'fs' - identifies which one; a driver bound to
      * one fixed drive (a foreign driver registered via
      * pfs_register_drive()) can simply ignore it.
@@ -165,7 +165,7 @@ struct pfs_ops {
     void (*release)(PFSCOOKIE *fc);
 
     /* TRUE if open()/create() already returns a real, live GEMDOS
-     * handle in the successful cookie's 'index' - fat_pfs_ops does,
+     * handle in the successful cookie's 'index' - both FAT frontends do,
      * since fat_open()/fat_create() already allocate their own sft[] slot
      * internally.  The core then hands that handle straight back to
      * the caller instead of also wrapping it in a second sft[] slot of
@@ -254,16 +254,13 @@ void pfs_search_close(struct kproc *,struct dta_info *);
  * mount; on success sets drvbits so Drvmap()/the desktop see the new
  * drive.  Returns E_OK or a negative gemerror.h code.
  *
- * Not used for the built-in FAT code: any drive letter nothing else has
- * claimed falls back to fat_pfs_ops lazily, on first access, exactly
- * like ckdrv() mounts a drive on first touch today - see fs/pfs.c.
+ * Unclaimed drives use the configured FAT frontend, which mounts block
+ * devices lazily on first access.
  */
 LONG pfs_register_drive(WORD drive, struct pfs_ops *fs);
 
-/* The built-in FAT filesystem as a pfs_ops instance (see fs/fatfs_pfs.c).
- * One shared instance serves every FAT drive letter -
- * pfs_do_*() drive resolution falls back to this for any drive
- * pfs_register_drive() hasn't explicitly claimed.
+/* Legacy FAT PFS frontend for builds without FAT XFS dispatch. A shared
+ * instance serves all unclaimed FAT drives when that frontend is selected.
  */
 extern struct pfs_ops fat_pfs_ops;
 

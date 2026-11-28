@@ -13,6 +13,12 @@ PD *run = &owner;
 static unsigned allocations;
 static BOOL fail_alloc;
 static unsigned created_mode;
+#if CONF_WITH_MULTITHREADING
+static FS_ERROR_STATE test_disk_error;
+FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
+#else
+FS_ERROR_STATE fs_legacy_error;
+#endif
 
 void *kalloc(ULONG size)
 {
@@ -104,6 +110,34 @@ static long _cdecl stat_created(fcookie *cookie, XATTR *attr)
     return E_OK;
 }
 
+static long _cdecl fault_lookup(fcookie *dir, const char *name, fcookie *out)
+{
+    if (strcmp(name, "FAULT"))
+        return test_lookup(dir, name, out);
+    errcode = E_CHNG;
+    rwerr = EREADF;
+    errdrv = 17;
+    longjmp(errbuf, 1);
+    return EINTRN;
+}
+
+static void test_lookup_unwind(PFSCOOKIE *root)
+{
+    unsigned before = allocations;
+
+    test_driver.lookup = fault_lookup;
+    if (setjmp(errbuf)) {
+        CHECK(errcode == E_CHNG && rwerr == EREADF && errdrv == 17);
+        CHECK(node_refs[0] == 1 && !node_refs[1] && allocations == before);
+    } else {
+        PFSCOOKIE out;
+
+        registered->lookup(root, "FIXTURE\\FAULT", &out);
+        CHECK(0);
+    }
+    test_driver.lookup = test_lookup;
+}
+
 static void test_recreate_attributes(PFSCOOKIE *dir)
 {
     const char *name = "DATA.TXT";
@@ -150,6 +184,7 @@ int main(void)
 
     test_mount_admission();
     CHECK(registered->root(registered, 17, &root) == E_OK);
+    test_lookup_unwind(&root);
     CHECK(registered->lookup(&root, "FIXTURE\\.\\..\\FIXTURE", &dir) == E_OK);
     CHECK(node_refs[0] == 1 && node_refs[1] == 1);
     CHECK(registered->lookup(&dir, "DATA.TXT\\BAD", &child) == EPTHNF);

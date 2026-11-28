@@ -32,6 +32,15 @@ config CONF_WITH_XFS
 	  enables the bridge on its supported machines, including builds
 	  without an MMU.
 
+config CONF_WITH_FAT_XFS
+	bool "Route built-in FAT through the XFS bridge"
+	depends on CONF_WITH_XFS
+	default y
+	help
+	  Use XFS for FAT drive and directory dispatch. Open files retain
+	  their native FAT backing and handle ownership. If disabled, FAT
+	  uses the PFS interface or direct GEMDOS calls as configured.
+
 config CONF_WITH_PLUGGABLE_FS_TEST
 	bool "Pluggable filesystem self-test driver"
 	depends on CONF_WITH_PLUGGABLE_FS

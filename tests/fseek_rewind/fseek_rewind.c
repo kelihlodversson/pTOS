@@ -33,6 +33,73 @@
 
 void test_fseek_rewind(void);
 
+static void test_fat_directory_and_ofd(void)
+{
+    static const char directory[] = "C:\\FATXFS";
+    static const char file[] = "C:DATA.TXT";
+    char saved[128] = "C:\\";
+    char byte;
+    _DISKINFO disk;
+    _DOSTIME stamp, readback;
+    _DTA entry, *original = (_DTA *)Fgetdta();
+    long fd, alias, standard, bound;
+
+    if (Dgetpath(saved + 2, 3) || Dcreate(directory)) {
+        ptest_fail("prepare the FAT directory and record its parent CWD");
+        return;
+    }
+    if (!saved[2])
+        saved[2] = '\\';
+    if (Dsetpath(directory)) {
+        ptest_fail("enter the newly created FAT directory");
+        Ddelete(directory);
+        return;
+    }
+
+    ptest_assert_msg(Dfree(&disk, 3) == 0 && disk.b_secsiz && disk.b_clsiz,
+                     "FAT reports its native geometry");
+    fd = Fcreate(file, 0x20); /* FA_ARCHIVE */
+    ptest_assert_msg(fd >= 0, "create through the held FAT current directory");
+    if (fd >= 0) {
+        stamp.date = 0x5821;
+        stamp.time = 0x2100;
+        ptest_assert_msg(Fwrite((short)fd, 2, "ab") == 2 && Fseek(0, (short)fd, 0) == 0 &&
+                         Fdatime(&stamp, (short)fd, 1) == 0,
+                         "write and set the native FAT OFD timestamp");
+        standard = Fdup(0);
+        bound = standard >= 0 ? Fforce(0, (short)fd) : -1;
+        ptest_assert_msg(bound == 0, "bind the native FAT handle as standard input");
+        alias = bound == 0 ? Fdup(0) : -1;
+        ptest_assert_msg(alias >= 0, "duplicate the native FAT standard handle");
+        if (alias >= 0) {
+            ptest_assert_msg(Fread((short)fd, 1, &byte) == 1 && byte == 'a' &&
+                             Fclose((short)fd) == 0 &&
+                             Fread((short)alias, 1, &byte) == 1 && byte == 'b' &&
+                             Fdatime(&readback, (short)alias, 0) == 0 &&
+                             readback.date == stamp.date && readback.time == stamp.time,
+                             "the alias survives close with the same cursor and timestamp");
+            ptest_assert_msg(Fclose((short)alias) == 0, "release the final FAT handle");
+        } else {
+            Fclose((short)fd);
+        }
+        if (bound == 0) {
+            Fclose(0);
+            Fforce(0, (short)standard);
+        }
+        if (standard >= 0)
+            Fclose((short)standard);
+
+        (void)Fsetdta(&entry);
+        ptest_assert_msg(Fattrib(file, 0, 0) == 0x20 && Fsfirst("C:*.TXT", 0) == 0 &&
+                         entry.dta_size == 2 && !strcmp(entry.dta_name, "DATA.TXT") &&
+                         Fsnext() == -49L, "FAT attributes and directory entries stay visible");
+        (void)Fsetdta(original);
+        ptest_assert_msg(Fdelete(file) == 0, "remove the FAT directory fixture");
+    }
+    ptest_assert_msg(Dsetpath(saved) == 0 && Ddelete(directory) == 0,
+                     "release the FAT CWD hold and remove its directory");
+}
+
 void test_fseek_rewind(void)
 {
     char data[FIXTURE_N];
@@ -40,6 +107,9 @@ void test_fseek_rewind(void)
     long rc;
     short fd;
     int i;
+#ifdef TEST_WITH_FAT_XFS
+    int failures = ptest_failures();
+#endif
 
     ptest_begin("fseek_rewind (#321)");
 
@@ -106,5 +176,10 @@ void test_fseek_rewind(void)
     Fclose(fd);
     Fdelete(FIXTURE);
 
+    test_fat_directory_and_ofd();
     ptest_pass();
+#ifdef TEST_WITH_FAT_XFS
+    if (ptest_failures() == failures)
+        conws("native FAT through XFS directory and OFD: PASS\r\n");
+#endif
 }

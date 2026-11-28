@@ -14,6 +14,7 @@
 #include "portab.h"
 #include "pfs.h"
 #include "fs.h"
+#include "fatfs.h"
 #include "gemerror.h"
 #include "biosbind.h"
 #include "string.h"
@@ -41,39 +42,7 @@
 #define PFS_CLEANUP_END(scope) (void)0
 #endif
 
-/* Disk-error guards are synchronous and retain no caller pointers. Helpers
- * catch in their own frame, returning explicit failure metadata so caller
- * locals never cross a setjmp boundary. The owner then releases temporary
- * cookies before rethrowing into the original GEMDOS/DISK_CALL continuation.
- * Directory release must consume on normal return and must not unwind. */
-typedef struct { BOOL raised; long code, rw; int drive; } PFS_DISK_FAILURE;
-#define PFS_TRY(call, failure) \
-__extension__ ({ \
-    LONG _pfs_result; \
-    FS_ERROR_SCOPE _pfs_outer; \
-    fs_error_scope_save(_pfs_outer); \
-    (failure)->raised = FALSE; \
-    if (setjmp(errbuf)) { \
-        (failure)->raised = TRUE; \
-        (failure)->code = errcode; (failure)->rw = rwerr; \
-        (failure)->drive = errdrv; _pfs_result = errcode; \
-    } else { \
-        _pfs_result = (call); \
-    } \
-    fs_error_scope_restore(_pfs_outer); \
-    _pfs_result; \
-})
-#define PFS_GUARD(call, cleanup) \
-__extension__ ({ \
-    PFS_DISK_FAILURE _pfs_failure; \
-    LONG _pfs_result = (call); \
-    if (_pfs_failure.raised) { \
-        cleanup; \
-        errcode = _pfs_failure.code; rwerr = _pfs_failure.rw; \
-        errdrv = _pfs_failure.drive; longjmp(errbuf, 1); \
-    } \
-    _pfs_result; \
-})
+#include "pfs_disk.h"
 
 static LONG pfs_try_lookup(struct pfs_ops *fs, PFSCOOKIE *dir, const char *path,
                            PFSCOOKIE *out, PFS_DISK_FAILURE *failure)
@@ -102,6 +71,24 @@ static LONG pfs_try_readdir(struct pfs_ops *fs, PFSCOOKIE *dir, LONG *cursor,
 /* ------------------------------------------------------------------ */
 
 static struct pfs_ops *pfs_drive[BLKDEVNUM];
+
+static struct pfs_ops *pfs_fat_backend(void)
+{
+#if CONF_WITH_FAT_XFS
+    return fat_xfs_backend();
+#else
+    return &fat_pfs_ops;
+#endif
+}
+
+static DND *pfs_fat_cookie_directory(const PFSCOOKIE *cookie)
+{
+#if CONF_WITH_FAT_XFS
+    return fat_xfs_cookie_directory(cookie);
+#else
+    return (DND *)(intptr_t)cookie->index;
+#endif
+}
 
 LONG pfs_register_drive(WORD drive, struct pfs_ops *fs)
 {
@@ -141,15 +128,14 @@ LONG pfs_register_drive(WORD drive, struct pfs_ops *fs)
 
 /* Which driver serves 'drive'?  Anything nobody explicitly claimed
  * falls back to the built-in FAT code, lazily mounted on first access
- * exactly like ckdrv() does today - fat_pfs_ops.root() takes care of
- * that the first time it is actually called for a given drive.
+ * through the configured FAT frontend when a drive is first accessed.
  */
 static struct pfs_ops *pfs_drive_fs(WORD drive)
 {
     if ((drive < 0) || (drive >= BLKDEVNUM))
         return NULL;
 
-    return pfs_drive[drive] ? pfs_drive[drive] : &fat_pfs_ops;
+    return pfs_drive[drive] ? pfs_drive[drive] : pfs_fat_backend();
 }
 
 
@@ -390,13 +376,14 @@ static LONG pfs_cwd_get(struct pfs_ops *fs, WORD drive, PFSCOOKIE *out, const ch
 
 DND *pfs_fat_current_directory(PD *process, WORD drive)
 {
+    struct pfs_ops *fat = pfs_fat_backend();
     WORD n;
     if (drive < 0 || drive >= BLKDEVNUM ||
-        pfs_drive_fs(drive) != &fat_pfs_ops) return (DND *)(intptr_t)EDRIVE;
+        pfs_drive_fs(drive) != fat) return (DND *)(intptr_t)EDRIVE;
     n = PD_CURDIR(process)[drive];
     if (n > 0 && n < PFS_MAX_CWD && pfs_dirtbl[n].use &&
-        pfs_dirtbl[n].fs == &fat_pfs_ops && pfs_dirtbl[n].drive == drive)
-        return (DND *)(intptr_t)pfs_dirtbl[n].cwd.index;
+        pfs_dirtbl[n].fs == fat && pfs_dirtbl[n].drive == drive)
+        return pfs_fat_cookie_directory(&pfs_dirtbl[n].cwd);
     return drvtbl[drive]->m_dtl; /* ckdrv already established the root. */
 }
 
@@ -1490,10 +1477,11 @@ void pfs_proc_exit(PD *r)
 
 void pfs_invalidate_fat_drive(WORD drive)
 {
+    struct pfs_ops *fat = pfs_fat_backend();
     WORD i;
     for (i = 0; i < CONF_PFS_MAX_SEARCHES; i++)
-        if (pfs_searches[i].proc && pfs_searches[i].iterator.directory.fs == &fat_pfs_ops &&
-            ((DND *)(intptr_t)pfs_searches[i].iterator.directory.index)->d_drv->m_drvnum == drive)
+        if (pfs_searches[i].proc && pfs_searches[i].iterator.directory.fs == fat &&
+            pfs_fat_cookie_directory(&pfs_searches[i].iterator.directory)->d_drv->m_drvnum == drive)
         {
 #if CONF_WITH_PROCESS_FILES
             /* FAT disk errors unwind search/clone guards before osif retires
@@ -1509,14 +1497,14 @@ void pfs_invalidate_fat_drive(WORD drive)
             pfs_search_free(&pfs_searches[i]);
         }
     for (i = 1; i < PFS_MAX_CWD; i++)
-        if (pfs_dirtbl[i].use && pfs_dirtbl[i].fs == &fat_pfs_ops &&
+        if (pfs_dirtbl[i].use && pfs_dirtbl[i].fs == fat &&
             pfs_dirtbl[i].drive == drive)
         {
             PFSCOOKIE cookie = pfs_dirtbl[i].cwd;
             pfs_dirtbl[i].fs = NULL;
             pfs_dirtbl[i].path[0] = 0;
             memset(&pfs_dirtbl[i].cwd, 0, sizeof(cookie));
-            fat_pfs_ops.release(&cookie);
+            fat->release(&cookie);
         }
 }
 

@@ -948,6 +948,11 @@ virt-arm|virt-m68k-aspace|virt-m68k-mmu|raspi2b-aspace)
 esac
 # End native initial-entry marker.
 
+if grep -qx '#define CONF_WITH_FAT_XFS 1' "$top/obj/autoconf.h" &&
+   ! grep -aqF 'native FAT through XFS directory and OFD: PASS' "$suite_log"; then
+    record "native FAT XFS" FAIL "the FAT directory and native-handle probe did not pass"
+fi
+
 case $machine in
 virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace)
     if grep -qx '#define CONF_WITH_VIRTIO_9P 1' "$top/obj/autoconf.h" &&

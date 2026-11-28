@@ -33,4 +33,12 @@ LONG fat_sfirst_path_at(char *name, WORD att, DTAINFO *dt);
 LONG fat_snext_path_at(DTAINFO *dt);
 LONG fat_rename_path(char *p1, char *p2);
 
+#if CONF_WITH_FAT_XFS
+struct pfs_ops;
+struct pfs_cookie;
+struct _dnd;
+struct pfs_ops *fat_xfs_backend(void);
+struct _dnd *fat_xfs_cookie_directory(const struct pfs_cookie *);
+#endif
+
 #endif /* FATFS_H */

@@ -153,8 +153,26 @@ returns of init_xfs and FILESYS.getdev from the XFS stack ABI (D0) to the
 kernel ABI (A0). The allocation services preserve the stack ABI's D2,
 and kmalloc provides its result in both return registers.
 
-FAT retains its internal OFD and native SFT handoff. Virtio-9p (9fs) uses
-FILESYS and DEVDRV over the existing fid-level transport. Each owning
+With CONF_WITH_FAT_XFS, the unclaimed block-drive fallback is a single
+FAT XFS mount descriptor. Its FILESYS walks directories, enumerates
+entries and handles mutations. Each CWD or search retains a FAT DND hold.
+A DIR contains the logical FAT cursor, and iterator cloning duplicates
+the directory hold and cursor before publishing the child. The native
+media-change path drops both kinds of holds before retiring the FAT
+directory tree.
+
+FAT uses open_native to publish one existing SFT handle backed by its
+native OFD. That lifetime still covers Fdatime writes, retained mappings,
+and media retirement. attrib_by_name preserves GEMDOS's FAT attribute
+rules. DFREE_BY_DRIVE lets FAT do its usual drive admission before
+reporting geometry, using the drive number from fc.dev.
+
+Disabling CONF_WITH_FAT_XFS selects native PFS when PFS is enabled.
+Disabling CONF_WITH_PLUGGABLE_FS compiles direct GEMDOS FAT calls and
+excludes both dispatch layers. Neither XFS option requires an MMU.
+
+Virtio-9p (9fs) uses FILESYS and DEVDRV over the existing fid-level
+transport. Each owning
 fcookie releases its fid through Tclunk. Directory duplication obtains a
 fresh fid. A DIR stores the full 64-bit wire offset in its own storage,
 and an inherited search clones the position onto an independently opened

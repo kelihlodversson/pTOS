@@ -18,7 +18,8 @@
 #define PTOS_XFS_LEGACY_OPEN          0x0001
 #define PTOS_XFS_UNSIGNED_DOS_FIELDS 0x0002
 #define PTOS_XFS_NO_DOS_ATTRIB        0x0004
-#define PTOS_XFS_EXT_FLAGS            0x0007
+#define PTOS_XFS_DFREE_BY_DRIVE       0x0008 /* dfree consumes only fc.dev */
+#define PTOS_XFS_EXT_FLAGS            0x000f
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no
@@ -31,6 +32,10 @@ struct ptos_xfs_extensions {
     long _cdecl (*ioctl)(FILEPTR *, UWORD command, void *buffer, ULONG size);
     long _cdecl (*ioctl_spec)(const FILEPTR *, UWORD command, PFS_IOCTL_SPEC *);
     UWORD flags;
+    /* Built-in providers can publish an existing native GEMDOS handle.
+     * A successful open transfers exactly one handle to the caller. */
+    long _cdecl (*open_native)(fcookie *, const char *, UWORD mode, UWORD attr, BOOL create);
+    long _cdecl (*attrib_by_name)(fcookie *, const char *, BOOL set, UWORD *);
 };
 
 /* Static storage, initially zero. The existing PFS drive table is the
@@ -42,6 +47,11 @@ struct ptos_xfs_mount {
 };
 
 FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT);
+void *ptos_xfs_alloc(ulong);
+void ptos_xfs_free(void *);
+fcookie *ptos_xfs_dir_cookie(const PFSCOOKIE *);
+LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *, FILESYS *,
+                            const struct ptos_xfs_extensions *);
 LONG ptos_xfs_mount_drive(WORD, struct ptos_xfs_mount *, FILESYS *,
                           const struct ptos_xfs_extensions *);
 
