@@ -464,12 +464,26 @@ static LONG xfs_transfer_result(FILEPTR *file, long result, LONG position, LONG 
 static LONG xfs_read(PFSCOOKIE *fc, LONG pos, LONG len, UBYTE *buf)
 {
     FILEPTR *file = (FILEPTR *)fc->index;
+    LONG available;
     long result;
 
     if ((file->flags & MODE_FAC) == WO_MODE || !file->dev->read)
         return EACCDN;
-    if (len < 0 || pos < 0 || len > INT32_MAX - pos)
+    if (len < 0 || pos < 0)
         return ERANGE;
+    available = INT32_MAX - pos;
+    if (len > available) {
+        /* Keep the driver's cursor representable and report EOF at the limit. */
+        if (!available) {
+            PFSATTR attr;
+            LONG rc = xfs_stat(fc->fs, &file->fc, &attr);
+
+            if (rc < 0)
+                return rc;
+            return attr.size <= (ULONG)pos ? 0 : ERANGE;
+        }
+        len = available;
+    }
     file->pos = pos;
     result = file->dev->read(file, (char *)buf, len);
     return xfs_transfer_result(file, result, pos, len);
