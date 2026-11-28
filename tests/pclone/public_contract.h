@@ -500,7 +500,7 @@ static void test_public_contract(unsigned char *stack)
     result = pclone_trap(&good,32);
     phase1_finish(result,pid); /* retry after every failure */
     phase1_account("cross/retry",baseline);
-#if defined(TEST_WITH_IMAGE_POLICY_TEST)
+#if defined(TEST_WITH_PRIVATE_CLONE_TEST)
 #define PHASE1_SMALL_PROBE "IMAGEPOL.TOS"
 #else
 #define PHASE1_SMALL_PROBE "runtests.tos"
@@ -508,13 +508,17 @@ static void test_public_contract(unsigned char *stack)
 #if PCLONE_NESTED_CARRIER
     {
         static const char tail[] = "\017--abi-unmanaged";
+        long status;
+
         ptest_log_flush();
         /* Keep the unsupported-context probe small when the full optional
          * staging/ownership suite occupies m68k's bounded classic window.
          * Only a nested carrier execution is unmanaged (#1015). */
         pclone_nest_synchronous(1);
-        ptest_assert_msg(Pexec(0,PHASE1_SMALL_PROBE,tail,0) == 0,
-                         "nested synchronous launcher is not a managed THREAD");
+        status = Pexec(0,PHASE1_SMALL_PROBE,tail,0);
+        if (status)
+            printf("nested Pexec(0) ABI probe status: %ld\r\n", status);
+        ptest_assert_msg(status == 0, "nested synchronous launcher is not a managed THREAD");
         pclone_nest_synchronous(0);
     }
     phase1_account("nested",baseline);
