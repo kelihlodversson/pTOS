@@ -65,8 +65,8 @@
 #if CONF_WITH_USER_ASPACE
 #include "kproc.h"
 #endif
-#if CONF_WITH_PLUGGABLE_FS
-#include "pfs.h"
+#if CONF_WITH_XFS
+#include "xfs.h"
 #endif
 
 /* the following characters are disallowed in the name when creating
@@ -107,8 +107,8 @@ long xcreat(char *name, UBYTE attr)
 #endif
 #endif
     ofd_reap();
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_create(name, (UWORD)a);
+#if CONF_WITH_XFS
+    return xfs_do_create(name, (UWORD)a);
 #else
     return fat_creat_path(name, (char)a);
 #endif
@@ -136,8 +136,8 @@ long xopen(char *name, WORD mod)
 #endif
 #endif
     ofd_reap();
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_open(name, mod);
+#if CONF_WITH_XFS
+    return xfs_do_open(name, mod);
 #else
     return fat_open_path(name, mod & VALID_FOPEN_BITS);
 #endif
@@ -360,8 +360,8 @@ static long sftdel(FTAB *slot)
     kproc_standard_file_invalidate((WORD)((slot-sft)+NUMSTD));
 #endif
     slot->f_ofd = NULL; slot->f_own = NULL; slot->f_use = 0;
-#if CONF_WITH_PLUGGABLE_FS
-    slot->f_pfs.fs = NULL;
+#if CONF_WITH_XFS
+    slot->f_xfs = NULL;
 #endif
     return E_OK;
 }
@@ -481,47 +481,24 @@ long xclose(WORD h)
         return E_OK;
     }
 
-#if CONF_WITH_PLUGGABLE_FS
-    /*
-     * 'h' is a real sft[] handle at this point (either unchanged, or the
-     * handle a std-handle redirection was pointing at, above) - if it
-     * belongs to a pluggable driver, close it there instead of treating
-     * f_ofd as an OFD*.
-     */
-    if (sft[h-NUMSTD].f_pfs.fs)
+#if CONF_WITH_XFS
+    if (sft[h-NUMSTD].f_xfs)
     {
-        struct pfs_ops *pfs = sft[h-NUMSTD].f_pfs.fs;
-
-        /*
-         * close() runs on every xclose() of this slot, same as ixclose()
-         * does for the legacy OFD path below; the file destructor runs
-         * once the last sft[] reference to this cookie is gone (mirrors
-         * sftdel() being called only when f_use reaches zero), so a
-         * duplicated binding to the same slot keeps the driver's
-         * resources alive until the last owner releases the cookie.
-         */
-        rc = pfs_handle_close(&sft[h-NUMSTD].f_pfs);
+        FTAB *slot = &sft[h-NUMSTD];
+        XFS_FILE *file = slot->f_xfs;
 
 #if CONF_WITH_USER_ASPACE
-        /* close() only flushes this reference; release() alone consumes the
-         * cookie. A nonlocal exit after this commit is a fail-stop violation. */
-        *consumed=TRUE;
-        /* A consuming finalizer may reenter cleanup. Unpublish aliases before
-         * dropping the last count or invoking it, not after its return. */
-        if (sft[h-NUMSTD].f_use==1) kproc_standard_file_invalidate(h);
+        *consumed = TRUE;
+        /* Detach standard aliases before the final DEVDRV close can reenter. */
+        if (slot->f_use == 1)
+            kproc_standard_file_invalidate(h);
 #endif
-        if (!(--sft[h-NUMSTD].f_use))
-        {
-            if (pfs->release_file) {
-                LONG released=pfs->release_file(&sft[h-NUMSTD].f_pfs);
-                if (rc>=0) rc=released;
-            } else if (pfs->release) {
-                pfs->release(&sft[h-NUMSTD].f_pfs);
-            }
-            sft[h-NUMSTD].f_pfs.fs = 0;
-            sft[h-NUMSTD].f_own = 0;
-        }
+        if (--slot->f_use)
+            return E_OK;
 
+        rc = xfs_close_file(file);
+        slot->f_xfs = NULL;
+        slot->f_own = NULL;
         return rc;
     }
 #endif
@@ -658,8 +635,8 @@ long ixclose(OFD *fd, int part)
 long xunlink(char *name)
 {
     ofd_reap();
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_unlink(name);
+#if CONF_WITH_XFS
+    return xfs_do_unlink(name);
 #else
     return fat_unlink_path(name);
 #endif

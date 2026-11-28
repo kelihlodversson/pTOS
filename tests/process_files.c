@@ -97,12 +97,11 @@ static void inherit_files(UWORD policy)
     kproc_files_snapshot_end(&snapshot);
     CHECK(!snapshot);
 }
-static WORD pfs_second(void)
+static WORD xfs_second(void)
 {
     LONG descriptor;
     CHECK(fs_sft_claim(1));sft[1].f_own=run;sft[1].f_use=1;sft[1].f_ofd=NULL;
-    driver.close=driver_close;driver.release=driver_release;driver.release_file=driver_release_file;
-    sft[1].f_pfs.fs=&driver;sft[1].f_pfs.pos=13;
+    bind_xfs_file(1);sft[1].f_xfs->fp.pos=13;
     descriptor=process_files_open_begin(run,NUMSTD+1);CHECK(descriptor>=NUMSTD);
     CHECK(process_files_open_end(run,(WORD)descriptor,NUMSTD+1)==E_OK);
     return (WORD)descriptor;
@@ -159,18 +158,18 @@ int main(void)
 #endif
     run=&owner;descriptor=open_bound();CHECK(ixforce(0,descriptor,&owner)==E_OK);
     duplicate=(WORD)xdup(0);CHECK(duplicate==NUMSTD+1);
-    second=pfs_second();CHECK(second==NUMSTD+2);
+    second=xfs_second();CHECK(second==NUMSTD+2);
     CHECK(process_files_resolve(&owner,duplicate,&backend,NULL)==E_OK && backend==NUMSTD);
     CHECK(getofd(duplicate)==&file && !getofd(second));
-    CHECK(fs_handle_lookup(second,&opened)==E_OK && opened.slot==&sft[1] && opened.slot->f_pfs.fs);
-    sft[1].f_pfs.pos=29;inherit_files(PROCESS_FILES_ALL);
+    CHECK(fs_handle_lookup(second,&opened)==E_OK && opened.slot==&sft[1] && opened.slot->f_xfs);
+    sft[1].f_xfs->fp.pos=29;inherit_files(PROCESS_FILES_ALL);
     CHECK(sft[0].f_use==6 && sft[1].f_use==2);
     CHECK(xclose(descriptor)==E_OK && xclose(duplicate)==E_OK && xclose(0)==E_OK && xclose(second)==E_OK);
     run=&child_pd;CHECK(getofd(duplicate)==&file && fs_handle_lookup(second,&opened)==E_OK);
-    CHECK(opened.slot==&sft[1] && opened.slot->f_pfs.pos==29);
+    CHECK(opened.slot==&sft[1] && opened.slot->f_xfs->fp.pos==29);
     CHECK(xclose(descriptor)==E_OK && xclose(duplicate)==E_OK && xclose(0)==E_OK && xclose(second)==E_OK);
     CHECK(!sft[0].f_use && !sft[1].f_use);run=&owner;
-    puts("Displaced local/backend numbers and ALL snapshot retain exact OFD/PFS identities and shared cursors: PASS");
+    puts("Displaced local/backend numbers and ALL snapshot retain exact OFD/XFS identities and shared cursors: PASS");
     {
         PD boot;PROCESS_FILES imported;
         memset(&boot,0,sizeof(boot));for(order=0;order<NUMSTD;order++)boot.p_uft[order]=-1;
@@ -209,7 +208,7 @@ int main(void)
     kproc_files_snapshot_end(&snapshot);CHECK(xclose(descriptor)==E_OK);
     CHECK(allocations-frees==before);
     puts("Reversible source snapshot rejects competing close/dup/force, allocation failure releases admission: PASS");
-    descriptor=open_bound();pfs_second();
+    descriptor=open_bound();xfs_second();
     CHECK(kproc_files_snapshot_begin(&processes[0],&snapshot)==E_OK);
     sft[1].f_close_busy=TRUE;
     CHECK(kproc_files_snapshot_prepare(snapshot,&processes[1],PROCESS_FILES_DESCRIPTORS)==EIHNDL);
@@ -226,16 +225,16 @@ int main(void)
     kproc_files_snapshot_end(&snapshot);CHECK(!sft[0].f_use && !sft[0].f_staged_refs);
     CHECK(sft[0].f_incarnation==incarnation);
     puts("Authoritative media invalidation revokes exact source/target preparation without blocking teardown: PASS");
-    /* Final PFS callback installs the same std number at a successor binding. */
+    /* Final XFS callback installs the same std number at a successor binding. */
     CHECK(fs_sft_claim(0));sft[0].f_own=run;sft[0].f_use=1;sft[0].f_ofd=NULL;
-    sft[0].f_pfs.fs=&driver;descriptor=process_files_open_begin(run,NUMSTD);
+    bind_xfs_file(0);descriptor=process_files_open_begin(run,NUMSTD);
     CHECK(process_files_open_end(run,descriptor,NUMSTD)==E_OK);
-    pfs_second();CHECK(ixforce(0,descriptor,&owner)==E_OK);CHECK(xclose(descriptor)==E_OK);
+    xfs_second();CHECK(ixforce(0,descriptor,&owner)==E_OK);CHECK(xclose(descriptor)==E_OK);
     rebind_standard=TRUE;CHECK(xclose(0)==E_OK);rebind_standard=FALSE;
     CHECK(process_files_resolve(&owner,0,&backend,NULL)==E_OK && backend==NUMSTD+1 && sft[1].f_use==2);
     CHECK(xclose(0)==E_OK && xclose(NUMSTD+1)==E_OK);
     puts("Consuming finalizer preserves a callback's successor descriptor generation: PASS");
-    descriptor=open_bound();pfs_second();CHECK(ixforce(0,descriptor,&owner)==E_OK);CHECK(xclose(descriptor)==E_OK);
+    descriptor=open_bound();xfs_second();CHECK(ixforce(0,descriptor,&owner)==E_OK);CHECK(xclose(descriptor)==E_OK);
     buffer.b_dirty=TRUE;fail_disk=TRUE;rebind_retained=TRUE;
     CHECK(process_files_close(&owner,0,FALSE,&report)==EWRITF && report.disposition==FS_CLOSE_TRANSFERRED);
     CHECK(!rebind_retained && sft[0].f_cleanup_refs==1 && !sft[0].f_staged_refs);

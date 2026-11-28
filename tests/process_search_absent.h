@@ -1,5 +1,5 @@
 /* Descriptor-only fixtures have no trusted searches. Search ownership is
- * exercised separately with the production KPROC cache and PFS table. */
+ * exercised separately with the production KPROC cache and XFS table. */
 LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
                                   KPROC_SEARCH_SNAPSHOT **out)
 { (void)source;(void)target;(void)ticket;(void)out;return E_OK; }

@@ -1,8 +1,9 @@
-/* Exercise the production FAT/PFS close, SFT owner and nonlocal error path. */
+/* Exercise the production FAT/XFS close, SFT owner and nonlocal error path. */
 #include <stdio.h>
 extern void abort(void) __attribute__((noreturn));
 #include "emutos.h"
 #include "fs.h"
+#include "xfs.h"
 #include "fs_close.h"
 #include "console.h"
 #include "mem.h"
@@ -28,7 +29,7 @@ int errdrv;
 #endif
 static unsigned freed,flushes,invalidations,closes,releases;
 static BOOL fail_disk,fail_disk_once,probe_busy,rebind_standard,retiring;
-static LONG pfs_error,release_error;
+static LONG xfs_error,release_error;
 static BOOL chain_fixture;
 static CLNO cluster_chain[4];
 static OFD file;
@@ -74,23 +75,66 @@ CLNO getrealcl(CLNO n,DMD *d)
 void clfix(CLNO n,CLNO v,DMD *d)
 { CHECK(chain_fixture && d==&media && (n==2 || n==3) && v==FREECLUSTER);
   cluster_chain[n]=v; buffer.b_dirty=TRUE; buffer.b_dm=d; buffer.b_bufdrv=0; }
-static LONG driver_close(PFSCOOKIE *cookie) { CHECK(cookie==&sft[0].f_pfs || cookie==&sft[1].f_pfs); closes++; return pfs_error; }
-static void driver_release(PFSCOOKIE *cookie)
+static XFS_FILE descriptions[2];
+
+static long _cdecl driver_close(FILEPTR *fileptr, int pid)
 {
-    CHECK((cookie==&sft[0].f_pfs && owner.p_uft[0]!=NUMSTD) ||
-          (cookie==&sft[1].f_pfs && owner.p_uft[0]!=NUMSTD+1));
+    CHECK((fileptr == &descriptions[0].fp || fileptr == &descriptions[1].fp) &&
+          fileptr->links == 0);
+    (void)pid;
+    closes++;
+    return xfs_error;
+}
+
+static long _cdecl driver_release(fcookie *cookie)
+{
+    CHECK((cookie == &descriptions[0].fp.fc && owner.p_uft[0] != NUMSTD) ||
+          (cookie == &descriptions[1].fp.fc && owner.p_uft[0] != NUMSTD + 1));
     releases++;
     if (rebind_standard) {
         CHECK(ixforce(0,NUMSTD+1,&owner)==E_OK);
         CHECK(owner.p_uft[0]==NUMSTD+1 && sft[1].f_use==2);
     }
+    return release_error;
 }
-#ifndef USE_PRODUCTION_PFS_IO
-LONG pfs_handle_close(PFSCOOKIE *cookie) { return cookie->fs->close(cookie); }
+
+static FILESYS driver_fs = { .release = driver_release };
+static DEVDRV driver_device = { .close = driver_close };
+static struct ptos_xfs_extensions driver_extensions;
+
+static void bind_xfs_file(unsigned slot)
+{
+    XFS_FILE *description = &descriptions[slot];
+
+    memset(description, 0, sizeof(*description));
+    description->fp.links = 1;
+    description->fp.dev = &driver_device;
+    description->fp.fc.fs = &driver_fs;
+    description->extensions = &driver_extensions;
+    sft[slot].f_xfs = description;
+}
+
+#ifndef USE_PRODUCTION_XFS_IO
+/* The close-owner fixture supplies native descriptions in static storage.
+ * The direct DEVDRV/FILESYS close is also tested in the standalone XFS test. */
+LONG xfs_close_file(XFS_FILE *description)
+{
+    long rc, released;
+
+    description->fp.links = 0;
+    rc = description->fp.dev->close(&description->fp, 0);
+    released = description->fp.fc.fs->release(&description->fp.fc);
+    return rc < 0 ? rc : released;
+}
+LONG xfs_ready(const XFS_FILE *description, UWORD events)
+{
+    (void)description;
+    (void)events;
+    CHECK(FALSE); /* This fixture's readiness assertions target FAT. */
+    return EINVFN;
+}
 #endif
-static LONG driver_release_file(PFSCOOKIE *cookie)
-{ driver_release(cookie); return release_error; }
-static struct pfs_ops driver;
+
 static void open_file(void)
 {
     CHECK(fs_sft_claim(0));
@@ -213,41 +257,40 @@ int main(void)
     CHECK(fs_cleanup_retry(&old,&result)==0 && sft[0].f_use==1 && !fs_sft_accessible(0));
     CHECK(fs_cleanup_retry(&old,&result)==EIHNDL && sft[0].f_cleanup_refs==1);
     CHECK(fs_cleanup_retry(&second,&result)==0 && freed==7);
-    /* PFS errors consume a reference despite a negative return. */
+    /* Only the last SFT reference calls DEVDRV.close. Its error consumes the owner. */
     CHECK(fs_sft_claim(0));
-    driver.close=driver_close; driver.release=driver_release;
-    sft[0].f_own=&owner; sft[0].f_use=2; sft[0].f_pfs.fs=&driver;
-    pfs_error=EWRITF; owner.p_uft[0]=NUMSTD;
+    sft[0].f_own=&owner; sft[0].f_use=2; bind_xfs_file(0);
+    xfs_error=EWRITF; owner.p_uft[0]=NUMSTD;
+    CHECK(fs_close_bounded(NUMSTD,TRUE,&result)==E_OK && result.disposition==FS_CLOSE_CONSUMED);
+    CHECK(sft[0].f_use==1 && !sft[0].f_cleanup_refs && !closes && !releases);
     CHECK(fs_close_bounded(NUMSTD,TRUE,&result)==EWRITF && result.disposition==FS_CLOSE_CONSUMED);
-    CHECK(sft[0].f_use==1 && !sft[0].f_cleanup_refs && closes==1 && !releases);
-    CHECK(fs_close_bounded(NUMSTD,TRUE,&result)==EWRITF && result.disposition==FS_CLOSE_CONSUMED);
-    CHECK(closes==2 && releases==1 && !sft[0].f_use && !sft[0].f_own && owner.p_uft[0]<0);
+    CHECK(closes==1 && releases==1 && !sft[0].f_use && !sft[0].f_own && owner.p_uft[0]<0);
     CHECK(fs_sft_claim(0));
-    sft[0].f_own=&owner; sft[0].f_use=1; sft[0].f_pfs.fs=&driver;
-    driver.release_file=driver_release_file; pfs_error=0; release_error=EWRITF;
+    sft[0].f_own=&owner; sft[0].f_use=1; bind_xfs_file(0);
+    xfs_error = E_OK; release_error = EWRITF;
     CHECK(fs_close_bounded(NUMSTD,TRUE,&result)==EWRITF && result.disposition==FS_CLOSE_CONSUMED);
-    CHECK(releases==2 && closes==3 && !sft[0].f_use && !sft[0].f_cleanup_refs);
+    CHECK(releases==2 && closes==2 && !sft[0].f_use && !sft[0].f_cleanup_refs);
     CHECK(fs_sft_claim(0));
     sft[0].f_own=&owner; sft[0].f_use=1;
-    sft[0].f_ofd=NULL; sft[0].f_pfs.fs=NULL;
+    sft[0].f_ofd=NULL; sft[0].f_xfs=NULL;
     CHECK(fs_close_bounded(NUMSTD,TRUE,&result)==EIHNDL && result.disposition==FS_CLOSE_CONSUMED);
     CHECK(!sft[0].f_own && !sft[0].f_use && !sft[0].f_cleanup_refs);
-    /* A real consuming PFS finalizer redirects the just-unpublished alias.
+    /* A real consuming XFS finalizer redirects the just-unpublished alias.
      * The outer standard close must not discard that new live reference. */
     CHECK(fs_sft_claim(0) && fs_sft_claim(1));
-    sft[0].f_own=&owner; sft[0].f_use=1; sft[0].f_pfs.fs=&driver;
-    sft[1].f_own=&owner; sft[1].f_use=1; sft[1].f_pfs.fs=&driver;
+    sft[0].f_own=&owner; sft[0].f_use=1; bind_xfs_file(0);
+    sft[1].f_own=&owner; sft[1].f_use=1; bind_xfs_file(1);
     owner.p_uft[0]=NUMSTD; rebind_standard=TRUE;
     CHECK(fs_close_bounded(0,FALSE,&result)==EWRITF &&
           result.disposition==FS_CLOSE_CONSUMED);
     CHECK(!sft[0].f_use && !sft[0].f_own && owner.p_uft[0]==NUMSTD+1 &&
-          sft[1].f_use==2 && closes==4 && releases==3);
+          sft[1].f_use==2 && closes==3 && releases==3);
     rebind_standard=FALSE;
     CHECK(fs_close_bounded(0,FALSE,&result)==E_OK &&
           result.disposition==FS_CLOSE_CONSUMED && owner.p_uft[0]<0 && sft[1].f_use==1);
     CHECK(fs_close_bounded(NUMSTD+1,FALSE,&result)==EWRITF &&
           result.disposition==FS_CLOSE_CONSUMED && !sft[1].f_use && !sft[1].f_own &&
-          closes==6 && releases==4);
+          closes==4 && releases==4);
     open_file();
     CHECK(ixforce(0,NUMSTD,&owner)==E_OK);
     fail_disk=TRUE;
@@ -268,7 +311,7 @@ int main(void)
     CHECK(!fs_sft_claim(0));
     CHECK(ixforce(0,-1,&owner)==EACCDN);
     puts("Retiring PROCESS cannot admit new SFT or standard references: PASS");
-    puts("PFS finalizer rebind preserves the replacement standard alias and reference: PASS");
-    puts("Production FAT/PFS close ownership, bounded residual recovery and incarnation protection: PASS");
+    puts("XFS finalizer rebind preserves the replacement standard alias and reference: PASS");
+    puts("Production FAT/XFS close ownership, bounded residual recovery and incarnation protection: PASS");
     return 0;
 }

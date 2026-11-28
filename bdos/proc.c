@@ -73,8 +73,8 @@
 #if CONF_WITH_X86_64_MEMTEST
 #include "../bios/machine/pc-x86_64/pc_x86_64_memtest.h"
 #endif
-#if CONF_WITH_PLUGGABLE_FS
-#include "pfs.h"
+#if CONF_WITH_XFS
+#include "xfs_namespace.h"
 #endif
 
 
@@ -485,8 +485,8 @@ directories:
  * took them. */
 static void release_pd_cwd(PD *r)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    pfs_proc_exit(r);
+#if CONF_WITH_XFS
+    xfs_proc_exit(r);
 #else
     WORD i, h;
     /* Legacy PROCESS slots own only legacy dirtbl references. */
@@ -964,7 +964,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         if (!kernel)
             kproc_mark_legacy(p);       /* started by the PRG protocol */
 #endif
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_USER_ASPACE
+#if CONF_WITH_XFS || CONF_WITH_USER_ASPACE
         rc = init_pd_files(p);
         if (rc != E_OK) {
             kproc_destroy(p);
@@ -1381,7 +1381,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         return ENSMEM;
     }
 #endif
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_USER_ASPACE
+#if CONF_WITH_XFS || CONF_WITH_USER_ASPACE
 #if CONF_WITH_MULTITHREADING
     {
     KSCHED_CLEANUP_SCOPE scope = {0};
@@ -1538,8 +1538,8 @@ static LONG init_pd_standard_files_from(PD *p, PD *source, BOOL exec_all)
 
 static LONG init_pd_cwd_from(PD *p, PD *source)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_cwd_inherit(p, source);
+#if CONF_WITH_XFS
+    return xfs_cwd_inherit(p, source);
 #else
     int i, dn;
 #if CONF_WITH_USER_ASPACE
@@ -1564,7 +1564,7 @@ static LONG init_pd_cwd_from(PD *p, PD *source)
 
 static LONG init_pd_files(PD *p)
 {
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_USER_ASPACE
+#if CONF_WITH_XFS || CONF_WITH_USER_ASPACE
     LONG rc = init_pd_cwd_from(p, run);
     if (rc != E_OK) return rc;
 #else

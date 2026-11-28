@@ -2,15 +2,17 @@ FreeMiNT XFS source compatibility
 =================================
 
 pTOS can link a FreeMiNT-shaped filesystem driver into the kernel when
-CONF_WITH_XFS is enabled. It uses the existing PFS drive table, path
-resolution and SFT ownership, including PROCESS descriptor bindings on
-managed profiles. Virtio-9p registers through XFS. FAT still uses its existing
-pfs_ops. Disabling PFS keeps the direct FAT path available on small ROM profiles.
+CONF_WITH_XFS is enabled. The GEMDOS namespace dispatches mounted drives
+directly through FILESYS. Open files use the existing SFT, including
+PROCESS descriptor bindings on managed profiles. A 9p open description
+owns a native FILEPTR. FAT keeps its native OFD and mapping support.
+Disabling XFS leaves the direct GEMDOS-to-FAT path for small ROM profiles.
 
-XFS is available with PFS on both MMU and non-MMU builds. The adapter uses
-the kernel heap where available. Otherwise its FILEPTR, DIR and driver
-allocation service share the existing BDOS kernel pool. The latter has a
-128-byte payload per allocation and reports exhaustion to the caller.
+XFS is available on MMU and non-MMU builds. Open descriptions, directory
+owners and driver allocations use the kernel heap where available.
+Otherwise they share the BDOS kernel pool. Its 128-byte payload per
+allocation is checked at compile time and exhaustion is reported to the
+caller.
 
 Source contract
 ---------------
@@ -42,7 +44,7 @@ so access embedded pointers with memcpy or independently allocated state.
 
   Source interface             Behavior of the initial bridge
 
-  FILESYS.root/lookup          Find root and one component. PFS walks
+  FILESYS.root/lookup          Find root and one component. GEMDOS walks
                                GEMDOS paths. A foreign fs cookie returns
                                ENSAME. Lookup errors keep GEMDOS codes.
   FILESYS.creat/getdev         Resolve or create an fcookie, ask getdev
@@ -62,7 +64,7 @@ so access embedded pointers with memcpy or independently allocated state.
                                read/write modes, with optional deny-none.
   FILESYS.getxattr             DOS timestamps, size and attributes.
                                Fdatime queries the same metadata.
-  Directory mutations          PFS owns CWD bindings. The bridge maps
+  Directory mutations          The GEMDOS namespace owns CWD bindings and dispatches
                                mkdir, rmdir, remove, rename and chattr.
   FILESYS.dfree                Converts the four GEMDOS counts.
   FILESYS.opendir/readdir      TOS_SEARCH, with a fresh entry cookie per
@@ -72,7 +74,7 @@ so access embedded pointers with memcpy or independently allocated state.
   FILESYS.dupcookie/release    An owning cookie has a matched dup and
                                release. A stateless driver can omit both.
   DEVDRV.open/read/write       One FILEPTR per shared open description.
-  DEVDRV.lseek/close           The PFS cursor follows transfer counts
+  DEVDRV.lseek/close           FILEPTR.pos follows transfer counts
                                and the result of lseek. Final close
                                consumes the description with links=0.
   DEVDRV.ioctl/select          Present for source layout. Sized ioctl and
@@ -97,7 +99,7 @@ GEMDOS or unwind through its disk-error continuations. Drivers may return
 ordinary negative GEMDOS errors. This includes a consuming close, which
 reports its error after releasing the file and cookie once.
 
-Extensions remain outside the FreeMiNT vtables. Include fs/xfs_pfs.h
+Extensions remain outside the FreeMiNT vtables. Include fs/xfs.h
 for struct ptos_xfs_extensions, with version PTOS_XFS_EXT_VERSION and
 the structure size. clone_dir receives an independent cookie and must
 acquire its own iterator, leaving no new iterator on failure. It must
@@ -124,11 +126,11 @@ query on the retained FILEPTR. Return EINVFN for an unsupported command.
 The dispatcher consults it before accessing any caller memory.
 
   Kind                Argument passed to the sized ioctl
-  PFS_IOCTL_NONE      NULL and size 0. The caller's arg is ignored.
-  PFS_IOCTL_SCALAR    A kernel ULONG containing the 32-bit argument value.
-  PFS_IOCTL_IN        A checked copy of the caller's input buffer.
-  PFS_IOCTL_OUT       A zeroed kernel buffer of the declared size.
-  PFS_IOCTL_INOUT     A checked copy of the caller's input buffer.
+  XFS_IOCTL_NONE      NULL and size 0. The caller's arg is ignored.
+  XFS_IOCTL_SCALAR    A kernel ULONG containing the 32-bit argument value.
+  XFS_IOCTL_IN        A checked copy of the caller's input buffer.
+  XFS_IOCTL_OUT       A zeroed kernel buffer of the declared size.
+  XFS_IOCTL_INOUT     A checked copy of the caller's input buffer.
 
 Declare size 0 for NONE and SCALAR. The buffer kinds declare a nonzero
 size in bytes. Bridge callbacks may use the buffer for the duration of the
@@ -146,14 +148,14 @@ Registration and migration
 During driver initialization, call ptos_xfs_init_driver(entry) for an
 upstream-style initializer, then ptos_xfs_mount_drive() with a persistent
 zero-initialized mount object, FILESYS and optional extensions. Boot-time
-registration uses the existing pfs_register_drive() and rejects an
+registration validates the root before publishing the drive and rejects an
 existing claim. Driver descriptors and their extensions remain live for
 the lifetime of the mount. Fastcall m68k kernels bridge the pointer
 returns of init_xfs and FILESYS.getdev from the XFS stack ABI (D0) to the
 kernel ABI (A0). The allocation services preserve the stack ABI's D2,
 and kmalloc provides its result in both return registers.
 
-With CONF_WITH_FAT_XFS, the unclaimed block-drive fallback is a single
+With CONF_WITH_XFS, the unclaimed block-drive fallback is a single
 FAT XFS mount descriptor. Its FILESYS walks directories, enumerates
 entries and handles mutations. Each CWD or search retains a FAT DND hold.
 A DIR contains the logical FAT cursor, and iterator cloning duplicates
@@ -167,9 +169,9 @@ and media retirement. attrib_by_name preserves GEMDOS's FAT attribute
 rules. DFREE_BY_DRIVE lets FAT do its usual drive admission before
 reporting geometry, using the drive number from fc.dev.
 
-Disabling CONF_WITH_FAT_XFS selects native PFS when PFS is enabled.
-Disabling CONF_WITH_PLUGGABLE_FS compiles direct GEMDOS FAT calls and
-excludes both dispatch layers. Neither XFS option requires an MMU.
+Custom defconfigs that previously enabled CONF_WITH_PLUGGABLE_FS should
+set CONF_WITH_XFS=y. XFS has no MMU dependency. CONF_WITH_XFS_TEST enables
+the built-in test mounts and is off in production profiles.
 
 Virtio-9p (9fs) uses FILESYS and DEVDRV over the existing fid-level
 transport. Each owning
@@ -207,7 +209,7 @@ cursor and close rights with real GEMDOS Fdup and PROCESS inheritance.
 The tests also exercise Fsfirst/Fsnext and run alongside FAT, and
 alongside virtio-9p on the ARM and m68k virt boards. PC/x86-64 has no
 virtio-9p transport, so its native checks cover FAT and XFS.
-tools/test-process-directory-pfs.py checks native-width pointer storage
+tools/test-process-directory-xfs.py checks native-width pointer storage
 on the hosted kernel model, mount and open rollback, consuming close
 errors and independently cloned search iterators. Its --sanitize option
 runs ASan and UBSan.

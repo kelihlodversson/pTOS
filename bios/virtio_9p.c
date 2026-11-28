@@ -10,7 +10,7 @@
  * the one generic request/response primitive every later stage reuses.
  * Stage 2 adds fid lifecycle management (a fixed pool, one slot per live
  * fid), Tattach (the persistent root fid), Twalk (fid resolution/dup) and
- * Tclunk (fid release) - still no fs/pfs.h registration or open/read/
+ * Tclunk (fid release) - still no fs/xfs_namespace.h registration or open/read/
  * write/readdir, which land in later stages.
  */
 
@@ -114,9 +114,9 @@ static char v9p_mount_tag[V9P_MAX_MOUNT_TAG + 1];
 
 /* Fixed pool of fid numbers: the pool slot index doubles as the fid
  * number sent to the server, so allocation needs no counter - the same
- * index-as-handle idiom fs/fatfs_pfs.c uses for its own readdir-cursor
- * pool. Each PFSCOOKIE this driver ever hands out owns exactly one fid
- * (see the "empty path = dup" contract in fs/pfs.h - a dup is just
+ * index-as-handle idiom fs/fatfs.c uses for its own readdir-cursor
+ * pool. Each XFS_DIRREF this driver ever hands out owns exactly one fid
+ * (see the "empty path = dup" contract in fs/xfs_namespace.h - a dup is just
  * another pool slot from a fresh Twalk); there is no refcounting. */
 typedef struct
 {

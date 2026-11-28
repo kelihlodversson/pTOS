@@ -73,8 +73,8 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
     fileback_reap();
     if (handle < 0 || handle >= NUMHANDLES) return EIHNDL;
     if (fs_handle_lookup(handle, &opened) != E_OK || opened.bios) return EIHNDL;
-#if CONF_WITH_PLUGGABLE_FS
-    if (opened.slot->f_pfs.fs) return EOPNOTSUPP;
+#if CONF_WITH_XFS
+    if (opened.slot->f_xfs) return EOPNOTSUPP;
 #endif
     fd = opened.slot->f_ofd;
     if ((fd->o_mod & MODE_FAC) == WO_MODE || (fd->o_dfd->o_flag & (O_MEDIA_LOST | O_CLOSING))) return EACCDN;

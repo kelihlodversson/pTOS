@@ -85,12 +85,12 @@ drivers or copy user memory.
 Readiness providers
 -------------------
 
-Regular FAT files, including FAT through standard PFS, are readable at
+Regular FAT files, including FAT through XFS, are readable at
 EOF and ready for access modes the description permits. BIOS standard
 aliases query input and output status outside the scheduler root and
 resample on ticks while blocked because classic BIOS vectors do not have
-a notification API. PFS cookies with no readiness callback report
-POLLERR. There is no socket or pipe provider in this change.
+a notification API. XFS descriptions without an explicit readiness callback report
+synchronous readiness for the operations their DEVDRV supports. There is no socket or pipe provider in this change.
 
 The provider's ready() operation is a level check on a retained open
 file. It may return the requested read, write or priority bits, report

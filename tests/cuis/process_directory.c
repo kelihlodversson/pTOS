@@ -2,7 +2,7 @@
 #define BIOSBIND_H
 #define Mediach(drive) ((void)(drive), 0L)
 #define Drvmap() 0L
-#include "../../fs/fatfs_pfs.c"
+#include "../../fs/fatfs.c"
 #define CHECK(c) do { if (!(c)) { __builtin_printf("directory:%d: %s\n",__LINE__,#c); __builtin_abort(); } } while (0)
 static PD parent, child;
 PD *run = &parent;

@@ -143,24 +143,24 @@
 #include "ksched.h"
 #endif
 #endif
-#if CONF_WITH_PLUGGABLE_FS
-#include "pfs.h"
+#if CONF_WITH_XFS
+#include "xfs_namespace.h"
 #endif
 
 /*
  * forward prototypes
  */
 char *packit(char *s, char *d);
-char *dopath(DND *p, char *buf, int *len);     /* exposed via fs_internal.h for fs/fatfs_pfs.c */
+char *dopath(DND *p, char *buf, int *len);     /* exposed via fs_internal.h for fs/fatfs.c */
 DND *makdnd(DND *p, FCB *b);
 static DND *dcrack(const char **np);
 static int getpath(const char *p, char *d, int dirspec);
 static BOOL match(char *s1, char *s2);
-void makbuf(FCB *f, DTAINFO *dt);      /* exposed via fs_internal.h for fs/fatfs_pfs.c */
+void makbuf(FCB *f, DTAINFO *dt);      /* exposed via fs_internal.h for fs/fatfs.c */
 DND *getdnd(char *n, DND *d);
 static void snipdnd(DND *dnd);
 void freednd(DND *dn);
-FCB *ixsnext(DTAINFO *dt);     /* exposed via fs_internal.h for fs/fatfs_pfs.c */
+FCB *ixsnext(DTAINFO *dt);     /* exposed via fs_internal.h for fs/fatfs.c */
 
 /*
  *  local macros
@@ -181,8 +181,8 @@ static LONG freed_dnds, freed_ofds; /* count of DNDs & OFDs made available */
  */
 long xmkdir(char *s)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_mkdir(s);
+#if CONF_WITH_XFS
+    return xfs_do_mkdir(s);
 #else
     return fat_mkdir_path(s);
 #endif
@@ -201,8 +201,8 @@ long xmkdir(char *s)
  */
 long xrmdir(char *p)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_rmdir(p);
+#if CONF_WITH_XFS
+    return xfs_do_rmdir(p);
 #else
     return fat_rmdir_path(p);
 #endif
@@ -220,8 +220,8 @@ long xrmdir(char *p)
  */
 long xchmod(char *p, WORD wrt, UBYTE mod)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_chmod(p, wrt, mod);
+#if CONF_WITH_XFS
+    return xfs_do_chmod(p, wrt, mod);
 #else
     return fat_chmod_path(p, wrt, mod);
 #endif
@@ -293,7 +293,7 @@ long ixsfirst_to(char *name, WORD att, DTAINFO *addr,DTAINFO *owner)
         return (long)dn;
     if (!dn)
         return EPTHNF;
-#if CONF_WITH_PROCESS_FILES && !CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_PROCESS_FILES && !CONF_WITH_XFS
     if(addr) {
         LONG held=kproc_search_fat_attach(run,owner,dn);
         if(held) return held;
@@ -319,8 +319,8 @@ static LONG search_body(PD *process,PROCESS_FILES *table,char *name,WORD attr,
         if(first) kproc_dta_forget(process,address);
         else if(!kproc_dta_restore_to(process,address,dta)) return ENMFIL;
     }
-#if CONF_WITH_PLUGGABLE_FS
-    result=first?pfs_do_sfirst_to(name,attr,address,dta):pfs_do_snext_to(address,dta);
+#if CONF_WITH_XFS
+    result=first?xfs_do_sfirst_to(name,attr,address,dta):xfs_do_snext_to(address,dta);
 #else
     result=first?fat_sfirst_path_to(name,attr,address,dta):fat_snext_path_at(dta);
 #endif
@@ -385,8 +385,8 @@ long xfsfirst_at(char *name, WORD att, DTAINFO *dta)
 {
 #if CONF_WITH_PROCESS_FILES
     return admitted_search(name,att,dta,TRUE,dta==RUN_XDTA());
-#elif CONF_WITH_PLUGGABLE_FS
-    return pfs_do_sfirst_at(name, att, dta);
+#elif CONF_WITH_XFS
+    return xfs_do_sfirst_at(name, att, dta);
 #else
     return fat_sfirst_path_at(name, att, dta);
 #endif
@@ -529,8 +529,8 @@ long xfsnext_at(DTAINFO *dta)
 {
 #if CONF_WITH_PROCESS_FILES
     return admitted_search(NULL,0,dta,FALSE,dta==RUN_XDTA());
-#elif CONF_WITH_PLUGGABLE_FS
-    return pfs_do_snext_at(dta);
+#elif CONF_WITH_XFS
+    return xfs_do_snext_at(dta);
 #else
     return fat_snext_path_at(dta);
 #endif
@@ -580,11 +580,11 @@ long xgsdtof(DOSTIME *buf, WORD h, WORD wrt)
         return error;
     if (handle.bios)
         return EIHNDL;
-#if CONF_WITH_PLUGGABLE_FS
-    if (handle.slot->f_pfs.fs)
+#if CONF_WITH_XFS
+    if (handle.slot->f_xfs)
     {
         UWORD time, date;   /* DOSTIME is packed */
-        long rc = pfs_handle_datime(&handle, &time, &date, wrt);
+        long rc = xfs_handle_datime(&handle, &time, &date, wrt);
 
         if (rc == E_OK)
         {
@@ -762,8 +762,8 @@ void builds(const char *s1, char *s2)
 long xrename(WORD n, char *p1, char *p2)
 {
     (void)n;
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_rename(p1, p2);
+#if CONF_WITH_XFS
+    return xfs_do_rename(p1, p2);
 #else
     return fat_rename_path(p1, p2);
 #endif
@@ -782,8 +782,8 @@ long xrename(WORD n, char *p1, char *p2)
 #if CONF_WITH_CUIS || CONF_WITH_MULTITHREADING
 LONG fs_set_process_directory(char *path, PD *process)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return DISK_CALL(pfs_set_process_directory(path, process));
+#if CONF_WITH_XFS
+    return DISK_CALL(xfs_set_process_directory(path, process));
 #else
     return DISK_CALL(fat_set_process_directory(path, process));
 #endif
@@ -792,8 +792,8 @@ LONG fs_set_process_directory(char *path, PD *process)
 
 long xchdir(char *p)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_chdir(p);
+#if CONF_WITH_XFS
+    return xfs_do_chdir(p);
 #else
     return fat_chdir_path(p);
 #endif
@@ -874,8 +874,8 @@ void decr_curdir_usage(int n)
  */
 long xgetdir(char *buf, WORD drv)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_getdir(buf, drv);
+#if CONF_WITH_XFS
+    return xfs_do_getdir(buf, drv);
 #else
     return fat_getdir_path(buf, drv);
 #endif
@@ -1217,7 +1217,7 @@ DND *makdnd(DND *p, FCB *b)
         {
             /* do not scavenge if it's locked */
             if ((p1->d_flag & DND_LOCKED)
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_PROCESS_FILES
+#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
                 || p1->d_cookie_refs
 #endif
                )
@@ -1260,7 +1260,7 @@ DND *makdnd(DND *p, FCB *b)
 
     /* complete the initialization */
 
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_PROCESS_FILES
+#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     p1->d_cookie_refs = 0;
 #endif
     p1->d_ofd = (OFD *) 0;
@@ -1327,10 +1327,10 @@ static DND *dcrack(const char **np)
     }
     else
     {
-#if CONF_WITH_PLUGGABLE_FS
-        /* Legacy FAT loader/I/O paths share the authoritative PFS CWD.
+#if CONF_WITH_XFS
+        /* Legacy FAT loader/I/O paths share the authoritative XFS CWD.
          * A foreign driver's cookie is never a FAT cache index. */
-        p = pfs_fat_current_directory(run, d);
+        p = xfs_fat_current_directory(run, d);
         if (DND_IS_ERRCODE(p)) return p;
 #else
         int curdir = PD_CURDIR(run)[d];
@@ -1586,7 +1586,7 @@ static void process_dnd_tree(DND *dndstart)
          * no children - but are there open files?
          */
         if (dnd->d_files
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_PROCESS_FILES
+#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
             || dnd->d_cookie_refs
 #endif
            ) {     /* open files in this directory, can't free DND */

@@ -5,7 +5,7 @@
 #define BIOSBIND_H
 #define Mediach(drive) ((void)(drive), 0L)
 #define Drvmap() 0L
-#include "../../fs/fatfs_pfs.c"
+#include "../../fs/fatfs.c"
 
 static DND parent, child;
 static OFD temporary, directory, child_directory;
@@ -77,12 +77,9 @@ void freednd(DND *dn)
 
 int main(void)
 {
-    PFSCOOKIE cookie;
-    memset(&cookie, 0, sizeof(cookie));
     memcpy(entry.f_name, "FULL       ", 11);
     parent.d_ofd = &directory;
-    DND_TO_COOKIE(&parent, &cookie);
-    if (fat_mkdir(&cookie, "FULL") != EACCDN) return 1;
+    if (fat_mkdir(&parent, "FULL") != EACCDN) return 1;
     if (deleted != 1 || released != 1 || parent.d_left) return 2;
     return 0;
 }

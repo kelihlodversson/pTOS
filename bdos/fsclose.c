@@ -2,6 +2,9 @@
  * Cooperative owner admission only; this is not an SMP lock or retry daemon. */
 #include "emutos.h"
 #include "fs.h"
+#if CONF_WITH_XFS
+#include "xfs.h"
+#endif
 #include "fs_close.h"
 #include "gemerror.h"
 #include "bdosstub.h"
@@ -31,7 +34,7 @@ BOOL fs_sft_claim(int n)
     if (!kproc_file_references_allowed(run) || !valid_slot(n) || last_incarnation==~(UQUAD)0) return FALSE;
     f=&sft[n];
     if (f->f_own || f->f_use || f->f_close_busy || f->f_cleanup_refs || f->f_staged_refs) return FALSE;
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
     if (f->f_io_busy) return FALSE;
 #endif
     f->f_incarnation=++last_incarnation;
@@ -44,7 +47,7 @@ void fs_sft_invalidated(int n)
 {
     FTAB *f=&sft[n];
     if (f->f_close_busy) panic("filesystem: invalidation during active close");
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
     if (f->f_io_busy) panic("filesystem: invalidation during active driver I/O");
 #endif
     /* The filesystem's normal media-invalidation path owns disposal of the
@@ -130,7 +133,7 @@ static LONG close_once(volatile WORD h, BOOL cleanup, BOOL staged, FS_CLOSE_REPO
         if (!f->f_cleanup_refs) f->f_cleanup_state=FS_CLEANUP_COMPLETE;
     }
     if (consumed && !staged) unpublish_exhausted_aliases(h);
-    /* A final PFS release may rebind the unpublished standard entry. Only
+    /* A final XFS release may rebind the unpublished standard entry. Only
      * relinquish this operation's old mapping, never a callback's new alias.
      * Slot reuse itself is excluded until f_close_busy is cleared below. */
     if (consumed && standard>=0 && PD_UFT(run)[standard]==h)
@@ -257,8 +260,8 @@ LONG fs_reference_pin_poll(WORD backend, UQUAD incarnation, FS_FILE_REFERENCE *o
         file->f_cleanup_refs + file->f_staged_refs + ordinary_close_active(file))
         return EIHNDL;
     if (!file->f_bios && !file->f_ofd
-#if CONF_WITH_PLUGGABLE_FS
-        && !file->f_pfs.fs
+#if CONF_WITH_XFS
+        && !file->f_xfs
 #endif
         )
         return EIHNDL;
@@ -293,8 +296,8 @@ static UWORD file_open_mode(const FS_HANDLE *handle)
 {
     if (handle->bios)
         return RW_MODE;
-#if CONF_WITH_PLUGGABLE_FS
-    if (handle->slot->f_pfs.fs)
+#if CONF_WITH_XFS
+    if (handle->slot->f_xfs)
         return handle->slot->f_open_mode;
 #endif
     return handle->slot->f_ofd->o_mod & MODE_FAC;
@@ -309,9 +312,9 @@ LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command)
         return error;
     if (command == GEMDOS_F_GETFL)
         return file_open_mode(&handle);
-#if CONF_WITH_PLUGGABLE_FS
-    if (!handle.bios && handle.slot->f_pfs.fs)
-        return DISK_CALL(pfs_handle_user_ioctl(&handle, command, arg));
+#if CONF_WITH_XFS
+    if (!handle.bios && handle.slot->f_xfs)
+        return DISK_CALL(xfs_handle_user_ioctl(&handle, command, arg));
 #else
     (void)arg;
 #endif
@@ -320,14 +323,14 @@ LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command)
 
 LONG fs_file_ioctl(WORD descriptor, UWORD command, void *arg, ULONG size)
 {
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
     FS_HANDLE handle;
     LONG error = fs_handle_lookup(descriptor, &handle);
 
     if (error != E_OK)
         return error;
-    if (!handle.bios && handle.slot->f_pfs.fs)
-        return pfs_handle_ioctl(&handle, command, arg, size);
+    if (!handle.bios && handle.slot->f_xfs)
+        return xfs_handle_ioctl(&handle, command, arg, size);
 #else
     (void)descriptor;
     (void)command;
@@ -351,10 +354,9 @@ LONG fs_reference_ready(const FS_FILE_REFERENCE *reference, UWORD events)
         events &= ~(FS_READY_READ | FS_READY_PRIORITY);
     if (mode == RO_MODE)
         events &= ~FS_READY_WRITE;
-#if CONF_WITH_PLUGGABLE_FS
-    if (handle.slot->f_pfs.fs) {
-        PFSCOOKIE *file = &handle.slot->f_pfs;
-        LONG ready = file->fs->ready ? file->fs->ready(file, events) : EINVFN;
+#if CONF_WITH_XFS
+    if (handle.slot->f_xfs) {
+        LONG ready = xfs_ready(handle.slot->f_xfs, events);
         return ready < 0 ? ready : ready & (events | FS_READY_ERROR | FS_READY_HANGUP);
     }
 #endif
@@ -409,8 +411,8 @@ static LONG reference_acquire(PD *pd,WORD descriptor,UQUAD expected,FS_FILE_REFE
     if (f->f_incarnation!=expected || f->f_cleanup_state==FS_CLEANUP_INVALIDATED ||
         !fs_sft_accessible(handle-NUMSTD)) return EIHNDL;
     if (!f->f_ofd
-#if CONF_WITH_PLUGGABLE_FS
-        && !f->f_pfs.fs
+#if CONF_WITH_XFS
+        && !f->f_xfs
 #endif
         ) return EIHNDL;
     if (descriptor>=NUMSTD

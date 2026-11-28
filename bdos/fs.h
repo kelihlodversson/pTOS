@@ -24,8 +24,8 @@
 #include "biosdefs.h"
 #include "bdosdefs.h"
 
-#if CONF_WITH_PLUGGABLE_FS
-#include "../fs/pfs.h"  /* PFSCOOKIE is embedded by value in FTAB below */
+#if CONF_WITH_XFS
+#include "../fs/xfs_namespace.h"
 #endif
 /* The structures that mirror on-disk records (FCB, DFD's three FCB fields)
  * are packed wherever LONG is aligned to 4: fsopnclo.c copies 10 bytes from
@@ -313,7 +313,7 @@ struct _dnd         /* directory node descriptor */
 
     long d_scan;        /*  current posn in dir for DND tree    */
     OFD  *d_files;      /* open files on this node              */
-#if CONF_WITH_PLUGGABLE_FS || CONF_WITH_PROCESS_FILES
+#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     ULONG d_cookie_refs; /* independently owned FAT directory cookies */
 #endif
 }  ;
@@ -421,17 +421,13 @@ typedef struct
     LONG f_cleanup_first_error, f_cleanup_last_error;
     UWORD f_cleanup_state;
     BOOL f_close_busy, f_close_cleanup, f_close_staged;
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
     BOOL f_io_busy;
     UWORD f_open_mode;
 #endif
 #endif
-#if CONF_WITH_PLUGGABLE_FS
-    PFSCOOKIE f_pfs;    /* f_pfs.fs != NULL marks a handle owned by a
-                         * pluggable filesystem driver with no legacy OFD
-                         * of its own; see fs/pfs.c.  Embedded by value,
-                         * not a pointer, so there is nothing to allocate
-                         * or free alongside the slot itself. */
+#if CONF_WITH_XFS
+    XFS_FILE *f_xfs;     /* Native XFS description owned by this SFT slot. */
 #endif
 } FTAB;
 

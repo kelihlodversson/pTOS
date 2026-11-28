@@ -15,7 +15,7 @@ references and cleanup transfers. BIOS devices are not filesystem references.
 A matching, accessible, non-closing incarnation and unsaturated counters are
 required. Failure leaves out unchanged. Success adds one f_use and one
 f_staged_refs without allocation, callbacks, I/O, copying a cookie or changing
-OFD/PFS position. An acquisition is per binding, not per distinct SFT.
+OFD/XFS position. An acquisition is per binding, not per distinct SFT.
 
 FS_FILE_REFERENCE is a MOVE-ONLY trusted C owner, initialized to zero. It is
 not a user capability, must never be copied while owned, and stores no PD,
@@ -27,7 +27,7 @@ stack that can be unwound by arbitrary fatal driver exits. This service does
 not make such exits safe. 'closing' rejects reentry on the same owner record.
 
 fs_reference_close(reference, dispose, report) validates exact incarnation
-before backend work. It uses #933's bounded FAT/PFS close machinery, with no
+before backend work. It uses #933's bounded FAT/XFS close machinery, with no
 new finalizer or retry queue. RETAINED preserves the live owner even on error.
 CONSUMED or TRANSFERRED clears it even on error; another call then fails before
 backend access. dispose converts a retained reference to the existing exact
@@ -68,7 +68,7 @@ reference. Recursive numeric disposal with no independent ordinary reference
 returns EACCDN/NOT_OWNED without issuing a ticket; close_once's retryable busy
 report is unchanged. The original owner completes its close. A separately
 owned ordinary reference can still transfer while another close is active.
-Tests use a real PFS callback, standard force/close, staged owners and exact
+Tests use a real XFS callback, standard force/close, staged owners and exact
 residual recovery; callbacks perform no recursive backend close.
 
 Synchronization and migration
@@ -94,12 +94,12 @@ fork policy. Published inventory7f7a6ff43 remains the consumer migration map.
 
 Evidence
 --------
-tests/fs_reference.c uses production service/FAT/PFS close/invalidation with
+tests/fs_reference.c uses production service/FAT/XFS close/invalidation with
 modeled PROCESS registry and injected disk/finalizer failures. Tests cover
 binding authentication, unchanged failed output, standard+explicit acquisition,
 saturation/busy/retirement rejection, source-dead ownership, staged-only raw
 close rejection, RETAINED vs TRANSFERRED, stale ticket/slot rejection, media
-revocation, PFS shared position and negative consuming finalization.
+revocation, XFS shared position and negative consuming finalization.
 The x32 embedded native test opens real FAT, acquires two staged refs, destroys
 its actual source KPROC/PD, checks exact surviving counts, injects bounded I/O
 failure and recovers the exact ticket to the original memory baseline. This is

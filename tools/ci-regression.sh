@@ -145,9 +145,9 @@ if os.environ.get('SHARED_VM_PEXEC') == '1' or os.environ.get('EXEC_STAGING_PROF
         config.syms[required].set_value(2)
         assert config.syms[required].str_value == 'y', required
     backend = os.environ.get('SHARED_VM_PEXEC_FS', 'fat')
-    assert backend in ('fat', 'pfs'), backend
-    config.syms['CONF_WITH_PLUGGABLE_FS'].set_value(2 if backend == 'pfs' else 0)
-    assert config.syms['CONF_WITH_PLUGGABLE_FS'].str_value == ('y' if backend == 'pfs' else 'n')
+    assert backend in ('fat', 'xfs'), backend
+    config.syms['CONF_WITH_XFS'].set_value(2 if backend == 'xfs' else 0)
+    assert config.syms['CONF_WITH_XFS'].str_value == ('y' if backend == 'xfs' else 'n')
 if os.environ.get('PROCESS_FILES_TEST') == '1':
     config.syms['CONF_WITH_PROCESS_FILES_TEST'].set_value(2)
     assert config.syms['CONF_WITH_PROCESS_FILES_TEST'].str_value == 'y'
@@ -155,13 +155,13 @@ if os.environ.get('PROCESS_FILES_TEST') == '1':
     config.syms['CONF_WITH_FORK'].set_value(2)
     assert config.syms['CONF_WITH_FORK'].str_value == 'y'
     backend = os.environ.get('PROCESS_FILES_FS', 'fat')
-    assert backend in ('fat', 'pfs'), backend
-    config.syms['CONF_WITH_PLUGGABLE_FS'].set_value(2 if backend == 'pfs' else 0)
-    assert config.syms['CONF_WITH_PLUGGABLE_FS'].str_value == ('y' if backend == 'pfs' else 'n')
+    assert backend in ('fat', 'xfs'), backend
+    config.syms['CONF_WITH_XFS'].set_value(2 if backend == 'xfs' else 0)
+    assert config.syms['CONF_WITH_XFS'].str_value == ('y' if backend == 'xfs' else 'n')
 if os.environ.get('FPOLL_PROVIDER_TEST') == '1':
     assert config.syms['CONF_WITH_FPOLL_TIME64'].str_value == 'y'
-    config.syms['CONF_WITH_PLUGGABLE_FS_TEST'].set_value(2)
-    assert config.syms['CONF_WITH_PLUGGABLE_FS_TEST'].str_value == 'y'
+    config.syms['CONF_WITH_XFS_TEST'].set_value(2)
+    assert config.syms['CONF_WITH_XFS_TEST'].str_value == 'y'
 if config.syms['CONF_WITH_ELF_SHARED'].str_value == 'y' and any(
         config.syms[name].str_value == 'y' for name in
         ('CONF_WITH_X86_64_MEMTEST', 'CONF_WITH_EXIT_HANDOFF_TEST')):

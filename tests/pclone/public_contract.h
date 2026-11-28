@@ -148,7 +148,7 @@ static void phase1_resource_matrix(struct ptos_clone_args good)
                      Fdelete("C:\\PCLABI.TMP") == 0,"resource-copy fixture once-only cleanup");
     ptest_assert_msg(Dcreate("C:\\PCLDIR") == 0 && Ddelete("C:\\PCLDIR\\") == 0,
                      "trailing-slash removal releases only its parent lookup cookie");
-#if defined(TEST_WITH_PLUGGABLE_FS)
+#if defined(TEST_WITH_XFS)
     ptest_assert_msg(Dcreate("C:\\PCLDIR") == 0 && Dsetpath("C:\\PCLDIR") == 0 &&
                      Ddelete("C:\\PCLDIR") == -36L && Ddelete("C:\\PCLDIR\\") == -36L,
                      "an independently retained CWD blocks removal with or without trailing slash");

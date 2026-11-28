@@ -141,13 +141,13 @@ long xdup(WORD h)
     if (fs_handle_lookup(h, &source) != E_OK)
         return EIHNDL;
 
-#if CONF_WITH_PLUGGABLE_FS
+#if CONF_WITH_XFS
     /*
-     * Legacy Fdup creates a second numbered slot. A PFS cookie has one
+     * Legacy Fdup creates a second numbered slot. A XFS cookie has one
      * cursor and one final-release owner, so only a binding that shares
      * the original slot can duplicate it.
      */
-    if (source.slot && source.slot->f_pfs.fs)
+    if (source.slot && source.slot->f_xfs)
         return EIHNDL;
 #endif
     for (i = 0; i < OPNFILES; i++)      /* find the first free handle */
@@ -164,8 +164,8 @@ long xdup(WORD h)
 
     sft[i].f_bios = source.bios;
     sft[i].f_ofd = source.slot ? source.slot->f_ofd : NULL;
-#if CONF_WITH_PLUGGABLE_FS
-    sft[i].f_pfs.fs = 0;   /* pluggable handles are rejected above */
+#if CONF_WITH_XFS
+    sft[i].f_xfs = 0;   /* pluggable handles are rejected above */
 #endif
 
     sft[i].f_use = 1;

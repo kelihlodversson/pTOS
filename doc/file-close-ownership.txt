@@ -17,12 +17,11 @@ A negative error is not an ownership outcome
   For example, an invalid zero pin count returns EINTRN without freeing it.
 * FAT successful release: one alias is consumed; only the final SFT group
   release drops its OFD reference. Mapping pins remain independent owners.
-* PFS close normal return: one SFT alias is consumed, including on error.
-  A nonlocal disk-error escape before this point retains that alias.
-* PFS final file release: the cookie is consumed even on a normal error
-  return. release_file reports this error; the historical void release is
-  supported for infallible finalizers. An escape after consumption is fatal,
-  not a reason to repeat a possibly already-executed destructor.
+* XFS aliases share the native FILEPTR. Closing an alias consumes that SFT
+  reference without invoking the driver while other owners remain.
+* Final XFS release calls DEVDRV.close with links=0, releases the FILESYS
+  cookie and frees the description. A normal return consumes the owner
+  even on error. Consuming callbacks must return normally.
 * BIOS pseudo-file close consumes one reference without filesystem I/O.
 
 fs_close_once reports RETAINED, CONSUMED or NOT_OWNED separately from error.
@@ -113,7 +112,7 @@ lock, release it for callbacks/I/O, then revalidate before committing. Never
 hold a scheduler leaf lock through close, copy or a last-reference destructor.
 Local IRQ masking alone does not provide this SMP synchronization.
 
-The host close fixture compiles the production FAT/PFS backend, OFD finalizer,
+The host close fixture compiles the production FAT/XFS backend, OFD finalizer,
 SFT service and real setjmp error recovery; only disk/driver responses and
 memory final releases are injected. The non-CUIS fixture runs real PROCESS
 cleanup and service through retirement. Native x32 memtest opens an actual FAT
@@ -139,18 +138,18 @@ invalidation in PROCESS-before-filesystem order; local cooperative serialization
 and no-yield metadata walks do not constitute an SMP registry lock.
 
 The same authoritative alias retirement applies to any final SFT consumption,
-not only media invalidation. In particular, a negative-but-consuming PFS close
+not only media invalidation. In particular, a negative-but-consuming XFS close
 followed by an erroneous numeric retry cannot leave a dead standard alias for
-later PROCESS disposal. Aliases are unpublished before a consuming PFS finalizer
+later PROCESS disposal. Aliases are unpublished before a consuming XFS finalizer
 can reenter cleanup; non-consuming FAT failures retain their mappings. This
 changes neither error visibility nor the existing public numeric-handle policy.
 
-A consuming PFS release callback may intentionally redirect a standard handle
+A consuming XFS release callback may intentionally redirect a standard handle
 after the backend unpublishes the old final alias. The outer close resets the
 standard entry only while it still names its original numeric handle; the
 close-busy incarnation excludes reuse of that original slot during callback.
 A replacement alias and its use-count increment remain owned by the caller.
-The production regression invokes ixforce, getofd/getpfsslot and both subsequent
+The production regression invokes ixforce, fs_handle_lookup and both subsequent
 closes, checking the replacement and finalizer counts through final disposal.
 
 Retirement admission and callback rebinding

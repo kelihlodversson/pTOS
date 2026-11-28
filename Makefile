@@ -411,7 +411,7 @@ CPPFLAGS = $(CFLAGS)
 # Per-directory extra options; $(bios_copts) applies to bios/, and so on.
 # The USB code is conceptually part of the BIOS and needs access to the
 # BIOS private headers.  It also pulls in bdos/fs.h (via usb_global.h),
-# which needs -Ifs below when CONF_WITH_PLUGGABLE_FS is set.
+# which needs -Ifs below when CONF_WITH_XFS is set.
 usb_copts = $(addprefix -Ibios/,$(arch_subdirs)) -Ibios -Ifs
 
 # virtio_blk.c (bios/) needs the shared virtio-mmio transport header from
@@ -419,12 +419,12 @@ usb_copts = $(addprefix -Ibios/,$(arch_subdirs)) -Ibios -Ifs
 bios_copts = -Iutil
 
 # bdosmain.c's osif() dispatch hook needs the pluggable filesystem layer's
-# public API from fs/, when CONF_WITH_PLUGGABLE_FS is set - as does every
-# other bdos/ file that includes fs.h, since FTAB now embeds a PFSCOOKIE
+# public API from fs/, when CONF_WITH_XFS is set - as does every
+# other bdos/ file that includes fs.h, since FTAB now embeds a XFS_DIRREF
 # by value when that option is on.
 bdos_copts = -Ifs
 
-# fatfs_pfs.c (fs/) wraps the built-in FAT filesystem, so it needs bdos/'s
+# fatfs.c (fs/) wraps the built-in FAT filesystem, so it needs bdos/'s
 # private headers.  virtio_9p_xfs.c similarly wraps bios/virtio_9p.c's
 # fid-level API, needing -Ibios.
 fs_copts = -Ibdos -Ibios
@@ -1969,8 +1969,8 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(CONF_WITH_MULTITHREADING),-DTEST_WITH_MULTITHREADING) \
               $(if $(CONF_WITH_MFASTCALL),-DTEST_WITH_KERNEL_MFASTCALL) \
               $(if $(CONF_WITH_ELF_LOADER),-DTEST_WITH_ELF_LOADER) \
-              $(if $(CONF_WITH_PLUGGABLE_FS),-DTEST_WITH_PLUGGABLE_FS) \
-              $(if $(CONF_WITH_FAT_XFS),-DTEST_WITH_FAT_XFS) \
+              $(if $(CONF_WITH_XFS),-DTEST_WITH_XFS) \
+              $(if $(CONF_WITH_XFS),-DTEST_WITH_FAT_XFS) \
               $(if $(filter y,$(CONF_WITH_SHARED_VM_PEXEC)),$(if $(BUILD_TOOLCHAIN_ELF),,-DTEST_WITH_SHARED_VM_PEXEC)) \
               $(if $(filter y,$(CONF_WITH_LEGACY_PEXEC)),-DTEST_WITH_LEGACY_PEXEC) \
               $(if $(filter y,$(CONF_WITH_STAGED_PEXEC)),-DTEST_WITH_STAGED_PEXEC) \
@@ -1988,8 +1988,8 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(filter y,$(CONF_WITH_PRIVATE_SNAPSHOT_TEST)),-DTEST_WITH_PRIVATE_SNAPSHOT) \
               $(if $(filter y,$(CONF_WITH_PROCESS_FILES_TEST)),-DTEST_WITH_PROCESS_FILES) \
               $(if $(filter y,$(CONF_WITH_FPOLL_TIME64)),-DTEST_WITH_FPOLL_TIME64) \
-              $(if $(filter y,$(CONF_WITH_PLUGGABLE_FS_TEST)),-DTEST_WITH_PLUGGABLE_FS_TEST) \
-              $(if $(and $(filter y,$(CONF_WITH_XFS)),$(filter y,$(CONF_WITH_PLUGGABLE_FS_TEST))),-DTEST_WITH_XFS) \
+              $(if $(filter y,$(CONF_WITH_XFS_TEST)),-DTEST_WITH_XFS_TEST) \
+              $(if $(and $(filter y,$(CONF_WITH_XFS)),$(filter y,$(CONF_WITH_XFS_TEST))),-DTEST_WITH_XFS) \
               $(if $(filter y,$(CONF_WITH_PROCESS_EXEC)),-DTEST_WITH_PROCESS_EXEC) \
               $(if $(filter y,$(CONF_WITH_PROCESS_EXEC_TEST)),-DTEST_WITH_PROCESS_EXEC_TEST) \
               $(if $(filter y,$(CONF_WITH_PROCESS_EXEC_DISPATCH)),-DTEST_WITH_PROCESS_EXEC_DISPATCH) \

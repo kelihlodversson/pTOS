@@ -1,5 +1,5 @@
 /*
- * pfs_seek.c - regression test for issue #589
+ * xfs_seek.c - regression test for issue #589
  *
  * Fseek() returned EIHNDL for every file on a pluggable file system
  * drive (the virtio-9p host directory, Q: on the virt boards):
@@ -21,13 +21,13 @@
 #include <mint/osbind.h>
 #include <string.h>
 
-#define FIXTURE     "Q:\\PFSSEEK.BIN"
+#define FIXTURE     "Q:\\XFSSEEK.BIN"
 #define FIXTURE_N   512                 /* total fixture size in bytes */
 #define DRIVE_Q     16
 
 #define GEMDOS_ERANGE (-64L)      /* gemerror.h ERANGE */
 
-void test_pfs_seek(void);
+void test_xfs_seek(void);
 
 static void test_directory_cache(const char *directory)
 {
@@ -117,7 +117,7 @@ static void test_directory(void)
                      "release the host directory and its files");
 }
 
-void test_pfs_seek(void)
+void test_xfs_seek(void)
 {
     char data[FIXTURE_N];
     char buf[FIXTURE_N];
@@ -127,7 +127,7 @@ void test_pfs_seek(void)
     short fd, saved;
     int i, failures = ptest_failures();
 
-    ptest_begin("pfs_seek (#589)");
+    ptest_begin("xfs_seek (#589)");
 
     if (!(Drvmap() & (1L << DRIVE_Q)))
     {

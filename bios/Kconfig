@@ -285,8 +285,7 @@ config CONF_WITH_VIRTIO_INPUT
 
 config CONF_WITH_VIRTIO_9P
 	bool "virtio-9p (9P2000.L) GEMDOS host directory driver"
-	depends on CONF_WITH_VIRTIO && CONF_WITH_PLUGGABLE_FS
-	select CONF_WITH_XFS
+	depends on CONF_WITH_VIRTIO && CONF_WITH_XFS
 	default y
 	help
 	  Exposes a QEMU virtio-9p-device host directory ("-fsdev local ...
@@ -312,7 +311,7 @@ config CONF_VIRTIO_9P_MAX_FIDS
 	help
 	  Fixed pool of 9p fid slots, one per live XFS cookie this driver
 	  owns. Budget: OPNFILES (40) +
-	  CONF_PFS_MAX_CWD (default 40) + CONF_PFS_MAX_SEARCHES (default 8)
+	  CONF_XFS_MAX_CWD (default 40) + CONF_XFS_MAX_SEARCHES (default 8)
 	  + headroom for fids held transiently mid-call (e.g. while walking
 	  a multi-component path).
 
@@ -323,7 +322,7 @@ config CONF_VIRTIO_9P_DRIVE
 	range 0 25
 	help
 	  Fixed drive letter this driver claims for v1 (default 16 = Q:,
-	  chosen to avoid colliding with CONF_PFS_TEST_DRIVE's own default
+	  chosen to avoid colliding with CONF_XFS_TEST_DRIVE's own default
 	  of 15/P:). Only the first virtio-9p device found on the
 	  virtio-mmio transport is bound.
 

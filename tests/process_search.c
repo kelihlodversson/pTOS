@@ -1,23 +1,18 @@
-/* Actual PROCESS snapshot, trusted DTA cache and PFS iterator owners.
+/* Actual PROCESS snapshot, trusted DTA cache and XFS iterator owners.
  * Only the disk provider and absent MMU/CPU are modeled. */
 #define PROCESS_SEARCH_FIXTURE
-#define USE_PRODUCTION_PFS_IO
+#define USE_PRODUCTION_XFS_IO
 #include "process_files_retirement.c"
 #undef main
-#include "../fs/pfs.c"
+#include "../fs/xfs_namespace.c"
 
 LONG drvbits;
-struct pfs_ops fat_pfs_ops;
-static unsigned acquired,consumed,iterator_acquired,iterator_consumed;
+static FILESYS search_driver;
+static struct ptos_xfs_mount search_mount;
+const struct ptos_xfs_mount *fat_xfs_backend(void) { return &search_mount; }
+
+static unsigned acquired, consumed, iterator_acquired, iterator_consumed;
 static BOOL cookie_live[4096];
-static DND directories[4096];
-static DMD search_media;
-static unsigned cookie_number(const PFSCOOKIE *cookie)
-{
-    uintptr_t first=(uintptr_t)directories,address=(uintptr_t)(ULONG)cookie->index;
-    CHECK(address>=first && address<first+sizeof(directories) && (address-first)%sizeof(DND)==0);
-    return (unsigned)((address-first)/sizeof(DND));
-}
 static struct { BOOL live;LONG offset; } positions[64];
 static unsigned callback,clone_calls;
 static KPROC_FILE_SNAPSHOT *attempt;
@@ -34,33 +29,71 @@ static unsigned new_position(LONG offset)
     }
     return 0;
 }
-static LONG directory_root(struct pfs_ops *fs,WORD drive,PFSCOOKIE *out)
+static long _cdecl directory_root(int drive, fcookie *out)
 {
-    (void)drive;memset(out,0,sizeof(*out));out->fs=fs;out->index=(LONG)(uintptr_t)&directories[++acquired];
-    directories[acquired].d_drv=&search_media;search_media.m_drvnum=2;
-    CHECK(acquired<ARRAY_SIZE(cookie_live));cookie_live[cookie_number(out)]=TRUE;return E_OK;
+    CHECK(++acquired < ARRAY_SIZE(cookie_live));
+    *out = (fcookie){ &search_driver, drive, 0, acquired };
+    cookie_live[acquired] = TRUE;
+    return E_OK;
 }
-static void directory_release(PFSCOOKIE *cookie)
+
+static long _cdecl directory_dup(fcookie *out, fcookie *source)
 {
-    CHECK(cookie->index>0 && cookie_live[cookie_number(cookie)]);
-    cookie_live[cookie_number(cookie)]=FALSE;consumed++;
-    if(cookie->aux) {
-        CHECK((ULONG)cookie->aux<ARRAY_SIZE(positions) && positions[cookie->aux].live);
-        positions[cookie->aux].live=FALSE;iterator_consumed++;
-    }
-    memset(cookie,0,sizeof(*cookie));
+    return directory_root(source->dev, out);
 }
-static BOOL directory_valid(const PFSCOOKIE *cookie,LONG position)
+
+static long _cdecl directory_release(fcookie *cookie)
 {
-    return cookie->fs==&fat_pfs_ops && cookie->index>0 && cookie_live[cookie_number(cookie)] &&
-        position>0 && (ULONG)position<ARRAY_SIZE(positions) && cookie->aux==position && positions[position].live;
+    if (cookie->aux)
+        return E_OK; /* Entries have no reference; directories do. */
+    CHECK(cookie->index > 0 && cookie_live[cookie->index]);
+    cookie_live[cookie->index] = FALSE;
+    consumed++;
+    return E_OK;
 }
-static LONG directory_read(PFSCOOKIE *cookie,LONG *position,char *name,int cap,PFSATTR *attr)
+
+static long _cdecl directory_lookup(fcookie *dir, const char *name, fcookie *out)
+{
+    (void)dir;
+    (void)name;
+    (void)out;
+    return EFILNF;
+}
+
+static long _cdecl directory_stat(fcookie *cookie, XATTR *attr)
+{
+    (void)cookie;
+    memset(attr, 0, sizeof(*attr));
+    attr->mode = XFS_IFREG;
+    return E_OK;
+}
+
+static DEVDRV * _cdecl directory_getdev(fcookie *cookie, long *special)
+{
+    (void)cookie;
+    *special = EINVFN;
+    return NULL;
+}
+
+static long _cdecl directory_open(DIR *dir, int flags)
+{
+    CHECK(flags == TOS_SEARCH && cookie_live[dir->fc.index]);
+    dir->index = new_position(0);
+    return dir->index ? E_OK : ENHNDL;
+}
+
+static BOOL directory_valid(const DIR *dir)
+{
+    return dir->fc.fs == &search_driver && cookie_live[dir->fc.index] &&
+        dir->index > 0 && dir->index < ARRAY_SIZE(positions) && positions[dir->index].live;
+}
+
+static long _cdecl directory_read(DIR *dir, char *name, int cap, fcookie *entry)
 {
     LONG offset;
-    if(!*position) { *position=new_position(0);cookie->aux=*position; }
-    CHECK(directory_valid(cookie,*position));
-    offset=positions[*position].offset++;
+
+    CHECK(directory_valid(dir));
+    offset = positions[dir->index].offset++;
     if(first_read_retire) {
         WORD mode=first_read_retire;first_read_retire=0;
         if(mode==1) process_files_retire(&parent_owner->files);
@@ -69,24 +102,27 @@ static LONG directory_read(PFSCOOKIE *cookie,LONG *position,char *name,int cap,P
     }
     if(callback==5) { callback=0;kproc_destroy(&caller); }
     if(offset>=3) return ENMFIL;
-    memset(attr,0,sizeof(*attr));strlcpy(name,offset==0?"A.TXT":offset==1?"B.TXT":"C.TXT",cap);
+    strlcpy(name, offset == 0 ? "A.TXT" : offset == 1 ? "B.TXT" : "C.TXT", cap);
+    *entry = (fcookie){ &search_driver, dir->fc.dev, 1, 0 };
     return E_OK;
 }
-static LONG directory_clone(const PFSCOOKIE *source,LONG position,PFSCOOKIE *out,LONG *next)
+static long _cdecl directory_clone(DIR *out, const DIR *source)
 {
     LONG offset;
-    CHECK(directory_valid(source,position));clone_calls++;offset=positions[position].offset;
+    CHECK(directory_valid(source));clone_calls++;offset=positions[source->index].offset;
     if(callback==1) { callback=0;kproc_files_snapshot_end(&attempt); }
     if(callback==2) { callback=0;kproc_destroy(&caller); }
     if(callback==7) { callback=0;kproc_destroy(&child); }
     if(callback==3 && clone_calls%2==0) return ENSMEM;
     if(callback==4) { callback=0;errcode=E_CHNG;errdrv=2;rwerr=E_CHNG;longjmp(errbuf,1); }
-    CHECK(directory_root(&fat_pfs_ops,2,out)==E_OK);
-    *next=new_position(offset);out->aux=*next;return E_OK;
+    out->index = new_position(offset);
+    return out->index ? E_OK : ENHNDL;
 }
-static LONG directory_close(PFSCOOKIE *cookie,LONG position)
+static long _cdecl directory_close(DIR *dir)
 {
-    CHECK(directory_valid(cookie,position));directory_release(cookie);
+    CHECK(directory_valid(dir));
+    positions[dir->index].live = FALSE;
+    iterator_consumed++;
     if(eviction_retire) {
         WORD mode=eviction_retire;eviction_retire=0;
         if(mode==1) process_files_retire(&parent_owner->files);
@@ -106,6 +142,23 @@ static LONG directory_close(PFSCOOKIE *cookie,LONG position)
     }
     return close_failure?EWRITF:E_OK;
 }
+static FILESYS search_driver = {
+    .root = directory_root,
+    .lookup = directory_lookup,
+    .getxattr = directory_stat,
+    .dupcookie = directory_dup,
+    .release = directory_release,
+    .getdev = directory_getdev,
+    .opendir = directory_open,
+    .readdir = directory_read,
+    .closedir = directory_close
+};
+static struct ptos_xfs_extensions search_extensions = {
+    .version = PTOS_XFS_EXT_VERSION,
+    .size = sizeof(search_extensions),
+    .clone_dir = directory_clone
+};
+
 static LONG start(DTAINFO *dta)
 {
     PROCESS_FILE_OPERATION operation=PROCESS_FILE_OPERATION_INIT;
@@ -113,7 +166,7 @@ static LONG start(DTAINFO *dta)
     LONG result;
     CHECK(process_files_search_begin(run,&operation)==E_OK);
     kproc_dta_forget(run,dta);
-    result=pfs_do_sfirst_at("C:\\*.TXT",0,dta);
+    result=xfs_do_sfirst_at("C:\\*.TXT",0,dta);
     if(result==E_OK) kproc_dta_save(run,dta);
     if(operation.table && (operation.table->retiring ||
         kproc_live_pd(operation.owner)!=process)) result=EACCDN;
@@ -125,7 +178,7 @@ static LONG advance(DTAINFO *dta)
     LONG result;
     CHECK(process_files_search_begin(run,&operation)==E_OK);
     if(!kproc_dta_restore(run,dta)) result=ENMFIL;
-    else result=pfs_do_snext_at(dta);
+    else result=xfs_do_snext_at(dta);
     if(result==E_OK) kproc_dta_save(run,dta);
     else if(result==ENMFIL) kproc_dta_forget(run,dta);
     process_files_operation_end(&operation);return result;
@@ -150,9 +203,7 @@ static void finish(void)
 int main(void)
 {
     unsigned mode;
-    fat_pfs_ops.root=directory_root;fat_pfs_ops.release=directory_release;
-    fat_pfs_ops.readdir=directory_read;fat_pfs_ops.clone_iterator=directory_clone;
-    fat_pfs_ops.iterator_valid=directory_valid;fat_pfs_ops.close_iterator=directory_close;
+    CHECK(ptos_xfs_prepare_mount(&search_mount, &search_driver, &search_extensions) == E_OK);
     for(mode=0;mode<2;mode++) {
         UBYTE expected[offsetof(DTAINFO,dt_fattr)];
         setup();CHECK(start(&b)==E_OK);
@@ -176,17 +227,17 @@ int main(void)
         if(!mode) { run=&caller;CHECK(advance(&a)==E_OK && !strcmp(a.dt_fname,"C.TXT")); }
         finish();
     }
-    puts("Production PROCESS/DTA/PFS snapshot: independent cursors, two DTAs, parent-first/child-first cleanup and exact refs: PASS");
+    puts("Production PROCESS/DTA/XFS snapshot: independent cursors, two DTAs, parent-first/child-first cleanup and exact refs: PASS");
     for(mode=0;mode<5;mode++) {
         LONG error;
         setup();CHECK(start(&b)==E_OK);
-        if(mode==0) fat_pfs_ops.clone_iterator=NULL;
+        if(mode==0) search_extensions.clone_dir=NULL;
         if(mode==3) clone_calls=0;
         CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
         callback=mode;
         error=kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL);
         CHECK(error<0 && !child_owner->dtas[0].va && !child_owner->dta);
-        callback=0;fat_pfs_ops.clone_iterator=directory_clone;
+        callback=0;search_extensions.clone_dir=directory_clone;
         finish();
     }
     puts("Unsupported iterator, reentrant abort, source retirement, partial provider failure and disk-error rollback preserve exact baselines: PASS");
@@ -204,20 +255,26 @@ int main(void)
         static DTAINFO searches[KPROC_DTAS+1];
         static PD unrelated;
         WORD i,slot;
-        PFS_SEARCH *block;
+        XFS_SEARCH *block;
         for(i=0;i<KPROC_DTAS+1;i++) CHECK(start(&searches[i])==E_OK);
         CHECK(advance(&a)==ENMFIL && advance(&searches[0])==ENMFIL);
         CHECK(acquired-consumed==KPROC_DTAS && iterator_acquired-iterator_consumed==KPROC_DTAS);
-        for(slot=0;slot<CONF_PFS_MAX_SEARCHES;slot++) if(search_slot_free(&pfs_searches[slot])) break;
-        CHECK(slot<CONF_PFS_MAX_SEARCHES);block=&pfs_searches[slot];
+        for(slot=0;slot<CONF_XFS_MAX_SEARCHES;slot++) if(search_slot_free(&xfs_searches[slot])) break;
+        CHECK(slot<CONF_XFS_MAX_SEARCHES);block=&xfs_searches[slot];
         block->owner=(DTA *)&unrelated;block->proc=&unrelated;
-        CHECK(directory_root(&fat_pfs_ops,2,&block->iterator.directory)==E_OK);
-        block->iterator.position=new_position(0);block->iterator.directory.aux=block->iterator.position;block->iterator.owned=TRUE;
+        {
+            XFS_DOS_ATTR attr;
+            char name[LEN_ZFNAME];
+
+            CHECK(xfs_root(&search_mount, 2, &block->iterator.directory) == E_OK);
+            CHECK(xfs_readdir(&block->iterator.directory, name, sizeof(name), &attr) == E_OK);
+            block->iterator.owned = TRUE;
+        }
         CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
         CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==ENHNDL);
         CHECK(!child_owner->dtas[0].va);kproc_files_snapshot_end(&attempt);
         CHECK(acquired-consumed==KPROC_DTAS+1 && iterator_acquired-iterator_consumed==KPROC_DTAS+1);
-        pfs_search_free(block);
+        xfs_search_free(block);
         CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
         CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==E_OK);
         kproc_files_snapshot_end(&attempt);
@@ -233,9 +290,9 @@ int main(void)
         eviction_retire=(WORD)mode;
         CHECK(start(&searches[KPROC_DTAS-1])==EACCDN && !eviction_retire);
         CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
-        for(i=0;i<CONF_PFS_MAX_SEARCHES;i++) {
-            CHECK(search_slot_free(&pfs_searches[i]));
-            CHECK(!pfs_searches[i].process && !pfs_searches[i].proc);
+        for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) {
+            CHECK(search_slot_free(&xfs_searches[i]));
+            CHECK(!xfs_searches[i].process && !xfs_searches[i].proc);
         }
         finish();
     }
@@ -245,9 +302,9 @@ int main(void)
         setup();first_read_retire=(WORD)mode;
         CHECK(start(&b)==EACCDN && !first_read_retire);
         CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
-        for(i=0;i<CONF_PFS_MAX_SEARCHES;i++) {
-            CHECK(search_slot_free(&pfs_searches[i]));
-            CHECK(!pfs_searches[i].process && !pfs_searches[i].proc);
+        for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) {
+            CHECK(search_slot_free(&xfs_searches[i]));
+            CHECK(!xfs_searches[i].process && !xfs_searches[i].proc);
         }
         finish();
     }
@@ -259,9 +316,9 @@ int main(void)
     puts("Closed cleanup admission during the first provider read rejects and consumes the uncached iterator: PASS");
     setup();
     {
-        PFS_SEARCH *search=NULL;
+        XFS_SEARCH *search=NULL;
         WORD i;
-        for(i=0;i<CONF_PFS_MAX_SEARCHES;i++) if(pfs_searches[i].process==parent_owner) search=&pfs_searches[i];
+        for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) if(xfs_searches[i].process==parent_owner) search=&xfs_searches[i];
         CHECK(search);search->process=NULL;
         CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
         CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==EACCDN);
@@ -272,7 +329,7 @@ int main(void)
     setup();CHECK(start(&b)==E_OK);
     CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
     CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==E_OK);
-    pfs_invalidate_fat_drive(2);
+    xfs_invalidate_fat_drive(2);
     CHECK(!kproc_files_snapshot_validate(attempt));kproc_files_snapshot_end(&attempt);
     CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
     CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
@@ -294,7 +351,7 @@ int main(void)
     CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
     {
         WORD i;
-        for(i=0;i<CONF_PFS_MAX_SEARCHES;i++) CHECK(search_slot_free(&pfs_searches[i]));
+        for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) CHECK(search_slot_free(&xfs_searches[i]));
     }
     finish();
     puts("Shutdown detaches every DTA before a close callback destroys its registered PROCESS; exact iterator and metadata baseline: PASS");

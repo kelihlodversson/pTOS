@@ -42,7 +42,7 @@ output only after success. Load/CWD/reference/admission failure destroys the
 unstarted child and preserves the output. This trusted API has no GUI session,
 console flag or callback, and never calls a public wait/reaper. Its existing
 serialized loader/no-unwind/bounded-close contract still applies. Explicit CWD preparation uses the existing filesystem
-service with target-PROCESS FAT or PFS resolution. PFS acquires its own cookie
+service with target-PROCESS FAT or XFS resolution. XFS acquires its own cookie
 and replacement table storage before dropping inherited references; it never
 switches global run. Inherited CWD remains unchanged when no directory is given.
 
@@ -168,7 +168,7 @@ legacy GUI/deferred admission share this preparation path; no second loader or
 runqueue is introduced. These trusted staging helpers do not enable the proposed
 public transport or provide user-owned numeric handles yet.
 
-Explicit PFS child CWD now resolves against the target PROCESS's inherited
+Explicit XFS child CWD now resolves against the target PROCESS's inherited
 current-directory references, without changing global run. Replacement acquires
 its directory cookie and table slot before releasing the old shared reference;
 failed resolution or a full table preserves previous state. A uniquely owned

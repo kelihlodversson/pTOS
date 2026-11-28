@@ -1,7 +1,7 @@
 /* Test-only XFS driver installed alongside FAT and virtio-9p.
  * GPL version 2 or later. See doc/license.txt. */
 #include "emutos.h"
-#include "xfs_pfs.h"
+#include "xfs.h"
 #include "fs.h"
 #include "gemerror.h"
 #include "fpoll_kernel.h"
@@ -248,25 +248,25 @@ static long _cdecl test_ready(const FILEPTR *file, UWORD events)
     return 0;
 }
 
-static long _cdecl test_ioctl_spec(const FILEPTR *file, UWORD command, PFS_IOCTL_SPEC *spec)
+static long _cdecl test_ioctl_spec(const FILEPTR *file, UWORD command, XFS_IOCTL_SPEC *spec)
 {
     switch (command) {
     case XFS_TEST_ARM:
         if (file->dev != &event_device)
             break;
-        *spec = (PFS_IOCTL_SPEC){ PFS_IOCTL_INOUT, sizeof(ULONG) };
+        *spec = (XFS_IOCTL_SPEC){ XFS_IOCTL_INOUT, sizeof(ULONG) };
         return E_OK;
     case XFS_TEST_SAMPLE_COUNT:
     case XFS_TEST_CLOSE_COUNT:
     case XFS_TEST_OPEN_FLAGS:
         if (file->dev != &data_device)
             break;
-        *spec = (PFS_IOCTL_SPEC){ PFS_IOCTL_NONE, 0 };
+        *spec = (XFS_IOCTL_SPEC){ XFS_IOCTL_NONE, 0 };
         return E_OK;
     case XFS_TEST_SCALAR:
         if (file->dev != &event_device)
             break;
-        *spec = (PFS_IOCTL_SPEC){ PFS_IOCTL_SCALAR, 0 };
+        *spec = (XFS_IOCTL_SPEC){ XFS_IOCTL_SCALAR, 0 };
         return E_OK;
     }
     return EINVFN;
@@ -274,12 +274,12 @@ static long _cdecl test_ioctl_spec(const FILEPTR *file, UWORD command, PFS_IOCTL
 
 static long _cdecl test_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
 {
-    PFS_IOCTL_SPEC spec;
+    XFS_IOCTL_SPEC spec;
     ULONG *arg = buffer;
 
     if (test_ioctl_spec(file, command, &spec) != E_OK)
         return EINVFN;
-    if (spec.kind == PFS_IOCTL_NONE) {
+    if (spec.kind == XFS_IOCTL_NONE) {
         if (buffer || size)
             return EINVAL;
         if (command == XFS_TEST_OPEN_FLAGS)

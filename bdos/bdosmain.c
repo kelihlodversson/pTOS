@@ -34,8 +34,8 @@
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
-#if CONF_WITH_PLUGGABLE_FS
-#include "pfs.h"
+#if CONF_WITH_XFS
+#include "xfs_namespace.h"
 #endif
 #include "console.h"
 #include "time.h"
@@ -1005,8 +1005,8 @@ restrt:
 #if CONF_WITH_PROCESS_FILES
             kproc_search_invalidate_drive(errdrv);
 #endif
-#if CONF_WITH_PLUGGABLE_FS
-            pfs_invalidate_fat_drive(errdrv);
+#if CONF_WITH_XFS
+            xfs_invalidate_fat_drive(errdrv);
 #endif
             offree(dmd);
             xmfreblk(dmd);

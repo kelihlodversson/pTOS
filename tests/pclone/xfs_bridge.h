@@ -266,5 +266,5 @@ static void test_xfs_bridge(void)
 done:
     ptest_pass();
     if (ptest_failures() == failures)
-        conws("native FreeMiNT XFS over shared PFS descriptions: PASS\r\n");
+        conws("native FreeMiNT XFS over shared XFS descriptions: PASS\r\n");
 }

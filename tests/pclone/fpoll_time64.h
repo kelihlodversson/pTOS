@@ -84,7 +84,7 @@ static void poll_cancel_group(void *argument)
     poll_cancel.group_result = term_group(73);
 }
 
-#ifdef TEST_WITH_PLUGGABLE_FS_TEST
+#ifdef TEST_WITH_XFS_TEST
 static const char poll_wait_path[] = "P:\\POLLWAIT.TXT";
 
 static void test_poll_churn(void)
@@ -191,7 +191,7 @@ static void test_poll_provider(void *stack)
         ptest_assert_msg(Fclose((short)fd.fd) == 0, "close the blocked-wait provider");
     }
 #if defined(__mc68000__)
-    fd.fd = Fopen("P:\\PFSTEST.TXT", 0);
+    fd.fd = Fopen("P:\\XFSTEST.TXT", 0);
     ptest_assert_msg(fd.fd >= 0 && fd.fd < 32, "open a read-only Fselect fixture");
     if (fd.fd >= 0) {
         if (fd.fd < 32) {
@@ -276,7 +276,7 @@ static void test_fpoll_time64(void)
     ptest_assert_msg(stack > 0, "allocate a sibling stack");
     if (stack <= 0)
         goto done;
-#ifdef TEST_WITH_PLUGGABLE_FS_TEST
+#ifdef TEST_WITH_XFS_TEST
     test_poll_churn();
     test_poll_provider((void *)stack);
 #endif

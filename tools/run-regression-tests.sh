@@ -337,7 +337,7 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
             set -- "$@" -L "$QEMU_DATA_DIR"
         fi
         # a host directory over virtio-9p as well (Q:), for the suites
-        # that test the pluggable file system (pfs_seek)
+        # that test the pluggable file system (xfs_seek)
         host=$work/host-$label
         mkdir -p "$host"
         # stdin is a FIFO held open from here, so that QEMU's serial console
@@ -926,8 +926,8 @@ fi
 # The XFS probes run in the managed Pclone test worker.
 if grep -qx '#define CONF_WITH_MULTITHREADING 1' "$top/obj/autoconf.h" &&
    grep -qx '#define CONF_WITH_XFS 1' "$top/obj/autoconf.h" &&
-   grep -qx '#define CONF_WITH_PLUGGABLE_FS_TEST 1' "$top/obj/autoconf.h"; then
-    if ! grep -aqF 'native FreeMiNT XFS over shared PFS descriptions: PASS' "$suite_log"; then
+   grep -qx '#define CONF_WITH_XFS_TEST 1' "$top/obj/autoconf.h"; then
+    if ! grep -aqF 'native FreeMiNT XFS over shared XFS descriptions: PASS' "$suite_log"; then
         record "native FreeMiNT XFS bridge" FAIL "the XFS fixture did not pass"
     fi
     if grep -qx '#define CONF_WITH_FPOLL_TIME64 1' "$top/obj/autoconf.h" &&
@@ -948,7 +948,7 @@ virt-arm|virt-m68k-aspace|virt-m68k-mmu|raspi2b-aspace)
 esac
 # End native initial-entry marker.
 
-if grep -qx '#define CONF_WITH_FAT_XFS 1' "$top/obj/autoconf.h" &&
+if grep -qx '#define CONF_WITH_XFS 1' "$top/obj/autoconf.h" &&
    ! grep -aqF 'native FAT through XFS directory and OFD: PASS' "$suite_log"; then
     record "native FAT XFS" FAIL "the FAT directory and native-handle probe did not pass"
 fi

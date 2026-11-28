@@ -16,8 +16,8 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-observer-') as directory:
     config.load_config('configs/pc-x86_64_defconfig')
     config.load_config('tools/hosted-legacy-profile.config', replace=False)
     config.syms['CONF_WITH_ELF_SHARED'].set_value(0)
-    config.syms['CONF_WITH_PLUGGABLE_FS'].set_value(2)
-    config.syms['CONF_PFS_MAX_CWD'].set_value('8')
+    config.syms['CONF_WITH_XFS'].set_value(2)
+    config.syms['CONF_XFS_MAX_CWD'].set_value('8')
     assert config.syms['CONF_WITH_XFS'].str_value == 'y'
     config.write_config(str(work/'config'))
     subprocess.run([sys.executable,'tools/genconfig.py','--kconfig','Kconfig','--config',str(work/'config'),
@@ -31,9 +31,9 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-observer-') as directory:
         '-fno-pie','-no-pie','-ffunction-sections','-fdata-sections','-iquote',str(work),
         '-iquote','include','-Iinclude/arch/x86_64','-idirafter','include','-iquote','bdos','-iquote','fs']
     for name, sources in (
-        ('observer', ['tests/process_directory_pfs.c']),
+        ('observer', ['tests/process_directory_xfs.c','fs/xfs.c']),
         ('cache', ['tests/process_directory_cache.c']),
-        ('xfs', ['tests/xfs_pfs.c','fs/xfs_pfs.c']),
+        ('xfs', ['tests/xfs.c','fs/xfs.c']),
     ):
         program = work / name
         subprocess.run(flags + sources + ['-Wl,--gc-sections','-o',str(program)],check=True)

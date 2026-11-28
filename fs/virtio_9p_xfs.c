@@ -7,7 +7,7 @@
 #if CONF_WITH_VIRTIO_9P
 
 #include "portab.h"
-#include "xfs_pfs.h"
+#include "xfs.h"
 #include "fs.h"
 #include "gemerror.h"
 #include "kprint.h"
@@ -179,8 +179,8 @@ static void v9p_filename8_3(char *dest, int destlen, const char *source)
 /* Fixed pool, one slot per cached directory listing, amortising
  * v9p_resolve_name()'s linear Treaddir scan across repeated lookups
  * against the same directory - the common case for e.g. a desktop copy
- * of several files out of one source directory, since fs/pfs.c's own
- * current-directory cache (pfs_cwd_get()) keeps handing back the same
+ * of several files out of one source directory, since fs/xfs_namespace.c's own
+ * current-directory cache (xfs_cwd_get()) keeps handing back the same
  * fid across separate Fopen/Fcreate/... calls for a relative path.
  *
  * Slots are keyed by fid number. Release drops the slot before the
@@ -612,7 +612,7 @@ static long _cdecl v9p_dev_seek(FILEPTR *file, long offset, int whence)
 
     if (rc < 0)
         return rc;
-    rc = pfs_bounded_seek((LONG)file->pos, v9p_dos_count(attr.size), (LONG)offset, (WORD)whence);
+    rc = xfs_bounded_seek((LONG)file->pos, v9p_dos_count(attr.size), (LONG)offset, (WORD)whence);
     if (rc >= 0)
         file->pos = rc;
     return rc;

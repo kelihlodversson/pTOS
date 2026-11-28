@@ -18,8 +18,8 @@
 #if CONF_WITH_MMAP
 #include "fileback.h"
 #endif
-#if CONF_WITH_PLUGGABLE_FS
-#include "pfs.h"
+#if CONF_WITH_XFS
+#include "xfs_namespace.h"
 #endif
 #include "gemerror.h"
 #include "kprint.h"
@@ -325,8 +325,8 @@ int nextcl(OFD *p, int wrtflg)
 */
 long xgetfree(LONG *buf, WORD drv)
 {
-#if CONF_WITH_PLUGGABLE_FS
-    return pfs_do_dfree(drv, (ULONG *)buf);
+#if CONF_WITH_XFS
+    return xfs_do_dfree(drv, (ULONG *)buf);
 #else
     return fat_getfree_path(buf, drv);
 #endif

@@ -486,8 +486,8 @@ LONG fs_handle_lookup(int h, FS_HANDLE *handle)
 #endif
     slot = &sft[h];
     if (!slot->f_bios && !slot->f_ofd
-#if CONF_WITH_PLUGGABLE_FS
-        && !slot->f_pfs.fs
+#if CONF_WITH_XFS
+        && !slot->f_xfs
 #endif
         )
         return EIHNDL;
