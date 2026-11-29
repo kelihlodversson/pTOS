@@ -3,6 +3,21 @@
 #include "bdosdefs.h"
 #include "../../aes/cuis_session.c"
 
+/* ASan retains the device vtable even in the state-only hosted model.
+ * The native harness exercises these interfaces with the real owners. */
+LONG fs_handle_lookup(int fd, FS_HANDLE *handle)
+{ (void)fd; (void)handle; __builtin_trap(); }
+KTHREAD *ksched_exit_thread(PD *owner)
+{ (void)owner; __builtin_trap(); }
+ULONG kthread_tid(const KTHREAD *thread)
+{ (void)thread; __builtin_trap(); }
+LONG kproc_user_copy_begin(KPROC_USER_COPY *copy, VADDR address, ULONG bytes, BOOL write)
+{ (void)copy; (void)address; (void)bytes; (void)write; __builtin_trap(); }
+BOOL kproc_user_copy_write(KPROC_USER_COPY *copy, const void *data)
+{ (void)copy; (void)data; __builtin_trap(); }
+void kproc_user_copy_end(KPROC_USER_COPY *copy)
+{ (void)copy; __builtin_trap(); }
+
 static MFORM displayed_pointer;
 static BOOL displayed_hidden, displayed_style;
 void vdi_cuis_pointer(const MFORM *form, BOOL hidden)

@@ -7,6 +7,7 @@
 #include "gemframegeom.h"
 #include "gemslidegeom.h"
 #include "gemerror.h"
+#include "cuis_poll.h"
 #include "mono_objects.h"
 #include "colour_objects.h"
 #include "three_d.h"
