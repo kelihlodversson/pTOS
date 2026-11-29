@@ -3072,6 +3072,7 @@ static LONG wait_native_observation(LONG session, ULONG minimum, ULONG events, U
     pfd.revents = 0;
     result = kproc_copy_to_user_checked(request_addr,&request,sizeof(request));
     if (!result) result = xfcntl(fd,request_addr,CUIS_FD_ARM);
+    if (!result) result = kproc_copy_from_user_checked(&request,request_addr,sizeof(request));
     if (!result && native_observer_wait.inside && native_observer_wait.active) {
         native_observer_wait_hook();
         ksched_yield();
