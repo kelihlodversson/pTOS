@@ -70,6 +70,9 @@ LONG process_files_close_end(PROCESS_FILE_CLOSE *,FS_CLOSE_REPORT *);
 LONG process_files_close(PD *,WORD descriptor,BOOL dispose,FS_CLOSE_REPORT *);
 void process_files_invalidate(PROCESS_FILES *,WORD backend,UQUAD incarnation);
 void process_files_retire(PROCESS_FILES *);
+#if CONF_WITH_CUIS_POLL
+void process_files_retire_private(PD *);
+#endif
 void kproc_files_shutdown(void);
 LONG kproc_files_test_count(UWORD field);
 LONG process_files_inherit(PD *target,PD *source,UWORD policy);

@@ -25,6 +25,68 @@ static LONG raw(ULONG cls, ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e
     return (LONG)ax;
 }
 #define PROC(fn,a,b,c,d) raw(1,fn,a,b,c,d,0,0)
+#if CONF_WITH_CUIS_POLL
+#include "cuis_poll.h"
+#include "fpoll_abi.h"
+
+static int endpoint_poll_checks(LONG primary, LONG extra)
+{
+    LONG fd = raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,primary,CUIS_FD_ACQUIRE,0,0,0,0);
+    LONG other = raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_ACQUIRE,0,0,0,0);
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT record;
+    PTOS_POLLFD pollfds[3];
+    UQUAD stale;
+    BYTE input[] = {1,2,3}, output[3];
+    static const char marker[] = "native x32 CUIS descriptor ARM/poll/COMMIT/retirement: PASS\r\n";
+
+    GEM_TEST_CHECK(fd >= 0 && other >= 0 && fd != other);
+    GEM_TEST_CHECK(PROC(0x45,other,0,0,0) < 0 && PROC(0x46,0,other,0,0) < 0);
+
+    request.size = sizeof(request);
+    request.events = CUIS_READY_STREAM | CUIS_READY_TIMER;
+    request.minimum = sizeof(input);
+    request.milliseconds = 30;
+    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0);
+    GEM_TEST_CHECK(request.generation && !request.initial_events);
+    GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == EAGAIN);
+    stale = request.generation + 1;
+    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&stale,CUIS_FD_DISARM,0) == 0);
+
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)input,1,0,(UQUAD)primary+1,0) == 1);
+    pollfds[0] = (PTOS_POLLFD){other,PTOS_POLLIN,0};
+    pollfds[1] = pollfds[0];
+    pollfds[2] = (PTOS_POLLFD){fd,PTOS_POLLIN,0};
+    GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 0);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)&input[1],2,0,(UQUAD)primary+1,0) == 2);
+    GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 2);
+    GEM_TEST_CHECK(pollfds[0].revents == PTOS_POLLIN && pollfds[1].revents == PTOS_POLLIN && !pollfds[2].revents);
+    GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record)-1,(uintptr_t)&record,0) < 0);
+    GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),1,0) < 0);
+    GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 2);
+    GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record));
+    GEM_TEST_CHECK(record.generation == request.generation && (record.events & CUIS_READY_STREAM) && !record.key && !record.clicks);
+    GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == EAGAIN);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)output,sizeof(output),0,0,0) == sizeof(output));
+    GEM_TEST_CHECK(output[0] == 1 && output[1] == 2 && output[2] == 3);
+
+    request.generation = request.initial_events = 0;
+    request.events = CUIS_READY_TIMER;
+    request.milliseconds = 15;
+    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0);
+    GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,1,0xffffffffUL,0xffffffffUL) == 1);
+    GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record) &&
+                   record.generation == request.generation && record.events == CUIS_READY_TIMER);
+
+    GEM_TEST_CHECK(PROC(0x3e,other,0,0,0) == 0);
+    GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,1,0,0) == 1 && pollfds[0].revents == PTOS_POLLNVAL);
+    GEM_TEST_CHECK(PROC(0x45,1,0,0,0) == other);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_RELEASE,0,0,0,0) == 0);
+    GEM_TEST_CHECK(PROC(0x3e,other,0,0,0) == 0);
+    ptos_write(1,marker,sizeof(marker)-1);
+    return 0;
+}
+#endif
 /* Public native GUI endpoint operations in one real PROCESS/address space. */
 static int two_client_identity(short *idp, LONG pid)
 {
@@ -38,6 +100,12 @@ static int two_client_identity(short *idp, LONG pid)
     primary=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,0,0,0,0,0,0);
     extra=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,0,0,0,0,0);
     GEM_TEST_CHECK(primary>=0 && extra>primary);
+#if CONF_WITH_CUIS_POLL
+    {
+        int status = endpoint_poll_checks(primary,extra);
+        if (status) return status;
+    }
+#endif
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&process,sizeof(process),0)==0 && process.pid==pid);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,primary,CUIS_PEER_IDENTITY,(uintptr_t)&a,16,0)==16);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,extra,extra,CUIS_PEER_IDENTITY,(uintptr_t)&b,16,0)==16);

@@ -11,6 +11,9 @@
 #include "proc.h"
 #include "gemerror.h"
 #include "string.h"
+#if CONF_WITH_CUIS_POLL
+#include "../aes/cuis.h"
+#endif
 #if CONF_WITH_FORK_CORE
 #include "fork_parent.h"
 #endif
@@ -347,6 +350,9 @@ BOOL kthread_reap(KTHREAD *thread)
     }
     thread->state = THREAD_REAPING;
     kowner_leave(&guard);
+#if CONF_WITH_CUIS_POLL
+    cuis_thread_exit(thread->tid);
+#endif
     if (thread->reclaim_execution)
         thread->reclaim_execution(thread->execution);
 #if CONF_WITH_FORK_CORE

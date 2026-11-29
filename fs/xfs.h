@@ -19,7 +19,8 @@
 #define PTOS_XFS_UNSIGNED_DOS_FIELDS 0x0002
 #define PTOS_XFS_NO_DOS_ATTRIB        0x0004
 #define PTOS_XFS_DFREE_BY_DRIVE       0x0008 /* dfree consumes only fc.dev */
-#define PTOS_XFS_EXT_FLAGS            0x000f
+#define PTOS_XFS_STREAM_IO             0x0010 /* Read/write do not advance a file offset. */
+#define PTOS_XFS_EXT_FLAGS            0x001f
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no
@@ -38,6 +39,9 @@ struct ptos_xfs_extensions {
     long _cdecl (*attrib_by_name)(fcookie *, const char *, BOOL set, UWORD *);
     /* A native directory walk resolves the entire GEMDOS path. */
     long _cdecl (*lookup_directory)(fcookie *, const char *, fcookie *);
+    /* As ready(), with an optional next sample on the Fpoll clock. Zero
+     * uses producer notifications only. The hook never blocks or consumes. */
+    long _cdecl (*ready_at)(const FILEPTR *, UWORD events, UQUAD *next_tick);
 };
 
 /* Mounted driver and extension metadata stay live while the drive is mounted. */
@@ -70,11 +74,17 @@ LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
  * a live native FAT handle with out left empty. */
 LONG xfs_open(XFS_DIRREF *, const char *, UWORD, UWORD, BOOL, XFS_FILE **);
 LONG xfs_close_file(XFS_FILE *);
+#if CONF_WITH_PROCESS_FILES
+/* Publish an already opened device into the current PROCESS. On failure
+ * the caller still owns the description. This does not mount a drive. */
+LONG xfs_publish_private_device(XFS_FILE *);
+#endif
 LONG xfs_read(XFS_FILE *, LONG, UBYTE *);
 LONG xfs_write(XFS_FILE *, LONG, const UBYTE *);
 LONG xfs_seek(XFS_FILE *, LONG, WORD);
 LONG xfs_fstat(XFS_FILE *, XFS_DOS_ATTR *);
 LONG xfs_ready(const XFS_FILE *, UWORD);
+LONG xfs_ready_at(const XFS_FILE *, UWORD, UQUAD *);
 LONG xfs_ioctl(XFS_FILE *, UWORD, void *, ULONG);
 LONG xfs_ioctl_spec(const XFS_FILE *, UWORD, XFS_IOCTL_SPEC *);
 

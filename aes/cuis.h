@@ -51,6 +51,10 @@ LONG cuis_session_wait(UQUAD handle, UQUAD minimum, UQUAD events, UQUAD millisec
                        UQUAD observers, UQUAD count);
 LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD modifiers);
 void cuis_process_exit(PD *owner);
+#if CONF_WITH_CUIS_POLL
+LONG cuis_endpoint_fd(UQUAD session, UQUAD action);
+void cuis_thread_exit(ULONG tid);
+#endif
 #if CONF_WITH_EXEC_REPLACE
 void cuis_exec_rekey(PD *old, PD *new); /* Pexec(200) commit */
 #endif

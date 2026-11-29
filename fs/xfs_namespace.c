@@ -257,6 +257,21 @@ typedef struct {
 
 static XFS_DIRTBL_ENTRY xfs_dirtbl[XFS_MAX_CWD];
 
+#if CONF_WITH_X86_64_MEMTEST
+ULONG xfs_cwd_reference_count(PD *process)
+{
+    ULONG count = 0;
+    WORD drive;
+
+    for (drive = 0; drive < NUMCURDIR; drive++) {
+        UBYTE slot = PD_CURDIR(process)[drive];
+        if (slot && slot < XFS_MAX_CWD && xfs_dirtbl[slot].drive == drive)
+            count += xfs_dirtbl[slot].use;
+    }
+    return count;
+}
+#endif
+
 LONG xfs_cwd_inherit(PD *child, PD *parent)
 {
     UBYTE slots[NUMCURDIR];
@@ -944,12 +959,20 @@ LONG xfs_do_getdir(char *buf, WORD drv)
     if (owned)
         xfs_release_directory(&cwd);
 
-    strlcpy(buf, path, LEN_ZPATH);
+    /* GEMDOS returns a leading backslash for every non-root directory. */
+    if (*path) {
+        if (strlen(path) >= LEN_ZPATH - 1) {
+            *buf = 0;
+            return ERANGE;
+        }
+        *buf++ = SLASH;
+    }
+    strlcpy(buf, path, LEN_ZPATH - 1);
 
     return E_OK;
 }
 
-static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode)
+static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private)
 {
     WORD i;
 #if CONF_WITH_PROCESS_FILES
@@ -974,6 +997,7 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode)
     sft[i].f_bios = 0;
     sft[i].f_xfs = file;
 #if CONF_WITH_PROCESS_FILES
+    sft[i].f_process_private = process_private;
     if (process_files_managed(run)) {
         descriptor=process_files_open_begin(run,(WORD)(i+NUMSTD));
         if (descriptor<0) {
@@ -985,9 +1009,19 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode)
             panic("XFS descriptor publication revoked");
         return descriptor;
     }
+#else
+    (void)process_private;
 #endif
     return i + NUMSTD;
 }
+
+#if CONF_WITH_PROCESS_FILES
+LONG xfs_publish_private_device(XFS_FILE *file)
+{
+    if (!process_files_managed(run)) return EACCDN;
+    return xfs_alloc_handle(file, file->fp.flags, TRUE);
+}
+#endif
 
 static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
 {
@@ -1018,7 +1052,7 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
     if (rc < 0 || !file)
         return rc;
 
-    rc = xfs_alloc_handle(file, mode);
+    rc = xfs_alloc_handle(file, mode, FALSE);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);
         xfs_close_file(file);

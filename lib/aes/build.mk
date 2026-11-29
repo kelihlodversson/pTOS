@@ -7,7 +7,7 @@ $(LIBAES_BINDINGS): $(wildcard lib/gemlib/ptos/*.[ch]) lib/gemlib/ptos/build.mk 
 LIBAES_CFLAGS = -DLIBAES_CONTEXTS $(LDSO_CFLAGS) -DOB_WALK_COORD=LONG -Iinclude -Iobj -Iutil
 LIBAES_TRANSPORT-$(ARCH_X86_64) = lib/aes/arch/x32/transport.c
 LIBAES_ARCH_HEADERS-$(ARCH_X86_64) = -Iinclude/arch/x86_64
-LIBAES_CONTEXT_HEADERS = lib/aes/menu_state.h lib/aes/shell_state.h lib/aes/resource_state.h lib/aes/app_context.h lib/aes/window_state.h lib/aes/graphics_state.h lib/aes/desktop_state.h \
+LIBAES_CONTEXT_HEADERS = include/cuis_poll.h lib/aes/native_bindings.h lib/aes/menu_state.h lib/aes/shell_state.h lib/aes/resource_state.h lib/aes/app_context.h lib/aes/window_state.h lib/aes/graphics_state.h lib/aes/desktop_state.h \
     lib/aes/layout.h lib/aes/style.h aes/shared/gemmenubar.h aes/shared/gemdesk.h aes/shared/gemslidegeom.h aes/shared/gemframe.h aes/shared/gemframeids.h \
     include/bdosdefs.h include/libaes.h include/aesglobal.h include/mform.h include/obdefs.h include/grect.h include/portab.h
 obj/libaes/application.o obj/libaes/lifecycle.o obj/libaes/graphics.o obj/libaes/gemwindows.o obj/libaes/desktop.o obj/libaes/draw.o obj/libaes/resources.o obj/libaes/menubar.o obj/libaes/shell.o obj/libaes/startup.o: $(LIBAES_CONTEXT_HEADERS)
@@ -38,7 +38,7 @@ obj/libaes/draw.o: lib/aes/draw.c aes/shared/gemslidegeom.h aes/shared/gemobjbou
 obj/libaes/events.o: lib/aes/events.c lib/aes/lifecycle.h lib/aes/menubar.h lib/aes/application.h lib/aes/transport.h include/libaes.h include/aesglobal.h include/cuis.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
-obj/libaes/session.o: lib/aes/session.c lib/aes/transport.h lib/aes/native_bindings.h include/cuis.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/session.o: lib/aes/session.c include/cuis_poll.h include/fpoll_abi.h lib/aes/transport.h lib/aes/native_bindings.h include/cuis.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
 obj/libaes/windows.o: lib/aes/windows.c lib/aes/transport.h lib/aes/native_bindings.h include/cuis.h include/aesglobal.h $(AUTOCONF_H)
@@ -174,7 +174,7 @@ ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEM.TOS
 endif
 
-obj/libaes/GEM.TOS: lib/aes/app_context.h include/process_exec.h
+obj/libaes/GEM.TOS: lib/aes/app_context.h include/cuis_poll.h include/fpoll_abi.h include/process_exec.h $(AUTOCONF_H)
 
 obj/libaes/DESKGEM.PRG: tests/x32_desktop/cuis_client.c obj/x32/libptos-vdi.a obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \

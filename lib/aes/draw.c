@@ -7,6 +7,7 @@
 #include "transport.h"
 #include "application.h"
 #include "app_context.h"
+#include "native_bindings.h"
 #include "../../aes/shared/gemobjtree.h"
 #include "../../aes/gemobjop.h"
 #include "../../aes/gemoblib.h"
@@ -680,6 +681,9 @@ WORD aes_form_animation(WORD kind, const GRECT *small, const GRECT *large, AESGL
 
 typedef struct {
     LONG native, session, press_x, press_y;
+#if CONF_WITH_CUIS_POLL
+    LONG wait_fd;
+#endif
     const WM_FRAME_STATE *state;
     GRECT result;
     BOOL completed, sizing, sliding;
@@ -730,7 +734,11 @@ static void drag_frame(PAINTER *aes_painter, void *argument)
         result = cuis_call6(CUIS_CONTROL_READ,drag->native,(uintptr_t)&event[0],
             (uintptr_t)&event[1],(uintptr_t)&event[2],(uintptr_t)&event[3],0);
         while (!result) {
-            result = cuis_call6(CUIS_EVENT_WAIT,drag->native,CUIS_EVENT_CONTROL,(QUAD)-1,0,0,0);
+            result = aes_event_wait(
+#if CONF_WITH_CUIS_POLL
+                drag->wait_fd,
+#endif
+                drag->native,CUIS_EVENT_CONTROL,-1);
             if (result <= 0) break;
             result = cuis_call6(CUIS_CONTROL_READ,drag->native,(uintptr_t)&event[0],
                 (uintptr_t)&event[1],(uintptr_t)&event[2],(uintptr_t)&event[3],0);
@@ -754,6 +762,9 @@ static BOOL track_frame(WORD object, LONG native, const WM_FRAME_STATE *state, L
     dummy.ob_type = G_IBOX; dummy.ob_flags = LASTOB;
     dummy.ob_next = dummy.ob_head = dummy.ob_tail = NIL;
     drag.native = native; drag.session = aes_application_session(global);
+#if CONF_WITH_CUIS_POLL
+    drag.wait_fd = aes_app_context(global)->wait_fd;
+#endif
     drag.state = state; drag.press_x = press_x; drag.press_y = press_y;
     drag.completed = FALSE; drag.sizing = object == W_SIZER;
     drag.sliding = object == W_HELEV || object == W_VELEV;
@@ -834,17 +845,33 @@ static BOOL track_pointer_valid(PAINTER *aes_painter)
 BOOL aes_track_wait(PAINTER *aes_painter)
 {
     AES_TRACK *t = aes_painter->tracker;
-    LONG session = aes_application_session(t->global), ready, input[5];
+    LONG ready, x, y, buttons;
     ULONG mask = CUIS_READY_RECT1|CUIS_READY_BUTTON;
+#if CONF_WITH_CUIS_POLL
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT record;
+#else
+    LONG session = aes_application_session(t->global), input[5];
+#endif
     if (!aes_painter->ok) return FALSE;
+#if CONF_WITH_CUIS_POLL
+    request.events = mask;
+    request.button_mask = 255; request.clicks = 1;
+    request.rect[0] = (CUIS_POLL_RECT){t->mouse[0],t->mouse[1],1,1,1};
+    ready = aes_poll_wait(aes_app_context(t->global)->wait_fd,&request,&record);
+    if (ready <= 0 || ((ULONG)ready & ~mask)) goto failed;
+    x = record.x; y = record.y; buttons = record.buttons;
+#else
     if (cuis_call6(CUIS_INPUT_BUTTON,session,255,0,1,0,0) < 0 ||
         cuis_call6(CUIS_INPUT_RECT,session,2,(QUAD)t->mouse[0],(QUAD)t->mouse[1],1,1) < 0) goto failed;
     ready = cuis_call6(CUIS_SESSION_WAIT,session,16,mask,0,0,0);
     if (ready <= 0 || ((ULONG)ready & ~mask) ||
         cuis_call6(CUIS_INPUT_RESULT,session,(uintptr_t)&input[0],(uintptr_t)&input[1],
-            (uintptr_t)&input[2],(uintptr_t)&input[3],(uintptr_t)&input[4]) != E_OK ||
-        input[2] < 0 || input[2] > 32766 || input[3] < 0 || input[3] > 32766) goto failed;
-    t->mouse[0] = input[2]; t->mouse[1] = input[3]; t->mouse[2] = input[4] & 3;
+            (uintptr_t)&input[2],(uintptr_t)&input[3],(uintptr_t)&input[4]) != E_OK) goto failed;
+    x = input[2]; y = input[3]; buttons = input[4];
+#endif
+    if (x < 0 || x > 32766 || y < 0 || y > 32766) goto failed;
+    t->mouse[0] = x; t->mouse[1] = y; t->mouse[2] = buttons & 3;
     /* A caller may already own BEG_MCTRL and retain an older release in
      * its FIFO. Native tracking follows the currently held gesture, rather
      * than finishing it from history while the button is still down. */

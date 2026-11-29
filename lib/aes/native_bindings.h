@@ -1,8 +1,13 @@
 /* Library-private native coordination. Applications use gem.h/GEMlib. */
 #ifndef LIBAES_NATIVE_BINDINGS_H
 #define LIBAES_NATIVE_BINDINGS_H
+#include "autoconf.h"
 #include "libaes.h"
 #include "cuis.h"
+#if CONF_WITH_CUIS_POLL
+#include "cuis_poll.h"
+LONG aes_poll_wait(LONG fd, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record);
+#endif
 LONG aes_session_open(void);
 LONG aes_session_query(LONG handle);
 LONG aes_session_close(LONG handle);
@@ -14,5 +19,9 @@ LONG aes_window_hide(LONG handle);
 LONG aes_window_raise(LONG handle);
 LONG aes_window_lower(LONG handle);
 LONG aes_window_focused(LONG window);
-LONG aes_event_wait(LONG window, ULONG events, LONG timeout_ms);
+LONG aes_event_wait(
+#if CONF_WITH_CUIS_POLL
+    LONG fd,
+#endif
+    LONG window, ULONG events, LONG timeout_ms);
 #endif

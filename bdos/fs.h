@@ -421,6 +421,9 @@ typedef struct
     LONG f_cleanup_first_error, f_cleanup_last_error;
     UWORD f_cleanup_state;
     BOOL f_close_busy, f_close_cleanup, f_close_staged;
+#if CONF_WITH_PROCESS_FILES
+    BOOL f_process_private; /* Only the original PROCESS binding may expose this file. */
+#endif
 #if CONF_WITH_XFS
     BOOL f_io_busy;
     UWORD f_open_mode;
@@ -472,6 +475,7 @@ LONG fs_file_ioctl(WORD descriptor, UWORD command, void *arg, ULONG size);
  * reference across registration and rechecks it after waking. A close
  * in progress reports EAGAIN so the waiter can retry the level check. */
 LONG fs_reference_ready(const FS_FILE_REFERENCE *reference, UWORD events);
+LONG fs_reference_ready_at(const FS_FILE_REFERENCE *reference, UWORD events, UQUAD *next_tick);
 #endif
 
 

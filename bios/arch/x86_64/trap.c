@@ -9,6 +9,7 @@
 
 #include "config.h"
 #include "portab.h"
+#include "fpoll_kernel.h"
 #include "biosext.h"
 #include "biosargs.h"
 #include "biosaccess.h"
@@ -463,6 +464,9 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              fn == CUIS_BACKGROUND_REGION ? cuis_background_region(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
              fn == CUIS_DISPLAY_INFO ? cuis_display_info(frame->rdi) :
              fn == CUIS_KEYMAP_LOOKUP ? keyboard_map_lookup(frame->rdi,frame->rsi) :
+#if CONF_WITH_CUIS_POLL
+             fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(frame->rdi, frame->rsi) :
+#endif
              fn == CUIS_ENDPOINT_BARRIER ?
                  cuis_endpoint_barrier(frame->rdi,frame->rsi,frame->rdx) :
              fn == CUIS_STREAM_BATCH ?
@@ -497,6 +501,9 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              fn <= CUIS_SESSION_END ? cuis_service(fn, frame->rdi) :
              cuis_window_service(fn, frame->rdi, frame->rsi, frame->rdx,
                                  frame->r10, frame->r8)) : EINVFN);
+#if CONF_WITH_CUIS_POLL
+        if (from_ring3) fpoll_notify();
+#endif
 #else
         frame->rax = (UQUAD)(QUAD)EINVFN;
 #endif

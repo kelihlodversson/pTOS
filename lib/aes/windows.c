@@ -1,5 +1,6 @@
 /* Native window metadata; GEM decoration and compatibility stay in libaes. */
 #include "native_bindings.h"
+#include "gemerror.h"
 #include "transport.h"
 
 LONG aes_window_create(LONG x, LONG y, LONG width, LONG height)
@@ -41,7 +42,23 @@ LONG aes_window_focused(LONG window)
     return cuis_call(CUIS_FOCUS_QUERY, window);
 }
 
-LONG aes_event_wait(LONG window, ULONG events, LONG timeout_ms)
+LONG aes_event_wait(
+#if CONF_WITH_CUIS_POLL
+    LONG fd,
+#endif
+    LONG window, ULONG events, LONG timeout_ms)
 {
+#if CONF_WITH_CUIS_POLL
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT record;
+    LONG result;
+
+    if (timeout_ms != -1) return EINVAL;
+    request.events = CUIS_READY_CONTROL;
+    request.window = window; request.window_events = events;
+    result = aes_poll_wait(fd,&request,&record);
+    return result > 0 ? 1 : result;
+#else
     return cuis_call6(CUIS_EVENT_WAIT, (QUAD)window, events, (QUAD)timeout_ms, 0, 0, 0);
+#endif
 }

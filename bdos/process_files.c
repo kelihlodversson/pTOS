@@ -298,6 +298,7 @@ LONG process_files_duplicate(PD *source,WORD descriptor,PD *target,WORD destinat
         if (backend>=0 && (!valid_backend(backend) || !fs_sft_accessible(backend-NUMSTD))) return EIHNDL;
         incarnation=backend>=NUMSTD?sft[backend-NUMSTD].f_incarnation:0;
     }
+    if (backend >= NUMSTD && sft[backend-NUMSTD].f_process_private) return EACCDN;
     error=mutate(table,&generation);if (error) return error;
     if (process_files_managed(source)) {
         owner=kproc_retain(source);if (!owner) return EACCDN;
@@ -487,6 +488,22 @@ void process_files_retire(PROCESS_FILES *table)
     kproc_release(owner);
 }
 
+#if CONF_WITH_CUIS_POLL
+void process_files_retire_private(PD *pd)
+{
+    WORD descriptor;
+
+    for (descriptor = NUMSTD; descriptor < NUMHANDLES; descriptor++) {
+        FS_HANDLE current;
+        FS_CLOSE_REPORT close;
+
+        if (fs_handle_lookup(descriptor,&current) == E_OK && !current.bios &&
+            current.slot->f_process_private)
+            process_files_close(pd,descriptor,TRUE,&close);
+    }
+}
+#endif
+
 LONG kproc_files_snapshot_begin(KPROC *source,KPROC_FILE_SNAPSHOT **out)
 {
     KPROC_FILE_SNAPSHOT *snapshot;
@@ -555,6 +572,12 @@ static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UW
         PROCESS_FILE_BINDING *binding=&snapshot->binding[i];
         if (binding->state==FILE_EMPTY) continue;
         if (binding->state!=FILE_LIVE) return EACCDN;
+        if (valid_backend(binding->handle) &&
+            sft[binding->handle-NUMSTD].f_incarnation == binding->incarnation &&
+            sft[binding->handle-NUMSTD].f_process_private) {
+            memset(binding, 0, sizeof(*binding));
+            continue;
+        }
         if (!next_id(&binding->generation)) return EAGAIN;
         if (binding->handle>=NUMSTD) {
             error=fs_reference_acquire(snapshot->source,i,binding->incarnation,&snapshot->references[i]);

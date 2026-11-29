@@ -8,6 +8,7 @@
  */
 
 #include "emutos.h"
+#include "fpoll_kernel.h"
 #include "string.h"
 #include "fs.h"
 #include "console.h"
@@ -616,6 +617,9 @@ UQUAD kproc_exec_close_sequence(const KPROC *owner)
 void kproc_publish_exec_close(KPROC *owner)
 {
     ksched_wake_sequence(&owner->exec_closes);
+#if CONF_WITH_CUIS_POLL
+    fpoll_notify();
+#endif
 }
 static BOOL kproc_exec_commit_begin_owned(KPROC *owner)
 {
@@ -801,6 +805,9 @@ static void kproc_publish_observers_owned(KPROC *process)
     }
     __asm__ volatile ("" : : : "memory");
     process->observer_ready = TRUE;
+#if CONF_WITH_CUIS_POLL
+    fpoll_notify();
+#endif
 }
 void kproc_publish_observers(KPROC *process)
 {
@@ -3917,6 +3924,15 @@ LONG kproc_search_fat_attach(PD *pd,DTAINFO *dta,DND *directory)
     return E_OK;
 }
 #if CONF_WITH_XFS
+/* The new iterator needs a provider slot even when our eight trusted
+ * addresses already occupy the table. Evict through the canonical cache
+ * before asking XFS to allocate, as the direct FAT path already does. */
+LONG kproc_search_xfs_admit(KPROC *process, DTAINFO *dta)
+{
+    if (!process || !process->aspace) return E_OK;
+    return dta_entry(process,(VADDR)(uintptr_t)dta) ? E_OK : EACCDN;
+}
+
 static LONG search_prepare_guard(KPROC *source,KPROC *target,UQUAD ticket,
                                 DTAINFO **addresses,WORD count,WORD *prepared)
 {

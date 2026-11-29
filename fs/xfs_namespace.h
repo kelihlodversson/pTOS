@@ -90,6 +90,9 @@ void xfs_proc_exit(PD *r);
 
 /* Transactional inheritance: acquire all slots before publishing child CWD.
  * No driver callbacks or allocations. Failure leaves the child unchanged. */
+#if CONF_WITH_X86_64_MEMTEST
+ULONG xfs_cwd_reference_count(struct _pd *);
+#endif
 LONG xfs_cwd_inherit(PD *child, PD *parent);
 /* FAT-only native path consumers borrow the DND held by the current CWD.
  * The PROCESS table is never interpreted as a legacy FAT dirtbl index. */

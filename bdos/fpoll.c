@@ -27,8 +27,8 @@ typedef struct {
     const PROCESS_FILES *files;
     UQUAD epoch;
     UQUAD deadline;
-    UQUAD sample_tick;
-    BOOL finite, sample;
+    UQUAD sample_tick, provider_tick;
+    BOOL finite, sample, provider;
 } POLL_WAIT;
 
 static volatile UQUAD ticks;
@@ -44,7 +44,7 @@ void fpoll_notify(void)
     ksched_wake_sequence(&readiness_changes);
 }
 
-static UQUAD poll_now(void)
+UQUAD fpoll_now(void)
 {
     uintptr_t flags = kowner_irq_save();
     UQUAD now = ticks;
@@ -70,9 +70,10 @@ static BOOL deadline_reached(UQUAD now, UQUAD deadline)
 static BOOL poll_wake(void *argument)
 {
     const POLL_WAIT *wait = argument;
-    UQUAD now = poll_now();
+    UQUAD now = fpoll_now();
 
     return (wait->finite && deadline_reached(now, wait->deadline)) ||
+           (wait->provider && deadline_reached(now, wait->provider_tick)) ||
            (wait->sample && now != wait->sample_tick) ||
            (wait->files && (wait->files->retiring || wait->files->epoch != wait->epoch));
 }
@@ -141,7 +142,13 @@ static UWORD poll_revents(const PTOS_POLLFD *fd, const POLL_REFERENCE *reference
             ((events & FS_READY_READ) && reference->bios != H_Print))
             wait->sample = TRUE;
     } else {
-        ready = DISK_CALL(fs_reference_ready(&reference->file, events));
+        UQUAD next = 0;
+
+        ready = DISK_CALL(fs_reference_ready_at(&reference->file, events, &next));
+        if (next && (!wait->provider || deadline_reached(wait->provider_tick, next))) {
+            wait->provider_tick = next;
+            wait->provider = TRUE;
+        }
     }
     if (ready == EAGAIN) {
         /* An admitted alias can be flushing the same description. */
@@ -214,8 +221,9 @@ static LONG poll_wait(PTOS_POLLFD *fds, ULONG nfds, QUAD timeout, UQUAD start)
             break;
         }
         ksched_sequence_observe(&readiness_changes, &observation);
-        wait.sample_tick = poll_now();
+        wait.sample_tick = fpoll_now();
         wait.sample = FALSE;
+        wait.provider = FALSE;
 
         for (i = 0; i < nfds; i++)
             fds[i].revents = poll_revents(&fds[i], &references[i], &wait);
@@ -233,7 +241,7 @@ static LONG poll_wait(PTOS_POLLFD *fds, ULONG nfds, QUAD timeout, UQUAD start)
             if (fds[i].revents)
                 result++;
         }
-        if (result || !timeout || (wait.finite && deadline_reached(poll_now(), wait.deadline)))
+        if (result || !timeout || (wait.finite && deadline_reached(fpoll_now(), wait.deadline)))
             break;
         /* Changes during the scan are accounted for by binding validation.
          * Use the current epoch to observe changes while asleep. */
@@ -266,7 +274,7 @@ LONG xfpoll_time64(UQUAD address, UQUAD nfds, QUAD timeout)
     PTOS_POLLFD *fds;
     ULONG bytes;
     LONG result;
-    UQUAD start = poll_now();
+    UQUAD start = fpoll_now();
 
     if (timeout < -1 || nfds > PTOS_POLL_MAX)
         return EINVAL;
@@ -302,7 +310,7 @@ LONG xfselect(UWORD timeout, ULONG read_mask, ULONG write_mask, ULONG except_mas
     ULONG masks[3] = {0}, requested;
     PTOS_POLLFD fds[32];
     ULONG i, j, nfds = 0;
-    UQUAD start = poll_now();
+    UQUAD start = fpoll_now();
     LONG result = E_OK;
 
     if (!poll_user_context_allowed())

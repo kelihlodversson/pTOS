@@ -286,8 +286,14 @@ typedef struct {
 /* Sum of the use counts of every directory run has a reference to: a basepage
  * that inherits and fails to give one back shows up here, which the allocator
  * counters cannot see. */
+#if CONF_WITH_XFS
+#include "../../../fs/xfs_namespace.h"
+#endif
 static ULONG dir_refs(void)
 {
+#if CONF_WITH_XFS
+    return xfs_cwd_reference_count(run);
+#else
     ULONG sum = 0;
     int d;
 
@@ -295,6 +301,7 @@ static ULONG dir_refs(void)
         if (PD_CURDIR(run)[d])
             sum += dirtbl[PD_CURDIR(run)[d]].use;
     return sum;
+#endif
 }
 
 /* A synchronous launch now returns at its own PROCESS completion. Tests
@@ -6961,8 +6968,15 @@ void x86_64_memtest_run(void)
     /* Give the boot process a current-directory reference, so that every
      * basepage created below inherits (and must give back) a real one;
      * without it the reference checks would be vacuous. */
+#if CONF_WITH_XFS
+    if (Dsetpath("\\GEMSYS") == E_OK) {
+        CHECK(dir_refs() > 0, "boot process holds an XFS directory reference");
+        CHECK(Dsetpath("\\") == E_OK && !dir_refs(), "XFS root drops the explicit CWD reference");
+    }
+#else
     if (Dsetpath("\\") == 0)
         CHECK(dir_refs() > 0, "boot process holds a directory reference");
+#endif
 
     snap(&s);
 
