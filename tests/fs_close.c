@@ -126,10 +126,11 @@ LONG xfs_close_file(XFS_FILE *description)
     released = description->fp.fc.fs->release(&description->fp.fc);
     return rc < 0 ? rc : released;
 }
-LONG xfs_ready(const XFS_FILE *description, UWORD events)
+LONG xfs_ready_at(const XFS_FILE *description, UWORD events, UQUAD *tick)
 {
     (void)description;
     (void)events;
+    (void)tick;
     CHECK(FALSE); /* This fixture's readiness assertions target FAT. */
     return EINVFN;
 }

@@ -2,7 +2,9 @@
  * Raw ownership/fault tests intentionally bypass the GEM adapters. */
 #ifndef CUIS_NATIVE_PROBE_H
 #define CUIS_NATIVE_PROBE_H
+#include "autoconf.h"
 #include "gem.h"
+#include "gemerror.h"
 #include "rectfunc.h"
 #include "cuis.h"
 static inline LONG probe_call6(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
@@ -21,9 +23,52 @@ static inline LONG probe_call5(ULONG function, LONG a, LONG b, LONG c, LONG d, L
 {
     return probe_call6(function,(QUAD)a,(QUAD)b,(QUAD)c,(QUAD)d,(QUAD)e,0);
 }
+#if CONF_WITH_CUIS_POLL
+#include "cuis_poll.h"
+#include "fpoll_abi.h"
+
+static inline LONG probe_gemdos(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+{
+    register UQUAD ax __asm__("rax") = (1ULL << 32) | fn;
+    register UQUAD fourth __asm__("r10") = d;
+    __asm__ volatile ("syscall" : "+a"(ax) : "D"(a),"S"(b),"d"(c),"r"(fourth) : "rcx","r11","memory","cc");
+    return (LONG)ax;
+}
+static inline LONG probe_arm(LONG session, CUIS_POLL_REQUEST *request)
+{
+    LONG fd = probe_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE,0,0,0,0);
+    LONG result;
+    if (fd < 0) return fd;
+    request->size = sizeof(*request);
+    result = probe_gemdos(0x104,fd,(uintptr_t)request,CUIS_FD_ARM,0);
+    return result < 0 ? result : fd;
+}
+static inline LONG probe_commit(LONG fd, UQUAD generation, PTOS_POLLFD *pollfd, CUIS_POLL_RESULT *event)
+{
+    LONG result = EACCDN;
+    if (pollfd->revents == PTOS_POLLIN) {
+        result = probe_gemdos(0x3f,fd,sizeof(*event),(uintptr_t)event,0);
+        if (result == sizeof(*event)) return event->generation == generation ? (LONG)event->events : EACCDN;
+    }
+    (void)probe_gemdos(0x104,fd,(uintptr_t)&generation,CUIS_FD_DISARM,0);
+    return result;
+}
+static inline LONG probe_poll(LONG fd, UQUAD generation, CUIS_POLL_RESULT *event)
+{
+    PTOS_POLLFD pollfd = {fd,PTOS_POLLIN,0};
+    LONG result = probe_gemdos(GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0xffffffffUL,0xffffffffUL);
+    return result > 0 ? probe_commit(fd,generation,&pollfd,event) : result;
+}
+#endif
 static inline LONG probe_session_open(void) { return probe_call(CUIS_SESSION_START,0); }
 static inline LONG probe_session_query(LONG session) { return probe_call(CUIS_SESSION_QUERY,session); }
-static inline LONG probe_session_close(LONG session) { return probe_call(CUIS_SESSION_END,session); }
+static inline LONG probe_session_close(LONG session)
+{
+#if CONF_WITH_CUIS_POLL
+    (void)probe_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_RELEASE,0,0,0,0);
+#endif
+    return probe_call(CUIS_SESSION_END,session);
+}
 static inline LONG probe_window_create(LONG x, LONG y, LONG width, LONG height)
 {
     return probe_call5(CUIS_WINDOW_CREATE, x, y, width, height, 0);
@@ -75,7 +120,23 @@ static inline LONG probe_window_focused(LONG window)
 
 static inline LONG probe_event_wait(LONG window, ULONG events, LONG timeout_ms)
 {
+#if CONF_WITH_CUIS_POLL
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT event;
+    LONG fd, result;
+    if (timeout_ms < -1 || !events) return EINVAL;
+    request.window = window; request.events = CUIS_READY_CONTROL; request.window_events = events;
+    if (timeout_ms >= 0) {
+        request.events |= CUIS_READY_TIMER;
+        request.milliseconds = timeout_ms;
+    }
+    fd = probe_arm(probe_session_open(),&request);
+    if (fd < 0) return fd;
+    result = probe_poll(fd,request.generation,&event);
+    return result > 0 ? (result & CUIS_READY_CONTROL) != 0 : result;
+#else
     return probe_call6(CUIS_EVENT_WAIT, (QUAD)window, events, (QUAD)timeout_ms, 0, 0, 0);
+#endif
 }
 
 #endif

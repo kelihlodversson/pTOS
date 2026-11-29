@@ -219,6 +219,9 @@ if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
     grep -q 'x32 GEM shell queries: PASS' "$log"
     grep -q 'x32 GEM shell vectors: PASS' "$log"
     grep -q 'x32 GEM accessory registration: PASS' "$log"
+    if grep -q '^CONF_WITH_CUIS_POLL *= *y' obj/auto.conf; then
+        grep -q 'native x32 CUIS descriptor ARM/poll/COMMIT/retirement: PASS' "$log"
+    fi
     grep -q 'x32 GEM discovery/control/shutdown: PASS' "$log"
     grep -q 'x32 GEM shared shell buffer: PASS' "$log"
     grep -q 'x32 GEM desktop/clipboard metadata: PASS' "$log"
@@ -241,6 +244,7 @@ if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
             grep -q 'x32 GEM file selectors: PASS' "$log"
             grep -q 'x32 GEM box animations: PASS' "$log"
             grep -q 'x32 GEM graphics tracking: PASS' "$log"
+            grep -q 'x32 GEM idle click: PASS' "$log"
             grep -q 'x32 GEM graphics setup/cursors: PASS' "$log"
             grep -q 'x32 GEM sliders: PASS' "$log"
             grep -q 'x32 GEM menu bar: PASS' "$log"

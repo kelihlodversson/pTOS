@@ -1,5 +1,6 @@
 /* Atomic check/sleep backend, selected only by the x32 CUIS Kconfig option. */
 #include "emutos.h"
+#include "fpoll_kernel.h"
 #include "../../cuis_input.h"
 #include "tosvars.h"
 #include "lineavars.h"
@@ -27,7 +28,14 @@ void cuis_input_idle(void)
      * the predicate check yet before sleep and leave this waiter stranded. */
     __asm__ volatile ("sti; hlt; cli" ::: "memory");
 }
-ULONG cuis_input_ticks(void) { return (ULONG)hz_200; }
+ULONG cuis_input_ticks(void)
+{
+#if CONF_WITH_CUIS_POLL
+    return (ULONG)fpoll_now();
+#else
+    return (ULONG)hz_200;
+#endif
+}
 
 BOOL cuis_input_standard_pointer(void) { return kbdvecs.mousevec == mouse_int; }
 void cuis_input_snapshot(LONG *x, LONG *y, ULONG *buttons, ULONG *modifiers)

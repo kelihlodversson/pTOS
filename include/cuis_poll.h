@@ -7,8 +7,11 @@
 
 #define CUIS_FD_ARM       0x4350
 #define CUIS_FD_DISARM    0x4351
+#define CUIS_FD_CLOCK     0x4352
 #define CUIS_FD_ACQUIRE   0UL
 #define CUIS_FD_RELEASE   1UL
+
+#define CUIS_POLL_ABSOLUTE_TIMER 1UL
 
 typedef struct {
     LONG x, y, width, height;
@@ -19,14 +22,16 @@ typedef struct {
     UQUAD generation;          /* Zero on input. */
     ULONG size;
     ULONG events;
-    ULONG milliseconds;
+    ULONG milliseconds;        /* Original unsigned AES interval. */
     ULONG minimum;
-    ULONG window;              /* Optional exact native window. */
+    ULONG window;              /* Exact native window if window_events is nonzero. */
     ULONG window_events;       /* CUIS_EVENT_* when window is set. */
     ULONG button_mask, button_state, clicks, invert;
     CUIS_POLL_RECT rect[2];
     ULONG observer_count;
     ULONG observers[CUIS_PROCESS_WAIT_MAX];
+    ULONG flags;
+    ULONG timer_start;         /* Low 31 bits of the original 200-Hz clock. */
     ULONG initial_events;      /* Zero on input; non-consuming level on output. */
 } CUIS_POLL_REQUEST;
 
@@ -38,7 +43,7 @@ typedef struct {
     ULONG buttons, modifiers, clicks, reserved;
 } CUIS_POLL_RESULT;
 
-typedef char CUIS_POLL_REQUEST_SIZE[(sizeof(CUIS_POLL_REQUEST) == 160) ? 1 : -1];
+typedef char CUIS_POLL_REQUEST_SIZE[(sizeof(CUIS_POLL_REQUEST) == 168) ? 1 : -1];
 typedef char CUIS_POLL_RESULT_SIZE[(sizeof(CUIS_POLL_RESULT) == 40) ? 1 : -1];
 
 #endif

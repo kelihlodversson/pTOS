@@ -724,15 +724,15 @@ failure returns 0; negative transport errors never escape Boolean GEM APIs.
 Ordinary finalization closes implicit sessions, while kernel teardown remains
 authoritative for faults and _Exit. No new application setup is required.
 
-CUIS_SESSION_DELAY (function 24) takes the owned session handle and an
-unsigned 32-bit millisecond interval in flat registers; E_OK or a negative
-error is its scalar result. It waits for time alone, without a window,
-focus, or input/message consumption. A positive interval is rounded up to
-200-Hz ticks with a guard tick, including tick-counter wrap; all intervals
-through 0xffffffff ms are accepted. Zero yields once. Positive delays while
-owning a display update return EACCDN, matching other blocking CUIS waits.
-The library maps successful delay/yield to 1 and failure to 0. These native
-calls add neither feature negotiation nor versioned request structures.
+Native x32 libaes with XFS waits on its endpoint's GEMDOS descriptor.
+Positive evnt_timer accepts the full unsigned 32-bit millisecond range and
+rounds up on the 200 Hz monotonic clock, with one guard tick. A positive
+delay preserves an owned display update and its lock depth. Zero yields
+once. A pure delay also observes the endpoint because a sibling THREAD
+can retire it. The timer never drains unrelated queued input or messages.
+
+CUIS_SESSION_DELAY (function 24) is the earlier scalar fast path. It
+remains available to the direct-FAT compatibility build.
 
 Host tests cover failure mapping, opaque-handle/application-ID separation,
 caller globals, delay width/rounding/wrap, ownership, IRQ restoration and
@@ -872,7 +872,61 @@ Line-A before initialization. This includes packets consumed only by CUIS.
 Invalid non-NULL scalar output pointers are ordinary userspace faults;
 kernel teardown remains authoritative for cleanup.
 
-CUIS_SESSION_WAIT (32) takes (owned_session, minimum_bytes, ready_mask,
+Pollable native x32 endpoint (#930)
+----------------------------------
+
+libaes stores the AES session token and the GEMDOS descriptor separately.
+CUIS_ENDPOINT_FD acquires one descriptor for an authenticated endpoint
+or closes its exact binding. Two endpoints in the same PROCESS own
+separate file descriptions. This binding rejects Fdup and use as an
+Fforce source. Child PROCESS descriptor snapshots omit it. Image
+replacement, Fclose and PROCESS exit retire it. An in-flight poll reports
+POLLNVAL if the binding is closed, forced or reused. A valid descriptor
+whose endpoint has retired reports POLLHUP until closed.
+
+The device uses the common XFS DEVDRV and typed GEMDOS file references.
+Fcntl CUIS_FD_ARM accepts a bounded, fixed-width CUIS_POLL_REQUEST. It
+checks its size, interest, optional exact window, stream byte threshold,
+rectangle and button filters, and any explicit PROCESS rights. The
+returned generation and initial level identify one interest owned by the
+registering THREAD. CUIS_FD_DISARM withdraws a matching generation.
+THREAD exit, endpoint retirement and the final close detach the interest
+and release observers, window and PROCESS references.
+
+Fpoll_time64 samples readiness, including duplicate entries, without
+consuming a record. Producer changes notify the generic poll engine.
+Click tracking and internal service work may also request a timed rescan.
+A first press can therefore complete an indefinite two-click wait after
+the click window elapses with no further mouse input. CUIS_FD_CLOCK reads
+the low 31 bits of the poll clock so libaes can carry the original
+application timer across internal service and rearm operations.
+
+A successful Fread copies one complete CUIS_POLL_RESULT, then commits
+the sampled key/history prefix and ends that generation. Copy errors,
+undersized buffers and stale or foreign operations leave input pending.
+A readiness change before read returns EAGAIN. The adapter retries the
+same registration. Stream and window control payloads still use their
+own authenticated reads. One record can carry simultaneous public and
+internal predicates, including a terminal PROCESS observation without
+consuming a public Pwait result.
+
+The six earlier wait/configuration selector numbers stay reserved in
+XFS-enabled x32 builds. Direct-FAT compatibility builds still exercise the
+earlier entry points below. Hosted model fixtures and the gated native
+PROCESS observer tests can call the earlier internal wait helper directly.
+
+A future evnt_xmulti can keep the standard GEM event parameters and place
+the endpoint alongside application-supplied POLLFD entries in the single
+Fpoll_time64 call. Use a sized, versioned structure with a signed 64-bit
+timeout. Return I/O revents and successfully committed GEM events together
+when both are deliverable, and preserve caller entry order. Descriptor
+errors stay in revents, and cancellation or endpoint retirement is
+reported separately from a zero-event timeout. If the endpoint read races
+with retirement or loses readiness, retain any I/O result already
+returned and rearm GUI input against the same deadline. The public
+extension and its MU_IO allocation remain to be defined.
+
+The earlier CUIS_SESSION_WAIT (32) takes (owned_session, minimum_bytes, ready_mask,
 unsigned_milliseconds, process_rights, process_right_count) in flat registers and returns CUIS_READY_STREAM (1),
 CUIS_READY_TIMER (2), their union, or a negative error. Masks must select
 at least one source. minimum_bytes is 1..32767 when selecting the stream;

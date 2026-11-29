@@ -681,9 +681,7 @@ WORD aes_form_animation(WORD kind, const GRECT *small, const GRECT *large, AESGL
 
 typedef struct {
     LONG native, session, press_x, press_y;
-#if CONF_WITH_CUIS_POLL
-    LONG wait_fd;
-#endif
+    AESGLOBAL *global;
     const WM_FRAME_STATE *state;
     GRECT result;
     BOOL completed, sizing, sliding;
@@ -734,11 +732,7 @@ static void drag_frame(PAINTER *aes_painter, void *argument)
         result = cuis_call6(CUIS_CONTROL_READ,drag->native,(uintptr_t)&event[0],
             (uintptr_t)&event[1],(uintptr_t)&event[2],(uintptr_t)&event[3],0);
         while (!result) {
-            result = aes_event_wait(
-#if CONF_WITH_CUIS_POLL
-                drag->wait_fd,
-#endif
-                drag->native,CUIS_EVENT_CONTROL,-1);
+            result = aes_event_wait(drag->native,CUIS_EVENT_CONTROL,-1,drag->global);
             if (result <= 0) break;
             result = cuis_call6(CUIS_CONTROL_READ,drag->native,(uintptr_t)&event[0],
                 (uintptr_t)&event[1],(uintptr_t)&event[2],(uintptr_t)&event[3],0);
@@ -762,9 +756,7 @@ static BOOL track_frame(WORD object, LONG native, const WM_FRAME_STATE *state, L
     dummy.ob_type = G_IBOX; dummy.ob_flags = LASTOB;
     dummy.ob_next = dummy.ob_head = dummy.ob_tail = NIL;
     drag.native = native; drag.session = aes_application_session(global);
-#if CONF_WITH_CUIS_POLL
-    drag.wait_fd = aes_app_context(global)->wait_fd;
-#endif
+    drag.global = global;
     drag.state = state; drag.press_x = press_x; drag.press_y = press_y;
     drag.completed = FALSE; drag.sizing = object == W_SIZER;
     drag.sliding = object == W_HELEV || object == W_VELEV;

@@ -359,8 +359,7 @@ LONG fs_reference_ready_at(const FS_FILE_REFERENCE *reference, UWORD events, UQU
         events &= ~FS_READY_WRITE;
 #if CONF_WITH_XFS
     if (handle.slot->f_xfs) {
-        LONG ready = next_tick ? xfs_ready_at(handle.slot->f_xfs, events, next_tick) :
-                                 xfs_ready(handle.slot->f_xfs, events);
+        LONG ready = xfs_ready_at(handle.slot->f_xfs, events, next_tick);
         return ready < 0 ? ready : ready & (events | FS_READY_ERROR | FS_READY_HANGUP);
     }
 #else

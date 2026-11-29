@@ -28,6 +28,63 @@ static LONG raw(ULONG cls, ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e
 #if CONF_WITH_CUIS_POLL
 #include "cuis_poll.h"
 #include "fpoll_abi.h"
+#include "pclone.h"
+#include "threadcalls.h"
+
+typedef enum { PEER_FOREIGN, PEER_ARM, PEER_REPLACE } ENDPOINT_ACTION;
+typedef struct {
+    LONG fd;
+    ENDPOINT_ACTION action;
+    UQUAD generation;
+} ENDPOINT_PEER;
+
+static void endpoint_peer(void *arg)
+{
+    ENDPOINT_PEER *peer = arg;
+    LONG status;
+
+    if (peer->action == PEER_ARM) {
+        CUIS_POLL_REQUEST request = {0};
+        request.size = sizeof(request);
+        request.events = CUIS_READY_STREAM;
+        request.minimum = 1;
+        status = PROC(0x104,peer->fd,(uintptr_t)&request,CUIS_FD_ARM,0);
+        peer->generation = request.generation;
+    } else if (peer->action == PEER_REPLACE) {
+        status = PROC(0x3e,peer->fd,0,0,0) == 0 && PROC(0x45,1,0,0,0) == peer->fd ? 0 : 1;
+    } else {
+        CUIS_POLL_RESULT record;
+        PTOS_POLLFD fd = {peer->fd,PTOS_POLLIN,0};
+        status = (PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&fd,1,0,0) == 1 && fd.revents == PTOS_POLLERR &&
+            PROC(0x3f,peer->fd,sizeof(record),(uintptr_t)&record,0) == EACCDN &&
+            PROC(0x104,peer->fd,(uintptr_t)&peer->generation,CUIS_FD_DISARM,0) == EACCDN) ? 0 : 1;
+    }
+    PROC(0x4c,status ? 1 : 0,0,0,0);
+}
+
+static int endpoint_peer_checks(LONG fd, UQUAD generation, ENDPOINT_ACTION action)
+{
+    struct ptos_clone_args args = {0};
+    uintptr_t stack = PROC(0x48,8192,0,0,0);
+    ENDPOINT_PEER peer = {fd,action,generation};
+    LONG tid = 0, result;
+
+    GEM_TEST_CHECK((LONG)stack > 0);
+    args.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    args.entry = endpoint_peer; args.argument = &peer;
+    args.stack_base = (void *)stack; args.stack_size = 8192;
+    args.child_tid = &tid;
+    result = PROC(GEMDOS_PCLONE,(uintptr_t)&args,sizeof(args),0,0);
+    GEM_TEST_CHECK(result > 0 && tid > 0);
+    if (action == PEER_REPLACE) {
+        PTOS_POLLFD pollfd = {fd,PTOS_POLLIN,0};
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0,1000) == 1 &&
+                       pollfd.revents == PTOS_POLLNVAL);
+    }
+    GEM_TEST_CHECK(PROC(GEMDOS_PTHJOIN,tid,0,0,0) == 0);
+    GEM_TEST_CHECK(PROC(0x49,stack,0,0,0) == 0 && peer.generation);
+    return 0;
+}
 
 static int endpoint_poll_checks(LONG primary, LONG extra)
 {
@@ -46,9 +103,13 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     request.size = sizeof(request);
     request.events = CUIS_READY_STREAM | CUIS_READY_TIMER;
     request.minimum = sizeof(input);
-    request.milliseconds = 30;
+    request.milliseconds = 1000;
     GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0);
     GEM_TEST_CHECK(request.generation && !request.initial_events);
+    {
+        int error = endpoint_peer_checks(other,request.generation,PEER_FOREIGN);
+        if (error) return error;
+    }
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == EAGAIN);
     stale = request.generation + 1;
     GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&stale,CUIS_FD_DISARM,0) == 0);
@@ -70,6 +131,12 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)output,sizeof(output),0,0,0) == sizeof(output));
     GEM_TEST_CHECK(output[0] == 1 && output[1] == 2 && output[2] == 3);
 
+    /* A stopped THREAD's uncommitted interest cannot stick to its PROCESS. */
+    {
+        int error = endpoint_peer_checks(other,0,PEER_ARM);
+        if (error) return error;
+    }
+
     request.generation = request.initial_events = 0;
     request.events = CUIS_READY_TIMER;
     request.milliseconds = 15;
@@ -78,11 +145,28 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record) &&
                    record.generation == request.generation && record.events == CUIS_READY_TIMER);
 
-    GEM_TEST_CHECK(PROC(0x3e,other,0,0,0) == 0);
-    GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,1,0,0) == 1 && pollfds[0].revents == PTOS_POLLNVAL);
-    GEM_TEST_CHECK(PROC(0x45,1,0,0,0) == other);
+    /* A sibling invalidates this pinned binding and reuses its number while
+     * the registering THREAD is blocked in Fpoll_time64. */
+    request.generation = request.initial_events = 0;
+    request.events = CUIS_READY_STREAM;
+    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0);
+    {
+        int error = endpoint_peer_checks(other,request.generation,PEER_REPLACE);
+        if (error) return error;
+    }
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_RELEASE,0,0,0,0) == 0);
     GEM_TEST_CHECK(PROC(0x3e,other,0,0,0) == 0);
+
+    /* Both ready bits must survive one COMMIT. */
+    other = raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_ACQUIRE,0,0,0,0);
+    GEM_TEST_CHECK(other >= 0);
+    request.generation = request.initial_events = 0;
+    request.events = CUIS_READY_STREAM | CUIS_READY_TIMER;
+    request.milliseconds = 0;
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)input,sizeof(input),0,(UQUAD)primary+1,0) == sizeof(input));
+    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0 && request.initial_events == request.events);
+    GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record) && record.events == request.events);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)output,sizeof(output),0,0,0) == sizeof(output));
     ptos_write(1,marker,sizeof(marker)-1);
     return 0;
 }
@@ -134,8 +218,19 @@ static int two_client_identity(short *idp, LONG pid)
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,primary,(uintptr_t)data,16,0,(UQUAD)extra+1,0)==16);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,primary,(uintptr_t)out,16,0,(uintptr_t)&sender,0)==16 &&
                    sender==(LONG)b.client_id && out[3]==123);
+#if CONF_WITH_CUIS_POLL
+    {
+        LONG fd = raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_ACQUIRE,0,0,0,0);
+        PTOS_POLLFD pollfd = {fd,PTOS_POLLIN,0};
+        GEM_TEST_CHECK(fd >= 0 && raw(CUIS_SERVICE_CLASS,CUIS_SESSION_END,extra,0,0,0,0,0) == 0);
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0,0) == 1 && pollfd.revents == PTOS_POLLHUP);
+        GEM_TEST_CHECK(PROC(0x3e,fd,0,0,0) == 0);
+        GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,primary,0,0,0,0,0) == 0);
+    }
+#else
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_END,extra,0,0,0,0,0)==0 &&
                    raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,primary,0,0,0,0,0)==0);
+#endif
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,extra,CUIS_PEER_IDENTITY,(uintptr_t)&b,16,0)==EFILNF);
     GEM_TEST_CHECK(appl_find("SECOND")==-1);
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&again,sizeof(again),0)==0 &&

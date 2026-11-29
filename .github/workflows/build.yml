@@ -219,8 +219,9 @@ jobs:
           import kconfiglib
           config = kconfiglib.Kconfig()
           config.load_config()
-          for name in ("CONF_WITH_X32_VDI", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES"):
+          for name in ("CONF_WITH_X32_VDI", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES", "CONF_WITH_XFS"):
               config.syms[name].set_value(2)
+          assert config.syms["CONF_WITH_CUIS_POLL"].str_value == "y"
           config.write_config()
           PY
           make -j2

@@ -596,8 +596,10 @@ LONG xfs_ready_at(const XFS_FILE *description, UWORD events, UQUAD *next_tick)
 {
     const struct ptos_xfs_extensions *ext = description->extensions;
 
-    if (XFS_HAS(ext, ready_at) && ext->ready_at)
-        return xfs_result(ext->ready_at(&description->fp, events, next_tick));
+    if (XFS_HAS(ext, ready_at) && ext->ready_at) {
+        UQUAD unused = 0;
+        return xfs_result(ext->ready_at(&description->fp, events, next_tick ? next_tick : &unused));
+    }
     return xfs_ready(description, events);
 }
 

@@ -1333,6 +1333,9 @@ static long _cdecl endpoint_ioctl_spec(const FILEPTR *file, UWORD command, XFS_I
     } else if (command == CUIS_FD_DISARM) {
         spec->kind = XFS_IOCTL_IN;
         spec->size = sizeof(UQUAD);
+    } else if (command == CUIS_FD_CLOCK) {
+        spec->kind = XFS_IOCTL_OUT;
+        spec->size = sizeof(ULONG);
     } else return EINVFN;
     return E_OK;
 }
@@ -1770,6 +1773,12 @@ LONG cuis_service(ULONG function, UQUAD handle)
         client->edge_head = client->edge_count = client->recent_count = client->recent_buttons = 0;
         client->input_wait = NULL;
         client->wait_sequence = client->wait_operation = 0;
+#if CONF_WITH_CUIS_POLL
+        client->poll_file = NULL;
+        client->poll_wait = NULL;
+        client->poll_tid = 0;
+        client->poll_fd = -1;
+#endif
         client->button_resume_active = FALSE; client->resume_operation = 0;
         client->button_resume_head = client->button_resume_count = 0;
         client->isolated_mouse = FALSE;
@@ -2578,6 +2587,15 @@ BOOL cuis_vdi_clip(ULONG index, CUIS_RECT *rect)
     return FALSE;
 }
 
+static BOOL window_ready(const CUIS_WINDOW *window, ULONG events)
+{
+    return window && (((events & CUIS_EVENT_KEY) && focus_window == window && window->key_count) ||
+        ((events & CUIS_EVENT_POINTER) && (window->pointer_count || window->pointer_overflow)) ||
+        ((events & CUIS_EVENT_REDRAW) && window->redraw) ||
+        ((events & CUIS_EVENT_CONTROL) && (window->control_overflow || (!mouse_owner && window->control_count))));
+}
+
+#if !CONF_WITH_CUIS_POLL
 typedef struct {
     CUIS_CLIENT *client;
     CUIS_WINDOW *window;
@@ -2593,10 +2611,7 @@ static BOOL wait_ready(void *argument)
     ULONG events = wait->events;
     if (wait->client->retired || (window && window->retired)) return TRUE;
     if (window && (!window->visible || (events == CUIS_EVENT_KEY && focus_window != window))) return TRUE;
-    if (((events & CUIS_EVENT_KEY) && focus_window == window && window->key_count) ||
-        ((events & CUIS_EVENT_POINTER) && (window->pointer_count || window->pointer_overflow)) ||
-        ((events & CUIS_EVENT_REDRAW) && window->redraw) ||
-        ((events & CUIS_EVENT_CONTROL) && (window->control_overflow || (!mouse_owner && window->control_count)))) return TRUE;
+    if (window_ready(window,events)) return TRUE;
     return wait->timeout >= 0 && (ULONG)(cuis_input_ticks() - wait->start) >= wait->duration;
 }
 
@@ -2635,11 +2650,7 @@ static LONG wait_events(CUIS_CLIENT *client, CUIS_WINDOW *window, ULONG events, 
         if (client->retired || (window && (window->retired || !window->visible ||
             (events == CUIS_EVENT_KEY && focus_window != window))))
             return finish_event_wait(&wait,flags,EACCDN,FALSE);
-        if (((events & CUIS_EVENT_KEY) && focus_window == window && window->key_count) ||
-            ((events & CUIS_EVENT_POINTER) && (window->pointer_count || window->pointer_overflow)) ||
-            ((events & CUIS_EVENT_REDRAW) && window->redraw) ||
-            ((events & CUIS_EVENT_CONTROL) && (window->control_overflow || (!mouse_owner && window->control_count))))
-            return finish_event_wait(&wait,flags,1,FALSE);
+        if (window_ready(window,events)) return finish_event_wait(&wait,flags,1,FALSE);
         if (timeout >= 0 && (ULONG)(cuis_input_ticks() - wait.start) >= duration)
             return finish_event_wait(&wait,flags,0,FALSE);
 #if CONF_WITH_X86_64_MEMTEST
@@ -2673,6 +2684,8 @@ LONG cuis_delay_service(UQUAD handle, UQUAD milliseconds)
     return finish_event_wait(&wait,flags,E_OK,FALSE);
 }
 
+#endif
+
 #if CONF_WITH_CUIS_OBSERVER_TEST
 static ULONG observer_wait_leases;
 ULONG cuis_observer_test_leases(void) { return observer_wait_leases; }
@@ -2689,7 +2702,7 @@ static void receipt_observation_end(CUIS_CLIENT *client)
 
 typedef struct cuis_session_wait {
     CUIS_CLIENT *client;
-    ULONG events, minimum, start, duration;
+    ULONG events, minimum, start, timer_start, duration;
 #if CONF_WITH_CUIS_POLL
     CUIS_WINDOW *window;
     ULONG window_events;
@@ -2830,14 +2843,12 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
     LONG result = 0;
     CUIS_WINDOW *window = focus_window;
     if (wait->client->retired) return 0;
+    if ((wait->events & CUIS_READY_TIMER) && (ULONG)(cuis_input_ticks() - wait->timer_start) >= wait->duration)
+        result |= CUIS_READY_TIMER;
 #if CONF_WITH_CUIS_POLL
     if (wait->window) {
         control = wait->window;
-        if (((wait->window_events & CUIS_EVENT_KEY) && focus_window == control && control->key_count) ||
-            ((wait->window_events & CUIS_EVENT_POINTER) && (control->pointer_count || control->pointer_overflow)) ||
-            ((wait->window_events & CUIS_EVENT_REDRAW) && control->redraw) ||
-            ((wait->window_events & CUIS_EVENT_CONTROL) &&
-             (control->control_overflow || (!mouse_owner && control->control_count))))
+        if (window_ready(control,wait->window_events))
             result |= CUIS_READY_CONTROL;
         return result;
     }
@@ -2863,8 +2874,6 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
         for (i=0;i<wait->observer_count;i++)
             if (process_observer_ready(wait->observers[i])) { result |= CUIS_READY_CHILD; break; }
     }
-    if ((wait->events & CUIS_READY_TIMER) && (ULONG)(cuis_input_ticks() - wait->start) >= wait->duration)
-        result |= CUIS_READY_TIMER;
     if ((wait->events & CUIS_READY_BATCH) && cohort_ready(wait->client) &&
         (!wait->input->tracking || result)) result |= CUIS_READY_BATCH;
     if ((wait->events & CUIS_READY_DISPLAY) && !console_owner &&
@@ -2913,12 +2922,15 @@ static LONG session_input_error(CUIS_SESSION_WAIT_STATE *wait)
         return ERANGE;
     return E_OK;
 }
+#if !CONF_WITH_CUIS_POLL || CONF_WITH_CUIS_OBSERVER_TEST
 static BOOL session_wait_ready(void *argument)
 {
     CUIS_SESSION_WAIT_STATE *wait = argument;
     return wait->client->retired || session_input_error(wait) || session_ready(wait) != 0;
 }
 static BOOL session_poll_ready(void *argument) { (void)argument; return TRUE; }
+
+#endif
 
 /* Only the matching admitted operation may unpublish the sampler. Its client
  * reference owns the sampler storage even after SESSION_END drops the registry.
@@ -2951,6 +2963,7 @@ static void release_session_wait(CUIS_SESSION_WAIT_STATE *wait)
     if (wait->owner) kproc_release(wait->owner);
 }
 
+#if !CONF_WITH_CUIS_POLL || CONF_WITH_CUIS_OBSERVER_TEST
 static LONG finish_session_wait(CUIS_SESSION_WAIT_STATE *wait, UQUAD flags, LONG result, BOOL cancel)
 {
     unpublish_session_wait(wait);
@@ -2964,6 +2977,8 @@ static LONG finish_session_wait(CUIS_SESSION_WAIT_STATE *wait, UQUAD flags, LONG
 #endif
     return result;
 }
+
+#endif
 
 /* The sole consumer boundary for the existing normal/resume/live views.
  * IRQ sampling only observes; cache prefixes and checkpoint ownership change
@@ -3024,7 +3039,7 @@ static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, U
     LONG ready;
 
     wait->events=(ULONG)events; wait->minimum=(ULONG)minimum;
-    wait->start=cuis_input_ticks();
+    wait->start=wait->timer_start=cuis_input_ticks();
     wait->duration=(events & CUIS_READY_TIMER) && milliseconds ?
         (ULONG)(milliseconds / 5 + (milliseconds % 5 != 0) + 1) : 0;
     if ((events & CUIS_READY_CHILD) && !explicit_observers) {
@@ -3113,6 +3128,7 @@ static void activate_session_wait(CUIS_SESSION_WAIT_STATE *wait)
     }
 }
 
+#if !CONF_WITH_CUIS_POLL || CONF_WITH_CUIS_OBSERVER_TEST
 /* Stream/notice checks do not consume data. Input completion captures a
  * key and predicate snapshot; one timer start survives all wakeups. No GEM
  * event masks or header formats cross this native scalar interface. */
@@ -3211,6 +3227,8 @@ LONG cuis_session_wait(UQUAD handle, UQUAD minimum, UQUAD events, UQUAD millisec
     }
 }
 
+#endif
+
 static void configure_rect(CUIS_CLIENT *client, ULONG index, const CUIS_INPUT_RECTANGLE *rect)
 {
     CUIS_INPUT_RECTANGLE *old = &client->input_filter.rect[index];
@@ -3299,7 +3317,7 @@ static long _cdecl endpoint_level(const FILEPTR *file, UWORD events, UQUAD *next
             else if (ready) result = FS_READY_READ;
             else {
                 if (wait->events & CUIS_READY_TIMER)
-                    endpoint_check_at(next_tick,wait->start,wait->duration);
+                    endpoint_check_at(next_tick,wait->timer_start,wait->duration);
                 if (wait->input->tracking)
                     endpoint_check_at(next_tick,wait->input->start,wait->input->duration);
                 else if (wait->events & CUIS_READY_SERVICE)
@@ -3391,14 +3409,17 @@ static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request)
     ULONG i;
 
     if (request->size != sizeof(*request) || request->generation || request->initial_events ||
+        (request->flags & ~CUIS_POLL_ABSOLUTE_TIMER) || request->timer_start > 0x7fffffffUL ||
+        (request->flags && !(request->events & CUIS_READY_TIMER)) ||
+        (!request->flags && request->timer_start) ||
         !request->events || (request->events & ~CUIS_READY_ALL) ||
         ((request->events & CUIS_READY_STREAM) && (!request->minimum || request->minimum > CUIS_STREAM_MAX)) ||
         request->observer_count > CUIS_PROCESS_WAIT_MAX ||
         (request->observer_count && !(request->events & CUIS_READY_CHILD)) ||
         request->button_mask > 0xffff || request->button_state > 0xffff ||
         request->clicks > 255 || request->invert > 1 ||
-        (request->window != 0) != (request->window_events != 0) ||
-        (request->window && request->events != CUIS_READY_CONTROL) ||
+        (!request->window_events && request->window) || request->window > 0x7fffffffUL ||
+        (request->window_events && ((request->events & ~CUIS_READY_TIMER) != CUIS_READY_CONTROL)) ||
         (request->window_events & ~(CUIS_EVENT_KEY | CUIS_EVENT_POINTER | CUIS_EVENT_REDRAW | CUIS_EVENT_CONTROL)))
         return EINVAL;
     for (i = 0; i < 2; i++)
@@ -3417,6 +3438,11 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
     LONG result = E_OK;
 
     if (!tid || client->retired || client->owner != run || ksched_cancellation_pending()) return EACCDN;
+    if (!endpoint_binding_live(client,file)) return EIHNDL;
+    if (command == CUIS_FD_CLOCK && bytes == sizeof(ULONG)) {
+        *(ULONG *)buffer = (ULONG)fpoll_now() & 0x7fffffffUL;
+        return E_OK;
+    }
     if (command == CUIS_FD_DISARM && bytes == sizeof(UQUAD)) {
         flags = cuis_input_lock();
         if (client->poll_wait && client->poll_wait->operation == *(UQUAD *)buffer) {
@@ -3445,7 +3471,7 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
                                            handles,request->observer_count,&flags);
     }
     if (!result && !endpoint_binding_live(client,file)) result = EIHNDL;
-    if (!result && request->window) {
+    if (!result && request->window_events) {
         CUIS_WINDOW *window;
         for (window = client->windows; window && window->handle != request->window; window = window->next) {}
         if (!window || !window->visible || window->retired || window->references == 0xffffffffUL) result = EACCDN;
@@ -3456,6 +3482,10 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
         }
     }
     if (!result) {
+        if (request->flags & CUIS_POLL_ABSOLUTE_TIMER) {
+            ULONG elapsed = (wait->timer_start - request->timer_start) & 0x7fffffffUL;
+            wait->duration = elapsed < wait->duration ? wait->duration - elapsed : 0;
+        }
         for (i = 0; i < 2; i++) {
             const CUIS_POLL_RECT *requested = &request->rect[i];
             CUIS_INPUT_RECTANGLE rect = {
@@ -3475,7 +3505,7 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
     cuis_input_unlock(flags);
     release_endpoint_wait(wait);
 #if CONF_WITH_X86_64_MEMTEST
-    if (!result && request->window && !request->initial_events)
+    if (!result && request->window_events && !(request->events & CUIS_READY_TIMER) && !request->initial_events)
         cuis_input_test_wait(request->window_events);
 #endif
     return result;
@@ -3752,6 +3782,7 @@ static CUIS_WINDOW *input_window(UQUAD handle)
     for (window = client->windows; window && window->handle != handle; window = window->next) ;
     return window;
 }
+#if !CONF_WITH_CUIS_POLL
 LONG cuis_event_service(UQUAD handle, UQUAD events, UQUAD timeout)
 {
     CUIS_WINDOW *window;
@@ -3762,6 +3793,7 @@ LONG cuis_event_service(UQUAD handle, UQUAD events, UQUAD timeout)
     refresh_pointer_bounds();
     return wait_events(*find_owner(run), window, (ULONG)events, timeout);
 }
+#endif
 LONG cuis_control_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD changed)
 {
     CUIS_WINDOW *window;

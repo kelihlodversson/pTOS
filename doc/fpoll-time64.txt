@@ -58,6 +58,13 @@ comparison is valid across wrap. An empty finite poll blocks its THREAD
 until that same deadline. The root checks deadlines after existing IRQ
 wakeups without putting the waiting THREAD on the runnable queue early.
 
+A timed readiness provider can return its next interesting tick with the
+current level. The kernel combines the earliest provider tick with the
+caller's deadline. The scheduler predicate only compares clocks and
+ownership. It resamples providers on the original THREAD's stack. A
+producer must still notify when it publishes an earlier deadline or a
+changed level after admission.
+
 A poll retains the PROCESS descriptor table and uses generation-checked
 references to the existing SFT owners. Snapshot admission is held only
 while capturing those references, so a sibling can clone inherited
