@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-cuis-observers-') as directory:
         config.load_config('configs/pc-x86_64_defconfig')
         config.syms['CONF_WITH_ELF_SHARED'].set_value(2)
         config.syms['CONF_WITH_LIBAES'].set_value(2)
+        config.syms['CONF_WITH_XFS'].set_value(0)
         config.syms['CONF_WITH_CUIS_OBSERVER_TEST'].set_value(2 if enabled else 0)
         assert config.syms['CONF_WITH_CUIS_OBSERVER_TEST'].str_value==('y' if enabled else 'n')
         config.write_config(str(work/'config'))
