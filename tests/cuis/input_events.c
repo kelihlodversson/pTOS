@@ -1,8 +1,8 @@
 /* Application-level predicates use trusted packets, never user injection. */
-#define IW(h,e,t) cuis_session_wait(h,0,e,t,0,0)
-#define IR(h) cuis_input_config(CUIS_INPUT_RESULT,h,0x1000,0x1004,0x1008,0x100c,0x1010)
-#define IB(h,n,m,s,i) cuis_input_config(CUIS_INPUT_BUTTON,h,m,s,n,i,0)
-#define IX(h,n,l,x,y,w,z) cuis_input_config(CUIS_INPUT_RECT,h,n+2*l,(UQUAD)(QUAD)x,(UQUAD)(QUAD)y,(UQUAD)(QUAD)w,(UQUAD)(QUAD)z)
+#define IW(h,e,t) model_session_wait(h,0,e,t,0,0)
+#define IR(h) model_input(MODEL_RESULT,h,0x1000,0x1004,0x1008,0x100c,0x1010)
+#define IB(h,n,m,s,i) model_input(MODEL_BUTTON,h,m,s,n,i,0)
+#define IX(h,n,l,x,y,w,z) model_input(MODEL_RECT,h,n+2*l,(UQUAD)(QUAD)x,(UQUAD)(QUAD)y,(UQUAD)(QUAD)w,(UQUAD)(QUAD)z)
 static int input_event_checks(void)
 {
     LONG session, other, window;
@@ -22,7 +22,7 @@ static int input_event_checks(void)
     fail_copy_address = 0x1008;
     CHECK(IR(session) == EIMBA); fail_copy_address = 0;
     CHECK(IR(session) == E_OK && copied[0] == 0x001e0061);
-    CHECK(cuis_input_config(CUIS_INPUT_RESULT,other,0,0,0,0,0) == EACCDN);
+    CHECK(model_input(MODEL_RESULT,other,0,0,0,0,0) == EACCDN);
     input_sleeps = 0; input_inject_after = 1;
     CHECK(IW(session,CUIS_READY_KEY,0) == CUIS_READY_KEY && input_sleeps == 1);
     input_inject_after = 0;
@@ -32,8 +32,8 @@ static int input_event_checks(void)
           (CUIS_READY_RECT1|CUIS_READY_RECT2|CUIS_READY_TIMER));
     CHECK(IX(session,0,0,0,0,-1,10) == E_OK);
     CHECK(IW(session,CUIS_READY_RECT1|CUIS_READY_TIMER,0) == CUIS_READY_TIMER);
-    CHECK(cuis_input_config(CUIS_INPUT_RECT,session,4,0,0,1,1) == EINVAL);
-    CHECK(cuis_input_config(CUIS_INPUT_RECT,session,0,1ULL<<32,0,1,1) == EINVAL);
+    CHECK(model_input(MODEL_RECT,session,4,0,0,1,1) == EINVAL);
+    CHECK(model_input(MODEL_RECT,session,0,1ULL<<32,0,1,1) == EINVAL);
     CHECK(IB(session,0,1,1,0) == E_OK && IB(session,256,1,1,0) == EINVAL);
     CHECK(IB(session,1,1,0x8000,0) == E_OK);
     /* Bits outside the mask do not affect GEM's equality predicate. */
@@ -127,12 +127,12 @@ static int input_event_checks(void)
     CHECK(IX(session,0,0,100,100,20,20) == E_OK);
     input_sleeps = 0; input_packet_mode = 3;
     CHECK(IW(session,CUIS_READY_RECT1,0) == CUIS_READY_RECT1 && input_sleeps == 1 && !input_packet_mode);
-    CHECK(cuis_input_config(CUIS_INPUT_INTERVAL,session,165,1,0,0,0) == 165);
+    CHECK(model_input(CUIS_INPUT_INTERVAL,session,165,1,0,0,0) == 165);
     run = &second;
-    CHECK(cuis_input_config(CUIS_INPUT_INTERVAL,other,0,0,0,0,0) == 165);
+    CHECK(model_input(CUIS_INPUT_INTERVAL,other,0,0,0,0,0) == 165);
     CHECK(IW(other,CUIS_READY_RECT1|CUIS_READY_BUTTON|CUIS_READY_KEY|CUIS_READY_TIMER,0) == CUIS_READY_TIMER);
     run = &first;
-    CHECK(cuis_input_config(CUIS_INPUT_INTERVAL,session,450,1,0,0,0) == 450);
+    CHECK(model_input(CUIS_INPUT_INTERVAL,session,450,1,0,0,0) == 450);
     cuis_process_exit(&first); cuis_process_exit(&second);
     CHECK(allocations == frees && !input_bad_idle && input_irqs);
     return 0;

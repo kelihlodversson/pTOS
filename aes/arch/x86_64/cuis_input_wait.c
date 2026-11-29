@@ -30,11 +30,7 @@ void cuis_input_idle(void)
 }
 ULONG cuis_input_ticks(void)
 {
-#if CONF_WITH_CUIS_POLL
     return (ULONG)fpoll_now();
-#else
-    return (ULONG)hz_200;
-#endif
 }
 
 BOOL cuis_input_standard_pointer(void) { return kbdvecs.mousevec == mouse_int; }

@@ -214,7 +214,7 @@ static int receipt_runtime_checks(void)
     memcpy(stream_input,&c.tag,sizeof(c.tag));
     finish_on_close=TRUE;
     receipt_settling=&c;lifetime_wait_hook=receipt_wait_close;
-    CHECK(cuis_session_wait(source,0,CUIS_READY_CHILD,0,0x10000,1)==CUIS_READY_CHILD);
+    CHECK(model_session_wait(source,0,CUIS_READY_CHILD,0,0x10000,1)==CUIS_READY_CHILD);
     receipt_settling=NULL;finish_on_close=FALSE;
     CHECK(!lifetime_wait_hook && receipt_release_fences==1 &&
           !find_handle(source)->receipt_observations && !receipt_children[c.tag-100].leases);
@@ -259,7 +259,7 @@ static int receipt_runtime_checks(void)
     CHECK(receipt_fixture_close((KPROC *)run,a.tag)==E_OK);
     complete_receipt_child(&b,15);
     before=receipt_import_count;
-    CHECK(cuis_session_wait(source,0,CUIS_READY_CHILD|CUIS_READY_TIMER,0,0,0)==
+    CHECK(model_session_wait(source,0,CUIS_READY_CHILD|CUIS_READY_TIMER,0,0,0)==
           (CUIS_READY_CHILD|CUIS_READY_TIMER));
     CHECK(receipt_import_count==before+1 && receipt_release_count==receipt_import_count &&
           !receipt_children[b.tag-100].leases && !find_handle(source)->receipt_observations);
@@ -275,7 +275,7 @@ static int receipt_runtime_checks(void)
         if (j==0) close_on_import=TRUE;
         else if (j==1) lifetime_wait_hook=receipt_wait_close;
         else CHECK(receipt_fixture_close((KPROC *)run,c.tag)==E_OK);
-        CHECK(cuis_session_wait(source,0,CUIS_READY_CHILD|CUIS_READY_TIMER,50,0,0)==CUIS_READY_CHILD);
+        CHECK(model_session_wait(source,0,CUIS_READY_CHILD|CUIS_READY_TIMER,50,0,0)==CUIS_READY_CHILD);
         receipt_settling=NULL;
         CHECK(!close_on_import && !lifetime_wait_hook && !find_handle(source)->receipt_observations &&
               receipt_children[c.tag-100].completion.state==PROCESS_RUNNING && !receipt_children[c.tag-100].leases);

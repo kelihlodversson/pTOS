@@ -11,11 +11,8 @@ menu "AES"
 
 config CONF_WITH_CUIS
     bool
-    depends on ARCH_X86_64 && CONF_WITH_USER_ASPACE
+    depends on ARCH_X86_64 && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
     select CONF_WITH_MULTITHREADING
-
-config CONF_WITH_CUIS_POLL
-    def_bool CONF_WITH_CUIS && CONF_WITH_XFS && CONF_WITH_FPOLL_TIME64
 
 config CONF_WITH_CUIS_OBSERVER_TEST
     bool "TEST ONLY: CUIS PROCESS observer diagnostics"
@@ -23,17 +20,17 @@ config CONF_WITH_CUIS_OBSERVER_TEST
     default n
     help
       Count operation-local observer references and enable the native
-      ownership and cancellation probes for SESSION_WAIT.
+      ownership and cancellation probes for pollable CUIS endpoints.
 
 config CONF_WITH_LIBAES
     bool "Experimental userspace GEM AES library over CUIS"
-    depends on ARCH_X86_64 && CONF_WITH_ELF_SHARED
+    depends on ARCH_X86_64 && CONF_WITH_ELF_SHARED && CONF_WITH_XFS
     select CONF_WITH_CUIS
     default n
     help
       Build an ordinary PIC libaes.so implementing standard GEM application,
       event, window, object, resource, form and menu APIs in x32 userspace.
-      Requires the userspace ELF linker and kernel CUIS coordination.
+      Requires the userspace ELF linker and XFS device dispatch.
       External EmuDesk remains resident while GEM applications run.
 
       Explicit forced-accessory launch and additional GEM extensions

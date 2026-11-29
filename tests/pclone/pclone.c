@@ -1197,7 +1197,6 @@ static long native_cuis6(unsigned fn, unsigned long long a, unsigned long long b
     __asm__ volatile ("syscall" : "+a"(ax) : "r"(di),"r"(si),"r"(dx),"r"(r10),"r"(r8),"r"(r9) : "rcx","r11","memory","cc");
     return (long)ax;
 }
-#if defined(TEST_WITH_CUIS_POLL)
 static long native_poll_arm(long session, CUIS_POLL_REQUEST *request)
 {
     long fd=native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE);
@@ -1232,20 +1231,16 @@ static long native_poll_interest(long session, CUIS_POLL_REQUEST *request, CUIS_
     (void)Fcntl(fd,(long)(uintptr_t)&request->generation,CUIS_FD_DISARM);
     return result<0?result:-36L;
 }
-#endif
 
 static void native_test_end(long session)
 {
-#if defined(TEST_WITH_CUIS_POLL)
     (void)native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_RELEASE);
-#endif
     (void)native_cuis(CUIS_SESSION_END,session,0);
 }
 
 static long native_session_wait(long session, ULONG minimum, ULONG events, ULONG milliseconds,
                                 ULONG clicks, ULONG right, CUIS_POLL_RESULT *event)
 {
-#if defined(TEST_WITH_CUIS_POLL)
     CUIS_POLL_REQUEST request={0};
     CUIS_POLL_RESULT scratch;
 
@@ -1257,35 +1252,15 @@ static long native_session_wait(long session, ULONG minimum, ULONG events, ULONG
         request.observer_count=1; request.observers[0]=right;
     }
     return native_poll_interest(session,&request,event?event:&scratch);
-#else
-    long result;
-    if (clicks && native_cuis6(CUIS_INPUT_BUTTON,session,1,1,clicks,0,0)<0) return -36L;
-    result=native_cuis6(CUIS_SESSION_WAIT,session,minimum,events,milliseconds,
-                         right?(uintptr_t)&right:0,right?1:0);
-    if (result>0 && event && (events & CUIS_READY_INPUT)) {
-        long values[5];
-        long read=native_cuis6(CUIS_INPUT_RESULT,session,(uintptr_t)&values[0],(uintptr_t)&values[1],
-                               (uintptr_t)&values[2],(uintptr_t)&values[3],(uintptr_t)&values[4]);
-        if (read<0) return read;
-        event->key=values[0]; event->clicks=values[1]; event->x=values[2];
-        event->y=values[3]; event->buttons=values[4]&0xffff; event->modifiers=(ULONG)values[4]>>16;
-    }
-    return result;
-#endif
 }
 static long native_wait_control(long session, long window)
 {
-#if defined(TEST_WITH_CUIS_POLL)
     CUIS_POLL_REQUEST request={0};
     CUIS_POLL_RESULT event;
     long result;
     request.events=CUIS_READY_CONTROL; request.window=window; request.window_events=CUIS_EVENT_CONTROL;
     result=native_poll_interest(session,&request,&event);
     return result>0?1:result;
-#else
-    (void)session;
-    return native_cuis5(CUIS_EVENT_WAIT,window,CUIS_EVENT_CONTROL,-1,0,0);
-#endif
 }
 
 static int input_wait_admitted(long tid)
@@ -1903,7 +1878,7 @@ out:
 
 #endif
 static void group_nested(void *arg);
-#if defined(TEST_WITH_CUIS_POLL)
+#if defined(__x86_64__) && defined(TEST_WITH_CUIS)
 static long group_zero_timer_after_poll(void)
 {
     CUIS_POLL_REQUEST request={0};
@@ -1932,10 +1907,8 @@ static void group_target(void *arg)
         long rc;
         group.session=native_cuis(0,0,0);
         if (group.session<0) group.error=1;
-#if defined(TEST_WITH_CUIS_POLL)
         if (group.mode==11) rc=group_zero_timer_after_poll();
         else
-#endif
         if (group.mode>=10) {
             group.wait_entering=1;
             rc=native_session_wait(group.session,0,group.mode==13?CUIS_READY_BUTTON:
@@ -2013,13 +1986,11 @@ static void group_killer(void *arg)
     if (!group.mode) { for (;;) (void)Syield(); }
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
 #if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
-#if defined(TEST_WITH_CUIS_POLL)
     if (group.mode==11) {
         /* This case uses a userspace gate after poll has already returned. */
         while (!group.wait_entering && !group.returned) (void)Syield();
         if (!group.wait_entering) group.error=2;
     } else
-#endif
     if(group.mode>=5 && !group_wait_admitted())group.error=2;
     if(group.mode==12) {
         int32_t fault_status=0;
@@ -2028,7 +1999,7 @@ static void group_killer(void *arg)
         if(join_tid(group.joiner,&fault_status)!=0 || fault_status!=65535L)group.error=3;
     }
 #endif
-#if defined(TEST_WITH_CUIS_POLL) && !(defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST))
+#if !(defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST))
     if (group.mode==11) while (!group.wait_entering && !group.returned) (void)Syield();
 #endif
     if (group.mode==8 || group.mode==9 || group.mode==10 || group.mode==11) {
@@ -2043,9 +2014,7 @@ static void group_killer(void *arg)
             if (replacement<=group.session) group.error=1;
             if (group.mode>=10 && native_session_wait(replacement,0,CUIS_READY_TIMER,0,0,0,NULL)!=CUIS_READY_TIMER) group.error=1;
         }
-#if defined(TEST_WITH_CUIS_POLL)
         if (group.mode==11) group.wait_entering=2;
-#endif
         while (!group.wait_done && !group.returned) (void)Syield();
     }
 #endif
@@ -2447,11 +2416,21 @@ void pclone_run_managed_tests(void)
         MAPPING_LIFETIME_SNAPSHOT before,after;
         memset(&before,0,sizeof(before));memset(&after,0,sizeof(after));
 #endif
+#if defined(__x86_64__) && defined(TEST_WITH_CUIS)
+        ULONG clock;
+        long session = native_cuis(CUIS_SESSION_START,CUIS_SESSION_NEW,0);
+        long fd = native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE);
+#endif
         ptest_begin("same-PROCESS replacement staging (not Pexec200)");
         /* Public mode200 is enabled with this test configuration: a missing
          * image fails before any commit and leaves this runner in place. */
         ptest_assert_msg(Pexec(200,"C:\\NO970.TOS","",0)==-33L,
                          "public mode200 fails before commit and keeps the caller");
+#if defined(__x86_64__) && defined(TEST_WITH_CUIS)
+        ptest_assert_msg(session >= 0 && fd >= 0 &&
+                         Fcntl((short)fd,(long)(uintptr_t)&clock,CUIS_FD_CLOCK) == 0,
+                         "aborted public replacement leaves the CUIS descriptor usable");
+#endif
         ptest_assert_msg(pclone_trap(0,0xc9700000UL)==0,"warm executable staging owners");
         ptest_assert_msg(pclone_trap(0,0xc9700100UL)==0,"warm real executable staging and disposal");
         for(stage=0x103;stage<=0x105;stage++)
@@ -2481,6 +2460,11 @@ void pclone_run_managed_tests(void)
             mlt_equal(&before,&after);
 #endif
         }
+#if defined(__x86_64__) && defined(TEST_WITH_CUIS)
+        ptest_assert_msg(Fcntl((short)fd,(long)(uintptr_t)&clock,CUIS_FD_CLOCK) == 0,
+                         "all reversible replacement stages preserve the same CUIS descriptor");
+        native_test_end(session);
+#endif
         ptest_pass();
         if(!ptest_failures())conws("native reversible executable staging ownership (not Pexec200): PASS\r\n");
     }

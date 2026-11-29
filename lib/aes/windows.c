@@ -45,7 +45,6 @@ LONG aes_window_focused(LONG window)
 
 LONG aes_event_wait(LONG window, ULONG events, LONG timeout_ms, AESGLOBAL *global)
 {
-#if CONF_WITH_CUIS_POLL
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record;
     LONG result;
@@ -59,8 +58,4 @@ LONG aes_event_wait(LONG window, ULONG events, LONG timeout_ms, AESGLOBAL *globa
     }
     result = aes_poll_wait(aes_app_context(global)->wait_fd,&request,&record);
     return result > 0 ? (result & CUIS_READY_CONTROL) != 0 : result;
-#else
-    (void)global;
-    return cuis_call6(CUIS_EVENT_WAIT, (QUAD)window, events, (QUAD)timeout_ms, 0, 0, 0);
-#endif
 }

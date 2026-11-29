@@ -25,7 +25,6 @@ static LONG wait_syscall(UQUAD function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQU
 
 static LONG wait_cookie(LONG session, UQUAD cookie)
 {
-#if CONF_WITH_CUIS_POLL
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT event;
     PTOS_POLLFD pollfd;
@@ -38,10 +37,6 @@ static LONG wait_cookie(LONG session, UQUAD cookie)
     pollfd = (PTOS_POLLFD){fd,PTOS_POLLIN,0};
     result = wait_syscall((1ULL << 32) | GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0xffffffffUL,0xffffffffUL,cookie);
     return result > 0 ? probe_commit(fd,request.generation,&pollfd,&event) : result;
-#else
-    return wait_syscall(((UQUAD)CUIS_SERVICE_CLASS << 32) | CUIS_SESSION_WAIT,
-                       session,sizeof(PROBE_PACKET),CUIS_READY_STREAM,0,cookie);
-#endif
 }
 int main(int argc, char **argv, char **envp)
 {

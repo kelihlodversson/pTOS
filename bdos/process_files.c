@@ -488,7 +488,7 @@ void process_files_retire(PROCESS_FILES *table)
     kproc_release(owner);
 }
 
-#if CONF_WITH_CUIS_POLL
+#if CONF_WITH_CUIS
 void process_files_retire_private(PD *pd)
 {
     WORD descriptor;

@@ -1,6 +1,5 @@
 /* Actual SESSION_WAIT preflight/predicate/cleanup; only PROCESS helpers modeled. */
 /* Native admission injection is inactive in this hosted scheduler fixture. */
-void x86_64_memtest_observer_wait_admitted(void) {}
 static struct { ULONG leases; BOOL ready; } wait_targets[2];
 static ULONG wait_imports, wait_releases;
 static BOOL wait_array_copied, wait_right_closed;
@@ -115,31 +114,31 @@ static int observer_wait_checks(void)
     run=&first; references=process_references;
     wait_endpoint=cuis_service(CUIS_SESSION_START,0); CHECK(wait_endpoint>=0);
     memcpy(stream_input,handles,sizeof(handles));
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,17)==EINVAL);
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,0)==EINVAL);
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_TIMER,0,0x10000,1)==EINVAL);
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10001,1)==EINVAL);
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x100010000ULL,1)==EIMBA);
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0xfffffff0ULL,16)==EIMBA);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,17)==EINVAL);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,0)==EINVAL);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_TIMER,0,0x10000,1)==EINVAL);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10001,1)==EINVAL);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x100010000ULL,1)==EIMBA);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0xfffffff0ULL,16)==EIMBA);
     CHECK(!wait_imports && !cleanup_depth && input_irqs);
     handles[1]=0; memcpy(stream_input,handles,sizeof(handles));
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EINVAL && !wait_imports);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EINVAL && !wait_imports);
     handles[1]=17; memcpy(stream_input,handles,sizeof(handles));
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EINVAL && !wait_imports);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EINVAL && !wait_imports);
     handles[1]=31; memcpy(stream_input,handles,sizeof(handles));
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EACCDN);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EACCDN);
     CHECK(wait_imports==1 && wait_releases==1 && !wait_targets[0].leases);
     handles[1]=99; memcpy(stream_input,handles,sizeof(handles));
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EIHNDL);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EIHNDL);
     CHECK(wait_imports==2 && wait_releases==2 && !wait_targets[0].leases);
     handles[1]=18; memcpy(stream_input,handles,sizeof(handles)); before=wait_imports;
     wait_partial_copy=TRUE;
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EIMBA && wait_imports==before);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EIMBA && wait_imports==before);
     wait_partial_copy=FALSE;
     for (action=0;action<3;action++) {
         wait_action=action; wait_right_closed=FALSE; wait_targets[0].ready=FALSE;
         wait_array_copied=FALSE; lifetime_wait_hook=observer_wait_hook;
-        result=cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD|CUIS_READY_TIMER,100,0x10000,2);
+        result=model_session_wait(wait_endpoint,0,CUIS_READY_CHILD|CUIS_READY_TIMER,100,0x10000,2);
         CHECK(result==(action ? EACCDN:(LONG)CUIS_READY_CHILD));
         CHECK(!lifetime_wait_hook && !wait_targets[0].leases && wait_imports==wait_releases &&
               !cleanup_depth && input_irqs && !cancellation_bad);
@@ -149,20 +148,20 @@ static int observer_wait_checks(void)
     /* READY is level triggered and combines without consuming stream/key data. */
     wait_right_closed=FALSE; wait_targets[0].ready=TRUE;
     CHECK(cuis_stream_service(CUIS_STREAM_WRITE,wait_endpoint,0x10000,16,0,0)==16);
-    result=cuis_session_wait(wait_endpoint,16,CUIS_READY_CHILD|CUIS_READY_STREAM|CUIS_READY_TIMER,0,0x10000,2);
+    result=model_session_wait(wait_endpoint,16,CUIS_READY_CHILD|CUIS_READY_STREAM|CUIS_READY_TIMER,0,0x10000,2);
     CHECK(result==(CUIS_READY_CHILD|CUIS_READY_STREAM|CUIS_READY_TIMER));
     CHECK(owned_client(wait_endpoint)->stream_bytes==16 && !wait_targets[0].leases);
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==CUIS_READY_CHILD);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==CUIS_READY_CHILD);
     /* Exact explicit endpoint belongs to the same PROCESS, not its default. */
     {
         LONG explicit=cuis_service(CUIS_SESSION_START,CUIS_SESSION_NEW);
         CHECK(explicit>wait_endpoint);
-        CHECK(cuis_session_wait(explicit,0,CUIS_READY_CHILD,0,0x10000,2)==CUIS_READY_CHILD);
+        CHECK(model_session_wait(explicit,0,CUIS_READY_CHILD,0,0x10000,2)==CUIS_READY_CHILD);
         CHECK(cuis_service(CUIS_SESSION_END,explicit)==E_OK);
     }
     /* Fallible copy may retire/recreate the exact source endpoint. */
     imported=wait_imports; wait_copy_hook=observer_retire_during_copy;
-    CHECK(cuis_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EACCDN);
+    CHECK(model_session_wait(wait_endpoint,0,CUIS_READY_CHILD,0,0x10000,2)==EACCDN);
     CHECK(wait_replacement>wait_endpoint && wait_imports==wait_releases &&
           !cleanup_depth && input_irqs && !wait_copy_hook);
     (void)imported;

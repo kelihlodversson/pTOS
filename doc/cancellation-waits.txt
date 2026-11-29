@@ -23,18 +23,11 @@ CUIS display lock            No acquisition while blocked; finds owner anew
 CUIS mouse lock              No acquisition while blocked; predicate compares
                              capture identities. Restore IRQs before cancel;
                              never acquire mouse/capture as part of cancel.
-CUIS delay                   Stack-only timer predicate, no published pointer
-                             or consumed event. Restore IRQs before cancel.
-CUIS window/event wait       Retained client/window scope; retirement wakes
-                             EACCDN, cancellation puts references before the
-                             checkpoint. Readiness consumes no input; see
-                             cuis-lifetime.txt for scope and remaining gaps.
-CUIS session/input wait      Exclusive operation token; retained client owns
-                             the sampler, no GUI-published syscall-stack pointer.
-                             Sequenced source and tentative normal/resume/view
-                             prefix; CANCELLED abandons observation, unpublishes,
-                             puts and restores IRQs before checkpoint. Retirement
-                             wakes EACCDN; bounded gaps/policy fail before commit.
+CUIS descriptor wait        Fpoll retains the exact file reference. The armed
+                             interest owns the sampler, optional window and
+                             observer references. Fread commits sampled input
+                             after copyout. DISARM, THREAD exit, final close
+                             and endpoint retirement release the interest.
 CUIS stream read/write       Retained operation/source/receiver, sole packet
                              owner and exclusive READ/PEEK cursor. Faulting
                              preflight precedes admission; resident copy and

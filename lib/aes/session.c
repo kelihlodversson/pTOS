@@ -17,7 +17,6 @@ LONG aes_session_close(LONG handle)
     return cuis_call(CUIS_SESSION_END, handle);
 }
 
-#if CONF_WITH_CUIS_POLL
 #include "fpoll_abi.h"
 
 LONG aes_poll_clock(LONG fd)
@@ -58,4 +57,3 @@ disarm:
     (void)aes_gemdos_call(0x104,fd,(uintptr_t)&request->generation,CUIS_FD_DISARM);
     return result < 0 ? result : EACCDN;
 }
-#endif

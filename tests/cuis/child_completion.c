@@ -127,7 +127,7 @@ static int child_launch_checks(void)
     session=cuis_service(CUIS_SESSION_START,0);
     CHECK(launch_child(session,CUIS_LAUNCH_OBSERVE)==2 &&
           modeled_launch_open && owned_client(session)->receipt_table);
-    CHECK(cuis_session_wait(session,0,CUIS_READY_CHILD,0,0,0)==CUIS_READY_CHILD);
+    CHECK(model_session_wait(session,0,CUIS_READY_CHILD,0,0,0)==CUIS_READY_CHILD);
     CHECK(cuis_service(CUIS_SESSION_END,session)==E_OK &&
           !modeled_launch_open && !modeled_children[2].references);
     run=&second; cuis_process_exit(run); run=&first;
@@ -215,9 +215,9 @@ static int button_resume_checks(void)
         CHECK(launch_child(session,CUIS_LAUNCH_OBSERVE)==2);
         child_stay_live=FALSE;
         client->recent_count = 0;
-        CHECK(cuis_input_config(CUIS_INPUT_BUTTON,session,1,1,2,0,0) == E_OK);
+        CHECK(model_input(MODEL_BUTTON,session,1,1,2,0,0) == E_OK);
         input_sleeps = 0; input_packet_mode = 2; child_idle_at = 2;
-        CHECK(cuis_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_CHILD,0,0,0) == CUIS_READY_CHILD);
+        CHECK(model_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_CHILD,0,0,0) == CUIS_READY_CHILD);
         CHECK(client->button_resume_active && client->button_resume.count == 1);
         receipt_record(client,0,&record);
         record.packet=0x10000; record.bytes=16;
@@ -228,27 +228,27 @@ static int button_resume_checks(void)
         if (!variant) {
             cuis_pointer_packet(0,0,2,NULL,NULL); cuis_pointer_packet(0,0,0,NULL,NULL);
             CHECK(client->button_resume_count == 2 && !client->edge_count);
-            CHECK(cuis_input_config(CUIS_INPUT_BUTTON,session,2,2,1,0,0) == E_OK);
+            CHECK(model_input(MODEL_BUTTON,session,2,2,1,0,0) == E_OK);
             CHECK(!client->button_resume_active && client->edge_count == 2);
-            CHECK(cuis_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
-            CHECK(cuis_input_config(CUIS_INPUT_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && (copied[4]&3) == 2);
-            CHECK(cuis_input_config(CUIS_INPUT_BUTTON,session,2,0,1,0,0) == E_OK);
-            CHECK(cuis_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
-            CHECK(cuis_input_config(CUIS_INPUT_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && !(copied[4]&3));
+            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
+            CHECK(model_input(MODEL_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && (copied[4]&3) == 2);
+            CHECK(model_input(MODEL_BUTTON,session,2,0,1,0,0) == E_OK);
+            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
+            CHECK(model_input(MODEL_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && !(copied[4]&3));
             CHECK(!client->edge_count);
         } else {
             CHECK(cuis_stream_service(CUIS_STREAM_WRITE,session,0x10000,16,0,0) == 16);
-            CHECK(cuis_session_wait(session,16,CUIS_READY_BUTTON|CUIS_READY_STREAM,0,0,0) == CUIS_READY_STREAM);
+            CHECK(model_session_wait(session,16,CUIS_READY_BUTTON|CUIS_READY_STREAM,0,0,0) == CUIS_READY_STREAM);
             CHECK(client->button_resume_active && client->button_resume.count == 1);
             CHECK(cuis_stream_service(CUIS_STREAM_READ,session,0x20000,16,0,0) == 16);
-            CHECK(cuis_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,0,0,0) == CUIS_READY_TIMER);
+            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,0,0,0) == CUIS_READY_TIMER);
             CHECK(client->button_resume_active && client->button_resume.count == 1);
             CHECK(cuis_keyboard_event(0x001e0061));
-            CHECK(cuis_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_KEY,0,0,0) == CUIS_READY_KEY);
+            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_KEY,0,0,0) == CUIS_READY_KEY);
             CHECK(client->button_resume_active && client->button_resume.count == 1);
             cuis_pointer_packet(0,0,1,NULL,NULL); cuis_pointer_packet(0,0,0,NULL,NULL);
-            CHECK(cuis_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
-            CHECK(cuis_input_config(CUIS_INPUT_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && copied[1] == 2);
+            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
+            CHECK(model_input(MODEL_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && copied[1] == 2);
             CHECK(!client->button_resume_active && !client->button_resume_count && !client->edge_count);
         }
     }

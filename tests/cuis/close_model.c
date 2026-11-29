@@ -45,3 +45,32 @@ LONG process_files_inherit(PD *child, PD *parent, UWORD policy)
 void process_files_retire(PROCESS_FILES *files)
 { if (files) panic("unexpected managed descriptor retirement in launcher fixture"); }
 #endif
+
+
+#if CONF_WITH_XFS
+#include "xfs_namespace.h"
+
+/* Keep directory reference assertions in the launcher fixtures. Each
+ * modeled XFS CWD holds the fixture's existing directory reference. */
+LONG xfs_cwd_inherit(PD *child, PD *parent)
+{
+    UBYTE *source = kproc_curdir(parent), *target = kproc_curdir(child);
+    int drive;
+
+    for (drive = 0; drive < NUMCURDIR; drive++) {
+        target[drive] = source[drive];
+        if (target[drive]) dirtbl[target[drive]].use++;
+    }
+    child->p_curdrv = parent->p_curdrv;
+    return E_OK;
+}
+
+void xfs_proc_exit(PD *process)
+{
+    UBYTE *directories = kproc_curdir(process);
+    int drive;
+
+    for (drive = 0; drive < NUMCURDIR; drive++)
+        if (directories[drive]) decr_curdir_usage(directories[drive]);
+}
+#endif

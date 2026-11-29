@@ -25,7 +25,6 @@ static LONG raw(ULONG cls, ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e
     return (LONG)ax;
 }
 #define PROC(fn,a,b,c,d) raw(1,fn,a,b,c,d,0,0)
-#if CONF_WITH_CUIS_POLL
 #include "cuis_poll.h"
 #include "fpoll_abi.h"
 #include "pclone.h"
@@ -177,7 +176,6 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     ptos_write(1,marker,sizeof(marker)-1);
     return 0;
 }
-#endif
 /* Public native GUI endpoint operations in one real PROCESS/address space. */
 static int two_client_identity(short *idp, LONG pid)
 {
@@ -191,12 +189,10 @@ static int two_client_identity(short *idp, LONG pid)
     primary=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,0,0,0,0,0,0);
     extra=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,0,0,0,0,0);
     GEM_TEST_CHECK(primary>=0 && extra>primary);
-#if CONF_WITH_CUIS_POLL
     {
         int status = endpoint_poll_checks(primary,extra);
         if (status) return status;
     }
-#endif
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&process,sizeof(process),0)==0 && process.pid==pid);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,primary,CUIS_PEER_IDENTITY,(uintptr_t)&a,16,0)==16);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,extra,extra,CUIS_PEER_IDENTITY,(uintptr_t)&b,16,0)==16);
@@ -225,7 +221,6 @@ static int two_client_identity(short *idp, LONG pid)
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,primary,(uintptr_t)data,16,0,(UQUAD)extra+1,0)==16);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,primary,(uintptr_t)out,16,0,(uintptr_t)&sender,0)==16 &&
                    sender==(LONG)b.client_id && out[3]==123);
-#if CONF_WITH_CUIS_POLL
     {
         LONG fd = raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_ACQUIRE,0,0,0,0);
         PTOS_POLLFD pollfd = {fd,PTOS_POLLIN,0};
@@ -234,10 +229,6 @@ static int two_client_identity(short *idp, LONG pid)
         GEM_TEST_CHECK(PROC(0x3e,fd,0,0,0) == 0);
         GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,primary,0,0,0,0,0) == 0);
     }
-#else
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_END,extra,0,0,0,0,0)==0 &&
-                   raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,primary,0,0,0,0,0)==0);
-#endif
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,extra,CUIS_PEER_IDENTITY,(uintptr_t)&b,16,0)==EFILNF);
     GEM_TEST_CHECK(appl_find("SECOND")==-1);
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&again,sizeof(again),0)==0 &&

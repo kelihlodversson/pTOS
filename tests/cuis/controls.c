@@ -43,12 +43,12 @@ static int control_checks(void)
     CHECK(client->edge_count == 2);
     CHECK(point_at(25,35,1) && point_at(25,35,0));
     CHECK(client->edge_count == 2); /* Queued work clicks survive a border click. */
-    CHECK(cuis_session_wait(a,0,CUIS_READY_CONTROL,0,0,0) == CUIS_READY_CONTROL);
+    CHECK(model_session_wait(a,0,CUIS_READY_CONTROL,0,0,0) == CUIS_READY_CONTROL);
     fail_copy = TRUE; CHECK(CREAD(wa) == EIMBA); fail_copy = FALSE;
     CHECK(CREAD(wa) == 1 && copied[0] == 25 && copied[1] == 35 && copied[2] == 1 && copied[3] == 1);
     CHECK(CREAD(wa) == 1 && copied[2] == 0 && copied[3] == 1);
     CHECK(CREAD(wa) == 0);
-    CHECK(cuis_input_config(CUIS_INPUT_BUTTON,a,1,1,1,0,0) == E_OK);
+    CHECK(model_input(MODEL_BUTTON,a,1,1,1,0,0) == E_OK);
     client->edge_count = client->recent_count = 0;
     wait.events = CUIS_READY_BUTTON; client->input_wait = &wait;
     CHECK(point_at(25,35,1) && point_at(60,75,1) && point_at(60,75,0));
@@ -59,7 +59,7 @@ static int control_checks(void)
     /* Rectangle exit/entry remains live over borders, independently of
      * suppression of button quick checks and ordinary button history. */
     CHECK(point_at(60,75,0));
-    CHECK(cuis_input_config(CUIS_INPUT_RECT,a,2,21,52,98,57) == E_OK && cuis_input_config(CUIS_INPUT_RECT,a,1,20,30,100,22) == E_OK);
+    CHECK(model_input(MODEL_RECT,a,2,21,52,98,57) == E_OK && model_input(MODEL_RECT,a,1,20,30,100,22) == E_OK);
     memset(&wait,0,sizeof(wait)); wait.events = CUIS_READY_RECT1|CUIS_READY_RECT2|CUIS_READY_BUTTON;
     client->input_wait = &wait;
     CHECK(point_at(25,35,0));
@@ -120,18 +120,18 @@ static int control_checks(void)
     CHECK(wc >= 0 && cuis_window_service(CUIS_WINDOW_SHOW,wc,0,0,0,0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_RAISE,wa,0,0,0,0) == E_OK);
     CHECK(point_at(25,35,1));
-    CHECK(cuis_event_service(wc,CUIS_EVENT_CONTROL,0) == 0);
-    CHECK(cuis_event_service(wa,CUIS_EVENT_CONTROL,0) == 1 && CREAD(wa) == 1);
-    CHECK(cuis_event_service(wa,CUIS_EVENT_CONTROL,0) == 0);
+    CHECK(model_event_wait(wc,CUIS_EVENT_CONTROL,0) == 0);
+    CHECK(model_event_wait(wa,CUIS_EVENT_CONTROL,0) == 1 && CREAD(wa) == 1);
+    CHECK(model_event_wait(wa,CUIS_EVENT_CONTROL,0) == 0);
     CHECK(point_at(25,35,0));
     /* A peer may grab the released mouse, then wait for our display lock.
      * Cancellation must remain readable while that peer owns the mouse. */
     CHECK(cuis_display_lock(a,1,0) == E_OK);
     run = &second; CHECK(cuis_mouse_lock(b,1,0) == E_OK);
     run = &first;
-    CHECK(cuis_event_service(wa,CUIS_EVENT_CONTROL,0) == 1);
-    CHECK(cuis_session_wait(a,0,CUIS_READY_CONTROL,0,0,0) == CUIS_READY_CONTROL);
-    CHECK(CREAD(wa) == ERANGE && cuis_event_service(wa,CUIS_EVENT_CONTROL,0) == 0);
+    CHECK(model_event_wait(wa,CUIS_EVENT_CONTROL,0) == 1);
+    CHECK(model_session_wait(a,0,CUIS_READY_CONTROL,0,0,0) == CUIS_READY_CONTROL);
+    CHECK(CREAD(wa) == ERANGE && model_event_wait(wa,CUIS_EVENT_CONTROL,0) == 0);
     run = &second; CHECK(cuis_mouse_lock(b,0,0) == E_OK);
     run = &first; CHECK(cuis_display_lock(a,0,0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY,wc,0,0,0,0) == E_OK);

@@ -1,14 +1,6 @@
-/* Exercise the production scalar CUIS service and allocation failures. */
+/* Exercise CUIS input, ownership and allocation failures. */
 #include "emutos.h"
 #include "bdosdefs.h"
-/* CUIS selects native scheduling in production. The broad hosted runner uses
- * a non-CUIS preset but includes this source explicitly. Match that dependency. */
-#undef CONF_WITH_MULTITHREADING
-#define CONF_WITH_MULTITHREADING 1
-/* Exercise the production cleanup-to-checkpoint call, with scheduler/THREAD
- * termination mocked below so the host can inspect the post-cleanup state. */
-#undef CONF_WITH_MULTITHREADING
-#define CONF_WITH_MULTITHREADING 1
 #include "../../aes/cuis_session.c"
 
 static MFORM displayed_pointer;
@@ -80,6 +72,8 @@ UQUAD cuis_input_lock(void)
 }
 void cuis_input_unlock(UQUAD flags) { input_irqs = (flags & 0x200) != 0; }
 ULONG cuis_input_ticks(void) { return input_ticks; }
+UQUAD fpoll_now(void) { return input_ticks; }
+void fpoll_notify(void) {}
 static BOOL input_pointer_source;
 static LONG input_pointer_x, input_pointer_y, input_pointer_max_x = 1023, input_pointer_max_y = 767;
 static ULONG input_pointer_buttons, legacy_pointer_calls;
@@ -403,6 +397,7 @@ static void reset_modeled_child(MODELED_CHILD *child, WORD pid)
 #define MODELED_LAUNCH_RIGHT 70UL
 static BOOL modeled_launch_open, modeled_launch_pending;
 #define CHECK(condition) do { if (!(condition)) { __builtin_printf("%s:%d\n", __FILE__, __LINE__); return __LINE__; } } while (0)
+#include "wait_model.h"
 #include "observer_wait.c"
 #include "windows.c"
 #include "visibility.c"
@@ -442,17 +437,17 @@ static int cancellation_adapter_checks(void)
     run=&second; b=cuis_service(CUIS_SESSION_START,0);
     CHECK(a>=0 && b>=0 && input_irqs);
     cancel_pending=TRUE;
-    CHECK(cuis_delay_service(b,1000)==EACCDN && input_irqs);
+    CHECK(model_delay(b,1000)==EACCDN && input_irqs);
     CHECK(cuis_display_lock(b,1,1)==EACCDN && !display_owner && input_irqs);
     CHECK(cuis_mouse_lock(b,1,1)==EACCDN && !mouse_owner && input_irqs);
     cancel_pending=FALSE; cancel_after_wake=TRUE;
-    CHECK(cuis_delay_service(b,1000)==EACCDN && input_irqs && !cancel_after_wake);
+    CHECK(model_delay(b,1000)==EACCDN && input_irqs && !cancel_after_wake);
     cancel_pending=FALSE;
     run=&first; CHECK(cuis_display_lock(a,1,0)==0);
     run=&second; cancel_on_wait=1;
     CHECK(cuis_display_lock(b,1,1)==EACCDN && input_irqs && display_owner->owner==&first);
     cancel_on_wait=1;
-    CHECK(cuis_delay_service(b,1000)==EACCDN && input_irqs);
+    CHECK(model_delay(b,1000)==EACCDN && input_irqs);
     run=&first; CHECK(cuis_display_lock(a,0,0)==0);
     CHECK(cuis_mouse_lock(a,1,0)==0);
     run=&second; cancel_on_wait=1;

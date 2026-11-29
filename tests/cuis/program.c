@@ -78,7 +78,6 @@ static int key_checks(LONG window)
 #if CONF_WITH_X86_64_MEMTEST
     {
         LONG session=probe_session_open();
-#if CONF_WITH_CUIS_POLL
         CUIS_POLL_REQUEST request = {0};
         CUIS_POLL_RESULT event;
         LONG fd;
@@ -88,18 +87,6 @@ static int key_checks(LONG window)
         CHECK(fd >= 0 && probe_gemdos(0x3f,fd,sizeof(event),0,0) == EIMBA);
         CHECK(probe_poll(fd,request.generation,&event) == CUIS_READY_KEY);
         CHECK(((event.key >> 16)&255) == 0x25);
-#else
-        LONG values[5];
-        CHECK(probe_event_wait(window,CUIS_EVENT_KEY,-1) == 1);
-        CHECK(probe_call6(CUIS_SESSION_WAIT,session,0,CUIS_READY_KEY,0,0,0) == CUIS_READY_KEY);
-        CHECK(probe_call6(CUIS_INPUT_RESULT,session,0,(uintptr_t)&values[1],(uintptr_t)&values[2],
-                         (uintptr_t)&values[3],(uintptr_t)&values[4]) == EIMBA);
-        CHECK(probe_call6(CUIS_INPUT_RESULT,session,(1ULL<<32)|(uintptr_t)&values[0],(uintptr_t)&values[1],
-                         (uintptr_t)&values[2],(uintptr_t)&values[3],(uintptr_t)&values[4]) == EIMBA);
-        CHECK(probe_call6(CUIS_INPUT_RESULT,session,(uintptr_t)&values[0],(uintptr_t)&values[1],
-                         (uintptr_t)&values[2],(uintptr_t)&values[3],(uintptr_t)&values[4]) == E_OK);
-        CHECK(((values[0] >> 16)&255) == 0x25);
-#endif
         CHECK(probe_event_wait(window,CUIS_EVENT_KEY,0) == 0);
     }
 #endif
@@ -122,7 +109,6 @@ static int pointer_checks(void)
     CHECK(probe_event_wait(window,CUIS_EVENT_POINTER,1) == 0);
 #if CONF_WITH_X86_64_MEMTEST
     {
-#if CONF_WITH_CUIS_POLL
         CUIS_POLL_REQUEST request = {0};
         CUIS_POLL_RESULT event;
         LONG fd;
@@ -134,20 +120,6 @@ static int pointer_checks(void)
         CHECK(fd >= 0 && probe_gemdos(0x3f,fd,sizeof(event),0,0) == EIMBA);
         CHECK(probe_poll(fd,request.generation,&event) == CUIS_READY_BUTTON);
         CHECK(event.clicks == 1 && (event.buttons&3) == 1);
-#else
-        LONG values[5];
-        CHECK(probe_call6(CUIS_INPUT_BUTTON,session,1,1,1,0,0) == E_OK);
-        /* A real IRQ delivers a press and release before the waiter resumes.
-         * Session history retains the press even though live state is up. */
-        CHECK(probe_event_wait(window,CUIS_EVENT_POINTER,-1) == 1);
-        CHECK(probe_window_focused(window) == 1);
-        CHECK(probe_call6(CUIS_SESSION_WAIT,session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
-        CHECK(probe_call6(CUIS_INPUT_RESULT,session,0,(uintptr_t)&values[1],(uintptr_t)&values[2],
-                         (uintptr_t)&values[3],(uintptr_t)&values[4]) == EIMBA);
-        CHECK(probe_call6(CUIS_INPUT_RESULT,session,(uintptr_t)&values[0],(uintptr_t)&values[1],
-                         (uintptr_t)&values[2],(uintptr_t)&values[3],(uintptr_t)&values[4]) == E_OK);
-        CHECK(values[1] == 1 && (values[4]&3) == 1);
-#endif
         CHECK(probe_call6(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
                          (uintptr_t)&buttons,(uintptr_t)&modifiers,0) == E_OK && buttons == 0);
     }
@@ -202,11 +174,7 @@ int main(int argc, char **argv, char **envp)
         CHECK(probe_session_close(owner) == EACCDN);
         CHECK(probe_call6(CUIS_STREAM_READ,owner,0,20,0,0,0) == EACCDN);
         CHECK(probe_packet_write(owner, 0, 1, 2, 3, 4) == EACCDN);
-#if CONF_WITH_CUIS_POLL
         CHECK(probe_call6(CUIS_ENDPOINT_FD,owner,CUIS_FD_ACQUIRE,0,0,0,0) == EACCDN);
-#else
-        CHECK(probe_call6(CUIS_INPUT_RESULT,owner,0,0,0,0,0) == EACCDN);
-#endif
         CHECK(probe_event_wait(parent_window, CUIS_EVENT_KEY, 0) == EACCDN);
         CHECK(probe_event_wait(parent_window, CUIS_EVENT_POINTER, 0) == EACCDN);
         CHECK(probe_call6(CUIS_INPUT_STATE,owner,0,0,0,0,0) == EACCDN);
@@ -225,9 +193,7 @@ int main(int argc, char **argv, char **envp)
     CHECK(raw(CUIS_SESSION_QUERY, handle) == E_OK);
     {
         static const ULONG retired[] = {10,11,12,13,14,16,17,18,19,21,22,23,25,28,29,52,
-#if CONF_WITH_CUIS_POLL
-            CUIS_EVENT_WAIT,CUIS_SESSION_DELAY,CUIS_SESSION_WAIT,CUIS_INPUT_RECT,CUIS_INPUT_BUTTON,CUIS_INPUT_RESULT
-#endif
+            20,24,32,43,44,45
         };
         ULONG retired_index;
         for (retired_index=0;retired_index<sizeof(retired)/sizeof(retired[0]);retired_index++)

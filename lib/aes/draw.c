@@ -839,29 +839,15 @@ BOOL aes_track_wait(PAINTER *aes_painter)
     AES_TRACK *t = aes_painter->tracker;
     LONG ready, x, y, buttons;
     ULONG mask = CUIS_READY_RECT1|CUIS_READY_BUTTON;
-#if CONF_WITH_CUIS_POLL
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record;
-#else
-    LONG session = aes_application_session(t->global), input[5];
-#endif
     if (!aes_painter->ok) return FALSE;
-#if CONF_WITH_CUIS_POLL
     request.events = mask;
     request.button_mask = 255; request.clicks = 1;
     request.rect[0] = (CUIS_POLL_RECT){t->mouse[0],t->mouse[1],1,1,1};
     ready = aes_poll_wait(aes_app_context(t->global)->wait_fd,&request,&record);
     if (ready <= 0 || ((ULONG)ready & ~mask)) goto failed;
     x = record.x; y = record.y; buttons = record.buttons;
-#else
-    if (cuis_call6(CUIS_INPUT_BUTTON,session,255,0,1,0,0) < 0 ||
-        cuis_call6(CUIS_INPUT_RECT,session,2,(QUAD)t->mouse[0],(QUAD)t->mouse[1],1,1) < 0) goto failed;
-    ready = cuis_call6(CUIS_SESSION_WAIT,session,16,mask,0,0,0);
-    if (ready <= 0 || ((ULONG)ready & ~mask) ||
-        cuis_call6(CUIS_INPUT_RESULT,session,(uintptr_t)&input[0],(uintptr_t)&input[1],
-            (uintptr_t)&input[2],(uintptr_t)&input[3],(uintptr_t)&input[4]) != E_OK) goto failed;
-    x = input[2]; y = input[3]; buttons = input[4];
-#endif
     if (x < 0 || x > 32766 || y < 0 || y > 32766) goto failed;
     t->mouse[0] = x; t->mouse[1] = y; t->mouse[2] = buttons & 3;
     /* A caller may already own BEG_MCTRL and retain an older release in

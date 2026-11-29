@@ -453,12 +453,8 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
             ((fn == CUIS_SURFACE_REGISTER || fn == CUIS_SURFACE_STATUS ||
               fn == CUIS_SURFACE_BEGIN || fn == CUIS_SURFACE_END) ?
                  cuis_surface_service(fn, frame->rdi, frame->rsi) :
-             (fn == CUIS_INPUT_INTERVAL
-#if !CONF_WITH_CUIS_POLL
-              || (fn >= CUIS_INPUT_RECT && fn <= CUIS_INPUT_RESULT)
-#endif
-             ) ?
-                 cuis_input_config(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
+             fn == CUIS_INPUT_INTERVAL ?
+                 cuis_input_interval(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
              (fn == CUIS_NOTICE_PEEK || fn == CUIS_NOTICE_PUBLISH) ?
                  cuis_notice_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              (fn == CUIS_STACK_QUERY || fn == CUIS_WINDOW_INFO) ?
@@ -468,9 +464,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              fn == CUIS_BACKGROUND_REGION ? cuis_background_region(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
              fn == CUIS_DISPLAY_INFO ? cuis_display_info(frame->rdi) :
              fn == CUIS_KEYMAP_LOOKUP ? keyboard_map_lookup(frame->rdi,frame->rsi) :
-#if CONF_WITH_CUIS_POLL
              fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(frame->rdi, frame->rsi) :
-#endif
              fn == CUIS_ENDPOINT_BARRIER ?
                  cuis_endpoint_barrier(frame->rdi,frame->rsi,frame->rdx) :
              fn == CUIS_STREAM_BATCH ?
@@ -491,29 +485,18 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              fn == CUIS_DISPLAY_LOCK ? cuis_display_lock(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_WINDOW_REGION ? cuis_region_service(frame->rdi, frame->rsi, frame->rdx,
                  frame->r10, frame->r8, frame->r9) :
-#if !CONF_WITH_CUIS_POLL
-             fn == CUIS_SESSION_WAIT ? cuis_session_wait(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
-#endif
              fn == CUIS_INPUT_STATE ? cuis_state_service(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ || fn == CUIS_STREAM_PEEK || fn == CUIS_STREAM_PENDING) ?
                  cuis_stream_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              (fn == CUIS_SESSION_LABEL || fn == CUIS_LABEL_FIND) ?
                  cuis_directory_service(fn, frame->rdi, frame->rsi, frame->rdx) :
-#if !CONF_WITH_CUIS_POLL
-             fn == CUIS_SESSION_DELAY ? cuis_delay_service(frame->rdi, frame->rsi) :
-#endif
              fn == CUIS_POINTER_STYLE ? cuis_pointer_style(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_CONTROL_READ ? cuis_control_service(frame->rdi,
                  frame->rsi, frame->rdx, frame->r10, frame->r8) :
-#if !CONF_WITH_CUIS_POLL
-             fn == CUIS_EVENT_WAIT ? cuis_event_service(frame->rdi, frame->rsi, frame->rdx) :
-#endif
              fn <= CUIS_SESSION_END ? cuis_service(fn, frame->rdi) :
              cuis_window_service(fn, frame->rdi, frame->rsi, frame->rdx,
                                  frame->r10, frame->r8)) : EINVFN);
-#if CONF_WITH_CUIS_POLL
         if (from_ring3) fpoll_notify();
-#endif
 #else
         frame->rax = (UQUAD)(QUAD)EINVFN;
 #endif

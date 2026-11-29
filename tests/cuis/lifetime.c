@@ -67,21 +67,21 @@ static int lifetime_checks(void)
         CHECK(window>=0 && cuis_window_service(CUIS_WINDOW_SHOW,window,0,0,0,0)==0);
         lifetime_window=input_window(window);
         lifetime_window->references=0xffffffffUL; before=frees;
-        CHECK(cuis_event_service(window,CUIS_EVENT_CONTROL,0)==EACCDN);
+        CHECK(model_event_wait(window,CUIS_EVENT_CONTROL,0)==EACCDN);
         CHECK(lifetime_client->references==1 && frees==before);
         lifetime_window->references=1;
         lifetime_client->references=0xffffffffUL;
-        CHECK(cuis_event_service(window,CUIS_EVENT_CONTROL,0)==EACCDN);
+        CHECK(model_event_wait(window,CUIS_EVENT_CONTROL,0)==EACCDN);
         CHECK(lifetime_window->references==1 && frees==before);
         lifetime_client->references=1;
         closed_storage=lifetime_window;
         lifetime_action=1; lifetime_wait_hook=lifetime_hook; before=frees;
-        CHECK(cuis_event_service(window,CUIS_EVENT_CONTROL,(UQUAD)-1)==EACCDN);
+        CHECK(model_event_wait(window,CUIS_EVENT_CONTROL,(UQUAD)-1)==EACCDN);
         CHECK(frees==before+1 && !input_window(window) && lifetime_client->references==1);
         reuse_allocation=closed_storage;
         result=cuis_window_service(CUIS_WINDOW_CREATE,1,1,32,32,0);
         CHECK(result>window && (void *)input_window(result)==closed_storage);
-        CHECK(cuis_event_service(window,CUIS_EVENT_CONTROL,0)==EACCDN);
+        CHECK(model_event_wait(window,CUIS_EVENT_CONTROL,0)==EACCDN);
         /* Retire the session while a timed event wait retains its storage. */
         while (lifetime_client->windows)
             CHECK(cuis_window_service(CUIS_WINDOW_DESTROY,lifetime_client->windows->handle,0,0,0,0)==0);

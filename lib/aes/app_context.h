@@ -18,9 +18,7 @@ typedef struct {
 } AES_LIFECYCLE_STATE;
 typedef struct aes_app_context {
     LONG session, search_after;
-#if CONF_WITH_CUIS_POLL
     LONG wait_fd;
-#endif
     AES_LIFECYCLE_STATE lifecycle;
     AES_GRAPHICS_STATE graphics;
     AES_WINDOW_STATE windows;

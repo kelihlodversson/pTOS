@@ -221,7 +221,7 @@ jobs:
           config.load_config()
           for name in ("CONF_WITH_X32_VDI", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES", "CONF_WITH_XFS"):
               config.syms[name].set_value(2)
-          assert config.syms["CONF_WITH_CUIS_POLL"].str_value == "y"
+          assert config.syms["CONF_WITH_CUIS"].str_value == "y"
           config.write_config()
           PY
           make -j2
@@ -523,7 +523,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, machine: pc-x86_64, fs: fat, qemu: qemu-system-x86}
+          - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86}
           - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
@@ -564,7 +564,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, machine: pc-x86_64, fs: fat, qemu: qemu-system-x86 ovmf}
           - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86 ovmf}
           - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
@@ -599,7 +598,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, machine: pc-x86_64, fs: fat, qemu: qemu-system-x86 ovmf}
+          - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86 ovmf}
           - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
@@ -708,7 +707,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, machine: pc-x86_64, fs: fat, qemu: qemu-system-x86 ovmf}
+          - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86 ovmf}
           - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}

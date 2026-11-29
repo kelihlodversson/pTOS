@@ -154,7 +154,10 @@ if os.environ.get('PROCESS_FILES_TEST') == '1':
     # Public Pfork/Pvfork over the PROCESS descriptor snapshot.
     config.syms['CONF_WITH_FORK'].set_value(2)
     assert config.syms['CONF_WITH_FORK'].str_value == 'y'
-    backend = os.environ.get('PROCESS_FILES_FS', 'fat')
+    desktop = config.syms['CONF_WITH_LIBAES'].str_value == 'y'
+    backend = os.environ.get('PROCESS_FILES_FS', 'xfs' if desktop else 'fat')
+    if desktop and backend != 'xfs':
+        raise SystemExit('The libaes regression profile requires XFS')
     assert backend in ('fat', 'xfs'), backend
     config.syms['CONF_WITH_XFS'].set_value(2 if backend == 'xfs' else 0)
     assert config.syms['CONF_WITH_XFS'].str_value == ('y' if backend == 'xfs' else 'n')

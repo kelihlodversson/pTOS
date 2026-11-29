@@ -9,7 +9,7 @@ menu "Filesystems"
 
 config CONF_WITH_XFS
 	bool "FreeMiNT XFS source compatibility for built-in drivers"
-	default y if CONF_WITH_LIBAES
+	default n
 	help
 	  Route GEMDOS drive and file operations through native FILESYS and
 	  DEVDRV callbacks. Built-in FAT keeps its existing OFD and SFT

@@ -1,10 +1,11 @@
-Bounded CUIS SESSION_WAIT PROCESS observation (#907 / #940)
+Bounded CUIS descriptor PROCESS observation (#907 / #940)
 
-CUIS SESSION_WAIT takes the endpoint, stream minimum, readiness mask and
-milliseconds in arguments a-d. Argument e is a 32-bit user address and f is
-an element count (maximum 16). CUIS_READY_CHILD supports two sources:
+CUIS_FD_ARM accepts a CUIS_POLL_REQUEST on the authenticated endpoint
+descriptor. The request includes a readiness mask, optional stream minimum
+or timer interval, and up to 16 PROCESS-owned rights. CUIS_READY_CHILD
+supports two sources:
 
-- With e=f=0, the wait follows the endpoint's publication receipts. Before
+- A zero observer count follows the endpoint's publication receipts. Before
   making an observed child runnable, LAUNCH_ATTACH binds a PROCESS-owned
   scalar right to a receipt on that endpoint. The wait imports temporary
   canonical observer leases from BOUND and PREPARED receipts. Completion,
@@ -12,7 +13,7 @@ an element count (maximum 16). CUIS_READY_CHILD supports two sources:
   CUIS_READY_CHILD. A right already closed at import or a consuming CLOSE
   in the owning PROCESS during the import envelope also reports readiness
   for a rescan. libaes uses this mode and reads PROCESS SNAPSHOT for CH_EXIT.
-- A nonempty explicit array requires CUIS_READY_CHILD. Each entry is a
+- A nonempty explicit array requires CUIS_READY_CHILD. Each entry is an
   ULONG PROCESS-owned launch right. The kernel copies and validates the
   complete array before import. Zero and duplicate scalar handles are
   invalid. Distinct rights that alias the same observer each acquire an
@@ -24,8 +25,8 @@ The calling PROCESS and exact endpoint are retained across fallible preflight.
 Child readiness is combined with the existing input, message and timer sources.
 The wait detaches its predicate under input exclusion, restores IRQ state
 and releases its observer leases before clearing the endpoint's import fence.
-It then releases endpoint and PROCESS references before ending the cleanup
-scope and reaching the cancellation checkpoint. For an otherwise reclaimable
+It then releases endpoint and PROCESS references before the caller can
+reach the cancellation checkpoint. For an otherwise reclaimable
 receipt with a closed right, RECLAIM returns EAGAIN while an import or release
 envelope is active on the endpoint. An implicit wait can release that fence
 before the child exits. Public Pwaitpid retains its own consumption rights.
@@ -41,7 +42,8 @@ Validation layers
   modeled PROCESS/scheduler services with diagnostics on and off; it checks aliases,
   failed imports/copies, endpoint retirement, cancellation and combined readiness.
 - The gated x32 MEMTEST fixture uses real prepared PROCESS handles, independent
-  canonical observer references, mapped user arrays and scheduler handoffs.
+  canonical observer references, mapped ARM, poll and result records, and
+  scheduler handoffs.
   It checks CLOSE during a retained wait, endpoint retirement, combined child/
   stream/timer readiness, cancellation cleanup and exact resource baselines.
   A separate pending-child case has no immediate timer/admission injection: the

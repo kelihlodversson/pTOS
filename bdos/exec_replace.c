@@ -11,7 +11,7 @@
 #include "ksched.h"
 #include "exec_replace.h"
 #include "string.h"
-#if CONF_WITH_CUIS_POLL
+#if CONF_WITH_CUIS
 #include "process_files.h"
 #endif
 #if CONF_WITH_EXEC_REPLACE
@@ -81,9 +81,6 @@ void kproc_exec_replacement_abort(KPROC_EXEC_REPLACEMENT **handle)
         proc_dispose_process(replacement->image);
         kproc_release(replacement->image);
     }
-#if CONF_WITH_CUIS_POLL
-    process_files_retire_private(kproc_live_pd(replacement->process));
-#endif
     kaspace_put(replacement->selected);
     kaspace_put(replacement->source);
     kproc_exec_replacement_drop(replacement->process, replacement->ticket);
@@ -198,6 +195,11 @@ void kproc_exec_replacement_retire(KPROC_EXEC_REPLACEMENT **handle)
         proc_dispose_process(replacement->image);
         kproc_release(replacement->image);
     }
+#if CONF_WITH_CUIS
+    /* The new image inherits ordinary files. CUIS bindings belong to the
+     * previous image and can be closed now that replacement is committed. */
+    process_files_retire_private(kproc_live_pd(replacement->process));
+#endif
     kaspace_put(replacement->selected);
     kaspace_put(replacement->source);
     kproc_release(replacement->process);

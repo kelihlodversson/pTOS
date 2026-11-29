@@ -4,11 +4,9 @@
 #include "autoconf.h"
 #include "libaes.h"
 #include "cuis.h"
-#if CONF_WITH_CUIS_POLL
 #include "cuis_poll.h"
 LONG aes_poll_clock(LONG fd);
 LONG aes_poll_wait(LONG fd, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record);
-#endif
 LONG aes_session_open(void);
 LONG aes_session_query(LONG handle);
 LONG aes_session_close(LONG handle);

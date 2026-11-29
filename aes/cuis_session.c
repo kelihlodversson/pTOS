@@ -16,13 +16,11 @@
 #include "../bdos/uaccess.h"
 #include "../bdos/process_exec_internal.h"
 #include "../include/cuis_receipt.h"
-#if CONF_WITH_CUIS_POLL
 #include "cuis_poll.h"
 #include "fpoll_kernel.h"
 #include "../bdos/process_files.h"
 #include "../bdos/kthread.h"
 #include "../fs/xfs.h"
-#endif
 #if CONF_WITH_CUIS_RECEIPT_TEST
 #include "cuis_receipt_test.h"
 #endif
@@ -163,13 +161,10 @@ typedef struct cuis_client {
     UWORD key_head, key_count;
     UWORD surface_height, surface_events;
     struct cuis_client *surface_next;
-    LONG input_result[5]; /* key, count, x, y, packed buttons/modifiers */
-#if CONF_WITH_CUIS_POLL
     XFS_FILE *poll_file; /* Borrowed while the SFT owns this description. */
     WORD poll_fd;
     struct cuis_session_wait *poll_wait; /* Owns the published interest. */
     ULONG poll_tid;
-#endif
 } CUIS_CLIENT;
 typedef enum { STREAM_ADMITTED, STREAM_PENDING, STREAM_COPYING, STREAM_COMMITTED, STREAM_RETIRED } CUIS_STREAM_STATE;
 struct cuis_stream_operation {
@@ -596,9 +591,7 @@ BOOL cuis_keyboard_event(ULONG key)
         window->key_count++;
     }
     cuis_input_unlock(flags);
-#if CONF_WITH_CUIS_POLL
     if (client || window) fpoll_notify();
-#endif
     /* A full focused queue drops the newest key, never leaks it to BIOS. */
     return client != NULL || window != NULL;
 }
@@ -1289,7 +1282,6 @@ static void client_put(CUIS_CLIENT *client)
     }
 }
 
-#if CONF_WITH_CUIS_POLL
 static CUIS_CLIENT *endpoint_client(const FILEPTR *file)
 {
     return (CUIS_CLIENT *)(uintptr_t)file->fc.index;
@@ -1390,7 +1382,6 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
     if (result < 0) xfs_close_file(description);
     return result;
 }
-#endif
 static void window_put(CUIS_WINDOW *window)
 {
     if (!--window->references) kfree(window);
@@ -1623,9 +1614,7 @@ static void session_exit_client(CUIS_CLIENT *client)
         ULONG i;
         UQUAD flags = cuis_input_lock();
         client->retired = TRUE; /* Predicates wake without targeting a replacement session. */
-#if CONF_WITH_CUIS_POLL
         if (client->poll_file) fpoll_notify();
-#endif
         table=client->receipt_table;
         client->receipt_table=NULL;
         if (client->stream_read) client->stream_read->state = STREAM_RETIRED;
@@ -1664,9 +1653,7 @@ static void session_exit_client(CUIS_CLIENT *client)
         *link = client->next;
         client->owner = NULL;
         cuis_input_unlock(flags);
-#if CONF_WITH_CUIS_POLL
         endpoint_abort(client,0);
-#endif
         receipt_release_table(table,client->process);
         client_put(client);
     }
@@ -1773,12 +1760,10 @@ LONG cuis_service(ULONG function, UQUAD handle)
         client->edge_head = client->edge_count = client->recent_count = client->recent_buttons = 0;
         client->input_wait = NULL;
         client->wait_sequence = client->wait_operation = 0;
-#if CONF_WITH_CUIS_POLL
         client->poll_file = NULL;
         client->poll_wait = NULL;
         client->poll_tid = 0;
         client->poll_fd = -1;
-#endif
         client->button_resume_active = FALSE; client->resume_operation = 0;
         client->button_resume_head = client->button_resume_count = 0;
         client->isolated_mouse = FALSE;
@@ -1786,7 +1771,6 @@ LONG cuis_service(ULONG function, UQUAD handle)
         client->surface_height = client->surface_events = 0; client->surface_next = NULL;
         client->key_head = client->key_count = 0;
         memset(&client->input_filter, 0, sizeof(client->input_filter));
-        memset(client->input_result, 0, sizeof(client->input_result));
         client->owner = run;
         flags = cuis_input_lock();
         if (last_aes_id==32767 || next_handle > 0x7fffffffUL) {
@@ -2595,96 +2579,6 @@ static BOOL window_ready(const CUIS_WINDOW *window, ULONG events)
         ((events & CUIS_EVENT_CONTROL) && (window->control_overflow || (!mouse_owner && window->control_count))));
 }
 
-#if !CONF_WITH_CUIS_POLL
-typedef struct {
-    CUIS_CLIENT *client;
-    CUIS_WINDOW *window;
-    ULONG events, start, duration;
-    LONG timeout;
-} CUIS_WAIT;
-
-/* A scheduler predicate sees kernel-owned state only, with IRQs masked. */
-static BOOL wait_ready(void *argument)
-{
-    CUIS_WAIT *wait = argument;
-    CUIS_WINDOW *window = wait->window;
-    ULONG events = wait->events;
-    if (wait->client->retired || (window && window->retired)) return TRUE;
-    if (window && (!window->visible || (events == CUIS_EVENT_KEY && focus_window != window))) return TRUE;
-    if (window_ready(window,events)) return TRUE;
-    return wait->timeout >= 0 && (ULONG)(cuis_input_ticks() - wait->start) >= wait->duration;
-}
-
-/* One retained wait scope. No input queue is consumed here: READY only
- * advertises data for the separate read operation. Cancel wins before ready.
- * The predicate is unpublished by ksched before these references are put. */
-static LONG finish_event_wait(CUIS_WAIT *wait, UQUAD flags, LONG result, BOOL cancel)
-{
-    if (wait->window) window_put(wait->window);
-    client_put(wait->client);
-    if (cancel) return cancel_after_unlock(flags);
-    cuis_input_unlock(flags);
-    return result;
-}
-
-static LONG wait_events(CUIS_CLIENT *client, CUIS_WINDOW *window, ULONG events, UQUAD argument)
-{
-    LONG timeout;
-    ULONG duration = 0;
-    UQUAD flags;
-    CUIS_WAIT wait;
-    timeout = (LONG)argument;
-    if (argument != (UQUAD)(QUAD)timeout || timeout < -1) return EINVAL;
-    /* Include the current partial tick: positive waits must not expire early. */
-    if (timeout > 0) duration = (ULONG)timeout / 5 + ((ULONG)timeout % 5 != 0) + 1;
-    flags = cuis_input_lock();
-    if (!client_get(client)) { cuis_input_unlock(flags); return EACCDN; }
-    if (window && (window->client != client || window->retired || window->references == 0xffffffffUL)) {
-        client_put(client); cuis_input_unlock(flags); return EACCDN;
-    }
-    if (window) window->references++;
-    wait.client = client; wait.window = window; wait.events = events;
-    wait.start = cuis_input_ticks(); wait.duration = duration; wait.timeout = timeout;
-    for (;;) {
-        if (ksched_cancellation_pending()) return finish_event_wait(&wait,flags,EACCDN,TRUE);
-        if (client->retired || (window && (window->retired || !window->visible ||
-            (events == CUIS_EVENT_KEY && focus_window != window))))
-            return finish_event_wait(&wait,flags,EACCDN,FALSE);
-        if (window_ready(window,events)) return finish_event_wait(&wait,flags,1,FALSE);
-        if (timeout >= 0 && (ULONG)(cuis_input_ticks() - wait.start) >= duration)
-            return finish_event_wait(&wait,flags,0,FALSE);
-#if CONF_WITH_X86_64_MEMTEST
-        if (timeout == -1) cuis_input_test_wait(events);
-#endif
-        if (cancelable_wait(wait_ready, &wait)) return finish_event_wait(&wait,flags,EACCDN,TRUE);
-    }
-}
-
-/* A timer has no input/message predicate, and never consumes queued events.
- * All unsigned 32-bit millisecond intervals fit the wrap-safe tick span. */
-LONG cuis_delay_service(UQUAD handle, UQUAD milliseconds)
-{
-    CUIS_CLIENT *client = *find_owner(run);
-    CUIS_WAIT wait;
-    UQUAD flags;
-    if (handle > 0x7fffffffULL || milliseconds > 0xffffffffULL) return EINVAL;
-    if (!client || client->handle != handle) return EACCDN;
-    if (!milliseconds) return ksched_yield();
-    flags = cuis_input_lock();
-    if (!client_get(client)) { cuis_input_unlock(flags); return EACCDN; }
-    wait.client = client; wait.window = NULL; wait.events = 0;
-    wait.start = cuis_input_ticks(); wait.timeout = 0;
-    wait.duration = (ULONG)(milliseconds / 5 + (milliseconds % 5 != 0) + 1);
-    for (;;) {
-        if (ksched_cancellation_pending()) return finish_event_wait(&wait,flags,EACCDN,TRUE);
-        if (client->retired) return finish_event_wait(&wait,flags,EACCDN,FALSE);
-        if (wait_ready(&wait)) break;
-        if (cancelable_wait(wait_ready, &wait)) return finish_event_wait(&wait,flags,EACCDN,TRUE);
-    }
-    return finish_event_wait(&wait,flags,E_OK,FALSE);
-}
-
-#endif
 
 #if CONF_WITH_CUIS_OBSERVER_TEST
 static ULONG observer_wait_leases;
@@ -2703,15 +2597,12 @@ static void receipt_observation_end(CUIS_CLIENT *client)
 typedef struct cuis_session_wait {
     CUIS_CLIENT *client;
     ULONG events, minimum, start, timer_start, duration;
-#if CONF_WITH_CUIS_POLL
     CUIS_WINDOW *window;
     ULONG window_events;
-#endif
     BOOL resumed_button;
     UQUAD resume_policy;
     CUIS_INPUT_WAIT *input;
     UQUAD operation;
-    KSCHED_CLEANUP_SCOPE cleanup;
     KPROC *owner;
     PROCESS_OBSERVER *observers[CUIS_PROCESS_WAIT_MAX];
     ULONG observer_count;
@@ -2823,9 +2714,7 @@ static void sample_input_waits(void)
         if (client->button_resume_active) sample_input(client,&client->button_resume,FALSE);
         if (client->input_wait) sample_input(client,client->input_wait,FALSE);
     }
-#if CONF_WITH_CUIS_POLL
     fpoll_notify();
-#endif
 }
 
 static BOOL notices_ready(CUIS_CLIENT *client)
@@ -2845,14 +2734,12 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
     if (wait->client->retired) return 0;
     if ((wait->events & CUIS_READY_TIMER) && (ULONG)(cuis_input_ticks() - wait->timer_start) >= wait->duration)
         result |= CUIS_READY_TIMER;
-#if CONF_WITH_CUIS_POLL
     if (wait->window) {
         control = wait->window;
         if (window_ready(control,wait->window_events))
             result |= CUIS_READY_CONTROL;
         return result;
     }
-#endif
     if (wait->events & CUIS_READY_INPUT) {
         sample_input(wait->client, wait->input, FALSE);
         result |= wait->input->ready;
@@ -2910,10 +2797,8 @@ static BOOL resume_adoption_invalid(CUIS_SESSION_WAIT_STATE *wait)
 static LONG session_input_error(CUIS_SESSION_WAIT_STATE *wait)
 {
     CUIS_CLIENT *client = wait->client;
-#if CONF_WITH_CUIS_POLL
     if (wait->window && (wait->window->retired || !wait->window->visible ||
         (wait->window_events == CUIS_EVENT_KEY && focus_window != wait->window))) return EACCDN;
-#endif
     if (resume_adoption_invalid(wait)) return EAGAIN;
     if (!(wait->events & CUIS_READY_BUTTON)) return E_OK;
     if (client->history_exhausted || wait->input->history_read == BUTTON_HISTORY_GAP ||
@@ -2922,15 +2807,6 @@ static LONG session_input_error(CUIS_SESSION_WAIT_STATE *wait)
         return ERANGE;
     return E_OK;
 }
-#if !CONF_WITH_CUIS_POLL || CONF_WITH_CUIS_OBSERVER_TEST
-static BOOL session_wait_ready(void *argument)
-{
-    CUIS_SESSION_WAIT_STATE *wait = argument;
-    return wait->client->retired || session_input_error(wait) || session_ready(wait) != 0;
-}
-static BOOL session_poll_ready(void *argument) { (void)argument; return TRUE; }
-
-#endif
 
 /* Only the matching admitted operation may unpublish the sampler. Its client
  * reference owns the sampler storage even after SESSION_END drops the registry.
@@ -2956,29 +2832,11 @@ static void release_session_wait(CUIS_SESSION_WAIT_STATE *wait)
         process_observer_release(&wait->observers[--wait->observer_count]);
     }
     if (wait->receipt_observing) receipt_observation_end(client);
-#if CONF_WITH_CUIS_POLL
     if (wait->window) window_put(wait->window);
-#endif
     if (client) client_put(client);
     if (wait->owner) kproc_release(wait->owner);
 }
 
-#if !CONF_WITH_CUIS_POLL || CONF_WITH_CUIS_OBSERVER_TEST
-static LONG finish_session_wait(CUIS_SESSION_WAIT_STATE *wait, UQUAD flags, LONG result, BOOL cancel)
-{
-    unpublish_session_wait(wait);
-    cuis_input_unlock(flags);
-    release_session_wait(wait);
-    ksched_cleanup_end(&wait->cleanup);
-#if CONF_WITH_MULTITHREADING
-    if (cancel) ksched_cancel_point();
-#else
-    (void)cancel;
-#endif
-    return result;
-}
-
-#endif
 
 /* The sole consumer boundary for the existing normal/resume/live views.
  * IRQ sampling only observes; cache prefixes and checkpoint ownership change
@@ -3128,106 +2986,6 @@ static void activate_session_wait(CUIS_SESSION_WAIT_STATE *wait)
     }
 }
 
-#if !CONF_WITH_CUIS_POLL || CONF_WITH_CUIS_OBSERVER_TEST
-/* Stream/notice checks do not consume data. Input completion captures a
- * key and predicate snapshot; one timer start survives all wakeups. No GEM
- * event masks or header formats cross this native scalar interface. */
-LONG cuis_session_wait(UQUAD handle, UQUAD minimum, UQUAD events, UQUAD milliseconds,
-                       UQUAD observer_address, UQUAD observer_count)
-{
-    CUIS_CLIENT *client;
-    CUIS_SESSION_WAIT_STATE wait={0};
-    UQUAD flags;
-    LONG ready;
-    ULONG handles[CUIS_PROCESS_WAIT_MAX];
-    BOOL explicit_observers=observer_count!=0;
-    if (handle > 0x7fffffffULL || !events || events > CUIS_READY_ALL ||
-        ((events & CUIS_READY_STREAM) && (!minimum || minimum > CUIS_STREAM_MAX)) ||
-        ((events & CUIS_READY_TIMER) && milliseconds > 0xffffffffULL)) return EINVAL;
-    if (observer_count>CUIS_PROCESS_WAIT_MAX || (!observer_count && observer_address) ||
-        (observer_count && !(events & CUIS_READY_CHILD))) return EINVAL;
-    if (observer_count && (!observer_address || observer_address>0xffffffffULL ||
-        observer_count*4 > 0x100000000ULL-observer_address)) return EIMBA;
-    if (observer_count && (observer_address & 3)) return EINVAL;
-    ksched_cleanup_begin(&wait.cleanup);
-    if (events & CUIS_READY_CHILD) wait.owner=kproc_retain(run);
-    flags = cuis_input_lock();
-    client = (events & CUIS_READY_CHILD) ? owned_client(handle):*find_owner(run);
-    if (client && client->handle!=handle) client=NULL;
-    if ((events & CUIS_READY_CHILD) && (!wait.owner || !client || client->process!=wait.owner))
-        return finish_session_wait(&wait,flags,EACCDN,FALSE);
-    if (!client || !client_get(client)) return finish_session_wait(&wait,flags,EACCDN,FALSE);
-    wait.client = client;
-    if (explicit_observers) {
-        cuis_input_unlock(flags);
-        ready = kproc_copy_from_user_checked(handles,observer_address,(ULONG)observer_count*4);
-        flags = cuis_input_lock();
-        if (ready) return finish_session_wait(&wait,flags,ready,FALSE);
-    }
-    ready = prepare_session_wait(&wait,minimum,events,milliseconds,handles,observer_count,&flags);
-    if (ready) return finish_session_wait(&wait,flags,ready,ksched_cancellation_pending());
-    activate_session_wait(&wait);
-#if CONF_WITH_CUIS_OBSERVER_TEST && CONF_WITH_X86_64_MEMTEST
-    if (wait.receipt_observing) {
-        extern void x86_64_memtest_observer_wait_admitted(void);
-        cuis_input_unlock(flags);
-        x86_64_memtest_observer_wait_admitted();
-        flags=cuis_input_lock();
-    }
-#endif
-    if ((events & CUIS_READY_TIMER) && !milliseconds && !(session_ready(&wait) & ~CUIS_READY_TIMER)) {
-        /* A zero timer poll also gives cooperative peers one opportunity,
-         * unless a requested source was already ready at the initial check. */
-        KSCHED_WAIT_RESULT result = ksched_wait_cancelable(session_poll_ready,NULL);
-        if (result == KSCHED_WAIT_CANCELLED) return finish_session_wait(&wait,flags,EACCDN,TRUE);
-        if (result == KSCHED_WAIT_UNMANAGED) {
-            cuis_input_unlock(flags);
-            ksched_yield();
-            flags = cuis_input_lock();
-        }
-    }
-    for (;;) {
-        /* Cancellation wins until the non-yielding commit. Cleanup unpublishes
-         * both operation identities before putting storage/restoring IRQs. */
-        if (ksched_cancellation_pending()) return finish_session_wait(&wait,flags,EACCDN,TRUE);
-        if (client->retired) return finish_session_wait(&wait,flags,EACCDN,FALSE);
-        { LONG error = session_input_error(&wait); if (error) return finish_session_wait(&wait,flags,error,FALSE); }
-        ready = session_ready(&wait);
-        if (ready) {
-            if (client->wait_operation != wait.operation) return finish_session_wait(&wait,flags,EACCDN,FALSE);
-            if (events & CUIS_READY_INPUT) {
-                LONG error = commit_session_input(&wait,ready);
-                if (error) return finish_session_wait(&wait,flags,error,FALSE);
-                client->input_result[0] = 0;
-                if (ready & CUIS_READY_KEY) {
-                    if (keyboard_owner == client || (!focus_window &&
-                        (windowless_focus ? windowless_focus : background_front ? background_front : surface_owner) == client)) {
-                        client->input_result[0] = client->keys[client->key_head];
-                        client->key_head = (client->key_head + 1) % CUIS_KEY_CAPACITY;
-                        client->key_count--;
-                    } else {
-                        client->input_result[0] = focus_window->keys[focus_window->key_head];
-                        focus_window->key_head = (focus_window->key_head + 1) % CUIS_KEY_CAPACITY;
-                        focus_window->key_count--;
-                    }
-                }
-                /* A per-call cap must not reduce a completed click count.
-                 * Queued edges belong to newer input, not this snapshot. */
-                if ((ready & CUIS_READY_BUTTON) && wait.input->buttons == pointer_buttons &&
-                    !client->edge_count && wait.input->count > client->recent_count) {
-                    client->recent_buttons = pointer_buttons; client->recent_count = wait.input->count;
-                }
-                client->input_result[1] = ready & CUIS_READY_BUTTON ? wait.input->count : 0;
-                client->input_result[2] = wait.input->x; client->input_result[3] = wait.input->y;
-                client->input_result[4] = (wait.input->buttons & 0xffff) | ((wait.input->modifiers & 0xffff) << 16);
-            }
-            return finish_session_wait(&wait,flags,ready,FALSE);
-        }
-        if (cancelable_wait(session_wait_ready,&wait)) return finish_session_wait(&wait,flags,EACCDN,TRUE);
-    }
-}
-
-#endif
 
 static void configure_rect(CUIS_CLIENT *client, ULONG index, const CUIS_INPUT_RECTANGLE *rect)
 {
@@ -3250,7 +3008,6 @@ static void configure_button(CUIS_CLIENT *client, ULONG mask, ULONG state, ULONG
     filter->invert = invert;
 }
 
-#if CONF_WITH_CUIS_POLL
 static CUIS_SESSION_WAIT_STATE *detach_endpoint_wait(CUIS_CLIENT *client)
 {
     CUIS_SESSION_WAIT_STATE *wait = client->poll_wait;
@@ -3513,54 +3270,27 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
 #endif
     return result;
 }
-#endif
 
-/* Rectangle slot in bit zero, leave predicate in bit one. All geometry
- * arguments are signed LONG scalars; no userspace request structures. */
-LONG cuis_input_config(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e)
+LONG cuis_input_interval(UQUAD session, UQUAD interval, UQUAD set, UQUAD c, UQUAD d, UQUAD e)
 {
     CUIS_CLIENT *client;
-    CUIS_INPUT_RECTANGLE rect;
-    UQUAD flags, outputs[5];
-    LONG values[5];
-    ULONG i;
-    if (session > 0x7fffffffULL) return EINVAL;
-    if (function == CUIS_INPUT_RECT) {
-        if (a > 3 || b != (UQUAD)(QUAD)(LONG)b || c != (UQUAD)(QUAD)(LONG)c ||
-            d != (UQUAD)(QUAD)(LONG)d || e != (UQUAD)(QUAD)(LONG)e) return EINVAL;
-        rect.x = (LONG)b; rect.y = (LONG)c; rect.width = (LONG)d; rect.height = (LONG)e;
-        rect.leave = (a & 2) != 0;
-    } else if (function == CUIS_INPUT_BUTTON) {
-        if (a > 0xffff || b > 0xffff || c > 255 || d > 1 || e) return EINVAL;
-    } else if (function == CUIS_INPUT_INTERVAL) {
-        if (b > 1 || (b && (!a || a > 5000)) || c || d || e) return EINVAL;
-    } else if (function != CUIS_INPUT_RESULT) return EINVFN;
+    UQUAD flags;
+    if (session > 0x7fffffffULL || set > 1 || (set && (!interval || interval > 5000)) || c || d || e)
+        return EINVAL;
     flags = cuis_input_lock();
     client = *find_owner(run);
-    if (!client || client->handle != session) { cuis_input_unlock(flags); return EACCDN; }
-    if (function == CUIS_INPUT_RECT) {
-        configure_rect(client,a & 1,&rect);
-    } else if (function == CUIS_INPUT_BUTTON) {
-        configure_button(client,a,b,c,d);
-    } else if (function == CUIS_INPUT_INTERVAL) {
-        if (b && input_interval != (ULONG)a) {
-            CUIS_CLIENT *peer;
-            for (peer = clients; peer; peer = peer->next) button_history_policy(peer);
-            input_interval = (ULONG)a;
-        }
-        i = input_interval;
-        cuis_input_unlock(flags); return (LONG)i;
-    } else {
-        memcpy(values, client->input_result, sizeof(values));
+    if (!client || client->handle != session) {
         cuis_input_unlock(flags);
-        outputs[0] = a; outputs[1] = b; outputs[2] = c; outputs[3] = d; outputs[4] = e;
-        for (i = 0; i < 5; i++)
-            if (!kproc_validate_user_write(outputs[i], sizeof(LONG))) return EIMBA;
-        for (i = 0; i < 5; i++)
-            if (!kproc_copy_to_user(outputs[i], &values[i], sizeof(LONG))) return EIMBA;
-        return E_OK;
+        return EACCDN;
     }
-    cuis_input_unlock(flags); return E_OK;
+    if (set && input_interval != (ULONG)interval) {
+        CUIS_CLIENT *peer;
+        for (peer = clients; peer; peer = peer->next) button_history_policy(peer);
+        input_interval = (ULONG)interval;
+    }
+    interval = input_interval;
+    cuis_input_unlock(flags);
+    return (LONG)interval;
 }
 
 LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD modifiers)
@@ -3785,18 +3515,6 @@ static CUIS_WINDOW *input_window(UQUAD handle)
     for (window = client->windows; window && window->handle != handle; window = window->next) ;
     return window;
 }
-#if !CONF_WITH_CUIS_POLL
-LONG cuis_event_service(UQUAD handle, UQUAD events, UQUAD timeout)
-{
-    CUIS_WINDOW *window;
-    if (handle > 0x7fffffffULL || !events ||
-        (events & ~(UQUAD)(CUIS_EVENT_KEY | CUIS_EVENT_POINTER | CUIS_EVENT_REDRAW | CUIS_EVENT_CONTROL))) return EINVAL;
-    window = input_window(handle);
-    if (!window) return EACCDN;
-    refresh_pointer_bounds();
-    return wait_events(*find_owner(run), window, (ULONG)events, timeout);
-}
-#endif
 LONG cuis_control_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD changed)
 {
     CUIS_WINDOW *window;

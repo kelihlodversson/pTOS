@@ -617,7 +617,7 @@ UQUAD kproc_exec_close_sequence(const KPROC *owner)
 void kproc_publish_exec_close(KPROC *owner)
 {
     ksched_wake_sequence(&owner->exec_closes);
-#if CONF_WITH_CUIS_POLL
+#if CONF_WITH_CUIS
     fpoll_notify();
 #endif
 }
@@ -805,7 +805,7 @@ static void kproc_publish_observers_owned(KPROC *process)
     }
     __asm__ volatile ("" : : : "memory");
     process->observer_ready = TRUE;
-#if CONF_WITH_CUIS_POLL
+#if CONF_WITH_CUIS
     fpoll_notify();
 #endif
 }

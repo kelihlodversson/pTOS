@@ -5,7 +5,7 @@
 #include "cuis_region.h"
 #include "../include/cuis.h"
 LONG cuis_surface_service(ULONG function, UQUAD session, UQUAD argument);
-LONG cuis_input_config(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e);
+LONG cuis_input_interval(UQUAD session, UQUAD interval, UQUAD set, UQUAD c, UQUAD d, UQUAD e);
 LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
 LONG cuis_stack_service(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e);
 LONG cuis_window_at(UQUAD x, UQUAD y);
@@ -35,8 +35,6 @@ BOOL cuis_keyboard_event(ULONG key);
 BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *x, LONG *y);
 void cuis_mouse_packet(SBYTE *packet);
 LONG cuis_control_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD changed);
-LONG cuis_event_service(UQUAD handle, UQUAD events, UQUAD timeout);
-LONG cuis_delay_service(UQUAD handle, UQUAD milliseconds);
 LONG cuis_directory_service(ULONG function, UQUAD a, UQUAD b, UQUAD c);
 LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD peer, UQUAD address, UQUAD bytes);
 LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD peer, UQUAD field, UQUAD address, UQUAD bytes);
@@ -47,14 +45,10 @@ LONG cuis_stream_service(ULONG function, UQUAD handle, UQUAD buffer, UQUAD lengt
 #if CONF_WITH_CUIS_OBSERVER_TEST
 ULONG cuis_observer_test_leases(void); /* Prototype ownership diagnostics only. */
 #endif
-LONG cuis_session_wait(UQUAD handle, UQUAD minimum, UQUAD events, UQUAD milliseconds,
-                       UQUAD observers, UQUAD count);
 LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD modifiers);
 void cuis_process_exit(PD *owner);
-#if CONF_WITH_CUIS_POLL
 LONG cuis_endpoint_fd(UQUAD session, UQUAD action);
 void cuis_thread_exit(ULONG tid);
-#endif
 #if CONF_WITH_EXEC_REPLACE
 void cuis_exec_rekey(PD *old, PD *new); /* Pexec(200) commit */
 #endif

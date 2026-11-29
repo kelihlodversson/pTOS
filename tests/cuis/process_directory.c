@@ -1,4 +1,8 @@
 /* Real FAT directory setup: retain references and leave the caller untouched. */
+#include "emutos.h"
+/* Direct FAT supports PROCESS directory staging on multithreaded builds. */
+#undef CONF_WITH_MULTITHREADING
+#define CONF_WITH_MULTITHREADING 1
 #define BIOSBIND_H
 #define Mediach(drive) ((void)(drive), 0L)
 #define Drvmap() 0L
