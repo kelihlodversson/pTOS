@@ -3291,12 +3291,13 @@ void cuis_thread_exit(ULONG tid)
     }
 }
 
-static void endpoint_check_at(UQUAD *next_tick, ULONG start, ULONG duration)
+static void endpoint_check_at(UQUAD *next_tick, LONG *level, ULONG start, ULONG duration)
 {
     ULONG elapsed = cuis_input_ticks() - start;
     UQUAD now = fpoll_now(), tick = now + (elapsed < duration ? duration-elapsed : 0);
-    if (!*next_tick || tick-now < *next_tick-now)
-        *next_tick = tick ? tick : 1;
+    if (!(*level & FS_READY_RESAMPLE) || tick-now < *next_tick-now)
+        *next_tick = tick;
+    *level |= FS_READY_RESAMPLE;
 }
 
 static long _cdecl endpoint_level(const FILEPTR *file, UWORD events, UQUAD *next_tick)
@@ -3317,11 +3318,11 @@ static long _cdecl endpoint_level(const FILEPTR *file, UWORD events, UQUAD *next
             else if (ready) result = FS_READY_READ;
             else {
                 if (wait->events & CUIS_READY_TIMER)
-                    endpoint_check_at(next_tick,wait->timer_start,wait->duration);
+                    endpoint_check_at(next_tick,&result,wait->timer_start,wait->duration);
                 if (wait->input->tracking)
-                    endpoint_check_at(next_tick,wait->input->start,wait->input->duration);
+                    endpoint_check_at(next_tick,&result,wait->input->start,wait->input->duration);
                 else if (wait->events & CUIS_READY_SERVICE)
-                    endpoint_check_at(next_tick,wait->start,2);
+                    endpoint_check_at(next_tick,&result,wait->start,2);
             }
         }
     }
@@ -3498,6 +3499,8 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
         activate_session_wait(wait);
         client->poll_wait = wait;
         client->poll_tid = tid;
+        /* XFS already holds the output mapping. All remaining ARM work is
+         * non-yielding, so that lease stays valid through generation copyout. */
         request->generation = wait->operation;
         request->initial_events = session_ready(wait);
         wait = NULL;

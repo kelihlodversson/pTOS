@@ -1219,6 +1219,10 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
         if(owned) xfs_release_directory(&dir);
         return EACCDN;
     }
+    if (table && address == kproc_get_dta(process)) {
+        rc = kproc_search_xfs_admit(table->owner,address);
+        if (rc) { xfs_release_directory(&dir); return rc; }
+    }
 #endif
     /* a new Fsfirst() on a DTA that already has a search running (common
      * - callers rarely exhaust a search before starting another) must

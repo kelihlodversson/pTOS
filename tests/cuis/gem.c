@@ -139,6 +139,13 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
 
     request.generation = request.initial_events = 0;
     request.events = CUIS_READY_TIMER;
+    request.milliseconds = 0xffffffffUL;
+    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0 && !request.initial_events);
+    GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,1,0,0) == 0);
+    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request.generation,CUIS_FD_DISARM,0) == 0);
+
+    request.generation = request.initial_events = 0;
+    request.events = CUIS_READY_TIMER;
     request.milliseconds = 15;
     GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0);
     GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,1,0xffffffffUL,0xffffffffUL) == 1);

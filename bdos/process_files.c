@@ -494,11 +494,13 @@ void process_files_retire_private(PD *pd)
     WORD descriptor;
 
     for (descriptor = NUMSTD; descriptor < NUMHANDLES; descriptor++) {
-        FS_HANDLE current;
+        WORD backend;
+        UQUAD incarnation;
         FS_CLOSE_REPORT close;
 
-        if (fs_handle_lookup(descriptor,&current) == E_OK && !current.bios &&
-            current.slot->f_process_private)
+        if (process_files_resolve(pd,descriptor,&backend,&incarnation) == E_OK &&
+            backend >= NUMSTD && sft[backend-NUMSTD].f_incarnation == incarnation &&
+            sft[backend-NUMSTD].f_process_private)
             process_files_close(pd,descriptor,TRUE,&close);
     }
 }

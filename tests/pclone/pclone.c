@@ -1198,16 +1198,23 @@ static long native_cuis6(unsigned fn, unsigned long long a, unsigned long long b
     return (long)ax;
 }
 #if defined(TEST_WITH_CUIS_POLL)
-static long native_poll_interest(long session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
+static long native_poll_arm(long session, CUIS_POLL_REQUEST *request)
 {
     long fd=native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE);
     long result;
-    PTOS_POLLFD descriptor;
 
     if (fd<0) return fd;
     request->size=sizeof(*request);
     result=Fcntl(fd,(long)(uintptr_t)request,CUIS_FD_ARM);
-    if (result<0) return result;
+    return result<0?result:fd;
+}
+
+static long native_poll_interest(long session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
+{
+    long fd=native_poll_arm(session,request), result;
+    PTOS_POLLFD descriptor;
+
+    if (fd<0) return fd;
     descriptor=(PTOS_POLLFD){fd,PTOS_POLLIN,0};
     if (!request->window_events && (request->events & CUIS_READY_TIMER) &&
         !request->milliseconds && !(request->initial_events & ~CUIS_READY_TIMER))
@@ -1896,6 +1903,27 @@ out:
 
 #endif
 static void group_nested(void *arg);
+#if defined(TEST_WITH_CUIS_POLL)
+static long group_zero_timer_after_poll(void)
+{
+    CUIS_POLL_REQUEST request={0};
+    CUIS_POLL_RESULT event;
+    PTOS_POLLFD descriptor;
+    long fd;
+
+    request.events=CUIS_READY_KEY|CUIS_READY_TIMER;
+    fd=native_poll_arm(group.session,&request);
+    if (fd<0) return fd;
+    descriptor=(PTOS_POLLFD){fd,PTOS_POLLIN,0};
+    if (trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,1,0,0)!=1 ||
+        descriptor.revents!=PTOS_POLLIN) return -1;
+    /* Zero time is immediately ready. Stop between its non-consuming poll
+     * and the record read so the peer can retire the endpoint precisely. */
+    group.wait_entering=1;
+    while (group.wait_entering==1 && !group.error) (void)Syield();
+    return Fread(fd,sizeof(event),&event);
+}
+#endif
 static void group_target(void *arg)
 {
     (void)arg; group_ready_bit(1);
@@ -1904,7 +1932,16 @@ static void group_target(void *arg)
         long rc;
         group.session=native_cuis(0,0,0);
         if (group.session<0) group.error=1;
-        if (group.mode>=10) {group.wait_entering=1;rc=native_session_wait(group.session,0,group.mode==13?CUIS_READY_BUTTON:group.mode==10?CUIS_READY_KEY:CUIS_READY_KEY|CUIS_READY_TIMER,group.mode==12?100:0,0,0,NULL);}
+#if defined(TEST_WITH_CUIS_POLL)
+        if (group.mode==11) rc=group_zero_timer_after_poll();
+        else
+#endif
+        if (group.mode>=10) {
+            group.wait_entering=1;
+            rc=native_session_wait(group.session,0,group.mode==13?CUIS_READY_BUTTON:
+                                   group.mode==10?CUIS_READY_KEY:CUIS_READY_KEY|CUIS_READY_TIMER,
+                                   group.mode==12?100:0,0,0,NULL);
+        }
         else if (group.mode==5) {group.wait_entering=1;rc=native_session_wait(group.session,0,CUIS_READY_TIMER,3600000UL,0,0,NULL); }
         else if (group.mode==7 || group.mode==8) {
             group.window=group_window(3,1,1,32,32,0);
@@ -1976,6 +2013,13 @@ static void group_killer(void *arg)
     if (!group.mode) { for (;;) (void)Syield(); }
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
 #if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
+#if defined(TEST_WITH_CUIS_POLL)
+    if (group.mode==11) {
+        /* This case uses a userspace gate after poll has already returned. */
+        while (!group.wait_entering && !group.returned) (void)Syield();
+        if (!group.wait_entering) group.error=2;
+    } else
+#endif
     if(group.mode>=5 && !group_wait_admitted())group.error=2;
     if(group.mode==12) {
         int32_t fault_status=0;
@@ -1983,6 +2027,9 @@ static void group_killer(void *arg)
          * Join that exact sibling before sending the cancellation request. */
         if(join_tid(group.joiner,&fault_status)!=0 || fault_status!=65535L)group.error=3;
     }
+#endif
+#if defined(TEST_WITH_CUIS_POLL) && !(defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST))
+    if (group.mode==11) while (!group.wait_entering && !group.returned) (void)Syield();
 #endif
     if (group.mode==8 || group.mode==9 || group.mode==10 || group.mode==11) {
         if (group.mode>=10 && native_session_wait(group.session,0,CUIS_READY_KEY|CUIS_READY_TIMER,0,0,0,NULL)!=-36L) group.error=1;
@@ -1996,6 +2043,9 @@ static void group_killer(void *arg)
             if (replacement<=group.session) group.error=1;
             if (group.mode>=10 && native_session_wait(replacement,0,CUIS_READY_TIMER,0,0,0,NULL)!=CUIS_READY_TIMER) group.error=1;
         }
+#if defined(TEST_WITH_CUIS_POLL)
+        if (group.mode==11) group.wait_entering=2;
+#endif
         while (!group.wait_done && !group.returned) (void)Syield();
     }
 #endif

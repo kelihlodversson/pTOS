@@ -451,6 +451,7 @@ typedef struct fs_handle {
 #define FS_READY_PRIORITY 0x04
 #define FS_READY_ERROR    0x08
 #define FS_READY_HANGUP   0x10
+#define FS_READY_RESAMPLE 0x20 /* The provider supplied an absolute tick. */
 
 #if CONF_WITH_USER_ASPACE
 /* Retain an admitted file for I/O or readiness across callback boundaries.

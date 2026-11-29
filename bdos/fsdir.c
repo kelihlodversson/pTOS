@@ -320,10 +320,6 @@ static LONG search_body(PD *process,PROCESS_FILES *table,char *name,WORD attr,
         else if(!kproc_dta_restore_to(process,address,dta)) return ENMFIL;
     }
 #if CONF_WITH_XFS
-    if (first && header && table) {
-        result = kproc_search_xfs_admit(table->owner,address);
-        if (result) return result;
-    }
     result=first?xfs_do_sfirst_to(name,attr,address,dta):xfs_do_snext_to(address,dta);
 #else
     result=first?fat_sfirst_path_to(name,attr,address,dta):fat_snext_path_at(dta);

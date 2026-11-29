@@ -145,7 +145,8 @@ static UWORD poll_revents(const PTOS_POLLFD *fd, const POLL_REFERENCE *reference
         UQUAD next = 0;
 
         ready = DISK_CALL(fs_reference_ready_at(&reference->file, events, &next));
-        if (next && (!wait->provider || deadline_reached(wait->provider_tick, next))) {
+        if (ready >= 0 && (ready & FS_READY_RESAMPLE) &&
+            (!wait->provider || deadline_reached(wait->provider_tick, next))) {
             wait->provider_tick = next;
             wait->provider = TRUE;
         }

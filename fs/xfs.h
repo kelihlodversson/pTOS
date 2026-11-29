@@ -39,8 +39,8 @@ struct ptos_xfs_extensions {
     long _cdecl (*attrib_by_name)(fcookie *, const char *, BOOL set, UWORD *);
     /* A native directory walk resolves the entire GEMDOS path. */
     long _cdecl (*lookup_directory)(fcookie *, const char *, fcookie *);
-    /* As ready(), with an optional next sample on the Fpoll clock. Zero
-     * uses producer notifications only. The hook never blocks or consumes. */
+    /* As ready(), also return FS_READY_RESAMPLE when supplying the next
+     * sample's absolute Fpoll tick. The hook never blocks or consumes. */
     long _cdecl (*ready_at)(const FILEPTR *, UWORD events, UQUAD *next_tick);
 };
 
