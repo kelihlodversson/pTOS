@@ -93,6 +93,7 @@ static void test_signal_kill(void)
     long stack = Malloc(RUNNABLE_STACK_SIZE);
     int32_t child = 0;
     long status, expected;
+    unsigned turn;
 
     ptest_assert_msg(stack > 0, "allocate a stack for the preempted process");
     if (stack <= 0)
@@ -100,13 +101,21 @@ static void test_signal_kill(void)
     signal_spinner_started = signal_spinner_release = 0;
     if (launch_entry(signal_spin, CLONE_VM, (void *)stack, &child, NULL) > 0) {
         expected = ((long)child << 16) | (MINT_SIGKILL << 8);
-        ptest_assert_msg(poll64(NULL, 0, 60) == 0 && signal_spinner_started,
+        for (turn = 0; turn < 40 && !signal_spinner_started; turn++)
+            if (poll64(NULL, 0, 50)) break;
+        ptest_assert_msg(signal_spinner_started,
                          "observe a preempted compute-only PROCESS");
-        ptest_assert_msg(Psignal(MINT_SIGKILL, MINT_SIG_IGN) == -36 &&
-                         Pkill(child, MINT_SIGKILL) == 0,
-                         "SIGKILL cannot be ignored or masked");
-        poll64(NULL, 0, 60);
-        status = Pwaitpid(child, 1, 0);
+        ptest_assert_msg(Psignal(MINT_SIGKILL, MINT_SIG_IGN) == -36,
+                         "SIGKILL cannot be ignored");
+        ptest_assert_msg(Pkill(child, MINT_SIGKILL) == 0,
+                         "send SIGKILL while the child is in its compute loop");
+        /* Completion may lag dispatch and teardown. Keep the spinner in
+         * user code until completion or the bounded test fallback. */
+        status = 0;
+        for (turn = 0; turn < 40; turn++) {
+            status = Pwaitpid(child, 1, 0);
+            if (status || poll64(NULL, 0, 50)) break;
+        }
         signal_spinner_release = 1;
         if (status == 0)
             Pwaitpid(child, 0, 0);
@@ -170,7 +179,7 @@ static void test_signals(void)
                      "stray Psigreturn cannot restore a user image");
     action.handler = (unsigned long)catch_signal;
     action.mask = 1UL << MINT_SIGUSR2;
-    action.flags = MINT_SA_RESETHAND;
+    action.flags = MINT_SA_RESETHAND | MINT_SA_NODEFER;
     caught_signals = last_signal = 0;
     ptest_assert_msg(Psigaction(MINT_SIGUSR1, &action, &previous) == 0 &&
                      previous.handler == MINT_SIG_DFL && previous.mask == 0 &&
@@ -183,8 +192,9 @@ static void test_signals(void)
                      Psigpending() == 0 && Psigsetmask(0) == (long)usr1,
                      "Psigpause delivers with the temporary mask and restores the original mask");
     ptest_assert_msg(Psigaction(MINT_SIGUSR1, 0, &previous) == 0 &&
-                     previous.handler == MINT_SIG_DFL && previous.flags == 0,
-                     "one-shot disposition resets before entering the handler");
+                     previous.handler == MINT_SIG_DFL && previous.mask == action.mask &&
+                     previous.flags == MINT_SA_NODEFER,
+                     "one-shot disposition resets the handler and preserves the other action fields");
 
 #if defined(TEST_WITH_FPIPE)
     {

@@ -462,8 +462,10 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
         if (!ignored(&action, signal))
             break;
     }
-    if (signals->actions && (action.flags & MINT_SA_RESETHAND))
-        memset(&signals->actions[signal], 0, sizeof(action));
+    if (signals->actions && (action.flags & MINT_SA_RESETHAND)) {
+        signals->actions[signal].handler = MINT_SIG_DFL;
+        signals->actions[signal].flags &= ~MINT_SA_RESETHAND;
+    }
     state->suspended = FALSE;
     if (action.handler != MINT_SIG_DFL) {
         state->mask = (state->mask | action.mask |
