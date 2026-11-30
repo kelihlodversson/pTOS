@@ -35,6 +35,50 @@ static void signal_broken_writer(void *argument)
 }
 #endif
 
+#if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_FPOLL_TIME64)
+static volatile int signal_spinner_started, signal_spinner_release;
+
+static void signal_spin(void *argument)
+{
+    (void)argument;
+    Psigblock(1UL << MINT_SIGKILL);
+    signal_spinner_started = 1;
+    while (!signal_spinner_release)
+        ;
+    Pterm(92);
+}
+
+static void test_signal_kill(void)
+{
+    long stack = Malloc(RUNNABLE_STACK_SIZE);
+    int32_t child = 0;
+    long status, expected;
+
+    ptest_assert_msg(stack > 0, "allocate a stack for the preempted process");
+    if (stack <= 0)
+        return;
+    signal_spinner_started = signal_spinner_release = 0;
+    if (launch_entry(signal_spin, CLONE_VM, (void *)stack, &child, NULL) > 0) {
+        expected = ((long)child << 16) | (MINT_SIGKILL << 8);
+        ptest_assert_msg(poll64(NULL, 0, 60) == 0 && signal_spinner_started,
+                         "observe a preempted compute-only PROCESS");
+        ptest_assert_msg(Psignal(MINT_SIGKILL, MINT_SIG_IGN) == -36 &&
+                         Pkill(child, MINT_SIGKILL) == 0,
+                         "SIGKILL cannot be ignored or masked");
+        poll64(NULL, 0, 60);
+        status = Pwaitpid(child, 1, 0);
+        signal_spinner_release = 1;
+        if (status == 0)
+            Pwaitpid(child, 0, 0);
+        ptest_assert_msg(status == expected,
+                         "SIGKILL reaches a compute-only preempted process without another syscall");
+    } else {
+        ptest_fail("launch the compute-only signal target");
+    }
+    ptest_assert_msg(Mfree((void *)stack) == 0, "release the killed process's stack");
+}
+#endif
+
 static void test_signals(void)
 {
     static const unsigned long usr1 = 1UL << MINT_SIGUSR1;
@@ -115,6 +159,9 @@ static void test_signals(void)
                              "signal death and return both release the user stack");
         }
     }
+#endif
+#if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_FPOLL_TIME64)
+    test_signal_kill();
 #endif
     ptest_pass();
     if (ptest_failures() == failures)
