@@ -204,6 +204,8 @@ void x86_64_irq_restore_user_segments(const X86_IRQ_CONTROLS *c)
 
 #if CONF_WITH_SAVED_RETURN
 #include "../../../bdos/syscall_return.h"
+#include "../../../bdos/ksignal.h"
+#include "ksched.h"
 #include "../../../bdos/kproc.h"
 #include "string.h"
 extern PD *run;
@@ -213,11 +215,9 @@ static UQUAD return_read_msr(ULONG msr)
     __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
     return ((UQUAD)hi << 32) | lo;
 }
-static LONG return_probe(x86_64_trap_frame_t *f)
+static void capture_syscall_user(X32_THREAD_ENTRY_IMAGE *u, const x86_64_trap_frame_t *f)
 {
-    SYSCALL_RETURN saved;
-    X32_THREAD_ENTRY_IMAGE *u = &saved.user;
-    bzero(&saved, sizeof(saved));
+    bzero(u, sizeof(*u));
     u->rax=f->rax; u->rbx=f->rbx; u->rcx=f->rcx; u->rdx=f->rdx;
     u->rsi=f->rsi; u->rdi=f->rdi; u->rbp=f->rbp;
     u->r8=f->r8; u->r9=f->r9; u->r10=f->r10; u->r11=f->r11;
@@ -230,6 +230,13 @@ static LONG return_probe(x86_64_trap_frame_t *f)
     u->fs_base=return_read_msr(0xc0000100);
     u->gs_base=return_read_msr(0xc0000102); /* user half while SWAPGS is active */
     memcpy(u->fpu, (const UBYTE *)f - 512, 512);
+}
+static LONG return_probe(x86_64_trap_frame_t *f)
+{
+    SYSCALL_RETURN saved;
+    X32_THREAD_ENTRY_IMAGE *u = &saved.user;
+    bzero(&saved, sizeof(saved));
+    capture_syscall_user(u, f);
     saved.mappings.entry=u->rip;
     /* The checked resident window is the least the continuation needs:
      * SYSCALL needs no user-stack bytes above RSP, so it ends at RSP
@@ -252,10 +259,46 @@ static LONG return_probe(x86_64_trap_frame_t *f)
 }
 #endif
 
+#if CONF_WITH_SIGNALS
+BOOL ksignal_backend_ready(void)
+{
+    return TRUE;
+}
+
+static void signal_syscall_return(x86_64_trap_frame_t *f, BOOL returning)
+{
+    SYSCALL_USER_IMAGE image;
+    VADDR handler, stack, bridge;
+    ULONG signal;
+
+    if (returning && f->rax == E_OK && f->rcx < USER_VA_LIMIT &&
+        ksignal_restore((VADDR)f->rcx, &image)) {
+        f->rax=image.rax; f->rbx=image.rbx; f->rdx=image.rdx; f->rsi=image.rsi;
+        f->rdi=image.rdi; f->rbp=image.rbp; f->r8=image.r8; f->r9=image.r9;
+        f->r10=image.r10; f->r12=image.r12; f->r13=image.r13; f->r14=image.r14;
+        f->r15=image.r15; f->rcx=image.rip; f->r11=image.rflags;
+        x86_64_set_saved_user_rsp(image.rsp);
+        memcpy((UBYTE *)f - 512, image.fpu, 512);
+    }
+    if (!ksignal_pending(ksched_exit_thread(run)))
+        return;
+    capture_syscall_user(&image, f);
+    if (ksignal_deliver(&image, &handler, &stack, &bridge, &signal)) {
+        x86_64_set_saved_user_rsp(stack);
+        f->rcx = handler;
+        f->rdi = signal;
+        f->r11 &= ~(0x100UL | 0x400UL); /* TF and DF are restored by Psigreturn. */
+    }
+}
+#endif
+
 void x86_64_trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
 {
     /* Stack-local policy belongs to this invocation across nested callbacks,
      * Pexec and AES dispatch. No global latch can leak to another return. */
+#if CONF_WITH_SIGNALS
+    BOOL signal_return = frame->rax == (0x100000000ULL | GEMDOS_PSIGRETURN);
+#endif
 
     if (from_ring3)
         percpu.syscall_gs_swapped = 1;
@@ -296,6 +339,10 @@ void x86_64_trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
 #if CONF_WITH_USER_CALLBACKS
     if (from_ring3)
         user_callback_return_work(x86_64_get_saved_user_rsp(), TRUE);
+#endif
+#if CONF_WITH_SIGNALS
+    if (from_ring3)
+        signal_syscall_return(frame, signal_return);
 #endif
     if (from_ring3)
         percpu.syscall_gs_swapped = 0;

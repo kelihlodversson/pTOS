@@ -48,6 +48,7 @@
 #include "uaccess.h"
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
+#include "ksignal.h"
 #if CONF_WITH_SAVED_RETURN
 extern LONG mcpu;
 extern void m68k_enter_saved_user(const void *, ULONG) NORETURN;
@@ -115,7 +116,7 @@ BOOL user_stack_words(ULONG usp, WORD *pw, int n)
  */
 void m68k_gemdos_dispatch(struct uframe *f);
 
-void m68k_gemdos_dispatch(struct uframe *f)
+static WORD gemdos_call(struct uframe *f)
 {
     WORD pw[ARG_WORDS];
 #if CONF_WITH_IRQ_RESTART
@@ -126,7 +127,7 @@ void m68k_gemdos_dispatch(struct uframe *f)
 
     if (!user_stack_words(f->usp, pw, ARG_WORDS)) {
         f->d[0] = (ULONG)ERANGE;
-        return;
+        return 0;
     }
 #if CONF_WITH_SAVED_RETURN
     if (
@@ -140,19 +141,19 @@ void m68k_gemdos_dispatch(struct uframe *f)
         SYSCALL_RETURN saved;
         /* Only a hardware TRAP #1 format-0 frame, not an abbreviated uframe.
          * QEMU040 idle/null FPU state is the first admitted model. */
-        if (mcpu != 40) { f->d[0] = EINVFN; return; }
+        if (mcpu != 40) { f->d[0] = EINVFN; return pw[0]; }
         memset(&saved, 0, sizeof(saved));
         memcpy(&saved.user.frame, f, sizeof(saved.user.frame));
         if (saved.user.frame.format != 0x84 || (saved.user.frame.sr & 0x2000)) {
-            f->d[0] = EINVFN; return;
+            f->d[0] = EINVFN; return pw[0];
         }
         if (fputype) {
             if (m68k_fpu_save_complete(saved.user.fpu) != E_OK) {
-                f->d[0] = EINVFN; return;
+                f->d[0] = EINVFN; return pw[0];
             }
             m68k_fpu_restore_complete(saved.user.fpu);
             if ((saved.user.fpu[0] && saved.user.fpu[0] != 0x40 && saved.user.fpu[0] != 0x41) ||
-                saved.user.fpu[1]) { f->d[0] = EINVFN; return; }
+                saved.user.fpu[1]) { f->d[0] = EINVFN; return pw[0]; }
         }
         saved.mappings.entry = saved.user.frame.pc;
         /* The checked resident window is the least the continuation needs:
@@ -161,20 +162,20 @@ void m68k_gemdos_dispatch(struct uframe *f)
          * so a shallow caller or one near its lower stack limit forks too. */
         {
             ULONG end = f->usp + (pw[0] == 0x190 ? 10 : 2);
-            if (end < 16) { f->d[0] = EINVFN; return; }
+            if (end < 16) { f->d[0] = EINVFN; return pw[0]; }
             saved.mappings.stack_base = end - 16;
             saved.mappings.stack_size = 16;
         }
 #if CONF_WITH_FORK
         if (pw[0] != 0x190) {
             f->d[0] = proc_clone_fork(&saved, pw[0] == GEMDOS_PVFORK);
-            return;
+            return pw[0];
         }
 #endif
 #if CONF_WITH_FORK_RETURN_TEST
         f->d[0] = proc_clone_return_probe(&saved, (UWORD)pw[4]);
 #endif
-        return;
+        return pw[0];
     }
 #endif
     if (pw[0] == SUPER) {
@@ -183,6 +184,56 @@ void m68k_gemdos_dispatch(struct uframe *f)
         f->d[0] = (ULONG)(arg == 1 ? 0L : EACCDN);
     } else
         f->d[0] = (ULONG)osif(pw);
+    return pw[0];
+}
+
+#if CONF_WITH_SIGNALS
+BOOL ksignal_backend_ready(void)
+{
+    /* The complete FSAVE backend presently admits the 68040 idle/null formats. */
+    return mcpu == 40;
+}
+
+static void signal_syscall_return(struct uframe *f, BOOL returning)
+{
+    SYSCALL_USER_IMAGE image;
+    VADDR handler, stack, bridge;
+    ULONG signal;
+    SYSCALL_M68K_FRAME *frame = (void *)f;
+
+    if (!ksignal_backend_ready() || frame->format != 0x84 || (frame->sr & 0x2000))
+        return;
+    if (returning && frame->d[0] == E_OK && ksignal_restore(frame->pc, &image)) {
+        memcpy(frame, &image.frame, sizeof(*frame));
+        if (fputype)
+            m68k_fpu_restore_complete(image.fpu);
+    }
+    if (!ksignal_pending(ksched_exit_thread(run)))
+        return;
+    memcpy(&image.frame, frame, sizeof(*frame));
+    if (fputype) {
+        if (m68k_fpu_save_complete(image.fpu) != E_OK)
+            return;
+        m68k_fpu_restore_complete(image.fpu);
+    } else {
+        memset(image.fpu, 0, sizeof(image.fpu));
+    }
+    if (ksignal_deliver(&image, &handler, &stack, &bridge, &signal)) {
+        frame->pc = handler;
+        frame->usp = stack;
+        frame->sr &= ~0xc000;
+    }
+}
+#endif
+
+void m68k_gemdos_dispatch(struct uframe *f)
+{
+    WORD fn = gemdos_call(f);
+#if CONF_WITH_SIGNALS
+    signal_syscall_return(f, fn == GEMDOS_PSIGRETURN);
+#else
+    UNUSED(fn);
+#endif
 }
 
 /*

@@ -2427,6 +2427,9 @@ void pclone_run_unmanaged_tests(void)
 #if defined(TEST_WITH_FPIPE)
 #include "fpipe.h"
 #endif
+#if defined(TEST_WITH_SIGNALS)
+#include "signals.h"
+#endif
 #if defined(TEST_WITH_XFS_TEST)
 #include "xfs_bridge.h"
 #endif
@@ -2438,6 +2441,9 @@ void pclone_run_managed_tests(void)
 #endif
 #if defined(TEST_WITH_FPIPE)
     test_fpipe();
+#endif
+#if defined(TEST_WITH_SIGNALS)
+    test_signals();
 #endif
 #if defined(TEST_WITH_XFS_TEST)
     test_xfs_bridge();

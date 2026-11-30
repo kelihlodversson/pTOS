@@ -259,9 +259,10 @@ static LONG poll_wait(void *entries, ULONG nfds, BOOL bound, QUAD timeout, UQUAD
         /* Changes during the scan are accounted for by binding validation.
          * Use the current epoch to observe changes while asleep. */
         wait.epoch = wait.files ? wait.files->epoch : 0;
-        status = ksched_wait_cancelable_observed(poll_wake, &wait, &observation);
+        status = ksched_wait_signal_observed(poll_wake, &wait, &observation);
         if (status != KSCHED_WAIT_READY) {
-            result = status == KSCHED_WAIT_CANCELLED ? EACCDN : EINVFN;
+            result = status == KSCHED_WAIT_SIGNAL ? EINTR :
+                     status == KSCHED_WAIT_CANCELLED ? EACCDN : EINVFN;
             break;
         }
     }

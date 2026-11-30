@@ -9,6 +9,7 @@
 #include "kheap.h"
 #include "kproc.h"
 #include "ksched.h"
+#include "../bdos/ksignal.h"
 #include "ksched_sequence.h"
 #include "process_files.h"
 #include "string.h"
@@ -127,11 +128,12 @@ static LONG pipe_transfer(FILEPTR *file, BOOL write, char *kernel,
                     result = EAGAIN;
                     break;
                 }
-                status = ksched_wait_cancelable_observed(pipe_ready_to_transfer,
+                status = ksched_wait_signal_observed(pipe_ready_to_transfer,
                                                         &wait, &observation);
                 if (status == KSCHED_WAIT_READY)
                     continue;
-                result = status == KSCHED_WAIT_CANCELLED ? EACCDN : EAGAIN;
+                result = status == KSCHED_WAIT_SIGNAL ? EINTR :
+                     status == KSCHED_WAIT_CANCELLED ? EACCDN : EAGAIN;
                 break;
             }
             if (!available) {
@@ -172,6 +174,10 @@ static LONG pipe_transfer(FILEPTR *file, BOOL write, char *kernel,
         if (!write || result < 0 || (file->flags & GEMDOS_O_NDELAY))
             break;
     }
+#if CONF_WITH_SIGNALS
+    if (result == EPIPE)
+        ksignal_pipe();
+#endif
     return done ? done : result;
 }
 

@@ -1,5 +1,6 @@
 /* Exercise actual GEMDOS pipes in the managed native worker. */
 #include "../../include/fpipe.h"
+#include "../../include/mintsignal.h"
 
 static unsigned char pipe_fill[4096], pipe_drain[4096];
 static short pipe_fds[2];
@@ -256,11 +257,18 @@ done:
     result = Fpipe(pipe_fds);
     ptest_assert_msg(result == 0, "create a fresh pipe after teardown");
     if (!result) {
+#if defined(TEST_WITH_SIGNALS)
+        long old_handler = Psignal(MINT_SIGPIPE, MINT_SIG_IGN);
+#endif
         Fclose(pipe_fds[0]);
         fds[1] = (PTOS_POLLFD){pipe_fds[1], PTOS_POLLOUT, 0};
         ptest_assert_msg(Fwrite(pipe_fds[1], 1, &byte) == -81L &&
                          poll64(fds + 1, 1, 0) == 1 && fds[1].revents == PTOS_POLLERR,
                          "final reader close yields EPIPE and POLLERR");
+#if defined(TEST_WITH_SIGNALS)
+        if (old_handler >= 0)
+            Psignal(MINT_SIGPIPE, old_handler);
+#endif
         Fclose(pipe_fds[1]);
     }
     ptest_pass();

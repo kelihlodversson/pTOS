@@ -48,6 +48,7 @@
 #include "exec_handoff.h"
 #endif
 #include "kthread.h"
+#include "ksignal.h"
 #include "proc_clone.h"
 #include "userlayout.h"
 #include "progimage.h"
@@ -134,6 +135,9 @@ struct kproc {
 #endif
     BOOL completed;
     BOOL started;
+#if CONF_WITH_SIGNALS
+    KSIGNAL_PROCESS signals;
+#endif
     WORD pid; /* Identity prefix is never cleared during retirement. */
     UWORD exit_status;
     char executable_name[33]; /* Bounded basename; presentation stays in userspace. */
@@ -376,6 +380,75 @@ BOOL kproc_has_aspace_peer(const KPROC *source)
 static UQUAD last_completion_order; /* Serialized terminal publication, not IRQ producer state. */
 #endif
 static KPROC *retired_processes; /* identities retained after removal from lookup */
+#if CONF_WITH_SIGNALS
+static BOOL request_signal_exit(KPROC *process, WORD signal);
+#endif
+
+#if CONF_WITH_SIGNALS
+KSIGNAL_PROCESS *kproc_signals(KPROC *process)
+{
+    return &process->signals;
+}
+
+void kproc_signal_clear(KPROC *process, WORD signal)
+{
+    KTHREAD *member;
+    ULONG keep = ~(1UL << signal);
+    KOWNER_GUARD guard;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    process->signals.pending &= keep;
+    for (member = process->threads; member; member = *kthread_next_link(member))
+        kthread_signals(member)->pending &= keep;
+    kowner_leave(&guard);
+}
+
+LONG kproc_signal_pid(WORD pid, WORD signal)
+{
+    KPROC *target;
+    KTHREAD *member;
+    KOWNER_GUARD guard;
+    LONG result = EFILNF;
+
+    if (signal < 0 || signal >= MINT_NSIG)
+        return ERANGE;
+    /* This kernel's PROCESS groups are singletons and its credential
+     * domain has only UID 0. Kernel and unlaunched records are excluded. */
+    if (!pid)
+        pid = kproc_pid(run);
+    kowner_enter(&guard, KOWNER_PROCESS);
+    for (target = kproc_list; target; target = target->next) {
+        if (target->pid != (LONG)(pid < 0 ? -(LONG)pid : pid))
+            continue;
+        if (target->started && target->aspace && target->pd &&
+            !target->completed && target->disposal_state == PROCESS_LIVE) {
+            for (member = target->threads; member; member = *kthread_next_link(member)) {
+                if (kthread_is_executing(member))
+                    break;
+            }
+            if (member) {
+                /* Stop/continue need the scheduler's job-control states. */
+                if (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
+                    signal == MINT_SIGTTIN || signal == MINT_SIGTTOU ||
+                    signal == MINT_SIGCONT)
+                    result = EINVFN;
+                else if (signal == MINT_SIGKILL) {
+                    if (request_signal_exit(target, signal)) {
+                        ksched_irq_notify();
+                        result = E_OK;
+                    }
+                } else {
+                    ksignal_post_process(target, signal);
+                    result = E_OK;
+                }
+            }
+        }
+        break;
+    }
+    kowner_leave(&guard);
+    return result;
+}
+#endif
 
 /* KPROC records are kernel-only objects.  On x86-64 they live in the
  * growable kernel heap, so the number of processes is bounded by memory
@@ -805,6 +878,11 @@ static void kproc_publish_observers_owned(KPROC *process)
     }
     __asm__ volatile ("" : : : "memory");
     process->observer_ready = TRUE;
+#if CONF_WITH_SIGNALS
+    if (process->completed && process->parent_identity &&
+        kproc_live_pd(process->parent_identity))
+        ksignal_post_process(process->parent_identity, MINT_SIGCHLD);
+#endif
 #if CONF_WITH_CUIS
     fpoll_notify();
 #endif
@@ -920,6 +998,9 @@ BOOL kproc_clone_inherit_identity(KPROC *target, KPROC *source)
         (VADDR)(uintptr_t)source->user_end-(VADDR)(uintptr_t)source->user_start;
     target->logical_env_bytes=source->logical_context?source->logical_env_bytes:
         (VADDR)(uintptr_t)source->env_end-(VADDR)(uintptr_t)source->env_start;
+#endif
+#if CONF_WITH_SIGNALS
+    memcpy(target->signals.actions, source->signals.actions, sizeof(target->signals.actions));
 #endif
     target->parent_identity = parent;
     target->parent = parent->pd; /* borrowed only while identity remains live */
@@ -1151,6 +1232,29 @@ static BOOL kproc_request_group_exit_owned(KPROC *process, UWORD status)
     }
     return TRUE;
 }
+#if CONF_WITH_SIGNALS
+static BOOL request_signal_exit(KPROC *process, WORD signal)
+{
+    if (!process->group_exiting) {
+        if (!kproc_request_group_exit_owned(process, (UWORD)-1))
+            return FALSE;
+        process->exit_signal = signal;
+    }
+    return TRUE;
+}
+
+BOOL kproc_signal_exit(KPROC *process, WORD signal)
+{
+    KOWNER_GUARD guard;
+    BOOL requested;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    requested = request_signal_exit(process, signal);
+    kowner_leave(&guard);
+    return requested;
+}
+#endif
+
 BOOL kproc_request_group_exit(KPROC *process, UWORD status)
 {
     KOWNER_GUARD owner_guard; kowner_enter(&owner_guard,KOWNER_PROCESS);
@@ -2490,6 +2594,9 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     UWORD k;
     if (!kproc_exec_image_sealable(b)) panic("exec image: commit preconditions changed");
     s = b->source; i = b->image; old = s->pd; new = i->pd;
+#if CONF_WITH_SIGNALS
+    ksignal_exec(&s->signals);
+#endif
     /* The basepage identity: PD, TPA and environment change places. */
     s->pd = new; i->pd = old;
     start = s->user_start; end = s->user_end; gen = s->tpa_gen;

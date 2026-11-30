@@ -11,6 +11,9 @@ typedef struct thread_return_bridge THREAD_RETURN_BRIDGE;
  * launcher handoff; only the final THREAD tears down PROCESS resources.
  * A bridge never grants clone publication capability. */
 LONG thread_return_bridge_acquire(struct kaspace *space, THREAD_RETURN_BRIDGE **result);
+#if CONF_WITH_SIGNALS
+VADDR thread_return_bridge_signal_address(const THREAD_RETURN_BRIDGE *bridge);
+#endif
 VADDR thread_return_bridge_zero_address(const THREAD_RETURN_BRIDGE *bridge);
 VADDR thread_return_bridge_address(const THREAD_RETURN_BRIDGE *bridge);
 BOOL thread_return_bridge_valid(const THREAD_RETURN_BRIDGE *bridge);
