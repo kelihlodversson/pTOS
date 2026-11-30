@@ -42,14 +42,16 @@ static void pipe_cancel_waiter(void *argument)
 static void pipe_cancel_group(void *argument)
 {
     int32_t tid;
+    short status = 73;
 
     (void)argument;
     if (Fpipe(pipe_cancel.fds) ||
         launch_entry(pipe_cancel_waiter, CLONE_VM | CLONE_SAME_PROCESS,
                      pipe_cancel.stack, NULL, &tid) <= 0 ||
         poll64(NULL, 0, 50) || !pipe_cancel.entered || pipe_cancel.returned)
-        Pterm(91);
-    term_group(73);
+        status = 91;
+    /* The reader may already be blocked with this process's writer open. */
+    (void)term_group(status);
 }
 
 static void test_pipe_cancellation(void *group_stack)
