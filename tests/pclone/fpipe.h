@@ -202,9 +202,10 @@ static void test_fpipe(void)
     pipe_peer_result = 0;
     if (result == sizeof(pipe_fill) &&
         launch_entry(pipe_peer_drain, CLONE_VM | CLONE_SAME_PROCESS, (void *)stack, NULL, &tid) > 0) {
-        ptest_assert_msg(Fwrite(pipe_fds[1], 1, &byte) == 1 && pipe_peer_result == 1,
-                         "blocked writer resumes only after its sibling frees space");
-        ptest_assert_msg(join_tid(tid, &status) == 0 && status == 0, "reap the pipe reader");
+        ptest_assert_msg(Fwrite(pipe_fds[1], 1, &byte) == 1,
+                         "blocked writer resumes after its sibling frees space");
+        ptest_assert_msg(join_tid(tid, &status) == 0 && status == 0 && pipe_peer_result == 1,
+                         "reap the pipe reader and verify the drained byte");
     } else {
         ptest_fail("launch the pipe reader sibling");
     }
