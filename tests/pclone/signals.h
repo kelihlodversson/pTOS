@@ -2,9 +2,6 @@
 #include "../../include/mintsignal.h"
 
 static volatile unsigned caught_signals, last_signal;
-static volatile long signal_read_result;
-static short signal_pipe_fds[2];
-
 static void catch_signal(long signal)
 {
     last_signal = signal;
@@ -12,11 +9,16 @@ static void catch_signal(long signal)
 }
 
 #if defined(TEST_WITH_FPIPE)
+static volatile long signal_read_result;
+static short signal_pipe_fds[2];
+
 static void signal_blocked_reader(void *argument)
 {
     char byte;
 
     (void)argument;
+    if (Fclose(signal_pipe_fds[1]))
+        Pterm(91);
     signal_read_result = Fread(signal_pipe_fds[0], 1, &byte);
 }
 
@@ -36,10 +38,7 @@ static void signal_broken_writer(void *argument)
 static void test_signals(void)
 {
     static const unsigned long usr1 = 1UL << MINT_SIGUSR1;
-    struct {
-        unsigned long handler, mask;
-        unsigned short flags;
-    } __attribute__((packed)) action = {0}, previous = {0};
+    MINT_SIGACTION action = {0}, previous = {0};
     long pid = Pgetpid();
     int failures = ptest_failures();
 
@@ -82,14 +81,20 @@ static void test_signals(void)
                     ptest_assert_msg(poll64(NULL, 0, 60) == 0 &&
                                      Pkill(child, MINT_SIGUSR1) == 0,
                                      "send a signal to an independent blocked PROCESS");
-                    ptest_assert_msg(Pwaitpid(child, 0, 0) == ((long)child << 16) &&
+                    ptest_assert_msg(poll64(NULL, 0, 60) == 0 &&
                                      signal_read_result == -128 && caught_signals == 1,
                                      "signal wakes pipe read with EINTR and runs the inherited handler");
+                    /* EOF releases the reader even if interrupted wakeup broke. */
+                    Fclose(signal_pipe_fds[1]);
+                    signal_pipe_fds[1] = -1;
+                    ptest_assert_msg(Pwaitpid(child, 0, 0) == ((long)child << 16),
+                                     "reap the signal-interrupted reader");
                 } else {
                     ptest_fail("launch a signal-interruptible pipe reader");
                 }
                 Fclose(signal_pipe_fds[0]);
-                Fclose(signal_pipe_fds[1]);
+                if (signal_pipe_fds[1] >= 0)
+                    Fclose(signal_pipe_fds[1]);
             } else {
                 ptest_fail("prepare the signal pipe reader");
             }

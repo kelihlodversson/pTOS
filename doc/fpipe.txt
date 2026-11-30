@@ -17,8 +17,9 @@ Fread blocks on an empty pipe while a writer exists. After the last writer
 closes, readers drain existing bytes and then get EOF (zero). Fwrite waits
 for space while a reader exists and returns EPIPE (-81) after the last
 reader closes. An in-progress write can return a positive partial count.
-pTOS has no SIGPIPE delivery. Fseek returns the GEMDOS illegal seek error
-(-6). The ring holds 4096 bytes and blocking writes of up to 1024 bytes
+On signal-enabled kernels a broken write also posts SIGPIPE to the
+writer (see doc/mint-signals.txt). Fseek returns the GEMDOS illegal seek
+error (-6). The ring holds 4096 bytes and blocking writes of up to 1024 bytes
 are contiguous in FIFO order with respect to competing writers.
 
 Fcntl F_GETFL and F_SETFL expose the endpoint access mode and the shared

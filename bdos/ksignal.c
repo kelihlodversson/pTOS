@@ -22,13 +22,6 @@ extern PD *run;
 #define SIG_FLAGS (MINT_SA_NOCLDSTOP | MINT_SA_NODEFER | MINT_SA_RESETHAND)
 #define SIG_MAX_DEPTH 8
 
-/* Each member is a 32-bit MiNT LONG followed by the WORD flags. */
-typedef struct {
-    ULONG handler, mask;
-    UWORD flags;
-} PACKED MINT_SIGACTION;
-typedef char action_wire_size[sizeof(MINT_SIGACTION) == 10 ? 1 : -1];
-
 struct ksignal_frame {
     struct ksignal_frame *previous;
     THREAD_RETURN_BRIDGE *bridge;
