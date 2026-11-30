@@ -20,6 +20,7 @@
 #include "string.h"
 #include "kprint.h"
 #include "kproc.h"
+#include "mem.h"
 #include "vfs_path.h"
 #if CONF_WITH_USER_ASPACE
 #include "kheap.h"
@@ -54,7 +55,7 @@ static LONG xfs_try_open(XFS_DIRREF *dir, const char *name, WORD mode,
 static LONG xfs_try_chattr(XFS_DIRREF *dir, const char *name,
                            BOOL set, UWORD *attr, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(xfs_chattr(dir, name, set, attr), failure); }
-static LONG xfs_try_rename(XFS_DIRREF *dir1, const char *name1,
+static LONG xfs_try_rename(XFS_DIRREF *dir1, char *name1,
                            XFS_DIRREF *dir2, const char *name2, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(xfs_rename(dir1, name1, dir2, name2), failure); }
 static LONG xfs_try_readdir(XFS_DIRREF *dir, char *name, int size,
@@ -681,8 +682,48 @@ typedef struct {
     XFS_ALIAS binding;
     WORD drive;
     BOOL cached;
-    char name[VFS_NAME_MAX];
+    const char *name;
+    char short_name[LEN_ZFNAME];
+    char *long_name;
+    char *expanded;
 } XFS_RESOLVED;
+
+/* Classic supervisor stacks are small. Ordinary 8.3 walks use inline
+ * storage, and link expansion or a longer component gets transient RAM. */
+static void *xfs_path_alloc(ULONG size)
+{
+#if CONF_WITH_KHEAP
+    return ptos_xfs_alloc(size);
+#else
+    return xmxalloc(size, MX_PREFTTRAM);
+#endif
+}
+
+static void xfs_path_free(void *memory)
+{
+#if CONF_WITH_KHEAP
+    ptos_xfs_free(memory);
+#else
+    if (memory)
+        xmfree(memory);
+#endif
+}
+
+static char *xfs_copy_component(XFS_RESOLVED *result, const char *path, size_t length)
+{
+    char *copy = result->short_name;
+
+    if (length >= sizeof(result->short_name)) {
+        if (!result->long_name)
+            result->long_name = xfs_path_alloc(VFS_NAME_MAX);
+        if (!result->long_name)
+            return NULL;
+        copy = result->long_name;
+    }
+    memmove(copy, path, length);
+    copy[length] = 0;
+    return copy;
+}
 
 static void xfs_display_component(char *display, unsigned *omitted, const char *name,
                                     BOOL parent)
@@ -740,14 +781,20 @@ static LONG xfs_start_path(PD *process, BOOL absolute, XFS_RESOLVED *result,
 
 /* Retain the suffix while replacing the link name. The provider writes its
  * target into the available prefix, so neither expansion nor traversal recurses. */
-static LONG xfs_expand_link(XFS_RESOLVED *result, const char *suffix, char *path)
+static LONG xfs_expand_link(XFS_RESOLVED *result, const char *suffix)
 {
     size_t tail = strlen(suffix) + 1;
     size_t space = VFS_PATH_MAX - tail;
+    char *path;
     LONG rc;
 
     if (!space)
         return ERANGE;
+    if (!result->expanded)
+        result->expanded = xfs_path_alloc(VFS_PATH_MAX);
+    path = result->expanded;
+    if (!path)
+        return ENSMEM;
     memmove(path + space, suffix, tail);
     rc = xfs_readlink(&result->next, path, space);
     if (rc < 0)
@@ -761,7 +808,6 @@ static LONG xfs_expand_link(XFS_RESOLVED *result, const char *suffix, char *path
 static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
                           char *display, XFS_RESOLVED *result)
 {
-    char *expanded = NULL;
     unsigned depth = 0, links = 0, omitted = 0;
     LONG rc;
 
@@ -776,10 +822,11 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         BOOL parent;
         UWORD type;
 
-        if (length >= sizeof(result->name))
+        if (length >= VFS_NAME_MAX)
             return ERANGE;
-        memcpy(result->name, path, length);
-        result->name[length] = 0;
+        result->name = *end ? xfs_copy_component(result, path, length) : path;
+        if (!result->name)
+            return ENSMEM;
         if (leaf && (kind != XFS_FOLLOW_LEAF ||
                      !ptos_xfs_dir_cookie(&result->directory)->fs->readlink))
             return E_OK;
@@ -803,13 +850,11 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         if (type == XFS_IFLNK) {
             if (++links > XFS_LINK_LIMIT)
                 return ELOOP;
-            if (!expanded)
-                expanded = __builtin_alloca(VFS_PATH_MAX);
-            rc = xfs_expand_link(result, end, expanded);
+            rc = xfs_expand_link(result, end);
             if (rc < 0)
                 return rc;
             xfs_release_directory(&result->next);
-            path = expanded;
+            path = result->expanded;
             if (vfs_has_drive(path)) {
                 if (vfs_path_drive(result->drive, &path) != result->drive ||
                     !vfs_separator(*path))
@@ -846,7 +891,7 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         result->next = (XFS_DIRREF){0};
         result->cached = FALSE;
     }
-    result->name[0] = 0;
+    result->name = "";
     return omitted ? ERANGE : E_OK;
 }
 
@@ -862,6 +907,9 @@ static void xfs_release_path(XFS_RESOLVED *result)
         xfs_release_directory(&result->next);
     if (result->directory.directory)
         xfs_release_directory(&result->directory);
+    xfs_path_free(result->long_name);
+    xfs_path_free(result->expanded);
+    result->long_name = result->expanded = NULL;
 }
 
 static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
@@ -1157,16 +1205,23 @@ static LONG xfs_try_rename_target(const char *path, XFS_RESOLVED *target,
 LONG xfs_do_rename(const char *p1, const char *p2)
 {
     XFS_RESOLVED old = {0}, new = {0};
+    char *old_name;
     LONG rc = xfs_resolve_path(run, p1, XFS_PARENT_PATH, NULL, &old);
 
     if (rc < 0)
         return rc;
+    /* The upstream FILESYS.rename signature takes a mutable source name. */
+    old_name = xfs_copy_component(&old, old.name, strlen(old.name));
+    if (!old_name) {
+        xfs_release_path(&old);
+        return ENSMEM;
+    }
     rc = XFS_GUARD(xfs_try_rename_target(p2, &new, &_xfs_failure), xfs_release_path(&old));
     if (rc >= 0) {
         if (old.binding.generation != xfs_aliases[old.drive].generation)
             rc = E_CHNG;
         else
-            rc = XFS_GUARD(xfs_try_rename(&old.directory, old.name, &new.directory, new.name,
+            rc = XFS_GUARD(xfs_try_rename(&old.directory, old_name, &new.directory, new.name,
                                          &_xfs_failure),
                            xfs_release_path(&old); xfs_release_path(&new));
         xfs_release_path(&new);
@@ -1185,6 +1240,7 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
 {
     XFS_RESOLVED target = {0};
     XFS_DIRREF dir;
+    char pattern[LEN_ZFNAME];
     DTA *owner = (DTA *)address;
     WORD i;
     LONG rc;
@@ -1199,17 +1255,19 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
     rc = xfs_resolve_path(run, path, XFS_PARENT_PATH, NULL, &target);
     if (rc < 0)
         return rc;
+    strlcpy(pattern, target.name, sizeof(pattern));
 
     /* readdir attaches cursor state. Only a search may own that cursor. */
     if (target.cached) {
         rc = XFS_GUARD(xfs_try_duplicate_directory(&target.directory, &dir, &_xfs_failure),
                        xfs_release_path(&target));
-        xfs_release_path(&target);
-        if (rc < 0)
-            return rc;
     } else {
         dir = target.directory;
+        target.directory = (XFS_DIRREF){0};
     }
+    xfs_release_path(&target);
+    if (rc < 0)
+        return rc;
 
 #if CONF_WITH_PROCESS_FILES
     if(!search_process_live(table,process)) {
@@ -1266,7 +1324,7 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
     xfs_searches[i].iterator.directory = dir;
     xfs_searches[i].iterator.owned = TRUE;
     xfs_searches[i].attr = att;
-    strlcpy(xfs_searches[i].pattern, target.name, sizeof(xfs_searches[i].pattern));
+    strlcpy(xfs_searches[i].pattern, pattern, sizeof(xfs_searches[i].pattern));
 
 
     for (;;)

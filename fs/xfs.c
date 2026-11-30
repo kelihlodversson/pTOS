@@ -9,7 +9,6 @@
 #include "kproc.h"
 #include "mem.h"
 #include "string.h"
-#include "vfs_path.h"
 #include "xfs_disk.h"
 
 /* One independently owned cookie per directory owner. The search's cookie
@@ -669,20 +668,16 @@ LONG xfs_remove(XFS_DIRREF *dir, const char *name)
     return fc->fs->remove ? xfs_result(fc->fs->remove(fc, name)) : EACCDN;
 }
 
-LONG xfs_rename(XFS_DIRREF *from, const char *oldname,
+LONG xfs_rename(XFS_DIRREF *from, char *oldname,
                        XFS_DIRREF *to, const char *newname)
 {
     fcookie *old_dir = ptos_xfs_dir_cookie(from);
     fcookie *new_dir = ptos_xfs_dir_cookie(to);
-    char name[VFS_NAME_MAX];
-
     if (from->mount != to->mount || old_dir->dev != new_dir->dev)
         return ENSAME;
     if (!old_dir->fs->rename)
         return EACCDN;
-    if (strlcpy(name, oldname, sizeof(name)) >= sizeof(name))
-        return ERANGE;
-    return xfs_result(old_dir->fs->rename(old_dir, name, new_dir, newname));
+    return xfs_result(old_dir->fs->rename(old_dir, oldname, new_dir, newname));
 }
 
 LONG xfs_chattr(XFS_DIRREF *dir, const char *name, BOOL set, UWORD *flags)

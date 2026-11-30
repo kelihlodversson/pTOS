@@ -77,7 +77,7 @@ LONG xfs_clone_directory(const XFS_DIRREF *, XFS_DIRREF *);
 LONG xfs_mkdir(XFS_DIRREF *, const char *);
 LONG xfs_rmdir(XFS_DIRREF *, const char *);
 LONG xfs_remove(XFS_DIRREF *, const char *);
-LONG xfs_rename(XFS_DIRREF *, const char *, XFS_DIRREF *, const char *);
+LONG xfs_rename(XFS_DIRREF *, char *, XFS_DIRREF *, const char *);
 LONG xfs_chattr(XFS_DIRREF *, const char *, BOOL, UWORD *);
 LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
 
