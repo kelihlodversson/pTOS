@@ -1,14 +1,6 @@
-/* Exercise the production scalar CUIS service and allocation failures. */
+/* Exercise CUIS input, ownership and allocation failures. */
 #include "emutos.h"
 #include "bdosdefs.h"
-/* CUIS selects native scheduling in production. The broad hosted runner uses
- * a non-CUIS preset but includes this source explicitly. Match that dependency. */
-#undef CONF_WITH_MULTITHREADING
-#define CONF_WITH_MULTITHREADING 1
-/* Exercise the production cleanup-to-checkpoint call, with scheduler/THREAD
- * termination mocked below so the host can inspect the post-cleanup state. */
-#undef CONF_WITH_MULTITHREADING
-#define CONF_WITH_MULTITHREADING 1
 #include "../../aes/cuis_session.c"
 
 static MFORM displayed_pointer;
@@ -52,21 +44,17 @@ static LONG copied[5];
 static BOOL fail_copy;
 static UQUAD fail_copy_address;
 static BOOL input_irqs = TRUE, input_bad_idle;
-static ULONG input_ticks, input_sleeps, input_inject_after;
-static ULONG delay_tick_step = 1, delay_yields;
+static ULONG input_ticks, input_sleeps;
 static UBYTE stream_input[32768], stream_output[32768];
-static BOOL stream_kill_peer, stream_drain_peer, stream_send_peer, stream_yield_peer;
+static BOOL stream_kill_peer, stream_drain_peer, stream_send_peer;
 static ULONG stream_change_after;
 static PD *stream_peer;
 static LONG stream_peer_handle;
-static ULONG input_packet_mode;
-static BOOL input_drop_focus;
+static BOOL release_held_pointer;
 static BOOL region_exit_on_output, notice_withdraw_on_copy;
 static void (*copy_from_user_hook)(void);
 static void context_copy_hook(void);
 static void context_read_hook(void);
-static void child_idle_hook(void);
-static void cohort_idle_hook(void);
 static PD *mouse_release_owner;
 static ULONG mouse_release_steps;
 static BOOL mouse_release_exit;
@@ -80,6 +68,8 @@ UQUAD cuis_input_lock(void)
 }
 void cuis_input_unlock(UQUAD flags) { input_irqs = (flags & 0x200) != 0; }
 ULONG cuis_input_ticks(void) { return input_ticks; }
+UQUAD fpoll_now(void) { return input_ticks; }
+void fpoll_notify(void) {}
 static BOOL input_pointer_source;
 static LONG input_pointer_x, input_pointer_y, input_pointer_max_x = 1023, input_pointer_max_y = 767;
 static ULONG input_pointer_buttons, legacy_pointer_calls;
@@ -104,17 +94,20 @@ void cuis_input_clip_pointer(LONG *x, LONG *y)
 void cuis_input_call_pointer(SBYTE *packet) { (void)packet; legacy_pointer_calls++; }
 
 void cuis_input_test_wait(ULONG events) { (void)events; }
-static void (*input_operation_hook)(void);
+static void (*stream_wait_hook)(void);
 BOOL ksched_block(BOOL (*ready)(void *), void *argument)
 {
-    (void)ready; (void)argument;
+    void (*hook)(void) = stream_wait_hook;
+
+    (void)ready;
+    (void)argument;
     if (input_irqs) input_bad_idle = TRUE;
-    if (input_operation_hook) {
-        void (*hook)(void)=input_operation_hook; input_operation_hook=NULL; hook();
-        return TRUE;
-    }
-    return FALSE;
+    if (!hook) return FALSE;
+    stream_wait_hook = NULL;
+    hook();
+    return TRUE;
 }
+
 static ULONG cleanup_depth;
 void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
 {
@@ -127,46 +120,29 @@ void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
     cleanup_depth--; scope->active=FALSE;
 }
 static BOOL cancel_pending;
-static CUIS_CLIENT *cancellation_owner;
 static BOOL cancellation_bad;
 static ULONG cancellation_visits;
 void ksched_cancel_point(void)
 {
     cancellation_visits++;
     if (!input_irqs || cleanup_depth) cancellation_bad=TRUE;
-    if (cancellation_owner && (cancellation_owner->input_wait || cancellation_owner->wait_operation ||
-        cancellation_owner->resume_operation || cancellation_owner->references!=1)) cancellation_bad=TRUE;
 }
 static int cancel_on_wait;
-static BOOL cancel_after_wake;
-static void (*lifetime_wait_hook)(void);
 BOOL ksched_cancellation_pending(void) { return cancel_pending; }
 KSCHED_WAIT_RESULT ksched_wait_cancelable(BOOL (*ready)(void *), void *argument)
 {
-    if (lifetime_wait_hook) {
-        void (*hook)(void)=lifetime_wait_hook; lifetime_wait_hook=NULL; hook();
-        return KSCHED_WAIT_READY;
-    }
-    if (cancel_on_wait) { cancel_on_wait--; return KSCHED_WAIT_CANCELLED; }
-    if (cancel_after_wake) { cancel_after_wake=FALSE; cancel_pending=TRUE; return KSCHED_WAIT_READY; }
-    return ksched_block(ready, argument) ? KSCHED_WAIT_READY : KSCHED_WAIT_UNMANAGED;
-}
-LONG ksched_yield(void)
-{
-    delay_yields++;
-    if (stream_yield_peer) {
-        PD *saved = run;
-        stream_yield_peer = FALSE; run = stream_peer;
-        cuis_stream_service(CUIS_STREAM_WRITE, stream_peer_handle, 0x10000, 16, 0, 0);
-        run = saved;
-    }
-    return E_OK;
+    (void)ready;
+    (void)argument;
+    if (input_irqs) input_bad_idle = TRUE;
+    if (!cancel_on_wait) return KSCHED_WAIT_UNMANAGED;
+    cancel_on_wait--;
+    return KSCHED_WAIT_CANCELLED;
 }
 void cuis_input_idle(void)
 {
     if (input_irqs) input_bad_idle = TRUE;
     input_irqs = TRUE;
-    input_ticks += delay_tick_step;
+    input_ticks++;
     input_sleeps++;
     if (stream_change_after && input_sleeps == stream_change_after) {
         PD *saved = run;
@@ -184,41 +160,10 @@ void cuis_input_idle(void)
         }
         stream_change_after = 0;
     }
-    if (input_packet_mode) {
-        if (input_packet_mode == 9) {
-            if (input_sleeps == 1)
-                cuis_pointer_packet((WORD)(40-pointer_x),(WORD)(60-pointer_y),1,NULL,NULL);
-            if (input_sleeps == 2) {
-                cuis_pointer_packet(0,0,0,NULL,NULL);
-                cuis_pointer_packet((WORD)(5-pointer_x),(WORD)(5-pointer_y),0,NULL,NULL);
-                input_packet_mode = 0;
-            }
-        } else if (input_packet_mode == 8) {
-            cuis_pointer_packet((WORD)(210 - pointer_x), (WORD)(210 - pointer_y), 0, NULL, NULL);
-            input_packet_mode = 0;
-        } else if (input_packet_mode == 5 || input_packet_mode == 6) {
-            cuis_pointer_packet((WORD)(10 - pointer_x), (WORD)(10 - pointer_y), 1, NULL, NULL);
-            cuis_pointer_packet(0, 0, 0, NULL, NULL);
-            if (input_packet_mode == 6) input_ticks += 100;
-            cuis_pointer_packet(10, 0, 1, NULL, NULL);
-            cuis_pointer_packet(0, 0, 0, NULL, NULL);
-            input_packet_mode = 0;
-        } else if (input_packet_mode <= 2 || input_packet_mode == 4) {
-            if (input_sleeps == 1 || ((input_packet_mode == 1 || input_packet_mode == 4) && input_sleeps == 3))
-                cuis_pointer_packet((WORD)(10 - pointer_x), (WORD)(10 - pointer_y), 1, NULL, NULL);
-            if (input_sleeps == 2 || (input_packet_mode == 1 && input_sleeps == 4)) {
-                cuis_pointer_packet(0, 0, 0, NULL, NULL);
-                if (input_packet_mode == 2 || input_sleeps == 4) input_packet_mode = 0;
-            }
-            if (input_packet_mode == 4 && input_sleeps == 4) input_packet_mode = 0;
-        } else {
-            cuis_pointer_packet((WORD)(110 - pointer_x), (WORD)(110 - pointer_y), 0, NULL, NULL);
-            cuis_pointer_packet((WORD)(10 - pointer_x), (WORD)(10 - pointer_y), 0, NULL, NULL);
-            input_packet_mode = 0;
-        }
+    if (release_held_pointer) {
+        release_held_pointer = FALSE;
+        cuis_pointer_packet((WORD)(210-pointer_x),(WORD)(210-pointer_y),0,NULL,NULL);
     }
-    if (input_inject_after && input_sleeps == input_inject_after)
-        cuis_keyboard_event(0xff123456UL);
     if (mouse_release_owner) {
         PD *saved = run;
         run = mouse_release_owner;
@@ -239,9 +184,6 @@ void cuis_input_idle(void)
         else cuis_display_lock((*find_owner(run))->handle, 0, 0);
         run = saved;
     }
-    child_idle_hook();
-    cohort_idle_hook();
-    if (input_drop_focus) { input_drop_focus = FALSE; set_focus(NULL); }
     input_irqs = FALSE;
 }
 static UWORD display_width = 1024, display_height = 768;
@@ -403,6 +345,7 @@ static void reset_modeled_child(MODELED_CHILD *child, WORD pid)
 #define MODELED_LAUNCH_RIGHT 70UL
 static BOOL modeled_launch_open, modeled_launch_pending;
 #define CHECK(condition) do { if (!(condition)) { __builtin_printf("%s:%d\n", __FILE__, __LINE__); return __LINE__; } } while (0)
+#include "endpoint_fixture.h"
 #include "observer_wait.c"
 #include "windows.c"
 #include "visibility.c"
@@ -410,13 +353,11 @@ static BOOL modeled_launch_open, modeled_launch_pending;
 #include "focus.c"
 #include "input.c"
 #include "pointer.c"
-#include "delay.c"
 #include "streams.c"
 #include "stream_lifetime.c"
-#include "combined.c"
+#include "input_state.c"
 #include "display.c"
 #include "notices.c"
-#include "input_events.c"
 #include "mouse_control.c"
 #include "surfaces.c"
 #include "controls.c"
@@ -429,11 +370,7 @@ static BOOL modeled_launch_open, modeled_launch_pending;
 #include "peers.c"
 #include "client_identity.c"
 #include "cohorts.c"
-#include "lifetime.c"
-#include "input_lifetime.c"
 #include "input_history.c"
-#include "resume_transaction.c"
-#include "input_transaction.c"
 
 static int cancellation_adapter_checks(void)
 {
@@ -442,24 +379,19 @@ static int cancellation_adapter_checks(void)
     run=&second; b=cuis_service(CUIS_SESSION_START,0);
     CHECK(a>=0 && b>=0 && input_irqs);
     cancel_pending=TRUE;
-    CHECK(cuis_delay_service(b,1000)==EACCDN && input_irqs);
     CHECK(cuis_display_lock(b,1,1)==EACCDN && !display_owner && input_irqs);
     CHECK(cuis_mouse_lock(b,1,1)==EACCDN && !mouse_owner && input_irqs);
-    cancel_pending=FALSE; cancel_after_wake=TRUE;
-    CHECK(cuis_delay_service(b,1000)==EACCDN && input_irqs && !cancel_after_wake);
     cancel_pending=FALSE;
     run=&first; CHECK(cuis_display_lock(a,1,0)==0);
     run=&second; cancel_on_wait=1;
     CHECK(cuis_display_lock(b,1,1)==EACCDN && input_irqs && display_owner->owner==&first);
-    cancel_on_wait=1;
-    CHECK(cuis_delay_service(b,1000)==EACCDN && input_irqs);
     run=&first; CHECK(cuis_display_lock(a,0,0)==0);
     CHECK(cuis_mouse_lock(a,1,0)==0);
     run=&second; cancel_on_wait=1;
     CHECK(cuis_mouse_lock(b,1,1)==EACCDN && input_irqs && mouse_owner->owner==&first);
     run=&first; CHECK(cuis_mouse_lock(a,0,0)==0);
     cuis_process_exit(&first); cuis_process_exit(&second);
-    CHECK(allocations==frees && !cancel_on_wait && !input_bad_idle);
+    CHECK(allocations==frees && !cancel_on_wait && !input_bad_idle && !cancellation_bad);
     next_handle=0; allocations=frees=0;
     return 0;
 }
@@ -472,17 +404,8 @@ int main(void)
     if (rc) return rc;
     rc=stream_lifetime_checks();
     if (rc) return rc;
-    rc=input_transaction_checks();
-    if (rc) return rc;
-    CHECK(!cancellation_bad);
-    rc=resume_transaction_checks();
-    if (rc) return rc;
     CHECK(!cancellation_bad);
     rc=input_history_checks();
-    if (rc) return rc;
-    rc=input_lifetime_checks();
-    if (rc) return rc;
-    rc=lifetime_checks();
     if (rc) return rc;
     rc=cancellation_adapter_checks();
     if (rc) return rc;
@@ -542,19 +465,13 @@ int main(void)
     if (rc) return rc;
     rc = window_limit_checks();
     if (rc) return rc;
-    rc = delay_checks();
-    if (rc) return rc;
     rc = stream_checks();
     if (rc) return rc;
-    rc = combined_checks();
+    rc = input_state_checks();
     if (rc) return rc;
     rc = display_checks();
     if (rc) return rc;
     rc = notice_checks();
-    if (rc) return rc;
-    rc = input_event_checks();
-    if (rc) return rc;
-    rc = input_capture_checks();
     if (rc) return rc;
     rc = mouse_control_checks();
     if (rc) return rc;
@@ -578,8 +495,6 @@ int main(void)
     if (rc) return rc;
     rc = context_checks();
     if (rc) return rc;
-    rc = button_resume_checks();
-    if (rc) return rc;
     rc = child_launch_checks();
     if (rc) return rc;
     rc = console_launch_checks();
@@ -593,8 +508,6 @@ int main(void)
     rc = peer_checks();
     if (rc) return rc;
     rc = cohort_checks();
-    if (rc) return rc;
-    rc = cohort_click_checks();
     if (rc) return rc;
     rc = cohort_origin_checks();
     if (rc) return rc;

@@ -402,6 +402,9 @@ BOOL kproc_set_loaded_image(PD *pd, const PROG_LAYOUT *layout);
  * search, kproc_dta_restore() before Fsnext() (FALSE: no search was made with
  * this DTA, the search is over). */
 BOOL kproc_dta_restore_to(PD *,const DTAINFO *address,DTAINFO *output);
+#if CONF_WITH_PROCESS_FILES && CONF_WITH_XFS
+LONG kproc_search_xfs_admit(KPROC *process, DTAINFO *dta);
+#endif
 void kproc_dta_save_from(PD *,const DTAINFO *address,const DTAINFO *input);
 BOOL kproc_dta_restore(PD *pd, DTAINFO *dta);
 void kproc_dta_save(PD *pd, const DTAINFO *dta);

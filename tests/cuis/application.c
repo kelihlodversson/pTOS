@@ -5,6 +5,8 @@
 #include "process_identity.h"
 #include "../../lib/aes/native_bindings.h"
 #include "gemerror.h"
+#include "fpoll_abi.h"
+#include "cuis_poll.h"
 #include "../../lib/aes/transport.h"
 #include "../../lib/aes/application.h"
 #include "../../lib/aes/app_context.h"
@@ -51,6 +53,7 @@ uint32_t __ptos_entry_type(void) { return entry_type; }
 static LONG active_peer = EFILNF;
 static ULONG peer_state_flags;
 static BOOL live;
+static BOOL retire_on_yield;
 static LONG child_status, child_on_wait, child_publish_error;
 static ULONG child_receipt_state;
 static WORD child_packet[8];
@@ -69,6 +72,16 @@ static BOOL menu_test;
 static LONG input_ready, input_key = 0x001e0061, input_count = 2;
 static UQUAD input_arguments[5];
 static ULONG input_configuration, click_interval = 450;
+static CUIS_POLL_REQUEST pending_wait;
+static LONG pending_events;
+enum { REUSE_NONE, REUSE_UNREADY, REUSE_READABLE };
+static int reuse_on_yield, reused_descriptor;
+static BOOL reuse_before_poll, reuse_after_poll;
+static ULONG reused_polls, reused_blocking_polls, reused_reads, rejected_commits;
+#define MODEL_WAIT_FD 42
+#define MODEL_BINDING 17ULL
+static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds);
+
 static UQUAD waited_interval, waited_mask;
 static ULONG stream_only_wakes;
 static LONG native_windows[64], next_native = 2147483000L;
@@ -150,6 +163,17 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
 void aes_menu_reset(AESGLOBAL *global) { (void)global; }
 void aes_shell_reset(AESGLOBAL *global) { (void)global; }
 void aes_shell_init(AES_APP_CONTEXT *context) { (void)context; }
+static LONG complete_poll(CUIS_POLL_RESULT *record)
+{
+    if (state_error) return state_error;
+    __builtin_memset(record,0,sizeof(*record));
+    record->generation = pending_wait.generation; record->events = pending_events;
+    record->key = input_key; record->clicks = input_count;
+    record->x = state_values[0]; record->y = state_values[1];
+    record->buttons = state_values[2]; record->modifiers = state_values[3];
+    pending_wait.generation = 0;
+    return sizeof(*record);
+}
 UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 {
     if (fn==0x154 && (QUAD)a==PROCESS_EXEC_SSYSTEM) {
@@ -163,6 +187,54 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
         request->completion.status=(UWORD)child_status;
         request->completion.order_low=1;
         return E_OK;
+    }
+    if (a == MODEL_WAIT_FD && fn == 0x104) {
+        if (c == CUIS_FD_COMMIT) {
+            const CUIS_POLL_COMMIT *commit = (const CUIS_POLL_COMMIT *)(uintptr_t)b;
+            if (!pending_wait.generation || commit->generation != pending_wait.generation) {
+                if (reused_descriptor) rejected_commits++;
+                return (QUAD)EACCDN;
+            }
+            return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)commit->output);
+        }
+        if (reused_descriptor && c != CUIS_FD_DISARM) return (QUAD)EINVFN;
+        if (c == CUIS_FD_ARM) {
+            CUIS_POLL_REQUEST *request = (CUIS_POLL_REQUEST *)(uintptr_t)b;
+            if (failure) return (UQUAD)(QUAD)failure;
+            if (request->size != sizeof(*request) || request->generation || pending_wait.generation)
+                return (UQUAD)(QUAD)EINVAL;
+            if (request->session != (ULONG)handle + 1) return (QUAD)EIHNDL;
+            if (request->events & CUIS_READY_BUTTON) {
+                input_configuration = CUIS_READY_BUTTON;
+                input_arguments[0] = request->button_mask; input_arguments[1] = request->button_state;
+                input_arguments[2] = request->clicks; input_arguments[3] = request->invert;
+            }
+            if (request->events & CUIS_READY_RECT1) {
+                input_configuration = CUIS_READY_RECT1;
+                input_arguments[0] = request->rect[0].leave;
+                input_arguments[1] = (QUAD)request->rect[0].x;
+                input_arguments[2] = (QUAD)request->rect[0].y;
+            }
+            request->generation = 1;
+            request->binding = MODEL_BINDING;
+            request->initial_events = input_ready & request->events;
+            if ((request->events & CUIS_READY_STREAM) && pipe_count >= request->minimum)
+                request->initial_events |= CUIS_READY_STREAM;
+            pending_wait = *request;
+            return E_OK;
+        }
+        if (c == CUIS_FD_CLOCK) {
+            *(ULONG *)(uintptr_t)b = menu_ticks & 0x7fffffffUL;
+            return E_OK;
+        }
+        if (c == CUIS_FD_DISARM && *(UQUAD *)(uintptr_t)b == pending_wait.generation) {
+            pending_wait.generation = 0;
+            return E_OK;
+        }
+    }
+    if (a == MODEL_WAIT_FD && fn == 0x3f && b == sizeof(CUIS_POLL_RESULT)) {
+        if (reused_descriptor) { reused_reads++; return (QUAD)EACCDN; }
+        return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)c);
     }
     if (fn == 0x154 && a == 0xfff8) {
         PROCESS_IDENTITY *identity = (PROCESS_IDENTITY *)(uintptr_t)b;
@@ -182,16 +254,57 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
     if (fn == 0x154 && a == 0x000a && b == 0x4ba && !c) return menu_ticks;
     return (UQUAD)(QUAD)EINVFN;
 }
-/* Launch policy is exercised by the separate production shell harness. */
 UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
-    (void)fn; (void)a; (void)b; (void)c; (void)d;
-    return (UQUAD)(QUAD)EINVFN;
+    PTOS_BOUND_POLLFD *descriptor = (PTOS_BOUND_POLLFD *)(uintptr_t)a;
+    ULONG remaining = pending_wait.milliseconds;
+    ULONG timeout = (pending_wait.events & CUIS_READY_TIMER) && !remaining ? 0 : 0xffffffffUL;
+    if (fn != GEMDOS_FPOLL_TIME64) return (UQUAD)(QUAD)EINVFN;
+    if (b != (PTOS_POLL_BINDINGS | 1U) || descriptor->pollfd.fd != MODEL_WAIT_FD ||
+        descriptor->pollfd.events != PTOS_POLLIN || descriptor->binding != MODEL_BINDING ||
+        c != timeout || d != timeout)
+        return (QUAD)EINVAL;
+    if (reuse_before_poll) {
+        reused_descriptor = REUSE_UNREADY;
+        pending_wait.generation = 0;
+    }
+    if (reused_descriptor) {
+        reused_polls++;
+        if (c || d) reused_blocking_polls++;
+        descriptor->pollfd.revents = PTOS_POLLNVAL;
+        return 1;
+    }
+    if (!pending_wait.generation) return (QUAD)EINVAL;
+    if (pending_wait.flags & CUIS_POLL_ABSOLUTE_TIMER) {
+        ULONG elapsed = (menu_ticks-pending_wait.timer_start) & 0x7fffffffUL;
+        ULONG duration = remaining / 5 + (remaining % 5 != 0) + (remaining != 0);
+        if (elapsed) {
+            ULONG ticks = elapsed < duration ? duration-elapsed : 0;
+            remaining = ticks > 1 ? (ticks-1)*5 : ticks ? 1 : 0;
+        }
+    }
+    pending_events = poll_ready(pending_wait.minimum,pending_wait.events,remaining);
+    if (pending_events < 0) return (UQUAD)(QUAD)pending_events;
+    if (!pending_events) return (UQUAD)(QUAD)EACCDN;
+    descriptor->pollfd.revents = PTOS_POLLIN;
+    if (reuse_after_poll) {
+        reused_descriptor = REUSE_READABLE;
+        pending_wait.generation = 2;  /* A different live registration in the same slot. */
+    }
+    return 1;
 }
 LONG aes_process_call(ULONG fn)
 {
     if (fn == 0x10b) return pid;
-    if (fn == 0xff) { yields++; return yield_result; }
+    if (fn == 0xff) {
+        yields++;
+        if (retire_on_yield) live = FALSE;
+        if (reuse_on_yield) {
+            reused_descriptor = reuse_on_yield;
+            pending_wait.generation = 0;
+        }
+        return yield_result;
+    }
     return EINVFN;
 }
 LONG cuis_call(ULONG fn, LONG id)
@@ -354,22 +467,11 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         window_at_calls++; window_at_x = a; window_at_y = b;
         return window_at_result;
     }
-    if (fn == CUIS_INPUT_BUTTON || fn == CUIS_INPUT_RECT) {
-        input_configuration = fn;
-        input_arguments[0] = b; input_arguments[1] = c; input_arguments[2] = d;
-        input_arguments[3] = e; input_arguments[4] = f;
-        return failure;
-    }
+    if (fn == CUIS_ENDPOINT_FD && a == (UQUAD)handle)
+        return b == CUIS_FD_ACQUIRE ? MODEL_WAIT_FD : E_OK;
     if (fn == CUIS_INPUT_INTERVAL) {
         if (c) click_interval = (ULONG)b;
         return (LONG)click_interval;
-    }
-    if (fn == CUIS_INPUT_RESULT) {
-        if (state_error) return state_error;
-        *(LONG *)(uintptr_t)b = input_key; *(LONG *)(uintptr_t)c = input_count;
-        *(LONG *)(uintptr_t)d = state_values[0]; *(LONG *)(uintptr_t)e = state_values[1];
-        *(LONG *)(uintptr_t)f = state_values[2] | (state_values[3] << 16);
-        return E_OK;
     }
     if (fn == CUIS_STACK_QUERY || fn == CUIS_WINDOW_INFO) {
         *(LONG *)(uintptr_t)b = stack_values[0]; *(LONG *)(uintptr_t)c = stack_values[1];
@@ -432,57 +534,6 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return label_result;
     }
     if (fn == CUIS_LABEL_FIND) return __builtin_memcmp((void *)(uintptr_t)a,published_label,8) ? EFILNF : handle;
-    if (fn == CUIS_SESSION_WAIT) {
-        LONG ready = input_ready & c;
-        wait_calls++; waited_mask = c; waited_interval = d;
-        if ((c & CUIS_READY_CHILD) && child_on_wait) {
-            child_status = child_on_wait; child_on_wait = 0; ready |= CUIS_READY_CHILD;
-        }
-        if (background_on_wait && (c & CUIS_READY_NOTICE)) {
-            background_on_wait--; background_state |= 2;
-            ready |= CUIS_READY_NOTICE;
-            if (background_only_wakes) { background_only_wakes--; menu_ticks += 3; return ready; }
-        }
-        if (menu_test && menu_wakes && (c & CUIS_READY_SURFACE)) {
-            menu_wakes--; menu_ticks++; return CUIS_READY_SURFACE;
-        }
-        if (release_display_on_wait && (c & CUIS_READY_DISPLAY)) {
-            release_display_on_wait = FALSE; display_error = 0;
-            if (display_release_ticks) {
-                menu_ticks += display_release_ticks; display_release_ticks = 0;
-                return CUIS_READY_DISPLAY;
-            }
-        }
-        if ((c & CUIS_READY_CONTROL) && control_only_wakes && d) {
-            control_only_wakes--; menu_ticks += 3;
-            control_event(25,35,0,1);
-            return CUIS_READY_CONTROL;
-        }
-        if ((c & CUIS_READY_CONTROL) && (control_at < control_count || control_read_error)) ready |= CUIS_READY_CONTROL;
-        if ((c & CUIS_READY_DISPLAY) && !display_error) ready |= CUIS_READY_DISPLAY;
-        if (notice_on_wait) { notice_kind = notice_on_wait; notice_on_wait = 0; }
-        if ((c & CUIS_READY_NOTICE) && notice_kind) {
-            ready |= CUIS_READY_NOTICE;
-            if (notice_only_wakes) { notice_only_wakes--; menu_ticks += 3; return ready; }
-        }
-        if (wait_error) return wait_error;
-        if ((c & CUIS_READY_STREAM) && pipe_count >= b) ready |= CUIS_READY_STREAM;
-        if ((ready & CUIS_READY_STREAM) && stream_only_wakes) {
-            stream_only_wakes--; menu_ticks += 3; return ready;
-        }
-        if ((c & CUIS_READY_SERVICE) && !ready) {
-            ULONG timer_ticks = d ? d/5+(d%5 != 0)+1 : 0;
-            if ((c & CUIS_READY_TIMER) && !d) return CUIS_READY_TIMER;
-            menu_ticks += 2; ready |= CUIS_READY_SERVICE;
-            if ((c & CUIS_READY_TIMER) && timer_ticks <= 2) ready |= CUIS_READY_TIMER;
-            return ready;
-        }
-        if (c & CUIS_READY_TIMER) {
-            if (menu_test && d) menu_ticks += d/5 + (d%5 != 0) + 1;
-            ready |= CUIS_READY_TIMER;
-        }
-        return ready;
-    }
     if (fn == CUIS_INPUT_STATE) {
         if (state_error) return state_error;
         *(LONG *)(uintptr_t)b = state_values[0]; *(LONG *)(uintptr_t)c = state_values[1];
@@ -520,9 +571,61 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         }
         return (LONG)c;
     }
-    if (fn != CUIS_SESSION_DELAY || a != (UQUAD)handle) return EINVAL;
-    delays++; interval = b;
-    return failure;
+    return EINVFN;
+}
+
+static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds)
+{
+    LONG ready = input_ready & events;
+    wait_calls++; waited_mask = events; waited_interval = milliseconds;
+    if (events == CUIS_READY_TIMER) { delays++; interval = milliseconds; }
+    if ((events & CUIS_READY_CHILD) && child_on_wait) {
+        child_status = child_on_wait; child_on_wait = 0; ready |= CUIS_READY_CHILD;
+    }
+    if (background_on_wait && (events & CUIS_READY_NOTICE)) {
+        background_on_wait--; background_state |= 2;
+        ready |= CUIS_READY_NOTICE;
+        if (background_only_wakes) { background_only_wakes--; menu_ticks += 3; return ready; }
+    }
+    if (menu_test && menu_wakes && (events & CUIS_READY_SURFACE)) {
+        menu_wakes--; menu_ticks++; return CUIS_READY_SURFACE;
+    }
+    if (release_display_on_wait && (events & CUIS_READY_DISPLAY)) {
+        release_display_on_wait = FALSE; display_error = 0;
+        if (display_release_ticks) {
+            menu_ticks += display_release_ticks; display_release_ticks = 0;
+            return CUIS_READY_DISPLAY;
+        }
+    }
+    if ((events & CUIS_READY_CONTROL) && control_only_wakes && milliseconds) {
+        control_only_wakes--; menu_ticks += 3;
+        control_event(25,35,0,1);
+        return CUIS_READY_CONTROL;
+    }
+    if ((events & CUIS_READY_CONTROL) && (control_at < control_count || control_read_error)) ready |= CUIS_READY_CONTROL;
+    if ((events & CUIS_READY_DISPLAY) && !display_error) ready |= CUIS_READY_DISPLAY;
+    if (notice_on_wait) { notice_kind = notice_on_wait; notice_on_wait = 0; }
+    if ((events & CUIS_READY_NOTICE) && notice_kind) {
+        ready |= CUIS_READY_NOTICE;
+        if (notice_only_wakes) { notice_only_wakes--; menu_ticks += 3; return ready; }
+    }
+    if (wait_error) return wait_error;
+    if ((events & CUIS_READY_STREAM) && pipe_count >= minimum) ready |= CUIS_READY_STREAM;
+    if ((ready & CUIS_READY_STREAM) && stream_only_wakes) {
+        stream_only_wakes--; menu_ticks += 3; return ready;
+    }
+    if ((events & CUIS_READY_SERVICE) && !ready) {
+        ULONG timer_ticks = milliseconds ? milliseconds/5+(milliseconds%5 != 0)+1 : 0;
+        if ((events & CUIS_READY_TIMER) && !milliseconds) return CUIS_READY_TIMER;
+        menu_ticks += 2; ready |= CUIS_READY_SERVICE;
+        if ((events & CUIS_READY_TIMER) && timer_ticks <= 2) ready |= CUIS_READY_TIMER;
+        return ready;
+    }
+    if (events & CUIS_READY_TIMER) {
+        if (menu_test && milliseconds) menu_ticks += milliseconds/5 + (milliseconds%5 != 0) + 1;
+        ready |= CUIS_READY_TIMER;
+    }
+    return ready;
 }
 
 #define MULTI(mask, time, msg) evnt_multi(mask, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, msg, time, &x, &y, &buttons, &mods, &key, &clicks)
@@ -642,12 +745,12 @@ static int input_api_checks(void)
     CHECK((UWORD)evnt_keybd() == 0xffff); input_key = 0x001e0061;
     input_ready = CUIS_READY_BUTTON;
     CHECK(evnt_button(0x102, 3, 1, &x, &y, &buttons, &mods) == 2);
-    CHECK(input_configuration == CUIS_INPUT_BUTTON && input_arguments[0] == 3 &&
+    CHECK(input_configuration == CUIS_READY_BUTTON && input_arguments[0] == 3 &&
           input_arguments[1] == 1 && input_arguments[2] == 2 && input_arguments[3] == 1);
     CHECK(mt_evnt_button(1, 1, 0, NULL, NULL, NULL, NULL, &global) == 2);
     input_ready = CUIS_READY_RECT1;
     CHECK(evnt_mouse(1, -3, -5, 7, 9, &x, &y, &buttons, &mods) == 1);
-    CHECK(input_configuration == CUIS_INPUT_RECT && input_arguments[0] == 2 &&
+    CHECK(input_configuration == CUIS_READY_RECT1 && input_arguments[0] == 1 &&
           input_arguments[1] == (UQUAD)(QUAD)-3 && input_arguments[2] == (UQUAD)(QUAD)-5);
     CHECK(mt_evnt_mouse(0, 0, 0, 1, 1, NULL, NULL, NULL, NULL, &global) == 1);
     CHECK(evnt_dclick(4, 1) == 4 && mt_evnt_dclick(-1, 0, &global) == 4 && evnt_dclick(0, 1) == 0);
@@ -656,7 +759,7 @@ static int input_api_checks(void)
     before = wait_calls;
     CHECK(MULTI(63, 9, message) == 63 && wait_calls == before + 1 && waited_mask == (CUIS_READY_ALL & ~(CUIS_READY_SURFACE|CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE|CUIS_READY_BATCH)));
     /* Absolute deadlines are expressed in the native five-millisecond ticks. */
-    CHECK(!pipe_count && waited_interval == 10 && key == 0x1e61 && clicks == 2);
+    CHECK(!pipe_count && pending_wait.milliseconds == 9 && waited_interval == 9 && key == 0x1e61 && clicks == 2);
     CHECK(x == 17 && y == 23 && buttons == 2 && mods == 5);
     state_error = EIMBA; x = 123;
     CHECK(MULTI(MU_KEYBD | MU_TIMER, 0, NULL) == 0 && x == 123); state_error = 0;
@@ -1563,7 +1666,28 @@ int main(void)
     CHECK(appl_yield() == 1 && yields == 1);
     yield_result = EACCDN; CHECK(mt_appl_yield(&other) == 0);
     yield_result = 0;
-    CHECK(evnt_timer(0) == 1 && delays == 1 && interval == 0);
+    CHECK(evnt_timer(0) == 1 && yields == 3 && !delays);
+    retire_on_yield = TRUE;
+    CHECK(mt_evnt_timer(0, &other) == 0 && yields == 4 && !delays);
+    retire_on_yield = FALSE;
+    live = TRUE;
+    for (reuse_on_yield = REUSE_UNREADY; reuse_on_yield <= REUSE_READABLE; reuse_on_yield++) {
+        CHECK(evnt_multi(MU_TIMER|MU_KEYBD,0,0,0,0,0,0,0,0,0,0,0,0,0,
+                         NULL,0,NULL,NULL,NULL,NULL,NULL,NULL) == 0);
+        CHECK(reused_descriptor == reuse_on_yield && !pending_wait.generation &&
+              reused_polls == (ULONG)reuse_on_yield && !reused_blocking_polls && !reused_reads);
+        reused_descriptor = REUSE_NONE;
+    }
+    reuse_on_yield = REUSE_NONE;
+    reuse_before_poll = TRUE;
+    CHECK(evnt_timer(20) == 0 && reused_polls == 3 && reused_blocking_polls == 1 && !reused_reads);
+    reuse_before_poll = FALSE;
+    reused_descriptor = REUSE_NONE;
+    reuse_after_poll = TRUE;
+    CHECK(evnt_timer(20) == 0 && rejected_commits == 1 && !reused_reads && pending_wait.generation == 2);
+    pending_wait.generation = 0;
+    reuse_after_poll = FALSE;
+    reused_descriptor = REUSE_NONE;
     CHECK(mt_evnt_timer(0xffffffffUL, &other) == 1 && interval == 0xffffffffULL);
     count = delays;
     if (sizeof(unsigned long) > 4) CHECK(evnt_timer((unsigned long)(1ULL << 32)) == 0 && delays == count);

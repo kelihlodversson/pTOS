@@ -11,18 +11,32 @@ static void yield_peer(void)
     register UQUAD ax __asm__("rax") = (1ULL << 32) | 0xff;
     __asm__ volatile ("syscall" : "+a"(ax) : : "rcx","r11","memory","cc");
 }
-static LONG wait_cookie(LONG session, UQUAD cookie)
+static LONG wait_syscall(UQUAD function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD cookie)
 {
     UQUAD actual;
-    register UQUAD ax __asm__("rax") = ((UQUAD)CUIS_SERVICE_CLASS << 32) | CUIS_SESSION_WAIT;
-    register UQUAD di __asm__("rdi") = (QUAD)session, si __asm__("rsi") = sizeof(PROBE_PACKET);
-    register UQUAD dx __asm__("rdx") = CUIS_READY_STREAM, fourth __asm__("r10") = 0;
-    register UQUAD fifth __asm__("r8") = 0, sixth __asm__("r9") = 0;
+    register UQUAD ax __asm__("rax") = function;
+    register UQUAD fourth __asm__("r10") = d, fifth __asm__("r8") = 0, sixth __asm__("r9") = 0;
     __asm__ volatile ("movq %[cookie], %%xmm7; syscall; movq %%xmm7, %[actual]"
         : "+a"(ax), [actual] "=r"(actual)
-        : "r"(di), "r"(si), "r"(dx), "r"(fourth), "r"(fifth), "r"(sixth), [cookie] "r"(cookie)
-        : "rcx", "r11", "xmm7", "memory", "cc");
+        : "D"(a),"S"(b),"d"(c),"r"(fourth),"r"(fifth),"r"(sixth),[cookie] "r"(cookie)
+        : "rcx","r11","xmm7","memory","cc");
     return actual == cookie ? (LONG)ax : EIMBA;
+}
+
+static LONG wait_cookie(LONG session, UQUAD cookie)
+{
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT event;
+    PTOS_POLLFD pollfd;
+    LONG fd, result;
+
+    request.events = CUIS_READY_STREAM;
+    request.minimum = sizeof(PROBE_PACKET);
+    fd = probe_arm(session,&request);
+    if (fd < 0) return fd;
+    pollfd = (PTOS_POLLFD){fd,PTOS_POLLIN,0};
+    result = wait_syscall((1ULL << 32) | GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0xffffffffUL,0xffffffffUL,cookie);
+    return result > 0 ? probe_commit(fd,request.generation,&pollfd,&event) : result;
 }
 int main(int argc, char **argv, char **envp)
 {

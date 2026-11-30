@@ -5,6 +5,8 @@
 #include "application.h"
 #include "menubar.h"
 #include "lifecycle.h"
+#include "app_context.h"
+#include "native_bindings.h"
 
 static short coordinate(LONG value)
 {
@@ -38,12 +40,14 @@ static short event_once(short events, short clicks, short button_mask, short but
                     short m1_leave, short m1_x, short m1_y, short m1_w, short m1_h,
                     short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
                     short message[], unsigned long interval, short *mx, short *my,
-                    short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global, BOOL clocked, LONG start, ULONG duration)
+                    short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global,
+                    BOOL clocked, LONG start)
 {
     LONG session, ready, result = 0, state[4], input[5];
-    ULONG mask = 0, wait_mask, elapsed, ticks;
-    LONG now;
+    ULONG mask = 0, wait_mask;
     BOOL frame_work, child_failed = FALSE, retry_display = FALSE;
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT record;
     LONG (*messages)(LONG,AESGLOBAL *) = ((events & MU_TIMER) && !interval) ?
         aes_window_messages_poll : aes_window_messages;
     if (!events || (events & ~(MU_KEYBD | MU_BUTTON | MU_M1 | MU_M2 | MU_MESAG | MU_TIMER)) ||
@@ -56,18 +60,16 @@ static short event_once(short events, short clicks, short button_mask, short but
     frame_work = aes_frames_registered(global);
     if (events & MU_KEYBD) mask |= CUIS_READY_KEY;
     if (events & MU_BUTTON) {
-        if (cuis_call6(CUIS_INPUT_BUTTON, session, (UWORD)button_mask, (UWORD)button_state,
-                       clicks & 255, ((UWORD)clicks >> 8) & 1, 0) < 0) return 0;
+        request.button_mask = (UWORD)button_mask; request.button_state = (UWORD)button_state;
+        request.clicks = clicks & 255; request.invert = ((UWORD)clicks >> 8) & 1;
         mask |= CUIS_READY_BUTTON;
     }
     if (events & MU_M1) {
-        if (cuis_call6(CUIS_INPUT_RECT, session, m1_leave * 2, (QUAD)m1_x, (QUAD)m1_y,
-                       (QUAD)m1_w, (QUAD)m1_h) < 0) return 0;
+        request.rect[0] = (CUIS_POLL_RECT){m1_x,m1_y,m1_w,m1_h,m1_leave};
         mask |= CUIS_READY_RECT1;
     }
     if (events & MU_M2) {
-        if (cuis_call6(CUIS_INPUT_RECT, session, 1 + m2_leave * 2, (QUAD)m2_x, (QUAD)m2_y,
-                       (QUAD)m2_w, (QUAD)m2_h) < 0) return 0;
+        request.rect[1] = (CUIS_POLL_RECT){m2_x,m2_y,m2_w,m2_h,m2_leave};
         mask |= CUIS_READY_RECT2;
     }
     if (!aes_lifecycle_wait_display(global) && ((events & MU_MESAG) || frame_work) && messages(session, global) < 0) return 0;
@@ -92,18 +94,16 @@ static short event_once(short events, short clicks, short button_mask, short but
                        CUIS_READY_CONTROL|CUIS_READY_SURFACE|CUIS_READY_SERVICE);
         if (events & MU_MESAG) wait_mask |= CUIS_READY_DISPLAY;
     }
-    if (clocked) {
-        now = aes_clock_ticks();
-        if (now < 0) return 0;
-        elapsed = ((ULONG)now-(ULONG)start) & 0x7fffffffUL;
-        ticks = elapsed >= duration ? 0 : duration-elapsed;
-        interval = ticks > 1 ? (ticks-1)*5 : ticks ? 1 : 0;
-    }
     /* Internal service wakes also work with double-click-capable calls.
      * CUIS defers them while a real multi-click is accumulating, without
      * replacing the application's independent timer deadline. */
     if (aes_controls_repeating(global)) wait_mask |= CUIS_READY_SERVICE;
-    ready = cuis_call6(CUIS_SESSION_WAIT, session, 16, wait_mask, interval, 0, 0);
+    request.events = wait_mask; request.milliseconds = interval; request.minimum = 16;
+    if (clocked) {
+        request.flags = CUIS_POLL_ABSOLUTE_TIMER;
+        request.timer_start = start;
+    }
+    ready = aes_poll_wait(aes_app_context(global)->wait_fd,session,&request,&record);
     if (ready <= 0 || ((ULONG)ready & ~wait_mask)) return 0;
     if (ready & CUIS_READY_BATCH) {
         if (aes_lifecycle_messages(global) < 0) return 0;
@@ -111,12 +111,9 @@ static short event_once(short events, short clicks, short button_mask, short but
         if (!ready) return -1;
     }
     if (!aes_lifecycle_wait_display(global) && (ready & (CUIS_READY_NOTICE|CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE)) && messages(session, global) < 0) return 0;
-    if (mask & CUIS_READY_INPUT) {
-        if (cuis_call6(CUIS_INPUT_RESULT, session, (uintptr_t)&input[0], (uintptr_t)&input[1],
-                       (uintptr_t)&input[2], (uintptr_t)&input[3], (uintptr_t)&input[4]) != E_OK) return 0;
-        state[0] = input[2]; state[1] = input[3];
-        state[2] = (ULONG)input[4] & 0xffff; state[3] = (ULONG)input[4] >> 16;
-    } else if (snapshot(session, state) != E_OK) return 0;
+    input[0] = record.key; input[1] = record.clicks;
+    state[0] = record.x; state[1] = record.y;
+    state[2] = record.buttons; state[3] = record.modifiers;
     /* Input was already consumed by the native wait. A failed child publish
      * must leave its completion pending without dropping simultaneous input. */
     if ((ready & CUIS_READY_CHILD) && aes_child_messages(session) < 0) {
@@ -167,7 +164,6 @@ short mt_evnt_multi(short events, short clicks, short button_mask, short button_
                     short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global)
 {
     LONG start = 0;
-    ULONG duration;
     short result;
     BOOL clocked;
     if (aes_application_session(global) < 0) return 0;
@@ -175,16 +171,15 @@ short mt_evnt_multi(short events, short clicks, short button_mask, short button_
         ((events & MU_MESAG) || aes_menu_registered(global) || aes_frames_registered(global) ||
          aes_controls_listening(global) || aes_frames_wait_display(global) || aes_lifecycle_listening(global));
     if ((events & MU_TIMER) && interval > 0xffffffffUL) return 0;
-    duration = interval/5 + (interval%5 != 0) + (interval != 0);
     if (clocked) {
-        start = aes_clock_ticks();
+        start = aes_poll_clock(aes_app_context(global)->wait_fd);
         if (start < 0) return 0;
     }
     for (;;) {
         if (aes_lifecycle_messages(global) < 0) return 0;
         if (aes_menu_dispatch(global) < 0) return 0;
         result = event_once(events,clicks,button_mask,button_state,m1_leave,m1_x,m1_y,m1_w,m1_h,
-                            m2_leave,m2_x,m2_y,m2_w,m2_h,message,interval,mx,my,buttons,modifiers,key,click_count,global,clocked,start,duration);
+                            m2_leave,m2_x,m2_y,m2_w,m2_h,message,interval,mx,my,buttons,modifiers,key,click_count,global,clocked,start);
         if (result >= 0) return result;
     }
 }

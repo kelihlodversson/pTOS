@@ -3,6 +3,7 @@
 #include "../../include/pclone.h"
 #include "../../include/fpoll_abi.h"
 #include "../../include/threadcalls.h"
+#include "../../include/wait_admission_test.h"
 #include "../../include/shared_pexec_test.h"
 #include "../../include/mman.h"
 #include <mint/osbind.h>
@@ -13,6 +14,7 @@
 #include <mint/basepage.h>
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
 #include "../../include/cuis.h"
+#include "../../include/cuis_poll.h"
 #include "../../include/cuis_receipt.h"
 #include "../../include/process_exec.h"
 #endif
@@ -1109,11 +1111,9 @@ static void group_ready_bit(long bit)
 #endif
 }
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
-#define WAIT_ADMISSION_TEST 0xc713c103UL
-
 static long wait_admission(long tid)
 {
-    return pclone_trap((void *)(uintptr_t)tid,WAIT_ADMISSION_TEST);
+    return pclone_trap((void *)(uintptr_t)tid,KSCHED_TEST_WAIT_ADMISSION);
 }
 #endif
 #if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
@@ -1196,6 +1196,72 @@ static long native_cuis6(unsigned fn, unsigned long long a, unsigned long long b
     __asm__ volatile ("syscall" : "+a"(ax) : "r"(di),"r"(si),"r"(dx),"r"(r10),"r"(r8),"r"(r9) : "rcx","r11","memory","cc");
     return (long)ax;
 }
+static long native_poll_arm(long session, CUIS_POLL_REQUEST *request)
+{
+    long fd=native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE);
+    long result;
+
+    if (fd<0) return fd;
+    request->size=sizeof(*request);
+    result=Fcntl(fd,(long)(uintptr_t)request,CUIS_FD_ARM);
+    return result<0?result:fd;
+}
+
+static long native_poll_interest(long session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
+{
+    long fd=native_poll_arm(session,request), result;
+    PTOS_POLLFD descriptor;
+
+    if (fd<0) return fd;
+    descriptor=(PTOS_POLLFD){fd,PTOS_POLLIN,0};
+    if (!request->window_events && (request->events & CUIS_READY_TIMER) &&
+        !request->milliseconds && !(request->initial_events & ~CUIS_READY_TIMER))
+        (void)Syield();
+    do {
+        result=trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,1,-1L,-1L);
+        if (result<=0 || descriptor.revents != PTOS_POLLIN) {
+            if (result>=0) result=-36L;
+            break;
+        }
+        result=Fread(fd,sizeof(*event),event);
+        if (result==sizeof(*event) && event->generation==request->generation)
+            return event->events;
+    } while (result==-326L);
+    (void)Fcntl(fd,(long)(uintptr_t)&request->generation,CUIS_FD_DISARM);
+    return result<0?result:-36L;
+}
+
+static void native_test_end(long session)
+{
+    (void)native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_RELEASE);
+    (void)native_cuis(CUIS_SESSION_END,session,0);
+}
+
+static long native_session_wait(long session, ULONG minimum, ULONG events, ULONG milliseconds,
+                                ULONG clicks, ULONG right, CUIS_POLL_RESULT *event)
+{
+    CUIS_POLL_REQUEST request={0};
+    CUIS_POLL_RESULT scratch;
+
+    request.minimum=minimum; request.events=events; request.milliseconds=milliseconds;
+    if (clicks) {
+        request.button_mask=1; request.button_state=1; request.clicks=clicks;
+    }
+    if (right) {
+        request.observer_count=1; request.observers[0]=right;
+    }
+    return native_poll_interest(session,&request,event?event:&scratch);
+}
+static long native_wait_control(long session, long window)
+{
+    CUIS_POLL_REQUEST request={0};
+    CUIS_POLL_RESULT event;
+    long result;
+    request.events=CUIS_READY_CONTROL; request.window=window; request.window_events=CUIS_EVENT_CONTROL;
+    result=native_poll_interest(session,&request,&event);
+    return result>0?1:result;
+}
+
 static int input_wait_admitted(long tid)
 {
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
@@ -1268,7 +1334,7 @@ static void test_native_receipt_close(void)
     result=launch_entry(close_while_receipt_waits,CLONE_VM|CLONE_SAME_PROCESS,runnable_stacks[0],&peer_pid,&tid);
     ptest_assert_msg(result>0,"start sibling closer for blocked implicit receipt wait");
     if (result<=0) goto release_child;
-    result=native_cuis6(CUIS_SESSION_WAIT,session,0,CUIS_READY_CHILD|CUIS_READY_TIMER,1000,0,0);
+    result=native_session_wait(session,0,CUIS_READY_CHILD|CUIS_READY_TIMER,1000,0,0,NULL);
     ptest_assert_msg(result==CUIS_READY_CHILD,"closing an imported receipt right wakes the blocked native waiter");
     ptest_assert_msg(join_tid(tid,&status)==0 && status==0 && !receipt_close_probe.result,"sibling closed the exact owned right");
     ptest_assert_msg(Pwaitpid((short)child,1,0)==0,"CLOSE wake does not finish or consume the child");
@@ -1280,7 +1346,7 @@ release_child:
     ptest_assert_msg(result>0 && (result&65535)==19,"independent public wait reaps the released child");
     (void)Fdelete("C:\\CLOSEGO.ON");
 end_session:
-    (void)native_cuis(CUIS_SESSION_END,session,0);
+    native_test_end(session);
 }
 #endif
 
@@ -1289,7 +1355,7 @@ static long wait_for_input_child(long session, CUIS_RECEIPT_RECORD *receipt)
     const ULONG events=CUIS_READY_BUTTON|CUIS_READY_CHILD|CUIS_READY_TIMER;
     const ULONG timeout=5000;
     ULONG start=(ULONG)Ssystem(S_GETLVAL,0x4baL,0L), elapsed;
-    long result=native_cuis5(CUIS_SESSION_WAIT,session,0,events,timeout,0);
+    long result=native_session_wait(session,0,events,timeout,2,0,NULL);
     if (result!=CUIS_READY_CHILD) return result;
 
     /* These fixtures start a fresh endpoint and launch one observed child.
@@ -1301,8 +1367,7 @@ static long wait_for_input_child(long session, CUIS_RECEIPT_RECORD *receipt)
     if (result || receipt->state!=CUIS_RECEIPT_BOUND || !receipt->tag) return result;
     elapsed=(ULONG)Ssystem(S_GETLVAL,0x4baL,0L)-start;
     if (elapsed>=timeout/5) return CUIS_READY_TIMER;
-    return native_cuis6(CUIS_SESSION_WAIT,session,0,events,timeout-elapsed*5,
-                        (uintptr_t)&receipt->tag,1);
+    return native_session_wait(session,0,events,timeout-elapsed*5,2,receipt->tag,NULL);
 }
 
 static struct {
@@ -1358,14 +1423,13 @@ static struct {
 static const unsigned char stream_group_packet[16]={0x61,0x72,0x34,0x85};
 
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
-#define RAW_WAIT_ADMISSION_TEST 0xc713c104UL
 enum { RAW_WAIT_ADMITTED=1, RAW_WAIT_GROUP_EXIT };
 
 static int stream_wait_admitted(long tid,int expected)
 {
     ULONG start=(ULONG)Ssystem(S_GETLVAL,0x4baL,0L);
     do {
-        long state=pclone_trap((void *)(uintptr_t)tid,RAW_WAIT_ADMISSION_TEST);
+        long state=pclone_trap((void *)(uintptr_t)tid,KSCHED_TEST_RAW_WAIT_ADMISSION);
         if (state==expected) return 1;
         if (state<0 || native_stream.error) return 0;
         (void)Syield();
@@ -1624,7 +1688,6 @@ static void native_cancel_leader(void *argument)
     (void)argument;
     native_cancel.session=native_cuis(0,0,0);
     if (native_cancel.session<0 || native_cuis5(47,native_cancel.session,1,1,0,0) ||
-        native_cuis6(44,native_cancel.session,1,1,2,0,0) ||
         native_cuis6(46,native_cancel.session,3000,1,0,0,0)!=3000) { native_cancel.error=1; return; }
     /* Wait for the previous fixture's held release before announcing a fresh
      * gesture; the host never relies on monitor ACK as an IRQ-delivery fence. */
@@ -1635,7 +1698,7 @@ static void native_cancel_leader(void *argument)
         if (buttons&1) (void)Syield();
     } while (buttons&1);
     if (native_cancel.mode < 0) {
-        long values[5]={0};
+        CUIS_POLL_RESULT event={0};
         /* Reproduce the old host/leader gap deliberately. The physical press
          * precedes admission, so the initial quick check must return a result
          * rather than waiting for a cancellation that has not been requested. */
@@ -1645,11 +1708,10 @@ static void native_cancel_leader(void *argument)
                 native_cancel.error=1; return;
             }
         } while (!(buttons&1));
-        native_cancel.wait_result=native_cuis5(32,native_cancel.session,0,16|2,5000,0);
-        if (native_cuis6(45,native_cancel.session,(unsigned long)&values[0],(unsigned long)&values[1],
-                         (unsigned long)&values[2],(unsigned long)&values[3],(unsigned long)&values[4]))
-            native_cancel.error=1;
-        native_cancel.initial_count=values[1];
+        native_cancel.wait_result=native_session_wait(native_cancel.session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,
+                                                       5000,2,0,&event);
+        if (native_cancel.wait_result<0) native_cancel.error=1;
+        native_cancel.initial_count=event.clicks;
         native_cancel.returned=1;
         return;
     }
@@ -1661,7 +1723,7 @@ static void native_cancel_leader(void *argument)
         native_cancel.error=1; return;
     }
     result=native_cancel.mode ? wait_for_input_child(native_cancel.session,&receipt) :
-        native_cuis5(CUIS_SESSION_WAIT,native_cancel.session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,5000,0);
+        native_session_wait(native_cancel.session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,5000,2,0,NULL);
     if (native_cancel.mode && result==CUIS_READY_CHILD) {
         conws("CUIS cancel resume checkpoint: READY\r\n");
         do {
@@ -1671,7 +1733,7 @@ static void native_cancel_leader(void *argument)
             if (buttons&1) (void)Syield();
         } while (buttons&1);
         native_cancel.adopt=1;
-        (void)native_cuis5(32,native_cancel.session,0,16|2,5000,0);
+        (void)native_session_wait(native_cancel.session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,5000,2,0,NULL);
     }
     native_cancel.wait_result=result;
     native_cancel.returned=1; /* Cancellation must not return to this user continuation. */
@@ -1720,7 +1782,8 @@ static void test_native_input_cancel(void)
 static void test_native_resume(void)
 {
     CUIS_RECEIPT_RECORD receipt={0};
-    long window=-1, interval, result, values[5]={0}, x,y,buttons=0,modifiers;
+    CUIS_POLL_RESULT event={0};
+    long window=-1, interval, result, x,y,buttons=0,modifiers;
     int32_t pid,tid,status;
     int ok=1;
     long marker=Fopen("C:\\HISTGUI.ON",0);
@@ -1741,8 +1804,7 @@ static void test_native_resume(void)
     window=native_cuis5(3,0,0,300,300,0);
     RESUME_CHECK(window>=0 && native_cuis(38,window,1)==0 && native_cuis(6,window,0)==0,
                      "native resume focused work area");
-    RESUME_CHECK(native_cuis6(46,native_resume.session,3000,1,0,0,0)==3000 &&
-                     native_cuis6(44,native_resume.session,1,1,2,0,0)==0,"native double-click policy");
+    RESUME_CHECK(native_cuis6(46,native_resume.session,3000,1,0,0,0)==3000,"native double-click interval");
     RESUME_CHECK(native_cuis5(47,native_resume.session,1,0,0,0)==0,"native modal pointer ownership");
     result=launch_entry(native_resume_peer,CLONE_VM|CLONE_SAME_PROCESS,runnable_stacks[0],&pid,&tid);
     RESUME_CHECK(result>0,"native SAME_PROCESS child observer peer");
@@ -1756,7 +1818,7 @@ static void test_native_resume(void)
     RESUME_CHECK(result==CUIS_READY_CHILD && !native_resume.error,"child wake checkpoints first click before deadline");
     if (result!=CUIS_READY_CHILD || native_resume.error) goto joined;
     conws("CUIS resume checkpoint: READY\r\n");
-    RESUME_CHECK(native_cuis5(32,native_resume.session,0,16|2,0,0)==2,
+    RESUME_CHECK(native_session_wait(native_resume.session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,0,2,0,NULL)==CUIS_READY_TIMER,
                      "zero timer commits resume ownership without restarting clicks");
     do {
         result=native_cuis5(33,native_resume.session,(long)&x,(long)&y,(long)&buttons,(long)&modifiers);
@@ -1771,17 +1833,17 @@ static void test_native_resume(void)
 #else
     conws("CUIS resume adopt: READY\r\n");
 #endif
-    result=native_cuis5(32,native_resume.session,0,16|2,5000,0);
-    if (result!=16) printf("native resume completion=%ld interval=%ld\r\n",result,native_cuis6(46,native_resume.session,0,0,0,0,0));
-    RESUME_CHECK(result==16,"resumed hardware click sequence completes as button input");
-    result=native_cuis6(45,native_resume.session,(unsigned long)&values[0],(unsigned long)&values[1],
-                     (unsigned long)&values[2],(unsigned long)&values[3],(unsigned long)&values[4]);
-    if (result || values[1]!=2 || (values[4]&3)!=1)
-        printf("native resume snapshot rc=%ld count=%ld buttons=%ld xy=%ld,%ld ticks=%ld,%ld,%ld\r\n",result,values[1],values[4],values[2],values[3],native_resume.first_tick,native_resume.second_tick,Ssystem(S_GETLVAL,0x4baL,0L));
-    RESUME_CHECK(result==0 && values[1]==2 && (values[4]&3)==1,"resumed click count is exactly two");
-    RESUME_CHECK(native_cuis6(44,native_resume.session,1,1,1,0,0)==0 &&
-                     native_cuis5(32,native_resume.session,0,16|2,0,0)==2,
-                     "resume/live cache cannot redeliver committed clicks");
+    result=native_session_wait(native_resume.session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,5000,2,0,&event);
+    if (result!=CUIS_READY_BUTTON)
+        printf("native resume completion=%ld interval=%ld\r\n",result,native_cuis6(46,native_resume.session,0,0,0,0,0));
+    RESUME_CHECK(result==CUIS_READY_BUTTON,"resumed hardware click sequence completes as button input");
+    if (event.clicks!=2 || (event.buttons&3)!=1)
+        printf("native resume count=%lu buttons=%lu xy=%ld,%ld ticks=%ld,%ld,%ld\r\n",
+               (unsigned long)event.clicks,(unsigned long)event.buttons,(long)event.x,(long)event.y,
+               native_resume.first_tick,native_resume.second_tick,Ssystem(S_GETLVAL,0x4baL,0L));
+    RESUME_CHECK(event.clicks==2 && (event.buttons&3)==1,"resumed click count is exactly two");
+    RESUME_CHECK(native_session_wait(native_resume.session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,0,1,0,NULL)==CUIS_READY_TIMER,
+                 "resume/live cache cannot redeliver committed clicks");
 joined:
     /* Reap through the existing TID and PROCESS consumers; CUIS merely
      * retains its independent completion notice until session teardown. */
@@ -1806,7 +1868,7 @@ out:
         test_native_input_cancel();
     }
     (void)native_cuis6(46,native_resume.session,interval,1,0,0,0);
-    (void)native_cuis(2,native_resume.session,0);
+    native_test_end(native_resume.session);
 }
 #undef RESUME_CHECK
 
@@ -1814,6 +1876,27 @@ out:
 
 #endif
 static void group_nested(void *arg);
+#if defined(__x86_64__) && defined(TEST_WITH_CUIS)
+static long group_zero_timer_after_poll(void)
+{
+    CUIS_POLL_REQUEST request={0};
+    CUIS_POLL_RESULT event;
+    PTOS_POLLFD descriptor;
+    long fd;
+
+    request.events=CUIS_READY_KEY|CUIS_READY_TIMER;
+    fd=native_poll_arm(group.session,&request);
+    if (fd<0) return fd;
+    descriptor=(PTOS_POLLFD){fd,PTOS_POLLIN,0};
+    if (trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,1,0,0)!=1 ||
+        descriptor.revents!=PTOS_POLLIN) return -1;
+    /* Zero time is immediately ready. Stop between its non-consuming poll
+     * and the record read so the peer can retire the endpoint precisely. */
+    group.wait_entering=1;
+    while (group.wait_entering==1 && !group.error) (void)Syield();
+    return Fread(fd,sizeof(event),&event);
+}
+#endif
 static void group_target(void *arg)
 {
     (void)arg; group_ready_bit(1);
@@ -1822,16 +1905,23 @@ static void group_target(void *arg)
         long rc;
         group.session=native_cuis(0,0,0);
         if (group.session<0) group.error=1;
-        if (group.mode>=10) {group.wait_entering=1;rc=native_cuis5(32,group.session,0,group.mode==13?16:group.mode==10?8:10,group.mode==12?100:0,0);}
-        else if (group.mode==5) {group.wait_entering=1;rc=native_cuis(24,group.session,3600000UL); }
+        if (group.mode==11) rc=group_zero_timer_after_poll();
+        else
+        if (group.mode>=10) {
+            group.wait_entering=1;
+            rc=native_session_wait(group.session,0,group.mode==13?CUIS_READY_BUTTON:
+                                   group.mode==10?CUIS_READY_KEY:CUIS_READY_KEY|CUIS_READY_TIMER,
+                                   group.mode==12?100:0,0,0,NULL);
+        }
+        else if (group.mode==5) {group.wait_entering=1;rc=native_session_wait(group.session,0,CUIS_READY_TIMER,3600000UL,0,0,NULL); }
         else if (group.mode==7 || group.mode==8) {
             group.window=group_window(3,1,1,32,32,0);
             if (group.window<0 || group_window(6,group.window,0,0,0,0)) group.error=1;
-            group.wait_entering=1;rc=native_cuis5(20,group.window,16,-1,0,0); /* retained window/control wait */
-        } else {group.wait_entering=1;rc=native_cuis5(32,group.session,1,1,0,0); } /* pending stream readiness */
+            group.wait_entering=1;rc=native_wait_control(group.session,group.window); /* retained window/control wait */
+        } else {group.wait_entering=1;rc=native_session_wait(group.session,1,CUIS_READY_STREAM,0,0,0,NULL); } /* pending stream readiness */
         if (group.mode==12 && rc==2) {
             group.wait_done=1; /* rejected legacy outcome: pending cancellation must win */
-            (void)native_cuis5(32,group.session,0,8,0,0);
+            (void)native_session_wait(group.session,0,CUIS_READY_KEY,0,0,0,NULL);
             group.returned=1; /* pending cancellation must stop before new admission */
         }
         else if ((group.mode==8 || group.mode==9 || group.mode==10 || group.mode==11) && rc==-36L) group.wait_done=1;
@@ -1894,6 +1984,11 @@ static void group_killer(void *arg)
     if (!group.mode) { for (;;) (void)Syield(); }
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
 #if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
+    if (group.mode==11) {
+        /* This case uses a userspace gate after poll has already returned. */
+        while (!group.wait_entering && !group.returned) (void)Syield();
+        if (!group.wait_entering) group.error=2;
+    } else
     if(group.mode>=5 && !group_wait_admitted())group.error=2;
     if(group.mode==12) {
         int32_t fault_status=0;
@@ -1902,8 +1997,11 @@ static void group_killer(void *arg)
         if(join_tid(group.joiner,&fault_status)!=0 || fault_status!=65535L)group.error=3;
     }
 #endif
+#if !(defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST))
+    if (group.mode==11) while (!group.wait_entering && !group.returned) (void)Syield();
+#endif
     if (group.mode==8 || group.mode==9 || group.mode==10 || group.mode==11) {
-        if (group.mode>=10 && native_cuis5(32,group.session,0,10,0,0)!=-36L) group.error=1;
+        if (group.mode>=10 && native_session_wait(group.session,0,CUIS_READY_KEY|CUIS_READY_TIMER,0,0,0,NULL)!=-36L) group.error=1;
         if (group.mode==8) {
             long closed=group_window(5,group.window,0,0,0,0);
             if (closed) { printf("group window close result=%ld window=%ld\r\n",closed,group.window);group.error=1; }
@@ -1912,8 +2010,9 @@ static void group_killer(void *arg)
             if (native_cuis(2,group.session,0)) group.error=1;
             replacement=native_cuis(0,0,0);
             if (replacement<=group.session) group.error=1;
-            if (group.mode>=10 && native_cuis5(32,replacement,0,2,0,0)!=2) group.error=1;
+            if (group.mode>=10 && native_session_wait(replacement,0,CUIS_READY_TIMER,0,0,0,NULL)!=CUIS_READY_TIMER) group.error=1;
         }
+        if (group.mode==11) group.wait_entering=2;
         while (!group.wait_done && !group.returned) (void)Syield();
     }
 #endif
@@ -2315,11 +2414,21 @@ void pclone_run_managed_tests(void)
         MAPPING_LIFETIME_SNAPSHOT before,after;
         memset(&before,0,sizeof(before));memset(&after,0,sizeof(after));
 #endif
+#if defined(__x86_64__) && defined(TEST_WITH_CUIS)
+        ULONG clock;
+        long session = native_cuis(CUIS_SESSION_START,CUIS_SESSION_NEW,0);
+        long fd = native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE);
+#endif
         ptest_begin("same-PROCESS replacement staging (not Pexec200)");
         /* Public mode200 is enabled with this test configuration: a missing
          * image fails before any commit and leaves this runner in place. */
         ptest_assert_msg(Pexec(200,"C:\\NO970.TOS","",0)==-33L,
                          "public mode200 fails before commit and keeps the caller");
+#if defined(__x86_64__) && defined(TEST_WITH_CUIS)
+        ptest_assert_msg(session >= 0 && fd >= 0 &&
+                         Fcntl((short)fd,(long)(uintptr_t)&clock,CUIS_FD_CLOCK) == 0,
+                         "aborted public replacement leaves the CUIS descriptor usable");
+#endif
         ptest_assert_msg(pclone_trap(0,0xc9700000UL)==0,"warm executable staging owners");
         ptest_assert_msg(pclone_trap(0,0xc9700100UL)==0,"warm real executable staging and disposal");
         for(stage=0x103;stage<=0x105;stage++)
@@ -2349,6 +2458,11 @@ void pclone_run_managed_tests(void)
             mlt_equal(&before,&after);
 #endif
         }
+#if defined(__x86_64__) && defined(TEST_WITH_CUIS)
+        ptest_assert_msg(Fcntl((short)fd,(long)(uintptr_t)&clock,CUIS_FD_CLOCK) == 0,
+                         "all reversible replacement stages preserve the same CUIS descriptor");
+        native_test_end(session);
+#endif
         ptest_pass();
         if(!ptest_failures())conws("native reversible executable staging ownership (not Pexec200): PASS\r\n");
     }

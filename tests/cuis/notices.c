@@ -4,7 +4,7 @@
 static int notice_checks(void)
 {
     LONG a, b, sa, sb, result;
-    ULONG before, yields;
+    ULONG before;
     CUIS_WINDOW *wa, *wb;
     next_handle = next_window_handle = 0;
     run = &first; sa = cuis_service(CUIS_SESSION_START, 0);
@@ -25,9 +25,8 @@ static int notice_checks(void)
     CHECK(cuis_stack_service(CUIS_WINDOW_INFO, wa->identifier, 0x1000, 0x1004, 0x1008, 0x100c) == E_OK);
     CHECK(copied[0] == find_handle(sa)->aes_id && copied[1] == 1 && copied[2] == wb->identifier && copied[3] == 0);
     run = &first;
-    yields = delay_yields;
-    CHECK(cuis_session_wait(sa, 16, CUIS_READY_NOTICE | CUIS_READY_TIMER, 0,0,0) ==
-          (CUIS_READY_NOTICE | CUIS_READY_TIMER) && delay_yields == yields);
+    CHECK(read_ready_events(sa,CUIS_READY_NOTICE|CUIS_READY_TIMER,0) ==
+          (CUIS_READY_NOTICE | CUIS_READY_TIMER));
     CHECK(NP(sa) == CUIS_NOTICE_REDRAW && copied[0] == a && copied[1] == wa->identifier);
     fail_copy = TRUE;
     CHECK(NP(sa) == EIMBA && PUB(sa, a, CUIS_NOTICE_REDRAW) == EIMBA && wa->notices);

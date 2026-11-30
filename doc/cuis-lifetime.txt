@@ -109,19 +109,13 @@ One input commit
 Under input exclusion and cooperative serialization, validate live session,
 matching operation token, button policy, resume reservation and required source
 identities before any persistent consumption. commit_session_input then advances
-only the observed normal/resume prefix and commits/ends the checkpoint. A
-non-yielding, non-failing continuation consumes one selected key and publishes
-input_result under the same exclusion. No allocation, user callback, copyout or
-scheduler handoff can intervene. Failure leaves key and result state unchanged.
-Timer/message/stream/child/cohort/surface/display readiness remains non-destructive;
-no PROCESS completion record or unrelated message/byte is consumed here.
-
-input_result remains the existing per-session cache, read by a separate call.
-A later successful wait may replace it; callers sharing one GUI session must
-serialize wait plus result retrieval. The internal operation token is not a new
-public result cookie, and distinct PIDs do not create distinct AES identities.
-A cancelled/failed operation never overwrites that cache. Broader ABI identity
-and result isolation remains #907/#896 work.
+only the observed normal/resume prefix and commits or ends the checkpoint.
+The endpoint validates the generation and copies the complete result to
+pinned user storage before consuming the selected key and advancing the
+sampler under the same exclusion. An unsuccessful copy leaves input pending.
+Timer, message, stream, child, cohort, surface and display readiness preserve
+their independent records. A successful read ends the generation. THREAD exit,
+endpoint retirement and final close also detach any outstanding interest.
 
 A successful commit cannot be retracted by a later termination request. Future
 preemption must make cancellation arbitration and this complete commit atomic;

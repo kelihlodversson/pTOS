@@ -657,7 +657,7 @@ input exclusion under the owning execution cleanup scope.
 Evidence boundaries
 - The existing 26 Python review-model cases remain negative controls.
 - tools/test-cuis-receipts.py executes the production receipt C and ordinary CUIS
-  stream read/ring code with modeled canonical PROCESS and scheduler services.
+  stream and CUIS device callbacks with a modeled canonical PROCESS owner.
   It covers bounded admission, real ring drain then retry, canonical ordering,
   immutable packet retry, checked-copy failure, pending cancellation, ACK/CLOSE/
   reclaim, stale generations and destination retirement/new endpoint identity.

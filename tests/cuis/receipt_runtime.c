@@ -1,4 +1,4 @@
-/* Production receipt + real CUIS ring paths; canonical PROCESS/scheduler modeled.
+/* Production receipt + real CUIS ring paths; modeled PROCESS owner and device backing.
  * Explicitly not native THREAD-fault or generic PROCESS ownership evidence. */
 #include "emutos.h"
 #include "../../bdos/process_exec_internal.h"
@@ -12,7 +12,7 @@ static UQUAD receipt_fixture_close_sequence(const KPROC *);
 static BOOL receipt_fixture_ready(void *);
 static BOOL receipt_fixture_snapshot(const PROCESS_OBSERVER *,PROCESS_COMPLETION *);
 static void receipt_fixture_release(PROCESS_OBSERVER **);
-#define main legacy_session_checks
+#define main hosted_session_checks
 #include "session.c"
 #undef main
 static struct {
@@ -24,7 +24,7 @@ static BOOL receipt_close_error;
 static ULONG receipt_next,receipt_import_count,receipt_release_count;
 static UQUAD receipt_closes;
 static CUIS_RECEIPT_TEST_RECORD *receipt_settling;
-static BOOL close_on_import, finish_on_close;
+static BOOL close_on_import;
 static ULONG receipt_release_fences;
 static void receipt_wait_close(void);
 static LONG receipt_fixture_prepare(KPROC *owner,char *path,char *tail,char *environment,char *directory,ULONG policy)
@@ -71,7 +71,7 @@ static UQUAD receipt_fixture_close_sequence(const KPROC *owner)
 static LONG receipt_fixture_import(KPROC *owner,ULONG handle,BOOL prepared,PROCESS_OBSERVER **out)
 {
     ULONG i=handle-100;
-    if (owner!=(KPROC *)run || !input_irqs || !cleanup_depth || *out) __builtin_abort();
+    if (owner!=(KPROC *)run || !input_irqs || *out) __builtin_abort();
     if (close_on_import && receipt_settling && handle==receipt_settling->tag) {
         close_on_import=FALSE;
         receipt_wait_close();
@@ -88,7 +88,7 @@ static BOOL receipt_fixture_ready(void *observer)
 static void receipt_fixture_release(PROCESS_OBSERVER **observer)
 {
     typeof(receipt_children[0]) *child=(void *)*observer;
-    if (!input_irqs || !cleanup_depth || !child->leases) __builtin_abort();
+    if (!input_irqs || !child->leases) __builtin_abort();
     if (receipt_settling && child==&receipt_children[receipt_settling->tag-100]) {
         if (cuis_receipt_test_reclaim(receipt_settling)!=EAGAIN) __builtin_abort();
         receipt_release_fences++;
@@ -99,6 +99,10 @@ static BOOL receipt_fixture_snapshot(const PROCESS_OBSERVER *observer,PROCESS_CO
 {
     *out=((const typeof(receipt_children[0]) *)observer)->completion;return TRUE;
 }
+LONG kproc_copy_from_user_checked(void *data,VADDR address,ULONG bytes)
+{
+    return kproc_copy_from_user(data,address,bytes) ? E_OK:EIMBA;
+}
 LONG kproc_copy_to_user_checked(VADDR address,const void *data,ULONG bytes)
 {
     return kproc_copy_to_user(address,data,bytes) ? E_OK:EIMBA;
@@ -108,21 +112,11 @@ static void complete_receipt_child(CUIS_RECEIPT_TEST_RECORD *record,ULONG order)
     PROCESS_COMPLETION *c=&receipt_children[record->tag-100].completion;
     c->state=PROCESS_COMPLETED;c->kind=PROCESS_COMPLETION_NORMAL;c->status=0xffff;c->order_low=order;
 }
-static void receipt_wait_complete(void)
-{
-    complete_receipt_child(receipt_settling,12);
-}
 static void receipt_wait_close(void)
 {
-    /* The hosted wait hook models the peer execution with its own IRQ state.
-     * Actual IRQ/root restoration is separately checked by native MEMTEST. */
-    BOOL blocked_irqs=input_irqs;
-    input_irqs=TRUE;
-    if (!receipt_settling || !find_handle(receipt_settling->source)->receipt_observations ||
+    if (!input_irqs || !receipt_settling || !find_handle(receipt_settling->source)->receipt_observations ||
         receipt_fixture_close((KPROC *)run,receipt_settling->tag)!=E_OK ||
         cuis_receipt_test_reclaim(receipt_settling)!=EAGAIN) __builtin_abort();
-    if (finish_on_close) lifetime_wait_hook=receipt_wait_complete;
-    input_irqs=blocked_irqs;
 }
 static CUIS_RECEIPT_TEST_RECORD query_identity(CUIS_RECEIPT_TEST_RECORD receipt)
 {
@@ -208,16 +202,26 @@ static int receipt_runtime_checks(void)
     CHECK(cuis_receipt_test_commit(&old)==EIHNDL && cuis_receipt_test_ack(&old)==EIHNDL);
     CHECK(cuis_receipt_test_ack(&b)==E_OK && receipt_fixture_close((KPROC *)run,b.tag)==E_OK &&
           cuis_receipt_test_reclaim(&b)==E_OK);
-    /* Actual SESSION_WAIT import envelope: CLOSE cannot revoke the lease;
-     * RECLAIM fails both while blocked and during final reference release. */
+    /* CLOSE preserves the armed observer lease through record delivery. */
     CHECK(cuis_receipt_test_launch(source,destination,2,"child",tail,environment,&c)>0);
-    memcpy(stream_input,&c.tag,sizeof(c.tag));
-    finish_on_close=TRUE;
-    receipt_settling=&c;lifetime_wait_hook=receipt_wait_close;
-    CHECK(cuis_session_wait(source,0,CUIS_READY_CHILD,0,0x10000,1)==CUIS_READY_CHILD);
-    receipt_settling=NULL;finish_on_close=FALSE;
-    CHECK(!lifetime_wait_hook && receipt_release_fences==1 &&
-          !find_handle(source)->receipt_observations && !receipt_children[c.tag-100].leases);
+    {
+        CUIS_POLL_REQUEST request = {0};
+        CUIS_POLL_RESULT record;
+        LONG fd = cuis_endpoint_fd(source,CUIS_FD_ACQUIRE);
+
+        request.events = CUIS_READY_CHILD;
+        request.observer_count = 1;
+        request.observers[0] = c.tag;
+        CHECK(fd >= 0 && arm_endpoint(&request) == E_OK && !request.initial_events);
+        receipt_settling = &c;
+        receipt_wait_close();
+        complete_receipt_child(&c,12);
+        CHECK(read_endpoint(&record) == CUIS_READY_CHILD && record.generation == request.generation);
+        receipt_settling = NULL;
+        CHECK(cuis_endpoint_fd(source,CUIS_FD_RELEASE) == E_OK);
+    }
+    CHECK(receipt_release_fences==1 && !find_handle(source)->receipt_observations &&
+          !receipt_children[c.tag-100].leases);
     CHECK(cuis_receipt_test_reclaim(&c)==E_OK);
     /* Full destination cannot create a false COMMITTED outcome. */
     a.packet=0x10000;a.bytes=16;CHECK(cuis_receipt_test_prepare(&a)==E_OK);complete_receipt_child(&a,13);
@@ -259,25 +263,36 @@ static int receipt_runtime_checks(void)
     CHECK(receipt_fixture_close((KPROC *)run,a.tag)==E_OK);
     complete_receipt_child(&b,15);
     before=receipt_import_count;
-    CHECK(cuis_session_wait(source,0,CUIS_READY_CHILD|CUIS_READY_TIMER,0,0,0)==
+    CHECK(read_ready_events(source,CUIS_READY_CHILD|CUIS_READY_TIMER,0)==
           (CUIS_READY_CHILD|CUIS_READY_TIMER));
     CHECK(receipt_import_count==before+1 && receipt_release_count==receipt_import_count &&
           !receipt_children[b.tag-100].leases && !find_handle(source)->receipt_observations);
     CHECK(cuis_receipt_test_reclaim(&a)==E_OK);
     CHECK(receipt_fixture_close((KPROC *)run,b.tag)==E_OK && cuis_receipt_test_reclaim(&b)==E_OK);
 
-    /* A running child need not exit to release the implicit wait's fence.
-     * Test CLOSE during import, after import while blocked, and before the
-     * wait snapshots the already-closed receipt. The timer bounds failure. */
+    /* CLOSE during ARM import, after ARM, and before ARM snapshots an
+     * already-closed receipt must all release the fence without child exit. */
     for (j=0;j<3;j++) {
+        CUIS_POLL_REQUEST request = {0};
+        CUIS_POLL_RESULT record;
+        LONG fd;
+
         CHECK(cuis_receipt_test_launch(source,replacement,0,"child",tail,environment,&c)>0);
-        receipt_settling=&c;
-        if (j==0) close_on_import=TRUE;
-        else if (j==1) lifetime_wait_hook=receipt_wait_close;
-        else CHECK(receipt_fixture_close((KPROC *)run,c.tag)==E_OK);
-        CHECK(cuis_session_wait(source,0,CUIS_READY_CHILD|CUIS_READY_TIMER,50,0,0)==CUIS_READY_CHILD);
-        receipt_settling=NULL;
-        CHECK(!close_on_import && !lifetime_wait_hook && !find_handle(source)->receipt_observations &&
+        fd = cuis_endpoint_fd(source,CUIS_FD_ACQUIRE);
+        CHECK(fd >= 0);
+        receipt_settling = &c;
+        if (j==0) close_on_import = TRUE;
+        if (j==2) CHECK(receipt_fixture_close((KPROC *)run,c.tag) == E_OK);
+        request.events = CUIS_READY_CHILD;
+        CHECK(arm_endpoint(&request) == E_OK);
+        if (j==1) {
+            CHECK(!request.initial_events);
+            receipt_wait_close();
+        }
+        CHECK(read_endpoint(&record) == CUIS_READY_CHILD && record.generation == request.generation);
+        receipt_settling = NULL;
+        CHECK(cuis_endpoint_fd(source,CUIS_FD_RELEASE) == E_OK);
+        CHECK(!close_on_import && !find_handle(source)->receipt_observations &&
               receipt_children[c.tag-100].completion.state==PROCESS_RUNNING && !receipt_children[c.tag-100].leases);
         CHECK(cuis_receipt_test_reclaim(&c)==E_OK);
     }
@@ -361,9 +376,9 @@ static int receipt_runtime_checks(void)
 }
 int main(void)
 {
-    int result=legacy_session_checks();
+    int result=hosted_session_checks();
     if(!result) result=receipt_runtime_checks();
     /* CHECK retains its source line for diagnostics. Host exit codes are only
-     * eight bits: neither a legacy nor a receipt failure may wrap to success. */
+     * eight bits: a failed assertion must never wrap to success. */
     return result ? 1:0;
 }

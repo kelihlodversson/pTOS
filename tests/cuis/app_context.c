@@ -75,6 +75,8 @@ LONG cuis_call6(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQU
 {
     LONG peer;
     (void)a; (void)e; (void)f;
+    if (function == CUIS_ENDPOINT_FD)
+        return b == 0 ? (LONG)a : E_OK;
     if (function == CUIS_SESSION_LABEL) return fail_label ? EACCDN : E_OK;
     if (function == CUIS_SESSION_TAG) return fail_tag ? EACCDN : E_OK;
     if (function == CUIS_PEER_NEXT) {

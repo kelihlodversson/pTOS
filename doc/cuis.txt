@@ -345,7 +345,7 @@ next SHOW schedules one. Repeated changes coalesce. Invalid operations
 leave both order and pending redraws intact. Closing a session or exiting
 removes all its visible windows and marks surviving windows for redraw.
 
-Damage is observed through EVENT_WAIT or managed NOTICE_PEEK and delivered
+Damage is observed through window readiness or managed NOTICE_PEEK and delivered
 through NOTICE_PUBLISH. Libaes constructs the GEM redraw bytes. Publication
 clears the matching notice only after successful stream admission; failed
 copyout or queue pressure leaves it pending. DISPLAY_LOCK controls drawing.
@@ -450,10 +450,10 @@ All kernel focus state remains under the external libaes configuration.
 
 Focused keyboard queues and atomic waits
 ---------------------------------------
-Trusted keyboard input is consumed through SESSION_WAIT and its INPUT_RESULT
-snapshot. A ready wait commits one key; a rejected result copy leaves that
-snapshot available for retry. EVENT_WAIT(CUIS_EVENT_KEY) observes readiness
-without consuming keys. There is no separate private native keyboard read.
+A CUIS endpoint advertises keyboard readiness through Fpoll_time64.
+Fread copies the event record and commits one key. An unsuccessful copy
+leaves the key queued. An optional window readiness mask can observe
+keyboard readiness without consuming a key.
 
 Each window has a fixed 16-key FIFO. The existing BIOS keyboard translation
 feeds the focused window through an IRQ-safe, allocation-free producer.
@@ -499,12 +499,12 @@ no user-callable test injection interface is exposed.
 
 Pointer routing and combined waits
 ----------------------------------
-EVENT_WAIT takes an owned window, an event mask and a sign-extended LONG
-millisecond timeout. libaes uses it for native window-control dragging.
-INPUT_STATE supplies current absolute screen coordinates, button bits and
-modifiers. SESSION_WAIT with INPUT_BUTTON commits input from event history;
-INPUT_RESULT returns the retryable snapshot. A press and release delivered
-before the waiter resumes therefore retain the historical button result.
+For window-control dragging, libaes arms its CUIS descriptor with the
+exact owned window and the CUIS_EVENT_CONTROL interest. INPUT_STATE
+supplies current absolute screen coordinates, button bits and modifiers.
+The button filter in CUIS_FD_ARM observes event history. A press and
+release delivered before the waiter resumes retain the historical button
+result for the event record.
 
 A trusted relative mouse packet is clamped to the physical display and live
 VDI viewport. Hit testing uses the topmost shown window and half-open bounds.
@@ -526,16 +526,12 @@ callers must resynchronize their gesture state after ERANGE. The per-session
 hit testing and focus redraw work. Creation beyond either limit returns
 ENSMEM. No userspace synthetic-input entry point is added.
 
-EVENT_WAIT accepts any nonempty combination of CUIS_EVENT_KEY (1),
-CUIS_EVENT_POINTER (2), and CUIS_EVENT_REDRAW (4). It returns 1 if any requested
-source is pending, 0 on timeout, or a negative error; it consumes nothing and
-returns no event mask. Callers poll their requested sources after waking.
-Pointer overflow counts as pending; redraw remains pending until its managed notice is published. KEY-only waits require focus; mixed waits can observe pointer/redraw in
-a background window, while keyboard readiness still requires focus. Windows
-must be shown. Unknown mask bits and malformed timeouts return EINVAL.
-Zero timeout polls, -1 waits indefinitely, and other negative or noncanonical
-timeouts fail EINVAL. Blocking while owning an update fails EACCDN. Predicate checks and
-sleep use the same IRQ exclusion, avoiding lost wakeups between sources.
+The descriptor's optional window mask accepts CUIS_EVENT_KEY (1),
+CUIS_EVENT_POINTER (2), CUIS_EVENT_REDRAW (4) and CUIS_EVENT_CONTROL (16)
+on a shown window. A key-only wait requires focus. A mixed wait can observe
+non-keyboard readiness in the background. Pointer overflow counts as
+pending. Redraw remains pending until its managed notice is published.
+Window waits advertise pending work for the separate window reads.
 
 Host tests exercise ownership, capture, enter/leave, coalescing, overflow,
 copyout failures, cancellation, legacy drags and global bounds. Kernel tests
@@ -549,8 +545,8 @@ before applying an in-flight native motion callback's result. IRQ fixtures
 cover guarded motion and reject an older callback completion after CUIS input.
 
 Peer messages use the opaque STREAM_WRITE/READ/PEEK services. Message
-readiness composes through SESSION_WAIT with CUIS_READY_STREAM and a byte
-minimum. No separate four-word message queue or message EVENT_WAIT bit exists.
+readiness uses CUIS_READY_STREAM and a byte minimum in the descriptor
+request. The queue holds application bytes.
 Native process/scheduler fixtures exchange explicit application packets over
 these active streams; a packet's reply endpoint is payload, not authenticated
 kernel provenance. Public GEM messages remain libaes policy.
@@ -724,15 +720,13 @@ failure returns 0; negative transport errors never escape Boolean GEM APIs.
 Ordinary finalization closes implicit sessions, while kernel teardown remains
 authoritative for faults and _Exit. No new application setup is required.
 
-CUIS_SESSION_DELAY (function 24) takes the owned session handle and an
-unsigned 32-bit millisecond interval in flat registers; E_OK or a negative
-error is its scalar result. It waits for time alone, without a window,
-focus, or input/message consumption. A positive interval is rounded up to
-200-Hz ticks with a guard tick, including tick-counter wrap; all intervals
-through 0xffffffff ms are accepted. Zero yields once. Positive delays while
-owning a display update return EACCDN, matching other blocking CUIS waits.
-The library maps successful delay/yield to 1 and failure to 0. These native
-calls add neither feature negotiation nor versioned request structures.
+Native x32 libaes requires XFS and waits on its endpoint's GEMDOS descriptor.
+Positive evnt_timer accepts the full unsigned 32-bit millisecond range and
+rounds up on the 200 Hz monotonic clock, with one guard tick. A positive
+delay preserves an owned display update and its lock depth. A timer-only
+zero interval with no internal event work yields once, then checks the
+original session. It returns 0 if a sibling THREAD retired that session.
+The timer never drains unrelated queued input or messages.
 
 Host tests cover failure mapping, opaque-handle/application-ID separation,
 caller globals, delay width/rounding/wrap, ownership, IRQ restoration and
@@ -872,26 +866,78 @@ Line-A before initialization. This includes packets consumed only by CUIS.
 Invalid non-NULL scalar output pointers are ordinary userspace faults;
 kernel teardown remains authoritative for cleanup.
 
-CUIS_SESSION_WAIT (32) takes (owned_session, minimum_bytes, ready_mask,
-unsigned_milliseconds, process_rights, process_right_count) in flat registers and returns CUIS_READY_STREAM (1),
-CUIS_READY_TIMER (2), their union, or a negative error. Masks must select
-at least one source. minimum_bytes is 1..32767 when selecting the stream;
-otherwise it is ignored. The interval is validated only when selecting the
-timer. This is generic byte readiness/deadline handling, not a kernel GEM
-mask or event parameter-block interpreter. CUIS_INPUT_STATE (33) takes the
-owned session and four LONG output addresses for x, y, buttons and modifiers,
-returning E_OK or a negative error. It backs all outputs before sampling one
-logical state under IRQ exclusion. Kernel additions remain CUIS-configured;
-there are no versioned blocks, feature negotiation or new public CUIS setup.
+Pollable native x32 endpoint (#930)
+----------------------------------
 
-process_right_count is 0..16. A zero count requires a zero address and
-selects endpoint receipt observation when CUIS_READY_CHILD is present. A
-nonzero count requires CUIS_READY_CHILD and an aligned 32-bit user address
-of that many native-endian ULONG PROCESS-owned rights. Duplicate, zero,
-foreign and stale rights fail before wait admission. A retained completion
-or abandonment sets CUIS_READY_CHILD without consuming the right or the
-public wait result. Independent leases remain valid until the predicate has
-been detached, even if another THREAD closes its handle. See
+libaes stores the AES session token and the GEMDOS descriptor separately.
+CUIS_ENDPOINT_FD acquires one descriptor for an authenticated endpoint
+or closes its exact binding. Two endpoints in the same PROCESS own
+separate file descriptions. This binding rejects Fdup and use as an
+Fforce source. Child PROCESS descriptor snapshots omit it. Image
+replacement, Fclose and PROCESS exit retire it. An in-flight poll reports
+POLLNVAL if the binding is closed, forced or reused. A valid descriptor
+whose endpoint has retired reports POLLHUP until closed.
+
+The device uses the common XFS DEVDRV and typed GEMDOS file references.
+Fcntl CUIS_FD_ARM accepts a bounded, fixed-width CUIS_POLL_REQUEST. It
+checks its size, interest, optional exact window, stream byte threshold,
+rectangle and button filters, and any explicit PROCESS rights. The
+returned generation and initial level identify one interest owned by the
+registering THREAD. ARM validates the session token supplied by libaes and
+returns the exact PROCESS descriptor binding. Generations are unique across
+endpoints. CUIS_FD_DISARM withdraws a matching generation.
+THREAD exit, endpoint retirement and the final close detach the interest
+and release observers, window and PROCESS references.
+
+Fpoll_time64 samples readiness, including duplicate entries, without
+consuming a record. Producer changes notify the generic poll engine.
+Click tracking and internal service work may also request a timed rescan.
+A first press can therefore complete an indefinite two-click wait after
+the click window elapses with no further mouse input. CUIS_FD_CLOCK reads
+the low 31 bits of the poll clock so libaes can carry the original
+application timer across internal service and rearm operations.
+
+A successful Fread copies one complete CUIS_POLL_RESULT, then commits
+the sampled key/history prefix and ends that generation. Copy errors,
+undersized buffers and stale or foreign operations leave input pending.
+A readiness change before read returns EAGAIN. The adapter retries the
+same registration. Stream and window control payloads still use their
+own authenticated reads. One record can carry simultaneous public and
+internal predicates, including a terminal PROCESS observation without
+consuming a public Pwait result.
+
+libaes passes ARM's binding token to Fpoll_time64 with PTOS_POLL_BINDINGS
+on every wait. A descriptor reused before poll admission or while blocked
+reports POLLNVAL. libaes then uses Fcntl CUIS_FD_COMMIT to copy and consume
+only the original ARM generation, including when the descriptor changed
+after poll returned. Zero-interval waits poll with a zero timeout after
+the cooperative yield and end if no event can be committed immediately.
+
+The former scalar wait and input configuration selectors 20, 24, 32 and
+43–45 are reserved. They return EINVFN.
+
+A future evnt_xmulti can keep the standard GEM event parameters and place
+the endpoint alongside application-supplied POLLFD entries in the single
+Fpoll_time64 call. Use a sized, versioned structure with a signed 64-bit
+timeout. Return I/O revents and successfully committed GEM events together
+when both are deliverable, and preserve caller entry order. Descriptor
+errors stay in revents, and cancellation or endpoint retirement is
+reported separately from a zero-event timeout. If the endpoint read races
+with retirement or loses readiness, retain any I/O result already
+returned and rearm GUI input against the same deadline. The public
+extension and its MU_IO allocation remain to be defined.
+
+CUIS_INPUT_STATE (33) takes the owned session and four LONG output
+addresses for x, y, buttons and modifiers. It validates the outputs before
+sampling one logical state under IRQ exclusion.
+
+CUIS_POLL_REQUEST can carry up to 16 PROCESS-owned observer rights. A
+nonempty array requires CUIS_READY_CHILD. Duplicate, zero, foreign and
+stale rights fail before wait admission. A retained completion or
+abandonment sets CUIS_READY_CHILD while the PROCESS right and the public
+Pwait result stay available. Independent leases remain valid until the
+interest is detached even if another THREAD closes its right. A zero
+count selects observation of the endpoint's receipts. See
 cuis-observer-wait-test.txt for ownership and error ordering.
 
 Host tests cover all source combinations, simultaneous/early readiness,
@@ -1145,7 +1191,7 @@ Native additions, all under CONF_WITH_CUIS:
      -> E_OK / error. Returns registered global window metadata as LONGs.
      Read-only stack/owner queries remain available during display updates.
 
-SESSION_WAIT adds READY_NOTICE=4 to the existing stream/timer readiness bits.
+READY_NOTICE=4 is a windowless endpoint readiness bit.
 This source is non-consuming and windowless. libaes pumps notices before a
 message read and after a notice wakeup, constructing GEM payloads locally.
 The native pipe append/ack keeps failed public copyout recoverable: converted
@@ -1230,35 +1276,17 @@ also avoids the unnecessary zero-timer cooperative yield. Results include
 all requested sources ready at completion; unrequested key/count outputs are
 zero and optional scalar outputs may be NULL.
 
-Native additions, all built only under CONF_WITH_CUIS:
+CUIS_FD_ARM supplies button and rectangle filters for CUIS_READY_KEY=8,
+CUIS_READY_BUTTON=16, CUIS_READY_RECT1=32 and CUIS_READY_RECT2=64. The
+fixed-width request carries signed rectangle geometry, an inside/leave
+flag for each rectangle, unsigned 16-bit button mask/state, a click count
+from 0 to 255 and a canonical invert flag. The event record carries the
+native BIOS key encoding, click count and the input snapshot.
 
-  43 INPUT_RECT(session, slot_flags, x, y, width, height) -> E_OK / error.
-     Flat signed LONG geometry. Slot_flags bit zero selects rectangle 0/1,
-     bit one selects outside rather than inside. Other bits are rejected.
-
-  44 INPUT_BUTTON(session, mask, state, maximum_count, invert, unused=0)
-     -> E_OK / error. Mask/state are unsigned 16-bit, count 0..255, invert
-     canonical 0/1. Configuration belongs to the calling session.
-
-  45 INPUT_RESULT(session, key*, count*, x*, y*, state*) -> E_OK / error.
-     Five separate validated LONG outputs from the latest input-enabled wait.
-     Key retains native BIOS encoding; state contains button bits 0..15 and
-     modifier bits 16..31. No request/reply structures cross the ABI. Re-reading
-     is non-consuming, including after failed copyout; a later input wait
-     replaces the snapshot. A completed wait transfers a ready key from its
-     focused window queue into this session snapshot under IRQ exclusion.
-
-  46 INPUT_INTERVAL(session, milliseconds, set, 0, 0, 0) -> interval / error.
-     Generic global click interval, 1..5000 ms, canonical set=0/1. Query ignores
-     the milliseconds argument. Public GEM rate indices remain in libaes.
-
-SESSION_WAIT (32) additionally accepts native READY_KEY=8, READY_BUTTON=16,
-READY_RECT1=32 and READY_RECT2=64. Stream minimum and timer interval validation
-still apply only when selecting those sources. Configuration, initial checks,
-IRQ event latching and the scheduler's test-and-sleep use IRQ exclusion; no
-allocation or user-memory access occurs in that critical path. Active wait
-pointers refer to resident syscall stacks and are cleared on completion/error;
-process teardown removes the session before it can outlive that stack.
+CUIS_INPUT_INTERVAL (46) queries or updates the global click interval.
+The arguments are (session, milliseconds, set, 0, 0, 0). Set is 0 or 1.
+Updates accept 1 to 5000 milliseconds. Public GEM rate indices remain
+in libaes.
 
 Host tests exercise full native handles, routing/ownership, historical presses,
 reversed crossings, click timing and wrap, timer cancellation, all six sources,
@@ -1913,7 +1941,7 @@ CUIS additions (all arguments flat in registers, under CONF_WITH_CUIS):
   strip height and grants painting without changing ownership or fallback order.
 - 54 SURFACE_END(session,commit): commits with 1 or cancels with 0 under the
   display lock. Releasing the display lock also cancels an unfinished stage.
-READY_SURFACE is bit 128 in SESSION_WAIT. READY_DISPLAY is bit 256: it
+READY_SURFACE is bit 128 in the CUIS descriptor request. READY_DISPLAY is bit 256: it
 reports when a display acquisition can succeed (including an already-owned
 display scope). It does not acquire ownership. Frame notice pumps try the
 display lock nonblockingly and wait for display availability alongside queued
@@ -2047,7 +2075,7 @@ CUIS adds three generic scalar operations under CONF_WITH_CUIS:
   expanded SIZER corner, including its bevel and low-resolution overlap;
   WF_WORKXYWH and work-area drawing remain unchanged.
 
-READY_CONTROL (512) wakes SESSION_WAIT for these records or cancellation.
+READY_CONTROL (512) wakes a descriptor wait for these records or cancellation.
 Each window has a bounded 16-record border queue, with adjacent motion records
 coalesced. A press on the border captures that routing until release, keeping
 all gesture edges out of ordinary window pointer queues and session button
@@ -2106,11 +2134,9 @@ failure invalidates the display for application redraw. Completed move requests
 retain proposed geometry independently of later application geometry changes
 and full-stream retries. Modal scopes defer servicing before a drag starts.
 
-CUIS_EVENT_CONTROL (16) extends the existing EVENT_WAIT window-event mask; it
-waits on that owned window's border queue/cancellation rather than all session
-windows. It uses the existing scalar window/events/timeout arguments (0 poll,
--1 indefinite, positive milliseconds), and never consumes records or changes
-session input predicates/results. Another window's queued records cannot make
+CUIS_EVENT_CONTROL (16) selects the owned window's border queue or
+cancellation. CUIS_FD_ARM takes the exact window and mask. The separate
+control read consumes the record. Another window's queued records cannot make
 this wait spin. Cancellation remains readable and wakes both window and session
 control waits while a peer owns the mouse, allowing the outline owner to release
 its display lock even if that peer is waiting for display access. These generic
@@ -2215,8 +2241,7 @@ minimum geometry and the production painter's positive WORD endpoints.
 VSLIDE/HSLIDE, thumb tracking and WA_*PAGE actions are covered by #801
 below; other unsupported creation flags/fields still return GEM failure.
 
-CUIS READY_SERVICE (1024) adds a generic maintenance wake to SESSION_WAIT,
-without new syscall arguments or GEM-specific kernel state. It becomes ready
+CUIS READY_SERVICE (1024) is a generic endpoint maintenance wake. It becomes ready
 after two native ticks, independently of the requested TIMER deadline. Like
 other internal readiness, it is deferred during unfinished multi-click
 accumulation until a requested public event is ready; that accumulation stays
@@ -2766,7 +2791,7 @@ step, and a stale generation cannot publish after slot reuse.
 Session retirement closes the session's rights while the PROCESS is live.
 PROCESS teardown uses its own right finalizer. Public PROCESS completion
 remains independently available to Pwaitpid and survives GUI cleanup.
-For CUIS_READY_CHILD with a zero PROCESS right count, SESSION_WAIT imports
+For CUIS_READY_CHILD with a zero PROCESS right count, CUIS_FD_ARM imports
 operation-local canonical observer leases from the endpoint's BOUND and
 PREPARED receipts. It also wakes for a new binding, pending
 publication cleanup or a closed right found during import. While an implicit
@@ -2775,7 +2800,7 @@ wait to release the fence and rescan receipts. An unrelated right closed by
 the same PROCESS may cause a rescan. Explicit wait arrays keep their
 independent leases and continue to wait for completion or abandonment.
 
-CUIS_READY_CHILD is a public readiness source in CUIS_SESSION_WAIT, alongside
+CUIS_READY_CHILD is an endpoint readiness source alongside
 stream/notice/input/timer readiness. It wakes MU_MESAG immediately, including
 during unfinished multi-click accumulation. The interrupted button predicate
 retains its original count/deadline in session-owned state and continues

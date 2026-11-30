@@ -7,6 +7,7 @@
 #include "gemframegeom.h"
 #include "gemslidegeom.h"
 #include "gemerror.h"
+#include "cuis_poll.h"
 #include "mono_objects.h"
 #include "colour_objects.h"
 #include "three_d.h"
@@ -115,6 +116,30 @@ BOOL aes_frames_dialog(BOOL begin, AESGLOBAL *global)
     return TRUE;
 }
 LONG aes_application_session(AESGLOBAL *global) { return global && global->ap_id >= 0 && !session_error ? 7 : EACCDN; }
+LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record)
+{
+    (void)fd;
+    (void)session;
+    if (move_test && request->window == 99 && request->window_events == CUIS_EVENT_CONTROL) {
+        if (!nesting) return EACCDN;
+        move_waits++; move_count = 2;
+        return CUIS_READY_CONTROL;
+    }
+    if (!tracking_mode || !mouse_nesting || nesting < 2 || gesture_at >= gesture_count || input_error)
+        return EACCDN;
+    record->key = record->clicks = record->modifiers = 0;
+    record->x = gesture[gesture_at].x;
+    record->y = gesture[gesture_at].y;
+    record->buttons = gesture[gesture_at].buttons;
+    record->events = gesture[gesture_at].events & MU_BUTTON ? CUIS_READY_BUTTON : CUIS_READY_RECT1;
+    if (!(tracking_stale && !gesture_at)) {
+        mouse_x = record->x; mouse_y = record->y;
+        tracking_buttons = record->buttons;
+    }
+    gesture_at++;
+    return record->events;
+}
+
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     (void)c; (void)d; (void)e; (void)f;
@@ -156,35 +181,11 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *(LONG *)(uintptr_t)e = 40; *(LONG *)(uintptr_t)f = 20;
         return 1;
     }
-    if (tracking_mode && (fn == CUIS_INPUT_BUTTON || fn == CUIS_INPUT_RECT))
-        return nesting >= 2 && mouse_nesting && !input_error ? E_OK : EACCDN;
-    if (tracking_mode && fn == CUIS_SESSION_WAIT) {
-        if (!mouse_nesting || nesting < 2 || gesture_at >= gesture_count || input_error) return EACCDN;
-        return gesture[gesture_at].events & MU_BUTTON ? CUIS_READY_BUTTON : CUIS_READY_RECT1;
-    }
-    if (tracking_mode && fn == CUIS_INPUT_RESULT) {
-        if (gesture_at >= gesture_count) return EACCDN;
-        *(LONG *)(uintptr_t)b = *(LONG *)(uintptr_t)c = 0;
-        *(LONG *)(uintptr_t)d = gesture[gesture_at].x;
-        *(LONG *)(uintptr_t)e = gesture[gesture_at].y;
-        *(LONG *)(uintptr_t)f = gesture[gesture_at].buttons;
-        if (!(tracking_stale && !gesture_at)) {
-            mouse_x = gesture[gesture_at].x; mouse_y = gesture[gesture_at].y;
-            tracking_buttons = gesture[gesture_at].buttons;
-        }
-        gesture_at++;
-        return E_OK;
-    }
     if (move_test && fn == CUIS_CONTROL_READ && a == 99) {
         if (move_error) { LONG result = move_error; move_error = 0; return result; }
         if (move_at == move_count) return 0;
         *(LONG *)(uintptr_t)b = move_records[move_at][0]; *(LONG *)(uintptr_t)c = move_records[move_at][1];
         *(LONG *)(uintptr_t)d = move_records[move_at][2]; *(LONG *)(uintptr_t)e = move_records[move_at++][3];
-        return 1;
-    }
-    if (move_test && fn == CUIS_EVENT_WAIT && a == 99 && b == CUIS_EVENT_CONTROL && c == (UQUAD)(QUAD)-1) {
-        if (!nesting) return EACCDN;
-        move_waits++; move_count = 2;
         return 1;
     }
     if (fn == CUIS_FOCUS_QUERY && a == 99) return 1;

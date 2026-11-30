@@ -110,6 +110,13 @@ call fpoll_notify() on kernels supporting it. The ioctl callback receives
 a kernel-owned buffer and explicit size.
 
 The optional flags field is used when covered by the extension's size.
+A timed provider can supply ready_at instead of ready. It returns the
+same level and sets FS_READY_RESAMPLE when it supplies the next sample
+tick on the Fpoll clock. A zero tick is valid when the clock wraps.
+Notify after publishing an earlier provider deadline. PTOS_XFS_STREAM_IO
+marks an unpositioned description, so successful transfers do not advance
+the shared file offset.
+
 PTOS_XFS_LEGACY_OPEN keeps the historic Fopen access-bit mask and leaves
 file type and permission admission to the driver. PTOS_XFS_UNSIGNED_DOS_FIELDS
 preserves 32-bit unsigned GEMDOS sizes and disk counts returned through

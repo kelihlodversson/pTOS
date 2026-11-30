@@ -213,8 +213,10 @@ static void test_process_files(void)
                          (size==PTOS_CLONE_ARGS_MIN_SIZE ? pid==0x12345678 : pid>0 && pid!=Pgetpid()),
                          "public 28/32-byte clone keeps distinct PID/TID output semantics");
         if(result>0) {
+            /* A desktop blocked in Fpoll retains its own staged file pin.
+             * This publication must leave the baseline pin count intact. */
             ptest_assert_msg(files_query(0)==prepared[0]+4 && files_query(3)==prepared[3]+4 &&
-                             !files_query(1) && !files_query(4) && !files_query(5),
+                             files_query(1)==prepared[1] && !files_query(4) && !files_query(5),
                              "publication owns all four inherited references and releases admission");
             files_probe.later=Fopen(second,2);
             ptest_assert_msg(files_probe.later>=6 && Fforce(0,files_probe.later)==0,

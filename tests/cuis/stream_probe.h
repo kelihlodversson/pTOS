@@ -21,8 +21,13 @@ static inline LONG probe_packet_read(LONG session, PROBE_PACKET *packet)
 }
 static inline LONG probe_packet_wait(LONG session, LONG milliseconds)
 {
-    return probe_call6(CUIS_SESSION_WAIT,(QUAD)session,sizeof(PROBE_PACKET),
-                      CUIS_READY_STREAM | (milliseconds < 0 ? 0 : CUIS_READY_TIMER),
-                      milliseconds < 0 ? 0 : (ULONG)milliseconds,0,0);
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT event;
+    LONG fd;
+    request.events = CUIS_READY_STREAM | (milliseconds < 0 ? 0 : CUIS_READY_TIMER);
+    request.minimum = sizeof(PROBE_PACKET);
+    request.milliseconds = milliseconds < 0 ? 0 : (ULONG)milliseconds;
+    fd = probe_arm(session,&request);
+    return fd < 0 ? fd : probe_poll(fd,request.generation,&event);
 }
 #endif

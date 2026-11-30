@@ -236,7 +236,7 @@ int main(void)
     CHECK(xfs_do_rmdir("C:\\") == EACCDN && acquired == released);
     removing=FALSE;
     CHECK(xfs_do_chdir("C:\\PARENT") == E_OK);
-    old=parent_dirs[2]; CHECK(xfs_do_getdir(path,3) == E_OK && !strcmp(path,"PARENT"));
+    old=parent_dirs[2]; CHECK(xfs_do_getdir(path,3) == E_OK && !strcmp(path,"\\PARENT"));
     CHECK(xfs_cwd_inherit(&child,&parent) == E_OK);
     xfs_dirtbl[old].use=0x7fff;
     CHECK(xfs_cwd_inherit(&grandchild,&parent) == ENSMEM && !grandchild_dirs[2]);

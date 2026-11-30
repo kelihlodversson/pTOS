@@ -38,6 +38,9 @@ BOOL fs_sft_claim(int n)
     if (f->f_io_busy) return FALSE;
 #endif
     f->f_incarnation=++last_incarnation;
+#if CONF_WITH_PROCESS_FILES
+    f->f_process_private = FALSE;
+#endif
     f->f_cleanup_issued=f->f_cleanup_consumed=f->f_cleanup_invalid_from=0;
     f->f_cleanup_first_error=f->f_cleanup_last_error=0;
     f->f_cleanup_state=0; f->f_close_cleanup=FALSE; f->f_close_staged=FALSE;
@@ -340,7 +343,7 @@ LONG fs_file_ioctl(WORD descriptor, UWORD command, void *arg, ULONG size)
     return EINVFN;
 }
 
-LONG fs_reference_ready(const FS_FILE_REFERENCE *reference, UWORD events)
+LONG fs_reference_ready_at(const FS_FILE_REFERENCE *reference, UWORD events, UQUAD *next_tick)
 {
     FS_HANDLE handle;
     UWORD mode;
@@ -356,12 +359,21 @@ LONG fs_reference_ready(const FS_FILE_REFERENCE *reference, UWORD events)
         events &= ~FS_READY_WRITE;
 #if CONF_WITH_XFS
     if (handle.slot->f_xfs) {
-        LONG ready = xfs_ready(handle.slot->f_xfs, events);
+        LONG ready = xfs_ready_at(handle.slot->f_xfs, events, next_tick);
+        if (next_tick)
+            events |= FS_READY_RESAMPLE;
         return ready < 0 ? ready : ready & (events | FS_READY_ERROR | FS_READY_HANGUP);
     }
+#else
+    (void)next_tick;
 #endif
     /* Regular FAT files can complete I/O synchronously, including EOF. */
     return events & (FS_READY_READ | FS_READY_WRITE);
+}
+
+LONG fs_reference_ready(const FS_FILE_REFERENCE *reference, UWORD events)
+{
+    return fs_reference_ready_at(reference, events, NULL);
 }
 
 /* A pin does not flush a still-owned file. If it is the final owner, run

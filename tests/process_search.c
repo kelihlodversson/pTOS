@@ -5,6 +5,21 @@
 #include "process_files_retirement.c"
 #undef main
 #include "../fs/xfs_namespace.c"
+#include <stdarg.h>
+
+/* The trusted DTA lookup logs and halts if the PROCESS record is missing. */
+int kprintf(const char *format, ...)
+{
+    int result;
+    va_list args;
+
+    va_start(args,format);
+    result = vfprintf(stderr,format,args);
+    va_end(args);
+    return result;
+}
+
+void halt(void) { abort(); }
 
 LONG drvbits;
 static FILESYS search_driver;

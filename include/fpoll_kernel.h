@@ -14,5 +14,6 @@ LONG xfselect(UWORD timeout, ULONG read_mask, ULONG write_mask, ULONG except_mas
  * Notification retains no driver pointer and never dispatches a waiter. */
 void fpoll_tick(void);
 void fpoll_notify(void);
+UQUAD fpoll_now(void);
 #endif
 #endif

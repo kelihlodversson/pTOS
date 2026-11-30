@@ -219,6 +219,10 @@ if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
     grep -q 'x32 GEM shell queries: PASS' "$log"
     grep -q 'x32 GEM shell vectors: PASS' "$log"
     grep -q 'x32 GEM accessory registration: PASS' "$log"
+    grep -q 'native x32 CUIS descriptor ARM/poll/COMMIT/retirement: PASS' "$log"
+    if grep -q '^CONF_WITH_CUIS_WAIT_TEST *= *y' obj/auto.conf; then
+        grep -q 'native x32 CUIS admitted poll rejects replaced descriptor: PASS' "$log"
+    fi
     grep -q 'x32 GEM discovery/control/shutdown: PASS' "$log"
     grep -q 'x32 GEM shared shell buffer: PASS' "$log"
     grep -q 'x32 GEM desktop/clipboard metadata: PASS' "$log"
@@ -241,6 +245,7 @@ if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
             grep -q 'x32 GEM file selectors: PASS' "$log"
             grep -q 'x32 GEM box animations: PASS' "$log"
             grep -q 'x32 GEM graphics tracking: PASS' "$log"
+            grep -q 'x32 GEM idle click: PASS' "$log"
             grep -q 'x32 GEM graphics setup/cursors: PASS' "$log"
             grep -q 'x32 GEM sliders: PASS' "$log"
             grep -q 'x32 GEM menu bar: PASS' "$log"
@@ -278,6 +283,9 @@ if grep -q '^CONF_WITH_MULTITHREADING *= *y' obj/auto.conf; then
     grep -q 'native allocation/reservation ownership and orphan reclamation: PASS' "$log"
 fi
 grep -q 'x86-64 memtest: PASS' "$log"
+if grep -q '^CONF_WITH_XFS *= *y' obj/auto.conf; then
+    grep -q 'native XFS non-root basepage CWD inheritance and retirement: PASS' "$log"
+fi
 grep -q 'Welcome to EmuCON2' "$log"
 if sed -n '/x86-64 memtest: PASS/,$p' "$log" | grep -q 'process fault:'; then
     echo 'Process fault after memory tests completed' >&2

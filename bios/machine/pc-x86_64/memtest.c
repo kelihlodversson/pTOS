@@ -57,6 +57,11 @@
 #include "../../../bdos/proc_clone.h"
 #include "../../../bdos/process_observer.h"
 #include "../../../bdos/process_exec_internal.h"
+#if CONF_WITH_CUIS_OBSERVER_TEST
+#include "cuis_poll.h"
+#include "fpoll_kernel.h"
+#include "fpoll_abi.h"
+#endif
 #if CONF_WITH_CUIS_RECEIPT_TEST
 #include "../../../aes/cuis_receipt_test.h"
 #include "../../../aes/cuis_input.h"
@@ -286,8 +291,14 @@ typedef struct {
 /* Sum of the use counts of every directory run has a reference to: a basepage
  * that inherits and fails to give one back shows up here, which the allocator
  * counters cannot see. */
+#if CONF_WITH_XFS
+#include "../../../fs/xfs_namespace.h"
+#endif
 static ULONG dir_refs(void)
 {
+#if CONF_WITH_XFS
+    return xfs_cwd_reference_count(run);
+#else
     ULONG sum = 0;
     int d;
 
@@ -295,6 +306,7 @@ static ULONG dir_refs(void)
         if (PD_CURDIR(run)[d])
             sum += dirtbl[PD_CURDIR(run)[d]].use;
     return sum;
+#endif
 }
 
 /* A synchronous launch now returns at its own PROCESS completion. Tests
@@ -907,6 +919,45 @@ static PD *new_basepage(void)
     CHECK(rc > 0, "basepage creation");     /* never a silent skip */
     return (rc > 0) ? (PD *)(uintptr_t)rc : NULL;
 }
+
+#if CONF_WITH_XFS
+static void test_xfs_cwd_inheritance(void)
+{
+    static const char path[] = "\\MEMCWD";
+    int before = failures;
+    LONG result;
+
+    result = Dcreate(path);
+    CHECK(result == E_OK, "create non-root XFS CWD fixture");
+    if (result != E_OK)
+        return;
+
+    result = Dsetpath(path);
+    CHECK(result == E_OK, "set non-root XFS CWD");
+    if (result == E_OK) {
+        SNAP s;
+        PD *pd;
+
+        snap(&s);
+        CHECK(s.dir_refs == 1, "boot process holds one XFS CWD reference");
+        pd = new_basepage();
+        if (pd) {
+            void *env = USERPTR_TO_PTR(pd->p_env);
+
+            CHECK(dir_refs() == s.dir_refs + 1 &&
+                  xfs_cwd_reference_count(pd) == s.dir_refs + 1,
+                  "new basepage inherits the non-root XFS CWD reference");
+            CHECK(Mfree(pd) == E_OK, "free abandoned XFS basepage");
+            CHECK(Mfree(env) == E_OK, "free abandoned XFS environment");
+        }
+        same(&s, "abandoned XFS basepage releases its CWD and allocations");
+        CHECK(Dsetpath("\\") == E_OK && !dir_refs(), "XFS root drops the explicit CWD reference");
+    }
+    CHECK(Ddelete(path) == E_OK, "remove non-root XFS CWD fixture");
+    if (before == failures)
+        kcprintf("native XFS non-root basepage CWD inheritance and retirement: PASS\n");
+}
+#endif
 
 /* ---- isolated address spaces (#401) -------------------------------- */
 
@@ -3006,13 +3057,13 @@ static void native_observer_wait_hook(void)
 {
     if (!native_observer_wait.active || native_observer_wait.in_hook) return;
     native_observer_wait.active=FALSE; native_observer_wait.in_hook=TRUE;
-    CHECK(cuis_observer_test_leases()==1,"real SESSION_WAIT retains its PROCESS lease through scheduler handoff");
+    CHECK(cuis_observer_test_leases()==1,"real CUIS ARM retains its PROCESS lease through scheduler handoff");
     native_observer_wait.seen=TRUE;
 #if CONF_WITH_CUIS_RECEIPT_TEST
     if (native_reclaim_wait) {
         CHECK(proc_exec_handle_close(native_observer_wait.owner,native_reclaim_wait->tag)==E_OK &&
               cuis_receipt_test_reclaim(native_reclaim_wait)==EAGAIN,
-              "RECLAIM cannot reuse an ACK tombstone while real SESSION_WAIT owns its lease");
+              "RECLAIM cannot reuse an ACK tombstone while the armed descriptor holds its lease");
     } else
 #endif
     if (native_observer_wait.action==3) {
@@ -3039,12 +3090,49 @@ static void native_observer_wait_hook(void)
 /* Deterministic native admission injection. All PROCESS/CUIS operations are
  * real, after wait publication and outside exclusion; Syield crosses root
  * while the execution-scoped cleanup still owns the independent lease. */
-void x86_64_memtest_observer_wait_admitted(void)
+static LONG wait_native_observation(LONG session, ULONG minimum, ULONG events, ULONG right, VADDR storage)
 {
-    if (!native_observer_wait.inside || !native_observer_wait.active) return;
-    native_observer_wait_hook();
-    ksched_yield();
+    VADDR request_addr = storage + 1024;
+    VADDR poll_addr = storage + 1280;
+    VADDR record_addr = storage + 1536;
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT record;
+    PTOS_POLLFD pfd;
+    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
+
+    if (fd < 0) return fd;
+    request.size = sizeof(request);
+    request.events = events;
+    request.minimum = minimum;
+    request.observer_count = 1;
+    request.observers[0] = right;
+    pfd.fd = fd;
+    pfd.events = PTOS_POLLIN;
+    pfd.revents = 0;
+    result = kproc_copy_to_user_checked(request_addr,&request,sizeof(request));
+    if (!result) result = xfcntl(fd,request_addr,CUIS_FD_ARM);
+    if (!result) result = kproc_copy_from_user_checked(&request,request_addr,sizeof(request));
+    if (!result && native_observer_wait.inside && native_observer_wait.active) {
+        native_observer_wait_hook();
+        ksched_yield();
+    }
+    if (!result) result = kproc_copy_to_user_checked(poll_addr,&pfd,sizeof(pfd));
+    if (!result) result = xfpoll_time64(poll_addr,1,-1);
+    if (result == 1) {
+        result = kproc_copy_from_user_checked(&pfd,poll_addr,sizeof(pfd));
+        if (!result && pfd.revents != PTOS_POLLIN) result = EACCDN;
+        if (!result) {
+            result = DISK_CALL(xread(fd,sizeof(record),(char *)(uintptr_t)record_addr));
+            if (result == sizeof(record)) {
+                result = kproc_copy_from_user_checked(&record,record_addr,sizeof(record));
+                if (!result) result = record.generation == request.generation ? (LONG)record.events : EACCDN;
+            } else if (result >= 0) result = EACCDN;
+        }
+    }
+    if (DISK_CALL(xclose(fd)) != E_OK && result >= 0) return EIHNDL;
+    return result;
 }
+
 static void test_native_observer_wait(KPROC *owner,BOOL cancel)
 {
     SNAP baseline;
@@ -3055,7 +3143,7 @@ static void test_native_observer_wait(KPROC *owner,BOOL cancel)
     handle=0;
     CHECK((LONG)native_observer_wait.data>0 &&
           kproc_copy_to_user_checked(native_observer_wait.data,&handle,sizeof(handle))==E_OK,
-          "materialize native scalar-array mapping before per-operation reference baseline");
+          "materialize native request mapping before per-operation reference baseline");
     if ((LONG)native_observer_wait.data<=0) return;
     snap(&baseline);
     for (action=cancel?3:0;action<(cancel?4:3);action++) {
@@ -3064,16 +3152,15 @@ static void test_native_observer_wait(KPROC *owner,BOOL cancel)
         native_observer_wait.session=cuis_service(CUIS_SESSION_START,0);
         native_observer_wait.handle=proc_exec_handle_prepare(owner,path,tail,environment,NULL,PROCESS_EXEC_ASYNC);
         CHECK((LONG)native_observer_wait.data>0 && native_observer_wait.session>=0 && native_observer_wait.handle>0,
-              "construct actual native endpoint, prepared PROCESS and user handle array");
+              "construct actual native endpoint, prepared PROCESS and user request page");
         if ((LONG)native_observer_wait.data<=0 || native_observer_wait.session<0 || native_observer_wait.handle<=0) return;
         handle=(ULONG)native_observer_wait.handle;
         CHECK(proc_exec_retain_observer(owner,handle,FALSE,&native_observer_wait.observer)==E_OK &&
-              process_observer_attach(native_observer_wait.observer,&native_observer_wait.alias)==E_OK &&
-              kproc_copy_to_user_checked(native_observer_wait.data,&handle,sizeof(handle))==E_OK,
-              "retain independent native aliases and materialize the real user scalar array");
+              process_observer_attach(native_observer_wait.observer,&native_observer_wait.alias)==E_OK  ,
+              "retain two independent native observer aliases");
         native_observer_wait.inside=TRUE; native_observer_wait.active=TRUE;
-        ready=cuis_session_wait(native_observer_wait.session,16,CUIS_READY_CHILD|CUIS_READY_STREAM|CUIS_READY_TIMER,
-                                0,native_observer_wait.data,1);
+        ready=wait_native_observation(native_observer_wait.session,16,CUIS_READY_CHILD|CUIS_READY_STREAM|CUIS_READY_TIMER,
+                                      handle,native_observer_wait.data);
         native_observer_wait.inside=FALSE;
         CHECK(!cancel && native_observer_wait.seen && !cuis_observer_test_leases(),
               "real wait detaches and releases observers before returning/checkpoint");
@@ -3087,7 +3174,7 @@ static void test_native_observer_wait(KPROC *owner,BOOL cancel)
         same(&baseline,"observed wait releases actual PROCESS aliases, client storage, files and mappings");
     }
     /* No admission injection or timer is permitted here. The child can run
-     * only after SESSION_WAIT publishes its real scheduler predicate. */
+     * only after Fpoll publishes its real scheduler predicate. */
     {
         PROCESS_COMPLETION completion;
         LONG pid;
@@ -3096,16 +3183,14 @@ static void test_native_observer_wait(KPROC *owner,BOOL cancel)
         native_observer_wait.handle=proc_exec_handle_prepare(owner,path,tail,environment,NULL,PROCESS_EXEC_ASYNC);
         CHECK(native_observer_wait.session>=0 && native_observer_wait.handle>0 &&
               proc_exec_retain_observer(owner,native_observer_wait.handle,FALSE,&native_observer_wait.observer)==E_OK,
-              "construct pending native observer for a real blocked SESSION_WAIT");
+              "construct pending native observer for a real blocked Fpoll");
         handle=(ULONG)native_observer_wait.handle;
-        CHECK(kproc_copy_to_user_checked(native_observer_wait.data,&handle,sizeof(handle))==E_OK,
-              "stage real pending-child handle array");
         pid=proc_exec_handle_commit(owner,handle);
         CHECK(pid>0 && proc_exec_handle_snapshot(owner,handle,&completion)==E_OK &&
               completion.state!=PROCESS_COMPLETED && !process_observer_ready(native_observer_wait.observer),
               "published child is pending and cannot execute before parent blocks");
         native_observer_wait.active=FALSE;native_observer_wait.inside=TRUE;
-        ready=cuis_session_wait(native_observer_wait.session,0,CUIS_READY_CHILD,0,native_observer_wait.data,1);
+        ready=wait_native_observation(native_observer_wait.session,0,CUIS_READY_CHILD,handle,native_observer_wait.data);
         native_observer_wait.inside=FALSE;
         CHECK(ready==CUIS_READY_CHILD && !cuis_observer_test_leases() &&
               process_observer_snapshot(native_observer_wait.observer,&completion) &&
@@ -3120,7 +3205,7 @@ static void test_native_observer_wait(KPROC *owner,BOOL cancel)
         same(&baseline,"real pending observer scheduler wake releases all child, wait and endpoint resources");
         kcprintf("x86-64 blocked CUIS observer predicate: %s\n",failures==blocked_before ? "PASS":"FAIL");
     }
-    CHECK(kproc_munmap(run,native_observer_wait.data,PAGE)==E_OK,"release native handle array mapping");
+    CHECK(kproc_munmap(run,native_observer_wait.data,PAGE)==E_OK,"release native request mapping");
 }
 #endif
 #if CONF_WITH_CUIS_RECEIPT_TEST
@@ -3338,12 +3423,10 @@ static void test_native_receipt_runtime(KPROC *owner)
     CHECK(result>=0 && (UWORD)result==0xff,"native receipt before public Pwait leaves authoritative completion available");
     CHECK(cuis_receipt_test_ack(&records[0])==E_OK && cuis_receipt_test_reclaim(&records[0])==EACCDN,
           "native ACK cannot reclaim an outstanding PROCESS right");
-    CHECK(kproc_copy_to_user_checked(data+512,&records[0].tag,sizeof(ULONG))==E_OK,
-          "materialize real ACK/CLOSE observer overlap array");
     native_observer_wait.owner=owner; native_observer_wait.inside=TRUE;
     native_observer_wait.active=TRUE; native_observer_wait.seen=FALSE;
     native_observer_wait.in_hook=FALSE; native_reclaim_wait=&records[0];
-    result=cuis_session_wait(source,0,CUIS_READY_CHILD,0,data+512,1);
+    result=wait_native_observation(source,0,CUIS_READY_CHILD,records[0].tag,data);
     native_reclaim_wait=NULL;native_observer_wait.inside=FALSE;
     CHECK(result==CUIS_READY_CHILD && native_observer_wait.seen && !cuis_observer_test_leases(),
           "native wait releases retained GUI observation after CLOSE before RECLAIM");
@@ -4845,6 +4928,7 @@ static void test_lifecycle(void)
     CHECK(i == LIFECYCLES, "abandoned basepage cycles");
     same(&s, "abandoned basepages");
 
+#if !CONF_WITH_XFS
     /* an abandoned basepage gives back the directory references it inherited
      * (init_pd_files() took them), exactly once */
     {
@@ -4865,6 +4949,7 @@ static void test_lifecycle(void)
             }
         }
     }
+#endif
 
     /* Ptermres with an unlaunched child basepage: its record goes, the
      * allocations stay (kept resident), nothing is left to leak later */
@@ -6958,11 +7043,13 @@ void x86_64_memtest_run(void)
 
     failures = 0;
 
-    /* Give the boot process a current-directory reference, so that every
-     * basepage created below inherits (and must give back) a real one;
-     * without it the reference checks would be vacuous. */
+#if CONF_WITH_XFS
+    test_xfs_cwd_inheritance();
+#else
+    /* Give the boot process a directory reference for the FAT lifecycle tests. */
     if (Dsetpath("\\") == 0)
         CHECK(dir_refs() > 0, "boot process holds a directory reference");
+#endif
 
     snap(&s);
 

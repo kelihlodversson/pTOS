@@ -53,6 +53,29 @@ void gem_menubar_input_stage(short stage)
     ptos_write(1,message,sizeof(message)-1);
 }
 /* Native pTOS bindings use the canonical typed AESGLOBAL. */
+static int idle_click_check(void)
+{
+    static const char ready[] = "x32 GEM idle click: READY\r\n";
+    static const char passed[] = "x32 GEM idle click: PASS\r\n";
+    LONG ticks, after;
+    short window, buttons;
+
+    window = wind_create(0,0,19,640,381);
+    VERIFY(window > 0 && wind_open(window,0,19,640,381) == 1);
+    VERIFY(graf_mkstate(NULL,NULL,&buttons,NULL) && !buttons);
+    VERIFY(evnt_dclick(0,1) == 0); /* 450 ms to complete a pending multi-click. */
+    ptos_write(1,ready,sizeof(ready)-1);
+    ticks = process(0x154,0xa,0x4ba,0,0);
+    VERIFY(ticks >= 0);
+    VERIFY(evnt_button(2,1,1,NULL,NULL,&buttons,NULL) == 1 && (buttons & 1));
+    after = process(0x154,0xa,0x4ba,0,0);
+    VERIFY(after >= 0 && (((ULONG)after-(ULONG)ticks) & 0x7fffffffUL) >= 90);
+    ptos_write(1,passed,sizeof(passed)-1);
+    VERIFY(evnt_button(1,1,0,NULL,NULL,NULL,NULL) == 1);
+    VERIFY(wind_delete(window) == 1);
+    return 0;
+}
+
 static int graphics_checks(void)
 {
     short physical, virtual_handle, w,h,bw,bh,x,y, color, pen, background, i;
@@ -583,6 +606,7 @@ int main(int argc, char **argv, char **envp)
             ptos_write(1,pass,sizeof(pass)-1);
         }
         status = gem_tracking_checks(); if (status) return status;
+        status = idle_click_check(); if (status) return status;
         status = control_checks(); if (status) return status;
         status = arrow_checks(); if (status) return status;
         status = slider_checks(); if (status) return status;

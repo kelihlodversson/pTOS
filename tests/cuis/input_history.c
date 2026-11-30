@@ -1,8 +1,4 @@
 /* Production routed producer, observational cursors and tentative quick check. */
-static void history_reject_observation(void)
-{
-    (*find_owner(run))->active_input.history_read=BUTTON_HISTORY_GAP;
-}
 static int input_history_checks(void)
 {
     CUIS_CLIENT *client;
@@ -25,7 +21,7 @@ static int input_history_checks(void)
     CHECK(window>=0 && cuis_window_service(CUIS_WINDOW_POLICY,window,1,0,0,0)==0);
     CHECK(cuis_window_service(CUIS_WINDOW_SHOW,window,0,0,0,0)==0);
     CHECK(cuis_pointer_packet((WORD)(10-pointer_x),(WORD)(10-pointer_y),0,NULL,NULL));
-    CHECK(cuis_input_config(CUIS_INPUT_BUTTON,session,1,1,1,0,0)==0);
+    configure_button(client,1,1,1,FALSE);
     CHECK(cuis_pointer_packet(0,0,1,NULL,NULL) && cuis_pointer_packet(0,0,0,NULL,NULL));
     CHECK(client->history_count==2 && client->button_sequence==2 && client->edge_count==2);
     count=client->edge_count; head=client->edge_head;
@@ -47,7 +43,7 @@ static int input_history_checks(void)
     CHECK(client->button_edges[client->edge_head].buttons==0);
     commit_initial_history(client,&tentative);
     CHECK(client->edge_count==2); /* consumed once */
-    CHECK(cuis_input_config(CUIS_INPUT_BUTTON,session,1,0,1,0,0)==0);
+    configure_button(client,1,0,1,FALSE);
     memset(&tentative,0,sizeof(tentative)); tentative.events=CUIS_READY_BUTTON;
     sample_input(client,&tentative,TRUE);
     CHECK(tentative.ready&CUIS_READY_BUTTON);
@@ -57,17 +53,9 @@ static int input_history_checks(void)
     memset(&tentative,0,sizeof(tentative));
     CHECK(client->edge_head==head && client->edge_count==count+1);
     tentative.events=CUIS_READY_BUTTON; sample_input(client,&tentative,TRUE);
-    CHECK(cuis_input_config(CUIS_INPUT_BUTTON,session,1,1,1,0,0)==0);
+    configure_button(client,1,1,1,FALSE);
     count=client->edge_count; commit_initial_history(client,&tentative);
     CHECK(client->edge_count==count); /* legitimate filter change wins */
-    /* Real failure after publication must not consume a rejected prefix. */
-    CHECK(cuis_input_config(CUIS_INPUT_BUTTON,session,3,3,1,0,0)==0);
-    head=client->edge_head; count=client->edge_count;
-    input_operation_hook=history_reject_observation;
-    CHECK(cuis_session_wait(session,0,CUIS_READY_BUTTON,0,0,0)==ERANGE && !input_operation_hook);
-    CHECK(client->edge_head==head && client->edge_count==count && !client->wait_operation &&
-          !client->input_wait && client->references==1 && !client->input_result[1]);
-    CHECK(cuis_input_config(CUIS_INPUT_BUTTON,session,1,1,1,0,0)==0);
     /* Modal fresh-grab save/restore and resume merge preserve provenance. */
     memcpy(cached_sequences,client->edge_sequence,sizeof(cached_sequences));
     head=client->edge_head; count=client->edge_count; policy=client->button_policy;
@@ -135,8 +123,8 @@ static int input_history_checks(void)
     CHECK(button_history_next(client,&cursor,&edge)==BUTTON_HISTORY_EVENT && edge.sequence==~0ULL);
     CHECK(button_history_next(client,&cursor,&edge)==BUTTON_HISTORY_EXHAUSTED);
     CHECK(!button_history_record(client,&event) && client->history_exhausted && client->button_sequence==~0ULL);
-    sequence=client->wait_sequence;
-    CHECK(cuis_session_wait(replacement,0,CUIS_READY_BUTTON,0,0,0)==ERANGE && client->wait_sequence==sequence);
+    sequence=poll_generation;
+    CHECK(read_ready_events(replacement,CUIS_READY_BUTTON,0)==ERANGE && poll_generation==sequence);
     CHECK(!client->wait_operation && !client->input_wait && client->references==1);
     client->button_policy=~0ULL; button_history_policy(client);
     CHECK(client->button_policy==~0ULL && client->history_exhausted);

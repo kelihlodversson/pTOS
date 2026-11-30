@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Production CUIS receipt/ring paths with modeled PROCESS service."""
+"""Production CUIS receipts and device callbacks with modeled PROCESS service."""
 import os
 from pathlib import Path
 import shlex
@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-cuis-observers-') as directory:
         config.load_config('configs/pc-x86_64_defconfig')
         config.syms['CONF_WITH_ELF_SHARED'].set_value(2)
         config.syms['CONF_WITH_LIBAES'].set_value(2)
+        config.syms['CONF_WITH_XFS'].set_value(2)
         config.syms['CONF_WITH_CUIS_OBSERVER_TEST'].set_value(2 if enabled else 0)
         assert config.syms['CONF_WITH_CUIS_OBSERVER_TEST'].str_value==('y' if enabled else 'n')
         config.syms['CONF_WITH_CUIS_RECEIPT_TEST'].set_value(2)

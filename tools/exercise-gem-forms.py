@@ -103,6 +103,14 @@ for stage in range(4):
     button(False)
 marker("x32 GEM graphics tracking: PASS")
 
+marker("x32 GEM idle click: READY")
+# Supply only the first press. The pending multi-click must schedule its
+# own rescan and complete before the guest receives a release or any motion.
+time.sleep(0.10)
+button(True)
+marker("x32 GEM idle click: PASS")
+button(False)
+
 for stage in range(7):
     marker("x32 GEM frame control %d: READY" % stage)
     for _ in range(16):

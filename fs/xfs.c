@@ -246,8 +246,11 @@ void xfs_release_directory(XFS_DIRREF *ref)
 static LONG xfs_stat(fcookie *fc, const struct ptos_xfs_extensions *ext, XFS_DOS_ATTR *out)
 {
     XATTR attr;
-    LONG rc = xfs_result(fc->fs->getxattr(fc, &attr));
+    LONG rc;
 
+    if (!fc->fs || !fc->fs->getxattr)
+        return EINVFN;
+    rc = xfs_result(fc->fs->getxattr(fc, &attr));
     if (rc < 0)
         return rc;
     if (attr.size < 0 && (sizeof(long) > sizeof(ULONG) ||
@@ -500,6 +503,12 @@ LONG xfs_read(XFS_FILE *description, LONG len, UBYTE *buf)
         return EACCDN;
     if (len < 0 || pos < 0)
         return ERANGE;
+    if (xfs_extension_flags(description->extensions) & PTOS_XFS_STREAM_IO)
+    {
+        result = file->dev->read(file,(char *)buf,len);
+        file->pos = pos;
+        return result > len ? EGENRL : xfs_result(result);
+    }
     available = INT32_MAX - pos;
     if (len > available) {
         /* Keep the driver's cursor representable and report EOF at the limit. */
@@ -525,7 +534,15 @@ LONG xfs_write(XFS_FILE *description, LONG len, const UBYTE *buf)
 
     if ((file->flags & MODE_FAC) == RO_MODE || !file->dev->write)
         return EACCDN;
-    if (len < 0 || pos < 0 || len > INT32_MAX - pos)
+    if (len < 0 || pos < 0)
+        return ERANGE;
+    if (xfs_extension_flags(description->extensions) & PTOS_XFS_STREAM_IO)
+    {
+        result = file->dev->write(file,(const char *)buf,len);
+        file->pos = pos;
+        return result > len ? EGENRL : xfs_result(result);
+    }
+    if (len > INT32_MAX - pos)
         return ERANGE;
     result = file->dev->write(file, (const char *)buf, len);
     return xfs_transfer_result(file, result, pos, len);
@@ -576,6 +593,17 @@ LONG xfs_ioctl(XFS_FILE *description, UWORD command, void *buffer, ULONG size)
     /* Public Fcntl extensions preserve the shared file offset. */
     description->fp.pos = pos;
     return rc;
+}
+
+LONG xfs_ready_at(const XFS_FILE *description, UWORD events, UQUAD *next_tick)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+
+    if (XFS_HAS(ext, ready_at) && ext->ready_at) {
+        UQUAD unused = 0;
+        return xfs_result(ext->ready_at(&description->fp, events, next_tick ? next_tick : &unused));
+    }
+    return xfs_ready(description, events);
 }
 
 LONG xfs_ioctl_spec(const XFS_FILE *description, UWORD command, XFS_IOCTL_SPEC *spec)

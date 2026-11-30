@@ -20,7 +20,13 @@ for preset, available in (("pc-x86_64", True), ("virt-arm", False),
     config.load_config("configs/" + preset + "_defconfig")
     config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     config.syms["CONF_WITH_LIBAES"].set_value(2)
+    config.syms["CONF_WITH_XFS"].set_value(0)
+    assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
+    assert config.syms["CONF_WITH_CUIS"].str_value == "n"
+    config.syms["CONF_WITH_XFS"].set_value(2)
     assert (config.syms["CONF_WITH_CUIS"].str_value == "y") == available
+    if available:
+        assert config.syms["CONF_WITH_FPOLL_TIME64"].str_value == "y"
     assert (config.syms["CONF_WITH_MULTITHREADING"].str_value == "y") == available
     config.syms["CONF_WITH_ELF_SHARED"].set_value(0)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
@@ -157,10 +163,20 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                 "-o", str(work / "graphics")]
     compile_native(command)
     subprocess.run([str(work / "graphics")], check=True)
+    session_config = work / "sessions.config"
+    hosted = kconfiglib.Kconfig(warn_to_stderr=False)
+    hosted.load_config("configs/pc-x86_64-desktop-tests_defconfig")
+    hosted.syms["CONF_WITH_X86_64_MEMTEST"].set_value(2)
+    hosted.write_config(str(session_config))
+    hosted_cuis = work / "hosted-cuis"
+    hosted_cuis.mkdir()
+    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
+                    "--config", str(session_config), "--header", str(hosted_cuis / "autoconf.h"),
+                    "--makefile", str(hosted_cuis / "auto.conf")], check=True)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror",
                 "-ffunction-sections", "-fdata-sections", "-fno-builtin",
-                "-I" + temp, "-Iinclude/arch/x86_64", "-Iinclude", "-Ibdos",
+                "-I" + str(hosted_cuis), "-Iinclude/arch/x86_64", "-Iinclude", "-Ibdos",
                 "-Iaes", "-Iaes/shared", "tests/cuis/session.c", "aes/cuis_region.c", "aes/shared/gemframegeom.c", "-Wl,--gc-sections",
                 "-o", str(work / "sessions")]
     compile_native(command)
@@ -174,6 +190,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     native.load_config("tools/hosted-legacy-profile.config", replace=False)
     native.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     native.syms["CONF_WITH_LIBAES"].set_value(2)
+    native.syms["CONF_WITH_XFS"].set_value(2)
     # These fixtures mock physical stacks; real stack-address assertions run
     # in the QEMU memtest, not on the host process's stack.
     native.syms["CONF_WITH_X86_64_MEMTEST"].set_value(0)
@@ -195,7 +212,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
                 "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-cast-function-type", "-Wno-clobbered",
                 "-fno-pie", "-no-pie", "-ffunction-sections", "-fdata-sections",
-                "-Iinclude/arch/x86_64", "-iquote", str(rollback), "-iquote", "include", "-iquote", "include/arch/x86_64", "-iquote", "bdos",
+                "-Iinclude/arch/x86_64", "-iquote", str(rollback), "-iquote", "include", "-iquote", "include/arch/x86_64", "-iquote", "bdos", "-iquote", "fs",
                 "bdos/proc.c", "bdos/kfile.c", "tests/cuis/close_model.c", "bdos/kowner.c", "tests/kowner_model.c", "-Wl,--gc-sections"]
     for test in ("deferred_rollback", "deferred_exit"):
         subprocess.run(command + ["tests/cuis/" + test + ".c", "-o", str(rollback / test)], check=True)
@@ -230,10 +247,10 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
-                "-iquote", str(rollback), "-iquote", "include", "-iquote", "bdos", "-iquote", "fs",
-                "tests/cuis/process_directory.c", "-o", str(rollback / "directory")]
+                "-iquote", str(noncuis), "-iquote", "include", "-iquote", "bdos", "-iquote", "fs",
+                "tests/cuis/process_directory.c", "-o", str(noncuis / "directory")]
     compile_native(command)
-    subprocess.run([str(rollback / "directory")], check=True)
+    subprocess.run([str(noncuis / "directory")], check=True)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Werror", "-fno-builtin",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
@@ -392,7 +409,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
                 "-I" + temp, "-Iinclude", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso/client", "-Ilib/ldso", "-DAES_FRAME_TEMPLATE", "tests/cuis/object_draw.c", "tests/cuis/box_animations.c",
-                "tests/cuis/mono_objects.c", "tests/cuis/colour_objects.c", "tests/cuis/three_d.c", "tests/cuis/menu_items.c", "tests/cuis/popup_menu.c", "tests/cuis/gem_menubar.c", "lib/aes/menus.c", "lib/aes/popup.c", "lib/aes/menubar.c", "aes/shared/gemmenubar.c", "aes/shared/gemmenupopup.c", "aes/shared/gemmenuchange.c", "tests/cuis/gem_layout.c", "tests/cuis/form_keys.c", "tests/cuis/gem_buttons.c", "tests/cuis/gem_forms.c", "lib/aes/resources.c", "lib/aes/forms.c", "lib/aes/alerts.c", "aes/shared/gemformdo.c", "aes/shared/gemalert.c", str(work / "gem_rsc.c"), "aes/shared/gemformerror.c", "lib/aes/formbutton.c", "aes/shared/gemformbutton.c", "aes/shared/gemwatch.c", "lib/aes/formkeys.c", "aes/shared/gemformkey.c", "lib/aes/frames.c", "lib/aes/desktop.c", "aes/shared/gemslidegeom.c", "aes/shared/gemframe.c", "aes/shared/gemframegeom.c", "lib/aes/layout.c", "aes/shared/gemlayout.c", "lib/aes/draw.c", "lib/aes/animations.c", "lib/aes/tracking.c", "aes/shared/gemgrtrack.c", "aes/shared/gemmovegeom.c", "aes/shared/gemsizegeom.c", "aes/shared/gemedit.c", "aes/shared/gemformanim.c", "lib/aes/objects.c", "aes/shared/gemobjtree.c", "aes/shared/gemobjwalk.c", *shared_draw, "util/string.c", "util/rectfunc.c",
+                "tests/cuis/mono_objects.c", "tests/cuis/colour_objects.c", "tests/cuis/three_d.c", "tests/cuis/menu_items.c", "tests/cuis/popup_menu.c", "tests/cuis/gem_menubar.c", "lib/aes/menus.c", "lib/aes/popup.c", "lib/aes/menubar.c", "aes/shared/gemmenubar.c", "aes/shared/gemmenupopup.c", "aes/shared/gemmenuchange.c", "tests/cuis/gem_layout.c", "tests/cuis/form_keys.c", "tests/cuis/gem_buttons.c", "tests/cuis/gem_forms.c", "lib/aes/resources.c", "lib/aes/forms.c", "lib/aes/alerts.c", "aes/shared/gemformdo.c", "aes/shared/gemalert.c", str(work / "gem_rsc.c"), "aes/shared/gemformerror.c", "lib/aes/formbutton.c", "aes/shared/gemformbutton.c", "aes/shared/gemwatch.c", "lib/aes/formkeys.c", "aes/shared/gemformkey.c", "lib/aes/frames.c", "lib/aes/desktop.c", "aes/shared/gemslidegeom.c", "aes/shared/gemframe.c", "aes/shared/gemframegeom.c", "lib/aes/layout.c", "aes/shared/gemlayout.c", "lib/aes/draw.c", "lib/aes/windows.c", "lib/aes/animations.c", "lib/aes/tracking.c", "aes/shared/gemgrtrack.c", "aes/shared/gemmovegeom.c", "aes/shared/gemsizegeom.c", "aes/shared/gemedit.c", "aes/shared/gemformanim.c", "lib/aes/objects.c", "aes/shared/gemobjtree.c", "aes/shared/gemobjwalk.c", *shared_draw, "util/string.c", "util/rectfunc.c",
                 '-DOB_WALK_COORD=LONG', '-DAES_RESOURCE_FORMS_ONLY', '-DAES_RESOURCE_STRINGS_LOCAL', '-DAES_MENU_BINDINGS="menu_bindings.h"', '-DAES_MODAL_BINDINGS="modal_bindings.h"', '-DAES_ALERT_BINDINGS="alert_bindings.h"', '-DAES_ERROR_BINDINGS="error_bindings.h"', '-DAES_EDIT_BINDINGS="edit_bindings.h"', '-DAES_ANIM_BINDINGS="anim_bindings.h"', '-DAES_GRTRACK_BINDINGS="track_bindings.h"', '-DAES_FORM_BINDINGS="form_bindings.h"', '-DAES_FORMKEY_BINDINGS="formkey_bindings.h"', "-Dsprintf=aes_draw_test_sprintf", "-ffunction-sections", "-fdata-sections",
                 "-Wl,--gc-sections,--wrap=ob_offset", "-o", str(work / "draw")]
     compile_native(command)

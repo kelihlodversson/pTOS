@@ -134,6 +134,12 @@ short mt_appl_init(AESGLOBAL *global)
             (void)aes_memory_call(0x49,(uintptr_t)context);
             return -1;
         }
+        context->wait_fd = cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
+        if (context->wait_fd < 0) {
+            (void)aes_session_close(handle);
+            (void)aes_memory_call(0x49,(uintptr_t)context);
+            return -1;
+        }
         context->session = handle;
         global->ap_3resv = context;
     } else if (client_identity(context->session,context->session,&identity) != E_OK ||
@@ -152,6 +158,8 @@ short mt_appl_exit(AESGLOBAL *global)
     if (!global || global->ap_id <= 0) return 0;
     context = aes_app_context(global);
     if (context->session >= 0) {
+        LONG close = cuis_call6(CUIS_ENDPOINT_FD,context->session,CUIS_FD_RELEASE,0,0,0,0);
+        if (close < 0 && close != EIHNDL) return 0;
         if (aes_session_close(context->session) != E_OK) return 0;
         context->session = -1;
         aes_menu_reset(global); aes_shell_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
@@ -174,10 +182,21 @@ short mt_appl_yield(AESGLOBAL *global)
 
 short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
 {
-    if (!registered(global) || interval > 0xffffffffUL) return 0;
+    LONG session = aes_application_session(global);
+
+    if (session < 0 || interval > 0xffffffffUL) return 0;
     if (!aes_menu_registered(global) && !aes_frames_registered(global) &&
-        !aes_controls_listening(global) && !aes_frames_wait_display(global) && !aes_lifecycle_listening(global))
-        return cuis_call6(CUIS_SESSION_DELAY, (QUAD)aes_app_context(global)->session, interval, 0, 0, 0, 0) == E_OK ? 1 : 0;
+        !aes_controls_listening(global) && !aes_frames_wait_display(global) && !aes_lifecycle_listening(global)) {
+        CUIS_POLL_REQUEST request = {0};
+        CUIS_POLL_RESULT record;
+        /* A sibling may retire the session and free the context during
+         * Syield. Revalidate the original session without using the context. */
+        if (!interval)
+            return aes_process_call(0xff) == E_OK && aes_session_query(session) == E_OK;
+        request.events = CUIS_READY_TIMER;
+        request.milliseconds = interval;
+        return aes_poll_wait(aes_app_context(global)->wait_fd,session,&request,&record) == CUIS_READY_TIMER;
+    }
     return mt_evnt_multi(MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,NULL,interval,
                          NULL,NULL,NULL,NULL,NULL,NULL,global) == MU_TIMER;
 }
@@ -346,12 +365,17 @@ short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global)
         if (!result) continue;
         if (result != EAGAIN || id == APR_NOWAIT) return 0;
         {
-            BOOL repeat = aes_controls_repeating(global);
-            if (cuis_call6(CUIS_SESSION_WAIT, aes_app_context(global)->session, length,
-                           (aes_lifecycle_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_STREAM | CUIS_READY_CHILD) | (aes_frames_suspended(global) ? 0 : aes_frames_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_NOTICE) |
-                           (aes_menu_listening(global) ? CUIS_READY_SURFACE : 0) | (aes_controls_listening(global) ? CUIS_READY_CONTROL : 0) |
-                           (repeat ? CUIS_READY_SERVICE : 0) |
-                           (aes_lifecycle_listening(global) && !aes_lifecycle_wait_display(global) && !aes_frames_wait_display(global) ? CUIS_READY_BATCH : 0), 0, 0, 0) <= 0) return 0;
+            ULONG mask = (aes_lifecycle_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_STREAM | CUIS_READY_CHILD) |
+                (aes_frames_suspended(global) ? 0 : aes_frames_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_NOTICE) |
+                (aes_menu_listening(global) ? CUIS_READY_SURFACE : 0) |
+                (aes_controls_listening(global) ? CUIS_READY_CONTROL : 0) |
+                (aes_controls_repeating(global) ? CUIS_READY_SERVICE : 0) |
+                (aes_lifecycle_listening(global) && !aes_lifecycle_wait_display(global) && !aes_frames_wait_display(global) ? CUIS_READY_BATCH : 0);
+            CUIS_POLL_REQUEST request = {0};
+            CUIS_POLL_RESULT record;
+            const AES_APP_CONTEXT *context = aes_app_context(global);
+            request.events = mask; request.minimum = length;
+            if (aes_poll_wait(context->wait_fd,context->session,&request,&record) <= 0) return 0;
         }
     }
 }

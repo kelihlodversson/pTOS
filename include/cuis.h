@@ -3,6 +3,7 @@
 #define CUIS_H
 #include "portab.h"
 
+/* Former wait/input selectors 20, 24, 32, and 43–45 are reserved. */
 #define CUIS_SERVICE_CLASS 0x103UL
 #define CUIS_SESSION_START 0UL
 #define CUIS_SESSION_NEW 1UL /* START argument: fresh endpoint, same owning PROCESS. */
@@ -16,8 +17,6 @@
 #define CUIS_WINDOW_RAISE 8UL
 #define CUIS_WINDOW_LOWER 9UL
 #define CUIS_FOCUS_QUERY 15UL
-#define CUIS_EVENT_WAIT 20UL
-#define CUIS_SESSION_DELAY 24UL
 #define CUIS_SESSION_LABEL 26UL
 #define CUIS_LABEL_FIND 27UL
 #define CUIS_STREAM_WRITE 30UL
@@ -25,8 +24,7 @@
 /* STREAM_READ mode 2 polls and copies a LONG indicating whether the exact
  * transfer came from a receipt committed to its own endpoint. */
 #define CUIS_STREAM_READ_ORIGIN 2UL
-#define CUIS_SESSION_WAIT 32UL
-#define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in SESSION_WAIT's e/f array. */
+#define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
 #define CUIS_WINDOW_IDENTIFY 34UL
 #define CUIS_DISPLAY_LOCK 35UL
@@ -37,9 +35,6 @@
 #define CUIS_NOTICE_PUBLISH 40UL
 #define CUIS_STACK_QUERY 41UL
 #define CUIS_WINDOW_INFO 42UL
-#define CUIS_INPUT_RECT 43UL
-#define CUIS_INPUT_BUTTON 44UL
-#define CUIS_INPUT_RESULT 45UL
 #define CUIS_INPUT_INTERVAL 46UL
 #define CUIS_MOUSE_LOCK 47UL
 #define CUIS_KEYBOARD_LOCK 48UL
@@ -76,6 +71,7 @@
 #define CUIS_PEER_RAISE 78UL
 #define CUIS_ENDPOINT_BARRIER 95UL
 #define CUIS_STREAM_BATCH 96UL
+#define CUIS_ENDPOINT_FD 97UL /* Query or acquire the GEMDOS wait descriptor. */
 #define CUIS_BARRIER_ACQUIRE 0UL
 #define CUIS_BARRIER_RELEASE 1UL
 /* STREAM_BATCH packs the operation into the upper 32 bits. The low 32 bits
