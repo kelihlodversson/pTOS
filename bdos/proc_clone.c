@@ -271,6 +271,9 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         kthread_construct_identity(tx->process, tx->space);
     if (!tx->thread || (args->process_policy != PROC_CLONE_LOADED_PROCESS && injected(4))) goto failed;
 #if CONF_WITH_SIGNALS
+    /* Shared-VM Pexec starts a new image. Only ignored dispositions survive. */
+    if (loaded_shared)
+        kproc_signals(tx->process)->ignored = kproc_signals(tx->source)->ignored;
     {
         KTHREAD *caller = ksched_exit_thread(run);
         if (caller && tx->source == kthread_process(caller))

@@ -238,6 +238,28 @@ static void test_peers(int tracked)
 }
 
 #if defined(TEST_WITH_PRIVATE_CLONE_TEST)
+#if defined(TEST_WITH_SIGNALS)
+static void test_signal_cancellation(void)
+{
+    struct counts base, now;
+    long sender, status;
+
+    (void)Fdelete(NESTED_SIGNAL_PID);
+    snapshot(&base);
+    sender = Pexec(100, NESTED_CHILD, "\1k", (void *)environment);
+    ptest_assert_msg(sender > 0, "admit a separate PROCESS to signal the nested child");
+    if (sender <= 0) return;
+    ptest_log_flush();
+    status = Pexec(0, NESTED_CHILD, "\1w", (void *)environment);
+    ptest_assert_msg((short)status == -1, "fatal Pkill wakes nested Psigpause and returns through its launcher");
+    ptest_assert_msg(Pwaitpid((short)sender, 0, 0) == (sender << 16),
+                     "the separate PROCESS signalled the child and completes independently");
+    ptest_assert_msg(Fdelete(NESTED_SIGNAL_PID) == 0, "remove the nested signal PID marker");
+    snapshot(&now);
+    ptest_assert_msg(same(&base, &now), "nested signal cancellation conserves native resources");
+}
+#endif
+
 static void test_rollback(void)
 {
     static const char marker_tail[] = "\1m";
@@ -300,6 +322,9 @@ void test_nested_exec(void)
         if (tracked) {
             test_chains(tracked);
             test_peers(tracked);
+#if defined(TEST_WITH_SIGNALS)
+            test_signal_cancellation();
+#endif
             test_rollback();
         }
         pclone_nest_synchronous(0);

@@ -1432,13 +1432,9 @@ KTHREAD_CONTEXT *ksched_interrupt_target(PD *pd, struct kaspace **space, ULONG *
     return &task->execution;
 }
 
-KTHREAD *ksched_exit_thread(PD *pd)
+static KTHREAD *owner_thread(const KERNEL_TASK *task, PD *pd)
 {
-    KERNEL_TASK *task = execution_cpu.current;
-    KSCHED_NESTED *frame;
-    if (!scheduler.active || !task || task->state != TASK_RUNNING)
-        return NULL;
-    frame = task->nested;
+    const KSCHED_NESTED *frame = task->nested;
     if (frame) {
         /* Only the innermost associated execution owns this continuation.
          * Every enclosing owner is suspended in its launcher, and a stopped
@@ -1451,6 +1447,14 @@ KTHREAD *ksched_exit_thread(PD *pd)
     if (task->program != pd || !kthread_is_executing(task->thread))
         return NULL;
     return task->thread;
+}
+
+KTHREAD *ksched_exit_thread(PD *pd)
+{
+    KERNEL_TASK *task = execution_cpu.current;
+    if (!scheduler.active || !task || task->state != TASK_RUNNING)
+        return NULL;
+    return owner_thread(task, pd);
 }
 /* Identity and termination-hook state of the validated logical owner. The
  * carrier's own PROCESS fields are never used on behalf of a nested child. */
@@ -3288,13 +3292,15 @@ failed:
     return ENSMEM;
 }
 
-static BOOL cancel_wait_ready(const KERNEL_TASK *task)
+static BOOL cancel_wait_ready(KERNEL_TASK *task)
 {
 #if CONF_WITH_MULTITHREADING
-    /* A carrier hosting a nested execution is not at its own PROCESS's
-     * boundary: the request stays latched until that launcher has returned. */
-    return !task->nested && task->cancel_boundary && !task->cancel_delivering &&
-        task->execution.cpu.pd == task->program && kproc_group_status(task->process, NULL);
+    KTHREAD *thread;
+    if (!task->cancel_boundary || *owner_cancel_delivering(task)) return FALSE;
+    /* A blocked continuation belongs to its innermost active owner.
+     * Cancellation of an enclosing PROCESS stays latched for its own return. */
+    thread = owner_thread(task, task->execution.cpu.pd);
+    return thread && kproc_group_status(kthread_process(thread), NULL);
 #else
     UNUSED(task);
     return FALSE;

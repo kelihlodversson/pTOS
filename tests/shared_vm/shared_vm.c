@@ -811,6 +811,47 @@ static long shared_vm_tfork_run(int mode,char *tbase,BASEPAGE **made)
     }
     return result;
 }
+#if defined(TEST_WITH_SIGNALS)
+#include "../../include/mintsignal.h"
+static void shared_vm_signal_handler(long signal)
+{
+    (void)signal;
+}
+static void shared_vm_signal_entry(BASEPAGE *bp)
+{
+    MINT_SIGACTION ignored, caught;
+
+    (void)bp;
+    if (Psigaction(MINT_SIGPIPE, 0, &ignored) || ignored.handler != MINT_SIG_IGN ||
+        Psigaction(MINT_SIGUSR2, 0, &caught) || caught.handler != MINT_SIG_DFL ||
+        !(Psigblock(0) & (1UL << MINT_SIGUSR1)) || Pkill(Pgetpid(), MINT_SIGPIPE))
+        Pterm(1);
+    Pterm(0);
+}
+static void shared_vm_signals(void)
+{
+    long old_pipe = Psignal(MINT_SIGPIPE, MINT_SIG_IGN);
+    long old_usr2 = Psignal(MINT_SIGUSR2, (long)shared_vm_signal_handler);
+    long old_mask = Psigblock(1UL << MINT_SIGUSR1);
+    unsigned i;
+
+    ptest_assert_msg(old_pipe >= 0 && old_usr2 >= 0 && old_mask >= 0,
+                     "shared VM: install parent signal dispositions and mask");
+    for (i = 0; i < 2; i++) {
+        BASEPAGE *bp;
+        long result = shared_vm_tfork_run(i ? 104 : 4, (char *)shared_vm_signal_entry, &bp);
+        ptest_assert_msg(result == 0, "shared VM 4/104: inherit ignored signals and mask, reset caught handlers");
+        if (bp) {
+            char *env = bp->p_env;
+            ptest_assert_msg(Mfree(bp) == 0 && Mfree(env) == 0,
+                             "shared VM: release the signal test basepage and environment");
+        }
+    }
+    if (old_pipe >= 0) Psignal(MINT_SIGPIPE, old_pipe);
+    if (old_usr2 >= 0) Psignal(MINT_SIGUSR2, old_usr2);
+    if (old_mask >= 0) Psigsetmask(old_mask);
+}
+#endif
 static void shared_vm_tfork(void)
 {
     unsigned i;
@@ -955,6 +996,9 @@ void test_shared_vm(void)
 #endif
     shared_vm_basic();
     shared_vm_tfork();
+#if defined(TEST_WITH_SIGNALS)
+    shared_vm_signals();
+#endif
     shared_vm_loaded_prg();
     shared_vm_status();
     shared_vm_staged_retirement();
