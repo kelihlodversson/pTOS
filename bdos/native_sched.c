@@ -2551,7 +2551,10 @@ KSCHED_WAIT_RESULT ksched_wait_signal_observed(BOOL (*ready)(void *), void *argu
     task->signal_waiter = thread;
     result = ksched_wait_cancelable_observed(ready, argument, observation);
     task->signal_waiter = NULL;
-    if (result == KSCHED_WAIT_READY && ksignal_pending(thread))
+    /* Readiness is evaluated first when a signal and an owner event arrive
+     * together. Reserve a caught signal for the THREAD that returns EINTR. */
+    if (result == KSCHED_WAIT_READY && ksignal_pending(thread) &&
+        !ready(argument) && ksignal_claim_interrupt(thread))
         return KSCHED_WAIT_SIGNAL;
     return result;
 }

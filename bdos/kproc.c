@@ -137,6 +137,7 @@ struct kproc {
     BOOL started;
 #if CONF_WITH_SIGNALS
     KSIGNAL_PROCESS signals;
+    UQUAD signal_parent; /* non-recycled identity survives until completion publication */
 #endif
     WORD pid; /* Identity prefix is never cleared during retirement. */
     UWORD exit_status;
@@ -886,9 +887,16 @@ static void kproc_publish_observers_owned(KPROC *process)
     __asm__ volatile ("" : : : "memory");
     process->observer_ready = TRUE;
 #if CONF_WITH_SIGNALS
-    if (process->completed && process->parent_identity &&
-        kproc_live_pd(process->parent_identity))
-        ksignal_post_process(process->parent_identity, MINT_SIGCHLD);
+    if (process->completed && process->signal_parent) {
+        KPROC *parent;
+        for (parent = kproc_list; parent; parent = parent->next)
+            if (parent->number == process->signal_parent) {
+                if (kproc_live_pd(parent))
+                    ksignal_post_process(parent, MINT_SIGCHLD);
+                break;
+            }
+        process->signal_parent = 0;
+    }
 #endif
 #if CONF_WITH_CUIS
     fpoll_notify();
@@ -3100,6 +3108,10 @@ void kproc_destroy(PD *pd)
                 next=kproc->next;
 #if CONF_WITH_USER_ASPACE
                 parent_identity=kproc->parent_identity;
+#if CONF_WITH_SIGNALS
+                if (kproc->completed && parent_identity)
+                    kproc->signal_parent = parent_identity->number;
+#endif
 #endif
                 /* IRQ readiness can inspect a retained identity during cleanup.
                  * Never zero its identity/completion prefix and restore it later. */

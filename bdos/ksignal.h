@@ -35,6 +35,7 @@ BOOL ksignal_backend_ready(void);
 LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3);
 void ksignal_pipe(void);
 BOOL ksignal_pending(struct kthread *thread);
+BOOL ksignal_claim_interrupt(struct kthread *thread);
 BOOL ksignal_fatal_unmasked(struct kthread *thread, WORD signal);
 void ksignal_post_process(struct kproc *process, WORD signal);
 void ksignal_discard(KSIGNAL_THREAD *state);

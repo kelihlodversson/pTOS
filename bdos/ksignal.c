@@ -69,6 +69,28 @@ BOOL ksignal_pending(KTHREAD *thread)
     return ((state->pending | process->pending) & ~state->mask) != 0;
 }
 
+BOOL ksignal_claim_interrupt(KTHREAD *thread)
+{
+    KSIGNAL_THREAD *state = kthread_signals(thread);
+    KSIGNAL_PROCESS *process = kproc_signals(kthread_process(thread));
+    KOWNER_GUARD guard;
+    ULONG bits;
+    BOOL pending;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    if (!(state->pending & ~state->mask)) {
+        bits = process->pending & ~state->mask;
+        if (bits) {
+            ULONG selected = bits & (0UL - bits);
+            process->pending &= ~selected;
+            state->pending |= selected;
+        }
+    }
+    pending = (state->pending & ~state->mask) != 0;
+    kowner_leave(&guard);
+    return pending;
+}
+
 BOOL ksignal_fatal_unmasked(KTHREAD *thread, WORD signal)
 {
     const KSIGNAL_ACTION *action = &kproc_signals(kthread_process(thread))->actions[signal];
