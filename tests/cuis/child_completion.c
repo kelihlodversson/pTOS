@@ -1,5 +1,4 @@
 /* Observe and retire the same canonical right used for production launch. */
-static ULONG child_idle_at;
 static void complete_modeled_child(UWORD status)
 {
     MODELED_CHILD *child=&modeled_children[2];
@@ -7,13 +6,6 @@ static void complete_modeled_child(UWORD status)
     child->completion.kind=PROCESS_COMPLETION_NORMAL;
     child->completion.status=status;
     child->completion.order_low=++modeled_order;
-}
-static void child_idle_hook(void)
-{
-    if (child_idle_at && input_sleeps==child_idle_at) {
-        child_idle_at=0;
-        complete_modeled_child(0x0400);
-    }
 }
 /* Observed and console launches use the same PROCESS preparation. */
 static LONG child_validate_error, child_start_error;
@@ -127,7 +119,7 @@ static int child_launch_checks(void)
     session=cuis_service(CUIS_SESSION_START,0);
     CHECK(launch_child(session,CUIS_LAUNCH_OBSERVE)==2 &&
           modeled_launch_open && owned_client(session)->receipt_table);
-    CHECK(model_session_wait(session,0,CUIS_READY_CHILD,0,0,0)==CUIS_READY_CHILD);
+    CHECK(read_ready_events(session,CUIS_READY_CHILD,0)==CUIS_READY_CHILD);
     CHECK(cuis_service(CUIS_SESSION_END,session)==E_OK &&
           !modeled_launch_open && !modeled_children[2].references);
     run=&second; cuis_process_exit(run); run=&first;
@@ -194,66 +186,6 @@ static int console_abandoned_launch_checks(void)
         CHECK(!clients && !console_owner && !text_console_active && allocations==frees);
     }
     child_stay_live=FALSE; run=&first;
-    return 0;
-}
-
-static int button_resume_checks(void)
-{
-    LONG session, window;
-    CUIS_CLIENT *client;
-    int variant;
-    CHECK(!clients && allocations == frees);
-    run = &first;
-    session = cuis_service(CUIS_SESSION_START,0);
-    client = *find_owner(run);
-    pointer_buttons = 0; input_pointer_source = pointer_suppressed = pointer_legacy_drag = FALSE;
-    window = cuis_window_service(CUIS_WINDOW_CREATE,0,0,300,300,0);
-    CHECK(window >= 0 && cuis_window_service(CUIS_WINDOW_SHOW,window,0,0,0,0) == E_OK);
-    for (variant = 0; variant < 2; variant++) {
-        CUIS_RECEIPT_RECORD record;
-        child_stay_live=TRUE;
-        CHECK(launch_child(session,CUIS_LAUNCH_OBSERVE)==2);
-        child_stay_live=FALSE;
-        client->recent_count = 0;
-        CHECK(model_input(MODEL_BUTTON,session,1,1,2,0,0) == E_OK);
-        input_sleeps = 0; input_packet_mode = 2; child_idle_at = 2;
-        CHECK(model_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_CHILD,0,0,0) == CUIS_READY_CHILD);
-        CHECK(client->button_resume_active && client->button_resume.count == 1);
-        receipt_record(client,0,&record);
-        record.packet=0x10000; record.bytes=16;
-        CHECK(receipt_prepare(&record)==E_OK && receipt_commit(&record)==16);
-        CHECK(receipt_ack(&record)==E_OK && proc_exec_handle_close((KPROC *)run,record.tag)==E_OK);
-        CHECK(receipt_reclaim(&record)==E_OK);
-        CHECK(cuis_stream_service(CUIS_STREAM_READ,session,0x20000,16,0,0) == 16);
-        if (!variant) {
-            cuis_pointer_packet(0,0,2,NULL,NULL); cuis_pointer_packet(0,0,0,NULL,NULL);
-            CHECK(client->button_resume_count == 2 && !client->edge_count);
-            CHECK(model_input(MODEL_BUTTON,session,2,2,1,0,0) == E_OK);
-            CHECK(!client->button_resume_active && client->edge_count == 2);
-            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
-            CHECK(model_input(MODEL_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && (copied[4]&3) == 2);
-            CHECK(model_input(MODEL_BUTTON,session,2,0,1,0,0) == E_OK);
-            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
-            CHECK(model_input(MODEL_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && !(copied[4]&3));
-            CHECK(!client->edge_count);
-        } else {
-            CHECK(cuis_stream_service(CUIS_STREAM_WRITE,session,0x10000,16,0,0) == 16);
-            CHECK(model_session_wait(session,16,CUIS_READY_BUTTON|CUIS_READY_STREAM,0,0,0) == CUIS_READY_STREAM);
-            CHECK(client->button_resume_active && client->button_resume.count == 1);
-            CHECK(cuis_stream_service(CUIS_STREAM_READ,session,0x20000,16,0,0) == 16);
-            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,0,0,0) == CUIS_READY_TIMER);
-            CHECK(client->button_resume_active && client->button_resume.count == 1);
-            CHECK(cuis_keyboard_event(0x001e0061));
-            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON|CUIS_READY_KEY,0,0,0) == CUIS_READY_KEY);
-            CHECK(client->button_resume_active && client->button_resume.count == 1);
-            cuis_pointer_packet(0,0,1,NULL,NULL); cuis_pointer_packet(0,0,0,NULL,NULL);
-            CHECK(model_session_wait(session,0,CUIS_READY_BUTTON,0,0,0) == CUIS_READY_BUTTON);
-            CHECK(model_input(MODEL_RESULT,session,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK && copied[1] == 2);
-            CHECK(!client->button_resume_active && !client->button_resume_count && !client->edge_count);
-        }
-    }
-    cuis_process_exit(run);
-    CHECK(!clients && allocations == frees);
     return 0;
 }
 

@@ -1,0 +1,104 @@
+/* Drive the production CUIS device callbacks with one modeled file slot and
+ * host-backed output. The native probes cover GEMDOS dispatch and blocking. */
+static PD *endpoint_owner;
+static FTAB endpoint_slot;
+
+void *ptos_xfs_alloc(ulong bytes) { return malloc(bytes); }
+void ptos_xfs_free(void *file) { free(file); }
+
+LONG xfs_publish_private_device(XFS_FILE *file)
+{
+    if (endpoint_slot.f_xfs) return ENHNDL;
+    endpoint_owner = run;
+    endpoint_slot.f_xfs = file;
+    return NUMSTD;
+}
+
+LONG fs_handle_lookup(int fd, FS_HANDLE *handle)
+{
+    if (fd != NUMSTD || endpoint_owner != run || !endpoint_slot.f_xfs) return EIHNDL;
+    memset(handle,0,sizeof(*handle));
+    handle->slot = &endpoint_slot;
+    return E_OK;
+}
+
+LONG xfs_close_file(XFS_FILE *file)
+{
+    LONG result = file->fp.dev->close(&file->fp,0);
+    ptos_xfs_free(file);
+    return result;
+}
+
+LONG process_files_close(PD *owner, WORD fd, BOOL dispose, FS_CLOSE_REPORT *report)
+{
+    FS_HANDLE handle;
+    XFS_FILE *file;
+
+    (void)dispose;
+    (void)report;
+    if (owner != run || fs_handle_lookup(fd,&handle)) return EIHNDL;
+    file = handle.slot->f_xfs;
+    endpoint_slot.f_xfs = NULL;
+    endpoint_owner = NULL;
+    return xfs_close_file(file);
+}
+
+KTHREAD *ksched_exit_thread(PD *owner) { return (KTHREAD *)owner; }
+ULONG kthread_tid(const KTHREAD *thread) { return thread ? 1 : 0; }
+
+LONG kproc_user_copy_begin(KPROC_USER_COPY *copy, VADDR address, ULONG bytes, BOOL write)
+{
+    if (!address || !write) return EIMBA;
+    copy->address = address;
+    copy->bytes = bytes;
+    return E_OK;
+}
+
+BOOL kproc_user_copy_write(KPROC_USER_COPY *copy, const void *data)
+{
+    if (fail_copy) return FALSE;
+    memcpy((void *)(uintptr_t)copy->address,data,copy->bytes);
+    return TRUE;
+}
+
+void kproc_user_copy_end(KPROC_USER_COPY *copy) { (void)copy; }
+
+static LONG arm_endpoint(CUIS_POLL_REQUEST *request)
+{
+    XFS_FILE *file = endpoint_slot.f_xfs;
+
+    request->size = sizeof(*request);
+    return file->extensions->ioctl(&file->fp,CUIS_FD_ARM,request,sizeof(*request));
+}
+
+static LONG read_endpoint(CUIS_POLL_RESULT *record)
+{
+    FILEPTR *file = &endpoint_slot.f_xfs->fp;
+    LONG result = file->dev->read(file,(char *)record,sizeof(*record));
+
+    if (result < 0) return result;
+    if (result != sizeof(*record)) __builtin_abort();
+    return record->events;
+}
+
+static LONG read_cuis_event(LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record)
+{
+    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
+    FS_CLOSE_REPORT report;
+
+    if (fd < 0) return fd;
+    result = arm_endpoint(request);
+    if (!result) result = read_endpoint(record);
+    if (process_files_close(run,fd,TRUE,&report)) __builtin_abort();
+    return result;
+}
+
+static LONG read_ready_events(LONG session, ULONG events, ULONG minimum)
+{
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT record;
+
+    request.events = events;
+    request.minimum = minimum;
+    return read_cuis_event(session,&request,&record);
+}

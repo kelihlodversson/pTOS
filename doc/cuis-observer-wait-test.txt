@@ -38,9 +38,10 @@ CONF_WITH_CUIS_OBSERVER_TEST enables only native diagnostic counts and
 rendezvous probes. Ordinary CUIS builds use the same lease implementation.
 
 Validation layers
-- tools/test-cuis-observers.py executes the production CUIS session source with
-  modeled PROCESS/scheduler services with diagnostics on and off; it checks aliases,
-  failed imports/copies, endpoint retirement, cancellation and combined readiness.
+- tools/test-cuis-observers.py drives production CUIS ARM, readiness and
+  record delivery with modeled file and PROCESS owners. It checks duplicate
+  and foreign rights, retained leases, failed imports, THREAD cleanup and
+  endpoint retirement with diagnostics on and off.
 - The gated x32 MEMTEST fixture uses real prepared PROCESS handles, independent
   canonical observer references, mapped ARM, poll and result records, and
   scheduler handoffs.
@@ -49,9 +50,9 @@ Validation layers
   A separate pending-child case has no immediate timer/admission injection: the
   parent blocks on the observer-aware scheduler predicate while another real
   PROCESS executes and completes, then reaps independently through Pwait.
-- tools/test-cuis-receipts.py exercises implicit imports of closed rights
-  before and during import, and CLOSE after wait admission, through the
-  production receipt and wait code with modeled PROCESS and scheduler services.
+- tools/test-cuis-receipts.py uses the production CUIS device callbacks and
+  receipt logic with a modeled PROCESS owner. It checks CLOSE before import,
+  during import and after ARM, plus fence release after record delivery.
 - The native x32 Pclone regression uses the public traps to close the exact
   right from a sibling THREAD, wake the implicit wait and reclaim the receipt
   while the observed child is still running. The caller then reaps it normally.

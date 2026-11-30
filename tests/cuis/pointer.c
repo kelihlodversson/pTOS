@@ -24,14 +24,12 @@ static int pointer_checks(void)
     CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c) == E_OK);
     CHECK(copied[0] == 10 && copied[1] == 10 && copied[2] == 0);
     CHECK(cuis_state_service(session,0,0x1004,0x1008,0x100c) == EIMBA);
-    CHECK(model_event_wait(a,0,0) == EINVAL && model_event_wait(a,32,0) == EINVAL);
     CHECK(point_at(12,13,1) && PW(CUIS_FOCUS_QUERY,a) == 1 && pointer_capture == input_window(a));
     run=&second;
     CHECK(cuis_service(CUIS_SESSION_START,0) >= 0);
     b=cuis_window_service(CUIS_WINDOW_CREATE,20,20,20,20,0);
     CHECK(b > a && PW(CUIS_WINDOW_SHOW,b) == E_OK);
     CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c) == EACCDN);
-    CHECK(model_event_wait(a,CUIS_EVENT_POINTER,0) == EACCDN);
     CHECK(point_at(25,25,1));
     run=&first; CHECK(pointer_capture == input_window(a));
     CHECK(point_at(25,25,0) && !pointer_capture);

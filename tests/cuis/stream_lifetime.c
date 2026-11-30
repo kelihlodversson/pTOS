@@ -48,7 +48,7 @@ static void stream_block_hook(void)
     }
     if (stream_action==4 && !cancel_pending) {
         cancel_pending=TRUE;
-        input_operation_hook=stream_block_hook; /* Repeated request cannot free an active packet. */
+        stream_wait_hook=stream_block_hook; /* Repeated request cannot free an active packet. */
         return;
     }
     run=&second;
@@ -68,7 +68,7 @@ static void stream_both_retire(void)
 }
 static void stream_both_block(void)
 {
-    input_operation_hook=stream_both_retire;
+    stream_wait_hook=stream_both_retire;
     if (LSREAD(lifetime_source,1,1)!=EACCDN || lifetime_stream_source->references!=1 ||
         lifetime_stream_source->stream_read || !lifetime_stream_source->stream_write) stream_bad=1;
 }
@@ -154,9 +154,9 @@ static int stream_lifetime_checks(void)
             if (action<=2 || action==4) {
                 CHECK(LSWRITE(lifetime_receiver,32767,0)==32767 &&
                       LSWRITE(lifetime_receiver,32767,0)==32767 && LSWRITE(lifetime_receiver,2,0)==2);
-                input_operation_hook=stream_block_hook; stream_checkpoint_visits=cancellation_visits;
+                stream_wait_hook=stream_block_hook; stream_checkpoint_visits=cancellation_visits;
                 result=LSWRITE(lifetime_receiver,16,1);
-                CHECK(result==(action==1||action==2?EACCDN:16) && !input_operation_hook && !stream_bad && input_irqs);
+                CHECK(result==(action==1||action==2?EACCDN:16) && !stream_wait_hook && !stream_bad && input_irqs);
                 CHECK(cancellation_visits==stream_checkpoint_visits); /* No admitted stream cancellation. */
                 cancel_pending=FALSE;
                 if (action==1) {
@@ -171,8 +171,8 @@ static int stream_lifetime_checks(void)
                           !lifetime_stream_source->stream_write);
                 }
             } else if (action==3) {
-                input_operation_hook=stream_block_hook;
-                CHECK(LSREAD(lifetime_source,16,1)==16 && !input_operation_hook && !stream_bad &&
+                stream_wait_hook=stream_block_hook;
+                CHECK(LSREAD(lifetime_source,16,1)==16 && !stream_wait_hook && !stream_bad &&
                       copied[0]==lifetime_sender && stream_output[0]==0x35 && !lifetime_stream_source->stream_bytes &&
                       !lifetime_stream_source->stream_read && !lifetime_stream_source->stream_write);
             } else if (action==5 || action==6) {
@@ -229,8 +229,8 @@ static int stream_lifetime_checks(void)
     run=&second; lifetime_receiver=cuis_service(CUIS_SESSION_START,0); lifetime_peer_sender=find_handle(lifetime_receiver)->aes_id; run=&first;
     CHECK(LSWRITE(lifetime_receiver,32767,0)==32767 && LSWRITE(lifetime_receiver,32767,0)==32767 &&
           LSWRITE(lifetime_receiver,2,0)==2);
-    input_operation_hook=stream_both_block;
-    CHECK(LSWRITE(lifetime_receiver,16,1)==EACCDN && !input_operation_hook && !stream_bad &&
+    stream_wait_hook=stream_both_block;
+    CHECK(LSWRITE(lifetime_receiver,16,1)==EACCDN && !stream_wait_hook && !stream_bad &&
           (*find_owner(&first))->handle==(ULONG)lifetime_replacement &&
           !(*find_owner(&first))->stream_read && !(*find_owner(&first))->stream_write);
     cuis_process_exit(&first); cuis_process_exit(&second);

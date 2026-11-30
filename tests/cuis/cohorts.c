@@ -1,16 +1,5 @@
 /* Opaque all-or-nothing requests and exit/consumption acknowledgements. */
 #define CJ(fn,s,t,a,b,c,d) cuis_stream_batch(s,CUIS_BATCH_COMMAND(fn,t),a,b,c,d)
-static ULONG cohort_idle_at;
-static LONG cohort_click_owner, cohort_click_token;
-static void cohort_idle_hook(void)
-{
-    if (cohort_idle_at && input_sleeps == cohort_idle_at) {
-        PD *saved = run;
-        cohort_idle_at = 0; run = &first;
-        CJ(CUIS_BATCH_SEAL,cohort_click_owner,cohort_click_token,16,0,0,0);
-        run = saved;
-    }
-}
 static int cohort_checks(void)
 {
     LONG a, b, c, token;
@@ -47,7 +36,7 @@ static int cohort_checks(void)
     CHECK(CJ(CUIS_BATCH_READ,b,token,0x20000,15,0,0) == ERANGE);
     CHECK(CJ(CUIS_BATCH_READ,b,token,0x20000,16,0,0) == 16 && stream_output[0] == 0x35);
     CHECK(CJ(CUIS_BATCH_PUBLISH,b,token,0,0,0,0) == E_OK);
-    CHECK(model_session_wait(b,16,CUIS_READY_BATCH|CUIS_READY_STREAM,0,0,0) == CUIS_READY_STREAM);
+    CHECK(read_ready_events(b,CUIS_READY_BATCH|CUIS_READY_STREAM,16) == CUIS_READY_STREAM);
     CHECK(cuis_stream_service(CUIS_STREAM_PENDING,b,0,0,0,0) == 16);
     CHECK(cuis_stream_service(CUIS_STREAM_PEEK,b,0x20000,16,0,0) == 16);
     CHECK(cuis_stream_service(CUIS_STREAM_PENDING,b,0,0,0,0) == 16);
@@ -105,38 +94,6 @@ static int cohort_checks(void)
     CHECK(CJ(CUIS_BATCH_QUERY,a,CUIS_BATCH_WORK,0,0,0,0) == CUIS_BATCH_DRAINED);
     cuis_process_exit(&first);
     CHECK(!cohort.owner && !cuis_session_count() && allocations == frees && input_irqs);
-    return 0;
-}
-static int cohort_click_checks(void)
-{
-    LONG member, window, ready;
-    unsigned pass;
-    stream_ring_count = 0;
-    run = &first; cohort_click_owner = cuis_service(CUIS_SESSION_START,0);
-    run = &second; member = cuis_service(CUIS_SESSION_START,0);
-    window = cuis_window_service(CUIS_WINDOW_CREATE,0,0,300,300,0);
-    CHECK(window >= 0 && cuis_window_service(CUIS_WINDOW_SHOW,window,0,0,0,0) == E_OK);
-    model_input(CUIS_INPUT_INTERVAL,member,450,1,0,0,0);
-    for (pass = 0; pass < 2; pass++) {
-        pointer_buttons = 0; input_pointer_source = pointer_suppressed = pointer_legacy_drag = FALSE;
-        run = &first;
-        cohort_click_token = cuis_endpoint_barrier(cohort_click_owner,CUIS_BARRIER_ACQUIRE,0);
-        CHECK(cohort_click_token > 0);
-        CHECK(CJ(CUIS_BATCH_STAGE,cohort_click_owner,cohort_click_token,member,0x10000,16,1) == E_OK);
-        run = &second;
-        CHECK(model_input(MODEL_BUTTON,member,1,1,2,0,0) == E_OK);
-        input_sleeps = 0; input_packet_mode = pass ? 2 : 1; cohort_idle_at = 2;
-        ready = model_session_wait(member,16,CUIS_READY_BUTTON|CUIS_READY_BATCH|
-            (pass ? CUIS_READY_TIMER : 0),pass ? 10 : 0,0,0);
-        CHECK((ULONG)ready == (CUIS_READY_BATCH | (pass ? CUIS_READY_TIMER : CUIS_READY_BUTTON)));
-        CHECK(input_sleeps >= (pass ? 3 : 4));
-        CHECK(model_input(MODEL_RESULT,member,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK);
-        CHECK(copied[1] == (pass ? 0 : 2));
-        run = &first;
-        CHECK(cuis_endpoint_barrier(cohort_click_owner,CUIS_BARRIER_RELEASE,cohort_click_token) == E_OK);
-    }
-    cuis_process_exit(&first); cuis_process_exit(&second);
-    CHECK(!cuis_session_count() && allocations == frees && input_irqs);
     return 0;
 }
 static int cohort_origin_checks(void)
@@ -230,11 +187,11 @@ static int cohort_result_checks(void)
     CHECK(CJ(CUIS_BATCH_SETTLE,member,new_token,0x10000,1,0,0) == E_OK);
     run = &first;
     CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_WORK,0,0,0,0) == 0);
-    CHECK(model_session_wait(owner,0,CUIS_READY_BATCH|CUIS_READY_TIMER,0,0,0) == CUIS_READY_TIMER);
+    CHECK(read_ready_events(owner,CUIS_READY_BATCH|CUIS_READY_TIMER,0) == CUIS_READY_TIMER);
     CHECK(CJ(CUIS_BATCH_PUBLISH,owner,new_token,0x10000,16,1,CUIS_BATCH_REPLY) == EAGAIN && cohort.bytes == 1);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,8,0,0) == 8);
     CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_WORK,0,0,0,0) == CUIS_BATCH_REPLY);
-    CHECK(model_session_wait(owner,0,CUIS_READY_BATCH|CUIS_READY_TIMER,0,0,0) ==
+    CHECK(read_ready_events(owner,CUIS_READY_BATCH|CUIS_READY_TIMER,0) ==
           (CUIS_READY_BATCH|CUIS_READY_TIMER));
     CHECK(CJ(CUIS_BATCH_READ,owner,new_token,0x20000,16,0,0) == 1);
     CHECK(CJ(CUIS_BATCH_PUBLISH,owner,new_token,0,0,1,CUIS_BATCH_REPLY) == EINVAL);

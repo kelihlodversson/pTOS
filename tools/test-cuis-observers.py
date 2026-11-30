@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual CUIS wait preflight/predicate/teardown with modeled scheduler/PROCESS."""
+"""Production CUIS device callbacks with modeled file and PROCESS owners."""
 import os
 from pathlib import Path
 import shlex

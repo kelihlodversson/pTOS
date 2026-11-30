@@ -1,7 +1,5 @@
 /* Modal pointer ownership is session-wide and independent of draw/focus. */
 #define ML(s,a,b) cuis_mouse_lock(s,a,b)
-#define MW(s,e) model_session_wait(s,0,e|CUIS_READY_TIMER,0,0,0)
-#define MR(s) model_input(MODEL_RESULT,s,0x1000,0x1004,0x1008,0x100c,0x1010)
 static int mouse_control_checks(void)
 {
     LONG a, b, window, own;
@@ -47,9 +45,8 @@ static int mouse_control_checks(void)
     CHECK(cuis_keyboard_lock(b,1) == EACCDN && cuis_keyboard_lock(a,0) == EACCDN);
     CHECK(cuis_keyboard_lock(a,1) == E_OK && cuis_keyboard_lock(a,1) == E_OK && keyboard_depth == 2);
     CHECK(cuis_keyboard_event(0x1e0061) && ca->key_count == 1 && wb->key_count == 1 && focus_window == wb);
-    run = &second; CHECK(MW(b,CUIS_READY_KEY) == CUIS_READY_TIMER); run = &first;
-    CHECK(MW(a,CUIS_READY_KEY) == (CUIS_READY_KEY|CUIS_READY_TIMER));
-    CHECK(MR(a) == E_OK && copied[0] == 0x1e0061 && !ca->key_count);
+    run = &second; CHECK(!check_key(b,0)); run = &first;
+    CHECK(!check_key(a,0x1e0061) && !ca->key_count);
     CHECK(cuis_keyboard_lock(a,0) == E_OK && keyboard_depth == 1);
     for (before = 0; before < CUIS_KEY_CAPACITY+1; before++) CHECK(cuis_keyboard_event(before));
     CHECK(ca->key_count == CUIS_KEY_CAPACITY);
@@ -78,18 +75,14 @@ static int mouse_control_checks(void)
     run = &first;
     CHECK(cuis_window_service(CUIS_WINDOW_HIDE,own,0,0,0,0) == E_OK && !pointer_suppressed && ca->edge_count == 1);
     CHECK(point_at(210,210,0) && ca->edge_count == 2 && !cb->edge_count);
-    CHECK(model_input(MODEL_BUTTON,a,1,0,1,0,0) == E_OK);
-    CHECK(model_input(MODEL_RECT,a,0,200,200,100,100) == E_OK);
-    CHECK(MW(a,CUIS_READY_BUTTON|CUIS_READY_RECT1) == (CUIS_READY_BUTTON|CUIS_READY_RECT1|CUIS_READY_TIMER));
-    CHECK(MR(a) == E_OK && copied[1] == 1 && copied[2] == 210 && copied[3] == 210 && !(copied[4]&3));
-    CHECK(!ca->edge_count && focus_window == wb);
+    CHECK(focus_window == wb);
     CHECK(point_at(900,700,1) && focus_window == wb && !cb->edge_count);
     CHECK(ML(a,0,0) == E_OK && mouse_depth == 1 && mouse_owner == ca);
     CHECK(ML(a,0,0) == E_OK && !mouse_owner && !keyboard_owner && pointer_suppressed);
     CHECK(point_at(210,210,0) && !pointer_suppressed && !cb->edge_count);
     CHECK(point_at(210,210,1) && cb->edge_count == 1 && focus_window == wb);
     run = &first; CHECK(ML(a,1,0) == EAGAIN); /* Never steal a foreign held drag. */
-    input_packet_mode = 8; input_sleeps = 0;
+    release_held_pointer = TRUE; input_sleeps = 0;
     CHECK(ML(a,1,1) == E_OK && input_sleeps == 1 && !pointer_buttons);
     CHECK(ML(a,1,1) == E_OK && mouse_depth == 2);
     run = &second;
@@ -119,6 +112,9 @@ static int fresh_mouse_checks(void)
     CUIS_CLIENT *client;
     CUIS_POINTER history[CUIS_POINTER_CAPACITY];
     ULONG head, recent, buttons;
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT record;
+
     run = &first; session = cuis_service(CUIS_SESSION_START,0); client = *find_owner(run);
     window = cuis_window_service(CUIS_WINDOW_CREATE,0,20,200,150,0);
     CHECK(window >= 0 && cuis_window_service(CUIS_WINDOW_SHOW,window,0,0,0,0) == E_OK);
@@ -135,20 +131,22 @@ static int fresh_mouse_checks(void)
     CHECK(ML(session,CUIS_MOUSE_FRESH,0) == EACCDN);
     CHECK(ML(session,1,0) == E_OK && mouse_depth == 2);
     CHECK(ML(session,0,0) == E_OK && client->isolated_mouse);
-    CHECK(model_input(MODEL_BUTTON,session,1,1,1,0,0) == E_OK);
-    CHECK(MW(session,CUIS_READY_BUTTON) == CUIS_READY_TIMER); /* Old press is not a menu selection. */
+    request.events = CUIS_READY_BUTTON|CUIS_READY_TIMER;
+    request.button_mask = request.button_state = request.clicks = 1;
+    CHECK(read_cuis_event(session,&request,&record) == CUIS_READY_TIMER); /* Old press is not a menu selection. */
     CHECK(point_at(40,60,1) && point_at(40,60,0));
-    CHECK(model_input(MODEL_BUTTON,session,1,0,1,0,0) == E_OK);
-    CHECK(MW(session,CUIS_READY_BUTTON) & CUIS_READY_BUTTON);
+    request.generation = request.initial_events = request.button_state = 0;
+    CHECK(read_cuis_event(session,&request,&record) == (CUIS_READY_BUTTON|CUIS_READY_TIMER));
     CHECK(ML(session,0,0) == E_OK && !client->isolated_mouse && client->edge_count == 2);
     CHECK(client->edge_head == head && client->recent_count == recent && client->recent_buttons == buttons);
     CHECK(!memcmp(history,client->button_edges,sizeof(history)));
-    CHECK(model_input(MODEL_BUTTON,session,1,1,1,0,0) == E_OK);
-    CHECK(MW(session,CUIS_READY_BUTTON) & CUIS_READY_BUTTON);
-    CHECK(MR(session) == E_OK && copied[2] == 40 && copied[3] == 60 && (copied[4]&1));
-    CHECK(model_input(MODEL_BUTTON,session,1,0,1,0,0) == E_OK);
-    CHECK(MW(session,CUIS_READY_BUTTON) & CUIS_READY_BUTTON);
-    CHECK(MR(session) == E_OK && copied[2] == 40 && copied[3] == 60 && !(copied[4]&1));
+    request.generation = request.initial_events = 0;
+    request.button_state = 1;
+    CHECK(read_cuis_event(session,&request,&record) == (CUIS_READY_BUTTON|CUIS_READY_TIMER));
+    CHECK(record.x == 40 && record.y == 60 && (record.buttons&1));
+    request.generation = request.initial_events = request.button_state = 0;
+    CHECK(read_cuis_event(session,&request,&record) == (CUIS_READY_BUTTON|CUIS_READY_TIMER));
+    CHECK(record.x == 40 && record.y == 60 && !(record.buttons&1));
     CHECK(!client->edge_count);
     CHECK(ML(session,CUIS_MOUSE_FRESH,1) == E_OK);
     cuis_process_exit(&first);
@@ -156,5 +154,3 @@ static int fresh_mouse_checks(void)
     return 0;
 }
 #undef ML
-#undef MW
-#undef MR

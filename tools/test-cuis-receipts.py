@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Production CUIS receipt/ring paths with modeled PROCESS service."""
+"""Production CUIS receipts and device callbacks with modeled PROCESS service."""
 import os
 from pathlib import Path
 import shlex

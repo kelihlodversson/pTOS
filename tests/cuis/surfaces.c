@@ -14,8 +14,7 @@ static int surface_checks(void)
     CHECK(cuis_surface_service(CUIS_SURFACE_STATUS,b,0) == CUIS_SURFACE_OWNED);
     CHECK(!focus_window && cuis_keyboard_event(0x1e0061));
     CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,b,20) == E_OK);
-    CHECK(model_session_wait(b,0,CUIS_READY_KEY,0,0,0) == CUIS_READY_KEY);
-    CHECK(modeled_input_result((*find_owner(run)))[0] == 0x1e0061);
+    CHECK(!check_key(b,0x1e0061));
     CHECK(cuis_surface_service(CUIS_SURFACE_STATUS,b,3) == EINVAL);
     run = &first;
     CHECK(cuis_display_lock(a,1,1) == E_OK);
@@ -26,7 +25,7 @@ static int surface_checks(void)
     CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,19) == E_OK);
     CHECK(cuis_vdi_clip(0,&rect) && rect.y == 0 && rect.height == display_height);
     CHECK(cuis_display_lock(a,0,0) == E_OK);
-    CHECK(model_session_wait(a,16,CUIS_READY_SURFACE,0,0,0) == CUIS_READY_SURFACE);
+    CHECK(read_ready_events(a,CUIS_READY_SURFACE,0) == CUIS_READY_SURFACE);
     CHECK(cuis_surface_service(CUIS_SURFACE_STATUS,a,1) & CUIS_SURFACE_DIRTY);
     window = cuis_window_service(CUIS_WINDOW_CREATE,0,0,100,100,0);
     CHECK(window >= 0 && cuis_window_service(CUIS_WINDOW_SHOW,window,0,0,0,0) == E_OK);
@@ -143,26 +142,5 @@ static int surface_cleanup_checks(void)
         cuis_process_exit(&second); cuis_process_exit(&third);
         CHECK(!surface_owner && !surface_front && allocations == frees);
     }
-    /* Enter the strip while a single click is accumulating toward a double.
-     * The internal wake must retain the first press and its timeout. */
-    run = &first; a = cuis_service(CUIS_SESSION_START,0);
-    wa = cuis_window_service(CUIS_WINDOW_CREATE,0,30,100,100,0);
-    CHECK(wa >= 0 && cuis_window_service(CUIS_WINDOW_SHOW,wa,0,0,0,0) == E_OK);
-    CHECK(cuis_window_service(CUIS_WINDOW_POLICY,wa,1,0,0,0) == E_OK);
-    CHECK(cuis_window_service(CUIS_WINDOW_RAISE,wa,0,0,0,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,19) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_STATUS,a,1) & CUIS_SURFACE_DIRTY);
-    pointer_suppressed = pointer_legacy_drag = FALSE;
-    CHECK(point_at(40,60,0));
-    CHECK(model_input(MODEL_BUTTON,a,1,1,2,0,0) == E_OK);
-    input_ticks = 100; input_sleeps = 0; input_packet_mode = 9;
-    CHECK(model_session_wait(a,0,CUIS_READY_BUTTON|CUIS_READY_SURFACE,0,0,0) ==
-          (CUIS_READY_BUTTON|CUIS_READY_SURFACE));
-    CHECK(input_sleeps >= 91 && input_sleeps <= 93);
-    CHECK(modeled_input_result((*find_owner(run)))[1] == 1);
-    CHECK(modeled_input_result((*find_owner(run)))[2] == 40 && modeled_input_result((*find_owner(run)))[3] == 60);
-    CHECK(modeled_input_result((*find_owner(run)))[4] & 1);
-    cuis_process_exit(&first);
-    CHECK(allocations == frees);
     return 0;
 }

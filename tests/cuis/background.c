@@ -102,15 +102,6 @@ static int background_checks(void)
 }
 #undef BGREG
 
-static int background_key_poll(LONG handle, ULONG key)
-{
-    CHECK(model_session_wait(handle,0,CUIS_READY_KEY|CUIS_READY_TIMER,0,0,0) ==
-          (LONG)(CUIS_READY_TIMER|(key ? CUIS_READY_KEY : 0)));
-    CHECK(model_input(MODEL_RESULT,handle,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK);
-    CHECK((ULONG)copied[0] == key);
-    return 0;
-}
-
 /* Replacing a menu-less desktop must discard old ordinary input, while an
  * explicit keyboard grab preserves the grabbing client's queued keys. */
 static int background_keyboard_checks(void)
@@ -130,14 +121,14 @@ static int background_keyboard_checks(void)
             CHECK(cuis_keyboard_lock(a,1) == E_OK);
         }
         CHECK(cuis_keyboard_event(0x1e61) && cuis_keyboard_event(0x3062));
-        CHECK(!background_key_poll(a,0x1e61) && ca->key_head && ca->key_count == 1);
+        CHECK(!check_key(a,0x1e61) && ca->key_head && ca->key_count == 1);
         run = &second;
         if (grab == 1) {
             /* B cannot replace a desktop while A retains modal ownership. */
             CHECK(cuis_display_lock(b,1,0) == EAGAIN);
             run = &first;
-            CHECK(cuis_background(a,1) == E_OK && !background_key_poll(a,0x3062));
-            CHECK(cuis_keyboard_event(0x2064) && !background_key_poll(a,0x2064));
+            CHECK(cuis_background(a,1) == E_OK && !check_key(a,0x3062));
+            CHECK(cuis_keyboard_event(0x2064) && !check_key(a,0x2064));
             CHECK(cuis_keyboard_lock(a,0) == E_OK && cuis_mouse_lock(a,0,0) == E_OK);
             CHECK(cuis_display_lock(a,0,0) == E_OK && cuis_keyboard_event(0x3062));
             run = &second;
@@ -149,9 +140,9 @@ static int background_keyboard_checks(void)
         }
         CHECK(cuis_background(b,1) == E_OK && background_front == cb && cb->background_next == ca);
         CHECK(!ca->key_count && !ca->key_head);
-        if (grab == 2) CHECK(!background_key_poll(b,0x2e63));
+        if (grab == 2) CHECK(!check_key(b,0x2e63));
         else CHECK(!cb->key_count);
-        CHECK(cuis_keyboard_event(0x1265) && !background_key_poll(b,0x1265));
+        CHECK(cuis_keyboard_event(0x1265) && !check_key(b,0x1265));
         if (grab == 2) {
             CHECK(cuis_keyboard_lock(b,0) == E_OK && cuis_mouse_lock(b,0,0) == E_OK);
         }
@@ -162,8 +153,8 @@ static int background_keyboard_checks(void)
             CHECK(cuis_display_lock(b,0,0) == E_OK);
         }
         run = &first;
-        CHECK(background_front == ca && !background_key_poll(a,0));
-        CHECK(cuis_keyboard_event(0x2166) && !background_key_poll(a,0x2166));
+        CHECK(background_front == ca && !check_key(a,0));
+        CHECK(cuis_keyboard_event(0x2166) && !check_key(a,0x2166));
         cuis_process_exit(&first);
         if (!exiting) cuis_process_exit(&second);
         CHECK(!background_front && !keyboard_owner && !display_owner && allocations == frees);
@@ -175,6 +166,8 @@ static int background_keyboard_checks(void)
 static int background_release_checks(void)
 {
     LONG a, b, window;
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT record;
     CUIS_CLIENT *desktop, *peer;
     run = &first; a = cuis_service(CUIS_SESSION_START,0); desktop = *find_owner(run);
     CHECK(a >= 0 && cuis_display_lock(a,1,0) == E_OK);
@@ -193,17 +186,14 @@ static int background_release_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_RAISE,window,0,0,0,0) == E_OK);
     CHECK(focus_window == peer->windows && !content_contains(focus_window));
     run = &first;
-    CHECK(model_input(MODEL_BUTTON,a,1,0,1,0,0) == E_OK);
-    input_sleeps = 0; input_packet_mode = 8;
-    CHECK(model_session_wait(a,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,10,0,0) == CUIS_READY_BUTTON);
-    CHECK(input_sleeps == 1 && !input_packet_mode && !background_capture && !pointer_buttons);
-    CHECK(model_input(MODEL_RESULT,a,0x1000,0x1004,0x1008,0x100c,0x1010) == E_OK);
-    CHECK(copied[1] == 1 && copied[2] == 210 && copied[3] == 210 && !(copied[4] & 3));
-    CHECK(!desktop->edge_count && !peer->edge_count);
-    /* Ordinary uncaptured border hover still suppresses live button waits. */
-    run = &second;
-    CHECK(model_input(MODEL_BUTTON,b,1,0,1,0,0) == E_OK);
-    CHECK(model_session_wait(b,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,0,0,0) == CUIS_READY_TIMER);
+    CHECK(cuis_endpoint_fd(a,CUIS_FD_ACQUIRE) >= 0);
+    request.events = CUIS_READY_BUTTON;
+    request.button_mask = request.clicks = 1;
+    CHECK(arm_endpoint(&request) == E_OK && !request.initial_events);
+    CHECK(point_at(210,210,0) && !background_capture && !pointer_buttons);
+    CHECK(read_endpoint(&record) == CUIS_READY_BUTTON &&
+          record.x == 210 && record.y == 210 && !record.buttons && record.clicks == 1);
+    CHECK(cuis_endpoint_fd(a,CUIS_FD_RELEASE) == E_OK && !desktop->edge_count && !peer->edge_count);
     cuis_process_exit(&first); cuis_process_exit(&second);
     CHECK(allocations == frees && input_irqs && !input_bad_idle);
     return 0;
