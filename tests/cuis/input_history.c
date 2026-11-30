@@ -123,8 +123,8 @@ static int input_history_checks(void)
     CHECK(button_history_next(client,&cursor,&edge)==BUTTON_HISTORY_EVENT && edge.sequence==~0ULL);
     CHECK(button_history_next(client,&cursor,&edge)==BUTTON_HISTORY_EXHAUSTED);
     CHECK(!button_history_record(client,&event) && client->history_exhausted && client->button_sequence==~0ULL);
-    sequence=client->wait_sequence;
-    CHECK(read_ready_events(replacement,CUIS_READY_BUTTON,0)==ERANGE && client->wait_sequence==sequence);
+    sequence=poll_generation;
+    CHECK(read_ready_events(replacement,CUIS_READY_BUTTON,0)==ERANGE && poll_generation==sequence);
     CHECK(!client->wait_operation && !client->input_wait && client->references==1);
     client->button_policy=~0ULL; button_history_policy(client);
     CHECK(client->button_policy==~0ULL && client->history_exhausted);

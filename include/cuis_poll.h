@@ -8,6 +8,7 @@
 #define CUIS_FD_ARM       0x4350
 #define CUIS_FD_DISARM    0x4351
 #define CUIS_FD_CLOCK     0x4352
+#define CUIS_FD_COMMIT    0x4353
 #define CUIS_FD_ACQUIRE   0UL
 #define CUIS_FD_RELEASE   1UL
 
@@ -43,7 +44,13 @@ typedef struct {
     ULONG buttons, modifiers, clicks, reserved;
 } CUIS_POLL_RESULT;
 
+typedef struct {
+    UQUAD generation;          /* Exact registration returned by ARM. */
+    UQUAD output;               /* User address of a CUIS_POLL_RESULT. */
+} CUIS_POLL_COMMIT;
+
 typedef char CUIS_POLL_REQUEST_SIZE[(sizeof(CUIS_POLL_REQUEST) == 168) ? 1 : -1];
 typedef char CUIS_POLL_RESULT_SIZE[(sizeof(CUIS_POLL_RESULT) == 40) ? 1 : -1];
+typedef char CUIS_POLL_COMMIT_SIZE[(sizeof(CUIS_POLL_COMMIT) == 16) ? 1 : -1];
 
 #endif

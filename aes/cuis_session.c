@@ -150,7 +150,7 @@ typedef struct cuis_client {
     CUIS_INPUT_FILTER input_filter;
     CUIS_INPUT_WAIT *input_wait; /* Borrowed sampler in retained client storage. */
     CUIS_INPUT_WAIT active_input;
-    UQUAD wait_sequence, wait_operation; /* Session-local, never recycled. */
+    UQUAD wait_operation;
     CUIS_INPUT_WAIT button_resume;
     BOOL button_resume_active;
     UQUAD resume_operation; /* Reservation, not transfer of persistent history. */
@@ -197,6 +197,7 @@ static struct {
 static ULONG input_interval = 450;
 static void sample_input_waits(void);
 static ULONG next_handle;
+static UQUAD poll_generation;   /* Unique across endpoints and descriptor reuse. */
 static UWORD last_aes_id; /* Never recycled: unread sender metadata must not alias a new client. */
 static ULONG next_window_handle;
 /* Front to back, containing only visible windows from all sessions. */
@@ -1328,6 +1329,9 @@ static long _cdecl endpoint_ioctl_spec(const FILEPTR *file, UWORD command, XFS_I
     } else if (command == CUIS_FD_CLOCK) {
         spec->kind = XFS_IOCTL_OUT;
         spec->size = sizeof(ULONG);
+    } else if (command == CUIS_FD_COMMIT) {
+        spec->kind = XFS_IOCTL_IN;
+        spec->size = sizeof(CUIS_POLL_COMMIT);
     } else return EINVFN;
     return E_OK;
 }
@@ -1759,7 +1763,7 @@ LONG cuis_service(ULONG function, UQUAD handle)
         client->history_head = client->history_count = 0; client->history_exhausted = FALSE;
         client->edge_head = client->edge_count = client->recent_count = client->recent_buttons = 0;
         client->input_wait = NULL;
-        client->wait_sequence = client->wait_operation = 0;
+        client->wait_operation = 0;
         client->poll_file = NULL;
         client->poll_wait = NULL;
         client->poll_tid = 0;
@@ -2946,7 +2950,7 @@ static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, U
         return EACCDN;
     if ((events & CUIS_READY_BUTTON) && client->history_exhausted)
         return ERANGE;
-    if (client->wait_sequence == ~0ULL) return ERANGE;
+    if (poll_generation == ~0ULL) return ERANGE;
     return E_OK;
 }
 
@@ -2955,7 +2959,7 @@ static void activate_session_wait(CUIS_SESSION_WAIT_STATE *wait)
     CUIS_CLIENT *client = wait->client;
     ULONG events = wait->events;
 
-    wait->operation = client->wait_operation = ++client->wait_sequence;
+    wait->operation = client->wait_operation = ++poll_generation;
     wait->input = &client->active_input;
     if (events & CUIS_READY_INPUT) refresh_pointer_bounds();
     memset(wait->input, 0, sizeof(*wait->input));
@@ -3087,7 +3091,7 @@ static long _cdecl endpoint_level(const FILEPTR *file, UWORD events, UQUAD *next
     return result;
 }
 
-static long _cdecl endpoint_read(FILEPTR *file, char *buffer, long bytes)
+static LONG endpoint_commit(FILEPTR *file, VADDR output, UQUAD generation)
 {
     CUIS_CLIENT *client = endpoint_client(file);
     CUIS_SESSION_WAIT_STATE *wait, *done = NULL;
@@ -3096,14 +3100,14 @@ static long _cdecl endpoint_read(FILEPTR *file, char *buffer, long bytes)
     UQUAD flags;
     LONG result, ready;
 
-    if (bytes < (long)sizeof(record)) return EINVAL;
-    result = kproc_user_copy_begin(&copy,(uintptr_t)buffer,sizeof(record),TRUE);
+    result = kproc_user_copy_begin(&copy,output,sizeof(record),TRUE);
     if (result) return result;
 
     flags = cuis_input_lock();
     wait = client->poll_wait;
     if (client->retired || client->owner != run || ksched_cancellation_pending()) result = EACCDN;
     else if (!endpoint_binding_live(client,file)) result = EIHNDL;
+    else if (generation && (!wait || wait->operation != generation)) result = EACCDN;
     else if (!wait) result = EAGAIN;
     else if (client->poll_tid != kthread_tid(ksched_exit_thread(run))) result = EACCDN;
     else if ((result = session_input_error(wait)) == E_OK) {
@@ -3162,6 +3166,12 @@ static long _cdecl endpoint_read(FILEPTR *file, char *buffer, long bytes)
     return result;
 }
 
+static long _cdecl endpoint_read(FILEPTR *file, char *buffer, long bytes)
+{
+    if (bytes < (long)sizeof(CUIS_POLL_RESULT)) return EINVAL;
+    return endpoint_commit(file,(uintptr_t)buffer,0);
+}
+
 static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request)
 {
     ULONG i;
@@ -3197,6 +3207,11 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
 
     if (!tid || client->retired || client->owner != run || ksched_cancellation_pending()) return EACCDN;
     if (!endpoint_binding_live(client,file)) return EIHNDL;
+    if (command == CUIS_FD_COMMIT && bytes == sizeof(CUIS_POLL_COMMIT)) {
+        const CUIS_POLL_COMMIT *commit = buffer;
+        if (!commit->generation || commit->output != (VADDR)commit->output) return EINVAL;
+        return endpoint_commit(file,commit->output,commit->generation);
+    }
     if (command == CUIS_FD_CLOCK && bytes == sizeof(ULONG)) {
         *(ULONG *)buffer = (ULONG)fpoll_now() & 0x7fffffffUL;
         return E_OK;

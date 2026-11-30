@@ -218,8 +218,28 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     request.events = CUIS_READY_STREAM | CUIS_READY_TIMER;
     request.milliseconds = 0;
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)input,sizeof(input),0,(UQUAD)primary+1,0) == sizeof(input));
-    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0 && request.initial_events == request.events);
-    GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record) && record.events == request.events);
+    {
+        CUIS_POLL_REQUEST primary_timer = {0};
+        CUIS_POLL_COMMIT commit;
+
+        primary_timer.size = sizeof(primary_timer);
+        primary_timer.events = CUIS_READY_TIMER;
+        GEM_TEST_CHECK(PROC(0x104,fd,(uintptr_t)&primary_timer,CUIS_FD_ARM,0) == 0);
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0 &&
+                       request.initial_events == request.events);
+        commit.generation = primary_timer.generation;
+        commit.output = (uintptr_t)&record;
+        record.events = 0;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&commit,CUIS_FD_COMMIT,0) == EACCDN && !record.events);
+        GEM_TEST_CHECK(PROC(0x104,fd,(uintptr_t)&commit,CUIS_FD_COMMIT,0) == sizeof(record) &&
+                       record.events == CUIS_READY_TIMER && record.generation == primary_timer.generation);
+        commit.generation = request.generation;
+        commit.output = 1;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&commit,CUIS_FD_COMMIT,0) == EIMBA);
+        commit.output = (uintptr_t)&record;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&commit,CUIS_FD_COMMIT,0) == sizeof(record) &&
+                       record.events == request.events && record.generation == request.generation);
+    }
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)output,sizeof(output),0,0,0) == sizeof(output));
     ptos_write(1,marker,sizeof(marker)-1);
     return 0;
