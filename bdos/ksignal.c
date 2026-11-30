@@ -69,6 +69,13 @@ BOOL ksignal_pending(KTHREAD *thread)
     return ((state->pending | process->pending) & ~state->mask) != 0;
 }
 
+BOOL ksignal_fatal_unmasked(KTHREAD *thread, WORD signal)
+{
+    const KSIGNAL_ACTION *action = &kproc_signals(kthread_process(thread))->actions[signal];
+    return action->handler == MINT_SIG_DFL && !ignored(action, signal) &&
+           !(kthread_signals(thread)->mask & SIG_BIT(signal));
+}
+
 /* Producers and the scheduler share the uniprocessor PROCESS owner guard. */
 void ksignal_post_process(KPROC *process, WORD signal)
 {
@@ -189,7 +196,7 @@ static LONG signal_pause(KTHREAD *thread, ULONG mask, BOOL replace)
     return E_OK;
 }
 
-LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3, BOOL *handled)
+LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3)
 {
     KTHREAD *thread;
     KSIGNAL_THREAD *state;
@@ -198,16 +205,6 @@ LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3, BOOL *handled)
     MINT_SIGACTION action = {0};
     LONG error;
 
-    *handled = TRUE;
-    switch (fn) {
-    case GEMDOS_PKILL: case GEMDOS_PSIGNAL: case GEMDOS_PSIGBLOCK:
-    case GEMDOS_PSIGSETMASK: case GEMDOS_PAUSE: case GEMDOS_PSIGPENDING:
-    case GEMDOS_PSIGPAUSE: case GEMDOS_PSIGACTION: case GEMDOS_PSIGRETURN:
-        break;
-    default:
-        *handled = FALSE;
-        return E_OK;
-    }
     thread = signal_current();
     if (!thread)
         return EINVFN;
@@ -221,6 +218,10 @@ LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3, BOOL *handled)
         action.handler = (ULONG)arg2;
         return set_action(thread, number, &action, 0, TRUE);
     case GEMDOS_PSIGACTION:
+        if (number <= 0 || number >= MINT_NSIG)
+            return ERANGE;
+        if (arg2 && (number == MINT_SIGKILL || number == MINT_SIGSTOP))
+            return EACCDN;
         if (arg2 >= USER_VA_LIMIT)
             return EIMBA;
         if (arg2) {
@@ -242,8 +243,10 @@ LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3, BOOL *handled)
     case GEMDOS_PAUSE:
     case GEMDOS_PSIGPAUSE:
         return signal_pause(thread, (ULONG)arg1, fn == GEMDOS_PSIGPAUSE);
-    default:                            /* native entry authenticates Psigreturn */
+    case GEMDOS_PSIGRETURN:             /* native entry authenticates Psigreturn */
         return state->frame ? E_OK : EACCDN;
+    default:
+        return EINVFN;
     }
 }
 

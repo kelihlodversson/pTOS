@@ -408,6 +408,7 @@ LONG kproc_signal_pid(WORD pid, WORD signal)
     KPROC *target;
     KTHREAD *member;
     KOWNER_GUARD guard;
+    BOOL eligible, fatal;
     LONG result = EFILNF;
 
     if (signal < 0 || signal >= MINT_NSIG)
@@ -422,17 +423,23 @@ LONG kproc_signal_pid(WORD pid, WORD signal)
             continue;
         if (target->started && target->aspace && target->pd &&
             !target->completed && target->disposal_state == PROCESS_LIVE) {
+            eligible = fatal = FALSE;
             for (member = target->threads; member; member = *kthread_next_link(member)) {
-                if (kthread_is_executing(member))
+                if (!kthread_is_executing(member))
+                    continue;
+                eligible = TRUE;
+                if (signal && ksignal_fatal_unmasked(member, signal)) {
+                    fatal = TRUE;
                     break;
+                }
             }
-            if (member) {
+            if (eligible) {
                 /* Stop/continue need the scheduler's job-control states. */
                 if (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
                     signal == MINT_SIGTTIN || signal == MINT_SIGTTOU ||
                     signal == MINT_SIGCONT)
                     result = EINVFN;
-                else if (signal == MINT_SIGKILL) {
+                else if (fatal) {
                     if (request_signal_exit(target, signal)) {
                         ksched_irq_notify();
                         result = E_OK;

@@ -20,6 +20,7 @@
 #include "kproc.h"
 #include "bdosstub.h"
 #include "mintproc.h"
+#include "ksignal.h"
 #if CONF_WITH_MULTITHREADING
 #include "pclone.h"
 #include "clone.h"
@@ -152,6 +153,24 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
     *handled = TRUE;
     switch (fn)
     {
+#if CONF_WITH_SIGNALS
+    case GEMDOS_PKILL:
+        return ksignal_call(fn, ARG_W(1), ARG_W(2), 0);
+    case GEMDOS_PSIGNAL:
+        return ksignal_call(fn, ARG_W(1), ARG_P(2), 0);
+    case GEMDOS_PSIGACTION:
+        return ksignal_call(fn, ARG_W(1), ARG_P(2), ARG_P(
+#if CONF_WITH_NATIVE_ABI
+            3
+#else
+            4
+#endif
+        ));
+    case GEMDOS_PSIGBLOCK: case GEMDOS_PSIGSETMASK: case GEMDOS_PSIGPAUSE:
+        return ksignal_call(fn, ARG_P(1), 0, 0);
+    case GEMDOS_PSIGRETURN: case GEMDOS_PSIGPENDING: case GEMDOS_PAUSE:
+        return ksignal_call(fn, 0, 0, 0);
+#endif
     case GEMDOS_PFORK:
     case GEMDOS_PVFORK:
         /* With CONF_WITH_FORK the architecture trap captures the caller's

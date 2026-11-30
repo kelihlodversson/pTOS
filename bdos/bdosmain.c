@@ -50,7 +50,6 @@
 #include "pexecve.h"
 #include "fpoll_kernel.h"
 #include "fpipe.h"
-#include "ksignal.h"
 #include "uaccess.h"
 #include "bdosstub.h"
 #include "tosvars.h"
@@ -735,25 +734,6 @@ long osif(short *pw)
 
 restrt:
     fn = pw[0];
-
-#if CONF_WITH_SIGNALS
-    {
-        BOOL handled;
-#if CONF_WITH_NATIVE_ABI
-        rc = ksignal_call(fn, pw[1], pw[2], pw[3], &handled);
-#else
-        if (fn == GEMDOS_PKILL)
-            rc = ksignal_call(fn, pw[1], pw[2], 0, &handled);
-        else if (fn == GEMDOS_PSIGNAL || fn == GEMDOS_PSIGACTION)
-            rc = ksignal_call(fn, pw[1], (ULONG)pwlong(pw, 2),
-                              (ULONG)pwlong(pw, 4), &handled);
-        else
-            rc = ksignal_call(fn, (ULONG)pwlong(pw, 1), 0, 0, &handled);
-#endif
-        if (handled)
-            return rc;
-    }
-#endif
 
 #if CONF_WITH_FPOLL_TIME64
     /* The canonical timeout is two ABI LONGs, high word first. */

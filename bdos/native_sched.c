@@ -3123,8 +3123,16 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
             error=enter_root(FALSE,child_ready,&wait);
             if(error) { if(exact) process_wait_release_claim(&wait);return error; }
         } else {
-            KSCHED_WAIT_RESULT blocked=dependency_wait_observed(child_ready,&wait,&observation);
+            KSCHED_WAIT_RESULT blocked;
+#if CONF_WITH_SIGNALS
+            if (!exact && !ksched_cleanup_active())
+                blocked = ksched_wait_signal_observed(child_ready, &wait, &observation);
+            else
+#endif
+                blocked = dependency_wait_observed(child_ready, &wait, &observation);
             native_sched_irq_restore(flags);
+            if (blocked == KSCHED_WAIT_SIGNAL)
+                return EINTR;
             if(blocked==KSCHED_WAIT_UNMANAGED) {
                 if(exact)process_wait_release_claim(&wait);
                 return EINVFN;

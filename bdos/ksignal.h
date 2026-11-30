@@ -6,6 +6,8 @@
 #if CONF_WITH_SIGNALS
 #include "syscall_return.h"
 
+struct kproc;
+
 typedef struct {
     ULONG handler, mask;
     UWORD flags;
@@ -30,9 +32,10 @@ LONG kproc_signal_pid(WORD pid, WORD signal);
 BOOL kproc_signal_exit(struct kproc *process, WORD signal);
 void kproc_signal_clear(struct kproc *process, WORD signal);
 BOOL ksignal_backend_ready(void);
-LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3, BOOL *handled);
+LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3);
 void ksignal_pipe(void);
 BOOL ksignal_pending(struct kthread *thread);
+BOOL ksignal_fatal_unmasked(struct kthread *thread, WORD signal);
 void ksignal_post_process(struct kproc *process, WORD signal);
 void ksignal_discard(KSIGNAL_THREAD *state);
 LONG ksignal_clone_return(struct kthread *parent, struct kthread *child);
