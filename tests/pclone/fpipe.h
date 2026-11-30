@@ -114,6 +114,29 @@ static void test_pipe_exhaustion(short source)
         Fclose(aliases[--count]);
 }
 
+static void test_pipe_console(void)
+{
+    char line[] = {4, 99, '?', '?', '?', '?'};
+    static const char data[] = "ab\r\nx";
+    char next = 0;
+    long input = Fdup(0);
+
+    ptest_assert_msg(input >= 0, "save console input before pipe redirection");
+    if (input < 0)
+        return;
+    if (Fwrite(pipe_fds[1], sizeof(data) - 1, data) == sizeof(data) - 1 &&
+        Fforce(0, pipe_fds[0]) == 0) {
+        Cconrs(line);
+        ptest_assert_msg(line[1] == 2 && !memcmp(line + 2, "ab\r?", 4) &&
+                         Fread(pipe_fds[0], 1, &next) == 1 && next == 'x',
+                         "redirected Cconrs stores CR after the count and discards LF");
+        ptest_assert_msg(Fforce(0, (short)input) == 0, "restore console input");
+    } else {
+        ptest_fail("redirect the prepared pipe to console input");
+    }
+    Fclose((short)input);
+}
+
 static void test_fpipe(void)
 {
     PTOS_POLLFD fds[2];
@@ -144,6 +167,7 @@ static void test_fpipe(void)
                      Fcntl(pipe_fds[0], 0, GEMDOS_F_SETFL) == 0,
                      "an empty nonblocking read reports EAGAIN");
     test_pipe_exhaustion(pipe_fds[0]);
+    test_pipe_console();
 
     writer = Fdup(pipe_fds[1]);
     ptest_assert_msg(writer >= 0 && Fcntl((short)writer, GEMDOS_O_NDELAY, GEMDOS_F_SETFL) == 0 &&

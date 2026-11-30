@@ -1577,28 +1577,39 @@ LONG xfs_handle_user_transfer(const FS_HANDLE *handle, BOOL write, LONG len, voi
     return write ? xfs_handle_write(handle, len, buf) : xfs_handle_read(handle, len, buf);
 }
 
-/* Cconrs redirection can block between bytes. Retain both the description
- * and the count/data buffer for the whole line on a sleeping stream. */
+static LONG xfs_stream_read_line(XFS_FILE *file, UBYTE *line, unsigned limit)
+{
+    unsigned count = 0;
+
+    while (count < limit && xfs_read(file, 1, &line[count + 1]) == 1) {
+        if (line[count + 1] == '\r') {
+            UBYTE discard;
+
+            /* Match redirected Cconrs: store the CR after the text, and
+             * discard the following byte without including either in count. */
+            xfs_read(file, 1, &discard);
+            line[0] = count;
+            return count + 2;
+        }
+        count++;
+    }
+    line[0] = count;
+    return count + 1;
+}
+
+/* The description and the count/data buffer stay owned across stream waits. */
 static LONG xfs_stream_console_line(XFS_FILE *file, VADDR address, unsigned limit)
 {
     UBYTE line[256];
     KPROC_USER_COPY output = {0};
-    unsigned count = 0;
-    LONG error;
+    LONG bytes, error;
 
     error = kproc_user_copy_begin(&output, address, limit + 1, TRUE);
     if (error)
         return error;
-    while (count < limit && xfs_read(file, 1, &line[count + 1]) == 1) {
-        if (line[++count] == '\r') {
-            UBYTE discard;
-
-            xfs_read(file, 1, &discard);
-            break;
-        }
-    }
-    line[0] = count;
-    if (!kproc_user_copy_range(&output, 0, line, count + 1))
+    bytes = XFS_GUARD(XFS_TRY(xfs_stream_read_line(file, line, limit), &_xfs_failure),
+                      kproc_user_copy_end(&output));
+    if (!kproc_user_copy_range(&output, 0, line, bytes))
         error = EIMBA;
     kproc_user_copy_end(&output);
     return error;
