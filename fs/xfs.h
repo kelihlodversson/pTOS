@@ -20,7 +20,8 @@
 #define PTOS_XFS_NO_DOS_ATTRIB        0x0004
 #define PTOS_XFS_DFREE_BY_DRIVE       0x0008 /* dfree consumes only fc.dev */
 #define PTOS_XFS_STREAM_IO             0x0010 /* Read/write do not advance a file offset. */
-#define PTOS_XFS_EXT_FLAGS            0x001f
+#define PTOS_XFS_CONCURRENT_IO         0x0020 /* Independent I/O on a positionless stream. */
+#define PTOS_XFS_EXT_FLAGS            0x003f
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no
@@ -42,6 +43,9 @@ struct ptos_xfs_extensions {
     /* As ready(), also return FS_READY_RESAMPLE when supplying the next
      * sample's absolute Fpoll tick. The hook never blocks or consumes. */
     long _cdecl (*ready_at)(const FILEPTR *, UWORD events, UQUAD *next_tick);
+    /* A stream which can sleep during I/O supplies a checked user transfer
+     * alongside DEVDRV's kernel-buffer read/write. The SFT pin owns fp. */
+    long _cdecl (*user_transfer)(FILEPTR *, BOOL write, ULONG address, LONG len);
 };
 
 /* Mounted driver and extension metadata stay live while the drive is mounted. */
@@ -78,6 +82,15 @@ LONG xfs_close_file(XFS_FILE *);
 /* Publish an already opened device into the current PROCESS. On failure
  * the caller still owns the description. This does not mount a drive. */
 LONG xfs_publish_private_device(XFS_FILE *);
+#if CONF_WITH_FPIPE
+struct kproc_user_copy;
+LONG xfs_publish_device_pair(XFS_FILE *, XFS_FILE *, struct kproc_user_copy *);
+#endif
+#endif
+BOOL xfs_concurrent_io(const XFS_FILE *);
+#if CONF_WITH_FPIPE
+BOOL xfs_has_user_transfer(const XFS_FILE *);
+LONG xfs_user_transfer(XFS_FILE *, BOOL write, const void *, LONG);
 #endif
 LONG xfs_read(XFS_FILE *, LONG, UBYTE *);
 LONG xfs_write(XFS_FILE *, LONG, const UBYTE *);

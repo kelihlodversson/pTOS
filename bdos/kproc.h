@@ -532,7 +532,7 @@ BOOL kproc_copy_from_user(void *dst, VADDR address, ULONG size);
 /* Move-only, zero-initialized kernel operation. Prepare may fault/allocate;
  * copy uses retained, resident rights outside all metadata locks. End settles
  * every owner before a caller may deliver cancellation or terminate. */
-typedef struct {
+typedef struct kproc_user_copy {
     KPROC *process;
     KASPACE *space;
     KASPACE_LEASE *lease;
@@ -548,6 +548,10 @@ typedef struct {
 LONG kproc_user_copy_begin(KPROC_USER_COPY *,VADDR,ULONG,BOOL);
 BOOL kproc_user_copy_read(KPROC_USER_COPY *,void *);
 BOOL kproc_user_copy_write(KPROC_USER_COPY *,const void *);
+#if CONF_WITH_FPIPE
+/* Transfer a resident subrange of a checked lease without yielding. */
+BOOL kproc_user_copy_range(KPROC_USER_COPY *,ULONG offset,void *,ULONG bytes);
+#endif
 void kproc_user_copy_end(KPROC_USER_COPY *);
 #endif
 BOOL kproc_copy_to_user(VADDR address, const void *src, ULONG size);

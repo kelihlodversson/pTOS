@@ -117,7 +117,7 @@ long ixforce(int std, int h, PD *p)
  *
  * Arguments:
  *
- *  h  - must be standard handle (checked)
+ *  h  - a PROCESS-local descriptor, or a standard handle on legacy TOS
  *
  * Error returns:
  *     EIHNDL
@@ -129,11 +129,11 @@ long xdup(WORD h)
     int i;
     FS_HANDLE source;
 
-    if ((h < 0) || (h >= NUMSTD))
-        return EIHNDL;          /* only dup standard */
 #if CONF_WITH_PROCESS_FILES
     if (process_files_managed(run)) return process_files_duplicate(run,h,run,-1);
 #endif
+    if ((h < 0) || (h >= NUMSTD))
+        return EIHNDL;          /* legacy TOS only duplicates standard handles */
 #if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(run)) return EACCDN;
 #endif

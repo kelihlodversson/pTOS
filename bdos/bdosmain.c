@@ -49,9 +49,15 @@
 #include "mintproc.h"
 #include "pexecve.h"
 #include "fpoll_kernel.h"
+#include "fpipe.h"
 #include "uaccess.h"
 #include "bdosstub.h"
 #include "tosvars.h"
+
+#if !CONF_WITH_FPIPE
+#define xread_user xread
+#define xwrite_user xwrite
+#endif
 
 /*
 **  externals
@@ -421,8 +427,8 @@ static const FND funcs[] =
     { F(xcreat),   0, W_N(2,PW) },     /* 0x3C */
     { F(xopen),    0, W_N(2,PW) },     /* 0x3D */
     { F(xclose),   0, W_N(1,W) },      /* 0x3E - will handle its own redirection */
-    { F(xread),    0, W_N(3,WLP) }, /* 0x3F */
-    { F(xwrite),   0, W_N(3,WLP) }, /* 0x40 */
+    { F(xread_user),  0, W_N(3,WLP) }, /* 0x3F */
+    { F(xwrite_user), 0, W_N(3,WLP) }, /* 0x40 */
     { F(xunlink),  0, W_N(1,P) },      /* 0x41 */
     { F(xlseek),   0, W_N(3,LWW) }, /* 0x42 */
     { F(xchmod),   0, W_N(3,PWW) },    /* 0x43 */
@@ -749,6 +755,10 @@ restrt:
     if (fn == GEMDOS_FSELECT)
         return xfselect((UWORD)pw[1], pwlong((const WORD *)pw, 2),
                         pwlong((const WORD *)pw, 4), pwlong((const WORD *)pw, 6));
+#endif
+#if CONF_WITH_FPIPE
+    if (fn == GEMDOS_FPIPE)
+        return xfpipe(POLL_ARG(1));
 #endif
 #undef POLL_ARG
 #endif
@@ -1105,12 +1115,17 @@ restrt:
             case 9:                 /* Cconws() */
                 ofd_reap();
                 pb2 = *((char **) &pw[1]);
-                xwrite(h,strlen(pb2),pb2);
+                xwrite_user(h,strlen(pb2),pb2);
                 return 0; /* dummy */
 
             case 10:                /* Cconrs() */
                 pb2 = *((char **) &pw[1]);
                 max = (unsigned char)*pb2++;
+#if CONF_WITH_FPIPE
+                rc = xfs_read_console_line(h, (UBYTE *)pb2, max);
+                if (rc != EINVFN)
+                    return rc;
+#endif
                 p = pb2 + 1;
                 for (i = 0; max--; i++, p++)
                 {

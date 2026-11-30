@@ -6675,20 +6675,39 @@ static BOOL user_copy_valid(const KPROC_USER_COPY *copy)
         kproc_active_space(copy->process)==copy->space &&
         (!copy->lease || kaspace_copy_valid(copy->lease));
 }
+static BOOL user_copy_range(KPROC_USER_COPY *copy,ULONG offset,ULONG bytes,
+                            void *destination,const void *source,BOOL write)
+{
+    VADDR address;
+
+    kowner_assert_unlocked();
+    if(!user_copy_valid(copy) || copy->write!=write ||
+       offset>copy->bytes || bytes>copy->bytes-offset)return FALSE;
+    address=copy->address+offset;
+    if(copy->space) {
+        ASPACE *space=kaspace_backend(copy->space);
+
+        if(write)return aspace_copy_to_user(space,address,source,bytes);
+        return aspace_copy_from_user(space,destination,address,bytes);
+    }
+    if(write)memcpy((void *)(uintptr_t)address,source,bytes);
+    else memcpy(destination,(const void *)(uintptr_t)address,bytes);
+    return TRUE;
+}
 BOOL kproc_user_copy_read(KPROC_USER_COPY *copy,void *destination)
 {
-    kowner_assert_unlocked();
-    if(!user_copy_valid(copy) || copy->write)return FALSE;
-    if(copy->space)return aspace_copy_from_user(kaspace_backend(copy->space),destination,copy->address,copy->bytes);
-    memcpy(destination,(const void *)(uintptr_t)copy->address,copy->bytes);return TRUE;
+    return copy && user_copy_range(copy,0,copy->bytes,destination,NULL,FALSE);
 }
 BOOL kproc_user_copy_write(KPROC_USER_COPY *copy,const void *source)
 {
-    kowner_assert_unlocked();
-    if(!user_copy_valid(copy) || !copy->write)return FALSE;
-    if(copy->space)return aspace_copy_to_user(kaspace_backend(copy->space),copy->address,source,copy->bytes);
-    memcpy((void *)(uintptr_t)copy->address,source,copy->bytes);return TRUE;
+    return copy && user_copy_range(copy,0,copy->bytes,NULL,source,TRUE);
 }
+#if CONF_WITH_FPIPE
+BOOL kproc_user_copy_range(KPROC_USER_COPY *copy,ULONG offset,void *buffer,ULONG bytes)
+{
+    return copy && user_copy_range(copy,offset,bytes,buffer,buffer,copy->write);
+}
+#endif
 void kproc_user_copy_end(KPROC_USER_COPY *copy)
 {
     KPROC *process;

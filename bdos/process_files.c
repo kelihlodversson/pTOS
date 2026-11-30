@@ -234,22 +234,29 @@ LONG process_files_poll_pin(const PROCESS_FILES *table, WORD descriptor, UQUAD e
 }
 #endif
 
+static WORD open_descriptor(const PROCESS_FILES *table,WORD backend,WORD excluded)
+{
+    WORD descriptor;
+
+    /* Prefer the legacy number without overwriting an inherited binding. */
+    if (backend!=excluded && table->binding[backend].state==FILE_EMPTY)
+        return backend;
+    for (descriptor=NUMSTD;descriptor<NUMHANDLES;descriptor++)
+        if (descriptor!=excluded && table->binding[descriptor].state==FILE_EMPTY)
+            return descriptor;
+    return ENHNDL;
+}
+
 LONG process_files_open_begin(PD *pd,WORD backend)
 {
     PROCESS_FILES *table=kproc_files(pd);
     PROCESS_FILE_BINDING *binding;
-    WORD descriptor,i;
+    WORD descriptor;
     UQUAD generation;
     LONG error;
     if (!table || !valid_backend(backend)) return EIHNDL;
-    /* Prefer the legacy number for a fresh binding, but never overwrite a
-     * different inherited binding merely because the backend slot is reused. */
-    descriptor=backend;
-    if (table->binding[descriptor].state!=FILE_EMPTY) {
-        for (i=NUMSTD;i<NUMHANDLES;i++) if (table->binding[i].state==FILE_EMPTY) break;
-        if (i==NUMHANDLES) return ENHNDL;
-        descriptor=i;
-    }
+    descriptor=open_descriptor(table,backend,-1);
+    if (descriptor<0) return descriptor;
     error=mutate(table,&generation);if (error) return error;
     binding=&table->binding[descriptor];binding->generation=generation;
     binding->incarnation=sft[backend-NUMSTD].f_incarnation;
@@ -268,6 +275,45 @@ LONG process_files_open_end(PD *pd,WORD descriptor,WORD backend)
     table->operations--;binding->state=FILE_LIVE;
     return E_OK;
 }
+
+#if CONF_WITH_FPIPE
+LONG process_files_open_pair(PD *pd,const WORD backend[2],KPROC_USER_COPY *output)
+{
+    PROCESS_FILES *table=kproc_files(pd);
+    UQUAD generation[2],epoch;
+    WORD handles[2];
+    unsigned i;
+    LONG error;
+
+    if (!table || !valid_backend(backend[0]) || !valid_backend(backend[1]) ||
+        backend[0]==backend[1]) return EIHNDL;
+    error=process_files_change_admission(pd);
+    if (error) return error;
+    handles[0]=open_descriptor(table,backend[0],-1);
+    if (handles[0]<0) return handles[0];
+    handles[1]=open_descriptor(table,backend[1],handles[0]);
+    if (handles[1]<0) return handles[1];
+    if (!next_id(&generation[0]) || !next_id(&generation[1]) || !next_id(&epoch)) {
+        table->exhausted=TRUE;
+        return EAGAIN;
+    }
+    /* No callbacks or scheduling after the resident copy. Readers of the
+     * descriptor namespace see both bindings together when GEMDOS returns. */
+    if (!output || output->pd!=pd || output->bytes!=sizeof(handles) ||
+        !kproc_user_copy_write(output,handles))
+        return EIMBA;
+    for (i=0;i<2;i++) {
+        PROCESS_FILE_BINDING *binding=&table->binding[handles[i]];
+
+        binding->handle=backend[i];
+        binding->incarnation=sft[backend[i]-NUMSTD].f_incarnation;
+        binding->generation=generation[i];
+        binding->state=FILE_LIVE;
+    }
+    table->epoch=epoch;
+    return E_OK;
+}
+#endif
 LONG process_files_bind_bios(PD *pd,WORD descriptor,WORD bios)
 {
     PROCESS_FILES *table=kproc_files(pd);

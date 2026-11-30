@@ -313,8 +313,13 @@ LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command)
 
     if (error != E_OK)
         return error;
-    if (command == GEMDOS_F_GETFL)
+    if (command == GEMDOS_F_GETFL) {
+#if CONF_WITH_FPIPE
+        if (!handle.bios && handle.slot->f_xfs)
+            return xfs_handle_status_flags(&handle);
+#endif
         return file_open_mode(&handle);
+    }
 #if CONF_WITH_XFS
     if (!handle.bios && handle.slot->f_xfs)
         return DISK_CALL(xfs_handle_user_ioctl(&handle, command, arg));
