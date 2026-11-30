@@ -103,7 +103,7 @@ static short event_once(short events, short clicks, short button_mask, short but
         request.flags = CUIS_POLL_ABSOLUTE_TIMER;
         request.timer_start = start;
     }
-    ready = aes_poll_wait(aes_app_context(global)->wait_fd,&request,&record);
+    ready = aes_poll_wait(aes_app_context(global)->wait_fd,session,&request,&record);
     if (ready <= 0 || ((ULONG)ready & ~wait_mask)) return 0;
     if (ready & CUIS_READY_BATCH) {
         if (aes_lifecycle_messages(global) < 0) return 0;

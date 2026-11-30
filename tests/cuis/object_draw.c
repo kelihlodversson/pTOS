@@ -116,9 +116,10 @@ BOOL aes_frames_dialog(BOOL begin, AESGLOBAL *global)
     return TRUE;
 }
 LONG aes_application_session(AESGLOBAL *global) { return global && global->ap_id >= 0 && !session_error ? 7 : EACCDN; }
-LONG aes_poll_wait(LONG fd, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record)
+LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record)
 {
     (void)fd;
+    (void)session;
     if (move_test && request->window == 99 && request->window_events == CUIS_EVENT_CONTROL) {
         if (!nesting) return EACCDN;
         move_waits++; move_count = 2;

@@ -56,8 +56,9 @@ BOOL process_files_managed(PD *pd);
 LONG process_files_change_admission(PD *pd);
 LONG process_files_resolve(PD *,WORD descriptor,WORD *backend,UQUAD *incarnation);
 #if CONF_WITH_FPOLL_TIME64
+UQUAD process_files_binding_generation(PD *, WORD descriptor);
 /* Capture the exact binding under a live PROCESS file operation. */
-LONG process_files_poll_pin(const PROCESS_FILES *, WORD descriptor,
+LONG process_files_poll_pin(const PROCESS_FILES *, WORD descriptor, UQUAD expected,
                             FS_FILE_REFERENCE *, WORD *bios, UQUAD *generation);
 #endif
 LONG process_files_open_begin(PD *,WORD backend);

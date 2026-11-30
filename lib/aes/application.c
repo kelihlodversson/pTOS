@@ -195,7 +195,7 @@ short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
             return aes_process_call(0xff) == E_OK && aes_session_query(session) == E_OK;
         request.events = CUIS_READY_TIMER;
         request.milliseconds = interval;
-        return aes_poll_wait(aes_app_context(global)->wait_fd,&request,&record) == CUIS_READY_TIMER;
+        return aes_poll_wait(aes_app_context(global)->wait_fd,session,&request,&record) == CUIS_READY_TIMER;
     }
     return mt_evnt_multi(MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,NULL,interval,
                          NULL,NULL,NULL,NULL,NULL,NULL,global) == MU_TIMER;
@@ -373,8 +373,9 @@ short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global)
                 (aes_lifecycle_listening(global) && !aes_lifecycle_wait_display(global) && !aes_frames_wait_display(global) ? CUIS_READY_BATCH : 0);
             CUIS_POLL_REQUEST request = {0};
             CUIS_POLL_RESULT record;
+            const AES_APP_CONTEXT *context = aes_app_context(global);
             request.events = mask; request.minimum = length;
-            if (aes_poll_wait(aes_app_context(global)->wait_fd,&request,&record) <= 0) return 0;
+            if (aes_poll_wait(context->wait_fd,context->session,&request,&record) <= 0) return 0;
         }
     }
 }

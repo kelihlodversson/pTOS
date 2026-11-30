@@ -76,8 +76,10 @@ static CUIS_POLL_REQUEST pending_wait;
 static LONG pending_events;
 enum { REUSE_NONE, REUSE_UNREADY, REUSE_READABLE };
 static int reuse_on_yield, reused_descriptor;
-static ULONG reused_polls, reused_blocking_polls, reused_reads;
+static BOOL reuse_before_poll, reuse_after_poll;
+static ULONG reused_polls, reused_blocking_polls, reused_reads, rejected_commits;
 #define MODEL_WAIT_FD 42
+#define MODEL_BINDING 17ULL
 static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds);
 
 static UQUAD waited_interval, waited_mask;
@@ -187,18 +189,21 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
         return E_OK;
     }
     if (a == MODEL_WAIT_FD && fn == 0x104) {
-        if (reused_descriptor) return (QUAD)EINVFN;
         if (c == CUIS_FD_COMMIT) {
             const CUIS_POLL_COMMIT *commit = (const CUIS_POLL_COMMIT *)(uintptr_t)b;
-            if (!pending_wait.generation || commit->generation != pending_wait.generation)
+            if (!pending_wait.generation || commit->generation != pending_wait.generation) {
+                if (reused_descriptor) rejected_commits++;
                 return (QUAD)EACCDN;
+            }
             return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)commit->output);
         }
+        if (reused_descriptor && c != CUIS_FD_DISARM) return (QUAD)EINVFN;
         if (c == CUIS_FD_ARM) {
             CUIS_POLL_REQUEST *request = (CUIS_POLL_REQUEST *)(uintptr_t)b;
             if (failure) return (UQUAD)(QUAD)failure;
             if (request->size != sizeof(*request) || request->generation || pending_wait.generation)
                 return (UQUAD)(QUAD)EINVAL;
+            if (request->session != (ULONG)handle + 1) return (QUAD)EIHNDL;
             if (request->events & CUIS_READY_BUTTON) {
                 input_configuration = CUIS_READY_BUTTON;
                 input_arguments[0] = request->button_mask; input_arguments[1] = request->button_state;
@@ -211,6 +216,7 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
                 input_arguments[2] = (QUAD)request->rect[0].y;
             }
             request->generation = 1;
+            request->binding = MODEL_BINDING;
             request->initial_events = input_ready & request->events;
             if ((request->events & CUIS_READY_STREAM) && pipe_count >= request->minimum)
                 request->initial_events |= CUIS_READY_STREAM;
@@ -250,19 +256,25 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 }
 UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
-    PTOS_POLLFD *descriptor = (PTOS_POLLFD *)(uintptr_t)a;
+    PTOS_BOUND_POLLFD *descriptor = (PTOS_BOUND_POLLFD *)(uintptr_t)a;
     ULONG remaining = pending_wait.milliseconds;
     ULONG timeout = (pending_wait.events & CUIS_READY_TIMER) && !remaining ? 0 : 0xffffffffUL;
     if (fn != GEMDOS_FPOLL_TIME64) return (UQUAD)(QUAD)EINVFN;
-    if (b != 1 || descriptor->fd != MODEL_WAIT_FD || descriptor->events != PTOS_POLLIN)
+    if (b != (PTOS_POLL_BINDINGS | 1U) || descriptor->pollfd.fd != MODEL_WAIT_FD ||
+        descriptor->pollfd.events != PTOS_POLLIN || descriptor->binding != MODEL_BINDING ||
+        c != timeout || d != timeout)
         return (QUAD)EINVAL;
+    if (reuse_before_poll) {
+        reused_descriptor = REUSE_UNREADY;
+        pending_wait.generation = 0;
+    }
     if (reused_descriptor) {
         reused_polls++;
-        if (c || d) { reused_blocking_polls++; return (QUAD)EACCDN; }
-        descriptor->revents = reused_descriptor == REUSE_READABLE ? PTOS_POLLIN : 0;
-        return descriptor->revents != 0;
+        if (c || d) reused_blocking_polls++;
+        descriptor->pollfd.revents = PTOS_POLLNVAL;
+        return 1;
     }
-    if (c != timeout || d != timeout || !pending_wait.generation) return (QUAD)EINVAL;
+    if (!pending_wait.generation) return (QUAD)EINVAL;
     if (pending_wait.flags & CUIS_POLL_ABSOLUTE_TIMER) {
         ULONG elapsed = (menu_ticks-pending_wait.timer_start) & 0x7fffffffUL;
         ULONG duration = remaining / 5 + (remaining % 5 != 0) + (remaining != 0);
@@ -274,7 +286,11 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     pending_events = poll_ready(pending_wait.minimum,pending_wait.events,remaining);
     if (pending_events < 0) return (UQUAD)(QUAD)pending_events;
     if (!pending_events) return (UQUAD)(QUAD)EACCDN;
-    descriptor->revents = PTOS_POLLIN;
+    descriptor->pollfd.revents = PTOS_POLLIN;
+    if (reuse_after_poll) {
+        reused_descriptor = REUSE_READABLE;
+        pending_wait.generation = 2;  /* A different live registration in the same slot. */
+    }
     return 1;
 }
 LONG aes_process_call(ULONG fn)
@@ -1663,6 +1679,15 @@ int main(void)
         reused_descriptor = REUSE_NONE;
     }
     reuse_on_yield = REUSE_NONE;
+    reuse_before_poll = TRUE;
+    CHECK(evnt_timer(20) == 0 && reused_polls == 3 && reused_blocking_polls == 1 && !reused_reads);
+    reuse_before_poll = FALSE;
+    reused_descriptor = REUSE_NONE;
+    reuse_after_poll = TRUE;
+    CHECK(evnt_timer(20) == 0 && rejected_commits == 1 && !reused_reads && pending_wait.generation == 2);
+    pending_wait.generation = 0;
+    reuse_after_poll = FALSE;
+    reused_descriptor = REUSE_NONE;
     CHECK(mt_evnt_timer(0xffffffffUL, &other) == 1 && interval == 0xffffffffULL);
     count = delays;
     if (sizeof(unsigned long) > 4) CHECK(evnt_timer((unsigned long)(1ULL << 32)) == 0 && delays == count);

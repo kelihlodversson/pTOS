@@ -63,7 +63,7 @@ void flush(BCB *b)
 
         pin_during_flush = FALSE;
         CHECK(fs_sft_busy(0) && !fs_sft_accessible(0));
-        CHECK(process_files_poll_pin(kproc_files(run), 0, &poll_pin, &bios, &poll_generation) == E_OK);
+        CHECK(process_files_poll_pin(kproc_files(run), 0, 0, &poll_pin, &bios, &poll_generation) == E_OK);
         CHECK(poll_pin.owned && poll_pin.handle == NUMSTD && !bios && poll_generation);
         CHECK(fs_reference_ready(&poll_pin, FS_READY_READ) == EAGAIN);
     }

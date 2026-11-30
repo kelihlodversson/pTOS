@@ -19,6 +19,8 @@
 #define PTOS_POLLMSG    0x400
 
 #define PTOS_POLL_MAX 1024U
+/* Fpoll_time64 count flag. With this bit set, the array uses PTOS_BOUND_POLLFD. */
+#define PTOS_POLL_BINDINGS 0x80000000UL
 
 #ifndef __ASSEMBLER__
 #include "portab.h"
@@ -29,5 +31,11 @@ typedef struct {
     UWORD revents;
 } PTOS_POLLFD;
 typedef char PTOS_POLLFD_ABI_SIZE[sizeof(PTOS_POLLFD) == 8 ? 1 : -1];
+
+typedef struct {
+    PTOS_POLLFD pollfd;
+    UQUAD binding;             /* Zero accepts the current binding. */
+} PTOS_BOUND_POLLFD;
+typedef char PTOS_BOUND_POLLFD_ABI_SIZE[sizeof(PTOS_BOUND_POLLFD) == 16 ? 1 : -1];
 #endif
 #endif

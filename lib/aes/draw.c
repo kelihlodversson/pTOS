@@ -837,6 +837,7 @@ static BOOL track_pointer_valid(PAINTER *aes_painter)
 BOOL aes_track_wait(PAINTER *aes_painter)
 {
     AES_TRACK *t = aes_painter->tracker;
+    const AES_APP_CONTEXT *context;
     LONG ready, x, y, buttons;
     ULONG mask = CUIS_READY_RECT1|CUIS_READY_BUTTON;
     CUIS_POLL_REQUEST request = {0};
@@ -845,7 +846,8 @@ BOOL aes_track_wait(PAINTER *aes_painter)
     request.events = mask;
     request.button_mask = 255; request.clicks = 1;
     request.rect[0] = (CUIS_POLL_RECT){t->mouse[0],t->mouse[1],1,1,1};
-    ready = aes_poll_wait(aes_app_context(t->global)->wait_fd,&request,&record);
+    context = aes_app_context(t->global);
+    ready = aes_poll_wait(context->wait_fd,context->session,&request,&record);
     if (ready <= 0 || ((ULONG)ready & ~mask)) goto failed;
     x = record.x; y = record.y; buttons = record.buttons;
     if (x < 0 || x > 32766 || y < 0 || y > 32766) goto failed;

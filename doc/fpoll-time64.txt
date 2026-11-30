@@ -15,6 +15,15 @@ signed 32-bit fd at offset 0, unsigned 16-bit events at offset 4 and
 unsigned 16-bit revents at offset 6. A request can contain up to 1024
 entries. A zero count ignores the pointer, even for blocking waits.
 
+The canonical call also accepts PTOS_POLL_BINDINGS (0x80000000) in the
+count word. With this flag set, the array contains 16-byte entries with
+the same first 8 bytes followed by a native-order 64-bit binding token.
+An entry with token zero uses ordinary poll semantics. A nonzero token
+must match the live PROCESS binding at admission. Otherwise the entry
+reports POLLNVAL without querying the replacement description. The same
+generation check protects an admitted binding until poll returns. Legacy
+Fpoll and Fselect retain their existing layouts.
+
 The four ABI LONG arguments are the address, count, timeout bits 63..32
 and timeout bits 31..0. The split is explicit even on big-endian m68k.
 FreeMiNT's published dispatch table ends at 0x18f. pTOS previously used

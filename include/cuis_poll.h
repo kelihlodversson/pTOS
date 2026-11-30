@@ -34,6 +34,9 @@ typedef struct {
     ULONG flags;
     ULONG timer_start;         /* Low 31 bits of the original 200-Hz clock. */
     ULONG initial_events;      /* Zero on input; non-consuming level on output. */
+    UQUAD binding;             /* Exact PROCESS descriptor binding on output. */
+    ULONG session;             /* Expected session token plus one, or zero. */
+    ULONG reserved;
 } CUIS_POLL_REQUEST;
 
 typedef struct {
@@ -49,7 +52,7 @@ typedef struct {
     UQUAD output;               /* User address of a CUIS_POLL_RESULT. */
 } CUIS_POLL_COMMIT;
 
-typedef char CUIS_POLL_REQUEST_SIZE[(sizeof(CUIS_POLL_REQUEST) == 168) ? 1 : -1];
+typedef char CUIS_POLL_REQUEST_SIZE[(sizeof(CUIS_POLL_REQUEST) == 184) ? 1 : -1];
 typedef char CUIS_POLL_RESULT_SIZE[(sizeof(CUIS_POLL_RESULT) == 40) ? 1 : -1];
 typedef char CUIS_POLL_COMMIT_SIZE[(sizeof(CUIS_POLL_COMMIT) == 16) ? 1 : -1];
 

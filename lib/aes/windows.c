@@ -45,6 +45,7 @@ LONG aes_window_focused(LONG window)
 
 LONG aes_event_wait(LONG window, ULONG events, LONG timeout_ms, AESGLOBAL *global)
 {
+    const AES_APP_CONTEXT *context = aes_app_context(global);
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record;
     LONG result;
@@ -56,6 +57,6 @@ LONG aes_event_wait(LONG window, ULONG events, LONG timeout_ms, AESGLOBAL *globa
         request.events |= CUIS_READY_TIMER;
         request.milliseconds = timeout_ms;
     }
-    result = aes_poll_wait(aes_app_context(global)->wait_fd,&request,&record);
+    result = aes_poll_wait(context->wait_fd,context->session,&request,&record);
     return result > 0 ? (result & CUIS_READY_CONTROL) != 0 : result;
 }

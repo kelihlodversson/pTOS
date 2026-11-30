@@ -148,8 +148,11 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     request.events = CUIS_READY_STREAM | CUIS_READY_TIMER;
     request.minimum = sizeof(input);
     request.milliseconds = 1000;
+    request.session = (ULONG)primary + 1;
+    GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == EIHNDL);
+    request.session = (ULONG)extra + 1;
     GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0);
-    GEM_TEST_CHECK(request.generation && !request.initial_events);
+    GEM_TEST_CHECK(request.generation && request.binding && !request.initial_events);
     {
         int error = endpoint_peer_checks(other,request.generation,PEER_FOREIGN);
         if (error) return error;
@@ -166,6 +169,13 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)&input[1],2,0,(UQUAD)primary+1,0) == 2);
     GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 2);
     GEM_TEST_CHECK(pollfds[0].revents == PTOS_POLLIN && pollfds[1].revents == PTOS_POLLIN && !pollfds[2].revents);
+    {
+        PTOS_BOUND_POLLFD mixed[] = { { pollfds[0], request.binding }, { pollfds[1], 0 },
+                                     { pollfds[2], request.binding } };
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)mixed,PTOS_POLL_BINDINGS | 3U,0,0) == 3 &&
+                       mixed[0].pollfd.revents == PTOS_POLLIN && mixed[1].pollfd.revents == PTOS_POLLIN &&
+                       mixed[2].pollfd.revents == PTOS_POLLNVAL);
+    }
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record)-1,(uintptr_t)&record,0) < 0);
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),1,0) < 0);
     GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 2);
@@ -204,7 +214,11 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0);
     {
         int error = endpoint_peer_checks(other,request.generation,PEER_REPLACE);
+        PTOS_BOUND_POLLFD superseded = { { other, PTOS_POLLIN, 0 }, request.binding };
         if (error) return error;
+        /* An indefinite poll starting after reuse must reject the old binding. */
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&superseded,PTOS_POLL_BINDINGS | 1U,
+                           0xffffffffUL,0xffffffffUL) == 1 && superseded.pollfd.revents == PTOS_POLLNVAL);
     }
     ptos_write(1,replaced,sizeof(replaced)-1);
 #endif

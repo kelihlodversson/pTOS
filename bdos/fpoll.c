@@ -89,13 +89,13 @@ static LONG bios_status(WORD handle, UWORD events)
     return ready;
 }
 
-static LONG poll_pin(const PROCESS_FILES *files, LONG fd, POLL_REFERENCE *reference)
+static LONG poll_pin(const PROCESS_FILES *files, LONG fd, UQUAD expected, POLL_REFERENCE *reference)
 {
     LONG error;
 
     if (fd < 0 || fd >= NUMHANDLES)
         return E_OK;
-    error = process_files_poll_pin(files, (WORD)fd, &reference->file,
+    error = process_files_poll_pin(files, (WORD)fd, expected, &reference->file,
                                    &reference->bios, &reference->generation);
     return error == EIHNDL || error == EACCDN ? E_OK : error;
 }
@@ -167,7 +167,12 @@ static UWORD poll_revents(const PTOS_POLLFD *fd, const POLL_REFERENCE *reference
     return result;
 }
 
-static LONG poll_wait(PTOS_POLLFD *fds, ULONG nfds, QUAD timeout, UQUAD start)
+static PTOS_POLLFD *poll_entry(void *entries, BOOL bound, ULONG i)
+{
+    return bound ? &((PTOS_BOUND_POLLFD *)entries)[i].pollfd : &((PTOS_POLLFD *)entries)[i];
+}
+
+static LONG poll_wait(void *entries, ULONG nfds, BOOL bound, QUAD timeout, UQUAD start)
 {
     PROCESS_FILE_OPERATION operation = PROCESS_FILE_OPERATION_INIT;
     KSCHED_CLEANUP_SCOPE cleanup = {0};
@@ -193,7 +198,9 @@ static LONG poll_wait(PTOS_POLLFD *fds, ULONG nfds, QUAD timeout, UQUAD start)
             goto done;
         }
         for (i = 0; i < nfds; i++) {
-            result = poll_pin(wait.files, fds[i].fd, &references[i]);
+            UQUAD expected = bound ? ((PTOS_BOUND_POLLFD *)entries)[i].binding : 0;
+
+            result = poll_pin(wait.files, poll_entry(entries, bound, i)->fd, expected, &references[i]);
             if (result)
                 goto done;
         }
@@ -226,8 +233,11 @@ static LONG poll_wait(PTOS_POLLFD *fds, ULONG nfds, QUAD timeout, UQUAD start)
         wait.sample = FALSE;
         wait.provider = FALSE;
 
-        for (i = 0; i < nfds; i++)
-            fds[i].revents = poll_revents(&fds[i], &references[i], &wait);
+        for (i = 0; i < nfds; i++) {
+            PTOS_POLLFD *fd = poll_entry(entries, bound, i);
+
+            fd->revents = poll_revents(fd, &references[i], &wait);
+        }
 
         /* A later BIOS status vector can reenter and invalidate an earlier
          * sample. Validate every binding after the last vector has returned. */
@@ -237,9 +247,11 @@ static LONG poll_wait(PTOS_POLLFD *fds, ULONG nfds, QUAD timeout, UQUAD start)
         }
         result = 0;
         for (i = 0; i < nfds; i++) {
-            if (fds[i].fd >= 0 && !poll_binding_current(wait.files, fds[i].fd, &references[i]))
-                fds[i].revents = PTOS_POLLNVAL;
-            if (fds[i].revents)
+            PTOS_POLLFD *fd = poll_entry(entries, bound, i);
+
+            if (fd->fd >= 0 && !poll_binding_current(wait.files, fd->fd, &references[i]))
+                fd->revents = PTOS_POLLNVAL;
+            if (fd->revents)
                 result++;
         }
         if (result || !timeout || (wait.finite && deadline_reached(fpoll_now(), wait.deadline)))
@@ -272,33 +284,35 @@ done:
 LONG xfpoll_time64(UQUAD address, UQUAD nfds, QUAD timeout)
 {
     KPROC_USER_COPY output = {0};
-    PTOS_POLLFD *fds;
+    void *entries;
     ULONG bytes;
     LONG result;
     UQUAD start = fpoll_now();
+    BOOL bound = (nfds & PTOS_POLL_BINDINGS) != 0;
 
+    nfds &= ~(UQUAD)PTOS_POLL_BINDINGS;
     if (timeout < -1 || nfds > PTOS_POLL_MAX)
         return EINVAL;
     if (!poll_user_context_allowed())
         return EINVFN;
     if (!nfds)
-        return poll_wait(NULL, 0, timeout, start);
+        return poll_wait(NULL, 0, bound, timeout, start);
     if (!address || (VADDR)address != address)
         return EIMBA;
 
-    bytes = (ULONG)nfds * sizeof(*fds);
-    fds = kalloc(bytes);
-    if (!fds)
+    bytes = (ULONG)nfds * (bound ? sizeof(PTOS_BOUND_POLLFD) : sizeof(PTOS_POLLFD));
+    entries = kalloc(bytes);
+    if (!entries)
         return ENSMEM;
     result = kproc_user_copy_begin(&output, (VADDR)address, bytes, TRUE);
     if (!result)
-        result = kproc_copy_from_user_checked(fds, (VADDR)address, bytes);
+        result = kproc_copy_from_user_checked(entries, (VADDR)address, bytes);
     if (!result)
-        result = poll_wait(fds, (ULONG)nfds, timeout, start);
-    if (result >= 0 && !kproc_user_copy_write(&output, fds))
+        result = poll_wait(entries, (ULONG)nfds, bound, timeout, start);
+    if (result >= 0 && !kproc_user_copy_write(&output, entries))
         result = EIMBA;
     kproc_user_copy_end(&output);
-    kfree(fds);
+    kfree(entries);
     return result;
 }
 
@@ -340,7 +354,7 @@ LONG xfselect(UWORD timeout, ULONG read_mask, ULONG write_mask, ULONG except_mas
         nfds++;
     }
 
-    result = poll_wait(fds, nfds, timeout ? (QUAD)timeout : -1, start);
+    result = poll_wait(fds, nfds, FALSE, timeout ? (QUAD)timeout : -1, start);
     if (result < 0)
         goto done;
     result = 0;

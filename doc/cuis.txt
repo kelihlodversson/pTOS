@@ -883,8 +883,9 @@ Fcntl CUIS_FD_ARM accepts a bounded, fixed-width CUIS_POLL_REQUEST. It
 checks its size, interest, optional exact window, stream byte threshold,
 rectangle and button filters, and any explicit PROCESS rights. The
 returned generation and initial level identify one interest owned by the
-registering THREAD. Generations are unique across endpoints. CUIS_FD_DISARM
-withdraws a matching generation.
+registering THREAD. ARM validates the session token supplied by libaes and
+returns the exact PROCESS descriptor binding. Generations are unique across
+endpoints. CUIS_FD_DISARM withdraws a matching generation.
 THREAD exit, endpoint retirement and the final close detach the interest
 and release observers, window and PROCESS references.
 
@@ -905,11 +906,12 @@ own authenticated reads. One record can carry simultaneous public and
 internal predicates, including a terminal PROCESS observation without
 consuming a public Pwait result.
 
-Zero-interval event waits poll with a zero timeout, including after the
-cooperative yield. They use Fcntl CUIS_FD_COMMIT to copy and consume the
-record only if the current device owns the original ARM generation. An
-unready or replaced descriptor ends the immediate wait. This avoids reading
-from a file that reused the descriptor number.
+libaes passes ARM's binding token to Fpoll_time64 with PTOS_POLL_BINDINGS
+on every wait. A descriptor reused before poll admission or while blocked
+reports POLLNVAL. libaes then uses Fcntl CUIS_FD_COMMIT to copy and consume
+only the original ARM generation, including when the descriptor changed
+after poll returned. Zero-interval waits poll with a zero timeout after
+the cooperative yield and end if no event can be committed immediately.
 
 The former scalar wait and input configuration selectors 20, 24, 32 and
 43–45 are reserved. They return EINVFN.

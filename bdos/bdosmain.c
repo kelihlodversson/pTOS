@@ -743,6 +743,7 @@ restrt:
 #if ARCH_M68K
     if (fn == GEMDOS_FPOLL) {
         LONG timeout = (LONG)POLL_ARG(3);
+        if (POLL_ARG(2) > PTOS_POLL_MAX) return EINVAL;
         return xfpoll_time64(POLL_ARG(1), POLL_ARG(2), timeout < 0 ? -1 : timeout);
     }
     if (fn == GEMDOS_FSELECT)

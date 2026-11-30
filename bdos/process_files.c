@@ -200,7 +200,14 @@ LONG process_files_resolve(PD *pd,WORD descriptor,WORD *backend,UQUAD *incarnati
 }
 
 #if CONF_WITH_FPOLL_TIME64
-LONG process_files_poll_pin(const PROCESS_FILES *table, WORD descriptor,
+UQUAD process_files_binding_generation(PD *pd, WORD descriptor)
+{
+    const PROCESS_FILE_BINDING *binding;
+
+    return live_binding(kproc_files(pd), descriptor, &binding) ? 0 : binding->generation;
+}
+
+LONG process_files_poll_pin(const PROCESS_FILES *table, WORD descriptor, UQUAD expected,
                             FS_FILE_REFERENCE *out, WORD *bios, UQUAD *generation)
 {
     const PROCESS_FILE_BINDING *binding;
@@ -209,6 +216,8 @@ LONG process_files_poll_pin(const PROCESS_FILES *table, WORD descriptor,
 
     if (error)
         return error;
+    if (expected && binding->generation != expected)
+        return EIHNDL;
     handle = binding->handle;
     if (IS_BIOS_HANDLE(handle)) {
         *bios = handle;

@@ -2,6 +2,7 @@
  * host-backed output. The native probes cover GEMDOS dispatch and blocking. */
 static PD *endpoint_owner;
 static FTAB endpoint_slot;
+static UQUAD endpoint_binding;
 
 void *ptos_xfs_alloc(ulong bytes) { return malloc(bytes); }
 void ptos_xfs_free(void *file) { free(file); }
@@ -11,6 +12,7 @@ LONG xfs_publish_private_device(XFS_FILE *file)
     if (endpoint_slot.f_xfs) return ENHNDL;
     endpoint_owner = run;
     endpoint_slot.f_xfs = file;
+    endpoint_binding++;
     return NUMSTD;
 }
 
@@ -20,6 +22,11 @@ LONG fs_handle_lookup(int fd, FS_HANDLE *handle)
     memset(handle,0,sizeof(*handle));
     handle->slot = &endpoint_slot;
     return E_OK;
+}
+
+UQUAD process_files_binding_generation(PD *owner, WORD fd)
+{
+    return owner == endpoint_owner && fd == NUMSTD && endpoint_slot.f_xfs ? endpoint_binding : 0;
 }
 
 LONG xfs_close_file(XFS_FILE *file)

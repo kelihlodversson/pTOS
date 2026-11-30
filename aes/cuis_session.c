@@ -3176,7 +3176,7 @@ static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request)
 {
     ULONG i;
 
-    if (request->size != sizeof(*request) || request->generation || request->initial_events ||
+    if (request->size != sizeof(*request) || request->generation || request->initial_events || request->reserved ||
         (request->flags & ~CUIS_POLL_ABSOLUTE_TIMER) || request->timer_start > 0x7fffffffUL ||
         (request->flags && !(request->events & CUIS_READY_TIMER)) ||
         (!request->flags && request->timer_start) ||
@@ -3201,7 +3201,7 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
     CUIS_SESSION_WAIT_STATE *wait = NULL;
     ULONG tid = kthread_tid(ksched_exit_thread(run));
     CUIS_POLL_REQUEST *request = buffer;
-    UQUAD flags;
+    UQUAD flags, binding = 0;
     ULONG handles[CUIS_PROCESS_WAIT_MAX], i;
     LONG result = E_OK;
 
@@ -3229,6 +3229,7 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
     if (command != CUIS_FD_ARM || bytes != sizeof(*request)) return EINVAL;
     result = validate_endpoint_request(request);
     if (result) return result;
+    if (request->session && request->session != client->handle + 1) return EIHNDL;
     wait = kalloc(sizeof(*wait));
     if (!wait) return ENSMEM;
     memset(wait,0,sizeof(*wait));
@@ -3243,7 +3244,11 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
         else result = prepare_session_wait(wait,request->minimum,request->events,request->milliseconds,
                                            handles,request->observer_count,&flags);
     }
-    if (!result && !endpoint_binding_live(client,file)) result = EIHNDL;
+    if (!result) {
+        if (endpoint_binding_live(client,file))
+            binding = process_files_binding_generation(run,client->poll_fd);
+        if (!binding) result = EIHNDL;
+    }
     if (!result && request->window_events) {
         CUIS_WINDOW *window;
         for (window = client->windows; window && window->handle != request->window; window = window->next) {}
@@ -3275,6 +3280,7 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
          * non-yielding, so that lease stays valid through generation copyout. */
         request->generation = wait->operation;
         request->initial_events = session_ready(wait);
+        request->binding = binding;
         wait = NULL;
     }
     cuis_input_unlock(flags);
