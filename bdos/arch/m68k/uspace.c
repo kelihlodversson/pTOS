@@ -48,7 +48,7 @@
 #include "uaccess.h"
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
-#include "ksignal.h"
+#include "ksignal_return.h"
 #if CONF_WITH_SAVED_RETURN
 extern LONG mcpu;
 extern void m68k_enter_saved_user(const void *, ULONG) NORETURN;

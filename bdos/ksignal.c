@@ -1,7 +1,7 @@
 /* MiNT signal dispositions belong to a PROCESS; a mask and its return
  * images belong to the executing THREAD. User stack records are advisory. */
 #include "emutos.h"
-#include "ksignal.h"
+#include "ksignal_return.h"
 #include "kproc.h"
 #include "kthread.h"
 #include "kaspace.h"
@@ -41,6 +41,17 @@ static KTHREAD *signal_current(void)
         !aspace_is_current(kaspace_backend(space)))
         return NULL;
     return thread;
+}
+
+static KSIGNAL_ACTION get_action(const KSIGNAL_PROCESS *state, WORD signal)
+{
+    KSIGNAL_ACTION action = {0};
+
+    if (state->actions)
+        action = state->actions[signal];
+    if (state->ignored & SIG_BIT(signal))
+        action.handler = MINT_SIG_IGN;
+    return action;
 }
 
 static BOOL ignored(const KSIGNAL_ACTION *action, WORD signal)
@@ -86,8 +97,8 @@ BOOL ksignal_claim_interrupt(KTHREAD *thread)
 
 BOOL ksignal_fatal_unmasked(KTHREAD *thread, WORD signal)
 {
-    const KSIGNAL_ACTION *action = &kproc_signals(kthread_process(thread))->actions[signal];
-    return action->handler == MINT_SIG_DFL && !ignored(action, signal) &&
+    KSIGNAL_ACTION action = get_action(kproc_signals(kthread_process(thread)), signal);
+    return action.handler == MINT_SIG_DFL && !ignored(&action, signal) &&
            !(kthread_signals(thread)->mask & SIG_BIT(signal));
 }
 
@@ -95,8 +106,9 @@ BOOL ksignal_fatal_unmasked(KTHREAD *thread, WORD signal)
 void ksignal_post_process(KPROC *process, WORD signal)
 {
     KSIGNAL_PROCESS *state = kproc_signals(process);
+    KSIGNAL_ACTION action = get_action(state, signal);
 
-    if (signal && !ignored(&state->actions[signal], signal)) {
+    if (signal && !ignored(&action, signal)) {
         state->pending |= SIG_BIT(signal);
         ksched_irq_notify();
     }
@@ -108,8 +120,10 @@ void ksignal_pipe(void)
 
     if (thread) {
         KOWNER_GUARD guard;
+        KSIGNAL_ACTION action;
         kowner_enter(&guard, KOWNER_PROCESS);
-        if (!ignored(&kproc_signals(kthread_process(thread))->actions[MINT_SIGPIPE], MINT_SIGPIPE)) {
+        action = get_action(kproc_signals(kthread_process(thread)), MINT_SIGPIPE);
+        if (!ignored(&action, MINT_SIGPIPE)) {
             kthread_signals(thread)->pending |= SIG_BIT(MINT_SIGPIPE);
             ksched_irq_notify();
         }
@@ -143,7 +157,8 @@ static LONG set_action(KTHREAD *thread, WORD signal, const MINT_SIGACTION *actio
     KSIGNAL_THREAD *state = kthread_signals(thread);
     KPROC *process = kthread_process(thread);
     KSIGNAL_PROCESS *signals = kproc_signals(process);
-    KSIGNAL_ACTION *slot;
+    KSIGNAL_ACTION previous, next = {0};
+    KSIGNAL_ACTION *allocated = NULL;
     KPROC_USER_COPY copy = {0};
     MINT_SIGACTION old;
     LONG error = E_OK;
@@ -161,25 +176,47 @@ static LONG set_action(KTHREAD *thread, WORD signal, const MINT_SIGACTION *actio
         if (error)
             return error;
     }
-    {
-        /* Checked resident copy has no scheduling point. Snapshot the old
-         * action, publish it, then commit the replacement. */
-        slot = &signals->actions[signal];
-        old.handler = slot->handler;
-        old.mask = slot->mask;
-        old.flags = slot->flags;
-        if (old_address && !kproc_user_copy_write(&copy, &old))
-            error = EIMBA;
-        if (!error && action) {
-            slot->handler = action->handler;
-            slot->mask = action->mask & ~SIG_UNMASKABLE;
-            slot->flags = action->flags & SIG_FLAGS;
-            if (ignored(slot, signal))
-                kproc_signal_clear(process, signal);
-            /* MiNT unblocks this signal in the installing execution. */
-            state->mask &= ~SIG_BIT(signal);
+    if (action) {
+        next.handler = action->handler;
+        next.mask = action->mask & ~SIG_UNMASKABLE;
+        next.flags = action->flags & SIG_FLAGS;
+        if (!signals->actions && (next.handler > MINT_SIG_IGN || next.mask || next.flags)) {
+            allocated = kalloc(MINT_NSIG * sizeof(*allocated));
+            if (!allocated) {
+                kproc_user_copy_end(&copy);
+                return ENSMEM;
+            }
+            memset(allocated, 0, MINT_NSIG * sizeof(*allocated));
         }
     }
+
+    /* Checked resident copy has no scheduling point. Snapshot the old
+     * action, publish it, then commit the replacement. */
+    previous = get_action(signals, signal);
+    old.handler = previous.handler;
+    old.mask = previous.mask;
+    old.flags = previous.flags;
+    if (old_address && !kproc_user_copy_write(&copy, &old))
+        error = EIMBA;
+    if (!error && action) {
+        if (allocated) {
+            signals->actions = allocated;
+            allocated = NULL;
+        }
+        if (ignored(&next, signal))
+            kproc_signal_clear(process, signal);
+        if (next.handler == MINT_SIG_IGN) {
+            signals->ignored |= SIG_BIT(signal);
+            next.handler = MINT_SIG_DFL;
+        } else {
+            signals->ignored &= ~SIG_BIT(signal);
+        }
+        if (signals->actions)
+            signals->actions[signal] = next;
+        /* MiNT unblocks this signal in the installing execution. */
+        state->mask &= ~SIG_BIT(signal);
+    }
+    kfree(allocated);
     kproc_user_copy_end(&copy);
     return error ? error : return_handler ? (LONG)old.handler : E_OK;
 }
@@ -315,14 +352,27 @@ LONG ksignal_clone_return(KTHREAD *parent, KTHREAD *child)
     return E_OK;
 }
 
+LONG ksignal_clone_actions(KSIGNAL_PROCESS *destination, const KSIGNAL_PROCESS *source)
+{
+    if (source->actions) {
+        destination->actions = kalloc(MINT_NSIG * sizeof(*destination->actions));
+        if (!destination->actions)
+            return ENSMEM;
+        memcpy(destination->actions, source->actions, MINT_NSIG * sizeof(*destination->actions));
+    }
+    destination->ignored = source->ignored;
+    return E_OK;
+}
+
 void ksignal_exec(KSIGNAL_PROCESS *state)
 {
     WORD signal;
     for (signal = 1; signal < MINT_NSIG; signal++) {
-        KSIGNAL_ACTION *action = &state->actions[signal];
-        if (action->handler != MINT_SIG_IGN)
-            memset(action, 0, sizeof(*action));
-        if (ignored(action, signal))
+        KSIGNAL_ACTION action;
+        if (state->actions && !(state->ignored & SIG_BIT(signal)))
+            memset(&state->actions[signal], 0, sizeof(action));
+        action = get_action(state, signal);
+        if (ignored(&action, signal))
             state->pending &= ~SIG_BIT(signal);
     }
 }
@@ -412,11 +462,11 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
             state->pending &= ~bit;
         else
             signals->pending &= ~bit;
-        action = signals->actions[signal];
+        action = get_action(signals, signal);
         if (!ignored(&action, signal))
             break;
     }
-    if (action.flags & MINT_SA_RESETHAND)
+    if (signals->actions && (action.flags & MINT_SA_RESETHAND))
         memset(&signals->actions[signal], 0, sizeof(action));
     state->suspended = FALSE;
     if (action.handler != MINT_SIG_DFL) {

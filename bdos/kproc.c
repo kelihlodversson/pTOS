@@ -993,12 +993,21 @@ PD *kproc_live_pd(const KPROC *process)
     return process && !process->completed && process->disposal_state == PROCESS_LIVE ? process->pd : NULL;
 }
 
-BOOL kproc_clone_inherit_identity(KPROC *target, KPROC *source)
+LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
 {
     KPROC *parent;
     if (!kproc_clone_target_ready(target, NULL) || target->parent_identity ||
         !(parent = kproc_retain_live(source)))
-        return FALSE;
+        return EACCDN;
+#if CONF_WITH_SIGNALS
+    {
+        LONG error = ksignal_clone_actions(&target->signals, &source->signals);
+        if (error) {
+            kproc_release(parent);
+            return error;
+        }
+    }
+#endif
 #if CONF_WITH_PROCESS_FILES
     /* Numerical user address only. Search caches and iterators remain empty.
      * Shared-root descendants use this even on MMUs without COW cloning. */
@@ -1014,16 +1023,13 @@ BOOL kproc_clone_inherit_identity(KPROC *target, KPROC *source)
     target->logical_env_bytes=source->logical_context?source->logical_env_bytes:
         (VADDR)(uintptr_t)source->env_end-(VADDR)(uintptr_t)source->env_start;
 #endif
-#if CONF_WITH_SIGNALS
-    memcpy(target->signals.actions, source->signals.actions, sizeof(target->signals.actions));
-#endif
     target->parent_identity = parent;
     target->parent = parent->pd; /* borrowed only while identity remains live */
     target->prio = source->prio;
     target->lim_core = source->lim_core;
     target->lim_data = source->lim_data;
     target->stack_size = source->stack_size;
-    return TRUE;
+    return E_OK;
 }
 #if CONF_WITH_PROCESS_FILES
 /* Clear the authoritative DTA. The compatibility PD is not mapped here,
@@ -3102,6 +3108,10 @@ void kproc_destroy(PD *pd)
             }
 #endif
 #endif
+#if CONF_WITH_SIGNALS
+            kfree(kproc->signals.actions);
+            memset(&kproc->signals, 0, sizeof(kproc->signals));
+#endif
             /* Only immutable identity and completion survive. In particular,
              * no retained reference may dereference the now-releasable PD. */
             {
@@ -3740,16 +3750,11 @@ static void inherit_launch_signals(KPROC *child, PD *parent, KTHREAD *thread)
 {
     KPROC *source = parent ? kproc_find(parent) : NULL;
     KTHREAD *caller = parent ? ksched_exit_thread(parent) : NULL;
-    WORD signal;
 
     if (!source || source == child)
         return;
-    /* A new image starts with default dispositions except for SIG_IGN.
-     * A loaded image never has active handler frames to inherit. */
-    for (signal = 1; signal < MINT_NSIG; signal++) {
-        child->signals.actions[signal].handler =
-            source->signals.actions[signal].handler == MINT_SIG_IGN ? MINT_SIG_IGN : MINT_SIG_DFL;
-    }
+    /* A new image inherits ignored dispositions without allocating a table. */
+    child->signals.ignored = source->signals.ignored;
     if (thread && caller)
         kthread_signals(thread)->mask = kthread_signals(caller)->mask;
 }

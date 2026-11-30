@@ -1636,7 +1636,8 @@ LONG proc_create_clone_process(KPROC *source, UWORD resources, KPROC **result)
     process = kproc_retain(p); /* freshly created lookup: exactly one ref */
     if (!process) panic("clone factory: missing new identity");
     if (clone_factory_injected(3)) goto record_failed;
-    if (!kproc_clone_inherit_identity(process, source)) { error = EACCDN; goto record_failed; }
+    error = kproc_clone_inherit_identity(process, source);
+    if (error != E_OK) goto record_failed;
     if (resources & PROC_CLONE_COPY_STANDARD_HANDLES) {
         error = init_pd_standard_files_from(p, parent, FALSE);
         if (error != E_OK) goto record_failed;

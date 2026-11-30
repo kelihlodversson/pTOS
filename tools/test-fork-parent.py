@@ -17,6 +17,8 @@ with tempfile.TemporaryDirectory(prefix='ptos-fork-parent-') as directory:
     for symbol in ('CONF_WITH_MULTITHREADING',
                    'CONF_WITH_PRIVATE_CLONE', 'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_FORK_RETURN_TEST'):
         config.syms[symbol].set_value(2)
+    # This fixture has no native user return frame or signal dispatcher.
+    config.syms['CONF_WITH_SIGNALS'].set_value(0)
     assert config.syms['CONF_WITH_FORK_CORE'].str_value == 'y'
     config.write_config(str(work/'config'))
     subprocess.run([sys.executable, 'tools/genconfig.py', '--kconfig', 'Kconfig',

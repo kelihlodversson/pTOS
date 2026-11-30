@@ -204,7 +204,7 @@ void x86_64_irq_restore_user_segments(const X86_IRQ_CONTROLS *c)
 
 #if CONF_WITH_SAVED_RETURN
 #include "../../../bdos/syscall_return.h"
-#include "../../../bdos/ksignal.h"
+#include "../../../bdos/ksignal_return.h"
 #include "ksched.h"
 #include "../../../bdos/kproc.h"
 #include "string.h"

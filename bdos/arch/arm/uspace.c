@@ -47,7 +47,7 @@
 #endif
 #include "arch/arm/fpusave.h"
 #include "syscall_return.h"
-#include "ksignal.h"
+#include "ksignal_return.h"
 #if CONF_WITH_SAVED_RETURN
 extern void arm_enter_saved_user(const void *, ULONG) NORETURN;
 #endif
