@@ -53,6 +53,7 @@ uint32_t __ptos_entry_type(void) { return entry_type; }
 static LONG active_peer = EFILNF;
 static ULONG peer_state_flags;
 static BOOL live;
+static BOOL retire_on_yield;
 static LONG child_status, child_on_wait, child_publish_error;
 static ULONG child_receipt_state;
 static WORD child_packet[8];
@@ -257,7 +258,11 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 LONG aes_process_call(ULONG fn)
 {
     if (fn == 0x10b) return pid;
-    if (fn == 0xff) { yields++; return yield_result; }
+    if (fn == 0xff) {
+        yields++;
+        if (retire_on_yield) live = FALSE;
+        return yield_result;
+    }
     return EINVFN;
 }
 LONG cuis_call(ULONG fn, LONG id)
@@ -1620,6 +1625,10 @@ int main(void)
     yield_result = EACCDN; CHECK(mt_appl_yield(&other) == 0);
     yield_result = 0;
     CHECK(evnt_timer(0) == 1 && yields == 3 && !delays);
+    retire_on_yield = TRUE;
+    CHECK(mt_evnt_timer(0, &other) == 0 && yields == 4 && !delays);
+    retire_on_yield = FALSE;
+    live = TRUE;
     CHECK(mt_evnt_timer(0xffffffffUL, &other) == 1 && interval == 0xffffffffULL);
     count = delays;
     if (sizeof(unsigned long) > 4) CHECK(evnt_timer((unsigned long)(1ULL << 32)) == 0 && delays == count);

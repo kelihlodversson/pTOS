@@ -723,9 +723,10 @@ authoritative for faults and _Exit. No new application setup is required.
 Native x32 libaes requires XFS and waits on its endpoint's GEMDOS descriptor.
 Positive evnt_timer accepts the full unsigned 32-bit millisecond range and
 rounds up on the 200 Hz monotonic clock, with one guard tick. A positive
-delay preserves an owned display update and its lock depth. Zero yields
-once. A pure delay also observes the endpoint because a sibling THREAD
-can retire it. The timer never drains unrelated queued input or messages.
+delay preserves an owned display update and its lock depth. A timer-only
+zero interval with no internal event work yields once, then checks the
+original session. It returns 0 if a sibling THREAD retired that session.
+The timer never drains unrelated queued input or messages.
 
 Host tests cover failure mapping, opaque-handle/application-ID separation,
 caller globals, delay width/rounding/wrap, ownership, IRQ restoration and

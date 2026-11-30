@@ -182,12 +182,17 @@ short mt_appl_yield(AESGLOBAL *global)
 
 short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
 {
-    if (!registered(global) || interval > 0xffffffffUL) return 0;
+    LONG session = aes_application_session(global);
+
+    if (session < 0 || interval > 0xffffffffUL) return 0;
     if (!aes_menu_registered(global) && !aes_frames_registered(global) &&
         !aes_controls_listening(global) && !aes_frames_wait_display(global) && !aes_lifecycle_listening(global)) {
         CUIS_POLL_REQUEST request = {0};
         CUIS_POLL_RESULT record;
-        if (!interval) return aes_process_call(0xff) == E_OK;
+        /* A sibling may retire the session and free the context during
+         * Syield. Revalidate the original session without using the context. */
+        if (!interval)
+            return aes_process_call(0xff) == E_OK && aes_session_query(session) == E_OK;
         request.events = CUIS_READY_TIMER;
         request.milliseconds = interval;
         return aes_poll_wait(aes_app_context(global)->wait_fd,&request,&record) == CUIS_READY_TIMER;
