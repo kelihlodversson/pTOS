@@ -215,7 +215,7 @@ BOOL kproc_has_aspace_peer(const KPROC *process);
 /* Caller already holds the identity; only live resources may be acquired. */
 KPROC *kproc_retain_live(KPROC *process);
 PD *kproc_live_pd(const KPROC *process); /* borrowed during serialized live-resource operation */
-BOOL kproc_clone_inherit_identity(KPROC *target, KPROC *source);
+LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source);
 #if CONF_WITH_PROCESS_FILES
 void kproc_clone_clear_dta(KPROC *target); /* unpublished shared-VM descriptor-only target */
 #endif

@@ -5,6 +5,9 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include "nested_query.h"
+#if defined(TEST_WITH_SIGNALS) && defined(TEST_WITH_PRIVATE_CLONE_TEST)
+#include "../../include/mintsignal.h"
+#endif
 
 static const char environment[2] = { 0, 0 };
 
@@ -169,6 +172,33 @@ int main(int argc, char **argv)
     case 'm':               /* proof of execution for the rollback checks */
         mark("C:\\NESTRAN.ON");
         return 0;
+#if defined(TEST_WITH_SIGNALS) && defined(TEST_WITH_PRIVATE_CLONE_TEST)
+    case 'w': {             /* the innermost child publishes its PID, then waits */
+        short pid = Pgetpid();
+        long file = Fcreate(NESTED_SIGNAL_PID, 0), wrote;
+        if (file < 0 || pid <= 0 || nested_query(NQ_DEPTH) <= 0) return 114;
+        wrote = Fwrite((short)file, sizeof(pid), &pid);
+        if (Fclose((short)file) || wrote != sizeof(pid)) return 115;
+        Psigpause(0);
+        return 116;
+    }
+    case 'k': {             /* independent sender, scheduled while the child waits */
+        short pid = 0;
+        for (spin = 0; spin < 256; spin++) {
+            long file = Fopen(NESTED_SIGNAL_PID, 0);
+            if (file >= 0) {
+                long read = Fread((short)file, sizeof(pid), &pid);
+                if (Fclose((short)file)) return 117;
+                if (read == sizeof(pid) && pid > 0) {
+                    (void)Syield();
+                    return Pkill(pid, MINT_SIGKILL) == 0 ? 0 : 118;
+                }
+            }
+            (void)Syield();
+        }
+        return 119;
+    }
+#endif
     case 'p':               /* an independent peer, runnable throughout */
         mark("C:\\NESTPEER.ON");
         for (spin = 0; spin < 20000 && !exists("C:\\NESTGO.ON"); spin++) (void)Syield();

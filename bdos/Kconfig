@@ -76,6 +76,15 @@ config CONF_WITH_FPIPE
       Enable FreeMiNT-compatible anonymous pipes on the XFS descriptor
       and native scheduler infrastructure.
 
+config CONF_WITH_SIGNALS
+    bool "MiNT process signals"
+    depends on CONF_WITH_MULTITHREADING && CONF_WITH_USER_COPY
+    depends on ARCH_X86_64 || (ARCH_ARM && CPU_ARMV7) || (ARCH_M68K_CLASSIC && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
+    default y
+    help
+      Deliver MiNT signals at native user syscall returns and interrupt
+      pipe and descriptor-poll waits. Uses the existing PROCESS and THREAD.
+
 config CONF_WITH_PRIVATE_CLONE
     def_bool CONF_WITH_FORK || (CONF_WITH_PRIVATE_CLONE_TEST && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
     help
@@ -260,7 +269,7 @@ config CONF_WITH_SAVED_RETURN
     depends on CONF_WITH_MULTITHREADING
     depends on !ARCH_M68K || !CONF_WITH_MFASTCALL
     depends on !ARCH_ARM || CPU_ARMV7
-    default y if CONF_WITH_FORK_RETURN_TEST || CONF_WITH_FORK || CONF_WITH_PREEMPTION
+    default y if CONF_WITH_FORK_RETURN_TEST || CONF_WITH_FORK || CONF_WITH_PREEMPTION || CONF_WITH_SIGNALS
     default y if ARCH_M68K && CONF_WITH_IRQ_RESTART_TEST
     help
       Internal: capture a system call's user return image so a new THREAD

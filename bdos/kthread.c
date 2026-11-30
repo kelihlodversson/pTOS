@@ -7,6 +7,7 @@
 #include "kthread.h"
 #include "kowner.h"
 #include "ksched_sequence.h"
+#include "ksignal.h"
 #include "fs.h"
 #include "proc.h"
 #include "gemerror.h"
@@ -58,6 +59,9 @@ struct kthread {
     UBYTE state;
     BOOL attached;
     BOOL identity_only;
+#if CONF_WITH_SIGNALS
+    KSIGNAL_THREAD signals;
+#endif
     BOOL has_exit;
     UWORD exit_status;
 #if CONF_WITH_FORK_CORE
@@ -68,6 +72,13 @@ struct kthread {
 #endif
 };
 enum { THREAD_NEW, THREAD_EXECUTING, THREAD_STOPPED, THREAD_REAPING };
+
+#if CONF_WITH_SIGNALS
+KSIGNAL_THREAD *kthread_signals(KTHREAD *thread)
+{
+    return &thread->signals;
+}
+#endif
 
 /* Never reuse a TID during a boot. Exhaustion fails closed. */
 static ULONG last_tid;
@@ -358,6 +369,9 @@ BOOL kthread_reap(KTHREAD *thread)
 #if CONF_WITH_FORK_CORE
     /* Root has unpublished the blocked predicate and stopped execution. */
     fork_parent_retire(&thread->fork_parent);
+#endif
+#if CONF_WITH_SIGNALS
+    ksignal_discard(&thread->signals);
 #endif
     kaspace_lease_release(&thread->stack_hold);
     process = thread->process;

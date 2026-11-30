@@ -150,7 +150,7 @@ BOOL ksched_block(BOOL (*ready)(void *), void *argument);
  * cleanup callback or termination runs here. CANCELLED wins over readiness;
  * caller releases local state, restores IRQs, then checkpoints. Nested child
  * PROCESSes are never cancelled through their carrier task's group request. */
-typedef enum { KSCHED_WAIT_UNMANAGED, KSCHED_WAIT_READY, KSCHED_WAIT_CANCELLED } KSCHED_WAIT_RESULT;
+typedef enum { KSCHED_WAIT_UNMANAGED, KSCHED_WAIT_READY, KSCHED_WAIT_CANCELLED, KSCHED_WAIT_SIGNAL } KSCHED_WAIT_RESULT;
 BOOL ksched_cancellation_pending(void); /* query only; never exits or consumes events */
 KSCHED_WAIT_RESULT ksched_wait_cancelable(BOOL (*ready)(void *), void *argument);
 #if CONF_WITH_MULTITHREADING
@@ -161,6 +161,12 @@ struct ksched_wait_observation;
  * Current serialization is local IRQ exclusion, NOT an SMP owner lock. */
 KSCHED_WAIT_RESULT ksched_wait_cancelable_observed(BOOL (*ready)(void *), void *argument,
                                                  const struct ksched_wait_observation *observation);
+#endif
+#if CONF_WITH_SIGNALS
+KSCHED_WAIT_RESULT ksched_wait_signal_observed(BOOL (*ready)(void *), void *argument,
+                                              const struct ksched_wait_observation *observation);
+#else
+#define ksched_wait_signal_observed ksched_wait_cancelable_observed
 #endif
 BOOL ksched_wait_ready(BOOL (*ready)(void *), void *argument);
 #if CONF_WITH_CUIS_WAIT_TEST

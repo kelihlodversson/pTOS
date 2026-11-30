@@ -48,6 +48,7 @@
 #include "exec_handoff.h"
 #endif
 #include "kthread.h"
+#include "ksignal.h"
 #include "proc_clone.h"
 #include "userlayout.h"
 #include "progimage.h"
@@ -134,6 +135,10 @@ struct kproc {
 #endif
     BOOL completed;
     BOOL started;
+#if CONF_WITH_SIGNALS
+    KSIGNAL_PROCESS signals;
+    UQUAD signal_parent; /* non-recycled identity survives until completion publication */
+#endif
     WORD pid; /* Identity prefix is never cleared during retirement. */
     UWORD exit_status;
     char executable_name[33]; /* Bounded basename; presentation stays in userspace. */
@@ -376,6 +381,82 @@ BOOL kproc_has_aspace_peer(const KPROC *source)
 static UQUAD last_completion_order; /* Serialized terminal publication, not IRQ producer state. */
 #endif
 static KPROC *retired_processes; /* identities retained after removal from lookup */
+#if CONF_WITH_SIGNALS
+static BOOL request_signal_exit(KPROC *process, WORD signal);
+#endif
+
+#if CONF_WITH_SIGNALS
+KSIGNAL_PROCESS *kproc_signals(KPROC *process)
+{
+    return &process->signals;
+}
+
+void kproc_signal_clear(KPROC *process, WORD signal)
+{
+    KTHREAD *member;
+    ULONG keep = ~(1UL << signal);
+    KOWNER_GUARD guard;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    process->signals.pending &= keep;
+    for (member = process->threads; member; member = *kthread_next_link(member))
+        kthread_signals(member)->pending &= keep;
+    kowner_leave(&guard);
+}
+
+LONG kproc_signal_pid(WORD pid, WORD signal)
+{
+    KPROC *target;
+    KTHREAD *member;
+    KOWNER_GUARD guard;
+    BOOL eligible, fatal;
+    LONG result = EFILNF;
+
+    if (signal < 0 || signal >= MINT_NSIG)
+        return ERANGE;
+    /* This kernel's PROCESS groups are singletons and its credential
+     * domain has only UID 0. Kernel and unlaunched records are excluded. */
+    if (!pid)
+        pid = kproc_pid(run);
+    kowner_enter(&guard, KOWNER_PROCESS);
+    for (target = kproc_list; target; target = target->next) {
+        if (target->pid != (LONG)(pid < 0 ? -(LONG)pid : pid))
+            continue;
+        if (target->started && target->aspace && target->pd &&
+            !target->completed && target->disposal_state == PROCESS_LIVE) {
+            eligible = fatal = FALSE;
+            for (member = target->threads; member; member = *kthread_next_link(member)) {
+                if (!kthread_is_executing(member))
+                    continue;
+                eligible = TRUE;
+                if (signal && ksignal_fatal_unmasked(member, signal)) {
+                    fatal = TRUE;
+                    break;
+                }
+            }
+            if (eligible) {
+                /* Stop/continue need the scheduler's job-control states. */
+                if (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
+                    signal == MINT_SIGTTIN || signal == MINT_SIGTTOU ||
+                    signal == MINT_SIGCONT)
+                    result = EINVFN;
+                else if (fatal) {
+                    if (request_signal_exit(target, signal)) {
+                        ksched_irq_notify();
+                        result = E_OK;
+                    }
+                } else {
+                    ksignal_post_process(target, signal);
+                    result = E_OK;
+                }
+            }
+        }
+        break;
+    }
+    kowner_leave(&guard);
+    return result;
+}
+#endif
 
 /* KPROC records are kernel-only objects.  On x86-64 they live in the
  * growable kernel heap, so the number of processes is bounded by memory
@@ -805,6 +886,18 @@ static void kproc_publish_observers_owned(KPROC *process)
     }
     __asm__ volatile ("" : : : "memory");
     process->observer_ready = TRUE;
+#if CONF_WITH_SIGNALS
+    if (process->completed && process->signal_parent) {
+        KPROC *parent;
+        for (parent = kproc_list; parent; parent = parent->next)
+            if (parent->number == process->signal_parent) {
+                if (kproc_live_pd(parent))
+                    ksignal_post_process(parent, MINT_SIGCHLD);
+                break;
+            }
+        process->signal_parent = 0;
+    }
+#endif
 #if CONF_WITH_CUIS
     fpoll_notify();
 #endif
@@ -900,12 +993,21 @@ PD *kproc_live_pd(const KPROC *process)
     return process && !process->completed && process->disposal_state == PROCESS_LIVE ? process->pd : NULL;
 }
 
-BOOL kproc_clone_inherit_identity(KPROC *target, KPROC *source)
+LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
 {
     KPROC *parent;
     if (!kproc_clone_target_ready(target, NULL) || target->parent_identity ||
         !(parent = kproc_retain_live(source)))
-        return FALSE;
+        return EACCDN;
+#if CONF_WITH_SIGNALS
+    {
+        LONG error = ksignal_clone_actions(&target->signals, &source->signals);
+        if (error) {
+            kproc_release(parent);
+            return error;
+        }
+    }
+#endif
 #if CONF_WITH_PROCESS_FILES
     /* Numerical user address only. Search caches and iterators remain empty.
      * Shared-root descendants use this even on MMUs without COW cloning. */
@@ -927,7 +1029,7 @@ BOOL kproc_clone_inherit_identity(KPROC *target, KPROC *source)
     target->lim_core = source->lim_core;
     target->lim_data = source->lim_data;
     target->stack_size = source->stack_size;
-    return TRUE;
+    return E_OK;
 }
 #if CONF_WITH_PROCESS_FILES
 /* Clear the authoritative DTA. The compatibility PD is not mapped here,
@@ -1151,6 +1253,34 @@ static BOOL kproc_request_group_exit_owned(KPROC *process, UWORD status)
     }
     return TRUE;
 }
+#if CONF_WITH_SIGNALS
+static BOOL request_signal_exit(KPROC *process, WORD signal)
+{
+    if (!process->group_exiting) {
+        if (!kproc_request_group_exit_owned(process, (UWORD)-1))
+            return FALSE;
+        process->exit_signal = signal;
+    }
+    return TRUE;
+}
+
+BOOL kproc_signal_killed(const KPROC *process)
+{
+    return process->group_exiting && process->exit_signal == MINT_SIGKILL;
+}
+
+BOOL kproc_signal_exit(KPROC *process, WORD signal)
+{
+    KOWNER_GUARD guard;
+    BOOL requested;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    requested = request_signal_exit(process, signal);
+    kowner_leave(&guard);
+    return requested;
+}
+#endif
+
 BOOL kproc_request_group_exit(KPROC *process, UWORD status)
 {
     KOWNER_GUARD owner_guard; kowner_enter(&owner_guard,KOWNER_PROCESS);
@@ -2490,6 +2620,9 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     UWORD k;
     if (!kproc_exec_image_sealable(b)) panic("exec image: commit preconditions changed");
     s = b->source; i = b->image; old = s->pd; new = i->pd;
+#if CONF_WITH_SIGNALS
+    ksignal_exec(&s->signals);
+#endif
     /* The basepage identity: PD, TPA and environment change places. */
     s->pd = new; i->pd = old;
     start = s->user_start; end = s->user_end; gen = s->tpa_gen;
@@ -2975,6 +3108,10 @@ void kproc_destroy(PD *pd)
             }
 #endif
 #endif
+#if CONF_WITH_SIGNALS
+            kfree(kproc->signals.actions);
+            memset(&kproc->signals, 0, sizeof(kproc->signals));
+#endif
             /* Only immutable identity and completion survive. In particular,
              * no retained reference may dereference the now-releasable PD. */
             {
@@ -2986,6 +3123,10 @@ void kproc_destroy(PD *pd)
                 next=kproc->next;
 #if CONF_WITH_USER_ASPACE
                 parent_identity=kproc->parent_identity;
+#if CONF_WITH_SIGNALS
+                if (kproc->completed && parent_identity)
+                    kproc->signal_parent = parent_identity->number;
+#endif
 #endif
                 /* IRQ readiness can inspect a retained identity during cleanup.
                  * Never zero its identity/completion prefix and restore it later. */
@@ -3604,6 +3745,21 @@ BOOL kproc_prepare_async(PD *pd, PD *parent, PD *controller)
 }
 #endif
 
+#if CONF_WITH_SIGNALS
+static void inherit_launch_signals(KPROC *child, PD *parent, KTHREAD *thread)
+{
+    KPROC *source = parent ? kproc_find(parent) : NULL;
+    KTHREAD *caller = parent ? ksched_exit_thread(parent) : NULL;
+
+    if (!source || source == child)
+        return;
+    /* A new image inherits ignored dispositions without allocating a table. */
+    child->signals.ignored = source->signals.ignored;
+    if (thread && caller)
+        kthread_signals(thread)->mask = kthread_signals(caller)->mask;
+}
+#endif
+
 BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
 {
     KPROC *kproc = kproc_find(pd);
@@ -3625,6 +3781,10 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
         if (!kproc->kstack_phys) return FALSE;
         if (thread_result) {
             *thread_result = proc_clone_prepare_loaded_thread(pd, kproc->active_space);
+#if CONF_WITH_SIGNALS
+            if (*thread_result)
+                inherit_launch_signals(kproc, parent, *thread_result);
+#endif
             return *thread_result != NULL;
         }
         return TRUE;
@@ -3821,6 +3981,9 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
     kproc->aspace = as;
     kproc->pending_as = NULL;               /* (the address space is the process's now) */
     kproc->pending_space = NULL;            /* transfer, not an additional reference */
+#if CONF_WITH_SIGNALS
+    inherit_launch_signals(kproc, parent, thread);
+#endif
     if (thread_result) *thread_result = thread;
     return TRUE;
 }

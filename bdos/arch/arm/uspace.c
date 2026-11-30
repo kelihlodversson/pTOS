@@ -47,6 +47,7 @@
 #endif
 #include "arch/arm/fpusave.h"
 #include "syscall_return.h"
+#include "ksignal_return.h"
 #if CONF_WITH_SAVED_RETURN
 extern void arm_enter_saved_user(const void *, ULONG) NORETURN;
 #endif
@@ -81,7 +82,7 @@ struct uframe {
  */
 void arm_gemdos_dispatch(struct uframe *f);
 
-void arm_gemdos_dispatch(struct uframe *f)
+static void gemdos_call(struct uframe *f)
 {
     long pw[8];
     int i;
@@ -141,6 +142,45 @@ void arm_gemdos_dispatch(struct uframe *f)
         f->r[0] = (ULONG)(pw[1] == 1 ? 0L : EACCDN);
     else
         f->r[0] = (ULONG)osif(pw);
+}
+
+#if CONF_WITH_SIGNALS
+BOOL ksignal_backend_ready(void)
+{
+    return TRUE;
+}
+
+static void signal_syscall_return(struct uframe *f, BOOL returning)
+{
+    SYSCALL_USER_IMAGE image;
+    VADDR handler, stack, bridge;
+    ULONG signal;
+
+    if ((f->spsr & 0x3f) != 0x10)
+        return; /* Native pTOS applications and their handlers use A32. */
+    if (returning && f->r[0] == E_OK && ksignal_restore(f->lr, &image))
+        memcpy(f, &image, sizeof(*f));
+    if (!ksignal_pending(ksched_exit_thread(run)))
+        return;
+    memcpy(&image, f, sizeof(image));
+    if (ksignal_deliver(&image, &handler, &stack, &bridge, &signal)) {
+        f->r[0] = signal;
+        f->usp = stack;
+        f->ulr = bridge;
+        f->lr = handler;
+    }
+}
+#endif
+
+void arm_gemdos_dispatch(struct uframe *f)
+{
+#if CONF_WITH_SIGNALS
+    BOOL returning = f->r[0] == GEMDOS_PSIGRETURN;
+#endif
+    gemdos_call(f);
+#if CONF_WITH_SIGNALS
+    signal_syscall_return(f, returning);
+#endif
 }
 
 #if CONF_WITH_USER_PAGE_FAULTS

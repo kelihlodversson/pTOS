@@ -36,23 +36,67 @@ static unsigned cycle;
 static volatile int old_return;
 #if defined(TEST_WITH_PRIVATE_CLONE_TEST)
 static MAPPING_LIFETIME_SNAPSHOT before, after;
+#if defined(__x86_64__)
+static EXEC_HANDOFF_HEAP_STATE heap_before, heap_after;
+
+static void check_heap_movement(int handoff)
+{
+    unsigned i;
+    long unaccounted = (long)heap_after.pages - heap_before.pages;
+
+    for (i = 0; i < EXEC_HANDOFF_SLAB_CLASSES; i++) {
+        long delta = (long)heap_after.slab[i].pages - heap_before.slab[i].pages;
+        unsigned size = 64U << i;
+
+        /* The 256-byte common draft and the 1024-byte x32 image each
+         * replace one live allocation when an execution is installed. */
+        if (heap_before.slab[i].blocks != heap_after.slab[i].blocks ||
+            (delta && (!handoff || (size != 256 && size != 1024) ||
+                       delta < -1 || delta > 1))) {
+            printf("exec transport slab %u: pages %lu -> %lu, blocks %lu -> %lu cycle %u\r\n",
+                   size, (unsigned long)heap_before.slab[i].pages,
+                   (unsigned long)heap_after.slab[i].pages,
+                   (unsigned long)heap_before.slab[i].blocks,
+                   (unsigned long)heap_after.slab[i].blocks, cycle);
+            Pterm(92);
+        }
+        unaccounted -= delta;
+    }
+    if (unaccounted) {
+        printf("exec transport large heap pages changed by %ld cycle %u\r\n",
+               unaccounted, cycle);
+        Pterm(92);
+    }
+}
+#endif
+
 static void snapshot(MAPPING_LIFETIME_SNAPSHOT *out)
 {
     memset(out, 0, sizeof(*out));
     if (probe(out, MLT_SNAPSHOT)) Pterm(91);
+#if defined(__x86_64__)
+    if (probe(out == &before ? &heap_before : &heap_after, EXEC_HANDOFF_HEAP_QUERY))
+        Pterm(91);
+#endif
 }
-/* A successful handoff allocates the fresh startup state before it frees the
- * retired one. Where their slab class is exactly full, that alternately takes
- * and returns one slab page, so only there may the page count differ by one;
- * live blocks and every other counter stay exact. */
+
 static void conserve(int handoff)
 {
     unsigned i;
     snapshot(&after);
+#if defined(__x86_64__)
+    check_heap_movement(handoff);
+#endif
     for (i = 0; i < MLT_FIELDS; i++) if (before.value[i] != after.value[i]) {
-        if (handoff && i == MLT_KHEAP_PAGES &&
-            (before.value[i] - after.value[i] == 1 || after.value[i] - before.value[i] == 1))
-            continue;
+        if (handoff && i == MLT_KHEAP_PAGES) {
+#if defined(__x86_64__)
+            if (before.value[i] == heap_before.pages && after.value[i] == heap_after.pages)
+                continue; /* every difference was checked by slab class */
+#else
+            if (before.value[i] - after.value[i] == 1 || after.value[i] - before.value[i] == 1)
+                continue;
+#endif
+        }
         printf("exec transport counter %u: %lu -> %lu cycle %u\r\n", i,
             (unsigned long)before.value[i], (unsigned long)after.value[i], cycle);
         Pterm(92);
@@ -73,7 +117,7 @@ static void transfer(void)
     request.stack_base = (void *)stacks[cycle & 1]; request.stack_size = 32768;
     /* Warm bridge/allocation caches and a durable stack hold with rollback.
      * Every later failure compares the unchanged 45 counters, and so does
-     * success, apart from conserve()'s one-page slab allowance. */
+     * success, with slab movement bounded by the replaced startup allocations. */
     if (probe(&request, EXEC_HANDOFF_RUN + 10) != -39L) fail("sealed rollback");
 #if defined(TEST_WITH_PRIVATE_CLONE_TEST)
     if (cycle >= 2) snapshot(&before);

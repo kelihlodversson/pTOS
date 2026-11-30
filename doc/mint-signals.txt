@@ -1,0 +1,68 @@
+MiNT PROCESS signals
+====================
+
+CONF_WITH_SIGNALS enables the MiNT GEMDOS signal calls on supported native
+MMU and scheduler configurations. The interface uses MiNT function numbers
+and WORD/PID arguments. Psigaction reads and writes a packed 10-byte record
+with a 32-bit handler address, a 32-bit mask, and WORD flags. The shared
+declarations are in include/mintsignal.h. The libcmini GEMDOS bindings use
+the same calls on m68k, ARM and x32.
+
+Pkill issues a PROCESS-directed signal. A zero signal checks existence.
+The existing pTOS credential domain contains UID 0 only. Kernel records,
+unstarted images and retired processes cannot be signaled. Process groups
+are singletons as in the other pTOS MiNT process calls.
+
+Dispositions are shared by all THREADs of a PROCESS. Each THREAD has its
+own mask. Ordinary pending signals coalesce per recipient, and SIGKILL
+cannot be replaced or masked. Psignal and Psigaction unblock the signal
+being installed in the calling THREAD, as FreeMiNT does. Psigaction
+supports SA_NODEFER and SA_RESETHAND and accepts SA_NOCLDSTOP. Psigpause
+uses the temporary signal mask until a signal is selected and restores
+the preceding mask on return. Psigpending reports locally blocked signals.
+
+Pexec replacement resets caught dispositions and preserves ignored
+dispositions and the THREAD mask. Launching a new image from a managed
+caller inherits its mask and ignored dispositions. Pfork/Pvfork inherit the
+mask and actions and start with empty pending queues. A saved-return
+clone made in a handler owns its own return frames. Pclone entry-point
+THREADs inherit the creator's mask with no in-progress return frame.
+
+SIGPIPE belongs to the writing THREAD. If the reader is gone, an ignored,
+blocked or caught SIGPIPE allows Fwrite to return EPIPE or an already
+transferred partial count. Default SIGPIPE terminates the PROCESS.
+Normal and signal-caused child exit post SIGCHLD when terminal completion
+is published. The default SIGCHLD disposition ignores it. Wait
+status retains MiNT's signal field and the existing exact-child owner.
+
+An eligible pending signal can wake a blocked pipe read/write, native
+descriptor poll or public Pwaitpid. Ready operations take priority when
+both events arrive together. A signal interruption returns EINTR (-128)
+if no bytes have transferred. Internal exact-child Pexec waits keep
+their existing policy. Default fatal signals use the normal scheduler
+group-exit protocol and unwind existing operation ownership.
+
+On x32, ARMv7 A32 and admitted 68040 trap frames, caught signals enter
+through native outer syscall return after all operation-local resources
+are released. The handler's return address is part of the existing
+kernel-installed executable return page. Saved integer and supported
+FPU state belongs to the THREAD and is restored by Psigreturn. The
+classic m68k handler receives its signal number, vector offset and
+context pointer on the user stack. The exposed context is observational:
+it is never used as the authority for exception return. A direct
+Psigreturn from a handler unwinds its saved signal activations, as used
+before a MiNT signal-handler longjmp.
+
+Caught signals pending during compute-only user execution are delivered
+at the next eligible syscall return. IRQ-return dispatch, CPU fault to
+handler conversion, stop/continue and job control, alarms, alternate
+signal stacks and automatic syscall restart are outside this first
+implementation. Unsupported job-control Pkill requests return EINVFN.
+Legacy non-MMU builds, unsupported m68k CPU/FPU combinations and m68k
+fastcall builds do not offer signal-frame delivery.
+
+FreeMiNT reference
+------------------
+https://github.com/freemint/freemint/blob/6f27d043a6940e0cc5d830a74856bb51c2c373f1/sys/dossig.c
+https://github.com/freemint/freemint/blob/6f27d043a6940e0cc5d830a74856bb51c2c373f1/sys/arch/sig_mach.c
+https://github.com/freemint/freemint/blob/6f27d043a6940e0cc5d830a74856bb51c2c373f1/sys/mint/signal.h

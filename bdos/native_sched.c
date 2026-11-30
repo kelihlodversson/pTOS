@@ -15,6 +15,7 @@
 #include "native_sched_backend.h"
 #include "kthread_context.h"
 #include "kthread.h"
+#include "ksignal.h"
 #include "thread_startup.h"
 #include "proc_clone.h"
 #include "process_observer.h"
@@ -68,6 +69,9 @@ typedef struct kernel_task {
     UQUAD cleanup_serial, cleanup_ticket; /* Reject stale scope copies at a reused depth. */
     ULONG cleanup_depth; /* Owned by this validated execution, never its carrier child. */
 #if CONF_WITH_MULTITHREADING
+#if CONF_WITH_SIGNALS
+    KTHREAD *signal_waiter; /* borrowed only while the matching wait is armed */
+#endif
     BOOL cancel_boundary; /* only waits whose callers explicitly checkpoint */
     BOOL cancel_delivering; /* termination hooks must not recursively cancel */
 #endif
@@ -1137,6 +1141,10 @@ static void exec_handoff_on_root(void)
     memset(&task->observation, 0, sizeof(task->observation));
     tx->state = HANDOFF_INSTALLED;
     native_sched_irq_restore(tx->irq_flags);
+#if CONF_WITH_SIGNALS
+    if (tx->bundle)
+        ksignal_discard(kthread_signals(tx->thread));
+#endif
     ksched_waiter_retire(tx->process, tx->tid, tx->execution);
     if (kstack_contains(tx->old_syscall, (uintptr_t)&marker) ||
         kstack_contains(tx->retired_stack.physical, (uintptr_t)&marker))
@@ -1424,13 +1432,9 @@ KTHREAD_CONTEXT *ksched_interrupt_target(PD *pd, struct kaspace **space, ULONG *
     return &task->execution;
 }
 
-KTHREAD *ksched_exit_thread(PD *pd)
+static KTHREAD *owner_thread(const KERNEL_TASK *task, PD *pd)
 {
-    KERNEL_TASK *task = execution_cpu.current;
-    KSCHED_NESTED *frame;
-    if (!scheduler.active || !task || task->state != TASK_RUNNING)
-        return NULL;
-    frame = task->nested;
+    const KSCHED_NESTED *frame = task->nested;
     if (frame) {
         /* Only the innermost associated execution owns this continuation.
          * Every enclosing owner is suspended in its launcher, and a stopped
@@ -1443,6 +1447,14 @@ KTHREAD *ksched_exit_thread(PD *pd)
     if (task->program != pd || !kthread_is_executing(task->thread))
         return NULL;
     return task->thread;
+}
+
+KTHREAD *ksched_exit_thread(PD *pd)
+{
+    KERNEL_TASK *task = execution_cpu.current;
+    if (!scheduler.active || !task || task->state != TASK_RUNNING)
+        return NULL;
+    return owner_thread(task, pd);
 }
 /* Identity and termination-hook state of the validated logical owner. The
  * carrier's own PROCESS fields are never used on behalf of a nested child. */
@@ -2045,6 +2057,9 @@ void ksched_exec_relaunch_retire(void)
         panic("exec replace: nested retirement without commit");
     execution_cpu.nested_exec = NULL;
     native_sched_irq_restore(nx->irq_flags);
+#if CONF_WITH_SIGNALS
+    ksignal_discard(kthread_signals(nx->frame->thread));
+#endif
     kstack_free(nx->old_kstack);
     exec_retire_common(&nx->receipt, &nx->bundle, &nx->old_thread_space, &nx->target);
     kfree(nx);
@@ -2284,6 +2299,14 @@ void ksched_exiting(PD *pd, UWORD result)
 #endif
             if (execution_cpu.current && execution_cpu.current->process == task->process)
                 task->signal = execution_cpu.current->signal;
+#if CONF_WITH_SIGNALS
+            {
+                PROCESS_COMPLETION completion;
+                if (kproc_ref_completion(exiting, &completion) &&
+                    completion.kind == PROCESS_COMPLETION_SIGNAL)
+                    task->signal = completion.signal;
+            }
+#endif
             kproc_usage(pd, usage);
             task->usage[0] = usage[1] + usage[3];
             task->usage[1] = 0;
@@ -2432,7 +2455,11 @@ static BOOL block_admit(KERNEL_TASK *task, BOOL (*ready)(void *), void *argument
 {
     KOWNER_GUARD publication; kowner_enter(&publication,KOWNER_RUNQUEUE);
     RUNQUEUE_GUARD guard; runqueue_enter(&guard);
-    if (ksched_sequence_changed(observation)) {
+    if (ksched_sequence_changed(observation)
+#if CONF_WITH_SIGNALS
+        || ksignal_pending(task->signal_waiter)
+#endif
+       ) {
         runqueue_leave(&guard);
         kowner_leave(&publication);
         return FALSE;
@@ -2514,6 +2541,28 @@ KSCHED_WAIT_RESULT ksched_wait_cancelable_observed(BOOL (*ready)(void *), void *
         panic("scheduler: invalid owner wait observation");
     return wait_observed(ready,argument,observation);
 }
+
+#if CONF_WITH_SIGNALS
+KSCHED_WAIT_RESULT ksched_wait_signal_observed(BOOL (*ready)(void *), void *argument,
+                                              const KSCHED_WAIT_OBSERVATION *observation)
+{
+    KTHREAD *thread = ksched_exit_thread(run);
+    KERNEL_TASK *task = execution_cpu.current;
+    KSCHED_WAIT_RESULT result;
+
+    if (!thread || !ksched_spawn_allowed())
+        return ksched_wait_cancelable_observed(ready, argument, observation);
+    task->signal_waiter = thread;
+    result = ksched_wait_cancelable_observed(ready, argument, observation);
+    task->signal_waiter = NULL;
+    /* Readiness is evaluated first when a signal and an owner event arrive
+     * together. Reserve a caught signal for the THREAD that returns EINTR. */
+    if (result == KSCHED_WAIT_READY && ksignal_pending(thread) &&
+        !ready(argument) && ksignal_claim_interrupt(thread))
+        return KSCHED_WAIT_SIGNAL;
+    return result;
+}
+#endif
 
 static KSCHED_WAIT_RESULT dependency_wait_observed(BOOL (*ready)(void *),void *argument,
                                                     const KSCHED_WAIT_OBSERVATION *observation)
@@ -3081,8 +3130,16 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
             error=enter_root(FALSE,child_ready,&wait);
             if(error) { if(exact) process_wait_release_claim(&wait);return error; }
         } else {
-            KSCHED_WAIT_RESULT blocked=dependency_wait_observed(child_ready,&wait,&observation);
+            KSCHED_WAIT_RESULT blocked;
+#if CONF_WITH_SIGNALS
+            if (!exact && !ksched_cleanup_active())
+                blocked = ksched_wait_signal_observed(child_ready, &wait, &observation);
+            else
+#endif
+                blocked = dependency_wait_observed(child_ready, &wait, &observation);
             native_sched_irq_restore(flags);
+            if (blocked == KSCHED_WAIT_SIGNAL)
+                return EINTR;
             if(blocked==KSCHED_WAIT_UNMANAGED) {
                 if(exact)process_wait_release_claim(&wait);
                 return EINVFN;
@@ -3235,13 +3292,15 @@ failed:
     return ENSMEM;
 }
 
-static BOOL cancel_wait_ready(const KERNEL_TASK *task)
+static BOOL cancel_wait_ready(KERNEL_TASK *task)
 {
 #if CONF_WITH_MULTITHREADING
-    /* A carrier hosting a nested execution is not at its own PROCESS's
-     * boundary: the request stays latched until that launcher has returned. */
-    return !task->nested && task->cancel_boundary && !task->cancel_delivering &&
-        task->execution.cpu.pd == task->program && kproc_group_status(task->process, NULL);
+    KTHREAD *thread;
+    if (!task->cancel_boundary || *owner_cancel_delivering(task)) return FALSE;
+    /* A blocked continuation belongs to its innermost active owner.
+     * Cancellation of an enclosing PROCESS stays latched for its own return. */
+    thread = owner_thread(task, task->execution.cpu.pd);
+    return thread && kproc_group_status(kthread_process(thread), NULL);
 #else
     UNUSED(task);
     return FALSE;
@@ -3326,6 +3385,9 @@ static void scheduler_root_entry(void)
             if (task->state == TASK_DEFERRED) continue;
             if (task->state == TASK_BLOCKED &&
                 !(task->observation.source && ksched_sequence_changed(&task->observation)) &&
+#if CONF_WITH_SIGNALS
+                !ksignal_pending(task->signal_waiter) &&
+#endif
                 !task->ready(task->argument) && !cancel_wait_ready(task)) continue;
             scheduler.next = task->next_task ? task->next_task : scheduler.tasks;
             cpu_claim_task(task);

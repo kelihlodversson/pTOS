@@ -843,6 +843,11 @@ if grep -q '^#define CONF_WITH_FPIPE 1' "$top/obj/autoconf.h" &&
     record "native Fpipe" FAIL "configured pipe ownership and blocking probe did not pass"
 fi
 
+if grep -q '^#define CONF_WITH_SIGNALS 1' "$top/obj/autoconf.h" &&
+   ! grep -aq 'native MiNT signal masks, delivery and return: PASS' "$suite_log"; then
+    record "native MiNT signals" FAIL "configured signal delivery probe did not pass"
+fi
+
 # Generation publication in the check-to-block window must reject sleeping.
 if grep -q '^#define CONF_WITH_EXIT_HANDOFF_TEST 1' "$top/obj/autoconf.h" &&
    grep -q '^#define CONF_WITH_MULTITHREADING 1' "$top/obj/autoconf.h" &&

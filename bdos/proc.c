@@ -22,6 +22,7 @@
 #include "mem.h"
 #include "proc.h"
 #include "kproc.h"
+#include "ksignal.h"
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
@@ -1635,7 +1636,8 @@ LONG proc_create_clone_process(KPROC *source, UWORD resources, KPROC **result)
     process = kproc_retain(p); /* freshly created lookup: exactly one ref */
     if (!process) panic("clone factory: missing new identity");
     if (clone_factory_injected(3)) goto record_failed;
-    if (!kproc_clone_inherit_identity(process, source)) { error = EACCDN; goto record_failed; }
+    error = kproc_clone_inherit_identity(process, source);
+    if (error != E_OK) goto record_failed;
     if (resources & PROC_CLONE_COPY_STANDARD_HANDLES) {
         error = init_pd_standard_files_from(p, parent, FALSE);
         if (error != E_OK) goto record_failed;
@@ -2167,7 +2169,11 @@ void xterm(UWORD rc)
 #endif
 
 #if CONF_WITH_MULTITHREADING
-    if (!thread || kproc_thread_is_sole(kthread_process(thread), thread))
+    if (!thread || (kproc_thread_is_sole(kthread_process(thread), thread)
+#if CONF_WITH_SIGNALS
+                    && !kproc_signal_killed(kthread_process(thread))
+#endif
+                   ))
 #endif
     {
         userterm = (PFVOID)Setexc(0x102, (long)-1L);

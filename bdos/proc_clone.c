@@ -7,6 +7,7 @@
 #include "kaspace.h"
 #include "procmem.h"
 #include "kthread.h"
+#include "ksignal.h"
 #include "proc_clone.h"
 #include "syscall_return.h"
 #include "process_observer.h"
@@ -269,6 +270,16 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         kthread_prepare(kproc_live_pd(tx->process), tx->space) :
         kthread_construct_identity(tx->process, tx->space);
     if (!tx->thread || (args->process_policy != PROC_CLONE_LOADED_PROCESS && injected(4))) goto failed;
+#if CONF_WITH_SIGNALS
+    /* Shared-VM Pexec starts a new image. Only ignored dispositions survive. */
+    if (loaded_shared)
+        kproc_signals(tx->process)->ignored = kproc_signals(tx->source)->ignored;
+    {
+        KTHREAD *caller = ksched_exit_thread(run);
+        if (caller && tx->source == kthread_process(caller))
+            kthread_signals(tx->thread)->mask = kthread_signals(caller)->mask;
+    }
+#endif
     *transaction = tx; /* the only publication during prepare */
     return E_OK;
 failed:
@@ -597,6 +608,7 @@ static LONG public_back_range(KASPACE *space, VADDR address, ULONG bytes, UWORD 
 #if CONF_WITH_SAVED_RETURN
 LONG proc_clone_prepare_saved_return(PROC_CLONE_TRANSACTION *tx, const SYSCALL_RETURN *saved)
 {
+    LONG error;
     if (!tx || !saved || tx->startup || tx->policy != PROC_CLONE_NEW_PROCESS ||
         saved->space != tx->source_space || saved->owner != ksched_exit_thread(run) ||
         kthread_process(saved->owner) != tx->source ||
@@ -604,9 +616,15 @@ LONG proc_clone_prepare_saved_return(PROC_CLONE_TRANSACTION *tx, const SYSCALL_R
         !kproc_thread_is_sole(tx->source, saved->owner)) return EACCDN;
 #if CONF_WITH_PRIVATE_CLONE
     if (tx->space != tx->source_space)
-        return thread_startup_prepare_cloned_return(tx->source_space, tx->space, saved, &tx->startup);
+        error = thread_startup_prepare_cloned_return(tx->source_space, tx->space, saved, &tx->startup);
+    else
 #endif
-    return thread_startup_prepare_saved_return(tx->space, saved, &tx->startup);
+        error = thread_startup_prepare_saved_return(tx->space, saved, &tx->startup);
+#if CONF_WITH_SIGNALS
+    if (!error)
+        error = ksignal_clone_return(saved->owner, tx->thread);
+#endif
+    return error;
 }
 #if CONF_WITH_FORK_RETURN_TEST || CONF_WITH_FORK
 /* Timer return capture also selects SAVED_RETURN. It does not use the

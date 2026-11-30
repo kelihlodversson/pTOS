@@ -37,6 +37,7 @@
 #define NESTED_EINVFN   (-32L)
 #define NESTED_ENSMEM   (-39L)
 #define NESTED_CHILD    "C:\\NESTCH.TOS"
+#define NESTED_SIGNAL_PID "C:\\NESTSIG.PID"
 
 static inline long nested_trap2(short number, long first, long second)
 {

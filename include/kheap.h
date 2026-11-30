@@ -53,6 +53,11 @@ typedef struct {
 
 void kheap_stats(KHEAP_STATS *stats);
 
+#if ARCH_X86_64 && CONF_WITH_EXEC_HANDOFF_TEST
+#include "exec_handoff_test.h"
+void kheap_handoff_test_state(EXEC_HANDOFF_HEAP_STATE *state);
+#endif
+
 #endif /* CONF_WITH_KHEAP */
 
 #endif /* KHEAP_H */
