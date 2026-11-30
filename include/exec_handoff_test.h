@@ -4,6 +4,15 @@
 #include <stdint.h>
 #define EXEC_HANDOFF_RUN   0xc9700200UL /* CLONE_ARGS, zero flags/outputs/TLS */
 #define EXEC_HANDOFF_QUERY 0xc9700300UL
+#define EXEC_HANDOFF_HEAP_QUERY 0xc9700301UL
+#define EXEC_HANDOFF_SLAB_CLASSES 6
+typedef struct {
+    uint32_t pages, blocks;
+} EXEC_HANDOFF_SLAB_STATS;
+typedef struct {
+    uint32_t pages;
+    EXEC_HANDOFF_SLAB_STATS slab[EXEC_HANDOFF_SLAB_CLASSES];
+} EXEC_HANDOFF_HEAP_STATE;
 #define EXEC_HANDOFF_FAILURES 11
 typedef struct {
     uint32_t process[2], execution[2], root[2];

@@ -65,6 +65,17 @@ static const UWORD class_size[] = { 64, 128, 256, 512, 1024, 2048 };
 
 static struct slab *partial[NUM_CLASSES];
 static KHEAP_STATS stats;
+#if CONF_WITH_EXEC_HANDOFF_TEST
+static EXEC_HANDOFF_HEAP_STATE handoff_heap;
+typedef char handoff_slab_classes[(NUM_CLASSES == EXEC_HANDOFF_SLAB_CLASSES) ? 1 : -1];
+
+void kheap_handoff_test_state(EXEC_HANDOFF_HEAP_STATE *state)
+{
+    *state = handoff_heap;
+    state->pages = stats.pages;
+}
+#endif
+
 
 static void *phys_to_virt(UQUAD phys)
 {
@@ -108,6 +119,9 @@ static struct slab *new_slab(UWORD cls)
     if (!s)
         return NULL;
     memset(s, 0, PAGE);
+#if CONF_WITH_EXEC_HANDOFF_TEST
+    handoff_heap.slab[cls].pages++;
+#endif
     s->magic = SLAB_MAGIC;
     s->a = cls;
     n = (PAGE - SLAB_HDR_PAD) / size;
@@ -170,6 +184,9 @@ void *kalloc(ULONG size)
     b->next = NULL;
     memset(b + 1, 0, class_size[cls] - BLOCK_HDR);
     stats.live_blocks++;
+#if CONF_WITH_EXEC_HANDOFF_TEST
+    handoff_heap.slab[cls].blocks++;
+#endif
     return b + 1;
 }
 
@@ -220,6 +237,9 @@ void kfree(void *p)
     }
     s->free = b;
     stats.live_blocks--;
+#if CONF_WITH_EXEC_HANDOFF_TEST
+    handoff_heap.slab[cls].blocks--;
+#endif
 
     if (--s->used == 0) {           /* empty: hand the page back */
         struct slab **link;
@@ -229,6 +249,9 @@ void kfree(void *p)
                 *link = s->next;
                 break;
             }
+#if CONF_WITH_EXEC_HANDOFF_TEST
+        handoff_heap.slab[cls].pages--;
+#endif
         release_page(s, 1);
     }
 }

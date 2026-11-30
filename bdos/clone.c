@@ -12,6 +12,7 @@
 #if CONF_WITH_EXEC_HANDOFF_TEST
 #include "exec_handoff.h"
 #include "exec_handoff_test.h"
+#include "kheap.h"
 #endif
 #if CONF_WITH_MULTITHREADING
 #include "proc_clone.h"
@@ -451,6 +452,16 @@ long xclone(uint64_t address, uint64_t size)
 #endif
 #if CONF_WITH_EXEC_HANDOFF_TEST
     if (size == EXEC_HANDOFF_QUERY) return ksched_exec_handoff_query((VADDR)address);
+#if ARCH_X86_64
+    if (size == EXEC_HANDOFF_HEAP_QUERY) {
+        EXEC_HANDOFF_HEAP_STATE state;
+
+        if (address >= USER_VA_LIMIT)
+            return EIMBA;
+        kheap_handoff_test_state(&state);
+        return kproc_copy_to_user_resident((VADDR)address, &state, sizeof(state)) ? E_OK : EIMBA;
+    }
+#endif
     if (size >= EXEC_HANDOFF_RUN && size <= EXEC_HANDOFF_RUN + EXEC_HANDOFF_FAILURES) {
         CLONE_ARGS args;
         THREAD_STARTUP_ARGS startup;
