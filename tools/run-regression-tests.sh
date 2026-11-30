@@ -838,6 +838,11 @@ if grep -q '^#define CONF_WITH_FPOLL_TIME64 1' "$top/obj/autoconf.h" &&
     record "native Fpoll_time64" FAIL "configured descriptor and deadline probe did not pass"
 fi
 
+if grep -q '^#define CONF_WITH_FPIPE 1' "$top/obj/autoconf.h" &&
+   ! grep -aq 'native Fpipe blocking, ownership and readiness: PASS' "$suite_log"; then
+    record "native Fpipe" FAIL "configured pipe ownership and blocking probe did not pass"
+fi
+
 # Generation publication in the check-to-block window must reject sleeping.
 if grep -q '^#define CONF_WITH_EXIT_HANDOFF_TEST 1' "$top/obj/autoconf.h" &&
    grep -q '^#define CONF_WITH_MULTITHREADING 1' "$top/obj/autoconf.h" &&

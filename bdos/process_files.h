@@ -63,6 +63,11 @@ LONG process_files_poll_pin(const PROCESS_FILES *, WORD descriptor, UQUAD expect
 #endif
 LONG process_files_open_begin(PD *,WORD backend);
 LONG process_files_open_end(PD *,WORD descriptor,WORD backend);
+#if CONF_WITH_FPIPE
+struct kproc_user_copy;
+/* Both new backends belong to the caller until the resident copy succeeds. */
+LONG process_files_open_pair(PD *,const WORD backend[2],struct kproc_user_copy *);
+#endif
 LONG process_files_bind_bios(PD *,WORD descriptor,WORD bios);
 LONG process_files_force_bios(PD *,WORD descriptor,WORD bios);
 LONG process_files_duplicate(PD *source,WORD descriptor,PD *target,WORD destination);

@@ -59,6 +59,11 @@ void xfs_search_close(struct kproc *,struct dta_info *);
 
 LONG xfs_handle_read(const struct fs_handle *handle, LONG len, UBYTE *buf);
 LONG xfs_handle_write(const struct fs_handle *handle, LONG len, const UBYTE *buf);
+#if CONF_WITH_FPIPE
+LONG xfs_handle_user_transfer(const struct fs_handle *, BOOL write, LONG len, void *buf);
+LONG xfs_read_console_line(WORD descriptor, UBYTE *output, unsigned limit);
+UWORD xfs_handle_status_flags(const struct fs_handle *);
+#endif
 #if CONF_WITH_USER_ASPACE
 LONG xfs_handle_ioctl(const struct fs_handle *handle, UWORD command, void *arg, ULONG size);
 LONG xfs_handle_user_ioctl(const struct fs_handle *handle, UWORD command, UQUAD arg);

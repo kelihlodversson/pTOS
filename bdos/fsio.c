@@ -463,7 +463,7 @@ long ixlseek(OFD *p,long n)
  *   bios()
  */
 
-long xread(WORD h, long len, void *ubufr)
+static long read_handle(WORD h, long len, void *ubufr, BOOL user)
 {
     FS_HANDLE handle;
     LONG error = fs_handle_lookup(h, &handle);
@@ -483,12 +483,29 @@ long xread(WORD h, long len, void *ubufr)
         return cgets(dev, (int)len, ubufr);
     }
 #if CONF_WITH_XFS
-    if (handle.slot->f_xfs)
-        return xfs_handle_read(&handle, len, ubufr);
+    if (handle.slot->f_xfs) {
+#if CONF_WITH_FPIPE
+        if (user)
+            return xfs_handle_user_transfer(&handle, FALSE, len, ubufr);
 #endif
+        return xfs_handle_read(&handle, len, ubufr);
+    }
+#endif
+    UNUSED(user);
     return ixread(handle.slot->f_ofd, len, ubufr);
 }
 
+long xread(WORD h, long len, void *ubufr)
+{
+    return read_handle(h, len, ubufr, FALSE);
+}
+
+#if CONF_WITH_FPIPE
+long xread_user(WORD h, long len, void *buf)
+{
+    return read_handle(h, len, buf, TRUE);
+}
+#endif
 
 /*
  * ixgetfcb - get ptr to FCB in directory buffer
@@ -575,7 +592,7 @@ long ixread(OFD *p, long len, void *ubufr)
  *   bios()
  */
 
-long xwrite(WORD h, long len, void *ubufr)
+static long write_handle(WORD h, long len, void *ubufr, BOOL user)
 {
     FS_HANDLE handle;
     LONG error = fs_handle_lookup(h, &handle);
@@ -597,13 +614,30 @@ long xwrite(WORD h, long len, void *ubufr)
         return n < len ? n : len;
     }
 #if CONF_WITH_XFS
-    if (handle.slot->f_xfs)
-        return xfs_handle_write(&handle, len, ubufr);
+    if (handle.slot->f_xfs) {
+#if CONF_WITH_FPIPE
+        if (user)
+            return xfs_handle_user_transfer(&handle, TRUE, len, ubufr);
 #endif
+        return xfs_handle_write(&handle, len, ubufr);
+    }
+#endif
+    UNUSED(user);
     /* A FAT write to an existing file opened read-only is TOS compatible. */
     return ixwrite(handle.slot->f_ofd, len, ubufr);
 }
 
+long xwrite(WORD h, long len, void *ubufr)
+{
+    return write_handle(h, len, ubufr, FALSE);
+}
+
+#if CONF_WITH_FPIPE
+long xwrite_user(WORD h, long len, void *buf)
+{
+    return write_handle(h, len, buf, TRUE);
+}
+#endif
 /*
  *  ixwrite -
  */

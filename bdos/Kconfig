@@ -70,6 +70,12 @@ config CONF_WITH_FPOLL_TIME64
       poll engine needs the 512 KB ROM format, also used by the full
       native 68030 scheduler test profile.
 
+config CONF_WITH_FPIPE
+    def_bool CONF_WITH_XFS && CONF_WITH_FPOLL_TIME64
+    help
+      Enable FreeMiNT-compatible anonymous pipes on the XFS descriptor
+      and native scheduler infrastructure.
+
 config CONF_WITH_PRIVATE_CLONE
     def_bool CONF_WITH_FORK || (CONF_WITH_PRIVATE_CLONE_TEST && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
     help

@@ -89,6 +89,39 @@ static UWORD xfs_flags(const struct ptos_xfs_mount *mount)
     return xfs_extension_flags(mount->extensions);
 }
 
+BOOL xfs_concurrent_io(const XFS_FILE *description)
+{
+    return (xfs_extension_flags(description->extensions) &
+            (PTOS_XFS_STREAM_IO | PTOS_XFS_CONCURRENT_IO)) ==
+           (PTOS_XFS_STREAM_IO | PTOS_XFS_CONCURRENT_IO);
+}
+
+#if CONF_WITH_FPIPE
+BOOL xfs_has_user_transfer(const XFS_FILE *description)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+
+    return XFS_HAS(ext, user_transfer) && ext->user_transfer;
+}
+
+LONG xfs_user_transfer(XFS_FILE *description, BOOL write, const void *buf, LONG len)
+{
+    FILEPTR *file = &description->fp;
+    UWORD mode = file->flags & MODE_FAC;
+    uintptr_t address = (uintptr_t)buf;
+    long result;
+
+    if (mode == (write ? RO_MODE : WO_MODE))
+        return EACCDN;
+    if (len < 0)
+        return ERANGE;
+    if (len && (!address || address > UINT32_MAX || (ULONG)len - 1 > UINT32_MAX - address))
+        return EIMBA;
+    result = description->extensions->user_transfer(file, write, (ULONG)address, len);
+    return result > len ? EGENRL : xfs_result(result);
+}
+#endif
+
 fcookie *ptos_xfs_dir_cookie(const XFS_DIRREF *ref)
 {
     return &ref->directory->dir.fc;

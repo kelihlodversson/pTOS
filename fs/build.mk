@@ -5,6 +5,7 @@
 #
 obj-y += fatfs.o
 obj-$(CONF_WITH_XFS) += xfs_namespace.o xfs.o
+obj-$(CONF_WITH_FPIPE) += pipe_xfs.o
 ifeq ($(CONF_WITH_XFS),y)
 obj-$(CONF_WITH_MFASTCALL) += xfs_abi.o
 endif

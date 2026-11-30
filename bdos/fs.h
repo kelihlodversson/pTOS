@@ -643,6 +643,10 @@ long xread(WORD h, long len, void *ubufr);
 long ixread(OFD *p, long len, void *ubufr);
 
 long xwrite(WORD h, long len, void *ubufr);
+#if CONF_WITH_FPIPE
+long xread_user(WORD h, long len, void *buf);
+long xwrite_user(WORD h, long len, void *buf);
+#endif
 long ixwrite(OFD *p, long len, void *ubufr);
 
 /*

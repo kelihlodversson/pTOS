@@ -1,0 +1,56 @@
+Anonymous GEMDOS pipes
+======================
+
+Fpipe (trap #1 function 0x100) takes a pointer to two writable WORDs.
+It returns zero and stores the read descriptor first and the write
+descriptor second. An unsuccessful creation leaves both words and the
+descriptor table unchanged. The existing libcmini Fpipe binding works for
+both packed m68k frames and native ARM and x32 calls.
+
+The endpoints are PROCESS-local descriptors in the existing XFS and SFT
+ownership model. Fdup accepts either endpoint in a managed PROCESS.
+Fforce redirects standard handles to them. The normal PROCESS descriptor
+inheritance rules apply, and the descriptors survive image replacement.
+Closing one alias leaves its endpoint open while other references exist.
+
+Fread blocks on an empty pipe while a writer exists. After the last writer
+closes, readers drain existing bytes and then get EOF (zero). Fwrite waits
+for space while a reader exists and returns EPIPE (-81) after the last
+reader closes. An in-progress write can return a positive partial count.
+pTOS has no SIGPIPE delivery. Fseek returns the GEMDOS illegal seek error
+(-6). The ring holds 4096 bytes and blocking writes of up to 1024 bytes
+are contiguous in FIFO order with respect to competing writers.
+
+Fcntl F_GETFL and F_SETFL expose the endpoint access mode and the shared
+O_NDELAY bit (0x0100). A nonblocking transfer returns EAGAIN (-326) if it
+would block without moving any bytes. Writes may be short if there is
+some space. FIONREAD and FIONWRITE report readable bytes or writable
+space for the appropriate end. At terminal EOF or a broken pipe they
+report FreeMiNT's UNLIMITED (0x7fffffff), since the next operation can
+complete immediately. No out-of-band data is available.
+
+Fpoll_time64 reports readability for data or EOF, POLLHUP on the read end
+after its last writer closes, and POLLERR on the writer after its last
+reader closes. Classic m68k Fpoll and Fselect use the same readiness
+provider. Pipe operations that would have to block outside a scheduler
+wait boundary return EAGAIN.
+
+The XFS open transaction stages both SFT slots and descriptor generations
+before copying out the pair from a resident checked user lease. It commits
+both bindings before any other execution can observe the table. An I/O
+operation retains the original open description and a bounded user buffer
+lease across sleeps. Cancellation unwinds both before group retirement.
+Pipe state changes wake waiters through the scheduler and poll generations.
+The readiness query does not allocate, access user memory, or consume bytes.
+
+CONF_WITH_FPIPE is derived from XFS and native descriptor polling support.
+Legacy direct-FAT and scheduler-disabled images return EINVFN for Fpipe.
+The implementation supplies anonymous pipes. Named pipes and other
+FreeMiNT IPC facilities are outside this interface.
+
+References
+----------
+
+https://github.com/freemint/freemint/blob/master/doc/programmer/man/man2/Fpipe.2
+https://github.com/freemint/freemint/blob/master/sys/ipc_socket.c
+https://github.com/freemint/freemint/blob/master/sys/ipc_unix_stream.c
