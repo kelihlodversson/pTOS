@@ -246,8 +246,11 @@ void xfs_release_directory(XFS_DIRREF *ref)
 static LONG xfs_stat(fcookie *fc, const struct ptos_xfs_extensions *ext, XFS_DOS_ATTR *out)
 {
     XATTR attr;
-    LONG rc = xfs_result(fc->fs->getxattr(fc, &attr));
+    LONG rc;
 
+    if (!fc->fs || !fc->fs->getxattr)
+        return EINVFN;
+    rc = xfs_result(fc->fs->getxattr(fc, &attr));
     if (rc < 0)
         return rc;
     if (attr.size < 0 && (sizeof(long) > sizeof(ULONG) ||

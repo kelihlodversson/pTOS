@@ -3,6 +3,7 @@
 #include "../../include/pclone.h"
 #include "../../include/fpoll_abi.h"
 #include "../../include/threadcalls.h"
+#include "../../include/wait_admission_test.h"
 #include "../../include/shared_pexec_test.h"
 #include "../../include/mman.h"
 #include <mint/osbind.h>
@@ -1110,11 +1111,9 @@ static void group_ready_bit(long bit)
 #endif
 }
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
-#define WAIT_ADMISSION_TEST 0xc713c103UL
-
 static long wait_admission(long tid)
 {
-    return pclone_trap((void *)(uintptr_t)tid,WAIT_ADMISSION_TEST);
+    return pclone_trap((void *)(uintptr_t)tid,KSCHED_TEST_WAIT_ADMISSION);
 }
 #endif
 #if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
@@ -1424,14 +1423,13 @@ static struct {
 static const unsigned char stream_group_packet[16]={0x61,0x72,0x34,0x85};
 
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
-#define RAW_WAIT_ADMISSION_TEST 0xc713c104UL
 enum { RAW_WAIT_ADMITTED=1, RAW_WAIT_GROUP_EXIT };
 
 static int stream_wait_admitted(long tid,int expected)
 {
     ULONG start=(ULONG)Ssystem(S_GETLVAL,0x4baL,0L);
     do {
-        long state=pclone_trap((void *)(uintptr_t)tid,RAW_WAIT_ADMISSION_TEST);
+        long state=pclone_trap((void *)(uintptr_t)tid,KSCHED_TEST_RAW_WAIT_ADMISSION);
         if (state==expected) return 1;
         if (state<0 || native_stream.error) return 0;
         (void)Syield();

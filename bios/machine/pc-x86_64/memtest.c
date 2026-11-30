@@ -920,6 +920,45 @@ static PD *new_basepage(void)
     return (rc > 0) ? (PD *)(uintptr_t)rc : NULL;
 }
 
+#if CONF_WITH_XFS
+static void test_xfs_cwd_inheritance(void)
+{
+    static const char path[] = "\\MEMCWD";
+    int before = failures;
+    LONG result;
+
+    result = Dcreate(path);
+    CHECK(result == E_OK, "create non-root XFS CWD fixture");
+    if (result != E_OK)
+        return;
+
+    result = Dsetpath(path);
+    CHECK(result == E_OK, "set non-root XFS CWD");
+    if (result == E_OK) {
+        SNAP s;
+        PD *pd;
+
+        snap(&s);
+        CHECK(s.dir_refs == 1, "boot process holds one XFS CWD reference");
+        pd = new_basepage();
+        if (pd) {
+            void *env = USERPTR_TO_PTR(pd->p_env);
+
+            CHECK(dir_refs() == s.dir_refs + 1 &&
+                  xfs_cwd_reference_count(pd) == s.dir_refs + 1,
+                  "new basepage inherits the non-root XFS CWD reference");
+            CHECK(Mfree(pd) == E_OK, "free abandoned XFS basepage");
+            CHECK(Mfree(env) == E_OK, "free abandoned XFS environment");
+        }
+        same(&s, "abandoned XFS basepage releases its CWD and allocations");
+        CHECK(Dsetpath("\\") == E_OK && !dir_refs(), "XFS root drops the explicit CWD reference");
+    }
+    CHECK(Ddelete(path) == E_OK, "remove non-root XFS CWD fixture");
+    if (before == failures)
+        kcprintf("native XFS non-root basepage CWD inheritance and retirement: PASS\n");
+}
+#endif
+
 /* ---- isolated address spaces (#401) -------------------------------- */
 
 #define ISO_VA 0x400000ULL      /* where the linked-in x32 images live */
@@ -4889,6 +4928,7 @@ static void test_lifecycle(void)
     CHECK(i == LIFECYCLES, "abandoned basepage cycles");
     same(&s, "abandoned basepages");
 
+#if !CONF_WITH_XFS
     /* an abandoned basepage gives back the directory references it inherited
      * (init_pd_files() took them), exactly once */
     {
@@ -4909,6 +4949,7 @@ static void test_lifecycle(void)
             }
         }
     }
+#endif
 
     /* Ptermres with an unlaunched child basepage: its record goes, the
      * allocations stay (kept resident), nothing is left to leak later */
@@ -7002,15 +7043,10 @@ void x86_64_memtest_run(void)
 
     failures = 0;
 
-    /* Give the boot process a current-directory reference, so that every
-     * basepage created below inherits (and must give back) a real one;
-     * without it the reference checks would be vacuous. */
 #if CONF_WITH_XFS
-    if (Dsetpath("\\GEMSYS") == E_OK) {
-        CHECK(dir_refs() > 0, "boot process holds an XFS directory reference");
-        CHECK(Dsetpath("\\") == E_OK && !dir_refs(), "XFS root drops the explicit CWD reference");
-    }
+    test_xfs_cwd_inheritance();
 #else
+    /* Give the boot process a directory reference for the FAT lifecycle tests. */
     if (Dsetpath("\\") == 0)
         CHECK(dir_refs() > 0, "boot process holds a directory reference");
 #endif

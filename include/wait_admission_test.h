@@ -1,0 +1,8 @@
+#ifndef WAIT_ADMISSION_TEST_H
+#define WAIT_ADMISSION_TEST_H
+
+/* Private Pclone selectors enabled by CONF_WITH_CUIS_WAIT_TEST. */
+#define KSCHED_TEST_WAIT_ADMISSION 0xc713c103UL
+#define KSCHED_TEST_RAW_WAIT_ADMISSION 0xc713c104UL
+
+#endif

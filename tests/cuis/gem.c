@@ -1,4 +1,5 @@
 #include "../x32_probe/exec.h"
+#include "autoconf.h"
 /* Standard GEM source calls, with raw process/queue probes kept test-only. */
 #include <gem.h>
 #include "cuis.h"
@@ -29,13 +30,35 @@ static LONG raw(ULONG cls, ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e
 #include "fpoll_abi.h"
 #include "pclone.h"
 #include "threadcalls.h"
+#include "wait_admission_test.h"
 
 typedef enum { PEER_FOREIGN, PEER_ARM, PEER_REPLACE } ENDPOINT_ACTION;
 typedef struct {
     LONG fd;
     ENDPOINT_ACTION action;
     UQUAD generation;
+#if CONF_WITH_CUIS_WAIT_TEST
+    LONG poller;
+#endif
 } ENDPOINT_PEER;
+
+#if CONF_WITH_CUIS_WAIT_TEST
+static int endpoint_poll_admitted(LONG tid)
+{
+    ULONG start = (ULONG)PROC(0x154,10,0x4ba,0,0); /* Ssystem(S_GETLVAL, hz_200) */
+    LONG state;
+
+    /* Before the peer exits or the poll fails, the parent's sole eligible
+     * blocked operation is Fpoll_time64, after pinning its input bindings. */
+    do {
+        state = PROC(GEMDOS_PCLONE,tid,KSCHED_TEST_WAIT_ADMISSION,0,0);
+        if (state)
+            return state == 1;
+        PROC(0xff,0,0,0,0); /* Syield */
+    } while ((ULONG)((ULONG)PROC(0x154,10,0x4ba,0,0) - start) < 200);
+    return 0;
+}
+#endif
 
 static void endpoint_peer(void *arg)
 {
@@ -49,8 +72,12 @@ static void endpoint_peer(void *arg)
         request.minimum = 1;
         status = PROC(0x104,peer->fd,(uintptr_t)&request,CUIS_FD_ARM,0);
         peer->generation = request.generation;
+#if CONF_WITH_CUIS_WAIT_TEST
     } else if (peer->action == PEER_REPLACE) {
-        status = PROC(0x3e,peer->fd,0,0,0) == 0 && PROC(0x45,1,0,0,0) == peer->fd ? 0 : 1;
+        status = (endpoint_poll_admitted(peer->poller) &&
+                  PROC(0x3e,peer->fd,0,0,0) == 0 &&
+                  PROC(0x45,1,0,0,0) == peer->fd) ? 0 : 1;
+#endif
     } else {
         CUIS_POLL_RESULT record;
         PTOS_POLLFD fd = {peer->fd,PTOS_POLLIN,0};
@@ -65,23 +92,35 @@ static int endpoint_peer_checks(LONG fd, UQUAD generation, ENDPOINT_ACTION actio
 {
     struct ptos_clone_args args = {0};
     uintptr_t stack = PROC(0x48,8192,0,0,0);
-    ENDPOINT_PEER peer = {fd,action,generation};
+    ENDPOINT_PEER peer = {.fd=fd, .action=action, .generation=generation};
     LONG tid = 0, result;
+    ULONG status = 1;
 
     GEM_TEST_CHECK((LONG)stack > 0);
+#if CONF_WITH_CUIS_WAIT_TEST
+    if (action == PEER_REPLACE) {
+        peer.poller = PROC(GEMDOS_PCLONE,0,KSCHED_TEST_WAIT_ADMISSION,0,0);
+        GEM_TEST_CHECK(peer.poller > 0);
+    }
+#endif
     args.flags = CLONE_VM | CLONE_SAME_PROCESS;
     args.entry = endpoint_peer; args.argument = &peer;
     args.stack_base = (void *)stack; args.stack_size = 8192;
     args.child_tid = &tid;
     result = PROC(GEMDOS_PCLONE,(uintptr_t)&args,sizeof(args),0,0);
     GEM_TEST_CHECK(result > 0 && tid > 0);
+#if CONF_WITH_CUIS_WAIT_TEST
     if (action == PEER_REPLACE) {
         PTOS_POLLFD pollfd = {fd,PTOS_POLLIN,0};
-        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0,1000) == 1 &&
+
+        /* Give the sibling a turn before Fpoll_time64 publishes its wait. */
+        PROC(0xff,0,0,0,0); /* Syield */
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0,2000) == 1 &&
                        pollfd.revents == PTOS_POLLNVAL);
     }
-    GEM_TEST_CHECK(PROC(GEMDOS_PTHJOIN,tid,0,0,0) == 0);
-    GEM_TEST_CHECK(PROC(0x49,stack,0,0,0) == 0 && peer.generation);
+#endif
+    GEM_TEST_CHECK(PROC(GEMDOS_PTHJOIN,tid,(uintptr_t)&status,0,0) == 0);
+    GEM_TEST_CHECK(PROC(0x49,stack,0,0,0) == 0 && status == 0 && peer.generation);
     return 0;
 }
 
@@ -92,11 +131,17 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record;
     PTOS_POLLFD pollfds[3];
+    UWORD datime[2] = {0x1234,0x5678};
     UQUAD stale;
     BYTE input[] = {1,2,3}, output[3];
     static const char marker[] = "native x32 CUIS descriptor ARM/poll/COMMIT/retirement: PASS\r\n";
+#if CONF_WITH_CUIS_WAIT_TEST
+    static const char replaced[] = "native x32 CUIS admitted poll rejects replaced descriptor: PASS\r\n";
+#endif
 
     GEM_TEST_CHECK(fd >= 0 && other >= 0 && fd != other);
+    GEM_TEST_CHECK(PROC(0x57,(uintptr_t)datime,other,0,0) == EINVFN &&
+                   datime[0] == 0x1234 && datime[1] == 0x5678);
     GEM_TEST_CHECK(PROC(0x45,other,0,0,0) < 0 && PROC(0x46,0,other,0,0) < 0);
 
     request.size = sizeof(request);
@@ -151,6 +196,7 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record) &&
                    record.generation == request.generation && record.events == CUIS_READY_TIMER);
 
+#if CONF_WITH_CUIS_WAIT_TEST
     /* A sibling invalidates this pinned binding and reuses its number while
      * the registering THREAD is blocked in Fpoll_time64. */
     request.generation = request.initial_events = 0;
@@ -160,6 +206,8 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
         int error = endpoint_peer_checks(other,request.generation,PEER_REPLACE);
         if (error) return error;
     }
+    ptos_write(1,replaced,sizeof(replaced)-1);
+#endif
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_RELEASE,0,0,0,0) == 0);
     GEM_TEST_CHECK(PROC(0x3e,other,0,0,0) == 0);
 

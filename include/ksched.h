@@ -164,8 +164,7 @@ KSCHED_WAIT_RESULT ksched_wait_cancelable_observed(BOOL (*ready)(void *), void *
 #endif
 BOOL ksched_wait_ready(BOOL (*ready)(void *), void *argument);
 #if CONF_WITH_CUIS_WAIT_TEST
-#define KSCHED_TEST_WAIT_ADMISSION 0xc713c103UL
-#define KSCHED_TEST_RAW_WAIT_ADMISSION 0xc713c104UL
+#include "wait_admission_test.h"
 /* Zero TID returns the caller's TID. For a raw wait, 2 also witnesses group exit. */
 LONG ksched_test_wait_admission(ULONG tid, BOOL raw);
 #endif
