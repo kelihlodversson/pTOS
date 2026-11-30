@@ -41,7 +41,7 @@ static void test_signal_poll(void *stack, long pid)
     char byte;
 
     if (Fpipe(signal_pipe_fds)) {
-        ptest_fail("prepare the signal and poll readiness fixture");
+        ptest_assert_msg(0, "prepare the signal and poll readiness fixture");
         return;
     }
     fd.fd = signal_pipe_fds[0];
@@ -56,7 +56,7 @@ static void test_signal_poll(void *stack, long pid)
                          caught_signals == 1,
                          "poll readiness preserves pending signal delivery");
     } else {
-        ptest_fail("launch an independent signal and poll producer");
+        ptest_assert_msg(0, "launch an independent signal and poll producer");
     }
     Fclose(signal_pipe_fds[0]);
     Fclose(signal_pipe_fds[1]);
@@ -113,7 +113,7 @@ static void test_signal_kill(void)
         ptest_assert_msg(status == expected,
                          "SIGKILL reaches a compute-only preempted process without another syscall");
     } else {
-        ptest_fail("launch the compute-only signal target");
+        ptest_assert_msg(0, "launch the compute-only signal target");
     }
     ptest_assert_msg(Mfree((void *)stack) == 0, "release the killed process's stack");
 }
@@ -144,7 +144,7 @@ static void test_lazy_signal_handler(long pid)
                              Psignal(MINT_SIGUSR2, MINT_SIG_DFL) == mapping,
                              "deliver to a lazy executable mapping and restore the caller");
         } else {
-            ptest_fail("register a valid executable handler before first touch");
+            ptest_assert_msg(0, "register a valid executable handler before first touch");
         }
         ptest_assert_msg(clone_test_sys6(GEMDOS_MUNMAP, mapping, 4096, 0, 0, 0, 0) == 0,
                          "release the lazy handler mapping after return");
@@ -163,6 +163,7 @@ static void test_signals(void)
     long pid = Pgetpid();
     int failures = ptest_failures();
 
+    ptest_begin("MiNT signals");
     ptest_assert_msg(Pkill(pid, 0) == 0 && Pkill(pid, MINT_NSIG) == -64 &&
                      Pkill(pid, -1) == -64, "MiNT Pkill signal range and existence probe");
     ptest_assert_msg(trap_1_w(GEMDOS_PSIGRETURN) == -36,
@@ -211,13 +212,13 @@ static void test_signals(void)
                     ptest_assert_msg(Pwaitpid(child, 0, 0) == ((long)child << 16),
                                      "reap the signal-interrupted reader");
                 } else {
-                    ptest_fail("launch a signal-interruptible pipe reader");
+                    ptest_assert_msg(0, "launch a signal-interruptible pipe reader");
                 }
                 Fclose(signal_pipe_fds[0]);
                 if (signal_pipe_fds[1] >= 0)
                     Fclose(signal_pipe_fds[1]);
             } else {
-                ptest_fail("prepare the signal pipe reader");
+                ptest_assert_msg(0, "prepare the signal pipe reader");
             }
             test_signal_poll((void *)stack, pid);
             Psignal(MINT_SIGUSR1, MINT_SIG_DFL);
@@ -230,7 +231,7 @@ static void test_signals(void)
                 ptest_assert_msg(caught_signals == 1 && last_signal == MINT_SIGCHLD,
                                  "terminal PROCESS publication posts SIGCHLD to its parent");
             } else {
-                ptest_fail("launch the default SIGPIPE writer");
+                ptest_assert_msg(0, "launch the default SIGPIPE writer");
             }
             Psignal(MINT_SIGCHLD, MINT_SIG_DFL);
             ptest_assert_msg(Mfree((void *)stack) == 0,
