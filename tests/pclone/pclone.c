@@ -1097,7 +1097,7 @@ static const char group_env[2]={0,0};
 #endif
 static struct {
     volatile long mode, ready, requested, error, returned, peer_done, peer_go, child_go, child_done, atexit_calls;
-    volatile long session, window, wait_done, wait_armed, commit_allowed;
+    volatile long session, window, wait_done, wait_armed, resume_allowed;
     int anchored; /* modes 1/2: the Pexec(0) chain runs as anchors (#1015) */
     int32_t target, joiner, killer, nested, wait_child;
     unsigned char *stack[6];
@@ -1191,25 +1191,35 @@ static long native_poll_arm(long session, CUIS_POLL_REQUEST *request)
 
     if (fd<0) return fd;
     request->size=sizeof(*request);
+    request->session=(ULONG)session+1;
     result=Fcntl(fd,(long)(uintptr_t)request,CUIS_FD_ARM);
     return result<0?result:fd;
 }
 
-static long native_poll_finish(long fd, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
+static long native_poll_commit(long fd, const CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
 {
-    PTOS_POLLFD descriptor={fd,PTOS_POLLIN,0};
+    CUIS_POLL_COMMIT commit={request->generation,(uintptr_t)event};
+    long result=Fcntl(fd,(long)(uintptr_t)&commit,CUIS_FD_COMMIT);
+
+    return result==-37L?-36L:result;
+}
+
+static long native_poll_finish(long fd, const CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
+{
+    PTOS_BOUND_POLLFD descriptor={{fd,PTOS_POLLIN,0},request->binding};
     long result;
 
+    if (!request->binding || !request->generation) return -36L;
     if (!request->window_events && (request->events & CUIS_READY_TIMER) &&
         !request->milliseconds && !(request->initial_events & ~CUIS_READY_TIMER))
         (void)Syield();
     do {
-        result=trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,1,-1L,-1L);
-        if (result<=0 || descriptor.revents != PTOS_POLLIN) {
+        result=trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,PTOS_POLL_BINDINGS|1UL,-1L,-1L);
+        if (result<=0 || descriptor.pollfd.revents != PTOS_POLLIN) {
             if (result>=0) result=-36L;
             break;
         }
-        result=Fread(fd,sizeof(*event),event);
+        result=native_poll_commit(fd,request,event);
         if (result==sizeof(*event) && event->generation==request->generation)
             return event->events;
     } while (result==-326L);
@@ -1912,18 +1922,24 @@ static long group_cuis_wait(void)
     fd=native_poll_arm(group.session,&request);
     if (fd<0) return fd;
     if (group.mode==11) {
-        PTOS_POLLFD descriptor={fd,PTOS_POLLIN,0};
+        PTOS_BOUND_POLLFD descriptor={{fd,PTOS_POLLIN,0},request.binding};
 
-        if (trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,1,0,0)!=1 ||
-            descriptor.revents!=PTOS_POLLIN) return -1;
-        /* This case retires the endpoint between the poll and record read. */
+        if (trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,PTOS_POLL_BINDINGS|1UL,0,0)!=1 ||
+            descriptor.pollfd.revents!=PTOS_POLLIN) return -1;
+        /* This case retires the endpoint between the poll and commit. */
         group.wait_armed=1;
-        while (!group.commit_allowed && !group.error) (void)Syield();
-        return Fread(fd,sizeof(event),&event);
+        while (!group.resume_allowed && !group.error) (void)Syield();
+        return native_poll_commit(fd,&request,&event);
     }
     /* A runnable peer may preempt us before Fpoll. Publish only after ARM
      * owns the session and any retained window. */
     group.wait_armed=1;
+#if !(defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST))
+    /* Exercise retirement before the first poll when the test cannot
+     * observe a blocked scheduler wait. */
+    if (group.mode==10)
+        while (!group.resume_allowed && !group.error) (void)Syield();
+#endif
     return native_poll_finish(fd,&request,&event);
 }
 #endif
@@ -2001,13 +2017,14 @@ static void group_killer(void *arg)
     (void)arg;
     while ((group.ready&3)!=3 || ((group.mode==1 || group.mode==2) && !group_exists("GDEEP.ON"))) (void)Syield();
     if (!group.mode) { for (;;) (void)Syield(); }
-/* Both profiles wait for ARM. Instrumented runs also require the scheduler's
- * blocked-wait witness before touching the admitted operation. */
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
+    /* Both profiles wait for ARM. Instrumented runs also require an
+     * observed blocked scheduler wait. */
     if (group.mode>=5 && !group_wait_ready()) group.error=2;
-    if(group.mode==12) {
+    if (!group.error && group.mode==12) {
         int32_t fault_status=0;
-        if (!group.error && (join_tid(group.joiner,&fault_status)!=0 || fault_status!=65535L))
+
+        if (join_tid(group.joiner,&fault_status)!=0 || fault_status!=65535L)
             group.error=3;
     }
     if (!group.error && group.mode>=8 && group.mode<=11) {
@@ -2024,7 +2041,7 @@ static void group_killer(void *arg)
             if (replacement<=group.session) group.error=1;
             if (group.mode>=10 && native_session_wait(replacement,0,CUIS_READY_TIMER,0,0,0,NULL)!=CUIS_READY_TIMER) group.error=1;
         }
-        if (group.mode==11) group.commit_allowed=1;
+        group.resume_allowed=1;
         start=(unsigned long)Ssystem(S_GETLVAL,0x4baL,0L);
         while (!group.wait_done && !group.returned && !group.error) {
             if (group_wait_timed_out(start)) { group.error=4; break; }
@@ -2120,7 +2137,7 @@ static void test_group_exit(void)
         if ((mode==1 || mode==2) && !group.anchored && !PCLONE_NESTED_CARRIER) continue;
         pclone_nest_synchronous((mode==1 || mode==2) && !group.anchored);
         for (i=0;i<5;i++) (void)Fdelete(files[i]);
-        group.session=group.window=-1; group.wait_done=group.wait_armed=group.commit_allowed=0;
+        group.session=group.window=-1; group.wait_done=group.wait_armed=group.resume_allowed=0;
         group.mode=mode; group.ready=group.requested=group.error=group.returned=group.peer_done=group.peer_go=group.child_go=group.child_done=group.atexit_calls=0;
         ptest_assert_msg(launch_entry(group_peer,CLONE_VM,group.stack[5],&peer_pid,&peer_tid)>0,"independent shared-ASPACE peer created");
         ptest_assert_msg(launch_entry(group_leader,CLONE_VM|CLONE_COPY_STANDARD_HANDLES|CLONE_COPY_CWD,group.stack[0],&pid,&tid)>0,"group PROCESS created");
