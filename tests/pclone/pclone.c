@@ -1097,7 +1097,7 @@ static const char group_env[2]={0,0};
 #endif
 static struct {
     volatile long mode, ready, requested, error, returned, peer_done, peer_go, child_go, child_done, atexit_calls;
-    volatile long session, window, wait_done, wait_entering;
+    volatile long session, window, wait_done, wait_armed, resume_allowed;
     int anchored; /* modes 1/2: the Pexec(0) chain runs as anchors (#1015) */
     int32_t target, joiner, killer, nested, wait_child;
     unsigned char *stack[6];
@@ -1114,18 +1114,6 @@ static void group_ready_bit(long bit)
 static long wait_admission(long tid)
 {
     return pclone_trap((void *)(uintptr_t)tid,KSCHED_TEST_WAIT_ADMISSION);
-}
-#endif
-#if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
-static int group_wait_admitted(void)
-{
-    unsigned long start=(unsigned long)Ssystem(S_GETLVAL,0x4baL,0L);
-    while(!group.wait_entering || wait_admission(group.target)!=1) {
-        if(group.error || group.returned ||
-           (unsigned long)Ssystem(S_GETLVAL,0x4baL,0L)-start>=1000UL)return 0;
-        (void)Syield();
-    }
-    return 1;
 }
 #endif
 static long term_group(short status) { return trap_1_ww(GEMDOS_PTERMGRP,status); }
@@ -1203,32 +1191,47 @@ static long native_poll_arm(long session, CUIS_POLL_REQUEST *request)
 
     if (fd<0) return fd;
     request->size=sizeof(*request);
+    request->session=(ULONG)session+1;
     result=Fcntl(fd,(long)(uintptr_t)request,CUIS_FD_ARM);
     return result<0?result:fd;
 }
 
-static long native_poll_interest(long session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
+static long native_poll_commit(long fd, const CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
 {
-    long fd=native_poll_arm(session,request), result;
-    PTOS_POLLFD descriptor;
+    CUIS_POLL_COMMIT commit={request->generation,(uintptr_t)event};
+    long result=Fcntl(fd,(long)(uintptr_t)&commit,CUIS_FD_COMMIT);
 
-    if (fd<0) return fd;
-    descriptor=(PTOS_POLLFD){fd,PTOS_POLLIN,0};
+    return result==-37L?-36L:result;
+}
+
+static long native_poll_finish(long fd, const CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
+{
+    PTOS_BOUND_POLLFD descriptor={{fd,PTOS_POLLIN,0},request->binding};
+    long result;
+
+    if (!request->binding || !request->generation) return -36L;
     if (!request->window_events && (request->events & CUIS_READY_TIMER) &&
         !request->milliseconds && !(request->initial_events & ~CUIS_READY_TIMER))
         (void)Syield();
     do {
-        result=trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,1,-1L,-1L);
-        if (result<=0 || descriptor.revents != PTOS_POLLIN) {
+        result=trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,PTOS_POLL_BINDINGS|1UL,-1L,-1L);
+        if (result<=0 || descriptor.pollfd.revents != PTOS_POLLIN) {
             if (result>=0) result=-36L;
             break;
         }
-        result=Fread(fd,sizeof(*event),event);
+        result=native_poll_commit(fd,request,event);
         if (result==sizeof(*event) && event->generation==request->generation)
             return event->events;
     } while (result==-326L);
     (void)Fcntl(fd,(long)(uintptr_t)&request->generation,CUIS_FD_DISARM);
     return result<0?result:-36L;
+}
+
+static long native_poll_interest(long session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *event)
+{
+    long fd=native_poll_arm(session,request);
+
+    return fd<0?fd:native_poll_finish(fd,request,event);
 }
 
 static void native_test_end(long session)
@@ -1252,16 +1255,6 @@ static long native_session_wait(long session, ULONG minimum, ULONG events, ULONG
     }
     return native_poll_interest(session,&request,event?event:&scratch);
 }
-static long native_wait_control(long session, long window)
-{
-    CUIS_POLL_REQUEST request={0};
-    CUIS_POLL_RESULT event;
-    long result;
-    request.events=CUIS_READY_CONTROL; request.window=window; request.window_events=CUIS_EVENT_CONTROL;
-    result=native_poll_interest(session,&request,&event);
-    return result>0?1:result;
-}
-
 static int input_wait_admitted(long tid)
 {
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
@@ -1877,24 +1870,77 @@ out:
 #endif
 static void group_nested(void *arg);
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
-static long group_zero_timer_after_poll(void)
+static int group_wait_timed_out(unsigned long start)
+{
+    return (unsigned long)Ssystem(S_GETLVAL,0x4baL,0L)-start>=1000UL;
+}
+
+static int group_wait_ready(void)
+{
+    unsigned long start=(unsigned long)Ssystem(S_GETLVAL,0x4baL,0L);
+
+    while (!group.error && !group.returned && !group.wait_done) {
+        if (group.wait_armed) {
+#if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
+            if (group.mode==11 || wait_admission(group.target)==1)
+#endif
+                return 1;
+        }
+        if (group_wait_timed_out(start)) break;
+        (void)Syield();
+    }
+    return 0;
+}
+
+static long group_cuis_wait(void)
 {
     CUIS_POLL_REQUEST request={0};
     CUIS_POLL_RESULT event;
-    PTOS_POLLFD descriptor;
-    long fd;
+    long fd, result;
 
-    request.events=CUIS_READY_KEY|CUIS_READY_TIMER;
+    group.session=native_cuis(0,0,0);
+    if (group.session<0) return group.session;
+    if (group.mode==7 || group.mode==8) {
+        group.window=group_window(3,1,1,32,32,0);
+        if (group.window<0) return group.window;
+        result=group_window(6,group.window,0,0,0,0);
+        if (result) return result;
+        request.events=CUIS_READY_CONTROL;
+        request.window=group.window;
+        request.window_events=CUIS_EVENT_CONTROL;
+    } else if (group.mode==5) {
+        request.events=CUIS_READY_TIMER;
+        request.milliseconds=3600000UL;
+    } else if (group.mode==6) {
+        request.events=CUIS_READY_STREAM;
+        request.minimum=1;
+    } else {
+        request.events=group.mode==13?CUIS_READY_BUTTON:CUIS_READY_KEY;
+        if (group.mode==11 || group.mode==12) request.events|=CUIS_READY_TIMER;
+        if (group.mode==12) request.milliseconds=100;
+    }
     fd=native_poll_arm(group.session,&request);
     if (fd<0) return fd;
-    descriptor=(PTOS_POLLFD){fd,PTOS_POLLIN,0};
-    if (trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,1,0,0)!=1 ||
-        descriptor.revents!=PTOS_POLLIN) return -1;
-    /* Zero time is immediately ready. Stop between its non-consuming poll
-     * and the record read so the peer can retire the endpoint precisely. */
-    group.wait_entering=1;
-    while (group.wait_entering==1 && !group.error) (void)Syield();
-    return Fread(fd,sizeof(event),&event);
+    if (group.mode==11) {
+        PTOS_BOUND_POLLFD descriptor={{fd,PTOS_POLLIN,0},request.binding};
+
+        if (trap_1_wllll(GEMDOS_FPOLL_TIME64,(long)(uintptr_t)&descriptor,PTOS_POLL_BINDINGS|1UL,0,0)!=1 ||
+            descriptor.pollfd.revents!=PTOS_POLLIN) return -1;
+        /* This case retires the endpoint between the poll and commit. */
+        group.wait_armed=1;
+        while (!group.resume_allowed && !group.error) (void)Syield();
+        return native_poll_commit(fd,&request,&event);
+    }
+    /* A runnable peer may preempt us before Fpoll. Publish only after ARM
+     * owns the session and any retained window. */
+    group.wait_armed=1;
+#if !(defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST))
+    /* Exercise retirement before the first poll when the test cannot
+     * observe a blocked scheduler wait. */
+    if (group.mode==10)
+        while (!group.resume_allowed && !group.error) (void)Syield();
+#endif
+    return native_poll_finish(fd,&request,&event);
 }
 #endif
 static void group_target(void *arg)
@@ -1902,23 +1948,14 @@ static void group_target(void *arg)
     (void)arg; group_ready_bit(1);
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
     if (group.mode>=5) {
-        long rc;
-        group.session=native_cuis(0,0,0);
-        if (group.session<0) group.error=1;
-        if (group.mode==11) rc=group_zero_timer_after_poll();
-        else
-        if (group.mode>=10) {
-            group.wait_entering=1;
-            rc=native_session_wait(group.session,0,group.mode==13?CUIS_READY_BUTTON:
-                                   group.mode==10?CUIS_READY_KEY:CUIS_READY_KEY|CUIS_READY_TIMER,
-                                   group.mode==12?100:0,0,0,NULL);
+        long rc=group_cuis_wait();
+
+        if (!group.wait_armed) {
+            group.error=1;
+            printf("group wait setup mode=%ld result=%ld session=%ld window=%ld\r\n",
+                   group.mode,rc,group.session,group.window);
+            return;
         }
-        else if (group.mode==5) {group.wait_entering=1;rc=native_session_wait(group.session,0,CUIS_READY_TIMER,3600000UL,0,0,NULL); }
-        else if (group.mode==7 || group.mode==8) {
-            group.window=group_window(3,1,1,32,32,0);
-            if (group.window<0 || group_window(6,group.window,0,0,0,0)) group.error=1;
-            group.wait_entering=1;rc=native_wait_control(group.session,group.window); /* retained window/control wait */
-        } else {group.wait_entering=1;rc=native_session_wait(group.session,1,CUIS_READY_STREAM,0,0,0,NULL); } /* pending stream readiness */
         if (group.mode==12 && rc==2) {
             group.wait_done=1; /* rejected legacy outcome: pending cancellation must win */
             (void)native_session_wait(group.session,0,CUIS_READY_KEY,0,0,0,NULL);
@@ -1939,9 +1976,7 @@ static void group_joiner(void *arg)
     (void)arg; group_ready_bit(2);
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
     if (group.mode==12) {
-#if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
-        if(!group_wait_admitted())group.error=2;
-#endif
+        if (!group_wait_ready()) { group.error=2; return; }
         *(volatile long *)0=1; /* sibling fault cannot abandon the active sampler */
         group.error=1;
     }
@@ -1983,24 +2018,18 @@ static void group_killer(void *arg)
     while ((group.ready&3)!=3 || ((group.mode==1 || group.mode==2) && !group_exists("GDEEP.ON"))) (void)Syield();
     if (!group.mode) { for (;;) (void)Syield(); }
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
-#if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST)
-    if (group.mode==11) {
-        /* This case uses a userspace gate after poll has already returned. */
-        while (!group.wait_entering && !group.returned) (void)Syield();
-        if (!group.wait_entering) group.error=2;
-    } else
-    if(group.mode>=5 && !group_wait_admitted())group.error=2;
-    if(group.mode==12) {
+    /* Both profiles wait for ARM. Instrumented runs also require an
+     * observed blocked scheduler wait. */
+    if (group.mode>=5 && !group_wait_ready()) group.error=2;
+    if (!group.error && group.mode==12) {
         int32_t fault_status=0;
-        /* The sampler must already be admitted when its sibling faults.
-         * Join that exact sibling before sending the cancellation request. */
-        if(join_tid(group.joiner,&fault_status)!=0 || fault_status!=65535L)group.error=3;
+
+        if (join_tid(group.joiner,&fault_status)!=0 || fault_status!=65535L)
+            group.error=3;
     }
-#endif
-#if !(defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_CUIS_WAIT_TEST))
-    if (group.mode==11) while (!group.wait_entering && !group.returned) (void)Syield();
-#endif
-    if (group.mode==8 || group.mode==9 || group.mode==10 || group.mode==11) {
+    if (!group.error && group.mode>=8 && group.mode<=11) {
+        unsigned long start;
+
         if (group.mode>=10 && native_session_wait(group.session,0,CUIS_READY_KEY|CUIS_READY_TIMER,0,0,0,NULL)!=-36L) group.error=1;
         if (group.mode==8) {
             long closed=group_window(5,group.window,0,0,0,0);
@@ -2012,8 +2041,12 @@ static void group_killer(void *arg)
             if (replacement<=group.session) group.error=1;
             if (group.mode>=10 && native_session_wait(replacement,0,CUIS_READY_TIMER,0,0,0,NULL)!=CUIS_READY_TIMER) group.error=1;
         }
-        if (group.mode==11) group.wait_entering=2;
-        while (!group.wait_done && !group.returned) (void)Syield();
+        group.resume_allowed=1;
+        start=(unsigned long)Ssystem(S_GETLVAL,0x4baL,0L);
+        while (!group.wait_done && !group.returned && !group.error) {
+            if (group_wait_timed_out(start)) { group.error=4; break; }
+            (void)Syield();
+        }
     }
 #endif
     group.requested=1;
@@ -2021,7 +2054,7 @@ static void group_killer(void *arg)
         if (atexit(group_atexit)) group.error=1;
         exit(62); /* real libc entry: callbacks then Ptermgrp, never raw Pterm */
     }
-    (void)term_group(61);
+    (void)term_group(group.error?90:61);
     group.returned=1;
 }
 static void group_peer(void *arg)
@@ -2104,7 +2137,7 @@ static void test_group_exit(void)
         if ((mode==1 || mode==2) && !group.anchored && !PCLONE_NESTED_CARRIER) continue;
         pclone_nest_synchronous((mode==1 || mode==2) && !group.anchored);
         for (i=0;i<5;i++) (void)Fdelete(files[i]);
-        group.session=group.window=-1; group.wait_done=group.wait_entering=0;
+        group.session=group.window=-1; group.wait_done=group.wait_armed=group.resume_allowed=0;
         group.mode=mode; group.ready=group.requested=group.error=group.returned=group.peer_done=group.peer_go=group.child_go=group.child_done=group.atexit_calls=0;
         ptest_assert_msg(launch_entry(group_peer,CLONE_VM,group.stack[5],&peer_pid,&peer_tid)>0,"independent shared-ASPACE peer created");
         ptest_assert_msg(launch_entry(group_leader,CLONE_VM|CLONE_COPY_STANDARD_HANDLES|CLONE_COPY_CWD,group.stack[0],&pid,&tid)>0,"group PROCESS created");
