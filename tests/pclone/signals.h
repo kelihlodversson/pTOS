@@ -11,6 +11,7 @@ static void catch_signal(long signal)
 #if defined(TEST_WITH_FPIPE)
 static volatile long signal_read_result;
 static short signal_pipe_fds[2];
+static long signal_poll_target;
 
 static void signal_blocked_reader(void *argument)
 {
@@ -20,6 +21,45 @@ static void signal_blocked_reader(void *argument)
     if (Fclose(signal_pipe_fds[1]))
         Pterm(91);
     signal_read_result = Fread(signal_pipe_fds[0], 1, &byte);
+}
+
+static void signal_poll_producer(void *argument)
+{
+    char byte = 'r';
+
+    (void)argument;
+    if (poll64(NULL, 0, 40) ||
+        Fwrite(signal_pipe_fds[1], 1, &byte) != 1 ||
+        Pkill(signal_poll_target, MINT_SIGUSR1))
+        Pterm(91);
+}
+
+static void test_signal_poll(void *stack, long pid)
+{
+    PTOS_POLLFD fd = {0, PTOS_POLLIN, 0};
+    int32_t child = 0;
+    char byte;
+
+    if (Fpipe(signal_pipe_fds)) {
+        ptest_fail("prepare the signal and poll readiness fixture");
+        return;
+    }
+    fd.fd = signal_pipe_fds[0];
+    caught_signals = 0;
+    signal_poll_target = pid;
+    if (launch_entry(signal_poll_producer, CLONE_VM | CLONE_COPY_ALL_HANDLES,
+                     stack, &child, NULL) > 0) {
+        ptest_assert_msg(poll64(&fd, 1, 2000) == 1 && fd.revents == PTOS_POLLIN &&
+                         Fread(signal_pipe_fds[0], 1, &byte) == 1 && byte == 'r',
+                         "readable data wins when a caught signal wakes poll");
+        ptest_assert_msg(Pwaitpid(child, 0, 0) == ((long)child << 16) &&
+                         caught_signals == 1,
+                         "poll readiness preserves pending signal delivery");
+    } else {
+        ptest_fail("launch an independent signal and poll producer");
+    }
+    Fclose(signal_pipe_fds[0]);
+    Fclose(signal_pipe_fds[1]);
 }
 
 static void signal_broken_writer(void *argument)
@@ -76,6 +116,43 @@ static void test_signal_kill(void)
         ptest_fail("launch the compute-only signal target");
     }
     ptest_assert_msg(Mfree((void *)stack) == 0, "release the killed process's stack");
+}
+#endif
+
+#if defined(TEST_WITH_MMAP)
+static void test_lazy_signal_handler(long pid)
+{
+    static const char name[] = "SIGHAND.TMP";
+#if defined(__x86_64__)
+    static const unsigned char code[] = {0xc3}; /* ret */
+#elif defined(__arm__)
+    static const unsigned char code[] = {0x1e, 0xff, 0x2f, 0xe1}; /* bx lr */
+#else
+    static const unsigned char code[] = {0x4e, 0x75}; /* rts */
+#endif
+    long file = Fcreate(name, 0), mapping = -1;
+
+    if (file >= 0 && Fwrite((short)file, sizeof(code), code) == sizeof(code))
+        mapping = clone_test_sys6(GEMDOS_MMAP, 0, 4096, PROT_READ, MAP_PRIVATE, file, 0);
+    ptest_assert_msg(mapping > 0, "map a fresh lazy signal handler");
+    if (mapping > 0) {
+        ptest_assert_msg(Psignal(MINT_SIGUSR2, mapping) == -40,
+                         "read permission alone cannot authorize a signal handler");
+        if (clone_test_sys6(GEMDOS_MPROT, mapping, 4096, PROT_READ | PROT_EXEC, 0, 0, 0) == 0 &&
+            Psignal(MINT_SIGUSR2, mapping) == MINT_SIG_DFL) {
+            ptest_assert_msg(Pkill(pid, MINT_SIGUSR2) == 0 &&
+                             Psignal(MINT_SIGUSR2, MINT_SIG_DFL) == mapping,
+                             "deliver to a lazy executable mapping and restore the caller");
+        } else {
+            ptest_fail("register a valid executable handler before first touch");
+        }
+        ptest_assert_msg(clone_test_sys6(GEMDOS_MUNMAP, mapping, 4096, 0, 0, 0, 0) == 0,
+                         "release the lazy handler mapping after return");
+    }
+    if (file >= 0) {
+        Fclose((short)file);
+        Fdelete(name);
+    }
 }
 #endif
 
@@ -142,6 +219,7 @@ static void test_signals(void)
             } else {
                 ptest_fail("prepare the signal pipe reader");
             }
+            test_signal_poll((void *)stack, pid);
             Psignal(MINT_SIGUSR1, MINT_SIG_DFL);
             caught_signals = 0;
             Psignal(MINT_SIGCHLD, (long)catch_signal);
@@ -159,6 +237,9 @@ static void test_signals(void)
                              "signal death and return both release the user stack");
         }
     }
+#endif
+#if defined(TEST_WITH_MMAP)
+    test_lazy_signal_handler(pid);
 #endif
 #if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_FPOLL_TIME64)
     test_signal_kill();

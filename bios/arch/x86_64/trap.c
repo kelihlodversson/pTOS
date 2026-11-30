@@ -341,7 +341,11 @@ void x86_64_trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
         user_callback_return_work(x86_64_get_saved_user_rsp(), TRUE);
 #endif
 #if CONF_WITH_SIGNALS
-    if (from_ring3)
+    if (from_ring3
+#if CONF_WITH_USER_CALLBACKS
+        && !user_callback_active()
+#endif
+       )
         signal_syscall_return(frame, signal_return);
 #endif
     if (from_ring3)

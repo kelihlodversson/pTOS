@@ -131,9 +131,8 @@ void ksignal_pipe(void)
     }
 }
 
-static BOOL executable_handler(KTHREAD *thread, UQUAD address)
+static BOOL executable_handler(UQUAD address)
 {
-    UWORD rights;
     if (address <= MINT_SIG_IGN)
         return TRUE;
     if (address >= USER_VA_LIMIT)
@@ -145,10 +144,7 @@ static BOOL executable_handler(KTHREAD *thread, UQUAD address)
     if (address & 1)
         return FALSE;
 #endif
-    return aspace_translate(kaspace_backend(kthread_aspace(thread)), (VADDR)address,
-                            NULL, &rights) &&
-           (rights & (ASPACE_PROT_USER | ASPACE_PROT_EXEC)) ==
-                      (ASPACE_PROT_USER | ASPACE_PROT_EXEC);
+    return kproc_validate_user_exec((VADDR)address);
 }
 
 static LONG set_action(KTHREAD *thread, WORD signal, const MINT_SIGACTION *action,
@@ -167,7 +163,7 @@ static LONG set_action(KTHREAD *thread, WORD signal, const MINT_SIGACTION *actio
         return ERANGE;
     if (action && (signal == MINT_SIGKILL || signal == MINT_SIGSTOP))
         return EACCDN;
-    if (action && !executable_handler(thread, action->handler))
+    if (action && !executable_handler(action->handler))
         return EIMBA;
     if (old_address) {
         if (old_address >= USER_VA_LIMIT)
@@ -477,7 +473,7 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
 
     if (action.handler == MINT_SIG_DFL)
         fatal_signal(process, signal);
-    if (state->depth == SIG_MAX_DEPTH || !executable_handler(thread, action.handler))
+    if (state->depth == SIG_MAX_DEPTH || !executable_handler(action.handler))
         fatal_signal(process, MINT_SIGSEGV);
     frame = kalloc(sizeof(*frame));
     if (!frame)
@@ -498,7 +494,7 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
         ksched_cancel_point();
         return FALSE;
     }
-    if (!executable_handler(thread, action.handler)) {
+    if (!executable_handler(action.handler)) {
         frame_free(frame);
         fatal_signal(process, MINT_SIGSEGV);
     }
