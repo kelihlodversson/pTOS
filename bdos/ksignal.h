@@ -30,6 +30,7 @@ KSIGNAL_PROCESS *kproc_signals(struct kproc *process);
 KSIGNAL_THREAD *kthread_signals(struct kthread *thread);
 LONG kproc_signal_pid(WORD pid, WORD signal);
 BOOL kproc_signal_exit(struct kproc *process, WORD signal);
+BOOL kproc_signal_killed(const struct kproc *process);
 void kproc_signal_clear(struct kproc *process, WORD signal);
 BOOL ksignal_backend_ready(void);
 LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3);

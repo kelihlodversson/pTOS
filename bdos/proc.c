@@ -22,6 +22,7 @@
 #include "mem.h"
 #include "proc.h"
 #include "kproc.h"
+#include "ksignal.h"
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
@@ -2167,7 +2168,11 @@ void xterm(UWORD rc)
 #endif
 
 #if CONF_WITH_MULTITHREADING
-    if (!thread || kproc_thread_is_sole(kthread_process(thread), thread))
+    if (!thread || (kproc_thread_is_sole(kthread_process(thread), thread)
+#if CONF_WITH_SIGNALS
+                    && !kproc_signal_killed(kthread_process(thread))
+#endif
+                   ))
 #endif
     {
         userterm = (PFVOID)Setexc(0x102, (long)-1L);

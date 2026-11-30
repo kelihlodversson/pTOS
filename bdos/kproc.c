@@ -1258,6 +1258,11 @@ static BOOL request_signal_exit(KPROC *process, WORD signal)
     return TRUE;
 }
 
+BOOL kproc_signal_killed(const KPROC *process)
+{
+    return process->group_exiting && process->exit_signal == MINT_SIGKILL;
+}
+
 BOOL kproc_signal_exit(KPROC *process, WORD signal)
 {
     KOWNER_GUARD guard;
@@ -3742,8 +3747,8 @@ static void inherit_launch_signals(KPROC *child, PD *parent, KTHREAD *thread)
     /* A new image starts with default dispositions except for SIG_IGN.
      * A loaded image never has active handler frames to inherit. */
     for (signal = 1; signal < MINT_NSIG; signal++) {
-        if (source->signals.actions[signal].handler == MINT_SIG_IGN)
-            child->signals.actions[signal].handler = MINT_SIG_IGN;
+        child->signals.actions[signal].handler =
+            source->signals.actions[signal].handler == MINT_SIG_IGN ? MINT_SIG_IGN : MINT_SIG_DFL;
     }
     if (thread && caller)
         kthread_signals(thread)->mask = kthread_signals(caller)->mask;
