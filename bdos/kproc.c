@@ -3730,6 +3730,26 @@ BOOL kproc_prepare_async(PD *pd, PD *parent, PD *controller)
 }
 #endif
 
+#if CONF_WITH_SIGNALS
+static void inherit_launch_signals(KPROC *child, PD *parent, KTHREAD *thread)
+{
+    KPROC *source = parent ? kproc_find(parent) : NULL;
+    KTHREAD *caller = parent ? ksched_exit_thread(parent) : NULL;
+    WORD signal;
+
+    if (!source || source == child)
+        return;
+    /* A new image starts with default dispositions except for SIG_IGN.
+     * A loaded image never has active handler frames to inherit. */
+    for (signal = 1; signal < MINT_NSIG; signal++) {
+        if (source->signals.actions[signal].handler == MINT_SIG_IGN)
+            child->signals.actions[signal].handler = MINT_SIG_IGN;
+    }
+    if (thread && caller)
+        kthread_signals(thread)->mask = kthread_signals(caller)->mask;
+}
+#endif
+
 BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
 {
     KPROC *kproc = kproc_find(pd);
@@ -3751,6 +3771,10 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
         if (!kproc->kstack_phys) return FALSE;
         if (thread_result) {
             *thread_result = proc_clone_prepare_loaded_thread(pd, kproc->active_space);
+#if CONF_WITH_SIGNALS
+            if (*thread_result)
+                inherit_launch_signals(kproc, parent, *thread_result);
+#endif
             return *thread_result != NULL;
         }
         return TRUE;
@@ -3947,6 +3971,9 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
     kproc->aspace = as;
     kproc->pending_as = NULL;               /* (the address space is the process's now) */
     kproc->pending_space = NULL;            /* transfer, not an additional reference */
+#if CONF_WITH_SIGNALS
+    inherit_launch_signals(kproc, parent, thread);
+#endif
     if (thread_result) *thread_result = thread;
     return TRUE;
 }

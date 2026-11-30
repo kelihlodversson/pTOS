@@ -21,8 +21,9 @@ supports SA_NODEFER and SA_RESETHAND and accepts SA_NOCLDSTOP. Psigpause
 uses the temporary signal mask until a signal is selected and restores
 the preceding mask on return. Psigpending reports locally blocked signals.
 
-Pexec replacement resets caught dispositions, preserves ignored
-dispositions and preserves the THREAD mask. Pfork/Pvfork inherit the
+Pexec replacement resets caught dispositions and preserves ignored
+dispositions and the THREAD mask. Launching a new image from a managed
+caller inherits its mask and ignored dispositions. Pfork/Pvfork inherit the
 mask and actions and start with empty pending queues. A saved-return
 clone made in a handler owns its own return frames. Pclone entry-point
 THREADs inherit the creator's mask with no in-progress return frame.
@@ -31,7 +32,7 @@ SIGPIPE belongs to the writing THREAD. If the reader is gone, an ignored,
 blocked or caught SIGPIPE allows Fwrite to return EPIPE or an already
 transferred partial count. Default SIGPIPE terminates the PROCESS.
 Normal and signal-caused child exit post SIGCHLD when terminal completion
-is published. Pending dispositions default to ignoring SIGCHLD. Wait
+is published. The default SIGCHLD disposition ignores it. Wait
 status retains MiNT's signal field and the existing exact-child owner.
 
 An eligible pending signal can wake a blocked pipe read/write, native

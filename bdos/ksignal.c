@@ -443,6 +443,15 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
         frame_free(frame);
         fatal_signal(process, MINT_SIGSEGV);
     }
+    if (ksched_cancellation_pending()) {
+        frame_free(frame);
+        ksched_cancel_point();
+        return FALSE;
+    }
+    if (!executable_handler(thread, action.handler)) {
+        frame_free(frame);
+        fatal_signal(process, MINT_SIGSEGV);
+    }
     frame->previous = state->frame;
     state->frame = frame;
     state->depth++;
