@@ -20,9 +20,11 @@ UBYTE *kproc_curdir(PD *process)
     CHECK(process == &parent || process == &child);
     return process == &parent ? parent_dirs : child_dirs;
 }
-DND *findit(char *name, const char **rest, int flag)
+UBYTE *kproc_curdrive(PD *process) { return &process->p_curdrv; }
+DND *fat_find_at(PD *process, const char *name, const char **rest, int flag)
 {
     CHECK(run == &parent && parent.p_curdrv == 2 && parent_dirs[2] == 1);
+    CHECK(process == &child || process == &parent);
     CHECK(flag == 1 && *name);
     *rest = name;
     return lookup_error ? (DND *)(long)lookup_error : &directory;
@@ -40,8 +42,9 @@ void decr_curdir_usage(int index)
 int main(void)
 {
     parent.p_curdrv = child.p_curdrv = 2;
+    directory.d_parent = &directory;
     parent_dirs[2] = child_dirs[2] = 1;
-    CHECK(fat_set_process_directory("C:\\APPS",&child) == E_OK);
+    CHECK(fat_set_process_directory("C:/APPS",&child) == E_OK);
     CHECK(child_dirs[2] == 2 && refs[1] == 1 && refs[2] == 1);
     CHECK(child.p_curdrv == 2 && parent.p_curdrv == 2 && parent_dirs[2] == 1);
     lookup_error = EPTHNF;

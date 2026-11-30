@@ -424,7 +424,7 @@ void xsetdta(DTAINFO *addr)     /* set transfer address to addr */
 long xsetdrv(WORD drv)
 {
     if ((drv >= 0) && (drv < BLKDEVNUM))
-        run->p_curdrv = drv;
+        PD_CURDRV(run) = drv;
 
     return Drvmap();
 }
@@ -441,7 +441,7 @@ long xsetdrv(WORD drv)
  */
 long xgetdrv(void)
 {
-    return run->p_curdrv;
+    return PD_CURDRV(run);
 }
 
 

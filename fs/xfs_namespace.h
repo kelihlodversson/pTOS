@@ -99,10 +99,6 @@ void xfs_proc_exit(PD *r);
 ULONG xfs_cwd_reference_count(struct _pd *);
 #endif
 LONG xfs_cwd_inherit(PD *child, PD *parent);
-/* FAT-only native path consumers borrow the DND held by the current CWD.
- * The PROCESS table is never interpreted as a legacy FAT dirtbl index. */
-struct _dnd;
-struct _dnd *xfs_fat_current_directory(PD *process, WORD drive);
 /* Media change: invalidate durable FAT cookies before freeing their DND tree.
  * Referenced table slots remain reserved tombstones until their owners drop. */
 void xfs_invalidate_fat_drive(WORD drive);

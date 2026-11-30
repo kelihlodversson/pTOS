@@ -37,7 +37,6 @@ LONG fat_rename_path(char *p1, char *p2);
 #include "xfs_namespace.h"
 struct _dnd;
 const struct ptos_xfs_mount *fat_xfs_backend(void);
-struct _dnd *fat_xfs_cookie_directory(const XFS_DIRREF *);
 #endif
 
 #endif /* FATFS_H */

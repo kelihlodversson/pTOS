@@ -76,9 +76,6 @@ LONG    drvsel;
  */
 WORD ckdrv(int d, BOOL checkrem)
 {
-#if !CONF_WITH_XFS
-    int curdir;
-#endif
     LONG mask;
     BPB *b;
 
@@ -88,7 +85,7 @@ WORD ckdrv(int d, BOOL checkrem)
      * d mustn't be negative as shifting left by a negative amount
      * is undefined in the C standard
      */
-    if (d < 0)
+    if (d < 0 || d >= BLKDEVNUM)
         return EDRIVE;
 
     mask = 1L << d;
@@ -116,24 +113,6 @@ WORD ckdrv(int d, BOOL checkrem)
         }
     }
 
-    /*
-     * ensure that current process has a valid default directory
-     * on this drive
-     */
-#if !CONF_WITH_XFS
-    curdir = PD_CURDIR(run)[d];
-    if (curdir >= NCURDIR)      /* validate */
-        curdir = 0;             /* if invalid, say none */
-    if (!curdir                 /* no current dir for this drive */
-     || !dirtbl[curdir].dnd)    /* or current dir is invalid  */
-    {
-        curdir = incr_curdir_usage(drvtbl[d]->m_dtl);   /* add root DND */
-        if (curdir < 0)
-            return ENSMEM;
-        PD_CURDIR(run)[d] = curdir;  /* link to process  */
-    }
-
-#endif /* XFS owns PD_CURDIR; media setup must not publish a FAT index. */
     return d;
 }
 

@@ -159,6 +159,7 @@ struct kproc {
     ULONG child_ticks;          /* the ticks the processes it launched have used up */
     SBYTE uft[NUMSTD];          /* its standard-handle map and current directories: */
     UBYTE curdir[NUMCURDIR];    /* the authoritative ones, see PD_UFT() */
+    UBYTE curdrive;
 #if CONF_WITH_USER_ASPACE
     /* The two separate allocations a process owns: its environment block
      * and its basepage/TPA/stack.  The window does not keep them adjacent,
@@ -570,6 +571,7 @@ static BOOL kproc_create_owned(KPROC *kproc,PD *pd)
      * mistaken for state. */
     memcpy(kproc->uft, pd->p_uft, sizeof kproc->uft);
     memcpy(kproc->curdir, pd->p_curdir, sizeof kproc->curdir);
+    kproc->curdrive = pd->p_curdrv;
 #if CONF_WITH_PROCESS_FILES
     if (!process_files_init(&kproc->files,kproc,kproc->uft)) {
         return FALSE;
@@ -2291,12 +2293,11 @@ struct kproc_exec_image {
     ULONG ancestors;
     VADDR entry, stack_top, stack_low, stack_size;
 #if CONF_WITH_PRIVATE_CLONE
-    /* A private-VM clone's basepage is its logical one (#1003): the parent
-     * link and drives the new basepage takes, read at preparation. */
+    /* A private-VM clone's basepage is its logical one (#1003). Read
+     * the parent link and load drive there during preparation. */
     BOOL logical;
     USERPTR_T(PD) parent_link;
     char lddrv;
-    UBYTE curdrv;
     /* Taken at the commit: the clone's compatibility borrows in the old
      * root, at the old basepage's addresses, released at retirement. */
     KASPACE *compat;
@@ -2442,7 +2443,7 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
             goto failed;
         b->logical = TRUE;
         b->parent_link = logical.p_parent;
-        b->lddrv = logical.p_lddrv; b->curdrv = logical.p_curdrv;
+        b->lddrv = logical.p_lddrv;
     }
 #endif
     /* The loader is done with the container's blocks: drop the source's
@@ -2674,16 +2675,14 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     for (k = 0; k < 5; k++) s->reservation_birth[k] = 0;
     memset(s->dtas, 0, sizeof(s->dtas)); s->dta_clock = 0;
     memcpy(s->executable_name, i->executable_name, sizeof(s->executable_name));
-    /* The new basepage: the old one's parent link (the ancestors page, at the
-     * same address in the new root) and default drive; the kernel keeps the
-     * authoritative file and directory tables in the PROCESS record. */
+    /* Keep the same PROCESS's filesystem state across the image swap. */
+    new->p_curdrv = s->curdrive;
 #if CONF_WITH_PRIVATE_CLONE
     if (b->logical) {
         /* A private-VM clone's basepage was its logical one; its factory
          * basepage and the snapshot of its parent's image go with the
          * container, and it is no longer a clone of anything. */
         new->p_parent = b->parent_link;
-        new->p_curdrv = b->curdrv;
         new->p_lddrv = b->lddrv;
         i->private_image = s->private_image; s->private_image = NULL;
         if (s->clone_compat) {
@@ -2707,7 +2706,6 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
 #endif
     {
         new->p_parent = old->p_parent;
-        new->p_curdrv = old->p_curdrv;
         new->p_lddrv = old->p_lddrv;
     }
     new->p_xdta = PTR_TO_USERPTR((DTA *)new->p_cmdlin);
@@ -3393,6 +3391,13 @@ UBYTE *kproc_curdir(PD *pd)
     KPROC *kproc = kproc_find(pd);
 
     return kproc ? kproc->curdir : pd->p_curdir;
+}
+
+UBYTE *kproc_curdrive(PD *pd)
+{
+    KPROC *kproc = kproc_find(pd);
+
+    return kproc ? &kproc->curdrive : &pd->p_curdrv;
 }
 
 /* TRUE for a record whose process was never launched: it still holds the

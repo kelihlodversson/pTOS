@@ -20,7 +20,8 @@
  * backslash of its own - the recursion for the root DND, which has no
  * parent, emits exactly one separator).  '*len' is the remaining budget
  * in 'buf' and is decremented as bytes are written.  Returns the
- * position just past the last byte written; the caller is responsible
+ * position just past the last byte written, or NULL if it does not fit.
+ * The caller is responsible
  * for null-terminating (see xgetdir() for the pattern this follows).
  */
 long ixsfirst_to(char *,WORD,DTAINFO *output,DTAINFO *owner);

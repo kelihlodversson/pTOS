@@ -664,6 +664,7 @@ void fs_exec_rekey_owner(PD *old, PD *new);
 long xfsfirst_at(char *name, WORD att, DTAINFO *dta);
 long xfsnext_at(DTAINFO *dta);
 void mark_bcbs_invalid(int drv);    /* bdosmain.c: after a disk error */
+LONG fs_media_changed(WORD drive);
 long xsfirst(char *name, int att);
 long xsnext(void);
 long xgsdtof(DOSTIME *buf, WORD h, WORD wrt);
@@ -673,6 +674,7 @@ long xchdir(char *p);
 long xgetdir(char *buf, WORD drv);
 FCB *dirinit(DND *dn);
 DND *findit(char *name, const char **sp, int dflag);
+DND *fat_find_at(PD *process, const char *name, const char **sp, int dflag);
 /*
  * dcrack()/findit() signal a genuine error by returning a small negative
  * GEMDOS error code (gemerror.h: none exceeds -326 in magnitude)

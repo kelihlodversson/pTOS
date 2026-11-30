@@ -352,7 +352,12 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         # a host directory over virtio-9p as well (Q:), for the suites
         # that test the pluggable file system (xfs_seek)
         host=$work/host-$label
-        mkdir -p "$host"
+        mkdir -p "$host/VFSROOT/INNER"
+        printf x >"$host/VFSROOT/INNER/MARKER"
+        ln -s '../INNER/MARKER' "$host/VFSROOT/INNER/RELFILE"
+        ln -s 'INNER' "$host/VFSROOT/DIRLINK"
+        ln -s '/VFSROOT/INNER' "$host/VFSROOT/INNER/ABSLINK"
+        ln -s 'LOOP' "$host/VFSROOT/INNER/LOOP"
         # stdin is a FIFO held open from here, so that QEMU's serial console
         # never sees an end of file; the commands are written to it.
         rm -f "$work/in"
@@ -969,9 +974,11 @@ fi
 case $machine in
 virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace)
     if grep -qx '#define CONF_WITH_VIRTIO_9P 1' "$top/obj/autoconf.h" &&
-       grep -qx '#define CONF_VIRTIO_9P_DRIVE 16' "$top/obj/autoconf.h" &&
-       ! grep -aqF 'native virtio-9p through XFS: PASS' "$suite_log"; then
-        record "native virtio-9p XFS" FAIL "the default host drive did not pass filesystem tests"
+       grep -qx '#define CONF_VIRTIO_9P_DRIVE 16' "$top/obj/autoconf.h"; then
+        if ! grep -aqF 'native virtio-9p through XFS: PASS' "$suite_log" ||
+           ! grep -aqF 'native virtio-9p symlink traversal exercised' "$suite_log"; then
+            record "native virtio-9p XFS" FAIL "the default host drive did not pass filesystem tests"
+        fi
     fi
     ;;
 esac

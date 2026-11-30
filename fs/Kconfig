@@ -9,6 +9,7 @@ menu "Filesystems"
 
 config CONF_WITH_XFS
 	bool "FreeMiNT XFS source compatibility for built-in drivers"
+	select CONF_WITH_KPROC
 	default n
 	help
 	  Route GEMDOS drive and file operations through native FILESYS and

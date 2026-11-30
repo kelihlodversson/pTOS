@@ -10,6 +10,7 @@
 #define XFS_IFMT      0170000
 #define XFS_IFDIR     0040000
 #define XFS_IFREG     0100000
+#define XFS_IFLNK     0120000
 #define XFS_DENY_NONE 0x0040
 #define XFS_CREAT     0x0200
 #define XFS_TRUNC     0x0400
@@ -38,8 +39,8 @@ struct ptos_xfs_extensions {
      * A successful open transfers exactly one handle to the caller. */
     long _cdecl (*open_native)(fcookie *, const char *, UWORD mode, UWORD attr, BOOL create);
     long _cdecl (*attrib_by_name)(fcookie *, const char *, BOOL set, UWORD *);
-    /* A native directory walk resolves the entire GEMDOS path. */
-    long _cdecl (*lookup_directory)(fcookie *, const char *, fcookie *);
+    /* Reserved (formerly the whole-path FAT lookup). */
+    long _cdecl (*reserved_lookup)(fcookie *, const char *, fcookie *);
     /* As ready(), also return FS_READY_RESAMPLE when supplying the next
      * sample's absolute Fpoll tick. The hook never blocks or consumes. */
     long _cdecl (*ready_at)(const FILEPTR *, UWORD events, UQUAD *next_tick);
@@ -48,7 +49,7 @@ struct ptos_xfs_extensions {
     long _cdecl (*user_transfer)(FILEPTR *, BOOL write, ULONG address, LONG len);
 };
 
-/* Mounted driver and extension metadata stay live while the drive is mounted. */
+/* Provider-owned metadata outlives every alias and open cookie. */
 struct ptos_xfs_mount {
     FILESYS *driver;
     const struct ptos_xfs_extensions *extensions;
@@ -60,8 +61,14 @@ struct xfs_file {
 };
 
 LONG xfs_register_drive(WORD drive, const struct ptos_xfs_mount *mount);
+LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device);
+LONG xfs_alias_drive(WORD alias, WORD source);
+LONG xfs_unbind_drive(WORD alias);
 LONG xfs_root(const struct ptos_xfs_mount *, WORD, XFS_DIRREF *);
-LONG xfs_lookup_dir(const XFS_DIRREF *, const char *, XFS_DIRREF *);
+LONG xfs_retain_directory(const XFS_DIRREF *, XFS_DIRREF *);
+LONG xfs_duplicate_directory(const XFS_DIRREF *, XFS_DIRREF *);
+LONG xfs_lookup_node(const XFS_DIRREF *, const char *, XFS_DIRREF *, UWORD *);
+LONG xfs_readlink(const XFS_DIRREF *, char *, int);
 void xfs_release_directory(XFS_DIRREF *);
 LONG xfs_close_directory(XFS_DIRREF *);
 LONG xfs_readdir(XFS_DIRREF *, char *, int, XFS_DOS_ATTR *);

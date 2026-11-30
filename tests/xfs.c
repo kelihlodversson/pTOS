@@ -132,8 +132,9 @@ static void test_lookup_unwind(XFS_DIRREF *root)
         CHECK(node_refs[0] == 1 && !node_refs[1] && allocations == before);
     } else {
         XFS_DIRREF out;
+        UWORD type;
 
-        xfs_lookup_dir(root, "FIXTURE\\FAULT", &out);
+        xfs_lookup_node(root, "FAULT", &out, &type);
         CHECK(0);
     }
     test_driver.lookup = test_lookup;
@@ -222,13 +223,15 @@ int main(void)
     char name[13];
     UBYTE buffer[3] = {0};
     unsigned i;
+    UWORD type;
 
     test_mount_admission();
     CHECK(xfs_root(registered, 17, &root) == E_OK);
     test_lookup_unwind(&root);
-    CHECK(xfs_lookup_dir(&root, "FIXTURE\\.\\..\\FIXTURE", &dir) == E_OK);
+    CHECK(xfs_lookup_node(&root, "FIXTURE", &dir, &type) == E_OK && type == XFS_IFDIR);
     CHECK(node_refs[0] == 1 && node_refs[1] == 1);
-    CHECK(xfs_lookup_dir(&dir, "DATA.TXT\\BAD", &child) == EPTHNF);
+    CHECK(xfs_lookup_node(&dir, "DATA.TXT", &child, &type) == E_OK && type == XFS_IFREG);
+    xfs_release_directory(&child);
     CHECK(!node_refs[2]);
     xfs_release_directory(&root);
 

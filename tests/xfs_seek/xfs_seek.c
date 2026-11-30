@@ -117,6 +117,41 @@ static void test_directory(void)
                      "release the host directory and its files");
 }
 
+static void test_symlinks(void)
+{
+    char path[128], saved[130] = "Q:\\";
+    char data;
+    short drive = Dgetdrv();
+    long fd;
+
+    /* The QEMU runner supplies the host links since the guest has no
+     * symlink creation syscall. Other configurations can use their own Q:. */
+    fd = Fopen("Q:/VFSROOT\\INNER/MARKER", 0);
+    if (fd < 0)
+        return;
+    Fclose((short)fd);
+    if (Dgetpath(saved + 2, DRIVE_Q + 1) != 0) {
+        ptest_fail("read the host alias CWD");
+        return;
+    }
+    if (!saved[2])
+        saved[2] = '\\';
+    fd = Fopen("Q:/VFSROOT\\INNER/RELFILE", 0);
+    ptest_assert_msg(fd >= 0 && Fread((short)fd, 1, &data) == 1 && data == 'x',
+                     "relative symlink opens its target");
+    if (fd >= 0)
+        Fclose((short)fd);
+    ptest_assert_msg(Dsetpath("Q:/VFSROOT\\DIRLINK/./..") == 0 &&
+                     Dgetpath(path, DRIVE_Q + 1) == 0 && !strcmp(path, "\\VFSROOT") &&
+                     Dgetdrv() == drive, "dot-dot follows the symlink target's parent");
+    ptest_assert_msg(Dsetpath("Q:INNER/ABSLINK") == 0 &&
+                     Dgetpath(path, DRIVE_Q + 1) == 0 && !strcmp(path, "\\VFSROOT\\INNER"),
+                     "absolute links stay inside the alias root");
+    ptest_assert_msg(Fopen("Q:LOOP", 0) == -80L, "link traversal has a cycle bound");
+    ptest_assert_msg(Dsetpath(saved) == 0, "restore the host alias CWD");
+    conws("native virtio-9p symlink traversal exercised\r\n");
+}
+
 void test_xfs_seek(void)
 {
     char data[FIXTURE_N];
@@ -241,6 +276,7 @@ void test_xfs_seek(void)
     }
     Fdelete(FIXTURE);
     test_directory();
+    test_symlinks();
 
     ptest_pass();
     if (ptest_failures() == failures)

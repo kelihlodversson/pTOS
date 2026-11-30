@@ -44,9 +44,12 @@ so access embedded pointers with memcpy or independently allocated state.
 
   Source interface             Behavior of the initial bridge
 
-  FILESYS.root/lookup          Find root and one component. GEMDOS walks
-                               GEMDOS paths. A foreign fs cookie returns
-                               ENSAME. Lookup errors keep GEMDOS codes.
+  FILESYS.root/lookup          Find a device root and one component. The
+                               VFS walks paths and follows directory mounts.
+                               Lookup errors keep GEMDOS codes.
+  FILESYS.readlink             Write a NUL-terminated target or return
+                               ERANGE if it does not fit. The VFS resolves
+                               the target and limits link traversal.
   FILESYS.creat/getdev         Resolve or create an fcookie, ask getdev
                                for DEVDRV and devinfo, then open the
                                FILEPTR. Fcreate passes create and
@@ -157,13 +160,14 @@ upstream-style initializer, then ptos_xfs_mount_drive() with a persistent
 zero-initialized mount object, FILESYS and optional extensions. Boot-time
 registration validates the root before publishing the drive and rejects an
 existing claim. Driver descriptors and their extensions remain live for
-the lifetime of the mount. Fastcall m68k kernels bridge the pointer
+the lifetime of every alias, directory cookie, and open file they serve.
+Fastcall m68k kernels bridge the pointer
 returns of init_xfs and FILESYS.getdev from the XFS stack ABI (D0) to the
 kernel ABI (A0). The allocation services preserve the stack ABI's D2,
 and kmalloc provides its result in both return registers.
 
 With CONF_WITH_XFS, the unclaimed block-drive fallback is a single
-FAT XFS mount descriptor. Its FILESYS walks directories, enumerates
+FAT XFS mount descriptor. Its FILESYS looks up one component, enumerates
 entries and handles mutations. Each CWD or search retains a FAT DND hold.
 A DIR contains the logical FAT cursor, and iterator cloning duplicates
 the directory hold and cursor before publishing the child. The native
@@ -175,6 +179,59 @@ native OFD. That lifetime still covers Fdatime writes, retained mappings,
 and media retirement. attrib_by_name preserves GEMDOS's FAT attribute
 rules. DFREE_BY_DRIVE lets FAT do its usual drive admission before
 reporting geometry, using the drive number from fc.dev.
+
+Paths and drive aliases
+-----------------------
+
+A drive alias identifies a provider and device. Drive letters may have
+the same provider and device while keeping independent current directories.
+Each PROCESS has its own active alias and a separate CWD reference per
+alias. XFS enables kernel-private PROCESS records on all architectures.
+Pexec and fork inherit the references. Clone's existing CWD-copy flag
+selects inheritance, and replacing the image of a PROCESS keeps its CWDs.
+
+Both slash orientations are separators and can be mixed. Repeated
+separators are folded. With C: active, "file" starts at C:'s CWD, and
+"/file" or "\file" starts at C:'s root. "D:file" starts at D:'s CWD and
+"D:/file" starts at D:'s root. Dot leaves the directory unchanged, and
+dot-dot at the alias root stays there. The small direct-FAT build shares
+the path syntax.
+
+Dsetpath updates the named alias or, with no prefix, the active alias.
+Dsetdrv selects the active alias. A trusted launch directory can also set
+the child's initial alias when preparing its image. Libcmini's historical
+chdir first calls Dsetdrv for an explicit drive, then calls Dsetpath.
+Dgetpath and Dgetcwd accept drive 0 for the active alias, or 1 through 26
+for an explicit alias. Both return backslashes, with a leading backslash
+for a non-root CWD and an empty string at root. Dgetcwd includes the NUL
+in its size check. Libcmini's getcwd prefixes the active drive (including
+the historical "C:" form at root), using Dgetcwd first and Dgetpath on
+EINVFN.
+
+XFS looks up directory components in traversal order. An owning directory
+cookie returned by lookup can refer to another registered provider and
+device. In that case the namespace uses the target's mount and extensions.
+The mounted provider's lookup("..") supplies the containing directory
+when returning across a mount boundary. Rename requires both parents
+to resolve on the same provider and device.
+
+Relative symlink targets start at the link's containing directory. Rooted
+targets start at the current alias root and may qualify that same alias.
+A link naming another alias or using drive-relative syntax returns ENSAME.
+Intermediate links and the final link of open/create/attribute calls are
+followed. Removal and rename act on the final entry itself. The resolver
+allows 16 link hops, returning ELOOP on further expansion. Paths (including
+expanded targets) have a 1023-byte limit and XFS components have a 255-byte
+limit. ERANGE also covers a CWD that cannot fit the GEMDOS output limit.
+
+Kernel callers can bind an alias to an existing drive with xfs_alias_drive,
+or bind a provider/device pair with xfs_rebind_drive. A rebind validates
+the new root before publishing it. Rebind and unbind reset just that
+alias's CWDs to the root, including inherited references. Unbinding
+restores the alias's ordinary BIOS/FAT mapping, if present. An open file
+or search retains its original cookie after the alias changes. Physical
+FAT media retirement invalidates directory and search cookies by device,
+so CWDs on every alias of the old media return to the root on next access.
 
 Custom defconfigs that previously enabled CONF_WITH_PLUGGABLE_FS should
 set CONF_WITH_XFS=y. XFS has no MMU dependency. CONF_WITH_XFS_TEST enables
