@@ -62,6 +62,48 @@ static void check_indices(fcookie *root)
     CHECK(!fat->remove(root, "Renamed child.txt"));
 }
 
+/* Fill the initial cluster, then fail allocations during an insertion that
+ * crosses the chain end. A failed insertion must leave both the old entries
+ * and the free-space count intact. */
+static void check_directory_growth(fcookie *root)
+{
+    FILESYS *fat = root->fs;
+    fcookie dir, file;
+    int i, entries, nth;
+    long before[4], after[4], rc;
+    char name[16];
+    const char *child = "New entry at cluster boundary.txt";
+
+    CHECK(!fat->mkdir(root, "GROW", 0777));
+    CHECK(!fat->lookup(root, "GROW", &dir));
+    CHECK(!fat->dfree(&dir, before));
+    entries = before[2] * before[3] / 32 - 2;
+    for (i = 0; i < entries; i++) {
+        sprintf(name, "E%05d", i);
+        CHECK(!fat->creat(&dir, name, 0666, 0, &file));
+        CHECK(!fat->release(&file));
+    }
+    CHECK(!fat->dfree(&dir, before));
+    for (nth = 1; nth <= 200; nth++) {
+        fail_nth_alloc = nth;
+        rc = fat->creat(&dir, child, 0666, 0, &file);
+        fail_nth_alloc = 0;
+        if (!rc)
+            break;
+        CHECK(fat->lookup(&dir, child, &file) == EFILNF);
+        CHECK(!fat->dfree(&dir, after) && before[0] == after[0]);
+    }
+    CHECK(nth <= 200 && !fat->release(&file));
+    CHECK(!fat->dfree(&dir, after) && after[0] == before[0] - 1);
+    CHECK(!fat->remove(&dir, child));
+    for (i = 0; i < entries; i++) {
+        sprintf(name, "E%05d", i);
+        CHECK(!fat->remove(&dir, name));
+    }
+    CHECK(!fat->release(&dir));
+    CHECK(!fat->rmdir(root, "GROW"));
+}
+
 int main(int argc, char **argv)
 {
     FILESYS *fat = &fatfs_filesys;
@@ -81,13 +123,16 @@ int main(int argc, char **argv)
     CHECK(fat->root(3, &old) == E_OK);
     CHECK(fat->lookup(&old, "Old file.txt", &fp.fc) == E_OK);
     check_indices(&old);
+    check_directory_growth(&old);
     fp.dev = fat->getdev(&fp.fc, &detail);
     fp.flags = 2;
     CHECK(fp.dev && !fp.dev->open(&fp));
     CHECK(fp.dev->read(&fp, bytes, 3) == 3 && !memcmp(bytes, "old", 3));
     cursor.fc = old;
     CHECK(!fat->opendir(&cursor, 0));
+    CHECK(fat->readdir(&cursor, record, 5, &child) == ERANGE);
     CHECK(!fat->readdir(&cursor, record, sizeof(record), &child));
+    CHECK(!strcmp(record + 4, "Old file.txt"));
     fat->release(&child);
 
     images[1] = fopen(argv[2], "r+b");

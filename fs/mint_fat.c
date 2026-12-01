@@ -551,7 +551,6 @@ static long del_chain   (long cluster, const ushort dev);
 
 /* DIR help functions */
 
-INLINE void zero_cl     (register long cl, register const ushort dev);
 INLINE void dir2str     (register const char *src, register char *nm);
 INLINE void str2dir     (register const char *src, register char *nm);
 INLINE long is_exec     (register const char *src);
@@ -565,8 +564,8 @@ static long make_shortname  (COOKIE *dir, const char *src, char *dst);
 INLINE long __opendir   (register oDIR *dir, register const long cluster, register const ushort dev);
 INLINE void __closedir  (register oDIR *dir);
 INLINE void __updatedir (register oDIR *dir);
-static long __seekdir   (register oDIR *dir, register long index, ushort mode);
-INLINE long __SEEKDIR   (register oDIR *dir, register long index, ushort mode);
+static long __seekdir   (register oDIR *dir, register long index);
+INLINE long __SEEKDIR   (register oDIR *dir, register long index);
 INLINE long __readvfat  (register oDIR *dir, char *lname, long size);
 static long __nextdir   (register oDIR *dir, char *name, long size);
 
@@ -1526,12 +1525,15 @@ newcl12 (register long cluster, register const ushort dev)
     for (i = 2; i < max; i++)
     {
         /* out of range? */
+        long value;
         if (cluster < min || cluster >= max)
         {
             cluster = 2;
         }
-
-        if (getcl12 (cluster, dev, 1) != CLFREE)
+        value = getcl12(cluster, dev, 1);
+        if (value == EREAD)
+            return value;
+        if (value != CLFREE)
         {
             cluster++;
         }
@@ -1953,19 +1955,6 @@ del_chain (long cluster, const ushort dev)
 
 /****************************************************************************/
 /* BEGIN DIR part */
-
-INLINE void
-zero_cl (register long cl, register const ushort dev)
-{
-    UNIT *u;
-
-    u = bio_data_getunit (dev, cl);
-    if (u)
-    {
-        quickzero ((char *)u->data, CLUSTSIZE (dev) >> 8);
-        bio_MARK_MODIFIED ((&bio), u);
-    }
-}
 
 INLINE void
 dir2str (register const char *src, register char *nm)
@@ -2531,7 +2520,7 @@ __updatedir (register oDIR *dir)
 }
 
 static long
-__seekdir (register oDIR *dir, register long index, ushort mode)
+__seekdir (register oDIR *dir, register long index)
 {
     register const ushort dev = dir->dev;
     register long offset;
@@ -2592,24 +2581,10 @@ __seekdir (register oDIR *dir, register long index, ushort mode)
             /* read the right cluster */
 
             register long current = GETCL (dir->stcl, dev, cluster);
+            if (current == CLLAST)
+                return ENMFILES;
             if (current <= 0)
-            {
-                if (mode == READ)
-                {
-                    return ENMFILES;
-                }
-                current = GETCL (dir->stcl, dev, cluster - 1);
-                if (current <= 0)
-                {
-                    return ENMFILES;
-                }
-                current = nextcl (current, dev);
-                if (current <= 0)
-                {
-                    return ENMFILES;
-                }
-                zero_cl (current, dev);
-            }
+                return EREAD;
 
             if (dir->u)
                 bio.unlock (dir->u);
@@ -2637,7 +2612,7 @@ __seekdir (register oDIR *dir, register long index, ushort mode)
 }
 
 INLINE long
-__SEEKDIR (register oDIR *dir, register long index, ushort mode)
+__SEEKDIR (register oDIR *dir, register long index)
 {
     register const long entrys = (dir->stcl > 1) ?
         ENTRYS (dir->dev) :
@@ -2651,7 +2626,7 @@ __SEEKDIR (register oDIR *dir, register long index, ushort mode)
         return E_OK;
     }
 
-    return __seekdir (dir, index, mode);
+    return __seekdir (dir, index);
 }
 
 INLINE long
@@ -2670,7 +2645,7 @@ __readvfat(oDIR *dir, char *lname, long size)
         if ((dir->real_index != start && ((UBYTE *)dir->info)[0] & 0x40) ||
             !vfat_read_slot(entry, (const UBYTE *)dir->info))
             goto orphan;
-        r = __SEEKDIR(dir, dir->real_index + 1, READ);
+        r = __SEEKDIR(dir, dir->real_index + 1);
         if (r < 0)
             goto done;
     }
@@ -2695,7 +2670,7 @@ __readvfat(oDIR *dir, char *lname, long size)
 orphan:
     /* Resume after the first slot. A following valid chain or SFN is
      * processed by the ordinary directory scan. */
-    r = __SEEKDIR(dir, start, READ);
+    r = __SEEKDIR(dir, start);
 done:
     kfree(scratch);
     kfree(entry);
@@ -2710,7 +2685,7 @@ __nextdir (register oDIR *dir, char *name, long size)
         register long index = dir->real_index + 1;
         register long r;
 
-        r = __SEEKDIR (dir, index, READ);
+        r = __SEEKDIR (dir, index);
         if (r) return r;
 
         if (dir->info->name[0] == '\0')
@@ -2869,7 +2844,7 @@ write_cookie (COOKIE *c)
     /* open the dir */
     r = __opendir (&dir, c->dir, c->dev);
 
-    r = __seekdir (&dir, c->offset + c->slots, READ);
+    r = __seekdir (&dir, c->offset + c->slots);
     if (r < E_OK)
     {
         __closedir (&dir);
@@ -2953,7 +2928,7 @@ static long pin_slots(oDIR *dir, long pos, unsigned count, FAT_SLOTS *slots)
     long rc;
     unsigned i;
     for (i = 0; i < count; i++) {
-        rc = __SEEKDIR(dir, pos + i, READ);
+        rc = __SEEKDIR(dir, pos + i);
         if (rc < 0)
             return rc;
         slots->unit[i] = dir->u;
@@ -3013,19 +2988,58 @@ static long unlink_cookie(COOKIE *c)
     return rc;
 }
 
+/* Keep the first appended cluster until the new short entry is published.
+ * Unlink the extension before returning its clusters to the free pool. */
+typedef struct {
+    long tail, first;
+} FAT_DIR_GROWTH;
+
+static long extend_directory(oDIR *dir, FAT_DIR_GROWTH *growth)
+{
+    long cluster, rc, tail = dir->current;
+    UNIT *u;
+
+    if (GETCL(tail, dir->dev, 1) != CLLAST)
+        return EREAD;
+    cluster = nextcl(0, dir->dev);
+    if (cluster <= 0)
+        return cluster ? cluster : EREAD;
+    u = bio_data_getunit(dir->dev, cluster);
+    if (u) {
+        quickzero(u->data, CLUSTSIZE(dir->dev) >> 8);
+        bio_MARK_MODIFIED((&bio), u);
+        rc = FIXCL(tail, dir->dev, cluster);
+    } else
+        rc = ENOMEM;
+    if (rc < 0) {
+        del_chain(cluster, dir->dev);
+        return rc;
+    }
+    if (!growth->first) {
+        growth->first = cluster;
+        growth->tail = tail;
+    }
+    return E_OK;
+}
+
 INLINE long
-search_free (oDIR *dir, long *pos, long slots)
+search_free (oDIR *dir, long *pos, long slots, FAT_DIR_GROWTH *growth)
 {
     long run = 0, index = *pos, rc;
     for (;;) {
-        rc = __SEEKDIR(dir, index, WRITE);
+        rc = __SEEKDIR(dir, index);
+        if (rc == ENMFILES && dir->stcl != 1) {
+            rc = extend_directory(dir, growth);
+            if (rc == E_OK)
+                rc = __SEEKDIR(dir, index);
+        }
         if (rc < 0)
             return rc;
         if (!dir->info->name[0] || dir->info->name[0] == (char)0xe5) {
             if (!run)
                 *pos = index;
             if (++run == slots)
-                return __SEEKDIR(dir, *pos, WRITE);
+                return __SEEKDIR(dir, *pos);
         } else
             run = 0;
         index++;
@@ -3039,6 +3053,7 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
     char *full = NULL;
     VFAT_NAME *encoded = NULL;
     FAT_SLOTS dest = {0}, source = {0};
+    FAT_DIR_GROWTH growth = {0};
     oDIR dir;
     _DIR info = {0};
     ULONG index;
@@ -3082,7 +3097,7 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
     memcpy(info.name, disk_alias, 11);
     info.lcase = 0;
     __opendir(&dir, parent->stcl, parent->dev);
-    rc = search_free(&dir, &pos, nlong + 1);
+    rc = search_free(&dir, &pos, nlong + 1, &growth);
     if (rc == E_OK)
         rc = pin_slots(&dir, pos, nlong + 1, &dest);
     __closedir(&dir);
@@ -3131,6 +3146,8 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
 done:
     release_slots(&dest);
     release_slots(&source);
+    if (rc < 0 && growth.first && FIXCL(growth.tail, parent->dev, CLLAST) == E_OK)
+        del_chain(growth.first, parent->dev);
     kfree(full);
     kfree(encoded);
     return rc;
@@ -4026,7 +4043,7 @@ fatfs_lookup (fcookie *dir, const char *name, fcookie *fc)
             r = __opendir (&odir, c->dir, c->dev);
             if (r == E_OK)
             {
-                r = __seekdir (&odir, 1, READ);
+                r = __seekdir (&odir, 1);
                 if (r == E_OK)
                 {
                     if (strncmp (odir.info->name, "..         ", 11) == 0)
@@ -4850,7 +4867,7 @@ fatfs_readdir (DIR *dirh, char *nm, int nmlen, fcookie *fc)
     unsigned prefix = short_mode ? 0 : sizeof(ULONG);
     char alias[FAT_NAMEMAX];
     char *longname, *display;
-    long slots, rc = E_OK;
+    long slots, rc = E_OK, before_index, before_real;
 
     REQUIRE_MEDIA(&dirh->fc);
     if (nmlen <= (int)prefix)
@@ -4859,6 +4876,8 @@ fatfs_readdir (DIR *dirh, char *nm, int nmlen, fcookie *fc)
     if (!longname)
         return ENOMEM;
     memcpy(&dir, dirh->fsstuff, sizeof(dir));
+    before_index = dir->index;
+    before_real = dir->real_index;
     slots = __nextdir(dir, longname, VFAT_NAMEMAX);
     if (slots < 0) {
         rc = slots;
@@ -4893,6 +4912,10 @@ fatfs_readdir (DIR *dirh, char *nm, int nmlen, fcookie *fc)
     strcpy(nm + prefix, display);
 out:
     __closedir(dir);
+    if (rc < 0) {
+        dir->index = before_index;
+        dir->real_index = before_real;
+    }
     kfree(longname);
     return rc;
 }
@@ -4978,7 +5001,7 @@ fatfs_writelabel (fcookie *dir, const char *name)
 
     r = __opendir (&odir, RCOOKIE (dir->dev)->stcl, dir->dev);
     if (r < 0) return r;
-    while ((r = __SEEKDIR (&odir, index++, READ)) == E_OK)
+    while ((r = __SEEKDIR (&odir, index++)) == E_OK)
     {
         if (odir.info->name[0] && odir.info->name[0] != (char) 0xe5)
         {
@@ -4990,13 +5013,13 @@ fatfs_writelabel (fcookie *dir, const char *name)
         }
     }
 
-    if (r)
+    if (r == ENMFILES)
     {
         /* no label found, search free entry */
 
         index = 0;
 
-        while ((r = __SEEKDIR (&odir, index++, READ)) == E_OK)
+        while ((r = __SEEKDIR (&odir, index++)) == E_OK)
         {
             if (odir.info->name[0] == (char) 0xe5)
                 /* deleted entry */
@@ -5070,7 +5093,7 @@ fatfs_readlabel (fcookie *dir, char *name, int namelen)
     REQUIRE_MEDIA(dir);
     r = __opendir (&odir, RCOOKIE (dir->dev)->stcl, dir->dev);
     if (r < 0) return r;
-    while ((r = __SEEKDIR (&odir, index++, READ)) == E_OK)
+    while ((r = __SEEKDIR (&odir, index++)) == E_OK)
     {
         if (odir.info->name[0] && odir.info->name[0] != (char) 0xe5)
         {
@@ -5105,7 +5128,7 @@ fatfs_readlabel (fcookie *dir, char *name, int namelen)
             r = E_OK;
         }
     }
-    else
+    else if (r == ENMFILES)
     {
         r = ENOENT;
     }
@@ -5837,7 +5860,7 @@ static long _cdecl fatfs_clone_dir(DIR *target, const DIR *source)
         return rc;
     memcpy(&to, target->fsstuff, sizeof(to));
     if (from->real_index >= 0) {
-        rc = __seekdir(to, from->real_index, READ);
+        rc = __seekdir(to, from->real_index);
         if (rc < 0) {
             fatfs_closedir(target);
             return rc;

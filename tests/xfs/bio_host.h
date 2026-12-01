@@ -4,12 +4,12 @@ static FILE *images[2];
 static ULONG sectors;
 static int reads, writes, fail_write, fail_read, fail_alloc, changed;
 static ULONG write_sector[8];
-static int allocations, replace_on_write;
+static int allocations, replace_on_write, fail_nth_alloc;
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "BIO check failed at %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 void *kalloc(ULONG size)
 {
-    void *p = fail_alloc ? NULL : malloc(size);
+    void *p = (fail_alloc || (fail_nth_alloc > 0 && !--fail_nth_alloc)) ? NULL : malloc(size);
     if (p) allocations++;
     return p;
 }
