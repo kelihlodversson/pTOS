@@ -453,6 +453,8 @@ int main(void)
     second_fs.root = second_root;
     second_fs.chattr = second_chattr;
     CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
+    drvbits = (1L << 2) | (1L << 3) | (1L << 4);
+    CHECK(xfs_do_open("A:/MISSING.TOS", RO_MODE) == EDRIVE);
     parent_drive = child_drive = 2;
     test_link_path_capacity();
     test_alias_paths();

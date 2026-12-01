@@ -86,7 +86,7 @@ static XFS_ALIAS xfs_alias(WORD alias)
 {
     XFS_ALIAS binding = xfs_aliases[alias];
 
-    if (!binding.mount) {
+    if (!binding.mount && (drvbits & (1UL << alias))) {
         binding.mount = mint_fat_mount();
         binding.device = alias;
     }
@@ -155,6 +155,8 @@ LONG xfs_alias_drive(WORD alias, WORD source)
     if (!valid_alias(source))
         return EDRIVE;
     binding = xfs_alias(source);
+    if (!binding.mount)
+        return EDRIVE;
     return xfs_rebind_drive(alias, binding.mount, binding.device);
 }
 
@@ -978,6 +980,10 @@ static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
         return result->drive;
     }
     result->binding = xfs_alias(result->drive);
+    if (!result->binding.mount) {
+        xfs_release_path(result);
+        return EDRIVE;
+    }
     if (display)
         *display = 0;
 
@@ -1054,6 +1060,8 @@ LONG xfs_do_dfree(WORD drv, ULONG *buf)
     if (!valid_alias(drive))
         return EDRIVE;
     binding = xfs_alias(drive);
+    if (!binding.mount)
+        return EDRIVE;
     return xfs_dfree(binding.mount, binding.device, buf);
 }
 
