@@ -132,11 +132,27 @@ static void test_lookup_unwind(XFS_DIRREF *root)
         CHECK(node_refs[0] == 1 && !node_refs[1] && allocations == before);
     } else {
         XFS_DIRREF out;
+        UWORD type;
 
-        xfs_lookup_dir(root, "FIXTURE\\FAULT", &out);
+        xfs_lookup_node(root, "FAULT", &out, &type);
         CHECK(0);
     }
     test_driver.lookup = test_lookup;
+}
+
+static LONG open_entry(XFS_DIRREF *dir, const char *name, UWORD mode, UWORD attr,
+                       BOOL create, XFS_FILE **out)
+{
+    XFS_DIRREF leaf = {0};
+    UWORD type;
+    LONG rc = xfs_lookup_node(dir, name, &leaf, &type);
+
+    if (rc < 0 && rc != EFILNF)
+        return rc;
+    rc = xfs_open(dir, name, &leaf, mode, attr, create, out);
+    if (leaf.directory)
+        xfs_release_directory(&leaf);
+    return rc;
 }
 
 static void test_recreate_attributes(XFS_DIRREF *dir)
@@ -149,27 +165,27 @@ static void test_recreate_attributes(XFS_DIRREF *dir)
 
     data_size = 3;
     test_driver.chattr = NULL;
-    CHECK(xfs_open(dir, name, RW_MODE, 0, TRUE, &file) == E_OK);
+    CHECK(open_entry(dir, name, RW_MODE, 0, TRUE, &file) == E_OK);
     CHECK(xfs_close_file(file) == E_OK);
     data_size = 3;
-    CHECK(xfs_open(dir, name, RW_MODE, FA_HIDDEN, TRUE, &file) == EACCDN);
+    CHECK(open_entry(dir, name, RW_MODE, FA_HIDDEN, TRUE, &file) == EACCDN);
     CHECK(data_size == 3 && !data_attr && !open_files && !node_refs[2] && allocations == before);
     test_driver.chattr = test_chattr;
 
     open_error = EWRITF;
-    CHECK(xfs_open(dir, name, RW_MODE, FA_HIDDEN, TRUE, &file) == EWRITF);
+    CHECK(open_entry(dir, name, RW_MODE, FA_HIDDEN, TRUE, &file) == EWRITF);
     CHECK(data_size == 3 && !data_attr && !open_files && !node_refs[2] && allocations == before);
     open_error = 0;
-    CHECK(xfs_open(dir, name, RW_MODE, FA_HIDDEN | FA_RO, TRUE, &file) == E_OK);
+    CHECK(open_entry(dir, name, RW_MODE, FA_HIDDEN | FA_RO, TRUE, &file) == E_OK);
     CHECK(xfs_fstat(file, &attrs) == E_OK &&
           !attrs.size && attrs.dos_attr == (FA_HIDDEN | FA_RO));
     CHECK(xfs_write(file, 1, (const UBYTE *)"x") == 1);
     CHECK(xfs_close_file(file) == E_OK);
-    CHECK(xfs_open(dir, name, RW_MODE, 0, TRUE, &file) == EACCDN && data_size == 1);
-    CHECK(xfs_chattr(dir, name, TRUE, &dos_attr) == E_OK);
+    CHECK(open_entry(dir, name, RW_MODE, 0, TRUE, &file) == EACCDN && data_size == 1);
+    CHECK(xfs_chattr(dir, name, NULL, TRUE, &dos_attr) == E_OK);
 
     file = NULL;
-    CHECK(xfs_open(dir, name, RW_MODE, FA_VOL, TRUE, &file) == EACCDN);
+    CHECK(open_entry(dir, name, RW_MODE, FA_VOL, TRUE, &file) == EACCDN);
     CHECK(!file && !data_size && !data_attr && !open_files &&
           !node_refs[2] && allocations == before);
 }
@@ -198,7 +214,7 @@ static void test_read_at_position_limit(XFS_DIRREF *dir)
     XFS_FILE *file;
     UBYTE buffer[] = {0, 'x'};
 
-    CHECK(xfs_open(dir, "DATA.TXT", RO_MODE, 0, FALSE, &file) == E_OK);
+    CHECK(open_entry(dir, "DATA.TXT", RO_MODE, 0, FALSE, &file) == E_OK);
     test_driver.getxattr = stat_large_file;
     data_device.read = read_last_byte;
     large_file_size = INT32_MAX;
@@ -222,20 +238,22 @@ int main(void)
     char name[13];
     UBYTE buffer[3] = {0};
     unsigned i;
+    UWORD type;
 
     test_mount_admission();
     CHECK(xfs_root(registered, 17, &root) == E_OK);
     test_lookup_unwind(&root);
-    CHECK(xfs_lookup_dir(&root, "FIXTURE\\.\\..\\FIXTURE", &dir) == E_OK);
+    CHECK(xfs_lookup_node(&root, "FIXTURE", &dir, &type) == E_OK && type == XFS_IFDIR);
     CHECK(node_refs[0] == 1 && node_refs[1] == 1);
-    CHECK(xfs_lookup_dir(&dir, "DATA.TXT\\BAD", &child) == EPTHNF);
+    CHECK(xfs_lookup_node(&dir, "DATA.TXT", &child, &type) == E_OK && type == XFS_IFREG);
+    xfs_release_directory(&child);
     CHECK(!node_refs[2]);
     xfs_release_directory(&root);
 
     /* Model filesystems that store the mode verbatim on a fresh inode. */
     test_driver.creat = create_regular;
     test_driver.getxattr = stat_created;
-    CHECK(xfs_open(&dir, "NEW.TXT", RW_MODE, 0, TRUE, &file) == E_OK);
+    CHECK(open_entry(&dir, "NEW.TXT", RW_MODE, 0, TRUE, &file) == E_OK);
     CHECK(created_mode == 0100666 && node_refs[3] == 1);
     CHECK(xfs_close_file(file) == E_OK && !node_refs[3]);
     test_driver.getxattr = test_stat;
@@ -245,14 +263,14 @@ int main(void)
     test_read_at_position_limit(&dir);
 
     open_error = EWRITF;
-    CHECK(xfs_open(&dir, "DATA.TXT", RO_MODE, 0, FALSE, &file) == EWRITF);
+    CHECK(open_entry(&dir, "DATA.TXT", RO_MODE, 0, FALSE, &file) == EWRITF);
     CHECK(!node_refs[2] && !open_files);
     open_error = 0;
-    CHECK(xfs_open(&dir, "DATA.TXT", 0x10, 0, FALSE, &file) == EINVFN);
-    CHECK(xfs_open(&dir, "DATA.TXT", RO_MODE, 0, FALSE, &file) == E_OK);
+    CHECK(open_entry(&dir, "DATA.TXT", 0x10, 0, FALSE, &file) == EINVFN);
+    CHECK(open_entry(&dir, "DATA.TXT", RO_MODE, 0, FALSE, &file) == E_OK);
     CHECK(xfs_write(file, 1, (const UBYTE *)"x") == EACCDN);
     CHECK(xfs_close_file(file) == E_OK);
-    CHECK(xfs_open(&dir, "DATA.TXT", RW_MODE, 0, TRUE, &file) == E_OK);
+    CHECK(open_entry(&dir, "DATA.TXT", RW_MODE, 0, TRUE, &file) == E_OK);
     CHECK(open_files == 1 && node_refs[2] == 1);
     CHECK(xfs_write(file, 2, (const UBYTE *)"xy") == 2);
     CHECK(file->fp.pos == 2);

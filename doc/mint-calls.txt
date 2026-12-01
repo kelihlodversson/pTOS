@@ -148,6 +148,7 @@ Process calls
                                        used, as user time ([1]); the children's ([3]); the memory in bytes
                                        of its private pages ([4]); the system times and [5..7] are 0
   Dgetcwd                    0x13b     DONE: Dgetpath's string with a size (ERANGE when it does not fit)
+                                       Drive 0 uses the active alias. See xfs-source-compatibility.txt.
   Pnice, Pumask              0x10a     EINVFN: there is no scheduler to nice, and no permission bits to mask
                              0x133
   Dlock                      0x135     EINVFN: there is no other process to lock out

@@ -25,6 +25,7 @@ LONG drvbits;
 static FILESYS search_driver;
 static struct ptos_xfs_mount search_mount;
 const struct ptos_xfs_mount *fat_xfs_backend(void) { return &search_mount; }
+WORD ckdrv(int drive, BOOL checkrem) { CHECK(checkrem); return drive; }
 
 static unsigned acquired, consumed, iterator_acquired, iterator_consumed;
 static BOOL cookie_live[4096];

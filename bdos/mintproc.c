@@ -109,14 +109,18 @@ static long psetpriority(WORD which, WORD who, WORD pri)
 static long dgetcwd(UQUAD path, WORD drv, WORD size)
 {
     char buf[DGETCWD_BUF];
+    DISK_ERROR error = {0};
     long rc;
     ULONG n;
 
     if (size <= 0)
         return ERANGE;
-    if (setjmp(errbuf))
-        return errcode;                 /* a disk error while looking */
-    rc = xgetdir(buf, drv);
+    rc = DISK_CALL_ERROR(xgetdir(buf, drv), &error);
+    if (error.code == E_CHNG) {
+        rc = fs_media_changed(error.drive);
+        if (rc == E_OK)
+            rc = DISK_CALL(xgetdir(buf, drv));
+    }
     if (rc)
         return rc;
     n = strlen(buf) + 1;
