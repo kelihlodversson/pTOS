@@ -37,6 +37,7 @@ LONG fat_rename_path(char *p1, char *p2);
 #include "xfs_namespace.h"
 struct _dnd;
 const struct ptos_xfs_mount *fat_xfs_backend(void);
+void fat_xfs_retire_media(WORD drive);
 #endif
 
 #endif /* FATFS_H */

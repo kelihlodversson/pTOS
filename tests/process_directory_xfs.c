@@ -95,6 +95,7 @@ static long _cdecl test_root(int drive, fcookie *out)
 static long _cdecl second_root(int drive, fcookie *out)
 {
     model_cookie(&second_fs, drive, out);
+    out->aux = 5; /* Also reached through C:/MOUNT. */
     return E_OK;
 }
 static long _cdecl lookup(fcookie *dir, const char *path, fcookie *out)
@@ -145,7 +146,7 @@ static long _cdecl model_stat(fcookie *fc, XATTR *attr)
 {
     memset(attr, 0, sizeof(*attr));
     attr->mode = fc->aux == 1 ? XFS_IFREG : fc->aux >= 2 && fc->aux <= 4 ? XFS_IFLNK : XFS_IFDIR;
-    if (fc->fs == &second_fs)
+    if (fc->fs == &second_fs && fc->aux != 1)
         attr->attr = second_attr;
     return E_OK;
 }
@@ -166,6 +167,11 @@ static long _cdecl model_lookup(fcookie *dir, const char *name, fcookie *out)
     if (!strcmp(name, "MOUNT")) {
         model_cookie(&second_fs, 3, out);
         out->aux = 5;
+        return E_OK;
+    }
+    if (!strcmp(name, "FOREIGN") || !strcmp(name, "FOREIGNLINK")) {
+        model_cookie(&second_fs, 3, out);
+        out->aux = !strcmp(name, "FOREIGN") ? 1 : 3;
         return E_OK;
     }
     if (dir->aux == 5 && !strcmp(name, ".."))
@@ -258,6 +264,32 @@ static struct ptos_xfs_extensions second_extensions = {
     .size = sizeof(second_extensions)
 };
 
+static long _cdecl named_open(fcookie *parent, const char *name, UWORD mode, UWORD attr, BOOL create)
+{
+    CHECK(parent->fs == &second_fs && parent->dev == 3 && !strcmp(name, "A") &&
+          mode == RW_MODE && !attr && !create);
+    return 40;
+}
+
+static long _cdecl cookie_open(fcookie *entry, UWORD mode, UWORD attr, BOOL create)
+{
+    CHECK(entry->fs == &second_fs && entry->dev == 3 && entry->aux == 1 &&
+          live[entry->index] && mode == RW_MODE && !attr && create);
+    return 41;
+}
+
+static void check_mounted_open(const char *path, BOOL create, WORD device)
+{
+    UBYTE value;
+    LONG fd = create ? xfs_do_create(path, 0) : xfs_do_open(path, RW_MODE);
+
+    CHECK(fd == NUMSTD && sft[0].f_xfs);
+    CHECK(xfs_read(sft[0].f_xfs, 1, &value) == 1 && value == device);
+    CHECK(sft[0].f_xfs->extensions == (device == 3 ? &second_extensions : &model_extensions));
+    CHECK(xfs_close_file(sft[0].f_xfs) == E_OK);
+    memset(&sft[0], 0, sizeof(sft[0]));
+}
+
 static void test_link_path_capacity(void)
 {
     const char *previous_target = absolute_target;
@@ -316,6 +348,25 @@ static void test_alias_paths(void)
     CHECK(xfs_do_chdir("C:/MOUNT/..") == E_OK &&
           xfs_do_getdir(name, 3) == E_OK && !*name);
     model_fs.readlink = NULL;
+    check_mounted_open("C:/FOREIGN", FALSE, 3);
+    check_mounted_open("C:/FOREIGN", TRUE, 3);
+    check_mounted_open("C:/FOREIGNLINK", FALSE, 2);
+    check_mounted_open("C:/FOREIGNLINK", TRUE, 2);
+    second_extensions.open_native = named_open;
+    second_extensions.open_cookie = cookie_open;
+    CHECK(xfs_do_open("D:/A", RW_MODE) == 40);
+    CHECK(xfs_do_create("C:/FOREIGN", 0) == 41);
+    second_extensions.open_cookie = NULL;
+    second_extensions.open_native = NULL;
+    CHECK(xfs_do_chmod("D:/..", 0, 0) == (FA_SUBDIR | FA_HIDDEN));
+    CHECK(xfs_do_chmod("D:/.", 0, 0) == xfs_do_chmod("D:/", 0, 0));
+    CHECK(xfs_do_chmod("C:/MOUNT/..", 0, 0) == 0);
+    absolute_target = "..";
+    CHECK(xfs_do_chmod("D:/ABS", 1, FA_SUBDIR) == FA_SUBDIR);
+    CHECK(xfs_do_chmod("D:/..", 0, 0) == FA_SUBDIR);
+    CHECK(xfs_do_open("D:/..", RW_MODE) == EFILNF);
+    CHECK(xfs_do_chmod("C:/MOUNT", 1, FA_SUBDIR | FA_HIDDEN) == (FA_SUBDIR | FA_HIDDEN));
+    absolute_target = "/TARGET\\A";
     CHECK(xfs_do_chmod("C:/MOUNT", 0, 0) == (FA_SUBDIR | FA_HIDDEN));
     CHECK(xfs_do_chmod("C:/MOUNT", 1, FA_SUBDIR) == FA_SUBDIR);
     CHECK(xfs_do_chmod("C:/MOUNT", 0, 0) == FA_SUBDIR);

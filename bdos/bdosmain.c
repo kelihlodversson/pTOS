@@ -35,7 +35,7 @@
 #include "process_files.h"
 #endif
 #if CONF_WITH_XFS
-#include "xfs_namespace.h"
+#include "fatfs.h"
 #endif
 #include "console.h"
 #include "time.h"
@@ -616,6 +616,7 @@ LONG fs_media_changed(WORD drive)
     kproc_search_invalidate_drive(drive);
 #endif
 #if CONF_WITH_XFS
+    fat_xfs_retire_media(drive);
     xfs_invalidate_fat_drive(drive);
 #endif
     offree(media);

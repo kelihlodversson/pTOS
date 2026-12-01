@@ -47,6 +47,8 @@ struct ptos_xfs_extensions {
     /* A stream which can sleep during I/O supplies a checked user transfer
      * alongside DEVDRV's kernel-buffer read/write. The SFT pin owns fp. */
     long _cdecl (*user_transfer)(FILEPTR *, BOOL write, ULONG address, LONG len);
+    /* Open an existing native entry reached through a different mount. */
+    long _cdecl (*open_cookie)(fcookie *, UWORD mode, UWORD attr, BOOL create);
 };
 
 /* Provider-owned metadata outlives every alias and open cookie. */
@@ -82,9 +84,9 @@ LONG xfs_rename(XFS_DIRREF *, char *, XFS_DIRREF *, const char *);
 LONG xfs_chattr(XFS_DIRREF *, const char *, const XFS_DIRREF *, BOOL, UWORD *);
 LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
 
-/* On success, either transfers a new file description in out, or returns
- * a live native FAT handle with out left empty. */
-LONG xfs_open(XFS_DIRREF *, const char *, UWORD, UWORD, BOOL, XFS_FILE **);
+/* The resolver supplies its exclusively owned leaf, empty for a missing
+ * entry. On success out receives a description or the result is a native handle. */
+LONG xfs_open(XFS_DIRREF *, const char *, XFS_DIRREF *, UWORD, UWORD, BOOL, XFS_FILE **);
 LONG xfs_close_file(XFS_FILE *);
 #if CONF_WITH_PROCESS_FILES
 /* Publish an already opened device into the current PROCESS. On failure

@@ -24,6 +24,9 @@
 #include "vfs_path.h"
 #if CONF_WITH_XFS
 #include "xfs.h"
+static void fat_xfs_retire_file(DND *parent, FCB *file);
+#else
+#define fat_xfs_retire_file(parent, file) ((void)0)
 #endif
 #include "../bdos/bdosstub.h"
 #if CONF_WITH_PROCESS_FILES
@@ -204,6 +207,7 @@ static LONG fat_create(DND *dn, const char *name, UWORD attr)
                 return EACCDN;          /*  subdir or read only  */
         }
         pos -= 32;
+        fat_xfs_retire_file(dn, f);
         if (ixdel(dn,f,pos) < 0)    /* file currently open by another process? */
             return EACCDN;
     }
@@ -384,6 +388,7 @@ static LONG fat_remove(DND *dn, const char *name)
     if (f->f_attrib & FA_RO)
         return EACCDN;
     pos -= 32;
+    fat_xfs_retire_file(dn, f);
     return ixdel(dn, f, pos);
 }
 
@@ -584,6 +589,8 @@ static LONG fat_rename(DND *dn1, const char *oldname,
     if (dmd1 != dmd2)
         return ENSAME;
 
+    if (!(att & FA_SUBDIR))
+        fat_xfs_retire_file(dn1, f);
     if (strtcl1 != strtcl2)
     {
         OFD *fd2, *fdparent;
@@ -729,10 +736,45 @@ static void fat_drop_directory(DND *dn)
 }
 
 
-/* Directory cookies hold a DND. Entry cookies own a metadata snapshot,
- * independent of both the directory cursor and the FAT sector buffer. */
+/* A file reached through another provider needs its FAT parent and 8.3
+ * name for native open. The sector buffer and search cursor are transient. */
 #define FAT_XFS_ENTRY 1
+typedef struct fat_xfs_file {
+    struct fat_xfs_file *next;
+    DND *parent;
+    UWORD refs;
+    BOOL stale;
+    char name[LEN_ZFNAME];
+    XFS_DOS_ATTR attr;
+} FAT_XFS_FILE;
+static FAT_XFS_FILE *fat_xfs_files;
 static FILESYS fat_filesys;
+
+/* An 8.3 name can be reused as soon as the old entry is removed. Mark
+ * outstanding lookup cookies before a potentially partial disk write. */
+static void fat_xfs_retire_file(DND *parent, FCB *file)
+{
+    FAT_XFS_FILE *entry;
+    char name[LEN_ZFNAME];
+
+    packit(file->f_name, name);
+    for (entry = fat_xfs_files; entry; entry = entry->next)
+        if (entry->parent == parent && !strcmp(entry->name, name))
+            entry->stale = TRUE;
+}
+
+void fat_xfs_retire_media(WORD drive)
+{
+    FAT_XFS_FILE *entry;
+
+    for (entry = fat_xfs_files; entry; entry = entry->next) {
+        if (entry->parent && entry->parent->d_drv->m_drvnum == drive) {
+            fat_drop_directory(entry->parent);
+            entry->parent = NULL;
+            entry->stale = TRUE;
+        }
+    }
+}
 
 static LONG fat_xfs_directory(DND *dn, fcookie *out)
 {
@@ -746,14 +788,27 @@ static LONG fat_xfs_directory(DND *dn, fcookie *out)
     return rc;
 }
 
-static LONG fat_xfs_entry(ushort drive, const XFS_DOS_ATTR *attr, fcookie *out)
+static LONG fat_xfs_entry(const fcookie *dir, const char *name, const XFS_DOS_ATTR *attr, fcookie *out)
 {
-    XFS_DOS_ATTR *copy = ptos_xfs_alloc(sizeof(*copy));
+    DND *parent = (DND *)(intptr_t)dir->index;
+    FAT_XFS_FILE *entry = ptos_xfs_alloc(sizeof(*entry));
+    LONG rc;
 
-    if (!copy)
+    if (!entry)
         return ENSMEM;
-    *copy = *attr;
-    *out = (fcookie){ &fat_filesys, drive, FAT_XFS_ENTRY, (long)(intptr_t)copy };
+    rc = fat_hold_directory(parent);
+    if (rc < 0) {
+        ptos_xfs_free(entry);
+        return rc;
+    }
+    entry->parent = parent;
+    entry->refs = 1;
+    entry->stale = FALSE;
+    strlcpy(entry->name, name, sizeof(entry->name));
+    entry->attr = *attr;
+    entry->next = fat_xfs_files;
+    fat_xfs_files = entry;
+    *out = (fcookie){ dir->fs, dir->dev, FAT_XFS_ENTRY, (long)(intptr_t)entry };
     return E_OK;
 }
 
@@ -766,17 +821,38 @@ static long _cdecl fat_xfs_root(int drive, fcookie *out)
 
 static long _cdecl fat_xfs_dup(fcookie *out, fcookie *source)
 {
-    if (source->aux == FAT_XFS_ENTRY)
-        return fat_xfs_entry(source->dev, (const XFS_DOS_ATTR *)(intptr_t)source->index, out);
-    return fat_xfs_directory((DND *)(intptr_t)source->index, out);
+    if (source->aux == FAT_XFS_ENTRY) {
+        FAT_XFS_FILE *entry = (FAT_XFS_FILE *)(intptr_t)source->index;
+        if (entry->stale)
+            return E_CHNG;
+        if (entry->refs == UINT16_MAX)
+            return ENSMEM;
+        entry->refs++;
+    } else {
+        LONG rc = fat_hold_directory((DND *)(intptr_t)source->index);
+        if (rc < 0)
+            return rc;
+    }
+    *out = *source;
+    return E_OK;
 }
 
 static long _cdecl fat_xfs_release(fcookie *fc)
 {
-    if (fc->aux == FAT_XFS_ENTRY)
-        ptos_xfs_free((void *)(intptr_t)fc->index);
-    else
+    if (fc->aux == FAT_XFS_ENTRY) {
+        FAT_XFS_FILE *entry = (FAT_XFS_FILE *)(intptr_t)fc->index;
+        if (!--entry->refs) {
+            FAT_XFS_FILE **link = &fat_xfs_files;
+            while (*link != entry)
+                link = &(*link)->next;
+            *link = entry->next;
+            if (entry->parent)
+                fat_drop_directory(entry->parent);
+            ptos_xfs_free(entry);
+        }
+    } else {
         fat_drop_directory((DND *)(intptr_t)fc->index);
+    }
     fc->index = 0;
     return E_OK;
 }
@@ -807,7 +883,7 @@ static long _cdecl fat_xfs_lookup(fcookie *dir, const char *name, fcookie *out)
         return fat_xfs_directory(getdnd(entry->f_name, dn), out);
     makbuf(entry, &dt);
     fat_readdir_result(&attr, &dt);
-    return fat_xfs_entry(dir->dev, &attr, out);
+    return fat_xfs_entry(dir, dt.dt_fname, &attr, out);
 }
 
 static long _cdecl fat_xfs_getxattr(fcookie *fc, XATTR *out)
@@ -815,16 +891,28 @@ static long _cdecl fat_xfs_getxattr(fcookie *fc, XATTR *out)
     memset(out, 0, sizeof(*out));
     out->dev = fc->dev;
     if (fc->aux == FAT_XFS_ENTRY) {
-        const XFS_DOS_ATTR *attr = (const XFS_DOS_ATTR *)(intptr_t)fc->index;
+        const FAT_XFS_FILE *entry = (const FAT_XFS_FILE *)(intptr_t)fc->index;
+        const XFS_DOS_ATTR *attr = &entry->attr;
 
+        if (entry->stale)
+            return E_CHNG;
         out->mode = attr->dos_attr & FA_SUBDIR ? XFS_IFDIR : XFS_IFREG;
         out->attr = attr->dos_attr;
         out->size = (long)attr->size;
         out->mdate = attr->date;
         out->mtime = attr->time;
     } else {
+        DND *directory = (DND *)(intptr_t)fc->index;
+        UBYTE flags = FA_SUBDIR;
+
+        if (directory->d_parent) {
+            LONG offset = directory->d_dirpos + offsetof(FCB, f_attrib);
+            if (ixlseek(directory->d_dirfil, offset) != offset ||
+                ixread(directory->d_dirfil, 1, &flags) != 1)
+                return EREADF;
+        }
         out->mode = XFS_IFDIR;
-        out->attr = FA_SUBDIR;
+        out->attr = flags;
     }
     return E_OK;
 }
@@ -837,6 +925,24 @@ static long _cdecl fat_xfs_open_native(fcookie *fc, const char *name, UWORD mode
     DND *dir = (DND *)(intptr_t)fc->index;
 
     return create ? fat_create(dir, name, attr) : fat_open(dir, name, mode);
+}
+
+static long _cdecl fat_xfs_open_cookie(fcookie *fc, UWORD mode, UWORD attr, BOOL create)
+{
+    const FAT_XFS_FILE *entry = (const FAT_XFS_FILE *)(intptr_t)fc->index;
+    LONG rc;
+
+    if (fc->aux != FAT_XFS_ENTRY)
+        return EACCDN;
+    rc = ckdrv(fc->dev, TRUE);
+    if (rc < 0)
+        return rc;
+    if (entry->stale)
+        return E_CHNG;
+    if (entry->attr.dos_attr & FA_SUBDIR)
+        return EACCDN;
+    return create ? fat_create(entry->parent, entry->name, attr)
+                  : fat_open(entry->parent, entry->name, mode);
 }
 
 static long _cdecl fat_xfs_attrib(fcookie *fc, const char *name, BOOL set, UWORD *attr)
@@ -928,7 +1034,7 @@ static long _cdecl fat_xfs_readdir(DIR *dir, char *name, int size, fcookie *out)
     if (size <= 0 || strlcpy(name, state.dt_fname, size) >= (size_t)size)
         return ERANGE;
     fat_readdir_result(&attr, &state);
-    rc = fat_xfs_entry(dir->fc.dev, &attr, out);
+    rc = fat_xfs_entry(&dir->fc, state.dt_fname, &attr, out);
     if (rc == E_OK) {
         memcpy(dir->fsstuff, &state, sizeof(state));
         dir->index++;
@@ -978,7 +1084,8 @@ const struct ptos_xfs_mount *fat_xfs_backend(void)
         .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DFREE_BY_DRIVE,
         .clone_dir = fat_xfs_clone_dir,
         .open_native = fat_xfs_open_native,
-        .attrib_by_name = fat_xfs_attrib
+        .attrib_by_name = fat_xfs_attrib,
+        .open_cookie = fat_xfs_open_cookie
     };
 
     if (!mount.driver && ptos_xfs_prepare_mount(&mount, &fat_filesys, &extensions) < 0)

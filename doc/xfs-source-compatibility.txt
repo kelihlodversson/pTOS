@@ -214,9 +214,17 @@ device. In that case the namespace uses the target's mount and extensions.
 The mounted provider's lookup("..") supplies the containing directory
 when returning across a mount boundary. Rename requires both parents
 to resolve on the same provider and device.
+Fopen and Fcreate use the resolved file's cookie and provider extensions.
+For a missing file, Fcreate calls the containing directory's provider.
+Native-handle providers use open_native with a local parent and name.
+When another mount supplies the final cookie, open_cookie can return a
+native handle for it. Providers with getdev can use the regular FILEPTR
+path for such cookies. FAT invalidates a file lookup cookie when the name
+is removed, replaced or renamed, and detaches it before retiring the medium.
 Fattrib uses the resolved leaf's DOS attribute policy and cookie. The
 attrib_by_name extension applies when the parent and leaf share a mount
-and device.
+and device. A final dot and a dot-dot at the alias root refer to the
+directory itself, including when a symlink supplies that component.
 
 Relative symlink targets start at the link's containing directory. Rooted
 targets start at the current alias root and may qualify that same alias.

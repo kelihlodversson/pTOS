@@ -49,9 +49,9 @@
 static LONG xfs_try_directory(LONG (*op)(XFS_DIRREF *, const char *),
                               XFS_DIRREF *dir, const char *name, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(op(dir, name), failure); }
-static LONG xfs_try_open(XFS_DIRREF *dir, const char *name, WORD mode,
+static LONG xfs_try_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, WORD mode,
                          UWORD attr, BOOL create, XFS_FILE **out, XFS_DISK_FAILURE *failure)
-{ return XFS_TRY(xfs_open(dir, name, mode, attr, create, out), failure); }
+{ return XFS_TRY(xfs_open(dir, name, leaf, mode, attr, create, out), failure); }
 static LONG xfs_try_chattr(XFS_DIRREF *dir, const char *name, const XFS_DIRREF *leaf,
                            BOOL set, UWORD *attr, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(xfs_chattr(dir, name, leaf, set, attr), failure); }
@@ -820,7 +820,7 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         size_t length = end - path;
         BOOL leaf = kind != XFS_DIRECTORY_PATH &&
                     (kind == XFS_RMDIR_PATH ? !*vfs_skip_separators(end) : !*end);
-        BOOL parent;
+        BOOL parent, dot;
         UWORD type;
 
         if (length >= VFS_NAME_MAX)
@@ -828,13 +828,15 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         result->name = *end ? xfs_copy_component(result, path, length) : path;
         if (!result->name)
             return ENSMEM;
-        if (leaf && kind != XFS_ATTR_PATH &&
-            (kind != XFS_OPEN_PATH || !ptos_xfs_dir_cookie(&result->directory)->fs->readlink))
+        if (leaf && kind != XFS_ATTR_PATH && kind != XFS_OPEN_PATH)
             return E_OK;
 
         path = end;
         parent = !strcmp(result->name, "..");
-        if (!leaf && (!strcmp(result->name, ".") || (parent && !depth)))
+        dot = !strcmp(result->name, ".");
+        if (dot || parent)
+            leaf = FALSE; /* Open and Fattrib resolve these as directories. */
+        if (dot || (parent && !depth))
             continue;
         if (!leaf && (strchr(result->name, '*') || strchr(result->name, '?')))
             return EPTHNF;
@@ -875,11 +877,8 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
             continue;
         }
 
-        if (leaf) {
-            if (kind != XFS_ATTR_PATH)
-                xfs_release_directory(&result->next);
+        if (leaf)
             return E_OK;
-        }
         if (type != XFS_IFDIR)
             return EPTHNF;
 
@@ -1151,7 +1150,7 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
         xfs_release_path(&target);
         return EFILNF;
     }
-    rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, mode, attr, create,
+    rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, &target.next, mode, attr, create,
                                 &file, &_xfs_failure),
                    xfs_release_path(&target));
     xfs_release_path(&target);
@@ -1193,6 +1192,8 @@ LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod)
         return rc;
 
     leaf = target.next.directory ? &target.next : NULL;
+    if (!target.name[0])
+        leaf = &target.directory;
     rc = XFS_GUARD(xfs_try_chattr(&target.directory, target.name, leaf, wrt != 0, &attr,
                                   &_xfs_failure),
                    xfs_release_path(&target));
