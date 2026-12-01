@@ -1115,7 +1115,7 @@ static LONG fat_chdir_process(const char *path, PD *process, BOOL select_drive)
     if (!dnd)
         return EPTHNF;
 
-    newdir = dnd->d_parent ? incr_curdir_usage(dnd) : 0;
+    newdir = incr_curdir_usage(dnd);
     if (newdir < 0)
         return EPTHNF;
     olddir = PD_CURDIR(process)[drive];

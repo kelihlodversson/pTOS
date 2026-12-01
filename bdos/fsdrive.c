@@ -70,8 +70,7 @@ LONG    drvsel;
  *      returns:
  *          EDRIVE  invalid drive specified
  *          EPTHNF  unmounted removable drive specified
- *          ENSMEM  if log_media() failed (with either EDRIVE or ENSMEM), or
- *                  dirtbl[] is full
+ *          ENSMEM  if log_media() failed
  *          drive nbr if success.
  */
 WORD ckdrv(int d, BOOL checkrem)
