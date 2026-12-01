@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-files-') as directory:
         config.syms[name].set_value(2)
         assert config.syms[name].str_value=='y'
     config.syms['CONF_XFS_MAX_SEARCHES'].set_value('16')
-    for name in ('CONF_WITH_EXEC_REPLACE', 'CONF_WITH_PREEMPTION'):
+    for name in ('CONF_WITH_EXEC_REPLACE', 'CONF_WITH_PREEMPTION', 'CONF_WITH_XFS_BIO'):
         config.syms[name].set_value(0)
     config.write_config(str(work/'config'))
     subprocess.run([sys.executable,'tools/genconfig.py','--kconfig','Kconfig','--config',str(work/'config'),
