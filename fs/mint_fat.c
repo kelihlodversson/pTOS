@@ -57,8 +57,6 @@
 
 # define EXTENSIVE_GETXATTR
 
-# define FAST_FFREE32
-
 # define FATFS_ACESS_CHECK_FAT
 
 # define FATFS_ACESS_CHECK_DATA
@@ -542,8 +540,7 @@ static long newcl16     (long cluster, const ushort dev);
 static long newcl32     (long cluster, const ushort dev);
 
 static long ffree12     (const ushort dev);
-static long ffree16     (const ushort dev);
-static long ffree32     (const ushort dev);
+static long ffree16_32  (const ushort dev);
 
 /* FAT utility functions */
 
@@ -752,17 +749,6 @@ bio_fat_read (const ushort dev, ulong sector, ulong blocksize)
     return NULL;
 }
 
-INLINE long
-bio_fat_l_read (const ushort dev, ulong sector, ulong blocks, ulong blocksize, void *buf)
-{
-    if ((sector >= FATSTART (dev)) && (sector + blocks - 1 <= FATEND (dev)))
-        return bio.l_read (DI (dev), sector, blocks, blocksize, buf);
-
-    FAT_ALERT (("FATFS [%c]: bio_fat_l_read: out of range (%ld+%ld [%ld,%ld]), aborted",
-            DriveToLetter(dev), sector, blocks, FATSTART (dev), FATEND (dev)));
-    return EREAD;
-}
-
 INLINE UNIT *
 bio_root_read (const ushort dev, ulong sector)
 {
@@ -869,8 +855,12 @@ DFREE (const fcookie *dir, ulong *buf)
 {
     const ushort dev = dir->dev;
 
-    if (FREECL (dev) < 0)
-        FREECL (dev) = (*(BPB (dev)->ffree))(dev);
+    if (FREECL (dev) < 0) {
+        long count = BPB(dev)->ffree(dev);
+        if (count < 0)
+            return count;
+        FREECL(dev) = count;
+    }
 
     *buf++ = FREECL (dev);
     *buf++ = CLUSTER (dev);
@@ -1689,156 +1679,46 @@ newcl32 (register long cluster, register const ushort dev)
 static long
 ffree12 (const ushort dev)
 {
-    register long count = 0;
-    /*
-     * use GETCL (slow)
-     */
-    {
-        register long i;
-        for (i = 2; i <= MAXCL (dev); i++)
-            if (!getcl12 (i, dev, 1))
-                count++;
-    }
+    long count = 0;
+    ulong i;
 
+    for (i = 2; i < MAXCL(dev); i++) {
+        long rc = getcl12(i, dev, 1);
+        if (rc == EREAD)
+            return rc;
+        if (rc == CLFREE)
+            count++;
+    }
     return count;
 }
 
 static long
-ffree16 (const ushort dev)
+ffree16_32 (const ushort dev)
 {
-    register long count = 0;
-    /*
-     * read fat direct
-     */
-    {   long entrys = SECSIZE (dev) >> 1;   /* FAT entrys per sector */
-        long sector = FATSTART (dev);       /* the final startsector to read */
-        long todo = FATSIZE (dev);      /* number of sectors to read */
-        long cluster = 0;
+    BOOL fat32 = FAT32(dev);
+    ulong size = SECSIZE(dev);
+    ulong entries = size / (fat32 ? sizeof(ULONG) : sizeof(UWORD));
+    ulong sector = fat32 ? FAT32prim(dev) : FATSTART(dev);
+    ulong base, i, limit;
+    long count = 0;
 
-        do {
-            UNIT *u;
-
-            u = bio_fat_read (dev, sector, SECSIZE (dev));
-            if (u)
-            {
-                /* recalc max if overflow */
-                if ((cluster + entrys) > MAXCL (dev))
-                {
-                    entrys = MAXCL (dev) - cluster;
-                }
-
-                /* count the free cluster */
-                {
-                    register ushort *value = (ushort *) u->data;
-                    register long i = 0;
-                    if (cluster == 0)
-                    {
-                        value++; value++;
-                        i = 2;
-                    }
-                    for (; i < entrys; i++)
-                    {
-                        if (!*value++)
-                            count++;
-                    }
-                }
-                cluster += entrys;
-                sector++;
-            }
-        }
-        while (--todo);
-    }
-
-    return count;
-}
-
-static long
-ffree32 (const ushort dev)
-{
-    register long count = 0;
-    /*
-     * read fat direct
-     */
-    {   long entrys = SECSIZE (dev) >> 2;   /* FAT entrys per sector */
-        long sector = FAT32prim (dev);      /* the final startsector to read */
-        long todo = FATSIZE (dev);      /* number of sectors to read */
-
-        ulong *fat;
-
-        fat = kmalloc (SECSIZE (dev) * todo);
-        if (fat)
-        {
-            if (bio_fat_l_read (dev, sector, todo, SECSIZE (dev), fat))
-            {
-
-                kfree (fat);
-                fat = NULL;
-            }
-        }
-        else
-        {
-        }
-
-        if (fat)
-        {
-            register ulong *value = fat + 2;
-            register long i;
-
-            for (i = MAXCL (dev); i > 2; i--)
-            {
-                /* the highest 4 bits are reserved
-                 * -> the lower 4 bits (in the unswapped value)
-                 *    are reserved
-                 */
-                if ((*value++ & ~0xf0) == 0)
+    /* Count only data clusters, using the active table and its on-disk
+     * widths. An unknown FSInfo count is normal on a writable volume. */
+    for (base = 0; base < MAXCL(dev); base += entries) {
+        UNIT *u = bio_fat_read(dev, sector++, size);
+        if (!u)
+            return EREAD;
+        limit = MIN(entries, MAXCL(dev) - base);
+        for (i = base ? 0 : 2; i < limit; i++) {
+            if (fat32) {
+                ULONG value = le2cpu32(((const ULONG *)u->data)[i]);
+                if (!(value & 0x0fffffffUL))
                     count++;
+            } else if (!((const UWORD *)u->data)[i]) {
+                count++;
             }
-
-            kfree (fat);
-        }
-        else
-        {
-            long cluster = 0;
-
-            do {
-                UNIT *u;
-
-                u = bio_fat_read (dev, sector, SECSIZE (dev));
-                if (u)
-                {
-                    /* recalc max if overflow */
-                    if ((cluster + entrys) > MAXCL (dev))
-                    {
-                        entrys = MAXCL (dev) - cluster;
-                    }
-
-                    /* count the free cluster */
-                    {
-                        register ULONG *value = (ULONG *) u->data;
-                        register long i = 0;
-                        if (cluster == 0)
-                        {
-                            value++; value++;
-                            i = 2;
-                        }
-                        for (; i < entrys; i++)
-                        {
-                            /* the highest 4 bits are reserved
-                             * -> the lower 4 bits (in the unswapped value)
-                             *    are reserved
-                             */
-                            if ((*value++ & ~0xf0) == 0)
-                                count++;
-                        }
-                    }
-                    cluster += entrys;
-                    sector++;
-                }
-            }
-            while (--todo);
         }
     }
-
     return count;
 }
 
@@ -3869,7 +3749,7 @@ get_devinfo (const ushort drv, long *err)
                 d->getcl    = getcl16;
                 d->fixcl    = fixcl16;
                 d->newcl    = newcl16;
-                d->ffree    = ffree16;
+                d->ffree    = ffree16_32;
                 d->lastcl   = 2;
 
                 break;
@@ -3881,7 +3761,7 @@ get_devinfo (const ushort drv, long *err)
                 d->getcl    = getcl32;
                 d->fixcl    = fixcl32;
                 d->newcl    = newcl32;
-                d->ffree    = ffree32;
+                d->ffree    = ffree16_32;
                 d->lastcl   = FAT32_ROFF;
 
                 d->root.stcl    = t->rdrec;

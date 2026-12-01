@@ -164,6 +164,11 @@ static void check_sync(fcookie *root, const char *disk, const char *copy, int bi
         unsigned char boot[512];
         CHECK(!fseek(images[1], 0, SEEK_SET) && fread(boot, 1, sizeof(boot), images[1]) == sizeof(boot));
         fat_start = boot[14] | ((unsigned)boot[15] << 8);
+        if (bits == 32 && (boot[40] & 0x80)) {
+            ULONG table_size = boot[36] | ((ULONG)boot[37] << 8) |
+                               ((ULONG)boot[38] << 16) | ((ULONG)boot[39] << 24);
+            fat_start += (boot[40] & 15) * table_size;
+        }
         clean_byte = bits == 32 ? 7 : 3;
         clean_mask = bits == 32 ? 0x08 : 0x80;
         CHECK(fp.dev->write(&fp, "!", 1) == 1);
@@ -208,6 +213,13 @@ int main(int argc, char **argv)
     fatfs_init();
     CHECK(fat->root(3, &old) == E_OK);
     CHECK(fat->lookup(&old, "Old file.txt", &fp.fc) == E_OK);
+    {
+        long counts[4] = {0};
+        fail_read = 1;
+        CHECK(fat->dfree(&old, counts) == EREADF && !counts[0]);
+        fail_read = 0;
+        CHECK(fat->dfree(&old, counts) == E_OK && counts[0] == counts[1] - (atoi(argv[4]) == 32 ? 2 : 1));
+    }
     check_sync(&old, argv[1], argv[3], atoi(argv[4]));
     check_indices(&old);
     check_directory_growth(&old);

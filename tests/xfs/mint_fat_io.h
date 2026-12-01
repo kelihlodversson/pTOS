@@ -143,6 +143,16 @@ static LONG mint_fat_io_probe(WORD drive)
     rc = xfs_root(mount, drive, &root);
     if (rc < 0)
         return rc;
+    {
+        ULONG counts[4];
+        rc = xfs_dfree(mount, drive, counts);
+        if (rc < 0)
+            goto done;
+        if (!counts[0] || counts[0] >= counts[1]) {
+            rc = EREADF;
+            goto done;
+        }
+    }
     rc = xfs_lookup_node(&root, existing, &node, &type);
     if (rc < 0)
         goto done;

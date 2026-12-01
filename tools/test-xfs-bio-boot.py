@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -90,6 +91,20 @@ def freemint_exchange(work, fat, partition_type, inputs):
     subprocess.run(["fsck.fat", "-n", fat], check=True)
 
 
+def seed_high_cluster(volume):
+    """Make the next guest allocation exercise both cluster words in a FAT32 entry."""
+    with volume.open("r+b") as image:
+        boot = image.read(512)
+        sector_size = struct.unpack_from("<H", boot, 11)[0]
+        fsinfo, backup_boot = struct.unpack_from("<HH", boot, 48)
+        for sector in (fsinfo, backup_boot + fsinfo):
+            image.seek(sector * sector_size + 484)
+            if image.read(4) != b"rrAa":
+                raise ValueError("fixture has no FAT32 FSInfo signature")
+            image.seek(sector * sector_size + 488)
+            image.write(struct.pack("<II", 0xffffffff, 0x10020))
+
+
 def probe(work, bits, size, partition_type):
     disk = work / "disk.img"
     ext2 = work / "ext2.img"
@@ -128,6 +143,8 @@ def probe(work, bits, size, partition_type):
     seed = work / "original.txt"
     seed.write_bytes(b"fixture")
     subprocess.run(["mcopy", "-i", fat, seed, "::Original Sample Café.txt"], check=True)
+    if bits == 32:
+        seed_high_cluster(fat)
     data = ext2.read_bytes()
     expected = hashlib.sha256(data).digest()
     with disk.open("r+b") as image:
@@ -150,6 +167,11 @@ def probe(work, bits, size, partition_type):
         image.seek(fat_start)
         shutil.copyfileobj(image, volume)
     content = subprocess.check_output(["mtype", "-i", fat, "::Fresh Sample Café 猫.txt"])
+    if bits == 32:
+        allocation = subprocess.check_output(["mshowfat", "-i", fat, "::Fresh Sample Café 猫.txt"])
+        cluster = re.search(rb"<(\d+)[->]", allocation)
+        if not cluster or int(cluster[1]) <= 0xffff:
+            raise SystemExit(f"guest failed to allocate a FAT32 cluster above 65535: {allocation!r}")
     if content != b"ptos-vfat-content":
         raise SystemExit("host observed different contents in the guest-created VFAT file")
     if subprocess.check_output(["mtype", "-i", fat, "::Retained long name.txt"]) != b"next":
