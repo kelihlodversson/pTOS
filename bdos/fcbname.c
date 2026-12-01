@@ -38,63 +38,28 @@
 /* s1 source
  * s2 dest
  */
-void builds(const char *s1, char *s2)
+static const char *build_field(const char *src, char *dest, int width)
 {
-    int i;
-    char c;
+    char pad;
+    while (width && isnotdelim(*src)) {
+        *dest++ = toupper((UBYTE)*src++);
+        width--;
+    }
+    pad = (*src == '*') ? '?' : ' ';
+    while (width--)
+        *dest++ = pad;
+    return src;
+}
 
-    /*
-     *  copy filename part of pathname to destination buffer until a
-     *  delimiter is found
-     */
-
-    for (i = 0; (i < LEN_ZNODE) && isnotdelim(*s1); i++)
-        *s2++ = toupper((UBYTE)*s1++);
-
-    /*
-     *  if we have reached the max number of characters for the filename
-     *   part, skip the rest until we reach a delimiter
-     */
-
-    if (i == LEN_ZNODE)
-        while (*s1 && (*s1 != '.') && !vfs_separator(*s1))
-            s1++;
-
-    /*
-     *  if the current character is a wildcard character, set the padding
-     *  char with a "?" (wildcard), otherwise replace it with a space
-     */
-    c =  (*s1 == '*') ? '?' : ' ';
-
-    if (*s1 == '*')                 /*  skip over wildcard char     */
-        s1++;
-
-    if (*s1 == '.')                 /*  skip over extension delim   */
-        s1++;
-
-    /*
-     *  now that we've parsed out the filename part, pad out the
-     *  destination with "?" wildcard chars
-     */
-    for ( ; i < LEN_ZNODE; i++)
-        *s2++ = c;
-
-    /*
-     *  copy extension part of file spec up to max number of characters
-     *  or until we find a delimiter
-     */
-    for (i = 0; i < LEN_ZEXT && isnotdelim(*s1); i++)
-        *s2++ = toupper((UBYTE)*s1++);
-
-    /*
-     *  if the current character is a wildcard character, set the padding
-     *  char with a "?" (wildcard), otherwise replace it with a space
-     */
-    c = (*s1 == '*') ? '?' : ' ';
-
-    /*
-     *  pad out the file extension
-     */
-    for ( ; i < LEN_ZEXT; i++)
-        *s2++ = c;
+void builds(const char *src, char *dest)
+{
+    const char *next = build_field(src, dest, LEN_ZNODE);
+    if (next - src == LEN_ZNODE)
+        while (*next && *next != '.' && !vfs_separator(*next))
+            next++;
+    if (*next == '*')
+        next++;
+    if (*next == '.')
+        next++;
+    build_field(next, dest + LEN_ZNODE, LEN_ZEXT);
 }

@@ -131,6 +131,16 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
         dta_calls++;
         return (QUAD)EINVFN;
     }
+    if (function == 0x128) {
+        VERIFY(b == 1 && !strcmp((const char *)(uintptr_t)a, "C:\\START\\APP\\"));
+        return 17;
+    }
+    if (function == 0x129) {
+        VERIFY(a >= 9 && b == 17);
+        strcpy((char *)(uintptr_t)c, "FILE.TXT");
+        return 0;
+    }
+    if (function == 0x12b) return a == 17 ? 0 : (QUAD)EIHNDL;
     if (function == 0x43) {
         if (b || c) return (QUAD)EINVFN;
         if (nested_search) {
@@ -528,7 +538,7 @@ int main(void)
     VERIFY(!search("DATA.TXT","GOOD\\DATA.TXT","GOOD\\DATA.TXT",5));
     VERIFY(!search("DATA.TXT","OTHER\\DATA.TXT","OTHER\\DATA.TXT",6));
     VERIFY(!search("DATA.TXT",NULL,NULL,6));
-    VERIFY(!search("*.TXT","C:\\START\\APP\\*.TXT","C:\\START\\APP\\*.TXT",1));
+    VERIFY(!search("*.TXT","C:\\START\\APP\\FILE.TXT","C:\\START\\APP\\*.TXT",1));
     strcpy(environment,"PATH=C:;D:\\"); environment[strlen(environment)+1] = 0;
     VERIFY(!search("DATA.TXT","C:DATA.TXT","C:DATA.TXT",4));
     VERIFY(!search("DATA.TXT","D:\\DATA.TXT","D:\\DATA.TXT",5));

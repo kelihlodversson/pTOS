@@ -33,12 +33,19 @@ runs:
         # shellcheck disable=SC2086  # a list
         sudo apt-get install -y --no-install-recommends $HATARI_APT_PACKAGES
 
+    - name: Identify the runner distribution
+      id: distro
+      shell: bash
+      run: |
+        . /etc/os-release
+        echo "release=$ID-$VERSION_ID" >> "$GITHUB_OUTPUT"
+
     - name: Cache Hatari
       id: cache
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/hatari
-        key: hatari-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ hashFiles('tools/hatari-pin.sh', 'tools/build-hatari.sh', 'tools/patches/hatari-68030-pmove-root.patch') }}
+        key: hatari-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.release }}-${{ hashFiles('tools/hatari-pin.sh', 'tools/build-hatari.sh', 'tools/patches/hatari-68030-pmove-root.patch') }}
 
     - name: Build Hatari
       if: steps.cache.outputs.cache-hit != 'true'
