@@ -150,7 +150,7 @@ void binfmt_release(BINFMT_LAUNCH *launch)
 }
 
 LONG binfmt_load_header(char *path, char *tail, char *environment,
-                       PGMHDR01 *header, FH *handle, BINFMT_LAUNCH *launch,
+                       PGMHDR01 *header, PGM_FILE *handle, BINFMT_LAUNCH *launch,
                        BOOL qualify, const DL_START_VECTORS *vectors)
 {
     struct redirect_work {
@@ -232,7 +232,7 @@ LONG binfmt_load_header(char *path, char *tail, char *environment,
             rc = binfmt_arguments(environment, tail, work->redirects, depth,
                                   launch->environment, launch->tail);
         if (rc)
-            kdos_fclose_error(*handle, &error);
+            pgm_file_close(*handle, &error);
         else {
             char *argv;
 

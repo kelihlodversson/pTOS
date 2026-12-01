@@ -49,6 +49,10 @@ struct ptos_xfs_extensions {
     long _cdecl (*user_transfer)(FILEPTR *, BOOL write, ULONG address, LONG len);
     /* Open an existing native entry reached through a different mount. */
     long _cdecl (*open_cookie)(fcookie *, UWORD mode, UWORD attr, BOOL create);
+    /* Positional I/O on the held open object. Neither callback changes fp->pos.
+     * backing_size admits readable regular files and returns their current size. */
+    long _cdecl (*backing_size)(const FILEPTR *, ULONG *);
+    long _cdecl (*read_at)(const FILEPTR *, ULONG offset, void *, LONG length);
 };
 
 /* Provider-owned metadata outlives every alias and open cookie. */
@@ -108,6 +112,8 @@ BOOL xfs_concurrent_io(const XFS_FILE *);
 BOOL xfs_has_user_transfer(const XFS_FILE *);
 LONG xfs_user_transfer(XFS_FILE *, BOOL write, const void *, LONG);
 #endif
+LONG xfs_backing_size(const XFS_FILE *, ULONG *);
+LONG xfs_read_at(const XFS_FILE *, ULONG, void *, LONG);
 LONG xfs_read(XFS_FILE *, LONG, UBYTE *);
 LONG xfs_write(XFS_FILE *, LONG, const UBYTE *);
 LONG xfs_seek(XFS_FILE *, LONG, WORD);

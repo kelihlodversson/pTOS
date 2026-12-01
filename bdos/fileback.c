@@ -1,5 +1,5 @@
 /*
- * Native FAT backing identity and lifetime, independent of user file handles.
+ * Retained regular-file backing for image and private mapping reads.
  * Copyright (C) 2026 The pTOS development team.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -9,10 +9,16 @@
 #include "gemerror.h"
 #include "kheap.h"
 #include "fileback.h"
+#if CONF_WITH_XFS
+#include "xfs.h"
+#endif
 
 struct file_backing {
     struct file_backing *next;
     OFD *file;
+#if CONF_WITH_XFS
+    FS_FILE_REFERENCE pin;
+#endif
     ULONG references, size;
     BOOL current;
 };
@@ -31,6 +37,7 @@ ULONG fileback_test_orphan_ofd_refs(void)
     ULONG count=0;
     int i;
     for (backing=backings;backing;backing=backing->next) {
+        if (!backing->file) continue;
         for (earlier=backings;earlier!=backing;earlier=earlier->next)
             if (earlier->file==backing->file) break;
         if (earlier!=backing) continue;
@@ -50,6 +57,17 @@ LONG fileback_barrier(void)
     LONG rc;
     while ((b = *link)) {
         if (!b->references) {
+#if CONF_WITH_XFS
+            if (!b->file) {
+                /* Detach before final close: a provider callback may reap again. */
+                *link = b->next;
+                rc = fs_reference_unpin(&b->pin);
+                kfree(b);
+                if (rc < 0) return rc;
+                link = &backings;
+                continue;
+            }
+#endif
             rc = ofd_put(b->file);
             if (rc < 0) return rc;
             *link = b->next;
@@ -74,14 +92,37 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
     if (handle < 0 || handle >= NUMHANDLES) return EIHNDL;
     if (fs_handle_lookup(handle, &opened) != E_OK || opened.bios) return EIHNDL;
 #if CONF_WITH_XFS
-    if (opened.slot->f_xfs) return EOPNOTSUPP;
+    if (opened.slot->f_xfs) {
+        FS_HANDLE retained;
+        LONG rc;
+        b = kalloc(sizeof(*b));
+        if (!b) return ENSMEM;
+        memset(b, 0, sizeof(*b));
+        rc = fs_reference_pin(&opened, &b->pin);
+        if (!rc) rc = fs_reference_lookup(&b->pin, &retained);
+        if (!rc) rc = DISK_CALL(xfs_backing_size(retained.slot->f_xfs, &b->size));
+        if (!rc) rc = fs_reference_lookup(&b->pin, &retained);
+        if (rc) {
+            if (b->pin.owned) fs_reference_unpin(&b->pin);
+            kfree(b);
+            return rc;
+        }
+        /* Without a provider content generation, cache only within this
+         * acquisition and mappings inherited from it. */
+        b->references = 1;
+        b->next = backings;
+        backings = b;
+        *out = b;
+        return E_OK;
+    }
 #endif
     fd = opened.slot->f_ofd;
     if ((fd->o_mod & MODE_FAC) == WO_MODE || (fd->o_dfd->o_flag & (O_MEDIA_LOST | O_CLOSING))) return EACCDN;
     if (fd->o_dfd->o_fileln < 0) return EOPNOTSUPP;
     for (b = backings; b; b = b->next)
-        if (b->references && b->current && b->file->o_dfd == fd->o_dfd) {
-            b->references++; *out = b; return E_OK;
+        if (b->references && b->current && b->file && b->file->o_dfd == fd->o_dfd) {
+            if (!fileback_try_hold(b)) return EAGAIN;
+            *out = b; return E_OK;
         }
     b = kalloc(sizeof(*b));
     if (!b) return ENSMEM;
@@ -111,26 +152,49 @@ void fileback_changed(void *dfd)
 {
     FILE_BACKING *b;
     for (b = backings; b; b = b->next)
-        if (b->file->o_dfd == dfd) b->current = FALSE;
+        if (b->file && b->file->o_dfd == dfd) b->current = FALSE;
 }
+/* FAT seeks update an OFD cursor. Use a private cursor on its retained
+ * DFD, including on disk-error unwinds. */
+static LONG fat_read_at(OFD *file, ULONG offset, void *buffer, LONG count)
+{
+    OFD cursor = *file;
+    LONG rc;
+
+    if (cursor.o_dfd->o_flag & (O_MEDIA_LOST | O_CLOSING))
+        return EREADF;
+    rc = ixlseek(&cursor, (LONG)offset);
+    return rc < 0 ? rc : ixread(&cursor, count, buffer);
+}
+
+LONG fileback_read_at(FILE_BACKING *b, ULONG offset, void *buffer, LONG size)
+{
+    if (size < 0 || offset > b->size)
+        return ERANGE;
+    if ((ULONG)size > b->size - offset)
+        size = (LONG)(b->size - offset);
+#if CONF_WITH_XFS
+    if (!b->file) {
+        FS_HANDLE handle;
+        LONG rc = fs_reference_lookup(&b->pin, &handle);
+        if (rc < 0) return rc;
+        return xfs_read_at(handle.slot->f_xfs, offset, buffer, size);
+    }
+#endif
+    return fat_read_at(b->file, offset, buffer, size);
+}
+
 LONG fileback_read(FILE_BACKING *b, ULONG offset, void *buffer, ULONG size)
 {
-    OFD *fd = b->file;
-    long position = fd->o_bytnum, rc;
-    CLNO cluster = fd->o_curcl;
-    RECNO record = fd->o_currec;
-    UWORD byte = fd->o_curbyt;
     ULONG count;
-    if ((fd->o_dfd->o_flag & (O_MEDIA_LOST | O_CLOSING)) || offset >= b->size) return EREADF;
+    LONG rc;
+
+    if (offset >= b->size || size > INT32_MAX) return EREADF;
     count = b->size - offset < size ? b->size - offset : size;
-    memset(buffer, 0, size);
-    rc = DISK_CALL(__extension__ ({
-        long r = ixlseek(fd, offset);
-        r < 0 ? r : ixread(fd, count, buffer);
-    }));
-    /* Faults and kernel buffer accesses must never move the user handle. */
-    fd->o_bytnum = position; fd->o_curcl = cluster; fd->o_currec = record; fd->o_curbyt = byte;
-    return rc == count ? E_OK : EREADF;
+    rc = DISK_CALL(fileback_read_at(b, offset, buffer, (LONG)count));
+    if (rc != (LONG)count) return EREADF;
+    memset((UBYTE *)buffer + count, 0, size - count);
+    return E_OK;
 }
 
 #if CONF_WITH_SHARED_VM_PEXEC && CONF_WITH_PRIVATE_CLONE_TEST

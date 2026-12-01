@@ -40,7 +40,7 @@ BOOL kpgm_can_interpret(void) { return pgmld_foreign; }
  */
 
 #if CONF_WITH_PRG_LOADER
-static LONG pgmld01(FH h, PD *pdptr, PGMHDR01 *hd);
+static LONG pgmld01(PGM_FILE h, PD *pdptr, PGMHDR01 *hd);
 #endif
 #if CONF_WITH_PRG_LOADER || DETECT_NATIVE_FEATURES
 static LONG pgfix01(UBYTE **lastcp, LONG nrelbytes, PGMINFO *pi);
@@ -73,9 +73,9 @@ BOOL kpgm_is_prg(void)
  * the program.
  */
 #if CONF_WITH_BINFMT
-LONG kpgmhdrld_error(char *s, PGMHDR01 *hd, FH *h, DISK_ERROR *error)
+LONG kpgmhdrld_error(char *s, PGMHDR01 *hd, PGM_FILE *h, DISK_ERROR *error)
 #else
-LONG kpgmhdrld(char *s, PGMHDR01 *hd, FH *h)
+LONG kpgmhdrld(char *s, PGMHDR01 *hd, PGM_FILE *h)
 #endif
 {
     LONG r;
@@ -84,7 +84,7 @@ LONG kpgmhdrld(char *s, PGMHDR01 *hd, FH *h)
 #if CONF_WITH_BINFMT
     pgmld_foreign = FALSE;
 #endif
-    r = HEADER_CALL(xopen(s, 0)); /* open file for read */
+    r = HEADER_CALL(pgm_file_open(s, h)); /* open file for read */
 #if CONF_WITH_XFS
     /* Pexec has historically reported a missing executable as EFILNF,
      * including when its parent directory or drive was absent. Preserve
@@ -95,9 +95,7 @@ LONG kpgmhdrld(char *s, PGMHDR01 *hd, FH *h)
     if (r < 0L)
         return r;
 
-    *h = (FH) r ;               /* get file handle */
-
-    r = HEADER_CALL(xread(*h, 4L, magic)); /* read magic number */
+    r = HEADER_CALL(pgm_file_read(*h, 0, magic, 4L)); /* read magic number */
     if (r < 0L)
         goto fail;
     if (r != 4) {
@@ -135,13 +133,7 @@ LONG kpgmhdrld(char *s, PGMHDR01 *hd, FH *h)
     {
         pgmld_format = PGMLD_PRG;
 
-        /* rewind past the 2-byte magic word to the program header */
-        r = HEADER_CALL(xlseek(2L, *h, 0));
-        if (r < 0L)
-            goto fail;
-
-        /* read in the program header */
-        r = HEADER_CALL(xread(*h, (LONG)sizeof(PGMHDR01), hd));
+        r = HEADER_CALL(pgm_file_read(*h, 2, hd, (LONG)sizeof(*hd)));
         if (r < 0L)
             goto fail;
         if (r != (LONG)sizeof(PGMHDR01)) {
@@ -161,20 +153,20 @@ LONG kpgmhdrld(char *s, PGMHDR01 *hd, FH *h)
 fail:
 #if CONF_WITH_BINFMT
     {
-        LONG closed = kdos_fclose_error(*h, error);
+        LONG closed = pgm_file_close(*h, error);
         if (closed < 0) {
             pgmld_foreign = FALSE;
             r = error->code ? error->code : closed;
         }
     }
 #else
-    xclose(*h);
+    pgm_file_close(*h, NULL);
 #endif
     return r;
 }
 
 #if CONF_WITH_BINFMT
-LONG kpgmhdrld(char *s, PGMHDR01 *hd, FH *h)
+LONG kpgmhdrld(char *s, PGMHDR01 *hd, PGM_FILE *h)
 {
     DISK_ERROR error = {0};
     LONG rc = kpgmhdrld_error(s, hd, h, &error);
@@ -194,7 +186,7 @@ LONG kpgmhdrld(char *s, PGMHDR01 *hd, FH *h)
  * h - file handle opened by kpgmhdrld
  * hd - the program header read by kpgmhdrld
  */
-LONG kpgmld(PD *p, FH h, PGMHDR01 *hd, const char *filename,
+LONG kpgmld(PD *p, PGM_FILE h, PGMHDR01 *hd, const char *filename,
             const struct dl_start_vectors *vectors, BOOL legacy_elf_vectors,
             BOOL accessory)
 {
@@ -233,7 +225,7 @@ LONG kpgmld(PD *p, FH h, PGMHDR01 *hd, const char *filename,
 
     KDEBUG(("BDOS pgmld: return code=0x%lx\n",r));
 
-    xclose(h);
+    pgm_file_close(h, NULL);
     return r;
 }
 
@@ -254,7 +246,7 @@ LONG kpgmld(PD *p, FH h, PGMHDR01 *hd, const char *filename,
  * - zero out the bss
  */
 #if CONF_WITH_PRG_LOADER
-static LONG pgmld01(FH h, PD *pdptr, PGMHDR01 *hd)
+static LONG pgmld01(PGM_FILE h, PD *pdptr, PGMHDR01 *hd)
 {
     PGMINFO *pi;
     PD      *p;
@@ -263,6 +255,8 @@ static LONG pgmld01(FH h, PD *pdptr, PGMHDR01 *hd)
     LONG    relst;
     LONG    flen;
     LONG    r;
+
+    ULONG offset;
 
     pi = &pinfo;
     p = pdptr;
@@ -300,9 +294,12 @@ static LONG pgmld01(FH h, PD *pdptr, PGMHDR01 *hd)
      * file, then we are finished
      */
 
-    r = xread(h,flen,pi->pi_tbase);
+    r = pgm_file_read(h, 0x1c, pi->pi_tbase, flen);
     if (r < 0)
         return r;
+
+    if (r != flen)
+        return EPLFMT;
 
     if (hd->h01_abs)
         return 0;           /* do we need to clr bss here? */
@@ -316,16 +313,20 @@ static LONG pgmld01(FH h, PD *pdptr, PGMHDR01 *hd)
 
     KDEBUG(("BDOS pgmld01: flen=0x%lx, pi_slen=0x%lx\n",flen,pi->pi_slen));
 
-    r = xlseek(flen+pi->pi_slen+0x1c,h,0);
-    if (r < 0L)
-        return r;
-
-    r = xread(h,(long)sizeof(relst),&relst);
+    if (flen < 0 || (ULONG)flen > INT32_MAX - 0x1cUL ||
+        (ULONG)pi->pi_slen > INT32_MAX - 0x1cUL - (ULONG)flen)
+        return EPLFMT;
+    offset = 0x1cUL + (ULONG)flen + (ULONG)pi->pi_slen;
+    r = pgm_file_read(h, offset, &relst, (LONG)sizeof(relst));
 
     KDEBUG(("BDOS pgmld01: relst=0x%lx\n",relst));
 
     if (r < 0L)
         return r;
+
+    if (r != sizeof(relst))
+        return EPLFMT;
+    offset += sizeof(relst);
 
     if (relst != 0)
     {
@@ -343,10 +344,11 @@ static LONG pgmld01(FH h, PD *pdptr, PGMHDR01 *hd)
         for ( ; ; )
         {
             /*  read in more relocation info  */
-            r = xread(h,flen,pi->pi_bbase);
+            r = pgm_file_read(h, offset, pi->pi_bbase, flen);
             if (r <= 0)
                 break;
 
+            offset += (ULONG)r;
             /*  do fixups using that info  */
             r = pgfix01(&cp, r, pi);
             if (r <= 0)

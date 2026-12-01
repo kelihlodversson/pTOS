@@ -213,15 +213,15 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                 "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-cast-function-type", "-Wno-clobbered",
                 "-fno-pie", "-no-pie", "-ffunction-sections", "-fdata-sections",
                 "-Iinclude/arch/x86_64", "-iquote", str(rollback), "-iquote", "include", "-iquote", "include/arch/x86_64", "-iquote", "bdos", "-iquote", "fs",
-                "bdos/proc.c", "bdos/kfile.c", "tests/cuis/close_model.c", "bdos/kowner.c", "tests/kowner_model.c", "-Wl,--gc-sections"]
+                "bdos/proc.c", "bdos/pgmfile.c", "bdos/kfile.c", "tests/cuis/close_model.c", "bdos/kowner.c", "tests/kowner_model.c", "-Wl,--gc-sections"]
     for test in ("deferred_rollback", "deferred_exit"):
         subprocess.run(command + ["tests/cuis/" + test + ".c", "-o", str(rollback / test)], check=True)
         subprocess.run([str(rollback / test)], check=True)
-    subprocess.run([arg for arg in command if arg not in ("bdos/proc.c", "bdos/kfile.c", "tests/cuis/close_model.c")] + ["tests/cuis/deferred_reference.c", "-o", str(rollback / "deferred_reference")], check=True)
+    subprocess.run([arg for arg in command if arg not in ("bdos/proc.c", "bdos/pgmfile.c", "bdos/kfile.c", "tests/cuis/close_model.c")] + ["tests/cuis/deferred_reference.c", "-o", str(rollback / "deferred_reference")], check=True)
     subprocess.run([str(rollback / "deferred_reference")], check=True)
-    subprocess.run([arg for arg in command if arg not in ("bdos/proc.c", "bdos/kfile.c", "tests/cuis/close_model.c")] + ["tests/cuis/deferred_spawn.c", "-o", str(rollback / "deferred_spawn")], check=True)
+    subprocess.run([arg for arg in command if arg not in ("bdos/proc.c", "bdos/pgmfile.c", "bdos/kfile.c", "tests/cuis/close_model.c")] + ["tests/cuis/deferred_spawn.c", "-o", str(rollback / "deferred_spawn")], check=True)
     subprocess.run([str(rollback / "deferred_spawn")], check=True)
-    unwind_command = [arg for arg in command if arg not in ("bdos/proc.c", "bdos/kfile.c", "tests/cuis/close_model.c")]
+    unwind_command = [arg for arg in command if arg not in ("bdos/proc.c", "bdos/pgmfile.c", "bdos/kfile.c", "tests/cuis/close_model.c")]
     subprocess.run(unwind_command + ["bdos/sched_lifetime.c", "tests/cuis/scheduler_publication.c", "tests/cuis/scheduler_context.S", "-o", str(rollback / "scheduler-publication")], check=True)
     subprocess.run([str(rollback / "scheduler-publication")], check=True)
     subprocess.run(unwind_command + ["tests/cuis/close_model.c", "tests/cuis/exit_unwind.c", "-o", str(rollback / "exit-unwind")], check=True)

@@ -44,28 +44,28 @@
 #endif
 
 /* Capture all path input before any provider callback or disk retry. */
-static LONG copy_string(char *out, UQUAD address, ULONG capacity)
+#if CONF_WITH_USER_ASPACE
+#include "launch_args.h"
+static LONG copy_string(char *out, uintptr_t address, ULONG capacity)
+{
+    return launch_copy_user_string(address, out, capacity, FALSE, NULL);
+}
+#else
+static LONG copy_string(char *out, uintptr_t address, ULONG capacity)
 {
     ULONG n;
-    if (!address || address > UINT32_MAX)
+    if (!address)
         return EIMBA;
     for (n = 0; n < capacity; n++) {
-        if (address + n > UINT32_MAX)
+        if (n > UINT32_MAX - address)
             return EIMBA;
-#if CONF_WITH_USER_ASPACE
-        {
-            LONG rc = kproc_copy_from_user_checked(out+n,address+n,1);
-            if (rc < 0)
-                return rc;
-        }
-#else
-        out[n] = ((const char *)(uintptr_t)address)[n];
-#endif
+        out[n] = ((const char *)address)[n];
         if (!out[n])
             return E_OK;
     }
     return ERANGE;
 }
+#endif
 
 /* The target compiler supplies the caller's alignment, while LONG always
  * occupies four bytes even inside the LP64 x32 kernel. */
@@ -85,14 +85,14 @@ typedef char check_xattr_layout[(sizeof(DIR_XATTR) == (ARCH_M68K ? 52 : 56) &&
 
 
 typedef struct {
-    UQUAD address;
+    uintptr_t address;
     ULONG size;
 #if CONF_WITH_USER_ASPACE
     KPROC_USER_COPY copy;
 #endif
 } DIR_OUTPUT;
 
-static LONG prepare_output(DIR_OUTPUT *out,UQUAD address,WORD capacity)
+static LONG prepare_output(DIR_OUTPUT *out,uintptr_t address,WORD capacity)
 {
     if (capacity <= 0)
         return ERANGE;
@@ -130,7 +130,8 @@ static BOOL write_output(DIR_OUTPUT *out,const void *data,ULONG bytes)
 
 static BOOL overlaps(const DIR_OUTPUT *a,const DIR_OUTPUT *b)
 {
-    return a->address < b->address+b->size && b->address < a->address+a->size;
+    return a->address <= b->address ? b->address - a->address < a->size :
+                                     a->address - b->address < b->size;
 }
 
 static LONG emit_entry(void *outputs,const char *name,WORD size,const XATTR *attr,LONG status)
@@ -147,16 +148,59 @@ static LONG emit_entry(void *outputs,const char *name,WORD size,const XATTR *att
     if (attr) {
         if (status == E_OK) {
             memset(&wire,0,sizeof(wire));
+#if !ARCH_X86_64
+            /* The 32-bit kernel XATTR has the user layout through attr. */
+            memcpy(&wire, attr, offsetof(DIR_XATTR, reserved2));
+#else
             wire.mode=attr->mode; wire.index=attr->index; wire.dev=attr->dev;
             wire.rdev=attr->rdev; wire.nlink=attr->nlink; wire.uid=attr->uid; wire.gid=attr->gid;
             wire.size=attr->size; wire.blksize=attr->blksize; wire.nblocks=attr->nblocks;
             wire.mtime=attr->mtime; wire.mdate=attr->mdate; wire.atime=attr->atime; wire.adate=attr->adate;
             wire.ctime=attr->ctime; wire.cdate=attr->cdate; wire.attr=attr->attr;
+#endif
             if (!write_output(out+1,&wire,sizeof(wire))) return EIMBA;
         }
         if (!write_output(out+2,&status,sizeof(status))) return EIMBA;
     }
     return E_OK;
+}
+
+/* Keep one disk-error scope around each provider operation. The caller
+ * still owns all user ranges and temporary storage if the provider unwinds. */
+static LONG provider_call(WORD fn, const void *frame, char *path, void *data, WORD len)
+{
+    switch (fn) {
+    case GEMDOS_DOPENDIR:
+        return dir_open(path, ARG_W(2,3));
+    case GEMDOS_DREWINDDIR:
+        return dir_rewind(ARG_L(1,1));
+    case GEMDOS_DCLOSEDIR:
+        return dir_close(ARG_L(1,1));
+    case GEMDOS_DREADDIR:
+    case GEMDOS_DXREADDIR:
+        return dir_read(ARG_L(2,2), len, emit_entry, data, fn == GEMDOS_DXREADDIR);
+    case GEMDOS_DPATHCONF:
+#if CONF_WITH_XFS
+        return xfs_do_pathconf(path, ARG_W(2,3));
+#else
+        return fat_volume_path(path, ARG_W(2,3), NULL, 0, FALSE);
+#endif
+    case GEMDOS_DREADLABEL:
+    case GEMDOS_DWRITELABEL:
+#if CONF_WITH_XFS
+        return xfs_do_label(path, data, len, fn == GEMDOS_DWRITELABEL);
+#else
+        return fat_volume_path(path, 0, data, len, fn == GEMDOS_DWRITELABEL);
+#endif
+    default:
+        return EINVFN;
+    }
+}
+
+static LONG guarded_call(WORD fn, const void *frame, char *path, void *data,
+                         WORD len, DISK_ERROR *disk)
+{
+    return DISK_CALL_ERROR(provider_call(fn, frame, path, data, len), disk);
 }
 
 static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
@@ -172,7 +216,7 @@ static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
             rc=EINVAL;
     }
     if (!rc)
-        rc=DISK_CALL_ERROR(dir_read(ARG_L(2,2),capacity,emit_entry,out,extended),disk);
+        rc=guarded_call(fn, frame, NULL, out, capacity, disk);
     end_output(out+2);
     end_output(out+1);
     end_output(out);
@@ -181,21 +225,8 @@ static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
 
 static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
 {
-    if (fn==GEMDOS_DOPENDIR)
-        return DISK_CALL_ERROR(dir_open(path,ARG_W(2,3)),disk);
-    if (fn==GEMDOS_DREWINDDIR)
-        return DISK_CALL_ERROR(dir_rewind(ARG_L(1,1)),disk);
-    if (fn==GEMDOS_DCLOSEDIR)
-        return DISK_CALL_ERROR(dir_close(ARG_L(1,1)),disk);
-    if (fn==GEMDOS_DREADDIR || fn==GEMDOS_DXREADDIR)
-        return read_entry(fn,frame,disk);
-#if CONF_WITH_XFS
-    if (fn==GEMDOS_DPATHCONF)
-        return DISK_CALL_ERROR(xfs_do_pathconf(path,ARG_W(2,3)),disk);
-#else
-    if (fn==GEMDOS_DPATHCONF)
-        return DISK_CALL_ERROR(fat_volume_path(path,ARG_W(2,3),NULL,0,FALSE),disk);
-#endif
+    if (fn == GEMDOS_DREADDIR || fn == GEMDOS_DXREADDIR)
+        return read_entry(fn, frame, disk);
     if (fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {
         BOOL write=fn==GEMDOS_DWRITELABEL;
         WORD cap=write ? VFS_PATH_MAX : ARG_W(3,5);
@@ -212,11 +243,7 @@ static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
             rc=prepare_output(&out,ARG_L(2,3),cap);
         }
         if (!rc) {
-#if CONF_WITH_XFS
-            rc=DISK_CALL_ERROR(xfs_do_label(path,label,cap,write),disk);
-#else
-            rc=DISK_CALL_ERROR(fat_volume_path(path,0,label,cap,write),disk);
-#endif
+            rc = guarded_call(fn, frame, path, label, cap, disk);
             if (!write && !disk->code) {
                 ULONG bytes=0;
                 if (rc==E_OK) {
@@ -234,7 +261,7 @@ static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
         dir_free(label);
         return rc;
     }
-    return EINVFN;
+    return guarded_call(fn, frame, path, NULL, 0, disk);
 }
 
 long directory_call(WORD fn,const void *frame)

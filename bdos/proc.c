@@ -857,7 +857,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     const BOOL accessory = FALSE;
 #endif
     long needed;
-    FH fh;
+    PGM_FILE fh;
 #if CONF_WITH_BINFMT
     BINFMT_LAUNCH interpreter;
 #endif
@@ -1140,7 +1140,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #if CONF_WITH_BINFMT
         binfmt_release(&interpreter);
 #endif
-        xclose(fh);
+        pgm_file_close(fh, NULL);
         return EPLFMT;
     }
 #endif
@@ -1154,7 +1154,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #if CONF_WITH_BINFMT
             binfmt_release(&interpreter);
 #endif
-            xclose(fh);
+            pgm_file_close(fh, NULL);
             return EPLFMT;
         }
 #if CONF_WITH_MULTITHREADING
@@ -1173,7 +1173,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #if CONF_WITH_BINFMT
             binfmt_release(&interpreter);
 #endif
-            xclose(fh);
+            pgm_file_close(fh, NULL);
             return rc;
         }
         tail = prg_tail;
@@ -1195,7 +1195,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         binfmt_release(&interpreter);
 #endif
         KDEBUG(("BDOS xexec: no memory for environment\n"));
-        xclose(fh);
+        pgm_file_close(fh, NULL);
         return ENSMEM;
     }
 #if CONF_WITH_BINFMT
@@ -1250,7 +1250,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #endif
         KDEBUG(("BDOS xexec: no memory for TPA\n"));
         xexec_free(env_ptr);
-        xclose(fh);
+        pgm_file_close(fh, NULL);
         return ENSMEM;
     }
 
@@ -1273,7 +1273,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #endif
         xexec_free(env_ptr);
         xexec_free(p);
-        xclose(fh);
+        pgm_file_close(fh, NULL);
         return ENSMEM;
     }
 
@@ -1296,7 +1296,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
             kproc_destroy(p);
             xexec_free(env_ptr);
             xexec_free(p);
-            xclose(fh);
+            pgm_file_close(fh, NULL);
             return rc;
         }
     }
@@ -1321,7 +1321,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         kproc_destroy(cur_p);
         xexec_free(USERPTR_TO_PTR(cur_p->p_env));
         xexec_free(cur_p);
-        xclose(fh);
+        pgm_file_close(fh, NULL);
 
         /* we still have to jump back to bdosmain.c so that the proper error
          * handling can occur.

@@ -16,21 +16,15 @@
 /* Bound transient kernel storage; file data is freed before launch. */
 #define INTERP_FILE_LIMIT 0x00800000L
 
-static LONG read_at(FH h, ULONG offset, void *buffer, LONG count)
+static LONG read_at(PGM_FILE h, ULONG offset, void *buffer, LONG count)
 {
-    LONG rc;
-    if (offset > 0x7fffffffUL)
-        return EPLFMT;
-    rc = kdos_fseek(offset, h, 0);
-    if (rc < 0)
-        return rc;
-    rc = kdos_fread(h, count, (long)buffer);
+    LONG rc = DISK_CALL(pgm_file_read(h, offset, buffer, count));
     return rc < 0 ? rc : rc == count ? E_OK : EPLFMT;
 }
 
-static LONG file_image(FH h, UBYTE **buffer, ULONG *size)
+static LONG file_image(PGM_FILE h, UBYTE **buffer, ULONG *size)
 {
-    LONG rc = kdos_fseek(0, h, 2);
+    LONG rc = DISK_CALL(pgm_file_size(h));
     if (rc < 0)
         return rc;
     if (rc < 52)
@@ -58,7 +52,7 @@ static ULONG half(const UBYTE *p, BOOL big)
     return big ? ((ULONG)p[0] << 8) | p[1] : (ULONG)p[0] | ((ULONG)p[1] << 8);
 }
 
-LONG elf_interp_load(FH h, PD *pd, const char *filename,
+LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
                      const struct dl_start_vectors *vectors)
 {
     UBYTE header[52], ph[32];
@@ -66,7 +60,9 @@ LONG elf_interp_load(FH h, PD *pd, const char *filename,
     UBYTE *program = NULL, *interpreter = NULL;
     DL_IMAGE main_plan, interp_plan;
     ULONG phoff, entsize, count, i, main_size = 0, interp_size = 0;
-    LONG rc, handle = -1;
+    LONG rc;
+    PGM_FILE handle = 0;
+    BOOL opened = FALSE;
     BOOL big;
 
     rc = read_at(h, 0, header, sizeof(header));
@@ -114,11 +110,10 @@ LONG elf_interp_load(FH h, PD *pd, const char *filename,
         }
         pathname[i + 2] = c == '/' ? '\\' : c;
     }
-    handle = kdos_fopen((long)pathname, 0);
-    if (handle < 0) {
-        rc = handle;
+    rc = DISK_CALL(pgm_file_open(pathname, &handle));
+    if (rc < 0)
         goto done;
-    }
+    opened = TRUE;
     rc = file_image(handle, &interpreter, &interp_size);
     if (rc)
         goto done;
@@ -129,8 +124,8 @@ LONG elf_interp_load(FH h, PD *pd, const char *filename,
     }
     rc = kproc_set_interpreter(pd, &main_plan, program, &interp_plan, interpreter, filename, vectors);
 done:
-    if (handle >= 0) {
-        LONG closed = kdos_fclose(handle);
+    if (opened) {
+        LONG closed = pgm_file_close(handle, NULL);
         if (!rc && closed < 0)
             rc = closed;
     }

@@ -594,6 +594,28 @@ static LONG xfs_transfer_result(FILEPTR *file, long result, LONG position, LONG 
     return rc;
 }
 
+LONG xfs_backing_size(const XFS_FILE *description, ULONG *size)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+
+    if ((description->fp.flags & MODE_FAC) == WO_MODE)
+        return EACCDN;
+    if (!XFS_HAS(ext, read_at) || !ext->read_at || !ext->backing_size)
+        return EOPNOTSUPP;
+    return xfs_result(ext->backing_size(&description->fp, size));
+}
+
+LONG xfs_read_at(const XFS_FILE *description, ULONG offset, void *buffer, LONG len)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+    long result;
+
+    if (len < 0 || (ULONG)len > UINT32_MAX - offset)
+        return ERANGE;
+    result = ext->read_at(&description->fp, offset, buffer, len);
+    return result > len ? EGENRL : xfs_result(result);
+}
+
 LONG xfs_read(XFS_FILE *description, LONG len, UBYTE *buf)
 {
     FILEPTR *file = &description->fp;

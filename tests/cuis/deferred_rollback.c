@@ -206,17 +206,23 @@ long xclose(WORD handle)
 }
 void mark_bcbs_invalid(int drive) { CHECK(drive == (int)invalidations); invalidations++; }
 long ixsfirst(char *path, WORD attr, DTAINFO *dta) { return E_OK; }
-LONG kpgmhdrld(char *path, PGMHDR01 *header, FH *handle)
+#if CONF_WITH_MMAP
+void fileback_put(FILE_BACKING *reader)
+{
+    CHECK((uintptr_t)reader == NUMSTD+2);
+}
+#endif
+LONG kpgmhdrld(char *path, PGMHDR01 *header, PGM_FILE *handle)
 {
     memset(header,0,sizeof(*header));
-    *handle = NUMSTD+2;
+    *handle = (PGM_FILE)(uintptr_t)(NUMSTD+2);
     return header_error;
 }
-LONG kpgmld(PD *p, FH handle, PGMHDR01 *header, const char *path,
+LONG kpgmld(PD *p, PGM_FILE handle, PGMHDR01 *header, const char *path,
             const struct dl_start_vectors *vectors, BOOL legacy_elf_vectors,
             BOOL accessory)
 {
-    CHECK(p == &image && records == 1 && handle == NUMSTD+2 && !vectors);
+    CHECK(p == &image && records == 1 && (uintptr_t)handle == NUMSTD+2 && !vectors);
     CHECK(!legacy_elf_vectors && !accessory);
     return load_error;
 }

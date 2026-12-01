@@ -353,6 +353,9 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         # that test the pluggable file system (xfs_seek)
         host=$work/host-$label
         mkdir -p "$host/VFSROOT/INNER"
+        if [ -f "$disk/pieprobe.tos" ]; then
+            cp "$disk/pieprobe.tos" "$host/VFSROOT/PIEPROBE.TOS"
+        fi
         printf x >"$host/VFSROOT/INNER/MARKER"
         ln -s '../INNER/MARKER' "$host/VFSROOT/INNER/RELFILE"
         ln -s 'INNER' "$host/VFSROOT/DIRLINK"

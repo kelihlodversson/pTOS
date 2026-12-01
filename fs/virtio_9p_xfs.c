@@ -456,10 +456,25 @@ static long _cdecl v9p_dev_close(FILEPTR *file, int pid)
     return E_OK;
 }
 
-static long _cdecl v9p_dev_read(FILEPTR *file, char *buffer, long len)
+static long _cdecl v9p_backing_size(const FILEPTR *file, ULONG *size)
+{
+    P9GETATTR attr;
+    LONG rc = v9p_getattr((ULONG)file->fc.index, &attr);
+
+    if (rc < 0)
+        return rc;
+    if ((attr.mode & XFS_IFMT) != XFS_IFREG)
+        return EOPNOTSUPP;
+    if (attr.size > INT32_MAX)
+        return ERANGE;
+    *size = (ULONG)attr.size;
+    return E_OK;
+}
+
+static long _cdecl v9p_read_at(const FILEPTR *file, ULONG offset, void *buffer, LONG len)
 {
     ULONG fid = (ULONG)file->fc.index;
-    UQUAD pos = (UQUAD)file->pos;
+    UQUAD pos = offset;
     LONG total = 0;
 
     while (len > 0) {
@@ -472,8 +487,16 @@ static long _cdecl v9p_dev_read(FILEPTR *file, char *buffer, long len)
         total += rc;
         len -= rc;
     }
-    file->pos += total;
     return total;
+}
+
+static long _cdecl v9p_dev_read(FILEPTR *file, char *buffer, long len)
+{
+    LONG rc = v9p_read_at(file, (ULONG)file->pos, buffer, len);
+
+    if (rc > 0)
+        file->pos += rc;
+    return rc;
 }
 
 static long _cdecl v9p_dev_write(FILEPTR *file, const char *buffer, long len)
@@ -785,6 +808,8 @@ void v9p_xfs_init(void)
         .version = PTOS_XFS_EXT_VERSION,
         .size = sizeof(extensions),
         .clone_dir = v9p_xfs_clone_dir,
+        .backing_size = v9p_backing_size,
+        .read_at = v9p_read_at,
         .ready = v9p_xfs_ready,
         .flags = PTOS_XFS_LEGACY_OPEN | PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_NO_DOS_ATTRIB
     };

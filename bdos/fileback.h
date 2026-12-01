@@ -1,4 +1,4 @@
-/* Retained native FAT backing objects for private file mappings (#660). */
+/* Retained regular files used for positioned reads and private mappings. */
 #ifndef FILEBACK_H
 #define FILEBACK_H
 #include "portab.h"
@@ -8,6 +8,7 @@ void fileback_hold(FILE_BACKING *backing);
 BOOL fileback_try_hold(FILE_BACKING *backing);
 void fileback_put(FILE_BACKING *backing);
 ULONG fileback_size(const FILE_BACKING *backing);
+LONG fileback_read_at(FILE_BACKING *, ULONG offset, void *buffer, LONG size);
 LONG fileback_read(FILE_BACKING *backing, ULONG offset, void *buffer, ULONG size);
 void fileback_changed(void *dfd);
 void fileback_reap(void);
