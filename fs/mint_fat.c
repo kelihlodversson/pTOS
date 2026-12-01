@@ -4350,7 +4350,9 @@ fatfs_rmdir (fcookie *dir, const char *name)
     rc = search_cookie((COOKIE *)dir->index, &c, name, 0);
     if (rc < 0)
         return rc;
-    if (!(c->info.attr & FA_DIR) || c == RCOOKIE(dir->dev) || c->links > 1) {
+    if (!(c->info.attr & FA_DIR)) {
+        rc = EPTHNF;
+    } else if (c == RCOOKIE(dir->dev) || c->links > 1) {
         rc = EACCES;
     } else {
         __opendir(&cursor, c->stcl, c->dev);

@@ -79,6 +79,7 @@ static void check_indices(fcookie *root)
         CHECK(!fat->rename(&dir, "Different basename.txt", root, "Renamed child.txt"));
         CHECK(!fat->lookup(root, "RENAME~2.TXT", &alias) && file_index(&alias) == id);
         CHECK(!fat->release(&alias));
+        CHECK(fat->rmdir(root, "RENAME~1.TXT") == EPTHNF);
         CHECK(!fat->remove(root, "RENAME~1.TXT"));
         CHECK(!fat->release(&dir));
         CHECK(!fat->rmdir(root, "DEST"));
