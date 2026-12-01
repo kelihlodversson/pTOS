@@ -38,6 +38,7 @@ BOOL kproc_file_references_allowed(PD *pd) { return pd != retiring; }
 static FILESYS model_fs, second_fs;
 static struct ptos_xfs_mount model_mount, second_mount;
 static UWORD second_attr = FA_SUBDIR | FA_HIDDEN;
+static const char *absolute_target = "/TARGET\\A";
 const struct ptos_xfs_mount *fat_xfs_backend(void) { return &model_mount; }
 WORD ckdrv(int drive, BOOL checkrem) { CHECK(checkrem); return drive; }
 
@@ -189,7 +190,7 @@ static long _cdecl model_lookup(fcookie *dir, const char *name, fcookie *out)
 static long _cdecl model_readlink(fcookie *link, char *out, int size)
 {
     const char *target = link->aux == 2 ? "../TARGET" :
-                         link->aux == 3 ? "/TARGET\\A" : "LOOP";
+                         link->aux == 3 ? absolute_target : "LOOP";
 
     return strlcpy(out, target, size) >= (size_t)size ? ERANGE : E_OK;
 }
@@ -256,6 +257,30 @@ static struct ptos_xfs_extensions second_extensions = {
     .version = PTOS_XFS_EXT_VERSION,
     .size = sizeof(second_extensions)
 };
+
+static void test_link_path_capacity(void)
+{
+    const char *previous_target = absolute_target;
+    char target[VFS_PATH_MAX];
+    char path[LEN_ZPATH];
+
+    memset(target, '/', sizeof(target));
+    target[VFS_PATH_MAX - 2] = 'B';
+    target[VFS_PATH_MAX - 1] = 0;
+    absolute_target = target;
+    CHECK(xfs_do_chdir("C:/ABS") == E_OK);
+    CHECK(xfs_do_chdir("C:/ABS/X") == ERANGE);
+    CHECK(xfs_do_getdir(path, 3) == E_OK && !strcmp(path, "\\B"));
+
+    target[VFS_PATH_MAX - 4] = 'B';
+    target[VFS_PATH_MAX - 3] = 0;
+    CHECK(xfs_do_chdir("C:/ABS/X") == E_OK);
+    CHECK(xfs_do_getdir(path, 3) == E_OK && !strcmp(path, "\\B\\X"));
+
+    absolute_target = previous_target;
+    xfs_proc_exit(&parent);
+    CHECK(acquired == released && !heap_objects);
+}
 
 static void test_alias_paths(void)
 {
@@ -393,6 +418,7 @@ int main(void)
     second_fs.chattr = second_chattr;
     CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
     parent_drive = child_drive = 2;
+    test_link_path_capacity();
     test_alias_paths();
     model_fs.readlink = NULL; /* The remaining faults model native FAT. */
     removing=TRUE;

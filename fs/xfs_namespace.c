@@ -784,14 +784,15 @@ static LONG xfs_start_path(PD *process, BOOL absolute, XFS_RESOLVED *result,
 static LONG xfs_expand_link(XFS_RESOLVED *result, const char *suffix)
 {
     size_t tail = strlen(suffix) + 1;
-    size_t space = VFS_PATH_MAX - tail;
+    /* The target and suffix each need a terminator before they are joined. */
+    size_t space = VFS_PATH_MAX + 1 - tail;
     char *path;
     LONG rc;
 
-    if (!space)
+    if (space < 2)
         return ERANGE;
     if (!result->expanded)
-        result->expanded = xfs_path_alloc(VFS_PATH_MAX);
+        result->expanded = xfs_path_alloc(VFS_PATH_MAX + 1);
     path = result->expanded;
     if (!path)
         return ENSMEM;
