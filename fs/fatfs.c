@@ -655,7 +655,6 @@ static LONG fat_rename(DND *dn1, const char *oldname,
     if (dmd1 != dmd2)
         return ENSAME;
 
-    if (!(att & FA_SUBDIR))
     if (strtcl1 != strtcl2)
     {
         OFD *fd2, *fdparent;
