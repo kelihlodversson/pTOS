@@ -125,7 +125,6 @@ typedef struct lock LOCK;
 #define quickzero(p,n) memset(p,0,(n)*256UL)
 #define quickmovb(dst,src,bytes) memcpy(dst,src,bytes)
 #define strnicmp(a,b,n) strncasecmp(a,b,n)
-#define stricmp(a,b) strncasecmp(a,b,strlen(a)+1)
 #define strncpy_f(d,s,n) strlcpy(d,s,n)
 static inline void strlwr(char *s)
 {

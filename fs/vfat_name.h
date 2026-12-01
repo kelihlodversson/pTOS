@@ -15,6 +15,8 @@ typedef struct {
     UBYTE slots, next, checksum;
 } VFAT_NAME;
 
+ULONG vfat_fold_next(const char **name);
+BOOL vfat_equal(const char *a, const char *b);
 UBYTE vfat_checksum(const UBYTE alias[11]);
 BOOL vfat_read_slot(VFAT_NAME *name, const UBYTE slot[32]);
 LONG vfat_read_name(const VFAT_NAME *name, const UBYTE alias[11],

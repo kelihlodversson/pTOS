@@ -252,6 +252,14 @@ directory fid. Normal directory reads return the UTF-8 server spelling and
 a mount-local index for the full QID path. TOS searches and short-mode
 reads return 8.3 aliases after checking for ambiguous names on the export.
 
+FreeMiNT FAT compares UTF-8 components using the common and simple
+one-scalar folds in Unicode 15.1 CaseFolding.txt. It preserves disk spelling,
+including non-normalized spellings. The cookie cache uses the same fold.
+The FAT index denotes the on-disk short entry while mounted. Ordinary
+slots use their full physical slot number when it fits in 31 bits. Created,
+moved and higher-numbered entries use a mount-local translation. A retained,
+unlinked file keeps its old index across directory-slot reuse.
+
 Fdup, Fforce and inheritance share the open description and file offset.
 The last owner closes the DEVDRV and releases the cookie. On XFS builds
 the executable loader opens a description directly. A file-backed mmap

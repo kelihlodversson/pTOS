@@ -38,6 +38,12 @@ static void check_indices(fcookie *root)
     long id, detail;
     FILEPTR fp = {0};
 
+    CHECK(!fat->creat(root, "Été Σ 𐐀.txt", 0666, 0, &tmp));
+    id = file_index(&tmp);
+    CHECK(!fat->release(&tmp));
+    CHECK(!fat->lookup(root, "été ς 𐐨.TXT", &tmp) && file_index(&tmp) == id);
+    CHECK(!fat->release(&tmp));
+    CHECK(!fat->remove(root, "ÉTÉ σ 𐐨.txt"));
     CHECK(!fat->creat(root, "CHILD.TXT", 0666, 0, &tmp));
     id = file_index(&tmp);
     fp.fc = tmp;

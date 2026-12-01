@@ -3,6 +3,7 @@
  * GPL-2.0-or-later. */
 #include "emutos.h"
 #include "vfat_name.h"
+#include "vfat_casefold.h"
 #include "vfs_utf8.h"
 #include "gemerror.h"
 #include "string.h"
@@ -156,4 +157,45 @@ void vfat_write_slot(const VFAT_NAME *name, unsigned ordinal, UBYTE slot[32])
         slot[offsets[i]] = (UBYTE)unit;
         slot[offsets[i] + 1] = (UBYTE)(unit >> 8);
     }
+}
+
+
+/* Input is a validated UTF-8 component or a path assembled from such
+ * components. The same scalar folding feeds both lookup and cookie hashing. */
+ULONG vfat_fold_next(const char **name)
+{
+    const UBYTE *p = (const UBYTE *)*name;
+    ULONG cp = *p++;
+    unsigned tails, lo = 0, hi = ARRAY_SIZE(fold_ranges);
+    if (cp < 128) {
+        *name = (const char *)p;
+        return cp >= 'A' && cp <= 'Z' ? cp + ('a' - 'A') : cp;
+    }
+    tails = cp < 0xe0 ? 1 : cp < 0xf0 ? 2 : 3;
+    cp &= 0x3f >> tails;
+    while (tails--)
+        cp = (cp << 6) | (*p++ & 63);
+    *name = (const char *)p;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+        const struct fold_range *range = &fold_ranges[mid];
+        if (cp < range->first)
+            hi = mid;
+        else if (cp > range->last)
+            lo = mid + 1;
+        else {
+            if (range->step == 2 && ((cp - range->first) & 1))
+                break;
+            return cp + range->delta;
+        }
+    }
+    return cp;
+}
+
+BOOL vfat_equal(const char *a, const char *b)
+{
+    while (*a && *b)
+        if (vfat_fold_next(&a) != vfat_fold_next(&b))
+            return FALSE;
+    return !*a && !*b;
 }

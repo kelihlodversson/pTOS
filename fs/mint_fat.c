@@ -518,7 +518,7 @@ INLINE char *   fullname    (const COOKIE *c, const char *name);
 
 /* cookie cache access */
 
-INLINE ulong    c_hash_hash (register const char *s);
+INLINE ulong    c_hash_hash (const char *s);
 INLINE COOKIE * c_hash_lookup   (register const char *s, register ushort dev);
 INLINE void c_hash_install  (register COOKIE *c);
 INLINE void c_hash_remove   (register COOKIE *c);
@@ -992,14 +992,13 @@ static COOKIE *ctable[COOKIE_CACHE];
  */
 
 INLINE ulong
-c_hash_hash (register const char *s)
+c_hash_hash (const char *s)
 {
     register ulong hash = 0;
 
     while (*s)
     {
-        hash = ((hash << 5) - hash) + TOUPPER ((int)*s & 0xff);
-        s++;
+        hash = ((hash << 5) - hash) + vfat_fold_next(&s);
     }
 
     hash ^= (hash >> COOKIE_HASHBITS) ^ (hash >> (COOKIE_HASHBITS << 1));
@@ -1015,7 +1014,7 @@ c_hash_lookup (register const char *s, register ushort dev)
 
     for (c = ctable[hashval]; c != NULL; c = c->next)
     {
-        if ((dev == c->dev) && (stricmp (c->name, s) == 0))
+        if ((dev == c->dev) && vfat_equal(c->name, s))
         {
 
             COOKIE_CACHE_HIT (dev);
@@ -2817,15 +2816,23 @@ static long search_cookie(COOKIE *parent, COOKIE **found, const char *name, int 
 {
     oDIR dir;
     long slots, rc;
-    char alias[FAT_NAMEMAX], alias_utf8[3 * FAT_NAMEMAX];
+    char alias[FAT_NAMEMAX], alias_utf8[3 * FAT_NAMEMAX], input_utf8[3 * FAT_NAMEMAX];
     char *longname = kmalloc(VFAT_NAMEMAX);
     if (!longname)
         return ENOMEM;
+    if (mode == TOS_SEARCH) {
+        rc = vfs_atari_to_utf8(name, input_utf8, sizeof(input_utf8));
+        if (rc < 0) {
+            kfree(longname);
+            return rc;
+        }
+        name = input_utf8;
+    }
     __opendir(&dir, parent->stcl, parent->dev);
     while ((slots = __nextdir(&dir, longname, VFAT_NAMEMAX)) >= 0) {
         dir2str(dir.info->name, alias);
         vfs_atari_to_utf8(alias, alias_utf8, sizeof(alias_utf8));
-        if (stricmp(name, longname) && stricmp(name, mode == TOS_SEARCH ? alias : alias_utf8))
+        if (!vfat_equal(name, longname) && !vfat_equal(name, alias_utf8))
             continue;
         rc = E_OK;
         if (found)
@@ -4602,7 +4609,7 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
     if (r == E_OK)
     {
         /* check for rename same file (casepreserving) */
-        if (!(COOKIE_EQUAL (olddir, newdir) && (stricmp (oldname, newname) == 0)))
+        if (!(COOKIE_EQUAL (olddir, newdir) && vfat_equal(oldname, newname)))
         {
             return EACCES;
         }
