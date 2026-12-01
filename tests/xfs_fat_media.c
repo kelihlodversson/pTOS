@@ -44,6 +44,16 @@ static void check_indices(fcookie *root)
     CHECK(!fat->lookup(root, "été ς 𐐨.TXT", &tmp) && file_index(&tmp) == id);
     CHECK(!fat->release(&tmp));
     CHECK(!fat->remove(root, "ÉTÉ σ 𐐨.txt"));
+    CHECK(!fat->creat(root, "Other prefix long.txt", 0666, 0, &tmp));
+    id = file_index(&tmp);
+    CHECK(!fat->release(&tmp));
+    CHECK(!fat->rename(root, "OTHERP~1.TXT", root, "OTHER PREFIX LONG.TXT"));
+    CHECK(!fat->rename(root, "other prefix long.txt", root, "OTHERP~1.TXT"));
+    mint_fat_reclaim();
+    CHECK(fat->lookup(root, "Other prefix long.txt", &tmp) == EFILNF);
+    CHECK(!fat->lookup(root, "OTHERP~1.TXT", &tmp) && file_index(&tmp) == id);
+    CHECK(!fat->release(&tmp));
+    CHECK(!fat->remove(root, "OTHERP~1.TXT"));
     CHECK(!fat->creat(root, "CHILD.TXT", 0666, 0, &tmp));
     id = file_index(&tmp);
     fp.fc = tmp;
@@ -55,6 +65,22 @@ static void check_indices(fcookie *root)
     CHECK(!fat->release(&tmp));
     mint_fat_reclaim();
     CHECK(!fat->lookup(root, "RENAME~1.TXT", &tmp) && file_index(&tmp) == id);
+    {
+        fcookie dir, alias;
+        CHECK(!fat->mkdir(root, "DEST", 0777));
+        CHECK(!fat->lookup(root, "DEST", &dir));
+        CHECK(!fat->rename(root, "Renamed child.txt", &dir, "Different basename.txt"));
+        CHECK(!fat->lookup(&dir, "RENAME~1.TXT", &alias) && file_index(&alias) == id);
+        CHECK(!fat->release(&alias));
+        CHECK(!fat->creat(root, "RENAME~1.TXT", 0666, 0, &alias));
+        CHECK(!fat->release(&alias));
+        CHECK(!fat->rename(&dir, "Different basename.txt", root, "Renamed child.txt"));
+        CHECK(!fat->lookup(root, "RENAME~2.TXT", &alias) && file_index(&alias) == id);
+        CHECK(!fat->release(&alias));
+        CHECK(!fat->remove(root, "RENAME~1.TXT"));
+        CHECK(!fat->release(&dir));
+        CHECK(!fat->rmdir(root, "DEST"));
+    }
     CHECK(!fat->remove(root, "Renamed child.txt"));
     CHECK(!fat->creat(root, "Renamed child.txt", 0666, 0, &replacing));
     CHECK(file_index(&tmp) == id && file_index(&replacing) != id);

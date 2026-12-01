@@ -557,7 +557,7 @@ INLINE long is_exec     (register const char *src);
 static int  is_short    (register const char *src, register const char *table);
 INLINE long fat_trunc   (register char *dst, const char *src, register long len, COOKIE *dir);
 INLINE long vfat_trunc  (register char *dst, const char *src, register long len, COOKIE *dir);
-static long make_shortname  (COOKIE *dir, const char *src, char *dst);
+static long make_shortname  (COOKIE *dir, const char *src, char *dst, const COOKIE *original);
 
 /* DIR low lewel access */
 
@@ -2410,7 +2410,7 @@ vfat_trunc(char *dst, const char *src, long len, COOKIE *dir)
 }
 
 static long
-make_shortname (COOKIE *dir, const char *src, char *dst)
+make_shortname (COOKIE *dir, const char *src, char *dst, const COOKIE *original)
 {
     register const long len = strlen (src);
     int sflag;
@@ -2418,6 +2418,22 @@ make_shortname (COOKIE *dir, const char *src, char *dst)
     if (!len || src[len-1] == '.' || src[len-1] == ' ' ||
         !vfs_valid_utf8((const UBYTE *)src, len))
         return EACCES;
+    if (original && original->slots) {
+        char utf8[3 * FAT_NAMEMAX];
+        const char *leaf = strrchr(original->name, '\\');
+
+        dir2str(original->info.name, dst);
+        /* A case-only LFN may name exactly the SFN. Renaming that file
+         * must still remove its old pathname. A distinct alias can travel. */
+        if (leaf && is_short(dst, DEFAULT_T(dir->dev)) &&
+            vfs_atari_to_utf8(dst, utf8, sizeof(utf8)) >= 0 && !vfat_equal(leaf + 1, utf8)) {
+            long rc = original->dir == dir->stcl ? ENOENT : search_cookie(dir, NULL, dst, TOS_SEARCH);
+            if (rc == ENOENT)
+                return strcmp(src, dst) ? len : 0;
+            if (rc != E_OK)
+                return rc;
+        }
+    }
     sflag = is_short(src, DEFAULT_T(dir->dev));
     for (scan = src; *scan; scan++)
         if ((UBYTE)*scan >= 128)
@@ -3060,7 +3076,7 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
     unsigned i, nlong = 0;
     long pos = 0, rc;
 
-    rc = make_shortname(parent, name, alias);
+    rc = make_shortname(parent, name, alias, entry);
     if (rc < 0)
         return rc;
     str2dir(alias, disk_alias);
@@ -4621,20 +4637,6 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
         return EXDEV;
     }
 
-    /* check if the new file exists */
-    r = search_cookie (newd, NULL, newname, 0);
-    if (r == E_OK)
-    {
-        /* check for rename same file (casepreserving) */
-        if (!(COOKIE_EQUAL (olddir, newdir) && vfat_equal(oldname, newname)))
-        {
-            return EACCES;
-        }
-    }
-
-    if (r < 0 && r != ENOENT)
-        return r;
-
     /* search_cookie doesn't find '.' or '..' in the root directory
      * so we verify here that newname does not match '.' or '..'
      */
@@ -4652,6 +4654,21 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
     if (r)
     {
         return r;
+    }
+
+    /* Lookup both spellings through the filesystem. Case changes and
+     * replacing the LFN by this entry's own SFN refer to the same cookie. */
+    {
+        COOKIE *destination;
+        r = search_cookie(newd, &destination, newname, 0);
+        if (r == E_OK) {
+            r = destination == old ? E_OK : EACCES;
+            rel_cookie(destination);
+        }
+        if (r && r != ENOENT) {
+            rel_cookie(old);
+            return r;
+        }
     }
 
 #define RENAME_IN_USE 1
@@ -4747,7 +4764,7 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
         char shortname[FAT_NAMEMAX];
 
         /* verify new name */
-        r = make_shortname (oldd, newname, shortname);
+        r = make_shortname (oldd, newname, shortname, NULL);
         if (r)
         {
             rel_cookie (old);
@@ -4790,7 +4807,7 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
         r = write_cookie (old);
 
         rel_cookie (old);
-        bio_SYNC_DRV ((&bio), DI (old->dev));
+        bio_SYNC_DRV ((&bio), DI (oldd->dev));
     }
     else
     {
@@ -4828,7 +4845,7 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
         rel_cookie(old);
         if (r < 0)
             return r;
-        bio_SYNC_DRV ((&bio), DI (old->dev));
+        bio_SYNC_DRV ((&bio), DI (oldd->dev));
     }
 
     return r;
