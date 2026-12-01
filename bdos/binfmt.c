@@ -104,17 +104,19 @@ done:
 
 static LONG read_header(const char *path, UBYTE *header, DISK_ERROR *error)
 {
-    LONG handle = DISK_CALL_ERROR(xopen((char *)path, 0), error), rc, closed;
+    PGM_FILE file;
+    LONG rc, closed;
     ULONG size = 0;
-    if (handle < 0) return handle;
+    rc = DISK_CALL_ERROR(pgm_file_open((char *)path, &file), error);
+    if (rc < 0) return rc;
     while (size < BINFMT_HEADER) {
-        rc = DISK_CALL_ERROR(xread(handle, BINFMT_HEADER - size, header + size), error);
+        rc = DISK_CALL_ERROR(pgm_file_read(file, size, header + size, BINFMT_HEADER - size), error);
         if (rc < 0) break;
         if (!rc) break;
         if ((ULONG)rc > BINFMT_HEADER - size) { rc = EPLFMT; break; }
         size += rc;
     }
-    closed = kdos_fclose_error(handle, error);
+    closed = pgm_file_close(file, error);
     if (rc < 0) return rc;
     return closed < 0 ? closed : (LONG)size;
 }

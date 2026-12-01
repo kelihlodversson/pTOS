@@ -4,8 +4,7 @@ FreeMiNT XFS source compatibility
 pTOS can link a FreeMiNT-shaped filesystem driver into the kernel when
 CONF_WITH_XFS is enabled. The GEMDOS namespace dispatches mounted drives
 directly through FILESYS. Open files use the existing SFT, including
-PROCESS descriptor bindings on managed profiles. A 9p open description
-owns a native FILEPTR. FAT keeps its native OFD and mapping support.
+PROCESS descriptor bindings on managed profiles. FAT and 9p open descriptions each own a FILEPTR and an exact file cookie.
 Disabling XFS leaves the direct GEMDOS-to-FAT path for small ROM profiles.
 
 XFS is available on MMU and non-MMU builds. Open descriptions, directory
@@ -167,19 +166,13 @@ returns of init_xfs and FILESYS.getdev from the XFS stack ABI (D0) to the
 kernel ABI (A0). The allocation services preserve the stack ABI's D2,
 and kmalloc provides its result in both return registers.
 
-With CONF_WITH_XFS, the unclaimed block-drive fallback is a single
-FAT XFS mount descriptor. Its FILESYS looks up one component, enumerates
-entries and handles mutations. Each CWD or search retains a FAT DND hold.
-A DIR contains the logical FAT cursor, and iterator cloning duplicates
-the directory hold and cursor before publishing the child. The native
-media-change path drops both kinds of holds before retiring the FAT
-directory tree.
-
-FAT uses open_native to publish one existing SFT handle backed by its
-native OFD. That lifetime still covers Fdatime writes, retained mappings,
-and media retirement. attrib_by_name preserves GEMDOS's FAT attribute
-rules. DFREE_BY_DRIVE lets FAT do its usual drive admission before
-reporting geometry, using the drive number from fc.dev.
+With CONF_WITH_XFS the default block-drive provider is the FreeMiNT FAT
+FILESYS. It supports FAT12/16/32 and VFAT through kerinfo.bio. A search
+or current directory holds a driver cookie. Cloning a directory opens an
+independent cursor at the saved directory slot. Media retirement detaches
+the old cookies before the next mount may acquire the device. Their
+owners can still close them. Direct-FAT builds use the original pTOS
+FAT12/16 driver and its early BIOS buffers.
 
 Paths and drive aliases
 -----------------------
@@ -217,11 +210,9 @@ when returning across a mount boundary. Rename requires both parents
 to resolve on the same provider and device.
 Fopen and Fcreate use the resolved file's cookie and provider extensions.
 For a missing file, Fcreate calls the containing directory's provider.
-Native-handle providers use open_native with a local parent and name.
-When another mount supplies the final cookie, open_cookie can return a
-native handle for it. Providers with getdev can use the regular FILEPTR
-path for such cookies. FAT invalidates a file lookup cookie when the name
-is removed, replaced or renamed, and detaches it before retiring the medium.
+The provider's getdev opens a FILEPTR on the resolved cookie, including
+after a cross-mount lookup. FAT keeps the file object alive after an
+unlink while an open or a private mapping still holds it.
 Fattrib uses the resolved leaf's DOS attribute policy and cookie. The
 attrib_by_name extension applies when the parent and leaf share a mount
 and device. A final dot and a dot-dot at the alias root refer to the
@@ -250,20 +241,22 @@ set CONF_WITH_XFS=y. XFS has no MMU dependency. CONF_WITH_XFS_TEST enables
 the built-in test mounts and is off in production profiles.
 
 Virtio-9p (9fs) uses FILESYS and DEVDRV over the existing fid-level
-transport. Each owning
-fcookie releases its fid through Tclunk. Directory duplication obtains a
+transport. Each owning fcookie releases its fid through Tclunk. Directory duplication obtains a
 fresh fid. A DIR stores the full 64-bit wire offset in its own storage,
 and an inherited search clones the position onto an independently opened
-directory fid. The existing case-insensitive 8.3 lookup and TOS searches
-remain in the driver. The canonical directory syscall work is tracked
-under #198.
+directory fid. Normal directory reads return the UTF-8 server spelling and
+a mount-local index for the full QID path. TOS searches and short-mode
+reads return 8.3 aliases after checking for ambiguous names on the export.
 
-Fdup, Fforce and inheritance retain the same SFT incarnation and share
-one FILEPTR and one cursor. The driver's close is called at final SFT
-release, including when the last owner is a retained kernel pin. Drivers
-that expect per-alias close callbacks for PID record locks are unsupported
-until there is a kernel locking contract. File-backed mappings still
-use the existing FAT path. Poll uses the existing retained SFT checks.
+Fdup, Fforce and inheritance share the open description and file offset.
+The last owner closes the DEVDRV and releases the cookie. On XFS builds
+the executable loader opens a description directly. A file-backed mmap
+holds the exact description behind the admitted descriptor. Both use
+positioned reads. A retained 9p fid and a retained FAT file cookie survive
+rename or unlink. FAT supplies a content generation for clean-page sharing
+across opens. An existing private mapping keeps its own COW pages.
+Drivers that expect per-alias close callbacks for PID record locks are
+unsupported until there is a kernel locking contract.
 
 FS_KNOPARSE, FS_NO_C_CACHE, FS_DO_SYNC, FS_OWN_MEDIACHANGE and FS_EXT_3
 require behavior supplied by FreeMiNT which this bridge does not offer.

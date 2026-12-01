@@ -264,20 +264,6 @@ static struct ptos_xfs_extensions second_extensions = {
     .size = sizeof(second_extensions)
 };
 
-static long _cdecl named_open(fcookie *parent, const char *name, UWORD mode, UWORD attr, BOOL create)
-{
-    CHECK(parent->fs == &second_fs && parent->dev == 3 && !strcmp(name, "A") &&
-          mode == RW_MODE && !attr && !create);
-    return 40;
-}
-
-static long _cdecl cookie_open(fcookie *entry, UWORD mode, UWORD attr, BOOL create)
-{
-    CHECK(entry->fs == &second_fs && entry->dev == 3 && entry->aux == 1 &&
-          live[entry->index] && mode == RW_MODE && !attr && create);
-    return 41;
-}
-
 static void check_mounted_open(const char *path, BOOL create, WORD device)
 {
     UBYTE value;
@@ -357,12 +343,6 @@ static void test_alias_paths(void)
     check_mounted_open("C:/FOREIGN", TRUE, 3);
     check_mounted_open("C:/FOREIGNLINK", FALSE, 2);
     check_mounted_open("C:/FOREIGNLINK", TRUE, 2);
-    second_extensions.open_native = named_open;
-    second_extensions.open_cookie = cookie_open;
-    CHECK(xfs_do_open("D:/A", RW_MODE) == 40);
-    CHECK(xfs_do_create("C:/FOREIGN", 0) == 41);
-    second_extensions.open_cookie = NULL;
-    second_extensions.open_native = NULL;
     CHECK(xfs_do_chmod("D:/..", 0, 0) == (FA_SUBDIR | FA_HIDDEN));
     CHECK(xfs_do_chmod("D:/.", 0, 0) == xfs_do_chmod("D:/", 0, 0));
     CHECK(xfs_do_chmod("C:/MOUNT/..", 0, 0) == 0);
@@ -580,6 +560,16 @@ int main(void)
     CHECK(xfs_do_open("C:\\A", RW_MODE) == ENHNDL && acquired == released);
     CHECK(xfs_do_create("C:\\A", 0) == ENHNDL && acquired == released);
     CHECK(unpublished_closes == 2 && unpublished_releases == 2 && !sft[0].f_own);
+    {
+        XFS_FILE *image;
+        UBYTE value;
+        CHECK(xfs_open_description("C:\\A", RW_MODE, 0, FALSE, &image) == E_OK);
+        CHECK(!sft[0].f_own && xfs_hold_file(image));
+        CHECK(xfs_close_file(image) == E_OK && unpublished_closes == 2);
+        CHECK(xfs_read(image, 1, &value) == 1 && value == 2);
+        CHECK(xfs_close_file(image) == EWRITF && unpublished_closes == 3);
+        CHECK(acquired == released && unpublished_releases == 3);
+    }
     CHECK(!heap_objects);
     __builtin_printf("Failed XFS file publication releases its driver cookie after consuming close returns an error: PASS\n");
     __builtin_printf("Production XFS child CWD: isolation, shared ownership, full-table rollback cookie reclamation and disk-error unwind: PASS\n");

@@ -17,7 +17,7 @@ struct file_backing {
     struct file_backing *next;
     OFD *file;
 #if CONF_WITH_XFS
-    FS_FILE_REFERENCE pin;
+    XFS_FILE *description;
     const void *identity;
     const struct ptos_xfs_extensions *provider;
     UQUAD generation;
@@ -71,7 +71,7 @@ LONG fileback_barrier(void)
             if (!b->file) {
                 /* Detach before final close: a provider callback may reap again. */
                 *link = b->next;
-                rc = fs_reference_unpin(&b->pin);
+                rc = xfs_close_file(b->description);
                 kfree(b);
                 if (rc < 0) return rc;
                 link = &backings;
@@ -103,29 +103,31 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
     if (fs_handle_lookup(handle, &opened) != E_OK || opened.bios) return EIHNDL;
 #if CONF_WITH_XFS
     if (opened.slot->f_xfs) {
-        FS_HANDLE retained;
+        XFS_FILE *description = opened.slot->f_xfs;
         FILE_BACKING *cached;
         LONG rc;
+        if (!xfs_hold_file(description)) return EAGAIN;
         b = kalloc(sizeof(*b));
-        if (!b) return ENSMEM;
+        if (!b) {
+            xfs_close_file(description);
+            return ENSMEM;
+        }
         memset(b, 0, sizeof(*b));
-        rc = fs_reference_pin(&opened, &b->pin);
-        if (!rc) rc = fs_reference_lookup(&b->pin, &retained);
-        if (!rc) rc = DISK_CALL(xfs_backing_size(retained.slot->f_xfs, &b->size));
-        if (!rc) rc = fs_reference_lookup(&b->pin, &retained);
-        if (rc) {
-            if (b->pin.owned) fs_reference_unpin(&b->pin);
+        b->description = description;
+        rc = DISK_CALL(xfs_backing_size(description, &b->size));
+        if (rc < 0) {
+            xfs_close_file(description);
             kfree(b);
             return rc;
         }
-        b->provider = retained.slot->f_xfs->extensions;
-        xfs_backing_key(retained.slot->f_xfs, &b->identity, &b->generation);
+        b->provider = description->extensions;
+        xfs_backing_key(description, &b->identity, &b->generation);
         for (cached = backings; b->identity && cached; cached = cached->next) {
             if (cached->file || !cached->references || cached->provider != b->provider ||
                 cached->identity != b->identity || cached->generation != b->generation)
                 continue;
             rc = fileback_try_hold(cached) ? E_OK : EAGAIN;
-            fs_reference_unpin(&b->pin);
+            xfs_close_file(description);
             kfree(b);
             if (rc == E_OK)
                 *out = cached;
@@ -200,12 +202,8 @@ LONG fileback_read_at(FILE_BACKING *b, ULONG offset, void *buffer, LONG size)
     if ((ULONG)size > b->size - offset)
         size = (LONG)(b->size - offset);
 #if CONF_WITH_XFS
-    if (!b->file) {
-        FS_HANDLE handle;
-        LONG rc = fs_reference_lookup(&b->pin, &handle);
-        if (rc < 0) return rc;
-        return xfs_read_at(handle.slot->f_xfs, offset, buffer, size);
-    }
+    if (!b->file)
+        return xfs_read_at(b->description, offset, buffer, size);
 #endif
     return fat_read_at(b->file, offset, buffer, size);
 }

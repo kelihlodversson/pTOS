@@ -36,9 +36,8 @@ struct ptos_xfs_extensions {
     long _cdecl (*ioctl)(FILEPTR *, UWORD command, void *buffer, ULONG size);
     long _cdecl (*ioctl_spec)(const FILEPTR *, UWORD command, XFS_IOCTL_SPEC *);
     UWORD flags;
-    /* Built-in providers can publish an existing native GEMDOS handle.
-     * A successful open transfers exactly one handle to the caller. */
-    long _cdecl (*open_native)(fcookie *, const char *, UWORD mode, UWORD attr, BOOL create);
+    /* Reserved slots keep earlier extension tables layout-compatible. */
+    long _cdecl (*reserved_open)(fcookie *, const char *, UWORD, UWORD, BOOL);
     long _cdecl (*attrib_by_name)(fcookie *, const char *, BOOL set, UWORD *);
     /* Reserved (formerly the whole-path FAT lookup). */
     long _cdecl (*reserved_lookup)(fcookie *, const char *, fcookie *);
@@ -48,8 +47,7 @@ struct ptos_xfs_extensions {
     /* A stream which can sleep during I/O supplies a checked user transfer
      * alongside DEVDRV's kernel-buffer read/write. The SFT pin owns fp. */
     long _cdecl (*user_transfer)(FILEPTR *, BOOL write, ULONG address, LONG len);
-    /* Open an existing native entry reached through a different mount. */
-    long _cdecl (*open_cookie)(fcookie *, UWORD mode, UWORD attr, BOOL create);
+    long _cdecl (*reserved_open_cookie)(fcookie *, UWORD, UWORD, BOOL);
     /* Positional I/O on the held open object. Neither callback changes fp->pos.
      * backing_size admits readable regular files and returns their current size. */
     long _cdecl (*backing_size)(const FILEPTR *, ULONG *);
@@ -102,8 +100,9 @@ LONG xfs_chattr(XFS_DIRREF *, const char *, const XFS_DIRREF *, BOOL, UWORD *);
 LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
 
 /* The resolver supplies its exclusively owned leaf, empty for a missing
- * entry. On success out receives a description or the result is a native handle. */
+ * entry. On success out owns one file description. */
 LONG xfs_open(XFS_DIRREF *, const char *, XFS_DIRREF *, UWORD, UWORD, BOOL, XFS_FILE **);
+LONG xfs_open_description(const char *, UWORD, UWORD, BOOL, XFS_FILE **);
 BOOL xfs_hold_file(XFS_FILE *);
 LONG xfs_close_file(XFS_FILE *);
 #if CONF_WITH_PROCESS_FILES

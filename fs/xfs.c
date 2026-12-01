@@ -592,21 +592,12 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
               UWORD attr, BOOL create, XFS_FILE **out)
 {
     const struct ptos_xfs_mount *mount = leaf->directory ? leaf->mount : dir->mount;
-    const struct ptos_xfs_extensions *ext = mount->extensions;
     fcookie *parent = ptos_xfs_dir_cookie(dir);
     fcookie *existing = leaf->directory ? ptos_xfs_dir_cookie(leaf) : NULL;
 
     *out = NULL;
     if (create)
         mode = RW_MODE;
-    if (XFS_HAS(ext, open_native) && ext->open_native) {
-        if (!existing || (dir->mount == mount && parent->dev == existing->dev))
-            return xfs_result(ext->open_native(parent, name, mode & VALID_FOPEN_BITS, attr, create));
-        if (XFS_HAS(ext, open_cookie) && ext->open_cookie)
-            return xfs_result(ext->open_cookie(existing, mode & VALID_FOPEN_BITS, attr, create));
-        if (!mount->driver->getdev)
-            return EINVFN;
-    }
     if (xfs_flags(mount) & (PTOS_XFS_LEGACY_OPEN | PTOS_XFS_DOS_OPEN_BITS))
         mode &= VALID_FOPEN_BITS;
     else if ((mode & ~(MODE_FAC | XFS_DENY_NONE)) || (mode & MODE_FAC) > RW_MODE)
@@ -896,15 +887,13 @@ LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *mount, FILESYS *driver,
     const long supported = FS_CASESENSITIVE | FS_NOXBIT | FS_LONGPATH |
                            FS_REENTRANT_L1 | FS_REENTRANT_L2 | FS_EXT_1 | FS_EXT_2;
     UWORD flags;
-    BOOL native_handles;
 
     if (!mount || !driver)
         return EINVAL;
     if (mount->driver)
         return EACCDN;
-    native_handles = XFS_HAS(ext, open_native) && ext->open_native;
     if (!driver->root || !driver->lookup || !driver->getxattr ||
-        (!native_handles && !driver->getdev) ||
+        !driver->getdev ||
         (driver->release && !driver->dupcookie) || (driver->fsflags & ~supported))
         return EINVFN;
     if (ext && (ext->version != PTOS_XFS_EXT_VERSION ||

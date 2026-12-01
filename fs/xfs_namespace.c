@@ -1237,17 +1237,12 @@ done:
 #endif
 #endif
 
-static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
+LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create, XFS_FILE **out)
 {
     XFS_RESOLVED target = {0};
-    XFS_FILE *file;
     LONG rc;
 
-#if CONF_WITH_PROCESS_FILES
-    rc = process_files_change_admission(run);
-    if (rc < 0)
-        return rc;
-#endif
+    *out = NULL;
     rc = xfs_resolve_path(run, path, XFS_OPEN_PATH, NULL, &target);
     if (rc < 0)
         return rc;
@@ -1257,12 +1252,25 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
         return EFILNF;
     }
     rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, &target.next, mode, attr, create,
-                                &file, &_xfs_failure),
+                                out, &_xfs_failure),
                    xfs_release_path(&target));
     xfs_release_path(&target);
-    if (rc < 0 || !file)
-        return rc;
+    return rc;
+}
 
+static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
+{
+    XFS_FILE *file;
+    LONG rc;
+
+#if CONF_WITH_PROCESS_FILES
+    rc = process_files_change_admission(run);
+    if (rc < 0)
+        return rc;
+#endif
+    rc = xfs_open_description(path, mode, attr, create, &file);
+    if (rc < 0)
+        return rc;
     rc = xfs_alloc_handle(file, mode, FALSE);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);

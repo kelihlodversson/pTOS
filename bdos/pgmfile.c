@@ -3,12 +3,18 @@
 #include "pgmfile.h"
 #include "bdosstub.h"
 #include "gemerror.h"
+#if CONF_WITH_XFS
+#include "xfs.h"
+#endif
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
 
 LONG pgm_file_open(char *path, PGM_FILE *out)
 {
+#if CONF_WITH_XFS
+    return xfs_open_description(path, RO_MODE, 0, FALSE, out);
+#else
     LONG h = xopen(path, RO_MODE);
 
     if (h < 0)
@@ -41,13 +47,16 @@ LONG pgm_file_open(char *path, PGM_FILE *out)
     *out = (FH)h;
     return E_OK;
 #endif
+#endif
 }
 
 LONG pgm_file_read(PGM_FILE file, ULONG offset, void *buffer, LONG len)
 {
     if (offset > INT32_MAX || len < 0)
         return EPLFMT;
-#if CONF_WITH_MMAP
+#if CONF_WITH_XFS
+    return xfs_read_at(file, offset, buffer, len);
+#elif CONF_WITH_MMAP
     return fileback_read_at(file, offset, buffer, len);
 #else
     {
@@ -60,7 +69,12 @@ LONG pgm_file_read(PGM_FILE file, ULONG offset, void *buffer, LONG len)
 #if CONF_WITH_ELF_SHARED
 LONG pgm_file_size(PGM_FILE file)
 {
-#if CONF_WITH_MMAP
+#if CONF_WITH_XFS
+    ULONG size;
+    LONG rc = xfs_backing_size(file, &size);
+    if (rc < 0) return rc;
+    return size > INT32_MAX ? ERANGE : (LONG)size;
+#elif CONF_WITH_MMAP
     return (LONG)fileback_size(file);
 #else
     return xlseek(0, file, 2);
@@ -70,7 +84,10 @@ LONG pgm_file_size(PGM_FILE file)
 
 LONG pgm_file_close(PGM_FILE file, DISK_ERROR *error)
 {
-#if CONF_WITH_MMAP
+#if CONF_WITH_XFS
+    (void)error;
+    return xfs_close_file(file);
+#elif CONF_WITH_MMAP
     (void)error;
     fileback_put(file);
     return E_OK;

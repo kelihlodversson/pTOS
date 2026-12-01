@@ -3,7 +3,9 @@
 #define PGMFILE_H
 #include "fs.h"
 
-#if CONF_WITH_MMAP
+#if CONF_WITH_XFS
+typedef struct xfs_file *PGM_FILE;
+#elif CONF_WITH_MMAP
 #include "fileback.h"
 typedef FILE_BACKING *PGM_FILE;
 #else
