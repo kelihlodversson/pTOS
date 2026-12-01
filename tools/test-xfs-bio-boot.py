@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot a BIO-test kernel and verify the guest read a real ext2 volume."""
+"""Verify native BIO reads and FreeMiNT FAT writes against host filesystem tools."""
 import argparse
 import hashlib
 import os
@@ -16,8 +16,9 @@ parser.add_argument("target", choices=("x32", "arm", "m68k"))
 parser.add_argument("kernel", type=Path)
 args = parser.parse_args()
 kernel = args.kernel.resolve(strict=True)
-with tempfile.TemporaryDirectory(prefix="xfs-bio-boot-") as directory:
-    work = Path(directory)
+
+
+def probe(work, bits, size, partition_type):
     disk = work / "disk.img"
     ext2 = work / "ext2.img"
     serial = work / "boot.log"
@@ -47,22 +48,34 @@ with tempfile.TemporaryDirectory(prefix="xfs-bio-boot-") as directory:
     with ext2.open("wb") as file:
         file.truncate(4 << 20)
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-I", "128", ext2], check=True)
+    fat = work / "vfat.img"
+    with fat.open("wb") as file:
+        file.truncate(size)
+    subprocess.run(["mkfs.fat", "-F", str(bits), "-i", "50544F53", "-n", "PTOSXFSTEST", fat],
+                   check=True)
+    seed = work / "original.txt"
+    seed.write_bytes(b"fixture")
+    subprocess.run(["mcopy", "-i", fat, seed, "::Original Sample Café.txt"], check=True)
     data = ext2.read_bytes()
     expected = hashlib.sha256(data).digest()
     with disk.open("r+b") as image:
         start = image.seek(0, os.SEEK_END)
         image.write(data)
+        fat_start = image.tell()
+        with fat.open("rb") as volume:
+            shutil.copyfileobj(volume, image)
         image.seek(446 + 16)
         image.write(struct.pack("<4xB3xII", 0x83, start // 512, len(data) // 512))
+        image.write(struct.pack("<4xB3xII", partition_type, fat_start // 512, fat.stat().st_size // 512))
 
     with subprocess.Popen(cmd) as qemu:
         deadline = time.monotonic() + 60
         try:
             while time.monotonic() < deadline and qemu.poll() is None:
-                if serial.exists() and b"XFS BIO native ext2:" in serial.read_bytes():
-                    if b"XFS BIO native ext2: PASS" in serial.read_bytes():
-                        break
-                    if b"XFS BIO native ext2: FAIL" in serial.read_bytes():
+                if serial.exists():
+                    output = serial.read_bytes()
+                    if (b"native VFAT: PASS" in output or b"native VFAT: FAIL" in output or
+                            b"Panic:" in output):
                         break
                 time.sleep(0.1)
         finally:
@@ -72,8 +85,23 @@ with tempfile.TemporaryDirectory(prefix="xfs-bio-boot-") as directory:
     log = serial.read_bytes() if serial.exists() else b""
     if b"XFS BIO native ext2: PASS" not in log:
         raise SystemExit(log.decode(errors="replace") + "\nMissing native BIO pass marker")
+    if b"XFS FreeMiNT native VFAT: PASS" not in log:
+        raise SystemExit(log.decode(errors="replace") + "\nMissing native VFAT pass marker")
     with disk.open("rb") as image:
         image.seek(start)
-        if hashlib.sha256(image.read()).digest() != expected:
+        if hashlib.sha256(image.read(len(data))).digest() != expected:
             raise SystemExit("guest modified the ext2 volume")
     print(f"{args.target}: native FreeMiNT BIO ext2 read, cache identity and image integrity: PASS")
+    with disk.open("rb") as image, fat.open("wb") as volume:
+        image.seek(fat_start)
+        shutil.copyfileobj(image, volume)
+    content = subprocess.check_output(["mtype", "-i", fat, "::Fresh Sample Café 猫.txt"])
+    if content != b"ptos-vfat-content":
+        raise SystemExit("host observed different contents in the guest-created VFAT file")
+    subprocess.run(["fsck.fat", "-n", fat], check=True)
+    print(f"{args.target}: native FreeMiNT FAT{bits} VFAT create and independent host reopen: PASS")
+
+
+for profile in [(12, 1440 * 1024, 0x01), (16, 16 << 20, 0x06), (32, 64 << 20, 0x0c)]:
+    with tempfile.TemporaryDirectory(prefix="xfs-bio-boot-") as directory:
+        probe(Path(directory), *profile)

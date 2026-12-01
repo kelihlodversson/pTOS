@@ -309,3 +309,20 @@ WORD expand_string(WORD *dest, BYTE *in_src)
 }
 
 #endif
+
+#if CONF_WITH_VDI_SCALABLE_FONTS || CONF_WITH_XFS_BIO_TEST
+char *strrchr(const char *s, int c)
+{
+    const char *last = NULL;
+
+    for (;; s++)
+    {
+        if (*s == (char)c)
+            last = s;
+        if (!*s)
+            break;
+    }
+
+    return (char *)last;
+}
+#endif

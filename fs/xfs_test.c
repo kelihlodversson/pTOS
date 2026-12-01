@@ -10,6 +10,7 @@
 #include "ptos_xfs_bio.h"
 #include "kprint.h"
 #include "../tests/xfs/bio_ext2.h"
+#include "../tests/xfs/mint_fat_io.h"
 #endif
 #include "../tests/xfs/event.h"
 
@@ -405,6 +406,26 @@ static FILESYS * _cdecl test_init(struct kerinfo *kernel)
     kernel->kfree(probe);
 #if CONF_WITH_XFS_BIO_TEST
     kprintf("XFS BIO native ext2: %s\n", bio_ext2_probe(kernel->bio, 3) ? "PASS" : "FAIL");
+    {
+        /* Only the disposable volume prepared by the test runner can
+         * enter the writable fixture. The boot volume remains untouched. */
+        BIO *bio = kernel->bio;
+        DI *di = bio ? bio->get_di(4) : NULL;
+        BOOL fixture = FALSE;
+        if (di) {
+            UNIT *u = bio->read(di, 0, 512);
+            if (u) {
+                /* BPB_FATSz16 selects the extended boot record layout. */
+                unsigned id = u->data[22] || u->data[23] ? 39 : 67;
+                fixture = !memcmp(u->data + id, "SOTPPTOSXFSTEST", 15);
+            }
+            bio->free_di(di);
+        }
+        if (fixture) {
+            LONG rc = mint_fat_io_probe(4);
+            kprintf("XFS FreeMiNT native VFAT: %s (%ld)\n", rc == E_OK ? "PASS" : "FAIL", (long)rc);
+        }
+    }
 #endif
     return &test_driver;
 }

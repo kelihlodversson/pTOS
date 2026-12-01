@@ -61,7 +61,7 @@ jobs:
       - uses: ./.github/actions/apt-install
         with:
           packages: dosfstools mtools e2fsprogs ${{ matrix.packages }}
-      - name: Boot the driver probe and verify the ext2 image
+      - name: Verify native BIO on ext2 and FreeMiNT VFAT writes on FAT12/16/32
         env:
           DEFCONFIG: ${{ matrix.config }}
           FASTCALL: ${{ matrix.fastcall }}
