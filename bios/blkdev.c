@@ -959,3 +959,38 @@ LONG blkdev_avail(WORD dev)
 {
     return((1L << dev) & drvbits);
 }
+
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+
+LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *out)
+{
+    const BLKDEV *partition;
+    const UNIT *disk;
+
+    if (drive < 0 || drive >= BLKDEVNUM)
+        return EDRIVE;
+    partition = &blkdev[drive];
+    if (!(partition->flags & DEVICE_VALID) || partition->unit < NUMFLOPPIES ||
+        partition->unit >= UNITSNUM)
+        return EUNDEV;
+    disk = &units[partition->unit];
+    if (!disk->valid || disk->psshift < 9 || disk->psshift > 16 ||
+        !disk->size || partition->start >= disk->size)
+        return ESECNF;
+    out->unit = partition->unit;
+    out->start = partition->start;
+    out->sectors = partition->size ? partition->size : disk->size - partition->start;
+    if (out->sectors > disk->size - out->start)
+        return ESECNF;
+    out->sector_size = 1UL << disk->psshift;
+    out->removable = (disk->features & UNIT_REMOVABLE) != 0;
+    memcpy(out->id, partition->id, sizeof(out->id));
+    return E_OK;
+}
+
+LONG xfs_bio_media(WORD drive)
+{
+    return blkdev_mediach(drive);
+}
+#endif

@@ -6,6 +6,11 @@
 #include "gemerror.h"
 #include "fpoll_kernel.h"
 #include "string.h"
+#if CONF_WITH_XFS_BIO_TEST
+#include "ptos_xfs_bio.h"
+#include "kprint.h"
+#include "../tests/xfs/bio_ext2.h"
+#endif
 #include "../tests/xfs/event.h"
 
 #define UNUSED(x) (void)(x)
@@ -398,6 +403,9 @@ static FILESYS * _cdecl test_init(struct kerinfo *kernel)
     if (!probe)
         return NULL;
     kernel->kfree(probe);
+#if CONF_WITH_XFS_BIO_TEST
+    kprintf("XFS BIO native ext2: %s\n", bio_ext2_probe(kernel->bio, 3) ? "PASS" : "FAIL");
+#endif
     return &test_driver;
 }
 

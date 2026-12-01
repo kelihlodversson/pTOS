@@ -86,7 +86,7 @@ so access embedded pointers with memcpy or independently allocated state.
   FILESYS.fscntl               Present for source layout. Path-based
                                GEMDOS Dcntl dispatch belongs to #981.
   init_xfs(struct kerinfo *)   A static initializer may use kmalloc,
-                               kfree and default_perm. Kernel version
+                               kfree, default_perm and optional bio. Kernel version
                                fields are zero. Other prefix services
                                are NULL. The remainder of FreeMiNT's
                                service table is outside this contract.
@@ -97,7 +97,7 @@ matching, and getname is currently outside dispatch. FS_REENTRANT_L1/L2
 are recognized flags. Drivers must return through their callbacks and
 serialize mutable driver state under the supported cooperative model.
 The bridge does not provide FreeMiNT sleep/wake queues, timeout, TTY,
-locking, scheduler or buffer-cache services. Callbacks must not enter
+locking or scheduler services. Callbacks must not enter
 GEMDOS or unwind through its disk-error continuations. Drivers may return
 ordinary negative GEMDOS errors. This includes a consuming close, which
 reports its error after releasing the file and cookie once.
@@ -288,3 +288,45 @@ tools/test-process-directory-xfs.py checks native-width pointer storage
 on the hosted kernel model, mount and open rollback, consuming close
 errors and independently cloned search iterators. Its --sanitize option
 runs ASan and UBSan.
+
+Buffered block I/O
+------------------
+
+With CONF_WITH_XFS_BIO the kernel supplies BIO version 3 revision 1 at
+kerinfo.bio. Without that option the pointer is NULL. The DI, UNIT and
+BIO declarations in include/ptos_xfs_bio.h follow FreeMiNT commit
+6f27d043a6940e0cc5d830a74856bb51c2c373f1, sys/mint/block_IO.h.
+
+  get_di / res_di / free_di    Claim a physical partition, or reserve a
+                               drive for a provider-supplied transport.
+  set_pshift / set_lshift      Power-of-two physical and logical sizes.
+                               Logical sectors are relative to the partition.
+  read / getunit / lookup      Cached read, writable allocation and lookup.
+  lock / unlock                Keep a UNIT address stable across cache calls.
+  get_resident / rel_resident  Retain metadata until its final release.
+  l_read / l_write / write     Positioned transfers and synchronous UNIT write.
+  mark_modified / sync_drv     Ordered dirty queue. Failed writes stay queued.
+  validate / invalidate        Check cacheable size, or explicitly discard
+                               the device cache without writeback (FreeMiNT
+                               invalidate semantics). Sync live dirty data first.
+  config                       BIO_WP, BIO_WB and BIO_MAX_BLOCK.
+  pre_read / remove            Optional services, both NULL.
+
+The ext2 mount in sys/xfs/ext2fs/super.c starts with the larger of the
+physical sector size and 1024, reads the superblock, and selects the
+filesystem block size. It reacquires the superblock and subsequent group
+descriptor blocks as resident units. Those units must be released before
+the device descriptor can be reused. Locked and resident units remain
+allocated on media change until their respective releases. Later lookups
+and writes through the old descriptor fail.
+
+The cache uses kalloc/kfree or kernel-owned GEMDOS memory when no kernel
+heap is configured. Its 128 KiB budget includes unit headers. It can
+reclaim clean idle units and flush dirty units in first-modified order
+under pressure. Raw reads flush overlapping active partitions. Raw
+writes and a second mount of an overlapping physical range are refused.
+Drive aliases must share one mounted filesystem. Direct-FAT buffers and
+early BIOS reads use their normal paths before a partition is claimed.
+Drivers can obtain a synchronous error from write or l_write, or install
+DI.uniterror for the void sync callback. A failed free_di leaves dirty
+data on the old device until the next successful retry or media change.

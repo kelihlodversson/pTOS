@@ -208,6 +208,10 @@ struct filesys
 /* Minimal legacy service prefix. Drivers must use only services supplied
  * by the selected pTOS XFS contract. This is not a FreeMiNT kernel version
  * advertisement and has no modules, trap tables or scheduler services. */
+struct proc;
+struct timeout;
+struct lock;
+struct bio;
 struct kerinfo {
     ushort maj_version, min_version, default_perm, version;
     struct bios_vecs *bios_tab;
@@ -219,6 +223,30 @@ struct kerinfo {
     void _cdecl (*fatal)(const char *, ...);
     void * _cdecl (*kmalloc)(ulong);
     void _cdecl (*kfree)(void *);
+    /* Kernel services in upstream order through the MiNT 1.15 BIO slot. */
+    void * _cdecl (*umalloc)(ulong);
+    void _cdecl (*ufree)(void *);
+    int _cdecl (*kstrnicmp)(const char *, const char *, int);
+    int _cdecl (*kstricmp)(const char *, const char *);
+    char * _cdecl (*kstrlwr)(char *);
+    char * _cdecl (*kstrupr)(char *);
+    int _cdecl (*ksprintf)(char *, const char *, ...);
+    void _cdecl (*millis_time)(ulong, short *);
+    long _cdecl (*unixtime)(ushort, ushort);
+    long _cdecl (*dostime)(long);
+    void _cdecl (*nap)(unsigned);
+    int _cdecl (*sleep)(int, long);
+    void _cdecl (*wake)(int, long);
+    void _cdecl (*wakeselect)(long);
+    int _cdecl (*denyshare)(FILEPTR *, FILEPTR *);
+    struct lock * _cdecl (*denylock)(ushort, struct lock *, struct lock *);
+    struct timeout * _cdecl (*addtimeout)(long, void _cdecl (*)(struct proc *, long));
+    void _cdecl (*canceltimeout)(struct timeout *);
+    struct timeout * _cdecl (*addroottimeout)(long, void _cdecl (*)(struct proc *, long), ushort);
+    void _cdecl (*cancelroottimeout)(struct timeout *);
+    long _cdecl (*ikill)(int, ushort);
+    void _cdecl (*iwake)(int, long, short);
+    struct bio *bio;
 };
 
 typedef FILESYS * _cdecl (*PTOS_XFS_INIT)(struct kerinfo *);

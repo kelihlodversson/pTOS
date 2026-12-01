@@ -603,12 +603,19 @@ static void offree(DMD *d)
     ofd_invalidate_drive(d);
 }
 
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+#endif
+
 LONG fs_media_changed(WORD drive)
 {
     DMD *media;
     DND *directory;
     BPB *bpb;
 
+#if CONF_WITH_XFS_BIO
+    xfs_bio_media_lost(drive);
+#endif
     if (drive < 0 || drive >= BLKDEVNUM || !drvtbl[drive])
         return E_CHNG;
     media = drvtbl[drive];

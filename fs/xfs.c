@@ -2,6 +2,9 @@
  * GPL version 2 or later. See doc/license.txt. */
 #include "emutos.h"
 #include "xfs.h"
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+#endif
 #include "bdosstub.h"
 #include "fs.h"
 #include "gemerror.h"
@@ -61,6 +64,9 @@ FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT init)
 {
     static struct kerinfo services = {
         .default_perm = 0666,
+#if CONF_WITH_XFS_BIO
+        .bio = &ptos_bio,
+#endif
 #if CONF_WITH_MFASTCALL
         .kmalloc = ptos_xfs_cdecl_kmalloc,
         .kfree = ptos_xfs_cdecl_kfree

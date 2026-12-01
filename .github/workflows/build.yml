@@ -53,7 +53,7 @@ jobs:
       - name: Install the host and x32 test packages
         uses: ./.github/actions/apt-install
         with:
-          packages: qemu-system-x86 ovmf dosfstools mtools
+          packages: qemu-system-x86 ovmf dosfstools mtools e2fsprogs
       - name: Install the test tools for Python
         run: |
           python3 -m venv /tmp/elf-shared-venv
@@ -70,6 +70,10 @@ jobs:
           BINFMT_SANITIZE=1 sh tools/test-binfmt.sh
           /tmp/elf-shared-venv/bin/python tools/test-binfmt-io.py
           BINFMT_SANITIZE=1 /tmp/elf-shared-venv/bin/python tools/test-binfmt-io.py
+      - name: Read ext2 metadata and exercise BIO writeback and media ownership
+        run: |
+          /tmp/elf-shared-venv/bin/python tools/test-xfs-bio.py
+          HOSTCC='gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer' ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/elf-shared-venv/bin/python tools/test-xfs-bio.py
       - name: Test CUIS ownership and caller-local AES object contracts
         run: /tmp/elf-shared-venv/bin/python tools/test-cuis.py
       - name: Test AES context ownership and reentrancy with ASan and UBSan

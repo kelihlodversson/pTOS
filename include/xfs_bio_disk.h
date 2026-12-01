@@ -1,0 +1,21 @@
+/* Partition-relative transport shared by the BIOS and XFS block cache. */
+#ifndef XFS_BIO_DISK_H
+#define XFS_BIO_DISK_H
+#include "portab.h"
+
+typedef struct {
+    UWORD unit;
+    ULONG start, sectors, sector_size;
+    char id[4];
+    BOOL removable;
+} XFS_BIO_VOLUME;
+
+LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *volume);
+LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG physical,
+                      UWORD sectors, void *data);
+LONG xfs_bio_media(WORD drive);
+LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD sectors, BOOL write);
+LONG xfs_bio_flush(WORD drive);
+void xfs_bio_media_lost(WORD drive);
+extern struct bio ptos_bio;
+#endif

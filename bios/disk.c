@@ -1256,8 +1256,30 @@ LONG disk_get_capacity(UWORD unit, ULONG *blocks, ULONG *blocksize)
     return 0;
 }
 
-/* Unit read/write */
+/* Only the block cache may bypass the raw-access guard on its partition. */
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+static LONG disk_transfer(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf);
+
 LONG disk_rw(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf)
+{
+    LONG rc = xfs_bio_raw_access(unit, sector, count, (rw & RW_WRITE) != 0);
+    return rc < 0 ? rc : disk_transfer(unit, rw, sector, count, buf);
+}
+
+LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG first,
+                      UWORD sectors, void *data)
+{
+    if (!sectors || first >= volume->sectors || sectors > volume->sectors - first)
+        return ESECNF;
+    return disk_transfer(volume->unit, write ? RW_WRITE : RW_READ,
+                         volume->start + first, sectors, data);
+}
+
+static LONG disk_transfer(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf)
+#else
+LONG disk_rw(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf)
+#endif
 {
     UWORD major = unit - NUMFLOPPIES;
     LONG ret;
