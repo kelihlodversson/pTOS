@@ -48,10 +48,15 @@ typedef struct cbl  CBL;
 typedef struct bio  BIO;
 
 
+/* The calling convention belongs to the function, including when a
+ * driver indirects through DI.rrwabs or DI.rdskchng. */
+typedef long _cdecl BIO_RWABS_FN(DI *, ushort, void *, ulong, ulong);
+typedef long _cdecl BIO_DSKCHNG_FN(DI *);
+
 struct crypt
 {
     void    *key;
-    long    _cdecl (*rwabs)(DI *di, ushort rw, void *buf, ulong size, ulong lrecno);
+    BIO_RWABS_FN *rwabs;
 };
 
 /* device identifikator */
@@ -81,8 +86,8 @@ struct di
     ushort  pshift;         /* internal: size to count calculation */
     ushort  lshift;         /* internal: logical to physical recno calculation */
 
-    long    _cdecl (*rwabs)(DI *di, ushort rw, void *buf, ulong size, ulong lrecno);
-    long    _cdecl (*dskchng)(DI *di);
+    BIO_RWABS_FN *rwabs;
+    BIO_DSKCHNG_FN *dskchng;
 
     ushort  valid;          /* internal: DI valid */
     ushort  lock;           /* internal: DI in use */
@@ -102,8 +107,8 @@ struct di
     /* these are pointer to the real I/O vectors
      * so the vectors can be overloaded
      */
-    long    _cdecl (**rrwabs)(DI *di, ushort rw, void *buf, ulong size, ulong lrecno);
-    long    _cdecl (**rdskchng)(DI *di);
+    BIO_RWABS_FN **rrwabs;
+    BIO_DSKCHNG_FN **rdskchng;
 
     CRYPT   crypt;          /* internal: crypto layer data */
 };
