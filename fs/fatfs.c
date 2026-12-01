@@ -797,25 +797,6 @@ static LONG fat_cursor_read(DND *directory, DTAINFO *state, UWORD attributes)
     }
 }
 
-static LONG fat_cursor_name(const DTAINFO *state, WORD flags, char *record, int size)
-{
-    ULONG index;
-    LONG rc;
-
-    if (size <= 0)
-        return ERANGE;
-    if (flags == TOS_SEARCH)
-        return strlcpy(record, state->dt_fname, size) >= (size_t)size ? ERANGE : E_OK;
-    if (size <= (int)sizeof(index))
-        return ERANGE;
-    index = fat_cursor_index(state);
-    rc = vfs_atari_to_utf8(state->dt_fname, record + sizeof(index), size - sizeof(index));
-    if (rc < 0)
-        return rc;
-    memcpy(record, &index, sizeof(index));
-    return E_OK;
-}
-
 #define FAT_ALL_ATTR (FA_RO | FA_HIDDEN | FA_SYSTEM | FA_VOL | FA_SUBDIR | FA_ARCHIVE)
 
 
@@ -893,7 +874,11 @@ LONG fat_dir_open(char *path, WORD flags)
 LONG fat_dir_read(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit, void *data, BOOL extended)
 {
     FAT_OPEN_DIRECTORY *entry = *fat_dir_lookup(handle);
-    char record[sizeof(ULONG) + 3 * LEN_ZFNAME];
+    struct {
+        ULONG index;
+        char name[3 * LEN_ZFNAME];
+    } indexed;
+    const char *record;
     XATTR attr;
     LONG rc;
     WORD length;
@@ -913,17 +898,23 @@ LONG fat_dir_read(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit, void *data, B
         entry->cursor = next;
         entry->pending = TRUE;
     }
-    rc = fat_cursor_name(&entry->cursor, entry->flags, record, sizeof(record));
-    if (rc < 0)
-        return rc;
-    length = entry->flags ? 0 : sizeof(ULONG);
-    length += strlen(record + length) + 1;
+    indexed.index = fat_cursor_index(&entry->cursor);
+    if (entry->flags == TOS_SEARCH) {
+        record = entry->cursor.dt_fname;
+        length = strlen(record) + 1;
+    } else {
+        rc = vfs_atari_to_utf8(entry->cursor.dt_fname, indexed.name, sizeof(indexed.name));
+        if (rc < 0)
+            return rc;
+        record = (const char *)&indexed;
+        length = sizeof(indexed.index) + rc + 1;
+    }
     if (length > capacity)
         return ERANGE;
     if (extended) {
         const DTAINFO *dta = &entry->cursor;
         memset(&attr, 0, sizeof(attr));
-        attr.index = fat_cursor_index(dta);
+        attr.index = indexed.index;
         attr.dev = entry->directory->d_drv->m_drvnum;
         attr.mode = dta->dt_fattr & FA_SUBDIR ? XFS_IFDIR : XFS_IFREG;
         attr.attr = (UBYTE)dta->dt_fattr;
