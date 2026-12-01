@@ -541,9 +541,9 @@ typedef struct {
 #if CONF_WITH_PROCESS_FILES
     KPROC *process; /* canonical borrowed identity, owned by PROCESS/operation */
     UQUAD stage; /* existing PROCESS snapshot ticket, zero when published */
-    UWORD busy;
-    BOOL retiring;
 #endif
+    UWORD busy;
+    BOOL retiring, media_lost;
 } XFS_SEARCH;
 
 /* Provider callbacks may open or close other directories. Only the index of
@@ -593,31 +593,37 @@ static LONG xfs_search_alloc(XFS_SEARCH **out)
     return E_OK;
 }
 
-static LONG xfs_search_free(XFS_SEARCH *s)
+/* Detach both owned objects before a provider release can re-enter GEMDOS. */
+static LONG xfs_search_release(XFS_SEARCH *s, BOOL remove)
 {
-    XFS_ITERATOR owned;
-    XFS_RECORD *record;
-#if CONF_WITH_PROCESS_FILES
-    if (s->busy) {
-        s->owner = NULL;
-        s->retiring = TRUE;
-        return E_OK;
+    XFS_RECORD *record = s->pending;
+    XFS_ITERATOR owned = s->iterator;
+
+    s->pending = NULL;
+    s->iterator = (XFS_ITERATOR)XFS_ITERATOR_INIT;
+    if (remove) {
+        xfs_searches[s->slot] = NULL;
+        if (!--search_count) {
+            xfs_buffer_free(xfs_searches);
+            xfs_searches = NULL;
+            search_capacity = 0;
+        }
+        xfs_buffer_free(s);
     }
-#endif
-    record = s->pending;
-    owned = s->iterator;
-    xfs_searches[s->slot] = NULL;
-    if (!--search_count) {
-        xfs_buffer_free(xfs_searches);
-        xfs_searches = NULL;
-        search_capacity = 0;
-    }
-    xfs_buffer_free(s);
     if (record) {
         xfs_drop_entry(&record->entry);
         xfs_buffer_free(record);
     }
     return xfs_iterator_close(&owned);
+}
+
+static LONG xfs_search_free(XFS_SEARCH *s)
+{
+    if (s->busy) {
+        s->retiring = TRUE;
+        return E_OK;
+    }
+    return xfs_search_release(s, TRUE);
 }
 
 #if CONF_WITH_PROCESS_FILES
@@ -676,6 +682,7 @@ LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
         copy->owner=original->owner;copy->proc=target_pd;copy->process=target;copy->stage=ticket;
         copy->attr=original->attr;memcpy(copy->pattern,original->pattern,sizeof(copy->pattern));
         copy->handle=original->handle;
+        copy->media_lost=original->media_lost;
         original->busy++;copy->busy++;
         failure.raised=FALSE;
         error=original->iterator.owned ? xfs_try_clone(&original->iterator,&copy->iterator,&failure) : E_OK;
@@ -693,11 +700,19 @@ LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
                 }
             }
         }
-        original->busy--;copy->busy--;
-        if(copy->retiring || original->retiring || original->process!=source || !kproc_live_pd(source) || !kproc_live_pd(target)) {
-            if(original->retiring) xfs_search_free(original);
+        original->busy--;
+        if (original->retiring || original->process!=source)
             error=EACCDN;
+        if (original->retiring)
+            xfs_search_free(original);
+        else if (original->media_lost && original->iterator.owned) {
+            /* The source medium was invalidated inside clone/dupcookie. */
+            error=EACCDN;
+            xfs_search_release(original,FALSE);
         }
+        copy->busy--;
+        if(copy->retiring || !kproc_live_pd(source) || !kproc_live_pd(target))
+            error=EACCDN;
         if(failure.raised) {
             xfs_search_free(copy);
             errcode=failure.code;rwerr=failure.rw;errdrv=failure.drive;longjmp(errbuf,1);
@@ -732,6 +747,7 @@ void xfs_search_snapshot_abort(KPROC *target,UQUAD ticket)
     for(i=0;i<search_capacity;i++)
         if(xfs_searches[i] && xfs_searches[i]->process==target && xfs_searches[i]->stage==ticket) xfs_search_free(xfs_searches[i]);
 }
+#endif
 static LONG search_readdir(XFS_SEARCH *search,char *name,int size,XFS_DOS_ATTR *attributes)
 {
     XFS_DISK_FAILURE failure;
@@ -740,8 +756,13 @@ static LONG search_readdir(XFS_SEARCH *search,char *name,int size,XFS_DOS_ATTR *
     error=xfs_try_readdir(&search->iterator.directory,
                          name,size,attributes,&failure);
     search->busy--;
-    if(search->retiring || (search->process &&
-        !search_process_live(kproc_ref_files(search->process),search->proc))) {
+    if(search->media_lost)
+        error=ENMFIL;
+    else if(search->retiring
+#if CONF_WITH_PROCESS_FILES
+        || (search->process && !search_process_live(kproc_ref_files(search->process),search->proc))
+#endif
+       ) {
         error=EACCDN; /* the outer search consumes this exact slot once */
     }
     if(failure.raised) {
@@ -750,7 +771,6 @@ static LONG search_readdir(XFS_SEARCH *search,char *name,int size,XFS_DOS_ATTR *
     }
     return error;
 }
-#endif
 
 /* Is a directory entry with attribute byte 'entry_attr' visible to an
  * Fsfirst/Fsnext search whose caller-supplied filter is 'searchattr'?
@@ -1578,10 +1598,10 @@ static XFS_SEARCH *xfs_directory_handle(LONG handle)
         return NULL;
     for (i=0; i<search_capacity; i++) {
         XFS_SEARCH *slot = xfs_searches[i];
-        if (!slot || slot->handle != handle || slot->proc != run)
+        if (!slot || slot->handle != handle || slot->proc != run || slot->busy || slot->retiring)
             continue;
 #if CONF_WITH_PROCESS_FILES
-        if (slot->stage || slot->retiring || slot->busy ||
+        if (slot->stage ||
             (slot->process && kproc_live_pd(slot->process) != run))
             return NULL;
 #endif
@@ -1635,8 +1655,10 @@ static LONG xfs_dir_operation(XFS_SEARCH *slot, WORD capacity, DIR_EMIT_ENTRY em
         return ERANGE;
     if (extended)
         xret=xfs_entry_attributes(&record->entry,&attr);
+    if (slot->media_lost || slot->retiring)
+        return EIHNDL;
 #if CONF_WITH_PROCESS_FILES
-    if (slot->retiring || (slot->process && kproc_live_pd(slot->process) != run))
+    if (slot->process && kproc_live_pd(slot->process) != run)
         return EIHNDL;
 #endif
     rc=emit(data,record->name,record->length,extended ? &attr : NULL,xret);
@@ -1656,17 +1678,15 @@ static LONG xfs_read_or_rewind(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit,
 
     if (!slot || !slot->iterator.owned)
         return EIHNDL;
-#if CONF_WITH_PROCESS_FILES
     slot->busy++;
-#endif
     rc=XFS_TRY(xfs_dir_operation(slot,capacity,emit,data,extended),&failure);
-#if CONF_WITH_PROCESS_FILES
+    if (rc == E_CHNG && !failure.raised)
+        slot->media_lost=TRUE;
     slot->busy--;
-    if (slot->retiring) {
-        xfs_search_free(slot);
+    if (slot->retiring || slot->media_lost) {
+        xfs_search_release(slot, slot->retiring);
         rc=EIHNDL;
     }
-#endif
     if (failure.raised) {
         errcode=failure.code;rwerr=failure.rw;errdrv=failure.drive;longjmp(errbuf,1);
     }
@@ -1706,13 +1726,7 @@ static LONG xfs_next_match(XFS_SEARCH *slot, DTAINFO *dta)
         XFS_DOS_ATTR attr;
         LONG rc;
 
-#if CONF_WITH_PROCESS_FILES
         rc=search_readdir(slot,name8_3,sizeof(name8_3),&attr);
-#else
-        rc = XFS_GUARD(xfs_try_readdir(&slot->iterator.directory,
-                          name8_3, sizeof(name8_3), &attr, &_xfs_failure),
-                          xfs_search_free(slot));
-#endif
         if (rc < 0)
         {
             xfs_search_free(slot);
@@ -1777,12 +1791,10 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
      * matching whichever of the two comes first in the table. */
     slot = xfs_dta_search(run, owner);
     if (slot) {
-#if CONF_WITH_PROCESS_FILES
         if (slot->busy) {
             xfs_release_directory(&dir);
             return EACCDN;
         }
-#endif
         xfs_search_free(slot);
     }
 #if CONF_WITH_PROCESS_FILES
@@ -1822,9 +1834,9 @@ LONG xfs_do_snext_to(DTAINFO *address,DTAINFO *dta)
     slot = xfs_dta_search(run, owner);
     if (!slot)
         return ENMFIL;
+    if(slot->busy || slot->retiring) return EACCDN;
 #if CONF_WITH_PROCESS_FILES
-    if(slot->busy || slot->retiring ||
-        (table && slot->process!=table->owner)) return EACCDN;
+    if(table && slot->process!=table->owner) return EACCDN;
 #endif
 
     return xfs_next_match(slot, dta);
@@ -1860,25 +1872,17 @@ void xfs_invalidate_fat_drive(WORD drive)
             ptos_xfs_dir_cookie(&xfs_searches[i]->iterator.directory)->dev == drive)
         {
 #if CONF_WITH_PROCESS_FILES
-            /* FAT disk errors unwind search/clone guards before osif retires
-             * the DND tree. A direct provider must not retire a live stack's
-             * directory; reject that contract violation before any tree free. */
-            if(xfs_searches[i]->busy) panic("FAT media retirement inside iterator operation");
             if(xfs_searches[i]->process) {
                 process_files_invalidate_epoch(kproc_ref_files(xfs_searches[i]->process));
                 if(!xfs_searches[i]->stage && xfs_searches[i]->owner)
                     kproc_dta_invalidate(xfs_searches[i]->process,(DTAINFO *)xfs_searches[i]->owner);
             }
 #endif
-            if (xfs_searches[i]->handle) {
-                XFS_SEARCH *search=xfs_searches[i];
-                if (search->pending) {
-                    xfs_drop_entry(&search->pending->entry);
-                    search->pending->length=0;
-                }
-                xfs_iterator_close(&search->iterator);
-            } else
+            xfs_searches[i]->media_lost=TRUE;
+            if (xfs_searches[i]->owner)
                 xfs_search_free(xfs_searches[i]);
+            else if (!xfs_searches[i]->busy)
+                xfs_search_release(xfs_searches[i],FALSE);
         }
     for (i = 1; i < XFS_MAX_CWD; i++) {
         XFS_DIRTBL_ENTRY *entry = &xfs_dirtbl[i];

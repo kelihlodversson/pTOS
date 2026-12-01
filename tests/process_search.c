@@ -25,7 +25,8 @@ LONG drvbits = 1L << 2; /* fixture disk C: */
 static FILESYS search_driver;
 static struct ptos_xfs_mount search_mount;
 const struct ptos_xfs_mount *mint_fat_mount(void) { return &search_mount; }
-LONG mint_fat_check(const fcookie *cookie) { CHECK(cookie->fs); return E_OK; }
+static LONG media_status;
+LONG mint_fat_check(const fcookie *cookie) { CHECK(cookie->fs); return media_status; }
 
 static unsigned acquired, consumed, iterator_acquired, iterator_consumed;
 static BOOL cookie_live[4096];
@@ -121,6 +122,7 @@ static long _cdecl directory_read(DIR *dir, char *name, int cap, fcookie *entry)
         else CHECK(kproc_begin_file_cleanup(&caller));
     }
     if(callback==5) { callback=0;kproc_destroy(&caller); }
+    if(callback==8) { callback=0; xfs_invalidate_fat_drive(dir->fc.dev); }
     if(offset>=3) return ENMFIL;
     strlcpy(name, offset == 0 ? "A.TXT" : offset == 1 ? "B.TXT" : "C.TXT", cap);
     *entry = (fcookie){ &search_driver, dir->fc.dev, 1, 0 };
@@ -135,6 +137,7 @@ static long _cdecl directory_clone(DIR *out, const DIR *source)
     if(callback==7) { callback=0;kproc_destroy(&child); }
     if(callback==3 && clone_calls%2==0) return ENSMEM;
     if(callback==4) { callback=0;errcode=E_CHNG;errdrv=2;rwerr=E_CHNG;longjmp(errbuf,1); }
+    if(callback==9) { callback=0; xfs_invalidate_fat_drive(source->fc.dev); }
     out->index = new_position(offset);
     return out->index ? E_OK : ENHNDL;
 }
@@ -264,6 +267,42 @@ static void test_directory_handle_fork(void)
     puts("PROCESS fork with a pending directory entry, independent continuation and consuming close: PASS");
 }
 
+static void test_directory_media_change(void)
+{
+    LONG handle;
+    unsigned scenario;
+
+    for (scenario=0; scenario<3; scenario++) {
+        setup();
+        handle=xfs_do_opendir("C:/",TOS_SEARCH);
+        CHECK(handle>0);
+        if (scenario==0) {
+            /* The callback returns an entry from the removed disk. */
+            callback=8;
+            CHECK(xfs_do_readdir(handle,14,verify_name,"undeliverable",TRUE)==EIHNDL);
+            CHECK(!callback && !kproc_dta_restore(&caller,&a));
+        } else if (scenario==1) {
+            CHECK(xfs_do_readdir(handle,2,verify_name,"A.TXT",FALSE)==ERANGE);
+            media_status=E_CHNG;
+            CHECK(xfs_do_readdir(handle,14,verify_name,"undeliverable",FALSE)==EIHNDL);
+            media_status=E_OK;
+        } else {
+            kproc_dta_forget(&caller,&a);
+            callback=9;
+            CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
+            CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==EACCDN);
+            CHECK(!callback);
+            kproc_files_snapshot_end(&attempt);
+        }
+        CHECK(xfs_do_readdir(handle,14,verify_name,"undeliverable",FALSE)==EIHNDL);
+        CHECK(xfs_do_rewinddir(handle)==EIHNDL);
+        CHECK(xfs_do_closedir(handle)==E_OK);
+        CHECK(xfs_do_closedir(handle)==EIHNDL);
+        finish();
+    }
+    puts("Removal during directory read, pending delivery and fork preserves a single consuming close: PASS");
+}
+
 static void test_directory_handle_growth(void)
 {
     LONG handles[24];
@@ -293,6 +332,7 @@ int main(void)
     unsigned mode;
     CHECK(ptos_xfs_prepare_mount(&search_mount, &search_driver, &search_extensions) == E_OK);
     test_directory_handle_fork();
+    test_directory_media_change();
     test_directory_handle_growth();
     for(mode=0;mode<2;mode++) {
         UBYTE expected[offsetof(DTAINFO,dt_fattr)];
