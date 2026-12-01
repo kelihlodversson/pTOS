@@ -55,6 +55,11 @@ struct ptos_xfs_extensions {
     /* A non-NULL identity is unique while the open object remains held.
      * The generation changes whenever its cached contents can change. */
     void _cdecl (*backing_key)(const FILEPTR *, const void **identity, UQUAD *generation);
+    /* Given a resolved directory entry, return its UTF-8 component and
+     * verified 8.3 alias (empty when unavailable). Buffers are VFS_NAME_MAX
+     * and 13 bytes respectively. */
+    long _cdecl (*component_names)(fcookie *parent, fcookie *child, const char *input,
+                                   char *canonical, char *alias);
 };
 
 /* Provider-owned metadata outlives every alias and open cookie. */

@@ -197,8 +197,12 @@ the child's initial alias when preparing its image. Libcmini's historical
 chdir first calls Dsetdrv for an explicit drive, then calls Dsetpath.
 Dgetpath and Dgetcwd accept drive 0 for the active alias, or 1 through 26
 for an explicit alias. Both return backslashes, with a leading backslash
-for a non-root CWD and an empty string at root. Dgetcwd includes the NUL
-in its size check. Libcmini's getcwd prefixes the active drive (including
+for a non-root CWD and an empty string at root. Dgetcwd returns the
+canonical UTF-8 components and includes the NUL in its size check.
+Dgetpath returns each provider's short spelling. It fails if a component
+has no usable alias or the result exceeds the legacy buffer. XFS retains
+both spellings per resolved component when setting a CWD, and drops
+them together with the directory on media retirement. Libcmini's getcwd prefixes the active drive (including
 the historical "C:" form at root), using Dgetcwd first and Dgetpath on
 EINVFN.
 
@@ -225,7 +229,7 @@ Intermediate links and the final link of open/create/attribute calls are
 followed. Removal and rename act on the final entry itself. The resolver
 allows 16 link hops, returning ELOOP on further expansion. Paths (including
 expanded targets) have a 1023-byte limit and XFS components have a 255-byte
-limit. ERANGE also covers a CWD that cannot fit the GEMDOS output limit.
+limit. Dgetpath reports ERANGE if the short CWD exceeds its GEMDOS output limit.
 
 Kernel callers can bind an alias to an existing drive with xfs_alias_drive,
 or bind a provider/device pair with xfs_rebind_drive. A rebind validates

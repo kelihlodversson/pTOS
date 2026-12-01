@@ -23,6 +23,7 @@
 #include "mem.h"
 #include "vfs_path.h"
 #include "vfs_encoding.h"
+#include "xfs_buffer.h"
 #include "pathconf.h"
 #if CONF_WITH_USER_ASPACE
 #include "kheap.h"
@@ -284,13 +285,38 @@ static BOOL xfs_match(const char *name, const char *pattern)
  * so media change cannot redirect an old owner to a reused slot. */
 #define XFS_MAX_CWD (CONF_XFS_MAX_CWD + 1)
 
+/* Components are immutable and may be shared by inherited CWDs. Each
+ * link owns its parent, so walking up never needs to scan a directory. */
+typedef struct cwd_component {
+    struct cwd_component *parent;
+    UWORD refs, depth, long_len, short_len;
+    char names[1];
+} CWD_COMPONENT;
+
+static void cwd_put(CWD_COMPONENT *entry)
+{
+    while (entry && !--entry->refs) {
+        CWD_COMPONENT *parent = entry->parent;
+        xfs_buffer_free(entry);
+        entry = parent;
+    }
+}
+
+static LONG cwd_hold(CWD_COMPONENT *entry)
+{
+    if (entry && entry->refs == UINT16_MAX)
+        return ENSMEM;
+    if (entry)
+        entry->refs++;
+    return E_OK;
+}
+
 typedef struct {
     WORD drive;
     WORD use;
     ULONG generation;
     XFS_DIRREF cwd;
-    char path[LEN_ZPATH];      /* absolute, no drive prefix, no leading
-                                 * or trailing backslash; empty = root */
+    CWD_COMPONENT *path;
 } XFS_DIRTBL_ENTRY;
 
 static XFS_DIRTBL_ENTRY xfs_dirtbl[XFS_MAX_CWD];
@@ -352,6 +378,8 @@ static void xfs_dirtbl_release(WORD n)
             const struct ptos_xfs_mount *fs = xfs_dirtbl[n].cwd.mount;
             /* Detach before invoking a consuming/reentrant destructor. */
             memset(&xfs_dirtbl[n].cwd, 0, sizeof(cookie));
+            cwd_put(xfs_dirtbl[n].path);
+            xfs_dirtbl[n].path = NULL;
             if (fs) xfs_release_directory(&cookie);
         }
     }
@@ -362,6 +390,8 @@ static void xfs_invalidate_cwd(XFS_DIRTBL_ENTRY *entry)
     XFS_DIRREF cookie = entry->cwd;
 
     entry->cwd = (XFS_DIRREF){0};
+    cwd_put(entry->path);
+    entry->path = NULL;
     xfs_release_directory(&cookie);
 }
 
@@ -399,7 +429,7 @@ static LONG xfs_check_cwd(const XFS_DIRREF *directory)
 /* Transfer an owned cookie only after acquiring replacement storage. Failure
  * leaves both the caller's cookie and the PROCESS's previous CWD untouched. */
 static LONG xfs_cwd_set(PD *process, WORD drive, ULONG generation,
-                        XFS_DIRREF *cwd, const char *path, BOOL select_drive)
+                        XFS_DIRREF *cwd, CWD_COMPONENT **path, BOOL select_drive)
 {
     WORD old = PD_CURDIR(process)[drive];
     WORD i;
@@ -412,7 +442,7 @@ static LONG xfs_cwd_set(PD *process, WORD drive, ULONG generation,
     if (old <= 0 || old >= XFS_MAX_CWD || !xfs_dirtbl[old].use) old = 0;
     else if (xfs_dirtbl[old].drive != drive) return EIMBA;
 
-    if (!path[0])
+    if (!*path)
     {
         PD_CURDIR(process)[drive] = 0;
         if (select_drive)
@@ -433,6 +463,7 @@ static LONG xfs_cwd_set(PD *process, WORD drive, ULONG generation,
             return ENSMEM;
         i = old;
         replaced = xfs_dirtbl[old].cwd;
+        cwd_put(xfs_dirtbl[old].path);
         old = 0;
     }
 
@@ -441,7 +472,8 @@ static LONG xfs_cwd_set(PD *process, WORD drive, ULONG generation,
     xfs_dirtbl[i].generation = generation;
     xfs_dirtbl[i].cwd = *cwd;
     *cwd = (XFS_DIRREF){0};
-    strlcpy(xfs_dirtbl[i].path, path, sizeof(xfs_dirtbl[i].path));
+    xfs_dirtbl[i].path = *path;
+    *path = NULL;
     PD_CURDIR(process)[drive] = i;
     if (select_drive)
         PD_CURDRV(process) = drive;
@@ -725,6 +757,8 @@ typedef struct {
     const char *name;
     char short_name[LEN_ZFNAME];
     char *long_name;
+    CWD_COMPONENT *spelling;
+    char *canonical;
     char *expanded;
     char *decoded;
 } XFS_RESOLVED;
@@ -766,57 +800,114 @@ static char *xfs_copy_component(XFS_RESOLVED *result, const char *path, size_t l
     return copy;
 }
 
-static void xfs_display_component(char *display, unsigned *omitted, const char *name,
-                                    BOOL parent)
+static BOOL xfs_short_component(const char *name)
 {
-    size_t used, length;
+    const char *dot = strchr(name, '.');
+    size_t base = dot ? (size_t)(dot - name) : strlen(name);
+    if (!base || base > 8 || (dot && (!dot[1] || strlen(dot + 1) > 3 || strchr(dot + 1, '.'))))
+        return FALSE;
+    for (; *name; name++)
+        if ((UBYTE)*name <= ' ' || (UBYTE)*name >= 127 || strchr("\"*+,/:;<=>?[\\]|", *name))
+            return FALSE;
+    return TRUE;
+}
 
-    if (!display)
-        return;
-    used = strlen(display);
+static LONG xfs_display_component(XFS_RESOLVED *result, BOOL parent)
+{
+    CWD_COMPONENT *old = result->spelling, *entry;
+    const struct ptos_xfs_extensions *ext = result->directory.mount->extensions;
+    const char *canonical = result->name;
+    char alias[13] = "";
+    size_t len, short_len;
+    LONG rc;
+
     if (parent) {
-        if (*omitted) {
-            (*omitted)--;
-            return;
-        }
-        while (used && display[used - 1] != SLASH)
-            used--;
-        display[used ? used - 1 : 0] = 0;
-        return;
+        if (!old)
+            return E_OK;
+        rc = cwd_hold(old->parent);
+        if (rc < 0)
+            return rc;
+        result->spelling = old->parent;
+        cwd_put(old);
+        return E_OK;
     }
+    if (ext && ext->size >= offsetof(struct ptos_xfs_extensions, component_names) +
+                            sizeof(ext->component_names) && ext->component_names) {
+        if (!result->canonical)
+            result->canonical = xfs_buffer_alloc(VFS_NAME_MAX);
+        if (!result->canonical)
+            return ENSMEM;
+        rc = ext->component_names(ptos_xfs_dir_cookie(&result->directory),
+                                  ptos_xfs_dir_cookie(&result->next), result->name,
+                                  result->canonical, alias);
+        if (rc < 0)
+            return rc;
+        canonical = result->canonical;
+    } else if (xfs_short_component(canonical)) {
+        strcpy(alias, canonical);
+    }
+    if (!*canonical || !memchr(canonical, 0, VFS_NAME_MAX) || !memchr(alias, 0, sizeof(alias)))
+        return ERANGE;
+    len = strlen(canonical);
+    short_len = strlen(alias);
+    entry = xfs_buffer_alloc(offsetof(CWD_COMPONENT, names) + len + short_len + 2);
+    if (!entry)
+        return ENSMEM;
+    entry->parent = old;
+    entry->depth = old ? old->depth + 1 : 1;
+    entry->refs = 1;
+    entry->long_len = len;
+    entry->short_len = short_len;
+    memcpy(entry->names, canonical, len + 1);
+    memcpy(entry->names + len + 1, alias, short_len + 1);
+    result->spelling = entry;
+    return E_OK;
+}
 
-    length = strlen(name);
-    if (*omitted || used + (used != 0) + length >= LEN_ZPATH - 1) {
-        (*omitted)++;
-        return;
+static LONG cwd_render(const CWD_COMPONENT *path, BOOL short_names, char *buf, size_t capacity)
+{
+    const CWD_COMPONENT *entry;
+    size_t used = 0;
+    for (entry = path; entry; entry = entry->parent) {
+        size_t len = short_names ? entry->short_len : entry->long_len;
+        if (!len)
+            return EACCDN;
+        used += len + 1;
+        if (used >= capacity)
+            return ERANGE;
     }
-    if (used)
-        display[used++] = SLASH;
-    memcpy(display + used, name, length + 1);
+    if (!buf)
+        return E_OK;
+    buf[used] = 0;
+    for (entry = path; entry; entry = entry->parent) {
+        size_t len = short_names ? entry->short_len : entry->long_len;
+        const char *name = entry->names + (short_names ? entry->long_len + 1 : 0);
+        used -= len;
+        memcpy(buf + used, name, len);
+        buf[--used] = SLASH;
+    }
+    return E_OK;
 }
 
 static LONG xfs_start_path(PD *process, BOOL absolute, XFS_RESOLVED *result,
-                            char *display, unsigned *depth)
+                           BOOL display, unsigned *depth)
 {
     const XFS_DIRTBL_ENTRY *entry = absolute ? NULL : xfs_cwd_entry(process, result->drive);
-    const char *path;
     LONG rc;
 
     if (!entry)
         return xfs_root(result->binding.mount, result->binding.device, &result->directory);
-
+    if (display) {
+        rc = cwd_hold(entry->path);
+        if (rc < 0)
+            return rc;
+        result->spelling = entry->path;
+    }
+    *depth = entry->path->depth;
     rc = xfs_retain_directory(&entry->cwd, &result->directory);
     if (rc < 0)
         return rc;
     result->cached = TRUE;
-    path = entry->path;
-    *depth = 1;
-    if (display)
-        strcpy(display, path);
-    for (; *path; path++)
-        if (*path == SLASH)
-            (*depth)++;
-
     return xfs_check_cwd(&result->directory);
 }
 
@@ -848,9 +939,9 @@ static LONG xfs_expand_link(XFS_RESOLVED *result, const char *suffix)
 #define XFS_LINK_LIMIT 16
 
 static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
-                          char *display, XFS_RESOLVED *result)
+                          BOOL display, XFS_RESOLVED *result)
 {
-    unsigned depth = 0, links = 0, omitted = 0;
+    unsigned depth = 0, links = 0;
     LONG rc;
 
     rc = xfs_start_path(process, vfs_separator(*path), result, display, &depth);
@@ -907,13 +998,12 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
             if (vfs_separator(*path)) {
                 xfs_release_directory(&result->directory);
                 result->cached = FALSE;
-                rc = xfs_start_path(process, TRUE, result, NULL, &depth);
+                rc = xfs_start_path(process, TRUE, result, FALSE, &depth);
                 if (rc < 0)
                     return rc;
-                if (display)
-                    *display = 0;
+                cwd_put(result->spelling);
+                result->spelling = NULL;
                 depth = 0;
-                omitted = 0;
             }
             continue;
         }
@@ -923,7 +1013,11 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         if (type != XFS_IFDIR)
             return EPTHNF;
 
-        xfs_display_component(display, &omitted, result->name, parent);
+        if (display) {
+            rc = xfs_display_component(result, parent);
+            if (rc < 0)
+                return rc;
+        }
         if (parent)
             depth--;
         else
@@ -934,11 +1028,11 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         result->cached = FALSE;
     }
     result->name = "";
-    return omitted ? ERANGE : E_OK;
+    return display ? cwd_render(result->spelling, FALSE, NULL, VFS_PATH_MAX) : E_OK;
 }
 
 static LONG xfs_try_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
-                              char *display, XFS_RESOLVED *result, XFS_DISK_FAILURE *failure)
+                              BOOL display, XFS_RESOLVED *result, XFS_DISK_FAILURE *failure)
 {
     return XFS_TRY(xfs_walk_path(process, path, kind, display, result), failure);
 }
@@ -952,12 +1046,16 @@ static void xfs_release_path(XFS_RESOLVED *result)
     xfs_path_free(result->long_name);
     xfs_path_free(result->expanded);
     xfs_path_free(result->decoded);
+    xfs_buffer_free(result->canonical);
+    result->canonical = NULL;
+    cwd_put(result->spelling);
+    result->spelling = NULL;
     result->decoded=NULL;
     result->long_name = result->expanded = NULL;
 }
 
 static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
-                             char *display, XFS_RESOLVED *result)
+                             BOOL display, XFS_RESOLVED *result)
 {
     LONG rc = vfs_path_check(path);
 
@@ -984,8 +1082,6 @@ static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
         xfs_release_path(result);
         return EDRIVE;
     }
-    if (display)
-        *display = 0;
 
     rc = XFS_GUARD(xfs_try_walk_path(process, path, kind, display, result, &_xfs_failure),
                    xfs_release_path(result));
@@ -1020,7 +1116,7 @@ static LONG xfs_query_pathconf(const XFS_DIRREF *node, WORD which, XFS_DISK_FAIL
 static LONG xfs_volume_call(const char *path, WORD which, char *label, WORD capacity, BOOL write)
 {
     XFS_RESOLVED target = {0};
-    LONG rc = xfs_resolve_path(run, path, XFS_VOLUME_PATH, NULL, &target);
+    LONG rc = xfs_resolve_path(run, path, XFS_VOLUME_PATH, FALSE, &target);
 
     if (rc < 0)
         return rc;
@@ -1069,7 +1165,7 @@ static LONG xfs_do_directory(const char *path, XFS_PATH_KIND kind,
                              LONG (*operation)(XFS_DIRREF *, const char *))
 {
     XFS_RESOLVED target = {0};
-    LONG rc = xfs_resolve_path(run, path, kind, NULL, &target);
+    LONG rc = xfs_resolve_path(run, path, kind, FALSE, &target);
 
     if (rc < 0)
         return rc;
@@ -1092,14 +1188,13 @@ LONG xfs_do_rmdir(const char *path)
 static LONG xfs_chdir_at(PD *process, const char *path, BOOL select_drive)
 {
     XFS_RESOLVED target = {0};
-    char display[LEN_ZPATH - 1];
     LONG rc;
 
 #if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(process))
         return EACCDN;
 #endif
-    rc = xfs_resolve_path(process, path, XFS_DIRECTORY_PATH, display, &target);
+    rc = xfs_resolve_path(process, path, XFS_DIRECTORY_PATH, TRUE, &target);
     if (rc < 0)
         return rc;
     if (target.cached) {
@@ -1107,7 +1202,7 @@ static LONG xfs_chdir_at(PD *process, const char *path, BOOL select_drive)
             PD_CURDRV(process) = target.drive;
     } else {
         rc = xfs_cwd_set(process, target.drive, target.binding.generation,
-                         &target.directory, display, select_drive);
+                         &target.directory, &target.spelling, select_drive);
     }
     xfs_release_path(&target);
     return rc;
@@ -1125,26 +1220,31 @@ LONG xfs_set_process_directory(const char *path, PD *process)
     return xfs_chdir_at(process, path, TRUE);
 }
 
-LONG xfs_do_getdir(char *buf, WORD drv)
+LONG xfs_getcwd(char *buf, WORD drv, WORD size, BOOL short_names)
 {
     WORD drive = drv ? drv - 1 : PD_CURDRV(run);
     XFS_RESOLVED target = {0};
     char path[3];
     LONG rc;
 
-    *buf = 0;
+    if (size <= 0)
+        return ERANGE;
     if (!valid_alias(drive))
         return EDRIVE;
     path[0] = 'A' + drive;
     path[1] = ':';
     path[2] = 0;
-    rc = xfs_resolve_path(run, path, XFS_DIRECTORY_PATH, buf + 1, &target);
+    rc = xfs_resolve_path(run, path, XFS_DIRECTORY_PATH, TRUE, &target);
     if (rc < 0)
         return rc;
+    rc = cwd_render(target.spelling, short_names, buf, size);
     xfs_release_path(&target);
-    if (buf[1])
-        *buf = SLASH;
-    return E_OK;
+    return rc;
+}
+
+LONG xfs_do_getdir(char *buf, WORD drv)
+{
+    return xfs_getcwd(buf, drv, LEN_ZPATH, TRUE);
 }
 
 static LONG xfs_claim_slot(XFS_FILE *file, UWORD mode, BOOL process_private)
@@ -1251,7 +1351,7 @@ LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create,
     LONG rc;
 
     *out = NULL;
-    rc = xfs_resolve_path(run, path, XFS_OPEN_PATH, NULL, &target);
+    rc = xfs_resolve_path(run, path, XFS_OPEN_PATH, FALSE, &target);
     if (rc < 0)
         return rc;
 
@@ -1308,7 +1408,7 @@ LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod)
     XFS_RESOLVED target = {0};
     const XFS_DIRREF *leaf;
     UWORD attr = mod;
-    LONG rc = xfs_resolve_path(run, path, XFS_ATTR_PATH, NULL, &target);
+    LONG rc = xfs_resolve_path(run, path, XFS_ATTR_PATH, FALSE, &target);
 
     if (rc < 0)
         return rc;
@@ -1326,14 +1426,14 @@ LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod)
 static LONG xfs_try_rename_target(const char *path, XFS_RESOLVED *target,
                                   XFS_DISK_FAILURE *failure)
 {
-    return XFS_TRY(xfs_resolve_path(run, path, XFS_PARENT_PATH, NULL, target), failure);
+    return XFS_TRY(xfs_resolve_path(run, path, XFS_PARENT_PATH, FALSE, target), failure);
 }
 
 LONG xfs_do_rename(const char *p1, const char *p2)
 {
     XFS_RESOLVED old = {0}, new = {0};
     char *old_name;
-    LONG rc = xfs_resolve_path(run, p1, XFS_PARENT_PATH, NULL, &old);
+    LONG rc = xfs_resolve_path(run, p1, XFS_PARENT_PATH, FALSE, &old);
 
     if (rc < 0)
         return rc;
@@ -1384,7 +1484,7 @@ LONG xfs_do_opendir(const char *path, WORD flags)
 
     if (flags != 0 && flags != TOS_SEARCH)
         return ERANGE;
-    rc = xfs_resolve_path(pd, path, XFS_DIRECTORY_PATH, NULL, &target);
+    rc = xfs_resolve_path(pd, path, XFS_DIRECTORY_PATH, FALSE, &target);
     if (rc < 0)
         return rc;
     rc = XFS_GUARD(xfs_try_duplicate_directory(&target.directory, &owned, &_xfs_failure),
@@ -1551,7 +1651,7 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
 #if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(run)) return EACCDN;
 #endif
-    rc = xfs_resolve_path(run, path, XFS_PARENT_PATH, NULL, &target);
+    rc = xfs_resolve_path(run, path, XFS_PARENT_PATH, FALSE, &target);
     if (rc < 0)
         return rc;
     strlcpy(pattern, target.name, sizeof(pattern));

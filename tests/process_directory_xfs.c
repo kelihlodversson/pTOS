@@ -371,6 +371,20 @@ static void test_alias_paths(void)
     CHECK(xfs_do_chdir(too_long) == ERANGE);
     CHECK(xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\TARGET\\CHILD"));
 
+    {
+        char canonical[200];
+        char long_component[145];
+        memset(long_component, 'n', sizeof(long_component)-1);
+        long_component[sizeof(long_component)-1] = 0;
+        CHECK(xfs_do_chdir(long_component) == E_OK);
+        CHECK(xfs_getcwd(canonical, 3, sizeof(canonical), FALSE) == E_OK &&
+              !strcmp(canonical + strlen(canonical) - strlen(long_component), long_component));
+        strcpy(name, "sentinel");
+        CHECK(xfs_do_getdir(name, 3) == EACCDN && !strcmp(name, "sentinel"));
+        CHECK(xfs_getcwd(name, 3, 5, FALSE) == ERANGE && !strcmp(name, "sentinel"));
+        CHECK(xfs_do_chdir("..") == E_OK && xfs_do_getdir(name, 3) == E_OK &&
+              !strcmp(name, "\\TARGET\\CHILD"));
+    }
     CHECK(xfs_cwd_inherit(&child, &parent) == E_OK && child_drive == parent_drive);
     CHECK(parent_dirs[20] && parent_dirs[20] == child_dirs[20]);
     CHECK(xfs_set_process_directory("U:/CHILD", &child) == E_OK &&
@@ -477,7 +491,7 @@ int main(void)
     CHECK(xfs_set_process_directory("D:\\CHILD",&child) == E_OK);
     CHECK(child_drive == 3 && parent_drive == 2 && !parent_dirs[3]);
     CHECK(parent_dirs[2] == old && xfs_dirtbl[old].use == 2);
-    CHECK(!strcmp(xfs_dirtbl[child_dirs[3]].path,"CHILD"));
+    CHECK(!strcmp(xfs_dirtbl[child_dirs[3]].path->names,"CHILD"));
     lookup_error=EPTHNF; baseline=acquired-released;
     CHECK(xfs_set_process_directory("E:\\BAD",&child) == EPTHNF);
     CHECK(child_drive == 3 && !child_dirs[4] && acquired-released == baseline);

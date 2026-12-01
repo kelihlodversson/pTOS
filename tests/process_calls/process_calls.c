@@ -27,6 +27,39 @@
 
 void test_process_calls(void);
 
+#if defined(TEST_WITH_FAT_XFS)
+static void test_vfat_cwd(void)
+{
+    static const char canonical[] = "\\Studio Café\\Travel 猫 Photos";
+    static const char aliases[] = "\\STUDIO~2\\TRAVEL~3";
+    char cwd[200], long_component[145], short_path[128];
+    unsigned i;
+
+    ptest_assert_msg(!Dsetpath("C:/") && !Dcreate("STUDIO~1") && !Dcreate("Studio Café") &&
+                     !Dsetpath("STUDIO~2") && !Dcreate("TRAVEL~1") && !Dcreate("TRAVEL~2") &&
+                     !Dcreate("Travel 猫 Photos") && !Dsetpath("TRAVEL~3"),
+                     "select nested UTF-8 FAT directories via their persisted collision aliases");
+    ptest_assert_msg(!Dgetcwd(cwd, 3, sizeof(canonical)) && !strcmp(cwd, canonical) &&
+                     !Dgetpath(short_path, 3) && !strcmp(short_path, aliases),
+                     "size the long CWD in bytes and return the actual short CWD");
+    cwd[0] = '!';
+    ptest_assert_msg(Dgetcwd(cwd, 3, sizeof(canonical)-1) == ERANGE && cwd[0] == '!' &&
+                     !Dsetpath(canonical) && !Dgetpath(short_path, 3) && !strcmp(short_path, aliases),
+                     "short copyout preserves output and both spellings reopen the same directory");
+    for (i = 0; i < sizeof(long_component)-1; i++)
+        long_component[i] = 'a';
+    long_component[i] = 0;
+    ptest_assert_msg(!Dcreate(long_component) && !Dsetpath(long_component) &&
+                     !Dgetcwd(cwd, 3, sizeof(cwd)) && !strncmp(cwd, canonical, sizeof(canonical)-1) &&
+                     cwd[sizeof(canonical)-1] == '\\' && !strcmp(cwd + sizeof(canonical), long_component),
+                     "a long CWD exceeds the legacy GEMDOS path buffer");
+    ptest_assert_msg(!Dsetpath("..") && !Ddelete(long_component) && !Dsetpath("..") &&
+                     !Ddelete("Travel 猫 Photos") && !Ddelete("TRAVEL~2") && !Ddelete("TRAVEL~1") &&
+                     !Dsetpath("..") && !Ddelete("Studio Café") && !Ddelete("STUDIO~1") &&
+                     !Dgetcwd(cwd, 3, 1) && !cwd[0], "release the VFAT fixture and return an empty root");
+}
+#endif
+
 static void test_paths(void)
 {
     char start[130] = "C:\\", path[128], cwd[130];
@@ -146,6 +179,19 @@ void test_process_calls(void)
 #endif
 
     test_paths();
+#if defined(TEST_WITH_FAT_XFS)
+    {
+        short previous = Dgetdrv();
+        char start[130] = "C:";
+        if (Dgetpath(start + 2, 3) == 0) {
+            if (!start[2]) start[2] = '\\';
+            Dsetdrv(2);
+            test_vfat_cwd();
+            ptest_assert_msg(!Dsetpath(start), "restore the launch directory");
+            Dsetdrv(previous);
+        }
+    }
+#endif
     /* what cannot be honoured is refused: nothing to lock out, no scheduler to nice,
      * no permission bits to mask */
     ptest_assert_msg(Dlock(1, 2) == EINVFN, "Dlock() was not refused");

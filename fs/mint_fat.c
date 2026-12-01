@@ -5774,6 +5774,21 @@ static void _cdecl fatfs_backing_key(const FILEPTR *fp, const void **identity, U
     *generation = c->generation;
 }
 
+static long _cdecl fatfs_component_names(fcookie *parent, fcookie *child, const char *input,
+                                         char *canonical, char *alias)
+{
+    COOKIE *c = (COOKIE *)child->index;
+    const char *name;
+    (void)parent;
+    (void)input;
+    REQUIRE_MEDIA(child);
+    name = strrchr(c->name, '\\');
+    if (!name || strlcpy(canonical, name + 1, VFS_NAME_MAX) >= VFS_NAME_MAX)
+        return ERANGE;
+    dir2str(c->info.name, alias);
+    return E_OK;
+}
+
 const struct ptos_xfs_mount *mint_fat_mount(void)
 {
     static const struct ptos_xfs_extensions extensions = {
@@ -5781,6 +5796,7 @@ const struct ptos_xfs_mount *mint_fat_mount(void)
         .size = sizeof(extensions),
         .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DOS_OPEN_BITS,
         .clone_dir = fatfs_clone_dir,
+        .component_names = fatfs_component_names,
         .backing_size = fatfs_backing_size,
         .read_at = fatfs_read_at,
         .backing_key = fatfs_backing_key

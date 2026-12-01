@@ -7,7 +7,7 @@
 #include "mem.h"
 #endif
 
-static inline void *xfs_buffer_alloc(ulong bytes)
+static inline void *xfs_buffer_alloc(unsigned long bytes)
 {
     if (!bytes || bytes > INT32_MAX)
         return NULL;

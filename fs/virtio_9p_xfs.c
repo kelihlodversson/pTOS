@@ -271,6 +271,31 @@ static long _cdecl v9p_xfs_lookup(fcookie *dir, const char *name, fcookie *out)
     return rc;
 }
 
+static long _cdecl v9p_component_names(fcookie *parent, fcookie *child, const char *input,
+                                       char *canonical, char *alias)
+{
+    const char *name = canonical;
+    char resolved[V9P_MAX_NAME + 1];
+    QID9P looked_up;
+    P9GETATTR held;
+    ULONG fid;
+    LONG rc = v9p_resolve_component(parent, input, canonical);
+    if (rc < 0)
+        return rc;
+    v9p_filename8_3(alias, 13, canonical);
+    rc = v9p_resolve_name((ULONG)parent->index, alias, resolved, TRUE);
+    if (rc == EACCDN || rc == EFILNF || (rc == E_OK && strcmp(resolved, canonical)))
+        *alias = 0;
+    else if (rc < 0)
+        return rc;
+    rc = v9p_walk((ULONG)parent->index, 1, &name, &fid, &looked_up);
+    if (rc < 0)
+        return rc;
+    v9p_clunk(fid);
+    rc = v9p_getattr((ULONG)child->index, &held);
+    return rc < 0 ? rc : looked_up.path == held.qid.path ? E_OK : E_CHNG;
+}
+
 static long _cdecl v9p_xfs_readlink(fcookie *link, char *out, int size)
 {
     return v9p_readlink((ULONG)link->index, out, size);
@@ -808,6 +833,7 @@ void v9p_xfs_init(void)
         .version = PTOS_XFS_EXT_VERSION,
         .size = sizeof(extensions),
         .clone_dir = v9p_xfs_clone_dir,
+        .component_names = v9p_component_names,
         .backing_size = v9p_backing_size,
         .read_at = v9p_read_at,
         .ready = v9p_xfs_ready,
