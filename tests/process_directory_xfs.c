@@ -433,7 +433,7 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 10: (void)xfs_do_sfirst_at("C:\\*.*",0,&dta); break;
         case 12: (void)xfs_do_open("A",0); break; /* retained PROCESS CWD */
         case 13: (void)xfs_do_chdir("FAULT"); break;
-        case 14: (void)xfs_do_snext_at((DTAINFO *)xfs_searches[0].owner); break;
+        case 14: (void)xfs_do_snext_at((DTAINFO *)xfs_searches[0]->owner); break;
         case 15: (void)xfs_do_chmod("C:/MOUNT", 1, 0); break;
         default: CHECK(FALSE);
         }
@@ -442,8 +442,8 @@ static void check_disk_cleanup(unsigned kind, LONG code)
     CHECK(errcode == code && rwerr == 0x4567 && errdrv == 2);
     CHECK(acquired-released == baseline-(kind==14 ? 1U:0U) &&
           !memcmp(directories,parent_dirs,sizeof(directories)));
-    CHECK(!xfs_searches[0].owner && !xfs_searches[0].proc);
-    CHECK(heap_objects == heap_baseline - (kind == 14 ? 1U : 0U));
+    CHECK(!xfs_searches && !search_count);
+    CHECK(heap_objects == heap_baseline - (kind == 14 ? 3U : 0U));
     fault_kind=0;
     fs_error_scope_restore(enclosing);
 }
@@ -564,7 +564,7 @@ int main(void)
     check_disk_cleanup(12,EWRITF);
     check_disk_cleanup(13,EWRITF);
     CHECK(xfs_do_sfirst_at("C:\\*.*",0,&search_dta) == E_OK);
-    CHECK(xfs_searches[0].owner == (DTA *)&search_dta);
+    CHECK(xfs_searches[0]->owner == (DTA *)&search_dta);
     check_disk_cleanup(14,EWRITF);
     CHECK(xfs_rebind_drive(3, &second_mount, 3) == E_OK);
     check_disk_cleanup(15,EWRITF);

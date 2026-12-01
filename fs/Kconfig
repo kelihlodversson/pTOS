@@ -47,16 +47,13 @@ config CONF_WITH_XFS_BIO_TEST
 	  tools/test-xfs-bio-boot.py. The second partition contains ext2.
 
 config CONF_XFS_MAX_SEARCHES
-	int "Maximum concurrent pluggable Fsfirst/Fsnext searches"
+	int "Limit concurrent XFS directory handles and searches (0 = dynamic)"
 	depends on CONF_WITH_XFS
-	default 8
-	range 1 40
+	default 0
+	range 0 32767
 	help
-	  Number of concurrent Fsfirst/Fsnext directory searches the
-	  pluggable filesystem layer can track at once, across all
-	  pluggable drives and processes.  Each slot costs a handful of
-	  bytes; raise this only if an application legitimately keeps many
-	  directory searches open at the same time.
+	  Directory and search records are allocated on open and released on
+	  close. Set a nonzero limit for systems that require a fixed budget.
 
 config CONF_XFS_MAX_CWD
 	int "Maximum cached pluggable current directories"

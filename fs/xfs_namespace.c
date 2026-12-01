@@ -530,6 +530,7 @@ static void *xfs_path_alloc(ULONG size);
 static void xfs_path_free(void *memory);
 
 typedef struct {
+    ULONG slot;
     DTA *owner;
     LONG handle;
     XFS_RECORD *pending;
@@ -545,30 +546,80 @@ typedef struct {
 #endif
 } XFS_SEARCH;
 
-static XFS_SEARCH xfs_searches[CONF_XFS_MAX_SEARCHES];
+/* Provider callbacks may open or close other directories. Only the index of
+ * pointers moves when it grows. Each admitted search keeps a stable address. */
+static XFS_SEARCH **xfs_searches;
+static ULONG search_capacity, search_count;
+
+static LONG xfs_search_alloc(XFS_SEARCH **out)
+{
+    ULONG i;
+    const ULONG limit = CONF_XFS_MAX_SEARCHES ? CONF_XFS_MAX_SEARCHES :
+                        INT32_MAX / sizeof(*xfs_searches);
+    XFS_SEARCH *search;
+
+    if (search_count >= limit)
+        return ENHNDL;
+    search = xfs_buffer_alloc(sizeof(*search));
+    if (!search)
+        return ENSMEM;
+    if (search_count == search_capacity) {
+        ULONG capacity = search_capacity ? 2 * search_capacity : 8;
+        XFS_SEARCH **slots;
+
+        if (capacity > limit)
+            capacity = limit;
+        slots = xfs_buffer_alloc(capacity * sizeof(*slots));
+        if (!slots) {
+            xfs_buffer_free(search);
+            return ENSMEM;
+        }
+        if (search_capacity)
+            memcpy(slots, xfs_searches, search_capacity * sizeof(*slots));
+        memset(slots + search_capacity, 0, (capacity - search_capacity) * sizeof(*slots));
+        xfs_buffer_free(xfs_searches);
+        xfs_searches = slots;
+        i = search_capacity;
+        search_capacity = capacity;
+    } else {
+        for (i = 0; xfs_searches[i]; i++)
+            ;
+    }
+    memset(search, 0, sizeof(*search));
+    search->slot = i;
+    xfs_searches[i] = search;
+    search_count++;
+    *out = search;
+    return E_OK;
+}
 
 static LONG xfs_search_free(XFS_SEARCH *s)
 {
     XFS_ITERATOR owned;
+    XFS_RECORD *record;
 #if CONF_WITH_PROCESS_FILES
-    if(s->busy) { s->owner=NULL;s->retiring=TRUE;return E_OK; }
+    if (s->busy) {
+        s->owner = NULL;
+        s->retiring = TRUE;
+        return E_OK;
+    }
 #endif
-    {
-        XFS_RECORD *record = s->pending;
-        owned=s->iterator;
-        memset(s,0,sizeof(*s));
-        if (record) {
-            xfs_drop_entry(&record->entry);
-            xfs_path_free(record);
-        }
+    record = s->pending;
+    owned = s->iterator;
+    xfs_searches[s->slot] = NULL;
+    if (!--search_count) {
+        xfs_buffer_free(xfs_searches);
+        xfs_searches = NULL;
+        search_capacity = 0;
+    }
+    xfs_buffer_free(s);
+    if (record) {
+        xfs_drop_entry(&record->entry);
+        xfs_buffer_free(record);
     }
     return xfs_iterator_close(&owned);
 }
 
-static BOOL search_slot_free(const XFS_SEARCH *search)
-{
-    return !search->proc && !search->owner && !search->handle && !search->iterator.owned;
-}
 #if CONF_WITH_PROCESS_FILES
 static BOOL search_process_live(PROCESS_FILES *table,PD *pd)
 {
@@ -585,39 +636,43 @@ static LONG xfs_try_dup_entry(fcookie *entry, fcookie *copy, XFS_DISK_FAILURE *f
 
 void xfs_search_close(KPROC *process,DTAINFO *address)
 {
-    WORD i;
-    for(i=0;i<CONF_XFS_MAX_SEARCHES;i++)
-        if(xfs_searches[i].process==process && !xfs_searches[i].stage &&
-            xfs_searches[i].owner==(DTA *)address) xfs_search_free(&xfs_searches[i]);
+    ULONG i;
+    for(i=0;i<search_capacity;i++)
+        if(xfs_searches[i] && xfs_searches[i]->process==process && !xfs_searches[i]->stage &&
+            xfs_searches[i]->owner==(DTA *)address) xfs_search_free(xfs_searches[i]);
 }
 LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
                                 DTAINFO *const *addresses,WORD count,WORD *prepared)
 {
-    WORD i,j,slot,matched=0;
+    ULONG i;
+    WORD j,matched=0;
     PD *source_pd=kproc_live_pd(source),*target_pd=kproc_live_pd(target);
     if(!prepared || *prepared || !source_pd || !target_pd || !ticket) return EACCDN;
     /* Raw PD routing cannot authenticate a cookie from an older incarnation,
      * an untracked boot owner, or another unpublished preparation. */
-    for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) {
-        XFS_SEARCH *search=&xfs_searches[i];
-        if(search->proc==target_pd && !search_slot_free(search)) return EACCDN;
+    for(i=0;i<search_capacity;i++) {
+        XFS_SEARCH *search=xfs_searches[i];
+        if (!search) continue;
+        if(search->proc==target_pd) return EACCDN;
         if(search->proc==source_pd && (search->process!=source || search->stage ||
             search->busy || search->retiring || (!search->owner && !search->handle))) return EACCDN;
     }
-    for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) {
-        XFS_SEARCH *original=&xfs_searches[i],*copy;
+    for(i=0;i<search_capacity;i++) {
+        XFS_SEARCH *original=xfs_searches[i],*copy;
         XFS_DISK_FAILURE failure;
         LONG error;
-        if(original->process!=source || original->stage || (!original->owner && !original->handle)) continue;
+        if(!original || original->process!=source || original->stage || (!original->owner && !original->handle)) continue;
         if(original->busy || original->retiring) return EACCDN;
         if (original->owner) {
             for(j=0;j<count;j++) if(original->owner==(DTA *)addresses[j]) break;
             if(j==count) return EACCDN;
             matched++;
         }
-        for(slot=0;slot<CONF_XFS_MAX_SEARCHES;slot++) if(search_slot_free(&xfs_searches[slot])) break;
-        if(slot==CONF_XFS_MAX_SEARCHES) return ENHNDL;
-        copy=&xfs_searches[slot];memset(copy,0,sizeof(*copy));
+        if (*prepared == INT16_MAX)
+            return ENHNDL;
+        error = xfs_search_alloc(&copy);
+        if (error < 0)
+            return error;
         copy->owner=original->owner;copy->proc=target_pd;copy->process=target;copy->stage=ticket;
         copy->attr=original->attr;memcpy(copy->pattern,original->pattern,sizeof(copy->pattern));
         copy->handle=original->handle;
@@ -625,14 +680,11 @@ LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
         failure.raised=FALSE;
         error=original->iterator.owned ? xfs_try_clone(&original->iterator,&copy->iterator,&failure) : E_OK;
         if (!error && original->pending && original->pending->length) {
-            XFS_RECORD *record = xfs_path_alloc(sizeof(*record));
+            XFS_RECORD *record = xfs_buffer_alloc(sizeof(*record));
             if (!record)
                 error=ENSMEM;
             else {
                 memset(record,0,sizeof(*record));
-#if !CONF_WITH_KHEAP
-                set_owner(record, target_pd);
-#endif
                 copy->pending=record;
                 error=xfs_try_dup_entry(&original->pending->entry, &record->entry, &failure);
                 if (!error) {
@@ -642,7 +694,7 @@ LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
             }
         }
         original->busy--;copy->busy--;
-        if(original->retiring || original->process!=source || !kproc_live_pd(source) || !kproc_live_pd(target)) {
+        if(copy->retiring || original->retiring || original->process!=source || !kproc_live_pd(source) || !kproc_live_pd(target)) {
             if(original->retiring) xfs_search_free(original);
             error=EACCDN;
         }
@@ -657,28 +709,28 @@ LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
 }
 BOOL xfs_search_snapshot_valid(KPROC *target,UQUAD ticket,WORD count)
 {
-    WORD i,found=0;
+    ULONG i,found=0;
     if(!kproc_live_pd(target)) return FALSE;
-    for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) if(xfs_searches[i].process==target && xfs_searches[i].stage==ticket) {
-        XFS_SEARCH *search=&xfs_searches[i];
+    for(i=0;i<search_capacity;i++) if(xfs_searches[i] && xfs_searches[i]->process==target && xfs_searches[i]->stage==ticket) {
+        XFS_SEARCH *search=xfs_searches[i];
         if ((!search->owner && !search->handle) || search->busy || search->retiring ||
             ((!search->handle || search->iterator.owned) && !xfs_iterator_valid(&search->iterator))) return FALSE;
         found++;
     }
-    return found==count;
+    return found==(ULONG)count;
 }
 void xfs_search_snapshot_commit(KPROC *target,UQUAD ticket,WORD count)
 {
-    WORD i;
+    ULONG i;
     if(!xfs_search_snapshot_valid(target,ticket,count)) panic("unprepared search publication");
-    for(i=0;i<CONF_XFS_MAX_SEARCHES;i++)
-        if(xfs_searches[i].process==target && xfs_searches[i].stage==ticket) xfs_searches[i].stage=0;
+    for(i=0;i<search_capacity;i++)
+        if(xfs_searches[i] && xfs_searches[i]->process==target && xfs_searches[i]->stage==ticket) xfs_searches[i]->stage=0;
 }
 void xfs_search_snapshot_abort(KPROC *target,UQUAD ticket)
 {
-    WORD i;
-    for(i=0;i<CONF_XFS_MAX_SEARCHES;i++)
-        if(xfs_searches[i].process==target && xfs_searches[i].stage==ticket) xfs_search_free(&xfs_searches[i]);
+    ULONG i;
+    for(i=0;i<search_capacity;i++)
+        if(xfs_searches[i] && xfs_searches[i]->process==target && xfs_searches[i]->stage==ticket) xfs_search_free(xfs_searches[i]);
 }
 static LONG search_readdir(XFS_SEARCH *search,char *name,int size,XFS_DOS_ATTR *attributes)
 {
@@ -1476,7 +1528,6 @@ LONG xfs_do_opendir(const char *path, WORD flags)
     XFS_DIRREF owned = {0};
     XFS_SEARCH *slot;
     LONG rc;
-    WORD i;
     PD *pd = run;
 #if CONF_WITH_PROCESS_FILES
     PROCESS_FILES *table = kproc_files(pd);
@@ -1504,14 +1555,11 @@ LONG xfs_do_opendir(const char *path, WORD flags)
         return EACCDN;
     }
 #endif
-    for (i=0; i<CONF_XFS_MAX_SEARCHES; i++)
-        if (search_slot_free(&xfs_searches[i]))
-            break;
-    if (i == CONF_XFS_MAX_SEARCHES || last_directory_handle == INT32_MAX) {
+    rc = last_directory_handle == INT32_MAX ? ENHNDL : xfs_search_alloc(&slot);
+    if (rc < 0) {
         xfs_close_directory(&owned);
-        return ENHNDL;
+        return rc;
     }
-    slot = &xfs_searches[i];
     slot->proc = pd;
 #if CONF_WITH_PROCESS_FILES
     slot->process = table ? table->owner : NULL;
@@ -1524,13 +1572,13 @@ LONG xfs_do_opendir(const char *path, WORD flags)
 
 static XFS_SEARCH *xfs_directory_handle(LONG handle)
 {
-    WORD i;
+    ULONG i;
 
     if (handle <= 0)
         return NULL;
-    for (i=0; i<CONF_XFS_MAX_SEARCHES; i++) {
-        XFS_SEARCH *slot = &xfs_searches[i];
-        if (slot->handle != handle || slot->proc != run)
+    for (i=0; i<search_capacity; i++) {
+        XFS_SEARCH *slot = xfs_searches[i];
+        if (!slot || slot->handle != handle || slot->proc != run)
             continue;
 #if CONF_WITH_PROCESS_FILES
         if (slot->stage || slot->retiring || slot->busy ||
@@ -1571,7 +1619,7 @@ static LONG xfs_dir_operation(XFS_SEARCH *slot, WORD capacity, DIR_EMIT_ENTRY em
     if (capacity <= 0)
         return ERANGE;
     if (!record) {
-        record=xfs_path_alloc(sizeof(*record));
+        record=xfs_buffer_alloc(sizeof(*record));
         if (!record)
             return ENSMEM;
         memset(record,0,sizeof(*record));
@@ -1635,13 +1683,58 @@ LONG xfs_do_readdir(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit, void *data,
     return xfs_read_or_rewind(handle,capacity,emit,data,extended);
 }
 
+static XFS_SEARCH *xfs_dta_search(PD *pd, DTA *owner)
+{
+    ULONG i;
+    for (i = 0; i < search_capacity; i++) {
+        XFS_SEARCH *slot = xfs_searches[i];
+        if (slot && slot->owner == owner && slot->proc == pd
+#if CONF_WITH_PROCESS_FILES
+            && !slot->stage
+#endif
+           )
+            return slot;
+    }
+    return NULL;
+}
+
+static LONG xfs_next_match(XFS_SEARCH *slot, DTAINFO *dta)
+{
+    for (;;)
+    {
+        char name8_3[LEN_ZFNAME];
+        XFS_DOS_ATTR attr;
+        LONG rc;
+
+#if CONF_WITH_PROCESS_FILES
+        rc=search_readdir(slot,name8_3,sizeof(name8_3),&attr);
+#else
+        rc = XFS_GUARD(xfs_try_readdir(&slot->iterator.directory,
+                          name8_3, sizeof(name8_3), &attr, &_xfs_failure),
+                          xfs_search_free(slot));
+#endif
+        if (rc < 0)
+        {
+            xfs_search_free(slot);
+            return rc;
+        }
+
+        if (xfs_match(name8_3, slot->pattern) &&
+            xfs_attr_visible(attr.dos_attr, slot->attr))
+        {
+            xfs_attr_to_dta(dta, name8_3, &attr);
+            return E_OK;
+        }
+    }
+}
+
 LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
 {
     XFS_RESOLVED target = {0};
     XFS_DIRREF dir;
     char pattern[LEN_ZFNAME];
     DTA *owner = (DTA *)address;
-    WORD i;
+    XFS_SEARCH *slot;
     LONG rc;
 #if CONF_WITH_PROCESS_FILES
     PD *process=run;
@@ -1682,127 +1775,59 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
      * - callers rarely exhaust a search before starting another) must
      * replace it, not leak a second slot and leave xfs_do_snext_at()
      * matching whichever of the two comes first in the table. */
-    for (i = 0; i < CONF_XFS_MAX_SEARCHES; i++)
-        if ((xfs_searches[i].owner == owner) && (xfs_searches[i].proc == run)
+    slot = xfs_dta_search(run, owner);
+    if (slot) {
 #if CONF_WITH_PROCESS_FILES
-            && !xfs_searches[i].stage
-#endif
-            )
-            break;
-    if (i < CONF_XFS_MAX_SEARCHES)
-    {
-#if CONF_WITH_PROCESS_FILES
-        if(xfs_searches[i].busy) { xfs_release_directory(&dir);return EACCDN; }
-#endif
-        xfs_search_free(&xfs_searches[i]);
-    }
-    {
-        for (i = 0; i < CONF_XFS_MAX_SEARCHES; i++)
-            if (search_slot_free(&xfs_searches[i]))
-                break;
-        if (i == CONF_XFS_MAX_SEARCHES)
-        {
+        if (slot->busy) {
             xfs_release_directory(&dir);
-            return ENHNDL;
+            return EACCDN;
         }
+#endif
+        xfs_search_free(slot);
     }
-
 #if CONF_WITH_PROCESS_FILES
     if(!search_process_live(table,process)) {
         xfs_release_directory(&dir);
         return EACCDN;
     }
-    xfs_searches[i].process=table?table->owner:NULL;
 #endif
-    xfs_searches[i].owner = owner;
-    xfs_searches[i].proc = run;
-    xfs_searches[i].iterator.directory = dir;
-    xfs_searches[i].iterator.owned = TRUE;
-    xfs_searches[i].attr = att;
-    strlcpy(xfs_searches[i].pattern, pattern, sizeof(xfs_searches[i].pattern));
-
-
-    for (;;)
-    {
-        char name8_3[LEN_ZFNAME];
-        XFS_DOS_ATTR attr;
-
-#if CONF_WITH_PROCESS_FILES
-        rc=search_readdir(&xfs_searches[i],name8_3,sizeof(name8_3),&attr);
-#else
-        rc = XFS_GUARD(xfs_try_readdir(&xfs_searches[i].iterator.directory,
-                          name8_3, sizeof(name8_3), &attr, &_xfs_failure),
-                          xfs_search_free(&xfs_searches[i]));
-#endif
-        if (rc < 0)
-        {
-            xfs_search_free(&xfs_searches[i]);
-            /* Fsfirst() reports "nothing matched" as EFILNF - ENMFIL
-             * ("no more files") is Fsnext()'s exhaustion code, not
-             * Fsfirst()'s, matching xsfirst()'s own convention
-             * (bdos/fsdir.c). */
-            return (rc == ENMFIL) ? EFILNF : rc;
-        }
-
-        if (xfs_match(name8_3, xfs_searches[i].pattern) &&
-            xfs_attr_visible(attr.dos_attr, att))
-        {
-            xfs_attr_to_dta(dta, name8_3, &attr);
-            return E_OK;
-        }
+    rc = xfs_search_alloc(&slot);
+    if (rc < 0) {
+        xfs_release_directory(&dir);
+        return rc;
     }
+#if CONF_WITH_PROCESS_FILES
+    slot->process=table?table->owner:NULL;
+#endif
+    slot->owner = owner;
+    slot->proc = run;
+    slot->iterator.directory = dir;
+    slot->iterator.owned = TRUE;
+    slot->attr = att;
+    strlcpy(slot->pattern, pattern, sizeof(slot->pattern));
+
+    rc = xfs_next_match(slot, dta);
+    return rc == ENMFIL ? EFILNF : rc;
 }
 
 LONG xfs_do_snext_to(DTAINFO *address,DTAINFO *dta)
 {
     DTA *owner = (DTA *)address;
-    WORD i;
+    XFS_SEARCH *slot;
 #if CONF_WITH_PROCESS_FILES
     PROCESS_FILES *table=kproc_files(run);
     if(table && (!table->operations || process_files_change_admission(run))) return EACCDN;
 #endif
 
-    for (i = 0; i < CONF_XFS_MAX_SEARCHES; i++)
-        if ((xfs_searches[i].owner == owner) && (xfs_searches[i].proc == run)
-#if CONF_WITH_PROCESS_FILES
-            && !xfs_searches[i].stage
-#endif
-            )
-            break;
-    if (i == CONF_XFS_MAX_SEARCHES)
+    slot = xfs_dta_search(run, owner);
+    if (!slot)
         return ENMFIL;
 #if CONF_WITH_PROCESS_FILES
-    if(xfs_searches[i].busy || xfs_searches[i].retiring ||
-        (table && xfs_searches[i].process!=table->owner)) return EACCDN;
+    if(slot->busy || slot->retiring ||
+        (table && slot->process!=table->owner)) return EACCDN;
 #endif
 
-    for (;;)
-    {
-        char name8_3[LEN_ZFNAME];
-        XFS_DOS_ATTR attr;
-        LONG rc;
-
-
-#if CONF_WITH_PROCESS_FILES
-        rc=search_readdir(&xfs_searches[i],name8_3,sizeof(name8_3),&attr);
-#else
-        rc = XFS_GUARD(xfs_try_readdir(&xfs_searches[i].iterator.directory,
-                          name8_3, sizeof(name8_3), &attr, &_xfs_failure),
-                          xfs_search_free(&xfs_searches[i]));
-#endif
-        if (rc < 0)
-        {
-            xfs_search_free(&xfs_searches[i]);
-            return rc;
-        }
-
-        if (xfs_match(name8_3, xfs_searches[i].pattern) &&
-            xfs_attr_visible(attr.dos_attr, xfs_searches[i].attr))
-        {
-            xfs_attr_to_dta(dta, name8_3, &attr);
-            return E_OK;
-        }
-    }
+    return xfs_next_match(slot, dta);
 }
 
 LONG xfs_do_sfirst_at(char *path,WORD att,DTAINFO *dta)
@@ -1812,48 +1837,48 @@ LONG xfs_do_snext_at(DTAINFO *dta)
 
 void xfs_proc_exit(PD *r)
 {
-    WORD i;
+    ULONG i;
     UBYTE slots[NUMCURDIR];
     /* Unpublish the entire namespace before the first release callback. */
     memcpy(slots, PD_CURDIR(r), sizeof(slots));
     memset(PD_CURDIR(r), 0, sizeof(slots));
-    for (i = 0; i < CONF_XFS_MAX_SEARCHES; i++)
-        if (xfs_searches[i].proc == r
+    for (i = 0; i < search_capacity; i++)
+        if (xfs_searches[i] && xfs_searches[i]->proc == r
 #if CONF_WITH_PROCESS_FILES
-            && !xfs_searches[i].stage
+            && !xfs_searches[i]->stage
 #endif
-            ) xfs_search_free(&xfs_searches[i]);
+            ) xfs_search_free(xfs_searches[i]);
     for (i = 0; i < NUMCURDIR; i++) xfs_dirtbl_release(slots[i]);
 }
 
 void xfs_invalidate_fat_drive(WORD drive)
 {
     const struct ptos_xfs_mount *fat = mint_fat_mount();
-    WORD i;
-    for (i = 0; i < CONF_XFS_MAX_SEARCHES; i++)
-        if (xfs_searches[i].proc && xfs_searches[i].iterator.directory.mount == fat &&
-            ptos_xfs_dir_cookie(&xfs_searches[i].iterator.directory)->dev == drive)
+    ULONG i;
+    for (i = 0; i < search_capacity; i++)
+        if (xfs_searches[i] && xfs_searches[i]->proc && xfs_searches[i]->iterator.directory.mount == fat &&
+            ptos_xfs_dir_cookie(&xfs_searches[i]->iterator.directory)->dev == drive)
         {
 #if CONF_WITH_PROCESS_FILES
             /* FAT disk errors unwind search/clone guards before osif retires
              * the DND tree. A direct provider must not retire a live stack's
              * directory; reject that contract violation before any tree free. */
-            if(xfs_searches[i].busy) panic("FAT media retirement inside iterator operation");
-            if(xfs_searches[i].process) {
-                process_files_invalidate_epoch(kproc_ref_files(xfs_searches[i].process));
-                if(!xfs_searches[i].stage && xfs_searches[i].owner)
-                    kproc_dta_invalidate(xfs_searches[i].process,(DTAINFO *)xfs_searches[i].owner);
+            if(xfs_searches[i]->busy) panic("FAT media retirement inside iterator operation");
+            if(xfs_searches[i]->process) {
+                process_files_invalidate_epoch(kproc_ref_files(xfs_searches[i]->process));
+                if(!xfs_searches[i]->stage && xfs_searches[i]->owner)
+                    kproc_dta_invalidate(xfs_searches[i]->process,(DTAINFO *)xfs_searches[i]->owner);
             }
 #endif
-            if (xfs_searches[i].handle) {
-                XFS_SEARCH *search=&xfs_searches[i];
+            if (xfs_searches[i]->handle) {
+                XFS_SEARCH *search=xfs_searches[i];
                 if (search->pending) {
                     xfs_drop_entry(&search->pending->entry);
                     search->pending->length=0;
                 }
                 xfs_iterator_close(&search->iterator);
             } else
-                xfs_search_free(&xfs_searches[i]);
+                xfs_search_free(xfs_searches[i]);
         }
     for (i = 1; i < XFS_MAX_CWD; i++) {
         XFS_DIRTBL_ENTRY *entry = &xfs_dirtbl[i];

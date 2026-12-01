@@ -311,8 +311,8 @@ config CONF_VIRTIO_9P_MAX_FIDS
 	help
 	  Fixed pool of 9p fid slots, one per live XFS cookie this driver
 	  owns. Budget: OPNFILES (40) +
-	  CONF_XFS_MAX_CWD (default 40) + CONF_XFS_MAX_SEARCHES (default 8)
-	  + headroom for fids held transiently mid-call (e.g. while walking
+	  CONF_XFS_MAX_CWD (default 40) + independently open directory handles
+	  and headroom for fids held transiently mid-call (e.g. while walking
 	  a multi-component path).
 
 config CONF_VIRTIO_9P_DRIVE

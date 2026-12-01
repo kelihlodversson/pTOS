@@ -21,7 +21,7 @@ int kprintf(const char *format, ...)
 
 void halt(void) { abort(); }
 
-LONG drvbits;
+LONG drvbits = 1L << 2; /* fixture disk C: */
 static FILESYS search_driver;
 static struct ptos_xfs_mount search_mount;
 const struct ptos_xfs_mount *mint_fat_mount(void) { return &search_mount; }
@@ -218,6 +218,7 @@ static void finish(void)
     kproc_files_snapshot_end(&attempt);callback=0;
     kproc_destroy(&caller);kproc_destroy(&child);
     CHECK(!kproc_list && !retired_processes && allocations==frees);
+    CHECK(!xfs_searches && !search_capacity && !search_count);
     CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
 }
 static LONG verify_name(void *expected, const char *name, WORD bytes, const XATTR *attr,
@@ -263,11 +264,36 @@ static void test_directory_handle_fork(void)
     puts("PROCESS fork with a pending directory entry, independent continuation and consuming close: PASS");
 }
 
+static void test_directory_handle_growth(void)
+{
+    LONG handles[24];
+    unsigned i;
+    setup();
+    for (i = 0; i < ARRAY_SIZE(handles); i++) {
+        handles[i] = xfs_do_opendir("C:/", TOS_SEARCH);
+#if CONF_XFS_MAX_SEARCHES
+        if (i + 1 == CONF_XFS_MAX_SEARCHES) {
+            CHECK(handles[i] == ENHNDL);
+            break;
+        }
+#endif
+        CHECK(handles[i] > 0);
+    }
+    while (i) {
+        i--;
+        CHECK(xfs_do_readdir(handles[i], 14, verify_name, "A.TXT", FALSE) == E_OK);
+        CHECK(xfs_do_closedir(handles[i]) == E_OK);
+        CHECK(xfs_do_closedir(handles[i]) == EIHNDL);
+    }
+    finish();
+}
+
 int main(void)
 {
     unsigned mode;
     CHECK(ptos_xfs_prepare_mount(&search_mount, &search_driver, &search_extensions) == E_OK);
     test_directory_handle_fork();
+    test_directory_handle_growth();
     for(mode=0;mode<2;mode++) {
         UBYTE expected[offsetof(DTAINFO,dt_fattr)];
         setup();CHECK(start(&b)==E_OK);
@@ -318,13 +344,12 @@ int main(void)
     {
         static DTAINFO searches[KPROC_DTAS+1];
         static PD unrelated;
-        WORD i,slot;
+        WORD i;
         XFS_SEARCH *block;
         for(i=0;i<KPROC_DTAS+1;i++) CHECK(start(&searches[i])==E_OK);
         CHECK(advance(&a)==ENMFIL && advance(&searches[0])==ENMFIL);
         CHECK(acquired-consumed==KPROC_DTAS && iterator_acquired-iterator_consumed==KPROC_DTAS);
-        for(slot=0;slot<CONF_XFS_MAX_SEARCHES;slot++) if(search_slot_free(&xfs_searches[slot])) break;
-        CHECK(slot<CONF_XFS_MAX_SEARCHES);block=&xfs_searches[slot];
+        CHECK(xfs_search_alloc(&block) == E_OK);
         block->owner=(DTA *)&unrelated;block->proc=&unrelated;
         {
             XFS_DOS_ATTR attr;
@@ -335,7 +360,11 @@ int main(void)
             block->iterator.owned = TRUE;
         }
         CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
+#if CONF_XFS_MAX_SEARCHES
         CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==ENHNDL);
+#else
+        CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==E_OK);
+#endif
         CHECK(!child_owner->dtas[0].va);kproc_files_snapshot_end(&attempt);
         CHECK(acquired-consumed==KPROC_DTAS+1 && iterator_acquired-iterator_consumed==KPROC_DTAS+1);
         xfs_search_free(block);
@@ -344,7 +373,7 @@ int main(void)
         kproc_files_snapshot_end(&attempt);
     }
     finish();
-    puts("Trusted-cache eviction closes exact iterators; full search-table partial preparation rolls back and retries successfully: PASS");
+    puts("Trusted DTA eviction, configured directory budget and independent snapshot holds: PASS");
     for(mode=1;mode<=2;mode++) {
         static DTAINFO searches[KPROC_DTAS];
         WORD i;
@@ -354,22 +383,15 @@ int main(void)
         eviction_retire=(WORD)mode;
         CHECK(start(&searches[KPROC_DTAS-1])==EACCDN && !eviction_retire);
         CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
-        for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) {
-            CHECK(search_slot_free(&xfs_searches[i]));
-            CHECK(!xfs_searches[i].process && !xfs_searches[i].proc);
-        }
+        CHECK(!xfs_searches && !search_capacity && !search_count);
         finish();
     }
     puts("Full-cache eviction retirement/destruction closes the pending uncached search before releasing its PROCESS identity: PASS");
     for(mode=1;mode<=2;mode++) {
-        WORD i;
         setup();first_read_retire=(WORD)mode;
         CHECK(start(&b)==EACCDN && !first_read_retire);
         CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
-        for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) {
-            CHECK(search_slot_free(&xfs_searches[i]));
-            CHECK(!xfs_searches[i].process && !xfs_searches[i].proc);
-        }
+        CHECK(!xfs_searches && !search_capacity && !search_count);
         finish();
     }
     puts("Retirement during the first provider read closes its uncached iterator for both live and destroyed PROCESSes: PASS");
@@ -381,8 +403,8 @@ int main(void)
     setup();
     {
         XFS_SEARCH *search=NULL;
-        WORD i;
-        for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) if(xfs_searches[i].process==parent_owner) search=&xfs_searches[i];
+        ULONG i;
+        for(i=0;i<search_capacity;i++) if(xfs_searches[i] && xfs_searches[i]->process==parent_owner) search=xfs_searches[i];
         CHECK(search);search->process=NULL;
         CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
         CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==EACCDN);
@@ -413,10 +435,7 @@ int main(void)
     kproc_files_shutdown();
     CHECK(!shutdown_destroy && !kproc_find(&caller));
     CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
-    {
-        WORD i;
-        for(i=0;i<CONF_XFS_MAX_SEARCHES;i++) CHECK(search_slot_free(&xfs_searches[i]));
-    }
+    CHECK(!xfs_searches && !search_capacity && !search_count);
     finish();
     puts("Shutdown detaches every DTA before a close callback destroys its registered PROCESS; exact iterator and metadata baseline: PASS");
     setup();CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
