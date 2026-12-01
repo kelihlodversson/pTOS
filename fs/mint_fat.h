@@ -5,6 +5,8 @@
 
 struct ptos_xfs_mount;
 const struct ptos_xfs_mount *mint_fat_mount(void);
+LONG mint_fat_check(const fcookie *cookie);
+void mint_fat_retire(WORD drive);
 extern FILESYS fatfs_filesys;
 void fatfs_init(void);
 

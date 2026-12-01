@@ -391,6 +391,7 @@ struct cookie
     char    *lastlookup;    /* last lookup fail cache, must be kmalloc'ed */
     long    nextslot;   /* next free slot in directories */
     ushort  slots;      /* number of VFAT slots */
+    BOOL retired;               /* detached from its media incarnation */
     ushort  unlinked;   /* entry is unlinked */
 };
 
@@ -2436,8 +2437,10 @@ INLINE void
 __closedir (register oDIR *dir)
 {
     if (dir->u)
-        bio.unlock (dir->u);
-
+        bio.unlock(dir->u);
+    dir->u = NULL;
+    dir->info = NULL;
+    dir->cl = -1;
 }
 
 INLINE void
@@ -2803,18 +2806,35 @@ delete_cookie (COOKIE *c)
 }
 
 void
-rel_cookie (COOKIE *c)
+rel_cookie(COOKIE *c)
 {
-    c->links--;
-
-    if (!c->links)
-    {
-        if (c->unlinked)
-        {
-            delete_cookie (c);
+    if (--c->links)
+        return;
+    if (c->retired) {
+        if (c->dir)
+            c_del_cookie(c);
+        else {
+            kfree(c->lastlookup);
+            kfree((char *)c - offsetof(DEVINFO, root));
         }
-    }
+    } else if (c->unlinked)
+        delete_cookie(c);
 }
+
+/* Retired cookies can still have open file and directory owners. Only
+ * release is valid for those objects, even after the drive is remounted. */
+LONG mint_fat_check(const fcookie *fc)
+{
+    COOKIE *c = (COOKIE *)fc->index;
+    if (c->retired || !BPBVALID(fc->dev))
+        return E_CHNG;
+    return xfs_bio_check_media(fc->dev);
+}
+
+#define REQUIRE_MEDIA(fc) do {              \
+    long media = mint_fat_check(fc);         \
+    if (media < 0) return media;             \
+} while (0)
 
 /* Keep the exact directory units held until publication finishes. No I/O
  * or allocation occurs between publishing a destination and deleting its source. */
@@ -3721,45 +3741,24 @@ get_devinfo (const ushort drv, long *err)
 static long _cdecl
 fatfs_root (int drv, fcookie *fc)
 {
-    long r = ENXIO;
-
-    {
-        DEVINFO *a;
-
-        if (drv == 0 || drv == 1)
-        {
-            /* verify that only A or B is active */
-
-            register long check = drv ? 0 : 1;
-
-            if (BPBVALID (check))
-            {
-                // bio.sync_drv (DI (check));
-
-                /* crash bug from ulrich? */
-                /* fatfs_dskchng (check, 1); */
-            }
-        }
-
-        a = get_devinfo (drv, &r);
-        if (a)
-        {
-
-            /* nice, make a fcookie for the kernel */
-
-            fc->fs = &fatfs_filesys;
-            fc->dev = drv;
-            fc->aux = 0;
-            fc->index = (long) RCOOKIE (drv); RCOOKIE (drv)->links++;
-
-            return E_OK;
-        }
-
+    long rc;
+    if (drv < 0 || drv >= NUM_DRIVES)
+        return EDRIVE;
+    if (BPBVALID(drv)) {
+        rc = xfs_bio_check_media(drv);
+        if (rc == E_CHNG)
+            mint_fat_retire(drv);
+        else if (rc < 0)
+            return rc;
     }
-
-    fc->fs = NULL;
-
-    return r;
+    if (!get_devinfo(drv, &rc))
+        return rc;
+    fc->fs = &fatfs_filesys;
+    fc->dev = drv;
+    fc->aux = 0;
+    fc->index = (long)RCOOKIE(drv);
+    RCOOKIE(drv)->links++;
+    return E_OK;
 }
 
 static long _cdecl
@@ -3767,6 +3766,7 @@ fatfs_lookup (fcookie *dir, const char *name, fcookie *fc)
 {
     COOKIE *c = (COOKIE *) dir->index;
 
+    REQUIRE_MEDIA(dir);
     /* 1 - itself */
     if (!*name || (name[0] == '.' && name[1] == '\0'))
     {
@@ -3958,6 +3958,7 @@ fatfs_getxattr (fcookie *fc, XATTR *xattr)
 {
     COOKIE *c = (COOKIE *) fc->index;
 
+    REQUIRE_MEDIA(fc);
     xattr->index    = INDEX (c);
     xattr->dev  = c->dev;
     xattr->rdev = c->rdev;
@@ -4037,6 +4038,7 @@ fatfs_chattr (fcookie *fc, int attrib)
     COOKIE *c = (COOKIE *) fc->index;
     long r = EACCES;
 
+    REQUIRE_MEDIA(fc);
     if (RDONLY (c->dev))
         return EROFS;
 
@@ -4068,6 +4070,7 @@ fatfs_chown (fcookie *fc, int uid, int gid)
 {
     COOKIE *c = (COOKIE *) fc->index;
 
+    REQUIRE_MEDIA(fc);
     if (RDONLY (c->dev))
         return EROFS;
 
@@ -4089,6 +4092,7 @@ fatfs_chmode (fcookie *fc, unsigned mode)
 {
     COOKIE *c = (COOKIE *) fc->index;
 
+    REQUIRE_MEDIA(fc);
     if (RDONLY (c->dev))
         return EROFS;
 
@@ -4150,6 +4154,7 @@ fatfs_mkdir (fcookie *dir, const char *name, unsigned mode)
     COOKIE *new = NULL;
     long r;
 
+    REQUIRE_MEDIA(dir);
     UNUSED (mode);
 
     if (RDONLY (c->dev))
@@ -4246,6 +4251,7 @@ fatfs_rmdir (fcookie *dir, const char *name)
     oDIR cursor;
     long rc;
 
+    REQUIRE_MEDIA(dir);
     if (RDONLY(dir->dev))
         return EROFS;
     if (!*name || is_special_name(name))
@@ -4281,6 +4287,7 @@ fatfs_creat (fcookie *dir, const char *name, unsigned mode, int attrib, fcookie 
     COOKIE *new = NULL;
     long r;
 
+    REQUIRE_MEDIA(dir);
     UNUSED (mode);
 
     if (RDONLY (c->dev))
@@ -4304,6 +4311,7 @@ fatfs_remove (fcookie *dir, const char *name)
     COOKIE *c;
     long rc;
 
+    REQUIRE_MEDIA(dir);
     if (RDONLY(dir->dev))
         return EROFS;
     if (!*name || is_special_name(name))
@@ -4323,6 +4331,7 @@ fatfs_getname (fcookie *root, fcookie *dir, char *pathname, int size)
     const char *d = ((COOKIE *) dir->index)->name;
     long i, j;
 
+    REQUIRE_MEDIA(dir);
     if (size <= 0)
     {
         return EBADARG;
@@ -4377,7 +4386,7 @@ clean_cache_hierachy (COOKIE *parent)
 
         if (c->name)
         {
-            if (c->dir == parent->stcl)
+            if (!c->retired && c->dev == parent->dev && c->dir == parent->stcl)
             {
                 if (c->links)
                     return EACCES;
@@ -4414,6 +4423,8 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
     COOKIE *old;
     long r;
 
+    REQUIRE_MEDIA(olddir);
+    REQUIRE_MEDIA(newdir);
     if (RDONLY (oldd->dev))
         return EROFS;
 
@@ -4640,10 +4651,12 @@ static long _cdecl
 fatfs_opendir (DIR *dirh, int flags)
 {
     COOKIE *c = (COOKIE *) dirh->fc.index;
-    oDIR *dir = kmalloc(sizeof(*dir));
+    oDIR *dir;
     long r;
 
     UNUSED(flags);
+    REQUIRE_MEDIA(&dirh->fc);
+    dir = kmalloc(sizeof(*dir));
     if (!dir)
         return ENOMEM;
     r = __opendir(dir, c->stcl, c->dev);
@@ -4669,6 +4682,7 @@ fatfs_readdir (DIR *dirh, char *nm, int nmlen, fcookie *fc)
     char *longname, *display;
     long slots, rc = E_OK;
 
+    REQUIRE_MEDIA(&dirh->fc);
     if (nmlen <= (int)prefix)
         return ERANGE;
     longname = kmalloc(VFAT_NAMEMAX);
@@ -4703,6 +4717,7 @@ fatfs_readdir (DIR *dirh, char *nm, int nmlen, fcookie *fc)
         unaligned_putl(nm, INDEX(entry));
     strcpy(nm + prefix, display);
 out:
+    __closedir(dir);
     kfree(longname);
     return rc;
 }
@@ -4713,6 +4728,7 @@ fatfs_rewinddir (DIR *dirh)
     COOKIE *c = (COOKIE *)dirh->fc.index;
     oDIR *dir;
 
+    REQUIRE_MEDIA(&dirh->fc);
     memcpy(&dir, dirh->fsstuff, sizeof(dir));
     __closedir(dir);
     dirh->index = 0;
@@ -4738,6 +4754,7 @@ static long _cdecl
 fatfs_pathconf (fcookie *dir, int which)
 {
 
+    REQUIRE_MEDIA(dir);
     switch (which)
     {
         case DP_INQUIRE:    return DP_VOLNAMEMAX;
@@ -4770,6 +4787,7 @@ fatfs_pathconf (fcookie *dir, int which)
 static long _cdecl
 fatfs_dfree (fcookie *dir, long *buf)
 {
+    REQUIRE_MEDIA(dir);
     return DFREE (dir, (unsigned long *)buf);
 }
 
@@ -4780,6 +4798,7 @@ fatfs_writelabel (fcookie *dir, const char *name)
     long index = 0;
     long r;
 
+    REQUIRE_MEDIA(dir);
     if (RDONLY (dir->dev))
         return EROFS;
 
@@ -4874,6 +4893,7 @@ fatfs_readlabel (fcookie *dir, char *name, int namelen)
     /* set up empty label */
     *name = '\0';
 
+    REQUIRE_MEDIA(dir);
     r = __opendir (&odir, RCOOKIE (dir->dev)->stcl, dir->dev);
     if (r < 0) return r;
     while ((r = __SEEKDIR (&odir, index++, READ)) == E_OK)
@@ -4928,6 +4948,7 @@ fatfs_symlink (fcookie *dir, const char *name, const char *to)
     ushort linklen;
     long r;
 
+    REQUIRE_MEDIA(dir);
     if (!SLNK (dir->dev))
         return ENOSYS;
 
@@ -4982,6 +5003,7 @@ fatfs_readlink (fcookie *file, char *buf, int len)
     ushort linklen;
     long r;
 
+    REQUIRE_MEDIA(file);
     if (c->info.attr != FA_SYMLINK)
     {
         return EACCES;  /* EINVAL on HP-UX */
@@ -5029,48 +5051,44 @@ fatfs_readlink (fcookie *file, char *buf, int len)
     return r;
 }
 
+void mint_fat_retire(WORD drv)
+{
+    COOKIE *root;
+    unsigned i;
+    if (drv < 0 || drv >= NUM_DRIVES || !BPBVALID(drv))
+        return;
+    xfs_bio_media_lost(drv);
+    if (FAT32infu(drv))
+        bio.rel_resident(FAT32infu(drv));
+    bio.free_di(DI(drv));
+    root = RCOOKIE(drv);
+    BPBVALID(drv) = INVALID;
+    BPB(drv) = NULL;
+    for (i = 0; i < COOKIE_CACHE; i++) {
+        COOKIE *c = &cookies[i];
+        if (!c->name || c->retired || c->dev != drv)
+            continue;
+        c_hash_remove(c);
+        c->retired = TRUE;
+        if (!c->links)
+            c_del_cookie(c);
+    }
+    root->retired = TRUE;
+    root->links++;
+    rel_cookie(root);
+}
+
 static long _cdecl
 fatfs_dskchng (int drv, int mode)
 {
-    long change = 1;
-
-    if (mode == 0)
-    {
-        change = BIO_DSKCHNG (DI (drv));
-    }
-
-    if (change == 0)
-    {
-        /* no change */
-        return change;
-    }
-
-    /* invalid all cookies */
-    {
-        register long i;
-        for (i = 0; i < COOKIE_CACHE; i++)
-        {
-            register COOKIE *c = &(cookies[i]);
-            if (c->dev == drv)
-            {
-                if (c->name)
-                {
-                    c_del_cookie (c);
-                }
-            }
-        }
-    }
-
-    /* free the DI (also invalidate cache units) */
-    bio.free_di (DI (drv));
-
-    /* invalidate the BPB */
-    BPBVALID (drv) = INVALID;
-
-    /* free the dynamically allocated memory */
-    kfree (BPB (drv)); BPB (drv) = NULL;
-
-    return change;
+    long rc;
+    if (drv < 0 || drv >= NUM_DRIVES || !BPBVALID(drv))
+        return 0;
+    rc = mode ? E_CHNG : xfs_bio_check_media(drv);
+    if (rc != E_CHNG)
+        return rc;
+    mint_fat_retire(drv);
+    return 1;
 }
 
 static long _cdecl
@@ -5088,6 +5106,7 @@ fatfs_dupcookie (fcookie *dst, fcookie *src)
 {
     register COOKIE *c = (COOKIE *) src->index;
 
+    REQUIRE_MEDIA(src);
     c->links++;
     *dst = *src;
 
@@ -5118,7 +5137,7 @@ fatfs_unmount (int drv)
     if (RCOOKIE(drv)->links)
         return EACCES;
     for (i = 0; i < COOKIE_CACHE; i++)
-        if (cookies[i].dev == drv && cookies[i].links)
+        if (!cookies[i].retired && cookies[i].dev == drv && cookies[i].links)
             return EACCES;
     if (FAT32(drv))
         upd_fat32info(drv);
@@ -5142,7 +5161,7 @@ fatfs_unmount (int drv)
         for (i = 0; i < COOKIE_CACHE; i++)
         {
             register COOKIE *c = &(cookies[i]);
-            if (c->dev == drv)
+            if (!c->retired && c->dev == drv)
             {
                 if (c->name)
                 {
@@ -5382,6 +5401,7 @@ fatfs_open (FILEPTR *f)
     COOKIE *c = (COOKIE *) f->fc.index;
     FILE *ptr;
 
+    REQUIRE_MEDIA(&f->fc);
     if (c->open && denyshare (c->open, f))
     {
         return EACCES;
@@ -5451,6 +5471,7 @@ fatfs_write (FILEPTR *f, const char *buf, long bytes)
 {
     union { const char *cc; char *c; } bufptr; bufptr.cc = buf;
 
+    REQUIRE_MEDIA(&f->fc);
     if ((((FILE *) f->devinfo)->mode & O_RWMODE) == O_RDONLY)
     {
         return EACCES;
@@ -5464,6 +5485,7 @@ fatfs_read (FILEPTR *f, char *buf, long bytes)
 {
     COOKIE *c = (COOKIE *) f->fc.index;
 
+    REQUIRE_MEDIA(&f->fc);
     if (c->info.attr & FA_DIR)
         return EISDIR;
 
@@ -5482,6 +5504,7 @@ fatfs_lseek (FILEPTR *f, long where, int whence)
     register FILE *ptr = (FILE *) f->devinfo;
     long oldfpos;
 
+    REQUIRE_MEDIA(&f->fc);
     switch (whence)
     {
         case SEEK_SET:              break;
@@ -5560,6 +5583,7 @@ fatfs_datime (FILEPTR *f, ushort *time, int rwflag)
     COOKIE *c = (COOKIE *) f->fc.index;
     register FILE *ptr = (FILE *) f->devinfo;
 
+    REQUIRE_MEDIA(&f->fc);
     if (rwflag)
     {
         /* set the date/time */
@@ -5630,8 +5654,6 @@ fatfs_close (FILEPTR *f, int pid)
         rel_cookie (c);
     }
 
-    bio_SYNC_DRV ((&bio), DI (c->dev));
-
     return E_OK;
 }
 
@@ -5654,6 +5676,7 @@ static long _cdecl fatfs_clone_dir(DIR *target, const DIR *source)
             return rc;
         }
     }
+    __closedir(to);
     target->index = source->index;
     return E_OK;
 }
@@ -5662,6 +5685,7 @@ static long _cdecl fatfs_backing_size(const FILEPTR *fp, ULONG *size)
 {
     COOKIE *c = (COOKIE *)fp->fc.index;
 
+    REQUIRE_MEDIA(&fp->fc);
     if ((fp->flags & O_RWMODE) == O_WRONLY)
         return EACCES;
     if (c->info.attr & (FA_DIR | FA_LABEL) || c->info.attr == FA_SYMLINK)

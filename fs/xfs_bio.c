@@ -136,6 +136,13 @@ static BOOL fits(const DI *di, ulong sector, ulong bytes)
     return count <= di->size - (sector << di->lshift);
 }
 
+LONG xfs_bio_check_media(WORD drive)
+{
+    if (drive < 0 || drive >= BLKDEVNUM || !devices[drive].acquired)
+        return EUNDEV;
+    return check_media(&devices[drive].di);
+}
+
 BIO_CALLBACK(long, disk_transfer, (DI *di, ushort write, void *p, ulong size, ulong sector))
 {
     BIO_DEVICE *dev = (BIO_DEVICE *)di;
