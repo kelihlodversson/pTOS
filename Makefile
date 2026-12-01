@@ -400,6 +400,11 @@ ifdef BUILD_TOOLCHAIN_IS_ELF
 LTO_LDPREFIX = LTO_REAL_AS=$(CROSS_COMPILE)as
 LTOFLAGS_LD = -B$(CURDIR)/tools/lto-as/
 endif
+# The 256 KiB Amiga process-address-space ROM needs cross-partition size
+# optimization. Use one LTO partition for its final link.
+ifeq ($(CONF_AMIGA_HIGHER_HALF)$(CONF_WITH_PROCESS_ASPACES),yy)
+LTOFLAGS_LD += -flto-partition=one
+endif
 endif
 
 CFLAGS = $(MULTILIBFLAGS) $(TOOLCHAIN_CFLAGS) $(CSTANDARD) $(OPTFLAGS) $(LTOFLAGS) \
