@@ -1515,7 +1515,7 @@ static LONG xfs_read_or_rewind(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit,
                                void *data, BOOL extended)
 {
     XFS_SEARCH *slot=xfs_directory_handle(handle);
-    XFS_DISK_FAILURE failure;
+    XFS_DISK_FAILURE failure = {0};
     LONG rc;
 
     if (!slot || !slot->iterator.owned)
