@@ -22,6 +22,10 @@
 #include "../../include/threadcalls.h"
 #include "../../include/mman.h"
 
+/* Several staged PRGs share the legacy TPA window. This probe uses small
+ * local objects and can start with an 8 KiB stack in a smaller allocation. */
+long _stksize = 8L * 1024;
+
 static void probe_tail(char *tail,char role,struct shared_vm_probe *probe)
 {
     uintptr_t address=(uintptr_t)probe;unsigned i;
