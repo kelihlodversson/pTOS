@@ -8,12 +8,9 @@
 #include "xfs_bio_disk.h"
 #include "gemerror.h"
 #include "string.h"
-#include "kheap.h"
 #include "biosext.h"
 #include "fs.h"
-#if !CONF_WITH_KHEAP
-#include "mem.h"
-#endif
+#include "xfs_buffer.h"
 
 /* Drivers use stack arguments on m68k, even inside a fastcall kernel. */
 #if CONF_WITH_MFASTCALL
@@ -50,27 +47,6 @@ static BIO_DEVICE devices[BLKDEVNUM];
 static CACHE_ENTRY *cache;     /* most recently used first */
 static ULONG used;
 
-static void *cache_alloc(ULONG size)
-{
-#if CONF_WITH_KHEAP
-    return kalloc(size);
-#else
-    void *p = xmxalloc(size, MX_PREFTTRAM);
-    if (p)
-        set_owner(p, NULL);
-    return p;
-#endif
-}
-
-static void cache_free(void *p)
-{
-#if CONF_WITH_KHEAP
-    kfree(p);
-#else
-    xmfree(p);
-#endif
-}
-
 static BOOL retained(const CACHE_ENTRY *e)
 {
     return e->residents || e->unit.lock || e->unit.io_pending;
@@ -81,7 +57,7 @@ static void discard(CACHE_ENTRY **link)
     CACHE_ENTRY *e = *link;
     *link = e->next;
     used -= sizeof(*e) + e->unit.size;
-    cache_free(e);
+    xfs_buffer_free(e);
 }
 
 static void sweep(DI *di)
@@ -384,7 +360,7 @@ static UNIT *load(DI *di, ulong sector, ulong size, BOOL read)
         discard(link);
     }
     allocation = sizeof(*e) + size;
-    while (used > CACHE_BYTES - allocation || !(e = cache_alloc(allocation))) {
+    while (used > CACHE_BYTES - allocation || !(e = xfs_buffer_alloc(allocation))) {
         rc = evict();
         if (rc < 0) {
             dev->error = rc;

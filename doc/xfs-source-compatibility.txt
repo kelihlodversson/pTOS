@@ -9,10 +9,11 @@ owns a native FILEPTR. FAT keeps its native OFD and mapping support.
 Disabling XFS leaves the direct GEMDOS-to-FAT path for small ROM profiles.
 
 XFS is available on MMU and non-MMU builds. Open descriptions, directory
-owners and driver allocations use the kernel heap where available.
-Otherwise they share the BDOS kernel pool. Its 128-byte payload per
-allocation is checked at compile time and exhaustion is reported to the
-caller.
+owners, driver allocations and BIO buffers use the kernel heap where
+available. On other builds, fixed-size open and directory owners use the
+128-byte BDOS kernel pool. Driver kmalloc and BIO use variable-sized
+GEMDOS memory with kernel ownership so that buffers can outlive the caller.
+Zero, unrepresentable or unsatisfiable allocation requests return NULL.
 
 Source contract
 ---------------

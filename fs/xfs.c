@@ -13,6 +13,7 @@
 #include "mem.h"
 #include "string.h"
 #include "xfs_disk.h"
+#include "xfs_buffer.h"
 
 /* One independently owned cookie per directory owner. The search's cookie
  * keeps its native cursor in that DIR. */
@@ -60,6 +61,17 @@ void ptos_xfs_free(void *address)
 #endif
 }
 
+/* These are also the C targets of the m68k stack-ABI veneers. */
+void *ptos_xfs_kmalloc(ulong bytes)
+{
+    return xfs_buffer_alloc(bytes);
+}
+
+void ptos_xfs_kfree(void *buffer)
+{
+    xfs_buffer_free(buffer);
+}
+
 FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT init)
 {
     static struct kerinfo services = {
@@ -71,8 +83,8 @@ FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT init)
         .kmalloc = ptos_xfs_cdecl_kmalloc,
         .kfree = ptos_xfs_cdecl_kfree
 #else
-        .kmalloc = ptos_xfs_alloc,
-        .kfree = ptos_xfs_free
+        .kmalloc = ptos_xfs_kmalloc,
+        .kfree = ptos_xfs_kfree
 #endif
     };
 

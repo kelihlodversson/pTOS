@@ -398,7 +398,7 @@ static const struct ptos_xfs_extensions test_extensions = {
 
 static FILESYS * _cdecl test_init(struct kerinfo *kernel)
 {
-    void *probe = kernel->kmalloc(16);
+    void *probe = kernel->kmalloc(1024);  /* Larger than a GEMDOS OSM block. */
 
     if (!probe)
         return NULL;

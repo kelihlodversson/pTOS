@@ -124,6 +124,8 @@ LONG xfs_ioctl(XFS_FILE *, UWORD, void *, ULONG);
 LONG xfs_ioctl_spec(const XFS_FILE *, UWORD, XFS_IOCTL_SPEC *);
 
 FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT);
+void *ptos_xfs_kmalloc(ulong);
+void ptos_xfs_kfree(void *);
 void *ptos_xfs_alloc(ulong);
 void ptos_xfs_free(void *);
 fcookie *ptos_xfs_dir_cookie(const XFS_DIRREF *);
