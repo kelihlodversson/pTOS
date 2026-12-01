@@ -39,8 +39,8 @@ static FILESYS model_fs, second_fs;
 static struct ptos_xfs_mount model_mount, second_mount;
 static UWORD second_attr = FA_SUBDIR | FA_HIDDEN;
 static const char *absolute_target = "/TARGET\\A";
-const struct ptos_xfs_mount *fat_xfs_backend(void) { return &model_mount; }
-WORD ckdrv(int drive, BOOL checkrem) { CHECK(checkrem); return drive; }
+const struct ptos_xfs_mount *mint_fat_mount(void) { return &model_mount; }
+LONG mint_fat_check(const fcookie *cookie) { CHECK(cookie->fs); return E_OK; }
 
 void *kalloc(ULONG size)
 {

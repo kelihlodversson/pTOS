@@ -623,6 +623,13 @@ LONG blkdev_rwabs(WORD rw, UBYTE *buf, WORD cnt, WORD recnr, WORD dev, LONG lrec
     do {
         /* split the transfer to 15-bit count blocks (lowlevel functions take WORD count) */
         WORD scount = (lcount > CNTMAX) ? CNTMAX : lcount;
+#if CONF_WITH_XFS_BIO
+        if (unit < NUMFLOPPIES) {
+            retval = xfs_bio_raw_access(unit, lrecnr, scount, (rw & RW_WRITE) != 0);
+            if (retval < 0)
+                return retval;
+        }
+#endif
         do {        /* outer loop retries if critical event handler says we should */
             retries = retry_count;
             do {    /* inner loop automatically retries */
@@ -859,6 +866,10 @@ LONG blkdev_getbpb(WORD dev)
         return 0L;
     }
     bdev->bpb.numcl = tmp;
+#if CONF_WITH_XFS_BIO
+    if (unit < NUMFLOPPIES)
+        bdev->size = (ULONG)getiword(b->sec) * (recsiz / SECTOR_SIZE);
+#endif
 
     /*
      * check for FAT12 or FAT16: according to Microsoft (who originated
@@ -972,7 +983,7 @@ LONG blkdev_avail(WORD dev)
 }
 
 #if CONF_WITH_XFS_BIO
-LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *out)
+LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 {
     const BLKDEV *partition;
     const UNIT *disk;
@@ -980,10 +991,25 @@ LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *out)
     if (drive < 0 || drive >= BLKDEVNUM)
         return EDRIVE;
     partition = &blkdev[drive];
-    if (!(partition->flags & DEVICE_VALID) || partition->unit < NUMFLOPPIES ||
-        partition->unit >= UNITSNUM)
+    if (!(partition->flags & DEVICE_VALID) || partition->unit >= UNITSNUM)
         return EUNDEV;
     disk = &units[partition->unit];
+    if (partition->unit < NUMFLOPPIES) {
+        /* Only acquisition probes media. The overlap checks run from
+         * Getbpb and must never themselves issue a sector read. */
+        if (probe && !blkdev_getbpb(drive))
+            return ESECNF;
+        if (!disk->valid || !partition->size || !partition->geometry.spt ||
+            !partition->geometry.sides)
+            return ESECNF;
+        out->unit = partition->unit;
+        out->start = 0;
+        out->sectors = partition->size;
+        out->sector_size = SECTOR_SIZE;
+        out->removable = TRUE;
+        memset(out->id, 0, sizeof(out->id));
+        return E_OK;
+    }
     if (!disk->valid || disk->psshift < 9 || disk->psshift > 16 ||
         !disk->size || partition->start >= disk->size)
         return ESECNF;

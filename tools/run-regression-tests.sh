@@ -460,14 +460,43 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
 # data_file_ok: after QEMU has gone, SHUTDOWN.DAT (shutdown_prog.c) must be on
 # the disk, 512 bytes, byte i being i * 7 + 3
 data_file_ok() {
-    python3 - "$disk" "$disk_image" <<'PY'
-import os, subprocess, sys
+    python3 - "$disk" "$disk_image" "${1:-}" <<'PY'
+import os, shutil, struct, subprocess, sys, tempfile
 if sys.argv[2]:
-    try:
-        data = subprocess.check_output(["mtype", "-i", sys.argv[2] + "@@1048576",
-                                        "::SHUTDOWN.DAT"], stderr=subprocess.DEVNULL)
-    except subprocess.CalledProcessError:
-        sys.exit(1)
+    image = sys.argv[2]
+    base = 1048576  # mkhdisk.sh creates a FAT16 partition here
+    with tempfile.TemporaryDirectory() as work:
+        if sys.argv[3] == "restarted":
+            # QEMU was stopped during the second boot. AUTO may have written
+            # again. Older mtools rejects the valid FAT16 dirty marker in
+            # entry 1. Normalize just that bit on an inspection copy, keeping
+            # every other mtools check and the original evidence intact.
+            copy = os.path.join(work, "reboot.img")
+            shutil.copyfile(image, copy)
+            image = copy
+            with open(copy, "r+b") as disk:
+                disk.seek(base)
+                bpb = disk.read(64)
+                sector, reserved = struct.unpack_from("<H x H", bpb, 11)
+                copies, fat_size = bpb[16], struct.unpack_from("<H", bpb, 22)[0]
+                if sector != 512 or not reserved or copies != 2 or not fat_size:
+                    sys.exit(1)
+                markers = []
+                for i in range(copies):
+                    pos = base + (reserved + i * fat_size) * sector + 2
+                    disk.seek(pos)
+                    marker = disk.read(2)
+                    markers.append(marker)
+                    if marker == b"\xff\x7f":
+                        disk.seek(pos)
+                        disk.write(b"\xff\xff")
+                if markers[0] != markers[1] or markers[0] not in (b"\xff\xff", b"\xff\x7f"):
+                    sys.exit(1)
+        try:
+            data = subprocess.check_output(["mtype", "-i", image + "@@1048576",
+                                            "::SHUTDOWN.DAT"])
+        except subprocess.CalledProcessError:
+            sys.exit(1)
 else:
     d = sys.argv[1]
     names = {n.upper(): n for n in os.listdir(d)}
@@ -538,7 +567,7 @@ reboot_run() {
         return
     fi
     stop_vm
-    if data_file_ok; then
+    if data_file_ok restarted; then
         record "shutdown ($1)" PASS
     else
         record "shutdown ($1)" FAIL "the file left open was not on the disk"

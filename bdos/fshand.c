@@ -16,6 +16,9 @@
 #include "emutos.h"
 #include "fs.h"
 #include "gemerror.h"
+#if CONF_WITH_XFS
+#include "xfs.h"
+#endif
 #if CONF_WITH_USER_ASPACE
 #include "kproc.h"
 #endif
@@ -141,15 +144,6 @@ long xdup(WORD h)
     if (fs_handle_lookup(h, &source) != E_OK)
         return EIHNDL;
 
-#if CONF_WITH_XFS
-    /*
-     * Legacy Fdup creates a second numbered slot. A XFS cookie has one
-     * cursor and one final-release owner, so only a binding that shares
-     * the original slot can duplicate it.
-     */
-    if (source.slot && source.slot->f_xfs)
-        return EIHNDL;
-#endif
     for (i = 0; i < OPNFILES; i++)      /* find the first free handle */
         if (!sft[i].f_own)
             break;
@@ -160,13 +154,18 @@ long xdup(WORD h)
 #if CONF_WITH_USER_ASPACE
     if (!fs_sft_claim(i)) return ENHNDL;
 #endif
+#if CONF_WITH_XFS
+    if (source.slot && source.slot->f_xfs && !xfs_hold_file(source.slot->f_xfs))
+        return ENHNDL;
+    sft[i].f_xfs = source.slot ? source.slot->f_xfs : NULL;
+#if CONF_WITH_USER_ASPACE
+    sft[i].f_open_mode = source.slot ? source.slot->f_open_mode : 0;
+#endif
+#endif
     sft[i].f_own = run;
 
     sft[i].f_bios = source.bios;
     sft[i].f_ofd = source.slot ? source.slot->f_ofd : NULL;
-#if CONF_WITH_XFS
-    sft[i].f_xfs = 0;   /* pluggable handles are rejected above */
-#endif
 
     sft[i].f_use = 1;
 

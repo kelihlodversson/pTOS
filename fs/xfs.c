@@ -451,11 +451,23 @@ LONG xfs_clone_directory(const XFS_DIRREF *source, XFS_DIRREF *out)
     return E_OK;
 }
 
+BOOL xfs_hold_file(XFS_FILE *description)
+{
+    if (description->fp.links <= 0 || description->fp.links == INT16_MAX)
+        return FALSE;
+    description->fp.links++;
+    return TRUE;
+}
+
 LONG xfs_close_file(XFS_FILE *description)
 {
     FILEPTR *file = &description->fp;
     LONG rc, released;
 
+    if (file->links > 1) {
+        file->links--;
+        return E_OK;
+    }
     file->links = 0;
 #if CONF_WITH_KPROC
     rc = xfs_result(file->dev->close(file, run ? kproc_pid(run) : 0));
@@ -595,7 +607,7 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
         if (!mount->driver->getdev)
             return EINVFN;
     }
-    if (xfs_flags(mount) & PTOS_XFS_LEGACY_OPEN)
+    if (xfs_flags(mount) & (PTOS_XFS_LEGACY_OPEN | PTOS_XFS_DOS_OPEN_BITS))
         mode &= VALID_FOPEN_BITS;
     else if ((mode & ~(MODE_FAC | XFS_DENY_NONE)) || (mode & MODE_FAC) > RW_MODE)
         return EINVFN;
@@ -630,8 +642,20 @@ LONG xfs_read_at(const XFS_FILE *description, ULONG offset, void *buffer, LONG l
 
     if (len < 0 || (ULONG)len > UINT32_MAX - offset)
         return ERANGE;
+    if (!XFS_HAS(ext, read_at) || !ext->read_at)
+        return EOPNOTSUPP;
     result = ext->read_at(&description->fp, offset, buffer, len);
     return result > len ? EGENRL : xfs_result(result);
+}
+
+void xfs_backing_key(const XFS_FILE *description, const void **identity, UQUAD *generation)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+
+    *identity = NULL;
+    *generation = 0;
+    if (XFS_HAS(ext, backing_key) && ext->backing_key)
+        ext->backing_key(&description->fp, identity, generation);
 }
 
 LONG xfs_read(XFS_FILE *description, LONG len, UBYTE *buf)

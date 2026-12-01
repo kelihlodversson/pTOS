@@ -51,6 +51,7 @@
 #include "../../../bdos/kproc.h"
 #include "../../../bdos/kthread_context.h"
 #include "../../../bdos/fs.h"
+#include "../../../bdos/fileback.h"
 #include "../../../bdos/console.h"
 #include "../../../bdos/mem.h"
 #include "../../../bdos/kthread.h"
@@ -292,7 +293,9 @@ typedef struct {
  * that inherits and fails to give one back shows up here, which the allocator
  * counters cannot see. */
 #if CONF_WITH_XFS
-#include "../../../fs/xfs_namespace.h"
+#include "../../../fs/xfs.h"
+#include "../../../fs/mint_fat.h"
+#include "xfs_bio_disk.h"
 #endif
 static ULONG dir_refs(void)
 {
@@ -324,6 +327,13 @@ static void settle_scheduler(void)
 
 static void snap(SNAP *s)
 {
+#if CONF_WITH_XFS
+    /* Compare allocator ownership after returning evictable filesystem
+     * data. Pinned sectors and live cookies remain in both snapshots. */
+    CHECK(xfs_bio_sync_all() == E_OK, "filesystem cache writeback before accounting");
+    xfs_bio_reclaim();
+    mint_fat_reclaim();
+#endif
     s->dir_refs = dir_refs();
     s->pmem_free = pmem_free_bytes();
     s->pmem_bad = x86_64_pmem_bad_frees();
@@ -5454,8 +5464,8 @@ static void test_file_mmap(void)
     KASPACE_LEASE *cow_lease = NULL;
     SNAP snapshot;
     UQUAD pa, pb, pc;
-    DMD *media = NULL;
-    CLNO head = 0;
+    FILE_BACKING *fault_backing = NULL;
+    LONG space[4], after_write = -1, with_replacement = -1, file_clusters = 0;
     long fd = -1, fresh = -1;
     int i, before = failures;
 
@@ -5476,7 +5486,12 @@ static void test_file_mmap(void)
         if (DISK_CALL(xwrite(fd, sizeof(block), block)) != sizeof(block)) break;
     }
     CHECK(i == 257, "write patterned file mapping fixture");
-    media = getofd(fd)->o_dmd; head = getofd(fd)->o_dfd->o_strtcl;
+    if (DISK_CALL(xgetfree(space, 3)) == E_OK && space[2] > 0 && space[3] > 0) {
+        LONG cluster_size = space[2] * space[3];
+        after_write = space[0];
+        file_clusters = (257 * sizeof(block) + cluster_size - 1) / cluster_size;
+    }
+    CHECK(after_write >= 0 && file_clusters > 0, "account fixture cluster allocation");
     as = kproc_user_aspace(a); bs = kproc_user_aspace(b); cs = kproc_user_aspace(c);
     CHECK(kproc_mmap(a, 0, 5 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0) == PTOS_MMAP_BASE &&
           kproc_mmap(b, 0, 5 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0) == PTOS_MMAP_BASE,
@@ -5501,7 +5516,8 @@ static void test_file_mmap(void)
           "clean pages share physical backing by identity and offset");
     CHECK(DISK_CALL(xlseek(0, fd, 1)) == 257 * 64 &&
           kproc_user_access(b, PTOS_MMAP_BASE, 1, TRUE), "fault preserves file position and logical write access");
-    getofd(fd)->o_dfd->o_flag |= O_MEDIA_LOST;
+    CHECK(fileback_get(fd, &fault_backing) == E_OK, "retain selected backing for read failure");
+    fileback_test_fail_reads(fault_backing);
     CHECK(kproc_demand_page(a,PTOS_MMAP_BASE+PAGE,0)==3 &&
           !aspace_translate(as,PTOS_MMAP_BASE+PAGE,NULL,NULL) &&
           aspace_file_pages()==1 && aspace_file_references()==2,
@@ -5510,7 +5526,9 @@ static void test_file_mmap(void)
           !aspace_translate(bs, PTOS_MMAP_BASE + PAGE, NULL, NULL) &&
           aspace_file_pages() == 1 && aspace_file_references() == 2,
           "backing I/O error leaves no partial mapping, page or cache reference");
-    getofd(fd)->o_dfd->o_flag &= ~O_MEDIA_LOST;
+    fileback_test_fail_reads(NULL);
+    fileback_put(fault_backing);
+    fault_backing = NULL;
     lease_space = kproc_test_retain_active(a);
     CHECK(kaspace_lease_acquire(lease_space, PTOS_MMAP_BASE, PAGE,
           ASPACE_PROT_USER, &cow_lease) == E_OK && kaspace_lease_seal(&cow_lease, 1),
@@ -5550,7 +5568,7 @@ static void test_file_mmap(void)
     run = parent;
     CHECK(aspace_copy_from_user(cs, &readback, PTOS_MMAP_BASE, 1) && readback == 'X', "kernel COW preserves peer");
     CHECK(DISK_CALL(xunlink(path)) == 0 && kdos_fclose(fd) == 0, "unlink and close while mapped"); fd = -1;
-    CHECK(DISK_CALL(getrealcl(head, media)) != FREECLUSTER &&
+    CHECK(DISK_CALL(xgetfree(space, 3)) == E_OK && space[0] == after_write &&
           kproc_demand_page(b, PTOS_MMAP_BASE + 4 * PAGE, 0) == 1 &&
           aspace_copy_from_user(bs, &readback, PTOS_MMAP_BASE + 4 * PAGE, 1) && readback == 'E' &&
           aspace_copy_from_user(bs, &readback, PTOS_MMAP_BASE + 4 * PAGE + 64, 1) && !readback,
@@ -5561,6 +5579,9 @@ static void test_file_mmap(void)
           "middle unmap preserves backing offsets and references");
     fresh = DISK_CALL(xcreat(path, 0));
     CHECK(fresh >= NUMSTD && DISK_CALL(xwrite(fresh, 1, &value)) == 1, "recreate mapped pathname");
+    if (DISK_CALL(xgetfree(space, 3)) == E_OK)
+        with_replacement = space[0];
+    CHECK(with_replacement == after_write - 1, "replacement owns a separate cluster");
     retained = kproc_test_retain_active(a);
     CHECK(retained != NULL, "retain file mapping space independently");
     peer=new_basepage();
@@ -5597,10 +5618,12 @@ static void test_file_mmap(void)
               kaspace_mmap(retained)->bytes == PAGE &&
               !aspace_translate(kaspace_backend(retained), PTOS_MMAP_BASE, NULL, NULL) &&
               !aspace_translate(bs, PTOS_MMAP_BASE, NULL, NULL) && !aspace_file_pages() &&
-              DISK_CALL(getrealcl(head, media)) == FREECLUSTER,
+              DISK_CALL(xgetfree(space, 3)) == E_OK && space[0] == with_replacement + file_clusters,
               "shutdown releases file views in both retained and process-owned spaces");
     }
 done:
+    fileback_test_fail_reads(NULL);
+    fileback_put(fault_backing);
     run = parent;
     proc_clone_release(&retained_consumer);
     free_mapping_process(peer);
@@ -5610,7 +5633,9 @@ done:
     if (fd >= NUMSTD) kdos_fclose(fd);
     free_mapping_process(a); free_mapping_process(b); free_mapping_process(c);
     CHECK(aspace_file_pages() == 0 && aspace_file_references() == 0, "last mapping frees cached file pages");
-    if (head) CHECK(DISK_CALL(getrealcl(head, media)) == FREECLUSTER, "last mapping reference releases unlinked cluster chain");
+    if (with_replacement >= 0)
+        CHECK(DISK_CALL(xgetfree(space, 3)) == E_OK && space[0] == with_replacement + file_clusters,
+              "last mapping reference releases the entire unlinked chain exactly once");
     if (fresh >= NUMSTD) kdos_fclose(fresh);
     DISK_CALL(xunlink(path));
     same(&snapshot, "file-backed private mappings");
@@ -5716,9 +5741,15 @@ static void test_unlinked_backing(void)
     static char path[] = "C:\\UNLINK.TMP";
     static char original[64];
     static char replacement[] = "new";
+#if CONF_WITH_XFS
+    FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
+    FS_HANDLE file, retained;
+    LONG space[4], while_held = -1;
+#else
     OFD *pin = NULL;
     DMD *dm = NULL;
     CLNO head = 0;
+#endif
     long first = -1, second = -1, fresh = -1, rc;
     int i, before = failures;
     char readback[8];
@@ -5733,24 +5764,52 @@ static void test_unlinked_backing(void)
     second = DISK_CALL(xopen(path, 0));
     CHECK(second >= NUMSTD, "independent open before unlink");
     if (second < NUMSTD) goto done;
+#if CONF_WITH_XFS
+    if (fs_handle_lookup(first, &file) < 0 || fs_reference_pin(&file, &pin) < 0) {
+        CHECK(FALSE, "pin open XFS description before unlink");
+        goto done;
+    }
+#else
     if (!ofd_hold(getofd(first))) {
         CHECK(FALSE, "backing reference retains open object"); goto done;
     }
     pin = getofd(first);
     head = pin->o_dfd->o_strtcl; dm = pin->o_dmd;
     CHECK(getofd(second)->o_dfd == pin->o_dfd, "opens share one backing identity");
+#endif
     CHECK(DISK_CALL(xunlink(path)) == E_OK, "unlink while handles and backing pin remain");
     CHECK(DISK_CALL(xopen(path, 0)) == EFILNF, "unlinked name disappears immediately");
     fresh = DISK_CALL(xcreat(path, 0));
     CHECK(fresh >= NUMSTD, "reuse deleted name while old object lives");
     if (fresh < NUMSTD) goto done;
+#if !CONF_WITH_XFS
     CHECK(getofd(fresh)->o_dfd != pin->o_dfd, "reused slot creates a new file identity");
+#endif
     CHECK(DISK_CALL(xwrite(fresh, 3, replacement)) == 3, "write replacement contents");
     CHECK(DISK_CALL(xlseek(0, second, 0)) == 0 &&
           DISK_CALL(xread(second, sizeof(readback), readback)) == sizeof(readback) &&
           readback[0] == 'A' && readback[7] == 'A', "old handle still reads old contents");
     CHECK(kdos_fclose(first) == E_OK, "close first handle while backing pinned"); first = -1;
     CHECK(kdos_fclose(second) == E_OK, "close final handle while backing pinned"); second = -1;
+#if CONF_WITH_XFS
+    if (fs_reference_lookup(&pin, &retained) == E_OK) {
+        CHECK(DISK_CALL(xfs_seek(retained.slot->f_xfs, 0, 2)) == 129 * sizeof(original) &&
+              DISK_CALL(xfs_write(retained.slot->f_xfs, 1, (const UBYTE *)replacement)) == 1,
+              "unlinked file still owns writable storage after last descriptor close");
+        CHECK(DISK_CALL(xfs_seek(retained.slot->f_xfs, 0, 0)) == E_OK &&
+              DISK_CALL(xfs_read(retained.slot->f_xfs, sizeof(readback), (UBYTE *)readback)) == sizeof(readback) &&
+              !memcmp(readback, original, sizeof(readback)), "retained XFS file reads its original bytes");
+    } else CHECK(FALSE, "resolve held XFS file after final public close");
+    if (DISK_CALL(xgetfree(space, 3)) == E_OK)
+        while_held = space[0];
+    rc = fs_reference_unpin(&pin);
+    CHECK(rc == E_OK && fs_reference_lookup(&pin, &retained) == EIHNDL,
+          "final XFS reference release consumes the original file");
+    CHECK(while_held >= 0 && DISK_CALL(xgetfree(space, 3)) == E_OK &&
+          space[2] > 0 && space[3] > 0 &&
+          space[0] - while_held == (LONG)((129 * sizeof(original) + space[2] * space[3]) / (space[2] * space[3])),
+          "final XFS release returns exactly the clusters owned by the unlinked file");
+#else
     CHECK(pin->o_refs == 1 && DISK_CALL(getrealcl(head, dm)) != FREECLUSTER,
           "cluster chain survives final handle close");
     CHECK(DISK_CALL(ixlseek(pin, pin->o_dfd->o_fileln)) >= 0 &&
@@ -5767,6 +5826,7 @@ static void test_unlinked_backing(void)
     CHECK(rc == E_OK, "release final in-memory reference");
     if (rc == E_OK) pin = NULL;
     CHECK(DISK_CALL(getrealcl(head, dm)) == FREECLUSTER, "last reference reclaims old cluster chain");
+#endif
     CHECK(kdos_fclose(fresh) == E_OK, "close replacement"); fresh = -1;
     fresh = DISK_CALL(xopen(path, 0));
     CHECK(fresh >= NUMSTD && DISK_CALL(xlseek(0, fresh, 2)) == 3 &&
@@ -5777,7 +5837,11 @@ done:
     if (first >= NUMSTD) kdos_fclose(first);
     if (second >= NUMSTD) kdos_fclose(second);
     if (fresh >= NUMSTD) kdos_fclose(fresh);
+#if CONF_WITH_XFS
+    if (pin.owned) fs_reference_unpin(&pin);
+#else
     if (pin) DISK_CALL(ofd_put(pin));
+#endif
     DISK_CALL(xunlink(path));
     kcprintf("x86-64 unlinked file backing: %s\n", failures == before ? "PASS" : "FAIL");
 }

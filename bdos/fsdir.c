@@ -588,9 +588,14 @@ long xgsdtof(DOSTIME *buf, WORD h, WORD wrt)
     if (handle.slot->f_xfs)
     {
         UWORD time, date;   /* DOSTIME is packed */
-        long rc = xfs_handle_datime(&handle, &time, &date, wrt);
+        long rc;
 
-        if (rc == E_OK)
+        if (wrt) {
+            time = buf->time;
+            date = buf->date;
+        }
+        rc = xfs_handle_datime(&handle, &time, &date, wrt);
+        if (!wrt && rc == E_OK)
         {
             buf->time = time;
             buf->date = date;

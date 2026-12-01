@@ -18,11 +18,21 @@ struct file_backing {
     OFD *file;
 #if CONF_WITH_XFS
     FS_FILE_REFERENCE pin;
+    const void *identity;
+    const struct ptos_xfs_extensions *provider;
+    UQUAD generation;
 #endif
     ULONG references, size;
     BOOL current;
 };
 static FILE_BACKING *backings;
+#if CONF_WITH_X86_64_MEMTEST
+static FILE_BACKING *read_failure;
+void fileback_test_fail_reads(FILE_BACKING *backing)
+{
+    read_failure = backing;
+}
+#endif
 #if CONF_WITH_PRIVATE_CLONE_TEST
 ULONG fileback_test_count(BOOL references)
 {
@@ -94,6 +104,7 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
 #if CONF_WITH_XFS
     if (opened.slot->f_xfs) {
         FS_HANDLE retained;
+        FILE_BACKING *cached;
         LONG rc;
         b = kalloc(sizeof(*b));
         if (!b) return ENSMEM;
@@ -107,8 +118,19 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
             kfree(b);
             return rc;
         }
-        /* Without a provider content generation, cache only within this
-         * acquisition and mappings inherited from it. */
+        b->provider = retained.slot->f_xfs->extensions;
+        xfs_backing_key(retained.slot->f_xfs, &b->identity, &b->generation);
+        for (cached = backings; b->identity && cached; cached = cached->next) {
+            if (cached->file || !cached->references || cached->provider != b->provider ||
+                cached->identity != b->identity || cached->generation != b->generation)
+                continue;
+            rc = fileback_try_hold(cached) ? E_OK : EAGAIN;
+            fs_reference_unpin(&b->pin);
+            kfree(b);
+            if (rc == E_OK)
+                *out = cached;
+            return rc;
+        }
         b->references = 1;
         b->next = backings;
         backings = b;
@@ -169,6 +191,10 @@ static LONG fat_read_at(OFD *file, ULONG offset, void *buffer, LONG count)
 
 LONG fileback_read_at(FILE_BACKING *b, ULONG offset, void *buffer, LONG size)
 {
+#if CONF_WITH_X86_64_MEMTEST
+    if (b == read_failure)
+        return EREADF;
+#endif
     if (size < 0 || offset > b->size)
         return ERANGE;
     if ((ULONG)size > b->size - offset)

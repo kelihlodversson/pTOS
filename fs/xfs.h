@@ -22,7 +22,8 @@
 #define PTOS_XFS_DFREE_BY_DRIVE       0x0008 /* dfree consumes only fc.dev */
 #define PTOS_XFS_STREAM_IO             0x0010 /* Read/write do not advance a file offset. */
 #define PTOS_XFS_CONCURRENT_IO         0x0020 /* Independent I/O on a positionless stream. */
-#define PTOS_XFS_EXT_FLAGS            0x003f
+#define PTOS_XFS_DOS_OPEN_BITS        0x0040 /* Ignore high GEMDOS Fopen mode bits. */
+#define PTOS_XFS_EXT_FLAGS            0x007f
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no
@@ -53,6 +54,9 @@ struct ptos_xfs_extensions {
      * backing_size admits readable regular files and returns their current size. */
     long _cdecl (*backing_size)(const FILEPTR *, ULONG *);
     long _cdecl (*read_at)(const FILEPTR *, ULONG offset, void *, LONG length);
+    /* A non-NULL identity is unique while the open object remains held.
+     * The generation changes whenever its cached contents can change. */
+    void _cdecl (*backing_key)(const FILEPTR *, const void **identity, UQUAD *generation);
 };
 
 /* Provider-owned metadata outlives every alias and open cookie. */
@@ -63,6 +67,9 @@ struct ptos_xfs_mount {
 
 struct xfs_file {
     FILEPTR fp;
+#if CONF_WITH_USER_ASPACE
+    BOOL io_busy;
+#endif
     const struct ptos_xfs_extensions *extensions;
 };
 
@@ -97,6 +104,7 @@ LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
 /* The resolver supplies its exclusively owned leaf, empty for a missing
  * entry. On success out receives a description or the result is a native handle. */
 LONG xfs_open(XFS_DIRREF *, const char *, XFS_DIRREF *, UWORD, UWORD, BOOL, XFS_FILE **);
+BOOL xfs_hold_file(XFS_FILE *);
 LONG xfs_close_file(XFS_FILE *);
 #if CONF_WITH_PROCESS_FILES
 /* Publish an already opened device into the current PROCESS. On failure
@@ -113,6 +121,7 @@ BOOL xfs_has_user_transfer(const XFS_FILE *);
 LONG xfs_user_transfer(XFS_FILE *, BOOL write, const void *, LONG);
 #endif
 LONG xfs_backing_size(const XFS_FILE *, ULONG *);
+void xfs_backing_key(const XFS_FILE *, const void **, UQUAD *);
 LONG xfs_read_at(const XFS_FILE *, ULONG, void *, LONG);
 LONG xfs_read(XFS_FILE *, LONG, UBYTE *);
 LONG xfs_write(XFS_FILE *, LONG, const UBYTE *);

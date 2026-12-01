@@ -13,13 +13,13 @@ config CONF_WITH_XFS
 	default n
 	help
 	  Route GEMDOS drive and file operations through native FILESYS and
-	  DEVDRV callbacks. Built-in FAT keeps its existing OFD and SFT
-	  ownership. With this option disabled, GEMDOS calls FAT directly.
+	  DEVDRV callbacks. The FreeMiNT FAT12/16/32 driver uses buffered block I/O.
+	  With this option disabled, GEMDOS calls the direct FAT driver.
 	  Drivers are statically linked and use native pointer widths and the
 	  XFS stack convention on m68k.
 
 config CONF_WITH_XFS_BIO
-	bool "Buffered physical-block access for XFS providers"
+	bool
 	depends on CONF_WITH_XFS
 	default y
 	help

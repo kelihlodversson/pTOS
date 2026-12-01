@@ -117,11 +117,18 @@ static void bind_xfs_file(unsigned slot)
 #ifndef USE_PRODUCTION_XFS_IO
 /* The close-owner fixture supplies native descriptions in static storage.
  * The direct DEVDRV/FILESYS close is also tested in the standalone XFS test. */
+BOOL xfs_hold_file(XFS_FILE *description)
+{
+    CHECK(description->fp.links > 0 && description->fp.links < INT16_MAX);
+    description->fp.links++;
+    return TRUE;
+}
 LONG xfs_close_file(XFS_FILE *description)
 {
     long rc, released;
 
-    description->fp.links = 0;
+    if (--description->fp.links)
+        return E_OK;
     rc = description->fp.dev->close(&description->fp, 0);
     released = description->fp.fc.fs->release(&description->fp.fc);
     return rc < 0 ? rc : released;

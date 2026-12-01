@@ -310,7 +310,7 @@ WORD expand_string(WORD *dest, BYTE *in_src)
 
 #endif
 
-#if CONF_WITH_VDI_SCALABLE_FONTS || CONF_WITH_XFS_BIO_TEST
+#if CONF_WITH_VDI_SCALABLE_FONTS || CONF_WITH_XFS
 char *strrchr(const char *s, int c)
 {
     const char *last = NULL;

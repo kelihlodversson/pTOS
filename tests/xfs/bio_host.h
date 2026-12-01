@@ -23,8 +23,9 @@ void panic(const char *text, ...)
     fprintf(stderr, "panic: %s\n", text);
     exit(1);
 }
-LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *v)
+LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *v)
 {
+    (void)probe;
     if (drive < 2 || drive > 4)
         return EDRIVE;
     memset(v, 0, sizeof(*v));

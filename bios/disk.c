@@ -20,6 +20,9 @@
 #include "disk.h"
 #include "endian.h"
 #include "blkdev.h"
+#if CONF_WITH_XFS_BIO
+#include "floppy.h"
+#endif
 #include "xhdi.h"
 #include "processor.h"
 #include "natfeat.h"
@@ -1278,6 +1281,14 @@ LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG first,
     LONG rc;
     if (!sectors || first >= volume->sectors || sectors > volume->sectors - first)
         return ESECNF;
+    if (volume->unit < NUMFLOPPIES) {
+        const GEOMETRY *geo = &blkdev[volume->unit].geometry;
+        rc = floppy_rw(write ? RW_WRITE : RW_READ, data, sectors, first, geo->spt,
+                       geo->sides, volume->unit);
+        if (rc == E_CHNG)
+            xfs_bio_disk_lost(volume->unit);
+        return rc;
+    }
     rc = disk_transfer(volume->unit, write ? RW_WRITE : RW_READ,
                        volume->start + first, sectors, data);
     if (rc == E_CHNG)

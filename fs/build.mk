@@ -3,10 +3,13 @@
 #
 # FAT is always built. XFS adds the GEMDOS namespace and native dispatch.
 #
-obj-y += fatfs.o vfs_encoding.o
-obj-$(CONF_WITH_XFS) += xfs_namespace.o xfs.o
+obj-y += vfs_encoding.o
+ifeq ($(CONF_WITH_XFS),y)
+obj-y += xfs_namespace.o xfs.o mint_fat.o vfat_name.o
+else
+obj-y += fatfs.o
+endif
 obj-$(CONF_WITH_XFS_BIO) += xfs_bio.o
-obj-$(CONF_WITH_XFS_BIO_TEST) += mint_fat.o vfat_name.o
 obj-$(CONF_WITH_FPIPE) += pipe_xfs.o
 ifeq ($(CONF_WITH_XFS),y)
 obj-$(CONF_WITH_MFASTCALL) += xfs_abi.o

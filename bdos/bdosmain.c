@@ -36,6 +36,9 @@
 #endif
 #include "fatfs.h"
 #if CONF_WITH_XFS
+#include "mint_fat.h"
+#endif
+#if CONF_WITH_XFS
 #endif
 #include "directory.h"
 #include "console.h"
@@ -616,6 +619,14 @@ LONG fs_media_changed(WORD drive)
 #if CONF_WITH_XFS_BIO
     xfs_bio_media_lost(drive);
 #endif
+#if CONF_WITH_XFS
+    if (drive < 0 || drive >= BLKDEVNUM)
+        return EDRIVE;
+    mint_fat_retire(drive);
+    xfs_invalidate_fat_drive(drive);
+    if (!drvtbl[drive])
+        return E_OK;
+#endif
     if (drive < 0 || drive >= BLKDEVNUM || !drvtbl[drive])
         return E_CHNG;
     media = drvtbl[drive];
@@ -623,10 +634,7 @@ LONG fs_media_changed(WORD drive)
 #if CONF_WITH_PROCESS_FILES
     kproc_search_invalidate_drive(drive);
 #endif
-#if CONF_WITH_XFS
-    fat_xfs_retire_media(drive);
-    xfs_invalidate_fat_drive(drive);
-#else
+#if !CONF_WITH_XFS
     fat_dir_media_change(drive);
 #endif
     offree(media);

@@ -378,6 +378,7 @@ struct cookie
     COOKIE  *next;      /* internal usage */
     char    *name;      /* full pathname (own alloc) */
     ulong   links;      /* 'in use' counter */
+    UQUAD   generation;
     ulong   stat;       /* access statistic */
     ushort  dev;        /* the device on which is the file */
     ushort  rdev;       /* not used at the moment */
@@ -433,7 +434,8 @@ typedef struct
     DI  *di;        /* device identifikator for this drive */
 
     ushort  rdonly;     /* rdonly flag */
-    ushort  clean;      /* set if cleanly mounted */
+    ushort  clean;      /* volume was clean at mount */
+    BOOL modified;      /* this mount admitted a write */
 
     ulong   recsiz;     /* bytes per sector */
     ulong   clsiz;      /* sectors per cluster */
@@ -1039,6 +1041,16 @@ c_del_cookie (register COOKIE *c)
 
     kfree (c->name);
     mint_bzero (c, sizeof (*c));
+}
+
+void mint_fat_reclaim(void)
+{
+    unsigned i;
+    for (i = 0; i < COOKIE_CACHE; i++) {
+        COOKIE *c = &cookies[i];
+        if (c->name && !c->links)
+            c_del_cookie(c);
+    }
 }
 
 /* END global data & access implementation */
@@ -3155,6 +3167,67 @@ static long clean_flag(ushort dev, unsigned action)
                             action == CLEANFLAG_SET ? mask : 0, !fat32 || FAT32mirr(dev));
 }
 
+/* A read-only session must leave even a writable volume byte-identical.
+ * Persist the dirty bit before admitting the first mutation. */
+static long begin_write(ushort drive)
+{
+    DEVINFO *volume = BPB(drive);
+    long rc;
+
+    if (volume->rdonly || BIO_WP_CHECK(volume->di))
+        return EROFS;
+    if (!volume->modified) {
+        if (volume->clean) {
+            rc = clean_flag(drive, CLEANFLAG_CLEAR);
+            if (rc < 0)
+                return rc;
+            rc = xfs_bio_flush(drive);
+            if (rc < 0)
+                return rc;
+        }
+        volume->modified = TRUE;
+    }
+    return E_OK;
+}
+
+#define REQUIRE_WRITABLE(dev) do {          \
+    long rc_ = begin_write(dev);            \
+    if (rc_ < 0) return rc_;                \
+} while (0)
+
+static long finish_writes(ushort drive)
+{
+    DEVINFO *volume = BPB(drive);
+    long rc;
+    if (!volume->modified)
+        return E_OK;
+    if (FAT32(drive))
+        upd_fat32info(drive);
+    rc = xfs_bio_flush(drive);
+    if (rc == E_OK && volume->clean) {
+        rc = clean_flag(drive, CLEANFLAG_SET);
+        if (rc == E_OK)
+            rc = xfs_bio_flush(drive);
+    }
+    if (rc == E_OK)
+        volume->modified = FALSE;
+    return rc;
+}
+
+LONG mint_fat_sync_all(void)
+{
+    WORD drive;
+    LONG first = E_OK;
+    for (drive = 0; drive < NUM_DRIVES; drive++) {
+        if (BPBVALID(drive)) {
+            long rc = finish_writes(drive);
+            if (first == E_OK && rc < 0)
+                first = rc;
+        }
+    }
+    return first;
+}
+
 /* END special FAT32 extension */
 /****************************************************************************/
 
@@ -3715,11 +3788,9 @@ get_devinfo (const ushort drv, long *err)
         *err = clean_flag(drv, CLEANFLAG_READ);
         if (*err >= 0) {
             CLEAN(drv) = (ushort)*err;
-            *err = CLEAN(drv) && !RDONLY(drv) ? clean_flag(drv, CLEANFLAG_CLEAR) : E_OK;
-            if (*err == E_OK) {
-                BPBVALID(drv) = VALID;
-                return d;
-            }
+            *err = E_OK;
+            BPBVALID(drv) = VALID;
+            return d;
         }
         if (FAT32infu(drv))
             bio.rel_resident(FAT32infu(drv));
@@ -4039,8 +4110,7 @@ fatfs_chattr (fcookie *fc, int attrib)
     long r = EACCES;
 
     REQUIRE_MEDIA(fc);
-    if (RDONLY (c->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(c->dev);
 
     if (c->dir)
     {
@@ -4071,8 +4141,7 @@ fatfs_chown (fcookie *fc, int uid, int gid)
     COOKIE *c = (COOKIE *) fc->index;
 
     REQUIRE_MEDIA(fc);
-    if (RDONLY (c->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(c->dev);
 
     if (c->dir == 0)
     {
@@ -4093,8 +4162,7 @@ fatfs_chmode (fcookie *fc, unsigned mode)
     COOKIE *c = (COOKIE *) fc->index;
 
     REQUIRE_MEDIA(fc);
-    if (RDONLY (c->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(c->dev);
 
     if (c->dir == 0)
     {
@@ -4157,8 +4225,7 @@ fatfs_mkdir (fcookie *dir, const char *name, unsigned mode)
     REQUIRE_MEDIA(dir);
     UNUSED (mode);
 
-    if (RDONLY (c->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(c->dev);
 
     /* check if dir exist */
     r = search_cookie (c, NULL, name, 0);
@@ -4252,14 +4319,13 @@ fatfs_rmdir (fcookie *dir, const char *name)
     long rc;
 
     REQUIRE_MEDIA(dir);
-    if (RDONLY(dir->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(dir->dev);
     if (!*name || is_special_name(name))
         return EACCES;
     rc = search_cookie((COOKIE *)dir->index, &c, name, 0);
     if (rc < 0)
         return rc;
-    if (!(c->info.attr & FA_DIR) || c == RCOOKIE(dir->dev)) {
+    if (!(c->info.attr & FA_DIR) || c == RCOOKIE(dir->dev) || c->links > 1) {
         rc = EACCES;
     } else {
         __opendir(&cursor, c->stcl, c->dev);
@@ -4290,8 +4356,7 @@ fatfs_creat (fcookie *dir, const char *name, unsigned mode, int attrib, fcookie 
     REQUIRE_MEDIA(dir);
     UNUSED (mode);
 
-    if (RDONLY (c->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(c->dev);
 
     r = make_cookie (c, &new, name, attrib);
 
@@ -4312,8 +4377,7 @@ fatfs_remove (fcookie *dir, const char *name)
     long rc;
 
     REQUIRE_MEDIA(dir);
-    if (RDONLY(dir->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(dir->dev);
     if (!*name || is_special_name(name))
         return EACCES;
     rc = search_cookie((COOKIE *)dir->index, &c, name, 0);
@@ -4425,8 +4489,7 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
 
     REQUIRE_MEDIA(olddir);
     REQUIRE_MEDIA(newdir);
-    if (RDONLY (oldd->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(oldd->dev);
 
     /* on same device? */
     if (oldd->dev != newd->dev)
@@ -4799,8 +4862,7 @@ fatfs_writelabel (fcookie *dir, const char *name)
     long r;
 
     REQUIRE_MEDIA(dir);
-    if (RDONLY (dir->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(dir->dev);
 
     r = __opendir (&odir, RCOOKIE (dir->dev)->stcl, dir->dev);
     if (r < 0) return r;
@@ -4952,8 +5014,7 @@ fatfs_symlink (fcookie *dir, const char *name, const char *to)
     if (!SLNK (dir->dev))
         return ENOSYS;
 
-    if (RDONLY (dir->dev))
-        return EROFS;
+    REQUIRE_WRITABLE(dir->dev);
 
     /* check if file exist */
     r = search_cookie ((COOKIE *) dir->index, NULL, name, 0);
@@ -5116,16 +5177,7 @@ fatfs_dupcookie (fcookie *dst, fcookie *src)
 static long _cdecl
 fatfs_sync (void)
 {
-    ushort drv;
-
-    /* update FAT32 info sectors */
-    for (drv = 0; drv < NUM_DRIVES; drv++)
-        if (BPBVALID (drv) && FAT32 (drv) && FAT32info (drv))
-            upd_fat32info (drv);
-
-    /* buffer cache automatically synced */
-
-    return E_OK;
+    return mint_fat_sync_all();
 }
 
 static long _cdecl
@@ -5139,16 +5191,7 @@ fatfs_unmount (int drv)
     for (i = 0; i < COOKIE_CACHE; i++)
         if (!cookies[i].retired && cookies[i].dev == drv && cookies[i].links)
             return EACCES;
-    if (FAT32(drv))
-        upd_fat32info(drv);
-    rc = xfs_bio_flush(drv);
-    if (rc < 0)
-        return rc;
-    if (!RDONLY(drv) && CLEAN(drv)) {
-        rc = clean_flag(drv, CLEANFLAG_SET);
-        if (rc == E_OK)
-            rc = xfs_bio_flush(drv);
-    }
+    rc = finish_writes(drv);
     if (rc < 0)
         return rc;
     if (FAT32infu(drv))
@@ -5228,8 +5271,7 @@ __FIO (FILEPTR *f, char *buf, long bytes, ushort mode)
     }
     else
     {
-        if (RDONLY (dev))
-            return EROFS;
+        REQUIRE_WRITABLE(dev);
     }
 
     todo = bytes;
@@ -5354,6 +5396,8 @@ __FIO (FILEPTR *f, char *buf, long bytes, ushort mode)
     if (mode == WRITE && bytes != todo)
     {
         long write_rc;
+        if (c->generation != ~(UQUAD)0)
+            c->generation++;
         if (f->pos > c->flen)
         {
             c->flen = f->pos;
@@ -5412,6 +5456,9 @@ fatfs_open (FILEPTR *f)
         return EACCES;
     }
 
+    if ((f->flags & O_TRUNC) && (c->flen || c->stcl))
+        REQUIRE_WRITABLE(c->dev);
+
     ptr = kmalloc (sizeof (*ptr));
     if (!ptr)
     {
@@ -5447,7 +5494,9 @@ fatfs_open (FILEPTR *f)
             (void) del_chain (c->stcl, c->dev);
             c->stcl = 0;
         }
-
+        ptr->current = 0;
+        if (c->generation != ~(UQUAD)0)
+            c->generation++;
         bio_SYNC_DRV ((&bio), DI (c->dev));
     }
 
@@ -5581,15 +5630,15 @@ static long _cdecl
 fatfs_datime (FILEPTR *f, ushort *time, int rwflag)
 {
     COOKIE *c = (COOKIE *) f->fc.index;
-    register FILE *ptr = (FILE *) f->devinfo;
 
     REQUIRE_MEDIA(&f->fc);
     if (rwflag)
     {
+        _DIR saved = c->info;
+        long rc;
         /* set the date/time */
 
-        if (RDONLY (c->dev))
-            return EROFS;
+        REQUIRE_WRITABLE(c->dev);
 
         c->info.time = cpu2le16 (time[0]);
         c->info.date = cpu2le16 (time[1]);
@@ -5599,7 +5648,11 @@ fatfs_datime (FILEPTR *f, ushort *time, int rwflag)
             c->info.adate = c->info.date;
         }
 
-        ptr->error = write_cookie(c);
+        rc = write_cookie(c);
+        if (rc < 0) {
+            c->info = saved;
+            return rc;
+        }
 
         if (c->dev == 0 || c->dev == 1)
         {
@@ -5714,15 +5767,23 @@ static long _cdecl fatfs_read_at(const FILEPTR *fp, ULONG offset, void *buffer, 
     return rc < 0 ? rc : __FIO(&positioned, buffer, len, READ);
 }
 
+static void _cdecl fatfs_backing_key(const FILEPTR *fp, const void **identity, UQUAD *generation)
+{
+    const COOKIE *c = (const COOKIE *)fp->fc.index;
+    *identity = !c->retired && c->generation != ~(UQUAD)0 ? c : NULL;
+    *generation = c->generation;
+}
+
 const struct ptos_xfs_mount *mint_fat_mount(void)
 {
     static const struct ptos_xfs_extensions extensions = {
         .version = PTOS_XFS_EXT_VERSION,
         .size = sizeof(extensions),
-        .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS,
+        .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DOS_OPEN_BITS,
         .clone_dir = fatfs_clone_dir,
         .backing_size = fatfs_backing_size,
-        .read_at = fatfs_read_at
+        .read_at = fatfs_read_at,
+        .backing_key = fatfs_backing_key
     };
     static const struct ptos_xfs_mount mount = { &fatfs_filesys, &extensions };
 

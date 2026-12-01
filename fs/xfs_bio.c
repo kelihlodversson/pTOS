@@ -281,7 +281,7 @@ BOOL xfs_bio_owns_drive(WORD drive)
         return FALSE;
     if (devices[drive].di.valid)
         return TRUE;
-    if (xfs_bio_volume(drive, &volume) < 0)
+    if (xfs_bio_volume(drive, FALSE, &volume) < 0)
         return FALSE;
     for (i = 0; i < BLKDEVNUM; i++) {
         const BIO_DEVICE *dev = &devices[i];
@@ -352,6 +352,19 @@ static LONG evict(void)
     /* Leave the only dirty copy in place on error. After a successful
      * flush the allocation loop can reclaim a clean unit. */
     return dirty ? xfs_bio_flush(dirty->drv) : ENSMEM;
+}
+
+void xfs_bio_reclaim(void)
+{
+    CACHE_ENTRY **link = &cache;
+
+    while (*link) {
+        CACHE_ENTRY *e = *link;
+        if (!e->unit.dirty && !retained(e))
+            discard(link);
+        else
+            link = &e->next;
+    }
 }
 
 static UNIT *load(DI *di, ulong sector, ulong size, BOOL read)
@@ -555,7 +568,7 @@ static DI *acquire(ushort drive, BOOL reserve)
     DI *di;
     CACHE_ENTRY *e;
     WORD i;
-    if (drive >= BLKDEVNUM || drvtbl[drive] || (!reserve && xfs_bio_volume(drive, &volume) < 0))
+    if (drive >= BLKDEVNUM || drvtbl[drive] || (!reserve && xfs_bio_volume(drive, TRUE, &volume) < 0))
         return NULL;
     dev = &devices[drive];
     if (dev->acquired) {
@@ -572,7 +585,7 @@ static DI *acquire(ushort drive, BOOL reserve)
     for (i = 0; i < BLKDEVNUM; i++) {
         BIO_DEVICE *other = &devices[i];
         XFS_BIO_VOLUME legacy;
-        if (!reserve && drvtbl[i] && xfs_bio_volume(i, &legacy) == E_OK &&
+        if (!reserve && drvtbl[i] && xfs_bio_volume(i, FALSE, &legacy) == E_OK &&
             legacy.unit == volume.unit && overlaps(volume.start, volume.sectors,
                                                    legacy.start, legacy.sectors))
             return NULL;

@@ -14,7 +14,7 @@
 #include "xfs.h"
 #include "fpipe.h"
 #include "fs.h"
-#include "fatfs.h"
+#include "mint_fat.h"
 #include "gemerror.h"
 #include "biosbind.h"
 #include "string.h"
@@ -87,7 +87,7 @@ static XFS_ALIAS xfs_alias(WORD alias)
     XFS_ALIAS binding = xfs_aliases[alias];
 
     if (!binding.mount) {
-        binding.mount = fat_xfs_backend();
+        binding.mount = mint_fat_mount();
         binding.device = alias;
     }
     return binding;
@@ -188,7 +188,7 @@ static const struct ptos_xfs_mount *xfs_node_mount(const XFS_DIRREF *parent,
 
     if (target->fs == source->fs && target->dev == source->dev)
         return parent->mount;
-    fat = fat_xfs_backend();
+    fat = mint_fat_mount();
     if (target->fs == fat->driver && target->dev < BLKDEVNUM)
         return fat;
     for (alias = 0; alias < BLKDEVNUM; alias++) {
@@ -388,26 +388,10 @@ static const XFS_DIRTBL_ENTRY *xfs_cwd_entry(PD *process, WORD drive)
 
 /* Probe removable media before using even a cached CWD with an empty
  * tail. The disk-error boundary retires all CWDs on the physical drive. */
-static LONG xfs_check_cwd(const XFS_ALIAS *binding, const XFS_DIRREF *directory)
+static LONG xfs_check_cwd(const XFS_DIRREF *directory)
 {
-    const struct ptos_xfs_mount *fat = fat_xfs_backend();
-    LONG rc;
-
-    if (binding->mount == fat) {
-        rc = ckdrv(binding->device, TRUE);
-        if (rc < 0)
-            return rc;
-    }
-    if (directory->mount == fat) {
-        WORD device = ptos_xfs_dir_cookie(directory)->dev;
-
-        if (binding->mount != fat || device != binding->device) {
-            rc = ckdrv(device, TRUE);
-            if (rc < 0)
-                return rc;
-        }
-    }
-    return E_OK;
+    return directory->mount == mint_fat_mount() ?
+           mint_fat_check(ptos_xfs_dir_cookie(directory)) : E_OK;
 }
 
 /* Transfer an owned cookie only after acquiring replacement storage. Failure
@@ -831,7 +815,7 @@ static LONG xfs_start_path(PD *process, BOOL absolute, XFS_RESOLVED *result,
         if (*path == SLASH)
             (*depth)++;
 
-    return xfs_check_cwd(&result->binding, &result->directory);
+    return xfs_check_cwd(&result->directory);
 }
 
 /* Retain the suffix while replacing the link name. The provider writes its
@@ -883,23 +867,6 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         result->name = *end ? xfs_copy_component(result, path, length) : path;
         if (!result->name)
             return ENSMEM;
-        /* Legacy FAT takes Atari bytes; other mounted providers take UTF-8. */
-        if (result->directory.mount == fat_xfs_backend()) {
-            const char *scan = result->name;
-            while (*scan && (UBYTE)*scan < 128) scan++;
-            if (*scan) {
-                if (!vfs_valid_utf8((const UBYTE *)result->name,length))
-                    return EFILNF;
-                if (!result->long_name)
-                    result->long_name = xfs_path_alloc(VFS_NAME_MAX);
-                if (!result->long_name)
-                    return ENSMEM;
-                rc = vfs_utf8_to_atari(result->name,result->long_name,VFS_NAME_MAX);
-                if (rc < 0)
-                    return rc;
-                result->name = result->long_name;
-            }
-        }
         if (leaf && (kind == XFS_PARENT_PATH || kind == XFS_RMDIR_PATH))
             return E_OK;
 
@@ -1472,6 +1439,11 @@ static LONG xfs_dir_operation(XFS_SEARCH *slot, WORD capacity, DIR_EMIT_ENTRY em
     XATTR attr = {0};
     LONG rc, xret = E_OK;
 
+    if (slot->iterator.directory.mount == mint_fat_mount()) {
+        rc = mint_fat_check(ptos_xfs_dir_cookie(&slot->iterator.directory));
+        if (rc < 0)
+            return rc;
+    }
     if (!emit) {
         rc = xfs_rewinddir(&slot->iterator.directory);
         if (rc >= 0 && record) {
@@ -1740,7 +1712,7 @@ void xfs_proc_exit(PD *r)
 
 void xfs_invalidate_fat_drive(WORD drive)
 {
-    const struct ptos_xfs_mount *fat = fat_xfs_backend();
+    const struct ptos_xfs_mount *fat = mint_fat_mount();
     WORD i;
     for (i = 0; i < CONF_XFS_MAX_SEARCHES; i++)
         if (xfs_searches[i].proc && xfs_searches[i].iterator.directory.mount == fat &&
@@ -1832,6 +1804,23 @@ static LONG xfs_file_datime(XFS_FILE *file, UWORD *time, UWORD *date, WORD wrt)
     XFS_DOS_ATTR attr;
     LONG rc;
 
+    if (file->fp.dev->datime) {
+        UWORD stamp[2];
+        long result;
+
+        if (wrt) {
+            stamp[0] = *time;
+            stamp[1] = *date;
+        }
+        result = file->fp.dev->datime(&file->fp, stamp, wrt);
+        if (result < INT32_MIN || result > INT32_MAX)
+            return ERANGE;
+        if (result == E_OK && !wrt) {
+            *time = stamp[0];
+            *date = stamp[1];
+        }
+        return (LONG)result;
+    }
     if (wrt)
         return EACCDN;
 
@@ -1855,16 +1844,16 @@ __extension__ ({ \
     const FS_HANDLE *_handle = (handle); \
     FTAB *_file = _handle->slot; \
     FS_FILE_REFERENCE _pin = FS_FILE_REFERENCE_INIT; \
-    volatile LONG _status = _file->f_io_busy ? EACCDN : fs_reference_pin(_handle, &_pin); \
+    volatile LONG _status = _file->f_xfs->io_busy ? EACCDN : fs_reference_pin(_handle, &_pin); \
     if (_status == E_OK) { \
         XFS_DISK_FAILURE _failure; \
         const long _position = _file->f_xfs->fp.pos; \
         const BOOL _serial = !xfs_concurrent_io(_file->f_xfs); \
         XFS_CLEANUP_BEGIN(_cleanup); \
-        if (_serial) _file->f_io_busy = TRUE; \
+        if (_serial) _file->f_xfs->io_busy = _file->f_io_busy = TRUE; \
         _status = XFS_TRY(call, &_failure); \
         if (_failure.raised) _file->f_xfs->fp.pos = _position; \
-        if (_serial) _file->f_io_busy = FALSE; \
+        if (_serial) _file->f_xfs->io_busy = _file->f_io_busy = FALSE; \
         fs_reference_unpin(&_pin); \
         XFS_CLEANUP_END(_cleanup); \
         if (_failure.raised) { \

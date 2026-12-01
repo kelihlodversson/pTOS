@@ -10,7 +10,7 @@ typedef struct {
     BOOL removable;
 } XFS_BIO_VOLUME;
 
-LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *volume);
+LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *volume);
 LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG physical,
                       UWORD sectors, void *data);
 LONG xfs_bio_media(WORD drive);
@@ -21,6 +21,7 @@ BOOL xfs_bio_owns_drive(WORD drive);
 LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD sectors, BOOL write);
 LONG xfs_bio_flush(WORD drive);
 LONG xfs_bio_sync_all(void);
+void xfs_bio_reclaim(void);
 void xfs_bio_media_lost(WORD drive);
 extern struct bio ptos_bio;
 #endif
