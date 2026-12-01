@@ -16,5 +16,6 @@
 struct xattr;
 typedef LONG (*DIR_EMIT_ENTRY)(void *, const char *, WORD, const struct xattr *, LONG);
 
+void directory_visit_files(char *folder, void (*visit)(const char *, const char *));
 long directory_call(WORD fn, const void *frame);
 #endif

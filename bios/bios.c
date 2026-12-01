@@ -32,6 +32,7 @@
 #endif
 #include "../vdi/vdistub.h"
 #include "bdosbind.h"
+#include "directory.h"
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #endif
@@ -1047,12 +1048,6 @@ static void run_reset_resident(void)
  */
 
 #if CONF_WITH_PROCMEM
-/*
- * bios/machine/pc-x86_64/memory.c's own low, sub-4GiB pool -- declared
- * directly here rather than via its own header, matching bdos/proc.c's
- * and bdos/arch/x86_64/rwa.c's identical precedent for the same
- * function: only autoexec() (below) needs it in this file.
- */
 #include "procmem.h"
 #endif
 
@@ -1153,13 +1148,16 @@ static void test_first_anchor(void)
 }
 #endif
 
-static void run_auto_program(const char* filename)
+static void run_auto_program(const char *path, const char *filename)
 {
-    char path[30];
+    size_t length = strlen(filename);
 
-    strcpy(path, "\\AUTO\\");
-    strcat(path, filename);
-
+    if (length <= 4 || strncasecmp(filename + length - 4, ".PRG", 4))
+        return;
+#ifdef TARGET_PRG
+    if (!strncasecmp(filename, "EMUTOS", 6))
+        return;
+#endif
     KDEBUG(("Loading %s ...\n", path));
 #if CONF_WITH_MULTITHREADING && CONF_WITH_REGRESSION_TESTS
     if(!strcmp(filename,"GLBTEST.PRG")) {
@@ -1192,14 +1190,6 @@ static void run_auto_program(const char* filename)
 
 static void autoexec(void)
 {
-    WORD err;
-#if CONF_WITH_PROCMEM
-    DTA *dta;
-#else
-    DTA dta_storage;
-    DTA *dta = &dta_storage;
-#endif
-
     /* check if the user does not want to run AUTO programs */
     if (bootflags & BOOTFLAG_SKIP_AUTO_ACC)
         return;
@@ -1211,45 +1201,24 @@ static void autoexec(void)
     if(!blkdev_avail(bootdev))          /* check, if bootdev available */
         return;
 
-#if CONF_WITH_PROCMEM
-    /*
-     * A stack-local DTA doesn't work here on this arch: Fsetdta()
-     * stores its address in p_xdta, a USERPTR_T (ULONG) field
-     * (bdos/fsmain.c's xsetdta()), and the filesystem code (e.g.
-     * fs/fatfs.c's fat_sfirst()/fat_snext()) widens it back and
-     * dereferences it directly during Fsfirst()/Fsnext() -- an
-     * ordinary kernel stack address is higher-half here, so that
-     * reconstructed pointer is garbage regardless of whether the
-     * narrowing itself is checked (Copilot's review of #356 caught
-     * this: an earlier fix here only silenced the trap, not the
-     * underlying corruption). Use the same low, sub-4GiB pool real
-     * processes' own PDs/env already come from instead.
-     */
-    dta = (DTA *)procmem_alloc(sizeof(DTA), PROCMEM_ZERO);
-    if (!dta)
-        return;
-#endif
+#if ARCH_M68K && !CONF_WITH_XFS && !CONF_WITH_USER_ASPACE && !CONF_WITH_KCALL
+    {
+        char path[6 + LEN_ZFNAME] = "\\AUTO\\";
+        char *name = path + 6;
+        LONG handle = Dopendir("\\AUTO", 1);
 
-    Fsetdta(dta);
-    err = Fsfirst("\\AUTO\\*.PRG", 7);
-    while(err == 0) {
-#ifdef TARGET_PRG
-        if (!strncmp(dta->d_fname, "EMUTOS", 6))
-        {
-            KDEBUG(("Skipping %s from AUTO folder\n", dta->d_fname));
+        if (handle >= 0) {
+            while (Dreaddir(LEN_ZFNAME, handle, name) == E_OK) {
+                LONG attr = Fattrib(path, 0, 0);
+                if (attr >= 0 && !(attr & (FA_VOL | FA_SUBDIR)))
+                    run_auto_program(path, name);
+            }
+            Dclosedir(handle);
         }
-        else
-#endif
-        {
-            run_auto_program(dta->d_fname);
-
-            /* Setdta. BetaDOS corrupted the AUTO load if the Setdta
-             * not repeated here */
-            Fsetdta(dta);
-        }
-
-        err = Fsnext();
     }
+#else
+    directory_visit_files("\\AUTO", run_auto_program);
+#endif
 }
 
 #if CONF_WITH_SHUTDOWN

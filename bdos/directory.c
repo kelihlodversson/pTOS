@@ -167,23 +167,23 @@ static LONG emit_entry(void *outputs,const char *name,WORD size,const XATTR *att
 
 /* Keep one disk-error scope around each provider operation. The caller
  * still owns all user ranges and temporary storage if the provider unwinds. */
-static LONG provider_call(WORD fn, const void *frame, char *path, void *data, WORD len)
+static LONG provider_call(WORD fn, LONG arg, char *path, void *data, WORD len, DIR_EMIT_ENTRY emit)
 {
     switch (fn) {
     case GEMDOS_DOPENDIR:
-        return dir_open(path, ARG_W(2,3));
+        return dir_open(path, (WORD)arg);
     case GEMDOS_DREWINDDIR:
-        return dir_rewind(ARG_L(1,1));
+        return dir_rewind(arg);
     case GEMDOS_DCLOSEDIR:
-        return dir_close(ARG_L(1,1));
+        return dir_close(arg);
     case GEMDOS_DREADDIR:
     case GEMDOS_DXREADDIR:
-        return dir_read(ARG_L(2,2), len, emit_entry, data, fn == GEMDOS_DXREADDIR);
+        return dir_read(arg, len, emit, data, fn == GEMDOS_DXREADDIR);
     case GEMDOS_DPATHCONF:
 #if CONF_WITH_XFS
-        return xfs_do_pathconf(path, ARG_W(2,3));
+        return xfs_do_pathconf(path, (WORD)arg);
 #else
-        return fat_volume_path(path, ARG_W(2,3), NULL, 0, FALSE);
+        return fat_volume_path(path, (WORD)arg, NULL, 0, FALSE);
 #endif
     case GEMDOS_DREADLABEL:
     case GEMDOS_DWRITELABEL:
@@ -197,10 +197,10 @@ static LONG provider_call(WORD fn, const void *frame, char *path, void *data, WO
     }
 }
 
-static LONG guarded_call(WORD fn, const void *frame, char *path, void *data,
-                         WORD len, DISK_ERROR *disk)
+static LONG guarded_call(WORD fn, LONG arg, char *path, void *data, WORD len,
+                         DIR_EMIT_ENTRY emit, DISK_ERROR *disk)
 {
-    return DISK_CALL_ERROR(provider_call(fn, frame, path, data, len), disk);
+    return DISK_CALL_ERROR(provider_call(fn, arg, path, data, len, emit), disk);
 }
 
 static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
@@ -216,7 +216,7 @@ static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
             rc=EINVAL;
     }
     if (!rc)
-        rc=guarded_call(fn, frame, NULL, out, capacity, disk);
+        rc=guarded_call(fn, ARG_L(2,2), NULL, out, capacity, emit_entry, disk);
     end_output(out+2);
     end_output(out+1);
     end_output(out);
@@ -243,7 +243,7 @@ static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
             rc=prepare_output(&out,ARG_L(2,3),cap);
         }
         if (!rc) {
-            rc = guarded_call(fn, frame, path, label, cap, disk);
+            rc = guarded_call(fn, 0, path, label, cap, NULL, disk);
             if (!write && !disk->code) {
                 ULONG bytes=0;
                 if (rc==E_OK) {
@@ -261,7 +261,7 @@ static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
         dir_free(label);
         return rc;
     }
-    return guarded_call(fn, frame, path, NULL, 0, disk);
+    return guarded_call(fn, path ? (LONG)ARG_W(2,3) : (LONG)ARG_L(1,1), path, NULL, 0, NULL, disk);
 }
 
 long directory_call(WORD fn,const void *frame)
@@ -299,3 +299,56 @@ long directory_call(WORD fn,const void *frame)
 #endif
     return rc;
 }
+
+
+#if !ARCH_M68K || CONF_WITH_XFS || CONF_WITH_USER_ASPACE || CONF_WITH_KCALL
+/* BIOS runs before a userspace address space exists. Use the same directory
+ * calls and disk-error scope, with a kernel destination for each record.
+ * The visitor can launch a program after the provider has released the entry. */
+static LONG copy_regular_name(void *dst, const char *record, WORD length,
+                              const XATTR *attr, LONG status)
+{
+#if CONF_WITH_XFS
+    record += sizeof(ULONG);
+    length -= sizeof(ULONG);
+#endif
+    if (status || (attr->attr & (FA_VOL | FA_SUBDIR)))
+        *(char *)dst = 0;
+    else
+        memcpy(dst, record, length);
+    return E_OK;
+}
+
+void directory_visit_files(char *folder, void (*visit)(const char *, const char *))
+{
+    DISK_ERROR disk = {0};
+    LONG handle, rc;
+    char *path, *name;
+    size_t prefix = strlen(folder);
+#if CONF_WITH_XFS
+    const WORD flags = 0, capacity = VFS_NAME_MAX;
+#else
+    const WORD flags = TOS_SEARCH, capacity = LEN_ZFNAME;
+#endif
+
+    path = dir_alloc(prefix + 1 + capacity);
+    if (!path)
+        return;
+    memcpy(path, folder, prefix);
+    path[prefix] = '\\';
+    name = path + prefix + 1;
+    handle = guarded_call(GEMDOS_DOPENDIR, flags, folder, NULL, 0, NULL, &disk);
+    if (handle >= 0) {
+        do {
+            rc = guarded_call(GEMDOS_DXREADDIR, handle, NULL, name,
+                              capacity + (flags ? 0 : sizeof(ULONG)), copy_regular_name, &disk);
+            if (!rc && *name)
+                visit(path, name);
+        } while (!rc);
+        guarded_call(GEMDOS_DCLOSEDIR, handle, NULL, NULL, 0, NULL, &disk);
+    }
+    if (disk.code == E_CHNG)
+        fs_media_changed(disk.drive);
+    dir_free(path);
+}
+#endif
