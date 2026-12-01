@@ -17,6 +17,7 @@
 WORD pgmld(WORD handle, char *pname, LONG **ldaddr);
 LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *segenv); /* see: gemstart.S */
 WORD dos_setdt(UWORD h, UWORD time, UWORD date);
+LONG dos_read_alias(LONG handle, char *name);
 WORD dos_label(char drive, char *plabel);
 void dos_space(WORD drv, LONG *ptotal, LONG *pavail);
 LONG dos_load_file(char *filename, LONG count, char *buf);

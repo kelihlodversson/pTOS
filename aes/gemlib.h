@@ -111,7 +111,6 @@ typedef struct
     char  s_cdir[LEN_ZPATH];    /* current desktop directory */
     char  s_cmd[MAXPATHLEN];    /* fully-qualified program name */
     char  g_work[WORKAREASIZE]; /* general work area */
-    DTA   g_dta;                /* AES's DTA */
 
     FPD   g_fpdx[NFORKS];       /* the fork ring, used by gemdisp.c */
     ORECT g_olist[NUM_ORECT];

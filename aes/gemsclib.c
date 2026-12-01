@@ -73,36 +73,27 @@ WORD sc_write(const char *pscrap)
 
 WORD sc_clear(void)
 {
-    char    *ptmp;
-    DTA     *save_dta;
-    WORD    ret;
-    const char *scrapmask = "SCRAP.*";
+    char path[sizeof(D.g_scrap) + LEN_ZFNAME + 1], *name;
+    LONG handle, attr;
 
-    if (D.g_scrap[0] == '\0')
-      return FALSE;
+    if (!D.g_scrap[0])
+        return FALSE;
 
-    ptmp = D.g_scrap;
-    while(*ptmp)                            /* find null */
-      ptmp++;
-
-    strcpy(ptmp, scrapmask);                /* Add mask */
-
-    save_dta = dos_gdta();                  /* save current DTA */
-    dos_sdta(&D.g_dta);                     /* make sure dta ok */
-
-    ret = dos_sfirst(D.g_scrap, FA_SUBDIR);
-    while(ret == 0)
-    {
-        strcpy(ptmp + 1, D.g_dta.d_fname);  /* Add file name */
-        dos_delete(D.g_scrap);              /* delete scrap.* */
-        strcpy(ptmp, scrapmask);            /* Add mask */
-        ret = dos_snext();
+    handle = Dopendir(D.g_scrap, 1);
+    if (handle < 0)
+        return TRUE;
+    strcpy(path, D.g_scrap);
+    name = path + strlen(path);
+    if (name[-1] != '\\' && name[-1] != '/' && name[-1] != ':')
+        *name++ = '\\';
+    while ((attr = dos_read_alias(handle, name)) >= 0) {
+        if (!(attr & (FA_SUBDIR | FA_VOL)) &&
+            (!attr || (attr & (FA_RO | FA_ARCHIVE))) &&
+            (!strncasecmp(name, "SCRAP", 6) || !strncasecmp(name, "SCRAP.", 6)))
+            dos_delete(path);
     }
+    Dclosedir(handle);
 
-    *ptmp = '\0';                           /* keep just path name */
-
-    dos_sdta(save_dta);                     /* restore old DTA */
-
-    return(TRUE);
+    return TRUE;
 }
 #endif

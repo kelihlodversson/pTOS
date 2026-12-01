@@ -67,21 +67,9 @@ static LONG copy_string(char *out, uintptr_t address, ULONG capacity)
 }
 #endif
 
-/* The target compiler supplies the caller's alignment, while LONG always
- * occupies four bytes even inside the LP64 x32 kernel. */
-typedef struct {
-    UWORD mode;
-    LONG index;
-    UWORD dev, rdev, nlink, uid, gid;
-    LONG size, blksize, nblocks;
-    UWORD mtime, mdate, atime, adate, ctime, cdate;
-    WORD attr, reserved2;
-    LONG reserved3[2];
-} DIR_XATTR;
-
-typedef char check_xattr_layout[(sizeof(DIR_XATTR) == (ARCH_M68K ? 52 : 56) &&
-    offsetof(DIR_XATTR,index) == (ARCH_M68K ? 2 : 4) &&
-    offsetof(DIR_XATTR,size) == (ARCH_M68K ? 16 : 20)) ? 1 : -1];
+typedef char check_xattr_layout[(sizeof(GEMDOS_XATTR) == (ARCH_M68K ? 52 : 56) &&
+    offsetof(GEMDOS_XATTR,index) == (ARCH_M68K ? 2 : 4) &&
+    offsetof(GEMDOS_XATTR,size) == (ARCH_M68K ? 16 : 20)) ? 1 : -1];
 
 
 typedef struct {
@@ -137,7 +125,7 @@ static BOOL overlaps(const DIR_OUTPUT *a,const DIR_OUTPUT *b)
 static LONG emit_entry(void *outputs,const char *name,WORD size,const XATTR *attr,LONG status)
 {
     DIR_OUTPUT *out=outputs;
-    DIR_XATTR wire;
+    GEMDOS_XATTR wire;
 #if CONF_WITH_USER_ASPACE
     if (!kproc_user_copy_valid(&out[0].copy) ||
         (attr && (!kproc_user_copy_valid(&out[1].copy) || !kproc_user_copy_valid(&out[2].copy))))
@@ -150,7 +138,7 @@ static LONG emit_entry(void *outputs,const char *name,WORD size,const XATTR *att
             memset(&wire,0,sizeof(wire));
 #if !ARCH_X86_64
             /* The 32-bit kernel XATTR has the user layout through attr. */
-            memcpy(&wire, attr, offsetof(DIR_XATTR, reserved2));
+            memcpy(&wire, attr, offsetof(GEMDOS_XATTR, reserved2));
 #else
             wire.mode=attr->mode; wire.index=attr->index; wire.dev=attr->dev;
             wire.rdev=attr->rdev; wire.nlink=attr->nlink; wire.uid=attr->uid; wire.gid=attr->gid;
@@ -210,7 +198,7 @@ static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
     BOOL extended=fn==GEMDOS_DXREADDIR;
     LONG rc=prepare_output(out,ARG_L(3,4),capacity);
     if (!rc && extended) {
-        rc=prepare_output(out+1,ARG_L(4,6),sizeof(DIR_XATTR));
+        rc=prepare_output(out+1,ARG_L(4,6),sizeof(GEMDOS_XATTR));
         if (!rc) rc=prepare_output(out+2,ARG_L(5,8),sizeof(LONG));
         if (!rc && (overlaps(out,out+1) || overlaps(out,out+2) || overlaps(out+1,out+2)))
             rc=EINVAL;
@@ -264,6 +252,16 @@ static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
     return guarded_call(fn, path ? (LONG)ARG_W(2,3) : (LONG)ARG_L(1,1), path, NULL, 0, NULL, disk);
 }
 
+static LONG finish_disk_call(LONG rc, const DISK_ERROR *disk)
+{
+    if (disk->code == E_CHNG) {
+        LONG changed = fs_media_changed(disk->drive);
+        if (changed < 0)
+            return changed;
+    }
+    return rc;
+}
+
 long directory_call(WORD fn,const void *frame)
 {
     char *path=NULL;
@@ -289,10 +287,7 @@ long directory_call(WORD fn,const void *frame)
 #if CONF_WITH_PROCESS_FILES
     process_files_operation_end(&op);
 #endif
-    if (disk.code==E_CHNG) {
-        LONG changed=fs_media_changed(disk.drive);
-        if (changed<0) rc=changed;
-    }
+    rc = finish_disk_call(rc, &disk);
     if (path) dir_free(path);
 #if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&cleanup);
@@ -300,6 +295,86 @@ long directory_call(WORD fn,const void *frame)
     return rc;
 }
 
+
+/* Trusted GEMDOS clients pass kernel buffers, including when a user address
+ * space is active. Each read releases the entry before returning to VDI. */
+#if !ARCH_M68K || CONF_WITH_XFS || CONF_WITH_USER_ASPACE || CONF_WITH_KCALL || CONF_WITH_VDI_SCALABLE_FONTS
+static LONG kernel_dir_call(WORD fn, LONG arg, const char *path, void *data,
+                            WORD size, DIR_EMIT_ENTRY emit)
+{
+    DISK_ERROR disk = {0};
+    LONG rc = E_OK;
+#if CONF_WITH_PROCESS_FILES
+    PROCESS_FILE_OPERATION op = PROCESS_FILE_OPERATION_INIT;
+#endif
+#if CONF_WITH_MULTITHREADING
+    KSCHED_CLEANUP_SCOPE cleanup = {0};
+    ksched_cleanup_begin(&cleanup);
+#endif
+#if CONF_WITH_PROCESS_FILES
+    rc = process_files_search_begin(run, &op);
+#endif
+    if (!rc)
+        rc = guarded_call(fn, arg, (char *)path, data, size, emit, &disk);
+#if CONF_WITH_PROCESS_FILES
+    process_files_operation_end(&op);
+#endif
+    rc = finish_disk_call(rc, &disk);
+#if CONF_WITH_MULTITHREADING
+    ksched_cleanup_end(&cleanup);
+#endif
+    return rc;
+}
+
+LONG kdos_opendir(const char *path, WORD flags)
+{
+    return kernel_dir_call(GEMDOS_DOPENDIR, flags, path, NULL, 0, NULL);
+}
+
+LONG kdos_closedir(LONG handle)
+{
+    return kernel_dir_call(GEMDOS_DCLOSEDIR, handle, NULL, NULL, 0, NULL);
+}
+
+#if CONF_WITH_VDI_SCALABLE_FONTS || CONF_WITH_KCALL
+typedef struct {
+    char *name;
+    LONG attr;
+} SHORT_ENTRY;
+
+static LONG copy_short_entry(void *arg, const char *record, WORD length,
+                             const XATTR *attr, LONG status)
+{
+    SHORT_ENTRY *entry = arg;
+    entry->attr = status ? status : attr->attr;
+    if (!status)
+        memcpy(entry->name, record, length);
+    return E_OK;
+}
+
+/* Mode 1 gives the actual alias with no index prefix. A metadata error
+ * belongs to this entry. Consume it and continue looking for a usable one. */
+LONG kdos_read_short(LONG handle, char *name)
+{
+    SHORT_ENTRY entry;
+    LONG rc;
+    entry.name = name;
+    do {
+        rc = kernel_dir_call(GEMDOS_DXREADDIR, handle, NULL, &entry,
+                             LEN_ZFNAME, copy_short_entry);
+    } while (!rc && entry.attr < 0);
+    return rc ? rc : entry.attr;
+}
+
+#endif
+
+#if CONF_WITH_KCALL
+LONG kdos_readlabel(const char *path, char *label, WORD size)
+{
+    return kernel_dir_call(GEMDOS_DREADLABEL, 0, path, label, size, NULL);
+}
+#endif
+#endif
 
 #if !ARCH_M68K || CONF_WITH_XFS || CONF_WITH_USER_ASPACE || CONF_WITH_KCALL
 /* BIOS runs before a userspace address space exists. Use the same directory
@@ -321,7 +396,6 @@ static LONG copy_regular_name(void *dst, const char *record, WORD length,
 
 void directory_visit_files(char *folder, void (*visit)(const char *, const char *))
 {
-    DISK_ERROR disk = {0};
     LONG handle, rc;
     char *path, *name;
     size_t prefix = strlen(folder);
@@ -337,18 +411,16 @@ void directory_visit_files(char *folder, void (*visit)(const char *, const char 
     memcpy(path, folder, prefix);
     path[prefix] = '\\';
     name = path + prefix + 1;
-    handle = guarded_call(GEMDOS_DOPENDIR, flags, folder, NULL, 0, NULL, &disk);
+    handle = kdos_opendir(folder, flags);
     if (handle >= 0) {
         do {
-            rc = guarded_call(GEMDOS_DXREADDIR, handle, NULL, name,
-                              capacity + (flags ? 0 : sizeof(ULONG)), copy_regular_name, &disk);
+            rc = kernel_dir_call(GEMDOS_DXREADDIR, handle, NULL, name,
+                                 capacity + (flags ? 0 : sizeof(ULONG)), copy_regular_name);
             if (!rc && *name)
                 visit(path, name);
         } while (!rc);
-        guarded_call(GEMDOS_DCLOSEDIR, handle, NULL, NULL, 0, NULL, &disk);
+        kdos_closedir(handle);
     }
-    if (disk.code == E_CHNG)
-        fs_media_changed(disk.drive);
     dir_free(path);
 }
 #endif

@@ -43,8 +43,6 @@ struct disk_error;
 long kdos_fclose_error(long h, struct disk_error *error);
 long kdos_fread(long h, long count, long buf);
 long kdos_fseek(long offset, long h, long mode);
-long kdos_fsfirst_at(long name, long att, DTA *dta);
-long kdos_fsnext_at(DTA *dta);
 
 #if CONF_WITH_SHARED_EXEC && CONF_WITH_ELF_LOADER && CONF_WITH_AES
 /* Kernel AES owns the returned staged image and its basepage. */

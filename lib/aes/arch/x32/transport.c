@@ -59,14 +59,20 @@ UQUAD aes_memory_call(ULONG function, UQUAD argument)
     return ax;
 }
 
-UQUAD aes_gemdos_call4(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+UQUAD aes_gemdos_call5(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e)
 {
     register UQUAD ax __asm__("rax") = (1ULL << 32) | function;
     register UQUAD di __asm__("rdi") = a, si __asm__("rsi") = b, dx __asm__("rdx") = c;
     register UQUAD fourth __asm__("r10") = d;
-    __asm__ volatile ("syscall" : "+a"(ax) : "r"(di), "r"(si), "r"(dx), "r"(fourth)
+    register UQUAD fifth __asm__("r8") = e;
+    __asm__ volatile ("syscall" : "+a"(ax) : "r"(di), "r"(si), "r"(dx), "r"(fourth), "r"(fifth)
         : "rcx", "r11", "memory", "cc");
     return ax;
+}
+
+UQUAD aes_gemdos_call4(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+{
+    return aes_gemdos_call5(function,a,b,c,d,0);
 }
 
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)

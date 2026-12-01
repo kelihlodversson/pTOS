@@ -1314,6 +1314,7 @@ static void check_rescan(void)
 {
     short n0, n1, n2, id_mono, id_copy, other, i;
     long rc, fd;
+    _DTA dta, before, *original;
 
     n0 = unload_load();
     id_mono = font_by_name(FONT_NAME, system_fonts + n0);
@@ -1350,7 +1351,29 @@ static void check_rescan(void)
         return;
     }
 
+    /* Keep a caller-owned DTA live while GDOS opens the same directory.
+     * On m68k its historical trap also has a search to continue. */
+    original = (_DTA *)Fgetdta();
+    memset(&dta, 0x5a, sizeof(dta));
+    (void)Fsetdta(&dta);
+#ifdef __mc68000__
+    rc = Fsfirst("\\GEMSYS\\FONTS\\PTOSTES?.TTF", 0);
+    CHECK(rc == 0, "rescan: start caller search:", rc, 0);
+#endif
+    memcpy(&before, &dta, sizeof(before));
     n1 = unload_load();
+    CHECK((_DTA *)Fgetdta() == &dta && !memcmp(&before, &dta, sizeof(dta)),
+          "rescan: caller DTA changed:", 1, 0);
+#ifdef __mc68000__
+    if (!rc) {
+        rc = Fsnext();
+        CHECK(!rc && strcmp(dta.dta_name, before.dta_name),
+              "rescan: continue caller search:", rc, 0);
+        rc = Fsnext();
+        CHECK(rc == -49L, "rescan: caller search exhausted:", rc, -49);
+    }
+#endif
+    (void)Fsetdta(original);
     id_copy = font_by_name(COPY_NAME, system_fonts + n1);
     CHECK(n1 == n0 + 1, "rescan: the font was not added to the list:", n1, n0 + 1);
     CHECK(id_copy != 0 && id_copy != id_mono, "rescan: the added font has no id of its own:", id_copy, id_mono);

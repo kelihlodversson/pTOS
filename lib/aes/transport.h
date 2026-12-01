@@ -11,6 +11,7 @@ static inline LONG aes_batch_call(ULONG operation, UQUAD session, UQUAD scope,
 }
 LONG aes_graphics_call(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c);
+UQUAD aes_gemdos_call5(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e);
 UQUAD aes_gemdos_call4(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
 UQUAD aes_memory_call(ULONG function, UQUAD argument);
 LONG aes_process_call(ULONG function);

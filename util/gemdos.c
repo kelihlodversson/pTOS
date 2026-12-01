@@ -94,27 +94,27 @@ WORD dos_setdt(UWORD h, UWORD time, UWORD date)
 
 WORD dos_label(char drive, char *plabel)
 {
-    DTA     dta;
-    DTA     *save_dta;
-    char    path[8];
-    WORD    result;
-
-    save_dta = dos_gdta();
-    Fsetdta(&dta);
-    strcpy(path, " :\\*.*");
-    path[0] = (drive + 'A') - 1;
-    if (!Fsfirst(path,0x08))
-    {
-        strcpy(plabel,dta.d_fname);
-        result = TRUE;
-    }
-    else
-        result = FALSE;
-
-    Fsetdta(save_dta);
-    return result;
+    char path[] = "A:\\";
+    path[0] += drive - 1;
+    return Dreadlabel(path, plabel, LEN_ZFNAME) == E_OK;
 }
 
+
+#if CONF_WITH_AES && !defined(X32_USERLAND)
+LONG dos_read_alias(LONG handle, char *name)
+{
+#ifdef Dxreaddir
+    GEMDOS_XATTR attr;
+    LONG rc, status;
+    do {
+        rc = Dxreaddir(LEN_ZFNAME, handle, name, &attr, &status);
+    } while (!rc && status < 0);
+    return rc ? rc : attr.attr;
+#else
+    return kdos_read_short(handle, name);
+#endif
+}
+#endif
 
 void dos_space(WORD drv, LONG *ptotal, LONG *pavail)
 {
