@@ -368,7 +368,7 @@ typedef struct
 # define FAT_NAMEMAX    13  /* include '.' and '\0' */
 
 /* this informations are from Microsoft */
-# define VFAT_PATHMAX   260 /* include '\0' */
+# define VFAT_PATHMAX   VFS_PATH_MAX /* include '\0' */
 # define VFAT_NAMEMAX   VFS_NAME_MAX /* include '\0' */
 
 typedef struct cookie COOKIE;
@@ -559,8 +559,7 @@ static long search_cookie   (COOKIE *dir, COOKIE **found, const char *name, int 
 static long write_cookie    (COOKIE *c);
 static void delete_cookie   (COOKIE *c);
 static void rel_cookie  (COOKIE *c);
-static long unlink_cookie_i (COOKIE *c, int disc_only);
-INLINE long unlink_cookie   (COOKIE *c);
+static long unlink_cookie   (COOKIE *c);
 static long make_cookie (COOKIE *dir, COOKIE **new, const char *name, int attr);
 
 /* device check and initialization */
@@ -768,7 +767,7 @@ bio_data_getunit (const ushort dev, long cluster)
     register const ulong sector = C2S (cluster, dev);
     register const ulong blocksize = CLUSTSIZE (dev);
 
-    if (cluster >= MINCL (dev) && cluster <= MAXCL (dev)
+    if (cluster >= MINCL (dev) && (ulong)cluster < MAXCL (dev)
         && sector >= CLFIRST (dev))
         return bio.getunit (DI (dev), sector, blocksize);
 
@@ -783,7 +782,7 @@ bio_data_read (const ushort dev, long cluster)
     register const ulong sector = C2S (cluster, dev);
     register const ulong blocksize = CLUSTSIZE (dev);
 
-    if (cluster >= MINCL (dev) && cluster <= MAXCL (dev)
+    if (cluster >= MINCL (dev) && (ulong)cluster < MAXCL (dev)
         && sector >= CLFIRST (dev))
         return bio.read (DI (dev), sector, blocksize);
 
@@ -1345,188 +1344,85 @@ getcl32 (long cluster, const ushort dev, ulong n)
  * fix cluster
  */
 
-static long
-fixcl12 (long cluster, const ushort dev, long next)
+/* A mutation acquires every participating FAT copy before modifying any.
+ * Preserve the adjacent FAT12 nibble and FAT32 reserved bits in each copy. */
+static long change_fat_entry(ushort dev, ulong sector, ulong bytes, ulong offset,
+                             unsigned width, ULONG mask, ULONG value, BOOL mirrored)
 {
+    UNIT *copies[2];
+    unsigned count = mirrored ? FAT2ON(dev) + 1 : 1;
+    unsigned i;
 
-    /* input validation */
-    if (!FAT_VALID12 (cluster, dev))
-    {
-        return CLILLEGAL;
-    }
-
-    switch (next)
-    {
-        case CLLAST:    next = CLLAST12;    break;
-        case CLBAD: next = CLBAD12;     break;
-    }
-
-    {
-        register const ulong entrys = SECSIZE (dev) << 1; /* we read 3 sectors */
-        register const ulong sector = FATSTART (dev) + ((cluster / entrys) * 3);
-        register const ulong offset = ((cluster % entrys) * 12) / 8;
-
-        register long sectors;
-
-        UNIT *u;
-
-        sectors = FATSIZE (dev) - (sector - FATSTART (dev));
-        sectors = MIN (3, sectors);
-
-        /* update FAT#1 */
-        u = bio_fat_read (dev, sector, SECSIZE (dev) * sectors);
-        if (u)
-        {
-            register long newcl;
-
-            /* read the FAT entry */
-            newcl = WPEEK_INTEL (u->data + offset);
-
-            /* mask in the 12 used bits */
-            if (cluster & 1)
-                newcl = (newcl & 0x000f) | (next << 4);
-            else
-                newcl = (newcl & 0xf000) | next;
-
-            /* write the entry to the first FAT */
-            WPOKE_INTEL (u->data + offset, newcl);
-
-            bio_MARK_MODIFIED ((&bio), u);
-
-            if (FAT2ON (dev))
-            {
-
-                /* update FAT#2 */
-                u = bio_fat_read (dev, sector + FATSIZE (dev), SECSIZE (dev) * sectors);
-                if (u)
-                {
-                    /* write the entry to the second FAT */
-                    WPOKE_INTEL (u->data + offset, newcl);
-
-                    bio_MARK_MODIFIED ((&bio), u);
-                }
-            }
-
-            return E_OK;
+    if (!count || count > 2 || width > bytes || offset > bytes - width)
+        return EREAD;
+    for (i = 0; i < count; ++i) {
+        copies[i] = bio_fat_read(dev, sector + i * FATSIZE(dev), bytes);
+        if (!copies[i]) {
+            while (i)
+                bio.unlock(copies[--i]);
+            return EREAD;
         }
-
+        bio.lock(copies[i]);
     }
-
-    return EREAD;
+    for (i = 0; i < count; ++i) {
+        UBYTE *p = copies[i]->data + offset;
+        ULONG old = WPEEK_INTEL(p);
+        if (width == 4)
+            old |= (ULONG)WPEEK_INTEL(p + 2) << 16;
+        old = (old & ~mask) | (value & mask);
+        WPOKE_INTEL(p, (UWORD)old);
+        if (width == 4)
+            WPOKE_INTEL(p + 2, (UWORD)(old >> 16));
+        bio_MARK_MODIFIED((&bio), copies[i]);
+        bio.unlock(copies[i]);
+    }
+    return E_OK;
 }
 
 static long
-fixcl16 (long cluster, const ushort dev, long next)
+fixcl12(long cluster, const ushort dev, long next)
 {
+    ulong entries = SECSIZE(dev) * 2;
+    ulong group, offset, sectors;
+    unsigned shift;
 
-    /* input validation */
-    if (!FAT_VALID16 (cluster, dev))
-    {
+    if (!FAT_VALID12(cluster, dev))
         return CLILLEGAL;
-    }
-
-    switch (next)
-    {
-        case CLLAST:    next = CLLAST16;    break;
-        case CLBAD: next = CLBAD16;     break;
-    }
-
-    {
-        register const ulong entrys = SECSIZE (dev) >> 1;
-        register const ulong sector = FATSTART (dev) + cluster / entrys;
-        register const ulong offset = cluster % entrys;
-
-        UNIT *u;
-
-        /* update FAT#1 */
-        u = bio_fat_read (dev, sector, SECSIZE (dev));
-        if (u)
-        {
-            /* write the entry to the first FAT */
-            *(((ushort *) u->data) + offset) = cpu2le16 ((ushort) next);
-
-            bio_MARK_MODIFIED ((&bio), u);
-
-            if (FAT2ON (dev))
-            {
-                /* update FAT#2 */
-                u = bio_fat_read (dev, sector + FATSIZE (dev), SECSIZE (dev));
-                if (u)
-                {
-                    /* write the entry to the second FAT */
-                    *(((ushort *) u->data) + offset) = cpu2le16 ((ushort) next);
-
-                    bio_MARK_MODIFIED ((&bio), u);
-                }
-            }
-
-            return E_OK;
-        }
-    }
-
-    return EREAD;
+    group = (cluster / entries) * 3;
+    offset = ((cluster % entries) * 3) / 2;
+    sectors = MIN(3UL, FATSIZE(dev) - group);
+    shift = (cluster & 1) ? 4 : 0;
+    if (next == CLLAST) next = CLLAST12;
+    if (next == CLBAD) next = CLBAD12;
+    return change_fat_entry(dev, FATSTART(dev) + group, sectors * SECSIZE(dev),
+                            offset, 2, 0xfffUL << shift, (ULONG)next << shift, TRUE);
 }
 
 static long
-fixcl32 (long cluster, const ushort dev, long next)
+fixcl16(long cluster, const ushort dev, long next)
 {
+    ulong entries = SECSIZE(dev) / 2;
 
-    /* input validation */
-    if (!FAT_VALID32 (cluster, dev))
-    {
+    if (!FAT_VALID16(cluster, dev))
         return CLILLEGAL;
-    }
+    if (next == CLLAST) next = CLLAST16;
+    if (next == CLBAD) next = CLBAD16;
+    return change_fat_entry(dev, FATSTART(dev) + cluster / entries, SECSIZE(dev),
+                            2 * (cluster % entries), 2, 0xffff, (ULONG)next, TRUE);
+}
 
-    switch (next)
-    {
-        case CLLAST:    next = CLLAST32;    break;
-        case CLBAD: next = CLBAD32;     break;
-    }
+static long
+fixcl32(long cluster, const ushort dev, long next)
+{
+    ulong entries = SECSIZE(dev) / 4;
 
-    {
-        register const ulong entrys = SECSIZE (dev) >> 2;
-        register ulong sector = FAT32prim (dev) + cluster / entrys;
-        register const ulong offset = cluster % entrys;
-
-        UNIT *u;
-
-        u = bio_fat_read (dev, sector, SECSIZE (dev));
-        if (u)
-        {
-            /* mask in the highest 4 bit (reserved) */
-            next |= le2cpu32 (*(((ULONG *) u->data) + offset)) & 0xf0000000L;
-
-            /* write the entry to the first FAT */
-            *(((ULONG *) u->data) + offset) = cpu2le32 ((ulong) next);
-
-            bio_MARK_MODIFIED ((&bio), u);
-
-            if (FAT32mirr (dev))
-            {
-                /* update all FATs,
-                 * 'sector' is in the first FAT
-                 * in this case
-                 */
-                register long i;
-                for (i = FAT2ON (dev); i; i--)
-                {
-                    sector += FATSIZE (dev);
-                    u = bio_fat_read (dev, sector, SECSIZE (dev));
-                    if (u)
-                    {
-                        /* write the FAT entry */
-                        *(((ULONG *) u->data) + offset) = cpu2le32 ((ulong) next);
-
-                        bio_MARK_MODIFIED ((&bio), u);
-                    }
-                }
-            }
-
-            return E_OK;
-        }
-    }
-
-    return EREAD;
+    if (!FAT_VALID32(cluster, dev))
+        return CLILLEGAL;
+    if (next == CLLAST) next = CLLAST32;
+    if (next == CLBAD) next = CLBAD32;
+    return change_fat_entry(dev, FAT32prim(dev) + cluster / entries, SECSIZE(dev),
+                            4 * (cluster % entries), 4, 0x0fffffffUL, (ULONG)next,
+                            FAT32mirr(dev));
 }
 
 /*
@@ -1549,7 +1445,7 @@ newcl12 (register long cluster, register const ushort dev)
     for (i = 2; i < max; i++)
     {
         /* out of range? */
-        if (cluster < min || cluster > max)
+        if (cluster < min || cluster >= max)
         {
             cluster = 2;
         }
@@ -1687,7 +1583,7 @@ newcl32 (register long cluster, register const ushort dev)
             cluster += entrys;
             sector++;
             i = 0;
-            if (sector >= (FATSTART (dev) + FATSIZE (dev)))
+            if (sector >= (FAT32prim (dev) + FATSIZE (dev)))
             {
                 cluster = 0;
                 entrys = SECSIZE (dev) >> 2;
@@ -1911,7 +1807,11 @@ nextcl (register long cluster, register const ushort dev)
             if (cluster)
             {
                 r = FIXCL (cluster, dev, content);
-                if (r) return r;
+                if (r) {
+                    if (FIXCL(content, dev, 0) == E_OK && FREECL(dev) >= 0)
+                        FREECL(dev)++;
+                    return r;
+                }
             }
         }
     }
@@ -1989,27 +1889,15 @@ zero_cl (register long cl, register const ushort dev)
 INLINE void
 dir2str (register const char *src, register char *nm)
 {
-    register long i;
-
-    i = 8;
-    while (i-- && *src != ' ')
-    {
-        *nm++ = *src++;
-    }
-
-    src += i + 1;
-    if (*src > ' ')
-    {
+    unsigned i;
+    for (i = 0; i < 8 && src[i] != ' '; i++)
+        *nm++ = (i == 0 && (UBYTE)src[i] == 5) ? (char)0xe5 : src[i];
+    if (src[8] != ' ') {
         *nm++ = '.';
-        i = 3;
-        while (i-- && *src != ' ')
-        {
-            *nm++ = *src++;
-        }
+        for (i = 8; i < 11 && src[i] != ' '; i++)
+            *nm++ = src[i];
     }
-
-    *nm = '\0';
-
+    *nm = 0;
 }
 
 INLINE void
@@ -2035,6 +1923,11 @@ str2dir (register const char *src, register char *nm)
     }
 
     i = 8;
+    if ((UBYTE)*src == 0xe5) {
+        *nm++ = 5;
+        src++;
+        i--;
+    }
     while (i--)
     {
         if (*src && *src != '.')
@@ -2375,136 +2268,90 @@ fat_trunc (register char *dst, const char *src, register long len, COOKIE *dir)
     return E_OK;
 }
 
-INLINE long
-vfat_trunc (register char *dst, const char *src, register long len, COOKIE *dir)
+/* Keep the OEM alias independent of the UTF-8 spelling. A scalar which
+ * cannot be represented in the short-name code page occupies one '_'. */
+static void alias_part(const char *src, const char *end, char *out, unsigned max)
 {
-    /* truncate name to 8+3 and verify that the name
-     * doesn't exist in this dir
-     *
-     * 1: select the first eight characters
-     *
-     * 2: if there is an extension, select its first three
-     *    characters
-     *
-     * 3: convert letters to uppercase.
-     *
-     * 4: convert to underscore any character that are illegal
-     *    under the FAT fs; valid are:
-     *    character, digit and $ % ' - _ @ ~ ` ! ( ) # { }
-     *
-     * 5: if the resulting name already exists in the same dir,
-     *    replace the last two characters with a tilde and a
-     *    unique integer (Even if the resulting name is unique,
-     *    replace the last two characters if the long filename
-     *    has embedded spaces or illegal characters.)
-     */
-
-    char ext[4] = { '\0', '\0', '\0', '\0' };
-    register const char *s;
-    register char *d;
-    register char *bak;
-    register long i;
-
-    /* first zero the dst [must be FAT_NAMEMAX big] */
-    for (d = dst, i = 0; i < FAT_NAMEMAX; i++)
-        *d++ = '\0';
-
-    /* step 1 - 4 */
-
-    s = src;
-    d = dst;
-
-    /* remove leading '.' and ' ' */
-    while (*s == '.' || *s == ' ')
-        s++;
-
-    i = 8;
-    while (i-- && *s && *s != '.')
-    {
-        register int c = (int)*s & 0xff;
-        register int upper = TOUPPER(c);
-
-        *d++ = MSDOS_TABLE[upper] ? upper : '_';
-        s++;
+    while (src < end && max) {
+        char scalar[5], oem[2];
+        unsigned n = 1;
+        UBYTE first = (UBYTE)*src;
+        if (first >= 0x80)
+            n = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+        if ((size_t)(end - src) < n)
+            break;
+        memcpy(scalar, src, n);
+        scalar[n] = 0;
+        src += n;
+        if (first == ' ' || first == '.')
+            continue;
+        if (vfs_utf8_to_atari(scalar, oem, sizeof(oem)) > 0) {
+            unsigned byte = TOUPPER((UBYTE)oem[0]);
+            *out++ = MSDOS_TABLE[byte] ? byte : '_';
+        } else
+            *out++ = '_';
+        max--;
     }
+    *out = 0;
+}
 
-    bak = d - 1;
+INLINE long
+vfat_trunc(char *dst, const char *src, long len, COOKIE *dir)
+{
+    char stem[9], ext[4];
+    const char *end = src + len, *dot;
+    unsigned long serial;
 
-    /* search first occurrence of '.' from the end of the
-     * remaining filename
-     */
-    {
-        register const char *s1;
+    while (src < end && (*src == '.' || *src == ' '))
+        src++;
+    if (src == end)
+        return EACCES;
+    dot = strrchr(src, '.');
+    alias_part(src, dot ? dot : end, stem, 8);
+    if (!stem[0])
+        strcpy(stem, "_");
+    alias_part(dot ? dot + 1 : end, end, ext, 3);
+    for (serial = 1; serial <= 9999999; serial++) {
+        char digits[8], *p = digits + sizeof(digits);
+        unsigned long value = serial;
+        size_t used, suffix;
+        long rc;
 
-        s1 = src + len; s1--;
-        while (s1 > s && *s1 != '.')
-            s1--;
-
-        s = s1;
+        do {
+            *--p = '0' + value % 10;
+            value /= 10;
+        } while (value);
+        suffix = digits + sizeof(digits) - p;
+        used = MIN(strlen(stem), 7 - suffix);
+        memcpy(dst, stem, used);
+        dst[used++] = '~';
+        memcpy(dst + used, p, suffix);
+        used += suffix;
+        if (ext[0]) {
+            dst[used++] = '.';
+            strcpy(dst + used, ext);
+        } else
+            dst[used] = 0;
+        rc = search_cookie(dir, NULL, dst, TOS_SEARCH);
+        if (rc == ENOENT) return E_OK;
+        if (rc < 0) return rc;
     }
-
-    /* copy over extension
-     * but only if there is really something after the '.'
-     * if not we skip this as this is otherwise not a valid
-     * 8+3 name
-     */
-    if (*s == '.' && *(s+1))
-    {
-        ext[0] = *d++ = *s++;
-
-        for (i = 1; i < 4 && *s; i++)
-        {
-            register int c = (int)*s & 0xff;
-            register int upper = TOUPPER(c);
-
-            ext[i] = *d++ = MSDOS_TABLE[upper] ? upper : '_';
-            s++;
-        }
-    }
-
-    /* step 5 */
-    i = bak - dst;
-    if (i < 7)
-    {
-        i = 7 - i;
-        bak += MIN (2, i);
-        for (i = 4; i; i--)
-            *(bak + i) = ext[i-1];
-    }
-    i = 1;
-    *bak = ((char) i) + '0'; *(bak - 1) = '~';
-    while (search_cookie (dir, NULL, dst, TOS_SEARCH) == E_OK)
-    {
-        register long j;
-        if (i == 10L || i == 100L || i == 1000L || i == 10000L || i == 100000L)
-        {
-            j = bak - dst;
-            if (j < 7)
-            {
-                bak++;
-                for (j = 4; j; j--)
-                    *(bak + j) = ext[j-1];
-            }
-        }
-        d = bak;
-        j = i;
-        while (j)
-        {
-            *d-- = ((char) (j % 10)) + '0';
-            j /= 10;
-        }
-        *d = '~';
-        i++;
-    }
-
-    return E_OK;
+    return EACCES;
 }
 
 static long
 make_shortname (COOKIE *dir, const char *src, char *dst)
 {
     register const long len = strlen (src);
-    const int sflag = is_short (src, DEFAULT_T (dir->dev));
+    int sflag;
+    const char *scan;
+    if (!len || src[len-1] == '.' || src[len-1] == ' ' ||
+        !vfs_valid_utf8((const UBYTE *)src, len))
+        return EACCES;
+    sflag = is_short(src, DEFAULT_T(dir->dev));
+    for (scan = src; *scan; scan++)
+        if ((UBYTE)*scan >= 128)
+            sflag = 0;
 
     if (!sflag)
     {
@@ -2789,8 +2636,7 @@ __nextdir (register oDIR *dir, char *name, long size)
 
             return ENMFILES;
         }
-        else if ((dir->info->name[0] == (char) 0xe5)
-            || (dir->info->name[0] == (char) 0x05))
+        else if (dir->info->name[0] == (char)0xe5)
         {
             /* a deleted entry */
 
@@ -2818,7 +2664,19 @@ __nextdir (register oDIR *dir, char *name, long size)
         {
             /* a valid entry */
 
-            if (name) dir2str (dir->info->name, name);
+            if (name) {
+                char alias[FAT_NAMEMAX], *part;
+                UBYTE flags = dir->info->lcase;
+                BOOL lower = flags & 8;
+                dir2str(dir->info->name, alias);
+                for (part = alias; *part; part++) {
+                    if (*part == '.') lower = flags & 16;
+                    if (lower && *part >= 'A' && *part <= 'Z')
+                        *part += 'a' - 'A';
+                }
+                if (size <= 0 || vfs_atari_to_utf8(alias, name, size) < 0)
+                    return ERANGE;
+            }
             return E_OK;
         }
         else
@@ -2832,248 +2690,59 @@ __nextdir (register oDIR *dir, char *name, long size)
     return ENMFILES;
 }
 
-static long
-search_cookie (COOKIE *dir, COOKIE **found, const char *name, int mode)
+static COOKIE *hold_dir_entry(COOKIE *parent, const oDIR *dir, const char *longname, int slots)
 {
-    oDIR odir;
-    long r;
-
-    /* 1. search in COOKIE cache
-     */
-    {
-        COOKIE *search;
-        char *temp;
-
-        temp = fullname (dir, name);
-        if (!temp)
-        {
-            return ENOMEM;
-        }
-
-        search = c_hash_lookup (temp, dir->dev); kfree (temp);
-
-        if (!search)
-        {
-            /*
-             * Ozk: If the above failed, name is not a 8+3 and partition is FAT,
-             *  attempt to trunc name to 8+3 and search again.
-             *  We do this because this is done when creating,
-             *  and to keep consistent behavour, we need to do
-             *  the same all over the place.
-             */
-            short shortmode = is_short(name, VFAT(dir->dev) ? MSDOS_TABLE : GEMDOS_TABLE);
-
-            if (!shortmode && !VFAT(dir->dev))
-            {
-                char fat_name[FAT_NAMEMAX];
-
-                ftrunc(fat_name, name, strlen(name), dir);
-                temp = fullname (dir, fat_name);
-                if (!temp)
-                {
-                    return ENOMEM;
-                }
-                search = c_hash_lookup (temp, dir->dev); kfree (temp);
-            }
-        }
-
-        if (search)
-        {
-            if (found)
-            {
-                *found = search;
-                search->links++;
-            }
-
-            return E_OK;
-        }
+    char *path = fullname(parent, longname);
+    COOKIE *entry;
+    if (!path)
+        return NULL;
+    entry = c_hash_lookup(path, dir->dev);
+    if (entry) {
+        kfree(path);
+        entry->links++;
+        return entry;
     }
-
-    /* 2. check negative lookup cache
-     */
-    if (dir->lastlookup)
-    {
-        if (stricmp (name, dir->lastlookup) == 0)
-        {
-            return ENOENT;
-        }
+    entry = c_get_cookie(path);
+    if (!entry) {
+        kfree(path);
+        return NULL;
     }
+    entry->dev = entry->rdev = dir->dev;
+    entry->dir = parent->stcl;
+    entry->offset = dir->index;
+    entry->stcl = GET_STCL(dir->info, dir->dev);
+    entry->flen = le2cpu32(dir->info->flen);
+    entry->info = *dir->info;
+    entry->slots = slots;
+    return entry;
+}
 
-    /* 3. search on disk
-     */
-    if (mode == 0)
-        mode = is_short (name, VFAT (dir->dev) ? MSDOS_TABLE : GEMDOS_TABLE);
-
-    r = __opendir (&odir, dir->stcl, dir->dev);
-    if (r)
-    {
-        return r;
+/* Both spellings refer to the same entry in the cookie cache. A disk
+ * error during an alias collision check must abort the mutation. */
+static long search_cookie(COOKIE *parent, COOKIE **found, const char *name, int mode)
+{
+    oDIR dir;
+    long slots, rc;
+    char alias[FAT_NAMEMAX], alias_utf8[3 * FAT_NAMEMAX];
+    char *longname = kmalloc(VFAT_NAMEMAX);
+    if (!longname)
+        return ENOMEM;
+    __opendir(&dir, parent->stcl, parent->dev);
+    while ((slots = __nextdir(&dir, longname, VFAT_NAMEMAX)) >= 0) {
+        dir2str(dir.info->name, alias);
+        vfs_atari_to_utf8(alias, alias_utf8, sizeof(alias_utf8));
+        if (stricmp(name, longname) && stricmp(name, mode == TOS_SEARCH ? alias : alias_utf8))
+            continue;
+        rc = E_OK;
+        if (found && !(*found = hold_dir_entry(parent, &dir, longname, slots)))
+            rc = ENOMEM;
+        goto out;
     }
-
-    /*
-     * Ozk: lets do a FAT search if name is a longname and we're on a FAT too
-     */
-    if (mode == TOS_SEARCH || (!mode && !VFAT(dir->dev)))
-    {
-        /* FAT search on FAT or VFAT */
-        char fat_name[FAT_NAMEMAX];
-
-        if (!mode)
-        {
-            /*
-             * Ozk: If name is not a 8+3 and partition is FAT,
-             *  attempt to trunc name to 8+3 before search.
-             *  We do this because this is done when creating,
-             *  and to keep consistent behavour, we need to do
-             *  the same all over the place.
-             */
-            char fatnam[FAT_NAMEMAX];
-
-            ftrunc(fatnam, name, strlen(name), dir);
-            str2dir(fatnam, fat_name);
-        }
-        else
-            str2dir (name, fat_name);
-
-        while ((r = __nextdir (&odir, NULL, 0)) >= 0)
-        {
-            if (strnicmp (odir.info->name, fat_name, 11) == 0)
-            {
-                if (found)
-                {
-                    char *temp;
-                    char buf[VFAT_NAMEMAX];
-
-                    if (r)
-                    {
-                        register long j;
-
-                        (void) __SEEKDIR (&odir, odir.index - 1, READ);
-                        j = __nextdir (&odir, buf, VFAT_NAMEMAX);
-                        if (r != j)
-                        {
-                            FAT_ALERT (("fatfs.c: filesystem inconsistent in search_cookie!"));
-
-                            r = ENOENT;
-                            goto leave;
-                        }
-                    }
-                    else
-                    {
-                        dir2str (odir.info->name, buf);
-                    }
-
-                    temp = fullname (dir, buf);
-                    if (temp == NULL)
-                    {
-
-                        r = ENOMEM;
-                        goto leave;
-                    }
-
-                    if (r)
-                    {
-                        *found = c_hash_lookup (temp, dir->dev);
-                        if (*found)
-                        {
-                            (*found)->links++;
-                            kfree (temp);
-
-                            r = E_OK;
-                            goto leave;
-                        }
-                    }
-
-                    *found = c_get_cookie (temp);
-                    if (*found == NULL)
-                    {
-                        kfree (temp);
-
-                        r = ENOMEM;
-                        goto leave;
-                    }
-
-                    (*found)->dev = dir->dev;
-                    (*found)->rdev = dir->dev;
-                    (*found)->dir = dir->stcl;
-                    (*found)->offset = odir.index;
-                    (*found)->stcl = GET_STCL (odir.info, dir->dev);
-                    (*found)->flen = le2cpu32 (odir.info->flen);
-                    (*found)->info = *(odir.info);
-                    (*found)->slots = r;
-                }
-
-                r = E_OK;
-                goto leave;
-            }
-        }
-    }
-    else
-    {
-        /* VFAT search */
-
-        char buf[VFAT_NAMEMAX];
-
-        while ((r = __nextdir (&odir, buf, VFAT_NAMEMAX)) >= 0)
-        {
-            if (stricmp (buf, name) == 0) /* always not casesensitive, yes, right */
-            {
-                if (found)
-                {
-                    char *temp;
-
-                    temp = fullname (dir, buf);
-                    if (temp == NULL)
-                    {
-
-                        r = ENOMEM;
-                        goto leave;
-                    }
-
-                    *found = c_get_cookie (temp);
-                    if (*found == NULL)
-                    {
-                        kfree (temp);
-
-                        r = ENOMEM;
-                        goto leave;
-                    }
-
-                    (*found)->dev = dir->dev;
-                    (*found)->rdev = dir->dev;
-                    (*found)->dir = dir->stcl;
-                    (*found)->offset = odir.index;
-                    (*found)->stcl = GET_STCL (odir.info, dir->dev);
-                    (*found)->flen = le2cpu32 (odir.info->flen);
-                    (*found)->info = *(odir.info);
-                    (*found)->slots = r;
-                }
-
-                r = E_OK;
-                goto leave;
-            }
-        }
-    }
-
-    r = ENOENT;
-
-    /* 4. update negative lookup cache
-     */
-    {
-        if (dir->lastlookup)
-            kfree (dir->lastlookup);
-
-        dir->lastlookup = kmalloc (strlen (name) + 1);
-        if (dir->lastlookup)
-        {
-            strcpy (dir->lastlookup, name);
-        }
-    }
-
-leave:
-    __closedir (&odir);
-
-    return r;
+    rc = slots == ENMFIL ? ENOENT : slots;
+out:
+    __closedir(&dir);
+    kfree(longname);
+    return rc;
 }
 
 static long
@@ -3147,319 +2816,194 @@ rel_cookie (COOKIE *c)
     }
 }
 
-static long
-unlink_cookie_i (COOKIE *c, int disc_only)
+/* Keep the exact directory units held until publication finishes. No I/O
+ * or allocation occurs between publishing a destination and deleting its source. */
+typedef struct {
+    UNIT *unit[VFAT_SLOT_LIMIT + 1];
+    _DIR *entry[VFAT_SLOT_LIMIT + 1];
+    unsigned count;
+} FAT_SLOTS;
+
+static void release_slots(FAT_SLOTS *slots)
 {
-    oDIR dir;
-    register long r;
+    while (slots->count)
+        bio.unlock(slots->unit[--slots->count]);
+}
 
-    if (c->dir == 0)
-    {
-        /* ROOT */
-
-        return EACCES;
+static long pin_slots(oDIR *dir, long pos, unsigned count, FAT_SLOTS *slots)
+{
+    long rc;
+    unsigned i;
+    for (i = 0; i < count; i++) {
+        rc = __SEEKDIR(dir, pos + i, READ);
+        if (rc < 0)
+            return rc;
+        slots->unit[i] = dir->u;
+        slots->entry[i] = dir->info;
+        bio.lock(dir->u);
+        slots->count++;
     }
-
-    /* open the dir */
-    r = __opendir (&dir, c->dir, c->dev);
-
-    /* seek to the right dir */
-    r = __seekdir (&dir, c->offset + c->slots, READ);
-    if (r < E_OK)
-    {
-        __closedir (&dir);
-
-        return r;
-    }
-
-    /* invalidate the FAT entry */
-    dir.info->name[0] = (char) 0xe5;
-    __updatedir (&dir);
-
-    if (c->slots)
-    {
-        /* invalidate the VFAT entrys */
-        r = c->slots;
-        while (r--)
-        {
-            if (__SEEKDIR(&dir, c->offset + r, READ) < 0)
-                break; /* SFN is gone; an orphaned LFN is ignored on remount. */
-            dir.info->name[0] = (char) 0xe5;
-            __updatedir (&dir);
-        }
-    }
-
-    __closedir (&dir);
-
-    /* remove from hash table */
-    c_hash_remove (c);
-
-    if (!disc_only)
-        /* mark deleted */
-        c->unlinked = 1;
-
     return E_OK;
 }
 
-INLINE long
-unlink_cookie (COOKIE *c)
+static long pin_source(COOKIE *c, FAT_SLOTS *slots)
 {
-    return unlink_cookie_i (c, 0);
+    unsigned i;
+    oDIR dir;
+    long rc;
+    UBYTE checksum = vfat_checksum((const UBYTE *)c->info.name);
+    if (!c->dir || c->unlinked || c->slots > VFAT_SLOT_LIMIT)
+        return EACCES;
+    __opendir(&dir, c->dir, c->dev);
+    rc = pin_slots(&dir, c->offset, c->slots + 1, slots);
+    __closedir(&dir);
+    if (rc < 0)
+        return rc;
+    if (memcmp(slots->entry[c->slots]->name, c->info.name, 11) ||
+        GET_STCL(slots->entry[c->slots], c->dev) != c->stcl)
+        return E_CHNG;
+    for (i = 0; i < c->slots; i++) {
+        const UBYTE *p = (const UBYTE *)slots->entry[i];
+        if (p[0] != ((c->slots - i) | (i ? 0 : 0x40)) || p[11] != FA_VFAT ||
+            p[12] || p[13] != checksum || p[26] || p[27])
+            return E_CHNG;
+    }
+    return E_OK;
+}
+
+static void delete_slots(FAT_SLOTS *slots)
+{
+    unsigned i = slots->count;
+    /* Remove the visible short entry first. */
+    while (i--) {
+        slots->entry[i]->name[0] = (char)0xe5;
+        bio_MARK_MODIFIED((&bio), slots->unit[i]);
+    }
+}
+
+static long unlink_cookie(COOKIE *c)
+{
+    FAT_SLOTS slots = {0};
+    long rc = pin_source(c, &slots);
+    if (rc == E_OK) {
+        delete_slots(&slots);
+        c_hash_remove(c);
+        c->unlinked = 1;
+    }
+    release_slots(&slots);
+    return rc;
 }
 
 INLINE long
 search_free (oDIR *dir, long *pos, long slots)
 {
-    long r;
-
-    r = __seekdir (dir, *pos, WRITE);
-    while (r == 0)
-    {
-        if ((dir->info->name[0] == (char) 0xe5)
-            || (dir->info->name[0] == (char) 0x05))
-        {
-            /* a deleted entry */
-
-            if (slots > 1)
-            {
-                /* we need more as one, check for more */
-                register long tpos = *pos;
-                register long searched = slots;
-                while (searched-- && (r == 0))
-                {
-                    r = __SEEKDIR (dir, ++tpos, WRITE);
-                    if (dir->info->name[0] &&
-                        dir->info->name[0] != (char) 0xe5)
-                    {
-                        *pos = tpos;
-                        break;
-                    }
-                }
-                if (((tpos - *pos) == slots) && (r == 0 || r == ENMFILES))
-                {
-                    /* yes, we found enough deleted entrys :-)
-                     * seek to the old pos
-                     */
-                    r = __SEEKDIR (dir, *pos, WRITE);
-                    break;
-                }
-            }
-            else
-            {
-                /* we only need one */
-                break;
-            }
-        }
-        else if (dir->info->name[0] == '\0')
-        {
-            /* here are the end of the dir */
-            break;
-        }
-
-        /* go to the next entry */
-        (*pos)++;
-        r = __SEEKDIR (dir, *pos, WRITE);
+    long run = 0, index = *pos, rc;
+    for (;;) {
+        rc = __SEEKDIR(dir, index, WRITE);
+        if (rc < 0)
+            return rc;
+        if (!dir->info->name[0] || dir->info->name[0] == (char)0xe5) {
+            if (!run)
+                *pos = index;
+            if (++run == slots)
+                return __SEEKDIR(dir, *pos, WRITE);
+        } else
+            run = 0;
+        index++;
     }
-
-    return r;
 }
 
-static long
-make_cookie (COOKIE *dir, COOKIE **new, const char *name, int attr)
+static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr)
 {
-    COOKIE save;
-    oDIR odir;
-    char shortname[FAT_NAMEMAX];
-    char *full;
-    VFAT_NAME *encoding = NULL;
-    int rename = *new ? 1 : 0;
-    long pos = 0; /* dir->nextslot; */
-    long vfat;
-    long slot;
-    long r;
+    COOKIE *entry = *out;
+    char alias[FAT_NAMEMAX], disk_alias[11];
+    char *full = NULL;
+    VFAT_NAME *encoded = NULL;
+    FAT_SLOTS dest = {0}, source = {0};
+    oDIR dir;
+    _DIR info = {0};
+    unsigned i, nlong = 0;
+    long pos = 0, rc;
 
-    /* validate the name and make a correkt 8+3 name
-     * if VFAT is enabled and the name is a longname
-     * 'vfat' holds the len of the longname
-     */
-
-    vfat = make_shortname (dir, name, shortname);
-    if (vfat < 0)
-    {
-        /* invalid name (no vfat) */
-        return vfat;
+    rc = make_shortname(parent, name, alias);
+    if (rc < 0)
+        return rc;
+    str2dir(alias, disk_alias);
+    if (rc) {
+        encoded = kmalloc(sizeof(*encoded));
+        if (!encoded)
+            return ENOMEM;
+        rc = vfat_prepare_name(encoded, name, (const UBYTE *)disk_alias);
+        if (rc < 0)
+            goto done;
+        nlong = encoded->slots;
     }
-
-    /* clear the negative lookup cache */
-    if (dir->lastlookup)
-    {
-        kfree (dir->lastlookup);
-        dir->lastlookup = NULL;
+    full = fullname(parent, nlong ? name : alias);
+    if (!full) {
+        rc = ENOMEM;
+        goto done;
     }
-
-    if (vfat)
-    {
-        /* slots to be filled out */
-        char alias[11];
-        encoding = kmalloc(sizeof(*encoding));
-        if (!encoding) return ENOMEM;
-        str2dir(shortname, alias);
-        r = vfat_prepare_name(encoding, name, (UBYTE *)alias);
-        if (r < 0) {
-            kfree(encoding);
-            return r;
+    if (entry) {
+        rc = pin_source(entry, &source);
+        if (rc < 0)
+            goto done;
+        info = entry->info;
+    } else {
+        rc = search_cookie(parent, NULL, name, 0);
+        if (rc != ENOENT) {
+            if (rc == E_OK)
+                rc = EACCES;
+            goto done;
         }
-        vfat = encoding->slots;
+        info.attr = attr;
+        info.ctime = info.time = cpu2le16(timestamp);
+        info.cdate = info.date = info.adate = cpu2le16(datestamp);
     }
+    memcpy(info.name, disk_alias, 11);
+    info.lcase = 0;
+    __opendir(&dir, parent->stcl, parent->dev);
+    rc = search_free(&dir, &pos, nlong + 1);
+    if (rc == E_OK)
+        rc = pin_slots(&dir, pos, nlong + 1, &dest);
+    __closedir(&dir);
+    if (rc < 0)
+        goto done;
 
-    r = __opendir (&odir, dir->stcl, dir->dev);
-    if (r == E_OK)
-        r = search_free (&odir, &pos, vfat ? vfat + 1 : 1);
-
-    if (vfat)
-    {
-        /* create fullname, so it can't fail later if written to disc */
-        full = fullname (dir, name);
-    }
-    else
-    {
-        full = fullname (dir, shortname);
-    }
-
-    if (rename)
-        /* backup cookie */
-        save = **new;
-    else
-        /* get new cookie */
-        *new = full ? c_get_cookie(full) : NULL;
-
-    /* if anything goes wrong we leave here */
-    if (r || !full || !*new)
-    {
-
-        if (rename)
-            kfree (full);
-        else if (*new)
-            c_del_cookie (*new);
-        else
-            kfree(full);
-        if (!r) r = ENOMEM;
-
-        /* close directory */
-        __closedir (&odir);
-
-        kfree(encoding);
-        return r;
-    }
-
-    /* copy the short name to the entry */
-    str2dir (shortname, (*new)->info.name);
-
-    if (vfat)
-    {
-        /* a VFAT entry */
-
-        /* now we write the VFAT entrys */
-        slot = 0;
-        while (slot < vfat)
-        {
-            register LDIR *ldir = (LDIR *) odir.info;
-
-            vfat_write_slot(encoding, vfat - slot, (UBYTE *)ldir);
-
-            __updatedir (&odir);
-
-            r = __SEEKDIR (&odir, pos + slot + 1, WRITE);
-            if (r)
-            {
-
-                if (rename)
-                {
-                    **new = save;
-                    kfree (full);
-                }
-                else
-                    /* remove from cache */
-                    c_del_cookie (*new);
-
-                /* close directory */
-                __closedir (&odir);
-
-                kfree(encoding);
-                return r;
-            }
-
-            slot++;
+    if (!entry) {
+        entry = c_get_cookie(full);
+        if (!entry) {
+            rc = ENOMEM;
+            goto done;
         }
+        full = NULL;
     }
-
-    if (rename)
-    {
-        /* rename mode */
-
-        /* unlink name on disc only */
-        r = unlink_cookie_i (*new, 1);
-        if (r)
-        {
-            **new = save;
-            kfree (full);
-            __closedir(&odir);
-
-            kfree(encoding);
-            return r;
-        }
-
-        /* clear negative lookup cache */
-        if ((*new)->lastlookup)
-        {
-            kfree ((*new)->lastlookup);
-            (*new)->lastlookup = NULL;
-        }
-
-        /* and release old name */
-        kfree ((*new)->name);
-
-        /* update cookie members */
-        (*new)->name = full;
-        (*new)->links++;
-        (*new)->nextslot = 0;
-
-        /* and finally install new path in hash table */
-        c_hash_install (*new);
+    for (i = 0; i < nlong; i++) {
+        vfat_write_slot(encoded, nlong - i, (UBYTE *)dest.entry[i]);
+        bio_MARK_MODIFIED((&bio), dest.unit[i]);
     }
-    else
-    {
-        /* create mode */
-
-        (*new)->info.attr = attr;
-        (*new)->info.lcase = 0;
-        (*new)->info.ctime_ms = 0;
-        (*new)->info.ctime = cpu2le16 (timestamp);
-        (*new)->info.cdate = cpu2le16 (datestamp);
-        (*new)->info.adate = (*new)->info.cdate;
-        (*new)->info.stcl_fat32 = 0;
-        (*new)->info.time = (*new)->info.ctime;
-        (*new)->info.date = (*new)->info.cdate;
-        (*new)->info.stcl = 0;
-        (*new)->info.flen = 0;
-
-        (*new)->dev = dir->dev;
-        (*new)->rdev = dir->dev;
-        (*new)->stcl = 0;
-        (*new)->flen = 0;
+    *dest.entry[nlong] = info;
+    bio_MARK_MODIFIED((&bio), dest.unit[nlong]);
+    if (*out) {
+        delete_slots(&source);
+        c_hash_remove(entry);
+        kfree(entry->name);
+        entry->name = full;
+        full = NULL;
+        entry->links++;
+        c_hash_install(entry);
     }
-
-    (*new)->dir = dir->stcl;
-    (*new)->offset = pos;
-    (*new)->slots = vfat;
-
-    *(odir.info) = (*new)->info;
-
-    __updatedir (&odir);
-    __closedir (&odir);
-
-    kfree(encoding);
-    return E_OK;
+    entry->dev = entry->rdev = parent->dev;
+    entry->dir = parent->stcl;
+    entry->offset = pos;
+    entry->slots = nlong;
+    entry->info = info;
+    *out = entry;
+done:
+    release_slots(&dest);
+    release_slots(&source);
+    kfree(full);
+    kfree(encoded);
+    return rc;
 }
 
 /* END DIR part */
@@ -3571,137 +3115,24 @@ upd_fat32info (register const ushort dev)
 # define CLEANFLAG_CLEAR    1
 # define CLEANFLAG_SET      2
 
-INLINE int
-clean_flag16 (const ushort dev, ushort action)
+static long clean_flag(ushort dev, unsigned action)
 {
-    UNIT *u;
+    BOOL fat32 = FAT32(dev);
+    unsigned width = fat32 ? 4 : 2;
+    ULONG mask = fat32 ? CLEANFLAG32 : CLEANFLAG16;
+    ulong sector = fat32 ? FAT32prim(dev) : FATSTART(dev);
 
-    /* update FAT#1 */
-    u = bio_fat_read (dev, FATSTART (dev), SECSIZE (dev));
-    if (u)
-    {
-        const int offset = 1; /* FAT entry 1 */
-        ushort v;
-
-        v = le2cpu16 (*(((ushort *) u->data) + offset));
-
-        switch (action)
-        {
-            case CLEANFLAG_READ:
-                return (v & CLEANFLAG16);
-
-            case CLEANFLAG_CLEAR:
-                v &= ~CLEANFLAG16;
-                break;
-
-            case CLEANFLAG_SET:
-                v |= CLEANFLAG16;
-                break;
-
-            default:
-                return 0;
-        }
-
-        /* write the entry to the first FAT */
-        *(((ushort *) u->data) + offset) = cpu2le16 (v);
-
-        bio_MARK_MODIFIED ((&bio), u);
-
-        if (FAT2ON (dev))
-        {
-            /* update FAT#2 */
-            u = bio_fat_read (dev, FATSTART (dev) + FATSIZE (dev), SECSIZE (dev));
-            if (u)
-            {
-                /* write the entry to the second FAT */
-                *(((ushort *) u->data) + offset) = cpu2le16 (v);
-
-                bio_MARK_MODIFIED ((&bio), u);
-            }
-        }
+    if (FAT_TYPE(dev) == FAT_TYPE_12)
+        return E_OK;
+    if (action == CLEANFLAG_READ) {
+        UNIT *u = bio_fat_read(dev, sector, SECSIZE(dev));
+        if (!u)
+            return EREAD;
+        return fat32 ? (WPEEK_INTEL(u->data + 6) & (mask >> 16)) != 0 :
+                       (WPEEK_INTEL(u->data + 2) & mask) != 0;
     }
-
-    return 0;
-}
-
-INLINE int
-clean_flag32 (const ushort dev, ushort action)
-{
-    ulong sector = FAT32prim (dev);
-    UNIT *u;
-
-    u = bio_fat_read (dev, sector, SECSIZE (dev));
-    if (u)
-    {
-        const int offset = 1; /* FAT entry 1 */
-        ulong v;
-
-        v = le2cpu32 (*(((ULONG *) u->data) + offset));
-
-        switch (action)
-        {
-            case CLEANFLAG_READ:
-                return (v & CLEANFLAG32);
-
-            case CLEANFLAG_CLEAR:
-                v &= ~CLEANFLAG32;
-                break;
-
-            case CLEANFLAG_SET:
-                v |= CLEANFLAG32;
-                break;
-
-            default:
-                return 0;
-        }
-
-        /* write the entry to the first FAT */
-        *(((ULONG *) u->data) + offset) = cpu2le32 (v);
-
-        bio_MARK_MODIFIED ((&bio), u);
-
-        if (FAT32mirr (dev))
-        {
-            /* update all FATs,
-             * 'sector' is in the first FAT
-             * in this case
-             */
-            long i;
-
-            for (i = FAT2ON (dev); i; i--)
-            {
-                sector += FATSIZE (dev);
-                u = bio_fat_read (dev, sector, SECSIZE (dev));
-                if (u)
-                {
-                    /* write the FAT entry */
-                    *(((ULONG *) u->data) + offset) = cpu2le32 (v);
-
-                    bio_MARK_MODIFIED ((&bio), u);
-                }
-            }
-        }
-    }
-
-    return 0;
-}
-
-static int
-clean_flag (const ushort dev, ushort action)
-{
-    if (RDONLY (dev) && (action != CLEANFLAG_READ))
-        return 0;
-
-    switch (FAT_TYPE (dev))
-    {
-        case FAT_TYPE_16:
-            return clean_flag16 (dev, action);
-
-        case FAT_TYPE_32:
-            return clean_flag32 (dev, action);
-    }
-
-    return 0;
+    return change_fat_entry(dev, sector, SECSIZE(dev), width, width, mask,
+                            action == CLEANFLAG_SET ? mask : 0, !fat32 || FAT32mirr(dev));
 }
 
 /* END special FAT32 extension */
@@ -4228,27 +3659,10 @@ get_devinfo (const ushort drv, long *err)
 
                 /* FAT stuff
                  */
-                d->fmirroring   = t->fflag & FAT32_NoFAT_Mirror;
-                d->current_fat  = t->fflag & FAT32_ActiveFAT_Mask;
-
-                if (d->fmirroring)  /* disabled, setup up primary FAT */
-                {
-                    if (d->current_fat <= t->fats)
-                    {
-                        d->fmirroring = DISABLE;
-                        d->current_fat *= d->flen;
-                        d->current_fat += d->fstart;
-                    }
-                }
-                else            /* enabled */
-                {
-                    d->fmirroring = ENABLE;
-                }
-
-                if (d->fmirroring)  /* enabled, primary FAT = first FAT */
-                {
-                    d->current_fat = d->fstart;
-                }
+                d->fmirroring = !(t->fflag & FAT32_NoFAT_Mirror);
+                d->current_fat = d->fstart;
+                if (!d->fmirroring)
+                    d->current_fat += (t->fflag & FAT32_ActiveFAT_Mask) * d->flen;
 
                 /* info sector stuff
                  */
@@ -4278,15 +3692,17 @@ get_devinfo (const ushort drv, long *err)
             }
         }
 
-        BPBVALID (drv) = VALID;
-
-        CLEAN (drv) = clean_flag (drv, CLEANFLAG_READ);
-        if (!RDONLY(drv) && CLEAN (drv))
-            clean_flag (drv, CLEANFLAG_CLEAR);
-        else
-            Debug ("FAT-FS [%c]: WARNING: mounting unchecked fs, running dosfsck is recommended", DriveToLetter(drv));
-
-        return d;
+        *err = clean_flag(drv, CLEANFLAG_READ);
+        if (*err >= 0) {
+            CLEAN(drv) = (ushort)*err;
+            *err = CLEAN(drv) && !RDONLY(drv) ? clean_flag(drv, CLEANFLAG_CLEAR) : E_OK;
+            if (*err == E_OK) {
+                BPBVALID(drv) = VALID;
+                return d;
+            }
+        }
+        if (FAT32infu(drv))
+            bio.rel_resident(FAT32infu(drv));
     }
 
     bio.free_di (di);
@@ -4826,80 +4242,36 @@ fatfs_mkdir (fcookie *dir, const char *name, unsigned mode)
 static long _cdecl
 fatfs_rmdir (fcookie *dir, const char *name)
 {
-    DIR dirh;
-    long r;
+    COOKIE *c;
+    oDIR cursor;
+    long rc;
 
-    if (RDONLY (dir->dev))
+    if (RDONLY(dir->dev))
         return EROFS;
-
-    r = fatfs_lookup (dir, name, &(dirh.fc));
-    if (r == E_OK)
-    {
-        COOKIE *c = (COOKIE *) dirh.fc.index;
-        char *s;
-
-        /* Ordner muss leer sein, ansonsten EACCES
-         */
-        dirh.flags = 0;
-        r = fatfs_opendir (&dirh, dirh.flags);
-
-        if (r)
-        {
-            fatfs_release (&(dirh.fc));
-
-            return r;
-        }
-
-        {
-            char buf[VFAT_NAMEMAX];
-            fcookie file;
-            long count = 0;
-
-            while (fatfs_readdir (&dirh, buf, VFAT_NAMEMAX, &file) == 0)
-            {
-                fatfs_release (&file);
-                c_del_cookie ((COOKIE *) file.index);
-
-                count++;
-                if (count > 2)
-                {
-                    (void) fatfs_closedir (&dirh);
-                    (void) fatfs_release (&(dirh.fc));
-
-                    return EACCES;
-                }
+    if (!*name || is_special_name(name))
+        return EACCES;
+    rc = search_cookie((COOKIE *)dir->index, &c, name, 0);
+    if (rc < 0)
+        return rc;
+    if (!(c->info.attr & FA_DIR) || c == RCOOKIE(dir->dev)) {
+        rc = EACCES;
+    } else {
+        __opendir(&cursor, c->stcl, c->dev);
+        while ((rc = __nextdir(&cursor, NULL, 0)) >= 0) {
+            /* Only the two structural short entries are exempt. */
+            if (rc || !(cursor.info->attr & FA_DIR) ||
+                (memcmp(cursor.info->name, ".          ", 11) &&
+                 memcmp(cursor.info->name, "..         ", 11))) {
+                rc = EACCES;
+                break;
             }
         }
-
-        fatfs_closedir (&dirh);
-
-        s = strrchr(c->name, '\\');
-        if (s) s++;
-        else s = c->name;
-
-        if (is_special_name(s))
-        {
-            fatfs_release (&(dirh.fc));
-
-            return EACCES;
-        }
-
-        r = unlink_cookie (c);
-        if (r)
-        {
-        }
-        else
-        {
-        }
-
-        fatfs_release (&(dirh.fc));
-        bio_SYNC_DRV ((&bio), DI (dir->dev));
+        __closedir(&cursor);
+        if (rc == ENMFILES)
+            rc = unlink_cookie(c);
     }
-    else
-    {
-    }
-
-    return r;
+    rel_cookie(c);
+    return rc;
 }
 
 static long _cdecl
@@ -4930,43 +4302,18 @@ static long _cdecl
 fatfs_remove (fcookie *dir, const char *name)
 {
     COOKIE *c;
-    long r;
+    long rc;
 
-    if (RDONLY (dir->dev))
+    if (RDONLY(dir->dev))
         return EROFS;
-
-    r = search_cookie ((COOKIE *) dir->index, &c, name, 0);
-    if (r == E_OK)
-    {
-        char *s;
-
-        s = strrchr(c->name, '\\');
-        if (s) s++;
-        else s = c->name;
-
-        if (is_special_name(s))
-        {
-            rel_cookie (c);
-
-            return EACCES;
-        }
-
-        r = unlink_cookie (c);
-        if (r)
-        {
-        }
-        else
-        {
-        }
-
-        rel_cookie (c);
-        bio_SYNC_DRV ((&bio), DI (dir->dev));
-    }
-    else
-    {
-    }
-
-    return r;
+    if (!*name || is_special_name(name))
+        return EACCES;
+    rc = search_cookie((COOKIE *)dir->index, &c, name, 0);
+    if (rc < 0)
+        return rc;
+    rc = (c->info.attr & FA_DIR) ? EACCES : unlink_cookie(c);
+    rel_cookie(c);
+    return rc;
 }
 
 static long _cdecl
@@ -5086,6 +4433,9 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
             return EACCES;
         }
     }
+
+    if (r < 0 && r != ENOENT)
+        return r;
 
     /* search_cookie doesn't find '.' or '..' in the root directory
      * so we verify here that newname does not match '.' or '..'
@@ -5252,34 +4602,34 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
          * updated
          */
 
-        r = make_cookie (newd, &old, newname, old->info.attr);
-
-        rel_cookie (old);
-        if (r) return r;
-
-        if ((old->info.attr & FA_DIR) && !COOKIE_EQUAL (olddir, newdir))
-        {
-            UNIT *u;
-
-            u = bio_data_read (old->dev, old->stcl);
-            if (u)
-            {
-                register _DIR *info = (_DIR *) u->data;
-
-                info++;
-
-                if (old->dir > 1)   PUT_STCL (info, old->dev, old->dir);
-                else            PUT_STCL (info, old->dev, 0);
-
-                bio_MARK_MODIFIED ((&bio), u);
+        UNIT *parents = NULL;
+        _DIR *dotdot = NULL;
+        if ((old->info.attr & FA_DIR) && !COOKIE_EQUAL(olddir, newdir)) {
+            parents = bio_data_read(old->dev, old->stcl);
+            if (!parents) {
+                rel_cookie(old);
+                return EREAD;
             }
-            else
-            {
-                FAT_ALERT (("FATFS [%c]: can't update '..' in directory rename; possible filesystem corruption!", DriveToLetter(old->dev)));
+            dotdot = ((_DIR *)parents->data) + 1;
+            if (!(dotdot->attr & FA_DIR) || memcmp(dotdot->name, "..         ", 11)) {
+                rel_cookie(old);
+                return EREAD;
             }
+            bio.lock(parents);
         }
-
-        rel_cookie (old);
+        r = make_cookie(newd, &old, newname, old->info.attr);
+        if (r == E_OK) {
+            if (dotdot) {
+                PUT_STCL(dotdot, old->dev, newd->dir ? newd->stcl : 0);
+                bio_MARK_MODIFIED((&bio), parents);
+            }
+            rel_cookie(old);
+        }
+        if (parents)
+            bio.unlock(parents);
+        rel_cookie(old);
+        if (r < 0)
+            return r;
         bio_SYNC_DRV ((&bio), DI (old->dev));
     }
 
@@ -5311,124 +4661,62 @@ static long _cdecl
 fatfs_readdir (DIR *dirh, char *nm, int nmlen, fcookie *fc)
 {
     oDIR *dir;
-    COOKIE *c = (COOKIE *) dirh->fc.index;
-    COOKIE *new;
-    char *name;
-    char *read_nm;
-    char buf[VFAT_NAMEMAX];
-    char shortbuf[FAT_NAMEMAX];
-    register long r;
+    COOKIE *parent = (COOKIE *)dirh->fc.index;
+    COOKIE *entry;
+    BOOL short_mode = dirh->flags == TOS_SEARCH;
+    unsigned prefix = short_mode ? 0 : sizeof(ULONG);
+    char alias[FAT_NAMEMAX];
+    char *longname, *display;
+    long slots, rc = E_OK;
 
+    if (nmlen <= (int)prefix)
+        return ERANGE;
+    longname = kmalloc(VFAT_NAMEMAX);
+    if (!longname)
+        return ENOMEM;
     memcpy(&dir, dirh->fsstuff, sizeof(dir));
-
-    if (dirh->flags & TOS_SEARCH)
-    {
-
-        r = __nextdir (dir, buf, VFAT_NAMEMAX);
-        if (r < 0)
-            return r;
-
-        if (r)
-        {
-            dir2str (dir->info->name, shortbuf);
-            if (strlen (shortbuf) >= nmlen)
-                return EBADARG;
-        }
-        else
-        {
-            if (strlen (buf) >= nmlen)
-                return EBADARG;
-
-            strcpy (nm, buf);
-        }
-
-        read_nm = buf;
+    slots = __nextdir(dir, longname, VFAT_NAMEMAX);
+    if (slots < 0) {
+        rc = slots;
+        goto out;
     }
-    else
-    {
-        nm += 4;
-        nmlen -= 4;
-
-        r = __nextdir (dir, nm, nmlen);
-        if (r < 0)
-            return r;
-
-        read_nm = nm;
+    display = longname;
+    if (short_mode) {
+        dir2str(dir->info->name, alias);
+        display = alias;
     }
-
-    name = fullname (c, read_nm);
-    if (name)
-    {
-        new = c_hash_lookup (name, dir->dev);
-        if (!new)
-        {
-            new = c_get_cookie (name);
-            if (new)
-            {
-                new->dev = dir->dev;
-                new->rdev = dir->dev;
-                new->dir = c->stcl;
-                new->offset = dir->index;
-                new->stcl = GET_STCL (dir->info, dir->dev);
-                new->flen = le2cpu32 (dir->info->flen);
-                new->info = *(dir->info);
-                new->slots = r;
-            }
-        }
-        else
-        {
-            kfree (name);
-            new->links++;
-        }
-
-        if (new)
-        {
-            fc->fs = &fatfs_filesys;
-            fc->dev = dir->dev;
-            fc->aux = 0;
-            fc->index = (long) new;
-
-            dirh->index = dir->index;
-
-            if (r && ((dirh->flags & TOS_SEARCH) || !VFAT (dir->dev)))
-            {
-                /* return TOS name */
-                dir2str (dir->info->name, nm);
-
-            }
-
-            if (!(dirh->flags & TOS_SEARCH) && VFAT (dir->dev))
-            {
-                if (!r && LCASE (dir->dev))
-                    strlwr (nm);
-            }
-            else
-            {
-
-            }
-
-            if ((dirh->flags & TOS_SEARCH) == 0)
-            {
-                unaligned_putl(nm - 4, INDEX (new));
-            }
-
-            return E_OK;
-        }
-
+    if (strlen(display) >= (size_t)nmlen - prefix) {
+        rc = ERANGE;
+        goto out;
     }
-
-    return ENOMEM;
+    entry = hold_dir_entry(parent, dir, longname, slots);
+    if (!entry) {
+        rc = ENOMEM;
+        goto out;
+    }
+    fc->fs = &fatfs_filesys;
+    fc->dev = dir->dev;
+    fc->aux = 0;
+    fc->index = (long)entry;
+    dirh->index = dir->index;
+    if (!short_mode)
+        unaligned_putl(nm, INDEX(entry));
+    strcpy(nm + prefix, display);
+out:
+    kfree(longname);
+    return rc;
 }
 
 static long _cdecl
 fatfs_rewinddir (DIR *dirh)
 {
-    register long r;
+    COOKIE *c = (COOKIE *)dirh->fc.index;
+    oDIR *dir;
 
-    (void) fatfs_closedir (dirh);
-    r = fatfs_opendir (dirh, dirh->flags);
-
-    return r;
+    memcpy(&dir, dirh->fsstuff, sizeof(dir));
+    __closedir(dir);
+    dirh->index = 0;
+    return __opendir(dir, c->stcl, c->dev);
 }
 
 static long _cdecl
@@ -5712,17 +5000,16 @@ fatfs_readlink (fcookie *file, char *buf, int len)
             /* read error */
             r = (r < 0) ? r : EERROR;
         }
-        else if (linklen >= len)
+        else if (!linklen || linklen > len)
         {
             r = EBADARG;
         }
         else
         {
-            r = fatfs_read (&f, buf, MIN (len, linklen));
+            r = fatfs_read (&f, buf, linklen);
             if (r == linklen)
             {
-                buf[--len] = '\0';
-                r = E_OK;
+                r = buf[linklen - 1] ? EREAD : E_OK;
             }
             else
             {
@@ -5839,8 +5126,9 @@ fatfs_unmount (int drv)
     if (rc < 0)
         return rc;
     if (!RDONLY(drv) && CLEAN(drv)) {
-        clean_flag(drv, CLEANFLAG_SET);
-        rc = xfs_bio_flush(drv);
+        rc = clean_flag(drv, CLEANFLAG_SET);
+        if (rc == E_OK)
+            rc = xfs_bio_flush(drv);
     }
     if (rc < 0)
         return rc;
@@ -5922,16 +5210,16 @@ __FIO (FILEPTR *f, char *buf, long bytes, ushort mode)
     else
     {
         if (RDONLY (dev))
-            return 0;
+            return EROFS;
     }
 
     todo = bytes;
 
     if (c->stcl == 0)
     {
-        /* no first cluster,
-         * here only writing, if reading we leave before (while flen == 0)
-         */
+        /* A nonempty file must already own its first cluster. */
+        if (mode == READ || c->flen)
+            return EREAD;
         current = nextcl (0, dev);
         if (current <= 0)
         {
@@ -5953,13 +5241,15 @@ __FIO (FILEPTR *f, char *buf, long bytes, ushort mode)
             if (current <= 0)
             {
                 /* bad clustered */
-                ptr->error = current;
+                ptr->error = current < 0 ? current : EREAD;
                 break;
             }
 
             ptr->current = current;
             ptr->cl++;
         }
+        if (ptr->error < 0)
+            break;
 
         /* offset */
         offset = f->pos % CLUSTSIZE (dev);
@@ -6042,8 +5332,9 @@ __FIO (FILEPTR *f, char *buf, long bytes, ushort mode)
         f->pos += data;
     }
 
-    if (mode == WRITE)
+    if (mode == WRITE && bytes != todo)
     {
+        long write_rc;
         if (f->pos > c->flen)
         {
             c->flen = f->pos;
@@ -6056,7 +5347,9 @@ __FIO (FILEPTR *f, char *buf, long bytes, ushort mode)
         }
         c->info.time = cpu2le16 (timestamp);
         c->info.date = cpu2le16 (datestamp);
-        ptr->error = write_cookie (c);
+        write_rc = write_cookie(c);
+        if (write_rc < 0 && !ptr->error)
+            ptr->error = write_rc;
 
         if (!BIO_WB_CHECK (DI (dev)))
         {
@@ -6071,7 +5364,12 @@ __FIO (FILEPTR *f, char *buf, long bytes, ushort mode)
         }
     }
 
-    return (bytes - todo);
+    if (todo == bytes && ptr->error < 0) {
+        long rc = ptr->error;
+        ptr->error = 0;
+        return rc;
+    }
+    return bytes - todo;
 }
 
 /*
@@ -6237,7 +5535,7 @@ fatfs_lseek (FILEPTR *f, long where, int whence)
             if (current <= 0)
             {
                 /* bad clustered or read error */
-                ptr->error = current;
+                ptr->error = current < 0 ? current : EREAD;
                 f->pos = oldfpos;
 
                 return EACCES;
@@ -6277,7 +5575,7 @@ fatfs_datime (FILEPTR *f, ushort *time, int rwflag)
             c->info.adate = c->info.date;
         }
 
-        ptr->error = write_cookie (c);
+        ptr->error = write_cookie(c);
 
         if (c->dev == 0 || c->dev == 1)
         {
@@ -6335,6 +5633,77 @@ fatfs_close (FILEPTR *f, int pid)
     bio_SYNC_DRV ((&bio), DI (c->dev));
 
     return E_OK;
+}
+
+/* A directory clone owns a new cursor and pin. The logical position is
+ * the SFN slot; the next read begins immediately after that slot. */
+static long _cdecl fatfs_clone_dir(DIR *target, const DIR *source)
+{
+    oDIR *from, *to;
+    long rc;
+
+    memcpy(&from, source->fsstuff, sizeof(from));
+    rc = fatfs_opendir(target, source->flags);
+    if (rc < 0)
+        return rc;
+    memcpy(&to, target->fsstuff, sizeof(to));
+    if (from->real_index >= 0) {
+        rc = __seekdir(to, from->real_index, READ);
+        if (rc < 0) {
+            fatfs_closedir(target);
+            return rc;
+        }
+    }
+    target->index = source->index;
+    return E_OK;
+}
+
+static long _cdecl fatfs_backing_size(const FILEPTR *fp, ULONG *size)
+{
+    COOKIE *c = (COOKIE *)fp->fc.index;
+
+    if ((fp->flags & O_RWMODE) == O_WRONLY)
+        return EACCES;
+    if (c->info.attr & (FA_DIR | FA_LABEL) || c->info.attr == FA_SYMLINK)
+        return EOPNOTSUPP;
+    if (c->flen > INT32_MAX)
+        return ERANGE;
+    *size = c->flen;
+    return E_OK;
+}
+
+static long _cdecl fatfs_read_at(const FILEPTR *fp, ULONG offset, void *buffer, LONG len)
+{
+    COOKIE *c = (COOKIE *)fp->fc.index;
+    FILEPTR positioned = *fp;
+    FILE cursor = {0};
+    ULONG size;
+    long rc = fatfs_backing_size(fp, &size);
+
+    if (rc < 0 || !len || offset >= size)
+        return rc;
+    positioned.devinfo = (long)&cursor;
+    positioned.pos = 0;
+    cursor.mode = O_RDONLY;
+    cursor.current = c->stcl;
+    rc = fatfs_lseek(&positioned, offset, SEEK_SET);
+    return rc < 0 ? rc : __FIO(&positioned, buffer, len, READ);
+}
+
+const struct ptos_xfs_mount *mint_fat_mount(void)
+{
+    static const struct ptos_xfs_extensions extensions = {
+        .version = PTOS_XFS_EXT_VERSION,
+        .size = sizeof(extensions),
+        .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS,
+        .clone_dir = fatfs_clone_dir,
+        .backing_size = fatfs_backing_size,
+        .read_at = fatfs_read_at
+    };
+    static const struct ptos_xfs_mount mount = { &fatfs_filesys, &extensions };
+
+    fatfs_init();
+    return &mount;
 }
 
 /* END device driver */

@@ -98,6 +98,12 @@ def probe(work, bits, size, partition_type):
     content = subprocess.check_output(["mtype", "-i", fat, "::Fresh Sample Café 猫.txt"])
     if content != b"ptos-vfat-content":
         raise SystemExit("host observed different contents in the guest-created VFAT file")
+    if subprocess.check_output(["mtype", "-i", fat, "::Retained long name.txt"]) != b"next":
+        raise SystemExit("replacement file does not contain its own writes")
+    removed = subprocess.run(["mdir", "-b", "-i", fat, "::Moved long name.txt"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if removed.returncode == 0:
+        raise SystemExit("unlinked name still present after guest unmount")
     subprocess.run(["fsck.fat", "-n", fat], check=True)
     print(f"{args.target}: native FreeMiNT FAT{bits} VFAT create and independent host reopen: PASS")
 

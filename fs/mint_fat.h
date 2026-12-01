@@ -3,6 +3,8 @@
 #define MINT_FAT_H
 #include "ptos_xfs.h"
 
+struct ptos_xfs_mount;
+const struct ptos_xfs_mount *mint_fat_mount(void);
 extern FILESYS fatfs_filesys;
 void fatfs_init(void);
 

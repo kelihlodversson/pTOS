@@ -2,12 +2,74 @@
  * by the boot runner. The caller first verifies the test volume's identity. */
 #include "mint_fat.h"
 
+static LONG verify_unlinked_backing(XFS_DIRREF *root)
+{
+    char name[] = "Retained long name.txt";
+    const char renamed[] = "Moved long name.txt";
+    XFS_DIRREF missing = {0};
+    XFS_FILE *original, *replacement = NULL;
+    UBYTE saved[4];
+    LONG rc, close_rc;
+
+    rc = xfs_open(root, name, &missing, 0, 0, TRUE, &original);
+    if (rc < 0)
+        return rc;
+    rc = xfs_write(original, 4, (const UBYTE *)"held");
+    if (rc == 4)
+        rc = xfs_rename(root, name, root, renamed);
+    else if (rc >= 0)
+        rc = EWRITF;
+    if (rc == E_OK)
+        rc = xfs_remove(root, renamed);
+    if (rc == E_OK)
+        rc = xfs_open(root, name, &missing, 0, 0, TRUE, &replacement);
+    if (replacement) {
+        rc = xfs_write(replacement, 4, (const UBYTE *)"next");
+        close_rc = xfs_close_file(replacement);
+        rc = rc == 4 ? close_rc : EWRITF;
+    }
+    if (rc == E_OK && (xfs_read_at(original, 0, saved, 4) != 4 ||
+                       memcmp(saved, "held", 4) || original->fp.pos != 4))
+        rc = EREADF;
+    close_rc = xfs_close_file(original);
+    return rc == E_OK ? close_rc : rc;
+}
+
+static LONG verify_clone(XFS_DIRREF *root)
+{
+    char parent[96], child[96];
+    XFS_DIRREF clone;
+    fcookie entry;
+    LONG rc = xfs_rewinddir(root);
+    LONG close_rc;
+    if (rc < 0)
+        return rc;
+    rc = xfs_next_entry(root, parent, sizeof(parent), &entry);
+    if (rc < 0)
+        return rc;
+    xfs_drop_entry(&entry);
+    rc = xfs_clone_directory(root, &clone);
+    if (rc < 0)
+        return rc;
+    rc = xfs_next_entry(root, parent, sizeof(parent), &entry);
+    if (rc >= 0) {
+        xfs_drop_entry(&entry);
+        rc = xfs_next_entry(&clone, child, sizeof(child), &entry);
+        if (rc >= 0) {
+            xfs_drop_entry(&entry);
+            rc = memcmp(parent, child, rc) ? EREADF : E_OK;
+        }
+    }
+    close_rc = xfs_close_directory(&clone);
+    return rc == E_OK ? close_rc : rc;
+}
+
 static LONG mint_fat_io_probe(WORD drive)
 {
     static const char existing[] = "Original Sample Café.txt";
     static const char created[] = "Fresh Sample Café 猫.txt";
     static const UBYTE payload[] = "ptos-vfat-content";
-    struct ptos_xfs_mount mount = {0};
+    const struct ptos_xfs_mount *mount = mint_fat_mount();
     XFS_DIRREF root, node = {0};
     XFS_FILE *file;
     fcookie entry;
@@ -16,11 +78,7 @@ static LONG mint_fat_io_probe(WORD drive)
     LONG rc, close_rc;
     int seen = 0;
 
-    fatfs_init();
-    rc = ptos_xfs_prepare_mount(&mount, &fatfs_filesys, NULL);
-    if (rc < 0)
-        return rc;
-    rc = xfs_root(&mount, drive, &root);
+    rc = xfs_root(mount, drive, &root);
     if (rc < 0)
         return rc;
     rc = xfs_lookup_node(&root, existing, &node, &type);
@@ -45,13 +103,27 @@ static LONG mint_fat_io_probe(WORD drive)
     rc = xfs_write(file, sizeof(payload) - 1, payload);
     if (rc >= 0)
         rc = rc == sizeof(payload) - 1 ? E_OK : EWRITF;
+    if (rc == E_OK) {
+        ULONG size;
+        UBYTE slice[4];
+        rc = xfs_backing_size(file, &size);
+        if (rc == E_OK && size != sizeof(payload) - 1)
+            rc = EREADF;
+        if (rc == E_OK && (xfs_read_at(file, 5, slice, sizeof(slice)) != sizeof(slice) ||
+                           memcmp(slice, payload + 5, sizeof(slice)) || file->fp.pos != size))
+            rc = EREADF;
+    }
     close_rc = xfs_close_file(file);
     if (rc == E_OK)
         rc = close_rc;
+    if (rc == E_OK)
+        rc = verify_clone(&root);
+    if (rc == E_OK)
+        rc = verify_unlinked_backing(&root);
 done:
     close_rc = xfs_close_directory(&root);
     if (rc == E_OK)
         rc = close_rc;
-    close_rc = mount.driver->unmount(drive);
+    close_rc = mount->driver->unmount(drive);
     return rc == E_OK ? close_rc : rc;
 }
