@@ -39,27 +39,6 @@ static void fat_xfs_retire_file(DND *parent, FCB *file);
 
 #define ROOT_PSEUDO_CLUSTER 1
 
-static void unpackit(const char *src, char *dst)
-{
-    const char *s;
-    char *d;
-    int i;
-
-    memset(dst,' ',11);
-
-    for (i = 0, s = src, d = dst; (i < 8) && *s && (*s != '.'); i++)
-        *d++ = *s++;
-
-    while(*s)
-        if (*s++ == '.')
-            break;
-
-    for (i = 0, d = dst+8; (i < 3) && *s; i++)
-        *d++ = *s++;
-
-    *(dst+11) = '\0';
-}
-
 static BOOL is_subdir(const char *s1,DND *dn1, DND *dn2)
 {
     char s2[LEN_ZFNAME];
@@ -80,6 +59,25 @@ static WORD update_fcb(OFD *fd,LONG posp,LONG len,BYTE *buf)
         return -1;
 
     return 0;
+}
+
+/* This short-name driver cannot rewrite VFAT slots. Re-read the SFN
+ * after checking its predecessor, as the two can be in different buffers. */
+static FCB *fat_mutable_slot(OFD *directory, LONG offset)
+{
+    FCB *previous;
+
+    if (offset > 0) {
+        if (ixlseek(directory, offset - (LONG)sizeof(FCB)) < 0)
+            return NULL;
+        previous = (FCB *)ixread(directory, sizeof(FCB), NULL);
+        if (!previous || (previous->f_attrib == FA_LFN &&
+                          previous->f_name[0] != (char)ERASE_MARKER &&
+                          previous->f_name[0] != 0))
+            return NULL;
+    } else if (ixlseek(directory, 0) < 0)
+        return NULL;
+    return (FCB *)ixread(directory, sizeof(FCB), NULL);
 }
 
 /*
@@ -166,6 +164,8 @@ static LONG fat_label(DMD *media, char *name, WORD capacity, BOOL write)
         if (!scan(root,deleted,0xff,&offset))
             return EACCDN;
     }
+    if (!fat_mutable_slot(root->d_ofd, offset - (LONG)sizeof(entry)))
+        return EACCDN;
     memset(&entry,0,sizeof(entry));
     memset(entry.f_name,' ',sizeof(entry.f_name));
     for (i=0;i<11 && name[i];i++) {
@@ -278,6 +278,8 @@ static LONG fat_create(DND *dn, const char *name, UWORD attr)
                 return EACCDN;          /*  subdir or read only  */
         }
         pos -= 32;
+        if (!(f = fat_mutable_slot(fd, pos)))
+            return EACCDN;
         fat_xfs_retire_file(dn, f);
         if (ixdel(dn,f,pos) < 0)    /* file currently open by another process? */
             return EACCDN;
@@ -303,6 +305,8 @@ static LONG fat_create(DND *dn, const char *name, UWORD attr)
 
     builds(s,a);
     pos -= 32;
+    if (!(f = fat_mutable_slot(fd, pos)))
+        return EACCDN;
     f->f_attrib = (UBYTE)attr;
     for (i = 0; i < 10; i++)
         f->f_fill[i] = 0;
@@ -459,6 +463,8 @@ static LONG fat_remove(DND *dn, const char *name)
     if (f->f_attrib & FA_RO)
         return EACCDN;
     pos -= 32;
+    if (!(f = fat_mutable_slot(dn->d_ofd, pos)))
+        return EACCDN;
     fat_xfs_retire_file(dn, f);
     return ixdel(dn, f, pos);
 }
@@ -505,19 +511,18 @@ static LONG fat_rmdir_dnd(DND *d)
     if (d->d_left)
         return EINTRN;
 
-    *q = d->d_right;
-
     f2 = fd->o_dirfil;
     pos = fd->o_dirbyt;
+    f = fat_mutable_slot(f2, pos);
+    if (!f)
+        return EACCDN;
+    *q = d->d_right;
 
     if (d->d_ofd)
         xmfreblk(d->d_ofd);
 
     d1 = d->d_parent;
     xmfreblk(d);
-
-    ixlseek(f2, pos);
-    f = (FCB *)ixread(f2, 32L, NULL);
 
     return ixdel(d1, f, pos);
 }
@@ -593,7 +598,7 @@ static LONG fat_rename(DND *dn1, const char *oldname,
     DMD *dmd1, *dmd2;
     CLNO strtcl1, strtcl2, temp;
     const char *s1 = oldname, *s2 = newname;
-    char buf[11], att;
+    char buf[11], old_sfn[11], att;
     int hnew;
     LONG posp;
     UWORD filetime, filedate;
@@ -629,13 +634,14 @@ static LONG fat_rename(DND *dn1, const char *oldname,
 
     fd = dn1->d_ofd;
     posp -= 32;
+    if (!(f = fat_mutable_slot(fd, posp)))
+        return EACCDN;
 
     att = f->f_attrib;
     if (att & FA_SUBDIR) {
-        char name[LEN_ZFNAME];
         DND *cached;
-        unpackit(s1, name);
-        cached = getdnd(name, dn1);
+        memcpy(old_sfn, f->f_name, sizeof(old_sfn));
+        cached = getdnd(old_sfn, dn1);
         if (cached && fat_open_descendants(cached)) return EACCDN;
     }
     filetime = le2cpu16(f->f_td.time);
@@ -762,10 +768,7 @@ static LONG fat_rename(DND *dn1, const char *oldname,
     }
 
     if (att&FA_SUBDIR) {
-        DND *dnd;
-        char s[LEN_ZFNAME];
-        unpackit(s1,s);
-        dnd = getdnd(s,dn1);
+        DND *dnd = getdnd(old_sfn, dn1);
         if (dnd) {
             KDEBUG(("xrename(): delete existing DND @ %p\n",dnd));
             freednd(dnd);

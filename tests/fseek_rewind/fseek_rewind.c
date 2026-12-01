@@ -76,6 +76,46 @@ static void test_fat_directory_handle(const char *path)
     }
 }
 
+/* The disk builder creates a real VFAT chain for the fixture. Enumerate
+ * its on-disk SFN rather than assuming a particular host alias algorithm. */
+static void test_fat_short_mutations(void)
+{
+    static const char directory[] = "C:\\TESTS\\VFAT\\";
+    char alias[sizeof(directory) + 13], byte;
+    char record[13];
+    long handle, fd, rc;
+
+    rc = Dpathconf(directory, 5); /* DP_TRUNC */
+    ptest_assert_msg(rc >= 0 && rc <= 2, "query the FAT naming profile");
+    if (rc != 2) /* DP_DOSTRUNC */
+        return;
+    handle = Dopendir(directory, 1);
+    ptest_assert_msg(handle > 0, "open the VFAT fixture by its short path");
+    if (handle <= 0)
+        return;
+    do {
+        rc = Dreaddir(sizeof(record), handle, record);
+    } while (rc == 0 && record[0] == '.');
+    Dclosedir(handle);
+    ptest_assert_msg(rc == 0, "enumerate the fixture's short alias");
+    if (rc < 0)
+        return;
+    strcpy(alias, directory);
+    strcat(alias, record);
+    ptest_assert_msg(Frename(0, alias, "C:\\TESTS\\VFAT\\NEW.TXT") == -36,
+                     "refuse to detach an SFN from its VFAT name during rename");
+    fd = Fcreate(alias, 0);
+    if (fd >= 0)
+        Fclose((short)fd);
+    ptest_assert_msg(fd == -36 && Fdelete(alias) == -36,
+                     "preserve a VFAT chain during short-name replace and delete");
+    fd = Fopen(alias, 0);
+    ptest_assert_msg(fd >= 0 && Fread((short)fd, 1, &byte) == 1 && byte == 'o',
+                     "the original file still opens through its on-disk alias");
+    if (fd >= 0)
+        Fclose((short)fd);
+}
+
 static void test_fat_directory_and_ofd(void)
 {
     static const char directory[] = "C:\\FATXFS";
@@ -239,6 +279,7 @@ void test_fseek_rewind(void)
     Fdelete(FIXTURE);
 
     test_fat_from_nonroot_cwd();
+    test_fat_short_mutations();
     ptest_pass();
 #ifdef TEST_WITH_FAT_XFS
     if (ptest_failures() == failures)
