@@ -14,8 +14,80 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("target", choices=("x32", "arm", "m68k"))
 parser.add_argument("kernel", type=Path)
+parser.add_argument("--freemint", nargs=3, type=Path, metavar=("MINT000.PRG", "INIT.TOS", "ROM"),
+                    help="also exchange both FAT16 and FAT32 media with FreeMiNT under Hatari")
 args = parser.parse_args()
 kernel = args.kernel.resolve(strict=True)
+
+
+def boot_ptos(cmd, serial):
+    serial.unlink(missing_ok=True)
+    with subprocess.Popen(cmd) as qemu:
+        deadline = time.monotonic() + 60
+        try:
+            while time.monotonic() < deadline and qemu.poll() is None:
+                if serial.exists():
+                    output = serial.read_bytes()
+                    if (b"native VFAT: PASS" in output or b"native VFAT: FAIL" in output or
+                            b"Panic:" in output):
+                        break
+                time.sleep(0.1)
+        finally:
+            if qemu.poll() is None:
+                qemu.terminate()
+            qemu.wait(timeout=10)
+    log = serial.read_bytes() if serial.exists() else b""
+    if b"XFS BIO native ext2: PASS" not in log:
+        raise SystemExit(log.decode(errors="replace") + "\nMissing native BIO pass marker")
+    if b"XFS FreeMiNT native VFAT: PASS" not in log:
+        raise SystemExit(log.decode(errors="replace") + "\nMissing native VFAT pass marker")
+
+
+def freemint_exchange(work, fat, partition_type, inputs):
+    kernel, program, rom = inputs
+    auto = work / "AUTO"
+    config = work / "MINT" / "1-18-0"
+    auto.mkdir()
+    config.mkdir(parents=True)
+    shutil.copyfile(kernel, auto / "MINT000.PRG")
+    shutil.copyfile(program, work / "PROBE.TOS")
+    (config / "MINT.CNF").write_text("FS_NEWFATFS=C,D\nFS_VFAT=C,D\nINIT=u:/c/PROBE.TOS\n")
+    hd = work / "mint.img"
+    subprocess.run(["sh", root / "tools/mkhdisk.sh", hd, str(16 << 20), auto,
+                    config.parent, work / "PROBE.TOS"], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    with hd.open("r+b") as image:
+        start = image.seek(0, os.SEEK_END)
+        with fat.open("rb") as volume:
+            shutil.copyfileobj(volume, image)
+        image.seek(446 + 16)
+        image.write(struct.pack("<4xB3xII", partition_type, start // 512, fat.stat().st_size // 512))
+    log = work / "hatari.log"
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    cmd = [os.environ.get("HATARI", "hatari"), "--machine", "st", "--memsize", "14",
+           "--tos", rom.resolve(), "--acsi", hd, "--fast-forward", "on",
+           "--sound", "off", "--confirm-quit", "off", "--natfeats", "on", "--conout", "2"]
+    with log.open("wb") as stream, subprocess.Popen(cmd, stdout=stream, stderr=stream, env=env) as vm:
+        deadline = time.monotonic() + 90
+        try:
+            while time.monotonic() < deadline and vm.poll() is None:
+                if b"System halted." in log.read_bytes():
+                    break
+                time.sleep(0.1)
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+            vm.wait(timeout=10)
+    output = log.read_bytes()
+    if b"Launching init: u:/c/PROBE.TOS" not in output or b"System halted." not in output:
+        raise SystemExit(output.decode(errors="replace") + "\nFreeMiNT did not complete shutdown")
+    with hd.open("rb") as image, fat.open("wb") as volume:
+        image.seek(start)
+        shutil.copyfileobj(image, volume)
+    receipt = subprocess.run(["mtype", "-i", fat, "::MINTDONE.OK"], capture_output=True)
+    if receipt.returncode or len(receipt.stdout) != 26:
+        raise SystemExit(output.decode(errors="replace") + "\nMissing FreeMiNT alias receipt")
+    subprocess.run(["fsck.fat", "-n", fat], check=True)
 
 
 def probe(work, bits, size, partition_type):
@@ -68,25 +140,7 @@ def probe(work, bits, size, partition_type):
         image.write(struct.pack("<4xB3xII", 0x83, start // 512, len(data) // 512))
         image.write(struct.pack("<4xB3xII", partition_type, fat_start // 512, fat.stat().st_size // 512))
 
-    with subprocess.Popen(cmd) as qemu:
-        deadline = time.monotonic() + 60
-        try:
-            while time.monotonic() < deadline and qemu.poll() is None:
-                if serial.exists():
-                    output = serial.read_bytes()
-                    if (b"native VFAT: PASS" in output or b"native VFAT: FAIL" in output or
-                            b"Panic:" in output):
-                        break
-                time.sleep(0.1)
-        finally:
-            if qemu.poll() is None:
-                qemu.terminate()
-            qemu.wait(timeout=10)
-    log = serial.read_bytes() if serial.exists() else b""
-    if b"XFS BIO native ext2: PASS" not in log:
-        raise SystemExit(log.decode(errors="replace") + "\nMissing native BIO pass marker")
-    if b"XFS FreeMiNT native VFAT: PASS" not in log:
-        raise SystemExit(log.decode(errors="replace") + "\nMissing native VFAT pass marker")
+    boot_ptos(cmd, serial)
     with disk.open("rb") as image:
         image.seek(start)
         if hashlib.sha256(image.read(len(data))).digest() != expected:
@@ -106,6 +160,27 @@ def probe(work, bits, size, partition_type):
         raise SystemExit("unlinked name still present after guest unmount")
     subprocess.run(["fsck.fat", "-n", fat], check=True)
     print(f"{args.target}: native FreeMiNT FAT{bits} VFAT create and independent host reopen: PASS")
+
+    if args.freemint and bits in (16, 32):
+        freemint_exchange(work, fat, partition_type, args.freemint)
+        with disk.open("r+b") as image, fat.open("rb") as volume:
+            image.seek(fat_start)
+            shutil.copyfileobj(volume, image)
+        boot_ptos(cmd, serial)
+        with disk.open("rb") as image, fat.open("wb") as volume:
+            image.seek(start)
+            if hashlib.sha256(image.read(len(data))).digest() != expected:
+                raise SystemExit("return boot modified the ext2 volume")
+            shutil.copyfileobj(image, volume)
+        for name, value in [("Renamed by FreeMiNT.txt", b"A"), ("Renamed by pTOS.txt", b"C")]:
+            if subprocess.check_output(["mtype", "-i", fat, "::" + name]) != value:
+                raise SystemExit("incorrect round-trip contents for " + name)
+        for name in ("Shared Sample One.txt", "Shared Sample Two.txt",
+                     "Return Sample One.txt", "Return Sample Two.txt"):
+            if subprocess.run(["mdir", "-b", "-i", fat, "::" + name], capture_output=True).returncode == 0:
+                raise SystemExit("retired name survived interchange: " + name)
+        subprocess.run(["fsck.fat", "-n", fat], check=True)
+        print(f"{args.target}: FAT{bits} pTOS -> FreeMiNT -> pTOS long and short name exchange: PASS")
 
 
 for profile in [(12, 1440 * 1024, 0x01), (16, 16 << 20, 0x06), (32, 64 << 20, 0x0c)]:

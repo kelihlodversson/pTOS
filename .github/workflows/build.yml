@@ -84,7 +84,24 @@ jobs:
           conf.write_config(".config")
           PYCONFIG
           make -j2
-          python3 tools/test-xfs-bio-boot.py "$TARGET" "$KERNEL"
+          if [ "$FASTCALL" != y ]; then
+            python3 tools/test-xfs-bio-boot.py "$TARGET" "$KERNEL"
+          fi
+      - uses: ./.github/actions/setup-hatari
+        if: matrix.fastcall == 'y'
+      - name: Exchange FAT16 and FAT32 media with FreeMiNT 1.18.0
+        if: matrix.fastcall == 'y'
+        run: |
+          work=$(mktemp -d)
+          cp virt-m68k.elf "$work/ptos.elf"
+          curl -fsSL --retry 3 https://github.com/freemint/freemint/releases/download/freemint-1_18_0/freemint-1.18.0.zip -o "$work/mint.zip"
+          echo "66e27bce41e53e0745d2f489c6266532fdab269b67e1b842535874e2a9486d5e  $work/mint.zip" | sha256sum -c
+          unzip -p "$work/mint.zip" freemint/auto/mint000.prg > "$work/MINT000.PRG"
+          m68k-unknown-ptos-prgelf-gcc -m68000 -mmintelf -Os -Wall -Werror tests/xfs/freemint_interchange.c -o "$work/INIT.TOS"
+          make distclean
+          make atari256_defconfig
+          make -j2 COUNTRY=us UNIQUE=us
+          python3 tools/test-xfs-bio-boot.py m68k "$work/ptos.elf" --freemint "$work/MINT000.PRG" "$work/INIT.TOS" ptos256us.img
 
   # Temporary: pin the build matrix until Ubuntu 26.04 compatibility is validated.
   elf-shared-core:
