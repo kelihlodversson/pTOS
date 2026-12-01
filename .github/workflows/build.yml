@@ -39,6 +39,53 @@ permissions:
   contents: read
 
 jobs:
+  xfs-bio:
+    name: XFS BIO ext2 (${{ matrix.config }}${{ matrix.fastcall && ' fastcall' || '' }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {config: pc-x86_64, arch: x86_64, target: x32, kernel: pc-x86_64.efi, packages: "qemu-system-x86 ovmf"}
+          - {config: virt-arm-cli, arch: arm, target: arm, kernel: virt-arm.elf, packages: qemu-system-arm}
+          - {config: virt-arm-aspace, arch: arm, target: arm, kernel: virt-arm.elf, packages: qemu-system-arm}
+          - {config: virt-m68k-mmu, arch: m68k, target: m68k, kernel: virt-m68k.elf, packages: qemu-system-misc}
+          - {config: virt-m68k-mmu, fastcall: "y", arch: m68k, target: m68k, kernel: virt-m68k.elf, packages: qemu-system-misc}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: ${{ matrix.arch }}
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: dosfstools mtools e2fsprogs ${{ matrix.packages }}
+      - name: Boot the driver probe and verify the ext2 image
+        env:
+          DEFCONFIG: ${{ matrix.config }}
+          FASTCALL: ${{ matrix.fastcall }}
+          TARGET: ${{ matrix.target }}
+          KERNEL: ${{ matrix.kernel }}
+        run: |
+          make "${DEFCONFIG}_defconfig"
+          python3 - <<'PYCONFIG'
+          import os
+          import kconfiglib
+          os.environ["CONFIG_"] = ""
+          conf = kconfiglib.Kconfig()
+          conf.load_config(".config")
+          options = ["CONF_WITH_XFS", "CONF_WITH_XFS_BIO", "CONF_WITH_XFS_TEST", "CONF_WITH_XFS_BIO_TEST"]
+          if os.environ["FASTCALL"] == "y":
+              options.append("CONF_WITH_MFASTCALL")
+          for option in options:
+              conf.syms[option].set_value(2)
+              assert conf.syms[option].tri_value == 2, option
+          conf.write_config(".config")
+          PYCONFIG
+          make -j2
+          python3 tools/test-xfs-bio-boot.py "$TARGET" "$KERNEL"
+
   # Temporary: pin the build matrix until Ubuntu 26.04 compatibility is validated.
   elf-shared-core:
     name: x32 ELF shared-library metadata
