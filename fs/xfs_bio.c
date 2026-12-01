@@ -122,6 +122,16 @@ void xfs_bio_media_lost(WORD drive)
     }
 }
 
+/* Called before BIOS probes the replacement partition table. Scanning
+ * can itself read raw sectors overlapping the retired filesystem. */
+void xfs_bio_disk_lost(UWORD unit)
+{
+    WORD i;
+    for (i = 0; i < BLKDEVNUM; i++)
+        if (devices[i].acquired && !devices[i].reserved && devices[i].volume.unit == unit)
+            xfs_bio_media_lost(i);
+}
+
 BIO_CALLBACK(long, disk_change, (DI *di))
 {
     return xfs_bio_media(di->drv);
@@ -133,7 +143,7 @@ static LONG check_media(DI *di)
     if (!di->valid)
         return E_CHNG;
     rc = di->dskchng ? di->dskchng(di) : E_OK;
-    if (rc > 0) {
+    if (!di->valid || rc > 0 || rc == E_CHNG) {
         xfs_bio_media_lost(di->drv);
         return E_CHNG;
     }
@@ -569,6 +579,7 @@ static DI *acquire(ushort drive, BOOL reserve)
     di->mode = BIO_LRECNO | (volume.removable ? BIO_REMOVABLE : 0);
     memcpy(di->id, volume.id, sizeof(di->id));
     set_physical(di, volume.sector_size);
+    xfs_bio_accept_media(drive);
     di->rwabs = BIO_ENTRY(disk_transfer);
     di->dskchng = BIO_ENTRY(disk_change);
     return di;

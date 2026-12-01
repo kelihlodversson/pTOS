@@ -15,7 +15,7 @@ static FILE *images[2];
 static ULONG sectors;
 static int reads, writes, fail_write, fail_read, fail_alloc, changed;
 static ULONG write_sector[8];
-static int allocations;
+static int allocations, replace_on_write;
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "BIO check failed at %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 void *kalloc(ULONG size)
@@ -44,6 +44,11 @@ LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *v)
     v->sectors = sectors;
     return E_OK;
 }
+void xfs_bio_accept_media(WORD drive)
+{
+    if (drive == 3)
+        changed = 0;
+}
 LONG xfs_bio_media(WORD drive)
 {
     return changed && drive == 3;
@@ -55,6 +60,10 @@ LONG xfs_bio_transfer(const XFS_BIO_VOLUME *v, BOOL write, ULONG block,
     CHECK(block < v->sectors && count <= v->sectors - block);
     CHECK(!fseek(f, (long)block * 512, SEEK_SET));
     if (write) {
+        if (replace_on_write) {
+            xfs_bio_disk_lost(v->unit);
+            return E_CHNG;
+        }
         if (fail_write) return EWRITF;
         if (writes < 8) write_sector[writes] = block;
         writes++;
@@ -149,13 +158,12 @@ int main(int argc, char **argv)
     changed = 1;
     CHECK(!bio->read(second, 400, 1024) && !second->valid && writes == 2);
     bio->free_di(second);
-    changed = 0;
     CHECK(!bio->get_di(3));
     bio->rel_resident(u);
     CHECK(!bio->get_di(3));
     bio->unlock(u);
     second = bio->get_di(3);
-    CHECK(second);
+    CHECK(second && !changed);
     bio->set_lshift(second, 1024);
     CHECK(bio->l_read(second, 400, 1, 1024, buf) == E_OK && buf[0] == 45);
     bio->free_di(second);
@@ -189,6 +197,20 @@ int main(int argc, char **argv)
     for (before = 0; before < i; before++)
         CHECK(bio->l_read(second, 800+before, 1, sizeof(buf), buf) == E_OK &&
               buf[0] == (unsigned char)before && buf[1023] == buf[0]);
+    u = bio->read(second, 400, sizeof(buf));
+    CHECK(u && u->data[0] == 23);
+    bio->lock(u);
+    u->data[0] = 67;
+    replace_on_write = 1;
+    CHECK(bio->write(u) == E_CHNG && !second->valid);
+    bio->free_di(second);
+    CHECK(!bio->get_di(3));
+    bio->unlock(u);
+    replace_on_write = 0;
+    second = bio->get_di(3);
+    CHECK(second);
+    bio->set_lshift(second, 1024);
+    CHECK(bio->l_read(second, 400, 1, 1024, buf) == E_OK && buf[0] == 23);
     bio->free_di(second);
     CHECK(!allocations);
     CHECK(!fclose(images[0]) && !fclose(images[1]));

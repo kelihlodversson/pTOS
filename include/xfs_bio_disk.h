@@ -14,6 +14,8 @@ LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *volume);
 LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG physical,
                       UWORD sectors, void *data);
 LONG xfs_bio_media(WORD drive);
+void xfs_bio_accept_media(WORD drive);
+void xfs_bio_disk_lost(UWORD unit);
 LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD sectors, BOOL write);
 LONG xfs_bio_flush(WORD drive);
 void xfs_bio_media_lost(WORD drive);

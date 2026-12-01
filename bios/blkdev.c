@@ -989,6 +989,15 @@ LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *out)
     return E_OK;
 }
 
+/* A newly admitted driver has the partition geometry established by the
+ * last disk scan. Like Getbpb, acknowledge the BIOS media-change latch,
+ * including on non-FAT media where Getbpb cannot return a BPB. */
+void xfs_bio_accept_media(WORD drive)
+{
+    blkdev[drive].mediachange = MEDIANOCHANGE;
+    blkdev[drive].forcechange = FALSE;
+}
+
 LONG xfs_bio_media(WORD drive)
 {
     return blkdev_mediach(drive);
