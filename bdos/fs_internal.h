@@ -15,17 +15,10 @@
 
 #include "fs.h"
 
-/* Build the path from the root down to (and including) 'p' into 'buf',
- * as a sequence of "NAME\" components (no drive letter, no leading
- * backslash of its own - the recursion for the root DND, which has no
- * parent, emits exactly one separator).  '*len' is the remaining budget
- * in 'buf' and is decremented as bytes are written.  Returns the
- * position just past the last byte written, or NULL if it does not fit.
- * The caller is responsible
- * for null-terminating (see xgetdir() for the pattern this follows).
- */
 long ixsfirst_to(char *,WORD,DTAINFO *output,DTAINFO *owner);
-char *dopath(DND *p, char *buf, int *len);
+
+/* Format a NUL-terminated Dgetpath path, or check its size if buf is NULL. */
+BOOL dopath(DND *p, char *buf, int size);
 
 /* One directory-search step, given caller-owned search state 'dt'
  * (as primed by the already-extern ixsfirst()).  Returns a pointer to

@@ -152,7 +152,6 @@
  * forward prototypes
  */
 char *packit(char *s, char *d);
-char *dopath(DND *p, char *buf, int *len);     /* exposed via fs_internal.h for fs/fatfs.c */
 DND *makdnd(DND *p, FCB *b);
 #if !CONF_WITH_XFS
 static DND *dcrack(PD *process, const char **np);
@@ -966,24 +965,29 @@ char *packit(char *s, char *d)
  *
  *      M01.01.1024.02
  */
-char *dopath(DND *p, char *buf, int *len)
+BOOL dopath(DND *p, char *buf, int size)
 {
     char temp[LEN_ZFNAME];
-    char *end = buf + *len;
-    char *at = end;
+    int at = size;
 
     for (; p; p = p->d_parent) {
-        int size = packit(p->d_name, temp) - temp;
+        int length = packit(p->d_name, temp) - temp;
 
-        if (at - buf <= size)
-            return NULL;
-        *--at = SLASH;
-        at -= size;
-        memcpy(at, temp, size);
+        if (at <= length)
+            return FALSE;
+        at -= length + 1;
+        if (buf) {
+            memcpy(buf + at, temp, length);
+            buf[at + length] = SLASH;
+        }
     }
-    memmove(buf, at, end - at);
-    *len -= end - at;
-    return buf + (end - at);
+    if (buf && at < size) {
+        int length = size - at - 1;
+
+        memmove(buf, buf + at, length);
+        buf[length] = 0;
+    }
+    return TRUE;
 }
 
 

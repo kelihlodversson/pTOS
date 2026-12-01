@@ -15,6 +15,7 @@ static unsigned refs[3] = { 0,2,0 };
 static DND directory;
 static LONG lookup_error;
 static int new_slot = 2;
+static BOOL path_fits = TRUE;
 UBYTE *kproc_curdir(PD *process)
 {
     CHECK(process == &parent || process == &child);
@@ -28,6 +29,11 @@ DND *fat_find_at(PD *process, const char *name, const char **rest, int flag)
     CHECK(flag == 1 && *name);
     *rest = name;
     return lookup_error ? (DND *)(long)lookup_error : &directory;
+}
+BOOL dopath(DND *entry, char *buf, int size)
+{
+    CHECK(entry == &directory && !buf && size == LEN_ZPATH);
+    return path_fits;
 }
 int incr_curdir_usage(DND *entry)
 {
@@ -50,7 +56,14 @@ int main(void)
     lookup_error = EPTHNF;
     CHECK(fat_set_process_directory("D:\\MISSING",&child) == EPTHNF);
     CHECK(child.p_curdrv == 2 && !child_dirs[3] && refs[1] == 1 && refs[2] == 1);
-    lookup_error = 0; new_slot = -1;
+    lookup_error = 0;
+    path_fits = FALSE;
+    CHECK(fat_set_process_directory("D:/DEEP",&child) == ERANGE);
+    CHECK(fat_chdir_path("C:/DEEP") == ERANGE);
+    CHECK(child.p_curdrv == 2 && !child_dirs[3] && child_dirs[2] == 2 &&
+          parent.p_curdrv == 2 && parent_dirs[2] == 1 && refs[1] == 1 && refs[2] == 1);
+    path_fits = TRUE;
+    new_slot = -1;
     CHECK(fat_set_process_directory("D:\\FULL",&child) == EPTHNF);
     CHECK(child.p_curdrv == 2 && !child_dirs[3]);
     new_slot = 2;

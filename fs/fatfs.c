@@ -1114,6 +1114,8 @@ static LONG fat_chdir_process(const char *path, PD *process, BOOL select_drive)
         return (long)dnd;
     if (!dnd)
         return EPTHNF;
+    if (!dopath(dnd, NULL, LEN_ZPATH))
+        return ERANGE;
 
     newdir = incr_curdir_usage(dnd);
     if (newdir < 0)
@@ -1144,7 +1146,6 @@ LONG fat_getdir_path(char *buf, int drv)
 {
     DND *p;
     int n;
-    int len;
 
     drv = (drv == 0) ? PD_CURDRV(run) : drv - 1;
     *buf = 0;
@@ -1155,16 +1156,9 @@ LONG fat_getdir_path(char *buf, int drv)
 
     n = PD_CURDIR(run)[drv];
     p = n < NCURDIR ? dirtbl[n].dnd : NULL;
-    if (p) {
-        char *end;
-
-        len = LEN_ZPATH;
-        end = dopath(p, buf, &len);
-        if (!end) {
-            *buf = 0;
-            return ERANGE;
-        }
-        end[-1] = 0;
+    if (p && !dopath(p, buf, LEN_ZPATH)) {
+        *buf = 0;
+        return ERANGE;
     }
 
     return E_OK;
