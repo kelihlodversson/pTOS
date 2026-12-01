@@ -55,6 +55,9 @@
 #include "kproc_image_policy.h"
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
+#if !CONF_WITH_XFS
+#include "fat_directory.h"
+#endif
 #endif
 #if CONF_WITH_LEGACY_ELF_ARGS
 #include "argv_legacy.h"
@@ -4016,6 +4019,9 @@ struct kproc_search_snapshot {
     WORD provider_count;
     BOOL committed,revoked;
     PROCESS_DTA_ENTRY entries[KPROC_DTAS];
+#if !CONF_WITH_XFS
+    FAT_OPEN_DIRECTORY *directories;
+#endif
 };
 static void dta_directory_drop(PROCESS_DTA_ENTRY *entry)
 {
@@ -4061,6 +4067,8 @@ void kproc_search_retire(KPROC *process)
     /* Public directory handles have no DTA witness. Consume their own
      * independent cursors on image replacement and PROCESS retirement. */
     xfs_search_close(process, NULL);
+#else
+    fat_dir_drop_list(&process->files.directories);
 #endif
     for(i=0;i<KPROC_DTAS;i++) dta_entry_close(process,&entries[i]);
 }
@@ -4143,6 +4151,26 @@ LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,KPRO
 #if CONF_WITH_XFS
     error=search_prepare_guard(source,target,ticket,addresses,count,&draft->provider_count);
     if(error) return error;
+#else
+    {
+        const FAT_OPEN_DIRECTORY *original;
+        for (original = source->files.directories; original; original = original->next) {
+            FAT_OPEN_DIRECTORY *entry;
+            if (original->directory && original->directory->d_cookie_refs == UINT32_MAX)
+                return ENSMEM;
+            entry = fat_dir_allocate();
+            if (!entry)
+                return ENSMEM;
+            /* The direct cursor contains only the native FAT search position
+             * and the last result. The child takes its own directory hold. */
+            *entry = *original;
+            if (entry->directory)
+                entry->directory->d_cookie_refs++;
+            entry->owner = kproc_live_pd(target);
+            entry->next = draft->directories;
+            draft->directories = entry;
+        }
+    }
 #endif
     return kproc_search_snapshot_valid(draft)?E_OK:EACCDN;
 }
@@ -4158,6 +4186,8 @@ BOOL kproc_search_snapshot_valid(const KPROC_SEARCH_SNAPSHOT *draft)
     }
 #if CONF_WITH_XFS
     if(!xfs_search_snapshot_valid(draft->target,draft->ticket,draft->provider_count)) return FALSE;
+#else
+    if (draft->target->files.directories) return FALSE;
 #endif
     return TRUE;
 }
@@ -4166,6 +4196,9 @@ void kproc_search_snapshot_commit(KPROC_SEARCH_SNAPSHOT *draft)
     if(!kproc_search_snapshot_valid(draft)) panic("unprepared PROCESS search commit");
 #if CONF_WITH_XFS
     xfs_search_snapshot_commit(draft->target,draft->ticket,draft->provider_count);
+#else
+    draft->target->files.directories = draft->directories;
+    draft->directories = NULL;
 #endif
     memcpy(draft->target->dtas,draft->entries,sizeof(draft->entries));
     memset(draft->entries,0,sizeof(draft->entries));
@@ -4180,6 +4213,8 @@ void kproc_search_snapshot_end(KPROC_SEARCH_SNAPSHOT **handle)
     if(!draft->committed) {
 #if CONF_WITH_XFS
         xfs_search_snapshot_abort(draft->target,draft->ticket);
+#else
+        fat_dir_drop_list(&draft->directories);
 #endif
         for(i=0;i<KPROC_DTAS;i++) dta_directory_drop(&draft->entries[i]);
     }
@@ -4189,6 +4224,9 @@ void kproc_search_snapshot_invalidate(KPROC_SEARCH_SNAPSHOT *draft,WORD drive)
 {
     WORD i;
     if(!draft || draft->committed) return;
+#if !CONF_WITH_XFS
+    if (fat_dir_detach_drive(draft->directories, drive)) draft->revoked = TRUE;
+#endif
     for(i=0;i<KPROC_DTAS;i++) if(draft->entries[i].directory &&
         draft->entries[i].directory->d_drv->m_drvnum==drive) {
         draft->revoked=TRUE;dta_directory_drop(&draft->entries[i]);
@@ -4200,6 +4238,10 @@ void kproc_search_invalidate_drive(WORD drive)
     WORD i;
     for(process=kproc_list;process;process=process->next) {
         process_files_search_invalidate(&process->files,drive);
+#if !CONF_WITH_XFS
+        if (fat_dir_detach_drive(process->files.directories, drive))
+            process_files_invalidate_epoch(&process->files);
+#endif
         for(i=0;i<KPROC_DTAS;i++) if(process->dtas[i].directory &&
             process->dtas[i].directory->d_drv->m_drvnum==drive) dta_entry_close(process,&process->dtas[i]);
     }

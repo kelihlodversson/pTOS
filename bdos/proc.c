@@ -18,6 +18,9 @@
 #include "emutos.h"
 #include "bdosdefs.h"
 #include "fs.h"
+#if !CONF_WITH_XFS
+#include "fatfs.h"
+#endif
 #include "console.h"
 #include "mem.h"
 #include "proc.h"
@@ -490,6 +493,7 @@ static void release_pd_cwd(PD *r)
     xfs_proc_exit(r);
 #else
     WORD i, h;
+    fat_dir_exit(r);
     /* Legacy PROCESS slots own only legacy dirtbl references. */
     for (i = 0; i < NUMCURDIR; i++)
     {

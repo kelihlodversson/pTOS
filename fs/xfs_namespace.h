@@ -4,6 +4,7 @@
 #define XFS_NAMESPACE_H
 
 #include "portab.h"
+#include "directory.h"
 #include "bdosdefs.h"
 
 struct ptos_xfs_mount;
@@ -104,10 +105,8 @@ LONG xfs_cwd_inherit(PD *child, PD *parent);
 void xfs_invalidate_fat_drive(WORD drive);
 
 /* GEMDOS entry points for configurations with XFS enabled. */
-struct xattr;
-typedef LONG (*XFS_EMIT_ENTRY)(void *,const char *,WORD,const struct xattr *,LONG);
 LONG xfs_do_opendir(const char *, WORD);
-LONG xfs_do_readdir(LONG, WORD, XFS_EMIT_ENTRY, void *, BOOL);
+LONG xfs_do_readdir(LONG, WORD, DIR_EMIT_ENTRY, void *, BOOL);
 LONG xfs_do_rewinddir(LONG);
 LONG xfs_do_closedir(LONG);
 LONG xfs_do_label(const char *, char *, WORD, BOOL);

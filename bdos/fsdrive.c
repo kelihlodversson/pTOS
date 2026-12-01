@@ -194,9 +194,7 @@ WORD log_media(BPB *b, int drv)
     dm->m_drvnum = drv;         /*  drv nbr into media descr    */
     f->o_dmd = dm;              /*  link to OFD for rt dir file */
 
-#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     d->d_cookie_refs = 0;
-#endif
     d->d_drv = dm;              /*  link root DND with DMD      */
     d->d_name[0] = 0;           /*  null out name of root       */
 

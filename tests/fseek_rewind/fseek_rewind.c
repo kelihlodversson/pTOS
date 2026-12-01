@@ -25,6 +25,7 @@
 
 #include "test.h"
 #include <mint/osbind.h>
+#include <mint/mintbind.h>
 #include <string.h>
 
 #define FIXTURE     "C:\\fseek_probe.bin"
@@ -42,6 +43,37 @@ static long save_fat_cwd(char *path)
     if (!rc && path[3] == '\\')
         memmove(path + 2, path + 3, strlen(path + 3) + 1);
     return rc;
+}
+
+static void test_fat_directory_handle(const char *path)
+{
+    short mode;
+    ptest_assert_msg(Dopendir(path, 2) == -64, "reject unsupported directory mode");
+    for (mode = 0; mode <= 1; mode++) {
+        char record[48], *name = record + 1 + (mode ? 0 : 4);
+        long handle = Dopendir(path, mode);
+        struct xattr info;
+        long rc, status = 17, index;
+        int found = 0;
+
+        ptest_assert_msg(handle > 0, "open a FAT directory");
+        if (handle <= 0)
+            continue;
+        ptest_assert_msg(Dreaddir(1, handle, record) == -64, "retain a short FAT read");
+        while ((rc = Dxreaddir(sizeof(record)-1, handle, record+1, &info, &status)) == 0) {
+            if (strcmp(name, "DATA.TXT"))
+                continue;
+            memcpy(&index, record+1, sizeof(index));
+            ptest_assert_msg(!status && info.st_size == 2 && (mode || index == info.st_ino),
+                             "FAT directory identity and file size");
+            found++;
+        }
+        ptest_assert_msg(found == 1 && rc == -49, "deliver one FAT file then EOF");
+        ptest_assert_msg(Drewinddir(handle) == 0 && Dreaddir(sizeof(record), handle, record) == 0,
+                         "rewind an exhausted FAT directory");
+        ptest_assert_msg(Dclosedir(handle) == 0 && Dclosedir(handle) == -37,
+                         "consume the FAT handle once");
+    }
 }
 
 static void test_fat_directory_and_ofd(void)
@@ -102,6 +134,7 @@ static void test_fat_directory_and_ofd(void)
         ptest_assert_msg(Fattrib(file, 0, 0) == 0x20 && Fsfirst("C:*.TXT", 0) == 0 &&
                          entry.dta_size == 2 && !strcmp(entry.dta_name, "DATA.TXT") &&
                          Fsnext() == -49L, "FAT attributes and directory entries stay visible");
+        test_fat_directory_handle(directory);
         (void)Fsetdta(original);
         ptest_assert_msg(Fdelete(file) == 0, "remove the FAT directory fixture");
     }

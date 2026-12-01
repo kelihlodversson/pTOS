@@ -34,8 +34,8 @@
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
-#if CONF_WITH_XFS
 #include "fatfs.h"
+#if CONF_WITH_XFS
 #endif
 #include "directory.h"
 #include "console.h"
@@ -619,6 +619,8 @@ LONG fs_media_changed(WORD drive)
 #if CONF_WITH_XFS
     fat_xfs_retire_media(drive);
     xfs_invalidate_fat_drive(drive);
+#else
+    fat_dir_media_change(drive);
 #endif
     offree(media);
     xmfreblk(media);
@@ -766,11 +768,8 @@ restrt:
     fn = pw[0];
 
     if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL
-#if CONF_WITH_XFS
         || (fn >= GEMDOS_DOPENDIR && fn <= GEMDOS_DCLOSEDIR) ||
-        fn == GEMDOS_DXREADDIR
-#endif
-       )
+        fn == GEMDOS_DXREADDIR)
         return directory_call(fn, pw);
 
 #if CONF_WITH_FPOLL_TIME64

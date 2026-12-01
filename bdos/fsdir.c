@@ -1228,9 +1228,7 @@ DND *makdnd(DND *p, FCB *b)
         {
             /* do not scavenge if it's locked */
             if ((p1->d_flag & DND_LOCKED)
-#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
                 || p1->d_cookie_refs
-#endif
                )
                 continue;
 
@@ -1271,9 +1269,7 @@ DND *makdnd(DND *p, FCB *b)
 
     /* complete the initialization */
 
-#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     p1->d_cookie_refs = 0;
-#endif
     p1->d_ofd = (OFD *) 0;
     p1->d_strtcl = le2cpu16(b->f_clust);
     p1->d_drv = p->d_drv;
@@ -1555,9 +1551,7 @@ static void process_dnd_tree(DND *dndstart)
          * no children - but are there open files?
          */
         if (dnd->d_files
-#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
             || dnd->d_cookie_refs
-#endif
            ) {     /* open files in this directory, can't free DND */
             KDEBUG(("DND at %p has open files\n",dnd));
             prev = dnd;

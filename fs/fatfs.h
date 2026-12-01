@@ -15,6 +15,16 @@
 #define FATFS_H
 
 #include "portab.h"
+#include "directory.h"
+
+#if !CONF_WITH_XFS
+LONG fat_dir_open(char *path, WORD flags);
+LONG fat_dir_read(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit, void *data, BOOL extended);
+LONG fat_dir_rewind(LONG handle);
+LONG fat_dir_close(LONG handle);
+void fat_dir_exit(PD *owner);
+void fat_dir_media_change(WORD drive);
+#endif
 
 LONG fat_volume_path(char *path, WORD which, char *label, WORD size, BOOL write);
 LONG fat_open_path(char *name, int mod);

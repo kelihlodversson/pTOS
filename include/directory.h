@@ -13,5 +13,8 @@
 #define GEMDOS_DREADLABEL 0x152
 #define GEMDOS_DWRITELABEL 0x153
 
+struct xattr;
+typedef LONG (*DIR_EMIT_ENTRY)(void *, const char *, WORD, const struct xattr *, LONG);
+
 long directory_call(WORD fn, const void *frame);
 #endif

@@ -24,11 +24,12 @@
 #include "vfs_path.h"
 #include "pathconf.h"
 #include "vfs_encoding.h"
-#include "ptos_xfs.h"
-#if CONF_WITH_XFS
 #include "xfs.h"
+#if CONF_WITH_XFS
 static void fat_xfs_retire_file(DND *parent, FCB *file);
 #else
+#include "fat_directory.h"
+#include "kproc.h"
 #define fat_xfs_retire_file(parent, file) ((void)0)
 #endif
 #include "../bdos/bdosstub.h"
@@ -481,9 +482,7 @@ static LONG fat_rmdir_dnd(DND *d)
                 return EACCDN;
     }
 #endif
-#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     if (d->d_cookie_refs) return EACCDN;
-#endif
 
     if (!(fd = d->d_ofd))
         fd = makofd(d);
@@ -579,9 +578,7 @@ static BOOL fat_open_descendants(const DND *dn)
 {
     const DND *child;
     if (dn->d_files) return TRUE;
-#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     if (dn->d_cookie_refs) return TRUE;
-#endif
     for (child = dn->d_left; child; child = child->d_right)
         if (fat_open_descendants(child)) return TRUE;
     return FALSE;
@@ -1251,6 +1248,148 @@ static BOOL contains_wildcard_characters(const char *test)
             return TRUE;
 
     return FALSE;
+}
+
+/* Managed opens live in the canonical PROCESS file table. Classic basepages
+ * have no such table and retire their opens in the existing PD exit path. */
+static FAT_OPEN_DIRECTORY *classic_directories;
+static LONG last_fat_dir_handle;
+
+static FAT_OPEN_DIRECTORY **fat_dir_list(void)
+{
+#if CONF_WITH_PROCESS_FILES
+    PROCESS_FILES *files = kproc_files(run);
+    if (files)
+        return &files->directories;
+#endif
+    return &classic_directories;
+}
+
+static FAT_OPEN_DIRECTORY **fat_dir_lookup(LONG handle)
+{
+    FAT_OPEN_DIRECTORY **link;
+    for (link = fat_dir_list(); *link; link = &(*link)->next)
+        if ((*link)->handle == handle && (*link)->owner == run)
+            break;
+    return link;
+}
+
+LONG fat_dir_open(char *path, WORD flags)
+{
+    FAT_OPEN_DIRECTORY *entry, **list;
+    const char *leaf;
+    DND *directory;
+
+    if (flags != 0 && flags != TOS_SEARCH)
+        return ERANGE;
+    directory = findit(path, &leaf, 1);
+    if (DND_IS_ERRCODE(directory))
+        return (LONG)(intptr_t)directory;
+    if (!directory || *leaf)
+        return EPTHNF;
+    if (directory->d_cookie_refs == UINT32_MAX || last_fat_dir_handle == INT32_MAX)
+        return ENHNDL;
+    entry = fat_dir_allocate();
+    if (!entry)
+        return ENSMEM;
+    memset(entry, 0, sizeof(*entry));
+    directory->d_cookie_refs++;
+    entry->directory = directory;
+    entry->cursor.dt_offset_drive = -1;
+    entry->flags = flags;
+    entry->handle = ++last_fat_dir_handle;
+    entry->owner = run;
+    list = fat_dir_list();
+    entry->next = *list;
+    *list = entry;
+    return entry->handle;
+}
+
+LONG fat_dir_read(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit, void *data, BOOL extended)
+{
+    FAT_OPEN_DIRECTORY *entry = *fat_dir_lookup(handle);
+    char record[sizeof(ULONG) + 3 * LEN_ZFNAME];
+    XATTR attr;
+    LONG rc;
+    WORD length;
+
+    if (!entry || !entry->directory)
+        return EIHNDL;
+    if (capacity <= 0)
+        return ERANGE;
+    rc = ckdrv(entry->directory->d_drv->m_drvnum, TRUE);
+    if (rc < 0)
+        return rc;
+    if (!entry->pending) {
+        DTAINFO next = entry->cursor;
+        rc = fat_cursor_read(entry->directory, &next, FAT_ALL_ATTR & ~FA_VOL);
+        if (rc < 0)
+            return rc;
+        entry->cursor = next;
+        entry->pending = TRUE;
+    }
+    rc = fat_cursor_name(&entry->cursor, entry->flags, record, sizeof(record));
+    if (rc < 0)
+        return rc;
+    length = entry->flags ? 0 : sizeof(ULONG);
+    length += strlen(record + length) + 1;
+    if (length > capacity)
+        return ERANGE;
+    if (extended) {
+        const DTAINFO *dta = &entry->cursor;
+        memset(&attr, 0, sizeof(attr));
+        attr.index = fat_cursor_index(dta);
+        attr.dev = entry->directory->d_drv->m_drvnum;
+        attr.mode = dta->dt_fattr & FA_SUBDIR ? XFS_IFDIR : XFS_IFREG;
+        attr.attr = (UBYTE)dta->dt_fattr;
+        attr.size = dta->dt_fileln;
+        attr.mdate = dta->dt_td.date;
+        attr.mtime = dta->dt_td.time;
+    }
+    rc = emit(data, record, length, extended ? &attr : NULL, E_OK);
+    if (rc >= 0)
+        entry->pending = FALSE;
+    return rc;
+}
+
+LONG fat_dir_rewind(LONG handle)
+{
+    FAT_OPEN_DIRECTORY *entry = *fat_dir_lookup(handle);
+    if (!entry || !entry->directory)
+        return EIHNDL;
+    entry->pending = FALSE;
+    entry->cursor.dt_offset_drive = -1;
+    return E_OK;
+}
+
+LONG fat_dir_close(LONG handle)
+{
+    FAT_OPEN_DIRECTORY **link = fat_dir_lookup(handle);
+    FAT_OPEN_DIRECTORY *entry = *link;
+    if (!entry)
+        return EIHNDL;
+    *link = entry->next;
+    fat_dir_drop(entry);
+    return E_OK;
+}
+
+void fat_dir_exit(PD *owner)
+{
+    FAT_OPEN_DIRECTORY **link = &classic_directories;
+    while (*link) {
+        FAT_OPEN_DIRECTORY *entry = *link;
+        if (entry->owner != owner) {
+            link = &entry->next;
+            continue;
+        }
+        *link = entry->next;
+        fat_dir_drop(entry);
+    }
+}
+
+void fat_dir_media_change(WORD drive)
+{
+    fat_dir_detach_drive(classic_directories, drive);
 }
 
 LONG fat_volume_path(char *path, WORD which, char *label, WORD size, BOOL write)

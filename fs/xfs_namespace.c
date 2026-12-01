@@ -560,6 +560,11 @@ static BOOL search_process_live(PROCESS_FILES *table,PD *pd)
 }
 static LONG xfs_try_clone(const XFS_ITERATOR *source,XFS_ITERATOR *out,XFS_DISK_FAILURE *failure)
 { return XFS_TRY(xfs_iterator_clone(source,out),failure); }
+static LONG xfs_try_dup_entry(fcookie *entry, fcookie *copy, XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_dup_entry(entry, copy), failure);
+}
+
 void xfs_search_close(KPROC *process,DTAINFO *address)
 {
     WORD i;
@@ -611,7 +616,7 @@ LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
                 set_owner(record, target_pd);
 #endif
                 copy->pending=record;
-                error=XFS_TRY(xfs_dup_entry(&original->pending->entry,&record->entry),&failure);
+                error=xfs_try_dup_entry(&original->pending->entry, &record->entry, &failure);
                 if (!error) {
                     record->length=original->pending->length;
                     memcpy(record->name,original->pending->name,record->length);
@@ -1460,7 +1465,7 @@ LONG xfs_do_closedir(LONG handle)
     return slot ? xfs_search_free(slot) : EIHNDL;
 }
 
-static LONG xfs_dir_operation(XFS_SEARCH *slot, WORD capacity, XFS_EMIT_ENTRY emit, void *data,
+static LONG xfs_dir_operation(XFS_SEARCH *slot, WORD capacity, DIR_EMIT_ENTRY emit, void *data,
                               BOOL extended)
 {
     XFS_RECORD *record = slot->pending;
@@ -1506,7 +1511,7 @@ static LONG xfs_dir_operation(XFS_SEARCH *slot, WORD capacity, XFS_EMIT_ENTRY em
     return rc;
 }
 
-static LONG xfs_read_or_rewind(LONG handle, WORD capacity, XFS_EMIT_ENTRY emit,
+static LONG xfs_read_or_rewind(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit,
                                void *data, BOOL extended)
 {
     XFS_SEARCH *slot=xfs_directory_handle(handle);
@@ -1537,7 +1542,7 @@ LONG xfs_do_rewinddir(LONG handle)
     return xfs_read_or_rewind(handle,0,NULL,NULL,FALSE);
 }
 
-LONG xfs_do_readdir(LONG handle, WORD capacity, XFS_EMIT_ENTRY emit, void *data, BOOL extended)
+LONG xfs_do_readdir(LONG handle, WORD capacity, DIR_EMIT_ENTRY emit, void *data, BOOL extended)
 {
     return xfs_read_or_rewind(handle,capacity,emit,data,extended);
 }

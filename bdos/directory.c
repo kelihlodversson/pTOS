@@ -10,8 +10,18 @@
 #include "kproc.h"
 #include "bdosstub.h"
 #include "string.h"
+#include "ptos_xfs.h"
 #if CONF_WITH_XFS
 #include "xfs.h"
+#define dir_open xfs_do_opendir
+#define dir_read xfs_do_readdir
+#define dir_rewind xfs_do_rewinddir
+#define dir_close xfs_do_closedir
+#else
+#define dir_open fat_dir_open
+#define dir_read fat_dir_read
+#define dir_rewind fat_dir_rewind
+#define dir_close fat_dir_close
 #endif
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
@@ -57,7 +67,6 @@ static LONG copy_string(char *out, UQUAD address, ULONG capacity)
     return ERANGE;
 }
 
-#if CONF_WITH_XFS
 /* The target compiler supplies the caller's alignment, while LONG always
  * occupies four bytes even inside the LP64 x32 kernel. */
 typedef struct {
@@ -74,7 +83,6 @@ typedef char check_xattr_layout[(sizeof(DIR_XATTR) == (ARCH_M68K ? 52 : 56) &&
     offsetof(DIR_XATTR,index) == (ARCH_M68K ? 2 : 4) &&
     offsetof(DIR_XATTR,size) == (ARCH_M68K ? 16 : 20)) ? 1 : -1];
 
-#endif
 
 typedef struct {
     UQUAD address;
@@ -120,7 +128,6 @@ static BOOL write_output(DIR_OUTPUT *out,const void *data,ULONG bytes)
 #endif
 }
 
-#if CONF_WITH_XFS
 static BOOL overlaps(const DIR_OUTPUT *a,const DIR_OUTPUT *b)
 {
     return a->address < b->address+b->size && b->address < a->address+a->size;
@@ -165,25 +172,24 @@ static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
             rc=EINVAL;
     }
     if (!rc)
-        rc=DISK_CALL_ERROR(xfs_do_readdir(ARG_L(2,2),capacity,emit_entry,out,extended),disk);
+        rc=DISK_CALL_ERROR(dir_read(ARG_L(2,2),capacity,emit_entry,out,extended),disk);
     end_output(out+2);
     end_output(out+1);
     end_output(out);
     return rc;
 }
-#endif
 
 static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
 {
-#if CONF_WITH_XFS
     if (fn==GEMDOS_DOPENDIR)
-        return DISK_CALL_ERROR(xfs_do_opendir(path,ARG_W(2,3)),disk);
+        return DISK_CALL_ERROR(dir_open(path,ARG_W(2,3)),disk);
     if (fn==GEMDOS_DREWINDDIR)
-        return DISK_CALL_ERROR(xfs_do_rewinddir(ARG_L(1,1)),disk);
+        return DISK_CALL_ERROR(dir_rewind(ARG_L(1,1)),disk);
     if (fn==GEMDOS_DCLOSEDIR)
-        return DISK_CALL_ERROR(xfs_do_closedir(ARG_L(1,1)),disk);
+        return DISK_CALL_ERROR(dir_close(ARG_L(1,1)),disk);
     if (fn==GEMDOS_DREADDIR || fn==GEMDOS_DXREADDIR)
         return read_entry(fn,frame,disk);
+#if CONF_WITH_XFS
     if (fn==GEMDOS_DPATHCONF)
         return DISK_CALL_ERROR(xfs_do_pathconf(path,ARG_W(2,3)),disk);
 #else

@@ -47,7 +47,7 @@
 #endif
 #define OSM_PAYLOAD (OSM_PAYLOAD_BYTES/sizeof(WORD))
 #define BLOCK_PAD (BLOCK_PAD_BYTES/sizeof(WORD))
-#define OSM_LAST_MEMTYPE ((CONF_WITH_XFS && !CONF_WITH_KHEAP) ? MEMTYPE_XFS : MEMTYPE_KPROC)
+#define OSM_LAST_MEMTYPE (!CONF_WITH_KHEAP ? MEMTYPE_DIRECTORY : MEMTYPE_KPROC)
 
 #define NUM_OSM_BLOCKS  118         /* more than TOS, probably larger than necessary */
 #define LEN_OSM_BLOCK   (BLOCK_PAD_BYTES+OSM_PAYLOAD_BYTES)      /* in bytes */
