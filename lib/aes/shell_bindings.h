@@ -1,4 +1,4 @@
-/* Bind the native AES query/search core to per-context startup and per-call DTA. */
+/* Bind the native AES query/search core to per-context startup and exact file lookup. */
 #include "shell_context.h"
 #include "resource_context.h"
 #include "shell_arguments.h"
@@ -13,7 +13,7 @@
 #define SH_ENV_VECTOR (aes_shell->state->vectors ? aes_shell_environ() : NULL)
 #define SH_APPDIR (aes_shell->state->directory)
 #define SH_WORK (aes_shell->work)
-#define SH_DTA (*aes_shell->dta)
+#define SH_PROBE(path) aes_shell_probe(aes_shell, path)
 #define SH_WORK_BYTES AES_SHELL_PATH
 #define SH_COPY aes_shell_copy
 #define SH_APPEND aes_shell_append
@@ -22,6 +22,3 @@
 #define SH_PATH_NEXT(end) (*(end) ? (end)+1 : (end))
 /* x32 startup has no old TOS boot-drive-byte PATH initialization bug. */
 #define SH_EMPTY_PATH(path) return 0
-#define dos_gdta() (aes_shell->original_dta)
-#define dos_sdta aes_shell_set_dta
-#define dos_sfirst aes_shell_first

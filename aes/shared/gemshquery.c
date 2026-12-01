@@ -24,7 +24,7 @@
 #define SH_ENV_ENTRY(p) TRUE
 #define SH_APPDIR rlr->p_appdir
 #define SH_WORK D.g_work
-#define SH_DTA D.g_dta
+#define SH_PROBE(path) dos_probe_file(path)
 #define SH_WORK_BYTES sizeof(D.g_work)
 #define SH_COPY(dst,src,size) (strcpy(dst,src),TRUE)
 #define SH_APPEND(dst,src,size) (strcat(dst,src),TRUE)
@@ -167,7 +167,7 @@ static char *sh_path(char *src, char *dest, char *pname)
  *          return the fully-qualified name.
  *      (5) if still not found, return with error.
  */
-static WORD findfile(AES_SHELL_PARAM char *pspec)
+WORD sh_find(AES_SHELL_PARAM char *pspec)
 {
     char *path;
     char *pname;
@@ -175,14 +175,12 @@ static WORD findfile(AES_SHELL_PARAM char *pspec)
     KDEBUG(("sh_find(): input pspec='%s'\n",pspec));
     pname = sh_name(pspec);                 /* get ptr to name      */
 
-    dos_sdta(AES_SHELL_ARG &SH_DTA);
-
     /* (1) search in the application directory */
     if (SH_APPDIR[0] != '\0')
     {
         if (SH_COPY(SH_WORK, SH_APPDIR, SH_WORK_BYTES) &&
             SH_APPEND(SH_WORK, pname, SH_WORK_BYTES) &&
-            dos_sfirst(AES_SHELL_ARG SH_WORK, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0)   /* found */
+            SH_PROBE(SH_WORK) == 0)   /* found */
         {
             strcpy(pspec, SH_WORK);
             KDEBUG(("sh_find(1): returning pspec='%s'\n",pspec));
@@ -191,8 +189,7 @@ static WORD findfile(AES_SHELL_PARAM char *pspec)
     }
 
     /* (2) search in the current directory */
-    /* Fsfirst reads its filespec; no work-buffer copy is needed here. */
-    if (dos_sfirst(AES_SHELL_ARG pspec, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0)   /* found */
+    if (SH_PROBE(pspec) == 0)   /* found */
     {
         KDEBUG(("sh_find(2): returning pspec='%s'\n",pspec));
         return 1;
@@ -201,7 +198,7 @@ static WORD findfile(AES_SHELL_PARAM char *pspec)
     /* (3) search in the root directory of the current drive */
     SH_WORK[0] = PATHSEP;
     if (SH_COPY(SH_WORK+1, pname, SH_WORK_BYTES-1) &&
-        dos_sfirst(AES_SHELL_ARG SH_WORK, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0)   /* found */
+        SH_PROBE(SH_WORK) == 0)   /* found */
     {
         strcpy(pspec, SH_WORK);
         KDEBUG(("sh_find(3): returning pspec='%s'\n",pspec));
@@ -223,7 +220,7 @@ static WORD findfile(AES_SHELL_PARAM char *pspec)
         path = sh_path(path, SH_WORK, pname);
         if (!path)                  /* end of PATH= */
             break;
-        if (dos_sfirst(AES_SHELL_ARG SH_WORK, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0)   /* found */
+        if (SH_PROBE(SH_WORK) == 0)   /* found */
         {
             strcpy(pspec, SH_WORK);
             KDEBUG(("sh_find(4): returning pspec='%s'\n",pspec));
@@ -234,17 +231,3 @@ static WORD findfile(AES_SHELL_PARAM char *pspec)
     KDEBUG(("sh_find(): '%s' not found\n",pspec));
     return 0;
 }
-
-WORD sh_find(AES_SHELL_PARAM char *pspec)
-{
-    DTA *save_dta;
-    WORD ret;
-
-    save_dta = dos_gdta();      /* save, findfile() modifies it */
-    ret = findfile(AES_SHELL_ARG pspec);      /* do the actual shel_find() */
-    dos_sdta(AES_SHELL_ARG save_dta);         /* restore */
-
-    return ret;
-}
-
-

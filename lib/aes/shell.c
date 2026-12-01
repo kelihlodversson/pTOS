@@ -47,19 +47,16 @@ static BOOL environment_valid(const AES_SHELL_STATE *state)
     return FALSE;
 }
 
-void aes_shell_set_dta(SHELL_CONTEXT *aes_shell, void *dta)
+LONG aes_shell_probe(SHELL_CONTEXT *aes_shell, const char *path)
 {
-    /* Fsetdta is void; its getter verifies installation and restoration. */
-    (void)aes_gemdos_call(0x1a,(uintptr_t)dta,0,0);
-    if (aes_gemdos_call(0x2f,0,0,0) != (uintptr_t)dta) aes_shell->ok = FALSE;
-}
-WORD aes_shell_first(SHELL_CONTEXT *aes_shell, char *path, WORD attributes)
-{
-    LONG result;
+    LONG attr;
     if (!aes_shell->ok || !*path) return EFILNF;
-    result = (LONG)aes_gemdos_call(0x4e,(uintptr_t)path,attributes,0);
-    if (result < 0 && result != EFILNF && result != EPTHNF && result != ENMFIL) aes_shell->ok = FALSE;
-    return (WORD)result;
+    attr = (LONG)aes_gemdos_call(0x43,(uintptr_t)path,0,0);
+    if (attr >= 0)
+        return (attr & (FA_SUBDIR | FA_VOL)) ? EFILNF : E_OK;
+    if (attr != EFILNF && attr != EPTHNF && attr != ENMFIL)
+        aes_shell->ok = FALSE;
+    return attr;
 }
 WORD mt_shel_read(char *command, char *tail, AESGLOBAL *global)
 {
@@ -230,45 +227,18 @@ WORD mt_shel_envrn(char **result, const char *prefix, AESGLOBAL *global)
     *result = found; return 1;
 }
 
-/* Kernel directory-search caches are keyed by DTA address. Reuse one stable
- * slot per simultaneously active lookup; varying caller stack depths must
- * not evict the application's own Fsfirst/Fsnext search. */
-static SHELL_SEARCH *acquire_search(AESGLOBAL *global)
-{
-    SHELL_SEARCH *search = &aes_app_context(global)->shell.search;
-    for (;;) {
-        if (!search->busy) { search->busy = TRUE; return search; }
-        if (!search->next) {
-            search->next = aes_temporary_alloc(sizeof(*search),global);
-            if (!search->next) return NULL;
-            memset(search->next,0,sizeof(*search));
-        }
-        search = search->next;
-    }
-}
-
 WORD mt_shel_find(char *path, AESGLOBAL *global)
 {
     SHELL_CONTEXT c = { 0 };
     SHELL_CONTEXT *aes_shell = &c;
     char staged[AES_SHELL_PATH];
-    UQUAD dta;
     WORD result;
-    SHELL_SEARCH *search;
     if (aes_application_session(global) < 0 || !path || !*path ||
         !aes_shell_copy(staged,path,sizeof(staged))) return 0;
     c.state = aes_shell_state(global);
     if (!environment_valid(c.state)) return 0;
-    dta = aes_gemdos_call(0x2f,0,0,0);
-    if ((QUAD)dta < 0) return 0;
-    search = acquire_search(global);
-    if (!search) return 0;
-    c.dta = &search->dta;
-    c.original_dta = (void *)(uintptr_t)dta; c.ok = TRUE;
+    c.ok = TRUE;
     result = aes_shell_find_core(aes_shell, staged);
-    /* Retry the original DTA even if a failed search/restore set ok false. */
-    aes_shell_set_dta(aes_shell, c.original_dta);
-    search->busy = FALSE;
     if (!result || !c.ok) return 0;
     strcpy(path,staged); return 1;
 }

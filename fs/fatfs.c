@@ -547,25 +547,23 @@ static LONG __attribute__((unused)) fat_rmdir(DND *parent, const char *name)
 static LONG fat_chattr(DND *dn, const char *name, BOOL set, UWORD *dos_attr)
 {
     OFD *fd;
+    FCB *entry;
     char mod = (char)*dos_attr;
-    LONG pos;
+    LONG pos = 0;
 
-    pos = 0;
-    if (!scan(dn, name, FA_NORM, &pos))
+    entry = scan(dn, name, set ? FA_NORM : FA_NORM | FA_SUBDIR, &pos);
+    if (!entry)
         return EFILNF;
-    if (set && (mod & ~FA_NORM))
-        return EACCDN;
-    pos -= 21;
-    fd = dn->d_ofd;
-    ixlseek(fd, pos);
-    if (!set)
-        ixread(fd, 1L, &mod);
-    else
-    {
-        ixwrite(fd, 1L, &mod);
-        ixclose(fd, CL_DIR);
+    if (!set) {
+        *dos_attr = (UBYTE)entry->f_attrib;
+        return E_OK;
     }
-    *dos_attr = (UWORD)(UBYTE)mod;
+    if (mod & ~FA_NORM)
+        return EACCDN;
+    fd = dn->d_ofd;
+    ixlseek(fd, pos - 21);
+    ixwrite(fd, 1L, &mod);
+    ixclose(fd, CL_DIR);
     return E_OK;
 }
 

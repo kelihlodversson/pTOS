@@ -1,6 +1,6 @@
 /* Freestanding x32 EmuDesk process runtime. GPL version 2 or later. */
 #include "emutos.h"
-#include "bdosbind.h"
+#include "gemdos.h"
 #include "bdosdefs.h"
 #include "obdefs.h"
 #include "deskmain.h"
@@ -83,14 +83,7 @@ long trap1(WORD function, ...)
 WORD sh_find(char *path);
 WORD sh_find(char *path)
 {
-    DTA dta;
-    void *saved = (void *)Fgetdta();
-    WORD found;
-
-    Fsetdta(&dta);
-    found = Fsfirst(path, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0;
-    Fsetdta(saved);
-    return found;
+    return dos_probe_file(path) == E_OK;
 }
 
 #if CONF_WITH_X32_DESKTOP_TEST

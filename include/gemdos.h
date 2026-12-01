@@ -11,6 +11,8 @@
 #define GEMDOS_H
 
 #include "bdosbind.h"
+#include "gemerror.h"
+#include "bdosdefs.h"
 
 WORD pgmld(WORD handle, char *pname, LONG **ldaddr);
 LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *segenv); /* see: gemstart.S */
@@ -35,6 +37,13 @@ static __inline__ void dos_sdta(void *ldta)
 static __inline__ WORD dos_sfirst(char *pspec, WORD attr)
 {
     return Fsfirst(pspec,attr);
+}
+
+/* Exact filename lookup, including hidden/system and read-only files. */
+static __inline__ LONG dos_probe_file(const char *path)
+{
+    LONG attr = Fattrib(path, 0, 0);
+    return attr < 0 ? attr : (attr & (FA_VOL | FA_SUBDIR)) ? EFILNF : E_OK;
 }
 
 static __inline__ WORD dos_snext(void)

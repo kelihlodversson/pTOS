@@ -423,17 +423,14 @@ static void set_default_desktop(SHELL *psh)
  */
 static LONG try_shell(const char *path, void *unused)
 {
-    DTA *save_dta;
-    WORD missing;
+    LONG missing;
     size_t n = strlen(path);
 
     MAYBE_UNUSED(unused);
     strcpy(D.s_cmd, path);
 
     /* is it there?  (a mode change for a file that is not would flicker) */
-    save_dta = dos_gdta();
-    missing = dos_sfirst(D.s_cmd, FA_RO | FA_HIDDEN | FA_SYSTEM);
-    dos_sdta(save_dta);
+    missing = dos_probe_file(D.s_cmd);
     if (missing)
         return missing;     /* EFILNF, EPTHNF and EDRIVE go on to the next, others are the result */
 

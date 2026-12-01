@@ -162,7 +162,7 @@ short mt_appl_exit(AESGLOBAL *global)
         if (close < 0 && close != EIHNDL) return 0;
         if (aes_session_close(context->session) != E_OK) return 0;
         context->session = -1;
-        aes_menu_reset(global); aes_shell_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
+        aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
     }
     /* Deferred resource cleanup also keeps the context alive for retry. */
     if (!aes_resources_reset(global)) return 0;

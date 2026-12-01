@@ -105,7 +105,6 @@ static BOOL fail_resource_cleanup;
 static ULONG resource_cleanups;
 void aes_menu_reset(AESGLOBAL *global) { (void)global; resets++; }
 static ULONG shell_initializations;
-void aes_shell_reset(AESGLOBAL *global) { (void)global; }
 void aes_shell_init(AES_APP_CONTEXT *context)
 {
     shell_initializations++; context->shell.command[0] = 'A';

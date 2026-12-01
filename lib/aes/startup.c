@@ -90,15 +90,3 @@ AES_SHELL_STATE *aes_shell_state(AESGLOBAL *global)
     if (state->capture_pending) capture_shell(state);
     return state;
 }
-
-void aes_shell_reset(AESGLOBAL *global)
-{
-    AES_SHELL_STATE *state = &aes_app_context(global)->shell;
-    SHELL_SEARCH *search = state->search.next, *next;
-    state->search.next = NULL;
-    while (search) {
-        next = search->next;
-        (void)aes_resource_discard(search);
-        search = next;
-    }
-}

@@ -1,4 +1,4 @@
-/* Standard GEM shell queries use startup metadata and a private search DTA. */
+/* Standard GEM shell queries use startup metadata without changing the caller’s DTA. */
 #include "gem.h"
 #include "../../lib/aes/app_context.h"
 #include "shell_context.h"
@@ -25,7 +25,7 @@ static UBYTE initial_tail[128];
 static DTA caller_dta;
 static void *current_dta = &caller_dta;
 static LONG drive = 2;
-static BOOL get_error, install_error, restore_error, search_error, registration_error;
+static BOOL search_error, registration_error;
 static LONG first_error;
 static int attempts, dta_calls, cwd_calls;
 static char tried[16][AES_SHELL_PATH];
@@ -127,16 +127,12 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
     (void)c;
     if (function == 0x19) { cwd_calls++; return drive; }
     if (function == 0x47) { cwd_calls++; strcpy((char *)(uintptr_t)a,cwd); return E_OK; }
-    if (function == 0x2f) return get_error ? (UQUAD)(QUAD)EACCDN : (uintptr_t)current_dta;
-    if (function == 0x1a) {
+    if (function == 0x2f || function == 0x1a || function == 0x4e || function == 0x4f) {
         dta_calls++;
-        if (install_error && a != (uintptr_t)&caller_dta) return 99;
-        if (restore_error && a == (uintptr_t)&caller_dta && current_dta != &caller_dta) { restore_error = FALSE; return 99; }
-        current_dta = (void *)(uintptr_t)a; return 99; /* Fsetdta is void. */
+        return (QUAD)EINVFN;
     }
-    if (function == 0x4e) {
-        if (b != (FA_RO|FA_HIDDEN|FA_SYSTEM) || current_dta == &caller_dta) return (QUAD)EACCDN;
-        memset(current_dta,nested_active ? 0x77 : 0x66,sizeof(DTA));
+    if (function == 0x43) {
+        if (b || c) return (QUAD)EINVFN;
         if (nested_search) {
             DTA saved_dta = *(DTA *)current_dta;
             void *saved_current = current_dta;
@@ -294,9 +290,7 @@ static int launch_checks(AESGLOBAL *global)
     VERIFY(!shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_PARALLEL,name,minimal));
     found = "GOOD\\NEXT.PRG"; first_error = EREADF; attempts = 0;
     VERIFY(!shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_PARALLEL,name,minimal)); first_error = 0;
-    restore_error = TRUE;
-    VERIFY(!shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_PARALLEL,name,minimal));
-    VERIFY(launches == before && !restore_error);
+    VERIFY(launches == before);
     launch_result = ENSMEM;
     VERIFY(!shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_PARALLEL,name,minimal));
     launch_result = EFILNF;
@@ -483,16 +477,12 @@ static int context_checks(void)
         nested_no_memory = i == 1;
         found = "C:\\START\\APP\\OUTER.TXT";
         strcpy(path,"OUTER.TXT");
-        VERIFY(mt_shel_find(path,&aes_global) && !strcmp(path,found) && nested_result == (i != 1));
-        VERIFY(nested_restored && (i != 3 || allocation_attempts == allocations_before));
+        VERIFY(mt_shel_find(path,&aes_global) && !strcmp(path,found) && nested_result);
+        VERIFY(nested_restored && allocation_attempts == allocations_before);
         VERIFY(current_dta == &caller_dta && !nested_search);
     }
     nested_global = NULL; nested_hit = NULL;
-    fail_release = TRUE;
-    aes_shell_reset(&aes_global);
-    VERIFY(allocation_balance == 1 && !aes_app_context(&aes_global)->shell.search.next);
-    fail_release = FALSE;
-    VERIFY(aes_resources_reset(&aes_global) && !allocation_balance);
+    VERIFY(!allocation_balance && dta_calls == 0);
     return 0;
 }
 
@@ -551,11 +541,8 @@ int main(void)
     strcpy(environment+305,";GOOD"); environment[311] = 0;
     VERIFY(!search("DATA.TXT","GOOD\\DATA.TXT","GOOD\\DATA.TXT",4));
     memcpy(environment,env,sizeof(env));
-    get_error = TRUE; VERIFY(!search("DATA.TXT",NULL,NULL,0)); get_error = FALSE;
-    install_error = TRUE; VERIFY(!search("DATA.TXT",NULL,NULL,0)); install_error = FALSE;
-    restore_error = TRUE;
-    VERIFY(!search("DATA.TXT","C:\\START\\APP\\DATA.TXT",NULL,1) && !restore_error);
     search_error = TRUE; VERIFY(!search("DATA.TXT","GOOD\\DATA.TXT",NULL,6)); search_error = FALSE;
+    first_error = FA_SUBDIR; VERIFY(!search("DATA.TXT","GOOD\\DATA.TXT","GOOD\\DATA.TXT",5));
     first_error = EREADF; VERIFY(!search("DATA.TXT","GOOD\\DATA.TXT",NULL,1));
     first_error = EACCDN; VERIFY(!search("DATA.TXT","GOOD\\DATA.TXT",NULL,1));
     first_error = ENMFIL; VERIFY(!search("DATA.TXT","GOOD\\DATA.TXT","GOOD\\DATA.TXT",5));
