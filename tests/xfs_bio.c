@@ -96,6 +96,7 @@ int main(int argc, char **argv)
     first = bio->get_di(2);
     second = bio->get_di(3);
     CHECK(first && second && !bio->get_di(4));
+    CHECK(xfs_bio_owns_drive(2) && xfs_bio_owns_drive(4) && xfs_bio_owns_drive(3));
     bio->set_lshift(first, 1024);
     bio->set_lshift(second, 1024);
     CHECK(first->pshift == 9 && first->lshift == 1 && first->p_l_shift == 10);
@@ -126,6 +127,10 @@ int main(int argc, char **argv)
     bio->rel_resident(group);
     bio->free_di(first);
     CHECK(!allocations && !writes);
+    CHECK(!xfs_bio_owns_drive(2) && !xfs_bio_owns_drive(4));
+    drvtbl[2] = (DMD *)buf;
+    CHECK(!bio->get_di(4));
+    drvtbl[2] = NULL;
     first = bio->get_di(4);
     CHECK(first && !bio->get_di(2));
     bio->free_di(first);

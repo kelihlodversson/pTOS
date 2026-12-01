@@ -41,6 +41,9 @@
 #include "biosmem.h"
 #include "xhdi.h"
 #include "intmath.h"
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+#endif
 
 #if CONF_WITH_NATIVE_ABI
 PUN_INFO *pun_ptr;      /* fixed address on m68k (tosvars.ld), ordinary
@@ -554,6 +557,10 @@ LONG blkdev_rwabs(WORD rw, UBYTE *buf, WORD cnt, WORD recnr, WORD dev, LONG lrec
          * the following is used to ensure that altering logical
          * sector zero causes a media change to be detected
          */
+#if CONF_WITH_XFS_BIO
+        if ((rw & RW_WRITE) && xfs_bio_owns_drive(dev))
+            return EACCDN;
+#endif
         if (blkdev[dev].forcechange)
             return E_CHNG;
         if ((rw & RW_WRITE) && (lrecnr == 0))
@@ -691,6 +698,10 @@ LONG blkdev_getbpb(WORD dev)
         return 0L;  /* unknown device */
     }
 
+#if CONF_WITH_XFS_BIO
+    if (xfs_bio_owns_drive(dev))
+        return 0L;
+#endif
     unit = bdev->unit;
 
     bdev->mediachange = MEDIANOCHANGE;      /* reset now */
@@ -961,8 +972,6 @@ LONG blkdev_avail(WORD dev)
 }
 
 #if CONF_WITH_XFS_BIO
-#include "xfs_bio_disk.h"
-
 LONG xfs_bio_volume(WORD drive, XFS_BIO_VOLUME *out)
 {
     const BLKDEV *partition;

@@ -270,6 +270,28 @@ static BOOL overlaps(ulong first, ulong count, ulong other, ulong length)
     return first <= other ? other - first < count : first - other < length;
 }
 
+/* BIOS Getbpb logs legacy FAT media and acknowledges its change latch.
+ * An active BIO filesystem owns that operation across all physical aliases. */
+BOOL xfs_bio_owns_drive(WORD drive)
+{
+    XFS_BIO_VOLUME volume;
+    WORD i;
+
+    if (drive < 0 || drive >= BLKDEVNUM)
+        return FALSE;
+    if (devices[drive].di.valid)
+        return TRUE;
+    if (xfs_bio_volume(drive, &volume) < 0)
+        return FALSE;
+    for (i = 0; i < BLKDEVNUM; i++) {
+        const BIO_DEVICE *dev = &devices[i];
+        if (dev->di.valid && !dev->reserved && dev->volume.unit == volume.unit &&
+            overlaps(volume.start, volume.sectors, dev->volume.start, dev->volume.sectors))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /* Raw readers see flushed data. Raw writers cannot alter mounted sectors
  * under a filesystem which may retain metadata outside the block cache. */
 LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD sectors, BOOL write)
