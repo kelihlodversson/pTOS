@@ -163,7 +163,8 @@ static LONG write_head(UNIT *u)
     if (!u->dirty)
         return E_OK;
     u->io_pending = BIO_UNIT_WRITE;
-    rc = di->rwabs(di, 1, u->data, u->size, u->sector);
+    rc = (di->mode & (BIO_WP_MODE | BIO_WP_HARD)) ? EWRPRO :
+         di->rwabs(di, 1, u->data, u->size, u->sector);
     u->io_pending = BIO_UNIT_READY;
     if (e->stale) {
         sweep(di);
@@ -203,6 +204,22 @@ LONG xfs_bio_flush(WORD drive)
     }
     dev->error = E_OK;
     return E_OK;
+}
+
+/* Shutdown attempts every independent volume even if one disk fails. */
+LONG xfs_bio_sync_all(void)
+{
+    LONG first = E_OK;
+    WORD drive;
+
+    for (drive = 0; drive < BLKDEVNUM; drive++) {
+        if (devices[drive].di.wb_queue) {
+            LONG rc = xfs_bio_flush(drive);
+            if (first == E_OK && rc < 0)
+                first = rc;
+        }
+    }
+    return first;
 }
 
 BIO_CALLBACK(void, sync_drive, (DI *di))
@@ -605,17 +622,22 @@ BIO_CALLBACK(long, config, (ushort drive, long which, long mode))
     if (which != BIO_WP && which != BIO_WB)
         return EINVFN;
     mask = which == BIO_WP ? BIO_WP_MODE : BIO_WB_MODE;
-    if (mode != -1) {
-        LONG rc = xfs_bio_flush(drive);
-        if (rc < 0)
-            return rc;
+    if (mode == -1)
+        return (di->mode & (which == BIO_WP ? mask | BIO_WP_HARD : mask)) != 0;
+    if (which == BIO_WP && (di->mode & BIO_WP_HARD))
+        return EACCDN;
+    if (!!(di->mode & mask) != !!mode) {
+        if ((which == BIO_WP && mode) || (which == BIO_WB && !mode)) {
+            LONG rc = xfs_bio_flush(drive);
+            if (rc < 0)
+                return rc;
+        }
         if (mode)
             di->mode |= mask;
         else
             di->mode &= ~mask;
-        return E_OK;
     }
-    return (di->mode & mask) != 0;
+    return E_OK;
 }
 
 BIO ptos_bio = {

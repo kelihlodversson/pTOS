@@ -19,6 +19,7 @@ void xfs_bio_disk_lost(UWORD unit);
 BOOL xfs_bio_owns_drive(WORD drive);
 LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD sectors, BOOL write);
 LONG xfs_bio_flush(WORD drive);
+LONG xfs_bio_sync_all(void);
 void xfs_bio_media_lost(WORD drive);
 extern struct bio ptos_bio;
 #endif

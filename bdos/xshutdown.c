@@ -23,6 +23,9 @@
 #include "biosext.h"
 #include "kprint.h"
 #include "shutdown.h"
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+#endif
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #endif
@@ -96,6 +99,13 @@ static void sync_buffers(void)
         for (b = bufl[i]; b; b = b->b_link)
             if (b->b_bufdrv >= 0 && b->b_dirty && !setjmp(errbuf))
                 flush(b);
+#if CONF_WITH_XFS_BIO
+    {
+        LONG rc = xfs_bio_sync_all();
+        if (rc < 0)
+            kprintf("Shutdown: BIO writeback error %ld\n", (long)rc);
+    }
+#endif
 }
 
 long xshutdown(LONG mode)

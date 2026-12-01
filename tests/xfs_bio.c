@@ -218,6 +218,31 @@ int main(int argc, char **argv)
     CHECK(bio->l_read(second, 400, 1, 1024, buf) == E_OK && buf[0] == 23);
     bio->free_di(second);
     CHECK(!allocations);
+    /* A protected provider must never receive a physical write. Its
+     * queued data survives shutdown sync while a second disk reaches media. */
+    first = bio->get_di(2);
+    second = bio->get_di(3);
+    CHECK(first && second);
+    CHECK(bio->config(2, BIO_WP, 1) == E_OK);
+    u = bio->getunit(first, 400, 512);
+    v = bio->getunit(second, 800, 512);
+    CHECK(u && v);
+    v->data[0] = 77;
+    bio->mark_modified(u);
+    bio->mark_modified(v);
+    before = writes;
+    CHECK(xfs_bio_sync_all() == EWRPRO && writes == before + 1 &&
+          u->dirty && !v->dirty);
+    CHECK(bio->config(2, BIO_WP, 0) == E_OK && !bio->config(2, BIO_WP, -1));
+    first->mode |= BIO_WP_HARD;
+    CHECK(bio->config(2, BIO_WP, -1) == 1 && bio->config(2, BIO_WP, 0) == EACCDN);
+    CHECK(xfs_bio_sync_all() == EWRPRO && u->dirty && writes == before + 1);
+    bio->invalidate(first);
+    bio->free_di(first);
+    bio->invalidate(second);
+    CHECK(bio->l_read(second, 800, 1, 512, buf) == E_OK && buf[0] == 77);
+    bio->free_di(second);
+    CHECK(!allocations && xfs_bio_sync_all() == E_OK);
     CHECK(!fclose(images[0]) && !fclose(images[1]));
     puts("FreeMiNT BIO ext2 superblock, inode table, ownership and ordered writeback: PASS");
     return 0;
