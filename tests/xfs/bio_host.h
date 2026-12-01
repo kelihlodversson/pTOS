@@ -5,6 +5,7 @@ static ULONG sectors;
 static int reads, writes, fail_write, fail_read, fail_alloc, changed;
 static ULONG write_sector[8];
 static int allocations, replace_on_write, fail_nth_alloc;
+static int (*reject_write)(ULONG block, const unsigned char *data);
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "BIO check failed at %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 void *kalloc(ULONG size)
@@ -54,7 +55,7 @@ LONG xfs_bio_transfer(const XFS_BIO_VOLUME *v, BOOL write, ULONG block,
             xfs_bio_disk_lost(v->unit);
             return E_CHNG;
         }
-        if (fail_write) return EWRITF;
+        if (fail_write || (reject_write && reject_write(block, data))) return EWRITF;
         if (writes < 8) write_sector[writes] = block;
         writes++;
         return fwrite(data, 512, count, f) == count ? E_OK : EWRITF;

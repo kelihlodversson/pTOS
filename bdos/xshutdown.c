@@ -23,10 +23,7 @@
 #include "biosext.h"
 #include "kprint.h"
 #include "shutdown.h"
-#if CONF_WITH_XFS_BIO
-#include "xfs_bio_disk.h"
-#include "mint_fat.h"
-#endif
+#include "string.h"
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #endif
@@ -89,29 +86,6 @@ static void close_files(void)
 #endif
 }
 
-/* write out every dirty disk buffer */
-static void sync_buffers(void)
-{
-    BCB *volatile b;
-    volatile int i;
-
-    if (!setjmp(errbuf)) ofd_reap();
-    for (i = 0; i < 2; i++)
-        for (b = bufl[i]; b; b = b->b_link)
-            if (b->b_bufdrv >= 0 && b->b_dirty && !setjmp(errbuf))
-                flush(b);
-#if CONF_WITH_XFS_BIO
-    {
-        LONG rc = mint_fat_sync_all();
-        if (rc < 0)
-            kprintf("Shutdown: FAT writeback error %ld\n", (long)rc);
-        rc = xfs_bio_sync_all();
-        if (rc < 0)
-            kprintf("Shutdown: BIO writeback error %ld\n", (long)rc);
-    }
-#endif
-}
-
 long xshutdown(LONG mode)
 {
     if (mode < SHUT_POWER || mode > SHUT_HALT)
@@ -128,7 +102,12 @@ long xshutdown(LONG mode)
 #if CONF_WITH_MMAP
     kproc_shutdown_file_mappings();
 #endif
-    sync_buffers();
+    (void)DISK_CALL((ofd_reap(), E_OK));
+    {
+        LONG rc = fs_sync();
+        if (rc < 0)
+            kprintf("Shutdown: filesystem writeback error %ld\n", (long)rc);
+    }
     flop_shutdown();
 
     switch (mode)

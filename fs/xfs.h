@@ -80,6 +80,7 @@ LONG xfs_register_drive(WORD drive, const struct ptos_xfs_mount *mount);
 LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device);
 LONG xfs_alias_drive(WORD alias, WORD source);
 LONG xfs_unbind_drive(WORD alias);
+LONG xfs_sync_driver(FILESYS *driver);
 LONG xfs_root(const struct ptos_xfs_mount *, WORD, XFS_DIRREF *);
 LONG xfs_retain_directory(const XFS_DIRREF *, XFS_DIRREF *);
 LONG xfs_duplicate_directory(const XFS_DIRREF *, XFS_DIRREF *);

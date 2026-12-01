@@ -111,6 +111,7 @@ LONG xfs_do_rewinddir(LONG);
 LONG xfs_do_closedir(LONG);
 LONG xfs_do_label(const char *, char *, WORD, BOOL);
 LONG xfs_do_pathconf(const char *path, WORD which);
+LONG xfs_sync_providers(void);
 LONG xfs_do_dfree(WORD drv, ULONG *buf);
 LONG xfs_do_mkdir(const char *path);
 LONG xfs_do_rmdir(const char *path);

@@ -94,6 +94,34 @@ static XFS_ALIAS xfs_alias(WORD alias)
     return binding;
 }
 
+/* FILESYS.sync covers every volume of a driver. The built-in FAT may
+ * still own a volume after its last visible alias has been rebound. */
+LONG xfs_sync_providers(void)
+{
+    FILESYS *drivers[BLKDEVNUM + 1];
+    WORD i, j, count = 0;
+    LONG first = E_OK;
+    FILESYS *fat = mint_fat_mount()->driver;
+
+    if (fat->fsflags & FS_DO_SYNC)
+        drivers[count++] = fat;
+    for (i = 0; i < BLKDEVNUM; i++) {
+        const struct ptos_xfs_mount *mount = xfs_aliases[i].mount;
+        if (!mount || !(mount->driver->fsflags & FS_DO_SYNC))
+            continue;
+        for (j = 0; j < count && drivers[j] != mount->driver; j++)
+            ;
+        if (j == count)
+            drivers[count++] = mount->driver;
+    }
+    for (i = 0; i < count; i++) {
+        LONG rc = xfs_sync_driver(drivers[i]);
+        if (first == E_OK && rc < 0)
+            first = rc;
+    }
+    return first;
+}
+
 static void xfs_retire_alias_cwds(WORD alias, ULONG generation);
 
 /* Each alias is bound to a provider and physical device. The binding

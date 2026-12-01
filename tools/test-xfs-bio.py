@@ -60,7 +60,10 @@ with tempfile.TemporaryDirectory(prefix="ptos-bio-") as directory:
             data.write_bytes(name.lower().encode("ascii"))
             subprocess.run(["mcopy", "-i", disk, data, "::" + name + " file.txt"], check=True)
             disks.append(disk)
-        subprocess.run([str(work / "media"), *disks], check=True)
+        copy = work / f"sync-{bits}.txt"
+        subprocess.run([str(work / "media"), *disks, copy, str(bits)], check=True)
+        if copy.read_bytes() != (b"sync while open" if bits == 12 else b"sync while open!"):
+            raise SystemExit(f"writeback retry lost open-file data on FAT{bits}")
         if subprocess.check_output(["mtype", "-i", disks[1], "::New file.txt"]) != b"new":
             raise SystemExit("a retained FAT file wrote to the replacement disk")
         subprocess.run(["fsck.fat", "-n", disks[1]], check=True)

@@ -782,6 +782,11 @@ long osif(short *pw)
 restrt:
     fn = pw[0];
 
+#if CONF_WITH_GEMDOS_SYNC
+    /* FreeMiNT Fsync takes a WORD but synchronizes all filesystems. */
+    if (fn == GEMDOS_SYNC || fn == GEMDOS_FSYNC)
+        return fs_sync();
+#endif
     if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL
         || (fn >= GEMDOS_DOPENDIR && fn <= GEMDOS_DCLOSEDIR) ||
         fn == GEMDOS_DXREADDIR)

@@ -147,6 +147,11 @@ static void test_fat_directory_and_ofd(void)
         ptest_assert_msg(Fwrite((short)fd, 2, "ab") == 2 && Fseek(0, (short)fd, 0) == 0 &&
                          Fdatime(&stamp, (short)fd, 1) == 0,
                          "write and set the native FAT OFD timestamp");
+#ifdef TEST_WITH_GEMDOS_SYNC
+        ptest_assert_msg(Fsync((short)fd) == 0 && Sync() == 0 && Fsync(-1) == 0 &&
+                         Fseek(0, (short)fd, 1) == 0,
+                         "global Sync and Fsync preserve the open file and offset");
+#endif
         standard = Fdup(0);
         bound = standard >= 0 ? Fforce(0, (short)fd) : -1;
         ptest_assert_msg(bound == 0, "bind the native FAT handle as standard input");

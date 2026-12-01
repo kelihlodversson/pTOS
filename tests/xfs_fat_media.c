@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <unistd.h>
+#include <sys/wait.h>
 #include "xfs/bio_host.h"
 
 UWORD current_time, current_date;
@@ -130,6 +132,64 @@ static void check_directory_growth(fcookie *root)
     CHECK(!fat->rmdir(root, "GROW"));
 }
 
+static unsigned fat_start, clean_byte, clean_mask;
+
+static int reject_clean_bit(ULONG block, const unsigned char *data)
+{
+    return block == fat_start && (data[clean_byte] & clean_mask);
+}
+
+/* An independent FAT reader sees the flushed directory entry and bytes
+ * before the writer closes its handle. */
+static void check_sync(fcookie *root, const char *disk, const char *copy, int bits)
+{
+    FILESYS *fat = root->fs;
+    FILEPTR fp = {0};
+    static const char payload[] = "sync while open";
+    long detail;
+    pid_t reader;
+    int status;
+
+    CHECK(ptos_bio.config(root->dev, BIO_WB, 1) == E_OK);
+    CHECK(!fat->creat(root, "OPEN.TXT", 0666, 0, &fp.fc));
+    fp.flags = 2;
+    fp.dev = fat->getdev(&fp.fc, &detail);
+    CHECK(fp.dev && !fp.dev->open(&fp));
+    CHECK(fp.dev->write(&fp, payload, sizeof(payload)-1) == sizeof(payload)-1);
+    fail_write = 1;
+    CHECK(fat->sync() == EWRITF);
+    fail_write = 0;
+    CHECK(fat->sync() == E_OK && fp.pos == sizeof(payload)-1);
+    if (bits != 12) {
+        unsigned char boot[512];
+        CHECK(!fseek(images[1], 0, SEEK_SET) && fread(boot, 1, sizeof(boot), images[1]) == sizeof(boot));
+        fat_start = boot[14] | ((unsigned)boot[15] << 8);
+        clean_byte = bits == 32 ? 7 : 3;
+        clean_mask = bits == 32 ? 0x08 : 0x80;
+        CHECK(fp.dev->write(&fp, "!", 1) == 1);
+        reject_write = reject_clean_bit;
+        CHECK(fat->sync() == EWRITF);
+        reject_write = NULL;
+        /* A pending clean bit must be cleared on disk before more data
+         * can be admitted, even if the caller did not retry the sync. */
+        fail_write = 1;
+        CHECK(fp.dev->write(&fp, "?", 1) == EWRITF && fp.pos == sizeof(payload));
+        fail_write = 0;
+        CHECK(fat->sync() == E_OK);
+    }
+    CHECK(!fflush(images[1]));
+    reader = fork();
+    CHECK(reader >= 0);
+    if (!reader) {
+        execlp("mcopy", "mcopy", "-o", "-i", disk, "::OPEN.TXT", copy, (char *)NULL);
+        _exit(127);
+    }
+    CHECK(waitpid(reader, &status, 0) == reader && WIFEXITED(status) && !WEXITSTATUS(status));
+    CHECK(!fp.dev->close(&fp, 0) && !fat->release(&fp.fc));
+    CHECK(!fat->remove(root, "OPEN.TXT"));
+    CHECK(!ptos_bio.config(root->dev, BIO_WB, 0));
+}
+
 int main(int argc, char **argv)
 {
     FILESYS *fat = &fatfs_filesys;
@@ -141,13 +201,14 @@ int main(int argc, char **argv)
     char record[64], bytes[4];
     long detail;
 
-    CHECK(argc == 3);
+    CHECK(argc == 5);
     old_disk = images[1] = fopen(argv[1], "r+b");
     CHECK(old_disk && !fseek(old_disk, 0, SEEK_END));
     sectors = ftell(old_disk) / 512;
     fatfs_init();
     CHECK(fat->root(3, &old) == E_OK);
     CHECK(fat->lookup(&old, "Old file.txt", &fp.fc) == E_OK);
+    check_sync(&old, argv[1], argv[3], atoi(argv[4]));
     check_indices(&old);
     check_directory_growth(&old);
     fp.dev = fat->getdev(&fp.fc, &detail);

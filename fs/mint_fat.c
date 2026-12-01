@@ -160,7 +160,7 @@ FILESYS fatfs_filesys =
      */
     FS_CASESENSITIVE    |
     FS_NOXBIT       |
-    FS_LONGPATH     |
+    FS_LONGPATH     | FS_DO_SYNC |
 
     FS_EXT_1        |
     FS_EXT_2        ,
@@ -446,6 +446,7 @@ typedef struct
 
     ushort  rdonly;     /* rdonly flag */
     ushort  clean;      /* volume was clean at mount */
+    BOOL clean_pending; /* final clean-bit write still needs confirmation */
     BOOL modified;      /* this mount admitted a write */
 
     ulong   recsiz;     /* bytes per sector */
@@ -3307,7 +3308,7 @@ static long begin_write(ushort drive)
 
     if (volume->rdonly || BIO_WP_CHECK(volume->di))
         return EROFS;
-    if (!volume->modified) {
+    if (!volume->modified || volume->clean_pending) {
         if (volume->clean) {
             rc = clean_flag(drive, CLEANFLAG_CLEAR);
             if (rc < 0)
@@ -3316,6 +3317,7 @@ static long begin_write(ushort drive)
             if (rc < 0)
                 return rc;
         }
+        volume->clean_pending = FALSE;
         volume->modified = TRUE;
     }
     return E_OK;
@@ -3336,12 +3338,15 @@ static long finish_writes(ushort drive)
         upd_fat32info(drive);
     rc = xfs_bio_flush(drive);
     if (rc == E_OK && volume->clean) {
+        volume->clean_pending = TRUE;
         rc = clean_flag(drive, CLEANFLAG_SET);
         if (rc == E_OK)
             rc = xfs_bio_flush(drive);
     }
-    if (rc == E_OK)
+    if (rc == E_OK) {
+        volume->clean_pending = FALSE;
         volume->modified = FALSE;
+    }
     return rc;
 }
 

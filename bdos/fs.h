@@ -607,6 +607,7 @@ extern BCB *bufl[2];              /* buffer lists: FAT and dir/data */
 void bufl_init(void);
 /* ??? */
 void flush(BCB *b);
+LONG fs_sync_ofd(OFD *file);
 /* return the ptr to the buffer containing the desired record */
 UBYTE *getrec(RECNO recn, OFD *of, int wrtflg);
 BCB *getbcb(DMD *dmd,WORD buftype,RECNO recnum);

@@ -33,6 +33,12 @@ static LONG xfs_result(long result)
     return result < INT32_MIN || result > INT32_MAX ? ERANGE : (LONG)result;
 }
 
+LONG xfs_sync_driver(FILESYS *driver)
+{
+    XFS_DISK_FAILURE failure;
+    return XFS_TRY(xfs_result(driver->sync()), &failure);
+}
+
 #if CONF_WITH_MFASTCALL
 /* The m68k SDK reads indirect cdecl pointer results in A0 in a
  * fastcall function. The XFS stack ABI returns them in D0. */
@@ -884,7 +890,7 @@ LONG xfs_dfree(const struct ptos_xfs_mount *mount, WORD drive, ULONG out[4])
 LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *mount, FILESYS *driver,
                             const struct ptos_xfs_extensions *ext)
 {
-    const long supported = FS_CASESENSITIVE | FS_NOXBIT | FS_LONGPATH |
+    const long supported = FS_CASESENSITIVE | FS_NOXBIT | FS_LONGPATH | FS_DO_SYNC |
                            FS_REENTRANT_L1 | FS_REENTRANT_L2 | FS_EXT_1 | FS_EXT_2;
     UWORD flags;
 
@@ -894,6 +900,7 @@ LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *mount, FILESYS *driver,
         return EACCDN;
     if (!driver->root || !driver->lookup || !driver->getxattr ||
         !driver->getdev ||
+        ((driver->fsflags & FS_DO_SYNC) && !driver->sync) ||
         (driver->release && !driver->dupcookie) || (driver->fsflags & ~supported))
         return EINVFN;
     if (ext && (ext->version != PTOS_XFS_EXT_VERSION ||

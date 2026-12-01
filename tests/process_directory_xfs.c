@@ -300,6 +300,23 @@ static void test_link_path_capacity(void)
     CHECK(acquired == released && !heap_objects);
 }
 
+static unsigned primary_syncs, secondary_syncs;
+static BOOL fail_primary_sync;
+
+static long _cdecl primary_sync(void)
+{
+    primary_syncs++;
+    if (fail_primary_sync)
+        disk_fault();
+    return E_OK;
+}
+
+static long _cdecl secondary_sync(void)
+{
+    secondary_syncs++;
+    return E_OK;
+}
+
 static void test_alias_paths(void)
 {
     static const char *const roots[] = { "C:/BASE", "C:\\BASE", "/BASE", "\\BASE" };
@@ -313,6 +330,11 @@ static void test_alias_paths(void)
     parent.p_curdrv = 20; /* Writing the basepage never changes path resolution. */
     CHECK(xfs_alias_drive(20, 2) == E_OK && (drvbits & (1UL << 20)));
     CHECK(xfs_rebind_drive(3, &second_mount, 3) == E_OK);
+    fault_code = EWRITF;
+    fail_primary_sync = TRUE;
+    CHECK(xfs_sync_providers() == EWRITF && primary_syncs == 1 && secondary_syncs == 1);
+    fail_primary_sync = FALSE;
+    CHECK(xfs_sync_providers() == E_OK && primary_syncs == 2 && secondary_syncs == 2);
     for (i = 0; i < ARRAY_SIZE(roots); i++) {
         CHECK(xfs_do_chdir(roots[i]) == E_OK);
         CHECK(xfs_do_getdir(name, 0) == E_OK && !strcmp(name, "\\BASE"));
@@ -462,8 +484,12 @@ int main(void)
     model_fs.getdev = model_getdev;
     model_fs.rmdir = remove_directory;
     model_fs.readlink = model_readlink;
+    model_fs.fsflags |= FS_DO_SYNC;
+    CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == EINVFN);
+    model_fs.sync = primary_sync;
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == E_OK);
     second_fs = model_fs;
+    second_fs.sync = secondary_sync;
     second_fs.root = second_root;
     second_fs.chattr = second_chattr;
     CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);

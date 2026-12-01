@@ -539,23 +539,8 @@ long xclose(WORD h)
 }
 
 
-/*
-**  ixclose -
-**
-**  Error returns   EINTRN
-**
-**  Last modified   SCC     10 Apr 85
-**
-**  NOTE:   I'm not sure that returning immediately upon an error from
-**          ixlseek() is the right thing to do.  Some data structures may
-**          not be updated correctly.  Watch out for this!
-**          Also, I'm not sure that the EINTRN return is ok.
-*/
-long ixclose(OFD *fd, int part)
-{                                   /*  M01.01.03                   */
-    OFD *p, **q;
-    int i;                          /*  M01.01.03                   */
-    BCB *b;
+static void fs_update_dirent(OFD *fd, int part)
+{
     DFD *dfd = fd->o_dfd;
 
     /*
@@ -591,6 +576,38 @@ long ixclose(OFD *fd, int part)
         ixwrite(fd->o_dirfil,1,&attr);          /*  & rewrite it       */
         dfd->o_flag &= ~O_DIRTY;            /* not dirty any more */
     }
+}
+
+#if CONF_WITH_GEMDOS_SYNC || CONF_WITH_GEMDOS_SHUTDOWN
+/* Publish live file size and cluster without closing or repositioning it. */
+LONG fs_sync_ofd(OFD *file)
+{
+    DISK_ERROR error = {0};
+    LONG rc = DISK_CALL_ERROR((fs_update_dirent(file, CL_KEEP), E_OK), &error);
+    if (rc == E_CHNG)
+        (void)fs_media_changed(error.drive);
+    return rc;
+}
+#endif
+
+/*
+**  ixclose -
+**
+**  Error returns   EINTRN
+**
+**  Last modified   SCC     10 Apr 85
+**
+**  NOTE:   I'm not sure that returning immediately upon an error from
+**          ixlseek() is the right thing to do.  Some data structures may
+**          not be updated correctly.  Watch out for this!
+**          Also, I'm not sure that the EINTRN return is ok.
+*/
+long ixclose(OFD *fd, int part)
+{                                   /*  M01.01.03                   */
+    OFD *p, **q;
+    int i;                          /*  M01.01.03                   */
+    BCB *b;
+    fs_update_dirent(fd,part);
 
     if ((!part) || (part & CL_FULL))
     {

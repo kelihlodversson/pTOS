@@ -296,6 +296,10 @@ static int file_mapping_api(void)
     fd = gemdos(0x3c, (s64)(unsigned long)path, 0);
     FILE_CHECK(fd >= 0, 1);
     FILE_CHECK(sys(GEMDOS, 0x40, fd, sizeof(file), (s64)(unsigned long)file) == sizeof(file), 2);
+#if CONF_WITH_GEMDOS_SYNC
+    FILE_CHECK(sys(GEMDOS, 0x103, fd, 0, 0) == 0 && sys(GEMDOS, 0x150, 0, 0, 0) == 0 &&
+               sys(GEMDOS, 0x42, 0, fd, 1) == sizeof(file), 26);
+#endif
     FILE_CHECK(sys6(GEMDOS, GEMDOS_MMAP, 0, 4096, PROT_READ, MAP_PRIVATE, fd, 1) == EINVAL &&
                sys6(GEMDOS, GEMDOS_MMAP, 0, 12288, PROT_READ, MAP_PRIVATE, fd, 0) == EIMBA, 3);
     a = sys6(GEMDOS, GEMDOS_MMAP, 0, 8192, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0);

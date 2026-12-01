@@ -31,6 +31,9 @@ static unsigned freed,flushes,invalidations,closes,releases;
 static BOOL fail_disk,fail_disk_once,probe_busy,rebind_standard,retiring;
 static LONG xfs_error,release_error;
 static BOOL chain_fixture;
+#ifdef FS_SYNC_FIXTURE
+static LONG sync_disk_error;
+#endif
 static CLNO cluster_chain[4];
 static OFD file;
 static BCB buffer;
@@ -53,6 +56,14 @@ void xmfreblk(void *p) { CHECK(p==&file); freed++; }
 void flush(BCB *b)
 {
     CHECK(b==&buffer); flushes++;
+#ifdef FS_SYNC_FIXTURE
+    if (sync_disk_error) {
+        b->b_bufdrv = -1; /* classic flush invalidates before calling the disk */
+        errcode = rwerr = sync_disk_error;
+        errdrv = 0;
+        longjmp(errbuf, 1);
+    }
+#endif
     if (probe_busy) {
         FS_CLOSE_REPORT nested;
         CHECK(!fs_sft_accessible(0) && fs_sft_busy(0));

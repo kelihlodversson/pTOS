@@ -270,7 +270,12 @@ across opens. An existing private mapping keeps its own COW pages.
 Drivers that expect per-alias close callbacks for PID record locks are
 unsupported until there is a kernel locking contract.
 
-FS_KNOPARSE, FS_NO_C_CACHE, FS_DO_SYNC, FS_OWN_MEDIACHANGE and FS_EXT_3
+FS_DO_SYNC requires a FILESYS.sync callback. Each global writeback calls it
+once per registered filesystem, even if several drive letters refer to it.
+The FAT callback covers its mounted volumes, including a retained volume
+after its drive alias changes. BIO then drains remaining dirty units.
+
+FS_KNOPARSE, FS_NO_C_CACHE, FS_OWN_MEDIACHANGE and FS_EXT_3
 require behavior supplied by FreeMiNT which this bridge does not offer.
 Mount requests for those flags fail with EINVFN. Dynamic driver loading,
 mount teardown, redirects to another filesystem, link resolution,

@@ -1,5 +1,5 @@
 /*
- * shutdown.h - GEMDOS Shutdown() (0x151, MiNT 1.04 / MagiC)
+ * GEMDOS filesystem synchronization and orderly shutdown.
  *
  * This file is distributed under the GPL, version 2 or at your
  * option any later version.  See doc/license.txt for details.
@@ -10,7 +10,11 @@
 
 #include "portab.h"
 
+#define GEMDOS_FSYNC 0x103
+#define GEMDOS_SYNC 0x150
 #define GEMDOS_SHUTDOWN 0x151
+
+LONG fs_sync(void);
 
 /* the modes of Shutdown(), as MiNT names them */
 #define SHUT_POWER  0   /* turn the power off, else halt */

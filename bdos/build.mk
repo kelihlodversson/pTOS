@@ -38,6 +38,9 @@ obj-$(CONF_WITH_FORK_CORE) += fork_parent.o
 obj-$(CONF_WITH_USER_ASPACE) += fsclose.o kaspace.o kthread.o proc_clone.o process_observer.o thread_startup.o
 obj-$(CONF_WITH_PROCESS_FILES) += process_files.o
 obj-$(CONF_WITH_GEMDOS_SHUTDOWN) += xshutdown.o
+ifneq ($(CONF_WITH_GEMDOS_SYNC)$(CONF_WITH_GEMDOS_SHUTDOWN),)
+obj-y += xsync.o
+endif
 
 # The kernel shares only load-plan validation and stack construction with
 # ld.so, never its metadata resolver, relocation engine or dependency graph.
