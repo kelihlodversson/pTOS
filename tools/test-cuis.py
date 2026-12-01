@@ -249,7 +249,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                 "-iquote", str(noncuis), "-iquote", "include", "-iquote", "bdos", "-iquote", "fs",
                 "-Iinclude/arch/x86_64",
-                "tests/cuis/process_directory.c", "bdos/fsdir.c", "-o", str(noncuis / "directory")]
+                "tests/cuis/process_directory.c", "bdos/fsdir.c", "bdos/fcbname.c", "-o", str(noncuis / "directory")]
     compile_native(command)
     subprocess.run([str(noncuis / "directory")], check=True)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))

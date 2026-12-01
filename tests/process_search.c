@@ -165,6 +165,12 @@ static long _cdecl directory_close(DIR *dir)
     }
     return close_failure?EWRITF:E_OK;
 }
+static long _cdecl read_label(fcookie *dir, char *out, int size)
+{
+    CHECK(cookie_live[dir->index] && size>=12);
+    strcpy(out,"TEST LABEL");
+    return E_OK;
+}
 static FILESYS search_driver = {
     .root = directory_root,
     .lookup = directory_lookup,
@@ -174,6 +180,7 @@ static FILESYS search_driver = {
     .getdev = directory_getdev,
     .opendir = directory_open,
     .readdir = directory_read,
+    .readlabel = read_label,
     .closedir = directory_close
 };
 static struct ptos_xfs_extensions search_extensions = {
@@ -231,6 +238,43 @@ static LONG verify_name(void *expected, const char *name, WORD bytes, const XATT
     if (attr)
         CHECK(status == E_OK && attr->mode == XFS_IFREG);
     return E_OK;
+}
+
+static void test_legacy_filter(void)
+{
+    XFS_DTA_HEADER header;
+    PROCESS_FILE_OPERATION op=PROCESS_FILE_OPERATION_INIT;
+    LONG handle;
+    DTAINFO copy;
+    setup();
+    memcpy(&header,&a,sizeof(header));
+    memcpy(&handle,header.handle,sizeof(handle));
+    CHECK(handle>0 && !header.attr && !memcmp(header.pattern,"????????TXT",11));
+    CHECK(header.version==1 && !memcmp(header.reserved,"\0\0\0",4));
+    CHECK(xfs_do_closedir(handle)==EIHNDL);
+    CHECK(process_files_search_begin(run,&op)==E_OK);
+    copy=a;
+    CHECK(xfs_do_snext_at(&copy)==ENMFIL);
+    kproc_dta_forget(run,&a);
+    CHECK(xfs_do_sfirst_at("C:\\*.*",FA_VOL,&a)==E_OK);
+    CHECK(a.dt_fattr==FA_VOL && !strcmp(a.dt_fname,"TEST LABEL") && !a.dt_fileln &&
+          !a.dt_td.time && !a.dt_td.date && !search_count);
+    CHECK(xfs_do_snext_at(&a)==ENMFIL);
+    CHECK(xfs_do_sfirst_at("C:\\MISSING.*",FA_VOL,&a)==EFILNF);
+    CHECK(xfs_do_sfirst_at("C:\\*.*",FA_VOL|FA_SUBDIR,&a)==E_OK &&
+          a.dt_fattr==FA_VOL && !strcmp(a.dt_fname,"TEST LABEL"));
+    kproc_dta_save(run,&a);
+    process_files_operation_end(&op);
+    CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
+    CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==E_OK);
+    CHECK(kproc_files_snapshot_seal(attempt)==E_OK);
+    kproc_files_snapshot_commit(attempt,child_owner);
+    kproc_files_snapshot_end(&attempt);
+    CHECK(advance(&a)==E_OK && !strcmp(a.dt_fname,"A.TXT"));
+    run=&child;
+    CHECK(advance(&a)==E_OK && !strcmp(a.dt_fname,"A.TXT"));
+    finish();
+    puts("Legacy DTA opaque ID, FCB bytes, volume-only terminal and independent label-first searches: PASS");
 }
 
 static void test_directory_handle_fork(void)
@@ -331,6 +375,7 @@ int main(void)
 {
     unsigned mode;
     CHECK(ptos_xfs_prepare_mount(&search_mount, &search_driver, &search_extensions) == E_OK);
+    test_legacy_filter();
     test_directory_handle_fork();
     test_directory_media_change();
     test_directory_handle_growth();

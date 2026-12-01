@@ -125,6 +125,9 @@ LONG xfs_do_create(const char *path, UWORD attr);
 LONG xfs_do_unlink(const char *path);
 LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod);
 LONG xfs_do_rename(const char *p1, const char *p2);
+/* A successful volume-only search is terminal and owns no cursor. */
+static inline BOOL xfs_label_only(WORD attr)
+{ return (attr & (FA_VOL | FA_SUBDIR)) == FA_VOL; }
 LONG xfs_do_sfirst_to(char *,WORD,struct dta_info *address,struct dta_info *output);
 LONG xfs_do_snext_to(struct dta_info *address,struct dta_info *output);
 LONG xfs_do_sfirst_at(char *path, WORD att, struct dta_info *dta);

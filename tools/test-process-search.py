@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-files-') as directory:
         config.write_config(str(work/'config'))
         subprocess.run([sys.executable,'tools/genconfig.py','--kconfig','Kconfig','--config',str(work/'config'),
                         '--header',str(work/'autoconf.h'),'--makefile',str(work/'auto.conf')],check=True)
-        subprocess.run(flags+['tests/process_search.c','fs/xfs.c','fs/vfs_encoding.c','tests/xfs_host_services.c','bdos/process_files.c','bdos/process_observer.c',
+        subprocess.run(flags+['tests/process_search.c','fs/xfs.c','fs/vfs_encoding.c','bdos/fcbname.c','tests/xfs_host_services.c','bdos/process_files.c','bdos/process_observer.c',
             'bdos/fsclose.c','bdos/fsopnclo.c','bdos/fshand.c','bdos/fsmain.c',
             'bdos/kowner.c','tests/kowner_model.c','-Wl,--gc-sections','-o',str(work/'search')],check=True)
         subprocess.run([str(work/'search')],check=True)

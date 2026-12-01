@@ -31,9 +31,9 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-observer-') as directory:
         '-fno-pie','-no-pie','-ffunction-sections','-fdata-sections','-iquote',str(work),
         '-iquote','include','-Iinclude/arch/x86_64','-idirafter','include','-iquote','bdos','-iquote','fs']
     for name, sources in (
-        ('observer', ['tests/process_directory_xfs.c','fs/xfs.c','fs/vfs_encoding.c','tests/xfs_host_services.c']),
+        ('observer', ['tests/process_directory_xfs.c','fs/xfs.c','fs/vfs_encoding.c','bdos/fcbname.c','tests/xfs_host_services.c']),
         ('cache', ['tests/process_directory_cache.c']),
-        ('xfs', ['tests/xfs.c','fs/xfs.c','fs/vfs_encoding.c','tests/xfs_host_services.c']),
+        ('xfs', ['tests/xfs.c','fs/xfs.c','fs/vfs_encoding.c','bdos/fcbname.c','tests/xfs_host_services.c']),
     ):
         program = work / name
         subprocess.run(flags + sources + ['-Wl,--gc-sections','-o',str(program)],check=True)
