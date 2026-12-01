@@ -378,6 +378,7 @@ struct cookie
     COOKIE  *next;      /* internal usage */
     char    *name;      /* full pathname (own alloc) */
     ulong   links;      /* 'in use' counter */
+    ULONG   inode;     /* the native-endian DP_INDEX value */
     UQUAD   generation;
     ulong   stat;       /* access statistic */
     ushort  dev;        /* the device on which is the file */
@@ -395,6 +396,16 @@ struct cookie
     BOOL retired;               /* detached from its media incarnation */
     ushort  unlinked;   /* entry is unlinked */
 };
+
+/* Ordinary on-disk files use the physical SFN slot as their public index.
+ * Only entries created or moved during this mount, and slots outside the
+ * direct 31-bit range, need a translation. */
+typedef struct fat_slot_id {
+    struct fat_slot_id *next;
+    UQUAD slot;
+    ULONG inode;
+} FAT_SLOT_ID;
+#define FAT_ID_BUCKETS 32
 
 /* internal eXtended bpb */
 typedef struct
@@ -457,6 +468,8 @@ typedef struct
     long    (*newcl)(long, const ushort);
     long    (*ffree)(      const ushort);
 
+    FAT_SLOT_ID *ids[FAT_ID_BUCKETS];
+    ULONG serial;
     COOKIE  root;       /* the root COOKIE for this drive */
     ushort  ftype;      /* the type of the fat */
     ushort  fat2on;     /* is there an active second FAT? */
@@ -502,7 +515,6 @@ typedef struct
 /* help functions */
 
 INLINE char *   fullname    (const COOKIE *c, const char *name);
-INLINE long INDEX       (const COOKIE *c);
 
 /* cookie cache access */
 
@@ -893,14 +905,71 @@ fullname (const COOKIE *c, const char *name)
     return full;
 }
 
-INLINE long
-INDEX (const COOKIE *c)
+static UQUAD physical_slot(ushort dev, const UNIT *unit, const _DIR *entry)
 {
-    return
-        c->stcl ?   c->stcl
-            :   (ULONG)c->dir + ((ULONG)c->offset << 16);
+    return (UQUAD)unit->sector * (SECSIZE(dev) / sizeof(*entry)) +
+           (entry - (const _DIR *)unit->data);
+}
 
-    /* "x << 16" equivalent to "x * 32 * 2048" */
+static FAT_SLOT_ID **slot_id(DEVINFO *volume, UQUAD slot)
+{
+    FAT_SLOT_ID **link = &volume->ids[(slot ^ (slot >> 13)) % FAT_ID_BUCKETS];
+    while (*link && (*link)->slot != slot)
+        link = &(*link)->next;
+    return link;
+}
+
+static void forget_slot(DEVINFO *volume, UQUAD slot)
+{
+    FAT_SLOT_ID **link = slot_id(volume, slot);
+    FAT_SLOT_ID *old = *link;
+    if (old) {
+        *link = old->next;
+        kfree(old);
+    }
+}
+
+static void forget_indices(DEVINFO *volume)
+{
+    unsigned i;
+    for (i = 0; i < FAT_ID_BUCKETS; i++) {
+        FAT_SLOT_ID *entry = volume->ids[i];
+        while (entry) {
+            FAT_SLOT_ID *next = entry->next;
+            kfree(entry);
+            entry = next;
+        }
+        volume->ids[i] = NULL;
+    }
+}
+
+/* Reserve a new translation before publishing a directory mutation. An
+ * open unlinked cookie keeps its inode even after another file takes its slot. */
+static long assign_index(DEVINFO *volume, UQUAD slot, ULONG previous, BOOL new_file, ULONG *index)
+{
+    FAT_SLOT_ID **link = slot_id(volume, slot);
+    FAT_SLOT_ID *id;
+    if (*link) {
+        if (previous || new_file)
+            return EINTERNAL;
+        *index = (*link)->inode;
+        return E_OK;
+    }
+    if (!previous && !new_file && slot > 1 && slot <= INT32_MAX) {
+        *index = (ULONG)slot;
+        return E_OK;
+    }
+    if (!previous && volume->serial == INT32_MAX)
+        return ERANGE;
+    id = kmalloc(sizeof(*id));
+    if (!id)
+        return ENOMEM;
+    id->slot = slot;
+    id->inode = previous ? previous : (0x80000000UL | ++volume->serial);
+    id->next = NULL;
+    *link = id;
+    *index = id->inode;
+    return E_OK;
 }
 
 /*
@@ -2705,22 +2774,30 @@ __nextdir (register oDIR *dir, char *name, long size)
     return ENMFILES;
 }
 
-static COOKIE *hold_dir_entry(COOKIE *parent, const oDIR *dir, const char *longname, int slots)
+static long hold_dir_entry(COOKIE *parent, const oDIR *dir, const char *longname, int slots, COOKIE **out)
 {
     char *path = fullname(parent, longname);
     COOKIE *entry;
+    ULONG index;
+    long rc;
     if (!path)
-        return NULL;
+        return ENOMEM;
     entry = c_hash_lookup(path, dir->dev);
     if (entry) {
         kfree(path);
         entry->links++;
-        return entry;
+        *out = entry;
+        return E_OK;
+    }
+    rc = assign_index(BPB(dir->dev), physical_slot(dir->dev, dir->u, dir->info), 0, FALSE, &index);
+    if (rc < 0) {
+        kfree(path);
+        return rc;
     }
     entry = c_get_cookie(path);
     if (!entry) {
         kfree(path);
-        return NULL;
+        return ENOMEM;
     }
     entry->dev = entry->rdev = dir->dev;
     entry->dir = parent->stcl;
@@ -2729,7 +2806,9 @@ static COOKIE *hold_dir_entry(COOKIE *parent, const oDIR *dir, const char *longn
     entry->flen = le2cpu32(dir->info->flen);
     entry->info = *dir->info;
     entry->slots = slots;
-    return entry;
+    entry->inode = index;
+    *out = entry;
+    return E_OK;
 }
 
 /* Both spellings refer to the same entry in the cookie cache. A disk
@@ -2749,8 +2828,8 @@ static long search_cookie(COOKIE *parent, COOKIE **found, const char *name, int 
         if (stricmp(name, longname) && stricmp(name, mode == TOS_SEARCH ? alias : alias_utf8))
             continue;
         rc = E_OK;
-        if (found && !(*found = hold_dir_entry(parent, &dir, longname, slots)))
-            rc = ENOMEM;
+        if (found)
+            rc = hold_dir_entry(parent, &dir, longname, slots, found);
         goto out;
     }
     rc = slots == ENMFIL ? ENOENT : slots;
@@ -2918,6 +2997,7 @@ static long unlink_cookie(COOKIE *c)
     FAT_SLOTS slots = {0};
     long rc = pin_source(c, &slots);
     if (rc == E_OK) {
+        forget_slot(BPB(c->dev), physical_slot(c->dev, slots.unit[c->slots], slots.entry[c->slots]));
         delete_slots(&slots);
         c_hash_remove(c);
         c->unlinked = 1;
@@ -2954,6 +3034,7 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
     FAT_SLOTS dest = {0}, source = {0};
     oDIR dir;
     _DIR info = {0};
+    ULONG index;
     unsigned i, nlong = 0;
     long pos = 0, rc;
 
@@ -3009,6 +3090,13 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
         }
         full = NULL;
     }
+    rc = assign_index(BPB(parent->dev), physical_slot(parent->dev, dest.unit[nlong], dest.entry[nlong]),
+                      entry->inode, !*out, &index);
+    if (rc < 0) {
+        if (!*out)
+            c_del_cookie(entry);
+        goto done;
+    }
     for (i = 0; i < nlong; i++) {
         vfat_write_slot(encoded, nlong - i, (UBYTE *)dest.entry[i]);
         bio_MARK_MODIFIED((&bio), dest.unit[i]);
@@ -3016,6 +3104,8 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
     *dest.entry[nlong] = info;
     bio_MARK_MODIFIED((&bio), dest.unit[nlong]);
     if (*out) {
+        forget_slot(BPB(parent->dev), physical_slot(entry->dev, source.unit[entry->slots],
+                                                    source.entry[entry->slots]));
         delete_slots(&source);
         c_hash_remove(entry);
         kfree(entry->name);
@@ -3026,6 +3116,7 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
     }
     entry->dev = entry->rdev = parent->dev;
     entry->dir = parent->stcl;
+    entry->inode = index;
     entry->offset = pos;
     entry->slots = nlong;
     entry->info = info;
@@ -3702,6 +3793,7 @@ get_devinfo (const ushort drv, long *err)
          */
         d->root.dev = drv;
         d->root.name = "";
+        d->root.inode = 1;
         d->root.rdev = drv;
         d->root.stcl = 1;
         d->root.info.attr = FA_DIR;
@@ -3958,6 +4050,13 @@ fatfs_lookup (fcookie *dir, const char *name, fcookie *fc)
                         {
                             COOKIE *found;
 
+                            ULONG index;
+                            long rc = assign_index(BPB(c->dev), physical_slot(c->dev, odir.u, odir.info),
+                                                   0, FALSE, &index);
+                            if (rc < 0) {
+                                r = rc;
+                                break;
+                            }
                             found = c_get_cookie (temp);
                             if (!found)
                             {
@@ -3969,6 +4068,7 @@ fatfs_lookup (fcookie *dir, const char *name, fcookie *fc)
 
                             found->dev = c->dev;
                             found->rdev = c->dev;
+                            found->inode = index;
                             found->dir = stcl;
                             found->offset = odir.index;
                             found->stcl = GET_STCL (odir.info, c->dev);
@@ -4030,7 +4130,7 @@ fatfs_getxattr (fcookie *fc, XATTR *xattr)
     COOKIE *c = (COOKIE *) fc->index;
 
     REQUIRE_MEDIA(fc);
-    xattr->index    = INDEX (c);
+    xattr->index    = c->inode;
     xattr->dev  = c->dev;
     xattr->rdev = c->rdev;
 
@@ -4766,10 +4866,15 @@ fatfs_readdir (DIR *dirh, char *nm, int nmlen, fcookie *fc)
         rc = ERANGE;
         goto out;
     }
-    entry = hold_dir_entry(parent, dir, longname, slots);
-    if (!entry) {
-        rc = ENOMEM;
-        goto out;
+    if (is_special_name(longname)) {
+        rc = fatfs_lookup(&dirh->fc, longname, fc);
+        if (rc < 0)
+            goto out;
+        entry = (COOKIE *)fc->index;
+    } else {
+        rc = hold_dir_entry(parent, dir, longname, slots, &entry);
+        if (rc < 0)
+            goto out;
     }
     fc->fs = &fatfs_filesys;
     fc->dev = dir->dev;
@@ -4777,7 +4882,7 @@ fatfs_readdir (DIR *dirh, char *nm, int nmlen, fcookie *fc)
     fc->index = (long)entry;
     dirh->index = dir->index;
     if (!short_mode)
-        unaligned_putl(nm, INDEX(entry));
+        unaligned_putl(nm, entry->inode);
     strcpy(nm + prefix, display);
 out:
     __closedir(dir);
@@ -5123,6 +5228,7 @@ void mint_fat_retire(WORD drv)
         bio.rel_resident(FAT32infu(drv));
     bio.free_di(DI(drv));
     root = RCOOKIE(drv);
+    forget_indices(BPB(drv));
     BPBVALID(drv) = INVALID;
     BPB(drv) = NULL;
     for (i = 0; i < COOKIE_CACHE; i++) {
@@ -5196,6 +5302,7 @@ fatfs_unmount (int drv)
         return rc;
     if (FAT32infu(drv))
         bio.rel_resident(FAT32infu(drv));
+    forget_indices(BPB(drv));
     kfree(RCOOKIE(drv)->lastlookup);
 
     /* invalid all cookies */

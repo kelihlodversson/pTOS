@@ -24,6 +24,38 @@ int kprintf(const char *fmt, ...)
     return n;
 }
 
+static long file_index(fcookie *file)
+{
+    XATTR attr;
+    CHECK(file->fs->getxattr(file, &attr) == E_OK);
+    return attr.index;
+}
+
+static void check_indices(fcookie *root)
+{
+    FILESYS *fat = root->fs;
+    fcookie tmp, replacing;
+    long id, detail;
+    FILEPTR fp = {0};
+
+    CHECK(!fat->creat(root, "CHILD.TXT", 0666, 0, &tmp));
+    id = file_index(&tmp);
+    fp.fc = tmp;
+    fp.flags = 2;
+    fp.dev = fat->getdev(&tmp, &detail);
+    CHECK(fp.dev && !fp.dev->open(&fp) && fp.dev->write(&fp, "a", 1) == 1);
+    CHECK(file_index(&tmp) == id && !fp.dev->close(&fp, 0));
+    CHECK(!fat->rename(root, "CHILD.TXT", root, "Renamed child.txt"));
+    CHECK(!fat->release(&tmp));
+    mint_fat_reclaim();
+    CHECK(!fat->lookup(root, "RENAME~1.TXT", &tmp) && file_index(&tmp) == id);
+    CHECK(!fat->remove(root, "Renamed child.txt"));
+    CHECK(!fat->creat(root, "Renamed child.txt", 0666, 0, &replacing));
+    CHECK(file_index(&tmp) == id && file_index(&replacing) != id);
+    CHECK(!fat->release(&tmp) && !fat->release(&replacing));
+    CHECK(!fat->remove(root, "Renamed child.txt"));
+}
+
 int main(int argc, char **argv)
 {
     FILESYS *fat = &fatfs_filesys;
@@ -42,6 +74,7 @@ int main(int argc, char **argv)
     fatfs_init();
     CHECK(fat->root(3, &old) == E_OK);
     CHECK(fat->lookup(&old, "Old file.txt", &fp.fc) == E_OK);
+    check_indices(&old);
     fp.dev = fat->getdev(&fp.fc, &detail);
     fp.flags = 2;
     CHECK(fp.dev && !fp.dev->open(&fp));
