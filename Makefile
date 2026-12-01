@@ -269,9 +269,8 @@ ifdef ARCH_X86_64
 # handling around calls is not guaranteed to interact correctly with a
 # function using a calling convention other than the compiler's default.
 # -fno-asynchronous-unwind-tables/-fno-unwind-tables: nothing in the kernel
-# unwinds, and the .eh_frame they would add (over 120 KiB with every test
-# option enabled) counts against the 4 MiB boot window that startup.c maps
-# (IMAGE_SPAN_BYTES), like every other loaded section.
+# unwinds, and .eh_frame adds over 120 KiB to the loaded image with every
+# test option enabled.
 MULTILIBFLAGS = $(CPUFLAGS) -fno-pic -mcmodel=large -mno-red-zone \
                 -fshort-wchar -fno-ident -maccumulate-outgoing-args \
                 -fno-asynchronous-unwind-tables -fno-unwind-tables

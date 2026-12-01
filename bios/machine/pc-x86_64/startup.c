@@ -38,13 +38,6 @@
 #define BOOT_STACK_BYTES 65536
 static UBYTE boot_stack[BOOT_STACK_BYTES] __attribute__((aligned(16)));
 
-/* Upper bound on this image's own size (code, data, bss -- including the
- * stack above and the page tables pgtable.c allocates), used to size the
- * identity/higher-half page table window x86_64_build_page_tables() sets
- * up. Checked against EFI_LOADED_IMAGE_PROTOCOL.ImageSize below rather
- * than trusted blindly. */
-#define IMAGE_SPAN_BYTES (4 * 1024 * 1024)
-
 /*
  * A copy of the EFI memory map GetMemoryMap() returned, taken just before
  * ExitBootServices() -- the buffer GetMemoryMap() itself filled in is
@@ -104,6 +97,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_GUID loaded_image_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
     EFI_STATUS status;
     UQUAD image_base;
+    UQUAD image_size;
     UQUAD mapped_base;
     UQUAD cr3;
     UQUAD entry_high;
@@ -135,8 +129,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         panic("HandleProtocol(LoadedImage) failed");
 
     image_base = (UQUAD)(uintptr_t)loaded_image->ImageBase;
-    if (loaded_image->ImageSize > IMAGE_SPAN_BYTES)
-        panic("image larger than the mapped boot window");
+    image_size = loaded_image->ImageSize;
+    /* The higher-half image uses one page directory. Its first 2 MiB
+     * page also maps any bytes preceding the firmware's load address. */
+    if (!image_size || image_size > X86_64_PAGE_1G_SIZE - (image_base & (X86_64_PAGE_2M_SIZE - 1)))
+        panic("invalid EFI image span");
     earlycon_puts("pTOS x86-64: image base obtained: 0x");
     earlycon_puthex(image_base);
     earlycon_puts("\n");
@@ -237,7 +234,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     x86_64_cli();
     earlycon_puts("pTOS x86-64: boot services exited\n");
 
-    cr3 = x86_64_build_page_tables(image_base, IMAGE_SPAN_BYTES, &mapped_base);
+    cr3 = x86_64_build_page_tables(image_base, image_size, &mapped_base);
     earlycon_puts("pTOS x86-64: page tables built, mapped_base=0x");
     earlycon_puthex(mapped_base);
     earlycon_puts("\n");
@@ -295,7 +292,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
 
         gop_reserved_range(&gop_reserved_base, &gop_reserved_end);
         x86_64_pmem_init(saved_memory_map, saved_map_size, saved_descriptor_size,
-                          mapped_base, mapped_base + IMAGE_SPAN_BYTES + X86_64_PAGE_2M_SIZE,
+                          image_base, image_base + image_size,
                           0, X86_64_PAGE_2M_SIZE,
                           gop_reserved_base, gop_reserved_end);
     }

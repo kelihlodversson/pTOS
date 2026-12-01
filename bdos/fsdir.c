@@ -136,6 +136,7 @@
 #include "fatfs.h"
 #include "kproc.h"
 #include "bdosstub.h"
+#include "vfs_path.h"
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #include "kaspace.h"
@@ -151,10 +152,11 @@
  * forward prototypes
  */
 char *packit(char *s, char *d);
-char *dopath(DND *p, char *buf, int *len);     /* exposed via fs_internal.h for fs/fatfs.c */
 DND *makdnd(DND *p, FCB *b);
-static DND *dcrack(const char **np);
+#if !CONF_WITH_XFS
+static DND *dcrack(PD *process, const char **np);
 static int getpath(const char *p, char *d, int dirspec);
+#endif
 static BOOL match(char *s1, char *s2);
 void makbuf(FCB *f, DTAINFO *dt);      /* exposed via fs_internal.h for fs/fatfs.c */
 DND *getdnd(char *n, DND *d);
@@ -284,6 +286,7 @@ LONG fs_fat_first_in_directory(DND *dn, const char *name, WORD att, DTAINFO *add
     return E_OK;
 }
 
+#if !CONF_WITH_XFS
 long ixsfirst_to(char *name, WORD att, DTAINFO *addr,DTAINFO *owner)
 {
     const char *tail;
@@ -306,6 +309,7 @@ long ixsfirst_to(char *name, WORD att, DTAINFO *addr,DTAINFO *owner)
 
 long ixsfirst(char *name,WORD att,DTAINFO *addr)
 { return ixsfirst_to(name,att,addr,addr); }
+#endif
 
 
 #if CONF_WITH_PROCESS_FILES
@@ -615,7 +619,7 @@ long xgsdtof(DOSTIME *buf, WORD h, WORD wrt)
 #define NEWCODE
 #ifdef  NEWCODE
 /*  M01.01.03  */
-#define isnotdelim(x)   ((x) && (x!='*') && (x!=SLASH) && (x!='.') && (x!=' '))
+#define isnotdelim(x)   ((x) && (x!='*') && !vfs_separator(x) && (x!='.') && (x!=' '))
 
 /*
  *  builds - build a directory style file spec from a portion of a path name
@@ -658,7 +662,7 @@ void builds(const char *s1, char *s2)
      */
 
     if (i == LEN_ZNODE)
-        while (*s1 && (*s1 != '.') && (*s1 != SLASH))
+        while (*s1 && (*s1 != '.') && !vfs_separator(*s1))
             s1++;
 
     /*
@@ -714,12 +718,12 @@ void builds(const char *s1, char *s2)
     int i;
     char c;
 
-    for (i = 0; (i < 8) && (*s1) && (*s1 != '*') && (*s1 != SLASH) &&
+    for (i = 0; (i < 8) && (*s1) && (*s1 != '*') && !vfs_separator(*s1) &&
             (*s1 != '.') && (*s1 != ' '); i++)
         *s2++ = toupper(*s1++);
 
     if (i == 8)
-        while (*s1 && (*s1 != '.') && (*s1 != SLASH))
+        while (*s1 && (*s1 != '.') && !vfs_separator(*s1))
             s1++;
 
     c = (*s1 == '*') ? '?' : ' ';
@@ -733,7 +737,7 @@ void builds(const char *s1, char *s2)
     for ( ; i < 8; i++)
         *s2++ = c;
 
-    for (i = 0; (i < 3) && (*s1) && (*s1 != '*') && (*s1 != SLASH) &&
+    for (i = 0; (i < 3) && (*s1) && (*s1 != '*') && !vfs_separator(*s1) &&
             (*s1 != '.') && (*s1 != ' '); i++)
         *s2++ = toupper(*s1++);
 
@@ -866,8 +870,8 @@ void decr_curdir_usage(int n)
  *
  *  Function 0x47   d_getpath
  *
- *  Note that we deliberately do not check for mediachange on removable
- *  drives - this is the same behaviour as Atari TOS
+ *  Direct FAT preserves Atari TOS's removable-media behavior. XFS
+ *  checks its retained CWD against the current media before copying it out.
  *
  *  Error returns:
  *                  EDRIVE
@@ -961,33 +965,33 @@ char *packit(char *s, char *d)
  *
  *      M01.01.1024.02
  */
-char *dopath(DND *p, char *buf, int *len)
+BOOL dopath(DND *p, char *buf, int size)
 {
     char temp[LEN_ZFNAME];
-    char *tp;
-    long tlen;
+    int at = size;
 
-    if (p->d_parent)
-        buf = dopath(p->d_parent,buf,len);
+    for (; p; p = p->d_parent) {
+        int length = packit(p->d_name, temp) - temp;
 
-    tlen = (long)packit(p->d_name,temp) - (long)temp;
-    tp = temp;
-    while (*len)
-    {
-        (*len)--;                           /* len must never go < 0 */
-        if (tlen--)
-            *buf++ = *tp++;
-        else
-        {
-            *buf++ = SLASH;
-            break;
+        if (at <= length)
+            return FALSE;
+        at -= length + 1;
+        if (buf) {
+            memcpy(buf + at, temp, length);
+            buf[at + length] = SLASH;
         }
     }
+    if (buf && at < size) {
+        int length = size - at - 1;
 
-    return buf;
+        memmove(buf, buf + at, length);
+        buf[length] = 0;
+    }
+    return TRUE;
 }
 
 
+#if !CONF_WITH_XFS
 /*
  *  negone - for use as parameter
  */
@@ -1001,20 +1005,24 @@ static const long negone = { -1L };
 /*  name: name of file/dir
  * dflag: T: name is for a directory
  */
-DND *findit(char *name, const char **sp, int dflag)
+DND *fat_find_at(PD *process, const char *name, const char **sp, int dflag)
 {
     DND *p;
     const char *n;
     DND *pp, *newp;
     int i;
     char s[11];
+    LONG rc = vfs_path_check(name);
+
+    if (rc < 0)
+        return (DND *)(intptr_t)rc;
 
     /* crack directory and drive */
 
     n = name;
     KDEBUG(("findit(%s)\n",n));
 
-    p = dcrack(&n);    /* M01.01.1214.01 */
+    p = dcrack(process, &n);
     if (DND_IS_ERRCODE(p))
         return p;
 
@@ -1030,7 +1038,7 @@ DND *findit(char *name, const char **sp, int dflag)
         if (i < 0)
         {       /*  path is '.' or '..'  */
 
-            if (i == -2)                /*  go to parent (..)  */
+            if (i == -2 && p->d_parent)
                 p = p->d_parent;
 
             i = -i;             /*  num chars is 1 or 2  */
@@ -1075,10 +1083,7 @@ DND *findit(char *name, const char **sp, int dflag)
         }
 
     scanxt:
-    if (*(n = n + i))
-        n++;
-    else
-        break;
+        n = vfs_skip_separators(n + i);
     } while (p && i);
 
     /* p = 0 ==> not found
@@ -1089,6 +1094,12 @@ DND *findit(char *name, const char **sp, int dflag)
 
     return p;
 }
+
+DND *findit(char *name, const char **sp, int dflag)
+{
+    return fat_find_at(run, name, sp, dflag);
+}
+#endif
 /*
  * [1]  The first call to dirscan is if there are no children logged in.
  *      However, we need to call dirscan if children are logged in and we still
@@ -1288,60 +1299,24 @@ DND *makdnd(DND *p, FCB *b)
  *  returns
  *      ptr to DND for 1st element in path, or error
  */
-static DND *dcrack(const char **np)
+#if !CONF_WITH_XFS
+static DND *dcrack(PD *process, const char **np)
 {
-    const char *n;
-    DND *p;
-    int d;
-    LONG l;                                             /* M01.01.1212.01 */
+    WORD drive = vfs_path_drive(PD_CURDRV(process), np);
+    LONG rc = ckdrv(drive, TRUE);
+    DND *directory = NULL;
 
-    KDEBUG(("\n dcrack(%p -> '%s')",np,*np));
+    if (rc < 0)
+        return (DND *)(intptr_t)rc;
+    if (vfs_separator(**np))
+        *np = vfs_skip_separators(*np);
+    else {
+        unsigned slot = PD_CURDIR(process)[drive];
 
-    /*
-     **  get drive spec (or default) and make sure drive is logged in
-     */
-
-    n = *np;                    /*  get ptr to name             */
-    if (n[0] && (n[1] == ':'))  /*  if we start with drive spec */
-    {
-        d = toupper(n[0]) - 'A';/*    compute drive number      */
-        n += 2;                 /*    bump past drive number    */
+        if (slot < NCURDIR)
+            directory = dirtbl[slot].dnd;
     }
-    else                        /*  otherwise                   */
-        d = run->p_curdrv;      /*    assume default            */
-
-    /* M01.01.1212.01 */
-    if ((l=ckdrv(d, TRUE)) < 0) /*  check for valid drive & log */
-        return (DND *)(intptr_t)l;  /*  in.  abort if error       */
-
-    /*
-     *  if the pathspec begins with SLASH, then the first element is
-     *  the root.  Otherwise, it is the current default directory.  Get
-     *  the proper DND for this element
-    */
-
-    if (*n == SLASH)
-    {   /* [D:]\path */
-        p = drvtbl[d]->m_dtl;   /*  get root dir for log drive  */
-        n++;                    /*  skip over slash             */
-    }
-    else
-    {
-#if CONF_WITH_XFS
-        /* Legacy FAT loader/I/O paths share the authoritative XFS CWD.
-         * A foreign driver's cookie is never a FAT cache index. */
-        p = xfs_fat_current_directory(run, d);
-        if (DND_IS_ERRCODE(p)) return p;
-#else
-        int curdir = PD_CURDIR(run)[d];
-        p = dirtbl[curdir].dnd; /*  else use curr dir   */
-#endif
-    }
-
-    /* whew ! */ /*  <= thankyou, Jason, for that wonderful comment */
-
-    *np = n;
-    return (DND *)p;
+    return directory ? directory : drvtbl[drive]->m_dtl;
 }
 
 
@@ -1366,11 +1341,8 @@ static DND *dcrack(const char **np)
  */
 static int getpath(const char *p, char *d, int dirspec)
 {
-    int i, i2;
-    const char *p1;
-
-    for (i = 0, p1 = p; *p1 && (*p1 != SLASH); p1++, i++)
-        ;
+    const char *end = vfs_component_end(p);
+    int i = end - p;
 
     /*
      *  If the string we have just scanned over is a directory name, it
@@ -1379,16 +1351,12 @@ static int getpath(const char *p, char *d, int dirspec)
      *  (no file name at the end).
      */
 
-    if (*p1 != '\0' || dirspec)
+    if (*end || dirspec)
     {       /*  directory name  */
-        i2 = 0;
-        if (p[0] == '.')            /*  dots in name        */
-        {
-            i2--;                   /*  -1 for dot          */
-            if (p[1] == '.')
-                i2--;               /*  -2 for dotdot       */
-            return i2;
-        }
+        if (i == 1 && p[0] == '.')
+            return -1;
+        if (i == 2 && p[0] == '.' && p[1] == '.')
+            return -2;
 
         if (i)                      /*  if not null path el */
             builds(p,d);            /*  d => dir style fn   */
@@ -1398,6 +1366,7 @@ static int getpath(const char *p, char *d, int dirspec)
 
     return 0;               /*  if string is a file name    */
 }
+#endif
 
 
 /*

@@ -790,10 +790,9 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         break;
     }
     case 't': {
-        /* the file and directory tables are the kernel's, not the basepage's
-         * (#418): scribble over both with wild indices, then use files,
-         * directories and the console, and exit (the self-test checks that
-         * nothing was released that was not held) */
+        /* Corrupt the public handle map, active drive and directory slots,
+         * then use files, directories and the console. The kernel uses
+         * its PROCESS record for all three. */
         volatile unsigned char *b = (volatile unsigned char *)(unsigned long)basepage;
         static char path[128];
         s64 fh;
@@ -802,6 +801,7 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         gemdos(0x0e, 2, 0);                     /* Dsetdrv(C:) */
         for (k = 0; k < 6; k++)
             b[0x30 + k] = (unsigned char)(0x70 + k);    /* p_uft: past any table */
+        b[0x37] = 25;                           /* p_curdrv: Z: */
         for (k = 0; k < 16; k++)
             b[0x40 + k] = (unsigned char)(0xf0 + k);    /* p_curdir */
         if (gemdos(0x19, 0, 0) != 2)

@@ -35,7 +35,7 @@
 #include "process_files.h"
 #endif
 #if CONF_WITH_XFS
-#include "xfs_namespace.h"
+#include "fatfs.h"
 #endif
 #include "console.h"
 #include "time.h"
@@ -584,7 +584,7 @@ static void freetree(DND *d)
         if (p->dnd == d)
         {
             p->dnd = NULL;
-            p->use = 0;
+            /* Keep this slot reserved until its CWD owners drop it. */
         }
     }
     xmfreblk(d);
@@ -600,6 +600,38 @@ static void freetree(DND *d)
 static void offree(DMD *d)
 {
     ofd_invalidate_drive(d);
+}
+
+LONG fs_media_changed(WORD drive)
+{
+    DMD *media;
+    DND *directory;
+    BPB *bpb;
+
+    if (drive < 0 || drive >= BLKDEVNUM || !drvtbl[drive])
+        return E_CHNG;
+    media = drvtbl[drive];
+    directory = media->m_dtl;
+#if CONF_WITH_PROCESS_FILES
+    kproc_search_invalidate_drive(drive);
+#endif
+#if CONF_WITH_XFS
+    fat_xfs_retire_media(drive);
+    xfs_invalidate_fat_drive(drive);
+#endif
+    offree(media);
+    xmfreblk(media);
+    drvtbl[drive] = NULL;
+    if (directory)
+        freetree(directory);
+    mark_bcbs_invalid(drive);
+
+    bpb = (BPB *)Getbpb(drive);
+    if (!bpb || log_media(bpb, drive)) {
+        drvsel &= ~(1UL << drive);
+        return bpb ? ENSMEM : E_CHNG;
+    }
+    return E_OK;
 }
 
 
@@ -711,9 +743,6 @@ long osif(short *pw)
 #endif
 {
     char *pb2, *p, ctmp;
-    BPB *b;
-    DMD *dmd;
-    DND *dn;
     int typ, h, i, fn;
 #if CONF_WITH_PROCESS_FILES
     BOOL redirected;
@@ -1010,37 +1039,9 @@ restrt:
         /* is this a media change ? */
         if (rc == E_CHNG)
         {
-            /* first, out with the old stuff */
-            dmd = drvtbl[errdrv];
-            dn = dmd->m_dtl;
-#if CONF_WITH_PROCESS_FILES
-            kproc_search_invalidate_drive(errdrv);
-#endif
-#if CONF_WITH_XFS
-            xfs_invalidate_fat_drive(errdrv);
-#endif
-            offree(dmd);
-            xmfreblk(dmd);
-            drvtbl[errdrv] = NULL;
-
-            if (dn)
-                freetree(dn);
-
-            mark_bcbs_invalid(errdrv);
-
-            /* then, in with the new */
-            b = (BPB *)Getbpb(errdrv);
-            if (!b)
-            {
-                drvsel &= ~(1L<<errdrv);
+            rc = fs_media_changed(errdrv);
+            if (rc < 0)
                 return rc;
-            }
-
-            if (log_media(b,errdrv))
-            {
-                drvsel &= ~(1L<<errdrv);
-                return ENSMEM;
-            }
 
             rwerr = 0;
             errdrv = 0;

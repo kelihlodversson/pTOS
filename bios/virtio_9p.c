@@ -74,6 +74,8 @@
 #define P9_RREAD     117
 #define P9_TGETATTR  24
 #define P9_RGETATTR  25
+#define P9_TREADLINK 22
+#define P9_RREADLINK 23
 #define P9_TREADDIR  40
 #define P9_RREADDIR  41
 #define P9_TLCREATE  14
@@ -228,6 +230,7 @@ static LONG v9p_errno_to_gemerror(ULONG errno_val)
     case 30: return EACCDN;    /* EROFS */
     case 36: return ERANGE;    /* ENAMETOOLONG */
     case 39: return EACCDN;    /* ENOTEMPTY */
+    case 40: return ELOOP;
     default: return EGENRL;
     }
 }
@@ -808,6 +811,45 @@ LONG v9p_read(ULONG fid, UQUAD offset, ULONG count, UBYTE *buf)
     memcpy(buf, rp, rcount);
 
     return (LONG)rcount;
+}
+
+/* Treadlink returns a length-prefixed target without a terminating NUL. */
+LONG v9p_readlink(ULONG fid, char *out, int capacity)
+{
+    const UBYTE *reply = v9p_rbuf;
+    ULONG size;
+    UWORD length, tag;
+    LONG rc;
+
+    v9p_put32(v9p_tbuf, 11);
+    v9p_tbuf[4] = P9_TREADLINK;
+    v9p_put16(v9p_tbuf + 5, V9P_TAG);
+    v9p_put32(v9p_tbuf + 7, fid);
+    rc = v9p_transact(11);
+    if (rc < 0)
+        return rc;
+    if (rc < 7 || (ULONG)rc > v9p_msize)
+        return EINTRN;
+    v9p_get32(reply, &size);
+    v9p_get16(reply + 5, &tag);
+    if (size != (ULONG)rc || tag != V9P_TAG)
+        return EINTRN;
+    if (reply[4] == P9_RLERROR && size == 11) {
+        ULONG error;
+
+        v9p_get32(reply + 7, &error);
+        return v9p_errno_to_gemerror(error);
+    }
+    if (reply[4] != P9_RREADLINK || size < 9)
+        return EINTRN;
+    v9p_get16(reply + 7, &length);
+    if (length != size - 9 || memchr(reply + 9, 0, length))
+        return EINTRN;
+    if (length >= capacity)
+        return ERANGE;
+    memcpy(out, reply + 9, length);
+    out[length] = 0;
+    return E_OK;
 }
 
 /* ------------------------------------------------------------------ */

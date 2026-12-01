@@ -1094,10 +1094,12 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 
     /* we now need to load a file */
     KDEBUG(("BDOS xexec: trying to find %s\n",path));
+#if !CONF_WITH_XFS
     if (ixsfirst(path,0,0L)) {
         KDEBUG(("BDOS xexec: command %s not found!!!\n",path));
         return EFILNF;      /*  file not found      */
     }
+#endif
 
     /* Load the header before allocating process memory. Interpreter probes
      * guard disk I/O so their temporary buffers can be freed on failure;
@@ -1543,22 +1545,18 @@ static LONG init_pd_cwd_from(PD *p, PD *source)
     return xfs_cwd_inherit(p, source);
 #else
     int i, dn;
-#if CONF_WITH_USER_ASPACE
     for (i = 0; i < NUMCURDIR; i++) {
         dn = PD_CURDIR(source)[i];
         if (dn >= NCURDIR) return EIMBA;
-        if (dn && dirtbl[dn].use == 0x7fff) return ENSMEM;
+        if (dn && dirtbl[dn].dnd && dirtbl[dn].use == 0x7fff) return ENSMEM;
     }
-#endif
     for (i = 0; i < NUMCURDIR; i++) {
         dn = PD_CURDIR(source)[i];
-#if CONF_WITH_USER_ASPACE
-        if (dn && !dirtbl[dn].use) dn = 0; /* invalidated media: root */
-#endif
+        if (dn && !dirtbl[dn].dnd) dn = 0; /* invalidated media: root */
         if (dn) dirtbl[dn].use++;
         PD_CURDIR(p)[i] = dn;
     }
-    p->p_curdrv = source->p_curdrv;
+    PD_CURDRV(p) = PD_CURDRV(source);
     return E_OK;
 #endif
 }

@@ -426,6 +426,11 @@ static long _cdecl v9p_xfs_lookup(fcookie *dir, const char *name, fcookie *out)
     return rc;
 }
 
+static long _cdecl v9p_xfs_readlink(fcookie *link, char *out, int size)
+{
+    return v9p_readlink((ULONG)link->index, out, size);
+}
+
 /* ------------------------------------------------------------------ */
 /* Unix-epoch -> GEMDOS packed date/time                                */
 /* ------------------------------------------------------------------ */
@@ -831,6 +836,7 @@ static FILESYS v9p_filesys = {
     .creat = v9p_xfs_creat,
     .getdev = v9p_xfs_getdev,
     .getxattr = v9p_xfs_getxattr,
+    .readlink = v9p_xfs_readlink,
     .mkdir = v9p_xfs_mkdir,
     .rmdir = v9p_xfs_rmdir,
     .remove = v9p_xfs_remove,

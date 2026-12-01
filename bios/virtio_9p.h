@@ -64,6 +64,7 @@ LONG v9p_clunk(ULONG fid);
 /* Opens 'fid' for I/O (Tlopen) with Linux-style open(2) flags. GEMDOS
  * RO_MODE/WO_MODE/RW_MODE use the same values as Linux access modes. */
 LONG v9p_lopen(ULONG fid, ULONG flags);
+LONG v9p_readlink(ULONG fid, char *out, int capacity);
 
 /* Reads up to 'count' bytes at 'offset' from 'fid' (already Tlopen'd)
  * into 'buf'. Internally caps 'count' to whatever fits in one Tread/Rread

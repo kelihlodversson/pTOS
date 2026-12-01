@@ -133,22 +133,24 @@ struct _pd
 };
 
 /*
- * The standard-handle map and the per-drive current directories of a process.
+ * The standard-handle map, active alias and per-alias directories.
  * With kernel-private process records (CONF_WITH_KPROC, bdos/kproc.c) the
- * authoritative copies are in the record, and the p_uft/p_curdir fields of the
- * basepage are unused (as in FreeMiNT): a ring-3 process can write its whole
- * basepage.  Without the option, and for a process without a record, they are
- * the fields.
+ * authoritative copies are in the record. A ring-3 process can write its
+ * whole basepage. Without the option, and for a process without a record,
+ * the basepage supplies these fields.
  * Always go through these, never through the fields.
  */
 #if CONF_WITH_KPROC
 SBYTE *kproc_uft(PD *pd);
 UBYTE *kproc_curdir(PD *pd);
+UBYTE *kproc_curdrive(PD *pd);
 #define PD_UFT(pd)      kproc_uft(pd)
 #define PD_CURDIR(pd)   kproc_curdir(pd)
+#define PD_CURDRV(pd)   (*kproc_curdrive(pd))
 #else
 #define PD_UFT(pd)      ((pd)->p_uft)
 #define PD_CURDIR(pd)   ((pd)->p_curdir)
+#define PD_CURDRV(pd)   ((pd)->p_curdrv)
 #endif
 
 /* p_flags values: */

@@ -58,7 +58,13 @@
  *  TOS 3.06            80                  75
  *  TOS 4.04            63                  19 [likely a per-process number]
  */
-#define SUPSIZ      1024            /* common supervisor stack size (in words) */
+#if ARCH_ARM && CONF_WITH_XFS && !CONF_WITH_USER_ASPACE
+/* Flat ARM VDI calls the VFS on its supervisor stack. Leave room for
+ * FreeType's frames, the ARM exception state and nested disk guards. */
+#define SUPSIZ      4096
+#else
+#define SUPSIZ      1024
+#endif
 #define OPNFILES    75              /* max open files in system */
 #define NCURDIR     40              /* max current directories in use in system */
 #define NUMHANDLES  (NUMSTD+OPNFILES)
@@ -664,6 +670,7 @@ void fs_exec_rekey_owner(PD *old, PD *new);
 long xfsfirst_at(char *name, WORD att, DTAINFO *dta);
 long xfsnext_at(DTAINFO *dta);
 void mark_bcbs_invalid(int drv);    /* bdosmain.c: after a disk error */
+LONG fs_media_changed(WORD drive);
 long xsfirst(char *name, int att);
 long xsnext(void);
 long xgsdtof(DOSTIME *buf, WORD h, WORD wrt);
@@ -673,6 +680,7 @@ long xchdir(char *p);
 long xgetdir(char *buf, WORD drv);
 FCB *dirinit(DND *dn);
 DND *findit(char *name, const char **sp, int dflag);
+DND *fat_find_at(PD *process, const char *name, const char **sp, int dflag);
 /*
  * dcrack()/findit() signal a genuine error by returning a small negative
  * GEMDOS error code (gemerror.h: none exceeds -326 in magnitude)

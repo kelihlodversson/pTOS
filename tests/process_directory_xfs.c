@@ -6,6 +6,7 @@
 #include "../fs/xfs_namespace.c"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"xfs:%d: %s\n",__LINE__,#c); __builtin_abort(); } } while (0)
 static PD parent, child, grandchild;
+static UBYTE parent_drive, child_drive, grandchild_drive;
 PD *run = &parent;
 #if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE test_disk_error;
@@ -23,8 +24,10 @@ static unsigned fault_kind, root_calls;
 static LONG fault_code;
 static unsigned unpublished_closes, unpublished_releases;
 static BOOL reject_open;
+static long last_start;
+static WORD last_device;
 FTAB sft[OPNFILES];
-BOOL fs_sft_claim(int slot) { CHECK(reject_open && slot == 0); return FALSE; }
+BOOL fs_sft_claim(int slot) { CHECK(slot == 0); return !reject_open; }
 static void disk_fault(void)
 {
     errcode=fault_code; rwerr=0x4567; errdrv=2;
@@ -32,9 +35,12 @@ static void disk_fault(void)
 }
 static PD *retiring;
 BOOL kproc_file_references_allowed(PD *pd) { return pd != retiring; }
-static FILESYS model_fs;
-static struct ptos_xfs_mount model_mount;
+static FILESYS model_fs, second_fs;
+static struct ptos_xfs_mount model_mount, second_mount;
+static UWORD second_attr = FA_SUBDIR | FA_HIDDEN;
+static const char *absolute_target = "/TARGET\\A";
 const struct ptos_xfs_mount *fat_xfs_backend(void) { return &model_mount; }
+WORD ckdrv(int drive, BOOL checkrem) { CHECK(checkrem); return drive; }
 
 void *kalloc(ULONG size)
 {
@@ -59,30 +65,51 @@ UBYTE *kproc_curdir(PD *process)
     CHECK(process == &parent || process == &child || process == &grandchild);
     return process == &parent ? parent_dirs : process == &child ? child_dirs : grandchild_dirs;
 }
+UBYTE *kproc_curdrive(PD *process)
+{
+    CHECK(process == &parent || process == &child || process == &grandchild);
+    return process == &parent ? &parent_drive : process == &child ? &child_drive : &grandchild_drive;
+}
 size_t strlcpy(char *out, const char *in, size_t cap)
 {
     size_t n = strlen(in);
     if (cap) { size_t copied = n < cap-1 ? n : cap-1; memcpy(out,in,copied); out[copied]=0; }
     return n;
 }
+static void model_cookie(FILESYS *fs, WORD device, fcookie *out)
+{
+    CHECK(acquired + 1 < sizeof(live));
+    *out = (fcookie){ fs, device, 0, ++acquired };
+    live[acquired] = 1;
+}
+
 static long _cdecl test_root(int drive, fcookie *out)
 {
     CHECK(run == &parent);
     root_calls++;
     if (fault_kind == 11 && root_calls == 2) disk_fault();
-    *out = (fcookie){ &model_fs, drive, 0, ++acquired };
-    live[acquired] = 1;
+    model_cookie(&model_fs, drive, out);
+    return E_OK;
+}
+
+static long _cdecl second_root(int drive, fcookie *out)
+{
+    model_cookie(&second_fs, drive, out);
+    out->aux = 5; /* Also reached through C:/MOUNT. */
     return E_OK;
 }
 static long _cdecl lookup(fcookie *dir, const char *path, fcookie *out)
 {
-    CHECK(run == &parent && path && dir->index > 0);
+    CHECK(run == &parent && path && dir->index > 0 && live[dir->index]);
+    last_start = dir->index;
+    last_device = dir->dev;
     if (fault_kind == 1 || fault_kind == 13 || (fault_kind == 2 && !strcmp(path,"SECOND"))) disk_fault();
     if ((fault_kind == 3 || fault_kind == 4 || fault_kind == 12) && !strcmp(path, "A"))
         disk_fault();
     if (removing) CHECK(strcmp(path,"EMPTY")); /* remove via parent/name, not target cookie */
     if (lookup_error) return lookup_error;
-    return test_root(dir->dev, out);
+    model_cookie(dir->fs, dir->dev, out);
+    return E_OK;
 }
 static long _cdecl remove_directory(fcookie *dir, const char *name)
 {
@@ -110,22 +137,68 @@ static long _cdecl release(fcookie *cookie)
 
 static long _cdecl duplicate(fcookie *out, fcookie *source)
 {
-    return test_root(source->dev, out);
+    model_cookie(source->fs, source->dev, out);
+    out->aux = source->aux;
+    return E_OK;
 }
 
 static long _cdecl model_stat(fcookie *fc, XATTR *attr)
 {
     memset(attr, 0, sizeof(*attr));
-    attr->mode = fc->aux == 1 ? XFS_IFREG | 0666 : XFS_IFDIR | 0777;
+    attr->mode = fc->aux == 1 ? XFS_IFREG : fc->aux >= 2 && fc->aux <= 4 ? XFS_IFLNK : XFS_IFDIR;
+    if (fc->fs == &second_fs && fc->aux != 1)
+        attr->attr = second_attr;
+    return E_OK;
+}
+
+static long _cdecl second_chattr(fcookie *fc, int attr)
+{
+    CHECK(fc->fs == &second_fs && fc->dev == 3 && fc->aux == 5 && live[fc->index]);
+    if (fault_kind == 15)
+        disk_fault();
+    second_attr = attr;
     return E_OK;
 }
 
 static long _cdecl model_lookup(fcookie *dir, const char *name, fcookie *out)
 {
-    long rc = lookup(dir, name, out);
-    if (rc == E_OK && !strcmp(name, "A"))
+    long rc;
+
+    if (!strcmp(name, "MOUNT")) {
+        model_cookie(&second_fs, 3, out);
+        out->aux = 5;
+        return E_OK;
+    }
+    if (!strcmp(name, "FOREIGN") || !strcmp(name, "FOREIGNLINK")) {
+        model_cookie(&second_fs, 3, out);
+        out->aux = !strcmp(name, "FOREIGN") ? 1 : 3;
+        return E_OK;
+    }
+    if (dir->aux == 5 && !strcmp(name, ".."))
+        return test_root(2, out);
+    if (!strcmp(name, "REBIND"))
+        CHECK(xfs_rebind_drive(20, &second_mount, 3) == E_OK);
+
+    rc = lookup(dir, name, out);
+    if (rc < 0)
+        return rc;
+    if (!strcmp(name, "A"))
         out->aux = 1;
+    else if (!strcmp(name, "LINK"))
+        out->aux = 2;
+    else if (!strcmp(name, "ABS"))
+        out->aux = 3;
+    else if (!strcmp(name, "LOOP"))
+        out->aux = 4;
     return rc;
+}
+
+static long _cdecl model_readlink(fcookie *link, char *out, int size)
+{
+    const char *target = link->aux == 2 ? "../TARGET" :
+                         link->aux == 3 ? absolute_target : "LOOP";
+
+    return strlcpy(out, target, size) >= (size_t)size ? ERANGE : E_OK;
 }
 
 static long _cdecl fault_directory(fcookie *dir, const char *name)
@@ -157,12 +230,22 @@ static long _cdecl unpublished_open(FILEPTR *file)
 static long _cdecl unpublished_close(FILEPTR *file, int pid)
 {
     CHECK(live[file->fc.index] && !file->links && pid == 7);
-    unpublished_closes++;
-    return EWRITF;
+    if (reject_open) {
+        unpublished_closes++;
+        return EWRITF;
+    }
+    return E_OK;
+}
+static long _cdecl model_read(FILEPTR *file, char *buf, long len)
+{
+    CHECK(live[file->fc.index] && len == 1);
+    *buf = file->fc.dev;
+    return 1;
 }
 static DEVDRV unpublished_device = {
     .open = unpublished_open,
-    .close = unpublished_close
+    .close = unpublished_close,
+    .read = model_read
 };
 static DEVDRV * _cdecl model_getdev(fcookie *fc, long *special)
 {
@@ -173,9 +256,159 @@ static DEVDRV * _cdecl model_getdev(fcookie *fc, long *special)
 static const struct ptos_xfs_extensions model_extensions = {
     .version = PTOS_XFS_EXT_VERSION,
     .size = sizeof(model_extensions),
-    .attrib_by_name = fault_chattr,
-    .lookup_directory = lookup
+    .attrib_by_name = fault_chattr
 };
+
+static struct ptos_xfs_extensions second_extensions = {
+    .version = PTOS_XFS_EXT_VERSION,
+    .size = sizeof(second_extensions)
+};
+
+static long _cdecl named_open(fcookie *parent, const char *name, UWORD mode, UWORD attr, BOOL create)
+{
+    CHECK(parent->fs == &second_fs && parent->dev == 3 && !strcmp(name, "A") &&
+          mode == RW_MODE && !attr && !create);
+    return 40;
+}
+
+static long _cdecl cookie_open(fcookie *entry, UWORD mode, UWORD attr, BOOL create)
+{
+    CHECK(entry->fs == &second_fs && entry->dev == 3 && entry->aux == 1 &&
+          live[entry->index] && mode == RW_MODE && !attr && create);
+    return 41;
+}
+
+static void check_mounted_open(const char *path, BOOL create, WORD device)
+{
+    UBYTE value;
+    LONG fd = create ? xfs_do_create(path, 0) : xfs_do_open(path, RW_MODE);
+
+    CHECK(fd == NUMSTD && sft[0].f_xfs);
+    CHECK(xfs_read(sft[0].f_xfs, 1, &value) == 1 && value == device);
+    CHECK(sft[0].f_xfs->extensions == (device == 3 ? &second_extensions : &model_extensions));
+    CHECK(xfs_close_file(sft[0].f_xfs) == E_OK);
+    memset(&sft[0], 0, sizeof(sft[0]));
+}
+
+static void test_link_path_capacity(void)
+{
+    const char *previous_target = absolute_target;
+    char target[VFS_PATH_MAX];
+    char path[LEN_ZPATH];
+
+    memset(target, '/', sizeof(target));
+    target[VFS_PATH_MAX - 2] = 'B';
+    target[VFS_PATH_MAX - 1] = 0;
+    absolute_target = target;
+    CHECK(xfs_do_chdir("C:/ABS") == E_OK);
+    CHECK(xfs_do_chdir("C:/ABS/X") == ERANGE);
+    CHECK(xfs_do_getdir(path, 3) == E_OK && !strcmp(path, "\\B"));
+
+    target[VFS_PATH_MAX - 4] = 'B';
+    target[VFS_PATH_MAX - 3] = 0;
+    CHECK(xfs_do_chdir("C:/ABS/X") == E_OK);
+    CHECK(xfs_do_getdir(path, 3) == E_OK && !strcmp(path, "\\B\\X"));
+
+    absolute_target = previous_target;
+    xfs_proc_exit(&parent);
+    CHECK(acquired == released && !heap_objects);
+}
+
+static void test_alias_paths(void)
+{
+    static const char *const roots[] = { "C:/BASE", "C:\\BASE", "/BASE", "\\BASE" };
+    long previous;
+    long fd;
+    char name[LEN_ZPATH], too_long[VFS_PATH_MAX + 1];
+    UBYTE value;
+    unsigned i;
+
+    CHECK(parent_drive == 2);
+    parent.p_curdrv = 20; /* Writing the basepage never changes path resolution. */
+    CHECK(xfs_alias_drive(20, 2) == E_OK && (drvbits & (1UL << 20)));
+    CHECK(xfs_rebind_drive(3, &second_mount, 3) == E_OK);
+    for (i = 0; i < ARRAY_SIZE(roots); i++) {
+        CHECK(xfs_do_chdir(roots[i]) == E_OK);
+        CHECK(xfs_do_getdir(name, 0) == E_OK && !strcmp(name, "\\BASE"));
+    }
+    CHECK(xfs_do_chdir("C:SUB/./\\DEEP") == E_OK &&
+          xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\BASE\\SUB\\DEEP"));
+    CHECK(xfs_do_chdir("u:/OTHER\\MORE/..") == E_OK && parent_drive == 2 &&
+          xfs_do_getdir(name, 21) == E_OK && !strcmp(name, "\\OTHER"));
+    previous = ptos_xfs_dir_cookie(&xfs_dirtbl[parent_dirs[20]].cwd)->index;
+    CHECK(xfs_do_chdir("U:NEXT") == E_OK && last_device == 2 &&
+          last_start == previous);
+    CHECK(xfs_do_chdir("../NEW") == E_OK &&
+          xfs_do_getdir(name, 0) == E_OK && !strcmp(name, "\\BASE\\SUB\\NEW"));
+    CHECK(xfs_do_chdir("C:/ABOVE/../../..") == E_OK &&
+          xfs_do_getdir(name, 0) == E_OK && !*name);
+
+    CHECK(xfs_do_chdir("C:/MOUNT\\SUB") == E_OK && last_device == 3);
+    CHECK(xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\MOUNT\\SUB"));
+    CHECK(xfs_do_chdir("C:/MOUNT/..") == E_OK &&
+          xfs_do_getdir(name, 3) == E_OK && !*name);
+    model_fs.readlink = NULL;
+    check_mounted_open("C:/FOREIGN", FALSE, 3);
+    check_mounted_open("C:/FOREIGN", TRUE, 3);
+    check_mounted_open("C:/FOREIGNLINK", FALSE, 2);
+    check_mounted_open("C:/FOREIGNLINK", TRUE, 2);
+    second_extensions.open_native = named_open;
+    second_extensions.open_cookie = cookie_open;
+    CHECK(xfs_do_open("D:/A", RW_MODE) == 40);
+    CHECK(xfs_do_create("C:/FOREIGN", 0) == 41);
+    second_extensions.open_cookie = NULL;
+    second_extensions.open_native = NULL;
+    CHECK(xfs_do_chmod("D:/..", 0, 0) == (FA_SUBDIR | FA_HIDDEN));
+    CHECK(xfs_do_chmod("D:/.", 0, 0) == xfs_do_chmod("D:/", 0, 0));
+    CHECK(xfs_do_chmod("C:/MOUNT/..", 0, 0) == 0);
+    absolute_target = "..";
+    CHECK(xfs_do_chmod("D:/ABS", 1, FA_SUBDIR) == FA_SUBDIR);
+    CHECK(xfs_do_chmod("D:/..", 0, 0) == FA_SUBDIR);
+    CHECK(xfs_do_open("D:/..", RW_MODE) == EFILNF);
+    CHECK(xfs_do_chmod("C:/MOUNT", 1, FA_SUBDIR | FA_HIDDEN) == (FA_SUBDIR | FA_HIDDEN));
+    absolute_target = "/TARGET\\A";
+    CHECK(xfs_do_chmod("C:/MOUNT", 0, 0) == (FA_SUBDIR | FA_HIDDEN));
+    CHECK(xfs_do_chmod("C:/MOUNT", 1, FA_SUBDIR) == FA_SUBDIR);
+    CHECK(xfs_do_chmod("C:/MOUNT", 0, 0) == FA_SUBDIR);
+    second_extensions.flags = PTOS_XFS_NO_DOS_ATTRIB;
+    CHECK(xfs_do_chmod("C:/MOUNT", 0, 0) == EINVFN);
+    CHECK(xfs_do_chmod("C:/MOUNT", 1, 0) == EACCDN && second_attr == FA_SUBDIR);
+    second_extensions.flags = 0;
+    model_fs.readlink = model_readlink;
+    CHECK(xfs_do_chdir("C:/BASE/LINK\\CHILD") == E_OK &&
+          xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\TARGET\\CHILD"));
+    CHECK(xfs_do_chdir("C:/A/NO") == EPTHNF);
+    CHECK(xfs_do_chdir("C:/LOOP") == ELOOP);
+    memset(too_long, 'X', sizeof(too_long) - 1);
+    too_long[sizeof(too_long) - 1] = 0;
+    CHECK(xfs_do_open(too_long, RO_MODE) == ERANGE);
+    too_long[VFS_NAME_MAX] = 0;
+    CHECK(xfs_do_chdir(too_long) == ERANGE);
+    CHECK(xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\TARGET\\CHILD"));
+
+    CHECK(xfs_cwd_inherit(&child, &parent) == E_OK && child_drive == parent_drive);
+    CHECK(parent_dirs[20] && parent_dirs[20] == child_dirs[20]);
+    CHECK(xfs_set_process_directory("U:/CHILD", &child) == E_OK &&
+          parent_dirs[20] != child_dirs[20] && child_drive == 20 && parent_drive == 2);
+    fd = xfs_do_open("U:/ABS", RW_MODE);
+    CHECK(fd == NUMSTD && sft[0].f_xfs);
+    CHECK(xfs_do_chdir("U:REBIND") == E_CHNG);
+    CHECK(xfs_do_getdir(name, 21) == E_OK && !*name &&
+          xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\TARGET\\CHILD"));
+    CHECK(xfs_read(sft[0].f_xfs, 1, &value) == 1 && value == 2);
+    CHECK(xfs_unbind_drive(20) == E_OK && !(drvbits & (1UL << 20)));
+    CHECK(xfs_close_file(sft[0].f_xfs) == E_OK);
+    memset(&sft[0], 0, sizeof(sft[0]));
+    CHECK(xfs_alias_drive(20, 2) == E_OK && xfs_do_chdir("U:/MEDIA") == E_OK);
+    xfs_invalidate_fat_drive(2);
+    CHECK(xfs_do_getdir(name, 3) == E_OK && !*name &&
+          xfs_do_getdir(name, 21) == E_OK && !*name);
+    CHECK(xfs_unbind_drive(20) == E_OK);
+    CHECK(xfs_unbind_drive(3) == E_OK);
+    xfs_proc_exit(&child);
+    xfs_proc_exit(&parent);
+    CHECK(acquired == released && !heap_objects);
+}
 
 static void check_disk_cleanup(unsigned kind, LONG code)
 {
@@ -199,9 +432,10 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 8: (void)xfs_do_chmod("C:\\A",1,0); break;
         case 9: (void)xfs_do_rename("C:\\FIRST\\A","C:\\SECOND\\B"); break;
         case 10: (void)xfs_do_sfirst_at("C:\\*.*",0,&dta); break;
-        case 12: (void)xfs_do_open("A",0); break; /* borrowed PROCESS CWD */
+        case 12: (void)xfs_do_open("A",0); break; /* retained PROCESS CWD */
         case 13: (void)xfs_do_chdir("FAULT"); break;
         case 14: (void)xfs_do_snext_at((DTAINFO *)xfs_searches[0].owner); break;
+        case 15: (void)xfs_do_chmod("C:/MOUNT", 1, 0); break;
         default: CHECK(FALSE);
         }
         CHECK(FALSE); /* Disk exception must reach the original continuation. */
@@ -228,8 +462,16 @@ int main(void)
     model_fs.getxattr = model_stat;
     model_fs.getdev = model_getdev;
     model_fs.rmdir = remove_directory;
+    model_fs.readlink = model_readlink;
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == E_OK);
-    parent.p_curdrv=child.p_curdrv=2;
+    second_fs = model_fs;
+    second_fs.root = second_root;
+    second_fs.chattr = second_chattr;
+    CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
+    parent_drive = child_drive = 2;
+    test_link_path_capacity();
+    test_alias_paths();
+    model_fs.readlink = NULL; /* The remaining faults model native FAT. */
     removing=TRUE;
     CHECK(xfs_do_rmdir("C:\\EMPTY\\") == E_OK && acquired == released);
     CHECK(xfs_do_rmdir("C:\\EMPTY\\\\") == E_OK && acquired == released);
@@ -246,12 +488,12 @@ int main(void)
           !grandchild_dirs[2] && xfs_dirtbl[old].use == 2);
     parent_dirs[4]=0;
     CHECK(xfs_set_process_directory("D:\\CHILD",&child) == E_OK);
-    CHECK(child.p_curdrv == 3 && parent.p_curdrv == 2 && !parent_dirs[3]);
+    CHECK(child_drive == 3 && parent_drive == 2 && !parent_dirs[3]);
     CHECK(parent_dirs[2] == old && xfs_dirtbl[old].use == 2);
     CHECK(!strcmp(xfs_dirtbl[child_dirs[3]].path,"CHILD"));
     lookup_error=EPTHNF; baseline=acquired-released;
     CHECK(xfs_set_process_directory("E:\\BAD",&child) == EPTHNF);
-    CHECK(child.p_curdrv == 3 && !child_dirs[4] && acquired-released == baseline);
+    CHECK(child_drive == 3 && !child_dirs[4] && acquired-released == baseline);
     lookup_error=0;
     CHECK(xfs_set_process_directory("E:\\*",&child) == EPTHNF);
     CHECK(xfs_set_process_directory("!:BAD",&child) == EDRIVE);
@@ -265,7 +507,7 @@ int main(void)
     baseline=acquired-released;
     CHECK(xfs_set_process_directory("C:\\REPLACE",&child) == ENSMEM);
     CHECK(child_dirs[2] == old && xfs_dirtbl[old].use == 2 && acquired-released == baseline);
-    CHECK(child.p_curdrv == 3 && parent_dirs[2] == old);
+    CHECK(child_drive == 3 && parent_dirs[2] == old);
     /* Its unique old D: slot may be replaced without a spare; root needs none. */
     CHECK(xfs_set_process_directory("D:\\REPLACE",&child) == E_OK);
     CHECK(acquired-released == baseline);
@@ -323,6 +565,9 @@ int main(void)
     CHECK(xfs_do_sfirst_at("C:\\*.*",0,&search_dta) == E_OK);
     CHECK(xfs_searches[0].owner == (DTA *)&search_dta);
     check_disk_cleanup(14,EWRITF);
+    CHECK(xfs_rebind_drive(3, &second_mount, 3) == E_OK);
+    check_disk_cleanup(15,EWRITF);
+    CHECK(xfs_unbind_drive(3) == E_OK);
     CHECK(parent_dirs[2] == old && xfs_dirtbl[old].use == 1 && acquired-released == baseline);
     xfs_proc_exit(&parent); CHECK(acquired == released);
     reject_open = TRUE;

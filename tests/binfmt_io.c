@@ -21,6 +21,7 @@ FS_ERROR_STATE fs_legacy_error;
 WORD bootdev = 2;
 static PD parent;
 PD *run = &parent;
+UBYTE *kproc_curdrive(PD *process) { return &process->p_curdrv; }
 
 static const char config[] = "[binfmt.test]\nmagic=4d46\ninterpreter=A:/INTERP.TOS\n";
 static const UBYTE foreign[] = "MFpayload", native[] = "\177ELFpayload";

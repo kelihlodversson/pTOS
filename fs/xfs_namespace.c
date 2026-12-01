@@ -20,6 +20,8 @@
 #include "string.h"
 #include "kprint.h"
 #include "kproc.h"
+#include "mem.h"
+#include "vfs_path.h"
 #if CONF_WITH_USER_ASPACE
 #include "kheap.h"
 #endif
@@ -44,19 +46,16 @@
 
 #include "xfs_disk.h"
 
-static LONG xfs_try_lookup(XFS_DIRREF *dir, const char *path,
-                           XFS_DIRREF *out, XFS_DISK_FAILURE *failure)
-{ return XFS_TRY(xfs_lookup_dir(dir, path, out), failure); }
 static LONG xfs_try_directory(LONG (*op)(XFS_DIRREF *, const char *),
                               XFS_DIRREF *dir, const char *name, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(op(dir, name), failure); }
-static LONG xfs_try_open(XFS_DIRREF *dir, const char *name, WORD mode,
+static LONG xfs_try_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, WORD mode,
                          UWORD attr, BOOL create, XFS_FILE **out, XFS_DISK_FAILURE *failure)
-{ return XFS_TRY(xfs_open(dir, name, mode, attr, create, out), failure); }
-static LONG xfs_try_chattr(XFS_DIRREF *dir, const char *name,
+{ return XFS_TRY(xfs_open(dir, name, leaf, mode, attr, create, out), failure); }
+static LONG xfs_try_chattr(XFS_DIRREF *dir, const char *name, const XFS_DIRREF *leaf,
                            BOOL set, UWORD *attr, XFS_DISK_FAILURE *failure)
-{ return XFS_TRY(xfs_chattr(dir, name, set, attr), failure); }
-static LONG xfs_try_rename(XFS_DIRREF *dir1, const char *name1,
+{ return XFS_TRY(xfs_chattr(dir, name, leaf, set, attr), failure); }
+static LONG xfs_try_rename(XFS_DIRREF *dir1, char *name1,
                            XFS_DIRREF *dir2, const char *name2, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(xfs_rename(dir1, name1, dir2, name2), failure); }
 static LONG xfs_try_readdir(XFS_DIRREF *dir, char *name, int size,
@@ -67,104 +66,137 @@ static LONG xfs_try_readdir(XFS_DIRREF *dir, char *name, int size,
 /* drive table                                                        */
 /* ------------------------------------------------------------------ */
 
-static const struct ptos_xfs_mount *xfs_drive[BLKDEVNUM];
+typedef struct {
+    const struct ptos_xfs_mount *mount;
+    WORD device;
+    ULONG generation;
+    BOOL bios_visible;
+} XFS_ALIAS;
 
-LONG xfs_register_drive(WORD drive, const struct ptos_xfs_mount *fs)
+static XFS_ALIAS xfs_aliases[BLKDEVNUM];
+
+static BOOL valid_alias(WORD alias)
 {
+    return alias >= 0 && alias < BLKDEVNUM;
+}
+
+static XFS_ALIAS xfs_alias(WORD alias)
+{
+    XFS_ALIAS binding = xfs_aliases[alias];
+
+    if (!binding.mount) {
+        binding.mount = fat_xfs_backend();
+        binding.device = alias;
+    }
+    return binding;
+}
+
+static void xfs_retire_alias_cwds(WORD alias, ULONG generation);
+
+/* Each alias is bound to a provider and physical device. The binding
+ * owns no driver cookie, so removing it cannot revoke an open file. */
+LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device)
+{
+    XFS_ALIAS old;
     XFS_DIRREF root;
+    WORD i;
     LONG rc;
 
-    if ((drive < 0) || (drive >= BLKDEVNUM))
+    if (!valid_alias(alias) || !valid_alias(device))
         return EDRIVE;
-
-    if (!fs || !fs->driver)
+    if (!mount || !mount->driver)
         return EINVFN;
 
-    /* Live handles and directories retain their original mount. */
-    if (xfs_drive[drive])
-        return EACCDN;
+    old = xfs_aliases[alias];
+    if (old.mount == mount && old.device == device)
+        return E_OK;
+    if (old.generation == UINT32_MAX)
+        return ERANGE;
 
-    rc = xfs_root(fs, drive, &root);
+    for (i = 0; i < BLKDEVNUM; i++) {
+        const XFS_ALIAS *binding = &xfs_aliases[i];
+
+        if (i != alias && binding->mount && binding->mount != mount &&
+            binding->mount->driver == mount->driver && binding->device == device)
+            return EACCDN;
+    }
+
+    rc = xfs_root(mount, device, &root);
     if (rc < 0)
         return rc;
     xfs_release_directory(&root);
+    if (xfs_aliases[alias].generation != old.generation)
+        return E_CHNG;
 
-    xfs_drive[drive] = fs;
-    drvbits |= (1L << drive);
-
+    xfs_aliases[alias] = (XFS_ALIAS) {
+        mount, device, old.generation + 1,
+        old.mount ? old.bios_visible : (drvbits & (1UL << alias)) != 0
+    };
+    drvbits |= 1UL << alias;
+    xfs_retire_alias_cwds(alias, old.generation);
     return E_OK;
 }
 
-/* Which driver serves 'drive'?  Anything nobody explicitly claimed
- * falls back to the built-in FAT code, lazily mounted on first access
- * through the configured FAT frontend when a drive is first accessed.
- */
-static const struct ptos_xfs_mount *xfs_drive_fs(WORD drive)
+LONG xfs_register_drive(WORD drive, const struct ptos_xfs_mount *mount)
 {
-    if ((drive < 0) || (drive >= BLKDEVNUM))
-        return NULL;
-
-    return xfs_drive[drive] ? xfs_drive[drive] : fat_xfs_backend();
+    if (!valid_alias(drive))
+        return EDRIVE;
+    if (xfs_aliases[drive].mount)
+        return EACCDN;
+    return xfs_rebind_drive(drive, mount, drive);
 }
 
-
-/* ------------------------------------------------------------------ */
-/* path helpers                                                       */
-/* ------------------------------------------------------------------ */
-
-/* GEMDOS drive letter (0=A:) an absolute or relative path names, and a
- * pointer just past any "X:" prefix.  Defaults to the current drive.
- */
-static WORD xfs_path_drive_at(PD *process, const char *path, const char **rest)
+LONG xfs_alias_drive(WORD alias, WORD source)
 {
-    WORD drive = process->p_curdrv;
+    XFS_ALIAS binding;
 
-    if (path[0] && (path[1] == ':'))
-    {
-        char c = path[0];
-        if ((c >= 'a') && (c <= 'z'))
-            c -= 'a' - 'A';
-        drive = c - 'A';
-        path += 2;
+    if (!valid_alias(source))
+        return EDRIVE;
+    binding = xfs_alias(source);
+    return xfs_rebind_drive(alias, binding.mount, binding.device);
+}
+
+LONG xfs_unbind_drive(WORD alias)
+{
+    XFS_ALIAS old;
+
+    if (!valid_alias(alias))
+        return EDRIVE;
+    old = xfs_aliases[alias];
+    if (!old.mount)
+        return EDRIVE;
+    if (old.generation == UINT32_MAX)
+        return ERANGE;
+
+    /* Expose the original BIOS drive, if present, with a fresh root CWD. */
+    xfs_aliases[alias] = (XFS_ALIAS) { .generation = old.generation + 1 };
+    if (!old.bios_visible)
+        drvbits &= ~(1UL << alias);
+    xfs_retire_alias_cwds(alias, old.generation);
+    return E_OK;
+}
+
+static const struct ptos_xfs_mount *xfs_node_mount(const XFS_DIRREF *parent,
+                                                   const XFS_DIRREF *node)
+{
+    const fcookie *source = ptos_xfs_dir_cookie(parent);
+    const fcookie *target = ptos_xfs_dir_cookie(node);
+    WORD alias;
+    const struct ptos_xfs_mount *fat;
+
+    if (target->fs == source->fs && target->dev == source->dev)
+        return parent->mount;
+    fat = fat_xfs_backend();
+    if (target->fs == fat->driver && target->dev < BLKDEVNUM)
+        return fat;
+    for (alias = 0; alias < BLKDEVNUM; alias++) {
+        const XFS_ALIAS *binding = &xfs_aliases[alias];
+
+        if (binding->mount && binding->mount->driver == target->fs &&
+            binding->device == target->dev)
+            return binding->mount;
     }
-
-    *rest = path;
-    return drive;
-}
-
-static WORD xfs_path_drive(const char *path, const char **rest)
-{
-    return xfs_path_drive_at(run, path, rest);
-}
-
-/* Split 'path' (already past any drive prefix) into the directory
- * portion (copied into 'dirbuf', empty string if 'path' has no
- * separator) and returns a pointer to the final component within
- * 'path' itself.
- */
-static const char *xfs_split(const char *path, char *dirbuf, int dirbuflen)
-{
-    const char *last = NULL;
-    const char *p;
-    int len;
-
-    for (p = path; *p; p++)
-        if (*p == SLASH)
-            last = p;
-
-    if (!last)
-    {
-        dirbuf[0] = 0;
-        return path;
-    }
-
-    len = (int)(last - path);
-    if (len >= dirbuflen)
-        len = dirbuflen - 1;
-    memcpy(dirbuf, path, len);
-    dirbuf[len] = 0;
-
-    return last + 1;
+    return NULL;
 }
 
 /* Simple DOS-style '?'/'*' wildcard match, case-insensitive, applied
@@ -246,11 +278,12 @@ static BOOL xfs_match(const char *name, const char *pattern)
  * belong to driver cookies, not to PROCESS-visible legacy dirtbl indices.
  * Zero means the drive root. Referenced invalidated slots are tombstones,
  * so media change cannot redirect an old owner to a reused slot. */
-#define XFS_MAX_CWD CONF_XFS_MAX_CWD
+#define XFS_MAX_CWD (CONF_XFS_MAX_CWD + 1)
 
 typedef struct {
     WORD drive;
     WORD use;
+    ULONG generation;
     XFS_DIRREF cwd;
     char path[LEN_ZPATH];      /* absolute, no drive prefix, no leading
                                  * or trailing backslash; empty = root */
@@ -288,13 +321,14 @@ LONG xfs_cwd_inherit(PD *child, PD *parent)
         if (!n) { slots[drive] = 0; continue; }
         if (n >= XFS_MAX_CWD || !xfs_dirtbl[n].use ||
             xfs_dirtbl[n].drive != drive) return EIMBA;
-        if (xfs_dirtbl[n].use == 0x7fff) return ENSMEM;
-        slots[drive] = xfs_dirtbl[n].cwd.mount ? n : 0;
+        slots[drive] = xfs_dirtbl[n].cwd.mount &&
+                       xfs_dirtbl[n].generation == xfs_aliases[drive].generation ? n : 0;
+        if (slots[drive] && xfs_dirtbl[n].use == 0x7fff) return ENSMEM;
     }
     for (drive = 0; drive < NUMCURDIR; drive++)
         if (slots[drive]) xfs_dirtbl[slots[drive]].use++;
     memcpy(PD_CURDIR(child), slots, sizeof(slots));
-    child->p_curdrv = parent->p_curdrv;
+    PD_CURDRV(child) = PD_CURDRV(parent);
     return E_OK;
 }
 
@@ -319,47 +353,65 @@ static void xfs_dirtbl_release(WORD n)
     }
 }
 
-/* Return a borrowed cached CWD or an owned reference to the drive root. */
-static LONG xfs_cwd_get_at(PD *process, const struct ptos_xfs_mount *fs, WORD drive, XFS_DIRREF *out, const char **path, BOOL *owned)
+static void xfs_invalidate_cwd(XFS_DIRTBL_ENTRY *entry)
 {
-    WORD n = PD_CURDIR(process)[drive];
+    XFS_DIRREF cookie = entry->cwd;
 
-    if ((n > 0) && (n < XFS_MAX_CWD) && xfs_dirtbl[n].use &&
-        (xfs_dirtbl[n].cwd.mount == fs) && (xfs_dirtbl[n].drive == drive))
-    {
-        *out = xfs_dirtbl[n].cwd;
-        *path = xfs_dirtbl[n].path;
-        *owned = FALSE;
-        return E_OK;
+    entry->cwd = (XFS_DIRREF){0};
+    xfs_release_directory(&cookie);
+}
+
+static void xfs_retire_alias_cwds(WORD alias, ULONG generation)
+{
+    WORD i;
+
+    for (i = 1; i < XFS_MAX_CWD; i++) {
+        XFS_DIRTBL_ENTRY *entry = &xfs_dirtbl[i];
+
+        if (entry->cwd.mount && entry->drive == alias && entry->generation == generation)
+            xfs_invalidate_cwd(entry);
     }
-
-
-    *path = "";
-    *owned = TRUE;
-    return xfs_root(fs, drive, out);
 }
 
-static LONG xfs_cwd_get(const struct ptos_xfs_mount *fs, WORD drive, XFS_DIRREF *out, const char **path, BOOL *owned)
+static const XFS_DIRTBL_ENTRY *xfs_cwd_entry(PD *process, WORD drive)
 {
-    return xfs_cwd_get_at(run, fs, drive, out, path, owned);
+    unsigned slot = PD_CURDIR(process)[drive];
+
+    if (slot && slot < XFS_MAX_CWD && xfs_dirtbl[slot].drive == drive &&
+        xfs_dirtbl[slot].generation == xfs_aliases[drive].generation &&
+        xfs_dirtbl[slot].cwd.mount)
+        return &xfs_dirtbl[slot];
+    return NULL;
 }
 
-DND *xfs_fat_current_directory(PD *process, WORD drive)
+/* Probe removable media before using even a cached CWD with an empty
+ * tail. The disk-error boundary retires all CWDs on the physical drive. */
+static LONG xfs_check_cwd(const XFS_ALIAS *binding, const XFS_DIRREF *directory)
 {
     const struct ptos_xfs_mount *fat = fat_xfs_backend();
-    WORD n;
-    if (drive < 0 || drive >= BLKDEVNUM ||
-        xfs_drive_fs(drive) != fat) return (DND *)(intptr_t)EDRIVE;
-    n = PD_CURDIR(process)[drive];
-    if (n > 0 && n < XFS_MAX_CWD && xfs_dirtbl[n].use &&
-        xfs_dirtbl[n].cwd.mount == fat && xfs_dirtbl[n].drive == drive)
-        return fat_xfs_cookie_directory(&xfs_dirtbl[n].cwd);
-    return drvtbl[drive]->m_dtl; /* ckdrv already established the root. */
+    LONG rc;
+
+    if (binding->mount == fat) {
+        rc = ckdrv(binding->device, TRUE);
+        if (rc < 0)
+            return rc;
+    }
+    if (directory->mount == fat) {
+        WORD device = ptos_xfs_dir_cookie(directory)->dev;
+
+        if (binding->mount != fat || device != binding->device) {
+            rc = ckdrv(device, TRUE);
+            if (rc < 0)
+                return rc;
+        }
+    }
+    return E_OK;
 }
 
 /* Transfer an owned cookie only after acquiring replacement storage. Failure
  * leaves both the caller's cookie and the PROCESS's previous CWD untouched. */
-static LONG xfs_cwd_set(PD *process, WORD drive, XFS_DIRREF *cwd, const char *path)
+static LONG xfs_cwd_set(PD *process, WORD drive, ULONG generation,
+                        XFS_DIRREF *cwd, const char *path, BOOL select_drive)
 {
     WORD old = PD_CURDIR(process)[drive];
     WORD i;
@@ -375,6 +427,8 @@ static LONG xfs_cwd_set(PD *process, WORD drive, XFS_DIRREF *cwd, const char *pa
     if (!path[0])
     {
         PD_CURDIR(process)[drive] = 0;
+        if (select_drive)
+            PD_CURDRV(process) = drive;
         xfs_dirtbl_release(old);
         xfs_release_directory(cwd);
         return E_OK;
@@ -396,9 +450,13 @@ static LONG xfs_cwd_set(PD *process, WORD drive, XFS_DIRREF *cwd, const char *pa
 
     xfs_dirtbl[i].drive = drive;
     xfs_dirtbl[i].use = 1;
+    xfs_dirtbl[i].generation = generation;
     xfs_dirtbl[i].cwd = *cwd;
+    *cwd = (XFS_DIRREF){0};
     strlcpy(xfs_dirtbl[i].path, path, sizeof(xfs_dirtbl[i].path));
     PD_CURDIR(process)[drive] = i;
+    if (select_drive)
+        PD_CURDRV(process) = drive;
     xfs_dirtbl_release(old);
     if (replaced.directory) xfs_release_directory(&replaced);
     return E_OK;
@@ -612,76 +670,271 @@ static void xfs_attr_to_dta(DTAINFO *dt, const char *name, const XFS_DOS_ATTR *a
 /* dir-cookie resolution for a path-based call                        */
 /* ------------------------------------------------------------------ */
 
-/* Resolve the containing directory of 'path' (drive prefix already
- * stripped) into 'dircookie', and return a pointer to the final
- * component.  Absolute paths (leading backslash) resolve from the
- * drive's root; relative paths resolve from the cached current
- * directory.
- */
-/* Resolve the containing directory of 'path', as above, and report via
- * '*owned' whether the caller must release '*dircookie' itself (TRUE) or
- * it's a borrowed alias of a cookie xfs_dirtbl[] still owns (FALSE - only
- * possible when 'path' is relative and empty, i.e. "." - the resolved
- * directory is the cached current directory itself, handed back as-is).
- * Every caller must gate its own xfs_release_directory(dircookie) call on *owned,
- * exactly like xfs_cwd_get() (which this delegates the same hazard to
- * for the relative-path case) already documents.
- */
-static LONG xfs_resolve_dir(const struct ptos_xfs_mount *fs, WORD drive, const char *path,
-                             XFS_DIRREF *dircookie, const char **name, BOOL *owned)
+/* A path operation retains its starting directory until the next cookie is
+ * acquired. The outer disk guard owns both references during a FAT unwind. */
+typedef enum {
+    XFS_PARENT_PATH, XFS_DIRECTORY_PATH, XFS_OPEN_PATH, XFS_ATTR_PATH, XFS_RMDIR_PATH
+} XFS_PATH_KIND;
+
+typedef struct {
+    XFS_DIRREF directory;
+    XFS_DIRREF next;
+    XFS_ALIAS binding;
+    WORD drive;
+    BOOL cached;
+    const char *name;
+    char short_name[LEN_ZFNAME];
+    char *long_name;
+    char *expanded;
+} XFS_RESOLVED;
+
+/* Classic supervisor stacks are small. Ordinary 8.3 walks use inline
+ * storage, and link expansion or a longer component gets transient RAM. */
+static void *xfs_path_alloc(ULONG size)
 {
-    char dirpart[LEN_ZPATH];
-    const char *base;
-    XFS_DIRREF start;
-    const char *startpath;
-    BOOL start_owned;
-    LONG rc;
-
-    *name = xfs_split(path, dirpart, sizeof(dirpart));
-
-    if (path[0] == SLASH)
-    {
-        rc = xfs_root(fs, drive, &start);
-        start_owned = TRUE;   /* xfs_root() always hands back a fresh reference */
-        base = dirpart[0] ? dirpart + 1 : dirpart;     /* skip the leading slash */
-    }
-    else
-    {
-        rc = xfs_cwd_get(fs, drive, &start, &startpath, &start_owned);
-        base = dirpart;
-    }
-    if (rc < 0)
-        return rc;
-
-    if (!base[0])
-    {
-        /* the resolved directory *is* 'start' - ownership passes through
-         * unchanged, whichever way xfs_cwd_get()/xfs_root() set it. */
-        *dircookie = start;
-        *owned = start_owned;
-        return E_OK;
-    }
-
-    /* every non-empty 'base' means xfs_lookup_dir() below produces a brand
-     * new cookie, always owned by the caller - regardless of whether
-     * 'start' (released right below, only if it was actually ours to
-     * release) was borrowed. */
-    *owned = TRUE;
-
-
-    rc = XFS_GUARD(xfs_try_lookup(&start, base, dircookie, &_xfs_failure),
-                  if (start_owned) xfs_release_directory(&start));
-    if (start_owned)
-        xfs_release_directory(&start);
-
-    return rc;
+#if CONF_WITH_KHEAP
+    return ptos_xfs_alloc(size);
+#else
+    return xmxalloc(size, MX_PREFTTRAM);
+#endif
 }
 
+static void xfs_path_free(void *memory)
+{
+#if CONF_WITH_KHEAP
+    ptos_xfs_free(memory);
+#else
+    if (memory)
+        xmfree(memory);
+#endif
+}
 
-static LONG xfs_try_resolve(const struct ptos_xfs_mount *fs, WORD drive, const char *path,
-                            XFS_DIRREF *dir, const char **name, BOOL *owned,
-                            XFS_DISK_FAILURE *failure)
-{ return XFS_TRY(xfs_resolve_dir(fs, drive, path, dir, name, owned), failure); }
+static char *xfs_copy_component(XFS_RESOLVED *result, const char *path, size_t length)
+{
+    char *copy = result->short_name;
+
+    if (length >= sizeof(result->short_name)) {
+        if (!result->long_name)
+            result->long_name = xfs_path_alloc(VFS_NAME_MAX);
+        if (!result->long_name)
+            return NULL;
+        copy = result->long_name;
+    }
+    memmove(copy, path, length);
+    copy[length] = 0;
+    return copy;
+}
+
+static void xfs_display_component(char *display, unsigned *omitted, const char *name,
+                                    BOOL parent)
+{
+    size_t used, length;
+
+    if (!display)
+        return;
+    used = strlen(display);
+    if (parent) {
+        if (*omitted) {
+            (*omitted)--;
+            return;
+        }
+        while (used && display[used - 1] != SLASH)
+            used--;
+        display[used ? used - 1 : 0] = 0;
+        return;
+    }
+
+    length = strlen(name);
+    if (*omitted || used + (used != 0) + length >= LEN_ZPATH - 1) {
+        (*omitted)++;
+        return;
+    }
+    if (used)
+        display[used++] = SLASH;
+    memcpy(display + used, name, length + 1);
+}
+
+static LONG xfs_start_path(PD *process, BOOL absolute, XFS_RESOLVED *result,
+                            char *display, unsigned *depth)
+{
+    const XFS_DIRTBL_ENTRY *entry = absolute ? NULL : xfs_cwd_entry(process, result->drive);
+    const char *path;
+    LONG rc;
+
+    if (!entry)
+        return xfs_root(result->binding.mount, result->binding.device, &result->directory);
+
+    rc = xfs_retain_directory(&entry->cwd, &result->directory);
+    if (rc < 0)
+        return rc;
+    result->cached = TRUE;
+    path = entry->path;
+    *depth = 1;
+    if (display)
+        strcpy(display, path);
+    for (; *path; path++)
+        if (*path == SLASH)
+            (*depth)++;
+
+    return xfs_check_cwd(&result->binding, &result->directory);
+}
+
+/* Retain the suffix while replacing the link name. The provider writes its
+ * target into the available prefix, so neither expansion nor traversal recurses. */
+static LONG xfs_expand_link(XFS_RESOLVED *result, const char *suffix)
+{
+    size_t tail = strlen(suffix) + 1;
+    /* The target and suffix each need a terminator before they are joined. */
+    size_t space = VFS_PATH_MAX + 1 - tail;
+    char *path;
+    LONG rc;
+
+    if (space < 2)
+        return ERANGE;
+    if (!result->expanded)
+        result->expanded = xfs_path_alloc(VFS_PATH_MAX + 1);
+    path = result->expanded;
+    if (!path)
+        return ENSMEM;
+    memmove(path + space, suffix, tail);
+    rc = xfs_readlink(&result->next, path, space);
+    if (rc < 0)
+        return rc;
+    memmove(path + strlen(path), path + space, tail);
+    return E_OK;
+}
+
+#define XFS_LINK_LIMIT 16
+
+static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
+                          char *display, XFS_RESOLVED *result)
+{
+    unsigned depth = 0, links = 0, omitted = 0;
+    LONG rc;
+
+    rc = xfs_start_path(process, vfs_separator(*path), result, display, &depth);
+    if (rc < 0)
+        return rc;
+    for (path = vfs_skip_separators(path); *path; path = vfs_skip_separators(path)) {
+        const char *end = vfs_component_end(path);
+        size_t length = end - path;
+        BOOL leaf = kind != XFS_DIRECTORY_PATH &&
+                    (kind == XFS_RMDIR_PATH ? !*vfs_skip_separators(end) : !*end);
+        BOOL parent, dot;
+        UWORD type;
+
+        if (length >= VFS_NAME_MAX)
+            return ERANGE;
+        result->name = *end ? xfs_copy_component(result, path, length) : path;
+        if (!result->name)
+            return ENSMEM;
+        if (leaf && kind != XFS_ATTR_PATH && kind != XFS_OPEN_PATH)
+            return E_OK;
+
+        path = end;
+        parent = !strcmp(result->name, "..");
+        dot = !strcmp(result->name, ".");
+        if (dot || parent)
+            leaf = FALSE; /* Open and Fattrib resolve these as directories. */
+        if (dot || (parent && !depth))
+            continue;
+        if (!leaf && (strchr(result->name, '*') || strchr(result->name, '?')))
+            return EPTHNF;
+
+        rc = xfs_lookup_node(&result->directory, result->name, &result->next, &type);
+        if (rc == EFILNF && leaf)
+            return E_OK;  /* Let the operation report a missing leaf or create it. */
+        if (rc < 0)
+            return rc == EFILNF ? EPTHNF : rc;
+        result->next.mount = xfs_node_mount(&result->directory, &result->next);
+        if (!result->next.mount)
+            return ENSAME;
+
+        if (type == XFS_IFLNK) {
+            if (++links > XFS_LINK_LIMIT)
+                return ELOOP;
+            rc = xfs_expand_link(result, end);
+            if (rc < 0)
+                return rc;
+            xfs_release_directory(&result->next);
+            path = result->expanded;
+            if (vfs_has_drive(path)) {
+                if (vfs_path_drive(result->drive, &path) != result->drive ||
+                    !vfs_separator(*path))
+                    return ENSAME;
+            }
+            if (vfs_separator(*path)) {
+                xfs_release_directory(&result->directory);
+                result->cached = FALSE;
+                rc = xfs_start_path(process, TRUE, result, NULL, &depth);
+                if (rc < 0)
+                    return rc;
+                if (display)
+                    *display = 0;
+                depth = 0;
+                omitted = 0;
+            }
+            continue;
+        }
+
+        if (leaf)
+            return E_OK;
+        if (type != XFS_IFDIR)
+            return EPTHNF;
+
+        xfs_display_component(display, &omitted, result->name, parent);
+        if (parent)
+            depth--;
+        else
+            depth++;
+        xfs_release_directory(&result->directory);
+        result->directory = result->next;
+        result->next = (XFS_DIRREF){0};
+        result->cached = FALSE;
+    }
+    result->name = "";
+    return omitted ? ERANGE : E_OK;
+}
+
+static LONG xfs_try_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
+                              char *display, XFS_RESOLVED *result, XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_walk_path(process, path, kind, display, result), failure);
+}
+
+static void xfs_release_path(XFS_RESOLVED *result)
+{
+    if (result->next.directory)
+        xfs_release_directory(&result->next);
+    if (result->directory.directory)
+        xfs_release_directory(&result->directory);
+    xfs_path_free(result->long_name);
+    xfs_path_free(result->expanded);
+    result->long_name = result->expanded = NULL;
+}
+
+static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
+                             char *display, XFS_RESOLVED *result)
+{
+    LONG rc = vfs_path_check(path);
+
+    if (rc < 0)
+        return rc;
+    result->drive = vfs_path_drive(PD_CURDRV(process), &path);
+    if (result->drive < 0)
+        return result->drive;
+    result->binding = xfs_alias(result->drive);
+    if (display)
+        *display = 0;
+
+    rc = XFS_GUARD(xfs_try_walk_path(process, path, kind, display, result, &_xfs_failure),
+                   xfs_release_path(result));
+    if (rc >= 0 && result->binding.generation != xfs_aliases[result->drive].generation)
+        rc = E_CHNG;
+    if (rc < 0)
+        xfs_release_path(result);
+    return rc;
+}
 
 /* ------------------------------------------------------------------ */
 /* per-call handlers                                                  */
@@ -689,241 +942,60 @@ static LONG xfs_try_resolve(const struct ptos_xfs_mount *fs, WORD drive, const c
 
 LONG xfs_do_dfree(WORD drv, ULONG *buf)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive = drv ? (WORD)(drv - 1) : run->p_curdrv;
+    WORD drive = drv ? drv - 1 : PD_CURDRV(run);
+    XFS_ALIAS binding;
 
-    fs = xfs_drive_fs(drive);
-    if (!fs)
+    if (!valid_alias(drive))
         return EDRIVE;
-    return xfs_dfree(fs, drive, buf);
+    binding = xfs_alias(drive);
+    return xfs_dfree(binding.mount, binding.device, buf);
+}
+
+static LONG xfs_do_directory(const char *path, XFS_PATH_KIND kind,
+                             LONG (*operation)(XFS_DIRREF *, const char *))
+{
+    XFS_RESOLVED target = {0};
+    LONG rc = xfs_resolve_path(run, path, kind, NULL, &target);
+
+    if (rc < 0)
+        return rc;
+    rc = XFS_GUARD(xfs_try_directory(operation, &target.directory, target.name, &_xfs_failure),
+                   xfs_release_path(&target));
+    xfs_release_path(&target);
+    return rc;
 }
 
 LONG xfs_do_mkdir(const char *path)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive = xfs_path_drive(path, &path);
-    XFS_DIRREF dir;
-    const char *name;
-    BOOL owned;
-    LONG rc;
-
-    fs = xfs_drive_fs(drive);
-    if (!fs)
-        return EDRIVE;
-
-    rc = xfs_resolve_dir(fs, drive, path, &dir, &name, &owned);
-    if (rc < 0)
-        return rc;
-
-    rc = XFS_GUARD(xfs_try_directory(xfs_mkdir, &dir, name, &_xfs_failure),
-                  if (owned) xfs_release_directory(&dir));
-    if (owned)
-        xfs_release_directory(&dir);
-
-    return rc;
+    return xfs_do_directory(path, XFS_PARENT_PATH, xfs_mkdir);
 }
 
 LONG xfs_do_rmdir(const char *path)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive = xfs_path_drive(path, &path);
-    XFS_DIRREF dir;
-    const char *name;
-    BOOL owned;
-    LONG rc;
-    char trimmed[LEN_ZPATH];
-    size_t length = strlen(path);
-
-    /* rmdir consumes a parent/name pair, not a reference to its target.
-     * Strip only trailing separators, retaining the root sentinel. This
-     * avoids acquiring a temporary target hold that would either reject an
-     * unused directory or become dangling when removal frees its DND. */
-    if (length > 1 && path[length-1] == SLASH)
-    {
-        while (length > 1 && path[length-1] == SLASH) length--;
-        if (length >= sizeof(trimmed)) return ERANGE;
-        memcpy(trimmed, path, length);
-        trimmed[length] = 0;
-        path = trimmed;
-    }
-    fs = xfs_drive_fs(drive);
-    if (!fs)
-        return EDRIVE;
-
-    rc = xfs_resolve_dir(fs, drive, path, &dir, &name, &owned);
-    if (rc < 0)
-        return rc;
-
-    rc = XFS_GUARD(xfs_try_directory(xfs_rmdir, &dir, name, &_xfs_failure),
-                  if (owned) xfs_release_directory(&dir));
-    if (owned)
-        xfs_release_directory(&dir);
-
-    return rc;
-}
-
-/* Append 'tail' (a possibly multi-component relative path, e.g. what
- * xfs_do_chdir() just handed to xfs_lookup_dir()) onto the cached
- * current-directory path string '*newpath' (capacity 'cap'), folding "."
- * and ".." components the way a canonical path does rather than blindly
- * concatenating them.  xfs_lookup_dir() itself may resolve those components
- * just fine (whatever tree-walking the driver does for the resolved
- * cookie, e.g. FAT's dcrack()/findit()), but the *cached path string* is
- * built up independently here - Dgetpath() returns it directly - so
- * without this folding it could end up with a dangling ".." component
- * that the built-in FAT implementation's DND-tree-derived Dgetpath()
- * (dopath()) could never produce.  ".." above the root is clamped there,
- * matching dopath()'s own behavior of never walking past a NULL
- * d_parent.  Returns E_OK, or ERANGE if a component wouldn't fit.
- */
-static LONG xfs_path_append(char *newpath, size_t cap, const char *tail)
-{
-    const char *p = tail;
-
-    for (;;)
-    {
-        const char *start = p;
-        size_t len;
-
-        while (*p && (*p != SLASH))
-            p++;
-        len = (size_t)(p - start);
-
-        if ((len == 1) && (start[0] == '.'))
-        {
-            /* "." - no-op */
-        }
-        else if ((len == 2) && (start[0] == '.') && (start[1] == '.'))
-        {
-            /* pop the last component - no strrchr() in include/string.h,
-             * so scan for it directly. */
-            char *last = newpath;
-            char *q;
-
-            for (q = newpath; *q; q++)
-                if (*q == SLASH)
-                    last = q;
-
-            if (last != newpath)
-                *last = 0;
-            else
-                newpath[0] = 0;
-        }
-        else if (len)
-        {
-            size_t curlen = strlen(newpath);
-            size_t sep = curlen ? 1 : 0;
-
-            if (curlen + sep + len >= cap)
-                return ERANGE;
-            if (sep)
-                newpath[curlen++] = SLASH;
-            memcpy(newpath + curlen, start, len);
-            newpath[curlen + len] = 0;
-        }
-
-        if (!*p)
-            return E_OK;
-        p++;    /* skip the SLASH */
-    }
+    return xfs_do_directory(path, XFS_RMDIR_PATH, xfs_rmdir);
 }
 
 static LONG xfs_chdir_at(PD *process, const char *path, BOOL select_drive)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive;
-    XFS_DIRREF dir;
-    const char *name;
-    XFS_DIRREF target;
-    char newpath[LEN_ZPATH];
-    BOOL dir_owned;
+    XFS_RESOLVED target = {0};
+    char display[LEN_ZPATH - 1];
     LONG rc;
-    const char *t;
 
 #if CONF_WITH_USER_ASPACE
-    if (!kproc_file_references_allowed(process)) return EACCDN;
+    if (!kproc_file_references_allowed(process))
+        return EACCDN;
 #endif
-    /* matches legacy xchdir()'s contains_wildcard_characters() check
-     * (bdos/fsdir.c) - Dsetpath() is not a search, and a driver's
-     * lookup() has no obligation to treat '*'/'?' as anything but
-     * literal characters, so without this a wildcard path would either
-     * behave inconsistently across drivers or just fail to resolve,
-     * instead of the fixed EPTHNF GEMDOS callers can already rely on. */
-    for (t = path; *t; t++)
-        if ((*t == '*') || (*t == '?'))
-            return EPTHNF;
-
-    drive = xfs_path_drive_at(process, path, &path);
-
-    fs = xfs_drive_fs(drive);
-    if (!fs)
-        return EDRIVE;
-
-    /* the whole path is a directory path here - resolve it exactly like
-     * xfs_resolve_dir()'s containing-directory step, but for the full
-     * path rather than stopping one component short. */
-    if (path[0] == SLASH)
-    {
-        rc = xfs_root(fs, drive, &dir);
-        dir_owned = TRUE;
-        name = path + 1;       /* always strip the leading SLASH - even
-                                 * when that's all 'path' is ("\\"),
-                                 * leaving name[0]==0 so the Dsetpath("\\")
-                                 * case below is recognised instead of
-                                 * handing a leading-slash string to
-                                 * xfs_lookup_dir(). */
-        newpath[0] = 0;
-    }
-    else
-    {
-        const char *cwdpath;
-        rc = xfs_cwd_get_at(process, fs, drive, &dir, &cwdpath, &dir_owned);
-        name = path;
-        strlcpy(newpath, cwdpath, sizeof(newpath));
-    }
+    rc = xfs_resolve_path(process, path, XFS_DIRECTORY_PATH, display, &target);
     if (rc < 0)
         return rc;
-
-    if (!name[0])
-    {
-        if (!dir_owned)
-        {
-            /* Already this PROCESS's directory: do not release/re-adopt a
-             * borrowed cookie or require a spare directory slot. */
-            if (select_drive) process->p_curdrv = drive;
-            return E_OK;
-        }
-        rc = xfs_cwd_set(process, drive, &dir, newpath);
-        if ((rc < 0))
-            xfs_release_directory(&dir);
-        if (rc == E_OK && select_drive) process->p_curdrv = drive;
-        return rc;
+    if (target.cached) {
+        if (select_drive)
+            PD_CURDRV(process) = target.drive;
+    } else {
+        rc = xfs_cwd_set(process, target.drive, target.binding.generation,
+                         &target.directory, display, select_drive);
     }
-
-
-    /* xfs_lookup_dir() always produces a fresh, caller-owned 'target',
-     * regardless of whether 'dir' was borrowed. */
-    rc = XFS_GUARD(xfs_try_lookup(&dir, name, &target, &_xfs_failure),
-                  if (dir_owned) xfs_release_directory(&dir));
-    if (dir_owned)
-        xfs_release_directory(&dir);
-    if (rc < 0)
-        return rc;
-
-    /* fold 'name's components (which may include "." / "..") onto the
-     * cached path string - this is what Dgetpath() returns and what
-     * later relative lookups are built from, so it needs to stay
-     * canonical, not just whatever xfs_lookup_dir() was able to resolve. */
-    rc = xfs_path_append(newpath, sizeof(newpath), name);
-    if (rc >= 0)
-        rc = xfs_cwd_set(process, drive, &target, newpath);
-
-    /* same hand-off logic as above: 'target' is always owned here, but
-     * only ours to release if xfs_cwd_set() didn't take it over. */
-    if ((rc < 0))
-        xfs_release_directory(&target);
-
-    if (rc == E_OK && select_drive) process->p_curdrv = drive;
+    xfs_release_path(&target);
     return rc;
 }
 
@@ -934,42 +1006,30 @@ LONG xfs_do_chdir(const char *path)
 
 LONG xfs_set_process_directory(const char *path, PD *process)
 {
-    if (!path || !process) return EINVAL;
+    if (!path || !process)
+        return EINVAL;
     return xfs_chdir_at(process, path, TRUE);
 }
 
 LONG xfs_do_getdir(char *buf, WORD drv)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive = drv ? (WORD)(drv - 1) : run->p_curdrv;
-    XFS_DIRREF cwd;
-    const char *path;
-    BOOL owned;
+    WORD drive = drv ? drv - 1 : PD_CURDRV(run);
+    XFS_RESOLVED target = {0};
+    char path[3];
     LONG rc;
 
-    fs = xfs_drive_fs(drive);
-    if (!fs)
+    *buf = 0;
+    if (!valid_alias(drive))
         return EDRIVE;
-
-    rc = xfs_cwd_get(fs, drive, &cwd, &path, &owned);
+    path[0] = 'A' + drive;
+    path[1] = ':';
+    path[2] = 0;
+    rc = xfs_resolve_path(run, path, XFS_DIRECTORY_PATH, buf + 1, &target);
     if (rc < 0)
-    {
-        *buf = 0;
         return rc;
-    }
-    if (owned)
-        xfs_release_directory(&cwd);
-
-    /* GEMDOS returns a leading backslash for every non-root directory. */
-    if (*path) {
-        if (strlen(path) >= LEN_ZPATH - 1) {
-            *buf = 0;
-            return ERANGE;
-        }
-        *buf++ = SLASH;
-    }
-    strlcpy(buf, path, LEN_ZPATH - 1);
-
+    xfs_release_path(&target);
+    if (buf[1])
+        *buf = SLASH;
     return E_OK;
 }
 
@@ -1073,12 +1133,8 @@ done:
 
 static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive = xfs_path_drive(path, &path);
-    XFS_DIRREF dir;
+    XFS_RESOLVED target = {0};
     XFS_FILE *file;
-    const char *name;
-    BOOL owned;
     LONG rc;
 
 #if CONF_WITH_PROCESS_FILES
@@ -1086,17 +1142,18 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
     if (rc < 0)
         return rc;
 #endif
-    fs = xfs_drive_fs(drive);
-    if (!fs)
-        return EDRIVE;
-    rc = xfs_resolve_dir(fs, drive, path, &dir, &name, &owned);
+    rc = xfs_resolve_path(run, path, XFS_OPEN_PATH, NULL, &target);
     if (rc < 0)
         return rc;
 
-    rc = XFS_GUARD(xfs_try_open(&dir, name, mode, attr, create, &file, &_xfs_failure),
-                   if (owned) xfs_release_directory(&dir));
-    if (owned)
-        xfs_release_directory(&dir);
+    if (!target.name[0]) {
+        xfs_release_path(&target);
+        return EFILNF;
+    }
+    rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, &target.next, mode, attr, create,
+                                &file, &_xfs_failure),
+                   xfs_release_path(&target));
+    xfs_release_path(&target);
     if (rc < 0 || !file)
         return rc;
 
@@ -1121,106 +1178,75 @@ LONG xfs_do_create(const char *path, UWORD attr)
 
 LONG xfs_do_unlink(const char *path)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive = xfs_path_drive(path, &path);
-    XFS_DIRREF dir;
-    const char *name;
-    BOOL owned;
-    LONG rc;
-
-    fs = xfs_drive_fs(drive);
-    if (!fs)
-        return EDRIVE;
-
-    rc = xfs_resolve_dir(fs, drive, path, &dir, &name, &owned);
-    if (rc < 0)
-        return rc;
-
-    rc = XFS_GUARD(xfs_try_directory(xfs_remove, &dir, name, &_xfs_failure),
-                  if (owned) xfs_release_directory(&dir));
-    if (owned)
-        xfs_release_directory(&dir);
-
-    return rc;
+    return xfs_do_directory(path, XFS_PARENT_PATH, xfs_remove);
 }
 
 LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive = xfs_path_drive(path, &path);
-    XFS_DIRREF dir;
-    const char *name;
-    UWORD attr;
-    BOOL owned;
-    LONG rc;
+    XFS_RESOLVED target = {0};
+    const XFS_DIRREF *leaf;
+    UWORD attr = mod;
+    LONG rc = xfs_resolve_path(run, path, XFS_ATTR_PATH, NULL, &target);
 
-    fs = xfs_drive_fs(drive);
-    if (!fs)
-        return EDRIVE;
-
-    rc = xfs_resolve_dir(fs, drive, path, &dir, &name, &owned);
     if (rc < 0)
         return rc;
 
-    attr = (UWORD)mod;
-    rc = XFS_GUARD(xfs_try_chattr(&dir, name, wrt ? TRUE : FALSE, &attr, &_xfs_failure),
-                   if (owned) xfs_release_directory(&dir));
-    if (owned)
-        xfs_release_directory(&dir);
-    if (rc < 0)
-        return rc;
+    leaf = target.next.directory ? &target.next : NULL;
+    if (!target.name[0])
+        leaf = &target.directory;
+    rc = XFS_GUARD(xfs_try_chattr(&target.directory, target.name, leaf, wrt != 0, &attr,
+                                  &_xfs_failure),
+                   xfs_release_path(&target));
+    xfs_release_path(&target);
+    return rc < 0 ? rc : attr;
+}
 
-    return attr;
+static LONG xfs_try_rename_target(const char *path, XFS_RESOLVED *target,
+                                  XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_resolve_path(run, path, XFS_PARENT_PATH, NULL, target), failure);
 }
 
 LONG xfs_do_rename(const char *p1, const char *p2)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive1 = xfs_path_drive(p1, &p1);
-    WORD drive2 = xfs_path_drive(p2, &p2);
-    XFS_DIRREF dir1, dir2;
-    const char *name1, *name2;
-    BOOL owned1, owned2;
-    LONG rc;
+    XFS_RESOLVED old = {0}, new = {0};
+    char *old_name;
+    LONG rc = xfs_resolve_path(run, p1, XFS_PARENT_PATH, NULL, &old);
 
-    if (drive1 != drive2)
-        return ENSAME;
-
-    fs = xfs_drive_fs(drive1);
-    if (!fs)
-        return EDRIVE;
-
-    rc = xfs_resolve_dir(fs, drive1, p1, &dir1, &name1, &owned1);
     if (rc < 0)
         return rc;
-
-    rc = XFS_GUARD(xfs_try_resolve(fs, drive1, p2, &dir2, &name2, &owned2, &_xfs_failure),
-                  if (owned1) xfs_release_directory(&dir1));
-    if (rc < 0)
-    {
-        if (owned1) xfs_release_directory(&dir1);
-        return rc;
+    /* The upstream FILESYS.rename signature takes a mutable source name. */
+    old_name = xfs_copy_component(&old, old.name, strlen(old.name));
+    if (!old_name) {
+        xfs_release_path(&old);
+        return ENSMEM;
     }
-
-    rc = XFS_GUARD(xfs_try_rename(&dir1, name1, &dir2, name2, &_xfs_failure),
-                   if (owned1) xfs_release_directory(&dir1);
-                   if (owned2) xfs_release_directory(&dir2));
-    if (owned1)
-        xfs_release_directory(&dir1);
-    if (owned2)
-        xfs_release_directory(&dir2);
-
+    rc = XFS_GUARD(xfs_try_rename_target(p2, &new, &_xfs_failure), xfs_release_path(&old));
+    if (rc >= 0) {
+        if (old.binding.generation != xfs_aliases[old.drive].generation)
+            rc = E_CHNG;
+        else
+            rc = XFS_GUARD(xfs_try_rename(&old.directory, old_name, &new.directory, new.name,
+                                         &_xfs_failure),
+                           xfs_release_path(&old); xfs_release_path(&new));
+        xfs_release_path(&new);
+    }
+    xfs_release_path(&old);
     return rc;
+}
+
+static LONG xfs_try_duplicate_directory(const XFS_DIRREF *source, XFS_DIRREF *out,
+                                         XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_duplicate_directory(source, out), failure);
 }
 
 LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
 {
-    const struct ptos_xfs_mount *fs;
-    WORD drive = xfs_path_drive(path, (const char **)&path);
+    XFS_RESOLVED target = {0};
     XFS_DIRREF dir;
+    char pattern[LEN_ZFNAME];
     DTA *owner = (DTA *)address;
-    const char *name;
-    BOOL owned;
     WORD i;
     LONG rc;
 #if CONF_WITH_PROCESS_FILES
@@ -1231,40 +1257,26 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
 #if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(run)) return EACCDN;
 #endif
-    fs = xfs_drive_fs(drive);
-    if (!fs)
-        return EDRIVE;
+    rc = xfs_resolve_path(run, path, XFS_PARENT_PATH, NULL, &target);
+    if (rc < 0)
+        return rc;
+    strlcpy(pattern, target.name, sizeof(pattern));
 
-    rc = xfs_resolve_dir(fs, drive, path, &dir, &name, &owned);
+    /* readdir attaches cursor state. Only a search may own that cursor. */
+    if (target.cached) {
+        rc = XFS_GUARD(xfs_try_duplicate_directory(&target.directory, &dir, &_xfs_failure),
+                       xfs_release_path(&target));
+    } else {
+        dir = target.directory;
+        target.directory = (XFS_DIRREF){0};
+    }
+    xfs_release_path(&target);
     if (rc < 0)
         return rc;
 
-    /*
-     * A search's directory cookie lives in xfs_searches[] for as long as
-     * the search runs, independently of whatever xfs_resolve_dir()
-     * resolved it from - readdir() may attach driver-private state to
-     * this exact copy (fat_readdir_pool[], via cookie->aux), which must
-     * be freed by xfs_search_free() when the search is abandoned.  That
-     * can only happen if this slot owns its cookie outright, so a
-     * borrowed one (the cached current directory, see xfs_resolve_dir())
-     * is upgraded here to an independent reference via an empty-path
-     * lookup() - see fs/xfs_namespace.h's "empty path = dup" convention - rather
-     * than stored as a bare alias xfs_search_free() must not release.
-     */
-    if (!owned)
-    {
-        XFS_DIRREF owned_dir;
-
-        rc = xfs_lookup_dir(&dir, "", &owned_dir);
-        if (rc < 0)
-            return rc;
-        dir = owned_dir;
-        owned = TRUE;
-    }
-
 #if CONF_WITH_PROCESS_FILES
     if(!search_process_live(table,process)) {
-        if(owned) xfs_release_directory(&dir);
+        xfs_release_directory(&dir);
         return EACCDN;
     }
     if (table && address == kproc_get_dta(process)) {
@@ -1286,7 +1298,7 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
     if (i < CONF_XFS_MAX_SEARCHES)
     {
 #if CONF_WITH_PROCESS_FILES
-        if(xfs_searches[i].busy) { if(owned) xfs_release_directory(&dir);return EACCDN; }
+        if(xfs_searches[i].busy) { xfs_release_directory(&dir);return EACCDN; }
 #endif
         xfs_search_free(&xfs_searches[i]);
     }
@@ -1300,14 +1312,14 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
                 break;
         if (i == CONF_XFS_MAX_SEARCHES)
         {
-            if (owned) xfs_release_directory(&dir);
+            xfs_release_directory(&dir);
             return ENHNDL;
         }
     }
 
 #if CONF_WITH_PROCESS_FILES
     if(!search_process_live(table,process)) {
-        if(owned) xfs_release_directory(&dir);
+        xfs_release_directory(&dir);
         return EACCDN;
     }
     xfs_searches[i].process=table?table->owner:NULL;
@@ -1315,9 +1327,9 @@ LONG xfs_do_sfirst_to(char *path, WORD att, DTAINFO *address, DTAINFO *dta)
     xfs_searches[i].owner = owner;
     xfs_searches[i].proc = run;
     xfs_searches[i].iterator.directory = dir;
-    xfs_searches[i].iterator.owned = owned;
+    xfs_searches[i].iterator.owned = TRUE;
     xfs_searches[i].attr = att;
-    strlcpy(xfs_searches[i].pattern, name, sizeof(xfs_searches[i].pattern));
+    strlcpy(xfs_searches[i].pattern, pattern, sizeof(xfs_searches[i].pattern));
 
 
     for (;;)
@@ -1445,15 +1457,17 @@ void xfs_invalidate_fat_drive(WORD drive)
 #endif
             xfs_search_free(&xfs_searches[i]);
         }
-    for (i = 1; i < XFS_MAX_CWD; i++)
-        if (xfs_dirtbl[i].use && xfs_dirtbl[i].cwd.mount == fat &&
-            xfs_dirtbl[i].drive == drive)
-        {
-            XFS_DIRREF cookie = xfs_dirtbl[i].cwd;
-            xfs_dirtbl[i].path[0] = 0;
-            memset(&xfs_dirtbl[i].cwd, 0, sizeof(cookie));
-            xfs_release_directory(&cookie);
-        }
+    for (i = 1; i < XFS_MAX_CWD; i++) {
+        XFS_DIRTBL_ENTRY *entry = &xfs_dirtbl[i];
+        XFS_ALIAS binding;
+
+        if (!entry->cwd.mount)
+            continue;
+        binding = xfs_alias(entry->drive);
+        if ((binding.mount == fat && binding.device == drive) ||
+            (entry->cwd.mount == fat && ptos_xfs_dir_cookie(&entry->cwd)->dev == drive))
+            xfs_invalidate_cwd(entry);
+    }
 }
 
 

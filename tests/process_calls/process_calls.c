@@ -17,6 +17,7 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <string.h>
+#include <unistd.h>
 
 #define EINVFN  (-32L)
 #define EINVAL  (-25L)
@@ -25,6 +26,48 @@
 #define ERANGE  (-64L)
 
 void test_process_calls(void);
+
+static void test_paths(void)
+{
+    char start[130] = "C:\\", path[128], cwd[130];
+    short drive = Dgetdrv();
+    long file;
+
+    if (Dgetpath(start + 2, 3) || Dcreate("C:/VFSPATH")) {
+        ptest_fail("create the FAT path fixture");
+        return;
+    }
+    if (!start[2])
+        start[2] = '\\';
+    ptest_assert_msg(Dcreate("C:/VFSPATH\\SUB") == 0, "create a mixed-separator directory");
+    Dsetdrv(0);
+    ptest_assert_msg(Dsetpath("C:/VFSPATH\\SUB/.") == 0 && Dgetdrv() == 0,
+                     "Dsetpath updates C: without selecting it");
+    ptest_assert_msg(Dgetpath(path, 3) == 0 && !strcmp(path, "\\VFSPATH\\SUB") &&
+                     Dgetcwd(path, 3, sizeof(path)) == 0 && !strcmp(path, "\\VFSPATH\\SUB"),
+                     "both CWD calls report the named alias");
+    ptest_assert_msg(chdir("C:../SUB") == 0 && Dgetdrv() == 2,
+                     "libcmini chdir still explicitly selects C:");
+    ptest_assert_msg(getcwd(cwd, sizeof(cwd)) == cwd && !strcmp(cwd, "C:\\VFSPATH\\SUB"),
+                     "libcmini getcwd prefixes the current alias");
+    ptest_assert_msg(chdir("/VFSPATH") == 0 && Dgetdrv() == 2,
+                     "an absolute slash is rooted at the active alias");
+    file = Fcreate("C:SUB\\../TEST.DAT", 0);
+    ptest_assert_msg(file >= 0 && Fclose((short)file) == 0,
+                     "create relative to the named alias");
+    ptest_assert_msg(Frename(0, "C:/VFSPATH\\TEST.DAT", ".\\SUB/TEST.DAT") == 0,
+                     "rename through mixed, absolute and relative paths");
+    file = Fopen("\\VFSPATH/SUB\\TEST.DAT", 0);
+    ptest_assert_msg(file >= 0 && Fclose((short)file) == 0, "open from the active alias root");
+    ptest_assert_msg(Dsetpath("SUB/../../..") == 0 &&
+                     Dgetcwd(path, 3, sizeof(path)) == 0 && !*path,
+                     "dot-dot stays at the alias root");
+    ptest_assert_msg(Fdelete("/VFSPATH\\SUB/TEST.DAT") == 0 &&
+                     Ddelete("C:/VFSPATH\\SUB/") == 0 &&
+                     Ddelete("C:\\VFSPATH") == 0, "remove the mixed-path fixtures");
+    ptest_assert_msg(Dsetpath(start) == 0, "restore C:'s working directory");
+    Dsetdrv(drive);
+}
 
 void test_process_calls(void)
 {
@@ -102,6 +145,7 @@ void test_process_calls(void)
     ptest_assert_msg(Dgetcwd((char *)0x100, 0, 64) == EIMBA, "Dgetcwd() into an unmapped address was not refused");
 #endif
 
+    test_paths();
     /* what cannot be honoured is refused: nothing to lock out, no scheduler to nice,
      * no permission bits to mask */
     ptest_assert_msg(Dlock(1, 2) == EINVFN, "Dlock() was not refused");
