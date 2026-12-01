@@ -1117,10 +1117,20 @@ static LONG fat_chdir_process(const char *path, PD *process, BOOL select_drive)
     if (!dopath(dnd, NULL, LEN_ZPATH))
         return ERANGE;
 
-    newdir = incr_curdir_usage(dnd);
-    if (newdir < 0)
-        return EPTHNF;
     olddir = PD_CURDIR(process)[drive];
+    newdir = incr_curdir_usage(dnd);
+    if (newdir < 0) {
+        /* Retired media slots still belong to their CWD owners. */
+        if (olddir > 0 && olddir < NCURDIR && dirtbl[olddir].use == 1) {
+            dirtbl[olddir].dnd = dnd;
+            newdir = olddir;
+            olddir = 0;
+        } else if (!dnd->d_parent) {
+            newdir = 0; /* The implicit root needs no slot. */
+        } else {
+            return EPTHNF;
+        }
+    }
     PD_CURDIR(process)[drive] = newdir;
     if (select_drive)
         PD_CURDRV(process) = drive;
