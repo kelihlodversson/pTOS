@@ -6207,6 +6207,27 @@ static void test_cuis_scheduler(void)
 }
 #endif
 
+#if CONF_WITH_MULTITHREADING
+/* These probes leave a named file for their observer to read. Include its
+ * persistent directory identity in the inner launch baseline, then check
+ * the complete create/launch/unlink lifetime against the outer baseline. */
+static void prepare_probe_file(SNAP *before, const char *path)
+{
+    LONG fd;
+    snap(before);
+    fd = Fcreate(path, 0);
+    CHECK(fd >= 0, "create shared THREAD probe file");
+    if (fd >= 0)
+        CHECK(Fclose(fd) == E_OK, "close initial shared THREAD probe file");
+}
+
+static void retire_probe_file(const SNAP *before, const char *path)
+{
+    CHECK(Fdelete(path) == E_OK, "unlink shared THREAD probe file");
+    same(before, "file identity and PROCESS resources released after unlink");
+}
+#endif
+
 static void test_ring3(void)
 {
     SNAP s;
@@ -6227,6 +6248,7 @@ static void test_ring3(void)
 
 #if CONF_WITH_MULTITHREADING
     probe_expect(',', 0, "public SAME_PROCESS dispatch, private stacks/registers, Pterm/fault isolation, TSR refusal and scheduler growth");
+    prepare_probe_file(&s, "C:\\THRLEAD.TMP");
     probe_expect('_',0x66,"initial Pterm retains PROCESS files until final sibling exit");
     probe_expect(';',0x66,"initial fault retains PROCESS resources and final sibling status");
     {
@@ -6234,8 +6256,9 @@ static void test_ring3(void)
         LONG file=Fopen("C:\\THRLEAD.TMP",0);
         CHECK(file>=0 && Fread(file,2,bytes)==2 && bytes[0]=='O' && bytes[1]=='K',"surviving sibling uses explicit shared descriptor after leader exit");
         if(file>=0) Fclose(file);
-        Fdelete("C:\\THRLEAD.TMP");
+        retire_probe_file(&s, "C:\\THRLEAD.TMP");
     }
+    prepare_probe_file(&s, "C:\\THRGROUP.TMP");
     probe_expect('.',0,"PROCESS wait remains pending after leader return and consumes only final sibling exit");
     probe_expect('>',0x55,"orphan threaded PROCESS drains independently of original parent");
     {
@@ -6243,15 +6266,15 @@ static void test_ring3(void)
         LONG file=Fopen("C:\\THRGROUP.TMP",0);
         CHECK(file>=0 && Fread(file,2,bytes)==2 && bytes[0]=='O' && bytes[1]=='K',"orphan sibling preserves shared VM, file and controller ownership");
         if(file>=0) Fclose(file);
-        Fdelete("C:\\THRGROUP.TMP");
+        retire_probe_file(&s, "C:\\THRGROUP.TMP");
     }
     {
         UQUAD generation=procmem_next_gen();
         snap(&s);
         CHECK(run_probe('/')==0x68,"final sibling Ptermres preserves legacy resident status");
         CHECK(procmem_free_ownerless_since(generation)==2,"final sibling TSR retains only basepage and environment");
+        CHECK(Fdelete("C:\\THRLEAD.TMP") == E_OK, "unlink final sibling TSR file");
         same(&s,"final sibling TSR releases transient resources");
-        Fdelete("C:\\THRLEAD.TMP");
     }
     {
         UWORD stage;
@@ -6265,6 +6288,7 @@ static void test_ring3(void)
     CHECK(live_process_thread_reaps > live_reaps_before, "root safely reaps stopped THREADs while PROCESS resources stay live");
     kcprintf("x86-64 SAME_PROCESS threads: %s\n", failures == public_before ? "PASS" : "FAIL");
     probe_expect('=', 0, "public Pclone executes through the real ring-3 trap");
+    prepare_probe_file(&s, "C:\\PCLORPH.TMP");
     probe_expect('<', 77, "public clone resources survive parent retirement");
     {
         char bytes[2];
@@ -6272,7 +6296,7 @@ static void test_ring3(void)
         CHECK(file>=0 && Fread(file,2,bytes)==2 && bytes[0]=='O' && bytes[1]=='K',
               "orphan public clone executes after parent exit with inherited file");
         if(file>=0) Fclose(file);
-        Fdelete("C:\\PCLORPH.TMP");
+        retire_probe_file(&s, "C:\\PCLORPH.TMP");
     }
     {
         UWORD stage;
