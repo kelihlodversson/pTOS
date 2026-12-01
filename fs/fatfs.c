@@ -22,6 +22,7 @@
 #include "endian.h"
 #include "time.h"
 #include "vfs_path.h"
+#include "pathconf.h"
 #if CONF_WITH_XFS
 #include "xfs.h"
 static void fat_xfs_retire_file(DND *parent, FCB *file);
@@ -107,6 +108,73 @@ static CLNO fat_countfree(DMD *dm)
     }
 
     return free;
+}
+
+static LONG fat_pathconf(const DMD *media, WORD which)
+{
+    switch (which) {
+    case DP_INQUIRE:    return DP_VOLNAMEMAX;
+    case DP_IOPEN:      return OPNFILES;
+    case DP_MAXLINKS:   return 1;
+    case DP_PATHMAX:    return VFS_PATH_MAX - 1;
+    case DP_NAMEMAX:    return 12;
+    case DP_ATOMIC:     return media->m_clsizb;
+    case DP_TRUNC:      return DP_DOSTRUNC;
+    case DP_CASE:       return DP_CASECONV;
+    case DP_MODEATTR:   return FA_NORM | FA_SUBDIR | DP_FT_DIR | DP_FT_REG;
+    case DP_XATTRFIELDS: return DP_DEV | DP_SIZE | DP_MTIME;
+    case DP_VOLNAMEMAX: return 11;
+    default:            return EINVFN;
+    }
+}
+
+/* FreeMiNT's default GEMDOS short-name table, packed one bit per byte. */
+static const UBYTE fat_label_chars[32] = {
+    0x00, 0x00, 0x00, 0x00, 0xfa, 0x3b, 0xff, 0x7b,
+    0xff, 0xff, 0xff, 0xef, 0xff, 0xff, 0xff, 0x7f,
+    0x00, 0x40, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+
+static LONG fat_label(DMD *media, char *name, WORD capacity, BOOL write)
+{
+    DND *root = media->m_dtl;
+    LONG offset = 0;
+    FCB *found = scan(root,"*.*",FA_VOL,&offset);
+    FCB entry;
+    int i, length;
+
+    if (!write) {
+        if (capacity <= 0) return ERANGE;
+        if (!found) {
+            name[0]=0;
+            return EFILNF;
+        }
+        length=capacity<11 ? capacity : 11;
+        memcpy(name,found->f_name,length);
+        if (capacity<=11) return ERANGE;
+        while (length && name[length-1]==' ') length--;
+        name[length]=0;
+        return E_OK;
+    }
+    if (!found) {
+        static const char deleted[] = { ERASE_MARKER, 0 };
+        offset=0;
+        if (!scan(root,deleted,0xff,&offset))
+            return EACCDN;
+    }
+    memset(&entry,0,sizeof(entry));
+    memset(entry.f_name,' ',sizeof(entry.f_name));
+    for (i=0;i<11 && name[i];i++) {
+        UBYTE ch=toupper((UBYTE)name[i]);
+        entry.f_name[i]=ch==' ' || (fat_label_chars[ch/8] & (1U<<(ch%8))) ? ch : '_';
+    }
+    entry.f_attrib=FA_VOL;
+    entry.f_td.time=le2cpu16(current_time);
+    entry.f_td.date=le2cpu16(current_date);
+    if (update_fcb(root->d_ofd,offset-sizeof(entry),sizeof(entry),(BYTE *)&entry)<0)
+        return EWRITF;
+    return ixclose(root->d_ofd,CL_DIR);
 }
 
 static LONG fat_dfree(WORD drive, ULONG out[4])
@@ -982,6 +1050,23 @@ static long _cdecl fat_xfs_rename(fcookie *from, char *name, fcookie *to, const 
     return fat_rename(olddir, name, newdir, newname);
 }
 
+static long _cdecl fat_xfs_readlabel(fcookie *cookie,char *name,int size)
+{
+    return fat_label(drvtbl[cookie->dev],name,size,FALSE);
+}
+
+static long _cdecl fat_xfs_writelabel(fcookie *cookie,const char *name)
+{
+    return fat_label(drvtbl[cookie->dev],(char *)name,0,TRUE);
+}
+
+static long _cdecl fat_xfs_pathconf(fcookie *cookie, int which)
+{
+    DMD *media = drvtbl[cookie->dev];
+
+    return media ? fat_pathconf(media, which) : E_CHNG;
+}
+
 static long _cdecl fat_xfs_dfree(fcookie *dir, long *out)
 {
     ULONG counts[4];
@@ -1042,6 +1127,11 @@ static long _cdecl fat_xfs_readdir(DIR *dir, char *name, int size, fcookie *out)
     return rc;
 }
 
+static long _cdecl fat_xfs_rewinddir(DIR *dir)
+{
+    return fat_xfs_opendir(dir, dir->flags);
+}
+
 static long _cdecl fat_xfs_closedir(DIR *dir)
 {
     (void)dir; /* The directory cookie retains the only DND hold. */
@@ -1069,8 +1159,12 @@ static FILESYS fat_filesys = {
     .rename = fat_xfs_rename,
     .opendir = fat_xfs_opendir,
     .readdir = fat_xfs_readdir,
+    .rewinddir = fat_xfs_rewinddir,
     .closedir = fat_xfs_closedir,
     .dfree = fat_xfs_dfree,
+    .pathconf = fat_xfs_pathconf,
+    .readlabel = fat_xfs_readlabel,
+    .writelabel = fat_xfs_writelabel,
     .release = fat_xfs_release,
     .dupcookie = fat_xfs_dup
 };
@@ -1108,6 +1202,23 @@ static BOOL contains_wildcard_characters(const char *test)
             return TRUE;
 
     return FALSE;
+}
+
+LONG fat_volume_path(char *path, WORD which, char *label, WORD size, BOOL write)
+{
+    const char *leaf;
+    LONG offset = 0;
+    DND *directory = findit(path, &leaf, 0);
+
+    if (DND_IS_ERRCODE(directory))
+        return (LONG)(intptr_t)directory;
+    if (!directory)
+        return EPTHNF;
+    if (*leaf && strcmp(leaf, ".") && strcmp(leaf, "..") &&
+        (contains_wildcard_characters(leaf) ||
+         !scan(directory, leaf, FA_NORM | FA_SUBDIR, &offset)))
+        return EFILNF;
+    return label ? fat_label(directory->d_drv,label,size,write) : fat_pathconf(directory->d_drv,which);
 }
 
 LONG fat_sfirst_path_to(char *name,WORD att,DTAINFO *owner,DTAINFO *dt)

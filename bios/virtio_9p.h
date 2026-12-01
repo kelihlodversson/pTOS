@@ -92,7 +92,8 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out);
  * at the opaque 9P offset '*offset' (0 to start a fresh listing) and
  * advancing '*offset' to the next entry's own offset on success - the
  * caller keeps that 64-bit offset across calls. 'name' receives the
- * entry's real (long) name, truncated to fit 'namelen' if necessary;
+ * complete UTF-8 name. An undersized buffer returns ERANGE and every
+ * output, including the offset, keeps its old value on error;
  * '*is_dir' (if non-NULL) reports whether the entry's own qid is a
  * directory (qid.type's QTDIR bit) - this is the authoritative source
  * directory entry type. Returns E_OK, ENMFIL once the
@@ -136,14 +137,13 @@ LONG v9p_unlinkat(ULONG dfid, const char *name, ULONG flags);
  * directories may be the same fid for a plain same-directory rename. */
 LONG v9p_renameat(ULONG olddfid, const char *oldname, ULONG newdfid, const char *newname);
 
-/* The handful of Tstatfs/Rstatfs fields with a GEMDOS Dfree() use - see
- * v9p_statfs()'s own comment for why files/ffree/fsid/namelen aren't
- * kept (same reasoning as P9GETATTR above). */
+/* Rstatfs fields used by Dfree and Dpathconf. */
 typedef struct
 {
     ULONG bsize;
     UQUAD blocks;
     UQUAD bfree;
+    ULONG namelen;
 } P9STATFS;
 
 /* Fetches filesystem-level free-space info for the filesystem containing

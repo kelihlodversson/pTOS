@@ -19,6 +19,7 @@
 
 #include "test.h"
 #include <mint/osbind.h>
+#include <mint/mintbind.h>
 #include <string.h>
 
 #define FIXTURE     "Q:\\XFSSEEK.BIN"
@@ -152,6 +153,51 @@ static void test_symlinks(void)
     conws("native virtio-9p symlink traversal exercised\r\n");
 }
 
+/* A native trap round trip on the actual 9p transport. Both enumerations
+ * own their cursor and the undersized read must leave the entry pending. */
+static void test_directory_handles(void)
+{
+    static const char directory[] = "Q:\\API198";
+    static const char path[] = "Q:\\API198\\Caf\303\251 long.txt";
+    char record[64]={0}, alias[14]={0}, reopened[64];
+    long normal, shortnames, number, status=17, fd;
+    struct xattr attr;
+
+    ptest_assert_msg(Dcreate(directory)==0, "create a private directory for enumeration");
+    fd=Fcreate(path,0);
+    ptest_assert_msg(fd>=0, "create a UTF-8 test file");
+    if (fd>=0) Fclose((short)fd);
+    normal=Dopendir(directory,0);
+    shortnames=Dopendir(directory,1);
+    ptest_assert_msg(normal>0 && shortnames>0 && normal!=shortnames, "independent open modes");
+    ptest_assert_msg(Dopendir(directory,2)==-64 && Dpathconf(path,6)==0, "mode and case contract");
+    if (normal>0) {
+        ptest_assert_msg(Dreaddir(4,normal,record)==-64, "retain a name after ERANGE");
+        ptest_assert_msg(Dxreaddir(sizeof(record)-1,normal,record+1,&attr,&status)==0 &&
+                         status==0, "read the pending record and its attributes");
+        memcpy(&number,record+1,4);
+        ptest_assert_msg(number==attr.st_ino && !strcmp(record+5,"Caf\303\251 long.txt"),
+                         "unaligned index and UTF-8 spelling");
+        status=37;
+        ptest_assert_msg(Dxreaddir(sizeof(record),normal,record,&attr,&status)==-49 &&
+                         status==37, "EOF preserves the attribute status");
+        ptest_assert_msg(Drewinddir(normal)==0 && Dreaddir(sizeof(record),normal,record)==0,
+                         "rewind after EOF");
+        ptest_assert_msg(Dclosedir(normal)==0 && Dclosedir(normal)==-37, "consume the handle once");
+    }
+    if (shortnames>0) {
+        ptest_assert_msg(Dreaddir(sizeof(alias),shortnames,alias)==0, "read the presentation alias");
+        strcpy(reopened,directory);
+        strcat(reopened,"\\");
+        strcat(reopened,alias);
+        fd=Fopen(reopened,0);
+        ptest_assert_msg(fd>=0, "reopen by enumerated alias");
+        if (fd>=0) Fclose((short)fd);
+        Dclosedir(shortnames);
+    }
+    ptest_assert_msg(Fdelete(path)==0 && Ddelete(directory)==0, "remove the UTF-8 fixture");
+}
+
 void test_xfs_seek(void)
 {
     char data[FIXTURE_N];
@@ -170,6 +216,7 @@ void test_xfs_seek(void)
         return;
     }
 
+    test_directory_handles();
     ptest_assert_msg(Dfree(&disk, DRIVE_Q + 1) == 0 && disk.b_clsiz == 1 && disk.b_secsiz > 0,
                      "host Dfree reports its block geometry");
 

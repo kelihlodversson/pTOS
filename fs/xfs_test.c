@@ -112,6 +112,7 @@ static long _cdecl test_stat(fcookie *cookie, XATTR *attr)
 
     memset(attr, 0, sizeof(*attr));
     attr->mode = node->mode;
+    attr->index = node - nodes;
     if (node < &nodes[2])
         attr->attr = FA_SUBDIR;
     else if (node == &nodes[2]) {
@@ -315,7 +316,7 @@ static DEVDRV * _cdecl test_getdev(fcookie *cookie, long *special)
 
 static long _cdecl test_opendir(DIR *dir, int flags)
 {
-    if (flags != TOS_SEARCH)
+    if (flags != 0 && flags != TOS_SEARCH)
         return EINVAL;
     dir->fsstuff[0] = 1;
     open_dirs++;
@@ -338,10 +339,24 @@ static long _cdecl test_readdir(DIR *dir, char *name, int size, fcookie *out)
             return ENMFIL;
         node = &nodes[2 + index];
     }
+    if (dir->flags == 0) {
+        ULONG number = node - nodes;
+        if (size <= (int)sizeof(number))
+            return ERANGE;
+        memcpy(name, &number, sizeof(number));
+        name += sizeof(number);
+        size -= sizeof(number);
+    }
     if (strlcpy(name, node->name, size) >= (size_t)size)
         return ERANGE;
     test_cookie(out, dir->fc.dev, node);
     dir->index++;
+    return E_OK;
+}
+
+static long _cdecl test_rewinddir(DIR *dir)
+{
+    dir->index = 0;
     return E_OK;
 }
 
@@ -366,7 +381,7 @@ static FILESYS test_driver = {
     .root = test_root, .lookup = test_lookup, .getxattr = test_stat,
     .chattr = test_chattr,
     .getdev = test_getdev, .release = test_release, .dupcookie = test_dup,
-    .opendir = test_opendir, .readdir = test_readdir, .closedir = test_closedir
+    .opendir = test_opendir, .readdir = test_readdir, .rewinddir = test_rewinddir, .closedir = test_closedir
 };
 static const struct ptos_xfs_extensions test_extensions = {
     .version = PTOS_XFS_EXT_VERSION, .size = sizeof(test_extensions),

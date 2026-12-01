@@ -347,6 +347,11 @@ static void test_alias_paths(void)
     CHECK(xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\MOUNT\\SUB"));
     CHECK(xfs_do_chdir("C:/MOUNT/..") == E_OK &&
           xfs_do_getdir(name, 3) == E_OK && !*name);
+    CHECK(xfs_do_pathconf("C:/A",DP_CASE)==DP_CASEINSENS);
+    second_fs.fsflags |= FS_CASESENSITIVE;
+    CHECK(xfs_do_pathconf("C:/FOREIGNLINK",DP_CASE)==DP_CASESENS);
+    CHECK(xfs_do_pathconf("C:/FOREIGN",77)==EINVFN);
+    second_fs.fsflags &= ~FS_CASESENSITIVE;
     model_fs.readlink = NULL;
     check_mounted_open("C:/FOREIGN", FALSE, 3);
     check_mounted_open("C:/FOREIGN", TRUE, 3);

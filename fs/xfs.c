@@ -295,33 +295,100 @@ static LONG xfs_try_stat(fcookie *cookie, const struct ptos_xfs_extensions *ext,
     return XFS_TRY(xfs_stat(cookie, ext, out), failure);
 }
 
-LONG xfs_readdir(XFS_DIRREF *fc, char *name, int size,
-                        XFS_DOS_ATTR *attr)
+/* A caller opens an independently owned directory. An unopened namespace
+ * cookie has no cursor and remains usable for lookup. */
+LONG xfs_opendir(XFS_DIRREF *ref, WORD flags)
 {
-    XFS_DIRECTORY *directory = fc->directory;
+    XFS_DIRECTORY *directory = ref->directory;
     FILESYS *driver = directory->dir.fc.fs;
+    LONG rc;
+
+    if (flags != 0 && flags != TOS_SEARCH)
+        return ERANGE;
+    if (directory->opened || directory->references != 1)
+        return EACCDN;
+    if (!driver->opendir || !driver->readdir || !driver->closedir)
+        return EINVFN;
+    directory->dir.flags = flags;
+    directory->dir.fd = -1;
+    rc = xfs_result(driver->opendir(&directory->dir, flags));
+    if (rc >= 0)
+        directory->opened = TRUE;
+    return rc;
+}
+
+LONG xfs_rewinddir(XFS_DIRREF *ref)
+{
+    DIR *dir = &ref->directory->dir;
+
+    if (!ref->directory->opened)
+        return EIHNDL;
+    return dir->fc.fs->rewinddir ? xfs_result(dir->fc.fs->rewinddir(dir)) : EINVFN;
+}
+
+/* Keep the entry cookie until delivery. A short userspace buffer can
+ * retry with either read call and still query this exact entry. */
+LONG xfs_next_entry(XFS_DIRREF *ref, char *record, int size, fcookie *owned)
+{
+    DIR *dir = &ref->directory->dir;
+    FILESYS *driver = dir->fc.fs;
+    int prefix = dir->flags == TOS_SEARCH ? 0 : sizeof(ULONG);
     fcookie entry = {0};
     LONG rc;
 
-    if (!driver->opendir || !driver->readdir || !driver->closedir)
-        return EINVFN;
-    if (!directory->opened) {
-        directory->dir.flags = TOS_SEARCH;
-        directory->dir.fd = -1;
-        rc = xfs_result(driver->opendir(&directory->dir, TOS_SEARCH));
-        if (rc < 0)
-            return rc;
-        directory->opened = TRUE;
-    }
-    rc = xfs_result(driver->readdir(&directory->dir, name, size, &entry));
+    if (!ref->directory->opened)
+        return EIHNDL;
+    if (size <= prefix)
+        return ERANGE;
+    memset(record, 0xff, size);
+    rc = xfs_result(driver->readdir(dir, record, size, &entry));
     if (rc < 0)
         return rc;
     rc = xfs_validate(driver, &entry);
     if (rc < 0)
         return rc;
-    rc = XFS_GUARD(xfs_try_stat(&entry, fc->mount->extensions, attr, &_xfs_failure),
-                   xfs_release(&entry));
-    xfs_release(&entry);
+    if (!memchr(record + prefix, 0, size - prefix)) {
+        xfs_release(&entry);
+        return ERANGE;
+    }
+    *owned = entry;
+    return prefix + strlen(record + prefix) + 1;
+}
+
+LONG xfs_entry_attributes(fcookie *entry, XATTR *attributes)
+{
+    XFS_DISK_FAILURE failure;
+    return xfs_try_getxattr(entry, attributes, &failure);
+}
+
+void xfs_drop_entry(fcookie *entry)
+{
+    fcookie owned = *entry;
+    memset(entry, 0, sizeof(*entry));
+    xfs_release(&owned);
+}
+
+LONG xfs_dup_entry(fcookie *entry, fcookie *copy)
+{
+    return xfs_dup(entry, copy);
+}
+
+LONG xfs_readdir(XFS_DIRREF *ref, char *name, int size, XFS_DOS_ATTR *attr)
+{
+    LONG rc;
+    fcookie entry;
+
+    if (!ref->directory->opened) {
+        rc = xfs_opendir(ref, TOS_SEARCH);
+        if (rc < 0)
+            return rc;
+    }
+    rc = xfs_next_entry(ref, name, size, &entry);
+    if (rc < 0)
+        return rc;
+    rc = XFS_GUARD(xfs_try_stat(&entry, ref->mount->extensions, attr, &_xfs_failure),
+                   xfs_drop_entry(&entry));
+    xfs_drop_entry(&entry);
     return rc;
 }
 

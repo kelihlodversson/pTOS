@@ -37,6 +37,7 @@
 #if CONF_WITH_XFS
 #include "fatfs.h"
 #endif
+#include "directory.h"
 #include "console.h"
 #include "time.h"
 #include "gemerror.h"
@@ -763,6 +764,14 @@ long osif(short *pw)
 
 restrt:
     fn = pw[0];
+
+    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL
+#if CONF_WITH_XFS
+        || (fn >= GEMDOS_DOPENDIR && fn <= GEMDOS_DCLOSEDIR) ||
+        fn == GEMDOS_DXREADDIR
+#endif
+       )
+        return directory_call(fn, pw);
 
 #if CONF_WITH_FPOLL_TIME64
     /* The canonical timeout is two ABI LONGs, high word first. */

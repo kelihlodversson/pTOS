@@ -548,10 +548,9 @@ typedef struct kproc_user_copy {
 LONG kproc_user_copy_begin(KPROC_USER_COPY *,VADDR,ULONG,BOOL);
 BOOL kproc_user_copy_read(KPROC_USER_COPY *,void *);
 BOOL kproc_user_copy_write(KPROC_USER_COPY *,const void *);
-#if CONF_WITH_FPIPE
 /* Transfer a resident subrange of a checked lease without yielding. */
+BOOL kproc_user_copy_valid(const KPROC_USER_COPY *);
 BOOL kproc_user_copy_range(KPROC_USER_COPY *,ULONG offset,void *,ULONG bytes);
-#endif
 void kproc_user_copy_end(KPROC_USER_COPY *);
 #endif
 BOOL kproc_copy_to_user(VADDR address, const void *src, ULONG size);

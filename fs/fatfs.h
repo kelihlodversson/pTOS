@@ -16,6 +16,7 @@
 
 #include "portab.h"
 
+LONG fat_volume_path(char *path, WORD which, char *label, WORD size, BOOL write);
 LONG fat_open_path(char *name, int mod);
 LONG fat_creat_path(char *name, char attr);
 LONG fat_unlink_path(char *name);

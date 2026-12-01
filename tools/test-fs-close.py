@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-close-') as directory:
     subprocess.run([str(work/'close')],check=True)
 
     reference = flags+['tests/fs_reference.c','bdos/fsclose.c','bdos/fsopnclo.c',
-        'bdos/fshand.c','bdos/fsmain.c','fs/xfs_namespace.c','fs/xfs.c','-Wl,--gc-sections','-o',str(work/'reference')]
+        'bdos/fshand.c','bdos/fsmain.c','fs/xfs_namespace.c','fs/xfs.c','fs/vfs_encoding.c','-Wl,--gc-sections','-o',str(work/'reference')]
     subprocess.run(reference,check=True)
     subprocess.run([str(work/'reference')],check=True)
 

@@ -6870,12 +6870,12 @@ BOOL kproc_user_copy_write(KPROC_USER_COPY *copy,const void *source)
 {
     return copy && user_copy_range(copy,0,copy->bytes,NULL,source,TRUE);
 }
-#if CONF_WITH_FPIPE
+BOOL kproc_user_copy_valid(const KPROC_USER_COPY *copy)
+{ return user_copy_valid(copy); }
 BOOL kproc_user_copy_range(KPROC_USER_COPY *copy,ULONG offset,void *buffer,ULONG bytes)
 {
     return copy && user_copy_range(copy,offset,bytes,buffer,buffer,copy->write);
 }
-#endif
 void kproc_user_copy_end(KPROC_USER_COPY *copy)
 {
     KPROC *process;

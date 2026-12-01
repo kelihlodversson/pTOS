@@ -1,0 +1,268 @@
+/* GEMDOS directory trap marshalling. GPL-2.0-or-later. */
+#include "emutos.h"
+#include "fs.h"
+#include "asm.h"
+#include "fatfs.h"
+#include "gemerror.h"
+#include "directory.h"
+#include "vfs_path.h"
+#include "mem.h"
+#include "kproc.h"
+#include "bdosstub.h"
+#include "string.h"
+#if CONF_WITH_XFS
+#include "xfs.h"
+#endif
+#if CONF_WITH_PROCESS_FILES
+#include "process_files.h"
+#endif
+#if CONF_WITH_KHEAP
+#include "kheap.h"
+#define dir_alloc(n) kalloc(n)
+#define dir_free(p) kfree(p)
+#else
+#define dir_alloc(n) xmxalloc(n, MX_PREFTTRAM)
+#define dir_free(p) xmfree(p)
+#endif
+
+#if CONF_WITH_NATIVE_ABI
+#define ARG_W(slot, word) ((WORD)((const long *)frame)[slot])
+#define ARG_L(slot, word) ((unsigned long)((const long *)frame)[slot])
+#else
+#define ARG_W(slot, word) (((const WORD *)frame)[word])
+#define ARG_L(slot, word) ((ULONG)pwlong((const WORD *)frame, word))
+#endif
+
+/* Capture all path input before any provider callback or disk retry. */
+static LONG copy_string(char *out, UQUAD address, ULONG capacity)
+{
+    ULONG n;
+    if (!address || address > UINT32_MAX)
+        return EIMBA;
+    for (n = 0; n < capacity; n++) {
+        if (address + n > UINT32_MAX)
+            return EIMBA;
+#if CONF_WITH_USER_ASPACE
+        {
+            LONG rc = kproc_copy_from_user_checked(out+n,address+n,1);
+            if (rc < 0)
+                return rc;
+        }
+#else
+        out[n] = ((const char *)(uintptr_t)address)[n];
+#endif
+        if (!out[n])
+            return E_OK;
+    }
+    return ERANGE;
+}
+
+#if CONF_WITH_XFS
+/* The target compiler supplies the caller's alignment, while LONG always
+ * occupies four bytes even inside the LP64 x32 kernel. */
+typedef struct {
+    UWORD mode;
+    LONG index;
+    UWORD dev, rdev, nlink, uid, gid;
+    LONG size, blksize, nblocks;
+    UWORD mtime, mdate, atime, adate, ctime, cdate;
+    WORD attr, reserved2;
+    LONG reserved3[2];
+} DIR_XATTR;
+
+typedef char check_xattr_layout[(sizeof(DIR_XATTR) == (ARCH_M68K ? 52 : 56) &&
+    offsetof(DIR_XATTR,index) == (ARCH_M68K ? 2 : 4) &&
+    offsetof(DIR_XATTR,size) == (ARCH_M68K ? 16 : 20)) ? 1 : -1];
+
+#endif
+
+typedef struct {
+    UQUAD address;
+    ULONG size;
+#if CONF_WITH_USER_ASPACE
+    KPROC_USER_COPY copy;
+#endif
+} DIR_OUTPUT;
+
+static LONG prepare_output(DIR_OUTPUT *out,UQUAD address,WORD capacity)
+{
+    if (capacity <= 0)
+        return ERANGE;
+    if (!address || address > UINT32_MAX || capacity-1UL > UINT32_MAX-address)
+        return EIMBA;
+    out->address=address;
+    out->size=capacity;
+#if CONF_WITH_USER_ASPACE
+    return kproc_user_copy_begin(&out->copy,address,capacity,TRUE);
+#else
+    return E_OK;
+#endif
+}
+
+static void end_output(DIR_OUTPUT *out)
+{
+#if CONF_WITH_USER_ASPACE
+    kproc_user_copy_end(&out->copy);
+#else
+    (void)out;
+#endif
+}
+
+static BOOL write_output(DIR_OUTPUT *out,const void *data,ULONG bytes)
+{
+#if CONF_WITH_USER_ASPACE
+    return kproc_user_copy_range(&out->copy,0,(void *)data,bytes);
+#else
+    if (bytes > out->size)
+        return FALSE;
+    memcpy((void *)(uintptr_t)out->address,data,bytes);
+    return TRUE;
+#endif
+}
+
+#if CONF_WITH_XFS
+static BOOL overlaps(const DIR_OUTPUT *a,const DIR_OUTPUT *b)
+{
+    return a->address < b->address+b->size && b->address < a->address+a->size;
+}
+
+static LONG emit_entry(void *outputs,const char *name,WORD size,const XATTR *attr,LONG status)
+{
+    DIR_OUTPUT *out=outputs;
+    DIR_XATTR wire;
+#if CONF_WITH_USER_ASPACE
+    if (!kproc_user_copy_valid(&out[0].copy) ||
+        (attr && (!kproc_user_copy_valid(&out[1].copy) || !kproc_user_copy_valid(&out[2].copy))))
+        return EIMBA;
+#endif
+    if (!write_output(out,name,size))
+        return EIMBA;
+    if (attr) {
+        if (status == E_OK) {
+            memset(&wire,0,sizeof(wire));
+            wire.mode=attr->mode; wire.index=attr->index; wire.dev=attr->dev;
+            wire.rdev=attr->rdev; wire.nlink=attr->nlink; wire.uid=attr->uid; wire.gid=attr->gid;
+            wire.size=attr->size; wire.blksize=attr->blksize; wire.nblocks=attr->nblocks;
+            wire.mtime=attr->mtime; wire.mdate=attr->mdate; wire.atime=attr->atime; wire.adate=attr->adate;
+            wire.ctime=attr->ctime; wire.cdate=attr->cdate; wire.attr=attr->attr;
+            if (!write_output(out+1,&wire,sizeof(wire))) return EIMBA;
+        }
+        if (!write_output(out+2,&status,sizeof(status))) return EIMBA;
+    }
+    return E_OK;
+}
+
+static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
+{
+    DIR_OUTPUT out[3] = {0};
+    WORD capacity=ARG_W(1,1);
+    BOOL extended=fn==GEMDOS_DXREADDIR;
+    LONG rc=prepare_output(out,ARG_L(3,4),capacity);
+    if (!rc && extended) {
+        rc=prepare_output(out+1,ARG_L(4,6),sizeof(DIR_XATTR));
+        if (!rc) rc=prepare_output(out+2,ARG_L(5,8),sizeof(LONG));
+        if (!rc && (overlaps(out,out+1) || overlaps(out,out+2) || overlaps(out+1,out+2)))
+            rc=EINVAL;
+    }
+    if (!rc)
+        rc=DISK_CALL_ERROR(xfs_do_readdir(ARG_L(2,2),capacity,emit_entry,out,extended),disk);
+    end_output(out+2);
+    end_output(out+1);
+    end_output(out);
+    return rc;
+}
+#endif
+
+static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
+{
+#if CONF_WITH_XFS
+    if (fn==GEMDOS_DOPENDIR)
+        return DISK_CALL_ERROR(xfs_do_opendir(path,ARG_W(2,3)),disk);
+    if (fn==GEMDOS_DREWINDDIR)
+        return DISK_CALL_ERROR(xfs_do_rewinddir(ARG_L(1,1)),disk);
+    if (fn==GEMDOS_DCLOSEDIR)
+        return DISK_CALL_ERROR(xfs_do_closedir(ARG_L(1,1)),disk);
+    if (fn==GEMDOS_DREADDIR || fn==GEMDOS_DXREADDIR)
+        return read_entry(fn,frame,disk);
+    if (fn==GEMDOS_DPATHCONF)
+        return DISK_CALL_ERROR(xfs_do_pathconf(path,ARG_W(2,3)),disk);
+#else
+    if (fn==GEMDOS_DPATHCONF)
+        return DISK_CALL_ERROR(fat_volume_path(path,ARG_W(2,3),NULL,0,FALSE),disk);
+#endif
+    if (fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {
+        BOOL write=fn==GEMDOS_DWRITELABEL;
+        WORD cap=write ? VFS_PATH_MAX : ARG_W(3,5);
+        DIR_OUTPUT out={0};
+        char *label;
+        LONG rc;
+        if (cap<=0) return ERANGE;
+        label=dir_alloc(cap);
+        if (!label) return ENSMEM;
+        if (write)
+            rc=copy_string(label,ARG_L(2,3),cap);
+        else {
+            memset(label,0xff,cap);
+            rc=prepare_output(&out,ARG_L(2,3),cap);
+        }
+        if (!rc) {
+#if CONF_WITH_XFS
+            rc=DISK_CALL_ERROR(xfs_do_label(path,label,cap,write),disk);
+#else
+            rc=DISK_CALL_ERROR(fat_volume_path(path,0,label,cap,write),disk);
+#endif
+            if (!write && !disk->code) {
+                ULONG bytes=0;
+                if (rc==E_OK) {
+                    const char *end=memchr(label,0,cap);
+                    if (end) bytes=end-label+1;
+                    else rc=ERANGE;
+                } else if (rc==EFILNF && !label[0])
+                    bytes=1;
+                else if (rc==ERANGE && cap<=11 && (UBYTE)label[0]!=0xff)
+                    bytes=cap;
+                if (bytes && !write_output(&out,label,bytes)) rc=EIMBA;
+            }
+        }
+        end_output(&out);
+        dir_free(label);
+        return rc;
+    }
+    return EINVFN;
+}
+
+long directory_call(WORD fn,const void *frame)
+{
+    char *path=NULL;
+    DISK_ERROR disk={0};
+    LONG rc=E_OK;
+#if CONF_WITH_PROCESS_FILES
+    PROCESS_FILE_OPERATION op=PROCESS_FILE_OPERATION_INIT;
+#endif
+#if CONF_WITH_MULTITHREADING
+    KSCHED_CLEANUP_SCOPE cleanup={0};
+    ksched_cleanup_begin(&cleanup);
+#endif
+    if (fn==GEMDOS_DOPENDIR || fn==GEMDOS_DPATHCONF ||
+        fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {
+        path=dir_alloc(VFS_PATH_MAX);
+        rc=path ? copy_string(path,ARG_L(1,1),VFS_PATH_MAX) : ENSMEM;
+    }
+#if CONF_WITH_PROCESS_FILES
+    if (!rc) rc=process_files_search_begin(run,&op);
+#endif
+    if (!rc)
+        rc=dispatch(fn,frame,path,&disk);
+#if CONF_WITH_PROCESS_FILES
+    process_files_operation_end(&op);
+#endif
+    if (disk.code==E_CHNG) {
+        LONG changed=fs_media_changed(disk.drive);
+        if (changed<0) rc=changed;
+    }
+    if (path) dir_free(path);
+#if CONF_WITH_MULTITHREADING
+    ksched_cleanup_end(&cleanup);
+#endif
+    return rc;
+}
