@@ -52,9 +52,9 @@ static LONG xfs_try_directory(LONG (*op)(XFS_DIRREF *, const char *),
 static LONG xfs_try_open(XFS_DIRREF *dir, const char *name, WORD mode,
                          UWORD attr, BOOL create, XFS_FILE **out, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(xfs_open(dir, name, mode, attr, create, out), failure); }
-static LONG xfs_try_chattr(XFS_DIRREF *dir, const char *name,
+static LONG xfs_try_chattr(XFS_DIRREF *dir, const char *name, const XFS_DIRREF *leaf,
                            BOOL set, UWORD *attr, XFS_DISK_FAILURE *failure)
-{ return XFS_TRY(xfs_chattr(dir, name, set, attr), failure); }
+{ return XFS_TRY(xfs_chattr(dir, name, leaf, set, attr), failure); }
 static LONG xfs_try_rename(XFS_DIRREF *dir1, char *name1,
                            XFS_DIRREF *dir2, const char *name2, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(xfs_rename(dir1, name1, dir2, name2), failure); }
@@ -673,7 +673,7 @@ static void xfs_attr_to_dta(DTAINFO *dt, const char *name, const XFS_DOS_ATTR *a
 /* A path operation retains its starting directory until the next cookie is
  * acquired. The outer disk guard owns both references during a FAT unwind. */
 typedef enum {
-    XFS_PARENT_PATH, XFS_DIRECTORY_PATH, XFS_FOLLOW_LEAF, XFS_RMDIR_PATH
+    XFS_PARENT_PATH, XFS_DIRECTORY_PATH, XFS_OPEN_PATH, XFS_ATTR_PATH, XFS_RMDIR_PATH
 } XFS_PATH_KIND;
 
 typedef struct {
@@ -827,8 +827,8 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         result->name = *end ? xfs_copy_component(result, path, length) : path;
         if (!result->name)
             return ENSMEM;
-        if (leaf && (kind != XFS_FOLLOW_LEAF ||
-                     !ptos_xfs_dir_cookie(&result->directory)->fs->readlink))
+        if (leaf && kind != XFS_ATTR_PATH &&
+            (kind != XFS_OPEN_PATH || !ptos_xfs_dir_cookie(&result->directory)->fs->readlink))
             return E_OK;
 
         path = end;
@@ -875,7 +875,8 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         }
 
         if (leaf) {
-            xfs_release_directory(&result->next);
+            if (kind != XFS_ATTR_PATH)
+                xfs_release_directory(&result->next);
             return E_OK;
         }
         if (type != XFS_IFDIR)
@@ -1141,7 +1142,7 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
     if (rc < 0)
         return rc;
 #endif
-    rc = xfs_resolve_path(run, path, XFS_FOLLOW_LEAF, NULL, &target);
+    rc = xfs_resolve_path(run, path, XFS_OPEN_PATH, NULL, &target);
     if (rc < 0)
         return rc;
 
@@ -1183,13 +1184,15 @@ LONG xfs_do_unlink(const char *path)
 LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod)
 {
     XFS_RESOLVED target = {0};
+    const XFS_DIRREF *leaf;
     UWORD attr = mod;
-    LONG rc = xfs_resolve_path(run, path, XFS_FOLLOW_LEAF, NULL, &target);
+    LONG rc = xfs_resolve_path(run, path, XFS_ATTR_PATH, NULL, &target);
 
     if (rc < 0)
         return rc;
 
-    rc = XFS_GUARD(xfs_try_chattr(&target.directory, target.name, wrt != 0, &attr,
+    leaf = target.next.directory ? &target.next : NULL;
+    rc = XFS_GUARD(xfs_try_chattr(&target.directory, target.name, leaf, wrt != 0, &attr,
                                   &_xfs_failure),
                    xfs_release_path(&target));
     xfs_release_path(&target);

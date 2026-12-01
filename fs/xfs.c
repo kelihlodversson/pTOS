@@ -680,30 +680,36 @@ LONG xfs_rename(XFS_DIRREF *from, char *oldname,
     return xfs_result(old_dir->fs->rename(old_dir, oldname, new_dir, newname));
 }
 
-LONG xfs_chattr(XFS_DIRREF *dir, const char *name, BOOL set, UWORD *flags)
+LONG xfs_chattr(XFS_DIRREF *dir, const char *name, const XFS_DIRREF *leaf,
+                BOOL set, UWORD *flags)
 {
-    const struct ptos_xfs_extensions *ext = dir->mount->extensions;
+    const struct ptos_xfs_mount *mount = leaf ? leaf->mount : dir->mount;
+    const struct ptos_xfs_extensions *ext = mount->extensions;
     fcookie *parent = ptos_xfs_dir_cookie(dir);
-    fcookie fc = {0};
+    fcookie owned = {0};
+    fcookie *fc = leaf ? ptos_xfs_dir_cookie(leaf) : &owned;
     XFS_DOS_ATTR attr;
     LONG rc;
 
     if (xfs_extension_flags(ext) & PTOS_XFS_NO_DOS_ATTRIB)
         return set ? EACCDN : EINVFN;
-    if (XFS_HAS(ext, attrib_by_name) && ext->attrib_by_name)
+    if (XFS_HAS(ext, attrib_by_name) && ext->attrib_by_name &&
+        (!leaf || (mount == dir->mount && fc->dev == parent->dev)))
         return xfs_result(ext->attrib_by_name(parent, name, set, flags));
-    rc = xfs_lookup_component(parent, name, &fc);
-    if (rc < 0)
-        return rc;
+    if (!leaf) {
+        rc = xfs_lookup_component(parent, name, fc);
+        if (rc < 0)
+            return rc;
+    }
     if (set)
-        rc = fc.fs->chattr ? XFS_GUARD(xfs_try_set_attr(&fc, *flags, &_xfs_failure),
-                                        xfs_release(&fc)) : EACCDN;
+        rc = fc->fs->chattr ? XFS_GUARD(xfs_try_set_attr(fc, *flags, &_xfs_failure),
+                                        xfs_release(&owned)) : EACCDN;
     else {
-        rc = XFS_GUARD(xfs_try_stat(&fc, ext, &attr, &_xfs_failure), xfs_release(&fc));
+        rc = XFS_GUARD(xfs_try_stat(fc, ext, &attr, &_xfs_failure), xfs_release(&owned));
         if (rc >= 0)
             *flags = attr.dos_attr;
     }
-    xfs_release(&fc);
+    xfs_release(&owned);
     return rc;
 }
 

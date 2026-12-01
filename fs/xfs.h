@@ -78,7 +78,8 @@ LONG xfs_mkdir(XFS_DIRREF *, const char *);
 LONG xfs_rmdir(XFS_DIRREF *, const char *);
 LONG xfs_remove(XFS_DIRREF *, const char *);
 LONG xfs_rename(XFS_DIRREF *, char *, XFS_DIRREF *, const char *);
-LONG xfs_chattr(XFS_DIRREF *, const char *, BOOL, UWORD *);
+/* A resolved leaf supplies the provider and cookie across mount boundaries. */
+LONG xfs_chattr(XFS_DIRREF *, const char *, const XFS_DIRREF *, BOOL, UWORD *);
 LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
 
 /* On success, either transfers a new file description in out, or returns

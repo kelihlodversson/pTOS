@@ -214,6 +214,9 @@ device. In that case the namespace uses the target's mount and extensions.
 The mounted provider's lookup("..") supplies the containing directory
 when returning across a mount boundary. Rename requires both parents
 to resolve on the same provider and device.
+Fattrib uses the resolved leaf's DOS attribute policy and cookie. The
+attrib_by_name extension applies when the parent and leaf share a mount
+and device.
 
 Relative symlink targets start at the link's containing directory. Rooted
 targets start at the current alias root and may qualify that same alias.

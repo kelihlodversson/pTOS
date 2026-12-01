@@ -37,6 +37,7 @@ static PD *retiring;
 BOOL kproc_file_references_allowed(PD *pd) { return pd != retiring; }
 static FILESYS model_fs, second_fs;
 static struct ptos_xfs_mount model_mount, second_mount;
+static UWORD second_attr = FA_SUBDIR | FA_HIDDEN;
 const struct ptos_xfs_mount *fat_xfs_backend(void) { return &model_mount; }
 WORD ckdrv(int drive, BOOL checkrem) { CHECK(checkrem); return drive; }
 
@@ -143,6 +144,17 @@ static long _cdecl model_stat(fcookie *fc, XATTR *attr)
 {
     memset(attr, 0, sizeof(*attr));
     attr->mode = fc->aux == 1 ? XFS_IFREG : fc->aux >= 2 && fc->aux <= 4 ? XFS_IFLNK : XFS_IFDIR;
+    if (fc->fs == &second_fs)
+        attr->attr = second_attr;
+    return E_OK;
+}
+
+static long _cdecl second_chattr(fcookie *fc, int attr)
+{
+    CHECK(fc->fs == &second_fs && fc->dev == 3 && fc->aux == 5 && live[fc->index]);
+    if (fault_kind == 15)
+        disk_fault();
+    second_attr = attr;
     return E_OK;
 }
 
@@ -240,6 +252,11 @@ static const struct ptos_xfs_extensions model_extensions = {
     .attrib_by_name = fault_chattr
 };
 
+static struct ptos_xfs_extensions second_extensions = {
+    .version = PTOS_XFS_EXT_VERSION,
+    .size = sizeof(second_extensions)
+};
+
 static void test_alias_paths(void)
 {
     static const char *const roots[] = { "C:/BASE", "C:\\BASE", "/BASE", "\\BASE" };
@@ -273,6 +290,15 @@ static void test_alias_paths(void)
     CHECK(xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\MOUNT\\SUB"));
     CHECK(xfs_do_chdir("C:/MOUNT/..") == E_OK &&
           xfs_do_getdir(name, 3) == E_OK && !*name);
+    model_fs.readlink = NULL;
+    CHECK(xfs_do_chmod("C:/MOUNT", 0, 0) == (FA_SUBDIR | FA_HIDDEN));
+    CHECK(xfs_do_chmod("C:/MOUNT", 1, FA_SUBDIR) == FA_SUBDIR);
+    CHECK(xfs_do_chmod("C:/MOUNT", 0, 0) == FA_SUBDIR);
+    second_extensions.flags = PTOS_XFS_NO_DOS_ATTRIB;
+    CHECK(xfs_do_chmod("C:/MOUNT", 0, 0) == EINVFN);
+    CHECK(xfs_do_chmod("C:/MOUNT", 1, 0) == EACCDN && second_attr == FA_SUBDIR);
+    second_extensions.flags = 0;
+    model_fs.readlink = model_readlink;
     CHECK(xfs_do_chdir("C:/BASE/LINK\\CHILD") == E_OK &&
           xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\TARGET\\CHILD"));
     CHECK(xfs_do_chdir("C:/A/NO") == EPTHNF);
@@ -333,6 +359,7 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 12: (void)xfs_do_open("A",0); break; /* retained PROCESS CWD */
         case 13: (void)xfs_do_chdir("FAULT"); break;
         case 14: (void)xfs_do_snext_at((DTAINFO *)xfs_searches[0].owner); break;
+        case 15: (void)xfs_do_chmod("C:/MOUNT", 1, 0); break;
         default: CHECK(FALSE);
         }
         CHECK(FALSE); /* Disk exception must reach the original continuation. */
@@ -363,7 +390,8 @@ int main(void)
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == E_OK);
     second_fs = model_fs;
     second_fs.root = second_root;
-    CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &model_extensions) == E_OK);
+    second_fs.chattr = second_chattr;
+    CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
     parent_drive = child_drive = 2;
     test_alias_paths();
     model_fs.readlink = NULL; /* The remaining faults model native FAT. */
@@ -460,6 +488,9 @@ int main(void)
     CHECK(xfs_do_sfirst_at("C:\\*.*",0,&search_dta) == E_OK);
     CHECK(xfs_searches[0].owner == (DTA *)&search_dta);
     check_disk_cleanup(14,EWRITF);
+    CHECK(xfs_rebind_drive(3, &second_mount, 3) == E_OK);
+    check_disk_cleanup(15,EWRITF);
+    CHECK(xfs_unbind_drive(3) == E_OK);
     CHECK(parent_dirs[2] == old && xfs_dirtbl[old].use == 1 && acquired-released == baseline);
     xfs_proc_exit(&parent); CHECK(acquired == released);
     reject_open = TRUE;

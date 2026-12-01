@@ -167,7 +167,7 @@ static void test_recreate_attributes(XFS_DIRREF *dir)
     CHECK(xfs_write(file, 1, (const UBYTE *)"x") == 1);
     CHECK(xfs_close_file(file) == E_OK);
     CHECK(xfs_open(dir, name, RW_MODE, 0, TRUE, &file) == EACCDN && data_size == 1);
-    CHECK(xfs_chattr(dir, name, TRUE, &dos_attr) == E_OK);
+    CHECK(xfs_chattr(dir, name, NULL, TRUE, &dos_attr) == E_OK);
 
     file = NULL;
     CHECK(xfs_open(dir, name, RW_MODE, FA_VOL, TRUE, &file) == EACCDN);
