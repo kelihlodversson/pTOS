@@ -71,7 +71,9 @@ WORD sc_write(const char *pscrap)
 /*                                                                      */
 /************************************************************************/
 
-WORD sc_clear(void)
+/* Keep the path buffer on the SCRP_CLEAR call frame. Inlining this into the
+ * AES dispatcher makes every opcode reserve space for it, including WIND_OPEN. */
+WORD __attribute__((noinline)) sc_clear(void)
 {
     char path[sizeof(D.g_scrap) + LEN_ZFNAME + 1], *name;
     LONG handle, attr;
@@ -82,14 +84,13 @@ WORD sc_clear(void)
     handle = Dopendir(D.g_scrap, 1);
     if (handle < 0)
         return TRUE;
-    strcpy(path, D.g_scrap);
-    name = path + strlen(path);
+    name = path + strlencpy(path, D.g_scrap);
     if (name[-1] != '\\' && name[-1] != '/' && name[-1] != ':')
         *name++ = '\\';
     while ((attr = dos_read_alias(handle, name)) >= 0) {
         if (!(attr & (FA_SUBDIR | FA_VOL)) &&
             (!attr || (attr & (FA_RO | FA_ARCHIVE))) &&
-            (!strncasecmp(name, "SCRAP", 6) || !strncasecmp(name, "SCRAP.", 6)))
+            !strncasecmp(name, "SCRAP", 5) && (name[5] == '\0' || name[5] == '.'))
             dos_delete(path);
     }
     Dclosedir(handle);
