@@ -55,6 +55,10 @@ static long _cdecl directory_root(int drive, fcookie *out)
 
 static long _cdecl directory_dup(fcookie *out, fcookie *source)
 {
+    if (source->aux) {
+        *out = *source;
+        return E_OK;
+    }
     return directory_root(source->dev, out);
 }
 
@@ -216,10 +220,54 @@ static void finish(void)
     CHECK(!kproc_list && !retired_processes && allocations==frees);
     CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
 }
+static LONG verify_name(void *expected, const char *name, WORD bytes, const XATTR *attr,
+                        LONG status)
+{
+    CHECK(bytes == (WORD)strlen(expected) + 1 && !strcmp(name, expected));
+    if (attr)
+        CHECK(status == E_OK && attr->mode == XFS_IFREG);
+    return E_OK;
+}
+
+static void test_directory_handle_fork(void)
+{
+    LONG handle;
+    unsigned order;
+
+    for (order = 0; order < 2; order++) {
+        setup();
+        handle = xfs_do_opendir("C:/", TOS_SEARCH);
+        CHECK(handle > 0);
+        CHECK(xfs_do_readdir(handle, 2, verify_name, "A.TXT", FALSE) == ERANGE);
+        run = &child;
+        CHECK(xfs_do_closedir(handle) == EIHNDL);
+        run = &caller;
+        CHECK(kproc_files_snapshot_begin(parent_owner, &attempt) == E_OK);
+        CHECK(kproc_files_snapshot_prepare(attempt, child_owner, PROCESS_FILES_ALL) == E_OK);
+        CHECK(kproc_files_snapshot_seal(attempt) == E_OK);
+        kproc_files_snapshot_commit(attempt, child_owner);
+        kproc_files_snapshot_end(&attempt);
+        run = order ? &child : &caller;
+        CHECK(xfs_do_readdir(handle, 14, verify_name, "A.TXT", TRUE) == E_OK);
+        CHECK(xfs_do_readdir(handle, 14, verify_name, "B.TXT", FALSE) == E_OK);
+        kproc_destroy(run);
+        run = order ? &caller : &child;
+        CHECK(xfs_do_readdir(handle, 14, verify_name, "A.TXT", FALSE) == E_OK);
+        CHECK(xfs_do_readdir(handle, 14, verify_name, "B.TXT", TRUE) == E_OK);
+        close_failure = TRUE;
+        CHECK(xfs_do_closedir(handle) == EWRITF);
+        close_failure = FALSE;
+        CHECK(xfs_do_closedir(handle) == EIHNDL);
+        finish();
+    }
+    puts("PROCESS fork with a pending directory entry, independent continuation and consuming close: PASS");
+}
+
 int main(void)
 {
     unsigned mode;
     CHECK(ptos_xfs_prepare_mount(&search_mount, &search_driver, &search_extensions) == E_OK);
+    test_directory_handle_fork();
     for(mode=0;mode<2;mode++) {
         UBYTE expected[offsetof(DTAINFO,dt_fattr)];
         setup();CHECK(start(&b)==E_OK);

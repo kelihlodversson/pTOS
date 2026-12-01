@@ -501,7 +501,7 @@ LONG xfs_iterator_close(XFS_ITERATOR *iterator)
 /* A native directory handle and a legacy search share the same owner,
  * snapshot ticket and retirement path. The larger pending entry is allocated
  * only for a native reader and never placed on the supervisor stack. */
-#define XFS_RECORD_MAX (4 + 765 + 1)
+#define XFS_RECORD_MAX (sizeof(ULONG) + VFS_NAME_MAX)
 typedef struct {
     fcookie entry;
     WORD length;
@@ -607,6 +607,9 @@ LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
                 error=ENSMEM;
             else {
                 memset(record,0,sizeof(*record));
+#if !CONF_WITH_KHEAP
+                set_owner(record, target_pd);
+#endif
                 copy->pending=record;
                 error=XFS_TRY(xfs_dup_entry(&original->pending->entry,&record->entry),&failure);
                 if (!error) {
@@ -1372,6 +1375,11 @@ static LONG xfs_try_duplicate_directory(const XFS_DIRREF *source, XFS_DIRREF *ou
     return XFS_TRY(xfs_duplicate_directory(source, out), failure);
 }
 
+static LONG xfs_try_open_directory(XFS_DIRREF *directory, WORD flags, XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(xfs_opendir(directory, flags), failure);
+}
+
 static LONG last_directory_handle;
 
 LONG xfs_do_opendir(const char *path, WORD flags)
@@ -1396,7 +1404,7 @@ LONG xfs_do_opendir(const char *path, WORD flags)
     xfs_release_path(&target);
     if (rc < 0)
         return rc;
-    rc = XFS_GUARD(XFS_TRY(xfs_opendir(&owned, flags), &_xfs_failure),
+    rc = XFS_GUARD(xfs_try_open_directory(&owned, flags, &_xfs_failure),
                    xfs_release_directory(&owned));
     if (rc < 0) {
         xfs_release_directory(&owned);

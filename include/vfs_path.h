@@ -6,7 +6,7 @@
 #include "gemerror.h"
 
 #define VFS_PATH_MAX 1024   /* bytes including the NUL */
-#define VFS_NAME_MAX 256
+#define VFS_NAME_MAX (255 * 3 + 1) /* UTF-8 bytes for 255 UTF-16 code units, plus NUL */
 
 static inline BOOL vfs_separator(char c)
 {

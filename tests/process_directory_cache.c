@@ -44,7 +44,7 @@ static void test_fat_file_cookies(void)
 
     CHECK(fat_xfs_getxattr(&dir, &attr) == E_OK && attr.attr == FA_SUBDIR);
     CHECK(fat_xfs_getxattr(&sub, &attr) == E_OK && attr.attr == directory_flags);
-    CHECK(fat_xfs_entry(&dir, "OLD.TXT", &snapshot, &first) == E_OK);
+    CHECK(fat_xfs_entry(&dir, "OLD.TXT", &snapshot, 19, &first) == E_OK);
     CHECK(fat_xfs_dup(&shared, &first) == E_OK && root.d_cookie_refs == 1);
     memcpy(fcb.f_name, "OTHER   TXT", 11);
     fat_xfs_retire_file(&root, &fcb);
@@ -52,7 +52,7 @@ static void test_fat_file_cookies(void)
     memcpy(fcb.f_name, "OLD     TXT", 11);
     fat_xfs_retire_file(&root, &fcb);
     snapshot.size = 9;
-    CHECK(fat_xfs_entry(&dir, "OLD.TXT", &snapshot, &replacement) == E_OK);
+    CHECK(fat_xfs_entry(&dir, "OLD.TXT", &snapshot, 19, &replacement) == E_OK);
     CHECK(fat_xfs_dup(&unused, &first) == E_CHNG && fat_xfs_getxattr(&shared, &attr) == E_CHNG);
     CHECK(fat_xfs_release(&first) == E_OK && root.d_cookie_refs == 2);
     fat_xfs_retire_media(3);

@@ -61,17 +61,6 @@ char *strstr(const char *haystack, const char *needle)
     return NULL;
 }
 
-void *memchr(const void *s, int c, size_t n)
-{
-    const unsigned char *p = s;
-
-    for (; n; n--, p++)
-        if (*p == (unsigned char)c)
-            return (void *)p;
-
-    return NULL;
-}
-
 /*
  * a Shell sort: FreeType sorts small tables (kerning pairs, glyph names),
  * so this is simple rather than quick, and needs no extra memory

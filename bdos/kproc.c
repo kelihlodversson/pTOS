@@ -4057,6 +4057,11 @@ void kproc_search_retire(KPROC *process)
      * cleanup right off that payload before invoking the first callback. */
     memcpy(entries,process->dtas,sizeof(entries));
     memset(process->dtas,0,sizeof(process->dtas));
+#if CONF_WITH_XFS
+    /* Public directory handles have no DTA witness. Consume their own
+     * independent cursors on image replacement and PROCESS retirement. */
+    xfs_search_close(process, NULL);
+#endif
     for(i=0;i<KPROC_DTAS;i++) dta_entry_close(process,&entries[i]);
 }
 static PROCESS_DTA_ENTRY *dta_entry(KPROC *process,VADDR address)

@@ -121,6 +121,17 @@ int strcmp(const char *a, const char *b)
     return 0;
 }
 
+void *memchr(const void *s, int c, size_t n)
+{
+    const unsigned char *p = s;
+
+    for (; n; n--, p++)
+        if (*p == (unsigned char)c)
+            return (void *)p;
+
+    return NULL;
+}
+
 int memcmp(const void * aa, const void * bb, size_t n)
 {
     const unsigned char * a = aa;

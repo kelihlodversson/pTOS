@@ -241,11 +241,14 @@ static long _cdecl v9p_xfs_dup(fcookie *out, fcookie *source)
     ULONG fid;
     LONG rc;
 
-    if ((ULONG)source->index == V9P_NO_FID)
-        return EIHNDL;
+    if ((ULONG)source->index == V9P_NO_FID) {
+        /* The name can still be delivered when its metadata disappeared. */
+        *out = *source;
+        return E_OK;
+    }
     rc = v9p_walk((ULONG)source->index, 0, NULL, &fid, NULL);
     if (rc >= 0)
-        v9p_cookie(out, source->dev, fid, source->aux & V9P_COOKIE_DIR);
+        v9p_cookie(out, source->dev, fid, source->aux & ~V9P_COOKIE_OPEN);
     return rc;
 }
 

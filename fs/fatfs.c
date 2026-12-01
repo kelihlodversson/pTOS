@@ -23,6 +23,8 @@
 #include "time.h"
 #include "vfs_path.h"
 #include "pathconf.h"
+#include "vfs_encoding.h"
+#include "ptos_xfs.h"
 #if CONF_WITH_XFS
 #include "xfs.h"
 static void fat_xfs_retire_file(DND *parent, FCB *file);
@@ -776,9 +778,58 @@ static LONG fat_rename(DND *dn1, const char *oldname,
     return ixclose(fd,CL_DIR);
 }
 
-#if CONF_WITH_XFS
+/* The legacy DTA stores the position just beyond its most recent SFN.
+ * Cluster numbers and offsets belong to the medium, independently of
+ * open-file descriptions and directory cache lifetimes. */
+static ULONG fat_entry_index(CLNO cluster, ULONG next)
+{
+    if (!cluster)
+        return 0x80000000UL | ((next - sizeof(FCB)) / sizeof(FCB));
+    return ((ULONG)cluster << 11) | ((UWORD)(next - sizeof(FCB)) / sizeof(FCB));
+}
+
+static ULONG fat_cursor_index(const DTAINFO *state)
+{
+    return fat_entry_index(state->dt_clnum, state->dt_clnum ? state->dt_cloffset :
+                           ((ULONG)state->dt_offset_drive & ~DTA_DRIVEMASK));
+}
+
+static LONG fat_cursor_read(DND *directory, DTAINFO *state, UWORD attributes)
+{
+    if (state->dt_offset_drive == -1) {
+        LONG rc = fs_fat_first_in_directory(directory, "*.*", attributes, state);
+        return rc == EFILNF ? ENMFIL : rc;
+    } else {
+        FCB *entry = ixsnext(state);
+        if (!entry)
+            return ENMFIL;
+        makbuf(entry, state);
+        return E_OK;
+    }
+}
+
+static LONG fat_cursor_name(const DTAINFO *state, WORD flags, char *record, int size)
+{
+    ULONG index;
+    LONG rc;
+
+    if (size <= 0)
+        return ERANGE;
+    if (flags == TOS_SEARCH)
+        return strlcpy(record, state->dt_fname, size) >= (size_t)size ? ERANGE : E_OK;
+    if (size <= (int)sizeof(index))
+        return ERANGE;
+    index = fat_cursor_index(state);
+    rc = vfs_atari_to_utf8(state->dt_fname, record + sizeof(index), size - sizeof(index));
+    if (rc < 0)
+        return rc;
+    memcpy(record, &index, sizeof(index));
+    return E_OK;
+}
 
 #define FAT_ALL_ATTR (FA_RO | FA_HIDDEN | FA_SYSTEM | FA_VOL | FA_SUBDIR | FA_ARCHIVE)
+
+#if CONF_WITH_XFS
 
 static void fat_readdir_result(XFS_DOS_ATTR *out, const DTAINFO *dt)
 {
@@ -812,6 +863,7 @@ typedef struct fat_xfs_file {
     DND *parent;
     UWORD refs;
     BOOL stale;
+    ULONG number;
     char name[LEN_ZFNAME];
     XFS_DOS_ATTR attr;
 } FAT_XFS_FILE;
@@ -856,7 +908,7 @@ static LONG fat_xfs_directory(DND *dn, fcookie *out)
     return rc;
 }
 
-static LONG fat_xfs_entry(const fcookie *dir, const char *name, const XFS_DOS_ATTR *attr, fcookie *out)
+static LONG fat_xfs_entry(const fcookie *dir, const char *name, const XFS_DOS_ATTR *attr, ULONG number, fcookie *out)
 {
     DND *parent = (DND *)(intptr_t)dir->index;
     FAT_XFS_FILE *entry = ptos_xfs_alloc(sizeof(*entry));
@@ -874,6 +926,7 @@ static LONG fat_xfs_entry(const fcookie *dir, const char *name, const XFS_DOS_AT
     entry->stale = FALSE;
     strlcpy(entry->name, name, sizeof(entry->name));
     entry->attr = *attr;
+    entry->number = number;
     entry->next = fat_xfs_files;
     fat_xfs_files = entry;
     *out = (fcookie){ dir->fs, dir->dev, FAT_XFS_ENTRY, (long)(intptr_t)entry };
@@ -951,7 +1004,9 @@ static long _cdecl fat_xfs_lookup(fcookie *dir, const char *name, fcookie *out)
         return fat_xfs_directory(getdnd(entry->f_name, dn), out);
     makbuf(entry, &dt);
     fat_readdir_result(&attr, &dt);
-    return fat_xfs_entry(dir, dt.dt_fname, &attr, out);
+    return fat_xfs_entry(dir, dt.dt_fname, &attr,
+                         fat_entry_index(dn->d_parent ? dn->d_ofd->o_curcl : 0,
+                                         dn->d_parent ? dn->d_ofd->o_curbyt : position), out);
 }
 
 static long _cdecl fat_xfs_getxattr(fcookie *fc, XATTR *out)
@@ -966,6 +1021,7 @@ static long _cdecl fat_xfs_getxattr(fcookie *fc, XATTR *out)
             return E_CHNG;
         out->mode = attr->dos_attr & FA_SUBDIR ? XFS_IFDIR : XFS_IFREG;
         out->attr = attr->dos_attr;
+        out->index = entry->number;
         out->size = (long)attr->size;
         out->mdate = attr->date;
         out->mtime = attr->time;
@@ -1052,12 +1108,12 @@ static long _cdecl fat_xfs_rename(fcookie *from, char *name, fcookie *to, const 
 
 static long _cdecl fat_xfs_readlabel(fcookie *cookie,char *name,int size)
 {
-    return fat_label(drvtbl[cookie->dev],name,size,FALSE);
+    return drvtbl[cookie->dev] ? fat_label(drvtbl[cookie->dev], name, size, FALSE) : E_CHNG;
 }
 
 static long _cdecl fat_xfs_writelabel(fcookie *cookie,const char *name)
 {
-    return fat_label(drvtbl[cookie->dev],(char *)name,0,TRUE);
+    return drvtbl[cookie->dev] ? fat_label(drvtbl[cookie->dev], (char *)name, 0, TRUE) : E_CHNG;
 }
 
 static long _cdecl fat_xfs_pathconf(fcookie *cookie, int which)
@@ -1086,7 +1142,7 @@ static long _cdecl fat_xfs_opendir(DIR *dir, int flags)
 {
     DTAINFO state = {0};
 
-    if (flags != TOS_SEARCH || dir->fc.aux == FAT_XFS_ENTRY)
+    if ((flags != 0 && flags != TOS_SEARCH) || dir->fc.aux == FAT_XFS_ENTRY)
         return EINVFN;
     state.dt_offset_drive = -1;
     memcpy(dir->fsstuff, &state, sizeof(state));
@@ -1102,24 +1158,17 @@ static long _cdecl fat_xfs_readdir(DIR *dir, char *name, int size, fcookie *out)
     LONG rc;
 
     memcpy(&state, dir->fsstuff, sizeof(state));
-    if (state.dt_offset_drive == -1) {
-        rc = ckdrv(dir->fc.dev, TRUE);
-        if (rc < 0)
-            return rc;
-        rc = fs_fat_first_in_directory((DND *)(intptr_t)dir->fc.index, "*.*", FAT_ALL_ATTR, &state);
-        if (rc < 0)
-            return rc == EFILNF ? ENMFIL : rc;
-    } else {
-        FCB *entry = ixsnext(&state);
-
-        if (!entry)
-            return ENMFIL;
-        makbuf(entry, &state);
-    }
-    if (size <= 0 || strlcpy(name, state.dt_fname, size) >= (size_t)size)
-        return ERANGE;
+    rc = ckdrv(dir->fc.dev, TRUE);
+    if (rc < 0)
+        return rc;
+    rc = fat_cursor_read((DND *)(intptr_t)dir->fc.index, &state, FAT_ALL_ATTR);
+    if (rc < 0)
+        return rc;
+    rc = fat_cursor_name(&state, dir->flags, name, size);
+    if (rc < 0)
+        return rc;
     fat_readdir_result(&attr, &state);
-    rc = fat_xfs_entry(&dir->fc, state.dt_fname, &attr, out);
+    rc = fat_xfs_entry(&dir->fc, state.dt_fname, &attr, fat_cursor_index(&state), out);
     if (rc == E_OK) {
         memcpy(dir->fsstuff, &state, sizeof(state));
         dir->index++;
