@@ -48,7 +48,8 @@ static long save_fat_cwd(char *path)
 static void test_fat_directory_handle(const char *path)
 {
     short mode;
-    ptest_assert_msg(Dopendir(path, 2) == -64, "reject unsupported directory mode");
+    ptest_assert_msg(Dopendir(path, 2) == -64 && Dopendir(path, 3) == -64 &&
+                     Dopendir(path, 0x4000) == -64, "reject unsupported directory modes");
     for (mode = 0; mode <= 1; mode++) {
         char record[48], *name = record + 1 + (mode ? 0 : 4);
         long handle = Dopendir(path, mode);

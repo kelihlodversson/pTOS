@@ -243,8 +243,8 @@ static LONG v9p_errno_to_gemerror(ULONG errno_val)
 
 static void v9p_read_mount_tag(ULONG base)
 {
-    volatile UWORD *taglen_reg = (volatile UWORD *)(base + 0x100);
-    volatile UBYTE *tag_reg = (volatile UBYTE *)(base + 0x102);
+    volatile UWORD *taglen_reg = (volatile UWORD *)(uintptr_t)(base + 0x100);
+    volatile UBYTE *tag_reg = (volatile UBYTE *)(uintptr_t)(base + 0x102);
     UWORD taglen;
     UWORD i;
 

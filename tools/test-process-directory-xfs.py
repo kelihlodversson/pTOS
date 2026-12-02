@@ -32,9 +32,12 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-observer-') as directory:
         '-iquote','include','-Iinclude/arch/x86_64','-idirafter','include','-iquote','bdos','-iquote','fs']
     for name, sources in (
         ('observer', ['tests/process_directory_xfs.c','fs/xfs.c','fs/vfs_encoding.c','bdos/fcbname.c','tests/xfs_host_services.c']),
+        ('9p', ['tests/xfs_9p_cursor.c']),
         ('cache', ['tests/process_directory_cache.c']),
         ('xfs', ['tests/xfs.c','fs/xfs.c','fs/vfs_encoding.c','bdos/fcbname.c','tests/xfs_host_services.c']),
     ):
         program = work / name
-        subprocess.run(flags + sources + ['-Wl,--gc-sections','-o',str(program)],check=True)
+        includes = (['-iquote','bios','-iquote','bios/machine/virt-m68k','-iquote','util']
+                    if name == '9p' else [])
+        subprocess.run(flags + includes + sources + ['-Wl,--gc-sections','-o',str(program)],check=True)
         subprocess.run([str(program)],check=True)
