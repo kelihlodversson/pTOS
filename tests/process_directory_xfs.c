@@ -244,10 +244,19 @@ static long _cdecl model_read(FILEPTR *file, char *buf, long len)
     *buf = file->fc.dev;
     return 1;
 }
+static BOOL secondary_dirty, fail_secondary_sync;
+
+static long _cdecl model_write(FILEPTR *file, const char *buf, long len)
+{
+    CHECK(file->fc.fs == &second_fs && live[file->fc.index] && buf && len == 1);
+    secondary_dirty = TRUE;
+    return len;
+}
 static DEVDRV unpublished_device = {
     .open = unpublished_open,
     .close = unpublished_close,
-    .read = model_read
+    .read = model_read,
+    .write = model_write
 };
 static DEVDRV * _cdecl model_getdev(fcookie *fc, long *special)
 {
@@ -316,6 +325,9 @@ static long _cdecl primary_sync(void)
 static long _cdecl secondary_sync(void)
 {
     secondary_syncs++;
+    if (fail_secondary_sync)
+        return EWRITF;
+    secondary_dirty = FALSE;
     return E_OK;
 }
 
@@ -438,7 +450,16 @@ static void test_alias_paths(void)
     CHECK(xfs_do_getdir(name, 3) == E_OK && !*name &&
           xfs_do_getdir(name, 21) == E_OK && !*name);
     CHECK(xfs_unbind_drive(20) == E_OK);
+    fd = xfs_do_open("D:/A", RW_MODE);
+    CHECK(fd == NUMSTD && sft[0].f_xfs);
     CHECK(xfs_unbind_drive(3) == E_OK);
+    CHECK(xfs_write(sft[0].f_xfs, 1, &value) == 1 && secondary_dirty);
+    fail_secondary_sync = TRUE;
+    CHECK(xfs_sync_providers() == EWRITF && secondary_dirty && secondary_syncs == 3);
+    CHECK(xfs_close_file(sft[0].f_xfs) == E_OK);
+    memset(&sft[0], 0, sizeof(sft[0]));
+    fail_secondary_sync = FALSE;
+    CHECK(xfs_sync_providers() == E_OK && !secondary_dirty && secondary_syncs == 4);
     xfs_proc_exit(&child);
     xfs_proc_exit(&parent);
     CHECK(acquired == released && !heap_objects);

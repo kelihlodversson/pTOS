@@ -98,6 +98,21 @@ static void test_paths(void)
     ptest_assert_msg(Fdelete("/VFSPATH\\SUB/TEST.DAT") == 0 &&
                      Ddelete("C:/VFSPATH\\SUB/") == 0 &&
                      Ddelete("C:\\VFSPATH") == 0, "remove the mixed-path fixtures");
+#ifndef TEST_WITH_FAT_XFS
+    {
+        static const char legacy[] = "\\CAF\x90";
+        static const char utf8[] = "\\CAFÉ";
+        Dsetdrv(2);
+        ptest_assert_msg(!Dcreate(legacy) && !Dsetpath(legacy) &&
+                         !Dgetpath(path, 3) && !strcmp(path, legacy),
+                         "Dgetpath preserves Atari bytes in a short directory name");
+        cwd[0] = '!';
+        ptest_assert_msg(Dgetcwd(cwd, 3, sizeof(utf8)-1) == ERANGE && cwd[0] == '!' &&
+                         !Dgetcwd(cwd, 3, sizeof(utf8)) && !strcmp(cwd, utf8),
+                         "Dgetcwd sizes and returns a direct-FAT short name in UTF-8");
+        ptest_assert_msg(!Dsetpath("C:/") && !Ddelete(legacy), "remove the short-name fixture");
+    }
+#endif
     ptest_assert_msg(Dsetpath(start) == 0, "restore C:'s working directory");
     Dsetdrv(drive);
 }

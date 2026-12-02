@@ -34,6 +34,5 @@ WORD aes_fsel_slide(FSEL_CONTEXT *aes_fsel, OBJECT *tree, WORD parent, WORD chil
 WORD aes_fsel_error(FSEL_CONTEXT *aes_fsel, WORD error);
 WORD aes_fsel_show(FSEL_CONTEXT *aes_fsel, WORD string, WORD *number, WORD button);
 WORD aes_fsel_drive(FSEL_CONTEXT *aes_fsel);
-LONG aes_fsel_read_alias(LONG handle, char *name);
 void aes_fsel_copy_screen(FSEL_CONTEXT *aes_fsel, WORD sx, WORD sy, WORD dx, WORD dy, WORD width, WORD height);
 #endif

@@ -1,3 +1,4 @@
+#include "directory.h"
 /* Standard GEM shell queries use startup metadata without changing the caller’s DTA. */
 #include "gem.h"
 #include "../../lib/aes/app_context.h"
@@ -108,6 +109,18 @@ LONG aes_application_session(AESGLOBAL *global)
 { return global && global->ap_id == 7 && !registration_error ? 9 : EACCDN; }
 unsigned long __ptos_getauxval(unsigned long type)
 { return !aux_ready ? 0 : type == 6 ? 4096 : type == DL_AT_PTOS_LAUNCH ? (uintptr_t)active_launch : type == 0x5000 ? (uintptr_t)&basepage : type == 31 ? (uintptr_t)executable : 0; }
+static unsigned alias_position;
+
+UQUAD aes_gemdos_call5(ULONG function, UQUAD size, UQUAD handle, UQUAD name,
+                       UQUAD attr, UQUAD status)
+{
+    VERIFY(function == GEMDOS_DXREADDIR && size >= 9 && handle == 17);
+    if (alias_position >= 2) return (QUAD)ENMFIL;
+    strcpy((char *)(uintptr_t)name, alias_position == 0 ? "DIR.TXT" : "File.Txt");
+    ((GEMDOS_XATTR *)(uintptr_t)attr)->attr = alias_position++ ? 0 : FA_SUBDIR;
+    *(LONG *)(uintptr_t)status = E_OK;
+    return E_OK;
+}
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
     if (function == 0x154 && (QUAD)a == PROCESS_EXEC_SSYSTEM) {
@@ -133,12 +146,9 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
     }
     if (function == 0x128) {
         VERIFY(b == 1 && !strcmp((const char *)(uintptr_t)a, "C:\\START\\APP\\"));
+        alias_position = 0;
+        attempts++;
         return 17;
-    }
-    if (function == 0x129) {
-        VERIFY(a >= 9 && b == 17);
-        strcpy((char *)(uintptr_t)c, "FILE.TXT");
-        return 0;
     }
     if (function == 0x12b) return a == 17 ? 0 : (QUAD)EIHNDL;
     if (function == 0x43) {

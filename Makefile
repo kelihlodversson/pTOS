@@ -407,6 +407,12 @@ LTOFLAGS_LD += -flto-partition=one
 endif
 endif
 
+# Whole-program pointer analysis lets GCC specialize the directory callbacks
+# enough to keep all single-country 256 KiB ROMs within their size budget.
+ifeq ($(TARGET_256)$(OPTIMIZE_SIZE)$(BUILD_LTO),yyy)
+OPTFLAGS += -fipa-pta
+endif
+
 CFLAGS = $(MULTILIBFLAGS) $(TOOLCHAIN_CFLAGS) $(CSTANDARD) $(OPTFLAGS) $(LTOFLAGS) \
          $(if $(BUILD_LTO),-DPTOS_LTO_RUN_ALIAS) \
          $(DEBUGFLAGS) $(OTHERFLAGS) $(WARNFLAGS) $(INC)

@@ -94,28 +94,33 @@ static XFS_ALIAS xfs_alias(WORD alias)
     return binding;
 }
 
-/* FILESYS.sync covers every volume of a driver. The built-in FAT may
- * still own a volume after its last visible alias has been rebound. */
+/* Drivers are resident. FILESYS.next is the kernel-owned FreeMiNT driver
+ * chain. Removing a drive letter only removes a namespace binding; open
+ * descriptions may still write and leave metadata pending after close. */
+static FILESYS *sync_drivers;
+
+static void register_sync_driver(FILESYS *driver)
+{
+    FILESYS *entry;
+
+    if (!(driver->fsflags & FS_DO_SYNC))
+        return;
+    for (entry = sync_drivers; entry; entry = entry->next)
+        if (entry == driver)
+            return;
+    driver->next = sync_drivers;
+    sync_drivers = driver;
+}
+
 LONG xfs_sync_providers(void)
 {
-    FILESYS *drivers[BLKDEVNUM + 1];
-    WORD i, j, count = 0;
+    FILESYS *driver;
     LONG first = E_OK;
-    FILESYS *fat = mint_fat_mount()->driver;
 
-    if (fat->fsflags & FS_DO_SYNC)
-        drivers[count++] = fat;
-    for (i = 0; i < BLKDEVNUM; i++) {
-        const struct ptos_xfs_mount *mount = xfs_aliases[i].mount;
-        if (!mount || !(mount->driver->fsflags & FS_DO_SYNC))
-            continue;
-        for (j = 0; j < count && drivers[j] != mount->driver; j++)
-            ;
-        if (j == count)
-            drivers[count++] = mount->driver;
-    }
-    for (i = 0; i < count; i++) {
-        LONG rc = xfs_sync_driver(drivers[i]);
+    /* BIOS drives can use FAT without an explicit alias registration. */
+    register_sync_driver(mint_fat_mount()->driver);
+    for (driver = sync_drivers; driver; driver = driver->next) {
+        LONG rc = xfs_sync_driver(driver);
         if (first == E_OK && rc < 0)
             first = rc;
     }
@@ -159,6 +164,7 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
     if (xfs_aliases[alias].generation != old.generation)
         return E_CHNG;
 
+    register_sync_driver(mount->driver);
     xfs_aliases[alias] = (XFS_ALIAS) {
         mount, device, old.generation + 1,
         old.mount ? old.bios_visible : (drvbits & (1UL << alias)) != 0

@@ -99,16 +99,6 @@ WORD aes_fsel_drive(FSEL_CONTEXT *aes_fsel)
     if (result < 0 || result > 25) { aes_fsel->ok = FALSE; return 0; }
     return result;
 }
-LONG aes_fsel_read_alias(LONG handle, char *name)
-{
-    GEMDOS_XATTR attr;
-    LONG rc, status;
-    do {
-        rc = (LONG)aes_gemdos_call5(GEMDOS_DXREADDIR, LEN_ZFNAME, handle,
-                     (uintptr_t)name, (uintptr_t)&attr, (uintptr_t)&status);
-    } while (!rc && status < 0);
-    return rc ? rc : attr.attr;
-}
 void aes_fsel_copy_screen(FSEL_CONTEXT *aes_fsel, WORD sx, WORD sy, WORD dx, WORD dy, WORD width, WORD height)
 {
     FSEL_CONTEXT *c = aes_fsel;

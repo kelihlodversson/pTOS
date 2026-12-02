@@ -272,8 +272,11 @@ unsupported until there is a kernel locking contract.
 
 FS_DO_SYNC requires a FILESYS.sync callback. Each global writeback calls it
 once per registered filesystem, even if several drive letters refer to it.
-The FAT callback covers its mounted volumes, including a retained volume
-after its drive alias changes. BIO then drains remaining dirty units.
+A successfully bound sync-capable driver stays on the resident FILESYS.next
+chain after its last alias is removed. Retained descriptions can still write,
+and metadata can remain dirty even after their last close. Provider errors
+are returned to the caller and the next sync retries them. BIO then drains
+remaining dirty units.
 
 FS_KNOPARSE, FS_NO_C_CACHE, FS_OWN_MEDIACHANGE and FS_EXT_3
 require behavior supplied by FreeMiNT which this bridge does not offer.

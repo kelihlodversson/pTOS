@@ -13,7 +13,11 @@
 #define SH_ENV_VECTOR (aes_shell->state->vectors ? aes_shell_environ() : NULL)
 #define SH_APPDIR (aes_shell->state->directory)
 #define SH_WORK (aes_shell->work)
-#define SH_PROBE(path) aes_shell_probe(aes_shell, path)
+#include "directory_alias.h"
+#define SH_OPEN(path) ((LONG)aes_gemdos_call(GEMDOS_DOPENDIR,(uintptr_t)(path),1,0))
+#define SH_READ aes_read_alias
+#define SH_CLOSE(handle) ((LONG)aes_gemdos_call(GEMDOS_DCLOSEDIR,handle,0,0))
+#define SH_ATTR(path) ((LONG)aes_gemdos_call(0x43,(uintptr_t)(path),0,0))
 #define SH_WORK_BYTES AES_SHELL_PATH
 #define SH_COPY aes_shell_copy
 #define SH_APPEND aes_shell_append

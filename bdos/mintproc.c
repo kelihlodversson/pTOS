@@ -21,6 +21,7 @@
 #include "bdosstub.h"
 #include "mintproc.h"
 #include "ksignal.h"
+#include "vfs_encoding.h"
 #if CONF_WITH_XFS
 #include "xfs_namespace.h"
 #include "xfs_buffer.h"
@@ -111,14 +112,23 @@ static LONG read_cwd(char *buf, WORD drv, WORD size)
 #if CONF_WITH_XFS
     return xfs_getcwd(buf, drv, size, FALSE);
 #else
-    (void)size;
-    return xgetdir(buf, drv);
+    char legacy[DGETCWD_BUF];
+    LONG rc = xgetdir(legacy, drv);
+
+    if (rc == E_OK)
+        rc = vfs_atari_to_utf8(legacy, buf, size);
+    return rc < 0 ? rc : E_OK;
 #endif
 }
 
 static long dgetcwd(UQUAD path, WORD drv, WORD size)
 {
+#if CONF_WITH_XFS
     char local[DGETCWD_BUF];
+#else
+    /* One Atari byte expands to at most three UTF-8 bytes. */
+    char local[3 * DGETCWD_BUF];
+#endif
     char *buf = local;
     DISK_ERROR error = {0};
     LONG rc;
@@ -133,6 +143,9 @@ static long dgetcwd(UQUAD path, WORD drv, WORD size)
         if (!buf)
             return ENSMEM;
     }
+#else
+    if ((UWORD)size > sizeof(local))
+        size = sizeof(local);
 #endif
     rc = DISK_CALL_ERROR(read_cwd(buf, drv, size), &error);
     if (error.code == E_CHNG) {

@@ -9,10 +9,10 @@
 #define FSEL_OK() (aes_fsel->ok)
 #define fs_start aes_fsel_start
 #define fs_input aes_fsel_core
-#include "directory.h"
+#include "directory_alias.h"
 #include "transport.h"
 #define fs_open_dir(path) ((LONG)aes_gemdos_call(GEMDOS_DOPENDIR,(uintptr_t)(path),1,0))
-#define fs_read_alias aes_fsel_read_alias
+#define fs_read_alias aes_read_alias
 #define fs_close_dir(handle) ((LONG)aes_gemdos_call(GEMDOS_DCLOSEDIR,handle,0,0))
 #define gl_rfs (aes_fsel->bounds)
 #define ad_fsnames (aes_fsel->names)

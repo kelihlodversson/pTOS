@@ -49,56 +49,6 @@ static BOOL environment_valid(const AES_SHELL_STATE *state)
     return FALSE;
 }
 
-/* GEM shel_find accepts a wildcard in the last path component. Keep the
- * caller's spelling for the return value and probe actual directory entries. */
-static LONG wildcard_file(const char *path, const char *leaf)
-{
-    char candidate[AES_SHELL_PATH], pattern[AES_SHELL_PATH], name[14];
-    size_t prefix = leaf - path;
-    LONG handle, rc, closed;
-    size_t i;
-
-    memcpy(candidate, path, prefix);
-    candidate[prefix] = 0;
-    handle = (LONG)aes_gemdos_call(GEMDOS_DOPENDIR,
-                                   (uintptr_t)(prefix ? candidate : "."), 1, 0);
-    if (handle < 0) return handle;
-    for (i = 0; leaf[i]; i++) pattern[i] = toupper((UBYTE)leaf[i]);
-    pattern[i] = 0;
-    while ((rc = (LONG)aes_gemdos_call(GEMDOS_DREADDIR, sizeof(name), handle, (uintptr_t)name)) == E_OK) {
-        char upper[sizeof(name)];
-        for (i = 0; name[i]; i++) upper[i] = toupper((UBYTE)name[i]);
-        upper[i] = 0;
-        if (!wildcmp(pattern, upper)) continue;
-        if (!aes_shell_copy(candidate + prefix, name, sizeof(candidate) - prefix)) continue;
-        rc = (LONG)aes_gemdos_call(0x43,(uintptr_t)candidate,0,0);
-        if (rc == EFILNF) continue;
-        if (rc < 0) break;
-        if (!(rc & (FA_SUBDIR | FA_VOL))) { rc = E_OK; break; }
-    }
-    closed = (LONG)aes_gemdos_call(GEMDOS_DCLOSEDIR,handle,0,0);
-    return closed < 0 ? closed : rc;
-}
-
-LONG aes_shell_probe(SHELL_CONTEXT *aes_shell, const char *path)
-{
-    LONG attr;
-    if (!aes_shell->ok || !*path) return EFILNF;
-    {
-        const char *leaf = path, *p;
-        for (p = path; *p; p++)
-            if (*p == ':' || *p == '/' || *p == '\\') leaf = p + 1;
-        if (strchr(leaf, '*') || strchr(leaf, '?'))
-            attr = wildcard_file(path, leaf);
-        else
-            attr = (LONG)aes_gemdos_call(0x43,(uintptr_t)path,0,0);
-    }
-    if (attr >= 0)
-        return (attr & (FA_SUBDIR | FA_VOL)) ? EFILNF : E_OK;
-    if (attr != EFILNF && attr != EPTHNF && attr != ENMFIL)
-        aes_shell->ok = FALSE;
-    return attr;
-}
 WORD mt_shel_read(char *command, char *tail, AESGLOBAL *global)
 {
     SHELL_CONTEXT c = { 0 };

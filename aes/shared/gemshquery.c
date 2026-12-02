@@ -4,6 +4,7 @@
 #include "aescontext.h"
 #include "emutos.h"
 #include "string.h"
+#include "gemerror.h"
 #include "obdefs.h"
 #include "miscutil.h"
 #include "optimize.h"
@@ -24,7 +25,10 @@
 #define SH_ENV_ENTRY(p) TRUE
 #define SH_APPDIR rlr->p_appdir
 #define SH_WORK D.g_work
-#define SH_PROBE(path) dos_probe_file(path)
+#define SH_OPEN(path) Dopendir(path, 1)
+#define SH_READ dos_read_alias
+#define SH_CLOSE(handle) Dclosedir(handle)
+#define SH_ATTR(path) Fattrib(path, 0, 0)
 #define SH_WORK_BYTES sizeof(D.g_work)
 #define SH_COPY(dst,src,size) (strcpy(dst,src),TRUE)
 #define SH_APPEND(dst,src,size) (strcat(dst,src),TRUE)
@@ -33,6 +37,67 @@
 #define SH_EMPTY_PATH(path) ((path)++)
 #endif
 #include "gemshquery.h"
+
+/* Match the leaf against actual short entries and leave the caller's
+ * spelling and DTA intact. Directory reads return attributes with the name. */
+static LONG probe_file(const char *path)
+{
+    char name[LEN_ZFNAME];
+    const char *leaf = path, *p;
+    size_t i;
+    LONG handle, rc, closed;
+#ifdef AES_SHELL_BINDINGS
+    char scratch[AES_SHELL_PATH];
+#else
+    char scratch[MAXPATHLEN];
+#endif
+
+    for (p = path; *p; p++)
+        if (*p == ':' || *p == '/' || *p == '\\')
+            leaf = p + 1;
+    if (!strchr(leaf, '*') && !strchr(leaf, '?')) {
+        rc = SH_ATTR(path);
+        return rc < 0 ? rc : (rc & (FA_VOL | FA_SUBDIR)) ? EFILNF : E_OK;
+    }
+    if ((size_t)(p - path) >= sizeof(scratch))
+        return ERANGE;
+    i = leaf - path;
+    memcpy(scratch, path, i);
+    scratch[i] = 0;
+    handle = SH_OPEN(i ? scratch : ".");
+    if (handle < 0)
+        return handle;
+    for (i = 0; leaf[i]; i++)
+        scratch[i] = toupper((UBYTE)leaf[i]);
+    scratch[i] = 0;
+    while ((rc = SH_READ(handle, name)) >= 0) {
+        if (rc & (FA_VOL | FA_SUBDIR))
+            continue;
+        for (i = 0; name[i]; i++)
+            name[i] = toupper((UBYTE)name[i]);
+        if (wildcmp(scratch, name)) {
+            rc = E_OK;
+            break;
+        }
+    }
+    closed = SH_CLOSE(handle);
+    return closed < 0 ? closed : rc;
+}
+
+static LONG sh_probe(AES_SHELL_PARAM const char *path)
+{
+    LONG rc;
+#ifdef AES_SHELL_BINDINGS
+    if (!aes_shell->ok || !*path)
+        return EFILNF;
+#endif
+    rc = probe_file(path);
+#ifdef AES_SHELL_BINDINGS
+    if (rc < 0 && rc != EFILNF && rc != EPTHNF && rc != ENMFIL)
+        aes_shell->ok = FALSE;
+#endif
+    return rc;
+}
 
 void sh_read(AES_SHELL_PARAM char *pcmd, char *ptail)
 {
@@ -180,7 +245,7 @@ WORD sh_find(AES_SHELL_PARAM char *pspec)
     {
         if (SH_COPY(SH_WORK, SH_APPDIR, SH_WORK_BYTES) &&
             SH_APPEND(SH_WORK, pname, SH_WORK_BYTES) &&
-            SH_PROBE(SH_WORK) == 0)   /* found */
+            sh_probe(AES_SHELL_ARG SH_WORK) == 0)   /* found */
         {
             strcpy(pspec, SH_WORK);
             KDEBUG(("sh_find(1): returning pspec='%s'\n",pspec));
@@ -189,7 +254,7 @@ WORD sh_find(AES_SHELL_PARAM char *pspec)
     }
 
     /* (2) search in the current directory */
-    if (SH_PROBE(pspec) == 0)   /* found */
+    if (sh_probe(AES_SHELL_ARG pspec) == 0)   /* found */
     {
         KDEBUG(("sh_find(2): returning pspec='%s'\n",pspec));
         return 1;
@@ -198,7 +263,7 @@ WORD sh_find(AES_SHELL_PARAM char *pspec)
     /* (3) search in the root directory of the current drive */
     SH_WORK[0] = PATHSEP;
     if (SH_COPY(SH_WORK+1, pname, SH_WORK_BYTES-1) &&
-        SH_PROBE(SH_WORK) == 0)   /* found */
+        sh_probe(AES_SHELL_ARG SH_WORK) == 0)   /* found */
     {
         strcpy(pspec, SH_WORK);
         KDEBUG(("sh_find(3): returning pspec='%s'\n",pspec));
@@ -220,7 +285,7 @@ WORD sh_find(AES_SHELL_PARAM char *pspec)
         path = sh_path(path, SH_WORK, pname);
         if (!path)                  /* end of PATH= */
             break;
-        if (SH_PROBE(SH_WORK) == 0)   /* found */
+        if (sh_probe(AES_SHELL_ARG SH_WORK) == 0)   /* found */
         {
             strcpy(pspec, SH_WORK);
             KDEBUG(("sh_find(4): returning pspec='%s'\n",pspec));

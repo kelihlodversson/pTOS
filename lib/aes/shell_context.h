@@ -16,5 +16,4 @@ WORD aes_shell_find_core(SHELL_CONTEXT *aes_shell, char *path);
 BOOL aes_shell_copy(char *dest, const char *src, ULONG size);
 BOOL aes_shell_append(char *dest, const char *src, ULONG size);
 BOOL aes_shell_path_valid(const char *path, const char *name);
-LONG aes_shell_probe(SHELL_CONTEXT *aes_shell, const char *path);
 #endif
