@@ -27,13 +27,7 @@
 #include "gemobed.h"
 #include "string.h"
 #include "scancode.h"
-#ifdef AES_EDIT_BINDINGS
 #include AES_EDIT_BINDINGS
-#else
-#include "struct.h"
-#include "gemlib.h"
-#include "geminit.h"
-#endif
 
 /*
  * validation strings used in check()
@@ -51,9 +45,6 @@
 #define VALIDATE_p (VALIDATE_P+3)               /* .?* are omitted */
 
 
-#ifndef AES_EDIT_BINDINGS
-static TEDINFO edblk;
-#endif
 
 
 static void ob_getsp(OBJECT *tree, WORD obj, TEDINFO *pted)

@@ -36,9 +36,6 @@
 
 
 #include "gemrender_binding.h"
-#if OB_RENDER_COLOUR_ICONS && !defined(AES_RENDER_BINDINGS)
-#include "gemdos.h"
-#endif
 
 static void gr_gblt(AES_RENDER_PARAM WORD *pimage, GRECT *pi, WORD col1, WORD col2)
 {

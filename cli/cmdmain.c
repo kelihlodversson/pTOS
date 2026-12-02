@@ -24,9 +24,6 @@
 #include "cmd.h"
 #include "version.h"
 #include "string.h"
-#if CONF_WITH_NATIVE_ABI && !defined(STANDALONE_CONSOLE)
-#include "tosvars.h"
-#endif
 
 /*
  *  global variables
@@ -178,7 +175,6 @@ WORD argc, rc;
     return 0;
 }
 
-#ifdef STANDALONE_CONSOLE
 #if !CLI_VECTOR_EXEC
 #include <mint/basepage.h>
 
@@ -201,7 +197,6 @@ int main(void)
     cmdmain();
     return 0;
 }
-#endif
 
 /*
  * execute a builtin command or external program

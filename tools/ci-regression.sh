@@ -157,6 +157,7 @@ if [ "$traditional_fat" = true ]; then
 fi
 make $make_args 2>&1 | tee -a build.log
 tools/check-build-warnings.sh build.log
+tools/check-kernel-apps.sh
 if [ "${IRQ_RESTART_TEST:-0}" = 1 ]; then
     grep -qx '#define CONF_WITH_IRQ_RESTART_TEST 1' obj/autoconf.h
     if grep -qx '#define CONF_WITH_PREEMPTION 1' obj/autoconf.h; then

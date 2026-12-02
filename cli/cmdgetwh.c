@@ -23,7 +23,6 @@
 
 #include "cmd.h"
 
-#ifdef STANDALONE_CONSOLE
 
 #include <stddef.h>             /* offsetof() */
 #include <mint/mintbind.h>     /* Ssystem() */
@@ -129,19 +128,3 @@ WORD getht(void)
 
     return (WORD)dim_cached.cell_height;
 }
-
-#else /* ROM build: read the kernel's own linea_vars directly */
-
-#include "lineavars.h"
-
-ULONG getwh(void)
-{
-    return ((ULONG)linea_vars.v_cel_mx << 16) | linea_vars.v_cel_my;
-}
-
-WORD getht(void)
-{
-    return (WORD)linea_vars.v_cel_ht;
-}
-
-#endif /* STANDALONE_CONSOLE */

@@ -7,7 +7,6 @@ CPUFLAGS="-march=armv7-a -mtune=cortex-a7 -marm -mfpu=neon-vfpv4 -mfloat-abi=har
 CONF_WITH_IDE=n
 CONF_WITH_LINEA=n
 CONF_WITH_XHDI=n
-CONF_WITH_AES=n
 CONF_WITH_XFS=y
 CONF_WITH_PROCESS_ASPACES=y
 CONF_WITH_MMAP=y

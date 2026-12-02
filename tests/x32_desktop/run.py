@@ -18,18 +18,22 @@ def firmware(name):
 
 
 class Guest:
-    def __init__(self, output, args, missing=False, autorun=False, launch_case=None):
+    def __init__(self, output, args, recovery=None, autorun=False, launch_case=None):
         self.output = output.resolve()
-        self.embedded_console = args.embedded_console
         self.output.mkdir(parents=True, exist_ok=True)
         self.temporary = tempfile.TemporaryDirectory(prefix="ptos-desktop-", dir="/tmp")
         self.root = Path(self.temporary.name)
         esp = self.root / "esp"
         (esp / "EFI" / "BOOT").mkdir(parents=True)
         shutil.copy("pc-x86_64.efi", esp / "EFI" / "BOOT" / "BOOTX64.EFI")
-        if not args.embedded_console:
-            shutil.copy("cli/emucon.tos", esp / "EMUCON.TOS")
-        if not missing:
+        if recovery == "malformed-shell":
+            (esp / "EMUCON.TOS").write_bytes(b"not an executable")
+        elif recovery != "no-shell":
+            shell = "SHELL.TOS" if recovery == "replacement" else "EMUCON.TOS"
+            shutil.copy("cli/emucon.tos", esp / shell)
+        if recovery == "malformed-desktop":
+            (esp / "EMUDESK.PRG").write_bytes(b"not an executable")
+        if not recovery or recovery == "missing-libaes":
             for source, target in (("emudesk.prg", "EMUDESK.PRG"),
                                    ("obj/libaes/DESKGEM.PRG", "APPTEST.PRG"),
                                    ("obj/libaes/DESKACC.ACC", "DESKACC.ACC"),
@@ -82,6 +86,8 @@ class Guest:
         shared_runtime = "CONF_WITH_ELF_SHARED = y" in Path("obj/auto.conf").read_text()
         if shared_runtime:
             shutil.copytree("obj/ldso/runtime/GEMSYS", esp / "GEMSYS", dirs_exist_ok=True)
+        if recovery == "missing-libaes":
+            (esp / "GEMSYS/LIB/X32/LIBAES.SO").unlink()
         second = self.root / "second"
         second.mkdir()
         shutil.copy("desk/emudesk-raspi.inf", second / "SECOND.INF")
@@ -114,7 +120,7 @@ class Guest:
         self.connection = None
         self.x = self.y = 0
 
-    def text(self):
+    def text(self, allow_exit=False):
         text = self.log.read_text(errors="replace")
         assert not any(marker in text for marker in ("panic:", " FAIL", "resource snapshot rejected")), text[-5000:]
         faults = re.findall(r"^process fault: (.*)\n", text, re.MULTILINE)
@@ -124,16 +130,17 @@ class Guest:
         assert all(line.startswith("#UD Invalid Opcode") for line in faults), text[-5000:]
         assert not re.search(r"VDI \d+ error -?\d+", text), text[-5000:]
         assert text.count("EFI entry reached") <= 1, "guest reset during integration test"
-        assert self.process.poll() is None, "QEMU exited before the desktop test completed"
+        assert allow_exit or self.process.poll() is None, "QEMU exited before the desktop test completed"
         return text
 
-    def wait(self, marker, count=1, timeout=15, after=0, regex=False):
+    def wait(self, marker, count=1, timeout=15, after=0, regex=False, allow_exit=False):
         deadline = min(self.deadline, time.monotonic() + timeout)
         while time.monotonic() < deadline:
-            text = self.text()
+            text = self.text(allow_exit)
             found = len(re.findall(marker, text[after:])) if regex else text[after:].count(marker)
             if found >= count:
                 return text
+            assert self.process.poll() is None, text[-5000:]
             time.sleep(0.05)
         raise AssertionError("timeout waiting for %r #%d\n%s" % (marker, count, self.text()[-5000:]))
 
@@ -576,17 +583,16 @@ def libaes_desktop(guest):
             guest.click()
             guest.key("q")
             guest.wait("x32 desktop CH_EXIT %d 0025" % background[2])
-    if not guest.embedded_console:
-        before = len(guest.text())
-        guest.key("ctrl-z")
-        text = guest.wait(r"x32 desktop LAUNCH \d+ (?:C:\\)?EMUCON.TOS",after=before,regex=True)
-        pid = int(re.findall(r"x32 desktop LAUNCH (\d+) (?:C:\\)?EMUCON.TOS",text[before:])[-1])
-        assert pid > 0
-        guest.wait("C:\\>",after=before)
-        guest.screenshot("console-shell")
-        for key in ("e","x","i","t","ret"): guest.key(key)
-        guest.wait("x32 desktop CH_EXIT %d 0000" % pid)
-        assert guest.text().count("x32 desktop LIBAES PASS") == 1
+    before = len(guest.text())
+    guest.key("ctrl-z")
+    text = guest.wait(r"x32 desktop LAUNCH \d+ (?:C:\\)?EMUCON.TOS",after=before,regex=True)
+    pid = int(re.findall(r"x32 desktop LAUNCH (\d+) (?:C:\\)?EMUCON.TOS",text[before:])[-1])
+    assert pid > 0
+    guest.wait("C:\\>",after=before)
+    guest.screenshot("console-shell")
+    for key in ("e","x","i","t","ret"): guest.key(key)
+    guest.wait("x32 desktop CH_EXIT %d 0000" % pid)
+    assert guest.text().count("x32 desktop LIBAES PASS") == 1
     # The original directory window remains usable after all terminations.
     guest.move(180,105)
     guest.click()
@@ -603,7 +609,7 @@ def libaes_desktop(guest):
     # PROCESS result available. Every notified child is collected once.
     exits = re.findall(r"x32 desktop CH_EXIT (\d+) [0-9a-f]+", text)
     waits = re.findall(r"x32 desktop WAIT (\d+) ([0-9a-f]+)", text)
-    expected = 7 if guest.embedded_console else 8
+    expected = 8
     assert len(waits) == len(exits) == expected, (exits, waits, expected)
     for pid, status in waits:
         assert int(status, 16) >> 16 == int(pid), (pid, status)
@@ -688,16 +694,15 @@ def main():
     parser.add_argument("--ovmf-vars", default=firmware("vars"))
     parser.add_argument("--output", type=Path, default=Path("obj/x32-desktop-runtime"))
     parser.add_argument("--timeout", type=float, default=300)
-    parser.add_argument("--embedded-console", action="store_true",
-                        help="omit EMUCON.TOS and require the embedded x32 console")
-    parser.add_argument("--mode", choices=("desktop", "missing", "both", "libaes", "shutdown", "autorun", "launch-top", "launch-app", "launch-gem"), default="both")
+    recovery_modes = ("missing", "replacement", "malformed-desktop", "no-shell", "malformed-shell", "missing-libaes")
+    parser.add_argument("--mode", choices=recovery_modes + ("desktop", "both", "libaes", "shutdown", "autorun", "launch-top", "launch-app", "launch-gem"), default="both")
     args = parser.parse_args()
     if not args.ovmf_code or not args.ovmf_vars:
         parser.error("supply --ovmf-code and --ovmf-vars for this host")
-    modes = ("desktop", "missing", "autorun", "launch-top", "launch-app", "launch-gem") if args.mode == "both" else (args.mode,)
+    modes = ("desktop", "autorun", "launch-top", "launch-app", "launch-gem") + recovery_modes if args.mode == "both" else (args.mode,)
     for mode in modes:
         launch_case = mode[7:] if mode.startswith("launch-") else None
-        guest = Guest(args.output / mode, args, missing=mode == "missing", autorun=mode == "autorun", launch_case=launch_case)
+        guest = Guest(args.output / mode, args, recovery=mode if mode in recovery_modes else None, autorun=mode == "autorun", launch_case=launch_case)
         try:
             if mode == "desktop":
                 if "CONF_WITH_LIBAES = y" in Path("obj/auto.conf").read_text():
@@ -742,12 +747,23 @@ def main():
                     guest.wait("x32 launch console INPUT PASS", timeout=30)
                 guest.wait("x32 desktop CH_EXIT %d 0025" % pid, timeout=30)
                 print("Desktop launch type and %s directory: PASS" % launch_case, flush=True)
+            elif mode in ("no-shell", "malformed-shell"):
+                if mode == "no-shell":
+                    text = guest.wait("SHELL.TOS)", timeout=30, allow_exit=True)
+                    assert "none was found in the root directory of C:" in text
+                    assert all(name in text for name in ("EMUCON.TOS", "EMUCON2.TOS", "COMMAND.TOS"))
+                else:
+                    text = guest.wait(r"EmuCON: cannot start C:\EMUCON.TOS (error -", timeout=30, allow_exit=True)
+                assert "Welcome to EmuCON" not in text and "x32 desktop CPL3 PASS" not in text
+                print(mode + " diagnostic: PASS", flush=True)
             else:
-                text = guest.wait("C:\\>", timeout=25)
-                if args.embedded_console:
-                    assert "EmuCON: starting the x32 image in ring 3" in text
+                if mode == "missing-libaes":
+                    guest.wait("LD.SO: cannot load libaes.so")
+                elif mode == "malformed-desktop":
+                    guest.wait("Desktop: cannot start (error -")
+                guest.wait("C:\\>", timeout=25)
                 assert "x32 desktop CPL3 PASS" not in guest.text()
-                print("Missing external desktop falls back to EmuCON: PASS", flush=True)
+                print(mode + " boots external EmuCON: PASS", flush=True)
         finally:
             guest.close()
 

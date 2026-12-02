@@ -88,21 +88,6 @@ WORD dos_label(char drive, char *plabel)
 }
 
 
-#if CONF_WITH_AES && !defined(X32_USERLAND)
-LONG dos_read_alias(LONG handle, char *name)
-{
-#ifdef Dxreaddir
-    GEMDOS_XATTR attr;
-    LONG rc, status;
-    do {
-        rc = Dxreaddir(LEN_ZFNAME, handle, name, &attr, &status);
-    } while (!rc && status < 0);
-    return rc ? rc : attr.attr;
-#else
-    return kdos_read_short(handle, name);
-#endif
-}
-#endif
 
 void dos_space(WORD drv, LONG *ptotal, LONG *pavail)
 {

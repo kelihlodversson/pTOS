@@ -11,14 +11,8 @@
 #include "gemfmlib.h"
 #include "gemgsxif.h"
 #include "gemwatch.h"
-#ifdef AES_FORM_BINDINGS
 #define AES_FORM_BUTTON_UNIT
 #include AES_FORM_BINDINGS
-#else
-#include "struct.h"
-#include "gemlib.h"
-#include "gemevlib.h"
-#endif
 
 WORD fm_button(AES_FORM_PARAM OBJECT *tree, WORD new_obj, WORD clks, WORD *pnew_obj)
 {

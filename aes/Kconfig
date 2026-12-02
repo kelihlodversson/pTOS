@@ -33,94 +33,17 @@ config CONF_WITH_LIBAES
       Requires the userspace ELF linker and XFS device dispatch.
       External EmuDesk remains resident while GEM applications run.
 
-      Explicit forced-accessory launch and additional GEM extensions
-      remain incomplete; see doc/libaes-compatibility.md. Kernel AES is mutually
-      exclusive with CUIS and unavailable on address-space kernels. Other backends follow
-      their isolated address-space and shared-linker support.
-
-config CONF_WITH_AES
-	bool "Include kernel AES and its EmuDesk integration"
-	depends on !CONF_WITH_USER_ASPACE && !CONF_WITH_PROCESS_ASPACES && !CONF_WITH_CUIS
-	default n if TARGET_CART || ARCH_X86_64
-	default y
-	help
-	  Build the in-kernel AES and its built-in or legacy external desktop
-	  path. Disabling this leaves the independent external libaes desktop
-	  available when configured; otherwise EmuTOS boots into EmuCON or
-	  runs the program found on the boot device. Small images such as the
-	  diagnostic cartridge also leave kernel AES out.
-
-	  Kernel AES and CUIS are mutually exclusive. Kernel AES is unavailable
-	  with per-process address spaces on every architecture; a backend
-	  without external libaes retains its non-GUI CLI configuration.
-
-if CONF_WITH_AES
-
-config AES_STACK_SIZE
-	int "Size of the private AES stack, in LONGs"
-	default 4096 if ARCH_X86_64
-	default 2048 if MACHINE_FIREBEE || MACHINE_M548X
-	default 1024 if ARCH_ARM
-	default 768 if BUILD_LTO
-	default 640
-	help
-	  Size of the private stack of each AES process.  It is used for the
-	  AES itself, including every call it makes to the VDI, the BIOS and
-	  GEMDOS.
-
-	  An application that calls v_gtext() via a USERDEF and links to
-	  Gemlib needs a large AES stack, because Gemlib's v_gtext() puts a
-	  1024-word buffer on the stack.  This is principally a problem when
-	  recompiling for ColdFire systems, hence the larger default there.
-
-	  x86-64's SysV ABI has no register windows and is built here with
-	  -mno-red-zone, so every call frame in a deep chain (AES -> VDI ->
-	  the truecolor32 backend -> font blitting) is real, explicit stack
-	  space unlike the smaller frames m68k/ARM generate for the same
-	  call chain; the previous generic default of 590 LONGs overflowed into
-	  adjacent memory the first time this arch actually exercised a
-	  SMALL-font desktop text draw (#375), corrupting THEGLO and causing
-	  a division by zero in aes/gemgraf.c's gsx_tcalc() shortly after.
-
-	  ARM's frames are larger than m68k's too: opening a window (wm_open ->
-	  draw_change -> w_update -> w_redraw -> ap_sendmsg -> ap_rdwr ->
-	  ev_block -> iasync) overflowed the 590 LONGs, and the overflow runs
-	  into the AES globals just below the first process (rlr, eul, dlr,
-	  zlr), so the next event allocation panicked with "no free EVBs
-	  available" (#635).  800 LONGs was enough for that path; 1024 leaves
-	  room for the rest.
-
-	  A suitable value can be estimated by enabling CONF_DEBUG_AES_STACK.
-
-	  The generic 640-LONG default leaves at least 512 bytes of reserve
-	  above the observed non-LTO maxima with SDK 1.0.3 (GCC 16.2): 1988
-	  bytes with reload and 1904 with LRA, using the stack ABI and -O2.
-	  These measurements cover pBench and desktop window/dialog operations;
-	  they are observed high-water values, not worst-case bounds.
-
-	  On m68k, BUILD_LTO needs more than the generic default: it inlines
-	  the VDI text blit helpers into text_blt() and the like, making the
-	  call chain's frames bigger.  The deepest AES call of pBench, with
-	  the former 590-LONG default, takes 488 (-O2) or 486 (-Os) LONGs
-	  without LTO, 631 or 630 with it, and 576 or 589 with it and
-	  -mfastcall, whose frames are smaller.  The two without fastcall
-	  overflow the stack, which hangs pBench in the first text drawn
-	  without the blitter.  The 768 chosen for BUILD_LTO is the 631 plus
-	  the margin that CONF_DEBUG_AES_STACK adds.
-
-endif # CONF_WITH_AES
+      See doc/libaes-compatibility.md for available calls and limitations.
 
 # Shared rendering/resource options also configure userspace libaes.
-if CONF_WITH_AES || CONF_WITH_LIBAES
+if CONF_WITH_LIBAES
 
 config CONF_WITH_PCGEM
 	bool "PC-GEM compatible AES functions"
-	default n if TARGET_192
 	default y
 
 config CONF_WITH_MENU_EXTENSION
 	bool "AES 3.30 menu library extensions"
-	default n if TARGET_192 || TARGET_256
 	default y
 	help
 	  Minimal support for the AES 3.30 menu library functions
@@ -128,19 +51,16 @@ config CONF_WITH_MENU_EXTENSION
 
 config CONF_WITH_WINDOW_COLOURS
 	bool "Configurable window title/border colours"
-	default n if TARGET_192
 	default y
 
 config CONF_WITH_GRAF_MOUSE_EXTENSION
 	bool "AES graf_mouse() extensions"
-	default n if TARGET_192 || TARGET_256 || TARGET_512
 	default y
 	help
 	  Extended graf_mouse() cursor forms, as introduced on Atari TOS 4.
 
 config CONF_WITH_3D_OBJECTS
 	bool "3D object rendering"
-	default n if TARGET_192 || TARGET_256 || TARGET_512
 	default y
 	help
 	  Render 3D-style indicators, activators and backgrounds for AES
@@ -148,57 +68,25 @@ config CONF_WITH_3D_OBJECTS
 
 config CONF_WITH_EXTENDED_OBJECTS
 	bool "MagiC-style extended object types"
-	default n if TARGET_192 || TARGET_256 || TARGET_512
 	default y
 	help
 	  AES support for a number of MagiC-style object type extensions,
 	  such as underlined G_STRING titles.
 
-config CONF_WITH_LOADABLE_CURSORS
-	bool "Loadable mouse cursors"
-	depends on CONF_WITH_AES
-	default y
-	help
-	  Allow the mouse cursors to be loaded from A:\EMUCURS.RSC instead
-	  of using the built-in ones.
-
 config CONF_WITH_COLOUR_ICONS
 	bool "Colour icons"
-	default n if TARGET_192 || TARGET_CART
 	default y
 	help
 	  Recognise 'new format' RSC files and render the CICONBLK colour
 	  icon data they may contain, as in Atari TOS 4.  Resources without
 	  colour icon data, and legacy mono ICONBLK icons, are unaffected.
 
-	  Space is tight on the smallest ROM targets, so this is disabled
-	  by default there.
-
-config CONF_WITH_LEGACY_RSC_LOAD
-	bool "Use legacy resource loader"
-	depends on ARCH_M68K
-	default y if TARGET_192 || TARGET_256
-	default n
-	help
-	  Use the former in-place resource loader instead of the portable
-	  canonical resource loader.  It relies on the m68k native structure
-	  layout matching Atari's big-endian resource-file layout.
-
-	  The 192 KB ROM enables this by default because its ROM budget cannot
-	  accommodate the portable loader.  The 256 KB ROM enables it to ensure
-	  every language variant, including French, fits the ROM budget.  Larger
-	  m68k images should normally use the portable loader, but may select
-	  this option when space is more important than the portable loader's
-	  canonical decoding and validation.
-
 config CONF_WITH_PORTABLE_RSC_LOAD
 	bool
 	default y
-	depends on !CONF_WITH_LEGACY_RSC_LOAD
 
 config CONF_WITH_NICELINES
 	bool "Menu nicelines"
-	default n if TARGET_192
 	default y
 	help
 	  Draw menu separator lines with the VDI instead of rendering the

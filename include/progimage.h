@@ -18,7 +18,7 @@
  * A program image: where the segments of an x32 program go in its private
  * address space, and the bytes to fill them with.  Two things make one: a
  * statically linked x32 ELF executable (ELFCLASS32, EM_X86_64, ET_EXEC) --
- * the built-in EmuCON, embedded in the kernel image -- or a layout the ELF
+ * the embedded x32 MMU test probe -- or a layout the ELF
  * loader (bdos/elfld.c) built from a file, preserving its VA where possible.
  * This is not a general ELF loader. Every PT_LOAD segment and the startup
  * area must fit an allocatable user range (include/userlayout.h),
@@ -58,12 +58,6 @@ BOOL image_load(ASPACE *as, const PROG_IMAGE *image, VADDR *entry);
  * if they are not an ET_EXEC x32 executable or the layout is not valid. */
 BOOL image_layout(const PROG_IMAGE *image, PROG_LAYOUT *layout);
 
-#if ARCH_X86_64 && CONF_WITH_ELF_LOADER
-struct dl_start_info;
-BOOL image_layout_start(const PROG_IMAGE *image, PROG_LAYOUT *layout,
-                        struct dl_start_info *start);
-#endif
-
 /* Whether a layout satisfies the rules above.  `strict` also forbids a segment
  * that is both writable and executable.  The built-in programs are checked
  * strict (image_layout(), so kproc_set_image()), and are refused
@@ -83,8 +77,6 @@ BOOL layout_valid_in(const PROG_LAYOUT *layout, BOOL strict,
  * destroys the address space. */
 BOOL layout_load(ASPACE *as, const PROG_LAYOUT *layout);
 
-/* The embedded EmuCON (cli/arch/x86_64/emucon_image.c). */
-const PROG_IMAGE *emucon_image(void);
 /* The ring-3 probe program of the boot self-test (tests/x32_probe/). */
 const PROG_IMAGE *testprobe_image(void);
 

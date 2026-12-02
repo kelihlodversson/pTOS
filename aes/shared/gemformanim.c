@@ -9,11 +9,7 @@
 #include "gemgraf.h"
 #include "gemgsxif.h"
 #include "gemgrlib.h"
-#ifdef AES_ANIM_BINDINGS
 #include AES_ANIM_BINDINGS
-#else
-#include "gemformanim.h"
-#endif
 
 static void gr_scale(AES_RENDER_PARAM WORD xdist, WORD ydist, WORD *pcnt, WORD *pxstep, WORD *pystep)
 {
@@ -37,14 +33,12 @@ static void gr_scale(AES_RENDER_PARAM WORD xdist, WORD ydist, WORD *pcnt, WORD *
         *pxstep = *pystep = 1;
 }
 
-#ifdef AES_ANIM_BINDINGS
 /* Let the userspace adapter admit the exact native trajectory before drawing.
  * Native builds retain their original code and object size. */
 void aes_animation_scale(AES_RENDER_PARAM WORD xdist, WORD ydist, WORD *count, WORD *xstep, WORD *ystep)
 {
     gr_scale(AES_RENDER_ARG xdist,ydist,count,xstep,ystep);
 }
-#endif
 
 
 void gr_stepcalc(AES_RENDER_PARAM WORD orgw, WORD orgh, GRECT *pt, WORD *pcx, WORD *pcy,

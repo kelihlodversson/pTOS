@@ -30,30 +30,24 @@
 #include "aesbind.h"
 #include "desksupp.h"
 #include "deskpro.h"
-#if CONF_WITH_LIBAES_DESK
 #include "gemdos.h"
 #include "gem_shelw.h"
-#endif
-#if CONF_WITH_LIBAES_DESK && CONF_WITH_X32_DESKTOP_TEST
+#if CONF_WITH_X32_DESKTOP_TEST
 void desk_test_record(const char *message);
 #endif
 
 
-static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
+static WORD pro_exec(WORD isgraf, char *pcmd, char *ptail)
 {
     WORD ret;
-#if CONF_WITH_LIBAES_DESK
     char directory[MAXPATHLEN];
     WORD drive;
     SHELW request = { 0 };
-#endif
 
     desk_busy_on();
 
-#if CONF_WITH_LIBAES_DESK
     /* do_aopen() has selected the drive and directory according to the
      * application preferences; pass it explicitly to the child. */
-    (void)isover;
     drive = dos_gdrv();
     ret = 0;
     if (drive >= 0 && drive < 26) {
@@ -78,32 +72,17 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
         desk_test_record(message);
     }
 #endif
-#else
-    ret = shel_write(SHW_EXEC, isgraf, isover, pcmd, ptail);
-    if (!ret)
-        desk_busy_off();
-#endif
     return ret;
 }
 
 
-/*
- * run a program via shel_write()
- * when leaving the desktop, deselect the icon & zoom to desktop size.
- * Return TRUE only when the desktop must exit for the launched program.
- */
-WORD pro_run(WORD isgraf, char *cmd, char *tail, WORD wh, WORD curr)
+/* Launch the child and keep the resident desktop running. */
+WORD pro_run(WORD isgraf, char *cmd, char *tail)
 {
-    WORD ret, len;
+    WORD len;
 
     tail[0] = len = strlen(tail+1);
     tail[len+2] = 0x0D;     /* follows the nul byte, just like Atari TOS */
-    ret = pro_exec(isgraf, 1, cmd, tail);
-
-    if (wh != -1 && !CONF_WITH_LIBAES_DESK)
-        do_wopen(FALSE, wh, curr, &G.g_desk);
-
-    if (ret && CONF_WITH_LIBAES_DESK)
-        return FALSE; /* A launched child does not terminate this desktop. */
-    return ret;
+    pro_exec(isgraf, cmd, tail);
+    return FALSE;
 }

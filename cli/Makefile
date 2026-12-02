@@ -63,7 +63,7 @@ ARCH_CFLAGS = -mfloat-abi=hard -mfpu=vfp
 # top-level Makefile's runtests.tos link line (TEST_LDFLAGS).
 LDFLAGS = -Wl,-q -Wl,-Ttext=0 -Wl,-e_start
 # cmdasm.S is m68k assembly (the Line-A trap, which doesn't exist on
-# ARM at all) -- cmdgetwh.c's STANDALONE_CONSOLE branch provides
+# ARM at all). cmdgetwh.c provides
 # getwh()/getht() instead, via Ssystem(S_CONSOLE_DIM, ...).
 OBJECTS = cmdmain.o cmdedit.o cmdexec.o cmdint.o cmdparse.o cmdutil.o cmdgetwh.o version.o
 ifeq ($(CLI_VECTOR_EXEC),1)
@@ -117,7 +117,7 @@ endif
 # for the couple of headers pt/libc doesn't have, e.g. version.h,
 # scancode.h), which would otherwise shadow pt/libc's <string.h> since
 # both provide one.
-CPPFLAGS = -I$(LIBCMINI_INC) -I../include -DUSE_STATIC_INLINES=0 -DSTANDALONE_CONSOLE \
+CPPFLAGS = -I$(LIBCMINI_INC) -I../include -DUSE_STATIC_INLINES=0 \
            -DCLI_VECTOR_EXEC=$(CLI_VECTOR_EXEC) $(CLI_DEFS)
 # -fno-tree-loop-distribute-patterns: matches the kernel's own OTHERFLAGS
 # (see ../Makefile) for the same reason -- GCC can silently rewrite an

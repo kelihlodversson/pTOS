@@ -117,11 +117,7 @@ os_end:
 os_res1:
     .word   C_SYM(main)       // os_res1, reserved
 C_SYM(os_magic):
-#if CONF_WITH_AES
-    .word   C_SYM(ui_mupb)    // os_magic, pointer to GEM's MUPB
-#else
     .word   0           // os_magic, pointer to GEM's MUPB
-#endif
 C_SYM(os_date):
     .word   OS_DATE     // os_date, Date of system build
 C_SYM(os_conf):               // Flag for PAL version + country

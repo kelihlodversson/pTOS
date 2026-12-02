@@ -67,8 +67,8 @@ def check(root=ROOT):
         "undocumented_exports": sorted(functions - expected),
         "missing_exports": sorted(expected - functions),
     }
-    dispatcher = c_code((root / "aes/gemsuper.c").read_text())
-    operations = set(re.findall(r"\bcase\s+([A-Z][A-Z0-9_]*)\s*:", dispatcher))
+    opcode_header = c_code((root / "include/aesopcodes.h").read_text())
+    operations = set(re.findall(r"^\s*#\s*define\s+(\w+)\s+\d+\s*$", opcode_header, re.M))
     aliases = {"GRAF_RUBBOX": "graf_rubberbox"}
     missing = {opcode for opcode in operations if aliases.get(opcode, opcode.lower()) not in rows}
     assert not missing, "unclassified legacy operations: " + ", ".join(sorted(missing))

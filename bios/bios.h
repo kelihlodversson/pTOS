@@ -69,9 +69,6 @@ extern UBYTE _end_os_stram[]; /* end of the RAM used by the OS in ST-RAM */
 extern UBYTE stkbot[]; /* BIOS internal stack */
 extern UBYTE stktop[];
 
-#if CONF_WITH_AES
-extern UBYTE _endgembss[];  /* end of GEM BSS */
-#endif
 
 #if CONF_WITH_STATIC_ALT_RAM
 /* Static Alt-RAM is the area used by static data (BSS and maybe TEXT) */

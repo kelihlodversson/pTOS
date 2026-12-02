@@ -200,7 +200,6 @@ esac
         for preset in ("falcon-aspace", "rpi2"):
             config = self.config(preset)
             config.syms["CONF_WITH_VDI_SCALABLE_FONTS"].set_value("n")
-            config.syms["CONF_EXTERNAL_CLI"].set_value("y")
             mini_preset = "mintelf_defconfig" if preset == "falcon-aspace" else "ptos_arm_defconfig"
             configure_libcmini(mini_preset)
             identities = []

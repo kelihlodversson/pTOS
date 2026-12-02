@@ -10,17 +10,12 @@
  * option any later version.  See doc/license.txt for details.
  */
 #include "cmd.h"
-#if CONF_WITH_NATIVE_ABI && !defined(STANDALONE_CONSOLE)
-#include "tosvars.h"
-#endif
 #include "string.h"
 #include <stdarg.h>
 #include "doprintf.h"
-#ifdef STANDALONE_CONSOLE
 /* the ROM build's sprintf() comes from util/string.c; the standalone
    build has no such thing and needs pt/libc's real one instead */
 #include <stdio.h>
-#endif
 
 typedef struct {
     long cookie;

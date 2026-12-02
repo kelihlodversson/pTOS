@@ -65,25 +65,15 @@ case $config in
             exit 1
         fi
 
-        console_args=()
-        if grep -q '^# CONF_EXTERNAL_CLI is not set$' .config; then
-            console_args+=(--embedded-console)
-            # the built-in EmuCON keeps its static entry path
-            if readelf -l obj/x32/emucon.elf | grep 'INTERP'; then
-                echo 'Embedded EmuCON must retain its static entry path' >&2
-                exit 1
-            fi
-        else
-            readelf -l cli/emucon.tos | grep '/GEMSYS/LIB/X32/LD.SO'
-            readelf -d cli/emucon.tos | grep 'libptos.so'
-        fi
+        readelf -l cli/emucon.tos | grep '/GEMSYS/LIB/X32/LD.SO'
+        readelf -d cli/emucon.tos | grep 'libptos.so'
         rc=0
         rm -rf obj/x32-desktop-runtime obj/x32-desktop-shutdown
-        python3 tests/x32_desktop/run.py --output obj/x32-desktop-runtime "${console_args[@]}" || rc=$?
+        python3 tests/x32_desktop/run.py --output obj/x32-desktop-runtime || rc=$?
         # the shutdown request of the desktop (CONF_WITH_SHUTDOWN)
         if grep -q '^CONF_WITH_SHUTDOWN=y$' .config; then
             python3 tests/x32_desktop/run.py --mode shutdown --output obj/x32-desktop-shutdown \
-                "${console_args[@]}" || rc=$?
+                || rc=$?
         fi
         # what they left, for the artifact, whether they passed or not
         if [ -d obj/x32-desktop-runtime ]; then

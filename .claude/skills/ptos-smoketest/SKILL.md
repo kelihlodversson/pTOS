@@ -34,6 +34,11 @@ description: >-
 
 # pTOS Smoke Testing
 
+For current native targets use `doc/native-targets.txt` and
+`tools/ci-regression.sh`. Flat and ROM-resident GUI examples below apply
+to the archived `last-non-mmu` tree.
+
+
 Verify a built pTOS image boots under an emulator. This is a reference skill:
 every command here has been run and verified against Hatari v2.5.0 (typically
 `/usr/bin/hatari`) on the pTOS tree. Do not rely on the Hatari debugger for
@@ -722,10 +727,8 @@ qemu-system-x86_64 -machine pc -m 256 -cpu qemu64,+pdpe1gb \
 model does not advertise 1 GiB page support, which the physical-memory
 direct map needs -- see the note further down.
 
-The default `pc-x86_64_defconfig` deliberately has `CONF_WITH_AES=n` and
-boots to EmuCON. The headless command above is the right fast boot check for
-that configuration. It captures COM1 output to a log so it can be grepped
-afterward.
+The default PC defconfig boots external EmuCON from the root of the boot
+drive. The serial prompt confirms the ELF shell has started.
 
 ### x86-64 regression tests
 
@@ -744,24 +747,22 @@ cp -R test-dir/. esp/
 
 ### GOP desktop smoke test
 
-The EFI GOP framebuffer supports an AES/EmuDesk build. Start with the PC
-defconfig, then enable **AES -> Include the AES and the EmuDesk desktop** in
-`make menuconfig` before building. Use a graphical QEMU display instead of
-`-display none`:
+Build the external desktop preset and stage its ELF applications and shared
+libraries on a partitioned FAT disk. QEMU boots the EFI image from this disk.
 
 ```sh
-make pc-x86_64_defconfig
-make menuconfig
-make
+make pc-x86_64-desktop_defconfig && make
 mkdir -p esp/EFI/BOOT
 cp pc-x86_64.efi esp/EFI/BOOT/BOOTX64.EFI
-cp cli/emucon.tos esp/EMUCON.TOS   # EmuCON is a program (CONF_EXTERNAL_CLI)
+cp cli/emucon.tos esp/EMUCON.TOS
+cp emudesk.prg esp/EMUDESK.PRG
+cp -R obj/ldso/runtime/GEMSYS esp/
+tools/mkhdisk.sh desktop.img 33554432 esp/*
 cp /usr/share/OVMF/OVMF_VARS_4M.fd .
 qemu-system-x86_64 -machine pc -m 256 -cpu qemu64,+pdpe1gb \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=OVMF_VARS_4M.fd \
-  -drive format=raw,file=fat:rw:esp \
-  -serial file:/tmp/pc-x86_64.log -display gtk
+  -drive format=raw,file=desktop.img -serial file:/tmp/pc-x86_64.log -display gtk
 ```
 
 **Pass signal:** after the firmware screen, the pTOS GEM desktop renders in
@@ -870,7 +871,7 @@ but with `-machine pc` this normally is not needed.
 | `pc-x86_64.efi` passed to `-bios`/`-kernel` | Not a flat binary or ELF like every other pTOS image — it's a PE32+ EFI application; boot it via OVMF + a FAT ESP directory instead, see the x86-64 UEFI section above |
 | x86-64 UEFI run fails immediately, or `/usr/share/OVMF/OVMF_VARS_4M.fd` errors on open | That file is root-owned on a normal install; `cp` it to a writable local file first and point `-drive if=pflash,...,file=` at the copy, not the package's own file |
 | x86-64 UEFI boot log repeats the same `pTOS x86-64: ...` lines | A triple fault (bad page table, ABI/stack bug) makes OVMF silently reset and retry — `grep -c 'EFI entry reached' <log>` must be 1, not more |
-| Expecting a desktop from `pc-x86_64_defconfig` | The defconfig deliberately sets `CONF_WITH_AES=n`; enable **AES -> Include the AES and the EmuDesk desktop** in `make menuconfig`, rebuild, and use a graphical QEMU display |
+| Expecting a desktop from `pc-x86_64_defconfig` | Use `pc-x86_64-desktop_defconfig` and install the ELF desktop, shell and GEMSYS tree as described above. |
 | Expecting OVMF firmware messages on `-serial` before pTOS's own output | The Debian/Ubuntu `ovmf` package is a release build with no serial debug log; an empty serial log up to the point pTOS's own lines start is normal, not a hang |
 
 ## Amiga: Amiberry (the WinUAE core), headless

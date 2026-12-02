@@ -13,12 +13,7 @@
 #include "gemfmalt.h"
 #include "gem_rsc.h"
 #include "rectfunc.h"
-#ifdef AES_ALERT_BINDINGS
 #include AES_ALERT_BINDINGS
-#else
-#include "gemgsxif.h"
-#define ALERT_3D CONF_WITH_3D_OBJECTS
-#endif
 
 /* TOS standard form_alert() maximum values */
 #define TOS_MAX_LINELEN 32

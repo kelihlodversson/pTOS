@@ -31,9 +31,10 @@ for preset in presets:
     config = load(preset)
     on = lambda name: enabled(config, name)
     assert on('CONF_WITH_USER_ASPACE'), preset
+    assert on('CONF_WITH_CLI') and on('CONF_WITH_ELF_LOADER'), preset
+    assert 'CONF_WITH_AES' not in config.syms and 'CONF_EXTERNAL_CLI' not in config.syms
     if not on('ARCH_X86_64'):
         assert on('CONF_WITH_PROCESS_ASPACES') and on('CONF_WITH_HIGHER_HALF'), preset
-        assert on('CONF_EXTERNAL_CLI') and not on('CONF_WITH_AES'), preset
     if on('ARCH_ARM'):
         assert on('CONF_WITH_ARM_PMMU'), preset
     if on('MACHINE_VIRT_M68K'):
@@ -80,12 +81,12 @@ with tempfile.TemporaryDirectory() as temp:
         assert 'MACHINE_FIREBEE=y' in old.read_text() and not any(p.exists() for p in files)
 
 config = load('configs/virt-m68k-aspace_defconfig')
-# The native m68k SDK can supply the boot shell for either loader alone.
+# The boot shell is ELF. A PRG-only kernel can still launch classic applications.
 config.syms['CONF_WITH_PRG_LOADER'].set_value(0)
-assert enabled(config, 'CONF_EXTERNAL_CLI')
+assert enabled(config, 'CONF_WITH_CLI')
 config.syms['CONF_WITH_PRG_LOADER'].set_value(2)
 config.syms['CONF_WITH_ELF_LOADER'].set_value(0)
-assert enabled(config, 'CONF_EXTERNAL_CLI')
+assert not enabled(config, 'CONF_WITH_CLI')
 expect(config, ELF_LOADER=False, PRG_LOADER=True, EXEC_REPLACE=True,
        FORK=True, PREEMPTION=True)
 config.syms['CONF_WITH_PRG_LOADER'].set_value(0)

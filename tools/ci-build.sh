@@ -21,7 +21,7 @@ tools/check-kernel-apps.sh
 # The names of the products depend on the configuration, so take whatever the
 # build produced rather than guessing: the images (kernel.img, kernel7.img,
 # ... on the Raspberry Pi), the symbols, the map, and EmuCON and EmuDesk, the
-# programs CONF_EXTERNAL_CLI and CONF_EXTERNAL_DESK load from the boot drive.
+# programs CONF_WITH_CLI and CONF_EXTERNAL_DESK load from the boot drive.
 mkdir -p "products/$config"
 for product in *.img *.prg *.st *.s19 *.stc *.rom *.adf *.sym \
                emutos.elf emutos.map cli/emucon.tos emudesk.prg; do

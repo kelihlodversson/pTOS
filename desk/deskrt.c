@@ -16,7 +16,6 @@
 
 #include "emutos.h"
 
-#if CONF_EXTERNAL_DESK
 
 #include "obdefs.h"
 #include "aesdefs.h"
@@ -236,7 +235,7 @@ UBYTE desk_bootflags(void)
 
 BOOL desk_rez_changeable(void)
 {
-    return !CONF_WITH_LIBAES_DESK && info.rez_changeable != 0;
+    return FALSE;
 }
 
 BOOL desk_has_alt_ram(void)
@@ -276,7 +275,7 @@ void desk_set_cache(WORD enable)
 
 BOOL desk_can_shutdown(void)
 {
-#if CONF_WITH_LIBAES_DESK && !CONF_WITH_GEMDOS_SHUTDOWN
+#if !CONF_WITH_GEMDOS_SHUTDOWN
     return FALSE;
 #else
     return info.can_shutdown != 0;
@@ -525,5 +524,3 @@ void bb_screen(WORD scsx, WORD scsy, WORD scdx, WORD scdy, WORD scw, WORD sch)
     desk_vdi(109, 4, 1, 0);                  /* vro_cpyfm() */
     graf_mouse(M_ON, NULL);
 }
-
-#endif /* CONF_EXTERNAL_DESK */

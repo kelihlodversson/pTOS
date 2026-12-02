@@ -62,11 +62,7 @@ os_end:
 os_res1:
     .word   C_SYM(main)
 C_SYM(os_magic):
-#if CONF_WITH_AES
-    .word   C_SYM(ui_mupb)
-#else
     .word   0
-#endif
 C_SYM(os_date):
     .word   OS_DATE
 C_SYM(os_conf):

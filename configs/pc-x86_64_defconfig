@@ -21,4 +21,3 @@ CONF_WITH_LINEA=n
 # Keep the baseline on EmuCON. pc-x86_64-desktop_defconfig selects the
 # cooperative AES and loads EmuDesk as a separate ring-3 x32 executable.
 # CONF_WITH_CLI remains at its default (y).
-CONF_WITH_AES=n

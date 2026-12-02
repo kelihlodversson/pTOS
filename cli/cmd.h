@@ -9,16 +9,6 @@
  * This file is distributed under the GPL, version 2 or at your
  * option any later version.  See doc/license.txt for details.
  */
-#ifndef STANDALONE_CONSOLE
- #include "config.h"
- #include <nls.h>
- #include <portab.h>
- #include <sysconf.h>
- /* the ROM build shares cli/ across every machine, so gate resolution
-    switching on the Atari video hardware actually configured in */
- #define CLI_WITH_RESOLUTION    CONF_WITH_ATARI_VIDEO
- #define CLI_WITH_TT_RESOLUTION CONF_WITH_TT_SHIFTER
-#else
  /* config.h */
  #define CONF_ATARI_HARDWARE    1
  #define CONF_WITH_TT_SHIFTER   1
@@ -90,7 +80,6 @@
  #endif
  /* normally from portab.h, which this build doesn't include */
  #define FALLTHROUGH do { } while (0)
-#endif
 
 #ifndef CLI_VECTOR_EXEC
 #define CLI_VECTOR_EXEC 0
@@ -106,7 +95,6 @@
  * build uses the shared portable dispatchers that already work on both
  * m68k and ARM.
  */
-#ifdef STANDALONE_CONSOLE
 #include <mint/osbind.h>
 #include <string.h>     /* strlen(), strcpy(), memcpy(), memset(), strncasecmp() */
 #include <ctype.h>      /* toupper() */
@@ -122,100 +110,6 @@
     ((void)trap_14_wllww((short)(0x05),(long)(lscrn),(long)(pscrn), \
                           (short)(rez),(short)(height)))
 
-#else /* ROM build: use the shared portable trap dispatchers */
-#include "asm.h"        /* trap1()/trap1_v()/trap1_w()/..., trap1_pexec() */
-#include "biosbind.h"   /* Bconstat(), Bconin(), Bconout() */
-#include "xbiosbind.h"  /* Setscreen(), Cursconf(), Kbrate() */
-
-/* xbiosbind.h declares Supexec void (marked "??? void") but EmuCON reads
-   the called function's return value.  Use xbios_l_lll with two harmless
-   padding arguments so we get the long return value back.              */
-#undef Supexec
-static __inline__ long cli_supexec_(long a)
-{
-    return xbios_l_lll(38, a, 0L, 0L);
-}
-#define Supexec(a) cli_supexec_((long)(a))
-
-#ifndef __m68k__
-/*
- * TRAP1_W(x): the historically-(WORD)-cast slots below need to stay
- * genuinely WORD-sized (16-bit) on m68k, not widen to `long` -- see
- * bdosbind.h's own TRAP1_ARG comment for why: m68k's trap1() does no
- * argument marshaling of its own, so the real GEMDOS trap handler reads
- * each argument back off the stack frame the *caller's* variadic call
- * built, at whatever width each argument's own C expression promoted
- * to. Several GEMDOS opcodes have genuinely WORD-sized slots in their
- * real ABI, matching an uncast WORD argument's promotion under m68k's
- * `-mshort` `int` -- casting those to `long` (32-bit) would widen the
- * slot and misalign every argument after it in the trap frame. Only
- * x86-64 needs (and gets) the `long` widening, for the same sign-
- * extension reason bdosbind.h's TRAP1_ARG does. The already-(LONG)-cast
- * `jmp_gemdos_l` slot below is unaffected either way (LONG and long are
- * the same width on every arch but x86-64, where `long` is exactly the
- * fix needed) and so stays a plain, unconditional `(long)`. (void *)
- * casts are already full pointer width and need no change.
- */
-#if defined(__x86_64__)
-#define TRAP1_W(x) ((long)(x))
-#else
-#define TRAP1_W(x) ((WORD)(x))
-#endif
-
-#define jmp_gemdos_v(a)         trap1((int)(a))
-#define jmp_gemdos_w(a,b)       trap1((int)(a),TRAP1_W(b))
-#define jmp_gemdos_l(a,b)       trap1((int)(a),(long)(b))
-#define jmp_gemdos_p(a,b)       trap1((int)(a),(void*)(b))
-#define jmp_gemdos_ww(a,b,c)    trap1((int)(a),TRAP1_W(b),TRAP1_W(c))
-#define jmp_gemdos_pw(a,b,c)    trap1((int)(a),(void *)(b),TRAP1_W(c))
-#define jmp_gemdos_wlp(a,b,c,d) trap1((int)(a),TRAP1_W(b),(long)(c),(void *)(d))
-#define jmp_gemdos_wpp(a,b,c,d) trap1((int)(a),TRAP1_W(b),(void *)(c),(void *)(d))
-#define jmp_gemdos_pww(a,b,c,d) trap1((int)(a),(void *)(b),TRAP1_W(c),TRAP1_W(d))
-#else
-/* m68k: a variadic trap1() call would push every argument as a
- * promoted 32-bit int now that -mshort is gone (#300); use the typed
- * trap1_v()/trap1_w()/... primitives from asm.h instead, which push
- * each argument at the width GEMDOS actually expects. */
-#define jmp_gemdos_v(a)         trap1_v((int)(a))
-#define jmp_gemdos_w(a,b)       trap1_w((int)(a),(WORD)(b))
-#define jmp_gemdos_l(a,b)       trap1_wl((int)(a),(LONG)(b))
-#define jmp_gemdos_p(a,b)       trap1_wl((int)(a),(void*)(b))
-#define jmp_gemdos_ww(a,b,c)    trap1_ww((int)(a),(WORD)(b),(WORD)(c))
-#define jmp_gemdos_pw(a,b,c)    trap1_wlw((int)(a),(void *)(b),(WORD)(c))
-#define jmp_gemdos_wlp(a,b,c,d) trap1_wwll((int)(a),(WORD)(b),(LONG)(c),(void *)(d))
-#define jmp_gemdos_wpp(a,b,c,d) trap1_wwll((int)(a),(WORD)(b),(void *)(c),(void *)(d))
-#define jmp_gemdos_pww(a,b,c,d) trap1_wlww((int)(a),(void *)(b),(WORD)(c),(WORD)(d))
-#endif
-/* Pexec needs the 5-argument form; trap1_pexec handles the extra argument */
-#define jmp_gemdos_wppp(a,b,c,d,e) \
-    trap1_pexec((short)(b),(const char *)(c),(const char *)(d),(const char *)(e))
-
-#define Dsetdrv(a)          jmp_gemdos_w(0x0e,a)
-#define Dgetdrv()           jmp_gemdos_v(0x19)
-#define Fgetdta()           jmp_gemdos_v(0x2f)
-#define Sversion()          jmp_gemdos_v(0x30)
-#define Dfree(a,b)          jmp_gemdos_pw(0x36,a,b)
-#define Dcreate(a)          jmp_gemdos_p(0x39,a)
-#define Ddelete(a)          jmp_gemdos_p(0x3a,a)
-#define Dsetpath(a)         jmp_gemdos_p(0x3b,a)
-#define Fcreate(a,b)        jmp_gemdos_pw(0x3c,a,b)
-#define Fopen(a,b)          jmp_gemdos_pw(0x3d,a,b)
-#define Fclose(a)           jmp_gemdos_w(0x3e,a)
-#define Fread(a,b,c)        jmp_gemdos_wlp(0x3f,a,b,c)
-#define Fwrite(a,b,c)       jmp_gemdos_wlp(0x40,a,b,c)
-#define Fdelete(a)          jmp_gemdos_p(0x41,a)
-#define Fattrib(a,b,c)      jmp_gemdos_pww(0x43,a,b,c)
-#define Fdup(a)             jmp_gemdos_w(0x45,a)
-#define Fforce(a,b)         jmp_gemdos_ww(0x46,a,b)
-#define Dgetpath(a,b)       jmp_gemdos_pw(0x47,a,b)
-#define Malloc(a)           jmp_gemdos_l(0x48,a)
-#define Mfree(a)            jmp_gemdos_p(0x49,a)
-#define Pexec(a,b,c,d)      jmp_gemdos_wppp(0x4b,a,b,c,d)
-#define Fsfirst(a,b)        jmp_gemdos_pw(0x4e,a,b)
-#define Fsnext()            jmp_gemdos_v(0x4f)
-#define Frename(a,b,c)      jmp_gemdos_wpp(0x56,a,b,c)
-
-#endif /* STANDALONE_CONSOLE */
 
 
 #define CLI_ARM_BUILTIN_EXEC 0
@@ -351,8 +245,7 @@ extern WORD current_res, requested_res;
 #if CLI_VECTOR_EXEC
 extern char **environ;
 #else
-extern char *environment;              /* from cmdasm.S, or cmdmain.c's
-                                           main() for STANDALONE_CONSOLE */
+extern char *environment;              /* environment for classic command tails */
 #endif
 
 /*

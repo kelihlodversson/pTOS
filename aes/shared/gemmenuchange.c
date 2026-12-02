@@ -4,17 +4,7 @@
 #include "aescontext.h"
 #include "emutos.h"
 #include "obdefs.h"
-#ifdef AES_MENU_BINDINGS
 #include AES_MENU_BINDINGS
-#else
-#include "aesext.h"
-#include "struct.h"
-#include "aesvars.h"
-#include "gemgsxif.h"
-#include "gemoblib.h"
-#include "gemmnlib.h"
-#define MENU_APPLY(tree,item,state,draw) (ob_change(tree,item,state,draw), TRUE)
-#endif
 
 /*
  *  Routine to change the state of a particular object.  The change in

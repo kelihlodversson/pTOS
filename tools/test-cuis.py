@@ -48,34 +48,26 @@ config = kconfiglib.Kconfig(warn_to_stderr=False)
 config.load_config("configs/pc-x86_64-desktop-tests_defconfig")
 config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
 config.syms["CONF_WITH_LIBAES"].set_value(2)
-config.syms["CONF_WITH_AES"].set_value(0)
-for name in ("CONF_WITH_LIBAES_DESK", "CONF_WITH_DYNAMIC_DESK", "CONF_WITH_READ_INF",
+for name in ("CONF_WITH_READ_INF",
              "CONF_WITH_WINDOW_ICONS", "CONF_WITH_BACKGROUNDS", "CONF_WITH_COLOUR_ICONS",
              "CONF_WITH_3D_OBJECTS", "CONF_WITH_PORTABLE_RSC_LOAD", "CONF_WITH_X32_DESKTOP_TEST"):
     assert config.syms[name].str_value == "y", name
-assert config.syms["AES_STACK_SIZE"].str_value == ""
-assert config.syms["CONF_WITH_LOADABLE_CURSORS"].str_value == "n"
-assert config.syms["CONF_WITH_LEGACY_RSC_LOAD"].str_value == "n"
+assert all(name not in config.syms for name in
+           ("AES_STACK_SIZE", "CONF_WITH_LOADABLE_CURSORS", "CONF_WITH_LEGACY_RSC_LOAD"))
 config.syms["CONF_EXTERNAL_DESK"].set_value(0)
-assert config.syms["CONF_WITH_LIBAES_DESK"].str_value == "n"
-assert config.syms["CONF_WITH_DYNAMIC_DESK"].str_value == "n"
 config.syms["CONF_EXTERNAL_DESK"].set_value(2)
 config.syms["CONF_WITH_X32_VDI"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 config.syms["CONF_WITH_X32_VDI"].set_value(2)
-assert config.syms["CONF_WITH_LIBAES_DESK"].str_value == "y"
 config.syms["CONF_WITH_LIBAES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 assert config.syms["CONF_WITH_READ_INF"].str_value == "n"
-assert config.syms["CONF_WITH_LIBAES_DESK"].str_value == "n"
 
 config = kconfiglib.Kconfig(warn_to_stderr=False)
 config.load_config("configs/pc-x86_64-desktop_defconfig")
-for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_LIBAES_DESK",
-             "CONF_WITH_DYNAMIC_DESK", "CONF_WITH_X32_VDI"):
+for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_X32_VDI"):
     assert config.syms[name].str_value == "y", name
-for name in ("CONF_WITH_AES", "CONF_WITH_X86_64_MEMTEST"):
-    assert config.syms[name].str_value == "n", name
+assert config.syms["CONF_WITH_X86_64_MEMTEST"].str_value == "n"
 
 # Headless address-space presets expose the same native process profile.
 for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
@@ -91,10 +83,8 @@ for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
 for preset in ("virt-arm-aspace", "virt-m68k-aspace", "falcon-aspace", "amiga-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")
-    config.syms["CONF_WITH_AES"].set_value(2)
-    for name in ("CONF_WITH_PROCESS_ASPACES", "CONF_WITH_USER_ASPACE", "CONF_WITH_CLI", "CONF_EXTERNAL_CLI"):
+    for name in ("CONF_WITH_PROCESS_ASPACES", "CONF_WITH_USER_ASPACE", "CONF_WITH_CLI"):
         assert config.syms[name].str_value == "y", (preset, name)
-    assert config.syms["CONF_WITH_AES"].str_value == "n", preset
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n", preset
 
 with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
@@ -125,13 +115,6 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     subprocess.run([str(work / "format-context")], check=True)
     subprocess.run([sys.executable, "tools/test-libaes-state.py"], check=True)
 
-    for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
-        rejected = kconfiglib.Kconfig(warn_to_stderr=False)
-        rejected.load_config("configs/" + preset + "_defconfig")
-        rejected.syms["CONF_WITH_USER_ASPACE"].set_value(2)
-        rejected.syms["CONF_WITH_AES"].set_value(2)
-        if rejected.syms["CONF_WITH_USER_ASPACE"].str_value == "y":
-            assert rejected.syms["CONF_WITH_AES"].str_value == "n", preset
     geometry = shlex.split(os.environ.get("HOSTCC", "cc"))
     geometry += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-I" + temp,
                  "-Iinclude", "-Iaes", "-Iaes/shared", "tests/cuis/graph_geometry.c",

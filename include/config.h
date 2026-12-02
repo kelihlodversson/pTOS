@@ -28,20 +28,6 @@
 #include "autoconf.h"
 
 /*
- * Value written at the bottom of the desktop stack to detect overflows.
- */
-#if CONF_DEBUG_DESK_STACK
-#define STACK_MARKER 0xdeadbeef
-#endif
-
-/*
- * Path to the user cursor file.
- */
-#if CONF_WITH_LOADABLE_CURSORS
-#define CURSOR_RSC_NAME "A:\\EMUCURS.RSC"
-#endif
-
-/*
  * CONF_WITH_NATIVE_ABI (Kconfig.machine, follows the architecture): whether
  * this target's own C calling convention already matches the
  * classic, frozen TOS vector ABI (bios/classicvec.h's CLASSIC_ENTRY()):

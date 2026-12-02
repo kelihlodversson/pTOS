@@ -88,7 +88,7 @@ __pycache__/
 /task-*-report.md
 /tests/*/*.tos
 
-# EmuCON as a program (CONF_EXTERNAL_CLI)
+# EmuCON as a program (CONF_WITH_CLI)
 /emucon.tos
 /runvec.tos
 /pwroffv.tos
