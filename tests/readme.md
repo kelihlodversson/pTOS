@@ -107,12 +107,10 @@ hatari --tos ptos512k.img --machine ste --memsize 4 --sound off \
 ```
 
 CI runs the suite on nine machines (the `regression` job in
-`.github/workflows/build.yml`: virt-arm, virt-m68k, virt-m68k with
-`-mfastcall`, virt-m68k-mmu, virt-m68k-aspace, virt-arm-aspace, raspi2b-aspace, pc-x86_64 and raspi2b) with `tools/run-regression-tests.sh
-<virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace|raspi2b-aspace|pc-x86_64|raspi2b>`, which also works locally once the matching
-configuration (`virt-arm-cli`, `virt-m68k-cli-elf` (the m68k ELF loader is an option, and three suites need it), `virt-m68k-mmu` (the same with the higher-half kernel, on a 68040), `virt-m68k-aspace` (and `virt-arm-aspace`, `rpi2-aspace`: every process in an address space of its own; the suites that look at isolation are gated on `TEST_WITH_USER_ASPACE`), `pc-x86_64-desktop` or `rpi2` (the Pi 2, whose console is on the UART as well: its desktop starts the suite from `emudesk.inf`, so there are no shutdown checks)) is built and
-`make test-dir` has run. The virt machines are the `-cli` configurations so
-that they boot to EmuCON, where the script types `runtests.tos` into the
+`.github/workflows/build.yml`: virtual ARM and m68k, Raspberry Pi 2 and x32). After building
+the matching kernel and running `make test-dir`, run
+`tools/run-regression-tests.sh <virt-arm|virt-m68k-aspace|raspi2b|raspi2b-aspace|pc-x86_64>`.
+The ARM and m68k machines start the suite through the external EmuCON
 serial console; the script ends QEMU when the harness has printed its
 verdict and fails unless that is `All tests passed.` After a pass it starts
 `poweroff.tos` (`Shutdown(SHUT_POWER)`, doc/shutdown.txt) and expects QEMU to

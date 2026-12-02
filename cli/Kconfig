@@ -10,19 +10,18 @@
 menu "EmuCON command line"
 
 config CONF_WITH_CLI
-	bool "Include the built-in EmuCON command interpreter"
-	default n if TARGET_192
+	bool "Include the EmuCON command interpreter"
+	depends on ARCH_X86_64 || ((ARCH_ARM || BUILD_TOOLCHAIN_PTOS || BUILD_TOOLCHAIN_ELF) && CONF_WITH_ELF_LOADER) || (ARCH_M68K && !BUILD_TOOLCHAIN_ELF && CONF_WITH_PRG_LOADER)
 	default y
 	help
-	  EmuCON is a small command line interpreter built into the image.
-	  It is reachable from the desktop, and is started directly when the
-	  AES is not included.
+	  Start the EmuCON command interpreter when booting to the console.
+	  Disable this option for a headless kernel.
 
 config CONF_EXTERNAL_CLI
-	bool "Load EmuCON from the boot drive instead of linking it in"
-	depends on CONF_WITH_CLI && !ARCH_COLDFIRE
-	depends on ((ARCH_ARM || ARCH_X86_64 || BUILD_TOOLCHAIN_ELF) && CONF_WITH_ELF_LOADER) || (ARCH_M68K && !BUILD_TOOLCHAIN_ELF && CONF_WITH_PRG_LOADER)
-	default y if TARGET_RPI_KERNEL || TARGET_VIRT_ARM_KERNEL || TARGET_VIRT_M68K_KERNEL || TARGET_PC_X86_64_EFI
+	bool "Load EmuCON from the boot drive instead of linking it in" if ARCH_X86_64
+	depends on CONF_WITH_CLI
+	depends on !ARCH_X86_64 || CONF_WITH_ELF_LOADER
+	default y
 	help
 	  Build EmuCON as an ordinary program, emucon.tos, and leave it out
 	  of the kernel image.  The kernel starts it with Pexec() from the
@@ -35,16 +34,13 @@ config CONF_EXTERNAL_CLI
 	  environment.  It has to be on the boot drive: "make test-dir",
 	  "make test-hd" and the Raspberry Pi archives put it there.
 
-	  Needs the loader of the program's format: ELF on ARM, x86-64 and
-	  with the bare m68k-elf toolchain (which makes ELF files, so it
-	  needs CONF_WITH_ELF_LOADER), PRG with the other m68k toolchains.
-	  Not offered for ColdFire, which the standalone build does not
-	  support (its Line-A calls differ).
+	  ARM and x86-64 use ELF. On m68k, the pTOS SDK builds an ELF shell
+	  whenever the ELF loader is enabled and a PRG for a PRG-only kernel.
+	  The bare m68k-elf toolchain requires the ELF loader. The legacy
+	  MiNT toolchain requires the PRG loader.
 
-	  On by default for the images that are loaded into RAM from a disk
-	  (Raspberry Pi, virt-arm, virt-m68k, x86-64).  On x86-64 the program
-	  is the x32 EmuCON (see the top level Makefile), which runs as an
-	  ordinary ring-3 process; without this option the image embeds it.
+	  ARM and m68k load the shell from disk for both RAM and ROM kernels.
+	  On x86-64, EmuCON runs as an ordinary ring-3 process in both modes.
 
 config CONF_WITH_DYNAMIC_CLI
 	bool

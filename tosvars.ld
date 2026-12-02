@@ -140,14 +140,6 @@ TOSVAR(warm_magic, 0x6fc);       /* set to WARM_MAGIC if next boot must not */
                                 /* be considered as a first boot (reset) */
 #endif
 
-#if CONF_WITH_68030_PMMU
-/*
- * This is where the 68030 PMMU tree is built.
- * Unless you really understand the implications, don't change this value!
- */
-TOSVAR(pmmutree, 0x700);         /* for pmmu tree on 68030 */
-ASSERT((ABSOLUTE(C_SYM(pmmutree)) & 0xf) == 0, "error: bad _pmmutree alignment");
-#endif
 #endif /* ARCH_M68K */
 
 /*

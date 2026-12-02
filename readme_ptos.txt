@@ -8,6 +8,7 @@ hardware, and test status, see:
 
 doc/ptos.txt
 doc/status.txt
+doc/native-targets.txt
 
 pTOS would not be possible without the substantial work of the EmuTOS
 contributors.  pTOS is independently maintained: bugs in this build are the

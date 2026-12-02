@@ -45,7 +45,7 @@ esac
 ''')
         cc.chmod(0o755)
 
-    def config(self, preset="atari192"):
+    def config(self, preset="falcon-aspace"):
         config = kconfiglib.Kconfig(str(ROOT / "Kconfig"), warn_to_stderr=False)
         config.load_config(str(ROOT / "configs" / (preset + "_defconfig")))
         return config
@@ -197,11 +197,11 @@ esac
                                 "CROSSPREFIX=m68k-unknown-ptos-prgelf-"],
                                env=env, check=True, stdout=subprocess.DEVNULL)
 
-        for preset in ("atari512", "rpi2"):
+        for preset in ("falcon-aspace", "rpi2"):
             config = self.config(preset)
             config.syms["CONF_WITH_VDI_SCALABLE_FONTS"].set_value("n")
             config.syms["CONF_EXTERNAL_CLI"].set_value("y")
-            mini_preset = "mintelf_defconfig" if preset == "atari512" else "ptos_arm_defconfig"
+            mini_preset = "mintelf_defconfig" if preset == "falcon-aspace" else "ptos_arm_defconfig"
             configure_libcmini(mini_preset)
             identities = []
             for enabled in ("y", "n"):
@@ -222,13 +222,13 @@ esac
                         commands = [shlex.split(line) for line in output.splitlines()
                                     if " -c " in line]
                         self.assertEqual(len(commands), 2, output)
-                        expected = int(preset == "atari512" and enabled == "y")
+                        expected = int(preset == "falcon-aspace" and enabled == "y")
                         for command in commands:
                             self.assertEqual(command.count("-mlra"), expected, command)
                             # Do not leak kernel CPU/ABI flags into userland.
                             self.assertNotIn("-mshort", command)
                             self.assertNotIn("-m68020", command)
-                        if preset == "atari512":
+                        if preset == "falcon-aspace":
                             self.assertIn("-Wa,--register-prefix-optional", commands[1])
                         else:
                             for command in commands:
@@ -238,7 +238,7 @@ esac
                             identities.append(next(line for line in output.splitlines()
                                                    if line.startswith("libcmini-id=")))
             self.assertEqual(len(identities), 2)
-            if preset == "atari512":
+            if preset == "falcon-aspace":
                 self.assertNotEqual(*identities)
             else:
                 self.assertEqual(*identities)

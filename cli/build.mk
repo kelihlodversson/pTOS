@@ -9,8 +9,4 @@ ifdef ARCH_X86_64
 ifneq ($(CONF_EXTERNAL_CLI),y)
 obj-y += emucon_image.o
 endif
-else ifneq ($(CONF_EXTERNAL_CLI),y)
-# (with CONF_EXTERNAL_CLI, EmuCON is the program emucon.tos: top level Makefile)
-obj-y += cmdasm.o cmdmain.o cmdedit.o cmdexec.o cmdint.o cmdparse.o cmdutil.o
-obj-$(ARCH_ARM) += cmdgetwh.o
 endif

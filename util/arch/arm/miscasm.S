@@ -50,14 +50,3 @@ C_SYM(trap1_pexec):
 C_SYM(arm_kernel_exec_return):
 #endif
         pop {r4, pc}
-
-#if CONF_WITH_ARM_SHARED_EXEC
-#include "pexecve.h"
-        .globl C_SYM(trap1_pexecve)
-C_SYM(trap1_pexecve):
-        push {r0-r4, lr}
-        pop {r1-r4}
-        ldr r0, =GEMDOS_PEXECVE
-        svc 1
-        pop {r4, pc}
-#endif

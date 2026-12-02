@@ -2,17 +2,14 @@
 #
 # run-regression-tests.sh - run the regression suite under QEMU
 #
-# Usage: run-regression-tests.sh <virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace|pc-x86_64|raspi2b|raspi2b-aspace> [timeout-seconds]
+# Usage: run-regression-tests.sh <virt-arm|virt-m68k-aspace|pc-x86_64|raspi2b|raspi2b-aspace> [timeout-seconds]
 #
 # Expects the matching configuration to be built and `make test-dir` to have
 # collected test programs into test-dir/. CI uses raw FAT disk images
 # (dosfstools and mtools) for unlink lifetime and shutdown checks. The virt
 # and Pi boards also support QEMU vvfat for local runs:
 #
-#   virt-arm     virt-arm-cli_defconfig       virt-arm.elf    qemu-system-arm
-#   virt-m68k    virt-m68k-cli-elf_defconfig  virt-m68k.elf   qemu-system-m68k
-#   virt-m68k-mmu  virt-m68k-mmu_defconfig    virt-m68k.elf   qemu-system-m68k -cpu m68040
-#                (the higher-half kernel with the MMU on)
+#   virt-arm     virt-arm-aspace_defconfig       virt-arm.elf    qemu-system-arm
 #   virt-m68k-aspace  virt-m68k-aspace_defconfig  virt-m68k.elf  qemu-system-m68k -cpu m68040
 #                (the same, every process in an address space of its own)
 #   pc-x86_64    pc-x86_64-desktop_defconfig  pc-x86_64.efi   qemu-system-x86_64 + OVMF
@@ -58,7 +55,6 @@ results=$work/results       # "name|PASS" or "name|FAIL" per line, in order
 logs=$work/logs             # the console logs, in order
 autorun=false
 vector_autorun=false
-[ "$machine" != raspi2b ] || autorun=true
 if [ "$machine" = pc-x86_64 ] && grep -q '^#define CONF_EXTERNAL_DESK 1' "$top/obj/autoconf.h"; then
     autorun=true
     if grep -q '^#define CONF_WITH_LIBAES 1' "$top/obj/autoconf.h"; then
@@ -335,15 +331,12 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         ;;
     esac
     case $machine in
-    virt-arm | virt-m68k | virt-m68k-mmu | virt-m68k-aspace)
+    virt-arm | virt-m68k-aspace)
         if [ "$machine" = virt-arm ]; then
             set -- qemu-system-arm -M virt,highmem=off -cpu cortex-a7 -m 128 \
                 -kernel "$top/virt-arm.elf"
-        elif [ "$machine" = virt-m68k-mmu ] || [ "$machine" = virt-m68k-aspace ]; then
-            set -- qemu-system-m68k -M virt -cpu m68040 -m 128 \
-                -kernel "$top/virt-m68k.elf"
         else
-            set -- qemu-system-m68k -M virt -cpu m68020 -m 128 \
+            set -- qemu-system-m68k -M virt -cpu m68040 -m 128 \
                 -kernel "$top/virt-m68k.elf"
         fi
         if [ -n "${QEMU_DATA_DIR:-}" ]; then
@@ -396,7 +389,7 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         type_line 'C:'
         sleep 2
         ;;
-    raspi2b-aspace)
+    raspi2b | raspi2b-aspace)
         # EmuCON on the UART (rpi2-aspace_defconfig), its programs in address spaces of
         # their own; the SD card as below
         rm -f "$work/in"
@@ -411,15 +404,6 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         sleep 2
         type_line 'C:'
         sleep 2
-        ;;
-    raspi2b)
-        # the desktop, with the console on the UART too (rpi2_defconfig);
-        # emudesk.inf's autorun line starts runtests.tos, whose output is the log.
-        qemu-system-arm -M raspi2b -bios "$top/kernel7.img" \
-            -drive "$sd" \
-            -d guest_errors -serial file:"$log" -display none -monitor none \
-            >"${log%.log}.qemu" 2>&1 &
-        qemu_pid=$!
         ;;
     pc-x86_64)
         mkdir -p "$disk/EFI/BOOT"
@@ -457,7 +441,7 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         fi
         ;;
     *)
-        echo "usage: $0 <virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace|pc-x86_64|raspi2b|raspi2b-aspace> [timeout-seconds]" >&2
+        echo "usage: $0 <virt-arm|virt-m68k-aspace|pc-x86_64|raspi2b|raspi2b-aspace> [timeout-seconds]" >&2
         exit 2
         ;;
     esac
@@ -994,7 +978,7 @@ fi
 
 # Native initial-entry marker: independent of the older machine-case matrix.
 case $machine in
-virt-arm|virt-m68k-aspace|virt-m68k-mmu|raspi2b-aspace)
+virt-arm|virt-m68k-aspace|raspi2b-aspace)
     if grep -q '^#define CONF_WITH_MULTITHREADING 1' "$top/obj/autoconf.h"; then
         if ! grep -aq 'native clone first-instruction state: PASS' "$suite_log"; then
             record "native clone initial register state" FAIL "first-instruction probe did not pass"
@@ -1010,7 +994,7 @@ if grep -qx '#define CONF_WITH_XFS 1' "$top/obj/autoconf.h" &&
 fi
 
 case $machine in
-virt-arm|virt-m68k|virt-m68k-mmu|virt-m68k-aspace)
+virt-arm|virt-m68k-aspace)
     if grep -qx '#define CONF_WITH_VIRTIO_9P 1' "$top/obj/autoconf.h" &&
        grep -qx '#define CONF_VIRTIO_9P_DRIVE 16' "$top/obj/autoconf.h"; then
         if ! grep -aqF 'native virtio-9p through XFS: PASS' "$suite_log" ||

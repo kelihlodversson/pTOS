@@ -39,8 +39,7 @@ struct mmu_probe {
 
 #define KERNEL_HALF     0x80000000UL
 
-static volatile unsigned long target = 0x12345678UL;    /* a page of the program, in its data (2-byte
-                                                         * aligned at best: the fixture reads what is there) */
+#define MMU_PAGE_SIZE   4096UL
 
 static long probe(struct mmu_probe *p, unsigned long va, unsigned long flags)
 {
@@ -112,6 +111,8 @@ static void check(int ok, const char *msg, const struct mmu_probe *p)
 
 void test_mmu_state(void)
 {
+    static volatile unsigned long samples[2] = { 0x12345678UL, 0x12345678UL };
+    volatile unsigned long *target = samples;
     struct mmu_probe p;
     long rc;
 
@@ -124,8 +125,14 @@ void test_mmu_state(void)
     }
     CHECK(Ssystem(S_MMUPROBE, 0L, -1L) == (long)sizeof(p), "S_MMUPROBE size query");
 
+    /* S_MMUPROBE reads a long from one translated page. A m68k PRG may
+     * place its data at two-byte alignment, so choose the next sample if
+     * the first straddles a 4 KiB page boundary after loading. */
+    if (((unsigned long)target & (MMU_PAGE_SIZE - 1)) > MMU_PAGE_SIZE - sizeof(*target))
+        target++;
+
     /* the MMU, as the CPU says */
-    rc = probe(&p, (unsigned long)&target, 0);
+    rc = probe(&p, (unsigned long)target, 0);
     CHECK(rc == (long)sizeof(p), "S_MMUPROBE failed");
     CHECK(p.model == 30 || p.model == 40 || p.model == 60, "no MMU of a 68030, 68040 or 68060");
     CHECK(p.enabled == 1, "translation is not on");
@@ -143,20 +150,20 @@ void test_mmu_state(void)
     }
 
     /* a page of the program: translated, allowed, and the same bytes by the window */
-    target = 0xc0ffee11UL;
-    rc = probe(&p, (unsigned long)&target, 0);
+    *target = 0xc0ffee11UL;
+    rc = probe(&p, (unsigned long)target, 0);
     CHECK(rc > 0 && p.mapped == 1, "a page of the program is not mapped");
     CHECK(p.access == 1, "a user read of a page of the program is not allowed");
     CHECK(p.super_only == 0, "a page of the program is supervisor-only");
-    CHECK(p.phys != 0xffffffffUL && (p.phys & 3) == ((unsigned long)&target & 3),
+    CHECK(p.phys != 0xffffffffUL && (p.phys & 3) == ((unsigned long)target & 3),
                      "no physical address for a page of the program");
     CHECK(p.window_ok == 1, "the physical page is not in the window of the kernel");
     CHECK(p.window_word == 0xc0ffee11UL,
                      "the window does not show what the program wrote: not the same bytes");
 
     /* a write goes to the same page: through the program, through the fixture's view of it */
-    target = 0xdeadbeefUL;
-    probe(&p, (unsigned long)&target, MMUPROBE_WRITE);
+    *target = 0xdeadbeefUL;
+    probe(&p, (unsigned long)target, MMUPROBE_WRITE);
     CHECK(p.mapped == 1 && p.access == 1, "a user write to a page of the program is not allowed");
     CHECK(p.window_ok == 1 && p.window_word == 0xdeadbeefUL, "the window shows an old value");
 
@@ -197,7 +204,7 @@ void test_mmu_state(void)
     CHECK(p.cache_bad_io == 0, "a register did not have what was written to it: a write to the I/O area stayed in the cache");
 #endif
     /* RAM is cached (write-through or copyback, never inhibited) */
-    probe(&p, (unsigned long)&target, 0);
+    probe(&p, (unsigned long)target, 0);
     CHECK(p.cache_mode == 0 || p.cache_mode == 1, "RAM is not cached");
 
 #ifdef TEST_WITH_USER_ASPACE

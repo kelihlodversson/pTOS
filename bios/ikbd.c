@@ -43,7 +43,6 @@
 #include "sound.h"              /* for keyclick */
 #include "delay.h"
 #include "bios.h"
-#include "coldfire.h"
 #include "amiga.h"
 #include "lisa.h"
 

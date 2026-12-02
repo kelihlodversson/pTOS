@@ -61,7 +61,7 @@ include tools/kconfig.mk
 # what produces one, or because they do not compile anything.
 UNCONFIGURED_GOALS = $(CONFIG_TARGETS) help version clean distclean \
                      charset gitready indent checkindent \
-                     bugready coldfire-sources
+                     bugready
 
 ifeq (,$(filter $(UNCONFIGURED_GOALS),$(MAKECMDGOALS))$(filter release%,$(MAKECMDGOALS)))
 
@@ -79,7 +79,7 @@ endif
 
 # Both can be overridden on the command line, which is how the release
 # archives are built for every country in turn:
-#   make atari256_defconfig && make COUNTRY=de UNIQUE=de
+#   make falcon-aspace_defconfig && make COUNTRY=de UNIQUE=de
 # UNIQUE is the country the image is restricted to, and is empty for a
 # multi-language image.  It also ends up in the name of some images.
 COUNTRY ?= $(BUILD_COUNTRY)
@@ -91,21 +91,12 @@ include country.mk
 #
 # Machine and architecture
 #
-# ARCH may hold several values, from the most specific to the most
-# generic, so that e.g. a ColdFire build picks up the ColdFire version of a
-# file when there is one and the plain m68k version otherwise.
-#
-
-ARCH-$(ARCH_COLDFIRE) += coldfire
 ARCH-$(ARCH_M68K) += m68k
 ARCH-$(ARCH_ARM) += arm
 ARCH-$(ARCH_X86_64) += x86_64
 ARCH = $(ARCH-y)
 
 MACHINE-$(MACHINE_ATARI) += atari
-MACHINE-$(MACHINE_ARANYM) += atari
-MACHINE-$(MACHINE_FIREBEE) += atari
-MACHINE-$(MACHINE_M548X) += atari
 MACHINE-$(MACHINE_AMIGA) += amiga
 MACHINE-$(MACHINE_RPI) += raspi
 MACHINE-$(MACHINE_VIRT_ARM) += virt-arm
@@ -180,7 +171,6 @@ OBJECTS = $(CORE_OBJ) $(OPTIONAL_OBJ)
 CROSS_COMPILE-$(ARCH_ARM) = arm-unknown-ptos-elf-
 CROSS_COMPILE-$(ARCH_X86_64) = x86_64-unknown-ptos-elfx32-
 CROSS_COMPILE-$(BUILD_TOOLCHAIN_PTOS) = m68k-unknown-ptos-prgelf-
-CROSS_COMPILE-$(BUILD_TOOLCHAIN_MINT) = m68k-atari-mint-
 CROSS_COMPILE-$(BUILD_TOOLCHAIN_MINTELF) = m68k-atari-mintelf-
 CROSS_COMPILE-$(BUILD_TOOLCHAIN_ELF) = m68k-elf-
 CROSS_COMPILE ?= $(CROSS_COMPILE-y)
@@ -407,12 +397,6 @@ LTOFLAGS_LD += -flto-partition=one
 endif
 endif
 
-# Whole-program pointer analysis lets GCC specialize the directory callbacks
-# enough to keep all single-country 256 KiB ROMs within their size budget.
-ifeq ($(TARGET_256)$(OPTIMIZE_SIZE)$(BUILD_LTO),yyy)
-OPTFLAGS += -fipa-pta
-endif
-
 CFLAGS = $(MULTILIBFLAGS) $(TOOLCHAIN_CFLAGS) $(CSTANDARD) $(OPTFLAGS) $(LTOFLAGS) \
          $(if $(BUILD_LTO),-DPTOS_LTO_RUN_ALIAS) \
          $(DEBUGFLAGS) $(OTHERFLAGS) $(WARNFLAGS) $(INC)
@@ -465,12 +449,11 @@ endif
 endif
 endif
 LDFLAGS = -Wl,-T,obj/emutospp.ld
-PCREL_LDFLAGS = -Wl,--oformat=binary,-Ttext=0,--entry=0
 
 ifdef ARCH_X86_64
 # A PE32+ EFI application, not an EmuTOS-style ROM/RAM image: built by its
 # own rule below from its own small object list, not from $(OBJECTS)/
-# obj/emutospp.ld. LDFLAGS/PCREL_LDFLAGS above are unused for this arch.
+# obj/emutospp.ld. LDFLAGS above are unused for this arch.
 EMUTOS_IMG = emutos.efi
 else
 ifdef ARCH_ARM
@@ -495,7 +478,6 @@ ifdef BUILD_TOOLCHAIN_IS_ELF
 # binutils (2.45 in the -mfastcall toolchain) warns about.  A ROM or RAM
 # image has no stack permissions to set, so say so instead.
 LDFLAGS += -Wl,-z,noexecstack
-PCREL_LDFLAGS += -Wl,-z,noexecstack
 endif
 
 #
@@ -526,18 +508,8 @@ GEN_SRC =
 # IMAGE_NAME option overrides it.
 #
 
-ROM_IMAGE := $(if $(TARGET_192)$(TARGET_256)$(TARGET_512)$(TARGET_1024)$(TARGET_CART),y)
+ROM_IMAGE := $(if $(TARGET_512)$(TARGET_1024),y)
 
-ifdef TARGET_192
-ROMSIZE = 192
-image-default = ptos192$(UNIQUE).img
-MEMBOT_REFERENCE = TOS102
-endif
-ifdef TARGET_256
-ROMSIZE = 256
-image-default = ptos256$(UNIQUE).img
-MEMBOT_REFERENCE = TOS162
-endif
 ifdef TARGET_512
 ROMSIZE = 512
 image-default = ptos512k.img
@@ -552,31 +524,9 @@ image-default = ptos1024k.img
 image-extra = $(basename $(IMAGE)).sym
 MEMBOT_REFERENCE = TOS404
 endif
-ifdef TARGET_CART
-ROMSIZE = 128
-image-default = ptoscart.img
-MEMBOT_REFERENCE = TOS102
-endif
-ifdef TARGET_PRG
-image-default = ptos$(UNIQUE).prg
-endif
-ifdef TARGET_FLOPPY
-image-default = ptos$(UNIQUE).st
-endif
-ifdef TARGET_SREC
-image-default = $(if $(MACHINE_FIREBEE),ptosfb.s19,ptos-m548x-$(if $(CONF_WITH_BAS_MEMORY_MAP),bas,dbug).s19)
-MEMBOT_REFERENCE = TOS404
-endif
 ifdef TARGET_AMIGA_ROM
 image-default = ptos-amiga.rom
 MEMBOT_REFERENCE = TOS162
-endif
-ifdef TARGET_AMIGA_KICKDISK
-image-default = ptos-kickdisk.adf
-MEMBOT_REFERENCE = TOS162
-endif
-ifdef TARGET_AMIGA_FLOPPY
-image-default = ptos.adf
 endif
 ifdef TARGET_RPI_KERNEL
 image-default = $(strip \
@@ -780,29 +730,17 @@ $(EMUTOS_IMG): $(OBJECTS) $(FREETYPE_LIB) obj/emutospp.ld
 endif
 
 #
-# Padded ROM images (192/256/512 KB and the 128 KB diagnostic cartridge)
+# Padded ROM images (512 KB and 1024 KB)
 #
 
 ifdef ROM_IMAGE
 $(IMAGE): $(EMUTOS_IMG) mkrom
 	./mkrom pad $(ROMSIZE)k $< $@
-ifdef TARGET_CART
-	./mkrom stc $(EMUTOS_IMG) ptos.stc
-endif
 endif
 
 # Hatari symbol file, useful with the 512 KB image
 %.sym: $(EMUTOS_IMG) tools/map2sym.sh
 	$(SHELL) tools/map2sym.sh emutos.map >$@
-
-#
-# Motorola S-record image, for the ColdFire boards
-#
-
-ifdef TARGET_SREC
-$(IMAGE): $(EMUTOS_IMG)
-	$(OBJCOPY) -I binary -O srec --change-addresses $(SREC_LMA) $< $@
-endif
 
 #
 # Raspberry Pi kernel image
@@ -1078,59 +1016,9 @@ TOCLEAN += obj/vdi-contract-test
 # Amiga images
 #
 
-AMIGA_ROM = ptos-amiga.rom
-
 ifdef TARGET_AMIGA_ROM
 $(IMAGE): $(EMUTOS_IMG) mkrom
 	./mkrom $(if $(CONF_AMIGA_ROM_512K),amiga-512,amiga) $< $@
-endif
-
-ifdef TARGET_AMIGA_KICKDISK
-$(IMAGE): $(AMIGA_ROM) mkrom
-	./mkrom amiga-kickdisk $< $@
-
-$(AMIGA_ROM): $(EMUTOS_IMG) mkrom
-	./mkrom $(if $(CONF_AMIGA_ROM_512K),amiga-512,amiga) $< $@
-endif
-
-ifdef TARGET_AMIGA_FLOPPY
-$(IMAGE): amigaboot.img $(EMUTOS_IMG) mkrom
-	./mkrom amiga-floppy amigaboot.img $(EMUTOS_IMG) $@
-
-amigaboot.img: obj/amigaboot.o obj/bootram.o
-	$(LD) $+ $(PCREL_LDFLAGS) -o $@
-
-obj/amigaboot.o: obj/ramtos.h
-endif
-
-#
-# Special variants of EmuTOS running in RAM instead of ROM.
-# In this case, $(EMUTOS_IMG) needs to be loaded into RAM by some loader.
-#
-
-obj/ramtos.h: $(EMUTOS_IMG)
-	@echo '# Generating $@'
-	@printf \
-'/* Generated from emutos.map */\n'\
-'#define ADR_TEXT $(call MAKE_SYMADDR,__text,emutos.map)\n'\
-'#define ADR_ALTRAM_REGIONS $(call MAKE_SYMADDR,_altram_regions,emutos.map)\n'\
->$@
-
-# incbin dependencies are not automatically detected
-obj/ramtos.o: $(EMUTOS_IMG)
-obj/boot.o obj/bootsect.o: obj/ramtos.h
-
-ifdef TARGET_PRG
-$(IMAGE): obj/minicrt.o obj/boot.o obj/bootram.o obj/ramtos.o
-	$(LD) $(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf) $+ $(LIBS) -o $@ -s
-endif
-
-ifdef TARGET_FLOPPY
-$(IMAGE): mkflop bootsect.img $(EMUTOS_IMG)
-	./mkflop bootsect.img $(EMUTOS_IMG) $@
-
-bootsect.img: obj/bootsect.o obj/bootram.o
-	$(LD) $+ $(PCREL_LDFLAGS) -o $@
 endif
 
 #
@@ -1139,8 +1027,7 @@ endif
 # Unlike the kernel image itself, these are ordinary user programs whose
 # main() is invoked by util/arch/m68k/minicrt.S's startup code, which
 # still pushes argc/argv on the stack rather than the -mfastcall
-# register convention -- so, like TARGET_PRG/FLOPPY/AMIGA_FLOPPY (see
-# Kconfig.machine's CONF_WITH_MFASTCALL help text), these targets can't
+# register convention. These targets cannot
 # be selected together with a MULTILIBFLAGS that includes -mfastcall.
 # They aren't config-gated the way those targets are (built on demand,
 # any time, regardless of the loaded .config), so the same restriction
@@ -1465,10 +1352,8 @@ endif
 obj/version.o: obj/version.c
 	$(CC) $(CFILE_FLAGS) $(DEPFLAGS) -c $< -o $@
 
-# Objects that are not part of the image itself, but are linked into the
-# RAM TOS loaders and into the small utility programs.
-EXTRA_OBJ = obj/minicrt.o obj/boot.o obj/bootram.o obj/ramtos.o \
-            obj/bootsect.o obj/amigaboot.o obj/date.o obj/dumpkbd.o
+# Objects used by the standalone utility programs.
+EXTRA_OBJ = obj/minicrt.o obj/date.o obj/dumpkbd.o
 
 # Only when the AES is built: it describes aes/struct.h, whose uda holds
 # AES_STACK_SIZE longs, and the configuration only defines AES_STACK_SIZE
@@ -1584,53 +1469,6 @@ charset:
 .PHONY: gitready
 gitready:
 	tools/check-gitready.sh
-
-#
-# ColdFire autoconverted sources.
-# They are not generated automatically.
-# To regenerate them, type "make coldfire-sources".
-# You will need the PortAsm/68K for ColdFire tool from MicroAPL.
-# See http://www.microapl.co.uk/Porting/ColdFire/pacf_download.html
-#
-
-PORTASM = pacf
-PORTASMFLAGS = -blanks on -core v4 -hardware_divide -hardware_mac -a gnu -out_syntax standard -nowarning 402,502,900,1111,1150 -noerrfile
-
-GENERATED_COLDFIRE_SOURCES = vdi/arch/coldfire/vdi_tblit.S
-
-.PHONY: coldfire-sources
-coldfire-sources:
-	rm -f $(GENERATED_COLDFIRE_SOURCES)
-	$(MAKE) firebee_defconfig
-	$(MAKE) $(GENERATED_COLDFIRE_SOURCES)
-
-# Intermediate target (intermediate files are automatically removed)
-TOCLEAN += vdi/*_preprocessed.*
-vdi/%_preprocessed.s: vdi/%.S
-	$(CPP) $(CFILE_FLAGS) $< -o $@
-
-vdi/%_cf.S: vdi/%_preprocessed.s
-	cd $(<D) && $(PORTASM) $(PORTASMFLAGS) -o $(@F) $(<F)
-	dos2unix $@
-	sed -i $@ \
-		-e "s:\.section\t.bss,.*:.bss:g" \
-		-e "s:\( \|\t\)bsr\(  \|\..\):\1jbsr :g" \
-		-e "s:\( \|\t\)bra\(  \|\..\):\1jra  :g" \
-		-e "s:\( \|\t\)beq\(  \|\..\):\1jeq  :g" \
-		-e "s:\( \|\t\)bne\(  \|\..\):\1jne  :g" \
-		-e "s:\( \|\t\)bgt\(  \|\..\):\1jgt  :g" \
-		-e "s:\( \|\t\)bge\(  \|\..\):\1jge  :g" \
-		-e "s:\( \|\t\)blt\(  \|\..\):\1jlt  :g" \
-		-e "s:\( \|\t\)ble\(  \|\..\):\1jle  :g" \
-		-e "s:\( \|\t\)bcc\(  \|\..\):\1jcc  :g" \
-		-e "s:\( \|\t\)bcs\(  \|\..\):\1jcs  :g" \
-		-e "s:\( \|\t\)bpl\(  \|\..\):\1jpl  :g" \
-		-e "s:\( \|\t\)bmi\(  \|\..\):\1jmi  :g" \
-		-e "s:\( \|\t\)bhi\(  \|\..\):\1jhi  :g" \
-		-e "s:\( \|\t\)blo\(  \|\..\):\1jlo  :g" \
-		-e "s:\( \|\t\)bhs\(  \|\..\):\1jhs  :g" \
-		-e "s:\( \|\t\)bls\(  \|\..\):\1jls  :g" \
-		-e "s:\( \|,\)0(%:\1(%:g"
 
 #
 # Standalone EmuCON, built by cli/Makefile
@@ -1804,7 +1642,7 @@ EMUCON_MAKE = $(MAKE) -s -C cli CC=$(CC) ARCH=$(if $(ARCH_ARM),arm,m68k) \
     BUILD_M68K_LRA=$(if $(M68K_LRA_FLAGS),y,n) \
     CLI_SSYSTEM=$(if $(filter y,$(CONF_WITH_USER_ASPACE)),1,0) \
     CLI_VECTOR_EXEC=$(if $(CONF_WITH_CLI_VECTOR_EXEC),1,0) \
-    M68K_ELF=$(BUILD_TOOLCHAIN_ELF) \
+    M68K_ELF=$(if $(and $(ARCH_M68K),$(CONF_WITH_ELF_LOADER),$(filter y,$(BUILD_TOOLCHAIN_PTOS) $(BUILD_TOOLCHAIN_ELF))),y) \
     M68K_PRG_FLAGS="$(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf)" \
     CROSS_COMPILE=$(CROSS_COMPILE) LIBCMINI_BUILDDIR=$(LIBCMINI_BUILDDIR) \
     NLS=1 BUG=$(abspath bug)
@@ -1963,7 +1801,7 @@ TEST_LIBS = $(LIBS)
 TEST_CPUFLAGS = $(CPUFLAGS)
 endif
 TEST_M68K_PRIVATE_ELF = $(and $(ARCH_M68K),$(CONF_WITH_USER_ASPACE),$(CONF_WITH_ELF_LOADER))
-TEST_VECTOR_ENTRY = $(or $(CONF_WITH_ARM_SHARED_EXEC),$(and $(CONF_WITH_USER_ASPACE),$(or $(ARCH_ARM),$(ARCH_X86_64))))
+TEST_VECTOR_ENTRY = $(or $(ARCH_ARM),$(ARCH_X86_64))
 
 # ROM-window MMU backends deliberately reject private cloning in aspace_clone.
 # Phase C keeps kernel ownership counters/adapters, but its ROM user proof uses
@@ -2254,7 +2092,7 @@ $(TEST_DESK_INF): tests/emudesk.inf
 endif
 
 # The native desktop and vector-enabled CLI share the ELF test binaries.
-TEST_VECTOR_CONSOLE = $(or $(CONF_WITH_CLI_VECTOR_EXEC),$(and $(CONF_WITH_CLI),$(CONF_WITH_ARM_SHARED_EXEC)))
+TEST_VECTOR_CONSOLE = $(CONF_WITH_CLI_VECTOR_EXEC)
 ifneq ($(TEST_VECTOR_CONSOLE)$(filter yy,$(ARCH_X86_64)$(CONF_WITH_LIBAES)),)
 TEST_VECTOR_FILES = runvec.tos pwroffv.tos rebootv.tos coldbtv.tos haltv.tos
 

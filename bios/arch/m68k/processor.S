@@ -39,10 +39,6 @@
 #endif
 
         .extern C_SYM(longframe)              // If not 0, use long stack frames
-        .extern C_SYM(setup_68030_pmmu)
-#if CONF_WITH_68030_PMMU
-        .extern C_SYM(pmmutree)
-#endif
 
         .text
 
@@ -387,27 +383,6 @@ pi_chk030:
 
         move.l  #0x00003919,d0      // we set WA, DBE, CD/ED, IBE and CI/EI
         jra     init_cacr
-
-#elif CONF_WITH_68030_PMMU
-
-// User would like a PMMU tree, so see if it's possible
-
-        tst.w   _mcpu_subtype   // check for full 68030
-        jne     m68ec030
-
-// On a full 68030, if a PMMU tree is wanted, we must set it up before
-// enabling the data cache.  The PMMU tree will ensure that caching is
-// inhibited for access to i/o addresses.
-
-        jsr     C_SYM(setup_68030_pmmu)
-        PMOVE_TO_CRP(root_pointer_descriptor)   // tell system where tree is
-        PMOVE_TO_TC(init_tc)        // enable PMMU
-        PMOVE_TO_TTR0(init_ttr0)    // override PMMU tree for accesses to
-        PMOVE_TO_TTR1(init_ttr1)    //   0x01000000-0xfeffffff (see below for details)
-        move.l  #0x00003919,d0      // we set WA, DBE, CD/ED, IBE and CI/EI
-        jra     init_cacr
-
-m68ec030:
 
 #endif
 
@@ -771,17 +746,6 @@ gc_exit:
 
         SECTION_RODATA
 
-#if CONF_WITH_68030_PMMU
-        .even   // Mandatory in ELF section .rodata
-root_pointer_descriptor:
-        .dc.l   0x80000002,C_SYM(pmmutree) // lower limit 0, short format, table at 'C_SYM(pmmutree)'
-init_tc:
-        .dc.l   0x80F04445          // enable, 32K pages, table indexes=4/4/4/5
-init_ttr0:                          // transparent translation is enabled for all FCs
-        .dc.l   0x017E8107          //   for 0x01000000-0x7fffffff, caching allowed
-init_ttr1:                          // transparent translation is enabled for all FCs
-        .dc.l   0x807E8507          //   for 0x80000000-0xfeffffff, *caching inhibited*
-#endif
 
 // ==== Variables ============================================================
 

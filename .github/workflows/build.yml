@@ -47,10 +47,9 @@ jobs:
       matrix:
         include:
           - {config: pc-x86_64, arch: x86_64, target: x32, kernel: pc-x86_64.efi, packages: "qemu-system-x86 ovmf"}
-          - {config: virt-arm-cli, arch: arm, target: arm, kernel: virt-arm.elf, packages: qemu-system-arm}
           - {config: virt-arm-aspace, arch: arm, target: arm, kernel: virt-arm.elf, packages: qemu-system-arm}
-          - {config: virt-m68k-mmu, arch: m68k, target: m68k, kernel: virt-m68k.elf, packages: qemu-system-misc}
-          - {config: virt-m68k-mmu, fastcall: "y", arch: m68k, target: m68k, kernel: virt-m68k.elf, packages: qemu-system-misc}
+          - {config: virt-m68k-aspace, arch: m68k, target: m68k, kernel: virt-m68k.elf, packages: qemu-system-misc}
+          - {config: virt-m68k-aspace, fastcall: "y", arch: m68k, target: m68k, kernel: virt-m68k.elf, packages: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,6 +88,14 @@ jobs:
           fi
       - uses: ./.github/actions/setup-hatari
         if: matrix.fastcall == 'y'
+      # FreeMiNT's independent FAT driver runs on an ST boot ROM. Build its
+      # firmware from the fixed pre-cutover revision; the pTOS under test
+      # is still the protected kernel built above from the PR.
+      - uses: actions/checkout@v4
+        if: matrix.fastcall == 'y'
+        with:
+          ref: 01035d0c0cfe7aea0f4d02f5033da18caf5ecc84
+          path: freemint-boot-rom
       - name: Exchange FAT16 and FAT32 media with FreeMiNT 1.18.0
         if: matrix.fastcall == 'y'
         run: |
@@ -98,10 +105,9 @@ jobs:
           echo "66e27bce41e53e0745d2f489c6266532fdab269b67e1b842535874e2a9486d5e  $work/mint.zip" | sha256sum -c
           unzip -p "$work/mint.zip" freemint/auto/mint000.prg > "$work/MINT000.PRG"
           m68k-unknown-ptos-prgelf-gcc -m68000 -mmintelf -Os -Wall -Werror tests/xfs/freemint_interchange.c -o "$work/INIT.TOS"
-          make distclean
-          make atari256_defconfig
-          make -j2 COUNTRY=us UNIQUE=us
-          python3 tools/test-xfs-bio-boot.py m68k "$work/ptos.elf" --freemint "$work/MINT000.PRG" "$work/INIT.TOS" ptos256us.img
+          make -C freemint-boot-rom atari256_defconfig
+          make -C freemint-boot-rom -j2 COUNTRY=us UNIQUE=us
+          python3 tools/test-xfs-bio-boot.py m68k "$work/ptos.elf" --freemint "$work/MINT000.PRG" "$work/INIT.TOS" freemint-boot-rom/ptos256us.img
 
   # Temporary: pin the build matrix until Ubuntu 26.04 compatibility is validated.
   elf-shared-core:
@@ -530,10 +536,10 @@ jobs:
       matrix:
         include:
           - arch: arm
-            machines: virt-arm virt-arm-traditional-fat raspi2b virt-arm-aspace raspi2b-aspace
+            machines: virt-arm-traditional-fat virt-arm-aspace raspi2b raspi2b-aspace
             qemu: qemu-system-arm
           - arch: m68k
-            machines: virt-m68k virt-m68k-fastcall virt-m68k-mmu virt-m68k-aspace virt-m68k-aspace-defconfig
+            machines: virt-m68k-aspace-fastcall virt-m68k-aspace virt-m68k-aspace-defconfig
             qemu: qemu-system-misc
     steps:
       - uses: actions/checkout@v4
@@ -574,7 +580,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           tools/ci-binfmt.sh '${{ matrix.arch }}'
-          tools/ci-binfmt.sh '${{ matrix.arch }}' shared
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -886,7 +891,7 @@ jobs:
 
       # The kernel images the arm-rpi job above already built for rpi1-4 --
       # rebuilding them here too would just double the wait.  The artifact
-      # also holds rpi2-kproc, rpi2-sparse and rpi2-aspace, which are VDI and
+      # also holds rpi2-sparse and rpi2-aspace, which are VDI and
       # test variants and not part of the SD card: they are not copied.
       - name: Collect the rpi1-4 kernel images
         uses: actions/download-artifact@v4
@@ -922,12 +927,9 @@ jobs:
           cp sdcard/raspi-firmware/* "sdcard/$archive"/
           rm -r sdcard/raspi-firmware
 
-          # The loadable mouse cursor and desktop icon resources, and a
-          # readme.txt plus a doc/ subset -- the same optional extras every
-          # other pTOS release archive carries, from release.mk.
+          # Install the external shell and its boot-media documentation.
           make release-raspi-resources DEST="sdcard/$archive" \
-            RASPI_EMUCON=raspi-build/rpi2/emucon.tos \
-            RASPI_EMUDESK=raspi-build/rpi2/emudesk.prg
+            RASPI_EMUCON=raspi-build/rpi2/emucon.tos
 
           # The default scalable fonts (DejaVu, with their licence), which
           # the built-in GDOS finds in \GEMSYS\FONTS on the boot drive
@@ -1043,7 +1045,7 @@ jobs:
       fail-fast: false
       matrix:
         # the groups of tools/ci-hatari.sh (its --check compares them)
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["st","variants","mmu"]' || '["st","fastcall","kproc","extdesk","mmu"]') }}
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '["030","040"]' || '["030","040"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1103,122 +1105,6 @@ jobs:
             echo "::error::at least one Hatari group failed, or did not run: see the jobs \"Hatari GROUP\" (and \"build m68k-atari\", which builds their systems)"
             exit 1
           fi
-
-  # Performance check: pBench (tools/pBench, doc/pbench.txt) under Hatari,
-  # compared with the baseline kept in the repository.  A change that makes
-  # the graphics significantly slower fails the check; one that makes them
-  # significantly faster gets a comment on the pull request, so that the
-  # improvement is noticed and the baseline moved up on purpose.  Only Hatari
-  # is used: its clock is the emulated one, so the numbers do not depend on
-  # the runner (QEMU's do).  The three systems and pBench are the ones "build
-  # m68k-atari" built (tools/ci-build.sh, #987); they are measured one after
-  # the other, each against its own baseline, with its own comment.  Hatari
-  # comes from the distribution's packages: the runner is an Ubuntu 26.04, for
-  # its Hatari 2.6 (the baselines are made with it).  Pull requests and manual
-  # runs only.
-  pbench:
-    name: pBench
-    needs: [build-atari]
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Hatari
-        uses: ./.github/actions/apt-install
-        with:
-          packages: --no-install-recommends hatari
-
-      - name: Report the Hatari version
-        run: hatari --version || true     # (it exits with 1)
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Collect the systems and pBench
-        uses: actions/download-artifact@v4
-        with:
-          name: ptos-m68k-atari
-          path: products
-
-      # A mode that gave no result is reported by the comparison, which still
-      # has to run (and fail the job) so that the report, the summary and the
-      # comment are not lost.  A run takes half a minute; one that hangs is
-      # given two minutes, three tries, in two waves of five.  The screen
-      # modes (see run-baselines.py --res): the ST modes of every
-      # configuration, and an emulated Falcon with a 68030 and with a 68040
-      # for the one whose ROM image runs on it.
-      - name: Measure and compare
-        id: measure
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
-          # a pull request from a fork has a read-only token, so there the
-          # summary is all there is
-          CAN_COMMENT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-        run: |
-          slower=
-          for entry in atari512:low,med,high,f030,f040 atari256:low,med,high atari512-fastcall:f030,f040; do
-            config=${entry%%:*}
-            modes=${entry#*:}
-            echo "::group::$config"
-            python3 tools/pBench/run-baselines.py \
-              --pbench "products/$config/pbench.prg" --out results --jobs 5 --timeout 120 \
-              --res "$modes" \
-              --system "${config}=products/$config/system.img=pTOS ${config} (${GITHUB_SHA::8})" || true
-            # The results as text too, so that baselines can be made from the
-            # log when the artifact cannot be had (no -mfastcall toolchain to
-            # make them with locally either)
-            for f in results/${config}-*.txt; do
-              [ -e "$f" ] || continue
-              echo "== $f"
-              cat "$f"
-            done
-            echo "::endgroup::"
-
-            # 0 as the baseline, 1 slower (or no result), 2 faster
-            rc=0
-            python3 tools/pBench/check-baseline.py --report "report-$config.md" \
-              tools/pBench/ci-baselines results "$config" || rc=$?
-            cat "report-$config.md" >>"$GITHUB_STEP_SUMMARY"
-            [ "$rc" != 1 ] || slower="$slower $config"
-
-            # Update the comment this job made on an earlier push, or make one
-            # when there is something to say: a significant change, in either
-            # direction.
-            if [ "$CAN_COMMENT" = true ]; then
-              marker="<!-- pbench-check:${config} -->"
-              id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
-                     --paginate --jq ".[] | select(.body | startswith(\"${marker}\")) | .id" | head -n1)
-              if [ -n "$id" ] || [ "$rc" != 0 ]; then
-                { echo "$marker"; cat "report-$config.md"; echo; echo "Commit ${GITHUB_SHA::8}."; } >comment.md
-                if [ -n "$id" ]; then
-                  gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -F body=@comment.md >/dev/null
-                else
-                  gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -F body=@comment.md >/dev/null
-                fi
-              fi
-            fi
-          done
-          if [ -n "$slower" ]; then
-            echo "::error title=pBench::the graphics got significantly slower than tools/pBench/ci-baselines in:$slower (see the summary)"
-            exit 1
-          fi
-
-      # What the baselines in the repository are made from when they have to
-      # be made again: see doc/pbench.txt.
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: pbench-results
-          path: results/
-          retention-days: 14
 
   # A single job to require in the branch protection rules, so that the list
   # does not have to be edited every time a configuration is added.

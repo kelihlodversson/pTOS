@@ -25,7 +25,6 @@
 #include "processor.h"
 #include "chardev.h"
 #include "serport.h"
-#include "coldfire.h"
 #include "asm.h"
 #include "vectors.h"
 #include "super.h"      /* for Super() and SuperToUser() */

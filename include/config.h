@@ -28,21 +28,6 @@
 #include "autoconf.h"
 
 /*
- * Offset of a ramtos TEXT symbol defined in obj/ramtos.h
- */
-#if EMUTOS_LIVES_IN_RAM
-#define OFFSETOF(x) (x - ADR_TEXT)
-#endif
-
-/*
- * Where in low memory the 68030 PMMU tree is built.  Unless you really
- * understand the implications, don't change this value!
- */
-#if CONF_WITH_68030_PMMU
-#define PMMUTREE_ADDRESS_68030 0x700
-#endif
-
-/*
  * Value written at the bottom of the desktop stack to detect overflows.
  */
 #if CONF_DEBUG_DESK_STACK
@@ -176,9 +161,6 @@
 #endif
 
 #if !CONF_WITH_ADVANCED_CPU
-# if CONF_WITH_68030_PMMU
-#  error CONF_WITH_68030_PMMU requires CONF_WITH_ADVANCED_CPU.
-# endif
 # if CONF_WITH_APOLLO_68080
 #  error CONF_WITH_APOLLO_68080 requires CONF_WITH_ADVANCED_CPU.
 # endif

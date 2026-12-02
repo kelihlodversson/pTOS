@@ -1,3 +1,16 @@
+Current native CI
+=================
+
+.github/ci-configs lists each supported preset and its build group.
+.github/pr-skip-configs lists kernels covered by other jobs on pull requests.
+The ARM and m68k regression jobs boot external programs. Hatari covers
+the Falcon and TT ROMs, and Amiberry covers the 030 and 040/060 Amiga ROMs.
+The x32 jobs exercise UEFI boot and the userspace desktop. In the FAT
+interoperability job only, FreeMiNT boots with an older ST ROM built from
+pinned source. The pTOS peer uses the MMU kernel built from the change.
+
+The job counts, retired target names and timings below document past audits.
+
 The checks of a pull request
 ============================
 

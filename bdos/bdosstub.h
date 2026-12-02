@@ -44,12 +44,8 @@ long kdos_fclose_error(long h, struct disk_error *error);
 long kdos_fread(long h, long count, long buf);
 long kdos_fseek(long offset, long h, long mode);
 
-#if CONF_WITH_SHARED_EXEC && CONF_WITH_ELF_LOADER && CONF_WITH_AES
-/* Kernel AES owns the returned staged image and its basepage. */
-LONG proc_load_shared_accessory(char *path);
-#endif
 
-#if CONF_WITH_USER_ASPACE || CONF_WITH_ARM_SHARED_EXEC
+#if CONF_WITH_USER_ASPACE
 struct dl_start_vectors;
 /* Trusted kernel launch. The loader consumes the vectors before entry. */
 long proc_exec_kernel_vectors(WORD mode, const char *path,

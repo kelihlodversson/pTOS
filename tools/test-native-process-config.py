@@ -2,6 +2,9 @@
 """Check native feature defaults and refusal profiles through actual Kconfig."""
 import os
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 
 import kconfiglib
 
@@ -27,6 +30,14 @@ presets = sorted((root / 'configs').glob('*_defconfig'))
 for preset in presets:
     config = load(preset)
     on = lambda name: enabled(config, name)
+    assert on('CONF_WITH_USER_ASPACE'), preset
+    if not on('ARCH_X86_64'):
+        assert on('CONF_WITH_PROCESS_ASPACES') and on('CONF_WITH_HIGHER_HALF'), preset
+        assert on('CONF_EXTERNAL_CLI') and not on('CONF_WITH_AES'), preset
+    if on('ARCH_ARM'):
+        assert on('CONF_WITH_ARM_PMMU'), preset
+    if on('MACHINE_VIRT_M68K'):
+        assert on('CONF_REQUIRE_PMMU'), preset
     native = on('CONF_WITH_USER_ASPACE') and (not on('ARCH_ARM') or on('CPU_ARMV7'))
     exec_replace = native and (on('CONF_WITH_ELF_LOADER') or
                                (on('ARCH_M68K_CLASSIC') and on('CONF_WITH_PRG_LOADER')))
@@ -44,8 +55,37 @@ for preset in presets:
     except AssertionError as error:
         raise AssertionError(preset.name, *error.args) from error
 
+# User settings and old saved choices cannot configure a supported kernel flat.
+for preset in presets:
+    config = load(preset)
+    for symbol in ('CONF_WITH_ARM_PMMU', 'CONF_REQUIRE_PMMU', 'CONF_ATARI_HIGHER_HALF',
+                   'CONF_AMIGA_HIGHER_HALF', 'CONF_WITH_PROCESS_ASPACES', 'CONF_WITH_USER_ASPACE'):
+        config.syms[symbol].set_value(0)
+    assert enabled(config, 'CONF_WITH_USER_ASPACE'), preset
+    if not enabled(config, 'ARCH_X86_64'):
+        assert enabled(config, 'CONF_WITH_HIGHER_HALF'), preset
+
+# Building or updating a saved ColdFire config must not select the Atari ROM.
+with tempfile.TemporaryDirectory() as temp:
+    tmp = Path(temp)
+    old = tmp / 'config'
+    old.write_text('MACHINE_FIREBEE=y\nTARGET_SREC=y\n')
+    files = [tmp / 'autoconf.h', tmp / 'auto.conf']
+    for command in ([sys.executable, 'tools/genconfig.py', '--config', str(old),
+                     '--header', str(files[0]), '--makefile', str(files[1])],
+                    ['make', 'PYTHON=' + sys.executable, 'KCONFIG_CONFIG=' + str(old),
+                     'olddefconfig']):
+        result = subprocess.run(command, capture_output=True, text=True)
+        assert result.returncode and 'MACHINE_FIREBEE' in result.stderr, result
+        assert 'MACHINE_FIREBEE=y' in old.read_text() and not any(p.exists() for p in files)
+
 config = load('configs/virt-m68k-aspace_defconfig')
+# The native m68k SDK can supply the boot shell for either loader alone.
+config.syms['CONF_WITH_PRG_LOADER'].set_value(0)
+assert enabled(config, 'CONF_EXTERNAL_CLI')
+config.syms['CONF_WITH_PRG_LOADER'].set_value(2)
 config.syms['CONF_WITH_ELF_LOADER'].set_value(0)
+assert enabled(config, 'CONF_EXTERNAL_CLI')
 expect(config, ELF_LOADER=False, PRG_LOADER=True, EXEC_REPLACE=True,
        FORK=True, PREEMPTION=True)
 config.syms['CONF_WITH_PRG_LOADER'].set_value(0)

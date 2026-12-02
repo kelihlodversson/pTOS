@@ -113,9 +113,6 @@ LONG elf_pgmhdrld(PGM_FILE h, PGMHDR01 *hd, BOOL *foreign);
 #if CONF_WITH_USER_ASPACE
 LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const struct dl_start_vectors *vectors,
                BOOL legacy_elf_vectors);
-#elif CONF_WITH_SHARED_EXEC
-LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const struct dl_start_vectors *vectors,
-               BOOL legacy_elf_vectors, BOOL accessory);
 #else
 LONG elf_pgmld(PGM_FILE h, PD *p);
 #endif
@@ -142,16 +139,10 @@ void gouser(void) NORETURN;
 #endif
 void termuser(void)  NORETURN;
 
-/*
- * in bdos/arch/<arch>/launch.c
- *
- * proc_align_stack() rounds p_hitpa, the initial stack pointer of the
- * process, as the architecture's entry convention needs.
- * proc_launch_prepare() builds the state gouser() resumes the new process
- * from; super_sp is the top of the shared supervisor stack.
- */
+/* x32 uses p_hitpa to derive its initial entry stack alignment. */
+#if ARCH_X86_64
 void proc_align_stack(PD *p);
-void proc_launch_prepare(PD *p, void *super_sp);
+#endif
 
 /*
  * Where a program image is in its TPA: on ARM the ELF loader (elfld.c)

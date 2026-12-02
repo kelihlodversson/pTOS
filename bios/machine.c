@@ -38,7 +38,6 @@
 #include "mfp.h"
 #include "scc.h"
 #include "memory.h"
-#include "coldfire.h"
 #include "dma.h"
 #include "nova.h"
 #include "biosext.h"

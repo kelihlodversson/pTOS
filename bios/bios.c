@@ -24,7 +24,7 @@
 #include "bios.h"
 #include "shells.h"
 #include "../bdos/bdosstub.h"
-#if CONF_WITH_NATIVE_ABI && (CONF_WITH_USER_ASPACE || CONF_WITH_ARM_SHARED_EXEC)
+#if CONF_WITH_NATIVE_ABI
 #include "../lib/ldso/startup.h"
 #endif
 #if CONF_WITH_BINFMT
@@ -91,7 +91,6 @@ extern void x86_64_memtest_run(void);
 #include "tosvars.h"
 #include "amiga.h"
 #include "lisa.h"
-#include "coldfire.h"
 #if CONF_WITH_CLI
 #include "../cli/clistub.h"
 #endif
@@ -117,7 +116,7 @@ extern void x86_64_memtest_run(void);
 #define DEF_PATH    "A:\\"      /* default value for path */
 
 static char default_env[ENV_SIZE];  /* default environment area */
-#if CONF_WITH_NATIVE_ABI && (CONF_WITH_USER_ASPACE || CONF_WITH_ARM_SHARED_EXEC)
+#if CONF_WITH_NATIVE_ABI
 static char boot_path[] = "PATH=" DEF_PATH;
 static const char *boot_env[] = { default_env, boot_path };
 
@@ -137,7 +136,7 @@ static LONG boot_exec_vectors(WORD mode, const char *path, char role, BOOL shell
 
 static LONG boot_exec(WORD mode, const char *path, char role)
 {
-#if CONF_WITH_NATIVE_ABI && (CONF_WITH_USER_ASPACE || CONF_WITH_ARM_SHARED_EXEC)
+#if CONF_WITH_NATIVE_ABI
     return boot_exec_vectors(mode, path, role, FALSE);
 #else
     char tail[] = { role ? 1 : 0, role, 0 };
@@ -175,9 +174,6 @@ extern void coma_start(void) NORETURN;  /* found in cli/cmdasm.S */
 extern LONG xmaddalt(UBYTE *start, LONG size); /* found in bdos/mem.h */
 #endif
 
-#if CONF_WITH_68040_PMMU
-long setup_68040_pmmu(void);        /* defined in 68040_pmmu.S */
-#endif
 
 extern UBYTE osxhbootdelay;         /* defined in OSXH header in startup.S */
 
@@ -346,7 +342,7 @@ extern PFVOID vbl_list[8]; /* Default array for vblqueue */
  */
 static LONG try_shell(const char *path, void *env)
 {
-#if CONF_WITH_NATIVE_ABI && (CONF_WITH_USER_ASPACE || CONF_WITH_ARM_SHARED_EXEC)
+#if CONF_WITH_NATIVE_ABI
     UNUSED(env);
     return boot_exec_vectors(PE_LOADGO, path, 0, TRUE);
 #else
@@ -467,15 +463,6 @@ static void bios_init(void)
     KDEBUG(("machine_init()\n"));
     machine_init();     /* initialise machine-specific stuff */
 
-#if CONF_WITH_68040_PMMU
-    /*
-     * Initialize the 68040 MMU
-     * Must be done after TT-RAM memory detection (which takes place
-     * in machine_detect() above).
-     */
-    if (mcpu == 40)
-        setup_68040_pmmu();
-#endif /* CONF_WITH_68040_PMMU */
 
 #ifdef MACHINE_RPI
     raspi_interrupt_init();
@@ -504,18 +491,6 @@ static void bios_init(void)
 #endif
 #endif
 
-#if CONF_WITH_68040_PMMU
-    /*
-     * Initialize the 68040 MMU if required
-     * Must be done after TT-RAM memory detection (which takes place
-     * in machine_detect() above) and memory management initialization.
-     */
-    if ((mcpu == 40) && mmu_is_emulated())
-    {
-        if (setup_68040_pmmu() != 0)
-            panic("setup_68040_pmmu() failed\n");
-    }
-#endif /* CONF_WITH_68040_PMMU */
 
     KDEBUG(("cookie_init()\n"));
     cookie_init();      /* sets a cookie jar */
@@ -986,14 +961,10 @@ static void init_default_environment(void)
     strcat(p,env_language());
     p += strlen(p) + 1;
     strcpy(p,PATH_ENV);
-#if CONF_WITH_ARM_SHARED_EXEC
-    p += sizeof(PATH_ENV) - 1;          /* append the value to PATH= */
-#else
     p += sizeof(PATH_ENV);              /* point to first byte of path string */
-#endif
     strcpy(p,DEF_PATH);
     *p += bootdev;                      /* fix up drive letter */
-#if CONF_WITH_NATIVE_ABI && (CONF_WITH_USER_ASPACE || CONF_WITH_ARM_SHARED_EXEC)
+#if CONF_WITH_NATIVE_ABI
     boot_path[sizeof("PATH=") - 1] = *p;
 #endif
     p += sizeof(DEF_PATH);

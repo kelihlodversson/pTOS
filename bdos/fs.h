@@ -58,13 +58,6 @@
  *  TOS 3.06            80                  75
  *  TOS 4.04            63                  19 [likely a per-process number]
  */
-#if ARCH_ARM && CONF_WITH_XFS && !CONF_WITH_USER_ASPACE
-/* Flat ARM VDI calls the VFS on its supervisor stack. Leave room for
- * FreeType's frames, the ARM exception state and nested disk guards. */
-#define SUPSIZ      4096
-#else
-#define SUPSIZ      1024
-#endif
 #define OPNFILES    75              /* max open files in system */
 #define NCURDIR     40              /* max current directories in use in system */
 #define NUMHANDLES  (NUMSTD+OPNFILES)

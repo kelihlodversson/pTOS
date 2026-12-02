@@ -136,6 +136,8 @@ def main():
                         help="output C header")
     parser.add_argument("--makefile", required=True,
                         help="output Makefile fragment")
+    parser.add_argument("--check-target", action="store_true",
+                        help="validate a saved native configuration without writing files")
     args = parser.parse_args()
 
     if not os.path.exists(args.config):
@@ -145,6 +147,20 @@ def main():
 
     kconf = kconfiglib.Kconfig(args.kconfig, warn_to_stderr=True)
     kconf.load_config(args.config)
+
+    # A removed choice can silently select the first remaining board/image.
+    # Catch that before replacing either the saved config or the build inputs.
+    retired = [s.name for s in kconf.unique_defined_syms
+               if s.name.startswith(DEFINED_STYLE_PREFIXES)
+               and s.user_value == 2 and s.str_value != "y"]
+    retired += [name for name, value in kconf.missing_syms
+                if name.startswith(DEFINED_STYLE_PREFIXES) and value == "y"]
+    if retired:
+        sys.exit("Unsupported kernel target in %s (%s). Select a supported "
+                 "MMU preset with make <name>_defconfig. See doc/native-targets.txt."
+                 % (args.config, ", ".join(retired)))
+    if args.check_target:
+        return
 
     # The header must be written last; see the module docstring.
     write(args.makefile, makefile_lines(kconf, args.makefile, args.config))

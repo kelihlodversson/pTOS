@@ -18,35 +18,14 @@ choice
 	  the kind of boot images that can be produced.
 
 config MACHINE_ATARI
-	bool "Atari ST/STe/Mega/TT/Falcon"
+	bool "Atari TT/Falcon with MMU"
 	help
-	  Atari 68000-68060 hardware, and emulators thereof (Hatari, STeem,
-	  ...).  This is the classic EmuTOS target.
-
-config MACHINE_ARANYM
-	bool "ARAnyM emulator"
-	help
-	  The ARAnyM virtual machine.  This is Atari compatible hardware, but
-	  a number of legacy devices are not emulated, so support for them is
-	  left out of the image by default.
+	  TT and Falcon systems with a supported 68030 or 68040 MMU.
 
 config MACHINE_AMIGA
 	bool "Commodore Amiga"
 	help
-	  Amiga hardware with a 68000-compatible CPU, including the Vampire
-	  accelerator boards.  No Atari specific hardware is present.
-
-config MACHINE_FIREBEE
-	bool "ACP FireBee (ColdFire V4e)"
-	help
-	  The FireBee Atari clone, based on a Freescale MCF5474 ColdFire
-	  processor.  EmuTOS runs on top of the BaS firmware.
-
-config MACHINE_M548X
-	bool "Freescale M548x ColdFire evaluation board"
-	help
-	  Freescale/NXP M5484LITE and similar ColdFire evaluation boards,
-	  running either under the dBUG monitor or on top of BaS_gcc.
+	  Amiga hardware with a supported 68030, 68040 or 68060 MMU.
 
 config MACHINE_RPI
 	bool "Raspberry Pi"
@@ -71,8 +50,7 @@ config MACHINE_VIRT_M68K
 	  QEMU's generic m68k 'virt' board (qemu-system-m68k -M virt). No
 	  Atari-compatible chipset; Goldfish PIC/RTC/TTY at fixed
 	  addresses, boots a -kernel ELF directly. RAM starts at physical
-	  0x0, same as every Atari/Amiga/ColdFire target, so no MMU
-	  bootstrap trick is needed the way MACHINE_VIRT_ARM needs one.
+	  0x0. Its higher-half kernel requires a 68040-compatible PMMU.
 
 config MACHINE_PC_X86_64
 	bool "PC-compatible (x86-64, UEFI boot)"
@@ -84,6 +62,15 @@ config MACHINE_PC_X86_64
 	  is a distinct architecture target from the 32-bit IA-32 PC port.
 
 endchoice
+
+config MACHINE_ARANYM
+	bool
+
+config MACHINE_FIREBEE
+	bool
+
+config MACHINE_M548X
+	bool
 
 choice
 	prompt "Raspberry Pi model"
@@ -115,11 +102,10 @@ endchoice
 
 config ARCH_M68K
 	bool
-	default y if MACHINE_ATARI || MACHINE_ARANYM || MACHINE_AMIGA || MACHINE_VIRT_M68K || ARCH_COLDFIRE
+	default y if MACHINE_ATARI || MACHINE_AMIGA || MACHINE_VIRT_M68K
 
 config ARCH_COLDFIRE
 	bool
-	default y if MACHINE_FIREBEE || MACHINE_M548X
 
 config ARCH_ARM
 	bool
@@ -144,25 +130,10 @@ config ARCH_HAS_USER_ASPACE
 # kernel, and a command line that is a program: the desktop still runs
 # from the kernel image, in the kernel's own address space.
 config CONF_WITH_PROCESS_ASPACES
-	bool "Every process in an address space of its own (32-bit MMU)"
-	depends on CONF_WITH_HIGHER_HALF
-	depends on (ARCH_ARM || (ARCH_M68K && (MACHINE_VIRT_M68K || CONF_ATARI_HIGHER_HALF || CONF_AMIGA_HIGHER_HALF)))
-	depends on CONF_EXTERNAL_CLI
-	depends on !MACHINE_AMIGA || CONF_WITH_ALT_RAM
-	default n
+	def_bool ARCH_ARM || ARCH_M68K_CLASSIC
 	help
-	  Give each process the page tables of its own that doc/mmu-address-
-	  space.txt describes: the memory of a process is mapped into it and
-	  into nothing else, the kernel half of the address space (the
-	  physical-memory window and the devices) is not reachable from user
-	  mode, and a fault in a process ends that process only.  Super() and
-	  Supexec() are refused (EACCDN), and the pointers of the system calls
-	  are checked against the pages of the caller.
-
-	  Needs the kernel to be a higher-half one (CONF_WITH_HIGHER_HALF) and
-	  has no desktop yet: the VDI and the AES cannot be called from user
-	  mode (doc/mmu-address-space.txt, "The screen"), so CONF_WITH_AES is
-	  not offered with this option.
+	  Give each native process its own user page tables. x32 provides
+	  the same isolation through its long-mode backend.
 
 config ARCH_HAS_DEMAND_PAGING
 	bool
@@ -172,11 +143,8 @@ config ARCH_HAS_DEMAND_PAGING
 # The kernel is linked in the upper half of a 32-bit address space and the
 # MMU is switched on by a start that runs at the physical address
 # (doc/mmu-address-space.txt, #566, #567).  The TPA pool stays in the lower
-# half.  The Raspberry Pi does it when it sets the MMU up at all.
-# Not user-selectable: the machines that do it set it.
-#
-# On virt-m68k only the image that requires a PMMU does it (the 68040 one;
-# #569): the other virt-m68k configurations are linked and run as before.
+# half.
+# Each 32-bit port sets this through its boot-time MMU backend.
 config CONF_WITH_HIGHER_HALF
 	bool
 	default y if MACHINE_VIRT_ARM
@@ -214,24 +182,17 @@ config CONF_WITH_NATIVE_ABI
 # Set when the machine provides Atari ST compatible chipset registers.
 config CONF_ATARI_HARDWARE
 	bool
-	default y if MACHINE_ATARI || MACHINE_ARANYM || MACHINE_FIREBEE
+	default y if MACHINE_ATARI
 
 menu "Processor features"
 
 config CONF_WITH_ADVANCED_CPU
-	bool "Support for 68010-68060 CPUs"
-	depends on ARCH_M68K_CLASSIC
-	default n if TARGET_192 || TARGET_CART
-	default y
-	help
-	  Include the code needed to run on CPUs more advanced than the
-	  68000.  Disabling this saves ROM space on machines that are known
-	  to have a plain 68000.
+	def_bool ARCH_M68K_CLASSIC
 
 config CONF_WITH_APOLLO_68080
 	bool "Support for the Apollo 68080 CPU"
 	depends on CONF_WITH_ADVANCED_CPU
-	default n if TARGET_192 || TARGET_256 || TARGET_CART || MACHINE_ARANYM
+	default n if TARGET_192 || TARGET_256 || TARGET_CART
 	default y
 	help
 	  Detect and use the Apollo 68080 soft core found on Vampire
@@ -275,12 +236,7 @@ config CONF_WITH_BAS_MEMORY_MAP
 	  already set up the memory map before EmuTOS is started.
 
 config CONF_WITH_ARM_PMMU
-	bool "Set up the ARM MMU"
-	depends on ARCH_ARM
-	default y
-	help
-	  Install page tables and enable the MMU.  This is required to enable
-	  the data cache on ARM.
+	def_bool ARCH_ARM
 
 config CONF_WITH_MMU_TEXT_PROTECT
 	bool "Write-protect the kernel text segment"
@@ -296,36 +252,11 @@ config CONF_WITH_MMU_TEXT_PROTECT
 	  need every byte of that page table's 1 KB back, or the kernel
 	  legitimately self-modifies code in the first megabyte.
 
-config CONF_WITH_68030_PMMU
-	bool "Install a PMMU tree on 68030"
-	depends on CONF_WITH_ADVANCED_CPU && CONF_ATARI_HARDWARE
-	depends on !CONF_ATARI_HIGHER_HALF
-	default n if TARGET_192 || MACHINE_ARANYM || MACHINE_FIREBEE
-	default y
-	help
-	  This provides improved performance by allowing the data cache to
-	  be enabled on a 68030.
-
-config CONF_WITH_68040_PMMU
-	bool "Install a PMMU tree on 68040 (experimental)"
-	depends on CONF_WITH_ADVANCED_CPU && CONF_ATARI_HARDWARE
-	depends on !CONF_ATARI_HIGHER_HALF
-	default n
-	help
-	  This provides improved performance by allowing the data cache to
-	  be enabled.  It also allows FreeMiNT to be run on a 68040 without
-	  using set_mmu.prg.  This is currently experimental.
-
 # The Falcon ROM that runs with the 68030 MMU on from its first instruction
 # (#726, #571; doc/mmu-address-space.txt).  The tree is a static one in the
 # ROM, so the MMU can be switched on before the RAM is configured.
 config CONF_ATARI_HIGHER_HALF
-	bool "Atari ROM with the kernel in the upper half (68030 MMU, experimental)"
-	depends on MACHINE_ATARI && (TARGET_512 || TARGET_1024)
-	depends on CONF_WITH_ADVANCED_CPU
-	depends on BUILD_TOOLCHAIN_IS_ELF
-	depends on !CONF_WITH_STATIC_ALT_RAM
-	default n
+	def_bool MACHINE_ATARI
 	help
 	  Link the ROM into the physical-memory window at 0x80000000 (the
 	  ROM is at 0x80e00000, the RAM from 0x80000000) and run it with the
@@ -346,12 +277,7 @@ config CONF_ATARI_HIGHER_HALF
 # (#737), the way the Atari one does: the same static tree in the ROM, for the
 # memory map of the Amiga.
 config CONF_AMIGA_HIGHER_HALF
-	bool "Amiga ROM with the kernel in the upper half (68030 MMU, experimental)"
-	depends on MACHINE_AMIGA && TARGET_AMIGA_ROM
-	depends on CONF_WITH_ADVANCED_CPU
-	depends on BUILD_TOOLCHAIN_IS_ELF
-	depends on !CONF_WITH_STATIC_ALT_RAM
-	default n
+	def_bool MACHINE_AMIGA
 	help
 	  Link the ROM into the physical-memory window at 0x80000000 (the
 	  ROM is at 0x80fc0000, the RAM from 0x80000000) and run it with the
@@ -434,24 +360,10 @@ config CONF_ATARI_HIGHER_HALF_68040
 	  (Hatari: --cpulevel 4 --mmu on); the image does not start on a 68030.
 
 config CONF_REQUIRE_PMMU
-	bool "Refuse to start on a CPU without a usable PMMU"
-	depends on MACHINE_VIRT_M68K && CONF_WITH_ADVANCED_CPU
-	default n
+	def_bool MACHINE_VIRT_M68K
 	help
-	  For the m68k configurations that use the PMMU for per-process
-	  address spaces (#549).  The very first thing the startup code does
-	  is check that the CPU is a 68030, 68040 or 68060 with its MMU (not
-	  a 68000/68010/68020, a 68EC030, a 68EC040 or a 68EC060).  If it is
-	  not, it prints a message on the early console saying so and stops
-	  the CPU, instead of crashing in the first page-table instruction.
-
-	  Only virt-m68k so far, where the goldfish TTY can print that
-	  early.  Images that do not depend on the PMMU should say n.
-
-	  The image is a higher-half kernel (CONF_WITH_HIGHER_HALF), which
-	  runs with the 68040 MMU switched on from its first instructions.
-	  QEMU emulates the 68040 MMU only, so the check then accepts a 68040
-	  or a 68060, not a 68030.
+	  Refuse CPUs without the PMMU used by the virtual m68k kernel
+	  before its first page-table instruction.
 
 config CONF_WITH_BUS_ERROR
 	bool "Hardware generates bus errors"
@@ -549,21 +461,6 @@ config BUILD_TOOLCHAIN_PTOS
 	  support. Install ptos-sdk-m68k from https://apt.ptos.dev on
 	  Debian/Ubuntu, or the ptos-m68k Homebrew formula on macOS.
 
-config BUILD_TOOLCHAIN_MINT
-	bool "m68k-atari-mint (cross-mint)"
-	depends on !MACHINE_VIRT_M68K
-	help
-	  Vincent Rivière's cross-mint tools, the older a.out toolchain
-	  EmuTOS has traditionally been built with.  It emits a.out objects
-	  and already gives external symbols a leading underscore, so it
-	  needs no special flags.
-
-	  Not available for MACHINE_VIRT_M68K, whose link is forced to
-	  OUTPUT_FORMAT(elf32-m68k) by emutos.ld (QEMU's -kernel loader
-	  needs a real ELF image) -- this toolchain's linker cannot emit it.
-
-	  http://vincent.riviere.free.fr/soft/m68k-atari-mint/
-
 config BUILD_TOOLCHAIN_MINTELF
 	bool "m68k-atari-mintelf"
 	help
@@ -638,9 +535,6 @@ config CPUFLAGS
 	default "-march=armv7-a -marm -mfpu=neon-vfpv4 -mfloat-abi=hard" if TARGET_RPI2
 	default "-march=armv8-a -mtune=cortex-a53 -marm -mfpu=neon-fp-armv8 -mfloat-abi=hard" if TARGET_RPI3
 	default "-march=armv8-a -mtune=cortex-a72 -marm -mfpu=neon-fp-armv8 -mfloat-abi=hard" if TARGET_RPI4
-	default "-mcpu=5474" if MACHINE_FIREBEE
-	default "-mcpu=5475" if MACHINE_M548X
-	default "-m68040" if MACHINE_ARANYM
 	default "-m64 -march=x86-64" if MACHINE_PC_X86_64
 	default "-m68000"
 	help

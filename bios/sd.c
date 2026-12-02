@@ -22,7 +22,6 @@
 #include "spi.h"
 #include "string.h"
 #include "tosvars.h"
-#include "coldfire.h"
 
 #if CONF_WITH_SDMMC
 
