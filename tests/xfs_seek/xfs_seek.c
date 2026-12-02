@@ -21,6 +21,7 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <string.h>
+#include <stdio.h>
 
 #define FIXTURE     "Q:\\XFSSEEK.BIN"
 #define FIXTURE_N   512                 /* total fixture size in bytes */
@@ -151,6 +152,8 @@ static void test_host_metadata(void)
             seen |= 2;
         }
     }
+    if (rc != -49 || seen != 3)
+        printf("9p Dxreaddir returned %ld, saw RELFILE=%d STAMPS=%d\n", rc, seen & 1, !!(seen & 2));
     ptest_assert_msg(rc == -49 && seen == 3, "find the symlink and all three timestamps");
     memset(&attr, 0x5a, sizeof(attr));
     memcpy(&saved, &attr, sizeof(attr));

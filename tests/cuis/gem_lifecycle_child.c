@@ -58,6 +58,9 @@ int main(int argc, char **argv)
             if (role == 'f' || role == 'x' || role == 's' || role == 'o' || role == 'l' || role == 'e') {
                 VERIFY(gem_lifecycle_false_success(role)); continue;
             }
+            /* The abort fixture stays alive until LIFE_STOP even if it
+             * was scheduled between its parent's prepare and abort. */
+            if (role == 'b') continue;
             if (role != 'n') break;
             for (i = 0; i < 8; i++) message[i] = 0;
             message[0] = AP_TFAIL; message[1] = 23;
