@@ -749,8 +749,8 @@ def main():
                 print("Desktop launch type and %s directory: PASS" % launch_case, flush=True)
             elif mode in ("no-shell", "malformed-shell"):
                 if mode == "no-shell":
-                    text = guest.wait("SHELL.TOS)", timeout=30, allow_exit=True)
-                    assert "none was found in the root directory of C:" in text
+                    text = guest.wait("  SHELL.TOS", timeout=30, allow_exit=True)
+                    assert "no shell found in the root directory of C:" in text
                     assert all(name in text for name in ("EMUCON.TOS", "EMUCON2.TOS", "COMMAND.TOS"))
                 else:
                     text = guest.wait(r"EmuCON: cannot start C:\EMUCON.TOS (error -", timeout=30, allow_exit=True)

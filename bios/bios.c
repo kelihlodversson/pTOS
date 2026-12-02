@@ -341,10 +341,9 @@ static void start_external_cli(char *env)
     if (rc == EFILNF || rc == EPTHNF)
     {
         shell_drives(drives);
-        kcprintf("EmuCON: this system has no built-in shell, and none was found in the root directory of %s (", drives);
+        kcprintf("EmuCON: no shell found in the root directory of %s. Tried:\n", drives);
         for (n = shell_names_cli; *n; n++)
-            kcprintf("%s%s", n == shell_names_cli ? "" : ", ", *n);
-        kcprintf(")\n");
+            kcprintf("  %s\n", *n);
     }
     else if (rc < 0)
         kcprintf("EmuCON: cannot start %s (error %ld)\n", path, (long)rc);
