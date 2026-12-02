@@ -21,7 +21,6 @@
 #include "serport.h"
 #include "processor.h"
 #include "delay.h"
-#include "coldfire.h" /* For cookie jar info. */
 
 /*
  * initial 1 millisecond delay loop values

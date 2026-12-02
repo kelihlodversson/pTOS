@@ -18,7 +18,7 @@ config CONF_STRAM_SIZE
 	  detected at boot time.
 
 config CONF_WITH_ALT_RAM
-	bool "Alternate RAM support"
+	bool "Alternate RAM support" if !MACHINE_AMIGA
 	default n if TARGET_192 || TARGET_CART
 	default y
 	help
@@ -71,7 +71,7 @@ config CONF_TTRAM_SIZE
 
 config CONF_WITH_STATIC_ALT_RAM
 	bool "Put the EmuTOS static data in Alt-RAM"
-	depends on CONF_WITH_ALT_RAM
+	depends on CONF_WITH_ALT_RAM && !CONF_M68K_ROM_WINDOW
 	default n
 	help
 	  This can only work if the main Alt-RAM address is known at compile

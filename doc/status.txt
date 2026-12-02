@@ -6,27 +6,13 @@ configuration being present means it is supported by the build system; it does
 not by itself promise the same hardware coverage or software compatibility as
 EmuTOS.  This file records platforms that have been boot-tested.
 
-Tested platforms
-----------------
+Current target and qualification matrix
+---------------------------------------
 
-  platform                     | status | notes
-  -----------------------------+--------+--------------------------------------
-  Raspberry Pi 2B              | tested | native ARM build and boot
-  Raspberry Pi 3               | tested | native ARM build and boot in 32-bit mode
-  Raspberry Pi 400             | tested | Raspberry Pi 4-class hardware
-  QEMU ARM virt                | tested | serial-console boot; use highmem=off; every process in an address space of its own (virt-arm-aspace)
-  QEMU raspi2b                 | tested | every process in an address space of its own (rpi2-aspace); not tested on the hardware
-  QEMU m68k virt               | tested | serial-console boot; the 68040 MMU with the kernel in the upper half and every process in an address space of its own (virt-m68k-aspace)
-  QEMU x86-64 PC               | tested | UEFI/OVMF boot; EmuCON runs as an x32 program in ring 3 (no AES/EmuDesk)
-  Hatari Atari emulation       | tested | m68k Atari configurations
-  Hatari Falcon 68030/040      | tested | atari512: pBench in CI, regression tests by hand
-  Hatari Falcon/TT, MMU on     | tested | the kernel in the upper half (falcon-mmu, 68030) and with every process in an address space of its own (falcon-aspace, falcon-aspace040: 68030 and 68040); CI builds Hatari from a pinned commit (tools/hatari-pin.sh)
-  Amiberry Amiga 030/040/060   | tested | the ROMs with the kernel in the upper half (amiga-mmu, amiga-mmu040) and with every process in an address space of its own (amiga-aspace, amiga-aspace040); CI uses a pinned Amiberry (tools/amiberry-pin.sh)
-
-Other configurations are maintained as portability targets and may be
-build-tested without equivalent runtime validation.  See configs/ and
-readme.md in the source tree (https://github.com/kelihlodversson/pTOS) for
-the available configurations and current development work.
+See doc/native-targets.txt for the CPU and MMU combinations, images,
+emulator lanes and boot media of the supported kernels. Earlier physical
+boards boot-tested with pTOS include Raspberry Pi 2B, Pi 3 (32-bit mode)
+and Pi 400. These measurements predate the MMU-only release cutover.
 
 Testing
 -------

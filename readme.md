@@ -14,16 +14,7 @@ Parts of the Raspberry Pi support are derived from the [Circle bare-metal framew
 
 pTOS is under active development. It is usable as a systems-development platform, but several ports and subsystems remain incomplete.
 
-The repository currently contains configurations for:
-
-- Atari-compatible m68k systems
-- Amiga
-- ColdFire systems
-- Raspberry Pi 1–4
-- QEMU ARM `virt`
-- QEMU m68k `virt`
-
-The exact level of runtime support varies between targets. Some configurations are primarily build-tested, while others boot far enough to run GEMDOS, VDI, AES and the desktop.
+Every supported native kernel requires an MMU and gives each process its own address space. The ARM and m68k releases start an external EmuCON shell. The x32 desktop configuration runs the external desktop with userspace libaes. See the [native target matrix and boot media requirements](doc/native-targets.txt) for the exact CPU, ROM and emulator combinations.
 
 Current work includes:
 
@@ -130,14 +121,14 @@ make
 For the QEMU ARM `virt` target:
 
 ```sh
-make virt-arm_defconfig
+make virt-arm-aspace_defconfig
 make
 ```
 
 For the QEMU m68k `virt` target:
 
 ```sh
-make virt-m68k_defconfig
+make virt-m68k-aspace_defconfig
 make
 ```
 
@@ -177,7 +168,7 @@ the output, and how to add a new test suite.
 Build the target:
 
 ```sh
-make virt-arm_defconfig
+make virt-arm-aspace_defconfig
 make
 ```
 
@@ -238,7 +229,7 @@ Visible graphical output through QEMU `ramfb` is planned in [issue #68](https://
 Build the target:
 
 ```sh
-make virt-m68k_defconfig
+make virt-m68k-aspace_defconfig
 make
 ```
 
@@ -248,7 +239,7 @@ Run it with:
 qemu-system-m68k \
   -M virt \
   -m 128 \
-  -cpu m68020 \
+  -cpu m68040 \
   -kernel virt-m68k.elf \
   -d guest_errors \
   -serial stdio
@@ -260,7 +251,7 @@ To attach a virtio block device:
 qemu-system-m68k \
   -M virt \
   -m 128 \
-  -cpu m68020 \
+  -cpu m68040 \
   -kernel virt-m68k.elf \
   -d guest_errors \
   -serial stdio \
@@ -275,7 +266,7 @@ To attach virtio input devices:
 qemu-system-m68k \
   -M virt \
   -m 128 \
-  -cpu m68020 \
+  -cpu m68040 \
   -kernel virt-m68k.elf \
   -d guest_errors \
   -serial stdio \

@@ -48,10 +48,8 @@ obj-$(CONF_WITH_DSP) += dsp.o dsp2.o
 obj-$(CONF_WITH_VAMPIRE_SPI) += spi_vamp.o
 
 obj-$(ARCH_M68K) += aciavecs.o kprintasm.o linea.o natfeat.o natfeats.o \
-	 pmmu030.o 68040_pmmu.o amiga.o amiga2.o aros.o aros2.o delayasm.o \
+	 amiga.o amiga2.o aros.o aros2.o delayasm.o \
 	 nova.o
-
-obj-$(ARCH_COLDFIRE) += coldfire.o coldfire2.o spi_cf.o
 
 obj-$(ARCH_ARM) += vectorsasm.o aciaemu.o tosvars.o cpudetect.o
 obj-$(CONF_WITH_PROCESS_ASPACES) += usertrap.o $(if $(ARCH_M68K),m68kusertrap.o userfault.o)

@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-initial-probe-') as directory:
     top = Path(directory)
     (top / 'obj').mkdir()
     log = top / 'suite.log'
-    for machine in ('virt-arm', 'virt-m68k-aspace', 'virt-m68k-mmu', 'raspi2b-aspace', 'pc-x86_64'):
+    for machine in ('virt-arm', 'virt-m68k-aspace', 'raspi2b-aspace', 'pc-x86_64'):
         for sched in (0, 1):
             for present in (False, True):
                 (top / 'obj/autoconf.h').write_text('#define CONF_WITH_MULTITHREADING %d\n' % sched)

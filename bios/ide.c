@@ -31,7 +31,6 @@
 #include "vectors.h"
 #include "machine.h"
 #include "has.h"
-#include "coldfire.h"
 #include "processor.h"
 #include "biosmem.h"
 #include "amiga.h"

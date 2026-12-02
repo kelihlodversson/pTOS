@@ -33,16 +33,11 @@ the contents of ptos-raspi-<version>.zip.
 The card's partition has room to spare beyond what's on it, so it is ready
 to use for your own files right away.
 
-## Optional extras
+## Booting to the shell
 
-The following optional files are also supplied:
-- emucurs.rsc - modifiable mouse cursors for the AES/desktop
-- emucurs.def - definition file for the above
-- emuicon.rsc - contains additional icons for the desktop
-- emuicon.def - definition file for the above
-
-Note that the emuicon.rsc file format differs from deskicon.rsc used by later
-versions of the Atari TOS desktop.
+The kernel starts `EMUCON.TOS` from the root of the boot drive. Keep this
+file alongside the kernel images. The shell and the programs it starts run
+in their own address spaces. The ARM desktop port is tracked in pTOS #898.
 
 ## Fonts
 

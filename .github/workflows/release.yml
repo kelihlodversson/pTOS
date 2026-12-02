@@ -165,9 +165,7 @@ jobs:
           cp release-archives/raspi-firmware/* "release-archives/$archive"/
           rm -r release-archives/raspi-firmware
 
-          # The loadable mouse cursor and desktop icon resources, and a
-          # readme.txt plus a doc/ subset -- the same optional extras every
-          # other pTOS release archive carries, from release.mk.
+          # Install the external shell and its boot-media documentation.
           make release-raspi-resources DEST="release-archives/$archive"
 
           # The default scalable fonts (DejaVu, with their licence), which

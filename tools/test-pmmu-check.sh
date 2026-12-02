@@ -6,7 +6,7 @@
 #
 # Usage: tools/test-pmmu-check.sh [IMAGE]     (default: virt-m68k.elf)
 #
-# Build the image first: make virt-m68k-mmu_defconfig && make
+# Build the image first: make virt-m68k-aspace_defconfig && make
 #
 # A CPU without a PMMU must print the startup check's message on the
 # serial console, and nothing of the boot after it; the 68040 must boot as

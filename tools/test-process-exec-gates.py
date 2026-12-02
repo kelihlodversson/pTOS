@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-gates-') as directory:
                 check=True)
             subprocess.run([str(work / name)], check=True)
         print('PROCESS gate '+name+': selection/build/discovery PASS')
-    for preset in ('atari256', 'pc-x86_64-eager'):
+    for preset in ('rpi1', 'pc-x86_64-eager'):
         config = kconfiglib.Kconfig(str(root), warn_to_stderr=False)
         config.load_config('configs/'+preset+'_defconfig')
         if preset == 'pc-x86_64-eager':

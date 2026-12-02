@@ -12,44 +12,9 @@
 #include "launch_args.h"
 #include "procmem.h"
 #include "string.h"
-#if CONF_WITH_SHARED_EXEC
-#include "mem.h"
-
-/* Bound shared-address-space reads to allocations in the existing GEMDOS
- * pools, including valid pointers into a shared block. */
-static BOOL allocation_contains(const MPB *pool, VADDR address, ULONG size)
-{
-    const MD *block;
-
-    for (block = pool->mp_mal; block; block = block->m_link) {
-        VADDR start = (VADDR)(uintptr_t)block->m_start;
-        ULONG length = block->m_length;
-
-        if (address >= start && size <= length && address - start <= length - size)
-            return TRUE;
-    }
-    return FALSE;
-}
-
-static LONG launch_copy(void *buffer, VADDR address, ULONG size)
-{
-    if (!allocation_contains(&pmd, address, size)
-#if CONF_WITH_ALT_RAM
-        && !allocation_contains(&pmdalt, address, size)
-#endif
-       )
-        return EIMBA;
-    memcpy(buffer, (const void *)(uintptr_t)address, size);
-    return E_OK;
-}
-
-#define launch_alloc(size) xmxalloc(size, MX_PREFTTRAM)
-#define launch_free(block) do { if (block) xmfree(block); } while (0)
-#else
 #define launch_copy kproc_copy_from_user_checked
 #define launch_alloc kalloc
 #define launch_free kfree
-#endif
 
 #define LAUNCH_ADDRESS_MAX 0xffffffffULL
 
@@ -62,11 +27,7 @@ LONG launch_copy_user_string(UQUAD address, char *buffer, ULONG capacity,
         return EIMBA;
     for (i = 0; i < capacity;) {
         UQUAD source = address + i;
-#if CONF_WITH_SHARED_EXEC
-        ULONG count = 64;      /* launch_copy checks the allocation bounds. */
-#else
         ULONG count = USER_PAGE_SIZE - (source & (USER_PAGE_SIZE - 1));
-#endif
         ULONG end;
         LONG error;
 

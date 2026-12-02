@@ -282,7 +282,6 @@ void kproc_set_parent(PD *p, PD *caller) { abort(); }
 void *kproc_clone_startup(PD *p) { abort(); }
 UQUAD kproc_ancestors_va(PD *p) { abort(); }
 void kproc_mark_started(PD *p) { abort(); }
-void proc_launch_prepare(PD *p, void *stack) { abort(); }
 void gouser_entry(WORD entry) { abort(); }
 void freeit(MD *block, MPB *pool) { abort(); }
 long xmfree(void *block) { abort(); }

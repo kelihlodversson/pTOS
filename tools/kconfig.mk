@@ -92,10 +92,12 @@ guiconfig:
 
 .PHONY: oldconfig
 oldconfig:
+	@if test -f "$(KCONFIG_CONFIG)"; then $(GENCONFIG) --check-target; fi
 	$(PYTHON) -m oldconfig $(KCONFIG_TOP)
 
 .PHONY: olddefconfig
 olddefconfig:
+	@if test -f "$(KCONFIG_CONFIG)"; then $(GENCONFIG) --check-target; fi
 	$(PYTHON) -m olddefconfig $(KCONFIG_TOP)
 
 .PHONY: savedefconfig

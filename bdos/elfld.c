@@ -62,19 +62,10 @@
 #endif
 #include "kproc.h"
 #include "bdosstub.h"
-#if CONF_WITH_USER_ASPACE
 #include "kheap.h"
 #include "procmem.h"
 #include "userlayout.h"
-#endif
-#if CONF_WITH_USER_ASPACE || CONF_WITH_SHARED_EXEC
 #include "../lib/ldso/startup.h"
-#endif
-#if CONF_WITH_SHARED_EXEC
-#include "argv_legacy.h"
-#include "mem.h"
-#include "tosvars.h"
-#endif
 
 /*
  * minimal ELF32 definitions (see the System V ABI).  All fields use the
@@ -293,9 +284,6 @@ typedef struct {
  */
 typedef struct {
     ULONG   link_base;      /* lowest p_vaddr of any PT_LOAD segment */
-#if CONF_WITH_SHARED_EXEC
-    BOOL    vector_entry;   /* standard entry for a staged accessory */
-#endif
     ULONG   file_end;       /* highest p_vaddr + p_filesz            */
     ULONG   mem_end;        /* highest p_vaddr + p_memsz             */
 } ELFINFO;
@@ -355,44 +343,6 @@ static LONG elf_check_ehdr(const Elf32_Ehdr *e)
     return 0;
 }
 
-#if CONF_WITH_SHARED_EXEC
-/* Only kernel AES uses the note to select between the two staged entry
- * conventions. Walk a bounded number of aligned notes in the segment. */
-static LONG elf_vector_entry_note(PGM_FILE h, const Elf32_Phdr *ph)
-{
-    ULONG offset = ph->p_offset;
-    ULONG left = ph->p_filesz;
-    unsigned int count = 0;
-
-    if (offset > ELF_LONG_MAX || left > ELF_LONG_MAX - offset)
-        return EPLFMT;
-    while (left >= 12 && count++ < 64) {
-        ULONG note[3], name, desc;
-        LONG rc = read_at(h, offset, note, sizeof(note));
-        if (rc < 0)
-            return rc;
-        offset += sizeof(note);
-        left -= sizeof(note);
-        if (note[0] > left || note[1] > left)
-            return EPLFMT;
-        name = (note[0] + 3) & ~3UL;
-        desc = (note[1] + 3) & ~3UL;
-        if (name > left || desc > left - name)
-            return EPLFMT;
-        if (note[0] == 5 && note[1] == 4 && note[2] == 0x50544f53UL) {
-            ULONG data[3];
-            rc = read_at(h, offset, data, sizeof(data));
-            if (rc < 0)
-                return rc;
-            if (!memcmp(data, "pTOS", 5))
-                return data[2] == 1 ? 1 : EPLFMT;
-        }
-        offset += name + desc;
-        left -= name + desc;
-    }
-    return 0;
-}
-#endif
 
 /*
  * scan the program headers, filling ELFINFO with the load-time extents.
@@ -412,9 +362,6 @@ static LONG elf_scan(PGM_FILE h, const Elf32_Ehdr *e, ELFINFO *info)
     info->link_base = 0;
     info->file_end = 0;
     info->mem_end = 0;
-#if CONF_WITH_SHARED_EXEC
-    info->vector_entry = FALSE;
-#endif
 
     if (u32_mul_overflow((ULONG)e->e_phnum, (ULONG)e->e_phentsize, &ph_table_size)
      || u32_add_overflow(e->e_phoff, ph_table_size, &span))
@@ -433,14 +380,6 @@ static LONG elf_scan(PGM_FILE h, const Elf32_Ehdr *e, ELFINFO *info)
 #if !CONF_WITH_ELF_SHARED
         if (ph.p_type == 3)             /* PT_INTERP is never a static fallback */
             return EPLFMT;
-#endif
-#if CONF_WITH_SHARED_EXEC
-        if (!info->vector_entry && ph.p_type == PT_NOTE) {
-            r = elf_vector_entry_note(h, &ph);
-            if (r < 0)
-                return r;
-            info->vector_entry = r != 0;
-        }
 #endif
         if (ph.p_type != PT_LOAD)
             continue;
@@ -529,19 +468,13 @@ LONG elf_pgmhdrld(PGM_FILE h, PGMHDR01 *hd, BOOL *foreign)
 #ifdef __arm__
     hd->h01_tlen += PROG_IMAGE_ALIGN;    /* room for elf_pgmld() to align the image */
 #endif
-#if CONF_WITH_USER_ASPACE
     /* the image does not live in the TPA but in private pages of the
      * process's own address space (elf_pgmld()): the TPA is the basepage and
      * nothing more */
     hd->h01_tlen = 0;
     hd->h01_blen = 0;
-#endif
     hd->h01_slen = 0;
-#if CONF_WITH_SHARED_EXEC
-    hd->h01_res1 = info.vector_entry; /* Synthetic ELF header, internal only. */
-#else
     hd->h01_res1 = 0;
-#endif
     /*
      * main RAM (no PF_TTRAMLOAD/PF_TTRAMMEM), and PF_FASTLOAD: elf_pgmld()
      * only clears the program's own footprint (info.mem_end -
@@ -1212,28 +1145,15 @@ static LONG elf_resolve_imports(PGM_FILE h, const Elf32_Phdr *ph, UBYTE *load_ba
  * relocates by the load bias.  The basepage TPA has already been allocated
  * by proc.c using the sizes returned by elf_pgmhdrld().
  */
-#if CONF_WITH_USER_ASPACE || CONF_WITH_SHARED_EXEC
 /* Metadata for the standard ELF entry. */
 typedef struct {
-#if CONF_WITH_USER_ASPACE
     VADDR image_va;     /* where the image's first byte (link_base) is */
     BOOL pending;       /* private image is being loaded in its address space */
-#endif
     ULONG phoff;
     DL_START_INFO start;
-#if CONF_WITH_SHARED_EXEC
-    BOOL vector_entry;
-#endif
 } ELFPLACE;
-#endif
 
-#if CONF_WITH_USER_ASPACE
 static LONG elf_load_image(PGM_FILE h, PD *p, PROG_LAYOUT *layout, ELFPLACE *place)
-#elif CONF_WITH_SHARED_EXEC
-static LONG elf_load_image(PGM_FILE h, PD *p, ELFPLACE *place)
-#else
-LONG elf_pgmld(PGM_FILE h, PD *p)
-#endif
 {
     Elf32_Ehdr ehdr;
     Elf32_Phdr ph;
@@ -1246,9 +1166,6 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
     ELFINFO info;
     UBYTE *load_base;
     LONG bias;
-#if !CONF_WITH_USER_ASPACE
-    LONG tpalen;
-#endif
     ULONG phoff;
     ULONG ph_table_size;
     LONG r;
@@ -1267,16 +1184,12 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
     r = elf_scan(h, &ehdr, &info);
     if (r < 0L)
         return r;
-#if CONF_WITH_SHARED_EXEC
-    place->vector_entry = info.vector_entry;
-#endif
 
     /* the entry point must fall inside the loaded image, or p_tbase would
      * point outside the TPA (underflow below link_base, or past mem_end) */
     if (ehdr.e_entry < info.link_base || ehdr.e_entry >= info.mem_end)
         return EPLFMT;
 
-#if CONF_WITH_USER_ASPACE
     /*
      * The image is read, and relocated if it has to be, straight into the pages
      * it will run from, with no buffer in between: private pages of the new
@@ -1341,69 +1254,12 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
     layout->nseg = 0;
     layout->end = 0;
     layout->entry = (ULONG)ehdr.e_entry + (ULONG)bias;
-#else
-    /*
-     * the image is loaded at the first byte after the basepage, but on
-     * ARM at an address that keeps the alignment of what it holds: the
-     * bias it is relocated by is a multiple of PROG_IMAGE_ALIGN, so that an
-     * 8 byte aligned object (the compiler assumes it of statics, for the
-     * double word stores of the NEON/VFP hard-float ABI) is still aligned
-     * where it ends up, whatever the lowest address of the image is.  The
-     * TPA is only word aligned, so without it a program's data landed 4
-     * bytes off and took an alignment fault (found by the scalable font
-     * tests on raspi2b, #579).  That needs at most PROG_IMAGE_ALIGN - 1
-     * bytes more than the image.
-     */
-    load_base = (UBYTE *)(p + 1);
-#ifdef __arm__
-    load_base = (UBYTE *)(uintptr_t)(info.link_base
-                  + ((((ULONG)(uintptr_t)load_base - info.link_base) + (PROG_IMAGE_ALIGN - 1))
-                     & ~(ULONG)(PROG_IMAGE_ALIGN - 1)));
-#endif
-    /* compute the bias in unsigned then reinterpret as signed; this avoids
-     * signed overflow UB when either operand has its high bit set, and the
-     * relocation arithmetic downstream already relies on unsigned wrap. */
-    bias = (LONG)((ULONG)load_base - info.link_base);
 
-    tpalen = (LONG)(p->p_hitpa - p->p_lowtpa) - (LONG)((uintptr_t)load_base - (uintptr_t)p);
-    if ((LONG)(info.mem_end - info.link_base) > tpalen)
-    {
-        KDEBUG(("BDOS elf_pgmld: ENSMEM\n"));
-        return ENSMEM;
-    }
-
-    /* fill the PD segment fields; execution starts at the ELF entry point.
-     * PTR_TO_USERPTR(), not a plain pointer assignment: on x86-64,
-     * USERPTR_T(UBYTE) is ULONG, and load_base is only guaranteed
-     * representable in 32 bits because it comes from p+1, p itself
-     * always being alloc_tpa()'s low, sub-4GiB TPA pool allocation
-     * (bdos/proc.c) -- the trapping macro catches it immediately if
-     * that ever stops being true, instead of gouser() silently
-     * launching a process at a truncated, wrong address (#356's own
-     * review flagged the previous plain assignment for exactly this). */
-    p->p_tbase = PTR_TO_USERPTR(load_base + (ehdr.e_entry - info.link_base));
-    /*
-     * the gap the alignment left after the basepage is part of the text
-     * length: sizeof(PD) + text + data + bss (what a program that shrinks its
-     * TPA is guided by) then reaches the end of the image, and p_bbase +
-     * p_blen, where the startup code puts argv, is the end of the bss
-     */
-    p->p_tlen  = (LONG)(info.file_end - info.link_base)
-                 + (LONG)((uintptr_t)load_base - (uintptr_t)(p + 1));
-    p->p_dbase = PTR_TO_USERPTR(load_base + (info.file_end - info.link_base));
-    p->p_dlen  = 0;
-    p->p_bbase = PTR_TO_USERPTR(load_base + (info.file_end - info.link_base));
-    p->p_blen  = (LONG)(info.mem_end - info.file_end);
-
-#endif
-
-#if CONF_WITH_USER_ASPACE || CONF_WITH_SHARED_EXEC
     place->phoff = ehdr.e_phoff;
     place->start.phent = ehdr.e_phentsize;
     place->start.phnum = ehdr.e_phnum;
     place->start.entry = ehdr.e_entry + (ULONG)bias;
     place->start.load_bias = (ULONG)bias;
-#endif
 
     /* Zero the loaded image first so bss and inter-segment gaps start
      * cleared, then read the file backed parts over it. Only the
@@ -1414,10 +1270,8 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
      * needlessly, and slowly (each never-touched guest page can fault
      * in fresh host memory under an emulator), looks indistinguishable
      * from a hang for a program given a large default allocation. */
-#if CONF_WITH_USER_ASPACE
     if (place->pending)
         kproc_load_enter(p);            /* (left by elf_pgmld(), or by destroying the process) */
-#endif
     bzero(load_base, (LONG)(info.mem_end - info.link_base));
 
     if (u32_mul_overflow((ULONG)ehdr.e_phnum, (ULONG)ehdr.e_phentsize, &ph_table_size)
@@ -1455,7 +1309,6 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
         if (ph.p_type != PT_LOAD)
             continue;
 
-#if CONF_WITH_USER_ASPACE
         if (layout->nseg == PROG_MAX_SEGMENTS)
             return EPLFMT;
         {
@@ -1469,8 +1322,6 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
             if (s->vaddr + s->memsz > layout->end)
                 layout->end = s->vaddr + s->memsz;
         }
-#endif
-#if CONF_WITH_USER_ASPACE || CONF_WITH_SHARED_EXEC
         if (!place->start.phdr && (ph.p_flags & 4) && ehdr.e_phoff >= ph.p_offset) {
             ULONG offset = ehdr.e_phoff - ph.p_offset;
             ULONG vaddr = ph.p_vaddr + (ULONG)bias;
@@ -1478,7 +1329,6 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
                 !((vaddr + offset) & 3))
                 place->start.phdr = vaddr + offset;
         }
-#endif
 
         if (ph.p_filesz == 0)
             continue;
@@ -1489,11 +1339,9 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
             return r;
     }
 
-#if CONF_WITH_USER_ASPACE
     if (bias == 0 && ehdr.e_type == ET_EXEC)
         r = 0;          /* where it was linked for: nothing to relocate */
     else
-#endif
     if (have_ptos_reloc)
         r = elf_relocate_ptos(h, &ptos_reloc_ph, load_base, &info, bias);
     else
@@ -1501,7 +1349,6 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
     if (r < 0L)
         return r;
 
-#if CONF_WITH_USER_ASPACE
     /*
      * An ET_EXEC moved to another address has its absolute addresses in the
      * image, and only the relocation tables ld -q keeps say where.  A file
@@ -1514,7 +1361,6 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
         KDEBUG(("BDOS elf_pgmld: ET_EXEC moved but linked without relocations\n"));
         return EPLFMT;
     }
-#endif
 
     if (have_ptos_imports)
     {
@@ -1533,7 +1379,6 @@ LONG elf_pgmld(PGM_FILE h, PD *p)
     return 0;
 }
 
-#if CONF_WITH_USER_ASPACE
 /*
  * elf_pgmld - load pass, called by kpgmld()
  *
@@ -1590,96 +1435,5 @@ LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const DL_START_VECTORS *
     }
     return r;
 }
-#elif CONF_WITH_SHARED_EXEC
-static LONG elf_shared_stack(PGM_FILE h, PD *p, const char *filename,
-                             const DL_START_VECTORS *vectors, ELFPLACE *place)
-{
-    LONG rc = E_OK;
-    ULONG top = (ULONG)(uintptr_t)USERPTR_TO_PTR(p->p_hitpa);
-    ULONG image_end = (ULONG)(uintptr_t)USERPTR_TO_PTR(p->p_bbase) + p->p_blen;
-    void *headers = NULL;
-    DISK_ERROR error = {0};
-    uint32_t rsp, used;
-    int status;
-
-    if (top < image_end || top - image_end < DL_START_CAPACITY)
-        return ENSMEM;
-    if (!place->start.phdr) {
-        ULONG bytes;
-        if (place->start.phnum > DL_START_CAPACITY / place->start.phent)
-            return ERANGE;
-        bytes = place->start.phnum * place->start.phent;
-        headers = xmxalloc(bytes, MX_STRAM);
-        if (!headers)
-            return ENSMEM;
-        rc = DISK_CALL_ERROR(read_at(h, place->phoff, headers, bytes), &error);
-        place->start.phdr_copy = headers;
-    }
-    if (rc == E_OK) {
-        place->start.pagesz = 4096;
-        place->start.basepage = (ULONG)(uintptr_t)p;
-        place->start.bootdrive = bootdev;
-        status = dl_start_stack((UBYTE *)(uintptr_t)(top - DL_START_CAPACITY),
-                                DL_START_CAPACITY, top, filename, strlen(filename) + 1,
-                                vectors, &place->start, NULL, &rsp, &used);
-        if (status == DL_OK)
-            p->p_areg[7-3] = rsp;
-        else
-            rc = status == DL_NO_SPACE ? ERANGE : EPLFMT;
-    }
-    if (headers)
-        xmfree(headers);
-    DISK_RETHROW(error);
-    return rc;
-}
-
-LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const DL_START_VECTORS *vectors,
-               BOOL legacy_elf_vectors, BOOL accessory)
-{
-    ELFPLACE place = {0};
-    LONG rc = elf_load_image(h, p, &place);
-
-    if (rc != E_OK)
-        return rc;
-    if (vectors)
-        return elf_shared_stack(h, p, filename, vectors, &place);
-    if (!place.vector_entry)
-        return E_OK;
-    if (accessory) {
-        const char *argv[] = { filename, NULL };
-        const char *envp[] = { NULL };
-        const DL_START_VECTORS entry = {
-            .argv = argv, .envp = envp, .argc = 1, .entry_type = PTOS_ENTRY_ACCESSORY
-        };
-        return elf_shared_stack(h, p, filename, &entry, &place);
-    }
-    if (legacy_elf_vectors) {
-        const UBYTE *env = USERPTR_TO_PTR(p->p_env);
-        WORD size = proc_envsize((const char *)env);
-        ULONG count;
-        const char **slots;
-        LEGACY_START_ARGS args;
-        DISK_ERROR error = {0};
-        int status;
-
-        if (size < 2)
-            return EPLFMT;
-        count = LEGACY_START_SLOTS(size);
-        slots = xmxalloc(count * sizeof(*slots), MX_PREFTTRAM);
-        if (!slots)
-            return ENSMEM;
-        status = legacy_start_vectors(&args, filename, (const UBYTE *)p->p_cmdlin, PDCLSIZE,
-                                      env, size, slots, count);
-        if (status == DL_OK)
-            rc = DISK_CALL_ERROR(elf_shared_stack(h, p, filename, &args.vectors, &place), &error);
-        else
-            rc = status == DL_NO_SPACE ? ERANGE : EPLFMT;
-        xmfree(slots);
-        DISK_RETHROW(error);
-        return rc;
-    }
-    return E_OK;
-}
-#endif
 
 #endif /* CONF_WITH_ELF_LOADER */

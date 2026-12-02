@@ -27,14 +27,14 @@ ordinary local Homebrew installs use the current tap.
 The explicit --release option can downgrade a newer installed SDK to the pin.
 
   Target                         Default compiler prefix
-  Atari, ARAnyM, Amiga, ColdFire  m68k-unknown-ptos-prgelf-
+  Atari TT/Falcon, Amiga, virt-m68k  m68k-unknown-ptos-prgelf-
   Raspberry Pi, virt-arm         arm-unknown-ptos-elf-
   PC UEFI kernel and x32 apps    x86_64-unknown-ptos-elfx32-
 
 The m68k SDK supports ELF, MiNT PRG, fastcall and GOT/PLT PIC. The build
 selects -mmintelf for ordinary TOS programs; the runtime linker and its
 libraries use the same SDK in ELF/PIC mode. No separate m68k Linux
-compiler or MiNT headers package is needed. Legacy MiNT and bare
+compiler or MiNT headers package is needed. MiNT ELF and bare
 m68k-elf toolchain choices remain available in the Toolchain menu.
 
 The same menu has a separate BUILD_M68K_LRA option for GCC's -mlra allocator.
@@ -83,7 +83,7 @@ The build is configured the way the Linux kernel is.  You first pick one of
 the ready-made configurations, optionally adjust it, and then build:
 
     make help                   # list the available configurations
-    make atari512_defconfig     # start from one of them
+    make falcon-aspace_defconfig     # start from one of them
     make menuconfig             # optional: adjust the configuration
     make                        # build the image
 
@@ -237,58 +237,19 @@ names, for programs built against pt/libc.
 Available configurations
 ========================
 
-Atari and compatible
---------------------
+Native image formats and CPU models are listed in doc/native-targets.txt.
+Use `make help` for the defconfigs present in this checkout.
 
-atari192            ptos192us.img, ROM padded to 192 KB (at 0x00fc0000)
-atari256            ptos256us.img, ROM padded to 256 KB (at 0x00e00000)
-atari512            ptos512k.img, ROM padded to 512 KB (at 0x00e00000),
-                    multi-language
-atari512-fastcall   the same built with -mfastcall (needs the -mfastcall
-                    toolchain, see above), for the TT and the Falcon
-atari512-extdesk    the same with EmuDesk as a program (CONF_EXTERNAL_DESK):
-                    the ROM has no desktop and the AES loads EMUDESK.PRG
-                    from the boot drive ("make test-hd" puts it there)
-cartridge           ptoscart.img and ptos.stc, diagnostic cartridge
-prg                 ptos.prg, a RAM TOS, multi-language
-floppy              ptosus.st, a bootable floppy holding a RAM TOS
-aranym              ptos-aranym.img, suitable for ARAnyM
+EmuCON as a program
+-------------------
 
-Amiga
------
+ARM and m68k release media need the external EMUCON.TOS at the root of
+the boot drive. This applies to ROMs as well as RAM-loaded kernels.
+The packaged SDK builds a native ELF shell. Classic m68k PRG applications
+keep their existing loader and startup convention. The x32 desktop and
+libaes are external programs. ARM and m68k boot to the shell pending #898.
 
-amiga               ptos-amiga.rom, ROM for Amiga hardware
-amiga-vampire       ptos-vampire.rom, optimized for the Vampire V2
-amiga-kickdisk      ptos-kickdisk.adf, Kickstart disk for the Amiga 1000
-amigaflop           ptos.adf, RAM TOS as an Amiga boot floppy
-amigaflop-vampire   ptos-vampire.adf, the same for the Vampire V2
-
-ColdFire
---------
-
-firebee             ptosfb.s19, to be flashed on the FireBee
-firebee-prg         ptos.prg, a RAM TOS for the FireBee
-m548x-dbug          ptos-m548x-dbug.s19, for dBUG on ColdFire boards
-m548x-bas           ptos-m548x-bas.s19, for BaS_gcc on ColdFire boards
-m548x-prg           ptos.prg, a RAM TOS for ColdFire boards with BaS_gcc
-
-EmuCON as a program (CONF_EXTERNAL_CLI)
----------------------------------------
-
-On the images that are loaded into RAM from a disk (rpi1-rpi4, virt-arm,
-virt-m68k) EmuCON is not linked into the kernel: "make" also builds
-emucon.tos, the standalone EmuCON of cli/Makefile (with the translations of
-all languages, see "The LANG variable" in doc/nls.txt), and the kernel starts it with Pexec() from the root directory of the boot
-drive, as EMUCON.TOS, when there is no AES to start (the CLI configurations),
-for the early console (Esc at the welcome screen), and for the Console item
-of the desktop.  If the file is not there the kernel says so on the console.
-
-The file has to be on the boot drive.  "make test-dir" and "make test-hd"
-put it there (the CLI regression runs boot QEMU on such a disk),
-release-raspi-resources puts it on the card, and for any other disk it is
-copied by hand.  Without a disk -- QEMU -kernel alone -- these images boot
-and stop at "EmuCON: no shell in the root directory of the boot drive" (see
-"Which program is the shell" below).
+Which program is the shell" below).
 
 The option is in "make menuconfig" under EmuCON.  It is off by default for
 the ROM images (Atari, Amiga), which keep EmuCON in the ROM; it can be turned
@@ -377,7 +338,7 @@ needed.
 This combination -- the four kernel images, the matching boot firmware
 fetched by tools/fetch-raspi-firmware.sh from a pinned, checksum-verified
 commit of https://github.com/raspberrypi/firmware and redistributed under
-its LICENCE.broadcom, and the same optional emucurs.rsc/emuicon.rsc, doc/
+its LICENCE.broadcom, and the external EMUCON.TOS, doc/
 subset and readme.txt every other pTOS release archive carries (see
 "release-raspi-resources" in release.mk) -- ships as two files:
 
@@ -403,21 +364,6 @@ Markdown headings and **bold** spans as Atari VT52 reverse-video escapes
 (see "CONOUT Escape Sequences" in doc/bios.txt), the only styling EmuCON's
 TYPE command -- likely how this readme actually gets read -- can show.
 
-desk/emudesk-raspi.inf, copied to the card as EMUDESK.INF, is the same
-desktop setup EmuTOS/pTOS falls back to when no EMUDESK.INF is present at
-all (see desk_inf_data1/desk_inf_data2 in desk/deskapp.c: the drive and
-Trash icons, and the file-type-to-icon associations), except its first
-window slot has C:\*.* as its saved path instead of being empty. Since
-cnx_get() (desk/deskmain.c) opens every window slot with a non-empty path
-at boot, the desktop comes up with a window already open on the card's
-contents instead of a bare desktop.
-
-Both GitHub Actions workflows produce them (see "Continuous integration"
-below): build.yml keeps them as a workflow artifact of every push and pull
-request, so a card to test a change on real hardware is one download away
-without waiting for a release, and release.yml additionally attaches them
-to every tagged release.
-
 ARM virt
 --------
 
@@ -430,7 +376,7 @@ generic timer.  The image is an ELF file rather than a raw binary, because
 RAM starts at physical 0x40000000 while EmuTOS is linked at the usual low
 addresses, and QEMU's ELF loader is what places it correctly.  Run it with:
 
-    make virt-arm_defconfig && make
+    make virt-arm-aspace_defconfig && make
     qemu-system-arm -M virt -cpu cortex-a7 -m 128 -kernel virt-arm.elf \
         -d guest_errors -serial stdio
 
@@ -451,109 +397,13 @@ configurations.
 m68k virt
 ---------
 
-virt-m68k           virt-m68k.elf, for QEMU's generic m68k "virt" board
+    make virt-m68k-aspace_defconfig && make
+    make test-dir
+    sh tools/run-regression-tests.sh virt-m68k-aspace
 
-Also emulation only, and also an ELF image for the same reason (QEMU's
--kernel loader), but otherwise unrelated to the ARM virt board above: no
-Atari-compatible chipset, no MMU trick needed (this board's RAM already
-starts at physical 0x0, where EmuTOS expects it). Console, interrupt
-routing and the periodic tick come from three "Goldfish" devices (a TTY,
-a PIC, and an RTC used as a one-shot alarm re-armed on every interrupt).
-Run it with:
-
-    make virt-m68k_defconfig && make
-    qemu-system-m68k -M virt -m 128 -cpu m68020 -kernel virt-m68k.elf \
-        -d guest_errors -serial stdio
-
-Both flags after -M virt matter, not just the -kernel one: -m sets the RAM
-size, which the image reads from the bootinfo list QEMU puts after it (a
-size of 2 GiB or more is limited to just under 2 GiB, and 128 MiB is assumed
-if there is no list), and -cpu selects the CPU.  -cpu m68020 and
--cpu m68040 both work with the image as built.  -cpu m68060 needs the
-kernel built with CPUFLAGS="-m68060" (menuconfig), because QEMU has no
-software package for the 64-bit mulu.l/divu.l that -m68020 code
-generation may use.  The boot-time CPU detection does not read the
-68060-only PCR on this board, since QEMU fatally aborts the whole VM on
-that read instead of raising a guest exception, and the cache and MMU
-register instructions QEMU's 68060 lacks are skipped.
-
-virt-m68k-cli_defconfig boots to EmuCON instead of the desktop, and
-virt-m68k-cli-fastcall_defconfig is the same with CONF_WITH_MFASTCALL set
-(it needs the -mfastcall toolchain, see above): the way to run the
-regression suite under the register-argument calling convention without
-an Atari emulator.
-
-virt-m68k-fastcall_defconfig is virt-m68k_defconfig (AES/VDI/desktop)
-built the same way, for running the GEM desktop and benchmarks under
--mfastcall.
-
-virt-m68k-mmu_defconfig is the m68k MMU configuration of #549:
-virt-m68k-cli-elf with CONF_REQUIRE_PMMU set.  Its first instructions
-check for a 68040 or 68060 with an MMU; on any other CPU (-cpu m68000,
-m68010, m68020, and QEMU's m68030, which emulates no PMMU) it prints why it
-cannot run on the serial console and stops.  On -cpu m68040 it is a
-higher-half kernel (#569, doc/mmu-address-space.txt): linked at 0x80000000,
-with the 68040 MMU switched on from its first instructions, and it boots to
-EmuCON as virt-m68k-cli does.  (On m68060 it gets past the check, with the
--m68060 caveat above, but QEMU's 68060 has no MMU registers.)
-tools/test-pmmu-check.sh boots it on both kinds of CPU, and
-tools/run-regression-tests.sh virt-m68k-mmu runs the regression suite on
--cpu m68040.
-
-virt-m68k-aspace_defconfig is virt-m68k-mmu with every process in an address
-space of its own (CONF_WITH_PROCESS_ASPACES, #570): EmuCON and the programs it
-starts run in user mode with page tables of their own, and a fault ends only the
-process.  It needs -cpu m68040 and an EmuCON built for the kernel (the build does
-that: CLI_SSYSTEM, cli/Makefile).  tools/run-regression-tests.sh virt-m68k-aspace
-runs the regression suite on it.  The same option on ARM (#568) is
-virt-arm-aspace_defconfig (qemu-system-arm -M virt,highmem=off -cpu cortex-a7)
-and rpi2-aspace_defconfig (a Raspberry Pi 2 with EmuCON on the UART;
-qemu-system-arm -M raspi2b, tools/run-regression-tests.sh raspi2b-aspace).
-doc/mmu-address-space.txt describes what they do.
-
-falcon-mmu_defconfig is the first Atari configuration of the MMU work of #549
-(#571, #726): the 512 KB ROM of the Falcon with CONF_ATARI_HIGHER_HALF.  It is a
-higher-half kernel: linked at 0x80000000 (the ROM runs at 0x80e00000), with the
-68030 MMU switched on by the first instruction of the ROM, through a static
-tree in the ROM (bios/arch/m68k/atari_mmu.S), before the RAM is configured.
-The TOS low memory and the pool the programs are loaded into stay at their
-physical addresses, as on every Atari.  It needs a 68030 with an MMU, not a
-68EC030 and not a 68040 or 68060 (they have another MMU; #728): under Hatari,
---machine falcon --cpulevel 3 --mmu on, as tools/run-hatari-tests.py's f030
-mode runs it.  It has no address space of its own for a process: that is
-falcon-aspace_defconfig (#727), the same ROM with CONF_WITH_PROCESS_ASPACES.  It
-has no desktop (the shell is the program EMUCON.TOS of the boot drive, or
-SHELL.TOS), and "make test-hd-shell" makes the test disk whose shell is the
-test harness, which tools/run-hatari-tests.py --mode f030a runs under Hatari
-the way CI does (--mode tta runs it on a TT, with TT-RAM).  doc/mmu-address-space.txt describes the start and the
-address spaces.
-
-amiga-mmu_defconfig (#737, #571) is the same start for the Amiga: the 256 KB ROM with
-CONF_AMIGA_HIGHER_HALF, linked at 0x80000000 (the ROM runs at 0x80fc0000), with the
-68030 MMU on from the first instruction through a static tree in the ROM
-(bios/arch/m68k/amiga_mmu.S) that maps the 24-bit address space of the Amiga (the
-custom chips, the CIAs and the other I/O areas in a window of their own at 0xf0000000, not cached and supervisor-only: the lower half has no I/O),
-and, as it is, what a 32-bit Amiga has above it, which the ROM probes.  The
-Copper list, the bit planes and the disk DMA are given physical addresses
-(virt_to_phys(), bios/amiga_window.c).  It needs a 68030 with its MMU: under
-Amiberry, tools/run-amiberry.py --cpu 68030 (doc/debugging.txt).  It has no
-address space of its own for a process yet.  amiga-mmu040_defconfig is the same for the
-MMU of a 68040 or a 68060 (--cpu 68040 or 68060): the ROM is 512 KB, at 0x00f80000
-(CONF_AMIGA_ROM_512K, as the ROMs of the A3000 and A4000: the 256 KB one has no room
-for a tree without early termination), and the RAM above the 24 bits is not used.
-
-amiga-aspace_defconfig (#814) is amiga-mmu with CONF_WITH_PROCESS_ASPACES (every process in
-an address space of its own, the 68030 backend of the Atari), and amiga-aspace040_defconfig
-is amiga-mmu040 with it (the 68040 and 68060 backend).  There is no desktop: the shell
-is the program EMUCON.TOS (or SHELL.TOS) of the boot drive, and "make test-hd-shell" makes
-the test disk whose shell is the harness, which tools/run-amiberry-tests.py --halt runs
-on Amiberry (tools/ci-amiberry.sh does so on the 68030, the 68040 and the 68060, with and
-without the caches of the CPU emulated).  The chip RAM alone is too small for the
-process window (2 MiB of contiguous pages), so the images need Zorro II fast RAM, whose
-boards are pages of the processes once autoconfig has found them; RAM above the 24 bits
-and the slow RAM are not used, and the native features of UAE are not (the traps of
-its Boot ROM only work from the address it is at).  doc/mmu-address-space.txt has the
-details.
+Use qemu-system-m68k -M virt -cpu m68040. The kernel refuses incompatible
+CPUs before enabling its MMU. For Falcon, TT and Amiga ROM combinations
+and the external boot-drive shell see doc/native-targets.txt.
 
 PC (x86-64, UEFI boot)
 ----------------------
@@ -605,14 +455,13 @@ A single-country image contains only the messages of that country, which
 saves a large amount of space; this is what most configurations use.  Turn
 "Build a single-country image" off to get an image that supports every
 country and picks one at boot time, from the NVRAM if the machine has one,
-and otherwise from the country code stored in the OS header.  The atari512,
-aranym, firebee and prg configurations are multi-language.
+and otherwise from the country code stored in the OS header.  The standard Raspberry Pi configurations are multi-language.
 
 The country can also be overridden for a single build, without touching the
 configuration.  This is how the release archives are built for every
 country in turn:
 
-    make atari256_defconfig
+    make falcon-aspace_defconfig
     make COUNTRY=de UNIQUE=de
 
 COUNTRY sets the country code in the OS header, UNIQUE restricts the image
@@ -681,30 +530,16 @@ GEMDOS basepage (bdos/kproc.c): the launching process (Pterm() uses it
 instead of the basepage's p_parent), whether the process was launched, its
 DTA pointer, standard handle map, active drive alias and per-alias current
 directories. The kernel reads these from the record once it exists.
-CONF_WITH_XFS and CONF_WITH_USER_ASPACE enable the record. Other profiles
-can enable it in "make menuconfig". Programs that look directly at p_uft
-or p_curdir then see zeros. The configurations rpi2-kproc and atari512-kproc build with
-it on.  Everything that is specific to per-process address spaces (page
-tables, kernel stacks, loaned memory, the ancestors' basepage copies) is
-selected by CONF_WITH_USER_ASPACE, which only the x86-64 port sets.  It
-selects CONF_WITH_PROCMEM (and CONF_WITH_KPROC): the memory blocks of a process
-(basepage with TPA, environment) then come from the procmem window
-(include/procmem.h) with owners, generations and pins, not from the GEMDOS
-memory descriptor lists.  Neither is user-selectable; they follow the
-architecture.
+Every supported native kernel uses these records and private page tables.
+The procmem allocator tracks process memory owners, generations and pins.
 
 CONF_WITH_USER_COPY checks the pointer arguments of every GEMDOS call
 (bdos/uaccess.c) before the call runs: each pointer a call really uses must
 name memory the process may read, or write for an output, for the whole
 length the call touches, or the call fails with EIMBA (ERANGE for a bad
-length).  It is mandatory on x86-64 and optional on ARM and m68k, where
-without per-process address spaces it only rejects null pointers and bad
-lengths.  On m68k, whose trap frame packs the arguments in 16-bit words, the
-frame is first unpacked into one value per argument, with the widths of the
-call's FSHAPE_* (check_frame_args() in bdos/bdosmain.c).  The rpi2-kproc and
-atari512-kproc configurations build with it, and CI runs the regression
-suite (tests/gemdos_pointers) on the latter.
-
+length).  It checks the process address space on each architecture. On m68k the trap
+frame packs the arguments in 16-bit words. check_frame_args() unpacks
+them according to the syscall shape before the access checks run.
 
 
 Native FAT file lifetimes

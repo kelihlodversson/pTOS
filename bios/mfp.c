@@ -17,7 +17,6 @@
 #include "mfp.h"
 #include "tosvars.h"
 #include "vectors.h"
-#include "coldfire.h"
 #include "raspi_int.h"
 #include "raspi_vsync.h"
 

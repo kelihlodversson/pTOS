@@ -43,25 +43,16 @@ set -e -o pipefail
 
 EVENT=${EVENT:-${GITHUB_EVENT_NAME:-}}
 
-PR_GROUPS="st variants mmu"
-ALL_GROUPS="st fastcall kproc extdesk mmu"
+PR_GROUPS="030 040"
+ALL_GROUPS="$PR_GROUPS"
+ALL_COMBOS="falcon-aspace:f030a falcon-aspace:tta falcon-aspace040:f040a falcon-aspace040:tt040a"
+PR_COMBOS="$ALL_COMBOS"
 
-PR_COMBOS="atari512:low atari512:high atari512:f030 atari512:f040 atari512-fastcall:f040 atari512-kproc:f030 falcon-mmu:f030 falcon-aspace:f030a falcon-aspace:tta falcon-aspace040:tt040a atari192:low"
-ALL_COMBOS="atari512:low atari512:med atari512:high atari512:f030 atari512:f040 atari512-fastcall:low atari512-fastcall:med atari512-fastcall:high atari512-fastcall:f030 atari512-fastcall:f040 atari512-extdesk:low atari512-extdesk:med atari512-extdesk:high atari512-extdesk:f030 atari512-extdesk:f040 atari512-kproc:low atari512-kproc:med atari512-kproc:high atari512-kproc:f030 atari512-kproc:f040 falcon-mmu:f030 falcon-aspace:f030a falcon-aspace:tta falcon-aspace040:f040a falcon-aspace040:tt040a atari192:low atari192:med atari192:high"
-
-# group_combos EVENT GROUP
 group_combos() {
-  case $1:$2 in
-    pull_request:st)       echo "atari512:low atari512:high atari512:f030 atari512:f040" ;;
-    pull_request:variants) echo "atari512-fastcall:f040 atari512-kproc:f030 atari192:low" ;;
-    pull_request:mmu)      echo "falcon-mmu:f030 falcon-aspace:f030a falcon-aspace:tta falcon-aspace040:tt040a" ;;
-    pull_request:*)        return 1 ;;
-    *:st)       echo "atari512:low atari512:med atari512:high atari512:f030 atari512:f040" ;;
-    *:fastcall) echo "atari512-fastcall:low atari512-fastcall:med atari512-fastcall:high atari512-fastcall:f030 atari512-fastcall:f040 atari192:low atari192:med atari192:high" ;;
-    *:kproc)    echo "atari512-kproc:low atari512-kproc:med atari512-kproc:high atari512-kproc:f030 atari512-kproc:f040" ;;
-    *:extdesk)  echo "atari512-extdesk:low atari512-extdesk:med atari512-extdesk:high atari512-extdesk:f030 atari512-extdesk:f040" ;;
-    *:mmu)      echo "falcon-mmu:f030 falcon-aspace:f030a falcon-aspace:tta falcon-aspace040:f040a falcon-aspace040:tt040a" ;;
-    *)          return 1 ;;
+  case $2 in
+    030) echo "falcon-aspace:f030a falcon-aspace:tta" ;;
+    040) echo "falcon-aspace040:f040a falcon-aspace040:tt040a" ;;
+    *) return 1 ;;
   esac
 }
 
@@ -78,23 +69,10 @@ event_combos() {
 # and test-hd.img
 prepare() {
   config=$1
-  case $config in
-    atari192) image=ptos192us.img ;;   # -Os, LTO and -mfastcall, as the small ROMs
-    *)        image=ptos512k.img ;;
-  esac
   mkdir -p "products/$config"
-  cp "$image" "products/$config/system.img"
-  case $config in
-    falcon-aspace|falcon-aspace040)
-      # the harness is the shell of the system (#727): no EmuCON, no keyboard
-      make test-hd-shell
-      cp test-hd-shell.img "products/$config/test-hd.img"
-      ;;
-    *)
-      make test-hd
-      cp test-hd.img "products/$config/"
-      ;;
-  esac
+  cp ptos512k.img "products/$config/system.img"
+  make test-hd-shell
+  cp test-hd-shell.img "products/$config/test-hd.img"
 }
 
 # build CONFIG: build it here, then prepare it

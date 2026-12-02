@@ -1,3 +1,0 @@
-# Amiga bootable floppy image
-MACHINE_AMIGA=y
-TARGET_AMIGA_FLOPPY=y

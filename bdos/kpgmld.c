@@ -204,13 +204,7 @@ LONG kpgmld(PD *p, PGM_FILE h, PGMHDR01 *hd, const char *filename,
         if (r != 1)
             break;
 #endif
-#if CONF_WITH_USER_ASPACE
         r = elf_pgmld(h, p, filename, vectors, legacy_elf_vectors);
-#elif CONF_WITH_SHARED_EXEC
-        r = elf_pgmld(h, p, filename, vectors, legacy_elf_vectors, accessory);
-#else
-        r = vectors ? EINVFN : elf_pgmld(h, p);
-#endif
         break;
 #endif
 #if CONF_WITH_PRG_LOADER

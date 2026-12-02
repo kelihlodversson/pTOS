@@ -29,14 +29,3 @@ void proc_align_stack(PD *p)
      * satisfying it; losing at most 15 bytes of TPA is harmless. */
     p->p_hitpa = ((p->p_hitpa + 8UL) & ~15UL) - 8UL;
 }
-
-void proc_launch_prepare(PD *p, void *super_sp)
-{
-    /*
-     * Nothing to build: gouser() (rwa.c) enters ring 3 from the process's
-     * own record (entry point, stack, address space) instead of unwinding a
-     * saved register stack.
-     */
-    (void)p;
-    (void)super_sp;
-}

@@ -1,0 +1,63 @@
+Native kernel targets
+=====================
+
+Every supported kernel enables the MMU and gives each process private user
+page tables. Demand paging and scheduler features still depend on the
+backend. A CPU with an MMU needs a pTOS backend for that particular MMU.
+
+Machine                 CPU / MMU                   Defconfig
+Atari Falcon or TT      68030, on-chip PMMU         falcon-aspace
+Atari Falcon or TT      68040 MMU                   falcon-aspace040
+Amiga with Zorro II RAM 68030, on-chip PMMU         amiga-aspace
+Amiga with Zorro II RAM 68040 or 68060 MMU          amiga-aspace040
+QEMU virt m68k          m68040                      virt-m68k-aspace
+Raspberry Pi 1 / Zero   ARM1176JZF-S                rpi1
+Raspberry Pi 2B          Cortex-A7 (AArch32)         rpi2, rpi2-aspace, rpi2-sparse
+Raspberry Pi 3 / CM3    Cortex-A53 (AArch32)        rpi3
+Raspberry Pi 4 / 400    Cortex-A72 (AArch32)        rpi4
+QEMU virt ARM           Cortex-A7, short descriptors virt-arm-aspace, virt-arm-tc32
+UEFI PC / QEMU          x86-64 long mode, x32 apps  pc-x86_64 and its variants
+
+Use the full 030/040/060 parts with the matching MMU. The two Atari ROM
+profiles produce a 512 KiB ROM. The standard Amiga 030 ROM occupies 256 KiB,
+and the Amiga 040/060 ROM occupies 512 KiB. The Amiga needs Zorro II fast
+RAM for the process window. The virtual m68k kernel uses the 040 page table
+format. Its early CPU check rejects CPUs that cannot run that kernel.
+
+Boot media
+----------
+
+Copy the supplied EMUCON.TOS to the root of the boot drive, including when
+using an Atari or Amiga ROM. Raspberry Pi SD images include it there. The
+shell runs as an ordinary user process. If no shell is present the console
+reports the drives and filenames tried. A kernel configured without a CLI
+can still run AUTO programs. ARM and m68k releases boot to the shell. The
+external AES/desktop port for these machines is tracked in pTOS #898.
+The x32 desktop profile uses the external desktop and libaes over CUIS.
+
+Coverage
+--------
+
+QEMU exercises the virtual ARM, Raspberry Pi 2 and virtual m68k process
+backends and the x32 UEFI kernel. Hatari covers the Falcon/TT MMU profiles.
+Amiberry covers the Amiga CPU/ROM combinations, including cache and FPU
+regressions. These are emulator lanes. Earlier native Pi 2, Pi 3 and Pi
+400 boots are recorded in status.txt. Hardware qualification of the
+shell-only releases requires a new boot on each physical machine.
+
+Retired native builds
+---------------------
+
+The ST/STe, Mega ST/STe, flat Atari and ARAnyM presets, ColdFire FireBee
+and M548x builds, Vampire, flat Amiga and cache/window-only m68k kernels
+have been retired, as have flat ARM and virtual m68k kernels. The 192 and
+256 KiB Atari ROMs, cartridge, RAM-TOS PRG, boot floppies, Kickdisk and
+S-record kernel formats belong to those builds. This cutover concerns
+kernel targets. MMU m68k keeps its GEMDOS, basepage and PRG interfaces.
+ParaTOS remains a way to run guest programs on supported hosts.
+
+For the pre-cutover source:
+https://github.com/kelihlodversson/pTOS/tree/01035d0c0cfe7aea0f4d02f5033da18caf5ecc84
+
+For a maintained OS on classic ST/STe machines:
+https://emutos.sourceforge.io/

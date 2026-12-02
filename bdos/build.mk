@@ -4,7 +4,8 @@
 
 obj-y += directory.o bdosmain.o console.o fcbname.o fsbuf.o fsdir.o fsdrive.o fsfat.o fsglob.o \
 	 fshand.o fsio.o fsmain.o fsopnclo.o iumem.o pgmfile.o kpgmld.o kproc.o osmem.o \
-	 proc.o time.o umem.o rwa.o launch.o
+	 proc.o time.o umem.o
+obj-$(ARCH_X86_64) += rwa.o launch.o
 obj-$(CONF_WITH_ELF_LOADER) += elfld.o
 obj-$(CONF_WITH_EXEC_REPLACE) += exec_replace.o
 obj-$(CONF_WITH_BINFMT) += binfmt.o binfmt_rules.o
@@ -45,11 +46,9 @@ endif
 # The kernel shares only load-plan validation and stack construction with
 # ld.so, never its metadata resolver, relocation engine or dependency graph.
 obj-$(CONF_WITH_ELF_SHARED) += elfinterp.o elfimage.o elfimageabi.o
-ifneq ($(CONF_WITH_USER_ASPACE)$(CONF_WITH_SHARED_EXEC),)
 obj-y += launch_args.o
 obj-$(CONF_WITH_ELF_LOADER) += elfstartup.o
-endif
-ifneq ($(CONF_WITH_LEGACY_ELF_ARGS)$(and $(CONF_WITH_SHARED_EXEC),$(CONF_WITH_ELF_LOADER)),)
+ifeq ($(CONF_WITH_LEGACY_ELF_ARGS),y)
 obj-y += argv_legacy.o
 endif
 

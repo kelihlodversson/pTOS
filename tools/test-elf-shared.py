@@ -1451,23 +1451,17 @@ class Metadata(unittest.TestCase):
         try:
             os.chdir(ROOT)
             os.environ["CONFIG_"] = ""
-            for name, expected in [("pc-x86_64", 2), ("virt-arm", 0), ("atari512", 0)]:
+            for name in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
                 with self.subTest(config=name):
                     config = kconfiglib.Kconfig(warn=False)
                     config.load_config(str(ROOT / "configs" / (name + "_defconfig")))
                     option = config.syms["CONF_WITH_ELF_SHARED"]
-                    self.assertEqual(option.tri_value, 0)
                     option.set_value(2)
-                    self.assertEqual(option.tri_value, expected)
-                    if expected:
-                        self.assertEqual(config.syms["CONF_WITH_USER_ASPACE"].tri_value, 2)
-                        self.assertEqual(config.syms["CONF_WITH_MMAP"].tri_value, 2)
-                        option.set_value(0)
-                        config.syms["CONF_WITH_MMAP"].set_value(2)
-                        self.assertEqual(config.syms["CONF_WITH_MMAP"].tri_value, 2)
-                    else:
-                        config.syms["CONF_WITH_MMAP"].set_value(2)
-                        self.assertEqual(config.syms["CONF_WITH_MMAP"].tri_value, 0)
+                    self.assertEqual(option.tri_value, 2)
+                    self.assertEqual(config.syms["CONF_WITH_USER_ASPACE"].tri_value, 2)
+                    self.assertEqual(config.syms["CONF_WITH_MMAP"].tri_value, 2)
+                    config.syms["CONF_WITH_ELF_LOADER"].set_value(0)
+                    self.assertEqual(option.tri_value, 0)
         finally:
             os.chdir(old_cwd)
             if old_prefix is None:

@@ -82,9 +82,8 @@ LIBCMINI_DEFCONFIG = mintelf_defconfig
 # for a standalone build. Keep pt/libc's ABI and this program's flags.
 ARCH_CFLAGS = -Wa,--register-prefix-optional $(M68K_LRA_FLAGS)
 LIBCMINI_MAKE += ARCH_CFLAGS="$(M68K_LRA_FLAGS)"
-# The bare m68k-elf toolchain (M68K_ELF=y, from the top level Makefile) makes
-# an ELF file, which pTOS's ELF loader needs as a relocatable image, as on
-# ARM; the others make a PRG.
+# The SDK and bare ELF toolchain can build a native ELF shell.
+# The standalone m68k build keeps the classic PRG format by default.
 ifeq ($(M68K_ELF),y)
 LDFLAGS = -Wl,-q -Wl,-Ttext=0 -Wl,-e_start
 else
