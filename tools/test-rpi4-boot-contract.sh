@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 startup=bios/machine/raspi/startup.S
-memory=bios/machine/raspi/memory.c
+memory=bios/machine/raspi/raspi_mmu_boot.c
 virt_mmu=bios/machine/virt-arm/virt_mmu.c
 gic=bios/machine/raspi/raspi_gic.c
 interrupts=bios/raspi_int.c
@@ -32,10 +32,10 @@ awk '
 ' "$startup"
 
 handoff_line=$(awk '
-    /^static void init_mmu\(ULONG memory_size\)/ { in_init_mmu = 1 }
+    /^ULONG raspi_mmu_bootstrap\(void\)/ { in_init_mmu = 1 }
     in_init_mmu && /flush_data_cache_all\(\);/ { print NR; exit }
 ' "$memory")
-descriptor_line=$(grep -n 'entry->Value10 = 2;' "$memory" | cut -d: -f1)
+descriptor_line=$(awk '/section_entry\(&ktable\[/ { print NR; exit }' "$memory")
 flush_line=$(grep -n 'flush_data_cache_all();' "$memory" | cut -d: -f1 | awk 'END { print }')
 mmu_line=$(grep -n 'mcr p15, 0, %0, c1, c0,  0' "$memory" | tail -n 1 | cut -d: -f1)
 
@@ -57,7 +57,7 @@ grep -q '^#define EARLY_UART0_BASE.*0xfe201000' "$startup"
 entry_marker=$(grep -n 'mov r0, #0x45.*entry' "$startup" | cut -d: -f1)
 mmu_marker=$(grep -n 'mov r0, #0x4d.*MMU' "$startup" | cut -d: -f1)
 return_marker=$(grep -n 'mov r0, #0x52.*return' "$startup" | cut -d: -f1)
-mmu_call=$(grep -n 'bl     _raspi_vcmem_init' "$startup" | cut -d: -f1)
+mmu_call=$(grep -n 'bl[[:space:]]*C_SYM(raspi_mmu_bootstrap)' "$startup" | cut -d: -f1)
 
 test "$entry_marker" -lt "$mmu_marker"
 test "$mmu_marker" -lt "$mmu_call"
@@ -136,10 +136,10 @@ awk '
     timer_init && rpi4 && /flush_prefetch_buffer\(\)/ {
         isb = 1
     }
-    timer_init && rpi4 && /ARM_SYSTIMER.compare\[3\]/ {
+    timer_init && rpi4 && /ARM_SYSTIMER|arm_system_tick/ {
         rpi4_systimer = 1
     }
-    timer_init && legacy && /ARM_SYSTIMER.compare\[3\]/ {
+    timer_init && legacy && /arm_system_tick\(ARM_SYSTIMER.count_lo/ {
         legacy_systimer = 1
     }
     END {
