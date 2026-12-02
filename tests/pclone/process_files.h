@@ -1,5 +1,6 @@
 /* Public shared-VM descriptor inheritance. Private selectors only query
  * owners and inject failures here. The search suite also uses private clones. */
+#include "gemdos_search.h"
 #if defined(TEST_WITH_PROCESS_FILES)
 #define FILES_CLONE_TAG 0xc9690000UL
 static volatile struct {
@@ -30,11 +31,11 @@ static void files_entry(void *argument)
 
     files_probe.entered=1;files_probe.pid=Pgetpid();
     while (!files_probe.gate) (void)Syield();
-    if (Fgetdta() || Fsnext()!=-40L || Fsfirst(files_pattern,0)!=-40L) files_probe.error|=8;
+    if (Fgetdta() || gemdos_fsnext()!=-40L || gemdos_fsfirst(files_pattern,0)!=-40L) files_probe.error|=8;
     (void)Fsetdta(&files_dta);
-    if (Fsnext()!=-49L) files_probe.error|=8;
+    if (gemdos_fsnext()!=-49L) files_probe.error|=8;
     (void)Fsetdta(&own_dta);
-    if ((_DTA *)Fgetdta()!=&own_dta || Fsfirst(files_pattern,0) || Fsnext() || Fsnext()!=-49L)
+    if ((_DTA *)Fgetdta()!=&own_dta || gemdos_fsfirst(files_pattern,0) || gemdos_fsnext() || gemdos_fsnext()!=-49L)
         files_probe.error|=64;
     descendant.flags=CLONE_VM|(files_probe.inherit_cwd ? 0 : CLONE_COPY_STANDARD_HANDLES);
     descendant.entry=files_dta_descendant;
@@ -180,7 +181,7 @@ static void test_process_files(void)
                          Fseek(0,files_probe.file,0)==0,"actual standard-input traps route local descriptor zero");
         (void)Fsetdta(&files_dta);
         parent_dta_mirror=_base->p_dta;
-        ptest_assert_msg(!Fsfirst(files_pattern,0),"keep a live parent search through clone");
+        ptest_assert_msg(!gemdos_fsfirst(files_pattern,0),"keep a live parent search through clone");
         files_counts(prepared);
         for(stage=1;stage<=9;stage++) {
             unsigned long injection=FILES_CLONE_TAG+(stage<=4?0x200+stage:0x300+stage-4);
@@ -248,7 +249,7 @@ static void test_process_files(void)
             (void)Fclose(files_probe.file);(void)Fclose(files_probe.duplicate);(void)Fclose(0);(void)Fclose(files_probe.second);
         }
         ptest_assert_msg((_DTA *)Fgetdta()==&files_dta && _base->p_dta==parent_dta_mirror &&
-                         !Fsnext() && Fsnext()==-49L,
+                         !gemdos_fsnext() && gemdos_fsnext()==-49L,
                          "parent retains its DTA mirror and search after the child and descendant set their DTAs");
         (void)Fsetdta(saved_dta);
         ptest_assert_msg(Fdelete(first)==0 && Fdelete(second)==0,"descriptor fixtures have no leaked file lifetime");

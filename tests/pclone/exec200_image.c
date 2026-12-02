@@ -123,7 +123,7 @@ int main(int argc, char **argv)
     if (t.nested==EXEC200_VFORK_CASE) {
         unsigned long start=(unsigned long)Ssystem(S_GETLVAL,0x4baL,0L);
         if (t.generation!=1) exec200_fail("Pvfork image","first committed generation",t.generation);
-        while (Fsfirst(EXEC200_VFORK_GATE,0)) {
+        while (gemdos_fsfirst(EXEC200_VFORK_GATE,0)) {
             if ((unsigned long)Ssystem(S_GETLVAL,0x4baL,0L)-start>=2000UL)
                 exec200_fail("Pvfork image","parent did not resume at commit",0);
             (void)Syield();
@@ -145,22 +145,22 @@ int main(int argc, char **argv)
 #if defined(TEST_WITH_IRQ_RESTART) && defined(TEST_WITH_PRIVATE_CLONE_TEST)
         if (t.nested == 2) {
             unsigned attempt;
-            for (attempt=0;attempt<1024 && Fsfirst(EXEC200_IRQ_GATE,0);attempt++) (void)Syield();
+            for (attempt=0;attempt<1024 && gemdos_fsfirst(EXEC200_IRQ_GATE,0);attempt++) (void)Syield();
             if (attempt==1024) exec200_fail("image", "retained IRQ commit gate", 0);
             verify_irq_replacement();
             (void)Cconws("native retained IRQ Pexec(200) old-owner retirement and fresh-image restart: PASS\r\n");
         }
 #endif
-        while (!t.nested && Fsfirst("GO970.TMP", 0)) (void)Syield();
+        while (!t.nested && gemdos_fsfirst("GO970.TMP", 0)) (void)Syield();
         /* Leave a multi-match search open on the default DTA. */
-        if (Fsfirst("*.TOS", 0)) exec200_fail("image", "open search", 0);
+        if (gemdos_fsfirst("*.TOS", 0)) exec200_fail("image", "open search", 0);
         result = exec200_next(EXEC200_IMAGE_NAME, 0, &t, 0);   /* inherits this environment */
         exec200_fail("image", "second Pexec(200) returned", result);
     }
     if (t.generation != 2) exec200_fail("image", "unexpected generation", (long)t.generation);
     /* The replaced program's directory search must not survive: it was
      * left open on this same default DTA, address and PROCESS. */
-    if (Fsnext() == 0) exec200_fail("image", "search survived the exec", 0);
+    if (gemdos_fsnext() == 0) exec200_fail("image", "search survived the exec", 0);
     result = exec200_next("EXEC200.TOS", 'F', &t, 0);
     exec200_fail("image", "Pexec(200) of the subject returned", result);
     return 86;

@@ -15,7 +15,7 @@
  */
 
 #include "test.h"
-#include <mint/osbind.h>
+#include "gemdos_search.h"
 
 void test_stack_alignment(void);
 
@@ -42,7 +42,7 @@ void test_stack_alignment(void)
      * masking a broken disk-image packaging as well as the original
      * bug.
      */
-    rc = Fsfirst("C:\\TESTS\\*.*", 0);
+    rc = gemdos_fsfirst("C:\\TESTS\\*.*", 0);
     ptest_assert_msg(rc == 0,
                      "Fsfirst on subdirectory returned unexpected error "
                      "(check that C:\\TESTS exists on the test disk)");

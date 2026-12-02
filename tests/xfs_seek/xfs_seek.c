@@ -18,7 +18,7 @@
  */
 
 #include "test.h"
-#include <mint/osbind.h>
+#include "gemdos_search.h"
 #include <mint/mintbind.h>
 #include <string.h>
 #include <stdio.h>
@@ -93,19 +93,19 @@ static void test_directory(void)
     ptest_assert_msg(fd >= 0 && Fclose((short)fd) == 0, "create the second directory entry");
 
     (void)Fsetdta(&a);
-    if (Fsfirst(pattern, 0) == 0) {
+    if (gemdos_fsfirst(pattern, 0) == 0) {
         char first_name[14];
 
         strcpy(first_name, a.dta_name);
         (void)Fsetdta(&b);
-        ptest_assert_msg(Fsfirst(pattern, 0) == 0 && !strcmp(first_name, b.dta_name),
+        ptest_assert_msg(gemdos_fsfirst(pattern, 0) == 0 && !strcmp(first_name, b.dta_name),
                          "a separate search starts at the same entry");
         (void)Fsetdta(&a);
-        if (Fsnext() == 0) {
-            ptest_assert_msg(strcmp(first_name, a.dta_name) && Fsnext() == -49L,
+        if (gemdos_fsnext() == 0) {
+            ptest_assert_msg(strcmp(first_name, a.dta_name) && gemdos_fsnext() == -49L,
                              "the first search reaches EOF");
             (void)Fsetdta(&b);
-            ptest_assert_msg(Fsnext() == 0 && !strcmp(a.dta_name, b.dta_name) && Fsnext() == -49L,
+            ptest_assert_msg(gemdos_fsnext() == 0 && !strcmp(a.dta_name, b.dta_name) && gemdos_fsnext() == -49L,
                              "the other search still owns its cursor");
         } else {
             ptest_fail("the first search continues independently");

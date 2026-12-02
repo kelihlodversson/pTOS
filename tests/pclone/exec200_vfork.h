@@ -2,6 +2,8 @@
 #ifndef EXEC200_VFORK_H
 #define EXEC200_VFORK_H
 
+#include "gemdos_search.h"
+
 #if defined(__mc68000__) && defined(TEST_IS_PRG) && defined(TEST_WITH_ELF_LOADER) && defined(TEST_WITH_FORK)
 #define EXEC200_VFORK_CASE 5
 #define EXEC200_VFORK_GATE "VF200GO.TMP"
@@ -28,7 +30,7 @@ static __attribute__((unused)) void exec200_vfork_source(const char *target)
         long failed=Pexec(200,"NOVF200.TOS","",0);
         if (failed!=-33L) exec200_fail(who,"failed replacement",failed);
         (void)Syield();
-        if (!Fsfirst(EXEC200_VFORK_GATE,0))
+        if (!gemdos_fsfirst(EXEC200_VFORK_GATE,0))
             exec200_fail(who,"parent ran before commit",0);
 #if defined(TEST_WITH_FORK_RETURN_TEST) && defined(TEST_WITH_PRIVATE_CLONE_TEST)
         if (exec200_probe(0,0x895ffffdUL)!=1)
