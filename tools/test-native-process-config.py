@@ -79,7 +79,12 @@ with tempfile.TemporaryDirectory() as temp:
         assert 'MACHINE_FIREBEE=y' in old.read_text() and not any(p.exists() for p in files)
 
 config = load('configs/virt-m68k-aspace_defconfig')
+# The native m68k SDK can supply the boot shell for either loader alone.
+config.syms['CONF_WITH_PRG_LOADER'].set_value(0)
+assert enabled(config, 'CONF_EXTERNAL_CLI')
+config.syms['CONF_WITH_PRG_LOADER'].set_value(2)
 config.syms['CONF_WITH_ELF_LOADER'].set_value(0)
+assert enabled(config, 'CONF_EXTERNAL_CLI')
 expect(config, ELF_LOADER=False, PRG_LOADER=True, EXEC_REPLACE=True,
        FORK=True, PREEMPTION=True)
 config.syms['CONF_WITH_PRG_LOADER'].set_value(0)

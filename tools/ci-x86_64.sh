@@ -17,6 +17,7 @@ make distclean >/dev/null 2>&1
 make "${config}_defconfig" 2>&1 | tee build.log
 make 2>&1 | tee -a build.log
 tools/check-build-warnings.sh build.log
+tools/check-kernel-apps.sh
 
 make vdi-contract-test
 

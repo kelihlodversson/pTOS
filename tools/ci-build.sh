@@ -16,6 +16,7 @@ make distclean >/dev/null 2>&1
 make "${config}_defconfig" 2>&1 | tee build.log
 make 2>&1 | tee -a build.log
 tools/check-build-warnings.sh build.log
+tools/check-kernel-apps.sh
 
 # The names of the products depend on the configuration, so take whatever the
 # build produced rather than guessing: the images (kernel.img, kernel7.img,
