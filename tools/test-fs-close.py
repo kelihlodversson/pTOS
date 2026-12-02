@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-close-') as directory:
     subprocess.run([str(work/'close')],check=True)
 
     reference = flags+['tests/fs_reference.c','bdos/fsclose.c','bdos/fsopnclo.c',
-        'bdos/fshand.c','bdos/fsmain.c','fs/xfs_namespace.c','fs/xfs.c','-Wl,--gc-sections','-o',str(work/'reference')]
+        'bdos/fshand.c','bdos/fsmain.c','fs/xfs_namespace.c','fs/xfs.c','tests/xfs_host_services.c','fs/vfs_encoding.c','bdos/fcbname.c','-Wl,--gc-sections','-o',str(work/'reference')]
     subprocess.run(reference,check=True)
     subprocess.run([str(work/'reference')],check=True)
 
@@ -44,6 +44,6 @@ with tempfile.TemporaryDirectory(prefix='ptos-close-') as directory:
         'bdos/fshand.c','bdos/fsmain.c','-Wl,--gc-sections','-o',str(work/'rights')],check=True)
     subprocess.run([str(work/'rights')],check=True)
 
-    subprocess.run(flags+['tests/fs_close_shutdown.c','bdos/fsclose.c','bdos/fsopnclo.c',
+    subprocess.run(flags+['tests/fs_close_shutdown.c','bdos/xsync.c','bdos/fsclose.c','bdos/fsopnclo.c',
         'bdos/fshand.c','bdos/fsmain.c','-Wl,--gc-sections','-o',str(work/'shutdown')],check=True)
     subprocess.run([str(work/'shutdown')],check=True)

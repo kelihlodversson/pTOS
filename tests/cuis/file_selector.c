@@ -3,6 +3,7 @@
 #include "fsel_context.h"
 #include "transport.h"
 #include "gemerror.h"
+#include "directory.h"
 #include "vdi_service.h"
 #include "gemobjtree.h"
 #include "optimize.h"
@@ -15,7 +16,8 @@ static LONG display_depth, mouse_depth, keyboard_depth, overlays, dialogs, alloc
 static LONG next_error, first_error, graphics_error, input_error, draw_error;
 static BOOL fail_alloc, fail_listing, fail_restore;
 static int mode, step, searches, item, files, alerts, copies, saves, restores, opens, closes;
-static void *current_dta = (void *)(uintptr_t)0x123400;
+static int dir_live, dta_calls;
+static BOOL unreadable_alpha;
 static char searched[128];
 LONG aes_application_session(AESGLOBAL *global) { return global && global->ap_id == 7 ? 9 : EACCDN; }
 BOOL aes_layout_metrics(LAYOUT_METRICS *m, AESGLOBAL *global)
@@ -38,34 +40,44 @@ void *aes_temporary_alloc(LONG bytes, AESGLOBAL *global)
 }
 WORD aes_resource_discard(void *memory) { free(memory); allocations--; return 0; }
 LONG aes_drive_map(void) { return 1|4|8; }
-static WORD next_file(void)
+UQUAD aes_gemdos_call5(ULONG function, UQUAD size, UQUAD handle, UQUAD buf, UQUAD xa, UQUAD status)
 {
-    DTA *dta = current_dta;
-    if (item == files) return ENMFIL;
-    memset(dta,0,sizeof(*dta));
+    char *name = (char *)(uintptr_t)buf;
+    GEMDOS_XATTR *attr = (GEMDOS_XATTR *)(uintptr_t)xa;
+    if (function != GEMDOS_DXREADDIR || !dir_live || handle != 0x12345 || size != LEN_ZFNAME)
+        return (QUAD)EIHNDL;
+    if (next_error) return (QUAD)next_error;
+    if (item == files) return (QUAD)ENMFIL;
+    attr->attr = 0;
     if (files >= 12) {
-        __builtin_snprintf(dta->d_fname,sizeof(dta->d_fname),"FILE%04d.TXT",item);
-    } else if (strstr(searched,"BETA")) strcpy(dta->d_fname,"INSIDE.TXT");
+        __builtin_snprintf(name,size,"FILE%04d.TXT",item);
+    } else if (strstr(searched,"BETA")) strcpy(name,"INSIDE.TXT");
     else {
         static const char *names[] = { "ZETA.TXT","BETA","ALPHA.TXT","OTHER.DAT" };
-        strcpy(dta->d_fname,names[item]);
-        if (item == 1) dta->d_attrib = FA_SUBDIR;
+        strcpy(name,names[item]);
+        if (item == 1) attr->attr = FA_SUBDIR;
     }
-    item++; return E_OK;
+    *(LONG *)(uintptr_t)status = unreadable_alpha && !strcmp(name, "ALPHA.TXT") ? EACCDN : E_OK;
+    item++;
+    return E_OK;
 }
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
-    (void)b; (void)c;
+    (void)c;
     if (function == 0x19) return 2;
-    if (function == 0x2f) return (uintptr_t)current_dta;
-    if (function == 0x1a) { current_dta = (void *)(uintptr_t)a; return 0; }
-    if (function == 0x4e) {
+    if (function == 0x2f || function == 0x1a || function == 0x4e || function == 0x4f)
+        dta_calls++;
+    if (function == GEMDOS_DOPENDIR && b == 1 && !dir_live) {
         searches++; strcpy(searched,(char *)(uintptr_t)a); item = 0;
         if (first_error) return (QUAD)first_error;
         if (mode == 3 || mode == 4) files = strstr(searched,"BETA") ? 1 : 4;
-        return next_file();
+        dir_live = 1;
+        return 0x12345;
     }
-    if (function == 0x4f) return next_error ? (UQUAD)(QUAD)next_error : (UQUAD)(QUAD)next_file();
+    if (function == GEMDOS_DCLOSEDIR && dir_live && a == 0x12345) {
+        dir_live = 0;
+        return E_OK;
+    }
     return (QUAD)EINVFN;
 }
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
@@ -118,19 +130,19 @@ WORD mt_form_do(OBJECT *tree, WORD start, AESGLOBAL *global)
 {
     WORD object = FSCANCEL;
     (void)start; (void)global;
-    if (current_dta != (void *)(uintptr_t)0x123400) return 0;
+    if (dir_live || dta_calls) return 0;
     if (mode == 1) object = step == 0 ? F2NAME : FSOK;
     if (mode == 2) object = (WORD)(0x8000|F2NAME);
     if (mode == 3) object = step == 0 ? F1NAME : (WORD)(0x8000|F1NAME);
     if (mode == 4 && !step) object = FCLSBOX;
     if (mode == 5 && !step) object = FS1STDRV+3;
     if (mode == 6) object = step == 0 ? FDNAROW : step == 1 ? FUPAROW : step == 2 ? FSVELEV : FSCANCEL;
-    if (mode <= 2 && !step && files == 4 && !first_error) {
+    if (mode <= 2 && !step && files == 4 && !first_error && !next_error) {
         char name[14];
         unfmt_str(tree[F1NAME].ob_spec.tedinfo->te_ptext+1,name);
         if (strcmp(name,"BETA")) return 0;
         unfmt_str(tree[F2NAME].ob_spec.tedinfo->te_ptext+1,name);
-        if (strcmp(name,"ALPHA.TXT")) return 0;
+        if (strcmp(name,unreadable_alpha ? "ZETA.TXT" : "ALPHA.TXT")) return 0;
         if (tree[F4NAME].ob_spec.tedinfo->te_ptext[1]) return 0;
     }
     step++;
@@ -144,7 +156,7 @@ static int call_selector(BOOL success, WORD expected, const char *initial, const
     strcpy(path,initial); strcpy(selection,"OLD.TXT");
     step = searches = 0; files = mode == 6 ? 12 : mode == 7 ? 1700 : 4;
     CHECK(mt_fsel_exinput(path,selection,&button,"Select a file",&aes_global) == success);
-    CHECK(current_dta == (void *)(uintptr_t)0x123400 && !allocations && !dialogs && !overlays);
+    CHECK(!dir_live && !dta_calls && !allocations && !dialogs && !overlays);
     CHECK(display_depth == 2 && mouse_depth == 3 && keyboard_depth == 1 && opens == closes);
     if (success) {
         if (button != expected || strcmp(selection,name))
@@ -171,6 +183,8 @@ int main(void)
                               mode == 3 ? "INSIDE.TXT" : mode == 1 || mode == 2 ? "ALPHA.TXT" : mode == 4 || mode == 5 ? "" : "OLD.TXT");
         CHECK(!error);
     }
+    mode = 2; unreadable_alpha = TRUE;
+    CHECK(!call_selector(TRUE,1,path,"ZETA.TXT")); unreadable_alpha = FALSE;
     CHECK(copies >= 3 && saves == restores);
     mode = 0; fail_alloc = TRUE; CHECK(!call_selector(FALSE,0,path,"")); fail_alloc = FALSE;
     fail_listing = TRUE; CHECK(!call_selector(FALSE,0,path,"")); fail_listing = FALSE;
@@ -178,6 +192,7 @@ int main(void)
     graphics_error = EACCDN; CHECK(!call_selector(FALSE,0,path,"")); graphics_error = 0;
     input_error = EACCDN; CHECK(!call_selector(FALSE,0,path,"")); input_error = 0;
     draw_error = EACCDN; CHECK(!call_selector(FALSE,0,path,"")); draw_error = 0;
+    next_error = EACCDN; CHECK(!call_selector(TRUE,0,path,"OLD.TXT")); next_error = 0;
     first_error = EPTHNF; CHECK(!call_selector(TRUE,0,path,"OLD.TXT")); first_error = 0;
     return 0;
 }

@@ -4,6 +4,7 @@
 #define XFS_NAMESPACE_H
 
 #include "portab.h"
+#include "directory.h"
 #include "bdosdefs.h"
 
 struct ptos_xfs_mount;
@@ -104,6 +105,13 @@ LONG xfs_cwd_inherit(PD *child, PD *parent);
 void xfs_invalidate_fat_drive(WORD drive);
 
 /* GEMDOS entry points for configurations with XFS enabled. */
+LONG xfs_do_opendir(const char *, WORD);
+LONG xfs_do_readdir(LONG, WORD, DIR_EMIT_ENTRY, void *, BOOL);
+LONG xfs_do_rewinddir(LONG);
+LONG xfs_do_closedir(LONG);
+LONG xfs_do_label(const char *, char *, WORD, BOOL);
+LONG xfs_do_pathconf(const char *path, WORD which);
+LONG xfs_sync_providers(void);
 LONG xfs_do_dfree(WORD drv, ULONG *buf);
 LONG xfs_do_mkdir(const char *path);
 LONG xfs_do_rmdir(const char *path);
@@ -111,12 +119,16 @@ LONG xfs_do_chdir(const char *path);
 /* Trusted loader operation: resolve against the target PROCESS, select its
  * drive only on success, and never switch the calling PROCESS/global run. */
 LONG xfs_set_process_directory(const char *path, PD *process);
+LONG xfs_getcwd(char *buf, WORD drive, WORD size, BOOL short_names);
 LONG xfs_do_getdir(char *buf, WORD drv);
 LONG xfs_do_open(const char *path, WORD mode);
 LONG xfs_do_create(const char *path, UWORD attr);
 LONG xfs_do_unlink(const char *path);
 LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod);
 LONG xfs_do_rename(const char *p1, const char *p2);
+/* A successful volume-only search is terminal and owns no cursor. */
+static inline BOOL xfs_label_only(WORD attr)
+{ return (attr & (FA_VOL | FA_SUBDIR)) == FA_VOL; }
 LONG xfs_do_sfirst_to(char *,WORD,struct dta_info *address,struct dta_info *output);
 LONG xfs_do_snext_to(struct dta_info *address,struct dta_info *output);
 LONG xfs_do_sfirst_at(char *path, WORD att, struct dta_info *dta);

@@ -34,9 +34,13 @@
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
-#if CONF_WITH_XFS
 #include "fatfs.h"
+#if CONF_WITH_XFS
+#include "mint_fat.h"
 #endif
+#if CONF_WITH_XFS
+#endif
+#include "directory.h"
 #include "console.h"
 #include "time.h"
 #include "gemerror.h"
@@ -602,12 +606,27 @@ static void offree(DMD *d)
     ofd_invalidate_drive(d);
 }
 
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+#endif
+
 LONG fs_media_changed(WORD drive)
 {
     DMD *media;
     DND *directory;
     BPB *bpb;
 
+#if CONF_WITH_XFS_BIO
+    xfs_bio_media_lost(drive);
+#endif
+#if CONF_WITH_XFS
+    if (drive < 0 || drive >= BLKDEVNUM)
+        return EDRIVE;
+    mint_fat_retire(drive);
+    xfs_invalidate_fat_drive(drive);
+    if (!drvtbl[drive])
+        return E_OK;
+#endif
     if (drive < 0 || drive >= BLKDEVNUM || !drvtbl[drive])
         return E_CHNG;
     media = drvtbl[drive];
@@ -615,9 +634,8 @@ LONG fs_media_changed(WORD drive)
 #if CONF_WITH_PROCESS_FILES
     kproc_search_invalidate_drive(drive);
 #endif
-#if CONF_WITH_XFS
-    fat_xfs_retire_media(drive);
-    xfs_invalidate_fat_drive(drive);
+#if !CONF_WITH_XFS
+    fat_dir_media_change(drive);
 #endif
     offree(media);
     xmfreblk(media);
@@ -763,6 +781,16 @@ long osif(short *pw)
 
 restrt:
     fn = pw[0];
+
+#if CONF_WITH_GEMDOS_SYNC
+    /* FreeMiNT Fsync takes a WORD but synchronizes all filesystems. */
+    if (fn == GEMDOS_SYNC || fn == GEMDOS_FSYNC)
+        return fs_sync();
+#endif
+    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL
+        || (fn >= GEMDOS_DOPENDIR && fn <= GEMDOS_DCLOSEDIR) ||
+        fn == GEMDOS_DXREADDIR)
+        return directory_call(fn, pw);
 
 #if CONF_WITH_FPOLL_TIME64
     /* The canonical timeout is two ABI LONGs, high word first. */

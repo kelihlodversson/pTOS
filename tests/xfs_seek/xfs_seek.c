@@ -19,7 +19,9 @@
 
 #include "test.h"
 #include <mint/osbind.h>
+#include <mint/mintbind.h>
 #include <string.h>
+#include <stdio.h>
 
 #define FIXTURE     "Q:\\XFSSEEK.BIN"
 #define FIXTURE_N   512                 /* total fixture size in bytes */
@@ -117,6 +119,55 @@ static void test_directory(void)
                      "release the host directory and its files");
 }
 
+static void test_host_metadata(void)
+{
+    const char *path = "Q:/VFSROOT/INNER";
+    char record[64], label[12] = "untouched";
+    struct xattr attr, saved;
+    long h, rc, status;
+    int seen = 0;
+
+    ptest_assert_msg(Dpathconf("Q:/VFSROOT/DIRLINK/MARKER", -1) == 9 &&
+                     Dpathconf(path, 9) == 0 && Dpathconf(path, 99) == -32,
+                     "pathconf resolves the final volume and rejects unknown selectors");
+    ptest_assert_msg(Dreadlabel(path, label, 12) == -33 && !strcmp(label, "untouched") &&
+                     Dwritelabel(path, "LABEL") == -36, "9p default label results");
+    h = Dopendir(path, 0);
+    if (h <= 0) {
+        ptest_fail("open the native 9p metadata fixture");
+        return;
+    }
+    while ((rc = Dxreaddir(sizeof(record), h, record, &attr, &status)) == 0) {
+        if (!strcmp(record+4, "RELFILE")) {
+            ptest_assert_msg(!status && (attr.st_mode & 0170000) == 0120000,
+                             "Dxreaddir reports the symlink's own mode");
+            seen |= 1;
+        } else if (!strcmp(record+4, "STAMPS")) {
+            ptest_assert_msg(!status && (attr.st_mode & 0170000) == 0100000 &&
+                             attr.st_mtim.u.d.date == 0x2861 &&
+                             attr.st_mtim.u.d.time == 1 &&
+                             attr.st_atim.u.d.date == 0x285d &&
+                             attr.st_atim.u.d.time == 0xbf7d && attr.st_ctime != 0,
+                             "9p delivers independent access, modification and change timestamps");
+            seen |= 2;
+        }
+    }
+    if (rc != -49 || seen != 3)
+        printf("9p Dxreaddir returned %ld, saw RELFILE=%d STAMPS=%d\n", rc, seen & 1, !!(seen & 2));
+    ptest_assert_msg(rc == -49 && seen == 3, "find the symlink and all three timestamps");
+    memset(&attr, 0x5a, sizeof(attr));
+    memcpy(&saved, &attr, sizeof(attr));
+    status = 987;
+    ptest_assert_msg(Dxreaddir(sizeof(record), h, record, &attr, &status) == -49 &&
+                     status == 987 && !memcmp(&saved, &attr, sizeof(attr)), "EOF preserves both outputs");
+    Dclosedir(h);
+    h = Dopendir("Q:/VFSROOT/COLLIDE", 1);
+    ptest_assert_msg(h > 0 && Dreaddir(sizeof(record), h, record) == -36 &&
+                     Fopen("Q:/VFSROOT/COLLIDE/LONG~ICF.TXT", 0) == -36,
+                     "colliding aliases are refused during enumeration and lookup");
+    if (h > 0) Dclosedir(h);
+}
+
 static void test_symlinks(void)
 {
     char path[128], saved[130] = "Q:\\";
@@ -130,6 +181,7 @@ static void test_symlinks(void)
     if (fd < 0)
         return;
     Fclose((short)fd);
+    test_host_metadata();
     if (Dgetpath(saved + 2, DRIVE_Q + 1) != 0) {
         ptest_fail("read the host alias CWD");
         return;
@@ -152,6 +204,69 @@ static void test_symlinks(void)
     conws("native virtio-9p symlink traversal exercised\r\n");
 }
 
+/* A native trap round trip on the actual 9p transport. Both enumerations
+ * own their cursor and the undersized read must leave the entry pending. */
+static void test_directory_handles(void)
+{
+    static const char directory[] = "Q:\\API198";
+    static const char path[] = "Q:\\API198\\Caf\303\251 long.txt";
+    char record[64]={0}, alias[14]={0}, reopened[64];
+    long normal, shortnames, number, status=17, fd;
+    struct xattr attr;
+
+    ptest_assert_msg(Dcreate(directory)==0, "create a private directory for enumeration");
+    fd=Fcreate(path,0);
+    ptest_assert_msg(fd>=0, "create a UTF-8 test file");
+    if (fd>=0) Fclose((short)fd);
+    normal=Dopendir(directory,0);
+    shortnames=Dopendir(directory,1);
+    ptest_assert_msg(normal>0 && shortnames>0 && normal!=shortnames, "independent open modes");
+    ptest_assert_msg(Dopendir(directory,2)==-64 && Dpathconf(path,6)==0, "mode and case contract");
+    if (normal>0) {
+        ptest_assert_msg(Dreaddir(4,normal,record)==-64, "retain a name after ERANGE");
+        ptest_assert_msg(Dxreaddir(sizeof(record)-1,normal,record+1,&attr,&status)==0 &&
+                         status==0, "read the pending record and its attributes");
+        memcpy(&number,record+1,4);
+        ptest_assert_msg(number==attr.st_ino && !strcmp(record+5,"Caf\303\251 long.txt"),
+                         "unaligned index and UTF-8 spelling");
+        status=37;
+        ptest_assert_msg(Dxreaddir(sizeof(record),normal,record,&attr,&status)==-49 &&
+                         status==37, "EOF preserves the attribute status");
+        ptest_assert_msg(Drewinddir(normal)==0 && Dreaddir(sizeof(record),normal,record)==0,
+                         "rewind after EOF");
+        ptest_assert_msg(Dclosedir(normal)==0 && Dclosedir(normal)==-37, "consume the handle once");
+    }
+    if (shortnames>0) {
+        ptest_assert_msg(Dreaddir(sizeof(alias),shortnames,alias)==0, "read the presentation alias");
+        strcpy(reopened,directory);
+        strcat(reopened,"\\");
+        strcat(reopened,alias);
+        fd=Fopen(reopened,0);
+        ptest_assert_msg(fd>=0, "reopen by enumerated alias");
+        if (fd>=0) Fclose((short)fd);
+        Dclosedir(shortnames);
+    }
+    /* The held entry may disappear on a mutable export. A replacement
+     * at the original spelling must never supply its attributes. */
+    normal = Dopendir(directory, 0);
+    if (normal > 0) {
+        const char moved[] = "Q:/API198/MOVED.TXT";
+        ptest_assert_msg(Dreaddir(5, normal, record) == -64, "hold one entry across a rename");
+        ptest_assert_msg(!Frename(0, path, moved), "move the pending host file");
+        fd = Fcreate(path, 0);
+        ptest_assert_msg(fd >= 0 && Fwrite((short)fd, 3, "new") == 3, "publish replacement bytes");
+        if (fd >= 0) Fclose((short)fd);
+        status = 37;
+        ptest_assert_msg(!Dxreaddir(sizeof(record), normal, record, &attr, &status) &&
+                         !strcmp(record+4, "Café long.txt") &&
+                         (status < 0 || (!status && attr.st_size == 0)),
+                         "deliver the original name and original metadata or its lookup error");
+        Dclosedir(normal);
+        ptest_assert_msg(!Fdelete(moved), "remove the moved entry");
+    } else ptest_fail("open the cursor for the rename test");
+    ptest_assert_msg(Fdelete(path)==0 && Ddelete(directory)==0, "remove the UTF-8 fixture");
+}
+
 void test_xfs_seek(void)
 {
     char data[FIXTURE_N];
@@ -170,6 +285,7 @@ void test_xfs_seek(void)
         return;
     }
 
+    test_directory_handles();
     ptest_assert_msg(Dfree(&disk, DRIVE_Q + 1) == 0 && disk.b_clsiz == 1 && disk.b_secsiz > 0,
                      "host Dfree reports its block geometry");
 

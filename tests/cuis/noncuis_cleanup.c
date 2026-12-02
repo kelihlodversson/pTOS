@@ -4,6 +4,10 @@
 #include "emutos.h"
 #include "gemerror.h"
 #include "fs.h"
+#if !CONF_WITH_XFS
+void fat_dir_exit(PD *process) { (void)process; }
+#endif
+
 #include "mem.h"
 #include "proc.h"
 #include "kproc.h"

@@ -373,6 +373,50 @@ static void test_file(void)
     Fclose((int)fd);
 }
 
+/* Keep the original open fid through unlink, replacement and the first fault. */
+static void test_9p_backing(void)
+{
+    static const char name[] = "Q:\\MAP198.BIN";
+    char byte = 0;
+    long address, fd, replacement;
+    volatile char *page;
+
+    if (!(Drvmap() & (1L << 16)))
+        return;
+    fd = Fcreate(name, 0);
+    ptest_assert_msg(fd >= 0, "create 9p mapping fixture");
+    if (fd < 0) return;
+    ptest_assert_msg(Fwrite((int)fd, 3, "old") == 3, "write original mapping bytes");
+    Fclose((int)fd);
+    fd = Fopen(name, 0);
+    ptest_assert_msg(fd >= 0, "open original mapping");
+    if (fd < 0) return;
+    Fseek(1, (int)fd, 0);
+    address = sys6(GEMDOS_MMAP, 0, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    ptest_assert_msg(address > 0, "admit 9p regular file for private mapping");
+    if (address > 0) {
+        page = (volatile char *)address;
+        ptest_assert_msg(Fdelete(name) == 0, "unlink while mapped");
+        replacement = Fcreate(name, 0);
+        ptest_assert_msg(replacement >= 0, "replace mapped pathname");
+        if (replacement >= 0)
+            ptest_assert_msg(Fwrite((int)replacement, 3, "new") == 3, "write replacement");
+        ptest_assert_msg(page[0] == 'o' && page[2] == 'd' && !page[3], "fault retained original and zero tail");
+        ptest_assert_msg(Fread((int)fd, 1, &byte) == 1 && byte == 'l', "fault preserves shared cursor");
+        Fclose((int)fd);
+        page[0] = 'x';
+        if (replacement >= 0) {
+            Fseek(0, (int)replacement, 0);
+            ptest_assert_msg(Fread((int)replacement, 1, &byte) == 1 && byte == 'n', "COW leaves replacement intact");
+            Fclose((int)replacement);
+        }
+        ptest_assert_msg(munmap(address, PAGE) == 0, "release final mapping owner");
+    } else {
+        Fclose((int)fd);
+    }
+    Fdelete(name);
+}
+
 static void test_lazy_stack(void)
 {
 #if defined(__m68k__) && defined(TEST_IS_PRG)
@@ -451,6 +495,7 @@ void test_mmap(void)
 #endif
     test_reservations();
     test_file();
+    test_9p_backing();
     test_lazy_stack();
     test_lazy_heap();
     ptest_pass();

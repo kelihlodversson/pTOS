@@ -161,7 +161,6 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     return E_OK;
 }
 void aes_menu_reset(AESGLOBAL *global) { (void)global; }
-void aes_shell_reset(AESGLOBAL *global) { (void)global; }
 void aes_shell_init(AES_APP_CONTEXT *context) { (void)context; }
 static LONG complete_poll(CUIS_POLL_RESULT *record)
 {

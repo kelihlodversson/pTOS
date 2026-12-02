@@ -283,23 +283,24 @@ static void load_one_acc(ACC *acc)
  */
 static WORD count_accs(void)
 {
-    WORD i, rc;
+    WORD i = 0;
+    LONG handle, attr;
+    const char *ext;
 
-    /* if the user decided to skip loading accessories, then do so */
     if (bootflags & BOOTFLAG_SKIP_AUTO_ACC)
         return 0;
 
-    strcpy(D.g_work,"\\*.ACC");
-    dos_sdta(&D.g_dta);
-
-    for (i = 0; i < NUM_ACCS; i++)
-    {
-        rc = (i==0) ? dos_sfirst(D.g_work,FA_RO) : dos_snext();
-        if (rc < 0)
-            break;
-        strlcpy(acc[i].name,D.g_dta.d_fname,LEN_ZFNAME);
+    handle = Dopendir("\\", 1);
+    if (handle >= 0) {
+        while (i < NUM_ACCS && (attr = dos_read_alias(handle, acc[i].name)) >= 0) {
+            ext = strchr(acc[i].name, '.');
+            if (!(attr & (FA_VOL | FA_SUBDIR)) &&
+                (!attr || (attr & (FA_RO | FA_ARCHIVE))) &&
+                ext && !strncasecmp(ext, ".ACC", sizeof(".ACC")))
+                i++;
+        }
+        Dclosedir(handle);
     }
-
     return i;
 }
 

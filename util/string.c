@@ -121,6 +121,17 @@ int strcmp(const char *a, const char *b)
     return 0;
 }
 
+void *memchr(const void *s, int c, size_t n)
+{
+    const unsigned char *p = s;
+
+    for (; n; n--, p++)
+        if (*p == (unsigned char)c)
+            return (void *)p;
+
+    return NULL;
+}
+
 int memcmp(const void * aa, const void * bb, size_t n)
 {
     const unsigned char * a = aa;
@@ -297,4 +308,21 @@ WORD expand_string(WORD *dest, BYTE *in_src)
     return src-in_src-1;
 }
 
+#endif
+
+#if CONF_WITH_VDI_SCALABLE_FONTS || CONF_WITH_XFS
+char *strrchr(const char *s, int c)
+{
+    const char *last = NULL;
+
+    for (;; s++)
+    {
+        if (*s == (char)c)
+            last = s;
+        if (!*s)
+            break;
+    }
+
+    return (char *)last;
+}
 #endif

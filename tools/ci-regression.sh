@@ -175,7 +175,9 @@ PY
         ;;
 esac
 if [ "$traditional_fat" = true ]; then
-    sed -i 's/^CONF_WITH_FAT_FILE_LIFETIMES=y$/# CONF_WITH_FAT_FILE_LIFETIMES is not set/' .config
+    # Exercise the direct GEMDOS FAT implementation used by small ROMs.
+    sed -i -e 's/^CONF_WITH_XFS=y$/# CONF_WITH_XFS is not set/' \
+           -e 's/^CONF_WITH_FAT_FILE_LIFETIMES=y$/# CONF_WITH_FAT_FILE_LIFETIMES is not set/' .config
 fi
 make $make_args 2>&1 | tee -a build.log
 tools/check-build-warnings.sh build.log

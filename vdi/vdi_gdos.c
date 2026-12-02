@@ -60,6 +60,7 @@
 #include "string.h"
 #include "tosvars.h"
 #include "../bdos/bdosstub.h"
+#include "directory.h"
 #include "../bios/vectors.h"
 #include "../bios/font.h"
 #include "../bios/country.h"
@@ -110,7 +111,6 @@ static struct
  */
 static char sfont_dir[3 + sizeof(CONF_VDI_FONT_DIR)];
 static char sfont_path[sizeof(sfont_dir) + 16];
-static DTA sfont_dta;
 static long sfont_faces;            /* faces in the file sfont_open() opened */
 
 
@@ -305,25 +305,31 @@ static BOOL sfont_duplicate(const VDI_SFONT *fonts, WORD count)
  * add the fonts matching one pattern, except those of files the first
  * known fonts came from; returns how many there are now
  */
-static WORD sfont_find(VDI_SFONT *fonts, WORD known, WORD count, const char *pattern)
+static WORD sfont_find(VDI_SFONT *fonts, WORD known, WORD count, const char *extension)
 {
-    long rc, face;
+    char name[LEN_ZFNAME];
+    LONG handle, attr, face;
+    const char *dot;
 
-    sfont_set_path(pattern);
-    for (rc = kdos_fsfirst_at((long)sfont_path, 0, &sfont_dta); rc == 0;
-         rc = kdos_fsnext_at(&sfont_dta))
+    handle = kdos_opendir(sfont_dir, 1);
+    if (handle < 0)
+        return count;
+    while (count < SFONT_MAX && (attr = kdos_read_short(handle, name)) >= 0)
     {
-        /* go on to the end even when full: the search is then over */
-        if (count == SFONT_MAX || sfont_known(fonts, known, sfont_dta.d_fname))
+        if (attr & (FA_SUBDIR | FA_VOL) ||
+            (attr && !(attr & (FA_RO | FA_ARCHIVE))))
             continue;
-        strcpy(fonts[count].file, sfont_dta.d_fname);
-        sfont_set_path(sfont_dta.d_fname);
+        dot = strchr(name, '.');
+        if (!dot || strncasecmp(dot, extension, sizeof(".TTF")) || sfont_known(fonts, known, name))
+            continue;
+        strcpy(fonts[count].file, name);
+        sfont_set_path(name);
         fonts[count].face = 0;
         sfont_faces = 1;
         if (vdi_ft_call(sfont_open, &fonts[count]) != 0)
         {
             KINFO(("GDOS: %s is not a scalable font FreeType can open\n",
-                   sfont_dta.d_fname));
+                   name));
             continue;
         }
         if (!sfont_duplicate(fonts, count))
@@ -332,13 +338,14 @@ static WORD sfont_find(VDI_SFONT *fonts, WORD known, WORD count, const char *pat
         /* a collection: the other faces, which are fonts of their own */
         for (face = 1; face < sfont_faces && face < 256 && count < SFONT_MAX; face++)
         {
-            strcpy(fonts[count].file, sfont_dta.d_fname);
+            strcpy(fonts[count].file, name);
             fonts[count].face = (UBYTE)face;
             if (vdi_ft_call(sfont_open, &fonts[count]) == 0 && !sfont_duplicate(fonts, count))
                 count++;
         }
     }
 
+    kdos_closedir(handle);
     return count;
 }
 
@@ -393,9 +400,9 @@ static void sfont_scan(BOOL add)
         return;
     }
 
-    count = sfont_find(fonts, known, known, "*.TTF");
-    count = sfont_find(fonts, known, count, "*.OTF");
-    count = sfont_find(fonts, known, count, "*.TTC");
+    count = sfont_find(fonts, known, known, ".TTF");
+    count = sfont_find(fonts, known, count, ".OTF");
+    count = sfont_find(fonts, known, count, ".TTC");
     qsort(fonts + known, count - known, sizeof(VDI_SFONT), sfont_compare);
 
     /* the same font twice (a .TTF and an .OTF, say): keep the first file */

@@ -39,6 +39,70 @@ permissions:
   contents: read
 
 jobs:
+  xfs-bio:
+    name: XFS BIO ext2 (${{ matrix.config }}${{ matrix.fastcall && ' fastcall' || '' }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {config: pc-x86_64, arch: x86_64, target: x32, kernel: pc-x86_64.efi, packages: "qemu-system-x86 ovmf"}
+          - {config: virt-arm-cli, arch: arm, target: arm, kernel: virt-arm.elf, packages: qemu-system-arm}
+          - {config: virt-arm-aspace, arch: arm, target: arm, kernel: virt-arm.elf, packages: qemu-system-arm}
+          - {config: virt-m68k-mmu, arch: m68k, target: m68k, kernel: virt-m68k.elf, packages: qemu-system-misc}
+          - {config: virt-m68k-mmu, fastcall: "y", arch: m68k, target: m68k, kernel: virt-m68k.elf, packages: qemu-system-misc}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: ${{ matrix.arch }}
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: dosfstools mtools e2fsprogs ${{ matrix.packages }}
+      - name: Verify native BIO on ext2 and FreeMiNT VFAT writes on FAT12/16/32
+        env:
+          DEFCONFIG: ${{ matrix.config }}
+          FASTCALL: ${{ matrix.fastcall }}
+          TARGET: ${{ matrix.target }}
+          KERNEL: ${{ matrix.kernel }}
+        run: |
+          make "${DEFCONFIG}_defconfig"
+          python3 - <<'PYCONFIG'
+          import os
+          import kconfiglib
+          os.environ["CONFIG_"] = ""
+          conf = kconfiglib.Kconfig()
+          conf.load_config(".config")
+          options = ["CONF_WITH_XFS", "CONF_WITH_XFS_BIO", "CONF_WITH_XFS_TEST", "CONF_WITH_XFS_BIO_TEST"]
+          if os.environ["FASTCALL"] == "y":
+              options.append("CONF_WITH_MFASTCALL")
+          for option in options:
+              conf.syms[option].set_value(2)
+              assert conf.syms[option].tri_value == 2, option
+          conf.write_config(".config")
+          PYCONFIG
+          make -j2
+          if [ "$FASTCALL" != y ]; then
+            python3 tools/test-xfs-bio-boot.py "$TARGET" "$KERNEL"
+          fi
+      - uses: ./.github/actions/setup-hatari
+        if: matrix.fastcall == 'y'
+      - name: Exchange FAT16 and FAT32 media with FreeMiNT 1.18.0
+        if: matrix.fastcall == 'y'
+        run: |
+          work=$(mktemp -d)
+          cp virt-m68k.elf "$work/ptos.elf"
+          curl -fsSL --retry 3 https://github.com/freemint/freemint/releases/download/freemint-1_18_0/freemint-1.18.0.zip -o "$work/mint.zip"
+          echo "66e27bce41e53e0745d2f489c6266532fdab269b67e1b842535874e2a9486d5e  $work/mint.zip" | sha256sum -c
+          unzip -p "$work/mint.zip" freemint/auto/mint000.prg > "$work/MINT000.PRG"
+          m68k-unknown-ptos-prgelf-gcc -m68000 -mmintelf -Os -Wall -Werror tests/xfs/freemint_interchange.c -o "$work/INIT.TOS"
+          make distclean
+          make atari256_defconfig
+          make -j2 COUNTRY=us UNIQUE=us
+          python3 tools/test-xfs-bio-boot.py m68k "$work/ptos.elf" --freemint "$work/MINT000.PRG" "$work/INIT.TOS" ptos256us.img
+
   # Temporary: pin the build matrix until Ubuntu 26.04 compatibility is validated.
   elf-shared-core:
     name: x32 ELF shared-library metadata
@@ -53,7 +117,7 @@ jobs:
       - name: Install the host and x32 test packages
         uses: ./.github/actions/apt-install
         with:
-          packages: qemu-system-x86 ovmf dosfstools mtools
+          packages: qemu-system-x86 ovmf dosfstools mtools e2fsprogs
       - name: Install the test tools for Python
         run: |
           python3 -m venv /tmp/elf-shared-venv
@@ -70,6 +134,10 @@ jobs:
           BINFMT_SANITIZE=1 sh tools/test-binfmt.sh
           /tmp/elf-shared-venv/bin/python tools/test-binfmt-io.py
           BINFMT_SANITIZE=1 /tmp/elf-shared-venv/bin/python tools/test-binfmt-io.py
+      - name: Read ext2 metadata and exercise BIO writeback and media ownership
+        run: |
+          /tmp/elf-shared-venv/bin/python tools/test-xfs-bio.py
+          HOSTCC='gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer' ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/elf-shared-venv/bin/python tools/test-xfs-bio.py
       - name: Test CUIS ownership and caller-local AES object contracts
         run: /tmp/elf-shared-venv/bin/python tools/test-cuis.py
       - name: Test AES context ownership and reentrancy with ASan and UBSan

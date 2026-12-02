@@ -319,9 +319,7 @@ struct _dnd         /* directory node descriptor */
 
     long d_scan;        /*  current posn in dir for DND tree    */
     OFD  *d_files;      /* open files on this node              */
-#if CONF_WITH_XFS || CONF_WITH_PROCESS_FILES
     ULONG d_cookie_refs; /* independently owned FAT directory cookies */
-#endif
 }  ;
 
 /*
@@ -609,6 +607,7 @@ extern BCB *bufl[2];              /* buffer lists: FAT and dir/data */
 void bufl_init(void);
 /* ??? */
 void flush(BCB *b);
+LONG fs_sync_ofd(OFD *file);
 /* return the ptr to the buffer containing the desired record */
 UBYTE *getrec(RECNO recn, OFD *of, int wrtflg);
 BCB *getbcb(DMD *dmd,WORD buftype,RECNO recnum);

@@ -48,11 +48,9 @@
 #include "asm.h"
 #include "miscutil.h"
 
-#if defined(X32_USERLAND)
-static DTA fs_dta;
-#else
-#define fs_dta D.g_dta
-#endif
+#define fs_open_dir(path) Dopendir(path, 1)
+#define fs_read_alias dos_read_alias
+#define fs_close_dir Dclosedir
 
 #define FSEL_3D CONF_WITH_3D_OBJECTS
 #define FSEL_OK() TRUE
@@ -276,13 +274,13 @@ static WORD fs_comp(char *name1, char *name2)
 }
 
 
-static LONG fs_add(AES_FSEL_PARAM WORD thefile, LONG fs_index)
+static LONG fs_add(AES_FSEL_PARAM WORD thefile, LONG fs_index, const char *name, WORD attr)
 {
     WORD len;
 
     g_fslist[thefile] = fs_index;
-    ad_fsnames[fs_index++] = (fs_dta.d_attrib & FA_SUBDIR) ? 0x07 : ' ';
-    len = strlencpy(ad_fsnames+fs_index,fs_dta.d_fname);
+    ad_fsnames[fs_index++] = (attr & FA_SUBDIR) ? 0x07 : ' ';
+    len = strlencpy(ad_fsnames+fs_index,name);
     fs_index += len + 1;
     return fs_index;
 }
@@ -301,7 +299,8 @@ static WORD fs_active(AES_FSEL_PARAM char *ppath, char *pspec, WORD *pcount)
     LONG thefile, fs_index, temp;
     WORD i, j, gap;
     char *fname, allpath[LEN_FSPATH];
-    DTA *user_dta;
+    char name[LEN_ZFNAME];
+    LONG handle, attr;
 
     set_mouse_to_hourglass();
 
@@ -310,34 +309,30 @@ static WORD fs_active(AES_FSEL_PARAM char *ppath, char *pspec, WORD *pcount)
 
     strcpy(allpath, ppath);         /* 'allpath' gets all files */
     fname = fs_pspec(allpath,NULL);
-    set_all_files(fname);
-
-    user_dta = dos_gdta(AES_FSEL_ARG0);          /* remember user's DTA */
-    dos_sdta(AES_FSEL_ARG &fs_dta);
-    ret = dos_sfirst(AES_FSEL_ARG allpath, FA_SUBDIR);
-
-    /*
-     * like Atari TOS, we silently ignore any filenames that we don't
-     * have room for.  this should be an extremely rare occurrence.
-     */
-    while((ret == 0) && (thefile < nm_files))
-    {
-        /* if it is a real file or directory then save it and set
-         * the first byte to tell which
-         */
-        if (fs_dta.d_fname[0] != '.')
-        {
-            if ((fs_dta.d_attrib & FA_SUBDIR) || (wildcmp(pspec, fs_dta.d_fname)))
-            {
-                fs_index = fs_add(AES_FSEL_ARG thefile, fs_index);
+    *fname = 0;
+    handle = fs_open_dir(*allpath ? allpath : ".");
+    ret = (handle < 0) ? (WORD)handle : E_OK;
+    if (handle >= 0) {
+        /* Like Atari TOS, show at most the number of entries we can store. */
+        while (thefile < nm_files) {
+            attr = fs_read_alias(handle, name);
+            if (attr < 0) {
+                ret = (WORD)attr;
+                break;
+            }
+            if (name[0] == '.' || (attr & FA_VOL) ||
+                (attr && !(attr & (FA_SUBDIR | FA_RO | FA_ARCHIVE))))
+                continue;
+            if ((attr & FA_SUBDIR) || wildcmp(pspec, name)) {
+                fs_index = fs_add(AES_FSEL_ARG thefile, fs_index, name, (WORD)attr);
                 thefile++;
             }
         }
-        ret = dos_snext(AES_FSEL_ARG0);
+        attr = fs_close_dir(handle);
+        if (attr < 0 && (ret == E_OK || ret == ENMFIL))
+            ret = (WORD)attr;
     }
-
     *pcount = thefile;
-    dos_sdta(AES_FSEL_ARG user_dta);             /* restore user DTA */
 
     /* sort files using shell sort from page 108 of K&R C Prog. Lang. */
     for (gap = thefile/2; gap > 0; gap /= 2)

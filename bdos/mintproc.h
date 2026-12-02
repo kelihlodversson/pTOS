@@ -29,6 +29,10 @@
 #define GEMDOS_PGETPRIORITY 0x158
 #define GEMDOS_PSETPRIORITY 0x159
 
+/* The single-user kernel has no configurable MiNT secure level. */
+#define MINT_SECURE_MODE FALSE
+static inline UWORD mint_effective_uid(void) { return 0; }
+
 /* the call fn (pw the arguments after its number, in the layout of the ABI), if it is one of these: *handled is
  * TRUE and the result returned; else *handled is FALSE */
 long mintproc_call(long fn, const void *pw, BOOL *handled);

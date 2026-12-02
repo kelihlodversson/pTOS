@@ -1,6 +1,7 @@
 /* Standard GEM file selection over the original AES selector and resources.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "fsel_context.h"
+#include "directory.h"
 #include "application.h"
 #include "transport.h"
 #include "resource_context.h"
@@ -98,27 +99,6 @@ WORD aes_fsel_drive(FSEL_CONTEXT *aes_fsel)
     if (result < 0 || result > 25) { aes_fsel->ok = FALSE; return 0; }
     return result;
 }
-void *aes_fsel_get_dta(FSEL_CONTEXT *aes_fsel)
-{
-    UQUAD result = aes_gemdos_call(0x2f,0,0,0);
-    if ((QUAD)result < 0) { aes_fsel->ok = FALSE; return NULL; }
-    return (void *)(uintptr_t)result;
-}
-void aes_fsel_set_dta(FSEL_CONTEXT *aes_fsel, void *dta)
-{
-    if (!aes_fsel->ok) return;
-    /* Fsetdta has no defined scalar result. Verify through its getter. */
-    (void)aes_gemdos_call(0x1a,(uintptr_t)dta,0,0);
-    if (aes_gemdos_call(0x2f,0,0,0) != (uintptr_t)dta) aes_fsel->ok = FALSE;
-}
-WORD aes_fsel_first(FSEL_CONTEXT *aes_fsel, char *path, WORD attributes)
-{
-    return aes_fsel->ok ? (WORD)aes_gemdos_call(0x4e,(uintptr_t)path,attributes,0) : EACCDN;
-}
-WORD aes_fsel_next(FSEL_CONTEXT *aes_fsel)
-{
-    return aes_fsel->ok ? (WORD)aes_gemdos_call(0x4f,0,0,0) : EACCDN;
-}
 void aes_fsel_copy_screen(FSEL_CONTEXT *aes_fsel, WORD sx, WORD sy, WORD dx, WORD dy, WORD width, WORD height)
 {
     FSEL_CONTEXT *c = aes_fsel;
@@ -144,9 +124,9 @@ WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *titl
     VDI_SERVICE_WORKSTATION ws;
     WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 }, count, i, result = 0, pressed = 0;
     char staged_path[MAXPATHLEN], staged_selection[LEN_ZFNAME];
-    void *snapshot = NULL, *original_dta = NULL;
+    void *snapshot = NULL;
     ULONG bytes;
-    BOOL display = FALSE, mouse = FALSE, keyboard = FALSE, overlay = FALSE, opened = FALSE, copied = FALSE, dta = FALSE;
+    BOOL display = FALSE, mouse = FALSE, keyboard = FALSE, overlay = FALSE, opened = FALSE, copied = FALSE;
     c.session = aes_application_session(global); c.global = global; c.ok = TRUE;
     if (c.session < 0 || !button || !checked_string(path,sizeof(staged_path)) ||
         !checked_string(selection,sizeof(staged_selection)) || (title && !checked_string(title,128)) ||
@@ -161,7 +141,6 @@ WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *titl
     aes_fsel_start(aes_fsel);
     if (c.bounds.g_x < 0 || c.bounds.g_y < 0 || c.bounds.g_w <= 0 || c.bounds.g_h <= 0 ||
         (LONG)c.bounds.g_x+c.bounds.g_w > c.metrics.width || (LONG)c.bounds.g_y+c.bounds.g_h > c.metrics.height) goto done;
-    original_dta = aes_fsel_get_dta(aes_fsel); dta = c.ok;
     c.drives = aes_drive_map();
     if (!c.ok || c.drives < 0) goto done;
     bytes = (ULONG)((c.bounds.g_w+15)&~15)*c.bounds.g_h*4;
@@ -184,10 +163,6 @@ WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *titl
     if (!c.ok) result = 0;
 done:
     if (c.dial) (void)aes_fsel_dial(aes_fsel, FMD_FINISH,&c.center,&c.bounds);
-    if (dta) {
-        (void)aes_gemdos_call(0x1a,(uintptr_t)original_dta,0,0);
-        if (aes_gemdos_call(0x2f,0,0,0) != (uintptr_t)original_dta) c.ok = FALSE;
-    }
     if (copied && aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&c.bounds,(uintptr_t)snapshot,1) != E_OK) c.ok = FALSE;
     if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) c.ok = FALSE;
     if (keyboard && cuis_call6(CUIS_KEYBOARD_LOCK,c.session,0,0,0,0,0) != E_OK) c.ok = FALSE;

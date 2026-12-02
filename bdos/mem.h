@@ -50,6 +50,7 @@ void *xmgetblk(WORD memtype);
 #define MEMTYPE_OFD     3
 #define MEMTYPE_KPROC   4
 #define MEMTYPE_XFS     5
+#define MEMTYPE_DIRECTORY 5 /* mutually exclusive direct-FAT owner */
 
 /*  xmfreblk - free up memory allocated through mgetblk */
 void xmfreblk(void *m);

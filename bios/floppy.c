@@ -13,6 +13,9 @@
 /* #define ENABLE_KDEBUG */
 
 #include "emutos.h"
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+#endif
 #include "gemerror.h"
 #include "floppy.h"
 #include "disk.h"
@@ -779,6 +782,14 @@ void protobt(UBYTE *buf, LONG serial, WORD type, WORD exec)
 LONG floprd(UBYTE *buf, LONG filler, WORD dev,
             WORD sect, WORD track, WORD side, WORD count)
 {
+#if CONF_WITH_XFS_BIO
+    LONG rc;
+    if (!IS_VALID_FLOPPY_DEVICE(dev))
+        return EUNDEV;
+    rc = xfs_bio_raw_access(dev, 0, 1, FALSE);
+    if (rc < 0)
+        return rc;
+#endif
     return flopio(buf, RW_READ, dev, sect, track, side, count);
 }
 
@@ -786,6 +797,12 @@ LONG floprd(UBYTE *buf, LONG filler, WORD dev,
 LONG flopwr(const UBYTE *buf, LONG filler, WORD dev,
             WORD sect, WORD track, WORD side, WORD count)
 {
+#if CONF_WITH_XFS_BIO
+    if (!IS_VALID_FLOPPY_DEVICE(dev))
+        return EUNDEV;
+    if (xfs_bio_owns_drive(dev))
+        return EACCDN;
+#endif
     return flopio(CONST_CAST(UBYTE *, buf), RW_WRITE, dev, sect, track, side, count);
 }
 
@@ -949,6 +966,10 @@ LONG flopfmt(UBYTE *buf, WORD *skew, WORD dev, WORD spt,
 
     if (magic != 0x87654321UL)
         return EBADSF;          /* just like TOS4 */
+#if CONF_WITH_XFS_BIO
+    if (xfs_bio_owns_drive(dev))
+        return EACCDN;
+#endif
 
     if ((spt >= 13) && (spt <= 20)) {
         density = DENSITY_HD;

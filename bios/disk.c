@@ -13,10 +13,16 @@
 /*#define ENABLE_KDEBUG*/
 
 #include "emutos.h"
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+#endif
 #include "gemerror.h"
 #include "disk.h"
 #include "endian.h"
 #include "blkdev.h"
+#if CONF_WITH_XFS_BIO
+#include "floppy.h"
+#endif
 #include "xhdi.h"
 #include "processor.h"
 #include "natfeat.h"
@@ -490,6 +496,9 @@ void disk_rescan(UWORD unit)
     int i;
     LONG devices_available, bitmask;
 
+#if CONF_WITH_XFS_BIO
+    xfs_bio_disk_lost(unit);
+#endif
     /* determine available devices for rescan */
     devices_available = units[unit].drivemap;
 
@@ -1256,8 +1265,41 @@ LONG disk_get_capacity(UWORD unit, ULONG *blocks, ULONG *blocksize)
     return 0;
 }
 
-/* Unit read/write */
+/* Only the block cache may bypass the raw-access guard on its partition. */
+#if CONF_WITH_XFS_BIO
+static LONG disk_transfer(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf);
+
 LONG disk_rw(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf)
+{
+    LONG rc = xfs_bio_raw_access(unit, sector, count, (rw & RW_WRITE) != 0);
+    return rc < 0 ? rc : disk_transfer(unit, rw, sector, count, buf);
+}
+
+LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG first,
+                      UWORD sectors, void *data)
+{
+    LONG rc;
+    if (!sectors || first >= volume->sectors || sectors > volume->sectors - first)
+        return ESECNF;
+    if (volume->unit < NUMFLOPPIES) {
+        const GEOMETRY *geo = &blkdev[volume->unit].geometry;
+        rc = floppy_rw(write ? RW_WRITE : RW_READ, data, sectors, first, geo->spt,
+                       geo->sides, volume->unit);
+        if (rc == E_CHNG)
+            xfs_bio_disk_lost(volume->unit);
+        return rc;
+    }
+    rc = disk_transfer(volume->unit, write ? RW_WRITE : RW_READ,
+                       volume->start + first, sectors, data);
+    if (rc == E_CHNG)
+        disk_rescan(volume->unit);
+    return rc;
+}
+
+static LONG disk_transfer(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf)
+#else
+LONG disk_rw(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf)
+#endif
 {
     UWORD major = unit - NUMFLOPPIES;
     LONG ret;

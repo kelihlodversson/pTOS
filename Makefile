@@ -400,6 +400,17 @@ ifdef BUILD_TOOLCHAIN_IS_ELF
 LTO_LDPREFIX = LTO_REAL_AS=$(CROSS_COMPILE)as
 LTOFLAGS_LD = -B$(CURDIR)/tools/lto-as/
 endif
+# The 256 KiB Amiga process-address-space ROM needs cross-partition size
+# optimization. Use one LTO partition for its final link.
+ifeq ($(CONF_AMIGA_HIGHER_HALF)$(CONF_WITH_PROCESS_ASPACES),yy)
+LTOFLAGS_LD += -flto-partition=one
+endif
+endif
+
+# Whole-program pointer analysis lets GCC specialize the directory callbacks
+# enough to keep all single-country 256 KiB ROMs within their size budget.
+ifeq ($(TARGET_256)$(OPTIMIZE_SIZE)$(BUILD_LTO),yyy)
+OPTFLAGS += -fipa-pta
 endif
 
 CFLAGS = $(MULTILIBFLAGS) $(TOOLCHAIN_CFLAGS) $(CSTANDARD) $(OPTFLAGS) $(LTOFLAGS) \
@@ -1970,6 +1981,7 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(CONF_WITH_ELF_LOADER),-DTEST_WITH_ELF_LOADER) \
               $(if $(CONF_WITH_XFS),-DTEST_WITH_XFS) \
               $(if $(CONF_WITH_XFS),-DTEST_WITH_FAT_XFS) \
+              $(if $(CONF_WITH_GEMDOS_SYNC),-DTEST_WITH_GEMDOS_SYNC) \
               $(if $(filter y,$(CONF_WITH_SHARED_VM_PEXEC)),$(if $(BUILD_TOOLCHAIN_ELF),,-DTEST_WITH_SHARED_VM_PEXEC)) \
               $(if $(filter y,$(CONF_WITH_LEGACY_PEXEC)),-DTEST_WITH_LEGACY_PEXEC) \
               $(if $(filter y,$(CONF_WITH_STAGED_PEXEC)),-DTEST_WITH_STAGED_PEXEC) \

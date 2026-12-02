@@ -25,6 +25,7 @@
 
 #include "test.h"
 #include <mint/osbind.h>
+#include <mint/mintbind.h>
 #include <string.h>
 
 #define FIXTURE     "C:\\fseek_probe.bin"
@@ -42,6 +43,212 @@ static long save_fat_cwd(char *path)
     if (!rc && path[3] == '\\')
         memmove(path + 2, path + 3, strlen(path + 3) + 1);
     return rc;
+}
+
+static void test_fat_directory_handle(const char *path)
+{
+    short mode;
+    ptest_assert_msg(Dopendir(path, 2) == -64 && Dopendir(path, 3) == -64 &&
+                     Dopendir(path, 0x4000) == -64, "reject unsupported directory modes");
+    for (mode = 0; mode <= 1; mode++) {
+        char record[48], *name = record + 1 + (mode ? 0 : 4);
+        long handle = Dopendir(path, mode);
+        struct xattr info;
+        long rc, status = 17, index;
+        int found = 0;
+
+        ptest_assert_msg(handle > 0, "open a FAT directory");
+        if (handle <= 0)
+            continue;
+        ptest_assert_msg(Dreaddir(1, handle, record) == -64, "retain a short FAT read");
+        while ((rc = Dxreaddir(sizeof(record)-1, handle, record+1, &info, &status)) == 0) {
+            if (strcmp(name, "DATA.TXT"))
+                continue;
+            memcpy(&index, record+1, sizeof(index));
+            ptest_assert_msg(!status && info.st_size == 2 && (mode || index == info.st_ino),
+                             "FAT directory identity and file size");
+            found++;
+        }
+        ptest_assert_msg(found == 1 && rc == -49, "deliver one FAT file then EOF");
+        ptest_assert_msg(Drewinddir(handle) == 0 && Dreaddir(sizeof(record), handle, record) == 0,
+                         "rewind an exhausted FAT directory");
+        ptest_assert_msg(Dclosedir(handle) == 0 && Dclosedir(handle) == -37,
+                         "consume the FAT handle once");
+    }
+}
+
+/* All names live inside the suite's Fseek directory on drive C. */
+#ifdef TEST_WITH_FAT_XFS
+static void test_longest_fat_name(void)
+{
+    static char path[2 + 3*256 + 1], record[4 + 3*255 + 1];
+    unsigned i;
+    long h, fd, rc;
+    int seen = 0;
+
+    strcpy(path, "C:");
+    for (i = 0; i < 255; i++)
+        memcpy(path + 2 + i*3, "猫", 3);
+    path[2+3*255] = 0;
+    ptest_assert_msg(Dpathconf("C:", 3) == 765, "VFAT reports its UTF-8 byte limit");
+    fd = Fcreate(path, 0);
+    ptest_assert_msg(fd >= 0, "create a 255-code-unit, 765-byte FAT component");
+    if (fd < 0) return;
+    Fclose((short)fd);
+    h = Dopendir("C:", 0);
+    ptest_assert_msg(h > 0, "enumerate the longest FAT spelling");
+    if (h > 0) {
+        while (!(rc = Dreaddir(sizeof(record), h, record)))
+            if (!strcmp(record+4, path+2)) seen++;
+        ptest_assert_msg(rc == -49 && seen == 1, "read the complete maximum-length record once");
+        Dclosedir(h);
+    }
+    strcpy(path + 2 + 3*255, "猫");
+    fd = Fcreate(path, 0);
+    ptest_assert_msg(fd == -64, "reject a component over the limit");
+    if (fd >= 0) Fclose((short)fd);
+    path[2+3*255] = 0;
+    ptest_assert_msg(!Fdelete(path), "remove the maximum-length spelling");
+}
+
+static void test_fat_name_bytes(void)
+{
+    static const char *const names[] = {"Café.txt", "猫.txt", "Orbit 🪐.txt", "PLAIN.TXT"};
+    char buf[64], path[68];
+    unsigned i, mask;
+    int mode;
+    long h[2], rc, fd, status, index;
+    struct xattr xa;
+
+    for (i = 0; i < 4; i++) {
+        strcpy(path, "C:");
+        strcat(path, names[i]);
+        fd = Fcreate(path, 0);
+        ptest_assert_msg(fd >= 0 && Fwrite((short)fd, 1, &"0123"[i]) == 1,
+                         "create individually identifiable FAT entries");
+        if (fd >= 0) Fclose((short)fd);
+    }
+    h[0] = Dopendir("C:", 0);
+    h[1] = Dopendir("C:", 1);
+    ptest_assert_msg(h[0] > 0 && h[1] > 0 && h[0] != h[1], "open both name modes");
+    for (mode = 0; mode <= 1; mode++) {
+        char *name = buf + 1 + (mode ? 0 : 4);
+        int pass;
+        if (h[mode] <= 0) continue;
+        for (pass = 0; pass <= 1; pass++) {
+            mask = 0;
+            while ((rc = pass ? Dxreaddir(sizeof(buf)-1, h[mode], buf+1, &xa, &status)
+                              : Dreaddir(sizeof(buf)-1, h[mode], buf+1)) == 0) {
+                char byte;
+                if (name[0] == '.' || !strcmp(name, "DATA.TXT")) continue;
+                strcpy(path, "C:");
+                strcat(path, name);
+                fd = Fopen(path, 0);
+                if (fd < 0 || Fread((short)fd, 1, &byte) != 1 || byte < '0' || byte > '3') {
+                    ptest_fail("reopen the exact returned directory spelling");
+                } else {
+                    i = byte - '0';
+                    ptest_assert_msg(!(mask & (1U << i)) &&
+                                     (mode ? strlen(name) <= 12 : !strcmp(name, names[i])),
+                                     "raw record spelling and independent cursor");
+                    mask |= 1U << i;
+                    if (pass) {
+                        memcpy(&index, buf+1, sizeof(index));
+                        ptest_assert_msg(!status && xa.st_size == 1 && (mode || index == xa.st_ino),
+                                         "extended attributes identify this same entry");
+                    }
+                }
+                if (fd >= 0) Fclose((short)fd);
+            }
+            ptest_assert_msg(rc == -49 && mask == 15 && !Drewinddir(h[mode]),
+                             "enumerate all four files and rewind at EOF");
+        }
+        Dclosedir(h[mode]);
+    }
+    ptest_assert_msg(!Frename(0, "C:Caf\202.txt", "C:Renamed 猫") &&
+                     !Fdelete("C:Renamed 猫"), "decode each rename argument separately");
+    for (i = 1; i < 4; i++) {
+        strcpy(path, "C:");
+        strcat(path, names[i]);
+        ptest_assert_msg(!Fdelete(path), "delete by the valid UTF-8 argument");
+    }
+
+    /* c3 82 means Â in UTF-8, and bet followed by é in Atari ST. */
+    ptest_assert_msg(!Dcreate("C:בé"), "create the Atari interpretation of the ambiguous parent");
+    fd = Fcreate("C:בé/FILE.TXT", 0);
+    ptest_assert_msg(fd >= 0, "populate only the alternate spelling");
+    if (fd >= 0) Fclose((short)fd);
+    fd = Fopen("C:Â/FILE.TXT", 0);
+    ptest_assert_msg(fd < 0, "valid UTF-8 never retries lookup using the Atari interpretation");
+    if (fd >= 0) Fclose((short)fd);
+    ptest_assert_msg(!Dcreate("C:Â") && !Ddelete("C:Â") && !Fdelete("C:בé/FILE.TXT"),
+                     "create and remove the UTF-8 parent independently");
+    fd = Fcreate("C:Â/Caf\202", 0);
+    ptest_assert_msg(fd >= 0, "one invalid leaf byte selects Atari for the whole path");
+    if (fd >= 0) Fclose((short)fd);
+    ptest_assert_msg(!Fdelete("C:בé/Café") && !Ddelete("C:בé"), "reopen the decoded components");
+}
+#endif
+
+static void test_fat_volume_label(void)
+{
+    char saved[12], label[12];
+    long rc = Dreadlabel("C:DATA.TXT", saved, sizeof(saved));
+
+    if (rc == -33) {
+        ptest_assert_msg(!saved[0], "absent FAT label returns an empty result");
+        return;
+    }
+    ptest_assert_msg(!rc, "read the root volume label through a regular file");
+    if (rc || strcmp(saved, "PTOS")) return;
+    ptest_assert_msg(!Dwritelabel("C:DATA.TXT", "disk name12"), "replace the test disk label");
+    memset(label, '!', sizeof(label));
+    ptest_assert_msg(Dreadlabel("C:", label, 0) == -64 && label[0] == '!' &&
+                     Dreadlabel("C:", label, 11) == -64 && label[11] == '!' &&
+                     !memcmp(label, "DISK NAME12", 11), "volume label byte capacities");
+    ptest_assert_msg(!Dreadlabel("C:DATA.TXT", label, 12) && !strcmp(label, "DISK NAME12"),
+                     "read the complete updated volume label through a file");
+    ptest_assert_msg(!Dwritelabel("C:", saved), "restore the original test disk label");
+}
+
+/* The disk builder creates a real VFAT chain for the fixture. Enumerate
+ * its on-disk SFN rather than assuming a particular host alias algorithm. */
+static void test_fat_short_mutations(void)
+{
+    static const char directory[] = "C:\\TESTS\\VFAT\\";
+    char alias[sizeof(directory) + 13], byte;
+    char record[13];
+    long handle, fd, rc;
+
+    rc = Dpathconf(directory, 5); /* DP_TRUNC */
+    ptest_assert_msg(rc >= 0 && rc <= 2, "query the FAT naming profile");
+    if (rc != 2) /* DP_DOSTRUNC */
+        return;
+    handle = Dopendir(directory, 1);
+    ptest_assert_msg(handle > 0, "open the VFAT fixture by its short path");
+    if (handle <= 0)
+        return;
+    do {
+        rc = Dreaddir(sizeof(record), handle, record);
+    } while (rc == 0 && record[0] == '.');
+    Dclosedir(handle);
+    ptest_assert_msg(rc == 0, "enumerate the fixture's short alias");
+    if (rc < 0)
+        return;
+    strcpy(alias, directory);
+    strcat(alias, record);
+    ptest_assert_msg(Frename(0, alias, "C:\\TESTS\\VFAT\\NEW.TXT") == -36,
+                     "refuse to detach an SFN from its VFAT name during rename");
+    fd = Fcreate(alias, 0);
+    if (fd >= 0)
+        Fclose((short)fd);
+    ptest_assert_msg(fd == -36 && Fdelete(alias) == -36,
+                     "preserve a VFAT chain during short-name replace and delete");
+    fd = Fopen(alias, 0);
+    ptest_assert_msg(fd >= 0 && Fread((short)fd, 1, &byte) == 1 && byte == 'o',
+                     "the original file still opens through its on-disk alias");
+    if (fd >= 0)
+        Fclose((short)fd);
 }
 
 static void test_fat_directory_and_ofd(void)
@@ -75,6 +282,11 @@ static void test_fat_directory_and_ofd(void)
         ptest_assert_msg(Fwrite((short)fd, 2, "ab") == 2 && Fseek(0, (short)fd, 0) == 0 &&
                          Fdatime(&stamp, (short)fd, 1) == 0,
                          "write and set the native FAT OFD timestamp");
+#ifdef TEST_WITH_GEMDOS_SYNC
+        ptest_assert_msg(Fsync((short)fd) == 0 && Sync() == 0 && Fsync(-1) == 0 &&
+                         Fseek(0, (short)fd, 1) == 0,
+                         "global Sync and Fsync preserve the open file and offset");
+#endif
         standard = Fdup(0);
         bound = standard >= 0 ? Fforce(0, (short)fd) : -1;
         ptest_assert_msg(bound == 0, "bind the native FAT handle as standard input");
@@ -102,6 +314,12 @@ static void test_fat_directory_and_ofd(void)
         ptest_assert_msg(Fattrib(file, 0, 0) == 0x20 && Fsfirst("C:*.TXT", 0) == 0 &&
                          entry.dta_size == 2 && !strcmp(entry.dta_name, "DATA.TXT") &&
                          Fsnext() == -49L, "FAT attributes and directory entries stay visible");
+        test_fat_directory_handle(directory);
+        test_fat_volume_label();
+#ifdef TEST_WITH_FAT_XFS
+        test_fat_name_bytes();
+        test_longest_fat_name();
+#endif
         (void)Fsetdta(original);
         ptest_assert_msg(Fdelete(file) == 0, "remove the FAT directory fixture");
     }
@@ -206,6 +424,7 @@ void test_fseek_rewind(void)
     Fdelete(FIXTURE);
 
     test_fat_from_nonroot_cwd();
+    test_fat_short_mutations();
     ptest_pass();
 #ifdef TEST_WITH_FAT_XFS
     if (ptest_failures() == failures)

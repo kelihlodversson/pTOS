@@ -31,6 +31,9 @@ static unsigned freed,flushes,invalidations,closes,releases;
 static BOOL fail_disk,fail_disk_once,probe_busy,rebind_standard,retiring;
 static LONG xfs_error,release_error;
 static BOOL chain_fixture;
+#ifdef FS_SYNC_FIXTURE
+static LONG sync_disk_error;
+#endif
 static CLNO cluster_chain[4];
 static OFD file;
 static BCB buffer;
@@ -53,6 +56,14 @@ void xmfreblk(void *p) { CHECK(p==&file); freed++; }
 void flush(BCB *b)
 {
     CHECK(b==&buffer); flushes++;
+#ifdef FS_SYNC_FIXTURE
+    if (sync_disk_error) {
+        b->b_bufdrv = -1; /* classic flush invalidates before calling the disk */
+        errcode = rwerr = sync_disk_error;
+        errdrv = 0;
+        longjmp(errbuf, 1);
+    }
+#endif
     if (probe_busy) {
         FS_CLOSE_REPORT nested;
         CHECK(!fs_sft_accessible(0) && fs_sft_busy(0));
@@ -117,11 +128,18 @@ static void bind_xfs_file(unsigned slot)
 #ifndef USE_PRODUCTION_XFS_IO
 /* The close-owner fixture supplies native descriptions in static storage.
  * The direct DEVDRV/FILESYS close is also tested in the standalone XFS test. */
+BOOL xfs_hold_file(XFS_FILE *description)
+{
+    CHECK(description->fp.links > 0 && description->fp.links < INT16_MAX);
+    description->fp.links++;
+    return TRUE;
+}
 LONG xfs_close_file(XFS_FILE *description)
 {
     long rc, released;
 
-    description->fp.links = 0;
+    if (--description->fp.links)
+        return E_OK;
     rc = description->fp.dev->close(&description->fp, 0);
     released = description->fp.fc.fs->release(&description->fp.fc);
     return rc < 0 ? rc : released;

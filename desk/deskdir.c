@@ -188,23 +188,9 @@ char *add_fname(char *path, char *new_name)
  */
 static WORD item_exists(char *path, BOOL is_folder)
 {
-    char *p;
-    DTA *dta;
-    WORD rc;
+    LONG attr = Fattrib(path, 0, 0);
 
-    dta = dos_gdta();
-    dos_sdta(&G.g_wdta);
-    if (is_folder)
-    {
-        p = path + strlen(path);    /* point to end of path */
-        strcpy(p, "\\*.*");
-    }
-    rc = dos_sfirst(path, ALLFILES);/* check if item exists */
-    if (is_folder)
-        *p = '\0';
-    dos_sdta(dta);
-
-    return !rc;
+    return attr >= 0 && (!is_folder || (attr & FA_SUBDIR));
 }
 
 

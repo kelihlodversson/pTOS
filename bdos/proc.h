@@ -14,6 +14,7 @@
 #define PROC_H
 
 #include "pghdr.h"
+#include "pgmfile.h"
 
 /*
  *  process management
@@ -87,20 +88,20 @@ void proc_fault(const char *cause, UQUAD code, UQUAD address, UQUAD pc, UQUAD sp
  * in kpgmld.c
  */
 
-LONG kpgmhdrld(char *s, PGMHDR01 *hd, FH *h);
+LONG kpgmhdrld(char *s, PGMHDR01 *hd, PGM_FILE *h);
 BOOL kpgm_is_prg(void);
 #if CONF_WITH_BINFMT
 #include "binfmt.h"
 struct disk_error;
-LONG kpgmhdrld_error(char *s, PGMHDR01 *hd, FH *h, struct disk_error *error);
+LONG kpgmhdrld_error(char *s, PGMHDR01 *hd, PGM_FILE *h, struct disk_error *error);
 BOOL kpgm_can_interpret(void);
 LONG binfmt_load_header(char *path, char *tail, char *environment,
-                       PGMHDR01 *header, FH *handle, BINFMT_LAUNCH *launch,
+                       PGMHDR01 *header, PGM_FILE *handle, BINFMT_LAUNCH *launch,
                        BOOL qualify, const DL_START_VECTORS *vectors);
 #endif
 /* Use standard ELF entry for trusted vectors or a legacy m68k ELF launch.
  * Internal load-only callers can still prepare the classic entry. */
-LONG kpgmld(PD *p, FH h, PGMHDR01 *hd, const char *filename,
+LONG kpgmld(PD *p, PGM_FILE h, PGMHDR01 *hd, const char *filename,
             const struct dl_start_vectors *vectors, BOOL legacy_elf_vectors,
             BOOL accessory);
 
@@ -108,15 +109,15 @@ LONG kpgmld(PD *p, FH h, PGMHDR01 *hd, const char *filename,
 /*
  * in elfld.c
  */
-LONG elf_pgmhdrld(FH h, PGMHDR01 *hd, BOOL *foreign);
+LONG elf_pgmhdrld(PGM_FILE h, PGMHDR01 *hd, BOOL *foreign);
 #if CONF_WITH_USER_ASPACE
-LONG elf_pgmld(FH h, PD *p, const char *filename, const struct dl_start_vectors *vectors,
+LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const struct dl_start_vectors *vectors,
                BOOL legacy_elf_vectors);
 #elif CONF_WITH_SHARED_EXEC
-LONG elf_pgmld(FH h, PD *p, const char *filename, const struct dl_start_vectors *vectors,
+LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const struct dl_start_vectors *vectors,
                BOOL legacy_elf_vectors, BOOL accessory);
 #else
-LONG elf_pgmld(FH h, PD *p);
+LONG elf_pgmld(PGM_FILE h, PD *p);
 #endif
 #endif
 

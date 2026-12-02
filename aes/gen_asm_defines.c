@@ -20,7 +20,6 @@ void foo(void) {
 	ASMOFFSET(THEGLO, s_cdir);
 	ASMOFFSET(THEGLO, s_cmd);
 	ASMOFFSET(THEGLO, g_work);
-	ASMOFFSET(THEGLO, g_dta);
 	ASMOFFSET(THEGLO, g_fpdx);
 	ASMOFFSET(THEGLO, g_olist);
 	ASMOFFSET(THEGLO, g_rawstr);

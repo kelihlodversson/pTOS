@@ -104,17 +104,19 @@ done:
 
 static LONG read_header(const char *path, UBYTE *header, DISK_ERROR *error)
 {
-    LONG handle = DISK_CALL_ERROR(xopen((char *)path, 0), error), rc, closed;
+    PGM_FILE file;
+    LONG rc, closed;
     ULONG size = 0;
-    if (handle < 0) return handle;
+    rc = DISK_CALL_ERROR(pgm_file_open((char *)path, &file), error);
+    if (rc < 0) return rc;
     while (size < BINFMT_HEADER) {
-        rc = DISK_CALL_ERROR(xread(handle, BINFMT_HEADER - size, header + size), error);
+        rc = DISK_CALL_ERROR(pgm_file_read(file, size, header + size, BINFMT_HEADER - size), error);
         if (rc < 0) break;
         if (!rc) break;
         if ((ULONG)rc > BINFMT_HEADER - size) { rc = EPLFMT; break; }
         size += rc;
     }
-    closed = kdos_fclose_error(handle, error);
+    closed = pgm_file_close(file, error);
     if (rc < 0) return rc;
     return closed < 0 ? closed : (LONG)size;
 }
@@ -150,7 +152,7 @@ void binfmt_release(BINFMT_LAUNCH *launch)
 }
 
 LONG binfmt_load_header(char *path, char *tail, char *environment,
-                       PGMHDR01 *header, FH *handle, BINFMT_LAUNCH *launch,
+                       PGMHDR01 *header, PGM_FILE *handle, BINFMT_LAUNCH *launch,
                        BOOL qualify, const DL_START_VECTORS *vectors)
 {
     struct redirect_work {
@@ -232,7 +234,7 @@ LONG binfmt_load_header(char *path, char *tail, char *environment,
             rc = binfmt_arguments(environment, tail, work->redirects, depth,
                                   launch->environment, launch->tail);
         if (rc)
-            kdos_fclose_error(*handle, &error);
+            pgm_file_close(*handle, &error);
         else {
             char *argv;
 

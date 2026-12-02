@@ -41,6 +41,9 @@
 #include "biosmem.h"
 #include "xhdi.h"
 #include "intmath.h"
+#if CONF_WITH_XFS_BIO
+#include "xfs_bio_disk.h"
+#endif
 
 #if CONF_WITH_NATIVE_ABI
 PUN_INFO *pun_ptr;      /* fixed address on m68k (tosvars.ld), ordinary
@@ -554,6 +557,10 @@ LONG blkdev_rwabs(WORD rw, UBYTE *buf, WORD cnt, WORD recnr, WORD dev, LONG lrec
          * the following is used to ensure that altering logical
          * sector zero causes a media change to be detected
          */
+#if CONF_WITH_XFS_BIO
+        if ((rw & RW_WRITE) && xfs_bio_owns_drive(dev))
+            return EACCDN;
+#endif
         if (blkdev[dev].forcechange)
             return E_CHNG;
         if ((rw & RW_WRITE) && (lrecnr == 0))
@@ -616,6 +623,13 @@ LONG blkdev_rwabs(WORD rw, UBYTE *buf, WORD cnt, WORD recnr, WORD dev, LONG lrec
     do {
         /* split the transfer to 15-bit count blocks (lowlevel functions take WORD count) */
         WORD scount = (lcount > CNTMAX) ? CNTMAX : lcount;
+#if CONF_WITH_XFS_BIO
+        if (unit < NUMFLOPPIES) {
+            retval = xfs_bio_raw_access(unit, lrecnr, scount, (rw & RW_WRITE) != 0);
+            if (retval < 0)
+                return retval;
+        }
+#endif
         do {        /* outer loop retries if critical event handler says we should */
             retries = retry_count;
             do {    /* inner loop automatically retries */
@@ -691,6 +705,10 @@ LONG blkdev_getbpb(WORD dev)
         return 0L;  /* unknown device */
     }
 
+#if CONF_WITH_XFS_BIO
+    if (xfs_bio_owns_drive(dev))
+        return 0L;
+#endif
     unit = bdev->unit;
 
     bdev->mediachange = MEDIANOCHANGE;      /* reset now */
@@ -848,6 +866,10 @@ LONG blkdev_getbpb(WORD dev)
         return 0L;
     }
     bdev->bpb.numcl = tmp;
+#if CONF_WITH_XFS_BIO
+    if (unit < NUMFLOPPIES)
+        bdev->size = (ULONG)getiword(b->sec) * (recsiz / SECTOR_SIZE);
+#endif
 
     /*
      * check for FAT12 or FAT16: according to Microsoft (who originated
@@ -959,3 +981,60 @@ LONG blkdev_avail(WORD dev)
 {
     return((1L << dev) & drvbits);
 }
+
+#if CONF_WITH_XFS_BIO
+LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
+{
+    const BLKDEV *partition;
+    const UNIT *disk;
+
+    if (drive < 0 || drive >= BLKDEVNUM)
+        return EDRIVE;
+    partition = &blkdev[drive];
+    if (!(partition->flags & DEVICE_VALID) || partition->unit >= UNITSNUM)
+        return EUNDEV;
+    disk = &units[partition->unit];
+    if (partition->unit < NUMFLOPPIES) {
+        /* Only acquisition probes media. The overlap checks run from
+         * Getbpb and must never themselves issue a sector read. */
+        if (probe && !blkdev_getbpb(drive))
+            return ESECNF;
+        if (!disk->valid || !partition->size || !partition->geometry.spt ||
+            !partition->geometry.sides)
+            return ESECNF;
+        out->unit = partition->unit;
+        out->start = 0;
+        out->sectors = partition->size;
+        out->sector_size = SECTOR_SIZE;
+        out->removable = TRUE;
+        memset(out->id, 0, sizeof(out->id));
+        return E_OK;
+    }
+    if (!disk->valid || disk->psshift < 9 || disk->psshift > 16 ||
+        !disk->size || partition->start >= disk->size)
+        return ESECNF;
+    out->unit = partition->unit;
+    out->start = partition->start;
+    out->sectors = partition->size ? partition->size : disk->size - partition->start;
+    if (out->sectors > disk->size - out->start)
+        return ESECNF;
+    out->sector_size = 1UL << disk->psshift;
+    out->removable = (disk->features & UNIT_REMOVABLE) != 0;
+    memcpy(out->id, partition->id, sizeof(out->id));
+    return E_OK;
+}
+
+/* A newly admitted driver has the partition geometry established by the
+ * last disk scan. Like Getbpb, acknowledge the BIOS media-change latch,
+ * including on non-FAT media where Getbpb cannot return a BPB. */
+void xfs_bio_accept_media(WORD drive)
+{
+    blkdev[drive].mediachange = MEDIANOCHANGE;
+    blkdev[drive].forcechange = FALSE;
+}
+
+LONG xfs_bio_media(WORD drive)
+{
+    return blkdev_mediach(drive);
+}
+#endif

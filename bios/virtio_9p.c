@@ -29,6 +29,7 @@
 #include "tosvars.h"
 #include "virtio.h"
 #include "virtio_9p.h"
+#include "vfs_utf8.h"
 #include "virtio_9p_clunk.h"
 
 #if defined(MACHINE_VIRT_ARM)
@@ -242,8 +243,8 @@ static LONG v9p_errno_to_gemerror(ULONG errno_val)
 
 static void v9p_read_mount_tag(ULONG base)
 {
-    volatile UWORD *taglen_reg = (volatile UWORD *)(base + 0x100);
-    volatile UBYTE *tag_reg = (volatile UBYTE *)(base + 0x102);
+    volatile UWORD *taglen_reg = (volatile UWORD *)(uintptr_t)(base + 0x100);
+    volatile UBYTE *tag_reg = (volatile UBYTE *)(uintptr_t)(base + 0x102);
     UWORD taglen;
     UWORD i;
 
@@ -894,6 +895,8 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
     if (rtype == P9_RLERROR)
     {
         ULONG ecode;
+        if (rc < 11)
+            return EINTRN;
         v9p_get32(rp, &ecode);
         return v9p_errno_to_gemerror(ecode);
     }
@@ -903,28 +906,24 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
         return EINTRN;
     }
 
-    /* valid[8] qid[13] mode[4] uid[4] gid[4] nlink[8] rdev[8] size[8]
-     * blksize[8] blocks[8] atime_sec[8] atime_nsec[8] mtime_sec[8] ... -
-     * a fixed layout regardless of what request_mask actually asked for
-     * (only 'valid' - trusted but not separately checked here - says
-     * which fields the server considers meaningful). Only mode/size/
-     * mtime_sec are kept: the rest has no GEMDOS use this driver needs
-     * yet (see P9GETATTR's own comment in virtio_9p.h). */
-    if ((ULONG)rc < 7 + 8 + 13 + 4 + 4 + 4 + 8 + 8 + 8 + 8 + 8 + 8 + 8 + 8)
+    /* The fixed prefix through ctime_sec is 120 bytes, including the
+     * seven-byte message header. All offsets are independent of padding. */
+    if ((ULONG)rc < 120)
     {
         KDEBUG(("virtio_9p: Rgetattr reply too short\n"));
         return EINTRN;
     }
 
-    rp += 8;                              /* valid */
+    rp = v9p_get64(rp, &out->valid);
     rp = v9p_getqid(rp, &out->qid);
     rp = v9p_get32(rp, &out->mode);
     rp += 4 + 4;                          /* uid, gid */
     rp += 8 + 8;                          /* nlink, rdev */
     rp = v9p_get64(rp, &out->size);
     rp += 8 + 8;                          /* blksize, blocks */
-    rp += 8 + 8;                          /* atime_sec, atime_nsec */
-    rp = v9p_get64(rp, &out->mtime_sec);
+    rp = v9p_get64(rp, &out->atime_sec);
+    rp = v9p_get64(rp + 8, &out->mtime_sec);
+    v9p_get64(rp + 8, &out->ctime_sec);
 
     return E_OK;
 }
@@ -949,6 +948,9 @@ LONG v9p_readdir_one(ULONG dir_fid, UQUAD *offset, char *name, int namelen,
     UBYTE etype;
     UWORD wirenamelen;
 
+    if (!name || namelen <= 0)
+        return ERANGE;
+
     /* Ask for as much as fits, even though only the first packed dirent
      * in the reply is ever decoded (see v9p_readdir_one()'s own comment
      * in virtio_9p.h) - simplicity over efficiency for this stage; a
@@ -970,7 +972,7 @@ LONG v9p_readdir_one(ULONG dir_fid, UQUAD *offset, char *name, int namelen,
     rc = v9p_transact(len);
     if (rc < 0)
         return rc;
-    if ((ULONG)rc < 7)
+    if ((ULONG)rc < 11)
         return EINTRN;
 
     rp = v9p_rbuf + 4;
@@ -1000,7 +1002,7 @@ LONG v9p_readdir_one(ULONG dir_fid, UQUAD *offset, char *name, int namelen,
      * wirenamelen below) without first confirming the reply actually
      * contains that many bytes, the same way v9p_read() already checks
      * its own count field before touching it. */
-    if ((ULONG)rc < 11 + datacount)
+    if (datacount > (ULONG)rc - 11 || datacount > reqcount)
     {
         KDEBUG(("virtio_9p: Rreaddir reply shorter than its own count field\n"));
         return EINTRN;
@@ -1023,18 +1025,13 @@ LONG v9p_readdir_one(ULONG dir_fid, UQUAD *offset, char *name, int namelen,
                      * driver's authoritative "is this a directory" -
                      * see is_dir below and virtio_9p.h's comment. */
 
-    /* Clamp against what datacount itself accounts for (now verified
-     * against the real reply length above), not just the caller's own
-     * 'namelen' buffer below - a wirenamelen inconsistent with datacount
-     * must never let the memcpy read past the confirmed-present region. */
-    {
-        ULONG max_from_datacount = datacount - (13 + 8 + 1 + 2);
-
-        if ((ULONG)wirenamelen > max_from_datacount)
-            wirenamelen = (UWORD)max_from_datacount;
-    }
-    if (wirenamelen >= (UWORD)namelen)
-        wirenamelen = (UWORD)(namelen - 1);   /* truncate, never overflow */
+    if (!wirenamelen || wirenamelen > datacount - (13 + 8 + 1 + 2) ||
+        entry_offset == *offset || memchr(rp, 0, wirenamelen) ||
+        memchr(rp, '/', wirenamelen) || memchr(rp, '\\', wirenamelen) ||
+        !vfs_valid_utf8(rp, wirenamelen))
+        return EINTRN;
+    if ((unsigned)wirenamelen >= (unsigned)namelen)
+        return ERANGE;
     memcpy(name, rp, wirenamelen);
     name[wirenamelen] = 0;
 
@@ -1402,7 +1399,7 @@ LONG v9p_statfs(ULONG fid, P9STATFS *out)
     rc = v9p_transact(len);
     if (rc < 0)
         return rc;
-    if ((ULONG)rc < 7)
+    if ((ULONG)rc < 11)
         return EINTRN;
 
     rp = v9p_rbuf + 4;
@@ -1427,9 +1424,8 @@ LONG v9p_statfs(ULONG fid, P9STATFS *out)
     }
 
     /* type[4] bsize[4] blocks[8] bfree[8] bavail[8] files[8] ffree[8]
-     * fsid[8] namelen[4] - only bsize/blocks/bfree have a GEMDOS Dfree()
-     * use (see v9p_xfs_dfree() in fs/virtio_9p_xfs.c). */
-    if ((ULONG)rc < 7 + 4 + 4 + 8 + 8)
+     * fsid[8] namelen[4]. */
+    if ((ULONG)rc < 7 + 4 + 4 + 6 * 8 + 4)
     {
         KDEBUG(("virtio_9p: Rstatfs reply too short\n"));
         return EINTRN;
@@ -1440,6 +1436,7 @@ LONG v9p_statfs(ULONG fid, P9STATFS *out)
     rp = v9p_get32(rp, &out->bsize);
     rp = v9p_get64(rp, &out->blocks);
     rp = v9p_get64(rp, &out->bfree);
+    v9p_get32(rp + 4 * 8, &out->namelen);
 
     return E_OK;
 }

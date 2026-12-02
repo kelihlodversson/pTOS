@@ -899,49 +899,32 @@ static LONG convert_lod(char *outbuf, char *inbuf)
     return (q - outbuf) / DSP_WORD_SIZE;
 }
 
-/* return filesize of specified file */
-static LONG filesize(char *filename)
-{
-    DTA dta, *dtasave;
-    LONG size = -1L;
-
-    dtasave = dos_gdta();
-    dos_sdta(&dta);
-
-    if (dos_sfirst(filename, 0) == 0)
-        size = dta.d_length;
-
-    dos_sdta(dtasave);
-
-    return size;
-}
-
 /*
  * Dsp_LodToBinary(): convert .LOD file to binary
  */
 LONG dsp_lodtobinary(char *filename, char *outbuf)
 {
-    LONG fsize, numwords = 0L;
+    LONG handle, fsize, numwords = -1;
     char *inbuf;
 
     if (!has_dsp)
         return 0x6f;    /* unimplemented xbios call: return function # */
 
-    fsize = filesize(filename);
-    if (fsize <= 0L)
-        return -1L;
-
-    inbuf = dos_alloc_stram(fsize);
-    if (!inbuf)
-        return -1L;
-
-    if (dos_load_file(filename, fsize, inbuf) < 0L)
-        return -1L;
-
-    numwords = convert_lod(outbuf, inbuf);
-
-    dos_free(inbuf);
-
+    handle = dos_open(filename, 0);
+    if (handle < 0)
+        return -1;
+    fsize = dos_lseek(handle, 2, 0);
+    if (fsize > 0 && fsize < INT32_MAX && dos_lseek(handle, 0, 0) == 0) {
+        inbuf = dos_alloc_stram(fsize + 1);
+        if (inbuf) {
+            if (dos_read(handle, fsize, inbuf) == fsize) {
+                inbuf[fsize] = 0;
+                numwords = convert_lod(outbuf, inbuf);
+            }
+            dos_free(inbuf);
+        }
+    }
+    dos_close(handle);
     return numwords;
 }
 

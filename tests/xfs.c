@@ -284,6 +284,31 @@ int main(void)
     CHECK(xfs_close_file(file) == EWRITF);
     CHECK(!open_files && !node_refs[2]);
 
+    {
+        char record[32];
+        ULONG number;
+        fcookie entry = {0};
+        XATTR metadata;
+
+        CHECK(xfs_duplicate_directory(&dir, &child) == E_OK);
+        CHECK(xfs_opendir(&child, 2) == ERANGE && !open_dirs);
+        CHECK(xfs_opendir(&child, 0) == E_OK);
+        CHECK(xfs_next_entry(&child, record + 1, 4, &entry) == ERANGE);
+        CHECK(xfs_next_entry(&child, record + 1, 31, &entry) == 13);
+        memcpy(&number, record + 1, sizeof(number));
+        CHECK(xfs_entry_attributes(&entry, &metadata) == E_OK);
+        xfs_drop_entry(&entry);
+        CHECK(number == 2 && number == (ULONG)metadata.index);
+        CHECK(!strcmp(record + 5, "DATA.TXT"));
+        CHECK(xfs_next_entry(&child, record, 32, &entry) == 13);
+        xfs_drop_entry(&entry);
+        CHECK(xfs_next_entry(&child, record, 32, &entry) == ENMFIL && !entry.fs);
+        CHECK(xfs_rewinddir(&child) == E_OK);
+        CHECK(xfs_next_entry(&child, record, 32, &entry) == 13);
+        xfs_drop_entry(&entry);
+        CHECK(!strcmp(record + 4, "DATA.TXT"));
+        CHECK(xfs_close_directory(&child) == E_OK && !open_dirs);
+    }
     CHECK(xfs_readdir(&dir, name, sizeof(name), &attrs) == E_OK);
     CHECK(!strcmp(name, "DATA.TXT"));
     CHECK(xfs_clone_directory(&dir, &child) == E_OK);

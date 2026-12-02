@@ -9,7 +9,11 @@
 #define FSEL_OK() (aes_fsel->ok)
 #define fs_start aes_fsel_start
 #define fs_input aes_fsel_core
-#define fs_dta (aes_fsel->dta)
+#include "directory_alias.h"
+#include "transport.h"
+#define fs_open_dir(path) ((LONG)aes_gemdos_call(GEMDOS_DOPENDIR,(uintptr_t)(path),1,0))
+#define fs_read_alias aes_read_alias
+#define fs_close_dir(handle) ((LONG)aes_gemdos_call(GEMDOS_DCLOSEDIR,handle,0,0))
 #define gl_rfs (aes_fsel->bounds)
 #define ad_fsnames (aes_fsel->names)
 #define g_fslist (aes_fsel->list)
@@ -37,9 +41,5 @@
 #define rs_str(index) ((char *)rs_fstr[index])
 #define dos_alloc_anyram(bytes) aes_temporary_alloc(bytes,aes_fsel->global)
 #define dos_free aes_resource_discard
-#define dos_gdta aes_fsel_get_dta
-#define dos_sdta aes_fsel_set_dta
 #define dos_gdrv aes_fsel_drive
-#define dos_sfirst aes_fsel_first
-#define dos_snext aes_fsel_next
 #define bb_screen aes_fsel_copy_screen

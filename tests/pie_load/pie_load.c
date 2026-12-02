@@ -25,16 +25,21 @@
 
 void test_pie_load(void);
 
-long test_start_pie_probe(void)
+static long start_pie_probe(const char *path)
 {
 #if defined(__arm__) && defined(TEST_NATIVE_ELF_ENTRY) && !defined(TEST_WITH_USER_ASPACE)
     char *argv[] = { "custom name", "two words", "", NULL };
     char *envp[] = { "CHECK_LAYOUT=1", "", "AFTER_EMPTY=1", NULL };
 
-    return Pexecve(0, "C:\\PIEPROBE.TOS", argv, envp);
+    return Pexecve(0, path, argv, envp);
 #else
-    return Pexec(PE_LOADGO, "C:\\PIEPROBE.TOS", "", 0);
+    return Pexec(PE_LOADGO, path, "", 0);
 #endif
+}
+
+long test_start_pie_probe(void)
+{
+    return start_pie_probe("C:\\PIEPROBE.TOS");
 }
 
 #if defined(__arm__) && defined(TEST_NATIVE_ELF_ENTRY) && !defined(TEST_WITH_USER_ASPACE)
@@ -75,6 +80,11 @@ void test_pie_load(void)
                       "PIEPROBE.TOS exited nonzero "
                       "(PIE dynamic relocations not applied?)");
 
+#if defined(TEST_WITH_XFS)
+    if (Drvmap() & (1L << 16))
+        ptest_assert_msg(start_pie_probe("Q:\\VFSROOT\\PIEPROBE.TOS") == 0,
+                         "execute the same PIE from the 9p export");
+#endif
 #if defined(TEST_WITH_LEGACY_PEXEC)
     /* #1018: 68k mode 3 stages a PRG only: this ELF is refused unloaded */
     ptest_assert_msg(Pexec(PE_LOAD, "C:\\PIEPROBE.TOS", "", 0) == -66L,

@@ -309,7 +309,7 @@ obj/libaes/desktop.o: lib/aes/desktop.c lib/aes/desktop.h lib/aes/application.h 
 obj/libaes/fsel.o: lib/aes/fsel.c lib/aes/fsel_context.h lib/aes/transport.h aes/shared/gem_rsc.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -DAES_RESOURCE_FSEL -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
-obj/libaes/gemfslib.o: aes/shared/gemfslib.c lib/aes/fsel_bindings.h lib/aes/fsel_context.h aes/shared/gem_rsc.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/gemfslib.o: aes/shared/gemfslib.c lib/aes/fsel_bindings.h lib/aes/directory_alias.h lib/aes/fsel_context.h aes/shared/gem_rsc.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) $(LIBAES_ARCH_HEADERS-y) -DAES_RESOURCE_FSEL -Ilib/aes -Iaes -Iaes/shared -DAES_FSEL_BINDINGS='"fsel_bindings.h"' -ffunction-sections -fdata-sections -c $< -o $@
 obj/libaes/selector_optimize.o: util/optimize.c include/aesglobal.h $(AUTOCONF_H)
@@ -322,7 +322,7 @@ obj/libaes/selector_miscutil.o: util/miscutil.c include/i18nconf.h include/aesgl
 obj/libaes/shell.o: lib/aes/shell.c lib/aes/lifecycle.h lib/ldso/launch.h lib/aes/shell_context.h lib/aes/resource_context.h lib/aes/transport.h lib/aes/application.h lib/ldso/client/ptos.h include/libaes.h include/aesglobal.h include/bdosdefs.h include/userptr.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Ilib/ldso/client -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
-obj/libaes/gemshquery.o: aes/shared/gemshquery.c aes/shared/gemshquery.h lib/aes/shell_bindings.h lib/aes/shell_context.h lib/aes/resource_context.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/gemshquery.o: aes/shared/gemshquery.c aes/shared/gemshquery.h lib/aes/shell_bindings.h lib/aes/directory_alias.h lib/aes/shell_context.h lib/aes/resource_context.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Ilib/aes -Iaes -Iaes/shared -DAES_SHELL_BINDINGS='"shell_bindings.h"' -ffunction-sections -fdata-sections -c $< -o $@
 

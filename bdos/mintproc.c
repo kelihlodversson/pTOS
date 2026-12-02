@@ -21,6 +21,12 @@
 #include "bdosstub.h"
 #include "mintproc.h"
 #include "ksignal.h"
+#include "vfs_encoding.h"
+#if CONF_WITH_XFS
+#include "xfs_namespace.h"
+#include "xfs_buffer.h"
+#include "vfs_path.h"
+#endif
 #if CONF_WITH_MULTITHREADING
 #include "pclone.h"
 #include "clone.h"
@@ -101,32 +107,64 @@ static long psetpriority(WORD which, WORD who, WORD pri)
     return E_OK;
 }
 
-/*
- * Dgetcwd(path, drv, size): the current directory of drive drv (0: the current
- * drive) as Dgetpath() gives it, into the caller's buffer of `size` bytes, NUL
- * included; ERANGE when it does not fit.
- */
+static LONG read_cwd(char *buf, WORD drv, WORD size)
+{
+#if CONF_WITH_XFS
+    return xfs_getcwd(buf, drv, size, FALSE);
+#else
+    char legacy[DGETCWD_BUF];
+    LONG rc = xgetdir(legacy, drv);
+
+    if (rc == E_OK)
+        rc = vfs_atari_to_utf8(legacy, buf, size);
+    return rc < 0 ? rc : E_OK;
+#endif
+}
+
 static long dgetcwd(UQUAD path, WORD drv, WORD size)
 {
-    char buf[DGETCWD_BUF];
+#if CONF_WITH_XFS
+    char local[DGETCWD_BUF];
+#else
+    /* One Atari byte expands to at most three UTF-8 bytes. */
+    char local[3 * DGETCWD_BUF];
+#endif
+    char *buf = local;
     DISK_ERROR error = {0};
-    long rc;
-    ULONG n;
+    LONG rc;
 
     if (size <= 0)
         return ERANGE;
-    rc = DISK_CALL_ERROR(xgetdir(buf, drv), &error);
+#if CONF_WITH_XFS
+    if (size > VFS_PATH_MAX)
+        size = VFS_PATH_MAX;
+    if ((UWORD)size > sizeof(local)) {
+        buf = xfs_buffer_alloc(size);
+        if (!buf)
+            return ENSMEM;
+    }
+#else
+    if ((UWORD)size > sizeof(local))
+        size = sizeof(local);
+#endif
+    rc = DISK_CALL_ERROR(read_cwd(buf, drv, size), &error);
     if (error.code == E_CHNG) {
         rc = fs_media_changed(error.drive);
         if (rc == E_OK)
-            rc = DISK_CALL(xgetdir(buf, drv));
+            rc = DISK_CALL(read_cwd(buf, drv, size));
     }
-    if (rc)
-        return rc;
-    n = strlen(buf) + 1;
-    if (n > (ULONG)size)
-        return ERANGE;
-    return to_user(path, buf, n) ? E_OK : EIMBA;
+    if (rc == E_OK) {
+        size_t bytes = strlen(buf) + 1;
+        if (bytes > (UWORD)size)
+            rc = ERANGE;
+        else if (!to_user(path, buf, bytes))
+            rc = EIMBA;
+    }
+#if CONF_WITH_XFS
+    if (buf != local)
+        xfs_buffer_free(buf);
+#endif
+    return rc;
 }
 
 /*
@@ -214,8 +252,9 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
         return kproc_pid(run);
     case GEMDOS_PGETPPID:
         return kproc_parent_pid(run);
-    case GEMDOS_PGETUID:
     case GEMDOS_PGETEUID:
+        return mint_effective_uid();
+    case GEMDOS_PGETUID:
     case GEMDOS_PGETGID:
     case GEMDOS_PGETEGID:
     case GEMDOS_PGETAUID:

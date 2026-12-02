@@ -218,6 +218,35 @@ __extension__                                                           \
     retvalue;                                                             \
 })
 
+/* MiNT directory records have two WORDs followed by four LONGs.
+ * Label reads have two LONG pointers and a final WORD capacity. */
+static __inline__ long trap1_wwllll(short fn, short size, long handle,
+                                    void *name, void *attr, void *status)
+{
+    register long result __asm__("d0");
+    __asm__ volatile ("move.l %6,-(sp)\n\tmove.l %5,-(sp)\n\t"
+                      "move.l %4,-(sp)\n\tmove.l %3,-(sp)\n\t"
+                      "move.w %2,-(sp)\n\tmove.w %1,-(sp)\n\t"
+                      "trap #1\n\tlea 20(sp),sp"
+                      : "=r"(result)
+                      : "r"(fn), "r"(size), "r"(handle), "r"(name),
+                        "r"(attr), "r"(status)
+                      : "d1", "d2", "a0", "a1", "a2", "memory", "cc");
+    return result;
+}
+
+static __inline__ long trap1_wllw(short fn, const char *path, char *label, short size)
+{
+    register long result __asm__("d0");
+    __asm__ volatile ("move.w %4,-(sp)\n\tmove.l %3,-(sp)\n\t"
+                      "move.l %2,-(sp)\n\tmove.w %1,-(sp)\n\t"
+                      "trap #1\n\tlea 12(sp),sp"
+                      : "=r"(result)
+                      : "r"(fn), "r"(path), "r"(label), "r"(size)
+                      : "d1", "d2", "a0", "a1", "a2", "memory", "cc");
+    return result;
+}
+
 /* Wrapper around the STOP instruction. This preserves SR. */
 extern void stop_until_interrupt(void);
 

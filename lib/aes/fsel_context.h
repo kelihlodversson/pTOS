@@ -14,7 +14,6 @@ typedef struct aes_fsel_call {
     OBJECT objects[RS_NOBS], *trees[1];
     TEDINFO teds[RS_NTED];
     char text[RS_TEXT_BYTES], mask[LEN_ZPATH+1];
-    DTA dta;
     GRECT screen, clip, bounds, center;
     LAYOUT_METRICS metrics;
     char *names;
@@ -35,9 +34,5 @@ WORD aes_fsel_slide(FSEL_CONTEXT *aes_fsel, OBJECT *tree, WORD parent, WORD chil
 WORD aes_fsel_error(FSEL_CONTEXT *aes_fsel, WORD error);
 WORD aes_fsel_show(FSEL_CONTEXT *aes_fsel, WORD string, WORD *number, WORD button);
 WORD aes_fsel_drive(FSEL_CONTEXT *aes_fsel);
-void *aes_fsel_get_dta(FSEL_CONTEXT *aes_fsel);
-void aes_fsel_set_dta(FSEL_CONTEXT *aes_fsel, void *dta);
-WORD aes_fsel_first(FSEL_CONTEXT *aes_fsel, char *path, WORD attributes);
-WORD aes_fsel_next(FSEL_CONTEXT *aes_fsel);
 void aes_fsel_copy_screen(FSEL_CONTEXT *aes_fsel, WORD sx, WORD sy, WORD dx, WORD dy, WORD width, WORD height);
 #endif

@@ -32,21 +32,6 @@ char *strncpy(char *RESTRICT dest, const char *RESTRICT src, size_t n)
     return dest;
 }
 
-char *strrchr(const char *s, int c)
-{
-    const char *last = NULL;
-
-    for (;; s++)
-    {
-        if (*s == (char)c)
-            last = s;
-        if (!*s)
-            break;
-    }
-
-    return (char *)last;
-}
-
 char *strstr(const char *haystack, const char *needle)
 {
     size_t n = strlen(needle);
@@ -57,17 +42,6 @@ char *strstr(const char *haystack, const char *needle)
     for (; *haystack; haystack++)
         if (*haystack == *needle && !strncmp(haystack, needle, n))
             return (char *)haystack;
-
-    return NULL;
-}
-
-void *memchr(const void *s, int c, size_t n)
-{
-    const unsigned char *p = s;
-
-    for (; n; n--, p++)
-        if (*p == (unsigned char)c)
-            return (void *)p;
 
     return NULL;
 }

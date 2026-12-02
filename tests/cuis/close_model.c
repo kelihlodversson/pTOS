@@ -6,6 +6,10 @@
 #include "string.h"
 #include "kproc.h"
 
+#if !CONF_WITH_XFS
+void fat_dir_exit(PD *process) { (void)process; }
+#endif
+
 BOOL __attribute__((weak)) kproc_begin_file_cleanup(PD *pd) { (void)pd; return TRUE; }
 SBYTE __attribute__((weak)) get_default_handle(int index) { (void)index; return -1; }
 

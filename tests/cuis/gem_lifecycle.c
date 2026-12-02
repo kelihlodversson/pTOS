@@ -71,6 +71,20 @@ static int raise_application(short app, short window)
     return wind_update(END_UPDATE) && raised;
 }
 
+/* A consenting peer can still own the display while it redraws its new
+ * windows. A refused barrier acquires no shutdown transaction. */
+static int start_shutdown(short mode)
+{
+    unsigned tries;
+    for (tries = 0; tries < 100; tries++) {
+        if (shel_write(SWM_SHUTDOWN,0,mode,0,0))
+            return 1;
+        if (!evnt_timer(10))
+            break;
+    }
+    return 0;
+}
+
 int gem_lifecycle_checks(void)
 {
     short app, acc, a[8], b[8], message[8], type, id;
@@ -102,7 +116,7 @@ int gem_lifecycle_checks(void)
         for (tries = 0; tries < 8; tries++) message[tries] = 0;
         message[0] = AC_OPEN; message[4] = b[4];
         VERIFY(appl_write(b[3],16,message));
-        VERIFY(shel_write(SWM_SHUTDOWN,0,mode,0,0) == 1);
+        VERIFY(start_shutdown(mode));
         closed = exited = completed = opened = 0;
         for (tries = 0; tries < 96 && (!completed || exited != (mode == SD_COMPLETE ? 3 : 1) || closed != 2); tries++) {
             VERIFY(receive(message));
@@ -125,7 +139,7 @@ int gem_lifecycle_checks(void)
     }
     for (rejection = 0; bad_results[rejection]; rejection++) {
         app = launch(bad_results[rejection],0); VERIFY(app > 0 && ready(app,a));
-        VERIFY(shel_write(SWM_SHUTDOWN,0,SD_COMPLETE,0,0) == 1);
+        VERIFY(start_shutdown(SD_COMPLETE));
         completed = 0;
         for (tries = 0; tries < 64; tries++) {
             VERIFY(receive(message));
@@ -135,7 +149,7 @@ int gem_lifecycle_checks(void)
         VERIFY(completed && stop(app));
     }
     app = launch('n',0); VERIFY(app > 0 && ready(app,a));
-    VERIFY(shel_write(SWM_SHUTDOWN,0,SD_COMPLETE,0,0) == 1);
+    VERIFY(start_shutdown(SD_COMPLETE));
     completed = 0;
     for (tries = 0; tries < 64; tries++) {
         VERIFY(receive(message));
@@ -143,8 +157,8 @@ int gem_lifecycle_checks(void)
         if (message[0] == AP_TFAIL) { VERIFY(message[1] == 23); completed = 1; break; }
     }
     VERIFY(completed && stop(app));
-    app = launch('y',0); VERIFY(app > 0 && ready(app,a));
-    VERIFY(shel_write(SWM_SHUTDOWN,0,SD_COMPLETE,0,0) == 1);
+    app = launch('b',0); VERIFY(app > 0 && ready(app,a));
+    VERIFY(start_shutdown(SD_COMPLETE));
     VERIFY(shel_write(SWM_SHUTDOWN,0,SD_ABORT,0,0) == 1);
     VERIFY(raise_application(a[3],a[5]) && stop(app));
     {

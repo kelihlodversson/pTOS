@@ -714,7 +714,7 @@ WORD inf_disk(char dr_id)
         label[0] = '\0';
 
     inf_sset(tree, DIDRIVE, drive);
-    set_tedinfo_name(tree, DIVOLUME, label);
+    inf_sset(tree, DIVOLUME, label);
 
     inf_fifosz(tree, DINFILES, DINFOLDS, DIUSED);
     inf_numset(tree, DIAVAIL, avail);

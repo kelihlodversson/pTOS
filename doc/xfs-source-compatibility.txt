@@ -4,15 +4,15 @@ FreeMiNT XFS source compatibility
 pTOS can link a FreeMiNT-shaped filesystem driver into the kernel when
 CONF_WITH_XFS is enabled. The GEMDOS namespace dispatches mounted drives
 directly through FILESYS. Open files use the existing SFT, including
-PROCESS descriptor bindings on managed profiles. A 9p open description
-owns a native FILEPTR. FAT keeps its native OFD and mapping support.
+PROCESS descriptor bindings on managed profiles. FAT and 9p open descriptions each own a FILEPTR and an exact file cookie.
 Disabling XFS leaves the direct GEMDOS-to-FAT path for small ROM profiles.
 
 XFS is available on MMU and non-MMU builds. Open descriptions, directory
-owners and driver allocations use the kernel heap where available.
-Otherwise they share the BDOS kernel pool. Its 128-byte payload per
-allocation is checked at compile time and exhaustion is reported to the
-caller.
+owners, driver allocations and BIO buffers use the kernel heap where
+available. On other builds, fixed-size open and directory owners use the
+128-byte BDOS kernel pool. Driver kmalloc and BIO use variable-sized
+GEMDOS memory with kernel ownership so that buffers can outlive the caller.
+Zero, unrepresentable or unsatisfiable allocation requests return NULL.
 
 Source contract
 ---------------
@@ -86,7 +86,7 @@ so access embedded pointers with memcpy or independently allocated state.
   FILESYS.fscntl               Present for source layout. Path-based
                                GEMDOS Dcntl dispatch belongs to #981.
   init_xfs(struct kerinfo *)   A static initializer may use kmalloc,
-                               kfree and default_perm. Kernel version
+                               kfree, default_perm and optional bio. Kernel version
                                fields are zero. Other prefix services
                                are NULL. The remainder of FreeMiNT's
                                service table is outside this contract.
@@ -97,7 +97,7 @@ matching, and getname is currently outside dispatch. FS_REENTRANT_L1/L2
 are recognized flags. Drivers must return through their callbacks and
 serialize mutable driver state under the supported cooperative model.
 The bridge does not provide FreeMiNT sleep/wake queues, timeout, TTY,
-locking, scheduler or buffer-cache services. Callbacks must not enter
+locking or scheduler services. Callbacks must not enter
 GEMDOS or unwind through its disk-error continuations. Drivers may return
 ordinary negative GEMDOS errors. This includes a consuming close, which
 reports its error after releasing the file and cookie once.
@@ -166,19 +166,13 @@ returns of init_xfs and FILESYS.getdev from the XFS stack ABI (D0) to the
 kernel ABI (A0). The allocation services preserve the stack ABI's D2,
 and kmalloc provides its result in both return registers.
 
-With CONF_WITH_XFS, the unclaimed block-drive fallback is a single
-FAT XFS mount descriptor. Its FILESYS looks up one component, enumerates
-entries and handles mutations. Each CWD or search retains a FAT DND hold.
-A DIR contains the logical FAT cursor, and iterator cloning duplicates
-the directory hold and cursor before publishing the child. The native
-media-change path drops both kinds of holds before retiring the FAT
-directory tree.
-
-FAT uses open_native to publish one existing SFT handle backed by its
-native OFD. That lifetime still covers Fdatime writes, retained mappings,
-and media retirement. attrib_by_name preserves GEMDOS's FAT attribute
-rules. DFREE_BY_DRIVE lets FAT do its usual drive admission before
-reporting geometry, using the drive number from fc.dev.
+With CONF_WITH_XFS the default block-drive provider is the FreeMiNT FAT
+FILESYS. It supports FAT12/16/32 and VFAT through kerinfo.bio. A search
+or current directory holds a driver cookie. Cloning a directory opens an
+independent cursor at the saved directory slot. Media retirement detaches
+the old cookies before the next mount may acquire the device. Their
+owners can still close them. Direct-FAT builds use the original pTOS
+FAT12/16 driver and its early BIOS buffers.
 
 Paths and drive aliases
 -----------------------
@@ -203,8 +197,12 @@ the child's initial alias when preparing its image. Libcmini's historical
 chdir first calls Dsetdrv for an explicit drive, then calls Dsetpath.
 Dgetpath and Dgetcwd accept drive 0 for the active alias, or 1 through 26
 for an explicit alias. Both return backslashes, with a leading backslash
-for a non-root CWD and an empty string at root. Dgetcwd includes the NUL
-in its size check. Libcmini's getcwd prefixes the active drive (including
+for a non-root CWD and an empty string at root. Dgetcwd returns the
+canonical UTF-8 components and includes the NUL in its size check.
+Dgetpath returns each provider's short spelling. It fails if a component
+has no usable alias or the result exceeds the legacy buffer. XFS retains
+both spellings per resolved component when setting a CWD, and drops
+them together with the directory on media retirement. Libcmini's getcwd prefixes the active drive (including
 the historical "C:" form at root), using Dgetcwd first and Dgetpath on
 EINVFN.
 
@@ -216,11 +214,9 @@ when returning across a mount boundary. Rename requires both parents
 to resolve on the same provider and device.
 Fopen and Fcreate use the resolved file's cookie and provider extensions.
 For a missing file, Fcreate calls the containing directory's provider.
-Native-handle providers use open_native with a local parent and name.
-When another mount supplies the final cookie, open_cookie can return a
-native handle for it. Providers with getdev can use the regular FILEPTR
-path for such cookies. FAT invalidates a file lookup cookie when the name
-is removed, replaced or renamed, and detaches it before retiring the medium.
+The provider's getdev opens a FILEPTR on the resolved cookie, including
+after a cross-mount lookup. FAT keeps the file object alive after an
+unlink while an open or a private mapping still holds it.
 Fattrib uses the resolved leaf's DOS attribute policy and cookie. The
 attrib_by_name extension applies when the parent and leaf share a mount
 and device. A final dot and a dot-dot at the alias root refer to the
@@ -233,7 +229,7 @@ Intermediate links and the final link of open/create/attribute calls are
 followed. Removal and rename act on the final entry itself. The resolver
 allows 16 link hops, returning ELOOP on further expansion. Paths (including
 expanded targets) have a 1023-byte limit and XFS components have a 255-byte
-limit. ERANGE also covers a CWD that cannot fit the GEMDOS output limit.
+limit. Dgetpath reports ERANGE if the short CWD exceeds its GEMDOS output limit.
 
 Kernel callers can bind an alias to an existing drive with xfs_alias_drive,
 or bind a provider/device pair with xfs_rebind_drive. A rebind validates
@@ -249,22 +245,40 @@ set CONF_WITH_XFS=y. XFS has no MMU dependency. CONF_WITH_XFS_TEST enables
 the built-in test mounts and is off in production profiles.
 
 Virtio-9p (9fs) uses FILESYS and DEVDRV over the existing fid-level
-transport. Each owning
-fcookie releases its fid through Tclunk. Directory duplication obtains a
+transport. Each owning fcookie releases its fid through Tclunk. Directory duplication obtains a
 fresh fid. A DIR stores the full 64-bit wire offset in its own storage,
 and an inherited search clones the position onto an independently opened
-directory fid. The existing case-insensitive 8.3 lookup and TOS searches
-remain in the driver. The canonical directory syscall work is tracked
-under #198.
+directory fid. Normal directory reads return the UTF-8 server spelling and
+a mount-local index for the full QID path. TOS searches and short-mode
+reads return 8.3 aliases after checking for ambiguous names on the export.
 
-Fdup, Fforce and inheritance retain the same SFT incarnation and share
-one FILEPTR and one cursor. The driver's close is called at final SFT
-release, including when the last owner is a retained kernel pin. Drivers
-that expect per-alias close callbacks for PID record locks are unsupported
-until there is a kernel locking contract. File-backed mappings still
-use the existing FAT path. Poll uses the existing retained SFT checks.
+FreeMiNT FAT compares UTF-8 components using the common and simple
+one-scalar folds in Unicode 15.1 CaseFolding.txt. It preserves disk spelling,
+including non-normalized spellings. The cookie cache uses the same fold.
+The FAT index denotes the on-disk short entry while mounted. Ordinary
+slots use their full physical slot number when it fits in 31 bits. Created,
+moved and higher-numbered entries use a mount-local translation. A retained,
+unlinked file keeps its old index across directory-slot reuse.
 
-FS_KNOPARSE, FS_NO_C_CACHE, FS_DO_SYNC, FS_OWN_MEDIACHANGE and FS_EXT_3
+Fdup, Fforce and inheritance share the open description and file offset.
+The last owner closes the DEVDRV and releases the cookie. On XFS builds
+the executable loader opens a description directly. A file-backed mmap
+holds the exact description behind the admitted descriptor. Both use
+positioned reads. A retained 9p fid and a retained FAT file cookie survive
+rename or unlink. FAT supplies a content generation for clean-page sharing
+across opens. An existing private mapping keeps its own COW pages.
+Drivers that expect per-alias close callbacks for PID record locks are
+unsupported until there is a kernel locking contract.
+
+FS_DO_SYNC requires a FILESYS.sync callback. Each global writeback calls it
+once per registered filesystem, even if several drive letters refer to it.
+A successfully bound sync-capable driver stays on the resident FILESYS.next
+chain after its last alias is removed. Retained descriptions can still write,
+and metadata can remain dirty even after their last close. Provider errors
+are returned to the caller and the next sync retries them. BIO then drains
+remaining dirty units.
+
+FS_KNOPARSE, FS_NO_C_CACHE, FS_OWN_MEDIACHANGE and FS_EXT_3
 require behavior supplied by FreeMiNT which this bridge does not offer.
 Mount requests for those flags fail with EINVFN. Dynamic driver loading,
 mount teardown, redirects to another filesystem, link resolution,
@@ -288,3 +302,45 @@ tools/test-process-directory-xfs.py checks native-width pointer storage
 on the hosted kernel model, mount and open rollback, consuming close
 errors and independently cloned search iterators. Its --sanitize option
 runs ASan and UBSan.
+
+Buffered block I/O
+------------------
+
+With CONF_WITH_XFS_BIO the kernel supplies BIO version 3 revision 1 at
+kerinfo.bio. Without that option the pointer is NULL. The DI, UNIT and
+BIO declarations in include/ptos_xfs_bio.h follow FreeMiNT commit
+6f27d043a6940e0cc5d830a74856bb51c2c373f1, sys/mint/block_IO.h.
+
+  get_di / res_di / free_di    Claim a physical partition, or reserve a
+                               drive for a provider-supplied transport.
+  set_pshift / set_lshift      Power-of-two physical and logical sizes.
+                               Logical sectors are relative to the partition.
+  read / getunit / lookup      Cached read, writable allocation and lookup.
+  lock / unlock                Keep a UNIT address stable across cache calls.
+  get_resident / rel_resident  Retain metadata until its final release.
+  l_read / l_write / write     Positioned transfers and synchronous UNIT write.
+  mark_modified / sync_drv     Ordered dirty queue. Failed writes stay queued.
+  validate / invalidate        Check cacheable size, or explicitly discard
+                               the device cache without writeback (FreeMiNT
+                               invalidate semantics). Sync live dirty data first.
+  config                       BIO_WP, BIO_WB and BIO_MAX_BLOCK.
+  pre_read / remove            Optional services, both NULL.
+
+The ext2 mount in sys/xfs/ext2fs/super.c starts with the larger of the
+physical sector size and 1024, reads the superblock, and selects the
+filesystem block size. It reacquires the superblock and subsequent group
+descriptor blocks as resident units. Those units must be released before
+the device descriptor can be reused. Locked and resident units remain
+allocated on media change until their respective releases. Later lookups
+and writes through the old descriptor fail.
+
+The cache uses kalloc/kfree or kernel-owned GEMDOS memory when no kernel
+heap is configured. Its 128 KiB budget includes unit headers. It can
+reclaim clean idle units and flush dirty units in first-modified order
+under pressure. Raw reads flush overlapping active partitions. Raw
+writes and a second mount of an overlapping physical range are refused.
+Drive aliases must share one mounted filesystem. Direct-FAT buffers and
+early BIOS reads use their normal paths before a partition is claimed.
+Drivers can obtain a synchronous error from write or l_write, or install
+DI.uniterror for the void sync callback. A failed free_di leaves dirty
+data on the old device until the next successful retry or media change.

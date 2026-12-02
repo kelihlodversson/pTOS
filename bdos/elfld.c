@@ -301,21 +301,12 @@ typedef struct {
 } ELFINFO;
 
 /* read a fixed size structure from an absolute file offset */
-static LONG read_at(FH h, ULONG offset, void *buf, LONG len)
+static LONG read_at(PGM_FILE h, ULONG offset, void *buf, LONG len)
 {
     LONG r;
 
-    /* ELF offsets are 32-bit unsigned; xlseek takes a signed LONG.
-     * Offsets >= 0x80000000 would become negative and cause a bogus seek. */
-    if (offset > (ULONG)0x7fffffffUL)
-        return EPLFMT;
-
-    r = xlseek((LONG)offset, h, 0);
-    if (r < 0L)
-        return r;
-
-    r = xread(h, len, buf);
-    if (r < 0L)
+    r = pgm_file_read(h, offset, buf, len);
+    if (r < 0)
         return r;
     if (r != len)
         return EPLFMT;
@@ -367,7 +358,7 @@ static LONG elf_check_ehdr(const Elf32_Ehdr *e)
 #if CONF_WITH_SHARED_EXEC
 /* Only kernel AES uses the note to select between the two staged entry
  * conventions. Walk a bounded number of aligned notes in the segment. */
-static LONG elf_vector_entry_note(FH h, const Elf32_Phdr *ph)
+static LONG elf_vector_entry_note(PGM_FILE h, const Elf32_Phdr *ph)
 {
     ULONG offset = ph->p_offset;
     ULONG left = ph->p_filesz;
@@ -407,7 +398,7 @@ static LONG elf_vector_entry_note(FH h, const Elf32_Phdr *ph)
  * scan the program headers, filling ELFINFO with the load-time extents.
  * Returns 0 on success or a negative GEMDOS error.
  */
-static LONG elf_scan(FH h, const Elf32_Ehdr *e, ELFINFO *info)
+static LONG elf_scan(PGM_FILE h, const Elf32_Ehdr *e, ELFINFO *info)
 {
     Elf32_Phdr ph;
     ULONG phoff;
@@ -501,7 +492,7 @@ static LONG elf_scan(FH h, const Elf32_Ehdr *e, ELFINFO *info)
  * program needs, expressed through the classic PGMHDR01 fields so that the
  * memory allocation logic in proc.c stays shared with the PRG loader.
  */
-LONG elf_pgmhdrld(FH h, PGMHDR01 *hd, BOOL *foreign)
+LONG elf_pgmhdrld(PGM_FILE h, PGMHDR01 *hd, BOOL *foreign)
 {
     Elf32_Ehdr ehdr;
     ELFINFO info;
@@ -625,7 +616,7 @@ static LONG elf_fixup(UBYTE *load_base, const ELFINFO *info, LONG bias,
 }
 
 /* walk one SHT_REL / SHT_RELA section and relocate every entry in it */
-static LONG elf_relocate_section(FH h, const Elf32_Shdr *sh, BOOL rela,
+static LONG elf_relocate_section(PGM_FILE h, const Elf32_Shdr *sh, BOOL rela,
                                  UBYTE *load_base, const ELFINFO *info,
                                  LONG bias)
 {
@@ -681,7 +672,7 @@ static LONG elf_relocate_section(FH h, const Elf32_Shdr *sh, BOOL rela,
 /* how many SHT_REL/SHT_RELA tables the last elf_relocate() applied */
 static UWORD elf_reloc_tables;
 
-static LONG elf_relocate(FH h, const Elf32_Ehdr *e, UBYTE *load_base,
+static LONG elf_relocate(PGM_FILE h, const Elf32_Ehdr *e, UBYTE *load_base,
                          const ELFINFO *info, LONG bias)
 {
     Elf32_Shdr sh;
@@ -789,7 +780,7 @@ static LONG elf_relocate(FH h, const Elf32_Ehdr *e, UBYTE *load_base,
  * Advances *pos past the value consumed. Returns a negative GEMDOS error on
  * a truncated stream or a value that would overflow a 32-bit ULONG.
  */
-static LONG ptos_reloc_read_uleb128(FH h, ULONG *pos, ULONG limit, ULONG *out)
+static LONG ptos_reloc_read_uleb128(PGM_FILE h, ULONG *pos, ULONG limit, ULONG *out)
 {
     ULONG value = 0;
     UWORD shift = 0;
@@ -829,7 +820,7 @@ static LONG ptos_reloc_read_uleb128(FH h, ULONG *pos, ULONG limit, ULONG *out)
  * a DIR32 slot -- add the load bias -- so decoding just turns each delta
  * back into a vaddr and hands it to elf_fixup() unchanged.
  */
-static LONG elf_relocate_ptos(FH h, const Elf32_Phdr *ph, UBYTE *load_base,
+static LONG elf_relocate_ptos(PGM_FILE h, const Elf32_Phdr *ph, UBYTE *load_base,
                               const ELFINFO *info, LONG bias)
 {
     PTOSRELOCHDR rh;
@@ -934,7 +925,7 @@ static LONG ptosabi_resolve(const char *namespace_name, const char *name,
  * at PTOS_IMPORT_NAME_MAX itself would silently reject that valid
  * boundary case instead of accepting it.
  */
-static LONG ptos_read_import_name(FH h, ULONG strtab_abs_off, ULONG strtab_size,
+static LONG ptos_read_import_name(PGM_FILE h, ULONG strtab_abs_off, ULONG strtab_size,
                                   ULONG name_off, char *buf,
                                   char **out_ns, char **out_name)
 {
@@ -1040,7 +1031,7 @@ static LONG ptos_bind_apply(UBYTE *load_base, const ELFINFO *info,
  * ptos_read_import_name()); out_ns and out_name point into it and are
  * only valid as long as it is.
  */
-static LONG ptosabi_validate_import(FH h, ULONG import_table_abs,
+static LONG ptosabi_validate_import(PGM_FILE h, ULONG import_table_abs,
                                     ULONG strtab_abs, ULONG strtab_size,
                                     ULONG import_index, char *namebuf,
                                     char **out_ns, char **out_name,
@@ -1103,7 +1094,7 @@ static LONG ptosabi_validate_import(FH h, ULONG import_table_abs,
  * single comparison against the previous entry instead of re-reading
  * every earlier bind for each new one.
  */
-static LONG elf_resolve_imports(FH h, const Elf32_Phdr *ph, UBYTE *load_base,
+static LONG elf_resolve_imports(PGM_FILE h, const Elf32_Phdr *ph, UBYTE *load_base,
                                 const ELFINFO *info)
 {
     PTOSIMPORTSHDR ih;
@@ -1237,11 +1228,11 @@ typedef struct {
 #endif
 
 #if CONF_WITH_USER_ASPACE
-static LONG elf_load_image(FH h, PD *p, PROG_LAYOUT *layout, ELFPLACE *place)
+static LONG elf_load_image(PGM_FILE h, PD *p, PROG_LAYOUT *layout, ELFPLACE *place)
 #elif CONF_WITH_SHARED_EXEC
-static LONG elf_load_image(FH h, PD *p, ELFPLACE *place)
+static LONG elf_load_image(PGM_FILE h, PD *p, ELFPLACE *place)
 #else
-LONG elf_pgmld(FH h, PD *p)
+LONG elf_pgmld(PGM_FILE h, PD *p)
 #endif
 {
     Elf32_Ehdr ehdr;
@@ -1492,24 +1483,10 @@ LONG elf_pgmld(FH h, PD *p)
         if (ph.p_filesz == 0)
             continue;
 
-        /* p_offset and p_filesz are 32-bit unsigned; xlseek/xread take
-         * signed LONGs.  Values >= 0x80000000 would become negative and
-         * drive a bogus seek or an oversized read before the short-read
-         * check below could catch it. */
-        if (ph.p_offset > (ULONG)0x7fffffffUL
-         || ph.p_filesz > (ULONG)0x7fffffffUL)
-            return EPLFMT;
-
-        r = xlseek((LONG)ph.p_offset, h, 0);
-        if (r < 0L)
+        r = read_at(h, ph.p_offset, load_base + (ph.p_vaddr - info.link_base),
+                    (LONG)ph.p_filesz);
+        if (r < 0)
             return r;
-
-        r = xread(h, (LONG)ph.p_filesz,
-                  load_base + (ph.p_vaddr - info.link_base));
-        if (r < 0L)
-            return r;
-        if (r != (LONG)ph.p_filesz)
-            return EPLFMT;
     }
 
 #if CONF_WITH_USER_ASPACE
@@ -1569,7 +1546,7 @@ LONG elf_pgmld(FH h, PD *p)
  * asked for it, and the process's kernel record owns the pages from the
  * moment they exist: the caller destroys the record if this fails.
  */
-LONG elf_pgmld(FH h, PD *p, const char *filename, const DL_START_VECTORS *vectors,
+LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const DL_START_VECTORS *vectors,
                BOOL legacy_elf_vectors)
 {
     PROG_LAYOUT layout;
@@ -1614,7 +1591,7 @@ LONG elf_pgmld(FH h, PD *p, const char *filename, const DL_START_VECTORS *vector
     return r;
 }
 #elif CONF_WITH_SHARED_EXEC
-static LONG elf_shared_stack(FH h, PD *p, const char *filename,
+static LONG elf_shared_stack(PGM_FILE h, PD *p, const char *filename,
                              const DL_START_VECTORS *vectors, ELFPLACE *place)
 {
     LONG rc = E_OK;
@@ -1656,7 +1633,7 @@ static LONG elf_shared_stack(FH h, PD *p, const char *filename,
     return rc;
 }
 
-LONG elf_pgmld(FH h, PD *p, const char *filename, const DL_START_VECTORS *vectors,
+LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const DL_START_VECTORS *vectors,
                BOOL legacy_elf_vectors, BOOL accessory)
 {
     ELFPLACE place = {0};
