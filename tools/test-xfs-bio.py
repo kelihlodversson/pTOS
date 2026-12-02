@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Format a real ext2 volume and exercise the production FreeMiNT BIO table."""
 import hashlib
+import mmap
 import os
 from pathlib import Path
 import shlex
@@ -11,6 +12,34 @@ import sys
 import tempfile
 
 import kconfiglib
+
+def check_vfat_slots(work):
+    disk = work / "slots.img"
+    with disk.open("wb") as image:
+        image.truncate(1440 * 1024)
+    subprocess.run(["mkfs.fat", "-F", "12", disk], check=True)
+    empty = work / "empty"
+    empty.touch()
+    names = ["Ordinal broken.txt", "Checksum broken.txt", "Padding broken.txt",
+             "Surrogate broken.txt", "123456789.txt", "Following good name.txt"]
+    for name in names:
+        subprocess.run(["mcopy", "-i", disk, empty, "::" + name], check=True)
+    with disk.open("r+b") as image, mmap.mmap(image.fileno(), 0) as data:
+        for i, name in enumerate(names[:4]):
+            alias = name[:6].upper().encode("ascii") + b"~1TXT"
+            pos = data.find(alias)
+            assert pos >= 64 and pos % 32 == 0 and data[pos-64] == 0x42 and data[pos-32] == 1
+            last, first = pos - 64, pos - 32
+            if i == 0:
+                data[first] = 3  # missing ordinal 1
+            elif i == 1:
+                data[first + 13] ^= 1  # disagrees with the preceding slot
+            elif i == 2:
+                struct.pack_into("<H", data, last + 30, 65)  # non-padding after NUL
+            else:
+                struct.pack_into("<H", data, first + 1, 0xdc00)  # unpaired low surrogate
+    subprocess.run([work / "media", disk], check=True)
+
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
@@ -50,6 +79,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-bio-") as directory:
     subprocess.run(fat_flags + ["fs/mint_fat.c", "fs/vfat_name.c", "fs/vfs_encoding.c",
                                 "fs/xfs_bio.c", "tests/xfs_fat_media.c",
                                 "-o", str(work / "media")], check=True)
+    check_vfat_slots(work)
     for bits, size, active_only in [(12, 1440 * 1024, False), (16, 16 << 20, False),
                                     (32, 64 << 20, False), (32, 64 << 20, True)]:
         disks = []
@@ -57,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-bio-") as directory:
             disk = work / (name + ".img")
             with disk.open("wb") as file:
                 file.truncate(size)
-            subprocess.run(["mkfs.fat", "-F", str(bits), disk], check=True)
+            subprocess.run(["mkfs.fat", "-F", str(bits), *([] if bits == 32 else ["-r", "64"]), disk], check=True)
             data = work / "content"
             data.write_bytes(name.lower().encode("ascii"))
             subprocess.run(["mcopy", "-i", disk, data, "::" + name + " file.txt"], check=True)
@@ -88,6 +118,10 @@ with tempfile.TemporaryDirectory(prefix="ptos-bio-") as directory:
                     inactive = image.read(fat_size)
         copy = work / f"sync-{bits}.txt"
         subprocess.run([str(work / "media"), *disks, copy, str(bits)], check=True)
+        if bits == 32:
+            subprocess.run(["mdir", "-b", "-i", disks[0], "::ENDROOT.TXT"], check=True)
+        if not active_only:
+            subprocess.run(["fsck.fat", "-n", disks[0]], check=True)
         if active_only:
             with disks[0].open("rb") as image:
                 image.seek(fat_offset)

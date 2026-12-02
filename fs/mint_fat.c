@@ -572,7 +572,7 @@ static long write_cookie    (COOKIE *c);
 static void delete_cookie   (COOKIE *c);
 static void rel_cookie  (COOKIE *c);
 static long unlink_cookie   (COOKIE *c);
-static long make_cookie (COOKIE *dir, COOKIE **new, const char *name, int attr);
+static long make_cookie (COOKIE *dir, COOKIE **new, const char *name, int attr, long cluster);
 
 /* device check and initialization */
 
@@ -2943,7 +2943,7 @@ search_free (oDIR *dir, long *pos, long slots, FAT_DIR_GROWTH *growth)
     }
 }
 
-static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr)
+static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr, long cluster)
 {
     COOKIE *entry = *out;
     char alias[FAT_NAMEMAX], disk_alias[11];
@@ -2988,6 +2988,7 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
             goto done;
         }
         info.attr = attr;
+        PUT_STCL(&info, parent->dev, cluster);
         info.ctime = info.time = cpu2le16(timestamp);
         info.cdate = info.date = info.adate = cpu2le16(datestamp);
     }
@@ -3036,6 +3037,7 @@ static long make_cookie(COOKIE *parent, COOKIE **out, const char *name, int attr
     entry->dev = entry->rdev = parent->dev;
     entry->dir = parent->stcl;
     entry->inode = index;
+    entry->stcl = GET_STCL(&info, parent->dev);
     entry->offset = pos;
     entry->slots = nlong;
     entry->info = info;
@@ -4243,97 +4245,48 @@ fatfs_chmode (fcookie *fc, unsigned mode)
 static long _cdecl
 fatfs_mkdir (fcookie *dir, const char *name, unsigned mode)
 {
-    COOKIE *c = (COOKIE *) dir->index;
-    COOKIE *new = NULL;
-    long r;
+    COOKIE *parent = (COOKIE *)dir->index, *child = NULL;
+    long cluster, rc;
+    UNIT *u;
+    _DIR *dots;
 
     REQUIRE_MEDIA(dir);
-    UNUSED (mode);
+    REQUIRE_WRITABLE(parent->dev);
+    UNUSED(mode);
 
-    REQUIRE_WRITABLE(c->dev);
+    rc = search_cookie(parent, NULL, name, 0);
+    if (rc != ENOENT)
+        return rc ? rc : EACCES;
 
-    /* check if dir exist */
-    r = search_cookie (c, NULL, name, 0);
-    if (r == E_OK)
-    {
-        return EACCES;
+    /* Initialize the child before publishing its directory entry. No
+     * lookup can see an empty starting cluster if preparation fails. */
+    cluster = nextcl(0, parent->dev);
+    if (cluster <= 0)
+        return cluster ? cluster : EREAD;
+    u = bio_data_getunit(parent->dev, cluster);
+    if (!u) {
+        rc = EREAD;
+    } else {
+        quickzero(u->data, CLUSTSIZE(parent->dev) >> 8);
+        dots = (_DIR *)u->data;
+        memcpy(dots[0].name, ".          ", 11);
+        dots[0].attr = FA_DIR;
+        dots[0].date = cpu2le16(datestamp);
+        dots[0].time = cpu2le16(timestamp);
+        dots[1] = dots[0];
+        dots[1].name[1] = '.';
+        PUT_STCL(&dots[0], parent->dev, cluster);
+        PUT_STCL(&dots[1], parent->dev, parent->dir ? parent->stcl : 0);
+        bio_MARK_MODIFIED((&bio), u);
+        rc = make_cookie(parent, &child, name, FA_DIR, cluster);
     }
-
-    r = make_cookie (c, &new, name, FA_DIR);
-    if (r == E_OK)
-    {
-        long stcl;
-
-        stcl = r = nextcl (0, c->dev);
-        if (r > 0)
-        {
-            PUT_STCL (&(new->info), c->dev, stcl);
-            new->stcl = stcl;
-
-            r = write_cookie (new);
-            if (r == E_OK)
-            {
-                UNIT *u;
-
-                u = bio_data_getunit (c->dev, stcl);
-                if (u)
-                {
-                    register const ushort date = cpu2le16 (datestamp);
-                    register const ushort time = cpu2le16 (timestamp);
-                    register _DIR *info = (_DIR *) u->data;
-                    register long j;
-
-                    quickzero ((char *)u->data, CLUSTSIZE (c->dev) >> 8);
-
-                    info->name[0] = '.';
-                    for (j = 1; j < 11; j++) info->name[j] = ' ';
-                    info->attr = FA_DIR;
-                    info->date = date;
-                    info->time = time;
-                    PUT_STCL (info, c->dev, stcl);
-
-                    info++;
-                    info->name[0] = info->name[1] = '.';
-                    for (j = 2; j < 11; j++) info->name[j] = ' ';
-                    info->attr = FA_DIR;
-                    info->date = date;
-                    info->time = time;
-                    if ((new->dir > 1) && (new->dir != RCOOKIE (c->dev)->stcl))
-                    {
-                        PUT_STCL (info, c->dev, new->dir);
-                    }
-
-                    bio_MARK_MODIFIED ((&bio), u);
-                    bio_SYNC_DRV ((&bio), DI (c->dev));
-
-                    rel_cookie (new);
-
-                    return E_OK;
-
-                }
-                else /* if (ptr) */
-                {
-                    r = EREAD;
-                }
-
-            }
-            else /* if (r == E_OK) */
-            {
-            }
-
-        }
-        else /* if (r > 0) */
-        {
-        }
-
-        unlink_cookie (new);
-        rel_cookie (new);
+    if (rc < 0) {
+        del_chain(cluster, parent->dev);
+        return rc;
     }
-    else /* if (r == E_OK) */
-    {
-    }
-
-    return r;
+    rel_cookie(child);
+    bio_SYNC_DRV((&bio), DI(parent->dev));
+    return E_OK;
 }
 
 static long _cdecl
@@ -4385,7 +4338,7 @@ fatfs_creat (fcookie *dir, const char *name, unsigned mode, int attrib, fcookie 
 
     REQUIRE_WRITABLE(c->dev);
 
-    r = make_cookie (c, &new, name, attrib);
+    r = make_cookie (c, &new, name, attrib, 0);
 
     fc->fs = &fatfs_filesys;
     fc->dev = c->dev;
@@ -4719,7 +4672,7 @@ fatfs_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newna
             }
             bio.lock(parents);
         }
-        r = make_cookie(newd, &old, newname, old->info.attr);
+        r = make_cookie(newd, &old, newname, old->info.attr, old->stcl);
         if (r == E_OK) {
             if (dotdot) {
                 PUT_STCL(dotdot, old->dev, newd->dir ? newd->stcl : 0);
