@@ -73,7 +73,8 @@ with tempfile.TemporaryDirectory() as temp:
     files = [tmp / 'autoconf.h', tmp / 'auto.conf']
     for command in ([sys.executable, 'tools/genconfig.py', '--config', str(old),
                      '--header', str(files[0]), '--makefile', str(files[1])],
-                    ['make', 'KCONFIG_CONFIG=' + str(old), 'olddefconfig']):
+                    ['make', 'PYTHON=' + sys.executable, 'KCONFIG_CONFIG=' + str(old),
+                     'olddefconfig']):
         result = subprocess.run(command, capture_output=True, text=True)
         assert result.returncode and 'MACHINE_FIREBEE' in result.stderr, result
         assert 'MACHINE_FIREBEE=y' in old.read_text() and not any(p.exists() for p in files)
