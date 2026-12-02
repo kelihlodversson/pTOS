@@ -1,6 +1,6 @@
-[submodule "lib/libcmini"]
-	path = lib/libcmini
-	url = https://github.com/KeliHlodversson/libcmini
+[submodule "lib/pt-libc"]
+	path = lib/pt-libc
+	url = https://github.com/kelihlodversson/pt-libc
 [submodule "lib/freetype"]
 	path = lib/freetype
 	url = https://github.com/freetype/freetype

@@ -1669,43 +1669,43 @@ TEST_FONT_STAGE = obj/test-fonts/GEMSYS
 TEST_FONT_FILES = $(TEST_FONT_STAGE)/FONTS/PTOSTEST.TTF $(TEST_FONT_STAGE)/FONTS/PTOSTES2.TMP $(TEST_FONT_STAGE)/FONTS/LICENSE.TXT
 TEST_HD_SIZE = 4194304            # 4 MiB, must be power of two for QEMU
 
-# libcmini provides the C library, OS bindings (Fsfirst, Pterm, …) and
+# pt/libc provides the C library, OS bindings (Fsfirst, Pterm, …) and
 # startup code for the standalone test harness.
 #
 # Its own Makefile defaults BUILDDIR to "build" inside itself, which would
-# leave build output sitting in the lib/libcmini submodule's working tree
+# leave build output sitting in the lib/pt-libc submodule's working tree
 # (showing up as untracked content in its own git status). Every
 # "$(MAKE) -C $(LIBCMINI_DIR)" invocation below overrides BUILDDIR to an
 # absolute path under pTOS's own obj/ instead, so the submodule checkout
 # stays clean; $(abspath ...) is required since -C changes directory
 # before BUILDDIR is evaluated, so a relative path would resolve inside
-# lib/libcmini rather than against the pTOS tree.
-LIBCMINI_DIR  = lib/libcmini
+# lib/pt-libc rather than against the pTOS tree.
+LIBCMINI_DIR  = lib/pt-libc
 LIBCMINI_INC  = $(LIBCMINI_DIR)/include
-LIBCMINI_BUILDDIR = $(abspath obj/libcmini-build)
+LIBCMINI_BUILDDIR = $(abspath obj/pt-libc-build)
 LIBCMINI_MAKE = $(MAKE) -C $(LIBCMINI_DIR) BUILDDIR=$(LIBCMINI_BUILDDIR) \
     CROSSPREFIX=$(if $(ARCH_X86_64),$(X32_CROSS_COMPILE),$(CROSS_COMPILE))
 ifdef ARCH_M68K
-# Pass only the allocator: libcmini supplies its own CPU and ABI flags.
+# Pass only the allocator: pt/libc supplies its own CPU and ABI flags.
 LIBCMINI_MAKE += ARCH_CFLAGS="$(M68K_LRA_FLAGS)"
 endif
 ifdef ARCH_X86_64
-# libcmini's x86-64 port is the x32 userland: built with the same compiler and
+# pt/libc's x86-64 port is the x32 userland: built with the same compiler and
 # flags as the other x32 programs (X32_CROSS_COMPILE/X32_CFLAGS), not the
 # x86_64-linux-gnux32- prefix its own Makefile assumes.  -ffreestanding is
-# left out: libcmini's abort() must stay noreturn for -Werror.
+# left out: pt/libc's abort() must stay noreturn for -Werror.
 LIBCMINI_MAKE += ARCH_CFLAGS="-fno-pie -fcf-protection=none -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector"
 endif
 LIBCMINI_OBJDIR = $(LIBCMINI_BUILDDIR)/./objs
 LIBCMINI_CRT0 = $(LIBCMINI_OBJDIR)/minicrt0.o
-LIBCMINI_LIB  = $(LIBCMINI_BUILDDIR)/./libcmini.a
+LIBCMINI_LIB  = $(LIBCMINI_BUILDDIR)/./libc.a
 LIBCMINI_STAMP = $(LIBCMINI_BUILDDIR)/.ptos-config-stamp
 LIBCMINI_BUILD_ID = $(LIBCMINI_DEFCONFIG):$(if $(ARCH_X86_64),$(X32_CROSS_COMPILE),$(CROSS_COMPILE)):$(M68K_LRA_FLAGS)
 
-# Build libcmini from the submodule.  The defconfig is arch-specific; for
+# Build pt/libc from the submodule.  The defconfig is arch-specific; for
 # m68k we use mintelf_defconfig, which produces ELF-compatible objects
 # that also work as a.out with --emit-relocs.  ABI details that are
-# specific to pTOS (e.g. the ARM float ABI) live in libcmini's own
+# specific to pTOS (e.g. the ARM float ABI) live in pt/libc's own
 # defconfig/build, not here: this Makefile only picks which defconfig to
 # load.
 ifdef ARCH_ARM
@@ -1716,10 +1716,10 @@ else
 LIBCMINI_DEFCONFIG = mintelf_defconfig
 endif
 
-# libcmini's build/ directory is a single flat path (build/./libcmini.a)
+# pt/libc's build/ directory is a single flat path (build/./libc.a)
 # that isn't parameterized by architecture or defconfig, so switching
 # between e.g. ptos_arm_defconfig and mintelf_defconfig across two builds
-# would otherwise leave a stale libcmini.a from the *previous* arch sitting
+# would otherwise leave a stale libc.a from the *previous* arch sitting
 # at a path Make considers up to date -- Make's staleness check has no way
 # to know the desired configuration changed, since that's not expressed as
 # a file it tracks.
@@ -1739,12 +1739,12 @@ endif
 # sources/arch/$(ARCH)/*.S -- $(LIBCMINI_LIB)'s own prerequisites, so
 # nothing else would notice either). Reproduced directly: with the name
 # comparison alone, editing that file's content and rebuilding without
-# touching LIBCMINI_DEFCONFIG left lib/libcmini/.config -- and therefore
-# libcmini.a -- silently built from the stale content.
+# touching LIBCMINI_DEFCONFIG left lib/pt-libc/.config -- and therefore
+# libc.a -- silently built from the stale content.
 .PHONY: FORCE
 FORCE:
 
-# lib/libcmini is a git submodule: a plain "git clone" without
+# lib/pt-libc is a git submodule: a plain "git clone" without
 # --recurse-submodules (or before "git submodule update --init") leaves
 # $(LIBCMINI_DIR) present but empty, and every rule below that invokes
 # "$(MAKE) -C $(LIBCMINI_DIR)" would then fail with a generic nested-make
@@ -1767,7 +1767,7 @@ $(LIBCMINI_STAMP): FORCE | obj $(LIBCMINI_DIR)/Makefile
 	fi
 
 # Only the one library and the one startup object the test programs link are
-# requested, not libcmini's "libs startups": those build every multilib
+# requested, not pt/libc's "libs startups": those build every multilib
 # variant the toolchain offers (68020-60, ColdFire, -mshort, ... on m68k), none
 # of which the test programs use.
 $(LIBCMINI_LIB): $(LIBCMINI_STAMP) $(wildcard $(LIBCMINI_DIR)/sources/*.c $(LIBCMINI_DIR)/sources/arch/$(ARCH)/*.S) | obj $(LIBCMINI_DIR)/Makefile
@@ -1779,7 +1779,7 @@ $(LIBCMINI_CRT0): $(LIBCMINI_LIB)
 ifdef ARCH_X86_64
 ifeq ($(CONF_WITH_CLI_VECTOR_EXEC),y)
 ifneq ($(CONF_WITH_DYNAMIC_CLI),y)
-# Share libcmini's standard ELF entry with the static console. Its own CRT
+# Share pt/libc's standard ELF entry with the static console. Its own CRT
 # shim also accepts the basepage entry used when the kernel embeds the image.
 obj/x32/emucon.elf: $(LIBCMINI_LIB)
 endif
@@ -1788,7 +1788,7 @@ endif
 
 #
 # EmuCON as a program (CONF_EXTERNAL_CLI): cli/Makefile builds the standalone
-# EmuCON, against the libcmini that is built here, and the file goes on the
+# EmuCON, against the pt/libc that is built here, and the file goes on the
 # boot drive next to the image (see the top of this file).
 #
 ifeq ($(CONF_EXTERNAL_CLI),y)
@@ -1933,10 +1933,10 @@ tests/run_tests.c: Makefile $(wildcard tests/*/*.c) $(AUTOCONF_H) | obj
 	done
 	@echo '}' >> $@
 
-# The test harness is userland code linked against libcmini, not the
+# The test harness is userland code linked against pt/libc, not the
 # kernel: it must NOT inherit CFILE_FLAGS, since that carries kernel-only
 # conventions (-fleading-underscore, -DELF_TOOLCHAIN, ARM's -fsigned-char)
-# that are irrelevant -- or outright ABI-incompatible with libcmini's own
+# that are irrelevant -- or outright ABI-incompatible with pt/libc's own
 # build -- for a normal ARM/m68k userland binary.  $(CPUFLAGS) is kept so
 # generated code targets the selected machine's CPU/FPU, matching what the
 # kernel itself is built for.
@@ -2093,7 +2093,7 @@ endif
 # $(MULTILIBFLAGS) $(TOOLCHAIN_CFLAGS) ...): those carry kernel-only
 # conventions (-fleading-underscore, -DELF_TOOLCHAIN, ARM's -fsigned-char)
 # that are irrelevant -- or outright ABI-incompatible -- for linking a
-# normal ARM/m68k userland binary against libcmini.
+# normal ARM/m68k userland binary against pt/libc.
 TEST_LD = $(TEST_CC) $(TEST_CPUFLAGS) -nostartfiles -nostdlib
 
 # Link the test harness as runtests.tos.  On ARM this must stay a
@@ -2114,7 +2114,7 @@ TEST_LDFLAGS = $(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf) -Wl,-e_start
 endif
 
 runtests.tos: $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 
 ifdef LDSO_VECTOR_TEST_PRG
 # minicrt0 only parses the environment. The PRG vector probe needs the
@@ -2137,7 +2137,7 @@ obj/fork_parent_native.o: tests/pclone/fork_parent_native.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 FORKPAR.TOS: $(TEST_STARTUP) obj/fork_parent_native.o obj/testlib.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/fork_parent_native.o obj/testlib.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/fork_parent_native.o obj/testlib.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 endif
 TOCLEAN += FORKPAR.TOS
 
@@ -2146,7 +2146,7 @@ TEST_PREEMPT_FILES = PREEMPT.TOS
 obj/preempt_image.o: tests/pclone/preempt_image.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 PREEMPT.TOS: $(TEST_STARTUP) obj/preempt_image.o obj/preempt_registers.o obj/preempt_registers_alt.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/preempt_image.o obj/preempt_registers.o obj/preempt_registers_alt.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/preempt_image.o obj/preempt_registers.o obj/preempt_registers_alt.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 endif
 TOCLEAN += PREEMPT.TOS
 
@@ -2158,7 +2158,7 @@ obj/image_policy_native.o: tests/pclone/image_policy_native.c $(AUTOCONF_H) | ob
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 IMAGEPOL.TOS: $(TEST_STARTUP) obj/image_policy_native.o obj/testlib.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/image_policy_native.o obj/testlib.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/image_policy_native.o obj/testlib.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 endif
 TOCLEAN += IMAGEPOL.TOS
 
@@ -2168,7 +2168,7 @@ obj/exec_handoff_native.o: tests/pclone/exec_handoff_native.c $(AUTOCONF_H) | ob
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 EXECHAND.TOS: $(TEST_STARTUP) obj/exec_handoff_native.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec_handoff_native.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec_handoff_native.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 endif
 TOCLEAN += EXECHAND.TOS
 
@@ -2185,12 +2185,12 @@ obj/exec200_image.o: tests/pclone/exec200_image.c tests/pclone/exec200_probe.h t
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 EXEC200.TOS: $(TEST_STARTUP) obj/exec200_native.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_native.o $(TEST_EXEC200_IRQ) -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_native.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 ifdef ARCH_M68K
 ifndef BUILD_TOOLCHAIN_ELF
 TEST_EXEC200_FILES += EXEC200P.TOS
 EXEC200P.TOS: $(TEST_STARTUP) obj/exec200_prg.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_prg.o $(TEST_EXEC200_IRQ) -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_prg.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 obj/exec200_prg.o: tests/pclone/exec200_image.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) -DEXEC200_PRG -DEXEC200_IMAGE_NAME='"EXEC200P.TOS"' $(DEPFLAGS) -c $< -o $@
 endif
@@ -2198,14 +2198,14 @@ ifdef CONF_WITH_ELF_LOADER
 TEST_EXEC200_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
 EXEC200B.TOS: $(TEST_M68K_ELF_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
-	  $(TEST_M68K_ELF_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) -L$(dir $(LIBCMINI_LIB)) -lcmini \
+	  $(TEST_M68K_ELF_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) \
 	  -L$(TEST_EXEC200_LIBGCC_DIR) -lgcc -o $@
 else
 TEST_EXEC200_FILES := $(filter-out EXEC200B.TOS,$(TEST_EXEC200_FILES))
 endif
 else
 EXEC200B.TOS: $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 endif
 endif
 TOCLEAN += EXEC200.TOS EXEC200B.TOS EXEC200P.TOS
@@ -2221,7 +2221,7 @@ TEST_CLONE_ABI_FILES = CLNABI.TOS
 TEST_CLONE_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
 CLNABI.TOS: $(TEST_M68K_ELF_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
-	  $(TEST_M68K_ELF_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) -L$(dir $(LIBCMINI_LIB)) -lcmini \
+	  $(TEST_M68K_ELF_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB) \
 	  -L$(TEST_CLONE_LIBGCC_DIR) -lgcc -o $@
 endif
 endif
@@ -2236,7 +2236,7 @@ obj/$(1).o: tests/shutdown_power/shutdown_prog.c $$(AUTOCONF_H) | obj
 	$$(TEST_CC) $$(TEST_CFLAGS) -DSHUT_MODE=$(2) -DSHUT_WHAT='"$(3)"' $$(DEPFLAGS) -c $$< -o $$@
 
 $(1).tos: $$(TEST_STARTUP) obj/$(1).o $$(LIBCMINI_LIB)
-	$$(TEST_LD) $$(TEST_LDFLAGS) $$(TEST_STARTUP) obj/$(1).o -L$$(dir $$(LIBCMINI_LIB)) -lcmini $$(TEST_LIBS) -o $$@
+	$$(TEST_LD) $$(TEST_LDFLAGS) $$(TEST_STARTUP) obj/$(1).o $$(LIBCMINI_LIB) $$(TEST_LIBS) -o $$@
 endef
 $(eval $(call shutdown-prog,poweroff,0,powering off))
 $(eval $(call shutdown-prog,reboot,1,rebooting))
@@ -2295,7 +2295,7 @@ obj/isoprobe.o: tests/isolation/isoprobe.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 ISOPROBE.TOS: $(TEST_STARTUP) obj/isoprobe.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/isoprobe.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/isoprobe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 TEST_ISO_FILES = ISOPROBE.TOS
 else
 TEST_ISO_FILES =
@@ -2310,17 +2310,17 @@ obj/high_probe.o: tests/broad_va/high_probe.c $(AUTOCONF_H) | obj
 ifdef ARCH_M68K
 HIIMAGE.TOS: $(TEST_M68K_ELF_STARTUP) obj/high_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld -m m68kelf -Ttext-segment=0x41000000 -e _start \
-	  $(TEST_M68K_ELF_STARTUP) obj/high_probe.o -L$(dir $(LIBCMINI_LIB)) -lcmini -o $@
+	  $(TEST_M68K_ELF_STARTUP) obj/high_probe.o $(LIBCMINI_LIB) -o $@
 else
 HIIMAGE.TOS: $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(if $(ARCH_X86_64),$(X32_LDFLAGS_NOQ)) -Wl,-Ttext-segment=0x41000000,-e_start \
-	  $(TEST_STARTUP) obj/high_probe.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	  $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 endif
 TEST_BROAD_VA_FILES = HIIMAGE.TOS
 endif
 
 # pBench, the graphics benchmark in tools/pBench (see doc/pbench.txt): a GEM
-# program built exactly like the test harness above (libcmini, userland
+# program built exactly like the test harness above (pt/libc, userland
 # flags), but not part of it and not run by it.
 PBENCH_CFLAGS = $(TEST_CFLAGS) -Itools/pBench
 
@@ -2331,7 +2331,7 @@ obj/pbench_gem.o: tools/pBench/gem.c tools/pBench/gem.h $(AUTOCONF_H) | obj
 	$(TEST_CC) $(PBENCH_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 pbench.prg: $(TEST_STARTUP) obj/pbench.o obj/pbench_gem.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/pbench.o obj/pbench_gem.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/pbench.o obj/pbench_gem.o $(LIBCMINI_LIB) $(LIBS) -o $@
 
 # A raw HD image that starts pBench from emudesk.inf, like test-hd.img does
 # for the regression tests.
@@ -2353,7 +2353,7 @@ obj/pie_probe.o: tests/pie_load/pie_probe.c $(AUTOCONF_H) | obj
 
 ifdef ARCH_X86_64
 # x32: the same ELF shape as the other x32 programs, but ET_DYN.  Absolute
-# 32-bit references (libcmini is built -fno-pie) become text relocations.
+# 32-bit references (pt/libc is built -fno-pie) become text relocations.
 TEST_PIE_LDFLAGS = -Wl,-pie -Wl,--no-dynamic-linker -Wl,-z,notext \
                    -Wl,--build-id=none -Wl,-m,elf32_x86_64 \
                    -Wl,-z,max-page-size=0x1000 -Wl,-z,noseparate-code -Wl,-e_start
@@ -2367,10 +2367,10 @@ ifdef ARCH_M68K
 # probe.
 pieprobe.tos: $(TEST_M68K_ELF_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld -m m68kelf -pie --no-dynamic-linker -e _start \
-	  $(TEST_M68K_ELF_STARTUP) obj/pie_probe.o -L$(dir $(LIBCMINI_LIB)) -lcmini -o $@
+	  $(TEST_M68K_ELF_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB) -o $@
 else
 pieprobe.tos: $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_PIE_LDFLAGS) $(TEST_STARTUP) obj/pie_probe.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_PIE_LDFLAGS) $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 endif
 
 TEST_PIE_FILES = pieprobe.tos
@@ -2394,7 +2394,7 @@ obj/shared_vm_probe.o: tests/shared_vm/shared_vm_probe.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 SHVMPRB.TOS: $(TEST_STARTUP) obj/shared_vm_probe.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/shared_vm_probe.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/shared_vm_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 
 TEST_SHARED_VM_FILES = SHVMPRB.TOS
 TOCLEAN += SHVMPRB.TOS
@@ -2465,20 +2465,20 @@ ifdef ARCH_M68K
 relocprobe-unpacked.tos: $(TEST_M68K_ELF_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld -m m68kelf -pie --no-dynamic-linker -e _start \
 	  $(TEST_M68K_ELF_STARTUP) obj/reloc_probe.o \
-	  -L$(dir $(LIBCMINI_LIB)) -lcmini -L$(TEST_LIBGCC_DIR) -lgcc -o $@
+	  $(LIBCMINI_LIB) -L$(TEST_LIBGCC_DIR) -lgcc -o $@
 else
 relocprobe-unpacked.tos: $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_PTOS_RELOC_LDFLAGS) $(TEST_STARTUP) obj/reloc_probe.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_PTOS_RELOC_LDFLAGS) $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 endif
 
 ifneq ($(ARCH_ARM)$(ARCH_X86_64),)
 relocprobe2-unpacked.tos: $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_PTOS_RELOC_LDFLAGS2) $(TEST_STARTUP) obj/reloc_probe.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_PTOS_RELOC_LDFLAGS2) $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 else
 relocprobe2-unpacked.tos: $(TEST_M68K_ELF_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld $(if $(BUILD_TOOLCHAIN_PTOS),-m m68kmintelf) --oformat=elf32-m68k -q -Ttext=0x10000 -Tdata=0x20000 -Tbss=0x30000 -e _start \
 	  $(TEST_M68K_ELF_STARTUP) obj/reloc_probe.o \
-	  -L$(dir $(LIBCMINI_LIB)) -lcmini -L$(TEST_LIBGCC_DIR) -lgcc -o $@
+	  $(LIBCMINI_LIB) -L$(TEST_LIBGCC_DIR) -lgcc -o $@
 endif
 
 # --strip-shdr: no SHT_REL fallback must be reachable, so this test can
@@ -2501,7 +2501,7 @@ ifdef CONF_WITH_MULTITHREADING
 obj/group_child.o: tests/pclone/group_child.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 GROUPCH.TOS: $(TEST_STARTUP) obj/group_child.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/group_child.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/group_child.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 TEST_GROUP_FILES = GROUPCH.TOS
 endif
 
@@ -2511,7 +2511,7 @@ ifneq ($(filter nested_exec,$(TEST_SUITES)),)
 obj/nested_child.o: tests/nested_exec/nested_child.c tests/nested_exec/nested_query.h $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 NESTCH.TOS: $(TEST_STARTUP) obj/nested_child.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/nested_child.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/nested_child.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 TEST_NESTED_FILES = NESTCH.TOS
 endif
 
@@ -2521,7 +2521,7 @@ obj/global_$(1).o: tests/global_scheduler/boot.c $$(AUTOCONF_H) | obj
 	$$(TEST_CC) $$(TEST_CFLAGS) -DGLOBAL_ROLE=$(2) $$(DEPFLAGS) -c $$< -o $$@
 $(3): $$(TEST_STARTUP) obj/global_$(1).o $$(LIBCMINI_LIB)
 	@mkdir -p $$(dir $$@)
-	$$(TEST_LD) $$(TEST_LDFLAGS) $$(TEST_STARTUP) obj/global_$(1).o -L$$(dir $$(LIBCMINI_LIB)) -lcmini $$(TEST_LIBS) -o $$@
+	$$(TEST_LD) $$(TEST_LDFLAGS) $$(TEST_STARTUP) obj/global_$(1).o $$(LIBCMINI_LIB) $$(TEST_LIBS) -o $$@
 endef
 $(eval $(call global-prog,child,0,GLOBALCH.TOS))
 $(eval $(call global-prog,source,1,GLBSRC.TOS))
@@ -2538,7 +2538,7 @@ ifneq ($(filter y,$(CONF_WITH_MULTITHREADING) $(CONF_WITH_EXIT_HANDOFF_TEST)),)
 obj/first_anchor.o: tests/first_anchor/first.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 FIRST.TOS: $(TEST_STARTUP) obj/first_anchor.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/first_anchor.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/first_anchor.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 TEST_GLOBAL_FILES += FIRST.TOS
 TEST_GLOBAL_BUILD += FIRST.TOS
 endif
@@ -2548,7 +2548,7 @@ ifdef CONF_WITH_PROCESS_EXEC_DISPATCH
 obj/process_transport_child.o: tests/process_transport/child.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 PROCXIT.TOS: $(TEST_STARTUP) obj/process_transport_child.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/process_transport_child.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/process_transport_child.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 TEST_PROCESS_EXEC_FILES = PROCXIT.TOS
 endif
 
@@ -2645,7 +2645,7 @@ obj/arm_acc_probe.o: tests/arm_acc_probe.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 ACCPROBE.ACC: $(LIBCMINI_CRT0) obj/arm_acc_probe.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(LIBCMINI_CRT0) obj/arm_acc_probe.o -L$(dir $(LIBCMINI_LIB)) -lcmini $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_LDFLAGS) $(LIBCMINI_CRT0) obj/arm_acc_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 
 .PHONY: arm-acc-probe
 arm-acc-probe: ACCPROBE.ACC
@@ -2664,7 +2664,7 @@ endif
 # included for those goals and CONF_WITH_REGRESSION_TESTS reads as unset
 # regardless of .config -- anything gated on it here would silently never
 # run under "make clean", leaving runtests.tos/tests/run_tests.c and
-# lib/libcmini/build/ behind.
+# lib/pt-libc/build/ behind.
 TOCLEAN += runvec.tos pwroffv.tos rebootv.tos coldbtv.tos haltv.tos cliargs.tos
 TOCLEAN += tests/run_tests.c runtests.tos poweroff.tos reboot.tos coldboot.tos \
            runvec.tos pwroffv.tos rebootv.tos coldbtv.tos haltv.tos \
@@ -2672,10 +2672,10 @@ TOCLEAN += tests/run_tests.c runtests.tos poweroff.tos reboot.tos coldboot.tos \
            relocprobe-unpacked.tos PTRELOC.TOS \
            relocprobe2-unpacked.tos PTRELOC2.TOS \
            test-hd.img FIRST.TOS ACCPROBE.ACC pbench.prg pbench-hd.img
-TOCLEAN_POST += libcmini-clean
+TOCLEAN_POST += pt-libc-clean
 
-.PHONY: libcmini-clean
-libcmini-clean:
+.PHONY: pt-libc-clean
+pt-libc-clean:
 	-@$(LIBCMINI_MAKE) clean 2>/dev/null || true
 
 #

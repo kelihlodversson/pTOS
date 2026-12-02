@@ -29,11 +29,11 @@
 #include <mint/mintbind.h>     /* Ssystem() */
 
 /*
- * Not in libcmini's <mint/mintbind.h>: it only lists the modes that are
+ * Not in pt/libc's <mint/mintbind.h>: it only lists the modes that are
  * part of MiNT's documented Ssystem() protocol, and this one
  * deliberately isn't (see bdos/ssystem.h). Mirrors bdos/ssystem.h's
  * struct console_dim -- not shared via a header since this is
- * userland/libcmini code, not kernel code (same as
+ * userland/pt/libc code, not kernel code (same as
  * tests/console_dim/console_dim.c).
  */
 #define S_CONSOLE_DIM ((short)0xfffe)

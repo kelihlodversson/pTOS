@@ -1,5 +1,5 @@
 /*
- * Standard ELF client startup and normal exit, separate from legacy libcmini.
+ * Standard ELF client startup and normal exit, separate from legacy pt/libc.
  * Copyright (C) 2026 The pTOS development team.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */

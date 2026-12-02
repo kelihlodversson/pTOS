@@ -16,7 +16,7 @@ actual boot-verification commands.
 
 ```sh
 git worktree add /tmp/ptos-master-baseline master
-cd /tmp/ptos-master-baseline && git submodule update --init   # lib/libcmini, needed for regression tests
+cd /tmp/ptos-master-baseline && git submodule update --init   # lib/pt-libc, needed for regression tests
 make rpi2_defconfig && make
 ```
 

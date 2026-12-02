@@ -5,7 +5,7 @@
 # of desk/build.mk's desk-prog-y, compiled here (in obj/desk/) with the
 # flags of the kernel, and linked as an ordinary program: ELF on ARM, PRG
 # or ELF on m68k, like the test programs (see the top level Makefile) --
-# but without libcmini, whose headers and calling conventions the desktop
+# but without pt/libc, whose headers and calling conventions the desktop
 # does not use, with a startup (deskstart.S) and runtime (deskrt.c) of
 # its own.
 #

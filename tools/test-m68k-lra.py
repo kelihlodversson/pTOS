@@ -171,14 +171,14 @@ esac
     def test_subbuild_compile_commands_and_allocator_identity(self):
         self.compiler()
         (self.bin / "arm-unknown-ptos-elf-gcc").symlink_to("m68k-unknown-ptos-prgelf-gcc")
-        # Run real sub-make rules against isolated source copies. libcmini's
+        # Run real sub-make rules against isolated source copies. pt/libc's
         # Makefile creates directories even on a dry run; leave checkouts alone.
-        mini = self.work / "lib" / "libcmini"
+        mini = self.work / "lib" / "pt-libc"
         cli = self.work / "cli"
-        shutil.copytree(ROOT / "lib/libcmini", mini,
+        shutil.copytree(ROOT / "lib/pt-libc", mini,
                         ignore=shutil.ignore_patterns(".git", ".config", "obj", "build"))
         shutil.copytree(ROOT / "cli", cli,
-                        ignore=shutil.ignore_patterns("*.o", ".arch-*", "libcmini-build-*"))
+                        ignore=shutil.ignore_patterns("*.o", ".arch-*", "pt-libc-build-*"))
         shutil.copy(ROOT / "version.mk", self.work)
         config_file = self.work / ".config"
         auto = self.work / "auto.conf"
@@ -244,7 +244,7 @@ esac
                 self.assertEqual(*identities)
 
         # A direct standalone build also gets the option, and changes both
-        # object identity and its private libcmini directory when toggled.
+        # object identity and its private pt/libc directory when toggled.
         configure_libcmini("mintelf_defconfig")
         cli_probe = self.work / "cli-probe.mk"
         cli_probe.write_text("lra-cli-probe:\n"

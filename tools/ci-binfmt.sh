@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build a kernel and ordinary native interpreter fixtures, then boot-test #944.
-# Like ci-regression.sh, this changes the ignored kernel/libcmini configuration.
+# Like ci-regression.sh, this changes the ignored kernel/pt/libc configuration.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 arch=${1:?usage: tools/ci-binfmt.sh arm|x32|m68k}
@@ -50,14 +50,14 @@ if grep -qx '#define CONF_WITH_PROCESS_EXEC 1' obj/autoconf.h; then
     process_directory=-DPROCESS_DIRECTORY_TEST
 fi
 build=$PWD/obj/binfmt/$arch$suffix
-libc=$build/libcmini
+libc=$build/pt-libc
 mkdir -p "$build"
 rm -rf "$libc"
-make -C lib/libcmini BUILDDIR="$libc" CROSSPREFIX="$prefix" "$libc_config"
+make -C lib/pt-libc BUILDDIR="$libc" CROSSPREFIX="$prefix" "$libc_config"
 common='-fno-pie -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables'
-make -C lib/libcmini BUILDDIR="$libc" CROSSPREFIX="$prefix" ONLY_68K=y dirs
-make -C lib/libcmini BUILDDIR="$libc" CROSSPREFIX="$prefix" ONLY_68K=y \
-    ARCH_CFLAGS="$flags $common" -j4 "$libc/./libcmini.a" "$libc/./objs/$startup.o"
+make -C lib/pt-libc BUILDDIR="$libc" CROSSPREFIX="$prefix" ONLY_68K=y dirs
+make -C lib/pt-libc BUILDDIR="$libc" CROSSPREFIX="$prefix" ONLY_68K=y \
+    ARCH_CFLAGS="$flags $common" -j4 "$libc/./libc.a" "$libc/./objs/$startup.o"
 includes=$(${prefix}gcc -print-file-name=include)
 for fixture in driver interpreter; do
     link='-Wl,--emit-relocs,--build-id=none'
@@ -70,19 +70,19 @@ for fixture in driver interpreter; do
         # The boot shell still uses legacy Pexec on non-MMU m68k.
         fixture_startup=crt0
         link='-mmintelf -Wl,-e_start'
-        make -C lib/libcmini BUILDDIR="$libc" CROSSPREFIX="$prefix" ONLY_68K=y \
+        make -C lib/pt-libc BUILDDIR="$libc" CROSSPREFIX="$prefix" ONLY_68K=y \
             ARCH_CFLAGS="$flags $common" "$libc/./objs/crt0.o"
     fi
     ${prefix}gcc $flags $common $vector_args $process_directory -std=gnu90 -Os -Wall -Wextra -Werror \
         -Wdeclaration-after-statement -ffreestanding -fno-builtin -nostdinc \
-        -isystem lib/libcmini/include -isystem "$includes" \
+        -isystem lib/pt-libc/include -isystem "$includes" \
         -nostdlib -static -no-pie $link "$libc/objs/$fixture_startup.o" \
-        "tests/binfmt/fixtures/$fixture.c" "$libc/libcmini.a" $libs -o "$build/$fixture.tos"
+        "tests/binfmt/fixtures/$fixture.c" "$libc/libc.a" $libs -o "$build/$fixture.tos"
 done
 if [ "$arch:$layout" = m68k:shared ]; then
     ${prefix}gcc $flags $common -std=gnu90 -Os -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -isystem lib/libcmini/include \
+        -ffreestanding -fno-builtin -isystem lib/pt-libc/include \
         -nostdlib -static -no-pie -mmintelf -Wl,-e_start "$libc/objs/crt0.o" \
-        tests/ldso_runtime/pexecve_prg.c "$libc/libcmini.a" $libs -o "$build/vectors.tos"
+        tests/ldso_runtime/pexecve_prg.c "$libc/libc.a" $libs -o "$build/vectors.tos"
 fi
 python3 tools/run-binfmt-tests.py "$arch" "$build"

@@ -815,7 +815,7 @@ What is shared by both architectures:
     (blkdev_rwabs()), as DMA wants physical addresses.
   - A program in ELF finds its stack private and far from its TPA (the stack top
     is 0x80000000 - 8): libcmini's startup keeps a stack that is not in the TPA
-    and does not shrink it (lib/libcmini, crt0 and main.c); a classic PRG on the
+    and does not shrink it (lib/pt-libc, crt0 and main.c); a classic PRG on the
     68k is started the TOS way, below.  EmuCON for such a
     kernel is built with CLI_SSYSTEM=1 (cli/Makefile): it asks Ssystem() for
     what it read from the system variables and the cookie jar.  A program must

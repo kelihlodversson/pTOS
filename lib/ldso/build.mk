@@ -226,11 +226,11 @@ all: obj/ldso/test/runtime-fixtures.stamp
 endif
 
 ifdef ARCH_X86_64
-# Separate dynamic CRT/client subset. Reuse libcmini environment handling and
+# Separate dynamic CRT/client subset. Reuse pt/libc environment handling and
 # pTOS utilities without changing the legacy CRT or claiming a complete libc.
 LDSO_CLIENT_CFLAGS = $(LDSO_CFLAGS) -fno-builtin -Ilib/ldso/client \
-                     -Ilib/libcmini/include -Ilib/libcmini/sources
-LDSO_CLIENT_MINI = lib/libcmini/sources/getenv.c
+                     -Ilib/pt-libc/include -Ilib/pt-libc/sources
+LDSO_CLIENT_MINI = lib/pt-libc/sources/getenv.c
 LDSO_UTIL_CFLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
                   -Iinclude -Iobj -Iutil
 obj/ldso/sharedutil.o: lib/ldso/client/sharedutil.c util/string.c $(AUTOCONF_H)

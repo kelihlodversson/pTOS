@@ -451,12 +451,12 @@ nothing is.  On Hatari, the ROM images boot from a disk given with `--acsi`
 ### Running the regression test suite (`make test-hd`)
 
 The regression test harness (`CONF_WITH_REGRESSION_TESTS`) is enabled by
-default. It builds against libcmini (submodule at `lib/libcmini`), producing a
+default. It builds against pt/libc (submodule at `lib/pt-libc`), producing a
 standalone `runtests.tos` that is packaged into a raw HD image (`test-hd.img`,
 MBR + FAT16 via `tools/mkhdisk.sh`) together with `emudesk.inf`. The
 `emudesk.inf` autorun line (`#Z 00 C:\RUNTESTS.TOS@`) is meant to launch the
 harness on boot, which runs every test suite in `tests/<name>/<name>.c` and
-prints results via libcmini's `Cconws()`.
+prints results via pt/libc's `Cconws()`.
 
 Build the HD image (requires the normal kernel build first):
 
@@ -730,7 +730,7 @@ afterward.
 ### x86-64 regression tests
 
 With the x86-64 configuration, `runtests.tos` and the probe programs are built
-as x32 programs (libcmini's `ptos_x86_64_defconfig`, the same compiler and
+as x32 programs (pt/libc's `ptos_x86_64_defconfig`, the same compiler and
 flags as `x32hello.elf`; `ptos_reloc_load` runs too, with the probes packed by
 `ptos-elf-pack`). Copy `make test-dir`'s
 contents into the ESP directory next to `EFI/BOOT/BOOTX64.EFI`, boot, and type

@@ -40,7 +40,7 @@ m68k-elf toolchain choices remain available in the Toolchain menu.
 The same menu has a separate BUILD_M68K_LRA option for GCC's -mlra allocator.
 It defaults on with an installed standard pTOS m68k GCC 16 or newer that
 accepts the flag, and off otherwise. Nonstandard prefix overrides can opt
-in manually. The flag applies to m68k kernel, libcmini, programs and LTO
+in manually. The flag applies to m68k kernel, pt/libc, programs and LTO
 links; prebuilt SDK libraries retain their original allocator. Clean before
 rebuilding after changing it.
 
@@ -72,7 +72,7 @@ You will also need:
         pip3 install kconfiglib
   * The git submodules, for the configurations that use them:
         git submodule update --init
-    lib/libcmini is used by the regression tests and EmuCON, lib/freetype
+    lib/pt-libc is used by the regression tests and EmuCON, lib/freetype
     by the scalable fonts (see below).
 
 
@@ -231,7 +231,7 @@ SpeedoGDOS has it, and not a font's own glyph index, so that what it
 answers is drawn in mode 0 as the character asked about.  Only VDI text is
 Unicode: the AES, the desktop and file names stay 8-bit.
 tests/include/vdi_speedo.h has bindings for these calls, with gemlib's
-names, for programs built against libcmini.
+names, for programs built against pt/libc.
 
 
 Available configurations

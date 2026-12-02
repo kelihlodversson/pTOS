@@ -1,8 +1,8 @@
 /*
  * mint/osbind.h - system call bindings for the x32 (ring 3) EmuCON
  *
- * Stands in for libcmini's <mint/osbind.h> (see cli/Makefile) for the one
- * userland build that has no libcmini yet: the built-in EmuCON the x86-64
+ * Stands in for pt/libc's <mint/osbind.h> (see cli/Makefile) for the one
+ * userland build that has no pt/libc yet: the built-in EmuCON the x86-64
  * port runs in ring 3 (#398).  Every call is a `syscall` with the register
  * convention of bios/arch/x86_64/trap.h:
  *

@@ -497,7 +497,7 @@ config CONF_WITH_ELF_SHARED
 	  handoff and a private argc/argv/envp/auxv stack are implemented and tested.
 	  Eager x32 relocation and dependency discovery are available in the core.
 	  DSO pages use retained file-backed private mappings and write-fault COW.
-	  A complete shared libcmini and advanced ELF features remain separate.
+	  A complete shared pt/libc and advanced ELF features remain separate.
 	  The core is built separately from the kernel, in obj/ldso/.
 
 config CONF_WITH_ELF_VECTOR_ENTRY_TEST

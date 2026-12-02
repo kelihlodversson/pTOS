@@ -32,7 +32,7 @@
 /*
  * _coma_start / the GEMDOS-BIOS-XBIOS trap wrappers below are only used
  * by the ROM build's own built-in-EmuCON entry convention. The standalone
- * build (emucon2.tos) links against libcmini instead, whose own crt0
+ * build (emucon2.tos) links against pt/libc instead, whose own crt0
  * provides _start and whose <mint/osbind.h> provides every GEMDOS/BIOS/
  * XBIOS call cmd.h needs directly -- see cmd.h and ../cli/Makefile.
  */

@@ -21,9 +21,9 @@ arch/<arch>/image_abi.c.
 bdos/elfinterp.c opens the named interpreter, and lib/ldso/startup.c constructs
 the private initial stack. lib/ldso/runtime.c loads dependencies, binds all
 objects eagerly, seals permissions and runs constructors/finalizers.
-A separate dynamic CRT and shared client helper reuse libcmini environment
+A separate dynamic CRT and shared client helper reuse pt/libc environment
 handling and pTOS string/memory/formatting utilities. File-backed MAP_PRIVATE shares clean DSO pages and makes relocation/data
-writes private through COW. A complete shared libcmini remains to be implemented.
+writes private through COW. A complete shared pt/libc remains to be implemented.
 
 Lazy private anonymous mapping services are implemented separately as Mmap,
 Munmap and Mprot, under CONF_WITH_MMAP (see doc/mmap.txt). The linker feature
@@ -528,7 +528,7 @@ Dynamic CRT and client helper
 -----------------------------
 
 obj/ldso/dyncrt.o is a separate standard-ELF startup object; do not combine it
-with libcmini's existing crt0/minicrt0, which expect a legacy basepage entry.
+with pt/libc's existing crt0/minicrt0, which expect a legacy basepage entry.
 Link dyncrt.o first. Its preinitializer reads AT_PTOS_ENTRY_TYPE (0x5006)
 and sets _app before application initializers. The same object serves
 programs and accessories. dynacccrt.o is a compatibility name for dyncrt.o.
@@ -537,13 +537,13 @@ __ptos_start in libptos.so. The helper calls ordinary
 main(int argc, char **argv, char **envp), then exit(main_result).
 
 Install obj/ldso/libptos.so in the same GEMSYS\LIB\X32 directory as LD.SO.
-It is an initial client-helper subset, not a complete shared libcmini. It
-compiles libcmini's strlen, strcmp, strncmp and getenv directly from the pinned
-submodule as PIC; legacy libcmini source/startup/build behavior is unchanged.
+It is an initial client-helper subset, not a complete shared pt/libc. It
+compiles pt/libc's strlen, strcmp, strncmp and getenv directly from the pinned
+submodule as PIC; legacy pt/libc source/startup/build behavior is unchanged.
 The helper supplies environ, ptos_basepage, ptos_write, atexit, exit and _Exit;
 lib/ldso/client/ptos.h declares the additional interface. ptos_write returns
 Fwrite's byte count or negative GEMDOS error, without errno translation.
-Other libcmini APIs, including allocation and stdio, are not supplied here.
+Other pt/libc APIs, including allocation and stdio, are not supplied here.
 
 Its DT_INIT establishes environ and the basepage from startup vectors before
 dependent library constructors. Main-executable PREINIT_ARRAY still runs first;
@@ -559,14 +559,14 @@ thread-local state, exception unwinding or buffered-stream cleanup.
 For example, build an application using the subset with an x32 toolchain:
 
     gcc -mx32 -fPIC -fno-builtin -nostdlib -no-pie \
-        -Ilib/ldso/client -Ilib/libcmini/include \
+        -Ilib/ldso/client -Ilib/pt-libc/include \
         -Wl,--hash-style=sysv,-z,now,-e,_start \
         -Wl,--dynamic-linker,/GEMSYS/LIB/X32/LD.SO \
         obj/ldso/dyncrt.o app.c -Lobj/ldso -lptos -o app.elf
 
 Use -pie in place of -no-pie for PIE. Compile all additional client DSOs as PIC,
 with SysV hashing, a strict 8.3 SONAME, and explicit DT_NEEDED dependencies.
-Do not link the static libcmini archive alongside the client helper: duplicate
+Do not link the static pt/libc archive alongside the client helper: duplicate
 runtime globals and exit implementations would create inconsistent state.
 The boot probe uses a separate libuse.so and independently compiled main,
 checks getenv in a dependency constructor, main arguments, 32-handler capacity,
@@ -596,8 +596,8 @@ Implementation and validation milestones
    under QEMU, including executable symbol interposition.
 5. Preinitializers, constructors, finalizers and the RDX callback are tested.
    A separate reusable dynamic CRT and shared client-helper component run
-   ET_EXEC/PIE C programs using libcmini string/environment functions.
-   Remaining: complete shared libcmini and its broader runtime services.
+   ET_EXEC/PIE C programs using pt/libc string/environment functions.
+   Remaining: complete shared pt/libc and its broader runtime services.
 6. Reference-counted clean file-page sharing, COW, two-process isolation, W^X
    and permission-fault probes are implemented, plus corrupted ELF, missing libraries/symbols,
    cycles, invalid relocations, rollback and repeated-load leak tests in CI.
@@ -654,7 +654,7 @@ startup/exit and the initial C client subset. Their clean pages can be shared
 between desktop and console processes; mutable formatting/runtime state is
 private through COW. Desktop-specific code and the AES/VDI client archives,
 and console-specific code and its arena allocator, remain in the executables.
-This is not the complete shared libcmini tracked by #673/libcmini#21.
+This is not the complete shared pt/libc tracked by #673/libcmini#21.
 
 make stages LD.SO and LIBPTOS.SO under obj/ldso/runtime/GEMSYS/LIB/X32.
 Install that GEMSYS tree on the boot drive beside EMUCON.TOS/EMUDESK.PRG;

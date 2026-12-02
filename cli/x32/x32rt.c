@@ -1,8 +1,8 @@
 /*
  * x32rt.c - run-time support for the x32 (ring 3) EmuCON
  *
- * What libcmini gives the m68k and ARM builds, for the one program that
- * has no libcmini yet: the process entry, the basepage pointer, a few
+ * What pt/libc gives the m68k and ARM builds, for the one program that
+ * has no pt/libc yet: the process entry, the basepage pointer, a few
  * string functions and a small heap.  The rest of the C library EmuCON
  * needs (strcpy(), sprintf(), ...) is util/string.c and util/doprintf.c,
  * built for x32 as well.
