@@ -100,7 +100,7 @@
 /*
  * system calls
  *
- * The standalone build (emucon2.tos) is linked against libcmini, whose
+ * The standalone build (emucon2.tos) is linked against pt/libc, whose
  * <mint/osbind.h> already provides every GEMDOS/BIOS/XBIOS call below
  * under these exact names -- no local trap wrappers needed. The ROM
  * build uses the shared portable dispatchers that already work on both
@@ -115,7 +115,7 @@
 /* EmuTOS/pTOS extends the standard 3-argument XBIOS Setscreen (opcode 5)
  * with a 4th word argument that sets the font height in the same call
  * (see xbios_v_llww() in include/xbiosbind.h, used by the ROM build
- * below); libcmini's <mint/osbind.h> only knows the standard,
+ * below); pt/libc's <mint/osbind.h> only knows the standard,
  * 3-argument form. */
 #undef Setscreen
 #define Setscreen(lscrn,pscrn,rez,height) \
@@ -262,7 +262,7 @@ static __inline__ long cli_supexec_(long a)
 #define _VDO_ST         0x00000000L     /* ST */
 #define _VDO_TT         0x00020000L     /* TT */
 #define _VDO_VIDEL      0x00030000L     /* Falcon videl */
-/* libcmini's <mint/ostruct.h> has these too, with the values of the screen
+/* pt/libc's <mint/ostruct.h> has these too, with the values of the screen
  * mode word; the ones here are those of Getrez() */
 #undef ST_LOW
 #undef ST_MEDIUM

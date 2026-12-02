@@ -4,7 +4,7 @@
 #include "test.h"
 #include "../../include/pclone.h"
 #include "../../include/threadcalls.h"
-#include <mint/osbind.h>
+#include "gemdos_search.h"
 #include <mint/mintbind.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -269,14 +269,14 @@ static void test_public_fork(void)
     if(fd<0) return;
     ptest_assert_msg(Fwrite((short)fd,1,"A")==1,"parent writes before Pfork");
     /* An open directory search on the inherited DTA (#984). */
-    ptest_assert_msg(Fsfirst("*.TOS",0)==0,"parent starts a directory search before Pfork");
+    ptest_assert_msg(gemdos_fsfirst("*.TOS",0)==0,"parent starts a directory search before Pfork");
     pid=Pfork();
     if(pid==0) {
         int bad=Pgetppid()!=parent || Pgetpid()==parent || (void *)Fgetdta()!=dta ||
                 local!=0x5a5a1234UL;
         local=0;
         if(Fwrite((short)fd,1,"B")!=1 || Fclose((short)fd)) bad=1;
-        if(Fsnext()!=0) bad=1; /* continues the inherited search */
+        if(gemdos_fsnext()!=0) bad=1; /* continues the inherited search */
         Pterm(bad?74:73);
         for(;;) { }
     }
@@ -287,7 +287,7 @@ static void test_public_fork(void)
                          "Pfork child inherits the descriptor, directory, DTA, search and parent");
         ptest_assert_msg(Pwaitpid(pid,1,0)<0,"Pfork child reaped once");
         ptest_assert_msg(local==0x5a5a1234UL,"Pfork child's private writes do not reach the parent");
-        ptest_assert_msg(Fsnext()==0,"parent's own search continues independently of the child's");
+        ptest_assert_msg(gemdos_fsnext()==0,"parent's own search continues independently of the child's");
     }
     ptest_assert_msg(Fwrite((short)fd,1,"C")==1,"parent descriptor survives the child's close");
     ptest_assert_msg(Fclose((short)fd)==0,"parent closes its own binding");
@@ -304,7 +304,7 @@ static void test_public_fork(void)
     if(pid==0) {
         /* Give an incorrectly runnable parent a chance to create the gate. */
         (void)Syield();
-        if(Fsfirst("C:\\FORKGO.TMP",0)==0) Pterm(77);
+        if(gemdos_fsfirst("C:\\FORKGO.TMP",0)==0) Pterm(77);
 #if defined(TEST_WITH_FORK_RETURN_TEST) && defined(TEST_WITH_PRIVATE_CLONE_TEST)
         if(pclone_trap(0,0x895ffffdUL)!=1) Pterm(77);
 #endif
@@ -338,7 +338,7 @@ int main(int argc, char **argv)
 #if defined(TEST_WITH_EXEC_REPLACE)
     if(test_entry_argument(argc, argv)[0] == 'W') {
         /* The image a Pvfork child replaced itself with. */
-        while(Fsfirst("C:\\FORKGO.TMP",0)) (void)Syield();
+        while(gemdos_fsfirst("C:\\FORKGO.TMP",0)) (void)Syield();
         Pterm(76);
     }
 #endif

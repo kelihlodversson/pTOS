@@ -24,11 +24,11 @@ static void search_entry(void *argument)
         if(Pgetppid()!=0) { (void)Pterm(85);return; }
     }
     if((_DTA *)Fgetdta()!=search_a) bad=1;
-    if(Fsnext() || strcmp(search_a->dta_name,search_second)) bad=2;
-    if(Fsnext() || strcmp(search_a->dta_name,search_third) || Fsnext()!=-49L) bad=3;
+    if(gemdos_fsnext() || strcmp(search_a->dta_name,search_second)) bad=2;
+    if(gemdos_fsnext() || strcmp(search_a->dta_name,search_third) || gemdos_fsnext()!=-49L) bad=3;
     (void)Fsetdta(search_b);
-    if(Fsnext() || strcmp(search_b->dta_name,search_second) ||
-       Fsnext() || strcmp(search_b->dta_name,search_third) || Fsnext()!=-49L) bad=4;
+    if(gemdos_fsnext() || strcmp(search_b->dta_name,search_second) ||
+       gemdos_fsnext() || strcmp(search_b->dta_name,search_third) || gemdos_fsnext()!=-49L) bad=4;
     if(search_orphan==2) {
         if(Fwrite(search_marker,1,bad?"F":"P")!=1 || Fclose(search_marker)) bad=5;
         conws(bad?"native source-first private search: FAIL\r\n":"native source-first private search: PASS\r\n");
@@ -61,12 +61,12 @@ static void test_process_search(void)
             /* A header crossing two private pages must split COW at both. */
             search_a=mode<2?(_DTA *)((((unsigned long)storage+4095UL)&~4095UL)+4096-16):
                      mode<4?original:&stack_dta;
-            (void)Fsetdta(search_a);ptest_assert_msg(!Fsfirst(pattern,0),"start original logical DTA search");
+            (void)Fsetdta(search_a);ptest_assert_msg(!gemdos_fsfirst(pattern,0),"start original logical DTA search");
             strcpy(search_first,search_a->dta_name);
-            (void)Fsetdta(search_b);ptest_assert_msg(!Fsfirst(pattern,0) && !Fsnext(),"measure provider search order");
+            (void)Fsetdta(search_b);ptest_assert_msg(!gemdos_fsfirst(pattern,0) && !gemdos_fsnext(),"measure provider search order");
             strcpy(search_second,search_b->dta_name);
-            ptest_assert_msg(!Fsnext(),"third search result");strcpy(search_third,search_b->dta_name);
-            ptest_assert_msg(Fsnext()==-49L && !Fsfirst(pattern,0),"restart second independently owned DTA");
+            ptest_assert_msg(!gemdos_fsnext(),"third search result");strcpy(search_third,search_b->dta_name);
+            ptest_assert_msg(gemdos_fsnext()==-49L && !gemdos_fsfirst(pattern,0),"restart second independently owned DTA");
             (void)Fsetdta(search_a);files_counts(prepared);
             for(stage=1;stage<=9;stage++) {
                 unsigned long injection=FILES_CLONE_TAG+(stage<=4?0x200+stage:0x300+stage-4);
@@ -81,8 +81,8 @@ static void test_process_search(void)
                     status=Pwaitpid(child,0,0);
                     ptest_assert_msg((status>>16)==child && (status&65535)==83,"child-first continuation and cleanup");
                 }
-                ptest_assert_msg(!Fsnext() && !strcmp(search_a->dta_name,search_second) &&
-                                 !Fsnext() && !strcmp(search_a->dta_name,search_third) && Fsnext()==-49L,
+                ptest_assert_msg(!gemdos_fsnext() && !strcmp(search_a->dta_name,search_second) &&
+                                 !gemdos_fsnext() && !strcmp(search_a->dta_name,search_third) && gemdos_fsnext()==-49L,
                                  "parent independently advances its captured position");
                 if(!(mode&1)) {
                     status=Pwaitpid(child,0,0);
@@ -90,7 +90,7 @@ static void test_process_search(void)
                 }
                 ptest_assert_msg(!strcmp(search_b->dta_name,search_first),"child DTA writes leave parent COW bytes intact");
             }
-            (void)Fsetdta(search_b);while(Fsnext()==0) { }
+            (void)Fsetdta(search_b);while(gemdos_fsnext()==0) { }
             (void)Fsetdta(original);
             files_compare(before,"private search snapshot restores exact PROCESS/SFT baseline");
         }
@@ -102,8 +102,8 @@ static void test_process_search(void)
             ptest_assert_msg(search_marker>=0,"source-first completion marker");
             if(search_marker>=0) {
                 search_a=original;(void)Fsetdta(search_a);
-                ptest_assert_msg(!Fsfirst(pattern,0),"source-first original DTA");
-                (void)Fsetdta(search_b);ptest_assert_msg(!Fsfirst(pattern,0),"source-first second DTA");
+                ptest_assert_msg(!gemdos_fsfirst(pattern,0),"source-first original DTA");
+                (void)Fsetdta(search_b);ptest_assert_msg(!gemdos_fsfirst(pattern,0),"source-first second DTA");
                 (void)Fsetdta(search_a);files_counts(expected);
                 search_orphan=1;child=pclone_trap(&args,0xc9840000UL|sizeof(args));search_orphan=0;
                 ptest_assert_msg(child>0,"publish source-first private worker");
@@ -116,10 +116,10 @@ static void test_process_search(void)
                         if(byte && !memcmp(expected,observed,sizeof(expected))) break;
                     }
                     ptest_assert_msg(byte=='P' && tries<5000,"orphan private descendant resumes searches and restores exact owners");
-                    ptest_assert_msg(!Fsnext() && !strcmp(search_a->dta_name,search_second),"original search survives both descendant exits");
+                    ptest_assert_msg(!gemdos_fsnext() && !strcmp(search_a->dta_name,search_second),"original search survives both descendant exits");
                 }
-                while(Fsnext()==0) { }
-                (void)Fsetdta(search_b);while(Fsnext()==0) { }
+                while(gemdos_fsnext()==0) { }
+                (void)Fsetdta(search_b);while(gemdos_fsnext()==0) { }
                 (void)Fsetdta(original);
                 ptest_assert_msg(!Fclose(search_marker) && !Fdelete(marker),"source-first marker exact cleanup");
                 files_compare(before,"source-first descendants restore exact PROCESS/SFT baseline");

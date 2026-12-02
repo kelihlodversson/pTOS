@@ -63,7 +63,7 @@ extern long trap1_pexec(short mode, const char *path, const char *tail,
  * bits and trap1(int, ...) would push every argument as a promoted
  * 32-bit int, corrupting calls that expect a word. These macros push
  * exactly the bytes GEMDOS expects regardless of int's width, modeled
- * on lib/libcmini's arch/m68k trap_1_* bindings.
+ * on lib/pt-libc's arch/m68k trap_1_* bindings.
  *
  * Contract, uniform across every trap1_<shape> below: callee-cleanup
  * (the "addq.l #N,sp" after the trap undoes this macro's own pushes;

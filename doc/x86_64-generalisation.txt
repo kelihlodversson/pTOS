@@ -157,7 +157,7 @@ cli/ and util/ to regenerate it).
    test it include config.h.
    Left: the per-arch trap stubs in biosbind.h/xbiosbind.h (`#ifdef
    __arm__` / `__x86_64__` with inline assembler each), which are real
-   architecture code and belong under arch/; lib/libcmini is a submodule.
+   architecture code and belong under arch/; lib/pt-libc is a submodule.
 
 Porting candidates (the audit of step 4 of #453)
 ------------------------------------------------

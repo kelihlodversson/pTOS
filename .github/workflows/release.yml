@@ -90,7 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # release-emucon (part of "make release") builds against the
-      # lib/libcmini submodule.
+      # lib/pt-libc submodule.
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -119,7 +119,7 @@ jobs:
       # the configurations with CONF_WITH_VDI_SCALABLE_FONTS build lib/freetype
       - uses: actions/checkout@v4
         with:
-          # the kernels' EmuCON (CONF_EXTERNAL_CLI) builds against libcmini
+          # the kernels' EmuCON (CONF_EXTERNAL_CLI) builds against pt/libc
           submodules: true
 
       - uses: ./.github/actions/setup-toolchain

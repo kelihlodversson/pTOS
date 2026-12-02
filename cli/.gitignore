@@ -1,6 +1,6 @@
 /*.o
 /*.tos
 /version.c
-/libcmini-build-*/
+/pt-libc-build-*/
 .arch-*
 /ml/

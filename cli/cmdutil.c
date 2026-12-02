@@ -18,7 +18,7 @@
 #include "doprintf.h"
 #ifdef STANDALONE_CONSOLE
 /* the ROM build's sprintf() comes from util/string.c; the standalone
-   build has no such thing and needs libcmini's real one instead */
+   build has no such thing and needs pt/libc's real one instead */
 #include <stdio.h>
 #endif
 
@@ -416,6 +416,6 @@ COOKIE *jar, *c;
 /*
  * strlen()/strcpy()/memcpy()/memset()/toupper()/strncasecmp() used to be
  * hand-rolled here (needed only because the standalone build was
- * -nostdlib); the standalone build now links against libcmini, whose
+ * -nostdlib); the standalone build now links against pt/libc, whose
  * <string.h>/<ctype.h> (included by cmd.h) provide all of them.
  */

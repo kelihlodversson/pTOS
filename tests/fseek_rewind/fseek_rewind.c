@@ -24,7 +24,7 @@
  */
 
 #include "test.h"
-#include <mint/osbind.h>
+#include "gemdos_search.h"
 #include <mint/mintbind.h>
 #include <string.h>
 
@@ -311,9 +311,9 @@ static void test_fat_directory_and_ofd(void)
             Fclose((short)standard);
 
         (void)Fsetdta(&entry);
-        ptest_assert_msg(Fattrib(file, 0, 0) == 0x20 && Fsfirst("C:*.TXT", 0) == 0 &&
+        ptest_assert_msg(Fattrib(file, 0, 0) == 0x20 && gemdos_fsfirst("C:*.TXT", 0) == 0 &&
                          entry.dta_size == 2 && !strcmp(entry.dta_name, "DATA.TXT") &&
-                         Fsnext() == -49L, "FAT attributes and directory entries stay visible");
+                         gemdos_fsnext() == -49L, "FAT attributes and directory entries stay visible");
         test_fat_directory_handle(directory);
         test_fat_volume_label();
 #ifdef TEST_WITH_FAT_XFS

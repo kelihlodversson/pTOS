@@ -113,7 +113,7 @@ static void final_program(const char *argument)
     EXEC200_TAIL t;
     exec200_verify("final", argument, &t);
     if (t.generation != 3) exec200_fail("final", "generation", (long)t.generation);
-    if (Fsnext() == 0) exec200_fail("final", "search survived the exec", 0);
+    if (gemdos_fsnext() == 0) exec200_fail("final", "search survived the exec", 0);
     if (Fclose((short)t.descriptor)) exec200_fail("final", "descriptor close", t.descriptor);
 #if defined(TEST_IS_PRG) && defined(TEST_WITH_ELF_LOADER)
     if (t.nested != 4)

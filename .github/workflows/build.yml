@@ -852,7 +852,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       # release-emucon (part of "make release") builds against the
-      # lib/libcmini submodule.
+      # lib/pt-libc submodule.
       - uses: actions/checkout@v4
         with:
           submodules: true

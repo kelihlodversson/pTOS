@@ -1,3 +1,4 @@
+#include "gemdos_search.h"
 #if defined(TEST_WITH_FPOLL_TIME64)
 #include "../xfs/event.h"
 
@@ -258,10 +259,10 @@ static void test_xfs_bridge(void)
                          "FreeMiNT callbacks run through the native bridge");
 
     (void)Fsetdta(&directory);
-    ptest_assert_msg(Fsfirst("R:\\FIXTURE\\*.TXT", 0) == 0 &&
+    ptest_assert_msg(gemdos_fsfirst("R:\\FIXTURE\\*.TXT", 0) == 0 &&
                      !strcmp(directory.dta_name, "DATA.TXT") &&
-                     Fsnext() == 0 && !strcmp(directory.dta_name, "NULL.TXT") &&
-                     Fsnext() == -49L, "XFS DIR and cookie lifetime through Fsfirst/Fsnext");
+                     gemdos_fsnext() == 0 && !strcmp(directory.dta_name, "NULL.TXT") &&
+                     gemdos_fsnext() == -49L, "XFS DIR and cookie lifetime through Fsfirst/Fsnext");
     (void)Fsetdta(saved);
 done:
     ptest_pass();

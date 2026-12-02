@@ -654,7 +654,7 @@ config BUILD_M68K_LRA
 		(CROSS_COMPILE = "" || CROSS_COMPILE = "m68k-unknown-ptos-prgelf-") && \
 		"$(shell,sh tools/check-m68k-lra.sh)" = "y"
 	help
-	  Pass -mlra to the compiler for m68k builds, including libcmini,
+	  Pass -mlra to the compiler for m68k builds, including pt/libc,
 	  test programs and links that generate code with LTO. LRA usually
 	  produces smaller ROM code than the old reload allocator.
 

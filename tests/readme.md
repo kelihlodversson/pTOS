@@ -21,13 +21,13 @@ make test-hd
 `make test-hd` produces two things:
 
 - `runtests.tos` — a standalone program linked against
-  [libcmini](https://github.com/KeliHlodversson/libcmini) (the `lib/libcmini`
+  [pt/libc](https://github.com/kelihlodversson/pt-libc) (the `lib/pt-libc`
   submodule), containing every enabled test suite.
 - `test-hd.img` — a raw disk image (MBR + FAT16, built by `tools/mkhdisk.sh`)
   carrying `runtests.tos`, `tests/emudesk.inf`, and `tests/destdata/TESTS/`
   (see [Packaged test data](#packaged-test-data) below).
 
-`lib/libcmini` is a git submodule. If it's missing, `make test-hd` fails
+`lib/pt-libc` is a git submodule. If it's missing, `make test-hd` fails
 with an actionable error — run `git submodule update --init` and retry.
 
 `make test-dir` collects the same files (`runtests.tos`, `emudesk.inf`, the
@@ -35,7 +35,7 @@ probe programs and `TESTS/`) into a plain `test-dir/` directory instead of
 an image. That needs neither `mkfs.fat` nor mtools, and lets QEMU's virtual
 FAT driver present the directory as the disk (see [Running](#running)).
 
-On x86-64 the programs are built as x32 programs (libcmini's
+On x86-64 the programs are built as x32 programs (pt/libc's
 `ptos_x86_64_defconfig`, with the compiler and flags of the other x32
 programs). There is no disk image target for x86-64: use `make test-dir`.
 
@@ -232,9 +232,9 @@ The full API is documented in `tests/test.h`. A suite should follow the
 above; `ptest_pass()` must always be reached exactly once per test (calling
 it is what finalizes and counts the result).
 
-Test code is userland, built against libcmini rather than the kernel's own
+Test code is userland, built against pt/libc rather than the kernel's own
 `portab.h` types (`ULONG`, `BOOL`, etc.) or `-mshort` conventions — use plain
-C types and libcmini's headers (`<mint/osbind.h>`
+C types and pt/libc's headers (`<mint/osbind.h>`
 for GEMDOS calls). It's cross-compiled for whichever architecture is
 currently configured (`ARCH_ARM`/`ARCH_M68K`/`ARCH_X86_64`), so avoid anything
 architecture-specific unless the test is deliberately targeted at one (see
