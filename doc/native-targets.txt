@@ -30,8 +30,9 @@ Boot media
 Copy the supplied EMUCON.TOS to the root of the boot drive, including when
 using an Atari or Amiga ROM. Raspberry Pi SD images include it there. The
 shell is a native ELF executable on every release target. On MMU m68k,
-classic PRG applications can still be started from the shell. If no shell is present the console
-reports the drives and filenames tried. A kernel configured without a CLI
+classic PRG applications can still be started from the shell. The PRG-only
+m68k regression profile builds a separate PRG shell for its test disk.
+If no shell is present the console reports the drives and filenames tried. A kernel configured without a CLI
 can still run AUTO programs. ARM and m68k releases boot to the shell. The
 external AES/desktop port for these machines is tracked in pTOS #898.
 The x32 desktop profile uses the external desktop and libaes over CUIS.

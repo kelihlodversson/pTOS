@@ -963,8 +963,7 @@ endif
 
 endif
 
-# The ring-3 probe program of the boot self-test (tests/x32_probe/), built and
-# embedded the same way.
+# The boot self-test includes its own ring-3 probe (tests/x32_probe/).
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 obj/x32/x32probe.elf: tests/pclone/irq_registers.S tests/x32_probe/receipt_fault.c tests/x32_probe/clone_threads.c tests/x32_probe/clone_registers.S tests/x32_probe/clone_public.c tests/x32_probe/x32_probe.c tests/x32_probe/x32_probe_start.S \
                     tests/user_callback/callback_roundtrip.c tests/user_callback/callback_registers.S \
@@ -1590,8 +1589,7 @@ $(LIBCMINI_CRT0): $(LIBCMINI_LIB)
 ifdef ARCH_X86_64
 ifeq ($(CONF_WITH_CLI_VECTOR_EXEC),y)
 ifneq ($(CONF_WITH_DYNAMIC_CLI),y)
-# Share pt/libc's standard ELF entry with the static console. Its own CRT
-# shim also accepts the basepage entry used when the kernel embeds the image.
+# Link the static console with the pt/libc startup and argument helpers.
 obj/x32/emucon.elf: $(LIBCMINI_LIB)
 endif
 endif
@@ -1615,7 +1613,7 @@ EMUCON_MAKE = $(MAKE) -s -C cli CC=$(CC) ARCH=$(if $(ARCH_ARM),arm,m68k) \
     BUILD_M68K_LRA=$(if $(M68K_LRA_FLAGS),y,n) \
     CLI_SSYSTEM=$(if $(filter y,$(CONF_WITH_USER_ASPACE)),1,0) \
     CLI_VECTOR_EXEC=$(if $(CONF_WITH_CLI_VECTOR_EXEC),1,0) \
-    M68K_ELF=$(ARCH_M68K) \
+    M68K_ELF=$(and $(ARCH_M68K),$(CONF_WITH_ELF_LOADER)) \
     M68K_PRG_FLAGS="$(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf)" \
     CROSS_COMPILE=$(CROSS_COMPILE) LIBCMINI_BUILDDIR=$(LIBCMINI_BUILDDIR) \
     NLS=1 BUG=$(abspath bug)

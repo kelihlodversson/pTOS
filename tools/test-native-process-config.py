@@ -81,17 +81,18 @@ with tempfile.TemporaryDirectory() as temp:
         assert 'MACHINE_FIREBEE=y' in old.read_text() and not any(p.exists() for p in files)
 
 config = load('configs/virt-m68k-aspace_defconfig')
-# The boot shell is ELF. A PRG-only kernel can still launch classic applications.
+# The disk shell can run with either m68k loader by itself.
 config.syms['CONF_WITH_PRG_LOADER'].set_value(0)
 assert enabled(config, 'CONF_WITH_CLI')
 config.syms['CONF_WITH_PRG_LOADER'].set_value(2)
 config.syms['CONF_WITH_ELF_LOADER'].set_value(0)
-assert not enabled(config, 'CONF_WITH_CLI')
+config.syms['CONF_WITH_CLI'].set_value(2)
+assert enabled(config, 'CONF_WITH_CLI')
 expect(config, ELF_LOADER=False, PRG_LOADER=True, EXEC_REPLACE=True,
        FORK=True, PREEMPTION=True)
 config.syms['CONF_WITH_PRG_LOADER'].set_value(0)
 config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].set_value(2)
-expect(config, EXEC_REPLACE=False, FORK=False, EXEC_REPLACEMENT_TEST=False)
+expect(config, CLI=False, EXEC_REPLACE=False, FORK=False, EXEC_REPLACEMENT_TEST=False)
 config.syms['CONF_WITH_PRG_LOADER'].set_value(2)
 config.syms['CONF_WITH_EXEC_REPLACE'].set_value(0)
 config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].set_value(2)
