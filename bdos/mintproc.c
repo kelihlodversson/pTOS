@@ -239,8 +239,9 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
         return kproc_pid(run);
     case GEMDOS_PGETPPID:
         return kproc_parent_pid(run);
-    case GEMDOS_PGETUID:
     case GEMDOS_PGETEUID:
+        return mint_effective_uid();
+    case GEMDOS_PGETUID:
     case GEMDOS_PGETGID:
     case GEMDOS_PGETEGID:
     case GEMDOS_PGETAUID:

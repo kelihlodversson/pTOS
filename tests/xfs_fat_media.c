@@ -313,7 +313,7 @@ int main(int argc, char **argv)
     FILEPTR fp = {0};
     FILE *old_disk;
     XATTR attributes;
-    char record[64], bytes[4];
+    char record[64], bytes[4], label[12];
     long detail;
 
     CHECK(argc == 2 || argc == 5);
@@ -365,6 +365,15 @@ int main(int argc, char **argv)
     CHECK(fat->readdir(&cursor, record, sizeof(record), &child) == E_CHNG);
     CHECK(fat->remove(&old, "New file.txt") == E_CHNG);
     CHECK(!fat->lookup(&fresh, "New file.txt", &child));
+    memset(label, '!', sizeof(label));
+    CHECK(fat->readlabel(&child, label, 0) == ERANGE && label[0] == '!');
+    CHECK(fat->readlabel(&child, label, sizeof(label)) == EFILNF && !label[0]);
+    CHECK(!fat->writelabel(&child, "first label"));
+    CHECK(!fat->readlabel(&fresh, label, sizeof(label)) && !strcmp(label, "FIRST LABEL"));
+    CHECK(!ptos_bio.config(3, BIO_WP, 1));
+    CHECK(fat->writelabel(&child, "denied") == EWRPRO);
+    CHECK(!ptos_bio.config(3, BIO_WP, 0));
+    CHECK(!fat->writelabel(&child, "disk name12") && !fat->sync());
     fat->release(&child);
     CHECK(fat->lookup(&fresh, "Old file.txt", &child) == EFILNF);
     CHECK(!fat->closedir(&cursor));
@@ -373,6 +382,13 @@ int main(int argc, char **argv)
     CHECK(!fat->release(&fp.fc));
     CHECK(!fat->release(&fresh));
     CHECK(!fat->unmount(3));
+    CHECK(!allocations);
+    CHECK(!fat->root(3, &fresh) && !fat->lookup(&fresh, "New file.txt", &child));
+    memset(label, '!', sizeof(label));
+    CHECK(fat->readlabel(&child, label, 11) == ERANGE && label[11] == '!');
+    CHECK(!memcmp(label, "DISK NAME12", 11));
+    CHECK(!fat->readlabel(&child, label, 12) && !strcmp(label, "DISK NAME12"));
+    CHECK(!fat->release(&child) && !fat->release(&fresh) && !fat->unmount(3));
     CHECK(!allocations);
     fclose(old_disk);
     fclose(images[1]);

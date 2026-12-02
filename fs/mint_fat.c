@@ -4929,7 +4929,8 @@ fatfs_writelabel (fcookie *dir, const char *name)
 
         __updatedir (&odir);
 
-        bio_SYNC_DRV ((&bio), DI (dir->dev));
+        if (!BIO_WB_CHECK(DI(dir->dev)))
+            r = xfs_bio_flush(dir->dev);
     }
 
     __closedir (&odir);
@@ -4944,6 +4945,8 @@ fatfs_readlabel (fcookie *dir, char *name, int namelen)
     long index = 0;
     long r;
 
+    if (namelen <= 0)
+        return EBADARG;
     /* set up empty label */
     *name = '\0';
 

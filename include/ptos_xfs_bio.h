@@ -213,7 +213,7 @@ struct bio
                 ((*(di->rwabs))(di, rw, buf, size, recno))
 # define BIO_DSKCHNG(di)    ((*(di->dskchng))(di))
 
-# define BIO_WP_CHECK(di)   ((di->mode & BIO_WP_MODE) ? 1 : 0)
+# define BIO_WP_CHECK(di)   (((di)->mode & (BIO_WP_MODE | BIO_WP_HARD)) != 0)
 # define BIO_WB_CHECK(di)   ((di->mode & BIO_WB_MODE) ? 1 : 0)
 # define BIO_LR_CHECK(di)   ((di->mode & BIO_LRECNO) ? 1 : 0)
 

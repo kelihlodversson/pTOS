@@ -361,6 +361,12 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         ln -s 'INNER' "$host/VFSROOT/DIRLINK"
         ln -s '/VFSROOT/INNER' "$host/VFSROOT/INNER/ABSLINK"
         ln -s 'LOOP' "$host/VFSROOT/INNER/LOOP"
+        touch "$host/VFSROOT/INNER/STAMPS"
+        TZ=UTC touch -a -t 200002292359.58 "$host/VFSROOT/INNER/STAMPS"
+        TZ=UTC touch -m -t 200003010000.02 "$host/VFSROOT/INNER/STAMPS"
+        mkdir "$host/VFSROOT/COLLIDE"
+        printf a >"$host/VFSROOT/COLLIDE/Long collision 2118.txt"
+        printf b >"$host/VFSROOT/COLLIDE/Long collision 3002.txt"
         # stdin is a FIFO held open from here, so that QEMU's serial console
         # never sees an end of file; the commands are written to it.
         rm -f "$work/in"

@@ -73,16 +73,23 @@ LONG v9p_readlink(ULONG fid, char *out, int capacity);
  * actually read (0 at EOF), or a negative gemerror.h code. */
 LONG v9p_read(ULONG fid, UQUAD offset, ULONG count, UBYTE *buf);
 
-/* The handful of Tgetattr/Rgetattr fields this driver has a GEMDOS use
- * for; see v9p_getattr()'s own comment for why the rest (uid/gid/nlink/
- * rdev/blksize/blocks/atime/ctime/btime/gen/data_version) aren't kept. */
+/* Fields of Rgetattr used by GEMDOS file and directory calls. */
 typedef struct
 {
     QID9P qid;
+    UQUAD valid;        /* fields the server populated */
     ULONG mode;         /* Linux-style st_mode bits (permissions + type) */
     UQUAD size;
-    UQUAD mtime_sec;    /* seconds since the Unix epoch, UTC */
+    UQUAD atime_sec, mtime_sec, ctime_sec; /* seconds since the Unix epoch, UTC */
 } P9GETATTR;
+
+/* Bits for the fields published in a directory XATTR. */
+#define V9P_ATTR_MODE  0x001
+#define V9P_ATTR_ATIME 0x020
+#define V9P_ATTR_MTIME 0x040
+#define V9P_ATTR_CTIME 0x080
+#define V9P_ATTR_INO   0x100
+#define V9P_ATTR_SIZE  0x200
 
 /* Fetches attributes for 'fid' (Tgetattr, requesting P9_GETATTR_BASIC).
  * Returns E_OK with '*out' filled, or a negative gemerror.h code. */

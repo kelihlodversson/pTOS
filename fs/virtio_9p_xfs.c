@@ -10,6 +10,7 @@
 #include "xfs.h"
 #include "vfs_path.h"
 #include "pathconf.h"
+#include "xfs_time.h"
 #include "fs.h"
 #include "gemerror.h"
 #include "kprint.h"
@@ -25,7 +26,6 @@
  * a host-side deletion during listing, in which case it has no fid. */
 #define V9P_COOKIE_DIR     0x01
 #define V9P_COOKIE_OPEN    0x02
-#define V9P_COOKIE_DIRENT  0x04
 #define V9P_COOKIE_INDEXED 0x08
 
 static FILESYS v9p_filesys;
@@ -305,61 +305,6 @@ static long _cdecl v9p_xfs_readlink(fcookie *link, char *out, int size)
 /* Unix-epoch -> GEMDOS packed date/time                                */
 /* ------------------------------------------------------------------ */
 
-/* GEMDOS's packed date/time (bdos/fsdir.c, bios/clock.c: date = ((year -
- * 1980) << 9) | (month << 5) | day; time = (hour << 11) | (minute << 5)
- * | (second / 2)) has no Unix-epoch-conversion helper anywhere in this
- * tree to reuse - pTOS otherwise only ever deals in RTC year/month/day
- * fields directly, never epoch seconds. The year/month/day half is
- * Howard Hinnant's well-known constant-time "civil_from_days" algorithm
- * (public domain), chosen over a day-counting loop for simplicity and
- * correctness. Clamps to 1980-01-01 for anything before GEMDOS's
- * earliest representable date, and to 2107 (the packed field's 7-bit
- * year-offset limit) for anything absurdly far in the future.
- *
- * Takes a ULONG (32-bit), not the UQUAD mtime_sec Tgetattr actually
- * returns: this is a freestanding build with no libgcc 64-bit
- * division helper linked in (___aeabi_uldivmod is undefined), and
- * 32-bit Unix time doesn't overflow until 2106 anyway - comfortably
- * past this function's own 2107 clamp - so the caller truncates first. */
-static void v9p_unixtime_to_gemdos(ULONG unixtime, UWORD *outdate, UWORD *outtime)
-{
-    LONG days, secs, z, era, doe, yoe, y, doy, mp, d, m;
-    UWORD hh, mm, ss;
-
-    if (unixtime < 315532800UL)    /* 1980-01-01 00:00:00 UTC */
-    {
-        *outdate = (UWORD)((1 << 5) | 1);      /* year offset 0, month 1, day 1 */
-        *outtime = 0;
-        return;
-    }
-
-    days = (LONG)(unixtime / 86400UL);
-    secs = (LONG)(unixtime % 86400UL);
-
-    z = days + 719468;
-    era = (z >= 0 ? z : z - 146096) / 146097;
-    doe = z - era * 146097;
-    yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
-    y = yoe + era * 400;
-    doy = doe - (365*yoe + yoe/4 - yoe/100);
-    mp = (5*doy + 2) / 153;
-    d = doy - (153*mp + 2)/5 + 1;
-    m = mp + (mp < 10 ? 3 : -9);
-    y += (m <= 2) ? 1 : 0;
-
-    if (y < 1980)
-        y = 1980;
-    if (y > 2107)
-        y = 2107;
-
-    hh = (UWORD)(secs / 3600);
-    mm = (UWORD)((secs / 60) % 60);
-    ss = (UWORD)(secs % 60);
-
-    *outdate = (UWORD)(((y - 1980) << 9) | (m << 5) | d);
-    *outtime = (UWORD)((hh << 11) | (mm << 5) | (ss / 2));
-}
-
 /* ------------------------------------------------------------------ */
 /* attributes                                                           */
 /* ------------------------------------------------------------------ */
@@ -407,21 +352,21 @@ static LONG v9p_file_index(UQUAD path, ULONG *out)
 static long _cdecl v9p_xfs_getxattr(fcookie *cookie, XATTR *out)
 {
     ULONG fid = (ULONG)cookie->index;
-    BOOL directory = (cookie->aux & V9P_COOKIE_DIR) != 0;
     P9GETATTR attr;
-    LONG rc = fid == V9P_NO_FID ? EFILNF : v9p_getattr(fid, &attr);
+    const unsigned fields = V9P_ATTR_MODE | V9P_ATTR_ATIME | V9P_ATTR_MTIME |
+                            V9P_ATTR_CTIME | V9P_ATTR_INO | V9P_ATTR_SIZE;
+    LONG rc;
 
+    if (fid == V9P_NO_FID)
+        return (WORD)cookie->aux;
+    rc = v9p_getattr(fid, &attr);
+    if (rc < 0)
+        return rc;
+    if ((attr.valid & fields) != fields)
+        return EINVFN;
     memset(out, 0, sizeof(*out));
     out->dev = cookie->dev;
-    out->attr = directory ? FA_SUBDIR : 0;
-    if (rc < 0) {
-        /* Preserve the entry and its directory bit when the host removes
-         * it between Treaddir and metadata lookup. */
-        if (!(cookie->aux & V9P_COOKIE_DIRENT))
-            return rc;
-        out->mode = directory ? XFS_IFDIR : XFS_IFREG;
-        return E_OK;
-    }
+    out->attr = (cookie->aux & V9P_COOKIE_DIR) ? FA_SUBDIR : 0;
     if (cookie->aux & V9P_COOKIE_INDEXED) {
         ULONG number;
         rc = v9p_file_index(attr.qid.path, &number);
@@ -433,7 +378,9 @@ static long _cdecl v9p_xfs_getxattr(fcookie *cookie, XATTR *out)
     if (!(attr.mode & 0200))
         out->attr |= FA_RO;
     out->size = (long)v9p_dos_count(attr.size);
-    v9p_unixtime_to_gemdos((ULONG)attr.mtime_sec, &out->mdate, &out->mtime);
+    xfs_dos_time((QUAD)attr.mtime_sec, 0, &out->mdate, &out->mtime);
+    xfs_dos_time((QUAD)attr.atime_sec, 0, &out->adate, &out->atime);
+    xfs_dos_time((QUAD)attr.ctime_sec, 0, &out->cdate, &out->ctime);
     return E_OK;
 }
 
@@ -643,9 +590,10 @@ static long _cdecl v9p_xfs_readdir(DIR *dir, char *name, int size, fcookie *out)
         v9p_clunk(fid);
         rc = EFILNF;
     }
-    v9p_cookie(out, dir->fc.dev, rc < 0 ? V9P_NO_FID : fid,
-               (dir->flags == TOS_SEARCH ? V9P_COOKIE_DIRENT : V9P_COOKIE_INDEXED) |
-               (directory ? V9P_COOKIE_DIR : 0));
+    if (rc < 0)
+        v9p_cookie(out, dir->fc.dev, V9P_NO_FID, (UWORD)rc);
+    else
+        v9p_cookie(out, dir->fc.dev, fid, V9P_COOKIE_INDEXED | (directory ? V9P_COOKIE_DIR : 0));
     memcpy(dir->fsstuff, &offset, sizeof(offset));
     dir->index++;
     return E_OK;
@@ -777,7 +725,7 @@ static long _cdecl v9p_xfs_pathconf(fcookie *cookie, int which)
     case DP_TRUNC:      return DP_NOTRUNC;
     case DP_CASE:       return DP_CASESENS;
     case DP_MODEATTR:   return FA_RO | FA_SUBDIR | DP_FT_DIR | DP_FT_REG | DP_FT_LNK;
-    case DP_XATTRFIELDS: return DP_DEV | DP_SIZE | DP_MTIME;
+    case DP_XATTRFIELDS: return DP_DEV | DP_SIZE | DP_MTIME | DP_ATIME | DP_CTIME;
     case DP_VOLNAMEMAX: return 0;
     default:            return EINVFN;
     }

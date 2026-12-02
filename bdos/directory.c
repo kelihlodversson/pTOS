@@ -5,6 +5,8 @@
 #include "fatfs.h"
 #include "gemerror.h"
 #include "directory.h"
+#include "volume_label.h"
+#include "mintproc.h"
 #include "vfs_path.h"
 #include "mem.h"
 #include "kproc.h"
@@ -175,11 +177,8 @@ static LONG provider_call(WORD fn, LONG arg, char *path, void *data, WORD len, D
 #endif
     case GEMDOS_DREADLABEL:
     case GEMDOS_DWRITELABEL:
-#if CONF_WITH_XFS
-        return xfs_do_label(path, data, len, fn == GEMDOS_DWRITELABEL);
-#else
-        return fat_volume_path(path, 0, data, len, fn == GEMDOS_DWRITELABEL);
-#endif
+        return directory_volume_label(path, data, len, fn == GEMDOS_DWRITELABEL,
+                                      MINT_SECURE_MODE, mint_effective_uid());
     default:
         return EINVFN;
     }

@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include "emutos.h"
 #include "../fs/xfs_namespace.c"
+#include "volume_label.h"
+#include "xfs_time.h"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"xfs:%d: %s\n",__LINE__,#c); __builtin_abort(); } } while (0)
 static PD parent, child, grandchild;
 static UBYTE parent_drive, child_drive, grandchild_drive;
@@ -355,6 +357,17 @@ static void test_alias_paths(void)
     CHECK(xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\MOUNT\\SUB"));
     CHECK(xfs_do_chdir("C:/MOUNT/..") == E_OK &&
           xfs_do_getdir(name, 3) == E_OK && !*name);
+    {
+        unsigned before = acquired;
+        char label[12] = "TEST";
+        lookup_error = EFILNF;
+        CHECK(directory_volume_label("C:/MISSING",label,12,TRUE,TRUE,7) == EACCDN);
+        CHECK(acquired == before);
+        CHECK(directory_volume_label("C:/MISSING",label,12,TRUE,TRUE,0) == EFILNF);
+        CHECK(directory_volume_label("C:/MISSING",label,12,TRUE,FALSE,7) == EFILNF);
+        CHECK(directory_volume_label("C:/MISSING",label,12,FALSE,TRUE,7) == EFILNF);
+        lookup_error = 0;
+    }
     CHECK(xfs_do_pathconf("C:/A",DP_CASE)==DP_CASEINSENS);
     second_fs.fsflags |= FS_CASESENSITIVE;
     CHECK(xfs_do_pathconf("C:/FOREIGNLINK",DP_CASE)==DP_CASESENS);
@@ -469,6 +482,20 @@ static void check_disk_cleanup(unsigned kind, LONG code)
     fault_kind=0;
     fs_error_scope_restore(enclosing);
 }
+static void check_dos_timestamps(void)
+{
+    /* UTC at the start of March, in a zone one hour west of Greenwich. */
+    UWORD date, time;
+    xfs_dos_time(951868802, 3600, &date, &time);
+    CHECK(date == 0x285d && time == 0xb801); /* Feb 29, 23:00:02 */
+    xfs_dos_time(951872400, 3600, &date, &time);
+    CHECK(date == 0x2861 && time == 0);      /* Mar 1, 00:00:00 */
+    xfs_dos_time(951868798, 3600, &date, &time);
+    CHECK(date == 0x285d && time == 0xb77d); /* Feb 29, 22:59:58 */
+    xfs_dos_time(4354819198LL, 0, &date, &time);
+    CHECK(date == 0xff9f && time == 0xbf7d); /* Dec 31, 2107 */
+}
+
 int main(void)
 {
     WORD old, i;
@@ -485,6 +512,7 @@ int main(void)
     model_fs.rmdir = remove_directory;
     model_fs.readlink = model_readlink;
     model_fs.fsflags |= FS_DO_SYNC;
+    check_dos_timestamps();
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == EINVFN);
     model_fs.sync = primary_sync;
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == E_OK);

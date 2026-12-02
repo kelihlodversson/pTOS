@@ -895,6 +895,8 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
     if (rtype == P9_RLERROR)
     {
         ULONG ecode;
+        if (rc < 11)
+            return EINTRN;
         v9p_get32(rp, &ecode);
         return v9p_errno_to_gemerror(ecode);
     }
@@ -904,28 +906,24 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
         return EINTRN;
     }
 
-    /* valid[8] qid[13] mode[4] uid[4] gid[4] nlink[8] rdev[8] size[8]
-     * blksize[8] blocks[8] atime_sec[8] atime_nsec[8] mtime_sec[8] ... -
-     * a fixed layout regardless of what request_mask actually asked for
-     * (only 'valid' - trusted but not separately checked here - says
-     * which fields the server considers meaningful). Only mode/size/
-     * mtime_sec are kept: the rest has no GEMDOS use this driver needs
-     * yet (see P9GETATTR's own comment in virtio_9p.h). */
-    if ((ULONG)rc < 7 + 8 + 13 + 4 + 4 + 4 + 8 + 8 + 8 + 8 + 8 + 8 + 8 + 8)
+    /* The fixed prefix through ctime_sec is 120 bytes, including the
+     * seven-byte message header. All offsets are independent of padding. */
+    if ((ULONG)rc < 120)
     {
         KDEBUG(("virtio_9p: Rgetattr reply too short\n"));
         return EINTRN;
     }
 
-    rp += 8;                              /* valid */
+    rp = v9p_get64(rp, &out->valid);
     rp = v9p_getqid(rp, &out->qid);
     rp = v9p_get32(rp, &out->mode);
     rp += 4 + 4;                          /* uid, gid */
     rp += 8 + 8;                          /* nlink, rdev */
     rp = v9p_get64(rp, &out->size);
     rp += 8 + 8;                          /* blksize, blocks */
-    rp += 8 + 8;                          /* atime_sec, atime_nsec */
-    rp = v9p_get64(rp, &out->mtime_sec);
+    rp = v9p_get64(rp, &out->atime_sec);
+    rp = v9p_get64(rp + 8, &out->mtime_sec);
+    v9p_get64(rp + 8, &out->ctime_sec);
 
     return E_OK;
 }

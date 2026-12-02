@@ -88,6 +88,19 @@ with tempfile.TemporaryDirectory(prefix="ptos-bio-") as directory:
             with disk.open("wb") as file:
                 file.truncate(size)
             subprocess.run(["mkfs.fat", "-F", str(bits), *([] if bits == 32 else ["-r", "64"]), disk], check=True)
+            if name == "New":
+                # Set the expected final BPB label while leaving the root unlabelled.
+                # FAT32 keeps a backup boot sector; FAT12/16 have only the primary.
+                with disk.open("r+b") as image:
+                    boot = image.read(512)
+                    primary = 71 if bits == 32 else 43
+                    backup = struct.unpack_from("<H", boot, 50)[0] if bits == 32 else 0
+                    sector_size = struct.unpack_from("<H", boot, 11)[0]
+                    for sector in {0, backup}:
+                        image.seek(sector * sector_size + primary)
+                        assert image.read(11) == b"NO NAME    "
+                        image.seek(-11, os.SEEK_CUR)
+                        image.write(b"DISK NAME12")
             data = work / "content"
             data.write_bytes(name.lower().encode("ascii"))
             subprocess.run(["mcopy", "-i", disk, data, "::" + name + " file.txt"], check=True)
