@@ -469,6 +469,23 @@ static void foreign_backend_leaf(void)
     puts("Foreign backend leaf: no private authority, adjacent reclamation, pending accounting and exact retry: PASS");
 }
 
+/* These fixtures own KASPACE reservations and have no raw allocations. */
+BOOL procmem_hold_acquire(const void *base,UQUAD allocation,const void *owner,
+        VADDR offset,VADDR bytes,UWORD rights,UQUAD number,void *identity,PROCMEM_HOLD *hold)
+{
+    (void)base; (void)allocation; (void)owner; (void)offset; (void)bytes;
+    (void)rights; (void)number; (void)identity; (void)hold;
+    abort();
+}
+BOOL procmem_hold_lifetime(const void *base,UQUAD allocation,const void *owner,
+        UQUAD number,void *identity,PROCMEM_HOLD *hold)
+{
+    (void)base; (void)allocation; (void)owner;
+    (void)number; (void)identity; (void)hold;
+    abort();
+}
+BOOL procmem_hold_duplicate(const PROCMEM_HOLD *source,void *identity,PROCMEM_HOLD *hold)
+{ (void)source; (void)identity; (void)hold; abort(); }
 BOOL procmem_hold_info(const PROCMEM_HOLD *hold,PROCMEM_HOLD_INFO *info)
 { (void)hold;(void)info;CHECK(0);return FALSE; }
 BOOL procmem_hold_release(PROCMEM_HOLD *hold,void **owner)
