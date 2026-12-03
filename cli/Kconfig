@@ -15,9 +15,7 @@ config CONF_WITH_CLI
 	default y if CONF_WITH_ELF_LOADER
 	help
 	  Build EmuCON for the boot drive as EMUCON.TOS. All release profiles
-	  use native ELF. A PRG-only m68k build can use a standalone PRG
-	  shell with the pTOS toolchain. The early console and normal shell
-	  load it from disk. Disable this option for headless boot.
+	  use native ELF. The early console and normal shell load it from disk. Disable this option for headless boot.
 
 config CONF_WITH_DYNAMIC_CLI
 	bool
