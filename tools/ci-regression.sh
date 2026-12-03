@@ -37,6 +37,9 @@ case $machine in
         config=virt-arm-aspace
         script_machine=virt-arm
         ;;
+    raspi0)
+        config=rpi1
+        ;;
     raspi2b)
         config=rpi2
         ;;
@@ -48,7 +51,7 @@ case $machine in
         config=pc-x86_64-desktop
         ;;
     *)
-        echo "usage: $0 MACHINE (virt-arm-traditional-fat, virt-m68k-aspace-fastcall, virt-m68k-aspace, virt-m68k-aspace-defconfig, virt-arm-aspace, raspi2b, raspi2b-aspace, pc-x86_64)" >&2
+        echo "usage: $0 MACHINE (virt-arm-traditional-fat, virt-m68k-aspace-fastcall, virt-m68k-aspace, virt-m68k-aspace-defconfig, virt-arm-aspace, raspi0, raspi2b, raspi2b-aspace, pc-x86_64)" >&2
         exit 2
         ;;
 esac
@@ -59,6 +62,18 @@ make distclean >/dev/null 2>&1
 # made here.
 make "${config}_defconfig" 2>&1 | tee build.log
 case "$machine" in
+    raspi0)
+        CONFIG_= python3 - <<'PYCONFIG'
+import kconfiglib
+config = kconfiglib.Kconfig()
+config.load_config()
+assert config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
+assert config.syms['CONF_WITH_PREEMPTION'].str_value == 'n'
+config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].set_value(2)
+assert config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].str_value == 'y'
+config.write_config()
+PYCONFIG
+        ;;
     virt-m68k-aspace-fastcall)
         CONFIG_= python3 - <<'PYCONFIG'
 import kconfiglib

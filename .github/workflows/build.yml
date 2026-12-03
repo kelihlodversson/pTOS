@@ -536,7 +536,7 @@ jobs:
       matrix:
         include:
           - arch: arm
-            machines: virt-arm-traditional-fat virt-arm-aspace raspi2b raspi2b-aspace
+            machines: virt-arm-traditional-fat virt-arm-aspace raspi0 raspi2b raspi2b-aspace
             qemu: qemu-system-arm
           - arch: m68k
             machines: virt-m68k-aspace-fastcall virt-m68k-aspace virt-m68k-aspace-defconfig

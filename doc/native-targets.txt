@@ -2,8 +2,10 @@ Native kernel targets
 =====================
 
 Every supported kernel enables the MMU and gives each process private user
-page tables. Demand paging and scheduler features still depend on the
-backend. A CPU with an MMU needs a pTOS backend for that particular MMU.
+page tables. Every release preset enables native PROCESS and THREAD scheduling
+and private copy-on-write cloning. On Raspberry Pi 1 and the original Pi Zero,
+THREADs switch cooperatively. The ARM1176 saves D0-D15 and FPSCR. Timer
+preemption and saved-return Pfork/Pvfork on ARM require ARMv7 or later.
 
 Machine                 CPU / MMU                   Defconfig
 Atari Falcon or TT      68030, on-chip PMMU         falcon-aspace

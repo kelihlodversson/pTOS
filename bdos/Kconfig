@@ -133,7 +133,7 @@ config CONF_PCLONE_ENTRY_ALIGNMENT
 
 config CONF_WITH_MULTITHREADING
     bool "Native process scheduling and multithreading"
-    depends on CONF_WITH_USER_ASPACE && (!ARCH_ARM || CPU_ARMV7)
+    depends on CONF_WITH_USER_ASPACE
     default y
     help
       Native PROCESS and THREAD scheduling, asynchronous launch, yield,

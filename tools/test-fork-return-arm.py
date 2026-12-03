@@ -22,9 +22,8 @@ for preset, admitted in [('rpi1', False), ('rpi2-aspace', True),
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config(str(ROOT / 'configs' / (preset + '_defconfig')))
     config.syms['CONF_WITH_PROCESS_ASPACES'].set_value(2)
-    config.syms['CONF_WITH_MULTITHREADING'].set_value(2)
     assert config.syms['CONF_WITH_USER_ASPACE'].str_value == 'y'
-    assert (config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y') == admitted
+    assert config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
     config.syms['CONF_WITH_FORK_RETURN_TEST'].set_value(2)
     assert (config.syms['CONF_WITH_FORK_RETURN_TEST'].str_value == 'y') == admitted
     print(preset + ': saved-return admission ' + ('accepted' if admitted else 'rejected'))

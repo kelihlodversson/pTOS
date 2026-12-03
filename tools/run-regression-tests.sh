@@ -2,7 +2,7 @@
 #
 # run-regression-tests.sh - run the regression suite under QEMU
 #
-# Usage: run-regression-tests.sh <virt-arm|virt-m68k-aspace|pc-x86_64|raspi2b|raspi2b-aspace> [timeout-seconds]
+# Usage: run-regression-tests.sh <virt-arm|virt-m68k-aspace|pc-x86_64|raspi0|raspi2b|raspi2b-aspace> [timeout-seconds]
 #
 # Expects the matching configuration to be built and `make test-dir` to have
 # collected test programs into test-dir/. CI uses raw FAT disk images
@@ -13,6 +13,7 @@
 #   virt-m68k-aspace  virt-m68k-aspace_defconfig  virt-m68k.elf  qemu-system-m68k -cpu m68040
 #                (the same, every process in an address space of its own)
 #   pc-x86_64    pc-x86_64-desktop_defconfig  pc-x86_64.efi   qemu-system-x86_64 + OVMF
+#   raspi0       rpi1_defconfig               kernel.img      qemu-system-arm -M raspi0
 #   raspi2b      rpi2_defconfig               kernel7.img     qemu-system-arm
 #   raspi2b-aspace  rpi2-aspace_defconfig           kernel7.img     qemu-system-arm -M raspi2b
 #                (EmuCON on the UART, every process in an address space of its own; the
@@ -318,7 +319,7 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         fi
     fi
     case $machine in
-    raspi2b | raspi2b-aspace)
+    raspi0 | raspi2b | raspi2b-aspace)
         if [ "$raw_disk" = 1 ]; then
             # 32 MiB: an SD card has to be a power of two in size
             disk_image=$work/disk-$label.img
@@ -389,13 +390,16 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         type_line 'C:'
         sleep 2
         ;;
-    raspi2b | raspi2b-aspace)
-        # EmuCON on the UART (rpi2-aspace_defconfig), its programs in address spaces of
-        # their own; the SD card as below
+    raspi0 | raspi2b | raspi2b-aspace)
+        # The Pi boards boot EmuCON from the SD card and use the UART console.
         rm -f "$work/in"
         mkfifo "$work/in"
         exec 3<>"$work/in"
-        qemu-system-arm -M raspi2b -bios "$top/kernel7.img" \
+        case $machine in
+            raspi0) board=raspi0; kernel=kernel.img ;;
+            *) board=raspi2b; kernel=kernel7.img ;;
+        esac
+        qemu-system-arm -M "$board" -bios "$top/$kernel" \
             -drive "$sd" \
             -d guest_errors -serial stdio -display none -monitor none \
             <"$work/in" >"$log" 2>"${log%.log}.qemu" &
@@ -441,7 +445,7 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         fi
         ;;
     *)
-        echo "usage: $0 <virt-arm|virt-m68k-aspace|pc-x86_64|raspi2b|raspi2b-aspace> [timeout-seconds]" >&2
+        echo "usage: $0 <virt-arm|virt-m68k-aspace|pc-x86_64|raspi0|raspi2b|raspi2b-aspace> [timeout-seconds]" >&2
         exit 2
         ;;
     esac
@@ -621,7 +625,7 @@ done
 suite_log=$log
 finish_cuis_input
 
-if [ "$machine" != raspi2b ] && [ "$machine" != raspi2b-aspace ] && grep -aq 'All tests passed\.' "$suite_log" && ! grep -aq 'FAIL' "$suite_log"; then
+if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_log" && ! grep -aq 'FAIL' "$suite_log"; then
     if [ "$machine" = pc-x86_64 ] && [ "$autorun" = true ]; then
         start_vm poweroff
     fi
@@ -691,7 +695,7 @@ if [ "$machine" = pc-x86_64 ] && [ "$autorun" = true ] &&
     stop_vm
 fi
 
-if [ "$machine" != raspi2b ] && [ "$machine" != raspi2b-aspace ] && grep -aq 'All tests passed\.' "$suite_log" && [ -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf ] \
+if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_log" && [ -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf ] \
    && grep -q '^#define CONF_WITH_VDI_SCALABLE_FONTS 1' "$top/obj/autoconf.h" 2>/dev/null; then
     system_font=DJVUMONO.TTF
     start_vm sysfont
@@ -978,7 +982,7 @@ fi
 
 # Native initial-entry marker: independent of the older machine-case matrix.
 case $machine in
-virt-arm|virt-m68k-aspace|raspi2b-aspace)
+virt-arm|virt-m68k-aspace|raspi0|raspi2b-aspace)
     if grep -q '^#define CONF_WITH_MULTITHREADING 1' "$top/obj/autoconf.h"; then
         if ! grep -aq 'native clone first-instruction state: PASS' "$suite_log"; then
             record "native clone initial register state" FAIL "first-instruction probe did not pass"

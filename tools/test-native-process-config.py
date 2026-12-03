@@ -39,7 +39,7 @@ for preset in presets:
         assert on('CONF_WITH_ARM_PMMU'), preset
     if on('MACHINE_VIRT_M68K'):
         assert on('CONF_REQUIRE_PMMU'), preset
-    native = on('CONF_WITH_USER_ASPACE') and (not on('ARCH_ARM') or on('CPU_ARMV7'))
+    native = on('CONF_WITH_USER_ASPACE')
     exec_replace = native and on('CONF_WITH_ELF_LOADER')
     can_fork = on('ARCH_X86_64') or on('CPU_ARMV7') or (
         on('ARCH_M68K_CLASSIC') and not on('CONF_WITH_MFASTCALL') and
