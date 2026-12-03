@@ -113,8 +113,8 @@ extern void x86_64_memtest_run(void);
 
 static char default_env[ENV_SIZE];  /* default environment area */
 #if CONF_WITH_PEXECVE
-static char boot_path[] = "PATH=" DEF_PATH;
-static const char *boot_env[] = { default_env, boot_path };
+static char boot_path[sizeof(PATH_ENV DEF_PATH)];
+static const char *const boot_env[] = { default_env, boot_path };
 
 static LONG boot_exec_vectors(WORD mode, const char *path, char role, BOOL shell)
 {
@@ -853,7 +853,8 @@ static void init_default_environment(void)
     strcpy(p,DEF_PATH);
     *p += bootdev;                      /* fix up drive letter */
 #if CONF_WITH_PEXECVE
-    boot_path[sizeof("PATH=") - 1] = *p;
+    strcpy(boot_path, PATH_ENV);
+    strcpy(boot_path + sizeof(PATH_ENV) - 1, p);
 #endif
     p += sizeof(DEF_PATH);
     *p = '\0';                          /* terminate with double nul */

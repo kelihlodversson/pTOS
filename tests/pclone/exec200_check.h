@@ -1,6 +1,6 @@
 /* Checks shared by every replacement image of the Pexec(200) test (#970).
  * The tail each program passes to the next one is
- *   "GEN FD PID TID ROOT0 ROOT1 PPID NESTED POS BASE PROCESS0 PROCESS1"
+ *   "GEN,FD,PID,TID,ROOT0,ROOT1,PPID,NESTED,POS,BASE,PROCESS0,PROCESS1"
  * where GEN is the committed-exec generation the receiver must see, ROOT the
  * replaced program's address-space root, POS the descriptor's position and
  * BASE the replaced program's basepage. */
@@ -66,7 +66,7 @@ static __attribute__((unused)) void exec200_verify(const char *who, const char *
     if (!length || length > 125) exec200_fail(who, "command tail length", (long)length);
     memcpy(line, argument, length + 1);
     if (line[0] == 'F') line[0] = ' ';
-    if (sscanf(line, "%lu %ld %lu %lu %lu %lu %ld %d %ld %lu %lu %lu", &t->generation, &t->descriptor,
+    if (sscanf(line, "%lu,%ld,%lu,%lu,%lu,%lu,%ld,%d,%ld,%lu,%lu,%lu", &t->generation, &t->descriptor,
                &t->pid, &t->tid, &t->root0, &t->root1, &t->parent, &t->nested,
                &t->position, &t->base, &t->process0, &t->process1) != 12)
         exec200_fail(who, "command tail", (long)length);
@@ -79,7 +79,9 @@ static __attribute__((unused)) void exec200_verify(const char *who, const char *
     if (state.generation[0] != t->generation || state.generation[1])
         exec200_fail(who, "generation", (long)state.generation[0]);
     if (state.root[0] == t->root0 && state.root[1] == t->root1) exec200_fail(who, "root replaced", (long)t->root0);
-    if ((unsigned long)_base == t->base) exec200_fail(who, "new basepage", (long)t->base);
+    /* OrthoTOS can place successive basepages at the same virtual address. */
+    if ((unsigned long)_base == t->base && _base->p_cmdlin[127] == 0x5a)
+        exec200_fail(who, "stale basepage contents", (long)t->base);
     /* The parent link the new basepage took must be readable in the new
      * root (the ancestors page), not a dangling address of the old one. */
     if (_base->p_parent) (void)*(volatile const char *)_base->p_parent;
@@ -93,17 +95,18 @@ static __attribute__((unused)) void exec200_verify(const char *who, const char *
 static __attribute__((unused)) long exec200_next(const char *path, char mode, const EXEC200_TAIL *t,
                                                  const char *environment)
 {
-    char tail[128];
+    char tail[128] = {0};
 #ifdef TEST_NATIVE_ELF_ENTRY
     char *const argv[] = { (char *)path, tail + 1, NULL };
     char *explicit_env[] = { (char *)environment, NULL, NULL };
     extern char **environ;
 #endif
-    int length=snprintf(tail + 1, sizeof(tail) - 1, "%s%lu %ld %lu %lu %lu %lu %ld %d %ld %lu %lu %lu",
+    int length=snprintf(tail + 1, sizeof(tail) - 1, "%s%lu,%ld,%lu,%lu,%lu,%lu,%ld,%d,%ld,%lu,%lu,%lu",
             mode == 'F' ? "F" : "", t->generation + 1, t->descriptor, t->pid, t->tid, t->root0, t->root1,
             t->parent, t->nested, Fseek(0L, (short)t->descriptor, 1), (unsigned long)_base,
             t->process0, t->process1);
     if (length <= 0 || length > 125) exec200_fail("image", "encode command tail", length);
+    _base->p_cmdlin[127] = 0x5a;  /* outside the transmitted command tail */
 #ifdef TEST_NATIVE_ELF_ENTRY
     if (environment)
         explicit_env[1] = (char *)environment + strlen(environment) + 1;
