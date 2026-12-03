@@ -11,7 +11,7 @@ dispatcher. See doc/psetunimpl.txt and doc/pexecve-migration.txt.
 Mode       OrthoTOS operation                           Result
 0          Launch pathname and wait                     Child exit word
 100        Launch pathname asynchronously               Child PID
-200        Replace current process image                Returns on error
+200        Replace current process image                Returns on pre-commit error
 3          Load and relocate a PRG in the caller        Basepage
 5 / 7      Allocate a TPA and environment               Basepage (7 sets flags)
 4 / 104    Start with shared mappings                   Exit word / child PID
@@ -21,6 +21,8 @@ Pathname calls use the native Pexecve modes. OrthoTOS and the ParaTOS
 pTOS backend share the guest tail/environment codec and PRG recognition
 policy. For a PRG they invoke their own ELF with the guest operands. ELF
 targets receive the native argument and environment vectors directly.
+After a mode 200 replacement commits, an OrthoTOS startup failure ends
+the replacement under the same PID. Its parent observes the exit status.
 
 GO enters a distinct PROCESS at the selected p_tbase with A0 clear,
 SP equal to the selected high TPA minus 0x28 and the basepage at 4(SP).
