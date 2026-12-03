@@ -5,8 +5,11 @@ extern PD *run;
 PD *alias_abi_exchange(PD *replacement, PD ***slot);
 PD *alias_abi_exchange(PD *replacement, PD ***slot)
 {
-    PD *previous=run;
+    /* The linker supplies this symbol. Read and write the physical slot in
+     * order even when LTO inlines this consumer into the CPU-side probe. */
+    PD * volatile *abi_slot=&run;
+    PD *previous=*abi_slot;
     *slot=&run;
-    run=replacement;
+    *abi_slot=replacement;
     return previous;
 }
