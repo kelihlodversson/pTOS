@@ -132,10 +132,10 @@ int main(int argc, char **argv)
     }
 #endif
 #ifdef __mc68000__
-#if defined(TEST_IS_PRG) && defined(EXEC200_PRG)
+#if defined(TEST_HAS_PRG_FIXTURES) && defined(EXEC200_PRG)
     if (t.generation == 1) (void)Cconws("native Pexec(200) PRG to PRG: PASS\r\n");
 #else
-#ifdef TEST_IS_PRG
+#ifdef TEST_HAS_PRG_FIXTURES
     if (t.generation == 1) (void)Cconws("native Pexec(200) PRG to ELF: PASS\r\n");
 #endif
     if (t.generation == 2) (void)Cconws("native Pexec(200) ELF to ELF: PASS\r\n");

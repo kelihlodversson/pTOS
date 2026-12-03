@@ -6,9 +6,9 @@
  * its stack pointer is somewhere in the TPA (the startup code chose it, as it
  * always did), and Mshrink() takes back what the program does not need.  (A
  * program in ELF has a private stack and no such TPA, and an ARM or x86-64
- * program is always one.)  This tests a harness that is a PRG (TEST_IS_PRG:
- * the m68k toolchains that make one; the bare m68k-elf makes an ELF); elsewhere
- * it passes without testing anything.
+ * program is always one.) The native harness launches TPATEST.TOS when the
+ * toolchain can produce a classic PRG. Its entry point runs these checks
+ * inside that PRG, on its own stack.
  *
  * Copyright (C) 2026 The pTOS development team
  *
@@ -65,6 +65,17 @@ void test_legacy_tpa(void)
             ptest_assert_msg(buf[255] == (char)255, "the stack does not work");
         }
     }
+#elif defined(TEST_HAS_PRG_FIXTURES)
+    ptest_assert_msg(Pexec(0, "C:\\TPATEST.TOS", "", 0) == 0,
+                     "classic PRG stack and TPA checks");
 #endif
     ptest_pass();
 }
+
+#ifdef TEST_IS_PRG
+int main(void)
+{
+    test_legacy_tpa();
+    return ptest_failures();
+}
+#endif

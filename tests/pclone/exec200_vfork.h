@@ -4,7 +4,7 @@
 
 #include "gemdos_search.h"
 
-#if defined(__mc68000__) && defined(TEST_IS_PRG) && defined(TEST_WITH_ELF_LOADER) && defined(TEST_WITH_FORK)
+#if defined(__mc68000__) && defined(TEST_HAS_PRG_FIXTURES) && defined(TEST_WITH_ELF_LOADER) && defined(TEST_WITH_FORK)
 #define EXEC200_VFORK_CASE 5
 #define EXEC200_VFORK_GATE "VF200GO.TMP"
 
