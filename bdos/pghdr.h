@@ -11,36 +11,13 @@
 #ifndef PGHDR_H
 #define PGHDR_H
 
-/*
- * executable formats understood by the program loader.  The format is
- * detected from the file's magic number by kpgmhdrld() and drives the
- * dispatch in kpgmld().
- */
-#define PGMLD_PRG   0       /* classic Atari GEMDOS PRG (m68k)      */
-#define PGMLD_ELF   1       /* ELF loader (ET_EXEC/-q or ET_DYN PIE)*/
-
+/* Allocation requirements returned by the native ELF probe. */
 typedef struct
 {
-        /*  magic number is already read  */
-        LONG    h01_tlen ;      /*  length of text segment              */
-        LONG    h01_dlen ;      /*  length of data segment              */
-        LONG    h01_blen ;      /*  length of bss  segment              */
-        LONG    h01_slen ;      /*  length of symbol table              */
-        LONG    h01_res1 ;      /*  reserved - always zero              */
-        ULONG   h01_flags ;     /*  flags                               */
-        WORD    h01_abs ;       /*  not zero if no relocation           */
-} PGMHDR01;
-
-typedef struct
-{
-        LONG    pi_tpalen ;             /*  length of tpa area          */
-        UBYTE   *pi_tbase ;             /*  start addr of text seg      */
-        LONG    pi_tlen ;               /*  length of text seg          */
-        UBYTE   *pi_dbase ;             /*  start addr of data seg      */
-        LONG    pi_dlen ;               /*  length of data seg          */
-        UBYTE   *pi_bbase ;             /*  start addr of bss  seg      */
-        LONG    pi_blen ;               /*  length of bss  seg          */
-        LONG    pi_slen ;               /*  length of symbol table      */
-} PGMINFO;
+    LONG text_bytes;
+    LONG data_bytes;
+    LONG bss_bytes;
+    ULONG flags;
+} PGM_REQUIREMENTS;
 
 #endif /* PGHDR_H */

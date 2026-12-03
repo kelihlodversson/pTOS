@@ -26,8 +26,8 @@ with tempfile.TemporaryDirectory(prefix='ptos-amiberry-config-') as directory:
             ('amiga-aspace040', False, False, True, True)]:
         config = kconfiglib.Kconfig(warn_to_stderr=False)
         config.load_config('configs/' + preset + '_defconfig')
-        if preset == 'amiga-aspace':
-            assert config.syms['CONF_AMIGA_ROM_512K'].str_value == 'n'
+        assert config.syms['CONF_AMIGA_ROM_512K'].str_value == 'y'
+        assert config.syms['CONF_WITH_PRIVATE_CLONE'].str_value == 'y'
         config.write_config()
         os.environ['IRQ_COPY_PROOF'] = str(int(proof))
         os.environ['NATIVE_PREEMPT'] = str(int(preempt))

@@ -1,0 +1,62 @@
+Psetunimpl on native m68k MMU
+=============================
+
+Psetunimpl(trap_class, handler) exchanges the calling PROCESS's userspace
+fallback for one trap class. The public binding in include/psetunimpl.h
+returns the previous entry address, or zero for an empty slot. Test the
+result as a signed long for a negative GEMDOS error before using it as a
+function pointer. Pass a null handler to unregister. A rejected request
+leaves the previous registration in place.
+
+TRAP #1 takes WORD 0x195 followed by two packed LONGs, the trap number and
+the entry address. D0 holds the result. The supported classes are GEMDOS
+(1), BIOS (13) and XBIOS (14). An unsupported class returns EINVAL.
+A nonzero target must be an even address in a user-executable mapping of
+this process, otherwise registration returns EIMBA. The existing refusal
+of user trap #2 (AES/VDI) and of privileged operations still applies.
+
+Only an out-of-range opcode or an actual unimplemented table slot enters
+the fallback. Implemented operations can return EINVFN themselves. Such
+results, permission checks, invalid arguments and supervisor calls follow
+the ordinary kernel path. An empty registration preserves the historical
+class result, including the opcode returned by BIOS/XBIOS on a miss.
+
+Raw handler entry
+-----------------
+
+The kernel checks the user format-0 TRAP frame, prepares a four-byte slot
+below USP with the normal checked copy/COW machinery, then validates the
+current handler and continuation before committing the return. A stale
+target returns EIMBA. Stack preparation errors return through the original
+trap frame. The handler executes in user mode on the calling thread.
+At entry, (sp) is the address immediately after the TRAP instruction,
+4(sp) is the original WORD opcode and 6(sp) begins its packed arguments.
+The incoming general registers and the caller's FPU state are preserved.
+The handler follows the caller's trap register convention and returns its
+result in D0. RTS consumes the synthetic return address and restores the
+original USP. The caller removes its original arguments.
+
+For example, a handler for a missing WORD-argument operation could use
+
+        move.w  6(sp),d0
+        ext.l   d0
+        rts
+
+A handler can call implemented syscalls, block, or take another trap.
+Each nested miss has its own user return address. Code mappings must
+remain valid while the handler runs, as for any userspace function.
+
+Lifecycle and runtime ownership
+-------------------------------
+
+Threads in one PROCESS share its per-class registrations. Fork and vfork
+copy the values into the child. Changing a child's slot affects only that
+child. Loading a new process starts with empty slots. Successful image
+replacement resets them at commit. A failed replacement retains them.
+The fixed-size slots are part of the existing process record.
+
+OrthoTOS owns registration, decoding the m68k trap arguments, and legacy
+Pexec dispatch. Its adapters can call ordinary C-ABI functions exported
+by libcmpt.so. The library itself requires no trap registration. Public
+GEMDOS 0x4b enters the registered handler. Trusted kernel boot requests
+use the internal dispatcher. See doc/pexec-legacy-modes.txt.

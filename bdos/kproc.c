@@ -119,6 +119,9 @@ static BOOL owns_top_stack(const KPROC *kproc);
 struct kproc {
     ULONG references;            /* live lookup plus explicit retained references */
 #if CONF_WITH_USER_ASPACE
+#if ARCH_M68K
+    VADDR trap_handlers[3];      /* GEMDOS, BIOS, XBIOS, owned by this image */
+#endif
     ULONG user_copies; /* in-flight rights, separate from identity references */
 #endif
     UQUAD number;                /* Generic non-recycled PROCESS identity. */
@@ -351,7 +354,9 @@ static BOOL mapping_wait_idle(KASPACE *space)
     kaspace_put(retained);
     return ready;
 }
-typedef struct { KPROC *process;KASPACE *space; } MAPPING_MUTATION;
+#if !CONF_WITH_MMAP
+typedef struct { KPROC *process; KASPACE *space; } MAPPING_MUTATION;
+#endif
 static BOOL mapping_open(PD *pd,MAPPING_MUTATION *mutation)
 {
     KPROC *p=kproc_retain(pd);
@@ -524,6 +529,54 @@ static KPROC *kproc_find(PD *pd)
             return kproc;
     return NULL;
 }
+
+#if ARCH_M68K && CONF_WITH_USER_ASPACE
+static int trap_handler_slot(ULONG trap)
+{
+    switch (trap) {
+    case 1:  return 0;
+    case 13: return 1;
+    case 14: return 2;
+    default: return -1;
+    }
+}
+
+LONG kproc_set_unimpl(ULONG trap, VADDR handler)
+{
+    int slot = trap_handler_slot(trap);
+    KOWNER_GUARD guard;
+    KPROC *p;
+    LONG previous = EACCDN;
+
+    if (slot < 0) return EINVAL;
+    if (handler && ((handler & 1) || !kproc_validate_user_exec(handler)))
+        return EIMBA;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    p = kproc_find(run);
+    if (kproc_live_pd(p)) {
+        previous = (LONG)p->trap_handlers[slot];
+        p->trap_handlers[slot] = handler;
+    }
+    kowner_leave(&guard);
+    return previous;
+}
+
+VADDR kproc_unimpl_handler(UWORD trap)
+{
+    int slot = trap_handler_slot(trap);
+    KOWNER_GUARD guard;
+    KPROC *p;
+    VADDR handler = 0;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    p = kproc_find(run);
+    if (slot >= 0 && kproc_live_pd(p))
+        handler = p->trap_handlers[slot];
+    kowner_leave(&guard);
+    return handler;
+}
+#endif
 
 ULONG kproc_count(void)
 {
@@ -1027,6 +1080,14 @@ LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
         (VADDR)(uintptr_t)source->user_end-(VADDR)(uintptr_t)source->user_start;
     target->logical_env_bytes=source->logical_context?source->logical_env_bytes:
         (VADDR)(uintptr_t)source->env_end-(VADDR)(uintptr_t)source->env_start;
+#endif
+#if ARCH_M68K
+    {
+        KOWNER_GUARD guard;
+        kowner_enter(&guard, KOWNER_PROCESS);
+        memcpy(target->trap_handlers, source->trap_handlers, sizeof(target->trap_handlers));
+        kowner_leave(&guard);
+    }
 #endif
     target->parent_identity = parent;
     target->parent = parent->pd; /* borrowed only while identity remains live */
@@ -2624,6 +2685,9 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     UWORD k;
     if (!kproc_exec_image_sealable(b)) panic("exec image: commit preconditions changed");
     s = b->source; i = b->image; old = s->pd; new = i->pd;
+#if ARCH_M68K
+    memset(s->trap_handlers, 0, sizeof(s->trap_handlers));
+#endif
 #if CONF_WITH_SIGNALS
     ksignal_exec(&s->signals);
 #endif
@@ -5146,7 +5210,7 @@ static BOOL reservation_clear(const KPROC *kproc, VADDR at, VADDR bytes, BOOL ma
 {
     VADDR first, end;
 
-    if (!user_layout_range(at, bytes, heap_limit(kproc)))
+    if (!user_layout_range_from(at, bytes, PTOS_MMAP_FIXED_MIN, heap_limit(kproc)))
         return FALSE;
     next_reservation(kproc, at, at + bytes, mappings, &first, &end);
     return first == at + bytes;
@@ -5311,7 +5375,7 @@ static LONG mapping_length(UQUAD *length)
 {
     if (!*length)
         return EINVAL;
-    if (*length > USER_ALLOC_LIMIT - PTOS_MMAP_MIN)
+    if (*length > USER_ALLOC_LIMIT - PTOS_MMAP_FIXED_MIN)
         return EIMBA;
     *length = (*length + USER_PAGE_SIZE - 1) & ~(USER_PAGE_SIZE - 1);
     return E_OK;
@@ -5320,7 +5384,7 @@ static LONG mapping_length(UQUAD *length)
 static BOOL mapping_range(UQUAD address, UQUAD length)
 {
     return !(address & (USER_PAGE_SIZE - 1)) &&
-           address >= PTOS_MMAP_MIN && address < USER_ALLOC_LIMIT &&
+           address >= PTOS_MMAP_FIXED_MIN && address < USER_ALLOC_LIMIT &&
            length <= USER_ALLOC_LIMIT - address;
 }
 
@@ -5349,7 +5413,7 @@ static MMAP_REGION **mapping_slot(KPROC *kproc, UQUAD *address,
     if (limit > USER_ALLOC_LIMIT)
         limit = USER_ALLOC_LIMIT;
 
-    if (!*address || !mapping_range(*address, length) ||
+    if ((!exact && *address < PTOS_MMAP_MIN) || !mapping_range(*address, length) ||
         !reservation_free(kproc, (VADDR)*address, (VADDR)length)) {
         if (exact)
             return NULL;
@@ -5398,7 +5462,7 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
         return EOPNOTSUPP;
     selected=kproc->allocation_scope;
     if (!selected) return EACCDN;
-    if ((flags & MAP_ANONYMOUS) ? offset != 0 : (offset > 0x7fffffffUL || (offset & (USER_PAGE_SIZE - 1))))
+    if ((flags & MAP_ANONYMOUS) ? offset != 0 : offset > INT32_MAX)
         return EINVAL;
     if (address > 0xffffffffULL)
         return EIMBA;
@@ -5424,15 +5488,19 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     region = kalloc(sizeof(*region));
     if (!region)
         return ENSMEM;
+#if ARCH_M68K
+    region->block_id = region->block_parent = 0;
+    region->block_base = region->block_end = 0;
+#endif
     region->backing = NULL; region->offset = 0;
     if (!(flags & MAP_ANONYMOUS)) {
         if (fd >= NUMHANDLES) { kfree(region); return EIHNDL; }
         rc = fileback_get((LONG)fd, &region->backing);
         if (rc) { kfree(region); return rc; }
-        /* Initially restrict reservations to the file's rounded extent. */
-        if (offset >= fileback_size(region->backing) ||
-            length > ((UQUAD)fileback_size(region->backing) + USER_PAGE_SIZE - 1) /
-                        USER_PAGE_SIZE * USER_PAGE_SIZE - offset) {
+        /* Each virtual page must start at a readable byte. The last page
+         * can extend beyond EOF, where fileback_read supplies zeroes. */
+        if (offset + length - USER_PAGE_SIZE >= fileback_size(region->backing) ||
+            offset + length - USER_PAGE_SIZE > INT32_MAX) {
             fileback_put(region->backing); kfree(region); return EIMBA;
         }
         region->offset = (ULONG)offset;
@@ -5487,7 +5555,7 @@ void kproc_shutdown_file_mappings(void)
     kaspace_shutdown_file_mappings();
 }
 
-static LONG do_munmap(PD *pd, UQUAD address, UQUAD length)
+static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULONG companion, BOOL preflight)
 {
     KPROC *kproc = kproc_find(pd);
     MMAP_REGION **link, *region, *tail;
@@ -5507,16 +5575,23 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length)
     if (!mapping_owned_range(kproc,(VADDR)address,(VADDR)length)) return EACCDN;
     if (!kaspace_mapping_can_change(kproc->aspace, address, length)) return EACCDN;
     end = address + length;
+#if !ARCH_M68K
+    (void)block_base; (void)companion;
+#endif
     /* Validate EVERY affected reservation before changing the first. A late
      * unexpected borrowed/device leaf cannot leave a partially unmapped prefix. */
     for (region=kaspace_mmap(kproc->active_space)->regions;region;region=region->next) {
         region_end=(UQUAD)region->address+region->length;
         if (region->address>=end) break;
         if (region_end<=address) continue;
+#if ARCH_M68K
+        if (region->block_base != block_base && (!companion || region->block_base != companion)) return EACCDN;
+#endif
         first=address>region->address ? address : region->address;
         last=end<region_end ? end : region_end;
         if (!aspace_release_lazy_allowed(kproc->aspace,first,last-first)) return EINTRN;
     }
+    if (preflight) return E_OK;
     if (!kaspace_mapping_change(kproc->aspace,address,length)) return EACCDN;
     for (link = &kaspace_mmap(kproc->active_space)->regions; *link;) {
         region = *link;
@@ -5538,6 +5613,10 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length)
                 return ENSMEM;
             tail->address = (ULONG)last;
             tail->length = (ULONG)(region_end - last);
+#if ARCH_M68K
+            tail->block_id = tail->block_parent = 0;
+            tail->block_base = tail->block_end = 0; /* only unbound regions accept middle cuts */
+#endif
             tail->prot = region->prot;
             tail->reservation = region->reservation;
             tail->scope=region->scope;
@@ -5578,12 +5657,149 @@ LONG kproc_munmap(PD *pd,UQUAD address,UQUAD length)
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
 #endif
-    if (mapping_open(pd,&mutation)) { result=do_munmap(pd,address,length);mapping_close(&mutation); }
+    if (mapping_open(pd,&mutation)) { result=do_munmap(pd,address,length,0,0,FALSE);mapping_close(&mutation); }
 #if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
 #endif
     return result;
 }
+
+#if ARCH_M68K
+static MMAP_REGION *first_fragment(KPROC *p, ULONG base)
+{
+    ULONG page = base & ~(ULONG)(USER_PAGE_SIZE - 1);
+    MMAP_REGION *r;
+    for (r = mapping_first(p); r && r->address < page; r = r->next) { }
+    return r && r->address == page ? r : NULL;
+}
+
+#if CONF_WITH_PRIVATE_CLONE
+/* Reserve the source mutation after private snapshot validation. Publication
+ * either aborts without edits or drops the complete preflighted runs outside
+ * scheduler exclusion. No user return or second source actor intervenes. */
+LONG kproc_block_move_prepare(PD *pd, ULONG base, ULONG companion, KPROC_BLOCK_MOVE *move)
+{
+    MMAP_REGION *first, *peer;
+    ULONG end;
+    LONG rc = EIMBA;
+    if (!mapping_open(pd, &move->mutation)) return EACCDN;
+    first = first_fragment(move->mutation.process, base);
+    peer = first_fragment(move->mutation.process, companion);
+    if (base && companion && first && peer && first->block_base == base &&
+        peer->block_base == companion && peer->block_parent == first->block_id &&
+        (peer->block_end + USER_PAGE_SIZE - 1) / USER_PAGE_SIZE == first->address / USER_PAGE_SIZE) {
+        end = (first->block_end + USER_PAGE_SIZE - 1) & ~(ULONG)(USER_PAGE_SIZE - 1);
+        move->start = peer->address;
+        move->length = end - peer->address;
+        move->base = base;
+        move->companion = companion;
+        rc = do_munmap(pd, move->start, move->length, base, companion, TRUE);
+    }
+    if (rc) mapping_close(&move->mutation);
+    return rc;
+}
+void kproc_block_move_finish(KPROC_BLOCK_MOVE *move, BOOL commit)
+{
+    if (!move->mutation.space) return;
+    if (commit && do_munmap(move->mutation.process->pd, move->start, move->length,
+                            move->base, move->companion, FALSE))
+        panic("preflighted clone block transfer failed");
+    mapping_close(&move->mutation);
+}
+#endif
+
+static LONG mapped_block(PD *pd, ULONG base, LONG size, ULONG related, BOOL resize)
+{
+    MAPPING_MUTATION mutation;
+    MMAP_REGION *first, *peer, *r;
+    ULONG start, end, cursor;
+    UQUAD identity;
+    LONG rc = resize ? EINVFN : EIMBA;
+
+    if (!base || base >= USER_VA_LIMIT) return rc;
+    if (!mapping_open(pd, &mutation)) return EACCDN;
+    first = first_fragment(mutation.process, base);
+    if (!first) goto out;
+    peer = related ? first_fragment(mutation.process, related) : NULL;
+    if (related && (!peer || peer->block_base != related)) goto out;
+    start = first->address;
+    if (first->block_base == base) {
+        ULONG old_end = first->block_end;
+        end = (old_end + USER_PAGE_SIZE - 1) & ~(ULONG)(USER_PAGE_SIZE - 1);
+        rc = EACCDN;
+        if (!mapping_owned_range(mutation.process, start, end - start)) goto out;
+        if (!resize) {
+            if ((!peer || first->block_parent == peer->block_id) &&
+                (size == MBLOCK_SIZE || (size == MBLOCK_IDLE_SIZE &&
+                 kaspace_mapping_can_change(mutation.process->aspace, start, end - start)))) {
+                rc = (LONG)(old_end - base);
+            }
+            goto out;
+        }
+        if (size < 0) { rc = ERANGE; goto out; }
+        if ((ULONG)size > old_end - base) { rc = EGSBF; goto out; }
+        /* The caller can trim the tail while using its own bootstrap stack.
+         * All other live leases protect the entire bound allocation. The
+         * ordinary unmap below still checks every page actually released. */
+        if (!kaspace_mapping_can_resize(mutation.process->aspace, start, end - start,
+#if CONF_WITH_MULTITHREADING
+                kthread_stack_hold(ksched_exit_thread(pd))
+#else
+                NULL
+#endif
+                )) goto out;
+        cursor = size ? (base + size + USER_PAGE_SIZE - 1) & ~(ULONG)(USER_PAGE_SIZE - 1) : start;
+        rc = cursor < end ? do_munmap(pd, cursor, end - cursor, base, 0, FALSE) : E_OK;
+        if (!rc && size) first->block_end = base + size;
+    } else if (!resize && size > 0 && (ULONG)size <= USER_VA_LIMIT - base) {
+        end = (base + size + USER_PAGE_SIZE - 1) & ~(ULONG)(USER_PAGE_SIZE - 1);
+        if (related && (peer->address != end || peer->block_parent ||
+            !mapping_owned_range(mutation.process, end, peer->length))) goto out;
+        cursor = start;
+        for (r = first; r && cursor < end; r = r->next) {
+            if (r->address != cursor || r->block_base ||
+                r->scope != mutation.process->allocation_scope || r->length > end - cursor)
+                goto out;
+            cursor += r->length;
+        }
+        if (cursor != end || !mapping_owned_range(mutation.process, start, end - start) ||
+            !kaspace_mapping_change(mutation.process->aspace, start, end - start)) goto out;
+        identity = kaspace_reservation_next();
+        if (!identity) { rc = EAGAIN; goto out; }
+        for (r = first; r && r->address < end; r = r->next) {
+            r->block_base = base;
+            r->block_id = identity;
+            r->block_parent = peer ? peer->block_id : 0;
+        }
+        first->block_end = base + size;
+        rc = E_OK;
+    }
+out:
+    mapping_close(&mutation);
+    return rc;
+}
+static LONG mapped_operation(PD *pd, ULONG base, LONG size, ULONG related, BOOL resize)
+{
+    LONG rc;
+#if CONF_WITH_MULTITHREADING
+    KSCHED_CLEANUP_SCOPE scope = {0};
+    ksched_cleanup_begin(&scope);
+#endif
+    rc = mapped_block(pd, base, size, related, resize);
+#if CONF_WITH_MULTITHREADING
+    ksched_cleanup_end(&scope);
+#endif
+    return rc;
+}
+LONG kproc_bind_alloc(PD *pd, ULONG base, LONG bytes, ULONG related)
+{
+    return mapped_operation(pd, base, bytes, related, FALSE);
+}
+LONG kproc_resize_bound(PD *pd, ULONG base, LONG size)
+{
+    return mapped_operation(pd, base, size, 0, TRUE);
+}
+#endif
 
 /* Split a reservation at an interior boundary using preallocated metadata. */
 static void mapping_split(MMAP_REGION *region, UQUAD at, MMAP_REGION *tail)
@@ -5641,17 +5857,31 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
         return EACCDN;
     if (address & (USER_PAGE_SIZE - 1))
         return EINVAL;
+#ifdef __m68k__
+    if (protection == PROT_M68K_TEXTDATA && length != USER_PAGE_SIZE)
+        return EINVAL;
+#endif
     rc = mapping_length(&length);
     if (rc)
         return rc;
-    rc = mapping_protection(protection, &prot);
-    if (rc)
-        return rc;
+#ifdef __m68k__
+    if (protection == PROT_M68K_TEXTDATA)
+        prot = ASPACE_PROT_USER | ASPACE_PROT_WRITE | ASPACE_PROT_EXEC;
+    else
+#endif
+    {
+        rc = mapping_protection(protection, &prot);
+        if (rc)
+            return rc;
+    }
     if (mapping_range(address,length) && !mapping_owned_range(kproc,(VADDR)address,(VADDR)length)) return EACCDN;
     if (!kaspace_mapping_change(kproc->aspace, address, length)) return EACCDN;
 #if CONF_WITH_ELF_SHARED
-    if (standard_image_range(kproc, address, length))
+    if (standard_image_range(kproc, address, length)) {
+        if (protection == PROT_M68K_TEXTDATA)
+            return EACCDN;
         return aspace_protect_private(kproc->aspace, address, length, prot) ? E_OK : EINTRN;
+    }
 #endif
     if (!mapping_range(address, length))
         return EIMBA;
@@ -5703,6 +5933,9 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
         MMAP_REGION *next = region->next;
 
         if ((UQUAD)region->address + region->length == next->address &&
+#if ARCH_M68K
+            region->block_id == next->block_id &&
+#endif
             region->reservation == next->reservation &&
             region->scope == next->scope &&
             kaspace_mapping_same_owners(kproc->active_space,region->reservation,region->address,region->length,
@@ -6771,7 +7004,7 @@ BOOL kproc_validate_user_range(VADDR address, ULONG size)
     return validate_user(address, size, FALSE);
 }
 
-#if CONF_WITH_MULTITHREADING
+#if CONF_WITH_MULTITHREADING || ARCH_M68K
 BOOL kproc_validate_user_exec(VADDR address)
 {
     KPROC *kproc = kproc_find(run);

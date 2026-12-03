@@ -12,7 +12,7 @@
  * the root itself (after its 512 bytes), the others from the pages the core
  * hands out through its allocator and records for freeing.
  *
- * The first 32 KiB of every space is the kernel's low memory (the vectors,
+ * The first 24 KiB of every space is the kernel's low memory (the vectors,
  * the system variables, the BIOS stack, the low ST-RAM section), supervisor
  * only, at the addresses it has on every m68k machine: the same page table in
  * every root.  There is no execute permission on the 68040: every readable
@@ -26,6 +26,7 @@
  */
 
 #include "config.h"
+#include "m68k_lowmem.h"
 
 #if CONF_WITH_USER_ASPACE && defined(__m68k__)
 
@@ -46,7 +47,7 @@
 #define USER_ROOT       64              /* entries 0-63: below 0x80000000 */
 #define PTR_ENTRIES     128
 #define PT_ENTRIES      64
-#define LOW_PAGES       8               /* the kernel's low memory: 32 KiB */
+#define LOW_PAGES       (M68K_LOW_KERNEL_LIMIT / PAGE)
 
 /* root and pointer table descriptors */
 #define UDT_RESIDENT    0x3UL
@@ -290,11 +291,11 @@ void aspace_hw_init_root(PADDR root)
         r[i] = table(kernel_root)[i];
 
     /* the kernel's low memory: the first pointer table and the first page
-     * table (the 64 pages from 0, of which the first eight are the kernel's
+     * table (the 64 pages from 0, of which the first six are the kernel's
      * and supervisor-only) are cut from this page.  The page table is a copy
      * of the template: the descriptors of the kernel's pages are the same in
      * every root, but the rest of it is the process's own, for the pages it
-     * maps from 0x8000 on (a shared one would put a private page into every
+     * maps from 0x6000 on (a shared one would put a private page into every
      * address space, and free it with the first). */
     ptr = carve(root, 512, NULL, NULL);
     pt = carve(root, 256, NULL, NULL);
@@ -360,7 +361,11 @@ static volatile ULONG *leaf(PADDR root, VADDR va, BOOL create, ASPACE_TABLE_ALLO
 BOOL aspace_hw_map(PADDR root, VADDR va, PADDR phys, UWORD prot, UWORD flags,
                    ASPACE_TABLE_ALLOC alloc, void *ctx)
 {
-    volatile ULONG *d = leaf(root, va, TRUE, alloc, ctx);
+    volatile ULONG *d;
+
+    if (va < M68K_LOW_KERNEL_LIMIT)
+        return FALSE;
+    d = leaf(root, va, TRUE, alloc, ctx);
 
     if (!d)
         return FALSE;

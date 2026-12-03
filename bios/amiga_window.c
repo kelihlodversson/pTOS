@@ -7,6 +7,7 @@
  */
 
 #include "emutos.h"
+#include "m68k_lowmem.h"
 #include "amiga_mmu.h"
 
 #if CONF_AMIGA_HIGHER_HALF
@@ -18,7 +19,7 @@ ULONG virt_to_phys(const void *va)
     if (a >= AMIGA_WINDOW_VBASE && a < AMIGA_WINDOW_VBASE + 0x01000000UL)
         return a - AMIGA_WINDOW_VBASE;
 #if CONF_WITH_PROCESS_ASPACES
-    if (a < 0x8000UL)                   /* the low memory, where it is (the disk buffer) */
+    if (a < M68K_LOW_KERNEL_LIMIT)                   /* the low memory, where it is (the disk buffer) */
         return a;
 #else
     if (a < 0x01000000UL)               /* the pool and the low memory */

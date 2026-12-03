@@ -24,6 +24,7 @@
  * option any later version.  See doc/license.txt for details.
  */
 
+#include "../launch.h"
 #include "test.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
@@ -36,7 +37,7 @@ void test_nested_exec(void);
 #if defined(TEST_WITH_MULTITHREADING) && defined(TEST_WITH_USER_ASPACE)
 
 #define CHAIN_LEVELS 3          /* child, grandchild, great-grandchild */
-static const char environment[2] = { 0, 0 };
+static char *const environment[] = { 0 };
 static int anchored; /* the chains run as anchors (#1015), not nested */
 
 struct counts {
@@ -116,7 +117,7 @@ static long run_chain(int tracked, char mode, char flag, const struct counts *ba
     chain.identities = base->identities; chain.procrefs = base->procrefs;
     chain.spacerefs = base->spacerefs; chain.schedstacks = base->schedstacks;
     nested_chain_tail(tail, &chain);
-    return Pexec(0, NESTED_CHILD, tail, (void *)environment);
+    return test_launch_env(0, NESTED_CHILD, tail + 1, environment);
 }
 
 static void test_chains(int tracked)
@@ -189,15 +190,13 @@ static void test_chains(int tracked)
 
 static void test_peers(int tracked)
 {
-    static const char peer_tail[] = "\1p", nested_tail[] = "\1a", anchored_tail[] = "\2aA";
-    const char *carrier_tail = anchored ? anchored_tail : nested_tail;
     struct counts base, now;
     long peer, carrier, status;
 
     (void)Fdelete("C:\\NESTPEER.ON");
     (void)Fdelete("C:\\NESTGO.ON");
     snapshot(&base);
-    peer = Pexec(100, NESTED_CHILD, peer_tail, (void *)environment);
+    peer = test_launch_env(100, NESTED_CHILD, "p", environment);
     ptest_assert_msg(peer > 0, "independent peer admitted");
     if (peer <= 0) return;
     /* The innermost level only continues once the peer has run: the peer
@@ -209,7 +208,7 @@ static void test_peers(int tracked)
 
     /* A managed PROCESS of its own nests a child: that child's completion
      * is not this PROCESS's, which completes once, later. */
-    carrier = Pexec(100, NESTED_CHILD, carrier_tail, (void *)environment);
+    carrier = test_launch_env(100, NESTED_CHILD, anchored ? "aA" : "a", environment);
     ptest_assert_msg(carrier > 0, "asynchronous nesting PROCESS admitted");
     if (carrier > 0) {
         int turn;
@@ -246,11 +245,11 @@ static void test_signal_cancellation(void)
 
     (void)Fdelete(NESTED_SIGNAL_PID);
     snapshot(&base);
-    sender = Pexec(100, NESTED_CHILD, "\1k", (void *)environment);
+    sender = test_launch_env(100, NESTED_CHILD, "k", environment);
     ptest_assert_msg(sender > 0, "admit a separate PROCESS to signal the nested child");
     if (sender <= 0) return;
     ptest_log_flush();
-    status = Pexec(0, NESTED_CHILD, "\1w", (void *)environment);
+    status = test_launch_env(0, NESTED_CHILD, "w", environment);
     ptest_assert_msg((short)status == -1, "fatal Pkill wakes nested Psigpause and returns through its launcher");
     ptest_assert_msg(Pwaitpid((short)sender, 0, 0) == (sender << 16),
                      "the separate PROCESS signalled the child and completes independently");
@@ -262,7 +261,6 @@ static void test_signal_cancellation(void)
 
 static void test_rollback(void)
 {
-    static const char marker_tail[] = "\1m";
     static const char *const stages[] = {
         "association record allocation",
         "PROCESS identity retention",
@@ -276,7 +274,7 @@ static void test_rollback(void)
     unsigned stage;
 
     (void)Fdelete("C:\\NESTRAN.ON");
-    status = Pexec(0, NESTED_CHILD, marker_tail, (void *)environment);
+    status = test_launch_env(0, NESTED_CHILD, "m", environment);
     ptest_assert_msg(status == 0 && exists("C:\\NESTRAN.ON"), "the marker child runs when nothing is injected");
     (void)Fdelete("C:\\NESTRAN.ON");
     snapshot(&base);
@@ -284,7 +282,7 @@ static void test_rollback(void)
         refused = nested_query(NQ_REFUSED);
         cancelled = nested_query(NQ_CANCELLED);
         ptest_assert_msg(nested_query(NQ_FAIL_STAGE + stage) == 0, "arm one construction failure");
-        status = Pexec(0, NESTED_CHILD, marker_tail, (void *)environment);
+        status = test_launch_env(0, NESTED_CHILD, "m", environment);
         ptest_assert_msg(status == NESTED_ENSMEM, stages[stage - 1]);
         ptest_assert_msg(nested_query(NQ_REFUSED) == refused + 1, "the injected failure was the one reached");
         ptest_assert_msg(nested_query(NQ_CANCELLED) == cancelled + (stage == 6),
@@ -294,7 +292,7 @@ static void test_rollback(void)
         snapshot(&now);
         ptest_assert_msg(same(&base, &now), "a failed construction leaves no identity, space or stack");
         /* and the very next launch is unaffected */
-        status = Pexec(0, NESTED_CHILD, marker_tail, (void *)environment);
+        status = test_launch_env(0, NESTED_CHILD, "m", environment);
         ptest_assert_msg(status == 0 && exists("C:\\NESTRAN.ON"), "the launch after a rollback succeeds");
         (void)Fdelete("C:\\NESTRAN.ON");
         snapshot(&now);
@@ -305,7 +303,6 @@ static void test_rollback(void)
 
 void test_nested_exec(void)
 {
-    static const char identity_tail[] = "\1i";
     int tracked = 0;
 
     ptest_begin("nested_exec (#713)");
@@ -316,7 +313,7 @@ void test_nested_exec(void)
     if (nested_query(NQ_TID) > 0) {
         long first;
         pclone_nest_synchronous(1);
-        first = Pexec(0, NESTED_CHILD, identity_tail, (void *)environment);
+        first = test_launch_env(0, NESTED_CHILD, "i", environment);
         ptest_assert_msg(first == 1, "a managed THREAD's synchronous child is an associated THREAD");
         tracked = first == 1;
         if (tracked) {
@@ -329,8 +326,6 @@ void test_nested_exec(void)
         }
         pclone_nest_synchronous(0);
     }
-#else
-    (void)identity_tail;
 #endif
     /* The same chains as anchored PROCESSes: every level is a managed
      * PROCESS of its own that its launcher waits for exactly. */

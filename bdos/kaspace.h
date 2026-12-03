@@ -95,6 +95,7 @@ KASPACE *kaspace_stack_hold_space(const KASPACE_LEASE *hold); /* borrowed */
  * TRUE revokes overlapping preparation leases even if the mutation later fails.
  * Inputs are rounded out to pages. Backend lifetime is retained by each lease. */
 /* Pure admission check for a whole multi-root mutation; never revokes. */
+BOOL kaspace_mapping_can_resize(const struct aspace *, VADDR, VADDR, const KASPACE_LEASE *);
 BOOL kaspace_mapping_can_change(const struct aspace *backend, VADDR address, VADDR bytes);
 /* Pure first busy interval within [from,to), clipped to that gap. Includes
  * durable/sealed views and pending retirement fences in the existing ledger. */
@@ -154,6 +155,10 @@ int kaspace_heap_demand_page(KASPACE *space, UQUAD address, UWORD access);
 typedef struct mmap_region {
     ULONG address, length;
     UWORD prot;
+#if ARCH_M68K
+    UQUAD block_id, block_parent;
+    ULONG block_base, block_end; /* GEMDOS allocation view; end is authoritative in first fragment */
+#endif
     FILE_BACKING *backing;
     ULONG offset;
     UQUAD reservation; /* split fragments preserve this original identity */

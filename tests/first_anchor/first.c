@@ -1,6 +1,7 @@
 /* Public GEMDOS exercise used by the boot controller's ordinary Pexec(0)
  * and Pexec(100) calls, and by a managed parent's Pexec(0). */
 #include "../entry_args.h"
+#include "../launch.h"
 #include <mint/mintbind.h>
 #include <mint/osbind.h>
 
@@ -104,10 +105,10 @@ int main(int argc, char **argv)
         switch (argument[0]) {
 #if defined(TEST_WITH_MULTITHREADING)
         case 'm':
-            return Pexec(0, FIRST_ANCHOR_PATH, "", 0);
+            return test_launch(0, FIRST_ANCHOR_PATH, 0);
 #endif
         case 'u':
-            return Pexec(0, FIRST_ANCHOR_PATH, "\1n", 0);
+            return test_launch(0, FIRST_ANCHOR_PATH, "n");
         case 'n':
 #if defined(TEST_WITH_MULTITHREADING)
             return check_unmanaged();

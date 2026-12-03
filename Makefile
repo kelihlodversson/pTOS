@@ -384,8 +384,7 @@ ifdef BUILD_TOOLCHAIN_IS_ELF
 LTO_LDPREFIX = LTO_REAL_AS=$(CROSS_COMPILE)as
 LTOFLAGS_LD = -B$(CURDIR)/tools/lto-as/
 endif
-# The 256 KiB Amiga process-address-space ROM needs cross-partition size
-# optimization. Use one LTO partition for its final link.
+# Optimize the Amiga process-address-space ROMs across the full kernel.
 ifeq ($(CONF_AMIGA_HIGHER_HALF)$(CONF_WITH_PROCESS_ASPACES),yy)
 LTOFLAGS_LD += -flto-partition=one
 endif
@@ -1465,7 +1464,7 @@ endif
 #
 # Regression test harness
 #
-# The test harness is a standalone ELF (ARM) or TOS executable (m68k)
+# The test harness is a standalone native ELF executable
 # that runs under pTOS and exercises regression tests.  It is NOT
 # linked into the OS image; instead it is placed on a raw HD image
 # together with an emudesk.inf that autoruns it on boot.
@@ -1584,6 +1583,9 @@ $(LIBCMINI_LIB): $(LIBCMINI_STAMP) $(wildcard $(LIBCMINI_DIR)/sources/*.c $(LIBC
 	@echo '  LIBCMINI'
 	@$(LIBCMINI_MAKE) $(LIBCMINI_LIB) $(LIBCMINI_CRT0)
 
+$(LIBCMINI_OBJDIR)/elfcrt0.o: $(LIBCMINI_LIB)
+	@$(LIBCMINI_MAKE) $@
+
 $(LIBCMINI_CRT0): $(LIBCMINI_LIB)
 
 ifdef ARCH_X86_64
@@ -1633,6 +1635,33 @@ endif
 #
 ifeq ($(CONF_EXTERNAL_DESK),y)
 include desk/program.mk
+endif
+
+# Build OrthoTOS as a disk executable with the ordinary m68k userspace ABI.
+# The same installation layout is used by regression media and the ROM archives.
+ifeq ($(ARCH_M68K)$(CONF_WITH_BINFMT),yy)
+ORTHOTOS_SOURCE = external/paratos
+ORTHOTOS_BINDIR = obj/orthotos-root/BIN
+ORTHOTOS_IMAGE = $(ORTHOTOS_BINDIR)/ORTHOTOS.TOS
+ORTHOTOS_INI = configs/m68k/PTOS.INI
+ORTHOTOS_BOOT_FILES = $(ORTHOTOS_BINDIR) $(ORTHOTOS_INI)
+
+$(ORTHOTOS_SOURCE)/CMakeLists.txt:
+	@echo "$@ missing: run git submodule update --init external/paratos" >&2
+	@exit 1
+
+$(ORTHOTOS_BINDIR): | obj
+	@mkdir -p $@
+
+$(ORTHOTOS_IMAGE): FORCE $(ORTHOTOS_SOURCE)/CMakeLists.txt $(LIBCMINI_LIB) $(LIBCMINI_OBJDIR)/elfcrt0.o | $(ORTHOTOS_BINDIR)
+	cmake -S $(ORTHOTOS_SOURCE) -B obj/orthotos-build \
+	  -DCMAKE_TOOLCHAIN_FILE=$(abspath $(ORTHOTOS_SOURCE)/cmake/ptos-m68k.cmake) \
+	  -DPTOS_KERNEL_DIR=$(CURDIR) -DPTOS_LIBC_BUILD_DIR=$(LIBCMINI_BUILDDIR) \
+	  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$(abspath $(ORTHOTOS_BINDIR))
+	+cmake --build obj/orthotos-build --target orthotos
+
+.PHONY: orthotos-boot-files
+orthotos-boot-files: $(ORTHOTOS_IMAGE) $(ORTHOTOS_INI)
 endif
 
 ifdef CONF_WITH_REGRESSION_TESTS
@@ -1771,15 +1800,14 @@ TEST_CC = $(CC)
 TEST_LIBS = $(LIBS)
 TEST_CPUFLAGS = $(CPUFLAGS)
 endif
-TEST_M68K_PRIVATE_ELF = $(and $(ARCH_M68K),$(CONF_WITH_USER_ASPACE),$(CONF_WITH_ELF_LOADER))
-TEST_VECTOR_ENTRY = $(or $(ARCH_ARM),$(ARCH_X86_64))
+TEST_PRG_FIXTURES = $(if $(BUILD_TOOLCHAIN_ELF),,$(ARCH_M68K))
 
 # ROM-window MMU backends deliberately reject private cloning in aspace_clone.
 # Phase C keeps kernel ownership counters/adapters, but its ROM user proof uses
 # independently loader-created roots rather than advertising private-fork tests.
 TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(OTHERFLAGS) $(WARNFLAGS) -Itests -I$(LIBCMINI_INC) \
-              $(if $(TEST_VECTOR_ENTRY),-DTEST_NATIVE_ELF_ENTRY) \
+              -DTEST_NATIVE_ELF_ENTRY \
               $(if $(ARCH_ARM),-mword-relocations) \
               $(if $(CONF_WITH_FAT_FILE_LIFETIMES),-DTEST_WITH_FAT_FILE_LIFETIMES) \
               $(if $(CONF_WITH_KPROC),-DTEST_WITH_KPROC) \
@@ -1824,7 +1852,7 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(CONF_ATARI_HIGHER_HALF),-DTEST_MMU_IO_ADDR=0xffff8240UL -DTEST_MMU_IO_CACHE) \
               $(if $(CONF_AMIGA_HIGHER_HALF),-DTEST_MMU_IO_ADDR=0xf0dff180UL -DTEST_MMU_IO_CACHE) \
               $(if $(filter y,$(CONF_WITH_ELF_SHARED)),$(if $(or $(ARCH_ARM),$(ARCH_M68K),$(ARCH_X86_64)),-DTEST_WITH_ELF_SHARED)) \
-              $(if $(ARCH_M68K),$(if $(BUILD_TOOLCHAIN_ELF),,-DTEST_IS_PRG)) \
+              $(if $(TEST_PRG_FIXTURES),-DTEST_HAS_PRG_FIXTURES) \
               $(if $(CONF_VDI_FONT_RESCAN),-DTEST_WITH_FONT_RESCAN)
 
 # obj/pbench_gem.o (tools/pBench/gem.c) gives suites that need it minimal
@@ -1854,13 +1882,11 @@ obj/testlib.o: tests/testlib.c $(AUTOCONF_H) | obj
 
 TEST_VECTOR_STARTUP = $(LIBCMINI_OBJDIR)/elfcrt0.o
 
-$(TEST_VECTOR_STARTUP): $(LIBCMINI_LIB)
-	@$(LIBCMINI_MAKE) $@
-
-# The m68k harness can start through ELF vectors and still exercise Pexec.
-TEST_STARTUP = $(if $(or $(TEST_VECTOR_ENTRY),$(and $(TEST_M68K_PRIVATE_ELF),$(BUILD_TOOLCHAIN_ELF))),$(TEST_VECTOR_STARTUP),$(LIBCMINI_CRT0))
-# Some m68k probes are linked as ELF even when the suite defaults to PRG.
-TEST_M68K_ELF_STARTUP = $(if $(TEST_M68K_PRIVATE_ELF),$(TEST_VECTOR_STARTUP),$(TEST_STARTUP))
+TEST_STARTUP = $(TEST_VECTOR_STARTUP)
+# Fixtures testing historical PRG entry keep the packed tail, classic CRT
+# and actual 601A output even though the suite itself is now native ELF.
+TEST_PRG_CFLAGS = $(filter-out -DTEST_NATIVE_ELF_ENTRY,$(TEST_CFLAGS)) -DTEST_IS_PRG
+TEST_PRG_LDFLAGS = $(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf) -Wl,-e_start
 
 # Each test suite object depends on its source and the generated run_tests.c.
 define test-suite-rule
@@ -1905,21 +1931,14 @@ endif
 # normal ARM/m68k userland binary against pt/libc.
 TEST_LD = $(TEST_CC) $(TEST_CPUFLAGS) -nostartfiles -nostdlib
 
-# Link the test harness as runtests.tos.  On ARM this must stay a
-# relocatable ELF image the pTOS ELF loader can load at a fixed address
-# (--emit-relocs, zero-based text segment). Set the segment base so allocated
-# notes and .text follow the linker's normal section layout. The default
-# m68k mintelf linker script already produces a loadable TOS PRG. Forcing
-# -Ttext=0 there leaves no room for the ELF program headers ("not enough
-# room for program headers, try linking with -N", and -N in turn needs a
-# linker script variant this toolchain doesn't ship). Named .tos by
-# convention regardless of format.
+# Link the harness and ordinary helpers as native ELF, retaining relocations
+# for load addresses chosen by the kernel. .TOS is the GEMDOS launch suffix.
 ifdef ARCH_ARM
 TEST_LDFLAGS = -Wl,-q -Wl,-Ttext-segment=0 -Wl,-e_start -Wl,-z,noexecstack
 else ifdef ARCH_X86_64
 TEST_LDFLAGS = $(X32_LDFLAGS) -Wl,-e_start
 else
-TEST_LDFLAGS = $(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf) -Wl,-e_start
+TEST_LDFLAGS = -Wl,-m,m68kelf,--emit-relocs,--build-id=none,-z,noexecstack,-e,_start
 endif
 
 runtests.tos: $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
@@ -1937,7 +1956,7 @@ obj/pexecve_prg.o: tests/ldso_runtime/pexecve_prg.c $(AUTOCONF_H) | obj
 
 $(LDSO_VECTOR_TEST_PRG): $(LDSO_VECTOR_TEST_PRG_STARTUP) obj/pexecve_prg.o $(LIBCMINI_LIB)
 	@mkdir -p $(@D)
-	$(TEST_LD) $(TEST_LDFLAGS) $^ -L$(dir $(LIBCMINI_LIB)) $(TEST_LIBS) -o $@
+	$(TEST_LD) $(TEST_PRG_LDFLAGS) $^ -L$(dir $(LIBCMINI_LIB)) $(TEST_LIBS) -o $@
 endif
 
 ifeq ($(CONF_WITH_FORK_CORE),y)
@@ -1982,32 +2001,31 @@ endif
 TOCLEAN += EXECHAND.TOS
 
 # EXEC200.TOS replaces itself with EXEC200B.TOS through public Pexec(200)
-# (tests/pclone/exec200_*.c). The subject links like every other test
-# program (PRG with the MiNT-capable m68k toolchains). Those builds also
-# link a PRG replacement target.
+# (tests/pclone/exec200_*.c). On m68k the subject and EXEC200P are classic
+# PRGs, while EXEC200B is ELF, so the replacements cross both format ABIs.
 ifeq ($(CONF_WITH_EXEC_REPLACEMENT_TEST),y)
 TEST_EXEC200_FILES = EXEC200.TOS EXEC200B.TOS
 TEST_EXEC200_IRQ = $(if $(CONF_WITH_IRQ_RESTART_TEST),obj/clone_irq_registers.o)
 obj/exec200_native.o: tests/pclone/exec200_native.c tests/pclone/exec200_probe.h tests/pclone/exec200_check.h $(AUTOCONF_H) | obj
-	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
+	$(TEST_CC) $(if $(TEST_PRG_FIXTURES),$(TEST_PRG_CFLAGS),$(TEST_CFLAGS)) $(DEPFLAGS) -c $< -o $@
 obj/exec200_image.o: tests/pclone/exec200_image.c tests/pclone/exec200_probe.h tests/pclone/exec200_check.h $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-EXEC200.TOS: $(TEST_STARTUP) obj/exec200_native.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_native.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
+EXEC200.TOS: $(if $(TEST_PRG_FIXTURES),$(LIBCMINI_CRT0),$(TEST_STARTUP)) obj/exec200_native.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
+	$(TEST_LD) $(if $(TEST_PRG_FIXTURES),$(TEST_PRG_LDFLAGS),$(TEST_LDFLAGS)) $^ $(TEST_LIBS) -o $@
 ifdef ARCH_M68K
 ifndef BUILD_TOOLCHAIN_ELF
 TEST_EXEC200_FILES += EXEC200P.TOS
-EXEC200P.TOS: $(TEST_STARTUP) obj/exec200_prg.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_prg.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
+EXEC200P.TOS: $(LIBCMINI_CRT0) obj/exec200_prg.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
+	$(TEST_LD) $(TEST_PRG_LDFLAGS) $^ $(TEST_LIBS) -o $@
 obj/exec200_prg.o: tests/pclone/exec200_image.c $(AUTOCONF_H) | obj
-	$(TEST_CC) $(TEST_CFLAGS) -DEXEC200_PRG -DEXEC200_IMAGE_NAME='"EXEC200P.TOS"' $(DEPFLAGS) -c $< -o $@
+	$(TEST_CC) $(TEST_PRG_CFLAGS) -DEXEC200_PRG -DEXEC200_IMAGE_NAME='"EXEC200P.TOS"' $(DEPFLAGS) -c $< -o $@
 endif
 ifdef CONF_WITH_ELF_LOADER
 TEST_EXEC200_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
-EXEC200B.TOS: $(TEST_M68K_ELF_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
+EXEC200B.TOS: $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
-	  $(TEST_M68K_ELF_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) \
+	  $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) \
 	  -L$(TEST_EXEC200_LIBGCC_DIR) -lgcc -o $@
 else
 TEST_EXEC200_FILES := $(filter-out EXEC200B.TOS,$(TEST_EXEC200_FILES))
@@ -2019,18 +2037,17 @@ endif
 endif
 TOCLEAN += EXEC200.TOS EXEC200B.TOS EXEC200P.TOS
 
-# Test both loader formats: m68k normally links a classic TOS PRG. Link the
-# same native objects as ELF too, with independent segment pages and holes.
-# The PRG loader snapshots its text extent; neither test relies on CPU NX.
+# Link a second native m68k harness with independent segment pages and holes
+# for the clone ABI probes.
 ifdef ARCH_M68K
 ifdef CONF_WITH_USER_ASPACE
 ifdef CONF_WITH_MULTITHREADING
 ifdef CONF_WITH_ELF_LOADER
 TEST_CLONE_ABI_FILES = CLNABI.TOS
 TEST_CLONE_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
-CLNABI.TOS: $(TEST_M68K_ELF_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
+CLNABI.TOS: $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
-	  $(TEST_M68K_ELF_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB) \
+	  $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB) \
 	  -L$(TEST_CLONE_LIBGCC_DIR) -lgcc -o $@
 endif
 endif
@@ -2108,9 +2125,9 @@ obj/high_probe.o: tests/broad_va/high_probe.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 ifdef ARCH_M68K
-HIIMAGE.TOS: $(TEST_M68K_ELF_STARTUP) obj/high_probe.o $(LIBCMINI_LIB)
+HIIMAGE.TOS: $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld -m m68kelf -Ttext-segment=0x41000000 -e _start \
-	  $(TEST_M68K_ELF_STARTUP) obj/high_probe.o $(LIBCMINI_LIB) -o $@
+	  $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB) -o $@
 else
 HIIMAGE.TOS: $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(if $(ARCH_X86_64),$(X32_LDFLAGS_NOQ)) -Wl,-Ttext-segment=0x41000000,-e_start \
@@ -2165,9 +2182,9 @@ ifdef ARCH_M68K
 # The compiler driver's default m68k link is a PRG ("-pie not supported"):
 # ask the linker for its ELF emulation directly.  libgcc is not needed by the
 # probe.
-pieprobe.tos: $(TEST_M68K_ELF_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB)
+pieprobe.tos: $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld -m m68kelf -pie --no-dynamic-linker -e _start \
-	  $(TEST_M68K_ELF_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB) -o $@
+	  $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB) -o $@
 else
 pieprobe.tos: $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(TEST_PIE_LDFLAGS) $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
@@ -2191,10 +2208,10 @@ endif
 # an ordinary PRG that the suite stages with Pexec(3) and starts with 4/104.
 ifneq ($(filter shared_vm,$(TEST_SUITES)),)
 obj/shared_vm_probe.o: tests/shared_vm/shared_vm_probe.c $(AUTOCONF_H) | obj
-	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
+	$(TEST_CC) $(TEST_PRG_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-SHVMPRB.TOS: $(TEST_STARTUP) obj/shared_vm_probe.o $(LIBCMINI_LIB)
-	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/shared_vm_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
+SHVMPRB.TOS: $(LIBCMINI_CRT0) obj/shared_vm_probe.o $(LIBCMINI_LIB)
+	$(TEST_LD) $(TEST_PRG_LDFLAGS) $^ $(TEST_LIBS) -o $@
 
 TEST_SHARED_VM_FILES = SHVMPRB.TOS
 TOCLEAN += SHVMPRB.TOS
@@ -2262,9 +2279,9 @@ endif
 
 ifdef ARCH_M68K
 # (the driver's default m68k link is a PRG: "-pie not supported")
-relocprobe-unpacked.tos: $(TEST_M68K_ELF_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
+relocprobe-unpacked.tos: $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld -m m68kelf -pie --no-dynamic-linker -e _start \
-	  $(TEST_M68K_ELF_STARTUP) obj/reloc_probe.o \
+	  $(TEST_STARTUP) obj/reloc_probe.o \
 	  $(LIBCMINI_LIB) -L$(TEST_LIBGCC_DIR) -lgcc -o $@
 else
 relocprobe-unpacked.tos: $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
@@ -2275,9 +2292,9 @@ ifneq ($(ARCH_ARM)$(ARCH_X86_64),)
 relocprobe2-unpacked.tos: $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(TEST_PTOS_RELOC_LDFLAGS2) $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 else
-relocprobe2-unpacked.tos: $(TEST_M68K_ELF_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
+relocprobe2-unpacked.tos: $(TEST_STARTUP) obj/reloc_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld $(if $(BUILD_TOOLCHAIN_PTOS),-m m68kmintelf) --oformat=elf32-m68k -q -Ttext=0x10000 -Tdata=0x20000 -Tbss=0x30000 -e _start \
-	  $(TEST_M68K_ELF_STARTUP) obj/reloc_probe.o \
+	  $(TEST_STARTUP) obj/reloc_probe.o \
 	  $(LIBCMINI_LIB) -L$(TEST_LIBGCC_DIR) -lgcc -o $@
 endif
 
@@ -2384,7 +2401,16 @@ $(LDSO_RUNTIME_DIR)/LIB/X32/LIBDYN.SO: obj/ldso/test/libdyn.so
 endif
 endif
 
-TEST_HD_FILES = $(TEST_PREEMPT_FILES) $(TEST_FORK_PARENT_FILES) $(TEST_EXEC_HANDOFF_FILES) $(TEST_EXEC200_FILES) $(TEST_IMAGE_POLICY_FILES) $(TEST_CLONE_ABI_FILES) $(TEST_GLOBAL_FILES) $(TEST_PROCESS_EXEC_FILES) $(TEST_GROUP_FILES) $(TEST_NESTED_FILES) $(LDSO_RUNTIME_DIR) $(LDSO_TEST_APP) $(LDSO_STATIC_TEST_APP) runtests.tos $(EMUCON_TOS) $(EMUDESK_PRG) $(TEST_SHUTDOWN_FILES) $(TEST_VECTOR_FILES) $(TEST_DESK_INF) $(TEST_PIE_FILES) $(TEST_SHARED_VM_FILES) $(TEST_LOAD_FAIL_FILES) $(TEST_PTOS_RELOC_FILES) $(TEST_ISO_FILES) $(TEST_BROAD_VA_FILES)
+ifdef TEST_PRG_FIXTURES
+obj/legacy_tpa_prg.o: tests/legacy_tpa/legacy_tpa.c $(AUTOCONF_H) | obj
+	$(TEST_CC) $(TEST_PRG_CFLAGS) $(DEPFLAGS) -c $< -o $@
+TPATEST.TOS: $(LIBCMINI_CRT0) obj/legacy_tpa_prg.o obj/testlib.o $(LIBCMINI_LIB)
+	$(TEST_LD) $(TEST_PRG_LDFLAGS) $^ $(TEST_LIBS) -o $@
+TEST_TPA_FILE = TPATEST.TOS
+TOCLEAN += TPATEST.TOS
+endif
+
+TEST_HD_FILES = $(ORTHOTOS_BOOT_FILES) $(TEST_TPA_FILE) $(TEST_PREEMPT_FILES) $(TEST_FORK_PARENT_FILES) $(TEST_EXEC_HANDOFF_FILES) $(TEST_EXEC200_FILES) $(TEST_IMAGE_POLICY_FILES) $(TEST_CLONE_ABI_FILES) $(TEST_GLOBAL_FILES) $(TEST_PROCESS_EXEC_FILES) $(TEST_GROUP_FILES) $(TEST_NESTED_FILES) $(LDSO_RUNTIME_DIR) $(LDSO_TEST_APP) $(LDSO_STATIC_TEST_APP) runtests.tos $(EMUCON_TOS) $(EMUDESK_PRG) $(TEST_SHUTDOWN_FILES) $(TEST_VECTOR_FILES) $(TEST_DESK_INF) $(TEST_PIE_FILES) $(TEST_SHARED_VM_FILES) $(TEST_LOAD_FAIL_FILES) $(TEST_PTOS_RELOC_FILES) $(TEST_ISO_FILES) $(TEST_BROAD_VA_FILES)
 
 $(TEST_FONT_STAGE)/FONTS/PTOSTEST.TTF: tests/fonts/PTOSTEST.TTF
 	@mkdir -p $(dir $@)
@@ -2400,7 +2426,7 @@ $(TEST_FONT_STAGE)/FONTS/LICENSE.TXT: tests/fonts/LICENSE
 	@mkdir -p $(dir $@)
 	@cp $< $@
 
-test-hd.img: $(TEST_PREEMPT_FILES) $(TEST_FORK_PARENT_FILES) $(TEST_EXEC_HANDOFF_FILES) $(TEST_EXEC200_FILES) $(TEST_IMAGE_POLICY_FILES) $(TEST_CLONE_ABI_FILES) $(TEST_GLOBAL_BUILD) $(TEST_PROCESS_EXEC_FILES) $(TEST_GROUP_FILES) $(TEST_NESTED_FILES) $(LDSO_RUNTIME_FILES) $(LDSO_TEST_APP) $(LDSO_STATIC_TEST_APP) runtests.tos $(EMUCON_TOS) $(EMUDESK_PRG) $(TEST_SHUTDOWN_FILES) $(TEST_VECTOR_FILES) $(TEST_DESK_INF) $(TEST_PIE_FILES) $(TEST_SHARED_VM_FILES) $(TEST_LOAD_FAIL_FILES) $(TEST_PTOS_RELOC_FILES) $(TEST_ISO_FILES) $(TEST_BROAD_VA_FILES) $(TEST_FONT_FILES) $(shell find $(TEST_DESTDIR) -type f)
+test-hd.img: $(ORTHOTOS_IMAGE) $(ORTHOTOS_INI) $(TEST_TPA_FILE) $(TEST_PREEMPT_FILES) $(TEST_FORK_PARENT_FILES) $(TEST_EXEC_HANDOFF_FILES) $(TEST_EXEC200_FILES) $(TEST_IMAGE_POLICY_FILES) $(TEST_CLONE_ABI_FILES) $(TEST_GLOBAL_BUILD) $(TEST_PROCESS_EXEC_FILES) $(TEST_GROUP_FILES) $(TEST_NESTED_FILES) $(LDSO_RUNTIME_FILES) $(LDSO_TEST_APP) $(LDSO_STATIC_TEST_APP) runtests.tos $(EMUCON_TOS) $(EMUDESK_PRG) $(TEST_SHUTDOWN_FILES) $(TEST_VECTOR_FILES) $(TEST_DESK_INF) $(TEST_PIE_FILES) $(TEST_SHARED_VM_FILES) $(TEST_LOAD_FAIL_FILES) $(TEST_PTOS_RELOC_FILES) $(TEST_ISO_FILES) $(TEST_BROAD_VA_FILES) $(TEST_FONT_FILES) $(shell find $(TEST_DESTDIR) -type f)
 	@echo '  MKHD   $@'
 	@./tools/mkhdisk.sh $@ $(TEST_HD_SIZE) $(TEST_HD_FILES) $(if $(TEST_GLOBAL_BUILD),obj/global-stage/AUTO) $(TEST_DESTDIR) $(TEST_FONT_STAGE)
 
@@ -2431,7 +2457,7 @@ test-hd-shell: test-hd-shell.img
 TEST_DIR = test-dir
 
 .PHONY: test-dir
-test-dir: $(TEST_CLONE_ABI_FILES) $(TEST_GLOBAL_BUILD) $(LDSO_RUNTIME_FILES) $(LDSO_TEST_APP) $(TEST_HD_FILES) $(TEST_FONT_FILES) $(shell find $(TEST_DESTDIR) -type f)
+test-dir: $(ORTHOTOS_IMAGE) $(TEST_CLONE_ABI_FILES) $(TEST_GLOBAL_BUILD) $(LDSO_RUNTIME_FILES) $(LDSO_TEST_APP) $(TEST_HD_FILES) $(TEST_FONT_FILES) $(shell find $(TEST_DESTDIR) -type f)
 	@echo '  MKDIR  $(TEST_DIR)'
 	@rm -rf $(TEST_DIR)
 	@mkdir -p $(TEST_DIR)

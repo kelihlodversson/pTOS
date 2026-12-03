@@ -4,6 +4,7 @@
 #include "emutos.h"
 #include "biosext.h"
 #include "../bdos/kaspace.c"
+#include "aspace_uncloned.h"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"reservation hold:%d: %s\n",__LINE__,#c); abort(); } } while (0)
 struct aspace { unsigned destroyed; };
 static unsigned allocations, frees, fail_alloc, walks, backing_puts, retired_private, retired_borrows, deferred_pins, inactive_retired;

@@ -361,7 +361,7 @@ static void shared_permission_transactions(void)
     puts("Production loader permissions: allocation prefix rollback, exact PTE/lease restore, stale lease reuse, commit and foreign-holder refusal: PASS (host MMU)");
 }
 #endif
-#if defined(TEST_SHARED_PERMISSIONS) && defined(__m68k__) && CONF_WITH_PRG_LOADER
+#if defined(TEST_SHARED_PERMISSIONS) && defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
 static void borrowed_permission_transactions(void)
 {
     ASPACE *as=aspace_create();KASPACE *space=kaspace_adopt(as);
@@ -517,7 +517,7 @@ int main(void)
 #endif
 #if defined(TEST_SHARED_PERMISSIONS)
     shared_permission_transactions();
-#if defined(__m68k__) && CONF_WITH_PRG_LOADER
+#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
     borrowed_permission_transactions();
 #endif
 #endif

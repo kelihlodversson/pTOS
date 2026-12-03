@@ -5493,6 +5493,26 @@ static void test_file_mmap(void)
     }
     CHECK(after_write >= 0 && file_clusters > 0, "account fixture cluster allocation");
     as = kproc_user_aspace(a); bs = kproc_user_aspace(b); cs = kproc_user_aspace(c);
+    CHECK(kproc_mmap(a, 0, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 28) == PTOS_MMAP_BASE &&
+          kproc_mmap(b, 0, PAGE, PROT_READ, MAP_PRIVATE, fd, 28) == PTOS_MMAP_BASE &&
+          kproc_mmap(c, 0, PAGE, PROT_READ, MAP_PRIVATE, fd, 0) == PTOS_MMAP_BASE,
+          "reserve shifted and aligned file views");
+    CHECK(kproc_demand_page(a, PTOS_MMAP_BASE, 0) == 1 &&
+          kproc_demand_page(b, PTOS_MMAP_BASE, 0) == 1 &&
+          kproc_demand_page(c, PTOS_MMAP_BASE, 0) == 1 &&
+          aspace_translate(as, PTOS_MMAP_BASE, &pa, NULL) &&
+          aspace_translate(bs, PTOS_MMAP_BASE, &pb, NULL) &&
+          aspace_translate(cs, PTOS_MMAP_BASE, &pc, NULL) && pa == pb && pa != pc,
+          "clean pages in separate roots share only at the identical byte offset");
+    CHECK(kproc_munmap(a, PTOS_MMAP_BASE, PAGE) == 0 &&
+          kproc_demand_page(a, PTOS_MMAP_BASE + PAGE, 0) == 1 &&
+          aspace_copy_from_user(as, &readback, PTOS_MMAP_BASE + 2 * PAGE - 28, 1) &&
+          readback == 'C', "a split file mapping retains its byte offset");
+    CHECK(kproc_munmap(a, PTOS_MMAP_BASE + PAGE, PAGE) == 0 &&
+          kproc_munmap(b, PTOS_MMAP_BASE, PAGE) == 0 &&
+          kproc_munmap(c, PTOS_MMAP_BASE, PAGE) == 0 &&
+          !aspace_file_pages() && !aspace_file_references(),
+          "retire all shifted and aligned file views");
     CHECK(kproc_mmap(a, 0, 5 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0) == PTOS_MMAP_BASE &&
           kproc_mmap(b, 0, 5 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0) == PTOS_MMAP_BASE,
           "reserve lazy private file mappings in two processes");

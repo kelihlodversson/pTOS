@@ -2,6 +2,7 @@
  * broad_va.c - high ELF loads, reservations and process isolation (#946)
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include "../launch.h"
 #include "test.h"
 #include <mint/osbind.h>
 #include <stdio.h>
@@ -30,7 +31,7 @@ static void run_high(void)
         return;
     *(volatile long *)address = 0x12345678L;
     for (i = 0; i < 3; i++) {
-        rc = Pexec(PE_LOADGO, "C:\\HIIMAGE.TOS", "", 0);
+        rc = test_launch(PE_LOADGO, "C:\\HIIMAGE.TOS", 0);
         expect_probe(rc, "high ET_EXEC / low RAM direct probe");
         ptest_assert_msg(*(volatile long *)address == 0x12345678L,
                          "a child's low mapping changed the parent's memory");
@@ -41,7 +42,7 @@ static void run_high(void)
     rc = mm_map(0x41000000L, 1, PROT_NONE, 1);
     ptest_assert_msg(rc == 0x41000000L, "high collision fixture failed");
     if (rc > 0) {
-        ptest_assert_msg(Pexec(PE_LOADGO, "C:\\HIIMAGE.TOS", "", 0) == 0,
+        ptest_assert_msg(test_launch(PE_LOADGO, "C:\\HIIMAGE.TOS", 0) == 0,
                          "parent reservation leaked into the child's VA space");
         mm_unmap(rc, 1);
     }

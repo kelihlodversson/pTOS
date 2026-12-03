@@ -3,7 +3,7 @@
 # Like ci-regression.sh, this changes the ignored kernel/pt/libc configuration.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-arch=${1:?usage: tools/ci-binfmt.sh arm|x32|m68k}
+arch=${1:?usage: tools/ci-binfmt.sh arm|x32|m68k|m68k-fastcall}
 vector_args=-DNATIVE_VECTOR_FIXTURE
 case $arch in
     arm)
@@ -14,20 +14,24 @@ case $arch in
         config=pc-x86_64; prefix=x86_64-unknown-ptos-elfx32-; libc_config=ptos_x86_64_defconfig
         flags='-mx32 -march=x86-64 -fcf-protection=none'
         libs= ;;
-    m68k)
+    m68k|m68k-fastcall)
+        arch=m68k
         config=virt-m68k-aspace; prefix=m68k-unknown-ptos-prgelf-; libc_config=mintelf_defconfig
-        # These ELF probes start with vectors and exercise the legacy calls.
-        flags=-m68000; libs=-lgcc; vector_args= ;;
+        flags=-m68000; libs=-lgcc ;;
     *) echo "unknown architecture: $arch" >&2; exit 2 ;;
 esac
 make "${config}_defconfig"
-CONFIG_= python3 - <<'PY'
+CONFIG_= python3 - "$1" <<'PY'
+import sys
 import kconfiglib
 c = kconfiglib.Kconfig()
 c.load_config()
 for key, value in (("CONF_WITH_BINFMT", 2), ("CONF_WITH_MMAP", 2),
                    ("CONF_WITH_X86_64_MEMTEST", 0), ("CONF_WITH_ELF_SHARED", 0)):
     c.syms[key].set_value(value)
+if sys.argv[1] == "m68k-fastcall":
+    c.syms["CONF_WITH_MFASTCALL"].set_value(2)
+    assert c.syms["CONF_WITH_MFASTCALL"].tri_value == 2
 c.write_config()
 PY
 make CROSS_COMPILE="$prefix" -j4
@@ -52,10 +56,14 @@ for fixture in driver interpreter; do
         if [ "$fixture" = interpreter ]; then address=0x41000000; fi
         link="$link -Wl,-Ttext-segment=$address,-z,max-page-size=0x1000,-z,noseparate-code,-z,noexecstack"
     fi
+    extra=()
+    if [[ $arch == m68k && $fixture == driver ]]; then
+        extra=(-Iobj tests/psetunimpl/probe.c tests/psetunimpl/handler.S)
+    fi
     ${prefix}gcc $flags $common $vector_args $process_directory -std=gnu90 -Os -Wall -Wextra -Werror \
         -Wdeclaration-after-statement -ffreestanding -fno-builtin -nostdinc \
         -isystem lib/pt-libc/include -isystem "$includes" \
         -nostdlib -static -no-pie $link "$libc/objs/elfcrt0.o" \
-        "tests/binfmt/fixtures/$fixture.c" "$libc/libc.a" $libs -o "$build/$fixture.tos"
+        "tests/binfmt/fixtures/$fixture.c" "${extra[@]}" "$libc/libc.a" $libs -o "$build/$fixture.tos"
 done
 python3 tools/run-binfmt-tests.py "$arch" "$build"

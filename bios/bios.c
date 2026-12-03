@@ -24,7 +24,7 @@
 #include "bios.h"
 #include "shells.h"
 #include "../bdos/bdosstub.h"
-#if CONF_WITH_NATIVE_ABI
+#if CONF_WITH_PEXECVE
 #include "../lib/ldso/startup.h"
 #endif
 #if CONF_WITH_BINFMT
@@ -112,9 +112,9 @@ extern void x86_64_memtest_run(void);
 #define DEF_PATH    "A:\\"      /* default value for path */
 
 static char default_env[ENV_SIZE];  /* default environment area */
-#if CONF_WITH_NATIVE_ABI
-static char boot_path[] = "PATH=" DEF_PATH;
-static const char *boot_env[] = { default_env, boot_path };
+#if CONF_WITH_PEXECVE
+static char boot_path[sizeof(PATH_ENV DEF_PATH)];
+static const char *const boot_env[] = { default_env, boot_path };
 
 static LONG boot_exec_vectors(WORD mode, const char *path, char role, BOOL shell)
 {
@@ -132,7 +132,7 @@ static LONG boot_exec_vectors(WORD mode, const char *path, char role, BOOL shell
 
 static LONG boot_exec(WORD mode, const char *path, char role)
 {
-#if CONF_WITH_NATIVE_ABI
+#if CONF_WITH_PEXECVE
     return boot_exec_vectors(mode, path, role, FALSE);
 #else
     char tail[] = { role ? 1 : 0, role, 0 };
@@ -322,7 +322,7 @@ extern PFVOID vbl_list[8]; /* Default array for vblqueue */
  */
 static LONG try_shell(const char *path, void *env)
 {
-#if CONF_WITH_NATIVE_ABI
+#if CONF_WITH_PEXECVE
     UNUSED(env);
     return boot_exec_vectors(PE_LOADGO, path, 0, TRUE);
 #else
@@ -814,47 +814,6 @@ static void bios_init(void)
     KDEBUG(("bios_init() end\n"));
 }
 
-#if DETECT_NATIVE_FEATURES
-
-static void bootstrap(void)
-{
-    /* start the kernel provided by the emulator */
-    PD *pd;
-    LONG length;
-    LONG r;
-    char args[128];
-
-    args[0] = '\0';
-    nf_getbootstrap_args(args, sizeof(args));
-
-    /* allocate space */
-    pd = (PD *) Pexec(PE_KERNEL_TAG|PE_BASEPAGEFLAGS, (char*)PF_STANDARD, args, default_env);
-
-    /* get the TOS executable from the emulator */
-    length = nf_bootstrap(pd->p_lowtpa + sizeof(PD), pd->p_hitpa - pd->p_lowtpa);
-
-    /* free the allocated space if something is wrong */
-    if (length <= 0)
-        goto err;
-
-    /* relocate the loaded executable */
-    r = Pexec(PE_KERNEL_TAG|PE_RELOCATE, (char *)length, (char *)pd, default_env);
-    if (r != (LONG)pd)
-        goto err;
-
-    /* set the boot drive for the new OS to use */
-    bootdev = nf_getbootdrive();
-
-    /* execute the relocated process */
-    Pexec(PE_KERNEL_TAG|PE_GO, "", (char *)pd, default_env);
-
-err:
-    Mfree(pd->p_env); /* Mfree() the environment */
-    Mfree(pd); /* Mfree() the process area */
-}
-
-#endif /* DETECT_NATIVE_FEATURES */
-
 /*
  * The language of the system for the LANG variable of the environment (doc/
  * nls.txt): its ISO 639 code.  pTOS names English "us" and Greek "gr".
@@ -893,8 +852,9 @@ static void init_default_environment(void)
     p += sizeof(PATH_ENV);              /* point to first byte of path string */
     strcpy(p,DEF_PATH);
     *p += bootdev;                      /* fix up drive letter */
-#if CONF_WITH_NATIVE_ABI
-    boot_path[sizeof("PATH=") - 1] = *p;
+#if CONF_WITH_PEXECVE
+    strcpy(boot_path, PATH_ENV);
+    strcpy(boot_path + sizeof(PATH_ENV) - 1, p);
 #endif
     p += sizeof(DEF_PATH);
     *p = '\0';                          /* terminate with double nul */
@@ -1093,10 +1053,6 @@ static void autoexec(void)
     /* check if the user does not want to run AUTO programs */
     if (bootflags & BOOTFLAG_SKIP_AUTO_ACC)
         return;
-
-#if DETECT_NATIVE_FEATURES
-    bootstrap();                        /* try to boot the new OS kernel directly */
-#endif
 
     if(!blkdev_avail(bootdev))          /* check, if bootdev available */
         return;

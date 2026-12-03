@@ -39,9 +39,8 @@ for preset in presets:
         assert on('CONF_WITH_ARM_PMMU'), preset
     if on('MACHINE_VIRT_M68K'):
         assert on('CONF_REQUIRE_PMMU'), preset
-    native = on('CONF_WITH_USER_ASPACE') and (not on('ARCH_ARM') or on('CPU_ARMV7'))
-    exec_replace = native and (on('CONF_WITH_ELF_LOADER') or
-                               (on('ARCH_M68K_CLASSIC') and on('CONF_WITH_PRG_LOADER')))
+    native = on('CONF_WITH_USER_ASPACE')
+    exec_replace = native and on('CONF_WITH_ELF_LOADER')
     can_fork = on('ARCH_X86_64') or on('CPU_ARMV7') or (
         on('ARCH_M68K_CLASSIC') and not on('CONF_WITH_MFASTCALL') and
         not on('CONF_M68K_ROM_WINDOW'))
@@ -52,7 +51,7 @@ for preset in presets:
         expect(config, MULTITHREADING=native, PROCESS_FILES=native,
                EXEC_REPLACE=exec_replace, FORK=exec_replace and can_fork,
                PREEMPTION=native and can_preempt, IRQ_RESTART=native and can_preempt,
-               PRIVATE_CLONE=exec_replace and can_fork)
+               PRIVATE_CLONE=True)
     except AssertionError as error:
         raise AssertionError(preset.name, *error.args) from error
 
@@ -81,19 +80,10 @@ with tempfile.TemporaryDirectory() as temp:
         assert 'MACHINE_FIREBEE=y' in old.read_text() and not any(p.exists() for p in files)
 
 config = load('configs/virt-m68k-aspace_defconfig')
-# The disk shell can run with either m68k loader by itself.
-config.syms['CONF_WITH_PRG_LOADER'].set_value(0)
-assert enabled(config, 'CONF_WITH_CLI')
-config.syms['CONF_WITH_PRG_LOADER'].set_value(2)
-config.syms['CONF_WITH_ELF_LOADER'].set_value(0)
-config.syms['CONF_WITH_CLI'].set_value(2)
-assert enabled(config, 'CONF_WITH_CLI')
-expect(config, ELF_LOADER=False, PRG_LOADER=True, EXEC_REPLACE=True,
-       FORK=True, PREEMPTION=True)
-config.syms['CONF_WITH_PRG_LOADER'].set_value(0)
-config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].set_value(2)
-expect(config, CLI=False, EXEC_REPLACE=False, FORK=False, EXEC_REPLACEMENT_TEST=False)
-config.syms['CONF_WITH_PRG_LOADER'].set_value(2)
+# The native ELF loader is mandatory, including for a saved PRG-only profile.
+assert not config.syms['CONF_WITH_ELF_LOADER'].nodes[0].prompt
+assert 'CONF_WITH_PRG_LOADER' not in config.syms
+expect(config, ELF_LOADER=True, CLI=True)
 config.syms['CONF_WITH_EXEC_REPLACE'].set_value(0)
 config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].set_value(2)
 expect(config, PRIVATE_CLONE=True, FORK=False, EXEC_REPLACEMENT_TEST=False)
@@ -101,14 +91,14 @@ config.syms['CONF_WITH_PREEMPTION'].set_value(0)
 config.syms['CONF_WITH_IRQ_RESTART_TEST'].set_value(2)
 expect(config, PREEMPTION=False, IRQ_RESTART_TEST=True, IRQ_RESTART=True)
 config.syms['CONF_WITH_MULTITHREADING'].set_value(0)
-expect(config, MULTITHREADING=False, PROCESS_FILES=False, PRIVATE_CLONE=False,
+expect(config, MULTITHREADING=False, PROCESS_FILES=False, PRIVATE_CLONE=True,
        EXEC_REPLACE=False, FORK=False, PREEMPTION=False, IRQ_RESTART=False)
 
 for preset in ('falcon-aspace040', 'amiga-aspace040'):
     config = load(f'configs/{preset}_defconfig')
     config.syms['CONF_WITH_MFASTCALL'].set_value(0)
-    expect(config, MULTITHREADING=True, PREEMPTION=True, PRIVATE_CLONE=False, FORK=False)
+    expect(config, MULTITHREADING=True, PREEMPTION=True, PRIVATE_CLONE=True, FORK=False)
     config.syms['CONF_WITH_MFASTCALL'].set_value(2)
-    expect(config, MULTITHREADING=True, PREEMPTION=False, PRIVATE_CLONE=False, FORK=False)
+    expect(config, MULTITHREADING=True, PREEMPTION=False, PRIVATE_CLONE=True, FORK=False)
 
 print(f'{len(presets)} defconfigs and native policy, loader, eager/ROM and refusal variants: PASS')

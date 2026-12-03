@@ -27,6 +27,8 @@ BOOL kproc_ref_completion(const KPROC *p, PROCESS_COMPLETION *out)
 }
 BOOL kproc_ref_status(const KPROC *p, UWORD *status) { if (!p->completed) return FALSE; *status = p->status; return TRUE; }
 KASPACE *kproc_active_space(const KPROC *p) { return p->live ? space : NULL; }
+BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source)
+{ (void)target; (void)source; abort(); } /* These observers all share the source VM. */
 BOOL kproc_clone_target_ready(const KPROC *p, KTHREAD *t) { (void)t; return p->live; }
 BOOL kthread_exit_status(const KTHREAD *t, UWORD *s) { assert(t); if (!thread_done) return FALSE; *s=thread_status; return TRUE; }
 ULONG kthread_tid(const KTHREAD *thread) { return (ULONG)(uintptr_t)thread + 70; }

@@ -9,6 +9,15 @@
 
 /* FreeMiNT reserves 0x17e/0x17f for mmap/munmap, without signatures.
  * Mprot at 0x17c is a pTOS extension using a currently unassigned slot. */
+/* m68k Mbindalloc(base, bytes, related), three LONG arguments. A positive
+ * size binds contiguous complete private mmap runs as one Mfree/Mshrink
+ * allocation. The public base can be inside the first page. A nonzero
+ * related names a previously bound block immediately above this one.
+ * The relationship uses its birth identity, including in a private clone.
+ * A query with related set verifies that relationship. */
+#define GEMDOS_MBINDALLOC 0x196
+#define MBLOCK_SIZE          0 /* logical bytes */
+#define MBLOCK_IDLE_SIZE    -1 /* also require that no lease pins the range */
 #define GEMDOS_MPROT  0x17c
 #define GEMDOS_MMAP   0x17e
 #define GEMDOS_MUNMAP 0x17f
@@ -17,6 +26,8 @@
 #define PROT_READ  1
 #define PROT_WRITE 2
 #define PROT_EXEC  4
+/* m68k Mprot selector for one private mmap page containing code and data. */
+#define PROT_M68K_TEXTDATA 0x100
 
 #define MAP_SHARED          0x01
 #define MAP_PRIVATE         0x02
@@ -31,20 +42,30 @@
 #define PTOS_MMAP_LIMIT 0x0f000000UL
 #define PTOS_MMAP_MIN   0x00010000UL
 
-/* Native x32 calls, all scalar arguments in syscall slots:
+/* The low m68k window is opt-in via MAP_FIXED_NOREPLACE. */
+#ifdef __m68k__
+#include "m68k_lowmem.h"
+#define PTOS_MMAP_FIXED_MIN M68K_LOW_KERNEL_LIMIT
+#else
+#define PTOS_MMAP_FIXED_MIN PTOS_MMAP_MIN
+#endif
+
+/* Native calls, all scalar arguments in syscall slots:
  * Mmap(address, length, protection, flags, fd, offset) -> address or error
  * Munmap(address, length) -> E_OK or error
  * Mprot(address, length, protection) -> E_OK or error
  *
  * MAP_PRIVATE|MAP_ANONYMOUS ignores fd and requires offset 0.
- * MAP_PRIVATE without ANONYMOUS maps readable native FAT files: offset
- * must be page aligned and the range must fit the rounded file extent.
+ * File mappings accept byte offsets. Every mapped page must begin before EOF
+ * and at a signed 32-bit file offset. The final partial page is zero-filled.
  * Mappings retain the open backing independently of Fclose/unlink. Clean
  * pages share backing; private writes copy before modifying a page.
  * MAP_FIXED is unsupported; MAP_FIXED_NOREPLACE never replaces a mapping.
  * An ordinary address is a hint. Lengths are rounded up to pages. Munmap
  * and Mprot require page-aligned addresses. Mprot supports NONE, R, RW, RX;
- * hardware read access is implied by WRITE/EXEC. W+X is refused.
+ * hardware read access is implied by WRITE/EXEC. Ordinary W+X is refused.
+ * On m68k, Mprot accepts PROT_M68K_TEXTDATA alone for exactly one page
+ * of a caller-owned mmap reservation after the loader has populated it.
  * Anonymous pages and the final file-page tail are zero-filled. All
  * mappings are reclaimed on process exit. MAP_SHARED remains unsupported.
  * These are GEMDOS error returns, not libc's MAP_FAILED/errno convention.

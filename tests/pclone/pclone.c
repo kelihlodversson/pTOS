@@ -1,4 +1,5 @@
 /* User-mode Pclone checks through the real GEMDOS trap, not kernel calls. */
+#include "../launch.h"
 #include "test.h"
 #include "../../include/pclone.h"
 #include "../../include/fpoll_abi.h"
@@ -187,7 +188,7 @@ static void captured_private_child(void *unused)
        captured_query(captured_probe.address)!=expected ||
        (void *)Fgetdta()!=(void *)captured_probe.dta || captured_probe.dta[0]!=captured_probe.dta_byte) bad=1;
     if(captured_probe.environment[0]!=captured_probe.environment_byte ||
-        Pexec(0,"C:\\GLOBALCH.TOS","\1w",0)!=23) bad=8;
+        test_launch(0, "C:\\GLOBALCH.TOS", "w")!=23) bad=8;
     captured_probe.environment[0]^=0x33; /* private bytes, not the source env */
     captured_probe.dta[0]^=0x5a; /* private DTA bytes, no search iterator */
     /* This page was demonstrably absent at the fork boundary. The original
@@ -2108,7 +2109,8 @@ static void group_leader(void *arg)
     }
     group.returned=1;
 }
-static void test_group_exit(void)
+void pclone_run_group_tests(void);
+void pclone_run_group_tests(void)
 {
     int i, mode, spin, pass, modes;
     int32_t pid,tid,peer_pid,peer_tid;
@@ -2375,7 +2377,12 @@ static void test_runnable(void)
     test_joins();
 #endif
 #if defined(TEST_WITH_MULTITHREADING)
-    test_group_exit();
+    /* A CLONE_VM child in the group suite calls libc exit(), which consumes
+     * the shared CRT's atexit list. Give that suite its own ELF startup so
+     * it cannot finalize the enclosing allocation-accounting worker. */
+    ptest_log_flush();
+    ptest_assert_msg(test_launch(0, "C:\\RUNTESTS.TOS", "--group-exit") == 0,
+                     "group exit and libc cleanup in an independent image");
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS) && defined(TEST_WITH_MULTITHREADING)
     test_native_streams();
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
@@ -2390,7 +2397,10 @@ static void test_runnable(void)
 #endif
     for (cycle = 0; cycle < 3; cycle++)
         ptest_assert_msg(Mfree(runnable_stacks[cycle]) == 0,"clone stack hold released after root reap");
-    ptest_assert_msg(Prusage(usage) == 0 && usage[4] == baseline_pages,
+    result = Prusage(usage);
+    if (!result && usage[4] != baseline_pages)
+        printf("mapped bytes before %ld after %ld\r\n", baseline_pages, usage[4]);
+    ptest_assert_msg(result == 0 && usage[4] == baseline_pages,
                      "native mapped-page accounting returns to baseline");
 }
 void pclone_run_unmanaged_tests(void);
@@ -2467,7 +2477,7 @@ void pclone_run_managed_tests(void)
         ptest_begin("same-PROCESS replacement staging (not Pexec200)");
         /* Public mode200 is enabled with this test configuration: a missing
          * image fails before any commit and leaves this runner in place. */
-        ptest_assert_msg(Pexec(200,"C:\\NO970.TOS","",0)==-33L,
+        ptest_assert_msg(test_launch(200, "C:\\NO970.TOS", 0)==-33L,
                          "public mode200 fails before commit and keeps the caller");
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
         ptest_assert_msg(session >= 0 && fd >= 0 &&
@@ -2563,7 +2573,7 @@ void pclone_run_managed_tests(void)
 }
 #endif
 #if defined(TEST_WITH_EXEC_REPLACEMENT_TEST) && defined(__mc68000__) && \
-    defined(TEST_IS_PRG) && defined(TEST_WITH_ELF_LOADER) && \
+    defined(TEST_HAS_PRG_FIXTURES) && defined(TEST_WITH_ELF_LOADER) && \
     (defined(TEST_WITH_FORK) || defined(TEST_WITH_SHARED_VM_PEXEC))
 static void exec200_acceptance_case(const char *source,const char *tail,const char *description)
 {
@@ -2572,7 +2582,7 @@ static void exec200_acceptance_case(const char *source,const char *tail,const ch
     int before=mlt_snapshot(&mlt_before)==0, after, conserved;
     ptest_assert_msg(before,"snapshot before m68k Pexec acceptance case");
 #endif
-    result=Pexec(0,source,tail,0);
+    result=test_launch(0, source, tail + 1);
     ptest_assert_msg(result==0,description);
 #if defined(TEST_WITH_PRIVATE_CLONE_TEST) && defined(TEST_WITH_MMAP)
     after=mlt_snapshot(&mlt_after)==0;
@@ -2655,10 +2665,10 @@ void test_pclone(void)
         /* The shell may itself own the group. A nested synchronous Pexec is
          * intentionally a launcher continuation, not a second managed task.
          * Use the standard async launch to test Pclone's managed contract. */
-        static const char tail[] = "\7--clone";
+
         /* Publish the parent prefix before the fresh worker appends its log. */
         ptest_log_flush();
-        child = Pexec(100,"runtests.tos",tail,0);
+        child = test_launch(100, "runtests.tos", "--clone");
         ptest_assert_msg(child > 0,"managed clone test worker must start");
         if (child > 0) {
             status = Pwaitpid(child,0,0);
@@ -2673,7 +2683,7 @@ void test_pclone(void)
         /* Keep the new fixture out of this self-reloading image: three
          * classic PRG copies must fit the unchanged procmem window. */
         ptest_log_flush();
-        child=Pexec(100,"FORKPAR.TOS","",0);
+        child=test_launch(100, "FORKPAR.TOS", 0);
         ptest_assert_msg(child>0,"COW parent-policy companion starts as a managed PROCESS");
         if(child>0) {
             status=Pwaitpid(child,0,0);
@@ -2684,7 +2694,7 @@ void test_pclone(void)
 #endif
 #if defined(TEST_WITH_IMAGE_POLICY_TEST)
         ptest_log_flush();
-        child=Pexec(100,"IMAGEPOL.TOS","",0);
+        child=test_launch(100, "IMAGEPOL.TOS", 0);
         ptest_assert_msg(child>0,"immutable image-policy companion starts managed");
         if(child>0) {
             status=Pwaitpid(child,0,0);
@@ -2694,7 +2704,7 @@ void test_pclone(void)
 #endif
 #if defined(TEST_WITH_EXEC_HANDOFF_TEST)
         ptest_log_flush();
-        child = Pexec(100,"EXECHAND.TOS","",0);
+        child = test_launch(100, "EXECHAND.TOS", 0);
         ptest_assert_msg(child > 0,"managed execution transport companion starts");
         if (child > 0) {
             status = Pwaitpid(child,0,0);
@@ -2710,7 +2720,7 @@ void test_pclone(void)
          * the old roots, containers, environments and stacks exactly. */
         ptest_assert_msg(mlt_snapshot(&mlt_before)==0,"snapshot before Pexec(200) runs");
 #endif
-        child = Pexec(100,"EXEC200.TOS","",0);
+        child = test_launch(100, "EXEC200.TOS", 0);
         ptest_assert_msg(child > 0,"Pexec(200) subject starts as a managed PROCESS");
         if (child > 0) {
             long event = exec200_probe((const void *)(long)child, EXEC_REPLACE_WAIT + 0);
@@ -2728,16 +2738,16 @@ void test_pclone(void)
             ptest_assert_msg(Fdelete("GO970.TMP") == 0 && Fdelete("EXEC200.TMP") == 0,
                              "Pexec(200) test files");
         }
-#if defined(TEST_IS_PRG) && defined(TEST_WITH_ELF_LOADER)
+#if defined(TEST_HAS_PRG_FIXTURES) && defined(TEST_WITH_ELF_LOADER)
         ptest_log_flush();
-        ptest_assert_msg(Pexec(0,"EXEC200.TOS","\001P",0) == 70,
+        ptest_assert_msg(test_launch(0, "EXEC200.TOS", "P") == 70,
                          "dual-loader PRG-to-PRG replacement chain completes");
         ptest_assert_msg(Fdelete("EXEC200.TMP") == 0,"PRG-to-PRG test file");
 #endif
         /* The same subject as an anchored Pexec(0) child (#1015): replaced
          * in its own PROCESS while this THREAD waits for exactly it. */
         ptest_log_flush();
-        ptest_assert_msg(Pexec(0,"EXEC200.TOS","\001A",0) == 70,
+        ptest_assert_msg(test_launch(0, "EXEC200.TOS", "A") == 70,
                          "anchored Pexec(0) child's Pexec(200) chain completes once");
         ptest_assert_msg(Pwaitpid(-1,1,0) == -33L,"anchored Pexec(200) subject reaped by Pexec(0) only");
         ptest_assert_msg(Fdelete("EXEC200.TMP") == 0,"anchored Pexec(200) test file");
@@ -2746,7 +2756,7 @@ void test_pclone(void)
          * launcher frame, and this Pexec(0) returns its final status. */
         ptest_log_flush();
         pclone_nest_synchronous(1);
-        ptest_assert_msg(Pexec(0,"EXEC200.TOS","\001N",0) == 70,
+        ptest_assert_msg(test_launch(0, "EXEC200.TOS", "N") == 70,
                          "nested Pexec(200) relaunch completes once through the launcher");
         pclone_nest_synchronous(0);
         ptest_assert_msg(Fdelete("EXEC200.TMP") == 0,"nested Pexec(200) test file");
@@ -2755,7 +2765,7 @@ void test_pclone(void)
         ptest_assert_msg(mlt_snapshot(&mlt_after)==0,"snapshot after Pexec(200) runs");
         mlt_equal(&mlt_before,&mlt_after);
 #endif
-#if defined(__mc68000__) && defined(TEST_IS_PRG) && defined(TEST_WITH_ELF_LOADER)
+#if defined(__mc68000__) && defined(TEST_HAS_PRG_FIXTURES) && defined(TEST_WITH_ELF_LOADER)
 #if defined(TEST_WITH_FORK)
         ptest_log_flush();
         exec200_acceptance_case("EXEC200.TOS","\001V","native Pvfork Pexec(200) PRG to ELF");

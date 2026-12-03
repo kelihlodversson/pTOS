@@ -74,6 +74,10 @@ length must be nonzero and is rounded up to whole pages (4096 initially;
 query Sysconf(SC_PAGE_SIZE)). Arithmetic is bounded before rounding. Mappings
 may use [0x00010000, USER_ALLOC_LIMIT), where USER_ALLOC_LIMIT is the guard
 below the default stack (0x7efff000 with demand paging, 0x7ffbf000 without).
+On m68k, an explicit MAP_FIXED_NOREPLACE request can also use pages from
+0x6000 through 0xffff. The vectors, system variables and kernel stack below
+0x6000 remain supervisor-only. A hint in this interval uses automatic
+placement. Ordinary ELF and Malloc placement still use their usual ranges.
 The system window [0x08000000, 0x10000000) is reserved, as are the whole
 program image including segment gaps and startup area, pending PE_LOAD
 images, Malloc blocks and the process's current stack and guard. Collision
@@ -123,13 +127,20 @@ Protection flags are NONE=0, READ=1, WRITE=2 and EXEC=4. Initially effective
 access is NONE, R, RW or RX; the x32 MMU implies read access when WRITE or
 EXEC is requested. NONE removes user access and execution; it does not free
 the backing pages. Unknown protection bits return EINVAL. WRITE|EXEC is
-EACCDN, for both Mmap and Mprot, so a request never asks for a page that is
-both. Where the MMU has an execute-disable bit (x32, ARM) no page is then
-simultaneously writable and executable. The 68040 has none: every readable page
-there is executable (doc/mmu-address-space.txt), so the refusal of WRITE|EXEC is
-a rule of the interface and not hardware-enforced W^X, and a writable mapping can
-be executed; callers must not rely on protection that backend cannot give. The
-backend invalidates stale MMU translations when changing permissions. Untouched pages stay unbacked: kernel-private reservation records
+EACCDN for both Mmap and Mprot. ARM and x32 enforce execute-disable in hardware.
+The 68030, 68040 and 68060 permit instruction fetches on readable user pages.
+They can still write-protect complete code pages.
+
+On m68k, Mprot(address, 4096, PROT_M68K_TEXTDATA) marks one private mmap
+page as containing both executable code and writable data. Use this after
+relocation when TEXT ends partway through the first writable page. The
+selector (0x100) is used alone, with an aligned address and an exact page
+length. ELF PT_LOAD pages and unmapped holes are ineligible. This uses the
+ordinary ownership, COW and instruction-cache synchronization paths. The
+kernel keeps write and execute rights in the reservation for subsequent faults.
+
+The backend invalidates stale MMU translations when changing permissions.
+Untouched pages stay unbacked: kernel-private reservation records
 hold their new permissions for future faults. Present private pages are
 updated immediately. Boundary-split metadata is allocated before any
 permission changes; allocation failure leaves all permissions unchanged.
@@ -142,15 +153,16 @@ File-backed private mappings
 
 fd must identify a readable native FAT file, including an unlinked file whose
 handle is still open. Invalid/full-width handles return EIHNDL, write-only
-handles EACCDN, unsupported foreign drivers EOPNOTSUPP. offset must be page
-aligned, nonnegative and within native signed 32-bit file offsets. Initially
-the rounded mapping extent must fit the rounded file extent; mappings beyond
-that extent or of empty files return EIMBA. Bytes after EOF in the final page
-are zero. Reservations charge the same full-length memory budgets as anonymous
+handles EACCDN, unsupported foreign drivers EOPNOTSUPP. The offset is measured
+in bytes and must fit a nonnegative signed 32-bit file position. Each virtual
+page starts at offset plus its distance from the mapping start. If any page
+starts at or beyond EOF or outside the file-position range, Mmap returns EIMBA.
+Bytes after EOF in the final page are zero. Reservations charge the same full-length memory budgets as anonymous
 mappings; Mmap itself does not read or allocate file pages.
 
-Clean pages are keyed by retained DFD identity, cache generation and file page
-offset. They share read-only physical backing even when a reservation permits
+Clean pages are keyed by retained backing identity, cache generation and exact
+byte offset. Two views with different offsets within one disk page have distinct
+cache entries. They share read-only physical backing even when a reservation permits
 WRITE. A write fault allocates and fills a private page before replacing the
 old PTE; failure leaves the old mapping/refcount intact and terminates the
 faulting process. Mprot updates logical permissions without enabling writes

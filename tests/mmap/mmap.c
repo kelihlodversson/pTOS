@@ -309,6 +309,31 @@ static void test_reservations(void)
     munmap(m, 4 * PAGE);
 }
 
+/* A native interpreter can reserve the first private m68k page explicitly. */
+static void test_low_window(void)
+{
+    long flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
+    long address;
+    long hint = mmap_anon(0x6000, PAGE, PROT_READ);
+
+    ptest_assert_msg(hint >= 0x10000, "low hint changed automatic placement");
+    if (hint > 0) munmap(hint, PAGE);
+    ptest_assert_msg(sys6(GEMDOS_MMAP, 0x5000, PAGE, PROT_READ, flags, -1, 0) == EIMBA,
+                     "last supervisor page admitted");
+    address = sys6(GEMDOS_MMAP, 0x6000, 2 * PAGE, PROT_READ | PROT_WRITE, flags, -1, 0);
+#ifdef __m68k__
+    ptest_assert_msg(address == 0x6000, "could not reserve first private pages");
+    if (address != 0x6000) return;
+    *(volatile unsigned char *)0x6f00 = 42;
+    ptest_assert_msg(sys6(GEMDOS_MMAP, 0x6000, PAGE, PROT_READ, flags, -1, 0) == EACCDN &&
+                     *(volatile unsigned char *)0x6f00 == 42, "exact collision changed low mapping");
+    ptest_assert_msg(mprot(0x7000, PAGE, PROT_READ | PROT_EXEC) == 0, "low TEXT permission change");
+    ptest_assert_msg(munmap(address, 2 * PAGE) == 0, "low reservation release");
+#else
+    ptest_assert_msg(address == EIMBA, "low fixed mapping admitted on another architecture");
+#endif
+}
+
 static void test_file(void)
 {
     long fd, m, rc, i;
@@ -362,9 +387,23 @@ static void test_file(void)
         ptest_assert_msg(munmap(m, 2 * PAGE) == 0, "Munmap(file) failed");
     }
 
-    /* an offset that is not a whole page, and one past the end of the file */
-    rc = sys6(GEMDOS_MMAP, 0L, PAGE, PROT_READ, MAP_PRIVATE, fd, 100L);
-    ptest_assert_msg(rc == EINVAL, "Mmap(file, unaligned offset) was not refused");
+    {
+        static const long offsets[] = { 1, 28, PAGE - 1, PAGE };
+        unsigned n;
+        for (n = 0; n < sizeof(offsets) / sizeof(offsets[0]); n++) {
+            long offset = offsets[n];
+            m = sys6(GEMDOS_MMAP, 0L, PAGE, PROT_READ, MAP_PRIVATE, fd, offset);
+            ptest_assert_msg(m > 0, "Mmap(file, byte offset) failed");
+            if (m <= 0) continue;
+            p = (volatile unsigned char *)m;
+            for (i = 0; i < PAGE; i++)
+                if (p[i] != page[(offset + i) / PAGE][(offset + i) % PAGE]) {
+                    ptest_fail("file mapping lost its byte offset across a page boundary");
+                    break;
+                }
+            ptest_assert_msg(munmap(m, PAGE) == 0, "Munmap(shifted file) failed");
+        }
+    }
     rc = sys6(GEMDOS_MMAP, 0L, PAGE, PROT_READ, MAP_PRIVATE, fd, 0x10000000L);
     ptest_assert_msg(rc == EIMBA, "Mmap(file, beyond its end) was not refused");
     rc = sys6(GEMDOS_MMAP, 0L, PAGE, PROT_READ, MAP_PRIVATE, 99L, 0L);
@@ -494,6 +533,7 @@ void test_mmap(void)
     test_crossing_accesses();
 #endif
     test_reservations();
+    test_low_window();
     test_file();
     test_9p_backing();
     test_lazy_stack();

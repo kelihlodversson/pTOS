@@ -244,7 +244,6 @@ static void phase1_mapping_matrix(struct ptos_clone_args good, unsigned char *st
 static void phase1_policy_observe(long staged_pid)
 {
     struct phase1_policy_report report;
-    static const char tail[] = "\1w";
     long file,observed,seek_result=0,read_result=0;
     /* GCC 16 m68k can coalesce the short zero mode and long zero offset,
      * emitting CLR.W then pushing all of that register (stale upper word).
@@ -257,7 +256,7 @@ static void phase1_policy_observe(long staged_pid)
      * the original TPA; recursively loading this large suite can exhaust
      * m68k's bounded procmem window. The old parent PID may remain reserved. */
     for (i = 0; i < 4; i++)
-        ptest_assert_msg(Pexec(0,"C:\\GLOBALCH.TOS",tail,0) == 23,"PD churn after executable-owner retirement");
+        ptest_assert_msg(test_launch(0, "C:\\GLOBALCH.TOS", "w") == 23,"PD churn after executable-owner retirement");
     file = Fopen(phase1_policy_file,2);
     ptest_assert_msg(file >= 6,"open orphan execute-policy report");
     if (file < 0) return;
@@ -507,7 +506,6 @@ static void test_public_contract(unsigned char *stack)
 #endif
 #if PCLONE_NESTED_CARRIER
     {
-        static const char tail[] = "\017--abi-unmanaged";
         long status;
 
         ptest_log_flush();
@@ -515,7 +513,7 @@ static void test_public_contract(unsigned char *stack)
          * staging/ownership suite occupies m68k's bounded classic window.
          * Only a nested carrier execution is unmanaged (#1015). */
         pclone_nest_synchronous(1);
-        status = Pexec(0,PHASE1_SMALL_PROBE,tail,0);
+        status = test_launch(0, PHASE1_SMALL_PROBE, "--abi-unmanaged");
         if (status)
             printf("nested Pexec(0) ABI probe status: %ld\r\n", status);
         ptest_assert_msg(status == 0, "nested synchronous launcher is not a managed THREAD");
@@ -538,7 +536,7 @@ static void test_public_contract(unsigned char *stack)
         while (thief_tid > 0 && !anchored_thief_polls) (void)Syield();
 #endif
         ptest_log_flush();
-        status = Pexec(0,PHASE1_SMALL_PROBE,ANCHORED_PROBE_TAIL,0);
+        status = test_launch(0, PHASE1_SMALL_PROBE, "--abi-anchored");
         if (status != ANCHORED_PROBE_STATUS) printf("anchored Pexec(0) probe: %lx\r\n",(unsigned long)status);
         ptest_assert_msg(status == ANCHORED_PROBE_STATUS,
                          "Pexec(0) child is an anchor: Pclone, Pthjoin, Pfork and its 16-bit status");
@@ -567,10 +565,10 @@ static void test_public_contract(unsigned char *stack)
          * gone. #1018: a 68k PRG build stages it with mode 3 and starts it
          * with mode 106; elsewhere (no staged modes, or an ELF image) the
          * same image starts with Pexec(100). */
-        static const char tail[] = "\14--abi-staged";
         long child, status, report;
         struct phase1_policy_report unpublished;
 #if defined(TEST_WITH_LEGACY_PEXEC) && defined(TEST_IS_PRG)
+        static const char tail[] = "\14--abi-staged";
         long image;
         phase1_policy_file = PHASE1_POLICY_PRG;
 #else
@@ -589,7 +587,7 @@ static void test_public_contract(unsigned char *stack)
         ptest_assert_msg(image > 0,"stage a PRG in loader-owned memory");
         child = image > 0 ? Pexec(106,0,(void *)image,0) : 0;
 #else
-        child = Pexec(100,"C:\\RUNTESTS.TOS",tail,0);
+        child = test_launch(100, "C:\\RUNTESTS.TOS", "--abi-staged");
 #endif
         ptest_assert_msg(child > 0,"publish the policy image as an asynchronous child");
         if (child > 0) {

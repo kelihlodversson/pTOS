@@ -16,15 +16,16 @@ int main(void)
      * address; do not ask its distinct-object optimizer to prove equality. */
     volatile uintptr_t address=(uintptr_t)&execution_cpu;
     PD * volatile *loaded=(PD * volatile *)(uintptr_t)address;
-    execution_cpu.number=17;
+    volatile NATIVE_SCHED_CPU *cpu=&execution_cpu;
+    cpu->number=17;
     *loaded=&first;
     if(alias_abi_exchange(&second,&slot)!=&first ||
        (uintptr_t)slot!=address || *loaded!=&second ||
-       execution_cpu.number!=17) abort();
+       cpu->number!=17) abort();
     /* Also touch the far end: a pointer-sized overlapping ASan alias used to
      * poison these fields despite the CPU object itself being fully live. */
-    execution_cpu.stack[ROOT_STACK_BYTES/sizeof(ULONG)-1]=0x713;
-    if(execution_cpu.stack[ROOT_STACK_BYTES/sizeof(ULONG)-1]!=0x713) abort();
+    cpu->stack[ROOT_STACK_BYTES/sizeof(ULONG)-1]=0x713;
+    if(cpu->stack[ROOT_STACK_BYTES/sizeof(ULONG)-1]!=0x713) abort();
     puts("CPU-owned run ABI: one storage address, neighboring fields and final stack word: PASS");
     return 0;
 }

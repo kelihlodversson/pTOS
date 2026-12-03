@@ -23,6 +23,7 @@
  */
 
 #include "asmdefs.h"
+#include "m68k_lowmem.h"
 #include "virt_mmu.h"
 
 #if defined(MACHINE_VIRT_M68K)
@@ -135,7 +136,11 @@ vme_page:
         cmp.l   d6,d4
         jcc     vme_pages_done
         move.l  d4,d5
-        or.l    #PDT_RESIDENT+PTE_GLOBAL,d5
+        or.l    #PDT_RESIDENT,d5
+        cmp.l   #M68K_LOW_KERNEL_LIMIT,d4
+        jcc     1f
+        or.l    #PTE_GLOBAL,d5          // identical low supervisor pages in every root
+1:
         // all of it, the window included (the pages are the same ones): the
         // kernel half is not for a process, and the memory of a process is
         // mapped in its own tables

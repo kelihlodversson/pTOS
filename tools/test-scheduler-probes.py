@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-scheduler-clock-') as directory:
     (top / 'mint/osbind.h').write_text("""long Fopen(const char *,short); long Fcreate(const char *,short);
 long Fread(long,long,void *); long Fwrite(long,long,const void *); long Fclose(long);
 long Cconws(const char *); long Cconout(short); void Pterm(short);
-long Pexec(short,const char *,const void *,const void *); long Mfree(void *);
+long Pexecve(short,const char *,char *const [],char *const []); long Mfree(void *);
 """)
     (top / 'mint/mintbind.h').write_text("""#define S_GETLVAL 0x000a
 long Ssystem(short,long,long); long Syield(void); long Pgetpid(void); long Pgetppid(void);

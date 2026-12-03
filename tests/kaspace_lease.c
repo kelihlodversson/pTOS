@@ -5,6 +5,7 @@
 #include "procmem.h"
 #include "kheap.h"
 #include "kaspace.h"
+#include "aspace_uncloned.h"
 #include "gemerror.h"
 #include <assert.h>
 #include <stdlib.h>

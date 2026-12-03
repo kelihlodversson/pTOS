@@ -21,7 +21,7 @@
  * has to write one back: it cannot in the ROM, and in the RAM a write behind the
  * back of the data cache would leave the cached copy of the descriptor stale.
  *
- * The first 32 KiB of every space is the kernel's low memory (the vectors, the
+ * The first 24 KiB of every space is the kernel's low memory (the vectors, the
  * system variables, the BIOS stack, the low ST-RAM section), supervisor only,
  * at the addresses it has on every Atari.  The tables are far smaller than a
  * page and are cut from pages as they are wanted, as the 68040 does it.
@@ -43,6 +43,7 @@
  */
 
 #include "config.h"
+#include "m68k_lowmem.h"
 
 #if CONF_WITH_USER_ASPACE && CONF_M68K_ROM_WINDOW && !CONF_M68K_ROM_WINDOW_040
 
@@ -57,7 +58,7 @@
 #define USER_ROOT       64              /* entries 0-63: below 0x80000000 */
 #define PTR_ENTRIES     128
 #define PT_ENTRIES      64
-#define LOW_PAGES       8               /* the kernel's low memory: 32 KiB */
+#define LOW_PAGES       (M68K_LOW_KERNEL_LIMIT / PAGE)
 
 /* the first long of a long-format descriptor: no limit (0x7fff), the bits
  * that FreeMiNT sets in a working 68030 tree, and the used bit */
@@ -212,7 +213,7 @@ void aspace_hw_init_root(PADDR root)
     }
 
     /* the kernel's low memory: the first pointer table and the first page
-     * table (the 64 pages from 0, of which the first eight are the kernel's
+     * table (the 64 pages from 0, of which the first six are the kernel's
      * and supervisor-only) are cut from this page.  The page table is a copy
      * of the template: the descriptors of the kernel's pages are the same in
      * every root, but the rest of it is the process's own. */
@@ -278,7 +279,11 @@ static volatile ULONG *leaf(PADDR root, VADDR va, BOOL create, ASPACE_TABLE_ALLO
 BOOL aspace_hw_map(PADDR root, VADDR va, PADDR phys, UWORD prot, UWORD flags,
                    ASPACE_TABLE_ALLOC alloc, void *ctx)
 {
-    volatile ULONG *d = leaf(root, va, TRUE, alloc, ctx);
+    volatile ULONG *d;
+
+    if (va < M68K_LOW_KERNEL_LIMIT)
+        return FALSE;
+    d = leaf(root, va, TRUE, alloc, ctx);
 
     if (!d)
         return FALSE;

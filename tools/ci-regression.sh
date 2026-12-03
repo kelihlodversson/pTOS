@@ -37,6 +37,9 @@ case $machine in
         config=virt-arm-aspace
         script_machine=virt-arm
         ;;
+    raspi0)
+        config=rpi1
+        ;;
     raspi2b)
         config=rpi2
         ;;
@@ -48,7 +51,7 @@ case $machine in
         config=pc-x86_64-desktop
         ;;
     *)
-        echo "usage: $0 MACHINE (virt-arm-traditional-fat, virt-m68k-aspace-fastcall, virt-m68k-aspace, virt-m68k-aspace-defconfig, virt-arm-aspace, raspi2b, raspi2b-aspace, pc-x86_64)" >&2
+        echo "usage: $0 MACHINE (virt-arm-traditional-fat, virt-m68k-aspace-fastcall, virt-m68k-aspace, virt-m68k-aspace-defconfig, virt-arm-aspace, raspi0, raspi2b, raspi2b-aspace, pc-x86_64)" >&2
         exit 2
         ;;
 esac
@@ -59,6 +62,18 @@ make distclean >/dev/null 2>&1
 # made here.
 make "${config}_defconfig" 2>&1 | tee build.log
 case "$machine" in
+    raspi0)
+        CONFIG_= python3 - <<'PYCONFIG'
+import kconfiglib
+config = kconfiglib.Kconfig()
+config.load_config()
+assert config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
+assert config.syms['CONF_WITH_PREEMPTION'].str_value == 'n'
+config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].set_value(2)
+assert config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].str_value == 'y'
+config.write_config()
+PYCONFIG
+        ;;
     virt-m68k-aspace-fastcall)
         CONFIG_= python3 - <<'PYCONFIG'
 import kconfiglib
@@ -95,15 +110,6 @@ if config.syms['ARCH_X86_64'].str_value != 'y':
     config.syms['CONF_WITH_EXIT_HANDOFF_TEST'].set_value(2)
     assert config.syms['CONF_WITH_EXIT_HANDOFF_TEST'].str_value == 'y'
 assert config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
-if os.environ.get('PRG_ONLY_EXEC') == '1':
-    assert config.syms['MACHINE_VIRT_M68K'].str_value == 'y'
-    config.syms['CONF_WITH_ELF_SHARED'].set_value(0)
-    config.syms['CONF_WITH_ELF_LOADER'].set_value(0)
-    for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_ELF_SHARED'):
-        assert config.syms[name].str_value == 'n', name
-    config.syms['CONF_WITH_CLI'].set_value(2)
-    for name in ('CONF_WITH_PRG_LOADER', 'CONF_WITH_CLI', 'CONF_WITH_EXEC_REPLACE', 'CONF_WITH_FORK'):
-        assert config.syms[name].str_value == 'y', name
 if os.environ.get('EXEC_REPLACEMENT_TEST') == '1':
     config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].set_value(2)
     assert config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].str_value == 'y'
@@ -112,8 +118,9 @@ if os.environ.get('EXEC_HANDOFF_TEST') == '1':
         config.syms[required].set_value(2)
         assert config.syms[required].str_value == 'y', required
 if os.environ.get('SHARED_VM_PEXEC') == '1':
-    # m68k MMU kernels only (#1018); derived, never forced.
-    assert config.syms['CONF_WITH_SHARED_VM_PEXEC'].str_value == 'y'
+    # The companion exercises both shared and private explicit-entry children.
+    for required in ('ARCH_M68K', 'CONF_WITH_BINFMT', 'CONF_WITH_PRIVATE_CLONE'):
+        assert config.syms[required].str_value == 'y', required
 if os.environ.get('SHARED_VM_PEXEC') == '1' or os.environ.get('EXEC_STAGING_PROFILE') == '1':
     for required in ('CONF_WITH_IMAGE_POLICY_TEST', 'CONF_WITH_PRIVATE_SNAPSHOT_TEST'):
         config.syms[required].set_value(2)
@@ -168,14 +175,15 @@ if [ "${IRQ_RESTART_TEST:-0}" = 1 ]; then
     echo 'B2 effective gates: retained IRQ test enabled, production timer preemption disabled'
 fi
 if [ "${SHARED_VM_PEXEC:-0}" = 1 ]; then
-    for symbol in CONF_WITH_SHARED_VM_PEXEC CONF_WITH_ELF_SHARED CONF_WITH_MMAP \
+    for symbol in CONF_WITH_BINFMT CONF_WITH_PRIVATE_CLONE CONF_WITH_ELF_SHARED CONF_WITH_MMAP \
                   CONF_WITH_PRIVATE_CLONE_TEST CONF_WITH_MULTITHREADING; do
         grep -q "^#define $symbol 1$" obj/autoconf.h || {
             echo "positive shared-Pexec configuration missing effective $symbol" >&2
             exit 2
         }
     done
-    echo 'shared-VM Pexec effective gates: shared/mmap/private-test/scheduler/clone=1'
+    make orthotos-boot-files
+    external/paratos/tests/orthotos/boot.sh "$PWD" obj/orthotos-root/BIN/ORTHOTOS.TOS
 fi
 make $make_args test-dir
 

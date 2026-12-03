@@ -165,51 +165,23 @@ static int run(const char *name, const char *kind, int mode, int classic, long e
     return 0;
 }
 
-#ifndef NATIVE_VECTOR_FIXTURE
-/* #1018: mode 3 names an executable and stages a 68k PRG only; everything
- * that would stage an ELF (a foreign ELF, an interpreter) is EPLFMT before
- * anything is allocated, and MMU ARM/x32 have no mode 3 at all. */
-static int staged(const char *name, long expected)
-{
-    char path[80];
-    long result;
-    sprintf(path, "%c:\\%s", 'A' + boot, name);
-    result = Pexec(3, path, "", 0);
-    if (expected > 0 ? result <= 0 : result != expected) {
-        printf("binfmt boot: FAIL %s mode 3 returned %ld, expected %ld\n", name, result, expected);
-        return 1;
-    }
-    if (result > 0) {               /* a staged PRG: discard it unlaunched */
-        BASEPAGE *bp = (BASEPAGE *)result;
-        void *env = bp->p_env;
-        if (Mfree(bp) || Mfree(env)) return 1;
-    }
-    return 0;
-}
-
+#ifdef __m68k__
+int test_psetunimpl(const char *self);
+#include "../../../include/psetunimpl.h"
 #endif
 
-#if defined(__m68k__) && !defined(NATIVE_VECTOR_FIXTURE)
-/* What a script stages is its interpreter: allowed only if that is a PRG. */
-static long interpreted_expectation(void)
-{
-    char path[80];
-    unsigned char magic[2] = {0, 0};
-    long handle;
-    sprintf(path, "%c:\\BIN\\INTERP.TOS", 'A' + boot);
-    handle = Fopen(path, 0);
-    if (handle < 0) return 0;
-    if (Fread((short)handle, 2, magic) != 2) magic[0] = 0;
-    (void)Fclose((short)handle);
-    return magic[0] == 0x60 && magic[1] == 0x1a ? 1 : -66;
-}
-#endif
-
-int main(void)
+int main(int argc, char **argv)
 {
     char path[80];
     long handle;
     int i;
+#ifdef __m68k__
+    if (argc == 2 && !strcmp(argv[1], "check-reset"))
+        return Psetunimpl(1, NULL) == 0 ? 37 : 1;
+#else
+    (void)argc;
+    (void)argv;
+#endif
     puts("binfmt boot: BEGIN");
 #ifdef NATIVE_VECTOR_FIXTURE
     if (Ssystem(S_INQUIRE, -10L, 0L) != -32L || Ssystem(-10, 0L, 0L) != -32L) {
@@ -220,6 +192,11 @@ int main(void)
 #endif
     boot = Dgetdrv();
     if (boot < 0 || boot >= 26) goto failed;
+#ifdef __m68k__
+    sprintf(path, "%c:\\EMUCON.TOS", 'A' + boot);
+    if (test_psetunimpl(path)) goto failed;
+    puts("m68k Psetunimpl: PASS");
+#endif
     memset(large, 'a', 1000); large[1000] = 0;
     /* Configuration was read before this executable: poison its on-disk
      * copy and use another working directory/drive for every launch. */
@@ -245,18 +222,11 @@ int main(void)
         run("SUB\\D0.TOS", "SHORTCHAIN", 0, 0, 37, 1) ||
         run("SUB\\DEMO.FMT", "LONG", 0, 0, 37, 1) ||
         run("BIN\\INTERP.TOS", "NATIVE", 0, 0, 37, 1)) goto failed;
-#if defined(__m68k__)
-    if (run("SUB\\RAW.TOS", "PRG", 0, 0, 37, 0)) goto failed;
-#else
     if (run("SUB\\RAW.TOS", "PRG", 0, 0, 37, 1)) goto failed;
+#ifdef __m68k__
+    if (trap_1_wwlll(0x4b, 5, 0, 0, 0) != -32) goto failed;
 #endif
-#if   defined(__m68k__)
-    /* the classic staged launch of a real PRG, then the refused ELF stagings */
-    if (run("SUB\\RAW.TOS", "PRG", 6, 0, 37, 0) || !interpreted_expectation() ||
-        staged("SUB\\DEMO.FMT", interpreted_expectation()) ||
-        staged("SUB\\SIMPLE.TOS", interpreted_expectation()) ||
-        staged("BIN\\INTERP.TOS", interpreted_expectation())) goto failed;
-#elif defined(NATIVE_VECTOR_FIXTURE)
+#ifdef NATIVE_VECTOR_FIXTURE
     if (trap_1_wwlll(0x193, 3, 0, 0, 0) != -32) goto failed;
 #endif
     for (i = 0; i < 12; i++) {

@@ -6,6 +6,21 @@
 #include "string.h"
 #include "kproc.h"
 
+/* The loader fixtures use original basepages and own every block outright. */
+#if CONF_WITH_PRIVATE_CLONE
+VADDR kproc_private_environment(PD *pd)
+{
+    return (VADDR)(uintptr_t)USERPTR_TO_PTR(pd->p_env);
+}
+#endif
+#if CONF_WITH_MULTITHREADING && (CONF_WITH_PRIVATE_CLONE || CONF_WITH_SHARED_VM_PEXEC)
+BOOL kproc_shared_exec_retire_source(void *base)
+{
+    (void)base;
+    return FALSE;
+}
+#endif
+
 #if !CONF_WITH_XFS
 void fat_dir_exit(PD *process) { (void)process; }
 #endif

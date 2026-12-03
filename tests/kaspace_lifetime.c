@@ -5,6 +5,7 @@
 #include "kheap.h"
 #include "gemerror.h"
 #include "kaspace.h"
+#include "aspace_uncloned.h"
 #include <assert.h>
 #include <stdlib.h>
 
@@ -20,6 +21,14 @@ void *kalloc(ULONG size)
 }
 void kfree(void *p) { if (p) { frees++; free(p); } }
 void aspace_destroy(ASPACE *as) { assert(as && as->marker == 42); destroys++; }
+LONG aspace_clone(ASPACE *as, ASPACE **result)
+{
+    static ASPACE copy;
+    assert(as && result && !*result);
+    copy = *as;
+    *result = &copy;
+    return E_OK;
+}
 #if CONF_WITH_DEMAND_PAGING
 BOOL aspace_translate(const ASPACE *as, VADDR va, PADDR *physical, UWORD *protection)
 { (void)as; (void)va; (void)physical; (void)protection; return FALSE; }
@@ -41,11 +50,16 @@ int main(void)
     assert(a && kaspace_backend(a) == &backend);
     b = kaspace_share(a);
     assert(b == a && kaspace_backend(b) == &backend);
-    assert(kaspace_clone(a, &out) == EINVFN && !out);
+    assert(kaspace_clone(a, &out) == EINVAL && out == (KASPACE *)1);
+    out = NULL;
+    assert(kaspace_clone(a, &out) == E_OK && out != a);
+    assert(kaspace_backend(out) != &backend);
     kaspace_put(a);
     assert(!destroys && !frees && kaspace_backend(b) == &backend);
     kaspace_put(b);
-    assert(destroys == 1 && allocations == 1 && frees == 1);
+    assert(destroys == 1 && frees == 1);
+    kaspace_put(out);
+    assert(destroys == 2 && allocations == 2 && frees == 2);
     kaspace_put(NULL);
     return 0;
 }

@@ -32,6 +32,10 @@ void *kalloc(ULONG size)
 void kfree(void *p) { if (p) { frees++; free(p); } }
 void panic(const char *fmt, ...) { (void)fmt; abort(); }
 #if CONF_WITH_MMAP
+BOOL aspace_file_cow(const ASPACE *as, VADDR address)
+{ (void)as; (void)address; return FALSE; }
+BOOL fileback_try_hold(FILE_BACKING *backing)
+{ (void)backing; abort(); }
 void fileback_put(FILE_BACKING *backing) { (void)backing; abort(); }
 #endif
 void aspace_destroy(ASPACE *as) { assert(as && as->marker == 42); destroys++; }
@@ -39,6 +43,21 @@ BOOL aspace_translate(const ASPACE *as, VADDR va, PADDR *physical, UWORD *prot)
 { (void)as; (void)va; (void)physical; (void)prot; return FALSE; }
 BOOL aspace_fault_in(ASPACE *as, VADDR va, UWORD prot)
 { (void)as; (void)va; (void)prot; return TRUE; }
+
+#include "aspace_uncloned.h"
+
+/* This shared-VM fixture has no running, privately cloneable image. */
+BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source)
+{
+    assert(!target && source && !source->started);
+    return FALSE;
+}
+LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source)
+{ (void)target; (void)source; abort(); }
+LONG aspace_clone(ASPACE *as, ASPACE **copy)
+{ (void)as; (void)copy; abort(); }
+void aspace_cow_collapse(ASPACE *as)
+{ (void)as; abort(); }
 
 KPROC *kproc_retain_live(KPROC *p)
 {
@@ -176,7 +195,7 @@ static void exercise(BOOL source_first)
     args.resources = PROC_CLONE_RESOURCE_MASK + 1;
     assert(proc_clone(&args,&tx) == EINVAL && !tx);
     args.resources = 0;
-    assert(proc_clone(&args,&tx) == EINVFN && !tx); /* private VM remains unsupported */
+    assert(proc_clone(&args,&tx) == EACCDN && !tx); /* no running source image */
     args.process_policy = PROC_CLONE_PREPARED_PROCESS; args.prepared_process = &target;
     args.vm_policy = PROC_CLONE_SHARE_VM;
     assert(proc_clone(&args,&tx) == E_OK && !target.space);

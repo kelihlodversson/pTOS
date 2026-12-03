@@ -15,6 +15,7 @@
  * option any later version.  See doc/license.txt for details.
  */
 
+#include "../launch.h"
 #include "test.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
@@ -33,7 +34,7 @@ static long start_pie_probe(const char *path)
 
     return Pexecve(0, path, argv, envp);
 #else
-    return Pexec(PE_LOADGO, path, "", 0);
+    return test_launch(PE_LOADGO, path, 0);
 #endif
 }
 

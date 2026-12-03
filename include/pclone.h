@@ -7,6 +7,11 @@
  * is in the GEMDOS namespace (trap #1), not XBIOS. */
 #define GEMDOS_PCLONE 0x190
 
+/* Pwaitpid(pid, PTOS_WAIT_EXIT_WORD, NULL) claims one exact child and
+ * returns its complete unsigned Pterm word. The default MiNT encoding is
+ * unchanged. A positive PID is required. */
+#define PTOS_WAIT_EXIT_WORD 0x4000
+
 /* Pclone receives the structure address and its size as separate arguments.
  * Future fields are appended. Pointer members use the application's native
  * 32-bit ABI, including on x32; they are not kernel-width integers. */
@@ -16,22 +21,34 @@
 #define CLONE_SAME_PROCESS          (1U << 1) /* requires VM; resource-copy bits invalid */
 #define CLONE_COPY_STANDARD_HANDLES (1U << 2)
 #define CLONE_COPY_CWD              (1U << 3)
-#define CLONE_COPY_ALL_HANDLES      (1U << 4) /* independent table; requires VM and NEW_PROCESS */
-#define PTOS_CLONE_FLAG_MASK        31U
+#define CLONE_COPY_ALL_HANDLES      (1U << 4) /* independent table of the new PROCESS */
+/* Explicit entry in a private snapshot. Success returns the new PID, allowing
+ * exact waits without cross-ASPACE copyouts. PID/TID pointers must be NULL.
+ * Exclusive with VM/SAME_PROCESS. Bare flags=0 keeps its historical result. */
+#define CLONE_PRIVATE_PID           (1U << 6)
+/* With PRIVATE_PID, transfer two adjacent Mbindalloc blocks to the child.
+ * Append struct ptos_clone_blocks after the full v1 prefix. On failure the
+ * caller still owns both. Supported on m68k with private clone and mmap. */
+#define CLONE_MOVE_BLOCKS           (1U << 7)
+#define PTOS_CLONE_FLAG_MASK        (31U | CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS)
+struct ptos_clone_blocks {
+    uint32_t base, companion;
+};
 #define PTOS_CLONE_ARGS_MIN_SIZE    28U
 #define PTOS_CLONE_ARGS_PID_SIZE    32U
 
-/* Success returns a positive int32_t TID; child_pid is an independent PID,
+/* By default success returns a positive int32_t TID. child_pid is an independent PID,
  * optional even for NEW_PROCESS. Sizes 28..31 omit child_pid; >=32 includes it.
  * Unknown tail bytes are ignored after range arithmetic validation. No version
- * field. Unknown flags/non-NULL TLS fail EINVAL; private/unmanaged/unavailable
+ * field. Unknown flags/non-NULL TLS fail EINVAL; unmanaged/unavailable
  * policies fail EINVFN after argument validation, without output/publication.
  * Outputs are native-aligned writable words, disjoint from each other and the
  * startup stack, entry page and trusted return-bridge page. These are initial
  * snapshots, not exit stores. ALL_HANDLES supersedes STANDARD_HANDLES and
  * gives the child its own bindings to the same open files, at the same
  * descriptor numbers. It requires PROCESS-local descriptor support and
- * starts with no selected DTA or search state. The child can select a
+ * starts shared-VM children with no selected DTA or search state. A private
+ * snapshot inherits an independent DTA/search context. The child can select a
  * writable DTA with Fsetdta. CWD is independently selectable.
  * The void entry's normal return terminates that THREAD with status zero. */
 struct ptos_clone_args {

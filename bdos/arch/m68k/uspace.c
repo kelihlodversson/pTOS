@@ -46,6 +46,8 @@
 #include "fs.h"
 #endif
 #include "uaccess.h"
+#include "usertrap.h"
+#include "psetunimpl.h"
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
 #include "ksignal_return.h"
@@ -55,8 +57,6 @@ extern void m68k_enter_saved_user(const void *, ULONG) NORETURN;
 extern LONG m68k_fpu_save_complete(void *);
 extern void m68k_fpu_restore_complete(const void *);
 #endif
-
-extern long osif(short *pw);                    /* bdos/bdosmain.c */
 
 void gouser(void);
 void termuser(void) NORETURN;
@@ -73,13 +73,6 @@ struct fpuctx {
 extern void m68k_fpu_save(struct fpuctx *ctx);
 extern void m68k_fpu_restore(const struct fpuctx *ctx);
 extern LONG fputype;                            /* 0: no FPU (bios/bios.c) */
-
-/* the frame of a GEMDOS call (uspaceasm.S), lowest address first */
-struct uframe {
-    ULONG usp;
-    ULONG d[8];
-    ULONG a[7];
-};
 
 #define SUPER       0x20
 #define ARG_WORDS   13                  /* fn, and the most a call takes: Mmap(), 6 longs */
@@ -114,15 +107,13 @@ BOOL user_stack_words(ULONG usp, WORD *pw, int n)
  * one call that is not GEMDOS's: a process stays in user mode (Super(1) says
  * so).
  */
-void m68k_gemdos_dispatch(struct uframe *f);
-
-static WORD gemdos_call(struct uframe *f)
+static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
 {
     WORD pw[ARG_WORDS];
 #if CONF_WITH_IRQ_RESTART
     /* This entry's real TRAP frame follows its saved USP/GPR prefix. This is
      * observation only, never an IRQ-frame or saved-return layout conversion. */
-    if(!(*(const UWORD *)((const UBYTE *)f+64)&0x2000)) interrupt_restart_user_entry();
+    if (!(f->sr & 0x2000)) interrupt_restart_user_entry();
 #endif
 
     if (!user_stack_words(f->usp, pw, ARG_WORDS)) {
@@ -178,12 +169,24 @@ static WORD gemdos_call(struct uframe *f)
         return pw[0];
     }
 #endif
-    if (pw[0] == SUPER) {
+    if (pw[0] == GEMDOS_PSETUNIMPL) {
+        ULONG args[2];
+        /* user_stack_words zero-fills unreadable trailing words. Registration
+         * needs both LONGs in full, in particular an explicit NULL to remove. */
+        LONG error = kproc_copy_from_user_checked(args, f->usp + 2, sizeof(args));
+        f->d[0] = error ? error : kproc_set_unimpl(args[0], args[1]);
+    } else if (pw[0] == SUPER) {
         LONG arg = ((LONG)(UWORD)pw[1] << 16) | (UWORD)pw[2];
 
         f->d[0] = (ULONG)(arg == 1 ? 0L : EACCDN);
-    } else
-        f->d[0] = (ULONG)osif(pw);
+    } else {
+        BOOL missing = FALSE;
+        LONG result = m68k_osif(pw, &missing);
+        if (missing)
+            m68k_trap_miss(f, 1, result);
+        else
+            f->d[0] = result;
+    }
     return pw[0];
 }
 
@@ -194,12 +197,11 @@ BOOL ksignal_backend_ready(void)
     return mcpu == 40;
 }
 
-static void signal_syscall_return(struct uframe *f, BOOL returning)
+static void signal_syscall_return(SYSCALL_M68K_FRAME *frame, BOOL returning)
 {
     SYSCALL_USER_IMAGE image;
     VADDR handler, stack, bridge;
     ULONG signal;
-    SYSCALL_M68K_FRAME *frame = (void *)f;
 
     if (!ksignal_backend_ready() || frame->format != 0x84 || (frame->sr & 0x2000))
         return;
@@ -226,14 +228,63 @@ static void signal_syscall_return(struct uframe *f, BOOL returning)
 }
 #endif
 
-void m68k_gemdos_dispatch(struct uframe *f)
+/* A raw handler returns by ordinary RTS. Prepare the user return slot
+ * before changing USP or the PC consumed by RTE. D0 and all other user
+ * registers still contain their values from immediately before TRAP. */
+void m68k_trap_miss(SYSCALL_M68K_FRAME *f, UWORD trap, LONG ordinary)
 {
-    WORD fn = gemdos_call(f);
+    KPROC_USER_COPY slot = { 0 };
+    VADDR handler = kproc_unimpl_handler(trap);
+    ULONG continuation = f->pc;
+    LONG error;
+
+    if (!handler) {
+        f->d[0] = ordinary;
+        return;
+    }
+    if ((f->sr & 0x2000) || f->format != (32 + trap) * 4 ||
+        (f->usp & 1) || f->usp < sizeof(continuation) ||
+        (continuation & 1)) {
+        f->d[0] = EIMBA;
+        return;
+    }
+    error = kproc_user_copy_begin(&slot, f->usp - sizeof(continuation),
+                                  sizeof(continuation), TRUE);
+    if (error) {
+        f->d[0] = error;
+        return;
+    }
+    /* Preparing the stack can fault in backing. Resolve the current binding
+     * after that work, then copy and commit without a scheduling point. */
+    handler = kproc_unimpl_handler(trap);
+    if (!handler) {
+        f->d[0] = ordinary;
+    } else if (!kproc_validate_user_exec(handler) ||
+               !kproc_validate_user_exec(continuation) ||
+               !kproc_user_copy_write(&slot, &continuation)) {
+        f->d[0] = EIMBA;
+    } else {
+        f->usp -= sizeof(continuation);
+        f->pc = handler;
+    }
+    kproc_user_copy_end(&slot);
+}
+
+void m68k_user_trap(SYSCALL_M68K_FRAME *f)
+{
+    UWORD vector = f->format & 0xfff;
+    if (vector == (32 + 13) * 4 || vector == (32 + 14) * 4) {
+        m68k_user_biosxbios(f, vector / 4 - 32);
+    } else if (vector == (32 + 1) * 4) {
+        WORD fn = gemdos_call(f);
 #if CONF_WITH_SIGNALS
-    signal_syscall_return(f, fn == GEMDOS_PSIGRETURN);
+        signal_syscall_return(f, fn == GEMDOS_PSIGRETURN);
 #else
-    UNUSED(fn);
+        UNUSED(fn);
 #endif
+    } else {
+        f->d[0] = EINVFN;
+    }
 }
 
 /*

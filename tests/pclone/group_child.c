@@ -1,9 +1,10 @@
 /* Small real nested-Pexec child: avoid recursively reserving the full test
  * driver's TPA in the bounded legacy m68k process-memory window. */
+#include "../launch.h"
 #include "../entry_args.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
-static const char environment[2] = { 0, 0 };
+static char *const environment[] = { 0 };
 static void mark(const char *path)
 {
     long h = Fcreate(path,0);
@@ -28,7 +29,7 @@ int main(int argc, char **argv)
     }
     if (depth > 0 && depth <= 2) {
         tail[1] = '0' + depth - 1;
-        if (Pexec(0,"C:\\GROUPCH.TOS",tail,(void *)environment) != 19) Pterm(91);
+        if (test_launch_env(0, "C:\\GROUPCH.TOS", tail + 1, environment) != 19) Pterm(91);
     } else if (depth == 0) {
         mark("C:\\GDEEP.ON");
         while (!exists("C:\\GGO.ON")) (void)Syield();

@@ -1,124 +1,41 @@
-Historical Pexec modes (#1018)
-==============================
+Historical Pexec on m68k MMU
+============================
 
-The staged-execution Pexec modes are 68k TOS/FreeMiNT compatibility, not a
-native launch API. pTOS has not released 1.0 and makes a clean break:
+Native programs launch a pathname with Pexecve (GEMDOS 0x193). The
+kernel treats public GEMDOS 0x4b as an unimplemented slot. OrthoTOS
+registers its PROCESS-local GEMDOS fallback with Psetunimpl before it
+enters classic PRG code. An ordinary native ELF without a handler gets
+EINVFN. Kernel shell and bootstrap launches still use the internal
+dispatcher. See doc/psetunimpl.txt and doc/pexecve-migration.txt.
 
-  mode               m68k                       ARM / x32
-  ----------------   ------------------------   -------------
-  0 / 100 / 200      PRG and ELF launch and     EINVFN
-                     replacement
-  3  (PE_LOAD)       PRG-only staging           EINVFN
-  5 / 7 (basepage)   platform gate only         EINVFN
-  4 / 6 / 104 / 106  classic PRG entry          EINVFN
-  50 (PE_RELOCATE)   kernel NatFeats bootstrap
+Mode       OrthoTOS operation                           Result
+0          Launch pathname and wait                     Child exit word
+100        Launch pathname asynchronously               Child PID
+200        Replace current process image                Returns on pre-commit error
+3          Load and relocate a PRG in the caller        Basepage
+5 / 7      Allocate a TPA and environment               Basepage (7 sets flags)
+4 / 104    Start with shared mappings                   Exit word / child PID
+6 / 106    Start with a private snapshot, consume TPA   Exit word / child PID
 
-On m68k with the scheduler, 4/104 start a distinct PROCESS sharing the
-caller's address space (CONF_WITH_SHARED_VM_PEXEC), and 106 is async GO.
-ROM and non-MMU m68k run 4/6 in place and return EINVFN for 104/106. An
-MMU build without the scheduler also refuses ring-3 mode 4. Mode 3
-refuses an ELF target or a binfmt outcome that would stage an ELF before
-allocating any process memory.
+Pathname calls use the native Pexecve modes. OrthoTOS and the ParaTOS
+pTOS backend share the guest tail/environment codec and PRG recognition
+policy. For a PRG they invoke their own ELF with the guest operands. ELF
+targets receive the native argument and environment vectors directly.
+After a mode 200 replacement commits, an OrthoTOS startup failure ends
+the replacement under the same PID. Its parent observes the exit status.
 
-Targetless modes (5/7/4/6/104/106) carry no executable pathname, so neither
-the caller's format nor the content of the basepage decides whether they are
-allowed: an ELF program on m68k may use them like a PRG. A GO enters the
-basepage the way TOS does, at p_tbase with the basepage address; there is no
-ELF entry, no format dispatch and no retained PRG/ELF provenance check. What
-remains is ordinary runtime safety: the basepage must be one the caller made
-or loaded and still owns, not launched, stale or foreign, and every
-allocation is rolled back on failure.
+GO enters a distinct PROCESS at the selected p_tbase with A0 clear,
+SP equal to the selected high TPA minus 0x28 and the basepage at 4(SP).
+In shared mode a loader can also select a routine in its own image
+(the MiNTLib tfork convention). After a shared child exits the caller
+can free its environment and TPA separately. A startup-stack lease pins
+both blocks while the child is active and prevents duplicate GO.
 
-ARM and x32 return EINVFN from the public GEMDOS function 0x4b before
-reading any arguments. Pexecve supplies the native pathname API
-(doc/pexecve-migration.txt).
-
-FreeMiNT (sys/k_exec.c, sys_pexec() and exec_region()) is the reference
-for how 4/6/104/106 start a basepage. Every start enters at p_tbase with
-A0 = 0, sp = p_hitpa - 0x28 inside the TPA and the basepage at 4(sp); the
-program sets its own stack and Mshrink()s the rest, as on TOS. Modes 4 and
-104 start a PROCESS sharing the caller's address space (4 waits for it, 104
-returns its PID); 6 and 106 start one with an address space of its own,
-which takes the basepage over.
-
-The basepage may come from mode 3 (a PRG) or from mode 5/7. On the m68k MMU
-kernels mode 5/7 gives a program basepage the classic TPA (the free memory,
-up to 1 MiB, its end aligned), so a loader can put code in it, point
-p_tbase there and start it. For such a basepage the shared-VM preparation
-holds the TPA up to the end of the text, data and bss the caller states (at
-least the basepage) and makes it executable; for a staged PRG it holds the
-loaded image. Nothing holds the TPA above that, where the startup stack is,
-so the child's Mshrink() can release it. A p_tbase that cannot run is not
-refused: as on FreeMiNT, the child faults on it and the fault is its exit
-status. One difference: an odd p_tbase is refused with EINVAL before
-anything starts, because entering user mode at an odd PC hangs the 68060
-(Amiberry) instead of raising an address error in the child. MiNTLib's
-tfork() points p_tbase at a function of the caller.
-
-Unlike FreeMiNT, a basepage starts once: the staged basepage becomes the
-child, so a second 4/104 of it is refused (EIMBA), as is the caller's own
-basepage or a running one. Each start forking a new PROCESS from a
-caller-owned basepage, as FreeMiNT does, is #1032.
-
-
-Kernel-internal requests
-------------------------
-The kernel itself still creates basepages for, and starts, code it carries:
-the ROM shell (exec_os), the built-in and early EmuCON, ROM programs the AES
-runs (aes_run_rom_program()) and the NatFeats bootstrap; and the AES loads
-desk accessories with a load-only request (pgmld()). On m68k and ARM these requests need a reentrant entry frame to deliver
-the child's exit status to the launcher. On shared ARM the kernel's SVC
-veneer reaches the internal dispatcher from supervisor code. The public
-0x4b entry always returns EINVFN. Classic m68k retains its trap calling
-convention for FreeMiNT and emulator hooks. Kernels with private address
-spaces identify internal requests with PE_KERNEL and refuse user-supplied
-instances.
-
-Inventory at dde5e08b (classification)
----------------------------------------
-A  canonical, kept and simplified
-   - exec_common() file load: header, environment, TPA, kpgmld, binfmt,
-     PE_LOADGO / PE_ASYNC_LOADGO launch, managed Pexec(0) anchor (#1015),
-     ksched_spawn/observe/prepare, init_pd_files, fs_set_process_directory.
-   - The PE_LOAD loader path as used by Pexec(200) staging
-     (proc_exec_replacement_stage(): exec_common(PE_LOAD, ..., replacement)),
-     kproc_load_begin/enter/leave, kproc_set_loaded_image, the image bundle
-     and committed-exec transaction (#970/#999/#1007).
-   - proc_clone(CLONE_VM), private clone/fork, generic ASPACE/KASPACE.
-
-B  68k compatibility, kept and isolated to m68k
-   - Public 3/5/7/4/6/104/106 dispatch, PRG-only mode 3.
-   - User-address-space staging: hand_over()/kproc_hand_over(),
-     kproc_set_creator(), check_launch()/kproc_check_launch(), the
-     basepage-creator record, mode 6 and 106 (image-consuming GO, sync and
-     async).
-   - Classic in-place 4/6 on non-MMU m68k and ROM.
-   - Shared-VM 4/104 (bdos/shared_vm_exec.c, kproc_shared_exec_*): m68k MMU
-     production (CONF_WITH_SHARED_VM_PEXEC, derived; was the experimental
-     _TEST option), PRG staged images only.
-
-C  obsolete, deleted
-   - ARM / x32 public 3/5/7/4/6/104/106.
-   - ELF PE_LOAD into the caller's heap: elf_set_load_into_caller(), the
-     caller-heap placement in elfld.c, kproc_load_alloc(),
-     kproc_load_release(), kproc_set_moved_image(), the UH_LOADED / UH_IMAGE
-     heap kinds and the KPROC load_parent link.
-   - PE_GO image give-back: give_back_image(), kproc_set_give_back(), the
-     KPROC give_back flag and the UH_SHARED_IMAGE loan. Production refused
-     ring-3 PE_GO on every address-space kernel, and a kernel PE_GO has no
-     caller heap to give back to, so it had no reachable consumer.
-   - ELF shared-VM GO: proc_clone_prepare_startup_elf(),
-     thread_startup ELF initial-SP entry, kproc_shared_exec_initial_sp(),
-     interpreted staging (kproc_shared_interp.h) and its RELRO tightening
-     (aspace_protect_relro(), kaspace_relro_change()).
-   - ld.so runtime ownership for shared-VM ELF peers: PTOS_RUNTIME_OWNERSHIP,
-     MAP_PTOS_RUNTIME, the KASPACE runtime scopes and their per-PROCESS
-     runtime_scope; every mapping is now in the PROCESS allocation scope.
-   - CUIS_CHILD_BIND and kproc_child_image_pid(): binding an unlaunched
-     staged image to a CUIS child; its only producers were x32 modes 3/5.
-   - Positive tests and fixtures for the above (see the PR).
-
-D  internal, kept behind PE_KERNEL
-   - Kernel basepage creation (5/7), kernel GO/GOTHENFREE of ROM code and of
-     the built-in x32 EmuCON image, PE_RELOCATE (m68k NatFeats), and the
-     AES accessory load (3).
+The m68k Mbindalloc call associates a logical allocation with complete
+caller-owned mmap regions; Mshrink can trim its suffix and Mfree accepts
+its logical base. A related environment is identified by its association
+with the TPA allocation. CLONE_PRIVATE_PID with CLONE_MOVE_BLOCKS takes
+a private snapshot and consumes both blocks in the parent on successful
+publication. A failed launch leaves both blocks with the caller. Atari and
+Amiga MMU ROMs use the same private snapshot. Shared starts use CLONE_VM.
+See include/pclone.h and include/mman.h for argument layouts.

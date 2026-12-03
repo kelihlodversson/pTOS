@@ -4,6 +4,10 @@
 #include <string.h>
 #include <mint/osbind.h>
 #include <mint/basepage.h>
+#ifdef __m68k__
+#include <mint/mintbind.h>
+#include "../../../include/mman.h"
+#endif
 
 long _stksize = 16384;
 
@@ -13,6 +17,30 @@ static int failure(int line)
     return 1;
 }
 #define CHECK(c) do { if (!(c)) return failure(__LINE__); } while (0)
+
+#ifdef __m68k__
+static int check_low_file_mapping(const char *path)
+{
+    const long address = 0x7000L, length = 4096L;
+    volatile unsigned char *page = (volatile unsigned char *)address;
+    unsigned char header[2];
+    long fd = Fopen(path, 0);
+
+    CHECK(fd >= 0);
+    CHECK(trap_1_wllllll(GEMDOS_MMAP, address, length, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_FIXED_NOREPLACE, fd, 0L) == address);
+    CHECK(Fclose((short)fd) == 0);
+    CHECK(page[0] == 0x60 && page[1] == 0x1a);
+    page[0] = 0;
+    CHECK(page[0] == 0);
+    fd = Fopen(path, 0);
+    CHECK(fd >= 0 && Fread((short)fd, sizeof(header), header) == sizeof(header));
+    CHECK(Fclose((short)fd) == 0 && header[0] == 0x60 && header[1] == 0x1a);
+    CHECK(trap_1_wll(GEMDOS_MUNMAP, address, length) == 0);
+    puts("binfmt m68k low private file mapping: PASS");
+    return 0;
+}
+#endif
 
 #ifdef NATIVE_VECTOR_FIXTURE
 #define TAIL_EQ(n) (_base->p_cmdlin[0] == 0)
@@ -96,6 +124,9 @@ int main(int argc, char **argv)
         CHECK(argv[i][0] == *boot && argv[i][1] == ':');
     }
     if (start) CHECK(!strcmp(argv[start], "two words") && !*argv[start + 1] && !strcmp(argv[start + 2], "quote'arg"));
+#ifdef __m68k__
+    if (!strcmp(kind, "PRG")) CHECK(check_low_file_mapping(argv[1]) == 0);
+#endif
     CHECK(Fwrite((short)atoi(fd), 5, "child") == 5);
     return 37;
 }

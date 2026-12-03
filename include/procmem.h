@@ -218,7 +218,9 @@ typedef struct aspace ASPACE;     /* defined by the backend */
  * page tables, so each can use these same addresses for its own private
  * pages.
  *
- *   0x00000000 - 0x0000ffff   null guard / supervisor-only system vectors
+ *   0x00000000 - 0x00005fff   null guard / supervisor-only system vectors
+ *   0x00006000 - 0x0000ffff   reserved on ARM and x32
+ *   0x00006000 - 0x0000ffff   m68k only: private MAP_FIXED_NOREPLACE
  *   0x00010000 - 0x07ffffff   ELF images and explicit private mappings
  *                             (0x00400000 is the default image base)
  *   0x08000000 - 0x0fffffff   reserved system window, including:
@@ -338,7 +340,7 @@ BOOL aspace_map_page(ASPACE *as, VADDR va, PADDR phys, UWORD prot);
  * failure stay in the address space and go away with it.
  */
 BOOL aspace_map_procmem(ASPACE *as, VADDR va, VADDR bytes, UWORD prot);
-#if defined(__m68k__) && CONF_WITH_PRG_LOADER
+#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
 /* Loader-only logical EXEC addition to already borrowed USER/WRITE procmem.
  * No extra pin/allocation, preserves frame/ownership, checks the entire range
  * before updates. m68k has no hardware NX; granularity is an MMU page. */

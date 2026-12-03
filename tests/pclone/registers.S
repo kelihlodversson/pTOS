@@ -41,12 +41,16 @@ C_SYM(clone_initial_entry):
         and r1,r1,#0x1f
         cmp r1,#0x10
         bne 9f
-#ifdef __ARM_NEON
+#ifdef __ARM_PCS_VFP
         mov r3,#6
         vmrs r1,fpscr
         cmp r1,#0
         bne 9f
+#ifdef __ARM_NEON
         .irp reg,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+#else
+        .irp reg,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+#endif
         mov r3,#(32+\reg)
         vmov r1,r2,d\reg
         orrs r1,r1,r2

@@ -21,12 +21,16 @@
  * option any later version.  See doc/license.txt for details.
  */
 
+#include "../launch.h"
 #include "test.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <mint/basepage.h>
 #include <stddef.h>
 #include "include/mmapcall.h"
+#if defined(__m68k__)
+#include "../../include/psetunimpl.h"
+#endif
 
 void test_isolation(void);
 
@@ -105,17 +109,18 @@ static void put_hex(char **p, unsigned long v)
 /* runs ISOPROBE.TOS with <op> <a> <v> and returns the exit code */
 static long probe(char op, unsigned long a, unsigned long v)
 {
-    char tail[40];
-    char *p = tail + 1;
+    char operation[] = { op, 0 };
+    char address[9], value[9];
+    char *p = address;
+    char *args[] = { "C:\\ISOPROBE.TOS", operation, address, value, 0 };
+    extern char **environ;
 
-    *p++ = op;
-    *p++ = ' ';
     put_hex(&p, a);
-    *p++ = ' ';
-    put_hex(&p, v);
-    tail[0] = (char)(p - tail - 1);
     *p = 0;
-    return Pexec(PE_LOADGO, "C:\\ISOPROBE.TOS", tail, 0L);
+    p = value;
+    put_hex(&p, v);
+    *p = 0;
+    return Pexecve(PE_LOADGO, args[0], args, environ);
 }
 
 static void check_user_mode(void)
@@ -196,6 +201,36 @@ static void check_private_pages(void)
     Mfree(heap);
 }
 
+#if defined(__m68k__)
+static long xbios_fallback(void)
+{
+    return 42;
+}
+
+static void check_xbios_fallback(void)
+{
+    ptos_trap_handler handler = (ptos_trap_handler)xbios_fallback;
+    ptos_trap_handler previous = Psetunimpl(14, handler);
+    long rc;
+
+    expect((long)previous >= 0, "register the user XBIOS fallback", (long)previous);
+    if ((long)previous < 0)
+        return;
+    rc = trap_14_w(1);                    /* Unimplemented in-range Ssbrk. */
+    expect(rc == 42, "an empty XBIOS slot reaches the registered handler", rc);
+    rc = trap_14_wl(0x26, 0L);            /* Supexec. */
+    expect(rc == EACCDN, "Supexec stays denied with a fallback installed", rc);
+    rc = (long)Kbdvbase();
+    expect(rc == EACCDN, "Kbdvbase stays denied with a fallback installed", rc);
+    rc = (long)Psetunimpl(14, previous);
+    expect(rc == (long)handler, "restore the previous XBIOS fallback", rc);
+    if (!previous) {
+        rc = trap_14_w(1);
+        expect(rc == 1, "an unhandled XBIOS slot returns the opcode", rc);
+    }
+}
+#endif
+
 /* the error each call gives for a pointer it may not use */
 static void check_pointer_refusals(void)
 {
@@ -213,7 +248,7 @@ static void check_pointer_refusals(void)
     expect(rc == EIMBA, "Fwrite() sent out kernel memory", rc);
     rc = Fwrite(1, 0x200L, (const void *)(KERNEL_HALF - 0x100UL));
     expect(rc == EIMBA, "Fwrite() ran over the end of the user half", rc);
-    rc = Pexec(PE_LOADGO, (const char *)KERNEL_HALF, "", 0L);
+    rc = test_launch(PE_LOADGO, (const char *)KERNEL_HALF, 0);
     expect(rc == EIMBA, "Pexec() took a path in the kernel", rc);
     fh = Fopen("C:\\RUNTESTS.TOS", 0);
     ptest_assert_msg(fh >= 0, "C:\\RUNTESTS.TOS cannot be opened");
@@ -332,6 +367,9 @@ void test_isolation(void)
     check_kernel_memory();
     check_private_pages();
     check_pointer_refusals();
+#if defined(__m68k__)
+    check_xbios_fallback();
+#endif
     check_faults_leave_nothing();
 #if defined(__mc68000__) || defined(__arm__)
     check_translation_cache();

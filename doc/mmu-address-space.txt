@@ -811,7 +811,9 @@ What is shared by both architectures:
     bios/usertrap.c) against the pages of the caller before it runs.
     Super() is refused except Super(1); Supexec() and TRAP #2 (the AES and VDI)
     are refused; the Line-A is a fault.  A fault ends that process only
-    (proc_fault()).  Disk I/O to a user buffer goes through a bounce buffer
+    (proc_fault()). On m68k, a process may register a userspace fallback for
+    a GEMDOS, BIOS or XBIOS dispatch miss (doc/psetunimpl.txt).
+    Disk I/O to a user buffer goes through a bounce buffer
     (blkdev_rwabs()), as DMA wants physical addresses.
   - A program in ELF finds its stack private and far from its TPA (the stack top
     is 0x80000000 - 8): libcmini's startup keeps a stack that is not in the TPA

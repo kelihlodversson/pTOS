@@ -142,8 +142,11 @@ LONG proc_clone_start_public(const PROC_CLONE_ARGS *, const THREAD_STARTUP_ARGS 
 #if CONF_WITH_IMAGE_POLICY_TEST
 LONG proc_clone_start_image_policy_test(const PROC_CLONE_ARGS *,const THREAD_STARTUP_ARGS *);
 #endif
+#if CONF_WITH_PRIVATE_CLONE || CONF_WITH_PRIVATE_CLONE_TEST
+struct ptos_clone_blocks;
+LONG proc_clone_start_private(const PROC_CLONE_ARGS *, const THREAD_STARTUP_ARGS *, const struct ptos_clone_blocks *);
+#endif
 #if CONF_WITH_PRIVATE_CLONE_TEST
-LONG proc_clone_start_private_test(const PROC_CLONE_ARGS *, const THREAD_STARTUP_ARGS *);
 LONG proc_clone_start_scoped_test(const PROC_CLONE_ARGS *, const THREAD_STARTUP_ARGS *,VADDR,VADDR);
 #endif
 /* Owned observer required. Success consumes transaction and returns identities

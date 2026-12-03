@@ -13,8 +13,21 @@
 #if CONF_WITH_USER_ASPACE
 #if CONF_WITH_MMAP
 #include "mman.h"
+typedef struct { struct kproc *process; struct kaspace *space; } MAPPING_MUTATION;
+#if ARCH_M68K && CONF_WITH_PRIVATE_CLONE
+typedef struct {
+    MAPPING_MUTATION mutation;
+    ULONG start, length, base, companion;
+} KPROC_BLOCK_MOVE;
+LONG kproc_block_move_prepare(PD *, ULONG base, ULONG companion, KPROC_BLOCK_MOVE *);
+void kproc_block_move_finish(KPROC_BLOCK_MOVE *, BOOL commit);
+#endif
 /* Kernel-owned mapping records: only this process's linker window is
  * affected.  Full-width syscall slots are checked before narrowing. */
+#if ARCH_M68K
+LONG kproc_bind_alloc(PD *, ULONG, LONG, ULONG);
+LONG kproc_resize_bound(PD *, ULONG, LONG);
+#endif
 LONG kproc_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
                 UQUAD flags, UQUAD fd, UQUAD offset);
 void kproc_shutdown_file_mappings(void);
@@ -32,7 +45,7 @@ LONG kproc_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection);
  * stack pointer at the top of the TPA and manages it itself, and Mshrink()
  * gives the rest back.  Programs in ELF have a private stack and no such TPA.
  */
-#if CONF_WITH_USER_ASPACE && defined(__m68k__) && CONF_WITH_PRG_LOADER
+#if CONF_WITH_USER_ASPACE && defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
 #define KPROC_LEGACY_PRG 1
 #define KPROC_LEGACY_TPA_MAX  0x100000L    /* half of the window of procmem */
 #else
@@ -497,7 +510,11 @@ BOOL kproc_validate_user_dta(VADDR address);
 /* valid user memory of the current process: mapped, user-accessible and (for
  * _write) writable in its own address space */
 BOOL kproc_validate_user_range(VADDR address, ULONG size);
-#if CONF_WITH_MULTITHREADING
+#if ARCH_M68K
+LONG kproc_set_unimpl(ULONG trap, VADDR handler);
+VADDR kproc_unimpl_handler(UWORD trap);
+#endif
+#if CONF_WITH_MULTITHREADING || ARCH_M68K
 /* Validate that a user entry point is mapped and executable. */
 BOOL kproc_validate_user_exec(VADDR address);
 #endif

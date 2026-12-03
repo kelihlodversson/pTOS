@@ -11,13 +11,11 @@ menu "EmuCON command line"
 
 config CONF_WITH_CLI
 	bool "Start the external EmuCON shell"
-	depends on (CONF_WITH_ELF_LOADER && (ARCH_X86_64 || ARCH_ARM || BUILD_TOOLCHAIN_PTOS || BUILD_TOOLCHAIN_ELF)) || (ARCH_M68K && CONF_WITH_PRG_LOADER && BUILD_TOOLCHAIN_PTOS)
+	depends on CONF_WITH_ELF_LOADER && (ARCH_X86_64 || ARCH_ARM || BUILD_TOOLCHAIN_PTOS || BUILD_TOOLCHAIN_ELF)
 	default y if CONF_WITH_ELF_LOADER
 	help
 	  Build EmuCON for the boot drive as EMUCON.TOS. All release profiles
-	  use native ELF. A PRG-only m68k build can use a standalone PRG
-	  shell with the pTOS toolchain. The early console and normal shell
-	  load it from disk. Disable this option for headless boot.
+	  use native ELF. The early console and normal shell load it from disk. Disable this option for headless boot.
 
 config CONF_WITH_DYNAMIC_CLI
 	bool
@@ -27,6 +25,6 @@ config CONF_WITH_DYNAMIC_CLI
 	  x32 console.
 
 config CONF_WITH_CLI_VECTOR_EXEC
-	def_bool CONF_WITH_CLI && (ARCH_X86_64 || ARCH_ARM)
+	def_bool CONF_WITH_CLI && CONF_WITH_PEXECVE
 
 endmenu

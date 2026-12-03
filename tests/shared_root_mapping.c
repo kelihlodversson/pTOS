@@ -6,6 +6,7 @@
 #include "emutos.h"
 #include "../bdos/kproc.c"
 #include "../bdos/kaspace.c"
+#include "aspace_uncloned.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"shared-root:%d: %s\n",__LINE__,#c); exit(1); } } while (0)
 struct model_page { VADDR address;UWORD protection;BOOL file,cow; };
@@ -466,6 +467,38 @@ static void foreign_backend_leaf(void)
     CHECK(!reservations(space) && !file.references && backend.releases==releases+2);
     kaspace_put(space);CHECK(backend.destroyed && allocations==frees);
     puts("Foreign backend leaf: no private authority, adjacent reclamation, pending accounting and exact retry: PASS");
+}
+
+/* These fixtures own KASPACE reservations and have no raw allocations. */
+BOOL procmem_hold_acquire(const void *base,UQUAD allocation,const void *owner,
+        VADDR offset,VADDR bytes,UWORD rights,UQUAD number,void *identity,PROCMEM_HOLD *hold)
+{
+    (void)base; (void)allocation; (void)owner; (void)offset; (void)bytes;
+    (void)rights; (void)number; (void)identity; (void)hold;
+    abort();
+}
+BOOL procmem_hold_lifetime(const void *base,UQUAD allocation,const void *owner,
+        UQUAD number,void *identity,PROCMEM_HOLD *hold)
+{
+    (void)base; (void)allocation; (void)owner;
+    (void)number; (void)identity; (void)hold;
+    abort();
+}
+BOOL procmem_hold_duplicate(const PROCMEM_HOLD *source,void *identity,PROCMEM_HOLD *hold)
+{ (void)source; (void)identity; (void)hold; abort(); }
+BOOL procmem_hold_info(const PROCMEM_HOLD *hold,PROCMEM_HOLD_INFO *info)
+{ (void)hold;(void)info;CHECK(0);return FALSE; }
+BOOL procmem_hold_release(PROCMEM_HOLD *hold,void **owner)
+{ (void)hold;(void)owner;CHECK(0);return FALSE; }
+BOOL aspace_protect_private(ASPACE *as,VADDR address,VADDR bytes,UWORD protection)
+{
+    VADDR page;
+    if (!kaspace_mapping_change(as,address,bytes)) return FALSE;
+    for(page=address;page-address<bytes;page+=USER_PAGE_SIZE) {
+        struct model_page *mapped=model_page(as,page);
+        CHECK(mapped);mapped->protection=protection;
+    }
+    return TRUE;
 }
 
 int main(void)

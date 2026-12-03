@@ -1,6 +1,7 @@
 /* NESTCH.TOS: one level of a real synchronous nested Pexec chain (#713).
  * Small on purpose, like GROUPCH.TOS: it is launched recursively. Every
  * failed check ends the level with a distinct status >= 90. */
+#include "../launch.h"
 #include "../entry_args.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
@@ -9,7 +10,7 @@
 #include "../../include/mintsignal.h"
 #endif
 
-static const char environment[2] = { 0, 0 };
+static char *const environment[] = { 0 };
 
 #if defined(__mc68000__) && defined(TEST_IS_PRG)
 /* Each chain level has a separate TPA. The bounded helper uses <1 KiB of
@@ -121,7 +122,7 @@ static int run_chain(const char *tail)
         next.level = chain.level + 1;
         nested_chain_tail(next_tail, &next);
         expected = next.remaining ? NESTED_LEVEL_STATUS(next.remaining) : nested_leaf_status(chain.mode);
-        status = Pexec(0, NESTED_CHILD, next_tail, (void *)environment);
+        status = test_launch_env(0, NESTED_CHILD, next_tail + 1, environment);
         if (status != expected) return 98;
         /* The child is gone, with everything it owned, and this execution
          * is the owner of its carrier again. */
@@ -217,7 +218,7 @@ int main(int argc, char **argv)
         chain.processes = chain.threads = chain.spaces = chain.kstacks = 0;
         chain.identities = chain.procrefs = chain.spacerefs = chain.schedstacks = 0;
         nested_chain_tail(next_tail, &chain);
-        if (Pexec(0, NESTED_CHILD, next_tail, (void *)environment) != NESTED_LEVEL_STATUS(1)) Pterm(110);
+        if (test_launch_env(0, NESTED_CHILD, next_tail + 1, environment) != NESTED_LEVEL_STATUS(1)) Pterm(110);
         if (Pgetpid() != pid || nested_query(NQ_TID) != tid) Pterm(111);
         for (spin = 0; spin < 20000 && !exists("C:\\NESTGO.ON"); spin++) (void)Syield();
         Pterm(exists("C:\\NESTGO.ON") ? 77 : 76);

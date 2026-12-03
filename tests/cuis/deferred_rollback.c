@@ -218,18 +218,17 @@ void fileback_put(FILE_BACKING *reader)
     CHECK((uintptr_t)reader == NUMSTD+2);
 }
 #endif
-LONG kpgmhdrld(char *path, PGMHDR01 *header, PGM_FILE *handle)
+LONG kpgmhdrld(char *path, PGM_REQUIREMENTS *header, PGM_FILE *handle)
 {
     memset(header,0,sizeof(*header));
     *handle = (PGM_FILE)(uintptr_t)(NUMSTD+2);
     return header_error;
 }
-LONG kpgmld(PD *p, PGM_FILE handle, PGMHDR01 *header, const char *path,
-            const struct dl_start_vectors *vectors, BOOL legacy_elf_vectors,
-            BOOL accessory)
+LONG kpgmld(PD *p, PGM_FILE handle, const char *path,
+            const struct dl_start_vectors *vectors, BOOL legacy_elf_vectors)
 {
     CHECK(p == &image && records == 1 && (uintptr_t)handle == NUMSTD+2 && !vectors);
-    CHECK(!legacy_elf_vectors && !accessory);
+    CHECK(!legacy_elf_vectors);
     return load_error;
 }
 BOOL ksched_spawn_allowed(void) { return !deny_start; }

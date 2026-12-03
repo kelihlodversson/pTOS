@@ -7,6 +7,7 @@
  */
 
 #include "config.h"
+#include "m68k_lowmem.h"
 #include "portab.h"
 #include "kprint.h"
 #include "virt_mmu.h"
@@ -18,7 +19,7 @@ ULONG virt_to_phys(const void *va)
 
     if (a >= VIRT_WINDOW_VBASE && a - VIRT_WINDOW_VBASE < VIRT_MAX_RAM_SIZE)
         return a - VIRT_WINDOW_VBASE;
-    if (a < 0x8000UL)                   /* the low memory, where it is (the disk buffer) */
+    if (a < M68K_LOW_KERNEL_LIMIT)                   /* the low memory, where it is (the disk buffer) */
         return a;
 
     KDEBUG(("virt_to_phys(%p): not RAM\n", va));

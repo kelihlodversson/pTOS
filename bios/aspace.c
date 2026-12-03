@@ -319,7 +319,7 @@ static BOOL borrow_owned(ASPACE *as,VADDR va)
 #define BORROW_HASH_PAGE(as,i) ((i)<(as)->root_pages ? (const UBYTE *)pmem32_virt((as)->root)+(i)*USER_PAGE_SIZE : (const UBYTE *)pmem32_virt((as)->pages[(i)-(as)->root_pages]))
 #include "aspace_procmem.h"
 
-#if defined(__m68k__) && CONF_WITH_PRG_LOADER
+#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
 #include "aspace_procmem_text.h"
 #endif
 
@@ -680,7 +680,7 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
     BOOL copy = write && (prot & ASPACE_PROT_WRITE);
 
     va &= ~(VADDR)(PAGE - 1);
-    if (va >= USER_VA_LIMIT || (offset & (PAGE - 1)))
+    if (va >= USER_VA_LIMIT)
         return 3;
     if (aspace_hw_lookup(as->root, va, &current, &pr, &fl)) {
         if (!copy || !IS_FILE_PAGE(current))
@@ -1176,14 +1176,6 @@ LONG aspace_clone(ASPACE *source, ASPACE **out)
 {
     struct clone_walk walk;
     if (!source || !out || *out) return EINVAL;
-#if ARCH_M68K
-    {
-        extern LONG mcpu;
-        if (mcpu != 40 || CONF_M68K_ROM_WINDOW) return EINVFN;
-    }
-#elif defined(__ARM_ARCH) && __ARM_ARCH < 7
-    return EINVFN;
-#endif
     if (!kaspace_cow_change(source, 0, USER_VA_LIMIT)) return EACCDN;
     if (clone_injected()) return ENSMEM;
     walk.child = aspace_create();

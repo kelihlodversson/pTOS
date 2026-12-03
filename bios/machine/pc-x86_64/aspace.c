@@ -631,7 +631,7 @@ int aspace_fault_file(ASPACE *as, UQUAD va, FILE_BACKING *backing, ULONG offset,
     UQUAD physical, old = 0, *pte;
     BOOL copy = write && (prot & ASPACE_PROT_WRITE);
     va &= ~(X86_64_PAGE_SIZE - 1);
-    if (va >= USER_VA_LIMIT || (offset & (X86_64_PAGE_SIZE - 1))) return 3;
+    if (va >= USER_VA_LIMIT) return 3;
     pte = x86_64_user_pte(as->pml4_phys, va);
     if (pte && (*pte & PTE_PRESENT)) {
         if (!copy || !(*pte & PTE_FILE)) return 3;

@@ -699,7 +699,7 @@ BOOL kaspace_next_held(const KASPACE *space,VADDR from,VADDR to,VADDR *first,VAD
     *first=begin;*end=limit;return TRUE;
 }
 
-static BOOL kaspace_mapping_can_change_owned(const ASPACE *backend, VADDR address, VADDR bytes)
+static BOOL kaspace_mapping_can_change_owned(const ASPACE *backend, VADDR address, VADDR bytes, const KASPACE_LEASE *own_stack)
 {
     KASPACE *space;
     KASPACE_LEASE *lease;
@@ -714,13 +714,17 @@ static BOOL kaspace_mapping_can_change_owned(const ASPACE *backend, VADDR addres
 #endif
     if (pending_overlap(space,first,last-first+USER_PAGE_SIZE)) return FALSE;
     for (lease = space->leases; lease; lease = lease->next)
-        if ((lease->copying || lease->sealed || lease->held) && first <= lease->last && lease->first <= last) return FALSE;
+        if (lease != own_stack && (lease->copying || lease->sealed || lease->held) && first <= lease->last && lease->first <= last) return FALSE;
     return TRUE;
 }
 BOOL kaspace_mapping_can_change(const ASPACE *backend, VADDR address, VADDR bytes)
 {
+    return kaspace_mapping_can_resize(backend, address, bytes, NULL);
+}
+BOOL kaspace_mapping_can_resize(const ASPACE *backend, VADDR address, VADDR bytes, const KASPACE_LEASE *own_stack)
+{
     KOWNER_GUARD owner_guard; kowner_enter(&owner_guard,KOWNER_MAPPING);
-    BOOL result=kaspace_mapping_can_change_owned(backend,address,bytes);
+    BOOL result=kaspace_mapping_can_change_owned(backend,address,bytes,own_stack);
     kowner_leave(&owner_guard);
     return result;
 }
@@ -1196,6 +1200,9 @@ void kaspace_mmap_coalesce(KASPACE *space)
     for (region=space->mmap.regions;region && region->next;) {
         MMAP_REGION *next=region->next;
         if ((UQUAD)region->address+region->length==next->address &&
+#if ARCH_M68K
+            region->block_id==next->block_id &&
+#endif
             region->reservation==next->reservation && region->scope==next->scope &&
             region->prot==next->prot && region->backing==next->backing &&
             (!region->backing || (UQUAD)region->offset+region->length==next->offset) &&
@@ -1956,10 +1963,13 @@ BOOL kaspace_mmap_protection(KASPACE *space, UQUAD address, UWORD *protection)
 static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access)
 {
     if (!pending_backing_allowed(space,va&~(VADDR)(USER_PAGE_SIZE-1),USER_PAGE_SIZE,region->prot)) return 0;
-    if (region->backing)
-        return aspace_fault_file(space->backend, va, region->backing,
-                region->offset + (ULONG)((va & ~(USER_PAGE_SIZE - 1)) - region->address),
+    if (region->backing) {
+        UQUAD page = va & ~(UQUAD)(USER_PAGE_SIZE - 1);
+        UQUAD offset = region->offset + (page - region->address);
+        if (offset > INT32_MAX) return 3;
+        return aspace_fault_file(space->backend, va, region->backing, (ULONG)offset,
                 region->prot, (access & ASPACE_PROT_WRITE) != 0);
+    }
     return aspace_fault_in(space->backend, va, region->prot) ? 1 : 2;
 }
 

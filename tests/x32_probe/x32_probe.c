@@ -199,6 +199,8 @@ static int mapping_api(void)
     address = mmap_private(0, 12288, PROT_READ | PROT_WRITE, flags, 0);
     if (address != PTOS_MMAP_BASE)
         return bad | 32;
+    if (sys(GEMDOS, GEMDOS_MPROT, address, 4096, PROT_M68K_TEXTDATA) != EINVAL)
+        return bad | 16;
     data = (volatile u32 *)(unsigned long)address;
     if (data[0] || data[3071])
         bad |= 64;
@@ -300,8 +302,14 @@ static int file_mapping_api(void)
     FILE_CHECK(sys(GEMDOS, 0x103, fd, 0, 0) == 0 && sys(GEMDOS, 0x150, 0, 0, 0) == 0 &&
                sys(GEMDOS, 0x42, 0, fd, 1) == sizeof(file), 26);
 #endif
-    FILE_CHECK(sys6(GEMDOS, GEMDOS_MMAP, 0, 4096, PROT_READ, MAP_PRIVATE, fd, 1) == EINVAL &&
-               sys6(GEMDOS, GEMDOS_MMAP, 0, 12288, PROT_READ, MAP_PRIVATE, fd, 0) == EIMBA, 3);
+    tail = sys6(GEMDOS, GEMDOS_MMAP, 0, 8192, PROT_READ, MAP_PRIVATE, fd, 1);
+    FILE_CHECK(tail > 0, 3);
+    left = (volatile unsigned char *)(unsigned long)tail;
+    FILE_CHECK(left[0] == code[1] && left[4094] == 'A' && left[4095] == 'B' &&
+               left[4126] == 'B' && !left[4127], 3);
+    FILE_CHECK(gemdos(GEMDOS_MUNMAP, tail, 8192) == 0, 3);
+    tail = 0;
+    FILE_CHECK(sys6(GEMDOS, GEMDOS_MMAP, 0, 12288, PROT_READ, MAP_PRIVATE, fd, 0) == EIMBA, 3);
     a = sys6(GEMDOS, GEMDOS_MMAP, 0, 8192, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0);
     b = sys6(GEMDOS, GEMDOS_MMAP, 0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
     FILE_CHECK(a > 0 && b > 0, 4);

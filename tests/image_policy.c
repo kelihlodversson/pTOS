@@ -44,21 +44,10 @@ BOOL ksched_test_clone_masked(void) { return FALSE; }
 LONG proc_create_clone_process(KPROC *source,UWORD resources,KPROC **result)
 { (void)source;(void)resources;(void)result;CHECK(0);return EINVFN; }
 void thread_startup_abort(THREAD_STARTUP_DRAFT **draft) { CHECK(!draft || !*draft); }
-BOOL procmem_hold_info(const PROCMEM_HOLD *hold,PROCMEM_HOLD_INFO *info)
-{ (void)hold;(void)info;CHECK(0);return FALSE; }
-BOOL procmem_hold_release(PROCMEM_HOLD *hold,void **owner)
-{ (void)hold;(void)owner;CHECK(0);return FALSE; }
-BOOL aspace_protect_private(ASPACE *as,VADDR address,VADDR bytes,UWORD protection)
-{
-    VADDR page;
-    if (!kaspace_mapping_change(as,address,bytes)) return FALSE;
-    for(page=address;page-address<bytes;page+=USER_PAGE_SIZE) {
-        struct model_page *mapped=model_page(as,page);
-        CHECK(mapped);mapped->protection=protection;
-    }
-    return TRUE;
-}
-
+LONG aspace_clone(ASPACE *as,ASPACE **copy)
+{ (void)as; (void)copy; abort(); }
+void aspace_cow_collapse(ASPACE *as)
+{ (void)as; abort(); }
 static void source_image(KPROC *source)
 {
     source->started=TRUE;source->has_image=TRUE;

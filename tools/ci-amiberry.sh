@@ -60,9 +60,6 @@ import kconfiglib, os
 k=kconfiglib.Kconfig()
 k.load_config()
 assert k.syms['CONF_WITH_USER_ASPACE'].str_value == 'y'
-# The full native owner/admission kernel needs more than the 256-KB 030
-# profile. The 512-KB image format exercises it and polling on the same CPU/MMU.
-k.syms['CONF_AMIGA_ROM_512K'].set_value(2)
 assert k.syms['CONF_AMIGA_ROM_512K'].str_value == 'y'
 for name in ('CONF_WITH_MULTITHREADING','CONF_WITH_EXIT_HANDOFF_TEST'):
     k.syms[name].set_value(2)
@@ -87,8 +84,8 @@ if os.environ.get('NATIVE_PREEMPT') == '1':
         k.syms[name].set_value(2)
         assert k.syms[name].str_value == 'y', name
     assert k.syms['CONF_WITH_PREEMPTION'].str_value == 'y'
-    # Existing ROM-window backend refuses private cloning. Test independent
-    # loader roots instead, without exposing an unsupported public Pfork.
+    # This IRQ test uses independently loaded ELF roots. Saved-return fork
+    # has its own CPU and ABI requirements.
     k.syms['CONF_WITH_FORK'].set_value(0)
     k.syms['CONF_WITH_FORK_RETURN_TEST'].set_value(0)
     assert k.syms['CONF_WITH_SAVED_RETURN'].str_value == 'y'

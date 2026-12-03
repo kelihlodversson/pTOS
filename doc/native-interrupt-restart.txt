@@ -293,9 +293,8 @@ The injected faults must leave leases attached until off-stack disposal.
 Synthetic frames and these owner/CPU models are kept distinct from the
 native register and scheduler evidence.
 
-The ROM-window backend declines private cloning, so the pinned Hatari and
-Amiberry lanes run these IRQ proofs in ELF loader roots with ordinary shared
-PROCESS/THREAD peers. The 040 stack ABI uses full format-0 RTE and requires
+The pinned Hatari and Amiberry lanes run these IRQ proofs in ELF loader
+roots with ordinary shared PROCESS/THREAD peers. The 040 stack ABI uses full format-0 RTE and requires
 nonzero FPIAR in the actual B2 pattern. The 030/68882, 060/FPU060 and 040
 fastcall profiles require capture and ordinary return in the same refused
 attempt. Hatari requires a fresh disk log and the matching ROM's halt and

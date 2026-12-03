@@ -1,0 +1,151 @@
+/* Run through the actual trap entry and return on a native m68k process. */
+#include "autoconf.h"
+#include <stdio.h>
+#include <mint/osbind.h>
+#include <mint/mintbind.h>
+#include "../../include/mman.h"
+#include "../../include/gemerror.h"
+#include "../../include/psetunimpl.h"
+#if CONF_WITH_MULTITHREADING
+#include "../../include/pclone.h"
+#include "../../include/threadcalls.h"
+#endif
+
+extern void probe_handler(void);
+extern long probe_gemdos(void);
+extern long probe_bios(void);
+extern long probe_stack(unsigned short *opcode);
+int test_psetunimpl(const char *self);
+
+#define CHECK(expr) do { if (!(expr)) { \
+    printf("m68k Psetunimpl failed at %d: %s\n", __LINE__, #expr); return 1; \
+} } while (0)
+
+static long exchange(unsigned long trap_class, ptos_trap_handler handler)
+{
+    return (long)Psetunimpl(trap_class, handler);
+}
+
+static long missing_call(void)
+{
+    return trap_1_w(0x7ffd);
+}
+
+#if CONF_WITH_MULTITHREADING
+static volatile long sibling_previous;
+
+static void sibling(void *unused)
+{
+    (void)unused;
+    sibling_previous = exchange(13, probe_handler);
+    trap_1_w(0x7ffb); /* Exit this THREAD through the shared GEMDOS handler. */
+}
+
+static int shared_registration(void)
+{
+    struct ptos_clone_args clone = { 0 };
+    int32_t tid, status = 0;
+    long previous;
+
+    clone.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    clone.entry = sibling;
+    clone.stack_size = 8192;
+    clone.stack_base = (void *)Malloc(clone.stack_size);
+    clone.child_tid = &tid;
+    CHECK((long)clone.stack_base > 0);
+    CHECK(trap_1_wll(GEMDOS_PCLONE, (long)&clone, sizeof(clone)) > 0);
+    previous = exchange(13, probe_handler);
+    CHECK(trap_1_wll(GEMDOS_PTHJOIN, tid, (long)&status) == 0 && status == 37);
+    CHECK((previous == 0 && sibling_previous == (long)probe_handler) ||
+          (sibling_previous == 0 && previous == (long)probe_handler));
+    CHECK(probe_bios() == 75 && exchange(13, NULL) == (long)probe_handler);
+    CHECK(Mfree(clone.stack_base) == 0);
+    return 0;
+}
+#endif
+
+int test_psetunimpl(const char *self)
+{
+    long page;
+#if CONF_WITH_FORK
+    long pid, status;
+#endif
+    const long handler = (long)probe_handler;
+    char *args[] = { (char *)self, "check-reset", NULL };
+    char *env[] = { NULL };
+
+    CHECK(missing_call() == EINVFN);
+    CHECK(exchange(0x10001UL, probe_handler) == EINVAL);
+    CHECK(exchange(2, probe_handler) == EINVAL);
+    CHECK(exchange(1, probe_handler) == 0);
+    CHECK(exchange(1, (ptos_trap_handler)(handler | 1)) == EIMBA);
+    CHECK(probe_gemdos() == 75);
+    CHECK(Pgetpid() > 0);                    /* Implemented GEMDOS call. */
+    CHECK(trap_1_w(0x0c) == 42);             /* Explicitly empty slot. */
+    CHECK(Ssystem(-10, 0, 0) == EINVFN);     /* Implemented call returning EINVFN. */
+    CHECK(probe_bios() == 0x7ffe);
+    CHECK(exchange(13, probe_handler) == 0);
+    CHECK(probe_bios() == 75);
+    CHECK(exchange(14, probe_handler) == 0);
+    CHECK(trap_14_w(0x7ffd) == 42);
+    CHECK(trap_14_w(1) == 42);              /* Explicit XBIOS placeholder. */
+    CHECK(trap_14_wl(0x26, 0L) == EACCDN); /* Supexec is denied. */
+    CHECK(exchange(13, NULL) == handler && probe_bios() == 0x7ffe);
+    CHECK(exchange(14, NULL) == handler && trap_14_w(1) == 1);
+#if CONF_WITH_MULTITHREADING
+    CHECK(shared_registration() == 0);
+#endif
+
+    page = trap_1_wllllll(GEMDOS_MMAP, 0L, 4096L, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0L);
+    CHECK(page > 0);
+    CHECK(exchange(1, (ptos_trap_handler)page) == EIMBA);
+    CHECK(trap_1_wlll(GEMDOS_MPROT, page, 4096L, PROT_READ | PROT_EXEC) == 0);
+    CHECK(exchange(1, (ptos_trap_handler)page) == handler);
+    CHECK(trap_1_wll(GEMDOS_MUNMAP, page, 4096L) == 0);
+    CHECK(missing_call() == EIMBA);
+    CHECK(exchange(1, probe_handler) == page);
+
+    /* The synthetic return slot straddles the boundary. Both pages must
+     * be writable; a failure must leave the original user stack intact. */
+    page = trap_1_wllllll(GEMDOS_MMAP, 0L, 8192L, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0L);
+    CHECK(page > 0);
+    *(unsigned short *)(page + 4098) = 0x7ffd;
+    CHECK(probe_stack((unsigned short *)(page + 4098)) == 42);
+    CHECK(trap_1_wlll(GEMDOS_MPROT, page, 4096L, PROT_READ) == 0);
+    CHECK(probe_stack((unsigned short *)(page + 4098)) == EIMBA);
+    CHECK(trap_1_wll(GEMDOS_MUNMAP, page, 8192L) == 0);
+
+    CHECK(Pexecve(0, self, args, env) == 37 && missing_call() == 42);
+    CHECK(Pexecve(200, "?:\\MISSING", args, env) < 0 && missing_call() == 42);
+#if CONF_WITH_FORK
+    pid = Pfork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        if (missing_call() != 42 || exchange(1, NULL) != handler)
+            Pterm(1);
+        Pterm(missing_call() == EINVFN ? 37 : 2);
+    }
+    status = Pwaitpid(pid, 0, 0);
+    CHECK(status == (pid << 16 | 37) && missing_call() == 42);
+    pid = Pfork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        trap_1_w(0x7ffb); /* Exit directly from the handler. */
+        Pterm(1);
+    }
+    CHECK(trap_1_ww(0x7ffc, (short)pid) == (pid << 16 | 37));
+    pid = Pvfork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        if (missing_call() == 42)
+            Pexecve(200, self, args, env);
+        Pterm(3);
+    }
+    status = Pwaitpid(pid, 0, 0);
+    CHECK(status == (pid << 16 | 37) && missing_call() == 42);
+#endif
+    CHECK(exchange(1, NULL) == handler && missing_call() == EINVFN);
+    return 0;
+}

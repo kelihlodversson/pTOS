@@ -20,6 +20,8 @@ assert k.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
 for name in ('CONF_WITH_EXEC_REPLACE', 'CONF_WITH_FORK', 'CONF_WITH_PREEMPTION'):
     k.syms[name].set_value(0)
 assert k.syms['CONF_WITH_PROCESS_FILES_TEST'].str_value == 'n'
+assert k.syms['CONF_WITH_PRIVATE_CLONE'].str_value == 'y'
+assert k.syms['CONF_WITH_USER_PAGE_FAULTS'].str_value == 'y'
 k.write_config(sys.argv[1])
 PY
 CONFIG_= python3 tools/genconfig.py --kconfig Kconfig --config "$work/base/config" \
@@ -32,10 +34,9 @@ ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror \
 echo 'Production xclone handler negative-argument tests: PASS'
 
 # Actual KPROC logical entry policy with either demand-paging mode. The
-# profile excludes COW, so the fault path follows demand paging here.
+# private-clone backend handles user page faults in both modes.
 for demand in 0 1; do
     sed -e "s/#define CONF_WITH_DEMAND_PAGING [01]/#define CONF_WITH_DEMAND_PAGING $demand/" \
-        -e "s/#define CONF_WITH_USER_PAGE_FAULTS [01]/#define CONF_WITH_USER_PAGE_FAULTS $demand/" \
         "$work/base/autoconf.h" > "$work/autoconf.h"
     ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -fno-builtin \
         -ffunction-sections -fdata-sections -fno-pie -no-pie \

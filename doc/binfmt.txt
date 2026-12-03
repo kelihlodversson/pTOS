@@ -18,6 +18,11 @@ and working directory are not searched. A missing file is normal. An unreadable
 or oversized file produces a diagnostic and installs no configured handlers.
 Shebangs remain available without a configuration file.
 
+The native m68k regression disks and MMU ROM archives include BIN/ORTHOTOS.TOS
+and a root PTOS.INI. Install these on the boot drive. If PTOS.INI already
+exists, add the supplied [binfmt.tos68k] section to that configuration. The interpreter is built from the pinned ParaTOS
+checkout and executes 601A programs in userspace.
+
 Example:
 
     ; root of the boot drive
@@ -57,6 +62,15 @@ and boot operational. Duplicate keys invalidate their handler, including
 duplicates of unknown keys. Duplicate handler names retain the first definition
 and skip later ones. Malformed section headers cannot attach following settings
 to the preceding handler. Diagnostics identify line numbers.
+
+ELF is the kernel's native executable format. The classic TOS signature
+601A is available to configured interpreters on m68k as well as ARM and
+x32. Install the matching userspace interpreter before enabling a rule.
+A root-relative m68k example is:
+
+    [binfmt.tos68k]
+    magic=601a
+    interpreter=/BIN/ORTHOTOS.TOS
 
 After native-format recognition, shebangs take precedence over configured rules.
 Enabled rules are tried in file order, selecting the first complete match:
@@ -109,7 +123,12 @@ program against the parent's drive/per-drive directory first. This keeps the
 interpreter's input file independent of the overridden child directory.
 Keep the interpreter paths, optional arguments and program paths through
 the whole redirect chain. Apply their prefixes to the original argument
-sequence. Encode the final compatibility environment once, including
+sequence. Pexecve redirects the native vectors to the interpreter ELF.
+OrthoTOS converts them after startup when the target is a PRG. See
+doc/pexecve-migration.txt for the exit status in each launch mode.
+
+For kernel launches that already use a classic tail and environment,
+encode the final compatibility environment once, including
 ARGV=NULL: indices for empty arguments.
 Use the caller's ARGV only when the command-tail length byte is 127. Otherwise
 discard any inherited ARGV extension and tokenize the bounded classic tail:

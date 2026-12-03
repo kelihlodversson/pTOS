@@ -104,7 +104,17 @@ int main(void)
         a.child_pid = (int32_t *)(uintptr_t)0x4001; calls=0;
         assert(clone_validate_v1(&a,&abi,access_user,&calls) == CLONE_INVALID && !calls);
         a.child_pid = 0;
-        a.flags = 0; a.stack_size = 0;
+        a.flags = CLONE_MOVE_BLOCKS | CLONE_VM;
+        assert(clone_validate_v1(&a, &abi, access_user, &calls) == CLONE_INVALID);
+        a.flags = CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS | CLONE_COPY_ALL_HANDLES;
+        a.child_tid = a.child_pid = NULL;
+        assert(clone_validate_v1(&a,&abi,access_user,&calls) == CLONE_VALID);
+        a.flags |= CLONE_VM;
+        assert(clone_validate_v1(&a,&abi,access_user,&calls) == CLONE_INVALID);
+        a.flags = CLONE_PRIVATE_PID; a.child_pid = (int32_t *)(uintptr_t)0x4000;
+        assert(clone_validate_v1(&a,&abi,access_user,&calls) == CLONE_INVALID);
+        a.child_pid = NULL;
+        calls = 0; a.flags = 0; a.stack_size = 0;
         assert(clone_validate_v1(&a, &abi, access_user, &calls) == CLONE_INVALID && !calls);
         a.stack_size = 256; a.stack_base = (void *)(uintptr_t)0xfffffffcU;
         assert(clone_validate_v1(&a, &abi, access_user, &calls) == CLONE_BAD_MEMORY && !calls);

@@ -152,7 +152,7 @@ void binfmt_release(BINFMT_LAUNCH *launch)
 }
 
 LONG binfmt_load_header(char *path, char *tail, char *environment,
-                       PGMHDR01 *header, PGM_FILE *handle, BINFMT_LAUNCH *launch,
+                       PGM_REQUIREMENTS *header, PGM_FILE *handle, BINFMT_LAUNCH *launch,
                        BOOL qualify, const DL_START_VECTORS *vectors)
 {
     struct redirect_work {

@@ -32,7 +32,6 @@
 #define PE_GOTHENFREE 6
 #define PE_BASEPAGEFLAGS 7
 #if DETECT_NATIVE_FEATURES
-#define PE_RELOCATE   50    /* required for NatFeats support only, not in Atari TOS */
 #endif
 /* Set in the mode by the kernel's own requests (basepages for, and starts of,
  * code it carries; the AES accessory loader): never accepted from a process

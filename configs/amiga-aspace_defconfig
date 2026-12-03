@@ -3,12 +3,16 @@
 # first instruction) plus CONF_WITH_PROCESS_ASPACES.  The shell is the program
 # EMUCON.TOS (or SHELL.TOS) of the boot drive, run in user mode with page tables of
 # its own; there is no desktop yet.  Amiberry: tools/run-amiberry.py --cpu 68030.
+# The private-clone kernel uses the 512 KiB ROM at 0x00f80000.
 MACHINE_AMIGA=y
+CONF_AMIGA_ROM_512K=y
 CONF_AMIGA_HIGHER_HALF=y
 CONF_WITH_ELF_LOADER=y
 CONF_WITH_PROCESS_ASPACES=y
 CONF_WITH_MMAP=y
+# Classic programs on this ELF-only kernel use the boot-drive interpreter.
+CONF_WITH_BINFMT=y
 CONF_WITH_ELF_SHARED=y
 
-# Without -mfastcall the ROM no longer fits (see amiga_defconfig).
+# Keep the release ABI used by the 68030 images.
 CONF_WITH_MFASTCALL=y

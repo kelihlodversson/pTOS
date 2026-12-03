@@ -1,5 +1,6 @@
 /* Real user-trap COW parent-policy controls, kept small so the classic
  * two-MiB procmem window can still run the full self-Pexec ABI fixture. */
+#include "../launch.h"
 #include "../entry_args.h"
 #include "test.h"
 #include "../../include/pclone.h"
@@ -113,9 +114,9 @@ static void test_cow_vfork_continuation(void)
             /* A failed exec never releases the parent: public Pexec(200)
              * admits this private-VM child and fails to find the file. */
 #if defined(TEST_WITH_EXEC_REPLACE)
-            if(Pexec(200,"MISSING.TOS","",0)!=-33L || pclone_trap(0,0x895ffffdUL)!=1)bad=1;
+            if(test_launch(200, "MISSING.TOS", 0)!=-33L || pclone_trap(0,0x895ffffdUL)!=1)bad=1;
 #else
-            if(Pexec(200,"MISSING.TOS","",0)!=-32L || pclone_trap(0,0x895ffffdUL)!=1)bad=1;
+            if(test_launch(200, "MISSING.TOS", 0)!=-32L || pclone_trap(0,0x895ffffdUL)!=1)bad=1;
 #endif
             if(cycle==0 || cycle==1) {
                 long nested=pclone_trap(0,cycle?0x895fc000UL:0x895f8000UL);
@@ -212,7 +213,7 @@ static void test_cow_vfork_exec_release(void)
     pid=pclone_trap(0,0x895fc000UL);
     if(pid==0) {
         if(pclone_trap(0,0x895ffffdUL)!=1)Pterm(74); /* parent still blocked */
-        (void)Pexec(200,"C:\\FORKPAR.TOS","\001W",0);
+        (void)test_launch(200, "C:\\FORKPAR.TOS", "W");
         Pterm(75); /* the exec failed */
         for(;;) { }
     }
@@ -308,7 +309,7 @@ static void test_public_fork(void)
 #if defined(TEST_WITH_FORK_RETURN_TEST) && defined(TEST_WITH_PRIVATE_CLONE_TEST)
         if(pclone_trap(0,0x895ffffdUL)!=1) Pterm(77);
 #endif
-        (void)Pexec(200,"FORKPAR.TOS","\001W",0);
+        (void)test_launch(200, "FORKPAR.TOS", "W");
         Pterm(75);
         for(;;) { }
     }

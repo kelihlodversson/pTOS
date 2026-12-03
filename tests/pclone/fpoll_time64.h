@@ -52,18 +52,15 @@ static void poll_rebind(void *argument)
 
 static volatile struct {
     void *stack;
-    long wait_result, group_result;
+    long fd, wait_result, group_result;
     int waiting, returned;
 } poll_cancel;
 
 static void poll_cancel_waiter(void *argument)
 {
-    PTOS_POLLFD fd = {0};
+    PTOS_POLLFD fd = {poll_cancel.fd, 0, 0};
 
     (void)argument;
-    fd.fd = Fcreate("FPOLLCAN.TMP", 0);
-    if (fd.fd < 0)
-        return;
     poll_cancel.waiting = 1;
     poll_cancel.wait_result = poll64(&fd, 1, -1);
     poll_cancel.returned = 1;
@@ -72,16 +69,37 @@ static void poll_cancel_waiter(void *argument)
 
 static void poll_cancel_group(void *argument)
 {
+    unsigned long start;
     int32_t tid = 0;
 
     (void)argument;
+    poll_cancel.fd = Fcreate("FPOLLCAN.TMP", 0);
+    if (poll_cancel.fd < 0) {
+        poll_cancel.group_result = poll_cancel.fd;
+        Pterm(89);
+    }
     if (launch_entry(poll_cancel_waiter, CLONE_VM | CLONE_SAME_PROCESS,
                      poll_cancel.stack, NULL, &tid) <= 0)
         Pterm(90);
-    poll_cancel.group_result = poll64(NULL, 0, 50);
-    if (poll_cancel.group_result || !poll_cancel.waiting || poll_cancel.returned)
-        Pterm(91);
-    poll_cancel.group_result = term_group(73);
+    start = poll_ticks();
+    do {
+        (void)Syield();
+        if (poll_cancel.returned)
+            break;
+        if (!poll_cancel.waiting)
+            continue;
+#ifdef TEST_WITH_CUIS_WAIT_TEST
+        /* The sibling has no other cancellable wait after announcing itself. */
+        poll_cancel.group_result = wait_admission(tid);
+        if (poll_cancel.group_result < 0)
+            break;
+        if (!poll_cancel.group_result)
+            continue;
+#endif
+        poll_cancel.group_result = term_group(73);
+        return;
+    } while (poll_ticks() - start < 1000UL);
+    (void)term_group(91);
 }
 
 #ifdef TEST_WITH_XFS_TEST
