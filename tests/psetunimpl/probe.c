@@ -1,4 +1,5 @@
 /* Run through the actual trap entry and return on a native m68k process. */
+#include "autoconf.h"
 #include <stdio.h>
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
@@ -28,7 +29,10 @@ static long missing_call(void)
 
 int test_psetunimpl(const char *self)
 {
-    long page, pid, status;
+    long page;
+#if CONF_WITH_FORK
+    long pid, status;
+#endif
     const long handler = (long)probe_handler;
     char *args[] = { (char *)self, "check-reset", NULL };
     char *env[] = { NULL };
@@ -73,6 +77,9 @@ int test_psetunimpl(const char *self)
     CHECK(probe_stack((unsigned short *)(page + 4098)) == EIMBA);
     CHECK(trap_1_wll(GEMDOS_MUNMAP, page, 8192L) == 0);
 
+    CHECK(Pexecve(0, self, args, env) == 37 && missing_call() == 42);
+    CHECK(Pexecve(200, "?:\\MISSING", args, env) < 0 && missing_call() == 42);
+#if CONF_WITH_FORK
     pid = Pfork();
     CHECK(pid >= 0);
     if (!pid) {
@@ -89,7 +96,6 @@ int test_psetunimpl(const char *self)
         Pterm(1);
     }
     CHECK(trap_1_ww(0x7ffc, (short)pid) == (pid << 16 | 37));
-    CHECK(Pexecve(200, "?:\\MISSING", args, env) < 0 && missing_call() == 42);
     pid = Pvfork();
     CHECK(pid >= 0);
     if (!pid) {
@@ -99,6 +105,7 @@ int test_psetunimpl(const char *self)
     }
     status = Pwaitpid(pid, 0, 0);
     CHECK(status == (pid << 16 | 37) && missing_call() == 42);
+#endif
     CHECK(exchange(1, NULL) == handler && missing_call() == EINVFN);
     return 0;
 }
