@@ -6,6 +6,10 @@
 #include "../../include/mman.h"
 #include "../../include/gemerror.h"
 #include "../../include/psetunimpl.h"
+#if CONF_WITH_MULTITHREADING
+#include "../../include/pclone.h"
+#include "../../include/threadcalls.h"
+#endif
 
 extern void probe_handler(void);
 extern long probe_gemdos(void);
@@ -26,6 +30,39 @@ static long missing_call(void)
 {
     return trap_1_w(0x7ffd);
 }
+
+#if CONF_WITH_MULTITHREADING
+static volatile long sibling_previous;
+
+static void sibling(void *unused)
+{
+    (void)unused;
+    sibling_previous = exchange(13, probe_handler);
+    trap_1_w(0x7ffb); /* Exit this THREAD through the shared GEMDOS handler. */
+}
+
+static int shared_registration(void)
+{
+    struct ptos_clone_args clone = { 0 };
+    int32_t tid, status = 0;
+    long previous;
+
+    clone.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    clone.entry = sibling;
+    clone.stack_size = 8192;
+    clone.stack_base = (void *)Malloc(clone.stack_size);
+    clone.child_tid = &tid;
+    CHECK((long)clone.stack_base > 0);
+    CHECK(trap_1_wll(GEMDOS_PCLONE, (long)&clone, sizeof(clone)) > 0);
+    previous = exchange(13, probe_handler);
+    CHECK(trap_1_wll(GEMDOS_PTHJOIN, tid, (long)&status) == 0 && status == 37);
+    CHECK((previous == 0 && sibling_previous == (long)probe_handler) ||
+          (sibling_previous == 0 && previous == (long)probe_handler));
+    CHECK(probe_bios() == 75 && exchange(13, NULL) == (long)probe_handler);
+    CHECK(Mfree(clone.stack_base) == 0);
+    return 0;
+}
+#endif
 
 int test_psetunimpl(const char *self)
 {
@@ -55,6 +92,9 @@ int test_psetunimpl(const char *self)
     CHECK(trap_14_wl(0x26, 0L) == EACCDN); /* Supexec is denied. */
     CHECK(exchange(13, NULL) == handler && probe_bios() == 0x7ffe);
     CHECK(exchange(14, NULL) == handler && trap_14_w(1) == 1);
+#if CONF_WITH_MULTITHREADING
+    CHECK(shared_registration() == 0);
+#endif
 
     page = trap_1_wllllll(GEMDOS_MMAP, 0L, 4096L, PROT_READ | PROT_WRITE,
                           MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0L);
