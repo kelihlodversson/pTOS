@@ -45,6 +45,7 @@ int main(void)
 """)
     cc = shlex.split(os.environ.get("HOSTCC", "cc"))
     subprocess.run(cc + ["-std=c99", "-Wall", "-Wextra", "-Werror", "-I", str(tmp),
+                         "-idirafter", str(root / "include"),
                          str(root / "bios/atari_window.c"), str(tmp / "check.c"),
                          "-o", str(tmp / "check")], check=True)
     subprocess.run([str(tmp / "check")], check=True)
