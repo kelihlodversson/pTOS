@@ -1,24 +1,11 @@
 /* #984: production private roots and search owners, no public fork ABI. */
 static _DTA *search_a,*search_b;
 static char search_first[14],search_second[14],search_third[14];
-static int search_orphan;
-static long search_marker;
 static void search_entry(void *argument)
 {
+    const long *marker = argument;
     int bad=0;
-    (void)argument;
-    if(search_orphan==1) {
-        struct ptos_clone_args nested={0};
-        long stack=Malloc(RUNNABLE_STACK_SIZE),child;
-        if(stack<=0) { (void)Pterm(84);return; }
-        search_orphan=2;nested.flags=CLONE_VM|CLONE_COPY_CWD;nested.entry=search_entry;
-        nested.stack_base=(void *)stack;nested.stack_size=RUNNABLE_STACK_SIZE;
-        child=pclone_trap(&nested,0xc9840000UL|sizeof(nested));
-        /* Exit with both searches still active. The descendant waits for
-         * actual orphaning before advancing either inherited iterator. */
-        (void)Pterm(child>0?83:84);return;
-    }
-    if(search_orphan==2) {
+    if(marker) {
         int attempt;
         for(attempt=0;attempt<2000 && Pgetppid()!=0;attempt++)(void)Syield();
         if(Pgetppid()!=0) { (void)Pterm(85);return; }
@@ -29,11 +16,24 @@ static void search_entry(void *argument)
     (void)Fsetdta(search_b);
     if(gemdos_fsnext() || strcmp(search_b->dta_name,search_second) ||
        gemdos_fsnext() || strcmp(search_b->dta_name,search_third) || gemdos_fsnext()!=-49L) bad=4;
-    if(search_orphan==2) {
-        if(Fwrite(search_marker,1,bad?"F":"P")!=1 || Fclose(search_marker)) bad=5;
+    if(marker) {
+        if(Fwrite(*marker,1,bad?"F":"P")!=1 || Fclose(*marker)) bad=5;
         conws(bad?"native source-first private search: FAIL\r\n":"native source-first private search: PASS\r\n");
     }
     (void)Pterm(bad?84:83);
+}
+
+static void search_source_entry(void *marker)
+{
+    struct ptos_clone_args nested={0};
+    long stack=Malloc(RUNNABLE_STACK_SIZE),child;
+    if(stack<=0) { (void)Pterm(84);return; }
+    nested.flags=CLONE_VM|CLONE_COPY_CWD;
+    nested.entry=search_entry;nested.argument=marker;
+    nested.stack_base=(void *)stack;nested.stack_size=RUNNABLE_STACK_SIZE;
+    child=pclone_trap(&nested,0xc9840000UL|sizeof(nested));
+    /* Exit with both searches active. The descendant waits for orphaning. */
+    (void)Pterm(child>0?83:84);
 }
 static void test_process_search(void)
 {
@@ -95,6 +95,8 @@ static void test_process_search(void)
             files_compare(before,"private search snapshot restores exact PROCESS/SFT baseline");
         }
         {
+            struct ptos_clone_args source=args;
+            static long search_marker;
             char byte=0;
             long expected[8],observed[8];
             int tries;
@@ -105,17 +107,23 @@ static void test_process_search(void)
                 ptest_assert_msg(!gemdos_fsfirst(pattern,0),"source-first original DTA");
                 (void)Fsetdta(search_b);ptest_assert_msg(!gemdos_fsfirst(pattern,0),"source-first second DTA");
                 (void)Fsetdta(search_a);files_counts(expected);
-                search_orphan=1;child=pclone_trap(&args,0xc9840000UL|sizeof(args));search_orphan=0;
+                source.entry=search_source_entry;
+                source.argument=&search_marker;
+                child=pclone_trap(&source,0xc9840000UL|sizeof(source));
                 ptest_assert_msg(child>0,"publish source-first private worker");
                 if(child>0) {
                     status=Pwaitpid(child,0,0);
                     ptest_assert_msg((status>>16)==child && (status&65535)==83,"source exits before inherited search continuation");
+                    /* The inherited descriptor shares its file position. Read
+                     * the verdict only after the descendant has retired. */
                     for(tries=0;tries<5000;tries++) {
-                        (void)Syield();(void)Fseek(0,search_marker,0);(void)Fread(search_marker,1,&byte);
+                        (void)Syield();
                         files_counts(observed);
-                        if(byte && !memcmp(expected,observed,sizeof(expected))) break;
+                        if(!memcmp(expected,observed,sizeof(expected))) break;
                     }
-                    ptest_assert_msg(byte=='P' && tries<5000,"orphan private descendant resumes searches and restores exact owners");
+                    ptest_assert_msg(tries<5000,"orphan private descendant restores exact owners");
+                    ptest_assert_msg(Fseek(0,search_marker,0)==0 && Fread(search_marker,1,&byte)==1 && byte=='P',
+                                     "orphan private descendant resumes both searches");
                     ptest_assert_msg(!gemdos_fsnext() && !strcmp(search_a->dta_name,search_second),"original search survives both descendant exits");
                 }
                 while(gemdos_fsnext()==0) { }
