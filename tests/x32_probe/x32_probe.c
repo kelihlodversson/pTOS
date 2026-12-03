@@ -199,6 +199,8 @@ static int mapping_api(void)
     address = mmap_private(0, 12288, PROT_READ | PROT_WRITE, flags, 0);
     if (address != PTOS_MMAP_BASE)
         return bad | 32;
+    if (sys(GEMDOS, GEMDOS_MPROT, address, 4096, PROT_M68K_TEXTDATA) != EINVAL)
+        return bad | 16;
     data = (volatile u32 *)(unsigned long)address;
     if (data[0] || data[3071])
         bad |= 64;

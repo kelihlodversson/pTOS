@@ -17,6 +17,8 @@
 #define PROT_READ  1
 #define PROT_WRITE 2
 #define PROT_EXEC  4
+/* m68k Mprot selector for one private mmap page containing code and data. */
+#define PROT_M68K_TEXTDATA 0x100
 
 #define MAP_SHARED          0x01
 #define MAP_PRIVATE         0x02
@@ -52,7 +54,9 @@
  * MAP_FIXED is unsupported; MAP_FIXED_NOREPLACE never replaces a mapping.
  * An ordinary address is a hint. Lengths are rounded up to pages. Munmap
  * and Mprot require page-aligned addresses. Mprot supports NONE, R, RW, RX;
- * hardware read access is implied by WRITE/EXEC. W+X is refused.
+ * hardware read access is implied by WRITE/EXEC. Ordinary W+X is refused.
+ * On m68k, Mprot accepts PROT_M68K_TEXTDATA alone for exactly one page
+ * of a caller-owned mmap reservation after the loader has populated it.
  * Anonymous pages and the final file-page tail are zero-filled. All
  * mappings are reclaimed on process exit. MAP_SHARED remains unsupported.
  * These are GEMDOS error returns, not libc's MAP_FAILED/errno convention.

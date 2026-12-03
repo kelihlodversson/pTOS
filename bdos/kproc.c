@@ -5641,17 +5641,31 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
         return EACCDN;
     if (address & (USER_PAGE_SIZE - 1))
         return EINVAL;
+#ifdef __m68k__
+    if (protection == PROT_M68K_TEXTDATA && length != USER_PAGE_SIZE)
+        return EINVAL;
+#endif
     rc = mapping_length(&length);
     if (rc)
         return rc;
-    rc = mapping_protection(protection, &prot);
-    if (rc)
-        return rc;
+#ifdef __m68k__
+    if (protection == PROT_M68K_TEXTDATA)
+        prot = ASPACE_PROT_USER | ASPACE_PROT_WRITE | ASPACE_PROT_EXEC;
+    else
+#endif
+    {
+        rc = mapping_protection(protection, &prot);
+        if (rc)
+            return rc;
+    }
     if (mapping_range(address,length) && !mapping_owned_range(kproc,(VADDR)address,(VADDR)length)) return EACCDN;
     if (!kaspace_mapping_change(kproc->aspace, address, length)) return EACCDN;
 #if CONF_WITH_ELF_SHARED
-    if (standard_image_range(kproc, address, length))
+    if (standard_image_range(kproc, address, length)) {
+        if (protection == PROT_M68K_TEXTDATA)
+            return EACCDN;
         return aspace_protect_private(kproc->aspace, address, length, prot) ? E_OK : EINTRN;
+    }
 #endif
     if (!mapping_range(address, length))
         return EIMBA;
