@@ -1,6 +1,7 @@
 /* Actual user-mode AUTO launch/child/check programs.
  * The kernel AUTO caller returns between these programs; no test syscall. */
 #include "../entry_args.h"
+#include "../launch.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 
@@ -52,7 +53,6 @@ int main(int argc, char **argv)
     char argument = test_entry_argument(argc, argv)[0];
     long pid,fd,result;
     unsigned long start;
-    char tail[]={0,0};
     if(argument == 'w') { Pterm(23); return 99; }
     if(argument == 'n') { (void)Syield(); (void)Syield(); Pterm(19); return 99; }
     if(argument == 'g') {
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
     if(role==1) {
         memset(data,0,sizeof(data)); data[0]=MAGIC; data[1]=Pgetpid(); data[3]=1;
         data[4]=(long)(uintptr_t)_base; write_log();
-        pid=Pexec(100,"C:\\GLOBALCH.TOS",tail,0); REQUIRE(pid>0 && pid!=data[1],6);
+        pid=test_launch(100, "C:\\GLOBALCH.TOS", 0); REQUIRE(pid>0 && pid!=data[1],6);
         read_log(); REQUIRE(data[3]==1,7); data[2]=pid; write_log();
 #if defined(TEST_WITH_PREEMPTION)
         (void)Cconws("global scheduler launcher: RETURNING with independently owned child\r\n");
@@ -97,8 +97,7 @@ int main(int argc, char **argv)
         do { (void)Syield(); read_log(); REQUIRE(((unsigned long)Ssystem(S_GETLVAL,0x4baL,0L)-start)<1000UL,10); } while(data[3]!=4);
         REQUIRE(Pwaitpid((short)data[2],1,0)==-33L,11); /* orphan is not this PROCESS's zombie */
         /* The existing authoritative wait handles both early and late completion. */
-        tail[0]=1; tail[1]='w';
-        pid=Pexec(100,"C:\\GLOBALCH.TOS",tail,0); REQUIRE(pid>0,15);
+        pid=test_launch(100, "C:\\GLOBALCH.TOS", "w"); REQUIRE(pid>0,15);
         result=Pwaitpid((short)pid,0,0);
         REQUIRE((unsigned long)result==((unsigned long)pid<<16|23) && Pwaitpid((short)pid,1,0)==-33L,16);
         REQUIRE(Pwaitpid((short)data[2],1,0)==-33L,9); /* still not this PROCESS's */
@@ -122,15 +121,13 @@ int main(int argc, char **argv)
     data[3]=2; write_log();
     /* The first detached root entry must park with this real user THREAD
      * blocked in the existing PROCESS wait, and its child newly runnable. */
-    tail[0]=1; tail[1]='g';
-    pid=Pexec(100,"C:\\GLOBALCH.TOS",tail,0); REQUIRE(pid>0,29);
+    pid=test_launch(100, "C:\\GLOBALCH.TOS", "g"); REQUIRE(pid>0,29);
     result=Pwaitpid((short)pid,0,0);
     REQUIRE((unsigned long)result==((unsigned long)pid<<16|29),30);
     start=Ssystem(S_GETLVAL,0x4baL,0L);
     do { read_log(); if(!data[5]) (void)Syield(); REQUIRE(((unsigned long)Ssystem(S_GETLVAL,0x4baL,0L)-start)<1000UL,20); } while(!data[5]);
     data[3]=3; write_log();
-    tail[0]=1; tail[1]='n';
-    REQUIRE(Pexec(0,"C:\\GLOBALCH.TOS",tail,0)==19,21); /* nested launcher with global peers */
+    REQUIRE(test_launch(0, "C:\\GLOBALCH.TOS", "n")==19,21); /* nested launcher with global peers */
     read_log(); REQUIRE(Pgetppid()==0 && data[7]>0,22); data[3]=4; write_log();
     Pterm(37); return 99;
 }

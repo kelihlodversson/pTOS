@@ -543,8 +543,7 @@ LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
         if (ksched_anchor_launch_allowed()) {
             wait_for_child = TRUE;
             launch_mode = PE_ASYNC_LOADGO;
-        } else if (!CONF_WITH_NATIVE_ABI)
-            return EACCDN;
+        } /* Otherwise mode 0 uses the existing synchronous carrier. */
 #endif
         break;
 #if CONF_WITH_MULTITHREADING

@@ -16,6 +16,7 @@ int test_open_unlink_inherited(int foreign);
 #endif
 #if defined(TEST_WITH_MULTITHREADING) && (defined(__arm__) || defined(__mc68000__) || defined(__x86_64__))
 void pclone_run_managed_tests(void);
+void pclone_run_group_tests(void);
 void pclone_run_unmanaged_tests(void);
 void pclone_run_staged_tests(void);
 long pclone_run_anchored_probe(void);
@@ -65,6 +66,16 @@ int main(int argc, char **argv)
     int worker = !strcmp(role, "--clone");
     int unmanaged = !strcmp(role, "--abi-unmanaged");
     int staged = !strcmp(role, "--abi-staged");
+    if (!strcmp(role, "--group-exit")) {
+        ptest_log_append();
+        ptest_begin("group exit");
+        pclone_run_group_tests();
+        ptest_pass();
+        failures = ptest_failures();
+        ptest_log_flush();
+        Pterm((short)failures);
+        return failures;
+    }
     if (worker || unmanaged || staged)
         ptest_log_append();
     /* #1015: run as a managed THREAD's Pexec(0) child, an anchor. */

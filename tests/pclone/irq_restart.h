@@ -13,6 +13,14 @@ extern long clone_irq_registers_alt(long);
 extern long clone_irq_registers_alt(void);
 #endif
 struct irq_restart_work { volatile long error, done; int pattern, private_space, refuse, check_arch; };
+static long irq_launch(const char *path, const char *role)
+{
+    extern char **environ;
+    char *args[] = { (char *)path, "--irq", (char *)role, 0 };
+
+    return Pexecve(0, path, args, environ);
+}
+
 static int irq_restart_resources_equal(const MAPPING_LIFETIME_SNAPSHOT *a,
                                        const MAPPING_LIFETIME_SNAPSHOT *b)
 {
@@ -379,7 +387,7 @@ static void irq_restart_orphan_waiter(void *unused)
     (void)unused;
     if(launch_entry(irq_restart_orphan_killer,CLONE_VM|CLONE_SAME_PROCESS,
                     runnable_stacks[1],&pid,&tid)>0)
-        (void)Pexec(0,IRQ_RESTART_IMAGE,"\007--irq O",0);
+        (void)irq_launch(IRQ_RESTART_IMAGE, "O");
     Pterm(87); /* the exact wait must end through cancellation */
 }
 
@@ -485,7 +493,7 @@ static void irq_restart_test_exact_child(void)
     excluded=anchored_thief_excluded;
     /* On m68k the ELF loader owns the text leaves. Legacy PRG text requires
      * the private-image authority separately tested by irq_restart_driver. */
-    result=Pexec(0,IRQ_RESTART_IMAGE,"\007--irq A",0);
+    result=irq_launch(IRQ_RESTART_IMAGE, "A");
     anchored_thief_stop=1;
     ptest_assert_msg(join_tid(tid,&status)==0 && status==0,"join B2 competing waiter");
     ptest_assert_msg(result==0x713b && anchored_thief_excluded>excluded && !anchored_thief_taken &&
@@ -502,7 +510,7 @@ static void test_irq_restart(void)
     supported=0;
 #endif
     if(!supported) {
-        status=Pexec(0,"CLNABI.TOS","\007--irq N",0);
+        status=irq_launch("CLNABI.TOS", "N");
         ptest_assert_msg(status==0x713b,"unsupported B2 profile rejects a real IRQ without switching");
         if(status==0x713b)conws("native retained IRQ unsupported CPU or ABI ordinary return: PASS\r\n");
         return;
@@ -510,7 +518,7 @@ static void test_irq_restart(void)
     irq_restart_test_exact_child();
     /* The ROM-window backend declines private cloning. An ELF loader child
      * supplies owned executable pages through its ordinary root instead. */
-    status=Pexec(0,"CLNABI.TOS","\007--irq R",0);
+    status=irq_launch("CLNABI.TOS", "R");
     ptest_assert_msg(status==0x713b,"ROM-window ELF IRQ source and its PROCESS peers complete");
     if(status!=0x713b)return;
 #else

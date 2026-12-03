@@ -22,6 +22,7 @@
  * option any later version.  See doc/license.txt for details.
  */
 
+#include "../launch.h"
 #include "../entry_args.h"
 #include <mint/osbind.h>
 #include "include/mmapcall.h"
@@ -95,14 +96,11 @@ int main(int argc, char **argv)
     {
     case 'n':
     {
-        static const char normal[] = { 1, '0', 0 };
-        static const char fault[] = { 1, 'p', 0 };
-        static const char resident[] = { 1, 't', 0 };
-        if (Pexec(0, "C:\\ISOPROBE.TOS", normal, 0L) != 42)
+        if (test_launch(0, "C:\\ISOPROBE.TOS", "0") != 42)
             return BROKEN;
-        if (Pexec(0, "C:\\ISOPROBE.TOS", fault, 0L) != 0xffffL)
+        if (test_launch(0, "C:\\ISOPROBE.TOS", "p") != 0xffffL)
             return BROKEN;
-        if (Pexec(0, "C:\\ISOPROBE.TOS", resident, 0L) != 44)
+        if (test_launch(0, "C:\\ISOPROBE.TOS", "t") != 44)
             return BROKEN;
         return 43;
     }

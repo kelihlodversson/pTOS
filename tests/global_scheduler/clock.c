@@ -37,8 +37,8 @@ long Cconout(short c) { (void)c; return 0; }
 void Pterm(short code) { stopped=code; longjmp(stop,1); }
 long Pgetpid(void) { return 42; }
 long Pgetppid(void) { return 0; }
-long Pexec(short mode,const char *path,const void *tail,const void *environment)
-{ assert(mode==100 && !strcmp(path,"C:\\GLOBALCH.TOS")); (void)tail; (void)environment; return 77; }
+long Pexecve(short mode,const char *path,char *const argv[],char *const envp[])
+{ assert(mode==100 && !strcmp(path,"C:\\GLOBALCH.TOS")); assert(!strcmp(argv[0],path) && !strcmp(argv[1],"g") && !argv[2] && envp); return 77; }
 long Pwaitpid(short pid,short mode,long usage)
 { assert(pid==77 && !mode && !usage); return (77L<<16)|29; }
 long Mfree(void *address) { (void)address; abort(); }

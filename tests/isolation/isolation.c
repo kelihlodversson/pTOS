@@ -21,6 +21,7 @@
  * option any later version.  See doc/license.txt for details.
  */
 
+#include "../launch.h"
 #include "test.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
@@ -105,17 +106,18 @@ static void put_hex(char **p, unsigned long v)
 /* runs ISOPROBE.TOS with <op> <a> <v> and returns the exit code */
 static long probe(char op, unsigned long a, unsigned long v)
 {
-    char tail[40];
-    char *p = tail + 1;
+    char operation[] = { op, 0 };
+    char address[9], value[9];
+    char *p = address;
+    char *args[] = { "C:\\ISOPROBE.TOS", operation, address, value, 0 };
+    extern char **environ;
 
-    *p++ = op;
-    *p++ = ' ';
     put_hex(&p, a);
-    *p++ = ' ';
-    put_hex(&p, v);
-    tail[0] = (char)(p - tail - 1);
     *p = 0;
-    return Pexec(PE_LOADGO, "C:\\ISOPROBE.TOS", tail, 0L);
+    p = value;
+    put_hex(&p, v);
+    *p = 0;
+    return Pexecve(PE_LOADGO, args[0], args, environ);
 }
 
 static void check_user_mode(void)
@@ -213,7 +215,7 @@ static void check_pointer_refusals(void)
     expect(rc == EIMBA, "Fwrite() sent out kernel memory", rc);
     rc = Fwrite(1, 0x200L, (const void *)(KERNEL_HALF - 0x100UL));
     expect(rc == EIMBA, "Fwrite() ran over the end of the user half", rc);
-    rc = Pexec(PE_LOADGO, (const char *)KERNEL_HALF, "", 0L);
+    rc = test_launch(PE_LOADGO, (const char *)KERNEL_HALF, 0);
     expect(rc == EIMBA, "Pexec() took a path in the kernel", rc);
     fh = Fopen("C:\\RUNTESTS.TOS", 0);
     ptest_assert_msg(fh >= 0, "C:\\RUNTESTS.TOS cannot be opened");

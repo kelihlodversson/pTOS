@@ -16,7 +16,9 @@
  * option any later version.  See doc/license.txt for details.
  */
 
+#include "../launch.h"
 #include "test.h"
+#include <stdio.h>
 #include <mint/osbind.h>
 #include <mint/basepage.h>
 
@@ -66,8 +68,11 @@ void test_legacy_tpa(void)
         }
     }
 #elif defined(TEST_HAS_PRG_FIXTURES)
-    ptest_assert_msg(Pexec(0, "C:\\TPATEST.TOS", "", 0) == 0,
-                     "classic PRG stack and TPA checks");
+    {
+        long status = test_launch(0, "C:\\TPATEST.TOS", 0);
+        if (status) printf("TPATEST.TOS status %ld\r\n", status);
+        ptest_assert_msg(status == 0, "classic PRG stack and TPA checks");
+    }
 #endif
     ptest_pass();
 }

@@ -119,7 +119,7 @@ static void preempt_image_patterns(void)
     (void)Fdelete("PREEMPG.ON");
     for(i=0;i<2;i++)(void)Fdelete(files[i]);
     for(i=0;i<2;i++) {
-        child[i]=Pexec(100,"PREEMPT.TOS",i?"\1" "1":"\1" "0",0);
+        child[i]=test_launch(100, "PREEMPT.TOS", i ? "1" : "0");
         ptest_assert_msg(child[i]>0,"loader publishes independent timer/FPU PROCESS");
         if(child[i]<=0)okay=0;
     }

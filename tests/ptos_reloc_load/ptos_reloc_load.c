@@ -23,6 +23,7 @@
  * option any later version.  See doc/license.txt for details.
  */
 
+#include "../launch.h"
 #include "test.h"
 #include <mint/osbind.h>
 
@@ -34,12 +35,12 @@ void test_ptos_reloc_load(void)
 
     ptest_begin("ptos_reloc_load");
 
-    rc = Pexec(PE_LOADGO, "C:\\PTRELOC.TOS", "", 0);
+    rc = test_launch(PE_LOADGO, "C:\\PTRELOC.TOS", 0);
     ptest_assert_msg(rc == 0,
                       "PTRELOC.TOS exited nonzero "
                       "(packed PT_PTOS_RELOC relocations not applied?)");
 
-    rc = Pexec(PE_LOADGO, "C:\\PTRELOC2.TOS", "", 0);
+    rc = test_launch(PE_LOADGO, "C:\\PTRELOC2.TOS", 0);
     ptest_assert_msg(rc == 0,
                       "PTRELOC2.TOS exited nonzero "
                       "(packed PT_PTOS_RELOC relocations not applied?)");
