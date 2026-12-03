@@ -11,13 +11,7 @@
 #include "gemfmlib.h"
 #include "gemgsxif.h"
 #include "gemwatch.h"
-#ifdef AES_FORM_BINDINGS
 #include AES_FORM_BINDINGS
-#else
-#include "struct.h"
-#include "gemlib.h"
-#include "gemevlib.h"
-#endif
 
 WORD gr_watchbox(AES_FORM_PARAM OBJECT *tree, WORD obj, WORD instate, WORD outstate)
 {

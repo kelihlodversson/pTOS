@@ -8,34 +8,7 @@
 #include "obdefs.h"
 #include "miscutil.h"
 #include "optimize.h"
-#ifdef AES_SHELL_BINDINGS
 #include AES_SHELL_BINDINGS
-#else
-#include "struct.h"
-#include "aesvars.h"
-#include "gemlib.h"
-#include "geminit.h"
-#include "gemdosif.h"
-#include "gemdos.h"
-#include "gempd.h"
-#include "gemshlib.h"
-#define SH_COMMAND D.s_cmd
-#define SH_TAIL ad_stail
-#define SH_ENVIRONMENT ad_envrn
-#define SH_ENV_ENTRY(p) TRUE
-#define SH_APPDIR rlr->p_appdir
-#define SH_WORK D.g_work
-#define SH_OPEN(path) Dopendir(path, 1)
-#define SH_READ dos_read_alias
-#define SH_CLOSE(handle) Dclosedir(handle)
-#define SH_ATTR(path) Fattrib(path, 0, 0)
-#define SH_WORK_BYTES sizeof(D.g_work)
-#define SH_COPY(dst,src,size) (strcpy(dst,src),TRUE)
-#define SH_APPEND(dst,src,size) (strcat(dst,src),TRUE)
-#define SH_PATH_VALID(path,name) TRUE
-#define SH_PATH_NEXT(end) ((end)+1)
-#define SH_EMPTY_PATH(path) ((path)++)
-#endif
 #include "gemshquery.h"
 
 /* Match the leaf against actual short entries and leave the caller's
@@ -46,11 +19,7 @@ static LONG probe_file(const char *path)
     const char *leaf = path, *p;
     size_t i;
     LONG handle, rc, closed;
-#ifdef AES_SHELL_BINDINGS
     char scratch[AES_SHELL_PATH];
-#else
-    char scratch[MAXPATHLEN];
-#endif
 
     for (p = path; *p; p++)
         if (*p == ':' || *p == '/' || *p == '\\')
@@ -87,15 +56,11 @@ static LONG probe_file(const char *path)
 static LONG sh_probe(AES_SHELL_PARAM const char *path)
 {
     LONG rc;
-#ifdef AES_SHELL_BINDINGS
     if (!aes_shell->ok || !*path)
         return EFILNF;
-#endif
     rc = probe_file(path);
-#ifdef AES_SHELL_BINDINGS
     if (rc < 0 && rc != EFILNF && rc != EPTHNF && rc != ENMFIL)
         aes_shell->ok = FALSE;
-#endif
     return rc;
 }
 

@@ -29,8 +29,10 @@ Boot media
 
 Copy the supplied EMUCON.TOS to the root of the boot drive, including when
 using an Atari or Amiga ROM. Raspberry Pi SD images include it there. The
-shell runs as an ordinary user process. If no shell is present the console
-reports the drives and filenames tried. A kernel configured without a CLI
+shell is a native ELF executable on every release target. On MMU m68k,
+classic PRG applications can still be started from the shell. The PRG-only
+m68k regression profile builds a separate PRG shell for its test disk.
+If no shell is present the console reports the drives and filenames tried. A kernel configured without a CLI
 can still run AUTO programs. ARM and m68k releases boot to the shell. The
 external AES/desktop port for these machines is tracked in pTOS #898.
 The x32 desktop profile uses the external desktop and libaes over CUIS.
@@ -57,7 +59,8 @@ kernel targets. MMU m68k keeps its GEMDOS, basepage and PRG interfaces.
 ParaTOS remains a way to run guest programs on supported hosts.
 
 For the pre-cutover source:
-https://github.com/kelihlodversson/pTOS/tree/01035d0c0cfe7aea0f4d02f5033da18caf5ecc84
+https://github.com/kelihlodversson/pTOS/tree/last-non-mmu
+The tag names 01035d0c0cfe7aea0f4d02f5033da18caf5ecc84.
 
 For a maintained OS on classic ST/STe machines:
 https://emutos.sourceforge.io/

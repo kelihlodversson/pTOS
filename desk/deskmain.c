@@ -41,24 +41,17 @@
 #include "deskapp.h"
 #include "deskfpd.h"
 #include "deskwin.h"
-#if CONF_WITH_LIBAES_DESK
 #include "gem_shelw.h"
 #include "deskrefresh.h"
 #include "shutdown.h"
 static BOOL shutdown_pending, shutdown_poweroff;
 static LONG shutdown_token;
-#endif
 
 #include "biosdefs.h"
 #include "nls.h"
 #include "version.h"
 #include "../bios/header.h"
 
-#if CONF_WITH_VDI_CICON_TEST
-#include "../aes/shared/gemrslib.h"    /* rs_loadmem() */
-extern const UBYTE cicontest_rsc[];
-extern const LONG cicontest_rsc_size;
-#endif
 
 #include "aesbind.h"
 #include "desksupp.h"
@@ -416,52 +409,12 @@ static void detect_features(void)
 
 
 #if CONF_WITH_CACHE_CONTROL
-#if CONF_EXTERNAL_DESK
 /* the kernel does it (Ssystem()) */
 #define desk_apply_cache()  desk_set_cache(G.g_cache)
-#else
-/*
- * Routine to set cache on/off: must be Supexec'd because the set_cache()
- * function must run in supervisor state
- *
- * returns LONG (rather than void) to match the PFLONG callback signature
- * Supexec() actually invokes (see getjar() in cli/cmdutil.c)
- */
-static LONG desktop_set_cache(void)
-{
-    set_cache(G.g_cache);
-    return 0;
-}
-#define desk_apply_cache()  Supexec((LONG)desktop_set_cache)
-#endif
 #endif
 
 
-#if CONF_DEBUG_DESK_STACK
-extern LONG deskstackbottom[]; /* defined in deskstart.S */
-#if CONF_DEBUG_STACK_CI_END
-extern LONG aes_stack_trace_finish(void);
-static WORD stack_ci_entries;
-#endif
-
-static void display_free_stack(void)
-{
-    LONG *p;
-
-    for (p = deskstackbottom; ; p++)
-        if (*p != STACK_MARKER)
-            break;
-
-    kprintf("Desktop stack has %ld bytes available\n",
-            (p-deskstackbottom)*sizeof(LONG));
-#if CONF_DEBUG_STACK_CI_END
-    if (++stack_ci_entries == 3)
-        Supexec((LONG)aes_stack_trace_finish);
-#endif
-}
-#else
 #define display_free_stack()
-#endif
 
 
 /*
@@ -620,10 +573,8 @@ static void men_update(void)
 #endif
 
     menu_ienable(tree, RESITEM, can_change_resolution);
-#if CONF_WITH_LIBAES_DESK && CONF_WITH_CLI
-    /* The resident desktop can launch the external console as a child.
-     * Embedded-console export to a loadable program is a separate policy. */
-    menu_ienable(tree, CLIITEM, CONF_EXTERNAL_CLI);
+#if CONF_WITH_CLI
+    menu_ienable(tree, CLIITEM, CONF_WITH_CLI);
 #endif
 
 #if CONF_WITH_BLITTER
@@ -790,11 +741,7 @@ static WORD do_filemenu(WORD item)
 #if CONF_WITH_CLI != 0
     case CLIITEM:                         /* Start EmuCON */
         G.g_work[1] = '\0';
-        done = pro_run(FALSE, DEF_CONSOLE
-#if CONF_WITH_LIBAES_DESK
-                       ".TOS"
-#endif
-                       , G.g_work, -1, -1);
+        done = pro_run(FALSE, DEF_CONSOLE ".TOS", G.g_work);
         if (done && pw)
         {
 #if CONF_WITH_PCGEM
@@ -815,7 +762,6 @@ static WORD do_filemenu(WORD item)
 
 #if CONF_WITH_SHUTDOWN
     case QUITITEM:
-#if CONF_WITH_LIBAES_DESK
         if (shutdown_pending) {
             (void)shel_write(SHW_SHUTDOWN,FALSE,SD_ABORT,NULL,NULL);
             shutdown_pending = FALSE;
@@ -826,12 +772,6 @@ static WORD do_filemenu(WORD item)
             shutdown_token = shutdown_pending ? desk_shutdown_token() : 0;
             wind_update(BEG_UPDATE);
         }
-#else
-        desk_set_ceh(FALSE); /* avoid possibility of useless form_alert()s */
-        display_free_stack();
-        shel_write(SHW_SHUTDOWN, FALSE, 2, NULL, NULL);
-        done = TRUE;
-#endif
         break;
 #endif
     }
@@ -1192,28 +1132,13 @@ static WORD check_function_key(WORD thechar)
  */
 static BOOL check_alt_letter_key(WORD thechar)
 {
-#if CONF_WITH_LIBAES_DESK
     extern WORD desk_shifted_key(WORD scancode);
-#elif !defined(X32_USERLAND)
-    KEYTAB *keytab;
-#else
-    AES_SHELL_REQUEST request = { 0 };
-#endif
     WORD drive;
 
     if (LOBYTE(thechar))        /* not an alt key */
         return FALSE;
 
-#if CONF_WITH_LIBAES_DESK
     drive = desk_shifted_key(HIBYTE(thechar));
-#elif defined(X32_USERLAND)
-    request.operation = AES_SHELL_KEY;
-    request.value = HIBYTE(thechar);
-    drive = aes_shell(&request);
-#else
-    keytab = (KEYTAB *)Keytbl(-1, -1, -1);
-    drive = keytab->shift[HIBYTE(thechar)];
-#endif
 
     /*
      * check for impossible drive characters here and just ignore them;
@@ -1336,7 +1261,6 @@ WORD hndl_msg(void)
     }
 
     handle = G.g_rmsg[3];
-#if CONF_WITH_LIBAES_DESK
     if (shutdown_pending && G.g_rmsg[0] != SHUT_COMPLETED && G.g_rmsg[0] != AP_TFAIL &&
         G.g_rmsg[0] != AP_TERM && G.g_rmsg[0] != WM_REDRAW && G.g_rmsg[0] != CH_EXIT
 #if CONF_WITH_SHUTDOWN
@@ -1355,11 +1279,9 @@ WORD hndl_msg(void)
         }
         return FALSE;
     }
-#endif
 
     switch(G.g_rmsg[0])
     {
-#if CONF_WITH_LIBAES_DESK
     case AP_TERM:
         if (G.g_rmsg[1] == -1 && desk_termination_ready()) done = TRUE;
         break;
@@ -1400,7 +1322,6 @@ WORD hndl_msg(void)
         }
         desk_refresh_request();
         break;
-#endif
     case MN_SELECTED:
         desk_verify(G.g_wlastsel, FALSE);
         done = hndl_menu(handle, G.g_rmsg[4]);
@@ -2067,29 +1988,6 @@ void static close_desktop_windows(void)
 #endif
 
 
-#if CONF_WITH_VDI_CICON_TEST
-/*
- *  issue #107 test hook: draw the embedded colour icon over the desktop
- *  background.  No appl_init()/appl_exit() here -- the desktop already
- *  called appl_init() (ap_exit() would tear the desktop down).  Loads
- *  the RSC in memory (rpi2 has no filesystem) and draws via the normal
- *  obj_draw() path so the truecolor and planar renderings both go
- *  through gr_gicon().
- */
-static void desk_cicon_test(void)
-{
-    OBJECT *tree;
-
-    tree = rs_loadmem(NULL, cicontest_rsc, cicontest_rsc_size);
-    if (!tree)
-    {
-        KDEBUG(("desk_cicon_test: in-memory RSC load failed\n"));
-        return;
-    }
-
-    objc_draw(tree, ROOT, MAX_DEPTH, 0, 0, gl_width, gl_height);
-}
-#endif
 
 
 /*
@@ -2111,10 +2009,8 @@ BOOL deskmain(void)
 
     /* initialize libraries */
     gl_apid = appl_init();
-#if CONF_WITH_LIBAES_DESK
     shutdown_pending = shutdown_poweroff = FALSE; shutdown_token = 0;
     (void)shel_write(SWM_NEWMSG,NM_APTERM,0,NULL,NULL);
-#endif
 
     /* get GEM's gsx handle */
     gl_handle = graf_handle(&gl_wchar, &gl_hchar, &gl_wbox, &gl_hbox);
@@ -2247,11 +2143,7 @@ BOOL deskmain(void)
     desk_busy_off();
     wind_update(END_UPDATE);
 
-#if CONF_WITH_VDI_CICON_TEST
-    desk_cicon_test();
-#endif
 
-#if CONF_WITH_LIBAES_DESK
     /* Accessories are independent native processes. Collect names before
      * launching, since child loading must not disturb our search DTA. A
      * desktop preference reload must not start another set of accessories. */
@@ -2282,7 +2174,6 @@ BOOL deskmain(void)
         }
     }
     app_launch_autorun();
-#endif
 
     /* get ready for main loop */
     flags = MU_BUTTON | MU_MESAG | MU_KEYBD;
@@ -2294,9 +2185,7 @@ BOOL deskmain(void)
     /* loop handling user input until done */
     while(!done)
     {
-#if CONF_WITH_LIBAES_DESK
         flags = shutdown_pending ? MU_MESAG|MU_KEYBD : MU_BUTTON|MU_MESAG|MU_KEYBD;
-#endif
         /* block for input */
         ev_which = evnt_multi(flags, 0x02, 0x01, 0x01,
                                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -2307,7 +2196,6 @@ BOOL deskmain(void)
         wind_update(BEG_UPDATE);
 
         /* handle keybd message */
-#if CONF_WITH_LIBAES_DESK
         if (shutdown_pending && (ev_which & MU_KEYBD)) {
             if ((kret & 255) == 27) {
                 (void)shel_write(SHW_SHUTDOWN,FALSE,SD_ABORT,NULL,NULL);
@@ -2315,7 +2203,6 @@ BOOL deskmain(void)
             }
             ev_which &= ~MU_KEYBD;
         }
-#endif
         if (ev_which & MU_KEYBD)
             if (hndl_kbd(kret))
                 done = TRUE;
@@ -2340,12 +2227,10 @@ BOOL deskmain(void)
         }
 
         /* All nested operations have returned; no caller retains FNODEs. */
-#if CONF_WITH_LIBAES_DESK
         if (!done) {
             desk_refresh_run();
             men_update();
         }
-#endif
         /* free the screen      */
         wind_update(END_UPDATE);
     }
@@ -2396,7 +2281,6 @@ BOOL deskmain(void)
 
     /* exit the gem AES */
     appl_exit();
-#if CONF_WITH_LIBAES_DESK
     if (shutdown_poweroff) {
 #if CONF_WITH_X32_DESKTOP_TEST
         {
@@ -2406,7 +2290,6 @@ BOOL deskmain(void)
 #endif
         desk_poweroff();
     }
-#endif
 
     if (rc == FALSE)                /* restarting */
         wind_new();                 /* clean up AES windows */

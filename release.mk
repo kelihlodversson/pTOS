@@ -73,7 +73,7 @@ $(MMU_ROM_ARCHIVES): release-%:
 	cd $(RELEASE_DIR) && zip -9 -rm ptos-$*-$(VERSION).zip ptos-$*-$(VERSION)
 
 .PHONY: release-raspi-resources
-# The external EmuCON (CONF_EXTERNAL_CLI) is an ARM program, the same for every
+# The external EmuCON (CONF_WITH_CLI) is an ARM program, the same for every
 # Pi: the one the last build of this tree left in cli/, or RASPI_EMUCON=<file>
 # (the CI job that assembles the SD card from the artifacts of the kernel builds
 # has no build tree).  "make release%" does not read the configuration, so the

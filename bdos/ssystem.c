@@ -46,9 +46,6 @@
 #endif
 #include "string.h"
 #include "has.h"           /* has_alt_ram */
-#if CONF_WITH_AES
-#include "aesext.h"        /* enable_ceh, set_aes_background() */
-#endif
 
 /* not in tosvars.h -- only bios/arch/arm/vectors.c otherwise uses it */
 extern volatile LONG vbclock;
@@ -652,27 +649,8 @@ static LONG ssystem_deskinfo(long arg1, LONG arg2)
  */
 static LONG ssystem_deskset(LONG item, LONG value)
 {
-#if CONF_WITH_AES
-    switch (item)
-    {
-    case DESKSET_CEH:
-        enable_ceh = value != 0;
-        return 0;
-#if CONF_WITH_BACKGROUNDS
-    case DESKSET_BACKGROUND:
-        set_aes_background((UBYTE)value);
-        return 0;
-#endif
-#if CONF_WITH_CACHE_CONTROL
-    case DESKSET_CACHE:
-        set_cache((WORD)value);
-        return 0;
-#endif
-    }
-#else
     MAYBE_UNUSED(item);
     MAYBE_UNUSED(value);
-#endif
     return EINVFN;
 }
 

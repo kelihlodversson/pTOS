@@ -101,14 +101,6 @@ static void proc_go(PD *p, WORD entry_type);
 PD      *run;           /* classic single-execution ABI storage */
 #endif /* native kernels export the CPU-owned slot from native_sched.c */
 
-/* Kernel code marks a freshly created ROM basepage here before Pexec(). */
-static PD *kernel_code_pd;
-
-void mark_kernel_code_pd(PD *p)
-{
-    kernel_code_pd = p;
-}
-
 /* A process with an address space of its own owns what it creates, and
  * frees nothing else (see doc/x86_64-address-space.txt, "Basepages in
  * ring 3"). */
@@ -132,16 +124,9 @@ static void hand_over(PD *p)
 }
 #endif
 
-/*
- * Per-launch setup that can fail for lack of memory, done where Pexec()
- * can still return ENSMEM: a kernel-code process runs in ring 0 and needs
- * nothing; a real one gets its address space here, owned by its KPROC record
- * from now on (see kproc_prepare_user()).
- */
+/* Prepare the user address space while Pexec can still report allocation failure. */
 static BOOL prepare_launch(PD *p)
 {
-    if (kernel_code_pd == p)
-        return TRUE;
 #if CONF_WITH_MULTITHREADING
     {
         /* A managed THREAD's synchronous child gets its own initial THREAD
@@ -155,23 +140,7 @@ static BOOL prepare_launch(PD *p)
     return kproc_prepare_user(p, run);
 }
 
-BOOL take_kernel_code_pd(PD *p)
-{
-    if (kernel_code_pd != p)
-        return FALSE;
-
-    kernel_code_pd = NULL;
-    return TRUE;
-}
-
 #if CONF_WITH_MULTITHREADING
-static BOOL schedule_launch(PD *p)
-{
-    /* ROM entry points and explicit accessory starts retain their existing
-     * launch path. A nested Pexec already has a stable group controller. */
-    return kernel_code_pd != p && !ksched_dispatching();
-}
-
 static LONG run_scheduled(PD *p, BOOL take_ownership)
 {
     LONG result, rc = ksched_exec(p, take_ownership, &result);
@@ -834,7 +803,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         if (!kproc_create(p))
             return ENSMEM;
 #if CONF_WITH_MULTITHREADING
-        if (schedule_launch(p)) return run_scheduled(p, TRUE);
+        if (!ksched_dispatching()) return run_scheduled(p, TRUE);
 #endif
         if (!prepare_launch(p))
             return ENSMEM;
@@ -862,7 +831,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         if (flag == PE_GO && !kproc_create(p))
             return ENSMEM;
 #if CONF_WITH_MULTITHREADING
-        if (schedule_launch(p)) return run_scheduled(p, FALSE);
+        if (!ksched_dispatching()) return run_scheduled(p, FALSE);
 #endif
         if (flag == PE_GO && !prepare_launch(p))
             return ENSMEM;
@@ -1158,7 +1127,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     if (flag != PE_LOAD
 #if CONF_WITH_MULTITHREADING
         && flag != PE_ASYNC_LOADGO
-        && !schedule_launch(cur_p)
+        && ksched_dispatching()
 #endif
         && !prepare_launch(cur_p)) {
 #if CONF_WITH_MULTITHREADING
@@ -1235,7 +1204,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #endif
     if (flag != PE_LOAD) {
 #if CONF_WITH_MULTITHREADING
-        if (schedule_launch(cur_p)) {
+        if (!ksched_dispatching()) {
             rc = ksched_exec(cur_p, TRUE, &scheduled_result);
             if (rc < 0) proc_discard_scheduled(cur_p);
             return rc < 0 ? rc : scheduled_result;
@@ -1969,8 +1938,7 @@ void xterm(UWORD rc)
      * termuser() will enter the gouser() code at the proper place.
      * sep 2005 RCL
      */
-    /* A kernel-code child has no separate syscall stack. User children defer
-     * this publication to their retained launcher, after stack reclamation. */
+    /* Publish here if the retained launcher did not take the observer. */
     if (fallback_observer) {
         kproc_publish_observers(fallback_observer);
         kproc_release(fallback_observer);

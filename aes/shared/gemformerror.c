@@ -6,9 +6,7 @@
 #include "obdefs.h"
 #include "gemfmlib.h"
 #include "gem_rsc.h"
-#ifdef AES_ERROR_BINDINGS
 #include AES_ERROR_BINDINGS
-#endif
 
 WORD fm_error(AES_ERROR_PARAM WORD n)             /* n = dos error number */
 {

@@ -13,12 +13,6 @@
 #include "string.h"
 #include "shells.h"
 
-const char *const shell_names_gui[] =
-{
-    "EMUDESK.PRG", "DESKTOP.PRG", "EMUCON.TOS", "EMUCON2.TOS", "COMMAND.TOS",
-    "SHELL.PRG", "SHELL.TOS", NULL
-};
-
 const char *const shell_names_desk[] =
 {
     "EMUDESK.PRG", "DESKTOP.PRG", NULL

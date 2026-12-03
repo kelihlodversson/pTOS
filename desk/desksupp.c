@@ -518,9 +518,6 @@ static WORD get_key(void)
             return 'Q';
         if (desk_mouse_buttons() & 0x0001)  /* left mouse button means next page */
             return ' ';
-#if USE_STOP_INSN_TO_FREE_HOST_CPU && !CONF_EXTERNAL_DESK    /* a program cannot STOP */
-        Supexec((LONG)stop_until_interrupt);
-#endif
     }
 
     c = bios_conin();
@@ -950,7 +947,7 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
             p = filename_start(p);
         }
         strcpy(p,pname);        /* the filename always goes on the end */
-        return pro_run(isgraf, pa->a_pappl, G.g_work, G.g_cwin, curr);
+        return pro_run(isgraf, pa->a_pappl, G.g_work);
     }
 
     /*
@@ -985,7 +982,7 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
              */
             ret = opn_appl(pname, ptail);
         }
-        return ret ? pro_run(isgraf, app_path, G.g_work, G.g_cwin, curr) : FALSE;
+        return ret ? pro_run(isgraf, app_path, G.g_work) : FALSE;
     }
 
     /*
@@ -1000,7 +997,7 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
         strcpy(ptail, app_path);
         KDEBUG(("Running default viewer %s: isgraf=%d, tail=%s\n",
                 pa->a_pappl,pa->a_flags&AF_ISCRYS,ptail));
-        return pro_run(pa->a_flags&AF_ISCRYS, pa->a_pappl, G.g_work, G.g_cwin, curr);
+        return pro_run(pa->a_flags&AF_ISCRYS, pa->a_pappl, G.g_work);
     }
 #endif
 

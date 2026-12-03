@@ -19,7 +19,7 @@ class DeclarationGuard(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         for name in ("doc/libaes-compatibility.md", "lib/aes/exports.map",
-                     "include/libaes.h", "include/rectfunc.h", "aes/gemsuper.c",
+                     "include/libaes.h", "include/rectfunc.h", "include/aesopcodes.h",
                      "lib/gemlib/ptos/gem.h",
                      *[str(path.relative_to(ROOT)) for path in (ROOT / "lib/gemlib/ptos").glob("*.c")]):
             path = self.root / name
@@ -76,24 +76,15 @@ class DeclarationGuard(unittest.TestCase):
         path.write_text("/* global: commented_symbol; local: */\n" + path.read_text())
         self.check()
 
-    def test_legacy_case_spacing(self):
-        path = self.root / "aes/gemsuper.c"
-        original = path.read_text()
-        for label in ("case NEW_OPERATION:", "case NEW_OPERATION :",
-                      "case\tNEW_OPERATION\n:", "case /* application */ NEW_OPERATION:",
-                      "case/**/NEW_OPERATION/**/:", "case\\\n NEW_OPERATION:"):
-            with self.subTest(label=label):
-                path.write_text(original + "\n" + label)
-                with self.assertRaisesRegex(AssertionError, "unclassified legacy operations: NEW_OPERATION"):
-                    self.check()
+    def test_unclassified_opcode(self):
+        path = self.root / "include/aesopcodes.h"
+        path.write_text(path.read_text() + "\n#define NEW_OPERATION 150\n")
+        with self.assertRaisesRegex(AssertionError, "unclassified legacy operations: NEW_OPERATION"):
+            self.check()
 
-    def test_inactive_legacy_cases(self):
-        path = self.root / "aes/gemsuper.c"
-        path.write_text(path.read_text() + '''
-/* case NEW_OPERATION: */
-// case NEW_OPERATION:
-const char *example = "case NEW_OPERATION:";
-''')
+    def test_commented_opcode(self):
+        path = self.root / "include/aesopcodes.h"
+        path.write_text(path.read_text() + "\n/* #define NEW_OPERATION 150 */\n")
         self.check()
 
     def test_commented_prototypes(self):

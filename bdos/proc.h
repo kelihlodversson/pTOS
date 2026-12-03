@@ -71,8 +71,6 @@ BOOL proc_prepare_completion(struct kproc *process, struct kthread *thread, UWOR
 long xtermres(long blkln, WORD rc);
 
 #if CONF_WITH_USER_ASPACE
-void mark_kernel_code_pd(PD *p);
-BOOL take_kernel_code_pd(PD *p);
 #endif
 #if CONF_WITH_USER_ASPACE
 /* The running process faulted (the architecture's exception handler calls
@@ -122,16 +120,7 @@ LONG elf_pgmld(PGM_FILE h, PD *p);
 LONG kpgm_relocate( PD *p, long length); /* SOP */
 #endif
 
-/*
- * in rwa.S (or, on x86-64, rwa.c -- see that file's own header comment)
- *
- * On m68k/ARM gouser() never returns from this specific call in the ordinary
- * sense: control resumes later via termuser()'s raw-asm jump. On x86-64, a
- * "kernel-code process" launch (aes/gemshlib.c's aes_run_rom_program())
- * is an ordinary nested C call with no trap involved, gouser() DOES
- * genuinely return via setjmp()/longjmp() once the launched process
- * calls Pterm().
- */
+/* termuser resumes the enclosing launch after the child exits. */
 #if CONF_WITH_USER_ASPACE
 void gouser(void);
 #else

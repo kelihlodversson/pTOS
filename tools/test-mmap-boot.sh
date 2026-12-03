@@ -24,7 +24,7 @@ cp pc-x86_64.efi "$work/EFI/BOOT/BOOTX64.EFI"
 cp x32hello.elf "$work/X32HELLO.TOS"
 cp obj/x32/x32probe.elf "$work/X32CB.TOS"
 cp obj/x32/x32probe.elf "$work/X32VDI.TOS"
-if grep -q '^CONF_EXTERNAL_CLI *= *y' obj/auto.conf; then
+if grep -q '^CONF_WITH_CLI *= *y' obj/auto.conf; then
     cp cli/emucon.tos "$work/EMUCON.TOS"
 fi
 cp x32reloc.elf "$work/X32RELOC.TOS"

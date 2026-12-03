@@ -7,9 +7,7 @@
 #include "gemrslib.h"
 #include "rsload.h"
 #include "intmath.h"
-#ifdef AES_RSC_BINDINGS
 #include AES_RSC_BINDINGS
-#endif
 #ifndef rs_trees
 #define rs_trees (rs_global->ap_ptree)
 #endif

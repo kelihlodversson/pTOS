@@ -2,8 +2,7 @@
  *  rsload_portable.c - portable canonical RSC loader
  *
  *  The bounds-checked big-endian disk parser plus a native materializer,
- *  with rs_loadmem().  Selected by build.mk whenever CONF_WITH_LEGACY_RSC_LOAD
- *  is off (CONF_WITH_PORTABLE_RSC_LOAD).
+ *  with rs_loadmem().
  *
  *  Copyright (C) 2004-2017 The EmuTOS development team
  *  This file is distributed under the GPL, version 2 or at your
@@ -14,19 +13,12 @@
 #include "portab.h"
 #include "obdefs.h"
 #include "rsdefs.h"
-#ifndef AES_RSC_BINDINGS
-#include "gemdos.h"
-#endif
 #include "gemrslib.h"
 #include "endian.h"
 #include "string.h"
 
 #include "rsload.h"
-#ifdef AES_RSC_BINDINGS
 #include AES_RSC_BINDINGS
-#else
-#define RSLOAD_COLOUR_ICONS CONF_WITH_COLOUR_ICONS
-#endif
 
 /* RSC records on disk are always big-endian and have these fixed sizes. */
 #define DISK_RSHDR_SIZE     36
@@ -93,9 +85,7 @@ struct native_rsc_layout {
     LONG userblk, trindex, frstr, frimg;
     LONG extension, cicon_table, ciconblks, cicons, raw, total;
     LONG nuserblk;
-#ifdef AES_RSC_BINDINGS
     LONG indirect;
-#endif
 };
 
 struct disk_cicon_info {
@@ -179,11 +169,7 @@ static BOOL disk_header(struct disk_rsc *disk, const void *base, LONG available)
 
 static LONG align_long(LONG value)
 {
-#ifdef AES_RSC_BINDINGS
     return (value + (LONG)sizeof(void *) - 1L) & ~((LONG)sizeof(void *) - 1L);
-#else
-    return (value + 3L) & ~3L;
-#endif
 }
 
 static BOOL layout_add(LONG *offset, LONG length)
@@ -394,14 +380,12 @@ static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon
     if (!layout_add(&offset, (LONG)hdr->rsh_nstring * sizeof(void *))) return FALSE;
     layout->frimg = align_long(offset);
     if (!layout_add(&offset, (LONG)hdr->rsh_nimages * sizeof(void *))) return FALSE;
-#ifdef AES_RSC_BINDINGS
     /* A native indirect spec can be wider than its four-byte disk slot.
      * Keep those pointers out of raw strings/bitmap data on wide hosts. */
     if (sizeof(OBSPEC) > sizeof(ULONG)) {
         layout->indirect = align_long(offset);
         if (!layout_add(&offset, (LONG)hdr->rsh_nobs * sizeof(OBSPEC))) return FALSE;
     }
-#endif
     layout->extension = align_long(offset);
     if (!layout_add(&offset, 3L * sizeof(LONG))) return FALSE;
     layout->cicon_table = align_long(offset);
@@ -417,23 +401,6 @@ static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon
 }
 
 
-#if CONF_WITH_COLOUR_ICONS && !defined(X32_USERLAND) && !defined(AES_RSC_BINDINGS)
-static void transform_cicons(RSHDR *hdr)
-{
-    CICONBLK **ciconblkptr, **p;
-    LONG num_ciconblks;
-
-    /* find the CICONBLK ptr table & count the CICONBLKs */
-    ciconblkptr = get_ciconblkptr(hdr);
-    if (!ciconblkptr)   /* yes, we have no CICONBLKs */
-        return;
-
-    for (num_ciconblks = 0, p = ciconblkptr; *p != (CICONBLK *)-1L; p++)
-        num_ciconblks++;
-
-    transform_all_cicons(num_ciconblks, ciconblkptr);
-}
-#endif
 
 
 void fix_objects(AES_RESOURCE_PARAM0)
@@ -441,9 +408,6 @@ void fix_objects(AES_RESOURCE_PARAM0)
     WORD ii;
     WORD obtype;
     OBJECT *obj;
-#if RSLOAD_COLOUR_ICONS && !defined(AES_RSC_BINDINGS)
-    OBSPEC *spec;
-#endif
 
     for (ii = 0; ii < rs_hdr->rsh_nobs; ii++)
     {
@@ -453,10 +417,6 @@ void fix_objects(AES_RESOURCE_PARAM0)
         switch (obtype)
         {
         case G_CICON:
-#if RSLOAD_COLOUR_ICONS && !defined(AES_RSC_BINDINGS)
-            spec = (obj->ob_flags & INDIRECT) ? obj->ob_spec.indirect : &obj->ob_spec;
-            spec->ciconblk = get_ciconblkptr(rs_hdr)[spec->index];
-#endif
             break;
         case G_BOX:
         case G_IBOX:
@@ -673,14 +633,12 @@ static BOOL decode_object_spec(OBSPEC *native, UWORD type, ULONG spec,
             return FALSE;
         native->free_string = native_disk_ptr(image, layout, disk, spec);
         return native->free_string != NULL;
-#ifdef AES_RSC_BINDINGS
     case G_CICON:
         /* Resolve from the immutable disk index, never from a shared slot
          * which another object may already have converted to a pointer.
          * layout_ordinary() has checked every colour-icon index. */
         native->ciconblk = ((CICONBLK **)(image + layout->cicon_table))[spec];
         return TRUE;
-#endif
     case G_USERDEF:
         native->userblk = native_userblk_ptr(image, layout, disk, spec);
         return native->userblk != NULL;
@@ -705,9 +663,7 @@ static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct 
     void **frimg;
     ULONG spec;
     LONG i, off, words, bytes;
-#ifdef AES_RSC_BINDINGS
     LONG j;
-#endif
     USERBLK *userblk;
 
     if (!scan_disk_cicons(disk, &cicons) || !layout_ordinary(disk, &cicons, &layout))
@@ -832,7 +788,6 @@ static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct 
         if (obj->ob_flags & INDIRECT)
         {
             if ((spec & 3L) || !disk_range(disk, spec, 4L)) goto fail;
-#ifdef AES_RSC_BINDINGS
             if (sizeof(OBSPEC) > sizeof(ULONG)) {
                 obj->ob_spec.indirect = (OBSPEC *)(image + layout.indirect + i*sizeof(OBSPEC));
                 /* Preserve aliases of the same disk slot, not just its value. */
@@ -846,7 +801,6 @@ static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct 
                     }
                 }
             } else
-#endif
                 obj->ob_spec.indirect = (OBSPEC *)(image + layout.raw + spec);
             if (!decode_object_spec(obj->ob_spec.indirect, obj->ob_type,
                                     disk_ulong(disk, spec), image, &layout, disk)) goto fail;
@@ -872,9 +826,6 @@ static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct 
         frimg[i] = native_bitblk_ptr(image, &layout, disk, spec);
         if (!frimg[i]) goto fail;
     }
-#if CONF_WITH_COLOUR_ICONS && !defined(X32_USERLAND) && !defined(AES_RSC_BINDINGS)
-    transform_cicons(hdr);
-#endif
     pglobal->ap_rscmem = hdr;
     pglobal->ap_rsclen = layout.total;
     pglobal->ap_ptree = trees;

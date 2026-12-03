@@ -340,7 +340,7 @@ only that configuration compiles (the same source, the same preprocessing).
     virt-arm-tc32               1        true colour 32 bit screen; keep
   x86-64 (also: boot test, x32 VDI contract)
     pc-x86_64, -vdi, -aes, -callbacks, -accessories, -accessories-340,
-    -desktop, -desktop-tests, -desktop-tests-340, -desktop-tests-builtin-cli
+    -desktop, -desktop-tests, -desktop-tests-340
                                3 .. 27   each boots or runs something of its
                                          own; keep all
 

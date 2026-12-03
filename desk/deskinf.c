@@ -334,7 +334,7 @@ WORD dr_code(PARMBLK *pparms)
 {
     GRECT oc;
     WORD  state;
-#if CONF_WITH_LIBAES_DESK && CONF_WITH_X32_DESKTOP_TEST
+#if CONF_WITH_X32_DESKTOP_TEST
     const char *test_name = ((FNODE *)(uintptr_t)pparms->pb_parm)->f_name;
     const char *test_kind = NULL;
     if (!strcmp(test_name,"APPTEST.PRG")) test_kind = "program";

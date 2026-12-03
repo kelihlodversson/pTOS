@@ -31,7 +31,6 @@ static int desktop_run(PD *basepage)
     return 0;
 }
 
-#if CONF_WITH_DYNAMIC_DESK
 #include "../../lib/ldso/client/ptos.h"
 int main(int argc, char **argv, char **envp);
 int main(int argc, char **argv, char **envp)
@@ -39,16 +38,6 @@ int main(int argc, char **argv, char **envp)
     (void)argc; (void)argv; (void)envp;
     return desktop_run((PD *)(uintptr_t)ptos_basepage);
 }
-#else
-void desk_user_start(PD *basepage, long entry_type) NORETURN;
-void desk_user_start(PD *basepage, long entry_type)
-{
-    (void)entry_type;
-    desktop_run(basepage);
-    Pterm0();
-    for (;;) ;
-}
-#endif
 
 /* Every supported variadic call has an explicit arity. Unused registers
  * are always zero, including the no-argument calls. */

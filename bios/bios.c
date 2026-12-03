@@ -55,7 +55,6 @@
 #include "country.h"
 #include "nls.h"
 #include "biosmem.h"
-#include "../aes/aesstub.h"
 #if CONF_WITH_NATIVE_ABI
 #include "biosargs.h"
 #endif
@@ -91,9 +90,6 @@ extern void x86_64_memtest_run(void);
 #include "tosvars.h"
 #include "amiga.h"
 #include "lisa.h"
-#if CONF_WITH_CLI
-#include "../cli/clistub.h"
-#endif
 #ifdef MACHINE_RPI
 #include "raspi_int.h"
 #endif
@@ -152,22 +148,6 @@ void stonx_kprintf_init(void);      /* defined in kprintasm.S */
 
 #if CONF_WITH_CARTRIDGE
 extern void run_cartridge_applications(WORD typebit); /* found in startup.S */
-#endif
-
-#if CONF_WITH_CLI && CONF_EXTERNAL_CLI
-static void start_external_cli(char *env);
-#elif CONF_WITH_CLI
-#if CONF_WITH_USER_ASPACE
-#include "progimage.h"
-#if !CONF_WITH_ELF_LOADER
-extern BOOL kproc_set_image(PD *pd, const PROG_IMAGE *image);
-#endif
-void start_builtin_cli(char *env);
-extern void set_owner(void *addr, PD *p);           /* bdos/mem.c */
-extern void proc_free_owned(PD *p);               /* bdos/proc.c */
-#else
-extern void coma_start(void) NORETURN;  /* found in cli/cmdasm.S */
-#endif
 #endif
 
 #if CONF_WITH_ALT_RAM
@@ -333,7 +313,7 @@ static void vecs_init(void)
 
 extern PFVOID vbl_list[8]; /* Default array for vblqueue */
 
-#if (CONF_WITH_CLI && CONF_EXTERNAL_CLI) || (CONF_WITH_CUIS && CONF_EXTERNAL_DESK)
+#if CONF_WITH_CLI || (CONF_WITH_CUIS && CONF_EXTERNAL_DESK)
 /*
  * The shell of an image without the AES is a program, loaded from the root
  * directory of the boot drive like any other: EmuCON (cli/Makefile), or the
@@ -351,7 +331,7 @@ static LONG try_shell(const char *path, void *env)
 }
 #endif
 
-#if CONF_WITH_CLI && CONF_EXTERNAL_CLI
+#if CONF_WITH_CLI
 static void start_external_cli(char *env)
 {
     char path[SHELL_PATH_SIZE], drives[12];
@@ -361,57 +341,15 @@ static void start_external_cli(char *env)
     if (rc == EFILNF || rc == EPTHNF)
     {
         shell_drives(drives);
-        kcprintf("EmuCON: this system has no built-in shell, and none was found in the root directory of %s (", drives);
+        kcprintf("EmuCON: no shell found in the root directory of %s. Tried:\n", drives);
         for (n = shell_names_cli; *n; n++)
-            kcprintf("%s%s", n == shell_names_cli ? "" : ", ", *n);
-        kcprintf(")\n");
+            kcprintf("  %s\n", *n);
     }
     else if (rc < 0)
         kcprintf("EmuCON: cannot start %s (error %ld)\n", path, (long)rc);
 }
 #endif
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_CLI && !CONF_EXTERNAL_CLI
-/* Start the embedded x32 console without a boot-volume dependency. */
-void start_builtin_cli(char *env)
-{
-    PD *pd;
-    long rc;
-#if CONF_WITH_ELF_LOADER
-    const char *const argv[] = { "EMUCON.TOS" };
-    const DL_START_VECTORS vectors = {
-        .argv = argv, .argc = ARRAY_SIZE(argv),
-        .envp = boot_env, .envc = ARRAY_SIZE(boot_env)
-    };
-#endif
-
-    pd = (PD *)Pexec(PE_KERNEL_TAG|PE_BASEPAGEFLAGS, (char *)PF_STANDARD, "", env);
-    if ((long)pd <= 0 && (long)pd >= -256) {
-        kcprintf("EmuCON: cannot create its basepage (%ld)\n", (long)pd);
-        return;
-    }
-#if CONF_WITH_ELF_LOADER
-    rc = kproc_set_embedded_elf(pd, emucon_image(), argv[0], &vectors);
-#else
-    rc = kproc_set_image(pd, emucon_image()) ? E_OK : EPLFMT;
-#endif
-    if (rc == E_OK) {
-        pd->p_tlen = pd->p_dlen = pd->p_blen = 0;
-        kcprintf("EmuCON: starting the x32 image in ring 3\n");
-        rc = Pexec(PE_KERNEL_TAG|PE_GOTHENFREE, "", (char *)pd, env);
-    }
-    if (rc < 0)
-        kcprintf("EmuCON: cannot start (%ld)\n", rc);
-    if (rc < 0) {
-        /* a basepage that was never launched (or whose launch was refused)
-         * stays with the launcher: release it, its environment and its
-         * KPROC record */
-        set_owner(pd, pd);
-        set_owner(USERPTR_TO_PTR(pd->p_env), pd);
-        proc_free_owned(pd);
-    }
-}
-#endif
 
 /*
  * Initialize the BIOS
@@ -809,17 +747,8 @@ static void bios_init(void)
     nls_set_lang(get_lang_name());
 #endif
 
-    /* set start of user interface */
-#if CONF_WITH_AES
-    exec_os = ui_start;
-#elif CONF_WITH_CLI && !CONF_WITH_USER_ASPACE && !CONF_EXTERNAL_CLI
-    exec_os = coma_start;
-#else
-    /* Without the AES and with per-process address spaces, EmuCON is a
-     * program run in its own address space by start_builtin_cli() below, not
-     * an entry point in this image */
+    /* External programs have no ROM entry point. */
     exec_os = NULL;
-#endif
 
     KDEBUG(("osinit_before_xmaddalt()\n"));
     osinit_before_xmaddalt();   /* initialize BDOS (part 1) */
@@ -1172,24 +1101,7 @@ static void autoexec(void)
     if(!blkdev_avail(bootdev))          /* check, if bootdev available */
         return;
 
-#if ARCH_M68K && !CONF_WITH_XFS && !CONF_WITH_USER_ASPACE && !CONF_WITH_KCALL
-    {
-        char path[6 + LEN_ZFNAME] = "\\AUTO\\";
-        char *name = path + 6;
-        LONG handle = Dopendir("\\AUTO", 1);
-
-        if (handle >= 0) {
-            while (Dreaddir(LEN_ZFNAME, handle, name) == E_OK) {
-                LONG attr = Fattrib(path, 0, 0);
-                if (attr >= 0 && !(attr & (FA_VOL | FA_SUBDIR)))
-                    run_auto_program(path, name);
-            }
-            Dclosedir(handle);
-        }
-    }
-#else
     directory_visit_files("\\AUTO", run_auto_program);
-#endif
 }
 
 #if CONF_WITH_SHUTDOWN
@@ -1307,16 +1219,7 @@ void biosmain(void)
 
 #if CONF_WITH_CLI
     if (bootflags & BOOTFLAG_EARLY_CLI) {   /* run an early console */
-#if CONF_EXTERNAL_CLI
         start_external_cli(default_env);
-#elif CONF_WITH_USER_ASPACE
-        start_builtin_cli(default_env);
-#else
-        PD *pd = (PD *) trap1_pexec(PE_KERNEL_TAG|PE_BASEPAGEFLAGS, (char*)PF_STANDARD, "", default_env);
-        pd->p_tbase = PTR_TO_USERPTR_UNCHECKED((UBYTE *) coma_start);
-        pd->p_tlen = pd->p_dlen = pd->p_blen = 0;
-        Pexec(PE_KERNEL_TAG|PE_GOTHENFREE, "", (char *)pd, default_env);
-#endif
     }
 #endif
 
@@ -1335,45 +1238,17 @@ void biosmain(void)
          */
         boot_exec(PE_LOADGO, "COMMAND.PRG", 0);
     }
-#if CONF_WITH_CUIS && CONF_EXTERNAL_DESK
-    else if (CONF_WITH_CUIS && CONF_EXTERNAL_DESK) {
+#if CONF_EXTERNAL_DESK || CONF_WITH_CLI
+    else {
+#if CONF_EXTERNAL_DESK
         char path[SHELL_PATH_SIZE];
         LONG result = shell_start(shell_names_desk, try_shell, default_env, path);
         if (result < 0)
             kcprintf("Desktop: cannot start (error %ld)\n", (long)result);
-#if CONF_WITH_CLI && CONF_EXTERNAL_CLI
+#endif
+#if CONF_WITH_CLI
         start_external_cli(default_env);
-#elif CONF_WITH_CLI
-        start_builtin_cli(default_env);
 #endif
-    }
-#endif
-    else if (exec_os) {
-        /*
-         * start the default (ROM) shell
-         * like Atari TOS, we pass the default environment
-         */
-        PD *pd;
-        pd = (PD *) Pexec(PE_KERNEL_TAG|PE_BASEPAGEFLAGS, (char *)PF_STANDARD, "", default_env);
-#if ARCH_X86_64
-        {
-            extern void mark_kernel_code_pd(PD *pd);
-            mark_kernel_code_pd(pd);
-        }
-#endif
-        pd->p_tbase = PTR_TO_USERPTR_UNCHECKED((UBYTE *) exec_os);
-        pd->p_tlen = pd->p_dlen = pd->p_blen = 0;
-        Pexec(PE_KERNEL_TAG|PE_GO, "", (char *)pd, default_env);
-    }
-#if CONF_WITH_CLI && CONF_EXTERNAL_CLI
-    else {
-        /* the default shell of an image without the AES: the program */
-        start_external_cli(default_env);
-    }
-#elif CONF_WITH_USER_ASPACE && CONF_WITH_CLI
-    else {
-        /* the default shell of an x86-64 image without the AES */
-        start_builtin_cli(default_env);
     }
 #endif
 

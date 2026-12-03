@@ -5,9 +5,7 @@
 # its own; there is no desktop yet.  Amiberry: tools/run-amiberry.py --cpu 68030.
 MACHINE_AMIGA=y
 CONF_AMIGA_HIGHER_HALF=y
-CONF_WITH_AES=n
 CONF_WITH_ELF_LOADER=y
-CONF_EXTERNAL_CLI=y
 CONF_WITH_PROCESS_ASPACES=y
 CONF_WITH_MMAP=y
 CONF_WITH_ELF_SHARED=y

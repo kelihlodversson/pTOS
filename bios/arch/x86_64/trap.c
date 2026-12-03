@@ -53,17 +53,6 @@ static ULONG x86_64_flopfmt_buffer_size(LONG spt)
     return 0;
 }
 
-/*
- * GSX_ENTRY()/VDIPB (vdi_entry.o) are unconditional: bios/build.mk's own
- * VDI obj-y list has no CONF_WITH_* guard, matching every other arch (an
- * m68k/ARM trap#2 always reaches a VDI call unless it's one of AES's own
- * two meta-opcodes below). super()/AESPB (aes/gemsuper.c) exist only
- * #if CONF_WITH_AES, so gemsuper.h is included unconditionally (it is a
- * tiny standalone struct definition, safe to see either way) but super()
- * itself is only called under that same guard below -- the same relative-
- * include depth aes/arch/arm/gemdosifc.c already uses for its own
- * bios/ header includes from three levels down.
- */
 #include "../../../vdi/vdi_defs.h"
 #include "../../../vdi/vdi_gdos.h"
 

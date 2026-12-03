@@ -101,6 +101,29 @@ static ULONG ticks_per_hz;
 
 #if !defined(TARGET_RPI4)
 
+#define TIMER3_MATCH (1UL << 3)
+
+static void arm_system_tick(ULONG deadline)
+{
+    ULONG now, remaining;
+
+    /* Acknowledge the old match first. A match for the new deadline must
+     * remain pending even if it fires before we leave this handler. */
+    ARM_SYSTIMER.control = TIMER3_MATCH;
+    for (;;) {
+        ARM_SYSTIMER.compare[3] = deadline;
+        now = ARM_SYSTIMER.count_lo;
+        remaining = deadline - now;
+        if ((remaining && remaining <= CLOCKHZ / HZ)
+            || (ARM_SYSTIMER.control & TIMER3_MATCH))
+            return;
+
+        /* We programmed an elapsed deadline. Rebase a tick from now;
+         * unsigned subtraction also handles the 32-bit counter rollover. */
+        deadline = now + CLOCKHZ / HZ;
+    }
+}
+
 static PFVOID raspi_irq_handlers[IRQ_LINES];
 
 static inline void enable_irq(int num)
@@ -146,8 +169,6 @@ void raspi_timer3_handler(void)
 #if defined(TARGET_RPI4)
     ULONG cntp_cval_low, cntp_cval_high;
     UQUAD cntp_cval;
-#else
-    ULONG compare;
 #endif
 
 #if CONF_SERIAL_CONSOLE && CONF_WITH_RASPI_UART0
@@ -164,15 +185,7 @@ void raspi_timer3_handler(void)
                                                 "r" (cntp_cval >> 32));
 #else
     peripheral_begin();
-    compare = ARM_SYSTIMER.compare[3] + CLOCKHZ / HZ;
-    ARM_SYSTIMER.compare[3] = compare;
-
-    if (compare < ARM_SYSTIMER.count_lo)
-    {
-        compare = ARM_SYSTIMER.count_lo + CLOCKHZ / HZ;
-        ARM_SYSTIMER.compare[3] = compare;
-    }
-    ARM_SYSTIMER.control = (1 << 3);
+    arm_system_tick(ARM_SYSTIMER.compare[3] + CLOCKHZ / HZ);
     peripheral_end();
 #endif
 }
@@ -248,9 +261,9 @@ void raspi_init_system_timer(void)
     }
 #endif
 
-    ARM_SYSTIMER.count_lo = (ULONG) -(30 * CLOCKHZ);
-    ARM_SYSTIMER.compare[3] = ARM_SYSTIMER.count_lo + CLOCKHZ / HZ;
-    // peripheral_end();
+    peripheral_begin();
+    arm_system_tick(ARM_SYSTIMER.count_lo + CLOCKHZ / HZ);
+    peripheral_end();
 
     // Set up timer 3 interrupt to emulate the ST 200Hz timer
     raspi_connect_irq (raspi_board.timer_irq, raspi_timer3_handler);

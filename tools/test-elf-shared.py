@@ -1420,7 +1420,7 @@ class Metadata(unittest.TestCase):
         rc, _ = self.relocate(obj, memory, objects=scope, ranges=[(0, 4)], backend=backend)
         self.assertNotEqual(rc, 0)
 
-    def test_dynamic_consumers_keep_embedded_console_static(self):
+    def test_dynamic_consumers_follow_shell_and_desktop_selections(self):
         import kconfiglib
         old_cwd = Path.cwd()
         old_prefix = os.environ.get("CONFIG_")
@@ -1429,13 +1429,13 @@ class Metadata(unittest.TestCase):
             os.environ["CONFIG_"] = ""
             config = kconfiglib.Kconfig(warn=False)
             config.load_config("configs/pc-x86_64-desktop-tests_defconfig")
-            for name in ("CONF_WITH_DYNAMIC_CLI", "CONF_WITH_DYNAMIC_DESK"):
+            for name in ("CONF_WITH_DYNAMIC_CLI", "CONF_EXTERNAL_DESK"):
                 self.assertEqual(config.syms[name].tri_value, 2)
-            config.syms["CONF_EXTERNAL_CLI"].set_value(0)
+            config.syms["CONF_WITH_CLI"].set_value(0)
             self.assertEqual(config.syms["CONF_WITH_DYNAMIC_CLI"].tri_value, 0)
-            self.assertEqual(config.syms["CONF_WITH_DYNAMIC_DESK"].tri_value, 2)
+            self.assertEqual(config.syms["CONF_EXTERNAL_DESK"].tri_value, 2)
             config.syms["CONF_EXTERNAL_DESK"].set_value(0)
-            self.assertEqual(config.syms["CONF_WITH_DYNAMIC_DESK"].tri_value, 0)
+            self.assertEqual(config.syms["CONF_EXTERNAL_DESK"].tri_value, 0)
         finally:
             os.chdir(old_cwd)
             if old_prefix is None:

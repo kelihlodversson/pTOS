@@ -38,7 +38,6 @@ WORD argc, n, rc;
         rc = get_next_arg(&p,&temp);
         switch(rc) {
         case ARG_NORMAL:
-#ifdef STANDALONE_CONSOLE
             /*
              * we wish to avoid Atari TOS mapping drive B to drive A when
              * we are running as a standalone console on a 1-floppy system.
@@ -52,7 +51,6 @@ WORD argc, n, rc;
             if (!CLI_VECTOR_EXEC && (nflops_copy == 1) && (temp[1] == DRIVESEP) && ((temp[0]|0x20) == 'b'))
                 if (!argc || !strequal(argv[0],"echo"))
                     temp[0] = '9';
-#endif
             if (redir_addr && (temp > redir_addr)) {
                 strcpy(redir_name,temp);
                 redir_addr = NULL;

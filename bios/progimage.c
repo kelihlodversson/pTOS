@@ -5,9 +5,7 @@
  * See include/progimage.h for the contract.  The ELF loader (bdos/elfld.c)
  * builds a layout from a file, preserving its link address where possible, and
  * kproc_set_loaded_image() maps it with layout_load(); the rules it must
- * satisfy are checked here.  There is no program embedded in the kernel on
- * these configurations (EmuCON is a program, CONF_EXTERNAL_CLI), so
- * image_layout() and the functions built on it refuse everything.
+ * satisfy are checked here.
  *
  * (The x86-64 kernel has its own, bios/machine/pc-x86_64/x32image.c: found
  * first through vpath.)

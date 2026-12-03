@@ -101,7 +101,8 @@ if os.environ.get('PRG_ONLY_EXEC') == '1':
     config.syms['CONF_WITH_ELF_LOADER'].set_value(0)
     for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_ELF_SHARED'):
         assert config.syms[name].str_value == 'n', name
-    for name in ('CONF_WITH_PRG_LOADER', 'CONF_WITH_EXEC_REPLACE', 'CONF_WITH_FORK'):
+    config.syms['CONF_WITH_CLI'].set_value(2)
+    for name in ('CONF_WITH_PRG_LOADER', 'CONF_WITH_CLI', 'CONF_WITH_EXEC_REPLACE', 'CONF_WITH_FORK'):
         assert config.syms[name].str_value == 'y', name
 if os.environ.get('EXEC_REPLACEMENT_TEST') == '1':
     config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].set_value(2)
@@ -157,6 +158,7 @@ if [ "$traditional_fat" = true ]; then
 fi
 make $make_args 2>&1 | tee -a build.log
 tools/check-build-warnings.sh build.log
+tools/check-kernel-apps.sh
 if [ "${IRQ_RESTART_TEST:-0}" = 1 ]; then
     grep -qx '#define CONF_WITH_IRQ_RESTART_TEST 1' obj/autoconf.h
     if grep -qx '#define CONF_WITH_PREEMPTION 1' obj/autoconf.h; then

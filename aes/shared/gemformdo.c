@@ -5,32 +5,7 @@
 #include "emutos.h"
 #include "obdefs.h"
 #include "gemformkey.h"
-#ifdef AES_MODAL_BINDINGS
 #include AES_MODAL_BINDINGS
-#else
-#include "struct.h"
-#include "aesdefs.h"
-#include "aesext.h"
-#include "gemlib.h"
-#include "gemfmlib.h"
-#include "gemoblib.h"
-#include "gemobed.h"
-#include "gemevlib.h"
-#include "geminput.h"
-#include "gemgraf.h"
-#include "biosbind.h"
-#define FM_DO_ENTER() (fm_own(TRUE), TRUE)
-#define FM_DO_LEAVE() fm_own(FALSE)
-#define FM_DO_FLUSH() fq()
-#define FM_DO_CLIP() gsx_sclip(&gl_rfull)
-#define FM_DO_BELL() Bconout(2,0x07)
-#define FM_DO_OK() TRUE
-#if CONF_WITH_MENU_EXTENSION
-#define FM_DO_WAIT(rets) ev_multi(MU_KEYBD|MU_BUTTON,NULL,NULL,NULL,0L,0x0002ff01L,NULL,rets)
-#else
-#define FM_DO_WAIT(rets) ev_multi(MU_KEYBD|MU_BUTTON,NULL,NULL,0L,0x0002ff01L,NULL,rets)
-#endif
-#endif
 
 static WORD fm_inifld(OBJECT *tree, WORD start_fld)
 {

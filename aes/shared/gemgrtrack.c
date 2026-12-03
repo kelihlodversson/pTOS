@@ -15,16 +15,7 @@
 #include "gemwatch.h"
 #include "rectfunc.h"
 #include "intmath.h"
-#ifdef AES_GRTRACK_BINDINGS
 #include AES_GRTRACK_BINDINGS
-#else
-#include "struct.h"
-#include "geminput.h"
-#include "gemwmlib.h"
-#include "aesvars.h"
-#include "asm.h"
-#define GRTRACK_3D CONF_WITH_3D_OBJECTS
-#endif
 
 static void gr_clamp(AES_RENDER_PARAM WORD xorigin, WORD yorigin, WORD wmin, WORD hmin,
                      WORD *pneww, WORD *pnewh)

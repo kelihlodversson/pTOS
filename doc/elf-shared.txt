@@ -642,8 +642,8 @@ Standalone x32 consumers
 ------------------------
 
 With CONF_WITH_ELF_SHARED enabled, the external EmuCON console and external
-EmuDesk desktop use dyncrt.o and libptos.so. Their hidden Kconfig selections
-are CONF_WITH_DYNAMIC_CLI and CONF_WITH_DYNAMIC_DESK. Each executable has
+EmuDesk desktop use dyncrt.o and libptos.so. The console uses CONF_WITH_DYNAMIC_CLI.
+The external desktop always links libaes.so. Each executable has
 PT_INTERP /GEMSYS/LIB/X32/LD.SO and DT_NEEDED libptos.so. Startup obtains the
 basepage from AT_PTOS_BASEPAGE through the shared client initializer before
 application constructors/main run. Normal main return uses the shared exit

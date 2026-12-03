@@ -34,9 +34,6 @@
 #if CONF_WITH_X32_VDI && CONF_WITH_USER_CALLBACKS
 #include "vdi_service.h"
 #endif
-#if CONF_WITH_AES
-#include "../aes/aesstub.h"
-#endif
 
 #ifdef MACHINE_RPI
 #   include "raspi_mouse.h"
@@ -61,7 +58,6 @@ void (*user_wheel)(WORD wheel_number, WORD wheel_amount);   /* user mouse wheel 
 void (*old_statvec)(UBYTE *); /* original IKBD status packet routine */
 #endif
 
-#if !CONF_WITH_AES
 /* Default Mouse Cursor Definition */
 static const MFORM arrow_mform = {
     1, 0, 1, 0, 1,
@@ -105,7 +101,6 @@ static const MFORM arrow_mform = {
     }
 };
 #define default_mform() &arrow_mform
-#endif
 
 
 

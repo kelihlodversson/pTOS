@@ -6,9 +6,7 @@ CUIS setup or a userspace AES server. The native `mt_*` interface takes
 `AESGLOBAL *`. Initialize submodules before building; pTOS builds the static
 `obj/gemlib/libgem.a` bindings automatically. External clients link that archive
 before `-laes`. `include/gem.h` forwards to GEMlib; `include/libaes.h` declares
-only the implementation API. The traditional trap backend remains separate. The earlier typed x32 kernel AES service and its
-client ABI have been retired; classic kernel AES remains for single-address-
-space systems.
+only the implementation API. On pTOS, GEMlib calls userspace libaes over CUIS.
 
 `available` means the named classic operation is implemented, within the
 documented resource/queue limits. `partial` identifies selectors or extensions
@@ -209,18 +207,15 @@ integration test from host fixtures that supply distinct mock sessions.
 
 ## Boot/configuration audit
 
-Kconfig excludes kernel AES whenever CUIS or per-process address spaces are
-selected. The external x32 desktop uses shared libaes and native VDI. ARM and
-m68k retain the traditional kernel AES on single-address-space configurations;
-backends without external libaes must retain a usable non-GUI path.
+The x32 desktop links userspace libaes and uses native VDI. The ARM and
+m68k releases start external EmuCON while the libaes port is tracked in #898.
 
 Configuration | Current path | Validation
 --- | --- | ---
-x32, AES=n, LIBAES=n | Native CLI; no GUI library | `configs/pc-x86_64_defconfig`, x86 boot CI
-x32, AES=n, LIBAES=y, EXTERNAL_DESK=n | Shared GEM applications over CUIS | `tests/cuis/gem.c`, combined boot CI
-x32, AES=n, LIBAES=y, EXTERNAL_DESK=y | Resident shared desktop, no kernel AES | `configs/pc-x86_64-desktop_defconfig`, `tests/x32_desktop/run.py`
-ARM/m68k, USER_ASPACE=n | Traditional kernel AES/trap/desktop | Native builds and ARM/m68k regression CI
-ARM/m68k, USER_ASPACE=y | Kernel AES unavailable; external libaes is not yet ported | Architecture follow-ups and CLI configuration checks
+x32 CLI | External ELF EmuCON | `configs/pc-x86_64_defconfig`, x86 boot CI
+x32 with libaes | Shared GEM applications over CUIS | `tests/cuis/gem.c`, combined boot CI
+x32 external desktop | Resident desktop, accessories and applications | `tests/x32_desktop/run.py`
+ARM/m68k MMU | External ELF EmuCON | Architecture boot and regression CI
 
 RCS integration is merged in kelihlodversson/rcs#40, with libcmini#24 fixing
 x32 cookie lookup. Its GUI test uses normal GEMlib headers and the shared CRT,
@@ -254,9 +249,8 @@ parameters and normal/fault cleanup.
 5. External desktop/resources/options are independent of kernel AES (#878).
    Transitional libaes helpers are private (#880). The typed x32 kernel AES
    service, its clients and its snapshot validation are retired in #882.
-6. Kconfig enforces CUIS/kernel-AES exclusion and disallows kernel AES with
-   USER_ASPACE. Preserve usable non-GUI configurations for backends without
-   external libaes.
+6. Kernel AES was removed. All retained platforms can boot external EmuCON
+   from disk or run headless.
 7. Complete the full desktop, standard GEM/RCS, malformed-input, fault/cleanup,
    CLI/fallback, architecture and release acceptance matrix, and integrate
    current master before the epic is ready for review.

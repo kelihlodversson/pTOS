@@ -8,17 +8,15 @@
 #
 
 menu "EmuDesk desktop"
-	depends on CONF_WITH_AES || CONF_WITH_LIBAES
+	depends on CONF_WITH_LIBAES
 
 config CONF_WITH_WINDOW_ICONS
 	bool "Icons for files and folders"
-	default n if TARGET_192
 	default y
 
 config CONF_WITH_ALT_DESKTOP_GRAPHICS
 	bool "Alternate desktop graphic elements"
 	depends on CONF_WITH_EXTENDED_OBJECTS
-	default n if TARGET_192 || TARGET_256 || TARGET_512
 	default y
 	help
 	  Replace Atari-style desktop graphic elements with alternate
@@ -27,7 +25,6 @@ config CONF_WITH_ALT_DESKTOP_GRAPHICS
 
 config CONF_WITH_DESKTOP_SHORTCUTS
 	bool "Desktop shortcuts"
-	default n if TARGET_192
 	default y
 	help
 	  Allow files and folders to be installed on the desktop as
@@ -35,7 +32,6 @@ config CONF_WITH_DESKTOP_SHORTCUTS
 
 config CONF_WITH_BACKGROUNDS
 	bool "Configurable backgrounds"
-	default n if TARGET_192
 	default y
 	help
 	  Allow the background pattern and colour of the desktop and of the
@@ -43,17 +39,14 @@ config CONF_WITH_BACKGROUNDS
 
 config CONF_WITH_FILEMASK
 	bool "Configurable file mask"
-	default n if TARGET_192
 	default y
 
 config CONF_WITH_DESKTOP_CONFIG
 	bool "Desktop configuration dialog"
-	default n if TARGET_192
 	default y
 
 config CONF_WITH_READ_INF
 	bool "Read .INF file"
-	default n if TARGET_192
 	default y
 	help
 	  Allow the user to merge an EMUDESK.INF file into the running
@@ -62,7 +55,6 @@ config CONF_WITH_READ_INF
 
 config CONF_WITH_VIEWER_SUPPORT
 	bool "Default document viewer"
-	default n if TARGET_192 || TARGET_256 || TARGET_512
 	default y
 	help
 	  Allow an application to be marked as the default viewer (as on
@@ -72,17 +64,14 @@ config CONF_WITH_VIEWER_SUPPORT
 config CONF_WITH_FORMAT
 	bool "Floppy formatting"
 	depends on CONF_ATARI_HARDWARE
-	default n if TARGET_192 || MACHINE_ARANYM || MACHINE_FIREBEE
 	default y
 
 config CONF_WITH_SHOW_FILE
 	bool "Show a file by double-clicking on it"
-	default n if TARGET_192
 	default y
 
 config CONF_WITH_SEARCH
 	bool "'Search' desktop menu item"
-	default n if TARGET_192
 	default y
 	help
 	  Prompt for a search string, then search for matching files and
@@ -90,7 +79,6 @@ config CONF_WITH_SEARCH
 
 config CONF_WITH_SELECTALL
 	bool "'Select all items' desktop menu item"
-	default n if TARGET_192
 	default y
 	help
 	  Select all items in the currently-topped window, as on Atari TOS
@@ -99,14 +87,12 @@ config CONF_WITH_SELECTALL
 
 config CONF_WITH_BOTTOMTOTOP
 	bool "'Cycle windows' desktop menu item"
-	default n if TARGET_192
 	default y
 	help
 	  Top the bottom window, as on Atari TOS 2/3/4.
 
 config CONF_WITH_SIZE_TO_FIT
 	bool "'Size to fit' desktop menu item"
-	default n if TARGET_192 || TARGET_256
 	default y
 	help
 	  Control whether a window's width determines the number of columns
@@ -116,7 +102,6 @@ config CONF_WITH_SIZE_TO_FIT
 
 config CONF_WITH_PRINTER_ICON
 	bool "Printer icon"
-	default n if TARGET_192
 	default y
 	help
 	  Support a printer icon on the desktop: info/rename it like the
@@ -126,71 +111,15 @@ config CONF_WITH_PRINTER_ICON
 
 config CONF_WITH_EASTER_EGG
 	bool "EmuDesk easter egg"
-	default n if TARGET_192
 	default y
 
 config CONF_EXTERNAL_DESK
-	bool "Load EmuDesk from the boot drive instead of linking it in"
-	depends on CONF_WITH_AES || (CONF_WITH_LIBAES && CONF_WITH_X32_VDI)
-	depends on ((ARCH_ARM || ARCH_X86_64 || BUILD_TOOLCHAIN_ELF) && CONF_WITH_ELF_LOADER) || (ARCH_M68K && !BUILD_TOOLCHAIN_ELF && CONF_WITH_PRG_LOADER)
-	# x32 uses the typed AES/VDI client libraries. ARM and m68k still
-	# use trap #2, unavailable from their isolated user address spaces.
-	depends on !CONF_WITH_USER_ASPACE || ARCH_X86_64
-	depends on !ARCH_X86_64 || CONF_WITH_USER_CALLBACKS
+	bool "Start the external GEM desktop"
+	depends on CONF_WITH_LIBAES && CONF_WITH_X32_VDI && CONF_WITH_USER_CALLBACKS
 	select CONF_WITH_SSYSTEM
-	default y if TARGET_RPI_KERNEL || TARGET_VIRT_ARM_KERNEL || TARGET_VIRT_M68K_KERNEL
 	help
-	  Build the desktop as an ordinary program, emudesk.prg, and leave it
-	  out of the kernel image. With libaes, the BIOS starts it directly
-	  as the resident GUI. The legacy kernel AES starts it with Pexec()
-	  when it runs the desktop. Both load EMUDESK.PRG from the root of
-	  the boot drive and read EMUDESK.INF there. A missing desktop falls
-	  back to EmuCON.
-
-	  The program is made of the objects of desk/, the helpers of util/
-	  and a small runtime (desk/deskrt.c) that gets what the kernel's own
-	  desktop read from its variables -- the screen and character cell
-	  sizes, the boot flags, whether the resolution can change -- through
-	  the AES, the VDI and Ssystem(), which this option therefore turns on
-	  on m68k.  It has to be on the boot drive: "make test-dir", "make
-	  test-hd" and the Raspberry Pi archives put it there.
-
-	  Needs the loader of the program's format: ELF on ARM and with the
-	  bare m68k-elf toolchain (CONF_WITH_ELF_LOADER), PRG with the other
-	  m68k toolchains (ColdFire builds and links, but has not been run).
-	  x86-64 uses an x32 executable and the native VDI library. With
-	  CONF_WITH_LIBAES it uses shared libaes and runs without kernel AES.
-	  pc-x86_64-desktop_defconfig selects this configuration. ARM/m68k
-	  MMU kernels still need validated GEM entry points (see above).
-
-	  On by default for the images that are loaded into RAM from a disk
-	  (Raspberry Pi, virt-arm, virt-m68k).
-
-config CONF_WITH_VDI_CICON_TEST
-	bool "Embedded colour-icon rendering test"
-	depends on CONF_WITH_AES && CONF_WITH_COLOUR_ICONS && !CONF_WITH_LEGACY_RSC_LOAD
-	# it uses the AES resource loader and an embedded resource of the kernel
-	depends on !CONF_EXTERNAL_DESK
-	default n
-	help
-	  Test hook for issue #107: embeds a hand-built 'new format' RSC
-	  with a single G_CICON and draws it over the desktop background at
-	  boot, exercising gr_gicon() -> gr_colourblit() on both the packed
-	  truecolor (RPi) and the planar (Atari) paths.  For verification
-	  only -- do not enable in production images.
+	  Load EMUDESK.PRG or DESKTOP.PRG from the boot drive as an ELF
+	  application using libaes.so. If the desktop is missing, boot the
+	  external shell when it is configured.
 
 endmenu
-
-config CONF_WITH_DYNAMIC_DESK
-	bool
-	default y if CONF_WITH_ELF_SHARED && CONF_EXTERNAL_DESK && ARCH_X86_64
-	help
-	  Use the standard ELF dynamic CRT and libptos.so for the external
-	  desktop when standard shared libraries are enabled.
-
-config CONF_WITH_LIBAES_DESK
-	bool
-	default y if CONF_WITH_LIBAES && CONF_EXTERNAL_DESK
-	help
-	  Route the external desktop through standard userspace GEM bindings.
-	  The built-in desktop retains its legacy AES bindings during migration.

@@ -19,42 +19,7 @@
 #include "intmath.h"
 #include "miscutil.h"
 #include "asm.h"
-#ifdef AES_FSEL_BINDINGS
 #include AES_FSEL_BINDINGS
-#else
-#include "emutos.h"
-#include "struct.h"
-#include "obdefs.h"
-#include "tosvars.h"
-#include "aesdefs.h"
-#include "aesext.h"
-#include "gemlib.h"
-#include "gem_rsc.h"
-
-#include "gemdos.h"
-#include "gemoblib.h"
-#include "gemfmlib.h"
-#include "gemgsxif.h"
-#include "gemgrlib.h"
-#include "geminit.h"
-#include "gemfslib.h"
-#include "gemrslib.h"
-#include "optimize.h"
-#include "rectfunc.h"
-#include "gemerror.h"
-#include "gemobed.h"
-#include "string.h"
-#include "intmath.h"
-#include "asm.h"
-#include "miscutil.h"
-
-#define fs_open_dir(path) Dopendir(path, 1)
-#define fs_read_alias dos_read_alias
-#define fs_close_dir Dclosedir
-
-#define FSEL_3D CONF_WITH_3D_OBJECTS
-#define FSEL_OK() TRUE
-#endif
 
 #define NM_NAMES (F9NAME-F1NAME+1)
 #define NAME_OFFSET F1NAME
@@ -71,13 +36,6 @@
 #define MIN_NM_FILES 100L           /*  ... if memory is tight */
 
 
-#ifndef AES_FSEL_BINDINGS
-static GRECT gl_rfs;
-
-static char *ad_fsnames;    /* holds filenames in currently-displayed directory */
-static LONG *g_fslist;      /* offsets of filenames within ad_fsnames */
-static LONG nm_files;       /* total number of slots in g_fslist[] */
-#endif
 static const char gl_fsobj[4] = {FTITLE, FILEBOX, SCRLBAR, 0x0};
 
 
@@ -648,11 +606,7 @@ WORD fs_input(AES_FSEL_PARAM char *pipath, char *pisel, WORD *pbutton, char *pil
     /* static: the FTITLE object's te_ptext is pointed directly at mask
      * (see below) and that pointer can outlive this call, e.g. if the
      * resource tree is redrawn without another fs_input() call first */
-#ifdef AES_FSEL_BINDINGS
     BYTE *mask = aes_fsel->mask;
-#else
-    static BYTE mask[LEN_ZPATH+1];
-#endif
     OBJECT *obj;
     TEDINFO *tedinfo;
 

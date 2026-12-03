@@ -13,7 +13,6 @@
 
 void raspi_vcmem_init(void);
 
-#if CONF_WITH_HIGHER_HALF
 /*
  * The topmost megabyte of the RAM, below what the VideoCore keeps, belongs to
  * the MMU tables and the buffers the VideoCore writes to.  The start code
@@ -31,7 +30,6 @@ void raspi_vcmem_init(void);
 
 ULONG raspi_mmu_bootstrap(void);
 UBYTE *virt_pool_start(UBYTE *kernel_end);
-#endif
 
 UBYTE* raspi_get_coherent_buffer(int tag);
 #define COHERENT_TAG_MAILBOX 0

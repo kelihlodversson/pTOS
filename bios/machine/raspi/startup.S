@@ -31,18 +31,14 @@
 #endif
 #define EARLY_UART0_DR               (EARLY_UART0_BASE + 0x00)
 #define EARLY_UART0_FR               (EARLY_UART0_BASE + 0x18)
-#if CONF_WITH_HIGHER_HALF
 #define EARLY_UART0_VBASE            (RASPI_IO_BASE + 0x201000)
 #define EARLY_UART0_VDR              (EARLY_UART0_VBASE + 0x00)
 #define EARLY_UART0_VFR              (EARLY_UART0_VBASE + 0x18)
 #endif
-#endif
 
-#if CONF_WITH_HIGHER_HALF
 /* where the stack is until the MMU is on: the RAM below the kernel, which the
  * firmware loads at 0x8000 (raspi_mmu_boot.c has the mailbox buffer above) */
 #define EARLY_STACK                  0x7000
-#endif
 // ==== Definitions ==========================================================
 
         .globl  C_SYM(os_entry)
@@ -56,12 +52,10 @@
 
         // BIOS C part
         .extern C_SYM(biosmain)     // BIOS C entry point
-#if CONF_WITH_HIGHER_HALF
         .extern C_SYM(raspi_mmu_bootstrap) // build the tables, switch the MMU on
         .extern C_SYM(phystop)
         .extern __bss
         .extern __ebss
-#endif
 
         // Overall memory map
         .extern __endvdibss   // end of VDI BSS
@@ -117,11 +111,7 @@ os_end:
 os_res1:
     .word   C_SYM(main)       // os_res1, reserved
 C_SYM(os_magic):
-#if CONF_WITH_AES
-    .word   C_SYM(ui_mupb)    // os_magic, pointer to GEM's MUPB
-#else
     .word   0           // os_magic, pointer to GEM's MUPB
-#endif
 C_SYM(os_date):
     .word   OS_DATE     // os_date, Date of system build
 C_SYM(os_conf):               // Flag for PAL version + country
@@ -147,7 +137,6 @@ os_dummy:
  *
  */
 
-#if CONF_WITH_HIGHER_HALF
 /*
  * The kernel is linked in the physical-memory window (RASPI_WINDOW_VBASE and
  * up) and the firmware loads it at 0x8000, with the MMU off.  So this runs
@@ -357,13 +346,11 @@ raspi_post_mmu:
      */
     ldr r0, =C_SYM(phystop)
     sub r1, r6, #0x100000
-#if CONF_WITH_PROCESS_ASPACES
     mov r2, r1                      /* the table the MMU was switched on with: a reset needs it back */
     add r2, r2, #0x4000             /* (behind the 16 KiB of the kernel half) */
     ldr r3, =C_SYM(boot_ttbr0)
     str r2, [r3]
     add r1, r1, #RASPI_WINDOW_VBASE /* phystop is in the window: the memory of the kernel is all there is */
-#endif
     str r1, [r0]
     /*
      * The boot loader's pointer (ATAGs, or the device tree) is a physical
@@ -389,160 +376,6 @@ raspi_post_mmu:
  */
     b     C_SYM(biosmain)
 
-#else
-.extern C_SYM(raspi_screen_init)
-.extern C_SYM(raspi_screen_debug)
-.balign 4
-C_SYM(main):
-
-    /*
-     * The boot loader hands us r0 = 0, r1 = the ARM Linux machine type and
-     * r2 = the address of the ATAG list, or of a flattened device tree when
-     * the firmware built one.  bios/bootargs.c reads this to recognize a
-     * "ptos.lang=xx" parameter on the command line.  r0-r2 are reused a
-     * few instructions below, so save them while they still mean
-     * something.  Note that QEMU started with -bios does not set them up at
-     * all, so a reader must not assume the pointer is valid.
-     */
-#ifndef TARGET_RPI1
-    /*
-     * Only the boot core is handed meaningful values.  The ARM1176 of the
-     * first generation Pi has no MPIDR, but it has no secondary cores
-     * either, so the test is only needed here.
-     */
-    mrc p15, 0, r3, c0, c0, 5   /* read MPIDR into r3 */
-    ands r3, r3, #3
-    bne 1f
-#endif
-    ldr r3, =C_SYM(arm_boot_regs)
-    stmia r3, {r0-r2}
-1:
-
-#if CONF_WITH_RASPI_UART0
-    mov r0, #0x45                   /* E: entry */
-    bl  early_uart_putc
-#endif
-
-#ifndef TARGET_RPI1
-    ldr r1, =C_SYM(start_in_hyp)
-    mov r2, #0
-    str r2, [r1]
-    bl  switch_from_hyp
-
-    /* with some firmware versions, for some reason we need to call into monitor mode and unset the NS bit */
-    /* copy our temporary monitor vectors to the old vector base address. */
-    mrc p15, 0, r1, c12, c0, 0 ;@ get vbar
-    ldr r0,=_monitor_vectors
-    ldmia r0!,{r2,r3,r4,r5,r6,r7}
-    stmia r1!,{r2,r3,r4,r5,r6,r7}
-
-    /* flush caches etc.*/
-    mov r12,#0
-    mcr p15, 0, r12, c7, c10, 1
-    dsb
-    mov r12, #0
-    mcr p15, 0, r12, c7, c5, 0
-    mov r12, #0
-    mcr p15, 0, r12, c7, c5, 6
-    dsb
-    isb
-
-    /* call into our newly inserted monitor handler to clear the NS bit */
-    //smc #0
-
-    /* Since TOS does not support SMP, a quick hack to tell remaining cores to
-    start execution in _start_secondary */
-
-    // On real hardware, only core 0 starts executing at 0x8000, but
-    // Qemu seems to send all cores to this address.
-    mrc p15,0,r0,c0,c0,5    // Read MPIDR into r0
-    ands r0,#3              // Mask out core id
-    bne  _start_secondary   // Make sure only core 0 continues from here
-
-_core0:
-    // On real hardware, the other cores are looping somewhere in low
-    // memory waiting for someone to give them an address through a
-    // mailbox mechanism. We'll send them to our own loop in case we
-    // overwrite the memory they're currently at.
-
-    ldr r1, =_start_secondary
-
-    // Get mailbox for core 1
-    ldr r0, = CORE0_MBOX3_SET + 0x10
-    str r1, [r0]
-
-    // Get mailbox for core 2
-    ldr r0, = CORE0_MBOX3_SET + 0x20
-    str r1, [r0]
-
-    // Get mailbox for core 3
-    ldr r0, = CORE0_MBOX3_SET + 0x30
-    str r1, [r0]
-    dsb
-#endif
-
-    /* Note that we set all the stack pointers to point to the same place,
-      as we actually only use the user and supervisor stack pointer. */
-    cps #0x11               /* set fiq mode */
-    ldr sp, =C_SYM(stktop)
-    cps #0x12               /* set irq mode */
-    ldr sp, =C_SYM(stktop)
-    cps #0x17               /* set abort mode */
-    ldr sp, =C_SYM(stktop)
-    cps #0x1B               /* set "undefined" mode */
-    ldr sp, =C_SYM(stktop)
-    cps #0x13               /* set supervisor mode */
-    ldr sp, =C_SYM(stktop)
-
-    ldr r0, =arm_vectors
-    mcr p15, 0, r0, c12, c0, 0      /* set VBAR to our table at the start of the os */
-
-    /* Enable VFP/NEON before the first C code runs.  On real hardware the
-     * firmware does this; QEMU's raspi2b resets with CPACR = 0 and
-     * FPEXC.EN = 0, so the first vldr in _raspi_vcmem_init would take an
-     * undefined instruction exception before processor_init() gets the
-     * chance to enable them. */
-    mrc     p15, 0, ip, c1, c0, 2
-    orr     ip, ip, #0xF00000       /* enable cp10 (single precision) and cp11 (double precision) */
-    mcr     p15, 0, ip, c1, c0, 2
-#ifdef TARGET_RPI1
-    mov     ip, #0
-    mcr     p15, 0, ip, c7, c5, 4   /* flush prefetch buffer (ARMv6 has no isb) */
-#else
-    isb                             /* make the CPACR change visible before the first CP10/11 access */
-#endif
-    mov     ip, #0x40000000         /* FPEXC.EN (bit 30) */
-    mcr     p10, 7, ip, c8, c0, 0   /* VMSR FPEXC, ip */
-#ifdef TARGET_RPI1
-    mov     ip, #0
-    mcr     p15, 0, ip, c7, c5, 4
-#else
-    isb
-#endif
-
-/*
- * memory configuration
- */
-
-#if CONF_WITH_RASPI_UART0
-    mov r0, #0x4d                   /* M: immediately before MMU */
-    bl  early_uart_putc
-#endif
-    bl     C_SYM(raspi_vcmem_init)         // ask the video core for the memory configuration (needs sp)
-
-#if CONF_WITH_RASPI_UART0
-    mov r0, #0x52                   /* R: MMU return */
-    bl  early_uart_putc
-#endif
-
-/*
- * From now, the stack is allowed, and C code can be used.
- * The BIOS startup goes on in bios.c
- */
-
-    b     C_SYM(biosmain)
-
-#endif /* CONF_WITH_HIGHER_HALF */
 
 #if CONF_WITH_RASPI_UART0
 /* The firmware has already selected and initialized the PL011.  Do not wait
@@ -557,7 +390,7 @@ early_uart_putc:
     bx lr
 #endif
 
-#if CONF_WITH_RASPI_UART0 && CONF_WITH_HIGHER_HALF
+#if CONF_WITH_RASPI_UART0
 /* The same through the device window, once the MMU is on. */
 early_uart_putc_va:
     ldr r1, =EARLY_UART0_VFR
@@ -586,13 +419,7 @@ switch_from_hyp:
     /* branch if not HYP mode */
     bne 1f
 
-#if CONF_WITH_HIGHER_HALF
     mov r11, #1                     /* start_in_hyp: kept until the BSS is cleared */
-#else
-    ldr r1, =C_SYM(start_in_hyp)
-    mov r2, #1
-    str r2, [r1]
-#endif
 
     msr spsr_cxsf, r0
 
@@ -645,16 +472,11 @@ C_SYM(arm_dispatch_undef):
     movne  r0, #0x10       // VEC_ILLEGAL - other illegal instructions will simulate an illegal instruction vector
     mov    r1, sp          // Stack pointer points to the exception frame
     sub    sp, sp, #4      /* pad: srs (8) + frame (60) leave sp 4 mod 8 (AAPCS) */
-#if CONF_WITH_HIGHER_HALF
     // the handlers are variables (bios/arch/arm/vectors.c): r0 is only the vector number
     FPU_PUSH_SCRATCH ip    // the FPU registers the handler may change, below the frame (keeps the flags)
     ldreq  ip, =C_SYM(tos_vec_linea)
     ldrne  ip, =C_SYM(tos_vec_undef)
     ldr    ip, [ip]
-#else
-    FPU_PUSH_SCRATCH ip    // the FPU registers the handler may change, below the frame
-    ldr    ip, [r0]        // load handler address the illegal instruction will be passed in as the first argument
-#endif
     blx ip                 // jump to it. The signature is void (*)(int type, exception_frame_t* frame, u32 instruction, u32 pc)
     FPU_POP_SCRATCH ip
 
@@ -675,7 +497,6 @@ C_SYM(arm_dispatch_svc):
     // that returns normally is unaffected (rfefd restores CPSR from the
     // pre-trap SPSR_svc), so this only bit us on the first blocking
     // console read a process makes (#185).
-#if CONF_WITH_HIGHER_HALF
     // The handler of TRAP #n is tos_vec_svc[n]; preserve original IP too.
     /* Preserve every user register while selecting the handler. The active
      * stack word becomes the branch target only after original IP is loaded. */
@@ -693,16 +514,6 @@ C_SYM(arm_dispatch_svc):
      * Restore original r0 and transfer control in one instruction. */
     cpsie i
     pop {r0,pc}
-#else
-    cpsie i
-    mrs ip, spsr
-    tst ip, #0x20          // Thumb: the SVC is the halfword before lr
-    ldrneh ip, [lr, #-2]
-    ldreq ip, [lr, #-4]      // load svc instruction from code
-    and ip, ip, #0xF       // mask out low nybble of instruction (we emulate trap #0 - #15)
-    lsl ip, ip, #0x2       // multiply index by 4
-    ldr ip, [ip, #+0x80]   // load handler address at 80 + ip
-#endif
     bx  ip                 // jump to it. It will use the registers as arguments.
 
     .globl C_SYM(arm_dispatch_prefetch_abort)
@@ -722,12 +533,8 @@ C_SYM(arm_dispatch_prefetch_abort):
     mov r1, sp      // Stack pointer points to the exception frame
     sub    sp, sp, #4      /* pad: srs (8) + frame (60) leave sp 4 mod 8 (AAPCS) */
     FPU_PUSH_SCRATCH ip    /* the FPU registers the handler may change: the process runs again */
-#if CONF_WITH_HIGHER_HALF
     ldr ip, =C_SYM(tos_vec_prefetch)
     ldr ip, [ip]    // load handler address
-#else
-    ldr ip, [r0]    // load handler address
-#endif
     blx ip          // jump to it. The signature is void (*)(int type, exception_frame_t* frame, u32 fsr, u32 far)
     FPU_POP_SCRATCH ip
 
@@ -753,12 +560,8 @@ C_SYM(arm_dispatch_data_abort):
     mov r1, sp      // Stack pointer points to the exception frame
     sub    sp, sp, #4      /* pad: srs (8) + frame (60) leave sp 4 mod 8 (AAPCS) */
     FPU_PUSH_SCRATCH ip    /* the FPU registers the handler may change: the process runs again */
-#if CONF_WITH_HIGHER_HALF
     ldr ip, =C_SYM(tos_vec_data)
     ldr ip, [ip]    // load handler address
-#else
-    ldr ip, [r0]    // load handler address
-#endif
     blx ip          // jump to it. The signature is void (*)(int type, exception_frame_t* frame, u32 fsr, u32 far)
     FPU_POP_SCRATCH ip
 

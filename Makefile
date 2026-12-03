@@ -113,14 +113,8 @@ core-dirs-y = bios bdos fs util
 
 # Optional directories may be disabled for reduced features.
 optional-dirs-y = vdi
-optional-dirs-$(CONF_WITH_AES) += aes desk
-ifneq ($(CONF_WITH_AES),y)
-ifeq ($(CONF_WITH_CUIS),y)
-optional-dirs-y += aes
-endif
+optional-dirs-$(CONF_WITH_CUIS) += aes
 optional-dirs-$(CONF_EXTERNAL_DESK) += desk
-endif
-optional-dirs-$(CONF_WITH_CLI) += cli
 optional-dirs-$(CONF_WITH_USB) += usb
 
 core_dirs = $(core-dirs-y)
@@ -551,12 +545,12 @@ endif
 IMAGE = $(if $(IMAGE_NAME),$(IMAGE_NAME),$(image-default))
 
 #
-# EmuCON as a program (CONF_EXTERNAL_CLI): cli/Makefile builds the standalone
+# EmuCON as a program (CONF_WITH_CLI): cli/Makefile builds the standalone
 # EmuCON, and the file goes on the boot drive next to the image (test-dir,
 # test-hd.img, the Raspberry Pi archives).  The kernel starts it from the
 # root directory as EMUCON.TOS (bios/bios.c).
 #
-ifeq ($(CONF_EXTERNAL_CLI),y)
+ifeq ($(CONF_WITH_CLI),y)
 EMUCON_TOS = cli/emucon.tos
 image-extra += $(EMUCON_TOS)
 else
@@ -855,15 +849,7 @@ x32test: x32hello.elf x32reloc.elf x32noreloc.elf x32big.elf
 TOCLEAN += x32hello.elf x32reloc.elf x32noreloc.elf x32big.elf
 
 #
-# The built-in EmuCON (#398).  On x86-64 the command processor is not linked
-# into the LP64 kernel: it is built here as a separate x32 executable from the
-# same cli/*.c sources the other architectures use, in their standalone
-# console mode (STANDALONE_CONSOLE) with X32_USERLAND selecting the ring-3
-# variants of the few places that touch kernel memory, and the kernel
-# embeds the result (cli/arch/x86_64/emucon_image.c) to launch as an ordinary
-# ring-3 process.  Only the string and printf helpers are shared with the
-# kernel (util/); cli/x32/ is its whole runtime: the syscall bindings, a
-# _start that keeps the process-entry stack contract, and a static heap.
+# External x32 ELF shell and its freestanding runtime.
 #
 # -Wl,-Ttext-segment puts the ELF headers, not just the text, at the image
 # base, so the first PT_LOAD starts there and no segment lies below it;
@@ -949,7 +935,7 @@ $(X32_CLI_OBJ): $(AUTOCONF_H)
 
 # EmuCON's own sources use cmd.h's standalone definitions and the cli/x32
 # headers; util/ and the generated version use the kernel's.
-X32_CLI_INC = -DSTANDALONE_CONSOLE -DX32_USERLAND -Icli/x32 -Icli/x32/include \
+X32_CLI_INC = -DX32_USERLAND -Icli/x32 -Icli/x32/include \
               -DCLI_VECTOR_EXEC=$(if $(CONF_WITH_CLI_VECTOR_EXEC),1,0) -Iinclude -Iobj -Icli
 X32_UTIL_INC = -Iinclude/arch/x86_64 -Iinclude -Iobj -Iutil
 obj/x32/doprintf.o obj/x32/string.o obj/x32/version.o: X32_CLI_INC = $(X32_UTIL_INC)
@@ -975,12 +961,9 @@ endif
 
 -include $(X32_CLI_OBJ:.o=.d)
 
-# the kernel carries the executable's bytes (.incbin, which make cannot see)
-obj/emucon_image.o: obj/x32/emucon.elf
 endif
 
-# The ring-3 probe program of the boot self-test (tests/x32_probe/), built and
-# embedded the same way.
+# The boot self-test includes its own ring-3 probe (tests/x32_probe/).
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 obj/x32/x32probe.elf: tests/pclone/irq_registers.S tests/x32_probe/receipt_fault.c tests/x32_probe/clone_threads.c tests/x32_probe/clone_registers.S tests/x32_probe/clone_public.c tests/x32_probe/x32_probe.c tests/x32_probe/x32_probe_start.S \
                     tests/user_callback/callback_roundtrip.c tests/user_callback/callback_registers.S \
@@ -1355,17 +1338,6 @@ obj/version.o: obj/version.c
 # Objects used by the standalone utility programs.
 EXTRA_OBJ = obj/minicrt.o obj/date.o obj/dumpkbd.o
 
-# Only when the AES is built: it describes aes/struct.h, whose uda holds
-# AES_STACK_SIZE longs, and the configuration only defines AES_STACK_SIZE
-# when CONF_WITH_AES is set.  Generating it unconditionally breaks the
-# configurations that leave the AES out, such as the diagnostic cartridge.
-ifdef CONF_WITH_AES
-GEN_SRC += aes/asm_struct_gen.h
-
-aes/asm_struct_gen.h: aes/gen_asm_defines.c $(AUTOCONF_H)
-	$(CC) $(CFILE_FLAGS) -fno-lto -S $< -o - | grep '^#define' > $@
-endif
-
 #
 # We don't generate this automatically, because it might be processed by
 # the wrong compiler when a non-m68k machine is configured.
@@ -1617,19 +1589,18 @@ $(LIBCMINI_CRT0): $(LIBCMINI_LIB)
 ifdef ARCH_X86_64
 ifeq ($(CONF_WITH_CLI_VECTOR_EXEC),y)
 ifneq ($(CONF_WITH_DYNAMIC_CLI),y)
-# Share pt/libc's standard ELF entry with the static console. Its own CRT
-# shim also accepts the basepage entry used when the kernel embeds the image.
+# Link the static console with the pt/libc startup and argument helpers.
 obj/x32/emucon.elf: $(LIBCMINI_LIB)
 endif
 endif
 endif
 
 #
-# EmuCON as a program (CONF_EXTERNAL_CLI): cli/Makefile builds the standalone
+# EmuCON as a program (CONF_WITH_CLI): cli/Makefile builds the standalone
 # EmuCON, against the pt/libc that is built here, and the file goes on the
 # boot drive next to the image (see the top of this file).
 #
-ifeq ($(CONF_EXTERNAL_CLI),y)
+ifeq ($(CONF_WITH_CLI),y)
 ifdef ARCH_X86_64
 # the x32 EmuCON, built with the rest of the x32 programs (above)
 # FORCE, and a copy only when it differs: "make -C cli" may have left a
@@ -1642,7 +1613,7 @@ EMUCON_MAKE = $(MAKE) -s -C cli CC=$(CC) ARCH=$(if $(ARCH_ARM),arm,m68k) \
     BUILD_M68K_LRA=$(if $(M68K_LRA_FLAGS),y,n) \
     CLI_SSYSTEM=$(if $(filter y,$(CONF_WITH_USER_ASPACE)),1,0) \
     CLI_VECTOR_EXEC=$(if $(CONF_WITH_CLI_VECTOR_EXEC),1,0) \
-    M68K_ELF=$(if $(and $(ARCH_M68K),$(CONF_WITH_ELF_LOADER),$(filter y,$(BUILD_TOOLCHAIN_PTOS) $(BUILD_TOOLCHAIN_ELF))),y) \
+    M68K_ELF=$(and $(ARCH_M68K),$(CONF_WITH_ELF_LOADER)) \
     M68K_PRG_FLAGS="$(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf)" \
     CROSS_COMPILE=$(CROSS_COMPILE) LIBCMINI_BUILDDIR=$(LIBCMINI_BUILDDIR) \
     NLS=1 BUG=$(abspath bug)
@@ -2114,15 +2085,6 @@ obj/cliargs.o: tests/emucon/arguments.c $(AUTOCONF_H) $(LIBCMINI_LIB) | obj
 
 cliargs.tos: $(TEST_VECTOR_STARTUP) obj/cliargs.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(TEST_LDFLAGS) $^ $(TEST_LIBS) -o $@
-ifdef ARCH_X86_64
-ifneq ($(CONF_EXTERNAL_CLI),y)
-# An embedded image also needs a disk copy for the nested console regression.
-TEST_VECTOR_FILES += obj/x32/test-cli/EMUCON.TOS
-obj/x32/test-cli/EMUCON.TOS: obj/x32/emucon.elf
-	@mkdir -p $(@D)
-	@cp $< $@
-endif
-endif
 endif
 endif
 
@@ -2445,7 +2407,7 @@ test-hd.img: $(TEST_PREEMPT_FILES) $(TEST_FORK_PARENT_FILES) $(TEST_EXEC_HANDOFF
 .PHONY: test-hd
 test-hd: test-hd.img
 
-# The same disk for an image whose shell is a program (CONF_EXTERNAL_CLI) and
+# The same disk for an image whose shell is a program (CONF_WITH_CLI) and
 # that has no console to type into (Hatari, with a Falcon whose image has no AES;
 # tools/run-hatari-tests.py --mode f030a): the test harness is the shell, as
 # SHELL.TOS in the root directory (and still RUNTESTS.TOS, which some tests

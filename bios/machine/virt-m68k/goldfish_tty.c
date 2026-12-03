@@ -13,9 +13,7 @@
 #include "portab.h"
 #include "goldfish_tty.h"
 #include "ikbd.h"
-#if CONF_WITH_HIGHER_HALF
 #include "virt_mmu.h"
-#endif
 
 #define GOLDFISH_TTY_BASE  0xff008000UL
 
@@ -56,11 +54,7 @@ UBYTE goldfish_tty_read_byte(void)
     while (!goldfish_tty_can_read())
         ;
 
-#if CONF_WITH_HIGHER_HALF
     TTY_DATA_PTR = virt_to_phys(&goldfish_tty_rx_byte);
-#else
-    TTY_DATA_PTR = (ULONG)&goldfish_tty_rx_byte;
-#endif
     TTY_DATA_LEN = 1;
     TTY_CMD = TTY_CMD_READ_BUFFER;
 
