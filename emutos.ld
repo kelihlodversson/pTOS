@@ -13,6 +13,7 @@
 /* Note: this linker script is preprocessed,
  * to allow #include, #define, #if, etc. */
 #include "include/config.h"
+#include "include/m68k_lowmem.h"
 
 /* Match the C compiler's spelling of externally visible symbols. */
 #define C_SYM1(prefix, name) prefix ## name
@@ -286,7 +287,9 @@ SECTIONS
          ASSERT(ABSOLUTE(C_SYM(shifty)) < 0x8000, "error: bad _shifty address");
 #endif
         ASSERT((ABSOLUTE(C_SYM(dskbuf)) & 3) == 0, "error: bad _dskbuf alignment");
-#if !NO_LOW_MEMORY
+#if ARCH_M68K && CONF_WITH_USER_ASPACE
+        ASSERT(ABSOLUTE(__low_stram_end) <= M68K_LOW_KERNEL_LIMIT, "kernel low RAM overlaps private mappings");
+#elif !NO_LOW_MEMORY
         ASSERT(ABSOLUTE(__low_stram_end) <= 0x8000, "error: .low_stram section extends beyond 32k");
 #endif
     } >stram

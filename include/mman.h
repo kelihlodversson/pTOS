@@ -31,7 +31,15 @@
 #define PTOS_MMAP_LIMIT 0x0f000000UL
 #define PTOS_MMAP_MIN   0x00010000UL
 
-/* Native x32 calls, all scalar arguments in syscall slots:
+/* The low m68k window is opt-in via MAP_FIXED_NOREPLACE. */
+#ifdef __m68k__
+#include "m68k_lowmem.h"
+#define PTOS_MMAP_FIXED_MIN M68K_LOW_KERNEL_LIMIT
+#else
+#define PTOS_MMAP_FIXED_MIN PTOS_MMAP_MIN
+#endif
+
+/* Native calls, all scalar arguments in syscall slots:
  * Mmap(address, length, protection, flags, fd, offset) -> address or error
  * Munmap(address, length) -> E_OK or error
  * Mprot(address, length, protection) -> E_OK or error

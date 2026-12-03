@@ -181,7 +181,7 @@ obj/ldso/test/STKVEC.ELF: $(LDSO_TEST_START-y) tests/ldso_runtime/static_program
 ifeq ($(CONF_WITH_ELF_VECTOR_ENTRY_TEST),y)
 all: obj/ldso/test/STKVEC.ELF
 LDSO_STATIC_TEST_APP := obj/ldso/test/STKVEC.ELF
-ifeq ($(and $(ARCH_M68K),$(CONF_WITH_PRG_LOADER)),y)
+ifeq ($(ARCH_M68K),y)
 ifndef BUILD_TOOLCHAIN_ELF
 LDSO_VECTOR_TEST_PRG = obj/ldso/test/VEC.PRG
 LDSO_STATIC_TEST_APP += $(LDSO_VECTOR_TEST_PRG)

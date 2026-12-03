@@ -591,7 +591,7 @@ jobs:
           retention-days: 14
 
   exec-replacement-native:
-    name: Pexec(200) ${{ matrix.machine }} ${{ matrix.fs }} ${{ matrix.loader || 'standard' }}
+    name: Pexec(200) ${{ matrix.machine }} ${{ matrix.fs }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -602,8 +602,6 @@ jobs:
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
           - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
           - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: fat, loader: prg-only, qemu: qemu-system-misc}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, loader: prg-only, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -620,15 +618,14 @@ jobs:
         env:
           EXEC_REPLACEMENT_TEST: '1'
           EXEC_HANDOFF_TEST: '1'
-          EXEC_STAGING_PROFILE: ${{ matrix.loader != 'prg-only' && '1' || '0' }}
-          PRG_ONLY_EXEC: ${{ matrix.loader == 'prg-only' && '1' || '0' }}
+          EXEC_STAGING_PROFILE: '1'
           # 68k MMU only (#1018): ARM/x32 have no shared-VM Pexec.
-          SHARED_VM_PEXEC: ${{ matrix.arch == 'm68k' && matrix.loader != 'prg-only' && '1' || '0' }}
+          SHARED_VM_PEXEC: ${{ matrix.arch == 'm68k' && '1' || '0' }}
           SHARED_VM_PEXEC_FS: ${{ matrix.fs }}
           PROCESS_FILES_TEST: '1'
           PROCESS_FILES_FS: ${{ matrix.fs }}
           # This m68k profile uses the small nested probe to fit the classic window.
-          FPOLL_PROVIDER_TEST: ${{ matrix.arch == 'm68k' && matrix.fs == 'xfs' && matrix.loader != 'prg-only' && '1' || '0' }}
+          FPOLL_PROVIDER_TEST: ${{ matrix.arch == 'm68k' && matrix.fs == 'xfs' && '1' || '0' }}
         run: tools/ci-regression.sh "${{ matrix.machine }}"
 
   process-files:

@@ -21,7 +21,7 @@ config CONF_WITH_IMAGE_POLICY_TEST
 config CONF_WITH_EXEC_REPLACE
     bool "Pexec(200): replace the program in the same process"
     depends on CONF_WITH_MULTITHREADING
-    depends on CONF_WITH_ELF_LOADER || (ARCH_M68K_CLASSIC && CONF_WITH_PRG_LOADER)
+    depends on CONF_WITH_ELF_LOADER
     default y
     help
       Replace the calling program with a new executable while keeping its
@@ -185,18 +185,13 @@ config CONF_WITH_LEGACY_ELF_ARGS
 config CONF_WITH_PEXECVE
     def_bool CONF_WITH_MULTITHREADING || CONF_WITH_NATIVE_ABI
 
-config CONF_WITH_PRG_VECTORS
-    def_bool CONF_WITH_PRG_LOADER && CONF_WITH_MULTITHREADING
-
 config CONF_WITH_SHARED_VM_PEXEC
-    def_bool CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE && CONF_WITH_LEGACY_PEXEC && CONF_WITH_PRG_LOADER
+    def_bool CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE && CONF_WITH_LEGACY_PEXEC
     help
       m68k MMU kernels: Pexec modes 4 and 104 start a staged PRG as a
       distinct PROCESS sharing the caller's address space, entered with the
       classic PRG convention (doc/pexec-legacy-modes.txt). Without an MMU,
-      mode 4 runs the basepage in place as on TOS. It needs the PRG loader:
-      the classic TPA of mode 5/7 and the preparation's TPA permissions are
-      the PRG loader's; without it, 4/104 from a process are EINVFN.
+      mode 4 runs the basepage in place as on TOS. Staged basepage ownership is retained during the #1105 transition.
 
 config CONF_WITH_PROCESS_EXEC
     bool
@@ -304,33 +299,10 @@ config CONF_PREFER_STRAM_DISK_BUFFERS
 	  case whenever floppy or ACSI DMA transfers are used.
 
 config CONF_WITH_ELF_LOADER
-	bool "Load ELF executables"
-	default y if ARCH_ARM || ARCH_X86_64
-	default n
+	def_bool y
 	help
-	  Add a second, ELF based executable loader alongside the classic
-	  Atari GEMDOS PRG format.  Pexec() picks the loader by inspecting the
-	  file's magic number, so both formats can coexist.
-
-	  The program must be a statically linked ELF for this machine, in one
-	  of two forms:
-
-	    * a fixed base ET_EXEC linked with "ld --emit-relocs" (ld -q),
-	      which keeps its relocation entries in the binary, or
-	    * a position independent ET_DYN (PIE, "ld -pie
-	      --no-dynamic-linker").
-
-	  The loader places the PT_LOAD segments in the TPA and applies the
-	  retained relocation entries, exactly like the PRG loader applies its
-	  own relocation table.  It reads the relocations from the section
-	  headers, so the binary must keep them (do not strip it).
-
-	  On x86-64 (#334) this is the ELFCLASS32/EM_X86_64 x32 psABI, not
-	  IA-32/EM_386 compat-mode code -- see tests/x32_hello/x32_hello.c.
-
-	  This is enabled by default on ARM and x86-64, neither of which can
-	  produce the m68k specific PRG format at all, and is available on
-	  m68k as an alternative to PRG.
+	  ELF is the native process image format on every supported machine.
+	  Other executable formats may be registered through binfmt.
 
 config CONF_WITH_PTOS_ABI_IMPORTS
 	bool "Native pTOS ABI imports for ELF executables"
@@ -567,21 +539,6 @@ config CONF_WITH_USER_COPY
 	  without per-process address spaces the checks only look for null
 	  pointers and bad lengths.  Other call classes (BIOS,
 	  XBIOS, VDI, AES) are guarded by the same option as they are converted.
-
-config CONF_WITH_PRG_LOADER
-	bool "Load classic Atari GEMDOS PRG executables"
-	depends on ARCH_M68K
-	default y
-	help
-	  Recognize and load the classic Atari GEMDOS PRG executable format
-	  (magic 0x601a) in Pexec().  A PRG's TEXT segment is raw m68k machine
-	  code with an m68k specific relocation table; loading one just places
-	  those bytes in the TPA and jumps in, with no check that the CPU
-	  running Pexec() can execute them. That is only meaningful where the
-	  file can only ever contain m68k code, so this is restricted to m68k
-	  targets - a non-m68k machine must not go looking for, and jumping
-	  into, code in a foreign instruction set. Non-m68k targets rely on
-	  CONF_WITH_ELF_LOADER instead.
 
 config CONF_WITH_BINFMT
 	bool "Boot-configured executable interpreters and shebang scripts"

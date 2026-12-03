@@ -345,7 +345,7 @@ static long pexec_ok(const long *pw)
 #if CONF_WITH_STAGED_PEXEC
     else if (mode != PE_BASEPAGE && mode != PE_BASEPAGEFLAGS) {
 #if CONF_WITH_USER_ASPACE
-        /* the kernel's own modes (PE_RELOCATE) are not for the user */
+        /* reject unsupported modes */
         return EINVFN;
 #else
         return E_OK;                    /* not a mode: the call says EINVFN */

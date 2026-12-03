@@ -95,15 +95,6 @@ if config.syms['ARCH_X86_64'].str_value != 'y':
     config.syms['CONF_WITH_EXIT_HANDOFF_TEST'].set_value(2)
     assert config.syms['CONF_WITH_EXIT_HANDOFF_TEST'].str_value == 'y'
 assert config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
-if os.environ.get('PRG_ONLY_EXEC') == '1':
-    assert config.syms['MACHINE_VIRT_M68K'].str_value == 'y'
-    config.syms['CONF_WITH_ELF_SHARED'].set_value(0)
-    config.syms['CONF_WITH_ELF_LOADER'].set_value(0)
-    for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_ELF_SHARED'):
-        assert config.syms[name].str_value == 'n', name
-    config.syms['CONF_WITH_CLI'].set_value(2)
-    for name in ('CONF_WITH_PRG_LOADER', 'CONF_WITH_CLI', 'CONF_WITH_EXEC_REPLACE', 'CONF_WITH_FORK'):
-        assert config.syms[name].str_value == 'y', name
 if os.environ.get('EXEC_REPLACEMENT_TEST') == '1':
     config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].set_value(2)
     assert config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].str_value == 'y'

@@ -11,7 +11,7 @@ menu "EmuCON command line"
 
 config CONF_WITH_CLI
 	bool "Start the external EmuCON shell"
-	depends on (CONF_WITH_ELF_LOADER && (ARCH_X86_64 || ARCH_ARM || BUILD_TOOLCHAIN_PTOS || BUILD_TOOLCHAIN_ELF)) || (ARCH_M68K && CONF_WITH_PRG_LOADER && BUILD_TOOLCHAIN_PTOS)
+	depends on CONF_WITH_ELF_LOADER && (ARCH_X86_64 || ARCH_ARM || BUILD_TOOLCHAIN_PTOS || BUILD_TOOLCHAIN_ELF)
 	default y if CONF_WITH_ELF_LOADER
 	help
 	  Build EmuCON for the boot drive as EMUCON.TOS. All release profiles

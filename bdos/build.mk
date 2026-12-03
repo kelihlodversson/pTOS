@@ -12,9 +12,7 @@ obj-$(CONF_WITH_BINFMT) += binfmt.o binfmt_rules.o
 ifneq ($(CONF_WITH_BINFMT)$(CONF_WITH_LIBAES),)
 obj-y += exec_path.o
 endif
-ifneq ($(CONF_WITH_BINFMT)$(CONF_WITH_PRG_VECTORS),)
-obj-y += binfmt_args.o
-endif
+obj-$(CONF_WITH_BINFMT) += binfmt_args.o
 # a process in an address space of its own: its entry, its switching
 obj-$(CONF_WITH_PROCESS_ASPACES) += $(if $(or $(ARCH_ARM),$(ARCH_M68K)),uspaceasm.o uspace.o) $(if $(ARCH_M68K),fpuctx.o)
 obj-$(CONF_WITH_USER_COPY) += uaccess.o

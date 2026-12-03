@@ -814,47 +814,6 @@ static void bios_init(void)
     KDEBUG(("bios_init() end\n"));
 }
 
-#if DETECT_NATIVE_FEATURES
-
-static void bootstrap(void)
-{
-    /* start the kernel provided by the emulator */
-    PD *pd;
-    LONG length;
-    LONG r;
-    char args[128];
-
-    args[0] = '\0';
-    nf_getbootstrap_args(args, sizeof(args));
-
-    /* allocate space */
-    pd = (PD *) Pexec(PE_KERNEL_TAG|PE_BASEPAGEFLAGS, (char*)PF_STANDARD, args, default_env);
-
-    /* get the TOS executable from the emulator */
-    length = nf_bootstrap(pd->p_lowtpa + sizeof(PD), pd->p_hitpa - pd->p_lowtpa);
-
-    /* free the allocated space if something is wrong */
-    if (length <= 0)
-        goto err;
-
-    /* relocate the loaded executable */
-    r = Pexec(PE_KERNEL_TAG|PE_RELOCATE, (char *)length, (char *)pd, default_env);
-    if (r != (LONG)pd)
-        goto err;
-
-    /* set the boot drive for the new OS to use */
-    bootdev = nf_getbootdrive();
-
-    /* execute the relocated process */
-    Pexec(PE_KERNEL_TAG|PE_GO, "", (char *)pd, default_env);
-
-err:
-    Mfree(pd->p_env); /* Mfree() the environment */
-    Mfree(pd); /* Mfree() the process area */
-}
-
-#endif /* DETECT_NATIVE_FEATURES */
-
 /*
  * The language of the system for the LANG variable of the environment (doc/
  * nls.txt): its ISO 639 code.  pTOS names English "us" and Greek "gr".
@@ -1093,10 +1052,6 @@ static void autoexec(void)
     /* check if the user does not want to run AUTO programs */
     if (bootflags & BOOTFLAG_SKIP_AUTO_ACC)
         return;
-
-#if DETECT_NATIVE_FEATURES
-    bootstrap();                        /* try to boot the new OS kernel directly */
-#endif
 
     if(!blkdev_avail(bootdev))          /* check, if bootdev available */
         return;

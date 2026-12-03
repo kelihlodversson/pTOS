@@ -428,10 +428,9 @@ static LONG elf_scan(PGM_FILE h, const Elf32_Ehdr *e, ELFINFO *info)
  * elf_pgmhdrld - sizing pass, called by kpgmhdrld()
  *
  * Parses just enough of the ELF file to tell xexec() how big a TPA the
- * program needs, expressed through the classic PGMHDR01 fields so that the
- * memory allocation logic in proc.c stays shared with the PRG loader.
+ * program needs before xexec allocates its descriptor.
  */
-LONG elf_pgmhdrld(PGM_FILE h, PGMHDR01 *hd, BOOL *foreign)
+LONG elf_pgmhdrld(PGM_FILE h, PGM_REQUIREMENTS *hd, BOOL *foreign)
 {
     Elf32_Ehdr ehdr;
     ELFINFO info;
@@ -462,19 +461,17 @@ LONG elf_pgmhdrld(PGM_FILE h, PGMHDR01 *hd, BOOL *foreign)
      * the file, bss the zero filled tail.  Their sum is the whole memory
      * image, which is all proc.c needs to size the TPA.
      */
-    hd->h01_tlen = (LONG)(info.file_end - info.link_base);
-    hd->h01_dlen = 0;
-    hd->h01_blen = (LONG)(info.mem_end - info.file_end);
+    hd->text_bytes = (LONG)(info.file_end - info.link_base);
+    hd->data_bytes = 0;
+    hd->bss_bytes = (LONG)(info.mem_end - info.file_end);
 #ifdef __arm__
-    hd->h01_tlen += PROG_IMAGE_ALIGN;    /* room for elf_pgmld() to align the image */
+    hd->text_bytes += PROG_IMAGE_ALIGN;    /* room for elf_pgmld() to align the image */
 #endif
     /* the image does not live in the TPA but in private pages of the
      * process's own address space (elf_pgmld()): the TPA is the basepage and
      * nothing more */
-    hd->h01_tlen = 0;
-    hd->h01_blen = 0;
-    hd->h01_slen = 0;
-    hd->h01_res1 = 0;
+    hd->text_bytes = 0;
+    hd->bss_bytes = 0;
     /*
      * main RAM (no PF_TTRAMLOAD/PF_TTRAMMEM), and PF_FASTLOAD: elf_pgmld()
      * only clears the program's own footprint (info.mem_end -
@@ -483,8 +480,7 @@ LONG elf_pgmhdrld(PGM_FILE h, PGMHDR01 *hd, BOOL *foreign)
      * documents for the PRG loader (kpgmld.c's pgmld01()), so this keeps
      * the two loaders' declared and actual behavior consistent.
      */
-    hd->h01_flags = PF_FASTLOAD;
-    hd->h01_abs = 0;
+    hd->flags = PF_FASTLOAD;
 
     return 0;
 }

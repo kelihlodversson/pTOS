@@ -166,43 +166,20 @@ static int run(const char *name, const char *kind, int mode, int classic, long e
 }
 
 #ifndef NATIVE_VECTOR_FIXTURE
-/* #1018: mode 3 names an executable and stages a 68k PRG only; everything
- * that would stage an ELF (a foreign ELF, an interpreter) is EPLFMT before
- * anything is allocated, and MMU ARM/x32 have no mode 3 at all. */
+/* A native ELF (including a resolved interpreter) cannot be staged by mode 3. */
 static int staged(const char *name, long expected)
 {
     char path[80];
     long result;
     sprintf(path, "%c:\\%s", 'A' + boot, name);
     result = Pexec(3, path, "", 0);
-    if (expected > 0 ? result <= 0 : result != expected) {
+    if (result != expected) {
         printf("binfmt boot: FAIL %s mode 3 returned %ld, expected %ld\n", name, result, expected);
         return 1;
-    }
-    if (result > 0) {               /* a staged PRG: discard it unlaunched */
-        BASEPAGE *bp = (BASEPAGE *)result;
-        void *env = bp->p_env;
-        if (Mfree(bp) || Mfree(env)) return 1;
     }
     return 0;
 }
 
-#endif
-
-#if defined(__m68k__) && !defined(NATIVE_VECTOR_FIXTURE)
-/* What a script stages is its interpreter: allowed only if that is a PRG. */
-static long interpreted_expectation(void)
-{
-    char path[80];
-    unsigned char magic[2] = {0, 0};
-    long handle;
-    sprintf(path, "%c:\\BIN\\INTERP.TOS", 'A' + boot);
-    handle = Fopen(path, 0);
-    if (handle < 0) return 0;
-    if (Fread((short)handle, 2, magic) != 2) magic[0] = 0;
-    (void)Fclose((short)handle);
-    return magic[0] == 0x60 && magic[1] == 0x1a ? 1 : -66;
-}
 #endif
 
 int main(void)
@@ -245,17 +222,11 @@ int main(void)
         run("SUB\\D0.TOS", "SHORTCHAIN", 0, 0, 37, 1) ||
         run("SUB\\DEMO.FMT", "LONG", 0, 0, 37, 1) ||
         run("BIN\\INTERP.TOS", "NATIVE", 0, 0, 37, 1)) goto failed;
-#if defined(__m68k__)
-    if (run("SUB\\RAW.TOS", "PRG", 0, 0, 37, 0)) goto failed;
-#else
     if (run("SUB\\RAW.TOS", "PRG", 0, 0, 37, 1)) goto failed;
-#endif
-#if   defined(__m68k__)
-    /* the classic staged launch of a real PRG, then the refused ELF stagings */
-    if (run("SUB\\RAW.TOS", "PRG", 6, 0, 37, 0) || !interpreted_expectation() ||
-        staged("SUB\\DEMO.FMT", interpreted_expectation()) ||
-        staged("SUB\\SIMPLE.TOS", interpreted_expectation()) ||
-        staged("BIN\\INTERP.TOS", interpreted_expectation())) goto failed;
+#if defined(__m68k__)
+    /* Mode 3 cannot stage the ELF handler as a kernel-owned PRG. */
+    if (staged("SUB\\RAW.TOS", -66) || staged("SUB\\DEMO.FMT", -66) ||
+        staged("SUB\\SIMPLE.TOS", -66) || staged("BIN\\INTERP.TOS", -66)) goto failed;
 #elif defined(NATIVE_VECTOR_FIXTURE)
     if (trap_1_wwlll(0x193, 3, 0, 0, 0) != -32) goto failed;
 #endif

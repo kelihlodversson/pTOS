@@ -57,12 +57,6 @@
 #include "bdosbind.h"
 #endif
 #endif
-#if CONF_WITH_PRG_VECTORS
-#include "binfmt.h"
-#if CONF_WITH_MULTITHREADING
-#include "kheap.h"
-#endif
-#endif
 #include "../bios/vectors.h"
 #if CONF_WITH_X86_64_MEMTEST
 #include "../bios/machine/pc-x86_64/pc_x86_64_memtest.h"
@@ -644,7 +638,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     void *replacement, const struct dl_start_vectors *vectors)
 {
     PD *p, *owner;
-    PGMHDR01 hdr;
+    PGM_REQUIREMENTS hdr;
     char *env_ptr;
     ULONG hdrflags;
     LONG rc;
@@ -658,9 +652,6 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     PGM_FILE fh;
 #if CONF_WITH_BINFMT
     BINFMT_LAUNCH interpreter;
-#endif
-#if CONF_WITH_PRG_VECTORS
-    char prg_tail[PDCLSIZE];
 #endif
     PD *cur_p; /* assigned before setjmp, never changed across its return */
     FS_ERROR_SCOPE loader_error;
@@ -690,23 +681,6 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 
     /* first branch - actions that do not require loading files */
     switch(flag) {
-#if DETECT_NATIVE_FEATURES
-    case PE_RELOCATE:   /* internal use only, see bootstrap() in bios/bios.c */
-        p = (PD *) tail;
-        rc = kpgm_relocate(p, (long)path);
-        if (rc) {
-            KDEBUG(("BDOS xexec: kpgm_reloc returned %ld (0x%lx)\n",rc,rc));
-            return rc;
-        }
-
-        /* invalidate instruction cache for the TEXT segment only
-         * programs that jump into their DATA, BSS or HEAP are kindly invited
-         * to do their cache management themselves.
-         */
-        invalidate_instruction_cache( p+1, p->p_tlen);
-
-        return (long)p;
-#endif
     case PE_BASEPAGE:           /* just create a basepage */
         path = (char *) 0L;     /* (same as basepage+flags with flags set to zero) */
         FALLTHROUGH;
@@ -913,7 +887,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     /* #1018: public mode 3 names an executable and loads a PRG only. An
      * ELF, or an interpreter that resolved to one, is refused here, before
      * an environment or TPA is allocated or any ownership is recorded. */
-    if (flag == PE_LOAD && !kernel && !replacement && !kpgm_is_prg()) {
+    if (flag == PE_LOAD && !kernel && !replacement) {
 #if CONF_WITH_BINFMT
         binfmt_release(&interpreter);
 #endif
@@ -923,50 +897,12 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #endif
 
     /* allocate the environment first, depending on memory policy */
-#if CONF_WITH_PRG_VECTORS
-    if (vectors && kpgm_is_prg()) {
-        char *prg_environment;
-
-        if (vectors->entry_type == PTOS_ENTRY_ACCESSORY) {
-#if CONF_WITH_BINFMT
-            binfmt_release(&interpreter);
-#endif
-            pgm_file_close(fh, NULL);
-            return EPLFMT;
-        }
-#if CONF_WITH_MULTITHREADING
-        prg_environment = kalloc(BINFMT_ENV + 2);
-#else
-        prg_environment = xmxalloc(BINFMT_ENV + 2, MX_PREFTTRAM);
-#endif
-        rc = prg_environment ? legacy_pack_vectors(vectors, prg_environment, prg_tail) : ENSMEM;
-        env_ptr = rc ? NULL : alloc_env(hdr.h01_flags, prg_environment);
-#if CONF_WITH_MULTITHREADING
-        kfree(prg_environment);
-#else
-        if (prg_environment) xmfree(prg_environment);
-#endif
-        if (rc) {
-#if CONF_WITH_BINFMT
-            binfmt_release(&interpreter);
-#endif
-            pgm_file_close(fh, NULL);
-            return rc;
-        }
-        tail = prg_tail;
-        vectors = NULL; /* The PRG loader consumes the staged basepage. */
-    } else
-#endif
-    {
-        if (vectors && !tail) {
-            /* The ELF entry stack carries the explicit vector environment.
-             * Its compatibility basepage still owns a valid environment block. */
-            static char empty[2];
-            tail = empty;
-            env = empty;
-        }
-        env_ptr = alloc_env(hdr.h01_flags, env);
+    if (vectors && !tail) {
+        static char empty[2];
+        tail = empty;
+        env = empty;
     }
+    env_ptr = alloc_env(hdr.flags, env);
     if (env_ptr == NULL) {
 #if CONF_WITH_BINFMT
         binfmt_release(&interpreter);
@@ -985,29 +921,8 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #endif
 
     /* allocate the basepage depending on memory policy */
-    needed = hdr.h01_tlen + hdr.h01_dlen + hdr.h01_blen + sizeof(PD);
-    p = NULL;
-#if KPROC_LEGACY_PRG
-    /*
-     * A classic PRG gets what TOS gave it: a TPA of the free memory (here at
-     * most half of the window, so that the rest stays for its children), which
-     * it shrinks with Mshrink() once it has set its stack.
-     */
-    if (kpgm_is_prg()) {
-        LONG all = (LONG)procmem_largest_free();
-
-        if (all > (LONG)KPROC_LEGACY_TPA_MAX)
-            all = KPROC_LEGACY_TPA_MAX;
-        all -= 16;                  /* (alloc_tpa() adds some) */
-        if (all > needed)
-            p = (PD *)alloc_tpa(hdr.h01_flags, all, &max);
-        if (p)
-            max &= ~15L;                /* an aligned p_hitpa: the stack is below it */
-    }
-#endif
-    if (p == NULL) {
-            p = (PD *)alloc_tpa(hdr.h01_flags,needed,&max);
-    }
+    needed = hdr.text_bytes + hdr.data_bytes + hdr.bss_bytes + sizeof(PD);
+    p = (PD *)alloc_tpa(hdr.flags, needed, &max);
 
     /* if failed, free env_ptr and return */
     if (p == NULL) {
@@ -1044,11 +959,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     }
 
     /* set the flags (must be done after init_pd) */
-    p->p_flags = hdr.h01_flags;
-#if KPROC_LEGACY_PRG
-    if (kpgm_is_prg())
-        kproc_mark_legacy(p);
-#endif
+    p->p_flags = hdr.flags;
 
 #if CONF_WITH_EXEC_REPLACE
     if (replacement) {
@@ -1093,13 +1004,10 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     }
 
     /* now, load the rest of the program, perform relocation, close the file */
-    rc = kpgmld(cur_p, fh, &hdr, path, vectors,
-               CONF_WITH_LEGACY_PEXEC && (flag != PE_LOAD || replacement), accessory);
+    rc = kpgmld(cur_p, fh, path, vectors,
+               CONF_WITH_LEGACY_PEXEC && (flag != PE_LOAD || replacement));
 #if CONF_WITH_BINFMT
     binfmt_release(&interpreter);
-#endif
-#if KPROC_LEGACY_PRG
-    if (rc == E_OK && !kproc_record_legacy_text(cur_p, (ULONG)hdr.h01_tlen)) rc = EPLFMT;
 #endif
     /* No later launch/admission/cleanup may retain this loader frame as its
      * disk-error target, especially across nested synchronous Pexec. */
@@ -1181,7 +1089,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
      * programs that jump into their DATA, BSS or HEAP are kindly invited
      * to do their cache management themselves.
      */
-    invalidate_instruction_cache(((UBYTE *)cur_p) + sizeof(PD), hdr.h01_tlen);
+    invalidate_instruction_cache(((UBYTE *)cur_p) + sizeof(PD), hdr.text_bytes);
 
 #if CONF_WITH_MULTITHREADING
     if (flag == PE_ASYNC_LOADGO) {

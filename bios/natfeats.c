@@ -22,7 +22,6 @@ static long nfid_name;
 static long nfid_stderr;
 static long nfid_xhdi;
 static long nfid_shutdown;
-static long bootstrap_id;
 static long nfid_config;
 
 #define NF_CONFIG_MMU   0x5f4d4d55L /* '_MMU' */
@@ -38,7 +37,6 @@ void natfeat_init(void)
         nfid_stderr = NFID("NF_STDERR");
         nfid_xhdi = NFID("XHDI");
         nfid_shutdown = NFID("NF_SHUTDOWN");
-        bootstrap_id = NFID("BOOTSTRAP");
         nfid_config = NFID("NF_CONFIG");
     }
     else {
@@ -46,7 +44,6 @@ void natfeat_init(void)
         nfid_stderr = 0;
         nfid_xhdi = 0;
         nfid_shutdown = 0;
-        bootstrap_id = 0;
         nfid_config = 0;
     }
 }
@@ -103,45 +100,6 @@ void nf_shutdown(void)
 BOOL has_nf_shutdown(void)
 {
     return nfid_shutdown > 0;
-}
-
-/* load a new OS kernel into memory at 'addr' ('size' bytes available) */
-long nf_bootstrap(UBYTE *addr, long size)
-{
-    if(hasNF) {
-        if(bootstrap_id) {
-            return NFCall(bootstrap_id, addr, size);
-        } else {
-            KINFO(("BOOTSTRAP natfeat not available\n"));
-        }
-    }
-    return 0;
-}
-
-/* get the boot drive number */
-UWORD nf_getbootdrive(void)
-{
-    if(hasNF) {
-        if(bootstrap_id) {
-            return NFCall(bootstrap_id | 0x0001);
-        } else {
-            KINFO(("BOOTSTRAP natfeat not available\n"));
-        }
-    }
-    return 0;
-}
-
-/* get the bootstrap arguments */
-long nf_getbootstrap_args(char *addr, long size)
-{
-    if(hasNF) {
-        if(bootstrap_id) {
-            return NFCall(bootstrap_id | 0x0002, addr, size);
-        } else {
-            KINFO(("BOOTSTRAP natfeat not available\n"));
-        }
-    }
-    return 0;
 }
 
 /*

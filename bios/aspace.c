@@ -319,7 +319,7 @@ static BOOL borrow_owned(ASPACE *as,VADDR va)
 #define BORROW_HASH_PAGE(as,i) ((i)<(as)->root_pages ? (const UBYTE *)pmem32_virt((as)->root)+(i)*USER_PAGE_SIZE : (const UBYTE *)pmem32_virt((as)->pages[(i)-(as)->root_pages]))
 #include "aspace_procmem.h"
 
-#if defined(__m68k__) && CONF_WITH_PRG_LOADER
+#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
 #include "aspace_procmem_text.h"
 #endif
 

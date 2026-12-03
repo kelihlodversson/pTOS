@@ -32,7 +32,7 @@ LONG kproc_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection);
  * stack pointer at the top of the TPA and manages it itself, and Mshrink()
  * gives the rest back.  Programs in ELF have a private stack and no such TPA.
  */
-#if CONF_WITH_USER_ASPACE && defined(__m68k__) && CONF_WITH_PRG_LOADER
+#if CONF_WITH_USER_ASPACE && defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
 #define KPROC_LEGACY_PRG 1
 #define KPROC_LEGACY_TPA_MAX  0x100000L    /* half of the window of procmem */
 #else

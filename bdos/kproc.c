@@ -5146,7 +5146,7 @@ static BOOL reservation_clear(const KPROC *kproc, VADDR at, VADDR bytes, BOOL ma
 {
     VADDR first, end;
 
-    if (!user_layout_range(at, bytes, heap_limit(kproc)))
+    if (!user_layout_range_from(at, bytes, PTOS_MMAP_FIXED_MIN, heap_limit(kproc)))
         return FALSE;
     next_reservation(kproc, at, at + bytes, mappings, &first, &end);
     return first == at + bytes;
@@ -5311,7 +5311,7 @@ static LONG mapping_length(UQUAD *length)
 {
     if (!*length)
         return EINVAL;
-    if (*length > USER_ALLOC_LIMIT - PTOS_MMAP_MIN)
+    if (*length > USER_ALLOC_LIMIT - PTOS_MMAP_FIXED_MIN)
         return EIMBA;
     *length = (*length + USER_PAGE_SIZE - 1) & ~(USER_PAGE_SIZE - 1);
     return E_OK;
@@ -5320,7 +5320,7 @@ static LONG mapping_length(UQUAD *length)
 static BOOL mapping_range(UQUAD address, UQUAD length)
 {
     return !(address & (USER_PAGE_SIZE - 1)) &&
-           address >= PTOS_MMAP_MIN && address < USER_ALLOC_LIMIT &&
+           address >= PTOS_MMAP_FIXED_MIN && address < USER_ALLOC_LIMIT &&
            length <= USER_ALLOC_LIMIT - address;
 }
 
@@ -5349,7 +5349,7 @@ static MMAP_REGION **mapping_slot(KPROC *kproc, UQUAD *address,
     if (limit > USER_ALLOC_LIMIT)
         limit = USER_ALLOC_LIMIT;
 
-    if (!*address || !mapping_range(*address, length) ||
+    if ((!exact && *address < PTOS_MMAP_MIN) || !mapping_range(*address, length) ||
         !reservation_free(kproc, (VADDR)*address, (VADDR)length)) {
         if (exact)
             return NULL;

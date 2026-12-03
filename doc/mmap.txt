@@ -74,6 +74,10 @@ length must be nonzero and is rounded up to whole pages (4096 initially;
 query Sysconf(SC_PAGE_SIZE)). Arithmetic is bounded before rounding. Mappings
 may use [0x00010000, USER_ALLOC_LIMIT), where USER_ALLOC_LIMIT is the guard
 below the default stack (0x7efff000 with demand paging, 0x7ffbf000 without).
+On m68k, an explicit MAP_FIXED_NOREPLACE request can also use pages from
+0x6000 through 0xffff. The vectors, system variables and kernel stack below
+0x6000 remain supervisor-only. A hint in this interval uses automatic
+placement. Ordinary ELF and Malloc placement still use their usual ranges.
 The system window [0x08000000, 0x10000000) is reserved, as are the whole
 program image including segment gaps and startup area, pending PE_LOAD
 images, Malloc blocks and the process's current stack and guard. Collision

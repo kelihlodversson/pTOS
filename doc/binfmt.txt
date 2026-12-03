@@ -58,6 +58,15 @@ duplicates of unknown keys. Duplicate handler names retain the first definition
 and skip later ones. Malformed section headers cannot attach following settings
 to the preceding handler. Diagnostics identify line numbers.
 
+ELF is the kernel's native executable format. The classic TOS signature
+601A is available to configured interpreters on m68k as well as ARM and
+x32. Install the matching userspace interpreter before enabling a rule.
+A root-relative m68k example is:
+
+    [binfmt.tos68k]
+    magic=601a
+    interpreter=/BIN/ORTHOTOS.TOS
+
 After native-format recognition, shebangs take precedence over configured rules.
 Enabled rules are tried in file order, selecting the first complete match:
 

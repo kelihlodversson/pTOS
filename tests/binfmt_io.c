@@ -23,8 +23,8 @@ static PD parent;
 PD *run = &parent;
 UBYTE *kproc_curdrive(PD *process) { return &process->p_curdrv; }
 
-static const char config[] = "[binfmt.test]\nmagic=4d46\ninterpreter=A:/INTERP.TOS\n";
-static const UBYTE foreign[] = "MFpayload", native[] = "\177ELFpayload";
+static const char config[] = "[binfmt.test]\nmagic=601a\ninterpreter=A:/INTERP.TOS\n";
+static const UBYTE foreign[] = "\x60\x1apayload", native[] = "\177ELFpayload";
 static const UBYTE shebang[] = "#!A:\\INTERP.TOS\n";
 static struct { const UBYTE *data; long size, at; int kind; BOOL open; } files[16];
 static int allocations, handles, interpreter_opens, source_opens, scenario;
@@ -65,7 +65,7 @@ int kcprintf(const char *format, ...)
 }
 
 
-LONG elf_pgmhdrld(FH handle, PGMHDR01 *header, BOOL *foreign_format)
+LONG elf_pgmhdrld(FH handle, PGM_REQUIREMENTS *header, BOOL *foreign_format)
 {
     (void)handle; (void)foreign_format;
     memset(header, 0, sizeof(*header));
@@ -193,7 +193,7 @@ static LONG load_file(const char *name, BOOL qualify, const char *expected)
 {
     static char child_environment[BINFMT_ENV];
     BINFMT_LAUNCH launch;
-    PGMHDR01 header;
+    PGM_REQUIREMENTS header;
     FH handle;
     LONG rc = binfmt_load_header((char *)name, "", "X=1\0", &header, &handle, &launch, qualify, NULL);
     if (!rc) {
@@ -228,7 +228,7 @@ static void failure(int kind, long code, int drive, int opens)
 static void rewrite_failure(void)
 {
     BINFMT_LAUNCH launch;
-    PGMHDR01 header;
+    PGM_REQUIREMENTS header;
     FH handle;
     int i;
 
@@ -253,7 +253,7 @@ static void redirect_vectors(void)
     static const char *const envp[] = {"X=1", "", NULL};
     const DL_START_VECTORS input = {.argv = argv, .envp = envp, .argc = 3, .envc = 2};
     BINFMT_LAUNCH launch;
-    PGMHDR01 header;
+    PGM_REQUIREMENTS header;
     FH handle;
     unsigned int i;
 
