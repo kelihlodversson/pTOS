@@ -17,8 +17,7 @@ case $arch in
     m68k|m68k-fastcall)
         arch=m68k
         config=virt-m68k-aspace; prefix=m68k-unknown-ptos-prgelf-; libc_config=mintelf_defconfig
-        # These ELF probes start with vectors and exercise the legacy calls.
-        flags=-m68000; libs=-lgcc; vector_args= ;;
+        flags=-m68000; libs=-lgcc ;;
     *) echo "unknown architecture: $arch" >&2; exit 2 ;;
 esac
 make "${config}_defconfig"

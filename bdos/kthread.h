@@ -43,6 +43,7 @@ void kthread_clone_commit(KTHREAD *thread, void *resource, void (*reclaim)(void 
 /* Transfer a durable user-stack hold, including for a non-runnable identity.
  * Failure leaves *hold owned by caller. Reap releases it only after backend
  * execution resources are safely reclaimed. No start capability is granted. */
+const struct kaspace_lease *kthread_stack_hold(const KTHREAD *thread);
 BOOL kthread_take_stack_hold(KTHREAD *thread, struct kaspace_lease **hold);
 #if CONF_WITH_SHARED_VM_PEXEC
 /* Shared-VM Pexec 4/104 (#1018): the thread starts, as on FreeMiNT, on a

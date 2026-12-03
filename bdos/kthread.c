@@ -167,6 +167,10 @@ BOOL kthread_set_execution(KTHREAD *thread, void *resource, void (*reclaim)(void
     return TRUE;
 }
 
+const KASPACE_LEASE *kthread_stack_hold(const KTHREAD *thread)
+{
+    return thread ? thread->stack_hold : NULL;
+}
 BOOL kthread_take_stack_hold(KTHREAD *thread, KASPACE_LEASE **hold)
 {
     if (!thread || thread->state != THREAD_NEW || thread->stack_hold || !hold ||

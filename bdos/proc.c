@@ -1005,7 +1005,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 
     /* now, load the rest of the program, perform relocation, close the file */
     rc = kpgmld(cur_p, fh, path, vectors,
-               CONF_WITH_LEGACY_PEXEC && (flag != PE_LOAD || replacement));
+               ARCH_M68K && CONF_WITH_LEGACY_ELF_ARGS && (flag != PE_LOAD || replacement));
 #if CONF_WITH_BINFMT
     binfmt_release(&interpreter);
 #endif

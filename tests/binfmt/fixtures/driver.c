@@ -165,23 +165,6 @@ static int run(const char *name, const char *kind, int mode, int classic, long e
     return 0;
 }
 
-#ifndef NATIVE_VECTOR_FIXTURE
-/* A native ELF (including a resolved interpreter) cannot be staged by mode 3. */
-static int staged(const char *name, long expected)
-{
-    char path[80];
-    long result;
-    sprintf(path, "%c:\\%s", 'A' + boot, name);
-    result = Pexec(3, path, "", 0);
-    if (result != expected) {
-        printf("binfmt boot: FAIL %s mode 3 returned %ld, expected %ld\n", name, result, expected);
-        return 1;
-    }
-    return 0;
-}
-
-#endif
-
 #ifdef __m68k__
 int test_psetunimpl(const char *self);
 #include "../../../include/psetunimpl.h"
@@ -240,11 +223,10 @@ int main(int argc, char **argv)
         run("SUB\\DEMO.FMT", "LONG", 0, 0, 37, 1) ||
         run("BIN\\INTERP.TOS", "NATIVE", 0, 0, 37, 1)) goto failed;
     if (run("SUB\\RAW.TOS", "PRG", 0, 0, 37, 1)) goto failed;
-#if defined(__m68k__)
-    /* Mode 3 cannot stage the ELF handler as a kernel-owned PRG. */
-    if (staged("SUB\\RAW.TOS", -66) || staged("SUB\\DEMO.FMT", -66) ||
-        staged("SUB\\SIMPLE.TOS", -66) || staged("BIN\\INTERP.TOS", -66)) goto failed;
-#elif defined(NATIVE_VECTOR_FIXTURE)
+#ifdef __m68k__
+    if (trap_1_wwlll(0x4b, 5, 0, 0, 0) != -32) goto failed;
+#endif
+#ifdef NATIVE_VECTOR_FIXTURE
     if (trap_1_wwlll(0x193, 3, 0, 0, 0) != -32) goto failed;
 #endif
     for (i = 0; i < 12; i++) {

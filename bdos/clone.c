@@ -379,7 +379,10 @@ static long clone_request(uint64_t address, uint64_t size)
     valid = clone_validate_v1(&args, &abi, clone_access, NULL);
     if (valid == CLONE_INVALID) return EINVAL;
     if (valid != CLONE_VALID) return EIMBA;
-    if (!(args.flags & CLONE_VM)) return EINVFN;
+    if (!(args.flags & (CLONE_VM | CLONE_PRIVATE_PID))) return EINVFN;
+#if !CONF_WITH_PRIVATE_CLONE
+    if (args.flags & CLONE_PRIVATE_PID) return EINVFN;
+#endif
 #if !CONF_WITH_PROCESS_FILES
     if (args.flags & CLONE_COPY_ALL_HANDLES) return EINVFN;
 #endif
@@ -398,6 +401,19 @@ static long clone_request(uint64_t address, uint64_t size)
         PROC_CLONE_ARGS policy;
         THREAD_STARTUP_ARGS startup;
         LONG result;
+#if CONF_WITH_PRIVATE_CLONE
+        struct ptos_clone_blocks blocks = {0, 0};
+#endif
+        if (args.flags & CLONE_MOVE_BLOCKS) {
+#if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
+            if (size < PTOS_CLONE_ARGS_PID_SIZE + sizeof(blocks)) return EINVAL;
+            if (!clone_copy(&copy_error, address + PTOS_CLONE_ARGS_PID_SIZE, &blocks, sizeof(blocks)))
+                return copy_error;
+            if (!blocks.base || !blocks.companion) return EINVAL;
+#else
+            return EINVFN;
+#endif
+        }
         policy.source = kproc_retain(run);
         if (!policy.source) return EINVFN;
         policy.prepared_process = NULL;
@@ -407,11 +423,12 @@ static long clone_request(uint64_t address, uint64_t size)
             private_test ? PROC_CLONE_PRIVATE_VM :
             scoped_test ? PROC_CLONE_SCOPED_VM :
 #endif
-            PROC_CLONE_SHARE_VM;
+            (args.flags & CLONE_PRIVATE_PID) ? PROC_CLONE_PRIVATE_VM : PROC_CLONE_SHARE_VM;
         policy.resources = ((args.flags & CLONE_COPY_STANDARD_HANDLES) ? PROC_CLONE_COPY_STANDARD_HANDLES : 0) |
                            ((args.flags & CLONE_COPY_CWD) ? PROC_CLONE_COPY_CWD : 0);
 #if CONF_WITH_PROCESS_FILES
-        if (args.flags & CLONE_COPY_ALL_HANDLES) policy.resources |= PROC_CLONE_COPY_DESCRIPTORS;
+        if (args.flags & CLONE_COPY_ALL_HANDLES)
+            policy.resources |= (args.flags & CLONE_PRIVATE_PID) ? PROC_CLONE_COPY_FILES : PROC_CLONE_COPY_DESCRIPTORS;
 #endif
 #if CONF_WITH_PROCESS_FILES_TEST
         if (files_test) policy.resources|=PROC_CLONE_COPY_FILES;
@@ -426,9 +443,13 @@ static long clone_request(uint64_t address, uint64_t size)
             image_policy_test ? proc_clone_start_image_policy_test(&policy,&startup) :
 #endif
 #if CONF_WITH_PRIVATE_CLONE_TEST
-            private_test ? proc_clone_start_private_test(&policy, &startup) :
+            private_test ? proc_clone_start_private(&policy, &startup, NULL) :
             scoped_test ? proc_clone_start_scoped_test(&policy,&startup,
                     (VADDR)(uintptr_t)args.child_pid,(VADDR)(uintptr_t)args.child_tid) :
+#endif
+#if CONF_WITH_PRIVATE_CLONE
+            (args.flags & CLONE_PRIVATE_PID) ? proc_clone_start_private(&policy, &startup,
+                (args.flags & CLONE_MOVE_BLOCKS) ? &blocks : NULL) :
 #endif
             proc_clone_start_public(&policy, &startup,
                     (VADDR)(uintptr_t)args.child_pid, (VADDR)(uintptr_t)args.child_tid);

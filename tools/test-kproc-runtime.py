@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Production KPROC runtime ownership with hosted MMU providers (#1018:
-the interpreted shared-VM staging it once covered is gone; the 68k shared-VM
-Pexec metadata checks run only for virt-m68k-aspace)."""
+"""Production KPROC runtime ownership with hosted MMU providers."""
 import argparse
 import os
 from pathlib import Path
@@ -30,10 +28,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-kproc-runtime-") as directory:
         if args.image_policy:
             k.syms["CONF_WITH_IMAGE_POLICY_TEST"].set_value(2)
             assert k.syms["CONF_WITH_IMAGE_POLICY_TEST"].str_value == "y"
-        if arch == "m68k":
-            assert k.syms["CONF_WITH_SHARED_VM_PEXEC"].str_value == "y"
-        else:
-            assert k.syms["CONF_WITH_SHARED_VM_PEXEC"].str_value == "n"
+        assert k.syms["CONF_WITH_SHARED_VM_PEXEC"].str_value == "n"
         k.syms["CONF_WITH_ELF_SHARED"].set_value(2)
         k.syms["CONF_WITH_PRIVATE_CLONE_TEST"].set_value(0)
         k.syms["CONF_WITH_MMAP"].set_value(2)

@@ -13,8 +13,21 @@
 #if CONF_WITH_USER_ASPACE
 #if CONF_WITH_MMAP
 #include "mman.h"
+typedef struct { struct kproc *process; struct kaspace *space; } MAPPING_MUTATION;
+#if ARCH_M68K && CONF_WITH_PRIVATE_CLONE
+typedef struct {
+    MAPPING_MUTATION mutation;
+    ULONG start, length, base, companion;
+} KPROC_BLOCK_MOVE;
+LONG kproc_block_move_prepare(PD *, ULONG base, ULONG companion, KPROC_BLOCK_MOVE *);
+void kproc_block_move_finish(KPROC_BLOCK_MOVE *, BOOL commit);
+#endif
 /* Kernel-owned mapping records: only this process's linker window is
  * affected.  Full-width syscall slots are checked before narrowing. */
+#if ARCH_M68K
+LONG kproc_bind_alloc(PD *, ULONG, LONG, ULONG);
+LONG kproc_resize_bound(PD *, ULONG, LONG);
+#endif
 LONG kproc_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
                 UQUAD flags, UQUAD fd, UQUAD offset);
 void kproc_shutdown_file_mappings(void);

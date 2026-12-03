@@ -1,6 +1,7 @@
 /* Cooperative kernel tasks, independent of the legacy AES scheduler.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "emutos.h"
+#include "pclone.h"
 #if CONF_WITH_FORK_CORE
 #include "fork_parent.h"
 #endif
@@ -3154,7 +3155,15 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
     }
 }
 LONG ksched_wait(WORD pid,WORD options,UQUAD address)
-{ return wait_process(pid,options,address,NULL,NULL); }
+{
+    if (options == PTOS_WAIT_EXIT_WORD) {
+        LONG word, rc;
+        if (pid <= 0 || address) return EINVAL;
+        rc = ksched_wait_exact(pid, &word);
+        return rc < 0 ? rc : (UWORD)word;
+    }
+    return wait_process(pid,options,address,NULL,NULL);
+}
 /* Reap exactly `pid`, a child this THREAD has just published, claiming it
  * first so that no other THREAD's Pwait() and no wait-any can take it; the
  * claim is released if this THREAD is cancelled, and the child then lives on

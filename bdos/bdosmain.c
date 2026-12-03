@@ -443,7 +443,7 @@ static const FND funcs[] =
     { F(xmalloc),  0, W_N(1,RL) },     /* 0x48 */
     { F(xmfree),   0, W_N(1,P) },      /* 0x49 */
     { F(xsetblk),  0, W_N(3,WPL) },    /* 0x4A */
-#if ARCH_ARM || (CONF_WITH_NATIVE_ABI && CONF_WITH_USER_ASPACE)
+#if CONF_WITH_USER_ASPACE || ARCH_ARM
     { NI,          0, W_N(0,V) },      /* 0x4B: historical Pexec */
 #else
     { F(xexec),    0, W_N(4,WLLL) },   /* 0x4B */
@@ -839,6 +839,10 @@ restrt:
 #endif
     switch (fn)
     {
+#if ARCH_M68K
+    case GEMDOS_MBINDALLOC:
+        return kproc_bind_alloc(run, MMAP_ARG(1), (LONG)MMAP_ARG(2), MMAP_ARG(3));
+#endif
     case GEMDOS_MMAP:
         return kproc_mmap(run, MMAP_ARG(1), MMAP_ARG(2), MMAP_ARG(3),
                           MMAP_ARG(4), MMAP_ARG(5), MMAP_ARG(6));
@@ -985,6 +989,10 @@ restrt:
             return (long)kproc_uheap_alloc(run, (ULONG)amount);
         case GEMDOS_MFREE:
             lw[1] = (ULONG)lw[1];
+#if ARCH_M68K && CONF_WITH_MMAP
+            rc = kproc_resize_bound(run, (ULONG)lw[1], 0);
+            if (rc != EINVFN) return rc;
+#endif
             if (lw[1] >= USER_HEAP_BASE && lw[1] < USER_STACK_TOP)
                 return kproc_uheap_free(run, (ULONG)lw[1]);
 #ifndef __x86_64__                      /* (its user space is all of the 32-bit x32 range) */
@@ -995,6 +1003,10 @@ restrt:
         case GEMDOS_MSHRINK:
             lw[2] = (ULONG)lw[2];
             lw[3] = (LONG)lw[3];
+#if ARCH_M68K && CONF_WITH_MMAP
+            rc = kproc_resize_bound(run, (ULONG)lw[2], lw[3]);
+            if (rc != EINVFN) return rc;
+#endif
             if (lw[2] >= USER_HEAP_BASE && lw[2] < USER_STACK_TOP)
                 return kproc_uheap_shrink(run, (ULONG)lw[2], lw[3]);
 #ifndef __x86_64__

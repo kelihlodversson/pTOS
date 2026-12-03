@@ -57,5 +57,6 @@ The fixed-size slots are part of the existing process record.
 
 OrthoTOS owns registration, decoding the m68k trap arguments, and legacy
 Pexec dispatch. Its adapters can call ordinary C-ABI functions exported
-by libcmpt.so. The library itself requires no trap registration. Existing
-kernel Pexec takes precedence until its separate userspace migration.
+by libcmpt.so. The library itself requires no trap registration. Public
+GEMDOS 0x4b enters the registered handler. Trusted kernel boot requests
+use the internal dispatcher. See doc/pexec-legacy-modes.txt.

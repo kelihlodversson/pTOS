@@ -97,8 +97,8 @@ trap cleanup EXIT
 
 [ -d "$top/test-dir" ] || { echo "$0: no test-dir/: run 'make test-dir' first" >&2; exit 2; }
 if [ "${SHARED_VM_PEXEC:-0}" = 1 ] &&
-   ! grep -q '^#define CONF_WITH_SHARED_VM_PEXEC 1$' "$top/obj/autoconf.h"; then
-    echo "$0: requested shared-VM Pexec but the kernel does not have it" >&2
+   [ ! -s "$top/obj/orthotos-root/BIN/ORTHOTOS.TOS" ]; then
+    echo "$0: requested shared-VM Pexec requires the packaged OrthoTOS interpreter" >&2
     exit 2
 fi
 

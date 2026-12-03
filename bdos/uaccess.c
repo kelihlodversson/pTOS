@@ -47,7 +47,6 @@
 #if CONF_WITH_USER_COPY
 
 #define UA_PATH_MAX     1024UL      /* longest path or file name string */
-#define UA_ENV_MAX      32766UL     /* longest environment block (envsize() counts in a WORD) */
 #define UA_TAIL_MAX     PDCLSIZE    /* command tail: copied up to this many */
 #define UA_PATHBUF      128         /* what Dgetpath() may write */
 #define UA_DFREE        16          /* a DISKINFO */
@@ -214,102 +213,13 @@ static long curdta_ok(void)
 #endif
 }
 
-#if !(CONF_WITH_NATIVE_ABI && CONF_WITH_USER_ASPACE)
-#if CONF_WITH_USER_ASPACE
-/*
- * alloc_env() copies the environment rounded up to an even size: when the
- * terminating NUL pair makes its size odd, the byte after it is read too
- * (`after` is its address)
- */
-static long env_pad_ok(ULONG after, ULONG size)
-{
-    if (!(size & 1))
-        return E_OK;
-    return range_ok(after, 1, FALSE) ? E_OK : EIMBA;
-}
-#endif
-
-/*
- * An environment: strings, each ending with a NUL, the list ending at the first
- * NUL that is itself followed by a NUL -- exactly where envsize() stops, which
- * is what matters: every byte it reads, including the second NUL, must be
- * readable, and the list must be short enough for envsize()'s WORD count.
- * (An empty list is two NULs; a lone leading NUL followed by something else is
- * not the end of anything.)
- */
-static long env_ok(long v)
-{
-    ULONG a, n = 0;
-
-    if (!uaddr(v, &a))
-        return EIMBA;
-#if CONF_WITH_USER_ASPACE
-    while (n < UA_ENV_MAX) {
-        ULONG chunk = 4096UL - (a & 4095UL);
-        const char *s;
-        ULONG i;
-
-        if (chunk > UA_ENV_MAX - n)
-            chunk = UA_ENV_MAX - n;
-        if (!range_ok(a, chunk, FALSE))
-            return EIMBA;
-        s = (const char *)(uintptr_t)a;         /* validated: usable directly */
-        for (i = 0; i < chunk; i++) {
-            if (s[i])
-                continue;
-            if (i + 1 < chunk) {
-                if (!s[i + 1])
-                    return env_pad_ok(a + i + 2, n + i + 2);
-                continue;
-            }
-            /* a NUL last on the page: envsize() reads the next page's first
-             * byte too, so it must be readable, but only now (and the pair
-             * must still end within UA_ENV_MAX bytes) */
-            if (n + chunk >= UA_ENV_MAX)
-                return ERANGE;
-            if ((ULONG)(a + chunk) < a || !range_ok(a + chunk, 1, FALSE))
-                return EIMBA;
-            if (!*(const char *)(uintptr_t)(a + chunk))
-                return env_pad_ok(a + chunk + 1, n + chunk + 1);
-        }
-        a += chunk;
-        n += chunk;
-    }
-    return ERANGE;
-#else
-    (void)n;
-    return E_OK;
-#endif
-}
-
-/*
- * Pexec(mode, path, tail, env): which arguments are pointers depends on the
- * mode.  Modes 0, 100 and 200 load a file (path is a string). On m68k the
- * historical staged modes remain (doc/pexec-legacy-modes.txt): 3 loads a PRG
- * (path is a string); 5 and 7 only create a basepage (the path slot holds
- * flags); 4/6/104/106 launch a basepage the caller made, which is looked up
- * in the kernel's own records and never dereferenced here. ARM and x32 refuse
- * those modes before any pointer is looked at.
- * The tail is copied from the user and must end (with its NUL) within
- * PDCLSIZE bytes, as the kernel adds a terminator of its own after the copy;
- * the environment, if given, is a list of strings ending with a double NUL.
- */
+#if !CONF_WITH_USER_ASPACE && !ARCH_ARM
 static long pexec_ok(const long *pw)
 {
     WORD mode = (WORD)pw[1];
     long rc;
 
-    /* #1018: the kernel's own requests (PE_KERNEL) carry kernel pointers and
-     * never come from a process with a user address space. */
-#if CONF_WITH_USER_ASPACE
-    if (mode & PE_KERNEL)
-        return kproc_user_aspace(run) ? EINVFN : E_OK;
-#endif
 #if CONF_WITH_STAGED_PEXEC
-#if CONF_WITH_USER_ASPACE && !(CONF_WITH_MULTITHREADING && CONF_WITH_SHARED_VM_PEXEC)
-    /* Production gate: no staged-image access before capability acceptance. */
-    if (mode == PE_GO && kproc_user_aspace(run)) return EINVFN;
-#endif
     if (mode == PE_GO || mode == PE_GOTHENFREE
 #if CONF_WITH_MULTITHREADING && CONF_WITH_SHARED_VM_PEXEC
         || mode == 104
@@ -344,12 +254,7 @@ static long pexec_ok(const long *pw)
     }
 #if CONF_WITH_STAGED_PEXEC
     else if (mode != PE_BASEPAGE && mode != PE_BASEPAGEFLAGS) {
-#if CONF_WITH_USER_ASPACE
-        /* reject unsupported modes */
-        return EINVFN;
-#else
         return E_OK;                    /* not a mode: the call says EINVFN */
-#endif
     }
 #else
     else
@@ -358,20 +263,11 @@ static long pexec_ok(const long *pw)
     rc = str_ok(pw[3], UA_TAIL_MAX);
     if (rc)
         return rc;
-    if (pw[4])
-        return env_ok(pw[4]);
-#if CONF_WITH_USER_ASPACE
-    /* no environment given: alloc_env() inherits the caller's own, through the
-     * p_env field of its basepage, which the caller can have rewritten */
-#if CONF_WITH_PRIVATE_CLONE
-    return env_ok((long)kproc_private_environment(run));
-#else
-    return env_ok((long)run->p_env);
-#endif
-#else
-    /* ... and without an address space there is still a null to refuse */
+    if (pw[4]) {
+        ULONG address;
+        return uaddr(pw[4], &address) ? E_OK : EIMBA;
+    }
     return run->p_env ? E_OK : EIMBA;
-#endif
 }
 #endif
 
@@ -451,7 +347,7 @@ long bdos_check_user_args(const long *pw)
     UWORD i;
     long rc;
 
-#if !(CONF_WITH_NATIVE_ABI && CONF_WITH_USER_ASPACE)
+#if !CONF_WITH_USER_ASPACE && !ARCH_ARM
     if (fn == 0x4B)
         return pexec_ok(pw);
 #endif

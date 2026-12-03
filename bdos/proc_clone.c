@@ -9,6 +9,7 @@
 #include "kthread.h"
 #include "ksignal.h"
 #include "proc_clone.h"
+#include "pclone.h"
 #include "syscall_return.h"
 #include "process_observer.h"
 #if CONF_WITH_FORK_CORE
@@ -46,6 +47,9 @@ struct proc_clone_transaction {
     THREAD_STARTUP_DRAFT *startup;
     PROC_CLONE_OBSERVER *observer; /* borrowed from owned startup registration */
     BOOL asynchronous;
+#if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
+    struct ptos_clone_blocks blocks;
+#endif
     BOOL loaded_shared;
     BOOL owns_shared_exec; /* exact preparation token was transferred to this attempt */
 #if CONF_WITH_FORK_CORE
@@ -779,7 +783,7 @@ LONG proc_clone_fork(SYSCALL_RETURN *saved, BOOL vfork)
 
 static LONG clone_start_entry(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_ARGS *startup,
                              VADDR pid, VADDR tid, BOOL return_pid,BOOL scoped,
-                             const struct kproc_image_policy *image_policy)
+                             const struct kproc_image_policy *image_policy, const struct ptos_clone_blocks *blocks)
 {
     PROC_CLONE_TRANSACTION *tx = NULL;
     PROC_CLONE_OBSERVER *observer = NULL;
@@ -816,6 +820,11 @@ static LONG clone_start_entry(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_
 #endif
     if (!error) error = proc_clone_prepare_outputs(tx,pid,tid);
     if (!error) error = proc_clone_observe_async(tx,&observer);
+#if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
+    if (!error && blocks) tx->blocks = *blocks;
+#else
+    (void)blocks;
+#endif
     if (!error) error = proc_clone_spawn(&tx,&created);
 done:
     proc_clone_abort(&tx);
@@ -823,7 +832,7 @@ done:
     return error ? error : (return_pid ? (LONG)created.pid : (LONG)identity);
 }
 LONG proc_clone_start_public(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_ARGS *startup, VADDR pid, VADDR tid)
-{ return clone_start_entry(args, startup, pid, tid, FALSE,FALSE,NULL); }
+{ return clone_start_entry(args, startup, pid, tid, FALSE,FALSE,NULL,NULL); }
 #if CONF_WITH_IMAGE_POLICY_TEST
 LONG proc_clone_start_image_policy_test(const PROC_CLONE_ARGS *args,const THREAD_STARTUP_ARGS *startup)
 {
@@ -832,20 +841,25 @@ LONG proc_clone_start_image_policy_test(const PROC_CLONE_ARGS *args,const THREAD
     if (!args || args->process_policy!=PROC_CLONE_NEW_PROCESS || args->vm_policy!=PROC_CLONE_SHARE_VM)
         return EINVAL;
     error=kproc_image_policy_capture(args->source,&policy);
-    return error?error:clone_start_entry(args,startup,0,0,FALSE,FALSE,&policy);
+    return error?error:clone_start_entry(args,startup,0,0,FALSE,FALSE,&policy,NULL);
 }
 #endif
+#if CONF_WITH_PRIVATE_CLONE || CONF_WITH_PRIVATE_CLONE_TEST
+LONG proc_clone_start_private(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_ARGS *startup, const struct ptos_clone_blocks *blocks)
+{ return clone_start_entry(args, startup, 0, 0, TRUE,FALSE,NULL,blocks); }
+#endif
 #if CONF_WITH_PRIVATE_CLONE_TEST
-LONG proc_clone_start_private_test(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_ARGS *startup)
-{ return clone_start_entry(args, startup, 0, 0, TRUE,FALSE,NULL); }
 LONG proc_clone_start_scoped_test(const PROC_CLONE_ARGS *args,const THREAD_STARTUP_ARGS *startup,VADDR pid,VADDR tid)
-{ return clone_start_entry(args,startup,pid,tid,FALSE,TRUE,NULL); }
+{ return clone_start_entry(args,startup,pid,tid,FALSE,TRUE,NULL,NULL); }
 #endif
 
 LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *created)
 {
     PROC_CLONE_TRANSACTION *tx;
     KSCHED_PUBLICATION_GUARD guard;
+#if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
+    KPROC_BLOCK_MOVE move = {0};
+#endif
     PD *controller;
     void *slot = NULL;
     LONG error;
@@ -880,6 +894,12 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
           kproc_clone_sibling_ready(tx->process, tx->thread, tx->space) :
           kproc_clone_run_ready(tx->process, tx->thread, tx->space)) ||
         !startup_target_live(tx)) { error = EACCDN; goto failed; }
+#if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
+    if (tx->blocks.base) {
+        error = kproc_block_move_prepare(run, tx->blocks.base, tx->blocks.companion, &move);
+        if (error) goto failed;
+    }
+#endif
     /* Only no-allocation/no-callback revalidation, sealing and stores occur
      * under backend exclusion. Cleanup always restores the entry IRQ state. */
     {
@@ -896,6 +916,9 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
     if (cancel_publication) {
         cancel_publication = FALSE;
         ksched_clone_end(&guard);
+#if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
+        kproc_block_move_finish(&move, FALSE);
+#endif
         ksched_task_cancel(&slot); proc_clone_abort(handle);
         return EAGAIN;
     }
@@ -906,9 +929,15 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
     proc_clone_commit_prepared(tx, slot); /* consumes reservation; no dispatch yet */
     created->pid = pid; created->tid = tid;
     ksched_clone_end(&guard);
+#if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
+    kproc_block_move_finish(&move, TRUE);
+#endif
     release_transaction(tx); /* outside publication exclusion */
     return E_OK;
 failed:
+#if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
+    kproc_block_move_finish(&move, FALSE);
+#endif
     if (tx->owns_compat) { kproc_clone_drop_compat(tx->process); tx->owns_compat = FALSE; }
     ksched_task_cancel(&slot);
     return error;

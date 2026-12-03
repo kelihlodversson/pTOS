@@ -86,7 +86,7 @@ config CONF_WITH_SIGNALS
       pipe and descriptor-poll waits. Uses the existing PROCESS and THREAD.
 
 config CONF_WITH_PRIVATE_CLONE
-    def_bool CONF_WITH_FORK || (CONF_WITH_PRIVATE_CLONE_TEST && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
+    def_bool CONF_WITH_FORK || (MACHINE_VIRT_M68K && CONF_WITH_MFASTCALL && CONF_WITH_MULTITHREADING && CONF_WITH_MMAP) || (CONF_WITH_PRIVATE_CLONE_TEST && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
     help
       Build the COW clone implementation when public fork or the private-VM
       regression selector can use this backend. ROM-window address spaces
@@ -162,7 +162,7 @@ config CONF_WITH_IRQ_RESTART
 
 
 config CONF_WITH_LEGACY_PEXEC
-    def_bool ARCH_M68K
+    def_bool ARCH_M68K && !CONF_WITH_USER_ASPACE
     help
       The historical staged-execution Pexec modes 3 (load only, PRG targets
       only), 5/7 (create a basepage) and 4/6/104/106 (start one with the
@@ -177,7 +177,7 @@ config CONF_WITH_STAGED_PEXEC
       launches as internal calls only.
 
 config CONF_WITH_LEGACY_ELF_ARGS
-    def_bool CONF_WITH_ELF_SHARED || (CONF_WITH_LEGACY_PEXEC && CONF_WITH_USER_ASPACE && CONF_WITH_ELF_LOADER)
+    def_bool CONF_WITH_ELF_SHARED || (ARCH_M68K && CONF_WITH_USER_ASPACE && CONF_WITH_ELF_LOADER)
     help
       Decode a GEMDOS tail and flat environment for the standard ELF stack.
       Static m68k ELF uses this even without the runtime linker.
@@ -186,12 +186,10 @@ config CONF_WITH_PEXECVE
     def_bool CONF_WITH_MULTITHREADING || CONF_WITH_NATIVE_ABI
 
 config CONF_WITH_SHARED_VM_PEXEC
-    def_bool CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE && CONF_WITH_LEGACY_PEXEC
+    def_bool n
     help
-      m68k MMU kernels: Pexec modes 4 and 104 start a staged PRG as a
-      distinct PROCESS sharing the caller's address space, entered with the
-      classic PRG convention (doc/pexec-legacy-modes.txt). Without an MMU,
-      mode 4 runs the basepage in place as on TOS. Staged basepage ownership is retained during the #1105 transition.
+      Retired selector for the former in-kernel shared-VM Pexec.
+      OrthoTOS uses explicit-entry Pclone on m68k MMU kernels.
 
 config CONF_WITH_PROCESS_EXEC
     bool

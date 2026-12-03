@@ -9,6 +9,15 @@
 
 /* FreeMiNT reserves 0x17e/0x17f for mmap/munmap, without signatures.
  * Mprot at 0x17c is a pTOS extension using a currently unassigned slot. */
+/* m68k Mbindalloc(base, bytes, related), three LONG arguments. A positive
+ * size binds contiguous complete private mmap runs as one Mfree/Mshrink
+ * allocation. The public base can be inside the first page. A nonzero
+ * related names a previously bound block immediately above this one.
+ * The relationship uses its birth identity, including in a private clone.
+ * A query with related set verifies that relationship. */
+#define GEMDOS_MBINDALLOC 0x196
+#define MBLOCK_SIZE          0 /* logical bytes */
+#define MBLOCK_IDLE_SIZE    -1 /* also require that no lease pins the range */
 #define GEMDOS_MPROT  0x17c
 #define GEMDOS_MMAP   0x17e
 #define GEMDOS_MUNMAP 0x17f
