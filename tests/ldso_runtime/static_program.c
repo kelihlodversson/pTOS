@@ -33,61 +33,6 @@ static int32_t wait_child(int32_t pid, unsigned int flags)
     return dl_syscall(0x13a, pid, flags, 0, 0, 0, 0);
 }
 
-#if defined(__m68k__)
-static int32_t pexec(unsigned int mode, const char *path,
-                     const char *tail, const char *environment)
-{
-    return dl_syscall(0x4b, mode, (uintptr_t)path, (uintptr_t)tail,
-                      (uintptr_t)environment, 0, 0);
-}
-
-#if PTOS_TEST_EXEC_REPLACE
-static int legacy_replace(const char *path)
-{
-    char environment[] = "KEY=two words\0FLAG=\0ARGV=NULL:1\0legacy name\0"
-                         "placeholder\0two words\0literal\"quote\0" "000000\0";
-    char *digits = environment + sizeof(environment) - sizeof("000000\0");
-    uint32_t pid = process_id();
-    unsigned int i;
-
-    for (i = 6; i > 0; i--) {
-        digits[i - 1] = '0' + pid % 10;
-        pid /= 10;
-    }
-    (void)pexec(200, path, "\177", environment);
-    return 96;
-}
-#endif
-
-static int test_legacy_launches(const char *path)
-{
-    char tail[] = "\0\"\" \"two words\" 'literal\"quote'";
-    const char environment[] = "KEY=two words\0FLAG=\0ARGV=\0unused\0";
-    const char extended[] = "KEY=two words\0FLAG=\0ARGV=NULL:1\0legacy name\0"
-                            "placeholder\0two words\0literal\"quote\0";
-    int32_t pid;
-
-    tail[0] = sizeof(tail) - 2;
-    if (pexec(0, path, tail, environment) != 79 ||
-        pexec(0, path, "\177", "FLAG=\0") != EPLFMT)
-        return 94;
-    pid = pexec(100, path, "\177", extended);
-    if (pid <= 0 || (uint32_t)wait_child(pid, 0) != ((uint32_t)pid << 16 | 79U) ||
-        wait_child(pid, 1) != EFILNF)
-        return 95;
-#if PTOS_TEST_EXEC_REPLACE
-    {
-        const char *const argv[] = {"check-legacy-exec", path, 0};
-        const char *const envp[] = {0};
-
-        if (pexecve(0, path, argv, envp) != 78)
-            return 96;
-    }
-#endif
-    return 0;
-}
-#endif
-
 static int test_syscalls(const char *path)
 {
     char arg[] = "two words", variable[] = "KEY=two words";
@@ -101,9 +46,8 @@ static int test_syscalls(const char *path)
     if (pexecve(0, path, argv, envp) != 79 || wait_child(-1, 1) != EFILNF)
         return 87;
 #if defined(__m68k__)
-    status = test_legacy_launches(path);
-    if (status)
-        return status;
+    if (dl_syscall(0x4b, 0, 0, 0, 0, 0, 0) != EINVFN)
+        return 94;
 #endif
     {
 #if defined(__x86_64__)
@@ -124,15 +68,25 @@ static int test_syscalls(const char *path)
         const char *const classic_argv[] = {"", "one", "two", 0};
 
         prg_path[0] = path[0];
-        status = pexecve(0, prg_path, argv, envp);
-        if (status != ERANGE)
-            return 110 - status;
+        {
+            const char *legacy_args[] = {"check-legacy-launches", path, 0};
+            status = pexecve(0, prg_path, legacy_args, prg_env);
+            if (status) return status;
+#if PTOS_TEST_EXEC_REPLACE
+            legacy_args[0] = "check-legacy-exec";
+            if (pexecve(0, prg_path, legacy_args, prg_env) != 78)
+                return 96;
+#endif
+        }
         status = pexecve(0, prg_path, argv, prg_env);
         if (status != 77)
             return status < 0 ? 160 - status : status;
         status = pexecve(0, prg_path, classic_argv, prg_env);
         if (status != 78)
             return status < 0 ? 160 - status : status;
+        status = pexecve(0, prg_path, argv, envp);
+        if (status != ERANGE)
+            return 110 - status;
     }
 #endif
     pid = pexecve(100, path, argv, envp);
@@ -176,10 +130,6 @@ int app_main(uint32_t argc, const char **argv, const char **envp, uintptr_t fina
 
     if (argc == 2 && equal(argv[0], "check-syscalls"))
         return test_syscalls(argv[1]);
-#if defined(__m68k__) && PTOS_TEST_EXEC_REPLACE
-    if (argc == 2 && equal(argv[0], "check-legacy-exec"))
-        return legacy_replace(argv[1]);
-#endif
     if (bss || finalizer || (argc != 4 && argc != 5) || argv[argc] ||
         argv[1][0] || !equal(argv[2], "two words") || !equal(argv[3], "literal\"quote"))
         return 81;
