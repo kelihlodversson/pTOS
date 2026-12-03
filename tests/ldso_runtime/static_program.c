@@ -84,9 +84,11 @@ static int test_syscalls(const char *path)
         status = pexecve(0, prg_path, classic_argv, prg_env);
         if (status != 78)
             return status < 0 ? 160 - status : status;
+        /* The empty envp string terminates a classic PRG environment.
+         * OrthoTOS rejects it after startup and exits before entering VEC.PRG. */
         status = pexecve(0, prg_path, argv, envp);
-        if (status != ERANGE)
-            return 110 - status;
+        if (status != 1)
+            return 110;
     }
 #endif
     pid = pexecve(100, path, argv, envp);
