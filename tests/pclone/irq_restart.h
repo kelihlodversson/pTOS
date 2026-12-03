@@ -516,8 +516,8 @@ static void test_irq_restart(void)
         return;
     }
     irq_restart_test_exact_child();
-    /* The ROM-window backend declines private cloning. An ELF loader child
-     * supplies owned executable pages through its ordinary root instead. */
+    /* Exercise IRQ restart with an independently loaded ELF process whose
+     * root owns the executable pages. */
     status=irq_launch("CLNABI.TOS", "R");
     ptest_assert_msg(status==0x713b,"ROM-window ELF IRQ source and its PROCESS peers complete");
     if(status!=0x713b)return;

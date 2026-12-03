@@ -34,6 +34,6 @@ caller-owned mmap regions; Mshrink can trim its suffix and Mfree accepts
 its logical base. A related environment is identified by its association
 with the TPA allocation. CLONE_PRIVATE_PID with CLONE_MOVE_BLOCKS takes
 a private snapshot and consumes both blocks in the parent on successful
-publication. A failure preserves both. This mode requires private cloning;
-ROM-window backends without it return EINVFN. Shared starts use CLONE_VM.
+publication. A failed launch leaves both blocks with the caller. Atari and
+Amiga MMU ROMs use the same private snapshot. Shared starts use CLONE_VM.
 See include/pclone.h and include/mman.h for argument layouts.

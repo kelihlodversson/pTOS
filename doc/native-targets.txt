@@ -18,9 +18,9 @@ Raspberry Pi 4 / 400    Cortex-A72 (AArch32)        rpi4
 QEMU virt ARM           Cortex-A7, short descriptors virt-arm-aspace, virt-arm-tc32
 UEFI PC / QEMU          x86-64 long mode, x32 apps  pc-x86_64 and its variants
 
-Use the full 030/040/060 parts with the matching MMU. The two Atari ROM
-profiles produce a 512 KiB ROM. The standard Amiga 030 ROM occupies 256 KiB,
-and the Amiga 040/060 ROM occupies 512 KiB. The Amiga needs Zorro II fast
+Use the full 030/040/060 parts with the matching MMU. Both Atari and both
+Amiga profiles produce a 512 KiB ROM. The Amiga 030 private-clone kernel
+exceeds the former 256 KiB ROM budget. The Amiga needs Zorro II fast
 RAM for the process window. The virtual m68k kernel uses the 040 page table
 format. Its early CPU check rejects CPUs that cannot run that kernel.
 

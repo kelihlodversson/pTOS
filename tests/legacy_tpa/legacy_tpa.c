@@ -26,6 +26,46 @@
 
 void test_legacy_tpa(void);
 
+#if defined(__m68k__) && defined(TEST_IS_PRG) && defined(TEST_WITH_MULTITHREADING)
+#include <mint/mintbind.h>
+#include "../shared_vm/loaded_prg.h"
+
+static void test_staged_go(short create, short mode)
+{
+    static char tail[128];
+    BASEPAGE *child = (BASEPAGE *)Pexec(create, 0, tail, "STAGED=1\0");
+    char *env;
+    long result;
+    int consume = mode == 6 || mode == 106;
+
+    ptest_assert_msg((long)child > 0, "create a staged TPA");
+    if ((long)child <= 0)
+        return;
+    env = child->p_env;
+    if (Mshrink(child, 8192) || !loaded_prg_stage(child)) {
+        ptest_assert_msg(0, "prepare the staged PRG entry and stack");
+        (void)Mfree(env);
+        (void)Mfree(child);
+        return;
+    }
+
+    result = Pexec(mode, 0, child, 0);
+    if (mode >= 100 && result > 0) {
+        long pid = result;
+        result = Pwaitpid(pid, 0, 0);
+        ptest_assert_msg((result >> 16) == pid, "wait for the staged child PID");
+        result &= 0xffff;
+    }
+    ptest_assert_msg(result == 0x2b, "staged PRG checked its entry and returned 0x2b");
+    if (!consume && result == 0x2b)
+        ptest_assert_msg(loaded_prg_shared_witness(child), "shared GO wrote the caller's TPA");
+    result = Mfree(env);
+    ptest_assert_msg(consume ? result < 0 : result == 0, "staged environment ownership");
+    result = Mfree(child);
+    ptest_assert_msg(consume ? result < 0 : result == 0, "staged TPA ownership");
+}
+#endif
+
 void test_legacy_tpa(void)
 {
     ptest_begin("legacy_tpa");
@@ -56,6 +96,13 @@ void test_legacy_tpa(void)
         /* what is not the program's own TPA, or cannot grow, is refused */
         ptest_assert_msg(Mshrink(bp, 0x10000000L) == EGSBF, "Mshrink() growing the TPA was not refused");
         ptest_assert_msg(Mshrink((void *)bp->p_env, 16L) < 0, "Mshrink() of the environment was not refused");
+
+#ifdef TEST_WITH_MULTITHREADING
+        test_staged_go(5, 4);
+        test_staged_go(7, 6);
+        test_staged_go(7, 104);
+        test_staged_go(5, 106);
+#endif
 
         /* and the stack still works after the shrink */
         {

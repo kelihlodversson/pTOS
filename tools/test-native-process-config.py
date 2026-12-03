@@ -51,7 +51,7 @@ for preset in presets:
         expect(config, MULTITHREADING=native, PROCESS_FILES=native,
                EXEC_REPLACE=exec_replace, FORK=exec_replace and can_fork,
                PREEMPTION=native and can_preempt, IRQ_RESTART=native and can_preempt,
-               PRIVATE_CLONE=exec_replace and can_fork)
+               PRIVATE_CLONE=True)
     except AssertionError as error:
         raise AssertionError(preset.name, *error.args) from error
 
@@ -91,14 +91,14 @@ config.syms['CONF_WITH_PREEMPTION'].set_value(0)
 config.syms['CONF_WITH_IRQ_RESTART_TEST'].set_value(2)
 expect(config, PREEMPTION=False, IRQ_RESTART_TEST=True, IRQ_RESTART=True)
 config.syms['CONF_WITH_MULTITHREADING'].set_value(0)
-expect(config, MULTITHREADING=False, PROCESS_FILES=False, PRIVATE_CLONE=False,
+expect(config, MULTITHREADING=False, PROCESS_FILES=False, PRIVATE_CLONE=True,
        EXEC_REPLACE=False, FORK=False, PREEMPTION=False, IRQ_RESTART=False)
 
 for preset in ('falcon-aspace040', 'amiga-aspace040'):
     config = load(f'configs/{preset}_defconfig')
     config.syms['CONF_WITH_MFASTCALL'].set_value(0)
-    expect(config, MULTITHREADING=True, PREEMPTION=True, PRIVATE_CLONE=False, FORK=False)
+    expect(config, MULTITHREADING=True, PREEMPTION=True, PRIVATE_CLONE=True, FORK=False)
     config.syms['CONF_WITH_MFASTCALL'].set_value(2)
-    expect(config, MULTITHREADING=True, PREEMPTION=False, PRIVATE_CLONE=False, FORK=False)
+    expect(config, MULTITHREADING=True, PREEMPTION=False, PRIVATE_CLONE=True, FORK=False)
 
 print(f'{len(presets)} defconfigs and native policy, loader, eager/ROM and refusal variants: PASS')

@@ -86,11 +86,10 @@ config CONF_WITH_SIGNALS
       pipe and descriptor-poll waits. Uses the existing PROCESS and THREAD.
 
 config CONF_WITH_PRIVATE_CLONE
-    def_bool CONF_WITH_FORK || (MACHINE_VIRT_M68K && CONF_WITH_MFASTCALL && CONF_WITH_MULTITHREADING && CONF_WITH_MMAP) || (CONF_WITH_PRIVATE_CLONE_TEST && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
+    def_bool CONF_WITH_USER_ASPACE
     help
-      Build the COW clone implementation when public fork or the private-VM
-      regression selector can use this backend. ROM-window address spaces
-      do not implement cloning.
+      Clone user address spaces with private copy-on-write backing. An
+      explicit-entry Pclone uses this independently of saved-return fork.
 
 config CONF_WITH_USER_PAGE_FAULTS
     def_bool CONF_WITH_DEMAND_PAGING || CONF_WITH_PRIVATE_CLONE

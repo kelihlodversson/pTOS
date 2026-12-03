@@ -3,19 +3,14 @@ Independent KASPACE clone prerequisite (#892 / #895)
 
 Status
 ------
-The default CONF_WITH_FORK profile enables CONF_WITH_PRIVATE_CLONE on eligible
-native MMU builds with eager allocation or demand paging. The supported profiles are
-x32, ARMv7 and the 68040 stack ABI outside classic ROM-window builds. The
-existing proc_clone transaction implements the PRIVATE_VM construction used by
-public Pfork/Pvfork (see fork.txt).
-Ordinary Pclone without CLONE_VM still returns EINVFN.
+Every build with user address spaces includes private copy-on-write cloning.
+The child owns its own MMU root on x32, ARM and m68k, including Atari and
+Amiga ROM builds. On kernels with a scheduler, an explicit-entry Pclone with
+CLONE_PRIVATE_PID creates a child PROCESS using this backend. OrthoTOS also
+sets CLONE_MOVE_BLOCKS for consuming staged Pexec modes 6 and 106.
 
-Native backend evidence: x32 QEMU, ARM A32 Cortex-A7 QEMU and m68k 68040 QEMU.
-The test-only explicit-entry probe is not a fork-return test. Saved-return
-probes from #932 are integrated behind their test gate and preserve the child
-constructor's root; they are not a public fork implementation.
-030/6888x, 060, non-MMU and ARMv6 private cloning remain unsupported. Atari and
-Amiga ROM-window MMU machines are explicitly rejected before construction. Existing saved-return ABI/FPU gates remain applicable.
+Pfork and Pvfork additionally need a saved syscall-return frame. Their CPU,
+FPU, ABI and scheduler eligibility is described in fork.txt.
 
 Reconciliation with accepted loader/PROCESS ownership
 ---------------------------------------------------
@@ -76,8 +71,9 @@ Ordinary Pexec construction defaults are unchanged.
 Validation and reproduction
 ---------------------------
 The native test requires CONF_WITH_PRIVATE_CLONE_TEST and a COW backend.
-It uses private tagged Pclone size values; no production ABI opcode/flag is
-assigned. It checks distinct PID/TID/root, private global/heap/mmap writes in
+The regression harness uses tagged Pclone size values for fault injection
+and resource counters. Applications request private children with the
+CLONE_PRIVATE_PID flag. It checks distinct PID/TID/root, private global/heap/mmap writes in
 both write orders, lazy pages, independent stack storage, 24 injected backend
 construction failures, eight clone/wait cycles, one public reap per child and
 zero final COW frame/reference counts after the source PROCESS exits. It also
