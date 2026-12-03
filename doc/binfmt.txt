@@ -18,6 +18,11 @@ and working directory are not searched. A missing file is normal. An unreadable
 or oversized file produces a diagnostic and installs no configured handlers.
 Shebangs remain available without a configuration file.
 
+The native m68k regression disks and MMU ROM archives include BIN/ORTHOTOS.TOS
+and a root PTOS.INI. Install these on the boot drive. If PTOS.INI already
+exists, add the supplied [binfmt.tos68k] section to that configuration. The interpreter is built from the pinned ParaTOS
+checkout and executes 601A programs in userspace.
+
 Example:
 
     ; root of the boot drive

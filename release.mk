@@ -66,9 +66,11 @@ MMU_ROM_ARCHIVES = $(addprefix release-,$(MMU_ROM_PROFILES))
 .PHONY: $(MMU_ROM_ARCHIVES)
 $(MMU_ROM_ARCHIVES): release-%:
 	$(call build-config,$*)
+	$(MAKE) orthotos-boot-files
 	mkdir -p $(RELEASE_DIR)/ptos-$*-$(VERSION)
 	cp $(if $(filter amiga-%,$*),ptos-amiga.rom,ptos512k.img) $(RELEASE_DIR)/ptos-$*-$(VERSION)/
 	cp cli/emucon.tos $(RELEASE_DIR)/ptos-$*-$(VERSION)/EMUCON.TOS
+	cp -R obj/orthotos-root/BIN configs/m68k/PTOS.INI $(RELEASE_DIR)/ptos-$*-$(VERSION)/
 	$(call copy-docs,$(RELEASE_DIR)/ptos-$*-$(VERSION))
 	cd $(RELEASE_DIR) && zip -9 -rm ptos-$*-$(VERSION).zip ptos-$*-$(VERSION)
 

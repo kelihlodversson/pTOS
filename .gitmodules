@@ -7,3 +7,6 @@
 [submodule "lib/gemlib"]
 	path = lib/gemlib
 	url = https://github.com/kelihlodversson/gemlib
+[submodule "external/paratos"]
+	path = external/paratos
+	url = https://github.com/SapionAps/ParaTos

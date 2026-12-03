@@ -8,6 +8,8 @@ CONF_AMIGA_HIGHER_HALF=y
 CONF_WITH_ELF_LOADER=y
 CONF_WITH_PROCESS_ASPACES=y
 CONF_WITH_MMAP=y
+# Classic programs on this ELF-only kernel use the boot-drive interpreter.
+CONF_WITH_BINFMT=y
 CONF_WITH_ELF_SHARED=y
 
 # Without -mfastcall the ROM no longer fits (see amiga_defconfig).
