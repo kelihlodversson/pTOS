@@ -58,7 +58,8 @@ PY
         -c tests/sched_sequence_header.c -o "$work/sequence-header.o"
     ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -iquote include -I"$work" \
         -I"$arch_include" -idirafter include -iquote bdos \
-        tests/kaspace_mmap_policy.c bdos/kaspace.c bdos/kowner.c tests/kowner_model.c -o "$work/mmap-policy"
+        -ffunction-sections -fdata-sections tests/kaspace_mmap_policy.c bdos/kaspace.c \
+        bdos/kowner.c tests/kowner_model.c -Wl,--gc-sections -o "$work/mmap-policy"
     "$work/mmap-policy"
     echo "KASPACE mmap policy ($preset configuration, host execution): PASS"
     ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \

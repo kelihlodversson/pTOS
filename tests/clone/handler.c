@@ -107,6 +107,9 @@ void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
 { assert(scope->active && scope_depth == 1); scope->active = FALSE; scope_depth--; }
 KPROC *kproc_retain(PD *pd) { assert(!pd); return NULL; }
 void kproc_release(KPROC *p) { (void)p; assert(0); }
+LONG proc_clone_start_private(const PROC_CLONE_ARGS *a, const THREAD_STARTUP_ARGS *s,
+                              const struct ptos_clone_blocks *blocks)
+{ (void)a; (void)s; (void)blocks; assert(0); return EINVFN; }
 LONG proc_clone_start_public(const PROC_CLONE_ARGS *a, const THREAD_STARTUP_ARGS *s, VADDR pid, VADDR tid)
 { (void)a; (void)s; (void)pid; (void)tid; assert(0); return EINVFN; }
 #endif

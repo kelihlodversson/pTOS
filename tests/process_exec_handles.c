@@ -34,6 +34,8 @@ static void test_request_engine(KPROC *owner);
 LONG kproc_ref_file_cleanup(const KPROC *p,ULONG *transferred)
 { const struct identity *i=(const struct identity *)p; CHECK(i && !i->resources && i->refs); if(transferred)*transferred=!!i->cleanup_error; return i->cleanup_error; }
 PD *run=&first_pd;
+VADDR kproc_private_environment(PD *pd)
+{ CHECK(pd==run); return (VADDR)(uintptr_t)USERPTR_TO_PTR(pd->p_env); }
 struct process_exec_handle **kproc_exec_handles(KPROC *p)
 { return p ? &((struct identity *)p)->handles : NULL; }
 void kproc_publish_exec_close(KPROC *p) { ((struct identity *)p)->exec_closes++; }

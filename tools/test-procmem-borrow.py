@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-borrow-") as directory:
         k.syms["CONF_WITH_MMAP"].set_value(0)
         k.syms["CONF_WITH_FORK"].set_value(0)
         assert k.syms["CONF_WITH_MMAP"].str_value == "n"
-        assert k.syms["CONF_WITH_PRIVATE_CLONE"].str_value == "n"
+        assert k.syms["CONF_WITH_PRIVATE_CLONE"].str_value == "y"
         if args.irq:
             for feature in ('MULTITHREADING', 'FORK_RETURN_TEST', 'PREEMPTION'):
                 k.syms['CONF_WITH_'+feature].set_value(2)

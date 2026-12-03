@@ -4,10 +4,11 @@
 #include "procmem.h"
 #include "kheap.h"
 #include "kaspace.h"
+#include "aspace_uncloned.h"
 #include <assert.h>
 #include <stdlib.h>
 
-struct aspace { int destroyed; VADDR mapped; BOOL cow; };
+struct aspace { int destroyed; VADDR mapped; BOOL cow; UWORD rights; };
 struct file_backing { int references; };
 static int pages, file_pages, releases, reaps;
 
@@ -16,13 +17,16 @@ void kfree(void *p) { free(p); }
 void aspace_destroy(ASPACE *as) { assert(as && !as->destroyed); as->destroyed = 1; }
 BOOL aspace_translate(const ASPACE *as, VADDR va, PADDR *physical, UWORD *protection)
 {
-    (void)physical; (void)protection;
-    return as->mapped == (va & ~(USER_PAGE_SIZE - 1));
+    if (!as->mapped || as->mapped != (va & ~(USER_PAGE_SIZE - 1))) return FALSE;
+    if (physical) *physical = va;
+    if (protection) *protection = as->rights;
+    return TRUE;
 }
 BOOL aspace_file_cow(const ASPACE *as, VADDR va) { (void)va; return as->cow; }
 BOOL aspace_fault_in(ASPACE *as, VADDR va, UWORD protection)
 {
     assert(protection & ASPACE_PROT_USER);
+    as->rights = protection;
     pages++; as->mapped = va & ~(USER_PAGE_SIZE - 1); return TRUE;
 }
 int aspace_fault_file(ASPACE *as, VADDR va, struct file_backing *backing,
@@ -31,6 +35,7 @@ int aspace_fault_file(ASPACE *as, VADDR va, struct file_backing *backing,
     assert(backing && backing->references == 1 && offset == 0);
     assert(protection & ASPACE_PROT_USER);
     if (write) { assert(as->cow && (protection & ASPACE_PROT_WRITE)); as->cow = FALSE; }
+    as->rights = protection;
     file_pages++; as->mapped = va & ~(USER_PAGE_SIZE - 1); return 1;
 }
 BOOL aspace_release_lazy(ASPACE *as, VADDR va, VADDR bytes)
@@ -47,7 +52,7 @@ BOOL aspace_private_range_ok(const ASPACE *as, VADDR address, VADDR bytes)
 { (void)as; (void)address; (void)bytes; return TRUE; }
 int main(void)
 {
-    ASPACE backend = { 0, 0, FALSE };
+    ASPACE backend = { 0 };
     FILE_BACKING backing = { 1 };
     KASPACE *owner, *retained;
     MMAP_REGION *anonymous, *file;

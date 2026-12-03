@@ -80,6 +80,17 @@ FTAB sft[OPNFILES];
 static OFD callback_file;
 static unsigned child_finalizers;
 BOOL ksched_pid_reserved(WORD pid) { (void)pid; return FALSE; }
+void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
+{ assert(!scope->active); scope->active=TRUE; }
+void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
+{ assert(scope->active); scope->active=FALSE; }
+/* Registry-only processes have no retained mappings or allocation holds. */
+void kaspace_permission_finish(KASPACE_PERMISSION_TRANSACTION **tx,BOOL commit)
+{ (void)commit; assert(tx && !*tx); }
+BOOL kaspace_reservation_release(KASPACE_RESERVATION_HOLD *hold,void **owner)
+{ (void)hold; (void)owner; abort(); }
+BOOL procmem_hold_release(PROCMEM_HOLD *hold,void **owner)
+{ (void)hold; (void)owner; abort(); }
 ASPACE *kaspace_backend(const KASPACE *space) { assert(!space); return NULL; }
 void procmem_pin(VADDR va,VADDR bytes,int delta) { (void)va;(void)bytes;(void)delta; abort(); }
 void aspace_unborrow(ASPACE *as,VADDR va,VADDR bytes) { (void)as;(void)va;(void)bytes; abort(); }
