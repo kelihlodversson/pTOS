@@ -28,6 +28,9 @@
 #include <mint/basepage.h>
 #include <stddef.h>
 #include "include/mmapcall.h"
+#if defined(__m68k__)
+#include "../../include/psetunimpl.h"
+#endif
 
 void test_isolation(void);
 
@@ -198,6 +201,36 @@ static void check_private_pages(void)
     Mfree(heap);
 }
 
+#if defined(__m68k__)
+static long xbios_fallback(void)
+{
+    return 42;
+}
+
+static void check_xbios_fallback(void)
+{
+    ptos_trap_handler handler = (ptos_trap_handler)xbios_fallback;
+    ptos_trap_handler previous = Psetunimpl(14, handler);
+    long rc;
+
+    expect((long)previous >= 0, "register the user XBIOS fallback", (long)previous);
+    if ((long)previous < 0)
+        return;
+    rc = trap_14_w(1);                    /* Unimplemented in-range Ssbrk. */
+    expect(rc == 42, "an empty XBIOS slot reaches the registered handler", rc);
+    rc = trap_14_wl(0x26, 0L);            /* Supexec. */
+    expect(rc == EACCDN, "Supexec stays denied with a fallback installed", rc);
+    rc = (long)Kbdvbase();
+    expect(rc == EACCDN, "Kbdvbase stays denied with a fallback installed", rc);
+    rc = (long)Psetunimpl(14, previous);
+    expect(rc == (long)handler, "restore the previous XBIOS fallback", rc);
+    if (!previous) {
+        rc = trap_14_w(1);
+        expect(rc == 1, "an unhandled XBIOS slot returns the opcode", rc);
+    }
+}
+#endif
+
 /* the error each call gives for a pointer it may not use */
 static void check_pointer_refusals(void)
 {
@@ -334,6 +367,9 @@ void test_isolation(void)
     check_kernel_memory();
     check_private_pages();
     check_pointer_refusals();
+#if defined(__m68k__)
+    check_xbios_fallback();
+#endif
     check_faults_leave_nothing();
 #if defined(__mc68000__) || defined(__arm__)
     check_translation_cache();

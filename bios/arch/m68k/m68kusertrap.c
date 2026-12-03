@@ -69,9 +69,9 @@ static const struct shape xshape[] = {
  * an interrupt handler, VgetRGB() writes to a pointer, Keytbl() and Prtblk()
  * read tables at one; Jdisint(), Jenabint() and the sound chip's Giaccess(),
  * Offgibit() and Ongibit() change what the machine runs on (the 200 Hz tick,
- * the floppy select lines) for everyone.  So a program may make only the calls below, whose
- * arguments are numbers or are checked by xbios_check_user_args(); the rest
- * are refused until they are checked one by one.
+ * the floppy select lines) for everyone. Only the implemented calls below
+ * take numeric arguments or have their arguments checked. Empty slots have
+ * no kernel implementation and may use the process's userspace fallback.
  */
 static BOOL atari_xbios_allowed(WORD fn)
 {
@@ -121,6 +121,7 @@ static LONG bios_call(ULONG usp, BOOL xbios, BOOL *missing)
     const struct shape *tab = xbios ? xshape : bshape;
     int count = xbios ? (int)ARRAY_SIZE(xshape) : (int)ARRAY_SIZE(bshape);
     WORD fn;
+    PFLONG vector;
     long rc;
     int i;
     LONG r;
@@ -132,6 +133,7 @@ static LONG bios_call(ULONG usp, BOOL xbios, BOOL *missing)
         *missing = TRUE;
         return (LONG)(UWORD)fn;         /* TOS returns the number. */
     }
+    vector = vecs[fn];
 
     for (i = 0; i < count; i++)
         if (tab[i].fn == fn)
@@ -141,7 +143,7 @@ static LONG bios_call(ULONG usp, BOOL xbios, BOOL *missing)
     if (xbios && fn == XB_SUPEXEC)
         return EACCDN;
 #if CONF_ATARI_HIGHER_HALF
-    if (xbios && !atari_xbios_allowed(fn))
+    if (xbios && vector != (PFLONG)xbios_unimpl && !atari_xbios_allowed(fn))
         return EACCDN;
     /* a mode or resolution change sizes the screen the video hardware scans out
      * (which bypasses the MMU), and the kernel's buffer for it is of the default
@@ -155,11 +157,11 @@ static LONG bios_call(ULONG usp, BOOL xbios, BOOL *missing)
     if (rc != E_OK)
         return rc;
 
-    if (vecs[fn] == (PFLONG)xbios_unimpl) {
+    if (vector == (PFLONG)xbios_unimpl) {
         *missing = TRUE;
         r = xbios_do_unimpl(fn);
     } else {
-        r = ((LONG (*)(const WORD *))vecs[fn])(pw + 1);
+        r = ((LONG (*)(const WORD *))vector)(pw + 1);
     }
     return bios_user_result_filter(r, fn, (int)xbios);
 }
