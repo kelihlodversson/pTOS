@@ -52,10 +52,14 @@ for fixture in driver interpreter; do
         if [ "$fixture" = interpreter ]; then address=0x41000000; fi
         link="$link -Wl,-Ttext-segment=$address,-z,max-page-size=0x1000,-z,noseparate-code,-z,noexecstack"
     fi
+    extra=()
+    if [[ $arch == m68k && $fixture == driver ]]; then
+        extra=(tests/psetunimpl/probe.c tests/psetunimpl/handler.S)
+    fi
     ${prefix}gcc $flags $common $vector_args $process_directory -std=gnu90 -Os -Wall -Wextra -Werror \
         -Wdeclaration-after-statement -ffreestanding -fno-builtin -nostdinc \
         -isystem lib/pt-libc/include -isystem "$includes" \
         -nostdlib -static -no-pie $link "$libc/objs/elfcrt0.o" \
-        "tests/binfmt/fixtures/$fixture.c" "$libc/libc.a" $libs -o "$build/$fixture.tos"
+        "tests/binfmt/fixtures/$fixture.c" "${extra[@]}" "$libc/libc.a" $libs -o "$build/$fixture.tos"
 done
 python3 tools/run-binfmt-tests.py "$arch" "$build"

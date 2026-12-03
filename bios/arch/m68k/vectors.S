@@ -1478,69 +1478,28 @@ mcp_ok:
 // ==== Trap 13 - BIOS entry point ==========================================
 
 C_SYM(biostrap):
+#if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+        btst    #5,(sp)
+        jeq     C_SYM(m68k_user_trap_entry)
+#endif
         move.w  C_SYM(bios_ent),d1
         lea     C_SYM(bios_vecs),a0
-#if CONF_WITH_USER_ASPACE
-        moveq   #0,d0                   // BIOS
-#endif
         jra     biosxbios
 
 // ==== Trap 14 - XBIOS entry point =========================================
 
 C_SYM(xbiostrap):
+#if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+        btst    #5,(sp)
+        jeq     C_SYM(m68k_user_trap_entry)
+#endif
         move.w  C_SYM(xbios_ent),d1
         lea     C_SYM(xbios_vecs),a0
-#if CONF_WITH_USER_ASPACE
-        moveq   #1,d0                   // XBIOS
-#endif
 
 
 // ==== Trap 13+14 handler ==================================================
 
 biosxbios:
-#if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
-        /*
-         * A process in an address space of its own does not run the BIOS on
-         * its own stack, nor in the register save area of the kernel: the
-         * call runs on its kernel stack (m68kusertrap.c) and returns with
-         * every register but d0 as the process had it, or cleared.
-         */
-        btst    #5,(sp)                 // the high byte of the status: S
-        jne     bx_kernel
-        move.l  usp,a1
-        and.l   #0xffff,d1
-        move.l  d0,-(sp)                // XBIOS?
-        move.l  a1,-(sp)                // the user stack
-        move.l  d1,-(sp)                // the number of functions
-        move.l  a0,-(sp)                // the table
-#if CONF_WITH_MFASTCALL
-        move.l  sp,a0
-#else
-        move.l  sp,-(sp)
-#endif
-        jsr     C_SYM(m68k_user_biosxbios)
-#if !CONF_WITH_MFASTCALL
-        addq.l  #4,sp
-#endif
-        lea     16(sp),sp
-#if CONF_M68K_ROM_WINDOW && !CONF_M68K_ROM_WINDOW_040
-        // as at the return from a GEMDOS call (uspaceasm.S): the 68030's data
-        // cache is addressed logically, and what the call wrote into the
-        // memory of the process is not what its lines under the user address hold
-        move.l  d0,-(sp)
-        MOVEC_CACR_D0
-        or.l    #0x0800,d0              // CD: clear the data cache
-        MOVEC_D0_CACR
-        move.l  (sp)+,d0
-#endif
-        moveq   #0,d1                   // (nothing of the kernel's is left in a register)
-        moveq   #0,d2
-        sub.l   a0,a0
-        sub.l   a1,a1
-        sub.l   a2,a2
-        rte
-bx_kernel:
-#endif
         move.l  C_SYM(savptr).w, a1
 #ifdef __mcoldfire__
         move.w  (sp)+,d0        // Format/Vector Word

@@ -27,7 +27,7 @@
         .globl  C_SYM(m68k_enter_user)
         .extern C_SYM(fputype)
 
-        .extern C_SYM(m68k_gemdos_dispatch)
+        .extern C_SYM(m68k_user_trap)
         .extern C_SYM(old_trap2)
 
         .text
@@ -37,7 +37,7 @@
  * calls the implementations directly (CONF_WITH_KCALL, bdos/kcall.c), so a
  * call from supervisor mode is refused.
  *
- * The frame handed to m68k_gemdos_dispatch() (struct uframe in uspace.c): the
+ * The frame handed to m68k_user_trap() (SYSCALL_M68K_FRAME): the
  * user stack pointer, d0-d7 and a0-a6 of the caller.  All of them are
  * restored, so that nothing of the kernel's stays in a register.
  */
@@ -45,6 +45,8 @@ C_SYM(enter):
         btst    #5,(sp)                 // high byte of the status: S
         jne     enter_refuse
 
+        .globl C_SYM(m68k_user_trap_entry)
+C_SYM(m68k_user_trap_entry):
         movem.l d0-d7/a0-a6,-(sp)
         move.l  usp,a0
         move.l  a0,-(sp)
@@ -53,7 +55,7 @@ C_SYM(enter):
 #else
         move.l  sp,-(sp)
 #endif
-        jsr     C_SYM(m68k_gemdos_dispatch)
+        jsr     C_SYM(m68k_user_trap)
 #if !CONF_WITH_MFASTCALL
         addq.l  #4,sp
 #endif

@@ -182,11 +182,23 @@ static int staged(const char *name, long expected)
 
 #endif
 
-int main(void)
+#ifdef __m68k__
+int test_psetunimpl(const char *self);
+#include "../../../include/psetunimpl.h"
+#endif
+
+int main(int argc, char **argv)
 {
     char path[80];
     long handle;
     int i;
+#ifdef __m68k__
+    if (argc == 2 && !strcmp(argv[1], "check-reset"))
+        return Psetunimpl(1, NULL) == 0 ? 37 : 1;
+#else
+    (void)argc;
+    (void)argv;
+#endif
     puts("binfmt boot: BEGIN");
 #ifdef NATIVE_VECTOR_FIXTURE
     if (Ssystem(S_INQUIRE, -10L, 0L) != -32L || Ssystem(-10, 0L, 0L) != -32L) {
@@ -197,6 +209,11 @@ int main(void)
 #endif
     boot = Dgetdrv();
     if (boot < 0 || boot >= 26) goto failed;
+#ifdef __m68k__
+    sprintf(path, "%c:\\EMUCON.TOS", 'A' + boot);
+    if (test_psetunimpl(path)) goto failed;
+    puts("m68k Psetunimpl: PASS");
+#endif
     memset(large, 'a', 1000); large[1000] = 0;
     /* Configuration was read before this executable: poison its on-disk
      * copy and use another working directory/drive for every launch. */

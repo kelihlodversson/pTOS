@@ -3,7 +3,7 @@
  *                  (68040, 68060)
  *
  * The trap #13 and #14 handler (vectors.S) hands a call made in user mode to
- * m68k_user_biosxbios(), which runs it on the kernel stack of the process,
+ * the common user trap entry and m68k_user_biosxbios() on the process kernel stack,
  * unlike the classic handler, which runs the BIOS on the stack of its caller.
  * The arguments are on the user stack as the 68000 pushed them, tightly packed
  * words and longs; they are copied, decoded into the long arguments
@@ -25,18 +25,14 @@
 #include "xbios.h"
 
 #include "../bdos/uaccess.h"
+#include "../bdos/arch/m68k/usertrap.h"
 long bios_user_check(WORD fn, const long *a, const long *rest, int xbios);
 long bios_user_result_filter(long r, WORD fn, int xbios);
 
 extern LONG xbios_unimpl(void);
 
-/* what vectors.S builds on the stack */
-struct bxargs {
-    const PFLONG *vecs;
-    ULONG ent;
-    ULONG usp;
-    ULONG xbios;
-};
+extern const PFLONG bios_vecs[], xbios_vecs[];
+extern const UWORD bios_ent, xbios_ent;
 
 #define ARG_WORDS   10                  /* the function number, and the most a call takes */
 #define XB_SUPEXEC  0x26
@@ -114,54 +110,68 @@ static void decode(const char *w, const WORD *pw, long *a, long *rest)
     }
 }
 
-LONG m68k_user_biosxbios(struct bxargs *args);
-
-LONG m68k_user_biosxbios(struct bxargs *args)
+static LONG bios_call(ULONG usp, BOOL xbios, BOOL *missing)
 {
+    const PFLONG *vecs = xbios ? xbios_vecs : bios_vecs;
+    UWORD count_vecs = xbios ? xbios_ent : bios_ent;
     WORD pw[ARG_WORDS];
     long a[4] = { 0, 0, 0, 0 };
     long rest[2] = { 0, 0 };
     const char *w = NULL;
-    const struct shape *tab = args->xbios ? xshape : bshape;
-    int count = args->xbios ? (int)ARRAY_SIZE(xshape) : (int)ARRAY_SIZE(bshape);
+    const struct shape *tab = xbios ? xshape : bshape;
+    int count = xbios ? (int)ARRAY_SIZE(xshape) : (int)ARRAY_SIZE(bshape);
     WORD fn;
     long rc;
     int i;
     LONG r;
 
-    if (!user_stack_words(args->usp, pw, ARG_WORDS))
+    if (!user_stack_words(usp, pw, ARG_WORDS))
         return ERANGE;
     fn = pw[0];
-    if (fn < 0 || (ULONG)fn >= args->ent)
-        return (LONG)(UWORD)fn;         /* not implemented: the number, as TOS does */
+    if (fn < 0 || (UWORD)fn >= count_vecs) {
+        *missing = TRUE;
+        return (LONG)(UWORD)fn;         /* TOS returns the number. */
+    }
 
     for (i = 0; i < count; i++)
         if (tab[i].fn == fn)
             w = tab[i].w;
     if (w)
         decode(w, pw + 1, a, rest);
-    if (args->xbios && fn == XB_SUPEXEC)
+    if (xbios && fn == XB_SUPEXEC)
         return EACCDN;
 #if CONF_ATARI_HIGHER_HALF
-    if (args->xbios && !atari_xbios_allowed(fn))
+    if (xbios && !atari_xbios_allowed(fn))
         return EACCDN;
     /* a mode or resolution change sizes the screen the video hardware scans out
      * (which bypasses the MMU), and the kernel's buffer for it is of the default
      * one: only the queries are for a program (Vsetmode(-1), Setscreen(rez -1)) */
-    if (args->xbios && fn == 0x58 && pw[1] != -1)
+    if (xbios && fn == 0x58 && pw[1] != -1)
         return EACCDN;
-    if (args->xbios && fn == 0x05 && (WORD)a[2] != -1)
+    if (xbios && fn == 0x05 && (WORD)a[2] != -1)
         return EACCDN;
 #endif
-    rc = bios_user_check(fn, a, rest, (int)args->xbios);
+    rc = bios_user_check(fn, a, rest, (int)xbios);
     if (rc != E_OK)
         return rc;
 
-    if (args->vecs[fn] == (PFLONG)xbios_unimpl)
+    if (vecs[fn] == (PFLONG)xbios_unimpl) {
+        *missing = TRUE;
         r = xbios_do_unimpl(fn);
+    } else {
+        r = ((LONG (*)(const WORD *))vecs[fn])(pw + 1);
+    }
+    return bios_user_result_filter(r, fn, (int)xbios);
+}
+
+void m68k_user_biosxbios(SYSCALL_M68K_FRAME *frame, UWORD trap)
+{
+    BOOL missing = FALSE;
+    LONG result = bios_call(frame->usp, trap == 14, &missing);
+    if (missing)
+        m68k_trap_miss(frame, trap, result);
     else
-        r = ((LONG (*)(const WORD *))args->vecs[fn])(pw + 1);
-    return bios_user_result_filter(r, fn, (int)args->xbios);
+        frame->d[0] = result;
 }
 
 #endif /* CONF_WITH_USER_ASPACE */

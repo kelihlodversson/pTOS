@@ -119,6 +119,9 @@ static BOOL owns_top_stack(const KPROC *kproc);
 struct kproc {
     ULONG references;            /* live lookup plus explicit retained references */
 #if CONF_WITH_USER_ASPACE
+#if ARCH_M68K
+    VADDR trap_handlers[3];      /* GEMDOS, BIOS, XBIOS, owned by this image */
+#endif
     ULONG user_copies; /* in-flight rights, separate from identity references */
 #endif
     UQUAD number;                /* Generic non-recycled PROCESS identity. */
@@ -524,6 +527,54 @@ static KPROC *kproc_find(PD *pd)
             return kproc;
     return NULL;
 }
+
+#if ARCH_M68K && CONF_WITH_USER_ASPACE
+static int trap_handler_slot(ULONG trap)
+{
+    switch (trap) {
+    case 1:  return 0;
+    case 13: return 1;
+    case 14: return 2;
+    default: return -1;
+    }
+}
+
+LONG kproc_set_unimpl(ULONG trap, VADDR handler)
+{
+    int slot = trap_handler_slot(trap);
+    KOWNER_GUARD guard;
+    KPROC *p;
+    LONG previous = EACCDN;
+
+    if (slot < 0) return EINVAL;
+    if (handler && ((handler & 1) || !kproc_validate_user_exec(handler)))
+        return EIMBA;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    p = kproc_find(run);
+    if (kproc_live_pd(p)) {
+        previous = (LONG)p->trap_handlers[slot];
+        p->trap_handlers[slot] = handler;
+    }
+    kowner_leave(&guard);
+    return previous;
+}
+
+VADDR kproc_unimpl_handler(UWORD trap)
+{
+    int slot = trap_handler_slot(trap);
+    KOWNER_GUARD guard;
+    KPROC *p;
+    VADDR handler = 0;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    p = kproc_find(run);
+    if (slot >= 0 && kproc_live_pd(p))
+        handler = p->trap_handlers[slot];
+    kowner_leave(&guard);
+    return handler;
+}
+#endif
 
 ULONG kproc_count(void)
 {
@@ -1027,6 +1078,14 @@ LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
         (VADDR)(uintptr_t)source->user_end-(VADDR)(uintptr_t)source->user_start;
     target->logical_env_bytes=source->logical_context?source->logical_env_bytes:
         (VADDR)(uintptr_t)source->env_end-(VADDR)(uintptr_t)source->env_start;
+#endif
+#if ARCH_M68K
+    {
+        KOWNER_GUARD guard;
+        kowner_enter(&guard, KOWNER_PROCESS);
+        memcpy(target->trap_handlers, source->trap_handlers, sizeof(target->trap_handlers));
+        kowner_leave(&guard);
+    }
 #endif
     target->parent_identity = parent;
     target->parent = parent->pd; /* borrowed only while identity remains live */
@@ -2624,6 +2683,9 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     UWORD k;
     if (!kproc_exec_image_sealable(b)) panic("exec image: commit preconditions changed");
     s = b->source; i = b->image; old = s->pd; new = i->pd;
+#if ARCH_M68K
+    memset(s->trap_handlers, 0, sizeof(s->trap_handlers));
+#endif
 #if CONF_WITH_SIGNALS
     ksignal_exec(&s->signals);
 #endif
@@ -6785,7 +6847,7 @@ BOOL kproc_validate_user_range(VADDR address, ULONG size)
     return validate_user(address, size, FALSE);
 }
 
-#if CONF_WITH_MULTITHREADING
+#if CONF_WITH_MULTITHREADING || ARCH_M68K
 BOOL kproc_validate_user_exec(VADDR address)
 {
     KPROC *kproc = kproc_find(run);

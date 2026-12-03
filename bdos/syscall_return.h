@@ -20,12 +20,7 @@ typedef struct {
     ULONG usp, ulr, r[13], pad, pc, status;
 } SYSCALL_USER_IMAGE;
 #else
-typedef struct {
-    ULONG usp, d[8], a[7];
-    UWORD sr;
-    ULONG pc;
-    UWORD format;
-} PACKED SYSCALL_M68K_FRAME;
+#include "arch/m68k/usertrap.h"
 typedef struct {
     SYSCALL_M68K_FRAME frame;
     UBYTE fpu[324] __attribute__((aligned(4)));

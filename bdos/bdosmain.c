@@ -734,31 +734,19 @@ static long check_frame_args(const short *pw)
 }
 #endif
 #if CONF_WITH_NATIVE_ABI
-long osif(long *pw);
+typedef long OSARG;
 #else
-long osif(short *pw);
+typedef short OSARG;
+#endif
+#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#include "arch/m68k/usertrap.h"
+#else
+long osif(OSARG *pw);
 #endif
 
-/*
- *  osif - C implementation of trap #1. Called by _enter.
- *
- *  What it is given comes from the caller of the trap, so the pointers it
- *  carries are checked first (uaccess.c).  Kernel code does not come this
- *  way: on x86-64 it calls the implementations directly (kcall.c).
- */
-#if CONF_WITH_MULTITHREADING
-#if CONF_WITH_NATIVE_ABI
-static long osif_impl(long *pw)
-#else
-static long osif_impl(short *pw)
-#endif
-#else
-#if CONF_WITH_NATIVE_ABI
-long osif(long *pw)
-#else
-long osif(short *pw)
-#endif
-#endif
+/* Only the dispatcher can distinguish an absent entry from EINVFN returned
+ * by an implemented function. The m68k user entry consumes that distinction. */
+static long osif_impl(OSARG *pw, BOOL *missing)
 {
     char *pb2, *p, ctmp;
     int typ, h, i, fn;
@@ -1053,8 +1041,15 @@ restrt:
         return xfcntl(pw[1], (ULONG)pwlong((const WORD *)pw, 2), (UWORD)pw[4]);
 #endif
 #endif
-    if (fn < 0 || fn > MAX_FNCALL)      /* a negative number from a WORD would index before funcs[] */
+    if (fn < 0 || fn > MAX_FNCALL
+#if ARCH_M68K && CONF_WITH_USER_ASPACE
+        || funcs[fn].fncall.v == ni
+#endif
+        ) {
+        if (missing)
+            *missing = TRUE;
         return EINVFN;
+    }
 
     KDEBUG(("BDOS (fn=0x%04x)\n",fn));
 
@@ -1336,27 +1331,25 @@ restrt:
     return rc;
 }
 
-#if CONF_WITH_MULTITHREADING
-/* A nested child has completely finalized before its caller returns here.
- * No operation-local filesystem/CUIS state is unwound by cancellation. */
-#if CONF_WITH_NATIVE_ABI
-long osif(long *pw)
+#if ARCH_M68K && CONF_WITH_USER_ASPACE
+long m68k_osif(OSARG *pw, BOOL *missing)
 #else
-long osif(short *pw)
+long osif(OSARG *pw)
 #endif
 {
+#if !(ARCH_M68K && CONF_WITH_USER_ASPACE)
+    BOOL *missing = NULL;
+#endif
+#if CONF_WITH_MULTITHREADING
     long result;
     FS_ERROR_STATE enclosing_error = *fs_error_current();
-#if CONF_WITH_MULTITHREADING
     ksched_cancel_point();
-#endif
-    result = osif_impl(pw);
-    /* osif_impl's jump target died with that frame. Restore before any
-     * cancellation or callback can run on the enclosing continuation. */
+    result = osif_impl(pw, missing);
+    /* Restore the enclosing disk-error target before cancellation or return. */
     *fs_error_current() = enclosing_error;
-#if CONF_WITH_MULTITHREADING
     ksched_cancel_point();
-#endif
     return result;
-}
+#else
+    return osif_impl(pw, missing);
 #endif
+}
