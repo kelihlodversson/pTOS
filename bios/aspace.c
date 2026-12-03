@@ -680,7 +680,7 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
     BOOL copy = write && (prot & ASPACE_PROT_WRITE);
 
     va &= ~(VADDR)(PAGE - 1);
-    if (va >= USER_VA_LIMIT || (offset & (PAGE - 1)))
+    if (va >= USER_VA_LIMIT)
         return 3;
     if (aspace_hw_lookup(as->root, va, &current, &pr, &fl)) {
         if (!copy || !IS_FILE_PAGE(current))

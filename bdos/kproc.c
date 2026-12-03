@@ -5398,7 +5398,7 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
         return EOPNOTSUPP;
     selected=kproc->allocation_scope;
     if (!selected) return EACCDN;
-    if ((flags & MAP_ANONYMOUS) ? offset != 0 : (offset > 0x7fffffffUL || (offset & (USER_PAGE_SIZE - 1))))
+    if ((flags & MAP_ANONYMOUS) ? offset != 0 : offset > INT32_MAX)
         return EINVAL;
     if (address > 0xffffffffULL)
         return EIMBA;
@@ -5429,10 +5429,10 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
         if (fd >= NUMHANDLES) { kfree(region); return EIHNDL; }
         rc = fileback_get((LONG)fd, &region->backing);
         if (rc) { kfree(region); return rc; }
-        /* Initially restrict reservations to the file's rounded extent. */
-        if (offset >= fileback_size(region->backing) ||
-            length > ((UQUAD)fileback_size(region->backing) + USER_PAGE_SIZE - 1) /
-                        USER_PAGE_SIZE * USER_PAGE_SIZE - offset) {
+        /* Each virtual page must start at a readable byte. The last page
+         * can extend beyond EOF, where fileback_read supplies zeroes. */
+        if (offset + length - USER_PAGE_SIZE >= fileback_size(region->backing) ||
+            offset + length - USER_PAGE_SIZE > INT32_MAX) {
             fileback_put(region->backing); kfree(region); return EIMBA;
         }
         region->offset = (ULONG)offset;

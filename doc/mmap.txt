@@ -146,15 +146,16 @@ File-backed private mappings
 
 fd must identify a readable native FAT file, including an unlinked file whose
 handle is still open. Invalid/full-width handles return EIHNDL, write-only
-handles EACCDN, unsupported foreign drivers EOPNOTSUPP. offset must be page
-aligned, nonnegative and within native signed 32-bit file offsets. Initially
-the rounded mapping extent must fit the rounded file extent; mappings beyond
-that extent or of empty files return EIMBA. Bytes after EOF in the final page
-are zero. Reservations charge the same full-length memory budgets as anonymous
+handles EACCDN, unsupported foreign drivers EOPNOTSUPP. The offset is measured
+in bytes and must fit a nonnegative signed 32-bit file position. Each virtual
+page starts at offset plus its distance from the mapping start. If any page
+starts at or beyond EOF or outside the file-position range, Mmap returns EIMBA.
+Bytes after EOF in the final page are zero. Reservations charge the same full-length memory budgets as anonymous
 mappings; Mmap itself does not read or allocate file pages.
 
-Clean pages are keyed by retained DFD identity, cache generation and file page
-offset. They share read-only physical backing even when a reservation permits
+Clean pages are keyed by retained backing identity, cache generation and exact
+byte offset. Two views with different offsets within one disk page have distinct
+cache entries. They share read-only physical backing even when a reservation permits
 WRITE. A write fault allocates and fills a private page before replacing the
 old PTE; failure leaves the old mapping/refcount intact and terminates the
 faulting process. Mprot updates logical permissions without enabling writes

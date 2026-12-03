@@ -387,9 +387,23 @@ static void test_file(void)
         ptest_assert_msg(munmap(m, 2 * PAGE) == 0, "Munmap(file) failed");
     }
 
-    /* an offset that is not a whole page, and one past the end of the file */
-    rc = sys6(GEMDOS_MMAP, 0L, PAGE, PROT_READ, MAP_PRIVATE, fd, 100L);
-    ptest_assert_msg(rc == EINVAL, "Mmap(file, unaligned offset) was not refused");
+    {
+        static const long offsets[] = { 1, 28, PAGE - 1, PAGE };
+        unsigned n;
+        for (n = 0; n < sizeof(offsets) / sizeof(offsets[0]); n++) {
+            long offset = offsets[n];
+            m = sys6(GEMDOS_MMAP, 0L, PAGE, PROT_READ, MAP_PRIVATE, fd, offset);
+            ptest_assert_msg(m > 0, "Mmap(file, byte offset) failed");
+            if (m <= 0) continue;
+            p = (volatile unsigned char *)m;
+            for (i = 0; i < PAGE; i++)
+                if (p[i] != page[(offset + i) / PAGE][(offset + i) % PAGE]) {
+                    ptest_fail("file mapping lost its byte offset across a page boundary");
+                    break;
+                }
+            ptest_assert_msg(munmap(m, PAGE) == 0, "Munmap(shifted file) failed");
+        }
+    }
     rc = sys6(GEMDOS_MMAP, 0L, PAGE, PROT_READ, MAP_PRIVATE, fd, 0x10000000L);
     ptest_assert_msg(rc == EIMBA, "Mmap(file, beyond its end) was not refused");
     rc = sys6(GEMDOS_MMAP, 0L, PAGE, PROT_READ, MAP_PRIVATE, 99L, 0L);

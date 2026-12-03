@@ -1956,10 +1956,13 @@ BOOL kaspace_mmap_protection(KASPACE *space, UQUAD address, UWORD *protection)
 static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access)
 {
     if (!pending_backing_allowed(space,va&~(VADDR)(USER_PAGE_SIZE-1),USER_PAGE_SIZE,region->prot)) return 0;
-    if (region->backing)
-        return aspace_fault_file(space->backend, va, region->backing,
-                region->offset + (ULONG)((va & ~(USER_PAGE_SIZE - 1)) - region->address),
+    if (region->backing) {
+        UQUAD page = va & ~(UQUAD)(USER_PAGE_SIZE - 1);
+        UQUAD offset = region->offset + (page - region->address);
+        if (offset > INT32_MAX) return 3;
+        return aspace_fault_file(space->backend, va, region->backing, (ULONG)offset,
                 region->prot, (access & ASPACE_PROT_WRITE) != 0);
+    }
     return aspace_fault_in(space->backend, va, region->prot) ? 1 : 2;
 }
 

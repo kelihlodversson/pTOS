@@ -45,8 +45,8 @@
  * Mprot(address, length, protection) -> E_OK or error
  *
  * MAP_PRIVATE|MAP_ANONYMOUS ignores fd and requires offset 0.
- * MAP_PRIVATE without ANONYMOUS maps readable native FAT files: offset
- * must be page aligned and the range must fit the rounded file extent.
+ * File mappings accept byte offsets. Every mapped page must begin before EOF
+ * and at a signed 32-bit file offset. The final partial page is zero-filled.
  * Mappings retain the open backing independently of Fclose/unlink. Clean
  * pages share backing; private writes copy before modifying a page.
  * MAP_FIXED is unsupported; MAP_FIXED_NOREPLACE never replaces a mapping.
