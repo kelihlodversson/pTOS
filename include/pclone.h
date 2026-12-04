@@ -51,9 +51,17 @@ struct ptos_clone_blocks {
  * snapshot inherits an independent DTA/search context. The child can select a
  * writable DTA with Fsetdta. CWD is independently selectable.
  * The void entry's normal return terminates that THREAD with status zero. */
+/* The native m68k entry frame carries the argument on the stack, including
+ * when the executable uses register arguments for its internal calls. */
+#if defined(__m68k__) && defined(__FASTCALL__)
+typedef void (__attribute__((__cdecl__)) *ptos_clone_entry)(void *);
+#else
+typedef void (*ptos_clone_entry)(void *);
+#endif
+
 struct ptos_clone_args {
     uint32_t flags;             /* CLONE_* policy bits */
-    void (*entry)(void *);
+    ptos_clone_entry entry;
     void *argument;
     void *stack_base;
     uint32_t stack_size;
