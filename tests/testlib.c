@@ -11,6 +11,7 @@
 #include <mint/osbind.h>
 
 #ifdef TEST_LOG_FILE
+#include <mint/mintbind.h>
 /*
  * The console is the only way a program has to say anything, and under an
  * emulator with no way to read it (the Amiga's, where the desktop shows what
@@ -18,7 +19,8 @@
  * a file on the disk too, which the host reads from the image
  * (tools/run-amiberry-tests.py).  The text is kept and written when a test
  * ends and at the summary, so what has run is on the disk if a later test
- * hangs: Fclose() is what puts a file's data on the disk.
+ * hangs. Sync after close so the host can read both data and directory
+ * metadata from the image when the emulator stops.
  */
 #define LOG_NAME        "RUNTESTS.LOG"
 #define LOG_SIZE        4096
@@ -44,6 +46,7 @@ static void log_flush(void)
     if (fd >= 0) {
         Fwrite((short)fd, (long)logn, logbuf);
         Fclose((short)fd);
+        (void)Sync();
     }
     logn = 0;
 }

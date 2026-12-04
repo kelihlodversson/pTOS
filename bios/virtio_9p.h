@@ -79,17 +79,23 @@ typedef struct
     QID9P qid;
     UQUAD valid;        /* fields the server populated */
     ULONG mode;         /* Linux-style st_mode bits (permissions + type) */
-    UQUAD size;
+    ULONG uid, gid;
+    UQUAD nlink, rdev, size, blksize, blocks;
     UQUAD atime_sec, mtime_sec, ctime_sec; /* seconds since the Unix epoch, UTC */
 } P9GETATTR;
 
 /* Bits for the fields published in a directory XATTR. */
 #define V9P_ATTR_MODE  0x001
+#define V9P_ATTR_NLINK 0x002
+#define V9P_ATTR_UID   0x004
+#define V9P_ATTR_GID   0x008
+#define V9P_ATTR_RDEV  0x010
 #define V9P_ATTR_ATIME 0x020
 #define V9P_ATTR_MTIME 0x040
 #define V9P_ATTR_CTIME 0x080
 #define V9P_ATTR_INO   0x100
 #define V9P_ATTR_SIZE  0x200
+#define V9P_ATTR_BLOCKS 0x400
 
 /* Fetches attributes for 'fid' (Tgetattr, requesting P9_GETATTR_BASIC).
  * Returns E_OK with '*out' filled, or a negative gemerror.h code. */

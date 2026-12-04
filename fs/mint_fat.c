@@ -137,7 +137,10 @@ static long _cdecl fatfs_dupcookie  (fcookie *dst, fcookie *src);
 static long _cdecl fatfs_sync   (void);
 static long _cdecl fatfs_unmount    (int drv);
 
-FILESYS fatfs_filesys =
+/* FreeMiNT links mounted FILESYS tables through their writable next field.
+ * ROM kernels keep the initializer in ROM and publish a RAM instance. */
+FILESYS fatfs_filesys;
+static const FILESYS fatfs_template =
 {
     .next =         NULL,
 
@@ -221,7 +224,8 @@ static long _cdecl fatfs_lseek  (FILEPTR *f, long where, int whence);
 static long _cdecl fatfs_datime (FILEPTR *f, ushort *time, int rwflag);
 static long _cdecl fatfs_close  (FILEPTR *f, int pid);
 
-static DEVDRV fatfs_device =
+static DEVDRV fatfs_device;
+static const DEVDRV fatfs_device_template =
 {
     .open =         fatfs_open,
     .write =            fatfs_write,
@@ -3066,6 +3070,8 @@ fatfs_init (void)
     static BOOL initialized;
 
     if (initialized) return;
+    fatfs_filesys = fatfs_template;
+    fatfs_device = fatfs_device_template;
     initialized = TRUE;
 
     /* binary check */

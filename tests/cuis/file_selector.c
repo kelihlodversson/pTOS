@@ -40,11 +40,19 @@ void *aes_temporary_alloc(LONG bytes, AESGLOBAL *global)
 }
 WORD aes_resource_discard(void *memory) { free(memory); allocations--; return 0; }
 LONG aes_drive_map(void) { return 1|4|8; }
-UQUAD aes_gemdos_call5(ULONG function, UQUAD size, UQUAD handle, UQUAD buf, UQUAD xa, UQUAD status)
+long Dopendir(const char *path, short mode)
 {
-    char *name = (char *)(uintptr_t)buf;
-    GEMDOS_XATTR *attr = (GEMDOS_XATTR *)(uintptr_t)xa;
-    if (function != GEMDOS_DXREADDIR || !dir_live || handle != 0x12345 || size != LEN_ZFNAME)
+    return (long)aes_gemdos_call(GEMDOS_DOPENDIR, (uintptr_t)path, mode, 0);
+}
+long Dclosedir(long handle)
+{
+    return (long)aes_gemdos_call(GEMDOS_DCLOSEDIR, handle, 0, 0);
+}
+long Dxreaddir(short size, long handle, void *buffer, void *attributes, long *result)
+{
+    char *name = buffer;
+    GEMDOS_XATTR *attr = attributes;
+    if (!dir_live || handle != 0x12345 || size != LEN_ZFNAME)
         return (QUAD)EIHNDL;
     if (next_error) return (QUAD)next_error;
     if (item == files) return (QUAD)ENMFIL;
@@ -57,7 +65,7 @@ UQUAD aes_gemdos_call5(ULONG function, UQUAD size, UQUAD handle, UQUAD buf, UQUA
         strcpy(name,names[item]);
         if (item == 1) attr->attr = FA_SUBDIR;
     }
-    *(LONG *)(uintptr_t)status = unreadable_alpha && !strcmp(name, "ALPHA.TXT") ? EACCDN : E_OK;
+    *result = unreadable_alpha && !strcmp(name, "ALPHA.TXT") ? EACCDN : E_OK;
     item++;
     return E_OK;
 }

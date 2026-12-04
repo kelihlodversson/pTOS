@@ -1,5 +1,5 @@
 #include "../x32_probe/exec.h"
-#include "ptos.h"
+#include "../elf_client.h"
 #include <stdlib.h>
 #include <string.h>
 /* Exercise the shared exports rather than libcmini header inlines. */
@@ -41,15 +41,14 @@ int main(int argc, char **argv, char **envp)
     int i;
     if (argc != 2 || !argv[0] || argv[2] || envp != environ ||
         !getenv("CHECK") || lifecycle != 2) return 90;
-    /* The two constructors already registered two of the 32 slots. */
-    for (i = 0; i < 30; i++) if (atexit(extra_handler)) return 99;
-    if (!atexit(extra_handler) || !atexit(0)) return 100;
+    /* C guarantees at least 32 registrations. The SDK grows the table. */
+    for (i = 0; i < 32; i++) if (atexit(extra_handler)) return 99;
     lifecycle = 3;
     if (!strcmp(argv[1], "nest")) {
         const char *const env[] = { "CHECK=660", 0 };
-        uint32_t basepage = ptos_basepage;
+        uint32_t basepage = (uintptr_t)_base;
         if (x32_exec_argument(0, argv[0], "return", env) != 77 || lifecycle != 3 ||
-            ptos_basepage != basepage || strcmp(getenv("CHECK"), "660")) _Exit(103);
+            (uintptr_t)_base != basepage || strcmp(getenv("CHECK"), "660")) _Exit(103);
         return 77;
     }
     if (!strcmp(argv[1], "_Exit")) _Exit(89);

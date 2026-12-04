@@ -4,19 +4,17 @@
 #include "fs.h"
 #if CONF_WITH_PROCESS_FILES
 struct kproc;
+LONG xfs_fork_directory(const FS_HANDLE *, struct kproc *, FS_FILE_REFERENCE *);
 typedef struct kproc_file_snapshot KPROC_FILE_SNAPSHOT;
 typedef struct {
     UQUAD generation, incarnation;
     WORD handle;
-    UWORD state;
+    UBYTE state, fd_flags;
 } PROCESS_FILE_BINDING;
 typedef struct {
     struct kproc *owner; /* borrowed: this table is embedded in that identity */
     UQUAD number, epoch, snapshot;
     KPROC_FILE_SNAPSHOT *preparation; /* borrowed from this exact snapshot ticket */
-#if !CONF_WITH_XFS
-    struct fat_open_directory *directories;
-#endif
     ULONG operations;
     BOOL retiring, exhausted, search_busy;
     SBYTE *standard; /* this KPROC's own UFT mirror, cleared at retirement */
@@ -45,10 +43,10 @@ LONG process_files_operation_begin(PD *,PROCESS_FILE_OPERATION *);
 LONG process_files_search_begin(PD *,PROCESS_FILE_OPERATION *);
 void process_files_operation_end(PROCESS_FILE_OPERATION *);
 void process_files_invalidate_epoch(PROCESS_FILES *);
-void process_files_search_invalidate(PROCESS_FILES *,WORD);
 #define PROCESS_FILES_STANDARD    1U /* descriptors 0..NUMSTD-1 only */
-#define PROCESS_FILES_ALL         2U /* every descriptor and the DTA/search state (fork) */
-#define PROCESS_FILES_DESCRIPTORS 3U /* every descriptor, no search state (Pexec) */
+#define PROCESS_FILES_ALL         2U /* every inheritable descriptor, including close-on-exec (clone) */
+#define PROCESS_FILES_EXEC        3U /* descriptors surviving exec (Pexec) */
+#define PROCESS_FILES_LAUNCH      4U /* descriptors surviving both fork and exec (Pclone) */
 BOOL process_files_init(PROCESS_FILES *,struct kproc *,SBYTE *standard);
 /* KPROC-owned accessors: no numeric PID/PD reincarnation grants authority. */
 PROCESS_FILES *kproc_files(PD *pd);
@@ -63,7 +61,7 @@ LONG process_files_poll_pin(const PROCESS_FILES *, WORD descriptor, UQUAD expect
                             FS_FILE_REFERENCE *, WORD *bios, UQUAD *generation);
 #endif
 LONG process_files_open_begin(PD *,WORD backend);
-LONG process_files_open_end(PD *,WORD descriptor,WORD backend);
+LONG process_files_open_end(PD *,WORD descriptor,WORD backend,UBYTE fd_flags);
 #if CONF_WITH_FPIPE
 struct kproc_user_copy;
 /* Both new backends belong to the caller until the resident copy succeeds. */
@@ -77,9 +75,8 @@ LONG process_files_close_end(PROCESS_FILE_CLOSE *,FS_CLOSE_REPORT *);
 LONG process_files_close(PD *,WORD descriptor,BOOL dispose,FS_CLOSE_REPORT *);
 void process_files_invalidate(PROCESS_FILES *,WORD backend,UQUAD incarnation);
 void process_files_retire(PROCESS_FILES *);
-#if CONF_WITH_CUIS
-void process_files_retire_private(PD *);
-#endif
+void process_files_retire_image(PD *);
+LONG process_files_fdflags(PD *, WORD descriptor, BOOL set, UQUAD flags);
 void kproc_files_shutdown(void);
 LONG kproc_files_test_count(UWORD field);
 LONG process_files_inherit(PD *target,PD *source,UWORD policy);

@@ -43,7 +43,7 @@ static void conserved(const MAPPING_LIFETIME_SNAPSHOT *reference, const char *wh
 static void unchanged(const char *what)
 {
     EXEC_REPLACE_TEST_STATE now;
-    if (exec200_probe(&now, EXEC_REPLACE_QUERY)) fail("query", 0);
+    if (exec200_query(&now)) fail("query", 0);
     if (memcmp(&now, &original, sizeof(now))) fail(what, (long)now.generation[0]);
     if (Pgetpid() != (long)original.pid) fail("PID after failure", Pgetpid());
     if (Fwrite((short)descriptor, 1, "a") != 1) fail("descriptor after failure", descriptor);
@@ -169,6 +169,7 @@ static volatile unsigned long clone_cell = 0x5eed1003UL;
 static int clone_exec;
 static void clone_entry(void *argument)
 {
+    long query;
     (void)argument;
     clone_cell = 0xc10e1003UL;   /* a private write the parent must never see */
 #if defined(TEST_WITH_IRQ_RESTART)
@@ -178,7 +179,8 @@ static void clone_entry(void *argument)
 #endif
     if (!clone_exec) Pterm(70);  /* the control: the same clone, no exec */
     baseline = 0;
-    if (exec200_probe(&original, EXEC_REPLACE_QUERY)) fail("clone query", 0);
+    query = exec200_query(&original);
+    if (query) fail("clone query", query);
     if (original.generation[0] || original.generation[1]) fail("clone generation", 1);
     if (original.pid != (unsigned long)Pgetpid()) fail("clone PID", Pgetpid());
     descriptor = Fcreate("EXEC200C.TMP", 0);
@@ -254,7 +256,7 @@ int main(int argc, char **argv)
     }
 #endif
     if (argument[0] == 'F') final_program(argument);
-    if (exec200_probe(&original, EXEC_REPLACE_QUERY)) fail("initial query", 0);
+    if (exec200_query(&original)) fail("initial query", 0);
     if (original.generation[0] || original.generation[1]) fail("initial generation", 1);
     if (original.pid != (unsigned long)Pgetpid()) fail("initial PID", Pgetpid());
     descriptor = Fcreate("EXEC200.TMP", 0);

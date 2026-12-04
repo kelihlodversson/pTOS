@@ -16,9 +16,7 @@
 #include "emutos.h"
 #include "fs.h"
 #include "gemerror.h"
-#if CONF_WITH_XFS
 #include "xfs.h"
-#endif
 #if CONF_WITH_USER_ASPACE
 #include "kproc.h"
 #endif
@@ -154,13 +152,11 @@ long xdup(WORD h)
 #if CONF_WITH_USER_ASPACE
     if (!fs_sft_claim(i)) return ENHNDL;
 #endif
-#if CONF_WITH_XFS
     if (source.slot && source.slot->f_xfs && !xfs_hold_file(source.slot->f_xfs))
         return ENHNDL;
     sft[i].f_xfs = source.slot ? source.slot->f_xfs : NULL;
 #if CONF_WITH_USER_ASPACE
     sft[i].f_open_mode = source.slot ? source.slot->f_open_mode : 0;
-#endif
 #endif
     sft[i].f_own = run;
 

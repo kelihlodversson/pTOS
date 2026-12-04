@@ -3,7 +3,8 @@
 #include <mint/basepage.h>
 #include <stddef.h>
 #include <gem.h>
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "cuis.h"
 #include "gem_exit.h"
 #include "autoconf.h"
@@ -73,7 +74,7 @@ static int ordered_exit_checks(AESGLOBAL *global)
     VERIFY(process(0x13a,first,1,0,0) == -33 && process(0x13a,second,1,0,0) == -33);
     {
         static const char marker[] = "x32 GEM reverse completion order and independent reaping: PASS\r\n";
-        (void)ptos_write(1,marker,sizeof(marker)-1);
+        (void)write(1,marker,sizeof(marker)-1);
     }
     return 0;
 }

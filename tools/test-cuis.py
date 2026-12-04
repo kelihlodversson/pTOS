@@ -21,9 +21,7 @@ for preset, available in (("pc-x86_64", True), ("virt-arm-aspace", False),
     config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     config.syms["CONF_WITH_LIBAES"].set_value(2)
     config.syms["CONF_WITH_XFS"].set_value(0)
-    assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n"
-    config.syms["CONF_WITH_XFS"].set_value(2)
+    assert config.syms["CONF_WITH_XFS"].str_value == "y"
     assert (config.syms["CONF_WITH_CUIS"].str_value == "y") == available
     if available:
         assert config.syms["CONF_WITH_FPOLL_TIME64"].str_value == "y"
@@ -95,6 +93,12 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                     "--config", str(work / "legacy.config"), "--header",
                     str(work / "autoconf.h"), "--makefile", str(work / "auto.conf")],
                    check=True)
+    # Host fixtures implement the SDK calls and use the 32-bit GEMDOS wire layout.
+    (work / "mint").mkdir()
+    (work / "mint" / "mintbind.h").write_text(
+        '#include "emutos.h"\n#include "directory.h"\ntypedef GEMDOS_XATTR XATTR;\n'
+        '#define st_attr attr\nlong Dopendir(const char *, short);\nlong Dclosedir(long);\n'
+        'long Dxreaddir(short, long, void *, XATTR *, long *);\n')
     bindings = work / "gemlib" / "libgem.a"
     subprocess.run(["make", "-C", "lib/gemlib", "BACKEND=ptos", "ARCH=x32", "PTOS_FLAGS_x32=",
                     "PTOS_INCLUDE=" + str(ROOT / "include"), "PTOS_BUILD=" + str(bindings.parent),
@@ -219,14 +223,6 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     subprocess.run([arg for arg in plain_command if arg != "tests/cuis/close_model.c"] + ["bdos/fsclose.c", "bdos/fshand.c", "bdos/fsmain.c", "tests/cuis/noncuis_cleanup.c", "-o", str(noncuis / "test")], check=True)
     subprocess.run([str(noncuis / "test")], check=True)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
-    command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
-                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
-                "-iquote", str(noncuis), "-iquote", "include", "-iquote", "bdos", "-iquote", "fs",
-                "-Iinclude/arch/x86_64",
-                "tests/cuis/process_directory.c", "bdos/fsdir.c", "bdos/fcbname.c", "-o", str(noncuis / "directory")]
-    compile_native(command)
-    subprocess.run([str(noncuis / "directory")], check=True)
-    command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Werror", "-fno-builtin",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                 "-iquote", str(rollback), "-iquote", "include", "-iquote", "include/arch/x86_64",
@@ -327,8 +323,8 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     subprocess.run([sys.executable, "tools/make-cuis-resource.py", str(fixture)], check=True)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
-                "-ffunction-sections", "-fdata-sections", "-I" + temp, "-Iinclude", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso/client", "-Ilib/ldso",
-                '-DAES_RSC_BINDINGS="resource_bindings.h"', "-D__ptos_getauxval=aes_test_getauxval", "-Dgetenv=aes_test_getenv", "-Dsprintf=aes_resource_test_sprintf",
+                "-ffunction-sections", "-fdata-sections", "-I" + temp, "-Iinclude", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso",
+                '-DAES_RSC_BINDINGS="resource_bindings.h"', "-Dgetauxval=aes_test_getauxval", "-Dgetenv=aes_test_getenv", "-Dsprintf=aes_resource_test_sprintf",
                 "tests/cuis/resources.c", "tests/cuis/gem_resources.c", "lib/aes/resources.c", "lib/aes/startup.c", "aes/shared/rsload_portable.c",
                 "aes/shared/gemrsaddr.c", "aes/shared/gemrcfix.c", "aes/shared/gemlayout.c", "util/string.c", "-Wl,--gc-sections", "-o", str(work / "resources")]
     compile_native(command)
@@ -342,8 +338,8 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
                 "-fno-pie", "-no-pie", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
-                "-I" + temp, "-Iinclude", "-Iinclude/arch/x86_64", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso/client", "-Ilib/ldso",
-                '-DAES_SHELL_BINDINGS="shell_bindings.h"', "tests/cuis/shell.c", "lib/aes/shell.c", "lib/aes/startup.c", "lib/aes/lifecycle.c", "lib/aes/shell_arguments.c", "lib/aes/children.c", "lib/aes/resources.c", "lib/ldso/launch.c",
+                "-I" + temp, "-Iinclude", "-Iinclude/arch/x86_64", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso",
+                '-DAES_SHELL_BINDINGS="shell_bindings.h"', "tests/cuis/shell.c", "lib/aes/directory_alias.c", "lib/aes/shell.c", "lib/aes/startup.c", "lib/aes/lifecycle.c", "lib/aes/shell_arguments.c", "lib/aes/children.c", "lib/aes/resources.c", "lib/ldso/launch.c",
                 "aes/shared/gemshquery.c", "util/optimize.c", "util/miscutil.c", "util/string.c", "util/doprintf.c",
                 "-o", str(work / "shell")]
     compile_native(command)
@@ -364,7 +360,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
                 "-I" + temp, "-Iinclude", "-Iinclude/arch/x86_64", "-Iaes", "-Iaes/shared", "-Ilib/aes",
                 "-DAES_RESOURCE_FSEL", "-DAES_RESOURCE_STRINGS_LOCAL", '-DAES_FSEL_BINDINGS="fsel_bindings.h"',
-                '-DAES_EDIT_BINDINGS="edit_bindings.h"', "tests/cuis/file_selector.c", "lib/aes/fsel.c",
+                '-DAES_EDIT_BINDINGS="edit_bindings.h"', "tests/cuis/file_selector.c", "lib/aes/directory_alias.c", "lib/aes/fsel.c",
                 "aes/shared/gemfslib.c", str(work / "gem_rsc.c"), "aes/shared/gemlayout.c",
                 "aes/shared/gemobjtree.c", "aes/shared/gemobjbounds.c", "aes/shared/gemobjwalk.c", "aes/shared/gemedit.c",
                 "util/rectfunc.c", "util/doprintf.c", "util/optimize.c", "util/miscutil.c", "util/string.c", "-ffunction-sections", "-fdata-sections",
@@ -383,8 +379,8 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
         shared_draw.append(target)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
-                "-I" + temp, "-Iinclude", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso/client", "-Ilib/ldso", "-DAES_FRAME_TEMPLATE", "tests/cuis/object_draw.c", "tests/cuis/box_animations.c",
-                "tests/cuis/mono_objects.c", "tests/cuis/colour_objects.c", "tests/cuis/three_d.c", "tests/cuis/menu_items.c", "tests/cuis/popup_menu.c", "tests/cuis/gem_menubar.c", "lib/aes/menus.c", "lib/aes/popup.c", "lib/aes/menubar.c", "aes/shared/gemmenubar.c", "aes/shared/gemmenupopup.c", "aes/shared/gemmenuchange.c", "tests/cuis/gem_layout.c", "tests/cuis/form_keys.c", "tests/cuis/gem_buttons.c", "tests/cuis/gem_forms.c", "lib/aes/resources.c", "lib/aes/forms.c", "lib/aes/alerts.c", "aes/shared/gemformdo.c", "aes/shared/gemalert.c", str(work / "gem_rsc.c"), "aes/shared/gemformerror.c", "lib/aes/formbutton.c", "aes/shared/gemformbutton.c", "aes/shared/gemwatch.c", "lib/aes/formkeys.c", "aes/shared/gemformkey.c", "lib/aes/frames.c", "lib/aes/desktop.c", "aes/shared/gemslidegeom.c", "aes/shared/gemframe.c", "aes/shared/gemframegeom.c", "lib/aes/layout.c", "aes/shared/gemlayout.c", "lib/aes/draw.c", "lib/aes/windows.c", "lib/aes/animations.c", "lib/aes/tracking.c", "aes/shared/gemgrtrack.c", "aes/shared/gemmovegeom.c", "aes/shared/gemsizegeom.c", "aes/shared/gemedit.c", "aes/shared/gemformanim.c", "lib/aes/objects.c", "aes/shared/gemobjtree.c", "aes/shared/gemobjwalk.c", *shared_draw, "util/string.c", "util/rectfunc.c",
+                "-I" + temp, "-Iinclude", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso", "-DAES_FRAME_TEMPLATE", "tests/cuis/object_draw.c", "tests/cuis/box_animations.c",
+                "tests/cuis/mono_objects.c", "tests/cuis/colour_objects.c", "tests/cuis/three_d.c", "tests/cuis/menu_items.c", "tests/cuis/popup_menu.c", "tests/cuis/gem_menubar.c", "lib/aes/menus.c", "lib/aes/popup.c", "lib/aes/menubar.c", "aes/shared/gemmenubar.c", "aes/shared/gemmenupopup.c", "aes/shared/gemmenuchange.c", "tests/cuis/gem_layout.c", "tests/cuis/form_keys.c", "tests/cuis/gem_buttons.c", "tests/cuis/gem_forms.c", "lib/aes/resources.c", "lib/aes/forms.c", "lib/aes/alerts.c", "aes/shared/gemformdo.c", "aes/shared/gemalert.c", str(work / "gem_rsc.c"), "aes/shared/gemformerror.c", "lib/aes/formbutton.c", "aes/shared/gemformbutton.c", "aes/shared/gemwatch.c", "lib/aes/formkeys.c", "aes/shared/gemformkey.c", "lib/aes/frames.c", "lib/aes/desktop.c", "aes/shared/gemslidegeom.c", "aes/shared/gemframe.c", "aes/shared/gemframegeom.c", "lib/aes/layout.c", "aes/shared/gemlayout.c", "lib/aes/draw.c", "lib/aes/windows.c", "lib/aes/animations.c", "lib/aes/tracking.c", "aes/shared/gemgrtrack.c", "aes/shared/gemmovegeom.c", "aes/shared/gemsizegeom.c", "aes/shared/gemedit.c", "aes/shared/gemformanim.c", "lib/aes/objects.c", "aes/shared/gemobjtree.c", "aes/shared/gemobjwalk.c", *shared_draw, "util/string.c", "util/string_helpers.c", "util/rectfunc.c",
                 '-DOB_WALK_COORD=LONG', '-DAES_RESOURCE_FORMS_ONLY', '-DAES_RESOURCE_STRINGS_LOCAL', '-DAES_MENU_BINDINGS="menu_bindings.h"', '-DAES_MODAL_BINDINGS="modal_bindings.h"', '-DAES_ALERT_BINDINGS="alert_bindings.h"', '-DAES_ERROR_BINDINGS="error_bindings.h"', '-DAES_EDIT_BINDINGS="edit_bindings.h"', '-DAES_ANIM_BINDINGS="anim_bindings.h"', '-DAES_GRTRACK_BINDINGS="track_bindings.h"', '-DAES_FORM_BINDINGS="form_bindings.h"', '-DAES_FORMKEY_BINDINGS="formkey_bindings.h"', "-Dsprintf=aes_draw_test_sprintf", "-ffunction-sections", "-fdata-sections",
                 "-Wl,--gc-sections,--wrap=ob_offset", "-o", str(work / "draw")]
     compile_native(command)

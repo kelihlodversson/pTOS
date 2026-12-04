@@ -2,4 +2,4 @@
 #include "emutos.h"
 #include "ptos_xfs_bio.h"
 
-BIO ptos_bio;
+const BIO ptos_bio;

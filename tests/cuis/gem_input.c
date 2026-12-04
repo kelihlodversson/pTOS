@@ -1,6 +1,7 @@
 /* Normal GEM source: exercise all input masks through the shared DSO. */
 #include <gem.h>
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #define VERIFY(c) do { if (!(c)) return 0x7700 | __LINE__; } while (0)
 int main(void)
 {
@@ -33,7 +34,7 @@ int main(void)
     VERIFY(!key && !clicks && wind_delete(window) == 1 && appl_exit() == 1);
     {
         static const char marker[] = "x32 GEM input events: PASS\r\n";
-        ptos_write(1, marker, sizeof(marker)-1);
+        write(1, marker, sizeof(marker)-1);
     }
     return 0;
 }

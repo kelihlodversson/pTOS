@@ -41,7 +41,7 @@ $(DESK_OBJDIR)/%.o: %.c $(AUTOCONF_H) | $(DESK_OBJDIR)
 $(DESK_OBJDIR)/version.o: obj/version.c | $(DESK_OBJDIR)
 	$(X32_CC) $(DESK_CFILE_FLAGS) $(DEPFLAGS) -c $< -o $@
 
-$(DESK_PRG): $(DESK_OBJ) obj/x32/libptos-vdi.a obj/ldso/dyncrt.o obj/ldso/libptos.so obj/libaes/libaes.so $(LIBAES_BINDINGS)
-	$(X32_CC) $(LDSO_APP_LDFLAGS) -Wl,--gc-sections -o $@ $(filter %.o %.a,$^) -Lobj/libaes -laes -Lobj/ldso -lptos
+$(DESK_PRG): $(PTLIBC_CRT) obj/libaes/string_helpers.o $(DESK_OBJ) obj/x32/libptos-vdi.a $(PTLIBC_SHARED_DIR)/libc.so obj/libaes/libaes.so $(LIBAES_BINDINGS)
+	$(X32_CC) $(LDSO_APP_LDFLAGS) -Wl,--gc-sections -o $@ $(filter %.o %.a,$^) -Lobj/libaes -laes $(PTLIBC_LINK)
 
 -include $(DESK_OBJ:.o=.d)

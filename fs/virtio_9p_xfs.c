@@ -349,7 +349,7 @@ static LONG v9p_file_index(UQUAD path, ULONG *out)
     return E_OK;
 }
 
-static long _cdecl v9p_xfs_getxattr(fcookie *cookie, XATTR *out)
+static long _cdecl v9p_entry_stat(fcookie *cookie, XATTR *out, STAT *wide)
 {
     ULONG fid = (ULONG)cookie->index;
     P9GETATTR attr;
@@ -378,10 +378,31 @@ static long _cdecl v9p_xfs_getxattr(fcookie *cookie, XATTR *out)
     if (!(attr.mode & 0200))
         out->attr |= FA_RO;
     out->size = (long)v9p_dos_count(attr.size);
+    if (wide) {
+        wide->size = attr.size;
+        wide->blocks = (attr.valid & V9P_ATTR_BLOCKS) ? attr.blocks : 0;
+        wide->blksize = v9p_dos_count(attr.blksize);
+        if ((attr.valid & V9P_ATTR_UID) && attr.uid <= UINT16_MAX)
+            out->uid = attr.uid;
+        if ((attr.valid & V9P_ATTR_GID) && attr.gid <= UINT16_MAX)
+            out->gid = attr.gid;
+        if ((attr.valid & V9P_ATTR_NLINK) && attr.nlink <= UINT16_MAX)
+            out->nlink = attr.nlink;
+        if ((attr.valid & V9P_ATTR_RDEV) && attr.rdev <= UINT16_MAX)
+            out->rdev = attr.rdev;
+        wide->atime.time64 = attr.atime_sec;
+        wide->mtime.time64 = attr.mtime_sec;
+        wide->ctime.time64 = attr.ctime_sec;
+    }
     xfs_dos_time((QUAD)attr.mtime_sec, 0, &out->mdate, &out->mtime);
     xfs_dos_time((QUAD)attr.atime_sec, 0, &out->adate, &out->atime);
     xfs_dos_time((QUAD)attr.ctime_sec, 0, &out->cdate, &out->ctime);
     return E_OK;
+}
+
+static long _cdecl v9p_xfs_getxattr(fcookie *cookie, XATTR *out)
+{
+    return v9p_entry_stat(cookie, out, NULL);
 }
 
 static long _cdecl v9p_xfs_creat(fcookie *dir, const char *name, unsigned mode,
@@ -782,10 +803,12 @@ void v9p_xfs_init(void)
         .size = sizeof(extensions),
         .clone_dir = v9p_xfs_clone_dir,
         .component_names = v9p_component_names,
+        .entry_stat = v9p_entry_stat,
         .backing_size = v9p_backing_size,
         .read_at = v9p_read_at,
         .ready = v9p_xfs_ready,
-        .flags = PTOS_XFS_LEGACY_OPEN | PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_NO_DOS_ATTRIB
+        .flags = PTOS_XFS_LEGACY_OPEN | PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_NO_DOS_ATTRIB |
+                 PTOS_XFS_DIR_INDEX
     };
     LONG rc;
 

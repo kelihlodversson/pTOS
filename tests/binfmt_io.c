@@ -4,6 +4,7 @@
 #include "emutos.h"
 #include "string.h"
 #include "fs.h"
+#include "xfs.h"
 #include "proc.h"
 #include "bdosstub.h"
 #include "gemerror.h"
@@ -26,7 +27,7 @@ UBYTE *kproc_curdrive(PD *process) { return &process->p_curdrv; }
 static const char config[] = "[binfmt.test]\nmagic=601a\ninterpreter=A:/INTERP.TOS\n";
 static const UBYTE foreign[] = "\x60\x1apayload", native[] = "\177ELFpayload";
 static const UBYTE shebang[] = "#!A:\\INTERP.TOS\n";
-static struct { const UBYTE *data; long size, at; int kind; BOOL open; } files[16];
+static struct { XFS_FILE description; const UBYTE *data; long size, at; int kind; BOOL open; } files[16];
 static int allocations, handles, interpreter_opens, source_opens, scenario;
 static int allocation_fail_after = -1;
 static BOOL interrupted, changed;
@@ -65,14 +66,14 @@ int kcprintf(const char *format, ...)
 }
 
 
-LONG elf_pgmhdrld(FH handle, PGM_REQUIREMENTS *header, BOOL *foreign_format)
+LONG elf_pgmhdrld(PGM_FILE handle, PGM_REQUIREMENTS *header, BOOL *foreign_format)
 {
     (void)handle; (void)foreign_format;
     memset(header, 0, sizeof(*header));
     return 0;
 }
 
-long xopen(char *path, WORD mode)
+static long open_fixture(const char *path, WORD mode)
 {
     const UBYTE *data;
     long size;
@@ -94,6 +95,35 @@ long xopen(char *path, WORD mode)
     files[h].data = data; files[h].size = size; files[h].at = 0;
     files[h].kind = kind; files[h].open = TRUE; handles++;
     return h;
+}
+
+long xopen(char *path, WORD mode)
+{
+    return open_fixture(path, mode);
+}
+
+LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create, XFS_FILE **out)
+{
+    long h = open_fixture(path, mode);
+    assert(!attr && !create);
+    if (h < 0) return h;
+    *out = &files[h].description;
+    return E_OK;
+}
+
+static WORD fixture_handle(const XFS_FILE *file)
+{
+    WORD h;
+    for (h = 6; h < 16; h++)
+        if (file == &files[h].description && files[h].open) return h;
+    abort();
+}
+
+LONG xfs_read_at(const XFS_FILE *file, ULONG offset, void *buffer, LONG size)
+{
+    WORD h = fixture_handle(file);
+    files[h].at = offset;
+    return xread(h, size, buffer);
 }
 
 long xread(WORD handle, long size, void *buffer)
@@ -149,20 +179,21 @@ LONG fs_close_bounded(WORD handle, BOOL dispose, FS_CLOSE_REPORT *out)
 
 long xclose(WORD handle)
 {
-    int kind;
     assert(handle >= 6 && handle < 16 && files[handle].open);
-    kind = files[handle].kind;
-    if (!interrupted && kind == 1 &&
-        ((scenario == CLOSE_PROBE && source_opens == 1) ||
-         (scenario == CLOSE_PREFIX && source_opens == 2))) {
-        interrupted = TRUE;
-        disk_error(EREADF, 1);    /* flushing another drive */
-    }
-    if (scenario == READ_THEN_CLOSE && kind == 2 && interrupted) {
-        scenario = NORMAL;
-        disk_error(E_CHNG, 1);     /* must not replace the original drive/error */
-    }
-    files[handle].open = FALSE; handles--;
+    files[handle].open = FALSE;
+    handles--;
+    return E_OK;
+}
+
+LONG xfs_close_file(XFS_FILE *file)
+{
+    WORD h = fixture_handle(file);
+    int kind = files[h].kind;
+    xclose(h);  /* A final XFS close consumes the description even on error. */
+    if (kind == 1 && ((scenario == CLOSE_PROBE && source_opens == 1) ||
+                      (scenario == CLOSE_PREFIX && source_opens == 2)))
+        return EREADF;
+    if (scenario == READ_THEN_CLOSE && kind == 2 && interrupted) return E_CHNG;
     return scenario == CLOSE_FORMAT && kind == 1 ? EPLFMT : E_OK;
 }
 
@@ -194,7 +225,7 @@ static LONG load_file(const char *name, BOOL qualify, const char *expected)
     static char child_environment[BINFMT_ENV];
     BINFMT_LAUNCH launch;
     PGM_REQUIREMENTS header;
-    FH handle;
+    PGM_FILE handle;
     LONG rc = binfmt_load_header((char *)name, "", "X=1\0", &header, &handle, &launch, qualify, NULL);
     if (!rc) {
         char *path = child_environment + (launch.path - launch.environment);
@@ -202,7 +233,7 @@ static LONG load_file(const char *name, BOOL qualify, const char *expected)
         binfmt_release_environment(&launch);
         assert(!strcmp(path, "A:\\INTERP.TOS") && launch.tail && !launch.environment);
         assert(!strcmp(launch.tail + 1, expected));
-        assert(xclose(handle) == 0);
+        assert(xfs_close_file(handle) == 0);
     }
     binfmt_release(&launch);
     return rc;
@@ -229,7 +260,7 @@ static void rewrite_failure(void)
 {
     BINFMT_LAUNCH launch;
     PGM_REQUIREMENTS header;
-    FH handle;
+    PGM_FILE handle;
     int i;
 
     reset(NORMAL);
@@ -254,7 +285,7 @@ static void redirect_vectors(void)
     const DL_START_VECTORS input = {.argv = argv, .envp = envp, .argc = 3, .envc = 2};
     BINFMT_LAUNCH launch;
     PGM_REQUIREMENTS header;
-    FH handle;
+    PGM_FILE handle;
     unsigned int i;
 
     for (i = 0; i < sizeof(names)/sizeof(names[0]); i++) {
@@ -268,7 +299,7 @@ static void redirect_vectors(void)
         assert(launch.vectors.argv[2] == argv[1] && launch.vectors.argv[3] == argv[2]);
         assert(launch.vectors.envp == envp && launch.vectors.envc == 2);
         assert(launch.vectors.original == &input);
-        assert(xclose(handle) == 0);
+        assert(xfs_close_file(handle) == 0);
         binfmt_release(&launch);
         assert(!launch.vectors.argv && !allocations && !handles);
     }
@@ -280,8 +311,10 @@ int main(void)
     binfmt_boot_init();
     reset(NORMAL);
     assert(load() == 0 && interpreter_opens == 1 && !allocations && !handles);
-    failure(CLOSE_PROBE, EREADF, 1, 0);
-    failure(CLOSE_PREFIX, EREADF, 1, 0);
+    reset(CLOSE_PROBE);
+    assert(load() == EREADF && !interpreter_opens && !allocations && !handles);
+    reset(CLOSE_PREFIX);
+    assert(load() == EREADF && !interpreter_opens && !allocations && !handles);
     failure(READ_THEN_CLOSE, EREADF, 0, 1);
     reset(CLOSE_FORMAT);
     assert(load() == EPLFMT && !interpreter_opens && !allocations && !handles);

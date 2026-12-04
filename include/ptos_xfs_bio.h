@@ -218,14 +218,14 @@ struct bio
 # define BIO_LR_CHECK(di)   ((di->mode & BIO_LRECNO) ? 1 : 0)
 
 static inline void
-bio_MARK_MODIFIED (BIO *bio, UNIT *u)
+bio_MARK_MODIFIED (const BIO *bio, UNIT *u)
 {
     if (!u->dirty)
         (bio)->mark_modified (u);
 }
 
 static inline void
-bio_SYNC_DRV (BIO *bio, DI *di)
+bio_SYNC_DRV (const BIO *bio, DI *di)
 {
     if (!BIO_WB_CHECK (di))
         (bio)->sync_drv (di);

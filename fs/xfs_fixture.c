@@ -205,10 +205,23 @@ static long _cdecl fixture_readdir(DIR *dir, char *name, int capacity, fcookie *
 {
     if (dir->index >= XFS_TEST_COUNT - XFS_TEST_FILE)
         return ENMFIL;
+    if (dir->flags != TOS_SEARCH) {
+        ULONG index = XFS_TEST_FILE + dir->index;
+        if (capacity <= (int)sizeof(index)) return ERANGE;
+        memcpy(name, &index, sizeof(index));
+        name += sizeof(index);
+        capacity -= sizeof(index);
+    }
     if (strlcpy(name, xfs_fixture_names[dir->index], capacity) >= (size_t)capacity)
         return ERANGE;
     *out = dir->fc;
     out->index = XFS_TEST_FILE + dir->index++;
+    return E_OK;
+}
+
+static long _cdecl fixture_rewinddir(DIR *dir)
+{
+    dir->index = 0;
     return E_OK;
 }
 
@@ -235,6 +248,7 @@ static FILESYS fixture_fs = {
     .getdev = fixture_getdev,
     .opendir = fixture_opendir,
     .readdir = fixture_readdir,
+    .rewinddir = fixture_rewinddir,
     .closedir = fixture_closedir,
     .dfree = fixture_dfree
 };

@@ -19,6 +19,14 @@
 #define EXEC200_TARGET "EXEC200B.TOS"
 #endif
 
+/* The test transport writes only resident, writable memory. A private fork
+ * can put any page of the output on COW, independently of adjacent globals. */
+static __attribute__((unused)) long exec200_query(EXEC_REPLACE_TEST_STATE *state)
+{
+    memset(state, 0, sizeof(*state));
+    return exec200_probe(state, EXEC_REPLACE_QUERY);
+}
+
 typedef struct {
     unsigned long generation, pid, tid, root0, root1, base;
     unsigned long process0, process1;
@@ -70,7 +78,7 @@ static __attribute__((unused)) void exec200_verify(const char *who, const char *
                &t->pid, &t->tid, &t->root0, &t->root1, &t->parent, &t->nested,
                &t->position, &t->base, &t->process0, &t->process1) != 12)
         exec200_fail(who, "command tail", (long)length);
-    if (exec200_probe(&state, EXEC_REPLACE_QUERY)) exec200_fail(who, "query", 0);
+    if (exec200_query(&state)) exec200_fail(who, "query", 0);
     if (state.pid != t->pid || Pgetpid() != (long)t->pid) exec200_fail(who, "same PID", Pgetpid());
     if (state.tid != t->tid) exec200_fail(who, "same TID", (long)state.tid);
     if (state.process[0] != t->process0 || state.process[1] != t->process1)

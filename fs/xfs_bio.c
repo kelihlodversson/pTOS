@@ -660,7 +660,7 @@ BIO_CALLBACK(long, config, (ushort drive, long which, long mode))
     return E_OK;
 }
 
-BIO ptos_bio = {
+const BIO ptos_bio = {
     .version = BLOCK_IO_VERS, .revision = 1,
     .config = BIO_ENTRY(config), .get_di = BIO_ENTRY(get_device), .res_di = BIO_ENTRY(reserve_device), .free_di = BIO_ENTRY(release_device),
     .set_pshift = BIO_ENTRY(set_physical), .set_lshift = BIO_ENTRY(set_logical),

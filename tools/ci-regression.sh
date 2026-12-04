@@ -7,15 +7,9 @@ set -e -o pipefail
 machine=$1
 
 script_machine=$machine
-traditional_fat=false
 pmmu_check=false
 make_args=
 case $machine in
-    virt-arm-traditional-fat)
-        config=virt-arm-aspace
-        script_machine=virt-arm
-        traditional_fat=true
-        ;;
     virt-m68k-aspace-fastcall)
         config=virt-m68k-aspace
         script_machine=virt-m68k-aspace
@@ -51,7 +45,7 @@ case $machine in
         config=pc-x86_64-desktop
         ;;
     *)
-        echo "usage: $0 MACHINE (virt-arm-traditional-fat, virt-m68k-aspace-fastcall, virt-m68k-aspace, virt-m68k-aspace-defconfig, virt-arm-aspace, raspi0, raspi2b, raspi2b-aspace, pc-x86_64)" >&2
+        echo "usage: $0 MACHINE (virt-m68k-aspace-fastcall, virt-m68k-aspace, virt-m68k-aspace-defconfig, virt-arm-aspace, raspi0, raspi2b, raspi2b-aspace, pc-x86_64)" >&2
         exit 2
         ;;
 esac
@@ -128,23 +122,12 @@ if os.environ.get('SHARED_VM_PEXEC') == '1' or os.environ.get('EXEC_STAGING_PROF
     for required in ('CONF_WITH_ELF_SHARED', 'CONF_WITH_MMAP'):
         config.syms[required].set_value(2)
         assert config.syms[required].str_value == 'y', required
-    backend = os.environ.get('SHARED_VM_PEXEC_FS', 'fat')
-    assert backend in ('fat', 'xfs'), backend
-    config.syms['CONF_WITH_XFS'].set_value(2 if backend == 'xfs' else 0)
-    assert config.syms['CONF_WITH_XFS'].str_value == ('y' if backend == 'xfs' else 'n')
 if os.environ.get('PROCESS_FILES_TEST') == '1':
     config.syms['CONF_WITH_PROCESS_FILES_TEST'].set_value(2)
     assert config.syms['CONF_WITH_PROCESS_FILES_TEST'].str_value == 'y'
     # Public Pfork/Pvfork over the PROCESS descriptor snapshot.
     config.syms['CONF_WITH_FORK'].set_value(2)
     assert config.syms['CONF_WITH_FORK'].str_value == 'y'
-    desktop = config.syms['CONF_WITH_LIBAES'].str_value == 'y'
-    backend = os.environ.get('PROCESS_FILES_FS', 'xfs' if desktop else 'fat')
-    if desktop and backend != 'xfs':
-        raise SystemExit('The libaes regression profile requires XFS')
-    assert backend in ('fat', 'xfs'), backend
-    config.syms['CONF_WITH_XFS'].set_value(2 if backend == 'xfs' else 0)
-    assert config.syms['CONF_WITH_XFS'].str_value == ('y' if backend == 'xfs' else 'n')
 if os.environ.get('FPOLL_PROVIDER_TEST') == '1':
     assert config.syms['CONF_WITH_FPOLL_TIME64'].str_value == 'y'
     config.syms['CONF_WITH_XFS_TEST'].set_value(2)
@@ -158,12 +141,8 @@ config.write_config()
 PY
         ;;
 esac
-if [ "$traditional_fat" = true ]; then
-    # Exercise the direct GEMDOS FAT implementation used by small ROMs.
-    sed -i -e 's/^CONF_WITH_XFS=y$/# CONF_WITH_XFS is not set/' \
-           -e 's/^CONF_WITH_FAT_FILE_LIFETIMES=y$/# CONF_WITH_FAT_FILE_LIFETIMES is not set/' .config
-fi
 make $make_args 2>&1 | tee -a build.log
+grep -qx '#define CONF_WITH_XFS 1' obj/autoconf.h
 tools/check-build-warnings.sh build.log
 tools/check-kernel-apps.sh
 if [ "${IRQ_RESTART_TEST:-0}" = 1 ]; then

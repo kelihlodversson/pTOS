@@ -31,12 +31,12 @@ static int desktop_run(PD *basepage)
     return 0;
 }
 
-#include "../../lib/ldso/client/ptos.h"
+extern PD *_base;
 int main(int argc, char **argv, char **envp);
 int main(int argc, char **argv, char **envp)
 {
     (void)argc; (void)argv; (void)envp;
-    return desktop_run((PD *)(uintptr_t)ptos_basepage);
+    return desktop_run(_base);
 }
 
 /* Every supported variadic call has an explicit arity. Unused registers

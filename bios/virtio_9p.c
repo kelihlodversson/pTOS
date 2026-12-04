@@ -917,10 +917,13 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
     rp = v9p_get64(rp, &out->valid);
     rp = v9p_getqid(rp, &out->qid);
     rp = v9p_get32(rp, &out->mode);
-    rp += 4 + 4;                          /* uid, gid */
-    rp += 8 + 8;                          /* nlink, rdev */
+    rp = v9p_get32(rp, &out->uid);
+    rp = v9p_get32(rp, &out->gid);
+    rp = v9p_get64(rp, &out->nlink);
+    rp = v9p_get64(rp, &out->rdev);
     rp = v9p_get64(rp, &out->size);
-    rp += 8 + 8;                          /* blksize, blocks */
+    rp = v9p_get64(rp, &out->blksize);
+    rp = v9p_get64(rp, &out->blocks);
     rp = v9p_get64(rp, &out->atime_sec);
     rp = v9p_get64(rp + 8, &out->mtime_sec);
     v9p_get64(rp + 8, &out->ctime_sec);

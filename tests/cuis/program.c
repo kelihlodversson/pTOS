@@ -3,7 +3,8 @@
 #include "config.h"
 #include "stream_probe.h"
 #include "gemerror.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 int libaes_object_checks(void);
 int libaes_drawing_checks(void);
 int libaes_drawing_exit_handle(void);
@@ -306,7 +307,7 @@ int main(int argc, char **argv, char **envp)
     /* Leave the reopened session to library finalization. */
     {
         static const char pass[] = "x32 libaes objects: PASS\r\nx32 CUIS visibility: PASS\r\nx32 CUIS clipping: PASS\r\nx32 CUIS focus: PASS\r\nx32 CUIS keyboard: PASS\r\nx32 CUIS pointer/events: PASS\r\nx32 CUIS messages: PASS\r\nx32 libaes/CUIS sessions: PASS\r\n";
-        CHECK(ptos_write(1, pass, sizeof(pass) - 1) == sizeof(pass) - 1);
+        CHECK(write(1, pass, sizeof(pass) - 1) == sizeof(pass) - 1);
     }
     return 77;
 }

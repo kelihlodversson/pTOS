@@ -536,7 +536,7 @@ jobs:
       matrix:
         include:
           - arch: arm
-            machines: virt-arm-traditional-fat virt-arm-aspace raspi0 raspi2b raspi2b-aspace
+            machines: virt-arm-aspace raspi0 raspi2b raspi2b-aspace
             qemu: qemu-system-arm
           - arch: m68k
             machines: virt-m68k-aspace-fastcall virt-m68k-aspace virt-m68k-aspace-defconfig
@@ -598,9 +598,7 @@ jobs:
       matrix:
         include:
           - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86}
-          - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
           - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
@@ -621,9 +619,7 @@ jobs:
           EXEC_STAGING_PROFILE: '1'
           # 68k MMU only (#1018): ARM/x32 have no shared-VM Pexec.
           SHARED_VM_PEXEC: ${{ matrix.arch == 'm68k' && '1' || '0' }}
-          SHARED_VM_PEXEC_FS: ${{ matrix.fs }}
           PROCESS_FILES_TEST: '1'
-          PROCESS_FILES_FS: ${{ matrix.fs }}
           # This m68k profile uses the small nested probe to fit the classic window.
           FPOLL_PROVIDER_TEST: ${{ matrix.arch == 'm68k' && matrix.fs == 'xfs' && '1' || '0' }}
         run: tools/ci-regression.sh "${{ matrix.machine }}"
@@ -636,9 +632,7 @@ jobs:
       matrix:
         include:
           - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86 ovmf}
-          - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
           - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
@@ -657,7 +651,6 @@ jobs:
           EXEC_REPLACEMENT_TEST: '1'
           EXEC_HANDOFF_TEST: '1'
           PROCESS_FILES_TEST: '1'
-          PROCESS_FILES_FS: ${{ matrix.fs }}
           FPOLL_PROVIDER_TEST: ${{ matrix.arch != 'm68k' && matrix.fs == 'xfs' && '1' || '0' }}
           REGRESSION_RAW_DISK: '1'
         run: tools/ci-group.sh --names "${{ matrix.machine }}" tools/ci-regression.sh
@@ -670,9 +663,7 @@ jobs:
       matrix:
         include:
           - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86 ovmf}
-          - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
           - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
@@ -692,7 +683,6 @@ jobs:
           EXEC_REPLACEMENT_TEST: '1'
           EXEC_HANDOFF_TEST: '1'
           PROCESS_FILES_TEST: '1'
-          PROCESS_FILES_FS: ${{ matrix.fs }}
           REGRESSION_RAW_DISK: '1'
         run: |
           set -o pipefail
@@ -779,9 +769,7 @@ jobs:
       matrix:
         include:
           - {arch: x86_64, machine: pc-x86_64, fs: xfs, qemu: qemu-system-x86 ovmf}
-          - {arch: arm, machine: virt-arm-aspace, fs: fat, qemu: qemu-system-arm}
           - {arch: arm, machine: virt-arm-aspace, fs: xfs, qemu: qemu-system-arm}
-          - {arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc}
           - {arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc}
     steps:
       - uses: actions/checkout@v4
@@ -800,9 +788,7 @@ jobs:
           EXEC_REPLACEMENT_TEST: '1'
           EXEC_HANDOFF_TEST: '1'
           PROCESS_FILES_TEST: '1'
-          PROCESS_FILES_FS: ${{ matrix.fs }}
           SHARED_VM_PEXEC: ${{ matrix.arch == 'm68k' && '1' || '0' }}
-          SHARED_VM_PEXEC_FS: ${{ matrix.fs }}
           REGRESSION_RAW_DISK: '1'
         run: |
           set -o pipefail
@@ -957,7 +943,6 @@ jobs:
       matrix:
         include:
           # 68k compatibility only (#1018)
-          - { arch: m68k, machine: virt-m68k-aspace, fs: fat, qemu: qemu-system-misc }
           - { arch: m68k, machine: virt-m68k-aspace, fs: xfs, qemu: qemu-system-misc }
     steps:
       - uses: actions/checkout@v4
@@ -974,7 +959,7 @@ jobs:
       - name: Execute positive shared-VM traps and shutdown checks
         run: |
           set -o pipefail
-          sh tools/ci-shared-pexec.sh '${{ matrix.machine }}' '${{ matrix.fs }}' 2>&1 | tee shared-pexec.log
+          SHARED_VM_PEXEC=1 tools/ci-regression.sh '${{ matrix.machine }}' 2>&1 | tee shared-pexec.log
       - name: Record exact source and effective configuration
         if: always()
         run: |
@@ -1052,12 +1037,18 @@ jobs:
       - name: Report the Hatari version
         run: hatari --version || true     # (it exits with 1)
 
-      # the TT mode reads the screen (tools/run-hatari-tests.py)
+      # The TT 68030 reads the screen. The TT 68040 reads the guest's FAT log.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
       - name: Install the screen reader of the TT mode
+        if: matrix.group == '030'
         run: python3 -m pip install --disable-pip-version-check pillow
+
+      - uses: ./.github/actions/apt-install
+        if: matrix.group == '040'
+        with:
+          packages: mtools
 
       - name: Collect the systems and test disks
         uses: actions/download-artifact@v4

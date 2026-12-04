@@ -44,6 +44,7 @@ enum clone_validate_result clone_validate_v1(const CLONE_ARGS *args,
     if ((args->flags & ~PTOS_CLONE_FLAG_MASK) ||
         ((args->flags & CLONE_SAME_PROCESS) && (!(args->flags & CLONE_VM) ||
           (args->flags & (CLONE_COPY_STANDARD_HANDLES | CLONE_COPY_CWD | CLONE_COPY_ALL_HANDLES)))) ||
+        ((args->flags & CLONE_CLOSE_ON_EXEC) && !(args->flags & CLONE_COPY_ALL_HANDLES)) ||
         ((args->flags & CLONE_MOVE_BLOCKS) && !(args->flags & CLONE_PRIVATE_PID)) ||
         ((args->flags & CLONE_PRIVATE_PID) && ((args->flags & (CLONE_VM | CLONE_SAME_PROCESS)) ||
           pid || tid)) ||

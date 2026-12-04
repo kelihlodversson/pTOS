@@ -1,5 +1,10 @@
 # Directory enumeration and the FreeMiNT FAT filesystem port
 
+This is the original #198 design. All current kernels use XFS. The native
+directory record ABI and the pt/libc and OrthoTOS compatibility paths are
+documented in [Directory file descriptors](dreadents.md).
+
+
 Design for [#198](https://github.com/kelihlodversson/pTOS/issues/198), part of [#976](https://github.com/kelihlodversson/pTOS/issues/976).
 
 **Resolver baseline.** The directory-API branch includes the per-alias path resolver from pTOS master (`cd8c192c2`). Its `lib/libcmini` pin is the reviewed `getcwd()` commit (`982435c`), which also landed on libcmini master. [pTOS #1095](https://github.com/kelihlodversson/pTOS/pull/1095) · [Merge into the directory-API branch](https://github.com/kelihlodversson/pTOS/commit/d2b0588e81a410d8a42fbcb582aca6206e01ceee) · [libcmini #31](https://github.com/kelihlodversson/libcmini/pull/31)
@@ -16,6 +21,8 @@ All native programs get directory handles. A reader can enumerate long names, re
 | `fs/virtio_9p_xfs.c` keeps a 64-bit offset on an independent directory fid but formats every name as 8.3. | Preserve the fid and offset machinery. Return the original UTF-8 server name in mode 0 and a verified 8.3 alias in mode 1. |
 
 The PFS files mentioned in the original issue have been removed. The current starting points are the [XFS source contract](xfs-source-compatibility.txt) and the [PROCESS search snapshot contract](process-search-snapshot.md).
+
+For the batched native interface and its descriptor inheritance rules, see [Directory file descriptors](dreadents.md).
 
 ## User ABI and provider contract
 

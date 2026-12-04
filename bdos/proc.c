@@ -18,9 +18,6 @@
 #include "emutos.h"
 #include "bdosdefs.h"
 #include "fs.h"
-#if !CONF_WITH_XFS
-#include "fatfs.h"
-#endif
 #include "console.h"
 #include "mem.h"
 #include "proc.h"
@@ -61,9 +58,7 @@
 #if CONF_WITH_X86_64_MEMTEST
 #include "../bios/machine/pc-x86_64/pc_x86_64_memtest.h"
 #endif
-#if CONF_WITH_XFS
 #include "xfs_namespace.h"
-#endif
 
 
 /*
@@ -382,17 +377,7 @@ directories:
  * took them. */
 static void release_pd_cwd(PD *r)
 {
-#if CONF_WITH_XFS
     xfs_proc_exit(r);
-#else
-    WORD i, h;
-    fat_dir_exit(r);
-    /* Legacy PROCESS slots own only legacy dirtbl references. */
-    for (i = 0; i < NUMCURDIR; i++)
-    {
-        if ((h = PD_CURDIR(r)[i]) != 0) decr_curdir_usage(h);
-    }
-#endif
 }
 
 static void ixterm(PD *r)
@@ -848,12 +833,6 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 
     /* we now need to load a file */
     KDEBUG(("BDOS xexec: trying to find %s\n",path));
-#if !CONF_WITH_XFS
-    if (ixsfirst(path,0,0L)) {
-        KDEBUG(("BDOS xexec: command %s not found!!!\n",path));
-        return EFILNF;      /*  file not found      */
-    }
-#endif
 
     /* Load the header before allocating process memory. Interpreter probes
      * guard disk I/O so their temporary buffers can be freed on failure;
@@ -1171,7 +1150,7 @@ static LONG init_pd_standard_files_from(PD *p, PD *source, BOOL exec_all)
 #if CONF_WITH_PROCESS_FILES
     if (process_files_managed(p))
         return process_files_inherit(p,source,
-            exec_all ? PROCESS_FILES_DESCRIPTORS : PROCESS_FILES_STANDARD);
+            exec_all ? PROCESS_FILES_EXEC : PROCESS_FILES_STANDARD);
 #else
     (void)exec_all;
 #endif
@@ -1192,24 +1171,7 @@ static LONG init_pd_standard_files_from(PD *p, PD *source, BOOL exec_all)
 
 static LONG init_pd_cwd_from(PD *p, PD *source)
 {
-#if CONF_WITH_XFS
     return xfs_cwd_inherit(p, source);
-#else
-    int i, dn;
-    for (i = 0; i < NUMCURDIR; i++) {
-        dn = PD_CURDIR(source)[i];
-        if (dn >= NCURDIR) return EIMBA;
-        if (dn && dirtbl[dn].dnd && dirtbl[dn].use == 0x7fff) return ENSMEM;
-    }
-    for (i = 0; i < NUMCURDIR; i++) {
-        dn = PD_CURDIR(source)[i];
-        if (dn && !dirtbl[dn].dnd) dn = 0; /* invalidated media: root */
-        if (dn) dirtbl[dn].use++;
-        PD_CURDIR(p)[i] = dn;
-    }
-    PD_CURDRV(p) = PD_CURDRV(source);
-    return E_OK;
-#endif
 }
 
 static LONG init_pd_files(PD *p)
@@ -1260,7 +1222,7 @@ LONG proc_create_clone_process(KPROC *source, UWORD resources, UWORD context, KP
     if (!result || *result || (resources & ~PROC_CLONE_RESOURCE_MASK)) return EINVAL;
 #if CONF_WITH_PROCESS_FILES
     /* Full descriptor snapshots belong to the publication transaction. */
-    if (resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS)) return EINVAL;
+    if (resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS | PROC_CLONE_CLOSE_ON_EXEC)) return EINVAL;
 #endif
     parent = kproc_live_pd(source);
     if (!parent) return EACCDN;

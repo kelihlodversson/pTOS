@@ -22,7 +22,6 @@ struct kproc_file_snapshot {
     UQUAD number,ticket,epoch,execution,target_epoch,target_before;
     UWORD policy;
     BOOL prepared,sealed,committed,preparing,cancelled;
-    KPROC_SEARCH_SNAPSHOT *search;
     PROCESS_FILE_BINDING binding[NUMHANDLES];
     FS_FILE_REFERENCE references[NUMHANDLES];
 };
@@ -153,14 +152,6 @@ void process_files_invalidate_epoch(PROCESS_FILES *table)
     if (!next_id(&table->epoch)) { table->epoch=0;table->exhausted=TRUE; }
 }
 
-void process_files_search_invalidate(PROCESS_FILES *table,WORD drive)
-{
-    if (!table) return;
-    if (table->preparation && table->preparation->search)
-        kproc_search_snapshot_invalidate(table->preparation->search,drive);
-    process_files_invalidate_epoch(table);
-}
-
 static LONG live_binding(const PROCESS_FILES *table, WORD descriptor,
                          const PROCESS_FILE_BINDING **out)
 {
@@ -172,6 +163,20 @@ static LONG live_binding(const PROCESS_FILES *table, WORD descriptor,
     if (binding->state!=FILE_LIVE || !binding->generation) return EIHNDL;
     *out = binding;
     return E_OK;
+}
+
+LONG process_files_fdflags(PD *pd, WORD descriptor, BOOL set, UQUAD flags)
+{
+    PROCESS_FILES *table = kproc_files(pd);
+    const PROCESS_FILE_BINDING *binding;
+    UQUAD generation;
+    LONG rc = live_binding(table, descriptor, &binding);
+    if (rc) return rc;
+    if (!set) return binding->fd_flags;
+    if (flags & ~(UQUAD)(GEMDOS_FD_CLOEXEC | GEMDOS_FD_CLOFORK)) return EINVAL;
+    rc = mutate(table, &generation);
+    if (!rc) table->binding[descriptor].fd_flags = (UBYTE)flags;
+    return rc;
 }
 
 LONG process_files_resolve(PD *pd,WORD descriptor,WORD *backend,UQUAD *incarnation)
@@ -251,10 +256,10 @@ LONG process_files_open_begin(PD *pd,WORD backend)
     error=mutate(table,&generation);if (error) return error;
     binding=&table->binding[descriptor];binding->generation=generation;
     binding->incarnation=sft[backend-NUMSTD].f_incarnation;
-    binding->handle=backend;binding->state=FILE_OPENING;table->operations++;
+    binding->fd_flags=0;binding->handle=backend;binding->state=FILE_OPENING;table->operations++;
     return descriptor;
 }
-LONG process_files_open_end(PD *pd,WORD descriptor,WORD backend)
+LONG process_files_open_end(PD *pd,WORD descriptor,WORD backend,UBYTE fd_flags)
 {
     PROCESS_FILES *table=kproc_files(pd);
     PROCESS_FILE_BINDING *binding;
@@ -263,6 +268,7 @@ LONG process_files_open_end(PD *pd,WORD descriptor,WORD backend)
     if (binding->state!=FILE_OPENING || binding->handle!=backend ||
         binding->incarnation!=sft[backend-NUMSTD].f_incarnation || table->retiring) return E_CHNG;
     if (!table->operations) panic("descriptor open owner lost");
+    binding->fd_flags = fd_flags;
     table->operations--;binding->state=FILE_LIVE;
     return E_OK;
 }
@@ -296,6 +302,7 @@ LONG process_files_open_pair(PD *pd,const WORD backend[2],KPROC_USER_COPY *outpu
     for (i=0;i<2;i++) {
         PROCESS_FILE_BINDING *binding=&table->binding[handles[i]];
 
+        binding->fd_flags=0;
         binding->handle=backend[i];
         binding->incarnation=sft[backend[i]-NUMSTD].f_incarnation;
         binding->generation=generation[i];
@@ -314,7 +321,7 @@ LONG process_files_bind_bios(PD *pd,WORD descriptor,WORD bios)
     if (table->binding[descriptor].state!=FILE_EMPTY && table->binding[descriptor].handle>=NUMSTD)
         return EACCDN; /* replacement must dispose its independently owned old binding */
     error=mutate(table,&generation);if (error) return error;
-    table->binding[descriptor].handle=bios;table->binding[descriptor].incarnation=0;
+    table->binding[descriptor].fd_flags=0;table->binding[descriptor].handle=bios;table->binding[descriptor].incarnation=0;
     table->binding[descriptor].generation=generation;table->binding[descriptor].state=FILE_LIVE;
     mirror(table,descriptor,bios);return E_OK;
 }
@@ -369,6 +376,7 @@ LONG process_files_duplicate(PD *source,WORD descriptor,PD *target,WORD destinat
     if (table->retiring || table->snapshot || table->binding[destination].generation!=empty ||
         (table->binding[destination].state!=FILE_EMPTY && table->binding[destination].handle>=NUMSTD) ||
         (reference.owned && !fs_reference_publishable(&reference))) { error=EACCDN;goto done; }
+    table->binding[destination].fd_flags=0;
     table->binding[destination].generation=generation;
     table->binding[destination].incarnation=incarnation;
     table->binding[destination].handle=backend;table->binding[destination].state=FILE_LIVE;
@@ -403,7 +411,7 @@ LONG process_files_force_bios(PD *pd,WORD descriptor,WORD bios)
     if (table->retiring || table->snapshot || table->binding[descriptor].generation!=empty ||
         (table->binding[descriptor].state!=FILE_EMPTY && table->binding[descriptor].handle>=NUMSTD)) { error=EACCDN;goto done; }
     table->binding[descriptor].generation=generation;table->binding[descriptor].incarnation=0;
-    table->binding[descriptor].handle=bios;table->binding[descriptor].state=FILE_LIVE;
+    table->binding[descriptor].fd_flags=0;table->binding[descriptor].handle=bios;table->binding[descriptor].state=FILE_LIVE;
     mirror(table,descriptor,bios);error=E_OK;
 done:
     kproc_release(owner);return error;
@@ -457,6 +465,7 @@ LONG process_files_close_end(PROCESS_FILE_CLOSE *operation,FS_CLOSE_REPORT *repo
         }
     } else if (!table->retiring && operation->descriptor<NUMSTD &&
                binding->state==FILE_EMPTY && binding->generation==operation->empty_generation) {
+        binding->fd_flags=0;
         binding->handle=get_default_handle(operation->descriptor);
         binding->incarnation=0;binding->state=FILE_LIVE;
         mirror(table,operation->descriptor,binding->handle);
@@ -491,6 +500,7 @@ void process_files_invalidate(PROCESS_FILES *table,WORD backend,UQUAD incarnatio
         if (!next_id(&generation)) { generation=0;table->exhausted=TRUE; }
         binding->generation=generation;binding->state=FILE_EMPTY;changed=TRUE;
         if (i<NUMSTD) {
+            binding->fd_flags=0;
             binding->handle=get_default_handle(i);binding->incarnation=0;
             binding->state=generation?FILE_LIVE:FILE_EMPTY;
             mirror(table,i,binding->handle);
@@ -508,7 +518,6 @@ void process_files_retire(PROCESS_FILES *table)
     owner=kproc_retain_identity(table->owner);
     if (!owner) panic("retiring descriptor identity saturation");
     table->retiring=TRUE;table->epoch=0;
-    kproc_search_retire(table->owner);
     for (i=0;i<NUMHANDLES;i++) {
         PROCESS_FILE_BINDING *binding=&table->binding[i];
         FS_FILE_REFERENCE reference=FS_FILE_REFERENCE_INIT;
@@ -534,23 +543,28 @@ void process_files_retire(PROCESS_FILES *table)
     kproc_release(owner);
 }
 
-#if CONF_WITH_CUIS
-void process_files_retire_private(PD *pd)
+void process_files_retire_image(PD *pd)
 {
+    /* A provider close may publish a successor in a later descriptor. */
+    UQUAD last_generation = file_id;
+    PROCESS_FILES *table = kproc_files(pd);
     WORD descriptor;
+    if (!table) return;
 
-    for (descriptor = NUMSTD; descriptor < NUMHANDLES; descriptor++) {
+    for (descriptor = 0; descriptor < NUMHANDLES; descriptor++) {
         WORD backend;
         UQUAD incarnation;
         FS_CLOSE_REPORT close;
 
-        if (process_files_resolve(pd,descriptor,&backend,&incarnation) == E_OK &&
-            backend >= NUMSTD && sft[backend-NUMSTD].f_incarnation == incarnation &&
-            sft[backend-NUMSTD].f_process_private)
+        if (kproc_files(pd) != table) return;
+        if (table->binding[descriptor].generation <= last_generation &&
+            process_files_resolve(pd,descriptor,&backend,&incarnation) == E_OK &&
+            ((table->binding[descriptor].fd_flags & GEMDOS_FD_CLOEXEC) ||
+             (backend >= NUMSTD && sft[backend-NUMSTD].f_incarnation == incarnation &&
+              sft[backend-NUMSTD].f_process_private)))
             process_files_close(pd,descriptor,TRUE,&close);
     }
 }
-#endif
 
 LONG kproc_files_snapshot_begin(KPROC *source,KPROC_FILE_SNAPSHOT **out)
 {
@@ -585,7 +599,6 @@ static BOOL snapshot_identity_live(const KPROC_FILE_SNAPSHOT *snapshot)
         PROCESS_FILES *target=kproc_ref_files(snapshot->target);
         if (!target || target->retiring || target->snapshot || target->operations ||
             target->epoch!=snapshot->target_before || !kproc_live_pd(snapshot->target)) return FALSE;
-        if (snapshot->search && !kproc_search_snapshot_valid(snapshot->search)) return FALSE;
         for (i=0;i<NUMHANDLES;i++)
             if (snapshot->references[i].owned && !fs_reference_publishable(&snapshot->references[i])) return FALSE;
     }
@@ -601,15 +614,64 @@ LONG kproc_files_snapshot_seal(KPROC_FILE_SNAPSHOT *snapshot)
     if (!kproc_files_snapshot_validate(snapshot) || !snapshot->prepared) return EACCDN;
     snapshot->sealed=TRUE;return E_OK;
 }
+/* Fdup aliases in the child must refer to the same cloned description.
+ * Each successful staging operation remains owned by snapshot_end on abort. */
+static LONG inherit_file_binding(KPROC_FILE_SNAPSHOT *snapshot, WORD fd)
+{
+    PROCESS_FILE_BINDING *binding = &snapshot->binding[fd];
+    FS_FILE_REFERENCE *ref = &snapshot->references[fd];
+    FS_FILE_REFERENCE copy = FS_FILE_REFERENCE_INIT;
+    FS_HANDLE source;
+    WORD i;
+    LONG rc = fs_reference_acquire(snapshot->source, fd, binding->incarnation, ref);
+
+    if (rc < 0) return rc;
+    rc = fs_reference_lookup(ref, &source);
+    if (rc < 0 || !source.slot->f_xfs) return rc;
+    for (i = 0; i < fd; i++) {
+        const PROCESS_FILE_BINDING *parent = &snapshot->table->binding[i];
+        if (snapshot->references[i].owned && parent->handle != snapshot->binding[i].handle &&
+            valid_backend(parent->handle) &&
+            sft[parent->handle - NUMSTD].f_incarnation == parent->incarnation &&
+            sft[parent->handle - NUMSTD].f_xfs == source.slot->f_xfs)
+            break;
+    }
+    if (i < fd)
+        rc = fs_reference_copy_staged(&snapshot->references[i], &copy);
+    else
+        rc = xfs_fork_directory(&source, snapshot->target, &copy);
+    if (copy.owned) {
+        fs_reference_unpin(ref);
+        *ref = copy;
+        binding->handle = ref->handle;
+        binding->incarnation = ref->incarnation;
+    }
+    return rc;
+}
+
 static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UWORD policy)
 {
     PROCESS_FILES *table=kproc_ref_files(target);
     WORD i,limit=policy==PROCESS_FILES_STANDARD?NUMSTD:NUMHANDLES;
+    UBYTE omit_flags;
     LONG error;
     if (!kproc_files_snapshot_validate(snapshot) || snapshot->prepared || snapshot->target || !table || target==snapshot->source ||
-        (policy!=PROCESS_FILES_STANDARD && policy!=PROCESS_FILES_ALL &&
-         policy!=PROCESS_FILES_DESCRIPTORS) || table->retiring ||
+        table->retiring ||
         table->snapshot || table->operations || table->exhausted || !kproc_live_pd(target)) return EACCDN;
+    switch (policy) {
+    case PROCESS_FILES_STANDARD:
+    case PROCESS_FILES_ALL:
+        omit_flags = GEMDOS_FD_CLOFORK;
+        break;
+    case PROCESS_FILES_EXEC:
+        omit_flags = GEMDOS_FD_CLOEXEC;
+        break;
+    case PROCESS_FILES_LAUNCH:
+        omit_flags = GEMDOS_FD_CLOFORK | GEMDOS_FD_CLOEXEC;
+        break;
+    default:
+        return EACCDN;
+    }
     for (i=0;i<NUMHANDLES;i++) if (table->binding[i].state!=FILE_EMPTY && table->binding[i].handle>=NUMSTD)
         return EACCDN;
     snapshot->target=kproc_retain_live(target);if (!snapshot->target) return EACCDN;
@@ -620,21 +682,18 @@ static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UW
         PROCESS_FILE_BINDING *binding=&snapshot->binding[i];
         if (binding->state==FILE_EMPTY) continue;
         if (binding->state!=FILE_LIVE) return EACCDN;
-        if (valid_backend(binding->handle) &&
-            sft[binding->handle-NUMSTD].f_incarnation == binding->incarnation &&
-            sft[binding->handle-NUMSTD].f_process_private) {
+        if ((binding->fd_flags & omit_flags) ||
+            (valid_backend(binding->handle) &&
+             sft[binding->handle-NUMSTD].f_incarnation == binding->incarnation &&
+             sft[binding->handle-NUMSTD].f_process_private)) {
             memset(binding, 0, sizeof(*binding));
             continue;
         }
         if (!next_id(&binding->generation)) return EAGAIN;
         if (binding->handle>=NUMSTD) {
-            error=fs_reference_acquire(snapshot->source,i,binding->incarnation,&snapshot->references[i]);
+            error=inherit_file_binding(snapshot, i);
             if (error) return error;
         }
-    }
-    if (policy==PROCESS_FILES_ALL) {
-        error=kproc_search_snapshot_prepare(snapshot->source,target,snapshot->ticket,&snapshot->search);
-        if (error) return error;
     }
     snapshot->prepared=TRUE;
     return kproc_files_snapshot_validate(snapshot)?E_OK:EACCDN;
@@ -671,7 +730,6 @@ void kproc_files_snapshot_commit(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target)
         if (snapshot->references[i].owned) fs_reference_publish(&snapshot->references[i]);
         mirror(table,i,table->binding[i].state==FILE_EMPTY?0:table->binding[i].handle);
     }
-    if (snapshot->search) kproc_search_snapshot_commit(snapshot->search);
     table->epoch=snapshot->target_epoch;snapshot->committed=TRUE;
     snapshot->table->preparation=NULL;
     snapshot->table->snapshot=0; /* publication ends mutation admission */
@@ -691,7 +749,6 @@ void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **handle)
         else panic("descriptor snapshot admission replaced");
     }
     if (snapshot->table->preparation==snapshot) snapshot->table->preparation=NULL;
-    kproc_search_snapshot_end(&snapshot->search);
     for (i=0;i<NUMHANDLES;i++) if (snapshot->references[i].owned) {
         FS_CLOSE_REPORT report;
         fs_reference_close(&snapshot->references[i],TRUE,&report);
@@ -699,10 +756,10 @@ void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **handle)
     }
     kproc_release(snapshot->target);kproc_release(snapshot->source);kfree(snapshot);
 }
-/* PROCESS_FILES_DESCRIPTORS for a Pexec child: like a FreeMiNT Pexec child
+/* PROCESS_FILES_EXEC for a Pexec child: like a FreeMiNT Pexec child
  * (and every TOS program, whose handles are global) it can use each of its
  * parent's open descriptors, under the same local numbers, with its own close
- * rights; it starts with its own DTA and no directory searches.
+ * rights. Exec omits close-on-exec descriptors.
  * PROCESS_FILES_STANDARD for the clone factory's COPY_STANDARD_HANDLES. A
  * nonmanaged boot caller hands on its standard handles only. */
 LONG process_files_inherit(PD *target,PD *source,UWORD policy)
@@ -711,8 +768,8 @@ LONG process_files_inherit(PD *target,PD *source,UWORD policy)
     KPROC_FILE_SNAPSHOT *snapshot=NULL;
     KPROC *parent,*child;
     LONG error;
-    /* ALL also carries DTA/search state: fork's snapshot, not this path. */
-    if (policy!=PROCESS_FILES_STANDARD && policy!=PROCESS_FILES_DESCRIPTORS) return EINVAL;
+    /* ALL preserves close-on-exec descriptors across a fork. */
+    if (policy!=PROCESS_FILES_STANDARD && policy!=PROCESS_FILES_EXEC) return EINVAL;
     parent=kproc_retain(source);child=kproc_retain(target);
     if (child && !process_files_managed(source)) {
         error=E_OK;

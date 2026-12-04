@@ -40,8 +40,9 @@
 # the emulator is stopped then).  The run also stops at once, with the text, when
 # the kernel panics: its handler waits for a key, and the text is on the emulated
 # screen only, unless Hatari gets --natfeats on, when kprintf() (which the panic
-# uses too) sends it to the log; the TT modes read it from the screen, where
-# natfeats upsets the capture.  Exit status: 0 if every test passed, 1 if one
+# uses too) sends it to the log. On a TT, the runner reads the screen or, with
+# ROM halt and panic addresses, the test file from the guest disk after halt.
+# Exit status: 0 if every test passed, 1 if one
 # failed, the kernel panicked, the run timed out or
 # did not finish, 2 if text_blit or
 # raster_copy skipped itself, which is a failure here: that they run on the
@@ -147,9 +148,9 @@ def main():
                     help='require gated B2 delayed restart or observable ordinary-return refusal')
     ap.add_argument('--timeout', type=int, default=600)
     ap.add_argument('--halt', type=lambda value: int(value, 0),
-                    help='source ROM halt address, required for TT timer evidence')
+                    help='source ROM halt address for guest log evidence')
     ap.add_argument('--panic', type=lambda value: int(value, 0),
-                    help='source ROM dopanic address, required for TT timer evidence')
+                    help='source ROM dopanic address for guest log evidence')
     a = ap.parse_args()
     if a.require_native_preemption and a.mode not in ('f040a', 'tt040a'):
         ap.error('--require-native-preemption requires f040a or tt040a')
@@ -157,7 +158,9 @@ def main():
     if a.require_irq_restart and (a.require_native_preemption or a.mode not in
                                   ('f030a', 'tta', 'f040a', 'tt040a')):
         ap.error('B2 requires an independent MMU shell run')
-    file_evidence = bool(a.require_irq_restart) or (a.require_native_preemption and a.mode == 'tt040a')
+    tt_log = a.mode == 'tt040a' and (a.require_native_preemption or
+                                     a.halt is not None or a.panic is not None)
+    file_evidence = bool(a.require_irq_restart) or tt_log
     if file_evidence and (a.halt is None or a.panic is None or
                           min(a.halt, a.panic) < 0x80000000 or a.halt == a.panic):
         ap.error('file evidence requires distinct higher-half source ROM --halt/--panic addresses')

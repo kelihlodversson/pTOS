@@ -1,7 +1,8 @@
 /* An ordinary GEM application alongside the resident libaes EmuDesk. */
 #include <stddef.h>
 #include <gem.h>
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "vdipb.h"
 extern short _app;
 #define VERIFY(c) do { if (!(c)) { record("FAIL",__LINE__,0); _Exit(99); } } while (0)
@@ -19,7 +20,7 @@ static void record(const char *event, unsigned number, unsigned window)
         number = window;
     }
     text[used++] = '\r'; text[used++] = '\n';
-    ptos_write(-2, text, used);  /* AUX: */
+    write(-2, text, used);  /* AUX: */
 }
 static VDICONTROL control;
 static WORD input[16], points[8], output[64], coordinates[16];

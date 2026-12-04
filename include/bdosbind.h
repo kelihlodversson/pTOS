@@ -47,8 +47,6 @@ extern long kdos_srealloc(long amount);
 #define Mfree(block) kdos_mfree(TRAP1_ARG(block))
 #define Mshrink(block,newsiz) kdos_mshrink(TRAP1_ARG(block), TRAP1_ARG(newsiz))
 #define Pexec(mode,name,cmdline,env) kdos_pexec(TRAP1_ARG(mode), TRAP1_ARG(name), TRAP1_ARG(cmdline), TRAP1_ARG(env))
-#define Dopendir(path,flags) kdos_opendir(path, flags)
-#define Dclosedir(handle) kdos_closedir(handle)
 #define Dreadlabel(path,label,size) kdos_readlabel(path, label, size)
 #define Pterm(rc) kdos_pterm(TRAP1_ARG(rc))
 
@@ -179,11 +177,7 @@ extern long kdos_dfree(long buffer, long drive);
 #define Pterm0() trap1(0x00)
 #define Sync() trap1(0x150)
 #define Fsync(handle) trap1(0x103, TRAP1_ARG((WORD)(handle)))
-#define Dopendir(path,flags) trap1(0x128, TRAP1_ARG(path), TRAP1_ARG((WORD)(flags)))
-#define Dreaddir(size,handle,buf) trap1(0x129, TRAP1_ARG((WORD)(size)), TRAP1_ARG(handle), TRAP1_ARG(buf))
 #define Dreadlabel(path,label,size) trap1(GEMDOS_DREADLABEL, TRAP1_ARG(path), TRAP1_ARG(label), TRAP1_ARG((WORD)(size)))
-#define Dxreaddir(size,handle,name,attr,status) trap1(GEMDOS_DXREADDIR, TRAP1_ARG((WORD)(size)), TRAP1_ARG(handle), TRAP1_ARG(name), TRAP1_ARG(attr), TRAP1_ARG(status))
-#define Dclosedir(handle) trap1(0x12b, TRAP1_ARG(handle))
 #define Frename(oldname,newname) trap1(0x56, 0, TRAP1_ARG(oldname), TRAP1_ARG(newname))
 #define Fdatime(timeptr,handle,wflag) trap1(0x57, TRAP1_ARG(timeptr), TRAP1_ARG(handle), TRAP1_ARG(wflag))
 
@@ -218,11 +212,7 @@ extern long kdos_dfree(long buffer, long drive);
 #define Mshrink(block,newsiz) trap1_wwll(0x4a, 0, block, newsiz)
 #define Sync() trap1_v(0x150)
 #define Fsync(handle) trap1_w(0x103, handle)
-#define Dopendir(path,flags) trap1_wlw(0x128, path, flags)
-#define Dreaddir(size,handle,buf) trap1_wwll(0x129, size, handle, buf)
 #define Dreadlabel(path,label,size) trap1_wllw(GEMDOS_DREADLABEL, path, label, size)
-#define Dxreaddir(size,handle,name,attr,status) trap1_wwllll(GEMDOS_DXREADDIR, size, handle, name, attr, status)
-#define Dclosedir(handle) trap1_wl(0x12b, handle)
 #define Frename(oldname,newname) trap1_wwll(0x56, 0, oldname, newname)
 #define Fdatime(timeptr,handle,wflag) trap1_wlww(0x57, timeptr, handle, wflag)
 

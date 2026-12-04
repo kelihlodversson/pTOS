@@ -162,6 +162,7 @@ int main(void)
     private_model = r'''#include <stdio.h>
 #include <string.h>
 static unsigned mode,patterns,resets,gate_bad,failures,passes,children;
+static unsigned rounds, observe_after;
 static void ptest_assert_msg(int yes,const char *s){(void)s;if(!yes)failures++;}
 static void conws(const char *s){if(strstr(s,"private-root GPR/FPU patterns: PASS"))passes++;}
 static long Pfork(void){return ++children;}
@@ -171,8 +172,8 @@ static long Fclose(short fd){(void)fd;return 0;}
 static long Fcreate(const char *s,int flags){(void)s;(void)flags;gate_bad=resets!=1;return 1;}
 static long Syield(void){return 0;}
 static void Pterm(short status){(void)status;}
-long clone_preempt_registers(void){return 0;}
-long clone_preempt_registers_alt(void){return 0;}
+long clone_preempt_registers(void){if(++rounds == observe_after)patterns |= 1;return 0;}
+long clone_preempt_registers_alt(void){if(++rounds == observe_after)patterns |= 2;return 0;}
 long pclone_trap(const void *p,unsigned long op)
 {
  (void)p;
@@ -180,6 +181,7 @@ long pclone_trap(const void *p,unsigned long op)
  if(op==0xc713c102UL)return patterns;
  return -32;
 }
+#include "preempt_patterns.h"
 static long Pwaitpid(long pid,int flags,void *usage)
 {
  (void)flags;(void)usage;
@@ -190,6 +192,12 @@ static long Pwaitpid(long pid,int flags,void *usage)
 ''' + private_probe + r'''
 int main(void)
 {
+ /* A late return from peer B must extend the run. Losing B's return
+  * entirely must still fail even when all register comparisons pass. */
+ patterns=1;observe_after=11;rounds=0;
+ if(run_preempt_patterns(1,0) || rounds!=11)return 1;
+ patterns=2;observe_after=0;rounds=0;
+ if(!run_preempt_patterns(0,0) || patterns!=2)return 1;
  for(mode=0;mode<4;mode++){
   patterns=3;resets=gate_bad=failures=passes=children=0;
   preempt_private_patterns();

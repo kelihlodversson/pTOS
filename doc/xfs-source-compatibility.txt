@@ -171,8 +171,7 @@ FILESYS. It supports FAT12/16/32 and VFAT through kerinfo.bio. A search
 or current directory holds a driver cookie. Cloning a directory opens an
 independent cursor at the saved directory slot. Media retirement detaches
 the old cookies before the next mount may acquire the device. Their
-owners can still close them. Direct-FAT builds use the original pTOS
-FAT12/16 driver and its early BIOS buffers.
+owners can still close them. All kernels mount FAT volumes through XFS.
 
 Paths and drive aliases
 -----------------------
@@ -188,8 +187,7 @@ Both slash orientations are separators and can be mixed. Repeated
 separators are folded. With C: active, "file" starts at C:'s CWD, and
 "/file" or "\file" starts at C:'s root. "D:file" starts at D:'s CWD and
 "D:/file" starts at D:'s root. Dot leaves the directory unchanged, and
-dot-dot at the alias root stays there. The small direct-FAT build shares
-the path syntax.
+dot-dot at the alias root stays there.
 
 Dsetpath updates the named alias or, with no prefix, the active alias.
 Dsetdrv selects the active alias. A trusted launch directory can also set

@@ -133,10 +133,18 @@ obj/libaes/frames.o: lib/aes/frames.c lib/aes/frame_colours.h aes/shared/gemfram
 obj/libaes/gemframegeom.o: aes/shared/gemframegeom.c aes/shared/gemframegeom.h aes/shared/gemframeids.h aes/shared/gemobjbounds.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes/shared -c $< -o $@
-obj/libaes/libaes.so: obj/libaes/formatter.o obj/libaes/startup.o obj/libaes/lifecycle.o obj/libaes/shell_arguments.o obj/libaes/children.o obj/libaes/shell_metadata.o obj/libaes/shell_buffer.o obj/libaes/shell.o obj/libaes/gemshquery.o obj/libaes/fsel.o obj/libaes/gemfslib.o obj/libaes/selector_optimize.o obj/libaes/selector_miscutil.o obj/libaes/desktop.o obj/libaes/animations.o obj/libaes/tracking.o obj/libaes/gemgrtrack.o obj/libaes/graphics.o obj/libaes/mforms.o obj/libaes/gemslidegeom.o obj/libaes/gemsizegeom.o obj/libaes/gemmovegeom.o obj/libaes/frames.o obj/libaes/gemframe.o obj/libaes/gemframegeom.o obj/libaes/menubar.o obj/libaes/gemmenubar.o obj/libaes/popup.o obj/libaes/gemmenupopup.o obj/libaes/menus.o obj/libaes/gemmenuchange.o $(LIBAES_RESOURCE_OBJECTS) obj/ldso/libptos.so obj/libaes/form_resources.o obj/libaes/alerts.o obj/libaes/gemalert.o obj/libaes/gemformerror.o obj/libaes/gemformanim.o obj/libaes/gemformdo.o obj/libaes/forms.o obj/libaes/gemedit.o $(LIBAES_FORM_OBJECTS) obj/libaes/formbutton.o obj/libaes/formkeys.o obj/libaes/gemformkey.o obj/libaes/gemlayout.o obj/libaes/layout.o $(LIBAES_RENDER_OBJECTS) obj/libaes/gemobjwalk.o obj/libaes/draw_string.o obj/libaes/draw_memory.o obj/libaes/draw.o obj/libaes/gemwindows.o obj/libaes/events.o obj/libaes/application.o obj/libaes/windows.o obj/libaes/session.o obj/libaes/transport.o obj/libaes/rectfunc.o obj/libaes/objtree.o obj/libaes/objects.o lib/aes/exports.map
+obj/libaes/string_helpers.o: util/string_helpers.c $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(CC) $(LIBAES_CFLAGS) -fvisibility=hidden -c $< -o $@
+
+obj/libaes/directory_alias.o: lib/aes/directory_alias.c lib/aes/directory_alias.h
+	@mkdir -p $(@D)
+	$(CC) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
+
+obj/libaes/libaes.so: obj/libaes/string_helpers.o obj/libaes/directory_alias.o obj/libaes/formatter.o obj/libaes/startup.o obj/libaes/lifecycle.o obj/libaes/shell_arguments.o obj/libaes/children.o obj/libaes/shell_metadata.o obj/libaes/shell_buffer.o obj/libaes/shell.o obj/libaes/gemshquery.o obj/libaes/fsel.o obj/libaes/gemfslib.o obj/libaes/selector_optimize.o obj/libaes/selector_miscutil.o obj/libaes/desktop.o obj/libaes/animations.o obj/libaes/tracking.o obj/libaes/gemgrtrack.o obj/libaes/graphics.o obj/libaes/mforms.o obj/libaes/gemslidegeom.o obj/libaes/gemsizegeom.o obj/libaes/gemmovegeom.o obj/libaes/frames.o obj/libaes/gemframe.o obj/libaes/gemframegeom.o obj/libaes/menubar.o obj/libaes/gemmenubar.o obj/libaes/popup.o obj/libaes/gemmenupopup.o obj/libaes/menus.o obj/libaes/gemmenuchange.o $(LIBAES_RESOURCE_OBJECTS) $(PTLIBC_SHARED_DIR)/libc.so obj/libaes/form_resources.o obj/libaes/alerts.o obj/libaes/gemalert.o obj/libaes/gemformerror.o obj/libaes/gemformanim.o obj/libaes/gemformdo.o obj/libaes/forms.o obj/libaes/gemedit.o $(LIBAES_FORM_OBJECTS) obj/libaes/formbutton.o obj/libaes/formkeys.o obj/libaes/gemformkey.o obj/libaes/gemlayout.o obj/libaes/layout.o $(LIBAES_RENDER_OBJECTS) obj/libaes/gemobjwalk.o obj/libaes/draw_string.o obj/libaes/draw_memory.o obj/libaes/draw.o obj/libaes/gemwindows.o obj/libaes/events.o obj/libaes/application.o obj/libaes/windows.o obj/libaes/session.o obj/libaes/transport.o obj/libaes/rectfunc.o obj/libaes/objtree.o obj/libaes/objects.o lib/aes/exports.map
 	$(CC) $(LDSO_LDFLAGS) $(LIBAES_CFLAGS) -nostdlib -shared \
 	  -Wl,--gc-sections,--no-undefined,--hash-style=sysv,-z,now,-z,relro,-z,noexecstack,-soname,libaes.so \
-	  -Wl,--version-script,lib/aes/exports.map -o $@ $(filter %.o,$^) -Lobj/ldso -lptos
+	  -Wl,--version-script,lib/aes/exports.map -o $@ $(filter %.o,$^) $(PTLIBC_LINK)
 $(LDSO_RUNTIME_DIR)/LIB/X32/LIBAES.SO: obj/libaes/libaes.so
 	@mkdir -p $(@D)
 	cp $< $@
@@ -144,100 +152,100 @@ LDSO_RUNTIME_FILES += $(LDSO_RUNTIME_DIR)/LIB/X32/LIBAES.SO
 $(LDSO_RUNTIME_DIR): $(LDSO_RUNTIME_DIR)/LIB/X32/LIBAES.SO
 all: $(LDSO_RUNTIME_DIR)/LIB/X32/LIBAES.SO
 
-obj/libaes/CUIS.TOS: tests/cuis/program.c tests/cuis/objects.c tests/cuis/drawing.c tests/x32_probe/exec.h obj/ldso/dyncrt.o \
-                     obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/cuis.h
+obj/libaes/CUIS.TOS: $(PTLIBC_CRT) tests/cuis/program.c tests/cuis/objects.c tests/cuis/drawing.c tests/x32_probe/exec.h \
+                     obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/cuis.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.S %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.S %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/CUIS.TOS
 endif
 
-obj/libaes/CUISCHED.TOS: tests/cuis/scheduled.c tests/x32_probe/exec.h obj/ldso/dyncrt.o \
-                         obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/cuis.h
+obj/libaes/CUISCHED.TOS: $(PTLIBC_CRT) tests/cuis/scheduled.c tests/x32_probe/exec.h \
+                         obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/cuis.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.S %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.S %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/CUISCHED.TOS
 endif
 
-obj/libaes/ASYNC.TOS: tests/cuis/async.c obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/ASYNC.TOS: $(PTLIBC_CRT) tests/cuis/async.c obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/ASYNC.TOS
 endif
 
 obj/libaes/GEM.TOS: GEM_TEST_FLAGS = $(LDSO_APP_LDFLAGS)
-obj/libaes/GEM.TOS: obj/ldso/dyncrt.o tests/cuis/gem_explicit.c tests/cuis/gem_explicit.h obj/libaes/EXPLICIT.PRG tests/cuis/gem_lifecycle.c tests/cuis/gem_lifecycle_native.c tests/cuis/gem_lifecycle.h obj/libaes/GEMLIFE.PRG tests/cuis/gem_argv.c tests/cuis/gem_argv.h tests/cuis/gem.c tests/cuis/gem_chain.c tests/cuis/gem_chain.h obj/libaes/CHAIN.PRG obj/libaes/FIXED.PRG tests/cuis/gem_exit.c tests/cuis/gem_exit.h tests/cuis/gem_launch.c tests/cuis/gem_launch.h tests/cuis/gem_metadata.c tests/cuis/gem_metadata.h tests/cuis/gem_buffer.c tests/cuis/gem_buffer.h tests/cuis/gem_shell.c tests/cuis/gem_shell.h obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEM.TOS: $(PTLIBC_CRT) tests/cuis/gem_explicit.c tests/cuis/gem_explicit.h obj/libaes/EXPLICIT.PRG tests/cuis/gem_lifecycle.c tests/cuis/gem_lifecycle_native.c tests/cuis/gem_lifecycle.h obj/libaes/GEMLIFE.PRG tests/cuis/gem_argv.c tests/cuis/gem_argv.h tests/cuis/gem.c tests/cuis/gem_chain.c tests/cuis/gem_chain.h obj/libaes/CHAIN.PRG obj/libaes/FIXED.PRG tests/cuis/gem_exit.c tests/cuis/gem_exit.h tests/cuis/gem_launch.c tests/cuis/gem_launch.h tests/cuis/gem_metadata.c tests/cuis/gem_metadata.h tests/cuis/gem_buffer.c tests/cuis/gem_buffer.h tests/cuis/gem_shell.c tests/cuis/gem_shell.h obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(GEM_TEST_FLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEM.TOS
 endif
 
 obj/libaes/GEM.TOS: lib/aes/app_context.h include/cuis_poll.h include/fpoll_abi.h include/process_exec.h include/wait_admission_test.h $(AUTOCONF_H)
 
-obj/libaes/DESKGEM.PRG: tests/x32_desktop/cuis_client.c obj/x32/libptos-vdi.a obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h
+obj/libaes/DESKGEM.PRG: $(PTLIBC_CRT) tests/x32_desktop/cuis_client.c obj/x32/libptos-vdi.a obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter-out $(LIBAES_BINDINGS),$(filter %.c %.o %.a,$^)) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter-out $(LIBAES_BINDINGS),$(filter %.c %.o %.a,$^)) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 
-obj/libaes/DESKCON.TOS: tests/x32_desktop/console.c obj/ldso/dyncrt.o obj/ldso/libptos.so
+obj/libaes/DESKCON.TOS: $(PTLIBC_CRT) tests/x32_desktop/console.c $(PTLIBC_SHARED_DIR)/libc.so
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) \
-	  -o $@ $(filter %.c %.o,$^) -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(PTLIBC_LINK)
 
-obj/libaes/AUTORUN.TOS: tests/x32_desktop/autorun.c obj/ldso/dyncrt.o obj/ldso/libptos.so
+obj/libaes/AUTORUN.TOS: $(PTLIBC_CRT) tests/x32_desktop/autorun.c $(PTLIBC_SHARED_DIR)/libc.so
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) \
-	  -o $@ $(filter %.c %.o,$^) -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(PTLIBC_LINK)
 
-obj/libaes/LAUNCH.TOS: tests/x32_desktop/launch_context.c obj/ldso/dyncrt.o obj/ldso/libptos.so
+obj/libaes/LAUNCH.TOS: $(PTLIBC_CRT) tests/x32_desktop/launch_context.c $(PTLIBC_SHARED_DIR)/libc.so
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) \
-	  -o $@ $(filter %.c %.o,$^) -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(PTLIBC_LINK)
 
-obj/libaes/GEMMSG.TOS: tests/cuis/gem_messages.c obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEMMSG.TOS: $(PTLIBC_CRT) tests/cuis/gem_messages.c obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMMSG.TOS
 endif
 
-obj/libaes/GEMEVNT.TOS: tests/cuis/gem_events.c obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEMEVNT.TOS: $(PTLIBC_CRT) tests/cuis/gem_events.c obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMEVNT.TOS
 endif
 
-obj/libaes/GEMWIN.TOS: tests/cuis/control_message.h tests/cuis/gem_windows.c tests/cuis/window_api.c obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEMWIN.TOS: $(PTLIBC_CRT) tests/cuis/control_message.h tests/cuis/gem_windows.c tests/cuis/window_api.c obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter-out tests/cuis/window_api.c,$(filter %.c %.o,$^)) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter-out tests/cuis/window_api.c,$(filter %.c %.o,$^)) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMWIN.TOS
 endif
 
-obj/libaes/GEMUPD.TOS: tests/cuis/control_message.h tests/cuis/gem_update.c obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEMUPD.TOS: $(PTLIBC_CRT) tests/cuis/control_message.h tests/cuis/gem_update.c obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMUPD.TOS
 endif
 
-obj/libaes/GEMFOC.TOS: tests/cuis/gem_focus.c obj/libaes/gem_draw_probe.o obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEMFOC.TOS: $(PTLIBC_CRT) tests/cuis/gem_focus.c obj/libaes/gem_draw_probe.o obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMFOC.TOS
 endif
 
-obj/libaes/GEMINP.TOS: tests/cuis/gem_input.c obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h
+obj/libaes/GEMINP.TOS: $(PTLIBC_CRT) tests/cuis/gem_input.c obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMINP.TOS
 endif
 
-obj/libaes/GEMMCTL.TOS: tests/cuis/control_message.h tests/cuis/gem_mouse.c obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEMMCTL.TOS: $(PTLIBC_CRT) tests/cuis/control_message.h tests/cuis/gem_mouse.c obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMMCTL.TOS
 endif
@@ -245,9 +253,9 @@ endif
 obj/libaes/gem_draw_probe.o: tests/cuis/gem_draw_probe.c tests/cuis/gem_draw_probe.h tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/vdi_service.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
-obj/libaes/GEMDRAW.TOS: tests/cuis/gem_selector.c tests/cuis/gem_selector.h tests/cuis/box_animations.c tests/cuis/box_animations.h tests/cuis/gem_tracking.c tests/cuis/gem_tracking.h tests/cuis/gem_menubar.c tests/cuis/gem_menubar.h tests/cuis/popup_menu.c tests/cuis/popup_menu.h tests/cuis/menu_items.c tests/cuis/menu_items.h tests/cuis/three_d.c tests/cuis/three_d.h tests/cuis/colour_objects.c tests/cuis/colour_objects.h tests/cuis/gem_resources.c tests/cuis/gem_resources.h tests/cuis/gem_forms.c tests/cuis/gem_forms.h tests/cuis/gem_draw.c tests/cuis/gem_buttons.c tests/cuis/gem_buttons.h tests/cuis/form_keys.c tests/cuis/form_keys.h tests/cuis/gem_layout.c tests/cuis/gem_layout.h tests/cuis/mono_objects.c tests/cuis/mono_objects.h tests/cuis/gem_draw_probe.h obj/libaes/gem_draw_probe.o obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEMDRAW.TOS: $(PTLIBC_CRT) tests/cuis/gem_selector.c tests/cuis/gem_selector.h tests/cuis/box_animations.c tests/cuis/box_animations.h tests/cuis/gem_tracking.c tests/cuis/gem_tracking.h tests/cuis/gem_menubar.c tests/cuis/gem_menubar.h tests/cuis/popup_menu.c tests/cuis/popup_menu.h tests/cuis/menu_items.c tests/cuis/menu_items.h tests/cuis/three_d.c tests/cuis/three_d.h tests/cuis/colour_objects.c tests/cuis/colour_objects.h tests/cuis/gem_resources.c tests/cuis/gem_resources.h tests/cuis/gem_forms.c tests/cuis/gem_forms.h tests/cuis/gem_draw.c tests/cuis/gem_buttons.c tests/cuis/gem_buttons.h tests/cuis/form_keys.c tests/cuis/form_keys.h tests/cuis/gem_layout.c tests/cuis/gem_layout.h tests/cuis/mono_objects.c tests/cuis/mono_objects.h tests/cuis/gem_draw_probe.h obj/libaes/gem_draw_probe.o obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMDRAW.TOS
 endif
@@ -319,7 +327,7 @@ obj/libaes/selector_miscutil.o: util/miscutil.c include/i18nconf.h include/aesgl
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
-obj/libaes/shell.o: lib/aes/shell.c lib/aes/lifecycle.h lib/ldso/launch.h lib/aes/shell_context.h lib/aes/resource_context.h lib/aes/transport.h lib/aes/application.h lib/ldso/client/ptos.h include/libaes.h include/aesglobal.h include/bdosdefs.h include/userptr.h $(AUTOCONF_H)
+obj/libaes/shell.o: lib/aes/shell.c lib/aes/lifecycle.h lib/ldso/launch.h lib/aes/shell_context.h lib/aes/resource_context.h lib/aes/transport.h lib/aes/application.h tests/elf_client.h include/libaes.h include/aesglobal.h include/bdosdefs.h include/userptr.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Ilib/ldso/client -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
 obj/libaes/gemshquery.o: aes/shared/gemshquery.c aes/shared/gemshquery.h lib/aes/shell_bindings.h lib/aes/directory_alias.h lib/aes/shell_context.h lib/aes/resource_context.h include/aesglobal.h $(AUTOCONF_H)
@@ -342,36 +350,36 @@ obj/libaes/FIXED.PRG: tests/cuis/fixed_child.c
 	@mkdir -p $(@D)
 	$(X32_CC) $(X32_CFLAGS) $(X32_LDFLAGS_NOQ) -Os -fno-stack-protector -Wl,-e,_start -o $@ $<
 
-obj/libaes/CHAIN.PRG: tests/cuis/chain_client.c tests/cuis/gem_chain.c tests/cuis/gem_chain.h obj/ldso/dyncrt.o obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/CHAIN.PRG: $(PTLIBC_CRT) tests/cuis/chain_client.c tests/cuis/gem_chain.c tests/cuis/gem_chain.h obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	@mkdir -p $(@D)
-	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 
 obj/libaes/shell_arguments.o: lib/aes/shell_arguments.c lib/aes/shell_arguments.h lib/aes/shell_context.h lib/aes/resource_context.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 obj/libaes/shell.o: lib/aes/shell_arguments.h
 
-obj/libaes/DESKACC.ACC: obj/ldso/dyncrt.o tests/x32_desktop/accessory.c obj/x32/libptos-vdi.a obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h
+obj/libaes/DESKACC.ACC: $(PTLIBC_CRT) tests/x32_desktop/accessory.c obj/x32/libptos-vdi.a obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter-out $(LIBAES_BINDINGS),$(filter %.c %.o %.a,$^)) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter-out $(LIBAES_BINDINGS),$(filter %.c %.o %.a,$^)) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 
 obj/libaes/lifecycle.o: lib/aes/lifecycle.c lib/aes/lifecycle.h lib/aes/application.h lib/aes/transport.h include/libaes.h include/aesglobal.h include/cuis.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
 
-obj/libaes/GEMLIFE.PRG: obj/ldso/dyncrt.o tests/cuis/gem_lifecycle_child.c tests/cuis/gem_lifecycle_native.c tests/cuis/gem_lifecycle.h obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h include/cuis.h
+obj/libaes/GEMLIFE.PRG: $(PTLIBC_CRT) tests/cuis/gem_lifecycle_child.c tests/cuis/gem_lifecycle_native.c tests/cuis/gem_lifecycle.h obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h include/cuis.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 
-obj/libaes/EXPLICIT.PRG: obj/ldso/dyncrt.o tests/cuis/gem_explicit_child.c obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/ldso/libptos.so include/libaes.h include/aesglobal.h
+obj/libaes/EXPLICIT.PRG: $(PTLIBC_CRT) tests/cuis/gem_explicit_child.c obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 
 .PHONY: libaes-elf-check
 libaes-elf-check: obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/libaes/GEM.TOS
 	python3 tools/check-libaes-elf.py obj/libaes/libaes.so $(LIBAES_BINDINGS) obj/libaes/GEM.TOS
 
-obj/libaes/startup.o: lib/aes/startup.c lib/aes/resource_context.h lib/ldso/launch.h lib/ldso/client/ptos.h lib/aes/transport.h $(AUTOCONF_H)
+obj/libaes/startup.o: lib/aes/startup.c lib/aes/resource_context.h lib/ldso/launch.h lib/pt-libc/include/sys/auxv.h lib/aes/transport.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Ilib/ldso/client -Iaes -Iaes/shared -c $< -o $@
 

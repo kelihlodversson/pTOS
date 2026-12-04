@@ -23,5 +23,5 @@ LONG xfs_bio_flush(WORD drive);
 LONG xfs_bio_sync_all(void);
 void xfs_bio_reclaim(void);
 void xfs_bio_media_lost(WORD drive);
-extern struct bio ptos_bio;
+extern const struct bio ptos_bio;
 #endif

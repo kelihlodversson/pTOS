@@ -2,7 +2,7 @@
 #include "shell_arguments.h"
 #include "resource_context.h"
 #include "pexecve.h"
-#include "../ldso/client/ptos.h"
+extern char **environ;
 #include "string.h"
 
 #define FLAT_ENV_LIMIT 32766UL

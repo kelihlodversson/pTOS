@@ -1,7 +1,8 @@
 /* File selection through normal GEM headers in the isolated x32 client. */
 #include <gem.h>
 #include "portab.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "gem_draw_probe.h"
 #define VERIFY(c) do { if (!(c)) return 0x8200 | __LINE__; } while (0)
 static UQUAD file_call(ULONG function, UQUAD a, UQUAD b)
@@ -40,7 +41,7 @@ int gem_selector_checks(short handle)
         {
             unsigned length = 0;
             while (markers[stage][length]) length++;
-            ptos_write(1,markers[stage],length);
+            write(1,markers[stage],length);
         }
         for (i = 0; i < 3; i++) before[i] = gem_probe_pixel(handle,points[i][0],points[i][1]);
         if (stage == 0) VERIFY(mt_fsel_exinput(path,selection,&button,"Pick a text file",&global) == 1);
@@ -57,7 +58,7 @@ int gem_selector_checks(short handle)
     VERIFY((uintptr_t)Fgetdta() == original_dta);
     {
         static const char pass[] = "x32 GEM file selectors: PASS\r\n";
-        ptos_write(1,pass,sizeof(pass)-1);
+        write(1,pass,sizeof(pass)-1);
     }
     return 0;
 }

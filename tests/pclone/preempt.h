@@ -175,35 +175,29 @@ static void preempt_image_patterns(void)
 }
 #endif
 #if defined(TEST_WITH_FORK) && defined(TEST_WITH_PRIVATE_CLONE_TEST)
+#include "preempt_patterns.h"
 static void preempt_private_patterns(void)
 {
     unsigned i;
     long child[2],fd;
     int okay=1;
-#if defined(__mc68000__)
-    extern long clone_preempt_registers(long),clone_preempt_registers_alt(long);
-#else
-    extern long clone_preempt_registers(void),clone_preempt_registers_alt(void);
-#endif
     (void)Fdelete("PREEMPG.ON");
     for(i=0;i<2;i++) {
         child[i]=Pfork();
         if (!child[i]) {
-            unsigned cycle,attempt=0;
-            int error=0;
+            unsigned attempt=0;
+            long error;
             do {
                 fd=Fopen("PREEMPG.ON",0);
                 if(fd<0) (void)Syield(); /* admission gate, outside the register window */
             } while(fd<0 && ++attempt<1024);
             if(fd<0) { (void)Pterm(84);return; }
             (void)Fclose((short)fd);
-            for(cycle=0;cycle<4;cycle++) {
 #if defined(__mc68000__)
-                error|=i?clone_preempt_registers_alt(has_fpu):clone_preempt_registers(has_fpu);
+            error=run_preempt_patterns(i,has_fpu);
 #else
-                error|=i?clone_preempt_registers_alt():clone_preempt_registers();
+            error=run_preempt_patterns(i,0);
 #endif
-            }
             (void)Pterm(error?83:0);
             return;
         }

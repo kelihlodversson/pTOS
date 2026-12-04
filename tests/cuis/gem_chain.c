@@ -3,7 +3,8 @@
 #include <stddef.h>
 #include <gem.h>
 #include "cuis.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "gem_chain.h"
 #include "process_exec.h"
 static int failure(unsigned line)
@@ -12,7 +13,7 @@ static int failure(unsigned line)
     char text[] = "x32 GEM chain failure: 0000\r\n";
     unsigned i;
     for (i = 0; i < 4; i++) text[23+i] = digits[(line >> (12-i*4)) & 15];
-    ptos_write(2,text,sizeof(text)-1);
+    write(2,text,sizeof(text)-1);
     return 0x8d00 | line;
 }
 #define VERIFY(c) do { if (!(c)) return failure(__LINE__); } while (0)

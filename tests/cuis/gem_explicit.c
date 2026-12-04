@@ -1,6 +1,7 @@
 /* Standard GEM modes, console restoration and observed/unobserved lifetimes. */
 #include <gem.h>
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "gem_explicit.h"
 #define VERIFY(c) do { if (!(c)) return 0x6b00 | __LINE__; } while (0)
 static int32_t waitpid(short pid)
@@ -75,11 +76,11 @@ int gem_explicit_checks(AESGLOBAL *global)
     VERIFY(directory_call(0x3b,(uintptr_t)(*original ? original : "\\"),0) == 0 && directory_call(0xe,drive,0) >= 0);
     {
         static const char marker[] = "x32 GEM shell launch directories: PASS\r\n";
-        ptos_write(1,marker,sizeof(marker)-1);
+        write(1,marker,sizeof(marker)-1);
     }
     {
         static const char marker[] = "x32 GEM explicit immediate/parallel launches: PASS\r\n";
-        ptos_write(1,marker,sizeof(marker)-1);
+        write(1,marker,sizeof(marker)-1);
     }
     return 0;
 }

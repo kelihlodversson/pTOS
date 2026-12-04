@@ -2,7 +2,8 @@
 #include "emutos.h"
 #include "native_probe.h"
 #include "gemerror.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #if CONF_WITH_X32_VDI
 #include "vdi_service.h"
 static LONG service(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
@@ -190,7 +191,7 @@ int libaes_drawing_checks(void)
     CHECK(probe_display_lock(session,0,0) == E_OK);
     CHECK(bar(handle) == EACCDN);
     CHECK(service(VDI_SERVICE_CLOSE,handle,0,0,0) == E_OK);
-    CHECK(ptos_write(1,pass,sizeof(pass)-1) == sizeof(pass)-1);
+    CHECK(write(1,pass,sizeof(pass)-1) == sizeof(pass)-1);
 #undef CHECK
 #endif
     return 0;

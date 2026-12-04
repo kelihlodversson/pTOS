@@ -34,13 +34,11 @@
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
-#include "fatfs.h"
-#if CONF_WITH_XFS
+#include "xfs_namespace.h"
 #include "mint_fat.h"
-#endif
-#if CONF_WITH_XFS
-#endif
 #include "directory.h"
+#include "xfs_namespace.h"
+#include "../lib/pt-libc/include/mint/dreadents.h"
 #include "console.h"
 #include "time.h"
 #include "gemerror.h"
@@ -622,23 +620,18 @@ LONG fs_media_changed(WORD drive)
 #if CONF_WITH_XFS_BIO
     xfs_bio_media_lost(drive);
 #endif
-#if CONF_WITH_XFS
     if (drive < 0 || drive >= BLKDEVNUM)
         return EDRIVE;
     mint_fat_retire(drive);
     xfs_invalidate_fat_drive(drive);
     if (!drvtbl[drive])
         return E_OK;
-#endif
     if (drive < 0 || drive >= BLKDEVNUM || !drvtbl[drive])
         return E_CHNG;
     media = drvtbl[drive];
     directory = media->m_dtl;
 #if CONF_WITH_PROCESS_FILES
-    kproc_search_invalidate_drive(drive);
-#endif
-#if !CONF_WITH_XFS
-    fat_dir_media_change(drive);
+    kproc_invalidate_file_snapshots();
 #endif
     offree(media);
     xmfreblk(media);
@@ -778,9 +771,19 @@ restrt:
     if (fn == GEMDOS_SYNC || fn == GEMDOS_FSYNC)
         return fs_sync();
 #endif
-    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL
-        || (fn >= GEMDOS_DOPENDIR && fn <= GEMDOS_DCLOSEDIR) ||
-        fn == GEMDOS_DXREADDIR)
+#if CONF_WITH_USER_ASPACE
+    if (fn == GEMDOS_DREADENTS) {
+#if CONF_WITH_NATIVE_ABI
+        if ((unsigned long)pw[3] > UINT32_MAX || (unsigned long)pw[4] > UINT32_MAX)
+            return EINVAL;
+        return xfs_dreadents((WORD)pw[1], (uintptr_t)pw[2], pw[3], pw[4]);
+#else
+        return xfs_dreadents(pw[1], (ULONG)pwlong(pw, 2),
+                             (ULONG)pwlong(pw, 4), (ULONG)pwlong(pw, 6));
+#endif
+    }
+#endif
+    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL)
         return directory_call(fn, pw);
 
 #if CONF_WITH_FPOLL_TIME64
@@ -1210,7 +1213,17 @@ restrt:
         {
             if (strcmp(p,entry->name) == 0)
             {
-                rc = entry->handle;
+#if CONF_WITH_USER_ASPACE
+                if (fn == GEMDOS_FOPEN &&
+#if CONF_WITH_NATIVE_ABI
+                    (pw[2] & 0x70) == FO_DIRECTORY)
+#else
+                    (pw[3] & 0x70) == FO_DIRECTORY)
+#endif
+                    rc = EPTHNF;
+                else
+#endif
+                    rc = entry->handle;
                 break;
             }
         }

@@ -86,9 +86,12 @@ CWD remains independently selectable. The snapshot code owns the SFT accounting.
 
 Supported resource policy
 --------------------------
-DESCRIPTORS and ALL copy every supported descriptor, including BIOS
-bindings, to the same local number. Open-file cursor/status state is shared at
-the canonical backend. Each PROCESS owns its close rights. CWD/drive inheritance
+Clones inherit eligible descriptors, including BIOS bindings, at the same
+local number. FD_CLOFORK omits a binding before the kernel takes a reference
+or allocates a child directory cursor. Pexec applies FD_CLOEXEC. Ordinary
+files share their position. Each distinct inherited directory description
+gets a child cursor at the parent's next entry, shared by its child aliases.
+Each PROCESS owns its close rights. CWD/drive inheritance
 continues through existing checked PROCESS directory preparation. DESCRIPTORS
 does not transfer DTA or search state. Managed Pexec keeps the new image's
 default DTA. Public Pclone ALL_HANDLES starts with no selected DTA because the

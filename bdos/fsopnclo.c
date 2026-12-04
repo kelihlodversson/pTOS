@@ -54,7 +54,7 @@
 #include "process_files.h"
 #include "biosext.h"
 #endif
-#include "fatfs.h"
+#include "xfs_namespace.h"
 #include "gemerror.h"
 #include "string.h"
 #include "mem.h"
@@ -65,9 +65,7 @@
 #if CONF_WITH_USER_ASPACE
 #include "kproc.h"
 #endif
-#if CONF_WITH_XFS
 #include "xfs.h"
-#endif
 
 /* the following characters are disallowed in the name when creating
  * or renaming files or folders.  this is *mostly* the same list as
@@ -107,11 +105,7 @@ long xcreat(char *name, UBYTE attr)
 #endif
 #endif
     ofd_reap();
-#if CONF_WITH_XFS
     return xfs_do_create(name, (UWORD)a);
-#else
-    return fat_creat_path(name, (char)a);
-#endif
 }
 
 
@@ -136,11 +130,7 @@ long xopen(char *name, WORD mod)
 #endif
 #endif
     ofd_reap();
-#if CONF_WITH_XFS
     return xfs_do_open(name, mod);
-#else
-    return fat_open_path(name, mod & VALID_FOPEN_BITS);
-#endif
 }
 
 
@@ -251,7 +241,7 @@ long opnfil(FCB *f, DND *dn, int mod)
             return descriptor;
         }
         sft[i].f_ofd = makopn(f,dn,mod,shared);
-        if (process_files_open_end(run,(WORD)descriptor,(WORD)h)!=E_OK)
+        if (process_files_open_end(run,(WORD)descriptor,(WORD)h,FALSE)!=E_OK)
             panic("descriptor open publication revoked");
         return descriptor;
     }
@@ -360,9 +350,7 @@ static long sftdel(FTAB *slot)
     kproc_standard_file_invalidate((WORD)((slot-sft)+NUMSTD));
 #endif
     slot->f_ofd = NULL; slot->f_own = NULL; slot->f_use = 0;
-#if CONF_WITH_XFS
     slot->f_xfs = NULL;
-#endif
     return E_OK;
 }
 
@@ -481,7 +469,6 @@ long xclose(WORD h)
         return E_OK;
     }
 
-#if CONF_WITH_XFS
     if (sft[h-NUMSTD].f_xfs)
     {
         FTAB *slot = &sft[h-NUMSTD];
@@ -501,7 +488,6 @@ long xclose(WORD h)
         slot->f_own = NULL;
         return rc;
     }
-#endif
 
 #if CONF_WITH_USER_ASPACE
     /* The close owner has already admitted this exact slot. Ordinary getofd
@@ -652,11 +638,7 @@ long ixclose(OFD *fd, int part)
 long xunlink(char *name)
 {
     ofd_reap();
-#if CONF_WITH_XFS
     return xfs_do_unlink(name);
-#else
-    return fat_unlink_path(name);
-#endif
 }
 
 

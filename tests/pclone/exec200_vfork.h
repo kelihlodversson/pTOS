@@ -43,7 +43,7 @@ static __attribute__((unused)) void exec200_vfork_source(const char *target)
         if (exec200_probe(0,0x895ffffdUL)!=1)
             exec200_fail(who,"failed exec must leave parent blocked",0);
 #endif
-        if (exec200_probe(&original,EXEC_REPLACE_QUERY) ||
+        if (exec200_query(&original) ||
             original.generation[0] || original.generation[1])
             exec200_fail(who,"initial child exec generation",0);
         t.descriptor=fd;

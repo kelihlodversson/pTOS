@@ -2,7 +2,7 @@
 #include "app_context.h"
 #include "transport.h"
 #include "resource_context.h"
-#include "ptos.h"
+#include "../pt-libc/include/sys/auxv.h"
 #include "launch.h"
 #include "gemerror.h"
 #include "string.h"
@@ -11,7 +11,7 @@
  * cwd. Without it, AT_EXECFN is a best-effort resource-directory fallback. */
 static void capture_directory(AES_SHELL_STATE *state, const DL_LAUNCH *launch)
 {
-    const char *name = (const char *)(uintptr_t)__ptos_getauxval(31), *p, *base;
+    const char *name = (const char *)(uintptr_t)getauxval(31), *p, *base;
     char cwd[AES_SHELL_PATH], directory[AES_SHELL_PATH];
     LONG drive;
     size_t prefix, length, i, at = 0;
@@ -54,14 +54,14 @@ static void capture_directory(AES_SHELL_STATE *state, const DL_LAUNCH *launch)
 
 static void capture_shell(AES_SHELL_STATE *state)
 {
-    const DL_LAUNCH *launch = (const DL_LAUNCH *)(uintptr_t)__ptos_getauxval(DL_AT_PTOS_LAUNCH);
+    const DL_LAUNCH *launch = (const DL_LAUNCH *)(uintptr_t)getauxval(DL_AT_PTOS_LAUNCH);
     ULONG length;
     /* AT_PAGESZ is mandatory in the pTOS startup vector. libptos exposes no
      * auxiliary values before its initializer, which runs after executable
      * preinitializers. Leave capture pending until that dependency is ready. */
-    if (!__ptos_getauxval(6)) return;
+    if (!getauxval(6)) return;
     state->capture_pending = FALSE;
-    state->vectors = (const DL_LAUNCH_VECTORS *)(uintptr_t)__ptos_getauxval(DL_AT_PTOS_LAUNCH_VECTORS);
+    state->vectors = (const DL_LAUNCH_VECTORS *)(uintptr_t)getauxval(DL_AT_PTOS_LAUNCH_VECTORS);
     capture_directory(state,launch);
     state->environment = launch && launch->environment ?
         (char *)(uintptr_t)launch->environment : state->empty_environment;

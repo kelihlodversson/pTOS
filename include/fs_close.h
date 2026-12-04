@@ -23,6 +23,7 @@ LONG fs_reference_acquire(struct kproc *source, WORD descriptor,
 /* Descriptor-owner publication and unpublication, outside backend callbacks.
  * They reclassify an already-owned exact reference; f_use never changes. */
 LONG fs_reference_acquire_boot(struct _pd *,WORD,UQUAD,FS_FILE_REFERENCE *);
+LONG fs_reference_copy_staged(const FS_FILE_REFERENCE *, FS_FILE_REFERENCE *);
 BOOL fs_reference_publishable(const FS_FILE_REFERENCE *);
 void fs_reference_publish(FS_FILE_REFERENCE *);
 LONG fs_reference_unpublish(WORD backend,UQUAD incarnation,FS_FILE_REFERENCE *);

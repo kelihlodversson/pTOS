@@ -4,11 +4,6 @@
 #define OBSERVER_WITH_CLOSE_FIXTURE
 #include "process_observer.c"
 #undef main
-#ifndef PROCESS_SEARCH_FIXTURE
-/* This fixture retires descriptors only; its XFS searches are empty. */
-void xfs_search_close(KPROC *process)
-{ (void)process; }
-#endif
 #define main close_fixture_main
 #define run close_fixture_run
 #define panic close_fixture_panic
@@ -46,7 +41,7 @@ int main(void)
     bind_xfs_file(0);
     driver_fs.release = retirement_release;
     descriptor=(WORD)process_files_open_begin(&child,NUMSTD);
-    CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,NUMSTD)==E_OK);
+    CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,NUMSTD,FALSE)==E_OK);
     kproc_destroy(&child);
     CHECK(retirement_callbacks==1 && !kproc_find(&child) && !kproc_find(&caller));
     CHECK(!kproc_list && !retired_processes && allocations==frees);

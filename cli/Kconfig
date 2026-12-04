@@ -21,7 +21,7 @@ config CONF_WITH_DYNAMIC_CLI
 	bool
 	default y if CONF_WITH_ELF_SHARED && CONF_WITH_CLI && ARCH_X86_64
 	help
-	  Use the standard ELF dynamic CRT and libptos.so for the external
+	  Use the standard ELF dynamic CRT and libc.so for the external
 	  x32 console.
 
 config CONF_WITH_CLI_VECTOR_EXEC

@@ -9,7 +9,8 @@
 #include "string.h"
 #include "runtime.h"
 #include "process_exec.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #define VERIFY(c) do { if (!(c)) { __builtin_printf("shell failure: %d\n",__LINE__); return __LINE__; } } while (0)
 static PD basepage;
 static DL_LAUNCH launch;
@@ -107,18 +108,25 @@ BOOL aes_frames_wait_display(AESGLOBAL *global) { (void)global; return FALSE; }
 BOOL aes_windows_pending(AESGLOBAL *global) { (void)global; return FALSE; }
 LONG aes_application_session(AESGLOBAL *global)
 { return global && global->ap_id == 7 && !registration_error ? 9 : EACCDN; }
-unsigned long __ptos_getauxval(unsigned long type)
+unsigned long getauxval(unsigned long type)
 { return !aux_ready ? 0 : type == 6 ? 4096 : type == DL_AT_PTOS_LAUNCH ? (uintptr_t)active_launch : type == 0x5000 ? (uintptr_t)&basepage : type == 31 ? (uintptr_t)executable : 0; }
 static unsigned alias_position;
 
-UQUAD aes_gemdos_call5(ULONG function, UQUAD size, UQUAD handle, UQUAD name,
-                       UQUAD attr, UQUAD status)
+long Dopendir(const char *path, short mode)
 {
-    VERIFY(function == GEMDOS_DXREADDIR && size >= 9 && handle == 17);
+    return (long)aes_gemdos_call(GEMDOS_DOPENDIR, (uintptr_t)path, mode, 0);
+}
+long Dclosedir(long handle)
+{
+    return (long)aes_gemdos_call(GEMDOS_DCLOSEDIR, handle, 0, 0);
+}
+long Dxreaddir(short size, long handle, void *buffer, void *attributes, long *result)
+{
+    VERIFY(size >= 9 && handle == 17);
     if (alias_position >= 2) return (QUAD)ENMFIL;
-    strcpy((char *)(uintptr_t)name, alias_position == 0 ? "DIR.TXT" : "File.Txt");
-    ((GEMDOS_XATTR *)(uintptr_t)attr)->attr = alias_position++ ? 0 : FA_SUBDIR;
-    *(LONG *)(uintptr_t)status = E_OK;
+    strcpy(buffer, alias_position == 0 ? "DIR.TXT" : "File.Txt");
+    ((GEMDOS_XATTR *)attributes)->attr = alias_position++ ? 0 : FA_SUBDIR;
+    *result = E_OK;
     return E_OK;
 }
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
@@ -455,7 +463,7 @@ static int context_checks(void)
     DL_LAUNCH other_launch = launch;
     char command[AES_SHELL_PATH], tail[128], path[AES_SHELL_PATH], *value;
     int i, before = cwd_calls;
-    /* Registration from a preinitializer precedes libptos auxiliary access.
+    /* Registration from a preinitializer precedes auxiliary vector publication.
      * Early queries fail without committing outputs; an alias can complete
      * capture once the dependency is ready, without reinitializing context. */
     aux_ready = FALSE; aes_shell_init(&early); second.ap_3resv = &early;

@@ -2,7 +2,8 @@
 /* Standard GEM messages and globally visible stack metadata in isolated apps. */
 #include <gem.h>
 #include "portab.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "gem_draw_probe.h"
 #define VERIFY(c) do { if (!(c)) return 0x7600 | __LINE__; } while (0)
 static LONG process(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
@@ -179,9 +180,9 @@ int main(int argc, char **argv, char **envp)
         static const char marker[] = "x32 GEM window messages/focus: PASS\r\n";
         static const char desktop_marker[] = "x32 GEM window/desktop APIs: PASS\r\n";
         static const char find_marker[] = "x32 GEM window lookup: PASS\r\n";
-        ptos_write(1, marker, sizeof(marker)-1);
-        ptos_write(1, find_marker, sizeof(find_marker)-1);
-        ptos_write(1, desktop_marker, sizeof(desktop_marker)-1);
+        write(1, marker, sizeof(marker)-1);
+        write(1, find_marker, sizeof(find_marker)-1);
+        write(1, desktop_marker, sizeof(desktop_marker)-1);
     }
     return 0;
 }

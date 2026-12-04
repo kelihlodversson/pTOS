@@ -1,5 +1,6 @@
 /* Autorun fixture: its relative file must resolve beside the executable. */
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include <string.h>
 
 static long gemdos(unsigned function, unsigned long long a, unsigned long long b)
@@ -12,7 +13,7 @@ static long gemdos(unsigned function, unsigned long long a, unsigned long long b
 
 static void record(const char *text)
 {
-    ptos_write(-2, text, strlen(text));  /* AUX: */
+    write(-2, text, strlen(text));  /* AUX: */
 }
 
 int main(void)

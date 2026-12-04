@@ -22,11 +22,9 @@
 #include "mintproc.h"
 #include "ksignal.h"
 #include "vfs_encoding.h"
-#if CONF_WITH_XFS
 #include "xfs_namespace.h"
 #include "xfs_buffer.h"
 #include "vfs_path.h"
-#endif
 #if CONF_WITH_MULTITHREADING
 #include "pclone.h"
 #include "clone.h"
@@ -109,33 +107,18 @@ static long psetpriority(WORD which, WORD who, WORD pri)
 
 static LONG read_cwd(char *buf, WORD drv, WORD size)
 {
-#if CONF_WITH_XFS
     return xfs_getcwd(buf, drv, size, FALSE);
-#else
-    char legacy[DGETCWD_BUF];
-    LONG rc = xgetdir(legacy, drv);
-
-    if (rc == E_OK)
-        rc = vfs_atari_to_utf8(legacy, buf, size);
-    return rc < 0 ? rc : E_OK;
-#endif
 }
 
 static long dgetcwd(UQUAD path, WORD drv, WORD size)
 {
-#if CONF_WITH_XFS
     char local[DGETCWD_BUF];
-#else
-    /* One Atari byte expands to at most three UTF-8 bytes. */
-    char local[3 * DGETCWD_BUF];
-#endif
     char *buf = local;
     DISK_ERROR error = {0};
     LONG rc;
 
     if (size <= 0)
         return ERANGE;
-#if CONF_WITH_XFS
     if (size > VFS_PATH_MAX)
         size = VFS_PATH_MAX;
     if ((UWORD)size > sizeof(local)) {
@@ -143,10 +126,6 @@ static long dgetcwd(UQUAD path, WORD drv, WORD size)
         if (!buf)
             return ENSMEM;
     }
-#else
-    if ((UWORD)size > sizeof(local))
-        size = sizeof(local);
-#endif
     rc = DISK_CALL_ERROR(read_cwd(buf, drv, size), &error);
     if (error.code == E_CHNG) {
         rc = fs_media_changed(error.drive);
@@ -160,10 +139,8 @@ static long dgetcwd(UQUAD path, WORD drv, WORD size)
         else if (!to_user(path, buf, bytes))
             rc = EIMBA;
     }
-#if CONF_WITH_XFS
     if (buf != local)
         xfs_buffer_free(buf);
-#endif
     return rc;
 }
 

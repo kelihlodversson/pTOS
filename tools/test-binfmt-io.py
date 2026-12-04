@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="binfmt-io-") as temp:
                 "-Wno-clobbered", "-Wno-unused-parameter",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                 "-iquote", temp, "-iquote", "include", "-iquote", "include/arch/x86_64",
-                "-iquote", "bdos", "bdos/binfmt.c", "bdos/binfmt_rules.c",
+                "-iquote", "fs", "-iquote", "bdos", "bdos/binfmt.c", "bdos/binfmt_rules.c",
                 "bdos/binfmt_args.c", "bdos/exec_path.c", "bdos/kpgmld.c", "bdos/pgmfile.c", "bdos/kfile.c", "tests/binfmt_io.c",
                 "-o", str(work / "io-test")]
     if os.environ.get("BINFMT_SANITIZE") == "1":

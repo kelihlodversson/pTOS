@@ -61,6 +61,14 @@ void procmem_free_owned(const void *pd, void (*before)(void *))
     allocations = 0;
 }
 void decr_curdir_usage(int index) { CHECK(index == 3); directories++; }
+void xfs_proc_exit(PD *process)
+{
+    UBYTE *directories = kproc_curdir(process);
+    int drive;
+
+    for (drive = 0; drive < NUMCURDIR; drive++)
+        if (directories[drive]) decr_curdir_usage(directories[drive]);
+}
 void mark_bcbs_invalid(int drive) { CHECK(drive == 0); invalidations++; }
 long fs_close_backend(WORD handle,volatile BOOL *consumed)
 {

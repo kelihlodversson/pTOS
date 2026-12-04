@@ -24,6 +24,7 @@ long Fopen(const char *name, int mode) { (void)mode; return open(name, O_RDWR); 
 long Fseek(long offset, short fd, int mode) { return lseek(fd, offset, mode); }
 long Fwrite(short fd, long count, const void *data) { return write(fd, data, count); }
 long Fclose(short fd) { return close(fd); }
+long Sync(void) { sync(); return 0; }
 void Cconws(const char *text) { (void)text; }
 void Cconout(int ch) { (void)ch; }
 void Pterm(int status) { (void)status; } /* main also returns its status. */

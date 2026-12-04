@@ -164,11 +164,21 @@ static void open_file(void)
     memset(&buffer,0,sizeof(buffer)); buffer.b_bufdrv=0; buffer.b_dirty=TRUE;
     bufl[0]=&buffer;
 }
+#if CONF_WITH_PROCESS_FILES && !defined(USE_PRODUCTION_XFS_IO)
+/* This fixture supplies regular XFS files only. */
+LONG xfs_fork_directory(const FS_HANDLE *handle, struct kproc *target, FS_FILE_REFERENCE *out)
+{
+    (void)handle; (void)target; (void)out;
+    return E_OK;
+}
+#endif
 #if CONF_WITH_PROCESS_FILES && !defined(OBSERVER_WITH_CLOSE_FIXTURE)
 #include "process_files.h"
 
 /* These backend fixtures operate on legacy SFT aliases. */
 void __attribute__((weak)) kproc_files_shutdown(void) { }
+LONG __attribute__((weak)) process_files_fdflags(PD *pd, WORD fd, BOOL set, UQUAD arg)
+{ (void)pd; (void)fd; (void)set; (void)arg; CHECK(0); return EIHNDL; }
 BOOL __attribute__((weak)) process_files_managed(PD *pd) { (void)pd; return FALSE; }
 LONG __attribute__((weak)) process_files_duplicate(PD *source,WORD handle,PD *target,WORD destination)
 { (void)source; (void)handle; (void)target; (void)destination; CHECK(0); return EINVFN; }

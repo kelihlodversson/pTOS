@@ -469,10 +469,11 @@ static void test_alias_paths(void)
     CHECK(acquired == released && !heap_objects);
 }
 
-static LONG unexpected_entry(void *data, const char *name, WORD len,
-                             const struct xattr *attr, LONG status)
+static FS_HANDLE directory_handle;
+
+static LONG unexpected_entry(void *data, const UBYTE *record, LONG bytes)
 {
-    (void)data; (void)name; (void)len; (void)attr; (void)status;
+    (void)data; (void)record; (void)bytes;
     CHECK(FALSE);
     return EINTRN;
 }
@@ -483,8 +484,11 @@ static void check_disk_cleanup(unsigned kind, LONG code)
     const unsigned heap_baseline = heap_objects;
     UBYTE directories[NUMCURDIR];
     FS_ERROR_SCOPE enclosing;
-    const LONG handle = kind == 14 ? xfs_do_opendir("C:\\", 0) : 0;
-    CHECK(kind != 14 || handle >= 0);
+    const LONG handle = kind == 14 ? xfs_do_open("C:\\", FO_DIRECTORY) : 0;
+    if (kind == 14) {
+        CHECK(handle == NUMSTD);
+        directory_handle.slot = &sft[handle - NUMSTD];
+    }
     fs_error_scope_save(enclosing);
     memcpy(directories,parent_dirs,sizeof(directories));
     fault_kind=kind; fault_code=code; root_calls=0;
@@ -499,25 +503,177 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 7: (void)xfs_do_unlink("C:\\A"); break;
         case 8: (void)xfs_do_chmod("C:\\A",1,0); break;
         case 9: (void)xfs_do_rename("C:\\FIRST\\A","C:\\SECOND\\B"); break;
-        case 10: (void)xfs_do_opendir("C:\\", 0); break;
-        case 14: (void)xfs_do_readdir(handle, 64, unexpected_entry, NULL, FALSE); break;
+        case 10: (void)xfs_do_open("C:\\", FO_DIRECTORY); break;
+        case 14:
+            CHECK(xfs_read_kernel_entry(handle, 64, unexpected_entry, NULL) == code);
+            break;
         case 12: (void)xfs_do_open("A",0); break; /* retained PROCESS CWD */
         case 13: (void)xfs_do_chdir("FAULT"); break;
         case 15: (void)xfs_do_chmod("C:/MOUNT", 1, 0); break;
         default: CHECK(FALSE);
         }
-        CHECK(FALSE); /* Disk exception must reach the original continuation. */
+        CHECK(kind == 14); /* Dreadents returns the disk error after unpinning. */
     }
-    CHECK(errcode == code && rwerr == 0x4567 && errdrv == 2);
+    if (kind != 14) CHECK(errcode == code && rwerr == 0x4567 && errdrv == 2);
     fault_kind=0;
-    if (kind == 14) CHECK(xfs_do_closedir(handle) == E_OK);
+    if (kind == 14) {
+        CHECK(xfs_close_file(directory_handle.slot->f_xfs) == E_OK);
+        memset(directory_handle.slot, 0, sizeof(*directory_handle.slot));
+        directory_handle.slot = NULL;
+    }
     CHECK(acquired-released == baseline &&
           !memcmp(directories,parent_dirs,sizeof(directories)));
-    CHECK(!xfs_searches && !search_count);
     CHECK(heap_objects == heap_baseline);
     fault_kind=0;
     fs_error_scope_restore(enclosing);
 }
+/* Drive the production batch loop with controllable provider and copy errors. */
+static UBYTE output[256];
+static ULONG bad_copy;
+static LONG entry_error, attr_error;
+
+static unsigned pins, media_changes;
+static BOOL reenter_reader, change_media;
+
+LONG fs_handle_lookup(int fd, FS_HANDLE *out)
+{
+    if (fd != NUMSTD || !directory_handle.slot) return EIHNDL;
+    *out = directory_handle;
+    return E_OK;
+}
+LONG fs_reference_pin(const FS_HANDLE *handle, FS_FILE_REFERENCE *out)
+{
+    CHECK(handle->slot == directory_handle.slot && !pins && !out->owned);
+    out->owned = TRUE;
+    pins++;
+    return E_OK;
+}
+LONG fs_reference_unpin(FS_FILE_REFERENCE *pin)
+{
+    CHECK(pin->owned && pins == 1 && !directory_handle.slot->f_io_busy);
+    pin->owned = FALSE;
+    pins--;
+    return E_OK;
+}
+LONG fs_media_changed(WORD drive)
+{
+    CHECK(drive == 2 && !pins && !directory_handle.slot->f_io_busy);
+    media_changes++;
+    return E_OK;
+}
+LONG kproc_copy_to_user_checked(VADDR address, const void *src, ULONG size)
+{
+    CHECK(address < sizeof(output) && size <= sizeof(output) - address);
+    if (address == bad_copy) return EIMBA;
+    memcpy(output + address, src, size);
+    return E_OK;
+}
+static long _cdecl batch_entries(DIR *dir, char *buf, int cap, fcookie *owned)
+{
+    ULONG index = dir->index;
+    CHECK(cap >= 12);
+    if (reenter_reader) {
+        reenter_reader = FALSE;
+        CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == EACCDN);
+        CHECK(xfs_handle_seek(&directory_handle, 0, 0) == EACCDN);
+    }
+    if (index == 1 && change_media) {
+        change_media = FALSE;
+        fault_code = E_CHNG;
+        disk_fault();
+    }
+    if (index == 1 && entry_error) {
+        LONG rc = entry_error;
+        entry_error = 0;
+        return rc;
+    }
+    if (index >= 2) return ENMFIL;
+    memcpy(buf, &index, sizeof(index));
+    strcpy(buf + sizeof(index), index ? "two" : "one");
+    model_cookie(dir->fc.fs, dir->fc.dev, owned);
+    ++dir->index;
+    return E_OK;
+}
+static long _cdecl batch_rewind(DIR *dir)
+{
+    dir->index = 0;
+    return E_OK;
+}
+static long _cdecl batch_attr(fcookie *fc, XATTR *attr)
+{
+    if (attr_error) return attr_error;
+    return model_stat(fc, attr);
+}
+static void check_batch_failures(void)
+{
+    DENT_STREAM stream = {0};
+    XFS_FILE description = {0};
+    struct ptos_dirent h;
+    struct ptos_dirstat st;
+    unsigned baseline = acquired - released;
+    second_fs.opendir = model_opendir;
+    second_fs.closedir = model_closedir;
+    second_fs.readdir = batch_entries;
+    second_fs.rewinddir = batch_rewind;
+    second_fs.getxattr = batch_attr;
+    CHECK(xfs_root(&second_mount, 3, &stream.dir) == E_OK);
+    CHECK(xfs_opendir(&stream.dir, 0) == E_OK);
+    description.fp.dev = (DEVDRV *)&dirfd_device;
+    description.fp.devinfo = (long)&stream;
+    directory_handle.slot = &sft[0];
+    sft[0].f_xfs = &description;
+    reenter_reader = TRUE;
+    entry_error = EREADF;
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == 32);
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == EREADF);
+    bad_copy = 8;
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == EIMBA);
+    bad_copy = 0;
+    attr_error = EFILNF;
+    CHECK(xfs_dreadents(NUMSTD, 8, 8, DENT_STAT) == ERANGE);
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, DENT_STAT) == (LONG)(32 + sizeof(st)));
+    memcpy(&h, output + 8, sizeof(h));
+    CHECK(!(h.flags & (DENT_STAT | DENT_INO)) && h.type == DENT_T_UNKNOWN &&
+          !strcmp((char *)output + 8 + sizeof(h), "two"));
+    memcpy(&st, output + 8 + h.stat_offset, sizeof(st));
+    CHECK(st.status == EFILNF && !st.size && !st.index);
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == 0);
+    attr_error = 0;
+    CHECK(!reenter_reader && !pins);
+    CHECK(xfs_handle_seek(&directory_handle, 0, 0) == E_OK);
+    change_media = TRUE;
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == 32 && media_changes == 1);
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == E_CHNG);
+    sft[0].f_xfs = NULL;
+    directory_handle.slot = NULL;
+    xfs_buffer_free(stream.pending);
+    CHECK(xfs_close_directory(&stream.dir) == E_OK && acquired - released == baseline);
+    second_fs.getxattr = model_stat;
+}
+
+static void check_directory_allocation_units(void)
+{
+    XATTR attr = {0};
+    STAT wide = {0};
+    struct ptos_dirent h;
+    struct ptos_dirstat st;
+    LONG bytes;
+
+    attr.blksize = 4096;
+    attr.nblocks = 1;
+    bytes = dent_record(output, "one", "", 0, FALSE, FALSE, &attr, TRUE, E_OK, NULL);
+    CHECK(bytes > 0);
+    memcpy(&h, output, sizeof(h));
+    memcpy(&st, output + h.stat_offset, sizeof(st));
+    CHECK(st.blocks == 8 && st.blksize == 4096);
+
+    wide.blksize = 4096;
+    wide.blocks = 8;
+    CHECK(dent_record(output, "one", "", 0, FALSE, FALSE, &attr, TRUE, E_OK, &wide) == bytes);
+    memcpy(&st, output + h.stat_offset, sizeof(st));
+    CHECK(st.blocks == 8 && st.blksize == 4096);
+}
+
 static void check_dos_timestamps(void)
 {
     /* UTC at the start of March, in a zone one hour west of Greenwich. */
@@ -548,6 +704,7 @@ int main(void)
     model_fs.readlink = model_readlink;
     model_fs.fsflags |= FS_DO_SYNC;
     check_dos_timestamps();
+    check_directory_allocation_units();
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == EINVFN);
     model_fs.sync = primary_sync;
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == E_OK);
@@ -556,6 +713,9 @@ int main(void)
     second_fs.root = second_root;
     second_fs.chattr = second_chattr;
     CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
+    CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_NOINHERIT) == EINVFN);
+    CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_CLOFORK) == EINVFN);
+    check_batch_failures();
     drvbits = (1L << 2) | (1L << 3) | (1L << 4);
     CHECK(xfs_do_open("A:/MISSING.TOS", RO_MODE) == EDRIVE);
     parent_drive = child_drive = 2;

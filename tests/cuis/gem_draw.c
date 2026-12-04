@@ -4,7 +4,8 @@
 /* Standard GEM source, real VDI pixel checks, and a userspace object demo. */
 #include <gem.h>
 #include "portab.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "gem_draw_probe.h"
 #include "mono_objects.h"
 #include "colour_objects.h"
@@ -37,20 +38,20 @@ void gem_form_input_stage(short stage)
 {
     static const char form[] = "x32 GEM form input: READY\r\n";
     static const char alert[] = "x32 GEM alert input: READY\r\n";
-    if (stage == 1) ptos_write(1,form,sizeof(form)-1);
-    else ptos_write(1,alert,sizeof(alert)-1);
+    if (stage == 1) write(1,form,sizeof(form)-1);
+    else write(1,alert,sizeof(alert)-1);
 }
 void gem_popup_input_stage(short stage)
 {
     char message[] = "x32 GEM popup 0: READY\r\n";
     message[14] = '0'+stage;
-    ptos_write(1,message,sizeof(message)-1);
+    write(1,message,sizeof(message)-1);
 }
 void gem_menubar_input_stage(short stage)
 {
     static const char message[] = "x32 GEM menu bar: READY\r\n";
     (void)stage;
-    ptos_write(1,message,sizeof(message)-1);
+    write(1,message,sizeof(message)-1);
 }
 /* Native pTOS bindings use the canonical typed AESGLOBAL. */
 static int idle_click_check(void)
@@ -64,13 +65,13 @@ static int idle_click_check(void)
     VERIFY(window > 0 && wind_open(window,0,19,640,381) == 1);
     VERIFY(graf_mkstate(NULL,NULL,&buttons,NULL) && !buttons);
     VERIFY(evnt_dclick(0,1) == 0); /* 450 ms to complete a pending multi-click. */
-    ptos_write(1,ready,sizeof(ready)-1);
+    write(1,ready,sizeof(ready)-1);
     ticks = process(0x154,0xa,0x4ba,0,0);
     VERIFY(ticks >= 0);
     VERIFY(evnt_button(2,1,1,NULL,NULL,&buttons,NULL) == 1 && (buttons & 1));
     after = process(0x154,0xa,0x4ba,0,0);
     VERIFY(after >= 0 && (((ULONG)after-(ULONG)ticks) & 0x7fffffffUL) >= 90);
-    ptos_write(1,passed,sizeof(passed)-1);
+    write(1,passed,sizeof(passed)-1);
     VERIFY(evnt_button(1,1,0,NULL,NULL,NULL,NULL) == 1);
     VERIFY(wind_delete(window) == 1);
     return 0;
@@ -94,13 +95,13 @@ static int graphics_checks(void)
     VERIFY(virtual_handle > 0 && virtual_handle != physical && output[0] > 0 && output[1] > 0);
     v_clsvwk(virtual_handle);
     VERIFY(graf_handle(NULL,NULL,NULL,NULL) == physical);
-    ptos_write(1,ready,sizeof(ready)-1);
+    write(1,ready,sizeof(ready)-1);
     do {
         VERIFY(evnt_timer(0) == 1 && graf_mkstate(&x,&y,NULL,NULL) == 1);
         if (x != last_x || y != last_y) {
             char position[48];
             int length = __builtin_sprintf(position,"x32 GEM graphics pointer: %d %d\r\n",x,y);
-            VERIFY(ptos_write(-2,position,length) == length); /* AUX: */
+            VERIFY(write(-2,position,length) == length); /* AUX: */
             last_x = x;
             last_y = y;
         }
@@ -140,7 +141,7 @@ static int graphics_checks(void)
     }
     for (i = 0; i < 8; i++) VERIFY(graf_mouse(i,NULL) == 1);
     VERIFY(graf_mouse(M_OFF,NULL) == 1); /* Keep pixel fixtures cursor-free. */
-    ptos_write(1,pass,sizeof(pass)-1);
+    write(1,pass,sizeof(pass)-1);
     return 0;
 }
 
@@ -156,7 +157,7 @@ static int control_checks(void)
     while (appl_read(-1,16,message) == 1) { }
     for (stage = 0; stage < 7; stage++) {
         ready[22] = '0'+stage;
-        ptos_write(1,ready,sizeof(ready)-1);
+        write(1,ready,sizeof(ready)-1);
         if (stage == 3 || stage == 5) {
             static const char poll_pass[] = "x32 GEM mover poll: PASS\r\n";
             static const char size_poll[] = "x32 GEM sizer poll: PASS\r\n";
@@ -166,8 +167,8 @@ static int control_checks(void)
             VERIFY(appl_write(aes_global.ap_id,16,queued) == 1);
             VERIFY(appl_read(-1,16,message) == 1 && message[0] == 0x4712);
             VERIFY(appl_read(-1,16,message) == 0);
-            if (stage == 5) ptos_write(1,size_poll,sizeof(size_poll)-1);
-            else ptos_write(1,poll_pass,sizeof(poll_pass)-1);
+            if (stage == 5) write(1,size_poll,sizeof(size_poll)-1);
+            else write(1,poll_pass,sizeof(poll_pass)-1);
         }
         for (;;) {
             if (stage == 4 || stage == 6) {
@@ -190,7 +191,7 @@ static int control_checks(void)
             NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER);
     }
     VERIFY(wind_close(id) == 1 && wind_delete(id) == 1);
-    ptos_write(1,pass,sizeof(pass)-1);
+    write(1,pass,sizeof(pass)-1);
     return 0;
 }
 
@@ -210,7 +211,7 @@ static int arrow_checks(void)
     while (appl_read(-1,16,message) == 1) { }
     for (stage = 0; stage < 4; stage++) {
         ready[14] = held[14] = outside[14] = '0'+stage;
-        ptos_write(1,ready,sizeof(ready)-1);
+        write(1,ready,sizeof(ready)-1);
         count = 0;
         for (;;) {
             if (stage == 1) {
@@ -223,11 +224,11 @@ static int arrow_checks(void)
             VERIFY(message[0] == WM_ARROWED && message[3] == id && message[4] == actions[stage]);
             VERIFY(!message[1] && !message[2] && !message[5] && !message[6] && !message[7]);
             count++;
-            if (count == 3) ptos_write(1,held,sizeof(held)-1);
+            if (count == 3) write(1,held,sizeof(held)-1);
             VERIFY(graf_mkstate(&x,&y,&buttons,NULL) == 1);
             if (count >= 3 && x >= 280 && y >= 220 && (buttons & 1)) break;
         }
-        ptos_write(1,outside,sizeof(outside)-1);
+        write(1,outside,sizeof(outside)-1);
         do {
             VERIFY(evnt_timer(0) == 1 && graf_mkstate(NULL,NULL,&buttons,NULL) == 1);
         } while (buttons & 1);
@@ -237,7 +238,7 @@ static int arrow_checks(void)
         VERIFY(wind_get(id,WF_CURRXYWH,&x,&y,&w,&h) == 1 && x == 20 && y == 30 && w == 200 && h == 160);
     }
     VERIFY(wind_close(id) == 1 && wind_delete(id) == 1);
-    ptos_write(1,pass,sizeof(pass)-1);
+    write(1,pass,sizeof(pass)-1);
     return 0;
 }
 
@@ -257,13 +258,13 @@ static int slider_checks(void)
     while (appl_read(-1,16,message) == 1) { }
     for (stage = 0; stage < 8; stage++) {
         ready[15] = held[15] = outside[15] = '0'+stage;
-        ptos_write(1,ready,sizeof(ready)-1);
+        write(1,ready,sizeof(ready)-1);
         if (stage >= 6) {
             do { VERIFY(evnt_timer(0) == 1 && graf_mkstate(NULL,NULL,&buttons,NULL) == 1); } while (!(buttons & 1));
             VERIFY(appl_write(aes_global.ap_id,16,queued) == 1);
             VERIFY(appl_read(-1,16,message) == 1 && message[0] == 0x4713);
             VERIFY(appl_read(-1,16,message) == 0);
-            ptos_write(1,held,sizeof(held)-1);
+            write(1,held,sizeof(held)-1);
         }
         count = 0;
         for (;;) {
@@ -281,11 +282,11 @@ static int slider_checks(void)
                 break;
             }
             VERIFY(message[0] == WM_ARROWED && message[4] == actions[stage]);
-            if (++count == 3) ptos_write(1,held,sizeof(held)-1);
+            if (++count == 3) write(1,held,sizeof(held)-1);
             VERIFY(graf_mkstate(&x,&y,&buttons,NULL) == 1);
             if (count >= 3 && x >= 280 && y >= 220 && (buttons & 1)) break;
         }
-        if (stage < 4) ptos_write(1,outside,sizeof(outside)-1);
+        if (stage < 4) write(1,outside,sizeof(outside)-1);
         do { VERIFY(evnt_timer(0) == 1 && graf_mkstate(NULL,NULL,&buttons,NULL) == 1); } while (buttons & 1);
         while (appl_read(-1,16,message) == 1) VERIFY(stage < 4 && message[0] == WM_ARROWED && message[4] == actions[stage]);
         VERIFY(evnt_multi(MU_MESAG|MU_BUTTON|MU_TIMER,1,1,1,
@@ -295,7 +296,7 @@ static int slider_checks(void)
         VERIFY(wind_get(id,WF_CURRXYWH,&x,&y,&w,&h) == 1 && x == 20 && y == 30 && w == 200 && h == 160);
     }
     VERIFY(wind_close(id) == 1 && wind_delete(id) == 1);
-    ptos_write(1,pass,sizeof(pass)-1);
+    write(1,pass,sizeof(pass)-1);
     return 0;
 }
 
@@ -474,7 +475,7 @@ static int demo(WORD width, WORD height)
 
     {
         static const char ready[] = "x32 GEM object screenshot: READY\r\n";
-        ptos_write(1,ready,sizeof(ready)-1);
+        write(1,ready,sizeof(ready)-1);
     }
     /* Keep the serial test marker out of the visual framebuffer. */
     VERIFY(objc_draw(scene,0,0,0,height-32,width,32) == 1);
@@ -540,7 +541,7 @@ int main(int argc, char **argv, char **envp)
         VERIFY(objc_draw(&box,0,0,0,0,100,100) == 0 && appl_exit() == 1);
         {
             static const char marker[] = "x32 GEM object drawing: unavailable\r\n";
-            ptos_write(1,marker,sizeof(marker)-1);
+            write(1,marker,sizeof(marker)-1);
         }
         return 0;
     }
@@ -603,7 +604,7 @@ int main(int argc, char **argv, char **envp)
         status = gem_box_animation_checks(graf_handle(NULL,NULL,NULL,NULL)); if (status) return status;
         {
             static const char pass[] = "x32 GEM box animations: PASS\r\n";
-            ptos_write(1,pass,sizeof(pass)-1);
+            write(1,pass,sizeof(pass)-1);
         }
         status = gem_tracking_checks(); if (status) return status;
         status = idle_click_check(); if (status) return status;
@@ -616,12 +617,12 @@ int main(int argc, char **argv, char **envp)
         VERIFY(overlay_window > 0 && wind_set_str(overlay_window,WF_NAME,"Behind overlays") == 1);
         VERIFY(wind_open(overlay_window,width/2-100,height/2-30,240,140) == 1);
         status = gem_form_interactive(); if (status) return status;
-        ptos_write(1,pass,sizeof(pass)-1);
+        write(1,pass,sizeof(pass)-1);
         status = gem_selector_checks(handle); if (status) return status;
         status = gem_popup_checks(handle); if (status) return status;
         {
             static const char popup_pass[] = "x32 GEM popup menus: PASS\r\n";
-            ptos_write(1,popup_pass,sizeof(popup_pass)-1);
+            write(1,popup_pass,sizeof(popup_pass)-1);
             {
                 short queued = wind_create(0,0,19,200,120);
                 short message[8], mx, my, buttons, keys, key, clicks;
@@ -642,7 +643,7 @@ int main(int argc, char **argv, char **envp)
             {
                 static const char menu_pass[] = "x32 GEM menu bar: PASS\r\n";
                 VERIFY(wind_close(overlay_window) == 1 && wind_delete(overlay_window) == 1);
-                ptos_write(1,menu_pass,sizeof(menu_pass)-1);
+                write(1,menu_pass,sizeof(menu_pass)-1);
                 {
                     short window = wind_create(0,20,100,100,80);
                     VERIFY(window > 0 && wind_open(window,20,100,100,80) == 1);
@@ -665,7 +666,7 @@ int main(int argc, char **argv, char **envp)
                     VERIFY(wind_close(window) == 1 && wind_delete(window) == 1);
                     {
                         static const char handoff[] = "x32 GEM menu handoff: PASS\r\n";
-                        ptos_write(1,handoff,sizeof(handoff)-1);
+                        write(1,handoff,sizeof(handoff)-1);
                     }
                 }
             }
@@ -692,7 +693,7 @@ int main(int argc, char **argv, char **envp)
     tail[1] = 'f';
     {
         static const char marker[] = "x32 GEM resource loading: PASS\r\n";
-        ptos_write(1,marker,sizeof(marker)-1);
+        write(1,marker,sizeof(marker)-1);
     }
     status = gem_form_checks(1); if (status) return status;
     status = gem_button_checks(1); if (status) return status;
@@ -703,17 +704,17 @@ int main(int argc, char **argv, char **envp)
     status = gem_colour_resource_checks(handle); if (status) return status;
     {
         static const char marker[] = "x32 GEM colour icons: PASS\r\n";
-        ptos_write(1,marker,sizeof(marker)-1);
+        write(1,marker,sizeof(marker)-1);
     }
     status = gem_menu_checks(handle); if (status) return status;
     {
         static const char marker[] = "x32 GEM menu items: PASS\r\n";
-        ptos_write(1,marker,sizeof(marker)-1);
+        write(1,marker,sizeof(marker)-1);
     }
     status = gem_3d_checks(handle); if (status) return status;
     {
         static const char marker[] = "x32 GEM 3D objects: PASS\r\n";
-        ptos_write(1,marker,sizeof(marker)-1);
+        write(1,marker,sizeof(marker)-1);
     }
     status = gem_mono_checks(handle); if (status) return status;
     status = geometry_checks(handle); if (status) return status;
@@ -786,7 +787,7 @@ int main(int argc, char **argv, char **envp)
     VERIFY(wind_update(END_UPDATE) == 1 && gem_probe_close(handle) == 0 && appl_exit() == 1);
     {
         static const char marker[] = "x32 GEM object drawing: PASS\r\n";
-        ptos_write(1,marker,sizeof(marker)-1);
+        write(1,marker,sizeof(marker)-1);
     }
     return 0;
 }

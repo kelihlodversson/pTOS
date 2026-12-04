@@ -133,7 +133,7 @@
 #include "biosbind.h"
 #include "string.h"
 #include "kprint.h"
-#include "fatfs.h"
+#include "xfs_namespace.h"
 #include "kproc.h"
 #include "bdosstub.h"
 #include "vfs_path.h"
@@ -144,19 +144,13 @@
 #include "ksched.h"
 #endif
 #endif
-#if CONF_WITH_XFS
 #include "xfs_namespace.h"
-#endif
 
 /*
  * forward prototypes
  */
 char *packit(char *s, char *d);
 DND *makdnd(DND *p, FCB *b);
-#if !CONF_WITH_XFS
-static DND *dcrack(PD *process, const char **np);
-static int getpath(const char *p, char *d, int dirspec);
-#endif
 static BOOL match(char *s1, char *s2);
 void makbuf(FCB *f, DTAINFO *dt);      /* exposed via fs_internal.h for fs/fatfs.c */
 DND *getdnd(char *n, DND *d);
@@ -183,11 +177,7 @@ static LONG freed_dnds, freed_ofds; /* count of DNDs & OFDs made available */
  */
 long xmkdir(char *s)
 {
-#if CONF_WITH_XFS
     return xfs_do_mkdir(s);
-#else
-    return fat_mkdir_path(s);
-#endif
 }
 
 
@@ -203,11 +193,7 @@ long xmkdir(char *s)
  */
 long xrmdir(char *p)
 {
-#if CONF_WITH_XFS
     return xfs_do_rmdir(p);
-#else
-    return fat_rmdir_path(p);
-#endif
 }
 
 /*
@@ -222,11 +208,7 @@ long xrmdir(char *p)
  */
 long xchmod(char *p, WORD wrt, UBYTE mod)
 {
-#if CONF_WITH_XFS
     return xfs_do_chmod(p, wrt, mod);
-#else
-    return fat_chmod_path(p, wrt, mod);
-#endif
 }
 
 
@@ -286,19 +268,6 @@ LONG fs_fat_first_in_directory(DND *dn, const char *name, WORD att, DTAINFO *add
     return E_OK;
 }
 
-#if !CONF_WITH_XFS
-long ixsfirst(char *name, WORD att, DTAINFO *addr)
-{
-    const char *tail;
-    DND *dn = findit(name, &tail, 0);
-
-    if (DND_IS_ERRCODE(dn))
-        return (long)dn;
-    if (!dn)
-        return EPTHNF;
-    return fs_fat_first_in_directory(dn, tail, att, addr);
-}
-#endif
 
 /*
  * ixsnest
@@ -420,7 +389,6 @@ long xgsdtof(DOSTIME *buf, WORD h, WORD wrt)
         return error;
     if (handle.bios)
         return EIHNDL;
-#if CONF_WITH_XFS
     if (handle.slot->f_xfs)
     {
         UWORD time, date;   /* DOSTIME is packed */
@@ -438,7 +406,6 @@ long xgsdtof(DOSTIME *buf, WORD h, WORD wrt)
         }
         return rc;
     }
-#endif
     dfd = handle.slot->f_ofd->o_dfd;
 
     if (wrt)
@@ -473,11 +440,7 @@ long xgsdtof(DOSTIME *buf, WORD h, WORD wrt)
 long xrename(WORD n, char *p1, char *p2)
 {
     (void)n;
-#if CONF_WITH_XFS
     return xfs_do_rename(p1, p2);
-#else
-    return fat_rename_path(p1, p2);
-#endif
 }
 
 
@@ -493,21 +456,13 @@ long xrename(WORD n, char *p1, char *p2)
 #if CONF_WITH_CUIS || CONF_WITH_MULTITHREADING
 LONG fs_set_process_directory(char *path, PD *process)
 {
-#if CONF_WITH_XFS
     return DISK_CALL(xfs_set_process_directory(path, process));
-#else
-    return DISK_CALL(fat_set_process_directory(path, process));
-#endif
 }
 #endif
 
 long xchdir(char *p)
 {
-#if CONF_WITH_XFS
     return xfs_do_chdir(p);
-#else
-    return fat_chdir_path(p);
-#endif
 }
 
 
@@ -585,11 +540,7 @@ void decr_curdir_usage(int n)
  */
 long xgetdir(char *buf, WORD drv)
 {
-#if CONF_WITH_XFS
     return xfs_do_getdir(buf, drv);
-#else
-    return fat_getdir_path(buf, drv);
-#endif
 }
 
 
@@ -698,115 +649,6 @@ BOOL dopath(DND *p, char *buf, int size)
 }
 
 
-#if !CONF_WITH_XFS
-/*
- *  negone - for use as parameter
- */
-static const long negone = { -1L };
-
-
-/*
- *  findit - find a file/dir entry
- *      M01.01.SCC.FS.07        (routine replaced for this fix)
- */
-/*  name: name of file/dir
- * dflag: T: name is for a directory
- */
-DND *fat_find_at(PD *process, const char *name, const char **sp, int dflag)
-{
-    DND *p;
-    const char *n;
-    DND *pp, *newp;
-    int i;
-    char s[11];
-    LONG rc = vfs_path_check(name);
-
-    if (rc < 0)
-        return (DND *)(intptr_t)rc;
-
-    /* crack directory and drive */
-
-    n = name;
-    KDEBUG(("findit(%s)\n",n));
-
-    p = dcrack(process, &n);
-    if (DND_IS_ERRCODE(p))
-        return p;
-
-    /*
-     *  Force scan() to read from the beginning of the directory again,
-     *  since we have gone to a scheme of keeping fewer DNDs in memory.
-     */
-    do
-    {
-        if (!(i = getpath(n,s,dflag)))
-            break;
-
-        if (i < 0)
-        {       /*  path is '.' or '..'  */
-
-            if (i == -2 && p->d_parent)
-                p = p->d_parent;
-
-            i = -i;             /*  num chars is 1 or 2  */
-            goto scanxt;
-        }
-
-        /*
-         *  go down a level in the path...
-         *     save a pointer to the current DND, which will
-         *     become the parent, and get the node on the left,
-         *     which is the first child.
-         */
-        pp = p;                 /*  save ptr to parent dnd      */
-
-        if (!(newp = p->d_left))
-        {                               /*  [1] [see below]     */
-                                        /*  make sure children  */
-            newp = dirscan(p,n);        /*  are logged in       */
-        }
-
-        if (!(p = newp))        /*  If no children, exit loop */
-            break;
-
-        /*
-         *  check all subdirectories at this level.  if we run out
-         *     of siblings in the DND list (p->d_right == NULL), then
-         *     we should rescan the whole directory and make sure they
-         *     are all logged in.
-         */
-        while(p && (strncasecmp(s,p->d_name,11) != 0))
-        {
-            newp = p->d_right;          /*  next sibling        */
-
-            if (newp == NULL)           /* if no more siblings  */
-            {
-                p = 0;
-                if (pp)
-                    p = dirscan(pp,n);
-            }
-            else
-                p = newp;
-        }
-
-    scanxt:
-        n = vfs_skip_separators(n + i);
-    } while (p && i);
-
-    /* p = 0 ==> not found
-     i = 0 ==> found at p (dnd entry)
-     n = points at filename */
-
-    *sp = n;
-
-    return p;
-}
-
-DND *findit(char *name, const char **sp, int dflag)
-{
-    return fat_find_at(run, name, sp, dflag);
-}
-#endif
 /*
  * [1]  The first call to dirscan is if there are no children logged in.
  *      However, we need to call dirscan if children are logged in and we still
@@ -1002,74 +844,6 @@ DND *makdnd(DND *p, FCB *b)
  *  returns
  *      ptr to DND for 1st element in path, or error
  */
-#if !CONF_WITH_XFS
-static DND *dcrack(PD *process, const char **np)
-{
-    WORD drive = vfs_path_drive(PD_CURDRV(process), np);
-    LONG rc = ckdrv(drive, TRUE);
-    DND *directory = NULL;
-
-    if (rc < 0)
-        return (DND *)(intptr_t)rc;
-    if (vfs_separator(**np))
-        *np = vfs_skip_separators(*np);
-    else {
-        unsigned slot = PD_CURDIR(process)[drive];
-
-        if (slot < NCURDIR)
-            directory = dirtbl[slot].dnd;
-    }
-    return directory ? directory : drvtbl[drive]->m_dtl;
-}
-
-
-/*
- *  getpath - get a path element
- *      The buffer pointed to by 'd' must be at least the size of the file
- *      spec buffer in a directory entry (including file type), and will
- *      be filled with the directory style format of the path element if
- *      no error has occurred.
- *
- *  returns
- *      -1 if '.'
- *      -2 if '..'
- *       0 if p => name of a file (no trailing SLASH or !dirspec)
- *      >0 (nbr of chars in path element (up to SLASH)) && buffer 'd' filled.
- *
- */
-
-/* p: start of path element to crack
- * d: ptr to destination buffer
- * dirspec: true = no file name, just dir path
- */
-static int getpath(const char *p, char *d, int dirspec)
-{
-    const char *end = vfs_component_end(p);
-    int i = end - p;
-
-    /*
-     *  If the string we have just scanned over is a directory name, it
-     *  will either be terminated by a SLASH, or 'dirspec' will be set
-     *  indicating that we are dealing with a directory path only
-     *  (no file name at the end).
-     */
-
-    if (*end || dirspec)
-    {       /*  directory name  */
-        if (i == 1 && p[0] == '.')
-            return -1;
-        if (i == 2 && p[0] == '.' && p[1] == '.')
-            return -2;
-
-        if (i)                      /*  if not null path el */
-            builds(p,d);            /*  d => dir style fn   */
-
-        return i;                   /*  return nbr chars    */
-    }
-
-    return 0;               /*  if string is a file name    */
-}
-#endif
 
 
 /*

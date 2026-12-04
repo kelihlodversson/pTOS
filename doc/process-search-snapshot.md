@@ -6,8 +6,12 @@ child can continue and close independently. Providers that cannot duplicate a
 live iterator fail preparation. Rollback and media retirement close each
 acquired handle once.
 
-GEMDOS DTA selection, wildcard filters and the association between each DTA
-and directory handle live in userspace. A private fork inherits these bytes at
+GEMDOS wildcard searches store an opaque userspace reference in the DTA's
+21 reserved bytes. Copying the DTA with `memcpy` gives the copy the same
+next entry. `Fsnext` advances the shared search and writes the result to
+the selected buffer. Starting a new search at the original DTA, eviction,
+or exhaustion invalidates the old reference in every copy (`ENMFIL`).
+The search table owns the underlying directory fd. A private fork inherits these bytes at
 their original logical addresses. OrthoTOS translates raw m68k PRG traps using
 the loaded program's explicit basepage and libcmpt.so. Native source bindings
 on m68k, ARM and x32 use the same userspace implementation.

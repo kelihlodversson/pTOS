@@ -56,7 +56,7 @@ case $config in
         # The shared desktop links against the loader and the libraries, and
         # the kernel has no AES of its own (the external libaes desktop).
         readelf -l emudesk.prg | grep '/GEMSYS/LIB/X32/LD.SO'
-        readelf -d emudesk.prg | grep 'libptos.so'
+        readelf -d emudesk.prg | grep '\[libc\.so\]'
         readelf -d emudesk.prg | grep 'libaes.so'
         nm emutos.efi > obj/desktop-kernel.symbols
         grep -q ' T cuis_service$' obj/desktop-kernel.symbols
@@ -66,7 +66,7 @@ case $config in
         fi
 
         readelf -l cli/emucon.tos | grep '/GEMSYS/LIB/X32/LD.SO'
-        readelf -d cli/emucon.tos | grep 'libptos.so'
+        readelf -d cli/emucon.tos | grep '\[libc\.so\]'
         rc=0
         rm -rf obj/x32-desktop-runtime obj/x32-desktop-shutdown
         python3 tests/x32_desktop/run.py --output obj/x32-desktop-runtime || rc=$?

@@ -429,6 +429,8 @@ static long clone_request(uint64_t address, uint64_t size)
 #if CONF_WITH_PROCESS_FILES
         if (args.flags & CLONE_COPY_ALL_HANDLES)
             policy.resources |= (args.flags & CLONE_PRIVATE_PID) ? PROC_CLONE_COPY_FILES : PROC_CLONE_COPY_DESCRIPTORS;
+        if (args.flags & CLONE_CLOSE_ON_EXEC)
+            policy.resources |= PROC_CLONE_CLOSE_ON_EXEC;
 #endif
 #if CONF_WITH_PROCESS_FILES_TEST
         if (files_test) policy.resources|=PROC_CLONE_COPY_FILES;

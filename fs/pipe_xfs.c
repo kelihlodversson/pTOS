@@ -279,7 +279,7 @@ static long _cdecl pipe_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG 
     }
 }
 
-static DEVDRV pipe_device = {
+static const DEVDRV pipe_device = {
     .write = pipe_write,
     .read = pipe_read,
     .lseek = pipe_seek,
@@ -305,7 +305,8 @@ static XFS_FILE *pipe_endpoint(PIPE *pipe, UWORD mode)
         file->fp.links = 1;
         file->fp.flags = mode;
         file->fp.devinfo = (long)(uintptr_t)pipe;
-        file->fp.dev = &pipe_device;
+        /* FILEPTR has a historical non-const pointer to its callback table. */
+        file->fp.dev = (DEVDRV *)&pipe_device;
         file->extensions = &pipe_extensions;
     }
     return file;

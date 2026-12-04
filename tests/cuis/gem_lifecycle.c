@@ -1,6 +1,7 @@
 /* Standard GEM-only discovery, activation, prepare/abort/refusal/completion. */
 #include <gem.h>
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "gem_lifecycle.h"
 #include "gem_process.h"
 #define VERIFY(c) do { if (!(c)) { report(__LINE__); return 0x6800 | __LINE__; } } while (0)
@@ -11,7 +12,7 @@ static void report(unsigned line)
     do { reverse[n++] = '0'+line%10; line /= 10; } while (line);
     while (n) text[used++] = reverse[--n];
     text[used++] = '\r'; text[used++] = '\n';
-    ptos_write(2,text,used);
+    write(2,text,used);
 }
 static short launch(char role, int acc)
 {
@@ -163,7 +164,7 @@ int gem_lifecycle_checks(void)
     VERIFY(raise_application(a[3],a[5]) && stop(app));
     {
         static const char pass[] = "x32 GEM discovery/control/shutdown: PASS\r\n";
-        ptos_write(1,pass,sizeof(pass)-1);
+        write(1,pass,sizeof(pass)-1);
     }
     return 0;
 }

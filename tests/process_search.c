@@ -1,4 +1,4 @@
-/* Actual PROCESS snapshot, trusted DTA cache and XFS iterator owners.
+/* Actual PROCESS descriptors and directory-fd fork snapshots.
  * Only the disk provider and absent MMU/CPU are modeled. */
 #define PROCESS_SEARCH_FIXTURE
 #define USE_PRODUCTION_XFS_IO
@@ -25,10 +25,16 @@ LONG drvbits = 1L << 2; /* fixture disk C: */
 static FILESYS search_driver;
 static struct ptos_xfs_mount search_mount;
 const struct ptos_xfs_mount *mint_fat_mount(void) { return &search_mount; }
-static LONG media_status;
-LONG mint_fat_check(const fcookie *cookie) { CHECK(cookie->fs); return media_status; }
+static unsigned acquired, retired_cookies;
+LONG fs_media_changed(WORD drive)
+{
+    retired_cookies = acquired;
+    xfs_invalidate_fat_drive(drive);
+    return E_CHNG;
+}
+LONG mint_fat_check(const fcookie *cookie) { CHECK(cookie->fs); return cookie->index <= retired_cookies ? E_CHNG : E_OK; }
 
-static unsigned acquired, consumed, iterator_acquired, iterator_consumed;
+static unsigned consumed, iterator_acquired, iterator_consumed;
 static BOOL cookie_live[4096];
 static struct { BOOL live;LONG offset; } positions[64];
 static unsigned callback,clone_calls;
@@ -112,7 +118,7 @@ static long _cdecl directory_read(DIR *dir, char *name, int cap, fcookie *entry)
 
     CHECK(directory_valid(dir));
     offset = positions[dir->index].offset++;
-    if(callback==8) { callback=0; xfs_invalidate_fat_drive(dir->fc.dev); }
+    if(callback==8) { callback=0; fs_media_changed(dir->fc.dev); }
     if(offset>=3) return ENMFIL;
     strlcpy(name, offset == 0 ? "A.TXT" : offset == 1 ? "B.TXT" : "C.TXT", cap);
     *entry = (fcookie){ &search_driver, dir->fc.dev, 1, 0 };
@@ -127,7 +133,7 @@ static long _cdecl directory_clone(DIR *out, const DIR *source)
     if(callback==7) { callback=0;kproc_destroy(&child); }
     if(callback==3 && clone_calls%2==0) return ENSMEM;
     if(callback==4) { callback=0;errcode=E_CHNG;errdrv=2;rwerr=E_CHNG;longjmp(errbuf,1); }
-    if(callback==9) { callback=0; xfs_invalidate_fat_drive(source->fc.dev); }
+    if(callback==9) { callback=0; fs_media_changed(source->fc.dev); }
     out->index = new_position(offset);
     return out->index ? E_OK : ENHNDL;
 }
@@ -173,18 +179,25 @@ static void setup(void)
 }
 static void finish(void)
 {
+    unsigned i;
     kproc_files_snapshot_end(&attempt);callback=0;
     kproc_destroy(&caller);kproc_destroy(&child);
     CHECK(!kproc_list && !retired_processes && allocations==frees);
-    CHECK(!xfs_searches && !search_capacity && !search_count);
+    for (i = 0; i < OPNFILES; i++)
+        CHECK(!sft[i].f_own);
     CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
 }
-static LONG verify_name(void *expected, const char *name, WORD bytes, const XATTR *attr,
-                        LONG status)
+static LONG verify_name(void *expected, const UBYTE *record, LONG bytes)
 {
-    CHECK(bytes == (WORD)strlen(expected) + 1 && !strcmp(name, expected));
-    if (attr)
-        CHECK(status == E_OK && attr->mode == XFS_IFREG);
+    struct ptos_dirent h;
+    struct ptos_dirstat st;
+    memcpy(&h, record, sizeof(h));
+    CHECK(h.reclen == (ULONG)bytes && h.namelen == strlen(expected));
+    CHECK(!strcmp((const char *)record + sizeof(h), expected));
+    if (h.stat_offset) {
+        memcpy(&st, record + h.stat_offset, sizeof(st));
+        CHECK(st.status == E_OK && st.mode == XFS_IFREG);
+    }
     return E_OK;
 }
 
@@ -195,11 +208,11 @@ static void test_directory_handle_fork(void)
 
     for (order = 0; order < 2; order++) {
         setup();
-        handle = xfs_do_opendir("C:/", TOS_SEARCH);
+        handle = xfs_do_open("C:/", FO_DIRECTORY | FO_SHORTNAME);
         CHECK(handle > 0);
-        CHECK(xfs_do_readdir(handle, 2, verify_name, "A.TXT", FALSE) == ERANGE);
+        CHECK(xfs_read_kernel_entry(handle, 2, verify_name, "A.TXT") == ERANGE);
         run = &child;
-        CHECK(xfs_do_closedir(handle) == EIHNDL);
+        CHECK(xclose(handle) == EIHNDL);
         run = &caller;
         CHECK(kproc_files_snapshot_begin(parent_owner, &attempt) == E_OK);
         CHECK(kproc_files_snapshot_prepare(attempt, child_owner, PROCESS_FILES_ALL) == E_OK);
@@ -207,16 +220,16 @@ static void test_directory_handle_fork(void)
         kproc_files_snapshot_commit(attempt, child_owner);
         kproc_files_snapshot_end(&attempt);
         run = order ? &child : &caller;
-        CHECK(xfs_do_readdir(handle, 14, verify_name, "A.TXT", TRUE) == E_OK);
-        CHECK(xfs_do_readdir(handle, 14, verify_name, "B.TXT", FALSE) == E_OK);
+        CHECK(xfs_read_kernel_entry(handle, 14, verify_name, "A.TXT") == E_OK);
+        CHECK(xfs_read_kernel_entry(handle, 14, verify_name, "B.TXT") == E_OK);
         kproc_destroy(run);
         run = order ? &caller : &child;
-        CHECK(xfs_do_readdir(handle, 14, verify_name, "A.TXT", FALSE) == E_OK);
-        CHECK(xfs_do_readdir(handle, 14, verify_name, "B.TXT", TRUE) == E_OK);
+        CHECK(xfs_read_kernel_entry(handle, 14, verify_name, "A.TXT") == E_OK);
+        CHECK(xfs_read_kernel_entry(handle, 14, verify_name, "B.TXT") == E_OK);
         close_failure = TRUE;
-        CHECK(xfs_do_closedir(handle) == EWRITF);
+        CHECK(xclose(handle) == EWRITF);
         close_failure = FALSE;
-        CHECK(xfs_do_closedir(handle) == EIHNDL);
+        CHECK(xclose(handle) == EIHNDL);
         finish();
     }
     puts("PROCESS fork with a pending directory entry, independent continuation and consuming close: PASS");
@@ -226,32 +239,32 @@ static void test_directory_media_change(void)
 {
     LONG handle;
     unsigned scenario;
+    FS_HANDLE file;
 
     for (scenario=0; scenario<3; scenario++) {
         setup();
-        handle=xfs_do_opendir("C:/",TOS_SEARCH);
+        handle=xfs_do_open("C:/", FO_DIRECTORY | FO_SHORTNAME);
         CHECK(handle>0);
         if (scenario==0) {
             /* The callback returns an entry from the removed disk. */
             callback=8;
-            CHECK(xfs_do_readdir(handle,14,verify_name,"undeliverable",TRUE)==EIHNDL);
+            CHECK(xfs_read_kernel_entry(handle, 14, verify_name, "undeliverable")==E_CHNG);
             CHECK(!callback);
         } else if (scenario==1) {
-            CHECK(xfs_do_readdir(handle,2,verify_name,"A.TXT",FALSE)==ERANGE);
-            media_status=E_CHNG;
-            CHECK(xfs_do_readdir(handle,14,verify_name,"undeliverable",FALSE)==EIHNDL);
-            media_status=E_OK;
+            CHECK(xfs_read_kernel_entry(handle, 2, verify_name, "A.TXT")==ERANGE);
+            fs_media_changed(2);
+            CHECK(xfs_read_kernel_entry(handle, 14, verify_name, "undeliverable")==E_CHNG);
         } else {
             callback=9;
             CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
-            CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==EACCDN);
+            CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==E_CHNG);
             CHECK(!callback);
             kproc_files_snapshot_end(&attempt);
         }
-        CHECK(xfs_do_readdir(handle,14,verify_name,"undeliverable",FALSE)==EIHNDL);
-        CHECK(xfs_do_rewinddir(handle)==EIHNDL);
-        CHECK(xfs_do_closedir(handle)==E_OK);
-        CHECK(xfs_do_closedir(handle)==EIHNDL);
+        CHECK(xfs_read_kernel_entry(handle, 14, verify_name, "undeliverable")==E_CHNG);
+        CHECK(fs_handle_lookup(handle, &file) == E_OK && xfs_handle_seek(&file, 0, 0) == E_CHNG);
+        CHECK(xclose(handle)==E_OK);
+        CHECK(xclose(handle)==EIHNDL);
         finish();
     }
     puts("Removal during directory read, pending delivery and fork preserves a single consuming close: PASS");
@@ -263,20 +276,14 @@ static void test_directory_handle_growth(void)
     unsigned i;
     setup();
     for (i = 0; i < ARRAY_SIZE(handles); i++) {
-        handles[i] = xfs_do_opendir("C:/", TOS_SEARCH);
-#if CONF_XFS_MAX_SEARCHES
-        if (i == CONF_XFS_MAX_SEARCHES) {
-            CHECK(handles[i] == ENHNDL);
-            break;
-        }
-#endif
+        handles[i] = xfs_do_open("C:/", FO_DIRECTORY | FO_SHORTNAME);
         CHECK(handles[i] > 0);
     }
     while (i) {
         i--;
-        CHECK(xfs_do_readdir(handles[i], 14, verify_name, "A.TXT", FALSE) == E_OK);
-        CHECK(xfs_do_closedir(handles[i]) == E_OK);
-        CHECK(xfs_do_closedir(handles[i]) == EIHNDL);
+        CHECK(xfs_read_kernel_entry(handles[i], 14, verify_name, "A.TXT") == E_OK);
+        CHECK(xclose(handles[i]) == E_OK);
+        CHECK(xclose(handles[i]) == EIHNDL);
     }
     finish();
 }
@@ -291,8 +298,8 @@ int main(void)
     for(mode=0;mode<5;mode++) {
         LONG error;
         setup();
-        CHECK(xfs_do_opendir("C:/",TOS_SEARCH)>0);
-        CHECK(xfs_do_opendir("C:/",TOS_SEARCH)>0);
+        CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_SHORTNAME)>0);
+        CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_SHORTNAME)>0);
         if(mode==0) search_extensions.clone_dir=NULL;
         if(mode==3) clone_calls=0;
         CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
@@ -304,7 +311,7 @@ int main(void)
     }
     puts("Unsupported iterator, reentrant abort, source retirement, partial provider failure and disk-error rollback preserve exact baselines: PASS");
     setup();
-    CHECK(xfs_do_opendir("C:/", TOS_SEARCH)>0);
+    CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_SHORTNAME)>0);
     CHECK(kproc_files_snapshot_begin(parent_owner,&attempt)==E_OK);
     fail_allocate=TRUE;
     CHECK(kproc_files_snapshot_prepare(attempt,child_owner,PROCESS_FILES_ALL)==ENSMEM);

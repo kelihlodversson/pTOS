@@ -56,9 +56,6 @@
 #include "kproc_image_policy.h"
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#if !CONF_WITH_XFS
-#include "fat_directory.h"
-#endif
 #endif
 #if CONF_WITH_LEGACY_ELF_ARGS
 #include "argv_legacy.h"
@@ -545,6 +542,7 @@ LONG kproc_set_unimpl(ULONG trap, VADDR handler)
     kowner_leave(&guard);
     return previous;
 }
+
 
 VADDR kproc_unimpl_handler(UWORD trap)
 {
@@ -4035,125 +4033,14 @@ BOOL kproc_prepare_user(PD *pd, PD *parent)
 }
 
 #if CONF_WITH_PROCESS_FILES
-struct kproc_search_snapshot {
-    KPROC *source,*target; /* borrowed from the enclosing PROCESS snapshot */
-    UQUAD ticket;
-    WORD provider_count;
-    BOOL committed,revoked;
-#if !CONF_WITH_XFS
-    FAT_OPEN_DIRECTORY *directories;
-#endif
-};
-void kproc_search_retire(KPROC *process)
-{
-    if (!process) return;
-#if CONF_WITH_XFS
-    xfs_search_close(process);
-#else
-    fat_dir_drop_list(&process->files.directories);
-#endif
-}
-#if CONF_WITH_XFS
-static LONG search_prepare_guard(KPROC *source,KPROC *target,UQUAD ticket,
-                                WORD *prepared)
-{
-    DISK_ERROR disk={0};
-    return DISK_CALL_ERROR(xfs_search_snapshot_prepare(source,target,ticket,prepared),&disk);
-}
-#endif
-LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,KPROC_SEARCH_SNAPSHOT **out)
-{
-    KPROC_SEARCH_SNAPSHOT *draft;
-#if CONF_WITH_XFS
-    LONG error;
-#endif
-    if(!out || *out || !source || !target || !ticket || !kproc_live_pd(source) || !kproc_live_pd(target)) return EACCDN;
-    draft=kalloc(sizeof(*draft));if(!draft) return ENSMEM;
-    memset(draft,0,sizeof(*draft));draft->source=source;draft->target=target;draft->ticket=ticket;
-    *out=draft;
-#if CONF_WITH_XFS
-    error=search_prepare_guard(source,target,ticket,&draft->provider_count);
-    if(error) return error;
-#else
-    {
-        const FAT_OPEN_DIRECTORY *original;
-        for (original = source->files.directories; original; original = original->next) {
-            FAT_OPEN_DIRECTORY *entry;
-            if (original->directory && original->directory->d_cookie_refs == UINT32_MAX)
-                return ENSMEM;
-            entry = fat_dir_allocate();
-            if (!entry)
-                return ENSMEM;
-            /* The direct cursor contains only the native FAT search position
-             * and the last result. The child takes its own directory hold. */
-            *entry = *original;
-            if (entry->directory)
-                entry->directory->d_cookie_refs++;
-            entry->owner = kproc_live_pd(target);
-            entry->next = draft->directories;
-            draft->directories = entry;
-        }
-    }
-#endif
-    return kproc_search_snapshot_valid(draft)?E_OK:EACCDN;
-}
-BOOL kproc_search_snapshot_valid(const KPROC_SEARCH_SNAPSHOT *draft)
-{
-    if(!draft || draft->committed || draft->revoked || !kproc_live_pd(draft->source) || !kproc_live_pd(draft->target)) return FALSE;
-#if CONF_WITH_XFS
-    if(!xfs_search_snapshot_valid(draft->target,draft->ticket,draft->provider_count)) return FALSE;
-#else
-    if (draft->target->files.directories) return FALSE;
-#endif
-    return TRUE;
-}
-void kproc_search_snapshot_commit(KPROC_SEARCH_SNAPSHOT *draft)
-{
-    if(!kproc_search_snapshot_valid(draft)) panic("unprepared PROCESS search commit");
-#if CONF_WITH_XFS
-    xfs_search_snapshot_commit(draft->target,draft->ticket,draft->provider_count);
-#else
-    draft->target->files.directories = draft->directories;
-    draft->directories = NULL;
-#endif
-    draft->committed=TRUE;
-}
-void kproc_search_snapshot_end(KPROC_SEARCH_SNAPSHOT **handle)
-{
-    KPROC_SEARCH_SNAPSHOT *draft;
-    if(!handle || !(draft=*handle)) return;
-    *handle=NULL;
-    if(!draft->committed) {
-#if CONF_WITH_XFS
-        xfs_search_snapshot_abort(draft->target,draft->ticket);
-#else
-        fat_dir_drop_list(&draft->directories);
-#endif
-    }
-    kfree(draft);
-}
-void kproc_search_snapshot_invalidate(KPROC_SEARCH_SNAPSHOT *draft,WORD drive)
-{
-    if(!draft || draft->committed) return;
-#if CONF_WITH_XFS
-    UNUSED(drive);
-#else
-    if (fat_dir_detach_drive(draft->directories, drive)) draft->revoked = TRUE;
-#endif
-
-}
-void kproc_search_invalidate_drive(WORD drive)
+void kproc_invalidate_file_snapshots(void)
 {
     KPROC *process;
     for(process=kproc_list;process;process=process->next) {
-        process_files_search_invalidate(&process->files,drive);
-#if !CONF_WITH_XFS
-        if (fat_dir_detach_drive(process->files.directories, drive))
-            process_files_invalidate_epoch(&process->files);
-#endif
+        process_files_invalidate_epoch(&process->files);
     }
     for(process=retired_processes;process;process=process->next)
-        process_files_search_invalidate(&process->files,drive);
+        process_files_invalidate_epoch(&process->files);
 }
 #endif
 
