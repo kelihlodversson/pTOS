@@ -71,6 +71,7 @@ prepare() {
   config=$1
   mkdir -p "products/$config"
   cp ptos512k.img "products/$config/system.img"
+  cp emutos.map "products/$config/emutos.map"
   make test-hd-shell
   cp test-hd-shell.img "products/$config/test-hd.img"
 }
@@ -170,11 +171,19 @@ mkdir -p logs
 run_one() {
   config=${1%%:*}
   mode=${1#*:}
+  local evidence=()
+  if [[ $mode == tt040a ]]; then
+    # This ROM writes RUNTESTS.LOG and shuts down after closing it. Use the
+    # matching ROM symbols to distinguish shutdown from a panic or hang.
+    local map="products/$config/emutos.map"
+    evidence=(--halt "$(awk '$2 == "halt" {print $1; exit}' "$map")"
+              --panic "$(awk '$2 == "dopanic" {print $1; exit}' "$map")")
+  fi
   start=$(date +%s)
   if timeout 2700 python3 tools/run-hatari-tests.py \
        --tos "products/$config/system.img" \
        --disk "products/$config/test-hd.img" \
-       --mode "$mode" --timeout 2400 >"logs/$config-$mode.log" 2>&1; then
+       --mode "$mode" "${evidence[@]}" --timeout 2400 >"logs/$config-$mode.log" 2>&1; then
     echo ok >"logs/$config-$mode.result"
   else
     echo FAILED >"logs/$config-$mode.result"
