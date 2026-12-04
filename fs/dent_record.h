@@ -6,7 +6,7 @@
 #include "string.h"
 
 static LONG dent_record(UBYTE *out, const char *name, const char *alias,
-                        ULONG ino, BOOL indexed, const XATTR *attr,
+                        ULONG ino, BOOL indexed, BOOL short_mode, const XATTR *attr,
                         BOOL want_stat, LONG status, const STAT *wide)
 {
     struct ptos_dirent h = {0};
@@ -16,6 +16,7 @@ static LONG dent_record(UBYTE *out, const char *name, const char *alias,
     h.shortlen = strlen(alias);
     h.flags = indexed ? DENT_INO : 0;
     h.ino = indexed ? ino : 0;
+    if (short_mode) h.flags |= DENT_PRIMARY_SHORT;
     if (h.shortlen)
         h.flags |= DENT_SHORTNAME;
     end = sizeof(h) + h.namelen + 1 + (h.shortlen ? h.shortlen + 1 : 0);

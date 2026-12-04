@@ -137,10 +137,12 @@ four-byte directory index before the UTF-8 name.
 
 DENT_SINGLE requests one record. An optional DENT_NAME_LIMIT(n) bounds the
 original provider name length, including its terminating NUL and the index
-prefix for long names. A small name buffer leaves the record pending. A
-directory's Fcntl command PTOS_F_DIRKEY returns a stable identity including
-its name mode. libcmpt uses the identity and fd number to reject stale
-tokens after close and reuse. Independent opens have distinct identities.
+prefix for long names. A small name buffer leaves the record pending.
+A MiNT directory handle is the native WORD descriptor zero-extended to a
+LONG. It has ordinary fd lifetime and reuse semantics. Callers synchronize
+close with other uses of the same fd. The output flag `DENT_PRIMARY_SHORT`
+identifies an 8.3 primary name on a descriptor opened with `FO_SHORTNAME`.
+libcmpt uses that flag to select the MiNT result layout for each returned entry.
 
 After a successful read of entry A, both processes have B as their next
 entry. Reading B, rewinding or closing a handle in the child leaves the

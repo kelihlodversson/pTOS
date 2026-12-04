@@ -1307,13 +1307,14 @@ static LONG next_dent(XFS_DIRREF *dir, XFS_RECORD **pending, BOOL indexed,
     STAT wide;
     const STAT *full = NULL;
     const char *name;
+    BOOL short_mode = xfs_dir_short(dir);
     LONG rc;
     rc = peek_record(dir, pending);
     if (rc < 0) return rc;
     record = *pending;
     if (name_capacity && record->length > name_capacity) return ERANGE;
     name = record->name;
-    if (!xfs_dir_short(dir)) {
+    if (!short_mode) {
         memcpy(&ino, name, sizeof(ino));
         name += sizeof(ino);
         if (!vfs_valid_utf8((const UBYTE *)name, strlen(name))) return EINVAL;
@@ -1342,12 +1343,12 @@ static LONG next_dent(XFS_DIRREF *dir, XFS_RECORD **pending, BOOL indexed,
     } else {
         rc = xfs_entry_attributes(&record->entry, &attr);
     }
-    if (xfs_dir_short(dir)) {
+    if (short_mode) {
         LONG converted = vfs_atari_to_utf8(name, record->canonical, sizeof(record->canonical));
         if (converted < 0) return converted;
         name = record->canonical;
     }
-    return dent_record(record->wire, name, utf8, ino, indexed, &attr,
+    return dent_record(record->wire, name, utf8, ino, indexed, short_mode, &attr,
                        (flags & DENT_STAT) != 0, rc, full);
 }
 
@@ -1505,7 +1506,7 @@ typedef struct {
     XFS_DIRREF dir;
     XFS_RECORD *pending;
     BOOL indexed, eof;
-    LONG deferred, key;
+    LONG deferred;
 } DENT_STREAM;
 
 static LONG directory_media_status(const XFS_DIRREF *dir)
@@ -1550,37 +1551,6 @@ static long _cdecl dirfd_seek(FILEPTR *fp, long offset, int whence)
 
 static const DEVDRV dirfd_device = { .close = dirfd_close, .lseek = dirfd_seek };
 
-/* This ID lets userspace reject a stale MiNT token after an fd is reused.
- * Allocate on first query. Fork copies the ID with the cursor. */
-static long _cdecl dirfd_ioctl(FILEPTR *fp, UWORD cmd, void *arg, ULONG bytes)
-{
-    static ULONG last;
-    DENT_STREAM *stream = (DENT_STREAM *)fp->devinfo;
-    (void)arg;
-    (void)bytes;
-    if (cmd != PTOS_F_DIRKEY) return EINVFN;
-    if (!stream->key) {
-        if (last == (INT32_MAX >> 8)) return ENHNDL;
-        stream->key = (++last << 8) | (xfs_dir_short(&stream->dir) ? PTOS_DIR_SHORTKEY : 0);
-    }
-    return stream->key;
-}
-
-static long _cdecl dirfd_ioctl_spec(const FILEPTR *fp, UWORD cmd, XFS_IOCTL_SPEC *spec)
-{
-    (void)fp;
-    if (cmd != PTOS_F_DIRKEY) return EINVFN;
-    spec->kind = XFS_IOCTL_NONE;
-    spec->size = 0;
-    return E_OK;
-}
-
-static const struct ptos_xfs_extensions dirfd_extensions = {
-    .version = PTOS_XFS_EXT_VERSION, .size = sizeof(struct ptos_xfs_extensions),
-    .ioctl_spec = dirfd_ioctl_spec, .ioctl = dirfd_ioctl
-};
-typedef char dirfd_fits_token[(NUMHANDLES <= PTOS_DIR_FDMASK + 1) ? 1 : -1];
-
 static XFS_FILE *dirfd_new(void)
 {
     DENT_STREAM *stream = xfs_buffer_alloc(sizeof(*stream));
@@ -1593,7 +1563,6 @@ static XFS_FILE *dirfd_new(void)
     }
     memset(stream, 0, sizeof(*stream));
     memset(file, 0, sizeof(*file));
-    file->extensions = &dirfd_extensions;
     file->fp.dev = (DEVDRV *)&dirfd_device;
     file->fp.links = 1;
     file->fp.devinfo = (long)stream;
@@ -1620,7 +1589,6 @@ LONG xfs_fork_directory(const FS_HANDLE *handle, KPROC *target, FS_FILE_REFERENC
     original->io_busy = handle->slot->f_io_busy = TRUE;
     rc = XFS_TRY(xfs_clone_directory(&source->dir, &copy->dir), &failure);
     if (!rc) rc = clone_pending(source->pending, &copy->pending, &failure);
-    copy->key = source->key;
     copy->eof = source->eof;
     copy->indexed = source->indexed;
     copy->deferred = source->deferred;
