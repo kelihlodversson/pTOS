@@ -459,6 +459,8 @@ LONG fs_reference_unpin(FS_FILE_REFERENCE *reference);
 #define GEMDOS_F_GETFD 1
 #define GEMDOS_F_SETFD 2
 #define GEMDOS_F_GETFL 3
+#define GEMDOS_FD_CLOEXEC 1
+#define GEMDOS_FD_CLOFORK 2
 LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command);
 
 /* Provider control with a kernel-owned buffer and an installed disk-error

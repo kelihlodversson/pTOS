@@ -9,8 +9,7 @@ typedef struct kproc_file_snapshot KPROC_FILE_SNAPSHOT;
 typedef struct {
     UQUAD generation, incarnation;
     WORD handle;
-    UWORD state;
-    BOOL cloexec;
+    UBYTE state, fd_flags;
 } PROCESS_FILE_BINDING;
 typedef struct {
     struct kproc *owner; /* borrowed: this table is embedded in that identity */
