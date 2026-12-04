@@ -227,8 +227,9 @@ FNODE *pn_sort(PNODE *pn)
 WORD pn_active(PNODE *pn, BOOL include_folders)
 {
     DTA *dtasave;
-    FNODE *fn, *prev;
-    LONG maxmem, maxcount, size = 0L;
+    FNODE *fn;
+    LONG capacity = 0, size = 0L;
+    BOOL full = FALSE;
     WORD count, ret;
 #if CONF_WITH_FILEMASK
     char search[MAXPATHLEN];
@@ -236,14 +237,6 @@ WORD pn_active(PNODE *pn, BOOL include_folders)
 #endif
 
     fl_free(pn);                    /* free any existing filenodes */
-
-    maxmem = dos_avail_anyram();    /* allocate max possible memory */
-    maxcount = maxmem / sizeof(FNODE);
-    if (maxcount)
-        pn->p_fbase = dos_alloc_anyram(maxmem);
-
-    fn = pn->p_fbase;
-    prev = (FNODE *)&pn->p_flist;   /* assumes fnode link is at start of fnode */
 
     dtasave = dos_gdta();           /* so we can preserve it */
     dos_sdta(&G.g_wdta);
@@ -256,24 +249,47 @@ WORD pn_active(PNODE *pn, BOOL include_folders)
     if (include_folders)                /* match all folders? */
         del_fname(search);              /* yes - change search filespec to *.* */
     match = filename_start(pn->p_spec); /* the match filespec is always unaltered */
-    for (ret = dos_sfirst(search, pn->p_attr), count = 0; (ret == 0) && (count < maxcount); ret = dos_snext())
+    for (ret = dos_sfirst(search, pn->p_attr), count = 0; ret == 0; ret = dos_snext())
     {
         if (G.g_wdta.d_attrib != FA_SUBDIR) /* skip *files* that don't match */
             if (!wildcmp(match, G.g_wdta.d_fname))
                 continue;
 #else
-    for (ret = dos_sfirst(pn->p_spec,pn->p_attr), count = 0; (ret == 0) && (count < maxcount); ret = dos_snext())
+    for (ret = dos_sfirst(pn->p_spec,pn->p_attr), count = 0; ret == 0; ret = dos_snext())
     {
 #endif
         if (G.g_wdta.d_fname[0] == '.') /* skip "." & ".." entries */
             continue;
+        /* Fsnext also needs userspace memory. Grow the list as entries
+         * arrive and link the nodes once their addresses are stable. */
+        if (full)
+            continue;
+        if (count == capacity)
+        {
+            LONG next = capacity ? capacity * 2 : 16;
+            FNODE *grown;
+
+            if (next > 32767)       /* p_count and f_seq are signed WORDs */
+                next = 32767;
+            grown = next > capacity ? dos_alloc_anyram(next * sizeof(FNODE)) : NULL;
+            if (!grown)
+            {
+                full = TRUE;        /* finish the search and close its cursor */
+                continue;
+            }
+            if (pn->p_fbase)
+            {
+                memcpy(grown, pn->p_fbase, count * sizeof(FNODE));
+                dos_free(pn->p_fbase);
+            }
+            pn->p_fbase = grown;
+            capacity = next;
+        }
+        fn = &pn->p_fbase[count];
         memcpy(&fn->f_attr, &G.g_wdta.d_attrib, sizeof(DTA)-offsetof(DTA,d_attrib));
         fn->f_seq = count++;
         size += fn->f_size;
-        prev->f_next = fn;      /* link fnodes */
-        prev = fn++;
     }
-    prev->f_next = NULL;        /* terminate chain */
     pn->p_count = count;        /* & update pathnode */
     pn->p_size = size;
 
@@ -284,11 +300,15 @@ WORD pn_active(PNODE *pn, BOOL include_folders)
     else
     {
         dos_shrink(pn->p_fbase,count*sizeof(FNODE));
+        pn->p_flist = pn->p_fbase;
+        for (fn = pn->p_fbase; fn < pn->p_fbase + count - 1; fn++)
+            fn->f_next = fn + 1;
+        fn->f_next = NULL;
         pn->p_flist = pn_sort(pn);
     }
 
     /* check if enough FNODEs were available */
-    if (count >= maxcount)
+    if (full)
         KDEBUG(("Not enough FNODEs for folder %s\n",pn->p_spec));
 
     dos_sdta(dtasave);          /* restore original DTA for neatness */
