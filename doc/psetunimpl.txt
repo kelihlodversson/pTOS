@@ -58,8 +58,8 @@ The fixed-size slots are part of the existing process record.
 OrthoTOS owns registration, decoding the m68k trap arguments, and legacy
 Pexec dispatch. The PRG supplies arguments on its WORD-aligned user stack.
 OrthoTOS and its compatibility library use the same userspace C ABI.
-The default build links libcmpt.so. Building with ORTHOTOS_FASTCALL=ON
-links libcmptf.so and stages it under GEMSYS/LIB/M68K. Either pair can run
+The default build links libc.so and libcmpt.so. Building with ORTHOTOS_FASTCALL=ON
+links libcf.so and libcmptf.so and stages both under GEMSYS/LIB/M68K. Either pair can run
 on a kernel built with either convention. Public
 GEMDOS 0x4b enters the registered handler. Trusted kernel boot requests
 use the internal dispatcher. See doc/pexec-legacy-modes.txt.
