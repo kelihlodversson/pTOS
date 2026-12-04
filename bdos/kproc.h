@@ -223,7 +223,7 @@ BOOL kproc_has_aspace_peer(const KPROC *process);
 /* Caller already holds the identity; only live resources may be acquired. */
 KPROC *kproc_retain_live(KPROC *process);
 PD *kproc_live_pd(const KPROC *process); /* borrowed during serialized live-resource operation */
-LONG kproc_runtime_context(long address, long prefix);
+LONG kproc_pinfo(long op, VADDR address, unsigned long size);
 LONG kproc_clone_runtime_bytes(const KPROC *source, UWORD policy);
 LONG kproc_clone_runtime(KPROC *target, KPROC *source, UWORD policy);
 LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source);

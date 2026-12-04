@@ -51,6 +51,7 @@
 #include "ksignal.h"
 #include "proc_clone.h"
 #include "userlayout.h"
+#include "../lib/pt-libc/include/mint/pinfo.h"
 #include "progimage.h"
 #include "kproc_image_policy.h"
 #if CONF_WITH_PROCESS_FILES
@@ -1033,39 +1034,59 @@ PD *kproc_live_pd(const KPROC *process)
     return process && !process->completed && process->disposal_state == PROCESS_LIVE ? process->pd : NULL;
 }
 
-/* S_RUNTIME_CONTEXT. A positive length supplies the image default on first
- * use. A negative length explicitly installs a new runtime (OrthoTOS guest).
- * The kernel retains only the location and length; all bytes are userspace. */
-#define RUNTIME_BYTES 512U
-LONG kproc_runtime_context(long address, long prefix)
+/* Resolve the current PROCESS after preparing the writable result. Publish a
+ * new binding only after successful copyout, while the PROCESS is retained. */
+LONG kproc_pinfo(long op, VADDR address, unsigned long size)
 {
-    KPROC *p = kproc_find(run);
-    ULONG n;
-    if (!kproc_live_pd(p) || !p->aspace)
-        return EACCDN;
-    if (!address && !prefix)
-        return p->runtime_page ? (LONG)p->runtime_source : 0;
-    if (!address || !prefix || prefix < -(long)RUNTIME_BYTES || prefix > (long)RUNTIME_BYTES)
+    struct pinfo_runtime info = { 0 };
+    KPROC_USER_COPY out = { 0 };
+    KPROC *p;
+    BOOL bind;
+    LONG rc;
+
+    if (op != PINFO_RUNTIME_GET && op != PINFO_RUNTIME_REGISTER && op != PINFO_RUNTIME_BIND)
+        return EINVFN;
+    if (size != sizeof(info))
         return EINVAL;
-    if (prefix > 0 && p->runtime_source) {
-        if (p->runtime_page && !p->runtime_prefix)
-            p->runtime_prefix = (UWORD)prefix;
-        return p->runtime_page ? (LONG)p->runtime_source : 0;
-    }
-    n = prefix < 0 ? -prefix : prefix;
-    if (!kproc_user_access(run, (VADDR)(unsigned long)address, n, TRUE))
+    if (!address)
         return EIMBA;
-    p->runtime_source = (VADDR)(unsigned long)address;
-    p->runtime_prefix = n;
-    p->runtime_page = FALSE;
-    return E_OK;
+    if (op != PINFO_RUNTIME_GET) {
+        rc = kproc_copy_from_user_checked(&info, address, sizeof(info));
+        if (rc)
+            return rc;
+        if (!info.image_base || !info.inherit_bytes || info.inherit_bytes > PINFO_RUNTIME_BYTES)
+            return EINVAL;
+    }
+    rc = kproc_user_copy_begin(&out, address, sizeof(info), TRUE);
+    if (rc)
+        return rc;
+    p = out.process;
+    bind = op == PINFO_RUNTIME_BIND || (op == PINFO_RUNTIME_REGISTER && !p->runtime_source);
+    if (!p->aspace)
+        rc = EACCDN;
+    else if (bind && !kproc_user_access(run, info.image_base, info.inherit_bytes, TRUE))
+        rc = EIMBA;
+    else {
+        info.override_address = !bind && p->runtime_page ? (ULONG)p->runtime_source : 0;
+        if (!kproc_user_copy_write(&out, &info))
+            rc = EIMBA;
+        else if (bind) {
+            p->runtime_source = info.image_base;
+            p->runtime_prefix = info.inherit_bytes;
+            p->runtime_page = FALSE;
+        } else if (op == PINFO_RUNTIME_REGISTER && p->runtime_page && !p->runtime_prefix) {
+            p->runtime_prefix = info.inherit_bytes;
+        }
+    }
+    kproc_user_copy_end(&out);
+    return rc;
 }
 
 LONG kproc_clone_runtime_bytes(const KPROC *source, UWORD policy)
 {
     if (policy == PROC_CONTEXT_PRIVATE && !source->runtime_page)
         return sizeof(PD);
-    return USER_PAGE_SIZE + RUNTIME_BYTES;
+    return USER_PAGE_SIZE + PINFO_RUNTIME_BYTES;
 }
 
 LONG kproc_clone_runtime(KPROC *target, KPROC *source, UWORD policy)
@@ -1082,7 +1103,7 @@ LONG kproc_clone_runtime(KPROC *target, KPROC *source, UWORD policy)
     /* alloc_tpa supplied zeroed pages and holds a temporary supervisor
      * borrow in the source root. Copy only from a checked userspace mapping. */
     if (policy == PROC_CONTEXT_PRIVATE)
-        copy = RUNTIME_BYTES;
+        copy = PINFO_RUNTIME_BYTES;
     else if (policy == PROC_CONTEXT_SHARED)
         copy = source->runtime_prefix;
     if (copy) {
@@ -2028,7 +2049,7 @@ BOOL kproc_clone_prepare_compat(KPROC *p, KTHREAD *thread, KASPACE *space)
     /* Grant only the separately aligned, zero-initialized runtime page.
      * The PD stays supervisor-only. The TPA pin owns both until retirement. */
     if (p->runtime_page && !aspace_regrant(kaspace_backend(space),
-            p->runtime_source, RUNTIME_BYTES, ASPACE_PROT_USER | ASPACE_PROT_WRITE))
+            p->runtime_source, PINFO_RUNTIME_BYTES, ASPACE_PROT_USER | ASPACE_PROT_WRITE))
         goto failed;
 #if CONF_WITH_X86_64_MEMTEST
     if (fail_clone_compat == 1) { fail_clone_compat = 0; goto failed; }

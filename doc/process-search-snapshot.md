@@ -14,12 +14,25 @@ on m68k, ARM and x32 use the same userspace implementation.
 
 ## Shared address spaces
 
-Ssystem(-11, address, length) registers an opaque userspace record. A positive
-length supplies the default if the image has none. A negative length explicitly
-binds a newly entered image. The absolute length is the inheritable prefix in
-bytes (1 through 512). Ssystem(-11, 0, 0) queries the current selection. The
-return value is zero for the image default or the userspace address of the
-PROCESS override. Negative values report GEMDOS errors.
+The pTOS GEMDOS call `Pinfo(op, buf, size)` (0x197) operates on the
+calling PROCESS. m68k passes the function WORD, operation WORD, buffer LONG
+and size LONG. ARM and x32 use the same three arguments in native syscall
+slots. All three operations take a 12-byte native-endian `struct pinfo_runtime`
+from the SDK's `<mint/pinfo.h>`, with three 32-bit fields in this order.
+
+* `PINFO_RUNTIME_GET` (0) ignores the input, clears the first two fields
+  and returns the current override in `override_address`.
+* `PINFO_RUNTIME_REGISTER` (1) supplies `image_base` and `inherit_bytes`.
+  It registers this default on first use and returns the active override in
+  the same call. It preserves any existing binding.
+* `PINFO_RUNTIME_BIND` (2) explicitly installs the supplied image default
+  and returns zero in `override_address`. OrthoTOS uses it at guest entry.
+
+The inheritable prefix is 1 through 512 bytes. A zero override selects the
+image default. All successful calls return E_OK. Unknown operations return
+EINVFN, incorrect sizes or missing registration fields return EINVAL, and
+inaccessible user memory reports a copy error. A failed operation preserves
+the previous binding. The kernel treats the record contents as opaque.
 
 Each new shared-VM PROCESS receives its own zero-filled runtime record on a
 separate writable page of its factory allocation. Plain CLONE_VM copies the

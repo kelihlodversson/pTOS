@@ -710,7 +710,6 @@ static BOOL ssystem_has_mode(WORD mode)
 #endif
 #if CONF_WITH_KPROC
     case S_PROCNAME:
-    case S_RUNTIME_CONTEXT:
     case S_PROCIDENT:
 #endif
     case S_OSNAME:
@@ -827,8 +826,6 @@ LONG xssystem(WORD mode, long arg1, long arg2)
 #if CONF_WITH_KPROC
     case S_PROCNAME:
         return ssystem_procname(arg1, arg2);
-    case S_RUNTIME_CONTEXT:
-        return kproc_runtime_context(arg1, arg2);
     case S_PROCIDENT:
         return ssystem_procident(arg1, arg2);
 #endif

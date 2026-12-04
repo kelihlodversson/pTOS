@@ -52,6 +52,9 @@
 #include "shutdown.h"
 #include "mintproc.h"
 #include "pexecve.h"
+#if CONF_WITH_USER_ASPACE
+#include "../lib/pt-libc/include/mint/pinfo.h"
+#endif
 #include "fpoll_kernel.h"
 #include "fpipe.h"
 #include "uaccess.h"
@@ -796,6 +799,17 @@ restrt:
         return xfpipe(POLL_ARG(1));
 #endif
 #undef POLL_ARG
+#endif
+
+#if CONF_WITH_USER_ASPACE && CONF_WITH_KPROC
+    if (fn == GEMDOS_PINFO) {
+#if CONF_WITH_NATIVE_ABI
+        return kproc_pinfo(pw[1], (VADDR)(unsigned long)pw[2], (unsigned long)pw[3]);
+#else
+        return kproc_pinfo(pw[1], (ULONG)pwlong((const WORD *)pw, 2),
+                           (ULONG)pwlong((const WORD *)pw, 4));
+#endif
+    }
 #endif
 
 #if CONF_WITH_PEXECVE

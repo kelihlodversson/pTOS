@@ -174,9 +174,6 @@ struct mem_info {
  * also enables calls in test builds with discovery suppressed. */
 #define S_PROCEXEC      ((WORD)0xfff7)
 
-/* Opaque userspace runtime record. See doc/process-search-snapshot.md. */
-#define S_RUNTIME_CONTEXT ((WORD)-11)
-
 /* items of S_DESKSET */
 #define DESKSET_CEH         1   /* the critical error handler shows alerts: 0 or 1 */
 #define DESKSET_BACKGROUND  2   /* the pattern and colour of the AES desktop (a byte) */
