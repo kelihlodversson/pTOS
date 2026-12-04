@@ -2092,7 +2092,9 @@ endif
 TOCLEAN += EXEC200.TOS EXEC200B.TOS EXEC200P.TOS
 
 # Link a second native m68k harness with independent segment pages and holes
-# for the clone ABI probes.
+# for the clone ABI probes. Set the ELF segment base so the startup note sits
+# with text. Setting only .text leaves the note at the default 4 MiB base
+# and makes the loader allocate the intervening span for every nested child.
 ifdef ARCH_M68K
 ifdef CONF_WITH_USER_ASPACE
 ifdef CONF_WITH_MULTITHREADING
@@ -2100,7 +2102,7 @@ ifdef CONF_WITH_ELF_LOADER
 TEST_CLONE_ABI_FILES = CLNABI.TOS
 TEST_CLONE_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
 CLNABI.TOS: $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
-	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
+	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext-segment=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
 	  $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB) \
 	  -L$(TEST_CLONE_LIBGCC_DIR) -lgcc -o $@
 endif
