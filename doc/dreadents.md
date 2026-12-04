@@ -1,18 +1,25 @@
 # Directory file descriptors
 
 Include `<mint/mintbind.h>` from the pTOS SDK. All supported kernels use XFS.
-`Fopen(path, PTOS_DIR_OPEN)` opens a directory for reading. The last symlink
+`Fopen(path, FO_DIRECTORY)` opens a directory for reading. C callers can use
+`open(path, O_RDONLY | O_DIRECTORY)`. pt/libc translates the 32-bit open
+flags to the 16-bit GEMDOS mode. The last symlink
 is resolved using the ordinary drive and current-directory rules. The provider
 opens the directory for enumeration and can refuse access. The GEMDOS open
 mode is a WORD. The 0x50 sharing-mode encoding follows the historical deny
 modes 0x00 through 0x40. Only the read access mode is accepted. Add
-`PTOS_DIR_CLOEXEC` (0x80) to close the descriptor on exec. File descriptors
+`FO_NOINHERIT` (0x80) to close the descriptor on exec. File descriptors
 use the usual process table, including `Fcntl(F_GETFD/F_SETFD)`. A duplicate
 starts with its close-on-exec flag clear.
 
 `Dreadents(short fd, void *buf, uint32_t size, uint32_t flags)` is GEMDOS
 0x198. It returns the number of complete record bytes copied, zero at EOF,
-or a negative GEMDOS error. `Fdup` and inherited descriptors share a cursor.
+or a negative GEMDOS error. Within one process, `Fdup` aliases share a cursor.
+When a child inherits descriptors, it gets one independent cursor for each
+distinct parent directory description, at the same next entry. This includes
+a pending entry, deferred error or EOF. Each child alias refers to its
+child-side copy. Failure to copy a provider cursor fails process creation
+and leaves the parent's descriptors intact.
 Opening the same path again starts an independent cursor. `Fseek(0, fd, 0)`
 rewinds and discards any pending entry or error after the provider reports
 success. Other offsets and origins return EINVAL. Use `Fclose` to release
@@ -63,7 +70,7 @@ each numeric payload and either read or skip optional fields.
 
 ```c
 unsigned char buf[4096];
-long fd = Fopen(path, PTOS_DIR_OPEN);
+long fd = Fopen(path, FO_DIRECTORY);
 if (fd < 0) return fd;
 for (;;) {
     long n = Dreadents(fd, buf, sizeof(buf), DENT_SHORTNAME | DENT_STAT);
@@ -111,25 +118,28 @@ The API does not pin an entire directory snapshot.
 
 ## Historical cursors
 
-A MiNT directory token represents a PROCESS-owned cursor. A private fork
-copies its position, including any pending entry. The five historical entry
-points keep the #198 contract. libcmpt opens, rewinds and closes those
-cursors through `Dcursor(op, token, path, mode)` (0x199). Both its directory
-read wrappers and its DOS search code read entries through 0x198. The
-compatibility form uses fd -1, DENT_CURSOR and optionally DENT_STAT. The
-caller initializes a ptos_cursor_request at the front of a PTOS_DENT_MAX-byte
-buffer with the token and the destination's original GEMDOS name capacity.
-The kernel checks capacity before consuming the entry and replaces the
-request with one record. ENMFIL reports EOF. Mode 1 supplies the historical
-Atari-encoded short name. Mode 0 includes the provider's 32-bit directory
-index before the name in the legacy result assembled by libcmpt.
+The native kernel retires GEMDOS calls 0x128 (Dopendir), 0x129 (Dreaddir),
+0x12a (Drewinddir), 0x12b (Dclosedir) and 0x142 (Dxreaddir). An ELF program
+issuing those trap numbers directly receives EINVFN. The SDK and OrthoTOS
+provide the MiNT interface through libcmpt.
 
-For example, after a successful read of entry A, a private fork leaves
-both legacy handles positioned at B. Reading B in the child leaves B as
-the parent's next entry, even if the child closes its handle. On an ordinary
-inherited directory descriptor, reading B in the child advances the shared
-open-file description to C for the parent. Only an explicit rewind or a
-fresh open starts enumeration again.
+libcmpt uses Fopen with FO_DIRECTORY and FO_NOINHERIT, Dreadents to
+read, Fseek to rewind and Fclose to close. FO_SHORTNAME requests the
+provider's 8.3 namespace. Native records still carry UTF-8. libcmpt converts
+those names back to Atari bytes for MiNT mode 1. Mode 0 includes the original
+four-byte directory index before the UTF-8 name.
+
+DENT_SINGLE requests one record. An optional DENT_NAME_LIMIT(n) bounds the
+original provider name length, including its terminating NUL and the index
+prefix for long names. A small name buffer leaves the record pending. A
+directory's Fcntl command PTOS_F_DIRKEY returns a stable identity including
+its name mode. libcmpt uses the identity and fd number to reject stale
+tokens after close and reuse. Independent opens have distinct identities.
+
+After a successful read of entry A, both processes have B as their next
+entry. Reading B, rewinding or closing a handle in the child leaves the
+parent at B. This applies to both the historical handles and native directory
+descriptors.
 
 Native programs obtain the MiNT source bindings from pt/libc. On m68k,
 OrthoTOS handles the five historical PRG traps through its ordinary

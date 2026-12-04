@@ -776,16 +776,12 @@ restrt:
 #if CONF_WITH_NATIVE_ABI
         if ((unsigned long)pw[3] > UINT32_MAX || (unsigned long)pw[4] > UINT32_MAX)
             return EINVAL;
-        if (pw[4] & DENT_CURSOR) return directory_call(fn, pw);
         return xfs_dreadents((WORD)pw[1], (uintptr_t)pw[2], pw[3], pw[4]);
 #else
-        if (pwlong(pw, 6) & DENT_CURSOR) return directory_call(fn, pw);
         return xfs_dreadents(pw[1], (ULONG)pwlong(pw, 2),
                              (ULONG)pwlong(pw, 4), (ULONG)pwlong(pw, 6));
 #endif
     }
-    if (fn == GEMDOS_DCURSOR)
-        return directory_call(fn, pw);
 #endif
     if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL)
         return directory_call(fn, pw);
@@ -1220,9 +1216,9 @@ restrt:
 #if CONF_WITH_USER_ASPACE
                 if (fn == GEMDOS_FOPEN &&
 #if CONF_WITH_NATIVE_ABI
-                    (pw[2] & 0x70) == PTOS_DIR_OPEN)
+                    (pw[2] & 0x70) == FO_DIRECTORY)
 #else
-                    (pw[3] & 0x70) == PTOS_DIR_OPEN)
+                    (pw[3] & 0x70) == FO_DIRECTORY)
 #endif
                     rc = EPTHNF;
                 else

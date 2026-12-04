@@ -4,6 +4,7 @@
 #include "fs.h"
 #if CONF_WITH_PROCESS_FILES
 struct kproc;
+LONG xfs_fork_directory(const FS_HANDLE *, struct kproc *, FS_FILE_REFERENCE *);
 typedef struct kproc_file_snapshot KPROC_FILE_SNAPSHOT;
 typedef struct {
     UQUAD generation, incarnation;

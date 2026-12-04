@@ -625,6 +625,41 @@ LONG kproc_files_snapshot_seal(KPROC_FILE_SNAPSHOT *snapshot)
     if (!kproc_files_snapshot_validate(snapshot) || !snapshot->prepared) return EACCDN;
     snapshot->sealed=TRUE;return E_OK;
 }
+/* Fdup aliases in the child must refer to the same cloned description.
+ * Each successful staging operation remains owned by snapshot_end on abort. */
+static LONG inherit_file_binding(KPROC_FILE_SNAPSHOT *snapshot, WORD fd)
+{
+    PROCESS_FILE_BINDING *binding = &snapshot->binding[fd];
+    FS_FILE_REFERENCE *ref = &snapshot->references[fd];
+    FS_FILE_REFERENCE copy = FS_FILE_REFERENCE_INIT;
+    FS_HANDLE source;
+    WORD i;
+    LONG rc = fs_reference_acquire(snapshot->source, fd, binding->incarnation, ref);
+
+    if (rc < 0) return rc;
+    rc = fs_reference_lookup(ref, &source);
+    if (rc < 0 || !source.slot->f_xfs) return rc;
+    for (i = 0; i < fd; i++) {
+        const PROCESS_FILE_BINDING *parent = &snapshot->table->binding[i];
+        if (snapshot->references[i].owned && parent->handle != snapshot->binding[i].handle &&
+            valid_backend(parent->handle) &&
+            sft[parent->handle - NUMSTD].f_incarnation == parent->incarnation &&
+            sft[parent->handle - NUMSTD].f_xfs == source.slot->f_xfs)
+            break;
+    }
+    if (i < fd)
+        rc = fs_reference_copy_staged(&snapshot->references[i], &copy);
+    else
+        rc = xfs_fork_directory(&source, snapshot->target, &copy);
+    if (copy.owned) {
+        fs_reference_unpin(ref);
+        *ref = copy;
+        binding->handle = ref->handle;
+        binding->incarnation = ref->incarnation;
+    }
+    return rc;
+}
+
 static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UWORD policy)
 {
     PROCESS_FILES *table=kproc_ref_files(target);
@@ -653,7 +688,7 @@ static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UW
         }
         if (!next_id(&binding->generation)) return EAGAIN;
         if (binding->handle>=NUMSTD) {
-            error=fs_reference_acquire(snapshot->source,i,binding->incarnation,&snapshot->references[i]);
+            error=inherit_file_binding(snapshot, i);
             if (error) return error;
         }
     }

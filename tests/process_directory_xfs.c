@@ -609,7 +609,7 @@ static void check_batch_failures(void)
     second_fs.getxattr = batch_attr;
     CHECK(xfs_root(&second_mount, 3, &stream.dir) == E_OK);
     CHECK(xfs_opendir(&stream.dir, 0) == E_OK);
-    description.fp.dev = &dirfd_device;
+    description.fp.dev = (DEVDRV *)&dirfd_device;
     description.fp.devinfo = (long)&stream;
     directory_handle.slot = &sft[0];
     sft[0].f_xfs = &description;

@@ -22,7 +22,7 @@ All native programs get directory handles. A reader can enumerate long names, re
 
 The PFS files mentioned in the original issue have been removed. The current starting points are the [XFS source contract](xfs-source-compatibility.txt) and the [PROCESS search snapshot contract](process-search-snapshot.md).
 
-For the batched native interface and its shared file-descriptor semantics, see [Directory file descriptors](dreadents.md).
+For the batched native interface and its descriptor inheritance rules, see [Directory file descriptors](dreadents.md).
 
 ## User ABI and provider contract
 

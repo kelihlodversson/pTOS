@@ -598,6 +598,27 @@ static LONG xfs_try_dup_entry(fcookie *entry, fcookie *copy, XFS_DISK_FAILURE *f
     return XFS_TRY(xfs_dup_entry(entry, copy), failure);
 }
 
+/* A held entry may be one record ahead of the caller after a short buffer.
+ * Recreate its cookie so either owner can deliver or discard it first. */
+static LONG clone_pending(XFS_RECORD *source, XFS_RECORD **out, XFS_DISK_FAILURE *failure)
+{
+    XFS_RECORD *copy;
+    LONG rc;
+    if (!source || !source->length) return E_OK;
+    copy = xfs_buffer_alloc(sizeof(*copy));
+    if (!copy) return ENSMEM;
+    memset(copy, 0, sizeof(*copy));
+    rc = xfs_try_dup_entry(&source->entry, &copy->entry, failure);
+    if (rc < 0) {
+        xfs_buffer_free(copy);
+        return rc;
+    }
+    copy->length = source->length;
+    memcpy(copy->name, source->name, copy->length);
+    *out = copy;
+    return E_OK;
+}
+
 void xfs_search_close(KPROC *process)
 {
     ULONG i;
@@ -636,20 +657,8 @@ LONG xfs_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,
         original->busy++;copy->busy++;
         failure.raised=FALSE;
         error=original->iterator.owned ? xfs_try_clone(&original->iterator,&copy->iterator,&failure) : E_OK;
-        if (!error && original->pending && original->pending->length) {
-            XFS_RECORD *record = xfs_buffer_alloc(sizeof(*record));
-            if (!record)
-                error=ENSMEM;
-            else {
-                memset(record,0,sizeof(*record));
-                copy->pending=record;
-                error=xfs_try_dup_entry(&original->pending->entry, &record->entry, &failure);
-                if (!error) {
-                    record->length=original->pending->length;
-                    memcpy(record->name,original->pending->name,record->length);
-                }
-            }
-        }
+        if (!error)
+            error = clone_pending(original->pending, &copy->pending, &failure);
         original->busy--;
         if (original->retiring || original->process!=source)
             error=EACCDN;
@@ -1271,7 +1280,7 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private)
             return descriptor;
         }
         if (process_files_open_end(run, (WORD)descriptor, (WORD)backend,
-                (mode & (0x70 | PTOS_DIR_CLOEXEC)) == (PTOS_DIR_OPEN | PTOS_DIR_CLOEXEC)) != E_OK)
+                (mode & (0x70 | FO_NOINHERIT)) == (FO_DIRECTORY | FO_NOINHERIT)) != E_OK)
             panic("XFS descriptor publication revoked");
         return descriptor;
     }
@@ -1366,7 +1375,7 @@ static LONG open_dir_fd(const char *path, UWORD mode);
 LONG xfs_do_open(const char *path, WORD mode)
 {
 #if CONF_WITH_USER_ASPACE
-    if ((mode & 0x70) == PTOS_DIR_OPEN)
+    if ((mode & 0x70) == FO_DIRECTORY)
         return open_dir_fd(path, mode);
 #endif
     return xfs_open_path(path, mode, 0, FALSE);
@@ -1573,7 +1582,7 @@ static void consume_record(XFS_RECORD *record)
 /* Both open-file descriptions and independent fork cursors read and encode
  * the held provider entry here. Only a successful delivery consumes it. */
 static LONG next_dent(XFS_DIRREF *dir, XFS_RECORD **pending, BOOL indexed,
-                      ULONG flags, WORD name_capacity)
+                      ULONG flags, WORD name_capacity, BOOL native_record)
 {
     const struct ptos_xfs_extensions *ext = dir->mount->extensions;
     char alias[13] = "", utf8[37] = "";
@@ -1622,6 +1631,11 @@ static LONG next_dent(XFS_DIRREF *dir, XFS_RECORD **pending, BOOL indexed,
     } else {
         rc = xfs_entry_attributes(&record->entry, &attr);
     }
+    if (native_record && xfs_dir_short(dir)) {
+        LONG converted = vfs_atari_to_utf8(name, record->canonical, sizeof(record->canonical));
+        if (converted < 0) return converted;
+        name = record->canonical;
+    }
     return dent_record(record->wire, name, utf8, ino, indexed, &attr,
                        (flags & DENT_STAT) != 0, rc, full);
 }
@@ -1639,7 +1653,7 @@ static LONG xfs_dir_operation(XFS_SEARCH *slot, WORD capacity, DIR_EMIT_ENTRY em
     if (capacity <= 0) return ERANGE;
     rc = next_dent(&slot->iterator.directory, &slot->pending,
                    !xfs_dir_short(&slot->iterator.directory),
-                   extended ? DENT_STAT : 0, capacity);
+                   extended ? DENT_STAT : 0, capacity, FALSE);
     if (rc < 0) return rc;
     record = slot->pending;
     if (slot->media_lost || slot->retiring)
@@ -1861,7 +1875,7 @@ typedef struct {
     XFS_DIRREF dir;
     XFS_RECORD *pending;
     BOOL indexed, eof;
-    LONG deferred;
+    LONG deferred, key;
 } DENT_STREAM;
 
 static long _cdecl dirfd_close(FILEPTR *fp, int pid)
@@ -1873,7 +1887,7 @@ static long _cdecl dirfd_close(FILEPTR *fp, int pid)
         consume_record(stream->pending);
         xfs_buffer_free(stream->pending);
     }
-    rc = xfs_close_directory(&stream->dir);
+    rc = stream->dir.directory ? xfs_close_directory(&stream->dir) : E_OK;
     xfs_buffer_free(stream);
     return rc;
 }
@@ -1884,6 +1898,10 @@ static long _cdecl dirfd_seek(FILEPTR *fp, long offset, int whence)
     LONG rc;
     if (offset || whence)
         return EINVAL;
+#if CONF_WITH_PROCESS_FILES
+    rc = process_files_change_admission(run);
+    if (rc < 0) return rc;
+#endif
     rc = xfs_rewinddir(&stream->dir);
     if (!rc) {
         if (stream->pending)
@@ -1895,6 +1913,99 @@ static long _cdecl dirfd_seek(FILEPTR *fp, long offset, int whence)
 }
 
 static const DEVDRV dirfd_device = { .close = dirfd_close, .lseek = dirfd_seek };
+
+/* This ID lets userspace reject a stale MiNT token after an fd is reused.
+ * Allocate on first query. Fork copies the ID with the cursor. */
+static long _cdecl dirfd_ioctl(FILEPTR *fp, UWORD cmd, void *arg, ULONG bytes)
+{
+    static ULONG last;
+    DENT_STREAM *stream = (DENT_STREAM *)fp->devinfo;
+    (void)arg;
+    (void)bytes;
+    if (cmd != PTOS_F_DIRKEY) return EINVFN;
+    if (!stream->key) {
+        if (last == (INT32_MAX >> 8)) return ENHNDL;
+        stream->key = (++last << 8) | (xfs_dir_short(&stream->dir) ? PTOS_DIR_SHORTKEY : 0);
+    }
+    return stream->key;
+}
+
+static long _cdecl dirfd_ioctl_spec(const FILEPTR *fp, UWORD cmd, XFS_IOCTL_SPEC *spec)
+{
+    (void)fp;
+    if (cmd != PTOS_F_DIRKEY) return EINVFN;
+    spec->kind = XFS_IOCTL_NONE;
+    spec->size = 0;
+    return E_OK;
+}
+
+static const struct ptos_xfs_extensions dirfd_extensions = {
+    .version = PTOS_XFS_EXT_VERSION, .size = sizeof(struct ptos_xfs_extensions),
+    .ioctl_spec = dirfd_ioctl_spec, .ioctl = dirfd_ioctl
+};
+typedef char dirfd_fits_token[(NUMHANDLES <= PTOS_DIR_FDMASK + 1) ? 1 : -1];
+
+static XFS_FILE *dirfd_new(void)
+{
+    DENT_STREAM *stream = xfs_buffer_alloc(sizeof(*stream));
+    XFS_FILE *file;
+    if (!stream) return NULL;
+    file = ptos_xfs_alloc(sizeof(*file));
+    if (!file) {
+        xfs_buffer_free(stream);
+        return NULL;
+    }
+    memset(stream, 0, sizeof(*stream));
+    memset(file, 0, sizeof(*file));
+    file->extensions = &dirfd_extensions;
+    file->fp.dev = (DEVDRV *)&dirfd_device;
+    file->fp.links = 1;
+    file->fp.devinfo = (long)stream;
+    return file;
+}
+
+#if CONF_WITH_PROCESS_FILES
+/* The caller holds a staged reference to the source description. A regular
+ * file is inherited normally. A directory gets a new staged SFT owner. */
+LONG xfs_fork_directory(const FS_HANDLE *handle, KPROC *target, FS_FILE_REFERENCE *out)
+{
+    XFS_FILE *original = handle->slot->f_xfs, *file;
+    DENT_STREAM *source, *copy;
+    XFS_DISK_FAILURE failure;
+    LONG rc;
+    PD *child;
+
+    if (!original || original->fp.dev != &dirfd_device) return E_OK;
+    if (original->io_busy) return EACCDN;
+    file = dirfd_new();
+    if (!file) return ENSMEM;
+    source = (DENT_STREAM *)original->fp.devinfo;
+    copy = (DENT_STREAM *)file->fp.devinfo;
+    original->io_busy = handle->slot->f_io_busy = TRUE;
+    rc = XFS_TRY(xfs_clone_directory(&source->dir, &copy->dir), &failure);
+    if (!rc) rc = clone_pending(source->pending, &copy->pending, &failure);
+    copy->key = source->key;
+    copy->eof = source->eof;
+    copy->indexed = source->indexed;
+    copy->deferred = source->deferred;
+    original->io_busy = handle->slot->f_io_busy = FALSE;
+    child = kproc_live_pd(target);
+    if (!rc && !child) rc = EACCDN;
+    if (!rc) rc = xfs_claim_slot(file, FO_DIRECTORY, FALSE);
+    if (rc < 0) {
+        xfs_close_file(file);
+        if (failure.raised && failure.code == E_CHNG) fs_media_changed(failure.drive);
+        return rc;
+    }
+    {
+        FTAB *slot = &sft[rc - NUMSTD];
+        slot->f_own = child;
+        if (fs_reference_unpublish((WORD)rc, slot->f_incarnation, out))
+            panic("cannot stage new directory descriptor");
+    }
+    return E_OK;
+}
+#endif
 
 static LONG open_dir_fd(const char *path, UWORD mode)
 {
@@ -1911,34 +2022,26 @@ static LONG open_dir_fd(const char *path, UWORD mode)
     if (rc < 0)
         return rc;
 #endif
-    if ((mode & ~PTOS_DIR_CLOEXEC) != PTOS_DIR_OPEN)
+    if ((mode & ~(FO_NOINHERIT | FO_SHORTNAME)) != FO_DIRECTORY)
         return EACCDN;
-    rc = open_iterator(path, 0, &owned);
+    rc = open_iterator(path, (mode & FO_SHORTNAME) ? TOS_SEARCH : 0, &owned);
     if (rc < 0)
         return rc;
-    stream = xfs_buffer_alloc(sizeof(*stream));
-    file = ptos_xfs_alloc(sizeof(*file));
-    if (!stream || !file) {
-        if (stream) xfs_buffer_free(stream);
-        if (file) ptos_xfs_free(file);
+    file = dirfd_new();
+    if (!file) {
         xfs_close_directory(&owned);
         return ENSMEM;
     }
-    memset(stream, 0, sizeof(*stream));
-    memset(file, 0, sizeof(*file));
+    stream = (DENT_STREAM *)file->fp.devinfo;
     stream->dir = owned;
-    /* FILEPTR has a historical non-const pointer to its callback table. */
-    file->fp.dev = (DEVDRV *)&dirfd_device;
-    file->fp.links = 1;
-    file->fp.devinfo = (long)stream;
     rc = XFS_GUARD(xfs_query_pathconf(&owned, DP_XATTRFIELDS, &_xfs_failure),
                    xfs_close_file(file));
     if (rc < 0 && rc != EINVFN) {
         xfs_close_file(file);
         return rc;
     }
-    stream->indexed = (rc >= 0 && (rc & DP_INDEX)) ||
-                      (xfs_flags(owned.mount) & PTOS_XFS_DIR_INDEX);
+    stream->indexed = !xfs_dir_short(&owned) && ((rc >= 0 && (rc & DP_INDEX)) ||
+                      (xfs_flags(owned.mount) & PTOS_XFS_DIR_INDEX));
 #if CONF_WITH_PROCESS_FILES
     if (run != pd || kproc_files(pd) != table || !search_process_live(table, pd)) {
         xfs_close_file(file);
@@ -1956,7 +2059,8 @@ static LONG try_dirfd_record(DENT_STREAM *stream, ULONG flags, XFS_DISK_FAILURE 
 {
     LONG rc;
     if (stream->eof) return 0;
-    rc = XFS_TRY(next_dent(&stream->dir, &stream->pending, stream->indexed, flags, 0), failure);
+    rc = XFS_TRY(next_dent(&stream->dir, &stream->pending, stream->indexed,
+                           flags, flags >> 16, TRUE), failure);
     if (rc == ENMFIL && !failure->raised) {
         stream->eof = TRUE;
         return 0;
@@ -1987,6 +2091,7 @@ static LONG read_dir_fd(DENT_STREAM *stream, VADDR address, ULONG size, ULONG fl
         }
         done += rc;
         consume_record(stream->pending);
+        if (flags & DENT_SINGLE) break;
     }
     return done ? (LONG)done : rc;
 }
@@ -2000,7 +2105,12 @@ LONG xfs_dreadents(WORD fd, uintptr_t address, ULONG size, ULONG flags)
     if (rc < 0) return rc;
     if (handle.bios || !(file = handle.slot->f_xfs) || file->fp.dev != &dirfd_device)
         return EPTHNF;
-    if (flags & ~(DENT_SHORTNAME | DENT_STAT)) return EINVAL;
+#if CONF_WITH_PROCESS_FILES
+    rc = process_files_change_admission(run);
+    if (rc < 0) return rc;
+#endif
+    if (flags & ~(DENT_SHORTNAME | DENT_STAT | DENT_SINGLE |
+                  ((flags & DENT_SINGLE) ? DENT_NAME_LIMIT(INT16_MAX) : 0))) return EINVAL;
     if (!size || size > INT32_MAX) return ERANGE;
     if (!address || address > UINT32_MAX || size - 1 > UINT32_MAX - address)
         return EIMBA;

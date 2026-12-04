@@ -26,6 +26,11 @@ static FILESYS search_driver;
 static struct ptos_xfs_mount search_mount;
 const struct ptos_xfs_mount *mint_fat_mount(void) { return &search_mount; }
 static LONG media_status;
+LONG fs_media_changed(WORD drive)
+{
+    xfs_invalidate_fat_drive(drive);
+    return E_CHNG;
+}
 LONG mint_fat_check(const fcookie *cookie) { CHECK(cookie->fs); return media_status; }
 
 static unsigned acquired, consumed, iterator_acquired, iterator_consumed;

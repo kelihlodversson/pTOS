@@ -1,5 +1,5 @@
 /* Driver-side read-only BIO probe on a two-sector-block ext2 fixture. */
-static BOOL bio_ext2_probe(BIO *bio, ushort drive)
+static BOOL bio_ext2_probe(const BIO *bio, ushort drive)
 {
     static unsigned char sector[512];
     DI *di;

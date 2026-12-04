@@ -138,59 +138,8 @@ static LONG guarded_call(WORD fn, LONG arg, char *path, void *data, WORD len,
     return DISK_CALL_ERROR(provider_call(fn, arg, path, data, len, emit), disk);
 }
 
-#if CONF_WITH_USER_ASPACE
-static LONG emit_cursor(void *data, const UBYTE *record, LONG length)
-{
-    return write_output(data, record, length) ? length : EIMBA;
-}
-
-static LONG read_cursor(const void *frame, DISK_ERROR *disk)
-{
-    struct ptos_cursor_request request;
-    uintptr_t address = ARG_L(2,2);
-    ULONG flags = ARG_L(4,6);
-    DIR_OUTPUT dst = {0};
-    LONG rc;
-    if (ARG_W(1,1) != -1 || (flags & ~(DENT_CURSOR | DENT_STAT))) return EINVAL;
-    if (ARG_L(3,4) != PTOS_DENT_MAX) return ERANGE;
-    if (!address || address > UINT32_MAX - (PTOS_DENT_MAX - 1)) return EIMBA;
-    rc = kproc_copy_from_user_checked(&request, address, sizeof(request));
-    if (rc) return rc;
-    if (!request.name_capacity || request.name_capacity > INT16_MAX) return ERANGE;
-    rc = prepare_output(&dst, address, PTOS_DENT_MAX);
-    if (!rc) {
-        rc = guarded_call(flags & DENT_STAT ? GEMDOS_DXREADDIR : GEMDOS_DREADDIR,
-                          request.handle, NULL, &dst, request.name_capacity, emit_cursor, disk);
-    }
-    end_output(&dst);
-    return rc;
-}
-
-static LONG cursor_call(const void *frame, char *path, DISK_ERROR *disk)
-{
-    LONG token = ARG_L(2,2);
-    uintptr_t size = ARG_L(4,6);
-    WORD op = ARG_W(1,1);
-    switch (op) {
-    case DCURSOR_OPEN:
-        if (size > 1) return ERANGE;
-        return guarded_call(GEMDOS_DOPENDIR, size, path, NULL, 0, NULL, disk);
-    case DCURSOR_CLOSE:
-    case DCURSOR_REWIND:
-        return guarded_call(op == DCURSOR_CLOSE ? GEMDOS_DCLOSEDIR : GEMDOS_DREWINDDIR,
-                            token, NULL, NULL, 0, NULL, disk);
-    default:
-        return EINVAL;
-    }
-}
-#endif
-
 static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
 {
-#if CONF_WITH_USER_ASPACE
-    if (fn == GEMDOS_DREADENTS) return read_cursor(frame, disk);
-    if (fn == GEMDOS_DCURSOR) return cursor_call(frame, path, disk);
-#endif
     if (fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {
         BOOL write=fn==GEMDOS_DWRITELABEL;
         WORD cap=write ? VFS_PATH_MAX : ARG_W(3,5);
@@ -249,12 +198,6 @@ long directory_call(WORD fn,const void *frame)
 #if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE cleanup={0};
     ksched_cleanup_begin(&cleanup);
-#endif
-#if CONF_WITH_USER_ASPACE
-    if (fn == GEMDOS_DCURSOR && ARG_W(1,1) == DCURSOR_OPEN) {
-        path = dir_alloc(VFS_PATH_MAX);
-        rc = path ? copy_string(path, ARG_L(3,4), VFS_PATH_MAX) : ENSMEM;
-    }
 #endif
     if (fn==GEMDOS_DPATHCONF ||
         fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {

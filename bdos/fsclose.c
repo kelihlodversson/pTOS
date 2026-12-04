@@ -456,6 +456,12 @@ BOOL fs_reference_publishable(const FS_FILE_REFERENCE *reference)
         f->f_staged_refs && (ULONG)f->f_use>=f->f_staged_refs+f->f_cleanup_refs &&
         f->f_cleanup_state!=FS_CLEANUP_INVALIDATED;
 }
+LONG fs_reference_copy_staged(const FS_FILE_REFERENCE *source, FS_FILE_REFERENCE *out)
+{
+    if (!out || out->owned || out->closing) return EINVAL;
+    if (!fs_reference_publishable(source)) return EIHNDL;
+    return retain_slot(&sft[source->handle - NUMSTD], out);
+}
 void fs_reference_publish(FS_FILE_REFERENCE *reference)
 {
     if (!fs_reference_publishable(reference)) panic("publishing invalid staged descriptor reference");
