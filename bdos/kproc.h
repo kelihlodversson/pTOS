@@ -72,8 +72,6 @@ typedef struct dta_info DTAINFO;
 
 BOOL kproc_create(PD *pd);
 void kproc_destroy(PD *pd);
-void kproc_set_dta(PD *pd, DTAINFO *dta);
-DTAINFO *kproc_get_dta(PD *pd);
 #if CONF_WITH_KPROC
 typedef struct kproc KPROC;
 struct _dnd;
@@ -87,8 +85,6 @@ void kproc_search_snapshot_end(KPROC_SEARCH_SNAPSHOT **);
 void kproc_search_snapshot_invalidate(KPROC_SEARCH_SNAPSHOT *,WORD);
 void kproc_search_invalidate_drive(WORD);
 void kproc_search_retire(KPROC *);
-void kproc_dta_invalidate(KPROC *,const struct dta_info *);
-LONG kproc_search_fat_attach(PD *,struct dta_info *,struct _dnd *);
 #endif
 
 #include "process_identity.h"
@@ -153,8 +149,7 @@ BOOL kproc_test_share_active(PD *pd, struct kaspace *space);
 #endif
 #endif
 /* The launching process, recorded by proc_go() and used by Pterm() instead
- * of the user-writable p_parent field.  kproc_get_parent() halts if there
- * is no record (like kproc_get_dta()). */
+ * of the user-writable p_parent field. */
 void kproc_set_parent(PD *pd, PD *parent);
 PD *kproc_get_parent(PD *pd);
 #if CONF_WITH_USER_ASPACE
@@ -228,21 +223,18 @@ BOOL kproc_has_aspace_peer(const KPROC *process);
 /* Caller already holds the identity; only live resources may be acquired. */
 KPROC *kproc_retain_live(KPROC *process);
 PD *kproc_live_pd(const KPROC *process); /* borrowed during serialized live-resource operation */
+LONG kproc_pinfo(long op, VADDR address, unsigned long size);
+LONG kproc_clone_runtime_bytes(const KPROC *source, UWORD policy);
+LONG kproc_clone_runtime(KPROC *target, KPROC *source, UWORD policy);
 LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source);
-#if CONF_WITH_PROCESS_FILES
-void kproc_clone_clear_dta(KPROC *target); /* unpublished shared-VM descriptor-only target */
-#endif
 #if CONF_WITH_PRIVATE_CLONE
 /* Sole-thread/exclusive-VM source, no pending loader ledger. NULL target is
  * preflight only; runtime bounds are copied without changing Pexec defaults. */
 BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source);
 LONG kproc_clone_prepare_private_image(KPROC *target,KPROC *source);
-/* Logical original user VAs; no PD allocation or search iterator authority.
- * The trusted numerical DTA follows Fsetdta and generic shared lineage;
- * #984 owns search-cache and iterator inheritance. Fsetdta updates a writable
- * original basepage mirror through the selected root without widening rights. */
+/* Original logical addresses survive allocation of a separate factory PD. */
 VADDR kproc_private_environment(PD *);
-BOOL kproc_private_image_addresses(const KPROC *,VADDR *,VADDR *,VADDR *);
+BOOL kproc_private_image_addresses(const KPROC *,VADDR *,VADDR *);
 #endif
 void proc_dispose_process(KPROC *process);
 struct kaspace *kproc_active_space(const KPROC *process); /* borrowed */
@@ -411,17 +403,6 @@ BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes);
 void kproc_load_enter(PD *pd);
 void kproc_load_leave(void);
 BOOL kproc_set_loaded_image(PD *pd, const PROG_LAYOUT *layout);
-/* Fsfirst()/Fsnext() search state kept kernel-side: kproc_dta_save() after a
- * search, kproc_dta_restore() before Fsnext() (FALSE: no search was made with
- * this DTA, the search is over). */
-BOOL kproc_dta_restore_to(PD *,const DTAINFO *address,DTAINFO *output);
-#if CONF_WITH_PROCESS_FILES && CONF_WITH_XFS
-LONG kproc_search_xfs_admit(KPROC *process, DTAINFO *dta);
-#endif
-void kproc_dta_save_from(PD *,const DTAINFO *address,const DTAINFO *input);
-BOOL kproc_dta_restore(PD *pd, DTAINFO *dta);
-void kproc_dta_save(PD *pd, const DTAINFO *dta);
-void kproc_dta_forget(PD *pd, const DTAINFO *dta);   /* a new Fsfirst() starts */
 VADDR kproc_ancestors_va(PD *pd);       /* where its basepage copies are; 0 if none */
 VADDR kproc_user_entry(PD *pd);         /* image entry point; 0 if no image (it starts at p_tbase) */
 /* Hands the process's kernel stack (the one its system calls run on) to the
@@ -506,7 +487,6 @@ LONG kproc_shrink_tpa(PD *caller, void *blk, long len);
 VADDR kproc_user_stack(PD *pd);         /* initial RSP of the private stack of a prepared process; 0 if not prepared */
 ASPACE_ROOT kproc_user_root(PD *pd);          /* 0 if not prepared */
 ASPACE *kproc_user_aspace(PD *pd);   /* NULL if none (tests) */
-BOOL kproc_validate_user_dta(VADDR address);
 /* valid user memory of the current process: mapped, user-accessible and (for
  * _write) writable in its own address space */
 BOOL kproc_validate_user_range(VADDR address, ULONG size);

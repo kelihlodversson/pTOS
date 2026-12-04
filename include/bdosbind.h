@@ -27,10 +27,7 @@
 
 extern long kdos_crawio(long w);
 extern long kdos_dsetdrv(long drv);
-extern long kdos_fsetdta(long dta);
 extern long kdos_dsetpath(long path);
-extern long kdos_fsfirst(long name, long attr);
-extern long kdos_fsnext(void);
 extern long kdos_mxalloc(long amount, long mode);
 extern long kdos_malloc(long amount);
 extern long kdos_mfree(long block);
@@ -44,7 +41,6 @@ extern long kdos_srealloc(long amount);
 
 #define Crawio(w) kdos_crawio(TRAP1_ARG(w))
 #define Dsetdrv(drv) kdos_dsetdrv(TRAP1_ARG(drv))
-#define Fsetdta(buf) kdos_fsetdta(TRAP1_ARG(buf))
 #define Dsetpath(path) kdos_dsetpath(TRAP1_ARG(path))
 #define Mxalloc(amount,mode) kdos_mxalloc(TRAP1_ARG(amount), TRAP1_ARG(mode))
 #define Malloc(number) kdos_malloc(TRAP1_ARG(number))
@@ -54,8 +50,6 @@ extern long kdos_srealloc(long amount);
 #define Dopendir(path,flags) kdos_opendir(path, flags)
 #define Dclosedir(handle) kdos_closedir(handle)
 #define Dreadlabel(path,label,size) kdos_readlabel(path, label, size)
-#define Fsfirst(filename,attr) kdos_fsfirst(TRAP1_ARG(filename), TRAP1_ARG(attr))
-#define Fsnext() kdos_fsnext()
 #define Pterm(rc) kdos_pterm(TRAP1_ARG(rc))
 
 /* Native AES/desktop file and console operations. */
@@ -63,7 +57,6 @@ extern long kdos_cconws(long text);
 extern long kdos_cconis(void);
 extern long kdos_crawcin(void);
 extern long kdos_dgetdrv(void);
-extern long kdos_fgetdta(void);
 extern long kdos_fopen(long name, long mode);
 extern long kdos_fcreate(long name, long attr);
 extern long kdos_fclose(long handle);
@@ -83,7 +76,6 @@ extern long kdos_dfree(long buffer, long drive);
 #define Cconis() kdos_cconis()
 #define Crawcin() kdos_crawcin()
 #define Dgetdrv() kdos_dgetdrv()
-#define Fgetdta() kdos_fgetdta()
 #define Fopen(name,mode) kdos_fopen(TRAP1_ARG(name), TRAP1_ARG(mode))
 #define Fcreate(name,attr) kdos_fcreate(TRAP1_ARG(name), TRAP1_ARG(attr))
 #define Fclose(h) kdos_fclose(TRAP1_ARG(h))
@@ -166,8 +158,6 @@ extern long kdos_dfree(long buffer, long drive);
 #define Srealloc(amount) trap1(0x15, TRAP1_ARG(amount))
 #endif
 #define Dgetdrv() trap1(0x19)
-#define Fsetdta(buf) trap1(0x1a, TRAP1_ARG(buf))
-#define Fgetdta() trap1(0x2f)
 #define Dcreate(path) trap1(0x39, TRAP1_ARG(path))
 #define Dfree(buf,driveno) trap1(0x36, TRAP1_ARG(buf), TRAP1_ARG(driveno))
 #define Ddelete(path) trap1(0x3a, TRAP1_ARG(path))
@@ -194,8 +184,6 @@ extern long kdos_dfree(long buffer, long drive);
 #define Dreadlabel(path,label,size) trap1(GEMDOS_DREADLABEL, TRAP1_ARG(path), TRAP1_ARG(label), TRAP1_ARG((WORD)(size)))
 #define Dxreaddir(size,handle,name,attr,status) trap1(GEMDOS_DXREADDIR, TRAP1_ARG((WORD)(size)), TRAP1_ARG(handle), TRAP1_ARG(name), TRAP1_ARG(attr), TRAP1_ARG(status))
 #define Dclosedir(handle) trap1(0x12b, TRAP1_ARG(handle))
-#define Fsfirst(filename,attr) trap1(0x4e, TRAP1_ARG(filename), TRAP1_ARG(attr))
-#define Fsnext() trap1(0x4f)
 #define Frename(oldname,newname) trap1(0x56, 0, TRAP1_ARG(oldname), TRAP1_ARG(newname))
 #define Fdatime(timeptr,handle,wflag) trap1(0x57, TRAP1_ARG(timeptr), TRAP1_ARG(handle), TRAP1_ARG(wflag))
 
@@ -211,8 +199,6 @@ extern long kdos_dfree(long buffer, long drive);
 #define Srealloc(amount) trap1_wl(0x15, amount)
 #endif
 #define Dgetdrv() trap1_v(0x19)
-#define Fsetdta(buf) trap1_wl(0x1a, buf)
-#define Fgetdta() trap1_v(0x2f)
 #define Dcreate(path) trap1_wl(0x39, path)
 #define Dfree(buf,driveno) trap1_wlw(0x36, buf, driveno)
 #define Ddelete(path) trap1_wl(0x3a, path)
@@ -237,8 +223,6 @@ extern long kdos_dfree(long buffer, long drive);
 #define Dreadlabel(path,label,size) trap1_wllw(GEMDOS_DREADLABEL, path, label, size)
 #define Dxreaddir(size,handle,name,attr,status) trap1_wwllll(GEMDOS_DXREADDIR, size, handle, name, attr, status)
 #define Dclosedir(handle) trap1_wl(0x12b, handle)
-#define Fsfirst(filename,attr) trap1_wlw(0x4e, filename, attr)
-#define Fsnext() trap1_v(0x4f)
 #define Frename(oldname,newname) trap1_wwll(0x56, 0, oldname, newname)
 #define Fdatime(timeptr,handle,wflag) trap1_wlww(0x57, timeptr, handle, wflag)
 

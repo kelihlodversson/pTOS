@@ -5,6 +5,13 @@
 #include <stdint.h>
 #include "../../entry_role.h"
 
+/* Shared pt/libc GEMDOS compatibility bindings. */
+struct _dta;
+struct _dta *Fgetdta(void);
+void Fsetdta(void *dta);
+long Fsfirst(const char *path, short attr);
+long Fsnext(void);
+
 extern char **environ;
 /* Private auxiliary-vector access for dependent system libraries. */
 unsigned long __ptos_getauxval(unsigned long type);

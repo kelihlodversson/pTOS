@@ -39,7 +39,7 @@ static void shell_preinit(unsigned argc, char **argv, char **envp)
     }
     if (argc > 1) {
         /* The default DTA aliases p_cmdlin: this deliberately overwrites it. */
-        if ((LONG)file_call(0x4e,(uintptr_t)"C:\\ROOT.DAT",0) != 0 ||
+        if ((LONG)Fsfirst("C:\\ROOT.DAT",0) != 0 ||
             (LONG)file_call(0x3b,(uintptr_t)"C:\\WORK",0) != 0) return;
     }
     preinit_ok = 1;
@@ -87,10 +87,10 @@ int gem_shell_checks(AESGLOBAL *global, int child, int argv_path)
     VERIFY((LONG)file_call(0x3b,(uintptr_t)"C:\\WORK",0) == 0);
     VERIFY(shel_read(again,saved) == 1 && equal(command,again));
     for (i = 0; i < 128; i++) VERIFY(tail[i] == saved[i]);
-    original_dta = file_call(0x2f,0,0);
+    original_dta = (uintptr_t)Fgetdta();
     for (i = 0; i < 64; i++) dta[i] = expected[i] = (UBYTE)(i+20);
-    (void)file_call(0x1a,(uintptr_t)dta,0);
-    VERIFY(file_call(0x2f,0,0) == (uintptr_t)dta);
+    Fsetdta((void *)(uintptr_t)dta);
+    VERIFY((uintptr_t)Fgetdta() == (uintptr_t)dta);
     copy(again,"SHELL.DAT");
     VERIFY(shel_find(again) == 1 && equal(again,"C:\\APPS\\SHELL.DAT"));
     copy(again,"CURRENT.DAT");
@@ -107,15 +107,15 @@ int gem_shell_checks(AESGLOBAL *global, int child, int argv_path)
     VERIFY(shel_find(again) == 1 && equal(again,"C:\\APPS\\*.DAT"));
     copy(again,"ABSENT.DAT");
     VERIFY(shel_find(again) == 0 && equal(again,"ABSENT.DAT"));
-    VERIFY(file_call(0x2f,0,0) == (uintptr_t)dta);
+    VERIFY((uintptr_t)Fgetdta() == (uintptr_t)dta);
     for (i = 0; i < 64; i++) VERIFY(dta[i] == expected[i]);
     /* Resume an actual Fsfirst/Fsnext search after twelve temporary lookups. */
-    VERIFY((LONG)file_call(0x4e,(uintptr_t)"C:\\APPS\\*.DAT",0) == 0);
+    VERIFY((LONG)Fsfirst("C:\\APPS\\*.DAT",0) == 0);
     for (i = 0; i < 12; i++) VERIFY(lookup_at_depth(i) == 1);
-    VERIFY((LONG)file_call(0x4f,0,0) == 0);
-    VERIFY((LONG)file_call(0x4f,0,0) == -49);
+    VERIFY((LONG)Fsnext() == 0);
+    VERIFY((LONG)Fsnext() == -49);
     VERIFY((LONG)file_call(0x47,(uintptr_t)again,0) == 0 && equal(again,"\\WORK"));
-    (void)file_call(0x1a,original_dta,0);
-    VERIFY(file_call(0x2f,0,0) == original_dta && (LONG)file_call(0x3b,(uintptr_t)cwd,0) == 0);
+    Fsetdta((void *)(uintptr_t)original_dta);
+    VERIFY((uintptr_t)Fgetdta() == original_dta && (LONG)file_call(0x3b,(uintptr_t)cwd,0) == 0);
     return 0;
 }

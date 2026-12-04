@@ -6,8 +6,8 @@
 #undef main
 #ifndef PROCESS_SEARCH_FIXTURE
 /* This fixture retires descriptors only; its XFS searches are empty. */
-void xfs_search_close(KPROC *process,DTAINFO *address)
-{ (void)process;(void)address; }
+void xfs_search_close(KPROC *process)
+{ (void)process; }
 #endif
 #define main close_fixture_main
 #define run close_fixture_run

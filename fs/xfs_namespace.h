@@ -51,11 +51,11 @@ LONG xfs_iterator_close(XFS_ITERATOR *);
 #if CONF_WITH_PROCESS_FILES
 struct kproc;
 LONG xfs_search_snapshot_prepare(struct kproc *,struct kproc *,UQUAD,
-                                 struct dta_info *const *,WORD,WORD *);
+                                 WORD *);
 BOOL xfs_search_snapshot_valid(struct kproc *,UQUAD,WORD);
 void xfs_search_snapshot_commit(struct kproc *,UQUAD,WORD);
 void xfs_search_snapshot_abort(struct kproc *,UQUAD);
-void xfs_search_close(struct kproc *,struct dta_info *);
+void xfs_search_close(struct kproc *);
 #endif
 
 LONG xfs_handle_read(const struct fs_handle *handle, LONG len, UBYTE *buf);
@@ -126,12 +126,4 @@ LONG xfs_do_create(const char *path, UWORD attr);
 LONG xfs_do_unlink(const char *path);
 LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod);
 LONG xfs_do_rename(const char *p1, const char *p2);
-/* A successful volume-only search is terminal and owns no cursor. */
-static inline BOOL xfs_label_only(WORD attr)
-{ return (attr & (FA_VOL | FA_SUBDIR)) == FA_VOL; }
-LONG xfs_do_sfirst_to(char *,WORD,struct dta_info *address,struct dta_info *output);
-LONG xfs_do_snext_to(struct dta_info *address,struct dta_info *output);
-LONG xfs_do_sfirst_at(char *path, WORD att, struct dta_info *dta);
-LONG xfs_do_snext_at(struct dta_info *dta);
-
 #endif /* XFS_NAMESPACE_H */

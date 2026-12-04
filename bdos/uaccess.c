@@ -52,7 +52,7 @@
 #define UA_DFREE        16          /* a DISKINFO */
 #define UA_DATIME       4           /* Fdatime()'s time and date words */
 
-enum { UA_STR = 1, UA_BUF, UA_FIXED, UA_CONRS, UA_DTAPTR, UA_CURDTA, UA_PRIV };
+enum { UA_STR = 1, UA_BUF, UA_FIXED, UA_CONRS, UA_PRIV };
 enum { UD_R = 1, UD_W = 2, UD_RW = 3 };
 
 typedef struct {
@@ -73,7 +73,6 @@ static const UARG uargs[] = {
     { 0x15, 0, UA_PRIV,   0,     0, 0 },                 /* Srealloc: the screen, and the size is not range-checked (#727) */
 #endif
 #endif
-    { 0x1A, 1, UA_DTAPTR, UD_W,  0, 0 },                 /* Fsetdta */
     { 0x36, 1, UA_FIXED,  UD_W,  0, UA_DFREE },          /* Dfree */
     { 0x39, 1, UA_STR,    UD_R,  0, 0 },                 /* Dcreate */
     { 0x3A, 1, UA_STR,    UD_R,  0, 0 },                 /* Ddelete */
@@ -85,9 +84,6 @@ static const UARG uargs[] = {
     { 0x41, 1, UA_STR,    UD_R,  0, 0 },                 /* Fdelete */
     { 0x43, 1, UA_STR,    UD_R,  0, 0 },                 /* Fattrib */
     { 0x47, 1, UA_FIXED,  UD_W,  0, UA_PATHBUF },        /* Dgetpath */
-    { 0x4E, 1, UA_STR,    UD_R,  0, 0 },                 /* Fsfirst: path ... */
-    { 0x4E, 0, UA_CURDTA, UD_W,  0, 0 },                 /* ... and its DTA */
-    { 0x4F, 0, UA_CURDTA, UD_W,  0, 0 },                 /* Fsnext */
     { 0x56, 2, UA_STR,    UD_R,  0, 0 },                 /* Frename: old ... */
     { 0x56, 3, UA_STR,    UD_R,  0, 0 },                 /* ... and new name */
 };
@@ -186,30 +182,6 @@ static long conrs_ok(long v)
     return buf_ok(v, 2L + *(const UBYTE *)(uintptr_t)a, TRUE);
 #else
     return E_OK;
-#endif
-}
-
-/* the address Fsetdta() is given: the kernel writes a DTAINFO there later */
-static long dtaptr_ok(long v)
-{
-#if CONF_WITH_USER_ASPACE
-    ULONG a;
-
-    return (uaddr(v, &a) && kproc_validate_user_dta(a)) ? E_OK : EIMBA;
-#else
-    return v ? E_OK : EIMBA;
-#endif
-}
-
-/* the DTA the process set (or the default one in its basepage) */
-static long curdta_ok(void)
-{
-#if CONF_WITH_USER_ASPACE
-    return kproc_validate_user_dta((VADDR)(uintptr_t)kproc_get_dta(run)) ? E_OK : EIMBA;
-#else
-    /* no address space to check against: a process can still have written a
-     * null into the public p_xdta, which Fsfirst()/Fsnext() would use */
-    return kproc_get_dta(run) ? E_OK : EIMBA;
 #endif
 }
 
@@ -375,12 +347,6 @@ long bdos_check_user_args(const long *pw)
             break;
         case UA_CONRS:
             rc = conrs_ok(pw[u->arg]);
-            break;
-        case UA_DTAPTR:
-            rc = dtaptr_ok(pw[u->arg]);
-            break;
-        case UA_CURDTA:
-            rc = curdta_ok();
             break;
         case UA_PRIV:
             rc = EACCDN;

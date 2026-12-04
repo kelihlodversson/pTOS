@@ -47,9 +47,7 @@
  *   c  the pointer arguments of GEMDOS calls are checked per call: bad strings,
  *      buffers, lengths and Pexec arguments are refused with EIMBA/ERANGE and
  *      valid ones are let through; exits with a mask of what was wrong (#437)
- *   d  the search state of a DTA is the kernel's: a tampered DTA (an unmounted
- *      drive, a wild cluster) cannot crash Fsnext(); a DTA never searched with
- *      has no more files (#437)
+ *   d  the four retired GEMDOS DTA traps return EINVFN
  *   y  a child (tail F) must not be able to Mfree a block this process holds
  *   w  walk the chain of ancestor basepages (p_parent): exits with 0x100 + the
  *      number of links, or 0x7f if a link is malformed (#416)
@@ -695,7 +693,7 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         break;
     case 'b':
         /* unmapped user address as a DTA */
-        if (gemdos(0x1a, 0x30000000, 0) != EIMBA)
+        if (gemdos(0x1a, 0x30000000, 0) != -32)
             bad |= 1;
         pterm(bad);
         break;
@@ -942,7 +940,7 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         if (sys(XBIOS, 32, -2, 0, 0) != EACCDN) bad |= 4096;
         if (sys(XBIOS, 32, 0x100000000LL, 0, 0) != EACCDN) bad |= 4096;   /* not 0 */
         if (sys(XBIOS, 32, 0x1ffffffffLL, 0, 0) != EACCDN) bad |= 4096;   /* not -1 */
-        if (sys(GEMDOS, 0x1a, PA(abuf), 0, 0) != 0) bad |= 4096;          /* Fsetdta returns nothing */
+        if (sys(GEMDOS, 0x1a, PA(abuf), 0, 0) != -32) bad |= 4096;          /* retired trap */
         if (sys(GEMDOS, 0x154, 0x0a, 0x4f2, 0) != 0) bad |= 4096;     /* _sysbase */
         if (sys(GEMDOS, 0x154, 0x0a, 0x400, 0) != 0) bad |= 4096;     /* etv_timer */
         if (sys(GEMDOS, 0x154, 0x0a, 0x4c6, 0) != 0) bad |= 4096;     /* dskbufp */
@@ -1102,7 +1100,7 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         if (gemdos(0x3d, 0, 0) != EIMBA) bad |= 1;
         if (gemdos(0x3d, P(longstr), 0) != ERANGE) bad |= 2;
         if (gemdos(0x09, unmapped, 0) != EIMBA) bad |= 1;      /* Cconws */
-        if (gemdos(0x4e, unmapped, 0) != EIMBA) bad |= 1;      /* Fsfirst */
+        if (gemdos(0x4e, unmapped, 0) != -32) bad |= 1;      /* Fsfirst */
         if (gemdos(0x41, lowvec, 0) != EIMBA) bad |= 1;        /* Fdelete */
         if (sys4(GEMDOS, 0x56, 0, P("a"), unmapped, 0) != EIMBA) bad |= 1;   /* Frename */
         /* a valid string is let through (the file need not exist) */
@@ -1176,90 +1174,13 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         pterm(bad);
         break;
     }
-    case 'd': {
-        /* the search state in a DTA is the kernel's, not the process's (#437) */
-        static u32 dta[16];                 /* a DTA: 44 bytes, ours to set */
-        static u32 fresh[16];
-        s64 rc;
-
-        gemdos(0x0e, 2, 0);                 /* Dsetdrv(C:) */
-        gemdos(0x1a, P(dta), 0);            /* Fsetdta has no return value */
-        if ((u32)gemdos(0x2f, 0, 0) != (u32)(unsigned long)dta)
-            bad |= 1;                       /* Fgetdta: it must have taken */
-        rc = sys4(GEMDOS, 0x4e, P("*.*"), 0x10, 0, 0);   /* files and directories */
-        if (rc == 0) {
-            /* a new search that finds nothing ends the old one on that DTA */
-            if (sys4(GEMDOS, 0x4e, P("NOSUCH.QQQ"), 0x10, 0, 0) == 0)
-                bad |= 16;
-            if (gemdos(0x4f, 0, 0) != -49)
-                bad |= 16;
-            rc = sys4(GEMDOS, 0x4e, P("*.*"), 0x10, 0, 0);
-        }
-        if (rc == 0) {
-            /* point the private part at drive 5, which is not mounted: the
-             * kernel used to dereference its (null) drive table entry */
-            dta[3] = 5;                     /* dt_offset_drive (after dt_name[12]) */
-            dta[4] = 0x7fff7fff;            /* dt_cloffset and dt_clnum, 16 bits each */
-            rc = gemdos(0x4f, 0, 0);
-            if (rc != 0 && rc != -49)
-                bad |= 2;                   /* a file, or no more of them */
-        } else if (rc != -33 && rc != -49) {
-            bad |= 4;                       /* neither a file nor none */
-        }
-        /* A process keeps the search state of its last eight DTAs.  Search
-         * with nine, the first of them again just before the ninth: the one
-         * to go is the oldest, the second, and the restarted first goes on. */
-        if (rc == 0 || rc == -49 || rc == -33) {
-            static u32 many[9][16];
-            int m;
-            s64 r0, r1, r2;
-
-            for (m = 0; m < 8; m++) {
-                gemdos(0x1a, P(many[m]), 0);
-                sys4(GEMDOS, 0x4e, P("*.*"), 0x10, 0, 0);
-            }
-            gemdos(0x1a, P(many[0]), 0);
-            sys4(GEMDOS, 0x4e, P("*.*"), 0x10, 0, 0);       /* restart the first */
-            gemdos(0x1a, P(many[8]), 0);
-            sys4(GEMDOS, 0x4e, P("*.*"), 0x10, 0, 0);       /* the ninth */
-            gemdos(0x1a, P(many[2]), 0);
-            r2 = gemdos(0x4f, 0, 0);
-            gemdos(0x1a, P(many[0]), 0);
-            r0 = gemdos(0x4f, 0, 0);
-            gemdos(0x1a, P(many[1]), 0);
-            r1 = gemdos(0x4f, 0, 0);
-            if (r2 == 0 && (r0 != 0 || r1 != -49))      /* (a directory of two or more) */
-                bad |= 32;
-        }
-        /* an exhausted search stays exhausted, even if a file turns up later */
-        {
-            static u32 ex[16];
-            s64 h;
-
-            gemdos(0x1a, P(ex), 0);
-            h = sys4(GEMDOS, 0x3c, P("X32EX1.TMP"), 0, 0, 0);
-            if (h >= 0) {
-                gemdos(0x3e, h, 0);
-                if (sys4(GEMDOS, 0x4e, P("X32EX?.TMP"), 0, 0, 0) != 0 ||
-                    gemdos(0x4f, 0, 0) != -49)
-                    bad |= 64;
-                h = sys4(GEMDOS, 0x3c, P("X32EX2.TMP"), 0, 0, 0);
-                if (h >= 0)
-                    gemdos(0x3e, h, 0);
-                if (gemdos(0x4f, 0, 0) != -49)
-                    bad |= 64;
-                gemdos(0x41, P("X32EX1.TMP"), 0);
-                gemdos(0x41, P("X32EX2.TMP"), 0);
-            }
-        }
-        /* a DTA nothing was searched with has no search to continue */
-        gemdos(0x1a, P(fresh), 0);
-        fresh[3] = 2;
-        if (gemdos(0x4f, 0, 0) != -49)
-            bad |= 8;
+    case 'd':
+        /* Retired traps must report a missing operation even for bad inputs. */
+        if (gemdos(0x1a, 0, 0) != -32 || gemdos(0x2f, 0, 0) != -32 ||
+            gemdos(0x4e, 0, 0) != -32 || gemdos(0x4f, 0, 0) != -32)
+            bad = 1;
         pterm(bad);
         break;
-    }
     case 'B': {
         /* a program bigger than the image window (a 6 MiB bss) is loaded
          * whole and runs: both ends of its bss are there and zero (#434) */

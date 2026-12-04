@@ -5,9 +5,6 @@
 #include "fpoll_abi.h"
 
 LONG xfpoll_time64(UQUAD address, UQUAD nfds, QUAD timeout);
-#if ARCH_M68K
-LONG xfselect(UWORD timeout, ULONG read_mask, ULONG write_mask, ULONG except_mask);
-#endif
 
 /* Single boot CPU. Timer C publishes the monotonic tick in IRQ context.
  * A provider may notify after publishing a change to its readiness level.

@@ -1563,7 +1563,7 @@ static void test_process_validation(void)
             CHECK(!kproc_validate_user_write(0x20000000, 512), "read-only buffer is not a valid output buffer");
             CHECK(!kproc_copy_to_user(0x20000000, b, 8), "copy into a read-only buffer refused");
             CHECK(kproc_validate_user_write(0x20100000, 512), "writable buffer is a valid output buffer");
-            CHECK(!kproc_validate_user_dta(0x20000000), "a read-only DTA is refused");
+            CHECK(!kproc_validate_user_write(0x20000000, sizeof(DTA)), "a read-only DTA is refused");
         }
     }
     CHECK(!kproc_copy_to_user(0x10000000, b, 8), "copy to an unmapped address refused");
@@ -2574,7 +2574,7 @@ static void test_proc_clone_factory(void)
     args.vm_policy = PROC_CLONE_SHARE_VM; args.resources = PROC_CLONE_RESOURCE_MASK;
     snap(&acquired);
     child = source;
-    CHECK(proc_create_clone_process(source, args.resources, &child) == EINVAL && child == source,
+    CHECK(proc_create_clone_process(source, args.resources, PROC_CONTEXT_PRIVATE, &child) == EINVAL && child == source,
           "factory cannot overwrite an existing resource-owner handle");
     tx = NULL; run = saved;
     CHECK(proc_clone(&args, &tx) == EINVFN && !tx && run == saved,
@@ -6707,8 +6707,8 @@ static void test_ring3(void)
     /* GEMDOS pointer arguments are checked per call (#437) */
     probe_expect('c', 0, "bad GEMDOS pointers and lengths are refused, valid ones let through");
 
-    /* the search state of a DTA is the kernel's (#437) */
-    probe_expect('d', 0, "a tampered DTA cannot make Fsnext() misbehave");
+    /* Raw DTA bindings have moved to userspace. */
+    probe_expect('d', 0, "raw legacy DTA and search calls return EINVFN");
 
     /* the basepage's p_uft/p_curdir are not the kernel's tables (#418) */
     probe_expect('t', 0, "overwriting the basepage's file and directory tables harms nothing");

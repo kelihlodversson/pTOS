@@ -2,7 +2,7 @@
  * kcall.c - GEMDOS for kernel code with address spaces
  *
  * Kernel code (the boot sequence, the self-tests, the VDI) calls GEMDOS by
- * name: Pexec(), Mfree(), Fsfirst(), ... (include/bdosbind.h).  On this
+ * name: Pexec(), Mfree(), ... (include/bdosbind.h).  On this
  * port those names are plain C calls to the implementations in this
  * directory's parent, with the arguments already of the kind the
  * implementation takes: there is no trap, no dispatcher and no argument
@@ -44,26 +44,13 @@ long kdos_dsetdrv(long drv)
     return DISK_CALL(xsetdrv((int)drv));
 }
 
-long kdos_fsetdta(long dta)
-{
-    xsetdta((DTAINFO *)dta);
-    return 0;
-}
 
 long kdos_dsetpath(long path)
 {
     return DISK_CALL(xchdir((char *)path));
 }
 
-long kdos_fsfirst(long name, long attr)
-{
-    return DISK_CALL(xsfirst((char *)name, (int)attr));
-}
 
-long kdos_fsnext(void)
-{
-    return DISK_CALL(xsnext());
-}
 
 long kdos_mxalloc(long amount, long mode)
 {
@@ -122,10 +109,6 @@ long kdos_crawcin(void)
 long kdos_dgetdrv(void)
 {
     return xgetdrv();
-}
-long kdos_fgetdta(void)
-{
-    return (long)xgetdta();
 }
 long kdos_fcreate(long name, long attr)
 {

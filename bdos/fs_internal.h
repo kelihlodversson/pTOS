@@ -15,7 +15,6 @@
 
 #include "fs.h"
 
-long ixsfirst_to(char *,WORD,DTAINFO *output,DTAINFO *owner);
 
 /* Format a NUL-terminated Dgetpath path, or check its size if buf is NULL. */
 BOOL dopath(DND *p, char *buf, int size);

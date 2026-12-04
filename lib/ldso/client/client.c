@@ -5,11 +5,13 @@
  */
 #include "ptos.h"
 #include "../runtime.h"
+#include <mint/runtime_context.h>
 
 #define EXIT_SLOTS 32
 
 char **environ;
 uint32_t ptos_basepage;
+BASEPAGE *_base; /* pt/libc compatibility bindings inside this DSO */
 static uint32_t client_argc;
 static char **client_argv;
 static const uint32_t *client_aux;
@@ -39,7 +41,12 @@ static uint32_t auxiliary_value(const uint32_t *aux, uint32_t type)
 /* Called from the executable's first preinitializer, before DT_INIT. */
 int __ptos_is_application(char **envp)
 {
-    client_entry_type = auxiliary_value(find_auxiliary_vector(envp), DL_AT_PTOS_ENTRY_TYPE);
+    const uint32_t *aux = find_auxiliary_vector(envp);
+    _base = (BASEPAGE *)(uintptr_t)auxiliary_value(aux, DL_AT_PTOS_BASEPAGE);
+    if (!_base) _Exit(127);
+    _base->p_dta = _base->p_cmdlin;
+    (void)mint_runtime_bind(_base);
+    client_entry_type = auxiliary_value(aux, DL_AT_PTOS_ENTRY_TYPE);
     if (client_entry_type > PTOS_ENTRY_ACCESSORY) _Exit(127);
     return client_entry_type == PTOS_ENTRY_PROGRAM;
 }

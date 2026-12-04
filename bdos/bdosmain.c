@@ -52,6 +52,9 @@
 #include "shutdown.h"
 #include "mintproc.h"
 #include "pexecve.h"
+#if CONF_WITH_USER_ASPACE
+#include "../lib/pt-libc/include/mint/pinfo.h"
+#endif
 #include "fpoll_kernel.h"
 #include "fpipe.h"
 #include "uaccess.h"
@@ -383,7 +386,7 @@ static const FND funcs[] =
     { NI, 0, 0 },
 
     { F(xgetdrv),  0, W_N(0,V) },      /* 0x19 */
-    { F(xsetdta),  0, W_N(1,P) },      /* 0x1A */
+    { NI, 0, 0 },               /* 0x1A Fsetdta (userspace) */
 
     { NI, 0, 0 },
     { NI, 0, 0 },
@@ -411,7 +414,7 @@ static const FND funcs[] =
 
     { NI, 0, 0 },
 
-    { F(xgetdta),  0, W_N(0,RV) },      /* 0x2F */
+    { NI, 0, 0 },               /* 0x2F Fgetdta (userspace) */
     { F(xgetver),  0, W_N(0,V) },      /* 0x30 */
     { F(xtermres), 0, W_N(2,LW) },     /* 0x31 */
 
@@ -452,8 +455,8 @@ static const FND funcs[] =
 
     { NI, 0, 0 },
 
-    { F(xsfirst),  0, W_N(2,PW) },     /* 0x4E */
-    { F(xsnext),   0, W_N(0,V) },      /* 0x4F */
+    { NI, 0, 0 },               /* 0x4E Fsfirst (userspace) */
+    { NI, 0, 0 },               /* 0x4F Fsnext (userspace) */
 
     { NI, 0, 0 },               /* 0x50 */
     { NI, 0, 0 },
@@ -791,21 +794,22 @@ restrt:
         QUAD timeout = (QUAD)(((UQUAD)(ULONG)POLL_ARG(3) << 32) | (ULONG)POLL_ARG(4));
         return xfpoll_time64(POLL_ARG(1), POLL_ARG(2), timeout);
     }
-#if ARCH_M68K
-    if (fn == GEMDOS_FPOLL) {
-        LONG timeout = (LONG)POLL_ARG(3);
-        if (POLL_ARG(2) > PTOS_POLL_MAX) return EINVAL;
-        return xfpoll_time64(POLL_ARG(1), POLL_ARG(2), timeout < 0 ? -1 : timeout);
-    }
-    if (fn == GEMDOS_FSELECT)
-        return xfselect((UWORD)pw[1], pwlong((const WORD *)pw, 2),
-                        pwlong((const WORD *)pw, 4), pwlong((const WORD *)pw, 6));
-#endif
 #if CONF_WITH_FPIPE
     if (fn == GEMDOS_FPIPE)
         return xfpipe(POLL_ARG(1));
 #endif
 #undef POLL_ARG
+#endif
+
+#if CONF_WITH_USER_ASPACE && CONF_WITH_KPROC
+    if (fn == GEMDOS_PINFO) {
+#if CONF_WITH_NATIVE_ABI
+        return kproc_pinfo(pw[1], (VADDR)(unsigned long)pw[2], (unsigned long)pw[3]);
+#else
+        return kproc_pinfo(pw[1], (ULONG)pwlong((const WORD *)pw, 2),
+                           (ULONG)pwlong((const WORD *)pw, 4));
+#endif
+    }
 #endif
 
 #if CONF_WITH_PEXECVE
@@ -1331,12 +1335,6 @@ restrt:
 #endif
     }
 
-#if CONF_WITH_USER_ASPACE
-    /* Fsetdta() (0x1A) has no result: what the slot holds is whatever the
-     * handler left in the return register, possibly a kernel address */
-    if (fn == 0x1A)
-        rc = 0;
-#endif
 
     KDEBUG(("BDOS returns: 0x%08lx\n",rc));
 

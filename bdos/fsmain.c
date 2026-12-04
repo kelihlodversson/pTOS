@@ -393,24 +393,6 @@
 
 
 /*
- *  xgetdta - Function 0x2F     f_getdta
- */
-DTAINFO *xgetdta(void)          /* return address of dta */
-{
-    return kproc_get_dta(run);
-}
-
-
-/*
- *  xsetdta - Function 0x1A     f_setdta
- */
-void xsetdta(DTAINFO *addr)     /* set transfer address to addr */
-{
-    kproc_set_dta(run, addr);
-}
-
-
-/*
  *  xsetdrv - set default drive
  *      ( 0 = A, etc )
  *      Function 0x0E   d_setdrv

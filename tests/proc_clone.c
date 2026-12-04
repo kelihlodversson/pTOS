@@ -123,8 +123,9 @@ void proc_dispose_process(KPROC *p)
 }
 /* The portable harness models PROCESS ownership; real factory allocation,
  * inheritance and rollback are exercised by the x32 production QEMU test. */
-LONG proc_create_clone_process(KPROC *source, UWORD policy, KPROC **result)
-{ (void)source; (void)policy; (void)result; return EINVFN; }
+LONG proc_create_clone_process(KPROC *source, UWORD policy, UWORD context, KPROC **result)
+{
+    (void)context; (void)source; (void)policy; (void)result; return EINVFN; }
 static void dummy_reclaim(void *p) { (void)p; abort(); }
 
 static void exercise(BOOL source_first)

@@ -230,7 +230,7 @@ ifdef ARCH_X86_64
 # pTOS utilities without changing the legacy CRT or claiming a complete libc.
 LDSO_CLIENT_CFLAGS = $(LDSO_CFLAGS) -fno-builtin -Ilib/ldso/client \
                      -Ilib/pt-libc/include -Ilib/pt-libc/sources
-LDSO_CLIENT_MINI = lib/pt-libc/sources/getenv.c
+LDSO_CLIENT_MINI = $(addprefix lib/pt-libc/sources/,getenv.c fsfirst.c cmpt_dta.c cmpt_search.c cmpt_search_set.c)
 LDSO_UTIL_CFLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
                   -Iinclude -Iobj -Iutil
 obj/ldso/sharedutil.o: lib/ldso/client/sharedutil.c util/string.c $(AUTOCONF_H)

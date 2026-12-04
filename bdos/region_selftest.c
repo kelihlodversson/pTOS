@@ -232,7 +232,7 @@ static void held_clone_compat_retirement(KPROC *source)
     KASPACE_RESERVATION_INFO info;
     KASPACE_RESERVATION_HOLD hold={0};
     VADDR address;
-    REQUIRE(proc_create_clone_process(source,0,&child)==E_OK && child);
+    REQUIRE(proc_create_clone_process(source, 0, PROC_CONTEXT_PRIVATE, &child)==E_OK && child);
     pd=kproc_live_pd(child); address=(VADDR)(uintptr_t)pd;
     thread=kthread_construct_identity(child,space); REQUIRE(thread);
     REQUIRE(kproc_clone_prepare_compat(child,thread,space));
@@ -298,7 +298,7 @@ void kproc_region_selftest(void)
 #endif
     retired_backing_bounds(source);
     held_clone_compat_retirement(source);
-    REQUIRE(proc_create_clone_process(source,0,&owner)==E_OK && owner);
+    REQUIRE(proc_create_clone_process(source, 0, PROC_CONTEXT_PRIVATE, &owner)==E_OK && owner);
     pd=kproc_live_pd(owner); REQUIRE(pd);
     /* Factory output is intentionally absent from the caller root. Reuse
      * the loader's explicit temporary mappings before reading PD fields. */

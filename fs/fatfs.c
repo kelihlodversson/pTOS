@@ -985,36 +985,6 @@ LONG fat_volume_path(char *path, WORD which, char *label, WORD size, BOOL write)
     return label ? fat_label(directory->d_drv,label,size,write) : fat_pathconf(directory->d_drv,which);
 }
 
-LONG fat_sfirst_path_to(char *name,WORD att,DTAINFO *owner,DTAINFO *dt)
-{
-    long result;
-
-    dt->dt_offset_drive = -1L;
-    result = ixsfirst_to(name,att,dt,owner);
-    if ((result < 0) || !contains_wildcard_characters(name))
-        return result;
-    return E_OK;
-}
-
-LONG fat_sfirst_path_at(char *name,WORD att,DTAINFO *dt)
-{ return fat_sfirst_path_to(name,att,dt,dt); }
-
-LONG fat_snext_path_at(DTAINFO *dt)
-{
-    FCB *f;
-
-    if (dt->dt_offset_drive < 0L)
-        return ENMFIL;
-    f = ixsnext(dt);
-    if (f == NULL)
-    {
-        dt->dt_offset_drive = -1L;
-        return ENMFIL;
-    }
-    makbuf(f, dt);
-    return E_OK;
-}
-
 LONG fat_getfree_path(LONG *buf, int drv)
 {
     WORD drive = drv ? (WORD)(drv - 1) : PD_CURDRV(run);

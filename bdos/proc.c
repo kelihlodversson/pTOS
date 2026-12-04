@@ -1249,7 +1249,7 @@ static BOOL clone_factory_injected(UWORD stage)
 #define clone_factory_injected(stage) FALSE
 #endif
 
-LONG proc_create_clone_process(KPROC *source, UWORD resources, KPROC **result)
+LONG proc_create_clone_process(KPROC *source, UWORD resources, UWORD context, KPROC **result)
 {
     static const char empty_environment[2] = { 0, 0 };
     PD *parent, *p = NULL;
@@ -1271,7 +1271,7 @@ LONG proc_create_clone_process(KPROC *source, UWORD resources, KPROC **result)
     env = alloc_env(PF_STANDARD, (char *)empty_environment);
     if (!env) return ENSMEM;
     if (clone_factory_injected(1)) goto raw_failed;
-    p = (PD *)alloc_tpa(PF_STANDARD, sizeof(PD), &size);
+    p = (PD *)alloc_tpa(PF_STANDARD, kproc_clone_runtime_bytes(source, context), &size);
     if (!p || clone_factory_injected(2)) goto raw_failed;
     init_pd_fields(p, "", size, env);
     p->p_flags = PF_STANDARD;
@@ -1281,6 +1281,7 @@ LONG proc_create_clone_process(KPROC *source, UWORD resources, KPROC **result)
     if (!process) panic("clone factory: missing new identity");
     if (clone_factory_injected(3)) goto record_failed;
     error = kproc_clone_inherit_identity(process, source);
+    if (!error) error = kproc_clone_runtime(process, source, context);
     if (error != E_OK) goto record_failed;
     if (resources & PROC_CLONE_COPY_STANDARD_HANDLES) {
         error = init_pd_standard_files_from(p, parent, FALSE);
