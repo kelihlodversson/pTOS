@@ -20,7 +20,7 @@
 #include <string.h>
 #include "x32rt.h"
 
-#if CONF_WITH_DYNAMIC_CLI || !CONF_WITH_CLI_VECTOR_EXEC
+#if !CONF_WITH_DYNAMIC_CLI && !CONF_WITH_CLI_VECTOR_EXEC
 struct basepage *_base;
 #endif
 
@@ -29,17 +29,6 @@ typedef char p_env_offset_is_0x2c[(__builtin_offsetof(struct basepage, p_env) ==
 
 int main(void);
 
-#if CONF_WITH_DYNAMIC_CLI
-#include "../../lib/ldso/client/ptos.h"
-#endif
-
-
-#if CONF_WITH_DYNAMIC_CLI
-__attribute__((constructor)) static void console_init(void)
-{
-    _base = (struct basepage *)(uintptr_t)ptos_basepage;
-}
-#endif
 
 /* ---- memory functions ---------------------------------------------- */
 

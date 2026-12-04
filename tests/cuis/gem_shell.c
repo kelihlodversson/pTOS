@@ -2,7 +2,7 @@
 #include <mint/basepage.h>
 #include <gem.h>
 #include "portab.h"
-#include "ptos.h"
+#include "../elf_client.h"
 #include "gem_shell.h"
 #define VERIFY(c) do { if (!(c)) return 0x8600 | __LINE__; } while (0)
 static UQUAD file_call(ULONG function, UQUAD a, UQUAD b)

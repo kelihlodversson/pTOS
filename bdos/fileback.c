@@ -9,19 +9,15 @@
 #include "gemerror.h"
 #include "kheap.h"
 #include "fileback.h"
-#if CONF_WITH_XFS
 #include "xfs.h"
-#endif
 
 struct file_backing {
     struct file_backing *next;
     OFD *file;
-#if CONF_WITH_XFS
     XFS_FILE *description;
     const void *identity;
     const struct ptos_xfs_extensions *provider;
     UQUAD generation;
-#endif
     ULONG references, size;
     BOOL current;
 };
@@ -67,7 +63,6 @@ LONG fileback_barrier(void)
     LONG rc;
     while ((b = *link)) {
         if (!b->references) {
-#if CONF_WITH_XFS
             if (!b->file) {
                 /* Detach before final close: a provider callback may reap again. */
                 *link = b->next;
@@ -77,7 +72,6 @@ LONG fileback_barrier(void)
                 link = &backings;
                 continue;
             }
-#endif
             rc = ofd_put(b->file);
             if (rc < 0) return rc;
             *link = b->next;
@@ -101,7 +95,6 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
     fileback_reap();
     if (handle < 0 || handle >= NUMHANDLES) return EIHNDL;
     if (fs_handle_lookup(handle, &opened) != E_OK || opened.bios) return EIHNDL;
-#if CONF_WITH_XFS
     if (opened.slot->f_xfs) {
         XFS_FILE *description = opened.slot->f_xfs;
         FILE_BACKING *cached;
@@ -139,7 +132,6 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
         *out = b;
         return E_OK;
     }
-#endif
     fd = opened.slot->f_ofd;
     if ((fd->o_mod & MODE_FAC) == WO_MODE || (fd->o_dfd->o_flag & (O_MEDIA_LOST | O_CLOSING))) return EACCDN;
     if (fd->o_dfd->o_fileln < 0) return EOPNOTSUPP;
@@ -201,10 +193,8 @@ LONG fileback_read_at(FILE_BACKING *b, ULONG offset, void *buffer, LONG size)
         return ERANGE;
     if ((ULONG)size > b->size - offset)
         size = (LONG)(b->size - offset);
-#if CONF_WITH_XFS
     if (!b->file)
         return xfs_read_at(b->description, offset, buffer, size);
-#endif
     return fat_read_at(b->file, offset, buffer, size);
 }
 

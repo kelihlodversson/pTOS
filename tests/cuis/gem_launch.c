@@ -1,7 +1,8 @@
 /* Parallel GEM launches through standard headers and ordinary event messages. */
 #include <stddef.h>
 #include <gem.h>
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "gem_launch.h"
 #define VERIFY(c) do { if (!(c)) return 0x8a00 | __LINE__; } while (0)
 static const char hex[] = "0123456789abcdef";

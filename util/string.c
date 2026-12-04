@@ -233,15 +233,7 @@ int sprintf(char *RESTRICT str, const char *RESTRICT fmt, ...)
     return n;
 }
 
-/*
- * ARM and x86-64 alike: neither has a hand-written arch-specific
- * strlencpy()/strchr()/scasb()/expand_string() the way m68k does
- * (util/arch/m68k/...), so both need this generic C fallback. Currently
- * dormant for x86-64 (nothing pc-x86_64_defconfig enables today calls
- * any of these), but bdos/elfld.c's strchr() and fs/xfs_namespace.c's strchr()
- * would otherwise be undefined references the moment CONF_WITH_ELF_LOADER
- * or CONF_WITH_XFS is turned on for this arch.
- */
+/* m68k provides these routines in assembly. */
 #if CONF_WITH_NATIVE_ABI
 
 /*
@@ -274,39 +266,6 @@ char *strchr(const char *s, int c)
     return NULL;
 }
 
-/*
- * char *scasb(char *str, char c)
- * returns the pointer to the first occurrence of char c in string str,
- * or the pointer to the ending '\0' of this string.
- * (see also strchr, which returns NULL instead when the char is not found)
- *
- */
- char *scasb(char *s, char c)
- {
-     while(*s && *s !=c)
-     {
-         s++;
-     }
-     return s;
- }
-
-/*
- *  WORD expand_string(WORD *dest,const UBYTE *src)
- *
- *  expand an unsigned byte string to an array of words, returning the
- *  length of the source string.
- */
-WORD expand_string(WORD *dest, BYTE *in_src)
-{
-    const BYTE* src = in_src;
-    short c;
-    do {
-        c = (*src++) & 0xFF;
-        *dest++ = c;
-    } while(c);
-
-    return src-in_src-1;
-}
 
 #endif
 

@@ -25,8 +25,7 @@ typedef struct {
     LONG reserved3[2];
 } GEMDOS_XATTR;
 
-struct xattr;
-typedef LONG (*DIR_EMIT_ENTRY)(void *, const char *, WORD, const struct xattr *, LONG);
+typedef LONG (*DIR_EMIT_ENTRY)(void *, const UBYTE *record, LONG bytes);
 
 void directory_visit_files(char *folder, void (*visit)(const char *, const char *));
 LONG kdos_opendir(const char *path, WORD flags);

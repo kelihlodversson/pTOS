@@ -575,11 +575,18 @@ all: $(IMAGE) $(image-extra)
 	@echo "# $(IMAGE) is ready"
 	@$(call report-memory)
 
-# Userspace linker code must never become a kernel symbol-resolution service.
-# Kconfig selects supported address-space backends; shared C code needs no
-# architecture conditionals.  The initial milestone builds the core archive,
-# not an executable interpreter (doc/elf-shared.txt).
+# Static and dynamic SDK users share the target-specific build directory.
+X32_CROSS_COMPILE ?= $(CROSS_COMPILE)
+LIBCMINI_BUILDDIR = $(abspath obj/pt-libc-build)
+LIBCMINI_OBJDIR = $(LIBCMINI_BUILDDIR)/./objs
+
 ifeq ($(CONF_WITH_ELF_SHARED),y)
+PTLIBC_TARGET := $(patsubst %-,%,$(notdir $(if $(ARCH_X86_64),$(X32_CROSS_COMPILE),$(CROSS_COMPILE))))
+PTLIBC_SHARED_DIR = $(LIBCMINI_BUILDDIR)/shared/$(PTLIBC_TARGET)
+PTLIBC_CMPT_DIR = $(LIBCMINI_BUILDDIR)/cmpt/$(PTLIBC_TARGET)
+PTLIBC_CRT = $(LIBCMINI_OBJDIR)/elfcrt0.o
+PTLIBC_LINK = -L$(PTLIBC_SHARED_DIR) -lc -Wl,-rpath-link,$(PTLIBC_CMPT_DIR)
+
 include lib/ldso/build.mk
 endif
 ifeq ($(CONF_WITH_LIBAES),y)
@@ -783,7 +790,6 @@ endif
 #
 
 ifdef ARCH_X86_64
-X32_CROSS_COMPILE ?= $(CROSS_COMPILE)
 X32_CC = $(X32_CROSS_COMPILE)gcc
 
 # -fno-asynchronous-unwind-tables/-fno-unwind-tables drop the .eh_frame
@@ -951,8 +957,8 @@ obj/x32/version.o: obj/version.c | obj/x32
 	$(X32_CC) $(X32_CLI_CFLAGS) $(X32_CLI_INC) -MMD -MP -c $< -o $@
 
 ifeq ($(CONF_WITH_DYNAMIC_CLI),y)
-obj/x32/emucon.elf: $(X32_CLI_OBJ) obj/ldso/dyncrt.o obj/ldso/libptos.so
-	$(X32_CC) $(LDSO_APP_LDFLAGS) -o $@ $(filter %.o,$^) -Lobj/ldso -lptos
+obj/x32/emucon.elf: $(PTLIBC_CRT) $(X32_CLI_OBJ) $(PTLIBC_SHARED_DIR)/libc.so
+	$(X32_CC) $(LDSO_APP_LDFLAGS) -o $@ $(filter %.o,$^) $(PTLIBC_LINK)
 else
 obj/x32/emucon.elf: $(X32_CLI_OBJ)
 	$(X32_CC) $(X32_CLI_LDFLAGS) -o $@ $^
@@ -1491,7 +1497,6 @@ TEST_HD_SIZE = 4194304            # 4 MiB, must be power of two for QEMU
 # lib/pt-libc rather than against the pTOS tree.
 LIBCMINI_DIR  = lib/pt-libc
 LIBCMINI_INC  = $(LIBCMINI_DIR)/include
-LIBCMINI_BUILDDIR = $(abspath obj/pt-libc-build)
 LIBCMINI_MAKE = $(MAKE) -C $(LIBCMINI_DIR) BUILDDIR=$(LIBCMINI_BUILDDIR) \
     CROSSPREFIX=$(if $(ARCH_X86_64),$(X32_CROSS_COMPILE),$(CROSS_COMPILE))
 ifdef ARCH_M68K
@@ -1505,7 +1510,6 @@ ifdef ARCH_X86_64
 # left out: pt/libc's abort() must stay noreturn for -Werror.
 LIBCMINI_MAKE += ARCH_CFLAGS="-fno-pie -fcf-protection=none -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector"
 endif
-LIBCMINI_OBJDIR = $(LIBCMINI_BUILDDIR)/./objs
 LIBCMINI_CRT0 = $(LIBCMINI_OBJDIR)/minicrt0.o
 LIBCMINI_LIB  = $(LIBCMINI_BUILDDIR)/./libc.a
 LIBCMINI_STAMP = $(LIBCMINI_BUILDDIR)/.ptos-config-stamp
@@ -1589,7 +1593,7 @@ $(LIBCMINI_OBJDIR)/elfcrt0.o: $(LIBCMINI_LIB)
 $(LIBCMINI_CRT0): $(LIBCMINI_LIB)
 
 ifdef ARCH_X86_64
-# The dynamic console imports the same pt/libc bindings from libptos.so.
+# The static console pulls its compatibility bindings from the archive.
 ifneq ($(CONF_WITH_DYNAMIC_CLI),y)
 obj/x32/emucon.elf: $(LIBCMINI_LIB)
 endif
@@ -1636,9 +1640,6 @@ include desk/program.mk
 endif
 
 # Stage the native SDK runtime beside the ELF interpreter.
-PTLIBC_TARGET := $(patsubst %-,%,$(notdir $(if $(ARCH_X86_64),$(X32_CROSS_COMPILE),$(CROSS_COMPILE))))
-PTLIBC_SHARED_DIR = $(LIBCMINI_BUILDDIR)/shared/$(PTLIBC_TARGET)
-PTLIBC_CMPT_DIR = $(LIBCMINI_BUILDDIR)/cmpt/$(PTLIBC_TARGET)
 ifeq ($(CONF_WITH_ELF_SHARED),y)
 ifneq (,$(findstring -unknown-ptos-,$(PTLIBC_TARGET)))
 PTLIBC_GUEST_DIR = $(LDSO_RUNTIME_DIR)/LIB/$(if $(ARCH_X86_64),X32,$(LDSO_LIBNAME-y))

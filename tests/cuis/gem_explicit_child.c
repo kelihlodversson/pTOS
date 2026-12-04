@@ -1,6 +1,6 @@
 /* Explicit launch type overrides the program's filename extension. */
 #include <gem.h>
-#include "ptos.h"
+#include "../elf_client.h"
 #define VERIFY(c) do { if (!(c)) return 0x6a00 | __LINE__; } while (0)
 static char startup_directory[128];
 static int startup_ok;

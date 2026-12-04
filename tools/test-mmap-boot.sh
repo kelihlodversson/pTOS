@@ -38,7 +38,7 @@ fi
 head -c 2000 x32hello.elf > "$work/X32TRUNC.TOS"
 if grep -q '^CONF_WITH_ELF_SHARED=y' .config; then
     mkdir -p "$work/GEMSYS/LIB/X32"
-    cp obj/ldso/libptos.so obj/ldso/test/libuse.so "$work/GEMSYS/LIB/X32/"
+    cp obj/ldso/runtime/GEMSYS/LIB/X32/LIBC.SO obj/ldso/runtime/GEMSYS/LIB/X32/LIBCMPT.SO obj/ldso/test/libuse.so "$work/GEMSYS/LIB/X32/"
     cp obj/ldso/test/client.elf "$work/CLIENT.TOS"
     cp obj/ldso/test/clientpie.elf "$work/CLIENTP.TOS"
     cp obj/ldso/ld.so "$work/GEMSYS/LIB/X32/LD.SO"

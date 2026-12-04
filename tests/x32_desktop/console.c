@@ -1,5 +1,6 @@
 /* A real console child: no AES registration, standard GEMDOS I/O. */
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 static unsigned long long call(unsigned function, unsigned long long argument)
 {
     register unsigned long long ax __asm__("rax") = (1ULL << 32) | function;
@@ -17,7 +18,7 @@ static void record(const char *event)
     do { digits[n++] = '0' + pid%10; pid /= 10; } while (pid);
     while (n) text[used++] = digits[--n];
     text[used++] = '\r'; text[used++] = '\n';
-    ptos_write(-2, text, used);  /* AUX: */
+    write(-2, text, used);  /* AUX: */
 }
 int main(int argc, char **argv)
 {

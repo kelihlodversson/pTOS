@@ -17,9 +17,7 @@
 #include "console.h"
 #include "string.h"
 #include "kprint.h"
-#if CONF_WITH_XFS
 #include "xfs_namespace.h"
-#endif
 #include "tosvars.h"
 #include "intmath.h"
 #if CONF_WITH_MMAP
@@ -309,10 +307,8 @@ long eof(int h)
         return error;
     if (handle.bios)
         return EIHNDL;
-#if CONF_WITH_XFS
     if (handle.slot->f_xfs)
         return xfs_handle_eof(&handle);
-#endif
     file = handle.slot->f_ofd;
     return file->o_bytnum >= file->o_dfd->o_fileln;
 }
@@ -344,10 +340,8 @@ long xlseek(LONG n, WORD h, WORD flg)
         return error;
     if (handle.bios)
         return 0;
-#if CONF_WITH_XFS
     if (handle.slot->f_xfs)
         return xfs_handle_seek(&handle, n, flg);
-#endif
     f = handle.slot->f_ofd;
     if (flg == 2)
         n += f->o_dfd->o_fileln;
@@ -482,7 +476,6 @@ static long read_handle(WORD h, long len, void *ubufr, BOOL user)
         }
         return cgets(dev, (int)len, ubufr);
     }
-#if CONF_WITH_XFS
     if (handle.slot->f_xfs) {
 #if CONF_WITH_FPIPE
         if (user)
@@ -490,7 +483,6 @@ static long read_handle(WORD h, long len, void *ubufr, BOOL user)
 #endif
         return xfs_handle_read(&handle, len, ubufr);
     }
-#endif
     UNUSED(user);
     return ixread(handle.slot->f_ofd, len, ubufr);
 }
@@ -613,7 +605,6 @@ static long write_handle(WORD h, long len, void *ubufr, BOOL user)
         /* Preserve the legacy return for a negative count. */
         return n < len ? n : len;
     }
-#if CONF_WITH_XFS
     if (handle.slot->f_xfs) {
 #if CONF_WITH_FPIPE
         if (user)
@@ -621,7 +612,6 @@ static long write_handle(WORD h, long len, void *ubufr, BOOL user)
 #endif
         return xfs_handle_write(&handle, len, ubufr);
     }
-#endif
     UNUSED(user);
     /* A FAT write to an existing file opened read-only is TOS compatible. */
     return ixwrite(handle.slot->f_ofd, len, ubufr);

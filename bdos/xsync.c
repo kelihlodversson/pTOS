@@ -56,9 +56,7 @@ LONG fs_sync(void)
     static BOOL active;
     LONG first;
     WORD i;
-#if CONF_WITH_XFS
     LONG rc;
-#endif
 
     if (active)
         return EACCDN;
@@ -75,11 +73,9 @@ LONG fs_sync(void)
                 first = sync_buffers();
         }
     }
-#if CONF_WITH_XFS
     rc = xfs_sync_providers();
     if (first == E_OK && rc < 0)
         first = rc;
-#endif
 #if CONF_WITH_XFS_BIO
     rc = xfs_bio_sync_all();
     if (first == E_OK && rc < 0)

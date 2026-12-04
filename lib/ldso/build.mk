@@ -226,51 +226,20 @@ all: obj/ldso/test/runtime-fixtures.stamp
 endif
 
 ifdef ARCH_X86_64
-# Separate dynamic CRT/client subset. Reuse pt/libc environment handling and
-# pTOS utilities without changing the legacy CRT or claiming a complete libc.
-LDSO_CLIENT_CFLAGS = $(LDSO_CFLAGS) -fno-builtin -Ilib/ldso/client \
-                     -Ilib/pt-libc/include -Ilib/pt-libc/sources
-LDSO_CLIENT_MINI = $(addprefix lib/pt-libc/sources/,getenv.c fsfirst.c cmpt_dta.c cmpt_directory.c cmpt_search.c cmpt_search_set.c)
-LDSO_UTIL_CFLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
-                  -Iinclude -Iobj -Iutil
-obj/ldso/sharedutil.o: lib/ldso/client/sharedutil.c util/string.c $(AUTOCONF_H)
-	@mkdir -p $(@D)
-	$(LDSO_CC) $(LDSO_UTIL_CFLAGS) -c $< -o $@
-obj/ldso/sharedprint.o: util/doprintf.c $(AUTOCONF_H)
-	@mkdir -p $(@D)
-	$(LDSO_CC) $(LDSO_UTIL_CFLAGS) -c $< -o $@
-LDSO_MEMORY-$(ARCH_X86_64) = util/arch/x86_64/memmove.c
-obj/ldso/sharedmemory.o: $(LDSO_MEMORY-y) $(AUTOCONF_H)
-	@mkdir -p $(@D)
-	$(LDSO_CC) $(LDSO_UTIL_CFLAGS) -c $< -o $@
-LDSO_DYNCRT-$(ARCH_X86_64) = lib/ldso/arch/x32/dyncrt.S
-obj/ldso/dyncrt.o: $(LDSO_DYNCRT-y) $(AUTOCONF_H)
-	@mkdir -p $(@D)
-	$(LDSO_CC) $(LDSO_CFLAGS) -c $< -o $@
-# Compatibility name for builds that used the old accessory-specific CRT.
-obj/ldso/dynacccrt.o: obj/ldso/dyncrt.o
-	cp $< $@
-obj/ldso/libptos.so: lib/ldso/client/client.c lib/ldso/client/ptos.h \
-                    lib/ldso/client/exports.map $(LDSO_CLIENT_MINI) lib/ldso/arch/x32/syscall.c \
-                    obj/ldso/sharedutil.o obj/ldso/sharedprint.o obj/ldso/sharedmemory.o \
-                    lib/ldso/runtime.h lib/ldso/startup.h lib/entry_role.h $(AUTOCONF_H)
-	@mkdir -p $(@D)
-	$(LDSO_CC) $(LDSO_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -nostdlib -shared \
-	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,libptos.so,-init,__ptos_client_init \
-	  -Wl,--version-script,lib/ldso/client/exports.map -o $@ $(filter %.c %.o,$^)
-all: obj/ldso/dyncrt.o obj/ldso/dynacccrt.o obj/ldso/libptos.so
+# Native client programs use the SDK startup object and shared libc.
+LDSO_CLIENT_CFLAGS = $(LDSO_CFLAGS) -fno-builtin -Ilib/pt-libc/include
 
-obj/ldso/test/libuse.so: tests/ldso_client/library.c obj/ldso/libptos.so lib/ldso/client/ptos.h
+obj/ldso/test/libuse.so: tests/ldso_client/library.c $(PTLIBC_SHARED_DIR)/libc.so tests/elf_client.h
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -nostdlib -shared -Wl,--hash-style=sysv,-z,now,-soname,libuse.so \
-	  -o $@ $< -Lobj/ldso -lptos
+	  -o $@ $< $(PTLIBC_LINK)
 obj/ldso/test/client.elf: LDSO_CLIENT_LINK = -no-pie
 obj/ldso/test/clientpie.elf: LDSO_CLIENT_LINK = -pie
-obj/ldso/test/client.elf obj/ldso/test/clientpie.elf: tests/ldso_client/program.c tests/x32_probe/exec.h obj/ldso/dyncrt.o \
-                        obj/ldso/test/libuse.so obj/ldso/libptos.so lib/ldso/client/ptos.h
+obj/ldso/test/client.elf obj/ldso/test/clientpie.elf: $(PTLIBC_CRT) tests/ldso_client/program.c tests/x32_probe/exec.h \
+                        obj/ldso/test/libuse.so $(PTLIBC_SHARED_DIR)/libc.so tests/elf_client.h
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -nostdlib $(LDSO_CLIENT_LINK) \
 	  -Wl,--export-dynamic,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,/GEMSYS/LIB/X32/LD.SO \
-	  -o $@ $(filter %.c %.S %.o,$^) -Lobj/ldso/test -luse -Lobj/ldso -lptos
+	  -o $@ $(filter %.c %.S %.o,$^) -Lobj/ldso/test -luse $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/ldso/test/client.elf obj/ldso/test/clientpie.elf
 endif
@@ -285,11 +254,8 @@ endif # ARCH_X86_64
 
 LDSO_RUNTIME_DIR = obj/ldso/runtime/GEMSYS
 ifdef ARCH_X86_64
-LDSO_RUNTIME_FILES = $(LDSO_RUNTIME_DIR)/LIB/X32/LD.SO $(LDSO_RUNTIME_DIR)/LIB/X32/LIBPTOS.SO
+LDSO_RUNTIME_FILES = $(LDSO_RUNTIME_DIR)/LIB/X32/LD.SO
 $(LDSO_RUNTIME_DIR)/LIB/X32/LD.SO: obj/ldso/ld.so
-	@mkdir -p $(@D)
-	cp $< $@
-$(LDSO_RUNTIME_DIR)/LIB/X32/LIBPTOS.SO: obj/ldso/libptos.so
 	@mkdir -p $(@D)
 	cp $< $@
 endif

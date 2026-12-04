@@ -1,5 +1,6 @@
 /* TOS launch fixture: report its current directory and require console input. */
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include <string.h>
 
 static long call(unsigned function, unsigned long long a, unsigned long long b)
@@ -12,7 +13,7 @@ static long call(unsigned function, unsigned long long a, unsigned long long b)
 
 static void record(const char *text)
 {
-    ptos_write(-2, text, strlen(text));  /* AUX: */
+    write(-2, text, strlen(text));  /* AUX: */
 }
 
 int main(void)

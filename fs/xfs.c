@@ -80,10 +80,12 @@ void ptos_xfs_kfree(void *buffer)
 
 FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT init)
 {
-    static struct kerinfo services = {
+    static struct kerinfo services;
+    static const struct kerinfo initial = {
         .default_perm = 0666,
 #if CONF_WITH_XFS_BIO
-        .bio = &ptos_bio,
+        /* The MiNT ABI declares the read-only BIO service vector mutable. */
+        .bio = (struct bio *)&ptos_bio,
 #endif
 #if CONF_WITH_MFASTCALL
         .kmalloc = ptos_xfs_cdecl_kmalloc,
@@ -93,6 +95,9 @@ FILESYS *ptos_xfs_init_driver(PTOS_XFS_INIT init)
         .kfree = ptos_xfs_kfree
 #endif
     };
+
+    if (!services.kmalloc)
+        services = initial;
 
 #if CONF_WITH_MFASTCALL
     return init ? ptos_xfs_call_init(init, &services) : NULL;

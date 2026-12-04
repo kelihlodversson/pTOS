@@ -49,13 +49,11 @@ LONG kpgmhdrld(char *s, PGM_REQUIREMENTS *hd, PGM_FILE *h)
     pgmld_foreign = FALSE;
 #endif
     r = HEADER_CALL(pgm_file_open(s, h)); /* open file for read */
-#if CONF_WITH_XFS
     /* Pexec has historically reported a missing executable as EFILNF,
      * including when its parent directory or drive was absent. Preserve
      * that result now that the loader opens through the VFS directly. */
     if (r == EPTHNF || r == EDRIVE)
         return EFILNF;
-#endif
     if (r < 0L)
         return r;
 

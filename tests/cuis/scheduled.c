@@ -2,7 +2,8 @@
 /* Isolated native clients exercise scheduling through active byte streams. */
 #include "stream_probe.h"
 #include "gemerror.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #undef CHECK
 #define CHECK(c) do { if (!(c)) return 0x5000 | __LINE__; } while (0)
 static volatile ULONG private_state;

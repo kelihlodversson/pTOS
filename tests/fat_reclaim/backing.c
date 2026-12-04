@@ -15,6 +15,7 @@ long ofd_put(OFD *file)
     if (fail == 1) __builtin_longjmp(escape, 1);
     return fail == 2 ? EWRITF : E_OK;
 }
+LONG xfs_close_file(XFS_FILE *file) { (void)file; __builtin_abort(); }
 void kfree(void *memory) { (void)memory; released++; }
 
 int main(void)

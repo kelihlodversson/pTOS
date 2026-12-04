@@ -179,12 +179,17 @@ static void finish(void)
     CHECK(!xfs_searches && !search_capacity && !search_count);
     CHECK(acquired==consumed && iterator_acquired==iterator_consumed);
 }
-static LONG verify_name(void *expected, const char *name, WORD bytes, const XATTR *attr,
-                        LONG status)
+static LONG verify_name(void *expected, const UBYTE *record, LONG bytes)
 {
-    CHECK(bytes == (WORD)strlen(expected) + 1 && !strcmp(name, expected));
-    if (attr)
-        CHECK(status == E_OK && attr->mode == XFS_IFREG);
+    struct ptos_dirent h;
+    struct ptos_dirstat st;
+    memcpy(&h, record, sizeof(h));
+    CHECK(h.reclen == (ULONG)bytes && h.namelen == strlen(expected));
+    CHECK(!strcmp((const char *)record + sizeof(h), expected));
+    if (h.stat_offset) {
+        memcpy(&st, record + h.stat_offset, sizeof(st));
+        CHECK(st.status == E_OK && st.mode == XFS_IFREG);
+    }
     return E_OK;
 }
 

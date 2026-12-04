@@ -47,7 +47,6 @@
 #endif
 #include "uaccess.h"
 #include "usertrap.h"
-#include "directory.h"
 #include "psetunimpl.h"
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
@@ -176,11 +175,6 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
          * needs both LONGs in full, in particular an explicit NULL to remove. */
         LONG error = kproc_copy_from_user_checked(args, f->usp + 2, sizeof(args));
         f->d[0] = error ? error : kproc_set_unimpl(args[0], args[1]);
-#if CONF_WITH_XFS
-    } else if (((pw[0] >= GEMDOS_DOPENDIR && pw[0] <= GEMDOS_DCLOSEDIR) ||
-                pw[0] == GEMDOS_DXREADDIR) && kproc_delegate_directory(FALSE) == E_OK) {
-        m68k_trap_miss(f, 1, EINVFN);
-#endif
     } else if (pw[0] == SUPER) {
         LONG arg = ((LONG)(UWORD)pw[1] << 16) | (UWORD)pw[2];
 

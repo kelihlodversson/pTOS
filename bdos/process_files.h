@@ -15,9 +15,6 @@ typedef struct {
     struct kproc *owner; /* borrowed: this table is embedded in that identity */
     UQUAD number, epoch, snapshot;
     KPROC_FILE_SNAPSHOT *preparation; /* borrowed from this exact snapshot ticket */
-#if !CONF_WITH_XFS
-    struct fat_open_directory *directories;
-#endif
     ULONG operations;
     BOOL retiring, exhausted, search_busy;
     SBYTE *standard; /* this KPROC's own UFT mirror, cleared at retirement */

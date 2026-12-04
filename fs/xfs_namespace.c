@@ -482,6 +482,8 @@ typedef struct {
     fcookie entry;
     WORD length;
     char name[XFS_RECORD_MAX];
+    UBYTE wire[PTOS_DENT_MAX];
+    char canonical[VFS_NAME_MAX];
 } XFS_RECORD;
 
 static void *xfs_path_alloc(ULONG size);
@@ -1535,12 +1537,6 @@ static XFS_SEARCH *xfs_directory_handle(LONG handle)
     return NULL;
 }
 
-BOOL xfs_cursor_short(LONG handle)
-{
-    XFS_SEARCH *slot = xfs_directory_handle(handle);
-    return slot && slot->iterator.owned && xfs_dir_short(&slot->iterator.directory);
-}
-
 LONG xfs_do_closedir(LONG handle)
 {
     XFS_SEARCH *slot = xfs_directory_handle(handle);
@@ -1574,43 +1570,85 @@ static void consume_record(XFS_RECORD *record)
     record->length = 0;
 }
 
+/* Both open-file descriptions and independent fork cursors read and encode
+ * the held provider entry here. Only a successful delivery consumes it. */
+static LONG next_dent(XFS_DIRREF *dir, XFS_RECORD **pending, BOOL indexed,
+                      ULONG flags, WORD name_capacity)
+{
+    const struct ptos_xfs_extensions *ext = dir->mount->extensions;
+    char alias[13] = "", utf8[37] = "";
+    XATTR attr = {0};
+    XFS_RECORD *record;
+    ULONG ino = 0;
+    STAT wide;
+    const STAT *full = NULL;
+    const char *name;
+    LONG rc;
+    if (dir->mount == mint_fat_mount()) {
+        rc = mint_fat_check(ptos_xfs_dir_cookie(dir));
+        if (rc < 0) return rc;
+    }
+    rc = peek_record(dir, pending);
+    if (rc < 0) return rc;
+    record = *pending;
+    if (name_capacity && record->length > name_capacity) return ERANGE;
+    name = record->name;
+    if (!xfs_dir_short(dir)) {
+        memcpy(&ino, name, sizeof(ino));
+        name += sizeof(ino);
+        if (!vfs_valid_utf8((const UBYTE *)name, strlen(name))) return EINVAL;
+    }
+    if (flags & DENT_SHORTNAME) {
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            strcpy(alias, name);
+        else if (ext && ext->size >= offsetof(struct ptos_xfs_extensions, component_names) +
+                 sizeof(ext->component_names) && ext->component_names) {
+            rc = ext->component_names(ptos_xfs_dir_cookie(dir), &record->entry, name,
+                                      record->canonical, alias);
+            if (rc < 0) return rc;
+            if (!memchr(alias, 0, sizeof(alias))) return ERANGE;
+        } else if (xfs_short_component(name)) {
+            strcpy(alias, name);
+        }
+        rc = vfs_atari_to_utf8(alias, utf8, sizeof(utf8));
+        if (rc < 0) return rc;
+    }
+    if ((flags & DENT_STAT) && ext &&
+        ext->size >= offsetof(struct ptos_xfs_extensions, entry_stat) + sizeof(ext->entry_stat) &&
+        ext->entry_stat) {
+        memset(&wide, 0, sizeof(wide));
+        rc = ext->entry_stat(&record->entry, &attr, &wide);
+        if (!rc) full = &wide;
+    } else {
+        rc = xfs_entry_attributes(&record->entry, &attr);
+    }
+    return dent_record(record->wire, name, utf8, ino, indexed, &attr,
+                       (flags & DENT_STAT) != 0, rc, full);
+}
+
 static LONG xfs_dir_operation(XFS_SEARCH *slot, WORD capacity, DIR_EMIT_ENTRY emit, void *data,
                               BOOL extended)
 {
     XFS_RECORD *record = slot->pending;
-    XATTR attr = {0};
-    LONG rc, xret = E_OK;
-
-    if (slot->iterator.directory.mount == mint_fat_mount()) {
-        rc = mint_fat_check(ptos_xfs_dir_cookie(&slot->iterator.directory));
-        if (rc < 0)
-            return rc;
-    }
+    LONG rc;
     if (!emit) {
         rc = xfs_rewinddir(&slot->iterator.directory);
-        if (rc >= 0 && record) {
-            xfs_drop_entry(&record->entry);
-            record->length=0;
-        }
+        if (!rc && record) consume_record(record);
         return rc;
     }
-    if (capacity <= 0)
-        return ERANGE;
-    rc = peek_record(&slot->iterator.directory, &slot->pending);
-    if (rc < 0)
-        return rc;
+    if (capacity <= 0) return ERANGE;
+    rc = next_dent(&slot->iterator.directory, &slot->pending,
+                   !xfs_dir_short(&slot->iterator.directory),
+                   extended ? DENT_STAT : 0, capacity);
+    if (rc < 0) return rc;
     record = slot->pending;
-    if (capacity < record->length)
-        return ERANGE;
-    if (extended)
-        xret=xfs_entry_attributes(&record->entry,&attr);
     if (slot->media_lost || slot->retiring)
         return EIHNDL;
 #if CONF_WITH_PROCESS_FILES
     if (slot->process && kproc_live_pd(slot->process) != run)
         return EIHNDL;
 #endif
-    rc=emit(data,record->name,record->length,extended ? &attr : NULL,xret);
+    rc = emit(data, record->wire, rc);
     if (rc >= 0)
         consume_record(record);
     return rc;
@@ -1824,8 +1862,6 @@ typedef struct {
     XFS_RECORD *pending;
     BOOL indexed, eof;
     LONG deferred;
-    UBYTE wire[PTOS_DENT_MAX];
-    char canonical[VFS_NAME_MAX];
 } DENT_STREAM;
 
 static long _cdecl dirfd_close(FILEPTR *fp, int pid)
@@ -1858,7 +1894,7 @@ static long _cdecl dirfd_seek(FILEPTR *fp, long offset, int whence)
     return rc;
 }
 
-static DEVDRV dirfd_device = { .close = dirfd_close, .lseek = dirfd_seek };
+static const DEVDRV dirfd_device = { .close = dirfd_close, .lseek = dirfd_seek };
 
 static LONG open_dir_fd(const char *path, UWORD mode)
 {
@@ -1891,7 +1927,8 @@ static LONG open_dir_fd(const char *path, UWORD mode)
     memset(stream, 0, sizeof(*stream));
     memset(file, 0, sizeof(*file));
     stream->dir = owned;
-    file->fp.dev = &dirfd_device;
+    /* FILEPTR has a historical non-const pointer to its callback table. */
+    file->fp.dev = (DEVDRV *)&dirfd_device;
     file->fp.links = 1;
     file->fp.devinfo = (long)stream;
     rc = XFS_GUARD(xfs_query_pathconf(&owned, DP_XATTRFIELDS, &_xfs_failure),
@@ -1914,66 +1951,17 @@ static LONG open_dir_fd(const char *path, UWORD mode)
     return rc;
 }
 
-static LONG dirfd_record(DENT_STREAM *stream, ULONG flags)
-{
-    XFS_DIRREF *dir = &stream->dir;
-    const struct ptos_xfs_extensions *ext = dir->mount->extensions;
-    char alias[13] = "", utf8[37] = "";
-    XATTR attr = {0};
-    XFS_RECORD *record;
-    ULONG ino;
-    STAT wide;
-    const STAT *full = NULL;
-    const char *name;
-    LONG rc;
-    if (dir->mount == mint_fat_mount()) {
-        rc = mint_fat_check(ptos_xfs_dir_cookie(dir));
-        if (rc < 0) return rc;
-    }
-    if (stream->eof) return 0;
-    rc = peek_record(dir, &stream->pending);
-    if (rc == ENMFIL) {
-        stream->eof = TRUE;
-        return 0;
-    }
-    if (rc < 0) return rc;
-    record = stream->pending;
-    memcpy(&ino, record->name, sizeof(ino));
-    name = record->name + sizeof(ino);
-    if (!vfs_valid_utf8((const UBYTE *)name, strlen(name)))
-        return EINVAL;
-    if (flags & DENT_SHORTNAME) {
-        if (!strcmp(name, ".") || !strcmp(name, ".."))
-            strcpy(alias, name);
-        else if (ext && ext->size >= offsetof(struct ptos_xfs_extensions, component_names) +
-                 sizeof(ext->component_names) && ext->component_names) {
-            rc = ext->component_names(ptos_xfs_dir_cookie(dir), &record->entry, name,
-                                      stream->canonical, alias);
-            if (rc < 0) return rc;
-            if (!memchr(alias, 0, sizeof(alias))) return ERANGE;
-        } else if (xfs_short_component(name)) {
-            strcpy(alias, name);
-        }
-        rc = vfs_atari_to_utf8(alias, utf8, sizeof(utf8));
-        if (rc < 0) return rc;
-    }
-    if ((flags & DENT_STAT) && ext &&
-        ext->size >= offsetof(struct ptos_xfs_extensions, entry_stat) + sizeof(ext->entry_stat) &&
-        ext->entry_stat) {
-        memset(&wide, 0, sizeof(wide));
-        rc = ext->entry_stat(&record->entry, &attr, &wide);
-        if (!rc) full = &wide;
-    } else {
-        rc = xfs_entry_attributes(&record->entry, &attr);
-    }
-    return dent_record(stream->wire, name, utf8, ino, stream->indexed, &attr,
-                       (flags & DENT_STAT) != 0, rc, full);
-}
-
 /* Keep the disk-error jump buffer outside the loop owning byte progress. */
 static LONG try_dirfd_record(DENT_STREAM *stream, ULONG flags, XFS_DISK_FAILURE *failure)
 {
-    return XFS_TRY(dirfd_record(stream, flags), failure);
+    LONG rc;
+    if (stream->eof) return 0;
+    rc = XFS_TRY(next_dent(&stream->dir, &stream->pending, stream->indexed, flags, 0), failure);
+    if (rc == ENMFIL && !failure->raised) {
+        stream->eof = TRUE;
+        return 0;
+    }
+    return rc;
 }
 
 static LONG read_dir_fd(DENT_STREAM *stream, VADDR address, ULONG size, ULONG flags,
@@ -1994,7 +1982,7 @@ static LONG read_dir_fd(DENT_STREAM *stream, VADDR address, ULONG size, ULONG fl
             break;
         }
         {
-            LONG error = kproc_copy_to_user_checked(address + done, stream->wire, rc);
+            LONG error = kproc_copy_to_user_checked(address + done, stream->pending->wire, rc);
             if (error) { rc = error; break; }
         }
         done += rc;

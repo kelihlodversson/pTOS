@@ -19,7 +19,7 @@ static ULONG le32(const unsigned char *p)
 
 int main(int argc, char **argv)
 {
-    BIO *bio = &ptos_bio;
+    const BIO *bio = &ptos_bio;
     DI *first, *second;
     UNIT *sb, *group, *u, *v;
     unsigned char buf[1024];

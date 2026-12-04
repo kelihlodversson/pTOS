@@ -2,7 +2,6 @@
 #include "emutos.h"
 #include "fs.h"
 #include "asm.h"
-#include "fatfs.h"
 #include "gemerror.h"
 #include "directory.h"
 #include "volume_label.h"
@@ -13,19 +12,8 @@
 #include "bdosstub.h"
 #include "string.h"
 #include "ptos_xfs.h"
-#if CONF_WITH_XFS
 #include "xfs.h"
-#include "dent_record.h"
-#define dir_open xfs_do_opendir
-#define dir_read xfs_do_readdir
-#define dir_rewind xfs_do_rewinddir
-#define dir_close xfs_do_closedir
-#else
-#define dir_open fat_dir_open
-#define dir_read fat_dir_read
-#define dir_rewind fat_dir_rewind
-#define dir_close fat_dir_close
-#endif
+#include "../lib/pt-libc/include/mint/dreadents.h"
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
@@ -119,63 +107,22 @@ static BOOL write_output(DIR_OUTPUT *out,const void *data,ULONG bytes)
 #endif
 }
 
-static BOOL overlaps(const DIR_OUTPUT *a,const DIR_OUTPUT *b)
-{
-    return a->address <= b->address ? b->address - a->address < a->size :
-                                     a->address - b->address < b->size;
-}
-
-static LONG emit_entry(void *outputs,const char *name,WORD size,const XATTR *attr,LONG status)
-{
-    DIR_OUTPUT *out=outputs;
-    GEMDOS_XATTR wire;
-#if CONF_WITH_USER_ASPACE
-    if (!kproc_user_copy_valid(&out[0].copy) ||
-        (attr && (!kproc_user_copy_valid(&out[1].copy) || !kproc_user_copy_valid(&out[2].copy))))
-        return EIMBA;
-#endif
-    if (!write_output(out,name,size))
-        return EIMBA;
-    if (attr) {
-        if (status == E_OK) {
-            memset(&wire,0,sizeof(wire));
-#if !ARCH_X86_64
-            /* The 32-bit kernel XATTR has the user layout through attr. */
-            memcpy(&wire, attr, offsetof(GEMDOS_XATTR, reserved2));
-#else
-            wire.mode=attr->mode; wire.index=attr->index; wire.dev=attr->dev;
-            wire.rdev=attr->rdev; wire.nlink=attr->nlink; wire.uid=attr->uid; wire.gid=attr->gid;
-            wire.size=attr->size; wire.blksize=attr->blksize; wire.nblocks=attr->nblocks;
-            wire.mtime=attr->mtime; wire.mdate=attr->mdate; wire.atime=attr->atime; wire.adate=attr->adate;
-            wire.ctime=attr->ctime; wire.cdate=attr->cdate; wire.attr=attr->attr;
-#endif
-            if (!write_output(out+1,&wire,sizeof(wire))) return EIMBA;
-        }
-        if (!write_output(out+2,&status,sizeof(status))) return EIMBA;
-    }
-    return E_OK;
-}
-
 /* Keep one disk-error scope around each provider operation. The caller
  * still owns all user ranges and temporary storage if the provider unwinds. */
 static LONG provider_call(WORD fn, LONG arg, char *path, void *data, WORD len, DIR_EMIT_ENTRY emit)
 {
     switch (fn) {
     case GEMDOS_DOPENDIR:
-        return dir_open(path, (WORD)arg);
+        return xfs_do_opendir(path, (WORD)arg);
     case GEMDOS_DREWINDDIR:
-        return dir_rewind(arg);
+        return xfs_do_rewinddir(arg);
     case GEMDOS_DCLOSEDIR:
-        return dir_close(arg);
+        return xfs_do_closedir(arg);
     case GEMDOS_DREADDIR:
     case GEMDOS_DXREADDIR:
-        return dir_read(arg, len, emit, data, fn == GEMDOS_DXREADDIR);
+        return xfs_do_readdir(arg, len, emit, data, fn == GEMDOS_DXREADDIR);
     case GEMDOS_DPATHCONF:
-#if CONF_WITH_XFS
         return xfs_do_pathconf(path, (WORD)arg);
-#else
-        return fat_volume_path(path, (WORD)arg, NULL, 0, FALSE);
-#endif
     case GEMDOS_DREADLABEL:
     case GEMDOS_DWRITELABEL:
         return directory_volume_label(path, data, len, fn == GEMDOS_DWRITELABEL,
@@ -191,48 +138,10 @@ static LONG guarded_call(WORD fn, LONG arg, char *path, void *data, WORD len,
     return DISK_CALL_ERROR(provider_call(fn, arg, path, data, len, emit), disk);
 }
 
-static LONG read_entry(WORD fn, const void *frame, DISK_ERROR *disk)
+#if CONF_WITH_USER_ASPACE
+static LONG emit_cursor(void *data, const UBYTE *record, LONG length)
 {
-    DIR_OUTPUT out[3] = {0};
-    WORD capacity=ARG_W(1,1);
-    BOOL extended=fn==GEMDOS_DXREADDIR;
-    LONG rc=prepare_output(out,ARG_L(3,4),capacity);
-    if (!rc && extended) {
-        rc=prepare_output(out+1,ARG_L(4,6),sizeof(GEMDOS_XATTR));
-        if (!rc) rc=prepare_output(out+2,ARG_L(5,8),sizeof(LONG));
-        if (!rc && (overlaps(out,out+1) || overlaps(out,out+2) || overlaps(out+1,out+2)))
-            rc=EINVAL;
-    }
-    if (!rc)
-        rc=guarded_call(fn, ARG_L(2,2), NULL, out, capacity, emit_entry, disk);
-    end_output(out+2);
-    end_output(out+1);
-    end_output(out);
-    return rc;
-}
-
-#if CONF_WITH_XFS && CONF_WITH_USER_ASPACE
-typedef struct {
-    DIR_OUTPUT out;
-    BOOL short_names;
-    UBYTE wire[PTOS_DENT_MAX];
-} CURSOR_OUTPUT;
-
-static LONG emit_cursor(void *data, const char *entry, WORD length,
-                        const XATTR *attr, LONG status)
-{
-    CURSOR_OUTPUT *dst = data;
-    ULONG ino = 0;
-    LONG count;
-    (void)length;
-    if (!dst->short_names) {
-        memcpy(&ino, entry, sizeof(ino));
-        entry += sizeof(ino);
-    }
-    count = dent_record(dst->wire, entry, "", ino, !dst->short_names,
-                        attr, attr != NULL, status, NULL);
-    if (count < 0) return count;
-    return write_output(&dst->out, dst->wire, count) ? count : EIMBA;
+    return write_output(data, record, length) ? length : EIMBA;
 }
 
 static LONG read_cursor(const void *frame, DISK_ERROR *disk)
@@ -240,7 +149,7 @@ static LONG read_cursor(const void *frame, DISK_ERROR *disk)
     struct ptos_cursor_request request;
     uintptr_t address = ARG_L(2,2);
     ULONG flags = ARG_L(4,6);
-    CURSOR_OUTPUT *dst;
+    DIR_OUTPUT dst = {0};
     LONG rc;
     if (ARG_W(1,1) != -1 || (flags & ~(DENT_CURSOR | DENT_STAT))) return EINVAL;
     if (ARG_L(3,4) != PTOS_DENT_MAX) return ERANGE;
@@ -248,17 +157,12 @@ static LONG read_cursor(const void *frame, DISK_ERROR *disk)
     rc = kproc_copy_from_user_checked(&request, address, sizeof(request));
     if (rc) return rc;
     if (!request.name_capacity || request.name_capacity > INT16_MAX) return ERANGE;
-    dst = dir_alloc(sizeof(*dst));
-    if (!dst) return ENSMEM;
-    memset(&dst->out, 0, sizeof(dst->out));
-    rc = prepare_output(&dst->out, address, PTOS_DENT_MAX);
+    rc = prepare_output(&dst, address, PTOS_DENT_MAX);
     if (!rc) {
-        dst->short_names = xfs_cursor_short(request.handle);
         rc = guarded_call(flags & DENT_STAT ? GEMDOS_DXREADDIR : GEMDOS_DREADDIR,
-                          request.handle, NULL, dst, request.name_capacity, emit_cursor, disk);
+                          request.handle, NULL, &dst, request.name_capacity, emit_cursor, disk);
     }
-    end_output(&dst->out);
-    dir_free(dst);
+    end_output(&dst);
     return rc;
 }
 
@@ -268,10 +172,6 @@ static LONG cursor_call(const void *frame, char *path, DISK_ERROR *disk)
     uintptr_t size = ARG_L(4,6);
     WORD op = ARG_W(1,1);
     switch (op) {
-#if ARCH_M68K
-    case DCURSOR_DELEGATE:
-        return kproc_delegate_directory(TRUE);
-#endif
     case DCURSOR_OPEN:
         if (size > 1) return ERANGE;
         return guarded_call(GEMDOS_DOPENDIR, size, path, NULL, 0, NULL, disk);
@@ -287,12 +187,10 @@ static LONG cursor_call(const void *frame, char *path, DISK_ERROR *disk)
 
 static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
 {
-#if CONF_WITH_XFS && CONF_WITH_USER_ASPACE
+#if CONF_WITH_USER_ASPACE
     if (fn == GEMDOS_DREADENTS) return read_cursor(frame, disk);
     if (fn == GEMDOS_DCURSOR) return cursor_call(frame, path, disk);
 #endif
-    if (fn == GEMDOS_DREADDIR || fn == GEMDOS_DXREADDIR)
-        return read_entry(fn, frame, disk);
     if (fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {
         BOOL write=fn==GEMDOS_DWRITELABEL;
         WORD cap=write ? VFS_PATH_MAX : ARG_W(3,5);
@@ -352,13 +250,13 @@ long directory_call(WORD fn,const void *frame)
     KSCHED_CLEANUP_SCOPE cleanup={0};
     ksched_cleanup_begin(&cleanup);
 #endif
-#if CONF_WITH_XFS && CONF_WITH_USER_ASPACE
+#if CONF_WITH_USER_ASPACE
     if (fn == GEMDOS_DCURSOR && ARG_W(1,1) == DCURSOR_OPEN) {
         path = dir_alloc(VFS_PATH_MAX);
         rc = path ? copy_string(path, ARG_L(3,4), VFS_PATH_MAX) : ENSMEM;
     }
 #endif
-    if (fn==GEMDOS_DOPENDIR || fn==GEMDOS_DPATHCONF ||
+    if (fn==GEMDOS_DPATHCONF ||
         fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {
         path=dir_alloc(VFS_PATH_MAX);
         rc=path ? copy_string(path,ARG_L(1,1),VFS_PATH_MAX) : ENSMEM;
@@ -382,7 +280,6 @@ long directory_call(WORD fn,const void *frame)
 
 /* Trusted GEMDOS clients pass kernel buffers, including when a user address
  * space is active. Each read releases the entry before returning to VDI. */
-#if !ARCH_M68K || CONF_WITH_XFS || CONF_WITH_USER_ASPACE || CONF_WITH_KCALL || CONF_WITH_VDI_SCALABLE_FONTS
 static LONG kernel_dir_call(WORD fn, LONG arg, const char *path, void *data,
                             WORD size, DIR_EMIT_ENTRY emit)
 {
@@ -426,13 +323,16 @@ typedef struct {
     LONG attr;
 } SHORT_ENTRY;
 
-static LONG copy_short_entry(void *arg, const char *record, WORD length,
-                             const XATTR *attr, LONG status)
+static LONG copy_short_entry(void *arg, const UBYTE *record, LONG length)
 {
     SHORT_ENTRY *entry = arg;
-    entry->attr = status ? status : attr->attr;
-    if (!status)
-        memcpy(entry->name, record, length);
+    struct ptos_dirent h;
+    struct ptos_dirstat st;
+    (void)length;
+    memcpy(&h, record, sizeof(h));
+    memcpy(&st, record + h.stat_offset, sizeof(st));
+    entry->attr = st.status ? st.status : st.attr;
+    if (!st.status) memcpy(entry->name, record + sizeof(h), h.namelen + 1);
     return E_OK;
 }
 
@@ -458,23 +358,21 @@ LONG kdos_readlabel(const char *path, char *label, WORD size)
     return kernel_dir_call(GEMDOS_DREADLABEL, 0, path, label, size, NULL);
 }
 #endif
-#endif
 
-#if !ARCH_M68K || CONF_WITH_XFS || CONF_WITH_USER_ASPACE || CONF_WITH_KCALL
 /* BIOS runs before a userspace address space exists. Use the same directory
  * calls and disk-error scope, with a kernel destination for each record.
  * The visitor can launch a program after the provider has released the entry. */
-static LONG copy_regular_name(void *dst, const char *record, WORD length,
-                              const XATTR *attr, LONG status)
+static LONG copy_regular_name(void *dst, const UBYTE *record, LONG length)
 {
-#if CONF_WITH_XFS
-    record += sizeof(ULONG);
-    length -= sizeof(ULONG);
-#endif
-    if (status || (attr->attr & (FA_VOL | FA_SUBDIR)))
+    struct ptos_dirent h;
+    struct ptos_dirstat st;
+    (void)length;
+    memcpy(&h, record, sizeof(h));
+    memcpy(&st, record + h.stat_offset, sizeof(st));
+    if (st.status || (st.attr & (FA_VOL | FA_SUBDIR)))
         *(char *)dst = 0;
     else
-        memcpy(dst, record, length);
+        memcpy(dst, record + sizeof(h), h.namelen + 1);
     return E_OK;
 }
 
@@ -483,11 +381,7 @@ void directory_visit_files(char *folder, void (*visit)(const char *, const char 
     LONG handle, rc;
     char *path, *name;
     size_t prefix = strlen(folder);
-#if CONF_WITH_XFS
-    const WORD flags = 0, capacity = VFS_NAME_MAX;
-#else
-    const WORD flags = TOS_SEARCH, capacity = LEN_ZFNAME;
-#endif
+    const WORD capacity = VFS_NAME_MAX;
 
     path = dir_alloc(prefix + 1 + capacity);
     if (!path)
@@ -495,11 +389,11 @@ void directory_visit_files(char *folder, void (*visit)(const char *, const char 
     memcpy(path, folder, prefix);
     path[prefix] = '\\';
     name = path + prefix + 1;
-    handle = kdos_opendir(folder, flags);
+    handle = kdos_opendir(folder, 0);
     if (handle >= 0) {
         do {
             rc = kernel_dir_call(GEMDOS_DXREADDIR, handle, NULL, name,
-                                 capacity + (flags ? 0 : sizeof(ULONG)), copy_regular_name);
+                                 capacity + sizeof(ULONG), copy_regular_name);
             if (!rc && *name)
                 visit(path, name);
         } while (!rc);
@@ -507,4 +401,3 @@ void directory_visit_files(char *folder, void (*visit)(const char *, const char 
     }
     dir_free(path);
 }
-#endif

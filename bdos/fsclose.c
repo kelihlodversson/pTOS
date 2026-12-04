@@ -2,9 +2,7 @@
  * Cooperative owner admission only; this is not an SMP lock or retry daemon. */
 #include "emutos.h"
 #include "fs.h"
-#if CONF_WITH_XFS
 #include "xfs.h"
-#endif
 #include "fs_close.h"
 #include "gemerror.h"
 #include "bdosstub.h"
@@ -34,9 +32,7 @@ BOOL fs_sft_claim(int n)
     if (!kproc_file_references_allowed(run) || !valid_slot(n) || last_incarnation==~(UQUAD)0) return FALSE;
     f=&sft[n];
     if (f->f_own || f->f_use || f->f_close_busy || f->f_cleanup_refs || f->f_staged_refs) return FALSE;
-#if CONF_WITH_XFS
     if (f->f_io_busy) return FALSE;
-#endif
     f->f_incarnation=++last_incarnation;
 #if CONF_WITH_PROCESS_FILES
     f->f_process_private = FALSE;
@@ -50,9 +46,7 @@ void fs_sft_invalidated(int n)
 {
     FTAB *f=&sft[n];
     if (f->f_close_busy) panic("filesystem: invalidation during active close");
-#if CONF_WITH_XFS
     if (f->f_io_busy) panic("filesystem: invalidation during active driver I/O");
-#endif
     /* The filesystem's normal media-invalidation path owns disposal of the
      * handle group. It is not a forced free by the cleanup service. */
     /* Do this before the filesystem makes the numeric slot reusable. Never
@@ -263,9 +257,7 @@ LONG fs_reference_pin_poll(WORD backend, UQUAD incarnation, FS_FILE_REFERENCE *o
         file->f_cleanup_refs + file->f_staged_refs + ordinary_close_active(file))
         return EIHNDL;
     if (!file->f_bios && !file->f_ofd
-#if CONF_WITH_XFS
         && !file->f_xfs
-#endif
         )
         return EIHNDL;
     return retain_slot(file, out);
@@ -299,10 +291,8 @@ static UWORD file_open_mode(const FS_HANDLE *handle)
 {
     if (handle->bios)
         return RW_MODE;
-#if CONF_WITH_XFS
     if (handle->slot->f_xfs)
         return handle->slot->f_open_mode;
-#endif
     return handle->slot->f_ofd->o_mod & MODE_FAC;
 }
 
@@ -324,18 +314,13 @@ LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command)
 #endif
         return file_open_mode(&handle);
     }
-#if CONF_WITH_XFS
     if (!handle.bios && handle.slot->f_xfs)
         return DISK_CALL(xfs_handle_user_ioctl(&handle, command, arg));
-#else
-    (void)arg;
-#endif
     return EINVFN;
 }
 
 LONG fs_file_ioctl(WORD descriptor, UWORD command, void *arg, ULONG size)
 {
-#if CONF_WITH_XFS
     FS_HANDLE handle;
     LONG error = fs_handle_lookup(descriptor, &handle);
 
@@ -343,12 +328,6 @@ LONG fs_file_ioctl(WORD descriptor, UWORD command, void *arg, ULONG size)
         return error;
     if (!handle.bios && handle.slot->f_xfs)
         return xfs_handle_ioctl(&handle, command, arg, size);
-#else
-    (void)descriptor;
-    (void)command;
-    (void)arg;
-    (void)size;
-#endif
     return EINVFN;
 }
 
@@ -366,16 +345,12 @@ LONG fs_reference_ready_at(const FS_FILE_REFERENCE *reference, UWORD events, UQU
         events &= ~(FS_READY_READ | FS_READY_PRIORITY);
     if (mode == RO_MODE)
         events &= ~FS_READY_WRITE;
-#if CONF_WITH_XFS
     if (handle.slot->f_xfs) {
         LONG ready = xfs_ready_at(handle.slot->f_xfs, events, next_tick);
         if (next_tick)
             events |= FS_READY_RESAMPLE;
         return ready < 0 ? ready : ready & (events | FS_READY_ERROR | FS_READY_HANGUP);
     }
-#else
-    (void)next_tick;
-#endif
     /* Regular FAT files can complete I/O synchronously, including EOF. */
     return events & (FS_READY_READ | FS_READY_WRITE);
 }
@@ -432,9 +407,7 @@ static LONG reference_acquire(PD *pd,WORD descriptor,UQUAD expected,FS_FILE_REFE
     if (f->f_incarnation!=expected || f->f_cleanup_state==FS_CLEANUP_INVALIDATED ||
         !fs_sft_accessible(handle-NUMSTD)) return EIHNDL;
     if (!f->f_ofd
-#if CONF_WITH_XFS
         && !f->f_xfs
-#endif
         ) return EIHNDL;
     if (descriptor>=NUMSTD
 #if CONF_WITH_PROCESS_FILES

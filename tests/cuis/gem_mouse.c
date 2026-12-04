@@ -2,7 +2,8 @@
 /* Standard GEM mouse-control ownership across isolated shared-DSO clients. */
 #include <gem.h>
 #include "portab.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "control_message.h"
 #define VERIFY(c) do { if (!(c)) return 0x7800 | __LINE__; } while (0)
 static LONG process(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
@@ -82,7 +83,7 @@ int main(int argc, char **argv, char **envp)
     VERIFY(wind_update(END_MCTRL) == 1 && wind_update(END_MCTRL) == 0 && appl_exit() == 1);
     {
         static const char marker[] = "x32 GEM mouse control: PASS\r\n";
-        ptos_write(1,marker,sizeof(marker)-1);
+        write(1,marker,sizeof(marker)-1);
     }
     return 0;
 }

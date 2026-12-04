@@ -2,7 +2,8 @@
 #include "gem.h"
 #include "gem_draw_probe.h"
 #include "gem_tracking.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #define TRACK_CHECK(c) do { if (!(c)) return 0x8000+__LINE__; } while (0)
 int gem_tracking_checks(void)
 {
@@ -24,7 +25,7 @@ int gem_tracking_checks(void)
     for (stage = 0; stage < 4; stage++) {
         int background;
         ready[26] = '0'+stage;
-        ptos_write(1,ready,sizeof(ready)-1);
+        write(1,ready,sizeof(ready)-1);
         /* Console output can scroll the framebuffer; sample afterwards. */
         background = gem_probe_pixel(handle,40,40);
         do { TRACK_CHECK(graf_mkstate(&mx,&my,&buttons,&mods) == 1 && evnt_timer(0) == 1); } while (!(buttons & 1));
@@ -44,6 +45,6 @@ int gem_tracking_checks(void)
     }
     TRACK_CHECK(graf_dragbox(40,30,40,40,20,20,180,120,&rx,&ry) == 1 && rx == 40 && ry == 40);
     TRACK_CHECK(wind_close(window) == 1 && wind_delete(window) == 1);
-    ptos_write(1,pass,sizeof(pass)-1);
+    write(1,pass,sizeof(pass)-1);
     return 0;
 }

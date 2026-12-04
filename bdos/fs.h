@@ -24,9 +24,7 @@
 #include "biosdefs.h"
 #include "bdosdefs.h"
 
-#if CONF_WITH_XFS
 #include "../fs/xfs_namespace.h"
-#endif
 /* The structures that mirror on-disk records (FCB, DFD's three FCB fields)
  * are packed wherever LONG is aligned to 4: fsopnclo.c copies 10 bytes from
  * a DFD into an FCB. */
@@ -421,14 +419,10 @@ typedef struct
 #if CONF_WITH_PROCESS_FILES
     BOOL f_process_private; /* Only the original PROCESS binding may expose this file. */
 #endif
-#if CONF_WITH_XFS
     BOOL f_io_busy;
     UWORD f_open_mode;
 #endif
-#endif
-#if CONF_WITH_XFS
     XFS_FILE *f_xfs;     /* Native XFS description owned by this SFT slot. */
-#endif
 } FTAB;
 
 /* Borrowed lookup, valid only while the ordinary handle remains admitted.

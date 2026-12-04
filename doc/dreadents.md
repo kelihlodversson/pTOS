@@ -1,6 +1,6 @@
 # Directory file descriptors
 
-Include `<mint/mintbind.h>` from the pTOS SDK. On XFS/MMU kernels,
+Include `<mint/mintbind.h>` from the pTOS SDK. All supported kernels use XFS.
 `Fopen(path, PTOS_DIR_OPEN)` opens a directory for reading. The last symlink
 is resolved using the ordinary drive and current-directory rules. The provider
 opens the directory for enumeration and can refuse access. The GEMDOS open
@@ -124,8 +124,14 @@ request with one record. ENMFIL reports EOF. Mode 1 supplies the historical
 Atari-encoded short name. Mode 0 includes the provider's 32-bit directory
 index before the name in the legacy result assembled by libcmpt.
 
-On native m68k, OrthoTOS selects DCURSOR_DELEGATE after installing its
-trap #1 handler. The opt-in follows the handler on fork and is cleared by
-handler replacement or image replacement. Other native images retain their
-existing raw MiNT syscall entry points. Emulated ParaTOS guest programs do
-not receive host-native wire records through this interface.
+For example, after a successful read of entry A, a private fork leaves
+both legacy handles positioned at B. Reading B in the child leaves B as
+the parent's next entry, even if the child closes its handle. On an ordinary
+inherited directory descriptor, reading B in the child advances the shared
+open-file description to C for the parent. Only an explicit rewind or a
+fresh open starts enumeration again.
+
+Native programs obtain the MiNT source bindings from pt/libc. On m68k,
+OrthoTOS handles the five historical PRG traps through its ordinary
+missing-call handler and forwards them to libcmpt. In-kernel boot and font
+scans consume the same XFS records as Dreadents.

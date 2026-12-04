@@ -292,24 +292,12 @@ typedef struct {
 /* Sum of the use counts of every directory run has a reference to: a basepage
  * that inherits and fails to give one back shows up here, which the allocator
  * counters cannot see. */
-#if CONF_WITH_XFS
 #include "../../../fs/xfs.h"
 #include "../../../fs/mint_fat.h"
 #include "xfs_bio_disk.h"
-#endif
 static ULONG dir_refs(void)
 {
-#if CONF_WITH_XFS
     return xfs_cwd_reference_count(run);
-#else
-    ULONG sum = 0;
-    int d;
-
-    for (d = 0; d < NUMCURDIR; d++)
-        if (PD_CURDIR(run)[d])
-            sum += dirtbl[PD_CURDIR(run)[d]].use;
-    return sum;
-#endif
 }
 
 /* A synchronous launch now returns at its own PROCESS completion. Tests
@@ -327,13 +315,11 @@ static void settle_scheduler(void)
 
 static void snap(SNAP *s)
 {
-#if CONF_WITH_XFS
     /* Compare allocator ownership after returning evictable filesystem
      * data. Pinned sectors and live cookies remain in both snapshots. */
     CHECK(xfs_bio_sync_all() == E_OK, "filesystem cache writeback before accounting");
     xfs_bio_reclaim();
     mint_fat_reclaim();
-#endif
     s->dir_refs = dir_refs();
     s->pmem_free = pmem_free_bytes();
     s->pmem_bad = x86_64_pmem_bad_frees();
@@ -930,7 +916,6 @@ static PD *new_basepage(void)
     return (rc > 0) ? (PD *)(uintptr_t)rc : NULL;
 }
 
-#if CONF_WITH_XFS
 static void test_xfs_cwd_inheritance(void)
 {
     static const char path[] = "\\MEMCWD";
@@ -967,7 +952,6 @@ static void test_xfs_cwd_inheritance(void)
     if (before == failures)
         kcprintf("native XFS non-root basepage CWD inheritance and retirement: PASS\n");
 }
-#endif
 
 /* ---- isolated address spaces (#401) -------------------------------- */
 
@@ -4938,28 +4922,6 @@ static void test_lifecycle(void)
     CHECK(i == LIFECYCLES, "abandoned basepage cycles");
     same(&s, "abandoned basepages");
 
-#if !CONF_WITH_XFS
-    /* an abandoned basepage gives back the directory references it inherited
-     * (init_pd_files() took them), exactly once */
-    {
-        int d;
-        WORD saved_use;
-
-        for (d = 0; d < NUMCURDIR && !PD_CURDIR(run)[d]; d++)
-            ;
-        if (d < NUMCURDIR) {
-            saved_use = dirtbl[PD_CURDIR(run)[d]].use;
-            pd = new_basepage();
-            CHECK(pd && dirtbl[PD_CURDIR(run)[d]].use == saved_use + 1, "basepage inherits a directory ref");
-            if (pd) {
-                env = USERPTR_TO_PTR(pd->p_env);
-                CHECK(Mfree(pd) == 0, "Mfree abandoned basepage");
-                Mfree(env);
-                CHECK(dirtbl[PD_CURDIR(run)[d]].use == saved_use, "inherited directory ref released once");
-            }
-        }
-    }
-#endif
 
     /* Ptermres with an unlaunched child basepage: its record goes, the
      * allocations stay (kept resident), nothing is left to leak later */
@@ -5761,15 +5723,9 @@ static void test_unlinked_backing(void)
     static char path[] = "C:\\UNLINK.TMP";
     static char original[64];
     static char replacement[] = "new";
-#if CONF_WITH_XFS
     FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
     FS_HANDLE file, retained;
     LONG space[4], while_held = -1;
-#else
-    OFD *pin = NULL;
-    DMD *dm = NULL;
-    CLNO head = 0;
-#endif
     long first = -1, second = -1, fresh = -1, rc;
     int i, before = failures;
     char readback[8];
@@ -5784,34 +5740,21 @@ static void test_unlinked_backing(void)
     second = DISK_CALL(xopen(path, 0));
     CHECK(second >= NUMSTD, "independent open before unlink");
     if (second < NUMSTD) goto done;
-#if CONF_WITH_XFS
     if (fs_handle_lookup(first, &file) < 0 || fs_reference_pin(&file, &pin) < 0) {
         CHECK(FALSE, "pin open XFS description before unlink");
         goto done;
     }
-#else
-    if (!ofd_hold(getofd(first))) {
-        CHECK(FALSE, "backing reference retains open object"); goto done;
-    }
-    pin = getofd(first);
-    head = pin->o_dfd->o_strtcl; dm = pin->o_dmd;
-    CHECK(getofd(second)->o_dfd == pin->o_dfd, "opens share one backing identity");
-#endif
     CHECK(DISK_CALL(xunlink(path)) == E_OK, "unlink while handles and backing pin remain");
     CHECK(DISK_CALL(xopen(path, 0)) == EFILNF, "unlinked name disappears immediately");
     fresh = DISK_CALL(xcreat(path, 0));
     CHECK(fresh >= NUMSTD, "reuse deleted name while old object lives");
     if (fresh < NUMSTD) goto done;
-#if !CONF_WITH_XFS
-    CHECK(getofd(fresh)->o_dfd != pin->o_dfd, "reused slot creates a new file identity");
-#endif
     CHECK(DISK_CALL(xwrite(fresh, 3, replacement)) == 3, "write replacement contents");
     CHECK(DISK_CALL(xlseek(0, second, 0)) == 0 &&
           DISK_CALL(xread(second, sizeof(readback), readback)) == sizeof(readback) &&
           readback[0] == 'A' && readback[7] == 'A', "old handle still reads old contents");
     CHECK(kdos_fclose(first) == E_OK, "close first handle while backing pinned"); first = -1;
     CHECK(kdos_fclose(second) == E_OK, "close final handle while backing pinned"); second = -1;
-#if CONF_WITH_XFS
     if (fs_reference_lookup(&pin, &retained) == E_OK) {
         CHECK(DISK_CALL(xfs_seek(retained.slot->f_xfs, 0, 2)) == 129 * sizeof(original) &&
               DISK_CALL(xfs_write(retained.slot->f_xfs, 1, (const UBYTE *)replacement)) == 1,
@@ -5829,24 +5772,6 @@ static void test_unlinked_backing(void)
           space[2] > 0 && space[3] > 0 &&
           space[0] - while_held == (LONG)((129 * sizeof(original) + space[2] * space[3]) / (space[2] * space[3])),
           "final XFS release returns exactly the clusters owned by the unlinked file");
-#else
-    CHECK(pin->o_refs == 1 && DISK_CALL(getrealcl(head, dm)) != FREECLUSTER,
-          "cluster chain survives final handle close");
-    CHECK(DISK_CALL(ixlseek(pin, pin->o_dfd->o_fileln)) >= 0 &&
-          DISK_CALL(ixwrite(pin, 1, replacement)) == 1, "unlinked backing may grow without touching new entry");
-    CHECK(DISK_CALL(ixlseek(pin, 0)) == 0 && DISK_CALL(ixread(pin, 8, readback)) == 8 &&
-          readback[0] == 'A', "pin can read after all handles close");
-    pin->o_dfd->o_flag |= O_CLOSING;
-    CHECK(DISK_CALL(ixread(pin, 1, readback)) == EACCDN &&
-          DISK_CALL(ixwrite(pin, 1, replacement)) == EACCDN &&
-          DISK_CALL(ixlseek(pin, 0)) == EACCDN && !ofd_hold(pin),
-          "closing backing refuses ordinary I/O and fresh mapping pins");
-    pin->o_dfd->o_flag &= ~O_CLOSING;
-    rc = DISK_CALL(ofd_put(pin));
-    CHECK(rc == E_OK, "release final in-memory reference");
-    if (rc == E_OK) pin = NULL;
-    CHECK(DISK_CALL(getrealcl(head, dm)) == FREECLUSTER, "last reference reclaims old cluster chain");
-#endif
     CHECK(kdos_fclose(fresh) == E_OK, "close replacement"); fresh = -1;
     fresh = DISK_CALL(xopen(path, 0));
     CHECK(fresh >= NUMSTD && DISK_CALL(xlseek(0, fresh, 2)) == 3 &&
@@ -5857,11 +5782,7 @@ done:
     if (first >= NUMSTD) kdos_fclose(first);
     if (second >= NUMSTD) kdos_fclose(second);
     if (fresh >= NUMSTD) kdos_fclose(fresh);
-#if CONF_WITH_XFS
     if (pin.owned) fs_reference_unpin(&pin);
-#else
-    if (pin) DISK_CALL(ofd_put(pin));
-#endif
     DISK_CALL(xunlink(path));
     kcprintf("x86-64 unlinked file backing: %s\n", failures == before ? "PASS" : "FAIL");
 }
@@ -7148,13 +7069,7 @@ void x86_64_memtest_run(void)
 
     failures = 0;
 
-#if CONF_WITH_XFS
     test_xfs_cwd_inheritance();
-#else
-    /* Give the boot process a directory reference for the FAT lifecycle tests. */
-    if (Dsetpath("\\") == 0)
-        CHECK(dir_refs() > 0, "boot process holds a directory reference");
-#endif
 
     snap(&s);
 

@@ -77,8 +77,7 @@ are in the sections named; everything not in the table is the same.
                     RDI RSI RDX R10        the arguments          of the call
                     R8 R9
     finalizer       RDX                    r0                     d1
-    libc client     libptos.so (a subset;  none yet               none yet
-                    the rest is #673)
+    libc client     libc.so                libc.so                libc.so
     runs under      QEMU + OVMF            QEMU virt, raspi2b     QEMU virt (68040)
 
 Common to all: an ordinary fixed-address ET_EXEC (no PIE needed) at 0x400000
@@ -528,47 +527,24 @@ native FAT behavior independently of ELF shared support.
 Dynamic CRT and client helper
 -----------------------------
 
-obj/ldso/dyncrt.o is a separate standard-ELF startup object; do not combine it
-with pt/libc's existing crt0/minicrt0, which expect a legacy basepage entry.
-Link dyncrt.o first. Its preinitializer reads AT_PTOS_ENTRY_TYPE (0x5006)
-and sets _app before application initializers. The same object serves
-programs and accessories. dynacccrt.o is a compatibility name for dyncrt.o.
-It preserves the original stack and passes RDX, the loader's finalizer, to
-__ptos_start in libptos.so. The helper calls ordinary
-main(int argc, char **argv, char **envp), then exit(main_result).
+Link the SDK's elfcrt0.o first and link the program against libc.so.
+The executable preinitializer publishes the kernel's startup vectors,
+including the basepage, environment and application/accessory role, before
+library constructors run. Link the same image for both launch roles.
+On program entry the CRT records the loader finalizer, calls main and passes
+its result to exit. Normal exit drains atexit handlers in reverse order,
+invokes the loader finalizer and drains registrations made during finalization.
 
-Install obj/ldso/libptos.so in the same GEMSYS\LIB\X32 directory as LD.SO.
-It is an initial client-helper subset, not a complete shared pt/libc. It
-compiles pt/libc's strlen, strcmp, strncmp and getenv directly from the pinned
-submodule as PIC; legacy pt/libc source/startup/build behavior is unchanged.
-The helper supplies environ, ptos_basepage, ptos_write, atexit, exit and _Exit;
-lib/ldso/client/ptos.h declares the additional interface. ptos_write returns
-Fwrite's byte count or negative GEMDOS error, without errno translation.
-Other pt/libc APIs, including allocation and stdio, are not supplied here.
+Install LD.SO, LIBC.SO and its dependency LIBCMPT.SO in the ABI-specific
+GEMSYS library directory. For an x32 application using the installed SDK:
 
-Its DT_INIT establishes environ and the basepage from startup vectors before
-dependent library constructors. Main-executable PREINIT_ARRAY still runs first;
-those callbacks receive argc/argv/envp directly and must not assume the helper
-has initialized environ yet. The CRT installs the finalizer on entry, so exit
-before CRT entry cannot promise loader finalization. The helper keeps at most 32 pending
-atexit callbacks. Normal exit pops them in reverse registration order, then
-invokes the loader callback, then Pterm. Callbacks may register another callback while exiting.
-A repeated exit during exit processing terminates immediately; _Exit always
-bypasses both callback lists. The helper does not implement C++ __cxa_atexit,
-thread-local state, exception unwinding or buffered-stream cleanup.
-
-For example, build an application using the subset with an x32 toolchain:
-
-    gcc -mx32 -fPIC -fno-builtin -nostdlib -no-pie \
-        -Ilib/ldso/client -Ilib/pt-libc/include \
+    x86_64-unknown-ptos-elfx32-gcc -mx32 -fPIC -nostdlib -no-pie \
         -Wl,--hash-style=sysv,-z,now,-e,_start \
         -Wl,--dynamic-linker,/GEMSYS/LIB/X32/LD.SO \
-        obj/ldso/dyncrt.o app.c -Lobj/ldso -lptos -o app.elf
+        "$sdk/lib/elfcrt0.o" app.c -L"$sdk/lib" -Wl,-rpath-link,"$sdk/lib" -lc -o app.elf
 
-Use -pie in place of -no-pie for PIE. Compile all additional client DSOs as PIC,
-with SysV hashing, a strict 8.3 SONAME, and explicit DT_NEEDED dependencies.
-Do not link the static pt/libc archive alongside the client helper: duplicate
-runtime globals and exit implementations would create inconsistent state.
+Use -pie for a position-independent executable. Build additional DSOs as PIC
+with SysV hashing, an 8.3 SONAME and explicit DT_NEEDED dependencies.
 The boot probe uses a separate libuse.so and independently compiled main,
 checks getenv in a dependency constructor, main arguments, 32-handler capacity,
 LIFO ordering, registration during exit, return from main, exit from the DSO,
@@ -643,21 +619,12 @@ Standalone x32 consumers
 ------------------------
 
 With CONF_WITH_ELF_SHARED enabled, the external EmuCON console and external
-EmuDesk desktop use dyncrt.o and libptos.so. The console uses CONF_WITH_DYNAMIC_CLI.
-The external desktop always links libaes.so. Each executable has
-PT_INTERP /GEMSYS/LIB/X32/LD.SO and DT_NEEDED libptos.so. Startup obtains the
-basepage from AT_PTOS_BASEPAGE through the shared client initializer before
-application constructors/main run. Normal main return uses the shared exit
-path, including handlers registered during library finalization.
+EmuDesk desktop use the SDK ELF startup object and libc.so. The console uses
+CONF_WITH_DYNAMIC_CLI. EmuDesk also links libaes.so. Each executable names
+/GEMSYS/LIB/X32/LD.SO as its interpreter. The loader can share read-only
+library pages between the desktop and console processes.
 
-libptos.so supplies common string, memory and formatting helpers as well as
-startup/exit and the initial C client subset. Their clean pages can be shared
-between desktop and console processes; mutable formatting/runtime state is
-private through COW. Desktop-specific code and the AES/VDI client archives,
-and console-specific code and its arena allocator, remain in the executables.
-This is not the complete shared pt/libc tracked by #673/libcmini#21.
-
-make stages LD.SO and LIBPTOS.SO under obj/ldso/runtime/GEMSYS/LIB/X32.
+make stages LD.SO, LIBC.SO and LIBCMPT.SO under obj/ldso/runtime/GEMSYS/LIB/X32.
 Install that GEMSYS tree on the boot drive beside EMUCON.TOS/EMUDESK.PRG;
 make test-dir and make test-hd include it automatically. The runtime libraries
 are required even for fallback to the external console when the desktop is
@@ -708,8 +675,7 @@ including the six of Mmap().
 Limits.  The linker for bare-metal ARM cannot make a PT_GNU_RELRO (its
 emulation has none), so the GOT and the arrays of an ARM program stay
 writable; LD.SO seals RELRO wherever an object has one.  Only ARM state is
-supported and tested; Thumb code in a library has not been tried.  There is no libc client (libptos.so, the
-dynamic CRT) yet (#673); a program starts at _start and makes its own calls.
+supported and tested; Thumb code in a library has not been tried.  ARM ELF clients use the SDK startup object and libc.so.
 
 Tests.  tests/ldso_dynamic launches a program with two libraries, constructors
 and destructors in their order, preinit, interposition and a library with

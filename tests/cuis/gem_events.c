@@ -2,7 +2,8 @@
 /* Standard GEM combined waits across ordinary isolated dynamic processes. */
 #include <gem.h>
 #include "portab.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #define VERIFY(c) do { if (!(c)) return 0x7200 | __LINE__; } while (0)
 static LONG process(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
@@ -117,7 +118,7 @@ int main(int argc, char **argv, char **envp)
     VERIFY(appl_find("GEMEVPE ") == -1 && appl_exit() == 1);
     {
         static const char marker[] = "x32 GEM combined events: PASS\r\n";
-        ptos_write(1, marker, sizeof(marker)-1);
+        write(1, marker, sizeof(marker)-1);
     }
     return 0;
 }

@@ -2,7 +2,8 @@
 /* Normal GEM source interfaces across isolated, dynamically linked clients. */
 #include <gem.h>
 #include "portab.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #define VERIFY(c) do { if (!(c)) return 0x7100 | __LINE__; } while (0)
 static UBYTE data[32767], received[32767];
 static LONG process(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
@@ -119,7 +120,7 @@ int main(int argc, char **argv, char **envp)
     VERIFY(appl_exit() == 1);
     {
         static const char marker[] = "x32 GEM discovery/messages: PASS\r\n";
-        ptos_write(1, marker, sizeof(marker)-1);
+        write(1, marker, sizeof(marker)-1);
     }
     return 0;
 }

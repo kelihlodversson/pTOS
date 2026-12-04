@@ -1,6 +1,7 @@
 /* Standard-header shell arguments in isolated dynamically linked children. */
 #include <gem.h>
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "process_exec.h"
 #include "gem_argv.h"
 #include "gem_process.h"
@@ -10,7 +11,7 @@ static int failure(unsigned line)
     char text[] = "x32 GEM ARGV failure: 0000\r\n";
     unsigned i;
     for (i = 0; i < 4; i++) text[22+i] = digits[(line >> (12-i*4)) & 15];
-    (void)ptos_write(2,text,sizeof(text)-1);
+    (void)write(2,text,sizeof(text)-1);
     return 0x9500 | line;
 }
 #define VERIFY(c) do { if (!(c)) return failure(__LINE__); } while (0)
@@ -185,6 +186,6 @@ int gem_argv_checks(AESGLOBAL *global, char **envp)
     pid = launch_with_directory("GEMCHILD.PRG","C:\\WORK",short_args,no_env);
     VERIFY(set_directory("C:\\") == 0);
     VERIFY(pid > 0 && gem_wait_child_flags(pid,0) == (int32_t)(((uint32_t)pid << 16) | 0x69));
-    (void)ptos_write(1,"x32 GEM shell vectors: PASS\r\n",29);
+    (void)write(1,"x32 GEM shell vectors: PASS\r\n",29);
     return 0;
 }

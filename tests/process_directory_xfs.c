@@ -469,10 +469,9 @@ static void test_alias_paths(void)
     CHECK(acquired == released && !heap_objects);
 }
 
-static LONG unexpected_entry(void *data, const char *name, WORD len,
-                             const struct xattr *attr, LONG status)
+static LONG unexpected_entry(void *data, const UBYTE *record, LONG bytes)
 {
-    (void)data; (void)name; (void)len; (void)attr; (void)status;
+    (void)data; (void)record; (void)bytes;
     CHECK(FALSE);
     return EINTRN;
 }

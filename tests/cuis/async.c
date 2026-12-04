@@ -5,7 +5,8 @@
 #include "gemerror.h"
 #include "sysconf.h"
 #include "bdosdefs.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #if CONF_WITH_USER_CALLBACKS && CONF_WITH_X32_VDI
 #include "vdi_service.h"
 static LONG vcall(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
@@ -92,7 +93,7 @@ int main(int argc, char **argv, char **envp)
             CHECK(probe_packet_wait(session, 5) == CUIS_READY_TIMER);
             {
                 static const char marker[] = "x32 async orphan: PASS\r\n";
-                ptos_write(1, marker, sizeof(marker)-1);
+                write(1, marker, sizeof(marker)-1);
             }
             return 0;
         }
@@ -137,7 +138,7 @@ int main(int argc, char **argv, char **envp)
         CHECK(vcall(VDI_SERVICE_CLOSE, ws.handle, 0, 0, 0) == E_OK);
         {
             static const char marker[] = "x32 async foreign callback: PASS\r\n";
-            ptos_write(1, marker, sizeof(marker)-1);
+            write(1, marker, sizeof(marker)-1);
         }
     }
 #endif
@@ -181,7 +182,7 @@ int main(int argc, char **argv, char **envp)
     CHECK(call(0x109, 0, 0, 0, 0) == EFILNF);
     {
         static const char marker[] = "x32 async launch/wait: PASS\r\n";
-        ptos_write(1, marker, sizeof(marker)-1);
+        write(1, marker, sizeof(marker)-1);
     }
     return 0;
 }

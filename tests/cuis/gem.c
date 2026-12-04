@@ -4,7 +4,8 @@
 #include <gem.h>
 #include "cuis.h"
 #include "gemerror.h"
-#include "ptos.h"
+#include "../elf_client.h"
+#include <unistd.h>
 #include "gem_shell.h"
 #include "gem_buffer.h"
 #include "gem_metadata.h"
@@ -220,7 +221,7 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
         GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&superseded,PTOS_POLL_BINDINGS | 1U,
                            0xffffffffUL,0xffffffffUL) == 1 && superseded.pollfd.revents == PTOS_POLLNVAL);
     }
-    ptos_write(1,replaced,sizeof(replaced)-1);
+    write(1,replaced,sizeof(replaced)-1);
 #endif
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_RELEASE,0,0,0,0) == 0);
     GEM_TEST_CHECK(PROC(0x3e,other,0,0,0) == 0);
@@ -255,7 +256,7 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
                        record.events == request.events && record.generation == request.generation);
     }
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)output,sizeof(output),0,0,0) == sizeof(output));
-    ptos_write(1,marker,sizeof(marker)-1);
+    write(1,marker,sizeof(marker)-1);
     return 0;
 }
 /* Public native GUI endpoint operations in one real PROCESS/address space. */
@@ -481,15 +482,15 @@ int main(int argc, char **argv, char **envp)
         static const char exit_marker[] = "x32 GEM child exit: PASS\r\n";
         static const char shell_marker[] = "x32 GEM shell queries: PASS\r\n";
         static const char accessory_marker[] = "x32 GEM accessory registration: PASS\r\n";
-        ptos_write(1, marker, sizeof(marker)-1);
-        ptos_write(1, context_marker, sizeof(context_marker)-1);
-        ptos_write(1, shell_marker, sizeof(shell_marker)-1);
-        ptos_write(1, accessory_marker, sizeof(accessory_marker)-1);
-        ptos_write(1, buffer_marker, sizeof(buffer_marker)-1);
-        ptos_write(1, metadata_marker, sizeof(metadata_marker)-1);
-        ptos_write(1, launch_marker, sizeof(launch_marker)-1);
-        ptos_write(1, exit_marker, sizeof(exit_marker)-1);
-        ptos_write(1, chain_marker, sizeof(chain_marker)-1);
+        write(1, marker, sizeof(marker)-1);
+        write(1, context_marker, sizeof(context_marker)-1);
+        write(1, shell_marker, sizeof(shell_marker)-1);
+        write(1, accessory_marker, sizeof(accessory_marker)-1);
+        write(1, buffer_marker, sizeof(buffer_marker)-1);
+        write(1, metadata_marker, sizeof(metadata_marker)-1);
+        write(1, launch_marker, sizeof(launch_marker)-1);
+        write(1, exit_marker, sizeof(exit_marker)-1);
+        write(1, chain_marker, sizeof(chain_marker)-1);
     }
     return 0;
 }

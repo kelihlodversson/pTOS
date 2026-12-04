@@ -491,7 +491,6 @@ ASPACE *kproc_user_aspace(PD *pd);   /* NULL if none (tests) */
  * _write) writable in its own address space */
 BOOL kproc_validate_user_range(VADDR address, ULONG size);
 #if ARCH_M68K
-LONG kproc_delegate_directory(BOOL enable);
 LONG kproc_set_unimpl(ULONG trap, VADDR handler);
 VADDR kproc_unimpl_handler(UWORD trap);
 #endif

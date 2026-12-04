@@ -14,9 +14,10 @@
 #define SH_APPDIR (aes_shell->state->directory)
 #define SH_WORK (aes_shell->work)
 #include "directory_alias.h"
-#define SH_OPEN(path) ((LONG)aes_gemdos_call(GEMDOS_DOPENDIR,(uintptr_t)(path),1,0))
+#include "transport.h"
+#define SH_OPEN(path) aes_open_alias(path)
 #define SH_READ aes_read_alias
-#define SH_CLOSE(handle) ((LONG)aes_gemdos_call(GEMDOS_DCLOSEDIR,handle,0,0))
+#define SH_CLOSE(handle) aes_close_alias(handle)
 #define SH_ATTR(path) ((LONG)aes_gemdos_call(0x43,(uintptr_t)(path),0,0))
 #define SH_WORK_BYTES AES_SHELL_PATH
 #define SH_COPY aes_shell_copy

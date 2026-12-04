@@ -220,7 +220,7 @@ CONF_WITH_ELF_SHARED, CONF_WITH_LIBAES and CONF_WITH_X86_64_MEMTEST, then:
     sh tools/test-mmap-boot.sh
 
 CUIS.TOS is a normal PT_INTERP executable with DT_NEEDED libaes.so and
-libptos.so. A parent keeps its session while children register independently,
+libc.so. A parent keeps its session while children register independently,
 reject its handle and exit normally, via _Exit, or by a user exception.
 The boot test checks shared DSO-page reuse, allocator/session counts after
 teardown, and the CUIS PASS markers. It also exercises high handle bits,
@@ -3031,9 +3031,9 @@ role with SWM_LAUNCHACC, preserves the parent's DTA and honours the boot
 skip flag. It starts accessories once per desktop session. These
 are native x32 ELF programs linked with libaes and the shared runtime, not
 legacy kernel-AES accessory images. The shell includes PROCESS_EXEC_ACCESSORY
-in the ELF launch request. The common dyncrt.o reads AT_PTOS_ENTRY_TYPE in
+in the ELF launch request. The pt/libc elfcrt0.o reads AT_PTOS_ENTRY_TYPE in
 its preinitializer and sets _app before application initialization.
-Link dyncrt.o first. dynacccrt.o is a compatibility name for the same object.
+Link elfcrt0.o first for both application and accessory entry.
 libaes derives APP_ACCESSORY from the same launch role when registering
 its session. SWM_LAUNCHACC can use the same pathname as a program launch.
 SWM_LAUNCH infers the role for .ACC files, and SWM_LAUNCHNOW selects
@@ -3419,7 +3419,7 @@ without linking the kernel AES; its stack and loadable-cursor configuration
 remain legacy-only. Normal non-GUI and ARM/m68k legacy defaults are preserved.
 
 The desktop links only its resource/layout helpers and standard GEM adapter,
-libaes.so and libptos.so, alongside the VDI client. It neither links the typed
+libaes.so and libc.so, alongside the VDI client. It neither links the typed
 AES client archive nor compiles unused local legacy AES resource/form/object
 adapters. The existing BIOS CUIS desktop path starts it directly. Missing
 external desktop files fall back to external or embedded EmuCON, according
