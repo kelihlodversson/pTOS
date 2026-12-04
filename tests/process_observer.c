@@ -96,7 +96,6 @@ void procmem_pin(VADDR va,VADDR bytes,int delta) { (void)va;(void)bytes;(void)de
 void aspace_unborrow(ASPACE *as,VADDR va,VADDR bytes) { (void)as;(void)va;(void)bytes; abort(); }
 BOOL __attribute__((weak)) fs_sft_busy(int index) { assert(index>=0 && index<OPNFILES); return FALSE; }
 #ifndef OBSERVER_WITH_CLOSE_FIXTURE
-void xfs_search_close(KPROC *process) { (void)process; }
 static FS_ERROR_STATE observer_error;
 FS_ERROR_STATE *fs_error_current(void) { return &observer_error; }
 long fs_close_backend(WORD handle, volatile BOOL *consumed)

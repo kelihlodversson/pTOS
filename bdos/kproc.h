@@ -77,14 +77,7 @@ typedef struct kproc KPROC;
 struct _dnd;
 struct dta_info;
 #if CONF_WITH_PROCESS_FILES
-typedef struct kproc_search_snapshot KPROC_SEARCH_SNAPSHOT;
-LONG kproc_search_snapshot_prepare(KPROC *,KPROC *,UQUAD,KPROC_SEARCH_SNAPSHOT **);
-BOOL kproc_search_snapshot_valid(const KPROC_SEARCH_SNAPSHOT *);
-void kproc_search_snapshot_commit(KPROC_SEARCH_SNAPSHOT *);
-void kproc_search_snapshot_end(KPROC_SEARCH_SNAPSHOT **);
-void kproc_search_snapshot_invalidate(KPROC_SEARCH_SNAPSHOT *,WORD);
-void kproc_search_invalidate_drive(WORD);
-void kproc_search_retire(KPROC *);
+void kproc_invalidate_file_snapshots(void);
 #endif
 
 #include "process_identity.h"

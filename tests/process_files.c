@@ -10,7 +10,6 @@
 #undef main
 #include "process_files.h"
 #include "kproc.h"
-#include "process_search_absent.h"
 extern void *malloc(size_t);
 extern void free(void *);
 struct kproc { PD *pd;UQUAD number;ULONG refs;BOOL dead;PROCESS_FILES files; };
@@ -128,7 +127,7 @@ int main(void)
     for(order=0;order<2;order++) {
         run=&owner;descriptor=open_bound();CHECK(descriptor==NUMSTD);
         CHECK(ixforce(0,descriptor,&owner)==E_OK && sft[0].f_use==2);
-        inherit_files(PROCESS_FILES_DESCRIPTORS);CHECK(sft[0].f_use==4 && !sft[0].f_staged_refs);
+        inherit_files(PROCESS_FILES_EXEC);CHECK(sft[0].f_use==4 && !sft[0].f_staged_refs);
         run=order?&owner:&child_pd;CHECK(getofd(descriptor)==&file);
         getofd(descriptor)->o_bytnum=37;
         CHECK(xclose(descriptor)==E_OK && xclose(descriptor)==EIHNDL);
@@ -144,11 +143,19 @@ int main(void)
     CHECK(process_files_fdflags(run, descriptor, TRUE, 1) == E_OK);
     CHECK(ixforce(0, descriptor, run) == E_OK);
     CHECK(process_files_fdflags(run, 0, FALSE, 0) == 0);
-    inherit_files(PROCESS_FILES_DESCRIPTORS);
+    inherit_files(PROCESS_FILES_EXEC);
     run = &child_pd;
     CHECK(process_files_resolve(run, descriptor, &backend, NULL) == EIHNDL);
     CHECK(xclose(0) == E_OK);
     run = &owner;
+    CHECK(process_files_fdflags(run, 0, TRUE, 1) == E_OK);
+    inherit_files(PROCESS_FILES_STANDARD);
+    run = &child_pd;
+    CHECK(process_files_fdflags(run, 0, FALSE, 0) == 1);
+    CHECK(process_files_resolve(run, descriptor, &backend, NULL) == EIHNDL);
+    CHECK(xclose(0) == E_OK);
+    run = &owner;
+    CHECK(process_files_fdflags(run, 0, TRUE, 0) == E_OK);
     inherit_files(PROCESS_FILES_ALL);
     run = &child_pd;
     CHECK(process_files_fdflags(run, descriptor, FALSE, 0) == 1);
@@ -193,7 +200,7 @@ int main(void)
         PD boot;PROCESS_FILES imported;
         memset(&boot,0,sizeof(boot));for(order=0;order<NUMSTD;order++)boot.p_uft[order]=-1;
         open_file();sft[0].f_own=&boot;run=&boot;boot.p_uft[0]=NUMSTD;sft[0].f_use++;
-        CHECK(process_files_inherit(&child_pd,&boot,PROCESS_FILES_DESCRIPTORS)==E_OK && sft[0].f_use==3);
+        CHECK(process_files_inherit(&child_pd,&boot,PROCESS_FILES_EXEC)==E_OK && sft[0].f_use==3);
         CHECK(xclose(0)==E_OK && xclose(NUMSTD)==E_OK && sft[0].f_use==1);
         run=&child_pd;CHECK(getofd(0)==&file && xclose(0)==E_OK && !sft[0].f_use);
         run=&owner;open_file();owner.p_uft[0]=owner.p_uft[1]=NUMSTD;
@@ -230,14 +237,14 @@ int main(void)
     descriptor=open_bound();xfs_second();
     CHECK(kproc_files_snapshot_begin(&processes[0],&snapshot)==E_OK);
     sft[1].f_close_busy=TRUE;
-    CHECK(kproc_files_snapshot_prepare(snapshot,&processes[1],PROCESS_FILES_DESCRIPTORS)==EIHNDL);
+    CHECK(kproc_files_snapshot_prepare(snapshot,&processes[1],PROCESS_FILES_EXEC)==EIHNDL);
     sft[1].f_close_busy=FALSE;kproc_files_snapshot_end(&snapshot);
     CHECK(sft[0].f_use==1 && !sft[0].f_staged_refs && sft[1].f_use==1 && !sft[1].f_staged_refs);
     CHECK(xclose(descriptor)==E_OK && xclose(NUMSTD+1)==E_OK);
     puts("Partial inherited-reference acquisition rolls back only its exact prefix: PASS");
     descriptor=open_bound();file.o_dmd=&media;
     CHECK(kproc_files_snapshot_begin(&processes[0],&snapshot)==E_OK);
-    CHECK(kproc_files_snapshot_prepare(snapshot,&processes[1],PROCESS_FILES_DESCRIPTORS)==E_OK);
+    CHECK(kproc_files_snapshot_prepare(snapshot,&processes[1],PROCESS_FILES_EXEC)==E_OK);
     incarnation=sft[0].f_incarnation;
     ofd_invalidate_drive(&media);CHECK(!kproc_files_snapshot_validate(snapshot));
     CHECK(process_files_resolve(&owner,descriptor,&backend,NULL)==EIHNDL);
@@ -262,9 +269,9 @@ int main(void)
     CHECK(fs_cleanup_retry(&residual,&report)==E_OK && !sft[0].f_use);
     CHECK(xclose(0)==E_OK && xclose(NUMSTD+1)==E_OK);
     puts("Retained close with callback successor transfers the old exact owner to canonical recovery: PASS");
-    descriptor=open_bound();inherit_files(PROCESS_FILES_DESCRIPTORS);
+    descriptor=open_bound();inherit_files(PROCESS_FILES_EXEC);
     CHECK(kproc_files_snapshot_begin(&processes[0],&snapshot)==E_OK);
-    CHECK(kproc_files_snapshot_prepare(snapshot,&processes[2],PROCESS_FILES_DESCRIPTORS)==E_OK);
+    CHECK(kproc_files_snapshot_prepare(snapshot,&processes[2],PROCESS_FILES_EXEC)==E_OK);
     process_files_retire(&processes[0].files);processes[0].dead=TRUE;
     CHECK(!kproc_files_snapshot_validate(snapshot));kproc_files_snapshot_end(&snapshot);
     run=&child_pd;CHECK(getofd(descriptor)==&file && xclose(descriptor)==E_OK);

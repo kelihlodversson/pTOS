@@ -22,7 +22,6 @@ struct kproc_file_snapshot {
     UQUAD number,ticket,epoch,execution,target_epoch,target_before;
     UWORD policy;
     BOOL prepared,sealed,committed,preparing,cancelled;
-    KPROC_SEARCH_SNAPSHOT *search;
     PROCESS_FILE_BINDING binding[NUMHANDLES];
     FS_FILE_REFERENCE references[NUMHANDLES];
 };
@@ -151,14 +150,6 @@ void process_files_invalidate_epoch(PROCESS_FILES *table)
     /* Authoritative invalidation cannot wait for or respect a snapshot freeze. */
     if (!table || table->retiring) return;
     if (!next_id(&table->epoch)) { table->epoch=0;table->exhausted=TRUE; }
-}
-
-void process_files_search_invalidate(PROCESS_FILES *table,WORD drive)
-{
-    if (!table) return;
-    if (table->preparation && table->preparation->search)
-        kproc_search_snapshot_invalidate(table->preparation->search,drive);
-    process_files_invalidate_epoch(table);
 }
 
 static LONG live_binding(const PROCESS_FILES *table, WORD descriptor,
@@ -527,7 +518,6 @@ void process_files_retire(PROCESS_FILES *table)
     owner=kproc_retain_identity(table->owner);
     if (!owner) panic("retiring descriptor identity saturation");
     table->retiring=TRUE;table->epoch=0;
-    kproc_search_retire(table->owner);
     for (i=0;i<NUMHANDLES;i++) {
         PROCESS_FILE_BINDING *binding=&table->binding[i];
         FS_FILE_REFERENCE reference=FS_FILE_REFERENCE_INIT;
@@ -609,7 +599,6 @@ static BOOL snapshot_identity_live(const KPROC_FILE_SNAPSHOT *snapshot)
         PROCESS_FILES *target=kproc_ref_files(snapshot->target);
         if (!target || target->retiring || target->snapshot || target->operations ||
             target->epoch!=snapshot->target_before || !kproc_live_pd(snapshot->target)) return FALSE;
-        if (snapshot->search && !kproc_search_snapshot_valid(snapshot->search)) return FALSE;
         for (i=0;i<NUMHANDLES;i++)
             if (snapshot->references[i].owned && !fs_reference_publishable(&snapshot->references[i])) return FALSE;
     }
@@ -667,7 +656,7 @@ static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UW
     LONG error;
     if (!kproc_files_snapshot_validate(snapshot) || snapshot->prepared || snapshot->target || !table || target==snapshot->source ||
         (policy!=PROCESS_FILES_STANDARD && policy!=PROCESS_FILES_ALL &&
-         policy!=PROCESS_FILES_DESCRIPTORS) || table->retiring ||
+         policy!=PROCESS_FILES_EXEC) || table->retiring ||
         table->snapshot || table->operations || table->exhausted || !kproc_live_pd(target)) return EACCDN;
     for (i=0;i<NUMHANDLES;i++) if (table->binding[i].state!=FILE_EMPTY && table->binding[i].handle>=NUMSTD)
         return EACCDN;
@@ -679,7 +668,7 @@ static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UW
         PROCESS_FILE_BINDING *binding=&snapshot->binding[i];
         if (binding->state==FILE_EMPTY) continue;
         if (binding->state!=FILE_LIVE) return EACCDN;
-        if ((policy != PROCESS_FILES_ALL && binding->cloexec) ||
+        if ((policy == PROCESS_FILES_EXEC && binding->cloexec) ||
             (valid_backend(binding->handle) &&
              sft[binding->handle-NUMSTD].f_incarnation == binding->incarnation &&
              sft[binding->handle-NUMSTD].f_process_private)) {
@@ -691,10 +680,6 @@ static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UW
             error=inherit_file_binding(snapshot, i);
             if (error) return error;
         }
-    }
-    if (policy==PROCESS_FILES_ALL) {
-        error=kproc_search_snapshot_prepare(snapshot->source,target,snapshot->ticket,&snapshot->search);
-        if (error) return error;
     }
     snapshot->prepared=TRUE;
     return kproc_files_snapshot_validate(snapshot)?E_OK:EACCDN;
@@ -731,7 +716,6 @@ void kproc_files_snapshot_commit(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target)
         if (snapshot->references[i].owned) fs_reference_publish(&snapshot->references[i]);
         mirror(table,i,table->binding[i].state==FILE_EMPTY?0:table->binding[i].handle);
     }
-    if (snapshot->search) kproc_search_snapshot_commit(snapshot->search);
     table->epoch=snapshot->target_epoch;snapshot->committed=TRUE;
     snapshot->table->preparation=NULL;
     snapshot->table->snapshot=0; /* publication ends mutation admission */
@@ -751,7 +735,6 @@ void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **handle)
         else panic("descriptor snapshot admission replaced");
     }
     if (snapshot->table->preparation==snapshot) snapshot->table->preparation=NULL;
-    kproc_search_snapshot_end(&snapshot->search);
     for (i=0;i<NUMHANDLES;i++) if (snapshot->references[i].owned) {
         FS_CLOSE_REPORT report;
         fs_reference_close(&snapshot->references[i],TRUE,&report);
@@ -759,10 +742,10 @@ void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **handle)
     }
     kproc_release(snapshot->target);kproc_release(snapshot->source);kfree(snapshot);
 }
-/* PROCESS_FILES_DESCRIPTORS for a Pexec child: like a FreeMiNT Pexec child
+/* PROCESS_FILES_EXEC for a Pexec child: like a FreeMiNT Pexec child
  * (and every TOS program, whose handles are global) it can use each of its
  * parent's open descriptors, under the same local numbers, with its own close
- * rights; it starts with its own DTA and no directory searches.
+ * rights. Exec omits close-on-exec descriptors.
  * PROCESS_FILES_STANDARD for the clone factory's COPY_STANDARD_HANDLES. A
  * nonmanaged boot caller hands on its standard handles only. */
 LONG process_files_inherit(PD *target,PD *source,UWORD policy)
@@ -771,8 +754,8 @@ LONG process_files_inherit(PD *target,PD *source,UWORD policy)
     KPROC_FILE_SNAPSHOT *snapshot=NULL;
     KPROC *parent,*child;
     LONG error;
-    /* ALL also carries DTA/search state: fork's snapshot, not this path. */
-    if (policy!=PROCESS_FILES_STANDARD && policy!=PROCESS_FILES_DESCRIPTORS) return EINVAL;
+    /* ALL preserves close-on-exec descriptors across a fork. */
+    if (policy!=PROCESS_FILES_STANDARD && policy!=PROCESS_FILES_EXEC) return EINVAL;
     parent=kproc_retain(source);child=kproc_retain(target);
     if (child && !process_files_managed(source)) {
         error=E_OK;

@@ -4033,71 +4033,14 @@ BOOL kproc_prepare_user(PD *pd, PD *parent)
 }
 
 #if CONF_WITH_PROCESS_FILES
-struct kproc_search_snapshot {
-    KPROC *source,*target; /* borrowed from the enclosing PROCESS snapshot */
-    UQUAD ticket;
-    WORD provider_count;
-    BOOL committed,revoked;
-};
-void kproc_search_retire(KPROC *process)
-{
-    if (!process) return;
-    xfs_search_close(process);
-}
-static LONG search_prepare_guard(KPROC *source,KPROC *target,UQUAD ticket,
-                                WORD *prepared)
-{
-    DISK_ERROR disk={0};
-    return DISK_CALL_ERROR(xfs_search_snapshot_prepare(source,target,ticket,prepared),&disk);
-}
-LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,KPROC_SEARCH_SNAPSHOT **out)
-{
-    KPROC_SEARCH_SNAPSHOT *draft;
-    LONG error;
-    if(!out || *out || !source || !target || !ticket || !kproc_live_pd(source) || !kproc_live_pd(target)) return EACCDN;
-    draft=kalloc(sizeof(*draft));if(!draft) return ENSMEM;
-    memset(draft,0,sizeof(*draft));draft->source=source;draft->target=target;draft->ticket=ticket;
-    *out=draft;
-    error=search_prepare_guard(source,target,ticket,&draft->provider_count);
-    if(error) return error;
-    return kproc_search_snapshot_valid(draft)?E_OK:EACCDN;
-}
-BOOL kproc_search_snapshot_valid(const KPROC_SEARCH_SNAPSHOT *draft)
-{
-    if(!draft || draft->committed || draft->revoked || !kproc_live_pd(draft->source) || !kproc_live_pd(draft->target)) return FALSE;
-    if(!xfs_search_snapshot_valid(draft->target,draft->ticket,draft->provider_count)) return FALSE;
-    return TRUE;
-}
-void kproc_search_snapshot_commit(KPROC_SEARCH_SNAPSHOT *draft)
-{
-    if(!kproc_search_snapshot_valid(draft)) panic("unprepared PROCESS search commit");
-    xfs_search_snapshot_commit(draft->target,draft->ticket,draft->provider_count);
-    draft->committed=TRUE;
-}
-void kproc_search_snapshot_end(KPROC_SEARCH_SNAPSHOT **handle)
-{
-    KPROC_SEARCH_SNAPSHOT *draft;
-    if(!handle || !(draft=*handle)) return;
-    *handle=NULL;
-    if(!draft->committed) {
-        xfs_search_snapshot_abort(draft->target,draft->ticket);
-    }
-    kfree(draft);
-}
-void kproc_search_snapshot_invalidate(KPROC_SEARCH_SNAPSHOT *draft,WORD drive)
-{
-    if(!draft || draft->committed) return;
-    UNUSED(drive);
-
-}
-void kproc_search_invalidate_drive(WORD drive)
+void kproc_invalidate_file_snapshots(void)
 {
     KPROC *process;
     for(process=kproc_list;process;process=process->next) {
-        process_files_search_invalidate(&process->files,drive);
+        process_files_invalidate_epoch(&process->files);
     }
     for(process=retired_processes;process;process=process->next)
-        process_files_search_invalidate(&process->files,drive);
+        process_files_invalidate_epoch(&process->files);
 }
 #endif
 

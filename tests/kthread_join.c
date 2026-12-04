@@ -11,6 +11,10 @@ struct kaspace { unsigned refs; };
 static unsigned allocations, frees, reclaims, fail_after;
 static KPROC *forget_owner,*forget_other;
 static BOOL reenter_free;
+#if CONF_WITH_CUIS
+/* The join fixture has no CUIS sessions, including at the reap callback. */
+void cuis_thread_exit(ULONG tid) { assert(tid && !kowner_locked()); }
+#endif
 void *kalloc(ULONG size)
 {
     void *p;

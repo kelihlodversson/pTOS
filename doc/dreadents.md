@@ -10,7 +10,9 @@ mode is a WORD. The 0x50 sharing-mode encoding follows the historical deny
 modes 0x00 through 0x40. Only the read access mode is accepted. Add
 `FO_NOINHERIT` (0x80) to close the descriptor on exec. File descriptors
 use the usual process table, including `Fcntl(F_GETFD/F_SETFD)`. A duplicate
-starts with its close-on-exec flag clear.
+starts with its close-on-exec flag clear. Clones preserve the flags of inherited
+descriptors, including redirected standard handles. When a managed descriptor
+table is unavailable, opening with `FO_NOINHERIT` returns EINVFN.
 
 `Dreadents(short fd, void *buf, uint32_t size, uint32_t flags)` is GEMDOS
 0x198. It returns the number of complete record bytes copied, zero at EOF,

@@ -39,25 +39,6 @@ typedef struct {
     UWORD size;
 } XFS_IOCTL_SPEC;
 
-typedef struct {
-    XFS_DIRREF directory;
-    BOOL owned;
-} XFS_ITERATOR;
-#define XFS_ITERATOR_INIT { { NULL, NULL }, FALSE }
-LONG xfs_iterator_clone(const XFS_ITERATOR *,XFS_ITERATOR *);
-BOOL xfs_iterator_valid(const XFS_ITERATOR *);
-LONG xfs_iterator_close(XFS_ITERATOR *);
-
-#if CONF_WITH_PROCESS_FILES
-struct kproc;
-LONG xfs_search_snapshot_prepare(struct kproc *,struct kproc *,UQUAD,
-                                 WORD *);
-BOOL xfs_search_snapshot_valid(struct kproc *,UQUAD,WORD);
-void xfs_search_snapshot_commit(struct kproc *,UQUAD,WORD);
-void xfs_search_snapshot_abort(struct kproc *,UQUAD);
-void xfs_search_close(struct kproc *);
-#endif
-
 LONG xfs_handle_read(const struct fs_handle *handle, LONG len, UBYTE *buf);
 LONG xfs_handle_write(const struct fs_handle *handle, LONG len, const UBYTE *buf);
 #if CONF_WITH_FPIPE
@@ -107,11 +88,8 @@ void xfs_invalidate_fat_drive(WORD drive);
 /* GEMDOS entry points for configurations with XFS enabled. */
 #if CONF_WITH_USER_ASPACE
 LONG xfs_dreadents(WORD, uintptr_t, ULONG, ULONG);
+LONG xfs_read_kernel_entry(WORD, WORD, DIR_EMIT_ENTRY, void *);
 #endif
-LONG xfs_do_opendir(const char *, WORD);
-LONG xfs_do_readdir(LONG, WORD, DIR_EMIT_ENTRY, void *, BOOL);
-LONG xfs_do_rewinddir(LONG);
-LONG xfs_do_closedir(LONG);
 LONG xfs_do_label(const char *, char *, WORD, BOOL);
 LONG xfs_do_pathconf(const char *path, WORD which);
 LONG xfs_sync_providers(void);

@@ -469,6 +469,8 @@ static void test_alias_paths(void)
     CHECK(acquired == released && !heap_objects);
 }
 
+static FS_HANDLE directory_handle;
+
 static LONG unexpected_entry(void *data, const UBYTE *record, LONG bytes)
 {
     (void)data; (void)record; (void)bytes;
@@ -482,8 +484,11 @@ static void check_disk_cleanup(unsigned kind, LONG code)
     const unsigned heap_baseline = heap_objects;
     UBYTE directories[NUMCURDIR];
     FS_ERROR_SCOPE enclosing;
-    const LONG handle = kind == 14 ? xfs_do_opendir("C:\\", 0) : 0;
-    CHECK(kind != 14 || handle >= 0);
+    const LONG handle = kind == 14 ? xfs_do_open("C:\\", FO_DIRECTORY) : 0;
+    if (kind == 14) {
+        CHECK(handle == NUMSTD);
+        directory_handle.slot = &sft[handle - NUMSTD];
+    }
     fs_error_scope_save(enclosing);
     memcpy(directories,parent_dirs,sizeof(directories));
     fault_kind=kind; fault_code=code; root_calls=0;
@@ -498,21 +503,26 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 7: (void)xfs_do_unlink("C:\\A"); break;
         case 8: (void)xfs_do_chmod("C:\\A",1,0); break;
         case 9: (void)xfs_do_rename("C:\\FIRST\\A","C:\\SECOND\\B"); break;
-        case 10: (void)xfs_do_opendir("C:\\", 0); break;
-        case 14: (void)xfs_do_readdir(handle, 64, unexpected_entry, NULL, FALSE); break;
+        case 10: (void)xfs_do_open("C:\\", FO_DIRECTORY); break;
+        case 14:
+            CHECK(xfs_read_kernel_entry(handle, 64, unexpected_entry, NULL) == code);
+            break;
         case 12: (void)xfs_do_open("A",0); break; /* retained PROCESS CWD */
         case 13: (void)xfs_do_chdir("FAULT"); break;
         case 15: (void)xfs_do_chmod("C:/MOUNT", 1, 0); break;
         default: CHECK(FALSE);
         }
-        CHECK(FALSE); /* Disk exception must reach the original continuation. */
+        CHECK(kind == 14); /* Dreadents returns the disk error after unpinning. */
     }
-    CHECK(errcode == code && rwerr == 0x4567 && errdrv == 2);
+    if (kind != 14) CHECK(errcode == code && rwerr == 0x4567 && errdrv == 2);
     fault_kind=0;
-    if (kind == 14) CHECK(xfs_do_closedir(handle) == E_OK);
+    if (kind == 14) {
+        CHECK(xfs_close_file(directory_handle.slot->f_xfs) == E_OK);
+        memset(directory_handle.slot, 0, sizeof(*directory_handle.slot));
+        directory_handle.slot = NULL;
+    }
     CHECK(acquired-released == baseline &&
           !memcmp(directories,parent_dirs,sizeof(directories)));
-    CHECK(!xfs_searches && !search_count);
     CHECK(heap_objects == heap_baseline);
     fault_kind=0;
     fs_error_scope_restore(enclosing);
@@ -522,7 +532,6 @@ static UBYTE output[256];
 static ULONG bad_copy;
 static LONG entry_error, attr_error;
 
-static FS_HANDLE directory_handle;
 static unsigned pins, media_changes;
 static BOOL reenter_reader, change_media;
 
@@ -680,6 +689,7 @@ int main(void)
     second_fs.root = second_root;
     second_fs.chattr = second_chattr;
     CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
+    CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_NOINHERIT) == EINVFN);
     check_batch_failures();
     drvbits = (1L << 2) | (1L << 3) | (1L << 4);
     CHECK(xfs_do_open("A:/MISSING.TOS", RO_MODE) == EDRIVE);

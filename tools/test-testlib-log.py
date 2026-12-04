@@ -21,6 +21,7 @@ void Cconws(const char *);
 void Cconout(int);
 void Pterm(int);
 """)
+    (mint / "mintbind.h").write_text("long Sync(void);\n")
     (mint / "basepage.h").write_text("""
 typedef struct { char p_cmdlin[128]; } BASEPAGE;
 extern BASEPAGE *_base;

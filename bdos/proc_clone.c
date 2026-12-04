@@ -215,7 +215,6 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         UWORD resources=args->resources;
         UWORD context = args->vm_policy == PROC_CLONE_PRIVATE_VM ? PROC_CONTEXT_PRIVATE : PROC_CONTEXT_SHARED;
 #if CONF_WITH_PROCESS_FILES
-        UWORD file_policy = (resources & PROC_CLONE_COPY_FILES) ? PROCESS_FILES_ALL : PROCESS_FILES_DESCRIPTORS;
         if (resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS)) {
             error=kproc_files_snapshot_begin(tx->source,&tx->files);
             if (error) goto failed;
@@ -229,7 +228,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         tx->owns_process = TRUE;
 #if CONF_WITH_PROCESS_FILES
         if (tx->files) {
-            error=kproc_files_snapshot_prepare(tx->files,tx->process,file_policy);
+            error=kproc_files_snapshot_prepare(tx->files,tx->process,PROCESS_FILES_ALL);
             if (error) goto failed;
         }
 #endif

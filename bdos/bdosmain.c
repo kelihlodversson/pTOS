@@ -631,7 +631,7 @@ LONG fs_media_changed(WORD drive)
     media = drvtbl[drive];
     directory = media->m_dtl;
 #if CONF_WITH_PROCESS_FILES
-    kproc_search_invalidate_drive(drive);
+    kproc_invalidate_file_snapshots();
 #endif
     offree(media);
     xmfreblk(media);

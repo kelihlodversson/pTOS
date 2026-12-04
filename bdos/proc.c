@@ -1150,7 +1150,7 @@ static LONG init_pd_standard_files_from(PD *p, PD *source, BOOL exec_all)
 #if CONF_WITH_PROCESS_FILES
     if (process_files_managed(p))
         return process_files_inherit(p,source,
-            exec_all ? PROCESS_FILES_DESCRIPTORS : PROCESS_FILES_STANDARD);
+            exec_all ? PROCESS_FILES_EXEC : PROCESS_FILES_STANDARD);
 #else
     (void)exec_all;
 #endif

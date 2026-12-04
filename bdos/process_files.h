@@ -44,10 +44,9 @@ LONG process_files_operation_begin(PD *,PROCESS_FILE_OPERATION *);
 LONG process_files_search_begin(PD *,PROCESS_FILE_OPERATION *);
 void process_files_operation_end(PROCESS_FILE_OPERATION *);
 void process_files_invalidate_epoch(PROCESS_FILES *);
-void process_files_search_invalidate(PROCESS_FILES *,WORD);
 #define PROCESS_FILES_STANDARD    1U /* descriptors 0..NUMSTD-1 only */
-#define PROCESS_FILES_ALL         2U /* every descriptor and the DTA/search state (fork) */
-#define PROCESS_FILES_DESCRIPTORS 3U /* every descriptor, no search state (Pexec) */
+#define PROCESS_FILES_ALL         2U /* every inheritable descriptor, including close-on-exec (clone) */
+#define PROCESS_FILES_EXEC 3U /* descriptors surviving exec (Pexec) */
 BOOL process_files_init(PROCESS_FILES *,struct kproc *,SBYTE *standard);
 /* KPROC-owned accessors: no numeric PID/PD reincarnation grants authority. */
 PROCESS_FILES *kproc_files(PD *pd);
