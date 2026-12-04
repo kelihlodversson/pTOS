@@ -1658,6 +1658,7 @@ endif
 
 # Choose the interpreter/library ABI independently of the kernel build.
 ORTHOTOS_FASTCALL ?= OFF
+ORTHOTOS_BINDIR = obj/binfmt-root/BIN
 ORTHOTOS_LIBDIR = obj/ldso/runtime/GEMSYS/LIB/M68K
 ifeq ($(ORTHOTOS_FASTCALL),ON)
 ORTHOTOS_CMPT_FILE = LIBCMPTF.SO
@@ -1671,8 +1672,7 @@ endif
 
 ifeq ($(ARCH_M68K)$(CONF_WITH_BINFMT)$(CONF_WITH_ELF_SHARED),yyy)
 ORTHOTOS_SOURCE = external/paratos
-ORTHOTOS_BINDIR = obj/orthotos-root/BIN
-ORTHOTOS_IMAGE = $(ORTHOTOS_BINDIR)/ORTHOTOS.TOS
+ORTHOTOS_IMAGE = $(ORTHOTOS_BINDIR)/ortho.tos
 ifeq ($(ORTHOTOS_FASTCALL),ON)
 ORTHOTOS_MULTILIB := $(shell $(CC) -m68020 -mfastcall -print-multi-directory)
 ORTHOTOS_CRT = $(LIBCMINI_BUILDDIR)/$(ORTHOTOS_MULTILIB)/objs/elfcrt0.o

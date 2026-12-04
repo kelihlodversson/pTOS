@@ -72,7 +72,7 @@ $(MMU_ROM_ARCHIVES): release-%:
 	cp cli/emucon.tos $(RELEASE_DIR)/ptos-$*-$(VERSION)/EMUCON.TOS
 	mkdir -p $(RELEASE_DIR)/ptos-$*-$(VERSION)/GEMSYS/LIB/M68K
 	cp $(addprefix $(ORTHOTOS_LIBDIR)/,LD.SO $(ORTHOTOS_LIBC_FILE) $(ORTHOTOS_CMPT_FILE)) $(RELEASE_DIR)/ptos-$*-$(VERSION)/GEMSYS/LIB/M68K/
-	cp -R obj/orthotos-root/BIN configs/m68k/PTOS.INI $(RELEASE_DIR)/ptos-$*-$(VERSION)/
+	cp -R $(ORTHOTOS_BINDIR) configs/m68k/PTOS.INI $(RELEASE_DIR)/ptos-$*-$(VERSION)/
 	$(call copy-docs,$(RELEASE_DIR)/ptos-$*-$(VERSION))
 	cd $(RELEASE_DIR) && zip -9 -rm ptos-$*-$(VERSION).zip ptos-$*-$(VERSION)
 

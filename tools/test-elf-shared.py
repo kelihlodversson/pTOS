@@ -752,7 +752,7 @@ class Metadata(unittest.TestCase):
 
     def test_registry_redirect_keeps_original_argv0_without_aes_launch_record(self):
         original = ([b'original guest name', b'plain', b'again'], [b'KEY=guest'])
-        forwarded = ([b'C:\\PARATOS.PRG', b'C:\\DEMO.TOS', *original[0][1:]], original[1])
+        forwarded = ([b'C:\\para.tos', b'C:\\DEMO.TOS', *original[0][1:]], original[1])
         rc, result = self.startup(explicit=forwarded, original=original, filename=b'C:\\DEMO.TOS')
         self.assertEqual(rc, 0)
         self.assertEqual(result[:2], forwarded)
