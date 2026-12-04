@@ -1297,7 +1297,7 @@ class Metadata(unittest.TestCase):
         backend = Backend.in_dll(so, "dl_reloc_backend")
         abi = ImageAbi.in_dll(so, "dl_image_abi")
         self.assertEqual((backend.rel, abi.machine, abi.endian, abi.eflags_required, abi.eflags_allowed),
-                         (0, 4, 2, 0, 0x01000000))
+                         (0, 4, 2, 0, 0x01002000))
         kind = C.CFUNCTYPE(C.c_int, C.c_uint32, C.POINTER(C.c_uint32 * 2))(backend.kind)
         value = C.CFUNCTYPE(C.c_int, C.c_uint32, C.c_uint32, C.c_uint32, C.c_int32, C.c_uint32,
                             C.POINTER(C.c_uint64))(backend.value)
@@ -1326,7 +1326,7 @@ class Metadata(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("m68k-unknown-ptos-prgelf-gcc"), "needs the pTOS m68k SDK")
     def test_real_m68k_sdk_flags(self):
-        """Admit the SDK's classic-family marker while rejecting unknown flags."""
+        """Admit both m68k userspace ABIs and reject unsupported flags."""
         library = self.path / "m68k-abi.so"
         run(CC + ["-std=c90", "-Wall", "-Wextra", "-Werror", "-O2", "-fPIC", "-shared",
                   "-I" + str(ROOT / "lib/ldso"), str(ROOT / "lib/ldso/arch/m68k/image_abi.c"),
@@ -1335,15 +1335,17 @@ class Metadata(unittest.TestCase):
         source = self.path / "m68k-sdk.c"
         source.write_text("int value = 7; int probe(void) { return value; }\n")
         output = self.path / "m68k-sdk.so"
-        run(["m68k-unknown-ptos-prgelf-gcc", "-m68020", "-fPIC",
-             "-ffreestanding", "-nostdlib", "-shared", "-Wl,--hash-style=sysv,-z,max-page-size=4096",
-             str(source), "-o", str(output)])
-        raw = bytearray(output.read_bytes())
-        self.assertEqual(struct.unpack_from(">I", raw, 36)[0], 0x01000000)
-        for flags in (0, 0x01000000):
-            struct.pack_into(">I", raw, 36, flags)
-            self.assertEqual(self.image_read(raw, abi=abi)[0], 0, hex(flags))
-        for flags in (1, 0x00800000, 0x02000000, 0x01000001):
+        for option, expected in (("-mno-fastcall", 0x01000000), ("-mfastcall", 0x01002000)):
+            run(["m68k-unknown-ptos-prgelf-gcc", "-m68020", option, "-fPIC",
+                 "-ffreestanding", "-nostdlib", "-shared", "-Wl,--hash-style=sysv,-z,max-page-size=4096",
+                 str(source), "-o", str(output)])
+            raw = bytearray(output.read_bytes())
+            self.assertEqual(struct.unpack_from(">I", raw, 36)[0], expected)
+            self.assertEqual(self.image_read(raw, abi=abi)[0], 0, option)
+            # The classic-family marker is optional for both ABIs.
+            struct.pack_into(">I", raw, 36, expected & ~0x01000000)
+            self.assertEqual(self.image_read(raw, abi=abi)[0], 0, option)
+        for flags in (1, 0x00800000, 0x02000000, 0x01000001, 0x01002001):
             struct.pack_into(">I", raw, 36, flags)
             self.assertEqual(self.image_read(raw, abi=abi)[0], -1, hex(flags))
 
