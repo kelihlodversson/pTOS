@@ -6,15 +6,13 @@
 #include <mint/mintbind.h>
 #include "../../include/pclone.h"
 #include "trap.h"
+#include "preempt_patterns.h"
 #if defined(__mc68000__)
 long _stksize=8192;
-extern long clone_preempt_registers(long),clone_preempt_registers_alt(long);
-#else
-extern long clone_preempt_registers(void),clone_preempt_registers_alt(void);
 #endif
 int main(int argc, char **argv)
 {
-    unsigned role=test_entry_argument(argc, argv)[0] == '1',attempt=0,cycle;
+    unsigned role=test_entry_argument(argc, argv)[0] == '1',attempt=0;
     long report[3],fd,error=0;
 #if defined(__mc68000__)
     long fpu=0;
@@ -37,12 +35,6 @@ int main(int argc, char **argv)
     }while(fd<0 && ++attempt<1024);
     if(fd<0)return 84;
     (void)Fclose((short)fd);
-    for(cycle=0;cycle<4;cycle++) {
-#if defined(__mc68000__)
-        error|=role?clone_preempt_registers_alt(fpu):clone_preempt_registers(fpu);
-#else
-        error|=role?clone_preempt_registers_alt():clone_preempt_registers();
-#endif
-    }
+    error=run_preempt_patterns(role,report[2]);
     return error?80+error:0;
 }
