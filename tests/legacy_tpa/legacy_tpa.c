@@ -127,6 +127,7 @@ void test_legacy_tpa(void)
 #ifdef TEST_IS_PRG
 int main(void)
 {
+    ptest_log_append();
     test_legacy_tpa();
     return ptest_failures();
 }
