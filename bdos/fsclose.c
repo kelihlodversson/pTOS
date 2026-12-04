@@ -313,6 +313,10 @@ LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command)
 
     if (error != E_OK)
         return error;
+#if CONF_WITH_PROCESS_FILES
+    if ((command == GEMDOS_F_GETFD || command == GEMDOS_F_SETFD) && process_files_managed(run))
+        return process_files_fdflags(run, descriptor, command == GEMDOS_F_SETFD, arg);
+#endif
     if (command == GEMDOS_F_GETFL) {
 #if CONF_WITH_FPIPE
         if (!handle.bios && handle.slot->f_xfs)

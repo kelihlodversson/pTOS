@@ -107,6 +107,7 @@ struct kproc {
     ULONG references;            /* live lookup plus explicit retained references */
 #if CONF_WITH_USER_ASPACE
 #if ARCH_M68K
+    BOOL delegate_directory;
     VADDR trap_handlers[3];      /* GEMDOS, BIOS, XBIOS, owned by this image */
 #endif
     VADDR runtime_source;  /* user address registered by the runtime */
@@ -541,9 +542,27 @@ LONG kproc_set_unimpl(ULONG trap, VADDR handler)
     if (kproc_live_pd(p)) {
         previous = (LONG)p->trap_handlers[slot];
         p->trap_handlers[slot] = handler;
+        if (slot == 0) p->delegate_directory = FALSE;
     }
     kowner_leave(&guard);
     return previous;
+}
+
+/* An emulator opts in after installing its handler. Other images retain the
+ * historical kernel ABI even if they register an unrelated trap fallback. */
+LONG kproc_delegate_directory(BOOL enable)
+{
+    KOWNER_GUARD guard;
+    KPROC *p;
+    LONG rc = EACCDN;
+    kowner_enter(&guard, KOWNER_PROCESS);
+    p = kproc_find(run);
+    if (kproc_live_pd(p) && p->trap_handlers[0]) {
+        if (enable) p->delegate_directory = TRUE;
+        rc = p->delegate_directory ? E_OK : EACCDN;
+    }
+    kowner_leave(&guard);
+    return rc;
 }
 
 VADDR kproc_unimpl_handler(UWORD trap)
@@ -1144,6 +1163,7 @@ LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
     {
         KOWNER_GUARD guard;
         kowner_enter(&guard, KOWNER_PROCESS);
+        target->delegate_directory = source->delegate_directory;
         memcpy(target->trap_handlers, source->trap_handlers, sizeof(target->trap_handlers));
         kowner_leave(&guard);
     }
@@ -2732,6 +2752,7 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     if (!kproc_exec_image_sealable(b)) panic("exec image: commit preconditions changed");
     s = b->source; i = b->image; old = s->pd; new = i->pd;
 #if ARCH_M68K
+    s->delegate_directory = FALSE;
     memset(s->trap_handlers, 0, sizeof(s->trap_handlers));
 #endif
 #if CONF_WITH_SIGNALS

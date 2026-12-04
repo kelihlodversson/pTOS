@@ -251,7 +251,7 @@ long opnfil(FCB *f, DND *dn, int mod)
             return descriptor;
         }
         sft[i].f_ofd = makopn(f,dn,mod,shared);
-        if (process_files_open_end(run,(WORD)descriptor,(WORD)h)!=E_OK)
+        if (process_files_open_end(run,(WORD)descriptor,(WORD)h,FALSE)!=E_OK)
             panic("descriptor open publication revoked");
         return descriptor;
     }

@@ -462,6 +462,8 @@ LONG fs_reference_lookup(const FS_FILE_REFERENCE *reference, FS_HANDLE *out);
 LONG fs_reference_unpin(FS_FILE_REFERENCE *reference);
 
 #define GEMDOS_FCNTL  0x104
+#define GEMDOS_F_GETFD 1
+#define GEMDOS_F_SETFD 2
 #define GEMDOS_F_GETFL 3
 LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command);
 

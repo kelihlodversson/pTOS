@@ -518,6 +518,131 @@ static void check_disk_cleanup(unsigned kind, LONG code)
     fault_kind=0;
     fs_error_scope_restore(enclosing);
 }
+/* Drive the production batch loop with controllable provider and copy errors. */
+static UBYTE output[256];
+static ULONG bad_copy;
+static LONG entry_error, attr_error;
+
+static FS_HANDLE directory_handle;
+static unsigned pins, media_changes;
+static BOOL reenter_reader, change_media;
+
+LONG fs_handle_lookup(int fd, FS_HANDLE *out)
+{
+    if (fd != NUMSTD || !directory_handle.slot) return EIHNDL;
+    *out = directory_handle;
+    return E_OK;
+}
+LONG fs_reference_pin(const FS_HANDLE *handle, FS_FILE_REFERENCE *out)
+{
+    CHECK(handle->slot == directory_handle.slot && !pins && !out->owned);
+    out->owned = TRUE;
+    pins++;
+    return E_OK;
+}
+LONG fs_reference_unpin(FS_FILE_REFERENCE *pin)
+{
+    CHECK(pin->owned && pins == 1 && !directory_handle.slot->f_io_busy);
+    pin->owned = FALSE;
+    pins--;
+    return E_OK;
+}
+LONG fs_media_changed(WORD drive)
+{
+    CHECK(drive == 2 && !pins && !directory_handle.slot->f_io_busy);
+    media_changes++;
+    return E_OK;
+}
+LONG kproc_copy_to_user_checked(VADDR address, const void *src, ULONG size)
+{
+    CHECK(address < sizeof(output) && size <= sizeof(output) - address);
+    if (address == bad_copy) return EIMBA;
+    memcpy(output + address, src, size);
+    return E_OK;
+}
+static long _cdecl batch_entries(DIR *dir, char *buf, int cap, fcookie *owned)
+{
+    ULONG index = dir->index;
+    CHECK(cap >= 12);
+    if (reenter_reader) {
+        reenter_reader = FALSE;
+        CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == EACCDN);
+        CHECK(xfs_handle_seek(&directory_handle, 0, 0) == EACCDN);
+    }
+    if (index == 1 && change_media) {
+        change_media = FALSE;
+        fault_code = E_CHNG;
+        disk_fault();
+    }
+    if (index == 1 && entry_error) {
+        LONG rc = entry_error;
+        entry_error = 0;
+        return rc;
+    }
+    if (index >= 2) return ENMFIL;
+    memcpy(buf, &index, sizeof(index));
+    strcpy(buf + sizeof(index), index ? "two" : "one");
+    model_cookie(dir->fc.fs, dir->fc.dev, owned);
+    ++dir->index;
+    return E_OK;
+}
+static long _cdecl batch_rewind(DIR *dir)
+{
+    dir->index = 0;
+    return E_OK;
+}
+static long _cdecl batch_attr(fcookie *fc, XATTR *attr)
+{
+    if (attr_error) return attr_error;
+    return model_stat(fc, attr);
+}
+static void check_batch_failures(void)
+{
+    DENT_STREAM stream = {0};
+    XFS_FILE description = {0};
+    struct ptos_dirent h;
+    struct ptos_dirstat st;
+    unsigned baseline = acquired - released;
+    second_fs.opendir = model_opendir;
+    second_fs.closedir = model_closedir;
+    second_fs.readdir = batch_entries;
+    second_fs.rewinddir = batch_rewind;
+    second_fs.getxattr = batch_attr;
+    CHECK(xfs_root(&second_mount, 3, &stream.dir) == E_OK);
+    CHECK(xfs_opendir(&stream.dir, 0) == E_OK);
+    description.fp.dev = &dirfd_device;
+    description.fp.devinfo = (long)&stream;
+    directory_handle.slot = &sft[0];
+    sft[0].f_xfs = &description;
+    reenter_reader = TRUE;
+    entry_error = EREADF;
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == 32);
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == EREADF);
+    bad_copy = 8;
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == EIMBA);
+    bad_copy = 0;
+    attr_error = EFILNF;
+    CHECK(xfs_dreadents(NUMSTD, 8, 8, DENT_STAT) == ERANGE);
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, DENT_STAT) == (LONG)(32 + sizeof(st)));
+    memcpy(&h, output + 8, sizeof(h));
+    CHECK(!(h.flags & (DENT_STAT | DENT_INO)) && h.type == DENT_T_UNKNOWN &&
+          !strcmp((char *)output + 8 + sizeof(h), "two"));
+    memcpy(&st, output + 8 + h.stat_offset, sizeof(st));
+    CHECK(st.status == EFILNF && !st.size && !st.index);
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == 0);
+    attr_error = 0;
+    CHECK(!reenter_reader && !pins);
+    CHECK(xfs_handle_seek(&directory_handle, 0, 0) == E_OK);
+    change_media = TRUE;
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == 32 && media_changes == 1);
+    CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == E_CHNG);
+    sft[0].f_xfs = NULL;
+    directory_handle.slot = NULL;
+    xfs_buffer_free(stream.pending);
+    CHECK(xfs_close_directory(&stream.dir) == E_OK && acquired - released == baseline);
+    second_fs.getxattr = model_stat;
+}
+
 static void check_dos_timestamps(void)
 {
     /* UTC at the start of March, in a zone one hour west of Greenwich. */
@@ -556,6 +681,7 @@ int main(void)
     second_fs.root = second_root;
     second_fs.chattr = second_chattr;
     CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
+    check_batch_failures();
     drvbits = (1L << 2) | (1L << 3) | (1L << 4);
     CHECK(xfs_do_open("A:/MISSING.TOS", RO_MODE) == EDRIVE);
     parent_drive = child_drive = 2;

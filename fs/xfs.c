@@ -109,7 +109,7 @@ static UWORD xfs_extension_flags(const struct ptos_xfs_extensions *ext)
     return XFS_HAS(ext, flags) ? ext->flags : 0;
 }
 
-static UWORD xfs_flags(const struct ptos_xfs_mount *mount)
+UWORD xfs_flags(const struct ptos_xfs_mount *mount)
 {
     return xfs_extension_flags(mount->extensions);
 }
@@ -150,6 +150,11 @@ LONG xfs_user_transfer(XFS_FILE *description, BOOL write, const void *buf, LONG 
 fcookie *ptos_xfs_dir_cookie(const XFS_DIRREF *ref)
 {
     return &ref->directory->dir.fc;
+}
+
+BOOL xfs_dir_short(const XFS_DIRREF *ref)
+{
+    return ref->directory->dir.flags == TOS_SEARCH;
 }
 
 static LONG xfs_release(fcookie *cookie)

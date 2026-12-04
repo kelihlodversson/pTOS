@@ -23,7 +23,8 @@
 #define PTOS_XFS_STREAM_IO             0x0010 /* Read/write do not advance a file offset. */
 #define PTOS_XFS_CONCURRENT_IO         0x0020 /* Independent I/O on a positionless stream. */
 #define PTOS_XFS_DOS_OPEN_BITS        0x0040 /* Ignore high GEMDOS Fopen mode bits. */
-#define PTOS_XFS_EXT_FLAGS            0x007f
+#define PTOS_XFS_DIR_INDEX             0x0080 /* mode-0 readdir supplies a stable object ID */
+#define PTOS_XFS_EXT_FLAGS            0x00ff
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no
@@ -60,6 +61,10 @@ struct ptos_xfs_extensions {
      * and 13 bytes respectively. */
     long _cdecl (*component_names)(fcookie *parent, fcookie *child, const char *input,
                                    char *canonical, char *alias);
+    /* One metadata sample from the held directory entry. Adds wide sizes
+     * and UTC seconds to the ordinary getxattr result when available. */
+    long _cdecl (*entry_stat)(fcookie *, XATTR *, STAT *);
+
 };
 
 /* Provider-owned metadata outlives every alias and open cookie. */
@@ -81,6 +86,7 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
 LONG xfs_alias_drive(WORD alias, WORD source);
 LONG xfs_unbind_drive(WORD alias);
 LONG xfs_sync_driver(FILESYS *driver);
+UWORD xfs_flags(const struct ptos_xfs_mount *);
 LONG xfs_root(const struct ptos_xfs_mount *, WORD, XFS_DIRREF *);
 LONG xfs_retain_directory(const XFS_DIRREF *, XFS_DIRREF *);
 LONG xfs_duplicate_directory(const XFS_DIRREF *, XFS_DIRREF *);
@@ -143,6 +149,7 @@ void ptos_xfs_kfree(void *);
 void *ptos_xfs_alloc(ulong);
 void ptos_xfs_free(void *);
 fcookie *ptos_xfs_dir_cookie(const XFS_DIRREF *);
+BOOL xfs_dir_short(const XFS_DIRREF *);
 LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *, FILESYS *,
                             const struct ptos_xfs_extensions *);
 LONG ptos_xfs_mount_drive(WORD, struct ptos_xfs_mount *, FILESYS *,

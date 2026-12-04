@@ -46,7 +46,7 @@ int main(void)
     bind_xfs_file(0);
     driver_fs.release = retirement_release;
     descriptor=(WORD)process_files_open_begin(&child,NUMSTD);
-    CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,NUMSTD)==E_OK);
+    CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,NUMSTD,FALSE)==E_OK);
     kproc_destroy(&child);
     CHECK(retirement_callbacks==1 && !kproc_find(&child) && !kproc_find(&caller));
     CHECK(!kproc_list && !retired_processes && allocations==frees);

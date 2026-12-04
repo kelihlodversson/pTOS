@@ -41,6 +41,10 @@
 #if CONF_WITH_XFS
 #endif
 #include "directory.h"
+#if CONF_WITH_XFS
+#include "xfs_namespace.h"
+#include "../lib/pt-libc/include/mint/dreadents.h"
+#endif
 #include "console.h"
 #include "time.h"
 #include "gemerror.h"
@@ -778,6 +782,22 @@ restrt:
     if (fn == GEMDOS_SYNC || fn == GEMDOS_FSYNC)
         return fs_sync();
 #endif
+#if CONF_WITH_XFS && CONF_WITH_USER_ASPACE
+    if (fn == GEMDOS_DREADENTS) {
+#if CONF_WITH_NATIVE_ABI
+        if ((unsigned long)pw[3] > UINT32_MAX || (unsigned long)pw[4] > UINT32_MAX)
+            return EINVAL;
+        if (pw[4] & DENT_CURSOR) return directory_call(fn, pw);
+        return xfs_dreadents((WORD)pw[1], (uintptr_t)pw[2], pw[3], pw[4]);
+#else
+        if (pwlong(pw, 6) & DENT_CURSOR) return directory_call(fn, pw);
+        return xfs_dreadents(pw[1], (ULONG)pwlong(pw, 2),
+                             (ULONG)pwlong(pw, 4), (ULONG)pwlong(pw, 6));
+#endif
+    }
+    if (fn == GEMDOS_DCURSOR)
+        return directory_call(fn, pw);
+#endif
     if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL
         || (fn >= GEMDOS_DOPENDIR && fn <= GEMDOS_DCLOSEDIR) ||
         fn == GEMDOS_DXREADDIR)
@@ -1210,7 +1230,17 @@ restrt:
         {
             if (strcmp(p,entry->name) == 0)
             {
-                rc = entry->handle;
+#if CONF_WITH_XFS && CONF_WITH_USER_ASPACE
+                if (fn == GEMDOS_FOPEN &&
+#if CONF_WITH_NATIVE_ABI
+                    (pw[2] & 0x70) == PTOS_DIR_OPEN)
+#else
+                    (pw[3] & 0x70) == PTOS_DIR_OPEN)
+#endif
+                    rc = EPTHNF;
+                else
+#endif
+                    rc = entry->handle;
                 break;
             }
         }

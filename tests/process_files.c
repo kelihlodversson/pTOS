@@ -81,7 +81,7 @@ static WORD open_bound(void)
 {
     LONG descriptor;
     open_file();descriptor=process_files_open_begin(run,NUMSTD);CHECK(descriptor>=NUMSTD);
-    CHECK(process_files_open_end(run,(WORD)descriptor,NUMSTD)==E_OK);
+    CHECK(process_files_open_end(run,(WORD)descriptor,NUMSTD,FALSE)==E_OK);
     return (WORD)descriptor;
 }
 static void inherit_files(UWORD policy)
@@ -103,7 +103,7 @@ static WORD xfs_second(void)
     CHECK(fs_sft_claim(1));sft[1].f_own=run;sft[1].f_use=1;sft[1].f_ofd=NULL;
     bind_xfs_file(1);sft[1].f_xfs->fp.pos=13;
     descriptor=process_files_open_begin(run,NUMSTD+1);CHECK(descriptor>=NUMSTD);
-    CHECK(process_files_open_end(run,(WORD)descriptor,NUMSTD+1)==E_OK);
+    CHECK(process_files_open_end(run,(WORD)descriptor,NUMSTD+1,FALSE)==E_OK);
     return (WORD)descriptor;
 }
 int main(void)
@@ -139,6 +139,25 @@ int main(void)
         run=order?&owner:&child_pd;CHECK(xclose(0)==E_OK);
         CHECK(!sft[0].f_use && !sft[0].f_own && !sft[0].f_staged_refs);
     }
+    run = &owner;
+    descriptor = open_bound();
+    CHECK(process_files_fdflags(run, descriptor, TRUE, 1) == E_OK);
+    CHECK(ixforce(0, descriptor, run) == E_OK);
+    CHECK(process_files_fdflags(run, 0, FALSE, 0) == 0);
+    inherit_files(PROCESS_FILES_DESCRIPTORS);
+    run = &child_pd;
+    CHECK(process_files_resolve(run, descriptor, &backend, NULL) == EIHNDL);
+    CHECK(xclose(0) == E_OK);
+    run = &owner;
+    inherit_files(PROCESS_FILES_ALL);
+    run = &child_pd;
+    CHECK(process_files_fdflags(run, descriptor, FALSE, 0) == 1);
+    process_files_retire_image(run);
+    CHECK(process_files_resolve(run, descriptor, &backend, NULL) == EIHNDL);
+    CHECK(xclose(0) == E_OK);
+    run = &owner;
+    CHECK(xclose(0) == E_OK && xclose(descriptor) == E_OK);
+    CHECK(!sft[0].f_use && !sft[0].f_own);
     puts("Independent same-number parent/child bindings, both close orders, shared OFD cursor, exact refs: PASS");
 #if CONF_WITH_FPOLL_TIME64
     run = &owner;
@@ -228,7 +247,7 @@ int main(void)
     /* Final XFS callback installs the same std number at a successor binding. */
     CHECK(fs_sft_claim(0));sft[0].f_own=run;sft[0].f_use=1;sft[0].f_ofd=NULL;
     bind_xfs_file(0);descriptor=process_files_open_begin(run,NUMSTD);
-    CHECK(process_files_open_end(run,descriptor,NUMSTD)==E_OK);
+    CHECK(process_files_open_end(run,descriptor,NUMSTD,FALSE)==E_OK);
     xfs_second();CHECK(ixforce(0,descriptor,&owner)==E_OK);CHECK(xclose(descriptor)==E_OK);
     rebind_standard=TRUE;CHECK(xclose(0)==E_OK);rebind_standard=FALSE;
     CHECK(process_files_resolve(&owner,0,&backend,NULL)==E_OK && backend==NUMSTD+1 && sft[1].f_use==2);

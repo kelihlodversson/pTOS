@@ -105,6 +105,10 @@ LONG xfs_cwd_inherit(PD *child, PD *parent);
 void xfs_invalidate_fat_drive(WORD drive);
 
 /* GEMDOS entry points for configurations with XFS enabled. */
+BOOL xfs_cursor_short(LONG);
+#if CONF_WITH_USER_ASPACE
+LONG xfs_dreadents(WORD, uintptr_t, ULONG, ULONG);
+#endif
 LONG xfs_do_opendir(const char *, WORD);
 LONG xfs_do_readdir(LONG, WORD, DIR_EMIT_ENTRY, void *, BOOL);
 LONG xfs_do_rewinddir(LONG);

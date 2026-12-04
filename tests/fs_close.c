@@ -169,6 +169,8 @@ static void open_file(void)
 
 /* These backend fixtures operate on legacy SFT aliases. */
 void __attribute__((weak)) kproc_files_shutdown(void) { }
+LONG __attribute__((weak)) process_files_fdflags(PD *pd, WORD fd, BOOL set, UQUAD arg)
+{ (void)pd; (void)fd; (void)set; (void)arg; CHECK(0); return EIHNDL; }
 BOOL __attribute__((weak)) process_files_managed(PD *pd) { (void)pd; return FALSE; }
 LONG __attribute__((weak)) process_files_duplicate(PD *source,WORD handle,PD *target,WORD destination)
 { (void)source; (void)handle; (void)target; (void)destination; CHECK(0); return EINVFN; }
