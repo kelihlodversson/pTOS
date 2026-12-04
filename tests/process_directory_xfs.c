@@ -651,6 +651,29 @@ static void check_batch_failures(void)
     second_fs.getxattr = model_stat;
 }
 
+static void check_directory_allocation_units(void)
+{
+    XATTR attr = {0};
+    STAT wide = {0};
+    struct ptos_dirent h;
+    struct ptos_dirstat st;
+    LONG bytes;
+
+    attr.blksize = 4096;
+    attr.nblocks = 1;
+    bytes = dent_record(output, "one", "", 0, FALSE, FALSE, &attr, TRUE, E_OK, NULL);
+    CHECK(bytes > 0);
+    memcpy(&h, output, sizeof(h));
+    memcpy(&st, output + h.stat_offset, sizeof(st));
+    CHECK(st.blocks == 8 && st.blksize == 4096);
+
+    wide.blksize = 4096;
+    wide.blocks = 8;
+    CHECK(dent_record(output, "one", "", 0, FALSE, FALSE, &attr, TRUE, E_OK, &wide) == bytes);
+    memcpy(&st, output + h.stat_offset, sizeof(st));
+    CHECK(st.blocks == 8 && st.blksize == 4096);
+}
+
 static void check_dos_timestamps(void)
 {
     /* UTC at the start of March, in a zone one hour west of Greenwich. */
@@ -681,6 +704,7 @@ int main(void)
     model_fs.readlink = model_readlink;
     model_fs.fsflags |= FS_DO_SYNC;
     check_dos_timestamps();
+    check_directory_allocation_units();
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == EINVFN);
     model_fs.sync = primary_sync;
     CHECK(ptos_xfs_prepare_mount(&model_mount, &model_fs, &model_extensions) == E_OK);

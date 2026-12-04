@@ -60,9 +60,13 @@ available to retry, including with another flag combination.
 With `DENT_STAT` (2) an 80-byte `struct ptos_dirstat` follows at the next
 eight-byte boundary. Its signed status is the result for this entry. On
 success the record carries DENT_STAT, with 64-bit size and block count,
-block size, three packed local GEMDOS dates/times, mode, DOS attributes,
+preferred I/O block size in bytes, three packed local GEMDOS dates/times, mode, DOS attributes,
 device, link count, ownership and index. DENT_UTC additionally validates the
 three signed 64-bit Unix timestamps from providers such as virtio-9p.
+The block count is allocated space in 512-byte units on every filesystem.
+For example, one allocated 4 KiB cluster counts as eight. A sparse file can
+have a large byte length and zero allocated blocks. Legacy `Dxreaddir`
+converts the count back to whole filesystem blocks as FreeMiNT does.
 Providers supply their supported XATTR fields. An attribute error preserves
 the name and reports the error in status, with the remaining payload zero.
 Attributes refer to the entry itself, including a final symlink. An ID is

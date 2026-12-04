@@ -32,6 +32,9 @@ static LONG dent_record(UBYTE *out, const char *name, const char *alias,
             st.size = (ULONG)attr->size;
             st.blocks = (ULONG)attr->nblocks;
             st.blksize = attr->blksize;
+            /* FreeMiNT's getstat64 converts XATTR allocation units to sectors. */
+            if (st.blksize >= 512)
+                st.blocks *= st.blksize >> 9;
             st.index = attr->index;
             st.mode = attr->mode;
             st.attr = attr->attr;
