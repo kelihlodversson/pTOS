@@ -1,7 +1,6 @@
 /* Parallel GEM launches through standard headers and ordinary event messages. */
 #include <stddef.h>
 #include <gem.h>
-#include <mint/osbind.h>
 #include "ptos.h"
 #include "gem_launch.h"
 #define VERIFY(c) do { if (!(c)) return 0x8a00 | __LINE__; } while (0)

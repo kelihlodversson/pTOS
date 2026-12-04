@@ -6707,7 +6707,7 @@ static void test_ring3(void)
     /* GEMDOS pointer arguments are checked per call (#437) */
     probe_expect('c', 0, "bad GEMDOS pointers and lengths are refused, valid ones let through");
 
-    /* the search state of a DTA is the kernel's (#437) */
+    /* Raw DTA bindings have moved to userspace. */
     probe_expect('d', 0, "raw legacy DTA and search calls return EINVFN");
 
     /* the basepage's p_uft/p_curdir are not the kernel's tables (#418) */

@@ -1,7 +1,6 @@
 /* Shell APIs through normal GEM headers, inside isolated dynamic clients. */
 #include <mint/basepage.h>
 #include <gem.h>
-#include <mint/osbind.h>
 #include "portab.h"
 #include "ptos.h"
 #include "gem_shell.h"

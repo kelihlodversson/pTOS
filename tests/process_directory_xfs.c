@@ -213,7 +213,11 @@ static long _cdecl fault_rename(fcookie *dir, char *name, fcookie *other, const 
 { CHECK(other->fs == &model_fs && newname); return fault_directory(dir,name); }
 
 static long _cdecl model_opendir(DIR *dir, int flags)
-{ (void)dir; (void)flags; return E_OK; }
+{
+    (void)flags;
+    if (fault_kind == 10) return fault_directory(&dir->fc, "open");
+    return E_OK;
+}
 static long _cdecl model_closedir(DIR *dir)
 { (void)dir; return E_OK; }
 static long _cdecl fault_readdir(DIR *dir, char *name, int cap, fcookie *entry)
@@ -465,12 +469,22 @@ static void test_alias_paths(void)
     CHECK(acquired == released && !heap_objects);
 }
 
+static LONG unexpected_entry(void *data, const char *name, WORD len,
+                             const struct xattr *attr, LONG status)
+{
+    (void)data; (void)name; (void)len; (void)attr; (void)status;
+    CHECK(FALSE);
+    return EINTRN;
+}
+
 static void check_disk_cleanup(unsigned kind, LONG code)
 {
     const unsigned baseline=acquired-released;
     const unsigned heap_baseline = heap_objects;
     UBYTE directories[NUMCURDIR];
     FS_ERROR_SCOPE enclosing;
+    const LONG handle = kind == 14 ? xfs_do_opendir("C:\\", 0) : 0;
+    CHECK(kind != 14 || handle >= 0);
     fs_error_scope_save(enclosing);
     memcpy(directories,parent_dirs,sizeof(directories));
     fault_kind=kind; fault_code=code; root_calls=0;
@@ -485,6 +499,8 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 7: (void)xfs_do_unlink("C:\\A"); break;
         case 8: (void)xfs_do_chmod("C:\\A",1,0); break;
         case 9: (void)xfs_do_rename("C:\\FIRST\\A","C:\\SECOND\\B"); break;
+        case 10: (void)xfs_do_opendir("C:\\", 0); break;
+        case 14: (void)xfs_do_readdir(handle, 64, unexpected_entry, NULL, FALSE); break;
         case 12: (void)xfs_do_open("A",0); break; /* retained PROCESS CWD */
         case 13: (void)xfs_do_chdir("FAULT"); break;
         case 15: (void)xfs_do_chmod("C:/MOUNT", 1, 0); break;
@@ -493,6 +509,8 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         CHECK(FALSE); /* Disk exception must reach the original continuation. */
     }
     CHECK(errcode == code && rwerr == 0x4567 && errdrv == 2);
+    fault_kind=0;
+    if (kind == 14) CHECK(xfs_do_closedir(handle) == E_OK);
     CHECK(acquired-released == baseline &&
           !memcmp(directories,parent_dirs,sizeof(directories)));
     CHECK(!xfs_searches && !search_count);
@@ -629,11 +647,12 @@ int main(void)
     model_fs.opendir = model_opendir;
     model_fs.readdir = fault_readdir;
     model_fs.closedir = model_closedir;
-    for (i=1;i<=11;i++) if (i != 10) check_disk_cleanup(i,i==11 ? E_CHNG : EWRITF);
+    for (i=1;i<=11;i++) check_disk_cleanup(i,i==11 ? E_CHNG : EWRITF);
     CHECK(xfs_do_chdir("C:\\RETAINED") == E_OK);
     old=parent_dirs[2]; baseline=acquired-released;
     check_disk_cleanup(12,EWRITF);
     check_disk_cleanup(13,EWRITF);
+    check_disk_cleanup(14,EWRITF);
     CHECK(xfs_rebind_drive(3, &second_mount, 3) == E_OK);
     check_disk_cleanup(15,EWRITF);
     CHECK(xfs_unbind_drive(3) == E_OK);

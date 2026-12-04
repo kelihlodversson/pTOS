@@ -1,6 +1,5 @@
 /* File selection through normal GEM headers in the isolated x32 client. */
 #include <gem.h>
-#include <mint/osbind.h>
 #include "portab.h"
 #include "ptos.h"
 #include "gem_draw_probe.h"

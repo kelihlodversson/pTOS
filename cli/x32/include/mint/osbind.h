@@ -69,7 +69,8 @@ static __inline__ long x32_syscall(unsigned trap, unsigned fn,
 #define Dgetdrv()               GEMDOS0(0x19)
 #define Sversion()              GEMDOS0(0x30)
 #include <mint/basepage.h>
-void *Fgetdta(void);
+struct _dta;
+struct _dta *Fgetdta(void);
 #define Dfree(buf,drv)          GEMDOS2(0x36, buf, drv)
 #define Dcreate(path)           GEMDOS1(0x39, path)
 #define Ddelete(path)           GEMDOS1(0x3a, path)
