@@ -52,7 +52,7 @@ void test_fpu_regs(void)
 /* what the call in fpu_regs_run() is */
 #define KIND_BIOS   1       /* Kbshift(-1) */
 #define KIND_XBIOS  2       /* Random() */
-#define KIND_GEMDOS 3       /* Fsfirst() on a directory: copies structs with NEON */
+#define KIND_GEMDOS 3       /* Dpathconf() resolves a directory through XFS */
 #define KIND_VDI    4       /* a VDI call, for a handle that is not open */
 #define KIND_SPIN   5       /* no call: loop in user mode, for interrupts */
 
@@ -104,7 +104,7 @@ LOAD_HI
 "2:      mov     r0, #17\n"                     /* Random() */
 "        svc     #14\n"
 "        b       9f\n"
-"3:      mov     r0, #0x4e\n"                   /* Fsfirst(path, 0) */
+"3:      mov     r0, #0x124\n"                   /* Dpathconf(path, DP_IOPEN) */
 "        mov     r1, r7\n"
 "        mov     r2, #0\n"
 "        svc     #1\n"
@@ -214,7 +214,7 @@ void test_fpu_regs(void)
     if (!bad)
         bad = run("XBIOS call", KIND_XBIOS, 0, 20);
     if (!bad)
-        bad = run("GEMDOS call", KIND_GEMDOS, (long)"C:\\TESTS\\*.*", 20);
+        bad = run("GEMDOS call", KIND_GEMDOS, (long)"C:\\TESTS", 20);
     if (!bad)
     {
         contrl[1] = 0;

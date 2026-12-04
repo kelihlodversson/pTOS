@@ -30,9 +30,22 @@ LONG dos_avail_anyram(void);
 WORD dos_free(void *maddr);
 WORD dos_shrink(void *maddr, LONG length);
 
+#ifdef X32_USERLAND
+/* The external desktop shares the pt/libc directory bindings with EmuCON. */
+struct _dta;
+struct _dta *Fgetdta(void);
+void Fsetdta(void *dta);
+long Fsfirst(const char *path, short attr);
+long Fsnext(void);
+
 static __inline__ void dos_sdta(void *ldta)
 {
     Fsetdta(ldta);
+}
+
+static __inline__ void *dos_gdta(void)
+{
+    return (void *)Fgetdta();
 }
 
 static __inline__ WORD dos_sfirst(char *pspec, WORD attr)
@@ -40,16 +53,17 @@ static __inline__ WORD dos_sfirst(char *pspec, WORD attr)
     return Fsfirst(pspec,attr);
 }
 
+static __inline__ WORD dos_snext(void)
+{
+    return Fsnext();
+}
+#endif
+
 /* Exact filename lookup, including hidden/system and read-only files. */
 static __inline__ LONG dos_probe_file(const char *path)
 {
     LONG attr = Fattrib(path, 0, 0);
     return attr < 0 ? attr : (attr & (FA_VOL | FA_SUBDIR)) ? EFILNF : E_OK;
-}
-
-static __inline__ WORD dos_snext(void)
-{
-    return Fsnext();
 }
 
 static __inline__ LONG dos_chdir(char *pdrvpath)
@@ -80,11 +94,6 @@ static __inline__ WORD dos_conis(void)
 static __inline__ WORD dos_gdrv(void)
 {
     return Dgetdrv();
-}
-
-static __inline__ void *dos_gdta(void)
-{
-    return (void *)Fgetdta();
 }
 
 static __inline__ LONG dos_open(char *pname, WORD access)

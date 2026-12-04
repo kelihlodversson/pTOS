@@ -287,7 +287,7 @@ LONG fs_fat_first_in_directory(DND *dn, const char *name, WORD att, DTAINFO *add
 }
 
 #if !CONF_WITH_XFS
-long ixsfirst_to(char *name, WORD att, DTAINFO *addr,DTAINFO *owner)
+long ixsfirst(char *name, WORD att, DTAINFO *addr)
 {
     const char *tail;
     DND *dn = findit(name, &tail, 0);
@@ -296,137 +296,9 @@ long ixsfirst_to(char *name, WORD att, DTAINFO *addr,DTAINFO *owner)
         return (long)dn;
     if (!dn)
         return EPTHNF;
-#if CONF_WITH_PROCESS_FILES && !CONF_WITH_XFS
-    if(addr) {
-        LONG held=kproc_search_fat_attach(run,owner,dn);
-        if(held) return held;
-    }
-#else
-    UNUSED(owner);
-#endif
     return fs_fat_first_in_directory(dn, tail, att, addr);
 }
-
-long ixsfirst(char *name,WORD att,DTAINFO *addr)
-{ return ixsfirst_to(name,att,addr,addr); }
 #endif
-
-
-#if CONF_WITH_PROCESS_FILES
-/* A search and its trusted header mutations are one admitted operation.
- * Settle the canonical token before a FAT disk-error continuation escapes. */
-static LONG search_body(PD *process,PROCESS_FILES *table,char *name,WORD attr,
-                        DTAINFO *address,DTAINFO *dta,BOOL first,BOOL header)
-{
-    LONG result;
-    if(header) {
-        if(first) kproc_dta_forget(process,address);
-        else if(!kproc_dta_restore_to(process,address,dta)) return ENMFIL;
-    }
-#if CONF_WITH_XFS
-    result=first?xfs_do_sfirst_to(name,attr,address,dta):xfs_do_snext_to(address,dta);
-#else
-    result=first?fat_sfirst_path_to(name,attr,address,dta):fat_snext_path_at(dta);
-#endif
-    if(table && (table->retiring || kproc_live_pd(table->owner)!=process)) return EACCDN;
-    if(header) {
-#if CONF_WITH_XFS
-        if(first && result==E_OK && xfs_label_only(attr)) return E_OK;
-#endif
-        if(result==E_OK) kproc_dta_save_from(process,address,dta);
-        else if(result<0) kproc_dta_forget(process,address);
-    }
-    if(table && (table->retiring || kproc_live_pd(table->owner)!=process)) return EACCDN;
-    return result;
-}
-static LONG search_guard(PD *process,PROCESS_FILES *table,char *name,WORD attr,
-                         DTAINFO *address,DTAINFO *output,BOOL first,BOOL header,DISK_ERROR *disk)
-{
-    return DISK_CALL_ERROR(search_body(process,table,name,attr,address,output,first,header),disk);
-}
-static LONG admitted_search(char *name,WORD attr,DTAINFO *dta,BOOL first,BOOL header)
-{
-    PROCESS_FILE_OPERATION operation=PROCESS_FILE_OPERATION_INIT;
-    DISK_ERROR disk={0};
-    PD *process=run;
-    DTAINFO staged,*output=dta;
-    KASPACE_LEASE *lease=NULL;
-    LONG result;
-#if CONF_WITH_MULTITHREADING
-    KSCHED_CLEANUP_SCOPE scope={0};
-    ksched_cleanup_begin(&scope);
-#endif
-    result=process_files_search_begin(process,&operation);
-    if(!result && header && operation.table && kproc_user_aspace(process)) {
-        VADDR address=(VADDR)(uintptr_t)dta;
-        result=kproc_back_user_write_checked(address,sizeof(staged));
-        if(!result) result=kaspace_lease_acquire(kproc_active_space(operation.owner),address,sizeof(staged),
-                                         ASPACE_PROT_USER|ASPACE_PROT_WRITE,&lease);
-        if(!result) {
-            if(!kproc_copy_from_user_resident(&staged,address,sizeof(staged))) result=EIMBA;
-            else output=&staged;
-        }
-    }
-    if(!result) {
-        result=search_guard(process,operation.table,name,attr,dta,output,first,header,&disk);
-        if(lease && !disk.code && result!=EACCDN) {
-            if(!kaspace_lease_valid(lease) ||
-                kproc_copy_to_user_checked((VADDR)(uintptr_t)dta,output,sizeof(staged))) result=EIMBA;
-        }
-        if((disk.code || result==EIMBA) && header) kproc_dta_forget(process,dta);
-    }
-    kaspace_lease_release(&lease);
-    process_files_operation_end(&operation);
-#if CONF_WITH_MULTITHREADING
-    ksched_cleanup_end(&scope);
-#endif
-    DISK_RETHROW(disk);
-    return result;
-}
-#endif
-
-/*
- *  xfsfirst_at - search first for matching name, into specified dta
- */
-long xfsfirst_at(char *name, WORD att, DTAINFO *dta)
-{
-#if CONF_WITH_PROCESS_FILES
-    return admitted_search(name,att,dta,TRUE,dta==RUN_XDTA());
-#elif CONF_WITH_XFS
-    return xfs_do_sfirst_at(name, att, dta);
-#else
-    return fat_sfirst_path_at(name, att, dta);
-#endif
-}
-
-/* xsfirst - search first using the current process DTA
- * Function 0x4E f_sfirst
- * Error returns: EFILNF
- */
-long xsfirst(char *name, int att)
-{
-#if CONF_WITH_PROCESS_FILES
-    return admitted_search(name,(WORD)att,RUN_XDTA(),TRUE,TRUE);
-#else
-    DTAINFO *dta = RUN_XDTA();
-    long rc;
-
-#if CONF_WITH_USER_ASPACE
-    kproc_dta_forget(run, dta);     /* a failed search leaves nothing to continue */
-#endif
-    rc = xfsfirst_at(name, att, dta);
-#if CONF_WITH_USER_ASPACE
-    if (rc == E_OK
-#if CONF_WITH_XFS
-        && !xfs_label_only(att)
-#endif
-       )
-        kproc_dta_save(run, dta);   /* the search state is the kernel's */
-#endif
-    return rc;
-#endif
-}
-
 
 /*
  * ixsnest
@@ -530,49 +402,6 @@ FCB *ixsnext(DTAINFO *dt)
     }
 
     return fcb;
-}
-
-
-/*
- *  xfsnext_at - search next, return into specified dta
- */
-long xfsnext_at(DTAINFO *dta)
-{
-#if CONF_WITH_PROCESS_FILES
-    return admitted_search(NULL,0,dta,FALSE,dta==RUN_XDTA());
-#elif CONF_WITH_XFS
-    return xfs_do_snext_at(dta);
-#else
-    return fat_snext_path_at(dta);
-#endif
-}
-
-/* xsnext - search next using the current process DTA
- * Function 0x4F f_snext
- * Error returns: ENMFIL
- */
-long xsnext(void)
-{
-#if CONF_WITH_PROCESS_FILES
-    return admitted_search(NULL,0,RUN_XDTA(),FALSE,TRUE);
-#else
-    DTAINFO *dta = RUN_XDTA();
-    long rc;
-
-#if CONF_WITH_USER_ASPACE
-    /* what the process left in the private part of its DTA is not believed */
-    if (!kproc_dta_restore(run, dta))
-        return ENMFIL;
-#endif
-    rc = xfsnext_at(dta);
-#if CONF_WITH_USER_ASPACE
-    if (rc == E_OK)
-        kproc_dta_save(run, dta);
-    else if (rc == ENMFIL)
-        kproc_dta_forget(run, dta);     /* the search is over for good */
-#endif
-    return rc;
-#endif
 }
 
 

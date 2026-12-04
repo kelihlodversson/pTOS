@@ -659,12 +659,8 @@ LONG fs_fat_first_in_directory(DND *dn, const char *name, WORD att, DTAINFO *add
 #if CONF_WITH_EXEC_REPLACE
 void fs_exec_rekey_owner(PD *old, PD *new);
 #endif
-long xfsfirst_at(char *name, WORD att, DTAINFO *dta);
-long xfsnext_at(DTAINFO *dta);
 void mark_bcbs_invalid(int drv);    /* bdosmain.c: after a disk error */
 LONG fs_media_changed(WORD drive);
-long xsfirst(char *name, int att);
-long xsnext(void);
 long xgsdtof(DOSTIME *buf, WORD h, WORD wrt);
 void builds(const char *s1 , char *s2 );
 long xrename(WORD n, char *p1, char *p2);
@@ -710,12 +706,6 @@ char *packit(char *s, char *d);
 /*
  * in fsmain.c
  */
-DTAINFO *xgetdta(void);
-void xsetdta(DTAINFO *addr);
-/* The kernel-private process record preserves the native DTA pointer when
- * the public basepage's ABI-width p_xdta field cannot represent it. */
-DTAINFO *kproc_get_dta(PD *pd);
-#define RUN_XDTA() kproc_get_dta(run)
 long xsetdrv(WORD drv);
 long xgetdrv(void);
 LONG fs_handle_lookup(int h, FS_HANDLE *handle);

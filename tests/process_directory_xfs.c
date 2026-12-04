@@ -471,7 +471,6 @@ static void check_disk_cleanup(unsigned kind, LONG code)
     const unsigned heap_baseline = heap_objects;
     UBYTE directories[NUMCURDIR];
     FS_ERROR_SCOPE enclosing;
-    DTAINFO dta;
     fs_error_scope_save(enclosing);
     memcpy(directories,parent_dirs,sizeof(directories));
     fault_kind=kind; fault_code=code; root_calls=0;
@@ -486,20 +485,18 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 7: (void)xfs_do_unlink("C:\\A"); break;
         case 8: (void)xfs_do_chmod("C:\\A",1,0); break;
         case 9: (void)xfs_do_rename("C:\\FIRST\\A","C:\\SECOND\\B"); break;
-        case 10: (void)xfs_do_sfirst_at("C:\\*.*",0,&dta); break;
         case 12: (void)xfs_do_open("A",0); break; /* retained PROCESS CWD */
         case 13: (void)xfs_do_chdir("FAULT"); break;
-        case 14: (void)xfs_do_snext_at((DTAINFO *)xfs_searches[0]->owner); break;
         case 15: (void)xfs_do_chmod("C:/MOUNT", 1, 0); break;
         default: CHECK(FALSE);
         }
         CHECK(FALSE); /* Disk exception must reach the original continuation. */
     }
     CHECK(errcode == code && rwerr == 0x4567 && errdrv == 2);
-    CHECK(acquired-released == baseline-(kind==14 ? 1U:0U) &&
+    CHECK(acquired-released == baseline &&
           !memcmp(directories,parent_dirs,sizeof(directories)));
     CHECK(!xfs_searches && !search_count);
-    CHECK(heap_objects == heap_baseline - (kind == 14 ? 3U : 0U));
+    CHECK(heap_objects == heap_baseline);
     fault_kind=0;
     fs_error_scope_restore(enclosing);
 }
@@ -523,7 +520,6 @@ int main(void)
     XFS_DIRREF cookie;
     char path[LEN_ZPATH];
     unsigned baseline;
-    DTAINFO search_dta;
     model_fs.root = test_root;
     model_fs.lookup = model_lookup;
     model_fs.dupcookie = duplicate;
@@ -633,14 +629,11 @@ int main(void)
     model_fs.opendir = model_opendir;
     model_fs.readdir = fault_readdir;
     model_fs.closedir = model_closedir;
-    for (i=1;i<=11;i++) check_disk_cleanup(i,i==11 ? E_CHNG : EWRITF);
+    for (i=1;i<=11;i++) if (i != 10) check_disk_cleanup(i,i==11 ? E_CHNG : EWRITF);
     CHECK(xfs_do_chdir("C:\\RETAINED") == E_OK);
     old=parent_dirs[2]; baseline=acquired-released;
     check_disk_cleanup(12,EWRITF);
     check_disk_cleanup(13,EWRITF);
-    CHECK(xfs_do_sfirst_at("C:\\*.*",0,&search_dta) == E_OK);
-    CHECK(xfs_searches[0]->owner == (DTA *)&search_dta);
-    check_disk_cleanup(14,EWRITF);
     CHECK(xfs_rebind_drive(3, &second_mount, 3) == E_OK);
     check_disk_cleanup(15,EWRITF);
     CHECK(xfs_unbind_drive(3) == E_OK);

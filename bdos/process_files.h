@@ -19,7 +19,6 @@ typedef struct {
 #endif
     ULONG operations;
     BOOL retiring, exhausted, search_busy;
-    UQUAD search_actor;
     SBYTE *standard; /* this KPROC's own UFT mirror, cleared at retirement */
     PROCESS_FILE_BINDING binding[NUMHANDLES];
 } PROCESS_FILES;
@@ -44,7 +43,6 @@ typedef struct {
 #define PROCESS_FILE_OPERATION_INIT { NULL, NULL, FALSE }
 LONG process_files_operation_begin(PD *,PROCESS_FILE_OPERATION *);
 LONG process_files_search_begin(PD *,PROCESS_FILE_OPERATION *);
-LONG process_files_cache_begin(PD *,PROCESS_FILE_OPERATION *);
 void process_files_operation_end(PROCESS_FILE_OPERATION *);
 void process_files_invalidate_epoch(PROCESS_FILES *);
 void process_files_search_invalidate(PROCESS_FILES *,WORD);

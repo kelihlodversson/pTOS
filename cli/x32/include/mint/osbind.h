@@ -68,7 +68,8 @@ static __inline__ long x32_syscall(unsigned trap, unsigned fn,
 #define Dsetdrv(drv)            GEMDOS1(0x0e, drv)
 #define Dgetdrv()               GEMDOS0(0x19)
 #define Sversion()              GEMDOS0(0x30)
-#define Fgetdta()               GEMDOS0(0x2f)
+#include <mint/basepage.h>
+void *Fgetdta(void);
 #define Dfree(buf,drv)          GEMDOS2(0x36, buf, drv)
 #define Dcreate(path)           GEMDOS1(0x39, path)
 #define Ddelete(path)           GEMDOS1(0x3a, path)
@@ -86,8 +87,8 @@ static __inline__ long x32_syscall(unsigned trap, unsigned fn,
 #include "pexecve.h"
 #define Pexecve(mode,path,argv,envp) GEMDOS4(GEMDOS_PEXECVE, mode, path, argv, envp)
 #define Pterm(rc)               GEMDOS1(0x4c, rc)
-#define Fsfirst(name,attr)      GEMDOS2(0x4e, name, attr)
-#define Fsnext()                GEMDOS0(0x4f)
+long Fsfirst(const char *path, short attributes);
+long Fsnext(void);
 #define Frename(zero,old,new)   GEMDOS3(0x56, zero, old, new)
 #define Ssystem(mode,a,b)       GEMDOS3(0x154, mode, a, b)
 

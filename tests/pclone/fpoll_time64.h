@@ -198,7 +198,7 @@ static void test_poll_provider(void *stack)
             if (fd.fd >= 0 && fd.fd < 32) {
                 uint32_t mask = 1UL << fd.fd;
 
-                ptest_assert_msg(trap_1_wwlll(GEMDOS_FSELECT, 0, 0, 0, (long)&mask) == 1 &&
+                ptest_assert_msg(Fselect(0, 0, 0, &mask) == 1 &&
                                  mask == (1UL << fd.fd),
                                  "terminal events report readiness in an infinite exception-only Fselect");
             } else {
@@ -215,8 +215,7 @@ static void test_poll_provider(void *stack)
         if (fd.fd < 32) {
             uint32_t mask = 1UL << fd.fd;
 
-            ptest_assert_msg(trap_1_wwlll(GEMDOS_FSELECT, 0, (long)&mask,
-                                         (long)&mask, (long)&mask) == 1 &&
+            ptest_assert_msg(Fselect(0, &mask, &mask, &mask) == 1 &&
                              mask == (1UL << fd.fd),
                              "shared Fselect output retains read-only readiness");
         }
@@ -273,22 +272,25 @@ static void test_fpoll_time64(void)
                      fds[2].revents == 0 && fds[3].revents == PTOS_POLLNVAL,
                      "regular EOF, duplicate, negative and invalid descriptors");
 
-#if defined(__mc68000__)
     if (first < 32) {
         uint32_t read_mask = 1UL << first, write_mask = read_mask, except_mask = read_mask;
 
-        ptest_assert_msg(trap_1_wlll(GEMDOS_FPOLL, (long)fds, 4, 0) == 3,
-                         "raw legacy Fpoll stack ABI");
-        ptest_assert_msg(trap_1_wwlll(GEMDOS_FSELECT, 0, (long)&read_mask,
-                                     (long)&write_mask, (long)&except_mask) == 2 &&
+        ptest_assert_msg(Fpoll(fds, 4, 0) == 3,
+                         "pt/libc legacy Fpoll adapter");
+        ptest_assert_msg(Fselect(0, &read_mask, &write_mask, &except_mask) == 2 &&
                          read_mask == (1UL << first) && write_mask == read_mask && !except_mask,
-                         "raw legacy Fselect WORD/LONG ABI, zero timeout and bit counts");
+                         "pt/libc legacy Fselect, zero timeout and bit counts");
     }
+#if defined(__mc68000__) && !defined(TEST_NATIVE_ELF_ENTRY)
+    ptest_assert_msg(trap_1_wlll(GEMDOS_FPOLL, 0, 0, 0) == 0 &&
+                     trap_1_wwlll(GEMDOS_FSELECT, 1, 0, 0, 0) == 0,
+                     "OrthoTOS dispatches the legacy PRG traps");
 #else
     ptest_assert_msg(trap_1_wlll(GEMDOS_FPOLL, 0, 0, 0) == -32L &&
                      trap_1_wwlll(GEMDOS_FSELECT, 1, 0, 0, 0) == -32L,
                      "native kernel exposes only the canonical trap");
 #endif
+
 
     stack = Malloc(RUNNABLE_STACK_SIZE);
     ptest_assert_msg(stack > 0, "allocate a sibling stack");

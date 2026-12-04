@@ -135,7 +135,7 @@ LONG kproc_shared_dependencies_prepare(KPROC *target,KPROC *source)
     /* Native private snapshots carry release authority for compatibility
      * pages and an optional lazy top stack. A new PROCESS sharing that
      * root must retain those dependencies before the snapshot owner exits. */
-    if (!source->shared_inherited && !kproc_private_image_addresses(source,NULL,NULL,NULL))
+    if (!source->shared_inherited && !kproc_private_image_addresses(source,NULL,NULL))
         return E_OK;
 #endif
     set=shared_dependency_point()?NULL:kalloc(sizeof(*set));if(!set) return ENSMEM;

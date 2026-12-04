@@ -213,6 +213,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
     if ((args->process_policy != PROC_CLONE_LOADED_PROCESS && injected(1))) goto failed;
     if (tx->policy == PROC_CLONE_NEW_PROCESS && !loaded_shared) {
         UWORD resources=args->resources;
+        UWORD context = args->vm_policy == PROC_CLONE_PRIVATE_VM ? PROC_CONTEXT_PRIVATE : PROC_CONTEXT_SHARED;
 #if CONF_WITH_PROCESS_FILES
         UWORD file_policy = (resources & PROC_CLONE_COPY_FILES) ? PROCESS_FILES_ALL : PROCESS_FILES_DESCRIPTORS;
         if (resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS)) {
@@ -220,13 +221,14 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
             if (error) goto failed;
             resources &= ~(PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS | PROC_CLONE_COPY_STANDARD_HANDLES);
         }
+        if (args->resources & PROC_CLONE_COPY_DESCRIPTORS)
+            context = PROC_CONTEXT_EMPTY;
 #endif
-        error = proc_create_clone_process(tx->source, resources, &tx->process);
+        error = proc_create_clone_process(tx->source, resources, context, &tx->process);
         if (error != E_OK) goto failed;
         tx->owns_process = TRUE;
 #if CONF_WITH_PROCESS_FILES
         if (tx->files) {
-            if (file_policy == PROCESS_FILES_DESCRIPTORS) kproc_clone_clear_dta(tx->process);
             error=kproc_files_snapshot_prepare(tx->files,tx->process,file_policy);
             if (error) goto failed;
         }

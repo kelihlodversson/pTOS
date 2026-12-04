@@ -70,6 +70,8 @@ $(MMU_ROM_ARCHIVES): release-%:
 	mkdir -p $(RELEASE_DIR)/ptos-$*-$(VERSION)
 	cp $(if $(filter amiga-%,$*),ptos-amiga.rom,ptos512k.img) $(RELEASE_DIR)/ptos-$*-$(VERSION)/
 	cp cli/emucon.tos $(RELEASE_DIR)/ptos-$*-$(VERSION)/EMUCON.TOS
+	mkdir -p $(RELEASE_DIR)/ptos-$*-$(VERSION)/GEMSYS/LIB/M68K
+	cp obj/ldso/runtime/GEMSYS/LIB/M68K/LD.SO obj/ldso/runtime/GEMSYS/LIB/M68K/LIBCMPT.SO $(RELEASE_DIR)/ptos-$*-$(VERSION)/GEMSYS/LIB/M68K/
 	cp -R obj/orthotos-root/BIN configs/m68k/PTOS.INI $(RELEASE_DIR)/ptos-$*-$(VERSION)/
 	$(call copy-docs,$(RELEASE_DIR)/ptos-$*-$(VERSION))
 	cd $(RELEASE_DIR) && zip -9 -rm ptos-$*-$(VERSION).zip ptos-$*-$(VERSION)

@@ -41,8 +41,9 @@ BOOL ksched_pid_reserved(WORD pid) { (void)pid;return FALSE; }
 void procmem_pin(VADDR address,VADDR bytes,int delta)
 { (void)address;(void)bytes;(void)delta;CHECK(0); }
 BOOL ksched_test_clone_masked(void) { return FALSE; }
-LONG proc_create_clone_process(KPROC *source,UWORD resources,KPROC **result)
-{ (void)source;(void)resources;(void)result;CHECK(0);return EINVFN; }
+LONG proc_create_clone_process(KPROC *source,UWORD resources, UWORD context, KPROC **result)
+{
+    (void)context; (void)source;(void)resources;(void)result;CHECK(0);return EINVFN; }
 void thread_startup_abort(THREAD_STARTUP_DRAFT **draft) { CHECK(!draft || !*draft); }
 LONG aspace_clone(ASPACE *as,ASPACE **copy)
 { (void)as; (void)copy; abort(); }

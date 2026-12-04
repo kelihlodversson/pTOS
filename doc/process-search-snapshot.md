@@ -1,72 +1,35 @@
-PROCESS search snapshots (#984)
-===============================
+# PROCESS directory snapshots and GEMDOS compatibility
 
-The existing PROCESS file snapshot owns admission, epoch validation, staging,
-seal and rollback for both descriptors and trusted searches. STANDARD handoff
-(Pexec) leaves searches fresh. ALL handoff stages each trusted DTA and each
-active search before any child publication. Unsupported providers return EINVFN;
-unexplained associations, stale owners and in-flight operations fail admission.
-Public fork remains gated.
+The PROCESS file transaction owns directory handles. A private fork stages
+each provider iterator and pending entry before publication. The parent and
+child can continue and close independently. Providers that cannot duplicate a
+live iterator fail preparation. Rollback and media retirement close each
+acquired handle once.
 
-The DTA key is the original logical user address inherited by #1000, including
-its original mapping/backing. Kernel construction PD allocations provide no DTA
-or search authority. Fsfirst/Fsnext stage the DTA in kernel memory across provider
-calls and hold a revocable KASPACE lease: a mapping mutation prevents copyout.
-Trusted headers are captured before any eviction callback. Eviction, exhaustion,
-failed continuation, media retirement and PROCESS exit consume the matching
-search owner; retained PROCESS identity alone never retains its heavy PD state.
+GEMDOS DTA selection, wildcard filters and the association between each DTA
+and directory handle live in userspace. A private fork inherits these bytes at
+their original logical addresses. OrthoTOS translates raw m68k PRG traps using
+the loaded program's explicit basepage and libcmpt.so. Native source bindings
+on m68k, ARM and x32 use the same userspace implementation.
 
-Legacy FAT headers contain logical cluster/offset/pattern state. The existing
-DND cookie-reference count now also protects their directory cache lifetime;
-preparation acquires a separate child hold. XFS searches own independent DIR objects
-in the existing search table. A staged slot is reserved under the existing
-PROCESS snapshot ticket and cannot serve Fsnext before commit.
+## Shared address spaces
 
-Provider contract (reusable by future Dopendir/Dreaddir, #198):
+Ssystem(-11, address, length) registers an opaque userspace record. A positive
+length supplies the default if the image has none. A negative length explicitly
+binds a newly entered image. The absolute length is the inheritable prefix in
+bytes (1 through 512). Ssystem(-11, 0, 0) queries the current selection. The
+return value is zero for the image default or the userspace address of the
+PROCESS override. Negative values report GEMDOS errors.
 
-* The kernel duplicates the directory cookie before calling clone_dir.
-  The provider gives the new DIR its own position and retains ownership
-  of any partial iterator preparation on failure.
-* Iterator validation uses only the kernel's open and ownership state
-  during the allocation-free publication step.
-* The kernel detaches the old owner before calling FILESYS.closedir and
-  FILESYS.release once each. Consuming callbacks must return normally,
-  including when they report an error.
+Each new shared-VM PROCESS receives its own zero-filled runtime record on a
+separate writable page of its factory allocation. Plain CLONE_VM copies the
+registered prefix, which includes the selected DTA address. CLONE_COPY_ALL_HANDLES
+starts with an empty record. Each child starts with fresh search filters.
+SAME_PROCESS threads use the same record as their siblings. A private fork of
+a process using an override copies the full record. Exec resets the binding.
+The supervisor basepage occupies a separate page. The existing clone allocation
+and rollback path owns both pages.
 
-FAT cloning duplicates the DND hold and logical DTA scan position. 9p
-cloning obtains an independent directory fid and copies its logical
-wire offset into the new DIR. Failed fid cleanup uses the existing
-transport quarantine.
-
-Provider calls retain busy slots through retirement. A guarded FAT disk error
-unwinds the busy operation before osif handles E_CHNG and destroys the directory
-tree. Direct FAT media retirement from inside an active provider stack violates
-that contract and is rejected before tree destruction. Normal media retirement
-closes published/staged FAT searches and invalidates their trusted witnesses and
-PROCESS epochs before the DND tree is freed. No additional registry is involved.
-
-Validation and review
----------------------
-
-`tools/test-process-search.py` exercises the production PROCESS transaction,
-KPROC trusted cache and native XFS owners with a counted provider. It covers exact
-header inheritance/anti-forgery, independent continuation, both cleanup orders,
-metadata/provider failure, full-table partial rollback/retry, cache eviction,
-unsupported/stale associations, reentrant abort/retirement/close, close errors,
-and published/staged media invalidation. Its second fixture executes production
-Fsfirst staging and KASPACE leases with a model MMU, including cross-page output,
-same-address remapping, permission revocation, checked backing failure and disk
-unwind. Both fixtures assert final resource conservation.
-
-The native PROCESS-files regression lane runs private-root snapshots through a
-private test transport. It covers default basepage, stack and cross-page heap
-DTAs, parent/child COW byte isolation, both continuation orders, all existing
-constructor failure prefixes with active searches, and a source that exits
-before its private descendant resumes. Direct FAT and XFS run on x32,
-ARM MMU and m68k MMU where supported. XFS lanes also cover the virtio-9p Q:
-provider. Public Pfork/Pvfork are not enabled by this transport.
-
-Independent kernel/scheduler, filesystem, MMU and resource-ownership reviews
-found and resolved callback-related DTA/iterator lifetime issues. The review
-closures and exact CI head are recorded in the PR. CI runs normal, fortified and
-ASan/UBSan/leak checks, native regressions, ROM builds and compatibility jobs.
+The hosted PROCESS tests exercise independent continuation, media changes,
+provider failures, rollback and resource counts. ParaTOS tests/orthotos/boot.sh
+runs raw m68k traps and both shared-VM inheritance policies under QEMU.

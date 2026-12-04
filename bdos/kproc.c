@@ -70,23 +70,9 @@
 #endif
 
 #define KPROC_BORROWS 16       /* two per child a ring-3 process holds */
-#define KPROC_DTAS    8        /* directory searches it can have going at once */
-
-typedef struct {
-    VADDR va;
-    ULONG stamp;
-    UBYTE state[offsetof(DTAINFO,dt_fattr)];
-#if CONF_WITH_PROCESS_FILES
-    DND *directory; /* independent legacy FAT hold; NULL for XFS */
-#endif
-} PROCESS_DTA_ENTRY;
-
 enum { PROCESS_LIVE, PROCESS_DISPOSAL_PENDING, PROCESS_EXIT_HANDOFF,
        PROCESS_DISPOSING, PROCESS_RETIRED };
 #endif
-
-/* The option gates only the record itself: the #else stubs stay in every
- * link so the public p_xdta field keeps working verbatim. */
 
 #if CONF_WITH_KPROC
 
@@ -122,6 +108,9 @@ struct kproc {
 #if ARCH_M68K
     VADDR trap_handlers[3];      /* GEMDOS, BIOS, XBIOS, owned by this image */
 #endif
+    VADDR runtime_source;  /* user address registered by the runtime */
+    UWORD runtime_prefix;  /* byte count to inherit for a new shared-VM PROCESS */
+    BOOL runtime_page;     /* second page of this factory TPA belongs to userspace */
     ULONG user_copies; /* in-flight rights, separate from identity references */
 #endif
     UQUAD number;                /* Generic non-recycled PROCESS identity. */
@@ -153,7 +142,6 @@ struct kproc {
     UQUAD resume_rsp;
 #endif
     PD *pd;
-    DTAINFO *dta;
     PD *parent;                 /* who launched it: the trusted copy of p_parent */
 #if CONF_WITH_USER_ASPACE
     KPROC *parent_identity;     /* owning identity, never live parent resources */
@@ -176,9 +164,6 @@ struct kproc {
     UQUAD tpa_gen;              /* a freed-and-reused address is not trusted */
     UBYTE *user_start;
     UBYTE *user_end;
-#if CONF_WITH_PROCESS_FILES
-    BOOL independent_dta;     /* leave the source's shared basepage mirror alone */
-#endif
 #if CONF_WITH_PRIVATE_CLONE
     /* Logical user context survives generic shared descendants independently
      * of each PROCESS's supervisor-only compatibility allocations. */
@@ -271,8 +256,6 @@ struct kproc {
     ULONG ancestors;            /* basepage copies on its read-only ancestors page */
     PADDR kstack_phys;          /* its kernel stack (system calls), 0 if none */
     uintptr_t kstack_top;       /* initial stack pointer of that stack */
-    PROCESS_DTA_ENTRY dtas[KPROC_DTAS];
-    ULONG dta_clock;            /* counts the searches, to find the oldest */
     struct {                    /* blocks of a child being launched from this */
         VADDR va, bytes;        /* process, mapped supervisor-only into its */
         UQUAD generation, reservation; /* authenticated incarnation and view birth */
@@ -289,7 +272,7 @@ struct private_image_snapshot {
 #if CONF_WITH_IMAGE_POLICY_TEST
     BOOL policy_only;
 #endif
-    VADDR basepage,environment,basepage_bytes,environment_bytes,dta,stack_size,stack_low,stack_top,entry;
+    VADDR basepage,environment,basepage_bytes,environment_bytes,stack_size,stack_low,stack_top,entry;
     UQUAD basepage_birth,environment_birth;
     PROG_LAYOUT layout;
 #if KPROC_LEGACY_PRG
@@ -621,7 +604,6 @@ static BOOL kproc_create_owned(KPROC *kproc,PD *pd)
         return FALSE;
     }
     kproc->start_tick = (ULONG)hz_200;
-    kproc->dta = (DTAINFO *)pd->p_cmdlin;
     /* Take over the tables the basepage may already hold; from now on the
      * basepage's own copies are unused, and cleared so no stale value is
      * mistaken for state. */
@@ -1051,6 +1033,68 @@ PD *kproc_live_pd(const KPROC *process)
     return process && !process->completed && process->disposal_state == PROCESS_LIVE ? process->pd : NULL;
 }
 
+/* S_RUNTIME_CONTEXT. A positive length supplies the image default on first
+ * use. A negative length explicitly installs a new runtime (OrthoTOS guest).
+ * The kernel retains only the location and length; all bytes are userspace. */
+#define RUNTIME_BYTES 512U
+LONG kproc_runtime_context(long address, long prefix)
+{
+    KPROC *p = kproc_find(run);
+    ULONG n;
+    if (!kproc_live_pd(p) || !p->aspace)
+        return EACCDN;
+    if (!address && !prefix)
+        return p->runtime_page ? (LONG)p->runtime_source : 0;
+    if (!address || !prefix || prefix < -(long)RUNTIME_BYTES || prefix > (long)RUNTIME_BYTES)
+        return EINVAL;
+    if (prefix > 0 && p->runtime_source) {
+        if (p->runtime_page && !p->runtime_prefix)
+            p->runtime_prefix = (UWORD)prefix;
+        return p->runtime_page ? (LONG)p->runtime_source : 0;
+    }
+    n = prefix < 0 ? -prefix : prefix;
+    if (!kproc_user_access(run, (VADDR)(unsigned long)address, n, TRUE))
+        return EIMBA;
+    p->runtime_source = (VADDR)(unsigned long)address;
+    p->runtime_prefix = n;
+    p->runtime_page = FALSE;
+    return E_OK;
+}
+
+LONG kproc_clone_runtime_bytes(const KPROC *source, UWORD policy)
+{
+    if (policy == PROC_CONTEXT_PRIVATE && !source->runtime_page)
+        return sizeof(PD);
+    return USER_PAGE_SIZE + RUNTIME_BYTES;
+}
+
+LONG kproc_clone_runtime(KPROC *target, KPROC *source, UWORD policy)
+{
+    VADDR page = (VADDR)(uintptr_t)target->pd + USER_PAGE_SIZE;
+    ULONG copy = 0;
+    LONG rc;
+
+    target->runtime_prefix = source->runtime_prefix;
+    if (policy == PROC_CONTEXT_PRIVATE && !source->runtime_page) {
+        target->runtime_source = source->runtime_source; /* same VA in the COW image */
+        return E_OK;
+    }
+    /* alloc_tpa supplied zeroed pages and holds a temporary supervisor
+     * borrow in the source root. Copy only from a checked userspace mapping. */
+    if (policy == PROC_CONTEXT_PRIVATE)
+        copy = RUNTIME_BYTES;
+    else if (policy == PROC_CONTEXT_SHARED)
+        copy = source->runtime_prefix;
+    if (copy) {
+        rc = kproc_copy_from_user_checked((void *)(uintptr_t)page, source->runtime_source, copy);
+        if (rc)
+            return rc;
+    }
+    target->runtime_source = page;
+    target->runtime_page = TRUE;
+    return E_OK;
+}
+
 LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
 {
     KPROC *parent;
@@ -1065,12 +1109,6 @@ LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
             return error;
         }
     }
-#endif
-#if CONF_WITH_PROCESS_FILES
-    /* Numerical user address only. Search caches and iterators remain empty.
-     * Shared-root descendants use this even on MMUs without COW cloning. */
-    target->dta=source->dta;
-    target->independent_dta=source->independent_dta;
 #endif
 #if CONF_WITH_PRIVATE_CLONE
     target->logical_context=TRUE;
@@ -1097,16 +1135,6 @@ LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
     target->stack_size = source->stack_size;
     return E_OK;
 }
-#if CONF_WITH_PROCESS_FILES
-/* Clear the authoritative DTA. The compatibility PD is not mapped here,
- * and the logical user basepage is shared with the source. */
-void kproc_clone_clear_dta(KPROC *target)
-{
-    if (!kproc_clone_target_ready(target, NULL)) panic("clone DTA: invalid target");
-    target->dta = NULL;
-    target->independent_dta = TRUE;
-}
-#endif
 enum { MAPPING_PREPARING=1,MAPPING_PREPARED,MAPPING_ABORTING };
 #if CONF_WITH_PRIVATE_CLONE || CONF_WITH_EXEC_REPLACE
 /* A constructor may own a root before active_space/pending_space adoption.
@@ -1196,7 +1224,6 @@ LONG kproc_clone_prepare_private_image(KPROC *target,KPROC *source)
     if (!snapshot->basepage_birth || !snapshot->environment_birth) {
         kfree(snapshot);return ENSMEM;
     }
-    snapshot->dta=(VADDR)(uintptr_t)source->dta;
     snapshot->has_image=source->has_image;snapshot->legacy=source->legacy;
     snapshot->layout=source->layout;
     for (i=0;i<snapshot->layout.nseg;i++) {
@@ -1236,11 +1263,6 @@ static void private_image_commit(KPROC *target)
     target->stack_size=snapshot->stack_size;target->stack_low=snapshot->stack_low;
     target->stack_top=snapshot->stack_top;target->entry=snapshot->entry;
     target->clone_top_stack=snapshot->top_stack;
-    target->dta=(DTAINFO *)(uintptr_t)snapshot->dta;
-#if CONF_WITH_PROCESS_FILES
-    /* DTA updates now resolve through the child-owned private mapping. */
-    target->independent_dta=FALSE;
-#endif
 #if KPROC_LEGACY_PRG
     target->legacy_text_bytes=snapshot->text_bytes;target->legacy_text_recorded=snapshot->text_recorded;
 #if CONF_WITH_IMAGE_POLICY_TEST
@@ -1279,12 +1301,11 @@ VADDR kproc_private_environment(PD *pd)
     return (VADDR)(uintptr_t)USERPTR_TO_PTR(pd->p_env);
 }
 
-BOOL kproc_private_image_addresses(const KPROC *process,VADDR *basepage,VADDR *environment,VADDR *dta)
+BOOL kproc_private_image_addresses(const KPROC *process,VADDR *basepage,VADDR *environment)
 {
     if (!process || !process->private_image || !process->private_image->committed) return FALSE;
     if (basepage) *basepage=process->private_image->basepage;
     if (environment) *environment=process->private_image->environment;
-    if (dta) *dta=(VADDR)(uintptr_t)process->dta;
     return TRUE;
 }
 
@@ -2004,6 +2025,11 @@ BOOL kproc_clone_prepare_compat(KPROC *p, KTHREAD *thread, KASPACE *space)
     if (!(p->shared_exec ? aspace_duplicate_borrow(kaspace_backend(space),(VADDR)(uintptr_t)p->user_start,p->user_end-p->user_start) :
           clone_borrow_unique(kaspace_backend(space),(VADDR)(uintptr_t)p->user_start,p->user_end-p->user_start))) goto failed;
     p->clone_maps = 1;
+    /* Grant only the separately aligned, zero-initialized runtime page.
+     * The PD stays supervisor-only. The TPA pin owns both until retirement. */
+    if (p->runtime_page && !aspace_regrant(kaspace_backend(space),
+            p->runtime_source, RUNTIME_BYTES, ASPACE_PROT_USER | ASPACE_PROT_WRITE))
+        goto failed;
 #if CONF_WITH_X86_64_MEMTEST
     if (fail_clone_compat == 1) { fail_clone_compat = 0; goto failed; }
 #endif
@@ -2681,7 +2707,6 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     PD *old, *new;
     UBYTE *start, *end;
     UQUAD gen;
-    DTAINFO *dta;
     UWORD k;
     if (!kproc_exec_image_sealable(b)) panic("exec image: commit preconditions changed");
     s = b->source; i = b->image; old = s->pd; new = i->pd;
@@ -2693,13 +2718,13 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
 #endif
     /* The basepage identity: PD, TPA and environment change places. */
     s->pd = new; i->pd = old;
+    s->runtime_source = 0; s->runtime_prefix = 0; s->runtime_page = FALSE;
     start = s->user_start; end = s->user_end; gen = s->tpa_gen;
     s->user_start = i->user_start; s->user_end = i->user_end; s->tpa_gen = i->tpa_gen;
     i->user_start = start; i->user_end = end; i->tpa_gen = gen;
     start = s->env_start; end = s->env_end; gen = s->env_gen;
     s->env_start = i->env_start; s->env_end = i->env_end; s->env_gen = i->env_gen;
     i->env_start = start; i->env_end = end; i->env_gen = gen;
-    dta = s->dta; s->dta = (DTAINFO *)new->p_cmdlin; i->dta = dta;
     /* Root and memberships: owning references move, none is taken. */
     b->old_space = s->active_space; b->old_members = s->mapping_members;
     s->active_space = b->space; b->space = NULL;
@@ -2740,7 +2765,6 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     s->ancestors = b->ancestors;
     /* Views of the old root never authenticate mappings of the new one. */
     for (k = 0; k < 5; k++) s->reservation_birth[k] = 0;
-    memset(s->dtas, 0, sizeof(s->dtas)); s->dta_clock = 0;
     memcpy(s->executable_name, i->executable_name, sizeof(s->executable_name));
     /* Keep the same PROCESS's filesystem state across the image swap. */
     new->p_curdrv = s->curdrive;
@@ -2763,9 +2787,6 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
             s->clone_compat = NULL; s->clone_maps = 0;
         }
         s->logical_context = FALSE;
-#if CONF_WITH_PROCESS_FILES
-        s->independent_dta = FALSE;
-#endif
         s->logical_basepage = s->logical_environment = 0;
         s->logical_bp_bytes = s->logical_env_bytes = 0;
         s->clone_guarded = FALSE; s->clone_top_stack = FALSE;
@@ -3619,84 +3640,11 @@ BOOL kproc_discard(PD *pd)
     return unstarted;
 }
 
-void kproc_set_dta(PD *pd, DTAINFO *dta)
-{
-    KPROC *kproc = kproc_find(pd);
-#if CONF_WITH_PROCESS_FILES
-    PROCESS_FILE_OPERATION operation=PROCESS_FILE_OPERATION_INIT;
-#endif
-
-    if (!kproc) {
-#if CONF_WITH_USER_ASPACE
-        KINFO(("Missing kernel process record for %p\n", pd));
-        halt();
-#else
-        pd->p_xdta = PTR_TO_USERPTR_UNCHECKED((DTA *)dta);
-        return;
-#endif
-    }
-#if CONF_WITH_PROCESS_FILES
-    if(process_files_search_begin(pd,&operation)) return;
-#endif
-    kproc->dta = dta;
-#if CONF_WITH_PRIVATE_CLONE
-    if (kproc->aspace
-#if CONF_WITH_PROCESS_FILES
-        && !kproc->independent_dta
-#endif
-        ) {
-        VADDR basepage=kproc->logical_context?kproc->logical_basepage:(VADDR)(uintptr_t)kproc->user_start;
-        USERPTR_T(DTA) mirror=PTR_TO_USERPTR_UNCHECKED((DTA *)dta);
-        /* The mirror is user memory, never authority. Resolve COW through the
-         * current root; do not write a source allocation through its raw alias.
-         * A protected/unavailable mirror cannot revoke the trusted DTA or
-         * justify widening page rights. */
-        if (basepage && basepage<USER_VA_LIMIT && sizeof(PD)<=USER_VA_LIMIT-basepage &&
-            back_user_range(kproc,basepage+offsetof(PD,p_xdta),sizeof(mirror),TRUE,NULL)==E_OK)
-            (void)aspace_copy_to_user(kproc->aspace,basepage+offsetof(PD,p_xdta),&mirror,sizeof(mirror));
-        if (basepage!=(VADDR)(uintptr_t)pd) pd->p_xdta=mirror;
-#if CONF_WITH_PROCESS_FILES
-        process_files_operation_end(&operation);
-#endif
-        return;
-    }
-#endif
-    pd->p_xdta = PTR_TO_USERPTR_UNCHECKED((DTA *)dta);
-#if CONF_WITH_PROCESS_FILES
-    process_files_operation_end(&operation);
-#endif
-}
-
-DTAINFO *kproc_get_dta(PD *pd)
-{
-    KPROC *kproc = kproc_find(pd);
-
-#if CONF_WITH_USER_ASPACE
-    /* pd->p_xdta lives in the basepage, which is writable by the owning
-     * process, so it must never be trusted as a DTA pointer: a ring-3
-     * caller could store any address there and then have Fsfirst()/
-     * Fsnext() write through it at CPL0, bypassing the Fsetdta() check
-     * in kproc_validate_user_dta() below. The kernel-private value is
-     * authoritative, and is only ever set from a validated source. */
-    if (!kproc) {
-        KINFO(("Missing kernel process record for %p\n", pd));
-        halt();
-    }
-    return kproc->dta;
-#else
-    /* No memory protection to defeat here: p_xdta is itself the full
-     * native pointer, so honour a direct write to it as TOS always has. */
-    if (kproc && PTR_TO_USERPTR_UNCHECKED((DTA *)kproc->dta) == pd->p_xdta)
-        return kproc->dta;
-    return (DTAINFO *)USERPTR_TO_PTR(pd->p_xdta);
-#endif
-}
-
 #if CONF_WITH_USER_ASPACE
 /*
  * The ancestors page (include/procmem.h): `parent`'s basepage, then the copies
  * its own page holds, each scrubbed of what must not leak or be believed --
- * the file and directory tables and DTA pointer (kernel-owned state), the saved
+ * the file and directory tables, the parent's DTA pointer and the saved
  * registers -- with p_env redirected to the process's own environment and
  * p_parent chained to the next copy.  FALSE only if memory ran out.
  */
@@ -4065,155 +4013,45 @@ BOOL kproc_prepare_user(PD *pd, PD *parent)
     return kproc_prepare_user_thread(pd, parent, NULL);
 }
 
-/*
- * The private part of a DTA (the pattern, drive, directory position) lives in
- * memory the process can write, and Fsnext() acts on it: a drive that is not
- * mounted, a cluster that is not in the file system.  So the kernel keeps its
- * own copy of what it last left in each DTA of the process, and puts that back
- * before every Fsnext().  A DTA the process has not searched with (or one it
- * has not searched with for a while: the table is small) has none, and the
- * search is over.
- */
 #if CONF_WITH_PROCESS_FILES
 struct kproc_search_snapshot {
     KPROC *source,*target; /* borrowed from the enclosing PROCESS snapshot */
     UQUAD ticket;
-    DTAINFO *current;
-    ULONG clock;
     WORD provider_count;
     BOOL committed,revoked;
-    PROCESS_DTA_ENTRY entries[KPROC_DTAS];
 #if !CONF_WITH_XFS
     FAT_OPEN_DIRECTORY *directories;
 #endif
 };
-static void dta_directory_drop(PROCESS_DTA_ENTRY *entry)
-{
-    DND *directory=entry->directory;entry->directory=NULL;
-    if(directory) {
-        if(!directory->d_cookie_refs) panic("search directory hold underflow");
-        directory->d_cookie_refs--;
-    }
-}
-static void dta_entry_close(KPROC *process,PROCESS_DTA_ENTRY *entry)
-{
-    VADDR address=entry->va;
-    entry->va=0;entry->stamp=0;
-    dta_directory_drop(entry);
-#if CONF_WITH_XFS
-    if(address) xfs_search_close(process,(DTAINFO *)(uintptr_t)address);
-#else
-    UNUSED(process);UNUSED(address);
-#endif
-}
-/* Authoritative invalidation bypasses snapshot admission. XFS closes its
- * exact owner separately; this removes only that owner's trusted witness. */
-void kproc_dta_invalidate(KPROC *process,const DTAINFO *address)
-{
-    WORD i;
-    if(!kproc_live_pd(process)) return;
-    for(i=0;i<KPROC_DTAS;i++) if(process->dtas[i].va==(VADDR)(uintptr_t)address) {
-        if(process->dtas[i].directory) panic("XFS witness owns a FAT directory");
-        process->dtas[i].va=0;process->dtas[i].stamp=0;
-    }
-}
 void kproc_search_retire(KPROC *process)
 {
-    PROCESS_DTA_ENTRY entries[KPROC_DTAS];
-    WORD i;
-    if(!process) return;
-    /* Retirement can start while this PROCESS is still registered. A close
-     * callback may destroy it and wipe the heavy payload, so move every
-     * cleanup right off that payload before invoking the first callback. */
-    memcpy(entries,process->dtas,sizeof(entries));
-    memset(process->dtas,0,sizeof(process->dtas));
+    if (!process) return;
 #if CONF_WITH_XFS
-    /* Public directory handles have no DTA witness. Consume their own
-     * independent cursors on image replacement and PROCESS retirement. */
-    xfs_search_close(process, NULL);
+    xfs_search_close(process);
 #else
     fat_dir_drop_list(&process->files.directories);
 #endif
-    for(i=0;i<KPROC_DTAS;i++) dta_entry_close(process,&entries[i]);
-}
-static PROCESS_DTA_ENTRY *dta_entry(KPROC *process,VADDR address)
-{
-    WORD i,oldest=0;
-    PD *pd=process->pd;
-    for(i=0;i<KPROC_DTAS;i++) {
-        if(process->dtas[i].va==address) return &process->dtas[i];
-        if(!process->dtas[i].va) oldest=i;
-        else if(process->dtas[oldest].va &&
-            (LONG)(process->dtas[i].stamp-process->dtas[oldest].stamp)<0) oldest=i;
-    }
-    dta_entry_close(process,&process->dtas[oldest]);
-    if(kproc_live_pd(process)!=pd || process->files.retiring) return NULL;
-    process->dtas[oldest].va=address;
-    return &process->dtas[oldest];
-}
-LONG kproc_search_fat_attach(PD *pd,DTAINFO *dta,DND *directory)
-{
-#if !CONF_WITH_XFS
-    KPROC *process=kproc_find(pd);
-    PROCESS_DTA_ENTRY *entry;
-    if(!process || !process->aspace || process->dta!=dta ||
-        (VADDR)(uintptr_t)dta>=USER_VA_LIMIT) return E_OK;
-    if(directory->d_cookie_refs==~(ULONG)0) return ENSMEM;
-    entry=dta_entry(process,(VADDR)(uintptr_t)dta);
-    if(!entry) return EACCDN;
-    if(entry->directory) dta_directory_drop(entry);
-    directory->d_cookie_refs++;entry->directory=directory;
-#else
-    UNUSED(pd);UNUSED(dta);UNUSED(directory);
-#endif
-    return E_OK;
 }
 #if CONF_WITH_XFS
-/* The new iterator needs a provider slot even when our eight trusted
- * addresses already occupy the table. Evict through the canonical cache
- * before asking XFS to allocate, as the direct FAT path already does. */
-LONG kproc_search_xfs_admit(KPROC *process, DTAINFO *dta)
-{
-    if (!process || !process->aspace) return E_OK;
-    return dta_entry(process,(VADDR)(uintptr_t)dta) ? E_OK : EACCDN;
-}
-
 static LONG search_prepare_guard(KPROC *source,KPROC *target,UQUAD ticket,
-                                DTAINFO **addresses,WORD count,WORD *prepared)
+                                WORD *prepared)
 {
     DISK_ERROR disk={0};
-    return DISK_CALL_ERROR(xfs_search_snapshot_prepare(source,target,ticket,addresses,count,prepared),&disk);
+    return DISK_CALL_ERROR(xfs_search_snapshot_prepare(source,target,ticket,prepared),&disk);
 }
 #endif
 LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,KPROC_SEARCH_SNAPSHOT **out)
 {
     KPROC_SEARCH_SNAPSHOT *draft;
-    WORD i;
 #if CONF_WITH_XFS
-    WORD count=0;
-    DTAINFO *addresses[KPROC_DTAS];
     LONG error;
 #endif
     if(!out || *out || !source || !target || !ticket || !kproc_live_pd(source) || !kproc_live_pd(target)) return EACCDN;
-    for(i=0;i<KPROC_DTAS;i++) if(target->dtas[i].va || target->dtas[i].directory) return EACCDN;
     draft=kalloc(sizeof(*draft));if(!draft) return ENSMEM;
     memset(draft,0,sizeof(*draft));draft->source=source;draft->target=target;draft->ticket=ticket;
-    draft->current=source->dta;draft->clock=source->dta_clock;*out=draft;
-    for(i=0;i<KPROC_DTAS;i++) if(source->dtas[i].va) {
-        PROCESS_DTA_ENTRY *entry=&draft->entries[i],*original=&source->dtas[i];
-        entry->va=original->va;entry->stamp=original->stamp;
-        memcpy(entry->state,original->state,sizeof(entry->state));
+    *out=draft;
 #if CONF_WITH_XFS
-        /* Trusted header bytes carry no XFS iterator/cleanup authority.
-         * Positions live in the independently cloned provider owner. */
-        addresses[count++]=(DTAINFO *)(uintptr_t)entry->va;
-#else
-        if(!original->directory || original->directory->d_cookie_refs==~(ULONG)0) return EACCDN;
-        original->directory->d_cookie_refs++;entry->directory=original->directory;
-#endif
-    }
-#if CONF_WITH_XFS
-    error=search_prepare_guard(source,target,ticket,addresses,count,&draft->provider_count);
+    error=search_prepare_guard(source,target,ticket,&draft->provider_count);
     if(error) return error;
 #else
     {
@@ -4240,14 +4078,7 @@ LONG kproc_search_snapshot_prepare(KPROC *source,KPROC *target,UQUAD ticket,KPRO
 }
 BOOL kproc_search_snapshot_valid(const KPROC_SEARCH_SNAPSHOT *draft)
 {
-    WORD i;
     if(!draft || draft->committed || draft->revoked || !kproc_live_pd(draft->source) || !kproc_live_pd(draft->target)) return FALSE;
-    for(i=0;i<KPROC_DTAS;i++) {
-        if(draft->target->dtas[i].va || draft->target->dtas[i].directory) return FALSE;
-#if !CONF_WITH_XFS
-        if(draft->entries[i].va && (!draft->entries[i].directory || !draft->entries[i].directory->d_cookie_refs)) return FALSE;
-#endif
-    }
 #if CONF_WITH_XFS
     if(!xfs_search_snapshot_valid(draft->target,draft->ticket,draft->provider_count)) return FALSE;
 #else
@@ -4264,14 +4095,11 @@ void kproc_search_snapshot_commit(KPROC_SEARCH_SNAPSHOT *draft)
     draft->target->files.directories = draft->directories;
     draft->directories = NULL;
 #endif
-    memcpy(draft->target->dtas,draft->entries,sizeof(draft->entries));
-    memset(draft->entries,0,sizeof(draft->entries));
-    draft->target->dta=draft->current;draft->target->dta_clock=draft->clock;draft->committed=TRUE;
+    draft->committed=TRUE;
 }
 void kproc_search_snapshot_end(KPROC_SEARCH_SNAPSHOT **handle)
 {
     KPROC_SEARCH_SNAPSHOT *draft;
-    WORD i;
     if(!handle || !(draft=*handle)) return;
     *handle=NULL;
     if(!draft->committed) {
@@ -4280,124 +4108,33 @@ void kproc_search_snapshot_end(KPROC_SEARCH_SNAPSHOT **handle)
 #else
         fat_dir_drop_list(&draft->directories);
 #endif
-        for(i=0;i<KPROC_DTAS;i++) dta_directory_drop(&draft->entries[i]);
     }
     kfree(draft);
 }
 void kproc_search_snapshot_invalidate(KPROC_SEARCH_SNAPSHOT *draft,WORD drive)
 {
-    WORD i;
     if(!draft || draft->committed) return;
-#if !CONF_WITH_XFS
+#if CONF_WITH_XFS
+    UNUSED(drive);
+#else
     if (fat_dir_detach_drive(draft->directories, drive)) draft->revoked = TRUE;
 #endif
-    for(i=0;i<KPROC_DTAS;i++) if(draft->entries[i].directory &&
-        draft->entries[i].directory->d_drv->m_drvnum==drive) {
-        draft->revoked=TRUE;dta_directory_drop(&draft->entries[i]);
-    }
+
 }
 void kproc_search_invalidate_drive(WORD drive)
 {
     KPROC *process;
-    WORD i;
     for(process=kproc_list;process;process=process->next) {
         process_files_search_invalidate(&process->files,drive);
 #if !CONF_WITH_XFS
         if (fat_dir_detach_drive(process->files.directories, drive))
             process_files_invalidate_epoch(&process->files);
 #endif
-        for(i=0;i<KPROC_DTAS;i++) if(process->dtas[i].directory &&
-            process->dtas[i].directory->d_drv->m_drvnum==drive) dta_entry_close(process,&process->dtas[i]);
     }
     for(process=retired_processes;process;process=process->next)
         process_files_search_invalidate(&process->files,drive);
 }
 #endif
-
-BOOL kproc_dta_restore_to(PD *pd,const DTAINFO *address,DTAINFO *dta)
-{
-    KPROC *process=kproc_find(pd);
-    VADDR va=(VADDR)(uintptr_t)address;
-    WORD i;
-    BOOL found=FALSE;
-#if CONF_WITH_PROCESS_FILES
-    PROCESS_FILE_OPERATION operation=PROCESS_FILE_OPERATION_INIT;
-#endif
-    if(!process || !process->aspace) return TRUE;
-#if CONF_WITH_PROCESS_FILES
-    if(process_files_cache_begin(pd,&operation)) return FALSE;
-#endif
-    for(i=0;i<KPROC_DTAS;i++) if(process->dtas[i].va==va) {
-        memcpy(dta,process->dtas[i].state,sizeof(process->dtas[i].state));found=TRUE;break;
-    }
-#if CONF_WITH_PROCESS_FILES
-    process_files_operation_end(&operation);
-#endif
-    return found;
-}
-void kproc_dta_forget(PD *pd,const DTAINFO *dta)
-{
-    KPROC *process=kproc_find(pd);
-    WORD i;
-#if CONF_WITH_PROCESS_FILES
-    PROCESS_FILE_OPERATION operation=PROCESS_FILE_OPERATION_INIT;
-#endif
-    if(!process || !process->aspace) return;
-#if CONF_WITH_PROCESS_FILES
-    if(process_files_cache_begin(pd,&operation)) return;
-#endif
-    for(i=0;i<KPROC_DTAS;i++) if(process->dtas[i].va==(VADDR)(uintptr_t)dta) {
-#if CONF_WITH_PROCESS_FILES
-        dta_entry_close(process,&process->dtas[i]);
-#else
-        process->dtas[i].va=0;
-#endif
-    }
-#if CONF_WITH_PROCESS_FILES
-    process_files_operation_end(&operation);
-#endif
-}
-void kproc_dta_save_from(PD *pd,const DTAINFO *address,const DTAINFO *dta)
-{
-    KPROC *process=kproc_find(pd);
-    PROCESS_DTA_ENTRY *entry;
-    UBYTE state[offsetof(DTAINFO,dt_fattr)];
-#if CONF_WITH_PROCESS_FILES
-    PROCESS_FILE_OPERATION operation=PROCESS_FILE_OPERATION_INIT;
-#else
-    WORD i,oldest=0;
-#endif
-    if(!process || !process->aspace) return;
-    memcpy(state,dta,sizeof(state)); /* before an eviction can invoke a callback */
-#if CONF_WITH_PROCESS_FILES
-    if(process_files_cache_begin(pd,&operation)) return;
-    entry=dta_entry(process,(VADDR)(uintptr_t)address);
-    if(!entry) {
-#if CONF_WITH_XFS
-        /* Fsfirst may already own an iterator at this address. Eviction can
-         * retire the PROCESS before that iterator gains a cache witness. */
-        xfs_search_close(operation.owner,(DTAINFO *)address);
-#endif
-        process_files_operation_end(&operation);return;
-    }
-#else
-    for(i=0;i<KPROC_DTAS;i++) {
-        if(process->dtas[i].va==(VADDR)(uintptr_t)address) break;
-        if(!process->dtas[i].va || (process->dtas[oldest].va &&
-            (LONG)(process->dtas[i].stamp-process->dtas[oldest].stamp)<0)) oldest=i;
-    }
-    entry=&process->dtas[i==KPROC_DTAS?oldest:i];entry->va=(VADDR)(uintptr_t)address;
-#endif
-    entry->stamp=++process->dta_clock;memcpy(entry->state,state,sizeof(entry->state));
-#if CONF_WITH_PROCESS_FILES
-    process_files_operation_end(&operation);
-#endif
-}
-
-BOOL kproc_dta_restore(PD *pd,DTAINFO *dta)
-{ return kproc_dta_restore_to(pd,dta,dta); }
-void kproc_dta_save(PD *pd,const DTAINFO *dta)
-{ kproc_dta_save_from(pd,dta,dta); }
 
 VADDR kproc_ancestors_va(PD *pd)
 {
@@ -6676,12 +6413,6 @@ ASPACE_ROOT kproc_user_root(PD *pd)
     return (kproc && kproc->aspace) ? aspace_root(kproc->aspace) : 0;
 }
 
-BOOL kproc_validate_user_dta(VADDR address)
-{
-    /* the filesystem writes the DTA through this pointer later */
-    return kproc_validate_user_write(address, sizeof(DTAINFO));
-}
-
 /* True iff [address, address + size) lies inside [start, end). */
 static BOOL range_within(VADDR address, ULONG size, const UBYTE *start_p, const UBYTE *end_p)
 {
@@ -7250,10 +6981,6 @@ static BOOL shared_failure_point(void) {return FALSE;}
 
 #else /* CONF_WITH_KPROC */
 
-/* No kernel-private record: honour the writable public p_xdta field directly,
- * exactly as TOS always has on targets with no memory protection to defeat.
- * The record exists solely to carry native pointers and trust state that a
- * user-writable 32-bit basepage field cannot represent. */
 BOOL kproc_create(PD *pd)
 {
     (void)pd;
@@ -7263,16 +6990,6 @@ BOOL kproc_create(PD *pd)
 void kproc_destroy(PD *pd)
 {
     (void)pd;
-}
-
-void kproc_set_dta(PD *pd, DTAINFO *dta)
-{
-    pd->p_xdta = PTR_TO_USERPTR_UNCHECKED((DTA *)dta);
-}
-
-DTAINFO *kproc_get_dta(PD *pd)
-{
-    return (DTAINFO *)USERPTR_TO_PTR(pd->p_xdta);
 }
 
 #endif /* CONF_WITH_KPROC */

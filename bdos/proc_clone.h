@@ -171,7 +171,10 @@ void proc_clone_release(PROC_CLONE_RESULT *result);
 /* Existing allocator/resource factory, without VM/THREAD/loader/startup. Source
  * must be the current live PROCESS; result must be empty. Success transfers a
  * retained identity plus disposal obligation. Unknown policies fail EINVAL. */
-LONG proc_create_clone_process(struct kproc *source, UWORD resources, struct kproc **result);
+/* Userspace runtime metadata is copied with the same PROCESS policy as its
+ * directory handles. Threads in the same PROCESS bypass the factory. */
+enum { PROC_CONTEXT_PRIVATE, PROC_CONTEXT_SHARED, PROC_CONTEXT_EMPTY };
+LONG proc_create_clone_process(struct kproc *source, UWORD resources, UWORD context, struct kproc **result);
 
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_PRIVATE_CLONE_TEST || CONF_WITH_PROCESS_FILES_TEST
 /* Inject failure after source, target, VM, THREAD, or owned-observer identity acquisition (1..5). */

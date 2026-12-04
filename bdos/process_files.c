@@ -128,18 +128,9 @@ LONG process_files_search_begin(PD *pd,PROCESS_FILE_OPERATION *operation)
     if (table && table->search_busy) return EACCDN;
     error=process_files_operation_begin(pd,operation);
     if (!error && table) {
-        table->search_busy=TRUE;table->search_actor=execution_id();operation->search=TRUE;
+        table->search_busy=TRUE;operation->search=TRUE;
     }
     return error;
-}
-LONG process_files_cache_begin(PD *pd,PROCESS_FILE_OPERATION *operation)
-{
-    PROCESS_FILES *table=kproc_files(pd);
-    /* Trusted header helpers nest only inside their admitted search actor.
-     * Reentrant GEMDOS search/Fsetdta calls still use search_begin and fail. */
-    if (!table || !table->search_busy) return process_files_search_begin(pd,operation);
-    if (table->search_actor!=execution_id()) return EACCDN;
-    return process_files_operation_begin(pd,operation);
 }
 void process_files_operation_end(PROCESS_FILE_OPERATION *operation)
 {
@@ -150,7 +141,7 @@ void process_files_operation_end(PROCESS_FILE_OPERATION *operation)
     if (!table->operations) panic("PROCESS operation underflow");
     if (operation->search) {
         if (!table->search_busy) panic("PROCESS search operation lost");
-        operation->search=FALSE;table->search_busy=FALSE;table->search_actor=0;
+        operation->search=FALSE;table->search_busy=FALSE;
     }
     table->operations--;
     kproc_release(owner);

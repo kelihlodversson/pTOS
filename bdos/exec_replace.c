@@ -341,7 +341,7 @@ LONG kproc_exec_replacement_probe(UWORD fail_after)
     selected=kaspace_adopt(backend);
     if (!selected) { aspace_destroy(backend);error=ENSMEM;goto done; }
     if (fail_after>=0x103) {
-        error=proc_create_clone_process(source,0,&foreign);
+        error=proc_create_clone_process(source, 0, PROC_CONTEXT_PRIVATE, &foreign);
         if (error) goto done;
         if (fail_after==0x104) {
             error=kproc_clone_prepare_mapping_owners(foreign,source,selected,TRUE,&members);
