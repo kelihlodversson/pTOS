@@ -60,7 +60,7 @@ LONG process_files_poll_pin(const PROCESS_FILES *, WORD descriptor, UQUAD expect
                             FS_FILE_REFERENCE *, WORD *bios, UQUAD *generation);
 #endif
 LONG process_files_open_begin(PD *,WORD backend);
-LONG process_files_open_end(PD *,WORD descriptor,WORD backend,BOOL cloexec);
+LONG process_files_open_end(PD *,WORD descriptor,WORD backend,UBYTE fd_flags);
 #if CONF_WITH_FPIPE
 struct kproc_user_copy;
 /* Both new backends belong to the caller until the resident copy succeeds. */

@@ -13,9 +13,10 @@ use the usual process table, including `Fcntl(F_GETFD/F_SETFD)`. A duplicate
 starts with both descriptor flags clear. Set `FD_CLOFORK` with `F_SETFD` to
 omit a binding from a new process's clone or fork table before allocating a
 child cursor. This includes redirected standard descriptors. `FD_CLOEXEC`
-applies independently at exec. Other inherited bindings retain their flags.
+applies independently at exec. Set `FO_CLOFORK` on a directory open to publish
+the descriptor with `FD_CLOFORK` already set. Other inherited bindings retain their flags.
 When a managed descriptor
-table is unavailable, opening with `FO_NOINHERIT` returns EINVFN.
+table is unavailable, opening with either `FO_CLOFORK` or `FO_NOINHERIT` returns EINVFN.
 
 `Dreadents(short fd, void *buf, uint32_t size, uint32_t flags)` is GEMDOS
 0x198. It returns the number of complete record bytes copied, zero at EOF,

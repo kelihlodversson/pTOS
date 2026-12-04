@@ -259,7 +259,7 @@ LONG process_files_open_begin(PD *pd,WORD backend)
     binding->fd_flags=0;binding->handle=backend;binding->state=FILE_OPENING;table->operations++;
     return descriptor;
 }
-LONG process_files_open_end(PD *pd,WORD descriptor,WORD backend,BOOL cloexec)
+LONG process_files_open_end(PD *pd,WORD descriptor,WORD backend,UBYTE fd_flags)
 {
     PROCESS_FILES *table=kproc_files(pd);
     PROCESS_FILE_BINDING *binding;
@@ -268,7 +268,7 @@ LONG process_files_open_end(PD *pd,WORD descriptor,WORD backend,BOOL cloexec)
     if (binding->state!=FILE_OPENING || binding->handle!=backend ||
         binding->incarnation!=sft[backend-NUMSTD].f_incarnation || table->retiring) return E_CHNG;
     if (!table->operations) panic("descriptor open owner lost");
-    binding->fd_flags = cloexec ? GEMDOS_FD_CLOEXEC : 0;
+    binding->fd_flags = fd_flags;
     table->operations--;binding->state=FILE_LIVE;
     return E_OK;
 }

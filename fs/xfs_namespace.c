@@ -1054,6 +1054,7 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private)
 
 #if CONF_WITH_PROCESS_FILES
     if (backend >= 0 && process_files_managed(run)) {
+        UBYTE fd_flags = 0;
         LONG descriptor = process_files_open_begin(run, (WORD)backend);
 
         if (descriptor<0) {
@@ -1061,8 +1062,11 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private)
             xfs_discard_slot((WORD)backend);
             return descriptor;
         }
-        if (process_files_open_end(run, (WORD)descriptor, (WORD)backend,
-                (mode & (0x70 | FO_NOINHERIT)) == (FO_DIRECTORY | FO_NOINHERIT)) != E_OK)
+        if ((mode & 0x70) == FO_DIRECTORY) {
+            if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
+            if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
+        }
+        if (process_files_open_end(run, (WORD)descriptor, (WORD)backend, fd_flags) != E_OK)
             panic("XFS descriptor publication revoked");
         return descriptor;
     }
@@ -1655,9 +1659,9 @@ static LONG open_dir_fd(const char *path, UWORD mode)
     if (rc < 0)
         return rc;
 #endif
-    if ((mode & ~(FO_NOINHERIT | FO_SHORTNAME)) != FO_DIRECTORY)
+    if ((mode & ~(FO_NOINHERIT | FO_SHORTNAME | FO_CLOFORK)) != FO_DIRECTORY)
         return EACCDN;
-    if (mode & FO_NOINHERIT) {
+    if (mode & (FO_NOINHERIT | FO_CLOFORK)) {
 #if CONF_WITH_PROCESS_FILES
         if (!process_files_managed(run))
 #endif

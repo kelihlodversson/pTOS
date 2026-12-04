@@ -690,6 +690,7 @@ int main(void)
     second_fs.chattr = second_chattr;
     CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
     CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_NOINHERIT) == EINVFN);
+    CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_CLOFORK) == EINVFN);
     check_batch_failures();
     drvbits = (1L << 2) | (1L << 3) | (1L << 4);
     CHECK(xfs_do_open("A:/MISSING.TOS", RO_MODE) == EDRIVE);
