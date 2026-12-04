@@ -13,7 +13,10 @@ use the usual process table, including `Fcntl(F_GETFD/F_SETFD)`. A duplicate
 starts with both descriptor flags clear. Set `FD_CLOFORK` with `F_SETFD` to
 omit a binding from a new process's clone or fork table before allocating a
 child cursor. This includes redirected standard descriptors. `FD_CLOEXEC`
-applies independently at exec. Set `FO_CLOFORK` on a directory open to publish
+applies independently at exec. A staged launcher can pass
+`CLONE_COPY_ALL_HANDLES | CLONE_CLOSE_ON_EXEC` to `Pclone` to omit both kinds
+of binding before copying directory cursors. Ordinary `Pfork` still inherits
+a close-on-exec directory at its current position. Set `FO_CLOFORK` on a directory open to publish
 the descriptor with `FD_CLOFORK` already set. Other inherited bindings retain their flags.
 When a managed descriptor
 table is unavailable, opening with either `FO_CLOFORK` or `FO_NOINHERIT` returns EINVFN.

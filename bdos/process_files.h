@@ -45,7 +45,8 @@ void process_files_operation_end(PROCESS_FILE_OPERATION *);
 void process_files_invalidate_epoch(PROCESS_FILES *);
 #define PROCESS_FILES_STANDARD    1U /* descriptors 0..NUMSTD-1 only */
 #define PROCESS_FILES_ALL         2U /* every inheritable descriptor, including close-on-exec (clone) */
-#define PROCESS_FILES_EXEC 3U /* descriptors surviving exec (Pexec) */
+#define PROCESS_FILES_EXEC        3U /* descriptors surviving exec (Pexec) */
+#define PROCESS_FILES_LAUNCH      4U /* descriptors surviving both fork and exec (Pclone) */
 BOOL process_files_init(PROCESS_FILES *,struct kproc *,SBYTE *standard);
 /* KPROC-owned accessors: no numeric PID/PD reincarnation grants authority. */
 PROCESS_FILES *kproc_files(PD *pd);

@@ -653,12 +653,25 @@ static LONG snapshot_prepare_body(KPROC_FILE_SNAPSHOT *snapshot,KPROC *target,UW
 {
     PROCESS_FILES *table=kproc_ref_files(target);
     WORD i,limit=policy==PROCESS_FILES_STANDARD?NUMSTD:NUMHANDLES;
-    UBYTE omit_flags = policy == PROCESS_FILES_EXEC ? GEMDOS_FD_CLOEXEC : GEMDOS_FD_CLOFORK;
+    UBYTE omit_flags;
     LONG error;
     if (!kproc_files_snapshot_validate(snapshot) || snapshot->prepared || snapshot->target || !table || target==snapshot->source ||
-        (policy!=PROCESS_FILES_STANDARD && policy!=PROCESS_FILES_ALL &&
-         policy!=PROCESS_FILES_EXEC) || table->retiring ||
+        table->retiring ||
         table->snapshot || table->operations || table->exhausted || !kproc_live_pd(target)) return EACCDN;
+    switch (policy) {
+    case PROCESS_FILES_STANDARD:
+    case PROCESS_FILES_ALL:
+        omit_flags = GEMDOS_FD_CLOFORK;
+        break;
+    case PROCESS_FILES_EXEC:
+        omit_flags = GEMDOS_FD_CLOEXEC;
+        break;
+    case PROCESS_FILES_LAUNCH:
+        omit_flags = GEMDOS_FD_CLOFORK | GEMDOS_FD_CLOEXEC;
+        break;
+    default:
+        return EACCDN;
+    }
     for (i=0;i<NUMHANDLES;i++) if (table->binding[i].state!=FILE_EMPTY && table->binding[i].handle>=NUMSTD)
         return EACCDN;
     snapshot->target=kproc_retain_live(target);if (!snapshot->target) return EACCDN;

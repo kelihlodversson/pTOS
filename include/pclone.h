@@ -30,7 +30,10 @@
  * Append struct ptos_clone_blocks after the full v1 prefix. On failure the
  * caller still owns both. Supported on m68k with private clone and mmap. */
 #define CLONE_MOVE_BLOCKS           (1U << 7)
-#define PTOS_CLONE_FLAG_MASK        (31U | CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS)
+/* With COPY_ALL_HANDLES, also omit FD_CLOEXEC bindings when taking the
+ * snapshot. FD_CLOFORK still applies. Used to launch a fresh image. */
+#define CLONE_CLOSE_ON_EXEC         (1U << 8)
+#define PTOS_CLONE_FLAG_MASK        (31U | CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS | CLONE_CLOSE_ON_EXEC)
 struct ptos_clone_blocks {
     uint32_t base, companion;
 };

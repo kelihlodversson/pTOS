@@ -171,6 +171,16 @@ int main(void)
     process_files_retire_image(run);
     CHECK(xclose(0) == E_OK && xclose(descriptor) == E_OK);
     run = &owner;
+    CHECK(process_files_fdflags(run, 0, TRUE, GEMDOS_FD_CLOEXEC) == E_OK);
+    duplicate = (WORD)xdup(descriptor);
+    CHECK(duplicate >= NUMSTD && duplicate != descriptor);
+    inherit_files(PROCESS_FILES_LAUNCH);
+    CHECK(process_files_resolve(&child_pd, 0, &backend, NULL) == EIHNDL);
+    CHECK(process_files_resolve(&child_pd, descriptor, &backend, NULL) == EIHNDL);
+    run = &child_pd;
+    CHECK(process_files_fdflags(run, duplicate, FALSE, 0) == 0 && xclose(duplicate) == E_OK);
+    run = &owner;
+    CHECK(xclose(duplicate) == E_OK);
     CHECK(process_files_fdflags(run, 0, TRUE, GEMDOS_FD_CLOFORK | GEMDOS_FD_CLOEXEC) == E_OK);
     inherit_files(PROCESS_FILES_STANDARD);
     CHECK(process_files_resolve(&child_pd, 0, &backend, NULL) == EIHNDL);

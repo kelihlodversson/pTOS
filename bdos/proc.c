@@ -1222,7 +1222,7 @@ LONG proc_create_clone_process(KPROC *source, UWORD resources, UWORD context, KP
     if (!result || *result || (resources & ~PROC_CLONE_RESOURCE_MASK)) return EINVAL;
 #if CONF_WITH_PROCESS_FILES
     /* Full descriptor snapshots belong to the publication transaction. */
-    if (resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS)) return EINVAL;
+    if (resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS | PROC_CLONE_CLOSE_ON_EXEC)) return EINVAL;
 #endif
     parent = kproc_live_pd(source);
     if (!parent) return EACCDN;
