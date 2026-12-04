@@ -182,8 +182,7 @@ if [ "${SHARED_VM_PEXEC:-0}" = 1 ]; then
             exit 2
         }
     done
-    make orthotos-boot-files
-    external/paratos/tests/orthotos/boot.sh "$PWD" obj/orthotos-root/BIN/ORTHOTOS.TOS obj/ldso/runtime/GEMSYS/LIB/M68K/LIBCMPT.SO
+    make orthotos-boot-test
 fi
 make $make_args test-dir
 

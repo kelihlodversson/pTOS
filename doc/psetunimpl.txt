@@ -56,7 +56,10 @@ replacement resets them at commit. A failed replacement retains them.
 The fixed-size slots are part of the existing process record.
 
 OrthoTOS owns registration, decoding the m68k trap arguments, and legacy
-Pexec dispatch. Its adapters can call ordinary C-ABI functions exported
-by libcmpt.so. The library itself requires no trap registration. Public
+Pexec dispatch. The PRG supplies arguments on its WORD-aligned user stack.
+OrthoTOS and its compatibility library use the same userspace C ABI.
+The default build links libcmpt.so. Building with ORTHOTOS_FASTCALL=ON
+links libcmptf.so and stages it under GEMSYS/LIB/M68K. Either pair can run
+on a kernel built with either convention. Public
 GEMDOS 0x4b enters the registered handler. Trusted kernel boot requests
 use the internal dispatcher. See doc/pexec-legacy-modes.txt.

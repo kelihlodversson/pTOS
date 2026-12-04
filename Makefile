@@ -1635,18 +1635,36 @@ ifeq ($(CONF_EXTERNAL_DESK),y)
 include desk/program.mk
 endif
 
-# Build OrthoTOS as a disk executable with the ordinary m68k userspace ABI.
-# The same installation layout is used by regression media and the ROM archives.
+# Choose the interpreter/library ABI independently of the kernel build.
+ORTHOTOS_FASTCALL ?= OFF
+ORTHOTOS_LIBDIR = obj/ldso/runtime/GEMSYS/LIB/M68K
+ifeq ($(ORTHOTOS_FASTCALL),ON)
+ORTHOTOS_CMPT_FILE = LIBCMPTF.SO
+else ifeq ($(ORTHOTOS_FASTCALL),OFF)
+ORTHOTOS_CMPT_FILE = LIBCMPT.SO
+else
+$(error ORTHOTOS_FASTCALL must be ON or OFF)
+endif
+
 ifeq ($(ARCH_M68K)$(CONF_WITH_BINFMT)$(CONF_WITH_ELF_SHARED),yyy)
 ORTHOTOS_SOURCE = external/paratos
 ORTHOTOS_BINDIR = obj/orthotos-root/BIN
 ORTHOTOS_IMAGE = $(ORTHOTOS_BINDIR)/ORTHOTOS.TOS
-ORTHOTOS_CMPT = $(LIBCMINI_BUILDDIR)/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so
-ORTHOTOS_LIBDIR = obj/ldso/runtime/GEMSYS/LIB/M68K
-ORTHOTOS_LIBS = $(ORTHOTOS_LIBDIR)/LIBCMPT.SO $(ORTHOTOS_LIBDIR)/LD.SO
+ORTHOTOS_CMPT_DIR = $(LIBCMINI_BUILDDIR)/cmpt/m68k-unknown-ptos-prgelf
+ifeq ($(ORTHOTOS_FASTCALL),ON)
+ORTHOTOS_MULTILIB := $(shell $(CC) -m68020 -mfastcall -print-multi-directory)
+ORTHOTOS_USER_LIBDIR = $(LIBCMINI_BUILDDIR)/$(ORTHOTOS_MULTILIB)
+ORTHOTOS_CMPT = $(ORTHOTOS_CMPT_DIR)/mfastcall/libcmptf.so
 $(ORTHOTOS_CMPT): FORCE $(LIBCMINI_STAMP)
+	+$(LIBCMINI_MAKE) MULTILIBDIRS=$(ORTHOTOS_MULTILIB) libcmptf.so \
+	  $(ORTHOTOS_USER_LIBDIR)/libc.a $(ORTHOTOS_USER_LIBDIR)/objs/elfcrt0.o
+else
+ORTHOTOS_CMPT = $(ORTHOTOS_CMPT_DIR)/libcmpt.so
+$(ORTHOTOS_CMPT): FORCE $(LIBCMINI_STAMP) $(LIBCMINI_LIB) $(LIBCMINI_OBJDIR)/elfcrt0.o
 	+$(LIBCMINI_MAKE) libcmpt.so
-$(ORTHOTOS_LIBDIR)/LIBCMPT.SO: $(ORTHOTOS_CMPT)
+endif
+ORTHOTOS_LIBS = $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE) $(ORTHOTOS_LIBDIR)/LD.SO
+$(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE): $(ORTHOTOS_CMPT)
 	@mkdir -p $(@D)
 	cp $< $@
 ORTHOTOS_INI = configs/m68k/PTOS.INI
@@ -1659,14 +1677,18 @@ $(ORTHOTOS_SOURCE)/CMakeLists.txt:
 $(ORTHOTOS_BINDIR): | obj
 	@mkdir -p $@
 
-$(ORTHOTOS_IMAGE): $(ORTHOTOS_CMPT) FORCE $(ORTHOTOS_SOURCE)/CMakeLists.txt $(LIBCMINI_LIB) $(LIBCMINI_OBJDIR)/elfcrt0.o | $(ORTHOTOS_BINDIR)
+$(ORTHOTOS_IMAGE): $(ORTHOTOS_CMPT) FORCE $(ORTHOTOS_SOURCE)/CMakeLists.txt | $(ORTHOTOS_BINDIR)
 	cmake -S $(ORTHOTOS_SOURCE) -B obj/orthotos-build \
 	  -DCMAKE_TOOLCHAIN_FILE=$(abspath $(ORTHOTOS_SOURCE)/cmake/ptos-m68k.cmake) \
 	  -DPTOS_KERNEL_DIR=$(CURDIR) -DPTOS_LIBC_BUILD_DIR=$(LIBCMINI_BUILDDIR) \
+	  -DORTHOTOS_FASTCALL=$(ORTHOTOS_FASTCALL) \
 	  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$(abspath $(ORTHOTOS_BINDIR))
 	+cmake --build obj/orthotos-build --target orthotos
 
-.PHONY: orthotos-boot-files
+.PHONY: orthotos-boot-files orthotos-boot-test
+orthotos-boot-test: orthotos-boot-files
+	$(ORTHOTOS_SOURCE)/tests/orthotos/boot.sh "$(CURDIR)" $(ORTHOTOS_IMAGE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE)
+
 orthotos-boot-files: $(ORTHOTOS_IMAGE) $(ORTHOTOS_INI) $(ORTHOTOS_LIBS)
 endif
 
