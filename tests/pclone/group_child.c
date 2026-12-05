@@ -23,6 +23,7 @@ int main(int argc, char **argv)
     int depth = role - '0';
     char tail[] = "\1" "0";
     char result[] = "C:\\GRET0.ON";
+    if (role == 'R') return 19;
     if (role == 'C') {
         while (!exists("C:\\CLOSEGO.ON")) (void)Syield();
         return 19;

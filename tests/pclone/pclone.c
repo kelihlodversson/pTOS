@@ -18,6 +18,7 @@
 #include "../../include/cuis_poll.h"
 #include "../../include/pexecve.h"
 #include "../../include/cuis_process_receipt.h"
+#include "../../include/process_fd_abi.h"
 #endif
 #if defined(TEST_WITH_EXEC_REPLACEMENT_TEST)
 #include "exec200_probe.h"
@@ -1345,6 +1346,58 @@ static void test_native_receipt_close(void)
     }
     native_test_end(session);
 }
+
+static struct {
+    long session, alias, child;
+    int start;
+} receipt_publisher;
+
+static void exit_receipt_publisher(void *argument)
+{
+    (void)argument;
+    if (receipt_publisher.start)
+        receipt_publisher.child = launch_observed_input_child(receipt_publisher.session, "R", &receipt_publisher.alias);
+    else
+        receipt_publisher.alias = native_cuis6(CUIS_STREAM_RECEIPT, receipt_publisher.session,
+                                               CUIS_RECEIPT_RESERVE_FD, CUIS_RECEIPT_OBSERVE, 0, 0, 0);
+}
+
+static void test_native_receipt_publisher_exit(void)
+{
+    CUIS_PROCESS_RECEIPT record = {0};
+    PROCESS_COMPLETION snapshot;
+    int32_t pid, tid, status;
+    long result, session;
+    int start;
+
+    session = native_cuis(CUIS_SESSION_START,0,0);
+    ptest_assert_msg(session >= 0, "open endpoint for publisher retirement");
+    if (session < 0) return;
+    receipt_publisher.session = session;
+    for (start = 0; start <= 1; start++) {
+        receipt_publisher.start = start;
+        receipt_publisher.alias = receipt_publisher.child = -1;
+        result = launch_entry(exit_receipt_publisher, CLONE_VM | CLONE_SAME_PROCESS,
+                              runnable_stacks[0], &pid, &tid);
+        ptest_assert_msg(result > 0, "start a non-anchor receipt publisher");
+        if (result <= 0) break;
+        ptest_assert_msg(join_tid(tid, &status) == 0 && !status && receipt_publisher.alias >= 0,
+                         "publisher retires before finishing its reservation");
+        ptest_assert_msg(Fcntl((short)receipt_publisher.alias, (long)(uintptr_t)&snapshot, PFD_INFO) < 0,
+                         "publisher retirement closes its exact alias");
+        if (start && receipt_publisher.child > 0) {
+            result = Pwaitpid((short)receipt_publisher.child, 0, 0);
+            ptest_assert_msg((result >> 16) == receipt_publisher.child && (result & 65535) == 19,
+                             "publisher retirement leaves the admitted child waitable");
+        }
+        result = native_cuis6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_NEXT_COMPLETION,
+                              (uintptr_t)&record, sizeof(record), 0, 0);
+        ptest_assert_msg(start ? result == 1 && receipt_publisher.child > 0 &&
+                         record.completion.pid == receipt_publisher.child && record.completion.status == 19 : result == 0,
+                         "publisher retirement discards a vacant slot and preserves a bound completion");
+    }
+    native_test_end(session);
+}
 #endif
 
 static long wait_for_input_child(long session)
@@ -2379,6 +2432,7 @@ static void test_runnable(void)
     test_native_streams();
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
     test_native_receipt_close();
+    test_native_receipt_publisher_exit();
 #endif
     test_native_resume();
 #endif

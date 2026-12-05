@@ -101,8 +101,13 @@ static BOOL flush(LONG session, BOOL block, AESGLOBAL *global)
     if (result == 16) { retained->pending = FALSE; return TRUE; }
     /* A selected accessory may exit while its queue is full. Its session
      * handle is never recycled; discard instead of opening a replacement. */
-    if (retained->message[0] == AC_OPEN && result == EACCDN &&
-        cuis_call6(CUIS_PEER_QUERY,session,retained->recipient,CUIS_PEER_STATE,0,0,0) < 0) { retained->pending = FALSE; return TRUE; }
+    if (retained->message[0] == AC_OPEN && result == EACCDN) {
+        CUIS_PEER_STATE target;
+        if (cuis_call6(CUIS_PEER_QUERY,session,retained->recipient,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&target,0,0) == EFILNF) {
+            retained->pending = FALSE;
+            return TRUE;
+        }
+    }
     return result == EAGAIN;
 }
 static BOOL refresh(AESGLOBAL *global)

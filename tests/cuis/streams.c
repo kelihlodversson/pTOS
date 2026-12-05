@@ -13,7 +13,7 @@ static int stream_checks(void)
     CHECK(cuis_directory_service(CUIS_SESSION_LABEL, b, 0x10000, 8) == E_OK);
     CHECK(cuis_directory_service(CUIS_LABEL_FIND, 0x10000, 8, 0) == b);
     run = &first;
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,a,b,CUIS_PEER_IDENTITY,0x20000,sizeof(CUIS_PEER_IDENTITY_DATA)) == sizeof(CUIS_PEER_IDENTITY_DATA));
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,a,b,CUIS_PEER_BY_ENDPOINT,0x20000,0) == E_OK);
     CHECK(cuis_directory_service(CUIS_SESSION_LABEL, a, 0x10000, 8) == E_OK);
     CHECK(cuis_directory_service(CUIS_LABEL_FIND, 0x10000, 8, 0) == a); /* Oldest duplicate. */
     CHECK(cuis_directory_service(CUIS_SESSION_LABEL, a, 0, 0) == E_OK);
@@ -65,7 +65,7 @@ static int stream_checks(void)
     before = frees; stream_kill_peer = TRUE; input_sleeps = 0; stream_change_after = 1;
     CHECK(SW(b, 0x10000, 16, 1) == EACCDN && frees > before);
     stream_kill_peer = FALSE;
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,a,b,CUIS_PEER_STATE,0,0) == EFILNF);
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,a,b,CUIS_PEER_BY_ENDPOINT,0x20000,0) == EFILNF);
     memcpy(stream_input, "GEMTEST ", 8);
     CHECK(cuis_directory_service(CUIS_LABEL_FIND, 0x10000, 8, 0) == EFILNF);
     run = &second; b = cuis_service(CUIS_SESSION_START, 0); sender_b = find_handle(b)->aes_id; run = &first;

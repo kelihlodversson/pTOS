@@ -191,15 +191,16 @@ WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command
     LONG session = aes_application_session(global), token, peer, after, tag, result;
     WORD data[CUIS_BATCH_BYTES/2];
     ULONG slot, used;
+    CUIS_PEER_STATE target;
     BOOL acc;
     if (session < 0) return 0;
     state = &aes_app_context(global)->lifecycle;
     if (mode == SWM_REZCHANGE) return 0; /* x32 has no live mode-switch backend. */
     if (mode == SWM_NEWMSG) {
         if ((UWORD)flags & ~NM_APTERM) return 0;
-        tag = cuis_call6(CUIS_PEER_QUERY,session,session,CUIS_PEER_TAG,0,0,0);
-        if (tag < 0) return 0;
-        tag = (tag & 255) | ((LONG)flags << 8);
+        if (cuis_call6(CUIS_PEER_QUERY,session,session,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&target,0,0) != E_OK)
+            return 0;
+        tag = (target.tag & 255) | ((LONG)flags << 8);
         if (cuis_call6(CUIS_SESSION_TAG,session,tag,0,0,0,0) != E_OK) return 0;
         state->capabilities = flags; return 1;
     }
@@ -225,9 +226,11 @@ WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command
         if (peer < 0) goto failed;
         after = peer;
         if (peer == session) continue;
-        tag = cuis_call6(CUIS_PEER_QUERY,session,peer,CUIS_PEER_TAG,0,0,0);
-        if (tag == EFILNF) continue;
-        if (tag < 0 || ((tag & 255) != APP_APPLICATION && (tag & 255) != APP_ACCESSORY)) goto failed;
+        result = cuis_call6(CUIS_PEER_QUERY,session,peer,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&target,0,0);
+        if (result == EFILNF) continue;
+        if (result != E_OK) goto failed;
+        tag = target.tag;
+        if ((tag & 255) != APP_APPLICATION && (tag & 255) != APP_ACCESSORY) goto failed;
         acc = (tag & 255) == APP_ACCESSORY;
         if ((!acc || action == SD_COMPLETE) && !(tag & (NM_APTERM << 8))) goto failed;
         memset(data,0,sizeof(data)); used = 0;

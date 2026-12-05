@@ -351,27 +351,20 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return shared_process_peer && b < SIBLING_HANDLE ? SIBLING_HANDLE : EFILNF;
     }
     if (fn == CUIS_PEER_QUERY) {
+        CUIS_PEER_STATE *state = (CUIS_PEER_STATE *)(uintptr_t)d;
         peer_queries++;
-        if (c == CUIS_PEER_HANDLE) {
-            if (b == client_id) return handle;
-            return shared_process_peer && b == 41 ? SIBLING_HANDLE : EFILNF;
+        if (c == CUIS_PEER_BY_ID) {
+            if (b == client_id) b = handle;
+            else if (shared_process_peer && b == 41) b = SIBLING_HANDLE;
+            else return EFILNF;
         }
         if (c == CUIS_PEER_BACKGROUND) return EFILNF;
-        if (c == CUIS_PEER_ACTIVE) return active_peer;
+        if (c == CUIS_PEER_ACTIVE) b = active_peer;
         if (b != (UQUAD)handle && !(shared_process_peer && b == SIBLING_HANDLE)) return EFILNF;
-        if (c == CUIS_PEER_IDENTITY) {
-            CUIS_PEER_IDENTITY_DATA identity;
-            identity.client_id = b == SIBLING_HANDLE ? 41 : client_id;
-            identity.process_low = 123; identity.process_high = 5; identity.reserved = 0;
-            if (e != sizeof(identity)) return EINVAL;
-            __builtin_memcpy((void *)(uintptr_t)d,&identity,sizeof(identity)); return sizeof(identity);
-        }
-        if (c == CUIS_PEER_TAG) return published_tag;
-        if (c == CUIS_PEER_LABEL) {
-            if (e < 8) return ERANGE;
-            __builtin_memcpy((void *)(uintptr_t)d,b == SIBLING_HANDLE ? "SIBLING " : published_label,8); return 8;
-        }
-        return (LONG)peer_state_flags;
+        *state = (CUIS_PEER_STATE){ .endpoint = b, .client_id = b == SIBLING_HANDLE ? 41 : client_id,
+            .process_low = 123, .process_high = 5, .tag = published_tag, .state = peer_state_flags, .label_length = 8 };
+        __builtin_memcpy(state->label,b == SIBLING_HANDLE ? "SIBLING " : published_label,8);
+        return E_OK;
     }
     if (fn == CUIS_ENTRY_PUBLISH) {
         if (b >= 6 || c || !e || e > CUIS_ENTRY_BYTES) return EINVAL;

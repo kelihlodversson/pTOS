@@ -65,7 +65,12 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         }
         return c;
     }
-    if (fn == CUIS_PEER_QUERY) return tag;
+    if (fn == CUIS_PEER_QUERY) {
+        CUIS_PEER_STATE *state = (CUIS_PEER_STATE *)(uintptr_t)d;
+        if (tag < 0) return tag;
+        state->tag = tag;
+        return E_OK;
+    }
     if (fn == CUIS_SESSION_TAG) { tag = (LONG)b; return E_OK; }
     if (fn == CUIS_ENTRY_OWNER) return b < 2 ? 42 : EFILNF;
     if (batch == CUIS_BATCH_QUERY) {

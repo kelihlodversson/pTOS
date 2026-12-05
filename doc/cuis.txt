@@ -3095,35 +3095,28 @@ AES_SHELL and the combined shutdown/resolution capability remain unadvertised.
 Native metadata calls use flat arguments after the CUIS opcode:
 
   75 PEER_NEXT: session, after -> next live handle; -1 starts, EFILNF ends
-  76 PEER_QUERY: session, peer, field, address, capacity -> scalar or byte count
+  76 PEER_QUERY: session, key, lookup, state*, zero -> E_OK or error
   77 SESSION_TAG: session, opaque nonnegative 31-bit tag -> E_OK
   78 PEER_RAISE: session, peer -> E_OK
 
-PEER_QUERY LABEL copies up to 32 opaque bytes without adding a terminator;
-TAG returns the tag, STATE returns HAS_SURFACE/HAS_BACKGROUND flags. BACKGROUND
-and ACTIVE return those peers' handles and require peer/address/capacity zero.
-IDENTITY (field 5) copies exactly 16 bytes of CUIS_PEER_IDENTITY_DATA:
-client_id, process_low, process_high, reserved=0. The positive short client ID
-belongs to the GUI endpoint; the non-recycled PROCESS number is generic KPROC
-identity, not a PID/TID or pointer. The client retains KPROC identity until
-final reclamation, without extending live PD/resources. This reference also
-reserves its PROCESS PID, so retirement must release it promptly after the
-last operation lease ends. The descriptor is
-snapshotted under the GUI lock before copyout, so no peer pointer survives
-user access. Several client descriptors may share one PROCESS number.
-HANDLE (field 6) takes a positive short AES ID in peer and returns its live
-opaque endpoint in one bounded scan. Address/capacity must be zero. This is
-routing lookup, not ownership acquisition or PID conversion; normal appl_write
-and APC_TOP need one query, without enumerating every endpoint.
-Wrong descriptor size is EINVAL; stale endpoint is EFILNF; failed copyout is
-EIMBA with no consumption. Private slots 28 and 29 are retired (EINVFN).
-The existing caller binding is not a promise of one client per PID; future
-THREAD/client bindings remain #896/#915 work.
-LABEL requires enough buffer space. The library publishes eight-byte labels
-and stores its GEM type and NM_APTERM consent in the opaque tag. Native code
-does not interpret the tag or impose GEM naming/type policy. Raising rejects
-conflicting grabs, pointer captures, console ownership and foreign rendering
-locks rather than breaking a live GUI interaction.
+PEER_QUERY returns one 60-byte CUIS_PEER_STATE at a four-byte aligned address.
+An owning endpoint can look up an opaque handle (lookup 0), positive short
+client ID (1), the current background endpoint (2) or the active endpoint
+(3). Background and active lookups use key zero. The record includes the live
+endpoint, client ID, owning PROCESS number in two 32-bit words, opaque tag,
+surface/background state, byte count and up to 32 label bytes. Label bytes are
+zero-padded. The background-front bit reports whether the returned endpoint
+owned the background in the same snapshot.
+
+Several client IDs may share one PROCESS number. The kernel captures the
+record under the GUI lock and releases the lock before checked copyout.
+Stale endpoints return EFILNF and failed copyout returns EIMBA. Discovery
+works while another client owns the display. Lookup confers no ownership
+and does not retain a peer. Slots 28 and 29 remain unavailable.
+
+The library publishes eight-byte labels and stores GEM type and NM_APTERM
+consent in the opaque tag. Raising rejects conflicting grabs, pointer
+captures, console ownership and foreign rendering locks.
 
 
 Shutdown lifecycle (#865)

@@ -2203,13 +2203,14 @@ LONG cuis_directory_service(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 /* Enumeration uses non-recycled session handles instead of mutable list
  * offsets. Snapshot opaque labels before copyout, which can schedule or
  * terminate a client. No peer pointer survives a user copy. */
-LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD handle, UQUAD field, UQUAD address, UQUAD bytes)
+LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD handle, UQUAD key, UQUAD address, UQUAD reserved)
 {
     CUIS_CLIENT *client, *peer, *selected = NULL;
-    UBYTE label[CUIS_LABEL_MAX];
+    CUIS_PEER_STATE state = {0};
     UQUAD flags;
     LONG result = EFILNF;
-    if (session > 0x7fffffffULL) return EINVAL;
+    if (session > 0x7fffffffULL || reserved ||
+        (function != CUIS_PEER_QUERY && (key || address))) return EINVAL;
     flags = cuis_input_lock();
     client = owned_client(session);
     if (!client) { cuis_input_unlock(flags); return EACCDN; }
@@ -2247,49 +2248,39 @@ LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD handle, UQUAD field,
             cancel_background_controls(); route_pointer(0); damage_windows();
             result = E_OK;
         }
-    } else if (function != CUIS_PEER_QUERY) result = EINVFN;
-    else if (field > CUIS_PEER_HANDLE || handle > 0x7fffffffULL || bytes > CUIS_LABEL_MAX) result = EINVAL;
-    else if (field == CUIS_PEER_HANDLE) {
-        if (!handle || handle>32767 || address || bytes) result=EINVAL;
-        else {
-            for (peer=clients; peer; peer=peer->next)
-                if (peer->aes_id==handle) { result=(LONG)peer->handle; break; }
-        }
-    } else if (field == CUIS_PEER_BACKGROUND || field == CUIS_PEER_ACTIVE) {
-        if (handle || address || bytes) result = EINVAL;
-        else {
-            selected = field == CUIS_PEER_BACKGROUND ? background_front : console_owner ? NULL :
-                focus_window ? focus_window->client : windowless_focus ? windowless_focus :
-                background_front ? background_front : surface_owner;
-            if (selected) result = (LONG)selected->handle;
-        }
-    } else if ((peer = find_handle(handle)) != NULL) {
-        if (field == CUIS_PEER_LABEL) {
-            if (bytes < peer->label_length) result = ERANGE;
-            else {
-                result = (LONG)peer->label_length;
-                if (result) memcpy(label,peer->label,(ULONG)result);
+    } else if (function == CUIS_PEER_QUERY) {
+        if (key > CUIS_PEER_ACTIVE || handle > 0x7fffffffULL || !address || (address & 3) ||
+            address > 0x100000000ULL - sizeof(state) || (key == CUIS_PEER_BY_ID && (!handle || handle > 32767)) ||
+            (key >= CUIS_PEER_BACKGROUND && handle)) {
+            result = EINVAL;
+        } else {
+            if (key == CUIS_PEER_BY_ENDPOINT) selected = find_handle(handle);
+            else if (key == CUIS_PEER_BY_ID) {
+                for (peer = clients; peer; peer = peer->next)
+                    if (peer->aes_id == handle) { selected = peer; break; }
+            } else if (key == CUIS_PEER_BACKGROUND) selected = background_front;
+            else if (!console_owner)
+                selected = focus_window ? focus_window->client : windowless_focus ? windowless_focus :
+                           background_front ? background_front : surface_owner;
+            if (selected) {
+                UQUAD number = kproc_ref_number(selected->process);
+                state.endpoint = selected->handle;
+                state.client_id = selected->aes_id;
+                state.process_low = (ULONG)number;
+                state.process_high = (ULONG)(number >> 32);
+                state.tag = selected->tag;
+                state.state = (selected->surface_height ? CUIS_PEER_HAS_SURFACE : 0) |
+                              (selected->background_registered ? CUIS_PEER_HAS_BACKGROUND : 0) |
+                              (selected == background_front ? CUIS_PEER_BACKGROUND_FRONT : 0);
+                state.label_length = selected->label_length;
+                memcpy(state.label, selected->label, state.label_length);
+                result = E_OK;
             }
-        } else if (field == CUIS_PEER_IDENTITY) {
-            if (bytes != sizeof(CUIS_PEER_IDENTITY_DATA)) result = EINVAL;
-            else {
-                CUIS_PEER_IDENTITY_DATA identity;
-                UQUAD number = kproc_ref_number(peer->process);
-                identity.client_id = peer->aes_id;
-                identity.process_low = (ULONG)number;
-                identity.process_high = (ULONG)(number >> 32);
-                identity.reserved = 0;
-                memcpy(label, &identity, sizeof(identity));
-                result = sizeof(identity);
-            }
-        } else if (address || bytes) result = EINVAL;
-        else if (field == CUIS_PEER_TAG) result = (LONG)peer->tag;
-        else result = (peer->surface_height ? CUIS_PEER_HAS_SURFACE : 0) |
-                      (peer->background_registered ? CUIS_PEER_HAS_BACKGROUND : 0);
-    }
+        }
+    } else result = EINVFN;
     cuis_input_unlock(flags);
-    if (function == CUIS_PEER_QUERY && (field == CUIS_PEER_LABEL || field == CUIS_PEER_IDENTITY) && result > 0 &&
-        !kproc_copy_to_user(address,label,(ULONG)result)) return EIMBA;
+    if (function == CUIS_PEER_QUERY && result == E_OK)
+        result = kproc_copy_to_user_checked(address, &state, sizeof(state));
     return result;
 }
 

@@ -99,28 +99,22 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_BATCH_REPLY 3UL
 #define CUIS_BATCH_DRAINED 4UL
 #define CUIS_READY_BATCH 4096UL
-#define CUIS_PEER_LABEL 0UL
-#define CUIS_PEER_TAG 1UL
-#define CUIS_PEER_STATE 2UL
-#define CUIS_PEER_BACKGROUND 3UL
-#define CUIS_PEER_ACTIVE 4UL
-#define CUIS_PEER_IDENTITY 5UL
-#define CUIS_PEER_HANDLE 6UL /* QUERY: short AES ID -> opaque endpoint, no copyout. */
-/* GUI client identity and opaque owning PROCESS number are distinct. Multiple
- * clients may name one PROCESS. This descriptor contains no PID or TID. */
+#define CUIS_PEER_BY_ENDPOINT 0UL
+#define CUIS_PEER_BY_ID 1UL
+#define CUIS_PEER_BACKGROUND 2UL
+#define CUIS_PEER_ACTIVE 3UL
+#define CUIS_LABEL_MAX 32UL
+/* PEER_QUERY copies one record. Client and owning PROCESS identities are distinct. */
 typedef struct {
-    ULONG client_id;
-    ULONG process_low, process_high;
-    ULONG reserved;
-} __attribute__((aligned(4))) CUIS_PEER_IDENTITY_DATA;
-typedef char CUIS_PEER_IDENTITY_LAYOUT[
-    sizeof(CUIS_PEER_IDENTITY_DATA) == 16 && __alignof__(CUIS_PEER_IDENTITY_DATA) == 4 &&
-    offsetof(CUIS_PEER_IDENTITY_DATA,client_id) == 0 &&
-    offsetof(CUIS_PEER_IDENTITY_DATA,process_low) == 4 &&
-    offsetof(CUIS_PEER_IDENTITY_DATA,process_high) == 8 &&
-    offsetof(CUIS_PEER_IDENTITY_DATA,reserved) == 12 ? 1 : -1];
+    ULONG endpoint, client_id, process_low, process_high;
+    ULONG tag, state, label_length;
+    char label[CUIS_LABEL_MAX];
+} __attribute__((aligned(4))) CUIS_PEER_STATE;
+typedef char CUIS_PEER_STATE_LAYOUT[sizeof(CUIS_PEER_STATE) == 60 &&
+    offsetof(CUIS_PEER_STATE,label) == 28 ? 1 : -1];
 #define CUIS_PEER_HAS_SURFACE 1UL
 #define CUIS_PEER_HAS_BACKGROUND 2UL
+#define CUIS_PEER_BACKGROUND_FRONT 4UL
 /* Session-owned opaque directory entries, independent of GEM policy. */
 #define CUIS_ENTRY_LIMIT 64UL
 #define CUIS_ENTRY_BYTES 128UL
@@ -150,7 +144,6 @@ typedef char CUIS_PEER_IDENTITY_LAYOUT[
 #define CUIS_NOTICE_ACTIVATE 2UL
 #define CUIS_READY_STREAM 1UL
 #define CUIS_READY_TIMER 2UL
-#define CUIS_LABEL_MAX 32UL
 #define CUIS_STREAM_MAX 32767UL
 #define CUIS_EVENT_CONTROL 16UL
 #define CUIS_EVENT_KEY 1UL

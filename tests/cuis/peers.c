@@ -3,6 +3,7 @@ static int peer_checks(void)
 {
     LONG first_handle, second_handle, replacement;
     CUIS_RECT before, during;
+    CUIS_PEER_STATE state;
     LONG first_window, second_window, other_window;
     run = &first; first_handle = cuis_service(CUIS_SESSION_START,0);
     run = &second; second_handle = cuis_service(CUIS_SESSION_START,0);
@@ -13,16 +14,14 @@ static int peer_checks(void)
     CHECK(cuis_peer_service(CUIS_PEER_NEXT,second_handle,0x100000000ULL,0,0,0) == EINVAL);
     CHECK(cuis_peer_service(CUIS_SESSION_TAG,second_handle,0x80000000ULL,0,0,0) == EINVAL);
     CHECK(cuis_peer_service(CUIS_SESSION_TAG,second_handle,0x1234,0,0,0) == E_OK);
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,second_handle,second_handle,CUIS_PEER_TAG,0,0) == 0x1234);
     memcpy(stream_input,"SECOND  ",8);
     CHECK(cuis_directory_service(CUIS_SESSION_LABEL,second_handle,0x10000,8) == E_OK);
     run = &first;
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_LABEL,0x20000,7) == ERANGE);
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_LABEL,0x20000,32) == 8);
-    CHECK(!memcmp(stream_output,"SECOND  ",8));
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_TAG,0,0) == 0x1234);
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_STATE,0,0) == 0);
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,0,CUIS_PEER_BACKGROUND,0,0) == EFILNF);
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_BY_ENDPOINT,0x20001,0) == EINVAL);
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_BY_ENDPOINT,0x20000,0) == E_OK);
+    memcpy(&state,stream_output,sizeof(state));
+    CHECK(state.label_length == 8 && !memcmp(state.label,"SECOND  ",8) && state.tag == 0x1234 && !state.state);
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,0,CUIS_PEER_BACKGROUND,0x20000,0) == EFILNF);
     first_window = cuis_window_service(CUIS_WINDOW_CREATE,0,0,30,30,0);
     CHECK(first_window >= 0 && cuis_window_service(CUIS_WINDOW_SHOW,first_window,0,0,0,0) == E_OK);
     run = &second;
@@ -35,7 +34,9 @@ static int peer_checks(void)
     CHECK(cuis_peer_service(CUIS_PEER_RAISE,first_handle,second_handle,0,0,0) == E_OK);
     CHECK(window_front->handle == (ULONG)other_window && window_front->znext->handle == (ULONG)second_window);
     CHECK(window_front->znext->znext->handle == (ULONG)first_window && focus_window == window_front);
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,0,CUIS_PEER_ACTIVE,0,0) == second_handle);
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,0,CUIS_PEER_ACTIVE,0x20000,0) == E_OK);
+    memcpy(&state,stream_output,sizeof(state));
+    CHECK(state.endpoint == (ULONG)second_handle);
     CHECK(cuis_window_service(CUIS_WINDOW_HIDE,first_window,0,0,0,0) == E_OK);
     CHECK(cuis_peer_service(CUIS_PEER_RAISE,first_handle,first_handle,0,0,0) == E_OK);
     CHECK(!focus_window && windowless_focus && windowless_focus->handle == (ULONG)first_handle);
@@ -45,9 +46,10 @@ static int peer_checks(void)
     CHECK(cuis_background(first_handle,1) == E_OK);
     CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,first_handle,20) == E_OK);
     CHECK(cuis_display_lock(first_handle,0,0) == E_OK);
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,first_handle,CUIS_PEER_STATE,0,0) ==
-          (CUIS_PEER_HAS_SURFACE|CUIS_PEER_HAS_BACKGROUND));
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,0,CUIS_PEER_BACKGROUND,0,0) == first_handle);
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,0,CUIS_PEER_BACKGROUND,0x20000,0) == E_OK);
+    memcpy(&state,stream_output,sizeof(state));
+    CHECK(state.endpoint == (ULONG)first_handle && state.state ==
+          (CUIS_PEER_HAS_SURFACE|CUIS_PEER_HAS_BACKGROUND|CUIS_PEER_BACKGROUND_FRONT));
     /* A caller may own the display while activating a windowless menu client.
      * Releasing that lock must not put the desktop menu over the client's keys. */
     run = &second;
@@ -74,13 +76,13 @@ static int peer_checks(void)
     CHECK(!check_key(second_handle,0x300062));
     run = &first;
     region_exit_on_output = TRUE;
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_LABEL,0x20000,32) == EIMBA);
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_BY_ENDPOINT,0x20000,0) == EIMBA);
     CHECK(!*find_owner(&first));
     replacement = cuis_service(CUIS_SESSION_START,0);
     CHECK(replacement > second_handle);
     CHECK(cuis_peer_service(CUIS_PEER_NEXT,replacement,first_handle,0,0,0) == second_handle);
     cuis_process_exit(&second);
-    CHECK(cuis_peer_service(CUIS_PEER_QUERY,replacement,second_handle,CUIS_PEER_LABEL,0x20000,32) == EFILNF);
+    CHECK(cuis_peer_service(CUIS_PEER_QUERY,replacement,second_handle,CUIS_PEER_BY_ENDPOINT,0x20000,0) == EFILNF);
     CHECK(cuis_peer_service(CUIS_PEER_NEXT,replacement,second_handle,0,0,0) == replacement);
     cuis_process_exit(&first);
     CHECK(!cuis_session_count() && allocations == frees && input_irqs);

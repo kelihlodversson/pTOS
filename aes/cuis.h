@@ -37,7 +37,7 @@ void cuis_mouse_packet(SBYTE *packet);
 LONG cuis_control_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD changed);
 LONG cuis_directory_service(ULONG function, UQUAD a, UQUAD b, UQUAD c);
 LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD peer, UQUAD address, UQUAD bytes);
-LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD peer, UQUAD field, UQUAD address, UQUAD bytes);
+LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD peer, UQUAD key, UQUAD address, UQUAD reserved);
 LONG cuis_endpoint_barrier(UQUAD session, UQUAD action, UQUAD token);
 LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
 LONG cuis_stream_service(ULONG function, UQUAD handle, UQUAD buffer, UQUAD length,

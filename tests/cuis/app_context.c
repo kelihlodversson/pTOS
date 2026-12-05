@@ -85,19 +85,13 @@ LONG cuis_call6(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQU
         return EFILNF;
     }
     if (function == CUIS_PEER_QUERY) {
-        if (c == CUIS_PEER_BACKGROUND) return EFILNF;
-        if (c == CUIS_PEER_TAG) return APP_APPLICATION;
-        if (c == CUIS_PEER_IDENTITY) {
-            CUIS_PEER_IDENTITY_DATA *identity = (CUIS_PEER_IDENTITY_DATA *)(uintptr_t)d;
-            if (b < 100 || b >= (UQUAD)next_session || !live[b-100]) return EFILNF;
-            identity->client_id = (ULONG)model_client((LONG)b);
-            identity->process_low = MODEL_PROCESS_LOW; identity->process_high = MODEL_PROCESS_HIGH;
-            identity->reserved = 0;
-            return sizeof(*identity);
-        }
-        if (c == CUIS_PEER_LABEL) {
-            __builtin_memcpy((void *)(uintptr_t)d,"TESTAPP ",8); return 8;
-        }
+        CUIS_PEER_STATE *state = (CUIS_PEER_STATE *)(uintptr_t)d;
+        if (c != CUIS_PEER_BY_ENDPOINT || b < 100 || b >= (UQUAD)next_session || !live[b-100]) return EFILNF;
+        *state = (CUIS_PEER_STATE){ .endpoint = b, .client_id = model_client((LONG)b),
+            .process_low = MODEL_PROCESS_LOW, .process_high = MODEL_PROCESS_HIGH,
+            .tag = APP_APPLICATION, .label_length = 8 };
+        __builtin_memcpy(state->label,"TESTAPP ",8);
+        return E_OK;
     }
     return EINVFN;
 }

@@ -14,6 +14,7 @@ below. The implementation status describes the combined draft.
 | Native GEM/AES `mt_*` exports | 93 | 93 |
 | Window creation and initial frame operations | 6 | 1 |
 | Display metrics and stack queries | 6 | 1 |
+| Peer query operations | 7 | 4 |
 | GUI-owned loader operations | 1 | 0 |
 
 CREATE takes signed 32-bit origin and extent arguments, plus an optional
@@ -23,7 +24,11 @@ The five former frame and ID selectors are removed. DISPLAY_INFO combines the
 four prior display views and the two stack positions into one 32-byte copy.
 WINDOW_INFO still looks up a public window ID and now uses one 16-byte
 copyout. Both snapshots require a registered PROCESS, capture under the input
-lock and copy after releasing it. See `include/cuis.h` and `cuis.txt`.
+lock and copy after releasing it. PEER_QUERY uses the same capture and copy
+pattern for a 60-byte metadata record. It has four lookup keys and a common
+result containing the endpoint, client ID, PROCESS number, tag, label and
+surface state. GEM application search gets its fields from that one snapshot.
+See `include/cuis.h` and `cuis.txt`.
 
 Pfork snapshots the active address space from any eligible native user THREAD.
 Pexecve owns immediate and deferred launch. A vacant Pfdopen descriptor binds

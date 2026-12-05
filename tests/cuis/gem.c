@@ -265,7 +265,7 @@ static int two_client_identity(short *idp, LONG pid)
     short id=*idp;
     LONG primary, extra, peer, after, sender, seen=0;
     PROCESS_IDENTITY process={0,0,0,0}, again={0,0,0,0};
-    CUIS_PEER_IDENTITY_DATA a,b;
+    CUIS_PEER_STATE a,b;
     WORD data[8]={700,32766,0,123,456,0,0,0}, out[8];
     static const char label[8]={'S','E','C','O','N','D',' ',' '};
     short type,found,mode=APP_FIRST; char name[9]; int visits=0;
@@ -277,8 +277,8 @@ static int two_client_identity(short *idp, LONG pid)
         if (status) return status;
     }
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&process,sizeof(process),0)==0 && process.pid==pid);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,primary,CUIS_PEER_IDENTITY,(uintptr_t)&a,16,0)==16);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,extra,extra,CUIS_PEER_IDENTITY,(uintptr_t)&b,16,0)==16);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,primary,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&a,0,0)==E_OK);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,extra,extra,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&b,0,0)==E_OK);
     GEM_TEST_CHECK(a.client_id==(ULONG)id && b.client_id!=a.client_id &&
                    a.process_low==b.process_low && a.process_high==b.process_high &&
                    a.process_low==process.number_low && a.process_high==process.number_high);
@@ -312,7 +312,7 @@ static int two_client_identity(short *idp, LONG pid)
         GEM_TEST_CHECK(PROC(0x3e,fd,0,0,0) == 0);
         GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,primary,0,0,0,0,0) == 0);
     }
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,extra,CUIS_PEER_IDENTITY,(uintptr_t)&b,16,0)==EFILNF);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,extra,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&b,0,0)==EFILNF);
     GEM_TEST_CHECK(appl_find("SECOND")==-1);
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&again,sizeof(again),0)==0 &&
                    again.pid==process.pid && again.number_low==process.number_low && again.number_high==process.number_high);
