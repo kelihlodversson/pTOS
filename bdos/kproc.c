@@ -5106,14 +5106,16 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     LONG rc;
     BOOL exact = (flags & MAP_FIXED_NOREPLACE) != 0;
     KASPACE_SCOPE *selected;
-    UQUAD allowed = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
+    BOOL shared = (flags & MAP_SHARED) != 0;
+    UQUAD allowed = MAP_SHARED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
 
     if (!kproc || !kproc->aspace || !kproc->allocation_scope || !mapping_owner_live(kproc))
         return EACCDN;
-    /* Private anonymous or file-backed reservations; never MAP_SHARED. */
-    if ((flags & ~allowed) ||
-        !(flags & MAP_PRIVATE))
+    if ((flags & ~allowed) || shared == ((flags & MAP_PRIVATE) != 0) ||
+        (shared && (flags & MAP_ANONYMOUS)))
         return EOPNOTSUPP;
+    if (shared && (offset & (USER_PAGE_SIZE - 1))) return EINVAL;
+    if (shared && (protection & PROT_EXEC)) return EACCDN;
     selected=kproc->allocation_scope;
     if (!selected) return EACCDN;
     if ((flags & MAP_ANONYMOUS) ? offset != 0 : offset > INT32_MAX)
@@ -5149,7 +5151,8 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     region->backing = NULL; region->offset = 0;
     if (!(flags & MAP_ANONYMOUS)) {
         if (fd >= NUMHANDLES) { kfree(region); return EIHNDL; }
-        rc = fileback_get((LONG)fd, &region->backing);
+        rc = shared ? fileback_get_shared((LONG)fd,(prot & ASPACE_PROT_WRITE) != 0,&region->backing) :
+                      fileback_get((LONG)fd,&region->backing);
         if (rc) { kfree(region); return rc; }
         /* Each virtual page must start at a readable byte. The last page
          * can extend beyond EOF, where fileback_read supplies zeroes. */
@@ -5546,6 +5549,10 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
             continue;
         if (region->address > at)
             return EIMBA;
+        if (fileback_is_shared(region->backing) &&
+            ((prot & ASPACE_PROT_EXEC) ||
+             ((prot & ASPACE_PROT_WRITE) && !fileback_shared_writable(region->backing))))
+            return EACCDN;
         if (!first)
             first = region;
         last = region;

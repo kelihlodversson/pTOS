@@ -141,7 +141,8 @@ void *kalloc(ULONG size)
         s = new_slab(cls);
         if (!s)
             return NULL;
-        s->next = NULL;
+        /* Physical reclaim can put another slab on this list. */
+        s->next = partial[cls];
         partial[cls] = s;
     }
 

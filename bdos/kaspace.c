@@ -1960,13 +1960,90 @@ BOOL kaspace_mmap_protection(KASPACE *space, UQUAD address, UWORD *protection)
     return TRUE;
 }
 
+BOOL kaspace_file_revoke(const void *identity, ULONG from, ULONG to,
+                         BUFFER_SHARED_PAGE *page, const ASPACE *except, VADDR at)
+{
+    unsigned pass;
+
+    if (page && page->physical == BUFFER_PAGE_NONE) return TRUE;
+    if (page && page->pins) return FALSE;
+    /* The VM and resident providers run on one CPU without switching during
+     * this walk. Validate every alias before changing any translation. */
+    for (pass = 0; pass < 2; pass++) {
+        KASPACE *space;
+        ULONG observed = 0;
+
+        for (space = spaces; space; space = space->next) {
+            MMAP_REGION *region;
+
+            for (region = space->mmap.regions; region; region = region->next) {
+                ULONG low, high;
+                VADDR va, end;
+
+                if (!fileback_matches(region->backing,identity) ||
+                    (page && !fileback_is_shared(region->backing)))
+                    continue;
+                low = from > region->offset ? from : region->offset;
+                high = to < region->offset + region->length ? to : region->offset + region->length;
+                if (low >= high) continue;
+                va = region->address + ((low - region->offset) & ~(ULONG)(USER_PAGE_SIZE - 1));
+                end = region->address + high - region->offset;
+                for (; va < end; va += USER_PAGE_SIZE) {
+                    PADDR physical;
+
+                    if ((space->backend == except && va == at) ||
+                        !aspace_translate(space->backend,va,&physical,NULL) ||
+                        (page && physical != page->physical))
+                        continue;
+                    observed++;
+                    if (!pass) {
+                        if (!aspace_release_lazy_allowed(space->backend,va,USER_PAGE_SIZE))
+                            return FALSE;
+                    } else if (!aspace_release_lazy(space->backend,va,USER_PAGE_SIZE))
+                        panic("file mapping changed during revocation");
+                }
+            }
+        }
+        /* An unpublished clone can hold an alias while allocating its tables. */
+        if (!pass && page && !buffer_is_zero_page(page->physical) &&
+            observed != page->aliases)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access)
 {
     if (!pending_backing_allowed(space,va&~(VADDR)(USER_PAGE_SIZE-1),USER_PAGE_SIZE,region->prot)) return 0;
     if (region->backing) {
         UQUAD page = va & ~(UQUAD)(USER_PAGE_SIZE - 1);
         UQUAD offset = region->offset + (page - region->address);
-        if (offset > INT32_MAX) return 3;
+        BOOL write = (access & ASPACE_PROT_WRITE) != 0;
+
+        if (offset > INT32_MAX || !fileback_in_live_range(region->backing,(ULONG)offset))
+            return 3;
+        if (fileback_is_shared(region->backing)) {
+            PADDR physical;
+            LONG rc = fileback_shared_page(region->backing,(ULONG)offset,FALSE,&physical);
+
+            if (rc < 0) return 3;
+            if (physical == BUFFER_PAGE_NONE && write) {
+                /* A present zero leaf will be replaced in place. Validate
+                 * its own VM fences before publishing the new data page. */
+                if (!kaspace_materialization_change(space->backend,(VADDR)page,
+                                                    USER_PAGE_SIZE,region->prot))
+                    return 2;
+                if (!kaspace_file_revoke(fileback_identity(region->backing),(ULONG)offset,
+                                          (ULONG)offset + USER_PAGE_SIZE,buffer_zero_record(),
+                                          space->backend,(VADDR)page))
+                    return 2;
+                rc = fileback_shared_page(region->backing,(ULONG)offset,TRUE,&physical);
+                if (rc < 0) return rc == ENSMEM ? 2 : 3;
+            }
+            if (physical == BUFFER_PAGE_NONE) physical = buffer_zero_page();
+            if (physical == BUFFER_PAGE_NONE) return 2;
+            return aspace_fault_shared(space->backend,va,physical,region->prot);
+        }
         return aspace_fault_file(space->backend, va, region->backing, (ULONG)offset,
                 region->prot, (access & ASPACE_PROT_WRITE) != 0);
     }

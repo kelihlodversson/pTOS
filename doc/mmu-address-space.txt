@@ -931,3 +931,14 @@ Decided in review
   3. The MMU configurations use at most 1 GiB of RAM.
   4. The 68030 is done as planned above: the boot tree in #726, the address
      spaces in #727 (falcon-aspace).
+
+
+Physical buffer reclaim
+-----------------------
+
+The physical allocator can retry an allocation after a registered provider
+returns memory. The same retry applies when VM allocations approach the
+fault reserve. Providers release memory synchronously outside VM ownership
+locks, and reclaim cannot recurse into itself. RAMFS uses this service for
+zero-filled shared pages and closed, unpinned cache files. The RAMFS policy
+and application controls are described in ramfs.txt.

@@ -56,7 +56,8 @@
  * Mprot(address, length, protection) -> E_OK or error
  *
  * MAP_PRIVATE|MAP_ANONYMOUS ignores fd and requires offset 0.
- * File mappings accept byte offsets. Every mapped page must begin before EOF
+ * Private file mappings accept byte offsets. RAMFS MAP_SHARED is page-aligned
+ * and data-only. Every mapped page must begin before EOF
  * and at a signed 32-bit file offset. The final partial page is zero-filled.
  * Mappings retain the open backing independently of Fclose/unlink. Clean
  * pages share backing; private writes copy before modifying a page.
@@ -67,7 +68,8 @@
  * On m68k, Mprot accepts PROT_M68K_TEXTDATA alone for exactly one page
  * of a caller-owned mmap reservation after the loader has populated it.
  * Anonymous pages and the final file-page tail are zero-filled. All
- * mappings are reclaimed on process exit. MAP_SHARED remains unsupported.
+ * mappings are reclaimed on process exit. Shared writes require a read/write
+ * open and update RAMFS directly.
  * These are GEMDOS error returns, not libc's MAP_FAILED/errno convention.
  */
 

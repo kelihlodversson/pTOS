@@ -22,6 +22,10 @@
 #include "../bios/procmem.c"
 #include "../bios/machine/pc-x86_64/aspace.c"
 #endif
+#if CONF_WITH_MMAP
+#include "include/fileback_no_shared.h"
+#endif
+
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"borrow:%d: %s\n",__LINE__,#c);abort(); } } while (0)
 #define TEST_PAGE 4096
 #ifndef TEST_PHYSICAL_PAGES

@@ -67,6 +67,7 @@ obj-$(ARCH_X86_64) += tosvars.o aciaemu.o
 # allocator, the kernel heap, the process window, the address spaces, the
 # layout of a loaded program (bios/aspace.c and the page-table backend of the
 # architecture).  x86-64 has its own, in bios/machine/pc-x86_64/.
+obj-$(CONF_WITH_USER_ASPACE) += page_reclaim.o
 obj-$(CONF_WITH_PROCESS_ASPACES) += pmem32.o kheap.o procmem.o aspace.o progimage.o
 obj-$(CONF_WITH_PROCESS_ASPACES) += $(if $(ARCH_ARM),aspace_hw.o) $(if $(MACHINE_VIRT_M68K),aspace_hw.o) $(if $(CONF_M68K_ROM_WINDOW),$(if $(CONF_M68K_ROM_WINDOW_040),aspace_hw.o,aspace_hw030.o))
 

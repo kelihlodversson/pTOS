@@ -6,6 +6,16 @@
 #include "../bdos/kaspace.c"
 #include "../bdos/thread_return.c"
 
+#define TEST_MODEL_NO_SHARED_PTES
+#include "include/fileback_no_shared.h"
+
+BOOL aspace_release_lazy_allowed(const ASPACE *as,VADDR va,VADDR bytes)
+{
+    (void)as; (void)va; (void)bytes;
+    abort();
+    return FALSE;
+}
+
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"private snapshot:%d: %s\n",__LINE__,#c); abort(); } } while (0)
 struct model_page { VADDR address;UWORD rights;BOOL file; };
 struct aspace { unsigned count;BOOL owned;struct model_page page[32]; };

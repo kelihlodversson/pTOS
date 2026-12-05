@@ -14,6 +14,7 @@
 #include "portab.h"
 #include "efi.h"
 #include "pmem.h"
+#include "page_reclaim.h"
 #include "earlycon.h"
 #include "io.h"
 #include "pgtable.h"
@@ -388,8 +389,10 @@ UQUAD x86_64_pmem_try_alloc_pages(UQUAD count, UQUAD limit)
     if (!bm_managed)
         return region_alloc(count, limit);
 
-    if (!find_run(count, limit ? limit / X86_64_PAGE_SIZE : npages, &first))
+    if (count > npages || (limit && count > limit / X86_64_PAGE_SIZE))
         return X86_64_PMEM_NONE;
+    while (!find_run(count, limit ? limit / X86_64_PAGE_SIZE : npages, &first))
+        if (!page_reclaim()) return X86_64_PMEM_NONE;
     for (i = first; i < first + count; i++)
         BM_SET(bm_alloc, i);
     total_free -= want;
