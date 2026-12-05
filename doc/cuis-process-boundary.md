@@ -8,10 +8,10 @@ below. The implementation status describes the combined draft.
 
 | Scope | At audit | In this draft |
 | --- | ---: | ---: |
-| Historical GUI selectors owned by #915 | 54 | 46 |
+| Historical GUI selectors owned by #915 | 54 | 44 |
 | Later selectors | 5 | 4 |
-| Numeric CUIS trap selectors | 59 | 50 |
-| Selectable CUIS trap operations and views | 104 | 87 |
+| Numeric CUIS trap selectors | 59 | 48 |
+| Selectable CUIS trap operations and views | 104 | 85 |
 | Native GEM/AES `mt_*` exports | 93 | 93 |
 | Window creation and initial frame operations | 6 | 1 |
 | Display metrics and stack queries | 6 | 1 |
@@ -27,8 +27,8 @@ status and finish (3), input interval (1), background (4), settings and
 context (3), endpoint barrier and fd (2), stream batch (12) and consuming
 reads with provenance (1). The audit also adds peer views (6), receipt
 operations (4), display views (3) and stack position (1). The draft adds
-peer lookups (3) and receipt operations (3). The four endpoint XFS ioctls
-are unchanged and outside this trap count. Boolean flags, wait modes and
+peer lookups (3) and receipt operations (3). The endpoint exposes five XFS
+ioctls in this draft, outside the trap count. Boolean flags, wait modes and
 ordinary data arguments do not add independently selectable operations.
 
 CREATE takes signed 32-bit origin and extent arguments, plus an optional
@@ -49,6 +49,14 @@ background and copies one rectangle as a record. The display lease still
 stabilizes FIRST/NEXT enumeration and a failed copyout preserves the previous
 snapshot. See `include/cuis.h` and `cuis.txt`.
 
+The existing CUIS endpoint file descriptor now also handles exact message
+queue reads. One typed operation provides the queue depth, bytes, sender,
+and provenance. A read can require the queue head returned by a prior
+snapshot. The queue stays in CUIS and uses the existing stream readiness
+interest with Fpoll_time64. The STREAM_PEEK and STREAM_PENDING traps are
+removed. Native blocking transfers and cross-endpoint writes still use their
+existing CUIS transfer calls.
+
 Pfork snapshots the active address space from any eligible native user THREAD.
 Pexecve owns immediate and deferred launch. A vacant Pfdopen descriptor binds
 to the new PROCESS before it becomes runnable. CUIS pins the description to
@@ -56,7 +64,7 @@ route completed children to an endpoint. Its transitional console lease uses
 the same process capability. The Ssystem selector and CUIS launch attachment
 selector are removed. See `pexecve-migration.txt` for the public launch ABI.
 
-Endpoint publication, queues and surface lifecycle still need their final
+Endpoint publication and surface lifecycle still need their final
 contracts. Libaes owns a file-backed palette for WF_DCOLOR on writable boot
 media. It retains SETTING as the volatile overlay for unwritable media.
 CONTEXT still requires a shared runtime owner before removal. The remaining review includes those

@@ -303,14 +303,15 @@ static int receipt_runtime_checks(void)
     CHECK(!find_handle(source)->stream_bytes);
     find_handle(source)->stream_head=CUIS_STREAM_BYTES-5;
     for (j=0;j<2;j++) {
+        CUIS_STREAM_STATE head;
         CHECK(cuis_receipt_test_launch(source,source,0,"child",tail,environment,&c)>0);
         memset(stream_input,0x52+j,16);c.packet=0x10000;c.bytes=16;
         CHECK(cuis_receipt_test_prepare(&c)==E_OK);
         complete_receipt_child(&c,30+j);
         CHECK(cuis_receipt_test_commit(&c)==16 && cuis_receipt_test_ack(&c)==E_OK);
         CHECK(receipt_fixture_close((KPROC *)run,c.tag)==E_OK && cuis_receipt_test_reclaim(&c)==E_OK);
-        CHECK(cuis_stream_service(CUIS_STREAM_PEEK,source,0x20000,16,0,0x1000)==16 &&
-              copied[0]==find_handle(source)->aes_id);
+        CHECK(snapshot_stream(source,16,&head)==16 && head.sender==find_handle(source)->aes_id &&
+              (head.flags & CUIS_STREAM_OWN_RECEIPT));
         if (!j) {
             fail_copy_address=0x1000;
             CHECK(cuis_stream_service(CUIS_STREAM_READ,source,0x20000,16,CUIS_STREAM_READ_ORIGIN,0x1000)==EIMBA);

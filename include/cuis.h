@@ -86,8 +86,6 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_BATCH_PUBLISH 4UL /* Owner supplies CUIS_BATCH_DRAINED or CUIS_BATCH_REPLY as argument d. */
 #define CUIS_BATCH_SETTLE 5UL
 #define CUIS_BATCH_COMMAND(operation,token) (((UQUAD)(operation) << 32) | (ULONG)(token))
-#define CUIS_STREAM_PEEK 88UL
-#define CUIS_STREAM_PENDING 89UL
 #define CUIS_BATCH_BYTES 128UL
 #define CUIS_BATCH_ID 0UL
 #define CUIS_BATCH_WORK 1UL

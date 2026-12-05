@@ -5,11 +5,11 @@
 #include "gemerror.h"
 #include "application.h"
 #include "app_context.h"
+#include "cuis_poll.h"
 #include "transport.h"
 #include "lifecycle.h"
 #include "string.h"
 
-#define DELIVERY_DEFERRED 1L
 void aes_lifecycle_reset(BOOL acc, AESGLOBAL *global)
 {
     AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
@@ -101,86 +101,73 @@ LONG aes_lifecycle_messages(AESGLOBAL *global)
     return result == EAGAIN || result == EACCDN ? E_OK : result;
 }
 
-/* Only standard 16-byte message reads interpret reserved system messages;
- * arbitrary byte transfers retain the ordinary appl_read stream contract. */
-LONG aes_lifecycle_deliver(void *buffer, LONG bytes, AESGLOBAL *global, BOOL polling)
+static BOOL request_message(const AES_LIFECYCLE_STATE *state, const CUIS_STREAM_STATE *head)
 {
-    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
-    WORD message[8];
-    LONG session, token, offset, length, result;
-    if (bytes != 16) return E_OK;
-    memcpy(message,buffer,16);
-    if (message[0] != AP_TERM && message[0] != AC_CLOSE &&
-        message[0] != AP_TFAIL && message[0] != SHUT_COMPLETED) return E_OK;
-    session = aes_application_session(global);
-    if (session < 0) return session;
-    if (message[0] == AP_TFAIL || message[0] == SHUT_COMPLETED) {
-        token = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_RESULT_ID,0,0,0,0);
-        offset = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_RESULT_OFFSET,0,0,0,0);
-        length = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_RESULT_BYTES,0,0,0,0);
-        if (token <= 0 || token != state->owner_token || offset != 0 || length != 16) return EAGAIN;
-        if (message[0] == SHUT_COMPLETED && aes_batch_call(CUIS_BATCH_QUERY,session,
-            CUIS_BATCH_STATE,0,0,0,0) != CUIS_BATCH_FINISHED) {
-            /* A native rejection is opaque; its bytes cannot assert success. */
-            memset(message,0,sizeof(message)); message[0] = AP_TFAIL; message[1] = 1;
-            memcpy(buffer,message,sizeof(message));
-        }
-        if (message[0] == AP_TFAIL) { state->coordinator = FALSE; state->owner_token = 0; }
-        return E_OK;
-    }
-    token = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_ID,0,0,0,0);
-    if (token <= 0 || token != state->request_token) return EAGAIN;
-    offset = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_READ_OFFSET,0,0,0,0);
-    length = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_READ_BYTES,0,0,0,0);
-    if (offset < 0 || offset % 16 || length != 16) return EAGAIN;
-    if (message[0] == AC_CLOSE && state->reset_token != token) {
-        /* Earlier queued AC_OPEN and window messages have now been delivered.
-         * Reset immediately before the first actual AC_CLOSE reaches the app. */
-        result = aes_windows_reset_policy(global,polling,token);
-        if (result == EAGAIN) { state->reset_wait_display = TRUE; return DELIVERY_DEFERRED; }
-        state->reset_wait_display = FALSE;
-        if (result != E_OK) { (void)reject(session,token); return EAGAIN; }
-        state->reset_token = token;
-        result = cuis_call6(CUIS_STREAM_PENDING,session,0,0,0,0,0);
-        if (result < 0) return result;
-        state->stale_window_bytes = (ULONG)result;
-    }
-    return E_OK;
+    return head->batch && head->batch == (ULONG)state->request_token && !(head->batch_offset % 16) &&
+        !(head->flags & CUIS_STREAM_BATCH_RESULT);
 }
 
-/* Peek leaves a reset blocked by another client queued in the native stream.
- * Consume only after policy/cleanup succeeds, preserving byte order and the
- * trusted read metadata used by the desktop's lifecycle checks. */
+/* Standard GEM messages use the origin of the successful dequeue. Arbitrary
+ * byte transfers keep the appl_read stream contract. */
 LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL polling)
 {
-    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
-    WORD message[8], consumed[8];
-    LONG session = aes_application_session(global), result, policy = E_OK, own_receipt = 0;
+    AES_APP_CONTEXT *context = aes_app_context(global);
+    AES_LIFECYCLE_STATE *state = &context->lifecycle;
+    CUIS_STREAM_REQUEST request = {0};
+    CUIS_STREAM_STATE head;
+    WORD message[8];
+    LONG session = aes_application_session(global), result;
+    BOOL reset = FALSE, discard_close = FALSE, obsolete;
     if (session < 0) return session;
     state->reset_wait_display = FALSE;
+    request.buffer = (uintptr_t)buffer;
+    request.output = (uintptr_t)&head;
+    request.length = bytes;
+    request.session = (ULONG)session + 1;
     if (bytes == 16) {
-        /* Preserve the native whole-buffer validation of appl_read: an
-         * invalid destination must fail before cleanup or consumption. */
-        result = cuis_call6(CUIS_STREAM_PEEK,session,(uintptr_t)buffer,16,0,0,0);
+        /* Preflight the caller's full buffer before applying close policy.
+         * A close awaiting display ownership leaves the exact head queued. */
+        request.flags = CUIS_STREAM_SNAPSHOT;
+        result = (LONG)aes_gemdos_call(0x104,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
         if (result != 16) return result;
         memcpy(message,buffer,sizeof(message));
-        if (state->stale_window_bytes && message[0] >= WM_REDRAW && message[0] <= WM_MOVED && message[3] > 0)
-            policy = EAGAIN;
-        else policy = aes_lifecycle_deliver(message,16,global,polling);
-        if (policy == DELIVERY_DEFERRED) return EAGAIN; /* Deferred; do not consume the head. */
-        if (policy != E_OK && policy != EAGAIN) return policy;
-        result = cuis_call6(CUIS_STREAM_READ,session,(uintptr_t)consumed,16,
-                            CUIS_STREAM_READ_ORIGIN,(uintptr_t)&own_receipt,0);
-    } else result = cuis_call6(CUIS_STREAM_READ,session,(uintptr_t)buffer,bytes,0,0,0);
-    if (result > 0) {
-        state->stale_window_bytes = (ULONG)result >= state->stale_window_bytes ? 0 : state->stale_window_bytes-(ULONG)result;
-        if (bytes == 16) {
-            /* CH_EXIT can authorize a wait in the desktop. Use only the
-             * bytes and origin from the same successful consuming read. */
-            if (consumed[0] == CH_EXIT || message[0] == CH_EXIT) {
-                if (consumed[0] != CH_EXIT || !own_receipt) return 0;
-                memcpy(message,consumed,sizeof(message));
-            } else if (policy == EAGAIN) return 0; /* Obsolete/internal packet consumed. */
+        if (message[0] == AC_CLOSE && request_message(state,&head) && state->reset_token != (LONG)head.batch) {
+            result = aes_windows_reset_policy(global,polling,head.batch,head.head);
+            if (result == EAGAIN) { state->reset_wait_display = TRUE; return EAGAIN; }
+            if (result != E_OK) {
+                (void)reject(session,head.batch);
+                discard_close = TRUE;
+            } else {
+                state->reset_token = head.batch;
+                state->stale_window_bytes = head.queued;
+                reset = TRUE;
+            }
+        }
+        request.expected_head = head.head;
+        request.flags = 0;
+    }
+    result = (LONG)aes_gemdos_call(0x104,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
+    if (result <= 0) return result;
+    if (reset) state->stale_window_bytes = head.queued;
+    obsolete = state->stale_window_bytes != 0;
+    state->stale_window_bytes = (ULONG)result >= state->stale_window_bytes ?
+        0 : state->stale_window_bytes - (ULONG)result;
+    if (bytes == 16) {
+        memcpy(message,buffer,sizeof(message));
+        if (message[0] == CH_EXIT)
+            return (head.flags & CUIS_STREAM_OWN_RECEIPT) ? result : 0;
+        if (obsolete && message[0] >= WM_REDRAW && message[0] <= WM_MOVED && message[3] > 0) return 0;
+        if (message[0] == AC_CLOSE || message[0] == AP_TERM)
+            return !discard_close && request_message(state,&head) ? result : 0;
+        if (message[0] == AP_TFAIL || message[0] == SHUT_COMPLETED) {
+            if (!(head.flags & CUIS_STREAM_BATCH_RESULT) || !head.batch ||
+                head.batch != (ULONG)state->owner_token || head.batch_offset) return 0;
+            if (message[0] == SHUT_COMPLETED && !(head.flags & CUIS_STREAM_BATCH_COMPLETE)) {
+                /* An opaque native refusal cannot claim successful completion. */
+                memset(message,0,sizeof(message));
+                message[0] = AP_TFAIL; message[1] = 1;
+            }
+            if (message[0] == AP_TFAIL) { state->coordinator = FALSE; state->owner_token = 0; }
             memcpy(buffer,message,sizeof(message));
         }
     }

@@ -63,6 +63,9 @@ static UQUAD interval;
 static UBYTE pipe_data[64];
 static UBYTE pipe_receipt_start[sizeof(pipe_data)];
 static ULONG pipe_count, pipe_block;
+static UQUAD pipe_head = 1;
+static BOOL lifecycle_test;
+static ULONG lifecycle_unread;
 static LONG wait_error, state_error, read_error;
 static LONG state_values[4] = { 17, 23, 2, 5 };
 static ULONG wait_calls, menu_ticks, menu_dispatch_ticks, menu_wakes;
@@ -245,6 +248,34 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
             return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)commit->output);
         }
         if (reused_descriptor && c != CUIS_FD_DISARM) return (QUAD)EINVFN;
+        if (c == CUIS_FD_STREAM) {
+            const CUIS_STREAM_REQUEST *request = (const CUIS_STREAM_REQUEST *)(uintptr_t)b;
+            CUIS_STREAM_STATE *state = (CUIS_STREAM_STATE *)(uintptr_t)request->output;
+            ULONG length = request->length;
+
+            if (request->session != (ULONG)handle + 1) return (QUAD)EIHNDL;
+            pipe_block = 0;
+            if (failure || read_error) return (QUAD)(failure ? failure : read_error);
+            if (pipe_count < length || (request->expected_head && request->expected_head != pipe_head))
+                return (QUAD)EAGAIN;
+            *state = (CUIS_STREAM_STATE){0};
+            state->head = pipe_head;
+            state->queued = pipe_count;
+            if (length && length == pipe_receipt_start[0]) state->flags = CUIS_STREAM_OWN_RECEIPT;
+            if (lifecycle_test && lifecycle_unread <= 32 && lifecycle_unread >= length) {
+                state->batch = 900;
+                state->batch_offset = 32 - lifecycle_unread;
+            }
+            if (length) __builtin_memcpy((void *)(uintptr_t)request->buffer,pipe_data,length);
+            if (length && !request->flags) {
+                if (lifecycle_test) lifecycle_unread = length >= lifecycle_unread ? 0 : lifecycle_unread - length;
+                pipe_count -= length;
+                pipe_head++;
+                __builtin_memmove(pipe_data,pipe_data + length,pipe_count);
+                __builtin_memmove(pipe_receipt_start,pipe_receipt_start + length,pipe_count);
+            }
+            return length;
+        }
         if (c == CUIS_FD_ARM) {
             CUIS_POLL_REQUEST *request = (CUIS_POLL_REQUEST *)(uintptr_t)b;
             if (failure) return (UQUAD)(QUAD)failure;
@@ -373,9 +404,7 @@ LONG cuis_call(ULONG fn, LONG id)
 }
 static UWORD registered_items;
 static char registered_text[CUIS_ENTRY_BYTES];
-static BOOL lifecycle_test;
-static LONG lifecycle_work, lifecycle_offset, lifecycle_read_bytes;
-static ULONG lifecycle_unread;
+static LONG lifecycle_work;
 static short lifecycle_packet[16] = { AC_CLOSE,0,0,0,0,0,0,0, AC_CLOSE,0,0,1,0,0,0,0 };
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
@@ -388,8 +417,6 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (!lifecycle_test) return EFILNF;
         if (b == CUIS_BATCH_ID) return 900;
         if (b == CUIS_BATCH_WORK) return lifecycle_work;
-        if (b == CUIS_BATCH_READ_OFFSET) return lifecycle_offset;
-        if (b == CUIS_BATCH_READ_BYTES) return lifecycle_read_bytes;
         return EFILNF;
     }
     if (lifecycle_test && batch == CUIS_BATCH_READ) {
@@ -494,6 +521,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     }
     if (fn == CUIS_WINDOWS_RESET) {
         if (reset_error) return reset_error;
+        if (b && b != pipe_head) return EAGAIN;
         __builtin_memset(native_windows,0,sizeof(native_windows));
         display_nesting = mouse_nesting = 0; return E_OK;
     }
@@ -572,35 +600,17 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *(LONG *)(uintptr_t)d = state_values[2]; *(LONG *)(uintptr_t)e = state_values[3];
         return E_OK;
     }
-    if (fn == CUIS_STREAM_PENDING) return pipe_count;
-    if (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ || fn == CUIS_STREAM_PEEK) {
+    if (fn == CUIS_STREAM_WRITE) {
         if (failure) return failure;
         pipe_block = d == 1;
-        if (shared_process_peer && fn == CUIS_STREAM_WRITE && a == SIBLING_HANDLE) {
+        if (shared_process_peer && a == SIBLING_HANDLE) {
             last_message_peer = (LONG)a; return (LONG)c;
         }
         if (a != (UQUAD)handle) return EACCDN;
-        if (fn == CUIS_STREAM_WRITE) {
-            if (pipe_count + c > sizeof(pipe_data)) return EAGAIN;
-            if (c) __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)b, (ULONG)c);
-            __builtin_memset(pipe_receipt_start+pipe_count,0,c);
-            pipe_count += (ULONG)c;
-        } else {
-            if (read_error) return read_error;
-            if (pipe_count < c) return EAGAIN;
-            if (c) __builtin_memcpy((void *)(uintptr_t)b, pipe_data, (ULONG)c);
-            if (lifecycle_test) {
-                lifecycle_offset = lifecycle_unread <= 32 && lifecycle_unread >= c ? 32-lifecycle_unread : EFILNF;
-                lifecycle_read_bytes = c;
-                if (fn == CUIS_STREAM_READ) lifecycle_unread = c >= lifecycle_unread ? 0 : lifecycle_unread-c;
-            }
-            if (fn == CUIS_STREAM_PEEK) return (LONG)c;
-            if (d == CUIS_STREAM_READ_ORIGIN && e)
-                *(LONG *)(uintptr_t)e = c && c == pipe_receipt_start[0];
-            pipe_count -= (ULONG)c;
-            __builtin_memmove(pipe_data, pipe_data + c, pipe_count);
-            __builtin_memmove(pipe_receipt_start,pipe_receipt_start+c,pipe_count);
-        }
+        if (pipe_count + c > sizeof(pipe_data)) return EAGAIN;
+        if (c) __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)b, (ULONG)c);
+        __builtin_memset(pipe_receipt_start+pipe_count,0,c);
+        pipe_count += (ULONG)c;
         return (LONG)c;
     }
     return EINVFN;

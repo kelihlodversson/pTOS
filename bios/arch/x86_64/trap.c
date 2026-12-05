@@ -511,7 +511,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
                  cuis_peer_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
              (fn == CUIS_ENTRY_PUBLISH || fn == CUIS_ENTRY_INFO) ?
                  cuis_entry_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
-             fn == CUIS_WINDOWS_RESET ? cuis_windows_reset(frame->rdi) :
+             fn == CUIS_WINDOWS_RESET ? cuis_windows_reset(frame->rdi,frame->rsi) :
              fn == CUIS_CONTEXT ? cuis_context(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
              fn == CUIS_STREAM_RECEIPT ?
                  cuis_stream_receipt(frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) :
@@ -522,7 +522,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              fn == CUIS_DISPLAY_LOCK ? cuis_display_lock(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_REGION_INFO ? cuis_region_info(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_INPUT_STATE ? cuis_state_service(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ || fn == CUIS_STREAM_PEEK || fn == CUIS_STREAM_PENDING) ?
+             (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ) ?
                  cuis_stream_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              (fn == CUIS_SESSION_LABEL || fn == CUIS_LABEL_FIND) ?
                  cuis_directory_service(fn, frame->rdi, frame->rsi, frame->rdx) :

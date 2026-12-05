@@ -101,7 +101,8 @@ static void save_request(const PEXECVE_LAUNCH *request)
         memcpy(launched_tail,(const char *)wire_pointer(request,request->classic_tail),sizeof(launched_tail));
     else memset(launched_tail,0,sizeof(launched_tail));
 }
-LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token) { (void)global; (void)polling; (void)token; return E_OK; }
+LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD head)
+{ (void)global; (void)polling; (void)token; (void)head; return E_OK; }
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global) { (void)session; (void)global; return E_OK; }
 BOOL aes_frames_wait_display(AESGLOBAL *global) { (void)global; return FALSE; }
 BOOL aes_windows_pending(AESGLOBAL *global) { (void)global; return FALSE; }

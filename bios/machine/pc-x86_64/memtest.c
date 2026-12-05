@@ -3296,7 +3296,7 @@ static void native_receipt_fault_yield(void)
                   (((UQUAD)other.order_high<<32)|other.order_low)>(((UQUAD)completion.order_high<<32)|completion.order_low),
                   "canonical B ordinal is strictly later than the stalled A snapshot");
             CHECK(cuis_receipt_test_commit(&receipt_fault.second)==EAGAIN &&
-                  cuis_stream_service(CUIS_STREAM_PENDING,receipt_fault.destination,0,0,0,0)==0,
+                  cuis_stream_service(CUIS_STREAM_READ,receipt_fault.destination,receipt_fault.data+128,1,0,0)==EAGAIN,
                   "concurrent publisher B cannot append N+1 while publisher A is stalled");
             kcprintf("receipt FIFO: B ordinal %lx:%lx blocked before A commit\n",(long)other.order_high,(long)other.order_low);
             receipt_fault.phase=3;
@@ -3326,7 +3326,7 @@ static void native_receipt_fault_yield(void)
                   "surviving sibling recovers durable committed outcome from source/slot/generation alone after receiver drain");
             receipt_fault.receipt=query;
             CHECK(cuis_receipt_test_commit(&receipt_fault.receipt)==sizeof(packet) &&
-                  cuis_stream_service(CUIS_STREAM_PENDING,receipt_fault.destination,0,0,0,0)==0,
+                  cuis_stream_service(CUIS_STREAM_READ,receipt_fault.destination,receipt_fault.data+128,1,0,0)==EAGAIN,
                   "actual fault recovery cannot append a duplicate after receiver drain");
             kcprintf("receipt recovery: real THREAD fault joined, packet drained, replay appended zero bytes\n");
             CHECK(cuis_receipt_test_commit(&receipt_fault.second)==sizeof(packet) &&
@@ -3399,7 +3399,7 @@ static void test_native_receipt_runtime(KPROC *owner)
           kproc_copy_from_user_checked(copied,data+128,sizeof(copied))==E_OK && copied[3]==
           (WORD)pid[first==&records[0] ? 0:1],"actual CUIS receiver drains the first canonical packet");
     CHECK(cuis_receipt_test_commit(first)==sizeof(packet) &&
-          cuis_stream_service(CUIS_STREAM_PENDING,destination,0,0,0,0)==0,
+          cuis_stream_service(CUIS_STREAM_READ,destination,data+128,1,0,0)==EAGAIN,
           "native retry after receiver drain discovers COMMITTED and appends no duplicate");
     CHECK(cuis_receipt_test_commit(second)==sizeof(packet),"second canonical packet follows committed first despite receiver drain");
     CHECK(cuis_stream_service(CUIS_STREAM_READ,destination,data+128,sizeof(packet),0,0)==sizeof(packet),

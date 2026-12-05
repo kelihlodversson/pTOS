@@ -1,4 +1,4 @@
-/* Fixed-width GEMDOS device protocol for native CUIS event waits. */
+/* Fixed-width GEMDOS device protocol for native CUIS endpoints. */
 #ifndef PTOS_CUIS_POLL_H
 #define PTOS_CUIS_POLL_H
 
@@ -9,6 +9,7 @@
 #define CUIS_FD_DISARM    0x4351
 #define CUIS_FD_CLOCK     0x4352
 #define CUIS_FD_COMMIT    0x4353
+#define CUIS_FD_STREAM    0x4354
 #define CUIS_FD_ACQUIRE   0UL
 #define CUIS_FD_RELEASE   1UL
 
@@ -52,8 +53,35 @@ typedef struct {
     UQUAD output;               /* User address of a CUIS_POLL_RESULT. */
 } CUIS_POLL_COMMIT;
 
+#define CUIS_STREAM_SNAPSHOT       1UL
+#define CUIS_STREAM_OWN_RECEIPT    1UL
+#define CUIS_STREAM_BATCH_RESULT   2UL
+#define CUIS_STREAM_BATCH_COMPLETE 4UL
+
+typedef struct {
+    UQUAD expected_head;       /* Zero, or the exact head returned by a snapshot. */
+    UQUAD buffer;              /* User address of length bytes. */
+    UQUAD output;              /* User address of a CUIS_STREAM_STATE. */
+    ULONG length;              /* Exact length, zero for queue state only. */
+    ULONG session;             /* Expected endpoint token plus one. */
+    ULONG flags;               /* CUIS_STREAM_SNAPSHOT leaves the bytes queued. */
+    ULONG reserved;
+} CUIS_STREAM_REQUEST;
+
+typedef struct {
+    UQUAD head;
+    ULONG queued;              /* Bytes queued before any consume. */
+    ULONG sender;
+    ULONG batch;
+    ULONG batch_offset;
+    ULONG flags;
+    ULONG reserved;
+} CUIS_STREAM_STATE;
+
 typedef char CUIS_POLL_REQUEST_SIZE[(sizeof(CUIS_POLL_REQUEST) == 184) ? 1 : -1];
 typedef char CUIS_POLL_RESULT_SIZE[(sizeof(CUIS_POLL_RESULT) == 40) ? 1 : -1];
 typedef char CUIS_POLL_COMMIT_SIZE[(sizeof(CUIS_POLL_COMMIT) == 16) ? 1 : -1];
+typedef char CUIS_STREAM_REQUEST_SIZE[(sizeof(CUIS_STREAM_REQUEST) == 40) ? 1 : -1];
+typedef char CUIS_STREAM_STATE_SIZE[(sizeof(CUIS_STREAM_STATE) == 32) ? 1 : -1];
 
 #endif

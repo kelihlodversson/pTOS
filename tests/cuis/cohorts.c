@@ -37,11 +37,13 @@ static int cohort_checks(void)
     CHECK(CJ(CUIS_BATCH_READ,b,token,0x20000,16,0,0) == 16 && stream_output[0] == 0x35);
     CHECK(CJ(CUIS_BATCH_PUBLISH,b,token,0,0,0,0) == E_OK);
     CHECK(read_ready_events(b,CUIS_READY_BATCH|CUIS_READY_STREAM,16) == CUIS_READY_STREAM);
-    CHECK(cuis_stream_service(CUIS_STREAM_PENDING,b,0,0,0,0) == 16);
-    CHECK(cuis_stream_service(CUIS_STREAM_PEEK,b,0x20000,16,0,0) == 16);
-    CHECK(cuis_stream_service(CUIS_STREAM_PENDING,b,0,0,0,0) == 16);
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_READ_OFFSET,0,0,0,0) == 0);
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_READ_BYTES,0,0,0,0) == 16);
+    {
+        CUIS_STREAM_STATE head;
+        CHECK(snapshot_stream(b,16,&head) == 16 && head.queued == 16 &&
+              head.batch == (ULONG)token && !head.batch_offset);
+        CHECK(snapshot_stream(b,0,&head) == 0 && head.queued == 16);
+        CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_READ_BYTES,0,0,0,0) == EFILNF);
+    }
     CHECK(CJ(CUIS_BATCH_SETTLE,b,token,0,0,0,0) == EAGAIN);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,b,0x20000,8,0,0) == 8);
     CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_READ_OFFSET,0,0,0,0) == 0);

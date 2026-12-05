@@ -80,6 +80,13 @@ BOOL kproc_user_copy_write(KPROC_USER_COPY *copy, const void *data)
     return TRUE;
 }
 
+BOOL kproc_user_copy_range(KPROC_USER_COPY *copy, ULONG offset, void *data, ULONG bytes)
+{
+    if (fail_copy || offset > copy->bytes || bytes > copy->bytes - offset) return FALSE;
+    memcpy((void *)(uintptr_t)(copy->address + offset),data,bytes);
+    return TRUE;
+}
+
 void kproc_user_copy_end(KPROC_USER_COPY *copy) { (void)copy; }
 
 static LONG arm_endpoint(CUIS_POLL_REQUEST *request)
@@ -120,4 +127,17 @@ static LONG read_ready_events(LONG session, ULONG events, ULONG minimum)
     request.events = events;
     request.minimum = minimum;
     return read_cuis_event(session,&request,&record);
+}
+
+static LONG snapshot_stream(LONG session, ULONG length, CUIS_STREAM_STATE *state)
+{
+    CUIS_STREAM_REQUEST request = { 0,length ? (uintptr_t)stream_output : 0,(uintptr_t)state,
+                                    length,(ULONG)session+1,CUIS_STREAM_SNAPSHOT,0 };
+    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
+    XFS_FILE *file = endpoint_slot.f_xfs;
+
+    if (fd < 0) return fd;
+    result = file->extensions->ioctl(&file->fp,CUIS_FD_STREAM,&request,sizeof(request));
+    if (cuis_endpoint_fd(session,CUIS_FD_RELEASE)) __builtin_abort();
+    return result;
 }

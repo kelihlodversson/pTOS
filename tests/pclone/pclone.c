@@ -1479,6 +1479,20 @@ static long stream_call(unsigned fn,long session,void *data,long length,long blo
     return native_cuis6(fn,(unsigned long)session,(unsigned long)data,(unsigned long)length,
                         (unsigned long)block,(unsigned long)sender,0);
 }
+static long stream_snapshot(long session, void *data, long length, long *sender)
+{
+    CUIS_STREAM_STATE state;
+    CUIS_STREAM_REQUEST request = { 0,(uintptr_t)data,(uintptr_t)&state,length,
+                                    (ULONG)session+1,CUIS_STREAM_SNAPSHOT,0 };
+    long fd = native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE), result;
+
+    if (fd < 0) return fd;
+    result = Fcntl(fd,(long)(uintptr_t)&request,CUIS_FD_STREAM);
+    if (native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_RELEASE) < 0) return -36L;
+    if (result < 0) return result;
+    if (sender) *sender = state.sender;
+    return length ? result : (long)state.queued;
+}
 static long stream_client_id(long session)
 {
     CUIS_PEER_STATE state;
@@ -1508,22 +1522,22 @@ static void stream_native_peer(void *argument)
             if (native_cuis(2,native_stream.peer_session,0)) native_stream.error=1;
             native_stream.replacement=native_cuis(0,0,0);
             if (native_stream.replacement<=native_stream.peer_session ||
-                stream_call(89,native_stream.replacement,0,0,0,0)!=0) native_stream.error=1;
+                stream_snapshot(native_stream.replacement,0,0,0)!=0) native_stream.error=1;
             native_stream.ready=2;
         }
         while (native_stream.go!=2) (void)Syield();
-        rc=stream_call(89,native_stream.mode==3?native_stream.replacement:native_stream.peer_session,0,0,0,0);
+        rc=stream_snapshot(native_stream.mode==3?native_stream.replacement:native_stream.peer_session,0,0,0);
         if (rc!=(native_stream.mode==3?0:65536L)) native_stream.error=1;
         if (native_stream.mode==2 &&
             (stream_call(31,native_stream.peer_session,native_stream.output,4,0,&sender)!=4 ||
              sender!=native_stream.parent_client)) native_stream.error=1;
     } else if (native_stream.mode==4) {
         if (stream_call(31,native_stream.session,native_stream.output,1,0,0)!=-36L ||
-            stream_call(88,native_stream.session,native_stream.output,1,0,0)!=-36L) native_stream.error=1;
+            stream_snapshot(native_stream.session,native_stream.output,1,0)!=-36L) native_stream.error=1;
         if (native_cuis(2,native_stream.session,0)) native_stream.error=1;
         native_stream.replacement=native_cuis(0,0,0);
         if (native_stream.replacement<=native_stream.session ||
-            stream_call(89,native_stream.replacement,0,0,0,0)!=0) native_stream.error=1;
+            stream_snapshot(native_stream.replacement,0,0,0)!=0) native_stream.error=1;
     } else if (native_stream.mode==5) {
         if (stream_call(31,native_stream.session,native_stream.output,1,0,0)!=-36L ||
             Mfree(native_stream.late)!=0) native_stream.error=1;
@@ -1632,8 +1646,8 @@ static void test_native_streams(void)
         else ptest_assert_msg(join_tid(tid,&status)==0 && status==0,"stream THREAD reaped");
         ptest_assert_msg(!native_stream.error && Pgetpid()==original,"stream identities and independent parent survive");
         if (mode==1) {
-            ptest_assert_msg(stream_call(88,own,native_stream.output,4,0,&sender)==4 && sender==native_stream.peer_client &&
-                stream_call(89,own,0,0,0,0)==8 && stream_call(31,own,native_stream.output,8,0,&sender)==8 && sender==native_stream.peer_client,
+            ptest_assert_msg(stream_snapshot(own,native_stream.output,4,&sender)==4 && sender==native_stream.peer_client &&
+                stream_snapshot(own,0,0,0)==8 && stream_call(31,own,native_stream.output,8,0,&sender)==8 && sender==native_stream.peer_client,
                 "PEEK preserves bytes and READ preserves sender after source exit");
         }
         if (mode==0) {
@@ -1665,7 +1679,7 @@ static void test_native_streams(void)
         rc=Pwaitpid(pid,0,0);
         ptest_assert_msg((rc>>16)==pid && (rc&65535)==73 && !native_stream.error,
                          "group exits at a safe checkpoint after stream progress");
-        ptest_assert_msg(Pwaitpid(pid,1,0)==-33L && stream_call(89,native_stream.session,0,0,0,0)==65536L,
+        ptest_assert_msg(Pwaitpid(pid,1,0)==-33L && stream_snapshot(native_stream.session,0,0,0)==65536L,
                          "one PROCESS completion, no retraction of committed packet");
         ptest_assert_msg(stream_call(31,native_stream.session,native_stream.output,32767,0,0)==32767 &&
                          stream_call(31,native_stream.session,native_stream.output,32753,0,0)==32753 &&

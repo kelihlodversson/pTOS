@@ -24,11 +24,12 @@ static void stream_block_hook(void)
     PD *saved=run;
     CUIS_STREAM_OPERATION *operation=lifetime_stream_source->stream_write;
     if (stream_action==3) {
+        CUIS_STREAM_STATE head;
         operation=lifetime_stream_source->stream_read;
         if (!operation || operation->state!=STREAM_PENDING ||
             LSREAD(lifetime_source,1,0)!=EACCDN ||
-            cuis_stream_service(CUIS_STREAM_PEEK,lifetime_source,0x20000,1,0,0)!=EACCDN ||
-            cuis_stream_service(CUIS_STREAM_PENDING,lifetime_source,0,0,0,0)) stream_bad=1;
+            snapshot_stream(lifetime_source,1,&head)!=EACCDN ||
+            snapshot_stream(lifetime_source,0,&head) || head.queued) stream_bad=1;
         if (LSWRITE(lifetime_source,16,0)!=16) stream_bad=1; /* Independent slot makes progress. */
         return;
     }
@@ -98,8 +99,9 @@ static void stream_copy_hook(int phase)
         run=saved; return;
     }
     if (stream_action==8 && phase==2) {
+        CUIS_STREAM_STATE head;
         if (LSREAD(lifetime_source,1,0)!=EACCDN ||
-            cuis_stream_service(CUIS_STREAM_PEEK,lifetime_source,0x20000,1,0,0)!=EACCDN) stream_bad=1;
+            snapshot_stream(lifetime_source,1,&head)!=EACCDN) stream_bad=1;
         run=&second;
         if (LSWRITE(lifetime_source,8,0)!=8) stream_bad=1;
         run=saved;
@@ -107,6 +109,7 @@ static void stream_copy_hook(int phase)
 }
 static int stream_lifetime_checks(void)
 {
+    CUIS_STREAM_STATE snapshot;
     ULONG before, sequence, i, cycle, head, count;
     int action, failure;
     LONG result;
@@ -145,7 +148,7 @@ static int stream_lifetime_checks(void)
                 /* Retirement invalidates lookup immediately, even before the
                  * registry unlink at the end of session teardown. */
                 lifetime_stream_source->retired=TRUE;
-                CHECK(cuis_stream_service(CUIS_STREAM_PENDING,lifetime_source,0,0,0,0)==EACCDN &&
+                CHECK(snapshot_stream(lifetime_source,0,&snapshot)==EACCDN &&
                       LSREAD(lifetime_source,0,0)==EACCDN && LSWRITE(lifetime_receiver,0,0)==EACCDN);
                 lifetime_stream_source->retired=FALSE; lifetime_stream_receiver->retired=TRUE;
                 CHECK(LSWRITE(lifetime_receiver,0,0)==EACCDN);
@@ -190,22 +193,21 @@ static int stream_lifetime_checks(void)
                 stream_operation_hook=stream_copy_hook;
                 CHECK(kproc_validate_user_write(0x20000,16));
                 stream_operation_hook=stream_copy_hook;
-                result=action==8?cuis_stream_service(CUIS_STREAM_PEEK,lifetime_source,0x20000,16,0,0):
-                    LSREAD(lifetime_source,16,0);
+                result=LSREAD(lifetime_source,16,0);
                 CHECK(result==(action==7?EACCDN:16) && !stream_operation_hook && !stream_bad);
                 if (action==7) CHECK((*find_owner(&first))->handle==(ULONG)lifetime_replacement);
                 else {
-                    CHECK(lifetime_stream_source->stream_bytes==24 && lifetime_stream_source->stream_head==0 &&
+                    CHECK(lifetime_stream_source->stream_bytes==8 && lifetime_stream_source->stream_head==16 &&
                           stream_output[0]==0x35 && !lifetime_stream_source->stream_read);
                     CHECK(LSREAD(lifetime_source,8,0)==8 && copied[0]==lifetime_peer_sender &&
-                          LSREAD(lifetime_source,16,0)==16 && !lifetime_stream_source->stream_bytes);
+                          !lifetime_stream_source->stream_bytes);
                 }
             }
             cuis_process_exit(&first); cuis_process_exit(&second);
             CHECK(allocations==frees && !stream_heap_bad && !stream_operation_hook && input_irqs);
         }
-        /* Wrapped copyout may modify user bytes before failure, never kernel
-         * cursor/provenance. Repeated PEEK preserves bytes but publishes metadata. */
+        /* Wrapped copyout can modify user bytes before failure. The cursor
+         * and the record of the previous read stay intact. */
         run=&first; lifetime_source=cuis_service(CUIS_SESSION_START,0); lifetime_sender=find_handle(lifetime_source)->aes_id; lifetime_stream_source=*find_owner(run);
         CHECK(LSWRITE(lifetime_source,32767,0)==32767 && LSREAD(lifetime_source,32767,0)==32767 &&
               LSWRITE(lifetime_source,32763,0)==32763 && LSREAD(lifetime_source,32763,0)==32763);
@@ -217,8 +219,9 @@ static int stream_lifetime_checks(void)
               lifetime_stream_source->stream_head==head && lifetime_stream_source->stream_bytes==count &&
               lifetime_stream_source->cohort_read_token==77 && lifetime_stream_source->cohort_read_bytes==19);
         fail_copy_address=0;
-        for (i=0;i<2;i++) CHECK(cuis_stream_service(CUIS_STREAM_PEEK,lifetime_source,0x20000,16,0,0)==16 &&
-                               lifetime_stream_source->stream_head==head && lifetime_stream_source->stream_bytes==count);
+        for (i=0;i<2;i++) CHECK(snapshot_stream(lifetime_source,16,&snapshot)==16 &&
+                               lifetime_stream_source->stream_head==head && snapshot.queued==count &&
+                               lifetime_stream_source->cohort_read_token==77);
         CHECK(LSREAD(lifetime_source,16,0)==16 && copied[0]==lifetime_sender && !lifetime_stream_source->stream_bytes);
         cuis_process_exit(&first);
         CHECK(allocations==frees && !stream_heap_bad);
@@ -235,8 +238,7 @@ static int stream_lifetime_checks(void)
           !(*find_owner(&first))->stream_read && !(*find_owner(&first))->stream_write);
     cuis_process_exit(&first); cuis_process_exit(&second);
     CHECK(allocations==frees && !stream_heap_bad);
-    /* Provenance is committed from current cohort state, including teardown
-     * during a prepared copy. PEEK deliberately publishes metadata, not bytes. */
+    /* A snapshot returns provenance separately from the last successful read. */
     run=&first; lifetime_source=cuis_service(CUIS_SESSION_START,0); lifetime_sender=find_handle(lifetime_source)->aes_id; lifetime_stream_source=*find_owner(run);
     run=&second; lifetime_receiver=cuis_service(CUIS_SESSION_START,0); lifetime_peer_sender=find_handle(lifetime_receiver)->aes_id;
     result=cuis_endpoint_barrier(lifetime_receiver,CUIS_BARRIER_ACQUIRE,0);
@@ -245,16 +247,16 @@ static int stream_lifetime_checks(void)
           !cuis_stream_batch(lifetime_receiver,CUIS_BATCH_COMMAND(CUIS_BATCH_SEAL,result),16,0,0,0));
     run=&first;
     CHECK(!cuis_stream_batch(lifetime_source,CUIS_BATCH_COMMAND(CUIS_BATCH_PUBLISH,result),0,0,0,0));
-    CHECK(cuis_stream_service(CUIS_STREAM_PEEK,lifetime_source,0x20000,4,0,0)==4 &&
-          lifetime_stream_source->cohort_read_token==(ULONG)result && lifetime_stream_source->cohort_read_bytes==4);
+    CHECK(snapshot_stream(lifetime_source,4,&snapshot)==4 &&
+          snapshot.batch==(ULONG)result && !snapshot.batch_offset && !lifetime_stream_source->cohort_read_token);
     fail_copy_address=0x1000;
     CHECK(LSREAD(lifetime_source,8,0)==EIMBA && lifetime_stream_source->cohort_unread==16 &&
-          lifetime_stream_source->stream_bytes==16 && lifetime_stream_source->cohort_read_bytes==4);
+          lifetime_stream_source->stream_bytes==16 && !lifetime_stream_source->cohort_read_bytes);
     fail_copy_address=0;
     CHECK(LSREAD(lifetime_source,4,0)==4 && lifetime_stream_source->cohort_read_offset==0 &&
           lifetime_stream_source->cohort_unread==12);
-    CHECK(cuis_stream_service(CUIS_STREAM_PEEK,lifetime_source,0x20000,4,0,0)==4 &&
-          lifetime_stream_source->cohort_read_offset==4 && lifetime_stream_source->cohort_unread==12);
+    CHECK(snapshot_stream(lifetime_source,4,&snapshot)==4 && snapshot.batch_offset==4 &&
+          !lifetime_stream_source->cohort_read_offset && lifetime_stream_source->cohort_unread==12);
     stream_action=9; stream_operation_hook=stream_copy_hook;
     CHECK(LSREAD(lifetime_source,4,0)==4 && !stream_bad && !stream_operation_hook &&
           !cohort.owner && !lifetime_stream_source->cohort_read_token && lifetime_stream_source->stream_bytes==8);

@@ -183,8 +183,26 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record));
     GEM_TEST_CHECK(record.generation == request.generation && (record.events & CUIS_READY_STREAM) && !record.key && !record.clicks);
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == EAGAIN);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)output,sizeof(output),0,0,0) == sizeof(output));
-    GEM_TEST_CHECK(output[0] == 1 && output[1] == 2 && output[2] == 3);
+    {
+        CUIS_STREAM_STATE head;
+        CUIS_STREAM_REQUEST transfer = { 0,(uintptr_t)output,(uintptr_t)&head,sizeof(output),
+                                         (ULONG)extra+1,CUIS_STREAM_SNAPSHOT,0 };
+        GEM_TEST_CHECK(PROC(0x104,fd,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EIHNDL);
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
+                       head.head && head.queued == sizeof(output) && output[0] == 1 && output[2] == 3);
+        transfer.expected_head = head.head;
+        transfer.flags = 0;
+        transfer.output = 1;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EIMBA);
+        transfer.output = (uintptr_t)&head;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
+                       head.head == transfer.expected_head && output[0] == 1 && output[1] == 2 && output[2] == 3);
+        GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)input,sizeof(input),0,(UQUAD)primary+1,0) == sizeof(input));
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EAGAIN);
+        transfer.expected_head = 0;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
+                       output[0] == 1 && output[1] == 2 && output[2] == 3);
+    }
 
     /* A stopped THREAD's uncommitted interest cannot stick to its PROCESS. */
     {

@@ -955,7 +955,7 @@ short mt_wind_set_str(short id, short field, const char *text, AESGLOBAL *global
 }
 
 
-LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token)
+LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD head)
 {
     LONG session = aes_application_session(global), result;
     if (session < 0) return session;
@@ -966,7 +966,7 @@ LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token)
     if (token > 0 && aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_ID,0,0,0,0) != token) {
         (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0); return EACCDN;
     }
-    result = cuis_call6(CUIS_WINDOWS_RESET,session,0,0,0,0,0);
+    result = cuis_call6(CUIS_WINDOWS_RESET,session,head,0,0,0,0);
     if (result != E_OK) {
         if (polling || token > 0) (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0);
         return result;
@@ -976,7 +976,7 @@ LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token)
 }
 short mt_wind_new(AESGLOBAL *global)
 {
-    return aes_windows_reset_policy(global,FALSE,0) == E_OK;
+    return aes_windows_reset_policy(global,FALSE,0,0) == E_OK;
 }
 
 short mt_wind_set_ptr_int(short id, short field, void *pointer, short value, AESGLOBAL *global)

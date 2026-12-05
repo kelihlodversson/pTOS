@@ -549,8 +549,8 @@ queued legacy motion/cursor notifications and advance a generation checked
 before applying an in-flight native motion callback's result. IRQ fixtures
 cover guarded motion and reject an older callback completion after CUIS input.
 
-Peer messages use the opaque STREAM_WRITE/READ/PEEK services. Message
-readiness uses CUIS_READY_STREAM and a byte minimum in the descriptor
+Peer messages use STREAM_WRITE and reads on the CUIS endpoint descriptor.
+Message readiness uses CUIS_READY_STREAM and a byte minimum in the poll
 request. The queue holds application bytes.
 Native process/scheduler fixtures exchange explicit application packets over
 these active streams; a packet's reply endpoint is payload, not authenticated
@@ -3255,12 +3255,19 @@ accounting and existing message/event/window regressions.
 Lifecycle delivery ordering and polls
 ------------------------------------
 
-CUIS_STREAM_PEEK (88) accepts STREAM_READ arguments with block 0 or 1. It
-copies bytes and provides sender and cohort metadata without consuming data
-or acknowledging the request. It validates the entire user destination just
-as READ does. CUIS_STREAM_PENDING (89) takes
-only the owned session, with other arguments zero, and returns the byte count.
-These remain opaque native stream operations; the kernel decodes no GEM data.
+Fcntl(fd, &request, CUIS_FD_STREAM) operates on the process-private CUIS
+endpoint descriptor. CUIS_STREAM_REQUEST supplies the endpoint token plus
+one, the exact byte count and two user output addresses. CUIS_STREAM_STATE
+reports the head token, total queued bytes before the read, the first byte's
+sender and any authenticated receipt or lifecycle batch provenance for the
+requested range. A zero-length query reports only the head and queue depth.
+CUIS_STREAM_SNAPSHOT leaves the bytes queued. A nonzero expected_head
+requires the exact previously observed head. Appends leave its token intact
+and a dequeue changes it. An insufficient byte count or changed head returns
+EAGAIN. Both outputs are validated before consumption. Inspecting the head
+does not change the recorded provenance of the last successful read.
+Fpoll_time64 uses the usual CUIS_READY_STREAM interest and minimum byte count
+for waiting. libaes handles GEM message policy in user space.
 
 libaes flushes pending window notices before appending a lifecycle request.
 At the first AC_CLOSE it resets the accessory immediately before delivery and
@@ -3506,8 +3513,8 @@ copy contract. Future preemption needs mapping/operation lifetime synchronizatio
 
 WRITE's sender argument is zero for the default source, or source endpoint
 handle + 1 for an explicit source. This is an owned endpoint selector, never a
-PID, PROCESS number, AES ID or user-supplied authenticated sender. READ/PEEK keep
-that argument's existing output-pointer meaning. libaes passes its source
+PID, PROCESS number, AES ID or user-supplied authenticated sender. The native
+STREAM_READ call uses that argument as an output pointer. libaes passes its source
 endpoint explicitly. appl_write preserves every caller payload byte, including
 16-byte application protocols. In-tree GEM message producers use AES client IDs
 in sender fields; payload fields are never authentication. The kernel's sender
