@@ -359,15 +359,15 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
     }
 }
 
-static LONG publish_notice(struct gem_window *window, LONG session, LONG kind,
+static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, UQUAD sequence,
                             short message[8], AESGLOBAL *global)
 {
     AES_WINDOW_STATE *retained = window_state(global);
     WM_FRAME_STATE state;
     LONG result;
     BOOL frame = kind == CUIS_NOTICE_REDRAW && window->kind && window->open;
-    if (!frame) return cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,
-                                 (uintptr_t)message,sizeof(short)*8,0);
+    if (!frame) return cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,
+                                 (uintptr_t)message,sizeof(short)*8);
     result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,0,0,0,0);
     if (result == EAGAIN) { retained->frame_display_blocked = TRUE; return result; }
     if (result != E_OK) return result;
@@ -376,7 +376,7 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind,
     }
     /* Acknowledge before painting. Focus/damage arriving during the draw
      * remains pending for the next pass instead of being cleared afterward. */
-    result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,(uintptr_t)message,sizeof(short)*8,0);
+    result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,(uintptr_t)message,sizeof(short)*8);
     if ((result >= 0 || result == EAGAIN) && !aes_frame_paint_control(window->native,&state,window->control,window->control_selected,global)) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)window->current.g_x,
                         (QUAD)window->current.g_y,window->current.g_w+2,window->current.g_h+2,0);
@@ -605,7 +605,8 @@ done:
 static LONG window_messages(LONG session, AESGLOBAL *global, BOOL polling)
 {
     AES_WINDOW_STATE *retained = window_state(global);
-    LONG native, identifier, kind, result;
+    CUIS_NOTICE_STATE notice;
+    LONG kind, result;
     short message[8], i, j;
     struct gem_window *window;
     GRECT work;
@@ -618,10 +619,10 @@ static LONG window_messages(LONG session, AESGLOBAL *global, BOOL polling)
     if (result < 0) return result;
     /* Bound pumping even if input continuously invalidates the display. */
     for (i = 0; i < 2 * GEM_WINDOW_LIMIT; i++) {
-        kind = cuis_call6(CUIS_NOTICE_PEEK, session, (uintptr_t)&native, (uintptr_t)&identifier, 0, 0, 0);
+        kind = cuis_call6(CUIS_NOTICE_PEEK,session,(uintptr_t)&notice,0,0,0,0);
         if (kind <= 0) return kind;
         for (j = 0; j < GEM_WINDOW_LIMIT; j++)
-            if (retained->entries[j].id == identifier && retained->entries[j].native == native) break;
+            if (retained->entries[j].id == (LONG)notice.identifier && retained->entries[j].native == (LONG)notice.window) break;
         if (j == GEM_WINDOW_LIMIT) return EACCDN;
         window = &retained->entries[j];
         for (j = 0; j < 8; j++) message[j] = 0;
@@ -636,7 +637,8 @@ static LONG window_messages(LONG session, AESGLOBAL *global, BOOL polling)
             message[7] = work.g_h > 0 ? work.g_h : 0;
         } else if (kind == CUIS_NOTICE_ACTIVATE) message[0] = WM_TOPPED;
         else return EINVFN;
-        result = publish_notice(window,session,kind,message,global);
+        result = publish_notice(window,session,kind,notice.sequence,message,global);
+        if (result == E_CHNG) continue;
         /* A full pipe already has enough data to satisfy every legal read.
          * Leave the notice pending and let the caller free pipe capacity. */
         if (result == EAGAIN) { retained->frame_notice_blocked = TRUE; return E_OK; }
@@ -957,13 +959,14 @@ short mt_wind_set_str(short id, short field, const char *text, AESGLOBAL *global
 
 LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD head)
 {
+    CUIS_BATCH_STATUS batch;
     LONG session = aes_application_session(global), result;
     if (session < 0) return session;
     if (polling || token > 0) {
         result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,!polling,0,0,0);
         if (result != E_OK) return result;
     }
-    if (token > 0 && aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_ID,0,0,0,0) != token) {
+    if (token > 0 && (aes_batch_status(session,&batch) != E_OK || batch.token != (ULONG)token)) {
         (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0); return EACCDN;
     }
     result = cuis_call6(CUIS_WINDOWS_RESET,session,head,0,0,0,0);

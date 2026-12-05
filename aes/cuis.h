@@ -4,9 +4,9 @@
 #include "bdosdefs.h"
 #include "cuis_region.h"
 #include "../include/cuis.h"
-LONG cuis_surface_service(ULONG function, UQUAD session, UQUAD argument);
+LONG cuis_surface_service(ULONG function, UQUAD session, UQUAD argument, UQUAD detail);
 LONG cuis_input_interval(UQUAD session, UQUAD interval, UQUAD set, UQUAD c, UQUAD d, UQUAD e);
-LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
+LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e);
 LONG cuis_window_info(UQUAD identifier, UQUAD output);
 LONG cuis_window_at(UQUAD x, UQUAD y);
 LONG cuis_background(UQUAD session, UQUAD action);

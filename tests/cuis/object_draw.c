@@ -53,7 +53,9 @@ static BOOL input_error, mouse_error, foreign_display, popup_mode, bar_mode;
 static WORD bar_height, bar_events, bar_message[8];
 static BOOL bar_stream, bar_line_error, bar_close_error, bar_write_block;
 static int bar_writes;
-static WORD bar_trial_height, bar_snapshot_handle;
+static WORD bar_trial_height, bar_snapshot_handle, bar_claimed;
+static LONG bar_ticket;
+static BOOL bar_trial, bar_finish_error;
 static int bar_failed_closes;
 static BOOL accessory_entry, accessory_gone;
 static BOOL accessory_self, self_blocked;
@@ -198,18 +200,32 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ 20,20,100,80 };
         return 1;
     }
-    if (fn == CUIS_SURFACE_BEGIN) { if (!nesting || bar_trial_height) return EACCDN; bar_trial_height = b; return E_OK; }
-    if (fn == CUIS_SURFACE_END) {
-        if (!bar_trial_height) return EACCDN;
-        if (b) { bar_height = bar_trial_height; bar_events = CUIS_SURFACE_DIRTY; }
-        bar_trial_height = 0; return E_OK;
+    if (fn == CUIS_SURFACE_BEGIN) {
+        if (!nesting || bar_trial) return EACCDN;
+        bar_trial = TRUE;
+        bar_trial_height = b;
+        return ++bar_ticket;
     }
-    if (fn == CUIS_SURFACE_REGISTER) { bar_height = b; bar_events = b ? CUIS_SURFACE_DIRTY : 0; return E_OK; }
+    if (fn == CUIS_SURFACE_END) {
+        if (!bar_trial || b != (UQUAD)bar_ticket) return EACCDN;
+        if (c && bar_finish_error) return EAGAIN;
+        if (c) { bar_height = bar_trial_height; bar_events = bar_height ? CUIS_SURFACE_DIRTY : 0; }
+        bar_trial = FALSE;
+        bar_trial_height = 0;
+        return E_OK;
+    }
     if (fn == CUIS_SURFACE_STATUS) {
         LONG value = bar_height ? CUIS_SURFACE_OWNED | bar_events : 0;
+
         if (bar_mode && bar_height) value |= CUIS_SURFACE_POINTER;
-        if (b == 1) bar_events = 0;
-        if (b == 2) bar_events |= CUIS_SURFACE_DIRTY;
+        if (b == CUIS_SURFACE_CLAIM) {
+            bar_claimed = value & (CUIS_SURFACE_DIRTY | CUIS_SURFACE_POINTER);
+            bar_events = 0;
+        } else if (b == CUIS_SURFACE_SETTLE) {
+            if (!c) bar_events |= bar_claimed;
+            bar_claimed = 0;
+            return E_OK;
+        }
         return value;
     }
     if (fn == CUIS_STREAM_WRITE && bar_mode && c == 16) {
@@ -225,7 +241,12 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         keyboard_nesting += b ? 1 : -1;
         return E_OK;
     }
-    if (fn == CUIS_DISPLAY_REDRAW && a == 7) { redraws++; if (!nesting) unowned_redraws++; return nesting ? E_OK : EACCDN; }
+    if (fn == CUIS_DISPLAY_REDRAW && a == 7) {
+        redraws++;
+        if (!nesting) { unowned_redraws++; return EACCDN; }
+        if (bar_height && (LONG)c < bar_height) bar_events |= CUIS_SURFACE_DIRTY;
+        return E_OK;
+    }
     if (fn == CUIS_MOUSE_LOCK && a == 7) {
         if (tracking_mode && b && c) return EINVAL;
         if (bar_mode && b && b != CUIS_MOUSE_FRESH) return EINVAL;
@@ -1564,6 +1585,11 @@ int main(void)
         }
     }
     VERIFY(gem_menubar_install(0,2) == 1);
+    VERIFY(cuis_call6(CUIS_DISPLAY_LOCK,7,1,1,0,0,0) == E_OK);
+    bar_finish_error = TRUE;
+    VERIFY(menu_bar(NULL,MENU_REMOVE) == 0 && !bar_trial && nesting == 1 && aes_menu_registered(&aes_global));
+    bar_finish_error = FALSE;
+    VERIFY(cuis_call6(CUIS_DISPLAY_LOCK,7,0,0,0,0,0) == E_OK);
     gem_menubar_mutate();
     before = snapshot_reads;
     VERIFY(aes_menu_dispatch(&aes_global) < 0 && snapshot_reads == before);

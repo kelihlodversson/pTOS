@@ -54,7 +54,7 @@ static int peer_checks(void)
     CHECK(!check_key(first_handle,0x1e0061));
     CHECK(cuis_display_lock(first_handle,1,0) == E_OK);
     CHECK(cuis_background(first_handle,1) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,first_handle,20) == E_OK);
+    CHECK(test_surface_install(first_handle,20) == E_OK);
     CHECK(cuis_display_lock(first_handle,0,0) == E_OK);
     CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,0,CUIS_PEER_BACKGROUND,0x20000,0) == E_OK);
     memcpy(&state,stream_output,sizeof(state));
@@ -64,13 +64,13 @@ static int peer_checks(void)
      * Releasing that lock must not put the desktop menu over the client's keys. */
     run = &second;
     CHECK(cuis_display_lock(second_handle,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,second_handle,20) == E_OK);
+    CHECK(test_surface_install(second_handle,20) == E_OK);
     CHECK(cuis_display_lock(second_handle,0,0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_HIDE,other_window,0,0,0,0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_HIDE,second_window,0,0,0,0) == E_OK);
     run = &first;
     CHECK(cuis_display_lock(first_handle,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,first_handle,20) == E_OK);
+    CHECK(test_surface_install(first_handle,20) == E_OK);
     CHECK(cuis_vdi_clip(0,&before) && before.y == 0);
     CHECK(cuis_peer_service(CUIS_PEER_RAISE,first_handle,second_handle,0,0,0) == E_OK);
     CHECK(surface_owner && surface_owner->handle == (ULONG)first_handle);

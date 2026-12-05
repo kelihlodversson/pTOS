@@ -68,6 +68,7 @@ typedef struct cuis_window {
     LONG x, y, width, height;
     BOOL visible, redraw, managed_activation;
     ULONG notices;
+    UQUAD redraw_sequence, activation_sequence;
     UWORD outset_right, outset_bottom;
     CUIS_RECT *display_regions, *pending_regions;
     ULONG display_region_count;
@@ -238,6 +239,47 @@ static CUIS_WINDOW *window_at(LONG x, LONG y);
 static BOOL surface_focus_pending;
 static UWORD surface_height, surface_paint_height;
 static CUIS_CLIENT *surface_painter;
+static ULONG surface_paint_tid, surface_ticket;
+static struct {
+    CUIS_CLIENT *client;
+    ULONG tid;
+    UWORD events;
+} surface_work;
+
+static void discard_surface_paint(void)
+{
+    surface_painter = NULL;
+    surface_paint_height = 0;
+    surface_paint_tid = 0;
+}
+
+static void settle_surface_work(BOOL success)
+{
+    if (!success && surface_work.client && surface_owner == surface_work.client)
+        surface_work.client->surface_events |= surface_work.events;
+    surface_work.client = NULL;
+    surface_work.tid = 0;
+    surface_work.events = 0;
+}
+
+static void discard_surface_activity(CUIS_CLIENT *client)
+{
+    if (surface_painter == client) discard_surface_paint();
+    if (surface_work.client == client) settle_surface_work(FALSE);
+}
+
+static void raise_notice(CUIS_WINDOW *window, ULONG kind)
+{
+    UQUAD *sequence = kind == CUIS_NOTICE_REDRAW ? &window->redraw_sequence : &window->activation_sequence;
+
+    if (!++*sequence) ++*sequence;
+    window->notices |= kind;
+}
+
+static UQUAD notice_sequence(const CUIS_WINDOW *window, ULONG kind)
+{
+    return kind == CUIS_NOTICE_REDRAW ? window->redraw_sequence : window->activation_sequence;
+}
 static void damage_windows(void);
 static void cancel_controls(CUIS_WINDOW *window);
 static void surface_remove(CUIS_CLIENT *client)
@@ -380,7 +422,7 @@ static void damage_windows(void)
     if (background_front) background_front->background_dirty = TRUE;
     for (window = window_front; window; window = window->znext) {
         window->redraw = TRUE;
-        if (window->managed_activation) window->notices |= CUIS_NOTICE_REDRAW;
+        if (window->managed_activation) raise_notice(window,CUIS_NOTICE_REDRAW);
     }
     cuis_input_unlock(flags);
 }
@@ -818,7 +860,7 @@ static BOOL route_pointer(ULONG changed)
         if (hit) {
             pointer_capture = hit;
             if (hit->managed_activation && hit != window_front) {
-                hit->notices |= CUIS_NOTICE_ACTIVATE;
+                raise_notice(hit,CUIS_NOTICE_ACTIVATE);
                 pointer_activation_drag = TRUE;
             } else {
                 if (set_focus(hit)) damage_windows();
@@ -1120,47 +1162,65 @@ LONG cuis_display_info(UQUAD output)
     return kproc_copy_to_user_checked(output, &state, sizeof(state));
 }
 
-LONG cuis_surface_service(ULONG function, UQUAD handle, UQUAD argument)
+static LONG surface_status(CUIS_CLIENT *client, UQUAD action, UQUAD detail, ULONG tid)
+{
+    LONG flags;
+
+    if (action > CUIS_SURFACE_SETTLE || detail > 1 || (action != CUIS_SURFACE_SETTLE && detail))
+        return EINVAL;
+    if (action != CUIS_SURFACE_PEEK && display_owner != client) return EACCDN;
+    if (action == CUIS_SURFACE_SETTLE) {
+        if (surface_work.client != client || surface_work.tid != tid) return EACCDN;
+        settle_surface_work(detail != 0);
+        return E_OK;
+    }
+
+    flags = surface_owner == client ? CUIS_SURFACE_OWNED | (mouse_owner ? 0 : client->surface_events) : 0;
+    if (action == CUIS_SURFACE_CLAIM && (flags & (CUIS_SURFACE_DIRTY | CUIS_SURFACE_POINTER))) {
+        if (surface_painter || surface_work.client) return EAGAIN;
+        surface_work.client = client;
+        surface_work.tid = tid;
+        surface_work.events = client->surface_events;
+        client->surface_events = 0;
+    }
+    return flags;
+}
+
+LONG cuis_surface_service(ULONG function, UQUAD handle, UQUAD argument, UQUAD detail)
 {
     CUIS_CLIENT *client;
     SCREEN_MODE_DESC mode;
+    ULONG tid = kthread_tid(ksched_exit_thread(run));
     UQUAD flags;
     LONG result;
+
     if (handle > 0x7fffffffULL) return EINVAL;
     flags = cuis_input_lock();
     client = *find_owner(run);
     if (!client || client->handle != handle) { cuis_input_unlock(flags); return EACCDN; }
     if (function == CUIS_SURFACE_STATUS) {
-        if (argument > 2) result = EINVAL;
-        else if (argument == 2) {
-            if (surface_owner != client) result = EACCDN;
-            else { client->surface_events |= CUIS_SURFACE_DIRTY; result = E_OK; }
-        } else {
-            result = surface_owner == client ? CUIS_SURFACE_OWNED | (mouse_owner ? 0 : client->surface_events) : 0;
-            if (argument && !mouse_owner) client->surface_events = 0;
-        }
+        result = surface_status(client,argument,detail,tid);
     } else if (function == CUIS_SURFACE_BEGIN) {
         screen_get_current_mode_desc(&mode);
-        if (!argument || argument > 32767 || argument >= mode.height || !mode.width) result = EINVAL;
-        else if (display_owner != client || surface_painter) result = EACCDN;
-        else if ((surface_capture && surface_capture != client) || (mouse_owner && mouse_owner != client)) result = EAGAIN;
-        else { surface_painter = client; surface_paint_height = argument; result = E_OK; }
-    } else if (function == CUIS_SURFACE_END) {
-        if (argument > 1) result = EINVAL;
-        else if (display_owner != client || surface_painter != client) result = EACCDN;
-        else if (argument && surface_capture && surface_capture != client) result = EAGAIN;
+        if (detail || argument > 32767 || (argument && (argument >= mode.height || !mode.width))) result = EINVAL;
+        else if (display_owner != client || surface_painter || surface_work.client) result = EACCDN;
+        else if ((surface_capture && surface_capture != client) || (argument && mouse_owner && mouse_owner != client)) result = EAGAIN;
+        else if (surface_ticket == 0x7fffffffUL) result = ENSMEM;
         else {
-            if (argument) surface_register(client,surface_paint_height);
-            surface_painter = NULL; surface_paint_height = 0; result = E_OK;
+            surface_painter = client;
+            surface_paint_height = argument;
+            surface_paint_tid = tid;
+            result = (LONG)++surface_ticket;
         }
-    } else if (function == CUIS_SURFACE_REGISTER) {
-        screen_get_current_mode_desc(&mode);
-        if (argument && (argument > 32767 || argument >= mode.height || !mode.width)) result = EINVAL;
-        else if ((display_owner && display_owner != client) ||
-                 (surface_capture && surface_capture != client)) result = EAGAIN;
+    } else if (function == CUIS_SURFACE_END) {
+        if (!argument || argument > 0x7fffffffULL || detail > 1) result = EINVAL;
+        else if (display_owner != client || surface_painter != client || surface_paint_tid != tid ||
+                 surface_ticket != argument) result = EACCDN;
+        else if (detail && surface_capture && surface_capture != client) result = EAGAIN;
         else {
-            if (surface_painter) result = EACCDN;
-            else { surface_register(client,argument); result = E_OK; }
+            if (detail) surface_register(client,surface_paint_height);
+            discard_surface_paint();
+            result = E_OK;
         }
     } else result = EINVFN;
     cuis_input_unlock(flags);
@@ -1347,7 +1407,7 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
         if (!acquire) {
             if (display_owner != client) { cuis_input_unlock(flags); return EACCDN; }
             if (!--display_depth) {
-                if (surface_painter == client) { surface_painter = NULL; surface_paint_height = 0; }
+                discard_surface_activity(client);
                 end_keyboard(); clear_display_regions(client); display_owner = NULL; surface_focus();
             }
             cuis_input_unlock(flags); return E_OK;
@@ -1435,11 +1495,14 @@ LONG cuis_display_redraw(UQUAD handle, UQUAD x, UQUAD y, UQUAD width, UQUAD heig
         cuis_input_unlock(flags); return EACCDN;
     }
     if (width && height && background_front) background_front->background_dirty = TRUE;
+    if (width && height && surface_owner == client && (LONG)y < surface_height &&
+        (QUAD)(LONG)y + (LONG)height > 0 && (LONG)x < display_clip.width && (QUAD)(LONG)x + (LONG)width > 0)
+        client->surface_events |= CUIS_SURFACE_DIRTY;
     if (width && height) for (window = window_front; window; window = window->znext) {
         if ((QUAD)window->x < (QUAD)(LONG)x + (LONG)width && (QUAD)window->x + window->width + window->outset_right > (LONG)x &&
             (QUAD)window->y < (QUAD)(LONG)y + (LONG)height && (QUAD)window->y + window->height + window->outset_bottom > (LONG)y) {
             window->redraw = TRUE;
-            if (window->managed_activation) window->notices |= CUIS_NOTICE_REDRAW;
+            if (window->managed_activation) raise_notice(window,CUIS_NOTICE_REDRAW);
         }
     }
     cuis_input_unlock(flags); return E_OK;
@@ -1559,7 +1622,7 @@ static void session_exit_client(CUIS_CLIENT *client)
         background_remove(client);
         client->pointer_style_set = FALSE; client->pointer_hidden = 0;
         if (pointer_fallback == client) pointer_fallback = NULL;
-        if (surface_painter == client) { surface_painter = NULL; surface_paint_height = 0; }
+        discard_surface_activity(client);
         client->surface_height = 0; surface_remove(client);
         if (surface_capture == client) { surface_capture = NULL; pointer_suppressed = pointer_buttons != 0; }
         if (surface_owner == client) surface_fallback(client);
@@ -1944,6 +2007,31 @@ out:
     return result;
 }
 
+static LONG snapshot_batch(CUIS_CLIENT *client, UQUAD address, UQUAD flags)
+{
+    CUIS_BATCH_STATUS status = {0};
+    BOOL owner = cohort.owner == client;
+
+    if (cohort.owner && (owner || client->cohort_id == cohort.token)) {
+        status.token = cohort.token;
+        status.work = cohort_work(client);
+        if (owner) status.phase = cohort.phase;
+        else if (cohort.phase == BATCH_SEALED && !client->cohort_read_result &&
+                 client->cohort_read_token == cohort.token) {
+            status.request_offset = client->cohort_read_offset;
+            status.request_bytes = client->cohort_read_bytes;
+        }
+    }
+    /* A refusal remains attributable to its original batch after release. */
+    if (client->cohort_read_result) {
+        status.result_token = client->cohort_read_token;
+        status.result_offset = client->cohort_read_offset;
+        status.result_bytes = client->cohort_read_bytes;
+    }
+    cuis_input_unlock(flags);
+    return kproc_copy_to_user_checked(address,&status,sizeof(status));
+}
+
 LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
     ULONG function=(ULONG)(command>>32), token=(ULONG)command;
@@ -1961,22 +2049,11 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
     if (!client) { result=EACCDN; goto out; }
     owner=cohort.owner==client;
     if (function == CUIS_BATCH_QUERY) {
-        if (token > CUIS_BATCH_RESULT_BYTES || a || b || c || d) result = EINVAL;
-        else if (token >= CUIS_BATCH_RESULT_ID) {
-            /* Results remain attributable after refusal clears the cohort,
-             * and retain their old generation if a new operation starts. */
-            if (!client->cohort_read_result || !client->cohort_read_token) result = EFILNF;
-            else if (token == CUIS_BATCH_RESULT_ID) result = (LONG)client->cohort_read_token;
-            else result = token == CUIS_BATCH_RESULT_OFFSET ? (LONG)client->cohort_read_offset : (LONG)client->cohort_read_bytes;
+        if (token || !a || (a & 3) || a > 0x100000000ULL - sizeof(CUIS_BATCH_STATUS) || b || c || d) {
+            result = EINVAL;
+            goto out;
         }
-        else if (!cohort.owner || (!owner && client->cohort_id != cohort.token)) result = EFILNF;
-        else if (token == CUIS_BATCH_STATE) result = owner ? (LONG)cohort.phase : EACCDN;
-        else if (token == CUIS_BATCH_READ_OFFSET || token == CUIS_BATCH_READ_BYTES) {
-            if (owner || cohort.phase != BATCH_SEALED || client->cohort_read_result || client->cohort_read_token != cohort.token) result = EFILNF;
-            else result = token == CUIS_BATCH_READ_OFFSET ? (LONG)client->cohort_read_offset : (LONG)client->cohort_read_bytes;
-        }
-        else result = token == CUIS_BATCH_ID ? (LONG)cohort.token : (LONG)cohort_work(client);
-        goto out;
+        return snapshot_batch(client,a,flags);
     }
     if (!cohort.owner || cohort.token != token || (!owner && client->cohort_id != token)) {
         result = EACCDN; goto out;
@@ -2372,6 +2449,7 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         window->outset_right = frame.outset_right; window->outset_bottom = frame.outset_bottom;
         window->visible = FALSE;
         window->managed_activation = (frame.flags & CUIS_WINDOW_ACTIVATE) != 0; window->notices = 0;
+        window->redraw_sequence = window->activation_sequence = 0;
         window->redraw = FALSE;
         window->key_head = window->key_count = 0;
         window->pointer_head = window->pointer_count = 0;
@@ -2452,7 +2530,8 @@ create_done:
         if (b > 1) return EINVAL;
         flags = cuis_input_lock();
         window->managed_activation = (BOOL)b;
-        window->notices = b && window->visible ? CUIS_NOTICE_REDRAW : 0;
+        window->notices = 0;
+        if (b && window->visible) raise_notice(window,CUIS_NOTICE_REDRAW);
         cuis_input_unlock(flags);
         break;
     case CUIS_WINDOW_OUTSET:
@@ -2540,7 +2619,7 @@ LONG cuis_windows_reset(UQUAD handle, UQUAD head)
     }
     flags = cuis_input_lock();
     client->pointer_hidden = 0;
-    if (surface_painter == client) { surface_painter = NULL; surface_paint_height = 0; }
+    discard_surface_activity(client);
     clear_display_regions(client);
     display_depth = 0; display_owner = NULL;
     surface_focus(); cuis_pointer_sync();
@@ -3127,11 +3206,19 @@ static void endpoint_abort(CUIS_CLIENT *client, ULONG tid)
 void cuis_thread_exit(ULONG tid)
 {
     CUIS_CLIENT *client;
+    UQUAD flags;
 
     /* THREAD teardown runs outside the scheduler leaf on the stopped
      * execution's behalf. Each operation is unpublished before final puts. */
     if (!tid) return;
     retire_process_receipts_for_thread(tid);
+    flags = cuis_input_lock();
+    if (surface_paint_tid == tid) discard_surface_paint();
+    if (surface_work.tid == tid) {
+        settle_surface_work(FALSE);
+        fpoll_notify();
+    }
+    cuis_input_unlock(flags);
     for (;;) {
         for (client = clients; client && client->poll_tid != tid; client = client->next) {}
         if (!client) return;
@@ -3756,60 +3843,78 @@ LONG cuis_control_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD c
 
 /* Generic notices are converted by libaes, then atomically appended as opaque
  * bytes to the caller's own application pipe. Kernel code never builds GEM. */
-LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+static CUIS_WINDOW *find_notice(CUIS_CLIENT *client, ULONG handle, ULONG kind, UQUAD sequence)
+{
+    CUIS_WINDOW *window;
+
+    for (window = client->windows; window && window->handle != handle; window = window->next) ;
+    return window && (window->notices & kind) && notice_sequence(window,kind) == sequence ? window : NULL;
+}
+
+static LONG peek_notice(CUIS_CLIENT *client, UQUAD address, UQUAD flags)
+{
+    CUIS_NOTICE_STATE state;
+    CUIS_WINDOW *window;
+    ULONG kind;
+    LONG result;
+
+    for (window = client->windows; window && !window->notices; window = window->next) ;
+    if (!window) {
+        cuis_input_unlock(flags);
+        return 0;
+    }
+    kind = window->notices & CUIS_NOTICE_ACTIVATE ? CUIS_NOTICE_ACTIVATE : CUIS_NOTICE_REDRAW;
+    state = (CUIS_NOTICE_STATE){ window->handle, window->identifier, notice_sequence(window,kind) };
+    cuis_input_unlock(flags);
+    if (!address || (address & 3) || address > 0x100000000ULL - sizeof(state)) return EIMBA;
+    result = kproc_copy_to_user_checked(address,&state,sizeof(state));
+    return result == E_OK ? (LONG)kind : result;
+}
+
+LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e)
 {
     CUIS_CLIENT *client;
     CUIS_WINDOW *window;
     UBYTE data[32], *storage = NULL;
     BOOL need_storage;
     LONG result;
-    ULONG kind, native, identifier;
     UQUAD flags;
+
     if (session > 0x7fffffffULL) return EINVAL;
-    if (function == CUIS_NOTICE_PEEK) {
-        flags = cuis_input_lock();
-        client = *find_owner(run);
-        if (!client || client->handle != session) { cuis_input_unlock(flags); return EACCDN; }
-        if (!notices_ready(client)) { cuis_input_unlock(flags); return 0; }
-        cuis_input_unlock(flags);
-        if (!kproc_validate_user_write(a, sizeof(LONG)) || !kproc_validate_user_write(b, sizeof(LONG))) return EIMBA;
-        flags = cuis_input_lock();
-        client = *find_owner(run);
-        if (!client || client->handle != session) { cuis_input_unlock(flags); return EACCDN; }
-        for (window = client->windows; window && !window->notices; window = window->next) ;
-        if (!window) { cuis_input_unlock(flags); return 0; }
-        kind = window->notices & CUIS_NOTICE_ACTIVATE ? CUIS_NOTICE_ACTIVATE : CUIS_NOTICE_REDRAW;
-        native = window->handle; identifier = window->identifier;
-        if (!kproc_copy_to_user(a, &native, sizeof(LONG)) || !kproc_copy_to_user(b, &identifier, sizeof(LONG))) {
-            cuis_input_unlock(flags); return EIMBA;
-        }
-        cuis_input_unlock(flags); return (LONG)kind;
-    }
-    if (function != CUIS_NOTICE_PUBLISH) return EINVFN;
-    if (a > 0x7fffffffULL || (b != CUIS_NOTICE_REDRAW && b != CUIS_NOTICE_ACTIVATE) || !d || d > sizeof(data)) return EINVAL;
     flags = cuis_input_lock();
     client = *find_owner(run);
     if (!client || client->handle != session) { cuis_input_unlock(flags); return EACCDN; }
-    for (window = client->windows; window && window->handle != a; window = window->next) ;
-    if (!window || !(window->notices & b)) { cuis_input_unlock(flags); return EACCDN; }
+    if (function == CUIS_NOTICE_PEEK && !(b || c || d || e))
+        return peek_notice(client,a,flags);
+    if (function != CUIS_NOTICE_PUBLISH || a > 0x7fffffffULL ||
+        (b != CUIS_NOTICE_REDRAW && b != CUIS_NOTICE_ACTIVATE) || !c || !e || e > sizeof(data)) {
+        cuis_input_unlock(flags);
+        return EINVAL;
+    }
+    if (!find_notice(client,(ULONG)a,(ULONG)b,c)) { cuis_input_unlock(flags); return E_CHNG; }
     need_storage = client->stream_data == NULL;
     cuis_input_unlock(flags);
-    if (!kproc_copy_from_user(data, c, (ULONG)d)) return EIMBA;
+
+    result = kproc_copy_from_user_checked(data,d,(ULONG)e);
+    if (result != E_OK) return result;
     if (need_storage) {
         storage = kalloc(CUIS_STREAM_BYTES * (1 + sizeof(UWORD)));
         if (!storage) return ENSMEM;
     }
     flags = cuis_input_lock();
     client = *find_owner(run);
-    if (!client || client->handle != session) { result = EACCDN; goto publish_done; }
-    for (window = client->windows; window && window->handle != a; window = window->next) ;
-    if (!window || !(window->notices & b)) { result = EACCDN; goto publish_done; }
-    if (CUIS_STREAM_BYTES - client->stream_bytes < d) { result = EAGAIN; goto publish_done; }
+    if (!client || client->handle != session || ksched_cancellation_pending()) {
+        result = EACCDN;
+        goto publish_done;
+    }
+    window = find_notice(client,(ULONG)a,(ULONG)b,c);
+    if (!window) { result = E_CHNG; goto publish_done; }
+    if (CUIS_STREAM_BYTES - client->stream_bytes < e) { result = EAGAIN; goto publish_done; }
     if (!client->stream_data) {
         if (!storage) { result = EACCDN; goto publish_done; }
         client->stream_data = storage; storage = NULL;
     }
-    stream_append(client,data,(ULONG)d,client->aes_id,FALSE);
+    stream_append(client,data,(ULONG)e,client->aes_id,FALSE);
     window->notices &= ~(ULONG)b;
     if (b == CUIS_NOTICE_REDRAW) window->redraw = FALSE;
     result = E_OK;

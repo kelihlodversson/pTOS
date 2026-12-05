@@ -28,7 +28,7 @@ static int background_checks(void)
     run = &second; b = cuis_service(CUIS_SESSION_START,0); cb = *find_owner(run);
     CHECK(b >= 0 && cuis_background(a,2) == EACCDN);
     CHECK(cuis_display_lock(b,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,b,20) == E_OK);
+    CHECK(test_surface_install(b,20) == E_OK);
     CHECK(cuis_background(b,1) == E_OK && background_front == cb && cb->background_next == ca);
     CHECK(cuis_background(b,3) == E_OK);
     window = cuis_window_service(CUIS_WINDOW_CREATE,10,30,100,80,0);
@@ -74,7 +74,7 @@ static int background_checks(void)
     CHECK(cuis_keyboard_event(0x1234) && ca->key_count == 1);
     CHECK(cuis_mouse_lock(a,1,0) == E_OK && cuis_display_lock(a,1,0) == E_OK);
     CHECK(cuis_display_lock(a,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25) == E_OK && surface_painter == ca);
+    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25,0) > 0 && surface_painter == ca);
     ca->pointer_hidden = 2;
     before = cuis_window_count();
     CHECK(cuis_windows_reset(a,0) == E_OK && !mouse_owner && !display_owner && !ca->pointer_hidden);
@@ -82,13 +82,13 @@ static int background_checks(void)
     CHECK(cuis_window_count() == before && cuis_service(CUIS_SESSION_QUERY,a) == E_OK);
     CHECK(background_front == ca); /* wind_new retains desktop registration. */
     CHECK(cuis_display_lock(a,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_END,a,0) == E_OK && cuis_display_lock(a,0,0) == E_OK);
+    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25,0) > 0);
+    CHECK(cuis_surface_service(CUIS_SURFACE_END,a,surface_ticket,0) == E_OK && cuis_display_lock(a,0,0) == E_OK);
     run = &second;
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,b,20) == E_OK);
+    CHECK(test_surface_install(b,20) == E_OK);
     CHECK(cuis_display_lock(b,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,b,22) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_END,b,0) == E_OK && cuis_display_lock(b,0,0) == E_OK);
+    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,b,22,0) > 0);
+    CHECK(cuis_surface_service(CUIS_SURFACE_END,b,surface_ticket,0) == E_OK && cuis_display_lock(b,0,0) == E_OK);
     CHECK(cuis_windows_reset(b,0) == E_OK && !cb->windows && !cb->window_count);
     CHECK(cuis_display_lock(b,1,0) == E_OK);
     region_exit_on_output = TRUE;

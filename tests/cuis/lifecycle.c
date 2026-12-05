@@ -111,10 +111,9 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return E_OK;
     }
     if (batch == CUIS_BATCH_QUERY) {
-        if (!token) return EFILNF;
-        if (b == CUIS_BATCH_ID) return token;
-        if (b == CUIS_BATCH_WORK) return work;
-        if (b == CUIS_BATCH_STATE) return phase;
+        CUIS_BATCH_STATUS *state = (CUIS_BATCH_STATUS *)(uintptr_t)c;
+        *state = (CUIS_BATCH_STATUS){ .token = token, .work = work, .phase = phase };
+        return E_OK;
     }
     if ((LONG)b != token) return EACCDN;
     if (batch == CUIS_BATCH_READ) { memcpy((void *)(uintptr_t)c,packet,bytes); return bytes; }

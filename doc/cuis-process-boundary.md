@@ -8,10 +8,10 @@ below. The implementation status describes the combined draft.
 
 | Scope | At audit | In this draft |
 | --- | ---: | ---: |
-| Historical GUI selectors owned by #915 | 54 | 39 |
+| Historical GUI selectors owned by #915 | 54 | 38 |
 | Later selectors | 5 | 4 |
-| Numeric CUIS trap selectors | 59 | 43 |
-| Selectable CUIS trap operations and views | 104 | 79 |
+| Numeric CUIS trap selectors | 59 | 42 |
+| Selectable CUIS trap operations and views | 104 | 72 |
 | Native GEM/AES `mt_*` exports | 93 | 93 |
 | Window creation and initial frame operations | 6 | 1 |
 | Display metrics and stack queries | 6 | 1 |
@@ -21,10 +21,11 @@ below. The implementation status describes the combined draft.
 | GUI-owned loader operations | 1 | 0 |
 
 The operation count gives each live selector one operation, then counts
-extra independently selectable transitions and views. Both columns add 28
-for session creation (1), display/pointer/keyboard leases (4), surface
-status and finish (3), input interval (1), background (4), endpoint barrier
-and fd (2), stream batch (12) and consuming reads with provenance (1).
+extra independently selectable transitions and views. Both columns add 13
+for session creation (1), display/pointer/keyboard leases (4), input
+interval (1), background (4), endpoint barrier and fd (2), and consuming
+reads with provenance (1). Surface operations add three at audit and four
+in the draft. Stream batching adds twelve at audit and five in the draft.
 The audit also adds settings and context (3), peer views (6), receipt
 operations (4), display views (3) and stack position (1). The draft adds
 peer lookups (5) and receipt operations (3). The endpoint exposes five XFS
@@ -80,8 +81,16 @@ filesystem is independent of EmuDesk, CUIS and the boot filesystem. Both
 SETTING and CONTEXT have been removed from the trap dispatch. See
 `ramfs.txt` for the generic GEMDOS interface.
 
-Surface lifecycle, notices, shutdown batches and the final reduced ABI
-review remain in scope, together with the complete regression matrix.
+Menu install and removal use one display-owned staging contract. A surface
+is visible at its new height only after the staging ticket commits. The
+menu painter claims pending work and restores it on failure or retirement.
+Window notices copy one snapshot and require its sequence at enqueue. This
+keeps newer damage pending and lets callers drain a full stream before
+retrying. The shutdown coordinator and EmuDesk now read one batch status
+record for work, drain phase and reply provenance. The existing barrier
+continues to close enrollment and enforce ordering through recovery.
+
+The final reduced ABI review and complete regression matrix remain open.
 
 ## Live inventory
 

@@ -417,10 +417,9 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         b=(ULONG)b;
     }
     if (batch == CUIS_BATCH_QUERY) {
-        if (!lifecycle_test) return EFILNF;
-        if (b == CUIS_BATCH_ID) return 900;
-        if (b == CUIS_BATCH_WORK) return lifecycle_work;
-        return EFILNF;
+        CUIS_BATCH_STATUS *state = (CUIS_BATCH_STATUS *)(uintptr_t)c;
+        *state = (CUIS_BATCH_STATUS){ .token = lifecycle_test ? 900 : 0, .work = lifecycle_work };
+        return E_OK;
     }
     if (lifecycle_test && batch == CUIS_BATCH_READ) {
         __builtin_memcpy((void *)(uintptr_t)c,lifecycle_packet,32); return 32;
@@ -554,16 +553,17 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return E_OK;
     }
     if (fn == CUIS_NOTICE_PEEK) {
-        if (notice_kind) { *(LONG *)(uintptr_t)b = notice_native; *(LONG *)(uintptr_t)c = notice_id; }
+        CUIS_NOTICE_STATE *state = (CUIS_NOTICE_STATE *)(uintptr_t)b;
+        if (notice_kind) *state = (CUIS_NOTICE_STATE){ notice_native, notice_id, 1 };
         return notice_kind;
     }
     if (fn == CUIS_NOTICE_PUBLISH) {
         if (publish_failure) return publish_failure;
-        if (b != (UQUAD)notice_native || c != (UQUAD)notice_kind) return EACCDN;
-        if (pipe_count + e > sizeof(pipe_data)) return EAGAIN;
-        __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)d, e);
-        __builtin_memset(pipe_receipt_start+pipe_count,0,e);
-        pipe_count += e; notice_kind = 0; return E_OK;
+        if (b != (UQUAD)notice_native || c != (UQUAD)notice_kind || d != 1) return E_CHNG;
+        if (pipe_count + f > sizeof(pipe_data)) return EAGAIN;
+        __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)e, f);
+        __builtin_memset(pipe_receipt_start+pipe_count,0,f);
+        pipe_count += f; notice_kind = 0; return E_OK;
     }
     if (fn == CUIS_CONTROL_READ) {
         if ((LONG)a != control_target) return 0;

@@ -35,22 +35,31 @@ static LONG reject(LONG session, LONG token)
     WORD failure[8] = { AP_TFAIL,1,0,0,0,0,0,0 };
     return aes_batch_call(CUIS_BATCH_SETTLE,session,token,(uintptr_t)failure,sizeof(failure),0,0);
 }
+static LONG batch_token(LONG session)
+{
+    CUIS_BATCH_STATUS status;
+    LONG result = aes_batch_status(session,&status);
+
+    return result == E_OK ? (LONG)status.token : result;
+}
+
 LONG aes_lifecycle_messages(AESGLOBAL *global)
 {
     AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
     WORD data[CUIS_BATCH_BYTES/2];
+    CUIS_BATCH_STATUS status;
     LONG session, token, work, bytes, result;
     ULONG i, entries = 0;
     BOOL term = FALSE;
     if (!aes_lifecycle_listening(global)) return E_OK;
     session = aes_application_session(global);
     if (session < 0) return session;
-    token = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_ID,0,0,0,0);
-    if (token == EFILNF) { state->coordinator = state->reset_wait_display = FALSE; return E_OK; }
-    if (token < 0) return token;
+    result = aes_batch_status(session,&status);
+    if (result != E_OK) return result;
+    token = status.token;
+    if (!token) { state->coordinator = state->reset_wait_display = FALSE; return E_OK; }
     if (state->reset_wait_display && token != state->request_token) state->reset_wait_display = FALSE;
-    work = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_WORK,0,0,0,0);
-    if (work < 0) return work == EACCDN ? E_OK : work;
+    work = status.work;
     if (!work) return E_OK;
     if (work == CUIS_BATCH_ACCEPT)
         result = aes_batch_call(CUIS_BATCH_SETTLE,session,token,0,0,0,0);
@@ -197,12 +206,12 @@ WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command
         if (!command) return 0;
         memcpy(data,command,16);
         if (data[0] != AP_TFAIL) return 0;
-        token = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_ID,0,0,0,0);
+        token = batch_token(session);
         return token > 0 && aes_batch_call(CUIS_BATCH_SETTLE,session,token,(uintptr_t)data,16,16,0) == E_OK;
     }
     if (mode != SWM_SHUTDOWN || action < SD_ABORT || action > SD_COMPLETE) return 0;
     if (action == SD_ABORT) {
-        token = aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_ID,0,0,0,0);
+        token = batch_token(session);
         if (token <= 0 || cuis_call6(CUIS_ENDPOINT_BARRIER,session,CUIS_BARRIER_RELEASE,token,0,0,0) != E_OK) return 0;
         state->coordinator = FALSE; state->owner_token = 0; return 1;
     }

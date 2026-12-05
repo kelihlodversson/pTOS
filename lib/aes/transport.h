@@ -9,6 +9,10 @@ static inline LONG aes_batch_call(ULONG operation, UQUAD session, UQUAD scope,
 {
     return cuis_call6(CUIS_STREAM_BATCH,session,CUIS_BATCH_COMMAND(operation,scope),a,b,c,d);
 }
+static inline LONG aes_batch_status(LONG session, CUIS_BATCH_STATUS *status)
+{
+    return aes_batch_call(CUIS_BATCH_QUERY,session,0,(uintptr_t)status,0,0,0);
+}
 LONG aes_graphics_call(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c);
 UQUAD aes_gemdos_call5(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e);

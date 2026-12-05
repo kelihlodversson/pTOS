@@ -1,5 +1,15 @@
 /* Opaque all-or-nothing requests and exit/consumption acknowledgements. */
 #define CJ(fn,s,t,a,b,c,d) cuis_stream_batch(s,CUIS_BATCH_COMMAND(fn,t),a,b,c,d)
+static CUIS_BATCH_STATUS test_batch_status(LONG session)
+{
+    CUIS_BATCH_STATUS state;
+
+    if (CJ(CUIS_BATCH_QUERY,session,0,0x20000,0,0,0) != E_OK) __builtin_abort();
+    memcpy(&state,stream_output,sizeof(state));
+    return state;
+}
+#define BQ(session,field) ((LONG)test_batch_status(session).field)
+
 static int cohort_checks(void)
 {
     LONG a, b, c, token;
@@ -17,14 +27,14 @@ static int cohort_checks(void)
     token = cuis_endpoint_barrier(a,CUIS_BARRIER_ACQUIRE,0);
     CHECK(token > 0 && cohort.remaining == 2);
     CHECK(cuis_endpoint_barrier(a,CUIS_BARRIER_RELEASE,0x100000000ULL | token)==EINVAL);
-    CHECK(CJ(CUIS_BATCH_QUERY,a,CUIS_BATCH_STATE,1,0,0,0)==EINVAL);
+    CHECK(CJ(CUIS_BATCH_QUERY,a,1,0x20000,0,0,0)==EINVAL);
     CHECK(CJ(0x10000,a,token,0,0,0,0)==EINVFN);
-    CHECK(CJ(CUIS_BATCH_QUERY,a,CUIS_BATCH_STATE,0,0,0,0) == 1);
+    CHECK(BQ(a,phase) == 1);
     run = &fourth; CHECK(cuis_service(CUIS_SESSION_START,0) == EAGAIN);
     run = &second;
     CHECK(cuis_endpoint_barrier(b,CUIS_BARRIER_RELEASE,token) == EACCDN);
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_STATE,0,0,0,0) == EACCDN);
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_WORK,0,0,0,0) == 0);
+    CHECK(BQ(b,phase) == 0);
+    CHECK(BQ(b,work) == 0);
     run = &first;
     memset(stream_input,0x35,16);
     CHECK(CJ(CUIS_BATCH_STAGE,a,token,b,0x10000,16,0) == E_OK);
@@ -32,7 +42,7 @@ static int cohort_checks(void)
     CHECK(CJ(CUIS_BATCH_STAGE,a,token,c,0x10000,16,1) == E_OK);
     CHECK(CJ(CUIS_BATCH_SEAL,a,token,16,0,0,0) == E_OK);
     run = &second;
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_WORK,0,0,0,0) == CUIS_BATCH_REQUEST);
+    CHECK(BQ(b,work) == CUIS_BATCH_REQUEST);
     CHECK(CJ(CUIS_BATCH_READ,b,token,0x20000,15,0,0) == ERANGE);
     CHECK(CJ(CUIS_BATCH_READ,b,token,0x20000,16,0,0) == 16 && stream_output[0] == 0x35);
     CHECK(CJ(CUIS_BATCH_PUBLISH,b,token,0,0,0,0) == E_OK);
@@ -42,26 +52,26 @@ static int cohort_checks(void)
         CHECK(snapshot_stream(b,16,&head) == 16 && head.queued == 16 &&
               head.batch == (ULONG)token && !head.batch_offset);
         CHECK(snapshot_stream(b,0,&head) == 0 && head.queued == 16);
-        CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_READ_BYTES,0,0,0,0) == EFILNF);
+        CHECK(BQ(b,request_bytes) == 0);
     }
     CHECK(CJ(CUIS_BATCH_SETTLE,b,token,0,0,0,0) == EAGAIN);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,b,0x20000,8,0,0) == 8);
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_READ_OFFSET,0,0,0,0) == 0);
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_READ_BYTES,0,0,0,0) == 8);
+    CHECK(BQ(b,request_offset) == 0);
+    CHECK(BQ(b,request_bytes) == 8);
     CHECK(CJ(CUIS_BATCH_SETTLE,b,token,0,0,0,0) == EAGAIN);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,b,0x20000,8,0,0) == 8);
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_READ_OFFSET,0,0,0,0) == 8);
-    CHECK(CJ(CUIS_BATCH_QUERY,b,CUIS_BATCH_WORK,0,0,0,0) == CUIS_BATCH_ACCEPT);
+    CHECK(BQ(b,request_offset) == 8);
+    CHECK(BQ(b,work) == CUIS_BATCH_ACCEPT);
     CHECK(CJ(CUIS_BATCH_SETTLE,b,token,0,0,0,0) == E_OK && cohort.remaining == 1);
     CHECK(CJ(CUIS_BATCH_SETTLE,b,token,0,0,0,0) == EAGAIN && cohort.remaining == 1);
     run = &third; CHECK(cuis_service(CUIS_SESSION_END,c) == E_OK);
     run = &first;
-    CHECK(CJ(CUIS_BATCH_QUERY,a,CUIS_BATCH_WORK,0,0,0,0) == CUIS_BATCH_DRAINED);
+    CHECK(BQ(a,work) == CUIS_BATCH_DRAINED);
     CHECK(CJ(CUIS_BATCH_PUBLISH,a,token,0x10000,16,0,0) == EINVAL);
     CHECK(CJ(CUIS_BATCH_PUBLISH,a,token,0,0,0,CUIS_BATCH_DRAINED) == EINVAL);
     CHECK(CJ(CUIS_BATCH_PUBLISH,a,token,0x10000,16,0,CUIS_BATCH_DRAINED) == E_OK);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,a,0x20000,16,0,0) == 16);
-    CHECK(CJ(CUIS_BATCH_QUERY,a,CUIS_BATCH_STATE,0,0,0,0) == CUIS_BATCH_FINISHED);
+    CHECK(BQ(a,phase) == CUIS_BATCH_FINISHED);
     run = &fourth; CHECK(cuis_service(CUIS_SESSION_START,0) == EAGAIN);
     run = &first; CHECK(cuis_endpoint_barrier(a,CUIS_BARRIER_RELEASE,token) == E_OK);
     run = &fourth; CHECK(cuis_service(CUIS_SESSION_START,0) >= 0); cuis_process_exit(&fourth);
@@ -93,7 +103,7 @@ static int cohort_checks(void)
     CHECK(CJ(CUIS_BATCH_READ,b,token,0x20000,16,0,0) == EIMBA);
     CHECK(!*find_owner(&second) && cohort.remaining == 0);
     run = &first;
-    CHECK(CJ(CUIS_BATCH_QUERY,a,CUIS_BATCH_WORK,0,0,0,0) == CUIS_BATCH_DRAINED);
+    CHECK(BQ(a,work) == CUIS_BATCH_DRAINED);
     cuis_process_exit(&first);
     CHECK(!cohort.owner && !cuis_session_count() && allocations == frees && input_irqs);
     return 0;
@@ -116,17 +126,17 @@ static int cohort_origin_checks(void)
         /* Identical bytes from appl_write, including prefix/overlap reads,
          * cannot impersonate delivery from the staged opaque request. */
         CHECK(cuis_stream_service(CUIS_STREAM_READ,member,0x20000,pass ? 24 : 16,0,0) > 0);
-        CHECK(CJ(CUIS_BATCH_QUERY,member,CUIS_BATCH_READ_OFFSET,0,0,0,0) == EFILNF);
+        CHECK(BQ(member,request_bytes) == 0);
         CHECK(cuis_stream_service(CUIS_STREAM_READ,member,0x20000,pass ? 8 : 16,0,0) > 0);
-        CHECK(CJ(CUIS_BATCH_QUERY,member,CUIS_BATCH_READ_OFFSET,0,0,0,0) == (pass ? 8 : 0));
-        CHECK(CJ(CUIS_BATCH_QUERY,member,CUIS_BATCH_READ_BYTES,0,0,0,0) == (pass ? 8 : 16));
+        CHECK(BQ(member,request_offset) == (pass ? 8 : 0));
+        CHECK(BQ(member,request_bytes) == (pass ? 8 : 16));
         CHECK(cuis_stream_service(CUIS_STREAM_READ,member,0x20000,16,0,0) == 16);
-        CHECK(CJ(CUIS_BATCH_QUERY,member,CUIS_BATCH_READ_OFFSET,0,0,0,0) == 16);
+        CHECK(BQ(member,request_offset) == 16);
         run = &first;
         CHECK(cuis_endpoint_barrier(owner,CUIS_BARRIER_RELEASE,token) == E_OK);
         run = &second;
-        CHECK(CJ(CUIS_BATCH_QUERY,member,CUIS_BATCH_READ_OFFSET,0,0,0,0) == EFILNF);
-        CHECK(CJ(CUIS_BATCH_QUERY,member,CUIS_BATCH_READ_BYTES,0,0,0,0) == EFILNF);
+        CHECK(BQ(member,request_bytes) == 0);
+        CHECK(BQ(member,request_bytes) == 0);
     }
     cuis_process_exit(&first); cuis_process_exit(&second);
     CHECK(!cuis_session_count() && allocations == frees && input_irqs);
@@ -154,27 +164,28 @@ static int cohort_result_checks(void)
     CHECK(CJ(CUIS_BATCH_SEAL,owner,new_token,16,0,0,0) == E_OK);
     /* An identical ordinary-write prefix has no result provenance. */
     CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,16,0,0) == 16);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_ID,0,0,0,0) == EFILNF);
+    CHECK(BQ(owner,result_token) == 0);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,16,0,0) == 16);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_ID,0,0,0,0) == old_token);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_OFFSET,0,0,0,0) == 0);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_BYTES,0,0,0,0) == 16);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_ID,0,0,0,0) == new_token);
+    {
+        CUIS_BATCH_STATUS state = test_batch_status(owner);
+        CHECK(state.result_token == (ULONG)old_token && !state.result_offset && state.result_bytes == 16 &&
+              state.token == (ULONG)new_token);
+    }
     run = &second;
-    CHECK(CJ(CUIS_BATCH_QUERY,member,CUIS_BATCH_RESULT_ID,0,0,0,0) == EFILNF);
+    CHECK(BQ(member,result_token) == 0);
     CHECK(CJ(CUIS_BATCH_SETTLE,member,new_token,0x10000,16,0,0) == E_OK);
     run = &first;
     CHECK(CJ(CUIS_BATCH_PUBLISH,owner,new_token,0,0,1,CUIS_BATCH_REPLY) == E_OK && !cohort.owner);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,8,0,0) == 8);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_ID,0,0,0,0) == new_token);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_BYTES,0,0,0,0) == 8);
+    CHECK(BQ(owner,result_token) == new_token);
+    CHECK(BQ(owner,result_bytes) == 8);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,8,0,0) == 8);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_OFFSET,0,0,0,0) == 8);
+    CHECK(BQ(owner,result_offset) == 8);
     run = &second;
     CHECK(cuis_stream_service(CUIS_STREAM_WRITE,owner,0x10000,16,0,0) == 16);
     run = &first;
     CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,16,0,0) == 16);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_ID,0,0,0,0) == EFILNF);
+    CHECK(BQ(owner,result_token) == 0);
     /* Re-encoding a short opaque rejection must obey the normalized size's
      * backpressure, and a failed copy must leave the original result intact. */
     run = &second;
@@ -188,11 +199,11 @@ static int cohort_result_checks(void)
     run = &second;
     CHECK(CJ(CUIS_BATCH_SETTLE,member,new_token,0x10000,1,0,0) == E_OK);
     run = &first;
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_WORK,0,0,0,0) == 0);
+    CHECK(BQ(owner,work) == 0);
     CHECK(read_ready_events(owner,CUIS_READY_BATCH|CUIS_READY_TIMER,0) == CUIS_READY_TIMER);
     CHECK(CJ(CUIS_BATCH_PUBLISH,owner,new_token,0x10000,16,1,CUIS_BATCH_REPLY) == EAGAIN && cohort.bytes == 1);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,8,0,0) == 8);
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_WORK,0,0,0,0) == CUIS_BATCH_REPLY);
+    CHECK(BQ(owner,work) == CUIS_BATCH_REPLY);
     CHECK(read_ready_events(owner,CUIS_READY_BATCH|CUIS_READY_TIMER,0) ==
           (CUIS_READY_BATCH|CUIS_READY_TIMER));
     CHECK(CJ(CUIS_BATCH_READ,owner,new_token,0x20000,16,0,0) == 1);
@@ -212,7 +223,7 @@ static int cohort_result_checks(void)
     run = &second;
     CHECK(CJ(CUIS_BATCH_SETTLE,member,new_token,0x10000,17,0,0) == E_OK);
     run = &first;
-    CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_WORK,0,0,0,0) == CUIS_BATCH_REPLY);
+    CHECK(BQ(owner,work) == CUIS_BATCH_REPLY);
     CHECK(CJ(CUIS_BATCH_READ,owner,new_token,0x20000,17,0,0) == 17);
     CHECK(CJ(CUIS_BATCH_PUBLISH,owner,new_token,0x10000,16,1,CUIS_BATCH_REPLY) == E_OK && !cohort.owner);
     cuis_process_exit(&first); cuis_process_exit(&second);
@@ -251,22 +262,23 @@ static int cohort_publication_checks(void)
         CHECK(cuis_stream_service(CUIS_STREAM_READ,member,0x20000,16,0,0)==16);
         CHECK(CJ(CUIS_BATCH_SETTLE,member,refusal_token,0,0,0,0)==E_OK);
         run=&first;
-        CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_WORK,0,0,0,0)==CUIS_BATCH_DRAINED);
+        CHECK(BQ(owner,work)==CUIS_BATCH_DRAINED);
         refusal_result=EAGAIN;
         if (pass) copy_from_user_hook=cohort_late_refusal;
         else cohort_late_refusal();
         CHECK(CJ(CUIS_BATCH_PUBLISH,owner,refusal_token,0x10000,16,0,CUIS_BATCH_DRAINED)==EAGAIN);
         CHECK(!copy_from_user_hook && refusal_result==E_OK);
         CHECK(find_handle(owner)->cohort_result_token==(ULONG)previous_token && !find_handle(owner)->stream_bytes);
-        CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_WORK,0,0,0,0)==CUIS_BATCH_REPLY);
+        CHECK(BQ(owner,work)==CUIS_BATCH_REPLY);
         CHECK(CJ(CUIS_BATCH_READ,owner,refusal_token,0x20000,16,0,0)==16 && stream_output[0]==0x42);
         CHECK(CJ(CUIS_BATCH_PUBLISH,owner,refusal_token,0,0,1,CUIS_BATCH_REPLY)==E_OK && !cohort.owner);
         CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,16,0,0)==16 && stream_output[0]==0x42);
-        CHECK(CJ(CUIS_BATCH_QUERY,owner,CUIS_BATCH_RESULT_ID,0,0,0,0)==refusal_token);
+        CHECK(BQ(owner,result_token)==refusal_token);
         previous_token=refusal_token;
     }
     cuis_process_exit(&first); cuis_process_exit(&second);
     CHECK(!cuis_session_count() && allocations==frees && input_irqs);
     return 0;
 }
+#undef BQ
 #undef CJ

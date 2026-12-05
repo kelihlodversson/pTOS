@@ -40,7 +40,6 @@ typedef char CUIS_RECT_LAYOUT[sizeof(CUIS_RECT) == 16 ? 1 : -1];
 #define CUIS_MOUSE_LOCK 47UL
 #define CUIS_KEYBOARD_LOCK 48UL
 #define CUIS_DISPLAY_REDRAW 49UL
-#define CUIS_SURFACE_REGISTER 50UL
 #define CUIS_SURFACE_STATUS 51UL
 #define CUIS_SURFACE_BEGIN 53UL
 #define CUIS_SURFACE_END 54UL
@@ -73,7 +72,7 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_BARRIER_ACQUIRE 0UL
 #define CUIS_BARRIER_RELEASE 1UL
 /* STREAM_BATCH packs the operation into the upper 32 bits. The low 32 bits
- * are the QUERY field or the barrier token for other operations. */
+ * are zero for QUERY and the barrier token for other operations. */
 #define CUIS_BATCH_STAGE 0UL
 #define CUIS_BATCH_SEAL 1UL
 #define CUIS_BATCH_QUERY 2UL
@@ -82,14 +81,12 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_BATCH_SETTLE 5UL
 #define CUIS_BATCH_COMMAND(operation,token) (((UQUAD)(operation) << 32) | (ULONG)(token))
 #define CUIS_BATCH_BYTES 128UL
-#define CUIS_BATCH_ID 0UL
-#define CUIS_BATCH_WORK 1UL
-#define CUIS_BATCH_STATE 2UL
-#define CUIS_BATCH_READ_OFFSET 3UL
-#define CUIS_BATCH_READ_BYTES 4UL
-#define CUIS_BATCH_RESULT_ID 5UL
-#define CUIS_BATCH_RESULT_OFFSET 6UL
-#define CUIS_BATCH_RESULT_BYTES 7UL
+typedef struct {
+    ULONG token, work, phase;
+    ULONG request_offset, request_bytes;
+    ULONG result_token, result_offset, result_bytes;
+} __attribute__((aligned(4))) CUIS_BATCH_STATUS;
+typedef char CUIS_BATCH_STATUS_LAYOUT[sizeof(CUIS_BATCH_STATUS) == 32 ? 1 : -1];
 #define CUIS_BATCH_FINISHED 4UL
 #define CUIS_BATCH_REQUEST 1UL
 #define CUIS_BATCH_ACCEPT 2UL
@@ -141,6 +138,9 @@ typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_SURFACE_OWNED 1UL
 #define CUIS_SURFACE_DIRTY 2UL
 #define CUIS_SURFACE_POINTER 4UL
+#define CUIS_SURFACE_PEEK 0UL
+#define CUIS_SURFACE_CLAIM 1UL
+#define CUIS_SURFACE_SETTLE 2UL
 #define CUIS_READY_KEY 8UL
 #define CUIS_READY_BUTTON 16UL
 #define CUIS_READY_RECT1 32UL
@@ -150,6 +150,11 @@ typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_READY_NOTICE 4UL
 #define CUIS_NOTICE_REDRAW 1UL
 #define CUIS_NOTICE_ACTIVATE 2UL
+typedef struct {
+    ULONG window, identifier;
+    UQUAD sequence;
+} __attribute__((aligned(4))) CUIS_NOTICE_STATE;
+typedef char CUIS_NOTICE_STATE_LAYOUT[sizeof(CUIS_NOTICE_STATE) == 16 ? 1 : -1];
 #define CUIS_READY_STREAM 1UL
 #define CUIS_READY_TIMER 2UL
 #define CUIS_STREAM_MAX 32767UL

@@ -29,7 +29,7 @@ static int pointer_style_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_RAISE,wb,0,0,0,0) == E_OK);
     CHECK(displayed_pointer.mf_fg == 2 && !displayed_hidden);
     run = &first;
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,40) == E_OK);
+    CHECK(test_surface_install(a,40) == E_OK);
     pointer_suppressed = pointer_legacy_drag = FALSE;
     CHECK(point_at(200,5,0) && displayed_pointer.mf_fg == 1 && displayed_hidden);
     CHECK(point_at(200,60,0) && displayed_pointer.mf_fg == 2 && !displayed_hidden);
@@ -37,7 +37,7 @@ static int pointer_style_checks(void)
     CHECK(point_at(200,5,0) && displayed_pointer.mf_fg == 1 && displayed_hidden);
     CHECK(point_at(200,5,1) && point_at(200,60,1) && displayed_pointer.mf_fg == 1 && displayed_hidden);
     CHECK(point_at(200,60,0) && displayed_pointer.mf_fg == 2 && !displayed_hidden);
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,0) == E_OK);
+    CHECK(test_surface_install(a,0) == E_OK);
     CHECK(cuis_mouse_lock(a,1,0) == E_OK && displayed_pointer.mf_fg == 1 && displayed_hidden);
     CHECK(cuis_mouse_lock(a,0,0) == E_OK && displayed_pointer.mf_fg == 2 && !displayed_hidden);
     CHECK(cuis_mouse_lock(a,CUIS_MOUSE_FRESH,0) == E_OK && displayed_pointer.mf_fg == 1);

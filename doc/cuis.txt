@@ -1170,20 +1170,21 @@ Native additions, all under CONF_WITH_CUIS:
 The CREATE frame flag CUIS_WINDOW_ACTIVATE enables coalesced window notices
 and application-managed activation requests.
 
-  39 NOTICE_PEEK(session, native_window*, identifier*) -> kind / 0 / error.
-     Generic kinds are REDRAW=1 and ACTIVATE=2; activation takes precedence
-     over redraw for the same window. Outputs are LONGs. Peeking never pops.
+  39 NOTICE_PEEK(session, state*) returns the kind, zero if empty, or an error.
+     The aligned CUIS_NOTICE_STATE contains the private window handle, public
+     identifier and sequence in one snapshot. Activation takes precedence over
+     redraw for the same window. Peeking leaves the notice pending.
      Hidden/destroyed windows retain no pending native notices.
 
-  40 NOTICE_PUBLISH(session, native_window, kind, source, length) -> E_OK/error.
+  40 NOTICE_PUBLISH(session, native_window, kind, sequence, source, length)
      Atomically appends 1-32 captured opaque bytes to the caller's own pipe
      and acknowledges the specified owned pending notice. No GEM header or
      format is interpreted in the kernel. Sender metadata remains the current
      AES client ID independently of user-generated payload fields. A full pipe
-     returns EAGAIN without consuming the notice; source-copy/allocation or
-     ownership failure likewise leaves it pending. Source access can fault,
-     so client identity is checked again before publication. Notice flag
-     updates and pipe publication use the same short IRQ exclusion.
+     returns EAGAIN and leaves the notice pending. Withdrawal or a newer
+     notice of the same kind returns E_CHNG so libaes can take a fresh
+     snapshot. Ownership and the notice sequence are checked again after
+     copying the payload. Enqueue and acknowledgement share one IRQ scope.
 
   42 WINDOW_INFO(identifier, state*) -> E_OK or a GEMDOS error.
      A registered caller can snapshot a live global window's owner, visibility
@@ -1931,16 +1932,21 @@ succeed. Fresh mouse acquisition (MOUSE_LOCK mode 2) suspends application
 button history, tracks only new input, and restores that history on release.
 Failed temporary frees stay on the resource allocator's retry list.
 
-CUIS additions (all arguments flat in registers, under CONF_WITH_CUIS):
-- 50 SURFACE_REGISTER(session,height): zero removes, positive reserves a top
-  strip and activates it; returns E_OK or a negative error.
-- 51 SURFACE_STATUS(session,action): action 0 queries OWNED/DIRTY/POINTER bits,
-  action 1 acknowledges pending work, action 2 invalidates an owned surface.
-  Acknowledge does not discard work during modal mouse control.
-- 53 SURFACE_BEGIN(session,height): under the display lock, stages a positive
-  strip height and grants painting without changing ownership or fallback order.
-- 54 SURFACE_END(session,commit): commits with 1 or cancels with 0 under the
-  display lock. Releasing the display lock also cancels an unfinished stage.
+CUIS surface calls use flat registers under CONF_WITH_CUIS.
+
+- 51 SURFACE_STATUS(session,action,success) reports OWNED/DIRTY/POINTER on
+  PEEK. CLAIM moves pending work to the display owner for painting or menu
+  tracking. Modal mouse control leaves the work pending. SETTLE acknowledges
+  successful work or restores the claimed bits alongside any newer events.
+- 53 SURFACE_BEGIN(session,height,0) stages a publication under the display
+  lock and returns a positive ticket. A positive height grants staging paint
+  access. Height zero stages removal. Both preserve the current registration
+  and fallback order until commit.
+- 54 SURFACE_END(session,ticket,commit) commits with 1 or cancels with 0.
+  The caller must own the display and the exact staging ticket. Final display
+  unlock and THREAD or endpoint retirement cancel unfinished staging and work.
+
+DISPLAY_REDRAW marks the caller's menu strip dirty when the damage overlaps it.
 READY_SURFACE is bit 128 in the CUIS descriptor request. READY_DISPLAY is bit 256: it
 reports when a display acquisition can succeed (including an already-owned
 display scope). It does not acquire ownership. Frame notice pumps try the
@@ -3177,7 +3183,7 @@ Registration and packet delivery use two native transport calls.
     Endpoint retirement releases its barrier automatically.
   CUIS_STREAM_BATCH (96)
     (session, command, a, b, c, d). The high 32 bits of command select an
-    operation. The low 32 bits carry the generation, or the QUERY field.
+    operation. The low 32 bits carry the generation and are zero for QUERY.
     STAGE (peer, address, bytes, wait_for_retirement) snapshots an opaque
       request for an endpoint captured by the barrier.
     SEAL (result_bytes, reply_publish_bytes, 0, 0) validates that all
@@ -3185,7 +3191,11 @@ Registration and packet delivery use two native transport calls.
       available. A nonzero reply_publish_bytes declares the required owner
       publication size for a refusal. Zero uses the opaque reply's size
       for readiness.
-    QUERY (0, 0, 0, 0) returns ID, WORK, owner STATE or read provenance.
+    QUERY (status, 0, 0, 0) copies an aligned 32-byte CUIS_BATCH_STATUS.
+      The batch token, actionable work, owner phase, and last request and
+      result provenance come from the same observation. A zero token says
+      there is no active batch. Request and result byte counts are zero when
+      the corresponding read has no provenance.
     READ (address, capacity, 0, 0) reads a staged request or opaque reply.
     PUBLISH (address, bytes, release_barrier, expected_work) appends bytes
       in stream order. A receiver publishes its staged request with zero

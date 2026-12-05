@@ -51,7 +51,8 @@ LONG process_files_close(PD *owner, WORD fd, BOOL dispose, FS_CLOSE_REPORT *repo
 }
 
 KTHREAD *ksched_exit_thread(PD *owner) { return (KTHREAD *)owner; }
-ULONG kthread_tid(const KTHREAD *thread) { return thread ? 1 : 0; }
+static ULONG fixture_tid = 1;
+ULONG kthread_tid(const KTHREAD *thread) { return thread ? fixture_tid : 0; }
 
 /* This fixture models only the GUI endpoint provider. The process descriptor
  * provider and typed launch are exercised by the native fork fixture. */

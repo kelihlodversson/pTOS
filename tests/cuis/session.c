@@ -384,6 +384,29 @@ static LONG test_peer(LONG session, UQUAD key, UQUAD selector, ULONG length)
     return (LONG)state.endpoint;
 }
 
+static LONG test_surface_install(LONG session, LONG height)
+{
+    LONG result = cuis_display_lock(session,1,0);
+
+    if (result != E_OK) return result;
+    result = cuis_surface_service(CUIS_SURFACE_BEGIN,session,height,0);
+    if (result > 0) result = cuis_surface_service(CUIS_SURFACE_END,session,result,1);
+    if (cuis_display_lock(session,0,0) != E_OK && result == E_OK) return EACCDN;
+    return result;
+}
+
+static LONG test_surface_work(LONG session, BOOL success)
+{
+    LONG result = cuis_display_lock(session,1,0), flags;
+
+    if (result != E_OK) return result;
+    flags = cuis_surface_service(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_CLAIM,0);
+    if (flags > 0 && (flags & (CUIS_SURFACE_DIRTY | CUIS_SURFACE_POINTER)))
+        result = cuis_surface_service(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_SETTLE,success);
+    if (cuis_display_lock(session,0,0) != E_OK) return EACCDN;
+    return result == E_OK ? flags : result;
+}
+
 #include "streams.c"
 #include "stream_lifetime.c"
 #include "input_state.c"
