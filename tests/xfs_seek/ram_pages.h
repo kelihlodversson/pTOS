@@ -169,6 +169,23 @@ static void test_ram_pressure(void)
     if (zero_map > 0)
         ptest_assert_msg(ram_test_blocks(zero_path) == 0 && *(volatile unsigned char *)zero_map == 0,
                          "pressure restores a shared zero page to a hole");
+    {
+        /* Fread faults in anonymous destination pages through checked
+         * kernel copyout. Stop as soon as the VM allocator evicts NEW.CCH. */
+        const long pages = 256;
+        long vm = mm_map(0,pages,PROT_READ | PROT_WRITE,0), i;
+
+        if (vm > 0 && Fseek(0,fd,0) == 0) {
+            for (i = 0; i < pages; i++) {
+                if (Fread(fd,MM_PAGE,(void *)(vm + i * MM_PAGE)) != MM_PAGE ||
+                    Fattrib(newer,0,0) == -33) break;
+            }
+            ptest_assert_msg(i < pages && Fattrib(newer,0,0) == -33 &&
+                             Fattrib(pinned,0,0) >= 0,
+                             "ordinary VM page faults reclaim a closed RAMFS cache");
+        } else ptest_assert_msg(FALSE,"reserve anonymous pages for a competing VM consumer");
+        if (vm > 0) (void)mm_unmap(vm,pages);
+    }
 #endif
     first = Fcreate(oldest,0);
     ptest_assert_msg(first >= 0 && Fseek(0,first,2) == 0,"an evicted name can be recreated");
