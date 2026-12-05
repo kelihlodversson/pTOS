@@ -625,23 +625,25 @@ static long user_file_io(WORD h, long len, void *buf, BOOL write)
         FS_HANDLE handle;
         KPROC_USER_COPY copy = {0};
         DISK_ERROR disk = {0};
+        BOOL stream = FALSE;
         long rc = fs_handle_lookup(h,&handle);
 
         if (rc) return rc;
-#if CONF_WITH_FPIPE
-        /* Streams already hold checked user copies around delivery. */
-        if (!handle.bios && handle.slot->f_xfs && xfs_has_user_transfer(handle.slot->f_xfs))
-            return xfs_handle_user_transfer(&handle,write,len,buf);
-#endif
         if ((unsigned long)len > INT32_MAX) return ERANGE;
         /* Physical reclaim or a RAMFS write can revoke file translations.
          * Keep the raw user buffer valid for the entire file operation. */
         rc = kproc_user_copy_begin(&copy,(VADDR)(uintptr_t)buf,(ULONG)len,!write);
         if (rc) return rc;
-        rc = DISK_CALL_ERROR(write ? write_handle(h,len,buf,TRUE) : read_handle(h,len,buf,TRUE),&disk);
+#if CONF_WITH_FPIPE
+        /* Sleeping streams take their own checked copies for each delivery.
+         * The lease above validates their entire buffer before they start. */
+        stream = !handle.bios && handle.slot->f_xfs && xfs_has_user_transfer(handle.slot->f_xfs);
+#endif
+        if (!stream)
+            rc = DISK_CALL_ERROR(write ? write_handle(h,len,buf,TRUE) : read_handle(h,len,buf,TRUE),&disk);
         (void)DISK_CALL_ERROR((kproc_user_copy_end(&copy),E_OK),&disk);
         DISK_RETHROW(disk);
-        return rc;
+        if (!stream) return rc;
     }
 #endif
     return write ? write_handle(h,len,buf,TRUE) : read_handle(h,len,buf,TRUE);
