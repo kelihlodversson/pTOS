@@ -33,6 +33,9 @@
 #include "../vdi/vdistub.h"
 #include "bdosbind.h"
 #include "directory.h"
+#if CONF_WITH_RAMFS
+#include "ram_xfs.h"
+#endif
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #endif
@@ -781,6 +784,9 @@ static void bios_init(void)
     KDEBUG(("v9p_xfs_init()\n"));
     v9p_xfs_init();
     KDEBUG(("after v9p_xfs_init()\n"));
+#endif
+#if CONF_WITH_RAMFS
+    ram_xfs_init();
 #endif
 
     /* Enable VBL processing */

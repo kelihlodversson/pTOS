@@ -785,7 +785,7 @@ restrt:
 #endif
     }
 #endif
-    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL)
+    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL || fn == GEMDOS_DCNTL)
         return directory_call(fn, pw);
 
 #if CONF_WITH_FPOLL_TIME64

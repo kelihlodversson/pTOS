@@ -92,6 +92,7 @@ LONG xfs_read_kernel_entry(WORD, WORD, DIR_EMIT_ENTRY, void *);
 #endif
 LONG xfs_do_label(const char *, char *, WORD, BOOL);
 LONG xfs_do_pathconf(const char *path, WORD which);
+LONG xfs_do_fs_info(const char *path, GEMDOS_FS_INFORMATION *info);
 LONG xfs_sync_providers(void);
 LONG xfs_do_dfree(WORD drv, ULONG *buf);
 LONG xfs_do_mkdir(const char *path);

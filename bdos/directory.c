@@ -115,6 +115,8 @@ static LONG provider_call(WORD fn, LONG arg, char *path, void *data, WORD len)
     switch (fn) {
     case GEMDOS_DPATHCONF:
         return xfs_do_pathconf(path, (WORD)arg);
+    case GEMDOS_DCNTL:
+        return xfs_do_fs_info(path,data);
     case GEMDOS_DREADLABEL:
     case GEMDOS_DWRITELABEL:
         return directory_volume_label(path, data, len, fn == GEMDOS_DWRITELABEL,
@@ -132,6 +134,18 @@ static LONG guarded_call(WORD fn, LONG arg, char *path, void *data, WORD len,
 
 static LONG dispatch(WORD fn,const void *frame,char *path,DISK_ERROR *disk)
 {
+    if (fn == GEMDOS_DCNTL) {
+        GEMDOS_FS_INFORMATION info = {0};
+        DIR_OUTPUT out = {0};
+        LONG rc = prepare_output(&out,ARG_L(3,4),sizeof(info));
+
+        if (!rc) {
+            rc = guarded_call(fn,0,path,&info,sizeof(info),disk);
+            if (!rc && !write_output(&out,&info,sizeof(info))) rc = EIMBA;
+        }
+        end_output(&out);
+        return rc;
+    }
     if (fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {
         BOOL write=fn==GEMDOS_DWRITELABEL;
         WORD cap=write ? VFS_PATH_MAX : ARG_W(3,5);
@@ -191,10 +205,12 @@ long directory_call(WORD fn,const void *frame)
     KSCHED_CLEANUP_SCOPE cleanup={0};
     ksched_cleanup_begin(&cleanup);
 #endif
-    if (fn==GEMDOS_DPATHCONF ||
-        fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL) {
+    if (fn == GEMDOS_DCNTL && (UWORD)ARG_W(1,1) != GEMDOS_FS_INFO) rc = EINVFN;
+    if (!rc && (fn==GEMDOS_DPATHCONF || fn==GEMDOS_DCNTL ||
+                fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL)) {
+        uintptr_t address = fn == GEMDOS_DCNTL ? ARG_L(2,2) : ARG_L(1,1);
         path=dir_alloc(VFS_PATH_MAX);
-        rc=path ? copy_string(path,ARG_L(1,1),VFS_PATH_MAX) : ENSMEM;
+        rc=path ? copy_string(path,address,VFS_PATH_MAX) : ENSMEM;
     }
 #if CONF_WITH_PROCESS_FILES
     if (!rc) rc=process_files_search_begin(run,&op);

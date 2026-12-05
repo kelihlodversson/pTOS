@@ -904,6 +904,25 @@ LONG xfs_do_pathconf(const char *path, WORD which)
     return xfs_volume_call(path,which,NULL,0,FALSE);
 }
 
+LONG xfs_do_fs_info(const char *path, GEMDOS_FS_INFORMATION *info)
+{
+    XFS_RESOLVED target = {0};
+    LONG rc = xfs_resolve_path(run,path,XFS_VOLUME_PATH,FALSE,&target);
+
+    if (rc < 0) return rc;
+    if (*target.name && !target.next.directory) rc = EFILNF;
+    else {
+        fcookie *cookie = ptos_xfs_dir_cookie(target.next.directory ? &target.next : &target.directory);
+        const char *name = target.next.directory ? target.name : "";
+
+        rc = cookie->fs->fscntl ?
+            XFS_GUARD(XFS_TRY(cookie->fs->fscntl(cookie,name,GEMDOS_FS_INFO,(long)(uintptr_t)info),&_xfs_failure),
+                      xfs_release_path(&target)) : EINVFN;
+    }
+    xfs_release_path(&target);
+    return rc;
+}
+
 LONG xfs_do_label(const char *path, char *label, WORD capacity, BOOL write)
 {
     return xfs_volume_call(path,0,label,capacity,write);

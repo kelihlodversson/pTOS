@@ -11,9 +11,11 @@
 #define XFS_IFDIR     0040000
 #define XFS_IFREG     0100000
 #define XFS_IFLNK     0120000
+#define XFS_APPEND    0x0008
 #define XFS_DENY_NONE 0x0040
 #define XFS_CREAT     0x0200
 #define XFS_TRUNC     0x0400
+#define XFS_EXCL      0x0800
 
 /* Optional GEMDOS compatibility policies for built-in drivers. */
 #define PTOS_XFS_LEGACY_OPEN          0x0001
@@ -25,7 +27,8 @@
 #define PTOS_XFS_DOS_OPEN_BITS        0x0040 /* Ignore high GEMDOS Fopen mode bits. */
 #define PTOS_XFS_DIR_INDEX             0x0080 /* mode-0 readdir supplies a stable object ID */
 #define PTOS_XFS_MINT_SHARE            0x0100 /* Enforce MiNT deny-share modes for regular files. */
-#define PTOS_XFS_EXT_FLAGS            0x01ff
+#define PTOS_XFS_NATIVE_OPEN           0x0200 /* Native creat/excl/trunc/append and share modes. */
+#define PTOS_XFS_EXT_FLAGS            0x03ff
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no
