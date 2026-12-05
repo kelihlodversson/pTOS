@@ -2484,9 +2484,11 @@ Libaes uses the newest complete generation and updates the alternate file
 while retaining the previous one. Reads validate the complete record before
 exposing any values. The library uses compiled defaults when no valid record
 exists. A short write or reported sync failure triggers cleanup of the
-candidate. On write-protected or unavailable media, the existing volatile
-CUIS overlay keeps changes visible for the rest of the boot. Reads retain
-any accessible saved colours beneath that overlay.
+candidate. On write-protected or unavailable media, or on providers without
+native share support, the existing volatile CUIS overlay keeps changes visible
+for the rest of the boot. Reads retain any accessible saved colours beneath
+that overlay. Libaes verifies close-on-fork and close-on-exec on the lock
+handle before issuing file writes.
 
 WF_NAME/WF_INFO setters retain the caller's local string pointer. Their scalar
 wind_get/mt_wind_get getters return that address as high/low WORDs through the

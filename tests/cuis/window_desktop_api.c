@@ -88,6 +88,14 @@ static int default_colour_checks(AESGLOBAL *global)
     CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1183 && bottom == 0x1174);
     colour_read_only = FALSE;
     colour_settings_set = 0; /* Start the remaining fixture with writable media. */
+    colour_classic_open = TRUE;
+    {
+        ULONG writes = colour_writes;
+        CHECK(wind_set(0,WF_DCOLOR,W_NAME,-1,0x1122,0) == 1 && !colour_lock_open && colour_writes == writes);
+        CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1172 && bottom == 0x1122);
+    }
+    colour_classic_open = FALSE;
+    colour_settings_set = 0;
     CHECK(wind_set(0,WF_DCOLOR,W_NAME,0x11a1,0x1101,0) == 1 && !display_nesting);
     return 0;
 }

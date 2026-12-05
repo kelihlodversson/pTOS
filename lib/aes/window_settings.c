@@ -13,6 +13,8 @@
 #define FOPEN_WRITE_LOCK 0x12 /* MiNT read/write, deny all other opens */
 #define FOPEN_CREATE 0x0200   /* MiNT O_CREAT, without truncation */
 #define FOPEN_NO_INHERIT 0x2080 /* FO_CLOFORK | MiNT O_NOINHERIT */
+#define F_GETFD 1
+#define FD_PRIVATE 3          /* FD_CLOEXEC | FD_CLOFORK */
 #define SETTINGS_TRIES 32
 #define VOLATILE_DEFAULTS 63 /* Existing CUIS storage, used on unwritable boot media. */
 #define RECORD_BYTES (8 + 4 * NUM_ELEM + 4)
@@ -87,7 +89,7 @@ static LONG read_record(LONG drive, WORD slot, SETTINGS_RECORD *record)
 
     record->generation = 0;
     record_path(path, drive, slot);
-    fd = gemdos(0x3d, (uintptr_t)path, FOPEN_READ_LOCK | FOPEN_NO_INHERIT, 0);
+    fd = gemdos(0x3d, (uintptr_t)path, 0, 0);
     if (fd == EFILNF) return E_OK;
     if (fd < 0) return fd;
     result = gemdos(0x3f, fd, sizeof(data), (uintptr_t)data);
@@ -131,6 +133,13 @@ static LONG settings_lock(LONG drive, BOOL write)
     path[0] = 'A' + drive;
     for (tries = 0; tries < SETTINGS_TRIES; tries++) {
         fd = gemdos(0x3d, (uintptr_t)path, mode, 0);
+        if (fd >= 0) {
+            /* A provider can implement classic Fopen by ignoring its
+             * high bits. A lock needs the native sharing/open policy. */
+            if (gemdos(0x104, fd, 0, F_GETFD) == FD_PRIVATE) return fd;
+            (void)gemdos(0x3e, fd, 0, 0);
+            return EINVFN;
+        }
         if (fd != EACCDN || aes_process_call(0xff) != E_OK) return fd;
     }
     return EACCDN;
@@ -160,7 +169,7 @@ static LONG write_record(LONG drive, WORD slot, const SETTINGS_RECORD *record, L
 
 static BOOL volatile_only(LONG io_error)
 {
-    return io_error == EWRPRO || io_error == EDRVNR || io_error == EDRIVE;
+    return io_error == EWRPRO || io_error == EDRVNR || io_error == EDRIVE || io_error == EINVFN;
 }
 
 static LONG overlay_volatile(AES_WINDOW_COLOURS *colours)
@@ -191,7 +200,7 @@ LONG aes_window_defaults_load(AES_WINDOW_COLOURS *colours)
         lock = settings_lock(drive, FALSE);
         /* Before the first writer, the lock can be absent, including on
          * media seeded with a read-only palette. Records are self-validating. */
-        result = lock >= 0 || lock == EFILNF ? newest_record(drive, &record, &slot) : lock;
+        result = lock >= 0 || lock == EFILNF || lock == EINVFN ? newest_record(drive, &record, &slot) : lock;
         if (lock >= 0) {
             closed = gemdos(0x3e, lock, 0, 0);
             if (!result) result = closed;

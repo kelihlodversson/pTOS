@@ -97,7 +97,7 @@ static LONG stack_values[4];
 static UWORD colour_settings[64];
 static UQUAD colour_settings_set;
 static BOOL colour_peer_pending;
-static BOOL colour_read_only, colour_lock_exists, colour_lock_open;
+static BOOL colour_read_only, colour_lock_exists, colour_lock_open, colour_classic_open;
 static LONG colour_read_error = -1, colour_short_write, colour_sync_error;
 static ULONG colour_writes;
 static struct {
@@ -131,13 +131,15 @@ static LONG colour_file_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
         else if (!__builtin_strcmp(path,"C:\\AESET1.DAT")) slot = 1;
         else return EINVFN;
         if (fn == 0x3d) {
-            if (b != 0x20 + 0x2080) return EINVFN;
+            if (b) return EINVFN;
             return colour_file[slot].size ? COLOUR_SLOT_FD + slot : EFILNF;
         }
         if (!colour_lock_open || colour_read_only) return colour_read_only ? EWRPRO : EACCDN;
         colour_file[slot].size = 0;
         return fn == 0x3c ? COLOUR_SLOT_FD + slot : E_OK;
     }
+    if (fn == 0x104 && a == COLOUR_LOCK_FD && c == 1 && colour_lock_open)
+        return colour_classic_open ? 0 : 3;
     if (fn == 0x103 && a == COLOUR_LOCK_FD && colour_lock_open) return colour_sync_error;
     if (fn == 0x3e && a == COLOUR_LOCK_FD && colour_lock_open) {
         colour_lock_open = FALSE;
