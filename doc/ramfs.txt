@@ -2,10 +2,9 @@ pTOS volatile GEMDOS files
 ==========================
 
 CONF_WITH_RAMFS provides case-insensitive, case-preserving regular files and
-directories under U:\RAM, following the FreeMiNT RAM filesystem location.
-The provider operates independently of CUIS and the boot filesystem. The
-files live until unlink or reboot. The feature registers U: only if the
-drive letter is available, preserving an existing volume at that letter.
+directories under V:\ram and selects CONF_WITH_VOLUMEFS. The provider
+operates independently of CUIS and the boot filesystem. Files live until
+unlink or reboot. See volumefs.txt for the V: directory and drive aliases.
 
 Ordinary GEMDOS Fopen, Fcreate, Fread, Fwrite, Fseek, Fclose, Fdelete,
 Frename, directory calls, and Dfree operate on the RAM filesystem. Native
@@ -24,7 +23,8 @@ names can use the native directory calls.
 
 A boot has space for 256 dynamically created entries and up to 8 MiB of
 allocated file data. Unlinked files retain their space until their last
-cookie closes. Dfree reports the data quota in 512-byte units. A write that
+cookie closes. Dfree on V: reports the data quota in 512-byte units when
+V:'s current directory is in ram. A write that
 cannot grow a file leaves its contents and offset intact.
 
 Libaes selects this provider for its shell buffer, desktop defaults, scrap

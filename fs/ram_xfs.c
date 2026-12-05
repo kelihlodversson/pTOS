@@ -1,4 +1,4 @@
-/* Volatile regular files and directories for the FreeMiNT U:\RAM path.
+/* Volatile regular files and directories for the volume directory.
  * Copyright (C) 2026 The pTOS development team. GPL-2.0-or-later. */
 #include "emutos.h"
 #include "ram_xfs.h"
@@ -8,14 +8,13 @@
 #include "pathconf.h"
 #include "string.h"
 #include "time.h"
-#include "tosvars.h"
+#include "volumefs.h"
 #include "vfat_name.h"
 #include "vfs_encoding.h"
 #include "vfs_path.h"
 #include "xfs.h"
 #include "xfs_buffer.h"
 
-#define RAM_DRIVE ('U' - 'A')
 #define RAM_NAME_MAX 255
 #define RAM_NODE_LIMIT 256
 #define RAM_BLOCK_BYTES 512UL
@@ -32,16 +31,12 @@ typedef struct ram_node {
 } RAM_NODE;
 
 static FILESYS ram_filesys;
-static RAM_NODE unified;
+static struct ptos_xfs_mount ram_mount;
 static RAM_NODE ram_root_node = {
-    .parent = &unified, .id = 2, .refs = 1, .mode = XFS_IFDIR | 0777,
-    .attr = FA_SUBDIR, .linked = TRUE, .name = "RAM"
-};
-static RAM_NODE unified = {
-    .children = &ram_root_node, .id = 1, .refs = 1, .mode = XFS_IFDIR | 0555,
+    .id = 1, .refs = 1, .mode = XFS_IFDIR | 0777,
     .attr = FA_SUBDIR, .linked = TRUE
 };
-static ULONG next_id = 3, nodes, allocated_bytes;
+static ULONG next_id = 2, nodes, allocated_bytes;
 
 /* XFS enters these resident callbacks cooperatively. Changes to the tree,
  * open list and file bytes complete without a scheduler or disk callback. */
@@ -59,7 +54,7 @@ static long retain_cookie(RAM_NODE *node, fcookie *cookie)
 {
     if (node->refs == UINT32_MAX) return ENSMEM;
     node->refs++;
-    *cookie = (fcookie){ &ram_filesys, RAM_DRIVE, 0, (long)(uintptr_t)node };
+    *cookie = (fcookie){ &ram_filesys, VOLUMEFS_DRIVE, 0, (long)(uintptr_t)node };
     return E_OK;
 }
 
@@ -89,7 +84,7 @@ static long _cdecl ram_duplicate(fcookie *out, fcookie *source)
 
 static long _cdecl ram_root(int drive, fcookie *out)
 {
-    return drive == RAM_DRIVE ? retain_cookie(&unified,out) : EDRIVE;
+    return drive == VOLUMEFS_DRIVE ? retain_cookie(&ram_root_node,out) : EDRIVE;
 }
 
 static RAM_NODE **find_child(RAM_NODE *dir, const char *name)
@@ -136,7 +131,7 @@ static long create_node(fcookie *cookie, const char *name, UWORD mode, UWORD att
 
     if (result) return result;
     if (!dir->linked || !is_directory(dir)) return EPTHNF;
-    if (dir == &unified || dir->attr & FA_RO) return EACCDN;
+    if (dir->attr & FA_RO) return EACCDN;
     if (*find_child(dir,name)) return EEXIST;
     if (nodes == RAM_NODE_LIMIT || next_id > INT32_MAX) return ENOSPC;
     if (dir->refs == UINT32_MAX) return ENSMEM;
@@ -167,7 +162,7 @@ static long remove_node(fcookie *cookie, const char *name, BOOL directory)
     RAM_NODE *dir = ram_node(cookie), **slot = find_child(dir,name), *node = *slot;
 
     if (!node) return directory ? EPTHNF : EFILNF;
-    if (node == &ram_root_node || ((dir->attr | node->attr) & FA_RO) ||
+    if (((dir->attr | node->attr) & FA_RO) ||
         directory != is_directory(node)) return EACCDN;
     if (node->children) return ENOTEMPTY;
     *slot = node->next;
@@ -195,8 +190,7 @@ static long _cdecl ram_rename(fcookie *old, char *old_name, fcookie *new, const 
     if (result) return result;
     if (!node) return EFILNF;
     if (!target->linked || !is_directory(target)) return EPTHNF;
-    if (node == &ram_root_node || target == &unified ||
-        ((source->attr | target->attr | node->attr) & FA_RO)) return EACCDN;
+    if ((source->attr | target->attr | node->attr) & FA_RO) return EACCDN;
     existing = *find_child(target,new_name);
     if (existing && existing != node) return EEXIST;
     for (parent = target; parent; parent = parent->parent)
@@ -221,7 +215,7 @@ static long _cdecl ram_stat(fcookie *file, XATTR *attr)
     memset(attr,0,sizeof(*attr));
     attr->index = node->id;
     attr->mode = node->attr & FA_RO ? node->mode & ~0222 : node->mode;
-    attr->dev = RAM_DRIVE;
+    attr->dev = VOLUMEFS_DRIVE;
     attr->nlink = node->linked ? 1 : 0;
     attr->size = node->length;
     attr->blksize = RAM_BLOCK_BYTES;
@@ -236,7 +230,7 @@ static long _cdecl ram_chattr(fcookie *file, int attr)
 {
     RAM_NODE *node = ram_node(file);
 
-    if (node == &unified || node == &ram_root_node) return EACCDN;
+    if (node == &ram_root_node) return EACCDN;
     node->attr = (node->attr & FA_SUBDIR) | (attr & FA_NORM);
     return E_OK;
 }
@@ -492,12 +486,19 @@ static long _cdecl ram_fscntl(fcookie *cookie, const char *name, int command, lo
     return E_OK;
 }
 
+static long _cdecl ram_readlabel(fcookie *cookie, char *name, int size)
+{
+    (void)cookie;
+    return strlcpy(name,"ram",size) < (size_t)size ? E_OK : ERANGE;
+}
+
 static FILESYS ram_filesys = {
     .root = ram_root, .lookup = ram_lookup, .creat = ram_create, .getdev = ram_getdev,
     .getxattr = ram_stat, .chattr = ram_chattr, .mkdir = ram_mkdir, .rmdir = ram_rmdir,
     .remove = ram_remove, .rename = ram_rename, .opendir = ram_opendir, .readdir = ram_readdir,
     .rewinddir = ram_rewind, .closedir = ram_closedir, .pathconf = ram_pathconf,
-    .dfree = ram_dfree, .fscntl = ram_fscntl, .release = ram_release, .dupcookie = ram_duplicate
+    .dfree = ram_dfree, .readlabel = ram_readlabel, .fscntl = ram_fscntl,
+    .release = ram_release, .dupcookie = ram_duplicate
 };
 
 static const struct ptos_xfs_extensions ram_extensions = {
@@ -506,12 +507,13 @@ static const struct ptos_xfs_extensions ram_extensions = {
     .clone_dir = ram_clone_dir, .ioctl_spec = ram_ioctl_spec, .ioctl = ram_ioctl
 };
 
+const struct ptos_xfs_mount *ram_xfs_mount(void)
+{
+    return ram_mount.driver ? &ram_mount : NULL;
+}
+
 void ram_xfs_init(void)
 {
-    static struct ptos_xfs_mount mount;
-
-    if (drvbits & (1UL << RAM_DRIVE)) return;
-    ram_timestamp(&unified);
     ram_timestamp(&ram_root_node);
-    (void)ptos_xfs_mount_drive(RAM_DRIVE,&mount,&ram_filesys,&ram_extensions);
+    (void)ptos_xfs_prepare_mount(&ram_mount,&ram_filesys,&ram_extensions);
 }

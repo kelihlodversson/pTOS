@@ -2486,7 +2486,7 @@ while retaining the previous one. Reads validate the complete record before
 exposing any values. The library uses compiled defaults when no valid record
 exists. A short write or reported sync failure triggers cleanup of the
 candidate. On write-protected or unavailable media, or on providers without
-native share support, the volatile palette in U:\RAM\AESCLR.DAT keeps
+native share support, the volatile palette in V:\ram\AESCLR.DAT keeps
 changes visible for the rest of the boot. Reads retain any accessible saved
 colours beneath that overlay. Libaes verifies close-on-fork and close-on-exec on the lock
 handle before issuing file writes.
@@ -2639,7 +2639,7 @@ size without touching the buffer; other negative lengths are unsupported.
 AES_INQUIRE output 2 advertises this size inquiry. No default-desktop, launch
 or clipboard capability is advertised by this slice.
 
-Libaes stores the shell buffer in U:\RAM\AESBUF.DAT. An ordinary GEMDOS
+Libaes stores the shell buffer in V:\ram\AESBUF.DAT. An ordinary GEMDOS
 read shares one description for the file length and data. A MiNT deny-share
 open excludes a writer during that operation. A write replaces the specified
 prefix and preserves the remaining bytes. The buffer starts at 4192 logical
@@ -2661,14 +2661,14 @@ Shared default desktop and clipboard paths (#840)
 shel_rdef/shel_wdef and their mt_* forms use the standard GEMlib void
 signatures. They read/write the default application filename (up to 12 bytes
 plus NUL) and its directory (up to 113 bytes plus NUL). Both fields are one
-record in U:\RAM\AESDEF.DAT, so a reader sees one complete update.
+record in V:\ram\AESDEF.DAT, so a reader sees one complete update.
 Until configured, both fields are empty; the upcoming shell/desktop launch
 integration supplies the startup default and consumes this state. This slice
 stores the metadata; it does not yet launch the configured application.
 AES_PCGEM reports out4=1 for these functions; its other fields remain zero.
 
 scrp_read/scrp_write and their mt_* forms read/write an opaque clipboard path
-(up to 127 bytes plus NUL) in U:\RAM\AESSCRP.DAT. They follow Atari TOS behavior: no path
+(up to 127 bytes plus NUL) in V:\ram\AESSCRP.DAT. They follow Atari TOS behavior: no path
 normalization, directory existence check, file enumeration or file deletion.
 A successful read returns 1 even when the path is empty (the initial state).
 The desktop can configure its clipboard directory at startup. This is not

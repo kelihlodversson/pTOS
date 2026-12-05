@@ -65,7 +65,7 @@ the same process capability. The Ssystem selector and CUIS launch attachment
 selector are removed. See `pexecve-migration.txt` for the public launch ABI.
 
 Libaes stores the boot-scoped shell buffer, desktop defaults, scrap path
-and volatile palette in ordinary files under U:\RAM. Writable boot media
+and volatile palette in ordinary files under V:\ram. Writable boot media
 with MiNT sharing retain the persistent palette format. The volatile
 filesystem is independent of EmuDesk, CUIS and the boot filesystem. Both
 SETTING and CONTEXT have been removed from the trap dispatch. See

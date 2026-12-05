@@ -1,0 +1,34 @@
+Volume directory on V:
+=====================
+
+CONF_WITH_VOLUMEFS provides a directory of the other GEMDOS drives under
+V:\. It is enabled by default on native MMU builds. The directory is
+installed when V: is free. Existing drive letters continue to provide
+direct access to their own filesystems.
+
+A drive with a readable volume label appears under that label. A drive
+without a usable label appears under its letter. Names match without regard
+to case, and the original drive letter is always available as a short alias.
+For example, V:\Work and V:\C reach the same volume when C: is labelled Work.
+When C: and D: both use Work, the names become Work~C and Work~D. An enabled
+RAM filesystem reserves the name ram. A disk with that label gets the
+drive-letter suffix too. Invalid filename characters and literal endings
+reserved for a suffix are made safe for GEMDOS path lookup.
+
+Opening the root directory captures a name list for that iterator. A new
+open or path lookup can see updated labels and attached drives. The mounted
+folders lead to the real provider, so file operations and filesystem
+queries have the same behavior as on the original drive letter. The root
+directory itself contains mount points. The parent of a mount is V:\.
+Rooted symlinks within a mounted volume start at that volume's root.
+Short directory reads and current-directory paths preserve labels that fit
+GEMDOS 8.3 syntax. Longer labels use the fixed drive-letter alias.
+
+Dfree on V: reports the volume selected by V:'s current directory. At
+V:\ it reports zero capacity because the directory has no file storage
+of its own. Changing a volume binding, changing a disk label, or detecting
+changed FAT media resets cached V: current directories. Open files keep
+their original file descriptions.
+
+CONF_WITH_RAMFS supplies V:\ram without assigning another drive letter.
+Libaes uses that location for its boot-scoped records. See ramfs.txt.

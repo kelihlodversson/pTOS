@@ -36,6 +36,9 @@
 #if CONF_WITH_RAMFS
 #include "ram_xfs.h"
 #endif
+#if CONF_WITH_VOLUMEFS
+#include "volumefs.h"
+#endif
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #endif
@@ -787,6 +790,9 @@ static void bios_init(void)
 #endif
 #if CONF_WITH_RAMFS
     ram_xfs_init();
+#endif
+#if CONF_WITH_VOLUMEFS
+    volumefs_init();
 #endif
 
     /* Enable VBL processing */

@@ -22,6 +22,9 @@
 #include <mint/mintbind.h>
 #include <string.h>
 #include <stdio.h>
+#if defined(TEST_WITH_VOLUMEFS)
+#include "../../include/volumefs.h"
+#endif
 #if defined(TEST_WITH_RAMFS)
 #include "../../include/directory.h"
 #include "../../include/ram_xfs.h"
@@ -35,24 +38,82 @@
 
 void test_xfs_seek(void);
 
+#if defined(TEST_WITH_VOLUMEFS)
+static void test_volumefs(void)
+{
+    char label[32], record[80], path[80] = "V:\\", data;
+    long fd, dir;
+    BOOL found = FALSE;
+
+    ptest_assert_msg(Drvmap() & (1L << VOLUMEFS_DRIVE),"V: is an ordinary GEMDOS drive");
+    ptest_assert_msg(Dcreate("V:\\ROOTFILE") == -36,"the V: directory only contains mounts");
+    if (Dreadlabel("C:\\",label,sizeof(label)) != 0 || strcmp(label,"PTOS")) return;
+    strcat(path,label);
+    strcat(path,"\\VOLTEST.DAT");
+    fd = Fcreate(path,0);
+    ptest_assert_msg(fd >= 0,"open the FAT drive by its volume name on V:");
+    if (fd >= 0) {
+        ptest_assert_msg(Fwrite((short)fd,1,"V") == 1 && Fclose((short)fd) == 0,
+                         "the mounted volume accepts ordinary file writes");
+        fd = Fopen("C:\\VOLTEST.DAT",0);
+        ptest_assert_msg(fd >= 0 && Fread((short)fd,1,&data) == 1 && data == 'V',
+                         "the mount and drive letter share the same file");
+        if (fd >= 0) (void)Fclose((short)fd);
+        ptest_assert_msg(Fdelete("V:\\C\\VOLTEST.DAT") == 0,"the fixed short name reaches the same volume");
+    }
+    dir = Dopendir("V:\\",0);
+    ptest_assert_msg(dir >= 0,"enumerate V: through a directory handle");
+    if (dir >= 0) {
+        while (Dreaddir(sizeof(record),dir,record) == 0)
+            if (!strcmp(record + 4,label)) found = TRUE;
+        ptest_assert_msg(Dclosedir(dir) == 0 && found,"V: lists the actual volume label");
+    }
+    found = FALSE;
+    dir = Dopendir("V:\\",1);
+    ptest_assert_msg(dir >= 0,"open V: with GEMDOS short names");
+    if (dir >= 0) {
+        while (Dreaddir(sizeof(record),dir,record) == 0)
+            if (!strcmp(record,label)) found = TRUE;
+        ptest_assert_msg(Dclosedir(dir) == 0 && found,"short-name enumeration preserves the GEMDOS label");
+    }
+    ptest_assert_msg(Dsetpath("V:\\PTOS") == 0 &&
+                     Dgetpath(record,VOLUMEFS_DRIVE + 1) == 0 && !strcmp(record,"\\PTOS") &&
+                     Dsetpath("V:..") == 0 && Dgetpath(record,VOLUMEFS_DRIVE + 1) == 0 && !record[0],
+                     "the parent of a mount is V: and short reads keep a compatible label");
+#if defined(TEST_WITH_RAMFS)
+    if (Dwritelabel("C:","RAM") == 0) {
+        ptest_assert_msg(Dsetpath("V:\\RAM~C") == 0 &&
+                         Dgetcwd(record,VOLUMEFS_DRIVE + 1,sizeof(record)) == 0 &&
+                         !strcmp(record,"\\RAM~C"),"a disk label cannot shadow V:\\ram");
+        ptest_assert_msg(Dwritelabel("C:",label) == 0 && Dsetpath("V:\\PTOS\\..") == 0,
+                         "renaming a volume refreshes the volume directory");
+    } else ptest_fail("set a test label that collides with ram");
+#endif
+}
+#endif
+
 #if defined(TEST_WITH_RAMFS)
 static void test_ram_files(void)
 {
-    const char *dir = "U:\\RAM\\RAMTEST";
-    const char *file = "U:\\RAM\\RAMTEST\\File with spaces.txt";
-    const char *alias = "U:\\ram\\ramtest\\file WITH spaces.TXT";
-    const char *moved = "U:\\RAM\\RAMTEST\\MOVED.DAT";
+    const char *dir = "V:\\ram\\RAMTEST";
+    const char *file = "V:\\ram\\RAMTEST\\File with spaces.txt";
+    const char *alias = "V:\\RAM\\ramtest\\file WITH spaces.TXT";
+    const char *moved = "V:\\ram\\RAMTEST\\MOVED.DAT";
     long fd, peer, replacement;
     long length = 2;
     char data[8];
     GEMDOS_FS_INFORMATION info;
+    _DISKINFO disk;
 
-    ptest_assert_msg(Dcntl(GEMDOS_FS_INFO,"U:\\RAM",&info) == 0 &&
+    ptest_assert_msg(Dcntl(GEMDOS_FS_INFO,"V:\\ram",&info) == 0 &&
                      info.type == GEMDOS_FS_RAMFS && !strcmp(info.type_name,"ramdisk"),
                      "Dcntl FS_INFO identifies the FreeMiNT RAM filesystem type");
-    ptest_assert_msg(Dcntl(GEMDOS_FS_INFO,"U:\\RAM",0) == -40,
+    ptest_assert_msg(Dcntl(GEMDOS_FS_INFO,"V:\\ram",0) == -40,
                      "Dcntl validates the caller output before calling the provider");
-    ptest_assert_msg(Dcreate(dir) == 0,"create a directory on U:\\RAM");
+    ptest_assert_msg(Dsetpath("V:\\ram") == 0 && Dfree(&disk,VOLUMEFS_DRIVE + 1) == 0 &&
+                     disk.b_total > 0 && Dsetpath("V:\\") == 0,
+                     "Dfree on V: follows the current mounted volume");
+    ptest_assert_msg(Dcreate(dir) == 0,"create a directory on V:\\ram");
     fd = Fopen(file,0x0212);
     if (fd < 0) {
         ptest_fail("open a named RAM file using MiNT O_CREAT and deny-all");
@@ -345,12 +406,15 @@ void test_xfs_seek(void)
 
     ptest_begin("xfs_seek (#589)");
 
+#if defined(TEST_WITH_VOLUMEFS)
+    test_volumefs();
+#endif
 #if defined(TEST_WITH_RAMFS)
     test_ram_files();
 #endif
     if (!(Drvmap() & (1L << DRIVE_Q)))
     {
-#if defined(TEST_WITH_RAMFS)
+#if defined(TEST_WITH_VOLUMEFS)
         ptest_pass();
 #else
         conws("SKIP (no Q: drive)\r\n");

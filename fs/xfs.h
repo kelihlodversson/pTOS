@@ -106,6 +106,7 @@ void xfs_drop_entry(fcookie *);
 LONG xfs_rewinddir(XFS_DIRREF *);
 LONG xfs_readdir(XFS_DIRREF *, char *, int, XFS_DOS_ATTR *);
 BOOL xfs_directory_opened(const XFS_DIRREF *);
+BOOL xfs_short_component(const char *name);
 LONG xfs_clone_directory(const XFS_DIRREF *, XFS_DIRREF *);
 LONG xfs_mkdir(XFS_DIRREF *, const char *);
 LONG xfs_rmdir(XFS_DIRREF *, const char *);

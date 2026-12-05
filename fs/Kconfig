@@ -25,14 +25,22 @@ config CONF_WITH_XFS_BIO
 	  storage is allocated on demand. A mounted device owns its physical
 	  partition until its dirty data and resident references are released.
 
-config CONF_WITH_RAMFS
-	bool "Volatile GEMDOS filesystem (U:\\RAM)"
-	depends on CONF_WITH_XFS && CONF_WITH_USER_ASPACE
+config CONF_WITH_VOLUMEFS
+	bool "Volume directory on V:"
+	depends on CONF_WITH_XFS
+	default y if CONF_WITH_USER_ASPACE
 	help
-	  Provide in-memory directories and regular files at the FreeMiNT
-	  U:\RAM path when drive U is unassigned. Files are discarded at
-	  reboot and need no writable disk. Includes MiNT share modes and
-	  Fcntl truncation for native processes.
+	  Show the roots of other drives on V: under their volume labels.
+	  Unlabelled drives use their drive letter.
+
+config CONF_WITH_RAMFS
+	bool "Volatile GEMDOS filesystem (V:\\ram)"
+	depends on CONF_WITH_XFS && CONF_WITH_USER_ASPACE
+	select CONF_WITH_VOLUMEFS
+	help
+	  Provide in-memory directories and regular files under V:\ram.
+	  Files are discarded at reboot and need no writable disk. Includes
+	  MiNT share modes and Fcntl truncation for native processes.
 
 config CONF_WITH_XFS_TEST
 	bool "Pluggable filesystem self-test driver"

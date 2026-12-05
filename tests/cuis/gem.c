@@ -492,7 +492,7 @@ int main(int argc, char **argv, char **envp)
     GEM_TEST_CHECK(context_checks() == 0);
     {
         static const char *const files[] = {
-            "U:\\RAM\\AESBUF.DAT", "U:\\RAM\\AESDEF.DAT", "U:\\RAM\\AESSCRP.DAT"
+            "V:\\ram\\AESBUF.DAT", "V:\\ram\\AESDEF.DAT", "V:\\ram\\AESSCRP.DAT"
         };
         for (i = 0; i < sizeof(files)/sizeof(files[0]); i++) {
             LONG fd = PROC(0x3d,(uintptr_t)files[i],0,0,0);

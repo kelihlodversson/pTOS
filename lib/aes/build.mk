@@ -17,7 +17,7 @@ obj/libaes/application.o: lib/aes/application.c lib/aes/lifecycle.h lib/aes/desk
 obj/libaes/gemwindows.o: lib/aes/gemwindows.c lib/aes/desktop.h lib/aes/window_settings.h lib/aes/graphics.h aes/shared/gemslidegeom.h aes/shared/gemsizegeom.h aes/shared/gemmovegeom.h lib/aes/resource_context.h lib/aes/frames.h lib/aes/layout.h aes/shared/gemframegeom.h lib/aes/application.h lib/aes/transport.h include/libaes.h include/aesglobal.h include/cuis.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes/shared -c $< -o $@
-obj/libaes/window_settings.o: lib/aes/window_settings.c lib/aes/window_settings.h lib/aes/frame_colours.h lib/aes/runtime_state.h lib/aes/transport.h include/directory.h aes/shared/gemframeids.h include/cuis.h $(AUTOCONF_H)
+obj/libaes/window_settings.o: lib/aes/window_settings.c lib/aes/window_settings.h lib/aes/frame_colours.h lib/aes/runtime_state.h lib/aes/transport.h include/directory.h include/volumefs.h aes/shared/gemframeids.h include/cuis.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes/shared -c $< -o $@
 obj/libaes/draw_string.o: util/string.c include/aesglobal.h $(AUTOCONF_H)
@@ -337,11 +337,11 @@ obj/libaes/gemshquery.o: aes/shared/gemshquery.c aes/shared/gemshquery.h lib/aes
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Ilib/aes -Iaes -Iaes/shared -DAES_SHELL_BINDINGS='"shell_bindings.h"' -ffunction-sections -fdata-sections -c $< -o $@
 
-obj/libaes/shell_buffer.o: lib/aes/shell_buffer.c lib/aes/application.h lib/aes/runtime_state.h lib/aes/transport.h include/directory.h lib/aes/resource_context.h include/cuis.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/shell_buffer.o: lib/aes/shell_buffer.c lib/aes/application.h lib/aes/runtime_state.h lib/aes/transport.h include/directory.h include/volumefs.h lib/aes/resource_context.h include/cuis.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 
-obj/libaes/shell_metadata.o: lib/aes/shell_metadata.c lib/aes/application.h lib/aes/runtime_state.h lib/aes/transport.h include/directory.h include/cuis.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/shell_metadata.o: lib/aes/shell_metadata.c lib/aes/application.h lib/aes/runtime_state.h lib/aes/transport.h include/directory.h include/volumefs.h include/cuis.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
 
