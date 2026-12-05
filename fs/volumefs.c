@@ -8,9 +8,6 @@
 #include "vfs_encoding.h"
 #include "volumefs_internal.h"
 #include "xfs_buffer.h"
-#if CONF_WITH_RAMFS
-#include "ram_xfs.h"
-#endif
 
 typedef struct {
     ULONG refs;
@@ -20,28 +17,37 @@ typedef struct {
 
 static FILESYS volume_filesys;
 static struct ptos_xfs_mount volume_mount;
+static VOLUMEFS_REGISTRATION *registered_mounts;
+static UWORD last_volume = BLKDEVNUM;
 
 const struct ptos_xfs_mount *volumefs_mount(void)
 {
     return &volume_mount;
 }
 
-static BOOL has_ram(void)
+static const VOLUMEFS_REGISTRATION *registered_name(const char *name)
 {
-#if CONF_WITH_RAMFS
-    return ram_xfs_mount() != NULL;
-#else
-    return FALSE;
-#endif
+    const VOLUMEFS_REGISTRATION *entry;
+
+    for (entry = registered_mounts; entry; entry = entry->next)
+        if (vfat_equal(name,entry->name)) return entry;
+    return NULL;
 }
 
-LONG volumefs_ram_root(XFS_DIRREF *dir)
+static const VOLUMEFS_REGISTRATION *registered_volume(UWORD volume)
 {
-#if CONF_WITH_RAMFS
-    if (has_ram()) return xfs_root(ram_xfs_mount(),VOLUMEFS_DRIVE,dir);
-#endif
-    (void)dir;
-    return EDRIVE;
+    const VOLUMEFS_REGISTRATION *entry;
+
+    for (entry = registered_mounts; entry; entry = entry->next)
+        if (entry->id == volume) return entry;
+    return NULL;
+}
+
+LONG volumefs_open_mount(UWORD volume, XFS_DIRREF *dir)
+{
+    const VOLUMEFS_REGISTRATION *entry = registered_volume(volume);
+
+    return entry ? xfs_root(entry->mount,entry->device,dir) : EDRIVE;
 }
 
 static UWORD letter_volume(const char *name)
@@ -56,11 +62,10 @@ static UWORD letter_volume(const char *name)
 void volumefs_short_name(UWORD volume, const char *label, char alias[13])
 {
     if (label && xfs_short_component(label)) strcpy(alias,label);
-    else if (volume == VOLUMEFS_RAM) strcpy(alias,"ram");
-    else {
+    else if (volume <= BLKDEVNUM) {
         alias[0] = 'A' + volume - 1;
         alias[1] = 0;
-    }
+    } else *alias = 0;
 }
 
 static BOOL valid_label(char *label)
@@ -76,17 +81,44 @@ static BOOL valid_label(char *label)
     return TRUE;
 }
 
+static BOOL decode_label(const char *raw, size_t size, char *out)
+{
+    if (!memchr(raw,0,size)) return FALSE;
+    if (vfs_valid_utf8((const UBYTE *)raw,strlen(raw))) strcpy(out,raw);
+    else if (vfs_atari_to_utf8(raw,out,VOLUMEFS_NAME_BYTES - 2) < 0) return FALSE;
+    return valid_label(out);
+}
+
+LONG volumefs_register_mount(VOLUMEFS_REGISTRATION *entry,
+                            const struct ptos_xfs_mount *mount, WORD device)
+{
+    char raw[VOLUMEFS_NAME_BYTES - 2] = "";
+    LONG rc;
+
+    if (!entry || !mount || !mount->driver) return EINVAL;
+    if (volume_mount.driver || entry->mount) return EACCDN;
+    if (last_volume == UINT16_MAX - 1) return ENOSPC;
+    rc = xfs_mount_label(mount,device,raw,sizeof(raw));
+    if (rc < 0) return rc;
+    if (!decode_label(raw,sizeof(raw),entry->name) || letter_volume(entry->name)) return EINVAL;
+    if (registered_name(entry->name)) return EEXIST;
+
+    xfs_register_sync_driver(mount->driver);
+    entry->mount = mount;
+    entry->device = device;
+    entry->id = ++last_volume;
+    entry->next = registered_mounts;
+    registered_mounts = entry;
+    return E_OK;
+}
+
 static void volume_label(WORD drive, char *out, ULONG *generation)
 {
     char raw[(VOLUMEFS_NAME_BYTES - 2) / 3] = "";
     LONG rc = xfs_drive_label(drive,raw,sizeof(raw),generation);
 
     if (rc == EDRIVE) return;
-    if (rc == E_OK && memchr(raw,0,sizeof(raw))) {
-        if (vfs_valid_utf8((const UBYTE *)raw,strlen(raw))) strcpy(out,raw);
-        else if (vfs_atari_to_utf8(raw,out,VOLUMEFS_NAME_BYTES - 2) < 0) *out = 0;
-        if (valid_label(out)) return;
-    }
+    if (rc == E_OK && decode_label(raw,sizeof(raw),out)) return;
     volumefs_short_name(drive + 1,NULL,out);
 }
 
@@ -113,7 +145,7 @@ static VOLUME_CATALOG *build_catalog(void)
             if (letter != drive + 1) suffixes |= 1UL << drive;
             continue; /* Preserve the fixed one-letter aliases. */
         }
-        if (has_ram() && vfat_equal(name,"ram")) suffixes |= 1UL << drive;
+        if (registered_name(name)) suffixes |= 1UL << drive;
         for (peer = 0; peer < drive; peer++)
             if (vfat_equal(name,catalog->names[peer])) suffixes |= (1UL << drive) | (1UL << peer);
     }
@@ -129,14 +161,15 @@ static VOLUME_CATALOG *build_catalog(void)
 
 LONG volumefs_find(const char *name, char *canonical, UWORD *volume, ULONG *generation)
 {
+    const VOLUMEFS_REGISTRATION *entry = registered_name(name);
     VOLUME_CATALOG *catalog;
     UWORD letter = letter_volume(name);
     WORD drive;
     LONG rc = EFILNF;
 
-    if (vfat_equal(name,"ram") && has_ram()) {
-        if (canonical) strcpy(canonical,"ram");
-        *volume = VOLUMEFS_RAM;
+    if (entry) {
+        if (canonical) strcpy(canonical,entry->name);
+        *volume = entry->id;
         *generation = 0;
         return E_OK;
     }
@@ -239,13 +272,21 @@ static long _cdecl volume_readdir(DIR *dir, char *name, int size, fcookie *out)
     char alias[13];
     const char *entry;
 
-    while (volume <= BLKDEVNUM && !catalog->names[volume - 1][0]) volume++;
-    if (volume == VOLUMEFS_RAM && has_ram()) entry = "ram";
-    else if (volume <= BLKDEVNUM) entry = catalog->names[volume - 1];
-    else return ENMFIL;
-    if (!prefix) {
-        volumefs_short_name(volume,entry,alias);
-        entry = alias;
+    for (;; volume++) {
+        if (volume <= BLKDEVNUM) entry = catalog->names[volume - 1];
+        else {
+            const VOLUMEFS_REGISTRATION *registration = registered_volume(volume);
+
+            if (!registration) return ENMFIL;
+            entry = registration->name;
+        }
+        if (!*entry) continue;
+        if (!prefix) {
+            volumefs_short_name(volume,entry,alias);
+            entry = alias;
+            if (!*entry) continue;
+        }
+        break;
     }
     if (size <= prefix || strlen(entry) >= (size_t)(size - prefix)) return ERANGE;
     index = volume + 1;

@@ -104,7 +104,7 @@ static BOOL xfs_volume_live(const XFS_VOLUME_ROUTE *route)
 {
     XFS_ALIAS binding;
 
-    if (!route->id || route->id == VOLUMEFS_RAM) return TRUE;
+    if (!route->id || route->id > BLKDEVNUM) return TRUE;
     binding = xfs_alias(route->id - 1);
     return binding.mount && binding.generation == route->generation;
 }
@@ -113,7 +113,7 @@ static LONG xfs_open_volume(const XFS_VOLUME_ROUTE *route, XFS_DIRREF *root)
 {
     XFS_ALIAS binding;
 
-    if (route->id == VOLUMEFS_RAM) return volumefs_ram_root(root);
+    if (route->id > BLKDEVNUM) return volumefs_open_mount(route->id,root);
     binding = xfs_alias(route->id - 1);
     if (!binding.mount || binding.mount == volumefs_mount()) return EDRIVE;
     if (binding.generation != route->generation) return E_CHNG;
@@ -126,7 +126,7 @@ static LONG xfs_open_volume(const XFS_VOLUME_ROUTE *route, XFS_DIRREF *root)
  * descriptions may still write and leave metadata pending after close. */
 static FILESYS *sync_drivers;
 
-static void register_sync_driver(FILESYS *driver)
+void xfs_register_sync_driver(FILESYS *driver)
 {
     FILESYS *entry;
 
@@ -145,7 +145,7 @@ LONG xfs_sync_providers(void)
     LONG first = E_OK;
 
     /* BIOS drives can use FAT without an explicit alias registration. */
-    register_sync_driver(mint_fat_mount()->driver);
+    xfs_register_sync_driver(mint_fat_mount()->driver);
     for (driver = sync_drivers; driver; driver = driver->next) {
         LONG rc = xfs_sync_driver(driver);
         if (first == E_OK && rc < 0)
@@ -191,7 +191,7 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
     if (xfs_aliases[alias].generation != old.generation)
         return E_CHNG;
 
-    register_sync_driver(mount->driver);
+    xfs_register_sync_driver(mount->driver);
     xfs_aliases[alias] = (XFS_ALIAS) {
         mount, device, old.generation + 1,
         old.mount ? old.bios_visible : (drvbits & (1UL << alias)) != 0
@@ -994,25 +994,29 @@ static LONG xfs_read_volume_label(fcookie *cookie, char *label, WORD capacity,
 }
 
 #if CONF_WITH_VOLUMEFS
-LONG xfs_drive_label(WORD drive, char *label, WORD capacity, ULONG *generation)
+LONG xfs_mount_label(const struct ptos_xfs_mount *mount, WORD device, char *label, WORD capacity)
 {
     XFS_DISK_FAILURE failure;
     XFS_DIRREF root = {0};
-    XFS_ALIAS binding = xfs_alias(drive);
     LONG rc;
 
-    if (!binding.mount || binding.mount == volumefs_mount()) return EDRIVE;
-    *generation = binding.generation;
-    if (!label) return E_OK;
-    if (!binding.mount->driver->readlabel) return EFILNF;
-    /* An unavailable volume still has its letter in V:. Keep its error
-     * local to the metadata sample so other labels can be enumerated. */
-    rc = XFS_TRY(xfs_root(binding.mount,binding.device,&root),&failure);
+    if (!mount->driver->readlabel) return EFILNF;
+    rc = XFS_TRY(xfs_root(mount,device,&root),&failure);
     if (!rc) {
         rc = xfs_read_volume_label(ptos_xfs_dir_cookie(&root),label,capacity,&failure);
         xfs_release_directory(&root);
     }
     return rc;
+}
+
+LONG xfs_drive_label(WORD drive, char *label, WORD capacity, ULONG *generation)
+{
+    XFS_ALIAS binding = xfs_alias(drive);
+
+    if (!binding.mount || binding.mount == volumefs_mount()) return EDRIVE;
+    *generation = binding.generation;
+    /* A drive with a label error still appears under its letter. */
+    return label ? xfs_mount_label(binding.mount,binding.device,label,capacity) : E_OK;
 }
 #endif
 

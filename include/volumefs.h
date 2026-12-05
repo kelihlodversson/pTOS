@@ -5,7 +5,6 @@
 #include "portab.h"
 
 #define VOLUMEFS_DRIVE ('V' - 'A')
-#define VOLUMEFS_RAM_PATH "V:\\ram"
 
 void volumefs_init(void);
 

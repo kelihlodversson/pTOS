@@ -474,11 +474,14 @@ static long _cdecl volume_test_label(fcookie *cookie, char *out, int size)
 {
     const char *label = cookie->dev == 4 ? "Shared Disk~D" : "Shared Disk";
 
+    if (cookie->dev == 6) label = "Cache";
     return strlcpy(out,label,size) < (size_t)size ? E_OK : ERANGE;
 }
 
 static void test_volume_paths(void)
 {
+    static VOLUMEFS_REGISTRATION shared, cache;
+    VOLUMEFS_REGISTRATION duplicate = {0};
     XFS_DIRREF dir = {0}, clone = {0};
     fcookie entry;
     XATTR attr;
@@ -488,6 +491,9 @@ static void test_volume_paths(void)
     WORD drive = VOLUMEFS_DRIVE + 1;
 
     model_fs.readlabel = second_fs.readlabel = volume_test_label;
+    CHECK(volumefs_register_mount(&shared,&second_mount,5) == E_OK);
+    CHECK(volumefs_register_mount(&cache,&second_mount,6) == E_OK);
+    CHECK(volumefs_register_mount(&duplicate,&second_mount,7) == EEXIST);
     volumefs_init();
     CHECK((drvbits & (1UL << VOLUMEFS_DRIVE)) &&
           xfs_rebind_drive(3,&second_mount,3) == E_OK);
@@ -502,12 +508,33 @@ static void test_volume_paths(void)
     xfs_drop_entry(&entry);
     CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Shared Disk_D"));
     xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Shared Disk"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Cache"));
+    xfs_drop_entry(&entry);
     CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) == ENMFIL);
     CHECK(xfs_close_directory(&clone) == E_OK && xfs_close_directory(&dir) == E_OK);
+
+    CHECK(open_iterator("V:/",TOS_SEARCH,&dir) == E_OK);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name,"C"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name,"D"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name,"E"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name,"Cache"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) == ENMFIL);
+    CHECK(xfs_close_directory(&dir) == E_OK);
 
     CHECK(xfs_do_chdir("V:/shared disk~d/SUB") == E_OK && last_device == 3);
     CHECK(xfs_getcwd(name,drive,sizeof(name),FALSE) == E_OK && !strcmp(name,"\\Shared Disk~D\\SUB"));
     CHECK(xfs_do_getdir(name,drive) == E_OK && !strcmp(name,"\\D\\SUB"));
+    CHECK(xfs_do_chdir("V:/shared disk/SUB") == E_OK && last_device == 5);
+    CHECK(xfs_getcwd(name,drive,sizeof(name),FALSE) == E_OK && !strcmp(name,"\\Shared Disk\\SUB"));
+    CHECK(xfs_do_getdir(name,drive) == EACCDN);
+    CHECK(xfs_do_chdir("V:/cache/SUB") == E_OK && last_device == 6);
+    CHECK(xfs_do_getdir(name,drive) == E_OK && !strcmp(name,"\\Cache\\SUB"));
     CHECK(xfs_do_chdir("V:../..") == E_OK && xfs_do_getdir(name,drive) == E_OK && !*name);
     CHECK(xfs_open_description("V:/Shared Disk~C/ABS",RW_MODE,0,FALSE,&file) == E_OK);
     CHECK(xfs_read(file,1,&value) == 1 && value == 2 && xfs_close_file(file) == E_OK);

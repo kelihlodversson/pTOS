@@ -5,9 +5,8 @@
 #include "directory.h"
 #include "gemerror.h"
 #include "transport.h"
-#include "volumefs.h"
 
-#define AES_RAM_DIR VOLUMEFS_RAM_PATH
+#define AES_RAM_DIR "V:\\ram"
 #define AES_SHELL_FILE AES_RAM_DIR "\\AESBUF.DAT"
 #define AES_DEFAULT_FILE AES_RAM_DIR "\\AESDEF.DAT"
 #define AES_SCRAP_FILE AES_RAM_DIR "\\AESSCRP.DAT"

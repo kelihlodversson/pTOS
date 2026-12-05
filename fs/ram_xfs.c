@@ -8,7 +8,7 @@
 #include "pathconf.h"
 #include "string.h"
 #include "time.h"
-#include "volumefs.h"
+#include "volumefs_internal.h"
 #include "vfat_name.h"
 #include "vfs_encoding.h"
 #include "vfs_path.h"
@@ -32,6 +32,7 @@ typedef struct ram_node {
 
 static FILESYS ram_filesys;
 static struct ptos_xfs_mount ram_mount;
+static VOLUMEFS_REGISTRATION ram_volume;
 static RAM_NODE ram_root_node = {
     .id = 1, .refs = 1, .mode = XFS_IFDIR | 0777,
     .attr = FA_SUBDIR, .linked = TRUE
@@ -507,13 +508,9 @@ static const struct ptos_xfs_extensions ram_extensions = {
     .clone_dir = ram_clone_dir, .ioctl_spec = ram_ioctl_spec, .ioctl = ram_ioctl
 };
 
-const struct ptos_xfs_mount *ram_xfs_mount(void)
-{
-    return ram_mount.driver ? &ram_mount : NULL;
-}
-
 void ram_xfs_init(void)
 {
     ram_timestamp(&ram_root_node);
-    (void)ptos_xfs_prepare_mount(&ram_mount,&ram_filesys,&ram_extensions);
+    if (ptos_xfs_prepare_mount(&ram_mount,&ram_filesys,&ram_extensions) == E_OK)
+        (void)volumefs_register_mount(&ram_volume,&ram_mount,VOLUMEFS_DRIVE);
 }
