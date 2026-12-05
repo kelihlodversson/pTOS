@@ -16,16 +16,12 @@
 #include "../bdos/uaccess.h"
 #include "../bdos/process_exec_internal.h"
 #include "../bdos/process_fd.h"
-#include "../include/cuis_receipt.h"
 #include "../include/cuis_process_receipt.h"
 #include "cuis_poll.h"
 #include "fpoll_kernel.h"
 #include "../bdos/process_files.h"
 #include "../bdos/kthread.h"
 #include "../fs/xfs.h"
-#if CONF_WITH_CUIS_RECEIPT_TEST
-#include "cuis_receipt_test.h"
-#endif
 
 extern PD *run;
 
@@ -132,11 +128,8 @@ typedef struct cuis_client {
     CUIS_STREAM_OPERATION *stream_read, *stream_write;
     UQUAD stream_sequence;
     UQUAD stream_head_token;
-    struct cuis_receipt_table *receipt_table;
     struct cuis_process_receipts *process_receipts;
     UQUAD process_receipt_generation;
-    UQUAD receipt_epoch;
-    ULONG receipt_observations; /* Import envelopes, including preflight/unwind. */
     UBYTE *stream_data; /* Byte ring followed by a WORD origin ring. */
     ULONG stream_head, stream_bytes;
     CUIS_BUTTON_EDGE button_history[CUIS_BUTTON_HISTORY_CAPACITY];
@@ -226,7 +219,6 @@ static CUIS_RECT display_clip;
 /* One process owns the physical text console. The launcher remains an
  * ordinary GUI client; this lease survives its deregistration or exit. */
 static PD *console_owner;
-static CUIS_CLIENT *console_launcher;
 static PROCESS_FD_BINDING console_process;
 extern void vdi_cuis_console(BOOL active);
 
@@ -1586,9 +1578,6 @@ LONG cuis_mouse_lock(UQUAD handle, UQUAD acquire, UQUAD block)
     }
 }
 
-static void receipt_release_table(struct cuis_receipt_table *table, KPROC *owner);
-static ULONG receipt_wait_handles(const CUIS_CLIENT *source, ULONG *handles);
-static BOOL receipt_pending_cleanup(const CUIS_CLIENT *source);
 static void release_process_receipts(struct cuis_process_receipts *, PD *);
 static void retire_process_receipts_for_thread(ULONG);
 static BOOL process_receipt_ready(const CUIS_CLIENT *);
@@ -1598,15 +1587,12 @@ static void session_exit_client(CUIS_CLIENT *client)
     while (*link && *link!=client) link=&(*link)->next;
     if (*link) {
         CUIS_WINDOW *window;
-        struct cuis_receipt_table *table;
         struct cuis_process_receipts *process_receipts;
         PD *owner = client->owner;
         ULONG i;
         UQUAD flags = cuis_input_lock();
         client->retired = TRUE; /* Predicates wake without targeting a replacement session. */
         if (client->poll_file) fpoll_notify();
-        table=client->receipt_table;
-        client->receipt_table=NULL;
         process_receipts = client->process_receipts;
         client->process_receipts = NULL;
         if (client->stream_read) client->stream_read->state = STREAM_RETIRED;
@@ -1614,9 +1600,6 @@ static void session_exit_client(CUIS_CLIENT *client)
         cohort_leave(client);
         for (i = 0; i < CUIS_ENTRY_LIMIT; i++)
             if (directory_entries[i].owner == client) directory_entries[i].owner = NULL;
-        /* A backing fault can terminate a syscall without unwinding its
-         * launch frame. Never retain a session that teardown will free. */
-        if (console_launcher == client) console_launcher = NULL;
         client->input_wait = NULL;
         if (windowless_focus == client) windowless_focus = NULL;
         background_remove(client);
@@ -1646,7 +1629,6 @@ static void session_exit_client(CUIS_CLIENT *client)
         client->owner = NULL;
         cuis_input_unlock(flags);
         endpoint_abort(client,0);
-        receipt_release_table(table,client->process);
         release_process_receipts(process_receipts, owner);
         client_put(client);
     }
@@ -1846,10 +1828,8 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->cohort_exit = client->cohort_delivered = client->cohort_accepted = FALSE;
     client->stream_read = client->stream_write = NULL; client->stream_sequence = 0;
     client->stream_data = NULL;
-    client->receipt_table = NULL;
     client->process_receipts = NULL;
     client->process_receipt_generation = 0;
-    client->receipt_epoch = client->receipt_observations = 0;
     client->stream_head = client->stream_bytes = 0;
     client->stream_head_token = 1;
     client->button_sequence = 0; client->button_policy = 1;
@@ -2752,15 +2732,6 @@ static ULONG observer_wait_leases;
 ULONG cuis_observer_test_leases(void) { return observer_wait_leases; }
 #endif
 
-/* The caller still retains client. Keep the fence until all imported
- * canonical references have actually been released outside exclusion. */
-static void receipt_observation_end(CUIS_CLIENT *client)
-{
-    UQUAD flags=cuis_input_lock();
-    client->receipt_observations--;
-    cuis_input_unlock(flags);
-}
-
 typedef struct cuis_session_wait {
     CUIS_CLIENT *client;
     ULONG events, minimum, start, timer_start, duration;
@@ -2773,8 +2744,6 @@ typedef struct cuis_session_wait {
     KPROC *owner;
     PROCESS_OBSERVER *observers[CUIS_PROCESS_WAIT_MAX];
     ULONG observer_count;
-    BOOL receipt_observing, track_receipts, receipt_right_closed;
-    UQUAD receipt_epoch, exec_close_sequence;
 } CUIS_SESSION_WAIT_STATE;
 
 static BOOL client_window(CUIS_CLIENT *client, CUIS_WINDOW *window)
@@ -2923,10 +2892,6 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
         ULONG i;
         if (process_receipt_ready(wait->client))
             result |= CUIS_READY_CHILD;
-        if (wait->track_receipts && (wait->receipt_epoch!=wait->client->receipt_epoch ||
-            receipt_pending_cleanup(wait->client) || wait->receipt_right_closed ||
-            (wait->receipt_observing && wait->exec_close_sequence!=kproc_exec_close_sequence(wait->owner))))
-            result |= CUIS_READY_CHILD;
         for (i=0;i<wait->observer_count;i++)
             if (process_observer_ready(wait->observers[i])) { result |= CUIS_READY_CHILD; break; }
     }
@@ -3000,7 +2965,6 @@ static void release_session_wait(CUIS_SESSION_WAIT_STATE *wait)
 #endif
         process_observer_release(&wait->observers[--wait->observer_count]);
     }
-    if (wait->receipt_observing) receipt_observation_end(client);
     if (wait->window) window_put(wait->window);
     if (client) client_put(client);
     if (wait->owner) kproc_release(wait->owner);
@@ -3061,7 +3025,6 @@ static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, U
                                  UQUAD *flags)
 {
     CUIS_CLIENT *client = wait->client;
-    BOOL explicit_observers = observer_count != 0;
     ULONG i, j;
     LONG ready;
 
@@ -3069,21 +3032,11 @@ static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, U
     wait->start=wait->timer_start=cuis_input_ticks();
     wait->duration=(events & CUIS_READY_TIMER) && milliseconds ?
         (ULONG)(milliseconds / 5 + (milliseconds % 5 != 0) + 1) : 0;
-    if ((events & CUIS_READY_CHILD) && !explicit_observers) {
-        wait->track_receipts=TRUE;
-        wait->receipt_epoch=client->receipt_epoch;
-        observer_count=receipt_wait_handles(client,handles);
-        if (observer_count) wait->exec_close_sequence=kproc_exec_close_sequence(wait->owner);
-    }
     if (observer_count) {
-        if (client->receipt_observations==0xffffffffUL)
-            return EAGAIN;
-        client->receipt_observations++;
-        wait->receipt_observing=TRUE;
         cuis_input_unlock(*flags);
         ready=E_OK;
         /* Validate the complete copied array before taking the first lease. */
-        if (!ready) for (i=0;i<(ULONG)observer_count;i++) {
+        for (i=0;i<observer_count;i++) {
             if (!handles[i]) { ready=EINVAL; break; }
             for (j=0;j<i;j++) if (handles[j]==handles[i]) { ready=EINVAL; break; }
             if (ready) break;
@@ -3091,12 +3044,6 @@ static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, U
         if (!ready) for (i=0;i<(ULONG)observer_count;i++) {
             ready=proc_exec_retain_observer(wait->owner,handles[i],FALSE,
                                             &wait->observers[wait->observer_count]);
-            if (!explicit_observers && ready==EIHNDL) {
-                /* Return for recovery even if CLOSE preceded our snapshot. */
-                wait->receipt_right_closed=TRUE;
-                ready=E_OK;
-                continue;
-            }
             if (ready) break;
             wait->observer_count++;
 #if CONF_WITH_CUIS_OBSERVER_TEST
@@ -3972,126 +3919,4 @@ static BOOL console_launch_available(const CUIS_CLIENT *client)
         !mouse_owner && !keyboard_owner;
 }
 
-#include "cuis_receipt.c"
-
-#ifdef CUIS_HOST_FIXTURE
-static LONG attach_launch_owned(UQUAD session, UQUAD authorization, UQUAD path,
-                              UQUAD tail, UQUAD environment, UQUAD directory)
-{
-    CUIS_CLIENT *client;
-    PROCESS_EXEC_REQUEST request = {0};
-    PROCESS_OBSERVER *observer = NULL;
-    PROCESS_COMPLETION completion;
-    CUIS_RECEIPT_TABLE *table_storage = NULL;
-    UBYTE *stream_storage = NULL;
-    KPROC *owner;
-    UQUAD flags, key=0;
-    LONG result, right;
-    BOOL console, observe, vectors, need_table=FALSE, need_stream=FALSE;
-    if (session > 0x7fffffffULL || !(authorization & (CUIS_LAUNCH_CONSOLE | CUIS_LAUNCH_OBSERVE)) ||
-        (authorization & ~(CUIS_LAUNCH_CONSOLE | CUIS_LAUNCH_OBSERVE | CUIS_LAUNCH_VECTORS)) ||
-        path > 0xffffffffULL || tail > 0xffffffffULL ||
-        environment > 0xffffffffULL || directory > 0xffffffffULL) return EINVAL;
-    console = (authorization & CUIS_LAUNCH_CONSOLE) != 0;
-    observe = (authorization & CUIS_LAUNCH_OBSERVE) != 0;
-    vectors = (authorization & CUIS_LAUNCH_VECTORS) != 0;
-    if (vectors && (tail != sizeof(request) || environment || directory)) return EINVAL;
-    flags = cuis_input_lock();
-    client = *find_owner(run);
-    if (!client || client->handle != session) { cuis_input_unlock(flags); return EACCDN; }
-    if (observe) {
-        if (receipt_free_slot(client->receipt_table)==RECEIPT_SLOTS) {
-            cuis_input_unlock(flags);
-            return EAGAIN;
-        }
-        need_table=client->receipt_table==NULL;
-        need_stream=client->stream_data==NULL;
-    }
-    if (console) {
-        /* Own update nesting is released by the resident desktop after the
-         * launch returns. Foreign drawing and all modal grabs must be idle. */
-        if (console_launcher || !console_launch_available(client)) {
-            cuis_input_unlock(flags);
-            return EAGAIN;
-        }
-        console_launcher = client;
-    }
-    cuis_input_unlock(flags);
-    owner = kproc_retain(run);
-    right = E_OK;
-    if (vectors) {
-        right = proc_exec_copy_request(path,tail,&request);
-        if (!right && (request.operation != PROCESS_EXEC_PREPARE || request.policy ||
-                       !(request.flags & PROCESS_EXEC_VECTOR_ARGS) ||
-                       (console && (request.flags & PROCESS_EXEC_ACCESSORY)))) right = EINVAL;
-    } else {
-        request.path = (ULONG)path;
-        request.tail = (ULONG)tail;
-        request.environment = (ULONG)environment;
-        request.directory = (ULONG)directory;
-    }
-    if (!right) right = proc_exec_prepare_user_args(owner,&request);
-    result = right;
-    if (right > 0) result = proc_exec_retain_observer(owner,(ULONG)right,TRUE,&observer);
-    if (!result && observe) {
-        if (!process_observer_snapshot(observer,&completion) || completion.state!=PROCESS_UNSTARTED)
-            result=EACCDN;
-        else key=receipt_pair(completion.number_low,completion.number_high);
-        if (!result && need_table) {
-            table_storage=kalloc(sizeof(*table_storage));
-            if (!table_storage) result=ENSMEM;
-            else memset(table_storage,0,sizeof(*table_storage));
-        }
-        if (!result && need_stream) {
-            stream_storage=kalloc(CUIS_STREAM_BYTES*(1+sizeof(UWORD)));
-            if (!stream_storage) result=ENSMEM;
-        }
-    }
-    flags = cuis_input_lock();
-    client = owned_client(session);
-    if (result == E_OK) {
-        PD *child = kproc_live_pd(observer);
-        if (!client || !child || ksched_cancellation_pending() ||
-            (console && console_launcher != client)) result = EACCDN;
-        else if (console && !console_launch_available(client)) result = EAGAIN;
-        else if (observe) {
-            if (!client->stream_data && !stream_storage) result=EAGAIN;
-            else {
-                result=receipt_bind_locked(client,client->handle,RECEIPT_SLOTS,(ULONG)right,key,&table_storage);
-                if (result>=0) {
-                    if (!client->stream_data) { client->stream_data=stream_storage; stream_storage=NULL; }
-                    result=E_OK;
-                }
-            }
-        }
-        if (result == E_OK) {
-            if (console)
-                enter_console(child);
-            /* The private slot and GUI attachments are both complete.
-             * Publication is the only runnable store and cannot yield. */
-            result = proc_exec_handle_commit(owner,(ULONG)right);
-            if (result <= 0) panic("CUIS launch lost prepared PROCESS");
-            if (observe) right=0; /* The endpoint now owns the published right. */
-        }
-    }
-    if (console && console_launcher == client) console_launcher = NULL;
-    cuis_input_unlock(flags);
-    if (table_storage) kfree(table_storage);
-    if (stream_storage) kfree(stream_storage);
-    if (right > 0) (void)proc_exec_handle_close(owner,(ULONG)right);
-    if (observer) process_observer_release(&observer);
-    if (owner) kproc_release(owner);
-    return result;
-}
-
-static LONG cuis_launch_attach(UQUAD session, UQUAD authorization, UQUAD path,
-                        UQUAD tail, UQUAD environment, UQUAD directory)
-{
-    KSCHED_CLEANUP_SCOPE scope = {0};
-    LONG result;
-    ksched_cleanup_begin(&scope);
-    result = attach_launch_owned(session,authorization,path,tail,environment,directory);
-    ksched_cleanup_end(&scope);
-    return result;
-}
-#endif
+#include "cuis_process_receipt.c"

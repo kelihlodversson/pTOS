@@ -19,7 +19,7 @@ static void cancel_console_reservation(const PROCESS_FD_BINDING *binding)
     PROCESS_FD_BINDING release = {0};
     UQUAD flags = cuis_input_lock();
 
-    if (binding->generation && binding->generation == console_process.generation &&
+    if (binding->description && binding->description == console_process.description &&
         !process_fd_observer(&console_process)) {
         release = console_process;
         memset(&console_process, 0, sizeof(console_process));
@@ -101,7 +101,7 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
     flags = cuis_input_lock();
     if (client->retired || owned_client(session) != client || ksched_cancellation_pending()) {
         result = EACCDN;
-    } else if (console.file.owned && (console_launcher || !console_launch_available(client))) {
+    } else if (console.file.owned && !console_launch_available(client)) {
         result = EAGAIN;
     } else {
         struct cuis_process_receipts *store = client->process_receipts ? client->process_receipts : table;
@@ -222,7 +222,7 @@ static CUIS_PROCESS_SLOT *next_process_receipt(CUIS_CLIENT *client, CUIS_PROCESS
             memset(slot, 0, sizeof(*slot));
             continue;
         }
-        order = receipt_pair(completion.order_low, completion.order_high);
+        order = ((UQUAD)completion.order_high << 32) | completion.order_low;
         if (completion.state != PROCESS_COMPLETED || !order || (selected && order >= earliest))
             continue;
         selected = slot;
@@ -235,7 +235,7 @@ static CUIS_PROCESS_SLOT *next_process_receipt(CUIS_CLIENT *client, CUIS_PROCESS
     return selected;
 }
 
-static LONG process_receipt_service(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
     KSCHED_CLEANUP_SCOPE scope = {0};
     CUIS_PROCESS_RECEIPT requested, ready = {0};
@@ -246,7 +246,9 @@ static LONG process_receipt_service(UQUAD session, UQUAD action, UQUAD a, UQUAD 
     UQUAD flags;
     LONG result;
 
-    if (session > 0x7fffffffull)
+    if (action < CUIS_RECEIPT_RESERVE_FD || action > CUIS_RECEIPT_PUBLISH_COMPLETION)
+        return EINVFN;
+    if (session > 0x7fffffffULL)
         return EINVAL;
     ksched_cleanup_begin(&scope);
     if (action == CUIS_RECEIPT_RESERVE_FD) {

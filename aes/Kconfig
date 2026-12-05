@@ -102,5 +102,5 @@ config CONF_WITH_CUIS_RECEIPT_TEST
     depends on CONF_WITH_CUIS_OBSERVER_TEST
     default n
     help
-      Enable the internal hooks used by native publisher-stop, recovery and
-      retirement probes. Production endpoint receipts use the same runtime.
+      Build the native publisher fault and recovery probe. It exercises
+      the ordinary CUIS and GEMDOS entry points.

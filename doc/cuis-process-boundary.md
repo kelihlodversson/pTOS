@@ -1,12 +1,11 @@
 # CUIS and native GEMDOS process boundary
 
-Working audit for #915 and #1118 against master at
-`1332cf087847b73cf2f10ba5d43ca88dcb2da98b`. The baseline inventory is preserved
-below. The implementation status describes the combined draft.
+Audit and implementation record for #915 and #1118. The baseline inventory
+was taken at `1332cf087847b73cf2f10ba5d43ca88dcb2da98b`.
 
 ## Implementation status
 
-| Scope | At audit | In this draft |
+| Scope | At audit | Implemented |
 | --- | ---: | ---: |
 | Historical GUI selectors owned by #915 | 54 | 38 |
 | Later selectors | 5 | 4 |
@@ -25,11 +24,11 @@ extra independently selectable transitions and views. Both columns add 13
 for session creation (1), display/pointer/keyboard leases (4), input
 interval (1), background (4), endpoint barrier and fd (2), and consuming
 reads with provenance (1). Surface operations add three at audit and four
-in the draft. Stream batching adds twelve at audit and five in the draft.
+in the implementation. Stream batching adds twelve at audit and five in the implementation.
 The audit also adds settings and context (3), peer views (6), receipt
-operations (4), display views (3) and stack position (1). The draft adds
+operations (4), display views (3) and stack position (1). The implementation adds
 peer lookups (5) and receipt operations (3). The endpoint exposes five XFS
-ioctls in this draft, outside the trap count. Boolean flags, wait modes and
+ioctls in the implementation, outside the trap count. Boolean flags, wait modes and
 ordinary data arguments do not add independently selectable operations.
 
 CREATE takes signed 32-bit origin and extent arguments, plus an optional
@@ -90,9 +89,16 @@ retrying. The shutdown coordinator and EmuDesk now read one batch status
 record for work, drain phase and reply provenance. The existing barrier
 continues to close enrollment and enforce ordering through recovery.
 
-The final reduced ABI review and complete regression matrix remain open.
+The resulting budget is 42 trap selectors and 72 selectable operations,
+alongside 93 public GEM/AES exports. The five file operations operate on
+a retained endpoint descriptor. CUIS retains shared input and display
+authority, endpoint identity and exact queue publication. Libaes owns GEM
+messages, layout, settings and launch policy. The keyboard lookup remains
+a bounded scalar read for EmuDesk's shifted drive shortcuts. On protected
+native kernels, XBIOS Keytbl returns an error because its legacy result
+points into kernel memory. The CUIS lookup does not expose that pointer.
 
-## Live inventory
+## Baseline inventory
 
 | Baseline | Numeric CUIS selectors | Accounting |
 | --- | ---: | --- |
@@ -219,21 +225,15 @@ fixture names existing regression evidence to carry forward.
 | 64 SETTING | gemwindows.c | Global bounded defaults with paired updates under display ownership and unset bits | Move live defaults to userspace. Keep local WF_COLOR overrides separate and retain coherent WF_DCOLOR | application.c, window_api.c |
 | 65 CONTEXT | shell_buffer.c, shell_metadata.c | Bounded shared binary copy/size and atomic replacement. Three live slots | Move live state to userspace. Preserve 4192-byte initial shell contents, growth to 32767, prefix writes, atomic desktop command/directory, and the empty scrap path | contexts.c, shell_buffer.c, shell_metadata.c, gem_chain.c |
 
-## Later selectors and the shared migration scope
+## Later selectors and their disposition
 
 | Selector | Production path | Scope |
 | --- | --- | --- |
 | 93 LAUNCH_ATTACH | children.c observed/console launch | #1118 removes loader invocation from GUI authority. Terminal association is coordinated with #1110 |
 | 94 STREAM_RECEIPT | children.c CH_EXIT publication | #1118 changes binding from private observer tags to retained process descriptor descriptions. GEM encoding stays in libaes |
-| 95 ENDPOINT_BARRIER | lifecycle.c | Audit acquire/release and shutdown ordering with #915 queue consolidation |
-| 96 STREAM_BATCH | lifecycle.c via transport.h, desk/x32/desklibaes.c | Audit staged shutdown publication, drain boundary and reply recovery. Desktop accesses it directly |
+| 95 ENDPOINT_BARRIER | lifecycle.c | Retains acquire/release for the existing shutdown enrollment barrier |
+| 96 STREAM_BATCH | lifecycle.c via transport.h, desk/x32/desklibaes.c | Adds one coherent status record for staged work, drain and reply provenance |
 | 97 ENDPOINT_FD | application.c | Preserve #930's pollable endpoint contract. Two actions acquire/release the descriptor |
-
-The #915 reduction target should be established from the remaining independent
-operations after the window, receipt and surface contracts are reviewed.
-Remaining candidates include the BIOS keymap lookup and repeated observations
-in publication paths. A shared record can eliminate repeated observations and
-publication steps.
 
 Libaes uses a boot-volume file lock and two checked generations for writable
 WF_DCOLOR storage. Existing GEMDOS Fopen, Fread, Fwrite, Fclose and Fsync supply
@@ -243,139 +243,68 @@ covers read-only or unavailable boot media and supplies shared runtime
 storage that works with the desktop absent. The persistent EMUDESK.INF
 retains its independent format and ownership.
 
-## #1118 first implementation boundaries
+## Native process ABI and publication
 
-### Generalize Pfork before changing libaes
+Pfork clones the invoking native THREAD's saved continuation into a new
+PROCESS with one THREAD. The parent and siblings keep their original
+identities, mappings and execution state. The child gets private COW
+mappings and its own descriptor and directory ownership. Eligible callers
+in a shared ASPACE snapshot the mappings available to that PROCESS, including
+peer mappings present in the shared root. The scheduler preserves separate
+Pvfork release on committed exec or terminal child exit. In a multithreaded
+fork child, copied userspace locks may still refer to other threads.
+Use the fork-to-exec restrictions in `pexecve-migration.txt`.
 
-`bdos/proc_clone.c` rejects a non-sole caller in both `return_clone` and
-`proc_clone_prepare_saved_return`. `return_clone` also rejects ASPACE
-peers. `bdos/kproc.c:kproc_clone_private_runtime` assumes the head THREAD
-is the sole thread and the source PROCESS owns the root's mappings.
-`bdos/kaspace.c:kaspace_private_source_owned` independently checks scope
-members and attachment leases. Removing only the front-end restrictions
-would still reject eligible roots and leave the ownership model unresolved.
+Pfdopen creates a vacant observation description. PexecveStart binds its
+exact descriptor generation to a canonical PROCESS observer at runnable
+admission. PexecveDefer validates and installs an independent successor that
+runs on final predecessor termination. An unsuccessful replacement preserves
+the prior successor. See `pexecve-migration.txt` for layouts, mode numbers,
+descriptor inheritance and the source bindings in `include/ptos_process.h`.
 
-Use the saved syscall's executing THREAD and retain the calling PROCESS and
-source ASPACE through construction. The child gets a single fresh THREAD
-with the saved register, stack and signal continuation and a child return
-of zero. Preserve the parent PID return and its independent wait right.
-Other THREADs' stacks may be present as virtual memory, but their scheduler
-identities, pending waits and cleanup scopes belong to their original owners.
-Keep the existing PROCESS-local descriptor/CWD snapshot and check TLS on
-each architecture's saved-return path.
+An observed GEM launch reserves endpoint storage and pins the generic
+description before invoking the loader. On successful admission the
+description owns the observer before the child may complete. This also
+covers child exit or public reaping before the launching THREAD returns.
+FINISH_LAUNCH and THREAD retirement close the exact launcher alias.
+The endpoint can still publish from its own pin. A failed launch leaves
+the description vacant and cleanup releases the reservation.
 
-`kaspace_clone` already excludes root mutations and active copy leases
-during COW construction. Generalization needs a consistent policy for which
-common and peer-owned mappings are visible to the caller, which explicit
-shares survive, and which remain private COW. Reconcile this with source
-metadata capture, page faults and publication validation. Check that the
-owning peer can exit or unmap without invalidating the child's captured
-private copy. Keep the saved-return test probe's current behavior separate
-from the public fork change. Review Pvfork's calling-THREAD wait and committed
-replacement release separately.
+NEXT_COMPLETION snapshots the earliest canonical completion. PUBLISH_COMPLETION
+revalidates its slot generation, ordinal ordering and queue space under the
+input lock before appending bytes and provenance and dropping the slot.
+Checked copies precede this commit. Full queues and stale attempts cannot
+consume or duplicate a message. The endpoint file descriptor's CUIS_READY_CHILD
+interest follows pending completions. A surviving THREAD can publish after a
+publisher fault, or continue with the next completion if publication already
+committed.
 
-After multithreaded fork, only the invoking THREAD survives in the child.
-Copied runtime locks can still carry vanished owner state. Coordinate
-pt/libc's fork-to-exec contract and any atfork hooks with the SDK before
-advertising post-fork library calls. Test raw fork continuation and
-`Pexecve(200)` failure without relying on child-side allocation or arbitrary
-libaes calls.
+Console launches retain the exact generic description through the first
+dispatch and the console child's exit. Retirement cancels only the matching
+vacant reservation. Descriptor-backed terminal association and compositor
+ownership are tracked in #1110. ARM and m68k exercise the generic process
+ABI in their native MMU configurations. Their external libaes transport and
+the ParaTOS adapter are tracked in #898.
 
-### Process descriptors and publication
+## Verification
 
-Use a private XFS device description with one retained canonical
-`PROCESS_OBSERVER`. Use `cuis_endpoint_fd` as evidence that an anonymous
-XFS device can integrate with generic poll. Its current endpoint publication
-is separate from PROCESS admission. The process descriptor needs a
-reservation/install step in the same no-fail publication boundary as the
-child. Reserve the local handle, description and observer before admission.
-When the ABI uses an output record, retain checked output authority through
-publication and complete copyout before the child becomes runnable.
-On earlier failure, release the reservation and staged observer.
+- Native x32 tests cover GEM lifecycle, explicit contexts, input history,
+  activation, window tracking, menu handoff, accessory launches, and
+  shutdown. The desktop regression drives the resident desktop by PS/2.
+  RCS exercises ordinary shared libaes clients through open, edit, save,
+  reload, and clean exit.
+- The x32 fault probe runs before and after descriptor-backed CH_EXIT
+  publication. It reaps a child before observing its receipt, faults its
+  publishing THREAD, joins from a surviving THREAD and verifies ordered
+  delivery, no duplicate message, and independent public wait rights.
+- The host CUIS suite checks malformed requests, checked copyout,
+  reservation limits, distinct file-description ownership, launch THREAD
+  cleanup, endpoint retirement, and input, stream and surface transitions.
+  CI repeats the suite with ASan and UBSan.
+- The native generic process suite covers x32, ARM MMU and m68k MMU fork,
+  typed launch and descriptor semantics. CI also builds headless and legacy
+  ROM targets and checks that the retired PROCESS selector returns EINVFN.
 
-Proposed read contract for review: accept exactly one fixed-width
-`PROCESS_COMPLETION` record. Return EAGAIN while running. After publication,
-readiness is level-triggered and a successful read returns the size of that
-same immutable record on every read. A copyout fault leaves it observable.
-Use existing completion publication and `fpoll_notify` in KPROC. Duplicate
-descriptors share the description, with independent close rights. Default
-the creation descriptor to close-on-exec and close-on-fork. Exclude it from
-the observed child's inheritance even when its resource snapshot is otherwise
-complete. Final close drops observation. Pwaitpid independently owns reaping.
-Review exact error codes and public layout with the SDK.
-
-### Observed launch and recovery
-
-Today `attach_launch_owned` in `aes/cuis_session.c` binds a receipt to an
-unstarted PROCESS under GUI exclusion and then commits runnable publication.
-`lib/aes/children.c` scans bound receipts using PROCESS_EXEC_SNAPSHOT, encodes
-CH_EXIT, and drives PREPARE/COMMIT/ACK/RECLAIM. Endpoint polling discovers
-those rights through `receipt_wait_handles`. This arrangement gives the
-publisher a view of all relevant completion orders.
-
-Replace it with a preauthorized endpoint reservation before ordinary launch
-and bind the resulting retained process description by exact reservation
-generation. A PID or recycled local FD number is insufficient. While the
-endpoint has an unresolved launch reservation, hold CH_EXIT delivery for
-that endpoint since the missing completion may precede an already-bound
-one. Test an early completion, a later completion, and delayed binding in
-that order. Resume publication by canonical completion ordinal when the
-reservation resolves. Continue unrelated endpoint traffic while ordering is
-held.
-
-Before enabling runnable launch, review the recovery handoff that makes the
-exact descriptor binding or prepublication abort discoverable by another
-THREAD after publisher cancellation. The handoff needs to outlive the
-launching THREAD, distinguish an unstarted reservation from an admitted
-child, and prevent later FD reuse from binding a different PROCESS. A
-descriptor returned only in the publisher's return register cannot supply
-that guarantee. Test cancellation on each side of admission and binding,
-and endpoint retirement during the same interval. Keep the ordering barrier
-bounded and ensure that recovery can release it even when the creator never
-returns to libaes.
-
-### Launch attributes, terminal and deferred successor
-
-`Pexecve(0/100/200)` already carries captured path and vectors. Extend
-the existing vector loader with reviewed typed launch attributes for
-child-only CWD/default drive, startup accessory role and the optional exact
-counted command tail. Keep the calling PROCESS's CWD unchanged. Preserve
-synchronous setup and loader errors. Ordinary runnable creation can return
-a descriptor at admission. Deferred successors need a distinct operation
-that validates the replacement before exchanging it, and activates only at
-final predecessor PROCESS retirement.
-
-CUIS currently attaches the console owner and clears GUI routing state
-before the child starts. Move terminal setup to inherited/redirected
-descriptors or generic launch attributes with #1110. If using a fork-to-exec
-continuation, it must report setup or loader failure to the parent via a
-close-on-exec handshake that distinguishes success from failure and child
-abandonment. A target executable must never start when setup fails.
-Test nested leases, update-lock ownership, and both failed and successful
-classic BIOS/GEMDOS console I/O.
-
-### Cutover and verification order
-
-1. Land saved-return and root ownership support with x32, ARM MMU and m68k
-   MMU coverage for anchor, non-anchor and shared-ASPACE callers, concurrent
-   sibling mapping activity, rollback and one surviving child THREAD.
-2. Prove descriptor installation and completion in those native lanes,
-   including headless builds, full status, reaping before read, duplication,
-   inheritance, close during wait, failure injection and owner exit. Extend
-   `tools/test-process-observer.py` and descriptor/poll regressions.
-3. Prove descriptor-based receipt ordering and recovery. Extend
-   `tools/test-cuis-receipts.py`, `tools/test-cuis-observers.py`,
-   `tests/cuis/gem_launch.c` and the native child-completion fixtures.
-4. Switch shell callers and test `gem_argv.c`, `gem_explicit.c`,
-   `gem_chain.c`, native desktop/RCS and terminal lanes. Preserve CH_EXIT
-   and no-CH_EXIT behavior, SW_DEFDIR, accessory role before preinitializers,
-   binary tail and failed successor replacement.
-5. Remove S_PROCEXEC dispatch, discovery and the request ABI after its
-   consumers switch. Keep canonical observers, lifecycle and the internal
-   loader transaction. Check the old call/discovery returns EINVFN.
-6. Review the #915 ABI with explicit signatures, semantic counts and an
-   ownership map before the GUI cutover. Run sanitizer, malformed-argument,
-   fault/retirement and concurrency tests. Repeat the native GEM clients,
-   desktop/RCS, non-GUI builds and legacy ROM lanes. ARM SVC #21, m68k native
-   CUIS traps and ParaTOS adapters should consume the same fixed-width semantic
-   ABI after the x32 contract is accepted.
+See `cuis.txt` and `include/cuis.h` for the live service contract. ARM SVC
+#21 and the native m68k CUIS trap can use the same fixed-width semantic
+records when their external libaes support lands.

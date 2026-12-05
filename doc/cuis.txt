@@ -2995,11 +2995,12 @@ SHW_CHAIN. Native libaes exports the mt_* symbols and GEMlib provides
 shel_writeve and shel_readve. Build with the matching pTOS SDK, libaes and
 kernel. Systems without the launch snapshot return 0 from mt_shel_readve.
 
-The PROCESS request copies bounded 32-bit vectors before loading the child.
-The native attach operation binds the console and completion receipt before
-publishing a runnable child. Deferred replacement keeps the prepared image
-independent of the caller's later argument, environment or CWD changes.
-The same transaction owns failure and retirement for both shell APIs.
+Pexecve copies bounded 32-bit vectors before loading the child. Libaes
+reserves console authority and endpoint notification storage before an
+observed launch. The generic descriptor binds at runnable admission.
+Deferred replacement keeps the prepared image independent of the caller's
+later argument, environment or CWD changes. Both shell APIs use the same
+failure and retirement contract.
 
 Resident accessories and Desk registration (#863)
 ------------------------------------------------
@@ -3008,8 +3009,8 @@ initial drive after installing its own menu bar. It requests the accessory
 role with SWM_LAUNCHACC, preserves the parent's DTA and honours the boot
 skip flag. It starts accessories once per desktop session. These
 are native x32 ELF programs linked with libaes and the shared runtime, not
-legacy kernel-AES accessory images. The shell includes PROCESS_EXEC_ACCESSORY
-in the ELF launch request. The pt/libc elfcrt0.o reads AT_PTOS_ENTRY_TYPE in
+legacy kernel-AES accessory images. The shell includes PEXECVE_ACCESSORY
+in the typed ELF launch record. The pt/libc elfcrt0.o reads AT_PTOS_ENTRY_TYPE in
 its preinitializer and sets _app before application initialization.
 Link elfcrt0.o first for both application and accessory entry.
 libaes derives APP_ACCESSORY from the same launch role when registering

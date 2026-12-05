@@ -152,12 +152,6 @@ jobs:
         run: /tmp/elf-shared-venv/bin/python tools/test-cuis.py
       - name: Test bounded CUIS observer wait ownership (default off and gated)
         run: /tmp/elf-shared-venv/bin/python tools/test-cuis-observers.py
-      - name: Test gated CUIS receipt runtime and canonical FIFO
-        run: |
-          /tmp/elf-shared-venv/bin/python tools/test-cuis-receipts.py
-          /tmp/elf-shared-venv/bin/python tests/cuis/publication_receipt.py
-          HOSTCC='gcc-13 -D_FORTIFY_SOURCE=3' /tmp/elf-shared-venv/bin/python tools/test-cuis-receipts.py
-          HOSTCC='gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer' ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/elf-shared-venv/bin/python tools/test-cuis-receipts.py
       - name: Test reversible executable replacement admission
         run: |
           /tmp/elf-shared-venv/bin/python tools/test-exec-replacement.py
@@ -184,7 +178,7 @@ jobs:
           /tmp/elf-shared-venv/bin/python tools/test-child-adapter.py
           HOSTCC="gcc-13 -D_FORTIFY_SOURCE=3 -fstack-protector-strong" /tmp/elf-shared-venv/bin/python tools/test-child-adapter.py
           ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 HOSTCC="gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer" /tmp/elf-shared-venv/bin/python tools/test-child-adapter.py
-      - name: Compile proposed GUI publication receipt layout
+      - name: Compile the descriptor-backed CUIS receipt layout
         run: X32CC=gcc-13 sh tools/check-publication-receipt-layout.sh x32
       - name: Execution cleanup guard ownership
         run: /tmp/elf-shared-venv/bin/python tools/test-cleanup-guard.py
@@ -321,7 +315,7 @@ jobs:
           make -j2
           MMAP_BOOT_TIMEOUT=90 MMAP_BOOT_FORM_INPUT=1 sh tools/test-mmap-boot.sh
 
-      - name: Boot-test gated receipt runtime through real PROCESS and CUIS rings
+      - name: Boot-test descriptor-backed receipt recovery after a publisher fault
         run: |
           export PATH=/tmp/elf-shared-venv/bin:$PATH
           CONFIG_= python - <<'PY'

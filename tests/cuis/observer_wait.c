@@ -4,27 +4,8 @@ static struct { ULONG leases; BOOL ready; } wait_target;
 static ULONG wait_imports, wait_releases;
 static BOOL wait_right_closed;
 
-UQUAD kproc_exec_close_sequence(const KPROC *owner)
-{
-#ifdef RECEIPT_RUNTIME_FIXTURE
-    if (receipt_fixture_active) return receipt_fixture_close_sequence(owner);
-#endif
-    (void)owner;
-    return 0;
-}
 LONG proc_exec_retain_observer(KPROC *owner,ULONG handle,BOOL prepared,PROCESS_OBSERVER **out)
 {
-#ifdef RECEIPT_RUNTIME_FIXTURE
-    if (receipt_fixture_active) return receipt_fixture_import(owner,handle,prepared,out);
-#endif
-    if (handle==MODELED_LAUNCH_RIGHT) {
-        if (!input_irqs || *out || owner!=(KPROC *)run) __builtin_abort();
-        if (!modeled_launch_open) return EIHNDL;
-        if (prepared && !modeled_launch_pending) return EACCDN;
-        modeled_children[2].references++;
-        *out=kproc_retain(&third);
-        return E_OK;
-    }
     if (!input_irqs || prepared || *out) __builtin_abort();
     if (owner!=(KPROC *)run) return EACCDN;
     if (handle==31) return EACCDN;
@@ -35,38 +16,24 @@ LONG proc_exec_retain_observer(KPROC *owner,ULONG handle,BOOL prepared,PROCESS_O
 }
 BOOL process_observer_ready(void *observer)
 {
-    MODELED_CHILD *child=modeled_child(observer);
-    if (child) return child->completion.state>=PROCESS_COMPLETED;
-#ifdef RECEIPT_RUNTIME_FIXTURE
-    if (receipt_fixture_active) return receipt_fixture_ready(observer);
-#endif
-    if (observer != &wait_target) __builtin_abort();
-    return wait_target.ready;
+    PROCESS_COMPLETION *completion;
+
+    if (!observer) return FALSE;
+    if (observer == &wait_target) return wait_target.ready;
+    completion = fixture_process_completion(observer);
+    return completion && completion->state >= PROCESS_COMPLETED;
 }
 BOOL process_observer_snapshot(const PROCESS_OBSERVER *observer,PROCESS_COMPLETION *out)
 {
-    MODELED_CHILD *child=modeled_child(observer);
-    if (child) { *out=child->completion; return TRUE; }
-#ifdef RECEIPT_RUNTIME_FIXTURE
-    if (receipt_fixture_active) return receipt_fixture_snapshot(observer,out);
-#endif
-    return FALSE;
+    PROCESS_COMPLETION *completion = fixture_process_completion(observer);
+
+    if (!completion) return FALSE;
+    *out = *completion;
+    return TRUE;
 }
 void process_observer_release(PROCESS_OBSERVER **out)
 {
-    MODELED_CHILD *child;
     if (!*out) return;
-    child=modeled_child(*out);
-    if (child) {
-        if (!input_irqs || !child->references) panic("invalid modeled child release");
-        if (*out==(PROCESS_OBSERVER *)&third) kproc_release(*out);
-        child->references--;
-        *out=NULL;
-        return;
-    }
-#ifdef RECEIPT_RUNTIME_FIXTURE
-    if (receipt_fixture_active) { receipt_fixture_release(out); return; }
-#endif
     if (!input_irqs || *out!=(PROCESS_OBSERVER *)&wait_target || !wait_target.leases) __builtin_abort();
     wait_target.leases--; wait_releases++; *out=NULL;
 }

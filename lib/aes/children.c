@@ -4,7 +4,6 @@
 #include "application.h"
 #include "transport.h"
 #include "gemerror.h"
-#include "cuis_receipt.h"
 #include "cuis_process_receipt.h"
 
 LONG aes_child_messages(LONG session)

@@ -4,6 +4,7 @@
 
 #include "process_completion.h"
 
+#define CUIS_RECEIPT_SLOTS 16U
 #define CUIS_RECEIPT_RESERVE_FD 5UL
 #define CUIS_RECEIPT_FINISH_LAUNCH 6UL
 #define CUIS_RECEIPT_NEXT_COMPLETION 7UL

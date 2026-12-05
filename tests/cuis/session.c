@@ -7,9 +7,6 @@
 #define CUIS_WINDOW_POLICY 38UL
 #define CUIS_WINDOW_CONTENT 55UL
 #define CUIS_WINDOW_CORNER 57UL
-#define CUIS_LAUNCH_CONSOLE 1UL
-#define CUIS_LAUNCH_OBSERVE 2UL
-#define CUIS_LAUNCH_VECTORS 4UL
 #include "../../aes/cuis_session.c"
 
 static MFORM displayed_pointer;
@@ -240,7 +237,6 @@ BOOL kproc_copy_from_user(void *destination, UQUAD address, ULONG size)
     }
     return TRUE;
 }
-#ifndef RECEIPT_RUNTIME_FIXTURE
 LONG kproc_copy_from_user_checked(void *destination, VADDR address, ULONG size)
 {
     return kproc_copy_from_user(destination, address, size) ? E_OK : EIMBA;
@@ -249,7 +245,6 @@ LONG kproc_copy_to_user_checked(VADDR address, const void *source, ULONG size)
 {
     return kproc_copy_to_user(address, source, size) ? E_OK : EIMBA;
 }
-#endif
 BOOL kproc_validate_user_range(UQUAD address, ULONG size)
 {
     stream_hook(0);
@@ -325,40 +320,7 @@ UQUAD kproc_ref_number(const KPROC *process)
 {
     return process == (KPROC *)&first ? 0x100000001ULL : 0x200000001ULL;
 }
-/* child_completion.c's CHILD_IMAGE(pid) basepages are low page numbers. */
-WORD kproc_pid(PD *pd)
-{
-    uintptr_t page = (uintptr_t)pd;
-    if (page && page < 0x100000 && !(page & 4095)) return (WORD)(page / 4096);
-    return pd == &first ? 1 : 2;
-}
-/* Canonical PROCESS completion and reference model for CHILD transport. */
-typedef struct {
-    PROCESS_COMPLETION completion;
-    PD *parent;
-    unsigned references;
-    WORD signal;
-} MODELED_CHILD;
-static MODELED_CHILD modeled_children[16];
-static ULONG modeled_order;
-static MODELED_CHILD *modeled_child(const PROCESS_OBSERVER *observer)
-{
-    ULONG i;
-    if (observer == (PROCESS_OBSERVER *)&third) return &modeled_children[2];
-    for (i=0; i<ARRAY_SIZE(modeled_children); i++)
-        if (observer == (PROCESS_OBSERVER *)&modeled_children[i]) return &modeled_children[i];
-    return NULL;
-}
-static void reset_modeled_child(MODELED_CHILD *child, WORD pid)
-{
-    if (child->references) __builtin_abort();
-    memset(child,0,sizeof(*child));
-    child->completion.pid=pid;
-    child->completion.number_low=++modeled_order;
-    child->parent=run;
-}
-#define MODELED_LAUNCH_RIGHT 70UL
-static BOOL modeled_launch_open, modeled_launch_pending;
+WORD kproc_pid(PD *pd) { return pd == &first ? 1 : 2; }
 #define CHECK(condition) do { if (!(condition)) { __builtin_printf("%s:%d\n", __FILE__, __LINE__); return __LINE__; } } while (0)
 #include "endpoint_fixture.h"
 #include "observer_wait.c"
@@ -418,7 +380,7 @@ static LONG test_surface_work(LONG session, BOOL success)
 #include "pointer_style.c"
 #include "window_at.c"
 #include "background.c"
-#include "child_completion.c"
+#include "receipt_runtime.c"
 #include "entries.c"
 #include "peers.c"
 #include "client_identity.c"
@@ -546,12 +508,8 @@ int main(void)
     if (rc) return rc;
     rc = background_release_checks();
     if (rc) return rc;
-    rc = child_launch_checks();
-    if (rc) return rc;
-    rc = console_launch_checks();
-    if (rc) return rc;
-    rc = console_abandoned_launch_checks();
-    if (rc) return rc;
+    rc = process_receipt_checks();
+    if (rc) return 1;
     rc = entry_checks();
     if (rc) return rc;
     rc = client_identity_checks();
@@ -566,7 +524,6 @@ int main(void)
     if (rc) return rc;
     rc = cohort_publication_checks();
     if (rc) return rc;
-    rc = launch_directory_checks();
     CHECK(!process_references);
-    return rc;
+    return 0;
 }
