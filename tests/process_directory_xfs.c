@@ -475,6 +475,9 @@ static long _cdecl volume_test_label(fcookie *cookie, char *out, int size)
     const char *label = cookie->dev == 4 ? "Shared Disk~D" : "Shared Disk";
 
     if (cookie->dev == 6) label = "Cache";
+#if XFS_BIO_PARTITION_SLOTS
+    if (cookie->dev == BLKDEVNUM + 2) return EFILNF;
+#endif
     return strlcpy(out,label,size) < (size_t)size ? E_OK : ERANGE;
 }
 
@@ -543,6 +546,32 @@ static void test_volume_paths(void)
     CHECK(xfs_read(file,1,&value) == 1 && value == 2 && xfs_close_file(file) == E_OK);
     CHECK(xfs_do_chdir("V:/D/SUB") == E_OK && xfs_unbind_drive(3) == E_OK);
     CHECK(xfs_do_getdir(name,drive) == E_OK && !*name);
+#if XFS_BIO_PARTITION_SLOTS
+    {
+        extern ULONG xfs_host_partition_generations[3];
+        UWORD volume;
+        ULONG generation;
+        LONG map = drvbits;
+
+        xfs_host_partition_generations[0] = 1;
+        xfs_host_partition_generations[1] = 1;
+        xfs_host_partition_generations[2] = 1;
+        CHECK(volumefs_find("Shared Disk~001",name,&volume,&generation) == E_OK &&
+              volume == BLKDEVNUM + 1 && generation == 1 && !strcmp(name,"Shared Disk~001"));
+        CHECK(xfs_do_chdir("V:/PART001/SUB") == E_OK && last_device == BLKDEVNUM);
+        CHECK(xfs_do_getdir(name,drive) == E_OK && !strcmp(name,"\\PART001\\SUB"));
+        CHECK(xfs_do_chdir("V:/shared disk~002/SUB") == E_OK && last_device == BLKDEVNUM + 1);
+        CHECK(xfs_do_chdir("V:/PART003/SUB") == E_OK && last_device == BLKDEVNUM + 2);
+        CHECK(xfs_open_description("V:/PART001/ABS",RW_MODE,0,FALSE,&file) == E_OK);
+        CHECK(xfs_read(file,1,&value) == 1 && value == BLKDEVNUM && xfs_close_file(file) == E_OK);
+        CHECK(drvbits == map);
+        xfs_host_partition_generations[0]++;
+        CHECK(!volumefs_mount_live(volume,generation) &&
+              volumefs_open_mount(volume,generation,&dir) == E_CHNG);
+        memset(xfs_host_partition_generations,0,sizeof(xfs_host_partition_generations));
+        CHECK(volumefs_find("PART001",NULL,&volume,&generation) == EFILNF);
+    }
+#endif
     xfs_proc_exit(&parent);
     CHECK(xfs_unbind_drive(VOLUMEFS_DRIVE) == E_OK);
     model_fs.readlabel = second_fs.readlabel = NULL;

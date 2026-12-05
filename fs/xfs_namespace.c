@@ -15,6 +15,7 @@
 #include "fpipe.h"
 #include "fs.h"
 #include "mint_fat.h"
+#include "xfs_bio_disk.h"
 #include "gemerror.h"
 #include "biosbind.h"
 #include "string.h"
@@ -104,7 +105,8 @@ static BOOL xfs_volume_live(const XFS_VOLUME_ROUTE *route)
 {
     XFS_ALIAS binding;
 
-    if (!route->id || route->id > BLKDEVNUM) return TRUE;
+    if (!route->id) return TRUE;
+    if (route->id > BLKDEVNUM) return volumefs_mount_live(route->id,route->generation);
     binding = xfs_alias(route->id - 1);
     return binding.mount && binding.generation == route->generation;
 }
@@ -113,7 +115,7 @@ static LONG xfs_open_volume(const XFS_VOLUME_ROUTE *route, XFS_DIRREF *root)
 {
     XFS_ALIAS binding;
 
-    if (route->id > BLKDEVNUM) return volumefs_open_mount(route->id,root);
+    if (route->id > BLKDEVNUM) return volumefs_open_mount(route->id,route->generation,root);
     binding = xfs_alias(route->id - 1);
     if (!binding.mount || binding.mount == volumefs_mount()) return EDRIVE;
     if (binding.generation != route->generation) return E_CHNG;
@@ -257,7 +259,7 @@ static const struct ptos_xfs_mount *xfs_node_mount(const XFS_DIRREF *parent,
     if (target->fs == source->fs && target->dev == source->dev)
         return parent->mount;
     fat = mint_fat_mount();
-    if (target->fs == fat->driver && target->dev < BLKDEVNUM)
+    if (target->fs == fat->driver && target->dev < XFS_BIO_DEVICE_COUNT)
         return fat;
     for (alias = 0; alias < BLKDEVNUM; alias++) {
         const XFS_ALIAS *binding = &xfs_aliases[alias];
@@ -998,14 +1000,16 @@ static LONG xfs_read_volume_label(fcookie *cookie, char *label, WORD capacity,
 }
 
 #if CONF_WITH_VOLUMEFS
-LONG xfs_mount_label(const struct ptos_xfs_mount *mount, WORD device, char *label, WORD capacity)
+LONG xfs_mount_label(const struct ptos_xfs_mount *mount, WORD device, char *label, WORD capacity, BOOL *mounted)
 {
     XFS_DISK_FAILURE failure;
     XFS_DIRREF root = {0};
     LONG rc;
 
+    if (mounted) *mounted = FALSE;
     if (!mount->driver->readlabel) return EFILNF;
     rc = XFS_TRY(xfs_root(mount,device,&root),&failure);
+    if (mounted) *mounted = rc == E_OK;
     if (!rc) {
         rc = xfs_read_volume_label(ptos_xfs_dir_cookie(&root),label,capacity,&failure);
         xfs_release_directory(&root);
@@ -1020,7 +1024,7 @@ LONG xfs_drive_label(WORD drive, char *label, WORD capacity, ULONG *generation)
     if (!binding.mount || binding.mount == volumefs_mount()) return EDRIVE;
     *generation = binding.generation;
     /* A drive with a label error still appears under its letter. */
-    return label ? xfs_mount_label(binding.mount,binding.device,label,capacity) : E_OK;
+    return label ? xfs_mount_label(binding.mount,binding.device,label,capacity,NULL) : E_OK;
 }
 #endif
 

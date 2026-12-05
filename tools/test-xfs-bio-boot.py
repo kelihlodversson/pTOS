@@ -21,7 +21,7 @@ args = parser.parse_args()
 kernel = args.kernel.resolve(strict=True)
 
 
-def boot_ptos(cmd, serial):
+def boot_ptos(cmd, serial, overflow=False):
     serial.unlink(missing_ok=True)
     with subprocess.Popen(cmd) as qemu:
         deadline = time.monotonic() + 60
@@ -29,8 +29,11 @@ def boot_ptos(cmd, serial):
             while time.monotonic() < deadline and qemu.poll() is None:
                 if serial.exists():
                     output = serial.read_bytes()
-                    if (b"native VFAT: PASS" in output or b"native VFAT: FAIL" in output or
-                            b"Panic:" in output):
+                    passed = b"native VFAT: PASS" in output
+                    if overflow:
+                        passed &= b"Volumefs unlettered FAT: PASS" in output
+                    if (passed or b"native VFAT: FAIL" in output or
+                            b"Volumefs unlettered FAT: FAIL" in output or b"Panic:" in output):
                         break
                 time.sleep(0.1)
         finally:
@@ -42,6 +45,45 @@ def boot_ptos(cmd, serial):
         raise SystemExit(log.decode(errors="replace") + "\nMissing native BIO pass marker")
     if b"XFS FreeMiNT native VFAT: PASS" not in log:
         raise SystemExit(log.decode(errors="replace") + "\nMissing native VFAT pass marker")
+    if overflow and b"Volumefs unlettered FAT: PASS" not in log:
+        raise SystemExit(log.decode(errors="replace") + "\nMissing unlettered FAT pass marker")
+
+
+def append_overflow_partition(disk, work):
+    filler = work / "filler.img"
+    with filler.open("wb") as stream:
+        stream.truncate(1440 * 1024)
+    subprocess.run(["mkfs.fat", "-F", "12", filler], check=True, stdout=subprocess.DEVNULL)
+    overflow = work / "overflow.img"
+    shutil.copyfile(filler, overflow)
+    subprocess.run(["mlabel", "-i", overflow, "::EXTRAFAT"], check=True)
+    seed = work / "VOLUME.TXT"
+    seed.write_bytes(b"unlettered FAT partition")
+    subprocess.run(["mcopy", "-i", overflow, seed, "::"], check=True)
+
+    # C:, D: and E: precede the extended partition. Fill the other 20
+    # disk letters and put the fixture in the first partition beyond Z:.
+    sectors = filler.stat().st_size // 512
+    stride = sectors + 1
+    with disk.open("r+b") as image:
+        first = image.seek(0, os.SEEK_END) // 512
+        image.seek(446 + 3 * 16)
+        image.write(struct.pack("<4xB3xII", 0x0f, first, 21 * stride))
+        for number in range(21):
+            image.seek((first + number * stride) * 512)
+            ebr = bytearray(512)
+            struct.pack_into("<4xB3xII", ebr, 446, 0x01, 1, sectors)
+            if number < 20:
+                struct.pack_into("<4xB3xII", ebr, 462, 0x0f,
+                                 (number + 1) * stride, (20 - number) * stride)
+            ebr[510:] = b"\x55\xaa"
+            image.write(ebr)
+            if number == 20:
+                offset = image.tell()
+                image.write(overflow.read_bytes())
+            else:
+                image.write(filler.read_bytes())
+    return overflow, offset, sectors * 512
 
 
 def freemint_exchange(work, fat, partition_type, inputs):
@@ -157,7 +199,17 @@ def probe(work, bits, size, partition_type):
         image.write(struct.pack("<4xB3xII", 0x83, start // 512, len(data) // 512))
         image.write(struct.pack("<4xB3xII", partition_type, fat_start // 512, fat.stat().st_size // 512))
 
-    boot_ptos(cmd, serial)
+    fat_bytes = fat.stat().st_size
+    overflow = append_overflow_partition(disk, work) if bits == 12 else None
+    boot_ptos(cmd, serial, overflow is not None)
+    if overflow:
+        overflow_file, offset, length = overflow
+        with disk.open("rb") as image:
+            image.seek(offset)
+            overflow_file.write_bytes(image.read(length))
+        if subprocess.check_output(["mtype", "-i", overflow_file, "::RESULT.TXT"]) != b"unlettered FAT partition":
+            raise SystemExit("host observed different contents in the unlettered FAT partition")
+        print(f"{args.target}: volumefs label lookup, short alias and disk write beyond Z: PASS")
     with disk.open("rb") as image:
         image.seek(start)
         if hashlib.sha256(image.read(len(data))).digest() != expected:
@@ -165,7 +217,7 @@ def probe(work, bits, size, partition_type):
     print(f"{args.target}: native FreeMiNT BIO ext2 read, cache identity and image integrity: PASS")
     with disk.open("rb") as image, fat.open("wb") as volume:
         image.seek(fat_start)
-        shutil.copyfileobj(image, volume)
+        volume.write(image.read(fat_bytes))
     content = subprocess.check_output(["mtype", "-i", fat, "::Fresh Sample Café 猫.txt"])
     if bits == 32:
         allocation = subprocess.check_output(["mshowfat", "-i", fat, "::Fresh Sample Café 猫.txt"])

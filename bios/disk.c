@@ -382,10 +382,12 @@ void disk_init_all(void)
     for(i = 0; majors[i] >= 0; i++) {
         UWORD unit = NUMFLOPPIES + majors[i];
         disk_init_one(unit,&devices_available);
+#if !(CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO)
         if (!devices_available) {
             KDEBUG(("disk_init_all(): maximum number of partitions reached!\n"));
             break;
         }
+#endif
     }
 
     /* save bitmaps of drives associated with each physical unit.
@@ -506,6 +508,9 @@ void disk_rescan(UWORD unit)
 
 #if CONF_WITH_XFS_BIO
     xfs_bio_disk_lost(unit);
+#if CONF_WITH_VOLUMEFS
+    xfs_bio_forget_partitions(unit);
+#endif
 #endif
     /* determine available devices for rescan */
     devices_available = units[unit].drivemap;

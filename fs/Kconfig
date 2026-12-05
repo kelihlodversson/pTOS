@@ -31,7 +31,8 @@ config CONF_WITH_VOLUMEFS
 	default y if CONF_WITH_USER_ASPACE
 	help
 	  Show the roots of other drives on V: under their volume labels.
-	  Unlabelled drives use their drive letter.
+	  Mount FAT partitions that have no available drive letter here as
+	  well. Unlabelled volumes use their drive letter or PARTnnn alias.
 
 config CONF_WITH_RAMFS
 	bool "Volatile GEMDOS filesystem (V:\\ram)"

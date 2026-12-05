@@ -43,7 +43,7 @@ typedef struct cache_entry {
     BOOL stale;
 } CACHE_ENTRY;
 
-static BIO_DEVICE devices[BLKDEVNUM];
+static BIO_DEVICE devices[XFS_BIO_DEVICE_COUNT];
 static CACHE_ENTRY *cache;     /* most recently used first */
 static ULONG used;
 
@@ -88,7 +88,7 @@ BIO_CALLBACK(void, invalidate, (DI *di))
 void xfs_bio_media_lost(WORD drive)
 {
     BIO_DEVICE *dev;
-    if (drive < 0 || drive >= BLKDEVNUM)
+    if (drive < 0 || drive >= XFS_BIO_DEVICE_COUNT)
         return;
     dev = &devices[drive];
     if (dev->acquired) {
@@ -103,7 +103,7 @@ void xfs_bio_media_lost(WORD drive)
 void xfs_bio_disk_lost(UWORD unit)
 {
     WORD i;
-    for (i = 0; i < BLKDEVNUM; i++)
+    for (i = 0; i < XFS_BIO_DEVICE_COUNT; i++)
         if (devices[i].acquired && !devices[i].reserved && devices[i].volume.unit == unit)
             xfs_bio_media_lost(i);
 }
@@ -138,7 +138,7 @@ static BOOL fits(const DI *di, ulong sector, ulong bytes)
 
 LONG xfs_bio_check_media(WORD drive)
 {
-    if (drive < 0 || drive >= BLKDEVNUM || !devices[drive].acquired)
+    if (drive < 0 || drive >= XFS_BIO_DEVICE_COUNT || !devices[drive].acquired)
         return EUNDEV;
     return check_media(&devices[drive].di);
 }
@@ -198,7 +198,7 @@ LONG xfs_bio_flush(WORD drive)
 {
     BIO_DEVICE *dev;
     LONG rc;
-    if (drive < 0 || drive >= BLKDEVNUM)
+    if (drive < 0 || drive >= XFS_BIO_DEVICE_COUNT)
         return EDRIVE;
     dev = &devices[drive];
     rc = check_media(&dev->di);
@@ -219,7 +219,7 @@ LONG xfs_bio_sync_all(void)
     LONG first = E_OK;
     WORD drive;
 
-    for (drive = 0; drive < BLKDEVNUM; drive++) {
+    for (drive = 0; drive < XFS_BIO_DEVICE_COUNT; drive++) {
         if (devices[drive].di.wb_queue) {
             LONG rc = xfs_bio_flush(drive);
             if (first == E_OK && rc < 0)
@@ -283,7 +283,7 @@ BOOL xfs_bio_owns_drive(WORD drive)
         return TRUE;
     if (xfs_bio_volume(drive, FALSE, &volume) < 0)
         return FALSE;
-    for (i = 0; i < BLKDEVNUM; i++) {
+    for (i = 0; i < XFS_BIO_DEVICE_COUNT; i++) {
         const BIO_DEVICE *dev = &devices[i];
         if (dev->di.valid && !dev->reserved && dev->volume.unit == volume.unit &&
             overlaps(volume.start, volume.sectors, dev->volume.start, dev->volume.sectors))
@@ -297,7 +297,7 @@ BOOL xfs_bio_owns_drive(WORD drive)
 LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD sectors, BOOL write)
 {
     WORD i;
-    for (i = 0; i < BLKDEVNUM; i++) {
+    for (i = 0; i < XFS_BIO_DEVICE_COUNT; i++) {
         BIO_DEVICE *dev = &devices[i];
         if (dev->acquired && !dev->reserved && dev->di.valid && dev->volume.unit == unit &&
             overlaps(sector, sectors, dev->volume.start, dev->volume.sectors)) {
@@ -568,7 +568,8 @@ static DI *acquire(ushort drive, BOOL reserve)
     DI *di;
     CACHE_ENTRY *e;
     WORD i;
-    if (drive >= BLKDEVNUM || drvtbl[drive] || (!reserve && xfs_bio_volume(drive, TRUE, &volume) < 0))
+    if (drive >= XFS_BIO_DEVICE_COUNT || (drive < BLKDEVNUM && drvtbl[drive]) ||
+        (!reserve && xfs_bio_volume(drive, TRUE, &volume) < 0))
         return NULL;
     dev = &devices[drive];
     if (dev->acquired) {
@@ -582,10 +583,10 @@ static DI *acquire(ushort drive, BOOL reserve)
                 return NULL;
         dev->acquired = FALSE;
     }
-    for (i = 0; i < BLKDEVNUM; i++) {
+    for (i = 0; i < XFS_BIO_DEVICE_COUNT; i++) {
         BIO_DEVICE *other = &devices[i];
         XFS_BIO_VOLUME legacy;
-        if (!reserve && drvtbl[i] && xfs_bio_volume(i, FALSE, &legacy) == E_OK &&
+        if (!reserve && i < BLKDEVNUM && drvtbl[i] && xfs_bio_volume(i, FALSE, &legacy) == E_OK &&
             legacy.unit == volume.unit && overlaps(volume.start, volume.sectors,
                                                    legacy.start, legacy.sectors))
             return NULL;
@@ -636,7 +637,7 @@ BIO_CALLBACK(long, config, (ushort drive, long which, long mode))
     ushort mask;
     if (which == BIO_MAX_BLOCK)
         return MAX_BLOCK;
-    if (drive >= BLKDEVNUM || !devices[drive].di.valid)
+    if (drive >= XFS_BIO_DEVICE_COUNT || !devices[drive].di.valid)
         return EUNDEV;
     di = &devices[drive].di;
     if (which != BIO_WP && which != BIO_WB)

@@ -174,6 +174,9 @@ extern void virtio_input_init(void); /* found in virtio_input.h */
 #if CONF_WITH_XFS_TEST
 extern void xfs_fixture_init(void); /* found in fs/xfs_fixture.c */
 #endif
+#if CONF_WITH_XFS_BIO_TEST && CONF_WITH_VOLUMEFS
+extern void xfs_volume_test_init(void);
+#endif
 
 #if CONF_WITH_VIRTIO_9P
 #include "virtio_9p.h"
@@ -793,6 +796,9 @@ static void bios_init(void)
 #endif
 #if CONF_WITH_VOLUMEFS
     volumefs_init();
+#if CONF_WITH_XFS_BIO_TEST
+    xfs_volume_test_init();
+#endif
 #endif
 
     /* Enable VBL processing */
