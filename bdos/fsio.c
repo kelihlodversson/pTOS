@@ -24,6 +24,9 @@
 #include "fileback.h"
 #include "kproc.h"
 #include "xfs.h"
+#if CONF_WITH_MULTITHREADING
+#include "ksched_cleanup.h"
+#endif
 #endif
 
 
@@ -459,15 +462,10 @@ long ixlseek(OFD *p,long n)
  *   bios()
  */
 
-static long read_handle(WORD h, long len, void *ubufr, BOOL user)
+static long read_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL user)
 {
-    FS_HANDLE handle;
-    LONG error = fs_handle_lookup(h, &handle);
-
-    if (error != E_OK)
-        return error;
-    if (handle.bios) {
-        int dev = HXFORM(handle.bios);
+    if (handle->bios) {
+        int dev = HXFORM(handle->bios);
 
         /* GEMDOS console input takes a positive 15-bit count. */
         if (len <= 0 || len > 0x7fffL)
@@ -478,20 +476,23 @@ static long read_handle(WORD h, long len, void *ubufr, BOOL user)
         }
         return cgets(dev, (int)len, ubufr);
     }
-    if (handle.slot->f_xfs) {
+    if (handle->slot->f_xfs) {
 #if CONF_WITH_FPIPE
         if (user)
-            return xfs_handle_user_transfer(&handle, FALSE, len, ubufr);
+            return xfs_handle_user_transfer(handle, FALSE, len, ubufr);
 #endif
-        return xfs_handle_read(&handle, len, ubufr);
+        return xfs_handle_read(handle, len, ubufr);
     }
     UNUSED(user);
-    return ixread(handle.slot->f_ofd, len, ubufr);
+    return ixread(handle->slot->f_ofd, len, ubufr);
 }
 
 long xread(WORD h, long len, void *ubufr)
 {
-    return read_handle(h, len, ubufr, FALSE);
+    FS_HANDLE handle;
+    LONG rc = fs_handle_lookup(h, &handle);
+
+    return rc ? rc : read_handle(&handle, len, ubufr, FALSE);
 }
 
 /*
@@ -579,20 +580,15 @@ long ixread(OFD *p, long len, void *ubufr)
  *   bios()
  */
 
-static long write_handle(WORD h, long len, void *ubufr, BOOL user)
+static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL user)
 {
-    FS_HANDLE handle;
-    LONG error = fs_handle_lookup(h, &handle);
-
-    if (error != E_OK)
-        return error;
-    if (handle.bios) {
+    if (handle->bios) {
         const UBYTE *bytes = ubufr;
-        int dev = HXFORM(handle.bios);
+        int dev = HXFORM(handle->bios);
         long n;
 
         for (n = 0; n < len; n++) {
-            if (handle.bios == H_Console)
+            if (handle->bios == H_Console)
                 tabout(dev, bytes[n]);
             else if (!Bconout(dev, bytes[n]))
                 break;
@@ -600,53 +596,76 @@ static long write_handle(WORD h, long len, void *ubufr, BOOL user)
         /* Preserve the legacy return for a negative count. */
         return n < len ? n : len;
     }
-    if (handle.slot->f_xfs) {
+    if (handle->slot->f_xfs) {
 #if CONF_WITH_FPIPE
         if (user)
-            return xfs_handle_user_transfer(&handle, TRUE, len, ubufr);
+            return xfs_handle_user_transfer(handle, TRUE, len, ubufr);
 #endif
-        return xfs_handle_write(&handle, len, ubufr);
+        return xfs_handle_write(handle, len, ubufr);
     }
     UNUSED(user);
     /* A FAT write to an existing file opened read-only is TOS compatible. */
-    return ixwrite(handle.slot->f_ofd, len, ubufr);
+    return ixwrite(handle->slot->f_ofd, len, ubufr);
 }
 
 long xwrite(WORD h, long len, void *ubufr)
 {
-    return write_handle(h, len, ubufr, FALSE);
+    FS_HANDLE handle;
+    LONG rc = fs_handle_lookup(h, &handle);
+
+    return rc ? rc : write_handle(&handle, len, ubufr, FALSE);
 }
 
 #if CONF_WITH_FPIPE || CONF_WITH_MMAP
 static long user_file_io(WORD h, long len, void *buf, BOOL write)
 {
+    FS_HANDLE handle;
+    long rc = fs_handle_lookup(h, &handle);
+
+    if (rc) return rc;
 #if CONF_WITH_MMAP
     if (len > 0) {
-        FS_HANDLE handle;
+        FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
         KPROC_USER_COPY copy = {0};
         DISK_ERROR disk = {0};
-        BOOL stream = FALSE;
-        long rc = fs_handle_lookup(h,&handle);
+#if CONF_WITH_MULTITHREADING
+        KSCHED_CLEANUP_SCOPE cleanup = {0};
+#endif
 
-        if (rc) return rc;
         if ((unsigned long)len > INT32_MAX) return ERANGE;
-        /* Physical reclaim or a RAMFS write can revoke file translations.
-         * Keep the raw user buffer valid for the entire file operation. */
-        rc = kproc_user_copy_begin(&copy,(VADDR)(uintptr_t)buf,(ULONG)len,!write);
-        if (rc) return rc;
+#if CONF_WITH_MULTITHREADING
+        ksched_cleanup_begin(&cleanup);
+#endif
+        /* Fault preparation can run provider callbacks. Keep the admitted
+         * file and the raw user buffer alive through preparation and I/O. */
+        if (!handle.bios)
+            rc = fs_reference_pin(&handle, &pin);
+        if (!rc)
+            rc = DISK_CALL_ERROR(kproc_user_copy_begin(&copy, (VADDR)(uintptr_t)buf, (ULONG)len, !write), &disk);
+        if (!rc && pin.owned)
+            rc = fs_reference_lookup(&pin, &handle);
 #if CONF_WITH_FPIPE
         /* Sleeping streams take their own checked copies for each delivery.
          * The lease above validates their entire buffer before they start. */
-        stream = !handle.bios && handle.slot->f_xfs && xfs_has_user_transfer(handle.slot->f_xfs);
+        if (!rc && !handle.bios && handle.slot->f_xfs && xfs_has_user_transfer(handle.slot->f_xfs)) {
+            rc = DISK_CALL_ERROR((kproc_user_copy_end(&copy), E_OK), &disk);
+            if (!rc) rc = fs_reference_lookup(&pin, &handle);
+        }
 #endif
-        if (!stream)
-            rc = DISK_CALL_ERROR(write ? write_handle(h,len,buf,TRUE) : read_handle(h,len,buf,TRUE),&disk);
-        (void)DISK_CALL_ERROR((kproc_user_copy_end(&copy),E_OK),&disk);
+        if (!rc)
+            rc = DISK_CALL_ERROR(write ? write_handle(&handle, len, buf, TRUE)
+                                       : read_handle(&handle, len, buf, TRUE), &disk);
+        (void)DISK_CALL_ERROR((kproc_user_copy_end(&copy), E_OK), &disk);
+        if (pin.owned)
+            (void)DISK_CALL_ERROR(fs_reference_unpin(&pin), &disk);
+#if CONF_WITH_MULTITHREADING
+        ksched_cleanup_end(&cleanup);
+#endif
         DISK_RETHROW(disk);
-        if (!stream) return rc;
+        return rc;
     }
 #endif
-    return write ? write_handle(h,len,buf,TRUE) : read_handle(h,len,buf,TRUE);
+    return write ? write_handle(&handle, len, buf, TRUE) : read_handle(&handle, len, buf, TRUE);
 }
 
 long xread_user(WORD h, long len, void *buf)
