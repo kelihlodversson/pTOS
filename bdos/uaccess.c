@@ -19,8 +19,8 @@
  * wrap, and it lies within the 32-bit address space of the x32 ABI.  The
  * supervisor-only mappings the kernel keeps in every address space (the
  * system variables, kernel data) have no user bit and so fail it.
- * With mmap, Fread and Fwrite first check only the address and length here.
- * The transfer takes a user-copy lease before it faults in any buffer pages.
+ * With mmap, the file transfers and fixed-size directory queries check
+ * address and length here and take a user-copy lease before faulting pages.
  *
  * Without per-process address spaces (CONF_WITH_USER_ASPACE off) there is no
  * mapping to check against, and the checks reduce to null pointers and bad
@@ -35,6 +35,7 @@
 #include "emutos.h"
 #include "string.h"
 #include "gemerror.h"
+#include "directory.h"
 #include "bdosdefs.h"
 #include "kproc.h"
 #include "fs.h"
@@ -50,7 +51,6 @@
 
 #define UA_PATH_MAX     1024UL      /* longest path or file name string */
 #define UA_TAIL_MAX     PDCLSIZE    /* command tail: copied up to this many */
-#define UA_PATHBUF      128         /* what Dgetpath() may write */
 #define UA_DFREE        16          /* a DISKINFO */
 #define UA_DATIME       4           /* Fdatime()'s time and date words */
 
@@ -75,7 +75,7 @@ static const UARG uargs[] = {
     { 0x15, 0, UA_PRIV,   0,     0, 0 },                 /* Srealloc: the screen, and the size is not range-checked (#727) */
 #endif
 #endif
-    { 0x36, 1, UA_FIXED,  UD_W,  0, UA_DFREE },          /* Dfree */
+    { GEMDOS_DFREE, 1, UA_FIXED, UD_W, 0, UA_DFREE },
     { 0x39, 1, UA_STR,    UD_R,  0, 0 },                 /* Dcreate */
     { 0x3A, 1, UA_STR,    UD_R,  0, 0 },                 /* Ddelete */
     { 0x3B, 1, UA_STR,    UD_R,  0, 0 },                 /* Dsetpath */
@@ -85,7 +85,7 @@ static const UARG uargs[] = {
     { 0x40, 3, UA_BUF,    UD_R,  2, 0 },                 /* Fwrite */
     { 0x41, 1, UA_STR,    UD_R,  0, 0 },                 /* Fdelete */
     { 0x43, 1, UA_STR,    UD_R,  0, 0 },                 /* Fattrib */
-    { 0x47, 1, UA_FIXED,  UD_W,  0, UA_PATHBUF },        /* Dgetpath */
+    { GEMDOS_DGETPATH, 1, UA_FIXED, UD_W, 0, GEMDOS_DGETPATH_CAPACITY },
     { 0x56, 2, UA_STR,    UD_R,  0, 0 },                 /* Frename: old ... */
     { 0x56, 3, UA_STR,    UD_R,  0, 0 },                 /* ... and new name */
 };
@@ -350,20 +350,18 @@ long bdos_check_user_args(const long *pw)
             rc = str_ok(pw[u->arg], UA_PATH_MAX);
             break;
         case UA_BUF:
-#if CONF_WITH_MMAP
+        case UA_FIXED:
         {
+            long len = u->kind == UA_BUF ? pw[u->lenarg] : u->fixed;
+#if CONF_WITH_MMAP
             ULONG address;
 
-            rc = buf_address(pw[u->arg],pw[u->lenarg],&address);
+            rc = buf_address(pw[u->arg],len,&address);
+#else
+            rc = buf_ok(pw[u->arg],len,u->dir & UD_W);
+#endif
             break;
         }
-#else
-            rc = buf_ok(pw[u->arg], pw[u->lenarg], u->dir & UD_W);
-            break;
-#endif
-        case UA_FIXED:
-            rc = buf_ok(pw[u->arg], u->fixed, u->dir & UD_W);
-            break;
         case UA_CONRS:
             rc = conrs_ok(pw[u->arg]);
             break;

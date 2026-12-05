@@ -7,19 +7,21 @@
 
 typedef struct page_reclaim_source {
     struct page_reclaim_source *next;
-    BOOL (*release)(ULONG pass);
+    BOOL (*release)(ULONG pass, BOOL revoke_mapped);
 } PAGE_RECLAIM_SOURCE;
 
 /* Register once for the lifetime of the kernel. A release must free memory
  * without sleeping or allocating. Return TRUE only when memory was freed.
- * The pass identifies retries of the same allocation. */
+ * The pass identifies retries of the same allocation. Shared translations
+ * may only be removed when revoke_mapped is TRUE. */
 void page_reclaim_register(PAGE_RECLAIM_SOURCE *source);
 #if CONF_WITH_USER_ASPACE
 #include <aspace_types.h>
 #define BUFFER_PAGE_NONE ((PADDR)~(PADDR)0)
 /* Start each allocation with a pass of zero. Reuse it for each retry. */
 BOOL page_reclaim(ULONG *pass);
-PADDR buffer_page_alloc(void);
+/* Only checked file-data writes allow reclaim to revoke mapped aliases. */
+PADDR buffer_page_alloc(BOOL revoke_mapped);
 void buffer_page_free(PADDR physical);
 UBYTE *buffer_page_data(PADDR physical);
 UQUAD buffer_free_bytes(void);

@@ -292,6 +292,17 @@ static void test_ram_maps(void)
     ptest_assert_msg(two[1] == 'A' && private[0] == 9 &&
                      Fseek(1,fd,0) == 1 && Fread(fd,1,&byte) == 1 && byte == 'A',
                      "shared first write revokes the other zero alias and reaches Fread");
+    if (Dsetpath("V:\\ram") == 0) {
+        _DISKINFO *mapped_disk = (_DISKINFO *)(one + 64);
+        char *mapped_path = (char *)(one + 128);
+
+        ptest_assert_msg(Dfree(mapped_disk,VOLUMEFS_DRIVE + 1) == 0 &&
+                         ((volatile _DISKINFO *)(two + 64))->b_secsiz == 512 &&
+                         Dgetpath(mapped_path,VOLUMEFS_DRIVE + 1) == 0 &&
+                         !strcmp((const char *)(two + 128),"\\ram"),
+                         "disk and path queries can copy results into a shared file mapping");
+        (void)Dsetpath("V:\\");
+    } else ptest_assert_msg(FALSE,"select RAMFS for the mapped volume queries");
     {
         long before = sys6(GEMDOS_MMAP,0,MM_PAGE,PROT_READ,MAP_PRIVATE,fd,1), after;
 

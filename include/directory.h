@@ -4,6 +4,10 @@
 
 #include "portab.h"
 
+#define GEMDOS_DFREE      0x36
+#define GEMDOS_DGETPATH   0x47
+#define GEMDOS_DGETPATH_CAPACITY 128
+
 #define GEMDOS_DPATHCONF  0x124
 #define GEMDOS_DOPENDIR   0x128
 #define GEMDOS_DREADDIR   0x129
@@ -44,4 +48,7 @@ LONG kdos_closedir(LONG handle);
 LONG kdos_read_short(LONG handle, char *name);
 LONG kdos_readlabel(const char *path, char *label, WORD size);
 long directory_call(WORD fn, const void *frame);
+#if defined(CONF_WITH_MMAP) && CONF_WITH_MMAP
+long directory_legacy_query(WORD fn, const void *frame);
+#endif
 #endif

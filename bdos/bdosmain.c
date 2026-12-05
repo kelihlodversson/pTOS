@@ -1106,6 +1106,10 @@ restrt:
      * and memory services usable even if the disk remains unavailable. */
     if ((fn >= 0x36 && fn < 0x48) || (fn >= 0x4e && fn <= 0x57))
         ofd_reap();
+#if CONF_WITH_MMAP
+    if (fn == GEMDOS_DFREE || fn == GEMDOS_DGETPATH)
+        return directory_legacy_query(fn,pw);
+#endif
     f = &funcs[fn];
     typ = f->stdio_typ;
 

@@ -16,7 +16,7 @@ void page_reclaim_register(PAGE_RECLAIM_SOURCE *source)
     sources = source;
 }
 
-BOOL page_reclaim(ULONG *pass)
+static BOOL reclaim_pages(ULONG *pass, BOOL revoke_mapped)
 {
     PAGE_RECLAIM_SOURCE *source;
     BOOL released = FALSE;
@@ -29,9 +29,28 @@ BOOL page_reclaim(ULONG *pass)
     }
     reclaiming = TRUE;
     for (source = sources; source && !released; source = source->next)
-        released = source->release(*pass);
+        released = source->release(*pass,revoke_mapped);
     reclaiming = FALSE;
     return released;
+}
+
+BOOL page_reclaim(ULONG *pass)
+{
+    return reclaim_pages(pass,FALSE);
+}
+
+static BOOL make_buffer_room(UQUAD bytes, BOOL revoke_mapped)
+{
+    ULONG pass = 0;
+
+    while (buffer_free_bytes() < bytes)
+        if (!reclaim_pages(&pass,revoke_mapped)) return FALSE;
+    return TRUE;
+}
+
+BOOL buffer_make_room(UQUAD bytes)
+{
+    return make_buffer_room(bytes,FALSE);
 }
 
 #if ARCH_X86_64
@@ -39,9 +58,9 @@ BOOL page_reclaim(ULONG *pass)
 #include "machine/pc-x86_64/pmem.h"
 #include "machine/pc-x86_64/pc_x86_64_memory.h"
 
-PADDR buffer_page_alloc(void)
+PADDR buffer_page_alloc(BOOL revoke_mapped)
 {
-    if (!buffer_make_room(ASPACE_FAULT_RESERVE + ASPACE_FAULT_COST + USER_PAGE_SIZE))
+    if (!make_buffer_room(ASPACE_FAULT_RESERVE + ASPACE_FAULT_COST + USER_PAGE_SIZE,revoke_mapped))
         return BUFFER_PAGE_NONE;
     return x86_64_pmem_try_alloc_pages(1, 0);
 }
@@ -52,9 +71,9 @@ UQUAD buffer_managed_bytes(void) { return pmem_managed_bytes(); }
 #else
 #include "pmem32.h"
 
-PADDR buffer_page_alloc(void)
+PADDR buffer_page_alloc(BOOL revoke_mapped)
 {
-    if (!buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST + USER_PAGE_SIZE))
+    if (!make_buffer_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST + USER_PAGE_SIZE,revoke_mapped))
         return BUFFER_PAGE_NONE;
     return pmem32_alloc(1, 1);
 }
@@ -63,15 +82,6 @@ UBYTE *buffer_page_data(PADDR phys) { return pmem32_virt(phys); }
 UQUAD buffer_free_bytes(void) { return pmem32_free_bytes(); }
 UQUAD buffer_managed_bytes(void) { return pmem32_managed_bytes(); }
 #endif
-
-BOOL buffer_make_room(UQUAD bytes)
-{
-    ULONG pass = 0;
-
-    while (buffer_free_bytes() < bytes)
-        if (!page_reclaim(&pass)) return FALSE;
-    return TRUE;
-}
 
 #define SHARED_BUCKETS 256
 static BUFFER_SHARED_PAGE *shared_pages[SHARED_BUCKETS];
@@ -116,7 +126,7 @@ PADDR buffer_zero_page(void)
 
     if (zero_page_live)
         return zero_page.physical;
-    physical = buffer_page_alloc();
+    physical = buffer_page_alloc(FALSE);
     if (physical != BUFFER_PAGE_NONE) {
         memset(buffer_page_data(physical),0,USER_PAGE_SIZE);
         buffer_shared_register(&zero_page,physical);

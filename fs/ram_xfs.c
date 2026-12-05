@@ -57,7 +57,7 @@ static ULONG reclaim_pass;
 static RAM_NODE *next_cache_candidate;
 #if CONF_WITH_MMAP
 static RAM_PAGE *mapped_pages, *next_mapped_candidate;
-static BOOL reclaim_zero_page(void);
+static BOOL reclaim_zero_page(BOOL revoke_mapped);
 #endif
 
 /* XFS enters these resident callbacks cooperatively. Changes to the tree,
@@ -234,7 +234,7 @@ static BOOL cache_reclaimable(const RAM_NODE *node)
     return node->linked && node->refs == 1;
 }
 
-static BOOL ram_reclaim(ULONG pass)
+static BOOL ram_reclaim(ULONG pass, BOOL revoke_mapped)
 {
     RAM_NODE *node;
 
@@ -246,7 +246,9 @@ static BOOL ram_reclaim(ULONG pass)
 #endif
     }
 #if CONF_WITH_MMAP
-    if (reclaim_zero_page()) return TRUE;
+    if (reclaim_zero_page(revoke_mapped)) return TRUE;
+#else
+    (void)revoke_mapped;
 #endif
     while ((node = next_cache_candidate) != NULL) {
         RAM_NODE **slot;
@@ -395,7 +397,7 @@ static BOOL revoke_page(RAM_NODE *node, RAM_PAGE *page)
     return kaspace_file_revoke(node,offset,offset + RAM_PAGE_BYTES,&page->shared,NULL,0);
 }
 
-static BOOL reclaim_zero_page(void)
+static BOOL reclaim_zero_page(BOOL revoke_mapped)
 {
     RAM_PAGE *page;
 
@@ -405,6 +407,7 @@ static BOOL reclaim_zero_page(void)
 
         next_mapped_candidate = page->dirty_next;
         if (node->writing) continue;
+        if (!revoke_mapped && (page->shared.aliases || page->shared.pins)) continue;
         if (bytes > RAM_PAGE_BYTES) bytes = RAM_PAGE_BYTES;
         if (!all_zero(buffer_page_data(page->shared.physical),bytes) || !revoke_page(node,page))
             continue;
@@ -415,13 +418,13 @@ static BOOL reclaim_zero_page(void)
 }
 #endif
 
-static RAM_PAGE *new_page(ULONG index)
+static RAM_PAGE *new_page(ULONG index, BOOL revoke_mapped)
 {
     RAM_PAGE *page = xfs_buffer_alloc(sizeof(*page));
     PADDR physical;
 
     if (!page) return NULL;
-    physical = buffer_page_alloc();
+    physical = buffer_page_alloc(revoke_mapped);
     if (physical == BUFFER_PAGE_NONE) {
         xfs_buffer_free(page);
         return NULL;
@@ -598,7 +601,7 @@ static long _cdecl ram_shared_page(const FILEPTR *file, ULONG offset, BOOL write
             return E_OK;
         }
         node->writing = TRUE;
-        page = new_page(index);
+        page = new_page(index,FALSE);
         node->writing = FALSE;
         if (!page) return ENSMEM;
         page->next = *slot;
@@ -641,7 +644,7 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
         if (*slot && (*slot)->index == index) {
             slot = &(*slot)->next;
         } else if (!all_zero(in,count)) {
-            *tail = new_page(index);
+            *tail = new_page(index,TRUE);
             if (!*tail) goto failed;
             tail = &(*tail)->next;
         }
