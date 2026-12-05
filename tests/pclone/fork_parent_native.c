@@ -506,6 +506,24 @@ static void test_public_fork(void)
 }
 #endif
 #if defined(TEST_WITH_FPOLL_TIME64)
+#if defined(TEST_WITH_FORK)
+static int inherits_process_fd(short fd, int expect, const PROCESS_COMPLETION *completion)
+{
+    long child = Pfork();
+    long waited;
+
+    if (!child) {
+        PROCESS_COMPLETION inherited;
+        long bytes = Fread(fd, sizeof(inherited), &inherited);
+        int valid = expect ? bytes == sizeof(inherited) && !memcmp(&inherited, completion, sizeof(inherited)) : bytes < 0;
+        if (expect && valid) valid = Fclose(fd) == 0;
+        Pterm(valid ? 0 : 1);
+    }
+    if (child < 0) return 0;
+    waited = Pwaitpid((short)child, 0, 0);
+    return (waited >> 16) == child && !(waited & 65535);
+}
+#endif
 static long launch_to_descriptor(short fd, const char *path, char *argument)
 {
     char *argv[] = {(char *)path, argument, NULL};
@@ -556,6 +574,12 @@ static void test_process_fd(void)
                          first.pid == pid && first.status == 0xfedc &&
                          (first.number_low || first.number_high) && (first.order_low || first.order_high),
                          "reaped process retains full immutable completion after copyout failure");
+#if defined(TEST_WITH_FORK)
+        ptest_assert_msg(inherits_process_fd((short)fd, 0, &first),
+                         "Pfork skips a bound process descriptor with FD_CLOFORK set");
+        ptest_assert_msg(Fcntl(fd, 0, F_SETFD) == 0 && inherits_process_fd((short)fd, 1, &first),
+                         "Pfork inherits an opted-in description and child's close leaves the parent's reference");
+#endif
         if (alias >= 0) {
             ptest_assert_msg(Fclose(fd) == 0 && Fread(alias, sizeof(second), &second) == sizeof(second) &&
                              !memcmp(&first, &second, sizeof(second)) && Pwaitpid(pid, 1, 0) < 0,
