@@ -494,9 +494,12 @@ static void test_volume_paths(void)
     CHECK(volumefs_register_mount(&shared,&second_mount,5) == E_OK);
     CHECK(volumefs_register_mount(&cache,&second_mount,6) == E_OK);
     CHECK(volumefs_register_mount(&duplicate,&second_mount,7) == EEXIST);
+    CHECK(xfs_rebind_drive(VOLUMEFS_DRIVE,&second_mount,3) == EACCDN &&
+          !(drvbits & (1UL << VOLUMEFS_DRIVE)));
     volumefs_init();
     CHECK((drvbits & (1UL << VOLUMEFS_DRIVE)) &&
           xfs_rebind_drive(3,&second_mount,3) == E_OK);
+    CHECK(xfs_alias_drive(VOLUMEFS_DRIVE,3) == EACCDN);
     CHECK(open_iterator("V:/",0,&dir) == E_OK);
     CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Shared Disk~C"));
     CHECK(xfs_entry_attributes(&entry,&attr) == E_OK && (attr.mode & XFS_IFMT) == XFS_IFDIR);

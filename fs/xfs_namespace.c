@@ -169,6 +169,10 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
         return EDRIVE;
     if (!mount || !mount->driver)
         return EINVFN;
+#if CONF_WITH_VOLUMEFS
+    if (alias == VOLUMEFS_DRIVE && mount != volumefs_mount())
+        return EACCDN;
+#endif
 
     old = xfs_aliases[alias];
     if (old.mount == mount && old.device == device)

@@ -34,6 +34,9 @@
 #include "sd.h"
 #include "raspi_emmc.h"
 #include "virtio_blk.h"
+#if CONF_WITH_VOLUMEFS
+#include "volumefs.h"
+#endif
 #include "string.h"
 
 /*==== Defines ============================================================*/
@@ -369,6 +372,11 @@ void disk_init_all(void)
      */
     for (i = 2, bitmask = 0x04L; i < BLKDEVNUM; i++, bitmask <<= 1)
         devices_available |= bitmask;
+
+#if CONF_WITH_VOLUMEFS
+    /* V: is already assigned to the volume directory. */
+    devices_available &= ~(1UL << VOLUMEFS_DRIVE);
+#endif
 
     /* scan for attached harddrives and their partitions */
     for(i = 0; majors[i] >= 0; i++) {

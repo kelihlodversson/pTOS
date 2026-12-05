@@ -2,9 +2,10 @@ Volume directory on V:
 =====================
 
 CONF_WITH_VOLUMEFS provides a directory of the other GEMDOS drives under
-V:\. It is enabled by default on native MMU builds. The directory is
-installed when V: is free. Existing drive letters continue to provide
-direct access to their own filesystems.
+V:\. It is enabled by default on native MMU builds. The system reserves
+V: before assigning letters to disk partitions. Partitions after U:
+use W: through Z:. The other drive letters provide direct access to
+their own filesystems.
 
 A drive with a readable volume label appears under that label. A drive
 without a usable label appears under its letter. Names match without regard

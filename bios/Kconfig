@@ -324,7 +324,8 @@ config CONF_VIRTIO_9P_DRIVE
 	  Fixed drive letter this driver claims for v1 (default 16 = Q:,
 	  chosen to avoid colliding with CONF_XFS_TEST_DRIVE's own default
 	  of 15/P:). Only the first virtio-9p device found on the
-	  virtio-mmio transport is bound.
+	  virtio-mmio transport is bound. The volume directory reserves
+	  drive 21/V: when CONF_WITH_VOLUMEFS is enabled.
 
 config CONF_WITH_FDC
 	bool "Floppy disk controller support"
