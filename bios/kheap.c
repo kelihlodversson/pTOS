@@ -139,11 +139,15 @@ void *kalloc(ULONG size)
     s = partial[cls];
     if (!s) {
         s = new_slab(cls);
-        if (!s)
-            return NULL;
-        /* Physical reclaim can put another slab on this list. */
-        s->next = partial[cls];
-        partial[cls] = s;
+        if (s) {
+            s->next = partial[cls];
+            partial[cls] = s;
+        } else {
+            /* Reclaim can free a block without releasing its slab page. */
+            s = partial[cls];
+            if (!s)
+                return NULL;
+        }
     }
 
     b = s->free;
