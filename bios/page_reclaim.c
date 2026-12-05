@@ -49,7 +49,7 @@ UQUAD buffer_managed_bytes(void) { return pmem_managed_bytes(); }
 
 PADDR buffer_page_alloc(void)
 {
-    if (!buffer_make_room(41 * USER_PAGE_SIZE))
+    if (!buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST + USER_PAGE_SIZE))
         return BUFFER_PAGE_NONE;
     return pmem32_alloc(1, 1);
 }

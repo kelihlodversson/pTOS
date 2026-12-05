@@ -194,7 +194,9 @@ A file page is coherent across shared mappings and ordinary file I/O. A
 descriptor used for a shared mapping must be readable. PROT_WRITE also
 requires a descriptor opened read/write, including subsequent Mprot calls.
 Shared RAMFS mappings are data mappings and reject PROT_EXEC. Private
-executable mappings keep the ordinary W^X and private-copy rules.
+executable mappings keep the ordinary W^X and private-copy rules. The
+68030 bypasses its logically addressed cache on shared file translations
+so two aliases in one address space remain coherent.
 
 All mappings retain the backing after Fclose and unlink. Fork preserves
 shared data and copies private writes on first write. A child can fault in

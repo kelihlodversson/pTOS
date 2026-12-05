@@ -48,8 +48,6 @@
 /* The kernel keeps this much free when a process asks for more memory (its
  * own page tables, kernel stacks and heap come first), and each table page
  * covers 512 pages of 4 KiB. */
-#define ASPACE_RESERVE  (32 * PAGE)
-#define ASPACE_COST     (8 * PAGE)
 
 #include "aspace_cow_types.h"
 struct aspace {
@@ -472,7 +470,7 @@ VADDR aspace_mappable_bytes(void)
 {
     ULONG free = pmem32_free_bytes(), keep, pages;
 
-    keep = ASPACE_RESERVE + ASPACE_COST + 6 * PAGE;
+    keep = PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST + 6 * PAGE;
     if (free <= keep)
         return 0;
     pages = (free - keep) / PAGE;
@@ -512,7 +510,7 @@ BOOL aspace_map_private(ASPACE *as, VADDR va, VADDR bytes, UWORD prot)
 
     /* the pages, the tables they need (one per 2 MiB) and the bookkeeping must
      * leave the kernel's reserve alone */
-    if (!buffer_make_room(ASPACE_RESERVE + ASPACE_COST + (pages + pages / 512 + 2) * PAGE))
+    if (!buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST + (pages + pages / 512 + 2) * PAGE))
         return FALSE;
 
     for (i = 0; i < pages; i++) {
@@ -598,7 +596,7 @@ BOOL aspace_fault_in(ASPACE *as, VADDR va, UWORD prot)
     if (!kaspace_materialization_change(as, page, PAGE, prot)) return FALSE;
     /* the page, the tables it may need and the bookkeeping must leave the
      * reserve alone */
-    if (!buffer_make_room(ASPACE_RESERVE + ASPACE_COST))
+    if (!buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST))
         return FALSE;
     backing = pmem32_alloc(1, 1);
     if (backing == PMEM32_NONE)
@@ -699,7 +697,7 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
     else for (p = file_pages; p; p = p->next)
         if (p->backing == backing && p->offset == offset) break;
     /* A shared-page hit may still need new page tables and bookkeeping. */
-    if (!buffer_make_room(ASPACE_RESERVE + ASPACE_COST))
+    if (!buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST))
         return 2;
     if (!copy && !p && fileback_hole(backing,offset,USER_PAGE_SIZE)) {
         physical = buffer_zero_page();
@@ -781,7 +779,7 @@ int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
     if (present && !buffer_is_zero_page(old)) return 3;
     if (!shared || shared->aliases == UINT32_MAX) return 2;
     shared->pins++;
-    mapped = buffer_make_room(ASPACE_RESERVE + ASPACE_COST) &&
+    mapped = buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST) &&
              kaspace_materialization_change(as,va,PAGE,prot) &&
              aspace_hw_map(as->root,va,physical,leaf,ASPACE_LEAF_OWNED,alloc_table_page,as);
     shared->pins--;
@@ -806,8 +804,11 @@ static BOOL range_is_private(const struct aspace *as, VADDR va, VADDR pages)
         UWORD pr, fl;
 
         if (!aspace_hw_lookup(as->root, va + i * PAGE, &phys, &pr, &fl) ||
-            !(fl & ASPACE_LEAF_OWNED))
+            !(fl & ASPACE_LEAF_OWNED) || IS_FILE_PAGE(phys))
             return FALSE;
+#if CONF_WITH_MMAP
+        if (buffer_shared_find(phys)) return FALSE;
+#endif
     }
     return TRUE;
 }
@@ -817,15 +818,7 @@ BOOL aspace_private_range_ok(const ASPACE *as, VADDR va, VADDR bytes)
     VADDR first;
     if (!as || !bytes || va >= USER_VA_LIMIT || bytes > USER_VA_LIMIT - va) return FALSE;
     first = va & ~(VADDR)(PAGE - 1);
-    if (!range_is_private(as, first, (va + bytes - first + PAGE - 1) / PAGE)) return FALSE;
-    for (; first < va + bytes; first += PAGE) {
-        PADDR phys; UWORD pr, fl;
-        if (!aspace_hw_lookup(as->root, first, &phys, &pr, &fl) || IS_FILE_PAGE(phys)) return FALSE;
-#if CONF_WITH_MMAP
-        if (buffer_shared_find(phys)) return FALSE;
-#endif
-    }
-    return TRUE;
+    return range_is_private(as, first, (va + bytes - first + PAGE - 1) / PAGE);
 }
 #if CONF_WITH_PREEMPTION
 BOOL aspace_irq_range_owned(const ASPACE *as,VADDR va,VADDR bytes)
@@ -862,14 +855,6 @@ BOOL aspace_move_private(ASPACE *from, ASPACE *to, VADDR va, VADDR bytes, UWORD 
 #if CONF_WITH_PRIVATE_CLONE
     for (i = 0; i < pages; i++) if (cow_find(from, va + i * PAGE)) return FALSE;
 #endif
-    for (i = 0; i < pages; i++) {
-        PADDR phys;
-        UWORD pr, fl;
-
-        aspace_hw_lookup(from->root, va + i * PAGE, &phys, &pr, &fl);
-        if (IS_FILE_PAGE(phys))
-            return FALSE;               /* (a shared page does not change hands) */
-    }
     for (i = 0; i < pages; i++)
         if (aspace_translate(to, va + i * PAGE, NULL, NULL))
             return FALSE;
@@ -1171,7 +1156,7 @@ BOOL aspace_kernel_init(void)
 
 #if CONF_WITH_PRIVATE_CLONE
 #define COW_FREE(p) pmem32_free((p), 1)
-#define COW_ALLOC() (!buffer_make_room(ASPACE_RESERVE + ASPACE_COST) ? PMEM32_NONE : pmem32_alloc(1, 1))
+#define COW_ALLOC() (!buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST) ? PMEM32_NONE : pmem32_alloc(1, 1))
 #define COW_ALIAS(p) pmem32_virt(p)
 #define COW_RAM(p) pmem32_is_allocated(p)
 #define COW_NONE PMEM32_NONE

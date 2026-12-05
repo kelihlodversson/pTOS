@@ -349,6 +349,8 @@ static void test_file(void)
     Fseek(0L, (int)fd, 0);
     ptest_assert_msg(Fread((int)fd, 2 * PAGE, page) == 2 * PAGE, "cannot read the fixture");
 
+    ptest_assert_msg(sys6(GEMDOS_MMAP,0,PAGE,PROT_READ,MAP_SHARED,fd,0) == EOPNOTSUPP,
+                     "MAP_SHARED is refused by the disk file provider");
     m = sys6(GEMDOS_MMAP, 0L, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0L);
     ptest_assert_msg(m > 0, "Mmap(file) failed");
     if (m > 0)

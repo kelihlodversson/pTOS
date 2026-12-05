@@ -172,6 +172,30 @@ static void test_ram_pressure(void)
 #endif
     first = Fcreate(oldest,0);
     ptest_assert_msg(first >= 0 && Fseek(0,first,2) == 0,"an evicted name can be recreated");
+#if defined(TEST_WITH_MMAP)
+    if (map > 0) {
+        (void)mm_unmap(map,1);
+        map = -1;
+    }
+#endif
+    if (hold >= 0) {
+        (void)Fclose(hold);
+        hold = -1;
+    }
+    for (; n < attempts; n++)
+        if (Fwrite(fd,sizeof(ram_test_pattern),ram_test_pattern) != sizeof(ram_test_pattern))
+            break;
+    ptest_assert_msg(n < attempts && Fattrib(newer,0,0) == -33 && Fattrib(pinned,0,0) == -33 &&
+                     Fattrib(ordinary,0,0) >= 0,
+                     "last unmap or close makes a marked file eligible for later eviction");
+    if (n < attempts) {
+        long end = Fseek(0,fd,2);
+        long aligned = (end + RAM_TEST_PAGE - 1) & ~(RAM_TEST_PAGE - 1);
+
+        ptest_assert_msg(end >= 0 && Fseek(aligned,fd,0) == aligned && Fwrite(fd,1,"x") < 0 &&
+                         Fseek(0,fd,1) == aligned && Fseek(0,fd,2) == end,
+                         "exhausting eligible memory preserves the cursor and extent on failure");
+    }
 done:
     if (fd >= 0) (void)Fclose(fd);
     (void)Fdelete(fill);
@@ -229,6 +253,18 @@ static void test_ram_maps(void)
     ptest_assert_msg(two[1] == 'A' && private[0] == 9 &&
                      Fseek(1,fd,0) == 1 && Fread(fd,1,&byte) == 1 && byte == 'A',
                      "shared first write revokes the other zero alias and reaches Fread");
+    {
+        long before = sys6(GEMDOS_MMAP,0,MM_PAGE,PROT_READ,MAP_PRIVATE,fd,1), after;
+
+        ptest_assert_msg(before > 0 && *(volatile unsigned char *)before == 'A',
+                         "a private clean read samples the live RAMFS file");
+        two[1] = 'E';
+        after = sys6(GEMDOS_MMAP,0,MM_PAGE,PROT_READ,MAP_PRIVATE,fd,1);
+        ptest_assert_msg(after > 0 && *(volatile unsigned char *)after == 'E',
+                         "a later private map sees direct shared stores");
+        if (before > 0) (void)mm_unmap(before,1);
+        if (after > 0) (void)mm_unmap(after,1);
+    }
     ptest_assert_msg(two[MM_PAGE] == 0 && Fseek(MM_PAGE,fd,0) == MM_PAGE &&
                      Fwrite(fd,1,"B") == 1 && two[MM_PAGE] == 'B',
                      "ordinary writes publish data to previously faulted holes");
@@ -238,16 +274,21 @@ static void test_ram_maps(void)
 
 #if defined(TEST_WITH_FORK)
     {
-        long child = Pfork();
+        long child;
 
+        ptest_assert_msg(one[2 * MM_PAGE] == 0,"fork starts with a shared zero alias");
+        child = Pfork();
         if (!child) {
             one[1] = 'F';
+            one[2 * MM_PAGE] = 'X';
             private[0] = 10;
             Pterm(0);
         }
+        two[2 * MM_PAGE + 1] = 'Z';
         ptest_assert_msg(child > 0 && Pwaitpid(child,0,0) == (child << 16) &&
-                         two[1] == 'F' && private[0] == 9,
-                         "fork keeps shared pages shared and private writes isolated");
+                         two[1] == 'F' && private[0] == 9 &&
+                         two[2 * MM_PAGE] == 'X' && one[2 * MM_PAGE + 1] == 'Z',
+                         "fork shares competing first writes and isolates private writes");
     }
 #endif
 
