@@ -40,8 +40,9 @@ config CONF_WITH_RAMFS
 	select CONF_WITH_VOLUMEFS
 	help
 	  Provide in-memory directories and regular files under V:\ram.
-	  Files are discarded at reboot and need no writable disk. Includes
-	  MiNT share modes and Fcntl truncation for native processes.
+	  Files are sparse, use the common physical allocator, and disappear at
+	  reboot. Includes MiNT share modes, Fcntl truncation and opt-in cache
+	  eviction. With Mmap enabled, RAMFS files can be mapped privately or shared.
 
 config CONF_WITH_XFS_TEST
 	bool "Pluggable filesystem self-test driver"

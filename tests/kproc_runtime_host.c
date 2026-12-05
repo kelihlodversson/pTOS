@@ -49,6 +49,7 @@ LONG fileback_read(FILE_BACKING *backing,ULONG offset,void *buffer,ULONG size)
 { (void)backing;(void)offset;(void)buffer;(void)size;abort();return EREADF; }
 #if CONF_WITH_MMAP
 void fileback_put(FILE_BACKING *backing) { if(backing) abort(); }
+void fileback_put_page(FILE_BACKING *backing) { fileback_put(backing); }
 void fileback_hold(FILE_BACKING *backing) { if(backing) abort(); }
 BOOL fileback_try_hold(FILE_BACKING *backing) { CHECK(!backing);return TRUE; }
 LONG fileback_get(LONG handle,FILE_BACKING **backing)

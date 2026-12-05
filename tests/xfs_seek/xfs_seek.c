@@ -28,6 +28,7 @@
 #if defined(TEST_WITH_RAMFS)
 #include "../../include/directory.h"
 #include "../../include/ram_xfs.h"
+#include "ram_pages.h"
 #endif
 
 #define FIXTURE     "Q:\\XFSSEEK.BIN"
@@ -411,6 +412,11 @@ void test_xfs_seek(void)
 #endif
 #if defined(TEST_WITH_RAMFS)
     test_ram_files();
+    test_ram_sparse();
+#if defined(TEST_WITH_MMAP)
+    test_ram_maps();
+#endif
+    test_ram_pressure();
 #endif
     if (!(Drvmap() & (1L << DRIVE_Q)))
     {

@@ -6,6 +6,8 @@
 #include "fs.h"
 #include "gemerror.h"
 #include "pathconf.h"
+#include "page_reclaim.h"
+#include "procmem.h"
 #include "string.h"
 #include "time.h"
 #include "volumefs_internal.h"
@@ -14,19 +16,34 @@
 #include "vfs_path.h"
 #include "xfs.h"
 #include "xfs_buffer.h"
+#if CONF_WITH_MMAP
+#include "kaspace.h"
+#endif
 
 #define RAM_NAME_MAX 255
-#define RAM_NODE_LIMIT 256
 #define RAM_BLOCK_BYTES 512UL
-#define RAM_DATA_LIMIT (8UL * 1024 * 1024)
+#define RAM_PAGE_BYTES USER_PAGE_SIZE
+#define RAM_BLOCKS_PER_PAGE (RAM_PAGE_BYTES / RAM_BLOCK_BYTES)
+
+typedef struct ram_page {
+    struct ram_page *next;
+    BUFFER_SHARED_PAGE shared;
+#if CONF_WITH_MMAP
+    struct ram_page *dirty_next, **dirty_link;
+    struct ram_node *owner;
+#endif
+    ULONG index;
+} RAM_PAGE;
 
 typedef struct ram_node {
     struct ram_node *parent, *children, *next;
     FILEPTR *opens;
-    UBYTE *data;
-    ULONG id, refs, length, capacity;
+    RAM_PAGE *pages, *page_hint;
+    struct ram_node *older, *newer;
+    UQUAD generation;
+    ULONG id, refs, length, resident, shared_maps;
     UWORD mode, attr, time, date;
-    BOOL linked;
+    BOOL linked, cache, writing;
     char name[RAM_NAME_MAX + 1];
 } RAM_NODE;
 
@@ -34,7 +51,12 @@ static FILESYS ram_filesys;
 static struct ptos_xfs_mount ram_mount;
 static VOLUMEFS_REGISTRATION ram_volume;
 static RAM_NODE ram_root_node;
-static ULONG next_id, nodes, allocated_bytes;
+static ULONG next_id;
+static RAM_NODE *oldest_cache, *newest_cache;
+#if CONF_WITH_MMAP
+static RAM_PAGE *mapped_pages;
+static BOOL reclaim_zero_page(void);
+#endif
 
 /* XFS enters these resident callbacks cooperatively. Changes to the tree,
  * open list and file bytes complete without a scheduler or disk callback. */
@@ -56,14 +78,52 @@ static long retain_cookie(RAM_NODE *node, fcookie *cookie)
     return E_OK;
 }
 
+static void free_pages(RAM_PAGE *page)
+{
+    while (page) {
+        RAM_PAGE *next = page->next;
+
+#if CONF_WITH_MMAP
+        if (page->dirty_link) {
+            *page->dirty_link = page->dirty_next;
+            if (page->dirty_next) page->dirty_next->dirty_link = page->dirty_link;
+            buffer_shared_unregister(&page->shared);
+        }
+#endif
+        buffer_page_free(page->shared.physical);
+        xfs_buffer_free(page);
+        page = next;
+    }
+}
+
+static void cache_detach(RAM_NODE *node)
+{
+    if (!node->cache) return;
+    if (node->older) node->older->newer = node->newer;
+    else oldest_cache = node->newer;
+    if (node->newer) node->newer->older = node->older;
+    else newest_cache = node->older;
+    node->newer = node->older = NULL;
+    node->cache = FALSE;
+}
+
+static void cache_touch(RAM_NODE *node)
+{
+    cache_detach(node);
+    node->older = newest_cache;
+    if (newest_cache) newest_cache->newer = node;
+    else oldest_cache = node;
+    newest_cache = node;
+    node->cache = TRUE;
+}
+
 static void release_node(RAM_NODE *node)
 {
     while (!--node->refs) {
         RAM_NODE *parent = node->parent;
 
-        allocated_bytes -= node->capacity;
-        nodes--;
-        xfs_buffer_free(node->data);
+        cache_detach(node);
+        free_pages(node->pages);
         xfs_buffer_free(node);
         node = parent;
     }
@@ -131,7 +191,7 @@ static long create_node(fcookie *cookie, const char *name, UWORD mode, UWORD att
     if (!dir->linked || !is_directory(dir)) return EPTHNF;
     if (dir->attr & FA_RO) return EACCDN;
     if (*find_child(dir,name)) return EEXIST;
-    if (nodes == RAM_NODE_LIMIT || next_id > INT32_MAX) return ENOSPC;
+    if (next_id > INT32_MAX) return ENOSPC;
     if (dir->refs == UINT32_MAX) return ENSMEM;
     node = xfs_buffer_alloc(sizeof(*node));
     if (!node) return ENSMEM;
@@ -141,7 +201,6 @@ static long create_node(fcookie *cookie, const char *name, UWORD mode, UWORD att
     ram_timestamp(node);
     dir->refs++;
     dir->children = node;
-    nodes++;
     return out ? retain_cookie(node,out) : E_OK;
 }
 
@@ -155,6 +214,43 @@ static long _cdecl ram_mkdir(fcookie *dir, const char *name, unsigned mode)
     return create_node(dir,name,XFS_IFDIR | (mode & 0777),FA_SUBDIR,NULL);
 }
 
+static void unlink_node(RAM_NODE **slot)
+{
+    RAM_NODE *node = *slot;
+
+    *slot = node->next;
+    node->linked = FALSE;
+    release_node(node);
+}
+
+static BOOL cache_reclaimable(const RAM_NODE *node)
+{
+    /* The namespace owns exactly one reference. Descriptions (including
+     * those retained by VM) and lookups hold separate cookies. */
+    return node->linked && node->refs == 1 && node->resident;
+}
+
+static BOOL ram_reclaim(void)
+{
+    RAM_NODE *node;
+
+#if CONF_WITH_MMAP
+    if (reclaim_zero_page()) return TRUE;
+#endif
+    for (node = oldest_cache; node; node = node->newer) {
+        RAM_NODE **slot;
+
+        if (!cache_reclaimable(node)) continue;
+        for (slot = &node->parent->children; *slot != node; slot = &(*slot)->next)
+            ;
+        unlink_node(slot);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static PAGE_RECLAIM_SOURCE ram_reclaim_source = { .release = ram_reclaim };
+
 static long remove_node(fcookie *cookie, const char *name, BOOL directory)
 {
     RAM_NODE *dir = ram_node(cookie), **slot = find_child(dir,name), *node = *slot;
@@ -163,9 +259,7 @@ static long remove_node(fcookie *cookie, const char *name, BOOL directory)
     if (((dir->attr | node->attr) & FA_RO) ||
         directory != is_directory(node)) return EACCDN;
     if (node->children) return ENOTEMPTY;
-    *slot = node->next;
-    node->linked = FALSE;
-    release_node(node);
+    unlink_node(slot);
     return E_OK;
 }
 
@@ -217,7 +311,7 @@ static long _cdecl ram_stat(fcookie *file, XATTR *attr)
     attr->nlink = node->linked ? 1 : 0;
     attr->size = node->length;
     attr->blksize = RAM_BLOCK_BYTES;
-    attr->nblocks = node->capacity / RAM_BLOCK_BYTES;
+    attr->nblocks = node->resident * RAM_BLOCKS_PER_PAGE;
     attr->attr = node->attr;
     attr->mtime = attr->atime = attr->ctime = node->time;
     attr->mdate = attr->adate = attr->cdate = node->date;
@@ -248,32 +342,116 @@ static long _cdecl ram_datime(FILEPTR *file, UWORD *stamp, int write)
     return E_OK;
 }
 
-static long resize_file(RAM_NODE *node, ULONG length)
+static BOOL all_zero(const void *buffer, ULONG bytes)
 {
-    ULONG capacity = node->capacity;
-    UBYTE *data;
+    const UBYTE *data = buffer;
 
-    if (length > RAM_DATA_LIMIT) return EFBIG;
-    if (length > capacity) {
-        ULONG available = RAM_DATA_LIMIT - allocated_bytes + capacity;
-        ULONG proposed = (length + RAM_BLOCK_BYTES - 1) & ~(RAM_BLOCK_BYTES - 1);
+    while (bytes--)
+        if (*data++) return FALSE;
+    return TRUE;
+}
 
-        if (proposed > available) return ENOSPC;
-        if (2 * capacity > proposed && 2 * capacity <= available) proposed = 2 * capacity;
-        data = xfs_buffer_alloc(proposed);
-        if (!data) return ENSMEM;
-        if (node->length) memcpy(data,node->data,node->length);
-        xfs_buffer_free(node->data);
-        node->data = data;
-        allocated_bytes += proposed - capacity;
-        node->capacity = proposed;
-    } else if (!length) {
-        xfs_buffer_free(node->data);
-        node->data = NULL;
-        allocated_bytes -= capacity;
-        node->capacity = 0;
+static RAM_PAGE **page_slot(RAM_NODE *node, ULONG index)
+{
+    RAM_PAGE *hint = node->page_hint;
+    RAM_PAGE **slot = hint && hint->index < index ? &hint->next : &node->pages;
+
+    while (*slot && (*slot)->index < index) {
+        node->page_hint = *slot;
+        slot = &(*slot)->next;
     }
-    if (length > node->length) memset(node->data + node->length,0,length - node->length);
+    return slot;
+}
+
+static void drop_page(RAM_NODE *node, RAM_PAGE **slot)
+{
+    RAM_PAGE *page = *slot;
+
+    if (node->page_hint == page) node->page_hint = NULL;
+    *slot = page->next;
+    page->next = NULL;
+    node->resident--;
+    free_pages(page);
+}
+
+#if CONF_WITH_MMAP
+static BOOL revoke_page(RAM_NODE *node, RAM_PAGE *page)
+{
+    ULONG offset = page->index * RAM_PAGE_BYTES;
+
+    if (!page->shared.aliases && !page->shared.pins) return TRUE;
+    return kaspace_file_revoke(node,offset,offset + RAM_PAGE_BYTES,&page->shared,NULL,0);
+}
+
+static BOOL reclaim_zero_page(void)
+{
+    RAM_PAGE *page;
+
+    for (page = mapped_pages; page; page = page->dirty_next) {
+        RAM_NODE *node = page->owner;
+        ULONG bytes = node->length - page->index * RAM_PAGE_BYTES;
+
+        if (node->writing) continue;
+        if (bytes > RAM_PAGE_BYTES) bytes = RAM_PAGE_BYTES;
+        if (!all_zero(buffer_page_data(page->shared.physical),bytes) || !revoke_page(node,page))
+            continue;
+        drop_page(node,page_slot(node,page->index));
+        return TRUE;
+    }
+    return FALSE;
+}
+#endif
+
+static RAM_PAGE *new_page(ULONG index)
+{
+    RAM_PAGE *page = xfs_buffer_alloc(sizeof(*page));
+    PADDR physical;
+
+    if (!page) return NULL;
+    physical = buffer_page_alloc();
+    if (physical == BUFFER_PAGE_NONE) {
+        xfs_buffer_free(page);
+        return NULL;
+    }
+    memset(page,0,sizeof(*page));
+    page->index = index;
+    page->shared.physical = physical;
+    memset(buffer_page_data(physical),0,RAM_PAGE_BYTES);
+    return page;
+}
+
+static void clear_eof_tail(RAM_NODE *node)
+{
+    ULONG index = node->length / RAM_PAGE_BYTES, tail = node->length % RAM_PAGE_BYTES;
+    RAM_PAGE **slot;
+
+    if (!tail) return;
+    slot = page_slot(node,index);
+    if (*slot && (*slot)->index == index)
+        memset(buffer_page_data((*slot)->shared.physical) + tail,0,RAM_PAGE_BYTES - tail);
+}
+
+static LONG resize_file(RAM_NODE *node, ULONG length)
+{
+    if (length < node->length) {
+        ULONG index = length / RAM_PAGE_BYTES, tail = length % RAM_PAGE_BYTES;
+        RAM_PAGE **slot = page_slot(node,index);
+
+#if CONF_WITH_MMAP
+        if (!kaspace_file_revoke(node,length,node->length,NULL,NULL,0)) return EAGAIN;
+#endif
+        if (tail && *slot && (*slot)->index == index) {
+            UBYTE *data = buffer_page_data((*slot)->shared.physical);
+
+            memset(data + tail,0,RAM_PAGE_BYTES - tail);
+            if (all_zero(data,tail)) drop_page(node,slot);
+            else slot = &(*slot)->next;
+        }
+        while (*slot) drop_page(node,slot);
+    } else if (length > node->length) {
+        clear_eof_tail(node);
+    }
+    if (node->length != length) node->generation++;
     node->length = length;
     return E_OK;
 }
@@ -300,12 +478,16 @@ static long _cdecl ram_open(FILEPTR *file)
 
     if (deny_share(node->opens,file)) return EACCDN;
     if (file->flags & XFS_TRUNC) {
-        if (access == RO_MODE) return EACCDN;
-        resize_file(node,0);
+        LONG rc;
+
+        if (access != WO_MODE && access != RW_MODE) return EACCDN;
+        rc = resize_file(node,0);
+        if (rc) return rc;
         ram_timestamp(node);
     }
     file->next = node->opens;
     node->opens = file;
+    if (node->cache) cache_touch(node);
     return E_OK;
 }
 
@@ -319,30 +501,196 @@ static long _cdecl ram_close(FILEPTR *file, int pid)
     return E_OK;
 }
 
-static long _cdecl ram_read(FILEPTR *file, char *data, long bytes)
+static long _cdecl ram_read_at(const FILEPTR *file, ULONG offset, void *buffer, LONG bytes)
 {
-    const RAM_NODE *node = ram_node(&file->fc);
-    long available = (long)node->length - file->pos;
+    RAM_NODE *node = ram_node(&file->fc);
+    UBYTE *out = buffer;
+    RAM_PAGE **slot;
+    ULONG remaining;
 
-    if (available <= 0 || !bytes) return 0;
-    if (bytes > available) bytes = available;
-    memcpy(data,node->data + file->pos,bytes);
+    if (bytes < 0) return EINVAL;
+    if (offset >= node->length || !bytes) return 0;
+    remaining = node->length - offset;
+    if ((ULONG)bytes > remaining) bytes = remaining;
+    remaining = bytes;
+    slot = page_slot(node,offset / RAM_PAGE_BYTES);
+    while (remaining) {
+        ULONG index = offset / RAM_PAGE_BYTES, start = offset % RAM_PAGE_BYTES;
+        ULONG count = RAM_PAGE_BYTES - start;
+
+        if (count > remaining) count = remaining;
+        if (*slot && (*slot)->index == index) {
+            memcpy(out,buffer_page_data((*slot)->shared.physical) + start,count);
+            node->page_hint = *slot;
+            slot = &(*slot)->next;
+        } else memset(out,0,count);
+        offset += count;
+        out += count;
+        remaining -= count;
+    }
     return bytes;
 }
+
+static long _cdecl ram_read(FILEPTR *file, char *data, long bytes)
+{
+    return ram_read_at(file,(ULONG)file->pos,data,(LONG)bytes);
+}
+
+static long _cdecl ram_backing_size(const FILEPTR *file, ULONG *size)
+{
+    *size = ram_node(&file->fc)->length;
+    return E_OK;
+}
+
+static void _cdecl ram_backing_key(const FILEPTR *file, const void **identity, UQUAD *generation)
+{
+    const RAM_NODE *node = ram_node(&file->fc);
+
+    *identity = node;
+    *generation = node->shared_maps ? ~(UQUAD)0 : node->generation;
+}
+
+#if CONF_WITH_MMAP
+static BOOL _cdecl ram_backing_hole(const FILEPTR *file, ULONG offset, ULONG length)
+{
+    RAM_NODE *node = ram_node(&file->fc);
+    RAM_PAGE *page = *page_slot(node,offset / RAM_PAGE_BYTES);
+    ULONG end = offset + length;
+
+    if (end > node->length) end = node->length;
+    return offset < end && (!page || page->index * RAM_PAGE_BYTES >= end);
+}
+
+static void _cdecl ram_shared_hold(const FILEPTR *file, BOOL hold)
+{
+    RAM_NODE *node = ram_node(&file->fc);
+
+    if (hold) node->shared_maps++;
+    else node->shared_maps--;
+    node->generation++;
+}
+
+static long _cdecl ram_shared_page(const FILEPTR *file, ULONG offset, BOOL write, PADDR *physical)
+{
+    RAM_NODE *node = ram_node(&file->fc);
+    ULONG index = offset / RAM_PAGE_BYTES;
+    RAM_PAGE **slot, *page;
+
+    if (offset >= node->length || offset % RAM_PAGE_BYTES) return EREADF;
+    slot = page_slot(node,index);
+    page = *slot;
+    if (!page || page->index != index) {
+        if (!write) {
+            *physical = BUFFER_PAGE_NONE;
+            return E_OK;
+        }
+        node->writing = TRUE;
+        page = new_page(index);
+        node->writing = FALSE;
+        if (!page) return ENSMEM;
+        page->next = *slot;
+        *slot = page;
+        node->resident++;
+    }
+    if (!page->dirty_link) {
+        buffer_shared_register(&page->shared,page->shared.physical);
+        page->owner = node;
+        page->dirty_next = mapped_pages;
+        page->dirty_link = &mapped_pages;
+        if (mapped_pages) mapped_pages->dirty_link = &page->dirty_next;
+        mapped_pages = page;
+    }
+    *physical = page->shared.physical;
+    return E_OK;
+}
+#endif
 
 static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
 {
     RAM_NODE *node = ram_node(&file->fc);
-    ULONG end = file->pos + bytes;
+    ULONG start = (ULONG)file->pos, offset, end;
+    RAM_PAGE *staged = NULL, **tail = &staged, **slot;
+    const char *in = data;
+    LONG error = ENSMEM;
 
     if (!bytes) return 0;
-    if (end > node->length) {
-        long result = resize_file(node,end);
-        if (result) return result;
+    if (start > INT32_MAX || bytes < 0 || bytes > INT32_MAX - start) return EFBIG;
+    end = start + (ULONG)bytes;
+
+    /* Reclaim during staging may only touch pages in other files. */
+    node->writing = TRUE;
+    slot = page_slot(node,start / RAM_PAGE_BYTES);
+    for (offset = start; offset < end;) {
+        ULONG index = offset / RAM_PAGE_BYTES;
+        ULONG count = RAM_PAGE_BYTES - offset % RAM_PAGE_BYTES;
+
+        if (count > end - offset) count = end - offset;
+        if (*slot && (*slot)->index == index) {
+            slot = &(*slot)->next;
+        } else if (!all_zero(in,count)) {
+            *tail = new_page(index);
+            if (!*tail) goto failed;
+            tail = &(*tail)->next;
+        }
+        offset += count;
+        in += count;
     }
-    memcpy(node->data + file->pos,data,bytes);
+
+#if CONF_WITH_MMAP
+    if (node->shared_maps) {
+        RAM_PAGE *page;
+
+        for (page = staged; page; page = page->next) {
+            ULONG at = page->index * RAM_PAGE_BYTES;
+
+            if (!kaspace_file_revoke(node,at,at + RAM_PAGE_BYTES,buffer_zero_record(),NULL,0)) {
+                error = EAGAIN;
+                goto failed;
+            }
+        }
+    }
+#endif
+    if (end > node->length) clear_eof_tail(node);
+    slot = page_slot(node,start / RAM_PAGE_BYTES);
+    for (offset = start; offset < end;) {
+        ULONG index = offset / RAM_PAGE_BYTES, within = offset % RAM_PAGE_BYTES;
+        ULONG count = RAM_PAGE_BYTES - within;
+
+        if (count > end - offset) count = end - offset;
+        if (staged && staged->index == index) {
+            RAM_PAGE *page = staged;
+
+            staged = page->next;
+            page->next = *slot;
+            *slot = page;
+            node->resident++;
+        }
+        if (*slot && (*slot)->index == index) {
+            UBYTE *out = buffer_page_data((*slot)->shared.physical);
+
+            memcpy(out + within,data,count);
+            if (all_zero(out,RAM_PAGE_BYTES)
+#if CONF_WITH_MMAP
+                && revoke_page(node,*slot)
+#endif
+               ) drop_page(node,slot);
+            else {
+                node->page_hint = *slot;
+                slot = &(*slot)->next;
+            }
+        }
+        offset += count;
+        data += count;
+    }
+    if (end > node->length) node->length = end;
+    node->generation++;
     ram_timestamp(node);
+    node->writing = FALSE;
     return bytes;
+failed:
+    free_pages(staged);
+    node->writing = FALSE;
+    return error;
 }
 
 static long _cdecl ram_seek(FILEPTR *file, long offset, int mode)
@@ -360,8 +708,10 @@ static long _cdecl ram_ioctl_spec(const FILEPTR *file, UWORD command, XFS_IOCTL_
     spec->size = sizeof(LONG);
     switch (command) {
     case GEMDOS_FIONREAD:
-    case GEMDOS_FIONWRITE: spec->kind = XFS_IOCTL_OUT; return E_OK;
-    case GEMDOS_FTRUNCATE: spec->kind = XFS_IOCTL_IN; return E_OK;
+    case GEMDOS_FIONWRITE:
+    case GEMDOS_FRAMFS_GETCACHE: spec->kind = XFS_IOCTL_OUT; return E_OK;
+    case GEMDOS_FTRUNCATE:
+    case GEMDOS_FRAMFS_SETCACHE: spec->kind = XFS_IOCTL_IN; return E_OK;
     default: return EINVFN;
     }
 }
@@ -370,15 +720,28 @@ static long _cdecl ram_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG b
 {
     RAM_NODE *node = ram_node(&file->fc);
     LONG *value = buffer;
-    long result;
+    UWORD access = file->flags & MODE_FAC;
 
     if (bytes != sizeof(*value)) return EINVAL;
-    if (command == GEMDOS_FTRUNCATE) {
-        if ((file->flags & MODE_FAC) == RO_MODE) return EACCDN;
-        if (*value < 0) return EINVAL;
-        result = resize_file(node,(ULONG)*value);
-        if (!result) ram_timestamp(node);
-        return result;
+    if (command == GEMDOS_FTRUNCATE || command == GEMDOS_FRAMFS_SETCACHE) {
+        if (access != WO_MODE && access != RW_MODE) return EACCDN;
+        if (command == GEMDOS_FTRUNCATE) {
+            LONG rc;
+
+            if (*value < 0) return EINVAL;
+            rc = resize_file(node,(ULONG)*value);
+            if (rc) return rc;
+            ram_timestamp(node);
+        } else {
+            if (*value != 0 && *value != GEMDOS_RAMFS_CACHE) return EINVAL;
+            if (*value) cache_touch(node);
+            else cache_detach(node);
+        }
+        return E_OK;
+    }
+    if (command == GEMDOS_FRAMFS_GETCACHE) {
+        *value = node->cache ? GEMDOS_RAMFS_CACHE : 0;
+        return E_OK;
     }
     if (command == GEMDOS_FIONREAD) {
         *value = file->pos < (long)node->length ? node->length - file->pos : 0;
@@ -449,9 +812,15 @@ static long _cdecl ram_clone_dir(DIR *out, const DIR *source)
 
 static long _cdecl ram_dfree(fcookie *dir, long *result)
 {
+    const RAM_NODE *node;
+    UQUAD free = buffer_free_bytes() / RAM_BLOCK_BYTES;
+    UQUAD total = buffer_managed_bytes() / RAM_BLOCK_BYTES;
+
     (void)dir;
-    result[0] = (RAM_DATA_LIMIT - allocated_bytes) / RAM_BLOCK_BYTES;
-    result[1] = RAM_DATA_LIMIT / RAM_BLOCK_BYTES;
+    for (node = oldest_cache; node; node = node->newer)
+        if (cache_reclaimable(node)) free += node->resident * RAM_BLOCKS_PER_PAGE;
+    result[0] = free > INT32_MAX ? INT32_MAX : (long)free;
+    result[1] = total > INT32_MAX ? INT32_MAX : (long)total;
     result[2] = RAM_BLOCK_BYTES;
     result[3] = 1;
     return E_OK;
@@ -466,7 +835,7 @@ static long _cdecl ram_pathconf(fcookie *dir, int which)
     case DP_MAXLINKS: return 1;
     case DP_PATHMAX: return VFS_PATH_MAX - 1;
     case DP_NAMEMAX: return RAM_NAME_MAX;
-    case DP_ATOMIC: return RAM_DATA_LIMIT;
+    case DP_ATOMIC: return INT32_MAX;
     case DP_TRUNC: return DP_NOTRUNC;
     case DP_CASE: return DP_CASEINSENS;
     default: return EINVFN;
@@ -502,7 +871,11 @@ static const FILESYS ram_filesys_template = {
 static const struct ptos_xfs_extensions ram_extensions = {
     .version = PTOS_XFS_EXT_VERSION, .size = sizeof(ram_extensions),
     .flags = PTOS_XFS_NATIVE_OPEN | PTOS_XFS_DIR_INDEX,
-    .clone_dir = ram_clone_dir, .ioctl_spec = ram_ioctl_spec, .ioctl = ram_ioctl
+    .clone_dir = ram_clone_dir, .ioctl_spec = ram_ioctl_spec, .ioctl = ram_ioctl,
+    .backing_size = ram_backing_size, .read_at = ram_read_at, .backing_key = ram_backing_key,
+#if CONF_WITH_MMAP
+    .shared_hold = ram_shared_hold, .shared_page = ram_shared_page, .backing_hole = ram_backing_hole
+#endif
 };
 
 void ram_xfs_init(void)
@@ -515,6 +888,7 @@ void ram_xfs_init(void)
     };
     next_id = 2;
     ram_timestamp(&ram_root_node);
-    if (ptos_xfs_prepare_mount(&ram_mount,&ram_filesys,&ram_extensions) == E_OK)
-        (void)volumefs_register_mount(&ram_volume,&ram_mount,VOLUMEFS_DRIVE);
+    if (ptos_xfs_prepare_mount(&ram_mount,&ram_filesys,&ram_extensions) == E_OK &&
+        volumefs_register_mount(&ram_volume,&ram_mount,VOLUMEFS_DRIVE) == E_OK)
+        page_reclaim_register(&ram_reclaim_source);
 }

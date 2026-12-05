@@ -1,5 +1,5 @@
-Native private mappings
-=======================
+Native memory mappings
+======================
 
 CONF_WITH_MMAP provides Mmap, Munmap and Mprot. It requires isolated MMU
 address spaces with demand paging (CONF_WITH_USER_ASPACE and
@@ -58,9 +58,10 @@ Mmap
 ----
 
 MAP_PRIVATE | MAP_ANONYMOUS reserves zero-fill memory (MAP_ANON is an alias).
-MAP_PRIVATE without ANONYMOUS maps a readable native FAT file using fd/offset.
-The conventional values are PRIVATE=0x02, ANONYMOUS=0x20. MAP_SHARED, missing
-PRIVATE and all unknown flags return EOPNOTSUPP (-307).
+MAP_PRIVATE without ANONYMOUS maps a readable file on a backing provider.
+MAP_SHARED (0x01) with a RAMFS file maps live data pages. Shared file offsets
+must be page aligned. Other providers and shared anonymous mappings return
+EOPNOTSUPP (-307), as do conflicting or unknown mapping flags.
 Replacing MAP_FIXED (0x10) is explicitly unsupported; it must not be silently
 treated as a non-replacing fixed request.
 
@@ -185,6 +186,37 @@ there is no atomic file snapshot or promised coherence with later file writes.
 Private COW writes never alter the file. Raw disk writes and foreign filesystem
 coherence require their own backing/invalidation contracts. File-I/O faults
 terminate the process rather than treating a disk error as a kernel page fault.
+
+Shared RAMFS mappings
+---------------------
+
+A file page is coherent across shared mappings and ordinary file I/O. A
+descriptor used for a shared mapping must be readable. PROT_WRITE also
+requires a descriptor opened read/write, including subsequent Mprot calls.
+Shared RAMFS mappings are data mappings and reject PROT_EXEC. Private
+executable mappings keep the ordinary W^X and private-copy rules.
+
+All mappings retain the backing after Fclose and unlink. Fork preserves
+shared data and copies private writes on first write. A child can fault in
+a page after the parent has closed its descriptor. Splitting a mapping
+preserves the underlying file offset and access rights.
+
+A page must start before EOF when mapped. Earlier, faulted MAP_PRIVATE
+pages can retain private contents, and clean private snapshots share a
+cache generation when possible. A later fault may see newer file data.
+RAMFS suppresses cross-description reuse while shared mappings can mutate
+data without a syscall. A write to a private view never updates the file.
+
+RAMFS truncation invalidates file translations that intersect the removed
+bytes, including an affected private snapshot. Faults on removed whole
+pages fail with a backing error until the file grows again. The partial
+last page is zero-filled past EOF when faulted in. CPU writes to its tail
+do not extend the file and are discarded when new bytes are exposed.
+An incompatible VM pin can delay revocation. A truncate that encounters
+such a pin returns EAGAIN before changing the file. Applications that
+share writable mappings must coordinate writes, truncation and record
+publication themselves.
+
 
 Munmap
 ------

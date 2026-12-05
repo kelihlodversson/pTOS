@@ -23,6 +23,7 @@
 #include "portab.h"
 #include "string.h"
 #include "pmem32.h"
+#include "page_reclaim.h"
 
 #define MAX_PAGES   (0x40000000UL / PMEM32_PAGE)        /* the 1 GiB of the window */
 
@@ -143,24 +144,39 @@ static PADDR find(ULONG lo, ULONG hi, ULONG pages, ULONG align_pages, ULONG *hin
 
 PADDR pmem32_alloc_low(ULONG pages, ULONG align_pages)
 {
-    if (!pages || pages > nfree)
+    PADDR p;
+
+    if (!pages || pages > (pref ? pref : npages))
         return PMEM32_NONE;
-    return find(0, pref ? pref : npages, pages, align_pages ? align_pages : 1,
-                pref ? &hint_low : &hint_pref);
+    do {
+        if (pages <= nfree) {
+            p = find(0, pref ? pref : npages, pages, align_pages ? align_pages : 1,
+                     pref ? &hint_low : &hint_pref);
+            if (p != PMEM32_NONE)
+                return p;
+        }
+    } while (page_reclaim());
+    return PMEM32_NONE;
 }
 
 PADDR pmem32_alloc(ULONG pages, ULONG align_pages)
 {
     PADDR p;
 
-    if (!pages || pages > nfree)
+    if (!pages || pages > npages)
         return PMEM32_NONE;
     if (!align_pages)
         align_pages = 1;
-    p = find(pref, npages, pages, align_pages, &hint_pref);
-    if (p == PMEM32_NONE && pref)
-        p = find(0, pref, pages, align_pages, &hint_low);
-    return p;
+    do {
+        if (pages <= nfree) {
+            p = find(pref, npages, pages, align_pages, &hint_pref);
+            if (p == PMEM32_NONE && pref)
+                p = find(0, pref, pages, align_pages, &hint_low);
+            if (p != PMEM32_NONE)
+                return p;
+        }
+    } while (page_reclaim());
+    return PMEM32_NONE;
 }
 
 void pmem32_free(PADDR phys, ULONG pages)

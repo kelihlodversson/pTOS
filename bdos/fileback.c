@@ -19,7 +19,7 @@ struct file_backing {
     const struct ptos_xfs_extensions *provider;
     UQUAD generation;
     ULONG references, size;
-    BOOL current;
+    BOOL current, shared;
 };
 static FILE_BACKING *backings;
 #if CONF_WITH_X86_64_MEMTEST
@@ -66,6 +66,9 @@ LONG fileback_barrier(void)
             if (!b->file) {
                 /* Detach before final close: a provider callback may reap again. */
                 *link = b->next;
+#if CONF_WITH_MMAP
+                if (b->shared) xfs_shared_hold(b->description,FALSE);
+#endif
                 rc = xfs_close_file(b->description);
                 kfree(b);
                 if (rc < 0) return rc;
@@ -86,7 +89,7 @@ void fileback_reap(void)
     (void)DISK_CALL(fileback_barrier());
 }
 
-LONG fileback_get(LONG handle, FILE_BACKING **out)
+static LONG fileback_open(LONG handle, BOOL shared, BOOL write, FILE_BACKING **out)
 {
     FILE_BACKING *b;
     OFD *fd;
@@ -99,6 +102,13 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
         XFS_FILE *description = opened.slot->f_xfs;
         FILE_BACKING *cached;
         LONG rc;
+#if CONF_WITH_MMAP
+        if (shared && !xfs_shared_supported(description)) return EOPNOTSUPP;
+        if (shared && write && !xfs_shared_writable(description)) return EACCDN;
+#else
+        (void)write;
+        if (shared) return EOPNOTSUPP;
+#endif
         if (!xfs_hold_file(description)) return EAGAIN;
         b = kalloc(sizeof(*b));
         if (!b) {
@@ -115,8 +125,14 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
         }
         b->provider = description->extensions;
         xfs_backing_key(description, &b->identity, &b->generation);
-        for (cached = backings; b->identity && cached; cached = cached->next) {
-            if (cached->file || !cached->references || cached->provider != b->provider ||
+        if (shared && !b->identity) {
+            xfs_close_file(description);
+            kfree(b);
+            return EOPNOTSUPP;
+        }
+        for (cached = backings; !shared && b->identity && b->generation != ~(UQUAD)0 && cached;
+             cached = cached->next) {
+            if (cached->file || cached->shared || !cached->references || cached->provider != b->provider ||
                 cached->identity != b->identity || cached->generation != b->generation)
                 continue;
             rc = fileback_try_hold(cached) ? E_OK : EAGAIN;
@@ -127,11 +143,16 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
             return rc;
         }
         b->references = 1;
+        b->shared = shared;
+#if CONF_WITH_MMAP
+        if (shared) xfs_shared_hold(description,TRUE);
+#endif
         b->next = backings;
         backings = b;
         *out = b;
         return E_OK;
     }
+    if (shared) return EOPNOTSUPP;
     fd = opened.slot->f_ofd;
     if ((fd->o_mod & MODE_FAC) == WO_MODE || (fd->o_dfd->o_flag & (O_MEDIA_LOST | O_CLOSING))) return EACCDN;
     if (fd->o_dfd->o_fileln < 0) return EOPNOTSUPP;
@@ -147,6 +168,50 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
     b->next = backings; backings = b; *out = b;
     return E_OK;
 }
+LONG fileback_get(LONG handle, FILE_BACKING **out)
+{
+    return fileback_open(handle,FALSE,FALSE,out);
+}
+
+#if CONF_WITH_MMAP
+LONG fileback_get_shared(LONG handle, BOOL write, FILE_BACKING **out)
+{
+    return fileback_open(handle,TRUE,write,out);
+}
+
+BOOL fileback_is_shared(const FILE_BACKING *b) { return b && b->shared; }
+
+BOOL fileback_shared_writable(const FILE_BACKING *b)
+{
+    return b->shared && xfs_shared_writable(b->description);
+}
+
+LONG fileback_shared_page(FILE_BACKING *b, ULONG offset, BOOL write, PADDR *physical)
+{
+    return xfs_shared_page(b->description,offset,write,physical);
+}
+
+BOOL fileback_hole(FILE_BACKING *b, ULONG offset, ULONG length)
+{
+    return b->description && xfs_backing_hole(b->description,offset,length);
+}
+
+const void *fileback_identity(const FILE_BACKING *b) { return b->identity; }
+
+BOOL fileback_matches(const FILE_BACKING *b, const void *identity)
+{
+    return b && b->identity == identity;
+}
+
+BOOL fileback_in_live_range(const FILE_BACKING *b, ULONG offset)
+{
+    ULONG size;
+
+    if (!b->description || !xfs_shared_supported(b->description)) return TRUE;
+    return xfs_backing_size(b->description,&size) == E_OK && offset < size;
+}
+#endif
+
 void fileback_hold(FILE_BACKING *b) { if (b) b->references++; }
 BOOL fileback_try_hold(FILE_BACKING *b)
 {
@@ -159,6 +224,14 @@ void fileback_put(FILE_BACKING *b)
     if (!b) return;
     if (!--b->references) b->current = FALSE;
     fileback_reap();
+}
+
+void fileback_put_page(FILE_BACKING *b)
+{
+    /* A mapping still owns the file during page revocation. Avoid running
+     * unrelated deferred disk closes inside the revocation transaction. */
+    if (b->references > 1) b->references--;
+    else fileback_put(b);
 }
 ULONG fileback_size(const FILE_BACKING *b) { return b->size; }
 
@@ -206,7 +279,15 @@ LONG fileback_read(FILE_BACKING *b, ULONG offset, void *buffer, ULONG size)
     if (offset >= b->size || size > INT32_MAX) return EREADF;
     count = b->size - offset < size ? b->size - offset : size;
     rc = DISK_CALL(fileback_read_at(b, offset, buffer, (LONG)count));
-    if (rc != (LONG)count) return EREADF;
+    if (rc != (LONG)count) {
+#if CONF_WITH_MMAP
+        if (rc < 0 || !b->description || !xfs_shared_supported(b->description) ||
+            !fileback_in_live_range(b,offset)) return EREADF;
+        count = (ULONG)rc;
+#else
+        return EREADF;
+#endif
+    }
     memset((UBYTE *)buffer + count, 0, size - count);
     return E_OK;
 }

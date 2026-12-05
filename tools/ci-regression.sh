@@ -83,6 +83,8 @@ PYCONFIG
 import kconfiglib, os
 config = kconfiglib.Kconfig()
 config.load_config()
+config.syms['CONF_WITH_RAMFS'].set_value(2)
+assert config.syms['CONF_WITH_RAMFS'].str_value == 'y'
 for required in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_FORK', 'CONF_WITH_EXEC_REPLACE'):
     assert config.syms[required].str_value == 'y', required
 for probe in ('CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_FORK_RETURN_TEST'):

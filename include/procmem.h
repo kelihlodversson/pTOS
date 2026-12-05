@@ -485,6 +485,8 @@ struct file_backing;
 BOOL aspace_file_cow(const ASPACE *as, VADDR va);
 int aspace_fault_file(ASPACE *as, VADDR va, struct file_backing *backing, ULONG offset,
                         UWORD prot, BOOL write);
+/* Maps a provider-owned page, keeping the global zero page read-only. */
+int aspace_fault_shared(ASPACE *, VADDR, PADDR, UWORD prot);
 /* Diagnostic counters: live pages/PTEs and cross-root cache attachments. */
 ULONG aspace_file_cross_shares(void);
 ULONG aspace_file_pages(void);

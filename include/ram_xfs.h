@@ -2,7 +2,13 @@
 #ifndef PTOS_RAM_XFS_H
 #define PTOS_RAM_XFS_H
 
-#define GEMDOS_FTRUNCATE 0x4604
+#define GEMDOS_FTRUNCATE        0x4604
+#define GEMDOS_FRAMFS_GETCACHE  0x46a0
+#define GEMDOS_FRAMFS_SETCACHE  0x46a1
+#define GEMDOS_RAMFS_CACHE     0x00000001L
+
+/* Both controls take a pointer to a signed 32-bit value. GETCACHE returns
+ * zero or GEMDOS_RAMFS_CACHE. SETCACHE accepts the same values. */
 
 void ram_xfs_init(void);
 

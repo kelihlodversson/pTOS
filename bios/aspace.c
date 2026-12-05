@@ -28,6 +28,7 @@
 #include "string.h"
 #include "kheap.h"
 #include "procmem.h"
+#include "page_reclaim.h"
 #include "../bdos/kaspace.h"
 #include "biosext.h"
 #include "pmem32.h"
@@ -168,7 +169,7 @@ static void file_page_put(PADDR physical)
     file_page_unpublish(p);
     file_page_count--;
     pmem32_free(physical, 1);
-    fileback_put(p->backing);
+    fileback_put_page(p->backing);
     kfree(p);
 }
 
@@ -177,7 +178,8 @@ BOOL aspace_file_cow(const ASPACE *as, VADDR va)
     PADDR phys;
     UWORD pr, fl;
 
-    return aspace_hw_lookup(as->root, va, &phys, &pr, &fl) && file_page_find(phys);
+    return aspace_hw_lookup(as->root, va, &phys, &pr, &fl) &&
+           (file_page_find(phys) || buffer_is_zero_page(phys));
 }
 #define IS_FILE_PAGE(phys)  (file_page_find(phys) != NULL)
 #else
@@ -187,6 +189,9 @@ BOOL aspace_file_cow(const ASPACE *as, VADDR va)
 /* gives back the page of a private leaf: a file page loses a reference */
 static void release_backing(PADDR phys)
 {
+#if CONF_WITH_MMAP
+    if (buffer_shared_unmap(phys)) return;
+#endif
 #if CONF_WITH_PRIVATE_CLONE
     if (cow_release_backing(phys)) return;
 #endif
@@ -507,7 +512,7 @@ BOOL aspace_map_private(ASPACE *as, VADDR va, VADDR bytes, UWORD prot)
 
     /* the pages, the tables they need (one per 2 MiB) and the bookkeeping must
      * leave the kernel's reserve alone */
-    if (pmem32_free_bytes() < ASPACE_RESERVE + ASPACE_COST + (pages + pages / 512 + 2) * PAGE)
+    if (!buffer_make_room(ASPACE_RESERVE + ASPACE_COST + (pages + pages / 512 + 2) * PAGE))
         return FALSE;
 
     for (i = 0; i < pages; i++) {
@@ -593,7 +598,7 @@ BOOL aspace_fault_in(ASPACE *as, VADDR va, UWORD prot)
     if (!kaspace_materialization_change(as, page, PAGE, prot)) return FALSE;
     /* the page, the tables it may need and the bookkeeping must leave the
      * reserve alone */
-    if (pmem32_free_bytes() < ASPACE_RESERVE + ASPACE_COST)
+    if (!buffer_make_room(ASPACE_RESERVE + ASPACE_COST))
         return FALSE;
     backing = pmem32_alloc(1, 1);
     if (backing == PMEM32_NONE)
@@ -678,12 +683,14 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
     PADDR physical, old = PMEM32_NONE, current;
     UWORD pr, fl;
     BOOL copy = write && (prot & ASPACE_PROT_WRITE);
+    BOOL zero = FALSE;
 
     va &= ~(VADDR)(PAGE - 1);
     if (va >= USER_VA_LIMIT)
         return 3;
     if (aspace_hw_lookup(as->root, va, &current, &pr, &fl)) {
-        if (!copy || !IS_FILE_PAGE(current))
+        zero = buffer_is_zero_page(current);
+        if (!copy || (!IS_FILE_PAGE(current) && !zero))
             return 3;
         old = current;
     }
@@ -692,8 +699,12 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
     else for (p = file_pages; p; p = p->next)
         if (p->backing == backing && p->offset == offset) break;
     /* A shared-page hit may still need new page tables and bookkeeping. */
-    if (pmem32_free_bytes() < ASPACE_RESERVE + ASPACE_COST)
+    if (!buffer_make_room(ASPACE_RESERVE + ASPACE_COST))
         return 2;
+    if (!copy && !p && fileback_hole(backing,offset,USER_PAGE_SIZE)) {
+        physical = buffer_zero_page();
+        return physical == BUFFER_PAGE_NONE ? 2 : aspace_fault_shared(as,va,physical,prot);
+    }
     if (!copy && p) {
         if (!aspace_hw_map(as->root, va, p->physical, prot & ~ASPACE_PROT_WRITE,
                            ASPACE_LEAF_OWNED, alloc_table_page, as))
@@ -711,7 +722,9 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
     physical = pmem32_alloc(1, 1);
     if (physical == PMEM32_NONE)
         return 2;
-    if (p)
+    if (zero)
+        memset(pmem32_virt(physical),0,PAGE);
+    else if (p)
         memcpy(pmem32_virt(physical), pmem32_virt(p->physical), PAGE);
     else if (fileback_read(backing, offset, pmem32_virt(physical), PAGE) != E_OK) {
         pmem32_free(physical, 1);
@@ -744,7 +757,9 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
         file_page_count++;
         file_page_refs++;
     }
-    if (old != PMEM32_NONE)
+    if (zero)
+        buffer_shared_unmap(old);
+    else if (old != PMEM32_NONE)
         file_page_put(old);
     else
         as->nowned++;
@@ -753,6 +768,32 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
     flush_if_current(as);
     return 1;
 }
+
+int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
+{
+    BUFFER_SHARED_PAGE *shared = buffer_shared_find(physical);
+    PADDR old;
+    BOOL present, mapped;
+    UWORD leaf = buffer_is_zero_page(physical) ? prot & ~ASPACE_PROT_WRITE : prot;
+
+    va &= ~(VADDR)(USER_PAGE_SIZE - 1);
+    present = aspace_translate(as,va,&old,NULL);
+    if (present && !buffer_is_zero_page(old)) return 3;
+    if (!shared || shared->aliases == UINT32_MAX) return 2;
+    shared->pins++;
+    mapped = buffer_make_room(ASPACE_RESERVE + ASPACE_COST) &&
+             kaspace_materialization_change(as,va,PAGE,prot) &&
+             aspace_hw_map(as->root,va,physical,leaf,ASPACE_LEAF_OWNED,alloc_table_page,as);
+    shared->pins--;
+    if (!mapped) return 2;
+    shared->aliases++;
+    if (present) buffer_shared_unmap(old);
+    else as->nowned++;
+    if (leaf & ASPACE_PROT_EXEC) aspace_hw_code_changed();
+    flush_if_current(as);
+    return 1;
+}
+
 #endif
 
 /* TRUE iff every page of [va, va + pages) is one of the private pages of `as` */
@@ -780,6 +821,9 @@ BOOL aspace_private_range_ok(const ASPACE *as, VADDR va, VADDR bytes)
     for (; first < va + bytes; first += PAGE) {
         PADDR phys; UWORD pr, fl;
         if (!aspace_hw_lookup(as->root, first, &phys, &pr, &fl) || IS_FILE_PAGE(phys)) return FALSE;
+#if CONF_WITH_MMAP
+        if (buffer_shared_find(phys)) return FALSE;
+#endif
     }
     return TRUE;
 }
@@ -894,7 +938,11 @@ static BOOL protect_private(ASPACE *as, VADDR va, VADDR bytes, UWORD prot, BOOL 
             if (mapping) pr = prot & ~ASPACE_PROT_WRITE;
             else
 #endif
-            pr = IS_FILE_PAGE(phys) ? (UWORD)(prot & ~ASPACE_PROT_WRITE) : prot;
+            pr = IS_FILE_PAGE(phys)
+#if CONF_WITH_MMAP
+                 || buffer_is_zero_page(phys)
+#endif
+                 ? (UWORD)(prot & ~ASPACE_PROT_WRITE) : prot;
             (void)aspace_hw_update(as->root, va + i * PAGE, pr, fl);
 #if CONF_WITH_PRIVATE_CLONE
         }
@@ -1123,7 +1171,7 @@ BOOL aspace_kernel_init(void)
 
 #if CONF_WITH_PRIVATE_CLONE
 #define COW_FREE(p) pmem32_free((p), 1)
-#define COW_ALLOC() (pmem32_free_bytes() < ASPACE_RESERVE + ASPACE_COST ? PMEM32_NONE : pmem32_alloc(1, 1))
+#define COW_ALLOC() (!buffer_make_room(ASPACE_RESERVE + ASPACE_COST) ? PMEM32_NONE : pmem32_alloc(1, 1))
 #define COW_ALIAS(p) pmem32_virt(p)
 #define COW_RAM(p) pmem32_is_allocated(p)
 #define COW_NONE PMEM32_NONE
@@ -1146,7 +1194,19 @@ static BOOL cow_map(ASPACE *as, VADDR va, PADDR physical, UWORD prot, BOOL owned
 static LONG cow_file_leaf(ASPACE *child, VADDR va, PADDR physical, UWORD protection)
 {
 #if CONF_WITH_MMAP
+    BUFFER_SHARED_PAGE *shared = buffer_shared_find(physical);
     FILE_PAGE *page = file_page_find(physical);
+    if (shared) {
+        BOOL mapped;
+
+        if (shared->aliases == UINT32_MAX) return EAGAIN;
+        shared->pins++;
+        mapped = cow_map(child,va,physical,protection,TRUE);
+        shared->pins--;
+        if (!mapped) return ENSMEM;
+        shared->aliases++;
+        return E_OK;
+    }
     if (page) {
         if (page->references == ~(ULONG)0 || file_page_refs == ~(ULONG)0) return EAGAIN;
         if (!cow_map(child, va, physical, protection & ~ASPACE_PROT_WRITE, TRUE)) return ENSMEM;

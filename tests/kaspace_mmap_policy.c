@@ -1,12 +1,23 @@
 /* Host-executed policy/lifetime test using each architecture's configuration. */
 #include "emutos.h"
 #include "biosext.h"
+#include "gemerror.h"
 #include "procmem.h"
 #include "kheap.h"
 #include "kaspace.h"
 #include "aspace_uncloned.h"
 #include <assert.h>
 #include <stdlib.h>
+
+#define TEST_MODEL_NO_SHARED_PTES
+#include "include/fileback_no_shared.h"
+
+BOOL aspace_release_lazy_allowed(const ASPACE *as,VADDR va,VADDR bytes)
+{
+    (void)as; (void)va; (void)bytes;
+    abort();
+    return FALSE;
+}
 
 struct aspace { int destroyed; VADDR mapped; BOOL cow; UWORD rights; };
 struct file_backing { int references; };
