@@ -83,15 +83,15 @@ static int default_colour_checks(AESGLOBAL *global)
     if (colour_file[1].size && colour_file[1].data[7] > colour_file[slot].data[7]) slot = 1;
     colour_file[slot].data[12] ^= 0x7f;
     CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1172 && bottom == 0x1174);
-    CHECK(!colour_settings_set);
+    CHECK(!runtime_size[3]);
     colour_read_only = TRUE;
     {
         ULONG writes = colour_writes;
-        CHECK(wind_set(0,WF_DCOLOR,W_NAME,0x1183,-1,0) == 1 && colour_settings_set && colour_writes == writes);
+        CHECK(wind_set(0,WF_DCOLOR,W_NAME,0x1183,-1,0) == 1 && runtime_size[3] && colour_writes == writes);
     }
     CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1183 && bottom == 0x1174);
     colour_read_only = FALSE;
-    colour_settings_set = 0; /* Start the remaining fixture with writable media. */
+    runtime_size[3] = 0; /* Start the remaining fixture with writable media. */
     colour_classic_open = TRUE;
     {
         ULONG writes = colour_writes;
@@ -99,7 +99,7 @@ static int default_colour_checks(AESGLOBAL *global)
         CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1172 && bottom == 0x1122);
     }
     colour_classic_open = FALSE;
-    colour_settings_set = 0;
+    runtime_size[3] = 0;
     CHECK(wind_set(0,WF_DCOLOR,W_NAME,0x11a1,0x1101,0) == 1 && !display_nesting);
     return 0;
 }

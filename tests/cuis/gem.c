@@ -491,6 +491,16 @@ int main(int argc, char **argv, char **envp)
     id = appl_init(); GEM_TEST_CHECK(id > 0 && appl_exit() == 1);
     GEM_TEST_CHECK(context_checks() == 0);
     {
+        static const char *const files[] = {
+            "U:\\RAM\\AESBUF.DAT", "U:\\RAM\\AESDEF.DAT", "U:\\RAM\\AESSCRP.DAT"
+        };
+        for (i = 0; i < sizeof(files)/sizeof(files[0]); i++) {
+            LONG fd = PROC(0x3d,(uintptr_t)files[i],0,0,0);
+            GEM_TEST_CHECK(fd >= 0 && PROC(0x42,0,fd,2,0) > 0 && PROC(0x3e,fd,0,0,0) == 0);
+            GEM_TEST_CHECK(PROC(0x41,(uintptr_t)files[i],0,0,0) == 0);
+        }
+    }
+    {
         static const char context_marker[] = "x32 AES explicit contexts and shared CUIS boundary: PASS\r\n";
         static const char marker[] = "x32 GEM lifecycle/timers: PASS\r\n";
         static const char buffer_marker[] = "x32 GEM shared shell buffer: PASS\r\n";

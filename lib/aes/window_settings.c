@@ -4,7 +4,7 @@
 #include "window_settings.h"
 #include "frame_colours.h"
 #include "gemerror.h"
-#include "transport.h"
+#include "runtime_state.h"
 #include "string.h"
 
 #define BOOT_DRIVE_WORD 0x446
@@ -16,13 +16,17 @@
 #define F_GETFD 1
 #define FD_PRIVATE 3          /* FD_CLOEXEC | FD_CLOFORK */
 #define SETTINGS_TRIES 32
-#define VOLATILE_DEFAULTS 63 /* Existing CUIS storage, used on unwritable boot media. */
 #define RECORD_BYTES (8 + 4 * NUM_ELEM + 4)
 
 typedef struct {
     AES_WINDOW_COLOURS colours;
     ULONG generation;
 } SETTINGS_RECORD;
+
+typedef struct {
+    ULONG top_set, bottom_set;
+    AES_WINDOW_COLOURS colours;
+} VOLATILE_COLOURS;
 
 static LONG gemdos(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
@@ -173,30 +177,55 @@ static BOOL volatile_only(LONG io_error)
     return io_error == EWRPRO || io_error == EDRVNR || io_error == EDRIVE || io_error == EINVFN;
 }
 
-static LONG overlay_volatile(AES_WINDOW_COLOURS *colours)
+static void overlay_volatile(AES_WINDOW_COLOURS *colours, const VOLATILE_COLOURS *overlay)
 {
-    LONG value;
     WORD i;
 
     for (i = 0; i < NUM_ELEM; i++) {
-        value = cuis_call6(CUIS_SETTING, i, 0, 0, 0, 0, 0);
-        if (value >= 0) colours->top[i] = (WORD)value;
-        else if (value != EFILNF) return value;
-        value = cuis_call6(CUIS_SETTING, NUM_ELEM + i, 0, 0, 0, 0, 0);
-        if (value >= 0) colours->bottom[i] = (WORD)value;
-        else if (value != EFILNF) return value;
+        if (overlay->top_set & (1UL << i)) colours->top[i] = overlay->colours.top[i];
+        if (overlay->bottom_set & (1UL << i)) colours->bottom[i] = overlay->colours.bottom[i];
     }
-    return E_OK;
+}
+
+static LONG read_volatile(VOLATILE_COLOURS *overlay)
+{
+    LONG size = aes_state_read(AES_COLOUR_FILE,overlay,sizeof(*overlay));
+
+    if (volatile_only(size)) return 0;
+    if (size <= 0) return size;
+    return size == sizeof(*overlay) ? size : ERANGE;
+}
+
+static LONG update_volatile(WORD gadget, WORD top, WORD bottom)
+{
+    VOLATILE_COLOURS overlay = {0};
+    LONG fd = aes_state_open(AES_COLOUR_FILE,TRUE), size, result;
+
+    if (fd < 0) return fd;
+    size = aes_state_read_file(fd,&overlay,sizeof(overlay));
+    if (size < 0 || (size && size != sizeof(overlay)))
+        return aes_state_close(fd,size < 0 ? size : ERANGE);
+    if (top != -1) {
+        overlay.top_set |= 1UL << gadget;
+        overlay.colours.top[gadget] = top;
+    }
+    if (bottom != -1) {
+        overlay.bottom_set |= 1UL << gadget;
+        overlay.colours.bottom[gadget] = bottom;
+    }
+    result = aes_state_write_file(fd,&overlay,sizeof(overlay));
+    return aes_state_close(fd,result);
 }
 
 LONG aes_window_defaults_load(AES_WINDOW_COLOURS *colours)
 {
     SETTINGS_RECORD record;
+    VOLATILE_COLOURS overlay;
     WORD slot;
     LONG drive = boot_drive(), result = drive, lock, closed;
-    LONG fallback = cuis_call6(CUIS_SETTING, VOLATILE_DEFAULTS, 0, 0, 0, 0, 0);
+    LONG fallback = read_volatile(&overlay);
 
-    if (fallback < 0 && fallback != EFILNF) return fallback;
+    if (fallback < 0) return fallback;
     if (drive >= 0) {
         lock = settings_lock(drive, FALSE);
         /* Self-validating records also allow readers to use a complete
@@ -213,7 +242,7 @@ LONG aes_window_defaults_load(AES_WINDOW_COLOURS *colours)
         memcpy(record.colours.bottom, aes_bottom_colours, sizeof(record.colours.bottom));
         result = E_OK;
     }
-    if (!result && fallback >= 0) result = overlay_volatile(&record.colours);
+    if (!result && fallback) overlay_volatile(&record.colours,&overlay);
     if (!result) *colours = record.colours;
     return result;
 }
@@ -221,12 +250,13 @@ LONG aes_window_defaults_load(AES_WINDOW_COLOURS *colours)
 LONG aes_window_defaults_set(WORD gadget, WORD top, WORD bottom)
 {
     SETTINGS_RECORD record;
+    VOLATILE_COLOURS overlay;
     WORD slot;
     LONG result, drive, lock, closed;
-    LONG fallback = cuis_call6(CUIS_SETTING, VOLATILE_DEFAULTS, 0, 0, 0, 0, 0);
+    LONG fallback = read_volatile(&overlay);
 
-    if (fallback < 0 && fallback != EFILNF) return fallback;
-    if (fallback == EFILNF) {
+    if (fallback < 0) return fallback;
+    if (!fallback) {
         drive = boot_drive();
         lock = drive < 0 ? drive : settings_lock(drive, TRUE);
         result = lock;
@@ -243,10 +273,6 @@ LONG aes_window_defaults_set(WORD gadget, WORD top, WORD bottom)
             if (!result) result = closed;
         }
         if (!volatile_only(result)) return result;
-        /* Once needed, the volatile overlay remains in use for this boot. */
-        result = cuis_call6(CUIS_SETTING, VOLATILE_DEFAULTS, 1, 0, 0, 1, 0);
-        if (result) return result;
     }
-    return cuis_call6(CUIS_SETTING, gadget, (UWORD)top, NUM_ELEM + gadget, (UWORD)bottom,
-                      (top != -1 ? 1 : 0) | (bottom != -1 ? 2 : 0), 0);
+    return update_volatile(gadget,top,bottom);
 }

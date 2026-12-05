@@ -1,4 +1,5 @@
 #include "../../lib/aes/window_settings.h"
+#include "runtime_files_fixture.h"
 #include "cuis_process_receipt.h"
 /* Exercise the public GEM bindings against a failing/private transport. */
 #include "gem.h"
@@ -97,8 +98,6 @@ static ULONG mouse_nesting, mouse_block;
 static LONG region_values[3][4];
 static ULONG region_count;
 static LONG stack_values[4];
-static UWORD colour_settings[64];
-static UQUAD colour_settings_set;
 static BOOL colour_peer_pending;
 static BOOL colour_read_only, colour_lock_exists, colour_lock_open, colour_classic_open;
 static LONG colour_read_error = -1, colour_short_write, colour_sync_error;
@@ -118,10 +117,13 @@ static void publish_peer_colours(void)
 
 static LONG colour_file_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 {
-    LONG slot;
+    LONG slot, runtime = runtime_file_call(fn,a,b,c);
+    if (runtime != EINVFN) return runtime;
     if (fn == 0x154 && a == 11 && b == 0x446 && !c) return 2;
     if (fn == 0x3c || fn == 0x3d || fn == 0x41) {
-        const char *path = (const char *)(uintptr_t)a;
+        const char *path;
+        if (a < 0x10000) return EIMBA;
+        path = (const char *)(uintptr_t)a;
         if (!__builtin_strcmp(path,"C:\\AESET.LCK")) {
             if (fn != 0x3d || (b != 0x2080 + 0x20 && b != 0x2080 + 0x12 + 0x200)) return EINVFN;
             if (colour_lock_open) return EACCDN;
@@ -488,13 +490,6 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         pipe_receipt_start[pipe_count] = 16;
         pipe_count += 16;
         child_status = 0;
-        return E_OK;
-    }
-    if (fn == CUIS_SETTING) {
-        if (a >= 64) return EINVAL;
-        if (!e) return colour_settings_set & (1ULL << a) ? colour_settings[a] : EFILNF;
-        if (e & 1) { colour_settings[a] = b; colour_settings_set |= (1ULL << a); }
-        if (e & 2) { colour_settings[c] = d; colour_settings_set |= (1ULL << c); }
         return E_OK;
     }
     if (fn == CUIS_BACKGROUND) {

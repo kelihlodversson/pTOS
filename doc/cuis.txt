@@ -2486,9 +2486,9 @@ while retaining the previous one. Reads validate the complete record before
 exposing any values. The library uses compiled defaults when no valid record
 exists. A short write or reported sync failure triggers cleanup of the
 candidate. On write-protected or unavailable media, or on providers without
-native share support, the existing volatile CUIS overlay keeps changes visible
-for the rest of the boot. Reads retain any accessible saved colours beneath
-that overlay. Libaes verifies close-on-fork and close-on-exec on the lock
+native share support, the volatile palette in U:\RAM\AESCLR.DAT keeps
+changes visible for the rest of the boot. Reads retain any accessible saved
+colours beneath that overlay. Libaes verifies close-on-fork and close-on-exec on the lock
 handle before issuing file writes.
 
 WF_NAME/WF_INFO setters retain the caller's local string pointer. Their scalar
@@ -2515,11 +2515,6 @@ These native services require a registered caller.
      next window ID and back window ID. Empty window and owner fields are zero.
   63 WINDOWS_RESET(session): resets this caller's windows and coordination
      scopes, acquiring display ownership cooperatively before changing Z-order.
-  64 SETTING(slot,value,other_slot,other_value,mask): volatile UI preference
-     words. Libaes uses slots 0 through 37 for the read-only-boot colour
-     overlay, with slot 63 tracking whether the overlay has been used.
-     Mask 0 reads the first slot (EFILNF if unset). Bits 1/2 atomically write
-     the selected slots under display ownership.
 
 The host service, adapter and pixel suites cover peer isolation, ownership
 fallback, clipping/menu/shadow bounds, copy/allocation/drawing failures,
@@ -2644,44 +2639,21 @@ size without touching the buffer; other negative lengths are unsupported.
 AES_INQUIRE output 2 advertises this size inquiry. No default-desktop, launch
 or clipboard capability is advertised by this slice.
 
-Transfers nest display ownership around their context operation. Getter data
-is staged privately until the operation and ownership cleanup succeed, so a
-failed query/read/release leaves caller output unchanged. Allocation and
-source-copy failures do not replace shared data; temporary storage is released
-or handed to the existing deferred resource cleanup. An enclosing application
-wind_update scope remains owned by the caller.
+Libaes stores the shell buffer in U:\RAM\AESBUF.DAT. An ordinary GEMDOS
+read shares one description for the file length and data. A MiNT deny-share
+open excludes a writer during that operation. A write replaces the specified
+prefix and preserves the remaining bytes. The buffer starts at 4192 logical
+bytes, with zeroes for unwritten data, and can grow to 32767 bytes. Getters
+stage data until the file operation and close succeed. Shell state requires
+normal AES registration and persists until reboot, independently of display
+ownership, the presence of EmuDesk and the boot filesystem.
 
-The generic native primitive is CUIS_CONTEXT (65), with flat registers:
-
-  CONTEXT(session,slot,action,address,length,offset)
-
-Slots 0..3 each hold up to 32767 opaque bytes; libaes uses slot 0 for its shell
-buffer. Action 0 reads a snapshot, 1 writes a range while preserving bytes
-outside it, and 2 returns the stored extent. Read/write return E_OK or a
-negative GEMDOS error. Size returns a nonnegative byte count or a negative
-error and requires address/length/offset all zero. Zero-length transfers are
-no-ops; reads zero-fill unwritten portions of the requested bounded range.
-All calls require the caller's own registered session. Read/write also require
-its display ownership; a size query needs no display grab. These shared slots
-are intentionally accessible to registered GUI clients, not private mailboxes.
-Kernel code never interprets the bytes as GEM structures or pointers.
-
-Read snapshots and write publication use short IRQ exclusion; allocation and
-user copies happen outside that exclusion. A write publishes only after its
-complete source copy and registration/display revalidation, and rejects an
-intervening reentrant update rather than overwriting it with stale data. All
-kernel storage and dispatch remain under CONF_WITH_CUIS, selected by external
-libaes. Persistent values are bounded independently of the number of clients.
-
-Host tests cover maximum extents, zero filling, partial updates, malformed
-calls, allocation/copy failures, peer mutation during a copy and owner exit.
-Library tests check size inquiry, growth, unchanged failed-read outputs and
-nested display cleanup. The isolated GEM client passes a 6000-byte buffer
-between parent and children, checks prefix preservation after normal/_Exit
-termination and validates AES_INQUIRE. Its marker is
-"x32 GEM shared shell buffer: PASS". The boot memory fixture checks that the
-buffer survives the last GUI exit, then explicitly reclaims this intentional
-persistent test state before its ordinary allocator leak comparison.
+Host tests cover maximum extents, zero filling, prefix updates and failed
+reads. The isolated GEM client passes a 6000-byte buffer between parent and
+children, checks prefix preservation after normal/_Exit termination and
+validates AES_INQUIRE. Its marker is "x32 GEM shared shell buffer: PASS".
+The native fixture verifies the files remain after the final GUI session
+closes and deletes its test records for allocator accounting.
 
 Shared default desktop and clipboard paths (#840)
 ------------------------------------------------
@@ -2689,14 +2661,14 @@ Shared default desktop and clipboard paths (#840)
 shel_rdef/shel_wdef and their mt_* forms use the standard GEMlib void
 signatures. They read/write the default application filename (up to 12 bytes
 plus NUL) and its directory (up to 113 bytes plus NUL). Both fields are one
-opaque CUIS context record in slot 1, so a reader sees one complete update.
+record in U:\RAM\AESDEF.DAT, so a reader sees one complete update.
 Until configured, both fields are empty; the upcoming shell/desktop launch
 integration supplies the startup default and consumes this state. This slice
 stores the metadata; it does not yet launch the configured application.
 AES_PCGEM reports out4=1 for these functions; its other fields remain zero.
 
 scrp_read/scrp_write and their mt_* forms read/write an opaque clipboard path
-(up to 127 bytes plus NUL) in slot 2. They follow Atari TOS behavior: no path
+(up to 127 bytes plus NUL) in U:\RAM\AESSCRP.DAT. They follow Atari TOS behavior: no path
 normalization, directory existence check, file enumeration or file deletion.
 A successful read returns 1 even when the path is empty (the initial state).
 The desktop can configure its clipboard directory at startup. This is not
@@ -2706,15 +2678,13 @@ All calls require normal AES registration. Setters reject NULL or oversized
 strings without changing shared state. Void functions have no error result;
 on a failed read or malformed shared record they leave both caller buffers
 unchanged. scrp_* return 0 on failure. Writes publish complete staged records;
-a transport failure while releasing ownership can follow a committed write.
-Getters validate bounded NUL termination before committing output, and accept
-a valid fixed prefix in a larger context (CUIS storage does not shrink).
-Nested display ownership is preserved. The records persist across application
-and session exit independently of the shell buffer in slot 0. No new kernel
-services or feature-independent kernel changes are needed.
+each file transfer holds the applicable MiNT share mode. Getters validate
+bounded NUL termination before committing output and accept a valid fixed
+prefix in a larger file. The records persist across application and session
+exit independently of the shell buffer.
 
 Host tests cover maximum bounds, shorter replacement, malformed/truncated
-records, transport failures and display nesting. The normal-header GEM test
+records and file operation failures. The normal-header GEM test
 checks both API forms, capability reporting, independent shell/default/scrap
 state and updates surviving normal and abrupt child process exit.
 

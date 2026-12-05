@@ -13,11 +13,8 @@ LONG cuis_background(UQUAD session, UQUAD action);
 LONG cuis_display_info(UQUAD output);
 LONG cuis_windows_reset(UQUAD session, UQUAD head);
 #if CONF_WITH_X86_64_MEMTEST
-BOOL cuis_context_test_reset(void);
 BOOL cuis_button_history_test(void);
 #endif
-LONG cuis_context(UQUAD session, UQUAD slot, UQUAD action, UQUAD address, UQUAD bytes, UQUAD offset);
-LONG cuis_setting(UQUAD slot, UQUAD value, UQUAD other, UQUAD other_value, UQUAD mask);
 LONG cuis_keyboard_lock(UQUAD handle, UQUAD acquire);
 LONG cuis_display_redraw(UQUAD handle, UQUAD x, UQUAD y, UQUAD width, UQUAD height);
 LONG cuis_mouse_lock(UQUAD handle, UQUAD acquire, UQUAD block);

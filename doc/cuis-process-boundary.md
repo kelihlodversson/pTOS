@@ -8,10 +8,10 @@ below. The implementation status describes the combined draft.
 
 | Scope | At audit | In this draft |
 | --- | ---: | ---: |
-| Historical GUI selectors owned by #915 | 54 | 44 |
+| Historical GUI selectors owned by #915 | 54 | 42 |
 | Later selectors | 5 | 4 |
-| Numeric CUIS trap selectors | 59 | 48 |
-| Selectable CUIS trap operations and views | 104 | 85 |
+| Numeric CUIS trap selectors | 59 | 46 |
+| Selectable CUIS trap operations and views | 104 | 80 |
 | Native GEM/AES `mt_*` exports | 93 | 93 |
 | Window creation and initial frame operations | 6 | 1 |
 | Display metrics and stack queries | 6 | 1 |
@@ -21,11 +21,11 @@ below. The implementation status describes the combined draft.
 | GUI-owned loader operations | 1 | 0 |
 
 The operation count gives each live selector one operation, then counts
-extra independently selectable transitions and views. Both columns add 31
+extra independently selectable transitions and views. Both columns add 28
 for session creation (1), display/pointer/keyboard leases (4), surface
-status and finish (3), input interval (1), background (4), settings and
-context (3), endpoint barrier and fd (2), stream batch (12) and consuming
-reads with provenance (1). The audit also adds peer views (6), receipt
+status and finish (3), input interval (1), background (4), endpoint barrier
+and fd (2), stream batch (12) and consuming reads with provenance (1).
+The audit also adds settings and context (3), peer views (6), receipt
 operations (4), display views (3) and stack position (1). The draft adds
 peer lookups (3) and receipt operations (3). The endpoint exposes five XFS
 ioctls in this draft, outside the trap count. Boolean flags, wait modes and
@@ -64,11 +64,15 @@ route completed children to an endpoint. Its transitional console lease uses
 the same process capability. The Ssystem selector and CUIS launch attachment
 selector are removed. See `pexecve-migration.txt` for the public launch ABI.
 
-Endpoint publication and surface lifecycle still need their final
-contracts. Libaes owns a file-backed palette for WF_DCOLOR on writable boot
-media. It retains SETTING as the volatile overlay for unwritable media.
-CONTEXT still requires a shared runtime owner before removal. The remaining review includes those
-contracts, a complete semantic count and the x32 regression matrix.
+Libaes stores the boot-scoped shell buffer, desktop defaults, scrap path
+and volatile palette in ordinary files under U:\RAM. Writable boot media
+with MiNT sharing retain the persistent palette format. The volatile
+filesystem is independent of EmuDesk, CUIS and the boot filesystem. Both
+SETTING and CONTEXT have been removed from the trap dispatch. See
+`ramfs.txt` for the generic GEMDOS interface.
+
+Endpoint publication, surface lifecycle and the final reduced ABI review
+remain in scope, together with the complete regression matrix.
 
 ## Live inventory
 
@@ -209,18 +213,17 @@ fixture names existing regression evidence to carry forward.
 
 The #915 reduction target should be established from the remaining independent
 operations after the window, receipt and surface contracts are reviewed.
-Immediate candidates to remove include the separate window identifier lookup,
-BIOS keymap lookup once replaced, and the two kernel AES data stores once their
-owner exists. A shared record can eliminate repeated observations and
-publication steps. Combining selectors alone leaves policy and state intact.
+Remaining candidates include the BIOS keymap lookup and repeated observations
+in publication paths. A shared record can eliminate repeated observations and
+publication steps.
 
 Libaes uses a boot-volume file lock and two checked generations for writable
 WF_DCOLOR storage. Existing GEMDOS Fopen, Fread, Fwrite, Fclose and Fsync supply
 the I/O. Native FAT preserves FreeMiNT's explicit deny-share and O_CREAT bits
-and reuses the ordinary descriptor retirement path. The volatile CUIS overlay
-covers read-only or unavailable boot media. Removing it and moving CONTEXT
-still require shared runtime storage that works with the desktop absent. The
-persistent EMUDESK.INF retains its independent format and ownership.
+and reuses the ordinary descriptor retirement path. The RAM filesystem
+covers read-only or unavailable boot media and supplies shared runtime
+storage that works with the desktop absent. The persistent EMUDESK.INF
+retains its independent format and ownership.
 
 ## #1118 first implementation boundaries
 

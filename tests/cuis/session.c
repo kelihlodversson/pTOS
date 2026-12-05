@@ -62,8 +62,6 @@ static LONG stream_peer_handle;
 static BOOL release_held_pointer;
 static BOOL region_exit_on_output, notice_withdraw_on_copy;
 static void (*copy_from_user_hook)(void);
-static void context_copy_hook(void);
-static void context_read_hook(void);
 static PD *mouse_release_owner;
 static ULONG mouse_release_steps;
 static BOOL mouse_release_exit;
@@ -216,7 +214,6 @@ BOOL kproc_validate_user_write(UQUAD address, ULONG size)
 BOOL kproc_copy_to_user(UQUAD address, const void *source, ULONG size)
 {
     if (fail_copy || address == fail_copy_address || !kproc_validate_user_write(address, size)) return FALSE;
-    context_read_hook();
     if (address >= 0x20000) {
         memcpy(stream_output + (address - 0x20000), source, size); return TRUE;
     }
@@ -235,7 +232,6 @@ BOOL kproc_copy_from_user(void *destination, UQUAD address, ULONG size)
         for (window = (*find_owner(run))->windows; window; window = window->next) window->notices = 0;
         cuis_input_unlock(flags);
     }
-    context_copy_hook();
     memcpy(destination, stream_input + (address - 0x10000), size);
     if (copy_from_user_hook) {
         void (*hook)(void)=copy_from_user_hook;
@@ -383,7 +379,6 @@ static BOOL modeled_launch_open, modeled_launch_pending;
 #include "pointer_style.c"
 #include "window_at.c"
 #include "background.c"
-#include "contexts.c"
 #include "child_completion.c"
 #include "entries.c"
 #include "peers.c"
@@ -511,8 +506,6 @@ int main(void)
     rc = background_keyboard_checks();
     if (rc) return rc;
     rc = background_release_checks();
-    if (rc) return rc;
-    rc = context_checks();
     if (rc) return rc;
     rc = child_launch_checks();
     if (rc) return rc;

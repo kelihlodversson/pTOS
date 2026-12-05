@@ -1,36 +1,15 @@
-/* GEM metadata bounds, failure atomicity and balanced nested ownership. */
+/* GEM metadata bounds, failure atomicity through ordinary files. */
 #include "gem.h"
 #include "transport.h"
 #include "gemerror.h"
 #include "string.h"
+#include "runtime_files_fixture.h"
 #define VERIFY(c) do { if (!(c)) { __builtin_printf("shell metadata failure: %d\n",__LINE__); return __LINE__; } } while (0)
-static UBYTE shared[4][256];
-static LONG sizes[4], depth = 2, writes, calls;
-static BOOL fail_lock, fail_read, fail_write, fail_size, fail_release;
 LONG aes_application_session(AESGLOBAL *global) { return global && global->ap_id == 7 ? 9 : EACCDN; }
-LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
+LONG aes_process_call(ULONG fn) { return fn == 0xff ? E_OK : EINVFN; }
+UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 {
-    calls++;
-    if (a != 9) return EACCDN;
-    if (fn == CUIS_DISPLAY_LOCK) {
-        if (b) { if (fail_lock) return EAGAIN; depth++; }
-        else { if (fail_release) { fail_release = FALSE; return EAGAIN; } depth--; }
-        return E_OK;
-    }
-    if (fn != CUIS_CONTEXT || (b != 1 && b != 2) || f || !depth || e > 256) return EINVAL;
-    if (c == CUIS_CONTEXT_SIZE) return fail_size ? EACCDN : sizes[b];
-    if (c == CUIS_CONTEXT_WRITE) {
-        if (fail_write) return EIMBA;
-        memcpy(shared[b],(void *)(uintptr_t)d,e);
-        if ((LONG)e > sizes[b]) sizes[b] = e;
-        writes++;
-        return E_OK;
-    }
-    if (c == CUIS_CONTEXT_READ) {
-        memcpy((void *)(uintptr_t)d,shared[b],e);
-        return fail_read ? EIMBA : E_OK;
-    }
-    return EINVFN;
+    return (QUAD)runtime_file_call(fn,a,b,c);
 }
 static BOOL untouched(const char *command, const char *directory, const char *scrap)
 {
@@ -52,8 +31,8 @@ int main(void)
     memset(max_directory,'d',sizeof(max_directory)); max_directory[113] = 0;
     memset(max_scrap,'s',sizeof(max_scrap)); max_scrap[127] = 0;
     mt_shel_wdef(max_command,max_directory,&global);
-    VERIFY(writes == 1 && sizes[1] == 127 && !sizes[2]);
-    VERIFY(mt_scrp_write(max_scrap,&global) == 1 && sizes[2] == 128);
+    VERIFY(runtime_writes == 1 && runtime_size[1] == 127 && !runtime_size[2]);
+    VERIFY(mt_scrp_write(max_scrap,&global) == 1 && runtime_size[2] == 128);
     command[13] = directory[114] = scrap[128] = 99;
     mt_shel_rdef(command,directory,&global);
     VERIFY(mt_scrp_read(scrap,&global) == 1);
@@ -64,50 +43,50 @@ int main(void)
     VERIFY(scrp_write("relative-file.txt") == 1);
     shel_rdef(command,directory);
     VERIFY(!strcmp(command,"APP.PRG") && !*directory && scrp_read(scrap) == 1 && !strcmp(scrap,"relative-file.txt"));
-    for (i = 8; i < 127; i++) VERIFY(!shared[1][i]);
+    for (i = 8; i < 127; i++) VERIFY(!runtime_data[1][i]);
     memset(too_long,'x',128); too_long[128] = 0;
-    previous = writes;
+    previous = runtime_writes;
     shel_wdef(too_long,""); shel_wdef("OK.PRG",too_long);
     shel_wdef(NULL,""); shel_wdef("",NULL);
     VERIFY(!scrp_write(too_long) && !scrp_write(NULL) && !scrp_read(NULL));
-    VERIFY(writes == previous);
+    VERIFY(runtime_writes == previous);
     strcpy(command,"KEEP"); strcpy(directory,"SAVED"); strcpy(scrap,"SCRAP");
-    count = calls;
+    count = runtime_calls;
     mt_shel_rdef(command,directory,NULL); mt_shel_wdef("x","y",NULL);
-    VERIFY(!mt_scrp_read(scrap,NULL) && !mt_scrp_write("x",NULL) && calls == count);
+    VERIFY(!mt_scrp_read(scrap,NULL) && !mt_scrp_write("x",NULL) && runtime_calls == count);
     shel_rdef(NULL,directory); shel_rdef(command,NULL);
-    VERIFY(untouched(command,directory,scrap) && calls == count);
-    fail_lock = TRUE;
+    VERIFY(untouched(command,directory,scrap) && runtime_calls == count);
+    runtime_fail_open = TRUE;
     shel_rdef(command,directory); shel_wdef("x","y");
-    VERIFY(!scrp_read(scrap) && !scrp_write("x")); fail_lock = FALSE;
-    fail_read = TRUE;
-    shel_rdef(command,directory); VERIFY(!scrp_read(scrap)); fail_read = FALSE;
-    fail_size = TRUE;
-    shel_rdef(command,directory); VERIFY(!scrp_read(scrap)); fail_size = FALSE;
-    fail_release = TRUE; shel_rdef(command,directory);
-    fail_release = TRUE; VERIFY(!scrp_read(scrap));
+    VERIFY(!scrp_read(scrap) && !scrp_write("x")); runtime_fail_open = FALSE;
+    runtime_fail_read = TRUE;
+    shel_rdef(command,directory); VERIFY(!scrp_read(scrap)); runtime_fail_read = FALSE;
+    runtime_fail_seek = TRUE;
+    shel_rdef(command,directory); VERIFY(!scrp_read(scrap)); runtime_fail_seek = FALSE;
+    runtime_fail_close = TRUE; shel_rdef(command,directory);
+    VERIFY(!scrp_read(scrap)); runtime_fail_close = FALSE;
     VERIFY(untouched(command,directory,scrap));
-    memcpy(copy,shared[1],sizeof(copy));
-    fail_write = TRUE; shel_wdef("x","y"); VERIFY(!scrp_write("x")); fail_write = FALSE;
-    VERIFY(writes == previous && !memcmp(copy,shared[1],sizeof(copy)) && !strcmp((char *)shared[2],"relative-file.txt"));
+    memcpy(copy,runtime_data[1],sizeof(copy));
+    runtime_fail_write = TRUE; shel_wdef("x","y"); VERIFY(!scrp_write("x")); runtime_fail_write = FALSE;
+    VERIFY(runtime_writes == previous && !memcmp(copy,runtime_data[1],sizeof(copy)) && !strcmp((char *)runtime_data[2],"relative-file.txt"));
     /* Raw opaque storage can contain a truncated or unterminated record. */
-    sizes[1] = 126; sizes[2] = 127;
+    runtime_size[1] = 126; runtime_size[2] = 127;
     shel_rdef(command,directory); VERIFY(!scrp_read(scrap));
-    sizes[1] = sizes[2] = 32768;
+    runtime_size[1] = runtime_size[2] = 32768;
     shel_rdef(command,directory); VERIFY(!scrp_read(scrap));
-    sizes[1] = sizes[2] = -1;
+    runtime_size[1] = runtime_size[2] = -1;
     shel_rdef(command,directory); VERIFY(!scrp_read(scrap));
-    sizes[1] = 127; sizes[2] = 128;
-    memset(shared[1],'x',13); memset(shared[2],'x',128);
+    runtime_size[1] = 127; runtime_size[2] = 128;
+    memset(runtime_data[1],'x',13); memset(runtime_data[2],'x',128);
     shel_rdef(command,directory); VERIFY(!scrp_read(scrap));
-    shared[1][0] = 0; memset(shared[1]+13,'x',114);
+    runtime_data[1][0] = 0; memset(runtime_data[1]+13,'x',114);
     shel_rdef(command,directory);
     VERIFY(untouched(command,directory,scrap));
     /* Repair a larger stale record without depending on context truncation. */
-    sizes[1] = sizes[2] = 256;
+    runtime_size[1] = runtime_size[2] = 256;
     shel_wdef("FIXED.PRG","Z:\\MISSING"); VERIFY(scrp_write("") == 1);
     shel_rdef(command,directory);
     VERIFY(!strcmp(command,"FIXED.PRG") && !strcmp(directory,"Z:\\MISSING") && scrp_read(scrap) == 1 && !*scrap);
-    VERIFY(sizes[1] == 256 && sizes[2] == 256 && depth == 2);
+    VERIFY(runtime_size[1] == 256 && runtime_size[2] == 256 && runtime_slot < 0);
     return 0;
 }

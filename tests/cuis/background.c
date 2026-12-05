@@ -24,15 +24,9 @@ static int background_checks(void)
     CHECK(cuis_background(a,3) == E_OK && cuis_background(a,2) == 1);
     CHECK(BGREG(a,0) == 1 && copied[0] == 0 && copied[1] == 0);
     CHECK(copied[2] == display_width && copied[3] == display_height && BGREG(a,1) == 0);
-    CHECK(cuis_setting(0,0,0,0,0) == EFILNF);
-    CHECK(cuis_setting(0,0xffff,37,0x1122,3) == E_OK);
-    CHECK(cuis_setting(0,0,0,0,0) == 0xffff && cuis_setting(37,0,0,0,0) == 0x1122);
-    CHECK(cuis_setting(0,0,64,1,3) == EINVAL && cuis_setting(0,0,0,0,0) == 0xffff);
-    CHECK(cuis_setting(64,0,0,0,0) == EINVAL && cuis_setting(0,65536,0,0,1) == EINVAL);
     CHECK(cuis_display_lock(a,0,0) == E_OK);
     run = &second; b = cuis_service(CUIS_SESSION_START,0); cb = *find_owner(run);
     CHECK(b >= 0 && cuis_background(a,2) == EACCDN);
-    CHECK(cuis_setting(0,1,0,0,1) == EACCDN && cuis_setting(37,0,0,0,0) == 0x1122);
     CHECK(cuis_display_lock(b,1,0) == E_OK);
     CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,b,20) == E_OK);
     CHECK(cuis_background(b,1) == E_OK && background_front == cb && cb->background_next == ca);
@@ -103,7 +97,6 @@ static int background_checks(void)
     CHECK(BGREG(a,0) == 1);
     cuis_process_exit(&first);
     CHECK(!background_front && !background_capture && !cuis_window_count() && allocations == frees);
-    ui_settings_set = 0;
     return 0;
 }
 #undef BGREG
