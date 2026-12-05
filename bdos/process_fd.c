@@ -10,7 +10,7 @@
 #include "string.h"
 #include "xfs.h"
 
-typedef struct {
+typedef struct process_file {
     XFS_FILE description;
     PROCESS_OBSERVER *observer;
     BOOL binding;
@@ -106,9 +106,8 @@ LONG xpfdopen(void)
     return fd;
 }
 
-LONG process_fd_bind_begin(WORD descriptor, PROCESS_FD_BINDING *binding)
+LONG process_fd_pin(WORD descriptor, PROCESS_FD_BINDING *binding)
 {
-    PROCESS_FILE *file;
     FS_HANDLE handle;
     LONG result = fs_handle_lookup(descriptor, &handle);
 
@@ -116,15 +115,45 @@ LONG process_fd_bind_begin(WORD descriptor, PROCESS_FD_BINDING *binding)
         return result;
     if (handle.bios || !handle.slot->f_xfs || handle.slot->f_xfs->fp.dev != &process_device)
         return EIHNDL;
-    file = (PROCESS_FILE *)handle.slot->f_xfs;
-    if (file->observer || file->binding)
-        return EACCDN;
     result = fs_reference_pin(&handle, &binding->file);
     if (result)
         return result;
     binding->descriptor = descriptor;
+    binding->description = (PROCESS_FILE *)handle.slot->f_xfs;
     binding->generation = process_files_binding_generation(run, descriptor);
-    file->binding = TRUE;
+    return E_OK;
+}
+
+void process_fd_unpin(PROCESS_FD_BINDING *binding)
+{
+    if (binding->file.owned) {
+        binding->description = NULL;
+        (void)fs_reference_unpin(&binding->file);
+    }
+}
+
+PROCESS_OBSERVER *process_fd_observer(const PROCESS_FD_BINDING *binding)
+{
+    return binding->description ? binding->description->observer : NULL;
+}
+
+void process_fd_close_exact(PD *pd, const PROCESS_FD_BINDING *binding)
+{
+    if (pd && binding->generation)
+        process_files_close_exact(pd, binding->descriptor, binding->generation);
+}
+
+LONG process_fd_bind_begin(WORD descriptor, PROCESS_FD_BINDING *binding)
+{
+    LONG result = process_fd_pin(descriptor, binding);
+
+    if (result)
+        return result;
+    if (binding->description->observer || binding->description->binding) {
+        process_fd_unpin(binding);
+        return EACCDN;
+    }
+    binding->description->binding = TRUE;
     return E_OK;
 }
 
@@ -139,7 +168,7 @@ LONG process_fd_publish(PROCESS_FD_BINDING *binding, PROCESS_OBSERVER **observer
     if (!binding->generation || process_files_binding_generation(run, binding->descriptor) != binding->generation ||
         ksched_cancellation_pending())
         return EACCDN;
-    file = (PROCESS_FILE *)handle.slot->f_xfs;
+    file = binding->description;
     /* Both stores and runnable admission are in the same no-yield kernel
      * path. Until now the empty descriptor could not be cloned or inherited. */
     file->observer = *observer;
@@ -155,11 +184,7 @@ LONG process_fd_publish(PROCESS_FD_BINDING *binding, PROCESS_OBSERVER **observer
 
 void process_fd_bind_end(PROCESS_FD_BINDING *binding)
 {
-    FS_HANDLE handle;
-
-    if (!binding->file.owned)
-        return;
-    if (!fs_reference_lookup(&binding->file, &handle))
-        ((PROCESS_FILE *)handle.slot->f_xfs)->binding = FALSE;
-    (void)fs_reference_unpin(&binding->file);
+    if (binding->description)
+        binding->description->binding = FALSE;
+    process_fd_unpin(binding);
 }

@@ -176,9 +176,9 @@ jobs:
         run: /tmp/elf-shared-venv/bin/python tools/test-process-exec-handles.py
       - name: Test PROCESS dispatch and native-width ownership
         run: |
-          /tmp/elf-shared-venv/bin/python tools/test-process-exec-dispatch.py
-          HOSTCC="gcc-13 -D_FORTIFY_SOURCE=3 -fstack-protector-strong" /tmp/elf-shared-venv/bin/python tools/test-process-exec-dispatch.py
-          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 HOSTCC="gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer" /tmp/elf-shared-venv/bin/python tools/test-process-exec-dispatch.py
+          /tmp/elf-shared-venv/bin/python tools/test-pexecve-args.py
+          HOSTCC="gcc-13 -D_FORTIFY_SOURCE=3 -fstack-protector-strong" /tmp/elf-shared-venv/bin/python tools/test-pexecve-args.py
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 HOSTCC="gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer" /tmp/elf-shared-venv/bin/python tools/test-pexecve-args.py
       - name: Test production libaes CHILD adapter policy
         run: |
           /tmp/elf-shared-venv/bin/python tools/test-child-adapter.py

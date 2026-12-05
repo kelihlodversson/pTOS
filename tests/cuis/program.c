@@ -71,7 +71,6 @@ static int region_checks(LONG window)
 }
 static int key_checks(LONG window)
 {
-    CHECK(probe_call6(CUIS_WINDOW_POLICY,window,1,0,0,0,0) == E_OK);
     CHECK(probe_window_raise(window) == E_OK);
     CHECK(probe_event_wait(window,CUIS_EVENT_KEY,0) == 0);
     CHECK(probe_event_wait(window,CUIS_EVENT_KEY,-2) == EINVAL);
@@ -210,7 +209,7 @@ int main(int argc, char **argv, char **envp)
         CHECK(probe_window_region(parent_window, 0, &x, &y, &w, &h) == EACCDN);
         return 77;
     }
-    window = probe_window_create(-10, 20, 100, 80);
+    window = probe_window_create_active(-10, 20, 100, 80);
     CHECK(window >= 0);
     CHECK(probe_window_raise(window) == EINVAL);
     CHECK(probe_window_show(window) == E_OK);
@@ -227,12 +226,10 @@ int main(int argc, char **argv, char **envp)
           second.g_w == 10 && second.g_h == 10 && inside(19, 19, &second));
     rc = region_checks(window);
     if (rc) return rc;
-    CHECK(probe_call6(CUIS_WINDOW_POLICY,window,1,0,0,0,0) == E_OK);
     CHECK(probe_window_raise(window) == E_OK);
     CHECK(probe_window_focused(window) == 1);
     CHECK(probe_window_hide(window) == E_OK && probe_window_focused(window) == 0);
     CHECK(probe_window_show(window) == E_OK);
-    CHECK(probe_call6(CUIS_WINDOW_POLICY,window,1,0,0,0,0) == E_OK);
     CHECK(probe_window_raise(window) == E_OK);
     if (argc == 2) {
         CHECK(probe_display_lock(probe_session_open(),1,0) == E_OK);
@@ -299,9 +296,8 @@ int main(int argc, char **argv, char **envp)
     CHECK(probe_session_open() > handle);
     CHECK(probe_session_query(handle) == EACCDN);
     CHECK(probe_window_destroy(window) == EACCDN);
-    window = probe_window_create(0, 0, 10, 10);
+    window = probe_window_create_active(0, 0, 10, 10);
     CHECK(window >= 0 && probe_window_show(window) == E_OK);
-    CHECK(probe_call6(CUIS_WINDOW_POLICY,window,1,0,0,0,0) == E_OK);
     CHECK(probe_window_raise(window) == E_OK);
     CHECK(probe_display_lock(probe_session_open(),1,0) == E_OK);
     /* Leave the reopened session to library finalization. */

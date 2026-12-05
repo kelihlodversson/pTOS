@@ -8,7 +8,8 @@
 #include "gemerror.h"
 #include "string.h"
 #include "runtime.h"
-#include "process_exec.h"
+#include "pexecve.h"
+#include "cuis_process_receipt.h"
 #include "../elf_client.h"
 #include <unistd.h>
 #define VERIFY(c) do { if (!(c)) { __builtin_printf("shell failure: %d\n",__LINE__); return __LINE__; } } while (0)
@@ -65,7 +66,7 @@ UQUAD aes_memory_call(ULONG function, UQUAD argument)
     }
     return (QUAD)EINVFN;
 }
-static uintptr_t wire_pointer(const PROCESS_EXEC_REQUEST *request, ULONG address)
+static uintptr_t wire_pointer(const PEXECVE_LAUNCH *request, ULONG address)
 {
     ULONG offset = address - (ULONG)(uintptr_t)last_allocation;
     if (last_allocation && offset < last_allocation_size) return (uintptr_t)last_allocation+offset;
@@ -85,18 +86,16 @@ static void save_vector(char *buffer, size_t size, const char *const *vector)
     }
 }
 
-static void save_request(const PROCESS_EXEC_REQUEST *request)
+static void save_request(const PEXECVE_LAUNCH *request)
 {
-    if (!(request->flags & PROCESS_EXEC_VECTOR_ARGS) ||
-        (request->flags & ~(PROCESS_EXEC_VECTOR_ARGS | PROCESS_EXEC_ACCESSORY)) ||
-        request->policy || request->handle) __builtin_abort();
+    if (request->flags & ~PEXECVE_ACCESSORY) __builtin_abort();
     launched_flags = request->flags;
     if (request->directory) strcpy(launched_directory,(const char *)wire_pointer(request,request->directory));
     else launched_directory[0] = 0;
     save_vector(launched_environment,sizeof(launched_environment),
-        (const char *const *)wire_pointer(request,request->environment));
+        (const char *const *)wire_pointer(request,request->envp));
     save_vector(launched_arguments,sizeof(launched_arguments),
-        (const char *const *)wire_pointer(request,request->tail));
+        (const char *const *)wire_pointer(request,request->argv));
     strcpy(launched_path,(const char *)wire_pointer(request,request->path));
     if (request->classic_tail)
         memcpy(launched_tail,(const char *)wire_pointer(request,request->classic_tail),sizeof(launched_tail));
@@ -131,20 +130,6 @@ long Dxreaddir(short size, long handle, void *buffer, void *attributes, long *re
 }
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
-    if (function == 0x154 && (QUAD)a == PROCESS_EXEC_SSYSTEM) {
-        const PROCESS_EXEC_REQUEST *request = (const PROCESS_EXEC_REQUEST *)(uintptr_t)b;
-        if (c != sizeof(*request) ||
-            (request->operation != PROCESS_EXEC_DEFER && request->operation != PROCESS_EXEC_START)) return (QUAD)EINVAL;
-        save_request(request);
-        if (current_dta != &caller_dta) return (QUAD)EIMBA;
-        if (request->operation == PROCESS_EXEC_START) {
-            launched_console = FALSE;
-            launches++;
-            return (QUAD)launch_result;
-        }
-        deferred_calls++;
-        return (QUAD)deferred_result;
-    }
     (void)c;
     if (function == 0x19) { cwd_calls++; return drive; }
     if (function == 0x47) { cwd_calls++; strcpy((char *)(uintptr_t)a,cwd); return E_OK; }
@@ -183,29 +168,45 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
     }
     return (QUAD)EINVFN;
 }
+static UQUAD reserved_policy;
+UQUAD aes_gemdos_call4(ULONG fn, UQUAD mode, UQUAD address, UQUAD bytes, UQUAD zero)
+{
+    const PEXECVE_LAUNCH *request = (const PEXECVE_LAUNCH *)(uintptr_t)address;
+
+    if (fn != GEMDOS_PEXECVE || bytes != sizeof(*request) || zero)
+        return (QUAD)EINVAL;
+    save_request(request);
+    if (current_dta != &caller_dta) return (QUAD)EIMBA;
+    if (mode == PEXECVE_START_ATTRS) {
+        launched_console = (reserved_policy & CUIS_RECEIPT_CONSOLE) != 0;
+        if (request->process_fd >= 0) observed_launches++;
+        else launched_console = FALSE;
+        launches++;
+        return (QUAD)launch_result;
+    }
+    if (mode != PEXECVE_DEFER_ATTRS || request->process_fd != -1) return (QUAD)EINVAL;
+    deferred_calls++;
+    return (QUAD)deferred_result;
+}
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
-    (void)e; (void)f;
     native_calls++;
     if (a != 9) return EACCDN;
-    if (fn == CUIS_STREAM_RECEIPT) return completion_error;
-    if (fn == CUIS_LAUNCH_ATTACH) {
-        BOOL observe=(b & CUIS_LAUNCH_OBSERVE)!=0;
-        launched_console=(b & CUIS_LAUNCH_CONSOLE)!=0;
-        const PROCESS_EXEC_REQUEST *request = (const PROCESS_EXEC_REQUEST *)(uintptr_t)c;
-        if (!(b & CUIS_LAUNCH_VECTORS) ||
-            (b & ~(CUIS_LAUNCH_CONSOLE | CUIS_LAUNCH_OBSERVE | CUIS_LAUNCH_VECTORS)) ||
-            d != sizeof(*request) || e || f || request->operation != PROCESS_EXEC_PREPARE) return EINVAL;
-        if (observe) {
+    if (fn != CUIS_STREAM_RECEIPT) return EINVFN;
+    if (b == CUIS_RECEIPT_NEXT_COMPLETION) return completion_error;
+    if (d || e || f) return EINVAL;
+    if (b == CUIS_RECEIPT_RESERVE_FD) {
+        if (c & CUIS_RECEIPT_OBSERVE) {
             reservations++;
-            if (watch_result<0) return watch_result;
+            if (watch_result < 0) return watch_result;
         }
-        save_request(request);
-        observed_launches++; launches++;
-        if (launch_result < 0 && observe) cancellations++;
-        return launch_result;
+        reserved_policy = c;
+        return 17;
     }
-    return EINVFN;
+    if (b != CUIS_RECEIPT_FINISH_LAUNCH || c != 17) return EINVAL;
+    if (launch_result < 0 && (reserved_policy & CUIS_RECEIPT_OBSERVE)) cancellations++;
+    reserved_policy = 0;
+    return E_OK;
 }
 int64_t dl_syscall(uint32_t fn, uint64_t a, uint64_t b, uint64_t c,
                   uint64_t d, uint64_t e, uint64_t f)
@@ -362,14 +363,14 @@ static int launch_checks(AESGLOBAL *global)
     launch_result = 42; watch_result = 17;
     found = "GOOD\\NEXT.PRG";
     VERIFY(shel_write(SWM_LAUNCHACC,GEMAPP,CL_NORMAL,name,minimal) == 42);
-    VERIFY(launched_flags == (PROCESS_EXEC_VECTOR_ARGS | PROCESS_EXEC_ACCESSORY) && !launched_console);
+    VERIFY(launched_flags == PEXECVE_ACCESSORY && !launched_console);
     VERIFY(shel_write(SWM_LAUNCH,GEMAPP,CL_NORMAL,name,minimal) == 42);
-    VERIFY(launched_flags == PROCESS_EXEC_VECTOR_ARGS);
+    VERIFY(!launched_flags);
     found = "GOOD\\NEXT.ACC";
     VERIFY(shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_PARALLEL,"NEXT.ACC",minimal) == 42);
-    VERIFY(launched_flags == PROCESS_EXEC_VECTOR_ARGS);
+    VERIFY(!launched_flags);
     VERIFY(shel_write(SWM_LAUNCH,GEMAPP,CL_NORMAL,"NEXT.ACC",minimal) == 42);
-    VERIFY(launched_flags == (PROCESS_EXEC_VECTOR_ARGS | PROCESS_EXEC_ACCESSORY));
+    VERIFY(launched_flags == PEXECVE_ACCESSORY);
     VERIFY(current_dta == &caller_dta && !memcmp(&caller_dta,&saved,sizeof(saved)));
     return 0;
 }

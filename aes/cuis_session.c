@@ -15,7 +15,9 @@
 #include "../bdos/proc.h"
 #include "../bdos/uaccess.h"
 #include "../bdos/process_exec_internal.h"
+#include "../bdos/process_fd.h"
 #include "../include/cuis_receipt.h"
+#include "../include/cuis_process_receipt.h"
 #include "cuis_poll.h"
 #include "fpoll_kernel.h"
 #include "../bdos/process_files.h"
@@ -129,6 +131,8 @@ typedef struct cuis_client {
     CUIS_STREAM_OPERATION *stream_read, *stream_write;
     UQUAD stream_sequence;
     struct cuis_receipt_table *receipt_table;
+    struct cuis_process_receipts *process_receipts;
+    UQUAD process_receipt_generation;
     UQUAD receipt_epoch;
     ULONG receipt_observations; /* Import envelopes, including preflight/unwind. */
     UBYTE *stream_data; /* Byte ring followed by a WORD origin ring. */
@@ -221,6 +225,7 @@ static CUIS_RECT display_clip;
  * ordinary GUI client; this lease survives its deregistration or exit. */
 static PD *console_owner;
 static CUIS_CLIENT *console_launcher;
+static PROCESS_FD_BINDING console_process;
 extern void vdi_cuis_console(BOOL active);
 
 /* A process-owned top strip is generic display coordination, not a GEM
@@ -1035,7 +1040,7 @@ static void clear_display_regions(CUIS_CLIENT *client)
 static BOOL display_available(void *argument)
 {
     (void)argument;
-    return !console_owner && !display_owner;
+    return !console_owner && !console_process.file.owned && !display_owner;
 }
 
 LONG cuis_pointer_style(UQUAD handle, UQUAD address, UQUAD hidden)
@@ -1439,7 +1444,7 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
             display_depth++;
             cuis_input_unlock(flags); return E_OK;
         }
-        if (!console_owner && !display_owner) {
+        if (!console_owner && !console_process.file.owned && !display_owner) {
             screen_get_current_mode_desc(&mode);
             if (!mode.width || !mode.height) { cuis_input_unlock(flags); return EINVFN; }
             display_clip.x = display_clip.y = 0;
@@ -1467,7 +1472,7 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
 static BOOL mouse_available(void *argument)
 {
     CUIS_CLIENT *client = argument;
-    return client->retired || (!console_owner && !mouse_owner && (!pointer_buttons ||
+    return client->retired || (!console_owner && !console_process.file.owned && !mouse_owner && (!pointer_buttons ||
         surface_capture == client || background_capture == client ||
         (pointer_capture && pointer_capture->client == client && !pointer_activation_drag)));
 }
@@ -1608,6 +1613,9 @@ LONG cuis_mouse_lock(UQUAD handle, UQUAD acquire, UQUAD block)
 static void receipt_release_table(struct cuis_receipt_table *table, KPROC *owner);
 static ULONG receipt_wait_handles(const CUIS_CLIENT *source, ULONG *handles);
 static BOOL receipt_pending_cleanup(const CUIS_CLIENT *source);
+static void release_process_receipts(struct cuis_process_receipts *, PD *);
+static void retire_process_receipts_for_thread(ULONG);
+static BOOL process_receipt_ready(const CUIS_CLIENT *);
 static void session_exit_client(CUIS_CLIENT *client)
 {
     CUIS_CLIENT **link=&clients;
@@ -1615,12 +1623,16 @@ static void session_exit_client(CUIS_CLIENT *client)
     if (*link) {
         CUIS_WINDOW *window;
         struct cuis_receipt_table *table;
+        struct cuis_process_receipts *process_receipts;
+        PD *owner = client->owner;
         ULONG i;
         UQUAD flags = cuis_input_lock();
         client->retired = TRUE; /* Predicates wake without targeting a replacement session. */
         if (client->poll_file) fpoll_notify();
         table=client->receipt_table;
         client->receipt_table=NULL;
+        process_receipts = client->process_receipts;
+        client->process_receipts = NULL;
         if (client->stream_read) client->stream_read->state = STREAM_RETIRED;
         if (client->stream_write) client->stream_write->state = STREAM_RETIRED;
         cohort_leave(client);
@@ -1659,6 +1671,7 @@ static void session_exit_client(CUIS_CLIENT *client)
         cuis_input_unlock(flags);
         endpoint_abort(client,0);
         receipt_release_table(table,client->process);
+        release_process_receipts(process_receipts, owner);
         client_put(client);
     }
 }
@@ -1675,9 +1688,58 @@ void cuis_exec_rekey(PD *old, PD *new)
 }
 #endif
 
+static void enter_console(PD *owner)
+{
+    CUIS_CLIENT *peer;
+    CUIS_WINDOW *window;
+
+    console_owner = owner;
+    pointer_capture = pointer_hover = NULL;
+    pointer_activation_drag = pointer_control_drag = FALSE;
+    surface_capture = background_capture = NULL;
+    for (peer = clients; peer; peer = peer->next) {
+        peer->key_head = peer->key_count = 0;
+        button_history_policy(peer);
+        peer->edge_count = peer->recent_count = 0;
+        for (window = peer->windows; window; window = window->next) {
+            window->key_head = window->key_count = 0;
+            window->pointer_head = window->pointer_count = 0;
+            cancel_controls(window);
+        }
+    }
+    cuis_pointer_sync();
+    vdi_cuis_console(TRUE);
+}
+
+void cuis_process_started(PD *pd)
+{
+    if (console_process.file.owned) {
+        KPROC *process = kproc_retain(pd);
+        UQUAD flags = cuis_input_lock();
+
+        if (process && process_fd_observer(&console_process) == process)
+            enter_console(pd);
+        cuis_input_unlock(flags);
+        if (process) kproc_release(process);
+    }
+}
+
 void cuis_process_exit(PD *owner)
 {
     CUIS_CLIENT *client;
+    if (console_process.file.owned) {
+        PROCESS_FD_BINDING release = {0};
+        KPROC *process = kproc_retain(owner);
+        UQUAD flags = cuis_input_lock();
+
+        if (process && process_fd_observer(&console_process) == process) {
+            release = console_process;
+            memset(&console_process, 0, sizeof(console_process));
+        }
+        cuis_input_unlock(flags);
+        process_fd_unpin(&release);
+        if (process) kproc_release(process);
+    }
     if (console_owner && console_owner == owner) {
         UQUAD flags = cuis_input_lock();
         console_owner = NULL;
@@ -1757,6 +1819,8 @@ LONG cuis_service(ULONG function, UQUAD handle)
         client->stream_read = client->stream_write = NULL; client->stream_sequence = 0;
         client->stream_data = NULL;
         client->receipt_table = NULL;
+        client->process_receipts = NULL;
+        client->process_receipt_generation = 0;
         client->receipt_epoch = client->receipt_observations = 0;
         client->stream_head = client->stream_bytes = 0;
         client->button_sequence = 0; client->button_policy = 1;
@@ -2256,33 +2320,64 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
     UQUAD flags;
     BOOL changed;
 
-    if (!((function >= CUIS_WINDOW_CREATE && function <= CUIS_WINDOW_LOWER) ||
-          function == CUIS_FOCUS_QUERY ||
+    if (!((function >= CUIS_WINDOW_CREATE && function <= CUIS_WINDOW_LOWER) || function == CUIS_FOCUS_QUERY
+#ifdef CUIS_HOST_FIXTURE
+          ||
           function == CUIS_WINDOW_IDENTIFY || function == CUIS_WINDOW_OUTSET || function == CUIS_WINDOW_POLICY ||
-          function == CUIS_WINDOW_CONTENT || function == CUIS_WINDOW_CORNER)) return EINVFN;
+          function == CUIS_WINDOW_CONTENT || function == CUIS_WINDOW_CORNER
+#endif
+          )) return EINVFN;
     client = *find_owner(run);
     if (!client) return EACCDN;
     if (function == CUIS_WINDOW_CREATE) {
+        CUIS_WINDOW_FRAME frame = {0};
+        KPROC_USER_COPY identifier = {0};
+        LONG result = ENSMEM;
+
         if (display_owner && display_owner != client) return EAGAIN;
         if (!valid_geometry(a, b, c, d)) return EINVAL;
+        if (e) {
+            if (e > 0x100000000ULL - sizeof(frame) || (e & 3)) return EINVAL;
+            result = kproc_copy_from_user_checked(&frame, e, sizeof(frame));
+            if (result) return result;
+            if ((frame.flags & ~CUIS_WINDOW_ACTIVATE) || frame.identifier ||
+                frame.content_left > 32767 || frame.content_top > 32767 ||
+                frame.content_right > 32767 || frame.content_bottom > 32767 ||
+                frame.corner_width > 32767 || frame.corner_height > 32767 ||
+                c + frame.outset_right > 0x7fffffffULL || d + frame.outset_bottom > 0x7fffffffULL ||
+                (QUAD)a + (QUAD)c + frame.outset_right > 0x7fffffffLL ||
+                (QUAD)b + (QUAD)d + frame.outset_bottom > 0x7fffffffLL) return EINVAL;
+            result = kproc_user_copy_begin(&identifier, e + offsetof(CUIS_WINDOW_FRAME, identifier),
+                                           sizeof(frame.identifier), TRUE);
+            if (result) return result;
+        }
+        client = *find_owner(run);
+        result = ENSMEM;
+        if (!client || ksched_cancellation_pending()) { result = EACCDN; goto create_done; }
+        if (display_owner && display_owner != client) { result = EAGAIN; goto create_done; }
         if (window_total >= CUIS_WINDOW_LIMIT || client->window_count >= CUIS_WINDOWS_PER_SESSION ||
-            next_window_handle > 0x7fffffffUL) return ENSMEM;
+            next_window_handle > 0x7fffffffUL) goto create_done;
         window = kalloc(sizeof(*window));
-        if (!window) return ENSMEM;
+        if (!window) goto create_done;
         window->identifier = window_identifier();
-        if (!window->identifier) { kfree(window); return ENSMEM; }
+        if (!window->identifier || (e && !kproc_user_copy_write(&identifier, &window->identifier))) {
+            if (window->identifier) result = EIMBA;
+            kfree(window);
+            goto create_done;
+        }
         window->references = 1; window->retired = FALSE;
         window->client = client;
         window->handle = next_window_handle++;
         window->znext = NULL;
         window->display_regions = window->pending_regions = NULL; window->display_regions_valid = FALSE;
         window->display_region_count = 0;
-        window->corner_width = window->corner_height = 0;
-        window->content_left = window->content_top = window->content_right = window->content_bottom = 0;
+        window->corner_width = frame.corner_width; window->corner_height = frame.corner_height;
+        window->content_left = frame.content_left; window->content_top = frame.content_top;
+        window->content_right = frame.content_right; window->content_bottom = frame.content_bottom;
         window->control_head = window->control_count = 0; window->control_overflow = FALSE;
-        window->outset_right = window->outset_bottom = 0;
+        window->outset_right = frame.outset_right; window->outset_bottom = frame.outset_bottom;
         window->visible = FALSE;
-        window->managed_activation = FALSE; window->notices = 0;
+        window->managed_activation = (frame.flags & CUIS_WINDOW_ACTIVATE) != 0; window->notices = 0;
         window->redraw = FALSE;
         window->key_head = window->key_count = 0;
         window->pointer_head = window->pointer_count = 0;
@@ -2297,14 +2392,19 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         client->window_count++;
         window_total++;
         cuis_input_unlock(flags);
-        return (LONG)window->handle;
+        result = (LONG)window->handle;
+create_done:
+        if (e) kproc_user_copy_end(&identifier);
+        return result;
     }
     if (a > 0x7fffffffULL) return EINVAL;
     for (link = &client->windows; *link && (*link)->handle != a;
          link = &(*link)->next) ;
     window = *link;
     if (!window) return EACCDN;
+#ifdef CUIS_HOST_FIXTURE
     if (function == CUIS_WINDOW_IDENTIFY) return window->identifier;
+#endif
     if (function == CUIS_FOCUS_QUERY) return focus_window == window ? 1 : 0;
     if (display_owner && display_owner != client) return EAGAIN;
     switch (function) {
@@ -2332,6 +2432,7 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         cuis_input_unlock(flags);
         if (window->visible) damage_windows();
         break;
+#ifdef CUIS_HOST_FIXTURE
     case CUIS_WINDOW_CORNER:
         /* Generic bottom-right control rectangle, independent of content
          * insets and current size. Zero in either dimension disables it. */
@@ -2368,6 +2469,7 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         window->outset_right = (UWORD)b; window->outset_bottom = (UWORD)c;
         if (window->visible) damage_windows();
         break;
+#endif
     case CUIS_WINDOW_SHOW:
         if (window->visible) break;
         flags = cuis_input_lock();
@@ -2758,6 +2860,8 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
     if ((wait->events & CUIS_READY_NOTICE) && notices_ready(wait->client)) result |= CUIS_READY_NOTICE;
     if (wait->events & CUIS_READY_CHILD) {
         ULONG i;
+        if (process_receipt_ready(wait->client))
+            result |= CUIS_READY_CHILD;
         if (wait->track_receipts && (wait->receipt_epoch!=wait->client->receipt_epoch ||
             receipt_pending_cleanup(wait->client) || wait->receipt_right_closed ||
             (wait->receipt_observing && wait->exec_close_sequence!=kproc_exec_close_sequence(wait->owner))))
@@ -3045,6 +3149,7 @@ void cuis_thread_exit(ULONG tid)
     /* THREAD teardown runs outside the scheduler leaf on the stopped
      * execution's behalf. Each operation is unpublished before final puts. */
     if (!tid) return;
+    retire_process_receipts_for_thread(tid);
     for (;;) {
         for (client = clients; client && client->poll_tid != tid; client = client->next) {}
         if (!client) return;
@@ -3707,12 +3812,13 @@ LONG cuis_stack_service(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUA
 
 static BOOL console_launch_available(const CUIS_CLIENT *client)
 {
-    return !console_owner && (!display_owner || display_owner == client) &&
+    return !console_owner && !console_process.file.owned && (!display_owner || display_owner == client) &&
         !mouse_owner && !keyboard_owner;
 }
 
 #include "cuis_receipt.c"
 
+#ifdef CUIS_HOST_FIXTURE
 static LONG attach_launch_owned(UQUAD session, UQUAD authorization, UQUAD path,
                               UQUAD tail, UQUAD environment, UQUAD directory)
 {
@@ -3803,26 +3909,8 @@ static LONG attach_launch_owned(UQUAD session, UQUAD authorization, UQUAD path,
             }
         }
         if (result == E_OK) {
-            if (console) {
-                CUIS_CLIENT *peer;
-                CUIS_WINDOW *window;
-                console_owner = child;
-                pointer_capture = pointer_hover = NULL;
-                pointer_activation_drag = pointer_control_drag = FALSE;
-                surface_capture = background_capture = NULL;
-                for (peer = clients; peer; peer = peer->next) {
-                    peer->key_head = peer->key_count = 0;
-                    button_history_policy(peer);
-                    peer->edge_count = peer->recent_count = 0;
-                    for (window = peer->windows; window; window = window->next) {
-                        window->key_head = window->key_count = 0;
-                        window->pointer_head = window->pointer_count = 0;
-                        cancel_controls(window);
-                    }
-                }
-                cuis_pointer_sync();
-                vdi_cuis_console(TRUE);
-            }
+            if (console)
+                enter_console(child);
             /* The private slot and GUI attachments are both complete.
              * Publication is the only runnable store and cannot yield. */
             result = proc_exec_handle_commit(owner,(ULONG)right);
@@ -3840,7 +3928,7 @@ static LONG attach_launch_owned(UQUAD session, UQUAD authorization, UQUAD path,
     return result;
 }
 
-LONG cuis_launch_attach(UQUAD session, UQUAD authorization, UQUAD path,
+static LONG cuis_launch_attach(UQUAD session, UQUAD authorization, UQUAD path,
                         UQUAD tail, UQUAD environment, UQUAD directory)
 {
     KSCHED_CLEANUP_SCOPE scope = {0};
@@ -3850,3 +3938,4 @@ LONG cuis_launch_attach(UQUAD session, UQUAD authorization, UQUAD path,
     ksched_cleanup_end(&scope);
     return result;
 }
+#endif

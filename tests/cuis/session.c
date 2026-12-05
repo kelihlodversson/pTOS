@@ -1,6 +1,12 @@
 /* Exercise CUIS input, ownership and allocation failures. */
 #include "emutos.h"
 #include "bdosdefs.h"
+#define CUIS_HOST_FIXTURE 1
+#define CUIS_WINDOW_IDENTIFY 34UL
+#define CUIS_WINDOW_OUTSET 37UL
+#define CUIS_WINDOW_POLICY 38UL
+#define CUIS_WINDOW_CONTENT 55UL
+#define CUIS_WINDOW_CORNER 57UL
 #include "../../aes/cuis_session.c"
 
 static MFORM displayed_pointer;
@@ -235,6 +241,12 @@ BOOL kproc_copy_from_user(void *destination, UQUAD address, ULONG size)
     }
     return TRUE;
 }
+#ifndef RECEIPT_RUNTIME_FIXTURE
+LONG kproc_copy_from_user_checked(void *destination, VADDR address, ULONG size)
+{
+    return kproc_copy_from_user(destination, address, size) ? E_OK : EIMBA;
+}
+#endif
 BOOL kproc_validate_user_range(UQUAD address, ULONG size)
 {
     stream_hook(0);

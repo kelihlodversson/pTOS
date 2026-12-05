@@ -56,6 +56,7 @@
 #include "../lib/ldso/startup.h"
 #if CONF_WITH_CUIS
 #include "bdosbind.h"
+#include "../aes/cuis.h"
 #endif
 #endif
 #include "../bios/vectors.h"
@@ -1606,6 +1607,11 @@ static void proc_go(PD *p, WORD entry_type)
 #endif
     run = (PD *)p;
 
+#if CONF_WITH_CUIS
+    /* Physical console activation is tied to first dispatch. The
+     * executable loader and runnable admission own no GUI resources. */
+    cuis_process_started(p);
+#endif
     proc_enter_user(entry_type);
 }
 

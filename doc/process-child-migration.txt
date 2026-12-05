@@ -1,6 +1,10 @@
 #907: PROCESS activation and CHILD migration
 ============================================
 
+Historical design record. The S_PROCEXEC transport and CUIS_LAUNCH_ATTACH
+selector described here have been removed. See pexecve-migration.txt for the
+current native launch ABI and cuis.txt for the descriptor receipt protocol.
+
 #907 activates the existing PROCESS transport on native MMU kernels.
 libaes uses it for launch arguments and canonical observation. CUIS binds
 an endpoint publication receipt and optional console lease to preparations

@@ -423,12 +423,18 @@ LONG cuis_receipt_test_ack(const CUIS_RECEIPT_RECORD *record) { return receipt_a
 LONG cuis_receipt_test_reclaim(const CUIS_RECEIPT_RECORD *record) { return receipt_reclaim(record); }
 #endif
 
-LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD address, UQUAD size)
+#include "cuis_process_receipt.c"
+
+LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD address, UQUAD size, UQUAD c, UQUAD d)
 {
     KSCHED_CLEANUP_SCOPE cleanup={0};
     CUIS_RECEIPT_RECORD record;
     LONG result;
-    if (session>0x7fffffffULL || action>CUIS_RECEIPT_RECLAIM || size!=sizeof(record)) return EINVAL;
+    if (action >= CUIS_RECEIPT_RESERVE_FD)
+        return process_receipt_service(session, action, address, size, c, d);
+    if (!CONF_WITH_CUIS_RECEIPT_TEST)
+        return EINVFN;
+    if (session>0x7fffffffULL || c || d || size!=sizeof(record)) return EINVAL;
     if (!address || address>0x100000000ULL-sizeof(record)) return EIMBA;
     if (address & 3) return EINVAL;
     ksched_cleanup_begin(&cleanup);

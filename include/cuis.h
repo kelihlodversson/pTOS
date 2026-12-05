@@ -26,11 +26,8 @@
 #define CUIS_STREAM_READ_ORIGIN 2UL
 #define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
-#define CUIS_WINDOW_IDENTIFY 34UL
 #define CUIS_DISPLAY_LOCK 35UL
 #define CUIS_WINDOW_REGION 36UL
-#define CUIS_WINDOW_OUTSET 37UL
-#define CUIS_WINDOW_POLICY 38UL
 #define CUIS_NOTICE_PEEK 39UL
 #define CUIS_NOTICE_PUBLISH 40UL
 #define CUIS_STACK_QUERY 41UL
@@ -43,9 +40,7 @@
 #define CUIS_SURFACE_STATUS 51UL
 #define CUIS_SURFACE_BEGIN 53UL
 #define CUIS_SURFACE_END 54UL
-#define CUIS_WINDOW_CONTENT 55UL
 #define CUIS_CONTROL_READ 56UL
-#define CUIS_WINDOW_CORNER 57UL
 #define CUIS_POINTER_STYLE 58UL
 #define CUIS_WINDOW_AT 59UL
 #define CUIS_BACKGROUND 60UL
@@ -54,13 +49,7 @@
 #define CUIS_WINDOWS_RESET 63UL
 #define CUIS_SETTING 64UL
 #define CUIS_CONTEXT 65UL
-#define CUIS_LAUNCH_ATTACH 93UL
 #define CUIS_STREAM_RECEIPT 94UL
-#define CUIS_LAUNCH_CONSOLE 1UL
-#define CUIS_LAUNCH_OBSERVE 2UL
-/* LAUNCH_ATTACH takes a PROCESS_EXEC_REQUEST address and size in the next
- * two slots when this flag is present. The final two slots must be zero. */
-#define CUIS_LAUNCH_VECTORS 4UL
 #define CUIS_KEYMAP_LOOKUP 71UL
 #define CUIS_ENTRY_PUBLISH 72UL
 #define CUIS_ENTRY_OWNER 73UL
@@ -161,4 +150,16 @@ typedef char CUIS_PEER_IDENTITY_LAYOUT[
 #define CUIS_POINTER_INSIDE 4UL
 /* Bound each session's kernel allocations independently of available RAM. */
 #define CUIS_WINDOWS_PER_SESSION 64UL
+
+/* Optional fifth argument to WINDOW_CREATE. The kernel publishes a hidden
+ * window only after copying out its public identifier to this record. */
+#define CUIS_WINDOW_ACTIVATE 1U
+typedef struct {
+    UWORD outset_right, outset_bottom;
+    UWORD content_left, content_top, content_right, content_bottom;
+    UWORD corner_width, corner_height;
+    UWORD flags, identifier;
+} __attribute__((aligned(4))) CUIS_WINDOW_FRAME;
+typedef char CUIS_WINDOW_FRAME_LAYOUT[sizeof(CUIS_WINDOW_FRAME) == 20 &&
+    offsetof(CUIS_WINDOW_FRAME, identifier) == 18 ? 1 : -1];
 #endif

@@ -1,8 +1,7 @@
-/* Native PROCESS-owned launch and observation transport. */
+/* Internal PROCESS preparation and observation fixture contracts. */
 #ifndef PROCESS_EXEC_H
 #define PROCESS_EXEC_H
 #include "process_completion.h"
-#define PROCESS_EXEC_SSYSTEM (-9)
 #define PROCESS_EXEC_PREPARE 0UL
 #define PROCESS_EXEC_COMMIT 1UL
 #define PROCESS_EXEC_SNAPSHOT 2UL

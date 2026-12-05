@@ -56,6 +56,8 @@ LONG process_files_change_admission(PD *pd);
 LONG process_files_resolve(PD *,WORD descriptor,WORD *backend,UQUAD *incarnation);
 #if CONF_WITH_FPOLL_TIME64
 UQUAD process_files_binding_generation(PD *, WORD descriptor);
+/* Kernel-owned aliases can be retired after an admitted snapshot is done. */
+void process_files_close_exact(PD *, WORD descriptor, UQUAD generation);
 /* Capture the exact binding under a live PROCESS file operation. */
 LONG process_files_poll_pin(const PROCESS_FILES *, WORD descriptor, UQUAD expected,
                             FS_FILE_REFERENCE *, WORD *bios, UQUAD *generation);

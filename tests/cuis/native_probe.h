@@ -69,6 +69,12 @@ static inline LONG probe_window_create(LONG x, LONG y, LONG width, LONG height)
 {
     return probe_call5(CUIS_WINDOW_CREATE, x, y, width, height, 0);
 }
+static inline LONG probe_window_create_active(LONG x, LONG y, LONG width, LONG height)
+{
+    CUIS_WINDOW_FRAME frame = {0};
+    frame.flags = CUIS_WINDOW_ACTIVATE;
+    return probe_call6(CUIS_WINDOW_CREATE, (QUAD)x, (QUAD)y, width, height, (uintptr_t)&frame, 0);
+}
 static inline LONG probe_window_configure(LONG handle, LONG x, LONG y, LONG width, LONG height)
 {
     return probe_call5(CUIS_WINDOW_CONFIGURE, handle, x, y, width, height);

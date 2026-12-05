@@ -8,7 +8,8 @@
 #include <mint/mintbind.h>
 #endif
 #ifdef PROCESS_DIRECTORY_TEST
-#include "../../../include/process_exec.h"
+#include "../../../include/pexecve.h"
+#include "../../../include/process_fd_abi.h"
 #endif
 
 long _stksize = 16384;
@@ -64,49 +65,28 @@ static void make_vector_environment(const char *kind)
 #ifdef PROCESS_DIRECTORY_TEST
 static int process_directory(void)
 {
-    PROCESS_EXEC_REQUEST request = {0};
+    PEXECVE_LAUNCH request = {0};
     char directory[16];
-#ifdef NATIVE_VECTOR_FIXTURE
-    char *const argv[] = { "DEMO.FMT", NULL };
-#else
-    char tail[] = {0, 0};
-#endif
-    long handle, pid, status;
-    unsigned int mode;
+    char *argv[] = { "DEMO.FMT", NULL };
+    long fd, pid, status;
+    unsigned int observed;
     sprintf(directory, "%c:\\BIN", 'A' + boot);
-    if (Ssystem(-1, PROCESS_EXEC_SSYSTEM, 0L) || Dsetdrv(boot) < 0) return 1;
-#ifdef NATIVE_VECTOR_FIXTURE
+    if (Dsetdrv(boot) < 0) return 1;
     make_vector_environment("PROCESSDIR");
-#else
-    make_environment("PROCESSDIR", 1);
-#endif
-    for (mode = 0; mode < 2; mode++) {
-        memset(&request, 0, sizeof(request));
-        request.operation = mode ? PROCESS_EXEC_PREPARE : PROCESS_EXEC_START;
-        request.path = (ULONG)(uintptr_t)"DEMO.FMT";
-#ifdef NATIVE_VECTOR_FIXTURE
-        request.flags = PROCESS_EXEC_VECTOR_ARGS;
-        request.tail = (ULONG)(uintptr_t)argv;
-        request.environment = (ULONG)(uintptr_t)envp;
-#else
-        request.tail = (ULONG)(uintptr_t)tail;
-        request.environment = (ULONG)(uintptr_t)environment;
-#endif
-        request.directory = (ULONG)(uintptr_t)directory;
-        pid = Ssystem(PROCESS_EXEC_SSYSTEM, (long)&request, sizeof(request));
-        if (mode && pid > 0) {
-            handle = pid;
-            memset(&request, 0, sizeof(request));
-            request.operation = PROCESS_EXEC_COMMIT;
-            request.handle = (ULONG)handle;
-            pid = Ssystem(PROCESS_EXEC_SSYSTEM, (long)&request, sizeof(request));
-            request.operation = PROCESS_EXEC_CLOSE;
-            if (Ssystem(PROCESS_EXEC_SSYSTEM, (long)&request, sizeof(request))) return 1;
-        }
+    request.path = (uint32_t)(uintptr_t)"DEMO.FMT";
+    request.argv = (uint32_t)(uintptr_t)argv;
+    request.envp = (uint32_t)(uintptr_t)envp;
+    request.directory = (uint32_t)(uintptr_t)directory;
+    for (observed = 0; observed < 2; observed++) {
+        fd = observed ? trap_1_w(GEMDOS_PFDOPEN) : -1;
+        if (observed && fd < 0) return 1;
+        request.process_fd = fd;
+        pid = trap_1_wwlll(GEMDOS_PEXECVE, PEXECVE_START_ATTRS,
+                           (long)&request, sizeof(request), 0);
+        if (fd >= 0 && Fclose((short)fd)) return 1;
         status = pid > 0 ? Pwaitpid((short)pid, 0, 0) : pid;
         if (pid <= 0 || (unsigned long)status != ((unsigned long)pid << 16 | 37)) {
-            printf("binfmt boot: FAIL PROCESS %s directory returned %ld, wait %ld\n",
-                   mode ? "PREPARE" : "START", pid, status);
+            printf("binfmt boot: FAIL PROCESS directory returned %ld, wait %ld\n", pid, status);
             return 1;
         }
     }

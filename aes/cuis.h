@@ -47,13 +47,13 @@ ULONG cuis_observer_test_leases(void); /* Prototype ownership diagnostics only. 
 #endif
 LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD modifiers);
 void cuis_process_exit(PD *owner);
+void cuis_process_started(PD *owner);
 LONG cuis_endpoint_fd(UQUAD session, UQUAD action);
 void cuis_thread_exit(ULONG tid);
 #if CONF_WITH_EXEC_REPLACE
 void cuis_exec_rekey(PD *old, PD *new); /* Pexec(200) commit */
 #endif
-LONG cuis_launch_attach(UQUAD session, UQUAD authorization, UQUAD path, UQUAD tail, UQUAD environment, UQUAD directory);
-LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD address, UQUAD bytes);
+LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD address, UQUAD bytes, UQUAD packet, UQUAD packet_bytes);
 #if CONF_WITH_X86_64_MEMTEST
 ULONG cuis_session_count(void);
 BOOL cuis_update_active(void);

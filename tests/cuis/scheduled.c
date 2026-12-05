@@ -68,8 +68,7 @@ int main(int argc, char **argv, char **envp)
         CHECK(packet.endpoint == peer && packet.word[0] == i && packet.word[1] == 2 && packet.word[2] == 3 && packet.word[3] == 4);
         if (first) CHECK(probe_packet_write(peer,session,i,2,3,4) == sizeof(packet));
     }
-    window = probe_window_create(0,0,10,10); CHECK(window >= 0);
-    CHECK(probe_call6(CUIS_WINDOW_POLICY,window,1,0,0,0,0) == E_OK);
+    window = probe_window_create_active(0,0,10,10); CHECK(window >= 0);
     if (first) {
         CHECK(probe_window_show(window) == E_OK);
         CHECK(probe_packet_write(peer,session,65,0,0,0) == sizeof(packet));

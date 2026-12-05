@@ -53,6 +53,18 @@ LONG process_files_close(PD *owner, WORD fd, BOOL dispose, FS_CLOSE_REPORT *repo
 KTHREAD *ksched_exit_thread(PD *owner) { return (KTHREAD *)owner; }
 ULONG kthread_tid(const KTHREAD *thread) { return thread ? 1 : 0; }
 
+/* This fixture models only the GUI endpoint provider. The process descriptor
+ * provider and typed launch are exercised by the native fork fixture. */
+LONG xpfdopen(void) { return EINVFN; }
+LONG process_fd_pin(WORD fd, PROCESS_FD_BINDING *binding)
+{ (void)fd; (void)binding; return EINVFN; }
+void process_fd_unpin(PROCESS_FD_BINDING *binding)
+{ if (binding->file.owned) __builtin_abort(); }
+PROCESS_OBSERVER *process_fd_observer(const PROCESS_FD_BINDING *binding)
+{ if (binding->file.owned) __builtin_abort(); return NULL; }
+void process_fd_close_exact(PD *owner, const PROCESS_FD_BINDING *binding)
+{ (void)owner; if (binding->generation) __builtin_abort(); }
+
 LONG kproc_user_copy_begin(KPROC_USER_COPY *copy, VADDR address, ULONG bytes, BOOL write)
 {
     if (!address || !write) return EIMBA;
@@ -109,3 +121,6 @@ static LONG read_ready_events(LONG session, ULONG events, ULONG minimum)
     request.minimum = minimum;
     return read_cuis_event(session,&request,&record);
 }
+#define CUIS_LAUNCH_CONSOLE 1UL
+#define CUIS_LAUNCH_OBSERVE 2UL
+#define CUIS_LAUNCH_VECTORS 4UL

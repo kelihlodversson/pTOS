@@ -2,7 +2,7 @@
 #include <gem.h>
 #include "../elf_client.h"
 #include <unistd.h>
-#include "process_exec.h"
+#include "pexecve.h"
 #include "gem_argv.h"
 #include "gem_process.h"
 static int failure(unsigned line)
@@ -47,16 +47,16 @@ static int32_t set_directory(const char *path)
 static int32_t launch_with_directory(const char *path, const char *directory,
                                      char *const argv[], char *const envp[])
 {
-    PROCESS_EXEC_REQUEST request = { 0 };
-    register uint64_t ax __asm__("rax") = (1ULL << 32) | 0x154;
-    request.operation = PROCESS_EXEC_START;
-    request.flags = PROCESS_EXEC_VECTOR_ARGS;
+    PEXECVE_LAUNCH request = { 0 };
+    register uint64_t ax __asm__("rax") = (1ULL << 32) | GEMDOS_PEXECVE;
+    register uint64_t zero __asm__("r10") = 0;
     request.path = (uintptr_t)path;
     request.directory = (uintptr_t)directory;
-    request.tail = (uintptr_t)argv;
-    request.environment = (uintptr_t)envp;
-    __asm__ volatile ("syscall" : "+a"(ax) : "D"((uint64_t)(int64_t)PROCESS_EXEC_SSYSTEM),
-                      "S"((uintptr_t)&request), "d"(sizeof(request))
+    request.argv = (uintptr_t)argv;
+    request.envp = (uintptr_t)envp;
+    request.process_fd = -1;
+    __asm__ volatile ("syscall" : "+a"(ax) : "D"((uint64_t)PEXECVE_START_ATTRS),
+                      "S"((uintptr_t)&request), "d"(sizeof(request)), "r"(zero)
                       : "rcx","r11","memory","cc");
     return (int32_t)ax;
 }

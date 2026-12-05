@@ -205,6 +205,7 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
     LONG native, identifier;
     WORD wbox = 1, hbox = 1, width = 640, height = 400;
     WM_FRAME_INSETS insets;
+    CUIS_WINDOW_FRAME frame = {0};
     WORD top[NUM_ELEM], bottom[NUM_ELEM];
     LONG value;
     if (((UWORD)kind & ~(NAME|INFO|CLOSER|FULLER|MOVER|SIZER|ARROW_GADGETS|VSLIDE|HSLIDE)) || aes_application_session(global) < 0) return -1;
@@ -224,15 +225,18 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
     for (i = 0; i < GEM_WINDOW_LIMIT && retained->entries[i].id; i++) ;
     /* GEM starts closed with zero current/previous geometry. CUIS requires
      * positive extents even for hidden metadata, so use an invisible placeholder. */
-    native = cuis_call6(CUIS_WINDOW_CREATE, 0, 0, 1, 1, 0, 0);
+    frame.outset_right = frame.outset_bottom = 2;
+    frame.content_left = insets.left; frame.content_top = insets.top;
+    frame.content_right = insets.right; frame.content_bottom = insets.bottom;
+    if (kind & SIZER) {
+        frame.corner_width = wbox+2*ADJ3DSTD;
+        frame.corner_height = hbox+2*ADJ3DSTD;
+    }
+    frame.flags = CUIS_WINDOW_ACTIVATE;
+    native = cuis_call6(CUIS_WINDOW_CREATE, 0, 0, 1, 1, (uintptr_t)&frame, 0);
     if (native < 0) return -1;
-    identifier = cuis_call6(CUIS_WINDOW_IDENTIFY, native, 0, 0, 0, 0, 0);
-    if (identifier <= 0 || identifier > 32767 ||
-        cuis_call6(CUIS_WINDOW_OUTSET, native, 2, 2, 0, 0, 0) != E_OK ||
-        cuis_call6(CUIS_WINDOW_POLICY, native, 1, 0, 0, 0, 0) != E_OK ||
-        cuis_call6(CUIS_WINDOW_CONTENT,native,insets.left,insets.top,insets.right,insets.bottom,0) != E_OK ||
-        cuis_call6(CUIS_WINDOW_CORNER,native,(kind & SIZER) ? wbox+2*ADJ3DSTD : 0,
-                   (kind & SIZER) ? hbox+2*ADJ3DSTD : 0,0,0,0) != E_OK) {
+    identifier = frame.identifier;
+    if (identifier <= 0 || identifier > 32767) {
         (void)cuis_call6(CUIS_WINDOW_DESTROY, native, 0, 0, 0, 0, 0);
         return -1;
     }

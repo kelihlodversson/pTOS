@@ -22,6 +22,9 @@ struct kproc_file_snapshot {
     UQUAD number,ticket,epoch,execution,target_epoch,target_before;
     UWORD policy;
     BOOL prepared,sealed,committed,preparing,cancelled;
+#if CONF_WITH_FPOLL_TIME64
+    UQUAD pending_close[NUMHANDLES];
+#endif
     PROCESS_FILE_BINDING binding[NUMHANDLES];
     FS_FILE_REFERENCE references[NUMHANDLES];
 };
@@ -201,6 +204,22 @@ UQUAD process_files_binding_generation(PD *pd, WORD descriptor)
     const PROCESS_FILE_BINDING *binding;
 
     return live_binding(kproc_files(pd), descriptor, &binding) ? 0 : binding->generation;
+}
+
+void process_files_close_exact(PD *pd, WORD descriptor, UQUAD generation)
+{
+    PROCESS_FILES *table = kproc_files(pd);
+    const PROCESS_FILE_BINDING *binding;
+    FS_CLOSE_REPORT report;
+
+    if (descriptor < NUMSTD || !generation || live_binding(table, descriptor, &binding) ||
+        binding->generation != generation)
+        return;
+    if (table->preparation) {
+        table->preparation->pending_close[descriptor] = generation;
+        return;
+    }
+    (void)process_files_close(pd, descriptor, TRUE, &report);
 }
 
 LONG process_files_poll_pin(const PROCESS_FILES *table, WORD descriptor, UQUAD expected,
@@ -749,6 +768,14 @@ void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **handle)
         else panic("descriptor snapshot admission replaced");
     }
     if (snapshot->table->preparation==snapshot) snapshot->table->preparation=NULL;
+#if CONF_WITH_FPOLL_TIME64
+    for (i=NUMSTD;i<NUMHANDLES;i++)
+        if (snapshot->pending_close[i]) {
+            PD *owner = kproc_live_pd(snapshot->source);
+            if (owner)
+                process_files_close_exact(owner, i, snapshot->pending_close[i]);
+        }
+#endif
     for (i=0;i<NUMHANDLES;i++) if (snapshot->references[i].owned) {
         FS_CLOSE_REPORT report;
         fs_reference_close(&snapshot->references[i],TRUE,&report);

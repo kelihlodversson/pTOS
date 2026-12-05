@@ -67,7 +67,7 @@
 #include "../../../aes/cuis_receipt_test.h"
 #include "../../../aes/cuis_input.h"
 #endif
-#if CONF_WITH_PROCESS_EXEC_DISPATCH
+#if CONF_WITH_SSYSTEM
 #include "../../../bdos/ssystem.h"
 #endif
 #if CONF_WITH_MULTITHREADING
@@ -2973,18 +2973,9 @@ static void test_native_exec_request(KPROC *owner)
         CHECK(kproc_copy_from_user_checked(&byte,data+PAGE,1)==E_OK && !byte,
               "lazy backing failure leaves a valid retryable user range");
     }
-#if CONF_WITH_PROCESS_EXEC_DISPATCH
-#if CONF_WITH_PROCESS_EXEC
-    CHECK(xssystem(S_INQUIRE,S_PROCEXEC,0)==E_OK,
-          "production PROCESS dispatch is advertised");
-#else
-    CHECK(xssystem(S_INQUIRE,S_PROCEXEC,0)==EINVFN,
-          "test-only PROCESS dispatch is never advertised");
-#endif
-    CHECK(xssystem(S_PROCEXEC,(long)0x100001000ULL,72)==EIMBA &&
-          xssystem(S_PROCEXEC,0x1000,(long)0x100000048ULL)==EINVAL &&
-          xssystem(S_PROCEXEC,0x1000,-1L)==EINVAL,
-          "LP64 Ssystem preserves high pointer and length bits before validation");
+#if CONF_WITH_SSYSTEM
+    CHECK(xssystem(S_INQUIRE,-9,0)==EINVFN && xssystem(-9,0,0)==EINVFN,
+          "retired Ssystem process selector is neither discoverable nor callable");
 #endif
 
     CHECK((LONG)data>0,"map actual user PROCESS request and arguments");

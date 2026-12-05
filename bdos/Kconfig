@@ -188,27 +188,6 @@ config CONF_WITH_SHARED_VM_PEXEC
       Retired selector for the former in-kernel shared-VM Pexec.
       OrthoTOS uses explicit-entry Pclone on m68k MMU kernels.
 
-config CONF_WITH_PROCESS_EXEC
-    bool
-    depends on CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING && CONF_WITH_SSYSTEM
-    default y if !CONF_WITH_PROCESS_EXEC_TEST
-    help
-      PROCESS-owned launch and observation with S_PROCEXEC discovery. This
-      service is available to native PROCESSes without a GUI registration.
-
-config CONF_WITH_PROCESS_EXEC_DISPATCH
-    bool
-    default y if CONF_WITH_PROCESS_EXEC || CONF_WITH_PROCESS_EXEC_TEST
-
-config CONF_WITH_PROCESS_EXEC_TEST
-    bool "TEST ONLY: suppress PROCESS transport discovery"
-    depends on CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING && CONF_WITH_SSYSTEM
-    default n
-    help
-      Keep the PROCESS transport callable while S_INQUIRE reports EINVFN.
-      This exercises the dispatch and discovery boundary in validation builds.
-
-
 config CONF_WITH_FORK_RETURN_TEST
     bool "Native saved syscall-return probe (test only)"
     depends on CONF_WITH_MULTITHREADING

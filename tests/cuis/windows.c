@@ -21,7 +21,8 @@ static int window_checks(void)
     fail_allocation = TRUE;
     CHECK(cuis_window_service(CUIS_WINDOW_CREATE, 0, 0, 1, 1, 0) == ENSMEM);
     fail_allocation = FALSE;
-    first_window = cuis_window_service(CUIS_WINDOW_CREATE, ~0ULL, -2LL, 30, 40, ~0ULL);
+    CHECK(cuis_window_service(CUIS_WINDOW_CREATE, 0, 0, 1, 1, ~0ULL) == EINVAL);
+    first_window = cuis_window_service(CUIS_WINDOW_CREATE, ~0ULL, -2LL, 30, 40, 0);
     CHECK(first_window == 0 && cuis_window_count() == 1);
     CHECK(cuis_window_service(CUIS_WINDOW_IDENTIFY, first_window, ~0ULL, 0, 0, 0) == 1);
     CHECK(cuis_window_service(CUIS_WINDOW_IDENTIFY, 0x100000000ULL, 0, 0, 0, 0) == EINVAL);

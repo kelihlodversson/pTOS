@@ -1893,9 +1893,6 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(filter y,$(CONF_WITH_FPIPE)),-DTEST_WITH_FPIPE) \
               $(if $(filter y,$(CONF_WITH_SIGNALS)),-DTEST_WITH_SIGNALS) \
               $(if $(filter y,$(CONF_WITH_XFS_TEST)),-DTEST_WITH_XFS_TEST) \
-              $(if $(filter y,$(CONF_WITH_PROCESS_EXEC)),-DTEST_WITH_PROCESS_EXEC) \
-              $(if $(filter y,$(CONF_WITH_PROCESS_EXEC_TEST)),-DTEST_WITH_PROCESS_EXEC_TEST) \
-              $(if $(filter y,$(CONF_WITH_PROCESS_EXEC_DISPATCH)),-DTEST_WITH_PROCESS_EXEC_DISPATCH) \
               $(if $(filter y,$(CONF_WITH_CUIS)),-DTEST_WITH_CUIS) \
               $(if $(filter y,$(CONF_WITH_CUIS_WAIT_TEST)),-DTEST_WITH_CUIS_WAIT_TEST) \
               $(if $(filter y,$(CONF_WITH_MMAP)),-DTEST_WITH_MMAP) \
@@ -2417,7 +2414,7 @@ TEST_GLOBAL_BUILD += FIRST.TOS
 endif
 endif
 
-ifdef CONF_WITH_PROCESS_EXEC_DISPATCH
+ifdef CONF_WITH_FPOLL_TIME64
 obj/process_transport_child.o: tests/process_transport/child.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 PROCXIT.TOS: $(TEST_STARTUP) obj/process_transport_child.o $(LIBCMINI_LIB)

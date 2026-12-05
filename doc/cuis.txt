@@ -2767,38 +2767,31 @@ AES_SHELL remains unadvertised until its ordinary mode-1/chain semantics are
 implemented. No console, accessory, ARGV, chain/default-shell, shutdown or
 resolution-change support is implied by this slice.
 
-Observed launches bind a PROCESS right and 64-bit PROCESS identity to an
-endpoint receipt before runnable publication. The receipt keeps this right
-through publisher THREAD cancellation. libaes reads the full canonical
-PROCESS snapshot, selects the smallest terminal ordinal, and builds CH_EXIT.
-Normal exit retains its full status word. A crash uses signal << 8.
-For 16-byte GEM message reads, libaes delivers CH_EXIT only when the
-consuming stream read authenticates the exact self-publication. Raw native
-stream transfers remain opaque, and reading CH_EXIT leaves public wait and
-reaping to the launching parent.
+Before loading a child, libaes authorizes the endpoint and reserves stream
+capacity and a vacant process descriptor. Pexecve(101) binds the descriptor
+to the canonical PROCESS before runnable publication. The endpoint holds a
+pin on the description through launcher THREAD cancellation and child reaping.
+libaes reads the earliest completed PROCESS and builds CH_EXIT. Normal exit
+retains its full status word. A crash uses signal << 8. The consuming 16-byte
+GEM stream read authenticates the self-publication. Raw native stream bytes
+remain opaque. The launching parent independently owns public wait and reaping.
 
-CUIS_STREAM_RECEIPT (94) accepts the source endpoint, operation, aligned
-address of a 64-byte CUIS_RECEIPT_RECORD and its size. The record uses native
-byte order and 4-byte alignment. Its operation field and endpoint high words
-are reserved and equal zero. The endpoint low words match their endpoint IDs.
-The layout and operation constants are in include/cuis_receipt.h. QUERY reads a non-consuming snapshot
-of a slot. PREPARE snapshots the immutable bytes. COMMIT appends bytes and
-sender provenance while recording publication in the same critical section.
-ACK and RECLAIM finish cleanup, with RECLAIM gated by retirement of the exact
-PROCESS right and transient observation leases. A sibling can recover any
-step, and a stale generation cannot publish after slot reuse.
+CUIS_STREAM_RECEIPT (94) uses the source endpoint and an operation.
+RESERVE_FD takes observe and console policy bits and returns the vacant fd.
+FINISH_LAUNCH closes the original descriptor alias, leaving a successful
+observation pinned by the endpoint. Thread cleanup performs the same finish
+for a launcher that cannot return to userspace. NEXT_COMPLETION snapshots the
+earliest canonical completion into a 48-byte CUIS_PROCESS_RECEIPT with native
+byte order and four-byte alignment. PUBLISH_COMPLETION checks the exact slot
+and generation against the earliest completion, appends the libaes bytes and
+sender provenance, and consumes the receipt in one critical section. A stale
+generation, rejected copy or full stream leaves publication retryable. The
+record and operations are defined in include/cuis_process_receipt.h.
 
-Session retirement closes the session's rights while the PROCESS is live.
-PROCESS teardown uses its own right finalizer. Public PROCESS completion
-remains independently available to Pwaitpid and survives GUI cleanup.
-For CUIS_READY_CHILD with a zero PROCESS right count, CUIS_FD_ARM imports
-operation-local canonical observer leases from the endpoint's BOUND and
-PREPARED receipts. It also wakes for a new binding, pending
-publication cleanup or a closed right found during import. While an implicit
-wait holds a receipt import fence, a PROCESS CLOSE by its owner wakes the
-wait to release the fence and rescan receipts. An unrelated right closed by
-the same PROCESS may cause a rescan. Explicit wait arrays keep their
-independent leases and continue to wait for completion or abandonment.
+CUIS_READY_CHILD reports terminal descriptions pinned by the endpoint. It
+also has a diagnostic explicit-observer path for native wait tests. Endpoint
+retirement releases pinned descriptions. PROCESS completion still remains
+independently available to Pwaitpid.
 
 CUIS_READY_CHILD is an endpoint readiness source alongside
 stream/notice/input/timer readiness. It wakes MU_MESAG immediately, including
@@ -2848,14 +2841,11 @@ options and SHW_SINGLE remain unsupported. AES_SHELL remains unadvertised
 until the complete launch/default-shell semantics are in place. Existing
 ordinary AES4 launches and SHW_PARALLEL keep their behavior.
 
-libaes implements SHW_CHAIN with Ssystem(S_PROCEXEC) and
-PROCESS_EXEC_DEFER. The caller must run in a managed native group.
-The generic loader prepares the private image, inherited resources and
-optional working directory before the scheduler replaces the previous
-successor. The operation closes its temporary PROCESS-owned right before
-return and supplies no observer or PID to the library. E_OK maps to the
-standard successful GEM result. PROCESS_EXEC_CANCEL_DEFERRED cancels only
-the caller's pending successor and is idempotent.
+libaes implements SHW_CHAIN with Pexecve(300). The caller must run in a
+managed native group. The generic loader prepares the private image,
+inherited resources and optional working directory before the scheduler
+replaces the previous successor. E_OK maps to the standard successful GEM
+result. Pexecve(301) cancels the caller's pending successor and is idempotent.
 
 The native scheduler owns at most one dormant successor per requesting
 process. It uses an ordinary bounded task slot/kernel stack; preparation
@@ -2954,16 +2944,14 @@ registration and delivers the existing single full-word-status CH_EXIT on
 normal/fault exit. Tails still use the ordinary 0..126-byte convention; ARGV,
 accessory and mode-1 text execution are not implied.
 
-CUIS_LAUNCH_ATTACH (93) takes the default endpoint and five scalar arguments.
-The second argument
-selects an optional console lease (bit 0) and/or an observation receipt
-(bit 1). A second console, foreign
-drawing ownership or modal mouse/keyboard capture rejects a console launch
-with EAGAIN and leaves no child reservation. The launcher's own update
-nesting remains balanced. CUIS calls the same PROCESS prepare used by
-S_PROCEXEC, revalidates the endpoint, installs requested resources and
-commits the prepared PROCESS. The commit makes the child runnable. Failed
-prepare releases tentative resources without entering text mode.
+libaes reserves a console lease on the same generic process description used
+for `Pexecve(101)`. A second console, foreign drawing ownership or modal
+mouse/keyboard capture rejects the reservation with EAGAIN. The launcher's
+own update nesting remains balanced. The process descriptor binds at launch
+publication and CUIS enters text mode at the child's first dispatch before
+executing user code. A failed load releases the vacant descriptor and its
+lease without entering text mode. This GUI lease remains transitional pending
+terminal association and device redirection work.
 
 The full-screen lease belongs to the child process, independently of the
 launcher's session and of the child's optional AES registration. Native VDI
@@ -3375,11 +3363,11 @@ and inherited directory references; a previous deferred successor survives.
 Console failure also releases its tentative lease and child observation.
 
 The native launch inputs stay independent of GEM flags and SHELW layout.
-Unobserved graphical SW_DEFDIR uses PROCESS_EXEC_START. Observed launches
-and console launches use CUIS_LAUNCH_ATTACH for the pre-publication
-attachments. A nonzero directory address needs a nonempty terminated path.
-The shared PROCESS request copier snapshots the path before loader I/O.
-Deferred directory selection uses the directory field of PROCESS_EXEC_DEFER.
+Pexecve(101) carries the same typed launch inputs for graphical and console
+children. Observed and console launches reserve an optional process
+description first. A supplied directory must be a nonempty terminated path.
+The generic loader snapshots the path before loader I/O. Pexecve(300) uses
+the same directory field for deferred successors.
 
 Host regressions exercise flag isolation, absolute/drive-relative directory
 resolution, caller drive/path isolation, directory-reference replacement,
