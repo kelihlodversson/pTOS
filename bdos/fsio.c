@@ -662,6 +662,7 @@ static long user_file_io(WORD h, long len, void *buf, BOOL write)
         ksched_cleanup_end(&cleanup);
 #endif
         DISK_RETHROW(disk);
+        if (copy.backing_failed) kproc_user_backing_fault(rc);
         return rc;
     }
 #endif

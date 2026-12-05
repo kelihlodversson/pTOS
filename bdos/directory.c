@@ -122,7 +122,10 @@ long directory_legacy_query(WORD fn, const void *frame)
     LONG rc;
 
     rc = prepare_output(&out,ARG_L(1,1),dfree ? sizeof(result.counts) : sizeof(result.path));
-    if (rc) return rc;
+    if (rc) {
+        if (out.copy.backing_failed) kproc_user_backing_fault(rc);
+        return rc;
+    }
     rc = DISK_CALL_ERROR(dfree ? xgetfree(result.counts,drive) : xgetdir(result.path,drive),&disk);
     if (rc >= 0 &&
         !write_output(&out,&result,dfree ? sizeof(result.counts) : strlen(result.path) + 1))

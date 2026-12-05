@@ -540,6 +540,12 @@ typedef struct kproc_user_copy {
 #endif
 } KPROC_USER_COPY;
 LONG kproc_user_copy_begin(KPROC_USER_COPY *,VADDR,ULONG,BOOL);
+/* Preserve the ordinary fault policy after unwinding a failed backing attempt. */
+void kproc_user_backing_fault(LONG error);
+#if CONF_WITH_MMAP
+/* Check logical buffer rights without faulting in any pages. */
+BOOL kproc_user_buffer_allowed(VADDR address, ULONG size, BOOL write);
+#endif
 BOOL kproc_user_copy_read(KPROC_USER_COPY *,void *);
 BOOL kproc_user_copy_write(KPROC_USER_COPY *,const void *);
 /* Transfer a resident subrange of a checked lease without yielding. */

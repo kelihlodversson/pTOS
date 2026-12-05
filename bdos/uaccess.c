@@ -19,8 +19,8 @@
  * wrap, and it lies within the 32-bit address space of the x32 ABI.  The
  * supervisor-only mappings the kernel keeps in every address space (the
  * system variables, kernel data) have no user bit and so fail it.
- * With mmap, the file transfers and fixed-size directory queries check
- * address and length here and take a user-copy lease before faulting pages.
+ * With mmap, file transfers and fixed-size directory queries check logical
+ * access here and take a user-copy lease before faulting any pages.
  *
  * Without per-process address spaces (CONF_WITH_USER_ASPACE off) there is no
  * mapping to check against, and the checks reduce to null pointers and bad
@@ -357,6 +357,8 @@ long bdos_check_user_args(const long *pw)
             ULONG address;
 
             rc = buf_address(pw[u->arg],len,&address);
+            if (!rc && len && !kproc_user_buffer_allowed(address, len, u->dir & UD_W))
+                rc = EIMBA;
 #else
             rc = buf_ok(pw[u->arg],len,u->dir & UD_W);
 #endif
