@@ -74,6 +74,10 @@ static int default_colour_checks(AESGLOBAL *global)
     colour_sync_error = 0;
     CHECK(wind_set(0,WF_DCOLOR,W_NAME,-1,0x1175,0) == 1);
     CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1172 && bottom == 0x1175);
+    colour_lock_open = TRUE;
+    CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1172 && bottom == 0x1175);
+    CHECK(!wind_set(0,WF_DCOLOR,W_NAME,0x1101,0x1102,0) && colour_lock_open);
+    colour_lock_open = FALSE;
     /* Simulate a torn latest generation and verify recovery from its peer. */
     slot = colour_file[0].size ? 0 : 1;
     if (colour_file[1].size && colour_file[1].data[7] > colour_file[slot].data[7]) slot = 1;

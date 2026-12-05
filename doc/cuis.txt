@@ -2473,6 +2473,7 @@ On native FAT, libaes stores the live defaults in AESET0.DAT and AESET1.DAT
 at the root of the boot drive. AESET.LCK is a zero-length share file.
 Libaes opens it with MiNT deny-write for a snapshot and deny-read/write
 for an update. The descriptor closes on fork, exec or PROCESS exit.
+Readers can still use a validated generation if a writer holds the share.
 The settings path is independent of the application's current directory
 and default drive. It works before the desktop starts and remains separate
 from the desktop's EMUDESK.INF.

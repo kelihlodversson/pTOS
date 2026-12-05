@@ -134,13 +134,14 @@ static LONG settings_lock(LONG drive, BOOL write)
     for (tries = 0; tries < SETTINGS_TRIES; tries++) {
         fd = gemdos(0x3d, (uintptr_t)path, mode, 0);
         if (fd >= 0) {
+            LONG flags = gemdos(0x104, fd, 0, F_GETFD);
             /* A provider can implement classic Fopen by ignoring its
              * high bits. A lock needs the native sharing/open policy. */
-            if (gemdos(0x104, fd, 0, F_GETFD) == FD_PRIVATE) return fd;
+            if (flags == FD_PRIVATE) return fd;
             (void)gemdos(0x3e, fd, 0, 0);
-            return EINVFN;
+            return flags < 0 ? flags : EINVFN;
         }
-        if (fd != EACCDN || aes_process_call(0xff) != E_OK) return fd;
+        if (fd != EACCDN || !write || aes_process_call(0xff) != E_OK) return fd;
     }
     return EACCDN;
 }
@@ -198,9 +199,10 @@ LONG aes_window_defaults_load(AES_WINDOW_COLOURS *colours)
     if (fallback < 0 && fallback != EFILNF) return fallback;
     if (drive >= 0) {
         lock = settings_lock(drive, FALSE);
-        /* Before the first writer, the lock can be absent, including on
-         * media seeded with a read-only palette. Records are self-validating. */
-        result = lock >= 0 || lock == EFILNF || lock == EINVFN ? newest_record(drive, &record, &slot) : lock;
+        /* Self-validating records also allow readers to use a complete
+         * generation while a writer holds the share or the share is absent. */
+        result = lock >= 0 || lock == EFILNF || lock == EINVFN || lock == EACCDN ?
+            newest_record(drive, &record, &slot) : lock;
         if (lock >= 0) {
             closed = gemdos(0x3e, lock, 0, 0);
             if (!result) result = closed;
