@@ -18,7 +18,6 @@ typedef struct {
 static FILESYS volume_filesys;
 static struct ptos_xfs_mount volume_mount;
 static VOLUMEFS_REGISTRATION *registered_mounts;
-static UWORD last_volume = BLKDEVNUM;
 
 const struct ptos_xfs_mount *volumefs_mount(void)
 {
@@ -93,6 +92,7 @@ LONG volumefs_register_mount(VOLUMEFS_REGISTRATION *entry,
                             const struct ptos_xfs_mount *mount, WORD device)
 {
     char raw[VOLUMEFS_NAME_BYTES - 2] = "";
+    UWORD last_volume = registered_mounts ? registered_mounts->id : BLKDEVNUM;
     LONG rc;
 
     if (!entry || !mount || !mount->driver) return EINVAL;
@@ -106,7 +106,7 @@ LONG volumefs_register_mount(VOLUMEFS_REGISTRATION *entry,
     xfs_register_sync_driver(mount->driver);
     entry->mount = mount;
     entry->device = device;
-    entry->id = ++last_volume;
+    entry->id = last_volume + 1;
     entry->next = registered_mounts;
     registered_mounts = entry;
     return E_OK;
@@ -334,7 +334,7 @@ static long _cdecl volume_free(fcookie *dir, long *geometry)
     return E_OK;
 }
 
-static FILESYS volume_filesys = {
+static const FILESYS volume_filesys_template = {
     .root = volume_root, .lookup = volume_lookup, .getdev = volume_getdev, .getxattr = volume_stat,
     .opendir = volume_opendir, .readdir = volume_readdir, .rewinddir = volume_rewind,
     .closedir = volume_closedir, .dfree = volume_free
@@ -348,5 +348,6 @@ static const struct ptos_xfs_extensions volume_extensions = {
 void volumefs_init(void)
 {
     if (drvbits & (1UL << VOLUMEFS_DRIVE)) return;
+    volume_filesys = volume_filesys_template;
     (void)ptos_xfs_mount_drive(VOLUMEFS_DRIVE,&volume_mount,&volume_filesys,&volume_extensions);
 }

@@ -33,11 +33,8 @@ typedef struct ram_node {
 static FILESYS ram_filesys;
 static struct ptos_xfs_mount ram_mount;
 static VOLUMEFS_REGISTRATION ram_volume;
-static RAM_NODE ram_root_node = {
-    .id = 1, .refs = 1, .mode = XFS_IFDIR | 0777,
-    .attr = FA_SUBDIR, .linked = TRUE
-};
-static ULONG next_id = 2, nodes, allocated_bytes;
+static RAM_NODE ram_root_node;
+static ULONG next_id, nodes, allocated_bytes;
 
 /* XFS enters these resident callbacks cooperatively. Changes to the tree,
  * open list and file bytes complete without a scheduler or disk callback. */
@@ -391,14 +388,14 @@ static long _cdecl ram_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG b
     return EINVFN;
 }
 
-static DEVDRV ram_device = {
+static const DEVDRV ram_device = {
     .open = ram_open, .close = ram_close, .read = ram_read, .write = ram_write,
     .lseek = ram_seek, .datime = ram_datime
 };
 
 static DEVDRV * _cdecl ram_getdev(fcookie *file, long *error)
 {
-    if (!is_directory(ram_node(file))) return &ram_device;
+    if (!is_directory(ram_node(file))) return (DEVDRV *)&ram_device;
     *error = EACCDN;
     return NULL;
 }
@@ -493,7 +490,7 @@ static long _cdecl ram_readlabel(fcookie *cookie, char *name, int size)
     return strlcpy(name,"ram",size) < (size_t)size ? E_OK : ERANGE;
 }
 
-static FILESYS ram_filesys = {
+static const FILESYS ram_filesys_template = {
     .root = ram_root, .lookup = ram_lookup, .creat = ram_create, .getdev = ram_getdev,
     .getxattr = ram_stat, .chattr = ram_chattr, .mkdir = ram_mkdir, .rmdir = ram_rmdir,
     .remove = ram_remove, .rename = ram_rename, .opendir = ram_opendir, .readdir = ram_readdir,
@@ -510,6 +507,13 @@ static const struct ptos_xfs_extensions ram_extensions = {
 
 void ram_xfs_init(void)
 {
+    if (ram_mount.driver) return;
+    ram_filesys = ram_filesys_template;
+    ram_root_node = (RAM_NODE){
+        .id = 1, .refs = 1, .mode = XFS_IFDIR | 0777,
+        .attr = FA_SUBDIR, .linked = TRUE
+    };
+    next_id = 2;
     ram_timestamp(&ram_root_node);
     if (ptos_xfs_prepare_mount(&ram_mount,&ram_filesys,&ram_extensions) == E_OK)
         (void)volumefs_register_mount(&ram_volume,&ram_mount,VOLUMEFS_DRIVE);

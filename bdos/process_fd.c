@@ -73,7 +73,7 @@ static long _cdecl process_fd_ioctl(FILEPTR *file, UWORD command, void *buffer, 
     return E_OK;
 }
 
-static DEVDRV process_device = {
+static const DEVDRV process_device = {
     .read = process_fd_read,
     .close = process_fd_close
 };
@@ -99,7 +99,7 @@ LONG xpfdopen(void)
     memset(file, 0, sizeof(*file));
     file->description.fp.links = 1;
     file->description.fp.flags = RO_MODE;
-    file->description.fp.dev = &process_device;
+    file->description.fp.dev = (DEVDRV *)&process_device;
     file->description.extensions = &process_extensions;
     fd = xfs_publish_private_device_flags(&file->description, GEMDOS_FD_CLOEXEC | GEMDOS_FD_CLOFORK);
     if (fd < 0)
