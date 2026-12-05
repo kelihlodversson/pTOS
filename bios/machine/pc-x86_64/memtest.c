@@ -6463,7 +6463,7 @@ static void test_ring3(void)
         snap(&s);
         {
             ULONG windows = cuis_window_count();
-            result = Pexec(PE_LOADGO, "C:\\GEMFOC.TOS", "", NULL);
+            result = Pexec(PE_LOADGO, "C:\\GEMFOC.TOS", "\1s", NULL);
             if (result) kcprintf("GEM focus fixture returned %ld\n", (long)result);
             CHECK(result == 0, "standard GEM redraw messages, stacking and isolated owner queries");
             CHECK(cuis_window_count() == windows && !cuis_focus_active(), "GEM message windows and focus reclaimed");

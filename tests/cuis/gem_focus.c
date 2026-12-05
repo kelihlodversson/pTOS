@@ -1,6 +1,7 @@
 #include "../x32_probe/exec.h"
 /* Standard GEM messages and globally visible stack metadata in isolated apps. */
 #include <gem.h>
+#include "gemerror.h"
 #include "portab.h"
 #include "../elf_client.h"
 #include <unistd.h>
@@ -59,7 +60,7 @@ static int pointer_checks(AESGLOBAL *global)
     VERIFY(wind_delete(id) == 1);
     return 0;
 }
-int main(int argc, char **argv, char **envp)
+static int focus_checks(int argc, BOOL settings)
 {
     short id, peer, a, b, message[8] = { 0 }, top, owner, below, spare;
     AESGLOBAL global = { 0 };
@@ -69,7 +70,6 @@ int main(int argc, char **argv, char **envp)
     BOOL graphics;
     LONG child, status;
     char tail[3] = { 1, 'c', 0 };
-    (void)argv; (void)envp;
     VERIFY(wind_find(0,0) == -1 && mt_wind_find(0,0,NULL) == -1);
     id = appl_init(); VERIFY(id > 0);
     global.ap_3resv = aes_global.ap_3resv;
@@ -88,12 +88,16 @@ int main(int argc, char **argv, char **envp)
     if (argc > 1) {
         short parent = appl_find("GEMFOC");
         VERIFY(parent > 0 && parent != id);
-        gadget = W_NAME;
-        VERIFY(wind_get(-1,WF_DCOLOR,&gadget,&colour,&bottom,&spare_colour) == 1 && colour == 0x1172 && bottom == 0x1174);
+        if (settings) {
+            gadget = W_NAME;
+            VERIFY(wind_get(-1,WF_DCOLOR,&gadget,&colour,&bottom,&spare_colour) == 1 && colour == 0x1172 && bottom == 0x1174);
+        }
         a = wind_create(0, 0, 0, 300, 300);
         VERIFY(a > 0 && wind_open(a, 100, 100, 60, 60) == 1);
-        gadget = W_NAME;
-        VERIFY(wind_get(a,WF_COLOR,&gadget,&colour,&bottom,&spare_colour) == 1 && colour == 0x1172 && bottom == 0x1174);
+        if (settings) {
+            gadget = W_NAME;
+            VERIFY(wind_get(a,WF_COLOR,&gadget,&colour,&bottom,&spare_colour) == 1 && colour == 0x1172 && bottom == 0x1174);
+        }
         message[0] = 900; message[1] = id; message[3] = a;
         VERIFY(appl_write(parent, 16, message) == 1);
         for (;;) {
@@ -122,11 +126,13 @@ int main(int argc, char **argv, char **envp)
     VERIFY(wind_find(49,50) == a && wind_find(50,50) == b && wind_find(129,129) == b);
     VERIFY(wind_find(130,129) == 0 && wind_find(129,130) == 0 && wind_find(131,131) == 0);
     VERIFY(mt_wind_get(0, WF_TOP, &top, &owner, &below, &spare, &global) == 1 && top == b && owner == id && below == a);
-    VERIFY(process(0x3b,(uintptr_t)"C:\\GEMSYS",0,0,0) == 0);
-    VERIFY(wind_set(-1,WF_DCOLOR,W_NAME,0x1172,0x1174,0) == 1);
-    VERIFY(process(0x3b,(uintptr_t)"C:\\",0,0,0) == 0);
-    {
-        LONG lock = process(0x3d,(uintptr_t)"C:\\AESET.LCK",0x20,0,0);
+    tail[1] = settings ? 'c' : 'd';
+    if (settings) {
+        LONG lock;
+        VERIFY(process(0x3b,(uintptr_t)"C:\\GEMSYS",0,0,0) == 0);
+        VERIFY(wind_set(-1,WF_DCOLOR,W_NAME,0x1172,0x1174,0) == 1);
+        VERIFY(process(0x3b,(uintptr_t)"C:\\",0,0,0) == 0);
+        lock = process(0x3d,(uintptr_t)"C:\\AESET.LCK",0x20,0,0);
         VERIFY(lock >= 0 && process(0x3e,lock,0,0,0) == 0);
     }
     child = x32_exec_argument(100, "C:\\GEMFOC.TOS", tail + 1, 0);
@@ -167,9 +173,12 @@ int main(int argc, char **argv, char **envp)
     VERIFY(wind_get(foreign, WF_OWNER, &top, &owner, &below, &spare) == 0);
     VERIFY(wind_find(110,110) == b && wind_find(140,140) == 0);
     if (graphics) VERIFY(evnt_timer(0) == 1 && gem_probe_pixel(graphic_handle,200,200) == 3);
-    gadget = W_NAME;
-    VERIFY(wind_get(b,WF_COLOR,&gadget,&colour,&bottom,&spare_colour) == 1 && colour == 0x11a1 && bottom == 0x1101);
-    VERIFY(wind_set(-1,WF_DCOLOR,W_NAME,0x11a1,0x1101,0) == 1);
+    if (settings) {
+        gadget = W_NAME;
+        VERIFY(wind_get(b,WF_COLOR,&gadget,&colour,&bottom,&spare_colour) == 1 && colour == 0x11a1 && bottom == 0x1101);
+        VERIFY(wind_get(-1,WF_DCOLOR,&gadget,&colour,&bottom,&spare_colour) == 1 && colour == 0x1172 && bottom == 0x1174);
+        VERIFY(wind_set(-1,WF_DCOLOR,W_NAME,0x11a1,0x1101,0) == 1);
+    }
     VERIFY(wind_update(BEG_UPDATE) == 1 && wind_update(BEG_UPDATE) == 1 && wind_update(BEG_MCTRL) == 1);
     if (graphics) VERIFY(graf_mouse(M_OFF,NULL) == 1 && graf_mouse(M_OFF,NULL) == 1);
     VERIFY(mt_wind_new(&global) == 1);
@@ -182,13 +191,37 @@ int main(int argc, char **argv, char **envp)
     }
     VERIFY(appl_exit() == 1);
     VERIFY(wind_find(0,0) == -1);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    static const char *const files[] = { "C:\\AESET.LCK", "C:\\AESET0.DAT", "C:\\AESET1.DAT" };
+    BOOL fresh = argc > 1 && argv[1][0] == 's' && process(0x154,11,0x446,0,0) == 2;
+    ULONG i;
+    int result;
+
+    if (argc > 1 && argv[1][0] != 's') return focus_checks(argc, argv[1][0] == 'c');
+    /* Only the fresh regression image may have its palette changed. */
+    if (fresh)
+        for (i = 0; i < sizeof(files)/sizeof(files[0]); i++)
+            if (process(0x43,(uintptr_t)files[i],0,0,0) != EFILNF) fresh = FALSE;
+    result = focus_checks(1, fresh);
+    if (fresh)
+        for (i = 0; i < sizeof(files)/sizeof(files[0]); i++) {
+            LONG removed = process(0x41,(uintptr_t)files[i],0,0,0);
+            if (!result && removed != E_OK) result = (int)removed;
+        }
+    if (result) return result;
     {
         static const char marker[] = "x32 GEM window messages/focus: PASS\r\n";
         static const char desktop_marker[] = "x32 GEM window/desktop APIs: PASS\r\n";
         static const char find_marker[] = "x32 GEM window lookup: PASS\r\n";
+        static const char settings_marker[] = "x32 GEM file-backed AES defaults: PASS\r\n";
         write(1, marker, sizeof(marker)-1);
         write(1, find_marker, sizeof(find_marker)-1);
         write(1, desktop_marker, sizeof(desktop_marker)-1);
+        if (fresh) write(1, settings_marker, sizeof(settings_marker)-1);
     }
     return 0;
 }
