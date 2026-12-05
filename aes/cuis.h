@@ -7,11 +7,11 @@
 LONG cuis_surface_service(ULONG function, UQUAD session, UQUAD argument);
 LONG cuis_input_interval(UQUAD session, UQUAD interval, UQUAD set, UQUAD c, UQUAD d, UQUAD e);
 LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
-LONG cuis_stack_service(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e);
+LONG cuis_window_info(UQUAD identifier, UQUAD output);
 LONG cuis_window_at(UQUAD x, UQUAD y);
 LONG cuis_background(UQUAD session, UQUAD action);
 LONG cuis_background_region(UQUAD session, UQUAD index, UQUAD x, UQUAD y, UQUAD width, UQUAD height);
-LONG cuis_display_info(UQUAD selector);
+LONG cuis_display_info(UQUAD output);
 LONG cuis_windows_reset(UQUAD session);
 #if CONF_WITH_X86_64_MEMTEST
 BOOL cuis_context_test_reset(void);

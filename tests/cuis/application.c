@@ -438,7 +438,11 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *(LONG *)(uintptr_t)e = 640; *(LONG *)(uintptr_t)f = 400;
         return 1;
     }
-    if (fn == CUIS_DISPLAY_INFO) return a == 0 ? 640 : a == 1 ? 400 : 0;
+    if (fn == CUIS_DISPLAY_INFO) {
+        CUIS_DISPLAY_STATE *state = (CUIS_DISPLAY_STATE *)(uintptr_t)a;
+        *state = (CUIS_DISPLAY_STATE){ 640,400,0,0,stack_values[0],stack_values[1],stack_values[2],stack_values[0] };
+        return E_OK;
+    }
     if (fn == CUIS_WINDOWS_RESET) {
         if (reset_error) return reset_error;
         __builtin_memset(native_windows,0,sizeof(native_windows));
@@ -454,10 +458,9 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (c) click_interval = (ULONG)b;
         return (LONG)click_interval;
     }
-    if (fn == CUIS_STACK_QUERY || fn == CUIS_WINDOW_INFO) {
-        *(LONG *)(uintptr_t)b = stack_values[0]; *(LONG *)(uintptr_t)c = stack_values[1];
-        *(LONG *)(uintptr_t)d = stack_values[2];
-        if (fn == CUIS_WINDOW_INFO) *(LONG *)(uintptr_t)e = stack_values[3];
+    if (fn == CUIS_WINDOW_INFO) {
+        CUIS_WINDOW_STATE *state = (CUIS_WINDOW_STATE *)(uintptr_t)b;
+        *state = (CUIS_WINDOW_STATE){ stack_values[0],stack_values[1],stack_values[2],stack_values[3] };
         return E_OK;
     }
     if (fn == CUIS_NOTICE_PEEK) {

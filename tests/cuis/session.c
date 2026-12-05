@@ -7,6 +7,9 @@
 #define CUIS_WINDOW_POLICY 38UL
 #define CUIS_WINDOW_CONTENT 55UL
 #define CUIS_WINDOW_CORNER 57UL
+#define CUIS_LAUNCH_CONSOLE 1UL
+#define CUIS_LAUNCH_OBSERVE 2UL
+#define CUIS_LAUNCH_VECTORS 4UL
 #include "../../aes/cuis_session.c"
 
 static MFORM displayed_pointer;
@@ -245,6 +248,10 @@ BOOL kproc_copy_from_user(void *destination, UQUAD address, ULONG size)
 LONG kproc_copy_from_user_checked(void *destination, VADDR address, ULONG size)
 {
     return kproc_copy_from_user(destination, address, size) ? E_OK : EIMBA;
+}
+LONG kproc_copy_to_user_checked(VADDR address, const void *source, ULONG size)
+{
+    return kproc_copy_to_user(address, source, size) ? E_OK : EIMBA;
 }
 #endif
 BOOL kproc_validate_user_range(UQUAD address, ULONG size)

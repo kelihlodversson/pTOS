@@ -30,7 +30,6 @@
 #define CUIS_WINDOW_REGION 36UL
 #define CUIS_NOTICE_PEEK 39UL
 #define CUIS_NOTICE_PUBLISH 40UL
-#define CUIS_STACK_QUERY 41UL
 #define CUIS_WINDOW_INFO 42UL
 #define CUIS_INPUT_INTERVAL 46UL
 #define CUIS_MOUSE_LOCK 47UL
@@ -46,6 +45,17 @@
 #define CUIS_BACKGROUND 60UL
 #define CUIS_BACKGROUND_REGION 61UL
 #define CUIS_DISPLAY_INFO 62UL
+/* DISPLAY_INFO copies one authorized snapshot to a four-byte aligned address. */
+typedef struct {
+    LONG width, height, menu_height, background;
+    LONG first_window, first_owner, next_window, last_window;
+} __attribute__((aligned(4))) CUIS_DISPLAY_STATE;
+typedef char CUIS_DISPLAY_STATE_LAYOUT[sizeof(CUIS_DISPLAY_STATE) == 32 ? 1 : -1];
+/* WINDOW_INFO takes a public window ID and a four-byte aligned destination. */
+typedef struct {
+    LONG owner, visible, above, below;
+} __attribute__((aligned(4))) CUIS_WINDOW_STATE;
+typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_WINDOWS_RESET 63UL
 #define CUIS_SETTING 64UL
 #define CUIS_CONTEXT 65UL

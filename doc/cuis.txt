@@ -291,11 +291,16 @@ Native window metadata (external libaes only)
 -------------------------------------------
 CUIS class 0x103 now reserves these flat-register calls:
 
-  3 CREATE     RDI=x, RSI=y, RDX=width, R10=height
+  3 CREATE     RDI=x, RSI=y, RDX=width, R10=height, R8=frame address or zero
   4 CONFIGURE  RDI=window, RSI=x, RDX=y, R10=width, R8=height
   5 DESTROY    RDI=window
 
 CREATE returns a non-negative window handle or a negative GEMDOS error.
+An optional four-byte-aligned CUIS_WINDOW_FRAME supplies unsigned visual
+outsets, content insets, bottom-right control dimensions and an activation
+flag. Its identifier field starts at zero. The kernel copies the allocated
+public identifier into that field before publishing the fully initialized
+hidden window. Failed validation or copyout leaves no new window.
 CONFIGURE and DESTROY return zero or a negative GEMDOS error. Unused slots
 are ignored. The current process must have an open CUIS session; a session
 handle is not repeated in these calls. Window and session handles occupy
@@ -432,7 +437,7 @@ if not, or a negative GEMDOS error. Malformed full-width handles return
 EINVAL; absent sessions and unknown/stale/foreign handles return EACCDN.
 No foreign focus handle is exposed.
 
-libaes configures managed activation through WINDOW_POLICY. Showing or
+libaes enables managed activation when creating the window. Showing or
 raising a managed window transfers focus; lowering the focused managed
 window selects the new front window. Unmanaged windows retain their
 existing stacking behavior. Raising an already focused front window is a
@@ -974,14 +979,11 @@ fields remain unsupported (return 0 without changing outputs). Update locking an
 appl_getinfo capabilities are advertised by these slices.
 
 Application code uses positive short GEM window identifiers, not CUIS handles.
-CUIS_WINDOW_IDENTIFY (function 34) takes the owned native window handle in the
-first scalar argument and returns a positive, globally unique live-window
-identifier or a negative error. Identifiers range from 1 to the global window
-quota (256); zero is reserved. They are stable while the window exists and may
-be reused after destruction, as with ordinary GEM handles. Knowing an identifier
-never confers ownership of its underlying CUIS window. Unused registers are
-ignored; malformed/foreign/stale native handles fail ordinary ownership checks.
-All kernel additions remain under CONF_WITH_CUIS.
+The CUIS_WINDOW_FRAME output from CREATE supplies a positive, globally unique
+live-window identifier. Identifiers range from 1 to the global window quota
+(256). Zero is reserved. The identifier stays stable for the window's lifetime
+and can be reused after destruction. Mutation requires the caller's exact
+opaque window handle and owning endpoint.
 
 Each library tracks up to 64 owned windows and maps the small identifier to the
 full opaque native handle. Registration is required for window lifecycle and
@@ -1099,11 +1101,9 @@ Additional flat CUIS calls (all under CONF_WITH_CUIS):
      rechecked after output access, which can tear down the process.
      No kernel-side iterator or unowned window metadata is exposed.
 
-  37 WINDOW_OUTSET(native_window, right, bottom) -> E_OK / negative error.
-     Sets generic unsigned 16-bit visual outsets, initially zero. Only the
-     owner may change them; geometry/extent overflow is rejected before
-     mutation. Outsets affect occlusion and VDI region clips, not pointer hit
-     bounds or the stored window geometry. Unused scalar slots are ignored.
+CREATE sets unsigned visual outsets. They affect occlusion and VDI clipping.
+Pointer hit bounds and stored geometry use the original rectangle. CONFIGURE
+checks the new geometry against the established outsets before mutation.
 
 Host tests exercise nesting, contention, IRQ-safe blocking, exit handoff,
 malformed arguments, VDI permission/clip bounds, region allocation/copy errors,
@@ -1163,10 +1163,8 @@ fabricate a user request to perform that same operation.
 
 Native additions, all under CONF_WITH_CUIS:
 
-  38 WINDOW_POLICY(native_window, managed_activation) -> E_OK / error.
-     Canonical 0/1 enables generic coalesced window notices and application-
-     managed activation requests. This is routing policy, not protocol
-     version/feature negotiation. libaes enables it on its own plain windows.
+The CREATE frame flag CUIS_WINDOW_ACTIVATE enables coalesced window notices
+and application-managed activation requests.
 
   39 NOTICE_PEEK(session, native_window*, identifier*) -> kind / 0 / error.
      Generic kinds are REDRAW=1 and ACTIVATE=2; activation takes precedence
@@ -1183,13 +1181,11 @@ Native additions, all under CONF_WITH_CUIS:
      so client identity is checked again before publication. Notice flag
      updates and pipe publication use the same short IRQ exclusion.
 
-  41 STACK_QUERY(position, id*, owner_client_id*, below_id*) -> E_OK / error.
-     Position 0 selects the front, 1 the back. Requires a registered caller;
-     all three outputs are validated LONGs, with zero for an empty stack.
-
-  42 WINDOW_INFO(identifier, owner_client_id*, visible*, above_id*, below_id*)
-     -> E_OK / error. Returns registered global window metadata as LONGs.
-     Read-only stack/owner queries remain available during display updates.
+  42 WINDOW_INFO(identifier, state*) -> E_OK or a GEMDOS error.
+     A registered caller can snapshot a live global window's owner, visibility
+     and neighboring window IDs. The four-byte-aligned CUIS_WINDOW_STATE is
+     written as one 16-byte record. Hidden windows have zero neighbors.
+     Read-only window queries remain available during display updates.
 
 READY_NOTICE=4 is a windowless endpoint readiness bit.
 This source is non-consuming and windowless. libaes pumps notices before a
@@ -2053,27 +2049,19 @@ click on a background window requests WM_TOPPED only. Other buttons, release
 outside, lost input, geometry/visibility/focus changes and mouse grabs cancel
 the gesture. Scrollbar interactions and HOTCLOSE remain unsupported.
 
-CUIS adds three generic scalar operations under CONF_WITH_CUIS:
+CREATE supplies content insets and an optional bottom-right control rectangle
+in CUIS_WINDOW_FRAME. Insets use the range 0..32767. Sums exceeding the extent
+leave content empty. The corner is disabled if either dimension is zero.
+Libaes reserves the expanded SIZER corner, including its bevel and
+low-resolution overlap. WF_WORKXYWH and work-area drawing keep their ordinary
+geometry.
 
-- 55 WINDOW_CONTENT(window,left,top,right,bottom): set nonnegative content
-  insets (0..32767), relative to the border. Defaults are zero. Insets may be
-  configured while hidden; sums exceeding an extent leave content empty.
-  Changing them cancels pending border gestures. The same topology/display
-  ownership rules as WINDOW_CONFIGURE apply.
 - 56 CONTROL_READ(window,out_x,out_y,out_buttons,out_changed): read one trusted
   border-pointer record, returning 1, empty 0, or a negative error. All outputs
   are LONGs, coordinates are screen-relative, and changed uses bit 0 for left and bit 1
   for right button transitions. The caller must own the window. Failed output copies
   do not pop the record. ERANGE cancels tracking after queue overflow or a
   target invalidation; no GEM gadget IDs, trees or messages enter the kernel.
-
-- 57 WINDOW_CORNER(window,width,height): reserve a bottom-right control
-  rectangle independently of content insets (each dimension 0..32767).
-  Either zero disables it; both default to zero. Hidden windows may be
-  configured before sizing. Changes cancel pending gestures and follow the
-  same ownership rules as WINDOW_CONTENT. Libaes reserves the complete
-  expanded SIZER corner, including its bevel and low-resolution overlap;
-  WF_WORKXYWH and work-area drawing remain unchanged.
 
 READY_CONTROL (512) wakes a descriptor wait for these records or cancellation.
 Each window has a bounded 16-record border queue, with adjacent motion records
@@ -2491,7 +2479,7 @@ The buffer is retained until application exit/reinitialization; applications
 must not free it. It is not a kernel address or shared application memory.
 Menus and forms retain their independent exact screen-save storage.
 
-Additional scalar native services, all requiring a registered caller:
+These native services require a registered caller.
 
   60 BACKGROUND(session,action): action 0 withdraws this registration, 1
      installs/reasserts it, 2 reads ownership/damage bits (1/2), 3 acknowledges
@@ -2500,8 +2488,10 @@ Additional scalar native services, all requiring a registered caller:
   61 BACKGROUND_REGION(session,index,x,y,width,height): four separate LONG
      output pointers, result 1 for a rectangle or 0 at end, matching the window
      snapshot/copyout and failure/lifetime rules.
-  62 DISPLAY_INFO(selector): scalar width (0), height (1), reserved top-strip
-     height (2) or active background owner's process ID (3).
+  62 DISPLAY_INFO(state*) copies one four-byte-aligned CUIS_DISPLAY_STATE.
+     The 32-byte snapshot includes the current width, height, reserved top
+     strip height, active background client ID, front window ID and owner,
+     next window ID and back window ID. Empty window and owner fields are zero.
   63 WINDOWS_RESET(session): resets this caller's windows and coordination
      scopes, acquiring display ownership cooperatively before changing Z-order.
   64 SETTING(slot,value,other_slot,other_value,mask): bounded generic shared UI

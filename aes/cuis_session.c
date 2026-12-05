@@ -1206,21 +1206,30 @@ LONG cuis_background(UQUAD handle, UQUAD action)
     cuis_input_unlock(flags); return result;
 }
 
-/* Screen metrics are shared metadata; every result is a scalar. */
-LONG cuis_display_info(UQUAD selector)
+LONG cuis_display_info(UQUAD output)
 {
+    CUIS_DISPLAY_STATE state = {0};
     SCREEN_MODE_DESC mode;
-    LONG result;
-    UQUAD flags = cuis_input_lock();
-    if (!*find_owner(run)) result = EACCDN;
-    else if (selector > 3) result = EINVAL;
-    else {
-        screen_get_current_mode_desc(&mode);
-        if (!mode.width || !mode.height) result = EINVFN;
-        else result = selector == 0 ? mode.width : selector == 1 ? mode.height :
-            selector == 2 ? surface_height : background_front ? background_front->aes_id : 0;
+    CUIS_WINDOW *back;
+    UQUAD flags;
+
+    if (!output || (output & 3) || output > 0x100000000ULL - sizeof(state)) return EINVAL;
+    flags = cuis_input_lock();
+    if (!*find_owner(run)) { cuis_input_unlock(flags); return EACCDN; }
+    screen_get_current_mode_desc(&mode);
+    state.width = mode.width;
+    state.height = mode.height;
+    state.menu_height = surface_height;
+    if (background_front) state.background = background_front->aes_id;
+    if (window_front) {
+        state.first_window = window_front->identifier;
+        state.first_owner = window_front->client->aes_id;
+        if (window_front->znext) state.next_window = window_front->znext->identifier;
+        for (back = window_front; back->znext; back = back->znext) { }
+        state.last_window = back->identifier;
     }
-    cuis_input_unlock(flags); return result;
+    cuis_input_unlock(flags);
+    return kproc_copy_to_user_checked(output, &state, sizeof(state));
 }
 
 LONG cuis_surface_service(ULONG function, UQUAD handle, UQUAD argument)
@@ -3768,46 +3777,30 @@ LONG cuis_window_at(UQUAD x, UQUAD y)
     cuis_input_unlock(flags);
     return result;
 }
-LONG cuis_stack_service(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e)
+LONG cuis_window_info(UQUAD identifier, UQUAD output)
 {
-    CUIS_CLIENT *client, *owner = NULL;
+    CUIS_WINDOW_STATE state = {0};
+    CUIS_CLIENT *client;
     CUIS_WINDOW *window = NULL, *scan, *above = NULL;
-    LONG values[4] = { 0, 0, 0, 0 };
-    UQUAD outputs[4], flags;
-    ULONG i, count;
-    if (!*find_owner(run)) return EACCDN;
-    if (function == CUIS_STACK_QUERY) {
-        if (a > 1) return EINVAL;
-        outputs[0] = b; outputs[1] = c; outputs[2] = d; count = 3;
-    } else if (function == CUIS_WINDOW_INFO) {
-        if (!a || a > CUIS_WINDOW_LIMIT) return EINVAL;
-        outputs[0] = b; outputs[1] = c; outputs[2] = d; outputs[3] = e; count = 4;
-    } else return EINVFN;
-    for (i = 0; i < count; i++) if (!kproc_validate_user_write(outputs[i], sizeof(LONG))) return EIMBA;
-    if (!*find_owner(run)) return EACCDN;
+    UQUAD flags;
+
+    if (!identifier || identifier > CUIS_WINDOW_LIMIT || !output || (output & 3) ||
+        output > 0x100000000ULL - sizeof(state)) return EINVAL;
     flags = cuis_input_lock();
-    if (function == CUIS_STACK_QUERY) {
-        window = window_front;
-        if (a && window) while (window->znext) window = window->znext;
-        if (window) {
-            for (client = clients; client && !owner; client = client->next)
-                for (scan = client->windows; scan; scan = scan->next) if (scan == window) { owner = client; break; }
-            values[0] = window->identifier; values[1] = owner ? owner->aes_id : 0;
-            values[2] = window->znext ? window->znext->identifier : 0;
-        }
-    } else {
-        for (client = clients; client && !owner; client = client->next)
-            for (scan = client->windows; scan; scan = scan->next) if (scan->identifier == a) { owner = client; window = scan; break; }
-        if (!window) { cuis_input_unlock(flags); return EACCDN; }
-        if (window->visible) for (scan = window_front; scan && scan != window; scan = scan->znext) above = scan;
-        values[0] = owner->aes_id; values[1] = window->visible;
-        values[2] = window->visible && above ? above->identifier : 0;
-        values[3] = window->visible && window->znext ? window->znext->identifier : 0;
+    if (!*find_owner(run)) { cuis_input_unlock(flags); return EACCDN; }
+    for (client = clients; client && !window; client = client->next)
+        for (scan = client->windows; scan; scan = scan->next)
+            if (scan->identifier == identifier) { window = scan; break; }
+    if (!window) { cuis_input_unlock(flags); return EACCDN; }
+    state.owner = window->client->aes_id;
+    state.visible = window->visible;
+    if (window->visible) {
+        for (scan = window_front; scan && scan != window; scan = scan->znext) above = scan;
+        if (above) state.above = above->identifier;
+        if (window->znext) state.below = window->znext->identifier;
     }
-    for (i = 0; i < count; i++) if (!kproc_copy_to_user(outputs[i], &values[i], sizeof(LONG))) {
-        cuis_input_unlock(flags); return EIMBA;
-    }
-    cuis_input_unlock(flags); return E_OK;
+    cuis_input_unlock(flags);
+    return kproc_copy_to_user_checked(output, &state, sizeof(state));
 }
 
 static BOOL console_launch_available(const CUIS_CLIENT *client)

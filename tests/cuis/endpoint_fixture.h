@@ -121,6 +121,3 @@ static LONG read_ready_events(LONG session, ULONG events, ULONG minimum)
     request.minimum = minimum;
     return read_cuis_event(session,&request,&record);
 }
-#define CUIS_LAUNCH_CONSOLE 1UL
-#define CUIS_LAUNCH_OBSERVE 2UL
-#define CUIS_LAUNCH_VECTORS 4UL

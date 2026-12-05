@@ -6,6 +6,8 @@ static int notice_checks(void)
     LONG a, b, sa, sb, result;
     ULONG before;
     CUIS_WINDOW *wa, *wb;
+    CUIS_DISPLAY_STATE display;
+    CUIS_WINDOW_STATE window;
     next_handle = next_window_handle = 0;
     run = &first; sa = cuis_service(CUIS_SESSION_START, 0);
     a = cuis_window_service(CUIS_WINDOW_CREATE, 0, 0, 100, 100, 0);
@@ -20,10 +22,13 @@ static int notice_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_SHOW, b, 0, 0, 0, 0) == E_OK);
     wb = (*find_owner(run))->windows;
     CHECK(focus_window == wb && window_front == wb);
-    CHECK(cuis_stack_service(CUIS_STACK_QUERY, 0, 0x1000, 0x1004, 0x1008, 0) == E_OK);
-    CHECK(copied[0] == wb->identifier && copied[1] == find_handle(sb)->aes_id && copied[2] == wa->identifier);
-    CHECK(cuis_stack_service(CUIS_WINDOW_INFO, wa->identifier, 0x1000, 0x1004, 0x1008, 0x100c) == E_OK);
-    CHECK(copied[0] == find_handle(sa)->aes_id && copied[1] == 1 && copied[2] == wb->identifier && copied[3] == 0);
+    CHECK(cuis_display_info(0x20000) == E_OK);
+    memcpy(&display, stream_output, sizeof(display));
+    CHECK(display.first_window == wb->identifier && display.first_owner == find_handle(sb)->aes_id &&
+          display.next_window == wa->identifier && display.last_window == wa->identifier);
+    CHECK(cuis_window_info(wa->identifier, 0x20000) == E_OK);
+    memcpy(&window, stream_output, sizeof(window));
+    CHECK(window.owner == find_handle(sa)->aes_id && window.visible == 1 && window.above == wb->identifier && !window.below);
     run = &first;
     CHECK(read_ready_events(sa,CUIS_READY_NOTICE|CUIS_READY_TIMER,0) ==
           (CUIS_READY_NOTICE | CUIS_READY_TIMER));
@@ -73,7 +78,9 @@ static int notice_checks(void)
     CHECK(focus_window == wa && window_front == wa);
     run = &first;
     CHECK(cuis_window_service(CUIS_WINDOW_HIDE, a, 0, 0, 0, 0) == E_OK && !wa->notices);
-    CHECK(cuis_stack_service(CUIS_STACK_QUERY, 0, 0x1000, 0x1004, 0x1008, 0) == E_OK && !copied[0]);
+    CHECK(cuis_display_info(0x20000) == E_OK);
+    memcpy(&display, stream_output, sizeof(display));
+    CHECK(!display.first_window && !display.last_window);
     result = cuis_service(CUIS_SESSION_END, sa);
     CHECK(result == E_OK && allocations == frees && !pointer_activation_drag);
     return 0;

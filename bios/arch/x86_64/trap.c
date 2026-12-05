@@ -497,8 +497,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
                  cuis_input_interval(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
              (fn == CUIS_NOTICE_PEEK || fn == CUIS_NOTICE_PUBLISH) ?
                  cuis_notice_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             (fn == CUIS_STACK_QUERY || fn == CUIS_WINDOW_INFO) ?
-                 cuis_stack_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
+             fn == CUIS_WINDOW_INFO ? cuis_window_info(frame->rdi, frame->rsi) :
              fn == CUIS_WINDOW_AT ? cuis_window_at(frame->rdi, frame->rsi) :
              fn == CUIS_BACKGROUND ? cuis_background(frame->rdi, frame->rsi) :
              fn == CUIS_BACKGROUND_REGION ? cuis_background_region(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :

@@ -174,7 +174,11 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (b == 4) background_state |= 2;
         return E_OK;
     }
-    if (fn == CUIS_DISPLAY_INFO) return a == 0 ? display_width : a == 1 ? display_height : bar_height;
+    if (fn == CUIS_DISPLAY_INFO) {
+        CUIS_DISPLAY_STATE *state = (CUIS_DISPLAY_STATE *)(uintptr_t)a;
+        *state = (CUIS_DISPLAY_STATE){ .width = display_width, .height = display_height, .menu_height = bar_height };
+        return E_OK;
+    }
     if (fn == CUIS_BACKGROUND_REGION) {
         if (b) return 0;
         *(LONG *)(uintptr_t)c = 20; *(LONG *)(uintptr_t)d = 40;

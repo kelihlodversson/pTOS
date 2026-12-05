@@ -1,8 +1,41 @@
 # CUIS and native GEMDOS process boundary
 
 Working audit for #915 and #1118 against master at
-`1332cf087847b73cf2f10ba5d43ca88dcb2da98b`. The proposals below are review
-inputs. The current kernel and library still use the existing private ABI.
+`1332cf087847b73cf2f10ba5d43ca88dcb2da98b`. The baseline inventory is preserved
+below. The implementation status describes the combined draft.
+
+## Implementation status
+
+| Scope | At audit | In this draft |
+| --- | ---: | ---: |
+| Historical GUI selectors owned by #915 | 54 | 48 |
+| Later selectors | 5 | 4 |
+| Numeric CUIS trap selectors | 59 | 52 |
+| Native GEM/AES `mt_*` exports | 93 | 93 |
+| Window creation and initial frame operations | 6 | 1 |
+| Display metrics and stack queries | 6 | 1 |
+| GUI-owned loader operations | 1 | 0 |
+
+CREATE takes signed 32-bit origin and extent arguments, plus an optional
+four-byte-aligned 20-byte CUIS_WINDOW_FRAME. It returns the private handle
+and writes the public ID into the frame before publishing the allocation.
+The five former frame and ID selectors are removed. DISPLAY_INFO combines the
+four prior display views and the two stack positions into one 32-byte copy.
+WINDOW_INFO still looks up a public window ID and now uses one 16-byte
+copyout. Both snapshots require a registered PROCESS, capture under the input
+lock and copy after releasing it. See `include/cuis.h` and `cuis.txt`.
+
+Pfork snapshots the active address space from any eligible native user THREAD.
+Pexecve owns immediate and deferred launch. A vacant Pfdopen descriptor binds
+to the new PROCESS before it becomes runnable. CUIS pins the description to
+route completed children to an endpoint. Its transitional console lease uses
+the same process capability. The Ssystem selector and CUIS launch attachment
+selector are removed. See `pexecve-migration.txt` for the public launch ABI.
+
+Endpoint registry, queues, surface and region consolidation still need their
+final contracts. SETTING and CONTEXT still require a persistent userspace
+runtime owner before their removal. The remaining review includes those
+contracts, a complete semantic count and the x32 regression matrix.
 
 ## Live inventory
 
