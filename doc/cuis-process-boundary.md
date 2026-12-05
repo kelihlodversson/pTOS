@@ -57,8 +57,9 @@ the same process capability. The Ssystem selector and CUIS launch attachment
 selector are removed. See `pexecve-migration.txt` for the public launch ABI.
 
 Endpoint publication, queues and surface lifecycle still need their final
-contracts. SETTING and CONTEXT still require a persistent userspace
-runtime owner before their removal. The remaining review includes those
+contracts. Libaes owns a file-backed palette for WF_DCOLOR on writable boot
+media. It retains SETTING as the volatile overlay for unwritable media.
+CONTEXT still requires a shared runtime owner before removal. The remaining review includes those
 contracts, a complete semantic count and the x32 regression matrix.
 
 ## Live inventory
@@ -205,12 +206,13 @@ BIOS keymap lookup once replaced, and the two kernel AES data stores once their
 owner exists. A shared record can eliminate repeated observations and
 publication steps. Combining selectors alone leaves policy and state intact.
 
-The userspace settings owner needs an endpoint whose lifetime is independent of
-the initiating client, including desktop-absent boot, with separate request and
-reply traffic. Its requests must complete when a client holds BEG_UPDATE.
-Confirm transport and ownership before removing the current storage. Retain
-volatile state on a read-only boot. Persistent EMUDESK.INF remains ordinary
-file I/O.
+Libaes uses a boot-volume file lock and two checked generations for writable
+WF_DCOLOR storage. Existing GEMDOS Fopen, Fread, Fwrite, Fclose and Fsync supply
+the I/O. Native FAT preserves FreeMiNT's explicit deny-share and O_CREAT bits
+and reuses the ordinary descriptor retirement path. The volatile CUIS overlay
+covers read-only or unavailable boot media. Removing it and moving CONTEXT
+still require shared runtime storage that works with the desktop absent. The
+persistent EMUDESK.INF retains its independent format and ownership.
 
 ## #1118 first implementation boundaries
 

@@ -2468,6 +2468,26 @@ shared across clients and affects subsequently created windows; existing
 windows retain their own colour arrays. A default pair changes atomically.
 Invalid gadgets and failed repaints do not replace per-window colours. Colour
 getters take the gadget through the first output word, as GEMlib requires.
+
+On native FAT, libaes stores the live defaults in AESET0.DAT and AESET1.DAT
+at the root of the boot drive. AESET.LCK is a zero-length share file.
+Libaes opens it with MiNT deny-write for a snapshot and deny-read/write
+for an update. The descriptor closes on fork, exec or PROCESS exit.
+The settings path is independent of the application's current directory
+and default drive. It works before the desktop starts and remains separate
+from the desktop's EMUDESK.INF.
+
+Each data file contains an 88-byte versioned palette. Its fields are the
+four ASCII bytes AES1, a big-endian unsigned generation, 19 top and 19 bottom
+big-endian colour words, and a big-endian CRC-32 of the preceding 84 bytes.
+Libaes uses the newest complete generation and updates the alternate file
+while retaining the previous one. Reads validate the complete record before
+exposing any values. The library uses compiled defaults when no valid record
+exists. A short write or reported sync failure triggers cleanup of the
+candidate. On write-protected or unavailable media, the existing volatile
+CUIS overlay keeps changes visible for the rest of the boot. Reads retain
+any accessible saved colours beneath that overlay.
+
 WF_NAME/WF_INFO setters retain the caller's local string pointer. Their scalar
 wind_get/mt_wind_get getters return that address as high/low WORDs through the
 first two outputs, which must both be non-NULL. Output adjacency never selects
@@ -2492,11 +2512,11 @@ These native services require a registered caller.
      next window ID and back window ID. Empty window and owner fields are zero.
   63 WINDOWS_RESET(session): resets this caller's windows and coordination
      scopes, acquiring display ownership cooperatively before changing Z-order.
-  64 SETTING(slot,value,other_slot,other_value,mask): bounded generic shared UI
-     preference words. Mask 0 reads the first slot (EFILNF if unset); bits 1/2
-     atomically write the selected slots. Writes require display ownership.
-     The kernel stores 64 uninterpreted UWORD slots; GEM colour interpretation
-     and native fallback defaults remain entirely in libaes.
+  64 SETTING(slot,value,other_slot,other_value,mask): volatile UI preference
+     words. Libaes uses slots 0 through 37 for the read-only-boot colour
+     overlay, with slot 63 tracking whether the overlay has been used.
+     Mask 0 reads the first slot (EFILNF if unset). Bits 1/2 atomically write
+     the selected slots under display ownership.
 
 The host service, adapter and pixel suites cover peer isolation, ownership
 fallback, clipping/menu/shadow bounds, copy/allocation/drawing failures,

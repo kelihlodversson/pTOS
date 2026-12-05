@@ -610,13 +610,22 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
     const struct ptos_xfs_mount *mount = leaf->directory ? leaf->mount : dir->mount;
     fcookie *parent = ptos_xfs_dir_cookie(dir);
     fcookie *existing = leaf->directory ? ptos_xfs_dir_cookie(leaf) : NULL;
+    UWORD policy = xfs_flags(mount);
 
     *out = NULL;
     if (create)
         mode = RW_MODE;
-    if (xfs_flags(mount) & (PTOS_XFS_LEGACY_OPEN | PTOS_XFS_DOS_OPEN_BITS))
-        mode &= VALID_FOPEN_BITS;
-    else if ((mode & ~(MODE_FAC | XFS_DENY_NONE)) || (mode & MODE_FAC) > RW_MODE)
+    if (policy & (PTOS_XFS_LEGACY_OPEN | PTOS_XFS_DOS_OPEN_BITS)) {
+#if CONF_WITH_PROCESS_FILES
+        /* Native FAT already checks MiNT deny-share modes and supports
+         * creation without truncation. Preserve the explicit open flags. */
+        UWORD share = mode & MODE_FSM;
+        if ((policy & PTOS_XFS_MINT_SHARE) && share && share <= XFS_DENY_NONE)
+            mode &= MODE_FAC | MODE_FSM | XFS_CREAT;
+        else
+#endif
+            mode &= VALID_FOPEN_BITS;
+    } else if ((mode & ~(MODE_FAC | XFS_DENY_NONE)) || (mode & MODE_FAC) > RW_MODE)
         return EINVFN;
     if (create)
         mode |= XFS_CREAT | XFS_TRUNC;

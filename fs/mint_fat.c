@@ -5797,7 +5797,7 @@ const struct ptos_xfs_mount *mint_fat_mount(void)
     static const struct ptos_xfs_extensions extensions = {
         .version = PTOS_XFS_EXT_VERSION,
         .size = sizeof(extensions),
-        .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DOS_OPEN_BITS,
+        .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DOS_OPEN_BITS | PTOS_XFS_MINT_SHARE,
         .clone_dir = fatfs_clone_dir,
         .component_names = fatfs_component_names,
         .backing_size = fatfs_backing_size,

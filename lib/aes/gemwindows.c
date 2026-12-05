@@ -14,7 +14,7 @@
 #include "resource_context.h"
 #include "desktop.h"
 #include "graphics.h"
-#include "frame_colours.h"
+#include "window_settings.h"
 #include "string.h"
 
 static __inline__ AES_WINDOW_STATE *window_state(AESGLOBAL *global)
@@ -206,22 +206,14 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
     WORD wbox = 1, hbox = 1, width = 640, height = 400;
     WM_FRAME_INSETS insets;
     CUIS_WINDOW_FRAME frame = {0};
-    WORD top[NUM_ELEM], bottom[NUM_ELEM];
-    LONG value;
+    AES_WINDOW_COLOURS colours;
     if (((UWORD)kind & ~(NAME|INFO|CLOSER|FULLER|MOVER|SIZER|ARROW_GADGETS|VSLIDE|HSLIDE)) || aes_application_session(global) < 0) return -1;
     retained = window_state(global);
     for (i = 0; i < GEM_WINDOW_LIMIT && retained->entries[i].id; i++) ;
     if (i == GEM_WINDOW_LIMIT) return -1;
     if ((kind && !aes_frame_metrics(&wbox,&hbox,&width,&height,global)) ||
         !wm_frame_insets(kind,wbox,hbox,TRUE,width,height,&insets)) return -1;
-    for (i = 0; i < NUM_ELEM; i++) {
-        value = cuis_call6(CUIS_SETTING,i,0,0,0,0,0);
-        if (value != EFILNF && (value < 0 || value > 65535)) return -1;
-        top[i] = value == EFILNF ? aes_top_colours[i] : (WORD)value;
-        value = cuis_call6(CUIS_SETTING,NUM_ELEM+i,0,0,0,0,0);
-        if (value != EFILNF && (value < 0 || value > 65535)) return -1;
-        bottom[i] = value == EFILNF ? aes_bottom_colours[i] : (WORD)value;
-    }
+    if (aes_window_defaults_load(&colours) != E_OK) return -1;
     for (i = 0; i < GEM_WINDOW_LIMIT && retained->entries[i].id; i++) ;
     /* GEM starts closed with zero current/previous geometry. CUIS requires
      * positive extents even for hidden metadata, so use an invisible placeholder. */
@@ -241,8 +233,8 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
         return -1;
     }
     window = &retained->entries[i];
-    memcpy(window->top_colours,top,sizeof(top));
-    memcpy(window->bottom_colours,bottom,sizeof(bottom));
+    memcpy(window->top_colours,colours.top,sizeof(colours.top));
+    memcpy(window->bottom_colours,colours.bottom,sizeof(colours.bottom));
     window->native = native;
     window->kind = kind; window->name = window->info = "";
     window->hslide = window->vslide = 0; window->hslsiz = window->vslsiz = -1;
@@ -728,22 +720,21 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
         output(&r,a,b,c,d); return 1;
     }
     if (field == WF_COLOR || field == WF_DCOLOR) {
-        LONG top, bottom;
+        WORD top, bottom;
         WORD gadget;
         if (!a || *a < 0 || *a >= NUM_ELEM) return 0;
         gadget = *a;
         if (field == WF_COLOR) {
             window = lookup(id,global);
             if (!window) return 0;
-            top = (UWORD)window->top_colours[gadget]; bottom = (UWORD)window->bottom_colours[gadget];
+            top = window->top_colours[gadget]; bottom = window->bottom_colours[gadget];
         } else {
+            AES_WINDOW_COLOURS colours;
+            LONG result;
             if (!mt_wind_update(BEG_UPDATE,global)) return 0;
-            top = cuis_call6(CUIS_SETTING,gadget,0,0,0,0,0);
-            bottom = cuis_call6(CUIS_SETTING,NUM_ELEM+gadget,0,0,0,0,0);
-            if (!mt_wind_update(END_UPDATE,global)) return 0;
-            if (top == EFILNF) top = (UWORD)aes_top_colours[gadget];
-            if (bottom == EFILNF) bottom = (UWORD)aes_bottom_colours[gadget];
-            if (top < 0 || top > 65535 || bottom < 0 || bottom > 65535) return 0;
+            result = aes_window_defaults_load(&colours);
+            if (!mt_wind_update(END_UPDATE,global) || result != E_OK) return 0;
+            top = colours.top[gadget]; bottom = colours.bottom[gadget];
         }
         r.g_x = gadget; r.g_y = (WORD)top; r.g_w = (WORD)bottom; r.g_h = 0x0f0f;
         output(&r,a,b,c,d); return 1;
@@ -824,8 +815,7 @@ static short local_wind_set(short id, short field, short a, short b, short c, sh
     if (field == WF_DCOLOR) {
         if (a < 0 || a >= NUM_ELEM) return 0;
         if (b == -1 && c == -1) return 1;
-        return cuis_call6(CUIS_SETTING,a,(UWORD)b,NUM_ELEM+a,(UWORD)c,
-                          (b != -1 ? 1 : 0) | (c != -1 ? 2 : 0),0) == E_OK;
+        return aes_window_defaults_set(a,b,c) == E_OK;
     }
     if (!window) return 0;
     if (field == WF_COLOR) {

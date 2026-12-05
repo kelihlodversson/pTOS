@@ -56,13 +56,38 @@ static int default_colour_checks(AESGLOBAL *global)
     CHECK(gadget == W_NAME && top == 123 && bottom == 123 && flags == 123);
     display_error = 0;
     for (slot = 0; slot < 2; slot++) {
-        colour_fail_slot = slot ? 19+W_NAME : W_NAME;
+        colour_read_error = slot;
         CHECK(wind_update(BEG_UPDATE) == 1);
         CHECK(!mt_wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags,global));
         CHECK(display_nesting == 1 && gadget == W_NAME && top == 123 && bottom == 123 && flags == 123);
         CHECK(wind_update(END_UPDATE) == 1);
     }
-    colour_fail_slot = -1;
+    colour_read_error = -1;
+    /* The failed generation may be truncated or absent. The previous
+     * generation remains readable and neither the lock nor a cache survives. */
+    colour_short_write = 3;
+    CHECK(!wind_set(0,WF_DCOLOR,W_NAME,0x2233,0x1122,0) && !colour_lock_open);
+    colour_short_write = 0;
+    CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1172 && bottom == 0x1174);
+    colour_sync_error = EWRITF;
+    CHECK(!wind_set(0,WF_DCOLOR,W_NAME,0x2233,0x1122,0) && !colour_lock_open);
+    colour_sync_error = 0;
+    CHECK(wind_set(0,WF_DCOLOR,W_NAME,-1,0x1175,0) == 1);
+    CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1172 && bottom == 0x1175);
+    /* Simulate a torn latest generation and verify recovery from its peer. */
+    slot = colour_file[0].size ? 0 : 1;
+    if (colour_file[1].size && colour_file[1].data[7] > colour_file[slot].data[7]) slot = 1;
+    colour_file[slot].data[12] ^= 0x7f;
+    CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1172 && bottom == 0x1174);
+    CHECK(!colour_settings_set);
+    colour_read_only = TRUE;
+    {
+        ULONG writes = colour_writes;
+        CHECK(wind_set(0,WF_DCOLOR,W_NAME,0x1183,-1,0) == 1 && colour_settings_set && colour_writes == writes);
+    }
+    CHECK(wind_get(0,WF_DCOLOR,&gadget,&top,&bottom,&flags) == 1 && top == 0x1183 && bottom == 0x1174);
+    colour_read_only = FALSE;
+    colour_settings_set = 0; /* Start the remaining fixture with writable media. */
     CHECK(wind_set(0,WF_DCOLOR,W_NAME,0x11a1,0x1101,0) == 1 && !display_nesting);
     return 0;
 }

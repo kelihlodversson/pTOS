@@ -24,7 +24,8 @@
 #define PTOS_XFS_CONCURRENT_IO         0x0020 /* Independent I/O on a positionless stream. */
 #define PTOS_XFS_DOS_OPEN_BITS        0x0040 /* Ignore high GEMDOS Fopen mode bits. */
 #define PTOS_XFS_DIR_INDEX             0x0080 /* mode-0 readdir supplies a stable object ID */
-#define PTOS_XFS_EXT_FLAGS            0x00ff
+#define PTOS_XFS_MINT_SHARE            0x0100 /* Enforce MiNT deny-share modes for regular files. */
+#define PTOS_XFS_EXT_FLAGS            0x01ff
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no

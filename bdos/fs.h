@@ -247,7 +247,7 @@ typedef char ofd_legacy_size[(sizeof(void *) != 4 || sizeof(OFD) <= 64) ? 1 : -1
  */
 #define UNLINK_PENDING 0x0100 /* queue owns an uncommitted name removal */
 #define INH_MODE    0x80    /* bit 7 is inheritance flag (not yet implemented) */
-#define MODE_FSM    0x70    /* bits 4-6 are file sharing mode (not yet implemented) */
+#define MODE_FSM    0x70    /* bits 4-6 are MiNT file sharing modes */
 #define MODE_FAC    0x07    /* bits 0-2 are file access code: */
 #define RO_MODE        0
 #define WO_MODE        1

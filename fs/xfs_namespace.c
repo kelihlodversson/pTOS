@@ -1064,6 +1064,9 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private, U
         if ((mode & 0x70) == FO_DIRECTORY) {
             if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
             if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
+        } else if (file->fp.flags & MODE_FSM) {
+            if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
+            if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
         }
         if (process_files_open_end(run, (WORD)descriptor, (WORD)backend, fd_flags) != E_OK)
             panic("XFS descriptor publication revoked");

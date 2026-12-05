@@ -122,7 +122,13 @@ int main(int argc, char **argv, char **envp)
     VERIFY(wind_find(49,50) == a && wind_find(50,50) == b && wind_find(129,129) == b);
     VERIFY(wind_find(130,129) == 0 && wind_find(129,130) == 0 && wind_find(131,131) == 0);
     VERIFY(mt_wind_get(0, WF_TOP, &top, &owner, &below, &spare, &global) == 1 && top == b && owner == id && below == a);
+    VERIFY(process(0x3b,(uintptr_t)"C:\\GEMSYS",0,0,0) == 0);
     VERIFY(wind_set(-1,WF_DCOLOR,W_NAME,0x1172,0x1174,0) == 1);
+    VERIFY(process(0x3b,(uintptr_t)"C:\\",0,0,0) == 0);
+    {
+        LONG lock = process(0x3d,(uintptr_t)"C:\\AESET.LCK",0x20,0,0);
+        VERIFY(lock >= 0 && process(0x3e,lock,0,0,0) == 0);
+    }
     child = x32_exec_argument(100, "C:\\GEMFOC.TOS", tail + 1, 0);
     VERIFY(child > 0 && control(message) && message[0] == 900); foreign = message[3];
     peer = message[1];

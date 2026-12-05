@@ -1,3 +1,4 @@
+#include "../../lib/aes/window_settings.h"
 #include "cuis_process_receipt.h"
 /* Exercise the public GEM bindings against a failing/private transport. */
 #include "gem.h"
@@ -93,15 +94,73 @@ static ULONG mouse_nesting, mouse_block;
 static LONG region_values[3][4];
 static ULONG region_count;
 static LONG stack_values[4];
-static UWORD colour_settings[38];
+static UWORD colour_settings[64];
 static UQUAD colour_settings_set;
 static BOOL colour_peer_pending;
-static LONG colour_fail_slot = -1;
+static BOOL colour_read_only, colour_lock_exists, colour_lock_open;
+static LONG colour_read_error = -1, colour_short_write, colour_sync_error;
+static ULONG colour_writes;
+static struct {
+    UBYTE data[128];
+    LONG size;
+} colour_file[2];
+#define COLOUR_LOCK_FD 80
+#define COLOUR_SLOT_FD 81
+
 static void publish_peer_colours(void)
 {
-    colour_settings[W_NAME] = 0x1172; colour_settings[19+W_NAME] = 0x1174;
-    colour_settings_set |= (1ULL << W_NAME) | (1ULL << (19+W_NAME));
     colour_peer_pending = FALSE;
+    if (aes_window_defaults_set(W_NAME,0x1172,0x1174) != E_OK) __builtin_abort();
+}
+
+static LONG colour_file_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
+{
+    LONG slot;
+    if (fn == 0x154 && a == 11 && b == 0x446 && !c) return 2;
+    if (fn == 0x3c || fn == 0x3d || fn == 0x41) {
+        const char *path = (const char *)(uintptr_t)a;
+        if (!__builtin_strcmp(path,"C:\\AESET.LCK")) {
+            if (fn != 0x3d || (b != 0x2080 + 0x20 && b != 0x2080 + 0x12 + 0x200)) return EINVFN;
+            if (colour_lock_open) return EACCDN;
+            if (!colour_lock_exists && !(b & 0x200)) return EFILNF;
+            if (!colour_lock_exists && colour_read_only) return EWRPRO;
+            colour_lock_exists = colour_lock_open = TRUE;
+            return COLOUR_LOCK_FD;
+        }
+        if (!__builtin_strcmp(path,"C:\\AESET0.DAT")) slot = 0;
+        else if (!__builtin_strcmp(path,"C:\\AESET1.DAT")) slot = 1;
+        else return EINVFN;
+        if (fn == 0x3d) {
+            if (b != 0x20 + 0x2080) return EINVFN;
+            return colour_file[slot].size ? COLOUR_SLOT_FD + slot : EFILNF;
+        }
+        if (!colour_lock_open || colour_read_only) return colour_read_only ? EWRPRO : EACCDN;
+        colour_file[slot].size = 0;
+        return fn == 0x3c ? COLOUR_SLOT_FD + slot : E_OK;
+    }
+    if (fn == 0x103 && a == COLOUR_LOCK_FD && colour_lock_open) return colour_sync_error;
+    if (fn == 0x3e && a == COLOUR_LOCK_FD && colour_lock_open) {
+        colour_lock_open = FALSE;
+        return E_OK;
+    }
+    if (a < COLOUR_SLOT_FD || a > COLOUR_SLOT_FD + 1) return EINVFN;
+    slot = (LONG)a - COLOUR_SLOT_FD;
+    if (fn == 0x3e) return E_OK;
+    if (fn == 0x3f) {
+        LONG count = colour_file[slot].size;
+        if (colour_read_error == slot) return EREADF;
+        if ((UQUAD)count > b) count = (LONG)b;
+        __builtin_memcpy((void *)(uintptr_t)c,colour_file[slot].data,count);
+        return count;
+    }
+    if (fn == 0x40 && colour_lock_open && b <= sizeof(colour_file[slot].data)) {
+        LONG count = (LONG)b - colour_short_write;
+        __builtin_memcpy(colour_file[slot].data,(void *)(uintptr_t)c,count);
+        colour_file[slot].size = count;
+        colour_writes++;
+        return count;
+    }
+    return EINVFN;
 }
 static ULONG background_state;
 static BOOL background_regions;
@@ -238,7 +297,7 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
         return length;
     }
     if (fn == 0x154 && a == 0x000a && b == 0x4ba && !c) return menu_ticks;
-    return (UQUAD)(QUAD)EINVFN;
+    return (UQUAD)(QUAD)colour_file_call(fn,a,b,c);
 }
 UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
@@ -403,18 +462,10 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return E_OK;
     }
     if (fn == CUIS_SETTING) {
-        if (a >= 38) return EINVAL;
-        if (!e) {
-            LONG value;
-            if ((LONG)a == colour_fail_slot) return EACCDN;
-            value = colour_settings_set & (1ULL << a) ? colour_settings[a] : EFILNF;
-            /* A queued peer can publish between separate scalar reads only
-             * when the querying client has no display ownership. */
-            if (colour_peer_pending && !display_nesting) publish_peer_colours();
-            return value;
-        }
-        if (e & 1) { colour_settings[a] = b; colour_settings_set |= 1ULL << a; }
-        if (e & 2) { colour_settings[c] = d; colour_settings_set |= 1ULL << c; }
+        if (a >= 64) return EINVAL;
+        if (!e) return colour_settings_set & (1ULL << a) ? colour_settings[a] : EFILNF;
+        if (e & 1) { colour_settings[a] = b; colour_settings_set |= (1ULL << a); }
+        if (e & 2) { colour_settings[c] = d; colour_settings_set |= (1ULL << c); }
         return E_OK;
     }
     if (fn == CUIS_BACKGROUND) {
