@@ -17,8 +17,7 @@
 #define CUIS_WINDOW_RAISE 8UL
 #define CUIS_WINDOW_LOWER 9UL
 #define CUIS_FOCUS_QUERY 15UL
-#define CUIS_SESSION_LABEL 26UL
-#define CUIS_LABEL_FIND 27UL
+#define CUIS_ENDPOINT_PUBLISH 26UL
 #define CUIS_STREAM_WRITE 30UL
 #define CUIS_STREAM_READ 31UL
 /* STREAM_READ mode 2 polls and copies a LONG indicating whether the exact
@@ -66,9 +65,7 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_KEYMAP_LOOKUP 71UL
 #define CUIS_ENTRY_PUBLISH 72UL
 #define CUIS_ENTRY_INFO 74UL
-#define CUIS_PEER_NEXT 75UL
 #define CUIS_PEER_QUERY 76UL
-#define CUIS_SESSION_TAG 77UL
 #define CUIS_PEER_RAISE 78UL
 #define CUIS_ENDPOINT_BARRIER 95UL
 #define CUIS_STREAM_BATCH 96UL
@@ -103,7 +100,18 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_PEER_BY_ID 1UL
 #define CUIS_PEER_BACKGROUND 2UL
 #define CUIS_PEER_ACTIVE 3UL
+#define CUIS_PEER_BY_LABEL 4UL
+#define CUIS_PEER_AFTER 5UL
 #define CUIS_LABEL_MAX 32UL
+/* START can install initial metadata and a wait descriptor together.
+ * PUBLISH updates the selected fields of an existing endpoint. */
+#define CUIS_META_LABEL 1UL
+#define CUIS_META_TAG 2UL
+typedef struct {
+    ULONG fields, tag, label_length;
+    char label[CUIS_LABEL_MAX];
+} __attribute__((aligned(4))) CUIS_ENDPOINT_METADATA;
+typedef char CUIS_ENDPOINT_METADATA_LAYOUT[sizeof(CUIS_ENDPOINT_METADATA) == 44 ? 1 : -1];
 /* PEER_QUERY copies one record. Client and owning PROCESS identities are distinct. */
 typedef struct {
     ULONG endpoint, client_id, process_low, process_high;

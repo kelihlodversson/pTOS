@@ -88,16 +88,22 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     }
     (void)a; (void)e; (void)f;
     if (fn == CUIS_ENDPOINT_BARRIER && b==CUIS_BARRIER_ACQUIRE) { work = 0; return ++token; }
-    if (fn == CUIS_PEER_NEXT) return EFILNF;
     if (batch == CUIS_BATCH_SEAL) return c==16 && d==16 && !e && !f ? E_OK:EINVAL;
     if (fn == CUIS_ENDPOINT_BARRIER && b==CUIS_BARRIER_RELEASE) { token = 0; return E_OK; }
     if (fn == CUIS_PEER_QUERY) {
         CUIS_PEER_STATE *state = (CUIS_PEER_STATE *)(uintptr_t)d;
+        if (c == CUIS_PEER_AFTER) return EFILNF;
         if (tag < 0) return tag;
         state->tag = tag;
         return E_OK;
     }
-    if (fn == CUIS_SESSION_TAG) { tag = (LONG)b; return E_OK; }
+    if (fn == CUIS_ENDPOINT_PUBLISH) {
+        const CUIS_ENDPOINT_METADATA *metadata = (const void *)(uintptr_t)b;
+
+        if (tag < 0) return tag;
+        tag = (LONG)metadata->tag;
+        return E_OK;
+    }
     if (fn == CUIS_ENTRY_INFO) {
         CUIS_ENTRY_STATE *entry = (CUIS_ENTRY_STATE *)(uintptr_t)d;
         if (b >= 2) return EFILNF;

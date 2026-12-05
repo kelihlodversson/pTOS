@@ -186,11 +186,11 @@ WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command
     state = &aes_app_context(global)->lifecycle;
     if (mode == SWM_REZCHANGE) return 0; /* x32 has no live mode-switch backend. */
     if (mode == SWM_NEWMSG) {
+        CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_TAG };
+
         if ((UWORD)flags & ~NM_APTERM) return 0;
-        if (cuis_call6(CUIS_PEER_QUERY,session,session,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&target,0,0) != E_OK)
-            return 0;
-        tag = (target.tag & 255) | ((LONG)flags << 8);
-        if (cuis_call6(CUIS_SESSION_TAG,session,tag,0,0,0,0) != E_OK) return 0;
+        metadata.tag = (state->accessory ? APP_ACCESSORY : APP_APPLICATION) | ((ULONG)flags << 8);
+        if (cuis_call6(CUIS_ENDPOINT_PUBLISH,session,(uintptr_t)&metadata,0,0,0,0) != E_OK) return 0;
         state->capabilities = flags; return 1;
     }
     if (mode == SWM_AESMSG) {
@@ -210,14 +210,11 @@ WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command
     if (token <= 0) return 0;
     state->coordinator = TRUE; state->owner_token = token; after = -1;
     for (;;) {
-        peer = cuis_call6(CUIS_PEER_NEXT,session,(QUAD)after,0,0,0,0);
-        if (peer == EFILNF) break;
-        if (peer < 0) goto failed;
-        after = peer;
-        if (peer == session) continue;
-        result = cuis_call6(CUIS_PEER_QUERY,session,peer,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&target,0,0);
-        if (result == EFILNF) continue;
+        result = cuis_call6(CUIS_PEER_QUERY,session,(QUAD)after,CUIS_PEER_AFTER,(uintptr_t)&target,0,0);
+        if (result == EFILNF) break;
         if (result != E_OK) goto failed;
+        after = peer = (LONG)target.endpoint;
+        if (peer == session) continue;
         tag = target.tag;
         if ((tag & 255) != APP_APPLICATION && (tag & 255) != APP_ACCESSORY) goto failed;
         acc = (tag & 255) == APP_ACCESSORY;

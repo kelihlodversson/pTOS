@@ -3,6 +3,7 @@
 #include "stream_probe.h"
 #include "gemerror.h"
 #include "../elf_client.h"
+#include <string.h>
 #include <unistd.h>
 #undef CHECK
 #define CHECK(c) do { if (!(c)) return 0x5000 | __LINE__; } while (0)
@@ -41,8 +42,10 @@ static LONG wait_cookie(LONG session, UQUAD cookie)
 }
 int main(int argc, char **argv, char **envp)
 {
-    LONG session, peer, window;
+    LONG session, peer, window, result;
     PROBE_PACKET packet;
+    CUIS_PEER_STATE state;
+    CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL, .label_length = 8 };
     ULONG i, expected;
     BOOL first;
     static const char label_a[] = "SCHED-A ", label_b[] = "SCHED-B ";
@@ -53,11 +56,15 @@ int main(int argc, char **argv, char **envp)
         CHECK(probe_packet_wait(session,5) == CUIS_READY_TIMER); return 0;
     }
     first = argv[1][0] == 'a';
-    CHECK(probe_call6(CUIS_SESSION_LABEL,session,(uintptr_t)(first ? label_a : label_b),8,0,0,0) == E_OK);
+    memcpy(metadata.label,first ? label_a : label_b,8);
+    CHECK(probe_call6(CUIS_ENDPOINT_PUBLISH,session,(uintptr_t)&metadata,0,0,0,0) == E_OK);
     do {
-        peer = probe_call6(CUIS_LABEL_FIND,(uintptr_t)(first ? label_b : label_a),8,0,0,0,0);
-        if (peer == EFILNF) yield_peer();
-    } while (peer == EFILNF);
+        result = probe_call6(CUIS_PEER_QUERY,session,(uintptr_t)(first ? label_b : label_a),
+                            CUIS_PEER_BY_LABEL,(uintptr_t)&state,8,0);
+        if (result == EFILNF) yield_peer();
+    } while (result == EFILNF);
+    CHECK(result == E_OK);
+    peer = (LONG)state.endpoint;
     CHECK(peer >= 0 && peer != session);
     private_state = expected = first ? 0x12345678UL : 0x87654321UL;
     for (i = 0; i < 64; i++) {

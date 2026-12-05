@@ -392,6 +392,7 @@ LONG cuis_call(ULONG fn, LONG id)
     if (fn == CUIS_SESSION_START) {
         starts++;
         if (failure) return failure;
+        if (label_result) return label_result;
         live = TRUE; return handle;
     }
     if (!live || id != handle) return EACCDN;
@@ -439,15 +440,29 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (a != (UQUAD)handle || (b != (UQUAD)handle && !(shared_process_peer && b == SIBLING_HANDLE))) return EACCDN;
         active_peer = (LONG)b; return E_OK;
     }
-    if (fn == CUIS_SESSION_TAG) { published_tag = (ULONG)b; return E_OK; }
-    if (fn == CUIS_PEER_NEXT) {
-        peer_enumerations++;
-        if (b == ~0ULL || b < (UQUAD)handle) return handle;
-        return shared_process_peer && b < SIBLING_HANDLE ? SIBLING_HANDLE : EFILNF;
+    if (fn == CUIS_SESSION_START || fn == CUIS_ENDPOINT_PUBLISH) {
+        const CUIS_ENDPOINT_METADATA *metadata = (const void *)(uintptr_t)b;
+        LONG result = fn == CUIS_SESSION_START ? cuis_call(fn,(LONG)a) :
+            (metadata->fields & CUIS_META_LABEL) ? label_result : E_OK;
+
+        if (result < 0) return result;
+        if (metadata->fields & CUIS_META_LABEL)
+            __builtin_memcpy(published_label,metadata->label,8);
+        if (metadata->fields & CUIS_META_TAG) published_tag = metadata->tag;
+        return result;
     }
     if (fn == CUIS_PEER_QUERY) {
         CUIS_PEER_STATE *state = (CUIS_PEER_STATE *)(uintptr_t)d;
-        peer_queries++;
+        if (c == CUIS_PEER_AFTER) {
+            peer_enumerations++;
+            if (b == ~0ULL || b < (UQUAD)handle) b = handle;
+            else if (shared_process_peer && b < SIBLING_HANDLE) b = SIBLING_HANDLE;
+            else return EFILNF;
+        } else peer_queries++;
+        if (c == CUIS_PEER_BY_LABEL) {
+            if (e != 8 || __builtin_memcmp((void *)(uintptr_t)b,published_label,8)) return EFILNF;
+            b = handle;
+        }
         if (c == CUIS_PEER_BY_ID) {
             if (b == client_id) b = handle;
             else if (shared_process_peer && b == 41) b = SIBLING_HANDLE;
@@ -462,11 +477,14 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return E_OK;
     }
     if (fn == CUIS_ENTRY_PUBLISH) {
-        if (b >= 6 || c || !e || e > CUIS_ENTRY_BYTES) return EINVAL;
-        if (registered_items & (1U << b)) return EAGAIN;
-        registered_items |= 1U << b;
+        ULONG slot;
+
+        if (b != 6 || c || !e || e > CUIS_ENTRY_BYTES) return EINVAL;
+        for (slot = 0; slot < b && (registered_items & (1U << slot)); slot++) ;
+        if (slot == b) return EAGAIN;
+        registered_items |= 1U << slot;
         __builtin_memcpy(registered_text,(void *)(uintptr_t)d,e);
-        return (LONG)b;
+        return (LONG)slot;
     }
     if (fn == CUIS_STREAM_RECEIPT) {
         CUIS_PROCESS_RECEIPT *receipt = (CUIS_PROCESS_RECEIPT *)(uintptr_t)c;
@@ -584,11 +602,6 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     }
     if ((fn >= CUIS_WINDOW_CREATE && fn <= CUIS_WINDOW_LOWER) || fn == CUIS_FOCUS_QUERY)
         return window_transport(fn, a, e);
-    if (fn == CUIS_SESSION_LABEL) {
-        if (!label_result) __builtin_memcpy(published_label,(void *)(uintptr_t)b,8);
-        return label_result;
-    }
-    if (fn == CUIS_LABEL_FIND) return __builtin_memcmp((void *)(uintptr_t)a,published_label,8) ? EFILNF : handle;
     if (fn == CUIS_INPUT_STATE) {
         if (state_error) return state_error;
         *(LONG *)(uintptr_t)b = state_values[0]; *(LONG *)(uintptr_t)c = state_values[1];
@@ -1774,7 +1787,7 @@ int main(void)
     pid = 32767; client_id = 32767;
     CHECK(appl_init() == 32767 && gl_apid == 32767 && appl_exit() == 1 && closes == 3);
     label_result = EACCDN;
-    CHECK(mt_appl_init(&other) == -1 && !live && gl_apid == -1 && other.ap_id == -1 && closes == 4);
+    CHECK(mt_appl_init(&other) == -1 && !live && gl_apid == -1 && other.ap_id == -1 && closes == 3);
     {
         char name[9] = { 'u', 'n', 't', 'o', 'u', 'c', 'h', 'e', 'd' };
         short type = -7, found = -7;

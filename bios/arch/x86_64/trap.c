@@ -507,7 +507,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
                  cuis_endpoint_barrier(frame->rdi,frame->rsi,frame->rdx) :
              fn == CUIS_STREAM_BATCH ?
                  cuis_stream_batch(frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) :
-             (fn >= CUIS_PEER_NEXT && fn <= CUIS_PEER_RAISE) ?
+             (fn == CUIS_PEER_QUERY || fn == CUIS_PEER_RAISE) ?
                  cuis_peer_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
              (fn == CUIS_ENTRY_PUBLISH || fn == CUIS_ENTRY_INFO) ?
                  cuis_entry_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
@@ -522,11 +522,11 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              fn == CUIS_INPUT_STATE ? cuis_state_service(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ) ?
                  cuis_stream_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             (fn == CUIS_SESSION_LABEL || fn == CUIS_LABEL_FIND) ?
-                 cuis_directory_service(fn, frame->rdi, frame->rsi, frame->rdx) :
+             fn == CUIS_ENDPOINT_PUBLISH ? cuis_endpoint_publish(frame->rdi, frame->rsi) :
              fn == CUIS_POINTER_STYLE ? cuis_pointer_style(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_CONTROL_READ ? cuis_control_service(frame->rdi,
                  frame->rsi, frame->rdx, frame->r10, frame->r8) :
+             fn == CUIS_SESSION_START ? cuis_endpoint_start(frame->rdi, frame->rsi) :
              fn <= CUIS_SESSION_END ? cuis_service(fn, frame->rdi) :
              cuis_window_service(fn, frame->rdi, frame->rsi, frame->rdx,
                                  frame->r10, frame->r8)) : EINVFN);

@@ -48,25 +48,25 @@ static void application_label(const char *name, char label[8])
         label[i] = name[i] >= 'a' && name[i] <= 'z' ? name[i] - ('a' - 'A') : name[i];
 }
 
-static BOOL publish_label(LONG handle, BOOL *accessory)
+static LONG open_application(BOOL *accessory)
 {
-    char name[33], label[8];
-    ULONG tag = __ptos_entry_type() == PTOS_ENTRY_ACCESSORY ?
-                APP_ACCESSORY : APP_APPLICATION;
+    CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL | CUIS_META_TAG, .label_length = 8 };
+    char name[33];
     LONG result = (LONG)aes_gemdos_call(0x154, 0xfff9, (uintptr_t)name, sizeof(name));
-    if (result < 0) return FALSE;
-    application_label(name, label);
-    if (cuis_call6(CUIS_SESSION_LABEL,handle,(uintptr_t)label,sizeof(label),0,0,0) != E_OK) return FALSE;
-    if (cuis_call6(CUIS_SESSION_TAG,handle,tag,0,0,0,0) != E_OK) return FALSE;
-    *accessory = tag == APP_ACCESSORY;
-    return TRUE;
+
+    if (result < 0) return result;
+    *accessory = __ptos_entry_type() == PTOS_ENTRY_ACCESSORY;
+    metadata.tag = *accessory ? APP_ACCESSORY : APP_APPLICATION;
+    application_label(name,metadata.label);
+    return aes_session_open(&metadata);
 }
 
 /* AES IDs route to client endpoints; PROCESS lookup is used only by the
  * explicit MiNT conversion selectors. Never key normal GUI routing by PID. */
-static LONG client_query(LONG session, LONG key, ULONG selector, CUIS_PEER_STATE *state)
+static LONG client_query(LONG session, UQUAD key, ULONG selector, CUIS_PEER_STATE *state)
 {
-    LONG result = cuis_call6(CUIS_PEER_QUERY,session,key,selector,(uintptr_t)state,0,0);
+    LONG result = cuis_call6(CUIS_PEER_QUERY,session,key,selector,(uintptr_t)state,
+                            selector == CUIS_PEER_BY_LABEL ? 8 : 0,0);
     if (result != E_OK) return result;
     if (state->endpoint > 0x7fffffffUL || !state->client_id || state->client_id > 32767 ||
         !(state->process_low || state->process_high) || state->label_length > sizeof(state->label)) return EINVAL;
@@ -91,18 +91,17 @@ static short client_from_pid(LONG session, short pid)
 {
     PROCESS_IDENTITY process;
     CUIS_PEER_STATE identity;
-    LONG peer, after = -1;
+    LONG result, after = -1;
     short selected = -1;
     memset(&process,0,sizeof(process));
     process.selector = PROCESS_IDENTITY_PID; process.pid = pid;
     if (process_identity(&process) != E_OK) return -1;
     for (;;) {
-        peer = cuis_call6(CUIS_PEER_NEXT,session,(QUAD)after,0,0,0,0);
-        if (peer == EFILNF) return selected;
-        if (peer < 0) return -1;
-        after = peer;
-        if (client_query(session,peer,CUIS_PEER_BY_ENDPOINT,&identity) == E_OK &&
-            identity.process_low == process.number_low && identity.process_high == process.number_high &&
+        result = client_query(session,(QUAD)after,CUIS_PEER_AFTER,&identity);
+        if (result == EFILNF) return selected;
+        if (result != E_OK) return -1;
+        after = (LONG)identity.endpoint;
+        if (identity.process_low == process.number_low && identity.process_high == process.number_high &&
             (selected < 0 || identity.client_id < (ULONG)selected)) selected = (short)identity.client_id;
     }
 }
@@ -127,18 +126,14 @@ short mt_appl_init(AESGLOBAL *global)
         memset(context,0,sizeof(*context));
         context->search_after = -1;
         aes_shell_init(context);
-        handle = aes_session_open();
-        /* The new endpoint must belong to the calling PROCESS. */
-        if (handle < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
-            identity.process_low != process.number_low || identity.process_high != process.number_high ||
-            !publish_label(handle,&context->lifecycle.accessory)) {
-            if (handle >= 0) (void)aes_session_close(handle);
-            (void)aes_memory_call(0x49,(uintptr_t)context);
-            return -1;
-        }
-        context->wait_fd = cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
-        if (context->wait_fd < 0) {
-            (void)aes_session_close(handle);
+        handle = open_application(&context->lifecycle.accessory);
+        context->wait_fd = handle < 0 ? handle : cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
+        if (context->wait_fd < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
+            identity.process_low != process.number_low || identity.process_high != process.number_high) {
+            if (handle >= 0) {
+                (void)cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_RELEASE,0,0,0,0);
+                (void)aes_session_close(handle);
+            }
             (void)aes_memory_call(0x49,(uintptr_t)context);
             return -1;
         }
@@ -242,7 +237,7 @@ short mt_appl_getinfo(short type, short *a, short *b, short *c, short *d, AESGLO
 short mt_appl_find(const char *name, AESGLOBAL *global)
 {
     uintptr_t value = (uintptr_t)name;
-    LONG handle, session = aes_application_session(global);
+    LONG session = aes_application_session(global);
     CUIS_PEER_STATE identity;
     PROCESS_IDENTITY process;
     char label[8];
@@ -258,29 +253,24 @@ short mt_appl_find(const char *name, AESGLOBAL *global)
         return (short)process.pid;
     }
     application_label(name, label);
-    handle = cuis_call6(CUIS_LABEL_FIND,(uintptr_t)label,sizeof(label),0,0,0,0);
-    return handle >= 0 && client_query(session,handle,CUIS_PEER_BY_ENDPOINT,&identity) == E_OK ?
+    return client_query(session,(uintptr_t)label,CUIS_PEER_BY_LABEL,&identity) == E_OK ?
         (short)identity.client_id : -1;
 }
 
 
 short mt_appl_search(short mode, char *name, short *type, short *id, AESGLOBAL *global)
 {
-    LONG session = aes_application_session(global), peer, after, result;
+    LONG session = aes_application_session(global), after, result;
     CUIS_PEER_STATE state;
     if (session < 0 || !name || mode < APP_FIRST || mode > APP_DESK) return 0;
     if (mode == APP_FIRST) aes_app_context(global)->search_after = -1;
     after = aes_app_context(global)->search_after;
     for (;;) {
-        if (mode == APP_DESK) {
-            result = client_query(session,0,CUIS_PEER_BACKGROUND,&state);
-        } else {
-            peer = cuis_call6(CUIS_PEER_NEXT,session,(QUAD)after,0,0,0,0);
-            if (peer < 0) return 0;
-            after = peer;
-            result = client_query(session,peer,CUIS_PEER_BY_ENDPOINT,&state);
-        }
-        if (result == E_OK && state.label_length == 8 &&
+        result = mode == APP_DESK ? client_query(session,0,CUIS_PEER_BACKGROUND,&state) :
+                                   client_query(session,(QUAD)after,CUIS_PEER_AFTER,&state);
+        if (result != E_OK) return 0;
+        after = (LONG)state.endpoint;
+        if (state.label_length == 8 &&
             ((state.tag & 255) == APP_APPLICATION || (state.tag & 255) == APP_ACCESSORY)) {
             memcpy(name,state.label,8); name[8] = 0;
             if (type) *type = (short)(state.tag & 255) | (state.state & CUIS_PEER_BACKGROUND_FRONT ? APP_SHELL : 0);
@@ -288,7 +278,7 @@ short mt_appl_search(short mode, char *name, short *type, short *id, AESGLOBAL *
             if (mode != APP_DESK) aes_app_context(global)->search_after = after;
             return 1;
         }
-        if (mode == APP_DESK || (result != E_OK && result != EFILNF)) return 0;
+        if (mode == APP_DESK) return 0;
         aes_app_context(global)->search_after = after;
     }
 }
@@ -310,13 +300,15 @@ short mt_appl_control(short id, short mode, void *output, AESGLOBAL *global)
 
 short mt_menu_register(short id, const char *text, AESGLOBAL *global)
 {
-    ULONG length, slot;
-    LONG result;
-    char label[8];
-    if (!registered(global) || !text) return -1;
+    ULONG length;
+    LONG result, session = aes_application_session(global);
+
+    if (session < 0 || !text) return -1;
     if (id == REG_NEWNAME) {
-        application_label(text,label);
-        return cuis_call6(CUIS_SESSION_LABEL,aes_app_context(global)->session,(uintptr_t)label,8,0,0,0) == E_OK ? 0 : -1;
+        CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL, .label_length = 8 };
+
+        application_label(text,metadata.label);
+        return cuis_call6(CUIS_ENDPOINT_PUBLISH,session,(uintptr_t)&metadata,0,0,0,0) == E_OK ? 0 : -1;
     }
     /* An application may register several entries, but may never publish a
      * menu item as another application's identity. Native AES also records
@@ -324,12 +316,8 @@ short mt_menu_register(short id, const char *text, AESGLOBAL *global)
     if (id != global->ap_id) return -1;
     for (length = 0; length < CUIS_ENTRY_BYTES && text[length]; length++) ;
     if (!length || length == CUIS_ENTRY_BYTES) return -1;
-    for (slot = 0; slot < 6; slot++) {
-        result = cuis_call6(CUIS_ENTRY_PUBLISH,aes_app_context(global)->session,slot,0,(uintptr_t)text,length+1,0);
-        if (result >= 0) return (short)result;
-        if (result != EAGAIN) return -1;
-    }
-    return -1;
+    result = cuis_call6(CUIS_ENTRY_PUBLISH,session,6,0,(uintptr_t)text,length+1,0);
+    return result < 0 ? -1 : (short)result;
 }
 
 

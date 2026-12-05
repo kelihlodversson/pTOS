@@ -16,8 +16,8 @@ static int client_identity_checks(void)
     memcpy(&two,stream_output,sizeof(two));
     CHECK(one.client_id!=two.client_id && one.process_low==two.process_low &&
           one.process_high==two.process_high && two.endpoint==(ULONG)b);
-    CHECK(cuis_peer_service(CUIS_PEER_NEXT,a,(UQUAD)-1,0,0,0)==a &&
-          cuis_peer_service(CUIS_PEER_NEXT,b,a,0,0,0)==b);
+    CHECK(test_peer(a,(UQUAD)-1,CUIS_PEER_AFTER,0)==a &&
+          test_peer(b,a,CUIS_PEER_AFTER,0)==b);
     CHECK(cuis_stream_service(CUIS_STREAM_WRITE,a,0x10000,16,1,(ULONG)b+1)==EINVFN);
     CHECK(cuis_stream_service(CUIS_STREAM_WRITE,a,0x10000,16,0,(ULONG)b+1)==16);
     CHECK(cuis_stream_service(CUIS_STREAM_READ,a,0x20000,16,0,0x1000)==16 && copied[0]==(LONG)two.client_id);

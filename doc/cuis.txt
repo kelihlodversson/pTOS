@@ -164,26 +164,31 @@ Native scalar session syscalls
 include/cuis.h defines the x32 syscall class 0x103 and individual function
 numbers. RAX contains (0x103ULL << 32) | function. Arguments are passed
 flat in registers using the normal native RDI/RSI/RDX/R10/R8/R9 convention;
-the result is returned in RAX. The session calls use only RDI, for a handle,
-or no arguments at all. Unused registers are ignored. Kernel-mode calls and
+the result is returned in RAX. Unused registers are ignored. Kernel-mode calls and
 builds without CUIS return EINVFN.
 
     Function  Call                    Success result
     --------  ----                    --------------
-    0         session_start()         Non-negative session handle
+    0         session_start(mode, metadata*)  Non-negative session handle
     1         session_query(handle)   0 if the caller owns this live handle
     2         session_end(handle)     0 after revoking the caller's session
 
-All calls return a negative GEMDOS error code on failure. The corresponding
-libaes.so functions are aes_session_open(), aes_session_query(handle) and
-aes_session_close(handle), with the same scalar results. There are no
-parameter blocks, reply structures, version fields or feature negotiation.
+All calls return a negative GEMDOS error code on failure. Mode zero reuses
+the PROCESS default endpoint or creates it. CUIS_SESSION_NEW creates an
+explicit endpoint for the same PROCESS. Libaes uses the default endpoint
+for ordinary GEM application contexts. Explicit endpoints have independent
+client IDs and survive retirement of their sibling endpoints.
 
-Handles range from 0 through 0x7fffffff; zero is a valid handle. Session
-start returns an existing handle if the caller is already registered, or
-allocates one session. The allocator stops at the signed 32-bit limit so
-success can never be mistaken for a negative error. Sessions are bounded
-to one per process; no session call yields or waits.
+SESSION_START accepts an optional aligned 44-byte CUIS_ENDPOINT_METADATA.
+A supplied record selects both CUIS_META_LABEL and CUIS_META_TAG. Input is
+copied before publication. The wait descriptor and the complete metadata
+are installed in the same commit as the endpoint. Descriptor exhaustion
+leaves the registry and the client's metadata intact. A null record opens
+an endpoint without initial metadata or descriptor allocation.
+
+Handles range from 0 through 0x7fffffff. Zero is a valid handle. The
+allocator stops at the signed 32-bit limit so a successful handle stays
+non-negative.
 
 The kernel validates the full-width handle slot before narrowing it.
 Out-of-range handles return EINVAL; foreign, stale or missing handles
@@ -802,8 +807,6 @@ update fail with EACCDN. Ready/zero/poll operations retain their normal behavior
 
 Native CUIS calls use flat registers and scalar lengths/handles/errors:
 
- 26 SESSION_LABEL(handle, bytes, length)   -> E_OK; opaque labels up to 32 bytes
- 27 LABEL_FIND(bytes, length)             -> peer handle
  30 STREAM_WRITE(peer, buffer, length, block) -> exact byte count
  31 STREAM_READ(own, buffer, length, block, optional_sender_id) -> exact count
 
@@ -3031,13 +3034,14 @@ that subsequently occupies the same menu slot. APR_NOWAIT flushes do not block.
 
 These two native calls manage opaque session-owned entries.
 
-  CUIS_ENTRY_PUBLISH (72) takes session, slot, zero, data and byte count.
-     It returns the occupied slot or a GEMDOS error.
+  CUIS_ENTRY_PUBLISH (72) takes session, exclusive slot limit, zero, data
+     and byte count. It publishes into the first free slot below the limit
+     and returns its index or a GEMDOS error.
   CUIS_ENTRY_INFO (74) takes session, slot, zero, state address and zero.
      It copies one aligned 136-byte CUIS_ENTRY_STATE and returns E_OK.
 
 The directory has 64 slots of up to 128 bytes. Libaes uses slots 0..5 with
-NUL-terminated labels. Publishing an occupied slot returns EAGAIN. Reading
+NUL-terminated labels. A full permitted slot range returns EAGAIN. Reading
 an empty slot returns EFILNF. The read record pairs the exact owning
 endpoint with the complete byte sequence captured under the input lock.
 Libaes uses that endpoint when it later sends AC_OPEN. Publication input is
@@ -3084,17 +3088,25 @@ These modes fail without reading or writing the mode-specific output pointer.
 AES_PROCESS advertises appl_search. AES_MESSAGE advertises AP_TERM and CH_EXIT;
 AES_SHELL and the combined shutdown/resolution capability remain unadvertised.
 
-Native metadata calls use flat arguments after the CUIS opcode:
+Native metadata calls use flat arguments after the CUIS opcode.
 
-  75 PEER_NEXT: session, after -> next live handle; -1 starts, EFILNF ends
-  76 PEER_QUERY: session, key, lookup, state*, zero -> E_OK or error
-  77 SESSION_TAG: session, opaque nonnegative 31-bit tag -> E_OK
-  78 PEER_RAISE: session, peer -> E_OK
+  26 ENDPOINT_PUBLISH(session, metadata*) updates selected fields and returns E_OK.
+  76 PEER_QUERY(session, key, lookup, state*, label length) returns E_OK or error.
+  78 PEER_RAISE(session, peer) returns E_OK after activation.
+
+ENDPOINT_PUBLISH copies CUIS_ENDPOINT_METADATA before rechecking endpoint
+ownership. CUIS_META_LABEL selects a byte count and up to 32 opaque label
+bytes. CUIS_META_TAG selects the opaque nonnegative 31-bit tag. Unselected
+fields retain their values. Libaes owns GEM label and tag interpretation.
 
 PEER_QUERY returns one 60-byte CUIS_PEER_STATE at a four-byte aligned address.
 An owning endpoint can look up an opaque handle (lookup 0), positive short
-client ID (1), the current background endpoint (2) or the active endpoint
-(3). Background and active lookups use key zero. The record includes the live
+client ID (1), the current background endpoint (2), the active endpoint
+(3), the oldest matching opaque label (4), or the first live endpoint
+strictly after a handle (5). Background and active lookups use key zero.
+Label lookup uses a pointer as its key and takes a byte count from 1 through
+32. Other lookups take a zero byte count. A cursor of -1 starts enumeration.
+The record includes the live
 endpoint, client ID, owning PROCESS number in two 32-bit words, opaque tag,
 surface/background state, byte count and up to 32 label bytes. Label bytes are
 zero-padded. The background-front bit reports whether the returned endpoint

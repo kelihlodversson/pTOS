@@ -8,14 +8,14 @@ below. The implementation status describes the combined draft.
 
 | Scope | At audit | In this draft |
 | --- | ---: | ---: |
-| Historical GUI selectors owned by #915 | 54 | 42 |
+| Historical GUI selectors owned by #915 | 54 | 39 |
 | Later selectors | 5 | 4 |
-| Numeric CUIS trap selectors | 59 | 46 |
-| Selectable CUIS trap operations and views | 104 | 80 |
+| Numeric CUIS trap selectors | 59 | 43 |
+| Selectable CUIS trap operations and views | 104 | 79 |
 | Native GEM/AES `mt_*` exports | 93 | 93 |
 | Window creation and initial frame operations | 6 | 1 |
 | Display metrics and stack queries | 6 | 1 |
-| Peer query operations | 7 | 4 |
+| PEER_QUERY views | 7 | 6 |
 | Accessory directory queries per occupied slot | 2 | 1 |
 | Region query operations | 2 | 1 |
 | GUI-owned loader operations | 1 | 0 |
@@ -27,7 +27,7 @@ status and finish (3), input interval (1), background (4), endpoint barrier
 and fd (2), stream batch (12) and consuming reads with provenance (1).
 The audit also adds settings and context (3), peer views (6), receipt
 operations (4), display views (3) and stack position (1). The draft adds
-peer lookups (3) and receipt operations (3). The endpoint exposes five XFS
+peer lookups (5) and receipt operations (3). The endpoint exposes five XFS
 ioctls in this draft, outside the trap count. Boolean flags, wait modes and
 ordinary data arguments do not add independently selectable operations.
 
@@ -39,7 +39,7 @@ four prior display views and the two stack positions into one 32-byte copy.
 WINDOW_INFO still looks up a public window ID and now uses one 16-byte
 copyout. Both snapshots require a registered PROCESS, capture under the input
 lock and copy after releasing it. PEER_QUERY uses the same capture and copy
-pattern for a 60-byte metadata record. It has four lookup keys and a common
+pattern for a 60-byte metadata record. It has six lookup keys and a common
 result containing the endpoint, client ID, PROCESS number, tag, label and
 surface state. GEM application search gets its fields from that one snapshot.
 ENTRY_INFO returns an accessory's owning endpoint and opaque label in one
@@ -48,6 +48,15 @@ separate owner lookup. REGION_INFO accepts an owned window or the caller's
 background and copies one rectangle as a record. The display lease still
 stabilizes FIRST/NEXT enumeration and a failed copyout preserves the previous
 snapshot. See `include/cuis.h` and `cuis.txt`.
+
+SESSION_START installs the initial discovery label, opaque tag and wait
+descriptor in one commit. Libaes reuses the default endpoint for ordinary
+GEM contexts. An explicit endpoint has independent metadata, identity and
+retirement within the same PROCESS. ENDPOINT_PUBLISH updates either field
+in one typed record. PEER_QUERY returns the matching snapshot for a label
+or enumeration cursor. The separate label lookup, enumeration and tag
+selectors are removed. ENTRY_PUBLISH assigns the first free slot within a
+caller-supplied limit, so libaes can enforce the GEM Desk limit in one call.
 
 The existing CUIS endpoint file descriptor now also handles exact message
 queue reads. One typed operation provides the queue depth, bytes, sender,
@@ -71,8 +80,8 @@ filesystem is independent of EmuDesk, CUIS and the boot filesystem. Both
 SETTING and CONTEXT have been removed from the trap dispatch. See
 `ramfs.txt` for the generic GEMDOS interface.
 
-Endpoint publication, surface lifecycle and the final reduced ABI review
-remain in scope, together with the complete regression matrix.
+Surface lifecycle, notices, shutdown batches and the final reduced ABI
+review remain in scope, together with the complete regression matrix.
 
 ## Live inventory
 

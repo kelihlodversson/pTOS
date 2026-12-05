@@ -5,6 +5,7 @@
 #include "cuis.h"
 #include "gemerror.h"
 #include "../elf_client.h"
+#include <string.h>
 #include <unistd.h>
 #include "gem_shell.h"
 #include "gem_buffer.h"
@@ -284,11 +285,31 @@ static int two_client_identity(short *idp, LONG pid)
     LONG primary, extra, peer, after, sender, seen=0;
     PROCESS_IDENTITY process={0,0,0,0}, again={0,0,0,0};
     CUIS_PEER_STATE a,b;
+    CUIS_ENTRY_STATE entry;
     WORD data[8]={700,32766,0,123,456,0,0,0}, out[8];
-    static const char label[8]={'S','E','C','O','N','D',' ',' '};
+    static const char desk_entry[] = "Second client";
+    const CUIS_ENDPOINT_METADATA metadata = {
+        .fields = CUIS_META_LABEL | CUIS_META_TAG, .tag = APP_APPLICATION,
+        .label_length = 8, .label = "SECOND  "
+    };
     short type,found,mode=APP_FIRST; char name[9]; int visits=0;
     primary=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,0,0,0,0,0,0);
-    extra=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,0,0,0,0,0);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,4,0,0,0,0)==EIMBA);
+    {
+        WORD descriptors[128];
+        unsigned count;
+        LONG fd = 0, rejected;
+
+        for (count = 0; count < sizeof(descriptors) / sizeof(*descriptors); count++) {
+            fd = PROC(0x45,1,0,0,0);
+            if (fd < 0) break;
+            descriptors[count] = (WORD)fd;
+        }
+        rejected = raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,(uintptr_t)&metadata,0,0,0,0);
+        while (count) GEM_TEST_CHECK(PROC(0x3e,descriptors[--count],0,0,0)==E_OK);
+        GEM_TEST_CHECK(fd==ENHNDL && rejected==ENHNDL && appl_find("SECOND")==-1);
+    }
+    extra=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,(uintptr_t)&metadata,0,0,0,0);
     GEM_TEST_CHECK(primary>=0 && extra>primary);
     {
         int status = endpoint_poll_checks(primary,extra);
@@ -299,23 +320,31 @@ static int two_client_identity(short *idp, LONG pid)
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,extra,extra,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&b,0,0)==E_OK);
     GEM_TEST_CHECK(a.client_id==(ULONG)id && b.client_id!=a.client_id &&
                    a.process_low==b.process_low && a.process_high==b.process_high &&
-                   a.process_low==process.number_low && a.process_high==process.number_high);
+                   a.process_low==process.number_low && a.process_high==process.number_high &&
+                   b.tag==APP_APPLICATION && b.label_length==8 && !memcmp(b.label,metadata.label,8));
     for(after=-1;;after=peer) {
-        peer=raw(CUIS_SERVICE_CLASS,CUIS_PEER_NEXT,primary,(QUAD)after,0,0,0,0);
-        if(peer<0) break;
+        CUIS_PEER_STATE entry;
+        LONG result=raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,(QUAD)after,CUIS_PEER_AFTER,(uintptr_t)&entry,0,0);
+
+        if(result==EFILNF) break;
+        GEM_TEST_CHECK(result==E_OK);
+        peer=(LONG)entry.endpoint;
         if(peer==primary) seen|=1;
         if(peer==extra) seen|=2;
     }
     GEM_TEST_CHECK(seen==3 && appl_find((const char *)(uintptr_t)(0xffff0000UL|(UWORD)pid))==id);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_LABEL,extra,(uintptr_t)label,8,0,0,0)==0 &&
-                   raw(CUIS_SERVICE_CLASS,CUIS_SESSION_TAG,extra,APP_APPLICATION,0,0,0,0)==0 &&
-                   appl_find("SECOND")== (short)b.client_id);
+    GEM_TEST_CHECK(appl_find("SECOND")== (short)b.client_id);
     while(appl_search(mode,name,&type,&found)) {
         mode=APP_NEXT; GEM_TEST_CHECK(++visits<=32767);
         if(found==id) seen|=4;
         if(found==(short)b.client_id) seen|=8;
     }
     GEM_TEST_CHECK(seen==15);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENTRY_PUBLISH,extra,1,0,
+                       (uintptr_t)desk_entry,sizeof(desk_entry),0)==0);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENTRY_INFO,primary,0,0,(uintptr_t)&entry,0,0)==E_OK &&
+                   entry.owner==(ULONG)extra && entry.bytes==sizeof(desk_entry) &&
+                   !memcmp(entry.data,desk_entry,sizeof(desk_entry)));
     GEM_TEST_CHECK(appl_write((short)b.client_id,16,data)==1 && data[1]==32766);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)out,16,0,(uintptr_t)&sender,0)==16 &&
                    sender==id && out[1]==32766 && out[3]==123 && out[4]==456);
@@ -329,6 +358,8 @@ static int two_client_identity(short *idp, LONG pid)
         GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0,0) == 1 && pollfd.revents == PTOS_POLLHUP);
         GEM_TEST_CHECK(PROC(0x3e,fd,0,0,0) == 0);
         GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,primary,0,0,0,0,0) == 0);
+        GEM_TEST_CHECK(appl_find("SECOND")==-1 &&
+                       raw(CUIS_SERVICE_CLASS,CUIS_ENTRY_INFO,primary,0,0,(uintptr_t)&entry,0,0)==EFILNF);
     }
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,extra,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&b,0,0)==EFILNF);
     GEM_TEST_CHECK(appl_find("SECOND")==-1);

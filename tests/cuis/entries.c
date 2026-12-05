@@ -7,19 +7,19 @@ static int entry_checks(void)
     run = &first; owner = cuis_service(CUIS_SESSION_START,0);
     run = &second; peer = cuis_service(CUIS_SESSION_START,0);
     memcpy(stream_input,"Accessory",10);
-    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,owner,0,0,0x10000,10) == EACCDN);
+    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,owner,CUIS_ENTRY_LIMIT,0,0x10000,10) == EACCDN);
     CHECK(cuis_entry_service(CUIS_ENTRY_INFO,peer,CUIS_ENTRY_LIMIT,0,0x20000,0) == EINVAL);
-    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,peer,0,0,0x10000,0) == EINVAL);
-    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,peer,0,0,0x10000,CUIS_ENTRY_BYTES+1) == EINVAL);
+    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,peer,CUIS_ENTRY_LIMIT,0,0x10000,0) == EINVAL);
+    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,peer,CUIS_ENTRY_LIMIT,0,0x10000,CUIS_ENTRY_BYTES+1) == EINVAL);
     fail_copy = TRUE;
-    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,peer,0,0,0x10000,10) == EIMBA);
+    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,peer,CUIS_ENTRY_LIMIT,0,0x10000,10) == EIMBA);
     fail_copy = FALSE;
     CHECK(cuis_entry_service(CUIS_ENTRY_INFO,peer,0,0,0x20000,0) == EFILNF);
     run = &first;
     for (i = 0; i < CUIS_ENTRY_LIMIT; i++)
-        CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,owner,i,0,0x10000,10) == (LONG)i);
+        CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,owner,CUIS_ENTRY_LIMIT,0,0x10000,10) == (LONG)i);
     run = &second;
-    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,peer,0,0,0x10000,10) == EAGAIN);
+    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,peer,CUIS_ENTRY_LIMIT,0,0x10000,10) == EAGAIN);
     CHECK(cuis_entry_service(CUIS_ENTRY_INFO,peer,0,0,0x20001,0) == EINVAL);
     CHECK(cuis_entry_service(CUIS_ENTRY_INFO,peer,0,0,0x10000,0) == EIMBA);
     CHECK(cuis_entry_service(CUIS_ENTRY_INFO,peer,0,0,0x20000,0) == E_OK);
@@ -36,7 +36,7 @@ static int entry_checks(void)
         CHECK(cuis_entry_service(CUIS_ENTRY_INFO,peer,i,0,0x20000,0) == EFILNF);
     run = &first; replacement = cuis_service(CUIS_SESSION_START,0);
     CHECK(replacement != owner);
-    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,replacement,0,0,0x10000,10) == 0);
+    CHECK(cuis_entry_service(CUIS_ENTRY_PUBLISH,replacement,CUIS_ENTRY_LIMIT,0,0x10000,10) == 0);
     run = &second;
     CHECK(cuis_entry_service(CUIS_ENTRY_INFO,peer,0,0,0x20000,0) == E_OK);
     memcpy(&state,stream_output,sizeof(state));

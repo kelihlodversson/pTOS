@@ -368,6 +368,22 @@ static BOOL modeled_launch_open, modeled_launch_pending;
 #include "focus.c"
 #include "input.c"
 #include "pointer.c"
+static LONG test_publish(LONG session, const CUIS_ENDPOINT_METADATA *metadata)
+{
+    memcpy(stream_input + 128,metadata,sizeof(*metadata));
+    return cuis_endpoint_publish(session,0x10080);
+}
+
+static LONG test_peer(LONG session, UQUAD key, UQUAD selector, ULONG length)
+{
+    CUIS_PEER_STATE state;
+    LONG result = cuis_peer_service(CUIS_PEER_QUERY,session,key,selector,0x20000,length);
+
+    if (result != E_OK) return result;
+    memcpy(&state,stream_output,sizeof(state));
+    return (LONG)state.endpoint;
+}
+
 #include "streams.c"
 #include "stream_lifetime.c"
 #include "input_state.c"
