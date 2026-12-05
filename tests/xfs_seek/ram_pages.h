@@ -106,7 +106,7 @@ static void test_ram_pressure(void)
     static const char pinned[] = "V:\\ram\\PIN.CCH", ordinary[] = "V:\\ram\\KEEP.DAT";
     static const char fill[] = "V:\\ram\\FILL.DAT";
     _DISKINFO pool;
-    long first, second, hold, keep, fd, attempts, n, remaining = 0;
+    long first, second, hold, keep, fd, attempts, n, end = -1, remaining = 0;
 #if defined(TEST_WITH_MMAP)
     static const char zero_path[] = "V:\\ram\\ZERO.DAT";
     long map = -1, zero_map = -1, zero_fd, length = MM_PAGE;
@@ -182,20 +182,17 @@ static void test_ram_pressure(void)
         (void)Fclose(hold);
         hold = -1;
     }
-    for (; n < attempts; n++)
-        if (Fwrite(fd,sizeof(ram_test_pattern),ram_test_pattern) != sizeof(ram_test_pattern))
-            break;
+    for (; n < attempts; n++) {
+        end = Fseek(0,fd,2);
+        remaining = Fwrite(fd,sizeof(ram_test_pattern),ram_test_pattern);
+        if (remaining != sizeof(ram_test_pattern)) break;
+    }
     ptest_assert_msg(n < attempts && Fattrib(newer,0,0) == -33 && Fattrib(pinned,0,0) == -33 &&
                      Fattrib(ordinary,0,0) >= 0,
                      "last unmap or close makes a marked file eligible for later eviction");
-    if (n < attempts) {
-        long end = Fseek(0,fd,2);
-        long aligned = (end + RAM_TEST_PAGE - 1) & ~(RAM_TEST_PAGE - 1);
+    ptest_assert_msg(end >= 0 && remaining < 0 && Fseek(0,fd,1) == end && Fseek(0,fd,2) == end,
+                     "a failed multi-page write preserves the cursor and extent");
 
-        ptest_assert_msg(end >= 0 && Fseek(aligned,fd,0) == aligned && Fwrite(fd,1,"x") < 0 &&
-                         Fseek(0,fd,1) == aligned && Fseek(0,fd,2) == end,
-                         "exhausting eligible memory preserves the cursor and extent on failure");
-    }
 done:
     if (fd >= 0) (void)Fclose(fd);
     (void)Fdelete(fill);

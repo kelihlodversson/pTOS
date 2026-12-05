@@ -706,7 +706,7 @@ int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
     if (present && !buffer_is_zero_page(old)) return 3;
     if (!shared || shared->aliases == UINT32_MAX) return 2;
     shared->pins++;
-    mapped = buffer_make_room(ASPACE_FAULT_RESERVE + ASPACE_FAULT_COST) &&
+    mapped = (present || buffer_make_room(ASPACE_FAULT_RESERVE + ASPACE_FAULT_COST)) &&
              map_user_page(as,va,physical,leaf,TRUE,prot);
     if (mapped) *x86_64_user_pte(as->pml4_phys,va) |= X86_64_PTE_OWNED;
     shared->pins--;

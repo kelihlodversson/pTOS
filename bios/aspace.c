@@ -779,7 +779,7 @@ int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
     if (present && !buffer_is_zero_page(old)) return 3;
     if (!shared || shared->aliases == UINT32_MAX) return 2;
     shared->pins++;
-    mapped = buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST) &&
+    mapped = (present || buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST)) &&
              kaspace_materialization_change(as,va,PAGE,prot) &&
              aspace_hw_map(as->root,va,physical,leaf,ASPACE_LEAF_OWNED,alloc_table_page,as);
     shared->pins--;

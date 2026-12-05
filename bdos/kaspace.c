@@ -2028,6 +2028,11 @@ static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access
 
             if (rc < 0) return 3;
             if (physical == BUFFER_PAGE_NONE && write) {
+                /* A present zero leaf will be replaced in place. Validate
+                 * its own VM fences before publishing the new data page. */
+                if (!kaspace_materialization_change(space->backend,(VADDR)page,
+                                                    USER_PAGE_SIZE,region->prot))
+                    return 2;
                 if (!kaspace_file_revoke(fileback_identity(region->backing),(ULONG)offset,
                                           (ULONG)offset + USER_PAGE_SIZE,buffer_zero_record(),
                                           space->backend,(VADDR)page))
