@@ -1086,9 +1086,7 @@ Additional flat CUIS calls (all under CONF_WITH_CUIS):
      the end, or a GEMDOS error. Target is an owned native window handle or
      CUIS_REGION_BACKGROUND for the caller's background. One four-byte-aligned
      CUIS_RECT carries x, y, width and height in 16 bytes.
-     Produces indexed visible border/visual-footprint rectangles for owned
-     windows. Validated output elements are LONGs, not a request structure.
-     It also works without a global lock, but stability across calls requires
+     Enumeration works without a global lock. Stability across calls requires
      the caller to hold DISPLAY_LOCK. Read-only enumeration remains available
      while another app owns an update section and never grants draw permission.
      While the caller owns DISPLAY_LOCK, index zero refreshes a per-window

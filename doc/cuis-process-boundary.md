@@ -11,6 +11,7 @@ below. The implementation status describes the combined draft.
 | Historical GUI selectors owned by #915 | 54 | 46 |
 | Later selectors | 5 | 4 |
 | Numeric CUIS trap selectors | 59 | 50 |
+| Selectable CUIS trap operations and views | 104 | 87 |
 | Native GEM/AES `mt_*` exports | 93 | 93 |
 | Window creation and initial frame operations | 6 | 1 |
 | Display metrics and stack queries | 6 | 1 |
@@ -18,6 +19,17 @@ below. The implementation status describes the combined draft.
 | Accessory directory queries per occupied slot | 2 | 1 |
 | Region query operations | 2 | 1 |
 | GUI-owned loader operations | 1 | 0 |
+
+The operation count gives each live selector one operation, then counts
+extra independently selectable transitions and views. Both columns add 31
+for session creation (1), display/pointer/keyboard leases (4), surface
+status and finish (3), input interval (1), background (4), settings and
+context (3), endpoint barrier and fd (2), stream batch (12) and consuming
+reads with provenance (1). The audit also adds peer views (6), receipt
+operations (4), display views (3) and stack position (1). The draft adds
+peer lookups (3) and receipt operations (3). The four endpoint XFS ioctls
+are unchanged and outside this trap count. Boolean flags, wait modes and
+ordinary data arguments do not add independently selectable operations.
 
 CREATE takes signed 32-bit origin and extent arguments, plus an optional
 four-byte-aligned 20-byte CUIS_WINDOW_FRAME. It returns the private handle
