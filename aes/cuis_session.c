@@ -2132,21 +2132,22 @@ out:
 /* Copy through a stack snapshot: user access may schedule, fault, or remove
  * a session. Never carry a client pointer across a user copy. Session handles
  * are never recycled, including after an explicit deregistration. */
-LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD peer, UQUAD address, UQUAD bytes)
+LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD reserved, UQUAD address, UQUAD bytes)
 {
     CUIS_CLIENT *client, *owner;
-    UBYTE data[CUIS_ENTRY_BYTES];
+    CUIS_ENTRY_STATE state = {0};
     UQUAD flags;
-    ULONG length;
     LONG result;
-    if (slot >= CUIS_ENTRY_LIMIT || session > 0x7fffffffULL) return EINVAL;
-    if (function != CUIS_ENTRY_PUBLISH && function != CUIS_ENTRY_OWNER && function != CUIS_ENTRY_READ) return EINVFN;
+
+    if (slot >= CUIS_ENTRY_LIMIT || session > 0x7fffffffULL || reserved) return EINVAL;
+    if (function != CUIS_ENTRY_PUBLISH && function != CUIS_ENTRY_INFO) return EINVFN;
     client = *find_owner(run);
     if (!client || client->handle != session) return EACCDN;
     if (function == CUIS_ENTRY_PUBLISH) {
-        if (!bytes || bytes > CUIS_ENTRY_BYTES || peer) return EINVAL;
-        if (!kproc_copy_from_user(data,address,(ULONG)bytes)) return EIMBA;
-    } else if (function == CUIS_ENTRY_READ && (peer > 0x7fffffffULL || bytes > CUIS_ENTRY_BYTES)) return EINVAL;
+        if (!bytes || bytes > CUIS_ENTRY_BYTES) return EINVAL;
+        result = kproc_copy_from_user_checked(state.data,address,(ULONG)bytes);
+        if (result) return result;
+    } else if (bytes || !address || (address & 3) || address > 0x100000000ULL - sizeof(state)) return EINVAL;
     flags = cuis_input_lock();
     client = *find_owner(run);
     if (!client || client->handle != session) { cuis_input_unlock(flags); return EACCDN; }
@@ -2154,23 +2155,21 @@ LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD peer, U
     if (function == CUIS_ENTRY_PUBLISH) {
         if (owner) result = EAGAIN;
         else {
-            memcpy(directory_entries[slot].data,data,(ULONG)bytes);
+            memcpy(directory_entries[slot].data,state.data,(ULONG)bytes);
             directory_entries[slot].bytes = (ULONG)bytes;
             directory_entries[slot].owner = client;
             result = (LONG)slot;
         }
     } else if (!owner) result = EFILNF;
-    else if (function == CUIS_ENTRY_OWNER) result = (LONG)owner->handle;
-    else if (owner->handle != peer) result = EAGAIN;
-    else if (bytes < directory_entries[slot].bytes) result = ERANGE;
     else {
-        length = directory_entries[slot].bytes;
-        memcpy(data,directory_entries[slot].data,length);
-        result = (LONG)length;
+        state.owner = owner->handle;
+        state.bytes = directory_entries[slot].bytes;
+        memcpy(state.data,directory_entries[slot].data,state.bytes);
+        result = E_OK;
     }
     cuis_input_unlock(flags);
-    if (function == CUIS_ENTRY_READ && result >= 0 &&
-        !kproc_copy_to_user(address,data,(ULONG)result)) return EIMBA;
+    if (function == CUIS_ENTRY_INFO && result == E_OK)
+        result = kproc_copy_to_user_checked(address,&state,sizeof(state));
     return result;
 }
 

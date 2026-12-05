@@ -339,7 +339,12 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         __builtin_memset(pipe_receipt_start+pipe_count,0,32);
         pipe_count += 32; lifecycle_unread = pipe_count; lifecycle_work = 0; return E_OK;
     }
-    if (fn == CUIS_ENTRY_OWNER) return b < 6 && (registered_items & (1U << b)) ? handle : EFILNF;
+    if (fn == CUIS_ENTRY_INFO) {
+        CUIS_ENTRY_STATE *entry = (CUIS_ENTRY_STATE *)(uintptr_t)d;
+        if (b >= 6 || !(registered_items & (1U << b))) return EFILNF;
+        entry->owner = handle;
+        return E_OK;
+    }
     if (fn == CUIS_PEER_RAISE) {
         if (a != (UQUAD)handle || (b != (UQUAD)handle && !(shared_process_peer && b == SIBLING_HANDLE))) return EACCDN;
         active_peer = (LONG)b; return E_OK;

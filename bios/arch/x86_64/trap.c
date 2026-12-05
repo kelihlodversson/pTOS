@@ -510,7 +510,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
                  cuis_stream_batch(frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) :
              (fn >= CUIS_PEER_NEXT && fn <= CUIS_PEER_RAISE) ?
                  cuis_peer_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
-             (fn >= CUIS_ENTRY_PUBLISH && fn <= CUIS_ENTRY_READ) ?
+             (fn == CUIS_ENTRY_PUBLISH || fn == CUIS_ENTRY_INFO) ?
                  cuis_entry_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
              fn == CUIS_WINDOWS_RESET ? cuis_windows_reset(frame->rdi) :
              fn == CUIS_CONTEXT ? cuis_context(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :

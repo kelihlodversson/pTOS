@@ -68,8 +68,10 @@ LONG aes_lifecycle_messages(AESGLOBAL *global)
                 if (data[i+2] || term) { (void)reject(session,token); return E_OK; }
                 if (data[i] == AC_CLOSE) {
                     WORD slot = data[i+3];
+                    CUIS_ENTRY_STATE entry;
                     if (!state->accessory || slot < 0 || slot >= 6 || (entries & (1UL << slot)) ||
-                        cuis_call6(CUIS_ENTRY_OWNER,session,slot,0,0,0,0) != session) {
+                        cuis_call6(CUIS_ENTRY_INFO,session,slot,0,(uintptr_t)&entry,0,0) != E_OK ||
+                        entry.owner != (ULONG)session) {
                         (void)reject(session,token); return E_OK;
                     }
                     entries |= 1UL << slot;
@@ -236,9 +238,11 @@ WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command
         memset(data,0,sizeof(data)); used = 0;
         if (acc) {
             for (slot = 0; slot < 6; slot++) {
-                result = cuis_call6(CUIS_ENTRY_OWNER,session,slot,0,0,0,0);
-                if (result == peer) { data[used] = AC_CLOSE; data[used+3] = slot; used += 8; }
-                else if (result < 0 && result != EFILNF) goto failed;
+                CUIS_ENTRY_STATE entry;
+                result = cuis_call6(CUIS_ENTRY_INFO,session,slot,0,(uintptr_t)&entry,0,0);
+                if (result == EFILNF) continue;
+                if (result != E_OK) goto failed;
+                if (entry.owner == (ULONG)peer) { data[used] = AC_CLOSE; data[used+3] = slot; used += 8; }
             }
             if (!used) goto failed; /* The peer accessory has no Desk entry. */
         }

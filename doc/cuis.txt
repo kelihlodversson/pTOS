@@ -3038,18 +3038,19 @@ earlier messages before retrying the pending write, just as for MN_SELECTED.
 A vanished recipient is discarded without selecting a replacement process
 that subsequently occupies the same menu slot. APR_NOWAIT flushes do not block.
 
-Three new flat native calls publish opaque session-owned data, not GEM trees
-or messages. All are under CONF_WITH_CUIS, including trap dispatch:
-  CUIS_ENTRY_PUBLISH (72): session, slot, zero, data, byte count -> slot
-  CUIS_ENTRY_OWNER   (73): session, slot -> owner's session handle
-  CUIS_ENTRY_READ    (74): session, slot, expected owner, data, capacity -> bytes
-The bounded directory has 64 slots of at most 128 bytes. libaes uses slots
-0..5 and includes its terminating NUL; other native slots remain available.
-Publishing an occupied slot returns EAGAIN; reading an owner that changed
-since lookup returns EAGAIN; an empty slot returns EFILNF. Short read buffers
-return ERANGE. Data passes through kernel stack snapshots around user copies,
-with ownership rechecked after copying publication input. Session teardown
-removes every entry before freeing its owner. No GUI server is introduced.
+These two native calls manage opaque session-owned entries.
+
+  CUIS_ENTRY_PUBLISH (72) takes session, slot, zero, data and byte count.
+     It returns the occupied slot or a GEMDOS error.
+  CUIS_ENTRY_INFO (74) takes session, slot, zero, state address and zero.
+     It copies one aligned 136-byte CUIS_ENTRY_STATE and returns E_OK.
+
+The directory has 64 slots of up to 128 bytes. Libaes uses slots 0..5 with
+NUL-terminated labels. Publishing an occupied slot returns EAGAIN. Reading
+an empty slot returns EFILNF. The read record pairs the exact owning
+endpoint with the complete byte sequence captured under the input lock.
+Libaes uses that endpoint when it later sends AC_OPEN. Publication input is
+copied before ownership is rechecked. Session teardown removes its entries.
 Opaque entries that are empty or lack one nonempty NUL-terminated label are
 ignored when building GEM menus, including embedded-NUL payloads. Genuine
 directory read failures still propagate; unrelated binary entries cannot

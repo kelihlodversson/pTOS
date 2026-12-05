@@ -143,26 +143,27 @@ LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     (void)c; (void)d; (void)e; (void)f;
-    if (fn == CUIS_ENTRY_OWNER) {
-        if (opaque_entry && b == 0) return 88;
-        return accessory_entry && b == 4 ? accessory_self ? 7 : 99 : EFILNF;
-    }
-    if (fn == CUIS_ENTRY_READ) {
-        char *data = (char *)(uintptr_t)d;
-        if (opaque_entry && b == 0 && c == 88 && e == CUIS_ENTRY_BYTES) {
+    if (fn == CUIS_ENTRY_INFO) {
+        CUIS_ENTRY_STATE *entry = (CUIS_ENTRY_STATE *)(uintptr_t)d;
+        if (opaque_entry && b == 0) {
+            entry->owner = 88;
             switch (opaque_entry) {
-            case 1: return 0;
-            case 2: data[0] = 0; return 1;
-            case 3: __builtin_memset(data,'X',12); return 12;
-            case 4: __builtin_memcpy(data," Bad\0tail",10); return 10;
-            case 5: return CUIS_ENTRY_BYTES+1;
+            case 1: entry->bytes = 0; break;
+            case 2: entry->data[0] = 0; entry->bytes = 1; break;
+            case 3: __builtin_memset(entry->data,'X',12); entry->bytes = 12; break;
+            case 4: __builtin_memcpy(entry->data," Bad\0tail",10); entry->bytes = 10; break;
+            case 5: entry->bytes = CUIS_ENTRY_BYTES+1; break;
             case 6: return EAGAIN;
             case 7: return EFILNF;
             default: return EIMBA;
             }
+            return E_OK;
         }
-        if (!accessory_entry || b != 4 || c != (accessory_self ? 7U : 99U) || e < 12) return EINVAL;
-        __builtin_memcpy((void *)(uintptr_t)d,"  Accessory",12); return 12;
+        if (!accessory_entry || b != 4) return EFILNF;
+        entry->owner = accessory_self ? 7 : 99;
+        entry->bytes = 12;
+        __builtin_memcpy(entry->data,"  Accessory",12);
+        return E_OK;
     }
     if (fn == CUIS_PEER_QUERY && c == CUIS_PEER_BY_ENDPOINT && (b == 7 || b == 99))
         return b == 99 && accessory_gone ? EFILNF : E_OK;

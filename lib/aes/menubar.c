@@ -250,24 +250,22 @@ static BOOL desk_menu(LONG session, DESK_MENU *desk, AESGLOBAL *global)
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
     WORD i, box = retained->entries[0].menu, about = retained->tree[box].ob_head;
     WORD separator, width, x, y;
-    LONG owner, bytes, needed;
+    LONG needed;
     const char *labels[6];
     OBJECT *tree;
     memset(desk,0,sizeof(*desk));
     if (about < 0 || about >= retained->count) return TRUE; /* Empty custom Desk menu. */
     for (i = 0; i < 6; i++) {
-        owner = cuis_call6(CUIS_ENTRY_OWNER,session,i,0,0,0,0);
-        if (owner == EFILNF) continue;
-        if (owner < 0) return FALSE;
-        bytes = cuis_call6(CUIS_ENTRY_READ,session,i,owner,(uintptr_t)desk->labels[desk->count],CUIS_ENTRY_BYTES,0);
-        if (bytes == EFILNF || bytes == EAGAIN) continue;
-        if (bytes < 0) return FALSE;
-        /* Native entries are opaque. Only a nonempty, terminated GEM title
-         * belongs in the Desk menu; unrelated binary data is not an error
-         * in the application currently tracking its own menus. */
-        if (bytes <= 1 || bytes > (LONG)CUIS_ENTRY_BYTES || desk->labels[desk->count][bytes-1] ||
-            strlen(desk->labels[desk->count]) != (ULONG)bytes-1) continue;
-        desk->owners[desk->count] = owner; desk->slots[desk->count++] = i;
+        CUIS_ENTRY_STATE entry;
+        LONG result = cuis_call6(CUIS_ENTRY_INFO,session,i,0,(uintptr_t)&entry,0,0);
+        if (result == EFILNF || result == EAGAIN) continue;
+        if (result != E_OK) return FALSE;
+        /* Native entries are opaque. The Desk menu displays nonempty,
+         * terminated GEM titles and skips unrelated binary data. */
+        if (entry.bytes <= 1 || entry.bytes > sizeof(entry.data) || entry.data[entry.bytes-1] ||
+            strlen(entry.data) != entry.bytes-1) continue;
+        memcpy(desk->labels[desk->count],entry.data,entry.bytes);
+        desk->owners[desk->count] = entry.owner; desk->slots[desk->count++] = i;
     }
     if (retained->count > 32759 || retained->metrics.hchar <= 0 || retained->metrics.hchar > 4095) return FALSE;
     tree = aes_temporary_alloc(((LONG)retained->count+8)*sizeof(*tree),global);

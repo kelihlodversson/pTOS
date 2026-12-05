@@ -62,8 +62,7 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_STREAM_RECEIPT 94UL
 #define CUIS_KEYMAP_LOOKUP 71UL
 #define CUIS_ENTRY_PUBLISH 72UL
-#define CUIS_ENTRY_OWNER 73UL
-#define CUIS_ENTRY_READ 74UL
+#define CUIS_ENTRY_INFO 74UL
 #define CUIS_PEER_NEXT 75UL
 #define CUIS_PEER_QUERY 76UL
 #define CUIS_SESSION_TAG 77UL
@@ -118,6 +117,12 @@ typedef char CUIS_PEER_STATE_LAYOUT[sizeof(CUIS_PEER_STATE) == 60 &&
 /* Session-owned opaque directory entries, independent of GEM policy. */
 #define CUIS_ENTRY_LIMIT 64UL
 #define CUIS_ENTRY_BYTES 128UL
+/* ENTRY_INFO captures the exact owner and its opaque entry in one copy. */
+typedef struct {
+    ULONG owner, bytes;
+    char data[CUIS_ENTRY_BYTES];
+} __attribute__((aligned(4))) CUIS_ENTRY_STATE;
+typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_READY_CHILD 2048UL
 #define CUIS_CONTEXT_READ 0UL
 #define CUIS_CONTEXT_WRITE 1UL
