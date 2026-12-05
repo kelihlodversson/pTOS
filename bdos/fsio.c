@@ -22,6 +22,8 @@
 #include "intmath.h"
 #if CONF_WITH_MMAP
 #include "fileback.h"
+#include "kproc.h"
+#include "xfs.h"
 #endif
 
 
@@ -492,13 +494,6 @@ long xread(WORD h, long len, void *ubufr)
     return read_handle(h, len, ubufr, FALSE);
 }
 
-#if CONF_WITH_FPIPE
-long xread_user(WORD h, long len, void *buf)
-{
-    return read_handle(h, len, buf, TRUE);
-}
-#endif
-
 /*
  * ixgetfcb - get ptr to FCB in directory buffer
  *
@@ -622,10 +617,44 @@ long xwrite(WORD h, long len, void *ubufr)
     return write_handle(h, len, ubufr, FALSE);
 }
 
+#if CONF_WITH_FPIPE || CONF_WITH_MMAP
+static long user_file_io(WORD h, long len, void *buf, BOOL write)
+{
+#if CONF_WITH_MMAP
+    if (len > 0) {
+        FS_HANDLE handle;
+        KPROC_USER_COPY copy = {0};
+        DISK_ERROR disk = {0};
+        long rc = fs_handle_lookup(h,&handle);
+
+        if (rc) return rc;
 #if CONF_WITH_FPIPE
+        /* Streams already hold checked user copies around delivery. */
+        if (!handle.bios && handle.slot->f_xfs && xfs_has_user_transfer(handle.slot->f_xfs))
+            return xfs_handle_user_transfer(&handle,write,len,buf);
+#endif
+        if ((unsigned long)len > INT32_MAX) return ERANGE;
+        /* Physical reclaim or a RAMFS write can revoke file translations.
+         * Keep the raw user buffer valid for the entire file operation. */
+        rc = kproc_user_copy_begin(&copy,(VADDR)(uintptr_t)buf,(ULONG)len,!write);
+        if (rc) return rc;
+        rc = DISK_CALL_ERROR(write ? write_handle(h,len,buf,TRUE) : read_handle(h,len,buf,TRUE),&disk);
+        (void)DISK_CALL_ERROR((kproc_user_copy_end(&copy),E_OK),&disk);
+        DISK_RETHROW(disk);
+        return rc;
+    }
+#endif
+    return write ? write_handle(h,len,buf,TRUE) : read_handle(h,len,buf,TRUE);
+}
+
+long xread_user(WORD h, long len, void *buf)
+{
+    return user_file_io(h,len,buf,FALSE);
+}
+
 long xwrite_user(WORD h, long len, void *buf)
 {
-    return write_handle(h, len, buf, TRUE);
+    return user_file_io(h,len,buf,TRUE);
 }
 #endif
 /*

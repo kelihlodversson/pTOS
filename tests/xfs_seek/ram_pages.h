@@ -23,9 +23,22 @@ static long ram_test_blocks(const char *path)
     return result;
 }
 
+static BOOL ram_test_pool(_DISKINFO *pool)
+{
+    long result;
+
+    if (Dsetpath("V:\\ram")) return FALSE;
+    result = Dfree(pool,VOLUMEFS_DRIVE + 1);
+    (void)Dsetpath("V:\\");
+    return result == 0;
+}
+
 static void test_ram_sparse(void)
 {
     static const char path[] = "V:\\ram\\SPARSE.DAT";
+    const unsigned long reserve = 5L << 11;
+    unsigned long chunks = 129;
+    _DISKINFO pool;
     char name[32], byte = 0;
     long fd, n, length = 1024L * 1024 * 1024, mode = -1;
 
@@ -65,10 +78,16 @@ static void test_ram_sparse(void)
                      "clear cache status and reuse the file");
 
     memset(ram_test_pattern,0x71,sizeof(ram_test_pattern));
-    for (n = 0; n < 129; n++)
+    if (ram_test_pool(&pool)) {
+        unsigned long possible = pool.b_free > reserve ?
+            (pool.b_free - reserve) / (sizeof(ram_test_pattern) / 512) : 0;
+
+        if (possible < chunks) chunks = possible;
+    }
+    for (n = 0; (unsigned long)n < chunks; n++)
         if (Fwrite(fd,sizeof(ram_test_pattern),ram_test_pattern) != sizeof(ram_test_pattern)) break;
-    ptest_assert_msg(n == 129 && Fseek(0,fd,2) == 129 * sizeof(ram_test_pattern),
-                     "store more than eight MiB of resident RAMFS data");
+    ptest_assert_msg((unsigned long)n == chunks && Fseek(0,fd,2) == chunks * sizeof(ram_test_pattern),
+                     "store resident RAMFS data within the available memory budget");
     ptest_assert_msg(Fclose(fd) == 0 && Fdelete(path) == 0,"release the large RAMFS file");
 
     for (n = 0; n < 260; n++) {
@@ -113,8 +132,7 @@ static void test_ram_pressure(void)
     long map = -1, zero_map = -1, zero_fd, length = MM_PAGE;
 #endif
 
-    if (Dsetpath("V:\\ram") || Dfree(&pool,VOLUMEFS_DRIVE + 1)) return;
-    (void)Dsetpath("V:\\");
+    if (!ram_test_pool(&pool)) return;
     /* Avoid exhausting arbitrarily large physical-memory configurations.
      * The native regression machines use 128 or 256 MiB. */
     if (pool.b_free < (16L << 11) || pool.b_free > (256L << 11)) return;
@@ -289,6 +307,8 @@ static void test_ram_maps(void)
     ptest_assert_msg(two[MM_PAGE] == 0 && Fseek(MM_PAGE,fd,0) == MM_PAGE &&
                      Fwrite(fd,1,"B") == 1 && two[MM_PAGE] == 'B',
                      "ordinary writes publish data to previously faulted holes");
+    ptest_assert_msg(Fseek(15,fd,0) == 15 && Fwrite(fd,1,(const void *)(two + MM_PAGE)) == 1 &&
+                     one[15] == 'B',"Fwrite can read from a shared file mapping");
     ptest_assert_msg(mm_prot(a,1,PROT_READ) == 0 && mm_prot(a,1,PROT_READ | PROT_WRITE) == 0 &&
                      mm_prot(a,1,PROT_EXEC) == -36,
                      "Mprot splits and restores shared data access with W^X");

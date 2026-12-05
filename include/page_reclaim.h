@@ -7,16 +7,18 @@
 
 typedef struct page_reclaim_source {
     struct page_reclaim_source *next;
-    BOOL (*release)(void);
+    BOOL (*release)(ULONG pass);
 } PAGE_RECLAIM_SOURCE;
 
 /* Register once for the lifetime of the kernel. A release must free memory
- * without sleeping or allocating. Return TRUE only when memory was freed. */
+ * without sleeping or allocating. Return TRUE only when memory was freed.
+ * The pass identifies retries of the same allocation. */
 void page_reclaim_register(PAGE_RECLAIM_SOURCE *source);
 #if CONF_WITH_USER_ASPACE
 #include <aspace_types.h>
 #define BUFFER_PAGE_NONE ((PADDR)~(PADDR)0)
-BOOL page_reclaim(void);
+/* Start each allocation with a pass of zero. Reuse it for each retry. */
+BOOL page_reclaim(ULONG *pass);
 PADDR buffer_page_alloc(void);
 void buffer_page_free(PADDR physical);
 UBYTE *buffer_page_data(PADDR physical);
@@ -41,7 +43,7 @@ PADDR buffer_zero_page(void);
 BUFFER_SHARED_PAGE *buffer_zero_record(void);
 BOOL buffer_is_zero_page(PADDR physical);
 #else
-static inline BOOL page_reclaim(void) { return FALSE; }
+static inline BOOL page_reclaim(ULONG *pass) { (void)pass; return FALSE; }
 #endif
 
 #endif

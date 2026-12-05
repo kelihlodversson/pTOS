@@ -61,7 +61,7 @@
 #include "bdosstub.h"
 #include "tosvars.h"
 
-#if !CONF_WITH_FPIPE
+#if !CONF_WITH_FPIPE && !CONF_WITH_MMAP
 #define xread_user xread
 #define xwrite_user xwrite
 #endif

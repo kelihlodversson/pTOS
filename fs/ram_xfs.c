@@ -53,8 +53,10 @@ static VOLUMEFS_REGISTRATION ram_volume;
 static RAM_NODE ram_root_node;
 static ULONG next_id;
 static RAM_NODE *oldest_cache, *newest_cache;
+static ULONG reclaim_pass;
+static RAM_NODE *next_cache_candidate;
 #if CONF_WITH_MMAP
-static RAM_PAGE *mapped_pages;
+static RAM_PAGE *mapped_pages, *next_mapped_candidate;
 static BOOL reclaim_zero_page(void);
 #endif
 
@@ -85,6 +87,7 @@ static void free_pages(RAM_PAGE *page)
 
 #if CONF_WITH_MMAP
         if (page->dirty_link) {
+            if (next_mapped_candidate == page) next_mapped_candidate = page->dirty_next;
             *page->dirty_link = page->dirty_next;
             if (page->dirty_next) page->dirty_next->dirty_link = page->dirty_link;
             buffer_shared_unregister(&page->shared);
@@ -99,6 +102,7 @@ static void free_pages(RAM_PAGE *page)
 static void cache_detach(RAM_NODE *node)
 {
     if (!node->cache) return;
+    if (next_cache_candidate == node) next_cache_candidate = node->newer;
     if (node->older) node->older->newer = node->newer;
     else oldest_cache = node->newer;
     if (node->newer) node->newer->older = node->older;
@@ -230,16 +234,24 @@ static BOOL cache_reclaimable(const RAM_NODE *node)
     return node->linked && node->refs == 1;
 }
 
-static BOOL ram_reclaim(void)
+static BOOL ram_reclaim(ULONG pass)
 {
     RAM_NODE *node;
 
+    if (reclaim_pass != pass) {
+        reclaim_pass = pass;
+        next_cache_candidate = oldest_cache;
+#if CONF_WITH_MMAP
+        next_mapped_candidate = mapped_pages;
+#endif
+    }
 #if CONF_WITH_MMAP
     if (reclaim_zero_page()) return TRUE;
 #endif
-    for (node = oldest_cache; node; node = node->newer) {
+    while ((node = next_cache_candidate) != NULL) {
         RAM_NODE **slot;
 
+        next_cache_candidate = node->newer;
         if (!cache_reclaimable(node)) continue;
         for (slot = &node->parent->children; *slot != node; slot = &(*slot)->next)
             ;
@@ -387,10 +399,11 @@ static BOOL reclaim_zero_page(void)
 {
     RAM_PAGE *page;
 
-    for (page = mapped_pages; page; page = page->dirty_next) {
+    while ((page = next_mapped_candidate) != NULL) {
         RAM_NODE *node = page->owner;
         ULONG bytes = node->length - page->index * RAM_PAGE_BYTES;
 
+        next_mapped_candidate = page->dirty_next;
         if (node->writing) continue;
         if (bytes > RAM_PAGE_BYTES) bytes = RAM_PAGE_BYTES;
         if (!all_zero(buffer_page_data(page->shared.physical),bytes) || !revoke_page(node,page))

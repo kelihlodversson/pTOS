@@ -145,6 +145,7 @@ static PADDR find(ULONG lo, ULONG hi, ULONG pages, ULONG align_pages, ULONG *hin
 PADDR pmem32_alloc_low(ULONG pages, ULONG align_pages)
 {
     PADDR p;
+    ULONG pass = 0;
 
     if (!pages || pages > (pref ? pref : npages))
         return PMEM32_NONE;
@@ -155,13 +156,14 @@ PADDR pmem32_alloc_low(ULONG pages, ULONG align_pages)
             if (p != PMEM32_NONE)
                 return p;
         }
-    } while (page_reclaim());
+    } while (page_reclaim(&pass));
     return PMEM32_NONE;
 }
 
 PADDR pmem32_alloc(ULONG pages, ULONG align_pages)
 {
     PADDR p;
+    ULONG pass = 0;
 
     if (!pages || pages > npages)
         return PMEM32_NONE;
@@ -175,7 +177,7 @@ PADDR pmem32_alloc(ULONG pages, ULONG align_pages)
             if (p != PMEM32_NONE)
                 return p;
         }
-    } while (page_reclaim());
+    } while (page_reclaim(&pass));
     return PMEM32_NONE;
 }
 

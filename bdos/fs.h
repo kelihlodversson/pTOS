@@ -639,7 +639,7 @@ long xread(WORD h, long len, void *ubufr);
 long ixread(OFD *p, long len, void *ubufr);
 
 long xwrite(WORD h, long len, void *ubufr);
-#if CONF_WITH_FPIPE
+#if CONF_WITH_FPIPE || CONF_WITH_MMAP
 long xread_user(WORD h, long len, void *buf);
 long xwrite_user(WORD h, long len, void *buf);
 #endif

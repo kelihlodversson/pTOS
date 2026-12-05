@@ -49,8 +49,12 @@ fork, protection and file-change visibility.
 A shared CPU store can leave a zero-filled resident page behind. On physical
 memory pressure RAMFS checks pages exposed through shared maps, including
 ordinary files, and reclaims zero-filled data when it can revoke every
-translation. A page with an active incompatible pin stays resident.
-Unlinking or evicting a file is a separate operation.
+translation. Allocation retries continue the same scan. A page with an
+active incompatible pin stays resident.
+
+GEMDOS file transfers retain their user buffers through the I/O. If Fwrite
+would replace a shared hole translation that an active transfer needs, it
+returns EAGAIN before changing the file's contents or size.
 
 Opt-in cache files
 ------------------

@@ -8,6 +8,7 @@
 
 static PAGE_RECLAIM_SOURCE *sources;
 static BOOL reclaiming;
+static ULONG last_pass;
 
 void page_reclaim_register(PAGE_RECLAIM_SOURCE *source)
 {
@@ -15,16 +16,20 @@ void page_reclaim_register(PAGE_RECLAIM_SOURCE *source)
     sources = source;
 }
 
-BOOL page_reclaim(void)
+BOOL page_reclaim(ULONG *pass)
 {
     PAGE_RECLAIM_SOURCE *source;
     BOOL released = FALSE;
 
     if (reclaiming || kowner_locked())
         return FALSE;
+    if (!*pass) {
+        if (!++last_pass) ++last_pass;
+        *pass = last_pass;
+    }
     reclaiming = TRUE;
     for (source = sources; source && !released; source = source->next)
-        released = source->release();
+        released = source->release(*pass);
     reclaiming = FALSE;
     return released;
 }
@@ -61,8 +66,10 @@ UQUAD buffer_managed_bytes(void) { return pmem32_managed_bytes(); }
 
 BOOL buffer_make_room(UQUAD bytes)
 {
+    ULONG pass = 0;
+
     while (buffer_free_bytes() < bytes)
-        if (!page_reclaim()) return FALSE;
+        if (!page_reclaim(&pass)) return FALSE;
     return TRUE;
 }
 
