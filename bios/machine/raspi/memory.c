@@ -29,47 +29,21 @@
 #include "bios.h"
 
 #if CONF_WITH_MMU_TEXT_PROTECT
-/* page-granularity table covering section 0 (0x0-0xFFFFF), so ranges
- * within the first megabyte can be marked read-only individually.
- * Populated by raspi_mmu_bootstrap(), narrowed later (after boot-time
- * initializers have finished writing their targets) by
- * raspi_mmu_protect_range(). */
-#define L2_ENTRIES (ARMV6MMU_LEVEL2_COARSE_PAGE_TABLE_SIZE / sizeof(struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR))
-/* in the megabyte of the tables, built by raspi_mmu_bootstrap(); the window
- * is the first megabyte of the RAM, and the addresses are those of the kernel */
-static struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR *text_protect_l2;
-#define TEXT_PROTECT_BASE   RASPI_WINDOW_VBASE
-
-/*
- * mark [start, end) read-only at page granularity. Both must fall
- * within section 0 (the first megabyte) - the only section raspi_mmu_bootstrap()
- * has broken out into a page table. Rounds start down / end up to
- * page boundaries, so it may protect a little more than asked.
- */
-void raspi_mmu_protect_range(ULONG start, ULONG end)
+/* Protect whole text pages through both aliases of the boot page tables. */
+static void protect_kernel_text(UBYTE *tables)
 {
-    ULONG protect_start, protect_end;
-    unsigned p;
+    struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR *l2 =
+        (struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR *)(tables + RASPI_L2_OFFSET);
+    ULONG start = (ULONG)_text - RASPI_WINDOW_VBASE;
+    ULONG end = (ULONG)_etext - RASPI_WINDOW_VBASE;
+    ULONG first = start / SMALL_PAGE_SIZE, limit = end / SMALL_PAGE_SIZE;
+    ULONG p;
 
-    start -= TEXT_PROTECT_BASE;
-    end -= TEXT_PROTECT_BASE;
-    protect_start = start & ~(SMALL_PAGE_SIZE - 1);
-    protect_end   = (end + SMALL_PAGE_SIZE - 1) & ~(SMALL_PAGE_SIZE - 1);
+    if (limit > RASPI_L2_BYTES / sizeof(*l2) || end > (ULONG)tables - RASPI_WINDOW_VBASE)
+        panic("Kernel text %p-%p exceeds the Raspberry Pi boot page tables\n", _text, _etext);
 
-    /* text_protect_l2[] only has entries for section 0 (the first
-     * megabyte); silently protecting just the subset that fits would
-     * leave the rest of [start,end) writable while looking enabled -
-     * defeating the point of a feature whose whole job is to fail loudly. */
-    if (protect_start >= SECTION_SIZE || protect_end > SECTION_SIZE)
-        panic("raspi_mmu_protect_range(%p,%p): outside the first megabyte\n",
-              (void*)(start + TEXT_PROTECT_BASE), (void*)(end + TEXT_PROTECT_BASE));
-
-    for (p = 0; p < L2_ENTRIES; p++)
-    {
-        ULONG page_addr = SMALL_PAGE_SIZE * p;
-        if (page_addr >= protect_start && page_addr < protect_end)
-            text_protect_l2[p].APXBit = APX_RO_ACCESS;
-    }
+    for (p = first; p < limit; p++)
+        l2[p].APXBit = APX_RO_ACCESS;
 
     /* the updated descriptors just went through the D-cache like any other
      * write; without cleaning them out, the MMU's table walk can still see
@@ -80,7 +54,8 @@ void raspi_mmu_protect_range(ULONG start, ULONG end)
     data_sync_barrier();
     flush_prefetch_buffer();
 
-    KDEBUG(("mmu: write-protecting [%p,%p)\n", (void*)(protect_start + TEXT_PROTECT_BASE), (void*)(protect_end + TEXT_PROTECT_BASE)));
+    KDEBUG(("mmu: write-protecting [%p,%p)\n", (void*)(first * SMALL_PAGE_SIZE + RASPI_WINDOW_VBASE),
+            (void*)(limit * SMALL_PAGE_SIZE + RASPI_WINDOW_VBASE)));
 }
 #endif /* CONF_WITH_MMU_TEXT_PROTECT */
 
@@ -109,12 +84,7 @@ void raspi_vcmem_init(void)
 
     coherent_buffer = tables + RASPI_COHERENT_OFFSET;
 #if CONF_WITH_MMU_TEXT_PROTECT
-    text_protect_l2 = (struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR *)
-                      (tables + RASPI_L2_OFFSET);
-
-    /* [_text, _etext) contains the kernel code and read-only data. */
-    raspi_mmu_protect_range((ULONG)_text,
-        (ULONG)_etext & ~(SMALL_PAGE_SIZE - 1));
+    protect_kernel_text(tables);
 #endif
 }
 

@@ -73,8 +73,7 @@
  *
  *   +0x0000  the table of the kernel half (TTBR1), 16 KiB
  *   +0x4000  the table of the lower half (TTBR0), 8 KiB
- *   +0x6000  the page table that makes the first megabyte of the window
- *            writable page by page, 1 KiB (CONF_WITH_MMU_TEXT_PROTECT)
+ *   +0x6000  coarse page tables for kernel text (CONF_WITH_MMU_TEXT_PROTECT)
  *   +0x8000  the coherent buffers
  */
 #define KTABLE_OFFSET       0x0000UL
@@ -233,40 +232,6 @@ ULONG raspi_mmu_bootstrap(void)
                   RASPI_MAP_DEVICE);
 #endif
 
-#if CONF_WITH_MMU_TEXT_PROTECT
-    /* the first megabyte of the window in pages, so [_text, _etext) can be
-     * made read-only (raspi_mmu_protect_range()); until then they are
-     * writable, and map the same memory */
-    {
-        struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR *l2 =
-            (struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR *)(table + L2TABLE_OFFSET);
-        ULONG p;
-
-        clear_entries((volatile ULONG *)(table + L2TABLE_OFFSET),
-                      ARMV6MMU_LEVEL2_COARSE_PAGE_TABLE_SIZE / sizeof(ULONG));
-        for (p = 0; p < ARMV6MMU_LEVEL2_COARSE_PAGE_TABLE_SIZE /
-                        sizeof(struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR); p++)
-        {
-            l2[p].XNBit  = 0;
-            l2[p].Value1 = 1;
-            l2[p].BBit   = 1;
-            l2[p].CBit   = 1;
-            l2[p].AP     = AP_SYSTEM_ACCESS;    /* the kernel half is not for user mode, section or page */
-            l2[p].TEX    = 0;
-            l2[p].APXBit = APX_RW_ACCESS;
-            l2[p].SBit   = 1;
-            l2[p].NGBit  = 0;
-            l2[p].Base   = ARMV6MMUL2SMALLPAGEBASE(SMALL_PAGE_SIZE * p);
-        }
-
-        /* the coarse page table descriptor (type 1, domain 0): the address of
-         * the table, which is 1 KiB aligned, and the type in the low bits */
-        *(volatile ULONG *)(table + KTABLE_OFFSET +
-                            (RASPI_WINDOW_VBASE / MEGABYTE) * sizeof(ULONG))
-            = (table + L2TABLE_OFFSET) | 1;
-    }
-#endif /* CONF_WITH_MMU_TEXT_PROTECT */
-
     /* the lower half: the same RAM at virtual 0, the pool the memory of the
      * programs is taken from (their addresses are not kernel addresses:
      * positive LONGs).  Where the RAM is at its physical address, so for
@@ -276,10 +241,44 @@ ULONG raspi_mmu_bootstrap(void)
     for (i = 0; i < ram_sections; i++)
         section_entry(&utable[i], i * MEGABYTE, RASPI_MAP_RAM);
 #if CONF_WITH_MMU_TEXT_PROTECT
-    /* the first megabyte holds the kernel text in this alias too: it shares
-     * the page table of the window, so raspi_mmu_protect_range() makes both
-     * views read-only, and a write through the low address faults */
-    *(volatile ULONG *)(table + UTABLE_OFFSET) = (table + L2TABLE_OFFSET) | 1;
+    /*
+     * Split each section containing kernel text into pages. The low alias
+     * used during boot and reset shares the same tables as the kernel window.
+     * Reserve only the slots before the coherent buffers.
+     */
+    {
+        extern UBYTE _etext[];
+        ULONG text_sections = ((ULONG)_etext - RASPI_WINDOW_VBASE + MEGABYTE - 1) / MEGABYTE;
+        ULONG table_size = ARMV6MMU_LEVEL2_COARSE_PAGE_TABLE_SIZE;
+
+        for (i = 0; i < text_sections && i < ram_sections && i < RASPI_L2_BYTES / table_size; i++)
+        {
+            ULONG address = table + L2TABLE_OFFSET + i * table_size;
+            ULONG section_base = i * MEGABYTE;
+            struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR *l2 =
+                (struct TARMV6MMU_LEVEL2_EXT_SMALL_PAGE_DESCRIPTOR *)address;
+            ULONG p;
+
+            clear_entries((volatile ULONG *)address, table_size / sizeof(ULONG));
+            for (p = 0; p < table_size / sizeof(*l2); p++)
+            {
+                l2[p].XNBit  = 0;
+                l2[p].Value1 = 1;
+                l2[p].BBit   = 1;
+                l2[p].CBit   = 1;
+                l2[p].AP     = AP_SYSTEM_ACCESS;
+                l2[p].TEX    = 0;
+                l2[p].APXBit = APX_RW_ACCESS;
+                l2[p].SBit   = 1;
+                l2[p].NGBit  = 0;
+                l2[p].Base   = ARMV6MMUL2SMALLPAGEBASE(section_base + SMALL_PAGE_SIZE * p);
+            }
+
+            /* Coarse descriptor type 1, domain zero. */
+            *(volatile ULONG *)(ktable + RASPI_WINDOW_VBASE / MEGABYTE + i) = address | 1;
+            *(volatile ULONG *)(utable + i) = address | 1;
+        }
+    }
 #endif
 
     flush_data_cache_all();

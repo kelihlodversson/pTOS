@@ -732,8 +732,8 @@ What differs from virt-arm:
     the VideoCore how much RAM there is (the same property tag as later, with
     the uncached bus alias of a buffer below the kernel), builds both tables
     in the megabyte at the top of the RAM -- TTBR1 16 KiB, TTBR0 8 KiB, the
-    page table of the first megabyte of the window for
-    CONF_WITH_MMU_TEXT_PROTECT, then the coherent buffers -- and switches the
+    coarse page tables for the sections containing kernel text when
+    CONF_WITH_MMU_TEXT_PROTECT is enabled, then the coherent buffers -- and switches the
     MMU on.  startup.S clears the BSS from the window and stores what it kept,
     and phystop, which is the top of the pool, the table megabyte excluded.
     The window is 1 GiB at most (a Pi 4 with more RAM leaves the rest unused);
