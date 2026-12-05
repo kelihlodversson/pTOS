@@ -5,6 +5,11 @@
 #include "test.h"
 #include "../../include/pclone.h"
 #include "../../include/threadcalls.h"
+#if defined(TEST_WITH_FPOLL_TIME64)
+#include "../../include/fpoll_abi.h"
+#include "../../include/pexecve.h"
+#include "../../include/process_fd_abi.h"
+#endif
 #include "gemdos_search.h"
 #include <mint/mintbind.h>
 #include <stdio.h>
@@ -500,9 +505,75 @@ static void test_public_fork(void)
 #endif
 }
 #endif
+#if defined(TEST_WITH_FPOLL_TIME64)
+static long launch_to_descriptor(short fd, const char *path, char *argument)
+{
+    char *argv[] = {(char *)path, argument, NULL};
+    char *envp[] = {NULL};
+    PEXECVE_LAUNCH launch = {0};
+
+    launch.path = (uint32_t)(uintptr_t)path;
+    launch.argv = (uint32_t)(uintptr_t)argv;
+    launch.envp = (uint32_t)(uintptr_t)envp;
+    launch.process_fd = fd;
+    return trap_1_wwlll(GEMDOS_PEXECVE, PEXECVE_START_ATTRS, (long)&launch, sizeof(launch), 0);
+}
+
+static void test_process_fd(void)
+{
+    static const char child_path[] = "C:\\FORKPAR.TOS";
+    PROCESS_COMPLETION first = {0}, second;
+    PTOS_POLLFD readiness = {0};
+    long fd = trap_1_w(GEMDOS_PFDOPEN), pid, alias, status;
+
+    ptest_assert_msg(fd >= 0, "Pfdopen creates a process observation descriptor");
+    if (fd < 0) return;
+    readiness.fd = fd;
+    readiness.events = PTOS_POLLIN;
+    ptest_assert_msg(Fcntl(fd, 0, 1) == 3 && Fdup(fd) < 0 &&
+                     Fcntl(fd, &first, PFD_INFO) == 0 && !first.pid &&
+                     Fread(fd, sizeof(first), &first) == -326L &&
+                     trap_1_wllll(GEMDOS_FPOLL_TIME64, (long)&readiness, 1, 0, 0) == 0,
+                     "empty process descriptor is private, unready and close-on-fork/exec");
+    ptest_assert_msg(launch_to_descriptor(fd, "MISSING.TOS", NULL) == -33L &&
+                     Fcntl(fd, &first, PFD_INFO) == 0 && !first.pid,
+                     "failed exec leaves process descriptor vacant and reusable");
+    pid = launch_to_descriptor(fd, child_path, "F");
+    ptest_assert_msg(pid > 0 && Fcntl(fd, &first, PFD_INFO) == 0 && first.pid == pid,
+                     "runnable Pexecve atomically binds the exact child");
+    if (pid > 0) {
+        alias = Fdup(fd);
+        ptest_assert_msg(alias >= 0, "a bound process descriptor duplicates normally");
+        ptest_assert_msg(trap_1_wllll(GEMDOS_FPOLL_TIME64, (long)&readiness, 1, 0, 5000) == 1 &&
+                         readiness.revents == PTOS_POLLIN,
+                         "process descriptor wakes Fpoll_time64 on completion");
+        status = Pwaitpid(pid, 0, 0);
+        ptest_assert_msg((status >> 16) == pid && (status & 0xffL) == 0xdc,
+                         "process descriptor and Pwaitpid own independent observations");
+        ptest_assert_msg(Fread(fd, sizeof(first), (void *)1) < 0 &&
+                         Fread(fd, sizeof(first), &first) == sizeof(first) &&
+                         first.state == PROCESS_COMPLETED && first.kind == PROCESS_COMPLETION_NORMAL &&
+                         first.pid == pid && first.status == 0xfedc &&
+                         (first.number_low || first.number_high) && (first.order_low || first.order_high),
+                         "reaped process retains full immutable completion after copyout failure");
+        if (alias >= 0) {
+            ptest_assert_msg(Fclose(fd) == 0 && Fread(alias, sizeof(second), &second) == sizeof(second) &&
+                             !memcmp(&first, &second, sizeof(second)) && Pwaitpid(pid, 1, 0) < 0,
+                             "alias observes completion after original close without recreating a wait right");
+            fd = alias;
+        }
+    }
+    ptest_assert_msg(Fclose(fd) == 0, "last process descriptor close releases observation");
+}
+#endif
+
 int main(int argc, char **argv)
 {
     int failures;
+#if defined(TEST_WITH_FPOLL_TIME64)
+    if (test_entry_argument(argc, argv)[0] == 'F')
+        Pterm(0xfedc);
+#endif
 #if defined(TEST_WITH_EXEC_REPLACE)
     if(test_entry_argument(argc, argv)[0] == 'W') {
         /* The image a Pvfork child replaced itself with. */
@@ -529,6 +600,9 @@ int main(int argc, char **argv)
 #if defined(TEST_WITH_MULTITHREADING)
     test_threaded_fork();
 #endif
+#endif
+#if defined(TEST_WITH_FPOLL_TIME64)
+    test_process_fd();
 #endif
     ptest_pass();
     failures=ptest_failures();

@@ -937,9 +937,7 @@ static void kproc_publish_observers_owned(KPROC *process)
         process->signal_parent = 0;
     }
 #endif
-#if CONF_WITH_CUIS
     fpoll_notify();
-#endif
 }
 void kproc_publish_observers(KPROC *process)
 {

@@ -121,6 +121,7 @@ LONG xfs_close_file(XFS_FILE *);
 /* Publish an already opened device into the current PROCESS. On failure
  * the caller still owns the description. This does not mount a drive. */
 LONG xfs_publish_private_device(XFS_FILE *);
+LONG xfs_publish_private_device_flags(XFS_FILE *, UBYTE fd_flags);
 #if CONF_WITH_FPIPE
 struct kproc_user_copy;
 LONG xfs_publish_device_pair(XFS_FILE *, XFS_FILE *, struct kproc_user_copy *);

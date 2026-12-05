@@ -1048,13 +1048,12 @@ static void xfs_discard_slot(WORD backend)
 }
 #endif
 
-static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private)
+static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private, UBYTE fd_flags)
 {
     LONG backend = xfs_claim_slot(file, mode, process_private);
 
 #if CONF_WITH_PROCESS_FILES
     if (backend >= 0 && process_files_managed(run)) {
-        UBYTE fd_flags = 0;
         LONG descriptor = process_files_open_begin(run, (WORD)backend);
 
         if (descriptor<0) {
@@ -1071,14 +1070,20 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private)
         return descriptor;
     }
 #endif
+    (void)fd_flags;
     return backend;
 }
 
 #if CONF_WITH_PROCESS_FILES
 LONG xfs_publish_private_device(XFS_FILE *file)
 {
+    return xfs_publish_private_device_flags(file, 0);
+}
+
+LONG xfs_publish_private_device_flags(XFS_FILE *file, UBYTE fd_flags)
+{
     if (!process_files_managed(run)) return EACCDN;
-    return xfs_alloc_handle(file, file->fp.flags, TRUE);
+    return xfs_alloc_handle(file, file->fp.flags, TRUE, fd_flags);
 }
 #if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's
@@ -1145,7 +1150,7 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
     rc = xfs_open_description(path, mode, attr, create, &file);
     if (rc < 0)
         return rc;
-    rc = xfs_alloc_handle(file, mode, FALSE);
+    rc = xfs_alloc_handle(file, mode, FALSE, 0);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);
         xfs_close_file(file);
@@ -1659,7 +1664,7 @@ static LONG open_dir_fd(const char *path, UWORD mode)
         return EACCDN;
     }
 #endif
-    rc = xfs_alloc_handle(file, mode, FALSE);
+    rc = xfs_alloc_handle(file, mode, FALSE, 0);
     if (rc < 0)
         xfs_close_file(file);
     return rc;
