@@ -338,6 +338,90 @@ static void test_threaded_fork(void)
 }
 #endif
 
+static volatile struct {
+    volatile unsigned char *parent_byte, *peer_byte;
+    long child_pid;
+} shared_fork;
+
+/* The gate is external to the cloned memory. The original PROCESS unmaps
+ * its block before opening it, so the child must own the copied reservation. */
+#define SHARED_FORK_GATE "C:\\FORKSHR.TMP"
+
+static void shared_fork_peer(void *arg)
+{
+    long parent = Pgetpid();
+    long block = Malloc(8192);
+    long child, status;
+
+    (void)arg;
+    if (block <= 0) {
+        shared_fork.child_pid = block ? block : -1;
+        Pterm(74);
+    }
+    shared_fork.peer_byte = (void *)block;
+    *shared_fork.peer_byte = 0x43;
+    child = Pfork();
+    if (!child) {
+        while (gemdos_fsfirst(SHARED_FORK_GATE, 0)) (void)Syield();
+        if (Pgetpid() == parent || Pgetppid() != parent ||
+            *shared_fork.parent_byte != 0x42 || *shared_fork.peer_byte != 0x43 ||
+            shared_fork.parent_byte[4096] != 0)
+            Pterm(74);
+        shared_fork.parent_byte[4096] = 0x45;
+        *shared_fork.peer_byte = 0x46;
+        Pterm(73);
+        for (;;) { }
+    }
+    shared_fork.child_pid = child;
+    status = child > 0 ? Pwaitpid(child, 0, 0) : child;
+    if ((status >> 16) != child || (status & 65535) != 73 ||
+        *shared_fork.peer_byte != 0x44 || Mfree((void *)block))
+        Pterm(74);
+    Pterm(75);
+}
+
+static void test_shared_fork(void)
+{
+    struct ptos_clone_args args = {0};
+    int32_t peer = 0;
+    long stack = Malloc(32768), block = Malloc(8192);
+    long child, gate, status;
+
+    (void)Fdelete(SHARED_FORK_GATE);
+    ptest_assert_msg(stack > 0 && block > 0, "shared-ASPACE Pfork fixture allocations");
+    if (stack > 0 && block > 0) {
+        shared_fork.parent_byte = (void *)block;
+        *shared_fork.parent_byte = 0x42;
+        args.entry = shared_fork_peer;
+        args.flags = CLONE_VM;
+        args.stack_base = (void *)stack;
+        args.stack_size = 32768;
+        args.child_pid = &peer;
+        child = pclone_trap(&args, sizeof(args));
+        ptest_assert_msg(child > 0 && peer > 0 && peer != Pgetpid(),
+                         "create independent PROCESS with a shared ASPACE");
+        if (child > 0 && peer > 0) {
+            while (!shared_fork.child_pid) (void)Syield();
+            ptest_assert_msg(shared_fork.child_pid > 0, "Pfork accepts a shared-ASPACE caller");
+            if (shared_fork.child_pid > 0) {
+                *shared_fork.peer_byte = 0x44;
+                status = Mfree((void *)block);
+                ptest_assert_msg(!status, "source releases the copied reservation before child runs");
+                if (!status) block = 0;
+                gate = Fcreate(SHARED_FORK_GATE, 0);
+                ptest_assert_msg(gate >= 0, "release the shared-ASPACE fork child");
+                if (gate >= 0) (void)Fclose((short)gate);
+            }
+            status = Pwaitpid(peer, 0, 0);
+            ptest_assert_msg((status >> 16) == peer && (status & 65535) == 75,
+                             "shared-ASPACE fork owns its snapshot after source unmap");
+            if (shared_fork.child_pid > 0) (void)Fdelete(SHARED_FORK_GATE);
+        }
+    }
+    if (block > 0) ptest_assert_msg(!Mfree((void *)block), "release shared fork fixture block");
+    if (stack > 0) ptest_assert_msg(!Mfree((void *)stack), "release shared fork fixture stack");
+}
+
 /* Public MiNT Pfork()/Pvfork() (CONF_WITH_FORK). The child inherits every
  * descriptor with its shared file position, the current directory, the DTA
  * address and its parent; its private writes stay its own. */
@@ -441,6 +525,7 @@ int main(int argc, char **argv)
 #endif
 #if defined(TEST_WITH_FORK)
     test_public_fork();
+    test_shared_fork();
 #if defined(TEST_WITH_MULTITHREADING)
     test_threaded_fork();
 #endif

@@ -1189,13 +1189,11 @@ BOOL kproc_clone_private_runtime(KPROC *source, const KTHREAD *fork_caller)
              kthread_aspace(fork_caller) != original) :
             (!kproc_thread_is_sole(source, source->threads) || kthread_aspace(source->threads) != original)) ||
         source->aspace!=kaspace_backend(original) ||
-        source->layout.nseg>PROG_MAX_SEGMENTS ||
+        source->layout.nseg>PROG_MAX_SEGMENTS
 #if CONF_WITH_ELF_SHARED
-        source->interpreter_layout.nseg>PROG_MAX_SEGMENTS ||
+        || source->interpreter_layout.nseg>PROG_MAX_SEGMENTS
 #endif
-        !kaspace_private_source_owned(original,source->number,source)) return FALSE;
-    for (peer = kproc_list; peer; peer = peer->next)
-        if (peer != source && exec_space_associated(peer,original)) return FALSE;
+        ) return FALSE;
     if (!source->private_image &&
         ((source->user_start && (procmem_gen(source->user_start)!=source->tpa_gen ||
           (VADDR)(uintptr_t)source->user_end<(VADDR)(uintptr_t)source->user_start ||
@@ -1204,6 +1202,14 @@ BOOL kproc_clone_private_runtime(KPROC *source, const KTHREAD *fork_caller)
           (VADDR)(uintptr_t)source->env_end<(VADDR)(uintptr_t)source->env_start ||
           (VADDR)(uintptr_t)source->env_end-(VADDR)(uintptr_t)source->env_start>procmem_size(source->env_start)))))
         return FALSE;
+    /* Pfork takes the addressable contents of the invoking THREAD's root.
+     * The backend skips supervisor borrows, retains only independently
+     * backed user pages, and the destination gets new reservation owners.
+     * A live peer's right to resize or retire a range does not transfer. */
+    if (fork_caller) return TRUE;
+    if (!kaspace_private_source_owned(original,source->number,source)) return FALSE;
+    for (peer = kproc_list; peer; peer = peer->next)
+        if (peer != source && exec_space_associated(peer,original)) return FALSE;
     heap=kaspace_heap(source->active_space);
     for (i=0;i<heap->count;i++)
         if (!kaspace_mapping_owned(source->active_space,source->number,source,heap->blocks[i].reservation,

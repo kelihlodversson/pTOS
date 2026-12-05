@@ -30,9 +30,9 @@ Pvfork's parent resumes at the child's final completion or committed
 Pexec(200). The release follows the kernel's committed-exec event, not the
 syscall: when #1008 replaces public Pexec on ARM/x32 with Pexecve(200), that
 same-PID replacement releases the parent the same way. Pfork can be called
-by any managed THREAD in a PROCESS with an exclusive address space. The
-child resumes with one THREAD, from the invoking THREAD's trap. Pvfork
-requires a sole THREAD. Shared-root callers get EACCDN. A nested carrier
+by any managed THREAD, including in a PROCESS with a shared address space.
+The child resumes with one THREAD, from the invoking THREAD's trap. Pvfork
+requires a sole THREAD and an exclusive root. A nested carrier
 gets EINVFN, as for Pclone. The return image is admitted
 on x86-64 with the default segment registers and no FS/GS base (no TLS), on
 ARMv7 (A32) with an idle VFP and on a 68040 format-0 trap frame with an idle

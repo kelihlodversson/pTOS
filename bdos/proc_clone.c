@@ -717,7 +717,7 @@ static LONG return_clone(SYSCALL_RETURN *saved, UWORD fail_stage, UWORD resource
 #else
         7
 #endif
-        || kproc_has_aspace_peer(source)) goto done;
+        || (!fork_caller && kproc_has_aspace_peer(source))) goto done;
     /* Back the captured stack window in the caller first, through its own
      * stack, heap, mapping and captured-lazy authority, so the clone holds
      * every page of it; an untouched page below SP is not an error. */
