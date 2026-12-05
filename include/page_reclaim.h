@@ -37,6 +37,7 @@ void buffer_shared_unregister(BUFFER_SHARED_PAGE *page);
 BUFFER_SHARED_PAGE *buffer_shared_find(PADDR physical);
 BOOL buffer_shared_unmap(PADDR physical);
 PADDR buffer_zero_page(void);
+/* NULL before the immutable zero page has been allocated. */
 BUFFER_SHARED_PAGE *buffer_zero_record(void);
 BOOL buffer_is_zero_page(PADDR physical);
 #else

@@ -68,7 +68,8 @@ BOOL buffer_make_room(UQUAD bytes)
 
 #define SHARED_BUCKETS 256
 static BUFFER_SHARED_PAGE *shared_pages[SHARED_BUCKETS];
-static BUFFER_SHARED_PAGE zero_page = { .physical = BUFFER_PAGE_NONE };
+static BUFFER_SHARED_PAGE zero_page;
+static BOOL zero_page_live;
 
 static unsigned shared_bucket(PADDR physical)
 {
@@ -106,19 +107,20 @@ PADDR buffer_zero_page(void)
 {
     PADDR physical;
 
-    if (zero_page.physical != BUFFER_PAGE_NONE)
+    if (zero_page_live)
         return zero_page.physical;
     physical = buffer_page_alloc();
     if (physical != BUFFER_PAGE_NONE) {
         memset(buffer_page_data(physical),0,USER_PAGE_SIZE);
         buffer_shared_register(&zero_page,physical);
+        zero_page_live = TRUE;
     }
     return physical;
 }
 
 BOOL buffer_is_zero_page(PADDR physical)
 {
-    return physical != BUFFER_PAGE_NONE && physical == zero_page.physical;
+    return zero_page_live && physical == zero_page.physical;
 }
 
 BOOL buffer_shared_unmap(PADDR physical)
@@ -133,5 +135,5 @@ BOOL buffer_shared_unmap(PADDR physical)
 
 BUFFER_SHARED_PAGE *buffer_zero_record(void)
 {
-    return &zero_page;
+    return zero_page_live ? &zero_page : NULL;
 }

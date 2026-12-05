@@ -227,7 +227,7 @@ static BOOL cache_reclaimable(const RAM_NODE *node)
 {
     /* The namespace owns exactly one reference. Descriptions (including
      * those retained by VM) and lookups hold separate cookies. */
-    return node->linked && node->refs == 1 && node->resident;
+    return node->linked && node->refs == 1;
 }
 
 static BOOL ram_reclaim(void)
@@ -249,7 +249,7 @@ static BOOL ram_reclaim(void)
     return FALSE;
 }
 
-static PAGE_RECLAIM_SOURCE ram_reclaim_source = { .release = ram_reclaim };
+static PAGE_RECLAIM_SOURCE ram_reclaim_source;
 
 static long remove_node(fcookie *cookie, const char *name, BOOL directory)
 {
@@ -638,12 +638,13 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
 
 #if CONF_WITH_MMAP
     if (node->shared_maps) {
+        BUFFER_SHARED_PAGE *zero = buffer_zero_record();
         RAM_PAGE *page;
 
-        for (page = staged; page; page = page->next) {
+        for (page = staged; zero && page; page = page->next) {
             ULONG at = page->index * RAM_PAGE_BYTES;
 
-            if (!kaspace_file_revoke(node,at,at + RAM_PAGE_BYTES,buffer_zero_record(),NULL,0)) {
+            if (!kaspace_file_revoke(node,at,at + RAM_PAGE_BYTES,zero,NULL,0)) {
                 error = EAGAIN;
                 goto failed;
             }
@@ -889,6 +890,8 @@ void ram_xfs_init(void)
     next_id = 2;
     ram_timestamp(&ram_root_node);
     if (ptos_xfs_prepare_mount(&ram_mount,&ram_filesys,&ram_extensions) == E_OK &&
-        volumefs_register_mount(&ram_volume,&ram_mount,VOLUMEFS_DRIVE) == E_OK)
+        volumefs_register_mount(&ram_volume,&ram_mount,VOLUMEFS_DRIVE) == E_OK) {
+        ram_reclaim_source.release = ram_reclaim;
         page_reclaim_register(&ram_reclaim_source);
+    }
 }

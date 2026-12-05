@@ -173,6 +173,16 @@ LONG fileback_get(LONG handle, FILE_BACKING **out)
     return fileback_open(handle,FALSE,FALSE,out);
 }
 
+static LONG fileback_read_limit(const FILE_BACKING *b, ULONG *size)
+{
+#if CONF_WITH_MMAP
+    if (b->description && xfs_shared_supported(b->description))
+        return xfs_backing_size(b->description,size);
+#endif
+    *size = b->size;
+    return E_OK;
+}
+
 #if CONF_WITH_MMAP
 LONG fileback_get_shared(LONG handle, BOOL write, FILE_BACKING **out)
 {
@@ -207,8 +217,7 @@ BOOL fileback_in_live_range(const FILE_BACKING *b, ULONG offset)
 {
     ULONG size;
 
-    if (!b->description || !xfs_shared_supported(b->description)) return TRUE;
-    return xfs_backing_size(b->description,&size) == E_OK && offset < size;
+    return fileback_read_limit(b,&size) == E_OK && offset < size;
 }
 #endif
 
@@ -256,38 +265,40 @@ static LONG fat_read_at(OFD *file, ULONG offset, void *buffer, LONG count)
     return rc < 0 ? rc : ixread(&cursor, count, buffer);
 }
 
-LONG fileback_read_at(FILE_BACKING *b, ULONG offset, void *buffer, LONG size)
+static LONG fileback_transfer(FILE_BACKING *b, ULONG offset, void *buffer, LONG size)
 {
 #if CONF_WITH_X86_64_MEMTEST
     if (b == read_failure)
         return EREADF;
 #endif
-    if (size < 0 || offset > b->size)
-        return ERANGE;
-    if ((ULONG)size > b->size - offset)
-        size = (LONG)(b->size - offset);
     if (!b->file)
         return xfs_read_at(b->description, offset, buffer, size);
     return fat_read_at(b->file, offset, buffer, size);
 }
 
-LONG fileback_read(FILE_BACKING *b, ULONG offset, void *buffer, ULONG size)
+LONG fileback_read_at(FILE_BACKING *b, ULONG offset, void *buffer, LONG size)
 {
-    ULONG count;
+    ULONG limit;
     LONG rc;
 
-    if (offset >= b->size || size > INT32_MAX) return EREADF;
-    count = b->size - offset < size ? b->size - offset : size;
-    rc = DISK_CALL(fileback_read_at(b, offset, buffer, (LONG)count));
-    if (rc != (LONG)count) {
-#if CONF_WITH_MMAP
-        if (rc < 0 || !b->description || !xfs_shared_supported(b->description) ||
-            !fileback_in_live_range(b,offset)) return EREADF;
-        count = (ULONG)rc;
-#else
+    if (size < 0) return ERANGE;
+    rc = fileback_read_limit(b,&limit);
+    if (rc < 0) return rc;
+    if (offset > limit) return ERANGE;
+    if ((ULONG)size > limit - offset) size = (LONG)(limit - offset);
+    return fileback_transfer(b,offset,buffer,size);
+}
+
+LONG fileback_read(FILE_BACKING *b, ULONG offset, void *buffer, ULONG size)
+{
+    ULONG limit, count;
+    LONG rc;
+
+    if (size > INT32_MAX || fileback_read_limit(b,&limit) < 0 || offset >= limit)
         return EREADF;
-#endif
-    }
+    count = limit - offset < size ? limit - offset : size;
+    rc = DISK_CALL(fileback_transfer(b, offset, buffer, (LONG)count));
+    if (rc != (LONG)count) return EREADF;
     memset((UBYTE *)buffer + count, 0, size - count);
     return E_OK;
 }

@@ -83,16 +83,16 @@ static void test_ram_sparse(void)
     }
 }
 
-static long make_cache_fixture(const char *path, BOOL mark)
+static long make_cache_fixture(const char *path, BOOL mark, unsigned chunks)
 {
     long fd = Fcreate(path,0), flags = GEMDOS_RAMFS_CACHE;
-    int i;
+    unsigned i;
 
     if (fd < 0) return fd;
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < chunks; i++)
         if (Fwrite(fd,sizeof(ram_test_pattern),ram_test_pattern) != sizeof(ram_test_pattern))
             break;
-    if (i != 4 || (mark && Fcntl(fd,(long)&flags,GEMDOS_FRAMFS_SETCACHE))) {
+    if (i != chunks || (mark && Fcntl(fd,(long)&flags,GEMDOS_FRAMFS_SETCACHE))) {
         (void)Fclose(fd);
         (void)Fdelete(path);
         return -1;
@@ -102,11 +102,12 @@ static long make_cache_fixture(const char *path, BOOL mark)
 
 static void test_ram_pressure(void)
 {
+    static const char empty[] = "V:\\ram\\EMPTY.CCH";
     static const char oldest[] = "V:\\ram\\OLD.CCH", newer[] = "V:\\ram\\NEW.CCH";
     static const char pinned[] = "V:\\ram\\PIN.CCH", ordinary[] = "V:\\ram\\KEEP.DAT";
     static const char fill[] = "V:\\ram\\FILL.DAT";
     _DISKINFO pool;
-    long first, second, hold, keep, fd, attempts, n, end = -1, remaining = 0;
+    long metadata, first, second, hold, keep, fd, attempts, n, end = -1, remaining = 0;
 #if defined(TEST_WITH_MMAP)
     static const char zero_path[] = "V:\\ram\\ZERO.DAT";
     long map = -1, zero_map = -1, zero_fd, length = MM_PAGE;
@@ -117,19 +118,21 @@ static void test_ram_pressure(void)
     /* Avoid exhausting arbitrarily large physical-memory configurations.
      * The native regression machines use 128 or 256 MiB. */
     if (pool.b_free < (16L << 11) || pool.b_free > (256L << 11)) return;
-    first = make_cache_fixture(oldest,TRUE);
-    second = make_cache_fixture(newer,TRUE);
-    hold = make_cache_fixture(pinned,TRUE);
-    keep = make_cache_fixture(ordinary,FALSE);
+    metadata = make_cache_fixture(empty,TRUE,0);
+    first = make_cache_fixture(oldest,TRUE,4);
+    second = make_cache_fixture(newer,TRUE,4);
+    hold = make_cache_fixture(pinned,TRUE,4);
+    keep = make_cache_fixture(ordinary,FALSE,4);
     fd = Fcreate(fill,0);
-    if (first < 0 || second < 0 || hold < 0 || keep < 0 || fd < 0) {
+    if (metadata < 0 || first < 0 || second < 0 || hold < 0 || keep < 0 || fd < 0) {
         ptest_fail("prepare the RAMFS pressure fixtures");
         goto done;
     }
+    (void)Fclose(metadata);
     (void)Fclose(first);
     (void)Fclose(second);
     (void)Fclose(keep);
-    first = second = keep = -1;
+    metadata = first = second = keep = -1;
 #if defined(TEST_WITH_MMAP)
     map = sys6(GEMDOS_MMAP,0,MM_PAGE,PROT_READ,MAP_SHARED,hold,0);
     if (map > 0) {
@@ -160,6 +163,8 @@ static void test_ram_pressure(void)
     ptest_assert_msg(n < attempts && remaining == sizeof(ram_test_pattern) &&
                      Fattrib(oldest,0,0) == -33 && Fattrib(newer,0,0) >= 0,
                      "allocator pressure evicts the oldest cache and retries the write");
+    ptest_assert_msg(Fattrib(empty,0,0) == -33,
+                     "allocator pressure evicts an empty marked cache file");
     ptest_assert_msg(Fattrib(pinned,0,0) >= 0 && Fattrib(ordinary,0,0) >= 0,
                      "under pressure an unfaulted mapping or open handle pins cache data");
 #if defined(TEST_WITH_MMAP)
@@ -213,6 +218,7 @@ static void test_ram_pressure(void)
 done:
     if (fd >= 0) (void)Fclose(fd);
     (void)Fdelete(fill);
+    if (metadata >= 0) (void)Fclose(metadata);
     if (first >= 0) (void)Fclose(first);
     if (second >= 0) (void)Fclose(second);
     if (hold >= 0) (void)Fclose(hold);
@@ -222,6 +228,7 @@ done:
     if (zero_map > 0) (void)mm_unmap(zero_map,1);
     (void)Fdelete(zero_path);
 #endif
+    (void)Fdelete(empty);
     (void)Fdelete(oldest);
     (void)Fdelete(newer);
     (void)Fdelete(pinned);
@@ -232,7 +239,7 @@ done:
 static void test_ram_maps(void)
 {
     static const char path[] = "V:\\ram\\MAPPED.DAT";
-    long fd, ro, a, b, p, late, length = 3 * MM_PAGE;
+    long fd, ro, a, b, p, late, short_map, length = 3 * MM_PAGE;
     volatile unsigned char *one, *two, *private;
     char byte;
 
@@ -310,10 +317,20 @@ static void test_ram_maps(void)
     one[12] = 'D';
     length = 8;
     ptest_assert_msg(Fcntl(fd,(long)&length,GEMDOS_FTRUNCATE) == 0,"truncate across mapped pages");
+    short_map = sys6(GEMDOS_MMAP,0,MM_PAGE,PROT_READ,MAP_PRIVATE,fd,0);
+    ptest_assert_msg(short_map > 0 && ((volatile unsigned char *)short_map)[32] == 0,
+                     "a private map zero-fills bytes after its initial file extent");
+    length = 0;
+    ptest_assert_msg(Fcntl(fd,(long)&length,GEMDOS_FTRUNCATE) == 0,
+                     "truncate removes the initial private translation");
     length = 3 * MM_PAGE;
     ptest_assert_msg(Fcntl(fd,(long)&length,GEMDOS_FTRUNCATE) == 0 &&
                      one[12] == 0 && two[MM_PAGE] == 0 && two[2 * MM_PAGE] == 0,
                      "truncated shared translations refault with zero bytes on growth");
+    ptest_assert_msg(Fseek(32,fd,0) == 32 && Fwrite(fd,1,"G") == 1 && short_map > 0 &&
+                     ((volatile unsigned char *)short_map)[32] == 'G',
+                     "a private refault reads past the original end after truncation and regrowth");
+    if (short_map > 0) (void)mm_unmap(short_map,1);
     ptest_assert_msg(mm_unmap(a + MM_PAGE,1) == 0 && Fdelete(path) == 0 && Fclose(fd) == 0,
                      "split unmap and remove the final name and descriptor");
     fd = -1;

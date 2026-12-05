@@ -1965,7 +1965,6 @@ BOOL kaspace_file_revoke(const void *identity, ULONG from, ULONG to,
 {
     unsigned pass;
 
-    if (page && page->physical == BUFFER_PAGE_NONE) return TRUE;
     if (page && page->pins) return FALSE;
     /* The VM and resident providers run on one CPU without switching during
      * this walk. Validate every alias before changing any translation. */
@@ -2028,14 +2027,16 @@ static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access
 
             if (rc < 0) return 3;
             if (physical == BUFFER_PAGE_NONE && write) {
+                BUFFER_SHARED_PAGE *zero = buffer_zero_record();
+
                 /* A present zero leaf will be replaced in place. Validate
                  * its own VM fences before publishing the new data page. */
                 if (!kaspace_materialization_change(space->backend,(VADDR)page,
                                                     USER_PAGE_SIZE,region->prot))
                     return 2;
-                if (!kaspace_file_revoke(fileback_identity(region->backing),(ULONG)offset,
-                                          (ULONG)offset + USER_PAGE_SIZE,buffer_zero_record(),
-                                          space->backend,(VADDR)page))
+                if (zero && !kaspace_file_revoke(fileback_identity(region->backing),(ULONG)offset,
+                                                (ULONG)offset + USER_PAGE_SIZE,zero,
+                                                space->backend,(VADDR)page))
                     return 2;
                 rc = fileback_shared_page(region->backing,(ULONG)offset,TRUE,&physical);
                 if (rc < 0) return rc == ENSMEM ? 2 : 3;
