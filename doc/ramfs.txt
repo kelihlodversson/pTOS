@@ -57,6 +57,9 @@ incompatible pin stays resident.
 GEMDOS file transfers retain their user buffers through the I/O. If Fwrite
 would replace a shared hole translation that an active transfer needs, it
 returns EAGAIN before changing the file's contents or size.
+Reads and writes through a buffer that overlaps the same file via a shared
+mapping snapshot the source bytes before copying. If temporary memory for
+the snapshot is unavailable, the transfer returns ENSMEM.
 
 Opt-in cache files
 ------------------

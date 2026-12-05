@@ -231,6 +231,10 @@ BOOL kproc_private_image_addresses(const KPROC *,VADDR *,VADDR *);
 #endif
 void proc_dispose_process(KPROC *process);
 struct kaspace *kproc_active_space(const KPROC *process); /* borrowed */
+#if CONF_WITH_MMAP
+BOOL kproc_file_buffer_overlaps(const void *identity, ULONG from, ULONG to,
+                               const void *buffer, ULONG bytes);
+#endif
 /* Explicit construction-space attachment never publishes active_space.
  * identity_only constructs a trusted non-runnable identity; it cannot install
  * a backend through ordinary KTHREAD setters. */

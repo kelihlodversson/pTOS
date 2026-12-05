@@ -1345,6 +1345,15 @@ KASPACE *kproc_active_space(const KPROC *process)
         process->disposal_state == PROCESS_LIVE ? process->active_space : NULL;
 }
 
+#if CONF_WITH_MMAP
+BOOL kproc_file_buffer_overlaps(const void *identity, ULONG from, ULONG to,
+                               const void *buffer, ULONG bytes)
+{
+    return kaspace_file_overlaps(kproc_active_space(kproc_find(run)), identity, from, to,
+                                 (VADDR)(uintptr_t)buffer, bytes);
+}
+#endif
+
 #if CONF_WITH_MULTITHREADING
 static BOOL kproc_group_status_owned(const KPROC *process, UWORD *status)
 {

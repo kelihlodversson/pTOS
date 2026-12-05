@@ -157,6 +157,9 @@ int kaspace_heap_demand_page(KASPACE *space, UQUAD address, UWORD access);
  * A fault may replace its own zero translation after publishing the page. */
 BOOL kaspace_file_revoke(const void *identity, ULONG from, ULONG to,
                          BUFFER_SHARED_PAGE *page, const struct aspace *except, VADDR at);
+/* Does the user buffer include a shared alias of the given file range? */
+BOOL kaspace_file_overlaps(const KASPACE *space, const void *identity, ULONG from, ULONG to,
+                          VADDR address, ULONG bytes);
 #include "fileback.h"
 typedef struct mmap_region {
     ULONG address, length;

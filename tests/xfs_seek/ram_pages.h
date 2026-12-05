@@ -320,6 +320,22 @@ static void test_ram_maps(void)
                      "ordinary writes publish data to previously faulted holes");
     ptest_assert_msg(Fseek(15,fd,0) == 15 && Fwrite(fd,1,(const void *)(two + MM_PAGE)) == 1 &&
                      one[15] == 'B',"Fwrite can read from a shared file mapping");
+    {
+        static const char sample[] = "shared-file-copy";
+        long from = MM_PAGE - 6, to = MM_PAGE - 3;
+        long count = sizeof(sample) - 1;
+
+        memcpy((void *)(one + from),sample,count);
+        ptest_assert_msg(Fseek(to,fd,0) == to &&
+                         Fwrite(fd,count,(const void *)(two + from)) == count &&
+                         !memcmp((const void *)(one + to),sample,count),
+                         "Fwrite preserves the original bytes of an overlapping shared view");
+        memcpy((void *)(one + from),sample,count);
+        ptest_assert_msg(Fseek(from,fd,0) == from &&
+                         Fread(fd,count,(void *)(two + to)) == count &&
+                         !memcmp((const void *)(one + to),sample,count),
+                         "Fread preserves the original bytes across overlapping mapped pages");
+    }
     ptest_assert_msg(mm_prot(a,1,PROT_READ) == 0 && mm_prot(a,1,PROT_READ | PROT_WRITE) == 0 &&
                      mm_prot(a,1,PROT_EXEC) == -36,
                      "Mprot splits and restores shared data access with W^X");

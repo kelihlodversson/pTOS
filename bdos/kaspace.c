@@ -1960,6 +1960,30 @@ BOOL kaspace_mmap_protection(KASPACE *space, UQUAD address, UWORD *protection)
     return TRUE;
 }
 
+BOOL kaspace_file_overlaps(const KASPACE *space, const void *identity, ULONG from, ULONG to,
+                          VADDR address, ULONG bytes)
+{
+    const MMAP_REGION *region;
+    UQUAD end;
+
+    if (!space || !bytes || address >= USER_VA_LIMIT || bytes > USER_VA_LIMIT - address)
+        return FALSE;
+    end = (UQUAD)address + bytes;
+    for (region = space->mmap.regions; region; region = region->next) {
+        UQUAD low = address > region->address ? address : region->address;
+        UQUAD high = (UQUAD)region->address + region->length;
+
+        if (high > end) high = end;
+        if (low >= high || !fileback_is_shared(region->backing) ||
+            !fileback_matches(region->backing, identity))
+            continue;
+        if (region->offset + (low - region->address) < to &&
+            region->offset + (high - region->address) > from)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 BOOL kaspace_file_revoke(const void *identity, ULONG from, ULONG to,
                          BUFFER_SHARED_PAGE *page, const ASPACE *except, VADDR at)
 {

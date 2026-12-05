@@ -18,6 +18,7 @@
 #include "xfs_buffer.h"
 #if CONF_WITH_MMAP
 #include "kaspace.h"
+#include "kproc.h"
 #endif
 
 #define RAM_NAME_MAX 255
@@ -549,7 +550,28 @@ static long _cdecl ram_read_at(const FILEPTR *file, ULONG offset, void *buffer, 
 
 static long _cdecl ram_read(FILEPTR *file, char *data, long bytes)
 {
-    return ram_read_at(file,(ULONG)file->pos,data,(LONG)bytes);
+    ULONG start = (ULONG)file->pos;
+
+#if CONF_WITH_MMAP
+    RAM_NODE *node = ram_node(&file->fc);
+
+    if (node->shared_maps && bytes > 0 && start < node->length) {
+        ULONG count = node->length - start;
+
+        if ((ULONG)bytes < count) count = bytes;
+        if (kproc_file_buffer_overlaps(node, start, start + count, data, count)) {
+            void *snapshot = xfs_buffer_alloc(count);
+            long result;
+
+            if (!snapshot) return ENSMEM;
+            result = ram_read_at(file, start, snapshot, count);
+            if (result > 0) memcpy(data, snapshot, result);
+            xfs_buffer_free(snapshot);
+            return result;
+        }
+    }
+#endif
+    return ram_read_at(file,start,data,(LONG)bytes);
 }
 
 static long _cdecl ram_backing_size(const FILEPTR *file, ULONG *size)
@@ -626,8 +648,11 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
     RAM_NODE *node = ram_node(&file->fc);
     ULONG start = (ULONG)file->pos, offset, end;
     RAM_PAGE *staged = NULL, **tail = &staged, **slot;
-    const char *in = data;
-    LONG error = ENSMEM;
+#if CONF_WITH_MMAP
+    void *snapshot = NULL;
+#endif
+    const char *in;
+    LONG result = ENSMEM;
 
     if (!bytes) return 0;
     if (start > INT32_MAX || bytes < 0 || bytes > INT32_MAX - start) return EFBIG;
@@ -635,6 +660,26 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
 
     /* Reclaim during staging may only touch pages in other files. */
     node->writing = TRUE;
+#if CONF_WITH_MMAP
+    if (node->shared_maps) {
+        ULONG first = start, last = end;
+
+        /* Extending a partial final page can also clear bytes in its tail. */
+        if (end > node->length) {
+            ULONG tail_end = (node->length + RAM_PAGE_BYTES - 1) & ~(RAM_PAGE_BYTES - 1);
+
+            if (first > node->length) first = node->length;
+            if (last < tail_end) last = tail_end;
+        }
+        if (kproc_file_buffer_overlaps(node, first, last, data, bytes)) {
+            snapshot = xfs_buffer_alloc(bytes);
+            if (!snapshot) goto done;
+            memcpy(snapshot, data, bytes);
+            data = snapshot;
+        }
+    }
+#endif
+    in = data;
     slot = page_slot(node,start / RAM_PAGE_BYTES);
     for (offset = start; offset < end;) {
         ULONG index = offset / RAM_PAGE_BYTES;
@@ -645,7 +690,7 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
             slot = &(*slot)->next;
         } else if (!all_zero(in,count)) {
             *tail = new_page(index,TRUE);
-            if (!*tail) goto failed;
+            if (!*tail) goto done;
             tail = &(*tail)->next;
         }
         offset += count;
@@ -661,8 +706,8 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
             ULONG at = page->index * RAM_PAGE_BYTES;
 
             if (!kaspace_file_revoke(node,at,at + RAM_PAGE_BYTES,zero,NULL,0)) {
-                error = EAGAIN;
-                goto failed;
+                result = EAGAIN;
+                goto done;
             }
         }
     }
@@ -702,12 +747,14 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
     if (end > node->length) node->length = end;
     node->generation++;
     ram_timestamp(node);
-    node->writing = FALSE;
-    return bytes;
-failed:
+    result = bytes;
+done:
     free_pages(staged);
+#if CONF_WITH_MMAP
+    xfs_buffer_free(snapshot);
+#endif
     node->writing = FALSE;
-    return error;
+    return result;
 }
 
 static long _cdecl ram_seek(FILEPTR *file, long offset, int mode)
