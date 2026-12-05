@@ -255,6 +255,89 @@ static int __attribute__((noinline)) fork_at_depth(unsigned long depth)
 }
 #endif
 #if defined(TEST_WITH_FORK)
+#if defined(TEST_WITH_MULTITHREADING)
+static volatile struct {
+    int start_fork, finished, stop;
+    unsigned long cell, turns;
+    long parent;
+    int32_t tid;
+} threaded_fork;
+
+static int fork_from_thread(void)
+{
+    volatile unsigned long local = 0x13572468UL;
+    long pid = Pfork();
+    long status;
+
+    if (!pid) {
+        int bad = Pgetpid() == threaded_fork.parent || Pgetppid() != threaded_fork.parent ||
+            local != 0x13572468UL || threaded_fork.cell != 0x5a5a1234UL ||
+            trap_1_wll(GEMDOS_PTHJOIN, threaded_fork.tid, 0) != -20L; /* ESRCH */
+        local = 0;
+        threaded_fork.cell = 0;
+        if (test_launch(200, "MISSING.TOS", 0) != -33L) bad = 1;
+        Pterm(bad ? 74 : 73);
+        for (;;) { }
+    }
+    if (pid <= 0 || pid == threaded_fork.parent) return 0;
+    status = Pwaitpid(pid, 0, 0);
+    return (status >> 16) == pid && (status & 65535) == 73 &&
+        Pwaitpid(pid, 1, 0) < 0 && local == 0x13572468UL &&
+        threaded_fork.cell == 0x5a5a1234UL;
+}
+
+static void threaded_fork_worker(void *arg)
+{
+    (void)arg;
+    do {
+        threaded_fork.turns++;
+        (void)Syield();
+    } while (!threaded_fork.start_fork);
+
+    threaded_fork.finished = fork_from_thread() ? 1 : -1;
+    while (!threaded_fork.stop) (void)Syield();
+    Pterm(threaded_fork.finished > 0 ? 75 : 74);
+}
+
+static void test_threaded_fork(void)
+{
+    struct ptos_clone_args args = {0};
+    int32_t tid = 0, status = -1;
+    long stack = Malloc(32768);
+    long child;
+
+    ptest_assert_msg(stack > 0, "multithreaded Pfork fixture stack");
+    if (stack <= 0) return;
+    threaded_fork.parent = Pgetpid();
+    threaded_fork.cell = 0x5a5a1234UL;
+    args.entry = threaded_fork_worker;
+    args.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    args.stack_base = (void *)stack;
+    args.stack_size = 32768;
+    args.child_tid = &tid;
+    child = pclone_trap(&args, sizeof(args));
+    ptest_assert_msg(child > 0 && child == tid, "multithreaded Pfork fixture sibling");
+    if (child > 0) {
+        threaded_fork.tid = child;
+        while (!threaded_fork.turns) (void)Syield();
+#if defined(TEST_WITH_PRIVATE_CLONE_TEST)
+        ptest_assert_msg(pclone_trap(0,0xc8920600UL)==0 && Pfork()==-326L &&
+                         Pwaitpid(-1,1,0)==-33L,
+                         "multithreaded Pfork rolls back final publication failure");
+#endif
+        ptest_assert_msg(fork_from_thread(), "anchor Pfork with live sibling and private child");
+        threaded_fork.start_fork = 1;
+        while (!threaded_fork.finished) (void)Syield();
+        ptest_assert_msg(threaded_fork.finished > 0,
+                         "non-anchor Pfork resumes the invoking thread in a private child");
+        threaded_fork.stop = 1;
+        ptest_assert_msg(trap_1_wll(GEMDOS_PTHJOIN, child, (long)&status) == 0 && status == 75,
+                         "parent joins the independently surviving sibling after both forks");
+    }
+    ptest_assert_msg(Mfree((void *)stack) == 0, "multithreaded Pfork fixture stack released");
+}
+#endif
+
 /* Public MiNT Pfork()/Pvfork() (CONF_WITH_FORK). The child inherits every
  * descriptor with its shared file position, the current directory, the DTA
  * address and its parent; its private writes stay its own. */
@@ -358,6 +441,9 @@ int main(int argc, char **argv)
 #endif
 #if defined(TEST_WITH_FORK)
     test_public_fork();
+#if defined(TEST_WITH_MULTITHREADING)
+    test_threaded_fork();
+#endif
 #endif
     ptest_pass();
     failures=ptest_failures();

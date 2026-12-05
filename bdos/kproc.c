@@ -1173,23 +1173,26 @@ static BOOL exec_space_associated(const KPROC *process,const KASPACE *space)
 
 #endif
 #if CONF_WITH_PRIVATE_CLONE
-BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source)
+BOOL kproc_clone_private_runtime(KPROC *source, const KTHREAD *fork_caller)
 {
     KPROC *peer;
     KASPACE *original;
     KASPACE_HEAP *heap;
     ULONG i;
-    if (!source || !source->active_space || !source->threads ||
-        !kproc_thread_is_sole(source, source->threads) || source->pending_space || source->mapping_preparation || source->lost) return FALSE;
+    if (!kproc_thread_start_allowed(source) || !source->active_space)
+        return FALSE;
     original=source->active_space;
-    if (!mapping_wait_idle(original) || source->active_space!=original || !source->threads ||
-        !kproc_thread_is_sole(source,source->threads) ||
+    if (!mapping_wait_idle(original) || !kproc_thread_start_allowed(source) ||
+        source->active_space!=original || source->pending_space || source->mapping_preparation || source->lost ||
+        (fork_caller ?
+            (!kthread_is_executing(fork_caller) || kthread_process(fork_caller) != source ||
+             kthread_aspace(fork_caller) != original) :
+            (!kproc_thread_is_sole(source, source->threads) || kthread_aspace(source->threads) != original)) ||
         source->aspace!=kaspace_backend(original) ||
         source->layout.nseg>PROG_MAX_SEGMENTS ||
 #if CONF_WITH_ELF_SHARED
         source->interpreter_layout.nseg>PROG_MAX_SEGMENTS ||
 #endif
-        kthread_aspace(source->threads)!=original ||
         !kaspace_private_source_owned(original,source->number,source)) return FALSE;
     for (peer = kproc_list; peer; peer = peer->next)
         if (peer != source && exec_space_associated(peer,original)) return FALSE;
@@ -1213,13 +1216,13 @@ BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source)
                     region->address,region->length)) return FALSE;
     }
 #endif
-    return !target || kproc_clone_prepare_private_image(target,source)==E_OK;
+    return TRUE;
 }
-LONG kproc_clone_prepare_private_image(KPROC *target,KPROC *source)
+LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source, const KTHREAD *fork_caller)
 {
     struct private_image_snapshot *snapshot;
     ULONG i;
-    if (!kproc_clone_private_runtime(NULL,source)) return EACCDN;
+    if (!kproc_clone_private_runtime(source,fork_caller)) return EACCDN;
     if (!kproc_clone_target_ready(target, NULL) || target->private_image)
         return EACCDN;
     snapshot=kalloc(sizeof(*snapshot));

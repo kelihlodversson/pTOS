@@ -29,16 +29,17 @@ and directory searches, the environment and limits.
 Pvfork's parent resumes at the child's final completion or committed
 Pexec(200). The release follows the kernel's committed-exec event, not the
 syscall: when #1008 replaces public Pexec on ARM/x32 with Pexecve(200), that
-same-PID replacement releases the parent the same way. A multi-THREAD or
-shared-root caller gets EACCDN. Only an anchor execution may fork: one
-started with Pexec(100), Pexec(104) where it is public (m68k only), a clone,
-or an ordinary Pexec(0) (below). A nested carrier gets EINVFN, as for
-Pclone. The return image is admitted
+same-PID replacement releases the parent the same way. Pfork can be called
+by any managed THREAD in a PROCESS with an exclusive address space. The
+child resumes with one THREAD, from the invoking THREAD's trap. Pvfork
+requires a sole THREAD. Shared-root callers get EACCDN. A nested carrier
+gets EINVFN, as for Pclone. The return image is admitted
 on x86-64 with the default segment registers and no FS/GS base (no TLS), on
 ARMv7 (A32) with an idle VFP and on a 68040 format-0 trap frame with an idle
 FPU; on any other CPU or state (68030/6888x, 68060, fastcall, Thumb)
-both calls return EINVFN. No general signals/TLS/preemption support is
-implied. See fork.txt and
+both calls return EINVFN. After a multithreaded Pfork, userspace locks may
+retain state from absent siblings. Fork-to-exec code must limit itself to
+operations safe under the runtime's synchronization contract. See fork.txt and
 phase6-acceptance.txt for the current supported configuration and evidence.
 
 Pexec(0) children are anchors (#1015, #1039)

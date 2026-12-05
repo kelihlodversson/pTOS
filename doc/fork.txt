@@ -10,6 +10,16 @@ Pvfork suspends only the calling parent THREAD until the exact child's final
 PROCESS completion or authenticated successful same-PROCESS/PID Pexec200 commit.
 Parent returns child PID, child returns0, errors are signed GEMDOS errors.
 
+On an exclusive ASPACE, Pfork accepts the anchor or any sibling THREAD.
+It captures only the calling THREAD and leaves the other THREADs in the
+parent. Other THREADs' stack memory is part of the COW snapshot. Their
+execution, identities and wait claims stay in the parent. User code must
+account for locks in the inherited address space that were held by absent
+THREADs. Coordinate any lock recovery before Pfork, or use checked
+fork-to-exec operations in the child and terminate with Pterm on failure.
+Pvfork retains its sole-THREAD admission policy. Shared-ASPACE Pfork
+requires the separate mapping-ownership increment in #1118.
+
 This deliberately differs from FreeMiNT Pvfork's shared memory: ordinary private
 child writes are NOT visible in the parent's private memory. Explicitly shared
 mappings keep their mapping semantics; public MAP_SHARED is currently unsupported

@@ -39,6 +39,7 @@ struct proc_clone_transaction {
     KPROC *source, *process; /* owning identity references */
     KASPACE *space;          /* owning until target adopts it or rollback */
     KASPACE *source_space;   /* separately retained while private VM prepares */
+    const KTHREAD *fork_caller; /* borrowed from an active Pfork invocation */
     KASPACE_MEMBER *mapping_members; /* transactional PROCESS mapping claims */
     KTHREAD *thread;         /* owns execution-resource retention, not runnable */
     PROC_CLONE_PROCESS_POLICY policy;
@@ -120,7 +121,8 @@ static void release_transaction(PROC_CLONE_TRANSACTION *tx)
     kfree(tx);
 }
 
-static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **transaction,BOOL loaded_shared)
+static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **transaction,
+                          BOOL loaded_shared, const KTHREAD *fork_caller)
 {
     PROC_CLONE_TRANSACTION *tx;
     KPROC *target;
@@ -172,7 +174,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         if (args->process_policy == PROC_CLONE_SAME_PROCESS) return EINVAL;
         if (args->process_policy != PROC_CLONE_NEW_PROCESS) return EINVFN;
 #if CONF_WITH_PRIVATE_CLONE
-        if (!kproc_clone_private_runtime(NULL, args->source)) return EACCDN;
+        if (!kproc_clone_private_runtime(args->source, fork_caller)) return EACCDN;
 #else
         return EINVFN;
 #endif
@@ -191,6 +193,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
     tx->source = tx->process = NULL;
     tx->space = NULL;
     tx->source_space = NULL;
+    tx->fork_caller = fork_caller;
     tx->mapping_members = NULL;
     tx->thread = NULL;
     tx->startup = NULL;
@@ -248,7 +251,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
     else {
         error = kaspace_clone(space, &tx->space);
         if (error) goto failed;
-        error=kproc_clone_prepare_private_image(tx->process,tx->source);
+        error=kproc_clone_prepare_private_image(tx->process,tx->source,tx->fork_caller);
         if (error) goto failed;
         error = ENSMEM;
     }
@@ -298,14 +301,14 @@ failed:
 }
 
 LONG proc_clone(const PROC_CLONE_ARGS *args,PROC_CLONE_TRANSACTION **transaction)
-{ return clone_prepare(args,transaction,FALSE); }
+{ return clone_prepare(args,transaction,FALSE,NULL); }
 #if CONF_WITH_MULTITHREADING
 LONG proc_clone_loaded_shared(KPROC *source,KPROC *target,PROC_CLONE_TRANSACTION **transaction)
 {
     PROC_CLONE_ARGS args={0};
     args.source=source;args.prepared_process=target;
     args.process_policy=PROC_CLONE_NEW_PROCESS;args.vm_policy=PROC_CLONE_SHARE_VM;
-    return clone_prepare(&args,transaction,TRUE);
+    return clone_prepare(&args,transaction,TRUE,NULL);
 }
 #endif
 
@@ -329,7 +332,7 @@ LONG proc_clone_commit(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_RESULT *
     } else if (kproc_active_space(tx->source) != tx->source_space) return EACCDN;
 #if CONF_WITH_PRIVATE_CLONE
     if (tx->space != tx->source_space &&
-        !kproc_clone_private_runtime(NULL,tx->source)) return EACCDN;
+        !kproc_clone_private_runtime(tx->source,tx->fork_caller)) return EACCDN;
 #endif
     /* Identity-only commit cannot publish a startup image. The controlled
      * root runner is a separate NEW_PROCESS-only transaction boundary. */
@@ -495,7 +498,7 @@ static BOOL startup_target_live(const PROC_CLONE_TRANSACTION *tx)
         !kproc_group_status(tx->source, NULL) && !kproc_group_status(tx->process, NULL) &&
 #endif
 #if CONF_WITH_PRIVATE_CLONE
-        (tx->space == tx->source_space || kproc_clone_private_runtime(NULL,tx->source)) &&
+        (tx->space == tx->source_space || kproc_clone_private_runtime(tx->source,tx->fork_caller)) &&
 #endif
         kproc_active_space(tx->source) == tx->source_space &&
         (tx->policy == PROC_CLONE_SAME_PROCESS || kproc_clone_target_ready(tx->process, tx->thread));
@@ -615,15 +618,16 @@ static LONG public_back_range(KASPACE *space, VADDR address, ULONG bytes, UWORD 
     }
 }
 
-#if CONF_WITH_SAVED_RETURN
-LONG proc_clone_prepare_saved_return(PROC_CLONE_TRANSACTION *tx, const SYSCALL_RETURN *saved)
+#if CONF_WITH_SAVED_RETURN && (CONF_WITH_FORK_RETURN_TEST || CONF_WITH_FORK)
+static LONG proc_clone_prepare_saved_return(PROC_CLONE_TRANSACTION *tx, const SYSCALL_RETURN *saved)
 {
     LONG error;
     if (!tx || !saved || tx->startup || tx->policy != PROC_CLONE_NEW_PROCESS ||
         saved->space != tx->source_space || saved->owner != ksched_exit_thread(run) ||
         kthread_process(saved->owner) != tx->source ||
         kthread_tid(tx->thread) == kthread_tid(saved->owner) ||
-        !kproc_thread_is_sole(tx->source, saved->owner)) return EACCDN;
+        (tx->fork_caller ? tx->fork_caller != saved->owner :
+                           !kproc_thread_is_sole(tx->source, saved->owner))) return EACCDN;
 #if CONF_WITH_PRIVATE_CLONE
     if (tx->space != tx->source_space)
         error = thread_startup_prepare_cloned_return(tx->source_space, tx->space, saved, &tx->startup);
@@ -636,7 +640,6 @@ LONG proc_clone_prepare_saved_return(PROC_CLONE_TRANSACTION *tx, const SYSCALL_R
 #endif
     return error;
 }
-#if CONF_WITH_FORK_RETURN_TEST || CONF_WITH_FORK
 /* Timer return capture also selects SAVED_RETURN. It does not use the
  * syscall-return child construction helpers or enable either fork entry. */
 static LONG return_back_continuation(KASPACE *space, const SYSCALL_RETURN *saved)
@@ -668,6 +671,7 @@ static LONG return_clone(SYSCALL_RETURN *saved, UWORD fail_stage, UWORD resource
     KPROC *source = kproc_retain(run);
     PD *controller;
     PROC_CLONE_ARGS args = { 0 };
+    KTHREAD *fork_caller = NULL;
     LONG error = EINVFN;
     UWORD stage = 0;
     BOOL private_vm = FALSE;
@@ -694,10 +698,13 @@ static LONG return_clone(SYSCALL_RETURN *saved, UWORD fail_stage, UWORD resource
     if (suspend_parent && !(fail_stage&FORK_RETURN_PRIVATE)) goto done;
     fail_stage&=~FORK_RETURN_VFORK;
 #endif
-    /* Public Pfork/Pvfork refuse a multi-THREAD or shared-root caller with
-     * EACCDN; the test probe keeps its EINVFN contract. */
+    /* Public Pfork copies only the invoking THREAD's continuation. Pvfork
+     * and the private test probe keep their existing admission policy. */
     if (resources) error = EACCDN;
-    if (!kproc_thread_is_sole(source,saved->owner)) goto done;
+#if CONF_WITH_FORK
+    if (resources && !suspend_parent) fork_caller = saved->owner;
+#endif
+    if (!fork_caller && !kproc_thread_is_sole(source,saved->owner)) goto done;
 #if CONF_WITH_PRIVATE_CLONE
     private_vm = (fail_stage & FORK_RETURN_PRIVATE) != 0;
     fail_stage &= ~FORK_RETURN_PRIVATE;
@@ -723,7 +730,7 @@ static LONG return_clone(SYSCALL_RETURN *saved, UWORD fail_stage, UWORD resource
     args.resources = resources;
 #define RETURN_STAGE(call) do { error = (call); if (error) goto done; \
     if (++stage == fail_stage) { error = ENSMEM; goto done; } } while (0)
-    RETURN_STAGE(proc_clone(&args, &tx));
+    RETURN_STAGE(clone_prepare(&args, &tx, FALSE, fork_caller));
     /* The return PC can start an untouched demand-paged page (a trap that
      * ends at a page boundary); materialize it as clone_start_entry() does. */
     RETURN_STAGE(return_back_continuation(tx->space, saved));
@@ -783,7 +790,6 @@ LONG proc_clone_fork(SYSCALL_RETURN *saved, BOOL vfork)
     return return_clone(saved, FORK_RETURN_PRIVATE | (vfork ? FORK_RETURN_VFORK : 0),
                         PROC_CLONE_COPY_STANDARD_HANDLES | PROC_CLONE_COPY_CWD | PROC_CLONE_COPY_FILES);
 }
-#endif
 #endif
 #endif
 
