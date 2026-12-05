@@ -14,6 +14,7 @@ typedef struct process_file {
     XFS_FILE description;
     PROCESS_OBSERVER *observer;
     BOOL binding;
+    BOOL revoked;
 } PROCESS_FILE;
 
 static PROCESS_FILE *process_file(const FILEPTR *file)
@@ -139,6 +140,10 @@ PROCESS_OBSERVER *process_fd_observer(const PROCESS_FD_BINDING *binding)
 
 void process_fd_close_exact(PD *pd, const PROCESS_FD_BINDING *binding)
 {
+    /* A file-table snapshot can defer alias disposal. Revocation still
+     * takes effect before the loader can publish to the old reservation. */
+    if (binding->description)
+        binding->description->revoked = TRUE;
     if (pd && binding->generation)
         process_files_close_exact(pd, binding->descriptor, binding->generation);
 }
@@ -149,7 +154,7 @@ LONG process_fd_bind_begin(WORD descriptor, PROCESS_FD_BINDING *binding)
 
     if (result)
         return result;
-    if (binding->description->observer || binding->description->binding) {
+    if (binding->description->observer || binding->description->binding || binding->description->revoked) {
         process_fd_unpin(binding);
         return EACCDN;
     }
@@ -165,7 +170,8 @@ LONG process_fd_publish(PROCESS_FD_BINDING *binding, PROCESS_OBSERVER **observer
 
     if (result)
         return result;
-    if (!binding->generation || process_files_binding_generation(run, binding->descriptor) != binding->generation ||
+    if (binding->description->revoked || !binding->generation ||
+        process_files_binding_generation(run, binding->descriptor) != binding->generation ||
         ksched_cancellation_pending())
         return EACCDN;
     file = binding->description;

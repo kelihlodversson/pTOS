@@ -88,6 +88,8 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
     }
     fd = xpfdopen();
     if (fd < 0) { result = fd; goto done; }
+    binding.descriptor = (WORD)fd;
+    binding.generation = process_files_binding_generation(run, (WORD)fd);
     result = process_fd_pin((WORD)fd, &binding);
     if (result)
         goto done;
@@ -134,10 +136,8 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
     }
     cuis_input_unlock(flags);
 done:
-    if (fd >= 0) {
-        FS_CLOSE_REPORT report;
-        (void)process_files_close(run, (WORD)fd, TRUE, &report);
-    }
+    if (fd >= 0)
+        process_fd_close_exact(run, &binding);
     process_fd_unpin(&binding);
     process_fd_unpin(&console);
     if (stream) kfree(stream);

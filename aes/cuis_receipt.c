@@ -32,6 +32,7 @@ static void receipt_release_table(CUIS_RECEIPT_TABLE *table, KPROC *owner)
     kfree(table);
     ksched_cleanup_end(&cleanup);
 }
+#if CONF_WITH_CUIS_RECEIPT_TEST || defined(CUIS_HOST_FIXTURE)
 static ULONG receipt_free_slot(const CUIS_RECEIPT_TABLE *table)
 {
     ULONG i;
@@ -80,6 +81,7 @@ static LONG receipt_bind_locked(CUIS_CLIENT *source, ULONG destination, ULONG in
 #endif
     return (LONG)index;
 }
+#endif
 static ULONG receipt_wait_handles(const CUIS_CLIENT *source, ULONG *handles)
 {
     ULONG count=0, i;

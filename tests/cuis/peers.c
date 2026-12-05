@@ -1,4 +1,10 @@
 /* Stable enumeration and bounded peer metadata use session identities. */
+static void replace_label_owner(void)
+{
+    cuis_process_exit(run);
+    (void)cuis_service(CUIS_SESSION_START,0);
+}
+
 static int peer_checks(void)
 {
     LONG first_handle, second_handle, replacement;
@@ -84,6 +90,9 @@ static int peer_checks(void)
     cuis_process_exit(&second);
     CHECK(cuis_peer_service(CUIS_PEER_QUERY,replacement,second_handle,CUIS_PEER_BY_ENDPOINT,0x20000,0) == EFILNF);
     CHECK(cuis_peer_service(CUIS_PEER_NEXT,replacement,second_handle,0,0,0) == replacement);
+    copy_from_user_hook = replace_label_owner;
+    CHECK(cuis_directory_service(CUIS_SESSION_LABEL,replacement,0x10000,8) == EACCDN);
+    CHECK(*find_owner(run) && (*find_owner(run))->handle > (ULONG)replacement && !(*find_owner(run))->label_length);
     cuis_process_exit(&first);
     CHECK(!cuis_session_count() && allocations == frees && input_irqs);
     return 0;

@@ -2176,27 +2176,43 @@ LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD reserve
 /* Labels are opaque bytes. Filename/GEM naming policy belongs to libaes. */
 LONG cuis_directory_service(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
-    CUIS_CLIENT *client = function==CUIS_SESSION_LABEL ? owned_client(a) : *find_owner(run), *peer, *found = NULL;
+    CUIS_CLIENT *client, *peer;
     UBYTE label[CUIS_LABEL_MAX];
-    if (!client) return EACCDN;
+    ULONG source;
+    UQUAD flags;
+    LONG result;
+
+    flags = cuis_input_lock();
+    client = function == CUIS_SESSION_LABEL ? owned_client(a) : *find_owner(run);
+    if (!client) { cuis_input_unlock(flags); return EACCDN; }
+    source = client->handle;
+    cuis_input_unlock(flags);
     if (function == CUIS_LABEL_FIND) {
         if (!b || b > CUIS_LABEL_MAX) return EINVAL;
-        if (!kproc_copy_from_user(label, a, (ULONG)b)) return EIMBA;
+        result = kproc_copy_from_user_checked(label, a, (ULONG)b);
+        if (result) return result;
+    } else if (function == CUIS_SESSION_LABEL) {
+        if (c > CUIS_LABEL_MAX) return EINVAL;
+        if (c) {
+            result = kproc_copy_from_user_checked(label, b, (ULONG)c);
+            if (result) return result;
+        }
+    } else return EINVFN;
+    flags = cuis_input_lock();
+    client = owned_client(source);
+    if (!client || ksched_cancellation_pending()) result = EACCDN;
+    else if (function == CUIS_LABEL_FIND) {
+        result = EFILNF;
         for (peer = clients; peer; peer = peer->next)
             if (peer->label_length == b && !memcmp(peer->label, label, (ULONG)b) &&
-                (!found || peer->handle < found->handle)) found = peer;
-        return found ? (LONG)found->handle : EFILNF;
-    }
-    if (a > 0x7fffffffULL) return EINVAL;
-    if (a != client->handle) return EACCDN;
-    if (function == CUIS_SESSION_LABEL) {
-        if (c > CUIS_LABEL_MAX) return EINVAL;
-        if (c && !kproc_copy_from_user(label, b, (ULONG)c)) return EIMBA;
+                (result == EFILNF || peer->handle < (ULONG)result)) result = (LONG)peer->handle;
+    } else {
         if (c) memcpy(client->label, label, (ULONG)c);
         client->label_length = (ULONG)c;
-        return E_OK;
+        result = E_OK;
     }
-    return EINVFN;
+    cuis_input_unlock(flags);
+    return result;
 }
 
 /* Enumeration uses non-recycled session handles instead of mutable list

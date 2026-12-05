@@ -1481,9 +1481,9 @@ static long stream_call(unsigned fn,long session,void *data,long length,long blo
 }
 static long stream_client_id(long session)
 {
-    unsigned long identity[4]={0,0,0,0};
-    if (native_cuis6(76,session,session,5,(unsigned long)identity,sizeof(identity),0)!=16) return -1;
-    return (long)identity[0];
+    CUIS_PEER_STATE state;
+    if (native_cuis6(CUIS_PEER_QUERY,session,session,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&state,0,0)) return -1;
+    return (long)state.client_id;
 }
 static void stream_native_peer(void *argument)
 {
