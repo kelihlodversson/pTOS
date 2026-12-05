@@ -937,7 +937,7 @@ static void kproc_publish_observers_owned(KPROC *process)
         process->signal_parent = 0;
     }
 #endif
-#if CONF_WITH_CUIS
+#if CONF_WITH_FPOLL_TIME64
     fpoll_notify();
 #endif
 }
@@ -1173,26 +1173,27 @@ static BOOL exec_space_associated(const KPROC *process,const KASPACE *space)
 
 #endif
 #if CONF_WITH_PRIVATE_CLONE
-BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source)
+BOOL kproc_clone_private_runtime(KPROC *source, const KTHREAD *fork_caller)
 {
     KPROC *peer;
     KASPACE *original;
     KASPACE_HEAP *heap;
     ULONG i;
-    if (!source || !source->active_space || !source->threads ||
-        !kproc_thread_is_sole(source, source->threads) || source->pending_space || source->mapping_preparation || source->lost) return FALSE;
+    if (!kproc_thread_start_allowed(source) || !source->active_space)
+        return FALSE;
     original=source->active_space;
-    if (!mapping_wait_idle(original) || source->active_space!=original || !source->threads ||
-        !kproc_thread_is_sole(source,source->threads) ||
+    if (!mapping_wait_idle(original) || !kproc_thread_start_allowed(source) ||
+        source->active_space!=original || source->pending_space || source->mapping_preparation || source->lost ||
+        (fork_caller ?
+            (!kthread_is_executing(fork_caller) || kthread_process(fork_caller) != source ||
+             kthread_aspace(fork_caller) != original) :
+            (!kproc_thread_is_sole(source, source->threads) || kthread_aspace(source->threads) != original)) ||
         source->aspace!=kaspace_backend(original) ||
-        source->layout.nseg>PROG_MAX_SEGMENTS ||
+        source->layout.nseg>PROG_MAX_SEGMENTS
 #if CONF_WITH_ELF_SHARED
-        source->interpreter_layout.nseg>PROG_MAX_SEGMENTS ||
+        || source->interpreter_layout.nseg>PROG_MAX_SEGMENTS
 #endif
-        kthread_aspace(source->threads)!=original ||
-        !kaspace_private_source_owned(original,source->number,source)) return FALSE;
-    for (peer = kproc_list; peer; peer = peer->next)
-        if (peer != source && exec_space_associated(peer,original)) return FALSE;
+        ) return FALSE;
     if (!source->private_image &&
         ((source->user_start && (procmem_gen(source->user_start)!=source->tpa_gen ||
           (VADDR)(uintptr_t)source->user_end<(VADDR)(uintptr_t)source->user_start ||
@@ -1201,6 +1202,14 @@ BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source)
           (VADDR)(uintptr_t)source->env_end<(VADDR)(uintptr_t)source->env_start ||
           (VADDR)(uintptr_t)source->env_end-(VADDR)(uintptr_t)source->env_start>procmem_size(source->env_start)))))
         return FALSE;
+    /* Pfork takes the addressable contents of the invoking THREAD's root.
+     * The backend skips supervisor borrows, retains only independently
+     * backed user pages, and the destination gets new reservation owners.
+     * A live peer's right to resize or retire a range does not transfer. */
+    if (fork_caller) return TRUE;
+    if (!kaspace_private_source_owned(original,source->number,source)) return FALSE;
+    for (peer = kproc_list; peer; peer = peer->next)
+        if (peer != source && exec_space_associated(peer,original)) return FALSE;
     heap=kaspace_heap(source->active_space);
     for (i=0;i<heap->count;i++)
         if (!kaspace_mapping_owned(source->active_space,source->number,source,heap->blocks[i].reservation,
@@ -1213,13 +1222,13 @@ BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source)
                     region->address,region->length)) return FALSE;
     }
 #endif
-    return !target || kproc_clone_prepare_private_image(target,source)==E_OK;
+    return TRUE;
 }
-LONG kproc_clone_prepare_private_image(KPROC *target,KPROC *source)
+LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source, const KTHREAD *fork_caller)
 {
     struct private_image_snapshot *snapshot;
     ULONG i;
-    if (!kproc_clone_private_runtime(NULL,source)) return EACCDN;
+    if (!kproc_clone_private_runtime(source,fork_caller)) return EACCDN;
     if (!kproc_clone_target_ready(target, NULL) || target->private_image)
         return EACCDN;
     snapshot=kalloc(sizeof(*snapshot));

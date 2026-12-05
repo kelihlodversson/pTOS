@@ -4,6 +4,7 @@
 #include "gemerror.h"
 #include "lifecycle.h"
 #include "app_context.h"
+#include "cuis_poll.h"
 #include "application.h"
 #include "transport.h"
 #include "string.h"
@@ -15,6 +16,7 @@ static ULONG bytes, queued, consumed, request_start, published, rejected, resets
 static BOOL reset_fails, reset_busy, last_poll, pending_notice, notice_blocked;
 static LONG phase, published_result_token;
 static BOOL published_result, late_refusal, self_receipt;
+static BOOL override_head;
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global)
 {
     (void)session; (void)global;
@@ -28,14 +30,55 @@ LONG aes_window_messages_poll(LONG session, AESGLOBAL *global)
 BOOL aes_frames_wait_display(AESGLOBAL *global) { (void)global; return notice_blocked; }
 BOOL aes_windows_pending(AESGLOBAL *global) { (void)global; return FALSE; }
 LONG aes_application_session(AESGLOBAL *global) { (void)global; return 42; }
-LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token)
+LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD head)
 {
     (void)global; (void)token; last_poll = polling;
+    if (head != consumed + 1) return EAGAIN;
     if (reset_busy) return EAGAIN;
     resets++;
     if (reset_fails) return EACCDN;
     windows = 0; return E_OK;
 }
+UQUAD aes_gemdos_call(ULONG fn, UQUAD fd, UQUAD arg, UQUAD command)
+{
+    const CUIS_STREAM_REQUEST *request = (const CUIS_STREAM_REQUEST *)(uintptr_t)arg;
+    CUIS_STREAM_STATE *head;
+    ULONG length;
+    LONG offset;
+
+    (void)fd;
+    if (fn != 0x104 || command != CUIS_FD_STREAM) return (QUAD)EINVFN;
+    length = request->length;
+    if (request->session != 43 || queued - consumed < length ||
+        (request->expected_head && request->expected_head != consumed + 1)) return (QUAD)EAGAIN;
+    head = (CUIS_STREAM_STATE *)(uintptr_t)request->output;
+    *head = (CUIS_STREAM_STATE){0};
+    head->head = consumed + 1;
+    head->queued = queued - consumed;
+    offset = consumed >= request_start && consumed + length <= request_start + bytes ?
+        (LONG)(consumed - request_start) : EFILNF;
+    if (override_head) {
+        if (result_id > 0 && result_bytes == (LONG)length) {
+            head->batch = result_id;
+            head->batch_offset = result_offset;
+            head->flags = CUIS_STREAM_BATCH_RESULT;
+        } else if (result_id == EFILNF && token && read_offset >= 0 && read_bytes == (LONG)length) {
+            head->batch = token;
+            head->batch_offset = read_offset;
+        }
+    } else if (offset >= 0) {
+        head->batch = published_result ? published_result_token : token;
+        head->batch_offset = offset;
+        if (published_result) head->flags = CUIS_STREAM_BATCH_RESULT;
+    }
+    if ((head->flags & CUIS_STREAM_BATCH_RESULT) && token == (LONG)head->batch && phase == CUIS_BATCH_FINISHED)
+        head->flags |= CUIS_STREAM_BATCH_COMPLETE;
+    if (self_receipt) head->flags |= CUIS_STREAM_OWN_RECEIPT;
+    memcpy((void *)(uintptr_t)request->buffer,(UBYTE *)stream + consumed,length);
+    if (!request->flags) consumed += length;
+    return length;
+}
+
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     ULONG batch=~(ULONG)0;
@@ -45,39 +88,32 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     }
     (void)a; (void)e; (void)f;
     if (fn == CUIS_ENDPOINT_BARRIER && b==CUIS_BARRIER_ACQUIRE) { work = 0; return ++token; }
-    if (fn == CUIS_PEER_NEXT) return EFILNF;
     if (batch == CUIS_BATCH_SEAL) return c==16 && d==16 && !e && !f ? E_OK:EINVAL;
     if (fn == CUIS_ENDPOINT_BARRIER && b==CUIS_BARRIER_RELEASE) { token = 0; return E_OK; }
-    if (fn == CUIS_STREAM_PENDING) return queued-consumed;
-    if (fn == CUIS_STREAM_PEEK || fn == CUIS_STREAM_READ) {
-        if (queued-consumed < c) return EAGAIN;
-        memcpy((void *)(uintptr_t)b,(UBYTE *)stream+consumed,c);
-        read_offset = consumed >= request_start && consumed+c <= request_start+bytes ?
-            (LONG)(consumed-request_start) : EFILNF;
-        read_bytes = c;
-        if (published_result) {
-            result_id = read_offset >= 0 ? published_result_token : EFILNF;
-            result_offset = read_offset; result_bytes = c;
-        }
-        if (fn == CUIS_STREAM_READ) {
-            if (d == CUIS_STREAM_READ_ORIGIN && e) *(LONG *)(uintptr_t)e = self_receipt;
-            consumed += c;
-        }
-        return c;
+    if (fn == CUIS_PEER_QUERY) {
+        CUIS_PEER_STATE *state = (CUIS_PEER_STATE *)(uintptr_t)d;
+        if (c == CUIS_PEER_AFTER) return EFILNF;
+        if (tag < 0) return tag;
+        state->tag = tag;
+        return E_OK;
     }
-    if (fn == CUIS_PEER_QUERY) return tag;
-    if (fn == CUIS_SESSION_TAG) { tag = (LONG)b; return E_OK; }
-    if (fn == CUIS_ENTRY_OWNER) return b < 2 ? 42 : EFILNF;
+    if (fn == CUIS_ENDPOINT_PUBLISH) {
+        const CUIS_ENDPOINT_METADATA *metadata = (const void *)(uintptr_t)b;
+
+        if (tag < 0) return tag;
+        tag = (LONG)metadata->tag;
+        return E_OK;
+    }
+    if (fn == CUIS_ENTRY_INFO) {
+        CUIS_ENTRY_STATE *entry = (CUIS_ENTRY_STATE *)(uintptr_t)d;
+        if (b >= 2) return EFILNF;
+        entry->owner = 42;
+        return E_OK;
+    }
     if (batch == CUIS_BATCH_QUERY) {
-        if (b == CUIS_BATCH_RESULT_ID) return result_id;
-        if (b == CUIS_BATCH_RESULT_OFFSET) return result_offset;
-        if (b == CUIS_BATCH_RESULT_BYTES) return result_bytes;
-        if (!token) return EFILNF;
-        if (b == CUIS_BATCH_ID) return token;
-        if (b == CUIS_BATCH_WORK) return work;
-        if (b == CUIS_BATCH_STATE) return phase;
-        if (b == CUIS_BATCH_READ_OFFSET) return read_offset;
-        if (b == CUIS_BATCH_READ_BYTES) return read_bytes;
+        CUIS_BATCH_STATUS *state = (CUIS_BATCH_STATUS *)(uintptr_t)c;
+        *state = (CUIS_BATCH_STATUS){ .token = token, .work = work, .phase = phase };
+        return E_OK;
     }
     if ((LONG)b != token) return EACCDN;
     if (batch == CUIS_BATCH_READ) { memcpy((void *)(uintptr_t)c,packet,bytes); return bytes; }
@@ -111,6 +147,17 @@ static LONG next(WORD message[8])
 {
     LONG result = aes_lifecycle_read(message,16,&aes_global,FALSE);
     return result == 16 ? E_OK : result == 0 ? EAGAIN : result;
+}
+static LONG deliver(WORD message[8])
+{
+    LONG result;
+    override_head = TRUE;
+    queued = 16;
+    consumed = 0;
+    memcpy(stream,message,16);
+    result = next(message);
+    override_head = FALSE;
+    return result;
 }
 int main(void)
 {
@@ -147,13 +194,13 @@ int main(void)
     VERIFY(next(message) == E_OK && message[0] == AP_TERM && resets == 1);
     /* Identical payloads without authenticated stream provenance are ignored. */
     read_offset = EFILNF;
-    VERIFY(aes_lifecycle_deliver(term,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(term) == EAGAIN);
     read_offset = 0; read_bytes = 8;
-    VERIFY(aes_lifecycle_deliver(term,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(term) == EAGAIN);
     read_bytes = 16; read_offset = 1;
-    VERIFY(aes_lifecycle_deliver(term,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(term) == EAGAIN);
     token = 0;
-    VERIFY(aes_lifecycle_deliver(term,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(term) == EAGAIN);
     begin(FALSE,NM_APTERM,term,16);
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && published == 1 && next(message) == E_OK && !resets);
     begin(TRUE,NM_APTERM,request,48); reset_fails = TRUE;
@@ -191,32 +238,32 @@ int main(void)
     old_token = token;
     /* Ordinary-write refusals cannot bypass native participant checks. */
     result_id = EFILNF; result_offset = 0; result_bytes = 16;
-    VERIFY(aes_lifecycle_deliver(refusal,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(refusal) == EAGAIN);
     VERIFY(aes_lifecycle_write(SWM_SHUTDOWN,0,SD_ABORT,NULL,&aes_global) == 1);
     token = old_token; /* The transport never recycles tokens. */
     VERIFY(aes_lifecycle_write(SWM_SHUTDOWN,0,SD_COMPLETE,NULL,&aes_global) == 1);
     new_token = token; VERIFY(new_token > old_token);
     result_id = old_token;
-    VERIFY(aes_lifecycle_deliver(refusal,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(refusal) == EAGAIN);
     result_id = new_token; result_bytes = 8;
-    VERIFY(aes_lifecycle_deliver(refusal,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(refusal) == EAGAIN);
     result_bytes = 16; result_offset = 8;
-    VERIFY(aes_lifecycle_deliver(refusal,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(refusal) == EAGAIN);
     result_offset = 0;
     /* The correct refusal survives global cohort teardown before delivery. */
     token = 0;
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK);
-    VERIFY(aes_lifecycle_deliver(refusal,16,&aes_global,FALSE) == E_OK);
-    VERIFY(aes_lifecycle_deliver(refusal,16,&aes_global,FALSE) == EAGAIN);
+    VERIFY(deliver(refusal) == E_OK);
+    VERIFY(deliver(refusal) == EAGAIN);
     /* Authenticated rejection bytes are not a successful completion. */
     token = new_token;
     VERIFY(aes_lifecycle_write(SWM_SHUTDOWN,0,SD_COMPLETE,NULL,&aes_global) == 1);
     result_id = token; phase = 3;
     message[0] = SHUT_COMPLETED;
-    VERIFY(aes_lifecycle_deliver(message,16,&aes_global,FALSE) == E_OK && message[0] == AP_TFAIL);
+    VERIFY(deliver(message) == E_OK && message[0] == AP_TFAIL);
     VERIFY(aes_lifecycle_write(SWM_SHUTDOWN,0,SD_COMPLETE,NULL,&aes_global) == 1);
     result_id = token; phase = CUIS_BATCH_FINISHED; message[0] = SHUT_COMPLETED;
-    VERIFY(aes_lifecycle_deliver(message,16,&aes_global,FALSE) == E_OK && message[0] == SHUT_COMPLETED);
+    VERIFY(deliver(message) == E_OK && message[0] == SHUT_COMPLETED);
     for (i = 0; i < sizeof(malformed_lengths)/sizeof(malformed_lengths[0]); i++) {
         begin(FALSE,0,request,16);
         VERIFY(aes_lifecycle_write(SWM_SHUTDOWN,0,SD_COMPLETE,NULL,&aes_global) == 1);

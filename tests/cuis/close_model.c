@@ -6,6 +6,11 @@
 #include "string.h"
 #include "kproc.h"
 
+#if CONF_WITH_CUIS
+void cuis_process_started(PD *);
+void cuis_process_started(PD *pd) { (void)pd; }
+#endif
+
 /* The loader fixtures use original basepages and own every block outright. */
 #if CONF_WITH_PRIVATE_CLONE
 VADDR kproc_private_environment(PD *pd)

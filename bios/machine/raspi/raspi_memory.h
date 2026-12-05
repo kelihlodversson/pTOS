@@ -21,26 +21,19 @@ void raspi_vcmem_init(void);
  *
  *   +0x0000  the table of the kernel half (TTBR1), 16 KiB
  *   +0x4000  the table of the lower half (TTBR0), 8 KiB
- *   +0x6000  the page table of the first megabyte of the window, 1 KiB
- *            (CONF_WITH_MMU_TEXT_PROTECT)
+ *   +0x6000  coarse page tables for sections covering kernel text
+ *            (CONF_WITH_MMU_TEXT_PROTECT), up to 8 KiB
  *   +0x8000  the coherent buffers, a page each
  */
 #define RASPI_L2_OFFSET         0x6000UL
 #define RASPI_COHERENT_OFFSET   0x8000UL
+#define RASPI_L2_BYTES          (RASPI_COHERENT_OFFSET - RASPI_L2_OFFSET)
 
 ULONG raspi_mmu_bootstrap(void);
 UBYTE *virt_pool_start(UBYTE *kernel_end);
 
 UBYTE* raspi_get_coherent_buffer(int tag);
 #define COHERENT_TAG_MAILBOX 0
-
-#if CONF_WITH_MMU_TEXT_PROTECT
-/* mark [start, end) read-only at page granularity.
- * Both must fall within the first megabyte of RAM. See memory.c. */
-void raspi_mmu_protect_range(ULONG start, ULONG end);
-#endif
-
-
 
 #   endif /* MACHINE_RPI */
 #endif /* RASPI_MEMORY_H */

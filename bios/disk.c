@@ -34,6 +34,9 @@
 #include "sd.h"
 #include "raspi_emmc.h"
 #include "virtio_blk.h"
+#if CONF_WITH_VOLUMEFS
+#include "volumefs.h"
+#endif
 #include "string.h"
 
 /*==== Defines ============================================================*/
@@ -370,14 +373,21 @@ void disk_init_all(void)
     for (i = 2, bitmask = 0x04L; i < BLKDEVNUM; i++, bitmask <<= 1)
         devices_available |= bitmask;
 
+#if CONF_WITH_VOLUMEFS
+    /* V: is already assigned to the volume directory. */
+    devices_available &= ~(1UL << VOLUMEFS_DRIVE);
+#endif
+
     /* scan for attached harddrives and their partitions */
     for(i = 0; majors[i] >= 0; i++) {
         UWORD unit = NUMFLOPPIES + majors[i];
         disk_init_one(unit,&devices_available);
+#if !(CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO)
         if (!devices_available) {
             KDEBUG(("disk_init_all(): maximum number of partitions reached!\n"));
             break;
         }
+#endif
     }
 
     /* save bitmaps of drives associated with each physical unit.
@@ -498,6 +508,9 @@ void disk_rescan(UWORD unit)
 
 #if CONF_WITH_XFS_BIO
     xfs_bio_disk_lost(unit);
+#if CONF_WITH_VOLUMEFS
+    xfs_bio_forget_partitions(unit);
+#endif
 #endif
     /* determine available devices for rescan */
     devices_available = units[unit].drivemap;
@@ -688,7 +701,7 @@ static BOOL unit_is_byteswapped(UWORD unit)
 #define GPT_MBR_TYPE 0xee
 #define GPT_MAGIC "EFI PART"
 
-#define GPT_ATTR_EFI_HIDDEN (0x02ul<<24)    /* bit 1 in little endian */
+#define GPT_ATTR_EFI_HIDDEN (1UL << 1)
 
 /*
  * see https://en.wikipedia.org/w/index.php?title=GUID_Partition_Table&oldid=1312797248#Partition_type_GUIDs
@@ -740,7 +753,7 @@ static WORD process_gpt(UWORD unit, LONG *devices_available)
     KINFO(("Found GPT\n"));
 
     /* for simplicity we only support the default GPT entry size of 128 bytes */
-    if (physsect.gpt_header.table_entry_size != (128ul<<24)) /* 128 in little endian */
+    if (le2cpu32(physsect.gpt_header.table_entry_size) != 128)
         return 0;
 
     /* get the start and length of the GPT table */
@@ -763,8 +776,8 @@ static WORD process_gpt(UWORD unit, LONG *devices_available)
         /* check if partition type is supported */
         if (map_gpt_to_atari(&physsect.gpt_entries[i%4], pid))
         {
-            /* skip 'EFI hidden' partitions, note that the bitmask is little endian */
-            if (physsect.gpt_entries[i%4].attribute_flags.lba_low & GPT_ATTR_EFI_HIDDEN)
+            /* skip 'EFI hidden' partitions */
+            if (le2cpu32(physsect.gpt_entries[i%4].attribute_flags.lba_low) & GPT_ATTR_EFI_HIDDEN)
                 continue;
 
             if (LBA64_OVERFLOW(physsect.gpt_entries[i%4].first_lba) ||

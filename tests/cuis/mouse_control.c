@@ -125,7 +125,7 @@ static int fresh_mouse_checks(void)
     CHECK(client->edge_count == 2);
     head = client->edge_head; recent = client->recent_count; buttons = client->recent_buttons;
     memcpy(history,client->button_edges,sizeof(history));
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,session,19) == E_OK);
+    CHECK(test_surface_install(session,19) == E_OK);
     CHECK(point_at(30,8,0) && client->edge_count == 2);
     CHECK(ML(session,CUIS_MOUSE_FRESH,1) == E_OK && !client->edge_count && client->isolated_mouse);
     CHECK(ML(session,CUIS_MOUSE_FRESH,0) == EACCDN);

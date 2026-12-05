@@ -164,26 +164,31 @@ Native scalar session syscalls
 include/cuis.h defines the x32 syscall class 0x103 and individual function
 numbers. RAX contains (0x103ULL << 32) | function. Arguments are passed
 flat in registers using the normal native RDI/RSI/RDX/R10/R8/R9 convention;
-the result is returned in RAX. The session calls use only RDI, for a handle,
-or no arguments at all. Unused registers are ignored. Kernel-mode calls and
+the result is returned in RAX. Unused registers are ignored. Kernel-mode calls and
 builds without CUIS return EINVFN.
 
     Function  Call                    Success result
     --------  ----                    --------------
-    0         session_start()         Non-negative session handle
+    0         session_start(mode, metadata*)  Non-negative session handle
     1         session_query(handle)   0 if the caller owns this live handle
     2         session_end(handle)     0 after revoking the caller's session
 
-All calls return a negative GEMDOS error code on failure. The corresponding
-libaes.so functions are aes_session_open(), aes_session_query(handle) and
-aes_session_close(handle), with the same scalar results. There are no
-parameter blocks, reply structures, version fields or feature negotiation.
+All calls return a negative GEMDOS error code on failure. Mode zero reuses
+the PROCESS default endpoint or creates it. CUIS_SESSION_NEW creates an
+explicit endpoint for the same PROCESS. Libaes uses the default endpoint
+for ordinary GEM application contexts. Explicit endpoints have independent
+client IDs and survive retirement of their sibling endpoints.
 
-Handles range from 0 through 0x7fffffff; zero is a valid handle. Session
-start returns an existing handle if the caller is already registered, or
-allocates one session. The allocator stops at the signed 32-bit limit so
-success can never be mistaken for a negative error. Sessions are bounded
-to one per process; no session call yields or waits.
+SESSION_START accepts an optional aligned 44-byte CUIS_ENDPOINT_METADATA.
+A supplied record selects both CUIS_META_LABEL and CUIS_META_TAG. Input is
+copied before publication. The wait descriptor and the complete metadata
+are installed in the same commit as the endpoint. Descriptor exhaustion
+leaves the registry and the client's metadata intact. A null record opens
+an endpoint without initial metadata or descriptor allocation.
+
+Handles range from 0 through 0x7fffffff. Zero is a valid handle. The
+allocator stops at the signed 32-bit limit so a successful handle stays
+non-negative.
 
 The kernel validates the full-width handle slot before narrowing it.
 Out-of-range handles return EINVAL; foreign, stale or missing handles
@@ -291,11 +296,16 @@ Native window metadata (external libaes only)
 -------------------------------------------
 CUIS class 0x103 now reserves these flat-register calls:
 
-  3 CREATE     RDI=x, RSI=y, RDX=width, R10=height
+  3 CREATE     RDI=x, RSI=y, RDX=width, R10=height, R8=frame address or zero
   4 CONFIGURE  RDI=window, RSI=x, RDX=y, R10=width, R8=height
   5 DESTROY    RDI=window
 
 CREATE returns a non-negative window handle or a negative GEMDOS error.
+An optional four-byte-aligned CUIS_WINDOW_FRAME supplies unsigned visual
+outsets, content insets, bottom-right control dimensions and an activation
+flag. Its identifier field starts at zero. The kernel copies the allocated
+public identifier into that field before publishing the fully initialized
+hidden window. Failed validation or copyout leaves no new window.
 CONFIGURE and DESTROY return zero or a negative GEMDOS error. Unused slots
 are ignored. The current process must have an open CUIS session; a session
 handle is not repeated in these calls. Window and session handles occupy
@@ -353,11 +363,11 @@ copyout or queue pressure leaves it pending. DISPLAY_LOCK controls drawing.
 Visible-region snapshots and display ownership
 ---------------------------------------------
 Production drawing uses DISPLAY_LOCK for recursive session-owned display
-coordination and WINDOW_REGION for visible rectangles. Libaes applies GEM
+coordination and REGION_INFO for visible rectangles. Libaes applies GEM
 window and workstation clipping policy. There is no separate per-window
 kernel update owner or second clipping ABI.
 
-WINDOW_REGION subtracts higher visible windows from the physical display
+REGION_INFO subtracts higher visible windows from the physical display
 intersection. Rectangles are disjoint and positive; touching edges do not
 occlude. A fully covered or off-screen window has an empty list. Allocation
 or bounded intermediate fragmentation overflow returns ENSMEM with no
@@ -368,7 +378,7 @@ final display release reclaim the associated lists.
 
 Physical display and native VDI integration
 -------------------------------------------
-WINDOW_REGION intersects windows with the current physical display before
+REGION_INFO intersects windows with the current physical display before
 subtracting higher windows. Libaes consumes these rectangles and supplies
 explicit drawing clips. The VDI renderer additionally applies physical and
 signed-coordinate limits and the workstation clip to screen writes.
@@ -376,7 +386,7 @@ signed-coordinate limits and the workstation clip to screen writes.
 CUIS clients require owned DISPLAY_LOCK for checked native screen writes;
 a foreign display owner returns EAGAIN and an unowned client returns
 EACCDN. This is display-wide drawing permission. Window-specific clipping
-belongs to libaes and its WINDOW_REGION iterator. Attribute setters remain
+belongs to libaes and its REGION_INFO iterator. Attribute setters remain
 available without drawing ownership.
 
 Whole-screen reads remain allowed for every app, including screenshot apps:
@@ -432,7 +442,7 @@ if not, or a negative GEMDOS error. Malformed full-width handles return
 EINVAL; absent sessions and unknown/stale/foreign handles return EACCDN.
 No foreign focus handle is exposed.
 
-libaes configures managed activation through WINDOW_POLICY. Showing or
+libaes enables managed activation when creating the window. Showing or
 raising a managed window transfers focus; lowering the focused managed
 window selects the new front window. Unmanaged windows retain their
 existing stacking behavior. Raising an already focused front window is a
@@ -544,8 +554,8 @@ queued legacy motion/cursor notifications and advance a generation checked
 before applying an in-flight native motion callback's result. IRQ fixtures
 cover guarded motion and reject an older callback completion after CUIS input.
 
-Peer messages use the opaque STREAM_WRITE/READ/PEEK services. Message
-readiness uses CUIS_READY_STREAM and a byte minimum in the descriptor
+Peer messages use STREAM_WRITE and reads on the CUIS endpoint descriptor.
+Message readiness uses CUIS_READY_STREAM and a byte minimum in the poll
 request. The queue holds application bytes.
 Native process/scheduler fixtures exchange explicit application packets over
 these active streams; a packet's reply endpoint is payload, not authenticated
@@ -797,8 +807,6 @@ update fail with EACCDN. Ready/zero/poll operations retain their normal behavior
 
 Native CUIS calls use flat registers and scalar lengths/handles/errors:
 
- 26 SESSION_LABEL(handle, bytes, length)   -> E_OK; opaque labels up to 32 bytes
- 27 LABEL_FIND(bytes, length)             -> peer handle
  30 STREAM_WRITE(peer, buffer, length, block) -> exact byte count
  31 STREAM_READ(own, buffer, length, block, optional_sender_id) -> exact count
 
@@ -974,14 +982,11 @@ fields remain unsupported (return 0 without changing outputs). Update locking an
 appl_getinfo capabilities are advertised by these slices.
 
 Application code uses positive short GEM window identifiers, not CUIS handles.
-CUIS_WINDOW_IDENTIFY (function 34) takes the owned native window handle in the
-first scalar argument and returns a positive, globally unique live-window
-identifier or a negative error. Identifiers range from 1 to the global window
-quota (256); zero is reserved. They are stable while the window exists and may
-be reused after destruction, as with ordinary GEM handles. Knowing an identifier
-never confers ownership of its underlying CUIS window. Unused registers are
-ignored; malformed/foreign/stale native handles fail ordinary ownership checks.
-All kernel additions remain under CONF_WITH_CUIS.
+The CUIS_WINDOW_FRAME output from CREATE supplies a positive, globally unique
+live-window identifier. Identifiers range from 1 to the global window quota
+(256). Zero is reserved. The identifier stays stable for the window's lifetime
+and can be reused after destruction. Mutation requires the caller's exact
+opaque window handle and owning endpoint.
 
 Each library tracks up to 64 owned windows and maps the small identifier to the
 full opaque native handle. Registration is required for window lifecycle and
@@ -1080,10 +1085,11 @@ Additional flat CUIS calls (all under CONF_WITH_CUIS):
      clears ownership before freeing windows. An owned legacy snapshot cannot
      be waited upon by its own process. Unused register arguments are ignored.
 
-  36 WINDOW_REGION(native_window, index, x*, y*, width*, height*) -> 1/0/error.
-     Produces indexed visible border/visual-footprint rectangles for owned
-     windows. Validated output elements are LONGs, not a request structure.
-     It also works without a global lock, but stability across calls requires
+  36 REGION_INFO(target, index, rectangle*) returns one rectangle, zero at
+     the end, or a GEMDOS error. Target is an owned native window handle or
+     CUIS_REGION_BACKGROUND for the caller's background. One four-byte-aligned
+     CUIS_RECT carries x, y, width and height in 16 bytes.
+     Enumeration works without a global lock. Stability across calls requires
      the caller to hold DISPLAY_LOCK. Read-only enumeration remains available
      while another app owns an update section and never grants draw permission.
      While the caller owns DISPLAY_LOCK, index zero refreshes a per-window
@@ -1099,11 +1105,9 @@ Additional flat CUIS calls (all under CONF_WITH_CUIS):
      rechecked after output access, which can tear down the process.
      No kernel-side iterator or unowned window metadata is exposed.
 
-  37 WINDOW_OUTSET(native_window, right, bottom) -> E_OK / negative error.
-     Sets generic unsigned 16-bit visual outsets, initially zero. Only the
-     owner may change them; geometry/extent overflow is rejected before
-     mutation. Outsets affect occlusion and VDI region clips, not pointer hit
-     bounds or the stored window geometry. Unused scalar slots are ignored.
+CREATE sets unsigned visual outsets. They affect occlusion and VDI clipping.
+Pointer hit bounds and stored geometry use the original rectangle. CONFIGURE
+checks the new geometry against the established outsets before mutation.
 
 Host tests exercise nesting, contention, IRQ-safe blocking, exit handoff,
 malformed arguments, VDI permission/clip bounds, region allocation/copy errors,
@@ -1163,33 +1167,30 @@ fabricate a user request to perform that same operation.
 
 Native additions, all under CONF_WITH_CUIS:
 
-  38 WINDOW_POLICY(native_window, managed_activation) -> E_OK / error.
-     Canonical 0/1 enables generic coalesced window notices and application-
-     managed activation requests. This is routing policy, not protocol
-     version/feature negotiation. libaes enables it on its own plain windows.
+The CREATE frame flag CUIS_WINDOW_ACTIVATE enables coalesced window notices
+and application-managed activation requests.
 
-  39 NOTICE_PEEK(session, native_window*, identifier*) -> kind / 0 / error.
-     Generic kinds are REDRAW=1 and ACTIVATE=2; activation takes precedence
-     over redraw for the same window. Outputs are LONGs. Peeking never pops.
+  39 NOTICE_PEEK(session, state*) returns the kind, zero if empty, or an error.
+     The aligned CUIS_NOTICE_STATE contains the private window handle, public
+     identifier and sequence in one snapshot. Activation takes precedence over
+     redraw for the same window. Peeking leaves the notice pending.
      Hidden/destroyed windows retain no pending native notices.
 
-  40 NOTICE_PUBLISH(session, native_window, kind, source, length) -> E_OK/error.
+  40 NOTICE_PUBLISH(session, native_window, kind, sequence, source, length)
      Atomically appends 1-32 captured opaque bytes to the caller's own pipe
      and acknowledges the specified owned pending notice. No GEM header or
      format is interpreted in the kernel. Sender metadata remains the current
      AES client ID independently of user-generated payload fields. A full pipe
-     returns EAGAIN without consuming the notice; source-copy/allocation or
-     ownership failure likewise leaves it pending. Source access can fault,
-     so client identity is checked again before publication. Notice flag
-     updates and pipe publication use the same short IRQ exclusion.
+     returns EAGAIN and leaves the notice pending. Withdrawal or a newer
+     notice of the same kind returns E_CHNG so libaes can take a fresh
+     snapshot. Ownership and the notice sequence are checked again after
+     copying the payload. Enqueue and acknowledgement share one IRQ scope.
 
-  41 STACK_QUERY(position, id*, owner_client_id*, below_id*) -> E_OK / error.
-     Position 0 selects the front, 1 the back. Requires a registered caller;
-     all three outputs are validated LONGs, with zero for an empty stack.
-
-  42 WINDOW_INFO(identifier, owner_client_id*, visible*, above_id*, below_id*)
-     -> E_OK / error. Returns registered global window metadata as LONGs.
-     Read-only stack/owner queries remain available during display updates.
+  42 WINDOW_INFO(identifier, state*) -> E_OK or a GEMDOS error.
+     A registered caller can snapshot a live global window's owner, visibility
+     and neighboring window IDs. The four-byte-aligned CUIS_WINDOW_STATE is
+     written as one 16-byte record. Hidden windows have zero neighbors.
+     Read-only window queries remain available during display updates.
 
 READY_NOTICE=4 is a windowless endpoint readiness bit.
 This source is non-consuming and windowless. libaes pumps notices before a
@@ -1931,16 +1932,21 @@ succeed. Fresh mouse acquisition (MOUSE_LOCK mode 2) suspends application
 button history, tracks only new input, and restores that history on release.
 Failed temporary frees stay on the resource allocator's retry list.
 
-CUIS additions (all arguments flat in registers, under CONF_WITH_CUIS):
-- 50 SURFACE_REGISTER(session,height): zero removes, positive reserves a top
-  strip and activates it; returns E_OK or a negative error.
-- 51 SURFACE_STATUS(session,action): action 0 queries OWNED/DIRTY/POINTER bits,
-  action 1 acknowledges pending work, action 2 invalidates an owned surface.
-  Acknowledge does not discard work during modal mouse control.
-- 53 SURFACE_BEGIN(session,height): under the display lock, stages a positive
-  strip height and grants painting without changing ownership or fallback order.
-- 54 SURFACE_END(session,commit): commits with 1 or cancels with 0 under the
-  display lock. Releasing the display lock also cancels an unfinished stage.
+CUIS surface calls use flat registers under CONF_WITH_CUIS.
+
+- 51 SURFACE_STATUS(session,action,success) reports OWNED/DIRTY/POINTER on
+  PEEK. CLAIM moves pending work to the display owner for painting or menu
+  tracking. Modal mouse control leaves the work pending. SETTLE acknowledges
+  successful work or restores the claimed bits alongside any newer events.
+- 53 SURFACE_BEGIN(session,height,0) stages a publication under the display
+  lock and returns a positive ticket. A positive height grants staging paint
+  access. Height zero stages removal. Both preserve the current registration
+  and fallback order until commit.
+- 54 SURFACE_END(session,ticket,commit) commits with 1 or cancels with 0.
+  The caller must own the display and the exact staging ticket. Final display
+  unlock and THREAD or endpoint retirement cancel unfinished staging and work.
+
+DISPLAY_REDRAW marks the caller's menu strip dirty when the damage overlaps it.
 READY_SURFACE is bit 128 in the CUIS descriptor request. READY_DISPLAY is bit 256: it
 reports when a display acquisition can succeed (including an already-owned
 display scope). It does not acquire ownership. Frame notice pumps try the
@@ -2053,27 +2059,19 @@ click on a background window requests WM_TOPPED only. Other buttons, release
 outside, lost input, geometry/visibility/focus changes and mouse grabs cancel
 the gesture. Scrollbar interactions and HOTCLOSE remain unsupported.
 
-CUIS adds three generic scalar operations under CONF_WITH_CUIS:
+CREATE supplies content insets and an optional bottom-right control rectangle
+in CUIS_WINDOW_FRAME. Insets use the range 0..32767. Sums exceeding the extent
+leave content empty. The corner is disabled if either dimension is zero.
+Libaes reserves the expanded SIZER corner, including its bevel and
+low-resolution overlap. WF_WORKXYWH and work-area drawing keep their ordinary
+geometry.
 
-- 55 WINDOW_CONTENT(window,left,top,right,bottom): set nonnegative content
-  insets (0..32767), relative to the border. Defaults are zero. Insets may be
-  configured while hidden; sums exceeding an extent leave content empty.
-  Changing them cancels pending border gestures. The same topology/display
-  ownership rules as WINDOW_CONFIGURE apply.
 - 56 CONTROL_READ(window,out_x,out_y,out_buttons,out_changed): read one trusted
   border-pointer record, returning 1, empty 0, or a negative error. All outputs
   are LONGs, coordinates are screen-relative, and changed uses bit 0 for left and bit 1
   for right button transitions. The caller must own the window. Failed output copies
   do not pop the record. ERANGE cancels tracking after queue overflow or a
   target invalidation; no GEM gadget IDs, trees or messages enter the kernel.
-
-- 57 WINDOW_CORNER(window,width,height): reserve a bottom-right control
-  rectangle independently of content insets (each dimension 0..32767).
-  Either zero disables it; both default to zero. Hidden windows may be
-  configured before sizing. Changes cancel pending gestures and follow the
-  same ownership rules as WINDOW_CONTENT. Libaes reserves the complete
-  expanded SIZER corner, including its bevel and low-resolution overlap;
-  WF_WORKXYWH and work-area drawing remain unchanged.
 
 READY_CONTROL (512) wakes a descriptor wait for these records or cancellation.
 Each window has a bounded 16-record border queue, with adjacent motion records
@@ -2479,6 +2477,29 @@ shared across clients and affects subsequently created windows; existing
 windows retain their own colour arrays. A default pair changes atomically.
 Invalid gadgets and failed repaints do not replace per-window colours. Colour
 getters take the gadget through the first output word, as GEMlib requires.
+
+On native FAT, libaes stores the live defaults in AESET0.DAT and AESET1.DAT
+at the root of the boot drive. AESET.LCK is a zero-length share file.
+Libaes opens it with MiNT deny-write for a snapshot and deny-read/write
+for an update. The descriptor closes on fork, exec or PROCESS exit.
+Readers can still use a validated generation if a writer holds the share.
+The settings path is independent of the application's current directory
+and default drive. It works before the desktop starts and remains separate
+from the desktop's EMUDESK.INF.
+
+Each data file contains an 88-byte versioned palette. Its fields are the
+four ASCII bytes AES1, a big-endian unsigned generation, 19 top and 19 bottom
+big-endian colour words, and a big-endian CRC-32 of the preceding 84 bytes.
+Libaes uses the newest complete generation and updates the alternate file
+while retaining the previous one. Reads validate the complete record before
+exposing any values. The library uses compiled defaults when no valid record
+exists. A short write or reported sync failure triggers cleanup of the
+candidate. On write-protected or unavailable media, or on providers without
+native share support, the volatile palette in V:\ram\AESCLR.DAT keeps
+changes visible for the rest of the boot. Reads retain any accessible saved
+colours beneath that overlay. Libaes verifies close-on-fork and close-on-exec on the lock
+handle before issuing file writes.
+
 WF_NAME/WF_INFO setters retain the caller's local string pointer. Their scalar
 wind_get/mt_wind_get getters return that address as high/low WORDs through the
 first two outputs, which must both be non-NULL. Output adjacency never selects
@@ -2491,24 +2512,18 @@ The buffer is retained until application exit/reinitialization; applications
 must not free it. It is not a kernel address or shared application memory.
 Menus and forms retain their independent exact screen-save storage.
 
-Additional scalar native services, all requiring a registered caller:
+These native services require a registered caller.
 
   60 BACKGROUND(session,action): action 0 withdraws this registration, 1
      installs/reasserts it, 2 reads ownership/damage bits (1/2), 3 acknowledges
      damage, and 4 invalidates. Mutations require display ownership; replacing
      a foreign captured background returns EAGAIN.
-  61 BACKGROUND_REGION(session,index,x,y,width,height): four separate LONG
-     output pointers, result 1 for a rectangle or 0 at end, matching the window
-     snapshot/copyout and failure/lifetime rules.
-  62 DISPLAY_INFO(selector): scalar width (0), height (1), reserved top-strip
-     height (2) or active background owner's process ID (3).
+  62 DISPLAY_INFO(state*) copies one four-byte-aligned CUIS_DISPLAY_STATE.
+     The 32-byte snapshot includes the current width, height, reserved top
+     strip height, active background client ID, front window ID and owner,
+     next window ID and back window ID. Empty window and owner fields are zero.
   63 WINDOWS_RESET(session): resets this caller's windows and coordination
      scopes, acquiring display ownership cooperatively before changing Z-order.
-  64 SETTING(slot,value,other_slot,other_value,mask): bounded generic shared UI
-     preference words. Mask 0 reads the first slot (EFILNF if unset); bits 1/2
-     atomically write the selected slots. Writes require display ownership.
-     The kernel stores 64 uninterpreted UWORD slots; GEM colour interpretation
-     and native fallback defaults remain entirely in libaes.
 
 The host service, adapter and pixel suites cover peer isolation, ownership
 fallback, clipping/menu/shadow bounds, copy/allocation/drawing failures,
@@ -2633,44 +2648,21 @@ size without touching the buffer; other negative lengths are unsupported.
 AES_INQUIRE output 2 advertises this size inquiry. No default-desktop, launch
 or clipboard capability is advertised by this slice.
 
-Transfers nest display ownership around their context operation. Getter data
-is staged privately until the operation and ownership cleanup succeed, so a
-failed query/read/release leaves caller output unchanged. Allocation and
-source-copy failures do not replace shared data; temporary storage is released
-or handed to the existing deferred resource cleanup. An enclosing application
-wind_update scope remains owned by the caller.
+Libaes stores the shell buffer in V:\ram\AESBUF.DAT. An ordinary GEMDOS
+read shares one description for the file length and data. A MiNT deny-share
+open excludes a writer during that operation. A write replaces the specified
+prefix and preserves the remaining bytes. The buffer starts at 4192 logical
+bytes, with zeroes for unwritten data, and can grow to 32767 bytes. Getters
+stage data until the file operation and close succeed. Shell state requires
+normal AES registration and persists until reboot, independently of display
+ownership, the presence of EmuDesk and the boot filesystem.
 
-The generic native primitive is CUIS_CONTEXT (65), with flat registers:
-
-  CONTEXT(session,slot,action,address,length,offset)
-
-Slots 0..3 each hold up to 32767 opaque bytes; libaes uses slot 0 for its shell
-buffer. Action 0 reads a snapshot, 1 writes a range while preserving bytes
-outside it, and 2 returns the stored extent. Read/write return E_OK or a
-negative GEMDOS error. Size returns a nonnegative byte count or a negative
-error and requires address/length/offset all zero. Zero-length transfers are
-no-ops; reads zero-fill unwritten portions of the requested bounded range.
-All calls require the caller's own registered session. Read/write also require
-its display ownership; a size query needs no display grab. These shared slots
-are intentionally accessible to registered GUI clients, not private mailboxes.
-Kernel code never interprets the bytes as GEM structures or pointers.
-
-Read snapshots and write publication use short IRQ exclusion; allocation and
-user copies happen outside that exclusion. A write publishes only after its
-complete source copy and registration/display revalidation, and rejects an
-intervening reentrant update rather than overwriting it with stale data. All
-kernel storage and dispatch remain under CONF_WITH_CUIS, selected by external
-libaes. Persistent values are bounded independently of the number of clients.
-
-Host tests cover maximum extents, zero filling, partial updates, malformed
-calls, allocation/copy failures, peer mutation during a copy and owner exit.
-Library tests check size inquiry, growth, unchanged failed-read outputs and
-nested display cleanup. The isolated GEM client passes a 6000-byte buffer
-between parent and children, checks prefix preservation after normal/_Exit
-termination and validates AES_INQUIRE. Its marker is
-"x32 GEM shared shell buffer: PASS". The boot memory fixture checks that the
-buffer survives the last GUI exit, then explicitly reclaims this intentional
-persistent test state before its ordinary allocator leak comparison.
+Host tests cover maximum extents, zero filling, prefix updates and failed
+reads. The isolated GEM client passes a 6000-byte buffer between parent and
+children, checks prefix preservation after normal/_Exit termination and
+validates AES_INQUIRE. Its marker is "x32 GEM shared shell buffer: PASS".
+The native fixture verifies the files remain after the final GUI session
+closes and deletes its test records for allocator accounting.
 
 Shared default desktop and clipboard paths (#840)
 ------------------------------------------------
@@ -2678,14 +2670,14 @@ Shared default desktop and clipboard paths (#840)
 shel_rdef/shel_wdef and their mt_* forms use the standard GEMlib void
 signatures. They read/write the default application filename (up to 12 bytes
 plus NUL) and its directory (up to 113 bytes plus NUL). Both fields are one
-opaque CUIS context record in slot 1, so a reader sees one complete update.
+record in V:\ram\AESDEF.DAT, so a reader sees one complete update.
 Until configured, both fields are empty; the upcoming shell/desktop launch
 integration supplies the startup default and consumes this state. This slice
 stores the metadata; it does not yet launch the configured application.
 AES_PCGEM reports out4=1 for these functions; its other fields remain zero.
 
 scrp_read/scrp_write and their mt_* forms read/write an opaque clipboard path
-(up to 127 bytes plus NUL) in slot 2. They follow Atari TOS behavior: no path
+(up to 127 bytes plus NUL) in V:\ram\AESSCRP.DAT. They follow Atari TOS behavior: no path
 normalization, directory existence check, file enumeration or file deletion.
 A successful read returns 1 even when the path is empty (the initial state).
 The desktop can configure its clipboard directory at startup. This is not
@@ -2695,15 +2687,13 @@ All calls require normal AES registration. Setters reject NULL or oversized
 strings without changing shared state. Void functions have no error result;
 on a failed read or malformed shared record they leave both caller buffers
 unchanged. scrp_* return 0 on failure. Writes publish complete staged records;
-a transport failure while releasing ownership can follow a committed write.
-Getters validate bounded NUL termination before committing output, and accept
-a valid fixed prefix in a larger context (CUIS storage does not shrink).
-Nested display ownership is preserved. The records persist across application
-and session exit independently of the shell buffer in slot 0. No new kernel
-services or feature-independent kernel changes are needed.
+each file transfer holds the applicable MiNT share mode. Getters validate
+bounded NUL termination before committing output and accept a valid fixed
+prefix in a larger file. The records persist across application and session
+exit independently of the shell buffer.
 
 Host tests cover maximum bounds, shorter replacement, malformed/truncated
-records, transport failures and display nesting. The normal-header GEM test
+records and file operation failures. The normal-header GEM test
 checks both API forms, capability reporting, independent shell/default/scrap
 state and updates surviving normal and abrupt child process exit.
 
@@ -2767,38 +2757,31 @@ AES_SHELL remains unadvertised until its ordinary mode-1/chain semantics are
 implemented. No console, accessory, ARGV, chain/default-shell, shutdown or
 resolution-change support is implied by this slice.
 
-Observed launches bind a PROCESS right and 64-bit PROCESS identity to an
-endpoint receipt before runnable publication. The receipt keeps this right
-through publisher THREAD cancellation. libaes reads the full canonical
-PROCESS snapshot, selects the smallest terminal ordinal, and builds CH_EXIT.
-Normal exit retains its full status word. A crash uses signal << 8.
-For 16-byte GEM message reads, libaes delivers CH_EXIT only when the
-consuming stream read authenticates the exact self-publication. Raw native
-stream transfers remain opaque, and reading CH_EXIT leaves public wait and
-reaping to the launching parent.
+Before loading a child, libaes authorizes the endpoint and reserves stream
+capacity and a vacant process descriptor. Pexecve(101) binds the descriptor
+to the canonical PROCESS before runnable publication. The endpoint holds a
+pin on the description through launcher THREAD cancellation and child reaping.
+libaes reads the earliest completed PROCESS and builds CH_EXIT. Normal exit
+retains its full status word. A crash uses signal << 8. The consuming 16-byte
+GEM stream read authenticates the self-publication. Raw native stream bytes
+remain opaque. The launching parent independently owns public wait and reaping.
 
-CUIS_STREAM_RECEIPT (94) accepts the source endpoint, operation, aligned
-address of a 64-byte CUIS_RECEIPT_RECORD and its size. The record uses native
-byte order and 4-byte alignment. Its operation field and endpoint high words
-are reserved and equal zero. The endpoint low words match their endpoint IDs.
-The layout and operation constants are in include/cuis_receipt.h. QUERY reads a non-consuming snapshot
-of a slot. PREPARE snapshots the immutable bytes. COMMIT appends bytes and
-sender provenance while recording publication in the same critical section.
-ACK and RECLAIM finish cleanup, with RECLAIM gated by retirement of the exact
-PROCESS right and transient observation leases. A sibling can recover any
-step, and a stale generation cannot publish after slot reuse.
+CUIS_STREAM_RECEIPT (94) uses the source endpoint and an operation.
+RESERVE_FD takes observe and console policy bits and returns the vacant fd.
+FINISH_LAUNCH closes the original descriptor alias, leaving a successful
+observation pinned by the endpoint. Thread cleanup performs the same finish
+for a launcher that cannot return to userspace. NEXT_COMPLETION snapshots the
+earliest canonical completion into a 48-byte CUIS_PROCESS_RECEIPT with native
+byte order and four-byte alignment. PUBLISH_COMPLETION checks the exact slot
+and generation against the earliest completion, appends the libaes bytes and
+sender provenance, and consumes the receipt in one critical section. A stale
+generation, rejected copy or full stream leaves publication retryable. The
+record and operations are defined in include/cuis_process_receipt.h.
 
-Session retirement closes the session's rights while the PROCESS is live.
-PROCESS teardown uses its own right finalizer. Public PROCESS completion
-remains independently available to Pwaitpid and survives GUI cleanup.
-For CUIS_READY_CHILD with a zero PROCESS right count, CUIS_FD_ARM imports
-operation-local canonical observer leases from the endpoint's BOUND and
-PREPARED receipts. It also wakes for a new binding, pending
-publication cleanup or a closed right found during import. While an implicit
-wait holds a receipt import fence, a PROCESS CLOSE by its owner wakes the
-wait to release the fence and rescan receipts. An unrelated right closed by
-the same PROCESS may cause a rescan. Explicit wait arrays keep their
-independent leases and continue to wait for completion or abandonment.
+CUIS_READY_CHILD reports terminal descriptions pinned by the endpoint. It
+also has a diagnostic explicit-observer path for native wait tests. Endpoint
+retirement releases pinned descriptions. PROCESS completion still remains
+independently available to Pwaitpid.
 
 CUIS_READY_CHILD is an endpoint readiness source alongside
 stream/notice/input/timer readiness. It wakes MU_MESAG immediately, including
@@ -2848,14 +2831,11 @@ options and SHW_SINGLE remain unsupported. AES_SHELL remains unadvertised
 until the complete launch/default-shell semantics are in place. Existing
 ordinary AES4 launches and SHW_PARALLEL keep their behavior.
 
-libaes implements SHW_CHAIN with Ssystem(S_PROCEXEC) and
-PROCESS_EXEC_DEFER. The caller must run in a managed native group.
-The generic loader prepares the private image, inherited resources and
-optional working directory before the scheduler replaces the previous
-successor. The operation closes its temporary PROCESS-owned right before
-return and supplies no observer or PID to the library. E_OK maps to the
-standard successful GEM result. PROCESS_EXEC_CANCEL_DEFERRED cancels only
-the caller's pending successor and is idempotent.
+libaes implements SHW_CHAIN with Pexecve(300). The caller must run in a
+managed native group. The generic loader prepares the private image,
+inherited resources and optional working directory before the scheduler
+replaces the previous successor. E_OK maps to the standard successful GEM
+result. Pexecve(301) cancels the caller's pending successor and is idempotent.
 
 The native scheduler owns at most one dormant successor per requesting
 process. It uses an ordinary bounded task slot/kernel stack; preparation
@@ -2954,16 +2934,14 @@ registration and delivers the existing single full-word-status CH_EXIT on
 normal/fault exit. Tails still use the ordinary 0..126-byte convention; ARGV,
 accessory and mode-1 text execution are not implied.
 
-CUIS_LAUNCH_ATTACH (93) takes the default endpoint and five scalar arguments.
-The second argument
-selects an optional console lease (bit 0) and/or an observation receipt
-(bit 1). A second console, foreign
-drawing ownership or modal mouse/keyboard capture rejects a console launch
-with EAGAIN and leaves no child reservation. The launcher's own update
-nesting remains balanced. CUIS calls the same PROCESS prepare used by
-S_PROCEXEC, revalidates the endpoint, installs requested resources and
-commits the prepared PROCESS. The commit makes the child runnable. Failed
-prepare releases tentative resources without entering text mode.
+libaes reserves a console lease on the same generic process description used
+for `Pexecve(101)`. A second console, foreign drawing ownership or modal
+mouse/keyboard capture rejects the reservation with EAGAIN. The launcher's
+own update nesting remains balanced. The process descriptor binds at launch
+publication and CUIS enters text mode at the child's first dispatch before
+executing user code. A failed load releases the vacant descriptor and its
+lease without entering text mode. This GUI lease remains transitional pending
+terminal association and device redirection work.
 
 The full-screen lease belongs to the child process, independently of the
 launcher's session and of the child's optional AES registration. Native VDI
@@ -3017,11 +2995,12 @@ SHW_CHAIN. Native libaes exports the mt_* symbols and GEMlib provides
 shel_writeve and shel_readve. Build with the matching pTOS SDK, libaes and
 kernel. Systems without the launch snapshot return 0 from mt_shel_readve.
 
-The PROCESS request copies bounded 32-bit vectors before loading the child.
-The native attach operation binds the console and completion receipt before
-publishing a runnable child. Deferred replacement keeps the prepared image
-independent of the caller's later argument, environment or CWD changes.
-The same transaction owns failure and retirement for both shell APIs.
+Pexecve copies bounded 32-bit vectors before loading the child. Libaes
+reserves console authority and endpoint notification storage before an
+observed launch. The generic descriptor binds at runnable admission.
+Deferred replacement keeps the prepared image independent of the caller's
+later argument, environment or CWD changes. Both shell APIs use the same
+failure and retirement contract.
 
 Resident accessories and Desk registration (#863)
 ------------------------------------------------
@@ -3030,8 +3009,8 @@ initial drive after installing its own menu bar. It requests the accessory
 role with SWM_LAUNCHACC, preserves the parent's DTA and honours the boot
 skip flag. It starts accessories once per desktop session. These
 are native x32 ELF programs linked with libaes and the shared runtime, not
-legacy kernel-AES accessory images. The shell includes PROCESS_EXEC_ACCESSORY
-in the ELF launch request. The pt/libc elfcrt0.o reads AT_PTOS_ENTRY_TYPE in
+legacy kernel-AES accessory images. The shell includes PEXECVE_ACCESSORY
+in the typed ELF launch record. The pt/libc elfcrt0.o reads AT_PTOS_ENTRY_TYPE in
 its preinitializer and sets _app before application initialization.
 Link elfcrt0.o first for both application and accessory entry.
 libaes derives APP_ACCESSORY from the same launch role when registering
@@ -3060,18 +3039,20 @@ earlier messages before retrying the pending write, just as for MN_SELECTED.
 A vanished recipient is discarded without selecting a replacement process
 that subsequently occupies the same menu slot. APR_NOWAIT flushes do not block.
 
-Three new flat native calls publish opaque session-owned data, not GEM trees
-or messages. All are under CONF_WITH_CUIS, including trap dispatch:
-  CUIS_ENTRY_PUBLISH (72): session, slot, zero, data, byte count -> slot
-  CUIS_ENTRY_OWNER   (73): session, slot -> owner's session handle
-  CUIS_ENTRY_READ    (74): session, slot, expected owner, data, capacity -> bytes
-The bounded directory has 64 slots of at most 128 bytes. libaes uses slots
-0..5 and includes its terminating NUL; other native slots remain available.
-Publishing an occupied slot returns EAGAIN; reading an owner that changed
-since lookup returns EAGAIN; an empty slot returns EFILNF. Short read buffers
-return ERANGE. Data passes through kernel stack snapshots around user copies,
-with ownership rechecked after copying publication input. Session teardown
-removes every entry before freeing its owner. No GUI server is introduced.
+These two native calls manage opaque session-owned entries.
+
+  CUIS_ENTRY_PUBLISH (72) takes session, exclusive slot limit, zero, data
+     and byte count. It publishes into the first free slot below the limit
+     and returns its index or a GEMDOS error.
+  CUIS_ENTRY_INFO (74) takes session, slot, zero, state address and zero.
+     It copies one aligned 136-byte CUIS_ENTRY_STATE and returns E_OK.
+
+The directory has 64 slots of up to 128 bytes. Libaes uses slots 0..5 with
+NUL-terminated labels. A full permitted slot range returns EAGAIN. Reading
+an empty slot returns EFILNF. The read record pairs the exact owning
+endpoint with the complete byte sequence captured under the input lock.
+Libaes uses that endpoint when it later sends AC_OPEN. Publication input is
+copied before ownership is rechecked. Session teardown removes its entries.
 Opaque entries that are empty or lack one nonempty NUL-terminated label are
 ignored when building GEM menus, including embedded-NUL payloads. Genuine
 directory read failures still propagate; unrelated binary entries cannot
@@ -3114,38 +3095,39 @@ These modes fail without reading or writing the mode-specific output pointer.
 AES_PROCESS advertises appl_search. AES_MESSAGE advertises AP_TERM and CH_EXIT;
 AES_SHELL and the combined shutdown/resolution capability remain unadvertised.
 
-Native metadata calls use flat arguments after the CUIS opcode:
+Native metadata calls use flat arguments after the CUIS opcode.
 
-  75 PEER_NEXT: session, after -> next live handle; -1 starts, EFILNF ends
-  76 PEER_QUERY: session, peer, field, address, capacity -> scalar or byte count
-  77 SESSION_TAG: session, opaque nonnegative 31-bit tag -> E_OK
-  78 PEER_RAISE: session, peer -> E_OK
+  26 ENDPOINT_PUBLISH(session, metadata*) updates selected fields and returns E_OK.
+  76 PEER_QUERY(session, key, lookup, state*, label length) returns E_OK or error.
+  78 PEER_RAISE(session, peer) returns E_OK after activation.
 
-PEER_QUERY LABEL copies up to 32 opaque bytes without adding a terminator;
-TAG returns the tag, STATE returns HAS_SURFACE/HAS_BACKGROUND flags. BACKGROUND
-and ACTIVE return those peers' handles and require peer/address/capacity zero.
-IDENTITY (field 5) copies exactly 16 bytes of CUIS_PEER_IDENTITY_DATA:
-client_id, process_low, process_high, reserved=0. The positive short client ID
-belongs to the GUI endpoint; the non-recycled PROCESS number is generic KPROC
-identity, not a PID/TID or pointer. The client retains KPROC identity until
-final reclamation, without extending live PD/resources. This reference also
-reserves its PROCESS PID, so retirement must release it promptly after the
-last operation lease ends. The descriptor is
-snapshotted under the GUI lock before copyout, so no peer pointer survives
-user access. Several client descriptors may share one PROCESS number.
-HANDLE (field 6) takes a positive short AES ID in peer and returns its live
-opaque endpoint in one bounded scan. Address/capacity must be zero. This is
-routing lookup, not ownership acquisition or PID conversion; normal appl_write
-and APC_TOP need one query, without enumerating every endpoint.
-Wrong descriptor size is EINVAL; stale endpoint is EFILNF; failed copyout is
-EIMBA with no consumption. Private slots 28 and 29 are retired (EINVFN).
-The existing caller binding is not a promise of one client per PID; future
-THREAD/client bindings remain #896/#915 work.
-LABEL requires enough buffer space. The library publishes eight-byte labels
-and stores its GEM type and NM_APTERM consent in the opaque tag. Native code
-does not interpret the tag or impose GEM naming/type policy. Raising rejects
-conflicting grabs, pointer captures, console ownership and foreign rendering
-locks rather than breaking a live GUI interaction.
+ENDPOINT_PUBLISH copies CUIS_ENDPOINT_METADATA before rechecking endpoint
+ownership. CUIS_META_LABEL selects a byte count and up to 32 opaque label
+bytes. CUIS_META_TAG selects the opaque nonnegative 31-bit tag. Unselected
+fields retain their values. Libaes owns GEM label and tag interpretation.
+
+PEER_QUERY returns one 60-byte CUIS_PEER_STATE at a four-byte aligned address.
+An owning endpoint can look up an opaque handle (lookup 0), positive short
+client ID (1), the current background endpoint (2), the active endpoint
+(3), the oldest matching opaque label (4), or the first live endpoint
+strictly after a handle (5). Background and active lookups use key zero.
+Label lookup uses a pointer as its key and takes a byte count from 1 through
+32. Other lookups take a zero byte count. A cursor of -1 starts enumeration.
+The record includes the live
+endpoint, client ID, owning PROCESS number in two 32-bit words, opaque tag,
+surface/background state, byte count and up to 32 label bytes. Label bytes are
+zero-padded. The background-front bit reports whether the returned endpoint
+owned the background in the same snapshot.
+
+Several client IDs may share one PROCESS number. The kernel captures the
+record under the GUI lock and releases the lock before checked copyout.
+Stale endpoints return EFILNF and failed copyout returns EIMBA. Discovery
+works while another client owns the display. Lookup confers no ownership
+and does not retain a peer. Slots 28 and 29 remain unavailable.
+
+The library publishes eight-byte labels and stores GEM type and NM_APTERM
+consent in the opaque tag. Raising rejects conflicting grabs, pointer
+captures, console ownership and foreign rendering locks.
 
 
 Shutdown lifecycle (#865)
@@ -3202,7 +3184,7 @@ Registration and packet delivery use two native transport calls.
     Endpoint retirement releases its barrier automatically.
   CUIS_STREAM_BATCH (96)
     (session, command, a, b, c, d). The high 32 bits of command select an
-    operation. The low 32 bits carry the generation, or the QUERY field.
+    operation. The low 32 bits carry the generation and are zero for QUERY.
     STAGE (peer, address, bytes, wait_for_retirement) snapshots an opaque
       request for an endpoint captured by the barrier.
     SEAL (result_bytes, reply_publish_bytes, 0, 0) validates that all
@@ -3210,7 +3192,11 @@ Registration and packet delivery use two native transport calls.
       available. A nonzero reply_publish_bytes declares the required owner
       publication size for a refusal. Zero uses the opaque reply's size
       for readiness.
-    QUERY (0, 0, 0, 0) returns ID, WORK, owner STATE or read provenance.
+    QUERY (status, 0, 0, 0) copies an aligned 32-byte CUIS_BATCH_STATUS.
+      The batch token, actionable work, owner phase, and last request and
+      result provenance come from the same observation. A zero token says
+      there is no active batch. Request and result byte counts are zero when
+      the corresponding read has no provenance.
     READ (address, capacity, 0, 0) reads a staged request or opaque reply.
     PUBLISH (address, bytes, release_barrier, expected_work) appends bytes
       in stream order. A receiver publishes its staged request with zero
@@ -3262,12 +3248,19 @@ accounting and existing message/event/window regressions.
 Lifecycle delivery ordering and polls
 ------------------------------------
 
-CUIS_STREAM_PEEK (88) accepts STREAM_READ arguments with block 0 or 1. It
-copies bytes and provides sender and cohort metadata without consuming data
-or acknowledging the request. It validates the entire user destination just
-as READ does. CUIS_STREAM_PENDING (89) takes
-only the owned session, with other arguments zero, and returns the byte count.
-These remain opaque native stream operations; the kernel decodes no GEM data.
+Fcntl(fd, &request, CUIS_FD_STREAM) operates on the process-private CUIS
+endpoint descriptor. CUIS_STREAM_REQUEST supplies the endpoint token plus
+one, the exact byte count and two user output addresses. CUIS_STREAM_STATE
+reports the head token, total queued bytes before the read, the first byte's
+sender and any authenticated receipt or lifecycle batch provenance for the
+requested range. A zero-length query reports only the head and queue depth.
+CUIS_STREAM_SNAPSHOT leaves the bytes queued. A nonzero expected_head
+requires the exact previously observed head. Appends leave its token intact
+and a dequeue changes it. An insufficient byte count or changed head returns
+EAGAIN. Both outputs are validated before consumption. Inspecting the head
+does not change the recorded provenance of the last successful read.
+Fpoll_time64 uses the usual CUIS_READY_STREAM interest and minimum byte count
+for waiting. libaes handles GEM message policy in user space.
 
 libaes flushes pending window notices before appending a lifecycle request.
 At the first AC_CLOSE it resets the accessory immediately before delivery and
@@ -3375,11 +3368,11 @@ and inherited directory references; a previous deferred successor survives.
 Console failure also releases its tentative lease and child observation.
 
 The native launch inputs stay independent of GEM flags and SHELW layout.
-Unobserved graphical SW_DEFDIR uses PROCESS_EXEC_START. Observed launches
-and console launches use CUIS_LAUNCH_ATTACH for the pre-publication
-attachments. A nonzero directory address needs a nonempty terminated path.
-The shared PROCESS request copier snapshots the path before loader I/O.
-Deferred directory selection uses the directory field of PROCESS_EXEC_DEFER.
+Pexecve(101) carries the same typed launch inputs for graphical and console
+children. Observed and console launches reserve an optional process
+description first. A supplied directory must be a nonempty terminated path.
+The generic loader snapshots the path before loader I/O. Pexecve(300) uses
+the same directory field for deferred successors.
 
 Host regressions exercise flag isolation, absolute/drive-relative directory
 resolution, caller drive/path isolation, directory-reference replacement,
@@ -3513,8 +3506,8 @@ copy contract. Future preemption needs mapping/operation lifetime synchronizatio
 
 WRITE's sender argument is zero for the default source, or source endpoint
 handle + 1 for an explicit source. This is an owned endpoint selector, never a
-PID, PROCESS number, AES ID or user-supplied authenticated sender. READ/PEEK keep
-that argument's existing output-pointer meaning. libaes passes its source
+PID, PROCESS number, AES ID or user-supplied authenticated sender. The native
+STREAM_READ call uses that argument as an output pointer. libaes passes its source
 endpoint explicitly. appl_write preserves every caller payload byte, including
 16-byte application protocols. In-tree GEM message producers use AES client IDs
 in sender fields; payload fields are never authentication. The kernel's sender

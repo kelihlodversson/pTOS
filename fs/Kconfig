@@ -25,6 +25,24 @@ config CONF_WITH_XFS_BIO
 	  storage is allocated on demand. A mounted device owns its physical
 	  partition until its dirty data and resident references are released.
 
+config CONF_WITH_VOLUMEFS
+	bool "Volume directory on V:"
+	depends on CONF_WITH_XFS
+	default y if CONF_WITH_USER_ASPACE
+	help
+	  Show the roots of other drives on V: under their volume labels.
+	  Mount FAT partitions that have no available drive letter here as
+	  well. Unlabelled volumes use their drive letter or PARTnnn alias.
+
+config CONF_WITH_RAMFS
+	bool "Volatile GEMDOS filesystem (V:\\ram)"
+	depends on CONF_WITH_XFS && CONF_WITH_USER_ASPACE
+	select CONF_WITH_VOLUMEFS
+	help
+	  Provide in-memory directories and regular files under V:\ram.
+	  Files are discarded at reboot and need no writable disk. Includes
+	  MiNT share modes and Fcntl truncation for native processes.
+
 config CONF_WITH_XFS_TEST
 	bool "Pluggable filesystem self-test driver"
 	depends on CONF_WITH_XFS

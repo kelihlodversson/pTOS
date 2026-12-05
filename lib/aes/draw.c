@@ -673,7 +673,6 @@ WORD aes_form_animation(WORD kind, const GRECT *small, const GRECT *large, AESGL
     result = render(&dummy,0,0,0,0,32767,32767,global,FALSE,0,0,NULL,0,animate_form,&a);
     if (!result && session >= 0) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,0,0,32767,32767,0);
-        (void)cuis_call6(CUIS_SURFACE_STATUS,session,2,0,0,0,0);
     }
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) result = 0;
     return result;
@@ -896,9 +895,6 @@ BOOL aes_graphics_track(AES_TRACK *t)
     }
     if (!ok) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,0,0,32767,32767,0);
-        /* Whole-screen XOR outlines can also touch our registered menu bar;
-         * window damage alone does not schedule that surface's repaint. */
-        (void)cuis_call6(CUIS_SURFACE_STATUS,session,2,0,0,0,0);
     }
     if (mouse && cuis_call6(CUIS_MOUSE_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;

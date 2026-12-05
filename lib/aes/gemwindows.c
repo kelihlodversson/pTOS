@@ -14,7 +14,7 @@
 #include "resource_context.h"
 #include "desktop.h"
 #include "graphics.h"
-#include "frame_colours.h"
+#include "window_settings.h"
 #include "string.h"
 
 static __inline__ AES_WINDOW_STATE *window_state(AESGLOBAL *global)
@@ -205,40 +205,36 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
     LONG native, identifier;
     WORD wbox = 1, hbox = 1, width = 640, height = 400;
     WM_FRAME_INSETS insets;
-    WORD top[NUM_ELEM], bottom[NUM_ELEM];
-    LONG value;
+    CUIS_WINDOW_FRAME frame = {0};
+    AES_WINDOW_COLOURS colours;
     if (((UWORD)kind & ~(NAME|INFO|CLOSER|FULLER|MOVER|SIZER|ARROW_GADGETS|VSLIDE|HSLIDE)) || aes_application_session(global) < 0) return -1;
     retained = window_state(global);
     for (i = 0; i < GEM_WINDOW_LIMIT && retained->entries[i].id; i++) ;
     if (i == GEM_WINDOW_LIMIT) return -1;
     if ((kind && !aes_frame_metrics(&wbox,&hbox,&width,&height,global)) ||
         !wm_frame_insets(kind,wbox,hbox,TRUE,width,height,&insets)) return -1;
-    for (i = 0; i < NUM_ELEM; i++) {
-        value = cuis_call6(CUIS_SETTING,i,0,0,0,0,0);
-        if (value != EFILNF && (value < 0 || value > 65535)) return -1;
-        top[i] = value == EFILNF ? aes_top_colours[i] : (WORD)value;
-        value = cuis_call6(CUIS_SETTING,NUM_ELEM+i,0,0,0,0,0);
-        if (value != EFILNF && (value < 0 || value > 65535)) return -1;
-        bottom[i] = value == EFILNF ? aes_bottom_colours[i] : (WORD)value;
-    }
+    if (aes_window_defaults_load(&colours) != E_OK) return -1;
     for (i = 0; i < GEM_WINDOW_LIMIT && retained->entries[i].id; i++) ;
     /* GEM starts closed with zero current/previous geometry. CUIS requires
      * positive extents even for hidden metadata, so use an invisible placeholder. */
-    native = cuis_call6(CUIS_WINDOW_CREATE, 0, 0, 1, 1, 0, 0);
+    frame.outset_right = frame.outset_bottom = 2;
+    frame.content_left = insets.left; frame.content_top = insets.top;
+    frame.content_right = insets.right; frame.content_bottom = insets.bottom;
+    if (kind & SIZER) {
+        frame.corner_width = wbox+2*ADJ3DSTD;
+        frame.corner_height = hbox+2*ADJ3DSTD;
+    }
+    frame.flags = CUIS_WINDOW_ACTIVATE;
+    native = cuis_call6(CUIS_WINDOW_CREATE, 0, 0, 1, 1, (uintptr_t)&frame, 0);
     if (native < 0) return -1;
-    identifier = cuis_call6(CUIS_WINDOW_IDENTIFY, native, 0, 0, 0, 0, 0);
-    if (identifier <= 0 || identifier > 32767 ||
-        cuis_call6(CUIS_WINDOW_OUTSET, native, 2, 2, 0, 0, 0) != E_OK ||
-        cuis_call6(CUIS_WINDOW_POLICY, native, 1, 0, 0, 0, 0) != E_OK ||
-        cuis_call6(CUIS_WINDOW_CONTENT,native,insets.left,insets.top,insets.right,insets.bottom,0) != E_OK ||
-        cuis_call6(CUIS_WINDOW_CORNER,native,(kind & SIZER) ? wbox+2*ADJ3DSTD : 0,
-                   (kind & SIZER) ? hbox+2*ADJ3DSTD : 0,0,0,0) != E_OK) {
+    identifier = frame.identifier;
+    if (identifier <= 0 || identifier > 32767) {
         (void)cuis_call6(CUIS_WINDOW_DESTROY, native, 0, 0, 0, 0, 0);
         return -1;
     }
     window = &retained->entries[i];
-    memcpy(window->top_colours,top,sizeof(top));
-    memcpy(window->bottom_colours,bottom,sizeof(bottom));
+    memcpy(window->top_colours,colours.top,sizeof(colours.top));
+    memcpy(window->bottom_colours,colours.bottom,sizeof(colours.bottom));
     window->native = native;
     window->kind = kind; window->name = window->info = "";
     window->hslide = window->vslide = 0; window->hslsiz = window->vslsiz = -1;
@@ -323,9 +319,7 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
     if (first) {
         /* Copy the complete CUIS snapshot before frame painting can replace it. */
         for (index = 0; ; index++) {
-            result = cuis_call6(CUIS_WINDOW_REGION,window->native,index,
-                (uintptr_t)&state[0],(uintptr_t)&state[1],
-                (uintptr_t)&state[2],(uintptr_t)&state[3]);
+            result = cuis_call6(CUIS_REGION_INFO,window->native,index,(uintptr_t)state,0,0,0);
             if (result < 0) { discard_regions(&snapshot); return 0; }
             if (!result) break;
             item = aes_temporary_alloc(sizeof(*item),global);
@@ -365,15 +359,15 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
     }
 }
 
-static LONG publish_notice(struct gem_window *window, LONG session, LONG kind,
+static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, UQUAD sequence,
                             short message[8], AESGLOBAL *global)
 {
     AES_WINDOW_STATE *retained = window_state(global);
     WM_FRAME_STATE state;
     LONG result;
     BOOL frame = kind == CUIS_NOTICE_REDRAW && window->kind && window->open;
-    if (!frame) return cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,
-                                 (uintptr_t)message,sizeof(short)*8,0);
+    if (!frame) return cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,
+                                 (uintptr_t)message,sizeof(short)*8);
     result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,0,0,0,0);
     if (result == EAGAIN) { retained->frame_display_blocked = TRUE; return result; }
     if (result != E_OK) return result;
@@ -382,7 +376,7 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind,
     }
     /* Acknowledge before painting. Focus/damage arriving during the draw
      * remains pending for the next pass instead of being cleared afterward. */
-    result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,(uintptr_t)message,sizeof(short)*8,0);
+    result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,(uintptr_t)message,sizeof(short)*8);
     if ((result >= 0 || result == EAGAIN) && !aes_frame_paint_control(window->native,&state,window->control,window->control_selected,global)) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)window->current.g_x,
                         (QUAD)window->current.g_y,window->current.g_w+2,window->current.g_h+2,0);
@@ -611,7 +605,8 @@ done:
 static LONG window_messages(LONG session, AESGLOBAL *global, BOOL polling)
 {
     AES_WINDOW_STATE *retained = window_state(global);
-    LONG native, identifier, kind, result;
+    CUIS_NOTICE_STATE notice;
+    LONG kind, result;
     short message[8], i, j;
     struct gem_window *window;
     GRECT work;
@@ -624,10 +619,10 @@ static LONG window_messages(LONG session, AESGLOBAL *global, BOOL polling)
     if (result < 0) return result;
     /* Bound pumping even if input continuously invalidates the display. */
     for (i = 0; i < 2 * GEM_WINDOW_LIMIT; i++) {
-        kind = cuis_call6(CUIS_NOTICE_PEEK, session, (uintptr_t)&native, (uintptr_t)&identifier, 0, 0, 0);
+        kind = cuis_call6(CUIS_NOTICE_PEEK,session,(uintptr_t)&notice,0,0,0,0);
         if (kind <= 0) return kind;
         for (j = 0; j < GEM_WINDOW_LIMIT; j++)
-            if (retained->entries[j].id == identifier && retained->entries[j].native == native) break;
+            if (retained->entries[j].id == (LONG)notice.identifier && retained->entries[j].native == (LONG)notice.window) break;
         if (j == GEM_WINDOW_LIMIT) return EACCDN;
         window = &retained->entries[j];
         for (j = 0; j < 8; j++) message[j] = 0;
@@ -642,7 +637,8 @@ static LONG window_messages(LONG session, AESGLOBAL *global, BOOL polling)
             message[7] = work.g_h > 0 ? work.g_h : 0;
         } else if (kind == CUIS_NOTICE_ACTIVATE) message[0] = WM_TOPPED;
         else return EINVFN;
-        result = publish_notice(window,session,kind,message,global);
+        result = publish_notice(window,session,kind,notice.sequence,message,global);
+        if (result == E_CHNG) continue;
         /* A full pipe already has enough data to satisfy every legal read.
          * Leave the notice pending and let the caller free pipe capacity. */
         if (result == EAGAIN) { retained->frame_notice_blocked = TRUE; return E_OK; }
@@ -679,30 +675,29 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
 {
     struct gem_window *window;
     GRECT r;
-    LONG values[4] = { 0, 0, 0, 0 }, result;
+    LONG values[4] = {0, 0, 0, 0};
     short i;
     if (field == WF_TOP || field == WF_BOTTOM || field == WF_OWNER) {
         if (aes_application_session(global) < 0) return 0;
-        if (field == WF_OWNER && id == 0) {
-            values[0] = cuis_call6(CUIS_DISPLAY_INFO,3,0,0,0,0,0);
-            if (values[0] < 0 || values[0] > 32767) return 0;
-            r.g_x = values[0]; r.g_y = 1; r.g_h = 0;
-            result = cuis_call6(CUIS_STACK_QUERY,1,(uintptr_t)&values[0],
-                                (uintptr_t)&values[1],(uintptr_t)&values[2],0,0);
-            if (result != E_OK || values[0] < 0 || values[0] > 32767) return 0;
-            r.g_w = values[0];
-            output(&r,a,b,c,d); return 1;
+        if (field == WF_OWNER && id) {
+            CUIS_WINDOW_STATE state;
+            if (cuis_call6(CUIS_WINDOW_INFO,id,(uintptr_t)&state,0,0,0,0) != E_OK ||
+                state.visible < 0 || state.visible > 1) return 0;
+            values[0] = state.owner; values[1] = state.visible;
+            values[2] = state.above; values[3] = state.below;
+        } else {
+            CUIS_DISPLAY_STATE state;
+            if (cuis_call6(CUIS_DISPLAY_INFO,(uintptr_t)&state,0,0,0,0,0) != E_OK) return 0;
+            if (field == WF_OWNER) {
+                if (!state.width || !state.height) return 0;
+                values[0] = state.background; values[1] = 1; values[2] = state.last_window;
+            } else if (field == WF_TOP) {
+                values[0] = state.first_window; values[1] = state.first_owner; values[2] = state.next_window;
+            } else {
+                values[0] = state.last_window;
+            }
         }
-        if (field == WF_OWNER)
-            result = cuis_call6(CUIS_WINDOW_INFO, id, (uintptr_t)&values[0], (uintptr_t)&values[1],
-                                (uintptr_t)&values[2], (uintptr_t)&values[3], 0);
-        else
-            result = cuis_call6(CUIS_STACK_QUERY, field == WF_BOTTOM, (uintptr_t)&values[0],
-                                (uintptr_t)&values[1], (uintptr_t)&values[2], 0, 0);
-        if (result != E_OK) return 0;
         for (i = 0; i < 4; i++) if (values[i] < 0 || values[i] > 32767) return 0;
-        if (field == WF_OWNER && values[1] > 1) return 0;
-        if (field == WF_BOTTOM) values[1] = values[2] = 0;
         r.g_x = (short)values[0]; r.g_y = (short)values[1];
         r.g_w = (short)values[2]; r.g_h = (short)values[3];
         output(&r, a, b, c, d); return 1;
@@ -727,22 +722,21 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
         output(&r,a,b,c,d); return 1;
     }
     if (field == WF_COLOR || field == WF_DCOLOR) {
-        LONG top, bottom;
+        WORD top, bottom;
         WORD gadget;
         if (!a || *a < 0 || *a >= NUM_ELEM) return 0;
         gadget = *a;
         if (field == WF_COLOR) {
             window = lookup(id,global);
             if (!window) return 0;
-            top = (UWORD)window->top_colours[gadget]; bottom = (UWORD)window->bottom_colours[gadget];
+            top = window->top_colours[gadget]; bottom = window->bottom_colours[gadget];
         } else {
+            AES_WINDOW_COLOURS colours;
+            LONG result;
             if (!mt_wind_update(BEG_UPDATE,global)) return 0;
-            top = cuis_call6(CUIS_SETTING,gadget,0,0,0,0,0);
-            bottom = cuis_call6(CUIS_SETTING,NUM_ELEM+gadget,0,0,0,0,0);
-            if (!mt_wind_update(END_UPDATE,global)) return 0;
-            if (top == EFILNF) top = (UWORD)aes_top_colours[gadget];
-            if (bottom == EFILNF) bottom = (UWORD)aes_bottom_colours[gadget];
-            if (top < 0 || top > 65535 || bottom < 0 || bottom > 65535) return 0;
+            result = aes_window_defaults_load(&colours);
+            if (!mt_wind_update(END_UPDATE,global) || result != E_OK) return 0;
+            top = colours.top[gadget]; bottom = colours.bottom[gadget];
         }
         r.g_x = gadget; r.g_y = (WORD)top; r.g_w = (WORD)bottom; r.g_h = 0x0f0f;
         output(&r,a,b,c,d); return 1;
@@ -823,8 +817,7 @@ static short local_wind_set(short id, short field, short a, short b, short c, sh
     if (field == WF_DCOLOR) {
         if (a < 0 || a >= NUM_ELEM) return 0;
         if (b == -1 && c == -1) return 1;
-        return cuis_call6(CUIS_SETTING,a,(UWORD)b,NUM_ELEM+a,(UWORD)c,
-                          (b != -1 ? 1 : 0) | (c != -1 ? 2 : 0),0) == E_OK;
+        return aes_window_defaults_set(a,b,c) == E_OK;
     }
     if (!window) return 0;
     if (field == WF_COLOR) {
@@ -964,18 +957,19 @@ short mt_wind_set_str(short id, short field, const char *text, AESGLOBAL *global
 }
 
 
-LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token)
+LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD head)
 {
+    CUIS_BATCH_STATUS batch;
     LONG session = aes_application_session(global), result;
     if (session < 0) return session;
     if (polling || token > 0) {
         result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,!polling,0,0,0);
         if (result != E_OK) return result;
     }
-    if (token > 0 && aes_batch_call(CUIS_BATCH_QUERY,session,CUIS_BATCH_ID,0,0,0,0) != token) {
+    if (token > 0 && (aes_batch_status(session,&batch) != E_OK || batch.token != (ULONG)token)) {
         (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0); return EACCDN;
     }
-    result = cuis_call6(CUIS_WINDOWS_RESET,session,0,0,0,0,0);
+    result = cuis_call6(CUIS_WINDOWS_RESET,session,head,0,0,0,0);
     if (result != E_OK) {
         if (polling || token > 0) (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0);
         return result;
@@ -985,7 +979,7 @@ LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token)
 }
 short mt_wind_new(AESGLOBAL *global)
 {
-    return aes_windows_reset_policy(global,FALSE,0) == E_OK;
+    return aes_windows_reset_policy(global,FALSE,0,0) == E_OK;
 }
 
 short mt_wind_set_ptr_int(short id, short field, void *pointer, short value, AESGLOBAL *global)

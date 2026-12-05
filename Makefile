@@ -973,6 +973,7 @@ ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 obj/x32/x32probe.elf: tests/pclone/irq_registers.S tests/x32_probe/receipt_fault.c tests/x32_probe/clone_threads.c tests/x32_probe/clone_registers.S tests/x32_probe/clone_public.c tests/x32_probe/x32_probe.c tests/x32_probe/x32_probe_start.S \
                     tests/user_callback/callback_roundtrip.c tests/user_callback/callback_registers.S \
                     tests/x32_probe/exec.h tests/x32_probe/startup.h lib/ldso/startup.h \
+                    tests/cuis/native_probe.h include/cuis_process_receipt.h include/process_fd_abi.h \
                     include/user_callback.h \
                     tests/vdi_contract/vdi_contract.c tests/vdi_contract/vdi_roundtrip.c \
                     include/vdi_user.h include/vdipb.h include/vdi_service.h include/userptr.h \
@@ -1891,11 +1892,10 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(filter y,$(CONF_WITH_PROCESS_FILES_TEST)),-DTEST_WITH_PROCESS_FILES) \
               $(if $(filter y,$(CONF_WITH_FPOLL_TIME64)),-DTEST_WITH_FPOLL_TIME64) \
               $(if $(filter y,$(CONF_WITH_FPIPE)),-DTEST_WITH_FPIPE) \
+              $(if $(filter y,$(CONF_WITH_VOLUMEFS)),-DTEST_WITH_VOLUMEFS) \
+              $(if $(filter y,$(CONF_WITH_RAMFS)),-DTEST_WITH_RAMFS) \
               $(if $(filter y,$(CONF_WITH_SIGNALS)),-DTEST_WITH_SIGNALS) \
               $(if $(filter y,$(CONF_WITH_XFS_TEST)),-DTEST_WITH_XFS_TEST) \
-              $(if $(filter y,$(CONF_WITH_PROCESS_EXEC)),-DTEST_WITH_PROCESS_EXEC) \
-              $(if $(filter y,$(CONF_WITH_PROCESS_EXEC_TEST)),-DTEST_WITH_PROCESS_EXEC_TEST) \
-              $(if $(filter y,$(CONF_WITH_PROCESS_EXEC_DISPATCH)),-DTEST_WITH_PROCESS_EXEC_DISPATCH) \
               $(if $(filter y,$(CONF_WITH_CUIS)),-DTEST_WITH_CUIS) \
               $(if $(filter y,$(CONF_WITH_CUIS_WAIT_TEST)),-DTEST_WITH_CUIS_WAIT_TEST) \
               $(if $(filter y,$(CONF_WITH_MMAP)),-DTEST_WITH_MMAP) \
@@ -2417,7 +2417,7 @@ TEST_GLOBAL_BUILD += FIRST.TOS
 endif
 endif
 
-ifdef CONF_WITH_PROCESS_EXEC_DISPATCH
+ifdef CONF_WITH_FPOLL_TIME64
 obj/process_transport_child.o: tests/process_transport/child.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 PROCXIT.TOS: $(TEST_STARTUP) obj/process_transport_child.o $(LIBCMINI_LIB)

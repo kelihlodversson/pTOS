@@ -24,9 +24,11 @@ LONG fs_handle_lookup(int fd, FS_HANDLE *handle)
     return E_OK;
 }
 
+static UQUAD fixture_process_binding(PD *owner, WORD fd);
 UQUAD process_files_binding_generation(PD *owner, WORD fd)
 {
-    return owner == endpoint_owner && fd == NUMSTD && endpoint_slot.f_xfs ? endpoint_binding : 0;
+    return owner == endpoint_owner && fd == NUMSTD && endpoint_slot.f_xfs ?
+           endpoint_binding : fixture_process_binding(owner, fd);
 }
 
 LONG xfs_close_file(XFS_FILE *file)
@@ -51,7 +53,105 @@ LONG process_files_close(PD *owner, WORD fd, BOOL dispose, FS_CLOSE_REPORT *repo
 }
 
 KTHREAD *ksched_exit_thread(PD *owner) { return (KTHREAD *)owner; }
-ULONG kthread_tid(const KTHREAD *thread) { return thread ? 1 : 0; }
+static ULONG fixture_tid = 1;
+ULONG kthread_tid(const KTHREAD *thread) { return thread ? fixture_tid : 0; }
+
+/* Anonymous process descriptions keep a separate alias and pin count.
+ * A closed alias can be reused while a receipt still pins its description. */
+static struct process_file {
+    PD *owner;
+    UQUAD generation;
+    WORD descriptor;
+    ULONG pins;
+    BOOL alias, revoked, console;
+    PROCESS_COMPLETION completion;
+} fixture_process_files[CUIS_RECEIPT_SLOTS + 2];
+static UQUAD fixture_process_generation;
+
+static struct process_file *fixture_process_alias(WORD fd)
+{
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(fixture_process_files); i++) {
+        struct process_file *file = &fixture_process_files[i];
+        if (file->owner == run && file->alias && file->descriptor == fd)
+            return file;
+    }
+    return NULL;
+}
+
+static UQUAD fixture_process_binding(PD *owner, WORD fd)
+{
+    struct process_file *file = owner == run ? fixture_process_alias(fd) : NULL;
+
+    return file ? file->generation : 0;
+}
+
+LONG xpfdopen(void)
+{
+    WORD fd = NUMSTD + 1;
+    ULONG i;
+
+    while (fixture_process_alias(fd)) fd++;
+    for (i = 0; i < ARRAY_SIZE(fixture_process_files); i++) {
+        struct process_file *file = &fixture_process_files[i];
+        if (file->alias || file->pins) continue;
+        memset(file, 0, sizeof(*file));
+        file->owner = run;
+        file->descriptor = fd;
+        file->generation = ++fixture_process_generation;
+        file->alias = TRUE;
+        return fd;
+    }
+    return ENHNDL;
+}
+
+LONG process_fd_pin(WORD fd, PROCESS_FD_BINDING *binding)
+{
+    struct process_file *file = fixture_process_alias(fd);
+
+    if (!file) return EIHNDL;
+    binding->file.owned = TRUE;
+    binding->description = file;
+    binding->descriptor = fd;
+    binding->generation = file->generation;
+    file->pins++;
+    return E_OK;
+}
+void process_fd_unpin(PROCESS_FD_BINDING *binding)
+{
+    if (!binding->file.owned) return;
+    if (!binding->description->pins) __builtin_abort();
+    binding->description->pins--;
+    binding->file.owned = FALSE;
+    binding->description = NULL;
+}
+PROCESS_OBSERVER *process_fd_observer(const PROCESS_FD_BINDING *binding)
+{
+    struct process_file *file = binding->description;
+
+    if (!file || !file->completion.state) return NULL;
+    return file->console ? (PROCESS_OBSERVER *)&third : (PROCESS_OBSERVER *)file;
+}
+void process_fd_close_exact(PD *owner, const PROCESS_FD_BINDING *binding)
+{
+    struct process_file *file = binding->description;
+
+    if (!file) return;
+    file->revoked = TRUE;
+    if (owner == file->owner && binding->generation == file->generation)
+        file->alias = FALSE;
+}
+static PROCESS_COMPLETION *fixture_process_completion(const void *observer)
+{
+    ULONG i;
+    for (i = 0; i < ARRAY_SIZE(fixture_process_files); i++) {
+        struct process_file *file = &fixture_process_files[i];
+        if (observer == file || (observer == &third && file->console && file->pins))
+            return &file->completion;
+    }
+    return NULL;
+}
 
 LONG kproc_user_copy_begin(KPROC_USER_COPY *copy, VADDR address, ULONG bytes, BOOL write)
 {
@@ -65,6 +165,13 @@ BOOL kproc_user_copy_write(KPROC_USER_COPY *copy, const void *data)
 {
     if (fail_copy) return FALSE;
     memcpy((void *)(uintptr_t)copy->address,data,copy->bytes);
+    return TRUE;
+}
+
+BOOL kproc_user_copy_range(KPROC_USER_COPY *copy, ULONG offset, void *data, ULONG bytes)
+{
+    if (fail_copy || offset > copy->bytes || bytes > copy->bytes - offset) return FALSE;
+    memcpy((void *)(uintptr_t)(copy->address + offset),data,bytes);
     return TRUE;
 }
 
@@ -108,4 +215,17 @@ static LONG read_ready_events(LONG session, ULONG events, ULONG minimum)
     request.events = events;
     request.minimum = minimum;
     return read_cuis_event(session,&request,&record);
+}
+
+static LONG snapshot_stream(LONG session, ULONG length, CUIS_STREAM_STATE *state)
+{
+    CUIS_STREAM_REQUEST request = { 0,length ? (uintptr_t)stream_output : 0,(uintptr_t)state,
+                                    length,(ULONG)session+1,CUIS_STREAM_SNAPSHOT,0 };
+    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
+    XFS_FILE *file = endpoint_slot.f_xfs;
+
+    if (fd < 0) return fd;
+    result = file->extensions->ioctl(&file->fp,CUIS_FD_STREAM,&request,sizeof(request));
+    if (cuis_endpoint_fd(session,CUIS_FD_RELEASE)) __builtin_abort();
+    return result;
 }

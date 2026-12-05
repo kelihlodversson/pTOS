@@ -126,7 +126,7 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
     const char *requested_directory = NULL;
     BOOL set_directory;
     SHELL_ARGUMENTS arguments = {0};
-    PROCESS_EXEC_REQUEST request = {0};
+    PEXECVE_LAUNCH request = {0};
     const char *environment = NULL;
     LONG pid = 0, session;
     UWORD extensions = (UWORD)mode & 0xff00;
@@ -169,10 +169,9 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
         }
     }
     if (!argv && !aes_shell_arguments(path,tail,parse,environment,&arguments,global)) return 0;
-    request.flags = PROCESS_EXEC_VECTOR_ARGS;
     request.path = (ULONG)(uintptr_t)path;
-    request.tail = (ULONG)(uintptr_t)(argv ? argv : arguments.argv);
-    request.environment = (ULONG)(uintptr_t)(argv ? (envp ? envp : aes_shell_environ()) : arguments.envp);
+    request.argv = (ULONG)(uintptr_t)(argv ? argv : arguments.argv);
+    request.envp = (ULONG)(uintptr_t)(argv ? (envp ? envp : aes_shell_environ()) : arguments.envp);
     if (set_directory) request.directory = (ULONG)(uintptr_t)directory;
     if (!argv && !parse) request.classic_tail = (ULONG)(uintptr_t)arguments.classic_tail;
     if (mode == SWM_LAUNCHNOW && execution == SHW_CHAIN) {
@@ -183,7 +182,7 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
            mode == SWM_LAUNCH ? application_kind(path) : graphical;
     if (kind < 0) goto finished;
     if (kind == SHELL_ACCESSORY)
-        request.flags |= PROCESS_EXEC_ACCESSORY;
+        request.flags |= PEXECVE_ACCESSORY;
     pid = aes_child_launch(session,&request,kind == TOSAPP,
                            classify || execution == SHW_IMMED);
 finished:

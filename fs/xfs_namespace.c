@@ -15,6 +15,7 @@
 #include "fpipe.h"
 #include "fs.h"
 #include "mint_fat.h"
+#include "xfs_bio_disk.h"
 #include "gemerror.h"
 #include "biosbind.h"
 #include "string.h"
@@ -25,6 +26,9 @@
 #include "vfs_encoding.h"
 #include "xfs_buffer.h"
 #include "pathconf.h"
+#if CONF_WITH_VOLUMEFS
+#include "volumefs_internal.h"
+#endif
 #if CONF_WITH_USER_ASPACE
 #include "kheap.h"
 #endif
@@ -91,12 +95,40 @@ static XFS_ALIAS xfs_alias(WORD alias)
     return binding;
 }
 
+typedef struct {
+    UWORD id;
+    ULONG generation;
+} XFS_VOLUME_ROUTE;
+
+#if CONF_WITH_VOLUMEFS
+static BOOL xfs_volume_live(const XFS_VOLUME_ROUTE *route)
+{
+    XFS_ALIAS binding;
+
+    if (!route->id) return TRUE;
+    if (route->id > BLKDEVNUM) return volumefs_mount_live(route->id,route->generation);
+    binding = xfs_alias(route->id - 1);
+    return binding.mount && binding.generation == route->generation;
+}
+
+static LONG xfs_open_volume(const XFS_VOLUME_ROUTE *route, XFS_DIRREF *root)
+{
+    XFS_ALIAS binding;
+
+    if (route->id > BLKDEVNUM) return volumefs_open_mount(route->id,route->generation,root);
+    binding = xfs_alias(route->id - 1);
+    if (!binding.mount || binding.mount == volumefs_mount()) return EDRIVE;
+    if (binding.generation != route->generation) return E_CHNG;
+    return xfs_root(binding.mount,binding.device,root);
+}
+#endif
+
 /* Drivers are resident. FILESYS.next is the kernel-owned FreeMiNT driver
  * chain. Removing a drive letter only removes a namespace binding; open
  * descriptions may still write and leave metadata pending after close. */
 static FILESYS *sync_drivers;
 
-static void register_sync_driver(FILESYS *driver)
+void xfs_register_sync_driver(FILESYS *driver)
 {
     FILESYS *entry;
 
@@ -115,7 +147,7 @@ LONG xfs_sync_providers(void)
     LONG first = E_OK;
 
     /* BIOS drives can use FAT without an explicit alias registration. */
-    register_sync_driver(mint_fat_mount()->driver);
+    xfs_register_sync_driver(mint_fat_mount()->driver);
     for (driver = sync_drivers; driver; driver = driver->next) {
         LONG rc = xfs_sync_driver(driver);
         if (first == E_OK && rc < 0)
@@ -139,6 +171,10 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
         return EDRIVE;
     if (!mount || !mount->driver)
         return EINVFN;
+#if CONF_WITH_VOLUMEFS
+    if (alias == VOLUMEFS_DRIVE && mount != volumefs_mount())
+        return EACCDN;
+#endif
 
     old = xfs_aliases[alias];
     if (old.mount == mount && old.device == device)
@@ -161,7 +197,7 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
     if (xfs_aliases[alias].generation != old.generation)
         return E_CHNG;
 
-    register_sync_driver(mount->driver);
+    xfs_register_sync_driver(mount->driver);
     xfs_aliases[alias] = (XFS_ALIAS) {
         mount, device, old.generation + 1,
         old.mount ? old.bios_visible : (drvbits & (1UL << alias)) != 0
@@ -223,7 +259,7 @@ static const struct ptos_xfs_mount *xfs_node_mount(const XFS_DIRREF *parent,
     if (target->fs == source->fs && target->dev == source->dev)
         return parent->mount;
     fat = mint_fat_mount();
-    if (target->fs == fat->driver && target->dev < BLKDEVNUM)
+    if (target->fs == fat->driver && target->dev < XFS_BIO_DEVICE_COUNT)
         return fat;
     for (alias = 0; alias < BLKDEVNUM; alias++) {
         const XFS_ALIAS *binding = &xfs_aliases[alias];
@@ -277,6 +313,9 @@ typedef struct {
     ULONG generation;
     XFS_DIRREF cwd;
     CWD_COMPONENT *path;
+#if CONF_WITH_VOLUMEFS
+    XFS_VOLUME_ROUTE volume;
+#endif
 } XFS_DIRTBL_ENTRY;
 
 static XFS_DIRTBL_ENTRY xfs_dirtbl[XFS_MAX_CWD];
@@ -355,6 +394,18 @@ static void xfs_invalidate_cwd(XFS_DIRTBL_ENTRY *entry)
     xfs_release_directory(&cookie);
 }
 
+#if CONF_WITH_VOLUMEFS
+static void xfs_retire_volume_cwds(void)
+{
+    WORD i;
+
+    /* A label can disappear or acquire a suffix when another drive changes. */
+    for (i = 1; i < XFS_MAX_CWD; i++)
+        if (xfs_dirtbl[i].cwd.mount && xfs_dirtbl[i].volume.id)
+            xfs_invalidate_cwd(&xfs_dirtbl[i]);
+}
+#endif
+
 static void xfs_retire_alias_cwds(WORD alias, ULONG generation)
 {
     WORD i;
@@ -365,6 +416,9 @@ static void xfs_retire_alias_cwds(WORD alias, ULONG generation)
         if (entry->cwd.mount && entry->drive == alias && entry->generation == generation)
             xfs_invalidate_cwd(entry);
     }
+#if CONF_WITH_VOLUMEFS
+    xfs_retire_volume_cwds();
+#endif
 }
 
 static const XFS_DIRTBL_ENTRY *xfs_cwd_entry(PD *process, WORD drive)
@@ -389,7 +443,8 @@ static LONG xfs_check_cwd(const XFS_DIRREF *directory)
 /* Transfer an owned cookie only after acquiring replacement storage. Failure
  * leaves both the caller's cookie and the PROCESS's previous CWD untouched. */
 static LONG xfs_cwd_set(PD *process, WORD drive, ULONG generation,
-                        XFS_DIRREF *cwd, CWD_COMPONENT **path, BOOL select_drive)
+                        XFS_DIRREF *cwd, CWD_COMPONENT **path, BOOL select_drive,
+                        const XFS_VOLUME_ROUTE *volume)
 {
     WORD old = PD_CURDIR(process)[drive];
     WORD i;
@@ -431,6 +486,11 @@ static LONG xfs_cwd_set(PD *process, WORD drive, ULONG generation,
     xfs_dirtbl[i].use = 1;
     xfs_dirtbl[i].generation = generation;
     xfs_dirtbl[i].cwd = *cwd;
+#if CONF_WITH_VOLUMEFS
+    xfs_dirtbl[i].volume = *volume;
+#else
+    (void)volume;
+#endif
     *cwd = (XFS_DIRREF){0};
     xfs_dirtbl[i].path = *path;
     *path = NULL;
@@ -503,6 +563,7 @@ typedef struct {
     XFS_DIRREF directory;
     XFS_DIRREF next;
     XFS_ALIAS binding;
+    XFS_VOLUME_ROUTE volume;
     WORD drive;
     BOOL cached;
     const char *name;
@@ -551,7 +612,7 @@ static char *xfs_copy_component(XFS_RESOLVED *result, const char *path, size_t l
     return copy;
 }
 
-static BOOL xfs_short_component(const char *name)
+BOOL xfs_short_component(const char *name)
 {
     const char *dot = strchr(name, '.');
     size_t base = dot ? (size_t)(dot - name) : strlen(name);
@@ -563,7 +624,7 @@ static BOOL xfs_short_component(const char *name)
     return TRUE;
 }
 
-static LONG xfs_display_component(XFS_RESOLVED *result, BOOL parent)
+static LONG xfs_display_component(XFS_RESOLVED *result, BOOL parent, const char *volume_name)
 {
     CWD_COMPONENT *old = result->spelling, *entry;
     const struct ptos_xfs_extensions *ext = result->directory.mount->extensions;
@@ -582,6 +643,14 @@ static LONG xfs_display_component(XFS_RESOLVED *result, BOOL parent)
         cwd_put(old);
         return E_OK;
     }
+#if CONF_WITH_VOLUMEFS
+    if (volume_name) {
+        canonical = volume_name;
+        volumefs_short_name(result->volume.id,volume_name,alias);
+    } else
+#else
+    (void)volume_name;
+#endif
     if (ext && ext->size >= offsetof(struct ptos_xfs_extensions, component_names) +
                             sizeof(ext->component_names) && ext->component_names) {
         if (!result->canonical)
@@ -648,6 +717,10 @@ static LONG xfs_start_path(PD *process, BOOL absolute, XFS_RESOLVED *result,
 
     if (!entry)
         return xfs_root(result->binding.mount, result->binding.device, &result->directory);
+#if CONF_WITH_VOLUMEFS
+    result->volume = entry->volume;
+    if (!xfs_volume_live(&result->volume)) return E_CHNG;
+#endif
     if (display) {
         rc = cwd_hold(entry->path);
         if (rc < 0)
@@ -689,6 +762,37 @@ static LONG xfs_expand_link(XFS_RESOLVED *result, const char *suffix)
 
 #define XFS_LINK_LIMIT 16
 
+static LONG xfs_restart_at_root(PD *process, XFS_RESOLVED *result, unsigned *depth, WORD link_drive)
+{
+    CWD_COMPONENT *mount = NULL;
+    LONG rc;
+
+    xfs_release_directory(&result->directory);
+    result->cached = FALSE;
+#if CONF_WITH_VOLUMEFS
+    if (result->volume.id && link_drive != result->drive) {
+        rc = xfs_open_volume(&result->volume,&result->directory);
+        if (rc < 0) return rc;
+        mount = result->spelling;
+        while (mount && mount->parent) mount = mount->parent;
+        rc = cwd_hold(mount);
+        if (rc < 0) return rc;
+        *depth = 1;
+    } else
+#else
+    (void)link_drive;
+#endif
+    {
+        result->volume = (XFS_VOLUME_ROUTE){0};
+        rc = xfs_start_path(process, TRUE, result, FALSE, depth);
+        if (rc < 0) return rc;
+        *depth = 0;
+    }
+    cwd_put(result->spelling);
+    result->spelling = mount;
+    return E_OK;
+}
+
 static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
                           BOOL display, XFS_RESOLVED *result)
 {
@@ -705,6 +809,10 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
                     (kind == XFS_RMDIR_PATH ? !*vfs_skip_separators(end) : !*end);
         BOOL parent, dot;
         UWORD type;
+        const char *volume_name = NULL;
+#if CONF_WITH_VOLUMEFS
+        char canonical[VOLUMEFS_NAME_BYTES];
+#endif
 
         if (length >= VFS_NAME_MAX)
             return ERANGE;
@@ -724,16 +832,35 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         if (!leaf && (strchr(result->name, '*') || strchr(result->name, '?')))
             return EPTHNF;
 
-        rc = xfs_lookup_node(&result->directory, result->name, &result->next, &type);
+#if CONF_WITH_VOLUMEFS
+        if (!depth && result->directory.mount == volumefs_mount()) {
+            rc = volumefs_find(result->name,display ? canonical : NULL,
+                               &result->volume.id,&result->volume.generation);
+            if (!rc)
+                rc = xfs_open_volume(&result->volume,&result->next);
+            type = XFS_IFDIR;
+            if (display) volume_name = canonical;
+        } else if (parent && depth == 1 && result->volume.id) {
+            rc = xfs_root(result->binding.mount,result->binding.device,&result->next);
+            result->volume = (XFS_VOLUME_ROUTE){0};
+            type = XFS_IFDIR;
+        } else
+#endif
+        {
+            rc = xfs_lookup_node(&result->directory, result->name, &result->next, &type);
+            if (!rc) {
+                result->next.mount = xfs_node_mount(&result->directory, &result->next);
+                if (!result->next.mount) return ENSAME;
+            }
+        }
         if (rc == EFILNF && leaf)
             return E_OK;  /* Let the operation report a missing leaf or create it. */
         if (rc < 0)
             return rc == EFILNF ? EPTHNF : rc;
-        result->next.mount = xfs_node_mount(&result->directory, &result->next);
-        if (!result->next.mount)
-            return ENSAME;
 
         if (type == XFS_IFLNK && !(leaf && kind == XFS_VOLUME_PATH)) {
+            WORD link_drive = -1;
+
             if (++links > XFS_LINK_LIMIT)
                 return ELOOP;
             rc = xfs_expand_link(result, end);
@@ -742,19 +869,13 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
             xfs_release_directory(&result->next);
             path = result->expanded;
             if (vfs_has_drive(path)) {
-                if (vfs_path_drive(result->drive, &path) != result->drive ||
-                    !vfs_separator(*path))
-                    return ENSAME;
+                link_drive = vfs_path_drive(result->drive,&path);
+                if (!vfs_separator(*path) || (link_drive != result->drive &&
+                    (!result->volume.id || link_drive != result->volume.id - 1))) return ENSAME;
             }
             if (vfs_separator(*path)) {
-                xfs_release_directory(&result->directory);
-                result->cached = FALSE;
-                rc = xfs_start_path(process, TRUE, result, FALSE, &depth);
-                if (rc < 0)
-                    return rc;
-                cwd_put(result->spelling);
-                result->spelling = NULL;
-                depth = 0;
+                rc = xfs_restart_at_root(process,result,&depth,link_drive);
+                if (rc < 0) return rc;
             }
             continue;
         }
@@ -765,7 +886,7 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
             return EPTHNF;
 
         if (display) {
-            rc = xfs_display_component(result, parent);
+            rc = xfs_display_component(result,parent,volume_name);
             if (rc < 0)
                 return rc;
         }
@@ -838,6 +959,10 @@ static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
                    xfs_release_path(result));
     if (rc >= 0 && result->binding.generation != xfs_aliases[result->drive].generation)
         rc = E_CHNG;
+#if CONF_WITH_VOLUMEFS
+    if (rc >= 0 && !xfs_volume_live(&result->volume))
+        rc = E_CHNG;
+#endif
     if (rc < 0)
         xfs_release_path(result);
     return rc;
@@ -874,6 +999,35 @@ static LONG xfs_read_volume_label(fcookie *cookie, char *label, WORD capacity,
     return XFS_TRY(cookie->fs->readlabel(cookie,label,capacity),failure);
 }
 
+#if CONF_WITH_VOLUMEFS
+LONG xfs_mount_label(const struct ptos_xfs_mount *mount, WORD device, char *label, WORD capacity, BOOL *mounted)
+{
+    XFS_DISK_FAILURE failure;
+    XFS_DIRREF root = {0};
+    LONG rc;
+
+    if (mounted) *mounted = FALSE;
+    if (!mount->driver->readlabel) return EFILNF;
+    rc = XFS_TRY(xfs_root(mount,device,&root),&failure);
+    if (mounted) *mounted = rc == E_OK;
+    if (!rc) {
+        rc = xfs_read_volume_label(ptos_xfs_dir_cookie(&root),label,capacity,&failure);
+        xfs_release_directory(&root);
+    }
+    return rc;
+}
+
+LONG xfs_drive_label(WORD drive, char *label, WORD capacity, ULONG *generation)
+{
+    XFS_ALIAS binding = xfs_alias(drive);
+
+    if (!binding.mount || binding.mount == volumefs_mount()) return EDRIVE;
+    *generation = binding.generation;
+    /* A drive with a label error still appears under its letter. */
+    return label ? xfs_mount_label(binding.mount,binding.device,label,capacity,NULL) : E_OK;
+}
+#endif
+
 static LONG xfs_volume_call(const char *path, WORD which, char *label, WORD capacity, BOOL write)
 {
     XFS_RESOLVED target = {0};
@@ -904,9 +1058,39 @@ LONG xfs_do_pathconf(const char *path, WORD which)
     return xfs_volume_call(path,which,NULL,0,FALSE);
 }
 
+static LONG xfs_try_fs_info(fcookie *cookie, const char *name, GEMDOS_FS_INFORMATION *info,
+                            XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(cookie->fs->fscntl(cookie,name,GEMDOS_FS_INFO,(long)(uintptr_t)info),failure);
+}
+
+LONG xfs_do_fs_info(const char *path, GEMDOS_FS_INFORMATION *info)
+{
+    XFS_RESOLVED target = {0};
+    LONG rc = xfs_resolve_path(run,path,XFS_VOLUME_PATH,FALSE,&target);
+
+    if (rc < 0) return rc;
+    if (*target.name && !target.next.directory) rc = EFILNF;
+    else {
+        fcookie *cookie = ptos_xfs_dir_cookie(target.next.directory ? &target.next : &target.directory);
+        const char *name = target.next.directory ? target.name : "";
+
+        rc = cookie->fs->fscntl ?
+            XFS_GUARD(xfs_try_fs_info(cookie,name,info,&_xfs_failure),
+                      xfs_release_path(&target)) : EINVFN;
+    }
+    xfs_release_path(&target);
+    return rc;
+}
+
 LONG xfs_do_label(const char *path, char *label, WORD capacity, BOOL write)
 {
-    return xfs_volume_call(path,0,label,capacity,write);
+    LONG result = xfs_volume_call(path,0,label,capacity,write);
+
+#if CONF_WITH_VOLUMEFS
+    if (result == E_OK && write) xfs_retire_volume_cwds();
+#endif
+    return result;
 }
 
 LONG xfs_do_dfree(WORD drv, ULONG *buf)
@@ -919,6 +1103,14 @@ LONG xfs_do_dfree(WORD drv, ULONG *buf)
     binding = xfs_alias(drive);
     if (!binding.mount)
         return EDRIVE;
+#if CONF_WITH_VOLUMEFS
+    if (binding.mount == volumefs_mount()) {
+        const XFS_DIRTBL_ENTRY *cwd = xfs_cwd_entry(run,drive);
+
+        if (cwd && cwd->volume.id && xfs_volume_live(&cwd->volume))
+            return xfs_dfree(cwd->cwd.mount,ptos_xfs_dir_cookie(&cwd->cwd)->dev,buf);
+    }
+#endif
     return xfs_dfree(binding.mount, binding.device, buf);
 }
 
@@ -963,7 +1155,7 @@ static LONG xfs_chdir_at(PD *process, const char *path, BOOL select_drive)
             PD_CURDRV(process) = target.drive;
     } else {
         rc = xfs_cwd_set(process, target.drive, target.binding.generation,
-                         &target.directory, &target.spelling, select_drive);
+                         &target.directory, &target.spelling, select_drive,&target.volume);
     }
     xfs_release_path(&target);
     return rc;
@@ -1048,13 +1240,12 @@ static void xfs_discard_slot(WORD backend)
 }
 #endif
 
-static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private)
+static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private, UBYTE fd_flags)
 {
     LONG backend = xfs_claim_slot(file, mode, process_private);
 
 #if CONF_WITH_PROCESS_FILES
     if (backend >= 0 && process_files_managed(run)) {
-        UBYTE fd_flags = 0;
         LONG descriptor = process_files_open_begin(run, (WORD)backend);
 
         if (descriptor<0) {
@@ -1065,20 +1256,29 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private)
         if ((mode & 0x70) == FO_DIRECTORY) {
             if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
             if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
+        } else if (file->fp.flags & MODE_FSM) {
+            if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
+            if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
         }
         if (process_files_open_end(run, (WORD)descriptor, (WORD)backend, fd_flags) != E_OK)
             panic("XFS descriptor publication revoked");
         return descriptor;
     }
 #endif
+    (void)fd_flags;
     return backend;
 }
 
 #if CONF_WITH_PROCESS_FILES
 LONG xfs_publish_private_device(XFS_FILE *file)
 {
+    return xfs_publish_private_device_flags(file, 0);
+}
+
+LONG xfs_publish_private_device_flags(XFS_FILE *file, UBYTE fd_flags)
+{
     if (!process_files_managed(run)) return EACCDN;
-    return xfs_alloc_handle(file, file->fp.flags, TRUE);
+    return xfs_alloc_handle(file, file->fp.flags, TRUE, fd_flags);
 }
 #if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's
@@ -1145,7 +1345,7 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
     rc = xfs_open_description(path, mode, attr, create, &file);
     if (rc < 0)
         return rc;
-    rc = xfs_alloc_handle(file, mode, FALSE);
+    rc = xfs_alloc_handle(file, mode, FALSE, 0);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);
         xfs_close_file(file);
@@ -1221,6 +1421,10 @@ LONG xfs_do_rename(const char *p1, const char *p2)
     if (rc >= 0) {
         if (old.binding.generation != xfs_aliases[old.drive].generation)
             rc = E_CHNG;
+#if CONF_WITH_VOLUMEFS
+        else if (!xfs_volume_live(&old.volume))
+            rc = E_CHNG;
+#endif
         else
             rc = XFS_GUARD(xfs_try_rename(&old.directory, old_name, &new.directory, new.name,
                                          &_xfs_failure),
@@ -1377,6 +1581,9 @@ void xfs_invalidate_fat_drive(WORD drive)
             (entry->cwd.mount == fat && ptos_xfs_dir_cookie(&entry->cwd)->dev == drive))
             xfs_invalidate_cwd(entry);
     }
+#if CONF_WITH_VOLUMEFS
+    xfs_retire_volume_cwds();
+#endif
 }
 
 
@@ -1659,7 +1866,7 @@ static LONG open_dir_fd(const char *path, UWORD mode)
         return EACCDN;
     }
 #endif
-    rc = xfs_alloc_handle(file, mode, FALSE);
+    rc = xfs_alloc_handle(file, mode, FALSE, 0);
     if (rc < 0)
         xfs_close_file(file);
     return rc;

@@ -27,6 +27,7 @@
 #include "process_files.h"
 #endif
 #include "proc_clone.h"
+#include "process_fd.h"
 #include "process_observer.h"
 #include "process_exec.h"
 #include "exec_replace.h"
@@ -34,6 +35,9 @@
 #include "exec_handoff.h"
 #endif
 #include "launch_args.h"
+#if CONF_WITH_FPOLL_TIME64
+#include "kheap.h"
+#endif
 #include "gemerror.h"
 #include "biosbind.h"
 #include "string.h"
@@ -52,6 +56,7 @@
 #include "../lib/ldso/startup.h"
 #if CONF_WITH_CUIS
 #include "bdosbind.h"
+#include "../aes/cuis.h"
 #endif
 #endif
 #include "../bios/vectors.h"
@@ -511,7 +516,100 @@ long proc_exec_kernel_vectors(WORD mode, const char *path,
 
 
 
-#if   CONF_WITH_PEXECVE
+#if CONF_WITH_PEXECVE
+#if CONF_WITH_FPOLL_TIME64
+static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
+{
+    KSCHED_CLEANUP_SCOPE cleanup = {0};
+    PROCESS_FD_BINDING binding = {0};
+    PEXECVE_LAUNCH request;
+    PEXECVE_ARGS *args = NULL;
+    PROCESS_OBSERVER *observer = NULL;
+    void *task = NULL;
+    char *directory = NULL;
+    UBYTE tail[PDCLSIZE];
+    BOOL deferred = mode == PEXECVE_DEFER_ATTRS;
+    LONG result;
+
+    if (bytes != sizeof(request) || (address & 3))
+        return EINVAL;
+    if (!address || address > 0xffffffffULL - (sizeof(request) - 1))
+        return EIMBA;
+    if (!kproc_user_aspace(run) || !ksched_async_allowed())
+        return EACCDN;
+    ksched_cleanup_begin(&cleanup);
+    result = kproc_copy_from_user_checked(&request, address, sizeof(request));
+    if (result)
+        goto done;
+    if (request.reserved || (request.flags & ~PEXECVE_ACCESSORY) ||
+        request.process_fd < -1 || request.process_fd > 32767 ||
+        (deferred && request.process_fd != -1)) {
+        result = EINVAL;
+        goto done;
+    }
+    if (request.process_fd >= 0) {
+        result = process_fd_bind_begin((WORD)request.process_fd, &binding);
+        if (result)
+            goto done;
+    }
+    result = pexecve_args_capture(PE_ASYNC_LOADGO, request.path, request.argv, request.envp, &args);
+    if (result)
+        goto done;
+    if (request.flags & PEXECVE_ACCESSORY)
+        args->entry_type = PTOS_ENTRY_ACCESSORY;
+    if (request.classic_tail) {
+        result = kproc_copy_from_user_checked(tail, request.classic_tail, sizeof(tail));
+        if (result)
+            goto done;
+        if (tail[0] > 126) {
+            result = EINVAL;
+            goto done;
+        }
+        memset(tail + tail[0] + 1, 0, sizeof(tail) - tail[0] - 1);
+        args->classic_tail = tail;
+    }
+    if (request.directory) {
+        directory = kalloc(PEXECVE_PATH_MAX);
+        if (!directory) {
+            result = ENSMEM;
+            goto done;
+        }
+        result = launch_copy_user_string(request.directory, directory, PEXECVE_PATH_MAX, FALSE, NULL);
+        if (result)
+            goto done;
+        if (!directory[0]) {
+            result = EPTHNF;
+            goto done;
+        }
+    }
+    {
+        DL_START_VECTORS vectors = pexecve_start_vectors(args);
+        result = proc_exec_prepare((char *)args->path, NULL, NULL, directory,
+                                   deferred ? PROCESS_EXEC_DEFER_REPLACEMENT : PROCESS_EXEC_ASYNC,
+                                   &observer, &task, &vectors);
+    }
+    if (result)
+        goto done;
+    if (ksched_cancellation_pending()) {
+        result = EACCDN;
+        goto done;
+    }
+    result = binding.file.owned ? process_fd_publish(&binding, &observer, &task) : ksched_process_commit(&task);
+    if (deferred && result > 0)
+        result = E_OK;
+done:
+    if (task)
+        ksched_process_cancel(&task);
+    process_observer_release(&observer);
+    process_fd_bind_end(&binding);
+    if (directory)
+        kfree(directory);
+    pexecve_args_release(&args);
+    ksched_cleanup_end(&cleanup);
+    return result;
+}
+#endif
+
 LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
 {
 #if CONF_WITH_MULTITHREADING
@@ -523,6 +621,15 @@ LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
     LONG rc;
 
     switch (mode) {
+#if CONF_WITH_FPOLL_TIME64
+    case PEXECVE_START_ATTRS:
+    case PEXECVE_DEFER_ATTRS:
+        return envp ? EINVAL : xpexecve_launch(mode, path, argv);
+    case PEXECVE_CANCEL_DEFERRED:
+        if (path || argv || envp)
+            return EINVAL;
+        return kproc_user_aspace(run) ? ksched_defer_cancel() : EACCDN;
+#endif
     case PE_LOADGO:
 #if CONF_WITH_MULTITHREADING
         if (ksched_anchor_launch_allowed()) {
@@ -1500,6 +1607,11 @@ static void proc_go(PD *p, WORD entry_type)
 #endif
     run = (PD *)p;
 
+#if CONF_WITH_CUIS
+    /* Physical console activation is tied to first dispatch. The
+     * executable loader and runnable admission own no GUI resources. */
+    cuis_process_started(p);
+#endif
     proc_enter_user(entry_type);
 }
 

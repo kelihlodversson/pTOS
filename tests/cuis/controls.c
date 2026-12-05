@@ -72,17 +72,17 @@ static int control_checks(void)
     CHECK(!(wait.ready & CUIS_READY_BUTTON)); client->input_wait = NULL;
     /* Surface clipping changes can occlude a gadget with no focus change. */
     CHECK(point_at(25,35,1));
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,40) == E_OK);
+    CHECK(test_surface_install(a,40) == E_OK);
     CHECK(focus_window == client->windows && window_front == client->windows && !pointer_capture);
     CHECK(CREAD(wa) == ERANGE && CREAD(wa) == 0 && point_at(25,35,0));
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,0) == E_OK);
+    CHECK(test_surface_install(a,0) == E_OK);
     CHECK(point_at(25,35,1) && point_at(25,35,0));
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,10) == E_OK);
+    CHECK(test_surface_install(a,10) == E_OK);
     CHECK(CREAD(wa) == ERANGE && CREAD(wa) == 0);
     CHECK(point_at(25,35,1));
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,40) == E_OK);
+    CHECK(test_surface_install(a,40) == E_OK);
     CHECK(CREAD(wa) == ERANGE && CREAD(wa) == 0 && point_at(25,35,0));
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,a,0) == E_OK);
+    CHECK(test_surface_install(a,0) == E_OK);
     /* An unmanaged occluder may disappear before the owner reads its
      * captured release. Restored focus/front cannot revive that gesture. */
     cover = cuis_window_service(CUIS_WINDOW_CREATE,20,30,100,22,0);

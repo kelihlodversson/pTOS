@@ -4,9 +4,9 @@
 #include "gemerror.h"
 #include "transport.h"
 
-LONG aes_session_open(void)
+LONG aes_session_open(const CUIS_ENDPOINT_METADATA *metadata)
 {
-    return cuis_call(CUIS_SESSION_START, 0);
+    return cuis_call6(CUIS_SESSION_START,0,(uintptr_t)metadata,0,0,0,0);
 }
 LONG aes_session_query(LONG handle)
 {

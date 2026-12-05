@@ -1,5 +1,5 @@
 /* Global update ownership is independent of the legacy window snapshot. */
-#define REGION(h,i) cuis_region_service(h,i,0x1000,0x1004,0x1008,0x100c)
+#define REGION(h,i) read_region(h,i)
 static int display_checks(void)
 {
     LONG a, b, cover, first_session, second_session;
@@ -74,18 +74,18 @@ static int display_checks(void)
     CHECK(REGION(a, 0) == ENSMEM && allocations - frees == before);
     fail_allocation = FALSE;
     CHECK(REGION(b, 0) == EACCDN);
-    CHECK(cuis_region_service(a, 0x100000000ULL, 0, 0, 0, 0) == EINVAL);
+    CHECK(cuis_region_info(a,0x100000000ULL,0) == EINVAL);
     cuis_process_exit(&second);
     before = allocations - frees;
     /* A failed FIRST must not replace the four-piece list with the now
      * unobscured single rectangle while the library keeps its old cursor. */
-    CHECK(cuis_region_service(a, 0, 0, 0x1004, 0x1008, 0x100c) == EIMBA);
+    CHECK(cuis_region_info(a,0,0) == EIMBA);
     CHECK(REGION(a, 3) == 1 && allocations - frees == before);
     fail_copy = TRUE;
     CHECK(REGION(a, 0) == EIMBA);
     fail_copy = FALSE;
     CHECK(REGION(a, 3) == 1 && allocations - frees == before);
-    fail_copy_address = 0x1008; /* Earlier LONG outputs have already copied. */
+    fail_copy_address = 0x20000;
     CHECK(REGION(a, 0) == EIMBA);
     fail_copy_address = 0;
     CHECK(REGION(a, 3) == 1 && allocations - frees == before);

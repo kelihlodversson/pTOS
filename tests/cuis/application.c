@@ -1,5 +1,6 @@
-#include "cuis_receipt.h"
-#include "process_exec.h"
+#include "../../lib/aes/window_settings.h"
+#include "runtime_files_fixture.h"
+#include "cuis_process_receipt.h"
 /* Exercise the public GEM bindings against a failing/private transport. */
 #include "gem.h"
 #include "process_identity.h"
@@ -55,8 +56,6 @@ static ULONG peer_state_flags;
 static BOOL live;
 static BOOL retire_on_yield;
 static LONG child_status, child_on_wait, child_publish_error;
-static ULONG child_receipt_state;
-static WORD child_packet[8];
 static ULONG starts, closes, yields, delays;
 static ULONG graphics_resets;
 void aes_graphics_reset(AESGLOBAL *global) { (void)global; graphics_resets++; }
@@ -65,6 +64,9 @@ static UQUAD interval;
 static UBYTE pipe_data[64];
 static UBYTE pipe_receipt_start[sizeof(pipe_data)];
 static ULONG pipe_count, pipe_block;
+static UQUAD pipe_head = 1;
+static BOOL lifecycle_test;
+static ULONG lifecycle_unread;
 static LONG wait_error, state_error, read_error;
 static LONG state_values[4] = { 17, 23, 2, 5 };
 static ULONG wait_calls, menu_ticks, menu_dispatch_ticks, menu_wakes;
@@ -96,15 +98,76 @@ static ULONG mouse_nesting, mouse_block;
 static LONG region_values[3][4];
 static ULONG region_count;
 static LONG stack_values[4];
-static UWORD colour_settings[38];
-static UQUAD colour_settings_set;
 static BOOL colour_peer_pending;
-static LONG colour_fail_slot = -1;
+static BOOL colour_read_only, colour_lock_exists, colour_lock_open, colour_classic_open;
+static LONG colour_read_error = -1, colour_short_write, colour_sync_error;
+static ULONG colour_writes;
+static struct {
+    UBYTE data[128];
+    LONG size;
+} colour_file[2];
+#define COLOUR_LOCK_FD 80
+#define COLOUR_SLOT_FD 81
+
 static void publish_peer_colours(void)
 {
-    colour_settings[W_NAME] = 0x1172; colour_settings[19+W_NAME] = 0x1174;
-    colour_settings_set |= (1ULL << W_NAME) | (1ULL << (19+W_NAME));
     colour_peer_pending = FALSE;
+    if (aes_window_defaults_set(W_NAME,0x1172,0x1174) != E_OK) __builtin_abort();
+}
+
+static LONG colour_file_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
+{
+    LONG slot, runtime = runtime_file_call(fn,a,b,c);
+    if (runtime != EINVFN) return runtime;
+    if (fn == 0x154 && a == 11 && b == 0x446 && !c) return 2;
+    if (fn == 0x3c || fn == 0x3d || fn == 0x41) {
+        const char *path;
+        if (a < 0x10000) return EIMBA;
+        path = (const char *)(uintptr_t)a;
+        if (!__builtin_strcmp(path,"C:\\AESET.LCK")) {
+            if (fn != 0x3d || (b != 0x2080 + 0x20 && b != 0x2080 + 0x12 + 0x200)) return EINVFN;
+            if (colour_lock_open) return EACCDN;
+            if (!colour_lock_exists && !(b & 0x200)) return EFILNF;
+            if (!colour_lock_exists && colour_read_only) return EWRPRO;
+            colour_lock_exists = colour_lock_open = TRUE;
+            return COLOUR_LOCK_FD;
+        }
+        if (!__builtin_strcmp(path,"C:\\AESET0.DAT")) slot = 0;
+        else if (!__builtin_strcmp(path,"C:\\AESET1.DAT")) slot = 1;
+        else return EINVFN;
+        if (fn == 0x3d) {
+            if (b) return EINVFN;
+            return colour_file[slot].size ? COLOUR_SLOT_FD + slot : EFILNF;
+        }
+        if (!colour_lock_open || colour_read_only) return colour_read_only ? EWRPRO : EACCDN;
+        colour_file[slot].size = 0;
+        return fn == 0x3c ? COLOUR_SLOT_FD + slot : E_OK;
+    }
+    if (fn == 0x104 && a == COLOUR_LOCK_FD && c == 1 && colour_lock_open)
+        return colour_classic_open ? 0 : 3;
+    if (fn == 0x103 && a == COLOUR_LOCK_FD && colour_lock_open) return colour_sync_error;
+    if (fn == 0x3e && a == COLOUR_LOCK_FD && colour_lock_open) {
+        colour_lock_open = FALSE;
+        return E_OK;
+    }
+    if (a < COLOUR_SLOT_FD || a > COLOUR_SLOT_FD + 1) return EINVFN;
+    slot = (LONG)a - COLOUR_SLOT_FD;
+    if (fn == 0x3e) return E_OK;
+    if (fn == 0x3f) {
+        LONG count = colour_file[slot].size;
+        if (colour_read_error == slot) return EREADF;
+        if ((UQUAD)count > b) count = (LONG)b;
+        __builtin_memcpy((void *)(uintptr_t)c,colour_file[slot].data,count);
+        return count;
+    }
+    if (fn == 0x40 && colour_lock_open && b <= sizeof(colour_file[slot].data)) {
+        LONG count = (LONG)b - colour_short_write;
+        __builtin_memcpy(colour_file[slot].data,(void *)(uintptr_t)c,count);
+        colour_file[slot].size = count;
+        colour_writes++;
+        return count;
+    }
+    return EINVFN;
 }
 static ULONG background_state;
 static BOOL background_regions;
@@ -126,19 +189,21 @@ static void control_event(LONG x, LONG y, LONG buttons, LONG changed)
     control_events[control_count][0] = x; control_events[control_count][1] = y;
     control_events[control_count][2] = buttons; control_events[control_count++][3] = changed;
 }
-static LONG window_transport(ULONG fn, UQUAD a)
+static UWORD window_override_identifier;
+static LONG window_transport(ULONG fn, UQUAD a, UQUAD e)
 {
     short i;
     window_calls++;
     if (fn == window_error_fn) return window_error;
     if (fn == CUIS_WINDOW_CREATE) {
+        CUIS_WINDOW_FRAME *frame = (CUIS_WINDOW_FRAME *)(uintptr_t)e;
         for (i = 0; i < 64 && native_windows[i]; i++) ;
         if (i == 64) return ENSMEM;
+        if (frame) frame->identifier = window_override_identifier ? window_override_identifier : i + 1;
         return native_windows[i] = next_native++;
     }
     for (i = 0; i < 64 && native_windows[i] != (LONG)a; i++) ;
     if (i == 64) return EACCDN;
-    if (fn == CUIS_WINDOW_IDENTIFY) return i + 1;
     if (fn == CUIS_WINDOW_DESTROY) native_windows[i] = 0;
     return E_OK;
 }
@@ -175,18 +240,6 @@ static LONG complete_poll(CUIS_POLL_RESULT *record)
 }
 UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 {
-    if (fn==0x154 && (QUAD)a==PROCESS_EXEC_SSYSTEM) {
-        PROCESS_EXEC_REQUEST *request=(PROCESS_EXEC_REQUEST *)(uintptr_t)b;
-        if (c!=sizeof(*request) || request->handle!=17) return (QUAD)EINVAL;
-        if (request->operation==PROCESS_EXEC_CLOSE) return E_OK;
-        if (request->operation!=PROCESS_EXEC_SNAPSHOT || !child_status) return (QUAD)EIHNDL;
-        request->completion.pid=(ULONG)child_status>>16;
-        request->completion.state=PROCESS_COMPLETED;
-        request->completion.kind=PROCESS_COMPLETION_NORMAL;
-        request->completion.status=(UWORD)child_status;
-        request->completion.order_low=1;
-        return E_OK;
-    }
     if (a == MODEL_WAIT_FD && fn == 0x104) {
         if (c == CUIS_FD_COMMIT) {
             const CUIS_POLL_COMMIT *commit = (const CUIS_POLL_COMMIT *)(uintptr_t)b;
@@ -197,6 +250,34 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
             return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)commit->output);
         }
         if (reused_descriptor && c != CUIS_FD_DISARM) return (QUAD)EINVFN;
+        if (c == CUIS_FD_STREAM) {
+            const CUIS_STREAM_REQUEST *request = (const CUIS_STREAM_REQUEST *)(uintptr_t)b;
+            CUIS_STREAM_STATE *state = (CUIS_STREAM_STATE *)(uintptr_t)request->output;
+            ULONG length = request->length;
+
+            if (request->session != (ULONG)handle + 1) return (QUAD)EIHNDL;
+            pipe_block = 0;
+            if (failure || read_error) return (QUAD)(failure ? failure : read_error);
+            if (pipe_count < length || (request->expected_head && request->expected_head != pipe_head))
+                return (QUAD)EAGAIN;
+            *state = (CUIS_STREAM_STATE){0};
+            state->head = pipe_head;
+            state->queued = pipe_count;
+            if (length && length == pipe_receipt_start[0]) state->flags = CUIS_STREAM_OWN_RECEIPT;
+            if (lifecycle_test && lifecycle_unread <= 32 && lifecycle_unread >= length) {
+                state->batch = 900;
+                state->batch_offset = 32 - lifecycle_unread;
+            }
+            if (length) __builtin_memcpy((void *)(uintptr_t)request->buffer,pipe_data,length);
+            if (length && !request->flags) {
+                if (lifecycle_test) lifecycle_unread = length >= lifecycle_unread ? 0 : lifecycle_unread - length;
+                pipe_count -= length;
+                pipe_head++;
+                __builtin_memmove(pipe_data,pipe_data + length,pipe_count);
+                __builtin_memmove(pipe_receipt_start,pipe_receipt_start + length,pipe_count);
+            }
+            return length;
+        }
         if (c == CUIS_FD_ARM) {
             CUIS_POLL_REQUEST *request = (CUIS_POLL_REQUEST *)(uintptr_t)b;
             if (failure) return (UQUAD)(QUAD)failure;
@@ -251,7 +332,7 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
         return length;
     }
     if (fn == 0x154 && a == 0x000a && b == 0x4ba && !c) return menu_ticks;
-    return (UQUAD)(QUAD)EINVFN;
+    return (UQUAD)(QUAD)colour_file_call(fn,a,b,c);
 }
 UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
@@ -311,6 +392,7 @@ LONG cuis_call(ULONG fn, LONG id)
     if (fn == CUIS_SESSION_START) {
         starts++;
         if (failure) return failure;
+        if (label_result) return label_result;
         live = TRUE; return handle;
     }
     if (!live || id != handle) return EACCDN;
@@ -325,9 +407,7 @@ LONG cuis_call(ULONG fn, LONG id)
 }
 static UWORD registered_items;
 static char registered_text[CUIS_ENTRY_BYTES];
-static BOOL lifecycle_test;
-static LONG lifecycle_work, lifecycle_offset, lifecycle_read_bytes;
-static ULONG lifecycle_unread;
+static LONG lifecycle_work;
 static short lifecycle_packet[16] = { AC_CLOSE,0,0,0,0,0,0,0, AC_CLOSE,0,0,1,0,0,0,0 };
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
@@ -337,12 +417,9 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         b=(ULONG)b;
     }
     if (batch == CUIS_BATCH_QUERY) {
-        if (!lifecycle_test) return EFILNF;
-        if (b == CUIS_BATCH_ID) return 900;
-        if (b == CUIS_BATCH_WORK) return lifecycle_work;
-        if (b == CUIS_BATCH_READ_OFFSET) return lifecycle_offset;
-        if (b == CUIS_BATCH_READ_BYTES) return lifecycle_read_bytes;
-        return EFILNF;
+        CUIS_BATCH_STATUS *state = (CUIS_BATCH_STATUS *)(uintptr_t)c;
+        *state = (CUIS_BATCH_STATUS){ .token = lifecycle_test ? 900 : 0, .work = lifecycle_work };
+        return E_OK;
     }
     if (lifecycle_test && batch == CUIS_BATCH_READ) {
         __builtin_memcpy((void *)(uintptr_t)c,lifecycle_packet,32); return 32;
@@ -352,89 +429,84 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         __builtin_memset(pipe_receipt_start+pipe_count,0,32);
         pipe_count += 32; lifecycle_unread = pipe_count; lifecycle_work = 0; return E_OK;
     }
-    if (fn == CUIS_ENTRY_OWNER) return b < 6 && (registered_items & (1U << b)) ? handle : EFILNF;
+    if (fn == CUIS_ENTRY_INFO) {
+        CUIS_ENTRY_STATE *entry = (CUIS_ENTRY_STATE *)(uintptr_t)d;
+        if (b >= 6 || !(registered_items & (1U << b))) return EFILNF;
+        entry->owner = handle;
+        return E_OK;
+    }
     if (fn == CUIS_PEER_RAISE) {
         if (a != (UQUAD)handle || (b != (UQUAD)handle && !(shared_process_peer && b == SIBLING_HANDLE))) return EACCDN;
         active_peer = (LONG)b; return E_OK;
     }
-    if (fn == CUIS_SESSION_TAG) { published_tag = (ULONG)b; return E_OK; }
-    if (fn == CUIS_PEER_NEXT) {
-        peer_enumerations++;
-        if (b == ~0ULL || b < (UQUAD)handle) return handle;
-        return shared_process_peer && b < SIBLING_HANDLE ? SIBLING_HANDLE : EFILNF;
+    if (fn == CUIS_SESSION_START || fn == CUIS_ENDPOINT_PUBLISH) {
+        const CUIS_ENDPOINT_METADATA *metadata = (const void *)(uintptr_t)b;
+        LONG result = fn == CUIS_SESSION_START ? cuis_call(fn,(LONG)a) :
+            (metadata->fields & CUIS_META_LABEL) ? label_result : E_OK;
+
+        if (result < 0) return result;
+        if (metadata->fields & CUIS_META_LABEL)
+            __builtin_memcpy(published_label,metadata->label,8);
+        if (metadata->fields & CUIS_META_TAG) published_tag = metadata->tag;
+        return result;
     }
     if (fn == CUIS_PEER_QUERY) {
-        peer_queries++;
-        if (c == CUIS_PEER_HANDLE) {
-            if (b == client_id) return handle;
-            return shared_process_peer && b == 41 ? SIBLING_HANDLE : EFILNF;
+        CUIS_PEER_STATE *state = (CUIS_PEER_STATE *)(uintptr_t)d;
+        if (c == CUIS_PEER_AFTER) {
+            peer_enumerations++;
+            if (b == ~0ULL || b < (UQUAD)handle) b = handle;
+            else if (shared_process_peer && b < SIBLING_HANDLE) b = SIBLING_HANDLE;
+            else return EFILNF;
+        } else peer_queries++;
+        if (c == CUIS_PEER_BY_LABEL) {
+            if (e != 8 || __builtin_memcmp((void *)(uintptr_t)b,published_label,8)) return EFILNF;
+            b = handle;
+        }
+        if (c == CUIS_PEER_BY_ID) {
+            if (b == client_id) b = handle;
+            else if (shared_process_peer && b == 41) b = SIBLING_HANDLE;
+            else return EFILNF;
         }
         if (c == CUIS_PEER_BACKGROUND) return EFILNF;
-        if (c == CUIS_PEER_ACTIVE) return active_peer;
+        if (c == CUIS_PEER_ACTIVE) b = active_peer;
         if (b != (UQUAD)handle && !(shared_process_peer && b == SIBLING_HANDLE)) return EFILNF;
-        if (c == CUIS_PEER_IDENTITY) {
-            CUIS_PEER_IDENTITY_DATA identity;
-            identity.client_id = b == SIBLING_HANDLE ? 41 : client_id;
-            identity.process_low = 123; identity.process_high = 5; identity.reserved = 0;
-            if (e != sizeof(identity)) return EINVAL;
-            __builtin_memcpy((void *)(uintptr_t)d,&identity,sizeof(identity)); return sizeof(identity);
-        }
-        if (c == CUIS_PEER_TAG) return published_tag;
-        if (c == CUIS_PEER_LABEL) {
-            if (e < 8) return ERANGE;
-            __builtin_memcpy((void *)(uintptr_t)d,b == SIBLING_HANDLE ? "SIBLING " : published_label,8); return 8;
-        }
-        return (LONG)peer_state_flags;
-    }
-    if (fn == CUIS_ENTRY_PUBLISH) {
-        if (b >= 6 || c || !e || e > CUIS_ENTRY_BYTES) return EINVAL;
-        if (registered_items & (1U << b)) return EAGAIN;
-        registered_items |= 1U << b;
-        __builtin_memcpy(registered_text,(void *)(uintptr_t)d,e);
-        return (LONG)b;
-    }
-    if (fn==CUIS_STREAM_RECEIPT) {
-        CUIS_RECEIPT_RECORD *receipt=(CUIS_RECEIPT_RECORD *)(uintptr_t)c;
-        if (d!=sizeof(*receipt)) return EINVAL;
-        if (b==CUIS_RECEIPT_QUERY) {
-            if (!receipt->slot && (child_status || child_receipt_state)) {
-                receipt->state=child_receipt_state ? child_receipt_state : CUIS_RECEIPT_BOUND;
-                receipt->tag=17;
-            }
-            return E_OK;
-        }
-        if (b==CUIS_RECEIPT_PREPARE) {
-            uintptr_t high=(uintptr_t)receipt & ~(uintptr_t)0xffffffffUL;
-            __builtin_memcpy(child_packet,(void *)(high | receipt->packet),16);
-            child_receipt_state=CUIS_RECEIPT_PREPARED;
-        } else if (b==CUIS_RECEIPT_COMMIT) {
-            if (child_publish_error) return child_publish_error;
-            if (pipe_count+16>sizeof(pipe_data)) return EAGAIN;
-            __builtin_memcpy(pipe_data+pipe_count,child_packet,16);
-            __builtin_memset(pipe_receipt_start+pipe_count,0,16);
-            pipe_receipt_start[pipe_count] = 16;
-            pipe_count+=16;
-            child_status=0;
-            child_receipt_state=CUIS_RECEIPT_COMMITTED;
-            return 16;
-        } else if (b==CUIS_RECEIPT_ACK) child_receipt_state=CUIS_RECEIPT_ACKNOWLEDGED;
-        else if (b==CUIS_RECEIPT_RECLAIM) child_receipt_state=0;
-        else return EINVFN;
+        *state = (CUIS_PEER_STATE){ .endpoint = b, .client_id = b == SIBLING_HANDLE ? 41 : client_id,
+            .process_low = 123, .process_high = 5, .tag = published_tag, .state = peer_state_flags, .label_length = 8 };
+        __builtin_memcpy(state->label,b == SIBLING_HANDLE ? "SIBLING " : published_label,8);
         return E_OK;
     }
-    if (fn == CUIS_SETTING) {
-        if (a >= 38) return EINVAL;
-        if (!e) {
-            LONG value;
-            if ((LONG)a == colour_fail_slot) return EACCDN;
-            value = colour_settings_set & (1ULL << a) ? colour_settings[a] : EFILNF;
-            /* A queued peer can publish between separate scalar reads only
-             * when the querying client has no display ownership. */
-            if (colour_peer_pending && !display_nesting) publish_peer_colours();
-            return value;
+    if (fn == CUIS_ENTRY_PUBLISH) {
+        ULONG slot;
+
+        if (b != 6 || c || !e || e > CUIS_ENTRY_BYTES) return EINVAL;
+        for (slot = 0; slot < b && (registered_items & (1U << slot)); slot++) ;
+        if (slot == b) return EAGAIN;
+        registered_items |= 1U << slot;
+        __builtin_memcpy(registered_text,(void *)(uintptr_t)d,e);
+        return (LONG)slot;
+    }
+    if (fn == CUIS_STREAM_RECEIPT) {
+        CUIS_PROCESS_RECEIPT *receipt = (CUIS_PROCESS_RECEIPT *)(uintptr_t)c;
+        if (d != sizeof(*receipt)) return EINVAL;
+        if (b == CUIS_RECEIPT_NEXT_COMPLETION) {
+            if (!child_status) return 0;
+            __builtin_memset(receipt, 0, sizeof(*receipt));
+            receipt->generation_low = 17;
+            receipt->completion.pid = (ULONG)child_status >> 16;
+            receipt->completion.kind = PROCESS_COMPLETION_NORMAL;
+            receipt->completion.status = (UWORD)child_status;
+            receipt->completion.order_low = 1;
+            return 1;
         }
-        if (e & 1) { colour_settings[a] = b; colour_settings_set |= 1ULL << a; }
-        if (e & 2) { colour_settings[c] = d; colour_settings_set |= 1ULL << c; }
+        if (b != CUIS_RECEIPT_PUBLISH_COMPLETION || f != 16 || receipt->generation_low != 17)
+            return EINVAL;
+        if (child_publish_error) return child_publish_error;
+        if (pipe_count + 16 > sizeof(pipe_data)) return EAGAIN;
+        __builtin_memcpy(pipe_data + pipe_count, (void *)(uintptr_t)e, 16);
+        __builtin_memset(pipe_receipt_start + pipe_count, 0, 16);
+        pipe_receipt_start[pipe_count] = 16;
+        pipe_count += 16;
+        child_status = 0;
         return E_OK;
     }
     if (fn == CUIS_BACKGROUND) {
@@ -444,21 +516,24 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (b == 3) background_state &= ~2;
         return E_OK;
     }
-    if (fn == CUIS_BACKGROUND_REGION) {
+    if (fn == CUIS_REGION_INFO && a == CUIS_REGION_BACKGROUND) {
         if (background_regions) {
             if (b >= region_count) return 0;
-            *(LONG *)(uintptr_t)c = region_values[b][0]; *(LONG *)(uintptr_t)d = region_values[b][1];
-            *(LONG *)(uintptr_t)e = region_values[b][2]; *(LONG *)(uintptr_t)f = region_values[b][3];
+            *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ region_values[b][0],region_values[b][1],region_values[b][2],region_values[b][3] };
             return 1;
         }
         if (b) return 0;
-        *(LONG *)(uintptr_t)c = 0; *(LONG *)(uintptr_t)d = 0;
-        *(LONG *)(uintptr_t)e = 640; *(LONG *)(uintptr_t)f = 400;
+        *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ 0,0,640,400 };
         return 1;
     }
-    if (fn == CUIS_DISPLAY_INFO) return a == 0 ? 640 : a == 1 ? 400 : 0;
+    if (fn == CUIS_DISPLAY_INFO) {
+        CUIS_DISPLAY_STATE *state = (CUIS_DISPLAY_STATE *)(uintptr_t)a;
+        *state = (CUIS_DISPLAY_STATE){ 640,400,0,0,stack_values[0],stack_values[1],stack_values[2],stack_values[0] };
+        return E_OK;
+    }
     if (fn == CUIS_WINDOWS_RESET) {
         if (reset_error) return reset_error;
+        if (b && b != pipe_head) return EAGAIN;
         __builtin_memset(native_windows,0,sizeof(native_windows));
         display_nesting = mouse_nesting = 0; return E_OK;
     }
@@ -472,23 +547,23 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (c) click_interval = (ULONG)b;
         return (LONG)click_interval;
     }
-    if (fn == CUIS_STACK_QUERY || fn == CUIS_WINDOW_INFO) {
-        *(LONG *)(uintptr_t)b = stack_values[0]; *(LONG *)(uintptr_t)c = stack_values[1];
-        *(LONG *)(uintptr_t)d = stack_values[2];
-        if (fn == CUIS_WINDOW_INFO) *(LONG *)(uintptr_t)e = stack_values[3];
+    if (fn == CUIS_WINDOW_INFO) {
+        CUIS_WINDOW_STATE *state = (CUIS_WINDOW_STATE *)(uintptr_t)b;
+        *state = (CUIS_WINDOW_STATE){ stack_values[0],stack_values[1],stack_values[2],stack_values[3] };
         return E_OK;
     }
     if (fn == CUIS_NOTICE_PEEK) {
-        if (notice_kind) { *(LONG *)(uintptr_t)b = notice_native; *(LONG *)(uintptr_t)c = notice_id; }
+        CUIS_NOTICE_STATE *state = (CUIS_NOTICE_STATE *)(uintptr_t)b;
+        if (notice_kind) *state = (CUIS_NOTICE_STATE){ notice_native, notice_id, 1 };
         return notice_kind;
     }
     if (fn == CUIS_NOTICE_PUBLISH) {
         if (publish_failure) return publish_failure;
-        if (b != (UQUAD)notice_native || c != (UQUAD)notice_kind) return EACCDN;
-        if (pipe_count + e > sizeof(pipe_data)) return EAGAIN;
-        __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)d, e);
-        __builtin_memset(pipe_receipt_start+pipe_count,0,e);
-        pipe_count += e; notice_kind = 0; return E_OK;
+        if (b != (UQUAD)notice_native || c != (UQUAD)notice_kind || d != 1) return E_CHNG;
+        if (pipe_count + f > sizeof(pipe_data)) return EAGAIN;
+        __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)e, f);
+        __builtin_memset(pipe_receipt_start+pipe_count,0,f);
+        pipe_count += f; notice_kind = 0; return E_OK;
     }
     if (fn == CUIS_CONTROL_READ) {
         if ((LONG)a != control_target) return 0;
@@ -500,11 +575,10 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *(LONG *)(uintptr_t)e = control_events[control_at++][3];
         return 1;
     }
-    if (fn == CUIS_WINDOW_REGION) {
+    if (fn == CUIS_REGION_INFO) {
         if (region_error) return region_error;
         if (b >= region_count) return 0;
-        *(LONG *)(uintptr_t)c = region_values[b][0]; *(LONG *)(uintptr_t)d = region_values[b][1];
-        *(LONG *)(uintptr_t)e = region_values[b][2]; *(LONG *)(uintptr_t)f = region_values[b][3];
+        *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ region_values[b][0],region_values[b][1],region_values[b][2],region_values[b][3] };
         return 1;
     }
     if (fn == CUIS_MOUSE_LOCK) {
@@ -526,48 +600,25 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (!display_nesting && colour_peer_pending) publish_peer_colours();
         return E_OK;
     }
-    if ((fn >= CUIS_WINDOW_CREATE && fn <= CUIS_WINDOW_LOWER) || fn == CUIS_FOCUS_QUERY || (fn == CUIS_WINDOW_IDENTIFY || fn == CUIS_WINDOW_OUTSET || fn == CUIS_WINDOW_POLICY || fn == CUIS_WINDOW_CONTENT || fn == CUIS_WINDOW_CORNER))
-        return window_transport(fn, a);
-    if (fn == CUIS_SESSION_LABEL) {
-        if (!label_result) __builtin_memcpy(published_label,(void *)(uintptr_t)b,8);
-        return label_result;
-    }
-    if (fn == CUIS_LABEL_FIND) return __builtin_memcmp((void *)(uintptr_t)a,published_label,8) ? EFILNF : handle;
+    if ((fn >= CUIS_WINDOW_CREATE && fn <= CUIS_WINDOW_LOWER) || fn == CUIS_FOCUS_QUERY)
+        return window_transport(fn, a, e);
     if (fn == CUIS_INPUT_STATE) {
         if (state_error) return state_error;
         *(LONG *)(uintptr_t)b = state_values[0]; *(LONG *)(uintptr_t)c = state_values[1];
         *(LONG *)(uintptr_t)d = state_values[2]; *(LONG *)(uintptr_t)e = state_values[3];
         return E_OK;
     }
-    if (fn == CUIS_STREAM_PENDING) return pipe_count;
-    if (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ || fn == CUIS_STREAM_PEEK) {
+    if (fn == CUIS_STREAM_WRITE) {
         if (failure) return failure;
         pipe_block = d == 1;
-        if (shared_process_peer && fn == CUIS_STREAM_WRITE && a == SIBLING_HANDLE) {
+        if (shared_process_peer && a == SIBLING_HANDLE) {
             last_message_peer = (LONG)a; return (LONG)c;
         }
         if (a != (UQUAD)handle) return EACCDN;
-        if (fn == CUIS_STREAM_WRITE) {
-            if (pipe_count + c > sizeof(pipe_data)) return EAGAIN;
-            if (c) __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)b, (ULONG)c);
-            __builtin_memset(pipe_receipt_start+pipe_count,0,c);
-            pipe_count += (ULONG)c;
-        } else {
-            if (read_error) return read_error;
-            if (pipe_count < c) return EAGAIN;
-            if (c) __builtin_memcpy((void *)(uintptr_t)b, pipe_data, (ULONG)c);
-            if (lifecycle_test) {
-                lifecycle_offset = lifecycle_unread <= 32 && lifecycle_unread >= c ? 32-lifecycle_unread : EFILNF;
-                lifecycle_read_bytes = c;
-                if (fn == CUIS_STREAM_READ) lifecycle_unread = c >= lifecycle_unread ? 0 : lifecycle_unread-c;
-            }
-            if (fn == CUIS_STREAM_PEEK) return (LONG)c;
-            if (d == CUIS_STREAM_READ_ORIGIN && e)
-                *(LONG *)(uintptr_t)e = c && c == pipe_receipt_start[0];
-            pipe_count -= (ULONG)c;
-            __builtin_memmove(pipe_data, pipe_data + c, pipe_count);
-            __builtin_memmove(pipe_receipt_start,pipe_receipt_start+c,pipe_count);
-        }
+        if (pipe_count + c > sizeof(pipe_data)) return EAGAIN;
+        if (c) __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)b, (ULONG)c);
+        __builtin_memset(pipe_receipt_start+pipe_count,0,c);
+        pipe_count += (ULONG)c;
         return (LONG)c;
     }
     return EINVFN;
@@ -934,11 +985,12 @@ static int window_failures(void)
     frame_screen_width = 640;
     window_error_fn = CUIS_WINDOW_CREATE; window_error = ENSMEM;
     CHECK(wind_create(0, 0, 0, 10, 10) == -1);
-    window_error_fn = CUIS_WINDOW_IDENTIFY; window_error = EACCDN;
-    CHECK(wind_create(0, 0, 0, 10, 10) == -1 && native_windows[0] == 0);
-    window_error = 32768;
+    window_error = EIMBA;
     CHECK(wind_create(0, 0, 0, 10, 10) == -1 && native_windows[0] == 0);
     window_error_fn = 0;
+    window_override_identifier = 32768;
+    CHECK(wind_create(0, 0, 0, 10, 10) == -1 && native_windows[0] == 0);
+    window_override_identifier = 0;
     id = wind_create(0, 0, 0, 10, 10); CHECK(id > 0);
     window_error_fn = CUIS_WINDOW_SHOW; window_error = EAGAIN;
     CHECK(wind_open(id, 1, 2, 10, 20) == 0);
@@ -1735,7 +1787,7 @@ int main(void)
     pid = 32767; client_id = 32767;
     CHECK(appl_init() == 32767 && gl_apid == 32767 && appl_exit() == 1 && closes == 3);
     label_result = EACCDN;
-    CHECK(mt_appl_init(&other) == -1 && !live && gl_apid == -1 && other.ap_id == -1 && closes == 4);
+    CHECK(mt_appl_init(&other) == -1 && !live && gl_apid == -1 && other.ap_id == -1 && closes == 3);
     {
         char name[9] = { 'u', 'n', 't', 'o', 'u', 'c', 'h', 'e', 'd' };
         short type = -7, found = -7;

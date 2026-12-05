@@ -8,6 +8,8 @@
 #include "string.h"
 #if CONF_WITH_XFS_BIO_TEST
 #include "ptos_xfs_bio.h"
+#include "xfs_bio_disk.h"
+#include "xfs_namespace.h"
 #include "kprint.h"
 #include "../tests/xfs/bio_ext2.h"
 #include "../tests/xfs/mint_fat_io.h"
@@ -438,3 +440,33 @@ LONG xfs_test_init(void)
     return ptos_xfs_mount_drive('R' - 'A', &mount,
                                ptos_xfs_init_driver(test_init), &test_extensions);
 }
+
+#if CONF_WITH_XFS_BIO_TEST && XFS_BIO_PARTITION_SLOTS
+void xfs_volume_test_init(void);
+void xfs_volume_test_init(void)
+{
+    static const char message[] = "unlettered FAT partition";
+    XFS_FILE *file;
+    char content[sizeof(message)];
+    LONG rc;
+
+    if (!xfs_bio_partition_generation(BLKDEVNUM)) return;
+    rc = xfs_open_description("V:/EXTRAFAT/VOLUME.TXT",RO_MODE,0,FALSE,&file);
+    if (rc == E_OK) {
+        rc = xfs_read(file,sizeof(content),(UBYTE *)content);
+        if (xfs_close_file(file) != E_OK || rc != (LONG)sizeof(content) - 1 ||
+            memcmp(content,message,sizeof(message) - 1))
+            rc = EREADF;
+        else
+            rc = xfs_open_description("V:/PART001/RESULT.TXT",RW_MODE,0,TRUE,&file);
+        if (rc == E_OK) {
+            rc = xfs_write(file,sizeof(message) - 1,(const UBYTE *)message);
+            if (xfs_close_file(file) != E_OK || rc != (LONG)sizeof(message) - 1)
+                rc = EWRITF;
+            else
+                rc = xfs_sync_providers();
+        }
+    }
+    kprintf("Volumefs unlettered FAT: %s (%ld)\n",rc == E_OK ? "PASS" : "FAIL",(long)rc);
+}
+#endif

@@ -3,6 +3,17 @@
 #define XFS_BIO_DISK_H
 #include "portab.h"
 
+/* Private BIO device numbers above Z: refer to partitions without letters.
+ * The disk scan runs before the heap is available. Reserve enough boot
+ * slots for a standard 128-entry GPT even when the letters are already used.
+ */
+#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#define XFS_BIO_PARTITION_SLOTS 128
+#else
+#define XFS_BIO_PARTITION_SLOTS 0
+#endif
+#define XFS_BIO_DEVICE_COUNT (BLKDEVNUM + XFS_BIO_PARTITION_SLOTS)
+
 typedef struct {
     UWORD unit;
     ULONG start, sectors, sector_size;
@@ -11,6 +22,11 @@ typedef struct {
 } XFS_BIO_VOLUME;
 
 LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *volume);
+#if XFS_BIO_PARTITION_SLOTS
+WORD xfs_bio_device_limit(void);
+ULONG xfs_bio_partition_generation(WORD device);
+void xfs_bio_forget_partitions(UWORD unit);
+#endif
 LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG physical,
                       UWORD sectors, void *data);
 LONG xfs_bio_media(WORD drive);

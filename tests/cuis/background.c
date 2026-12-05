@@ -1,34 +1,34 @@
 /* Background ownership, clipping, capture and per-client reset use real CUIS. */
-#define BGREG(h,i) cuis_background_region(h,i,0x1000,0x1004,0x1008,0x100c)
+#define BGREG(h,i) read_region(CUIS_REGION_BACKGROUND,i)
 static int background_checks(void)
 {
     LONG a, b, window, result, area;
     ULONG i, before;
     CUIS_CLIENT *ca, *cb;
+    CUIS_DISPLAY_STATE state;
     next_handle = next_window_handle = 0;
     run = &first;
-    CHECK(cuis_display_info(0) == EACCDN && cuis_windows_reset(0) == EACCDN);
+    CHECK(cuis_display_info(0x20000) == EACCDN && cuis_windows_reset(0,0) == EACCDN);
     a = cuis_service(CUIS_SESSION_START,0); ca = *find_owner(run);
-    CHECK(a >= 0 && cuis_display_info(0) == display_width && cuis_display_info(1) == display_height);
-    CHECK(cuis_display_info(4) == EINVAL && cuis_display_info(1ULL<<32) == EINVAL);
+    CHECK(a >= 0 && cuis_display_info(0x20000) == E_OK);
+    memcpy(&state, stream_output, sizeof(state));
+    CHECK(state.width == display_width && state.height == display_height);
+    CHECK(cuis_display_info(0x20001) == EINVAL && cuis_display_info(1ULL<<32) == EINVAL);
+    CHECK(cuis_display_info(0x10000) == EIMBA);
     CHECK(cuis_background(1ULL<<32,1) == EINVAL && cuis_background(a,5) == EINVAL);
     CHECK(cuis_background(a,1) == EACCDN && cuis_background(a,2) == 0);
     CHECK(cuis_display_lock(a,1,0) == E_OK && cuis_background(a,1) == E_OK);
-    CHECK(background_front == ca && cuis_background(a,2) == 3 && cuis_display_info(3) == ca->aes_id);
+    CHECK(background_front == ca && cuis_background(a,2) == 3 && cuis_display_info(0x20000) == E_OK);
+    memcpy(&state, stream_output, sizeof(state));
+    CHECK(state.background == ca->aes_id);
     CHECK(cuis_background(a,3) == E_OK && cuis_background(a,2) == 1);
     CHECK(BGREG(a,0) == 1 && copied[0] == 0 && copied[1] == 0);
     CHECK(copied[2] == display_width && copied[3] == display_height && BGREG(a,1) == 0);
-    CHECK(cuis_setting(0,0,0,0,0) == EFILNF);
-    CHECK(cuis_setting(0,0xffff,37,0x1122,3) == E_OK);
-    CHECK(cuis_setting(0,0,0,0,0) == 0xffff && cuis_setting(37,0,0,0,0) == 0x1122);
-    CHECK(cuis_setting(0,0,64,1,3) == EINVAL && cuis_setting(0,0,0,0,0) == 0xffff);
-    CHECK(cuis_setting(64,0,0,0,0) == EINVAL && cuis_setting(0,65536,0,0,1) == EINVAL);
     CHECK(cuis_display_lock(a,0,0) == E_OK);
     run = &second; b = cuis_service(CUIS_SESSION_START,0); cb = *find_owner(run);
     CHECK(b >= 0 && cuis_background(a,2) == EACCDN);
-    CHECK(cuis_setting(0,1,0,0,1) == EACCDN && cuis_setting(37,0,0,0,0) == 0x1122);
     CHECK(cuis_display_lock(b,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,b,20) == E_OK);
+    CHECK(test_surface_install(b,20) == E_OK);
     CHECK(cuis_background(b,1) == E_OK && background_front == cb && cb->background_next == ca);
     CHECK(cuis_background(b,3) == E_OK);
     window = cuis_window_service(CUIS_WINDOW_CREATE,10,30,100,80,0);
@@ -74,22 +74,22 @@ static int background_checks(void)
     CHECK(cuis_keyboard_event(0x1234) && ca->key_count == 1);
     CHECK(cuis_mouse_lock(a,1,0) == E_OK && cuis_display_lock(a,1,0) == E_OK);
     CHECK(cuis_display_lock(a,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25) == E_OK && surface_painter == ca);
+    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25,0) > 0 && surface_painter == ca);
     ca->pointer_hidden = 2;
     before = cuis_window_count();
-    CHECK(cuis_windows_reset(a) == E_OK && !mouse_owner && !display_owner && !ca->pointer_hidden);
+    CHECK(cuis_windows_reset(a,0) == E_OK && !mouse_owner && !display_owner && !ca->pointer_hidden);
     CHECK(!surface_painter && !surface_paint_height);
     CHECK(cuis_window_count() == before && cuis_service(CUIS_SESSION_QUERY,a) == E_OK);
     CHECK(background_front == ca); /* wind_new retains desktop registration. */
     CHECK(cuis_display_lock(a,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_END,a,0) == E_OK && cuis_display_lock(a,0,0) == E_OK);
+    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25,0) > 0);
+    CHECK(cuis_surface_service(CUIS_SURFACE_END,a,surface_ticket,0) == E_OK && cuis_display_lock(a,0,0) == E_OK);
     run = &second;
-    CHECK(cuis_surface_service(CUIS_SURFACE_REGISTER,b,20) == E_OK);
+    CHECK(test_surface_install(b,20) == E_OK);
     CHECK(cuis_display_lock(b,1,0) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,b,22) == E_OK);
-    CHECK(cuis_surface_service(CUIS_SURFACE_END,b,0) == E_OK && cuis_display_lock(b,0,0) == E_OK);
-    CHECK(cuis_windows_reset(b) == E_OK && !cb->windows && !cb->window_count);
+    CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,b,22,0) > 0);
+    CHECK(cuis_surface_service(CUIS_SURFACE_END,b,surface_ticket,0) == E_OK && cuis_display_lock(b,0,0) == E_OK);
+    CHECK(cuis_windows_reset(b,0) == E_OK && !cb->windows && !cb->window_count);
     CHECK(cuis_display_lock(b,1,0) == E_OK);
     region_exit_on_output = TRUE;
     CHECK(BGREG(b,0) == EIMBA && !*find_owner(run));
@@ -97,7 +97,6 @@ static int background_checks(void)
     CHECK(BGREG(a,0) == 1);
     cuis_process_exit(&first);
     CHECK(!background_front && !background_capture && !cuis_window_count() && allocations == frees);
-    ui_settings_set = 0;
     return 0;
 }
 #undef BGREG

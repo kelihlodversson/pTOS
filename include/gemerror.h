@@ -66,6 +66,10 @@
 #define EINTR     -128L  /* Interrupted function call */
 #define EPIPE      -81L  /* Broken pipe */
 #define ELOOP      -80L  /* Too many symbolic links */
+#define EFBIG      -71L  /* File too large */
+#define ENOTEMPTY  -83L  /* Directory not empty */
+#define EEXIST     -85L  /* File exists */
+#define ENOSPC     -91L  /* No space left on device */
 #define    EOPNOTSUPP -307L /* Operation not supported.  */
 #define    ESHUTDOWN  -319L /* Cannot send after shutdown.  */
 #define ETIMEDOUT  -320L /* Time out error */

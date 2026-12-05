@@ -24,12 +24,13 @@ supports two sources:
 The calling PROCESS and exact endpoint are retained across fallible preflight.
 Child readiness is combined with the existing input, message and timer sources.
 The wait detaches its predicate under input exclusion, restores IRQ state
-and releases its observer leases before clearing the endpoint's import fence.
-It then releases endpoint and PROCESS references before the caller can
-reach the cancellation checkpoint. For an otherwise reclaimable
-receipt with a closed right, RECLAIM returns EAGAIN while an import or release
-envelope is active on the endpoint. An implicit wait can release that fence
-before the child exits. Public Pwaitpid retains its own consumption rights.
+and releases its observer leases. It then releases endpoint and PROCESS
+references before the caller can reach the cancellation checkpoint. Public
+Pwaitpid retains its own consumption rights.
+
+Descriptor-backed receipts use the endpoint's CUIS_READY_CHILD interest and
+retain their descriptions independently of explicit diagnostic wait leases.
+See cuis.txt and pexecve-migration.txt for the launch and publication protocol.
 
 Checked copies rely on the built-in single-CPU backing provider with
 non-yielding materialization and exclusion of mapping reentry.
@@ -50,9 +51,7 @@ Validation layers
   A separate pending-child case has no immediate timer/admission injection: the
   parent blocks on the observer-aware scheduler predicate while another real
   PROCESS executes and completes, then reaps independently through Pwait.
-- tools/test-cuis-receipts.py uses the production CUIS device callbacks and
-  receipt logic with a modeled PROCESS owner. It checks CLOSE before import,
-  during import and after ARM, plus fence release after record delivery.
-- The native x32 Pclone regression uses the public traps to close the exact
-  right from a sibling THREAD, wake the implicit wait and reclaim the receipt
-  while the observed child is still running. The caller then reaps it normally.
+- The main host CUIS suite exercises descriptor-backed receipt ordering,
+  cancellation, exact console lease ownership and endpoint retirement.
+- The gated native x32 receipt probe publishes around an actual user THREAD
+  fault and verifies that the surviving THREAD delivers each completion once.

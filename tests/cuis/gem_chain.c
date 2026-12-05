@@ -6,7 +6,7 @@
 #include "../elf_client.h"
 #include <unistd.h>
 #include "gem_chain.h"
-#include "process_exec.h"
+#include "pexecve.h"
 static int failure(unsigned line)
 {
     const char *digits = "0123456789abcdef";
@@ -106,10 +106,8 @@ int gem_chain_client(int argc, char **argv)
     }
     VERIFY(!shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_CHAIN,"ABSENT.PRG",target));
     if (role == 'c') {
-        PROCESS_EXEC_REQUEST request = {0};
-        request.operation = PROCESS_EXEC_CANCEL_DEFERRED;
-        VERIFY(call(1,0x154,(uint64_t)(int64_t)PROCESS_EXEC_SSYSTEM,(uintptr_t)&request,sizeof(request),0) == 0);
-        VERIFY(call(1,0x154,(uint64_t)(int64_t)PROCESS_EXEC_SSYSTEM,(uintptr_t)&request,sizeof(request),0) == 0);
+        VERIFY(call(1,GEMDOS_PEXECVE,PEXECVE_CANCEL_DEFERRED,0,0,0) == 0);
+        VERIFY(call(1,GEMDOS_PEXECVE,PEXECVE_CANCEL_DEFERRED,0,0,0) == 0);
     }
     if (role == 'j') VERIFY(call(1,0x41,(uintptr_t)"C:\\APPS\\DELETED.PRG",0,0,0) == 0);
     VERIFY(shel_envrn(&value,"CHAIN_ENV=") == 1 && value && equal(value,"original"));

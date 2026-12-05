@@ -9,9 +9,20 @@
 #define GEMDOS_DREADDIR   0x129
 #define GEMDOS_DREWINDDIR 0x12a
 #define GEMDOS_DCLOSEDIR  0x12b
+#define GEMDOS_DCNTL      0x130
 #define GEMDOS_DXREADDIR  0x142
 #define GEMDOS_DREADLABEL 0x152
 #define GEMDOS_DWRITELABEL 0x153
+
+#define GEMDOS_FS_INFO 0xf100
+#define GEMDOS_FS_RAMFS 0x00040000UL
+
+typedef struct {
+    char name[32];
+    ULONG version, type;
+    char type_name[32];
+} GEMDOS_FS_INFORMATION;
+typedef char GEMDOS_FS_INFORMATION_SIZE[(sizeof(GEMDOS_FS_INFORMATION) == 72) ? 1 : -1];
 
 /* The target compiler supplies the caller's alignment, while LONG always
  * occupies four bytes even inside the LP64 x32 kernel. */

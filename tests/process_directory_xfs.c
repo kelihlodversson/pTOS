@@ -469,6 +469,116 @@ static void test_alias_paths(void)
     CHECK(acquired == released && !heap_objects);
 }
 
+#if CONF_WITH_VOLUMEFS
+static long _cdecl volume_test_label(fcookie *cookie, char *out, int size)
+{
+    const char *label = cookie->dev == 4 ? "Shared Disk~D" : "Shared Disk";
+
+    if (cookie->dev == 6) label = "Cache";
+#if XFS_BIO_PARTITION_SLOTS
+    if (cookie->dev == BLKDEVNUM + 2) return EFILNF;
+#endif
+    return strlcpy(out,label,size) < (size_t)size ? E_OK : ERANGE;
+}
+
+static void test_volume_paths(void)
+{
+    static VOLUMEFS_REGISTRATION shared, cache;
+    VOLUMEFS_REGISTRATION duplicate = {0};
+    XFS_DIRREF dir = {0}, clone = {0};
+    fcookie entry;
+    XATTR attr;
+    XFS_FILE *file;
+    char name[80], other[80];
+    UBYTE value;
+    WORD drive = VOLUMEFS_DRIVE + 1;
+
+    model_fs.readlabel = second_fs.readlabel = volume_test_label;
+    CHECK(volumefs_register_mount(&shared,&second_mount,5) == E_OK);
+    CHECK(volumefs_register_mount(&cache,&second_mount,6) == E_OK);
+    CHECK(volumefs_register_mount(&duplicate,&second_mount,7) == EEXIST);
+    CHECK(xfs_rebind_drive(VOLUMEFS_DRIVE,&second_mount,3) == EACCDN &&
+          !(drvbits & (1UL << VOLUMEFS_DRIVE)));
+    volumefs_init();
+    CHECK((drvbits & (1UL << VOLUMEFS_DRIVE)) &&
+          xfs_rebind_drive(3,&second_mount,3) == E_OK);
+    CHECK(xfs_alias_drive(VOLUMEFS_DRIVE,3) == EACCDN);
+    CHECK(open_iterator("V:/",0,&dir) == E_OK);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Shared Disk~C"));
+    CHECK(xfs_entry_attributes(&entry,&attr) == E_OK && (attr.mode & XFS_IFMT) == XFS_IFDIR);
+    xfs_drop_entry(&entry);
+    CHECK(xfs_clone_directory(&dir,&clone) == E_OK);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Shared Disk~D"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&clone,other,sizeof(other),&entry) > 0 && !strcmp(other + 4,name + 4));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Shared Disk_D"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Shared Disk"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name + 4,"Cache"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) == ENMFIL);
+    CHECK(xfs_close_directory(&clone) == E_OK && xfs_close_directory(&dir) == E_OK);
+
+    CHECK(open_iterator("V:/",TOS_SEARCH,&dir) == E_OK);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name,"C"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name,"D"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name,"E"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) > 0 && !strcmp(name,"Cache"));
+    xfs_drop_entry(&entry);
+    CHECK(xfs_next_entry(&dir,name,sizeof(name),&entry) == ENMFIL);
+    CHECK(xfs_close_directory(&dir) == E_OK);
+
+    CHECK(xfs_do_chdir("V:/shared disk~d/SUB") == E_OK && last_device == 3);
+    CHECK(xfs_getcwd(name,drive,sizeof(name),FALSE) == E_OK && !strcmp(name,"\\Shared Disk~D\\SUB"));
+    CHECK(xfs_do_getdir(name,drive) == E_OK && !strcmp(name,"\\D\\SUB"));
+    CHECK(xfs_do_chdir("V:/shared disk/SUB") == E_OK && last_device == 5);
+    CHECK(xfs_getcwd(name,drive,sizeof(name),FALSE) == E_OK && !strcmp(name,"\\Shared Disk\\SUB"));
+    CHECK(xfs_do_getdir(name,drive) == EACCDN);
+    CHECK(xfs_do_chdir("V:/cache/SUB") == E_OK && last_device == 6);
+    CHECK(xfs_do_getdir(name,drive) == E_OK && !strcmp(name,"\\Cache\\SUB"));
+    CHECK(xfs_do_chdir("V:../..") == E_OK && xfs_do_getdir(name,drive) == E_OK && !*name);
+    CHECK(xfs_open_description("V:/Shared Disk~C/ABS",RW_MODE,0,FALSE,&file) == E_OK);
+    CHECK(xfs_read(file,1,&value) == 1 && value == 2 && xfs_close_file(file) == E_OK);
+    CHECK(xfs_do_chdir("V:/D/SUB") == E_OK && xfs_unbind_drive(3) == E_OK);
+    CHECK(xfs_do_getdir(name,drive) == E_OK && !*name);
+#if XFS_BIO_PARTITION_SLOTS
+    {
+        extern ULONG xfs_host_partition_generations[3];
+        UWORD volume;
+        ULONG generation;
+        LONG map = drvbits;
+
+        xfs_host_partition_generations[0] = 1;
+        xfs_host_partition_generations[1] = 1;
+        xfs_host_partition_generations[2] = 1;
+        CHECK(volumefs_find("Shared Disk~001",name,&volume,&generation) == E_OK &&
+              volume == BLKDEVNUM + 1 && generation == 1 && !strcmp(name,"Shared Disk~001"));
+        CHECK(xfs_do_chdir("V:/PART001/SUB") == E_OK && last_device == BLKDEVNUM);
+        CHECK(xfs_do_getdir(name,drive) == E_OK && !strcmp(name,"\\PART001\\SUB"));
+        CHECK(xfs_do_chdir("V:/shared disk~002/SUB") == E_OK && last_device == BLKDEVNUM + 1);
+        CHECK(xfs_do_chdir("V:/PART003/SUB") == E_OK && last_device == BLKDEVNUM + 2);
+        CHECK(xfs_open_description("V:/PART001/ABS",RW_MODE,0,FALSE,&file) == E_OK);
+        CHECK(xfs_read(file,1,&value) == 1 && value == BLKDEVNUM && xfs_close_file(file) == E_OK);
+        CHECK(drvbits == map);
+        xfs_host_partition_generations[0]++;
+        CHECK(!volumefs_mount_live(volume,generation) &&
+              volumefs_open_mount(volume,generation,&dir) == E_CHNG);
+        memset(xfs_host_partition_generations,0,sizeof(xfs_host_partition_generations));
+        CHECK(volumefs_find("PART001",NULL,&volume,&generation) == EFILNF);
+    }
+#endif
+    xfs_proc_exit(&parent);
+    CHECK(xfs_unbind_drive(VOLUMEFS_DRIVE) == E_OK);
+    model_fs.readlabel = second_fs.readlabel = NULL;
+    CHECK(acquired == released && !heap_objects);
+}
+#endif
+
 static FS_HANDLE directory_handle;
 
 static LONG unexpected_entry(void *data, const UBYTE *record, LONG bytes)
@@ -721,6 +831,9 @@ int main(void)
     parent_drive = child_drive = 2;
     test_link_path_capacity();
     test_alias_paths();
+#if CONF_WITH_VOLUMEFS
+    test_volume_paths();
+#endif
     model_fs.readlink = NULL; /* The remaining faults model native FAT. */
     removing=TRUE;
     CHECK(xfs_do_rmdir("C:\\EMPTY\\") == E_OK && acquired == released);

@@ -490,18 +490,16 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
     case CUIS_SERVICE_CLASS:
 #if CONF_WITH_CUIS
         frame->rax = (UQUAD)(QUAD)(from_ring3 ?
-            ((fn == CUIS_SURFACE_REGISTER || fn == CUIS_SURFACE_STATUS ||
+            ((fn == CUIS_SURFACE_STATUS ||
               fn == CUIS_SURFACE_BEGIN || fn == CUIS_SURFACE_END) ?
-                 cuis_surface_service(fn, frame->rdi, frame->rsi) :
+                 cuis_surface_service(fn, frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_INPUT_INTERVAL ?
                  cuis_input_interval(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
              (fn == CUIS_NOTICE_PEEK || fn == CUIS_NOTICE_PUBLISH) ?
-                 cuis_notice_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             (fn == CUIS_STACK_QUERY || fn == CUIS_WINDOW_INFO) ?
-                 cuis_stack_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
+                 cuis_notice_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
+             fn == CUIS_WINDOW_INFO ? cuis_window_info(frame->rdi, frame->rsi) :
              fn == CUIS_WINDOW_AT ? cuis_window_at(frame->rdi, frame->rsi) :
              fn == CUIS_BACKGROUND ? cuis_background(frame->rdi, frame->rsi) :
-             fn == CUIS_BACKGROUND_REGION ? cuis_background_region(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
              fn == CUIS_DISPLAY_INFO ? cuis_display_info(frame->rdi) :
              fn == CUIS_KEYMAP_LOOKUP ? keyboard_map_lookup(frame->rdi,frame->rsi) :
              fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(frame->rdi, frame->rsi) :
@@ -509,30 +507,26 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
                  cuis_endpoint_barrier(frame->rdi,frame->rsi,frame->rdx) :
              fn == CUIS_STREAM_BATCH ?
                  cuis_stream_batch(frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) :
-             (fn >= CUIS_PEER_NEXT && fn <= CUIS_PEER_RAISE) ?
+             (fn == CUIS_PEER_QUERY || fn == CUIS_PEER_RAISE) ?
                  cuis_peer_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
-             (fn >= CUIS_ENTRY_PUBLISH && fn <= CUIS_ENTRY_READ) ?
+             (fn == CUIS_ENTRY_PUBLISH || fn == CUIS_ENTRY_INFO) ?
                  cuis_entry_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
-             fn == CUIS_WINDOWS_RESET ? cuis_windows_reset(frame->rdi) :
-             fn == CUIS_CONTEXT ? cuis_context(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
-             fn == CUIS_LAUNCH_ATTACH ? cuis_launch_attach(frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) :
+             fn == CUIS_WINDOWS_RESET ? cuis_windows_reset(frame->rdi,frame->rsi) :
              fn == CUIS_STREAM_RECEIPT ?
-                 cuis_stream_receipt(frame->rdi,frame->rsi,frame->rdx,frame->r10) :
-             fn == CUIS_SETTING ? cuis_setting(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
+                 cuis_stream_receipt(frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) :
              fn == CUIS_KEYBOARD_LOCK ? cuis_keyboard_lock(frame->rdi, frame->rsi) :
              fn == CUIS_DISPLAY_REDRAW ? cuis_display_redraw(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              fn == CUIS_MOUSE_LOCK ? cuis_mouse_lock(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_DISPLAY_LOCK ? cuis_display_lock(frame->rdi, frame->rsi, frame->rdx) :
-             fn == CUIS_WINDOW_REGION ? cuis_region_service(frame->rdi, frame->rsi, frame->rdx,
-                 frame->r10, frame->r8, frame->r9) :
+             fn == CUIS_REGION_INFO ? cuis_region_info(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_INPUT_STATE ? cuis_state_service(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ || fn == CUIS_STREAM_PEEK || fn == CUIS_STREAM_PENDING) ?
+             (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ) ?
                  cuis_stream_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             (fn == CUIS_SESSION_LABEL || fn == CUIS_LABEL_FIND) ?
-                 cuis_directory_service(fn, frame->rdi, frame->rsi, frame->rdx) :
+             fn == CUIS_ENDPOINT_PUBLISH ? cuis_endpoint_publish(frame->rdi, frame->rsi) :
              fn == CUIS_POINTER_STYLE ? cuis_pointer_style(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_CONTROL_READ ? cuis_control_service(frame->rdi,
                  frame->rsi, frame->rdx, frame->r10, frame->r8) :
+             fn == CUIS_SESSION_START ? cuis_endpoint_start(frame->rdi, frame->rsi) :
              fn <= CUIS_SESSION_END ? cuis_service(fn, frame->rdi) :
              cuis_window_service(fn, frame->rdi, frame->rsi, frame->rdx,
                                  frame->r10, frame->r8)) : EINVFN);

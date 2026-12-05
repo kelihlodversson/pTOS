@@ -5,6 +5,7 @@
 #include "cuis.h"
 #include "gemerror.h"
 #include "../elf_client.h"
+#include <string.h>
 #include <unistd.h>
 #include "gem_shell.h"
 #include "gem_buffer.h"
@@ -183,8 +184,26 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record));
     GEM_TEST_CHECK(record.generation == request.generation && (record.events & CUIS_READY_STREAM) && !record.key && !record.clicks);
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == EAGAIN);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)output,sizeof(output),0,0,0) == sizeof(output));
-    GEM_TEST_CHECK(output[0] == 1 && output[1] == 2 && output[2] == 3);
+    {
+        CUIS_STREAM_STATE head;
+        CUIS_STREAM_REQUEST transfer = { 0,(uintptr_t)output,(uintptr_t)&head,sizeof(output),
+                                         (ULONG)extra+1,CUIS_STREAM_SNAPSHOT,0 };
+        GEM_TEST_CHECK(PROC(0x104,fd,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EIHNDL);
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
+                       head.head && head.queued == sizeof(output) && output[0] == 1 && output[2] == 3);
+        transfer.expected_head = head.head;
+        transfer.flags = 0;
+        transfer.output = 1;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EIMBA);
+        transfer.output = (uintptr_t)&head;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
+                       head.head == transfer.expected_head && output[0] == 1 && output[1] == 2 && output[2] == 3);
+        GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)input,sizeof(input),0,(UQUAD)primary+1,0) == sizeof(input));
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EAGAIN);
+        transfer.expected_head = 0;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
+                       output[0] == 1 && output[1] == 2 && output[2] == 3);
+    }
 
     /* A stopped THREAD's uncommitted interest cannot stick to its PROCESS. */
     {
@@ -265,39 +284,67 @@ static int two_client_identity(short *idp, LONG pid)
     short id=*idp;
     LONG primary, extra, peer, after, sender, seen=0;
     PROCESS_IDENTITY process={0,0,0,0}, again={0,0,0,0};
-    CUIS_PEER_IDENTITY_DATA a,b;
+    CUIS_PEER_STATE a,b;
+    CUIS_ENTRY_STATE entry;
     WORD data[8]={700,32766,0,123,456,0,0,0}, out[8];
-    static const char label[8]={'S','E','C','O','N','D',' ',' '};
+    static const char desk_entry[] = "Second client";
+    const CUIS_ENDPOINT_METADATA metadata = {
+        .fields = CUIS_META_LABEL | CUIS_META_TAG, .tag = APP_APPLICATION,
+        .label_length = 8, .label = "SECOND  "
+    };
     short type,found,mode=APP_FIRST; char name[9]; int visits=0;
     primary=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,0,0,0,0,0,0);
-    extra=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,0,0,0,0,0);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,4,0,0,0,0)==EIMBA);
+    {
+        WORD descriptors[128];
+        unsigned count;
+        LONG fd = 0, rejected;
+
+        for (count = 0; count < sizeof(descriptors) / sizeof(*descriptors); count++) {
+            fd = PROC(0x45,1,0,0,0);
+            if (fd < 0) break;
+            descriptors[count] = (WORD)fd;
+        }
+        rejected = raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,(uintptr_t)&metadata,0,0,0,0);
+        while (count) GEM_TEST_CHECK(PROC(0x3e,descriptors[--count],0,0,0)==E_OK);
+        GEM_TEST_CHECK(fd==ENHNDL && rejected==ENHNDL && appl_find("SECOND")==-1);
+    }
+    extra=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,(uintptr_t)&metadata,0,0,0,0);
     GEM_TEST_CHECK(primary>=0 && extra>primary);
     {
         int status = endpoint_poll_checks(primary,extra);
         if (status) return status;
     }
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&process,sizeof(process),0)==0 && process.pid==pid);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,primary,CUIS_PEER_IDENTITY,(uintptr_t)&a,16,0)==16);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,extra,extra,CUIS_PEER_IDENTITY,(uintptr_t)&b,16,0)==16);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,primary,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&a,0,0)==E_OK);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,extra,extra,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&b,0,0)==E_OK);
     GEM_TEST_CHECK(a.client_id==(ULONG)id && b.client_id!=a.client_id &&
                    a.process_low==b.process_low && a.process_high==b.process_high &&
-                   a.process_low==process.number_low && a.process_high==process.number_high);
+                   a.process_low==process.number_low && a.process_high==process.number_high &&
+                   b.tag==APP_APPLICATION && b.label_length==8 && !memcmp(b.label,metadata.label,8));
     for(after=-1;;after=peer) {
-        peer=raw(CUIS_SERVICE_CLASS,CUIS_PEER_NEXT,primary,(QUAD)after,0,0,0,0);
-        if(peer<0) break;
+        CUIS_PEER_STATE entry;
+        LONG result=raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,(QUAD)after,CUIS_PEER_AFTER,(uintptr_t)&entry,0,0);
+
+        if(result==EFILNF) break;
+        GEM_TEST_CHECK(result==E_OK);
+        peer=(LONG)entry.endpoint;
         if(peer==primary) seen|=1;
         if(peer==extra) seen|=2;
     }
     GEM_TEST_CHECK(seen==3 && appl_find((const char *)(uintptr_t)(0xffff0000UL|(UWORD)pid))==id);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_LABEL,extra,(uintptr_t)label,8,0,0,0)==0 &&
-                   raw(CUIS_SERVICE_CLASS,CUIS_SESSION_TAG,extra,APP_APPLICATION,0,0,0,0)==0 &&
-                   appl_find("SECOND")== (short)b.client_id);
+    GEM_TEST_CHECK(appl_find("SECOND")== (short)b.client_id);
     while(appl_search(mode,name,&type,&found)) {
         mode=APP_NEXT; GEM_TEST_CHECK(++visits<=32767);
         if(found==id) seen|=4;
         if(found==(short)b.client_id) seen|=8;
     }
     GEM_TEST_CHECK(seen==15);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENTRY_PUBLISH,extra,1,0,
+                       (uintptr_t)desk_entry,sizeof(desk_entry),0)==0);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENTRY_INFO,primary,0,0,(uintptr_t)&entry,0,0)==E_OK &&
+                   entry.owner==(ULONG)extra && entry.bytes==sizeof(desk_entry) &&
+                   !memcmp(entry.data,desk_entry,sizeof(desk_entry)));
     GEM_TEST_CHECK(appl_write((short)b.client_id,16,data)==1 && data[1]==32766);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)out,16,0,(uintptr_t)&sender,0)==16 &&
                    sender==id && out[1]==32766 && out[3]==123 && out[4]==456);
@@ -311,8 +358,10 @@ static int two_client_identity(short *idp, LONG pid)
         GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&pollfd,1,0,0) == 1 && pollfd.revents == PTOS_POLLHUP);
         GEM_TEST_CHECK(PROC(0x3e,fd,0,0,0) == 0);
         GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,primary,0,0,0,0,0) == 0);
+        GEM_TEST_CHECK(appl_find("SECOND")==-1 &&
+                       raw(CUIS_SERVICE_CLASS,CUIS_ENTRY_INFO,primary,0,0,(uintptr_t)&entry,0,0)==EFILNF);
     }
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,extra,CUIS_PEER_IDENTITY,(uintptr_t)&b,16,0)==EFILNF);
+    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,extra,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&b,0,0)==EFILNF);
     GEM_TEST_CHECK(appl_find("SECOND")==-1);
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&again,sizeof(again),0)==0 &&
                    again.pid==process.pid && again.number_low==process.number_low && again.number_high==process.number_high);
@@ -472,6 +521,16 @@ int main(int argc, char **argv, char **envp)
     aes_global.ap_3resv = NULL; /* The alias was freed by mt_appl_exit. */
     id = appl_init(); GEM_TEST_CHECK(id > 0 && appl_exit() == 1);
     GEM_TEST_CHECK(context_checks() == 0);
+    {
+        static const char *const files[] = {
+            "V:\\ram\\AESBUF.DAT", "V:\\ram\\AESDEF.DAT", "V:\\ram\\AESSCRP.DAT"
+        };
+        for (i = 0; i < sizeof(files)/sizeof(files[0]); i++) {
+            LONG fd = PROC(0x3d,(uintptr_t)files[i],0,0,0);
+            GEM_TEST_CHECK(fd >= 0 && PROC(0x42,0,fd,2,0) > 0 && PROC(0x3e,fd,0,0,0) == 0);
+            GEM_TEST_CHECK(PROC(0x41,(uintptr_t)files[i],0,0,0) == 0);
+        }
+    }
     {
         static const char context_marker[] = "x32 AES explicit contexts and shared CUIS boundary: PASS\r\n";
         static const char marker[] = "x32 GEM lifecycle/timers: PASS\r\n";

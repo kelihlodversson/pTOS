@@ -5,6 +5,11 @@
 #include "test.h"
 #include "../../include/pclone.h"
 #include "../../include/threadcalls.h"
+#if defined(TEST_WITH_FPOLL_TIME64)
+#include "../../include/fpoll_abi.h"
+#include "../../include/pexecve.h"
+#include "../../include/process_fd_abi.h"
+#endif
 #include "gemdos_search.h"
 #include <mint/mintbind.h>
 #include <stdio.h>
@@ -255,6 +260,173 @@ static int __attribute__((noinline)) fork_at_depth(unsigned long depth)
 }
 #endif
 #if defined(TEST_WITH_FORK)
+#if defined(TEST_WITH_MULTITHREADING)
+static volatile struct {
+    int start_fork, finished, stop;
+    unsigned long cell, turns;
+    long parent;
+    int32_t tid;
+} threaded_fork;
+
+static int fork_from_thread(void)
+{
+    volatile unsigned long local = 0x13572468UL;
+    long pid = Pfork();
+    long status;
+
+    if (!pid) {
+        int bad = Pgetpid() == threaded_fork.parent || Pgetppid() != threaded_fork.parent ||
+            local != 0x13572468UL || threaded_fork.cell != 0x5a5a1234UL ||
+            trap_1_wll(GEMDOS_PTHJOIN, threaded_fork.tid, 0) != -20L; /* ESRCH */
+        local = 0;
+        threaded_fork.cell = 0;
+        if (test_launch(200, "MISSING.TOS", 0) != -33L) bad = 1;
+        Pterm(bad ? 74 : 73);
+        for (;;) { }
+    }
+    if (pid <= 0 || pid == threaded_fork.parent) return 0;
+    status = Pwaitpid(pid, 0, 0);
+    return (status >> 16) == pid && (status & 65535) == 73 &&
+        Pwaitpid(pid, 1, 0) < 0 && local == 0x13572468UL &&
+        threaded_fork.cell == 0x5a5a1234UL;
+}
+
+static void threaded_fork_worker(void *arg)
+{
+    (void)arg;
+    do {
+        threaded_fork.turns++;
+        (void)Syield();
+    } while (!threaded_fork.start_fork);
+
+    threaded_fork.finished = fork_from_thread() ? 1 : -1;
+    while (!threaded_fork.stop) (void)Syield();
+    Pterm(threaded_fork.finished > 0 ? 75 : 74);
+}
+
+static void test_threaded_fork(void)
+{
+    struct ptos_clone_args args = {0};
+    int32_t tid = 0, status = -1;
+    long stack = Malloc(32768);
+    long child;
+
+    ptest_assert_msg(stack > 0, "multithreaded Pfork fixture stack");
+    if (stack <= 0) return;
+    threaded_fork.parent = Pgetpid();
+    threaded_fork.cell = 0x5a5a1234UL;
+    args.entry = threaded_fork_worker;
+    args.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    args.stack_base = (void *)stack;
+    args.stack_size = 32768;
+    args.child_tid = &tid;
+    child = pclone_trap(&args, sizeof(args));
+    ptest_assert_msg(child > 0 && child == tid, "multithreaded Pfork fixture sibling");
+    if (child > 0) {
+        threaded_fork.tid = child;
+        while (!threaded_fork.turns) (void)Syield();
+#if defined(TEST_WITH_PRIVATE_CLONE_TEST)
+        ptest_assert_msg(pclone_trap(0,0xc8920600UL)==0 && Pfork()==-326L &&
+                         Pwaitpid(-1,1,0)==-33L,
+                         "multithreaded Pfork rolls back final publication failure");
+#endif
+        ptest_assert_msg(fork_from_thread(), "anchor Pfork with live sibling and private child");
+        threaded_fork.start_fork = 1;
+        while (!threaded_fork.finished) (void)Syield();
+        ptest_assert_msg(threaded_fork.finished > 0,
+                         "non-anchor Pfork resumes the invoking thread in a private child");
+        threaded_fork.stop = 1;
+        ptest_assert_msg(trap_1_wll(GEMDOS_PTHJOIN, child, (long)&status) == 0 && status == 75,
+                         "parent joins the independently surviving sibling after both forks");
+    }
+    ptest_assert_msg(Mfree((void *)stack) == 0, "multithreaded Pfork fixture stack released");
+}
+#endif
+
+static volatile struct {
+    volatile unsigned char *parent_byte, *peer_byte;
+    long child_pid;
+} shared_fork;
+
+/* The gate is external to the cloned memory. The original PROCESS unmaps
+ * its block before opening it, so the child must own the copied reservation. */
+#define SHARED_FORK_GATE "C:\\FORKSHR.TMP"
+
+static void shared_fork_peer(void *arg)
+{
+    long parent = Pgetpid();
+    long block = Malloc(8192);
+    long child, status;
+
+    (void)arg;
+    if (block <= 0) {
+        shared_fork.child_pid = block ? block : -1;
+        Pterm(74);
+    }
+    shared_fork.peer_byte = (void *)block;
+    *shared_fork.peer_byte = 0x43;
+    child = Pfork();
+    if (!child) {
+        while (gemdos_fsfirst(SHARED_FORK_GATE, 0)) (void)Syield();
+        if (Pgetpid() == parent || Pgetppid() != parent ||
+            *shared_fork.parent_byte != 0x42 || *shared_fork.peer_byte != 0x43 ||
+            shared_fork.parent_byte[4096] != 0)
+            Pterm(74);
+        shared_fork.parent_byte[4096] = 0x45;
+        *shared_fork.peer_byte = 0x46;
+        Pterm(73);
+        for (;;) { }
+    }
+    shared_fork.child_pid = child;
+    status = child > 0 ? Pwaitpid(child, 0, 0) : child;
+    if ((status >> 16) != child || (status & 65535) != 73 ||
+        *shared_fork.peer_byte != 0x44 || Mfree((void *)block))
+        Pterm(74);
+    Pterm(75);
+}
+
+static void test_shared_fork(void)
+{
+    struct ptos_clone_args args = {0};
+    int32_t peer = 0;
+    long stack = Malloc(32768), block = Malloc(8192);
+    long child, gate, status;
+
+    (void)Fdelete(SHARED_FORK_GATE);
+    ptest_assert_msg(stack > 0 && block > 0, "shared-ASPACE Pfork fixture allocations");
+    if (stack > 0 && block > 0) {
+        shared_fork.parent_byte = (void *)block;
+        *shared_fork.parent_byte = 0x42;
+        args.entry = shared_fork_peer;
+        args.flags = CLONE_VM;
+        args.stack_base = (void *)stack;
+        args.stack_size = 32768;
+        args.child_pid = &peer;
+        child = pclone_trap(&args, sizeof(args));
+        ptest_assert_msg(child > 0 && peer > 0 && peer != Pgetpid(),
+                         "create independent PROCESS with a shared ASPACE");
+        if (child > 0 && peer > 0) {
+            while (!shared_fork.child_pid) (void)Syield();
+            ptest_assert_msg(shared_fork.child_pid > 0, "Pfork accepts a shared-ASPACE caller");
+            if (shared_fork.child_pid > 0) {
+                *shared_fork.peer_byte = 0x44;
+                status = Mfree((void *)block);
+                ptest_assert_msg(!status, "source releases the copied reservation before child runs");
+                if (!status) block = 0;
+                gate = Fcreate(SHARED_FORK_GATE, 0);
+                ptest_assert_msg(gate >= 0, "release the shared-ASPACE fork child");
+                if (gate >= 0) (void)Fclose((short)gate);
+            }
+            status = Pwaitpid(peer, 0, 0);
+            ptest_assert_msg((status >> 16) == peer && (status & 65535) == 75,
+                             "shared-ASPACE fork owns its snapshot after source unmap");
+            if (shared_fork.child_pid > 0) (void)Fdelete(SHARED_FORK_GATE);
+        }
+    }
+    if (block > 0) ptest_assert_msg(!Mfree((void *)block), "release shared fork fixture block");
+    if (stack > 0) ptest_assert_msg(!Mfree((void *)stack), "release shared fork fixture stack");
+}
+
 /* Public MiNT Pfork()/Pvfork() (CONF_WITH_FORK). The child inherits every
  * descriptor with its shared file position, the current directory, the DTA
  * address and its parent; its private writes stay its own. */
@@ -333,9 +505,99 @@ static void test_public_fork(void)
 #endif
 }
 #endif
+#if defined(TEST_WITH_FPOLL_TIME64)
+#if defined(TEST_WITH_FORK)
+static int inherits_process_fd(short fd, int expect, const PROCESS_COMPLETION *completion)
+{
+    long child = Pfork();
+    long waited;
+
+    if (!child) {
+        PROCESS_COMPLETION inherited;
+        long bytes = Fread(fd, sizeof(inherited), &inherited);
+        int valid = expect ? bytes == sizeof(inherited) && !memcmp(&inherited, completion, sizeof(inherited)) : bytes < 0;
+        if (expect && valid) valid = Fclose(fd) == 0;
+        Pterm(valid ? 0 : 1);
+    }
+    if (child < 0) return 0;
+    waited = Pwaitpid((short)child, 0, 0);
+    return (waited >> 16) == child && !(waited & 65535);
+}
+#endif
+static long launch_to_descriptor(short fd, const char *path, char *argument)
+{
+    char *argv[] = {(char *)path, argument, NULL};
+    char *envp[] = {NULL};
+    PEXECVE_LAUNCH launch = {0};
+
+    launch.path = (uint32_t)(uintptr_t)path;
+    launch.argv = (uint32_t)(uintptr_t)argv;
+    launch.envp = (uint32_t)(uintptr_t)envp;
+    launch.process_fd = fd;
+    return trap_1_wwlll(GEMDOS_PEXECVE, PEXECVE_START_ATTRS, (long)&launch, sizeof(launch), 0);
+}
+
+static void test_process_fd(void)
+{
+    static const char child_path[] = "C:\\FORKPAR.TOS";
+    PROCESS_COMPLETION first = {0}, second;
+    PTOS_POLLFD readiness = {0};
+    long fd = trap_1_w(GEMDOS_PFDOPEN), pid, alias, status;
+
+    ptest_assert_msg(fd >= 0, "Pfdopen creates a process observation descriptor");
+    if (fd < 0) return;
+    readiness.fd = fd;
+    readiness.events = PTOS_POLLIN;
+    ptest_assert_msg(Fcntl(fd, 0, 1) == 3 && Fdup(fd) < 0 &&
+                     Fcntl(fd, &first, PFD_INFO) == 0 && !first.pid &&
+                     Fread(fd, sizeof(first), &first) == -326L &&
+                     trap_1_wllll(GEMDOS_FPOLL_TIME64, (long)&readiness, 1, 0, 0) == 0,
+                     "empty process descriptor is private, unready and close-on-fork/exec");
+    ptest_assert_msg(launch_to_descriptor(fd, "MISSING.TOS", NULL) == -33L &&
+                     Fcntl(fd, &first, PFD_INFO) == 0 && !first.pid,
+                     "failed exec leaves process descriptor vacant and reusable");
+    pid = launch_to_descriptor(fd, child_path, "F");
+    ptest_assert_msg(pid > 0 && Fcntl(fd, &first, PFD_INFO) == 0 && first.pid == pid,
+                     "runnable Pexecve atomically binds the exact child");
+    if (pid > 0) {
+        alias = Fdup(fd);
+        ptest_assert_msg(alias >= 0, "a bound process descriptor duplicates normally");
+        ptest_assert_msg(trap_1_wllll(GEMDOS_FPOLL_TIME64, (long)&readiness, 1, 0, 5000) == 1 &&
+                         readiness.revents == PTOS_POLLIN,
+                         "process descriptor wakes Fpoll_time64 on completion");
+        status = Pwaitpid(pid, 0, 0);
+        ptest_assert_msg((status >> 16) == pid && (status & 0xffL) == 0xdc,
+                         "process descriptor and Pwaitpid own independent observations");
+        ptest_assert_msg(Fread(fd, sizeof(first), (void *)1) < 0 &&
+                         Fread(fd, sizeof(first), &first) == sizeof(first) &&
+                         first.state == PROCESS_COMPLETED && first.kind == PROCESS_COMPLETION_NORMAL &&
+                         first.pid == pid && first.status == 0xfedc &&
+                         (first.number_low || first.number_high) && (first.order_low || first.order_high),
+                         "reaped process retains full immutable completion after copyout failure");
+#if defined(TEST_WITH_FORK)
+        ptest_assert_msg(inherits_process_fd((short)fd, 0, &first),
+                         "Pfork skips a bound process descriptor with FD_CLOFORK set");
+        ptest_assert_msg(Fcntl(fd, 0, F_SETFD) == 0 && inherits_process_fd((short)fd, 1, &first),
+                         "Pfork inherits an opted-in description and child's close leaves the parent's reference");
+#endif
+        if (alias >= 0) {
+            ptest_assert_msg(Fclose(fd) == 0 && Fread(alias, sizeof(second), &second) == sizeof(second) &&
+                             !memcmp(&first, &second, sizeof(second)) && Pwaitpid(pid, 1, 0) < 0,
+                             "alias observes completion after original close without recreating a wait right");
+            fd = alias;
+        }
+    }
+    ptest_assert_msg(Fclose(fd) == 0, "last process descriptor close releases observation");
+}
+#endif
+
 int main(int argc, char **argv)
 {
     int failures;
+#if defined(TEST_WITH_FPOLL_TIME64)
+    if (test_entry_argument(argc, argv)[0] == 'F')
+        Pterm(0xfedc);
+#endif
 #if defined(TEST_WITH_EXEC_REPLACE)
     if(test_entry_argument(argc, argv)[0] == 'W') {
         /* The image a Pvfork child replaced itself with. */
@@ -358,6 +620,13 @@ int main(int argc, char **argv)
 #endif
 #if defined(TEST_WITH_FORK)
     test_public_fork();
+    test_shared_fork();
+#if defined(TEST_WITH_MULTITHREADING)
+    test_threaded_fork();
+#endif
+#endif
+#if defined(TEST_WITH_FPOLL_TIME64)
+    test_process_fd();
 #endif
     ptest_pass();
     failures=ptest_failures();

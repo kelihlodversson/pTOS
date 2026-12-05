@@ -39,11 +39,11 @@ void aes_desktop_reset(AESGLOBAL *global)
 }
 BOOL aes_desktop_geometry(GRECT *rect, BOOL work, AESGLOBAL *global)
 {
-    LONG width, height, top = 0;
-    if (aes_application_session(global) < 0) return FALSE;
-    width = cuis_call6(CUIS_DISPLAY_INFO,0,0,0,0,0,0);
-    height = cuis_call6(CUIS_DISPLAY_INFO,1,0,0,0,0,0);
-    if (work) top = cuis_call6(CUIS_DISPLAY_INFO,2,0,0,0,0,0);
+    CUIS_DISPLAY_STATE state;
+    LONG top;
+    if (aes_application_session(global) < 0 ||
+        cuis_call6(CUIS_DISPLAY_INFO,(uintptr_t)&state,0,0,0,0,0) != E_OK) return FALSE;
+    top = work ? state.menu_height : 0;
     if (work && !top) {
         WORD wbox, hbox;
         /* GEM reserves its menu strip before the first menu_bar() call.
@@ -51,8 +51,9 @@ BOOL aes_desktop_geometry(GRECT *rect, BOOL work, AESGLOBAL *global)
         if (!aes_frame_metrics(&wbox,&hbox,NULL,NULL,global)) return FALSE;
         top = hbox;
     }
-    if (width <= 0 || width > 32767 || height <= 0 || height > 32767 || top < 0 || top > height) return FALSE;
-    rect->g_x = 0; rect->g_y = top; rect->g_w = width; rect->g_h = height-top;
+    if (state.width <= 0 || state.width > 32767 || state.height <= 0 || state.height > 32767 ||
+        top < 0 || top > state.height) return FALSE;
+    rect->g_x = 0; rect->g_y = top; rect->g_w = state.width; rect->g_h = state.height-top;
     return TRUE;
 }
 /* Capture the complete native list before replacing the caller's iterator. */
@@ -63,8 +64,7 @@ static BOOL collect_regions(DESKTOP_REGION **head, AESGLOBAL *global)
     DESKTOP_REGION *item, **tail = head;
     if (session < 0) return FALSE;
     for (index = 0; ; index++) {
-        result = cuis_call6(CUIS_BACKGROUND_REGION,session,index,(uintptr_t)&state[0],
-                            (uintptr_t)&state[1],(uintptr_t)&state[2],(uintptr_t)&state[3]);
+        result = cuis_call6(CUIS_REGION_INFO,CUIS_REGION_BACKGROUND,index,(uintptr_t)state,0,0,0);
         if (!result) return TRUE;
         if (result < 0 || state[0] < 0 || state[0] > 32767 || state[1] < 0 || state[1] > 32767 ||
             state[2] <= 0 || state[2] > 32767 || state[3] <= 0 || state[3] > 32767 ||
@@ -158,8 +158,12 @@ WORD aes_desktop_get(OBJECT **tree, WORD *root, AESGLOBAL *global)
     if (session < 0) return 0;
     retained = desktop_state(global);
     status = cuis_call6(CUIS_BACKGROUND,session,2,0,0,0,0);
-    if (status < 0 || (retained->installed && !(status & 1)) ||
-        (!retained->installed && cuis_call6(CUIS_DISPLAY_INFO,3,0,0,0,0,0) != 0)) return 0;
+    if (status < 0 || (retained->installed && !(status & 1))) return 0;
+    if (!retained->installed) {
+        CUIS_DISPLAY_STATE state;
+        if (cuis_call6(CUIS_DISPLAY_INFO,(uintptr_t)&state,0,0,0,0,0) != E_OK ||
+            !state.width || !state.height || state.background) return 0;
+    }
     if (tree) *tree = retained->tree;
     if (root) *root = retained->root;
     return 1;

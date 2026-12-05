@@ -51,7 +51,13 @@ static int subtraction_checks(void)
     return 0;
 }
 #define W(fn,h) cuis_window_service(fn,h,0,0,0,0)
-#define REGION(h,i) cuis_region_service(h,i,0x1000,0x1004,0x1008,0x100c)
+static LONG read_region(UQUAD target, UQUAD index)
+{
+    LONG result = cuis_region_info(target,index,0x20000);
+    if (result == 1) memcpy(copied,stream_output,sizeof(CUIS_RECT));
+    return result;
+}
+#define REGION(h,i) read_region(h,i)
 static int region_checks(void)
 {
     LONG a,b,session;
@@ -73,12 +79,12 @@ static int region_checks(void)
     run=&first; CHECK(cuis_display_lock(session,1,0) == E_OK);
     CHECK(REGION(a,0) == 1 && copied[0] == 0 && copied[1] == 0 && copied[2] == 10 && copied[3] == 2);
     CHECK(input_window(a)->display_region_count == 4);
-    CHECK(cuis_region_service(a,0,0x1000,0x1004,0x1008,0) == EIMBA);
-    CHECK(cuis_region_service(a,0,0x1000,0x1004,0x1008,0x10000100cULL) == EIMBA);
+    CHECK(cuis_region_info(a,0,0) == EIMBA);
+    CHECK(cuis_region_info(a,0,0x10000100cULL) == EIMBA);
     fail_copy=TRUE; CHECK(REGION(a,0) == EIMBA); fail_copy=FALSE;
-    CHECK(cuis_region_service(a,0x100000000ULL,0,0,0,0) == EINVAL);
+    CHECK(cuis_region_info(a,0x100000000ULL,0) == EINVAL);
     CHECK(REGION(0x100000000ULL,0) == EINVAL && REGION(a,4) == 0);
-    CHECK(cuis_region_service(a,4,0,0,0,0) == 0);
+    CHECK(cuis_region_info(a,4,0) == 0);
     run=&second;
     CHECK(REGION(a,0) == EACCDN && cuis_vdi_policy() == EAGAIN);
     CHECK(W(CUIS_WINDOW_DESTROY,b) == EAGAIN);

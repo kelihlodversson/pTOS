@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compile-only REVIEW layout: does not expose a transport selector/handler.
+# Compile-only check of the architecture-independent receipt layout.
 set -eu
 cd "$(dirname "$0")/.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/ptos-receipt-layout.XXXXXX")
@@ -12,9 +12,7 @@ case ${1:-} in
 esac
 "$@" -ffreestanding -std=gnu90 -Wall -Wextra -Werror -Iinclude -x c \
     -c -o "$work/layout.o" - <<'SOURCE'
-#include "tests/cuis/publication_receipt_wire.h"
-#define CONF_WITH_CUIS_RECEIPT_TEST 1
-#include "aes/cuis_receipt_test.h"
-typedef char same_runtime_and_review_size[sizeof(CUIS_RECEIPT_TEST_RECORD)==sizeof(TEST_PUBLICATION_RECEIPT) ? 1:-1];
+#include "cuis_process_receipt.h"
+typedef char aligned_receipt[__alignof__(CUIS_PROCESS_RECEIPT) == 4 ? 1 : -1];
 SOURCE
-echo 'Receipt REVIEW record size, every offset, scalar/address width and alignment: PASS (compile only)'
+echo 'CUIS process receipt size, completion offset and alignment: PASS'

@@ -17,8 +17,7 @@
 #define CUIS_WINDOW_RAISE 8UL
 #define CUIS_WINDOW_LOWER 9UL
 #define CUIS_FOCUS_QUERY 15UL
-#define CUIS_SESSION_LABEL 26UL
-#define CUIS_LABEL_FIND 27UL
+#define CUIS_ENDPOINT_PUBLISH 26UL
 #define CUIS_STREAM_WRITE 30UL
 #define CUIS_STREAM_READ 31UL
 /* STREAM_READ mode 2 polls and copies a LONG indicating whether the exact
@@ -26,48 +25,46 @@
 #define CUIS_STREAM_READ_ORIGIN 2UL
 #define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
-#define CUIS_WINDOW_IDENTIFY 34UL
 #define CUIS_DISPLAY_LOCK 35UL
-#define CUIS_WINDOW_REGION 36UL
-#define CUIS_WINDOW_OUTSET 37UL
-#define CUIS_WINDOW_POLICY 38UL
+#define CUIS_REGION_INFO 36UL
+#define CUIS_REGION_BACKGROUND 0x80000000UL
+/* REGION_INFO copies an indexed own-window or background clip rectangle. */
+typedef struct {
+    LONG x, y, width, height;
+} __attribute__((aligned(4))) CUIS_RECT;
+typedef char CUIS_RECT_LAYOUT[sizeof(CUIS_RECT) == 16 ? 1 : -1];
 #define CUIS_NOTICE_PEEK 39UL
 #define CUIS_NOTICE_PUBLISH 40UL
-#define CUIS_STACK_QUERY 41UL
 #define CUIS_WINDOW_INFO 42UL
 #define CUIS_INPUT_INTERVAL 46UL
 #define CUIS_MOUSE_LOCK 47UL
 #define CUIS_KEYBOARD_LOCK 48UL
 #define CUIS_DISPLAY_REDRAW 49UL
-#define CUIS_SURFACE_REGISTER 50UL
 #define CUIS_SURFACE_STATUS 51UL
 #define CUIS_SURFACE_BEGIN 53UL
 #define CUIS_SURFACE_END 54UL
-#define CUIS_WINDOW_CONTENT 55UL
 #define CUIS_CONTROL_READ 56UL
-#define CUIS_WINDOW_CORNER 57UL
 #define CUIS_POINTER_STYLE 58UL
 #define CUIS_WINDOW_AT 59UL
 #define CUIS_BACKGROUND 60UL
-#define CUIS_BACKGROUND_REGION 61UL
 #define CUIS_DISPLAY_INFO 62UL
+/* DISPLAY_INFO copies one authorized snapshot to a four-byte aligned address. */
+typedef struct {
+    LONG width, height, menu_height, background;
+    LONG first_window, first_owner, next_window, last_window;
+} __attribute__((aligned(4))) CUIS_DISPLAY_STATE;
+typedef char CUIS_DISPLAY_STATE_LAYOUT[sizeof(CUIS_DISPLAY_STATE) == 32 ? 1 : -1];
+/* WINDOW_INFO takes a public window ID and a four-byte aligned destination. */
+typedef struct {
+    LONG owner, visible, above, below;
+} __attribute__((aligned(4))) CUIS_WINDOW_STATE;
+typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_WINDOWS_RESET 63UL
-#define CUIS_SETTING 64UL
-#define CUIS_CONTEXT 65UL
-#define CUIS_LAUNCH_ATTACH 93UL
 #define CUIS_STREAM_RECEIPT 94UL
-#define CUIS_LAUNCH_CONSOLE 1UL
-#define CUIS_LAUNCH_OBSERVE 2UL
-/* LAUNCH_ATTACH takes a PROCESS_EXEC_REQUEST address and size in the next
- * two slots when this flag is present. The final two slots must be zero. */
-#define CUIS_LAUNCH_VECTORS 4UL
 #define CUIS_KEYMAP_LOOKUP 71UL
 #define CUIS_ENTRY_PUBLISH 72UL
-#define CUIS_ENTRY_OWNER 73UL
-#define CUIS_ENTRY_READ 74UL
-#define CUIS_PEER_NEXT 75UL
+#define CUIS_ENTRY_INFO 74UL
 #define CUIS_PEER_QUERY 76UL
-#define CUIS_SESSION_TAG 77UL
 #define CUIS_PEER_RAISE 78UL
 #define CUIS_ENDPOINT_BARRIER 95UL
 #define CUIS_STREAM_BATCH 96UL
@@ -75,7 +72,7 @@
 #define CUIS_BARRIER_ACQUIRE 0UL
 #define CUIS_BARRIER_RELEASE 1UL
 /* STREAM_BATCH packs the operation into the upper 32 bits. The low 32 bits
- * are the QUERY field or the barrier token for other operations. */
+ * are zero for QUERY and the barrier token for other operations. */
 #define CUIS_BATCH_STAGE 0UL
 #define CUIS_BATCH_SEAL 1UL
 #define CUIS_BATCH_QUERY 2UL
@@ -83,55 +80,56 @@
 #define CUIS_BATCH_PUBLISH 4UL /* Owner supplies CUIS_BATCH_DRAINED or CUIS_BATCH_REPLY as argument d. */
 #define CUIS_BATCH_SETTLE 5UL
 #define CUIS_BATCH_COMMAND(operation,token) (((UQUAD)(operation) << 32) | (ULONG)(token))
-#define CUIS_STREAM_PEEK 88UL
-#define CUIS_STREAM_PENDING 89UL
 #define CUIS_BATCH_BYTES 128UL
-#define CUIS_BATCH_ID 0UL
-#define CUIS_BATCH_WORK 1UL
-#define CUIS_BATCH_STATE 2UL
-#define CUIS_BATCH_READ_OFFSET 3UL
-#define CUIS_BATCH_READ_BYTES 4UL
-#define CUIS_BATCH_RESULT_ID 5UL
-#define CUIS_BATCH_RESULT_OFFSET 6UL
-#define CUIS_BATCH_RESULT_BYTES 7UL
+typedef struct {
+    ULONG token, work, phase;
+    ULONG request_offset, request_bytes;
+    ULONG result_token, result_offset, result_bytes;
+} __attribute__((aligned(4))) CUIS_BATCH_STATUS;
+typedef char CUIS_BATCH_STATUS_LAYOUT[sizeof(CUIS_BATCH_STATUS) == 32 ? 1 : -1];
 #define CUIS_BATCH_FINISHED 4UL
 #define CUIS_BATCH_REQUEST 1UL
 #define CUIS_BATCH_ACCEPT 2UL
 #define CUIS_BATCH_REPLY 3UL
 #define CUIS_BATCH_DRAINED 4UL
 #define CUIS_READY_BATCH 4096UL
-#define CUIS_PEER_LABEL 0UL
-#define CUIS_PEER_TAG 1UL
-#define CUIS_PEER_STATE 2UL
-#define CUIS_PEER_BACKGROUND 3UL
-#define CUIS_PEER_ACTIVE 4UL
-#define CUIS_PEER_IDENTITY 5UL
-#define CUIS_PEER_HANDLE 6UL /* QUERY: short AES ID -> opaque endpoint, no copyout. */
-/* GUI client identity and opaque owning PROCESS number are distinct. Multiple
- * clients may name one PROCESS. This descriptor contains no PID or TID. */
+#define CUIS_PEER_BY_ENDPOINT 0UL
+#define CUIS_PEER_BY_ID 1UL
+#define CUIS_PEER_BACKGROUND 2UL
+#define CUIS_PEER_ACTIVE 3UL
+#define CUIS_PEER_BY_LABEL 4UL
+#define CUIS_PEER_AFTER 5UL
+#define CUIS_LABEL_MAX 32UL
+/* START can install initial metadata and a wait descriptor together.
+ * PUBLISH updates the selected fields of an existing endpoint. */
+#define CUIS_META_LABEL 1UL
+#define CUIS_META_TAG 2UL
 typedef struct {
-    ULONG client_id;
-    ULONG process_low, process_high;
-    ULONG reserved;
-} __attribute__((aligned(4))) CUIS_PEER_IDENTITY_DATA;
-typedef char CUIS_PEER_IDENTITY_LAYOUT[
-    sizeof(CUIS_PEER_IDENTITY_DATA) == 16 && __alignof__(CUIS_PEER_IDENTITY_DATA) == 4 &&
-    offsetof(CUIS_PEER_IDENTITY_DATA,client_id) == 0 &&
-    offsetof(CUIS_PEER_IDENTITY_DATA,process_low) == 4 &&
-    offsetof(CUIS_PEER_IDENTITY_DATA,process_high) == 8 &&
-    offsetof(CUIS_PEER_IDENTITY_DATA,reserved) == 12 ? 1 : -1];
+    ULONG fields, tag, label_length;
+    char label[CUIS_LABEL_MAX];
+} __attribute__((aligned(4))) CUIS_ENDPOINT_METADATA;
+typedef char CUIS_ENDPOINT_METADATA_LAYOUT[sizeof(CUIS_ENDPOINT_METADATA) == 44 ? 1 : -1];
+/* PEER_QUERY copies one record. Client and owning PROCESS identities are distinct. */
+typedef struct {
+    ULONG endpoint, client_id, process_low, process_high;
+    ULONG tag, state, label_length;
+    char label[CUIS_LABEL_MAX];
+} __attribute__((aligned(4))) CUIS_PEER_STATE;
+typedef char CUIS_PEER_STATE_LAYOUT[sizeof(CUIS_PEER_STATE) == 60 &&
+    offsetof(CUIS_PEER_STATE,label) == 28 ? 1 : -1];
 #define CUIS_PEER_HAS_SURFACE 1UL
 #define CUIS_PEER_HAS_BACKGROUND 2UL
+#define CUIS_PEER_BACKGROUND_FRONT 4UL
 /* Session-owned opaque directory entries, independent of GEM policy. */
 #define CUIS_ENTRY_LIMIT 64UL
 #define CUIS_ENTRY_BYTES 128UL
+/* ENTRY_INFO captures the exact owner and its opaque entry in one copy. */
+typedef struct {
+    ULONG owner, bytes;
+    char data[CUIS_ENTRY_BYTES];
+} __attribute__((aligned(4))) CUIS_ENTRY_STATE;
+typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_READY_CHILD 2048UL
-#define CUIS_CONTEXT_READ 0UL
-#define CUIS_CONTEXT_WRITE 1UL
-#define CUIS_CONTEXT_SIZE 2UL
-#define CUIS_CONTEXT_SLOTS 4UL
-#define CUIS_CONTEXT_BYTES 32767UL
-#define CUIS_SETTINGS_LIMIT 64UL
 #define CUIS_READY_CONTROL 512UL
 #define CUIS_READY_SERVICE 1024UL
 #define CUIS_MOUSE_FRESH 2UL
@@ -140,6 +138,9 @@ typedef char CUIS_PEER_IDENTITY_LAYOUT[
 #define CUIS_SURFACE_OWNED 1UL
 #define CUIS_SURFACE_DIRTY 2UL
 #define CUIS_SURFACE_POINTER 4UL
+#define CUIS_SURFACE_PEEK 0UL
+#define CUIS_SURFACE_CLAIM 1UL
+#define CUIS_SURFACE_SETTLE 2UL
 #define CUIS_READY_KEY 8UL
 #define CUIS_READY_BUTTON 16UL
 #define CUIS_READY_RECT1 32UL
@@ -149,9 +150,13 @@ typedef char CUIS_PEER_IDENTITY_LAYOUT[
 #define CUIS_READY_NOTICE 4UL
 #define CUIS_NOTICE_REDRAW 1UL
 #define CUIS_NOTICE_ACTIVATE 2UL
+typedef struct {
+    ULONG window, identifier;
+    UQUAD sequence;
+} __attribute__((aligned(4))) CUIS_NOTICE_STATE;
+typedef char CUIS_NOTICE_STATE_LAYOUT[sizeof(CUIS_NOTICE_STATE) == 16 ? 1 : -1];
 #define CUIS_READY_STREAM 1UL
 #define CUIS_READY_TIMER 2UL
-#define CUIS_LABEL_MAX 32UL
 #define CUIS_STREAM_MAX 32767UL
 #define CUIS_EVENT_CONTROL 16UL
 #define CUIS_EVENT_KEY 1UL
@@ -161,4 +166,16 @@ typedef char CUIS_PEER_IDENTITY_LAYOUT[
 #define CUIS_POINTER_INSIDE 4UL
 /* Bound each session's kernel allocations independently of available RAM. */
 #define CUIS_WINDOWS_PER_SESSION 64UL
+
+/* Optional fifth argument to WINDOW_CREATE. The kernel publishes a hidden
+ * window only after copying out its public identifier to this record. */
+#define CUIS_WINDOW_ACTIVATE 1U
+typedef struct {
+    UWORD outset_right, outset_bottom;
+    UWORD content_left, content_top, content_right, content_bottom;
+    UWORD corner_width, corner_height;
+    UWORD flags, identifier;
+} __attribute__((aligned(4))) CUIS_WINDOW_FRAME;
+typedef char CUIS_WINDOW_FRAME_LAYOUT[sizeof(CUIS_WINDOW_FRAME) == 20 &&
+    offsetof(CUIS_WINDOW_FRAME, identifier) == 18 ? 1 : -1];
 #endif

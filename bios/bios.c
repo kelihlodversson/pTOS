@@ -33,6 +33,12 @@
 #include "../vdi/vdistub.h"
 #include "bdosbind.h"
 #include "directory.h"
+#if CONF_WITH_RAMFS
+#include "ram_xfs.h"
+#endif
+#if CONF_WITH_VOLUMEFS
+#include "volumefs.h"
+#endif
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #endif
@@ -167,6 +173,9 @@ extern void virtio_input_init(void); /* found in virtio_input.h */
 
 #if CONF_WITH_XFS_TEST
 extern void xfs_fixture_init(void); /* found in fs/xfs_fixture.c */
+#endif
+#if CONF_WITH_XFS_BIO_TEST && CONF_WITH_VOLUMEFS
+extern void xfs_volume_test_init(void);
 #endif
 
 #if CONF_WITH_VIRTIO_9P
@@ -781,6 +790,15 @@ static void bios_init(void)
     KDEBUG(("v9p_xfs_init()\n"));
     v9p_xfs_init();
     KDEBUG(("after v9p_xfs_init()\n"));
+#endif
+#if CONF_WITH_RAMFS
+    ram_xfs_init();
+#endif
+#if CONF_WITH_VOLUMEFS
+    volumefs_init();
+#if CONF_WITH_XFS_BIO_TEST
+    xfs_volume_test_init();
+#endif
 #endif
 
     /* Enable VBL processing */

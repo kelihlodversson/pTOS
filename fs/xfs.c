@@ -530,7 +530,7 @@ static LONG xfs_try_set_attr(fcookie *cookie, UWORD attr, XFS_DISK_FAILURE *fail
 
 static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
                           const char *name, fcookie *existing, UWORD flags,
-                          UWORD dos_attr, XFS_FILE **out)
+                          UWORD dos_attr, BOOL set_attributes, XFS_FILE **out)
 {
     FILESYS *driver = mount->driver;
     XFS_FILE *description;
@@ -571,7 +571,7 @@ static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
             rc = EACCDN;
             goto release;
         }
-        change_attr = !created && (flags & XFS_TRUNC) && (UWORD)attr.attr != dos_attr;
+        change_attr = !created && set_attributes && (UWORD)attr.attr != dos_attr;
         if (change_attr && !driver->chattr) {
             rc = EACCDN;
             goto release;
@@ -610,17 +610,33 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
     const struct ptos_xfs_mount *mount = leaf->directory ? leaf->mount : dir->mount;
     fcookie *parent = ptos_xfs_dir_cookie(dir);
     fcookie *existing = leaf->directory ? ptos_xfs_dir_cookie(leaf) : NULL;
+    UWORD policy = xfs_flags(mount);
 
     *out = NULL;
     if (create)
         mode = RW_MODE;
-    if (xfs_flags(mount) & (PTOS_XFS_LEGACY_OPEN | PTOS_XFS_DOS_OPEN_BITS))
-        mode &= VALID_FOPEN_BITS;
-    else if ((mode & ~(MODE_FAC | XFS_DENY_NONE)) || (mode & MODE_FAC) > RW_MODE)
+    if (policy & PTOS_XFS_NATIVE_OPEN) {
+        UWORD share = mode & MODE_FSM;
+        if ((mode & MODE_FAC) > RW_MODE || share > XFS_DENY_NONE) return EINVFN;
+        if (existing && (mode & (XFS_CREAT | XFS_EXCL)) == (XFS_CREAT | XFS_EXCL)) return EEXIST;
+        if ((mode & XFS_TRUNC) && (mode & MODE_FAC) == RO_MODE) return EACCDN;
+        mode &= MODE_FAC | MODE_FSM | XFS_APPEND | XFS_CREAT | XFS_TRUNC;
+        if (!share) mode |= XFS_DENY_NONE;
+    } else if (policy & (PTOS_XFS_LEGACY_OPEN | PTOS_XFS_DOS_OPEN_BITS)) {
+#if CONF_WITH_PROCESS_FILES
+        /* Native FAT already checks MiNT deny-share modes and supports
+         * creation without truncation. Preserve the explicit open flags. */
+        UWORD share = mode & MODE_FSM;
+        if ((policy & PTOS_XFS_MINT_SHARE) && share && share <= XFS_DENY_NONE)
+            mode &= MODE_FAC | MODE_FSM | XFS_CREAT;
+        else
+#endif
+            mode &= VALID_FOPEN_BITS;
+    } else if ((mode & ~(MODE_FAC | XFS_DENY_NONE)) || (mode & MODE_FAC) > RW_MODE)
         return EINVFN;
     if (create)
         mode |= XFS_CREAT | XFS_TRUNC;
-    return xfs_open_file(mount, parent, name, existing, mode, attr, out);
+    return xfs_open_file(mount, parent, name, existing, mode, attr, create, out);
 }
 
 static LONG xfs_transfer_result(FILEPTR *file, long result, LONG position, LONG len)
@@ -702,7 +718,7 @@ LONG xfs_read(XFS_FILE *description, LONG len, UBYTE *buf)
 LONG xfs_write(XFS_FILE *description, LONG len, const UBYTE *buf)
 {
     FILEPTR *file = &description->fp;
-    LONG pos = file->pos;
+    LONG original = file->pos, pos = original, status;
     long result;
 
     if ((file->flags & MODE_FAC) == RO_MODE || !file->dev->write)
@@ -715,10 +731,22 @@ LONG xfs_write(XFS_FILE *description, LONG len, const UBYTE *buf)
         file->pos = pos;
         return result > len ? EGENRL : xfs_result(result);
     }
+    /* A native append provider keeps size sampling and write cooperative. */
+    if (len && (file->flags & XFS_APPEND) &&
+        (xfs_extension_flags(description->extensions) & PTOS_XFS_NATIVE_OPEN)) {
+        XFS_DOS_ATTR attr;
+        status = xfs_fstat(description,&attr);
+        if (status < 0) return status;
+        if (attr.size > INT32_MAX) return ERANGE;
+        pos = (LONG)attr.size;
+    }
     if (len > INT32_MAX - pos)
         return ERANGE;
+    file->pos = pos;
     result = file->dev->write(file, (const char *)buf, len);
-    return xfs_transfer_result(file, result, pos, len);
+    status = xfs_transfer_result(file, result, pos, len);
+    if (status <= 0) file->pos = original;
+    return status;
 }
 
 LONG xfs_seek(XFS_FILE *description, LONG offset, WORD whence)

@@ -36,7 +36,7 @@ c.write_config()
 PY
 make CROSS_COMPILE="$prefix" -j4
 process_directory=
-if grep -qx '#define CONF_WITH_PROCESS_EXEC 1' obj/autoconf.h; then
+if grep -qx '#define CONF_WITH_FPOLL_TIME64 1' obj/autoconf.h; then
     process_directory=-DPROCESS_DIRECTORY_TEST
 fi
 build=$PWD/obj/binfmt/$arch

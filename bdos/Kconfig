@@ -188,27 +188,6 @@ config CONF_WITH_SHARED_VM_PEXEC
       Retired selector for the former in-kernel shared-VM Pexec.
       OrthoTOS uses explicit-entry Pclone on m68k MMU kernels.
 
-config CONF_WITH_PROCESS_EXEC
-    bool
-    depends on CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING && CONF_WITH_SSYSTEM
-    default y if !CONF_WITH_PROCESS_EXEC_TEST
-    help
-      PROCESS-owned launch and observation with S_PROCEXEC discovery. This
-      service is available to native PROCESSes without a GUI registration.
-
-config CONF_WITH_PROCESS_EXEC_DISPATCH
-    bool
-    default y if CONF_WITH_PROCESS_EXEC || CONF_WITH_PROCESS_EXEC_TEST
-
-config CONF_WITH_PROCESS_EXEC_TEST
-    bool "TEST ONLY: suppress PROCESS transport discovery"
-    depends on CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING && CONF_WITH_SSYSTEM
-    default n
-    help
-      Keep the PROCESS transport callable while S_INQUIRE reports EINVFN.
-      This exercises the dispatch and discovery boundary in validation builds.
-
-
 config CONF_WITH_FORK_RETURN_TEST
     bool "Native saved syscall-return probe (test only)"
     depends on CONF_WITH_MULTITHREADING
@@ -251,7 +230,7 @@ config CONF_WITH_FORK
     depends on ARCH_X86_64 || (ARCH_ARM && CPU_ARMV7) || (ARCH_M68K_CLASSIC && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
     default y
     help
-      MiNT Pfork() and Pvfork(): the sole THREAD of a PROCESS forks an
+      MiNT Pfork() and Pvfork(): the calling THREAD of a PROCESS forks an
       independent PROCESS with a private copy-on-write address space that
       resumes after the same trap, returning 0 there and the child's PID to
       the parent. The child inherits every descriptor, the current
@@ -259,9 +238,10 @@ config CONF_WITH_FORK
       environment and limits. Pfork's parent continues at once; Pvfork's
       parent waits until the child's final completion or its committed
       Pexec(200). Unlike FreeMiNT's Pvfork, the child's private writes never
-      reach the parent's memory. A multi-THREAD or shared-root caller gets
-      EACCDN. Only an
-      anchor execution may fork: one started with Pexec(100), public
+      reach the parent's memory. Pfork accepts any managed THREAD and
+      snapshots its root, including roots shared by independent PROCESSes.
+      Pvfork still requires a sole THREAD and an exclusive root.
+      A managed PROCESS can start with Pexec(100), public
       Pexec(104) on m68k only, a clone, or Pexec(0) from a managed THREAD,
       whose child is an anchor its caller waits for, as in FreeMiNT (#1015).
       A program the kernel or a user callback runs nested in its launcher's

@@ -1,6 +1,12 @@
 /* Exercise CUIS input, ownership and allocation failures. */
 #include "emutos.h"
 #include "bdosdefs.h"
+#define CUIS_HOST_FIXTURE 1
+#define CUIS_WINDOW_IDENTIFY 34UL
+#define CUIS_WINDOW_OUTSET 37UL
+#define CUIS_WINDOW_POLICY 38UL
+#define CUIS_WINDOW_CONTENT 55UL
+#define CUIS_WINDOW_CORNER 57UL
 #include "../../aes/cuis_session.c"
 
 static MFORM displayed_pointer;
@@ -53,8 +59,6 @@ static LONG stream_peer_handle;
 static BOOL release_held_pointer;
 static BOOL region_exit_on_output, notice_withdraw_on_copy;
 static void (*copy_from_user_hook)(void);
-static void context_copy_hook(void);
-static void context_read_hook(void);
 static PD *mouse_release_owner;
 static ULONG mouse_release_steps;
 static BOOL mouse_release_exit;
@@ -207,7 +211,6 @@ BOOL kproc_validate_user_write(UQUAD address, ULONG size)
 BOOL kproc_copy_to_user(UQUAD address, const void *source, ULONG size)
 {
     if (fail_copy || address == fail_copy_address || !kproc_validate_user_write(address, size)) return FALSE;
-    context_read_hook();
     if (address >= 0x20000) {
         memcpy(stream_output + (address - 0x20000), source, size); return TRUE;
     }
@@ -226,7 +229,6 @@ BOOL kproc_copy_from_user(void *destination, UQUAD address, ULONG size)
         for (window = (*find_owner(run))->windows; window; window = window->next) window->notices = 0;
         cuis_input_unlock(flags);
     }
-    context_copy_hook();
     memcpy(destination, stream_input + (address - 0x10000), size);
     if (copy_from_user_hook) {
         void (*hook)(void)=copy_from_user_hook;
@@ -234,6 +236,14 @@ BOOL kproc_copy_from_user(void *destination, UQUAD address, ULONG size)
         hook();
     }
     return TRUE;
+}
+LONG kproc_copy_from_user_checked(void *destination, VADDR address, ULONG size)
+{
+    return kproc_copy_from_user(destination, address, size) ? E_OK : EIMBA;
+}
+LONG kproc_copy_to_user_checked(VADDR address, const void *source, ULONG size)
+{
+    return kproc_copy_to_user(address, source, size) ? E_OK : EIMBA;
 }
 BOOL kproc_validate_user_range(UQUAD address, ULONG size)
 {
@@ -310,40 +320,7 @@ UQUAD kproc_ref_number(const KPROC *process)
 {
     return process == (KPROC *)&first ? 0x100000001ULL : 0x200000001ULL;
 }
-/* child_completion.c's CHILD_IMAGE(pid) basepages are low page numbers. */
-WORD kproc_pid(PD *pd)
-{
-    uintptr_t page = (uintptr_t)pd;
-    if (page && page < 0x100000 && !(page & 4095)) return (WORD)(page / 4096);
-    return pd == &first ? 1 : 2;
-}
-/* Canonical PROCESS completion and reference model for CHILD transport. */
-typedef struct {
-    PROCESS_COMPLETION completion;
-    PD *parent;
-    unsigned references;
-    WORD signal;
-} MODELED_CHILD;
-static MODELED_CHILD modeled_children[16];
-static ULONG modeled_order;
-static MODELED_CHILD *modeled_child(const PROCESS_OBSERVER *observer)
-{
-    ULONG i;
-    if (observer == (PROCESS_OBSERVER *)&third) return &modeled_children[2];
-    for (i=0; i<ARRAY_SIZE(modeled_children); i++)
-        if (observer == (PROCESS_OBSERVER *)&modeled_children[i]) return &modeled_children[i];
-    return NULL;
-}
-static void reset_modeled_child(MODELED_CHILD *child, WORD pid)
-{
-    if (child->references) __builtin_abort();
-    memset(child,0,sizeof(*child));
-    child->completion.pid=pid;
-    child->completion.number_low=++modeled_order;
-    child->parent=run;
-}
-#define MODELED_LAUNCH_RIGHT 70UL
-static BOOL modeled_launch_open, modeled_launch_pending;
+WORD kproc_pid(PD *pd) { return pd == &first ? 1 : 2; }
 #define CHECK(condition) do { if (!(condition)) { __builtin_printf("%s:%d\n", __FILE__, __LINE__); return __LINE__; } } while (0)
 #include "endpoint_fixture.h"
 #include "observer_wait.c"
@@ -353,6 +330,45 @@ static BOOL modeled_launch_open, modeled_launch_pending;
 #include "focus.c"
 #include "input.c"
 #include "pointer.c"
+static LONG test_publish(LONG session, const CUIS_ENDPOINT_METADATA *metadata)
+{
+    memcpy(stream_input + 128,metadata,sizeof(*metadata));
+    return cuis_endpoint_publish(session,0x10080);
+}
+
+static LONG test_peer(LONG session, UQUAD key, UQUAD selector, ULONG length)
+{
+    CUIS_PEER_STATE state;
+    LONG result = cuis_peer_service(CUIS_PEER_QUERY,session,key,selector,0x20000,length);
+
+    if (result != E_OK) return result;
+    memcpy(&state,stream_output,sizeof(state));
+    return (LONG)state.endpoint;
+}
+
+static LONG test_surface_install(LONG session, LONG height)
+{
+    LONG result = cuis_display_lock(session,1,0);
+
+    if (result != E_OK) return result;
+    result = cuis_surface_service(CUIS_SURFACE_BEGIN,session,height,0);
+    if (result > 0) result = cuis_surface_service(CUIS_SURFACE_END,session,result,1);
+    if (cuis_display_lock(session,0,0) != E_OK && result == E_OK) return EACCDN;
+    return result;
+}
+
+static LONG test_surface_work(LONG session, BOOL success)
+{
+    LONG result = cuis_display_lock(session,1,0), flags;
+
+    if (result != E_OK) return result;
+    flags = cuis_surface_service(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_CLAIM,0);
+    if (flags > 0 && (flags & (CUIS_SURFACE_DIRTY | CUIS_SURFACE_POINTER)))
+        result = cuis_surface_service(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_SETTLE,success);
+    if (cuis_display_lock(session,0,0) != E_OK) return EACCDN;
+    return result == E_OK ? flags : result;
+}
+
 #include "streams.c"
 #include "stream_lifetime.c"
 #include "input_state.c"
@@ -364,8 +380,7 @@ static BOOL modeled_launch_open, modeled_launch_pending;
 #include "pointer_style.c"
 #include "window_at.c"
 #include "background.c"
-#include "contexts.c"
-#include "child_completion.c"
+#include "receipt_runtime.c"
 #include "entries.c"
 #include "peers.c"
 #include "client_identity.c"
@@ -493,14 +508,8 @@ int main(void)
     if (rc) return rc;
     rc = background_release_checks();
     if (rc) return rc;
-    rc = context_checks();
-    if (rc) return rc;
-    rc = child_launch_checks();
-    if (rc) return rc;
-    rc = console_launch_checks();
-    if (rc) return rc;
-    rc = console_abandoned_launch_checks();
-    if (rc) return rc;
+    rc = process_receipt_checks();
+    if (rc) return 1;
     rc = entry_checks();
     if (rc) return rc;
     rc = client_identity_checks();
@@ -515,7 +524,6 @@ int main(void)
     if (rc) return rc;
     rc = cohort_publication_checks();
     if (rc) return rc;
-    rc = launch_directory_checks();
     CHECK(!process_references);
-    return rc;
+    return 0;
 }

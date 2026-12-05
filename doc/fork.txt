@@ -8,7 +8,32 @@ Both create an independent PROCESS/PID, initial THREAD/TID and KASPACE with
 private COW user stack and mappings. Pfork lets the parent continue immediately;
 Pvfork suspends only the calling parent THREAD until the exact child's final
 PROCESS completion or authenticated successful same-PROCESS/PID Pexec200 commit.
-Parent returns child PID, child returns0, errors are signed GEMDOS errors.
+The parent receives the child PID. The child receives zero. Failures are
+signed GEMDOS errors.
+
+Pfork accepts the anchor or any sibling THREAD, including in a PROCESS
+sharing an ASPACE with another PROCESS.
+It captures only the calling THREAD and leaves the other THREADs in the
+parent. Other THREADs' stack memory is part of the COW snapshot. Their
+execution, identities and wait claims stay in the parent. The caller's user
+register context and signal mask are inherited by the child THREAD. The
+process's signal dispositions and eligible descriptors are inherited using
+the existing fork policy.
+
+A multithreaded runtime owns recovery of userspace locks and per-thread
+library state. A lock held by a sibling remains locked in the child's memory
+snapshot. A runtime that permits ordinary library calls in the child needs
+fork callbacks to coordinate those locks and reset copied thread-local
+bookkeeping. GEMDOS Pfork calls no userspace atfork handlers. For fork-to-exec,
+prepare the path, argv and envp in the parent and call Pexecve(200) directly
+in the child. If it returns an error, terminate with Pterm or report the
+error through a prearranged descriptor using GEMDOS before terminating.
+Keep allocator, stdio and other lock-taking library calls out of this path
+unless the runtime has recovered them.
+
+Pvfork retains its sole-THREAD and exclusive-ASPACE admission policy.
+Resource failures, transient mapping and copy operations, and unsupported
+CPU or device mappings can still prevent a fork.
 
 This deliberately differs from FreeMiNT Pvfork's shared memory: ordinary private
 child writes are NOT visible in the parent's private memory. Explicitly shared

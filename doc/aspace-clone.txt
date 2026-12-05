@@ -61,9 +61,15 @@ its retained readonly mapping, never merely matching user-selected bytes.
 
 Factory restrictions
 --------------------
-PRIVATE_VM currently requires NEW_PROCESS, a sole source THREAD, no other
-PROCESS attached to the source ASPACE, and no pending loader/give-back/nheap
-ownership ledger. Fresh execution/syscall stacks remain architecture-owned.
+PRIVATE_VM requires NEW_PROCESS and no pending loader/give-back/nheap
+ownership ledger. Pfork captures the invoking THREAD in its active ASPACE,
+which may have more than one live PROCESS. The root's visible pages, live
+heap/mmap reservations, and valid captured extents are snapshotted under
+one mapping admission. The child owns fresh reservation identities and
+keeps private COW mappings after a peer unmaps or exits. Supervisor borrows,
+source mutation rights and cleanup scopes stay in the source. Other private
+constructors require a sole THREAD and an exclusive root. Fresh
+execution/syscall stacks remain architecture-owned.
 Only existing clone inheritance flags apply; complete descriptors/environment/
 signal semantics remain a separate increment coordinated with #893/#933.
 Ordinary Pexec construction defaults are unchanged.

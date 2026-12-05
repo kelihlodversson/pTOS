@@ -20,8 +20,5 @@ LONG proc_exec_handle_close(KPROC *owner, ULONG handle);
 LONG proc_exec_retain_observer(KPROC *owner, ULONG handle, BOOL require_prepared, PROCESS_OBSERVER **out);
 void proc_exec_owner_exit(KPROC *owner);
 LONG proc_exec_request(KPROC *owner, UQUAD address, UQUAD size);
-#if CONF_WITH_PROCESS_EXEC_DISPATCH
-LONG proc_exec_dispatch(long address, long size);
-#endif
 #endif
 #endif

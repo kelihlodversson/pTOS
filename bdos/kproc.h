@@ -221,10 +221,10 @@ LONG kproc_clone_runtime_bytes(const KPROC *source, UWORD policy);
 LONG kproc_clone_runtime(KPROC *target, KPROC *source, UWORD policy);
 LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source);
 #if CONF_WITH_PRIVATE_CLONE
-/* Sole-thread/exclusive-VM source, no pending loader ledger. NULL target is
- * preflight only; runtime bounds are copied without changing Pexec defaults. */
-BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source);
-LONG kproc_clone_prepare_private_image(KPROC *target,KPROC *source);
+/* A saved Pfork caller authenticates its own THREAD and active root. Other
+ * private constructors require a sole THREAD and exclusive root ownership. */
+BOOL kproc_clone_private_runtime(KPROC *source, const struct kthread *fork_caller);
+LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source, const struct kthread *fork_caller);
 /* Original logical addresses survive allocation of a separate factory PD. */
 VADDR kproc_private_environment(PD *);
 BOOL kproc_private_image_addresses(const KPROC *,VADDR *,VADDR *);

@@ -69,6 +69,12 @@ static inline LONG probe_window_create(LONG x, LONG y, LONG width, LONG height)
 {
     return probe_call5(CUIS_WINDOW_CREATE, x, y, width, height, 0);
 }
+static inline LONG probe_window_create_active(LONG x, LONG y, LONG width, LONG height)
+{
+    CUIS_WINDOW_FRAME frame = {0};
+    frame.flags = CUIS_WINDOW_ACTIVATE;
+    return probe_call6(CUIS_WINDOW_CREATE, (QUAD)x, (QUAD)y, width, height, (uintptr_t)&frame, 0);
+}
 static inline LONG probe_window_configure(LONG handle, LONG x, LONG y, LONG width, LONG height)
 {
     return probe_call5(CUIS_WINDOW_CONFIGURE, handle, x, y, width, height);
@@ -105,7 +111,13 @@ static inline LONG probe_display_lock(LONG session, LONG acquire, LONG block)
 }
 static inline LONG probe_window_region(LONG window, ULONG index, LONG *x, LONG *y, LONG *width, LONG *height)
 {
-    return probe_call6(CUIS_WINDOW_REGION,window,index,(uintptr_t)x,(uintptr_t)y,(uintptr_t)width,(uintptr_t)height);
+    CUIS_RECT rect;
+    LONG result = probe_call6(CUIS_REGION_INFO,window,index,
+                              x && y && width && height ? (uintptr_t)&rect : 0,0,0,0);
+    if (result == 1) {
+        *x = rect.x; *y = rect.y; *width = rect.width; *height = rect.height;
+    }
+    return result;
 }
 
 static inline LONG probe_window_focused(LONG window)

@@ -18,6 +18,10 @@ static unsigned allocations, frees;
 static BOOL fail_allocate;
 static unsigned post_unlink_checks;
 static PROCESS_OBSERVER *during_retirement;
+#if CONF_WITH_FPOLL_TIME64
+static unsigned poll_notifications;
+void fpoll_notify(void) { poll_notifications++; }
+#endif
 static void (*allocation_finished)(void *);
 static void *allocation_token;
 BOOL procmem_on_free(void *base, void (*notify)(void *), void *token)
@@ -190,7 +194,16 @@ int main(void)
 #endif
     assert(kproc_ref_file_cleanup(p,&references)==EWRITF && references==1);
     assert(!process_observer_ready(a)); /* Scheduler has not published wait yet. */
+#if CONF_WITH_FPOLL_TIME64
+    {
+        unsigned before = poll_notifications;
+        kproc_publish_observers(p);
+        kproc_publish_observers(p);
+        assert(poll_notifications == before + 1);
+    }
+#else
     kproc_publish_observers(p); kproc_publish_observers(p);
+#endif
     assert(process_observer_ready(a));
     assert(process_observer_snapshot(a,&snap) && snap.order_low && !snap.order_high);
     first_order=snap.order_low;

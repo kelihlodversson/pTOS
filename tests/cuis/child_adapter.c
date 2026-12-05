@@ -1,4 +1,4 @@
-/* Production libaes adapter with modeled PROCESS and receipt transports. */
+/* Production libaes adapter with modeled process descriptor receipts. */
 #include <stdio.h>
 #include <stdlib.h>
 #include "emutos.h"
@@ -6,161 +6,103 @@
 #include "gemerror.h"
 #include "string.h"
 #include "../../lib/aes/children.c"
+
 #define VERIFY(c) do { if (!(c)) { fprintf(stderr,"child adapter:%d: %s\n",__LINE__,#c); abort(); } } while (0)
-static struct {
-    PROCESS_COMPLETION completion;
-    ULONG state;
-    BOOL open;
-    WORD packet[8];
-} slots[CUIS_RECEIPT_SLOTS];
-static LONG publication_error, launch_error, snapshot_error;
-static unsigned published, launches, closes;
-static ULONG last_function;
-static UQUAD last[6];
-static const LONG session_id=71;
-LONG cuis_call6(ULONG function,UQUAD a,UQUAD b,UQUAD c,UQUAD d,UQUAD e,UQUAD f)
+static PROCESS_COMPLETION completions[2];
+static ULONG next_completion, policy, last_mode;
+static LONG publication_error, reserve_error, launch_error, snapshot_error;
+static unsigned launches, finishes;
+static PEXECVE_LAUNCH launched;
+static const LONG session_id = 71;
+
+LONG cuis_call6(ULONG function, UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
-    CUIS_RECEIPT_RECORD *record=(CUIS_RECEIPT_RECORD *)(uintptr_t)c;
-    unsigned index, i;
-    VERIFY(a==(UQUAD)session_id);
-    last_function=function;
-    last[0]=a; last[1]=b; last[2]=c; last[3]=d; last[4]=e; last[5]=f;
-    if (function==CUIS_LAUNCH_ATTACH) {
-        const PROCESS_EXEC_REQUEST *request=(const PROCESS_EXEC_REQUEST *)(uintptr_t)c;
-        VERIFY(b & CUIS_LAUNCH_VECTORS);
-        VERIFY(d==sizeof(*request) && !e && !f && request->operation==PROCESS_EXEC_PREPARE &&
-               request->flags==PROCESS_EXEC_VECTOR_ARGS && !request->policy);
-        last[5]=request->directory;
-        if (launch_error) return launch_error;
-        launches++;
-        return 123;
-    }
-    VERIFY(function==CUIS_STREAM_RECEIPT && d==sizeof(*record) && !e && !f);
-    index=record->slot;
-    VERIFY(index<CUIS_RECEIPT_SLOTS && record->source==a && record->source_low==a);
-    if (b==CUIS_RECEIPT_QUERY) {
-        record->tag=index+100;
-        record->state=slots[index].state;
-        return E_OK;
-    }
-    VERIFY(record->tag==index+100);
-    if (b==CUIS_RECEIPT_PREPARE) {
-        uintptr_t high=(uintptr_t)record & ~(uintptr_t)0xffffffffUL;
-        const WORD *message=(const WORD *)(high | record->packet);
-        VERIFY(record->bytes==16 && slots[index].state==CUIS_RECEIPT_BOUND);
-        VERIFY(message[0]==CH_EXIT && !message[1] && !message[2]);
-        VERIFY(message[3]==slots[index].completion.pid);
-        VERIFY((UWORD)message[4]==(slots[index].completion.kind==PROCESS_COMPLETION_SIGNAL ?
-            (UWORD)slots[index].completion.signal<<8:slots[index].completion.status));
-        for (i=5;i<8;i++) VERIFY(!message[i]);
-        memcpy(slots[index].packet,message,16);
-        slots[index].state=CUIS_RECEIPT_PREPARED;
-        return E_OK;
-    }
-    if (b==CUIS_RECEIPT_COMMIT) {
-        VERIFY(slots[index].state==CUIS_RECEIPT_PREPARED);
-        if (publication_error) return publication_error;
-        slots[index].state=CUIS_RECEIPT_COMMITTED;
-        published++;
-        return 16;
-    }
-    if (b==CUIS_RECEIPT_ACK) {
-        VERIFY(slots[index].state==CUIS_RECEIPT_COMMITTED);
-        slots[index].state=CUIS_RECEIPT_ACKNOWLEDGED;
-        return E_OK;
-    }
-    VERIFY(b==CUIS_RECEIPT_RECLAIM && !slots[index].open);
-    slots[index].state=CUIS_RECEIPT_RECLAIMED;
-    return E_OK;
-}
-UQUAD aes_gemdos_call(ULONG function,UQUAD mode,UQUAD address,UQUAD size)
-{
-    PROCESS_EXEC_REQUEST *request=(PROCESS_EXEC_REQUEST *)(uintptr_t)address;
-    ULONG index=request->handle-100;
-    VERIFY(function==0x154 && (QUAD)mode==PROCESS_EXEC_SSYSTEM && size==sizeof(*request));
-    if (request->operation==PROCESS_EXEC_SNAPSHOT || request->operation==PROCESS_EXEC_CLOSE) {
-        VERIFY(index<CUIS_RECEIPT_SLOTS);
-        if (!slots[index].open) return (QUAD)EIHNDL;
-        if (request->operation==PROCESS_EXEC_SNAPSHOT) {
-            if (snapshot_error) return (QUAD)snapshot_error;
-            request->completion=slots[index].completion;
-        } else {
-            slots[index].open=FALSE;
-            closes++;
+    CUIS_PROCESS_RECEIPT *receipt = (CUIS_PROCESS_RECEIPT *)(uintptr_t)a;
+
+    VERIFY(function == CUIS_STREAM_RECEIPT && session == (UQUAD)session_id);
+    switch (action) {
+    case CUIS_RECEIPT_NEXT_COMPLETION:
+        VERIFY(b == sizeof(*receipt) && !c && !d);
+        if (snapshot_error) return snapshot_error;
+        if (next_completion == 2) return 0;
+        receipt->slot = next_completion;
+        receipt->generation_low = 23 + next_completion;
+        receipt->completion = completions[next_completion];
+        return 1;
+    case CUIS_RECEIPT_PUBLISH_COMPLETION:
+        {
+            const short *message = (const short *)(uintptr_t)c;
+            const PROCESS_COMPLETION *completed = &completions[next_completion];
+            short expected = completed->kind == PROCESS_COMPLETION_SIGNAL ?
+                             (short)(completed->signal << 8) : (short)completed->status;
+            VERIFY(b == sizeof(*receipt) && d == 16 && receipt->slot == next_completion);
+            VERIFY(receipt->generation_low == 23 + next_completion && message[0] == CH_EXIT);
+            VERIFY(!message[1] && !message[2] && message[3] == completed->pid && message[4] == expected);
+            VERIFY(!message[5] && !message[6] && !message[7]);
+            if (publication_error) return publication_error;
+            next_completion++;
+            return E_OK;
         }
+    case CUIS_RECEIPT_RESERVE_FD:
+        VERIFY(!b && !c && !d);
+        policy = (ULONG)a;
+        return reserve_error ? reserve_error : 17;
+    case CUIS_RECEIPT_FINISH_LAUNCH:
+        VERIFY(a == 17 && !b && !c && !d);
+        finishes++;
         return E_OK;
     }
-    VERIFY((request->operation==PROCESS_EXEC_DEFER || request->operation==PROCESS_EXEC_START) &&
-           !request->policy && !request->handle && request->flags==PROCESS_EXEC_VECTOR_ARGS);
-    last_function=request->operation;
-    last[0]=request->path; last[1]=request->tail;
-    last[2]=request->environment; last[3]=request->directory;
-    if (request->operation==PROCESS_EXEC_START) { launches++; return 123; }
-    return E_OK;
+    abort();
 }
-static void child(unsigned index, WORD pid, ULONG high, ULONG low)
+UQUAD aes_gemdos_call4(ULONG function, UQUAD mode, UQUAD address, UQUAD size, UQUAD reserved)
 {
-    slots[index].state=CUIS_RECEIPT_BOUND;
-    slots[index].open=TRUE;
-    slots[index].completion.pid=pid;
-    slots[index].completion.state=PROCESS_COMPLETED;
-    slots[index].completion.kind=PROCESS_COMPLETION_NORMAL;
-    slots[index].completion.status=0xffff;
-    slots[index].completion.order_high=high;
-    slots[index].completion.order_low=low;
+    const PEXECVE_LAUNCH *request = (const PEXECVE_LAUNCH *)(uintptr_t)address;
+    VERIFY(function == GEMDOS_PEXECVE && size == sizeof(*request) && !reserved);
+    VERIFY(mode == PEXECVE_START_ATTRS || mode == PEXECVE_DEFER_ATTRS);
+    last_mode = (ULONG)mode;
+    launched = *request;
+    if (mode == PEXECVE_DEFER_ATTRS) return E_OK;
+    launches++;
+    return launch_error ? (QUAD)launch_error : 123;
 }
 int main(void)
 {
-    PROCESS_EXEC_REQUEST request={0};
-    const UQUAD address=(uintptr_t)&request;
-    request.flags=PROCESS_EXEC_VECTOR_ARGS;
-    request.path=0x12000;
-    request.tail=0x13000;
-    request.environment=0x14000;
-    child(0,41,2,1);
-    slots[0].completion.kind=PROCESS_COMPLETION_SIGNAL;
-    slots[0].completion.signal=4;
-    child(1,42,1,0xfffffffeUL);
-    snapshot_error=EIMBA;
-    VERIFY(aes_child_messages(session_id)==EIMBA && !published);
-    snapshot_error=0;
-    publication_error=EAGAIN;
-    VERIFY(aes_child_messages(session_id)==E_OK && !published && slots[1].state==CUIS_RECEIPT_PREPARED &&
-           slots[0].state==CUIS_RECEIPT_BOUND);
-    publication_error=EIMBA;
-    VERIFY(aes_child_messages(session_id)==EIMBA && !published);
-    publication_error=0;
-    VERIFY(aes_child_messages(session_id)==E_OK && published==2 && closes==2);
-    VERIFY(aes_child_messages(session_id)==E_OK && published==2 && closes==2);
-    child(2,43,3,1); slots[2].state=CUIS_RECEIPT_COMMITTED;
-    child(3,44,3,2); slots[3].state=CUIS_RECEIPT_ACKNOWLEDGED; slots[3].open=FALSE;
-    child(4,45,0,0); slots[4].completion.state=PROCESS_ABANDONED;
-    VERIFY(aes_child_messages(session_id)==E_OK && published==2 && closes==4);
-    VERIFY(slots[2].state==CUIS_RECEIPT_RECLAIMED && slots[3].state==CUIS_RECEIPT_RECLAIMED &&
-           slots[4].state==CUIS_RECEIPT_RECLAIMED);
-    launch_error=EAGAIN;
-    VERIFY(aes_child_launch(session_id,&request,FALSE,TRUE)==EAGAIN && !launches);
-    launch_error=0;
-    VERIFY(aes_child_launch(session_id,&request,FALSE,TRUE)==123);
-    VERIFY(last_function==CUIS_LAUNCH_ATTACH && last[1]==(CUIS_LAUNCH_VECTORS | CUIS_LAUNCH_OBSERVE) && launches==1);
-    VERIFY(last[2]==address && last[3]==sizeof(request) && !last[4] && !last[5]);
-    request.directory=0x15000;
-    VERIFY(aes_child_launch(session_id,&request,TRUE,TRUE)==123);
-    VERIFY(last_function==CUIS_LAUNCH_ATTACH && last[1]==(CUIS_LAUNCH_VECTORS | CUIS_LAUNCH_OBSERVE | CUIS_LAUNCH_CONSOLE) &&
-           last[5]==request.directory && launches==2);
-    VERIFY(aes_child_launch(session_id,&request,FALSE,FALSE)==123);
-    VERIFY(last_function==PROCESS_EXEC_START && last[3]==request.directory && launches==3);
-    request.directory=0;
-    VERIFY(aes_child_launch(session_id,&request,TRUE,FALSE)==123);
-    VERIFY(last_function==CUIS_LAUNCH_ATTACH && last[1]==(CUIS_LAUNCH_VECTORS | CUIS_LAUNCH_CONSOLE) && !last[5] && launches==4);
-    VERIFY(aes_child_launch(session_id,&request,FALSE,FALSE)==123);
-    VERIFY(last_function==PROCESS_EXEC_START && launches==5);
-    request.directory=0x15000;
-    VERIFY(aes_child_defer(&request)==E_OK);
-    VERIFY(last_function==PROCESS_EXEC_DEFER && last[0]==request.path &&
-           last[1]==request.tail && last[2]==request.environment && last[3]==request.directory);
-    request.directory=0;
-    VERIFY(aes_child_defer(&request)==E_OK && !last[3]);
-    puts("Production libaes CHILD policy: canonical status/order, failed publication, receipt recovery and launch routing: PASS");
+    PEXECVE_LAUNCH request = {0};
+
+    request.path = 0x12000;
+    request.argv = 0x13000;
+    request.envp = 0x14000;
+    request.directory = 0x15000;
+    completions[0].pid = 42;
+    completions[0].kind = PROCESS_COMPLETION_NORMAL;
+    completions[0].status = 0xffff;
+    completions[1].pid = 41;
+    completions[1].kind = PROCESS_COMPLETION_SIGNAL;
+    completions[1].signal = 4;
+    snapshot_error = EIMBA;
+    VERIFY(aes_child_messages(session_id) == EIMBA && !next_completion);
+    snapshot_error = 0;
+    publication_error = EAGAIN;
+    VERIFY(aes_child_messages(session_id) == E_OK && !next_completion);
+    publication_error = EIMBA;
+    VERIFY(aes_child_messages(session_id) == EIMBA && !next_completion);
+    publication_error = 0;
+    VERIFY(aes_child_messages(session_id) == E_OK && next_completion == 2);
+    VERIFY(aes_child_messages(session_id) == E_OK && next_completion == 2);
+    reserve_error = EAGAIN;
+    VERIFY(aes_child_launch(session_id, &request, FALSE, TRUE) == EAGAIN && !launches && !finishes);
+    reserve_error = 0;
+    launch_error = ENSMEM;
+    VERIFY(aes_child_launch(session_id, &request, FALSE, TRUE) == ENSMEM && launches == 1 && finishes == 1);
+    launch_error = 0;
+    VERIFY(aes_child_launch(session_id, &request, TRUE, TRUE) == 123 && launches == 2 && finishes == 2);
+    VERIFY(policy == (CUIS_RECEIPT_OBSERVE | CUIS_RECEIPT_CONSOLE) && launched.process_fd == 17);
+    VERIFY(launched.directory == request.directory);
+    VERIFY(aes_child_launch(session_id, &request, TRUE, FALSE) == 123 && policy == CUIS_RECEIPT_CONSOLE);
+    VERIFY(aes_child_launch(session_id, &request, FALSE, FALSE) == 123 && launched.process_fd == -1);
+    VERIFY(launches == 4 && finishes == 3);
+    VERIFY(aes_child_defer(&request) == E_OK && last_mode == PEXECVE_DEFER_ATTRS && launched.process_fd == -1);
+    VERIFY(launched.path == request.path && launched.argv == request.argv && launched.envp == request.envp);
+    puts("Production libaes CHILD policy: completion encoding, retry, launch reservation and cleanup: PASS");
     return 0;
 }

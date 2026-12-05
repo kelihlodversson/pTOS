@@ -55,6 +55,8 @@
 #endif
 #include "fpoll_kernel.h"
 #include "fpipe.h"
+#include "process_fd.h"
+#include "process_fd_abi.h"
 #include "uaccess.h"
 #include "bdosstub.h"
 #include "tosvars.h"
@@ -783,10 +785,13 @@ restrt:
 #endif
     }
 #endif
-    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL)
+    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL || fn == GEMDOS_DCNTL)
         return directory_call(fn, pw);
 
 #if CONF_WITH_FPOLL_TIME64
+    if (fn == GEMDOS_PFDOPEN)
+        return xpfdopen();
+
     /* The canonical timeout is two ABI LONGs, high word first. */
 #if CONF_WITH_NATIVE_ABI
 #define POLL_ARG(n) ((UQUAD)(unsigned long)pw[n])

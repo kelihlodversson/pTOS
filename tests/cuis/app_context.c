@@ -15,7 +15,7 @@ extern void *malloc(__SIZE_TYPE__ bytes);
 extern void free(void *memory);
 
 static ULONG allocations, releases, opens, closes, resets;
-static BOOL fail_allocate, fail_open, fail_label, fail_tag, fail_close, fail_free;
+static BOOL fail_allocate, fail_open, fail_registration, fail_query, fail_close, fail_free;
 static LONG pid = 7, next_session = 100;
 static BOOL live[4];
 
@@ -77,27 +77,25 @@ LONG cuis_call6(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQU
     (void)a; (void)e; (void)f;
     if (function == CUIS_ENDPOINT_FD)
         return b == 0 ? (LONG)a : E_OK;
-    if (function == CUIS_SESSION_LABEL) return fail_label ? EACCDN : E_OK;
-    if (function == CUIS_SESSION_TAG) return fail_tag ? EACCDN : E_OK;
-    if (function == CUIS_PEER_NEXT) {
-        for (peer = 100; peer < next_session; peer++)
-            if (live[peer-100] && (b == ~0ULL || peer > (LONG)b)) return peer;
-        return EFILNF;
-    }
+    if (function == CUIS_SESSION_START)
+        return fail_registration ? EACCDN : cuis_call(function,(LONG)a);
+    if (function == CUIS_ENDPOINT_PUBLISH) return E_OK;
     if (function == CUIS_PEER_QUERY) {
-        if (c == CUIS_PEER_BACKGROUND) return EFILNF;
-        if (c == CUIS_PEER_TAG) return APP_APPLICATION;
-        if (c == CUIS_PEER_IDENTITY) {
-            CUIS_PEER_IDENTITY_DATA *identity = (CUIS_PEER_IDENTITY_DATA *)(uintptr_t)d;
-            if (b < 100 || b >= (UQUAD)next_session || !live[b-100]) return EFILNF;
-            identity->client_id = (ULONG)model_client((LONG)b);
-            identity->process_low = MODEL_PROCESS_LOW; identity->process_high = MODEL_PROCESS_HIGH;
-            identity->reserved = 0;
-            return sizeof(*identity);
+        CUIS_PEER_STATE *state = (CUIS_PEER_STATE *)(uintptr_t)d;
+
+        if (fail_query) return EACCDN;
+        if (c == CUIS_PEER_AFTER) {
+            for (peer = 100; peer < next_session; peer++)
+                if (live[peer-100] && (b == ~0ULL || peer > (LONG)b)) break;
+            b = peer;
         }
-        if (c == CUIS_PEER_LABEL) {
-            __builtin_memcpy((void *)(uintptr_t)d,"TESTAPP ",8); return 8;
-        }
+        if ((c != CUIS_PEER_AFTER && c != CUIS_PEER_BY_ENDPOINT) ||
+            b < 100 || b >= (UQUAD)next_session || !live[b-100]) return EFILNF;
+        *state = (CUIS_PEER_STATE){ .endpoint = b, .client_id = model_client((LONG)b),
+            .process_low = MODEL_PROCESS_LOW, .process_high = MODEL_PROCESS_HIGH,
+            .tag = APP_APPLICATION, .label_length = 8 };
+        __builtin_memcpy(state->label,"TESTAPP ",8);
+        return E_OK;
     }
     return EINVFN;
 }
@@ -192,12 +190,12 @@ int main(void)
     fail_open = TRUE;
     CHECK(mt_appl_init(&first) == -1 && !first.ap_3resv && allocations == releases);
     fail_open = FALSE;
-    fail_label = TRUE;
+    fail_registration = TRUE;
+    CHECK(mt_appl_init(&first) == -1 && !first.ap_3resv && allocations == releases && !closes);
+    fail_registration = FALSE;
+    fail_query = TRUE;
     CHECK(mt_appl_init(&first) == -1 && !first.ap_3resv && allocations == releases && closes == 1);
-    fail_label = FALSE;
-    fail_tag = TRUE;
-    CHECK(mt_appl_init(&first) == -1 && !first.ap_3resv && allocations == releases && closes == 2);
-    fail_tag = FALSE;
+    fail_query = FALSE;
     first_id = mt_appl_init(&first);
     CHECK(first_id > 0 && first.ap_3resv && first.ap_private == 0x12345678);
     CHECK(first_id == model_client(aes_application_session(&first)) && first_id != pid);

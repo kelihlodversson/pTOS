@@ -57,6 +57,53 @@ PUN_INFO *pun_ptr;      /* fixed address on m68k (tosvars.ld), ordinary
 
 BLKDEV blkdev[BLKDEVNUM];
 
+#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+static struct {
+    BLKDEV partition;
+    ULONG generation;
+} unlettered[XFS_BIO_PARTITION_SLOTS];
+static WORD unlettered_limit;
+
+WORD xfs_bio_device_limit(void)
+{
+    return BLKDEVNUM + unlettered_limit;
+}
+
+ULONG xfs_bio_partition_generation(WORD device)
+{
+    WORD slot = device - BLKDEVNUM;
+
+    if (slot < 0 || slot >= unlettered_limit ||
+        !(unlettered[slot].partition.flags & DEVICE_VALID))
+        return 0;
+    return unlettered[slot].generation;
+}
+
+void xfs_bio_forget_partitions(UWORD unit)
+{
+    WORD slot;
+
+    for (slot = 0; slot < unlettered_limit; slot++)
+        if (unlettered[slot].partition.unit == unit)
+            unlettered[slot].partition.flags = 0;
+}
+
+static BLKDEV *admit_unlettered(void)
+{
+    WORD slot;
+
+    for (slot = 0; slot < XFS_BIO_PARTITION_SLOTS; slot++) {
+        if ((unlettered[slot].partition.flags & DEVICE_VALID) ||
+            unlettered[slot].generation == UINT32_MAX)
+            continue;
+        if (slot == unlettered_limit) unlettered_limit++;
+        unlettered[slot].generation++;
+        return &unlettered[slot].partition;
+    }
+    return NULL;
+}
+#endif
+
 static PUN_INFO pun_info;
 
 /*
@@ -201,6 +248,10 @@ static void blkdev_hdv_init(void)
     /* Start with no drives. This matters for EmuTOS-RAM, because the system
      * variables are not automatically reinitialized. */
     drvbits = 0;
+#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+    unlettered_limit = 0;
+    memset(unlettered, 0, sizeof(unlettered));
+#endif
 
     /* Detect and initialize floppy drives */
     flop_hdv_init();
@@ -394,17 +445,21 @@ int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, U
     BLKDEV *b;
 
     logical = next_logical(devices_available);
-    if (logical < 0) {
+    if (logical >= 0)
+        b = blkdev + logical;
+#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+    else if (size)
+        b = admit_unlettered();
+#endif
+    else
+        b = NULL;
+    if (!b) {
         KDEBUG(("add_partition(): maximum number of partitions reached!\n"));
         return -1;
     }
-    b = blkdev + logical;
-
-    if (id[0])
-        KDEBUG((" %c=%c%c%c",'A'+logical,id[0],id[1],id[2]));
-    else
-        KDEBUG((" %c=$%02x",'A'+logical,id[2]));
-    KDEBUG((",start=%ld,size=%ld\n",start,size));
+    if (logical >= 0)
+        KDEBUG((" %c:",'A'+logical));
+    KDEBUG((" type=%02x:%02x:%02x,start=%ld,size=%ld\n",id[0],id[1],id[2],start,size));
 
     b->id[0] = id[0];
     b->id[1] = id[1];
@@ -421,14 +476,10 @@ int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, U
     if (getbpb_allowed(b->id))
         b->flags |= GETBPB_ALLOWED;
 
-    /* make just GEM/BGM partitions visible to applications */
-/*
-    if (strcmp(b->id, "GEM") == 0
-        || strcmp(b->id, "BGM") == 0)
-*/
+    if (logical >= 0) {
         drvbits |= (1L << logical);
-
-    *devices_available &= ~(1L << logical); /* mark device as used */
+        *devices_available &= ~(1L << logical);
+    }
 
     return 0;
 }
@@ -988,9 +1039,14 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
     const BLKDEV *partition;
     const UNIT *disk;
 
-    if (drive < 0 || drive >= BLKDEVNUM)
+    if (drive >= 0 && drive < BLKDEVNUM)
+        partition = &blkdev[drive];
+#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+    else if (drive >= BLKDEVNUM && drive < xfs_bio_device_limit())
+        partition = &unlettered[drive - BLKDEVNUM].partition;
+#endif
+    else
         return EDRIVE;
-    partition = &blkdev[drive];
     if (!(partition->flags & DEVICE_VALID) || partition->unit >= UNITSNUM)
         return EUNDEV;
     disk = &units[partition->unit];
@@ -1029,12 +1085,20 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
  * including on non-FAT media where Getbpb cannot return a BPB. */
 void xfs_bio_accept_media(WORD drive)
 {
-    blkdev[drive].mediachange = MEDIANOCHANGE;
-    blkdev[drive].forcechange = FALSE;
+    if (drive >= 0 && drive < BLKDEVNUM) {
+        blkdev[drive].mediachange = MEDIANOCHANGE;
+        blkdev[drive].forcechange = FALSE;
+    }
 }
 
 LONG xfs_bio_media(WORD drive)
 {
+#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+    if (drive >= BLKDEVNUM) {
+        if (!xfs_bio_partition_generation(drive)) return E_CHNG;
+        return disk_mediach(unlettered[drive - BLKDEVNUM].partition.unit);
+    }
+#endif
     return blkdev_mediach(drive);
 }
 #endif

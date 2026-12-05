@@ -1,0 +1,33 @@
+pTOS volatile GEMDOS files
+==========================
+
+CONF_WITH_RAMFS provides case-insensitive, case-preserving regular files and
+directories under V:\ram and selects CONF_WITH_VOLUMEFS. The provider
+operates independently of CUIS and the boot filesystem. Files live until
+unlink or reboot. See volumefs.txt for the V: directory and drive aliases.
+
+Ordinary GEMDOS Fopen, Fcreate, Fread, Fwrite, Fseek, Fclose, Fdelete,
+Frename, directory calls, and Dfree operate on the RAM filesystem. Native
+Fopen accepts MiNT O_CREAT, O_EXCL, O_TRUNC, O_APPEND and deny-share modes.
+An append write samples EOF with the write. A seek past EOF followed by a
+write zero-fills the gap. Deleting a name leaves existing open descriptions
+usable, and a new file at that name has a different identity. Frename rejects
+an occupied destination, as on FreeMiNT RAMFS.
+
+Dcntl(FS_INFO, path, &information) identifies the provider with type
+0x00040000. The 72-byte native record contains two 32-byte strings and two
+32-bit integers in the FreeMiNT order. Fcntl(fd, &length, FTRUNCATE) takes a
+signed 32-bit length and preserves the file offset. FIONREAD and FIONWRITE
+use the ordinary FreeMiNT output convention. Directory handles with long
+names can use the native directory calls.
+
+A boot has space for 256 dynamically created entries and up to 8 MiB of
+allocated file data. Unlinked files retain their space until their last
+cookie closes. Dfree on V: reports the data quota in 512-byte units when
+V:'s current directory is in ram. A write that
+cannot grow a file leaves its contents and offset intact.
+
+Libaes selects this provider for its shell buffer, desktop defaults, scrap
+path and volatile window palette. These records are ordinary shared files
+accessed with MiNT deny-share modes. The settings files on the boot volume
+keep their existing persistent format.

@@ -26,6 +26,7 @@
 #include "test.h"
 #include "gemdos_search.h"
 #include <mint/mintbind.h>
+#include <stdio.h>
 #include <string.h>
 
 #define FIXTURE     "C:\\fseek_probe.bin"
@@ -33,6 +34,42 @@
 #define HEADER_N    36                  /* header read before rewinding */
 
 void test_fseek_rewind(void);
+
+#if defined(TEST_WITH_FAT_XFS) && defined(TEST_WITH_MULTITHREADING)
+static void test_fat_share_modes(void)
+{
+    static const char path[] = "C:\\FSHARE.TMP";
+    short mode = S_READWRITE | S_DENYREADWRITE | O_CREAT | FO_NOINHERIT | FO_CLOFORK;
+    long exclusive, reader, second;
+    char value = 'S';
+
+    (void)Fdelete(path);
+    exclusive = Fopen(path, mode);
+    ptest_assert_msg(exclusive >= 0, "MiNT Fopen creates a file while taking an exclusive share");
+    if (exclusive < 0) return;
+    ptest_assert_msg(Fcntl((short)exclusive, 0, F_GETFD) == (FD_CLOEXEC | FD_CLOFORK),
+                     "private sharing handle has both inheritance flags at open");
+    reader = Fopen(path, S_READ);
+    ptest_assert_msg(reader == -36L, "exclusive FAT share denies an independent reader");
+    if (reader >= 0) Fclose((short)reader);
+    ptest_assert_msg(Fwrite((short)exclusive, 1, &value) == 1 && Fclose((short)exclusive) == 0,
+                     "exclusive share can write and close normally");
+    reader = Fopen(path, S_READ | S_DENYWRITE);
+    second = Fopen(path, S_READ | S_DENYWRITE);
+    ptest_assert_msg(reader >= 0 && second >= 0, "MiNT deny-write accepts overlapping readers");
+    exclusive = Fopen(path, mode);
+    ptest_assert_msg(exclusive == -36L, "MiNT deny-write excludes a concurrent writer");
+    if (exclusive >= 0) Fclose((short)exclusive);
+    if (reader >= 0) Fclose((short)reader);
+    if (second >= 0) Fclose((short)second);
+    exclusive = Fopen(path, mode);
+    value = 0;
+    ptest_assert_msg(exclusive >= 0 && Fread((short)exclusive, 1, &value) == 1 && value == 'S',
+                     "O_CREAT opens an existing file without truncation after sharing ends");
+    if (exclusive >= 0) Fclose((short)exclusive);
+    ptest_assert_msg(Fdelete(path) == 0, "remove FAT share-mode fixture");
+}
+#endif
 
 static long save_fat_cwd(char *path)
 {
@@ -425,6 +462,9 @@ void test_fseek_rewind(void)
 
     test_fat_from_nonroot_cwd();
     test_fat_short_mutations();
+#if defined(TEST_WITH_FAT_XFS) && defined(TEST_WITH_MULTITHREADING)
+    test_fat_share_modes();
+#endif
     ptest_pass();
 #ifdef TEST_WITH_FAT_XFS
     if (ptest_failures() == failures)

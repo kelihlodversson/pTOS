@@ -1,6 +1,10 @@
 PROCESS launch request transport (#907 / #931)
 ==============================================
 
+Historical design record. The S_PROCEXEC transport and CUIS_LAUNCH_ATTACH
+selector described here have been removed. See pexecve-migration.txt for the
+current native launch ABI and cuis.txt for the descriptor receipt protocol.
+
 Discovery and activation
 ------------------------
 S_PROCEXEC is signed -9 (0xfff7). Ssystem(S_INQUIRE, S_PROCEXEC) returns E_OK

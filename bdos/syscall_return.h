@@ -6,7 +6,6 @@
 #include <stddef.h>
 struct kthread;
 struct kaspace;
-struct proc_clone_transaction;
 #if CONF_WITH_SAVED_RETURN
 #if ARCH_X86_64
 #include "arch/x86_64/thread_startup_x32.h"
@@ -45,7 +44,6 @@ LONG proc_clone_return_probe(SYSCALL_RETURN *, UWORD fail_stage);
 /* Public Pfork (vfork FALSE) / Pvfork (TRUE) from a captured trap. */
 LONG proc_clone_fork(SYSCALL_RETURN *, BOOL vfork);
 #endif
-LONG proc_clone_prepare_saved_return(struct proc_clone_transaction *, const SYSCALL_RETURN *);
 LONG thread_startup_prepare_saved_return(struct kaspace *, const SYSCALL_RETURN *, THREAD_STARTUP_DRAFT **);
 #if CONF_WITH_PRIVATE_CLONE
 LONG thread_startup_prepare_cloned_return(struct kaspace *source, struct kaspace *selected,

@@ -101,8 +101,13 @@ static BOOL flush(LONG session, BOOL block, AESGLOBAL *global)
     if (result == 16) { retained->pending = FALSE; return TRUE; }
     /* A selected accessory may exit while its queue is full. Its session
      * handle is never recycled; discard instead of opening a replacement. */
-    if (retained->message[0] == AC_OPEN && result == EACCDN &&
-        cuis_call6(CUIS_PEER_QUERY,session,retained->recipient,CUIS_PEER_STATE,0,0,0) < 0) { retained->pending = FALSE; return TRUE; }
+    if (retained->message[0] == AC_OPEN && result == EACCDN) {
+        CUIS_PEER_STATE target;
+        if (cuis_call6(CUIS_PEER_QUERY,session,retained->recipient,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&target,0,0) == EFILNF) {
+            retained->pending = FALSE;
+            return TRUE;
+        }
+    }
     return result == EAGAIN;
 }
 static BOOL refresh(AESGLOBAL *global)
@@ -146,7 +151,7 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
     AES_MENU_STATE *retained;
     LONG session = aes_application_session(global);
     AES_MENU_STATE next = { 0 }, old;
-    LONG count, bytes;
+    LONG count, bytes, ticket = 0;
     WORD original_width = 0, i;
     UBYTE *seen;
     VDI_SERVICE_WORKSTATION ws;
@@ -159,8 +164,12 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
     if (!flush(session,FALSE,global) || retained->pending) return 0;
     old = *retained;
     if (!show) {
-        if (cuis_call6(CUIS_SURFACE_REGISTER,session,0,0,0,0,0) != E_OK) return 0;
-        aes_menu_reset(global); return 1;
+        if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,0,0,0,0) != E_OK) return 0;
+        ticket = cuis_call6(CUIS_SURFACE_BEGIN,session,0,0,0,0,0);
+        ok = ticket > 0 && cuis_call6(CUIS_SURFACE_END,session,ticket,1,0,0,0) == E_OK;
+        if (ok) aes_menu_reset(global);
+        else if (ticket > 0) (void)cuis_call6(CUIS_SURFACE_END,session,ticket,0,0,0,0);
+        return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK && ok;
     }
     if (!tree || !aes_layout_metrics(&next.metrics,global)) return 0;
     for (count = 0; count < 32767; count++) if (tree[count].ob_flags & LASTOB) break;
@@ -199,7 +208,8 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
     if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)workin,(uintptr_t)&ws,0,0) != E_OK) goto rollback_width;
     opened = TRUE;
     if (aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,(uintptr_t)buffer,0) != E_OK) goto rollback_width;
-    if (cuis_call6(CUIS_SURFACE_BEGIN,session,next.height,0,0,0,0) != E_OK) goto rollback_width;
+    ticket = cuis_call6(CUIS_SURFACE_BEGIN,session,next.height,0,0,0,0);
+    if (ticket <= 0) goto rollback_width;
     staged = TRUE; *retained = next; retained->busy = TRUE;
     ok = paint(global,ws.handle);
     if (ok) {
@@ -207,12 +217,12 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
         else opened = FALSE;
     }
     if (ok) {
-        if (cuis_call6(CUIS_SURFACE_END,session,1,0,0,0,0) != E_OK) ok = FALSE;
+        if (cuis_call6(CUIS_SURFACE_END,session,ticket,1,0,0,0) != E_OK) ok = FALSE;
         else { staged = FALSE; installed = TRUE; retained->busy = FALSE; }
     }
     if (!ok) {
         (void)restore_snapshot(&ws,&opened,&rect,buffer);
-        (void)cuis_call6(CUIS_SURFACE_END,session,0,0,0,0,0);
+        (void)cuis_call6(CUIS_SURFACE_END,session,ticket,0,0,0,0);
         staged = FALSE; *retained = old;
         tree[1].ob_width = original_width;
     }
@@ -220,7 +230,7 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
 rollback_width:
     tree[1].ob_width = original_width;
 done:
-    if (staged) (void)cuis_call6(CUIS_SURFACE_END,session,0,0,0,0,0);
+    if (staged) (void)cuis_call6(CUIS_SURFACE_END,session,ticket,0,0,0,0);
     if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) ok = FALSE;
     if (locked && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     if (buffer) (void)aes_resource_discard(buffer);
@@ -245,24 +255,22 @@ static BOOL desk_menu(LONG session, DESK_MENU *desk, AESGLOBAL *global)
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
     WORD i, box = retained->entries[0].menu, about = retained->tree[box].ob_head;
     WORD separator, width, x, y;
-    LONG owner, bytes, needed;
+    LONG needed;
     const char *labels[6];
     OBJECT *tree;
     memset(desk,0,sizeof(*desk));
     if (about < 0 || about >= retained->count) return TRUE; /* Empty custom Desk menu. */
     for (i = 0; i < 6; i++) {
-        owner = cuis_call6(CUIS_ENTRY_OWNER,session,i,0,0,0,0);
-        if (owner == EFILNF) continue;
-        if (owner < 0) return FALSE;
-        bytes = cuis_call6(CUIS_ENTRY_READ,session,i,owner,(uintptr_t)desk->labels[desk->count],CUIS_ENTRY_BYTES,0);
-        if (bytes == EFILNF || bytes == EAGAIN) continue;
-        if (bytes < 0) return FALSE;
-        /* Native entries are opaque. Only a nonempty, terminated GEM title
-         * belongs in the Desk menu; unrelated binary data is not an error
-         * in the application currently tracking its own menus. */
-        if (bytes <= 1 || bytes > (LONG)CUIS_ENTRY_BYTES || desk->labels[desk->count][bytes-1] ||
-            strlen(desk->labels[desk->count]) != (ULONG)bytes-1) continue;
-        desk->owners[desk->count] = owner; desk->slots[desk->count++] = i;
+        CUIS_ENTRY_STATE entry;
+        LONG result = cuis_call6(CUIS_ENTRY_INFO,session,i,0,(uintptr_t)&entry,0,0);
+        if (result == EFILNF || result == EAGAIN) continue;
+        if (result != E_OK) return FALSE;
+        /* Native entries are opaque. The Desk menu displays nonempty,
+         * terminated GEM titles and skips unrelated binary data. */
+        if (entry.bytes <= 1 || entry.bytes > sizeof(entry.data) || entry.data[entry.bytes-1] ||
+            strlen(entry.data) != entry.bytes-1) continue;
+        memcpy(desk->labels[desk->count],entry.data,entry.bytes);
+        desk->owners[desk->count] = entry.owner; desk->slots[desk->count++] = i;
     }
     if (retained->count > 32759 || retained->metrics.hchar <= 0 || retained->metrics.hchar > 4095) return FALSE;
     tree = aes_temporary_alloc(((LONG)retained->count+8)*sizeof(*tree),global);
@@ -305,7 +313,8 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     VDI_SERVICE_WORKSTATION ws;
     WORD pair, current = NIL, active = NIL, candidate, title, item, mx, my, buttons, modifiers;
     WORD events, mouse[4];
-    BOOL locked = FALSE, grabbed = FALSE, opened = FALSE, copied = FALSE, overlay = FALSE, ok = TRUE, pressed;
+    BOOL locked = FALSE, grabbed = FALSE, opened = FALSE, copied = FALSE, overlay = FALSE;
+    BOOL claimed = FALSE, ok = TRUE, pressed;
     GRECT rect;
     void *buffer = NULL;
     DESK_MENU desk = { 0 };
@@ -315,7 +324,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     if (!retained->tree || retained->busy) return E_OK;
     if (!flush(session,FALSE,global)) return EACCDN;
     if (retained->pending) return E_OK;
-    flags = cuis_call6(CUIS_SURFACE_STATUS,session,0,0,0,0,0);
+    flags = cuis_call6(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_PEEK,0,0,0,0);
     if (flags < 0) return flags;
     if (!(flags & CUIS_SURFACE_OWNED) || !(flags & (CUIS_SURFACE_DIRTY|CUIS_SURFACE_POINTER))) return E_OK;
     /* Recheck caller edits before any drawing can invoke an unsupported
@@ -327,9 +336,10 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     locked = TRUE;
     if (!aes_frames_suspend(global)) { ok = FALSE; goto done; }
     overlay = TRUE;
-    flags = cuis_call6(CUIS_SURFACE_STATUS,session,1,0,0,0,0);
+    flags = cuis_call6(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_CLAIM,0,0,0,0);
     if (flags < 0) { ok = FALSE; goto done; }
-    if (!(flags & CUIS_SURFACE_OWNED)) goto done;
+    claimed = (flags & (CUIS_SURFACE_DIRTY|CUIS_SURFACE_POINTER)) != 0;
+    if (!claimed) goto done;
     if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)workin,(uintptr_t)&ws,0,0) != E_OK) { ok = FALSE; goto done; }
     opened = TRUE;
     if ((flags & CUIS_SURFACE_DIRTY) && !paint(global,ws.handle)) { ok = FALSE; goto done; }
@@ -399,8 +409,9 @@ done:
     if (current != NIL && (!retained->pending || !ok || retained->message[0] == AC_OPEN) && !change(retained->entries[current].title,FALSE,global,NULL)) ok = FALSE;
     if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) ok = FALSE;
     if (grabbed && cuis_call6(CUIS_MOUSE_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
-    if (locked && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     if (buffer && aes_resource_discard(buffer) != E_OK) ok = FALSE;
+    if (claimed && cuis_call6(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_SETTLE,ok,0,0,0) != E_OK) ok = FALSE;
+    if (locked && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     if (overlay) aes_frames_resume(global);
     retained->tree = original;
     if (desk.tree) (void)aes_resource_discard(desk.tree);
@@ -408,7 +419,6 @@ done:
     if (!ok) {
         retained->pending = FALSE;
         if (current != NIL) retained->tree[retained->entries[current].title].ob_state &= ~SELECTED;
-        (void)cuis_call6(CUIS_SURFACE_STATUS,session,2,0,0,0,0);
         return EACCDN;
     }
     if (current != NIL && retained->pending && retained->message[0] == MN_SELECTED)

@@ -16,8 +16,9 @@
 #if defined(__x86_64__) && defined(TEST_WITH_CUIS)
 #include "../../include/cuis.h"
 #include "../../include/cuis_poll.h"
-#include "../../include/cuis_receipt.h"
-#include "../../include/process_exec.h"
+#include "../../include/pexecve.h"
+#include "../../include/cuis_process_receipt.h"
+#include "../../include/process_fd_abi.h"
 #endif
 #if defined(TEST_WITH_EXEC_REPLACEMENT_TEST)
 #include "exec200_probe.h"
@@ -1274,94 +1275,135 @@ static int input_wait_admitted(long tid)
 #endif
 }
 
-static long launch_observed_input_child(long session, const char *role)
+static long launch_observed_input_child(long session, const char *role, long *alias)
 {
     static const char path[] = "C:\\GROUPCH.TOS";
     const char *const argv[] = { path, role, 0 };
     const char *const environment[] = { 0 };
-    PROCESS_EXEC_REQUEST request = {0};
+    PEXECVE_LAUNCH request = {0};
+    long fd = native_cuis6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_RESERVE_FD,
+                           CUIS_RECEIPT_OBSERVE, 0, 0, 0);
+    long pid;
 
-    request.flags = PROCESS_EXEC_VECTOR_ARGS;
+    if (fd < 0) return fd;
     request.path = (ULONG)(uintptr_t)path;
-    request.tail = (ULONG)(uintptr_t)argv;
-    request.environment = (ULONG)(uintptr_t)environment;
-    return native_cuis6(CUIS_LAUNCH_ATTACH, session, CUIS_LAUNCH_OBSERVE | CUIS_LAUNCH_VECTORS,
-                        (uintptr_t)&request, sizeof(request), 0, 0);
+    request.argv = (ULONG)(uintptr_t)argv;
+    request.envp = (ULONG)(uintptr_t)environment;
+    request.process_fd = fd;
+    pid = trap_1_wwlll(GEMDOS_PEXECVE, PEXECVE_START_ATTRS, (long)&request, sizeof(request), 0);
+    if (alias && pid > 0) *alias = fd;
+    else (void)native_cuis6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_FINISH_LAUNCH, fd, 0, 0, 0);
+    return pid;
 }
 
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
 static struct {
-    long waiter;
-    ULONG right;
-    long result;
+    long waiter, descriptor, result;
 } receipt_close_probe;
 
 static void close_while_receipt_waits(void *argument)
 {
-    PROCESS_EXEC_REQUEST request={0};
     (void)argument;
-    receipt_close_probe.result=-1;
-    if (!input_wait_admitted(receipt_close_probe.waiter)) return;
-    request.operation=PROCESS_EXEC_CLOSE;
-    request.handle=receipt_close_probe.right;
-    receipt_close_probe.result=Ssystem(PROCESS_EXEC_SSYSTEM,(long)(uintptr_t)&request,sizeof(request));
+    receipt_close_probe.result = -1;
+    if (input_wait_admitted(receipt_close_probe.waiter))
+        receipt_close_probe.result = Fclose((short)receipt_close_probe.descriptor);
 }
 
 static void test_native_receipt_close(void)
 {
-    CUIS_RECEIPT_RECORD receipt={0};
-    int32_t peer_pid,tid,status;
-    long session, child, result;
+    CUIS_PROCESS_RECEIPT receipt = {0};
+    int32_t peer_pid, tid, status;
+    long session, child, result, descriptor = -1;
+
     (void)Fdelete("C:\\CLOSEGO.ON");
-    session=native_cuis(CUIS_SESSION_START,0,0);
-    ptest_assert_msg(session>=0,"open endpoint for native receipt CLOSE wake");
-    if (session<0) return;
-    child = launch_observed_input_child(session, "C");
-    ptest_assert_msg(child>0,"launch an observed PROCESS held live until after receipt reclamation");
-    if (child<=0) goto end_session;
-    receipt.source=receipt.source_low=(ULONG)session;
-    result=native_cuis6(CUIS_STREAM_RECEIPT,session,CUIS_RECEIPT_QUERY,(uintptr_t)&receipt,sizeof(receipt),0,0);
-    ptest_assert_msg(!result && receipt.state==CUIS_RECEIPT_BOUND && receipt.tag,"query bound native receipt");
-    if (result || !receipt.tag) goto release_child;
-    receipt_close_probe.waiter=wait_admission(0);
-    receipt_close_probe.right=receipt.tag;
-    result=launch_entry(close_while_receipt_waits,CLONE_VM|CLONE_SAME_PROCESS,runnable_stacks[0],&peer_pid,&tid);
-    ptest_assert_msg(result>0,"start sibling closer for blocked implicit receipt wait");
-    if (result<=0) goto release_child;
-    result=native_session_wait(session,0,CUIS_READY_CHILD|CUIS_READY_TIMER,1000,0,0,NULL);
-    ptest_assert_msg(result==CUIS_READY_CHILD,"closing an imported receipt right wakes the blocked native waiter");
-    ptest_assert_msg(join_tid(tid,&status)==0 && status==0 && !receipt_close_probe.result,"sibling closed the exact owned right");
-    ptest_assert_msg(Pwaitpid((short)child,1,0)==0,"CLOSE wake does not finish or consume the child");
-    ptest_assert_msg(native_cuis6(CUIS_STREAM_RECEIPT,session,CUIS_RECEIPT_RECLAIM,
-                     (uintptr_t)&receipt,sizeof(receipt),0,0)==0,"woken waiter releases its receipt fence before child exit");
-release_child:
-    group_mark("CLOSEGO.ON");
-    result=Pwaitpid((short)child,0,0);
-    ptest_assert_msg(result>0 && (result&65535)==19,"independent public wait reaps the released child");
-    (void)Fdelete("C:\\CLOSEGO.ON");
-end_session:
+    session = native_cuis(CUIS_SESSION_START,0,0);
+    ptest_assert_msg(session >= 0, "open endpoint for native process descriptor receipt");
+    if (session < 0) return;
+    child = launch_observed_input_child(session, "C", &descriptor);
+    ptest_assert_msg(child > 0 && descriptor >= 0, "launch an observed PROCESS while retaining its raw alias");
+    if (child > 0) {
+        receipt_close_probe.waiter = wait_admission(0);
+        receipt_close_probe.descriptor = descriptor;
+        result = launch_entry(close_while_receipt_waits, CLONE_VM | CLONE_SAME_PROCESS,
+                              runnable_stacks[0], &peer_pid, &tid);
+        ptest_assert_msg(result > 0, "start sibling closer for blocked implicit receipt wait");
+        if (result > 0) {
+            result = native_session_wait(session, 0, CUIS_READY_CHILD | CUIS_READY_TIMER, 150, 0, 0, NULL);
+            ptest_assert_msg(result == CUIS_READY_TIMER, "closing the alias does not abandon the receipt");
+            ptest_assert_msg(join_tid(tid, &status) == 0 && !status && !receipt_close_probe.result,
+                             "sibling closed the exact descriptor while the owner waited");
+        }
+        ptest_assert_msg(Pwaitpid((short)child, 1, 0) == 0, "closing the alias leaves the independent child running");
+        group_mark("CLOSEGO.ON");
+        result = Pwaitpid((short)child, 0, 0);
+        ptest_assert_msg((result >> 16) == child && (result & 65535) == 19,
+                         "independent public wait reaps the released child");
+        ptest_assert_msg(native_cuis6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_NEXT_COMPLETION,
+                         (uintptr_t)&receipt, sizeof(receipt), 0, 0) == 1 &&
+                         receipt.completion.pid == child && receipt.completion.status == 19,
+                         "endpoint owns completion even after close and public reaping");
+        (void)Fdelete("C:\\CLOSEGO.ON");
+    }
+    native_test_end(session);
+}
+
+static struct {
+    long session, alias, child;
+    int start;
+} receipt_publisher;
+
+static void exit_receipt_publisher(void *argument)
+{
+    (void)argument;
+    if (receipt_publisher.start)
+        receipt_publisher.child = launch_observed_input_child(receipt_publisher.session, "R", &receipt_publisher.alias);
+    else
+        receipt_publisher.alias = native_cuis6(CUIS_STREAM_RECEIPT, receipt_publisher.session,
+                                               CUIS_RECEIPT_RESERVE_FD, CUIS_RECEIPT_OBSERVE, 0, 0, 0);
+}
+
+static void test_native_receipt_publisher_exit(void)
+{
+    CUIS_PROCESS_RECEIPT record = {0};
+    PROCESS_COMPLETION snapshot;
+    int32_t pid, tid, status;
+    long result, session;
+    int start;
+
+    session = native_cuis(CUIS_SESSION_START,0,0);
+    ptest_assert_msg(session >= 0, "open endpoint for publisher retirement");
+    if (session < 0) return;
+    receipt_publisher.session = session;
+    for (start = 0; start <= 1; start++) {
+        receipt_publisher.start = start;
+        receipt_publisher.alias = receipt_publisher.child = -1;
+        result = launch_entry(exit_receipt_publisher, CLONE_VM | CLONE_SAME_PROCESS,
+                              runnable_stacks[0], &pid, &tid);
+        ptest_assert_msg(result > 0, "start a non-anchor receipt publisher");
+        if (result <= 0) break;
+        ptest_assert_msg(join_tid(tid, &status) == 0 && !status && receipt_publisher.alias >= 0,
+                         "publisher retires before finishing its reservation");
+        ptest_assert_msg(Fcntl((short)receipt_publisher.alias, (long)(uintptr_t)&snapshot, PFD_INFO) < 0,
+                         "publisher retirement closes its exact alias");
+        if (start && receipt_publisher.child > 0) {
+            result = Pwaitpid((short)receipt_publisher.child, 0, 0);
+            ptest_assert_msg((result >> 16) == receipt_publisher.child && (result & 65535) == 19,
+                             "publisher retirement leaves the admitted child waitable");
+        }
+        result = native_cuis6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_NEXT_COMPLETION,
+                              (uintptr_t)&record, sizeof(record), 0, 0);
+        ptest_assert_msg(start ? result == 1 && receipt_publisher.child > 0 &&
+                         record.completion.pid == receipt_publisher.child && record.completion.status == 19 : result == 0,
+                         "publisher retirement discards a vacant slot and preserves a bound completion");
+    }
     native_test_end(session);
 }
 #endif
 
-static long wait_for_input_child(long session, CUIS_RECEIPT_RECORD *receipt)
+static long wait_for_input_child(long session)
 {
-    const ULONG events=CUIS_READY_BUTTON|CUIS_READY_CHILD|CUIS_READY_TIMER;
-    const ULONG timeout=5000;
-    ULONG start=(ULONG)Ssystem(S_GETLVAL,0x4baL,0L), elapsed;
-    long result=native_session_wait(session,0,events,timeout,2,0,NULL);
-    if (result!=CUIS_READY_CHILD) return result;
-
-    /* These fixtures start a fresh endpoint and launch one observed child.
-     * The first wake may report a new binding. Adopt the click checkpoint
-     * while waiting on the exact PROCESS right for its terminal wake. */
-    receipt->source=receipt->source_low=(ULONG)session;
-    result=native_cuis5(CUIS_STREAM_RECEIPT,session,CUIS_RECEIPT_QUERY,
-                        (long)(uintptr_t)receipt,sizeof(*receipt),0);
-    if (result || receipt->state!=CUIS_RECEIPT_BOUND || !receipt->tag) return result;
-    elapsed=(ULONG)Ssystem(S_GETLVAL,0x4baL,0L)-start;
-    if (elapsed>=timeout/5) return CUIS_READY_TIMER;
-    return native_session_wait(session,0,events,timeout-elapsed*5,2,receipt->tag,NULL);
+    return native_session_wait(session, 0, CUIS_READY_BUTTON | CUIS_READY_CHILD | CUIS_READY_TIMER,
+                               5000, 2, 0, NULL);
 }
 
 static struct {
@@ -1387,7 +1429,7 @@ static void native_resume_peer(void *argument)
         if (!(buttons&1)) (void)Syield();
     } while (!(buttons&1));
     native_resume.first_tick=Ssystem(S_GETLVAL,0x4baL,0L);
-    native_resume.child=launch_observed_input_child(native_resume.session, "3");
+    native_resume.child=launch_observed_input_child(native_resume.session, "3", NULL);
     if (native_resume.child<=0) { native_resume.error=1; return; }
     do {
         if (native_cuis5(33,native_resume.session,(long)&x,(long)&y,(long)&buttons,(long)&modifiers)) { native_resume.error=1; return; }
@@ -1437,11 +1479,25 @@ static long stream_call(unsigned fn,long session,void *data,long length,long blo
     return native_cuis6(fn,(unsigned long)session,(unsigned long)data,(unsigned long)length,
                         (unsigned long)block,(unsigned long)sender,0);
 }
+static long stream_snapshot(long session, void *data, long length, long *sender)
+{
+    CUIS_STREAM_STATE state;
+    CUIS_STREAM_REQUEST request = { 0,(uintptr_t)data,(uintptr_t)&state,length,
+                                    (ULONG)session+1,CUIS_STREAM_SNAPSHOT,0 };
+    long fd = native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE), result;
+
+    if (fd < 0) return fd;
+    result = Fcntl(fd,(long)(uintptr_t)&request,CUIS_FD_STREAM);
+    if (native_cuis(CUIS_ENDPOINT_FD,session,CUIS_FD_RELEASE) < 0) return -36L;
+    if (result < 0) return result;
+    if (sender) *sender = state.sender;
+    return length ? result : (long)state.queued;
+}
 static long stream_client_id(long session)
 {
-    unsigned long identity[4]={0,0,0,0};
-    if (native_cuis6(76,session,session,5,(unsigned long)identity,sizeof(identity),0)!=16) return -1;
-    return (long)identity[0];
+    CUIS_PEER_STATE state;
+    if (native_cuis6(CUIS_PEER_QUERY,session,session,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&state,0,0)) return -1;
+    return (long)state.client_id;
 }
 static void stream_native_peer(void *argument)
 {
@@ -1466,22 +1522,22 @@ static void stream_native_peer(void *argument)
             if (native_cuis(2,native_stream.peer_session,0)) native_stream.error=1;
             native_stream.replacement=native_cuis(0,0,0);
             if (native_stream.replacement<=native_stream.peer_session ||
-                stream_call(89,native_stream.replacement,0,0,0,0)!=0) native_stream.error=1;
+                stream_snapshot(native_stream.replacement,0,0,0)!=0) native_stream.error=1;
             native_stream.ready=2;
         }
         while (native_stream.go!=2) (void)Syield();
-        rc=stream_call(89,native_stream.mode==3?native_stream.replacement:native_stream.peer_session,0,0,0,0);
+        rc=stream_snapshot(native_stream.mode==3?native_stream.replacement:native_stream.peer_session,0,0,0);
         if (rc!=(native_stream.mode==3?0:65536L)) native_stream.error=1;
         if (native_stream.mode==2 &&
             (stream_call(31,native_stream.peer_session,native_stream.output,4,0,&sender)!=4 ||
              sender!=native_stream.parent_client)) native_stream.error=1;
     } else if (native_stream.mode==4) {
         if (stream_call(31,native_stream.session,native_stream.output,1,0,0)!=-36L ||
-            stream_call(88,native_stream.session,native_stream.output,1,0,0)!=-36L) native_stream.error=1;
+            stream_snapshot(native_stream.session,native_stream.output,1,0)!=-36L) native_stream.error=1;
         if (native_cuis(2,native_stream.session,0)) native_stream.error=1;
         native_stream.replacement=native_cuis(0,0,0);
         if (native_stream.replacement<=native_stream.session ||
-            stream_call(89,native_stream.replacement,0,0,0,0)!=0) native_stream.error=1;
+            stream_snapshot(native_stream.replacement,0,0,0)!=0) native_stream.error=1;
     } else if (native_stream.mode==5) {
         if (stream_call(31,native_stream.session,native_stream.output,1,0,0)!=-36L ||
             Mfree(native_stream.late)!=0) native_stream.error=1;
@@ -1590,8 +1646,8 @@ static void test_native_streams(void)
         else ptest_assert_msg(join_tid(tid,&status)==0 && status==0,"stream THREAD reaped");
         ptest_assert_msg(!native_stream.error && Pgetpid()==original,"stream identities and independent parent survive");
         if (mode==1) {
-            ptest_assert_msg(stream_call(88,own,native_stream.output,4,0,&sender)==4 && sender==native_stream.peer_client &&
-                stream_call(89,own,0,0,0,0)==8 && stream_call(31,own,native_stream.output,8,0,&sender)==8 && sender==native_stream.peer_client,
+            ptest_assert_msg(stream_snapshot(own,native_stream.output,4,&sender)==4 && sender==native_stream.peer_client &&
+                stream_snapshot(own,0,0,0)==8 && stream_call(31,own,native_stream.output,8,0,&sender)==8 && sender==native_stream.peer_client,
                 "PEEK preserves bytes and READ preserves sender after source exit");
         }
         if (mode==0) {
@@ -1623,7 +1679,7 @@ static void test_native_streams(void)
         rc=Pwaitpid(pid,0,0);
         ptest_assert_msg((rc>>16)==pid && (rc&65535)==73 && !native_stream.error,
                          "group exits at a safe checkpoint after stream progress");
-        ptest_assert_msg(Pwaitpid(pid,1,0)==-33L && stream_call(89,native_stream.session,0,0,0,0)==65536L,
+        ptest_assert_msg(Pwaitpid(pid,1,0)==-33L && stream_snapshot(native_stream.session,0,0,0)==65536L,
                          "one PROCESS completion, no retraction of committed packet");
         ptest_assert_msg(stream_call(31,native_stream.session,native_stream.output,32767,0,0)==32767 &&
                          stream_call(31,native_stream.session,native_stream.output,32753,0,0)==32753 &&
@@ -1656,7 +1712,7 @@ static void native_cancel_peer(void *argument)
     } while (!(buttons&1));
     native_cancel.first_tick=Ssystem(S_GETLVAL,0x4baL,0L);
     if (native_cancel.mode) {
-        launched=launch_observed_input_child(native_cancel.session, "3");
+        launched=launch_observed_input_child(native_cancel.session, "3", NULL);
         if (launched<=0) {
             native_cancel.error=launched?launched:1;
             printf("resume observer launch result=%ld\r\n",launched); return;
@@ -1676,7 +1732,6 @@ static void native_cancel_peer(void *argument)
 }
 static void native_cancel_leader(void *argument)
 {
-    CUIS_RECEIPT_RECORD receipt={0};
     int32_t pid,tid;
     long x,y,buttons=0,modifiers,result;
     (void)argument;
@@ -1716,7 +1771,7 @@ static void native_cancel_leader(void *argument)
     if (launch_entry(native_cancel_peer,CLONE_VM|CLONE_SAME_PROCESS,runnable_stacks[2],&pid,&tid)<=0) {
         native_cancel.error=1; return;
     }
-    result=native_cancel.mode ? wait_for_input_child(native_cancel.session,&receipt) :
+    result=native_cancel.mode ? wait_for_input_child(native_cancel.session) :
         native_session_wait(native_cancel.session,0,CUIS_READY_BUTTON|CUIS_READY_TIMER,5000,2,0,NULL);
     if (native_cancel.mode && result==CUIS_READY_CHILD) {
         conws("CUIS cancel resume checkpoint: READY\r\n");
@@ -1775,7 +1830,6 @@ static void test_native_input_cancel(void)
 }
 static void test_native_resume(void)
 {
-    CUIS_RECEIPT_RECORD receipt={0};
     CUIS_POLL_RESULT event={0};
     long window=-1, interval, result, x,y,buttons=0,modifiers;
     int32_t pid,tid,status;
@@ -1795,8 +1849,13 @@ static void test_native_resume(void)
     RESUME_CHECK(native_resume.session>=0,"native resume session");
     if (native_resume.session<0) return;
     interval=native_cuis6(46,native_resume.session,0,0,0,0,0);
-    window=native_cuis5(3,0,0,300,300,0);
-    RESUME_CHECK(window>=0 && native_cuis(38,window,1)==0 && native_cuis(6,window,0)==0,
+    {
+        CUIS_WINDOW_FRAME frame = {0};
+        frame.flags = CUIS_WINDOW_ACTIVATE;
+        window = native_cuis6(CUIS_WINDOW_CREATE,0,0,300,300,(uintptr_t)&frame,0);
+        RESUME_CHECK(frame.identifier > 0, "native window creation returns its public ID");
+    }
+    RESUME_CHECK(window>=0 && native_cuis(CUIS_WINDOW_SHOW,window,0)==0,
                      "native resume focused work area");
     RESUME_CHECK(native_cuis6(46,native_resume.session,3000,1,0,0,0)==3000,"native double-click interval");
     RESUME_CHECK(native_cuis5(47,native_resume.session,1,0,0,0)==0,"native modal pointer ownership");
@@ -1808,7 +1867,7 @@ static void test_native_resume(void)
     RESUME_CHECK(!native_resume.error,"running or yielding leader is not admitted for input");
     if (native_resume.error) goto joined;
 #endif
-    result=wait_for_input_child(native_resume.session,&receipt);
+    result=wait_for_input_child(native_resume.session);
     RESUME_CHECK(result==CUIS_READY_CHILD && !native_resume.error,"child wake checkpoints first click before deadline");
     if (result!=CUIS_READY_CHILD || native_resume.error) goto joined;
     conws("CUIS resume checkpoint: READY\r\n");
@@ -1844,15 +1903,15 @@ joined:
     if (result!=16 && native_resume.child<=0) (void)native_cuis(2,native_resume.session,0);
     RESUME_CHECK(join_tid(tid,&status)==0 && status==0,"native observer peer reaped");
     if (native_resume.child>0) {
-        PROCESS_EXEC_REQUEST request={0};
-        result=Pwaitpid(native_resume.child,0,0);
-        RESUME_CHECK((result>>16)==native_resume.child && (result&65535)==92,"native observed child exits once");
-        request.operation=PROCESS_EXEC_SNAPSHOT;
-        request.handle=receipt.tag;
-        RESUME_CHECK(Ssystem(PROCESS_EXEC_SSYSTEM,(long)(uintptr_t)&request,(long)sizeof(request))==0 &&
-                     request.completion.pid==native_resume.child && request.completion.state==PROCESS_COMPLETED &&
-                     request.completion.kind==PROCESS_COMPLETION_NORMAL && request.completion.status==92 &&
-                     request.completion.number_low==receipt.key_low && request.completion.number_high==receipt.key_high,
+        CUIS_PROCESS_RECEIPT receipt = {0};
+        result = Pwaitpid(native_resume.child, 0, 0);
+        RESUME_CHECK((result >> 16) == native_resume.child && (result & 65535) == 92,
+                     "native observed child exits once");
+        RESUME_CHECK(native_cuis6(CUIS_STREAM_RECEIPT, native_resume.session, CUIS_RECEIPT_NEXT_COMPLETION,
+                     (uintptr_t)&receipt, sizeof(receipt), 0, 0) == 1 &&
+                     receipt.completion.pid == native_resume.child && receipt.completion.state == PROCESS_COMPLETED &&
+                     receipt.completion.kind == PROCESS_COMPLETION_NORMAL && receipt.completion.status == 92 &&
+                     receipt.completion.number_low && receipt.completion.order_low,
                      "CUIS receipt retains the exact PROCESS completion after public reaping");
     }
 out:
@@ -2387,6 +2446,7 @@ static void test_runnable(void)
     test_native_streams();
 #if defined(TEST_WITH_CUIS_WAIT_TEST)
     test_native_receipt_close();
+    test_native_receipt_publisher_exit();
 #endif
     test_native_resume();
 #endif

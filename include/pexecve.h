@@ -13,4 +13,26 @@
 #define PEXECVE_ARG_MAX     65536UL
 #define PEXECVE_MAX_ENTRIES 1024UL
 
+/* These modes take (record address, record size, zero) in the three
+ * pointer slots of Pexecve. CANCEL_DEFERRED takes three zero slots. */
+#define PEXECVE_START_ATTRS 101
+#define PEXECVE_DEFER_ATTRS 300
+#define PEXECVE_CANCEL_DEFERRED 301
+#define PEXECVE_ACCESSORY 1UL
+
+#ifndef __ASSEMBLER__
+#include <stddef.h>
+#include <stdint.h>
+typedef struct {
+    uint32_t path, argv, envp;
+    uint32_t directory;    /* Optional child-only CWD and default drive. */
+    uint32_t classic_tail; /* Optional address of the original 128-byte tail. */
+    uint32_t flags;
+    int32_t process_fd;   /* Pfdopen descriptor, or -1. Deferred mode requires -1. */
+    uint32_t reserved;
+} __attribute__((aligned(4))) PEXECVE_LAUNCH;
+typedef char PEXECVE_LAUNCH_LAYOUT[sizeof(PEXECVE_LAUNCH) == 32 &&
+    __alignof__(PEXECVE_LAUNCH) == 4 && offsetof(PEXECVE_LAUNCH,process_fd) == 24 ? 1 : -1];
+#endif
+
 #endif

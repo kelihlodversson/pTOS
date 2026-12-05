@@ -55,6 +55,21 @@ Memory
   Sconfig(mode,f)   0x33    MagiC: read or set        not there                           EINVFN: nothing to configure
                             kernel configuration                                         (pTOS has no such flags)
 
+File-sharing flags on native FAT
+--------------------------------
+
+With managed PROCESS descriptors enabled, the existing GEMDOS Fopen call
+accepts FreeMiNT's explicit deny-read/write (0x10), deny-write (0x20),
+deny-read (0x30) and deny-none (0x40) sharing values on regular FAT files.
+Two concurrent opens must satisfy both descriptions' sharing restrictions.
+A conflicting open returns EACCDN. Explicit sharing can be combined with
+O_CREAT (0x0200) to create a missing file without truncating an existing one,
+FO_NOINHERIT (0x0080) to close on exec and FO_CLOFORK (0x2000) to omit the
+binding on fork. Duplicates retain the same open description and share
+restriction until the last reference closes. This applies to native FAT
+through its existing share checks. Other mounts continue to apply their
+provider-specific open policies.
+
 Information
 -----------
 

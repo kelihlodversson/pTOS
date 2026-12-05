@@ -47,13 +47,13 @@ BOOL aspace_fault_in(ASPACE *as, VADDR va, UWORD prot)
 #include "aspace_uncloned.h"
 
 /* This shared-VM fixture has no running, privately cloneable image. */
-BOOL kproc_clone_private_runtime(KPROC *target, KPROC *source)
+BOOL kproc_clone_private_runtime(KPROC *source, const KTHREAD *fork_caller)
 {
-    assert(!target && source && !source->started);
+    assert(!fork_caller && source && !source->started);
     return FALSE;
 }
-LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source)
-{ (void)target; (void)source; abort(); }
+LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source, const KTHREAD *fork_caller)
+{ (void)target; (void)source; (void)fork_caller; abort(); }
 LONG aspace_clone(ASPACE *as, ASPACE **copy)
 { (void)as; (void)copy; abort(); }
 void aspace_cow_collapse(ASPACE *as)
