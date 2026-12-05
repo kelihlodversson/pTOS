@@ -500,7 +500,6 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              fn == CUIS_WINDOW_INFO ? cuis_window_info(frame->rdi, frame->rsi) :
              fn == CUIS_WINDOW_AT ? cuis_window_at(frame->rdi, frame->rsi) :
              fn == CUIS_BACKGROUND ? cuis_background(frame->rdi, frame->rsi) :
-             fn == CUIS_BACKGROUND_REGION ? cuis_background_region(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
              fn == CUIS_DISPLAY_INFO ? cuis_display_info(frame->rdi) :
              fn == CUIS_KEYMAP_LOOKUP ? keyboard_map_lookup(frame->rdi,frame->rsi) :
              fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(frame->rdi, frame->rsi) :
@@ -521,8 +520,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              fn == CUIS_DISPLAY_REDRAW ? cuis_display_redraw(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              fn == CUIS_MOUSE_LOCK ? cuis_mouse_lock(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_DISPLAY_LOCK ? cuis_display_lock(frame->rdi, frame->rsi, frame->rdx) :
-             fn == CUIS_WINDOW_REGION ? cuis_region_service(frame->rdi, frame->rsi, frame->rdx,
-                 frame->r10, frame->r8, frame->r9) :
+             fn == CUIS_REGION_INFO ? cuis_region_info(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_INPUT_STATE ? cuis_state_service(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ || fn == CUIS_STREAM_PEEK || fn == CUIS_STREAM_PENDING) ?
                  cuis_stream_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :

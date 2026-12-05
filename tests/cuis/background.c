@@ -1,5 +1,5 @@
 /* Background ownership, clipping, capture and per-client reset use real CUIS. */
-#define BGREG(h,i) cuis_background_region(h,i,0x1000,0x1004,0x1008,0x100c)
+#define BGREG(h,i) read_region(CUIS_REGION_BACKGROUND,i)
 static int background_checks(void)
 {
     LONG a, b, window, result, area;

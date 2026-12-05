@@ -27,7 +27,13 @@
 #define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
 #define CUIS_DISPLAY_LOCK 35UL
-#define CUIS_WINDOW_REGION 36UL
+#define CUIS_REGION_INFO 36UL
+#define CUIS_REGION_BACKGROUND 0x80000000UL
+/* REGION_INFO copies an indexed own-window or background clip rectangle. */
+typedef struct {
+    LONG x, y, width, height;
+} __attribute__((aligned(4))) CUIS_RECT;
+typedef char CUIS_RECT_LAYOUT[sizeof(CUIS_RECT) == 16 ? 1 : -1];
 #define CUIS_NOTICE_PEEK 39UL
 #define CUIS_NOTICE_PUBLISH 40UL
 #define CUIS_WINDOW_INFO 42UL
@@ -43,7 +49,6 @@
 #define CUIS_POINTER_STYLE 58UL
 #define CUIS_WINDOW_AT 59UL
 #define CUIS_BACKGROUND 60UL
-#define CUIS_BACKGROUND_REGION 61UL
 #define CUIS_DISPLAY_INFO 62UL
 /* DISPLAY_INFO copies one authorized snapshot to a four-byte aligned address. */
 typedef struct {

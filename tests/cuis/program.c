@@ -25,18 +25,6 @@ static LONG raw(ULONG function, UQUAD handle)
 }
 #undef CHECK
 #define CHECK(condition) do { if (!(condition)) return 0x4000 | __LINE__; } while (0)
-/* Poison high address bits without letting the x32 C pointer ABI truncate. */
-static LONG raw_region(LONG window, UQUAD index, LONG *x, LONG *y, LONG *w, UQUAD height)
-{
-    register UQUAD ax __asm__("rax") = ((UQUAD)CUIS_SERVICE_CLASS << 32) | CUIS_WINDOW_REGION;
-    register UQUAD di __asm__("rdi") = (QUAD)window, si __asm__("rsi") = index;
-    register UQUAD dx __asm__("rdx") = (uintptr_t)x, r10 __asm__("r10") = (uintptr_t)y;
-    register UQUAD r8 __asm__("r8") = (uintptr_t)w, r9 __asm__("r9") = height;
-    __asm__ volatile ("syscall" : "+a"(ax)
-        : "r"(di), "r"(si), "r"(dx), "r"(r10), "r"(r8), "r"(r9)
-        : "rcx", "r11", "memory", "cc");
-    return (LONG)ax;
-}
 static int region_checks(LONG window)
 {
     LONG x, y, width, height, occluder;
@@ -46,10 +34,10 @@ static int region_checks(LONG window)
     x = 777;
     CHECK(probe_window_region(window, 0, &x, &y, &width, (LONG *)0) == EIMBA);
     CHECK(x == 777);
-    CHECK(raw_region(window, 0, &x, &y, &width, (1ULL << 32) | (uintptr_t)&height) == EIMBA);
+    CHECK(probe_call6(CUIS_REGION_INFO,window,0,(1ULL << 32) | (uintptr_t)&height,0,0,0) == EIMBA);
     CHECK(x == 777);
-    CHECK(probe_window_region(window, 0, &x, &y, &width, (LONG *)(uintptr_t)raw) == EIMBA);
-    CHECK(raw_region(window, 1ULL << 32, &x, &y, &width, (uintptr_t)&height) == EINVAL);
+    CHECK(probe_call6(CUIS_REGION_INFO,window,0,0x80000000UL,0,0,0) == EIMBA);
+    CHECK(probe_call6(CUIS_REGION_INFO,window,1ULL << 32,(uintptr_t)&height,0,0,0) == EINVAL);
     CHECK(probe_window_region(window, 0, &x, &y, &width, &height) == 1);
     CHECK(probe_window_region(window, 1, (LONG *)0, (LONG *)0, (LONG *)0, (LONG *)0) == 0);
     CHECK(probe_display_lock(probe_session_open(),1,0) == E_OK);

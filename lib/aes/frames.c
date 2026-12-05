@@ -75,8 +75,7 @@ BOOL aes_frame_paint_control(LONG native, const WM_FRAME_STATE *state, WORD obje
     if (selected && drawing.topped && (object == W_CLOSER || object == W_FULLER || object == W_NAME || object == W_SIZER || object == W_HELEV || object == W_VELEV || wm_arrow_action(object) >= 0))
         frame.tree[object].ob_state |= SELECTED;
     for (index = 0; ; index++) {
-        result = cuis_call6(CUIS_WINDOW_REGION,native,index,(uintptr_t)&region[0],
-                            (uintptr_t)&region[1],(uintptr_t)&region[2],(uintptr_t)&region[3]);
+        result = cuis_call6(CUIS_REGION_INFO,native,index,(uintptr_t)region,0,0,0);
         if (result < 0) { ok = FALSE; break; }
         if (!result) break;
         if (region[0] < -32768 || region[0] > 32767 || region[1] < -32768 || region[1] > 32767 ||

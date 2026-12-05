@@ -327,9 +327,7 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
     if (first) {
         /* Copy the complete CUIS snapshot before frame painting can replace it. */
         for (index = 0; ; index++) {
-            result = cuis_call6(CUIS_WINDOW_REGION,window->native,index,
-                (uintptr_t)&state[0],(uintptr_t)&state[1],
-                (uintptr_t)&state[2],(uintptr_t)&state[3]);
+            result = cuis_call6(CUIS_REGION_INFO,window->native,index,(uintptr_t)state,0,0,0);
             if (result < 0) { discard_regions(&snapshot); return 0; }
             if (!result) break;
             item = aes_temporary_alloc(sizeof(*item),global);

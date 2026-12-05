@@ -424,16 +424,14 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (b == 3) background_state &= ~2;
         return E_OK;
     }
-    if (fn == CUIS_BACKGROUND_REGION) {
+    if (fn == CUIS_REGION_INFO && a == CUIS_REGION_BACKGROUND) {
         if (background_regions) {
             if (b >= region_count) return 0;
-            *(LONG *)(uintptr_t)c = region_values[b][0]; *(LONG *)(uintptr_t)d = region_values[b][1];
-            *(LONG *)(uintptr_t)e = region_values[b][2]; *(LONG *)(uintptr_t)f = region_values[b][3];
+            *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ region_values[b][0],region_values[b][1],region_values[b][2],region_values[b][3] };
             return 1;
         }
         if (b) return 0;
-        *(LONG *)(uintptr_t)c = 0; *(LONG *)(uintptr_t)d = 0;
-        *(LONG *)(uintptr_t)e = 640; *(LONG *)(uintptr_t)f = 400;
+        *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ 0,0,640,400 };
         return 1;
     }
     if (fn == CUIS_DISPLAY_INFO) {
@@ -483,11 +481,10 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *(LONG *)(uintptr_t)e = control_events[control_at++][3];
         return 1;
     }
-    if (fn == CUIS_WINDOW_REGION) {
+    if (fn == CUIS_REGION_INFO) {
         if (region_error) return region_error;
         if (b >= region_count) return 0;
-        *(LONG *)(uintptr_t)c = region_values[b][0]; *(LONG *)(uintptr_t)d = region_values[b][1];
-        *(LONG *)(uintptr_t)e = region_values[b][2]; *(LONG *)(uintptr_t)f = region_values[b][3];
+        *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ region_values[b][0],region_values[b][1],region_values[b][2],region_values[b][3] };
         return 1;
     }
     if (fn == CUIS_MOUSE_LOCK) {

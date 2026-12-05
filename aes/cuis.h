@@ -10,7 +10,6 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
 LONG cuis_window_info(UQUAD identifier, UQUAD output);
 LONG cuis_window_at(UQUAD x, UQUAD y);
 LONG cuis_background(UQUAD session, UQUAD action);
-LONG cuis_background_region(UQUAD session, UQUAD index, UQUAD x, UQUAD y, UQUAD width, UQUAD height);
 LONG cuis_display_info(UQUAD output);
 LONG cuis_windows_reset(UQUAD session);
 #if CONF_WITH_X86_64_MEMTEST
@@ -23,7 +22,7 @@ LONG cuis_keyboard_lock(UQUAD handle, UQUAD acquire);
 LONG cuis_display_redraw(UQUAD handle, UQUAD x, UQUAD y, UQUAD width, UQUAD height);
 LONG cuis_mouse_lock(UQUAD handle, UQUAD acquire, UQUAD block);
 LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block);
-LONG cuis_region_service(UQUAD handle, UQUAD index, UQUAD x, UQUAD y, UQUAD width, UQUAD height);
+LONG cuis_region_info(UQUAD target, UQUAD index, UQUAD output);
 LONG cuis_service(ULONG function, UQUAD handle);
 LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
                          UQUAD d, UQUAD e);

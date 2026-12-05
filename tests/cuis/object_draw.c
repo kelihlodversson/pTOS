@@ -180,10 +180,9 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *state = (CUIS_DISPLAY_STATE){ .width = display_width, .height = display_height, .menu_height = bar_height };
         return E_OK;
     }
-    if (fn == CUIS_BACKGROUND_REGION) {
+    if (fn == CUIS_REGION_INFO && a == CUIS_REGION_BACKGROUND) {
         if (b) return 0;
-        *(LONG *)(uintptr_t)c = 20; *(LONG *)(uintptr_t)d = 40;
-        *(LONG *)(uintptr_t)e = 40; *(LONG *)(uintptr_t)f = 20;
+        *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ 20,40,40,20 };
         return 1;
     }
     if (move_test && fn == CUIS_CONTROL_READ && a == 99) {
@@ -194,10 +193,9 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return 1;
     }
     if (fn == CUIS_FOCUS_QUERY && a == 99) return 1;
-    if (fn == CUIS_WINDOW_REGION && a == 99) {
+    if (fn == CUIS_REGION_INFO && a == 99) {
         if (b) return 0;
-        *(LONG *)(uintptr_t)c = 20; *(LONG *)(uintptr_t)d = 20;
-        *(LONG *)(uintptr_t)e = 100; *(LONG *)(uintptr_t)f = 80;
+        *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ 20,20,100,80 };
         return 1;
     }
     if (fn == CUIS_SURFACE_BEGIN) { if (!nesting || bar_trial_height) return EACCDN; bar_trial_height = b; return E_OK; }

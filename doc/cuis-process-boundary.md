@@ -8,14 +8,15 @@ below. The implementation status describes the combined draft.
 
 | Scope | At audit | In this draft |
 | --- | ---: | ---: |
-| Historical GUI selectors owned by #915 | 54 | 47 |
+| Historical GUI selectors owned by #915 | 54 | 46 |
 | Later selectors | 5 | 4 |
-| Numeric CUIS trap selectors | 59 | 51 |
+| Numeric CUIS trap selectors | 59 | 50 |
 | Native GEM/AES `mt_*` exports | 93 | 93 |
 | Window creation and initial frame operations | 6 | 1 |
 | Display metrics and stack queries | 6 | 1 |
 | Peer query operations | 7 | 4 |
 | Accessory directory queries per occupied slot | 2 | 1 |
+| Region query operations | 2 | 1 |
 | GUI-owned loader operations | 1 | 0 |
 
 CREATE takes signed 32-bit origin and extent arguments, plus an optional
@@ -31,7 +32,10 @@ result containing the endpoint, client ID, PROCESS number, tag, label and
 surface state. GEM application search gets its fields from that one snapshot.
 ENTRY_INFO returns an accessory's owning endpoint and opaque label in one
 record, so menu tracking can keep the exact foreign endpoint without a
-separate owner lookup. See `include/cuis.h` and `cuis.txt`.
+separate owner lookup. REGION_INFO accepts an owned window or the caller's
+background and copies one rectangle as a record. The display lease still
+stabilizes FIRST/NEXT enumeration and a failed copyout preserves the previous
+snapshot. See `include/cuis.h` and `cuis.txt`.
 
 Pfork snapshots the active address space from any eligible native user THREAD.
 Pexecve owns immediate and deferred launch. A vacant Pfdopen descriptor binds
@@ -40,8 +44,8 @@ route completed children to an endpoint. Its transitional console lease uses
 the same process capability. The Ssystem selector and CUIS launch attachment
 selector are removed. See `pexecve-migration.txt` for the public launch ABI.
 
-Endpoint registry, queues, surface and region consolidation still need their
-final contracts. SETTING and CONTEXT still require a persistent userspace
+Endpoint publication, queues and surface lifecycle still need their final
+contracts. SETTING and CONTEXT still require a persistent userspace
 runtime owner before their removal. The remaining review includes those
 contracts, a complete semantic count and the x32 regression matrix.
 

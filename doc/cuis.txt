@@ -358,11 +358,11 @@ copyout or queue pressure leaves it pending. DISPLAY_LOCK controls drawing.
 Visible-region snapshots and display ownership
 ---------------------------------------------
 Production drawing uses DISPLAY_LOCK for recursive session-owned display
-coordination and WINDOW_REGION for visible rectangles. Libaes applies GEM
+coordination and REGION_INFO for visible rectangles. Libaes applies GEM
 window and workstation clipping policy. There is no separate per-window
 kernel update owner or second clipping ABI.
 
-WINDOW_REGION subtracts higher visible windows from the physical display
+REGION_INFO subtracts higher visible windows from the physical display
 intersection. Rectangles are disjoint and positive; touching edges do not
 occlude. A fully covered or off-screen window has an empty list. Allocation
 or bounded intermediate fragmentation overflow returns ENSMEM with no
@@ -373,7 +373,7 @@ final display release reclaim the associated lists.
 
 Physical display and native VDI integration
 -------------------------------------------
-WINDOW_REGION intersects windows with the current physical display before
+REGION_INFO intersects windows with the current physical display before
 subtracting higher windows. Libaes consumes these rectangles and supplies
 explicit drawing clips. The VDI renderer additionally applies physical and
 signed-coordinate limits and the workstation clip to screen writes.
@@ -381,7 +381,7 @@ signed-coordinate limits and the workstation clip to screen writes.
 CUIS clients require owned DISPLAY_LOCK for checked native screen writes;
 a foreign display owner returns EAGAIN and an unowned client returns
 EACCDN. This is display-wide drawing permission. Window-specific clipping
-belongs to libaes and its WINDOW_REGION iterator. Attribute setters remain
+belongs to libaes and its REGION_INFO iterator. Attribute setters remain
 available without drawing ownership.
 
 Whole-screen reads remain allowed for every app, including screenshot apps:
@@ -1082,7 +1082,10 @@ Additional flat CUIS calls (all under CONF_WITH_CUIS):
      clears ownership before freeing windows. An owned legacy snapshot cannot
      be waited upon by its own process. Unused register arguments are ignored.
 
-  36 WINDOW_REGION(native_window, index, x*, y*, width*, height*) -> 1/0/error.
+  36 REGION_INFO(target, index, rectangle*) returns one rectangle, zero at
+     the end, or a GEMDOS error. Target is an owned native window handle or
+     CUIS_REGION_BACKGROUND for the caller's background. One four-byte-aligned
+     CUIS_RECT carries x, y, width and height in 16 bytes.
      Produces indexed visible border/visual-footprint rectangles for owned
      windows. Validated output elements are LONGs, not a request structure.
      It also works without a global lock, but stability across calls requires
@@ -2485,9 +2488,6 @@ These native services require a registered caller.
      installs/reasserts it, 2 reads ownership/damage bits (1/2), 3 acknowledges
      damage, and 4 invalidates. Mutations require display ownership; replacing
      a foreign captured background returns EAGAIN.
-  61 BACKGROUND_REGION(session,index,x,y,width,height): four separate LONG
-     output pointers, result 1 for a rectangle or 0 at end, matching the window
-     snapshot/copyout and failure/lifetime rules.
   62 DISPLAY_INFO(state*) copies one four-byte-aligned CUIS_DISPLAY_STATE.
      The 32-byte snapshot includes the current width, height, reserved top
      strip height, active background client ID, front window ID and owner,

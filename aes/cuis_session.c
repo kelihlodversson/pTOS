@@ -2572,7 +2572,7 @@ static LONG finish_region_refresh(PD *owner, ULONG session, ULONG handle,
     CUIS_CLIENT *client = *find_owner(owner);
     CUIS_WINDOW *window;
     if (!client || client->handle != session) return EACCDN;
-    if (handle == 0x80000000UL) window = client->background;
+    if (handle == CUIS_REGION_BACKGROUND) window = client->background;
     else for (window = client->windows; window && window->handle != handle; window = window->next) ;
     if (!window || window->pending_regions != candidate) return EACCDN;
     if (commit && display_owner == client) {
@@ -2588,9 +2588,9 @@ static LONG finish_region_refresh(PD *owner, ULONG session, ULONG handle,
     return commit ? EACCDN : E_OK;
 }
 
-static LONG region_service(UQUAD handle, UQUAD index, UQUAD x, UQUAD y,
-                            UQUAD width, UQUAD height, BOOL background)
+LONG cuis_region_info(UQUAD handle, UQUAD index, UQUAD output)
 {
+    KSCHED_CLEANUP_SCOPE cleanup = {0};
     CUIS_CLIENT *client;
     CUIS_WINDOW *window;
     CUIS_RECT *rects = NULL, rect;
@@ -2598,12 +2598,11 @@ static LONG region_service(UQUAD handle, UQUAD index, UQUAD x, UQUAD y,
     LONG result;
     PD *owner = run;
     BOOL refresh = FALSE;
-    if (handle > 0x7fffffffULL || index > 0xffffffffULL) return EINVAL;
+    if ((handle > 0x7fffffffULL && handle != CUIS_REGION_BACKGROUND) || index > 0xffffffffULL) return EINVAL;
     client = *find_owner(run);
     if (!client) return EACCDN;
-    if (background) {
+    if (handle == CUIS_REGION_BACKGROUND) {
         SCREEN_MODE_DESC mode;
-        if (handle != client->handle) return EACCDN;
         if (!client->background) {
             client->background = kalloc(sizeof(*client->background));
             if (!client->background) return ENSMEM;
@@ -2613,7 +2612,6 @@ static LONG region_service(UQUAD handle, UQUAD index, UQUAD x, UQUAD y,
         screen_get_current_mode_desc(&mode);
         window->width = mode.width; window->height = mode.height;
         window->visible = TRUE;
-        handle = 0x80000000UL;
     } else {
         for (window = client->windows; window && window->handle != handle; window = window->next) ;
         if (!window) return EACCDN;
@@ -2644,29 +2642,15 @@ static LONG region_service(UQUAD handle, UQUAD index, UQUAD x, UQUAD y,
         rect = rects[(ULONG)index];
         kfree(rects);
     }
-    if (!kproc_validate_user_write(x, sizeof(LONG)) || !kproc_validate_user_write(y, sizeof(LONG)) ||
-        !kproc_validate_user_write(width, sizeof(LONG)) || !kproc_validate_user_write(height, sizeof(LONG)) ||
-        !kproc_copy_to_user(x, &rect.x, sizeof(LONG)) || !kproc_copy_to_user(y, &rect.y, sizeof(LONG)) ||
-        !kproc_copy_to_user(width, &rect.width, sizeof(LONG)) || !kproc_copy_to_user(height, &rect.height, sizeof(LONG))) {
-        if (refresh) (void)finish_region_refresh(owner, session, (ULONG)handle, rects, count, FALSE);
-        return EIMBA;
-    }
+    ksched_cleanup_begin(&cleanup);
+    if (!output || (output & 3) || output > 0x100000000ULL - sizeof(rect)) result = EIMBA;
+    else result = kproc_copy_to_user_checked(output, &rect, sizeof(rect));
     if (refresh) {
-        result = finish_region_refresh(owner, session, (ULONG)handle, rects, count, TRUE);
-        if (result < 0) return result;
+        LONG refreshed = finish_region_refresh(owner, session, (ULONG)handle, rects, count, result == E_OK);
+        if (!result) result = refreshed;
     }
-    return 1;
-}
-
-LONG cuis_region_service(UQUAD handle, UQUAD index, UQUAD x, UQUAD y,
-                         UQUAD width, UQUAD height)
-{
-    return region_service(handle,index,x,y,width,height,FALSE);
-}
-LONG cuis_background_region(UQUAD handle, UQUAD index, UQUAD x, UQUAD y,
-                             UQUAD width, UQUAD height)
-{
-    return region_service(handle,index,x,y,width,height,TRUE);
+    ksched_cleanup_end(&cleanup);
+    return result ? result : 1;
 }
 
 /* 0 retains legacy native VDI behavior; 1 requires the immutable owned

@@ -64,8 +64,7 @@ static BOOL collect_regions(DESKTOP_REGION **head, AESGLOBAL *global)
     DESKTOP_REGION *item, **tail = head;
     if (session < 0) return FALSE;
     for (index = 0; ; index++) {
-        result = cuis_call6(CUIS_BACKGROUND_REGION,session,index,(uintptr_t)&state[0],
-                            (uintptr_t)&state[1],(uintptr_t)&state[2],(uintptr_t)&state[3]);
+        result = cuis_call6(CUIS_REGION_INFO,CUIS_REGION_BACKGROUND,index,(uintptr_t)state,0,0,0);
         if (!result) return TRUE;
         if (result < 0 || state[0] < 0 || state[0] > 32767 || state[1] < 0 || state[1] > 32767 ||
             state[2] <= 0 || state[2] > 32767 || state[3] <= 0 || state[3] > 32767 ||
