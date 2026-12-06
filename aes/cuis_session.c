@@ -9,6 +9,7 @@
 #include "screen_mode.h"
 #if CONF_WITH_CDIS_SURFACES
 #include "../bdos/cdis_compose.h"
+#include "../bdos/kaspace.h"
 #include "cdis_console.h"
 #include "../bios/screen.h"
 #endif
@@ -470,6 +471,7 @@ void cuis_compose_tick(void)
     tick = cuis_input_ticks();
     if (tick == last_tick) goto done;
     last_tick = tick;
+    kaspace_sample_shared(128);
     sample = pending_damage.top >= pending_damage.bottom;
     if (sample && !scene_changed && tick - last_sample < 4) goto done;
     screen_get_current_mode_desc(&mode);

@@ -55,6 +55,29 @@ struct kaspace {
 
 static UQUAD lease_ids; /* Non-recycled storage identity; not an owning handle. */
 static KASPACE *spaces; /* borrowed registry; serialized with retain/release */
+
+#if CONF_WITH_CDIS_SURFACES
+/* Only one compositor sampling pass runs at a time. Neither cursor owns
+ * a root or a mapping. Unlink and merge paths update it before freeing. */
+static struct {
+    KASPACE *space;
+    MMAP_REGION *region;
+    VADDR address;
+} shared_scan;
+
+static void scan_space(KASPACE *space)
+{
+    shared_scan.space = space;
+    shared_scan.region = space ? space->mmap.regions : NULL;
+    shared_scan.address = 0;
+}
+
+void kaspace_mmap_adjust_scan(MMAP_REGION *removed, MMAP_REGION *survivor)
+{
+    if (shared_scan.region == removed)
+        shared_scan.region = survivor;
+}
+#endif
 struct kaspace_lease {
     UQUAD identity;
     KASPACE *space; /* owning except IRQ slots borrowed from their executing KTHREAD */
@@ -1227,6 +1250,7 @@ void kaspace_mmap_coalesce(KASPACE *space)
             kaspace_mapping_same_owners(space,region->reservation,region->address,region->length,
                                         next->address,next->length)) {
             region->length+=next->length;region->next=next->next;
+            kaspace_mmap_adjust_scan(next, region);
             fileback_put(next->backing);kfree(next);
         } else region=next;
     }
@@ -1689,6 +1713,7 @@ static void reap_retired(KASPACE *space)
                 if (!*link) panic("ordinary cleanup metadata lost during reentry");
                 region=*link;*link=region->next;
                 space->mmap.bytes-=region->length;
+                kaspace_mmap_adjust_scan(region, region->next);
                 fileback_put(region->backing);kfree(region);
             }
 #else
@@ -2003,7 +2028,37 @@ BOOL kaspace_file_overlaps(const KASPACE *space, const void *identity, ULONG fro
 }
 
 #if CONF_WITH_CDIS_SURFACES
-/* Only the provider that owns the backing can harvest or rearm its aliases.
+/* The compositor calls with IRQs masked. Each step costs one root, region,
+ * or page-table lookup, even when there are no resident tracked pages. */
+void kaspace_sample_shared(ULONG budget)
+{
+    if (!shared_scan.space) scan_space(spaces);
+    while (budget-- && shared_scan.space) {
+        KASPACE *space = shared_scan.space;
+        MMAP_REGION *region = shared_scan.region;
+        VADDR address;
+        PADDR physical;
+        BUFFER_SHARED_PAGE *page;
+
+        if (space->mutating || space->reaping || !region) {
+            scan_space(space->next);
+            continue;
+        }
+        address = shared_scan.address;
+        if (address < region->address) address = region->address;
+        if (address - region->address >= region->length || !fileback_is_shared(region->backing)) {
+            shared_scan.region = region->next;
+            continue;
+        }
+        shared_scan.address = address + USER_PAGE_SIZE;
+        if (!aspace_translate(space->backend, address, &physical, NULL)) continue;
+        page = buffer_shared_find(physical);
+        if (page && page->changed && aspace_collect_shared(space->backend, address, physical))
+            *page->changed = TRUE;
+    }
+}
+
+/* The synchronous CDIS query collects the requested backing immediately.
  * As in revocation, every resident operation in the walk is non-sleeping. */
 BOOL kaspace_collect_shared_page(const void *identity, ULONG offset, PADDR physical)
 {
@@ -2171,6 +2226,7 @@ void kaspace_shutdown_file_mappings(void)
             }
             *link = region->next;
             space->mmap.bytes -= region->length;
+            kaspace_mmap_adjust_scan(region, region->next);
             fileback_put(region->backing);
             kfree(region);
         }
@@ -2187,6 +2243,9 @@ void kaspace_put(KASPACE *space)
     if (!space) { kowner_leave(&guard);return; }
     if(!space->refs)panic("ASPACE reference underflow");
     if (--space->refs) { kowner_leave(&guard);return; }
+#if CONF_WITH_CDIS_SURFACES
+    if (shared_scan.space == space) scan_space(space->next);
+#endif
     {
         KASPACE **link;
         for (link = &spaces; *link; link = &(*link)->next)

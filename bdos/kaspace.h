@@ -154,12 +154,13 @@ BOOL kaspace_heap_protection(KASPACE *,UQUAD address,UWORD *rights);
 int kaspace_heap_demand_page(KASPACE *space, UQUAD address, UWORD access);
 #if CONF_WITH_MMAP
 #include "page_reclaim.h"
+#if CONF_WITH_CDIS_SURFACES
+void kaspace_sample_shared(ULONG budget);
+BOOL kaspace_collect_shared_page(const void *identity, ULONG offset, PADDR physical);
+#endif
 /* Remove translations covering the requested file bytes. A supplied page
  * restricts the change to shared aliases of that particular physical page.
  * A fault may replace its own zero translation after publishing the page. */
-#if CONF_WITH_CDIS_SURFACES
-BOOL kaspace_collect_shared_page(const void *identity, ULONG offset, PADDR physical);
-#endif
 BOOL kaspace_file_revoke(const void *identity, ULONG from, ULONG to,
                          BUFFER_SHARED_PAGE *page, const struct aspace *except, VADDR at);
 /* Does the user buffer include a shared alias of the given file range? */
@@ -179,6 +180,11 @@ typedef struct mmap_region {
     KASPACE_SCOPE *scope;
     struct mmap_region *next;
 } MMAP_REGION;
+#if CONF_WITH_CDIS_SURFACES
+void kaspace_mmap_adjust_scan(MMAP_REGION *removed, MMAP_REGION *survivor);
+#else
+#define kaspace_mmap_adjust_scan(removed, survivor) ((void)0)
+#endif
 typedef struct {
     MMAP_REGION *regions;
     UQUAD bytes;

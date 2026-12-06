@@ -74,7 +74,7 @@ void cdis_image_release(CDIS_IMAGE *image)
 
 ULONG cdis_image_revision(CDIS_IMAGE *image)
 {
-    return ram_xfs_collect_changes(&image->file);
+    return ram_xfs_content_revision(&image->file);
 }
 
 /* Kernel-only scanout. Fixed RAMFS reads never allocate or fault. Pixels
@@ -122,7 +122,7 @@ static LONG surface_info(ULONG fd, ULONG buffer, ULONG bytes)
     if (!image) return EIHNDL;
     /* Copyout can fault. Do not retain a borrowed descriptor across it. */
     snapshot = image->surface;
-    snapshot.content_revision = cdis_image_revision(image);
+    snapshot.content_revision = ram_xfs_collect_changes(&image->file);
     return kproc_copy_to_user_checked(buffer, &snapshot, sizeof(snapshot));
 }
 #endif

@@ -1005,6 +1005,12 @@ ULONG ram_xfs_collect_changes(XFS_FILE *file)
                                                                 page->shared.physical))
             node->changed = TRUE;
     }
+    return ram_xfs_content_revision(file);
+}
+
+ULONG ram_xfs_content_revision(XFS_FILE *file)
+{
+    RAM_NODE *node = ram_node(&file->fp.fc);
     if (node->changed) {
         node->content_revision++;
         node->changed = FALSE;

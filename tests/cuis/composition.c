@@ -7,6 +7,8 @@ static CDIS_IMAGE test_images[3];
 static ULONG test_scanout[50];
 static unsigned long span_count;
 
+void kaspace_sample_shared(ULONG budget) { (void)budget; }
+
 const UBYTE *physbase(void) { return (const UBYTE *)test_scanout; }
 void cuis_scanout_pointer(BOOL hide) { (void)hide; }
 LONG cdis_image_acquire(ULONG fd, CDIS_IMAGE **result)

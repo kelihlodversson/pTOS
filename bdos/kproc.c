@@ -5316,6 +5316,7 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULO
         kaspace_mmap(kproc->active_space)->bytes -= last - first;
         if (first == region->address && last == region_end) {
             *link = region->next;
+            kaspace_mmap_adjust_scan(region, region->next);
             fileback_put(region->backing);
             kfree(region);
         } else if (first == region->address) {
@@ -5632,6 +5633,7 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
             (!region->backing || (UQUAD)region->offset + region->length == next->offset)) {
             region->length += next->length;
             region->next = next->next;
+            kaspace_mmap_adjust_scan(next, region);
             fileback_put(next->backing);
             kfree(next);
         } else {
