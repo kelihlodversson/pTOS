@@ -69,6 +69,7 @@ struct aspace {
 #define PTE_PRESENT  0x1ULL
 #define PTE_WRITABLE 0x2ULL
 #define PTE_USER     0x4ULL
+#define PTE_DIRTY    0x40ULL
 #define PTE_PS       0x80ULL
 #define PTE_NX       0x8000000000000000ULL
 #define PTE_ADDR     0xFFFFFFFFFF000ULL
@@ -701,16 +702,37 @@ int aspace_fault_file(ASPACE *as, UQUAD va, FILE_BACKING *backing, ULONG offset,
 }
 
 #if CONF_WITH_CDIS_SURFACES
+static void clear_shared_dirty(ASPACE *as, VADDR va, volatile UQUAD *pte)
+{
+    *pte &= ~PTE_DIRTY;
+    if (aspace_is_current(as))
+        __asm__ volatile ("invlpg (%0)" : : "r" (va) : "memory");
+}
+
 BOOL aspace_collect_shared(ASPACE *as, VADDR va, PADDR physical)
 {
     volatile UQUAD *pte = x86_64_user_pte(as->pml4_phys, va);
     if (!pte || (*pte & (PTE_PRESENT | PTE_ADDR)) != (PTE_PRESENT | physical) ||
-        !(*pte & 0x40)) return FALSE;
-    *pte &= ~0x40ULL;
-    if (aspace_is_current(as))
-        __asm__ volatile ("invlpg (%0)" : : "r" (va) : "memory");
+        !(*pte & PTE_DIRTY)) return FALSE;
+    clear_shared_dirty(as, va, pte);
     return TRUE;
 }
+
+#if CONF_WITH_CUIS
+VADDR aspace_sample_shared_page(ASPACE *as, VADDR va)
+{
+    VADDR next;
+    volatile UQUAD *pte = x86_64_user_pte_step(as->pml4_phys, va, &next);
+    if (pte && (*pte & (PTE_PRESENT | PTE_DIRTY)) == (PTE_PRESENT | PTE_DIRTY)) {
+        BUFFER_SHARED_PAGE *page = buffer_shared_find(*pte & PTE_ADDR);
+        if (page && page->changed) {
+            *page->changed = TRUE;
+            clear_shared_dirty(as, va, pte);
+        }
+    }
+    return next;
+}
+#endif
 #endif
 
 int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)

@@ -56,7 +56,7 @@ struct kaspace {
 static UQUAD lease_ids; /* Non-recycled storage identity; not an owning handle. */
 static KASPACE *spaces; /* borrowed registry; serialized with retain/release */
 
-#if CONF_WITH_CDIS_SURFACES
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
 /* Only one compositor sampling pass runs at a time. Neither cursor owns
  * a root or a mapping. Unlink and merge paths update it before freeing. */
 static struct {
@@ -2027,7 +2027,7 @@ BOOL kaspace_file_overlaps(const KASPACE *space, const void *identity, ULONG fro
     return FALSE;
 }
 
-#if CONF_WITH_CDIS_SURFACES
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
 /* The compositor calls with IRQs masked. Each step costs one root, region,
  * or page-table lookup, even when there are no resident tracked pages. */
 void kaspace_sample_shared(ULONG budget)
@@ -2037,8 +2037,6 @@ void kaspace_sample_shared(ULONG budget)
         KASPACE *space = shared_scan.space;
         MMAP_REGION *region = shared_scan.region;
         VADDR address;
-        PADDR physical;
-        BUFFER_SHARED_PAGE *page;
 
         if (space->mutating || space->reaping || !region) {
             scan_space(space->next);
@@ -2050,14 +2048,12 @@ void kaspace_sample_shared(ULONG budget)
             shared_scan.region = region->next;
             continue;
         }
-        shared_scan.address = address + USER_PAGE_SIZE;
-        if (!aspace_translate(space->backend, address, &physical, NULL)) continue;
-        page = buffer_shared_find(physical);
-        if (page && page->changed && aspace_collect_shared(space->backend, address, physical))
-            *page->changed = TRUE;
+        shared_scan.address = aspace_sample_shared_page(space->backend, address);
     }
 }
+#endif
 
+#if CONF_WITH_CDIS_SURFACES
 /* The synchronous CDIS query collects the requested backing immediately.
  * As in revocation, every resident operation in the walk is non-sleeping. */
 BOOL kaspace_collect_shared_page(const void *identity, ULONG offset, PADDR physical)
@@ -2243,7 +2239,7 @@ void kaspace_put(KASPACE *space)
     if (!space) { kowner_leave(&guard);return; }
     if(!space->refs)panic("ASPACE reference underflow");
     if (--space->refs) { kowner_leave(&guard);return; }
-#if CONF_WITH_CDIS_SURFACES
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
     if (shared_scan.space == space) scan_space(space->next);
 #endif
     {

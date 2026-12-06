@@ -489,12 +489,13 @@ int x86_64_map_user_page(UQUAD pml4_phys, UQUAD virt, UQUAD phys,
     return 0;
 }
 
-UQUAD *x86_64_user_pte(UQUAD pml4_phys, UQUAD virt)
+static inline UQUAD *user_pte(UQUAD pml4_phys, UQUAD virt, UQUAD *next)
 {
     pgentry_t *table = (pgentry_t *)(uintptr_t)(X86_64_PHYS_MAP_BASE + pml4_phys);
     UQUAD index[4];
     int level;
 
+    if (next) *next = (virt | 0xfffULL) + 1;
     if (virt >= 0x800000000000ULL)
         return NULL;
     index[0] = (virt >> 39) & 0x1FF;
@@ -504,11 +505,26 @@ UQUAD *x86_64_user_pte(UQUAD pml4_phys, UQUAD virt)
     for (level = 0; level < 3; level++) {
         pgentry_t entry = table[index[level]];
 
-        if (!(entry & PTE_PRESENT) || (entry & PTE_PS))
+        if (!(entry & PTE_PRESENT) || (entry & PTE_PS)) {
+            if (next) {
+                UQUAD span = 1ULL << (39 - 9 * level);
+                *next = (virt | (span - 1)) + 1;
+            }
             return NULL;
+        }
         table = (pgentry_t *)(uintptr_t)(X86_64_PHYS_MAP_BASE + (entry & PTE_ADDR_MASK));
     }
     return (UQUAD *)&table[index[3]];
+}
+
+UQUAD *x86_64_user_pte(UQUAD pml4_phys, UQUAD virt)
+{
+    return user_pte(pml4_phys, virt, NULL);
+}
+
+UQUAD *x86_64_user_pte_step(UQUAD pml4_phys, UQUAD virt, UQUAD *next)
+{
+    return user_pte(pml4_phys, virt, next);
 }
 
 int x86_64_unmap_user_page(UQUAD pml4_phys, UQUAD virt)

@@ -5,8 +5,8 @@
 #include "cuis_process_receipt.h"
 #include "../include/mmapcall.h"
 
-/* Put the sampled pixels beyond the first batch of page-table lookups. */
-#define FRONT_STRIDE (32 * 4096)
+/* Leave empty page tables between the scanlines of the front surface. */
+#define FRONT_STRIDE (4 * 1024 * 1024)
 
 static volatile uint32_t *surface(ULONG window, ULONG width, ULONG height, ULONG stride, ULONG color)
 {

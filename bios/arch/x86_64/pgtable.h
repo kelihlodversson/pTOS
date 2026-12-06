@@ -281,6 +281,8 @@ int x86_64_unmap_user_page(UQUAD pml4_phys, UQUAD virt);
 /* The 4 KiB leaf entry that maps virt in the address space whose PML4 is
  * pml4_phys, or NULL if there is none (no table on the way, or a larger page). */
 UQUAD *x86_64_user_pte(UQUAD pml4_phys, UQUAD virt);
+/* Also report the start of the next page or the end of a missing subtree. */
+UQUAD *x86_64_user_pte_step(UQUAD pml4_phys, UQUAD virt, UQUAD *next);
 
 /*
  * The physical address of this kernel's own master PML4 -- what CR3 holds

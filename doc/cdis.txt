@@ -110,9 +110,9 @@ pitch come from the BIOS. XRGB8888 scanout uses B,G,R,X byte order. RGB565
 uses the native packed word representation.
 
 The timer's return to userspace and the kernel's idle path drive scanout.
-The compositor visits at most 128 address space, region or page entries
-per 200 Hz tick. It resumes the scan across ticks and checks the published
-image revisions without traversing mapping lists under the display lock.
+The compositor visits at most 128 address spaces, regions or page-table
+entries per 200 Hz tick. It resumes the scan across ticks, skips missing
+page-table subtrees, and looks up shared backings only for dirty leaves.
 CDIS_SURFACE_INFO still collects the queried backing synchronously.
 A changed binding, geometry or stack invalidates the scene. Dirty images
 invalidate their window bounds. Each tick paints at most 32 rows, protecting
