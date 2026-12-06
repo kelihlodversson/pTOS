@@ -9,6 +9,9 @@
 #include "vdi_patterns.h"
 #include "vdi_curves.h"
 #include "vdi_line_styles.h"
+#include "vdi_markers.h"
+
+enum { MARK_WIDTH = 15, MARK_HEIGHT = 11, MARK_MAX_HEIGHT = 88 };
 
 static void *allocate(unsigned long n)
 {
@@ -80,6 +83,8 @@ static void capabilities(const struct screen *w, VDIPB *pb, int extended)
         pb->intout[3] = pb->intout[4] = 372; /* square pixels */
         pb->intout[5] = 3;      /* system bitmap font sizes */
         pb->intout[6] = 7;      /* six standard patterns and one custom */
+        pb->intout[8] = 6;      /* six marker shapes */
+        pb->intout[9] = 8;      /* marker scales */
         pb->intout[10] = 1;      /* one bitmap font */
         pb->intout[11] = 24;    /* fill patterns */
         pb->intout[12] = 12;    /* hatch styles */
@@ -91,6 +96,8 @@ static void capabilities(const struct screen *w, VDIPB *pb, int extended)
         }
         pb->intout[35] = 1;     /* colour display */
         pb->intout[37] = 1;     /* polygon fill */
+        pb->ptsout[8] = MARK_WIDTH; pb->ptsout[9] = MARK_HEIGHT;
+        pb->ptsout[10] = MARK_WIDTH * 8; pb->ptsout[11] = MARK_MAX_HEIGHT;
     }
     pb->control[4] = 45;
     pb->control[2] = 6;
@@ -128,6 +135,10 @@ static void *screen_open(void *parent, VDIPB *pb)
     w->mode = 1;
     w->line_style = in_range(pb->intin[1], 1, 7, 1);
     w->line_pattern = 0xffff;
+    w->mark_style = in_range(pb->intin[3], 1, 6, 3);
+    w->mark_pen = in_range(pb->intin[4], 0, 255, 1);
+    w->mark_height = MARK_HEIGHT;
+    w->mark_scale = 1;
     w->fill_perimeter = 1;
     /* Retain the initial solid fill for the existing packed bitmap ABI. */
     w->fill_style = w->target.pixels ? 1 : in_range(pb->intin[7], 0, 4, 0);
@@ -166,6 +177,26 @@ static short coordinate(int value)
     if (value > INT16_MAX) return INT16_MAX;
     if (value < INT16_MIN) return INT16_MIN;
     return value;
+}
+
+static void markers(struct screen *w, const short *p, int count)
+{
+    int i, lines, vertices;
+    for (i = 0; i < count; i++) {
+        const short *shape = vdi_marker_shape[w->mark_style - 1];
+        for (lines = *shape++; lines > 0; lines--) {
+            short edge[4];
+            vertices = *shape++;
+            edge[0] = coordinate(p[2*i] + w->mark_scale * *shape++);
+            edge[1] = coordinate(p[2*i+1] + w->mark_scale * *shape++);
+            while (--vertices > 0) {
+                edge[2] = coordinate(p[2*i] + w->mark_scale * *shape++);
+                edge[3] = coordinate(p[2*i+1] + w->mark_scale * *shape++);
+                vdi_raster_line(w, edge, vertices == 1, 0xffff, w->mark_pen);
+                edge[0] = edge[2]; edge[1] = edge[3];
+            }
+        }
+    }
 }
 
 static int curve(struct screen *w, const VDIPB *pb, const uint16_t *pattern, uint16_t mask)
@@ -229,8 +260,18 @@ static int draw(struct screen *w, VDIPB *pb)
     const short *p = pb->ptsin, *in = pb->intin;
     int i;
     switch (c[0]) {
+    case 3: { /* v_clrwk */
+        short bounds[4] = {0, 0, w->width - 1, w->height - 1};
+        struct screen clear = *w;
+        clear.mode = 1;
+        vdi_raster_rect(&clear, bounds, 0, 0, 0);
+        break;
+    }
     case 6: /* v_pline */
         if (w->target.pixels && p) polyline(w, p, c[1]);
+        break;
+    case 7: /* v_pmarker */
+        if (w->target.pixels && p) markers(w, p, c[1]);
         break;
     case 8: /* v_gtext, default left/baseline alignment */
         if (w->target.pixels && c[1] == 1 && p && in) vdi_bitmap_text(w, p[0], p[1], in, c[3]);
@@ -295,6 +336,45 @@ static void attributes(struct screen *w, VDIPB *pb)
             } else {
                 c[4] = 1;
             }
+        }
+        break;
+    case 18: /* vsm_type */
+    case 20: /* vsm_color */
+        if (in && c[3] == 1 && pb->intout) {
+            if (c[0] == 18)
+                pb->intout[0] = w->mark_style = in_range(in[0], 1, 6, 3);
+            else
+                pb->intout[0] = w->mark_pen = in_range(in[0], 0, 255, 1);
+            c[4] = 1;
+        }
+        break;
+    case 19: /* vsm_height */
+        if (p && c[1] == 1 && pb->ptsout) {
+            w->mark_height = p[1] < MARK_HEIGHT ? MARK_HEIGHT :
+                             p[1] > MARK_MAX_HEIGHT ? MARK_MAX_HEIGHT : p[1];
+            w->mark_scale = (w->mark_height + MARK_HEIGHT / 2) / MARK_HEIGHT;
+            pb->ptsout[0] = w->mark_scale * MARK_WIDTH;
+            pb->ptsout[1] = w->mark_scale * MARK_HEIGHT;
+            c[2] = 1;
+        }
+        break;
+    case 36: /* vqm_attributes */
+        if (pb->intout && pb->ptsout) {
+            pb->intout[0] = w->mark_style - 1;
+            pb->intout[1] = w->mark_pen;
+            pb->intout[2] = w->mode;
+            pb->ptsout[0] = 0; pb->ptsout[1] = w->mark_height;
+            c[4] = 3; c[2] = 1;
+        }
+        break;
+    case 37: /* vqf_attributes */
+        if (pb->intout) {
+            pb->intout[0] = w->fill_style;
+            pb->intout[1] = w->fill_pen;
+            pb->intout[2] = w->fill_index;
+            pb->intout[3] = w->mode;
+            pb->intout[4] = w->fill_perimeter;
+            c[4] = 5;
         }
         break;
     case 15: /* vsl_type */

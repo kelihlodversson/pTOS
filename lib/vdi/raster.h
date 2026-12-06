@@ -24,6 +24,7 @@ struct screen {
     short font_up, text_horizontal, text_vertical, text_effects;
     short width, height, line_pen, fill_pen, text_pen, clip[4], mode;
     short fill_style, fill_index, fill_perimeter, line_style;
+    short mark_pen, mark_style, mark_height, mark_scale;
     uint16_t fill_pattern[16], line_pattern;
     unsigned char owned, locked;
 };

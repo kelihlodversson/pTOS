@@ -16,15 +16,7 @@
 
 
 
-/* Marker definitions */
-static const WORD m_dot[] = { 1, 2, 0, 0, 0, 0 };
-static const WORD m_plus[] = { 2, 2, 0, -3, 0, 3, 2, -4, 0, 4, 0 };
-static const WORD m_star[] = { 3, 2, 0, -3, 0, 3, 2, 3, 2, -3, -2, 2, 3, -2, -3, 2};
-static const WORD m_square[] = { 1, 5, -4, -3, 4, -3, 4, 3, -4, 3, -4, -3 };
-static const WORD m_cross[] = { 2, 2, -4, -3, 4, 3, 2, -4, 3, 4, -3 };
-static const WORD m_dmnd[] = { 1, 5, -4, 0, 0, -3, 4, 0, 0, 3, -4, 0 };
-
-
+#include "vdi_markers.h"
 
 /*
  * vdi_vsm_height - Sets the height of markers
@@ -93,10 +85,6 @@ void vdi_v_pmarker(Vwk * vwk)
 /* If this constant goes greater than 5, you must increase size of sav_points */
 #define MARKSEGMAX 5
 
-    static const WORD * const markhead[] = {
-        m_dot, m_plus, m_star, m_square, m_cross, m_dmnd
-    };
-
     WORD i, j, num_lines, num_vert, x_center, y_center, sav_points[10];
     WORD sav_index, sav_color, sav_width, sav_beg, sav_end;
     WORD *old_ptsin, scale, num_points, *src_ptr;
@@ -133,7 +121,7 @@ void vdi_v_pmarker(Vwk * vwk)
         src_ptr = pts_in;
 
         /* Get the pointer to the appropriate marker type definition. */
-        m_ptr = markhead[vwk->mark_index];
+        m_ptr = vdi_marker_shape[vwk->mark_index];
         num_lines = *m_ptr++;
 
         /* Loop over the number of polylines which define the marker. */

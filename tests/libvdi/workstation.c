@@ -103,6 +103,14 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     VDI_CHECK(!vdi_draw_surface(pb, second, clip));
     VDI_CHECK(b[4] == 255 && !b[6] && !b[8] && !b[10]);
     c[5] = 0;
+    c[0] = 18; c[3] = 1; in[0] = 1; vdi(pb);
+    c[0] = 20; c[3] = 1; in[0] = 3; vdi(pb);
+    c[0] = 7; c[1] = 1; c[3] = 0; p[0] = 11; p[1] = 13;
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(!b[20] && b[21] == 255 && !b[22] && b[24] == 255);
+    c[0] = 3;
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(b[20] == 255 && b[21] == 255 && b[22] == 255 && !b[30]);
     vdi_surface_unmap(second);
 
     VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_a, bytes, 0, 0, 0, 0));

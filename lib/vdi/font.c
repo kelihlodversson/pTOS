@@ -2,7 +2,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "raster.h"
 #include "vdi_font_scale.h"
-#include "gemerror.h"
 #include "portab.h"
 #include "fonthdr.h"
 
@@ -201,6 +200,13 @@ void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
                 p[0] = size(w, font->max_cell_width);
             }
             c[4] = 1; c[2] = 3;
+        }
+        break;
+    case 130: /* vqt_name */
+        if (out && in && c[3] == 1 && c[5] == 0) {
+            out[0] = fnt_st_6x6.font_id;
+            for (i = 0; i < FONT_NAME_LEN; i++) out[i+1] = fnt_st_6x6.name[i];
+            c[4] = FONT_NAME_LEN + 1;
         }
         break;
     case 131: /* vqt_fontinfo */
