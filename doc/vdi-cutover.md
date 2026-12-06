@@ -20,8 +20,11 @@ from #1126. It still builds and uses the legacy kernel renderer.
 The former kernel-loaded x32 VDI client image and private ELF import
 resolver are retired. Native clients link libvdi.so through the ELF
 interpreter. The older typed static client still requires the separate
-class 0x100 service during migration. ARM and m68k also have
-architecture-specific legacy VDI entries to retire.
+class 0x100 service during migration. The raw x32 GEM dispatch and the
+m68k supervisor VDI entry are retired. Native m68k TRAP #2 still routes
+CDIS and process-local compatibility handlers, and Line-A still uses
+generic exception delivery. The ARM legacy VDI entry remains a ParaTOS
+dependency.
 
 ## Rendering inventory
 

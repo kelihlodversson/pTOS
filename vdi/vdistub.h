@@ -14,11 +14,6 @@
 struct Mcdb_;
 struct _mcs;
 
-/* The VDI is just a library. It has no initialization routine.
- * To make it available, the BIOS just needs to install the vditrap function
- * below as trap #2 handler. */
-void vditrap(void);
-
 /* shared VDI functions & VDI line-A wrapper functions */
 void cur_display (struct Mcdb_ *sprite, struct _mcs *mcs, WORD x, WORD y);
 void cur_replace (struct _mcs *mcs);

@@ -55,9 +55,6 @@ static ULONG x86_64_flopfmt_buffer_size(LONG spt)
     return 0;
 }
 
-#include "../../../vdi/vdi_defs.h"
-#include "../../../vdi/vdi_gdos.h"
-
 
 /*
  * osif() (bdos/bdosmain.c) is GEMDOS's own C-level trap #1 handler,
@@ -470,16 +467,6 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
      * XBIOS calls still trust theirs unless they check it themselves (#352).
      */
 
-    /* Trap class 2 (GEM) is not safe from ring 3 yet -- it dereferences
-     * AESPB/VDIPB pointers (rdi) directly without validation or
-     * translation, which would fault the kernel if rdi points at
-     * unmapped/kernel memory from user mode. Reject the entire class
-     * from ring 3 until the #352 copy/validation path exists. */
-    if (from_ring3 && trap_class == X86_64_TRAP_GEM) {
-        frame->rax = (UQUAD)-1L;
-        return;
-    }
-
     switch (trap_class) {
     case USER_CALLBACK_CLASS:
 #if CONF_WITH_USER_CALLBACKS
@@ -765,39 +752,6 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
             else if (from_ring3)
                 frame->rax = (UQUAD)xbios_user_result((WORD)fn, (long)frame->rax);
         }
-        break;
-    case X86_64_TRAP_GEM:
-        /*
-         * Real trap#2, AES/VDI's shared entry: fn is the opcode
-         * (desk/gembind.c's gem() puts 0xC8 there, aes/gsx2.c's gsx2()
-         * puts 0x73, ...) and rdi is the pointer the caller built (an
-         * AESPB for AES's own opcodes, a VDIPB for everything else) --
-         * exactly the ARM/m68k convention, just without a separate
-         * assembly trap-entry stub: this dispatcher already is that
-         * entry point for every trap class.
-         *
-         * ARM's own aestrap (aes/arch/arm/gemdosif.S) treats 0xC8/0xC9 as
-         * AES's own two meta-opcodes and sends everything else straight
-         * to the previously-installed VDI trap-2 handler (savetrap2);
-         * there is no equivalent chaining needed here since this arch has
-         * no earlier VDI-only trap-2 handler to chain to in the first
-         * place -- GSX_ENTRY() below is simply the unconditional "not one
-         * of AES's two meta-opcodes" fallback, same as ARM's chain target
-         * ultimately resolves to.
-         */
-        if (fn == 0xC8 || fn == 0xC9)
-            /* AES isn't built: these two opcodes can't occur legitimately
-             * (nothing on this image ever issues them), but a stray call
-             * with the right opcode should still get a harmless answer
-             * rather than being misrouted into GSX_ENTRY() as if it were
-             * ordinary VDI opcode 0xC8/0xC9. */
-            frame->rax = (UQUAD)-1L;
-#if CONF_WITH_VDI_SCALABLE_FONTS
-        else if (fn == 0xFFFFFFFEUL)    /* vq_gdos(): the built-in GDOS */
-            frame->rax = vdi_gdos_id ? (UQUAD)vdi_gdos_id : (UQUAD)-2L;
-#endif
-        else
-            frame->rax = (UQUAD)GSX_ENTRY((int)fn, (VDIPB *)(uintptr_t)frame->rdi);
         break;
     default:
         frame->rax = (UQUAD)-1L;

@@ -282,17 +282,8 @@ static void vecs_init(void)
 #endif
 
     /* initialise some vectors we really need */
-#if !CONF_WITH_NATIVE_ABI
-    SET_VEC(VEC_GEM, vditrap);
-#else
-    /* ARM's own gemtrap() (bios/arch/arm/vectorsasm.S) is the equivalent
-     * of m68k's vditrap(): it decodes the svc #2 trap and dispatches into
-     * GSX_ENTRY. It predates vditrap()/vdistub.h and was never converted
-     * to that newer interface, so it isn't declared there -- without this
-     * assignment, VEC_GEM keeps its any_vec() panic-on-use default and
-     * every VDI call (even v_opnwk()) panics with "Exception number 28"
-     * (any_vec() computing 0x88/4 from VEC_GEM's own address) the first
-     * time anything traps into it. */
+#if ARCH_ARM
+    /* ARM keeps its legacy VDI chain until its native clients migrate. */
     SET_VEC(VEC_GEM, gemtrap);
 #endif
     SET_VEC(VEC_BIOS, biostrap);

@@ -28,7 +28,6 @@
         .extern C_SYM(fputype)
 
         .extern C_SYM(m68k_user_trap)
-        .extern C_SYM(old_trap2)
 
         .text
 
@@ -107,15 +106,11 @@ enter_refuse:
         moveq   #-32,d0                 // EINVFN
         rte
 
-/*
- * The kernel's own TRAP #2 calls still go to the legacy handler. User
- * register calls take the protected dispatcher on the current thread stack.
- */
+/* TRAP #2 delivers CDIS and the process-local compatibility handler. */
 C_SYM(bdos_trap2):
         btst    #5,(sp)
-        jeq     C_SYM(m68k_user_exception_entry)
-        move.l  C_SYM(old_trap2),-(sp)
-        rts
+        jne     enter_refuse
+        jra     C_SYM(m68k_user_exception_entry)
 
 /*
  * void m68k_enter_user(const M68K_USER_ENTRY *entry);

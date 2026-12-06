@@ -75,8 +75,10 @@
  */
 
 void enter(void);       /* defined in rwa.S */
-void bdos_trap2(void);  /* defined in rwa.S */
-PFVOID old_trap2; /* Old trap #2 handler, also used by rwa.S */
+void bdos_trap2(void);
+#if ARCH_ARM
+PFVOID old_trap2; /* ARM legacy VDI chaining. */
+#endif
 
 /*
  *  prototypes / forward declarations
@@ -502,11 +504,11 @@ void osinit_before_xmaddalt(void)
     /* take over the handling of TRAP #1 */
     Setexc(0x21, (long)enter);
 
-    /*
-     * intercept TRAP #2 only for xterm(), keeping the old value
-     * so that our trap handler can call the old one
-     */
+#if ARCH_ARM
     old_trap2 = (PFVOID) Setexc(0x22, (long)bdos_trap2);
+#else
+    Setexc(0x22, (long)bdos_trap2);
+#endif
 
     bufl_init();    /* initialize BDOS buffer list */
 

@@ -77,7 +77,6 @@
         .extern C_SYM(proc_usp)
         .extern C_SYM(proc_stk)
 
-        .extern C_SYM(GSX_ENTRY)
         .extern C_SYM(vblsem)
         .extern C_SYM(colorptr)
 #if CONF_WITH_VIDEL
