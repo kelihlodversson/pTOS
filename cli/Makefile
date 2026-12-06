@@ -100,10 +100,13 @@ ifeq ($(M68K_ELF),y)
 LIBCMINI_CRT0 = $(LIBCMINI_OBJDIR)/elfcrt0.o
 endif
 CLI_DEFS = -DCLI_FORCE_SSYSTEM
-OBJECTS = cmdmain.o cmdedit.o cmdexec.o cmdint.o cmdparse.o cmdutil.o cmdgetwh.o version.o
+endif
+OBJECTS = cmdmain.o cmdedit.o cmdexec.o cmdint.o cmdparse.o cmdutil.o version.o
+# Native pTOS ELF uses the console query even in a flat address space.
+ifneq ($(filter 1,$(CLI_SSYSTEM))$(filter y,$(M68K_ELF)),)
+OBJECTS += cmdgetwh.o
 else
-CLI_DEFS =
-OBJECTS = cmdasm.o cmdmain.o cmdedit.o cmdexec.o cmdint.o cmdparse.o cmdutil.o version.o
+OBJECTS += cmdasm.o
 endif
 else
 # Falling through to m68k on a typo'd ARCH (e.g. "am") would still build

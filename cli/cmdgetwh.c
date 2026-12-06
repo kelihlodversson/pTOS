@@ -6,19 +6,9 @@
  */
 
 /*
- * On m68k these functions are implemented in cmdasm.S using the lineA
- * trap.  On ARM (and any future non-m68k port) lineA does not exist at
- * all, so this file provides two different ARM implementations
- * depending on which build this is:
- *
- * - The ROM build (compiled straight into the kernel's own address
- *   space, see cli/build.mk) reads the same information the VDI keeps
- *   up to date directly out of linea_vars.
- * - The standalone build (a separate userland program, see
- *   ../cli/Makefile) has no access to the kernel's own memory, so it
- *   goes through Ssystem(S_CONSOLE_DIM, ...) (bdos/ssystem.h) instead --
- *   a real syscall added (kelihlodversson/pTOS#235) specifically to
- *   give a standalone ARM program a portable way to learn this.
+ * Native pTOS EmuCON queries the BIOS console through
+ * Ssystem(S_CONSOLE_DIM, ...). The standalone TOS-compatible m68k PRG
+ * gets its console dimensions through the Line-A helper in cmdasm.S.
  */
 
 #include "cmd.h"
@@ -74,9 +64,8 @@ static LONG get_console_dim(void)
  * high word: columns - 1
  * low  word: rows - 1
  *
- * Callers add 1 to each half to obtain the actual dimensions -- matches
- * the m68k/ROM-ARM implementations' convention, both of which pack the
- * same "last valid index" values straight out of v_cel_mx/v_cel_my.
+ * Callers add 1 to each half to obtain the actual dimensions, matching
+ * the standalone m68k Line-A helper's last-index convention.
  *
  * Only requires enough bytes back to cover width/height, not the whole
  * (possibly larger) struct console_dim this file was built against: the
@@ -86,10 +75,8 @@ static LONG get_console_dim(void)
  * #238/#239) would otherwise get treated as a failure here even though
  * it filled in everything this function actually reads.
  *
- * Ssystem() is unconditionally available on ARM (bdos/bdosmain.c's
- * osif(), #ifdef __arm__), so returning too few bytes even for that
- * means something is genuinely wrong; fall back to 0 (screen_cols =
- * screen_rows = 1 in cmdmain.c) rather than returning garbage. Also
+ * The native EmuCON configuration enables Ssystem(). A short or invalid
+ * reply falls back to one column and one row in cmdmain.c. Also
  * guard against a width/height of 0 specifically: subtracting 1 from
  * either would underflow to 0xffff, and cmdmain.c's screen_cols/
  * linesize computation (which adds 1 back) would then wrap to a huge

@@ -871,11 +871,8 @@ restrt:
      * unlike every other call handled through it, its arguments don't
      * follow the table's implicit stdio/handle conventions -- so it's
      * special-cased here instead of getting its own funcs[] slot.
-     * Only where CONF_WITH_SSYSTEM is set (ARM, x86-64, and the m68k images
-     * whose desktop is a program, CONF_EXTERNAL_DESK): real m68k TOS
-     * software already has Supexec() and direct memory access for this, and
-     * the smallest m68k ROM images (see release.mk) have no code size to
-     * spare for a second way to do it.
+     * The architecture and external clients select CONF_WITH_SSYSTEM,
+     * including EmuCON's native console-dimension query.
      */
     if (fn == GEMDOS_SSYSTEM)
 #if CONF_WITH_NATIVE_ABI
