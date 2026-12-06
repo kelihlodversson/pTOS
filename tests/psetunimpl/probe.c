@@ -10,6 +10,9 @@
 #include "../../include/pclone.h"
 #include "../../include/threadcalls.h"
 #endif
+#if CONF_WITH_MULTITHREADING && CONF_WITH_FPOLL_TIME64 && CONF_WITH_FPIPE
+#include "../../include/fpoll_abi.h"
+#endif
 
 extern void probe_handler(void);
 extern long probe_gemdos(void);
@@ -20,6 +23,7 @@ extern long probe_trap2(long selector, const void *pb);
 extern long probe_other_traps(void);
 extern long probe_atari_word(void);
 extern long probe_mac_word(void);
+extern long probe_fpu(void);
 extern void probe_linux_handler(void);
 extern void probe_register_handler(void);
 extern void probe_constant_handler(void);
@@ -88,6 +92,9 @@ static int new_classes(void)
     CHECK(exchange(0xa0, probe_atari_handler) == 0);
     CHECK(exchange(0xa9, probe_mac_handler) == 0);
     CHECK(probe_atari_word() == 0xa9ab && probe_mac_word() == 0xa9ab);
+    CHECK(exchange(0xf2, probe_constant_handler) == 0);
+    CHECK(probe_fpu() == 39);
+    CHECK(exchange(0xf2, NULL) == (long)probe_constant_handler);
     CHECK(exchange(0xff, probe_handler) == 0);
     return 0;
 }
@@ -151,6 +158,54 @@ static int separate_registration(void)
     return 0;
 }
 #endif
+
+#if CONF_WITH_MULTITHREADING && CONF_WITH_FPOLL_TIME64 && CONF_WITH_FPIPE
+static short pipe_fds[2];
+static volatile int handler_waiting, handler_returned;
+
+static void cancellation_handler(void)
+{
+    PTOS_POLLFD descriptor = {pipe_fds[0], PTOS_POLLIN, 0};
+
+    handler_waiting = 1;
+    (void)trap_1_wllll(GEMDOS_FPOLL_TIME64, (long)&descriptor, 1L, -1L, -1L);
+    handler_returned = 1;
+}
+
+static void cancellation_thread(void *unused)
+{
+    (void)unused;
+    __asm__ volatile ("trap #5" : : : "d0", "d1", "a0", "a1", "cc", "memory");
+    handler_returned = 1;
+}
+#endif
+
+int test_psetunimpl_cancel(void);
+int test_psetunimpl_cancel(void)
+{
+#if CONF_WITH_MULTITHREADING && CONF_WITH_FPOLL_TIME64 && CONF_WITH_FPIPE
+    struct ptos_clone_args clone = { 0 };
+    int tries;
+
+    CHECK(Fpipe(pipe_fds) == 0);
+    CHECK(exchange(5, cancellation_handler) == 0);
+    clone.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    clone.entry = cancellation_thread;
+    clone.stack_size = 8192;
+    clone.stack_base = (void *)Malloc(clone.stack_size);
+    CHECK((long)clone.stack_base > 0);
+    CHECK(trap_1_wll(GEMDOS_PCLONE, (long)&clone, sizeof(clone)) > 0);
+    for (tries = 0; tries < 128 && !handler_waiting; tries++)
+        (void)Syield();
+    CHECK(handler_waiting);
+    (void)Syield();
+    CHECK(!handler_returned);
+    (void)trap_1_ww(GEMDOS_PTERMGRP, 37);
+    return 1;
+#else
+    return 37;
+#endif
+}
 
 int test_psetunimpl(const char *self)
 {
@@ -244,5 +299,7 @@ int test_psetunimpl(const char *self)
     CHECK(exchange(0xa0, NULL) == (long)probe_atari_handler);
     CHECK(exchange(0xa9, NULL) == (long)probe_mac_handler);
     CHECK(exchange(0xff, NULL) == handler);
+    args[1] = "check-cancel";
+    CHECK(Pexecve(0, self, args, env) == 37);
     return 0;
 }

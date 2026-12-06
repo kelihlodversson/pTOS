@@ -167,6 +167,14 @@ C(probe_constant_handler):
         moveq   #42,%d0
         rts
 
+        .globl C(probe_fpu)
+C(probe_fpu):
+        moveq   #39,%d0
+        .word   0xf200,0x4000          /* fmove.l d0,fp0 */
+        .word   0xa9ab
+        .word   0xf200,0x6000          /* fmove.l fp0,d0 */
+        rts
+
         .globl C(probe_mac_word)
 C(probe_mac_word):
         .word   0xa9ab

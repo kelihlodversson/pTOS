@@ -230,11 +230,13 @@ static void signal_syscall_return(SYSCALL_M68K_FRAME *frame, BOOL returning)
 
 /* Prepare the user return slot before changing USP or the PC consumed by
  * RTE. On a failure leave the hardware frame and all registers intact. */
-static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG continuation)
+static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG continuation,
+                           UWORD instruction)
 {
     KPROC_USER_COPY slot = { 0 };
     VADDR handler;
     LONG error;
+    UWORD current;
 
     if (!kproc_unimpl_handler(trap_class))
         return EINVFN;
@@ -252,6 +254,8 @@ static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG contin
     } else if (!kproc_validate_user_exec(handler) ||
                !kproc_validate_user_exec(continuation - 2) ||
                !kproc_validate_user_exec(continuation) ||
+               !kproc_copy_from_user_resident(&current, continuation - 2, sizeof(current)) ||
+               current != instruction ||
                !kproc_user_copy_write(&slot, &continuation)) {
         error = EIMBA;
     } else {
@@ -264,7 +268,7 @@ static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG contin
 
 void m68k_trap_miss(SYSCALL_M68K_FRAME *f, UWORD trap, LONG ordinary)
 {
-    LONG error = deliver_unimpl(f, trap, f->pc);
+    LONG error = deliver_unimpl(f, trap, f->pc, 0x4e40 + trap);
 
     if (error)
         f->d[0] = error == EINVFN ? ordinary : error;
@@ -309,7 +313,7 @@ BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
             (instruction & 0xf000) != line ||
             (line == 0xf000 && !user_line_f(instruction)))
             return FALSE;
-        return deliver_unimpl(f, instruction >> 8, f->pc + 2) == E_OK;
+        return deliver_unimpl(f, instruction >> 8, f->pc + 2, instruction) == E_OK;
     }
 
     if (vector < 0x80 || vector > 0xbc)
@@ -333,7 +337,7 @@ BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
              * user refusal when no PROCESS handler owns the selector. */
             m68k_trap_miss(f, trap, -1);
         } else {
-            return deliver_unimpl(f, trap, f->pc) == E_OK;
+            return deliver_unimpl(f, trap, f->pc, instruction) == E_OK;
         }
     }
     return TRUE;
