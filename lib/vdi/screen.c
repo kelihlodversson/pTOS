@@ -16,6 +16,7 @@
 #include "fonthdr.h"
 
 enum { MARK_WIDTH = 15, MARK_HEIGHT = 11, MARK_MAX_HEIGHT = 88 };
+enum { VDI_STATE_OPERATION = 1 };
 #define SCREEN_PENS 256
 
 static void *allocate(unsigned long n)
@@ -498,12 +499,12 @@ static int draw(struct screen *w, VDIPB *pb)
         break;
     }
     default:
-        return EINVFN;
+        return VDI_STATE_OPERATION;
     }
     return 0;
 }
 
-static void attributes(struct screen *w, VDIPB *pb)
+static int attributes(struct screen *w, VDIPB *pb)
 {
     short *c = pb->control;
     const short *p = pb->ptsin, *in = pb->intin;
@@ -646,18 +647,23 @@ static void attributes(struct screen *w, VDIPB *pb)
         }
         break;
     default:
-        vdi_bitmap_font_attributes(w, pb);
-        break;
+        return vdi_bitmap_font_attributes(w, pb);
     }
+    return E_OK;
 }
 
-static void screen_dispatch(void *state, VDIPB *pb)
+int vdi_screen_call(void *state, VDIPB *pb)
 {
     struct screen *w = state;
+    int result;
     while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
-    if (draw(w, pb) == EINVFN) attributes(w, pb);
+    result = draw(w, pb);
+    if (result == VDI_STATE_OPERATION) result = attributes(w, pb);
     __atomic_clear(&w->locked, __ATOMIC_RELEASE);
+    return result;
 }
+
+static void screen_dispatch(void *state, VDIPB *pb) { (void)vdi_screen_call(state, pb); }
 
 int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
                     const int16_t clip[4])
@@ -678,7 +684,7 @@ int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
     /* drawing still points to the workstation's mutable palette. */
     result = draw(&drawing, pb);
     __atomic_clear(&w->locked, __ATOMIC_RELEASE);
-    return result;
+    return result == VDI_STATE_OPERATION ? EINVFN : result;
 }
 
 const VDI_DRIVER vdi_screen_driver = {

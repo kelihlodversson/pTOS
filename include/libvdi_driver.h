@@ -39,6 +39,9 @@ extern "C" {
 /* The table must remain resident until successful removal. */
 int32_t vdi_install_driver(short device, const VDI_DRIVER *driver);
 int32_t vdi_remove_driver(short device);
+/* Checked native dispatch for compatibility runtimes that return a status
+ * alongside the classic parameter block. */
+int32_t vdi_call(VDIPB *pb);
 /* Value returned to the legacy vq_gdos query. */
 int32_t vdi_gdos(void);
 #ifdef __cplusplus

@@ -1,6 +1,7 @@
 /* System bitmap fonts on native userspace render targets.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "raster.h"
+#include "gemerror.h"
 #include "vdi_font_scale.h"
 #include "vdi_text_geometry.h"
 #include "vdi_charmap.h"
@@ -431,7 +432,7 @@ static WORD character_index(const struct screen *w, const short *input)
 }
 
 
-static void font_attributes(struct screen *w, VDIPB *pb)
+static int font_attributes(struct screen *w, VDIPB *pb)
 {
     short *c = pb->control, *out = pb->intout, *p = pb->ptsout;
     const short *in = pb->intin;
@@ -577,12 +578,17 @@ static void font_attributes(struct screen *w, VDIPB *pb)
             c[4] = 2;
         }
         break;
+    default:
+        return EINVFN;
     }
+    return E_OK;
 }
 
-void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
+int vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
 {
+    int result;
     vdi_fonts_lock();
-    font_attributes(w, pb);
+    result = font_attributes(w, pb);
     vdi_fonts_unlock();
+    return result;
 }

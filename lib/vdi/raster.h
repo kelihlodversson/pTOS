@@ -40,6 +40,7 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
                       const int16_t clip[4]);
 int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
                     const int16_t clip[4]);
+int vdi_screen_call(void *state, VDIPB *pb);
 int vdi_raster_blit(const struct screen *w, VDIPB *pb);
 unsigned int vdi_palette_index(unsigned int pen);
 void vdi_palette_init(struct vdi_palette *palette);
@@ -52,7 +53,7 @@ void vdi_bitmap_font_init(struct screen *w);
 void vdi_bitmap_font_close(struct screen *w);
 const struct font_head *vdi_default_font(int height);
 void vdi_bitmap_font_sizes(short points[4]);
-void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb);
+int vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb);
 void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, short count);
 void vdi_bitmap_justified(struct screen *w, const short points[4],
                           const short *input, short count);

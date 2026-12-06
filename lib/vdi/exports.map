@@ -1,5 +1,5 @@
 {
-    global: vdi; vdi_dispatch; vdi_linea; vdi_install_driver; vdi_remove_driver;
+    global: vdi; vdi_dispatch; vdi_call; vdi_linea; vdi_install_driver; vdi_remove_driver;
     vdi_surface_map; vdi_surface_unmap; vdi_open_surface; vdi_draw_surface;
     vdi_display_metrics; vdi_gdos;
     local: *;
