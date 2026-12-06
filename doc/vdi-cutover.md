@@ -178,10 +178,11 @@ regression exercises bitmap and mapped CDIS targets.
 | x32 user vectors | 118 and 125–127 through the typed user callback service, plus 134 registration for hardware with a wheel event producer |
 | Userspace input state | 33/115 workstation input modes, 128 keyboard modifiers, x32 111/122/123/124 CUIS pointer form, visibility and position |
 | Userspace input pending | 28 locator, 30/31 choice and string, and x32 wheel event production |
-| Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush and capacity |
+| Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush, capacity and live allocation accounting |
 | Native extended font operations | 231 width, 239 glyph advance reply, 240 logical and positioned extents, 241 text and explicit glyph offsets, 245 error variable, 246 fixed-point height, 247 rotated advance, 252 fixed-point width, 253 scalable slant |
 | Native font metadata | 229 size-bounded XFNT_INFO, 230 font lookup and selection, 232 virtual Speedo header and path, 254 BICS table |
-| Font migration pending | 234/235/237 kerning. Native 243 reports zero outline points and 249/250 report failure without cache files, matching the legacy results. |
+| Native kerning | 234/235/237 track and pair queries and settings. Extents and rendering share FreeType pair lookup and fractional track spacing. |
+| Historical font limitations | 243 reports zero outline points and 249/250 report failure without cache files, matching the legacy results. |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |
 | Baseline no-ops | 4, 10, 27, 29, 34, 132, 133, 233, 238, 242, 244, 248. Disabled Bézier GDP subcode 13 is outside current baseline coverage. |
 

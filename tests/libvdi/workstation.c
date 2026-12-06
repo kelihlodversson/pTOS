@@ -655,6 +655,37 @@ static int font_metadata(VDIPB *pb, short *in, short id, short index)
     return 0;
 }
 
+static int scalable_spacing(VDIPB *pb, short *in)
+{
+    short *c = pb->control;
+    short width;
+    int32_t track = 3 * 65536 + 32768, result[2];
+    uint32_t cache;
+
+    c[0] = 116; c[1] = 0; c[3] = 3;
+    in[0] = 'A'; in[1] = 'V'; in[2] = 'A';
+    VDI_CHECK(!vdi_call(pb) && c[2] == 4);
+    width = pb->ptsout[2];
+    c[0] = 237; c[3] = 4; in[0] = 255; in[1] = 0;
+    __builtin_memcpy(in+2,&track,sizeof(track));
+    VDI_CHECK(!vdi_call(pb) && c[4] == 2 && !pb->intout[0]);
+    c[0] = 234; c[3] = 0;
+    VDI_CHECK(!vdi_call(pb) && c[4] == 4);
+    __builtin_memcpy(result,pb->intout,sizeof(result));
+    VDI_CHECK(result[0] == track && result[1] == 0);
+    c[0] = 235; c[3] = 2; in[0] = 'A'; in[1] = 'V';
+    VDI_CHECK(!vdi_call(pb) && c[4] == 4);
+    c[0] = 116; c[3] = 3; in[2] = 'A';
+    VDI_CHECK(!vdi_call(pb) && c[2] == 4 && pb->ptsout[2] == width + 7);
+    c[0] = 237; c[3] = 2; in[0] = in[1] = 0;
+    VDI_CHECK(!vdi_call(pb) && c[4] == 2);
+    c[0] = 255; c[3] = 1; in[0] = 2;
+    VDI_CHECK(!vdi_call(pb) && c[4] == 2);
+    __builtin_memcpy(&cache,pb->intout,sizeof(cache));
+    VDI_CHECK(cache >= 65536 && cache < 8 * 1024 * 1024);
+    return 0;
+}
+
 static int scalable_font(VDIPB *pb, short *in, short *pts)
 {
     static const char family[] = "PTOS Test Mono";
@@ -684,6 +715,7 @@ static int scalable_font(VDIPB *pb, short *in, short *pts)
     VDI_CHECK(!font_metadata(pb,in,id,i));
     c[0] = 107; c[3] = 1; in[0] = 22; vdi(pb);
     VDI_CHECK(c[4] == 1 && c[2] == 2 && pb->ptsout[2] > 8 && pb->ptsout[3] > 16);
+    VDI_CHECK(!scalable_spacing(pb,in));
     {
         int32_t fixed, accepted, motion[2], copied[2];
         short height, width, font_error = -1;

@@ -23,6 +23,7 @@ void vdi_gdos_system_fonts(Fonthead *font16, Fonthead *font8);
 extern FT_Library vdi_ft_library;
 void *vdi_ft_alloc(unsigned long bytes);
 void vdi_ft_free(void *address);
+ULONG vdi_ft_used(void);
 long vdi_ft_call(long (*function)(void *), void *argument);
 
 /* font_format of a font, as NVDI's vqt_ext_name() reports it */

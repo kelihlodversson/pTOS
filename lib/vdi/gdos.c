@@ -16,6 +16,7 @@
 #include "gdos.h"
 #include "libvdi_driver.h"
 #include <freetype/ftfntfmt.h>
+#include <freetype/ftmodapi.h>
 #include <freetype/tttables.h>
 #include <freetype/tttags.h>
 
@@ -34,6 +35,7 @@ static char sfont_wanted[sizeof(((VDI_SFONT *)0)->file)];
 static long sfont_faces;
 static BOOL sfont_stale;
 static unsigned char font_lock;
+static ULONG font_bytes;
 
 int32_t vdi_gdos(void) { return 0x5f46534d; } /* '_FSM' */
 
@@ -47,8 +49,58 @@ void vdi_fonts_unlock(void)
     __atomic_clear(&font_lock, __ATOMIC_RELEASE);
 }
 
-void *vdi_ft_alloc(unsigned long bytes) { return malloc(bytes); }
-void vdi_ft_free(void *address) { free(address); }
+/* Account for both the shared FreeType instance and libvdi's cached forms. */
+union font_allocation {
+    size_t size;
+    long double alignment;
+    void *pointer_alignment;
+};
+
+static void *resize_font_memory(void *address, size_t bytes)
+{
+    union font_allocation *old = address ? (union font_allocation *)address - 1 : NULL;
+    size_t previous = old ? old->size : 0;
+    union font_allocation *block;
+    if (bytes > SIZE_MAX - sizeof(*block)) return NULL;
+    block = realloc(old, sizeof(*block) + bytes);
+    if (!block) return NULL;
+    block->size = bytes;
+    font_bytes = font_bytes - previous + bytes;
+    return block + 1;
+}
+
+void *vdi_ft_alloc(unsigned long bytes) { return resize_font_memory(NULL,bytes); }
+
+void vdi_ft_free(void *address)
+{
+    if (address) {
+        union font_allocation *block = (union font_allocation *)address - 1;
+        font_bytes -= block->size;
+        free(block);
+    }
+}
+
+ULONG vdi_ft_used(void) { return font_bytes; }
+
+static void *ft_alloc(FT_Memory memory, long bytes)
+{
+    (void)memory;
+    return bytes > 0 ? vdi_ft_alloc(bytes) : NULL;
+}
+
+static void ft_release(FT_Memory memory, void *address)
+{
+    (void)memory;
+    vdi_ft_free(address);
+}
+
+static void *ft_resize(FT_Memory memory, long old, long bytes, void *address)
+{
+    (void)memory; (void)old;
+    return bytes > 0 ? resize_font_memory(address,bytes) : NULL;
+}
+
+static struct FT_MemoryRec_ font_memory = {NULL,ft_alloc,ft_release,ft_resize};
 
 /* the names fonts give their regular style (DejaVu calls it "Book") */
 static BOOL sfont_is_regular(const char *style)
@@ -429,7 +481,9 @@ void vdi_gdos_load(void)
 {
     if (!vdi_ft_library) {
         bootdrive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0);
-        if (bootdrive < 0 || bootdrive >= 26 || FT_Init_FreeType(&vdi_ft_library)) return;
+        if (bootdrive < 0 || bootdrive >= 26 || FT_New_Library(&font_memory,&vdi_ft_library)) return;
+        FT_Add_Default_Modules(vdi_ft_library);
+        FT_Set_Default_Properties(vdi_ft_library);
         sfont_set_dir();
         (void)sfont_system_setting(sfont_wanted);
     }

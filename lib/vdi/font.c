@@ -152,23 +152,80 @@ static int text_height(const struct screen *w)
     return top(w,w->font->top) + size(w,w->font->bottom) + 1 + 2 * outline(w);
 }
 
+static short kerning_pairs(const struct screen *w)
+{
+    short index = w->font->flags & F_SFONT ? vdi_sfont_find(w->font->font_id) : -1;
+    return index >= 0 ? vdi_sfonts[index].kern_pairs & 0x7fff : 0;
+}
+
+static LONG font_codepoint(const struct screen *w, const short *chars, short count, short *position)
+{
+    if (w->char_map == MAP_ATARI) {
+        unsigned short ch = chars[(*position)++];
+        return ch < 256 ? vdi_atari_to_unicode(ch) : -1;
+    }
+    return vdi_unicode_next(w->char_map,chars,count,position);
+}
+
+/* Measure and render with the same cumulative fractional spacing. Batch
+ * lookups on FreeType's stack and carry the last character between batches. */
+#define KERN_BATCH 32
+struct text_kerning {
+    int64_t total;
+    LONG previous, pair[KERN_BATCH];
+    short used, count;
+    BOOL tracking, pairs, started;
+};
+
+static struct text_kerning text_kerning(const struct screen *w)
+{
+    struct text_kerning k = {0};
+    k.previous = -1;
+    k.tracking = (w->font->flags & F_SFONT) && w->track_offset;
+    k.pairs = w->pair_kerning && kerning_pairs(w);
+    return k;
+}
+
+static int kerning_offset(struct text_kerning *k, const struct screen *w,
+                          const short *chars, short count, short position)
+{
+    LONG before = 0;
+    if (k->pairs) {
+        if (k->used == k->count) {
+            LONG cps[KERN_BATCH];
+            k->count = k->used = 0;
+            while (position < count && k->count < KERN_BATCH)
+                cps[k->count++] = font_codepoint(w,chars,count,&position);
+            if (!vdi_sfont_kerning(w->font,k->previous,cps,k->count,k->pair))
+                __builtin_memset(k->pair,0,k->count*sizeof(*k->pair));
+            k->previous = cps[k->count - 1];
+        }
+        before = k->pair[k->used++];
+    }
+    if (k->started) k->total += (int64_t)before * 1024 + (k->tracking ? w->track_offset : 0);
+    k->started = TRUE;
+    return (k->total + (k->total >= 0 ? 32768 : -32767)) / 65536;
+}
+
 static int text_width(const struct screen *w, const short *chars, short count)
 {
     const Fonthead *font;
     unsigned int first, width = 0;
     short position = 0;
-    int extra = 0;
+    int extra = 0, kern = 0;
     if (!(w->font->flags & F_SFONT)) {
         int cells = glyph_count(w, chars, count);
         width = cells * w->font->max_cell_width;
         extra = cells * glyph_extra(w,w->font);
     } else {
+        struct text_kerning k = text_kerning(w);
         while (position < count) {
+            if (k.pairs || k.tracking) kern = kerning_offset(&k,w,chars,count,position);
             width += glyph(w, chars, count, &position, &font, &first);
             extra += glyph_extra(w,font);
         }
     }
-    return advance(w, width) + extra + (count ? skew_width(w,w->font) : 0);
+    return advance(w, width) + extra + kern + (count ? skew_width(w,w->font) : 0);
 }
 
 /* Invert the font DDA for a destination pixel inside a scaled glyph.
@@ -346,8 +403,12 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
     int align, ascent, left, right, upper, lower;
     short position = 0;
     struct justify saved;
+    struct text_kerning kerning = text_kerning(w);
     int pass;
     int mode = w->mode;
+    BOOL kerned = kerning.pairs || kerning.tracking;
+    BOOL can_overlap = kerning.pairs || (kerning.tracking && w->track_offset < 0);
+    BOOL repaint = can_overlap && mode == 1;
     BOOL styled = (w->text_effects & (VDI_TEXT_BOLD | VDI_TEXT_SKEW | VDI_TEXT_OUTLINE)) != 0;
     int overhang = (font->flags & F_SFONT) && mode != 4 &&
                    !(w->text_effects & (VDI_TEXT_SKEW | VDI_TEXT_OUTLINE)) &&
@@ -366,17 +427,19 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
     upper = -dy * (w->clip[dy > 0 ? 2 : 0] - x) + dx * (w->clip[dx < 0 ? 3 : 1] - y);
     lower = -dy * (w->clip[dy > 0 ? 0 : 2] - x) + dx * (w->clip[dx < 0 ? 1 : 3] - y);
 
-    for (pass = 0; pass <= overhang; pass++) {
+    for (pass = 0; pass <= repaint + overhang; pass++) {
+        struct text_kerning k = kerning;
         position = 0;
         cell_x = offset = 0;
         if (justify) *justify = saved;
         if (pass && mode == 1) w->mode = 2;
         while (position < count) {
             short next = position;
+            int kern = kerned ? kerning_offset(&k,w,chars,count,position) : 0;
             unsigned int index, cell = glyph(w, chars, count, &position, &font, &index);
             unsigned int first = font->off_table[index];
             int start_x = cell_x;
-            int glyph_offset = offset;
+            int glyph_offset = offset + kern;
             cell_x += cell;
             offset += glyph_extra(w,font);
             if (justify) {
@@ -384,7 +447,7 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
                 if (next_glyph(w, chars, count, &next) == ' ')
                     offset += vdi_text_justify_step(&justify->word);
             }
-            if (pass) {
+            if (pass > repaint) {
                 paint_overhang(w, font, index, start_x + glyph_offset, cell, x, y, dx, dy, colour);
                 continue;
             }
@@ -395,7 +458,7 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
             }
             if (advance(w, start_x) + glyph_offset > right) {
                 /* Negative adjustments can move the next glyph back into view. */
-                if (justify) continue;
+                if (justify || can_overlap) continue;
                 break;
             }
             if (advance(w, cell_x) + glyph_offset <= left) continue;
@@ -690,11 +753,28 @@ static void font_advance_vector(const struct screen *w, short c, LONG motion[2])
     int dx, dy;
     text_direction(w,&dx,&dy);
 
+    if (w->char_map != MAP_ATARI &&
+        font_codepoint(w,&c,1,&position) < 0) {
+        motion[0] = motion[1] = 0;
+        return;
+    }
+    position = 0;
     cell = glyph(w,&c,1,&position,&font,&glyph_index);
     cell = advance(w,cell);
     cell += glyph_extra(w,font);
     motion[0] = dx * (LONG)cell * 65536L;
     motion[1] = dy * (LONG)cell * 65536L;
+}
+
+static void kerning_vector(const struct screen *w, LONG amount, short *out)
+{
+    LONG motion[2];
+    int dx, dy;
+    text_direction(w,&dx,&dy);
+    if (amount == INT32_MIN && (dx < 0 || dy < 0)) amount++;
+    motion[0] = amount * dx;
+    motion[1] = amount * dy;
+    __builtin_memcpy(out,motion,sizeof(motion));
 }
 
 static int font_attributes(struct screen *w, VDIPB *pb)
@@ -751,7 +831,7 @@ static int font_attributes(struct screen *w, VDIPB *pb)
         if (p && c[3] >= 0 && (in || !c[3])) {
             width = text_width(w, in, c[3]);
             if (c[0] == 240 && c[5] != 4200 && c[3]) width -= skew_width(w,font);
-            if (width > INT16_MAX) break;
+            if (width < INT16_MIN || width > INT16_MAX) break;
             height = text_height(w);
             if (c[0] == 240 && c[5] == 4200) {
                 int dx, dy, left, top_row, x, y;
@@ -846,6 +926,31 @@ static int font_attributes(struct screen *w, VDIPB *pb)
             metrics(w,p); c[2] = 2;
         }
         break;
+    case 237: /* vst_kern and vst_track_offset */
+        if (out && in && c[3] >= 2) {
+            w->track_offset = 0;
+            if (in[0] == 255 && c[3] >= 4)
+                __builtin_memcpy(&w->track_offset,in+2,sizeof(w->track_offset));
+            w->pair_kerning = in[1] != 0;
+            out[0] = 0; out[1] = kerning_pairs(w); c[4] = 2;
+        }
+        break;
+    case 234: /* vqt_trackkern */
+        if (out) {
+            kerning_vector(w,w->track_offset,out); c[4] = 4;
+        }
+        break;
+    case 235: /* vqt_pairkern */
+        if (out && in && c[3] == 2) {
+            LONG cps[2], kern[2] = {0, 0};
+            for (i = 0; i < 2; ++i) {
+                short position = 0;
+                cps[i] = font_codepoint(w,in+i,1,&position);
+            }
+            if (kerning_pairs(w) && !vdi_sfont_kerning(font,-1,cps,2,kern)) kern[1] = 0;
+            kerning_vector(w,kern[1] * 1024,out); c[4] = 4;
+        }
+        break;
     case 239: /* v_getbitmap_info reports advance; glyphs are held in shared forms. */
     case 247: /* vqt_advance and vqt_advance32 */
         if (in && c[3] == 1 && (c[0] == 239 ? !!out : !!p)) {
@@ -892,10 +997,9 @@ static int font_attributes(struct screen *w, VDIPB *pb)
         }
         break;
     case 255: /* vqt_cachesize */
-        if (out) {
-            uint32_t available = vdi_sfont_cache_free();
-            out[0] = available >> 16;
-            out[1] = available;
+        if (out && in && c[3] == 1) {
+            uint32_t bytes = in[0] == 2 ? vdi_ft_used() : vdi_sfont_cache_free();
+            __builtin_memcpy(out,&bytes,sizeof(bytes));
             c[4] = 2;
         }
         break;

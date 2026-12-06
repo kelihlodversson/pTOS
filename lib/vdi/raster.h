@@ -30,7 +30,7 @@ struct screen {
     short limit[4];
     struct vdi_palette *palette;
     const struct font_head *font;
-    int32_t font_em, font_width;
+    int32_t font_em, font_width, track_offset;
     short font_top, font_skew, font_mirror;
     short *font_error;
     uint16_t font_increment;
@@ -42,7 +42,7 @@ struct screen {
     short loaded_fonts;
     unsigned char input_mode[4];
     uint16_t fill_pattern[16], line_pattern;
-    unsigned char owned, locked;
+    unsigned char owned, locked, pair_kerning;
 };
 int vdi_target_map(VDI_SURFACE *target, int fd, int16_t x, int16_t y,
                    unsigned long max_stride);
