@@ -217,7 +217,10 @@ void vdi(VDIPB *pb)
         return;
     }
     close = control[0] == 2 || control[0] == 101;
-    if (close && (control[0] != w->open_opcode + 1 || control[5] != w->subcode)) {
+    /* Physical close has no subfunction word. Opcode 101 distinguishes
+     * virtual workstation and bitmap close through that word. */
+    if (close && (control[0] != w->open_opcode + 1 ||
+                  (control[0] == 101 && control[5] != w->subcode))) {
         unlock();
         return;
     }

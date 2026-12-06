@@ -51,12 +51,12 @@ int main(void)
         VDI_CHECK(!c[6]);
     }
     for (round = 0; round < 2; round++) {
-        c[0] = 1; c[3] = 11; in[0] = 22; vdi(&pb);
+        c[0] = 1; c[3] = 11; c[5] = 0; in[0] = 22; vdi(&pb);
         VDI_CHECK(c[6] > 0);
         VDI_CHECK(vdi_remove_driver(22) == EACCDN);
         c[0] = 77; vdi(&pb);
         VDI_CHECK(c[4] == 1 && out[0] == 22);
-        c[0] = 2; vdi(&pb);
+        c[0] = 2; c[5] = 1; vdi(&pb); /* v_clswk has no subfunction. */
         VDI_CHECK(!vdi_remove_driver(22));
     }
     (void)Cconws("libvdi configured module: PASS\r\n");
