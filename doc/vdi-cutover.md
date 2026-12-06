@@ -69,6 +69,16 @@ GEM MFDB icons and images remains part of the cutover.
   the selector and private class, retired import bindings and Kconfig
   selections. Inspect linked maps and symbols on all retained architectures.
 
+## Mapped render targets
+
+The libvdi screen rasterizer and native Line-A driver share a packed
+render target and a CDIS mapping path. The native workstation fixture
+draws with one workstation into two overlapping placements, checks
+each backing and its row padding independently, and exercises mapping
+lifetime after the surface descriptors close. This validates explicit
+target selection at library level. AES redraw scope integration is
+pending.
+
 ## Verification
 
 Run the workstation and module fixtures, `make test-cdis-scene`, CUIS and
@@ -83,4 +93,6 @@ timings per architecture with emulator and hardware results identified.
 The pristine master Build had a pre-existing virt-m68k VFAT failure.
 FAT12 and FAT16 passed. The FAT32 probe reported
 `XFS FreeMiNT native VFAT: FAIL (-10)`.
+A local boot of the same kernel baseline passed the FAT12, FAT16 and FAT32
+probes with the workspace toolchain and QEMU.
 [Baseline job](https://github.com/kelihlodversson/pTOS/actions/runs/47654002204/job/146096152130)

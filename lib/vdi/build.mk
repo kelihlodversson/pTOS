@@ -1,5 +1,5 @@
-LIBVDI_HEADERS = lib/vdi/raster.h include/fonthdr.h include/vdi_linea.h include/vdi_colmap.h include/mman.h lib/vdi/include/compiler.h lib/vdi/module.h include/dlfcn.h lib/ldso/runtime.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
-LIBVDI_SOURCES = bios/fnt_st_8x16.c bios/fnt_off_8x8.c lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/module.c $(LDSO_SYSCALL-y) $(LDSO_TEST_SUPPORT-y)
+LIBVDI_HEADERS = lib/vdi/raster.h include/libvdi_surface.h include/fonthdr.h include/vdi_linea.h include/vdi_colmap.h include/mman.h lib/vdi/include/compiler.h lib/vdi/module.h include/dlfcn.h lib/ldso/runtime.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
+LIBVDI_SOURCES = bios/fnt_st_8x16.c bios/fnt_off_8x8.c lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/raster.c lib/vdi/module.c $(LDSO_SYSCALL-y) $(LDSO_TEST_SUPPORT-y)
 ifeq ($(ARCH_M68K),y)
 LIBVDI_SOURCES += lib/vdi/linea.c
 endif

@@ -1,5 +1,7 @@
 /* An ordinary ELF client of libvdi.so. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libvdi_driver.h"
+#include "libvdi_surface.h"
+#include "../include/mmapcall.h"
 #include "cdisbind.h"
 #include "gemerror.h"
 #include <mint/osbind.h>
@@ -24,6 +26,43 @@ static void close_driver(void *instance)
 static const VDI_DRIVER driver = {
     VDI_DRIVER_ABI, sizeof(driver), open_driver, draw_driver, close_driver
 };
+
+static int mapped_surfaces(VDIPB *pb, short *in, short *p)
+{
+    CDIS_LAYOUT layout = { CDIS_XRGB8888_LE, 3, 2, 20 };
+    VDI_SURFACE *first, *second;
+    volatile unsigned char *a, *b;
+    unsigned long bytes = layout.height * layout.stride;
+    int16_t clip[4] = { 11, 12, 12, 13 };
+    short *c = pb->control;
+    long fa = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    long fb = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    long addr_a, addr_b;
+
+    VDI_CHECK(fa >= 0 && fb >= 0);
+    VDI_CHECK(!vdi_surface_map(fa, 10, 12, &first));
+    VDI_CHECK(!vdi_surface_map(fb, 11, 12, &second));
+    addr_a = sys6(GEMDOS_MMAP, 0, bytes, PROT_READ, MAP_SHARED, fa, 0);
+    addr_b = sys6(GEMDOS_MMAP, 0, bytes, PROT_READ, MAP_SHARED, fb, 0);
+    VDI_CHECK(addr_a > 0 && addr_b > 0 && !Fclose(fa) && !Fclose(fb));
+    a = (volatile unsigned char *)addr_a;
+    b = (volatile unsigned char *)addr_b;
+
+    c[0] = 25; c[3] = 1; in[0] = 2; vdi(pb);
+    c[0] = 114; c[1] = 2; c[3] = 0;
+    p[0] = 8; p[1] = 10; p[2] = 15; p[3] = 15;
+    VDI_CHECK(!vdi_draw_surface(pb, first, clip));
+    VDI_CHECK(a[2] == 0 && a[6] == 255 && a[10] == 255 && a[14] == 0);
+    VDI_CHECK(a[22] == 0 && a[26] == 255 && b[2] == 0 && b[6] == 0);
+    vdi_surface_unmap(first);
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(b[2] == 255 && b[6] == 255 && b[10] == 0 && a[2] == 0);
+    vdi_surface_unmap(second);
+
+    VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_a, bytes, 0, 0, 0, 0));
+    VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_b, bytes, 0, 0, 0, 0));
+    return 0;
+}
 
 int main(void)
 {
@@ -60,6 +99,7 @@ int main(void)
     }
     VDI_CHECK(parent && c[4] == 45 && c[2] == 6);
     VDI_CHECK(out[0] + 1U == display.width && out[1] + 1U == display.height);
+    VDI_CHECK(!mapped_surfaces(&pb, in, pts));
     form.fd_addr = data;
     form.fd_w = 3; form.fd_h = 2; form.fd_nplanes = 32; form.fd_wdwidth = 1;
     in[11] = 2; in[12] = 1; in[8] = 1; in[9] = 2; /* solid red */

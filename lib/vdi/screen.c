@@ -1,17 +1,13 @@
 /* Packed truecolor workstation driver. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libvdi_driver.h"
 #include "cdisbind.h"
+#include "gemerror.h"
 #include <mint/osbind.h>
 
 #include "raster.h"
 #include "portab.h"
 #include "fonthdr.h"
 extern const Fonthead fnt_st_8x16;
-
-const uint32_t vdi_pens[] = {
-    0xffffff, 0x000000, 0xff0000, 0x00ff00, 0x0000ff, 0x00ffff, 0xffff00, 0xff00ff,
-    0xbbbbbb, 0x888888, 0xaa0000, 0x00aa00, 0x0000aa, 0x00aaaa, 0xaaaa00, 0xaa00aa
-};
 
 static void *allocate(unsigned long n)
 {
@@ -46,18 +42,21 @@ static int bitmap(struct screen *w, VDIPB *pb)
         form->fd_h != w->height || form->fd_wdwidth < words || form->fd_nplanes != 32))
         return 0;
     if (form->fd_addr) words = form->fd_wdwidth;
-    w->stride = (unsigned long)words * 2 * 32;
-    if ((unsigned long)w->height > INT32_MAX / w->stride) return 0;
-    size = w->stride * w->height;
-    w->pixels = form->fd_addr;
-    if (!w->pixels) {
+    w->target.stride = (unsigned long)words * 2 * 32;
+    if ((unsigned long)w->height > INT32_MAX / w->target.stride) return 0;
+    size = w->target.stride * w->height;
+    w->target.pixels = form->fd_addr;
+    if (!w->target.pixels) {
         unsigned long i;
-        w->pixels = allocate(size);
-        if (!w->pixels) return 0;
-        for (i = 0; i < size; i++) w->pixels[i] = 0;
+        w->target.pixels = allocate(size);
+        if (!w->target.pixels) return 0;
+        for (i = 0; i < size; i++) w->target.pixels[i] = 0;
         w->owned = 1;
     }
-    form->fd_addr = w->pixels;
+    w->target.width = w->width;
+    w->target.height = w->height;
+    w->target.format = CDIS_XRGB8888_LE;
+    form->fd_addr = w->target.pixels;
     form->fd_w = w->width;
     form->fd_h = w->height;
     form->fd_wdwidth = words;
@@ -97,7 +96,7 @@ static void *screen_open(void *parent, VDIPB *pb)
     *w = (struct screen){0};
     if (p && pb->control[5] == 1) {
         if (!bitmap(w, pb)) goto fail;
-    } else if (p && !pb->control[5] && !p->pixels) {
+    } else if (p && !pb->control[5] && !p->target.pixels) {
         w->width = p->width;
         w->height = p->height;
     } else {
@@ -121,71 +120,8 @@ fail:
 static void screen_close(void *state)
 {
     struct screen *w = state;
-    if (w->owned) Mfree(w->pixels);
+    if (w->owned) Mfree(w->target.pixels);
     Mfree(w);
-}
-
-static int contains(const struct screen *w, int x, int y)
-{
-    return w->pixels && x >= w->clip[0] && y >= w->clip[1] &&
-           x <= w->clip[2] && y <= w->clip[3];
-}
-
-uint32_t vdi_raster_read(const struct screen *w, int x, int y)
-{
-    const unsigned char *p;
-    if (!contains(w, x, y)) return 0;
-    p = w->pixels + y * w->stride + x * 4;
-    return (uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0];
-}
-
-void vdi_raster_plot(struct screen *w, int x, int y, uint32_t rgb, int bit)
-{
-    unsigned char *dst;
-    if (!contains(w, x, y)) return;
-    dst = w->pixels + y * w->stride + x * 4;
-    if (w->mode == 3) {
-        if (bit) { dst[0] ^= 255; dst[1] ^= 255; dst[2] ^= 255; }
-        return;
-    }
-    if (w->mode == 4 ? bit : (!bit && w->mode == 2)) return;
-    if (!bit && w->mode == 1) rgb = vdi_pens[0];
-    dst[0] = rgb; dst[1] = rgb >> 8; dst[2] = rgb >> 16;
-}
-
-void vdi_raster_rect(struct screen *w, const short *p, short pen)
-{
-    int x, y, left = p[0], top = p[1], right = p[2], bottom = p[3];
-    if (left > right) { left = p[2]; right = p[0]; }
-    if (top > bottom) { top = p[3]; bottom = p[1]; }
-    if (left < w->clip[0]) left = w->clip[0];
-    if (top < w->clip[1]) top = w->clip[1];
-    if (right > w->clip[2]) right = w->clip[2];
-    if (bottom > w->clip[3]) bottom = w->clip[3];
-    for (y = top; y <= bottom; y++)
-        for (x = left; x <= right; x++) vdi_raster_plot(w, x, y, vdi_pens[pen], 1);
-}
-
-uint16_t vdi_raster_line(struct screen *w, const short *p, int last, uint16_t pattern)
-{
-    int x = p[0], y = p[1], endx = p[2], endy = p[3];
-    int sx = endx > x ? 1 : -1, sy = endy > y ? 1 : -1;
-    int dx = (endx - x) * sx, dy = (y - endy) * sy;
-    int error = dx + dy;
-    for (;;) {
-        int twice;
-        if (x == endx && y == endy) break;
-        vdi_raster_plot(w, x, y, vdi_pens[w->line_pen], pattern & 0x8000);
-        pattern = (uint16_t)((pattern << 1) | (pattern >> 15));
-        twice = error * 2;
-        if (twice >= dy) { error += dy; x += sx; }
-        if (twice <= dx) { error += dx; y += sy; }
-    }
-    if (last) {
-        vdi_raster_plot(w, x, y, vdi_pens[w->line_pen], pattern & 0x8000);
-        pattern = (uint16_t)((pattern << 1) | (pattern >> 15));
-    }
-    return pattern;
 }
 
 static void text(struct screen *w, int x, int baseline, const short *chars, int count)
@@ -204,27 +140,37 @@ static void text(struct screen *w, int x, int baseline, const short *chars, int 
     }
 }
 
-static void screen_dispatch(void *state, VDIPB *pb)
+static int draw(struct screen *w, VDIPB *pb)
 {
-    struct screen *w = state;
     short *c = pb->control;
     const short *p = pb->ptsin, *in = pb->intin;
     int i;
-    while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
     switch (c[0]) {
     case 6: /* v_pline */
-        if (w->pixels && p)
+        if (w->target.pixels && p)
             for (i = 1; i < c[1]; i++) vdi_raster_line(w, p + 2 * (i - 1), w->mode != 3 || i == c[1] - 1, 0xffff);
         break;
     case 8: /* v_gtext, default left/baseline alignment */
-        if (w->pixels && c[1] == 1 && p && in) text(w, p[0], p[1], in, c[3]);
+        if (w->target.pixels && c[1] == 1 && p && in) text(w, p[0], p[1], in, c[3]);
         break;
     case 11: /* GDP bar */
-        if (c[5] != 1) break;
+        if (c[5] != 1) return EINVFN;
         /* fall through */
     case 114: /* vr_recfl */
-        if (w->pixels && p && c[1] == 2) vdi_raster_rect(w, p, w->fill_pen);
+        if (w->target.pixels && p && c[1] == 2) vdi_raster_rect(w, p, w->fill_pen);
         break;
+    default:
+        return EINVFN;
+    }
+    return 0;
+}
+
+static void attributes(struct screen *w, VDIPB *pb)
+{
+    short *c = pb->control;
+    const short *p = pb->ptsin, *in = pb->intin;
+
+    switch (c[0]) {
     case 17: /* vsl_color */
     case 22: /* vst_color */
     case 25: /* vsf_color */
@@ -258,7 +204,37 @@ static void screen_dispatch(void *state, VDIPB *pb)
         }
         break;
     }
+}
+
+static void screen_dispatch(void *state, VDIPB *pb)
+{
+    struct screen *w = state;
+    while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
+    if (draw(w, pb) == EINVFN) attributes(w, pb);
     __atomic_clear(&w->locked, __ATOMIC_RELEASE);
+}
+
+int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
+                    const int16_t clip[4])
+{
+    struct screen *w = state;
+    struct screen drawing;
+    while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
+    if (w->target.pixels) {
+        __atomic_clear(&w->locked, __ATOMIC_RELEASE);
+        return EINVFN;
+    }
+    /* Clip and target belong to this draw. Attributes belong to the station. */
+    drawing = *w;
+    __atomic_clear(&w->locked, __ATOMIC_RELEASE);
+    drawing.target = *target;
+    if (clip) {
+        if (clip[0] > drawing.clip[0]) drawing.clip[0] = clip[0];
+        if (clip[1] > drawing.clip[1]) drawing.clip[1] = clip[1];
+        if (clip[2] < drawing.clip[2]) drawing.clip[2] = clip[2];
+        if (clip[3] < drawing.clip[3]) drawing.clip[3] = clip[3];
+    }
+    return draw(&drawing, pb);
 }
 
 const VDI_DRIVER vdi_screen_driver = {
