@@ -133,14 +133,11 @@ Not user mode:
   Super(), Supexec()    EACCDN on m68k, as decided in #561; ARM keeps its
                         Supexec() EINVFN.  Without supervisor mode, a
                         process has no other way to read the kernel half.
-  Line-A, trap 2        the VDI/AES trap is refused from user mode until
-                        #548 (doc/mmu-address-space.txt).  The m68k Line-A
-                        init returns the addresses of the Line-A
-                        variables, of the fonts and of the functions, all
-                        in the kernel, so it is refused with them: the
-                        Line-A exception handler gets the same user-mode
-                        test as the VDI trap, in the m68k entry code
-                        (#567, #569).  ARM has no Line-A.
+  Line-A, trap 2        The m68k kernel graphics paths are supervisor-only.
+                        Line-A init would return kernel addresses for the
+                        variables, fonts and functions. Protected callers
+                        can use PROCESS-local Psetunimpl handlers, which
+                        run with the caller's authority (doc/psetunimpl.txt).
 
 The audit went through every `(LONG)` or `(ULONG)` cast of an address in
 bios/, bdos/, aes/, vdi/ and cli/, every cookie_add(), and the SVAR tables of

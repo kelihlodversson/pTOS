@@ -293,6 +293,8 @@ static BOOL user_line_f(UWORD instruction)
         return FALSE;
     if (mcpu == 30)
         return id >= 2 || (id == 1 && !fputype);
+    if (mcpu == 60 && instruction == 0xf800)   /* privileged LPSTOP */
+        return FALSE;
     return (mcpu == 40 || mcpu == 60) && id >= 4;
 }
 
@@ -328,17 +330,12 @@ BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
 #else
         UNUSED(fn);
 #endif
+    } else if (trap == 2) {
+        /* Preserve the ordinary refusal without fetching an instruction
+         * when there is no binding. Delivery checks the actual TRAP word. */
+        m68k_trap_miss(f, trap, -1);
     } else {
-        if (f->pc < 2 || !user_instruction_word(f->pc - 2, &instruction) ||
-            instruction != 0x4e40 + trap)
-            return FALSE;
-        if (trap == 2) {
-            /* Legacy kernel AES/VDI is supervisor-only. Keep its old
-             * user refusal when no PROCESS handler owns the selector. */
-            m68k_trap_miss(f, trap, -1);
-        } else {
-            return deliver_unimpl(f, trap, f->pc, instruction) == E_OK;
-        }
+        return deliver_unimpl(f, trap, f->pc, 0x4e40 + trap) == E_OK;
     }
     return TRUE;
 }
