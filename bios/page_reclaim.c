@@ -140,12 +140,24 @@ BOOL buffer_is_zero_page(PADDR physical)
     return zero_page_live && physical == zero_page.physical;
 }
 
+#if CONF_WITH_CDIS_SURFACES
+void buffer_shared_written(PADDR physical)
+{
+    BUFFER_SHARED_PAGE *page = buffer_shared_find(physical & ~(PADDR)(USER_PAGE_SIZE - 1));
+    if (page && page->changed) *page->changed = TRUE;
+}
+#endif
+
 BOOL buffer_shared_unmap(PADDR physical)
 {
     BUFFER_SHARED_PAGE *page = buffer_shared_find(physical);
 
     if (!page) return FALSE;
     if (!page->aliases) panic("missing shared file page reference");
+#if CONF_WITH_CDIS_SURFACES
+    /* The last dirty indication may have been in the removed translation. */
+    if (page->changed) *page->changed = TRUE;
+#endif
     page->aliases--;
     return TRUE;
 }

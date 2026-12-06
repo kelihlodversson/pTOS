@@ -47,6 +47,8 @@ typedef struct ram_node {
     BOOL linked, cache, writing;
 #if CONF_WITH_CDIS_SURFACES
     const void *fixed_type;
+    ULONG content_revision;
+    BOOL changed;
 #endif
     char name[RAM_NAME_MAX + 1];
 } RAM_NODE;
@@ -635,6 +637,9 @@ static long _cdecl ram_shared_page(const FILEPTR *file, ULONG offset, BOOL write
     }
     if (!page->dirty_link) {
         buffer_shared_register(&page->shared,page->shared.physical);
+#if CONF_WITH_CDIS_SURFACES
+        if (node->fixed_type) page->shared.changed = &node->changed;
+#endif
         page->owner = node;
         page->dirty_next = mapped_pages;
         page->dirty_link = &mapped_pages;
@@ -753,6 +758,9 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
     if (end > node->length) node->length = end;
     node->generation++;
     ram_timestamp(node);
+#if CONF_WITH_CDIS_SURFACES
+    if (node->fixed_type) node->changed = TRUE;
+#endif
     result = bytes;
 done:
     free_pages(staged);
@@ -978,7 +986,7 @@ LONG ram_xfs_init_fixed(XFS_FILE *file, ULONG length, const void *type)
     node = xfs_buffer_alloc(sizeof(*node));
     if (!node) return ENSMEM;
     *node = (RAM_NODE){ .parent = &ram_root_node, .mode = XFS_IFREG | 0600,
-                        .length = length, .fixed_type = type, .id = next_id++ };
+                        .length = length, .fixed_type = type, .content_revision = 1, .id = next_id++ };
     ram_root_node.refs++;
     file->fp = (FILEPTR){ .links = 1, .flags = RW_MODE | XFS_DENY_NONE,
                           .dev = (DEVDRV *)&ram_device };
@@ -986,6 +994,22 @@ LONG ram_xfs_init_fixed(XFS_FILE *file, ULONG length, const void *type)
     retain_cookie(node, &file->fp.fc);
     node->opens = &file->fp;
     return (LONG)node->id;
+}
+
+ULONG ram_xfs_collect_changes(XFS_FILE *file)
+{
+    RAM_NODE *node = ram_node(&file->fp.fc);
+    RAM_PAGE *page;
+    for (page = node->pages; page; page = page->next) {
+        if (page->shared.aliases && kaspace_collect_shared_page(node, page->index * RAM_PAGE_BYTES,
+                                                                page->shared.physical))
+            node->changed = TRUE;
+    }
+    if (node->changed) {
+        node->content_revision++;
+        node->changed = FALSE;
+    }
+    return node->content_revision;
 }
 
 BOOL ram_xfs_fixed_type(const XFS_FILE *file, const void *type)

@@ -487,6 +487,12 @@ int aspace_fault_file(ASPACE *as, VADDR va, struct file_backing *backing, ULONG 
                         UWORD prot, BOOL write);
 /* Maps a provider-owned page, keeping the global zero page read-only. */
 int aspace_fault_shared(ASPACE *, VADDR, PADDR, UWORD prot);
+#if CONF_WITH_CDIS_SURFACES
+BOOL aspace_collect_shared(ASPACE *, VADDR, PADDR);
+#ifdef __arm__
+int aspace_handle_watched_write(ASPACE *, VADDR, UWORD);
+#endif
+#endif
 /* Diagnostic counters: live pages/PTEs and cross-root cache attachments. */
 ULONG aspace_file_cross_shares(void);
 ULONG aspace_file_pages(void);

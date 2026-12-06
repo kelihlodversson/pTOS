@@ -389,6 +389,16 @@ BOOL aspace_hw_lookup(PADDR root, VADDR va, PADDR *phys, UWORD *prot, UWORD *fla
     return TRUE;
 }
 
+#if CONF_WITH_CDIS_SURFACES
+BOOL aspace_hw_collect_modified(PADDR root, VADDR va)
+{
+    volatile ULONG *d = leaf(root, va, FALSE, NULL, NULL);
+    if (!d || !(d[0] & PDT_MASK) || !(d[0] & 0x10UL)) return FALSE;
+    d[0] &= ~0x10UL;
+    return TRUE;
+}
+#endif
+
 BOOL aspace_hw_unmap(PADDR root, VADDR va)
 {
     volatile ULONG *d = leaf(root, va, FALSE, NULL, NULL);

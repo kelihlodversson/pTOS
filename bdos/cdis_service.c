@@ -59,6 +59,7 @@ static LONG surface_info(ULONG fd, ULONG buffer, ULONG bytes)
         return EIHNDL;
     /* Copyout can fault. Do not retain a borrowed descriptor across it. */
     snapshot = ((CDIS_FILE *)handle.slot->f_xfs)->surface;
+    snapshot.content_revision = ram_xfs_collect_changes(handle.slot->f_xfs);
     return kproc_copy_to_user_checked(buffer, &snapshot, sizeof(snapshot));
 }
 #endif

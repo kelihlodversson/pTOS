@@ -1984,6 +1984,28 @@ BOOL kaspace_file_overlaps(const KASPACE *space, const void *identity, ULONG fro
     return FALSE;
 }
 
+#if CONF_WITH_CDIS_SURFACES
+/* Only the provider that owns the backing can harvest or rearm its aliases.
+ * As in revocation, every resident operation in the walk is non-sleeping. */
+BOOL kaspace_collect_shared_page(const void *identity, ULONG offset, PADDR physical)
+{
+    KASPACE *space;
+    BOOL changed = FALSE;
+    for (space = spaces; space; space = space->next) {
+        MMAP_REGION *region;
+        for (region = space->mmap.regions; region; region = region->next) {
+            VADDR va;
+            if (offset < region->offset || offset - region->offset >= region->length ||
+                !fileback_is_shared(region->backing) || !fileback_matches(region->backing, identity))
+                continue;
+            va = region->address + (offset - region->offset);
+            if (aspace_collect_shared(space->backend, va, physical)) changed = TRUE;
+        }
+    }
+    return changed;
+}
+#endif
+
 BOOL kaspace_file_revoke(const void *identity, ULONG from, ULONG to,
                          BUFFER_SHARED_PAGE *page, const ASPACE *except, VADDR at)
 {
@@ -2067,6 +2089,13 @@ static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access
             }
             if (physical == BUFFER_PAGE_NONE) physical = buffer_zero_page();
             if (physical == BUFFER_PAGE_NONE) return 2;
+#if CONF_WITH_CDIS_SURFACES && defined(__arm__)
+            if (write) {
+                int handled = aspace_handle_watched_write(space->backend, va, access);
+                if (handled >= 0) return handled;
+                buffer_shared_written(physical);
+            }
+#endif
             return aspace_fault_shared(space->backend,va,physical,region->prot);
         }
         return aspace_fault_file(space->backend, va, region->backing, (ULONG)offset,
@@ -2095,6 +2124,12 @@ int kaspace_mmap_demand_page(KASPACE *space, UQUAD address, UWORD access)
     {
         int result = aspace_cow_fault(space->backend, va, access);
         if (result >= 0) return result;
+    }
+#endif
+#if CONF_WITH_CDIS_SURFACES && defined(__arm__)
+    if (fileback_is_shared(region->backing)) {
+        int handled = aspace_handle_watched_write(space->backend, va, access);
+        if (handled >= 0) return handled;
     }
 #endif
     if (aspace_translate(space->backend, va, NULL, NULL) &&

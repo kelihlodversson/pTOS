@@ -29,6 +29,7 @@ typedef struct {
     CDIS_LAYOUT layout;
     uint32_t bytes;
     uint32_t generation;
+    uint32_t content_revision;          /* wraps modulo 2^32, compare for inequality */
 } CDIS_SURFACE;
 #endif
 #endif

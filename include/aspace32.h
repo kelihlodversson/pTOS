@@ -46,6 +46,9 @@ BOOL aspace_hw_map(PADDR root, VADDR va, PADDR phys, UWORD prot, UWORD flags,
 /* The leaf at va: its page, declared logical permissions and flags; FALSE
  * if none. m68k records EXEC in software bits (the CPU still has no NX).
  * COW may impose additional temporary hardware write protection. */
+#if CONF_WITH_CDIS_SURFACES && defined(__m68k__)
+BOOL aspace_hw_collect_modified(PADDR root, VADDR va);
+#endif
 BOOL aspace_hw_lookup(PADDR root, VADDR va, PADDR *phys, UWORD *prot, UWORD *flags);
 /* removes the leaf at va; TRUE if there was one */
 BOOL aspace_hw_unmap(PADDR root, VADDR va);

@@ -1,0 +1,65 @@
+Core Display Interface Services
+
+CDIS_DISPLAY_INFO returns the packed truecolor display width and height in
+pixels. A headless or unsupported display returns EUNDEV. Surface creation
+does not require active scanout.
+
+CDIS_SURFACE_CREATE accepts a CDIS_LAYOUT and returns a GEMDOS file handle.
+The layout and allocation size are immutable. CDIS_XRGB8888_LE stores blue,
+green, red and an ignored byte at increasing addresses, including on m68k.
+The stride is in bytes, must be four-byte aligned, and may include padding.
+The backing starts zeroed. Replace a surface by creating a new one.
+
+Use Mmap with MAP_SHARED and PROT_READ or PROT_READ|PROT_WRITE. The active
+process must own the descriptor to create the mapping. Fdup and inherited
+handles refer to the same backing. Fclose drops a descriptor and Munmap drops
+a mapping. The final reference releases the pages. Handles are close-on-exec
+at creation. A reused descriptor number can refer to a different generation.
+
+CDIS_SURFACE_INFO copies the layout, byte length, allocation generation and
+content revision to the caller. Compare revisions for inequality within one
+generation. They wrap at 32 bits. Querying the revision collects pending
+changes across shared aliases. Multiple observers can keep independent last
+seen revisions. Moving a window or changing its visibility requires a separate
+scene invalidation. The revision is independent of filesystem writeback and
+does not indicate that a drawing transaction has finished.
+
+On x32 and m68k the VM samples and clears the hardware Dirty/Modified bit and
+invalidates cached translations before returning to the program. It scans
+resident shared pages. ARM initially protects a clean, logically writable
+leaf, marks the backing on its first write fault and restores its permission.
+Collection rearms writable leaves. Zero-page materialization, logical
+protection and private copy-on-write are handled by the ordinary fault path.
+Kernel writes and disappearing aliases invalidate the object conservatively.
+
+The transport and native C record definitions are in include/cdis.h and
+include/cdisbind.h. Arguments in order are operation, user buffer, buffer
+size and descriptor. Success is zero for queries. Errors use GEMDOS values.
+On m68k TRAP #2 receives 'CDIS' in D0 and the four arguments in D1..D4.
+ARM uses SVC 22 and R0..R3. x32 uses syscall class 0x104 in the upper
+32 bits of RAX, the operation in the low word of the class/operation pair
+and the other arguments in RDI, RSI and RDX.
+
+Native VDI workstations
+
+Link a native ELF client with libvdi.so and use GEMlib's ordinary vdi()
+entry. m68k fastcall clients link libvdif.so. Both variants use the original
+GEM parameter arrays. MFDB pointers are read from control word 7 without
+assuming natural pointer alignment. Each open creates independent drawing
+state. Workstation handle zero reports a failed open. Unsupported dispatches
+return empty output arrays. Calls on distinct workstations have independent
+state. Drivers must serialize concurrent calls to the same instance.
+
+The process registry has a built-in display device at ID 1. A driver can
+register a resident ABI v1 callback table with vdi_install_driver(). Virtual
+and bitmap workstation opens go to the driver owning the parent. Open may
+borrow that parent for the duration of the callback. A child must own any
+resources it needs after that. Driver removal requires all workstation
+destructors to have finished. The callback table must remain valid until
+removal succeeds.
+
+The packed bitmap driver handles v_opnbm, v_clsbm, vq_extnd, vs_clip,
+solid polylines, solid rectangles, pen selection and writing mode. It can
+use a caller-supplied device-format MFDB or allocate its own bitmap. Rows
+are padded to a multiple of 16 pixels. Caller-owned bytes outside the clip
+and row padding are preserved.

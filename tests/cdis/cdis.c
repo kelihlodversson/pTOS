@@ -16,7 +16,7 @@ void test_cdis(void)
     CDIS_SURFACE info;
     volatile uint32_t *a, *b;
     long first, second, fd, alias;
-    uint32_t original_generation;
+    uint32_t original_generation, revision;
     int32_t length;
 
     ptest_begin("CDIS surface");
@@ -45,6 +45,19 @@ void test_cdis(void)
     CHECK(a[8] == 0 && b[8] == 0);
     a[8] = 0xff123456;
     CHECK(b[8] == 0xff123456);
+    CHECK(!cdis_call(CDIS_SURFACE_INFO, &info, sizeof(info), alias));
+    revision = info.content_revision;
+    CHECK(!cdis_call(CDIS_SURFACE_INFO, &info, sizeof(info), alias));
+    CHECK(revision == info.content_revision);
+    b[9] = 0xff654321;
+    CHECK(!cdis_call(CDIS_SURFACE_INFO, &info, sizeof(info), alias));
+    CHECK(info.content_revision != revision);
+    revision = info.content_revision;
+    CHECK(!mm_prot(second, 1, PROT_READ));
+    a[9] = 0xff112233;
+    CHECK(b[9] == a[9] && !cdis_call(CDIS_SURFACE_INFO, &info, sizeof(info), alias));
+    CHECK(info.content_revision != revision);
+    CHECK(!mm_prot(second, 1, PROT_READ | PROT_WRITE));
     length = 128;
     CHECK(Fcntl(alias, (long)&length, 0x4604) == EACCDN);
     CHECK(!Fclose(alias));
