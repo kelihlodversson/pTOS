@@ -229,6 +229,45 @@ static void check_xbios_fallback(void)
         expect(rc == 1, "an unhandled XBIOS slot returns the opcode", rc);
     }
 }
+
+static void check_exception_fallback(void)
+{
+    long rc;
+
+    rc = probe('T', 0, 0);
+    expect(rc == FAULT, "an unbound TRAP #5 follows the fault path", rc);
+    rc = probe('T', 0, 1);
+    expect(rc == FAULT, "an unbound TRAP #0 follows the fault path", rc);
+    rc = probe('A', 0, 0);
+    expect(rc == FAULT, "an unbound Line-A follows the fault path", rc);
+    rc = probe('a', 0, 0);
+    expect(rc == 37, "a bound Line-A delivers its full word and resumes", rc);
+    rc = probe('I', 0, 0);
+    expect(rc == FAULT, "an illegal instruction bypasses the software-trap table", rc);
+    rc = probe('P', 0, 0);
+    expect(rc == FAULT, "PFLUSHA bypasses the Line-F fallback", rc);
+#ifdef TEST_WITH_M68K_LINE_F
+    {
+        long cpu = 0;
+
+        Ssystem(8, 0x5f435055L, (long)&cpu);
+        if (cpu == 60) {
+            rc = probe('L', 0, 0);
+            expect(rc == FAULT, "an invalid LPSTOP bypasses the Line-F fallback", rc);
+        }
+    }
+    rc = probe('F', 0, 0);
+    expect(rc == 37, "a genuine Line-F delivers its word and adjustable continuation", rc);
+#endif
+#ifdef TEST_WITH_MMAP
+    rc = probe('2', 0, 0);
+    expect(rc == 37, "an unbound TRAP #2 keeps its refusal on a non-executable page", rc);
+    rc = probe('2', 0, 1);
+    expect(rc == 37, "a bound TRAP #2 checks the instruction mapping", rc);
+    rc = probe('X', 0, 0);
+    expect(rc == FAULT, "an instruction in a non-executable mapping bypasses fallback", rc);
+#endif
+}
 #endif
 
 /* the error each call gives for a pointer it may not use */
@@ -369,6 +408,7 @@ void test_isolation(void)
     check_pointer_refusals();
 #if defined(__m68k__)
     check_xbios_fallback();
+    check_exception_fallback();
 #endif
     check_faults_leave_nothing();
 #if defined(__mc68000__) || defined(__arm__)

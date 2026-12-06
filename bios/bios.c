@@ -242,6 +242,18 @@ static void vecs_init(void)
     init_exc_vec();
     init_user_vec(FIRST_BOOT);
 
+#if ARCH_M68K && CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+    {
+        unsigned trap;
+        /* GEMDOS, GEM, BIOS and XBIOS install their own dispatchers below
+         * or in bdosmain.c. No other retained platform claims a TRAP vector. */
+        for (trap = 0; trap < 16; trap++)
+            SET_VEC(VEC_AT(0x80 + trap * 4), m68k_user_exception_entry);
+        SET_VEC(VEC_LINEA, m68k_user_exception_entry);
+        SET_VEC(VEC_LINEF, m68k_user_exception_entry);
+    }
+#endif
+
     /* Some user drivers may install interrupt handlers and call the previous
      * ones. For example, ARAnyM's network driver for MiNT (nfeth.xif) and fVDI
      * driver (aranym.sys) install custom handlers on INT3, and call the

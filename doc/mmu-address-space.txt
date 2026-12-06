@@ -809,10 +809,13 @@ What is shared by both architectures:
     The kernel calls GEMDOS functions directly (CONF_WITH_KCALL, bdos/kcall.c).
   - A call from user mode is checked (bdos/uaccess.c, bios/biosaccess.c,
     bios/usertrap.c) against the pages of the caller before it runs.
-    Super() is refused except Super(1); Supexec() and TRAP #2 (the AES and VDI)
-    are refused; the Line-A is a fault.  A fault ends that process only
-    (proc_fault()). On m68k, a process may register a userspace fallback for
-    a GEMDOS, BIOS or XBIOS dispatch miss (doc/psetunimpl.txt).
+    Super() is refused except Super(1), and Supexec() is refused. A fault
+    ends that process only (proc_fault()). On native m68k, Psetunimpl
+    (GEMDOS 0x195) registers a PROCESS-local fallback for software TRAP
+    classes 0 through 15 and the A0-AF and F0-FF instruction classes.
+    Implemented services and their permission checks take precedence.
+    Legacy user AES/VDI register calls and eligible user Line-A and Line-F
+    exceptions can go to a user handler (doc/psetunimpl.txt).
     Disk I/O to a user buffer goes through a bounce buffer
     (blkdev_rwabs()), as DMA wants physical addresses.
   - A program in ELF finds its stack private and far from its TPA (the stack top
@@ -869,8 +872,8 @@ MMU registers):
     #14 (vectors.S, bios/arch/m68k/m68kusertrap.c) decode the packed words of
     the calls that take pointers into the long arguments the checks are
     written for, and run on the kernel stack too, unlike the classic handler
-    which runs the BIOS on the stack of its caller.  Any exception frame with
-    the S bit clear ends the process (any_vec() -> m68k_user_fault()).
+    which runs the BIOS on the stack of its caller. An unhandled exception
+    frame with the S bit clear ends the process (any_vec() -> m68k_user_fault()).
   - A classic PRG keeps the TOS contract (KPROC_LEGACY_PRG, bdos/kproc.h): it is
     loaded into a TPA of the window that is the free memory (at most 1 MiB, half
     of the window, so that its children have room), it starts with its stack

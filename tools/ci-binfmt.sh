@@ -29,6 +29,9 @@ c.load_config()
 for key, value in (("CONF_WITH_BINFMT", 2), ("CONF_WITH_MMAP", 2),
                    ("CONF_WITH_X86_64_MEMTEST", 0), ("CONF_WITH_ELF_SHARED", 0)):
     c.syms[key].set_value(value)
+if sys.argv[1] in ("m68k", "m68k-fastcall"):
+    c.syms["CONF_WITH_PRIVATE_CLONE_TEST"].set_value(2)
+    assert c.syms["CONF_WITH_CUIS_WAIT_TEST"].tri_value == 2
 if sys.argv[1] == "m68k-fastcall":
     c.syms["CONF_WITH_MFASTCALL"].set_value(2)
     assert c.syms["CONF_WITH_MFASTCALL"].tri_value == 2

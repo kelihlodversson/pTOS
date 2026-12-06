@@ -15,6 +15,10 @@
 #include "gemerror.h"
 #include "kproc.h"
 #include "kowner.h"
+#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#include "psetunimpl.h"
+#define TRAP_CLASS_COUNT 48
+#endif
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "ksched_lifetime.h"
@@ -104,7 +108,7 @@ struct kproc {
     ULONG references;            /* live lookup plus explicit retained references */
 #if CONF_WITH_USER_ASPACE
 #if ARCH_M68K
-    VADDR trap_handlers[3];      /* GEMDOS, BIOS, XBIOS, owned by this image */
+    VADDR trap_handlers[TRAP_CLASS_COUNT]; /* Three consecutive blocks of 16 classes. */
 #endif
     VADDR runtime_source;  /* user address registered by the runtime */
     UWORD runtime_prefix;  /* byte count to inherit for a new shared-VM PROCESS */
@@ -514,12 +518,13 @@ static KPROC *kproc_find(PD *pd)
 #if ARCH_M68K && CONF_WITH_USER_ASPACE
 static int trap_handler_slot(ULONG trap)
 {
-    switch (trap) {
-    case 1:  return 0;
-    case 13: return 1;
-    case 14: return 2;
-    default: return -1;
-    }
+    if (trap <= PTOS_TRAP_LAST)
+        return trap;
+    if (trap >= PTOS_LINE_A_FIRST && trap <= PTOS_LINE_A_LAST)
+        return 16 + (trap - PTOS_LINE_A_FIRST);
+    if (trap >= PTOS_LINE_F_FIRST && trap <= PTOS_LINE_F_LAST)
+        return 32 + (trap - PTOS_LINE_F_FIRST);
+    return -1;
 }
 
 LONG kproc_set_unimpl(ULONG trap, VADDR handler)

@@ -45,8 +45,9 @@ C_SYM(enter):
         btst    #5,(sp)                 // high byte of the status: S
         jne     enter_refuse
 
-        .globl C_SYM(m68k_user_trap_entry)
-C_SYM(m68k_user_trap_entry):
+        jra     C_SYM(m68k_user_exception_entry)
+
+user_exception_save:
         movem.l d0-d7/a0-a6,-(sp)
         move.l  usp,a0
         move.l  a0,-(sp)
@@ -59,6 +60,8 @@ C_SYM(m68k_user_trap_entry):
 #if !CONF_WITH_MFASTCALL
         addq.l  #4,sp
 #endif
+        tst.l   d0
+        jeq     user_exception_unhandled
         move.l  (sp)+,a0
         move.l  a0,usp
         movem.l (sp)+,d0-d7/a0-a6
@@ -74,23 +77,45 @@ C_SYM(m68k_user_trap_entry):
 #endif
         rte
 
+user_exception_unhandled:
+        addq.l  #4,sp                  // saved USP was never installed
+        movem.l (sp)+,d0-d7/a0-a6
+        jra     C_SYM(m68k_default_exception)
+
+/*
+ * The default software-trap and A/F-line vectors. A vectored interrupt can
+ * use the same vector offset, but raises the live IPL on entry. Only the
+ * synchronous user exception may use the process binding.
+ */
+        .globl C_SYM(m68k_user_exception_entry)
+C_SYM(m68k_user_exception_entry):
+        btst    #5,(sp)
+        jne     C_SYM(m68k_default_exception)
+        movem.l d0-d1,-(sp)
+        move.w  sr,d0
+        move.w  8(sp),d1
+        eor.w   d1,d0
+        andi.w  #0x0700,d0
+        bne.s   user_exception_interrupt
+        movem.l (sp)+,d0-d1
+        jra     user_exception_save
+user_exception_interrupt:
+        movem.l (sp)+,d0-d1
+        jra     C_SYM(m68k_default_exception)
+
 enter_refuse:
         moveq   #-32,d0                 // EINVFN
         rte
 
 /*
- * TRAP #2 as GEMDOS hooks it: a process cannot call the VDI and the AES yet
- * (doc/mmu-address-space.txt), the kernel's own calls go on to the handler
- * that was there.
+ * The kernel's own TRAP #2 calls still go to the legacy handler. User
+ * register calls take the protected dispatcher on the current thread stack.
  */
 C_SYM(bdos_trap2):
         btst    #5,(sp)
-        jeq     trap2_refuse
+        jeq     C_SYM(m68k_user_exception_entry)
         move.l  C_SYM(old_trap2),-(sp)
         rts
-trap2_refuse:
-        moveq   #-1,d0                  // refused
-        rte
 
 /*
  * void m68k_enter_user(const M68K_USER_ENTRY *entry);

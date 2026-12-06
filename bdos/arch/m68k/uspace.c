@@ -51,8 +51,8 @@
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
 #include "ksignal_return.h"
-#if CONF_WITH_SAVED_RETURN
 extern LONG mcpu;
+#if CONF_WITH_SAVED_RETURN
 extern void m68k_enter_saved_user(const void *, ULONG) NORETURN;
 extern LONG m68k_fpu_save_complete(void *);
 extern void m68k_fpu_restore_complete(const void *);
@@ -76,6 +76,7 @@ extern LONG fputype;                            /* 0: no FPU (bios/bios.c) */
 
 #define SUPER       0x20
 #define ARG_WORDS   13                  /* fn, and the most a call takes: Mmap(), 6 longs */
+#define M68K_MAX_INSN_BYTES 22          /* includes brief/full extension words */
 
 /*
  * Copies the words the caller put on its stack for a call into pw, as many
@@ -228,63 +229,125 @@ static void signal_syscall_return(SYSCALL_M68K_FRAME *frame, BOOL returning)
 }
 #endif
 
-/* A raw handler returns by ordinary RTS. Prepare the user return slot
- * before changing USP or the PC consumed by RTE. D0 and all other user
- * registers still contain their values from immediately before TRAP. */
-void m68k_trap_miss(SYSCALL_M68K_FRAME *f, UWORD trap, LONG ordinary)
+/* Prepare the user return slot before changing USP or the PC consumed by
+ * RTE. On a failure leave the hardware frame and all registers intact. */
+static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG continuation,
+                           UWORD instruction)
 {
     KPROC_USER_COPY slot = { 0 };
-    VADDR handler = kproc_unimpl_handler(trap);
-    ULONG continuation = f->pc;
+    VADDR handler, stack;
+    ULONG reserved_end;
     LONG error;
+    UWORD current;
 
-    if (!handler) {
-        f->d[0] = ordinary;
-        return;
-    }
-    if ((f->sr & 0x2000) || f->format != (32 + trap) * 4 ||
-        (f->usp & 1) || f->usp < sizeof(continuation) ||
-        (continuation & 1)) {
-        f->d[0] = EIMBA;
-        return;
-    }
-    error = kproc_user_copy_begin(&slot, f->usp - sizeof(continuation),
-                                  sizeof(continuation), TRUE);
-    if (error) {
-        f->d[0] = error;
-        return;
-    }
+    if (!kproc_unimpl_handler(trap_class))
+        return EINVFN;
+    if ((f->usp & 1) || f->usp < sizeof(continuation) || (continuation & 1) ||
+        continuation < 2 || continuation >= USER_VA_LIMIT)
+        return EIMBA;
+    stack = f->usp - sizeof(continuation);
+    reserved_end = continuation + (trap_class >= PTOS_LINE_F_FIRST ? M68K_MAX_INSN_BYTES : 2);
+    /* A legacy writable code page can coincide with the proposed stack.
+     * Leave room for all native extension words and the next instruction
+     * word for Line-F, whose length is intentionally decoded in userspace. */
+    if (stack < reserved_end && f->usp > continuation - 2)
+        return EIMBA;
+    error = kproc_user_copy_begin(&slot, stack, sizeof(continuation), TRUE);
+    if (error)
+        return error;
     /* Preparing the stack can fault in backing. Resolve the current binding
      * after that work, then copy and commit without a scheduling point. */
-    handler = kproc_unimpl_handler(trap);
+    handler = kproc_unimpl_handler(trap_class);
     if (!handler) {
-        f->d[0] = ordinary;
-    } else if (!kproc_validate_user_exec(handler) ||
+        error = EINVFN;
+    } else if ((handler >= stack && handler < f->usp) ||
+               !kproc_validate_user_exec(handler) ||
+               !kproc_validate_user_exec(continuation - 2) ||
                !kproc_validate_user_exec(continuation) ||
+               !kproc_copy_from_user_resident(&current, continuation - 2, sizeof(current)) ||
+               current != instruction ||
                !kproc_user_copy_write(&slot, &continuation)) {
-        f->d[0] = EIMBA;
+        error = EIMBA;
     } else {
-        f->usp -= sizeof(continuation);
+        f->usp = stack;
         f->pc = handler;
     }
     kproc_user_copy_end(&slot);
+    return error;
 }
 
-void m68k_user_trap(SYSCALL_M68K_FRAME *f)
+void m68k_trap_miss(SYSCALL_M68K_FRAME *f, UWORD trap, LONG ordinary)
 {
-    UWORD vector = f->format & 0xfff;
-    if (vector == (32 + 13) * 4 || vector == (32 + 14) * 4) {
-        m68k_user_biosxbios(f, vector / 4 - 32);
-    } else if (vector == (32 + 1) * 4) {
+    LONG error = deliver_unimpl(f, trap, f->pc, 0x4e40 + trap);
+
+    if (error)
+        f->d[0] = error == EINVFN ? ordinary : error;
+}
+
+static BOOL user_instruction_word(ULONG pc, UWORD *instruction)
+{
+    return !(pc & 1) && kproc_validate_user_exec(pc) &&
+           kproc_copy_from_user_checked(instruction, pc, sizeof(*instruction)) == E_OK &&
+           kproc_validate_user_exec(pc);
+}
+
+/* Restrict Line-F delivery to precise format-0 faults that need no CPU or
+ * coprocessor restart state. Exclude PMMU/cache operations and coprocessor
+ * save/restore even where emulators report them through vector 11. */
+static BOOL user_line_f(UWORD instruction)
+{
+    UWORD id = (instruction >> 9) & 7;
+    UWORD operation = (instruction >> 6) & 7;
+
+    if (operation == 4 || operation == 5)       /* cpSAVE / cpRESTORE */
+        return FALSE;
+    if (mcpu == 30)
+        return id >= 2 || (id == 1 && !fputype);
+    if (mcpu == 60 && instruction == 0xf800)   /* privileged LPSTOP */
+        return FALSE;
+    return (mcpu == 40 || mcpu == 60) && id >= 4;
+}
+
+BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
+{
+    UWORD vector = f->format;
+    UWORD instruction, trap;
+
+    /* A-line on 030/040/060 stacks the faulting PC in a format-0 frame.
+     * For F-line, e.g. 040/060 FPU emulation can have format 2 or 4
+     * with different PC and coprocessor state. Leave those frames alone. */
+    if ((f->sr & 0x2000) || (vector & 0xf003))
+        return FALSE;
+    if (vector == 0x28 || vector == 0x2c) {
+        UWORD line = vector == 0x28 ? 0xa000 : 0xf000;
+
+        if (!user_instruction_word(f->pc, &instruction) ||
+            (instruction & 0xf000) != line ||
+            (line == 0xf000 && !user_line_f(instruction)))
+            return FALSE;
+        return deliver_unimpl(f, instruction >> 8, f->pc + 2, instruction) == E_OK;
+    }
+
+    if (vector < 0x80 || vector > 0xbc)
+        return FALSE;
+    trap = vector / 4 - 32;
+    if (trap == 13 || trap == 14) {
+        m68k_user_biosxbios(f, trap);
+    } else if (trap == 1) {
         WORD fn = gemdos_call(f);
 #if CONF_WITH_SIGNALS
         signal_syscall_return(f, fn == GEMDOS_PSIGRETURN);
 #else
         UNUSED(fn);
 #endif
+    } else if (trap == 2) {
+        /* Preserve the ordinary refusal without fetching an instruction
+         * when there is no binding. Delivery checks the actual TRAP word. */
+        m68k_trap_miss(f, trap, -1);
     } else {
-        f->d[0] = EINVFN;
+        return deliver_unimpl(f, trap, f->pc, 0x4e40 + trap) == E_OK;
     }
+    return TRUE;
 }
 
 /*

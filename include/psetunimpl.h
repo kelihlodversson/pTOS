@@ -2,6 +2,12 @@
 #ifndef PTOS_PSETUNIMPL_H
 #define PTOS_PSETUNIMPL_H
 #define GEMDOS_PSETUNIMPL 0x195
+#define PTOS_TRAP_FIRST   0x00
+#define PTOS_TRAP_LAST    0x0f
+#define PTOS_LINE_A_FIRST 0xa0
+#define PTOS_LINE_A_LAST  0xaf
+#define PTOS_LINE_F_FIRST 0xf0
+#define PTOS_LINE_F_LAST  0xff
 #if defined(__m68k__) && !defined(__ASSEMBLER__)
 typedef void (*ptos_trap_handler)(void);
 

@@ -18,6 +18,9 @@
 /* initialize default exception vectors */
 
 void init_exc_vec(void);
+#if ARCH_M68K && CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+void m68k_user_exception_entry(void);
+#endif
 void init_user_vec(UWORD first_boot);
 
 /* initialise acia vectors */
@@ -106,6 +109,7 @@ volatile PFVOID *vector_address(ULONG address);
 #define VEC_DIVNULL VEC_AT(0x14) /* division by zero exception vector */
 #define VEC_PRIVLGE VEC_AT(0x20) /* privilege exception vector */
 #define VEC_LINEA   VEC_AT(0x28) /* LineA exception vector */
+#define VEC_LINEF   VEC_AT(0x2c) /* LineF exception vector */
 #define VEC_LEVEL1  VEC_AT(0x64) /* Level 1 interrupt vector */
 #define VEC_LEVEL2  VEC_AT(0x68) /* Level 2 interrupt vector */
 #define VEC_LEVEL3  VEC_AT(0x6c) /* Level 3 interrupt vector */

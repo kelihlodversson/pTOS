@@ -26,6 +26,11 @@
 #include "../entry_args.h"
 #include <mint/osbind.h>
 #include "include/mmapcall.h"
+#if defined(__m68k__) && defined(TEST_WITH_USER_ASPACE)
+#include <mint/mintbind.h>
+#include "../../include/psetunimpl.h"
+#include "../../include/gemerror.h"
+#endif
 
 #define SURVIVED 7
 #define BROKEN   99
@@ -49,6 +54,55 @@ static unsigned long hex(const char **p)
     }
 }
 
+#if defined(__m68k__) && defined(TEST_WITH_USER_ASPACE)
+static long unexpected_fallback(void)
+{
+    Pterm(BROKEN);
+    return BROKEN;
+}
+
+extern void line_a_handler(void) __asm__("isolation_line_a_handler");
+__asm__(".text\n"
+        ".even\n"
+        ".globl isolation_line_a_handler\n"
+        "isolation_line_a_handler:\n"
+        "move.l (%sp),%a0\n"
+        "moveq #0,%d0\n"
+        "move.w -2(%a0),%d0\n"
+        "rts");
+
+#ifdef TEST_WITH_MMAP
+static long executable_stub(unsigned short instruction)
+{
+    long page = mm_map(0, 1, PROT_READ | PROT_WRITE, 0);
+    volatile unsigned short *words = (volatile unsigned short *)page;
+
+    if (page <= 0)
+        return 0;
+    words[0] = instruction;
+    words[1] = 0x4e75;                 /* RTS */
+    /* Adding EXEC pushes the data and invalidates the instruction cache. */
+    return mm_prot(page, 1, PROT_READ | PROT_EXEC) == 0 ? page : 0;
+}
+#endif
+
+#ifdef TEST_WITH_M68K_LINE_F
+extern void line_f_handler(void) __asm__("isolation_line_f_handler");
+__asm__(".text\n"
+        ".even\n"
+        ".globl isolation_line_f_handler\n"
+        "isolation_line_f_handler:\n"
+        "move.l (%sp),%a0\n"
+        "cmpi.w #0xf880,-2(%a0)\n"
+        "bne 1f\n"
+        "cmpi.w #0x4afc,(%a0)\n"
+        "bne 1f\n"
+        "addq.l #2,(%sp)\n"
+        "moveq #37,%d0\n"
+        "rts\n"
+        "1: illegal");
+#endif
+#endif
 
 #if defined(__mc68000__) || defined(__arm__)
 /*
@@ -134,6 +188,89 @@ int main(int argc, char **argv)
     case 's':
         *p = v;
         break;
+#if defined(__m68k__) && defined(TEST_WITH_USER_ASPACE)
+    case 'T':                        /* unbound software-trap class */
+        if (v)
+            __asm__ volatile ("trap #0");
+        else
+            __asm__ volatile ("trap #5");
+        break;
+    case 'A':                        /* unbound instruction class */
+        __asm__ volatile (".word 0xa9ab");
+        break;
+    case 'a':
+    {
+        register long result __asm__("d0");
+
+        if (Psetunimpl(0xa9, line_a_handler))
+            return BROKEN;
+        __asm__ volatile (".word 0xa9ab" : "=d"(result) : : "a0", "cc", "memory");
+        return result == 0xa9ab ? 37 : BROKEN;
+    }
+    case 'I':                        /* vector 4 is independent of TRAP #4 */
+        if (Psetunimpl(4, (ptos_trap_handler)unexpected_fallback))
+            return BROKEN;
+        __asm__ volatile ("illegal");
+        break;
+    case 'P':                        /* PFLUSHA must remain privileged */
+    {
+        long cpu = 0;
+
+        if (Ssystem(S_GETCOOKIE, 0x5f435055L, &cpu) != 0)
+            return BROKEN;
+        if (cpu == 30) {
+            if (Psetunimpl(0xf0, (ptos_trap_handler)unexpected_fallback))
+                return BROKEN;
+            __asm__ volatile (".word 0xf000,0x2400");
+        } else if (cpu == 40 || cpu == 60) {
+            if (Psetunimpl(0xf5, (ptos_trap_handler)unexpected_fallback))
+                return BROKEN;
+            __asm__ volatile (".word 0xf518");
+        } else {
+            return BROKEN;
+        }
+        break;
+    }
+#ifdef TEST_WITH_M68K_LINE_F
+    case 'F':                        /* absent coprocessor branch, with a displacement */
+    {
+        register long result __asm__("d0");
+
+        if (Psetunimpl(0xf8, line_f_handler))
+            return BROKEN;
+        __asm__ volatile (".word 0xf880,0x4afc" : "=d"(result) : : "a0", "cc", "memory");
+        return result;
+    }
+    case 'L':                        /* 68060 LPSTOP with a bad extension word */
+        if (Psetunimpl(0xf8, (ptos_trap_handler)unexpected_fallback))
+            return BROKEN;
+        __asm__ volatile (".word 0xf800,0,0x2700");
+        break;
+#endif
+#ifdef TEST_WITH_MMAP
+    case '2':                        /* preserve the refusal even from a logical non-exec page */
+    {
+        long page = executable_stub(0x4e42);
+        long (*call)(void) = (long (*)(void))page;
+
+        if (!page || mm_prot(page, 1, PROT_READ | PROT_WRITE) ||
+            (v && Psetunimpl(2, (ptos_trap_handler)unexpected_fallback)))
+            return BROKEN;
+        return call() == (v ? EIMBA : -1) ? 37 : BROKEN;
+    }
+    case 'X':                        /* instruction address lacks logical executable rights */
+    {
+        long page = executable_stub(0xa9ab);
+        long (*call)(void) = (long (*)(void))page;
+
+        if (!page || Psetunimpl(0xa9, line_a_handler) || call() != 0xa9ab ||
+            mm_prot(page, 1, PROT_READ | PROT_WRITE))
+            return BROKEN;
+        (void)call();
+        break;
+    }
+#endif
+#endif
 #if defined(__mc68000__) || defined(__arm__)
     case 'M':           /* a page of our own */
         return own_page(a, v) ? SURVIVED : BROKEN;
