@@ -10,11 +10,71 @@ static VDI_RENDER_CONTEXT *context;
 static short workstation;
 static volatile int timer_calls;
 static void (*previous_timer)(int);
+static volatile short pointer_x, pointer_y, motion_x, motion_y;
+static volatile short pointer_buttons;
+static volatile int pointer_moved, pointer_drawn, button_calls;
+static void *pointer_previous[3];
 
 static void scene_timer(int interval)
 {
     if (interval > 0) timer_calls++;
     if (previous_timer) previous_timer(interval);
+}
+
+static void track_button(short buttons)
+{
+    pointer_buttons = buttons;
+    button_calls++;
+}
+
+static ULONG track_motion(short x, short y)
+{
+    motion_x = x;
+    motion_y = y;
+    pointer_moved++;
+    return MAKE_ULONG(x+1,y+1);
+}
+
+static void track_cursor(short x, short y)
+{
+    pointer_x = x;
+    pointer_y = y;
+    pointer_drawn++;
+}
+
+int scene_pointer_position(short *x, short *y)
+{
+    short control[15] = {124, 0, 0, 0, 0, 0, workstation}, buttons, point[2];
+    VDIPB pb = {control, 0, 0, &buttons, point};
+    if (vdi_call(&pb) != E_OK || control[2] != 1) return 0;
+    *x = point[0]; *y = point[1];
+    return 1;
+}
+
+int scene_pointer_vectors(int install)
+{
+    static void *const callbacks[] = {track_button, track_motion, track_cursor};
+    int i;
+    for (i = 0; i < 3; i++) {
+        short control[15] = {125+i, 0, 0, 0, 0, 0, workstation};
+        VDIPB pb = {control, 0, 0, 0, 0};
+        void *handler = install ? callbacks[i] : pointer_previous[i];
+        void *old;
+        __builtin_memcpy(control+7,&handler,sizeof(handler));
+        if (vdi_call(&pb) != E_OK) return 0;
+        __builtin_memcpy(&old,control+7+sizeof(handler)/sizeof(*control),sizeof(old));
+        if (install) {
+            if (!old || old == callbacks[i]) return 0;
+            pointer_previous[i] = old;
+        } else if (old != callbacks[i]) return 0;
+    }
+    return 1;
+}
+
+int scene_pointer_callbacks(int pressed)
+{
+    return pointer_moved && pointer_drawn && pointer_x == motion_x+1 && pointer_y == motion_y+1 &&
+           button_calls >= (pressed ? 1 : 2) && !!(pointer_buttons & 1) == pressed;
 }
 
 int scene_input_state(short handle)

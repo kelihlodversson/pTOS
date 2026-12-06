@@ -39,6 +39,28 @@ static int pointer_style_checks(void)
     CHECK(cuis_pointer_style(b,0x10000,1) == E_OK && displayed_hidden);
     CHECK(cuis_pointer_update(b,CUIS_POINTER_SHOW_RESET,0) == E_OK && displayed_hidden);
     CHECK(cuis_pointer_style(b,0x10000,0) == E_OK && displayed_pointer.mf_fg == 2 && !displayed_hidden);
+#if CONF_WITH_USER_CALLBACKS
+    {
+        UQUAD packet;
+        LONG x, y;
+        pointer_legacy_drag = pointer_suppressed = FALSE;
+        CHECK(point_at(200,60,0));
+        packet = pointer_packet_generation;
+        x = 201; y = 61;
+        cuis_pointer_callback_result(&second,packet,&x,&y);
+        CHECK(x == 201 && y == 61 && pointer_x == x && pointer_y == y);
+        x = 45; y = 50;
+        cuis_pointer_callback_result(&second,packet,&x,&y);
+        CHECK(x == 201 && y == 61);
+        x = 200; y = 60;
+        cuis_pointer_callback_result(&first,packet,&x,&y);
+        CHECK(x == -1 && y == -1);
+        CHECK(point_at(203,63,0));
+        x = 200; y = 60;
+        cuis_pointer_callback_result(&second,packet,&x,&y);
+        CHECK(x == -1 && y == -1 && pointer_x == 203 && pointer_y == 63);
+    }
+#endif
     run = &first;
     CHECK(test_surface_install(a,40) == E_OK);
     pointer_suppressed = pointer_legacy_drag = FALSE;

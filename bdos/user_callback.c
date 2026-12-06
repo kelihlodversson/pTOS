@@ -15,6 +15,9 @@
 #include "setjmp.h"
 #include "string.h"
 #include "tosvars.h"
+#if CONF_WITH_CUIS
+#include "../aes/cuis_input.h"
+#endif
 #include "../bios/arch/x86_64/trap.h"
 #include "../bios/arch/x86_64/gdt.h"
 #if CONF_WITH_X86_64_MEMTEST
@@ -39,6 +42,9 @@ struct user_callback_state {
     } cap[USER_CALLBACK_CAPS];
     ULONG ncaps, nowned;
     USER_CALLBACK_STACK stack;
+#if CONF_WITH_CUIS
+    USER_CALLBACK *pointer[USER_POINTER_CHANNELS];
+#endif
     BOOL fatal;
 };
 
@@ -67,6 +73,14 @@ static void (*work_hooks[4])(void);
 static USER_CALLBACK *timer_callback;
 static WORD timer_interval;
 static BOOL timer_pending;
+#if CONF_WITH_CUIS
+struct pointer_event {
+    PD *owner;
+    LONG a, b;
+    UQUAD packet;
+};
+static struct pointer_event pointer_pending[USER_POINTER_CHANNELS];
+#endif
 extern PD *run;
 
 static const UBYTE initial_fpu[512] __attribute__((aligned(16))) = {
@@ -570,6 +584,89 @@ void user_callback_timer_work(void)
         (void)user_callback_invoke(timer_callback, USER_CALLBACK_I32_VOID, interval, 0, &ignored);
 }
 
+#if CONF_WITH_CUIS
+static void pointer_default_button(WORD buttons) { (void)buttons; }
+static ULONG pointer_default_motion(WORD x, WORD y) { return MAKE_ULONG(x,y); }
+static void pointer_default_cursor(WORD x, WORD y) { (void)x; (void)y; }
+static void pointer_default_wheel(WORD wheel, WORD amount) { (void)wheel; (void)amount; }
+
+static const UWORD pointer_signature[] = {
+    USER_CALLBACK_I16_VOID, USER_CALLBACK_I16_I16_U32,
+    USER_CALLBACK_I16_I16_VOID, USER_CALLBACK_I16_I16_VOID
+};
+static const USER_CALLBACK_NATIVE pointer_default[] = {
+    { .i16_void = pointer_default_button }, { .i16_i16_u32 = pointer_default_motion },
+    { .i16_i16_void = pointer_default_cursor }, { .i16_i16_void = pointer_default_wheel }
+};
+
+static LONG pointer_exchange(UQUAD channel, UQUAD handler, UQUAD output)
+{
+    USER_CALLBACK_STATE *state;
+    ULONG old;
+    LONG rc;
+    UQUAD flags;
+
+    if (channel >= USER_POINTER_CHANNELS) return EINVAL;
+    if (!kproc_validate_user_write(output, sizeof(old)) ||
+        (handler && !executable(run,handler))) return EIMBA;
+    state = state_get();
+    if (!state) return ENSMEM;
+    rc = user_callback_exchange(&state->pointer[channel],pointer_signature[channel],
+                                handler,&pointer_default[channel],&old);
+    if (rc != E_OK) return rc;
+    flags = interrupt_off();
+    if (pointer_pending[channel].owner == run) pointer_pending[channel].owner = NULL;
+    interrupt_restore(flags);
+    return kproc_copy_to_user(output,&old,sizeof(old)) ? E_OK : EIMBA;
+}
+
+void user_callback_pointer_event(PD *owner, UWORD channel, LONG a, LONG b, UQUAD packet)
+{
+    USER_CALLBACK_STATE *state = owner ? kproc_callbacks_get(owner) : NULL;
+
+    if ((ULONG)channel >= USER_POINTER_CHANNELS) return;
+    if (!state || (!state->pointer[channel] &&
+        (channel != USER_POINTER_MOTION || !state->pointer[USER_POINTER_CURSOR]))) return;
+    pointer_pending[channel] = (struct pointer_event){owner,a,b,packet};
+}
+
+static void pointer_work(void)
+{
+    UWORD channel;
+    for (channel = 0; channel < USER_POINTER_CHANNELS; channel++) {
+        UQUAD flags = interrupt_off();
+        struct pointer_event event = pointer_pending[channel];
+        USER_CALLBACK_STATE *state;
+        ULONG result;
+        LONG rc;
+
+        pointer_pending[channel].owner = NULL;
+        interrupt_restore(flags);
+        if (!event.owner) continue;
+        state = kproc_callbacks_get(event.owner);
+        if (!state) continue;
+        if (channel == USER_POINTER_CURSOR) {
+            flags = interrupt_off();
+            cuis_pointer_callback_result(event.owner,event.packet,&event.a,&event.b);
+            interrupt_restore(flags);
+            if (event.a < 0) continue;
+        }
+        rc = user_callback_invoke(state->pointer[channel],pointer_signature[channel],event.a,event.b,&result);
+        if (channel == USER_POINTER_MOTION) {
+            if (rc == E_OK) {
+                event.a = (WORD)HIWORD(result);
+                event.b = (WORD)LOWORD(result);
+            }
+            flags = interrupt_off();
+            cuis_pointer_callback_result(event.owner,event.packet,&event.a,&event.b);
+            if (event.a >= 0)
+                user_callback_pointer_event(event.owner,USER_POINTER_CURSOR,event.a,event.b,event.packet);
+            interrupt_restore(flags);
+        }
+    }
+}
+#endif
+
 LONG user_callback_service(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD pc)
 {
     USER_CALLBACK_STATE *state = kproc_callbacks_get(run);
@@ -607,6 +704,10 @@ LONG user_callback_service(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD pc)
         return altstack(a, b);
     if (fn == USER_CALLBACK_TIMER_EXCHANGE)
         return user_callback_timer_exchange(a, b);
+#if CONF_WITH_CUIS
+    if (fn == USER_CALLBACK_POINTER_EXCHANGE)
+        return pointer_exchange(a,b,c);
+#endif
     return EINVFN;
 }
 
@@ -675,6 +776,9 @@ void user_callback_return_work(UQUAD rsp, BOOL allow_hooks)
         UWORD i;
 
         user_callback_timer_work();
+#if CONF_WITH_CUIS
+        pointer_work();
+#endif
         for (i = 0; i < ARRAY_SIZE(work_hooks); i++)
             if (work_hooks[i])
                 work_hooks[i]();
@@ -693,6 +797,14 @@ void user_callback_process_exit(PD *pd)
         panic("callback owner retired with a live continuation");
     if (user_callback_owner(timer_callback, pd))
         user_callback_drop(&timer_callback);
+#if CONF_WITH_CUIS
+    for (i = 0; i < USER_POINTER_CHANNELS; i++) {
+        UQUAD flags = interrupt_off();
+        if (pointer_pending[i].owner == pd) pointer_pending[i].owner = NULL;
+        interrupt_restore(flags);
+        user_callback_drop(&state->pointer[i]);
+    }
+#endif
     revoke(state);
     for (i = 0; i < state->ncaps; i++)
         release(state->cap[i].target);

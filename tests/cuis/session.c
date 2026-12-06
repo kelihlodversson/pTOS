@@ -109,6 +109,12 @@ void cuis_input_clip_pointer(LONG *x, LONG *y)
     *y = *y < 0 ? 0 : *y > input_pointer_max_y ? input_pointer_max_y : *y;
 }
 void cuis_input_call_pointer(SBYTE *packet) { (void)packet; legacy_pointer_calls++; }
+#if CONF_WITH_USER_CALLBACKS
+void cuis_input_pointer_callback(PD *owner, UWORD channel, LONG a, LONG b, UQUAD packet)
+{
+    (void)owner; (void)channel; (void)a; (void)b; (void)packet;
+}
+#endif
 
 void cuis_input_test_wait(ULONG events) { (void)events; }
 static void (*stream_wait_hook)(void);

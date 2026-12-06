@@ -24,6 +24,15 @@ milliseconds (16 bits), and one reserved word. libvdi implements
 vex_timv with this operation. The old x32 VDI wrapper reaches the same
 registration during its migration.
 
+Operation 4 of class 0x102 exchanges a process's routed pointer vector.
+The arguments are the channel number (button 0, motion 1, cursor 2,
+wheel 3), the new address, and a pointer to the previous 32-bit
+callable address. CUIS queues button and motion for the process that
+owns the routed input. Motion results are confined to the active
+pointer region and discarded when a newer packet or routing change
+supersedes them. A cursor callback receives the accepted coordinates.
+The current x32 PS/2 driver supplies button and relative motion events.
+
 Consumers may invoke synchronously from a safe process context, or register
 a return-work hook. IRQ producers must only queue bounded work: they must
 not allocate, switch processes or invoke users. The generic callback service

@@ -18,6 +18,13 @@ BOOL cuis_input_pointer_state(LONG *x, LONG *y, ULONG *buttons);
 void cuis_input_snapshot(LONG *x, LONG *y, ULONG *buttons, ULONG *modifiers);
 void cuis_input_clip_pointer(LONG *x, LONG *y);
 void cuis_input_call_pointer(SBYTE *packet);
+#if CONF_WITH_USER_CALLBACKS
+#include "bdosdefs.h"
+/* Applies the returned coordinates only while that routed packet still
+ * owns the active pointer region. Returns the current coordinates. */
+void cuis_pointer_callback_result(PD *owner, UQUAD packet, LONG *x, LONG *y);
+void cuis_input_pointer_callback(PD *owner, UWORD channel, LONG a, LONG b, UQUAD packet);
+#endif
 #if CONF_WITH_X86_64_MEMTEST
 void cuis_input_test_wait(ULONG events);
 #endif

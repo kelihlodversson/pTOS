@@ -749,6 +749,27 @@ static int exchange_timer(VDIPB *pb)
     if ((LONG)call == E_OK) control[4] = 1;
     return (LONG)call;
 }
+
+static int exchange_pointer(VDIPB *pb)
+{
+    register UQUAD call __asm__("rax") = ((UQUAD)USER_CALLBACK_CLASS << 32) | USER_CALLBACK_POINTER_EXCHANGE;
+    uintptr_t handler;
+    ULONG channel, old = 0;
+    short *control = pb->control;
+
+    switch (control[0]) {
+    case 125: channel = USER_POINTER_BUTTON; break;
+    case 126: channel = USER_POINTER_MOTION; break;
+    case 127: channel = USER_POINTER_CURSOR; break;
+    default: channel = USER_POINTER_WHEEL; break;
+    }
+    __builtin_memcpy(&handler, control + 7, sizeof(handler));
+    __asm__ volatile ("syscall" : "+a"(call)
+        : "D"((UQUAD)channel), "S"((UQUAD)handler), "d"((UQUAD)(uintptr_t)&old)
+        : "rcx", "r11", "memory", "cc");
+    __builtin_memcpy(control + 7 + sizeof(handler) / sizeof(*control), &old, sizeof(handler));
+    return (LONG)call;
+}
 #endif
 
 int vdi_screen_call(void *state, VDIPB *pb)
@@ -761,6 +782,8 @@ int vdi_screen_call(void *state, VDIPB *pb)
     /* A timer handler may reenter this workstation at the syscall return. */
     if (pb->control[0] == 118) return exchange_timer(pb);
     if (pb->control[0] == 124) return query_pointer(pb);
+    if ((pb->control[0] >= 125 && pb->control[0] <= 127) || pb->control[0] == 134)
+        return exchange_pointer(pb);
     if (pb->control[0] == 111 || pb->control[0] == 122 || pb->control[0] == 123)
         return update_pointer(pb);
 #endif

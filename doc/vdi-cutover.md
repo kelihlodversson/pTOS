@@ -13,7 +13,7 @@ from #1126. It still builds and uses the legacy kernel renderer.
 | LINE, CLIP, COLOR | x32 client and libaes object draw | Use native VDI dispatch. Solid one-pixel lines, clipping and pen selection work for packed bitmap workstations. |
 | DRAW | x32 client, libaes object draw and layout | libaes layout, style queries and mapped desktop painting use libvdi. The legacy scanout painter still translates its bounded requests. |
 | PIXEL | x32 client and native VDI contract tests | Read through the current authorized target. Implement VDI readback conventions in userspace. |
-| VECTOR | x32 client and user callback tests | Timer exchange uses the generic x32 user callback ABI. Button, motion, cursor and wheel exchange still need to migrate. |
+| VECTOR | x32 client and user callback tests | Native timer and pointer exchange use the generic x32 user callback ABI. The old tests still exercise the legacy global vector and scanout path. |
 | SCREEN_COPY | Legacy file selector and other old scanout callers | The composited file selector scrolls using a target-scoped VDI raster copy. Other scanout clients still use the old service. |
 | SCREEN_BUFFER | Legacy menu, popup, file selector and alert fallbacks | Native menus, popups, file selectors and alerts use mapped scene layers over retained surfaces. Mixed scenes fall back when a scanout-only window would prevent restoration. |
 
@@ -44,7 +44,7 @@ its renderer while the typed client and callback tests are migrated.
 | Opaque and transparent raster copy, MFDB transform, pixel readback | Bitmap open and Line-A pixel primitives | Reuse the buffer ROP, planar word addressing and transform in `vdi_user_raster.c`. Separate its transport request from the algorithm. Add clipped, overlap-safe and stride-aware target operations, including monochrome icons on truecolor. |
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
 | GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages and fixed-cell system face run in libvdi. FreeType is a native shared dependency. Extended Speedo/NVDI inquiry and effects coverage is still incomplete. |
-| Mouse form, show/hide, input inquiries and vectors | Pending | x32 libvdi uses CUIS for pointer form, nested visibility and position. Key modifiers use BIOS and input modes live in each native workstation. The timer vector uses generic callbacks. The pointer vectors and legacy locator/keyboard waits still require migration. |
+| Mouse form, show/hide, input inquiries and vectors | Pending | x32 libvdi uses CUIS for pointer form, nested visibility and position. Key modifiers use BIOS and input modes live in each native workstation. Generic callbacks deliver the timer and routed button, motion and cursor events. Legacy locator/keyboard waits and a native x32 wheel producer remain pending. |
 | Atari Line-A | A000–A006 with per-image state and scoped mappings | A00E reuses ordinary opaque and transparent MFDB copies. The native m68k fixture verifies an overlapping screen copy and a transparent bitmap copy. The pattern flag and remaining opcodes need separate coverage. OrthoTOS retains trap and continuation handling. |
 
 Deferred from truecolor acceptance are historical planar framebuffer
@@ -208,9 +208,9 @@ regression exercises bitmap and mapped CDIS targets.
 | Native bitmap text | 12 height, 13 rotation, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
 | Rendering pending | 103 contour fill and remaining effects in 106 |
-| x32 user timer vector | 118 through the typed user callback service |
+| x32 user vectors | 118 and 125–127 through the typed user callback service, plus 134 registration for hardware with a wheel event producer |
 | Userspace input state | 33/115 workstation input modes, 128 keyboard modifiers, x32 111/122/123/124 CUIS pointer form, visibility and position |
-| Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 125–127 button/motion/cursor vectors, 134 wheel vector |
+| Userspace input pending | 28 locator, 30/31 choice and string, and x32 wheel event production |
 | Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush and capacity |
 | Font migration pending | 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 errors, fixed-point sizing and advance, 249–250 cache files, 252–254 size, skew and table handling, and remaining effects |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |

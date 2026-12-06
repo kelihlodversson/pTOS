@@ -18,6 +18,9 @@
 #include "kheap.h"
 #include "string.h"
 #include "mform.h"
+#if CONF_WITH_USER_CALLBACKS
+#include "user_callback.h"
+#endif
 #include "../bdos/kproc.h"
 #include "../bdos/fs.h"
 #include "../bdos/proc.h"
@@ -227,6 +230,9 @@ static LONG pointer_x, pointer_y, pointer_width, pointer_height;
 static ULONG pointer_buttons;
 static BOOL pointer_activation_drag, pointer_control_drag;
 static BOOL pointer_initialized, pointer_seen, pointer_suppressed, pointer_legacy_drag;
+#if CONF_WITH_USER_CALLBACKS
+static UQUAD pointer_packet_generation;
+#endif
 static CUIS_CLIENT *mouse_owner;
 static CUIS_CLIENT *keyboard_owner;
 static ULONG keyboard_depth;
@@ -752,15 +758,20 @@ static void cancel_background_controls(void)
     for (window = window_front ? window_front->znext : NULL; window; window = window->znext)
         cancel_controls(window);
 }
-static BOOL content_contains(CUIS_WINDOW *window)
+static BOOL content_contains_at(const CUIS_WINDOW *window, LONG x, LONG y)
 {
     if (window->corner_width && window->corner_height &&
-        (QUAD)pointer_x >= (QUAD)window->x+window->width-window->corner_width &&
-        (QUAD)pointer_y >= (QUAD)window->y+window->height-window->corner_height) return FALSE;
-    return (QUAD)pointer_x >= (QUAD)window->x+window->content_left &&
-        (QUAD)pointer_y >= (QUAD)window->y+window->content_top &&
-        (QUAD)pointer_x < (QUAD)window->x+window->width-window->content_right &&
-        (QUAD)pointer_y < (QUAD)window->y+window->height-window->content_bottom;
+        (QUAD)x >= (QUAD)window->x+window->width-window->corner_width &&
+        (QUAD)y >= (QUAD)window->y+window->height-window->corner_height) return FALSE;
+    return (QUAD)x >= (QUAD)window->x+window->content_left &&
+        (QUAD)y >= (QUAD)window->y+window->content_top &&
+        (QUAD)x < (QUAD)window->x+window->width-window->content_right &&
+        (QUAD)y < (QUAD)window->y+window->height-window->content_bottom;
+}
+
+static BOOL content_contains(CUIS_WINDOW *window)
+{
+    return content_contains_at(window,pointer_x,pointer_y);
 }
 
 /* Input IRQs excluded. A policy change invalidates cursors, never rewinds
@@ -1103,7 +1114,7 @@ static void control_enqueue(CUIS_WINDOW *window, ULONG changed)
     event->buttons = pointer_buttons; event->state = changed;
     window->control_count++;
 }
-static BOOL route_pointer(ULONG changed)
+static BOOL route_pointer_to(ULONG changed, CUIS_CLIENT **routed)
 {
     CUIS_WINDOW *hit, *target;
     BOOL consumed;
@@ -1128,6 +1139,7 @@ static BOOL route_pointer(ULONG changed)
         pointer_hover = target;
         if (target) pointer_enqueue(target, changed, target == hit);
         else button_enqueue(mouse_owner, changed);
+        if (routed) *routed = mouse_owner;
         if (!pointer_buttons) pointer_capture = NULL;
         return TRUE;
     }
@@ -1155,6 +1167,7 @@ static BOOL route_pointer(ULONG changed)
             background_capture = client;
         }
         button_enqueue(client,changed);
+        if (routed) *routed = client;
         if (!pointer_buttons && background_capture) {
             sample_input_waits(); background_capture = NULL; surface_focus();
         }
@@ -1198,6 +1211,7 @@ static BOOL route_pointer(ULONG changed)
     if (pointer_hover && pointer_hover != target) pointer_enqueue(pointer_hover, 0, pointer_hover == hit);
     pointer_hover = target;
     pointer_enqueue(target, changed, target == hit);
+    if (routed && target) *routed = target->client;
     if (pointer_capture && !pointer_buttons) {
         /* A focus change during the drag must not steal its release. The
          * activation-gesture branch above deliberately bypasses sampling. */
@@ -1211,6 +1225,53 @@ static BOOL route_pointer(ULONG changed)
     }
     return consumed;
 }
+
+static BOOL route_pointer(ULONG changed)
+{
+#if CONF_WITH_USER_CALLBACKS
+    pointer_packet_generation++;
+#endif
+    return route_pointer_to(changed,NULL);
+}
+
+#if CONF_WITH_USER_CALLBACKS
+/* The hardware packet already routed button and motion ownership. A
+ * coordinate adjustment cannot move the pointer into another window,
+ * change grab/focus ownership or overwrite a later packet. */
+void cuis_pointer_callback_result(PD *owner, UQUAD packet, LONG *x, LONG *y)
+{
+    CUIS_WINDOW *current, *destination;
+    CUIS_CLIENT *client;
+    if (packet != pointer_packet_generation || console_owner || pointer_suppressed ||
+        pointer_legacy_drag || surface_capture || pointer_activation_drag || pointer_control_drag) {
+        *x = *y = -1;
+        return;
+    }
+    current = window_at(pointer_x,pointer_y);
+    client = mouse_owner ? mouse_owner :
+        pointer_capture ? pointer_capture->client : current ? current->client : background_front;
+    if (!client || client->owner != owner) {
+        *x = *y = -1;
+        return;
+    }
+    destination = window_at(*x,*y);
+    if (*x >= 0 && *x < pointer_width && *y >= 0 && *y < pointer_height &&
+        current == destination &&
+        (current ? (current->client == client && content_contains_at(current,*x,*y)) :
+         (!surface_owner || *y >= surface_height))) {
+        if (pointer_x != *x || pointer_y != *y) {
+            pointer_x = *x;
+            pointer_y = *y;
+            route_pointer_to(0,NULL);
+            cuis_pointer_sync();
+            sample_input_waits();
+        }
+    }
+    *x = pointer_x;
+    *y = pointer_y;
+}
+#endif
+
 static void refresh_pointer_bounds(void)
 {
     SCREEN_MODE_DESC mode;
@@ -1251,6 +1312,10 @@ BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *out_x, LONG *out
     LONG x, y;
     ULONG old = pointer_buttons, ignored;
     BOOL consumed, legacy;
+#if CONF_WITH_USER_CALLBACKS
+    CUIS_CLIENT *routed = NULL;
+    UQUAD packet = ++pointer_packet_generation;
+#endif
     pointer_seen = TRUE;
     pointer_buttons = buttons & 3;
     if (!pointer_initialized) {
@@ -1272,7 +1337,19 @@ BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *out_x, LONG *out
             pointer_suppressed = pointer_legacy_drag = FALSE;
             route_pointer(0); /* No foreign release without its matching press. */
         }
-    } else consumed = route_pointer(old ^ pointer_buttons);
+    } else {
+#if CONF_WITH_USER_CALLBACKS
+        consumed = route_pointer_to(old ^ pointer_buttons,&routed);
+        if (routed) {
+            if (old != pointer_buttons)
+                cuis_input_pointer_callback(routed->owner,USER_POINTER_BUTTON,pointer_buttons,0,packet);
+            if (dx || dy)
+                cuis_input_pointer_callback(routed->owner,USER_POINTER_MOTION,pointer_x,pointer_y,packet);
+        }
+#else
+        consumed = route_pointer(old ^ pointer_buttons);
+#endif
+    }
     cuis_pointer_sync();
     sample_input_waits();
     if (!pointer_buttons) pointer_control_drag = FALSE;

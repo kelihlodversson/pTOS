@@ -78,6 +78,18 @@ def run(work):
                     if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
                         raise RuntimeError(serial.read_text(errors="replace"))
                     time.sleep(0.05)
+            for pressed in (True, False):
+                marker = b"CDIS pointer callback ready" if pressed else b"CDIS pointer callback down"
+                while marker not in serial.read_bytes():
+                    if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
+                        raise RuntimeError(serial.read_text(errors="replace"))
+                    time.sleep(0.05)
+                events = []
+                if pressed:
+                    events.extend({"type": "rel", "data": {"axis": axis, "value": 4}}
+                                  for axis in ("x", "y"))
+                events.append({"type": "btn", "data": {"button": "left", "down": pressed}})
+                command(qemu, "input-send-event", events=events)
             while b"CDIS mapped scene ready" not in serial.read_bytes():
                 if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
                     raise RuntimeError(serial.read_text(errors="replace"))
@@ -95,6 +107,7 @@ def run(work):
             qemu.terminate()
             qemu.wait()
     assert b"AES CDIS nested window redraws: PASS" in serial.read_bytes()
+    assert b"CDIS routed pointer callbacks: PASS" in serial.read_bytes()
     print("CDIS scanout, mapped AES windows, masked and inverted overlays, console leases: PASS")
 
 

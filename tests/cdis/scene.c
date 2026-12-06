@@ -11,6 +11,9 @@
 
 int paint_surface(int fd, short x, short y, short width, short height, uint32_t color);
 int test_aes_redraw(void);
+int scene_pointer_position(short *x, short *y);
+int scene_pointer_vectors(int install);
+int scene_pointer_callbacks(int pressed);
 
 static volatile uint32_t *surface(ULONG window, short x, short y,
                                   short width, short height, ULONG stride, ULONG color)
@@ -59,6 +62,28 @@ static int show_masked_surface(ULONG format, short x, short y, uint32_t color, L
            probe_gemdos(0x3e,fd,0,0,0) == 0 && probe_window_show(window) == 0;
 }
 
+static int test_pointer_callbacks(void)
+{
+    short x, y;
+    LONG window;
+    int i, step;
+
+    if (!scene_pointer_position(&x,&y) || x < 32 || y < 32) return 0;
+    window = probe_window_create(x-32,y-32,64,64);
+    if (window < 0 || !surface(window,x-32,y-32,64,64,256,0x00203860) ||
+        probe_window_show(window) < 0 || !scene_pointer_vectors(1)) return 0;
+    for (step = 1; step >= 0; step--) {
+        const char *ready = step ? "CDIS pointer callback ready\r\n" : "CDIS pointer callback down\r\n";
+        probe_gemdos(9,(uintptr_t)ready,0,0,0);
+        for (i = 0; i < 300 && !scene_pointer_callbacks(step); i++)
+            probe_gemdos(GEMDOS_FPOLL_TIME64,0,0,0,20);
+        if (i == 300) return 0;
+    }
+    if (!scene_pointer_vectors(0) || probe_call5(CUIS_WINDOW_DESTROY,window,0,0,0,0) < 0) return 0;
+    probe_gemdos(9,(uintptr_t)"CDIS routed pointer callbacks: PASS\r\n",0,0,0);
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *args[] = { "C:\\MODTEST.TOS", 0 };
@@ -90,6 +115,7 @@ int main(int argc, char **argv)
     probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1800);
     if (probe_call5(CUIS_WINDOW_DESTROY,front,0,0,0,0) < 0) goto fail;
     probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1800);
+    if (!test_pointer_callbacks()) goto fail;
     if (probe_display_lock(session, 1, 0) < 0 ||
         probe_call5(CUIS_BACKGROUND, session, 1, 0, 0, 0) < 0 ||
         !surface(CUIS_REGION_BACKGROUND, 0, 0, 96, 80, (96 + 3) * 4, 0x00123456)) goto fail;

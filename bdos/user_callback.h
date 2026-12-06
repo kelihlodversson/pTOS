@@ -28,6 +28,9 @@ BOOL user_callback_work_register(void (*work)(void));
 void user_callback_timer_tick(WORD interval);
 void user_callback_timer_work(void);
 LONG user_callback_timer_exchange(UQUAD handler, UQUAD output);
+#if CONF_WITH_CUIS
+void user_callback_pointer_event(PD *owner, UWORD channel, LONG a, LONG b, UQUAD packet);
+#endif
 BOOL user_callback_active(void);
 LONG user_callback_exchange(USER_CALLBACK **slot, UWORD signature,
                              UQUAD handler, const USER_CALLBACK_NATIVE *fallback,

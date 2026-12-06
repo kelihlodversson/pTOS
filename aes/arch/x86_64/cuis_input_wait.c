@@ -9,6 +9,13 @@
 #if CONF_WITH_X32_VDI
 #include "../../../vdi/vdi_defs.h"
 #endif
+#if CONF_WITH_USER_CALLBACKS
+#include "../../../bdos/user_callback.h"
+void cuis_input_pointer_callback(PD *owner, UWORD channel, LONG a, LONG b, UQUAD packet)
+{
+    user_callback_pointer_event(owner,channel,a,b,packet);
+}
+#endif
 #if CONF_WITH_X86_64_MEMTEST
 #include "../../../bios/machine/pc-x86_64/pc_x86_64_memtest.h"
 void cuis_input_test_wait(ULONG events) { x86_64_memtest_cuis_wait(events); }
