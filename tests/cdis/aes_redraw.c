@@ -1,7 +1,9 @@
 /* Two overlapping AES windows on a single native VDI workstation. */
 #include "libaes.h"
 #include <mint/osbind.h>
+#include "fpoll_abi.h"
 #include "pclone.h"
+#include "pexecve.h"
 #include "threadcalls.h"
 #include "../include/mmapcall.h"
 
@@ -72,6 +74,28 @@ static int retired_thread_redraw(AESGLOBAL *aes, short window, GRECT *region, in
     return 0;
 }
 
+static int oversized_window(AESGLOBAL *aes)
+{
+    GRECT desktop, region, mark;
+    short dx, window;
+    VERIFY(mt_wind_get_grect(0,WF_WORKXYWH,&desktop,aes) && desktop.g_w >= 100);
+    dx = desktop.g_w * 3 / 4;
+    VERIFY(dx + 12 < desktop.g_w);
+    window = mt_wind_create(0,-30000,100,32767,140,aes);
+    VERIFY(window > 0 && mt_wind_open(window,-30000,100,32767,140,aes));
+    VERIFY(mt_wind_update(BEG_UPDATE,aes));
+    VERIFY(mt_wind_get_grect(window,WF_FIRSTXYWH,&region,aes));
+    mark = (GRECT){dx+10,region.g_y+10,5,5};
+    VERIFY(paint_colour(aes,&mark,GREEN));
+    VERIFY(scene_workstation_pixel(userdef_handle,mark.g_x+1,mark.g_y+1) == GREEN);
+    VERIFY(mt_wind_set(window,WF_CURRXYWH,-30000-dx,100,32767,140,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,11,mark.g_y+1) == -1);
+    VERIFY(mt_wind_get_grect(window,WF_FIRSTXYWH,&region,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,11,mark.g_y+1) == GREEN);
+    VERIFY(mt_wind_update(END_UPDATE,aes) && mt_wind_delete(window,aes));
+    return 0;
+}
+
 int test_aes_redraw(void)
 {
     AESGLOBAL aes = {0};
@@ -133,7 +157,39 @@ int test_aes_redraw(void)
     VERIFY(mt_wind_update(END_UPDATE,&aes));
     VERIFY(mt_wind_delete(front,&aes));
     VERIFY(mt_wind_delete(rear,&aes));
+    VERIFY(!oversized_window(&aes));
     (void)scene_virtual_workstation(userdef_handle,0);
+    VERIFY(mt_appl_exit(&aes));
+    return 0;
+}
+
+int test_independent_aes(int child)
+{
+    AESGLOBAL aes = {0};
+    GRECT bounds = child ? (GRECT){32,24,48,48} : (GRECT){8,8,56,48};
+    GRECT region;
+    short window, workstation, initial;
+    const char *args[] = { "C:\\EMUDESK.PRG", "window", NULL };
+    VERIFY(mt_appl_init(&aes) > 0);
+    workstation = scene_virtual_workstation(mt_graf_surface_handle(&aes),1);
+    VERIFY(workstation > 0);
+    window = mt_wind_create(0,bounds.g_x,bounds.g_y,bounds.g_w,bounds.g_h,&aes);
+    VERIFY(window > 0 && mt_wind_open(window,bounds.g_x,bounds.g_y,bounds.g_w,bounds.g_h,&aes));
+    VERIFY(mt_wind_update(BEG_UPDATE,&aes));
+    VERIFY(mt_wind_get_grect(window,WF_FIRSTXYWH,&region,&aes) && region.g_w > 2);
+    initial = scene_workstation_pixel(workstation,region.g_x+3,region.g_y+3);
+    VERIFY(initial == BLACK || initial == 255);
+    VERIFY(paint_colour(&aes,&region,child ? BLUE : RED));
+    VERIFY(scene_workstation_pixel(workstation,region.g_x+3,region.g_y+3) == (child ? BLUE : RED));
+    VERIFY(mt_wind_update(END_UPDATE,&aes));
+    if (child) {
+        (void)Cconws("CDIS independent GEM windows ready\r\n");
+        (void)sys6(GEMDOS_FPOLL_TIME64,0,0,0,1800,0,0);
+    } else {
+        VERIFY(!sys6(GEMDOS_PEXECVE,0,(long)args[0],(long)args,(long)(args+2),0,0));
+    }
+    VERIFY(mt_wind_delete(window,&aes));
+    (void)scene_virtual_workstation(workstation,0);
     VERIFY(mt_appl_exit(&aes));
     return 0;
 }

@@ -24,5 +24,6 @@ int32_t aes_vdi_copy_region(short handle, const short points[8], const short cli
 int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format, int *fd, VDI_SURFACE **surface);
 void aes_vdi_surface_unmap(VDI_SURFACE *surface);
 void aes_vdi_surface_close(int fd);
+void vdi_surface_copy_overlap(VDI_SURFACE *dst, const VDI_SURFACE *src, int16_t dx, int16_t dy);
 
 #endif

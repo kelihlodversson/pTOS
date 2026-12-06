@@ -15,6 +15,24 @@ static uint32_t default_pixel(unsigned int index)
     return ((rgb & 255) << 16) | (rgb & 0x00ff00U) | (rgb >> 16);
 }
 
+void vdi_surface_copy_overlap(VDI_SURFACE *dst, const VDI_SURFACE *src, int16_t dx, int16_t dy)
+{
+    int sx = dx > 0 ? dx : 0, sy = dy > 0 ? dy : 0;
+    int tx = dx < 0 ? -dx : 0, ty = dy < 0 ? -dy : 0;
+    int width, height, row;
+
+    if (!dst || !src || dst == src || dst->format != src->format) return;
+    width = src->width - sx;
+    height = src->height - sy;
+    if (width > dst->width - tx) width = dst->width - tx;
+    if (height > dst->height - ty) height = dst->height - ty;
+    if (width <= 0) return;
+    for (row = 0; row < height; ++row)
+        __builtin_memmove(dst->pixels + (ty + row) * dst->stride + tx * 4,
+                          src->pixels + (sy + row) * src->stride + sx * 4,
+                          width * 4);
+}
+
 static void pixel_components(uint32_t pixel, short rgb[3])
 {
     int i;

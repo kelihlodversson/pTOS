@@ -879,6 +879,10 @@ int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format,
 }
 void aes_vdi_surface_close(int fd) { if (fd < 6) __builtin_trap(); }
 void aes_vdi_surface_unmap(VDI_SURFACE *surface) { free(surface); }
+void vdi_surface_copy_overlap(VDI_SURFACE *dst, const VDI_SURFACE *src, int16_t dx, int16_t dy)
+{
+    (void)dst; (void)src; (void)dx; (void)dy;
+}
 void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
 {
     (void)context; (void)surface;
@@ -926,8 +930,9 @@ BOOL aes_frame_paint(LONG native, const WM_FRAME_STATE *state, AESGLOBAL *global
     return !frame_paint_failure;
 }
 BOOL aes_frame_paint_surface(LONG native, const WM_FRAME_STATE *state, WORD object, BOOL selected,
-                            AESGLOBAL *global, VDI_SURFACE *surface)
+                            AESGLOBAL *global, VDI_SURFACE *surface, const GRECT *viewport)
 {
+    (void)viewport;
     if (!surface) __builtin_trap();
     control_object = object; control_selection = selected;
     return aes_frame_paint(native,state,global);

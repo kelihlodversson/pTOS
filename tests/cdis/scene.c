@@ -11,6 +11,7 @@
 
 int paint_surface(int fd, short x, short y, short width, short height, uint32_t color);
 int test_aes_redraw(void);
+int test_independent_aes(int child);
 int scene_pointer_position(short *x, short *y);
 int scene_pointer_vectors(int install);
 int scene_pointer_callbacks(int pressed);
@@ -91,13 +92,23 @@ static int test_pointer_callbacks(void)
     return 1;
 }
 
+static int report_aes_failure(const char *test, int line)
+{
+    char message[96];
+    if (!line) return 0;
+    snprintf(message,sizeof(message),"%s failure at line %d\r\n",test,line);
+    probe_gemdos(9,(uintptr_t)message,0,0,0);
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *args[] = { "C:\\MODTEST.TOS", 0 };
     LONG session, rear, front;
-    int redraw_failure;
     volatile uint32_t *pixels;
     if (argc == 2) {
+        if (argv[1][0] == 'w')
+            return report_aes_failure("Child GEM window",test_independent_aes(1));
         const char *fill = argv[1][0] == 'f' ? "\033f\033c\002\033E" : "\033f\033c\001\033E";
         probe_gemdos(9, (uintptr_t)fill, 0, 0, 0);
         probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 2200);
@@ -105,13 +116,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (probe_gemdos(GEMDOS_PEXECVE, 0, (uintptr_t)args[0], (uintptr_t)args, (uintptr_t)(args + 1))) goto fail;
-    redraw_failure = test_aes_redraw();
-    if (redraw_failure) {
-        char message[64];
-        snprintf(message,sizeof(message),"AES redraw failure at line %d\r\n",redraw_failure);
-        probe_gemdos(9,(uintptr_t)message,0,0,0);
-        goto fail;
-    }
+    if (report_aes_failure("AES redraw",test_aes_redraw())) goto fail;
     probe_gemdos(9,(uintptr_t)"AES CDIS nested window redraws: PASS\r\n",0,0,0);
     session = probe_session_open();
     if (session < 0) goto fail;
@@ -123,6 +128,10 @@ int main(int argc, char **argv)
     if (probe_call5(CUIS_WINDOW_DESTROY,front,0,0,0,0) < 0) goto fail;
     probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1800);
     if (!test_pointer_callbacks()) goto fail;
+    if (report_aes_failure("Parent GEM window",test_independent_aes(0))) goto fail;
+    probe_gemdos(9,(uintptr_t)"CDIS independent GEM windows: PASS\r\n",0,0,0);
+    session = probe_session_open();
+    if (session < 0) goto fail;
     if (probe_display_lock(session, 1, 0) < 0 ||
         probe_call5(CUIS_BACKGROUND, session, 1, 0, 0, 0) < 0 ||
         !surface(CUIS_REGION_BACKGROUND, 0, 0, 96, 80, (96 + 3) * 4, 0x00123456)) goto fail;

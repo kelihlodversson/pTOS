@@ -60,7 +60,8 @@ BOOL aes_frame_control_inside(const WM_FRAME_STATE *state, WORD object, LONG x, 
     return x >= left && y >= top && x < left+width && y < top+height;
 }
 BOOL aes_frame_paint_surface(LONG native, const WM_FRAME_STATE *state, WORD object,
-                            BOOL selected, AESGLOBAL *global, VDI_SURFACE *surface)
+                            BOOL selected, AESGLOBAL *global, VDI_SURFACE *surface,
+                            const GRECT *viewport)
 {
     WM_FRAME frame;
     WM_FRAME_STATE drawing = *state;
@@ -75,7 +76,7 @@ BOOL aes_frame_paint_surface(LONG native, const WM_FRAME_STATE *state, WORD obje
     wm_frame_build(frame.tree,&frame.name,&frame.info,&drawing);
     if (selected && drawing.topped && (object == W_CLOSER || object == W_FULLER || object == W_NAME || object == W_SIZER || object == W_HELEV || object == W_VELEV || wm_arrow_action(object) >= 0))
         frame.tree[object].ob_state |= SELECTED;
-    ok = aes_objc_draw_window(frame.tree,&state->border,global,surface);
+    ok = aes_objc_draw_window(frame.tree,viewport,global,surface);
 done:
     if (!ok) (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)state->border.g_x,
                               (QUAD)state->border.g_y,state->border.g_w+2,state->border.g_h+2,0);

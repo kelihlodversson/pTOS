@@ -9,6 +9,7 @@
 struct window_backing {
     VDI_SURFACE *surface;
     int fd;
+    WORD x, y, width, height;         /* Backing rectangle relative to the window. */
 };
 struct gem_window {
     short id;

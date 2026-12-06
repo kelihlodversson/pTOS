@@ -36,7 +36,7 @@ display setup, CDIS composition and its independent console.
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
 | GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages, font metadata, kerning and configured system face run in libvdi. FreeType is a native shared dependency. |
 | Mouse form, show/hide, input inquiries and vectors | Pending | x32 libvdi uses CUIS for pointer form, visibility, position, locator and routed keyboard input. Other native systems use the BIOS keyboard. Generic callbacks deliver timer, button, motion, cursor and PS/2 wheel events on x32. |
-| Atari Line-A | A000–A005 with per-image state and scoped mappings | A006 uses polygon scanlines, A008 uses the bitmap glyph renderer, A00E shares MFDB copies, and A00F shares contour filling. OrthoTOS retains trap and continuation handling. Raw planar blitter frames, patterned copies and legacy cursor save-under and sprites are outside the truecolor coverage. |
+| Atari Line-A | A000–A005 with per-image state and scoped mappings | A006 uses polygon scanlines, A008 uses the bitmap glyph renderer, A00E shares MFDB copies with the historical packed pattern behaviour, and A00F shares contour filling. OrthoTOS retains trap and continuation handling. Raw planar blitter frames and legacy cursor save-under and sprites remain outside the truecolor coverage. |
 
 Deferred from truecolor acceptance are historical planar framebuffer
 virtualization, heterogeneous display surface formats (#1111), hardware
@@ -95,6 +95,9 @@ USERDEF callbacks. Move preserves backing pixels. Resize and close revoke
 affected redraw scopes before the old backing is released. The native
 CDIS scene test exercises overlapping AES windows on a single virtual
 workstation, including nested redraws, callbacks, move, resize and close.
+Oversized windows keep a viewport that covers the visible area. When it
+moves, libvdi copies the overlap and CUIS places the new backing at its
+offset within the existing window geometry.
 Redraw ownership is scoped to the current native thread. CUIS releases a
 retired thread's admission and overlays, and libaes clears abandoned
 userspace mappings when a live thread next acquires the redraw lease.
@@ -145,14 +148,18 @@ loader's 8.3 dependency rule. Builds with libvdi stage `LIBFT2.SO` in
 `GEMSYS/LIB/<arch>` alongside `LIBVDI.SO`. The m68k build also stages
 `LIBFT2F.SO` alongside `LIBVDIF.SO`. In a configured build, the standalone
 FreeType targets are `obj/libvdi/libft2.so` and `obj/libvdi/libft2f.so`.
-FreeType opens its cached font streams with close-on-exec at descriptor
-publication. The stream stays available to a child that inherits a
-cloned FreeType face and stays out of a replacement executable.
+GDOS snapshots each font file into process memory and closes its
+descriptor before FreeType reads the tables. The cache keeps that
+snapshot while the face is live. This preserves the old memory stream's
+performance on filesystems where seeking and reading dozens of small
+font tables would require separate system calls. Other FreeType clients
+that open a file stream get close-on-exec at descriptor publication.
 
 The x32 scene regression paints its background and two overlapping
 same-process windows through ordinary `vdi()` dispatch. It checks the
 original scanout colours, console takeover and restoration after normal and fault exit,
-and composition after a direct mapped CPU write. It also checks that
+and composition after a direct mapped CPU write. Two independent GEM
+processes also paint overlapping windows. It checks that
 masked truecolor layers reveal the underlying pixels, present while the
 owner holds the display lock, and are reclaimed on its release.
 
@@ -202,6 +209,9 @@ fixtures through libvdi.
 It also runs the headless fixture with no graphics shared library.
 The native QEMU regression repeats the suite with `SYSTEMFONT` configured
 and verifies the rendered glyph through the CDIS workstation test.
+The existing system-font, scalable-font and GDOS suites now link libvdi
+and draw into a private mapped surface. The scalable-font pixel goldens
+and cache lifetime assertions are exercised through the native interface.
 
 The pristine master Build had a pre-existing virt-m68k VFAT failure.
 FAT12 and FAT16 passed. The FAT32 probe reported

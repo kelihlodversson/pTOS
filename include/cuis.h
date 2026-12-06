@@ -69,7 +69,7 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_PEER_RAISE 78UL
 #define CUIS_ENDPOINT_BARRIER 95UL
 #define CUIS_STREAM_BATCH 96UL
-#define CUIS_WINDOW_SURFACE 98UL /* Own window or registered background, surface fd. */
+#define CUIS_WINDOW_SURFACE 98UL /* Own window, surface fd, and backing x/y offsets. */
 #define CUIS_SURFACE_DETACH 0xffffffffUL
 #define CUIS_ENDPOINT_FD 97UL /* Query or acquire the GEMDOS wait descriptor. */
 #define CUIS_POINTER_UPDATE 99UL /* Session, operation, optional form. */

@@ -16,6 +16,9 @@ extern "C" {
  * after the descriptor closes. The origin is in logical screen pixels. */
 int32_t vdi_surface_map(int fd, int16_t x, int16_t y, VDI_SURFACE **result);
 void vdi_surface_unmap(VDI_SURFACE *surface);
+/* Preserve the overlap when a viewport moves within a window. The
+ * displacement is the new backing's origin relative to the old one. */
+void vdi_surface_copy_overlap(VDI_SURFACE *dst, const VDI_SURFACE *src, int16_t dx, int16_t dy);
 
 /* Open a physical screen workstation (opcode 1, device 1) on this surface.
  * As with v_opnwk, control[6] receives zero on failure. Subsequent vdi()

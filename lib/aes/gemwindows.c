@@ -227,13 +227,20 @@ static BOOL prepare_window(struct gem_window *window, const GRECT *border, WM_FR
     }
     return TRUE;
 }
+static BOOL paint_frame(const struct gem_window *window, const WM_FRAME_STATE *state, AESGLOBAL *global)
+{
+    const struct window_backing *backing = &window->backing;
+    GRECT viewport = {window->current.g_x + backing->x, window->current.g_y + backing->y,
+                      backing->width, backing->height};
+    return aes_frame_paint_surface(window->native,state,window->control,window->control_selected,
+                                  global,backing->surface,&viewport);
+}
+
 static BOOL paint_window(struct gem_window *window, AESGLOBAL *global)
 {
     WM_FRAME_STATE state;
     if (!window->kind || !window->open || !window->backing.surface) return TRUE;
-    return prepare_window(window,&window->current,&state,global) &&
-        aes_frame_paint_surface(window->native,&state,window->control,window->control_selected,
-                                global,window->backing.surface);
+    return prepare_window(window,&window->current,&state,global) && paint_frame(window,&state,global);
 }
 
 static short local_wind_create(short kind, short x, short y, short w, short h, AESGLOBAL *global)
@@ -301,7 +308,17 @@ static BOOL configure_native(const struct gem_window *window, const GRECT *borde
 static BOOL bind_backing(const struct gem_window *window, const struct window_backing *backing)
 {
     return cuis_call6(CUIS_WINDOW_SURFACE,window->native,
-                      backing->surface ? (UQUAD)backing->fd : CUIS_SURFACE_DETACH,0,0,0,0) == E_OK;
+                      backing->surface ? (UQUAD)backing->fd : CUIS_SURFACE_DETACH,
+                      backing->x,backing->y,0,0) == E_OK;
+}
+
+static WORD backing_offset(LONG origin, LONG extent, LONG display, LONG span, LONG old)
+{
+    LONG first = max(0,-origin);
+    LONG end = min(extent,display-origin);
+    if (span >= extent || end <= first) return 0;
+    if (old <= first && old + span >= end && old + span <= extent) return old;
+    return max(0,min(extent-span,first-(span-display)/2));
 }
 
 static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visible,
@@ -309,18 +326,25 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
 {
     WM_FRAME_STATE state;
     struct window_backing replacement = {0};
+    struct window_backing *backing = &window->backing;
     AES_GRAPHICS_STATE *graphics = &aes_app_context(global)->graphics;
     if (border->g_w <= 0 || border->g_h <= 0 ||
         !mt_wind_calc(WC_WORK,0,border->g_x,border->g_y,border->g_w,border->g_h,NULL,NULL,NULL,NULL,NULL) ||
         (window->kind && !prepare_window(window,border,&state,global))) return FALSE;
-    if (visible && (!window->backing.surface || window->current.g_w != border->g_w ||
-                    window->current.g_h != border->g_h) &&
-        mt_graf_surface_handle(global)) {
-        LONG width = min((LONG)border->g_w+2, (LONG)graphics->metrics.width*2);
-        LONG height = min((LONG)border->g_h+2, (LONG)graphics->metrics.height*2);
-        if (width > 32767 || height > 32767 ||
-            aes_vdi_surface_create(width,height,CDIS_XRGB8888_LE,&replacement.fd,&replacement.surface) != E_OK)
-            return FALSE;
+    if (visible && mt_graf_surface_handle(global)) {
+        LONG width = min((LONG)border->g_w+2, min(32767,(LONG)graphics->metrics.width*2));
+        LONG height = min((LONG)border->g_h+2, min(32767,(LONG)graphics->metrics.height*2));
+        replacement.x = backing_offset(border->g_x,border->g_w+2,graphics->metrics.width,width,backing->x);
+        replacement.y = backing_offset(border->g_y,border->g_h+2,graphics->metrics.height,height,backing->y);
+        replacement.width = width;
+        replacement.height = height;
+        if (!backing->surface || width != backing->width || height != backing->height ||
+            replacement.x != backing->x || replacement.y != backing->y) {
+            if (aes_vdi_surface_create(width,height,CDIS_XRGB8888_LE,&replacement.fd,&replacement.surface) != E_OK)
+                return FALSE;
+            vdi_surface_copy_overlap(replacement.surface,backing->surface,
+                                     replacement.x-backing->x,replacement.y-backing->y);
+        }
     }
     if (!configure_native(window,border)) { discard_backing(&replacement); return FALSE; }
     if (replacement.surface) {
@@ -464,8 +488,7 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, U
     /* Acknowledge before painting. Focus/damage arriving during the draw
      * remains pending for the next pass instead of being cleared afterward. */
     result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,(uintptr_t)message,sizeof(short)*8);
-    if ((result >= 0 || result == EAGAIN) && !aes_frame_paint_surface(window->native,&state,window->control,
-            window->control_selected,global,window->backing.surface)) {
+    if ((result >= 0 || result == EAGAIN) && !paint_frame(window,&state,global)) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)window->current.g_x,
                         (QUAD)window->current.g_y,window->current.g_w+2,window->current.g_h+2,0);
         if (result != EAGAIN) result = EACCDN;
@@ -863,7 +886,8 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
         if (!visible_work(window, field == WF_FIRSTXYWH, &r, global) ||
-            !select_redraw(global,window->backing.surface,window->current.g_x,window->current.g_y,&r)) return 0;
+            !select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
+                           window->current.g_y+window->backing.y,&r)) return 0;
         break;
     case WF_HSLIDE: r.g_x = window->hslide; r.g_y = r.g_w = r.g_h = 0; break;
     case WF_VSLIDE: r.g_x = window->vslide; r.g_y = r.g_w = r.g_h = 0; break;

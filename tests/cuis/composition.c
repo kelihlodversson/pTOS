@@ -107,6 +107,11 @@ static int composition_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 1, 4, 3) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[12] == 419 && test_scanout[14] == 300);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 4, 0, 0) == EINVAL);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 1, 0, 0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[14] == 120 && test_scanout[15] == 300);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 0, 0, 0) == E_OK);
 
     /* Changes on consecutive ticks must still allow the scan to reach the
      * bottom strip, then repaint the earlier rows of the final scene. */

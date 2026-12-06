@@ -106,8 +106,11 @@ and row padding are preserved.
 CUIS window composition
 -----------------------
 
-CUIS_WINDOW_SURFACE(window, fd) binds an existing CDIS image to a window
-belonging to the caller's session. CUIS_REGION_BACKGROUND addresses that
+CUIS_WINDOW_SURFACE(window, fd, x, y) binds an existing CDIS image to a window
+belonging to the caller's session. The nonnegative offsets place the image
+within that window so a viewport can cover the visible parts of a larger
+window. Overlays, the menu band and the desktop background use zero offsets.
+CUIS_REGION_BACKGROUND addresses that
 session's registered desktop background. CUIS_SURFACE_DETACH releases a
 binding. A successful bind takes a file-description reference. The caller
 may close the fd and continue drawing through an existing shared mapping.

@@ -571,13 +571,13 @@ WORD aes_objc_draw_surface(OBJECT *tree, WORD start, const GRECT *clip, AESGLOBA
                    FALSE,0,0,NULL,0,NULL,NULL,target);
 }
 
-WORD aes_objc_draw_window(OBJECT *tree, const GRECT *border, AESGLOBAL *global,
+WORD aes_objc_draw_window(OBJECT *tree, const GRECT *viewport, AESGLOBAL *global,
                           VDI_SURFACE *target)
 {
-    LONG token = aes_paint_begin(global,target,border->g_x,border->g_y);
+    LONG token = aes_paint_begin(global,target,viewport->g_x,viewport->g_y);
     WORD result;
     if (token < 0) return 0;
-    result = render(tree,ROOT,8,border->g_x,border->g_y,border->g_w+2,border->g_h+2,
+    result = render(tree,ROOT,8,viewport->g_x,viewport->g_y,viewport->g_w,viewport->g_h,
                     global,FALSE,0,0,NULL,0,NULL,NULL,NULL);
     return aes_paint_end(global,token) ? result : 0;
 }

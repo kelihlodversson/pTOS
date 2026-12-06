@@ -105,6 +105,14 @@ def run(work):
             for key in ("a", "ret"):
                 command(qemu, "send-key", keys=[{"type": "qcode", "data": key}])
                 time.sleep(0.25)
+            while True:
+                log = serial.read_bytes()
+                if b"scene setup failed" in log or qemu.poll() is not None:
+                    raise RuntimeError(log.decode(errors="replace"))
+                if b"CDIS independent GEM windows ready" in log:
+                    if sample(qemu, work / "scanout.ppm")[1:] == ("ff0000", "ff0000", "0000ff", "0000ff"):
+                        break
+                time.sleep(0.05)
             while b"CDIS mapped scene ready" not in serial.read_bytes():
                 if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
                     raise RuntimeError(serial.read_text(errors="replace"))
@@ -136,6 +144,7 @@ def run(work):
     assert b"AES CDIS nested window redraws: PASS" in serial.read_bytes()
     assert b"CDIS routed pointer callbacks: PASS" in serial.read_bytes()
     assert b"CDIS VDI workstation input: PASS" in serial.read_bytes()
+    assert b"CDIS independent GEM windows: PASS" in serial.read_bytes()
     if direct_write_elapsed is not None:
         print(f"CDIS direct write to QMP sample: {1000 * direct_write_elapsed:.0f} ms")
     print("CDIS scanout, mapped AES windows, masked and inverted overlays, console leases: PASS")
