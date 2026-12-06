@@ -146,7 +146,10 @@ a monospaced system face for VDI with `SYSTEMFONT=NAME.TTF`. Its glyphs
 keep the 8×8 and 8×16 cell geometry, with ROM bitmap fallback for glyphs
 missing in the configured font. FreeType is linked as `libft2.so`, with an
 ABI-matched `libft2f.so` for m68k fastcall. The library names fit the
-loader's 8.3 dependency rule.
+loader's 8.3 dependency rule. Builds with libvdi stage `LIBFT2.SO` in
+`GEMSYS/LIB/<arch>` alongside `LIBVDI.SO`. The m68k build also stages
+`LIBFT2F.SO` alongside `LIBVDIF.SO`. In a configured build, the standalone
+FreeType targets are `obj/libvdi/libft2.so` and `obj/libvdi/libft2f.so`.
 
 The x32 scene regression paints its background and two overlapping
 same-process windows through ordinary `vdi()` dispatch. It checks the
@@ -191,6 +194,8 @@ the retired entry points, workstation and blitters and for FreeType.
 With CDIS enabled it runs the native OrthoTOS VDI, GDOS and Line-A
 fixtures through libvdi.
 It also runs the headless fixture with no graphics shared library.
+The native QEMU regression repeats the suite with `SYSTEMFONT` configured
+and verifies the rendered glyph through the CDIS workstation test.
 
 The pristine master Build had a pre-existing virt-m68k VFAT failure.
 FAT12 and FAT16 passed. The FAT32 probe reported

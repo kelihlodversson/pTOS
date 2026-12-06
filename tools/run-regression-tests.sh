@@ -263,7 +263,7 @@ p.write_bytes(("\r\n".join("#Z " + kind + " C:\\" + sys.argv[2] + "@" if line.st
                           for line in lines) + "\r\n").encode("ascii"))
 PY
     fi
-    # scalable fonts for the built-in GDOS (gdos_answer), when the host
+    # scalable fonts for userspace GDOS, when the host
     # has them: the default set of the release images (DejaVu Sans, Serif
     # and Sans Mono, regular and bold: the names tools/fetch-fonts.sh
     # gives them), OpenType with CFF outlines (Inter, and its italic, whose
@@ -342,6 +342,9 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         fi
         if [ -n "${QEMU_DATA_DIR:-}" ]; then
             set -- "$@" -L "$QEMU_DATA_DIR"
+        fi
+        if [ "$label" = sysfont ]; then
+            set -- "$@" -device virtio-gpu-device
         fi
         # a host directory over virtio-9p as well (Q:), for the suites
         # that test the pluggable file system (xfs_seek)
@@ -423,7 +426,11 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
             die "cannot create regression disk" "disk creation failed"
         fi
         rm -f "$work/mon.sock"
-        qemu-system-x86_64 -machine pc -m 256 -cpu qemu64,+pdpe1gb \
+        set -- qemu-system-x86_64 -machine pc -m 256 -cpu qemu64,+pdpe1gb
+        if [ -n "${QEMU_DATA_DIR:-}" ]; then
+            set -- "$@" -L "$QEMU_DATA_DIR"
+        fi
+        "$@" \
             -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE:-$firmware/OVMF_CODE_4M.fd}" \
             -drive if=pflash,format=raw,file="$work/vars-$label.fd" \
             -drive format=raw,file="$disk_image" \
@@ -687,9 +694,10 @@ if [ "$machine" = pc-x86_64 ] && [ "$autorun" = true ] &&
     stop_vm
 fi
 
-# Boot the suite with a configured system font. The native VDI probe checks
-# its raster against the ROM font while the suite also verifies startup.
+# Boot the suite with a configured system font. The CDIS test launches the
+# native VDI probe to compare the resulting glyph raster against the ROM font.
 if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_log" && [ -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf ] \
+   && grep -q '^#define CONF_WITH_CDIS_SURFACES 1$' "$top/obj/autoconf.h" \
    && [ -f "$top/test-dir/VDITEST.TOS" ]; then
     system_font=DJVUMONO.TTF
     start_vm sysfont
