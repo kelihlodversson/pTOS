@@ -219,6 +219,45 @@ static void common_cohort(void)
     puts("Shared-VM cohort: inherited+late heap/file/PROT_NONE, creator-first exit, lazy fault and COW: PASS");
 }
 
+static void map_scoped_lifetime(void)
+{
+    ASPACE backend = {0};
+    KASPACE *space = kaspace_adopt(&backend);
+    PD creator = {0}, peer = {0}, descendant = {0};
+    KPROC *source;
+    KASPACE_RESERVATION_INFO info;
+    LONG scoped, ordinary;
+
+    CHECK(space && kproc_create(&creator) && kproc_test_share_active(&creator, space));
+    source = kproc_find(&creator);
+    join(&peer, source, space, FALSE);
+    scoped = kproc_mmap(&creator, 0, USER_PAGE_SIZE, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_SCOPED, 0, 0);
+    ordinary = kproc_mmap(&creator, 0, USER_PAGE_SIZE, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
+    CHECK(scoped > 0 && ordinary > 0 && file.references == 1);
+    CHECK(kaspace_mmap_demand_page(space, scoped, ASPACE_PROT_WRITE) == 1);
+    CHECK(kaspace_mmap_demand_page(space, ordinary, ASPACE_PROT_WRITE) == 1);
+    CHECK(kproc_mprot(&peer, scoped, USER_PAGE_SIZE, PROT_READ) == EACCDN);
+
+    join(&descendant, source, space, FALSE);
+    dispose(&creator);
+    CHECK(reservations(space) == 2 && backend.pages == 2 && file.references == 1);
+    CHECK(kproc_mprot(&descendant, scoped, USER_PAGE_SIZE, PROT_READ) == E_OK);
+    dispose(&descendant);
+    CHECK(reservations(space) == 1 && backend.pages == 1 && !file.references);
+    CHECK(!kaspace_reservation_info(space, scoped, USER_PAGE_SIZE, &info));
+    CHECK(!aspace_translate(&backend, scoped, NULL, NULL));
+    CHECK(aspace_translate(&backend, ordinary, NULL, NULL));
+    CHECK(kproc_munmap(&peer, ordinary, USER_PAGE_SIZE) == E_OK);
+
+    dispose(&peer);
+    CHECK(!reservations(space) && !backend.pages && !backend.destroyed);
+    kaspace_put(space);
+    CHECK(backend.destroyed && allocations == frees);
+    puts("MAP_SCOPED: existing peer excluded, descendant retains, final owner releases only scoped mapping: PASS");
+}
+
 static void scoped_peer(void)
 {
     ASPACE backend={0};
@@ -505,7 +544,7 @@ BOOL aspace_protect_private(ASPACE *as,VADDR address,VADDR bytes,UWORD protectio
 
 int main(void)
 {
-    original_control();common_cohort();scoped_peer();deferred_exact_hold();
+    original_control();common_cohort();map_scoped_lifetime();scoped_peer();deferred_exact_hold();
     attachment_r2_reentry();deferred_stack_hold();
     foreign_backend_leaf();
     pending_predecessor(FALSE,FALSE);pending_predecessor(TRUE,FALSE);pending_predecessor(TRUE,TRUE);
