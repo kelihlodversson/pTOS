@@ -14,6 +14,7 @@
 
 #include "emutos.h"
 #include "biosmem.h"
+#if !ARCH_M68K
 #include "../vdi/vdi_defs.h"    /* FIXME */
 
 /*
@@ -24,6 +25,7 @@
  * of memory.
  */
 Vwk phys_work;
+#endif
 
 /* Disk buffer pointed by dskbufp
  *

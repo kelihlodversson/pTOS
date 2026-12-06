@@ -1638,9 +1638,11 @@ ORTHOTOS_LIBDIR = obj/ldso/runtime/GEMSYS/LIB/M68K
 ifeq ($(ORTHOTOS_FASTCALL),ON)
 ORTHOTOS_CMPT_FILE = LIBCMPTF.SO
 ORTHOTOS_LIBC_FILE = LIBCF.SO
+ORTHOTOS_VDI_FILE = LIBVDIF.SO
 else ifeq ($(ORTHOTOS_FASTCALL),OFF)
 ORTHOTOS_CMPT_FILE = LIBCMPT.SO
 ORTHOTOS_LIBC_FILE = LIBC.SO
+ORTHOTOS_VDI_FILE = LIBVDI.SO
 else
 $(error ORTHOTOS_FASTCALL must be ON or OFF)
 endif
@@ -1686,7 +1688,12 @@ $(ORTHOTOS_IMAGE): obj/ldso/ld.so lib/gemlib/mt_gem.h $(ORTHOTOS_LIBC) $(ORTHOTO
 	+cmake --build obj/orthotos-build --target orthotos
 
 .PHONY: orthotos-boot-files orthotos-boot-test
-orthotos-boot-test: orthotos-boot-files
+orthotos-boot-test: orthotos-boot-files $(if $(CONF_WITH_CDIS_SURFACES),$(ORTHOTOS_LIBDIR)/$(ORTHOTOS_VDI_FILE))
+	$(CROSS_COMPILE)nm --defined-only virt-m68k.elf > obj/orthotos-kernel.sym
+	! grep -E ' (GSX_ENTRY|vditrap|phys_work|vdi_v[[:alnum:]_]*|normal_blit|bit_blt)$$' obj/orthotos-kernel.sym
+ifdef CONF_WITH_CDIS_SURFACES
+	$(ORTHOTOS_SOURCE)/tests/orthotos/boot.sh "$(CURDIR)" $(ORTHOTOS_IMAGE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_LIBC_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_VDI_FILE)
+endif
 	$(ORTHOTOS_SOURCE)/tests/orthotos/boot.sh "$(CURDIR)" $(ORTHOTOS_IMAGE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_LIBC_FILE)
 
 orthotos-boot-files: $(ORTHOTOS_IMAGE) $(ORTHOTOS_INI) $(ORTHOTOS_LIBS)

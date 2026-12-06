@@ -377,7 +377,9 @@ static BOOL sfont_id_used(const VDI_SFONT *fonts, WORD count, WORD id)
 
 /* the fonts in CONF_VDI_FONT_DIR, sorted by name, with their ids */
 
+#if !ARCH_M68K
 static BOOL sfont_stale;            /* a workstation unloaded its fonts since the last scan */
+#endif
 
 /*
  * Scan the font directory.  With add, the fonts found already stay as
@@ -441,7 +443,9 @@ static void sfont_scan(BOOL add)
     }
     vdi_sfonts = fonts;
     vdi_sfont_count = count;
+#if !ARCH_M68K
     sfont_stale = FALSE;
+#endif
 }
 
 
@@ -560,6 +564,7 @@ static void sfont_system(void)
     }
 }
 
+#if !ARCH_M68K
 void vdi_sfont_unloaded(void)
 {
     sfont_stale = TRUE;
@@ -579,6 +584,7 @@ void vdi_sfont_rescan(void)
         return;
     KINFO(("GDOS: %d scalable fonts in %s now\n", vdi_sfont_count, sfont_dir));
 }
+#endif
 
 
 /*

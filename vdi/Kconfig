@@ -25,12 +25,13 @@ config CONF_WITH_X32_VDI
 
 config CONF_WITH_VDI_BACKEND_PLANAR
 	bool "Planar (indexed bitplane) VDI backend"
+	depends on !ARCH_M68K
 	default y if !MACHINE_RPI
 	default n
 	help
 	  Build the planar (interleaved-bitplane) VDI backend -- the classic
-	  Atari screen layout, and the only renderer needed for any indexed
-	  planar screen (all Atari-family machines, virt-arm, virt-m68k).
+	  Atari screen layout, and the renderer for indexed planar screens
+	  on targets that still provide kernel VDI, such as virt-arm.
 
 	  Disabling it while the truecolor backend is enabled removes the
 	  runtime dispatcher (see vdi/build.mk), which is what a machine whose
@@ -39,7 +40,8 @@ config CONF_WITH_VDI_BACKEND_PLANAR
 
 config CONF_WITH_VDI_BACKEND_TRUECOLOR
 	bool "Packed truecolor VDI backend" if !MACHINE_RPI
-	default y if MACHINE_RPI || MACHINE_VIRT_ARM || MACHINE_VIRT_M68K || MACHINE_PC_X86_64
+	depends on !ARCH_M68K
+	default y if MACHINE_RPI || MACHINE_VIRT_ARM || MACHINE_PC_X86_64
 	default n
 	help
 	  Build the packed-truecolor VDI backend (vdi_backend_truecolor.o),
@@ -55,7 +57,7 @@ config CONF_WITH_VDI_BACKEND_TRUECOLOR
 config CONF_WITH_VDI_BACKEND_TRUECOLOR32
 	bool "Packed 32bpp XRGB8888 truecolor VDI backend"
 	depends on CONF_WITH_VDI_BACKEND_TRUECOLOR && CONF_WITH_VDI_BACKEND_DISPATCH
-	default y if MACHINE_VIRT_ARM || MACHINE_VIRT_M68K || MACHINE_PC_X86_64
+	default y if MACHINE_VIRT_ARM || MACHINE_PC_X86_64
 	help
 	  Build the XRGB8888 (32bpp) variant of the packed-truecolor VDI
 	  backend (vdi_backend_truecolor32.o), sharing its drawing code with
@@ -94,11 +96,13 @@ config CONF_VDI_SPARSE_TABLE
 
 config CONF_WITH_VDI_EXTENSIONS
 	bool "VDI extension functions"
+	depends on !ARCH_M68K
 	default n if TARGET_192 || TARGET_CART
 	default y
 
 config CONF_WITH_GDOS
 	bool "GDOS-aware text output"
+	depends on !ARCH_M68K
 	default y
 	help
 	  Generate code within vst_load_fonts() and vst_unload_fonts() to
@@ -114,12 +118,14 @@ config CONF_WITH_VDI_16BIT
 
 config CONF_WITH_VDI_TEXT_SPEEDUP
 	bool "VDI text output speedup"
+	depends on !ARCH_M68K
 	default y
 	help
 	  Improve some VDI text output cases for legibility/performance.
 
 config CONF_WITH_VDI_TEXT_EFFECTS_SPEEDUP
 	bool "VDI text effects speedup"
+	depends on !ARCH_M68K
 	default n if TARGET_192
 	default y
 	help
@@ -131,13 +137,14 @@ config CONF_WITH_VDI_TEXT_EFFECTS_SPEEDUP
 
 config CONF_WITH_VDI_SCALABLE_FONTS
 	bool "Scalable fonts (FreeType)"
-	select CONF_WITH_GDOS
+	select CONF_WITH_GDOS if !ARCH_M68K
 	default y if TARGET_RPI_KERNEL || TARGET_VIRT_ARM_KERNEL
 	default y if TARGET_VIRT_M68K_KERNEL || TARGET_PC_X86_64_EFI
 	default n
 	help
 	  Link the FreeType library (the lib/freetype submodule) into the
-	  VDI, to give it TrueType and OpenType fonts at any size (#573).
+	  kernel for TrueType and OpenType fonts (#573). On m68k the kernel
+	  uses this only for boot-time system font setup.
 	  FreeType is used under its GPL option ("version 2, any later
 	  version can be used also"), the same terms as pTOS's own.
 
@@ -164,7 +171,7 @@ config CONF_VDI_FONT_MEMORY
 
 config CONF_VDI_FONT_CACHE
 	int "Memory for rendered sizes of the scalable fonts, in KB"
-	depends on CONF_WITH_VDI_SCALABLE_FONTS
+	depends on CONF_WITH_VDI_SCALABLE_FONTS && !ARCH_M68K
 	range 64 16384
 	default 1024
 	help
@@ -190,7 +197,7 @@ config CONF_VDI_FONT_DIR
 
 config CONF_VDI_FONT_RESCAN
 	bool "Look for new scalable fonts after vst_unload_fonts()"
-	depends on CONF_WITH_VDI_SCALABLE_FONTS
+	depends on CONF_WITH_VDI_SCALABLE_FONTS && !ARCH_M68K
 	default y
 	help
 	  The font directory is scanned once, after the AUTO folder has run.
@@ -226,6 +233,7 @@ config CONF_VDI_SYSTEM_FONT
 
 config CONF_WITH_VDI_VERTLINE
 	bool "VDI vertical line drawing speedup"
+	depends on !ARCH_M68K
 	default n if TARGET_192
 	default y
 	help
@@ -250,7 +258,7 @@ config CONF_RASPI_MOUSE_CURSOR
 config CONF_WITH_CDIS_SURFACES
     bool "CDIS shared truecolor surfaces"
     depends on CONF_WITH_MMAP && CONF_WITH_PROCESS_FILES
-    default y if CONF_WITH_VDI_BACKEND_TRUECOLOR
+    default y if CONF_WITH_VDI_BACKEND_TRUECOLOR || MACHINE_VIRT_M68K
     select CONF_WITH_RAMFS
     help
       Provide anonymous, fixed-size display surfaces backed by the shared

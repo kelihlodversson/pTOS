@@ -2,6 +2,9 @@
 # vdi/build.mk - objects making up the VDI
 #
 
+# Native m68k dispatches GEM VDI and Line-A in OrthoTOS. Other machines
+# still provide the legacy workstation and scanout paths during the cutover.
+ifndef ARCH_M68K
 obj-y += vdi_entry.o vdi_bezier.o vdi_col.o vdi_control.o vdi_esc.o \
 	 vdi_fill.o vdi_gdp.o vdi_input.o vdi_line.o vdi_main.o \
 	 vdi_marker.o vdi_misc.o vdi_mouse.o vdi_raster.o vdi_text.o \
@@ -19,15 +22,11 @@ obj-$(CONF_WITH_VDI_BACKEND_TRUECOLOR32) += vdi_backend_truecolor32.o
 obj-$(MACHINE_RPI) += raspi_mouse.o
 
 obj-y += vdi_tblit.o
+obj-$(CONF_WITH_VDI_SCALABLE_FONTS) += vdi_speedo.o
+endif
 
-# The hand written blitter code is only valid on a real 68000 family CPU.
-obj-$(ARCH_M68K_CLASSIC) += vdi_blit.o
-
-# pTOS's system layer for FreeType, built by vdi/freetype/freetype.mk.
-obj-$(CONF_WITH_VDI_SCALABLE_FONTS) += vdi_ftsystem.o
-
-# The built-in GDOS layer that lists the scalable fonts.
-obj-$(CONF_WITH_VDI_SCALABLE_FONTS) += vdi_gdos.o vdi_sfont.o vdi_speedo.o
+# Preserve boot-time system font setup independently of workstation support.
+obj-$(CONF_WITH_VDI_SCALABLE_FONTS) += vdi_ftsystem.o vdi_gdos.o vdi_sfont.o
 
 # This one must be the last VDI object.
 obj-y += endvdi.o

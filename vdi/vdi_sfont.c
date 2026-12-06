@@ -60,6 +60,51 @@
 
 #define SF_CHARS        256
 #define SF_MIN_PIXELS   4
+#define SF_ATARI        (-1)        /* the page of the Atari character set */
+
+/* The face last opened, shared by boot-time font setup and legacy GDOS. */
+static FT_Face sf_face;
+static WORD sf_face_index;
+
+/* the glyph of a character of the page being rendered */
+static FT_UInt sf_glyph(UWORD ch, WORD page)
+{
+    if (page != SF_ATARI)
+        return FT_Get_Char_Index(sf_face, ((FT_ULong)page << 8) | ch);
+
+    return atari_unicode[ch] ? FT_Get_Char_Index(sf_face, atari_unicode[ch]) : 0;
+}
+
+/* the face of a font, opened unless it is the one already open */
+static BOOL sf_open(WORD index)
+{
+    if (sf_face && sf_face_index == index)
+        return TRUE;
+
+    if (sf_face)
+    {
+        FT_Done_Face(sf_face);
+        sf_face = NULL;
+    }
+    if (FT_New_Face(vdi_ft_library, vdi_sfont_path(index), vdi_sfont_face(index), &sf_face))
+    {
+        sf_face = NULL;
+        return FALSE;
+    }
+    FT_Select_Charmap(sf_face, FT_ENCODING_UNICODE);
+    sf_face_index = index;
+
+    return TRUE;
+}
+
+/*
+ * The glyphs come from the outlines, never from bitmaps embedded in the
+ * font: those can be in grey levels, which FT_LOAD_TARGET_MONO does not
+ * make monochrome
+ */
+#define SF_LOAD     (FT_LOAD_TARGET_MONO | FT_LOAD_NO_BITMAP)
+
+#if !ARCH_M68K
 #define SF_MAX_PIXELS   400
 #define SF_MAX_WIDTH    0x7ff0L     /* the text path's source x is a WORD */
 #define SF_MAX_HALF     0x7ff0L     /* and so is the scratch buffer's SCRPT2 */
@@ -91,16 +136,10 @@ typedef struct sf_size
     /* the form follows, then the scratch buffer, then the overhang form */
 } SF_SIZE;
 
-#define SF_ATARI        (-1)        /* the page of the Atari character set */
-
 static SF_SIZE *sf_sizes;
 static ULONG sf_bytes;              /* in all the sizes kept */
 static ULONG sf_clock;
 
-/* the face last used, and its font: meaningful while sf_face is set
- * (nothing initialised here, so that the image has no DATA segment) */
-static FT_Face sf_face;
-static WORD sf_face_index;
 static WORD sf_page;                /* the page being rendered */
 
 WORD vdi_sfont_find(WORD font_id)
@@ -224,44 +263,6 @@ typedef struct
     BOOL drawable;
 } SF_LAYOUT;
 
-/* the glyph of a character of the page being rendered */
-static FT_UInt sf_glyph(UWORD ch)
-{
-    if (sf_page != SF_ATARI)
-        return FT_Get_Char_Index(sf_face, ((FT_ULong)sf_page << 8) | ch);
-
-    return atari_unicode[ch] ? FT_Get_Char_Index(sf_face, atari_unicode[ch]) : 0;
-}
-
-/* the face of a font, opened unless it is the one already open */
-static BOOL sf_open(WORD index)
-{
-    if (sf_face && sf_face_index == index)
-        return TRUE;
-
-    if (sf_face)
-    {
-        FT_Done_Face(sf_face);
-        sf_face = NULL;
-    }
-    if (FT_New_Face(vdi_ft_library, vdi_sfont_path(index), vdi_sfont_face(index), &sf_face))
-    {
-        sf_face = NULL;
-        return FALSE;
-    }
-    FT_Select_Charmap(sf_face, FT_ENCODING_UNICODE);
-    sf_face_index = index;
-
-    return TRUE;
-}
-
-/*
- * The glyphs come from the outlines, never from bitmaps embedded in the
- * font: those can be in grey levels, which FT_LOAD_TARGET_MONO does not
- * make monochrome
- */
-#define SF_LOAD     (FT_LOAD_TARGET_MONO | FT_LOAD_NO_BITMAP)
-
 /* the top of the cell at the face's current size: its ascender, less one */
 static WORD sf_top(void)
 {
@@ -374,7 +375,7 @@ static BOOL sf_layout(SF_LAYOUT *l, WORD pixels, WORD want)
     {
         l->off[ch] = (UWORD)(x <= SF_MAX_WIDTH ? x : SF_MAX_WIDTH);
         adv = 0;
-        err = FT_Load_Glyph(sf_face, sf_glyph(ch), SF_LOAD);
+        err = FT_Load_Glyph(sf_face, sf_glyph(ch, sf_page), SF_LOAD);
         if (err == FT_Err_Out_Of_Memory)
             return FALSE;
         if (!err)                       /* a broken glyph: no width */
@@ -592,7 +593,7 @@ static long sf_build(void *arg)
         FT_Error err;
 
         s->over_off[2 * ch] = s->over_off[2 * ch + 1] = (UWORD)ox;
-        err = FT_Load_Glyph(sf_face, sf_glyph(ch), FT_LOAD_RENDER | SF_LOAD);
+        err = FT_Load_Glyph(sf_face, sf_glyph(ch, sf_page), FT_LOAD_RENDER | SF_LOAD);
         if (err == FT_Err_Out_Of_Memory)
         {
             vdi_ft_free(s);             /* not a size with holes in it */
@@ -1125,6 +1126,8 @@ BOOL vdi_sfont_overhang(const Fonthead *font, const UWORD **off, const UBYTE **f
 }
 
 
+#endif /* !ARCH_M68K */
+
 /*
  * A system font from a scalable one (#600)
  *
@@ -1174,7 +1177,6 @@ static long sf_system_build(void *arg)
 
     if (!sf_open(sys->index) || !cell || height != top + bottom + 1)
         return -1;
-    sf_page = SF_ATARI;
 
     /*
      * The biggest size whose ascender is within the rows above the baseline
@@ -1228,7 +1230,7 @@ static long sf_system_build(void *arg)
 
     for (ch = 0; ch < SF_CHARS; ch++)
     {
-        FT_UInt glyph = sf_glyph(ch);
+        FT_UInt glyph = sf_glyph(ch, SF_ATARI);
         FT_Bitmap *bm;
         LONG left = (LONG)ch * cell;
 

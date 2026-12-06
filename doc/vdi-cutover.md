@@ -23,8 +23,13 @@ interpreter. The older typed static client still requires the separate
 class 0x100 service during migration. The raw x32 GEM dispatch and the
 m68k supervisor VDI entry are retired. Native m68k TRAP #2 still routes
 CDIS and process-local compatibility handlers, and Line-A still uses
-generic exception delivery. The ARM legacy VDI entry remains a ParaTOS
-dependency.
+generic exception delivery. The m68k kernel no longer links VDI
+workstation, primitive, blitter, mouse or timer code. The BIOS timer
+and vector input delivery still use their original interfaces. The
+boot-time scalable system-font setup still links the FreeType port,
+catalog scan and fixed-cell font builder on m68k. It has no VDI
+workstation lookup or scalable font cache. The ARM legacy VDI entry
+remains a ParaTOS dependency.
 
 ## Rendering inventory
 
@@ -175,6 +180,11 @@ processes, window replacement and process-fault cleanup, unobscured and
 occluded redraws, modal surfaces and console takeover. Verify direct CPU
 writes and idle clean surfaces separately. Record rendering and composition
 timings per architecture with emulator and hardware results identified.
+
+`make orthotos-boot-test` checks the virt-m68k kernel symbol table for
+the retired entry points, workstation and blitters. With CDIS enabled
+it runs the native OrthoTOS VDI and Line-A fixtures through libvdi.
+It also runs the headless fixture with no graphics shared library.
 
 The pristine master Build had a pre-existing virt-m68k VFAT failure.
 FAT12 and FAT16 passed. The FAT32 probe reported
