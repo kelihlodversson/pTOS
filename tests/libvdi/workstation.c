@@ -216,6 +216,47 @@ static int rounded_boxes(VDIPB *pb, short *in, short *pts)
     return 0;
 }
 
+static int bitmap_rotations(VDIPB *pb, short *in, short *pts,
+                            const unsigned char *pixels, unsigned long stride)
+{
+    static const short angles[] = {900, 1800, -900, 3599};
+    static const short extent[][8] = {
+        {16, 0, 16, 8, 0, 8, 0, 0},
+        {8, 16, 0, 16, 0, 0, 8, 0},
+        {0, 8, 0, 0, 16, 0, 16, 8},
+        {0, 0, 8, 0, 8, 16, 0, 16}
+    };
+    short *control = pb->control;
+    int turn, row, col;
+
+    control[0] = 236; control[3] = 1; in[0] = 1; vdi(pb);
+    for (turn = 0; turn < 4; turn++) {
+        control[0] = 13; control[3] = 1; in[0] = angles[turn]; vdi(pb);
+        VDI_CHECK(control[4] == 1 && pb->intout[0] == 900 * (turn + 1));
+        control[0] = 38; control[3] = 0; vdi(pb);
+        VDI_CHECK(control[4] == 6 && pb->intout[2] == 900 * (turn + 1));
+        control[0] = 116; control[1] = 0; control[3] = 1; in[0] = 'A'; vdi(pb);
+        VDI_CHECK(control[2] == 4 && !__builtin_memcmp(pb->ptsout, extent[turn], sizeof(extent[turn])));
+        control[0] = 8; control[1] = 1;
+        pts[0] = turn < 2 ? 60 : turn == 2 ? 46 : 32;
+        pts[1] = turn == 0 ? 10 : turn < 3 ? 2 : 13;
+        vdi(pb);
+        for (row = 0; row < 16; row++) {
+            for (col = 0; col < 8; col++) {
+                int x, y;
+                switch (turn) {
+                case 0: x = 47 + row; y = 10 - col; break;
+                case 1: x = 60 - col; y = 15 - row; break;
+                case 2: x = 59 - row; y = 2 + col; break;
+                default: x = 32 + col; y = row; break;
+                }
+                VDI_CHECK(pixels[y * stride + x * 4] == pixels[row * stride + (16 + col) * 4]);
+            }
+        }
+    }
+    return 0;
+}
+
 static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
 {
     MFDB image = {0};
@@ -260,6 +301,7 @@ static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
     VDI_CHECK(c[4] == 1 && pb->intout[0] == 0);
     c[0] = 117; c[3] = 1; in[0] = 'A' - ' '; vdi(pb);
     VDI_CHECK(c[4] == 1 && pb->intout[0] == 'A' - ' ' && pb->ptsout[0] == 8);
+    VDI_CHECK(!bitmap_rotations(pb, in, pts, pixels, stride));
     c[0] = 101; c[5] = 1; vdi(pb);
     c[6] = parent;
     c[5] = 0;

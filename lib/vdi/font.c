@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "raster.h"
 #include "vdi_font_scale.h"
+#include "vdi_text_geometry.h"
 #include "vdi_charmap.h"
 #include "portab.h"
 #include "fonthdr.h"
@@ -96,22 +97,34 @@ static int next_glyph(const struct screen *w, const short *chars, short count, s
 
 void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int count)
 {
+    static const signed char horizontal[] = {1, 0, -1, 0};
+    static const signed char vertical[] = {0, -1, 0, 1};
     const Fonthead *font = w->font;
     const unsigned int cell = font->max_cell_width;
+    const unsigned int turn = (w->text_angle / 900) & 3;
+    const int dx = horizontal[turn], dy = vertical[turn];
     uint32_t colour = vdi_raster_pen(w, w->text_pen);
     int index, row, col;
     int baseline = top(w, font->top);
+    int align, ascent, left, right, upper, lower;
     short position = 0;
 
     if (count < 1) return;
-    x -= text_left(w, advance(w, glyph_count(w, chars, count) * cell));
-    y -= text_top(w);
+    align = text_left(w, advance(w, glyph_count(w, chars, count) * cell));
+    ascent = text_top(w);
+    x -= dx * align - dy * ascent;
+    y -= dy * align + dx * ascent;
+    /* Transform the clip once into the glyph space of the whole run. */
+    left = dx * (w->clip[dx < 0 ? 2 : 0] - x) + dy * (w->clip[dy < 0 ? 3 : 1] - y);
+    right = dx * (w->clip[dx < 0 ? 0 : 2] - x) + dy * (w->clip[dy < 0 ? 1 : 3] - y);
+    upper = -dy * (w->clip[dy > 0 ? 2 : 0] - x) + dx * (w->clip[dx < 0 ? 3 : 1] - y);
+    lower = -dy * (w->clip[dy > 0 ? 0 : 2] - x) + dx * (w->clip[dx < 0 ? 1 : 3] - y);
 
     for (index = 0; position < count; index++) {
         unsigned int ch = next_glyph(w, chars, count, &position), first;
         int cell_x = index * cell;
-        if (x + advance(w, cell_x) > w->clip[2]) break;
-        if (x + advance(w, cell_x + cell) <= w->clip[0]) continue;
+        if (advance(w, cell_x) > right) break;
+        if (advance(w, cell_x + cell) <= left) continue;
         if (ch < font->first_ade || ch > font->last_ade) ch = '?';
         first = font->off_table[ch - font->first_ade];
         for (row = 0; row < font->form_height; row++) {
@@ -119,8 +132,8 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int cou
             int first_y = advance(w, row);
             int last_y = advance(w, row + 1);
             int previous = 0;
-            if (y + last_y <= w->clip[1]) continue;
-            if (y + first_y > w->clip[3]) break;
+            if (last_y <= upper) continue;
+            if (first_y > lower) break;
             for (col = 0; (unsigned int)col < cell; col++) {
                 unsigned int bit = first + col;
                 int set = (data[bit / 8] >> (7 - (bit & 7))) & 1;
@@ -135,7 +148,8 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int cou
                     for (ox = first_x; ox < last_x; ox++) {
                         int visible = !(w->text_effects & LIGHT) ||
                                       (font->lighten & (0x8000U >> ((ox + oy) & 15)));
-                        vdi_raster_plot(w, x + ox, y + oy, colour,
+                        vdi_raster_plot(w, x + dx * ox - dy * oy,
+                                        y + dy * ox + dx * oy, colour,
                                         (ink || underline) && visible);
                     }
                 }
@@ -184,6 +198,12 @@ void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
         if (p && pb->ptsin && c[1] == 1)
             select_font(w, pb->ptsin[1], 0, pb);
         break;
+    case 13: /* vst_rotation */
+        if (out && in && c[3] == 1) {
+            out[0] = w->text_angle = vdi_text_angle(in[0]);
+            c[4] = 1;
+        }
+        break;
     case 21: /* vst_font */
         if (out && in && c[3] == 1) {
             out[0] = font->font_id;
@@ -192,7 +212,7 @@ void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
         break;
     case 38: /* vqt_attributes */
         if (out && p) {
-            out[0] = font->font_id; out[1] = w->text_pen; out[2] = 0;
+            out[0] = font->font_id; out[1] = w->text_pen; out[2] = w->text_angle;
             out[3] = w->text_horizontal; out[4] = w->text_vertical; out[5] = w->mode;
             metrics(w, p);
             c[4] = 6; c[2] = 2;
@@ -219,8 +239,7 @@ void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
             width = advance(w, glyph_count(w, in, c[3]) * (unsigned int)font->max_cell_width);
             if (width > INT16_MAX) break;
             height = top(w, font->top) + size(w, font->bottom) + 1;
-            p[0] = p[1] = p[3] = p[6] = 0;
-            p[2] = p[4] = width; p[5] = p[7] = height;
+            vdi_text_extent(w->text_angle, width, height, p);
             c[2] = 4;
         }
         break;

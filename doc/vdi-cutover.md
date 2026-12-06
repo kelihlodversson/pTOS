@@ -131,7 +131,8 @@ height, point size, alignment, extent and font metrics, and render
 bold, light and underlined text. Bitmap text supports the baseline Atari,
 BICS, UCS-2 and UTF-16 mapping rules. UTF-16 surrogate pairs consume one
 glyph, including the bitmap fallback glyph for unmapped characters.
-Rotated text, remaining effects and scalable fonts still require migration.
+Bitmap glyphs support the four GEM text orientations and report rotated
+extents. Remaining effects and scalable fonts still require migration.
 
 The x32 scene regression paints its background and two overlapping
 same-process windows through ordinary `vdi()` dispatch. It checks the
@@ -151,9 +152,9 @@ and explicitly selected CDIS targets.
 | Native target drawing | 3 clear, 6 narrow and wide polyline, 7 marker, 8 bitmap text, 9 polygon, 11/1–9 GDP bar and curves, 114 filled rectangle |
 | Native drawing state | 14 palette, 15–17 line style, width and pen, 18–20 marker state, 22–25 text and fill pens/patterns, 32 writing mode, 104 perimeter, 108 square and round ends, 112/113 custom patterns, 129 clipping |
 | Native inquiries | 26 palette, 35–37 line, marker and fill, 38 text attributes, 102 limited extended capabilities, 105 pixel readback, 116/117 extent and width, 130/131 bitmap face name and metrics |
-| Native bitmap text | 12 height, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
+| Native bitmap text | 12 height, 13 rotation, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
-| Rendering pending | 11/10 justified text, 13 rotation, 103 contour fill, 108 arrowheads, remaining effects in 106 |
+| Rendering pending | 11/10 justified text, 103 contour fill, 108 arrowheads, remaining effects in 106 |
 | Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 118 timer vector, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
 | Font migration pending | 119/120 GDOS font lifetime, 190 character index, 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 error/points/advance, 249–255 cache, size, skew and table handling |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |

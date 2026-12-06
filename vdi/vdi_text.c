@@ -11,6 +11,7 @@
 
 #include "emutos.h"
 #include "vdi_font_scale.h"
+#include "vdi_text_geometry.h"
 #include "asm.h"
 #include "endian.h"
 #include "intmath.h"
@@ -2115,16 +2116,7 @@ void vdi_vst_alignment(Vwk * vwk)
  */
 void vdi_vst_rotation(Vwk * vwk)
 {
-    WORD angle = INTIN[0];
-
-    while(angle < 0)        /* ensure positive angle */
-        angle += 3600;
-
-    while(angle >= 3600)    /* between 0 and 3599 inclusive */
-        angle -= 3600;
-
-    /* this sets a value of 0, 900, 1800, 2700 or 3600, just like TOS3/TOS4 */
-    INTOUT[0] = vwk->chup = divs(angle + 450, 900) * 900;
+    INTOUT[0] = vwk->chup = vdi_text_angle(INTIN[0]);
 }
 
 
@@ -2279,37 +2271,7 @@ void vdi_vqt_attributes(Vwk * vwk)
 /* the box of vqt_extent(), for text that wide, as it is rotated */
 static void extent_box(Vwk *vwk, WORD width)
 {
-    WORD height;
-
-    height = calc_height(vwk);
-
-    bzero(PTSOUT,8*sizeof(WORD));
-    switch (vwk->chup) {
-    default:                    /* 0 or 3600 ... see vdi_vst_rotation() */
-        PTSOUT[2] = width;
-        PTSOUT[4] = width;
-        PTSOUT[5] = height;
-        PTSOUT[7] = height;
-        break;
-    case 900:
-        PTSOUT[0] = height;
-        PTSOUT[2] = height;
-        PTSOUT[3] = width;
-        PTSOUT[5] = width;
-        break;
-    case 1800:
-        PTSOUT[0] = width;
-        PTSOUT[1] = height;
-        PTSOUT[3] = height;
-        PTSOUT[6] = width;
-        break;
-    case 2700:
-        PTSOUT[1] = width;
-        PTSOUT[4] = height;
-        PTSOUT[6] = height;
-        PTSOUT[7] = width;
-        break;
-    }
+    vdi_text_extent(vwk->chup, width, calc_height(vwk), PTSOUT);
     flip_y = 1;
 }
 

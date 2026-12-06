@@ -23,7 +23,7 @@ struct screen {
     struct vdi_palette *palette;
     const struct font_head *font;
     uint16_t font_increment;
-    short font_up, text_horizontal, text_vertical, text_effects, char_map;
+    short font_up, text_horizontal, text_vertical, text_angle, text_effects, char_map;
     short width, height, line_pen, fill_pen, text_pen, clip[4], mode;
     short fill_style, fill_index, fill_perimeter, line_style;
     short line_width, line_start, line_end;
