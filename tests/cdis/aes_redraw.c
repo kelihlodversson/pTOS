@@ -7,6 +7,7 @@
 
 short scene_virtual_workstation(short handle, int open);
 short scene_workstation_pixel(short handle, short x, short y);
+int scene_timer_exchange(short handle);
 
 #define VERIFY(condition) do { if (!(condition)) return __LINE__; } while (0)
 
@@ -83,6 +84,7 @@ int test_aes_redraw(void)
     VERIFY(physical > 0 && mt_graf_handle(0,0,0,0,&aes) == physical);
     userdef_handle = scene_virtual_workstation(physical,1);
     VERIFY(userdef_handle > 0);
+    VERIFY(scene_timer_exchange(userdef_handle));
     rear = mt_wind_create(NAME|MOVER,30,50,180,180,&aes);
     front = mt_wind_create(NAME|MOVER,145,90,180,180,&aes);
     VERIFY(rear > 0 && front > 0 && rear != front);

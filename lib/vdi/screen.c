@@ -15,6 +15,9 @@
 #include "vdi_stroke.h"
 #include "libvdi_display.h"
 #include "fonthdr.h"
+#if defined(__x86_64__)
+#include "user_callback.h"
+#endif
 
 enum { MARK_WIDTH = 15, MARK_HEIGHT = 11, MARK_MAX_HEIGHT = 88 };
 enum { VDI_STATE_OPERATION = 1 };
@@ -674,12 +677,36 @@ static int draw_target(const struct screen *w, VDIPB *pb, const VDI_SURFACE *tar
     return draw(&drawing, pb);
 }
 
+#if defined(__x86_64__)
+static int exchange_timer(VDIPB *pb)
+{
+    register UQUAD call __asm__("rax") = ((UQUAD)USER_CALLBACK_CLASS << 32) | USER_CALLBACK_TIMER_EXCHANGE;
+    USER_CALLBACK_TIMER_RESULT reply = {0};
+    uintptr_t handler;
+    short *control = pb->control;
+
+    if (!pb->intout) return EINVAL;
+    __builtin_memcpy(&handler, control + 7, sizeof(handler));
+    __asm__ volatile ("syscall" : "+a"(call)
+        : "D"((UQUAD)handler), "S"((UQUAD)(uintptr_t)&reply)
+        : "rcx", "r11", "memory", "cc");
+    pb->intout[0] = reply.tick_ms;
+    __builtin_memcpy(control + 7 + sizeof(handler) / sizeof(*control), &reply.old_handler, sizeof(handler));
+    if ((LONG)call == E_OK) control[4] = 1;
+    return (LONG)call;
+}
+#endif
+
 int vdi_screen_call(void *state, VDIPB *pb)
 {
     struct screen *w = state;
     VDI_SURFACE view, *surface = 0;
     int16_t clip[4];
     int result;
+#if defined(__x86_64__)
+    /* A timer handler may reenter this workstation at the syscall return. */
+    if (pb->control[0] == 118) return exchange_timer(pb);
+#endif
     if (w->context) surface = vdi_context_snapshot(w->context, &view, clip);
     while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
     result = surface ? draw_target(w, pb, &view, clip) : draw(w, pb);

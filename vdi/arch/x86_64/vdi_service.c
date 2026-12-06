@@ -43,11 +43,6 @@ static WORD callback_y(WORD y)
     return (WORD)max(0L, min((LONG)y, min((LONG)linea_vars.V_REZ_VT - 1, 32767L)));
 }
 
-static void kernel_timer(int ms)
-{
-    linea_vars.tim_addr(ms >= 0 && ms <= 1000 ? ms : 0);
-}
-
 static void kernel_button(WORD status)
 {
     linea_vars.user_but(status);
@@ -77,12 +72,12 @@ static void kernel_wheel(WORD n, WORD amount)
 }
 
 static const USER_CALLBACK_NATIVE kernel_callbacks[VDI_CALLBACK_COUNT] = {
-    { .i32_void = kernel_timer }, { .i16_void = kernel_button },
+    { .i16_void = kernel_button },
     { .i16_i16_u32 = kernel_motion }, { .i16_i16_void = kernel_cursor },
     { .i16_i16_void = kernel_wheel }
 };
 static const UWORD callback_signatures[VDI_CALLBACK_COUNT] = {
-    USER_CALLBACK_I32_VOID, USER_CALLBACK_I16_VOID, USER_CALLBACK_I16_I16_U32,
+    USER_CALLBACK_I16_VOID, USER_CALLBACK_I16_I16_U32,
     USER_CALLBACK_I16_I16_VOID, USER_CALLBACK_I16_I16_VOID
 };
 static USER_CALLBACK *callbacks[VDI_CALLBACK_COUNT];
@@ -614,6 +609,8 @@ static LONG vector_call(UQUAD code, UQUAD handler, UQUAD output)
 #if CONF_WITH_USER_CALLBACKS
     UWORD signature;
     LONG rc;
+
+    if (code == 118) return user_callback_timer_exchange(handler, output);
 #endif
 
     switch (code) {
@@ -633,7 +630,6 @@ static LONG vector_call(UQUAD code, UQUAD handler, UQUAD output)
         result.tick_ms = Tickcal();
 #if CONF_WITH_USER_CALLBACKS
     switch (code) {
-    case 118: signature = VDI_CALLBACK_TIMER; break;
     case 125: signature = VDI_CALLBACK_BUTTON; break;
     case 126: signature = VDI_CALLBACK_MOTION; break;
     case 127: signature = VDI_CALLBACK_CURSOR; break;

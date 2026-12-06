@@ -1,8 +1,41 @@
 /* Native VDI drawing for the scanout regression. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libvdi_surface.h"
+#include "libvdi_driver.h"
+#include "gemerror.h"
+#include "fpoll_abi.h"
+#include "../include/mmapcall.h"
 
 static VDI_RENDER_CONTEXT *context;
 static short workstation;
+static volatile int timer_calls;
+static void (*previous_timer)(int);
+
+static void scene_timer(int interval)
+{
+    if (interval > 0) timer_calls++;
+    if (previous_timer) previous_timer(interval);
+}
+
+int scene_timer_exchange(short handle)
+{
+    short control[15] = {118, 0, 0, 0, 0, 0, handle}, cadence;
+    VDIPB pb = {control, 0, 0, &cadence, 0};
+    void (*next)(int) = scene_timer, (*replaced)(int);
+    int before;
+
+    __builtin_memcpy(control + 7, &next, sizeof(next));
+    if (vdi_call(&pb) != E_OK || cadence <= 0 || control[4] != 1) return 0;
+    __builtin_memcpy(&previous_timer, control + 7 + sizeof(next) / sizeof(*control), sizeof(next));
+    if (!previous_timer || previous_timer == scene_timer) return 0;
+    sys6(GEMDOS_FPOLL_TIME64,0,0,0,100,0,0);
+    if (!timer_calls) return 0;
+    __builtin_memcpy(control + 7, &previous_timer, sizeof(next));
+    if (vdi_call(&pb) != E_OK) return 0;
+    __builtin_memcpy(&replaced, control + 7 + sizeof(next) / sizeof(*control), sizeof(next));
+    before = timer_calls;
+    sys6(GEMDOS_FPOLL_TIME64,0,0,0,100,0,0);
+    return replaced == scene_timer && timer_calls == before;
+}
 
 static short pixel(VDIPB *pb, short x, short y)
 {

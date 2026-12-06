@@ -6,6 +6,7 @@
 #include "fs.h"
 #include "user_callback.h"
 #include "biosext.h"
+#include "biosbind.h"
 #include "callback_cpu.h"
 #include "kproc.h"
 #include "proc.h"
@@ -63,6 +64,9 @@ static USER_CALLBACK_CPU legacy_callback;
 static USER_CALLBACK_CPU *callback_cpu(void) { return &legacy_callback; }
 #endif
 static void (*work_hooks[4])(void);
+static USER_CALLBACK *timer_callback;
+static WORD timer_interval;
+static BOOL timer_pending;
 extern PD *run;
 
 static const UBYTE initial_fpu[512] __attribute__((aligned(16))) = {
@@ -528,6 +532,44 @@ LONG user_callback_invoke_data(USER_CALLBACK *cb, const void *data,
     return invoke(cb, USER_CALLBACK_DATA_U16, 0, 0, data, bytes, result);
 }
 
+static void timer_default(int interval) { (void)interval; }
+
+LONG user_callback_timer_exchange(UQUAD handler, UQUAD output)
+{
+    static const USER_CALLBACK_NATIVE fallback = { .i32_void = timer_default };
+    USER_CALLBACK_TIMER_RESULT reply = {0};
+    LONG rc;
+
+    if (!kproc_validate_user_write(output, sizeof(reply)) ||
+        (handler && !executable(run,handler))) return EIMBA;
+    reply.tick_ms = Tickcal();
+    rc = user_callback_exchange(&timer_callback, USER_CALLBACK_I32_VOID,
+                                handler, &fallback, &reply.old_handler);
+    if (rc != E_OK) return rc;
+    return kproc_copy_to_user(output, &reply, sizeof(reply)) ? E_OK : EIMBA;
+}
+
+void user_callback_timer_tick(WORD interval)
+{
+    if (timer_callback) {
+        timer_interval = interval;
+        timer_pending = TRUE;
+    }
+}
+
+void user_callback_timer_work(void)
+{
+    UQUAD flags = interrupt_off();
+    WORD interval = timer_interval;
+    BOOL pending = timer_pending;
+    ULONG ignored;
+
+    timer_pending = FALSE;
+    interrupt_restore(flags);
+    if (pending)
+        (void)user_callback_invoke(timer_callback, USER_CALLBACK_I32_VOID, interval, 0, &ignored);
+}
+
 LONG user_callback_service(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD pc)
 {
     USER_CALLBACK_STATE *state = kproc_callbacks_get(run);
@@ -563,6 +605,8 @@ LONG user_callback_service(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD pc)
     }
     if (fn == USER_CALLBACK_ALTSTACK)
         return altstack(a, b);
+    if (fn == USER_CALLBACK_TIMER_EXCHANGE)
+        return user_callback_timer_exchange(a, b);
     return EINVFN;
 }
 
@@ -630,6 +674,7 @@ void user_callback_return_work(UQUAD rsp, BOOL allow_hooks)
     if (!callback_cpu()->frame && allow_hooks) {
         UWORD i;
 
+        user_callback_timer_work();
         for (i = 0; i < ARRAY_SIZE(work_hooks); i++)
             if (work_hooks[i])
                 work_hooks[i]();
@@ -646,6 +691,8 @@ void user_callback_process_exit(PD *pd)
         return;
     if (owner_active(pd))
         panic("callback owner retired with a live continuation");
+    if (user_callback_owner(timer_callback, pd))
+        user_callback_drop(&timer_callback);
     revoke(state);
     for (i = 0; i < state->ncaps; i++)
         release(state->cap[i].target);

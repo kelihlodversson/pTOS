@@ -4815,6 +4815,7 @@ void x86_64_memtest_callback_syscall(UQUAD call, UQUAD output)
          * IRQs masked until sysret restores the user's IF. The next delivery
          * then has to come from a real user-mode PIT interruption. */
         __asm__ volatile ("cli" ::: "memory");
+        user_callback_timer_work();
         vdi_service_callback_work();
         callback_irq_armed = FALSE;
     }

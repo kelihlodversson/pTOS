@@ -6,6 +6,7 @@
 #define USER_CALLBACK_RETURN 0
 #define USER_CALLBACK_CHAIN 1
 #define USER_CALLBACK_ALTSTACK 2
+#define USER_CALLBACK_TIMER_EXCHANGE 3
 #define USER_CALLBACK_IMAGE 0x0ffc0000
 #define USER_CALLBACK_STUBS 0x100
 #define USER_CALLBACK_STUB_SIZE 32
@@ -24,6 +25,14 @@ typedef struct {
 } USER_CALLBACK_STACK;
 typedef char user_callback_stack_size[(sizeof(USER_CALLBACK_STACK) == 12) ? 1 : -1];
 typedef char user_callback_stack_flags[(offsetof(USER_CALLBACK_STACK, ss_flags) == 8) ? 1 : -1];
+
+/* Timer vector exchange returns a callable previous handler and cadence.
+ * The callback receives the elapsed-tick interval in milliseconds. */
+typedef struct {
+    ULONG old_handler;
+    WORD tick_ms, reserved;
+} USER_CALLBACK_TIMER_RESULT;
+typedef char user_callback_timer_size[(sizeof(USER_CALLBACK_TIMER_RESULT) == 8) ? 1 : -1];
 
 #if defined(__ILP32__) && defined(__x86_64__)
 static __inline__ LONG Psigaltstack(const USER_CALLBACK_STACK *stack,
