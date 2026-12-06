@@ -57,7 +57,7 @@ BOOL ksched_nested_leave(KPROC *p)
 void kproc_release(KPROC *p) { CHECK(p == (KPROC *)&child && disposing); releases++; }
 void panic(const char *fmt, ...)
 {
-    CHECK(strstr(fmt, "cleanup callback escaped") != NULL);
+    CHECK(!strcmp(fmt, "exit finalization: cleanup callback escaped"));
     CHECK(!proc_resident_pd && !proc_resident_len && releases == 1);
     longjmp(fatal, 1);
 }

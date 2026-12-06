@@ -69,7 +69,8 @@ void test_cdis(void)
     CHECK(a[8] == 0xff123456 && !mm_unmap(first, 1));
 #ifdef TEST_LIBVDI
     {
-        const char *args[] = { "C:\\VDITEST.TOS", 0 };
+        char path[] = "C:\\VDITEST.TOS";
+        char *const args[] = { path, 0 };
         CHECK(Pexecve(0, args[0], args, args + 1) == 0);
     }
 #endif

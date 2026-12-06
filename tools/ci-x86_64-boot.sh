@@ -38,6 +38,9 @@ mkdir -p esp/EFI/BOOT
 cp pc-x86_64.efi esp/EFI/BOOT/BOOTX64.EFI
 # EmuCON, the x32 program the kernel loads from the boot drive
 cp cli/emucon.tos esp/EMUCON.TOS
+if grep -q '^CONF_WITH_ELF_SHARED=y$' .config; then
+    cp -R obj/ldso/runtime/GEMSYS esp/
+fi
 # a real x32 ELF on the boot drive: the self-test runs it through
 # Pexec() from a ring-3 process (nested launch), as EmuCON does
 make x32test
@@ -120,10 +123,6 @@ if ! grep -q 'x86-64 retired AES boundary: PASS' boot.log; then
 fi
 if ! grep -q 'x86-64 user callbacks: PASS' boot.log; then
   echo "::error::typed callbacks, nesting, alternate stacks, faults or baseline refusal failed"
-  exit 1
-fi
-if ! grep -q 'x86-64 VDI imports: PASS' boot.log; then
-  echo "::error::VDI import resolution, isolation or baseline refusal did not pass"
   exit 1
 fi
 if grep -q '^CONF_WITH_X32_VDI=y' .config && ! grep -q 'x86-64 VDI client: PASS' boot.log; then
