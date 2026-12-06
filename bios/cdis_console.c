@@ -60,9 +60,11 @@ void cdis_console_written(void)
 void cdis_console_visible(BOOL visible)
 {
     uintptr_t irq = kowner_irq_save();
-    terminal.visible = visible;
-    terminal.copying = FALSE;
-    terminal.dirty = TRUE;
+    if (visible || terminal.visible) {
+        terminal.visible = visible;
+        terminal.copying = FALSE;
+        terminal.dirty = TRUE;
+    }
     kowner_irq_restore(irq);
 }
 
@@ -130,10 +132,20 @@ void cdis_console_emergency(void)
     }
 }
 
+void cdis_console_copy_rows(UBYTE *screen, ULONG first_row, ULONG rows)
+{
+    ULONG offset;
+
+    if (!terminal.base || !screen || first_row >= terminal.height) return;
+    if (rows > terminal.height - first_row) rows = terminal.height - first_row;
+    offset = first_row * terminal.pitch;
+    memcpy(screen + offset, terminal.base + offset, rows * terminal.pitch);
+}
+
 void cdis_console_frame(void)
 {
     UBYTE *screen;
-    ULONG rows, offset;
+    ULONG rows;
     if (!terminal.base || !terminal.visible || terminal.emergency) return;
     if (!terminal.copying) {
         if (!terminal.dirty) return;
@@ -145,8 +157,7 @@ void cdis_console_frame(void)
     if (!screen) return;
     rows = terminal.height - terminal.row;
     if (rows > 32) rows = 32;
-    offset = terminal.row * terminal.pitch;
-    memcpy(screen + offset, terminal.base + offset, rows * terminal.pitch);
+    cdis_console_copy_rows(screen, terminal.row, rows);
     terminal.row += rows;
     if (terminal.row == terminal.height) terminal.copying = FALSE;
 }

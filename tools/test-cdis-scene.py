@@ -69,9 +69,18 @@ def run(work):
         try:
             assert "QMP" in json.loads(qemu.stdout.readline())
             command(qemu, "qmp_capabilities")
-            while not serial.exists() or b"CDIS mapped scene ready" not in serial.read_bytes():
+            while not serial.exists() or b"CDIS standalone window ready" not in serial.read_bytes():
                 if qemu.poll() is not None or (serial.exists() and b"scene setup failed" in serial.read_bytes()):
                     raise RuntimeError(serial.read_text(errors="replace") if serial.exists() else "QEMU exited")
+                time.sleep(0.05)
+            for visible in (True, False):
+                while (sample(qemu, work / "scanout.ppm")[1] == "905610") != visible:
+                    if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
+                        raise RuntimeError(serial.read_text(errors="replace"))
+                    time.sleep(0.05)
+            while b"CDIS mapped scene ready" not in serial.read_bytes():
+                if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
+                    raise RuntimeError(serial.read_text(errors="replace"))
                 time.sleep(0.05)
             desktop = ("123456", "b07030", "b07030", "2080e0", "2080e0")
             overlay = (desktop[0], "60e080", "4f8fcf", *desktop[3:])

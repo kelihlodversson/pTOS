@@ -20,6 +20,10 @@ void vdi_cuis_pointer(const MFORM *form, BOOL hidden)
 static BOOL console_scanout_visible = TRUE;
 BOOL cdis_console_ready(void) { return TRUE; }
 void cdis_console_visible(BOOL visible) { console_scanout_visible = visible; }
+void cdis_console_copy_rows(UBYTE *screen, ULONG first_row, ULONG rows)
+{
+    (void)screen; (void)first_row; (void)rows;
+}
 #endif
 static BOOL text_console_active;
 void vt52_console_mode(BOOL active)

@@ -325,6 +325,23 @@ void cuis_scanout_pointer(BOOL hide)
 #endif
     cdis_cursor_pause(hide);
 }
+
+static BOOL mapped_display(void)
+{
+    if ((background_front && background_front->background && background_front->background->image) ||
+        (surface_owner && surface_owner->menu_image))
+        return TRUE;
+#if !CONF_WITH_X32_VDI
+    {
+        const CUIS_WINDOW *window;
+        for (window = overlay_front; window; window = window->znext)
+            if (window->image) return TRUE;
+        for (window = window_front; window; window = window->znext)
+            if (window->image) return TRUE;
+    }
+#endif
+    return FALSE;
+}
 #endif
 
 /* CUIS selects the pointer policy and passes only a bounded form. */
@@ -356,8 +373,7 @@ void cuis_pointer_sync(void)
     form = owner && owner->pointer_style_set ? &owner->pointer_style : NULL;
     hidden = owner && owner->pointer_hidden;
 #if CONF_WITH_CDIS_SURFACES
-    if ((background_front && background_front->background && background_front->background->image) ||
-        (surface_owner && surface_owner->menu_image)) {
+    if (mapped_display()) {
 #if CONF_WITH_X32_VDI
         vdi_cuis_pointer(NULL,TRUE);
 #endif
@@ -540,6 +556,10 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
 void cuis_compose_tick(void)
 {
     static ULONG last_tick, last_sample;
+#if !CONF_WITH_X32_VDI
+    static BOOL standalone;
+    BOOL need_backdrop;
+#endif
     CDIS_RECT strip;
     SCREEN_MODE_DESC mode;
     CUIS_WINDOW *window, *root;
@@ -549,7 +569,15 @@ void cuis_compose_tick(void)
     UQUAD flags = cuis_input_lock();
     if (!cdis_console_ready() || console_owner || console_process.file.owned) goto done;
     root = background_front ? background_front->background : NULL;
-    if ((!root || !root->image) && !(surface_owner && surface_owner->menu_image)) goto done;
+    if (!mapped_display()) {
+#if !CONF_WITH_X32_VDI
+        if (standalone) {
+            standalone = FALSE;
+            cdis_console_visible(TRUE);
+        }
+#endif
+        goto done;
+    }
     tick = cuis_input_ticks();
     if (tick == last_tick) goto done;
     last_tick = tick;
@@ -557,9 +585,20 @@ void cuis_compose_tick(void)
     screen_get_current_mode_desc(&mode);
     if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR)
         goto done;
+#if !CONF_WITH_X32_VDI
+    need_backdrop = !root || !root->image;
+    if (need_backdrop != standalone) {
+        standalone = need_backdrop;
+        scene_changed = TRUE;
+    }
+    if (need_backdrop) cdis_console_visible(FALSE);
+#endif
     menu = surface_owner ? surface_owner->surface_height : 0;
     if (menu && surface_owner->menu_image) compose_menu_strip(surface_owner->menu_image,&mode,menu);
-    if (!root || !root->image || (display_owner && (!overlay_front || overlay_front->client != display_owner))) goto done;
+#if CONF_WITH_X32_VDI
+    if (!root || !root->image) goto done;
+#endif
+    if (display_owner && (!overlay_front || overlay_front->client != display_owner)) goto done;
     sample = pending_damage.top >= pending_damage.bottom;
     if (sample && !scene_changed && tick - last_sample < 4) goto done;
     /* Finish the current strip sequence before applying a new full-scene
@@ -580,8 +619,11 @@ void cuis_compose_tick(void)
                     window->width + window->outset_right, window->height + window->outset_bottom};
         if (sample) sample_layer(window, layer, &mode, menu);
     }
-    layers[count] = (CDIS_LAYER){root->image, 0, 0, mode.width, mode.height};
-    if (sample) sample_layer(root, &layers[count], &mode, menu);
+    if (root && root->image) {
+        layers[count] = (CDIS_LAYER){root->image, 0, 0, mode.width, mode.height};
+        if (sample) sample_layer(root, &layers[count], &mode, menu);
+        count++;
+    }
     strip = pending_damage;
     if (strip.top < menu) strip.top = menu;
     if (strip.top < strip.bottom) {
@@ -589,7 +631,11 @@ void cuis_compose_tick(void)
          * advances its revision for the next pass, even above this strip. */
         if (strip.bottom - strip.top > 32) strip.bottom = strip.top + 32;
         cuis_scanout_pointer(TRUE);
-        cdis_compose_rows(&mode, (UBYTE *)physbase(), layers, count + 1, &strip);
+#if !CONF_WITH_X32_VDI
+        if (need_backdrop)
+            cdis_console_copy_rows((UBYTE *)physbase(), strip.top, strip.bottom - strip.top);
+#endif
+        cdis_compose_rows(&mode, (UBYTE *)physbase(), layers, count, &strip);
         cuis_scanout_pointer(FALSE);
     }
     pending_damage.top = strip.bottom;
@@ -651,7 +697,7 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
     window->image = image;
     if (!window->overlay_tid) scene_changed = TRUE;
     else if (window->visible) damage_overlay(window);
-    if (handle == CUIS_REGION_BACKGROUND) cuis_pointer_sync();
+    if (handle == CUIS_REGION_BACKGROUND || window->visible) cuis_pointer_sync();
     cuis_input_unlock(flags);
     cdis_image_release(old);
     return E_OK;

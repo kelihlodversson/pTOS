@@ -82,7 +82,15 @@ int main(int argc, char **argv)
     }
     probe_gemdos(9,(uintptr_t)"AES CDIS nested window redraws: PASS\r\n",0,0,0);
     session = probe_session_open();
-    if (session < 0 || probe_display_lock(session, 1, 0) < 0 ||
+    if (session < 0) goto fail;
+    front = probe_window_create(8, 8, 56, 48);
+    if (front < 0 || !surface(front, 8, 8, 56, 48, 56 * 4, 0x00905610) ||
+        probe_window_show(front) < 0) goto fail;
+    probe_gemdos(9, (uintptr_t)"CDIS standalone window ready\r\n", 0, 0, 0);
+    probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1800);
+    if (probe_call5(CUIS_WINDOW_DESTROY,front,0,0,0,0) < 0) goto fail;
+    probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1800);
+    if (probe_display_lock(session, 1, 0) < 0 ||
         probe_call5(CUIS_BACKGROUND, session, 1, 0, 0, 0) < 0 ||
         !surface(CUIS_REGION_BACKGROUND, 0, 0, 96, 80, (96 + 3) * 4, 0x00123456)) goto fail;
     rear = probe_window_create(8, 8, 56, 48);
