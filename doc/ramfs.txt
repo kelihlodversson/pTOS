@@ -21,11 +21,64 @@ signed 32-bit length and preserves the file offset. FIONREAD and FIONWRITE
 use the ordinary FreeMiNT output convention. Directory handles with long
 names can use the native directory calls.
 
-A boot has space for 256 dynamically created entries and up to 8 MiB of
-allocated file data. Unlinked files retain their space until their last
-cookie closes. Dfree on V: reports the data quota in 512-byte units when
-V:'s current directory is in ram. A write that
-cannot grow a file leaves its contents and offset intact.
+Files use the ordinary physical page allocator. A file can grow up to the
+signed 32-bit file-size limit, and RAM limits the resident data and directory
+entries. The logical size can be much larger than the number of resident
+bytes. Extending a file leaves holes. Reading a hole returns zeroes, and a
+zero-only write to a hole does not allocate data. Ordinary writes release
+resident pages that become entirely zero when their translations can be
+revoked. An allocation failure in a write leaves the original bytes,
+length and cursor intact. Fxattr reports resident data in 512-byte blocks.
+
+Dfree on V: follows the currently selected volume. On RAMFS its 512-byte
+counts cover the shared memory pool and include data pages of eligible
+cache files in the free count. Other kernel allocations compete for these
+pages, and allocation reserves still apply.
+
+File mappings
+-------------
+
+With CONF_WITH_MMAP, MAP_PRIVATE accepts byte offsets and uses copy-on-write.
+MAP_SHARED accepts page-aligned offsets and maps the same pages used by
+Fread and Fwrite. Shared hole reads use a global read-only zero page, and a
+first shared write installs a zeroed file page and revokes existing shared
+zero translations for that offset. A shared writable map needs a read/write
+open. Shared data mappings permit NONE, R and RW. See mmap.txt for EOF,
+fork, protection and file-change visibility.
+
+A shared CPU store can leave a zero-filled resident page behind. On physical
+memory pressure RAMFS checks pages exposed through shared maps, including
+ordinary files. General allocation retries reclaim zero pages without live
+translations. While allocating file data for a checked write, RAMFS can
+also reclaim zero pages whose shared translations can be safely revoked.
+Allocation retries continue the same scan. A page with an active
+incompatible pin stays resident.
+
+GEMDOS file transfers retain their user buffers through the I/O. If Fwrite
+would replace a shared hole translation that an active transfer needs, it
+returns EAGAIN before changing the file's contents or size.
+Reads and writes through a buffer that overlaps the same file via a shared
+mapping snapshot the source bytes before copying. If temporary memory for
+the snapshot is unavailable, the transfer returns ENSMEM.
+
+Opt-in cache files
+------------------
+
+The per-file cache flag starts clear. Use the constants in include/ram_xfs.h
+with Fcntl(fd, &flags, command), where flags is a signed 32-bit integer.
+
+    GEMDOS_FRAMFS_GETCACHE (0x46a0) writes the flag to flags.
+    GEMDOS_FRAMFS_SETCACHE (0x46a1) reads flags and requires a write-capable fd.
+    GEMDOS_RAMFS_CACHE (1) opts in. A value of 0 clears the flag.
+
+A marked file can disappear under memory pressure when its only remaining
+reference is its name. Open descriptions and retained backing objects pin
+the file, including inherited or duplicated handles and mmap reservations
+that have yet to fault. The allocator tries the oldest eligible cache file
+first, using the most recent open or flag set as its recency. It unlinks the
+whole file and retries the original allocation. Later lookup returns EFILNF,
+and a recreated name refers to a distinct file. Ordinary files remain
+linked until explicitly removed or until reboot.
 
 Libaes selects this provider for its shell buffer, desktop defaults, scrap
 path and volatile window palette. These records are ordinary shared files

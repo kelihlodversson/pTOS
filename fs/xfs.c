@@ -681,6 +681,38 @@ void xfs_backing_key(const XFS_FILE *description, const void **identity, UQUAD *
         ext->backing_key(&description->fp, identity, generation);
 }
 
+#if CONF_WITH_MMAP
+BOOL xfs_shared_supported(const XFS_FILE *description)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+
+    return XFS_HAS(ext, shared_page) && ext->shared_page && ext->shared_hold;
+}
+
+BOOL xfs_shared_writable(const XFS_FILE *description)
+{
+    return (description->fp.flags & MODE_FAC) == RW_MODE;
+}
+
+void xfs_shared_hold(const XFS_FILE *description, BOOL hold)
+{
+    description->extensions->shared_hold(&description->fp,hold);
+}
+
+LONG xfs_shared_page(const XFS_FILE *description, ULONG offset, BOOL write, PADDR *physical)
+{
+    return xfs_result(description->extensions->shared_page(&description->fp,offset,write,physical));
+}
+
+BOOL xfs_backing_hole(const XFS_FILE *description, ULONG offset, ULONG length)
+{
+    const struct ptos_xfs_extensions *ext = description->extensions;
+
+    return XFS_HAS(ext, backing_hole) && ext->backing_hole &&
+           ext->backing_hole(&description->fp,offset,length);
+}
+#endif
+
 LONG xfs_read(XFS_FILE *description, LONG len, UBYTE *buf)
 {
     FILEPTR *file = &description->fp;

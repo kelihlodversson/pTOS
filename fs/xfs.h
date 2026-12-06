@@ -4,6 +4,9 @@
 
 #include "xfs_namespace.h"
 #include "ptos_xfs.h"
+#if CONF_WITH_MMAP
+#include <aspace_types.h>
+#endif
 
 #define PTOS_XFS_EXT_VERSION 1
 
@@ -58,7 +61,8 @@ struct ptos_xfs_extensions {
     long _cdecl (*backing_size)(const FILEPTR *, ULONG *);
     long _cdecl (*read_at)(const FILEPTR *, ULONG offset, void *, LONG length);
     /* A non-NULL identity is unique while the open object remains held.
-     * The generation changes whenever its cached contents can change. */
+     * The generation changes whenever cached contents can change. Use all
+     * bits set while direct writes make a generation unsuitable for reuse. */
     void _cdecl (*backing_key)(const FILEPTR *, const void **identity, UQUAD *generation);
     /* Given a resolved directory entry, return its UTF-8 component and
      * verified 8.3 alias (empty when unavailable). Buffers are VFS_NAME_MAX
@@ -68,6 +72,16 @@ struct ptos_xfs_extensions {
     /* One metadata sample from the held directory entry. Adds wide sizes
      * and UTC seconds to the ordinary getxattr result when available. */
     long _cdecl (*entry_stat)(fcookie *, XATTR *, STAT *);
+
+#if CONF_WITH_MMAP
+    /* Live, page-backed providers use a globally unique object pointer for
+     * backing_key. These callbacks run synchronously in process context and
+     * cannot sleep. Hold/drop bracket shared backing retention. A page lookup
+     * returns a registered buffer page or BUFFER_PAGE_NONE for a read hole. */
+    void _cdecl (*shared_hold)(const FILEPTR *, BOOL hold);
+    long _cdecl (*shared_page)(const FILEPTR *, ULONG offset, BOOL write, PADDR *);
+    BOOL _cdecl (*backing_hole)(const FILEPTR *, ULONG offset, ULONG length);
+#endif
 
 };
 
@@ -140,6 +154,13 @@ LONG xfs_user_transfer(XFS_FILE *, BOOL write, const void *, LONG);
 #endif
 LONG xfs_backing_size(const XFS_FILE *, ULONG *);
 void xfs_backing_key(const XFS_FILE *, const void **, UQUAD *);
+#if CONF_WITH_MMAP
+BOOL xfs_shared_supported(const XFS_FILE *);
+BOOL xfs_shared_writable(const XFS_FILE *);
+void xfs_shared_hold(const XFS_FILE *, BOOL hold);
+LONG xfs_shared_page(const XFS_FILE *, ULONG offset, BOOL write, PADDR *);
+BOOL xfs_backing_hole(const XFS_FILE *, ULONG offset, ULONG length);
+#endif
 LONG xfs_read_at(const XFS_FILE *, ULONG, void *, LONG);
 LONG xfs_read(XFS_FILE *, LONG, UBYTE *);
 LONG xfs_write(XFS_FILE *, LONG, const UBYTE *);

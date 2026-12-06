@@ -1345,6 +1345,15 @@ KASPACE *kproc_active_space(const KPROC *process)
         process->disposal_state == PROCESS_LIVE ? process->active_space : NULL;
 }
 
+#if CONF_WITH_MMAP
+BOOL kproc_file_buffer_overlaps(const void *identity, ULONG from, ULONG to,
+                               const void *buffer, ULONG bytes)
+{
+    return kaspace_file_overlaps(kproc_active_space(kproc_find(run)), identity, from, to,
+                                 (VADDR)(uintptr_t)buffer, bytes);
+}
+#endif
+
 #if CONF_WITH_MULTITHREADING
 static BOOL kproc_group_status_owned(const KPROC *process, UWORD *status)
 {
@@ -5106,14 +5115,16 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     LONG rc;
     BOOL exact = (flags & MAP_FIXED_NOREPLACE) != 0;
     KASPACE_SCOPE *selected;
-    UQUAD allowed = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
+    BOOL shared = (flags & MAP_SHARED) != 0;
+    UQUAD allowed = MAP_SHARED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
 
     if (!kproc || !kproc->aspace || !kproc->allocation_scope || !mapping_owner_live(kproc))
         return EACCDN;
-    /* Private anonymous or file-backed reservations; never MAP_SHARED. */
-    if ((flags & ~allowed) ||
-        !(flags & MAP_PRIVATE))
+    if ((flags & ~allowed) || shared == ((flags & MAP_PRIVATE) != 0) ||
+        (shared && (flags & MAP_ANONYMOUS)))
         return EOPNOTSUPP;
+    if (shared && (offset & (USER_PAGE_SIZE - 1))) return EINVAL;
+    if (shared && (protection & PROT_EXEC)) return EACCDN;
     selected=kproc->allocation_scope;
     if (!selected) return EACCDN;
     if ((flags & MAP_ANONYMOUS) ? offset != 0 : offset > INT32_MAX)
@@ -5149,7 +5160,8 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     region->backing = NULL; region->offset = 0;
     if (!(flags & MAP_ANONYMOUS)) {
         if (fd >= NUMHANDLES) { kfree(region); return EIHNDL; }
-        rc = fileback_get((LONG)fd, &region->backing);
+        rc = shared ? fileback_get_shared((LONG)fd,(prot & ASPACE_PROT_WRITE) != 0,&region->backing) :
+                      fileback_get((LONG)fd,&region->backing);
         if (rc) { kfree(region); return rc; }
         /* Each virtual page must start at a readable byte. The last page
          * can extend beyond EOF, where fileback_read supplies zeroes. */
@@ -5546,6 +5558,10 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
             continue;
         if (region->address > at)
             return EIMBA;
+        if (fileback_is_shared(region->backing) &&
+            ((prot & ASPACE_PROT_EXEC) ||
+             ((prot & ASPACE_PROT_WRITE) && !fileback_shared_writable(region->backing))))
+            return EACCDN;
         if (!first)
             first = region;
         last = region;
@@ -5925,14 +5941,10 @@ static LONG back_user_range(KPROC *kproc, VADDR address, ULONG size, BOOL write,
 #endif
 }
 
-/* Preserve fatal ordinary-copy semantics; resource-owning operations use the
- * same backing engine's checked result and settle ownership before returning. */
-static BOOL demand_range(KPROC *kproc, VADDR address, ULONG size, BOOL write)
+/* The ordinary user-copy fault policy, called after releasing copy and file
+ * owners. Only failures while supplying valid backing reach this function. */
+void kproc_user_backing_fault(LONG error)
 {
-    BOOL backing_failed=FALSE;
-    LONG error=back_user_range(kproc,address,size,write,&backing_failed);
-    if (error==E_OK) return TRUE;
-    if (error==EIMBA && !backing_failed) return FALSE;
 #if CONF_WITH_USER_PAGE_FAULTS
     if (error==EREADF) {
         kcprintf("process: file mapping I/O error\n");
@@ -5942,8 +5954,18 @@ static BOOL demand_range(KPROC *kproc, VADDR address, ULONG size, BOOL write)
         xterm((UWORD)-1);
     }
     lazy_oom();
+#else
+    UNUSED(error);
 #endif
-    return FALSE;
+}
+
+static BOOL demand_range(KPROC *kproc, VADDR address, ULONG size, BOOL write)
+{
+    BOOL backing_failed=FALSE;
+    LONG error=back_user_range(kproc,address,size,write,&backing_failed);
+
+    if (backing_failed) kproc_user_backing_fault(error);
+    return error == E_OK;
 }
 
 /*
@@ -6341,7 +6363,7 @@ static BOOL range_within(VADDR address, ULONG size, const UBYTE *start_p, const 
     return address >= start && address <= end - size;
 }
 
-static BOOL validate_user(VADDR address, ULONG size, BOOL write)
+static BOOL validate_user(VADDR address, ULONG size, BOOL write, BOOL materialize)
 {
     KPROC *kproc = kproc_find(run);
 
@@ -6349,15 +6371,17 @@ static BOOL validate_user(VADDR address, ULONG size, BOOL write)
      * x86-64, the end of the user half on a 32-bit MMU).  Test the
      * subtraction, rather than address + size, so an attacker cannot wrap
      * the range. */
-    if (!kproc || !size || address >= USER_VA_LIMIT)
+    if (!kproc || !size || address >= USER_VA_LIMIT || size > USER_VA_LIMIT - address)
         return FALSE;
 
     /* A ring-3 process: valid means mapped, user-accessible (and writable
      * for a write) in THIS process's own page tables -- not merely a number
      * that falls in some range. */
-    if (kproc->aspace)
+    if (kproc->aspace) {
+        if (!materialize) return range_allowed(kproc, address, size, write);
         return demand_range(kproc, address, size, write) &&
                aspace_user_range_ok(kproc->aspace, address, size, write);
+    }
 
     /* No address space (a kernel-code process, which runs in ring 0 on the
      * kernel's own tables): the ranges recorded when it was created, wholly
@@ -6649,8 +6673,15 @@ BOOL kproc_allocation_release(KPROC_ALLOCATION_HOLD *hold)
 
 BOOL kproc_validate_user_range(VADDR address, ULONG size)
 {
-    return validate_user(address, size, FALSE);
+    return validate_user(address, size, FALSE, TRUE);
 }
+
+#if CONF_WITH_MMAP
+BOOL kproc_user_buffer_allowed(VADDR address, ULONG size, BOOL write)
+{
+    return validate_user(address, size, write, FALSE);
+}
+#endif
 
 #if CONF_WITH_MULTITHREADING || ARCH_M68K
 BOOL kproc_validate_user_exec(VADDR address)
@@ -6677,7 +6708,7 @@ BOOL kproc_validate_user_exec(VADDR address)
 
 BOOL kproc_validate_user_write(VADDR address, ULONG size)
 {
-    return validate_user(address, size, TRUE);
+    return validate_user(address, size, TRUE, TRUE);
 }
 
 /* User-copy operations retain live rights, not just a PROCESS observer. The
@@ -6712,7 +6743,7 @@ static LONG user_operation_begin(KPROC_USER_COPY *copy,PD *pd,VADDR address,ULON
         error=kaspace_copy_begin(copy->space,address,bytes,write,&copy->lease);
     if(!error && materialize) {
         if(copy->space)error=back_user_range(copy->process,address,bytes,write,&copy->backing_failed);
-        else if(!validate_user(address,bytes,write))error=EIMBA;
+        else if(!validate_user(address,bytes,write,FALSE))error=EIMBA;
     }
     if(!error && (kproc_live_pd(copy->process)!=copy->pd || (materialize && run!=copy->pd) ||
        kproc_ref_number(copy->process)!=copy->number ||

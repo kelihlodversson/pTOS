@@ -19,6 +19,8 @@
  * wrap, and it lies within the 32-bit address space of the x32 ABI.  The
  * supervisor-only mappings the kernel keeps in every address space (the
  * system variables, kernel data) have no user bit and so fail it.
+ * With mmap, file transfers and fixed-size directory queries check logical
+ * access here and take a user-copy lease before faulting any pages.
  *
  * Without per-process address spaces (CONF_WITH_USER_ASPACE off) there is no
  * mapping to check against, and the checks reduce to null pointers and bad
@@ -33,6 +35,7 @@
 #include "emutos.h"
 #include "string.h"
 #include "gemerror.h"
+#include "directory.h"
 #include "bdosdefs.h"
 #include "kproc.h"
 #include "fs.h"
@@ -48,7 +51,6 @@
 
 #define UA_PATH_MAX     1024UL      /* longest path or file name string */
 #define UA_TAIL_MAX     PDCLSIZE    /* command tail: copied up to this many */
-#define UA_PATHBUF      128         /* what Dgetpath() may write */
 #define UA_DFREE        16          /* a DISKINFO */
 #define UA_DATIME       4           /* Fdatime()'s time and date words */
 
@@ -73,7 +75,7 @@ static const UARG uargs[] = {
     { 0x15, 0, UA_PRIV,   0,     0, 0 },                 /* Srealloc: the screen, and the size is not range-checked (#727) */
 #endif
 #endif
-    { 0x36, 1, UA_FIXED,  UD_W,  0, UA_DFREE },          /* Dfree */
+    { GEMDOS_DFREE, 1, UA_FIXED, UD_W, 0, UA_DFREE },
     { 0x39, 1, UA_STR,    UD_R,  0, 0 },                 /* Dcreate */
     { 0x3A, 1, UA_STR,    UD_R,  0, 0 },                 /* Ddelete */
     { 0x3B, 1, UA_STR,    UD_R,  0, 0 },                 /* Dsetpath */
@@ -83,7 +85,7 @@ static const UARG uargs[] = {
     { 0x40, 3, UA_BUF,    UD_R,  2, 0 },                 /* Fwrite */
     { 0x41, 1, UA_STR,    UD_R,  0, 0 },                 /* Fdelete */
     { 0x43, 1, UA_STR,    UD_R,  0, 0 },                 /* Fattrib */
-    { 0x47, 1, UA_FIXED,  UD_W,  0, UA_PATHBUF },        /* Dgetpath */
+    { GEMDOS_DGETPATH, 1, UA_FIXED, UD_W, 0, GEMDOS_DGETPATH_CAPACITY },
     { 0x56, 2, UA_STR,    UD_R,  0, 0 },                 /* Frename: old ... */
     { 0x56, 3, UA_STR,    UD_R,  0, 0 },                 /* ... and new name */
 };
@@ -149,19 +151,27 @@ static long str_ok(long v, ULONG max)
 #endif
 }
 
-static long buf_ok(long v, long len, BOOL write)
+static long buf_address(long v, long len, ULONG *address)
 {
-    ULONG a;
-
     /* the count is a LONG: one that is negative there arrives zero-extended
      * where a long is 64 bits (the x32 ABI), so 0x80000000 and up are too big */
     if (len < 0 || (UQUAD)len > 0x7fffffffULL)
         return ERANGE;
     if (!len)
         return E_OK;
-    if (!uaddr(v, &a) || !range_ok(a, (ULONG)len, write))
+    if (!uaddr(v,address) || !*address || (ULONG)len > UINT32_MAX - *address)
         return EIMBA;
     return E_OK;
+}
+
+static long buf_ok(long v, long len, BOOL write)
+{
+    ULONG address;
+    long result = buf_address(v,len,&address);
+
+    if (!result && len && !range_ok(address,(ULONG)len,write))
+        return EIMBA;
+    return result;
 }
 
 long user_buf_check(long v, long len, BOOL write)
@@ -340,11 +350,20 @@ long bdos_check_user_args(const long *pw)
             rc = str_ok(pw[u->arg], UA_PATH_MAX);
             break;
         case UA_BUF:
-            rc = buf_ok(pw[u->arg], pw[u->lenarg], u->dir & UD_W);
-            break;
         case UA_FIXED:
-            rc = buf_ok(pw[u->arg], u->fixed, u->dir & UD_W);
+        {
+            long len = u->kind == UA_BUF ? pw[u->lenarg] : u->fixed;
+#if CONF_WITH_MMAP
+            ULONG address;
+
+            rc = buf_address(pw[u->arg],len,&address);
+            if (!rc && len && !kproc_user_buffer_allowed(address, len, u->dir & UD_W))
+                rc = EIMBA;
+#else
+            rc = buf_ok(pw[u->arg],len,u->dir & UD_W);
+#endif
             break;
+        }
         case UA_CONRS:
             rc = conrs_ok(pw[u->arg]);
             break;

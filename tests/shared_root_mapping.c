@@ -7,6 +7,8 @@
 #include "../bdos/kproc.c"
 #include "../bdos/kaspace.c"
 #include "aspace_uncloned.h"
+#define TEST_MODEL_NO_SHARED_PTES
+#include "include/fileback_no_shared.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"shared-root:%d: %s\n",__LINE__,#c); exit(1); } } while (0)
 struct model_page { VADDR address;UWORD protection;BOOL file,cow; };

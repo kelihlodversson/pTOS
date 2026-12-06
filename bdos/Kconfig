@@ -394,16 +394,16 @@ config CONF_WITH_FILE_PINS
 	  lifetime support does not require this internal kernel entry point.
 
 config CONF_WITH_MMAP
-	bool "Private anonymous and file-backed process mappings"
+	bool "Private and file-backed process mappings"
 	depends on CONF_WITH_USER_ASPACE && CONF_WITH_DEMAND_PAGING
 	select CONF_WITH_FILE_PINS
 	default n
 	help
 	  Provide Mmap, Munmap and Mprot for private anonymous and native FAT
-	  file pages in allocatable per-process address ranges. File pages are shared
-	  read-only until a private write fault; anonymous pages stay lazy zero.
-	  Enforce W^X, lifetime and memory limits. MAP_SHARED and replacing
-	  MAP_FIXED are not supported.  Needs isolated MMU address spaces
+	  and RAMFS file pages in allocatable per-process address ranges. Clean
+	  private pages are read-only until a private write fault. RAMFS supports
+	  MAP_SHARED for live data mappings. Enforce W^X, lifetime and memory
+	  limits. Replacing MAP_FIXED is unsupported. Needs isolated MMU address spaces
 	  with demand paging: x32, and the 32-bit ARM and m68k backends.
 
 config CONF_WITH_ELF_SHARED

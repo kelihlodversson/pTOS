@@ -108,6 +108,34 @@ static BOOL write_output(DIR_OUTPUT *out,const void *data,ULONG bytes)
 #endif
 }
 
+#if CONF_WITH_MMAP
+long directory_legacy_query(WORD fn, const void *frame)
+{
+    DIR_OUTPUT out = {0};
+    DISK_ERROR disk = {0};
+    union {
+        LONG counts[4];
+        char path[GEMDOS_DGETPATH_CAPACITY];
+    } result;
+    BOOL dfree = fn == GEMDOS_DFREE;
+    WORD drive = ARG_W(2,3);
+    LONG rc;
+
+    rc = prepare_output(&out,ARG_L(1,1),dfree ? sizeof(result.counts) : sizeof(result.path));
+    if (rc) {
+        if (out.copy.backing_failed) kproc_user_backing_fault(rc);
+        return rc;
+    }
+    rc = DISK_CALL_ERROR(dfree ? xgetfree(result.counts,drive) : xgetdir(result.path,drive),&disk);
+    if (rc >= 0 &&
+        !write_output(&out,&result,dfree ? sizeof(result.counts) : strlen(result.path) + 1))
+        rc = EIMBA;
+    (void)DISK_CALL_ERROR((end_output(&out),E_OK),&disk);
+    DISK_RETHROW(disk);
+    return rc;
+}
+#endif
+
 /* Keep one disk-error scope around each provider operation. The caller
  * still owns all user ranges and temporary storage if the provider unwinds. */
 static LONG provider_call(WORD fn, LONG arg, char *path, void *data, WORD len)

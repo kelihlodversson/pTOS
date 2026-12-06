@@ -51,6 +51,7 @@
 #include "string.h"
 #include "procmem.h"
 #include "pmem32.h"
+#include "page_reclaim.h"
 #include "aspace32.h"
 
 #define PAGE            PMEM32_PAGE
@@ -69,6 +70,7 @@
 #define D_WP            0x04UL
 #define D_USED          0x08UL
 #define D_MOD           0x10UL
+#define D_CI            0x40UL
 #define D_SUPER         0x100UL
 #define A_EXEC          0x2UL           /* ignored address bits: logical execute, NOT hardware NX */
 #define A_OWNED         0x1UL           /* (the page address has 12 bits the MMU ignores) a private page */
@@ -234,6 +236,12 @@ static void make_desc(volatile ULONG *d, PADDR phys, UWORD prot, UWORD flags)
         w0 |= D_SUPER;
     if (!(prot & ASPACE_PROT_WRITE))
         w0 |= D_WP;
+#if CONF_WITH_MMAP
+    /* Two user addresses in the same root can map the same provider page.
+     * Bypass the 68030 logical cache so writes through either alias agree. */
+    if (buffer_shared_find(phys))
+        w0 |= D_CI;
+#endif
     d[1] = (ULONG)phys | ((flags & ASPACE_LEAF_OWNED) ? A_OWNED : 0) |
            ((prot & ASPACE_PROT_EXEC) ? A_EXEC : 0);
     d[0] = w0;

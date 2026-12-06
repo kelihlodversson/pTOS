@@ -231,6 +231,10 @@ BOOL kproc_private_image_addresses(const KPROC *,VADDR *,VADDR *);
 #endif
 void proc_dispose_process(KPROC *process);
 struct kaspace *kproc_active_space(const KPROC *process); /* borrowed */
+#if CONF_WITH_MMAP
+BOOL kproc_file_buffer_overlaps(const void *identity, ULONG from, ULONG to,
+                               const void *buffer, ULONG bytes);
+#endif
 /* Explicit construction-space attachment never publishes active_space.
  * identity_only constructs a trusted non-runnable identity; it cannot install
  * a backend through ordinary KTHREAD setters. */
@@ -536,6 +540,12 @@ typedef struct kproc_user_copy {
 #endif
 } KPROC_USER_COPY;
 LONG kproc_user_copy_begin(KPROC_USER_COPY *,VADDR,ULONG,BOOL);
+/* Preserve the ordinary fault policy after unwinding a failed backing attempt. */
+void kproc_user_backing_fault(LONG error);
+#if CONF_WITH_MMAP
+/* Check logical buffer rights without faulting in any pages. */
+BOOL kproc_user_buffer_allowed(VADDR address, ULONG size, BOOL write);
+#endif
 BOOL kproc_user_copy_read(KPROC_USER_COPY *,void *);
 BOOL kproc_user_copy_write(KPROC_USER_COPY *,const void *);
 /* Transfer a resident subrange of a checked lease without yielding. */
