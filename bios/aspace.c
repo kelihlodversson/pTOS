@@ -780,7 +780,7 @@ BOOL aspace_collect_shared(ASPACE *as, VADDR va, PADDR physical)
     UWORD rights, flags;
     if (!aspace_hw_lookup(as->root, va, &mapped, &rights, &flags) || mapped != physical)
         return FALSE;
-#ifdef __arm__
+#if ARCH_ARM
     if (!(rights & ASPACE_PROT_WRITE)) return FALSE;
     aspace_hw_update(as->root, va, rights & ~ASPACE_PROT_WRITE, flags);
 #else
@@ -790,7 +790,7 @@ BOOL aspace_collect_shared(ASPACE *as, VADDR va, PADDR physical)
     return TRUE;
 }
 
-#ifdef __arm__
+#if ARCH_ARM
 /* The region owner already validated logical write permission and MAP_SHARED.
  * Only promote an existing leaf belonging to a tracked object. */
 int aspace_handle_watched_write(ASPACE *as, VADDR va, UWORD access)
@@ -823,7 +823,7 @@ int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
     present = aspace_translate(as,va,&old,NULL);
     if (present && !buffer_is_zero_page(old)) return 3;
     if (!shared || shared->aliases == UINT32_MAX) return 2;
-#if CONF_WITH_CDIS_SURFACES && defined(__arm__)
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
     if (shared->changed && !*shared->changed) leaf &= ~ASPACE_PROT_WRITE;
 #endif
     shared->pins++;
@@ -976,7 +976,7 @@ static BOOL protect_private(ASPACE *as, VADDR va, VADDR bytes, UWORD prot, BOOL 
                  || buffer_is_zero_page(phys)
 #endif
                  ? (UWORD)(prot & ~ASPACE_PROT_WRITE) : prot;
-#if CONF_WITH_CDIS_SURFACES && defined(__arm__)
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
             {
                 BUFFER_SHARED_PAGE *shared = buffer_shared_find(phys);
                 if (shared && shared->changed && !*shared->changed) pr &= ~ASPACE_PROT_WRITE;

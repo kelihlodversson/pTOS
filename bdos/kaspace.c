@@ -2089,7 +2089,7 @@ static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access
             }
             if (physical == BUFFER_PAGE_NONE) physical = buffer_zero_page();
             if (physical == BUFFER_PAGE_NONE) return 2;
-#if CONF_WITH_CDIS_SURFACES && defined(__arm__)
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
             if (write) {
                 int handled = aspace_handle_watched_write(space->backend, va, access);
                 if (handled >= 0) return handled;
@@ -2126,7 +2126,7 @@ int kaspace_mmap_demand_page(KASPACE *space, UQUAD address, UWORD access)
         if (result >= 0) return result;
     }
 #endif
-#if CONF_WITH_CDIS_SURFACES && defined(__arm__)
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
     if (fileback_is_shared(region->backing)) {
         int handled = aspace_handle_watched_write(space->backend, va, access);
         if (handled >= 0) return handled;

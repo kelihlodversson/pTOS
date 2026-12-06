@@ -489,7 +489,7 @@ int aspace_fault_file(ASPACE *as, VADDR va, struct file_backing *backing, ULONG 
 int aspace_fault_shared(ASPACE *, VADDR, PADDR, UWORD prot);
 #if CONF_WITH_CDIS_SURFACES
 BOOL aspace_collect_shared(ASPACE *, VADDR, PADDR);
-#ifdef __arm__
+#if ARCH_ARM
 int aspace_handle_watched_write(ASPACE *, VADDR, UWORD);
 #endif
 #endif
