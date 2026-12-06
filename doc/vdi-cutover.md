@@ -102,8 +102,9 @@ geometry with GEM's existing renderer. GDP bars, circles, ellipses, arcs
 and pie slices reuse the same fill and line routines and original fixed-point
 curve table. Rounded boxes and filled rounded boxes use the same five
 fixed-point corner samples as the legacy VDI. Polymarker uses the
-original six GEM shapes. Wide lines, line ends and justified text remain
-pending.
+original six GEM shapes. Wide polylines support square and round ends
+with the shared circle and perpendicular offset geometry. Arrowheads and
+justified text remain pending.
 
 System bitmap text now uses the shared ST 6×6, 8×8 and 8×16 glyph data
 and the existing fixed-point scaling rules. Native workstations provide
@@ -127,12 +128,12 @@ exercises bitmap and explicitly selected CDIS targets.
 | Status | Opcode and operation |
 | --- | --- |
 | Native registry | 1/2 physical and 100/101 virtual and bitmap workstation lifetime |
-| Native target drawing | 3 clear, 6 narrow polyline, 7 marker, 8 bitmap text, 9 polygon, 11/1–9 GDP bar and curves, 114 filled rectangle |
-| Native drawing state | 14 palette, 15 line type, 17 line pen, 18–20 marker state, 22–25 text and fill pens/patterns, 32 writing mode, 104 perimeter, 112/113 custom patterns, 129 clipping |
-| Native inquiries | 26 palette, 36/37 marker and fill, 38 text attributes, 102 limited extended capabilities, 105 pixel readback, 116/117 extent and width, 130/131 bitmap face name and metrics |
+| Native target drawing | 3 clear, 6 narrow and wide polyline, 7 marker, 8 bitmap text, 9 polygon, 11/1–9 GDP bar and curves, 114 filled rectangle |
+| Native drawing state | 14 palette, 15–17 line style, width and pen, 18–20 marker state, 22–25 text and fill pens/patterns, 32 writing mode, 104 perimeter, 108 square and round ends, 112/113 custom patterns, 129 clipping |
+| Native inquiries | 26 palette, 35–37 line, marker and fill, 38 text attributes, 102 limited extended capabilities, 105 pixel readback, 116/117 extent and width, 130/131 bitmap face name and metrics |
 | Native bitmap text | 12 height, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
-| Rendering pending | 11/10 justified text, 13 rotation, 16 wide lines, 35 line attributes, 103 contour fill, 108 line ends, remaining effects in 106 |
+| Rendering pending | 11/10 justified text, 13 rotation, 103 contour fill, 108 arrowheads, remaining effects in 106 |
 | Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 118 timer vector, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
 | Font migration pending | 119/120 GDOS font lifetime, 190 character index, 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 error/points/advance, 249–255 cache, size, skew and table handling |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |

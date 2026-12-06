@@ -49,15 +49,9 @@ const UBYTE op_nodraw[] = { 0x00, 0x04, 0x06, 0x01 };
 #endif
 
 
-#define ABS(x) ((x) >= 0 ? (x) : -(x))
-
-
-#define MAX_PIXEL_ASPECT_RATIO  2   /* max expected value of xsize/ysize */
-#define MAX_QC_LINES    ((MAX_LINE_WIDTH*MAX_PIXEL_ASPECT_RATIO)/2 + 1)
-
-
 /* the six predefined line styles */
 #include "vdi_line_styles.h"
+#include "vdi_stroke.h"
 const UWORD LINE_STYLE[6] = VDI_LINE_STYLES;
 
 /*
@@ -71,7 +65,7 @@ const UWORD LINE_STYLE[6] = VDI_LINE_STYLES;
  * vertical line through the centre of the circle), for the nth line
  * (counting from a horizontal line through the centre of the circle).
  */
-static WORD q_circle[MAX_QC_LINES]; /* Holds the circle DDA */
+static WORD q_circle[VDI_CIRCLE_ROWS]; /* Holds the circle DDA */
 
 /* Wide line attribute save areas */
 static WORD s_begsty, s_endsty, s_fil_col, s_fill_per;
@@ -105,18 +99,7 @@ void vdi_vsl_type(Vwk * vwk)
  */
 void vdi_vsl_width(Vwk * vwk)
 {
-    WORD w;
-
-    /* Limit the requested line width to a reasonable value. */
-    w = PTSIN[0];
-    if (w < 1)
-        w = 1;
-    else if (w > linea_vars.SIZ_TAB[6])
-        w = linea_vars.SIZ_TAB[6];
-
-    /* If the line width is even, make it odd by decreasing it by one */
-    if ((w & 0x0001) == 0)
-        w--;
+    WORD w = vdi_line_width(PTSIN[0], linea_vars.SIZ_TAB[6]);
 
     /* Set the line width internals and return parameters */
     PTSOUT[0] = vwk->line_width = w;
@@ -997,197 +980,6 @@ void polyline(Vwk * vwk, Point * point, int count, WORD color)
 
 
 /*
- * quad_xform - helper function for perp_off()
- *
- * Converts input (x,y) to output (x,y) according to the value in 'quad':
- *  1 ("south-east" quadrant):  x -> x,  y -> y
- *  2 ("south-west" quadrant):  x -> -x, y -> y
- *  3 ("north-west" quadrant):  x -> -x, y -> -y
- *  4 ("north-east" quadrant):  x -> x,  y -> -y
- */
-static void quad_xform(WORD quad, WORD x, WORD y, WORD *tx, WORD *ty)
-{
-    switch (quad) {
-    case 1:
-    case 4:
-        *tx = x;
-        break;
-
-    case 2:
-    case 3:
-        *tx = -x;
-        break;
-    }
-
-    switch (quad) {
-    case 1:
-    case 2:
-        *ty = y;
-        break;
-
-    case 3:
-    case 4:
-        *ty = -y;
-        break;
-    }
-}
-
-
-/*
- * perp_off - calculate the perpendicular offsets
- *
- * Given a vector (vx,vy) which specifies the length and direction of
- * a line segment, this function returns x & y offsets to add/subtract
- * to the endpoints of the line segment.  The four points thereby
- * specified form a box which is the wideline segment.
- */
-static void perp_off(WORD * px, WORD * py)
-{
-    WORD *vx, *vy, *pcircle, u, v;
-    WORD x, y, quad, magnitude, min_val;
-    WORD x_val = 0;
-    WORD y_val = 0;
-
-    vx = px;
-    vy = py;
-
-    pcircle = q_circle;
-
-    /* Mirror transform the vector so that it is in the first quadrant. */
-    if (*vx >= 0)
-        quad = (*vy >= 0) ? 1 : 4;
-    else
-        quad = (*vy >= 0) ? 2 : 3;
-
-    quad_xform(quad, *vx, *vy, &x, &y);
-
-    /*
-     * Traverse the circle in a dda-like manner and find the coordinate
-     * pair (u, v) such that the magnitude of (u*y - v*x) is minimized.
-     * In case of a tie, choose the value which causes (u - v) to be
-     * minimized.  If not possible, do something.
-     */
-    min_val = 32767;
-    u = *pcircle;
-    v = 0;
-    while (TRUE) {
-        /* Check for new minimum, same minimum, or finished. */
-        magnitude = ABS(u * y - v * x);
-        if ((magnitude < min_val) ||
-            ((magnitude == min_val) && (ABS(x_val - y_val) > ABS(u - v)))) {
-            min_val = magnitude;
-            x_val = u;
-            y_val = v;
-        }
-        else
-            break;
-
-        /* Step to the next pixel. */
-        if (v == linea_vars.num_qc_lines - 1) {
-            if (u == 1)
-                break;
-            else
-                u--;
-        }
-        else {
-            if (pcircle[v + 1] >= u - 1) {
-                v++;
-                u = pcircle[v];
-            } /* End if:  do next row up. */
-            else {
-                u--;
-            }                   /* End else:  continue on row. */
-        }                       /* End else:  other than top row. */
-    }                           /* End FOREVER loop. */
-
-    /* Transform the solution according to the quadrant. */
-    quad_xform(quad, x_val, y_val, vx, vy);
-}
-
-
-/*
- * cir_dda - populate q_circle[] array
- *
- * This is called by wideline() when the current wideline width (line_cw)
- * changes, in order to reinitialise q_circle[].  It uses Bresenham's
- * circle algorithm.
- */
-static void cir_dda(WORD line_width)
-{
-    WORD i, j, m, n;
-    WORD *xptr, *yptr, x, y, d;
-
-    /* Calculate the number of vertical pixels required. */
-    linea_vars.num_qc_lines = divs(muls(line_width, xsize), ysize) / 2 + 1;
-    if (linea_vars.num_qc_lines > MAX_QC_LINES)
-        linea_vars.num_qc_lines = MAX_QC_LINES;    /* circles will be flattened */
-
-    /* Initialize the circle DDA.  "y" is set to the radius. */
-    x = 0;
-    y = (line_width + 1) / 2;
-    d = 3 - 2 * y;
-
-    /* Do an octant, starting at north.  The values for the next octant */
-    /* (clockwise) will be filled by transposing x and y.               */
-    while (x <= y) {
-        q_circle[y] = x;
-        q_circle[x] = y;
-
-        if (d < 0)
-            d += 4 * x + 6;
-        else {
-            d += 4 * (x - y) + 10;
-            y--;
-        }
-        x++;
-    }
-
-    if (xsize == ysize)     /* square pixels, e.g. ST high */
-        return;
-
-    /*
-     * handle tall pixels, e.g. ST medium, Falcon 640x240
-     *
-     * note that this can also include ST Low, which has "slightly tall"
-     * pixels on pre-TOS3 machines
-     */
-    if (xsize < ysize) {
-        /* Fake pixel averaging */
-        x = 0;
-
-        yptr = q_circle;
-        for (i = 0; i < linea_vars.num_qc_lines; i++) {
-            y = divs(muls(2 * i + 1, ysize), xsize) / 2;
-            d = 0;
-
-            xptr = &q_circle[x];
-            for (j = x; j <= y; j++)
-                d += *xptr++;
-
-            *yptr++ = divs(d, y - x + 1);
-            x = y + 1;
-        }
-        return;
-    }
-
-    /*
-     * handle xsize > ysize (wide pixels, e.g. Falcon 320x480)
-     *
-     * we interpolate from the previously-generated table.  for now we
-     * greatly simplify things by assuming that xsize = 2 * ysize (true
-     * for the Falcon).  the following code sets:
-     *  q_circle[i] = q_circle[i/2]                         (for even i)
-     *  q_circle[i] = (q_circle[i/2] + q_circle[i/2+1])/2   (for odd i)
-     */
-    for (i = linea_vars.num_qc_lines-1, n = 0; i > 0; i--) {
-        m = q_circle[i/2];
-        q_circle[i] = (m + n) / 2;
-        n = m;
-    }
-}
-
-
-/*
  * do_circ - draw a circle
  *
  * This is used by wideline():
@@ -1263,7 +1055,7 @@ static void r_fa_attr(Vwk * vwk)
  */
 void wideline(Vwk * vwk, Point * point, int count)
 {
-    WORD i, k;
+    WORD i;
     WORD wx1, wy1, wx2, wy2, vx, vy;
     BOOL closed = FALSE;
     Point *ptr, box[5];      /* box must be large enough to close polygon */
@@ -1275,7 +1067,7 @@ void wideline(Vwk * vwk, Point * point, int count)
     /* See if we need to rebuild q_circle[] */
     if (vwk->line_width != linea_vars.line_cw) {
         linea_vars.line_cw = vwk->line_width;
-        cir_dda(linea_vars.line_cw);
+        linea_vars.num_qc_lines = vdi_stroke_circle(q_circle, linea_vars.line_cw, xsize, ysize);
     }
 
     /* If the ends are arrowed, output them. */
@@ -1327,10 +1119,12 @@ void wideline(Vwk * vwk, Point * point, int count)
         else {              /* neither */
             /* Find the offsets in x and y for a point perpendicular */
             /* to the line segment at the appropriate distance. */
-            k = mul_div(-vy, ysize, xsize);
-            vy = mul_div(vx, xsize, ysize);
-            vx = k;
-            perp_off(&vx, &vy);
+            short offset[2];
+            vdi_stroke_perpendicular(q_circle, linea_vars.num_qc_lines,
+                                     -(LONG)vy * ysize / xsize,
+                                     (LONG)vx * xsize / ysize, offset);
+            vx = offset[0];
+            vy = offset[1];
         }
 
         /* Prepare the control and points parameters for the polygon call. */

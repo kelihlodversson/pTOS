@@ -156,6 +156,18 @@ static int rounded_boxes(VDIPB *pb, short *in, short *pts)
     c[5] = 8; vdi(pb);
     VDI_CHECK(pixels[2 * stride + 10 * 4] == 255 && !pixels[2 * stride + 10 * 4 + 2]);
     VDI_CHECK(!pixels[3 * stride + 10 * 4] && pixels[3 * stride + 10 * 4 + 2] == 255);
+    c[0] = 16; c[1] = 1; c[5] = 0;
+    pts[0] = 6; vdi(pb);
+    VDI_CHECK(c[2] == 1 && pb->ptsout[0] == 5 && pb->ptsout[1] == 0);
+    c[0] = 35; c[1] = 0; vdi(pb);
+    VDI_CHECK(c[2] == 1 && c[4] == 3 && pb->intout[1] == 4 && pb->ptsout[0] == 5);
+    c[0] = 108; c[3] = 2; in[0] = 2; in[1] = 0; vdi(pb);
+    VDI_CHECK(c[4] == 2 && pb->intout[0] == 2 && pb->intout[1] == 0);
+    c[0] = 6; c[1] = 2; c[3] = 0;
+    pts[0] = 32; pts[1] = 13; pts[2] = 49; pts[3] = 13;
+    vdi(pb);
+    VDI_CHECK(pixels[11 * stride + 40 * 4] == 255 && !pixels[10 * stride + 40 * 4]);
+    VDI_CHECK(pixels[13 * stride + 30 * 4] == 255 && !pixels[13 * stride + 50 * 4]);
     c[0] = 101; c[5] = 1; vdi(pb);
     c[6] = parent;
     c[5] = 0;

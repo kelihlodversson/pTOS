@@ -10,6 +10,7 @@
 #include "vdi_curves.h"
 #include "vdi_line_styles.h"
 #include "vdi_markers.h"
+#include "vdi_stroke.h"
 
 enum { MARK_WIDTH = 15, MARK_HEIGHT = 11, MARK_MAX_HEIGHT = 88 };
 
@@ -115,6 +116,7 @@ static void capabilities(const struct screen *w, VDIPB *pb, int extended)
         pb->intout[35] = 1;     /* colour display */
         pb->intout[37] = 1;     /* polygon fill */
         vdi_bitmap_font_sizes(pb->ptsout);
+        pb->ptsout[4] = 1; pb->ptsout[6] = VDI_MAX_LINE_WIDTH;
         pb->ptsout[8] = MARK_WIDTH; pb->ptsout[9] = MARK_HEIGHT;
         pb->ptsout[10] = MARK_WIDTH * 8; pb->ptsout[11] = MARK_MAX_HEIGHT;
     }
@@ -156,6 +158,7 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
     vdi_bitmap_font_init(w);
     w->mode = 1;
     w->line_style = in_range(pb->intin[1], 1, 7, 1);
+    w->line_width = 1;
     w->line_pattern = 0xffff;
     w->mark_style = in_range(pb->intin[3], 1, 6, 3);
     w->mark_pen = in_range(pb->intin[4], 0, 255, 1);
@@ -198,22 +201,71 @@ static void screen_close(void *state)
     Mfree(w);
 }
 
+static short coordinate(int value)
+{
+    if (value > INT16_MAX) return INT16_MAX;
+    if (value < INT16_MIN) return INT16_MIN;
+    return value;
+}
+
+static void stroke_cap(struct screen *w, int x, int y, const short *spans, int rows)
+{
+    int row;
+    for (row = 1 - rows; row < rows; row++) {
+        short extent = spans[vdi_stroke_abs(row)];
+        short span[4] = {coordinate(x - extent), coordinate(y + row),
+                         coordinate(x + extent), coordinate(y + row)};
+        vdi_raster_rect(w, span, w->line_pen, 0, 0);
+    }
+}
+
+static void wide_polyline(struct screen *w, const short *p, int count, int closed)
+{
+    struct screen stroke = *w;
+    short spans[VDI_CIRCLE_ROWS];
+    int rows = vdi_stroke_circle(spans, w->line_width, 1, 1);
+    int i, x = p[0], y = p[1];
+    stroke.fill_pen = w->line_pen;
+    stroke.fill_perimeter = 1;
+    if (closed || w->line_start == VDI_ROUND_END) stroke_cap(w, x, y, spans, rows);
+    for (i = 1; i < count; i++) {
+        int next_x = p[2 * i], next_y = p[2 * i + 1];
+        int dx = next_x - x, dy = next_y - y;
+        short offset[2], box[8];
+        int ox, oy;
+        if (!dx && !dy) continue;
+        if (!dx) { ox = spans[0]; oy = 0; }
+        else if (!dy) { ox = 0; oy = rows - 1; }
+        else {
+            vdi_stroke_perpendicular(spans, rows, -dy, dx, offset);
+            ox = offset[0]; oy = offset[1];
+        }
+        box[0] = coordinate(x + ox);      box[1] = coordinate(y + oy);
+        box[2] = coordinate(x - ox);      box[3] = coordinate(y - oy);
+        box[4] = coordinate(next_x - ox); box[5] = coordinate(next_y - oy);
+        box[6] = coordinate(next_x + ox); box[7] = coordinate(next_y + oy);
+        vdi_raster_polygon(&stroke, box, 4, 0, 0);
+        if (i < count - 1 || (!closed && w->line_end == VDI_ROUND_END))
+            stroke_cap(w, next_x, next_y, spans, rows);
+        x = next_x;
+        y = next_y;
+    }
+}
+
 static void polyline(struct screen *w, const short *p, int count)
 {
     static const uint16_t styles[] = VDI_LINE_STYLES;
     uint16_t pattern = w->line_style == 7 ? w->line_pattern : styles[w->line_style - 1];
     int i, closed = count > 2 && p[0] == p[2 * (count - 1)] &&
                     p[1] == p[2 * (count - 1) + 1];
+    if (count < 2) return;
+    if (w->line_width > 1) {
+        wide_polyline(w, p, count, closed);
+        return;
+    }
     for (i = 1; i < count; i++)
         pattern = vdi_raster_line(w, p + 2 * (i - 1),
                                   i == count - 1 && !closed, pattern, w->line_pen);
-}
-
-static short coordinate(int value)
-{
-    if (value > INT16_MAX) return INT16_MAX;
-    if (value < INT16_MIN) return INT16_MIN;
-    return value;
 }
 
 static void markers(struct screen *w, const short *p, int count)
@@ -365,6 +417,30 @@ static void attributes(struct screen *w, VDIPB *pb)
     const short *p = pb->ptsin, *in = pb->intin;
 
     switch (c[0]) {
+    case 16: /* vsl_width */
+        if (p && c[1] == 1 && pb->ptsout) {
+            pb->ptsout[0] = w->line_width = vdi_line_width(p[0], VDI_MAX_LINE_WIDTH);
+            pb->ptsout[1] = 0;
+            c[2] = 1;
+        }
+        break;
+    case 35: /* vql_attributes */
+        if (pb->intout && pb->ptsout) {
+            pb->intout[0] = w->line_style;
+            pb->intout[1] = w->line_pen;
+            pb->intout[2] = w->mode;
+            pb->ptsout[0] = w->line_width;
+            pb->ptsout[1] = 0;
+            c[4] = 3; c[2] = 1;
+        }
+        break;
+    case 108: /* vsl_ends */
+        if (in && c[3] == 2 && pb->intout) {
+            pb->intout[0] = w->line_start = in[0] == VDI_ROUND_END ? VDI_ROUND_END : VDI_SQUARE_END;
+            pb->intout[1] = w->line_end = in[1] == VDI_ROUND_END ? VDI_ROUND_END : VDI_SQUARE_END;
+            c[4] = 2;
+        }
+        break;
     case 14: /* vs_color */
         if (in && c[3] == 4 && (unsigned short)in[0] < 256)
             vdi_palette_set(w->palette, in[0], in + 1);

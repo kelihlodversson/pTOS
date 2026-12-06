@@ -13,6 +13,7 @@
 #include "emutos.h"
 #include "lineavars.h"
 #include "vdi_defs.h"
+#include "vdi_stroke.h"
 #include "kprint.h"
 #include "biosbind.h"
 #include "xbiosbind.h"
@@ -65,7 +66,7 @@ static const WORD SIZ_TAB_rom[12] = {
     7,                          /* 3    max char height         */
     1,                          /* 4    min line width          */
     0,                          /* 5    reserved 0          */
-    MAX_LINE_WIDTH,             /* 6    max line width          */
+    VDI_MAX_LINE_WIDTH,         /* 6    max line width          */
     0,                          /* 7    reserved 0          */
     15,                         /* 8    min marker width        */
     11,                         /* 9    min marker height       */

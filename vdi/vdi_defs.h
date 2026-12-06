@@ -55,7 +55,6 @@ struct vdi_backend_ops;   /* forward declaration -- full definition in vdi_backe
 #define MAX_END_STYLE   ROUND
 #define DEF_END_STYLE   SQUARED
 
-#define MAX_LINE_WIDTH  40
 
 #define MIN_MARK_STYLE  1       /* for vsm_type() */
 #define MAX_MARK_STYLE  6
