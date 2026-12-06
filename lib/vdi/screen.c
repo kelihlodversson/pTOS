@@ -7,6 +7,8 @@
 #include "raster.h"
 #include "portab.h"
 #include "fonthdr.h"
+#include "vdi_patterns.h"
+#include "vdi_line_styles.h"
 extern const Fonthead fnt_st_8x16;
 
 static void *allocate(unsigned long n)
@@ -76,22 +78,30 @@ static void capabilities(const struct screen *w, VDIPB *pb, int extended)
     } else {
         pb->intout[0] = w->width - 1;
         pb->intout[1] = w->height - 1;
-        pb->intout[6] = 1;      /* solid line */
+        pb->intout[6] = 7;      /* six standard patterns and one custom */
         pb->intout[10] = 1;      /* one bitmap font */
-        pb->intout[13] = 16;    /* selectable colour indices */
+        pb->intout[11] = 24;    /* fill patterns */
+        pb->intout[12] = 12;    /* hatch styles */
+        pb->intout[13] = 256;    /* selectable colour indices */
         pb->intout[35] = 1;     /* colour display */
     }
     pb->control[4] = 45;
     pb->control[2] = 6;
 }
 
+static short in_range(short value, int min, int max, short fallback)
+{
+    return value >= min && value <= max ? value : fallback;
+}
+
 static void *screen_open(void *parent, VDIPB *pb)
 {
     struct screen *w, *p = parent;
     CDIS_DISPLAY display;
+    int i;
     if (!pb->intout || !pb->ptsout || !pb->intin || pb->control[3] < 11)
         return 0;
-    w = allocate(sizeof(*w));
+    w = allocate(sizeof(*w) + sizeof(*w->palette));
     if (!w) return 0;
     *w = (struct screen){0};
     if (p && pb->control[5] == 1) {
@@ -105,10 +115,17 @@ static void *screen_open(void *parent, VDIPB *pb)
         w->width = display.width;
         w->height = display.height;
     }
+    w->palette = (void *)(w + 1);
+    vdi_palette_init(w->palette);
     w->mode = 1;
-    w->line_pen = (unsigned short)pb->intin[2] < 16 ? pb->intin[2] : 1;
-    w->text_pen = (unsigned short)pb->intin[6] < 16 ? pb->intin[6] : 1;
-    w->fill_pen = (unsigned short)pb->intin[9] < 16 ? pb->intin[9] : 1;
+    w->line_style = in_range(pb->intin[1], 1, 7, 1);
+    w->line_pattern = 0xffff;
+    w->fill_style = in_range(pb->intin[7], 0, 4, 0);
+    w->fill_index = in_range(pb->intin[8], 1, w->fill_style == 2 ? 24 : 12, 1);
+    for (i = 0; i < 16; i++) w->fill_pattern[i] = 0xffff;
+    w->line_pen = (unsigned short)pb->intin[2] < 256 ? pb->intin[2] : 1;
+    w->text_pen = (unsigned short)pb->intin[6] < 256 ? pb->intin[6] : 1;
+    w->fill_pen = (unsigned short)pb->intin[9] < 256 ? pb->intin[9] : 1;
     vdi_raster_clip(w);
     capabilities(w, pb, 0);
     return w;
@@ -128,6 +145,7 @@ static void text(struct screen *w, int x, int baseline, const short *chars, int 
 {
     int c, row, col;
     const Fonthead *font = &fnt_st_8x16;
+    uint32_t colour = vdi_raster_pen(w, w->text_pen);
     for (c = 0; c < count && x <= w->clip[2]; c++, x += 8) {
         unsigned int ch = (unsigned short)chars[c];
         if (ch > font->last_ade) ch = '?';
@@ -135,7 +153,7 @@ static void text(struct screen *w, int x, int baseline, const short *chars, int 
             unsigned char bits = font->dat_table[row * font->form_width + ch];
             for (col = 0; col < 8; col++)
                 vdi_raster_plot(w, x + col, baseline - font->top + row,
-                                vdi_pens[w->text_pen], bits & (0x80 >> col));
+                                colour, bits & (0x80 >> col));
         }
     }
 }
@@ -146,21 +164,39 @@ static int draw(struct screen *w, VDIPB *pb)
     const short *p = pb->ptsin, *in = pb->intin;
     int i;
     switch (c[0]) {
-    case 6: /* v_pline */
+    case 6: { /* v_pline */
+        static const uint16_t styles[] = VDI_LINE_STYLES;
+        uint16_t pattern = w->line_style == 7 ? w->line_pattern : styles[w->line_style - 1];
         if (w->target.pixels && p)
-            for (i = 1; i < c[1]; i++) vdi_raster_line(w, p + 2 * (i - 1), w->mode != 3 || i == c[1] - 1, 0xffff);
+            for (i = 1; i < c[1]; i++)
+                pattern = vdi_raster_line(w, p + 2 * (i - 1),
+                                          w->mode != 3 || i == c[1] - 1, pattern);
         break;
+    }
     case 8: /* v_gtext, default left/baseline alignment */
         if (w->target.pixels && c[1] == 1 && p && in) text(w, p[0], p[1], in, c[3]);
+        break;
+    case 105: /* v_get_pixel */
+        if (!p || c[1] != 1 || !pb->intout) return EINVAL;
+        i = vdi_raster_pixel(w, p[0], p[1]);
+        if (i < 0) return EACCDN;
+        pb->intout[0] = vdi_palette_index(i);
+        pb->intout[1] = i;
+        c[4] = 2;
         break;
     case 109: case 110: case 121:
         return vdi_raster_blit(w, pb);
     case 11: /* GDP bar */
         if (c[5] != 1) return EINVFN;
         /* fall through */
-    case 114: /* vr_recfl */
-        if (w->target.pixels && p && c[1] == 2) vdi_raster_rect(w, p, w->fill_pen);
+    case 114: { /* vr_recfl */
+        uint16_t mask;
+        const uint16_t *pattern = vdi_fill_pattern(w->fill_style, w->fill_index - 1,
+                                                   w->fill_pattern, &mask);
+        if (w->target.pixels && p && c[1] == 2)
+            vdi_raster_rect(w, p, w->fill_pen, pattern, mask);
         break;
+    }
     default:
         return EINVFN;
     }
@@ -173,6 +209,43 @@ static void attributes(struct screen *w, VDIPB *pb)
     const short *p = pb->ptsin, *in = pb->intin;
 
     switch (c[0]) {
+    case 14: /* vs_color */
+        if (in && c[3] == 4 && (unsigned short)in[0] < 256)
+            vdi_palette_set(w->palette, in[0], in + 1);
+        break;
+    case 26: /* vq_color */
+        if (in && c[3] == 2 && pb->intout) {
+            short pen = in[0];
+            pb->intout[0] = -1;
+            if ((unsigned short)pen < 256) {
+                pb->intout[0] = pen;
+                vdi_palette_get(w->palette, pen, in[1] != 0, pb->intout + 1);
+                c[4] = 4;
+            } else {
+                c[4] = 1;
+            }
+        }
+        break;
+    case 15: /* vsl_type */
+    case 23: /* vsf_interior */
+    case 24: /* vsf_style */
+        if (in && c[3] == 1 && pb->intout) {
+            if (c[0] == 15)
+                pb->intout[0] = w->line_style = in_range(in[0], 1, 7, 1);
+            else if (c[0] == 23)
+                pb->intout[0] = w->fill_style = in_range(in[0], 0, 4, 0);
+            else
+                pb->intout[0] = w->fill_index = in_range(in[0], 1, w->fill_style == 2 ? 24 : 12, 1);
+            c[4] = 1;
+        }
+        break;
+    case 112: /* vsf_udpat */
+        if (in && c[3] == 16)
+            __builtin_memcpy(w->fill_pattern, in, sizeof(w->fill_pattern));
+        break;
+    case 113: /* vsl_udsty */
+        if (in && c[3] == 1) w->line_pattern = in[0];
+        break;
     case 17: /* vsl_color */
     case 22: /* vst_color */
     case 25: /* vsf_color */
@@ -181,7 +254,7 @@ static void attributes(struct screen *w, VDIPB *pb)
             short *attr = c[0] == 17 ? &w->line_pen : c[0] == 25 ? &w->fill_pen :
                           c[0] == 22 ? &w->text_pen : &w->mode;
             if (c[0] == 32) *attr = in[0] >= 1 && in[0] <= 4 ? in[0] : 1;
-            else *attr = (unsigned short)in[0] < 16 ? in[0] : 1;
+            else *attr = (unsigned short)in[0] < 256 ? in[0] : 1;
             pb->intout[0] = *attr;
             c[4] = 1;
         }
@@ -230,6 +303,12 @@ int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
     drawing = *w;
     __atomic_clear(&w->locked, __ATOMIC_RELEASE);
     drawing.target = *target;
+    if (target->x > drawing.clip[0]) drawing.clip[0] = target->x;
+    if (target->y > drawing.clip[1]) drawing.clip[1] = target->y;
+    if (target->x + target->width - 1 < drawing.clip[2])
+        drawing.clip[2] = target->x + target->width - 1;
+    if (target->y + target->height - 1 < drawing.clip[3])
+        drawing.clip[3] = target->y + target->height - 1;
     if (clip) {
         if (clip[0] > drawing.clip[0]) drawing.clip[0] = clip[0];
         if (clip[1] > drawing.clip[1]) drawing.clip[1] = clip[1];

@@ -146,23 +146,11 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         v->_LNMASK = vdi_raster_line(w, points, w->mode != 3 || v->_LSTLIN, v->_LNMASK);
         break;
     case 0xa004:
-    case 0xa005: {
-        int x, y, left = v->_X1, right = v->_X2;
-        int top = v->_Y1, bottom = instruction == 0xa004 ? top : v->_Y2;
-        if (left > right) { left = v->_X2; right = v->_X1; }
-        if (top > bottom) { top = v->_Y2; bottom = v->_Y1; }
-        if (left < w->clip[0]) left = w->clip[0];
-        if (top < w->clip[1]) top = w->clip[1];
-        if (right > w->clip[2]) right = w->clip[2];
-        if (bottom > w->clip[3]) bottom = w->clip[3];
+    case 0xa005:
         if (v->_MFILL) { regs->d0 = EINVFN; break; }
-        for (y = top; y <= bottom; y++) {
-            uint16_t bits = v->_PATPTR ? v->_PATPTR[y & (uint16_t)v->_PATMSK] : 0xffff;
-            for (x = left; x <= right; x++)
-                vdi_raster_plot(w, x, y, vdi_pens[pen], bits & (0x8000 >> (x & 15)));
-        }
+        if (instruction == 0xa004) points[3] = points[1];
+        vdi_raster_rect(w, points, pen, (const uint16_t *)v->_PATPTR, v->_PATMSK);
         break;
-    }
     default:
         regs->d0 = EINVFN;
     }

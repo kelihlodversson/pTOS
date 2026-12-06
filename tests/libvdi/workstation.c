@@ -60,6 +60,7 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     a = (volatile unsigned char *)addr_a;
     b = (volatile unsigned char *)addr_b;
 
+    c[0] = 23; c[3] = 1; in[0] = 1; vdi(pb);
     c[0] = 25; c[3] = 1; in[0] = 2; vdi(pb);
     c[0] = 114; c[1] = 2; c[3] = 0;
     p[0] = 8; p[1] = 10; p[2] = 15; p[3] = 15;
@@ -85,6 +86,11 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     VDI_CHECK(!vdi_draw_surface(pb, second, 0));
     VDI_CHECK(!readback[0] && readback[4] == 255 && readback[10] == 255);
     VDI_CHECK(readback[70] == 255 && readback[72] == 255);
+    c[0] = 105; c[1] = 1; c[3] = 0; p[0] = 11; p[1] = 12;
+    VDI_CHECK(!vdi_draw_surface(pb, second, 0));
+    VDI_CHECK(c[4] == 2 && pb->intout[0] == 4 && pb->intout[1] == 4);
+    p[0] = 10;
+    VDI_CHECK(vdi_draw_surface(pb, second, 0) == EACCDN && !c[4]);
     vdi_surface_unmap(second);
 
     VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_a, bytes, 0, 0, 0, 0));
@@ -130,7 +136,7 @@ int main(void)
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
     form.fd_addr = data;
     form.fd_w = 3; form.fd_h = 2; form.fd_nplanes = 32; form.fd_wdwidth = 1;
-    in[11] = 2; in[12] = 1; in[8] = 1; in[9] = 2; /* solid red */
+    in[7] = 1; in[11] = 2; in[12] = 1; in[8] = 1; in[9] = 2; /* solid red */
     c[0] = 100; c[5] = 1; c[3] = 20;
     __builtin_memcpy(c + 7, &address, sizeof(address));
     vdi(&pb);
@@ -156,6 +162,7 @@ int main(void)
     vdi(&pb);
     VDI_CHECK(data[0] == 0 && data[4] == 0 && data[8] == 0);
     c[0] = 101; c[5] = 1; vdi(&pb);
+    (void)Cconws("libvdi mapped surfaces, MFDB and pixel readback: PASS\r\n");
     (void)Cconws("libvdi packed bitmap: PASS\r\n");
     return 0;
 }

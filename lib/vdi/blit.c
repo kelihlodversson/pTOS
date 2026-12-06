@@ -138,10 +138,10 @@ int vdi_raster_blit(const struct screen *w, VDIPB *pb)
         if (src.bitmap.planes != 1 || blit.mode < 1 || blit.mode > 4)
             return EINVAL;
         if (dst.bitmap.planes == 32) {
-            if ((unsigned short)in[1] >= 16 || (unsigned short)in[2] >= 16)
+            if ((unsigned short)in[1] >= 256 || (unsigned short)in[2] >= 256)
                 return EINVAL;
-            blit.foreground = vdi_pens[in[1]];
-            blit.background = vdi_pens[in[2]];
+            blit.foreground = vdi_raster_pen(w, in[1]);
+            blit.background = vdi_raster_pen(w, in[2]);
         } else if (dst.bitmap.planes == 1) {
             blit.foreground = in[1] != 0;
             blit.background = in[2] != 0;

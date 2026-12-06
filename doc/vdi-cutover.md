@@ -87,6 +87,18 @@ with a nonzero origin and padded rows. Screen MFDBs resolve only to the
 supplied target. The legacy x32 client keeps its existing packed layout
 and input validation during the transition.
 
+The native palette starts with the existing truecolor defaults. The
+workstation implements 256 pens, requested and realized colour inquiries,
+and palette-index pixel readback. The packed raster uses the shared GEM
+line styles, fill patterns and hatch data. Line-A rectangle and scanline
+fills use the same userspace primitive. Line widths, markers and GDP
+geometry beyond the bar remain pending.
+
+The x32 scene regression paints its background and two overlapping
+same-process windows through libvdi. It checks the original scanout
+colours, console takeover and restoration after normal and fault exit,
+and composition after a direct mapped CPU write.
+
 ## Verification
 
 Run the workstation and module fixtures, `make test-cdis-scene`, CUIS and
