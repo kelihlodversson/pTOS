@@ -24,8 +24,7 @@
 #include "string.h"
 #include "conout.h"
 #include "raspi_screen.h"
-#include "../vdi/vdi_defs.h"    /* for phys_work stuff */
-#include "gsxdefs.h"
+#include "endian.h"
 #include "intmath.h"
 
 #define PLANE_OFFSET    2       /* interleaved planes */
@@ -37,10 +36,6 @@ static const UWORD falcon_default_palette[16] = {
 };
 #endif
 
-#if CONF_WITH_VDI_16BIT
-extern Vwk phys_work;           /* attribute area for physical workstation */
-#endif
-
 /*
  * internal prototypes
  */
@@ -49,33 +44,10 @@ static UBYTE *cell_addr(UWORD x, UWORD y);
 static void cell_xfer(UBYTE *src, UBYTE *dst);
 static BOOL next_cell(void);
 
-/*
- * The *32() routines below (and every TRUECOLOR32_MODE check gated the same
- * way) are generic 32bpp packed-truecolor console code -- nothing here is
- * virtio-gpu-specific. They used to be gated on CONF_WITH_VIRTIO_GPU, the
- * only machine with a 32bpp screen when this code was written; without one
- * of these blocks compiled in, TRUECOLOR_MODE (v_planes > 8, vdi/vdi_defs.h)
- * falls through to the plane-count-limited-to-8 formulas further down
- * (see e.g. cell_addr()'s own comment), which silently compute a wildly
- * wrong address for a real bits_per_pixel=32 screen -- not just wrong
- * colors, but a fault-inducing address once the target machine's page
- * tables do not blanket-map all of physical memory (#332's own pc-x86_64
- * GOP framebuffer, unlike the ARM/m68k machines this file first supported).
- * CONF_WITH_VDI_BACKEND_TRUECOLOR32 is the real, machine-neutral condition
- * ("this build can encounter a 32bpp packed screen at all") -- virtio_gpu
- * itself depends on it (bios/Kconfig), so every existing config that
- * compiled these blocks in still does.
- *
- * TRUECOLOR_MODE alone (v_planes > 8) is not enough to pick the *32
- * routines, though: it is also true for a 16bpp CONF_WITH_VIDEL (Falcon)
- * screen, and nothing prevents a single build from having both
- * CONF_WITH_VDI_BACKEND_TRUECOLOR32 and CONF_WITH_VIDEL enabled (unlike
- * the machine-exclusive CONF_WITH_VIRTIO_GPU this used to be gated on).
- * TRUECOLOR32_MODE checks the *active* mode's own depth, matching the
- * same v_planes == 32 test vdi/vdi_backend_truecolor.c already uses to
- * tell its own 32bpp case apart from 16bpp.
- */
+/* VT52 colours are four-bit ST hardware palette indices. The console
+ * must work before the first VDI workstation opens and after it closes. */
 #define TRUECOLOR32_MODE (linea_vars.v_planes == 32)
+#define TRUECOLOR16_MODE (linea_vars.v_planes == 16)
 
 static ULONG cell_wrap(void)
 {
@@ -89,7 +61,14 @@ static ULONG cell_wrap(void)
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR32
 static ULONG console_pixel(WORD color)
 {
-    return vdi_truecolor_pixel_for_index(color);
+    static const ULONG palette[16] = {
+        0xffffff, 0xff0000, 0x00ff00, 0xffff00,
+        0x0000ff, 0xff00ff, 0x00ffff, 0xbbbbbb,
+        0x888888, 0xaa0000, 0x00aa00, 0xaaaa00,
+        0x0000aa, 0xaa00aa, 0x00aaaa, 0x000000
+    };
+
+    return cpu2le32(0xff000000UL | palette[color & 15]);
 }
 
 static void blank_out32(int topx, int topy, int botx, int boty)
@@ -280,14 +259,6 @@ static void blank_out16(int topx, int topy, int botx, int boty)
     /* set standard background colour */
     bgcol = falcon_default_palette[linea_vars.v_col_bg & 0xf];
 
-#if CONF_WITH_VDI_16BIT
-    /*
-     * if we're already in 16-bit mode, we can get the pixel value of
-     * the background colour from the physical workstation's palette instead
-     */
-    if (phys_work.ext)
-        bgcol = phys_work.ext->palette[linea_vars.v_col_bg];
-#endif
 
     addr = (UWORD *)cell_addr(topx, topy);  /* running pointer to screen */
     for (i = 0; i < rows; i++) {
@@ -310,7 +281,7 @@ blank_out (int topx, int topy, int botx, int boty)
     }
 #endif
 #if CONF_WITH_VIDEL
-    if (TRUECOLOR_MODE) {
+    if (TRUECOLOR16_MODE) {
         blank_out16(topx, topy, botx, boty);
         return;
     }
@@ -421,7 +392,7 @@ static UBYTE *cell_addr(UWORD x, UWORD y)
     else
 #endif
 #if CONF_WITH_VIDEL
-    if (TRUECOLOR_MODE) {       /* chunky pixels */
+    if (TRUECOLOR16_MODE) {       /* chunky pixels */
         disx = linea_vars.v_planes * x;
     }
     else
@@ -465,9 +436,6 @@ static void cell_xfer16(UBYTE *src, UBYTE *dst)
     UWORD bg, bgcol;
     WORD fnt_wr, line_wr, i, mask;
 
-    MAYBE_UNUSED(fg);
-    MAYBE_UNUSED(bg);
-
     fnt_wr = linea_vars.v_fnt_wr;
     line_wr = linea_vars.v_lin_wr;
 
@@ -479,20 +447,8 @@ static void cell_xfer16(UBYTE *src, UBYTE *dst)
         bg = linea_vars.v_col_bg;
     }
 
-    /*
-     * if we have 16-bit support in VDI and if the VDI workstation is initialized,
-     * we use its palette, otherwise, e.g. at boot, we use a default palette.
-     */
-#if CONF_WITH_VDI_16BIT
-    if (phys_work.ext) {
-        fgcol = phys_work.ext->palette[fg];
-        bgcol = phys_work.ext->palette[bg];
-    } else
-#endif
-    {
-        fgcol = falcon_default_palette[fg & 0xf];
-        bgcol = falcon_default_palette[bg & 0xf];
-    }
+    fgcol = falcon_default_palette[fg & 0xf];
+    bgcol = falcon_default_palette[bg & 0xf];
 
     for (i = linea_vars.v_cel_ht; i--; ) {
         for (mask = 0x80, p = (UWORD *)dst; mask; mask >>= 1) {
@@ -542,7 +498,7 @@ static void cell_xfer(UBYTE *src, UBYTE *dst)
 #endif
 
 #if CONF_WITH_VIDEL
-    if (TRUECOLOR_MODE) {
+    if (TRUECOLOR16_MODE) {
         cell_xfer16(src, dst);
         return;
     }
@@ -655,7 +611,7 @@ static void neg_cell(UBYTE *cell)
     else
 #endif
 #if CONF_WITH_VIDEL
-    if (TRUECOLOR_MODE) {               /* chunky pixels */
+    if (TRUECOLOR16_MODE) {               /* chunky pixels */
         for (len = cell_len; len--; ) {
             WORD i;
             UWORD *addr;
@@ -722,7 +678,7 @@ static BOOL next_cell(void)
     }
 #endif
 #if CONF_WITH_VIDEL
-    if (TRUECOLOR_MODE) {               /* chunky pixels */
+    if (TRUECOLOR16_MODE) {               /* chunky pixels */
         linea_vars.v_cur_ad += 16;
         return 0;
     }

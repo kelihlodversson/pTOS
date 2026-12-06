@@ -12,4 +12,12 @@
 
 void ram_xfs_init(void);
 
+#if CONF_WITH_CDIS_SURFACES
+struct xfs_file;
+/* Initialize an allocated description with an unnamed, fixed-length file.
+ * Success returns its generation. Final close releases the description. */
+LONG ram_xfs_init_fixed(struct xfs_file *file, ULONG length, const void *type);
+BOOL ram_xfs_fixed_type(const struct xfs_file *file, const void *type);
+#endif
+
 #endif

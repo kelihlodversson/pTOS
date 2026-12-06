@@ -256,4 +256,14 @@ config CONF_RASPI_MOUSE_CURSOR
 	  cursor is used instead regardless of this setting, so it is safe
 	  to leave enabled for QEMU-targeted configs too.
 
+config CONF_WITH_CDIS_SURFACES
+    bool "CDIS shared truecolor surfaces"
+    depends on CONF_WITH_MMAP && CONF_WITH_PROCESS_FILES
+    default y if CONF_WITH_VDI_BACKEND_TRUECOLOR
+    select CONF_WITH_RAMFS
+    help
+      Provide anonymous, fixed-size display surfaces backed by the shared
+      page provider. Native applications map the resulting descriptor with
+      Mmap(MAP_SHARED). Headless builds may omit this service.
+
 endmenu

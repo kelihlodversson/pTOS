@@ -1277,8 +1277,13 @@ LONG xfs_publish_private_device(XFS_FILE *file)
 
 LONG xfs_publish_private_device_flags(XFS_FILE *file, UBYTE fd_flags)
 {
+    return xfs_publish_file(file, TRUE, fd_flags);
+}
+
+LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags)
+{
     if (!process_files_managed(run)) return EACCDN;
-    return xfs_alloc_handle(file, file->fp.flags, TRUE, fd_flags);
+    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags);
 }
 #if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's

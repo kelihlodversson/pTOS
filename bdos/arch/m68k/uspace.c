@@ -47,6 +47,8 @@
 #endif
 #include "uaccess.h"
 #include "usertrap.h"
+#include "cdis.h"
+#include "cdis_service.h"
 #include "psetunimpl.h"
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
@@ -340,6 +342,8 @@ BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
 #else
         UNUSED(fn);
 #endif
+    } else if (trap == 2 && f->d[0] == CDIS_M68K_SELECTOR) {
+        f->d[0] = cdis_service(f->d[1], f->d[2], f->d[3], f->d[4]);
     } else if (trap == 2) {
         /* Preserve the ordinary refusal without fetching an instruction
          * when there is no binding. Delivery checks the actual TRAP word. */

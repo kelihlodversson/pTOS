@@ -21,6 +21,8 @@
 #include "trap.h"
 #include "vdi_service.h"
 #include "cuis.h"
+#include "cdis.h"
+#include "../../../bdos/cdis_service.h"
 #if CONF_WITH_CUIS
 #include "../../../aes/cuis.h"
 #include "../../ikbd.h"
@@ -486,6 +488,14 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
 #else
         frame->rax = (UQUAD)(QUAD)EINVFN;
 #endif
+        break;
+    case CDIS_X32_CLASS:
+        if (!from_ring3)
+            frame->rax = (UQUAD)(QUAD)EINVFN;
+        else if (frame->rdi > UINT32_MAX || frame->rsi > UINT32_MAX || frame->rdx > UINT32_MAX)
+            frame->rax = (UQUAD)(QUAD)EINVAL;
+        else
+            frame->rax = (UQUAD)(QUAD)cdis_service(fn, frame->rdi, frame->rsi, frame->rdx);
         break;
     case CUIS_SERVICE_CLASS:
 #if CONF_WITH_CUIS

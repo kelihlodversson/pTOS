@@ -954,3 +954,14 @@ void vt52_init(void)
 
     clear_and_home();
 }
+
+/* Both the CUIS fullscreen lease and the classic VDI cursor escapes
+ * enter the physical console here. Flush an incomplete escape before
+ * hiding the cursor, and reset the column when entering text mode. */
+void vt52_console_mode(BOOL active)
+{
+    const char *sequence = active ? "\033E\033e\015" : "\033H\033f\033E";
+
+    while (*sequence)
+        bconout(2, *sequence++);
+}

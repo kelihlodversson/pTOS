@@ -116,6 +116,23 @@ no_vdi:
         rfefd   sp!
 
 
+#if CONF_WITH_USER_ASPACE
+        .globl C_SYM(arm_cdis_svc)
+C_SYM(arm_cdis_svc):
+        srsfd   sp!, #0x13
+        push    {r1-r3,ip}
+        mrs     ip, spsr
+        and     ip, ip, #0x1f
+        cmp     ip, #0x10
+        mvnne   r0, #31                 // EINVFN for supervisor callers
+        bne     1f
+        FPU_PUSH_SCRATCH ip
+        bl      C_SYM(cdis_service)
+        FPU_POP_SCRATCH ip
+1:      pop     {r1-r3,ip}
+        rfefd   sp!
+#endif
+
 // ==== Critical error handler functions =====================================
 
 /*

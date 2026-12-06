@@ -1,0 +1,34 @@
+LIBVDI_HEADERS = include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
+LIBVDI_SOURCES = lib/vdi/dispatch.c lib/vdi/screen.c $(LDSO_TEST_SUPPORT-y)
+LIBVDI_FLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
+    -Ilib/gemlib -Ilib/gemlib/include/arm -Ilib/pt-libc/include -Iinclude
+
+lib/gemlib/mt_gem.h: lib/gemlib/mt_gem.h.in lib/gemlib/VERSION
+	$(MAKE) -C lib/gemlib CC="$(LDSO_CC)" mt_gem.h
+
+obj/libvdi/libvdif.so: LIBVDI_ABI = -mfastcall
+obj/libvdi/libvdi.so obj/libvdi/libvdif.so: $(LIBVDI_SOURCES) $(LIBVDI_HEADERS) lib/vdi/exports.map $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(LIBVDI_ABI) -nostdlib -shared \
+	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,$(@F),--version-script,lib/vdi/exports.map \
+	  -o $@ $(LIBVDI_SOURCES) -lgcc
+
+$(PTLIBC_GUEST_DIR)/LIBVDI.SO: obj/libvdi/libvdi.so
+	@mkdir -p $(@D)
+	cp $< $@
+LIBVDI_FILES = $(PTLIBC_GUEST_DIR)/LIBVDI.SO
+ifeq ($(ARCH_M68K),y)
+$(PTLIBC_GUEST_DIR)/LIBVDIF.SO: obj/libvdi/libvdif.so
+	@mkdir -p $(@D)
+	cp $< $@
+LIBVDI_FILES += $(PTLIBC_GUEST_DIR)/LIBVDIF.SO
+endif
+LDSO_RUNTIME_FILES += $(LIBVDI_FILES)
+all $(LDSO_RUNTIME_DIR): $(LIBVDI_FILES)
+
+LIBVDI_TEST = obj/libvdi/VDITEST.TOS
+$(LIBVDI_TEST): tests/libvdi/workstation.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
+	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
+	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi $(PTLIBC_LINK) -lgcc
+obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI

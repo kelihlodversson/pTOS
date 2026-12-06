@@ -1,0 +1,31 @@
+/* Native VDI driver interface. SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef PTOS_LIBVDI_DRIVER_H
+#define PTOS_LIBVDI_DRIVER_H
+
+#include <stdint.h>
+#include <mt_gem.h>
+
+#define VDI_DRIVER_ABI 1
+
+/* One instance per device. All callbacks use the ELF client's C ABI.
+ * open() borrows parent only during creation and returns an independently
+ * owned workstation. A NULL result fails the open. dispatch() receives the
+ * caller's original parameter block. close() consumes the instance. */
+typedef struct {
+    uint32_t version;
+    uint32_t bytes;
+    void *(*open)(void *parent, VDIPB *pb);
+    void (*dispatch)(void *station, VDIPB *pb);
+    void (*close)(void *station);
+} VDI_DRIVER;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* The table must remain resident until successful removal. */
+int32_t vdi_install_driver(short device, const VDI_DRIVER *driver);
+int32_t vdi_remove_driver(short device);
+#ifdef __cplusplus
+}
+#endif
+#endif

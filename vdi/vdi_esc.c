@@ -12,6 +12,7 @@
 #include "emutos.h"
 #include "vdi_defs.h"
 #include "lineavars.h"
+#include "../bios/vt52.h"
 #include "asm.h"
 #include "bdosbind.h"
 #include "biosbind.h"
@@ -80,7 +81,7 @@ static void escfn1(Vwk * vwk)
  */
 static void escfn2(Vwk * vwk)
 {
-    bios_conws("\033H\033f\033E");  /* home, hide alpha cursor, then clear-and-home */
+    vt52_console_mode(FALSE);
 }
 
 
@@ -92,19 +93,9 @@ static void escfn2(Vwk * vwk)
  */
 static void escfn3(Vwk * vwk)
 {
-    bios_conws("\033E\033e\015");   /* clear-and-home, then show alpha cursor */
+    vt52_console_mode(TRUE);
 }
 
-#if CONF_WITH_CUIS
-/* Physical console ownership uses the same native alpha/graphics transition
- * as classic AES, without entering the legacy AES shell or its scheduler. */
-void vdi_cuis_console(BOOL active);
-void vdi_cuis_console(BOOL active)
-{
-    if (active) escfn3(NULL);
-    else escfn2(NULL);
-}
-#endif
 
 
 /*

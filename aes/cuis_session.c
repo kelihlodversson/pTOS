@@ -4,6 +4,7 @@
 #include "cuis_region.h"
 #include "cuis_input.h"
 #include "biosext.h"
+#include "../bios/vt52.h"
 #include "ksched.h"
 #include "screen_mode.h"
 #include "gemerror.h"
@@ -220,7 +221,7 @@ static CUIS_RECT display_clip;
  * ordinary GUI client; this lease survives its deregistration or exit. */
 static PD *console_owner;
 static PROCESS_FD_BINDING console_process;
-extern void vdi_cuis_console(BOOL active);
+
 
 /* A process-owned top strip is generic display coordination, not a GEM
  * tree/message protocol. Focus chooses among registered surfaces. */
@@ -1666,7 +1667,7 @@ static void enter_console(PD *owner)
         }
     }
     cuis_pointer_sync();
-    vdi_cuis_console(TRUE);
+    vt52_console_mode(TRUE);
 }
 
 void cuis_process_started(PD *pd)
@@ -1701,7 +1702,7 @@ void cuis_process_exit(PD *owner)
     if (console_owner && console_owner == owner) {
         UQUAD flags = cuis_input_lock();
         console_owner = NULL;
-        vdi_cuis_console(FALSE);
+        vt52_console_mode(FALSE);
         pointer_suppressed = pointer_buttons != 0;
         if (surface_owner) surface_owner->surface_events |= CUIS_SURFACE_DIRTY;
         damage_windows(); cuis_pointer_sync();

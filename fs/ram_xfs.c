@@ -45,6 +45,9 @@ typedef struct ram_node {
     ULONG id, refs, length, resident, shared_maps;
     UWORD mode, attr, time, date;
     BOOL linked, cache, writing;
+#if CONF_WITH_CDIS_SURFACES
+    const void *fixed_type;
+#endif
     char name[RAM_NAME_MAX + 1];
 } RAM_NODE;
 
@@ -657,6 +660,9 @@ static long _cdecl ram_write(FILEPTR *file, const char *data, long bytes)
     if (!bytes) return 0;
     if (start > INT32_MAX || bytes < 0 || bytes > INT32_MAX - start) return EFBIG;
     end = start + (ULONG)bytes;
+#if CONF_WITH_CDIS_SURFACES
+    if (node->fixed_type && end > node->length) return ERANGE;
+#endif
 
     /* Reclaim during staging may only touch pages in other files. */
     node->writing = TRUE;
@@ -788,6 +794,9 @@ static long _cdecl ram_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG b
 
     if (bytes != sizeof(*value)) return EINVAL;
     if (command == GEMDOS_FTRUNCATE || command == GEMDOS_FRAMFS_SETCACHE) {
+#if CONF_WITH_CDIS_SURFACES
+        if (node->fixed_type) return EACCDN;
+#endif
         if (access != WO_MODE && access != RW_MODE) return EACCDN;
         if (command == GEMDOS_FTRUNCATE) {
             LONG rc;
@@ -958,3 +967,30 @@ void ram_xfs_init(void)
         page_reclaim_register(&ram_reclaim_source);
     }
 }
+
+#if CONF_WITH_CDIS_SURFACES
+LONG ram_xfs_init_fixed(XFS_FILE *file, ULONG length, const void *type)
+{
+    RAM_NODE *node;
+
+    if (!ram_volume.mount || !length || !type) return EUNDEV;
+    if (next_id > INT32_MAX || ram_root_node.refs == UINT32_MAX) return ENOSPC;
+    node = xfs_buffer_alloc(sizeof(*node));
+    if (!node) return ENSMEM;
+    *node = (RAM_NODE){ .parent = &ram_root_node, .mode = XFS_IFREG | 0600,
+                        .length = length, .fixed_type = type, .id = next_id++ };
+    ram_root_node.refs++;
+    file->fp = (FILEPTR){ .links = 1, .flags = RW_MODE | XFS_DENY_NONE,
+                          .dev = (DEVDRV *)&ram_device };
+    file->extensions = &ram_extensions;
+    retain_cookie(node, &file->fp.fc);
+    node->opens = &file->fp;
+    return (LONG)node->id;
+}
+
+BOOL ram_xfs_fixed_type(const XFS_FILE *file, const void *type)
+{
+    return file && type && file->extensions == &ram_extensions &&
+           ram_node(&file->fp.fc)->fixed_type == type;
+}
+#endif

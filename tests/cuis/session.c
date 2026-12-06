@@ -17,7 +17,7 @@ void vdi_cuis_pointer(const MFORM *form, BOOL hidden)
     if (form) displayed_pointer = *form;
 }
 static BOOL text_console_active;
-void vdi_cuis_console(BOOL active) { text_console_active = active; }
+void vt52_console_mode(BOOL active) { text_console_active = active; }
 static PD first, second, third, fourth, fifth;
 PD *run = &first;
 static union {
