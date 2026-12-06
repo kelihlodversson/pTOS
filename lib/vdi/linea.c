@@ -91,7 +91,7 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
     __LINEA *v;
     uint32_t rgb;
     short pen, points[4];
-    if (instruction < 0xa000 || instruction > 0xa006) {
+    if (instruction < 0xa000 || (instruction > 0xa006 && instruction != 0xa00e)) {
         regs->d0 = EINVFN;
         return;
     }
@@ -115,6 +115,21 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         regs->d0 = regs->a0 = (uintptr_t)v;
         regs->a1 = (uintptr_t)s->fonts;
         regs->a2 = (uintptr_t)entries;
+        return;
+    }
+    if (instruction == 0xa00e) {
+        short control[15] = {0, 4};
+        VDIPB pb = {control, v->_INTIN, v->_PTSIN, NULL, NULL};
+        int error;
+        /* CPYRASTER ignores the Line-A clip and resolves screen MFDBs
+         * against the delegated surface. The shared ROP clips to both
+         * backings and snapshots overlapping copies. */
+        control[0] = v->_COPYTRAN ? 121 : 109;
+        control[3] = v->_COPYTRAN ? 3 : 1;
+        __builtin_memcpy(control+7, v->_CONTRL+7, 2*sizeof(MFDB *));
+        if (v->_INTIN[0] & 16) error = EINVFN; /* historical pattern flag */
+        else error = vdi_raster_blit(w,&pb);
+        if (error) regs->d0 = error;
         return;
     }
     if (!w->target.pixels) { regs->d0 = EACCDN; return; }

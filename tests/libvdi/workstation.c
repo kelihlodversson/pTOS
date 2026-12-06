@@ -35,11 +35,22 @@ static const VDI_DRIVER driver = {
     VDI_DRIVER_ABI, sizeof(driver), open_driver, draw_driver, close_driver
 };
 
+static void raster_forms(short *control, MFDB *source, MFDB *destination)
+{
+    __builtin_memcpy(control + 7, &source, sizeof(source));
+    __builtin_memcpy(control + 7 + sizeof(source) / sizeof(*control),
+                     &destination, sizeof(destination));
+}
+
 #ifdef __m68k__
-static int linea_polygon(void)
+static int linea_raster(void)
 {
     CDIS_LAYOUT layout = { CDIS_XRGB8888_LE, 5, 3, 20 };
     const short vertices[] = { 0, 0, 0, 2, 4, 2, 4, 0 };
+    const short copy_points[] = { 1, 1, 3, 1, 2, 1, 4, 1 };
+    const short mono_points[] = { 0, 0, 1, 0, 0, 2, 1, 2 };
+    unsigned short mono_data = 0x8000;
+    MFDB screen = {0}, mono = {&mono_data, 2, 1, 1, 0, 1, 0, 0, 0};
     struct vdi_linea_regs regs = {0};
     const unsigned char *pixels;
     __LINEA *table;
@@ -67,17 +78,25 @@ static int linea_polygon(void)
     table->_CONTRL[1] = 129;
     vdi_linea(&state, -1, 0xa006, &regs, 0);
     VDI_CHECK((int32_t)regs.d0 == ERANGE);
+    table->_INTIN[0] = 3;
+    __builtin_memcpy(table->_PTSIN, copy_points, sizeof(copy_points));
+    raster_forms(table->_CONTRL,&screen,&screen);
+    regs.d0 = 0;
+    vdi_linea(&state, -1, 0xa00e, &regs, 0);
+    VDI_CHECK(regs.d0 == 0 && pixels[36] == 255);
+    table->_COPYTRAN = 1;
+    table->_INTIN[0] = 2;
+    table->_INTIN[1] = 2;
+    table->_INTIN[2] = 1;
+    __builtin_memcpy(table->_PTSIN, mono_points, sizeof(mono_points));
+    raster_forms(table->_CONTRL,&mono,&screen);
+    vdi_linea(&state, -1, 0xa00e, &regs, 0);
+    VDI_CHECK(regs.d0 == 0 && pixels[40] == 0 && pixels[42] == 255 && pixels[46] == 0);
     VDI_CHECK(!sys6(GEMDOS_MUNMAP, mapping, layout.stride * layout.height, 0, 0, 0, 0));
+    (void)Cconws("libvdi Line-A polygon and raster copies: PASS\r\n");
     return 0;
 }
 #endif
-
-static void raster_forms(short *control, MFDB *source, MFDB *destination)
-{
-    __builtin_memcpy(control + 7, &source, sizeof(source));
-    __builtin_memcpy(control + 7 + sizeof(source) / sizeof(*control),
-                     &destination, sizeof(destination));
-}
 
 static int mapped_surfaces(VDIPB *pb, short *in, short *p)
 {
@@ -550,7 +569,7 @@ int main(void)
         return 0;
     }
 #ifdef __m68k__
-    VDI_CHECK(!linea_polygon());
+    VDI_CHECK(!linea_raster());
 #endif
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
     VDI_CHECK(!scoped_redraw());

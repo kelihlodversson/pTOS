@@ -45,7 +45,7 @@ its renderer while the typed client and callback tests are migrated.
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
 | GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages and fixed-cell system face run in libvdi. FreeType is a native shared dependency. Extended Speedo/NVDI inquiry and effects coverage is still incomplete. |
 | Mouse form, show/hide, input inquiries and vectors | Pending | CDIS cursor presentation, CUIS input and generic kernel callbacks. Separate the hardware input path from `vdi_mouse.c` and `vdi_input.c`. |
-| Atari Line-A | A000–A006 with per-image state and scoped mappings | Reuse native raster operations for relevant remaining packed-surface compatibility. Preserve OrthoTOS trap/continuation handling. |
+| Atari Line-A | A000–A006 with per-image state and scoped mappings | A00E reuses ordinary opaque and transparent MFDB copies. The native m68k fixture verifies an overlapping screen copy and a transparent bitmap copy. The pattern flag and remaining opcodes need separate coverage. OrthoTOS retains trap and continuation handling. |
 
 Deferred from truecolor acceptance are historical planar framebuffer
 virtualization, heterogeneous display surface formats (#1111), hardware
