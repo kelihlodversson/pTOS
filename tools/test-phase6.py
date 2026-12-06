@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-phase6-') as directory:
         if name == 'fs':
             config.syms['CONF_WITH_XFS'].set_value(2)
         else:
-            for symbol in ('CONF_WITH_ELF_SHARED', 'CONF_WITH_X32_VDI', 'CONF_WITH_USER_CALLBACKS'):
+            for symbol in ('CONF_WITH_ELF_SHARED', 'CONF_WITH_USER_CALLBACKS'):
                 config.syms[symbol].set_value(0)
             config.syms['CONF_WITH_X86_64_MEMTEST'].set_value(2)
             config.syms['CONF_WITH_MMAP'].set_value(0)

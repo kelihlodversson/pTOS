@@ -63,8 +63,8 @@ static int notice_checks(void)
     CHECK(PUB(sa,a,CUIS_NOTICE_REDRAW) == E_CHNG && !input_bad_idle);
     CHECK(!(*find_owner(run))->stream_bytes && !wa->notices);
     /* Clicking a visible part of the background requests topping, not focus. */
-    input_pointer_source = FALSE; wa->pointer_head = wa->pointer_count = 0;
-    pointer_initialized = TRUE; pointer_seen = TRUE; pointer_width = pointer_height = 200;
+    wa->pointer_head = wa->pointer_count = 0;
+    pointer_initialized = TRUE; pointer_width = pointer_height = 200;
     pointer_x = pointer_y = 10; pointer_buttons = 0;
     pointer_capture = pointer_hover = NULL; pointer_suppressed = pointer_legacy_drag = FALSE;
     CHECK(cuis_pointer_packet(0, 0, 1, NULL, NULL));

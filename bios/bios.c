@@ -30,7 +30,6 @@
 #if CONF_WITH_BINFMT
 #include "../bdos/binfmt.h"
 #endif
-#include "../vdi/vdistub.h"
 #include "bdosbind.h"
 #include "directory.h"
 #if CONF_WITH_RAMFS
@@ -444,7 +443,7 @@ static void bios_init(void)
     KDEBUG(("font_init()\n"));
     get_fonts(&font6x6, &font8x8, &font8x16); /* requires cookie_akp */
     font_init(font8x8, font8x16);
-    linea_font_init(font6x6, font8x8, font8x16);
+    linea_font_init(font8x8, font8x16);
 
 #if CONF_WITH_BLITTER
     /*
@@ -534,8 +533,7 @@ static void bios_init(void)
     vbl_list[2] = cdis_console_frame;
 #endif
 #if CONF_WITH_VIRTIO_GPU
-    /* Slot zero belongs to the VDI mouse cursor.  The GPU update is polled
-     * and only submits when its preceding request completed. */
+    /* The GPU update only submits when its preceding request completed. */
     vbl_list[1] = virtio_gpu_update;
 #endif
 
@@ -1172,12 +1170,12 @@ void biosmain(void)
 #endif
 
 
-#if CONF_WITH_X86_64_MEMTEST
-    x86_64_memtest_run();       /* reports "x86-64 memtest: PASS" or FAIL */
-#endif
-
 #if CONF_WITH_CDIS_SURFACES
     cdis_console_start();
+#endif
+
+#if CONF_WITH_X86_64_MEMTEST
+    x86_64_memtest_run();       /* reports "x86-64 memtest: PASS" or FAIL */
 #endif
 
 #if ENABLE_RESET_RESIDENT

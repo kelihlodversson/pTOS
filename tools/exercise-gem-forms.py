@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import socket
 import sys
+import tempfile
 import time
 
 endpoint, serial, output = sys.argv[1:4]
@@ -247,6 +248,27 @@ mouse_event([{"type": "btn", "data": {"down": True, "button": "left"}}])
 time.sleep(0.1)
 mouse_event([{"type": "btn", "data": {"down": False, "button": "left"}}])
 marker("x32 GEM menu bar: PASS")
+with tempfile.TemporaryDirectory() as capture_dir:
+    sample = Path(capture_dir) / "menu.ppm"
+    for stage, colour in enumerate(((0, 255, 0), (255, 0, 0)) * 2):
+        marker("x32 GEM menu handoff %d: READY" % stage)
+        while time.monotonic() < deadline:
+            command("screendump", {"filename": str(sample)})
+            magic, width, height, maximum, pixels = sample.read_bytes().split(None, 4)
+            assert magic == b"P6" and int(maximum) == 255 and int(height) > 5
+            offset = 3 * (5 * int(width) + 130)
+            if tuple(pixels[offset:offset+3]) == colour:
+                break
+            time.sleep(0.06)
+        else:
+            raise SystemExit("Composed menu did not show the expected colour at handoff %d" % stage)
+        if stage == 0:
+            control_move(800, 0)
+            control_move(0, -1600)
+            control_move(0, 160)
+        else:
+            control_move(0, 1)
+marker("x32 GEM menu handoff: PASS")
 stream.close()
 connection.close()
 print("Real keyboard/mouse GEM form and popup tests passed.")

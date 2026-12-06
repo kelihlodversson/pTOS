@@ -61,9 +61,7 @@ WORD intin[128];
 WORD ptsin[20];
 static WORD intout[64];
 static WORD ptsout[16];
-#if !defined(X32_USERLAND)
-static VDIPB vdipb = { &contrl, intin, ptsin, intout, ptsout };
-#endif
+
 
 static WORD vdi_handle;         /* the desktop's workstation */
 static WORD vdi_planes;
@@ -77,12 +75,11 @@ GRECT gl_clip;
 
 static void vdi_call(void)
 {
-#if defined(X32_USERLAND)
     LONG rc;
     short control[15] = {contrl.code, contrl.nptsin, 0, contrl.nintin, 0, contrl.subcode, contrl.handle};
     if (contrl.code == 109 || contrl.code == 110) {
-        memcpy(control+7,&contrl.args.raster.source,sizeof(contrl.args.raster.source));
-        memcpy(control+9,&contrl.args.raster.destination,sizeof(contrl.args.raster.destination));
+        memcpy(control+7,&contrl.ptr1,sizeof(contrl.ptr1));
+        memcpy(control+7+sizeof(contrl.ptr1)/sizeof(*control),&contrl.ptr2,sizeof(contrl.ptr2));
     }
     rc = desk_native_vdi(control,intin,ptsin,intout,ptsout);
     contrl.handle = control[6]; contrl.nptsout = control[2]; contrl.nintout = control[4];
@@ -91,31 +88,11 @@ static void vdi_call(void)
         sprintf(message, "VDI %d error %ld\r\n", contrl.code, (long)rc);
         Cconws(message);
     }
-#elif defined(__arm__)
-    register unsigned long r0 __asm__("r0") = VDI_OPCODE;
-    register void *r1 __asm__("r1") = &vdipb;
-
-    __asm__ volatile ("svc 2"
-                      : "+r" (r0), "+r" (r1)
-                      :
-                      : "r2", "r3", "r7", "r12", "lr", "memory", "cc");
-#else
-    __asm__ volatile ("move.l  %0,%%d1\n\t"
-                      "move.w  #115,%%d0\n\t"
-                      "trap    #2"
-                      :
-                      : "g" (&vdipb)
-                      : "d0", "d1", "d2", "a0", "a1", "a2", "memory", "cc");
-#endif
 }
 
 /* a call of the desktop's workstation, with the numbers of the parameters */
 static void desk_vdi(WORD opcode, WORD nptsin, WORD nintin, WORD sub)
 {
-#if defined(X32_USERLAND)
-    if (opcode != 109 && opcode != 110)
-        memset(&contrl.args, 0, sizeof(contrl.args));
-#endif
     contrl.code = opcode;
     contrl.nptsin = nptsin;
     contrl.nptsout = 0;
@@ -473,13 +450,8 @@ void gsx_trans(void *addr, UWORD wb, UWORD h)
     fix_mfdb(&src, addr, wb, h);
     src.fd_stand = TRUE;
     fix_mfdb(&dst, addr, wb, h);
-#if defined(X32_USERLAND)
-    contrl.args.raster.source = (VDI_USER_FDB *)&src;
-    contrl.args.raster.destination = (VDI_USER_FDB *)&dst;
-#else
     contrl.ptr1 = &src;
     contrl.ptr2 = &dst;
-#endif
     desk_vdi(110, 0, 0, 0);                  /* vrn_trnfm() */
 #endif
 }
@@ -522,13 +494,8 @@ void bb_screen(WORD scsx, WORD scsy, WORD scdx, WORD scdy, WORD scw, WORD sch)
     ptsin[6] = scdx + scw - 1;
     ptsin[7] = scdy + sch - 1;
     intin[0] = S_ONLY;
-#if defined(X32_USERLAND)
-    contrl.args.raster.source = (VDI_USER_FDB *)&src;
-    contrl.args.raster.destination = (VDI_USER_FDB *)&dst;
-#else
     contrl.ptr1 = &src;
     contrl.ptr2 = &dst;
-#endif
     graf_mouse(M_OFF, NULL);
     desk_vdi(109, 4, 1, 0);                  /* vro_cpyfm() */
     graf_mouse(M_ON, NULL);

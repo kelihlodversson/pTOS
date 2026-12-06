@@ -35,9 +35,6 @@
 #if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_CALLBACKS
 #include "../bios/machine/pc-x86_64/pc_x86_64_memtest.h"
 #endif
-#if CONF_WITH_X32_VDI
-#include "vdi_service.h"
-#endif
 #if CONF_WITH_KHEAP
 #include "kheap.h"
 #include "kprint.h"
@@ -3162,9 +3159,6 @@ void kproc_destroy(PD *pd)
 
 #if CONF_WITH_CUIS
             cuis_process_exit(pd);
-#endif
-#if CONF_WITH_X32_VDI
-            vdi_service_process_exit(pd);
 #endif
 #if CONF_WITH_USER_CALLBACKS
             user_callback_process_exit(pd);

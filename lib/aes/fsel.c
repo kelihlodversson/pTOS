@@ -8,7 +8,6 @@
 #include "gemlayout.h"
 #include "gemobjbounds.h"
 #include "gemobjtree.h"
-#include "vdi_service.h"
 #include "app_context.h"
 #include "gemerror.h"
 #include "string.h"
@@ -104,36 +103,25 @@ WORD aes_fsel_drive(FSEL_CONTEXT *aes_fsel)
 void aes_fsel_copy_screen(FSEL_CONTEXT *aes_fsel, WORD sx, WORD sy, WORD dx, WORD dy, WORD width, WORD height)
 {
     FSEL_CONTEXT *c = aes_fsel;
-    VDI_SERVICE_SCREEN_REQUEST request = { 0 };
-    WORD clip[4];
+    WORD points[8], clip[4];
+    WORD handle = aes_app_context(c->global)->graphics.surface_handle;
     if (!c->ok || width <= 0 || height <= 0) return;
-    request.mode = 3;
-    request.xy[0] = sx; request.xy[1] = sy;
-    request.xy[2] = sx+width-1; request.xy[3] = sy+height-1;
-    request.xy[4] = dx; request.xy[5] = dy;
-    request.xy[6] = dx+width-1; request.xy[7] = dy+height-1;
+    points[0] = sx; points[1] = sy;
+    points[2] = sx+width-1; points[3] = sy+height-1;
+    points[4] = dx; points[5] = dy;
+    points[6] = dx+width-1; points[7] = dy+height-1;
     clip[0] = c->clip.g_x; clip[1] = c->clip.g_y;
     clip[2] = clip[0]+c->clip.g_w-1; clip[3] = clip[1]+c->clip.g_h-1;
-    if (c->layer.token) {
-        WORD native = aes_app_context(c->global)->graphics.surface_handle;
-        if (aes_vdi_copy_region(native,request.xy,clip) != E_OK) c->ok = FALSE;
-        return;
-    }
-    if (aes_graphics_call(VDI_SERVICE_CLIP,c->handle,1,(uintptr_t)clip,0) != E_OK ||
-        aes_graphics_call(VDI_SERVICE_SCREEN_COPY,c->handle,(uintptr_t)&request,0,0) != E_OK) c->ok = FALSE;
-    if (aes_graphics_call(VDI_SERVICE_CLIP,c->handle,0,(uintptr_t)clip,0) != E_OK) c->ok = FALSE;
+    if (aes_vdi_copy_region(handle,points,clip) != E_OK) c->ok = FALSE;
 }
 
 WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *title, AESGLOBAL *global)
 {
     FSEL_CONTEXT c = { 0 };
     FSEL_CONTEXT *aes_fsel = &c;
-    VDI_SERVICE_WORKSTATION ws;
-    WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 }, count, i, result = 0, pressed = 0;
+    WORD count, i, result = 0, pressed = 0;
     char staged_path[MAXPATHLEN], staged_selection[LEN_ZFNAME];
-    void *snapshot = NULL;
-    ULONG bytes;
-    BOOL display = FALSE, mouse = FALSE, keyboard = FALSE, overlay = FALSE, opened = FALSE, copied = FALSE;
+    BOOL display = FALSE, mouse = FALSE, keyboard = FALSE, overlay = FALSE;
     c.session = aes_application_session(global); c.global = global; c.ok = TRUE;
     if (c.session < 0 || !button || !checked_string(path,sizeof(staged_path)) ||
         !checked_string(selection,sizeof(staged_selection)) || (title && !checked_string(title,128)) ||
@@ -150,8 +138,6 @@ WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *titl
         (LONG)c.bounds.g_x+c.bounds.g_w > c.metrics.width || (LONG)c.bounds.g_y+c.bounds.g_h > c.metrics.height) goto done;
     c.drives = aes_drive_map();
     if (!c.ok || c.drives < 0) goto done;
-    bytes = (ULONG)((c.bounds.g_w+15)&~15)*c.bounds.g_h*4;
-    if (bytes > VDI_SERVICE_MAX_BITMAP) goto done;
     if (cuis_call6(CUIS_DISPLAY_LOCK,c.session,1,1,0,0,0) != E_OK) goto done;
     display = TRUE;
     if (cuis_call6(CUIS_MOUSE_LOCK,c.session,1,1,0,0,0) != E_OK) goto done;
@@ -160,28 +146,15 @@ WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *titl
     keyboard = TRUE;
     if (!aes_frames_suspend(global)) goto done;
     overlay = TRUE;
-    if (aes_overlay_open(global,&c.bounds,&c.layer)) {
-        if (aes_overlay_show(&c.layer)) goto interact;
-        if (!aes_overlay_close(global,&c.layer)) { c.ok = FALSE; goto done; }
-    }
-    snapshot = aes_temporary_alloc(bytes,global);
-    if (!snapshot) goto done;
-    if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) goto done;
-    opened = TRUE; c.handle = ws.handle;
-    if (aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&c.bounds,(uintptr_t)snapshot,0) != E_OK) goto done;
-    copied = TRUE;
-interact:
+    if (!aes_overlay_open(global,&c.bounds,&c.layer) || !aes_overlay_show(&c.layer)) goto done;
     result = aes_fsel_core(aes_fsel, staged_path,staged_selection,&pressed,(char *)title);
     if (!c.ok) result = 0;
 done:
     if (c.dial) (void)aes_fsel_dial(aes_fsel, FMD_FINISH,&c.center,&c.bounds);
     if (!aes_overlay_close(global,&c.layer)) c.ok = FALSE;
-    if (copied && aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&c.bounds,(uintptr_t)snapshot,1) != E_OK) c.ok = FALSE;
-    if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) c.ok = FALSE;
     if (keyboard && cuis_call6(CUIS_KEYBOARD_LOCK,c.session,0,0,0,0,0) != E_OK) c.ok = FALSE;
     if (mouse && cuis_call6(CUIS_MOUSE_LOCK,c.session,0,0,0,0,0) != E_OK) c.ok = FALSE;
     if (display && cuis_call6(CUIS_DISPLAY_LOCK,c.session,0,0,0,0,0) != E_OK) c.ok = FALSE;
-    if (snapshot) (void)aes_resource_discard(snapshot);
     if (overlay) aes_frames_resume(global);
     if (!result || !c.ok || (pressed != 0 && pressed != 1)) return 0;
     strcpy(path,staged_path); strcpy(selection,staged_selection); *button = pressed;

@@ -14,19 +14,6 @@
 
 #include "emutos.h"
 #include "biosmem.h"
-#if !ARCH_M68K
-#include "../vdi/vdi_defs.h"    /* FIXME */
-
-/*
- * VDI physical work station
- *
- * This could in theory go anywhere.  However, Warp9 accesses it via
- * a short address, so for compatibility we place it in the first 32K
- * of memory.
- */
-Vwk phys_work;
-#endif
-
 /* Disk buffer pointed by dskbufp
  *
  * This is placed here for two reasons:

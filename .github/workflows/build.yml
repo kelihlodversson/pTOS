@@ -287,7 +287,7 @@ jobs:
           import kconfiglib
           config = kconfiglib.Kconfig()
           config.load_config()
-          for name in ("CONF_WITH_X32_VDI", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES", "CONF_WITH_XFS"):
+          for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES", "CONF_WITH_XFS"):
               config.syms[name].set_value(2)
           assert config.syms["CONF_WITH_CUIS"].str_value == "y"
           assert config.syms["CONF_WITH_CUIS_WAIT_TEST"].str_value == "y"
@@ -866,10 +866,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The kernel images the arm-rpi job above already built for rpi1-4 --
-      # rebuilding them here too would just double the wait.  The artifact
-      # also holds rpi2-sparse and rpi2-aspace, which are VDI and
-      # test variants and not part of the SD card: they are not copied.
+      # Reuse the release kernels from the arm-rpi build artifacts.
       - name: Collect the rpi1-4 kernel images
         uses: actions/download-artifact@v4
         with:

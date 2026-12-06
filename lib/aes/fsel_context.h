@@ -9,7 +9,6 @@
 #include "gem_rsc.h"
 typedef struct aes_fsel_call {
     AESGLOBAL *global;
-    WORD handle;
     AES_OVERLAY layer;
     LONG session;
     BOOL ok, dial;

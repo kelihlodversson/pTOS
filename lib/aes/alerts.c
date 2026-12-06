@@ -2,7 +2,6 @@
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "libaes.h"
 #include "gemerror.h"
-#include "vdi_service.h"
 #include "application.h"
 #include "transport.h"
 #include "alert_context.h"
@@ -15,13 +14,10 @@ WORD mt_form_alert(WORD button, const char *text, AESGLOBAL *global)
     ALERT_CONTEXT c = { 0 };
     ALERT_CONTEXT *aes_alert_context = &c;
     AES_OVERLAY layer = {0};
-    VDI_SERVICE_WORKSTATION ws;
-    WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 }, i, selection = 0;
+    WORD i, selection = 0;
     GRECT rect;
     LONG session = aes_application_session(global);
-    UQUAD memory = 0;
-    ULONG bytes;
-    BOOL opened = FALSE, display = FALSE, copied = FALSE, overlay = FALSE, ok = TRUE;
+    BOOL display = FALSE, overlay = FALSE, ok = TRUE;
     if (session < 0 || button < 0 || button > MAX_BUTNUM || !text ||
         text[0] != '[' || text[1] < '0' || text[1] > '3' || text[2] != ']' || text[3] != '[' ||
         !aes_layout_metrics(&c.metrics,global)) return 0;
@@ -39,35 +35,20 @@ WORD mt_form_alert(WORD button, const char *text, AESGLOBAL *global)
         c.objects[BUTOFF+i].ob_spec.free_string = c.buttons[i];
     }
     aes_alert_tree(aes_alert_context, button,(char *)text,&rect);
-    if (rect.g_w <= 0 || rect.g_h <= 0 || rect.g_w > 32752) goto done;
-    bytes = (ULONG)((rect.g_w+15)&~15) * rect.g_h * 4;
-    if (bytes > VDI_SERVICE_MAX_BITMAP) goto done;
+    if (rect.g_w <= 0 || rect.g_h <= 0) goto done;
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) goto done;
     display = TRUE;
     if (!aes_frames_suspend(global)) goto done;
     overlay = TRUE;
-    if (aes_overlay_open(global,&rect,&layer)) {
-        if (mt_objc_draw(c.objects,0,MAX_DEPTH,rect.g_x,rect.g_y,rect.g_w,rect.g_h,global) &&
-            aes_overlay_show(&layer)) goto interact;
-        if (!aes_overlay_close(global,&layer)) goto done;
-    }
-    memory = aes_memory_call(0x48,bytes);
-    if ((QUAD)memory <= 0) { memory = 0; goto done; }
-    if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) goto done;
-    opened = TRUE;
-    if (aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,memory,0) != E_OK) goto done;
-    copied = TRUE;
-    if (!mt_objc_draw(c.objects,0,MAX_DEPTH,rect.g_x,rect.g_y,rect.g_w,rect.g_h,global)) goto done;
-interact:
+    if (!aes_overlay_open(global,&rect,&layer) ||
+        !mt_objc_draw(c.objects,0,MAX_DEPTH,rect.g_x,rect.g_y,rect.g_w,rect.g_h,global) ||
+        !aes_overlay_show(&layer)) goto done;
     selection = mt_form_do(c.objects,0,global);
     if (selection >= BUTOFF && selection < BUTOFF+MAX_BUTNUM) selection -= BUTOFF-1;
     else selection = 0;
 done:
     if (!aes_overlay_close(global,&layer)) ok = FALSE;
-    if (copied && aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,memory,1) != E_OK) ok = FALSE;
-    if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) ok = FALSE;
     if (display && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
-    if (memory && (LONG)aes_memory_call(0x49,memory) != E_OK) ok = FALSE;
     if (overlay) aes_frames_resume(global);
     return ok ? selection : 0;
 }

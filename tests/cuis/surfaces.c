@@ -2,7 +2,6 @@
 static int surface_checks(void)
 {
     LONG a, b, c, window, previous_ticket;
-    CUIS_RECT rect;
     CUIS_CLIENT *previous, *next;
     next_handle = next_window_handle = 0;
     run = &first; a = cuis_service(CUIS_SESSION_START,0);
@@ -18,12 +17,12 @@ static int surface_checks(void)
     CHECK(cuis_surface_service(CUIS_SURFACE_STATUS,b,3,0) == EINVAL);
     run = &first;
     CHECK(cuis_display_lock(a,1,1) == E_OK);
-    CHECK(cuis_vdi_clip(0,&rect) && rect.y == 20 && rect.height == display_height-20);
+    CHECK(surface_owner == *find_owner(&second) && surface_height == 20);
     run = &second;
     CHECK(test_surface_install(b,21) == EAGAIN);
     run = &first;
     CHECK(test_surface_install(a,19) == E_OK);
-    CHECK(cuis_vdi_clip(0,&rect) && rect.y == 0 && rect.height == display_height);
+    CHECK(surface_owner == *find_owner(&first) && surface_height == 19);
     CHECK(cuis_display_lock(a,0,0) == E_OK);
     CHECK(read_ready_events(a,CUIS_READY_SURFACE,0) == CUIS_READY_SURFACE);
     CHECK(test_surface_work(a,TRUE) & CUIS_SURFACE_DIRTY);
@@ -72,14 +71,14 @@ static int surface_checks(void)
     CHECK(cuis_display_lock(a,1,1) == E_OK);
     CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25,0) > 0);
     CHECK(surface_owner == previous && surface_front == previous && surface_front->surface_next == next);
-    CHECK((*find_owner(run))->surface_height == 19 && cuis_vdi_clip(0,&rect) && rect.y == 0);
+    CHECK((*find_owner(run))->surface_height == 19 && surface_painter == *find_owner(run));
     CHECK(test_surface_install(a,26) == EACCDN);
     run = &second;
     CHECK(cuis_surface_service(CUIS_SURFACE_END,b,surface_ticket,0) == EACCDN);
     run = &first;
     CHECK(cuis_surface_service(CUIS_SURFACE_END,a,surface_ticket,0) == E_OK);
     CHECK(surface_owner == previous && surface_front == previous && previous->surface_next == next);
-    CHECK(cuis_vdi_clip(0,&rect) && rect.y == 18);
+    CHECK(!surface_painter && surface_height == 18);
     previous_ticket = cuis_surface_service(CUIS_SURFACE_BEGIN,a,25,0);
     CHECK(previous_ticket > 0);
     CHECK(cuis_display_lock(a,0,0) == E_OK && !surface_painter);

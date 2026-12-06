@@ -19,7 +19,6 @@
 #include "tosvars.h"
 #include "bios.h"
 #include "biosext.h"
-#include "../vdi/vdistub.h"
 #if CONF_WITH_HIGHER_HALF
 #ifdef MACHINE_RPI
 #include "raspi_memory.h"
@@ -114,7 +113,6 @@ void bmem_init(void)
     KDEBUG(("        _data = %p\n", _data));
     KDEBUG(("       _edata = %p\n", _edata));
     KDEBUG(("         _bss = %p\n", _bss));
-    KDEBUG(("   _endvdibss = %p\n", _endvdibss));
     KDEBUG(("        _ebss = %p\n", _ebss));
     KDEBUG(("       stkbot = %p\n", stkbot));
     KDEBUG(("       stktop = %p\n", stktop));

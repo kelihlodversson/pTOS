@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-shared-root-') as directory:
     config.load_config('configs/pc-x86_64_defconfig')
     config.load_config('tools/hosted-legacy-profile.config', replace=False)
     for name in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_ELF_SHARED',
-                 'CONF_WITH_CUIS', 'CONF_WITH_X32_VDI', 'CONF_WITH_USER_CALLBACKS'):
+                 'CONF_WITH_CUIS', 'CONF_WITH_USER_CALLBACKS'):
         config.syms[name].set_value(0)
     config.syms['CONF_WITH_MMAP'].set_value(2)
     config.syms['CONF_WITH_X86_64_MEMTEST'].set_value(2)

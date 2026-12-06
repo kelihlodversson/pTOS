@@ -49,7 +49,6 @@ cp obj/x32/x32probe.elf esp/X32CB.TOS
 cp x32hello.elf esp/X32HELLO.TOS
 # The optional VDI self-test loads a second client while the first
 # still owns a workstation, to check process isolation.
-cp obj/x32/x32probe.elf esp/X32VDI.TOS
 # the same program linked for another address, which Pexec() has to
 # move into the image window and relocate
 cp x32reloc.elf esp/X32RELOC.TOS
@@ -125,16 +124,8 @@ if ! grep -q 'x86-64 user callbacks: PASS' boot.log; then
   echo "::error::typed callbacks, nesting, alternate stacks, faults or baseline refusal failed"
   exit 1
 fi
-if grep -q '^CONF_WITH_X32_VDI=y' .config && ! grep -q 'x86-64 VDI client: PASS' boot.log; then
-  echo "::error::the ring-3 VDI client, validation and ownership tests did not pass"
-  exit 1
-fi
-if grep -q '^CONF_WITH_X32_VDI=y' .config && ! grep -q 'x86-64 VDI padded pitch: PASS' boot.log; then
-  echo "::error::VDI initialization or drawing corrupted padded framebuffer rows"
-  exit 1
-fi
-if grep -q '^CONF_WITH_X32_VDI=y' .config && ! grep -q 'x86-64 VDI coordinate bounds: PASS' boot.log; then
-  echo "::error::VDI coordinate bounds or large-screen drawing checks did not pass"
+if ! grep -q 'x86-64 retired VDI boundary: PASS' boot.log; then
+  echo '::error::Retired VDI syscall rejection did not pass'
   exit 1
 fi
 

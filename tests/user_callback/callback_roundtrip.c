@@ -2,8 +2,8 @@
 /* Real ring-3 callbacks, nesting, alternate stacks, revocation and faults. */
 #include "config.h"
 #include "portab.h"
+#include "bdosdefs.h"
 #include "user_callback.h"
-#include "vdi_service.h"
 #include "gemerror.h"
 
 int callback_roundtrip_checks(const char *tail);
@@ -22,12 +22,11 @@ static LONG raw(ULONG cls, ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     return (LONG)result;
 }
 
-#if CONF_WITH_USER_CALLBACKS && CONF_WITH_X32_VDI
-static WORD handle;
-static volatile ULONG ticks, buttons, cursors, wheels, motion_calls;
+#if CONF_WITH_USER_CALLBACKS
+static volatile ULONG ticks, parent_calls, child_calls;
 static volatile int handler_failure;
 static USER_CALLBACK_STACK stack;
-static ULONG previous_motion;
+static ULONG previous_timer;
 static char mode;
 static ULONG *volatile fault_address;
 static USER_CALLBACK_STACK *oom_output;
@@ -37,9 +36,13 @@ extern const UBYTE callback_quota_handlers[], callback_quota_handlers_end[];
 #define CHECK(expr) do { if (!(expr) && !failure) failure = __LINE__; } while (0)
 #define HCHECK(expr) do { if (!(expr) && !handler_failure) handler_failure = __LINE__; } while (0)
 
-static LONG exchange(WORD code, ULONG handler, VDI_SERVICE_VECTOR_RESULT *old)
+static LONG exchange(WORD code, ULONG handler, USER_CALLBACK_TIMER_RESULT *old)
 {
-    return raw(VDI_SERVICE_CLASS, VDI_SERVICE_VECTOR, handle, code, handler, (uintptr_t)old);
+    if (code == 118)
+        return raw(USER_CALLBACK_CLASS, USER_CALLBACK_TIMER_EXCHANGE, handler, (uintptr_t)old, 0, 0);
+    return raw(USER_CALLBACK_CLASS, USER_CALLBACK_POINTER_EXCHANGE,
+               code == 134 ? USER_POINTER_WHEEL : code - 125, handler,
+               (uintptr_t)&old->old_handler, 0);
 }
 
 static void handler_checks(void)
@@ -81,53 +84,13 @@ static void timer(int ms)
     __asm__ volatile ("pxor %%xmm15,%%xmm15" ::: "xmm15");
 }
 
-static void button(WORD status)
-{
-    handler_checks();
-    HCHECK(status == 0x1234);
-    buttons++;
-}
-
-static void cursor(WORD x, WORD y)
-{
-    handler_checks();
-    HCHECK(x == -7 && y == 32767);
-    cursors++;
-}
-
-static void wheel(WORD n, WORD amount)
-{
-    handler_checks();
-    HCHECK(n == 1 && amount == -3);
-    wheels++;
-}
-
-static ULONG child_motion(WORD x, WORD y)
-{
-    handler_checks();
-    motion_calls++;
-    return MAKE_ULONG(x + 10, y + 20);
-}
-
-static ULONG queued_motion(WORD x, WORD y)
-{
-    static const WORD expected_x[3] = { 100, 107, 110 };
-    static const WORD expected_y[3] = { 100, 109, 113 };
-
-    HCHECK(motion_calls < 3);
-    if (motion_calls < 3) {
-        HCHECK(x == expected_x[motion_calls] && y == expected_y[motion_calls]);
-        motion_calls++;
-    }
-    /* The kernel test injects a real mouse packet at the first two calls,
-     * while this handler is active, and checks the native cursor state. */
-    HCHECK(raw(1, 0x10b, 0, 0, 0, 0) > 0);
-    return MAKE_ULONG(x + 10, y + 20);
-}
+#if CONF_WITH_CUIS
+static void cursor(WORD x, WORD y) { (void)x; (void)y; }
+static void wheel(WORD n, WORD amount) { (void)n; (void)amount; }
 
 static int native_old_checks(void)
 {
-    VDI_SERVICE_VECTOR_RESULT old_cursor, old_wheel, old;
+    USER_CALLBACK_TIMER_RESULT old_cursor, old_wheel, old;
     int failure = 0;
 
     CHECK(exchange(127, (uintptr_t)cursor, &old_cursor) == E_OK);
@@ -151,28 +114,30 @@ static int native_old_checks(void)
     return failure;
 }
 
+#endif
+
 static ULONG quota_handler(ULONG index)
 {
     return (ULONG)(uintptr_t)callback_quota_handlers + index * 16;
 }
 
-static void quota_parent(WORD status)
+static void quota_parent(int status)
 {
-    VDI_SERVICE_VECTOR_RESULT old = { 0x12345678, 123, 456 };
+    USER_CALLBACK_TIMER_RESULT old = { 0x12345678, 123, 456 };
     ULONG i;
 
     HCHECK(status == quota_calls);
     quota_calls++;
     if (status < USER_CALLBACK_CAPS - 1) {
-        HCHECK(exchange(125, (uintptr_t)quota_parent, &old) == E_OK);
+        HCHECK(exchange(118, (uintptr_t)quota_parent, &old) == E_OK);
         HCHECK(old.old_handler == USER_CALLBACK_IMAGE + USER_CALLBACK_STUBS +
                ((ULONG)status + 1) * USER_CALLBACK_STUB_SIZE);
     } else if (status == USER_CALLBACK_CAPS - 1) {
         /* All OLD slots are occupied. Failure with an existing target must
          * retain it, and failures with new targets must return their quota. */
-        HCHECK(exchange(125, (uintptr_t)quota_parent, &old) == ENSMEM);
+        HCHECK(exchange(118, (uintptr_t)quota_parent, &old) == ENSMEM);
         for (i = 0; i < USER_CALLBACK_CAPS; i++)
-            HCHECK(exchange(125, quota_handler(i), &old) == ENSMEM);
+            HCHECK(exchange(118, quota_handler(i), &old) == ENSMEM);
         HCHECK(old.old_handler == 0x12345678 && old.tick_ms == 123 && old.reserved == 456);
     }
     HCHECK(raw(1, 0x10b, 0, 0, 0, 0) > 0);
@@ -180,62 +145,66 @@ static void quota_parent(WORD status)
 
 static int quota_checks(BOOL child)
 {
-    VDI_SERVICE_VECTOR_RESULT old, direct, native;
+    USER_CALLBACK_TIMER_RESULT old, direct, native;
     ULONG i, parent = 0;
     int failure = 0;
 
     CHECK(callback_quota_handlers_end - callback_quota_handlers == USER_CALLBACK_CAPS * 32);
     if (child) {
         for (i = 0; i < USER_CALLBACK_CAPS; i++) {
-            CHECK(exchange(125, quota_handler(i), &old) == E_OK);
+            CHECK(exchange(118, quota_handler(i), &old) == E_OK);
             if (!i)
                 parent = old.old_handler;
             CHECK(old.old_handler == parent);
             if (failure)
                 return failure;
-            ((void (*)(WORD))(uintptr_t)parent)((WORD)i);
+            ((void (*)(int))(uintptr_t)parent)((WORD)i);
         }
         /* Failed exchanges left this child's last handler installed. Restore
          * the original parent capability and prove it still delivers. */
-        CHECK(exchange(125, parent, &direct) == E_OK);
+        CHECK(exchange(118, parent, &direct) == E_OK);
         CHECK(direct.old_handler == quota_handler(USER_CALLBACK_CAPS - 1));
-        ((void (*)(WORD))(uintptr_t)parent)(USER_CALLBACK_CAPS);
+        ((void (*)(int))(uintptr_t)parent)(USER_CALLBACK_CAPS);
     } else {
-        CHECK(exchange(125, (uintptr_t)quota_parent, &native) == E_OK);
+        CHECK(exchange(118, (uintptr_t)quota_parent, &native) == E_OK);
         CHECK(x32_exec_argument(PE_LOADGO, "X32CB.TOS", "+", 0) == E_OK);
         CHECK(quota_calls == USER_CALLBACK_CAPS + 1 && !handler_failure);
         /* The full OLD table must not prevent same-owner exchanges. Exactly
          * 63 registration slots remain after the one original handler. Use
          * fresh addresses: retrying failed targets could reuse leaked records. */
         for (i = 0; i < USER_CALLBACK_CAPS - 1; i++) {
-            CHECK(exchange(125, quota_handler(USER_CALLBACK_CAPS + i), &old) == E_OK);
+            CHECK(exchange(118, quota_handler(USER_CALLBACK_CAPS + i), &old) == E_OK);
             CHECK(old.old_handler == (i ? quota_handler(USER_CALLBACK_CAPS + i - 1) :
                                      (uintptr_t)quota_parent));
         }
         old.old_handler = 0x12345678;
-        CHECK(exchange(125, quota_handler(2 * USER_CALLBACK_CAPS - 1), &old) == ENSMEM);
+        CHECK(exchange(118, quota_handler(2 * USER_CALLBACK_CAPS - 1), &old) == ENSMEM);
         CHECK(old.old_handler == 0x12345678);
-        CHECK(exchange(125, (uintptr_t)quota_parent, &old) == E_OK);
+        CHECK(exchange(118, (uintptr_t)quota_parent, &old) == E_OK);
         CHECK(old.old_handler == quota_handler(2 * USER_CALLBACK_CAPS - 2));
-        CHECK(exchange(125, native.old_handler, &old) == E_OK);
+        CHECK(exchange(118, native.old_handler, &old) == E_OK);
         CHECK(old.old_handler == (uintptr_t)quota_parent);
     }
     return failure;
 }
 
-static ULONG parent_motion(WORD x, WORD y)
+static void child_timer(int ms)
 {
-    VDI_SERVICE_VECTOR_RESULT old;
-    ULONG result;
-
     handler_checks();
-    motion_calls++;
-    /* The child's vector is OLD here: reenter its process on a second
-     * kernel stack while this owner's first callback is still suspended. */
-    HCHECK(exchange(126, (uintptr_t)parent_motion, &old) == E_OK);
-    previous_motion = old.old_handler;
-    result = ((ULONG (*)(WORD, WORD))(uintptr_t)previous_motion)(x, y);
-    return MAKE_ULONG(HIWORD(result) + 1, LOWORD(result) + 2);
+    HCHECK(ms == 124);
+    child_calls++;
+}
+
+static void parent_timer(int ms)
+{
+    USER_CALLBACK_TIMER_RESULT old;
+    handler_checks();
+    HCHECK(ms == 123);
+    parent_calls++;
+    /* Nested chain switches to the child's active vector until it exits. */
+    HCHECK(exchange(118, (uintptr_t)parent_timer, &old) == E_OK);
+    previous_timer = old.old_handler;
+    ((void (*)(int))(uintptr_t)previous_timer)(ms + 1);
 }
 
 static int prepare_stack(void)
@@ -276,35 +245,27 @@ static int prepare_stack(void)
 
 static int child_checks(BOOL fault_parent)
 {
-    VDI_SERVICE_VECTOR_RESULT old, direct;
+    USER_CALLBACK_TIMER_RESULT old, direct;
     int failure = 0;
-
+    CHECK(exchange(118, (uintptr_t)child_timer, &old) == E_OK);
+    if (failure) return failure;
+    ((void (*)(int))(uintptr_t)old.old_handler)(123);
     if (fault_parent) {
-        CHECK(exchange(125, (uintptr_t)button, &old) == E_OK);
-        ((void (*)(WORD))(uintptr_t)old.old_handler)(0x1234);
-        /* A foreign owner's fault must return here, not unwind this child. */
+        /* A foreign owner's fault must return here, allowing our own exit. */
         CHECK(raw(1, 0x10b, 0, 0, 0, 0) > 0);
         return failure;
     }
-    CHECK(exchange(125, (uintptr_t)button, &old) == E_OK);
-    ((void (*)(WORD))(uintptr_t)old.old_handler)(0x1234);
-    CHECK(exchange(127, (uintptr_t)cursor, &old) == E_OK);
-    ((void (*)(WORD, WORD))(uintptr_t)old.old_handler)(-7, 32767);
-    CHECK(exchange(134, (uintptr_t)wheel, &old) == E_OK);
-    ((void (*)(WORD, WORD))(uintptr_t)old.old_handler)(1, -3);
-    CHECK(exchange(126, (uintptr_t)child_motion, &old) == E_OK);
-    CHECK(((ULONG (*)(WORD, WORD))(uintptr_t)old.old_handler)(2, 3) == MAKE_ULONG(13, 25));
-    CHECK(motion_calls == 1);
-    /* Same-owner OLD is the exact typed code address; wrong-signature
-     * capability stubs cannot be installed as another callback kind. */
-    CHECK(exchange(126, (uintptr_t)child_motion, &direct) == E_OK);
-    CHECK(exchange(126, (uintptr_t)child_motion, &direct) == E_OK);
-    CHECK(direct.old_handler == (uintptr_t)child_motion);
+    CHECK(child_calls == 1);
+    CHECK(exchange(118, (uintptr_t)child_timer, &direct) == E_OK);
+    CHECK(exchange(118, (uintptr_t)child_timer, &direct) == E_OK);
+    CHECK(direct.old_handler == (uintptr_t)child_timer);
+#if CONF_WITH_CUIS
     CHECK(exchange(125, old.old_handler, &direct) == EIMBA);
+#endif
     return failure ? failure : handler_failure;
 }
 
-static void parent_fault(WORD status)
+static void parent_fault(int status)
 {
     (void)status;
     if (mode == 'O')
@@ -315,37 +276,20 @@ static void parent_fault(WORD status)
 
 int callback_roundtrip_checks(const char *tail)
 {
-#if CONF_WITH_USER_CALLBACKS && CONF_WITH_X32_VDI
-    VDI_SERVICE_WORKSTATION ws;
-    VDI_SERVICE_VECTOR_RESULT old, direct;
+#if CONF_WITH_USER_CALLBACKS
+    USER_CALLBACK_TIMER_RESULT old, direct;
     USER_CALLBACK_STACK disabled = { 0, 0, USER_CALLBACK_SS_DISABLE };
-    WORD input[11] = { 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 2 };
     int failure = 0;
     LONG rc;
 
     mode = tail[0];
-    CHECK(raw(VDI_SERVICE_CLASS, VDI_SERVICE_OPEN, (uintptr_t)input, (uintptr_t)&ws, 0, 0) == E_OK);
-    if (failure)
-        return failure;
-    handle = ws.handle;
     CHECK(prepare_stack() == 0);
     if (mode == 'K' || mode == '+')
         return quota_checks(mode == '+');
     if (mode == 'J' || mode == '&')
         return child_checks(mode == '&');
-    if (mode == 'R') {
-        USER_CALLBACK_STACK current;
-        ULONG attempts = 100000;
-
-        CHECK(exchange(126, (uintptr_t)queued_motion, &old) == E_OK);
-        while (motion_calls < 3 && attempts--)
-            CHECK(Psigaltstack(NULL, &current) == E_OK);
-        CHECK(motion_calls == 3 && !handler_failure);
-        CHECK(exchange(126, old.old_handler, &direct) == E_OK);
-        return failure;
-    }
     if (mode == '%' || mode == 'Q' || mode == 'O') {
-        CHECK(exchange(125, (uintptr_t)parent_fault, &old) == E_OK);
+        CHECK(exchange(118, (uintptr_t)parent_fault, &old) == E_OK);
         if (mode == 'Q') {
             CHECK(Psigaltstack(&disabled, NULL) == E_OK);
             stack.ss_flags = USER_CALLBACK_SS_DISABLE;
@@ -374,9 +318,18 @@ int callback_roundtrip_checks(const char *tail)
         CHECK(raw(1, 0x4b, PE_GOTHENFREE, 0, 0x10000, 0) == EINVFN);
         if (failure)
             return failure;
+#if CONF_WITH_CUIS
         failure = native_old_checks();
-        if (failure)
-            return failure;
+        if (failure) return failure;
+#endif
+    }
+    if (mode == 'I') {
+        CHECK(exchange(118, (uintptr_t)parent_timer, &old) == E_OK);
+        rc = x32_exec_argument(0, "X32CB.TOS", "J", 0);
+        CHECK(rc == 0 && parent_calls == 1 && previous_timer);
+        if (previous_timer) ((void (*)(int))(uintptr_t)previous_timer)(42);
+        CHECK(parent_calls == 1);
+        return failure ? failure : handler_failure;
     }
     CHECK(exchange(118, mode == 'Z' ? (uintptr_t)callback_badreturn : (uintptr_t)timer, &old) == E_OK && old.tick_ms > 0);
     if (mode == 'Y' || mode == '~') {
@@ -402,14 +355,6 @@ int callback_roundtrip_checks(const char *tail)
     if (mode != 'C')
         return __LINE__;                 /* fault modes must not get here */
     CHECK(exchange(118, old.old_handler, &direct) == E_OK);
-    CHECK(exchange(125, (uintptr_t)button, &old) == E_OK);
-    CHECK(exchange(126, (uintptr_t)parent_motion, &old) == E_OK);
-    CHECK(exchange(127, (uintptr_t)cursor, &old) == E_OK);
-    CHECK(exchange(134, (uintptr_t)wheel, &old) == E_OK);
-    rc = x32_exec_argument(0, "X32CB.TOS", "J", 0);
-    CHECK(rc == 0);
-    CHECK(buttons == 1 && cursors == 1 && wheels == 1 && motion_calls == 1);
-    CHECK(previous_motion && ((ULONG (*)(WORD, WORD))(uintptr_t)previous_motion)(5, 6) == MAKE_ULONG(5, 6));
     CHECK(!handler_failure);
     CHECK(Psigaltstack(&disabled, NULL) == E_OK);
     CHECK(raw(1, 0x49, stack.ss_sp, 0, 0, 0) == E_OK);
@@ -423,15 +368,6 @@ int callback_roundtrip_checks(const char *tail)
     return failure;
 #else
     (void)tail;
-#if CONF_WITH_USER_CALLBACKS
-    {
-        USER_CALLBACK_STACK old;
-
-        return raw(USER_CALLBACK_CLASS, USER_CALLBACK_ALTSTACK, 0, (uintptr_t)&old, 0, 0) == E_OK &&
-            old.ss_flags == USER_CALLBACK_SS_DISABLE ? 0 : __LINE__;
-    }
-#else
     return raw(USER_CALLBACK_CLASS, USER_CALLBACK_ALTSTACK, 0, 0, 0, 0) == EINVFN ? 0 : __LINE__;
-#endif
 #endif
 }

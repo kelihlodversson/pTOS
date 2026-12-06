@@ -1,11 +1,11 @@
 /* Public globals can be included standalone and shared with classic resources. */
 #include "aesglobal.h"
 #if VDI_HEADER_FIRST
-#include "vdi_user.h"
+#include "libvdi_display.h"
 #include "gem.h"
 #else
 #include "gem.h"
-#include "vdi_user.h"
+#include "libvdi_display.h"
 #endif
 #include "gemrslib.h"
 typedef char init_takes_typed_global[

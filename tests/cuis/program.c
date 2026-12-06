@@ -6,8 +6,6 @@
 #include "../elf_client.h"
 #include <unistd.h>
 int libaes_object_checks(void);
-int libaes_drawing_checks(void);
-int libaes_drawing_exit_handle(void);
 typedef char object_x32_size[(sizeof(OBJECT) == 24) ? 1 : -1];
 
 /* Deliberately poison unused slots. Session calls must never inspect them. */
@@ -145,7 +143,7 @@ int main(int argc, char **argv, char **envp)
     rc = libaes_object_checks();
     if (rc) return rc;
     CHECK(argc == 1 || argc == 2);
-    CHECK(raw(99, ~0ULL) == EINVFN);
+    CHECK(raw(0x7fff, ~0ULL) == EINVFN);
     CHECK(probe_session_query(0) == EACCDN);
     if (argc == 2) {
         for (i = 1; i <= 8; i++) {
@@ -189,8 +187,6 @@ int main(int argc, char **argv, char **envp)
     }
     if (argc == 2 && argv[1][0] == 'u') {
         LONG x, y, w, h;
-        rc = libaes_drawing_exit_handle();
-        if (rc) return rc;
         CHECK(probe_window_create(0, 0, 1, 1) == EAGAIN);
         CHECK(probe_display_lock(owner,0,0) == EACCDN);
         CHECK(probe_window_focused(parent_window) == EACCDN);
@@ -223,8 +219,6 @@ int main(int argc, char **argv, char **envp)
         CHECK(probe_display_lock(probe_session_open(),1,0) == E_OK);
         CHECK(probe_window_focused(window) == 1);
             CHECK(probe_window_raise(parent_window) == EACCDN);
-        rc = libaes_drawing_exit_handle();
-        if (rc) return rc;
         for (function = CUIS_WINDOW_SHOW; function <= CUIS_WINDOW_LOWER; function++)
             CHECK(raw(function, parent_window) == EACCDN);
         CHECK(probe_window_destroy(parent_window) == EACCDN);
@@ -261,8 +255,6 @@ int main(int argc, char **argv, char **envp)
     rc = key_checks(window);
     if (rc) return rc;
     rc = pointer_checks();
-    if (rc) return rc;
-    rc = libaes_drawing_checks();
     if (rc) return rc;
     CHECK(probe_display_lock(probe_session_open(),1,0) == E_OK);
     tail[1] = 'u';

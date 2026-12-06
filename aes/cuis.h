@@ -27,8 +27,6 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
 LONG cuis_pointer_style(UQUAD handle, UQUAD form, UQUAD hidden);
 LONG cuis_pointer_update(UQUAD handle, UQUAD operation, UQUAD form);
 void cuis_pointer_sync(void);
-LONG cuis_vdi_policy(void);
-BOOL cuis_vdi_clip(ULONG index, CUIS_RECT *rect);
 BOOL cuis_keyboard_event(ULONG key);
 BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *x, LONG *y);
 void cuis_mouse_packet(SBYTE *packet);

@@ -19,7 +19,6 @@
 #include "io.h"
 #include "pgtable.h"
 #include "trap.h"
-#include "vdi_service.h"
 #include "cuis.h"
 #include "cdis.h"
 #include "../../../bdos/cdis_service.h"
@@ -326,7 +325,7 @@ void x86_64_trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
     trap_dispatch(frame, from_ring3);
 #if CONF_WITH_USER_CALLBACKS
     if (from_ring3)
-        user_callback_return_work(x86_64_get_saved_user_rsp(), TRUE);
+        user_callback_return_work(x86_64_get_saved_user_rsp());
 #endif
 #if CONF_WITH_SIGNALS
     if (from_ring3
@@ -529,14 +528,6 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
              cuis_window_service(fn, frame->rdi, frame->rsi, frame->rdx,
                                  frame->r10, frame->r8)) : EINVFN);
         if (from_ring3) fpoll_notify();
-#else
-        frame->rax = (UQUAD)(QUAD)EINVFN;
-#endif
-        break;
-    case VDI_SERVICE_CLASS:
-#if CONF_WITH_X32_VDI
-        frame->rax = (UQUAD)(QUAD)(from_ring3 ?
-            vdi_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10) : EINVFN);
 #else
         frame->rax = (UQUAD)(QUAD)EINVFN;
 #endif

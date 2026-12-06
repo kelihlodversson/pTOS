@@ -229,7 +229,7 @@ static CUIS_WINDOW *pointer_hover, *pointer_capture;
 static LONG pointer_x, pointer_y, pointer_width, pointer_height;
 static ULONG pointer_buttons;
 static BOOL pointer_activation_drag, pointer_control_drag;
-static BOOL pointer_initialized, pointer_seen, pointer_suppressed, pointer_legacy_drag;
+static BOOL pointer_initialized, pointer_suppressed, pointer_legacy_drag;
 #if CONF_WITH_USER_CALLBACKS
 static UQUAD pointer_packet_generation;
 #endif
@@ -319,16 +319,10 @@ static void surface_remove(CUIS_CLIENT *client)
     if (*link) *link = client->surface_next;
     client->surface_next = NULL;
 }
-#if CONF_WITH_X32_VDI
-extern void vdi_cuis_pointer(const MFORM *form, BOOL hidden);
-#endif
 static CUIS_CLIENT *pointer_fallback;
 #if CONF_WITH_CDIS_SURFACES
 void cuis_scanout_pointer(BOOL hide)
 {
-#if CONF_WITH_X32_VDI
-    vdi_legacy_scanout_pointer(hide);
-#endif
     cdis_cursor_pause(hide);
 }
 
@@ -337,7 +331,6 @@ static BOOL mapped_display(void)
     if ((background_front && background_front->background && background_front->background->image) ||
         (surface_owner && surface_owner->menu_image))
         return TRUE;
-#if !CONF_WITH_X32_VDI
     {
         const CUIS_WINDOW *window;
         for (window = overlay_front; window; window = window->znext)
@@ -345,56 +338,44 @@ static BOOL mapped_display(void)
         for (window = window_front; window; window = window->znext)
             if (window->image) return TRUE;
     }
-#endif
     return FALSE;
 }
 #endif
 
-/* CUIS selects the pointer policy and passes only a bounded form. */
-void cuis_pointer_sync(void)
+/* Resolve the current pointer form independently of scanout availability. */
+static const MFORM *pointer_presentation(BOOL *hidden)
 {
-    UQUAD flags = cuis_input_lock();
     CUIS_CLIENT *owner = mouse_owner ? mouse_owner :
         pointer_capture ? pointer_capture->client : surface_capture ? surface_capture :
         background_capture ? background_capture :
         surface_owner && pointer_initialized && pointer_y < surface_height ? surface_owner :
         background_front && pointer_initialized && !window_at(pointer_x,pointer_y) ? background_front :
         focus_window ? focus_window->client : surface_owner;
-    const MFORM *form;
-    BOOL hidden;
-    if (console_owner) {
-#if CONF_WITH_CDIS_SURFACES
-        cdis_cursor_set(0,0,NULL,TRUE);
-#endif
-#if CONF_WITH_X32_VDI
-        vdi_cuis_pointer(NULL,TRUE);
-#endif
-        cuis_input_unlock(flags); return;
-    }
+
     if (!pointer_fallback || (!pointer_fallback->pointer_style_set && !pointer_fallback->pointer_hide_depth)) {
         for (pointer_fallback = clients; pointer_fallback &&
              !pointer_fallback->pointer_style_set && !pointer_fallback->pointer_hide_depth;
              pointer_fallback = pointer_fallback->next) ;
     }
     if (!owner) owner = pointer_fallback;
-    form = owner && owner->pointer_style_set ? &owner->pointer_style : NULL;
-    hidden = owner && (owner->pointer_hidden || owner->pointer_hide_depth);
+    *hidden = (owner && (owner->pointer_hidden || owner->pointer_hide_depth)) || console_owner;
+    return owner && owner->pointer_style_set && !console_owner ? &owner->pointer_style : NULL;
+}
+
+void cuis_pointer_sync(void)
+{
+    UQUAD flags = cuis_input_lock();
+    BOOL hidden;
+    const MFORM *form = pointer_presentation(&hidden);
 #if CONF_WITH_CDIS_SURFACES
     if (mapped_display()) {
-#if CONF_WITH_X32_VDI
-        vdi_cuis_pointer(NULL,TRUE);
-#endif
         cdis_cursor_set(pointer_x,pointer_y,form,hidden || !pointer_initialized);
         cuis_input_unlock(flags);
         return;
     }
     cdis_cursor_set(0,0,NULL,TRUE);
 #endif
-#if CONF_WITH_X32_VDI
-    vdi_cuis_pointer(form,hidden);
-#else
     (void)form; (void)hidden;
-#endif
     cuis_input_unlock(flags);
 }
 static void surface_choose(CUIS_CLIENT *client)
@@ -563,10 +544,8 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
 void cuis_compose_tick(void)
 {
     static ULONG last_tick, last_sample;
-#if !CONF_WITH_X32_VDI
     static BOOL standalone;
     BOOL need_backdrop;
-#endif
     CDIS_RECT strip;
     SCREEN_MODE_DESC mode;
     CUIS_WINDOW *window, *root;
@@ -577,12 +556,10 @@ void cuis_compose_tick(void)
     if (!cdis_console_ready() || console_owner || console_process.file.owned) goto done;
     root = background_front ? background_front->background : NULL;
     if (!mapped_display()) {
-#if !CONF_WITH_X32_VDI
         if (standalone) {
             standalone = FALSE;
             cdis_console_visible(TRUE);
         }
-#endif
         goto done;
     }
     tick = cuis_input_ticks();
@@ -592,19 +569,14 @@ void cuis_compose_tick(void)
     screen_get_current_mode_desc(&mode);
     if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR)
         goto done;
-#if !CONF_WITH_X32_VDI
     need_backdrop = !root || !root->image;
     if (need_backdrop != standalone) {
         standalone = need_backdrop;
         scene_changed = TRUE;
     }
     if (need_backdrop) cdis_console_visible(FALSE);
-#endif
     menu = surface_owner ? surface_owner->surface_height : 0;
     if (menu && surface_owner->menu_image) compose_menu_strip(surface_owner->menu_image,&mode,menu);
-#if CONF_WITH_X32_VDI
-    if (!root || !root->image) goto done;
-#endif
     if (display_owner && (!overlay_front || overlay_front->client != display_owner)) goto done;
     sample = pending_damage.top >= pending_damage.bottom;
     if (sample && !scene_changed && tick - last_sample < 4) goto done;
@@ -621,7 +593,9 @@ void cuis_compose_tick(void)
         if (sample) sample_layer(window, layer, &mode, menu);
     }
     for (window = window_front; window; window = window->znext) {
-        CDIS_LAYER *layer = &layers[count++];
+        CDIS_LAYER *layer;
+        if (!window->image) continue;
+        layer = &layers[count++];
         *layer = (CDIS_LAYER){window->image, window->x, window->y,
                     window->width + window->outset_right, window->height + window->outset_bottom};
         if (sample) sample_layer(window, layer, &mode, menu);
@@ -638,10 +612,8 @@ void cuis_compose_tick(void)
          * advances its revision for the next pass, even above this strip. */
         if (strip.bottom - strip.top > 32) strip.bottom = strip.top + 32;
         cuis_scanout_pointer(TRUE);
-#if !CONF_WITH_X32_VDI
         if (need_backdrop)
             cdis_console_copy_rows((UBYTE *)physbase(), strip.top, strip.bottom - strip.top);
-#endif
         cdis_compose_rows(&mode, (UBYTE *)physbase(), layers, count, &strip);
         cuis_scanout_pointer(FALSE);
     }
@@ -998,14 +970,11 @@ static void button_enqueue(CUIS_CLIENT *client, ULONG changed)
 {
     CUIS_POINTER *event, snapshot;
     UQUAD sequence = 0;
-    LONG x, y;
-    ULONG buttons, modifiers;
     CUIS_INPUT_WAIT *wait = client->input_wait && (client->input_wait->events & CUIS_READY_BUTTON) ?
         client->input_wait : client->button_resume_active ? &client->button_resume : NULL;
     if (changed) {
-        cuis_input_snapshot(&x,&y,&buttons,&modifiers);
         snapshot.x = pointer_x; snapshot.y = pointer_y;
-        snapshot.buttons = pointer_buttons; snapshot.state = modifiers;
+        snapshot.buttons = pointer_buttons; snapshot.state = cuis_input_modifiers();
         sequence = button_history_record(client, &snapshot);
         client->recent_count = 1; client->recent_buttons = pointer_buttons;
     }
@@ -1275,9 +1244,7 @@ void cuis_pointer_callback_result(PD *owner, UQUAD packet, LONG *x, LONG *y)
 static void refresh_pointer_bounds(void)
 {
     SCREEN_MODE_DESC mode;
-    LONG x, y, old_x, old_y;
-    ULONG buttons;
-    BOOL legacy;
+    LONG old_x, old_y;
     UQUAD flags;
     screen_get_current_mode_desc(&mode);
     if (!mode.width || !mode.height) return;
@@ -1285,17 +1252,9 @@ static void refresh_pointer_bounds(void)
     pointer_width = mode.width > 32768U ? 32768L : mode.width;
     pointer_height = mode.height > 32768U ? 32768L : mode.height;
     old_x = pointer_x; old_y = pointer_y;
-    legacy = cuis_input_pointer_state(&x, &y, &buttons);
-    if (legacy) {
-        cuis_input_clip_pointer(&x, &y);
-        pointer_x = x; pointer_y = y;
-    }
     if (!pointer_initialized) {
-        if (legacy) {
-            if (!pointer_seen) pointer_buttons = buttons & 3;
-        } else {
-            pointer_x = pointer_width / 2; pointer_y = pointer_height / 2;
-        }
+        pointer_x = pointer_width / 2;
+        pointer_y = pointer_height / 2;
         pointer_legacy_drag = pointer_buttons != 0;
         pointer_initialized = TRUE;
     }
@@ -1310,22 +1269,19 @@ BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *out_x, LONG *out
 {
     UQUAD flags = cuis_input_lock();
     LONG x, y;
-    ULONG old = pointer_buttons, ignored;
-    BOOL consumed, legacy;
+    ULONG old = pointer_buttons;
+    BOOL consumed;
 #if CONF_WITH_USER_CALLBACKS
     CUIS_CLIENT *routed = NULL;
     UQUAD packet = ++pointer_packet_generation;
 #endif
-    pointer_seen = TRUE;
     pointer_buttons = buttons & 3;
     if (!pointer_initialized) {
         cuis_input_unlock(flags);
         return FALSE;
     }
-    legacy = cuis_input_pointer_state(&x, &y, &ignored);
-    if (!legacy) { x = pointer_x; y = pointer_y; }
-    x += dx; y += dy;
-    if (legacy) cuis_input_clip_pointer(&x, &y);
+    x = pointer_x + dx;
+    y = pointer_y + dy;
     pointer_x = x < 0 ? 0 : x >= pointer_width ? pointer_width - 1 : x;
     pointer_y = y < 0 ? 0 : y >= pointer_height ? pointer_height - 1 : y;
     if (out_x) *out_x = pointer_x;
@@ -1358,7 +1314,7 @@ BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *out_x, LONG *out
 }
 void cuis_mouse_packet(SBYTE *packet)
 {
-    if (!cuis_input_standard_pointer() && ((UBYTE)packet[0] & 0xf8) == 0xf8 &&
+    if (((UBYTE)packet[0] & 0xf8) == 0xf8 &&
         cuis_pointer_packet(packet[1], packet[2],
             ((packet[0] & 2) >> 1) | ((packet[0] & 1) << 1), NULL, NULL)) return;
     cuis_input_call_pointer(packet);
@@ -2994,15 +2950,7 @@ create_done:
     if (window->overlay_tid) {
         if (window->overlay_tid != kthread_tid(ksched_exit_thread(run))) return EACCDN;
         if (function == CUIS_WINDOW_SHOW) {
-            CUIS_WINDOW *base;
-            if (!owns_display(client) || !window->image || !background_front ||
-                !background_front->background || !background_front->background->image) return EACCDN;
-            /* Closing an overlay must reveal retained pixels. A mapped
-             * overlay cannot replace any part of a scanout-only window. */
-            for (base = window_front; base; base = base->znext)
-                if (!base->image && window->x < base->x+base->width+base->outset_right &&
-                    window->y < base->y+base->height+base->outset_bottom &&
-                    base->x < window->x+window->width && base->y < window->y+window->height) return EACCDN;
+            if (!owns_display(client) || !window->image || !cdis_console_ready()) return EACCDN;
             if (window->visible) return E_OK;
             flags = cuis_input_lock();
             window->znext = overlay_front;
@@ -3245,29 +3193,6 @@ LONG cuis_region_info(UQUAD handle, UQUAD index, UQUAD output)
     return result ? result : 1;
 }
 
-/* 0 retains legacy native VDI behavior; 1 requires the immutable owned
- * snapshot. A different update owner blocks native screen writes. */
-LONG cuis_vdi_policy(void)
-{
-    if (console_owner) return EAGAIN;
-    if (display_owner) return display_owner->owner == run && owns_display(display_owner) ? 1 : EAGAIN;
-    return *find_owner(run) ? EACCDN : 0;
-}
-BOOL cuis_vdi_clip(ULONG index, CUIS_RECT *rect)
-{
-    if (display_owner) {
-        if (display_owner->owner != run || !owns_display(display_owner) || index) return FALSE;
-        *rect = display_clip;
-        if (surface_owner && surface_owner != display_owner && surface_painter != display_owner) {
-            LONG cut = surface_owner->surface_height;
-            if (cut > rect->height) cut = rect->height;
-            rect->height -= cut; rect->y += cut;
-        }
-        return TRUE;
-    }
-    return FALSE;
-}
-
 static BOOL window_ready(const CUIS_WINDOW *window, ULONG events)
 {
     return window && (((events & CUIS_EVENT_KEY) && focus_window == window && window->key_count) ||
@@ -3318,8 +3243,10 @@ static void sample_input(CUIS_CLIENT *client, CUIS_INPUT_WAIT *wait, BOOL initia
     if (console_owner) return;
     if (wait == &client->active_input && (wait->events & CUIS_READY_BUTTON))
         observe_button_history(client,wait);
-    cuis_input_snapshot(&x, &y, &buttons, &modifiers);
-    if (pointer_initialized) { x = pointer_x; y = pointer_y; buttons = pointer_buttons; }
+    x = pointer_x;
+    y = pointer_y;
+    buttons = pointer_buttons;
+    modifiers = cuis_input_modifiers();
     owned = !pointer_suppressed && !pointer_legacy_drag && !pointer_activation_drag && !pointer_control_drag &&
         (mouse_owner ? mouse_owner == client :
          surface_capture ? FALSE :
@@ -3806,10 +3733,10 @@ static LONG endpoint_commit(FILEPTR *file, VADDR output, UQUAD generation)
                 record.x = wait->input->x; record.y = wait->input->y;
                 record.buttons = wait->input->buttons; record.modifiers = wait->input->modifiers;
             } else {
-                cuis_input_snapshot(&record.x,&record.y,&record.buttons,&record.modifiers);
-                if (pointer_initialized) {
-                    record.x = pointer_x; record.y = pointer_y; record.buttons = pointer_buttons;
-                }
+                record.x = pointer_x;
+                record.y = pointer_y;
+                record.buttons = pointer_buttons;
+                record.modifiers = cuis_input_modifiers();
             }
             /* The pinned copy is bounded and cannot yield. No driver or
              * scheduler owner lock spans it. IRQ exclusion keeps the sampled
@@ -4009,12 +3936,10 @@ LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD mod
     if (!kproc_validate_user_write(x, sizeof(LONG)) || !kproc_validate_user_write(y, sizeof(LONG)) ||
         !kproc_validate_user_write(buttons, sizeof(ULONG)) || !kproc_validate_user_write(modifiers, sizeof(ULONG))) return EIMBA;
     flags = cuis_input_lock();
-    cuis_input_snapshot(&sx, &sy, &sb, &sm);
-    /* The standard vector synchronizes Line-A, including native VDI cursor
-     * changes. Custom-vector packets consumed by CUIS never reach it. */
-    if (!cuis_input_standard_pointer() && pointer_initialized) {
-        sx = pointer_x; sy = pointer_y; sb = pointer_buttons;
-    }
+    sx = pointer_x;
+    sy = pointer_y;
+    sb = pointer_buttons;
+    sm = cuis_input_modifiers();
     copied = kproc_copy_to_user(x, &sx, sizeof(sx)) && kproc_copy_to_user(y, &sy, sizeof(sy)) &&
              kproc_copy_to_user(buttons, &sb, sizeof(sb)) && kproc_copy_to_user(modifiers, &sm, sizeof(sm));
     cuis_input_unlock(flags);

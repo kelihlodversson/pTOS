@@ -1,29 +1,39 @@
-#include "vdi_service.h"
 #include "gem.h"
 #include "gemerror.h"
 #include "native_probe.h"
 #include "gem_draw_probe.h"
-static LONG service(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+
+/* In a separate translation unit, the shared library uses GEMlib's VDIPB. */
+LONG gem_probe_vdi(WORD control[15], const WORD *in, const WORD *points,
+                   WORD *out, WORD *outpoints);
+
+static WORD open_child(const WORD *input, WORD parent, WORD device[45], WORD sizes[12])
 {
-    register UQUAD ax __asm__("rax") = ((UQUAD)VDI_SERVICE_CLASS << 32) | fn;
-    register UQUAD fourth __asm__("r10") = d;
-    __asm__ volatile ("syscall" : "+a"(ax) : "D"(a), "S"(b), "d"(c), "r"(fourth)
-        : "rcx", "r11", "memory", "cc");
-    return (LONG)ax;
+    WORD control[15] = {100,0,0,11,0,0,parent};
+    return gem_probe_vdi(control,input,NULL,device,sizes) == E_OK ? control[6] : 0;
 }
+
 LONG gem_probe_open(WORD *handle, WORD *width, WORD *height)
 {
-    VDI_SERVICE_WORKSTATION ws;
-    WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 };
-    LONG result = service(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0);
-    if (!result) { *handle = ws.handle; *width = ws.intout[0]+1; *height = ws.intout[1]+1; }
-    return result;
+    static const WORD input[11] = {1,1,1,1,1,1,1,0,1,1,2};
+    WORD parent = graf_handle(NULL,NULL,NULL,NULL), device[45], sizes[12];
+    if (parent <= 0) return EUNDEV;
+    *handle = open_child(input,parent,device,sizes);
+    if (!*handle) return EUNDEV;
+    *width = device[0]+1;
+    *height = device[1]+1;
+    return E_OK;
 }
-LONG gem_probe_close(WORD handle) { return service(VDI_SERVICE_CLOSE,handle,0,0,0); }
+LONG gem_probe_close(WORD handle)
+{
+    WORD control[15] = {101,0,0,0,0,0,handle};
+    return gem_probe_vdi(control,NULL,NULL,NULL,NULL);
+}
 int gem_probe_pixel(WORD handle, WORD x, WORD y)
 {
-    WORD output[2];
-    return service(VDI_SERVICE_PIXEL,handle,x,y,(uintptr_t)output) == 0 ? output[1] : -1;
+    const WORD point[2] = {x,y};
+    WORD control[15] = {105,1,0,0,0,0,handle}, output[2];
+    return gem_probe_vdi(control,NULL,point,output,NULL) == E_OK && control[4] == 2 ? output[1] : -1;
 }
 
 /* Raw display ownership probe, independent of the public GEM adapter. */
@@ -40,49 +50,32 @@ LONG gem_probe_display_end(LONG session)
 
 LONG gem_probe_cell(WORD handle, WORD *width, WORD *height)
 {
-    VDI_SERVICE_DRAW_REQUEST request = { 0 };
-    VDI_SERVICE_DRAW_RESULT result = { 0 };
-    LONG status;
-    request.code = 38;
-    status = service(VDI_SERVICE_DRAW,handle,(uintptr_t)&request,(uintptr_t)&result,0);
-    if (!status) { *width = result.ptsout[2]; *height = result.ptsout[3]; }
+    WORD control[15] = {38,0,0,0,0,0,handle}, output[6], sizes[4];
+    LONG status = gem_probe_vdi(control,NULL,NULL,output,sizes);
+    if (status == E_OK) { *width = sizes[2]; *height = sizes[3]; }
     return status;
 }
 
-/* Minimal ordinary VDI bindings over the existing x32 transport. The test
- * application uses the standard GEMlib signatures/startup sequence. */
 void v_opnvwk(WORD *input, WORD *handle, WORD *output)
 {
-    VDI_SERVICE_WORKSTATION ws;
-    WORD i;
-    if (service(VDI_SERVICE_CHECK,*handle,0,0,0) != 0 ||
-        service(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != 0) { *handle = 0; return; }
-    *handle = ws.handle;
-    for (i = 0; i < 45; i++) output[i] = ws.intout[i];
-    for (i = 0; i < 12; i++) output[45+i] = ws.ptsout[i];
+    *handle = open_child(input,*handle,output,output+45);
 }
-void v_clsvwk(WORD handle) { (void)service(VDI_SERVICE_CLOSE,handle,0,0,0); }
+void v_clsvwk(WORD handle) { (void)gem_probe_close(handle); }
 
-/* Compare cursor pixels with the native pen mapping without changing the
- * underlying scene. This fixture is a 32-bit truecolor display. */
 LONG gem_probe_swatch(WORD handle, WORD x, WORD y, WORD pen, WORD *pixel)
 {
-    ULONG buffer[16];
-    GRECT r = { x,y,16,1 };
     OBJECT object = { 0 };
     BITBLK bits = { 0 };
     WORD data = -1;
-    LONG result;
-    if (!wind_update(BEG_UPDATE)) return EACCDN;
-    result = service(VDI_SERVICE_SCREEN_BUFFER,handle,(uintptr_t)&r,(uintptr_t)buffer,0);
-    if (!result) {
-        object.ob_next = object.ob_head = object.ob_tail = -1; object.ob_type = G_IMAGE;
-        object.ob_x = x; object.ob_y = y; object.ob_width = 16; object.ob_height = 1;
-        object.ob_spec.bitblk = &bits; bits.bi_pdata = &data; bits.bi_wb = 2; bits.bi_hl = 1; bits.bi_color = pen;
-        if (!objc_draw(&object,0,0,x,y,16,1)) result = EACCDN;
-        else *pixel = gem_probe_pixel(handle,x,y);
-        if (service(VDI_SERVICE_SCREEN_BUFFER,handle,(uintptr_t)&r,(uintptr_t)buffer,1)) result = EACCDN;
+    LONG result = EACCDN;
+    if (!form_dial(FMD_START,0,0,0,0,x,y,16,1)) return EACCDN;
+    object.ob_next = object.ob_head = object.ob_tail = -1; object.ob_type = G_IMAGE;
+    object.ob_x = x; object.ob_y = y; object.ob_width = 16; object.ob_height = 1;
+    object.ob_spec.bitblk = &bits; bits.bi_pdata = &data; bits.bi_wb = 2; bits.bi_hl = 1; bits.bi_color = pen;
+    if (objc_draw(&object,0,0,x,y,16,1)) {
+        *pixel = gem_probe_pixel(handle,x,y);
+        if (*pixel >= 0) result = E_OK;
     }
-    if (!wind_update(END_UPDATE)) result = EACCDN;
+    if (!form_dial(FMD_FINISH,0,0,0,0,x,y,16,1)) result = EACCDN;
     return result;
 }

@@ -2,6 +2,7 @@
  * CUIS retains authoritative ownership, visibility and global stacking. */
 #include "libaes.h"
 #include "gemerror.h"
+#include "intmath.h"
 #include "transport.h"
 #include "application.h"
 #include "app_context.h"
@@ -228,14 +229,8 @@ static BOOL prepare_window(struct gem_window *window, const GRECT *border, WM_FR
 }
 static BOOL paint_window(struct gem_window *window, AESGLOBAL *global)
 {
-    AES_WINDOW_STATE *retained = window_state(global);
     WM_FRAME_STATE state;
-    if (!window->kind || !window->open) return TRUE;
-    if (retained->frame_overlays && !window->backing.surface) {
-        LONG session = aes_application_session(global);
-        return session >= 0 && cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)window->current.g_x,
-            (QUAD)window->current.g_y,window->current.g_w+2,window->current.g_h+2,0) == E_OK;
-    }
+    if (!window->kind || !window->open || !window->backing.surface) return TRUE;
     return prepare_window(window,&window->current,&state,global) &&
         aes_frame_paint_surface(window->native,&state,window->control,window->control_selected,
                                 global,window->backing.surface);
@@ -314,13 +309,17 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
 {
     WM_FRAME_STATE state;
     struct window_backing replacement = {0};
+    AES_GRAPHICS_STATE *graphics = &aes_app_context(global)->graphics;
     if (border->g_w <= 0 || border->g_h <= 0 ||
         !mt_wind_calc(WC_WORK,0,border->g_x,border->g_y,border->g_w,border->g_h,NULL,NULL,NULL,NULL,NULL) ||
         (window->kind && !prepare_window(window,border,&state,global))) return FALSE;
-    if (visible && aes_app_context(global)->graphics.surface_handle &&
-        (!window->backing.surface || window->current.g_w != border->g_w || window->current.g_h != border->g_h)) {
-        if (border->g_w > 32765 || border->g_h > 32765 ||
-            aes_vdi_surface_create(border->g_w+2,border->g_h+2,CDIS_XRGB8888_LE,&replacement.fd,&replacement.surface) != E_OK)
+    if (visible && (!window->backing.surface || window->current.g_w != border->g_w ||
+                    window->current.g_h != border->g_h) &&
+        mt_graf_surface_handle(global)) {
+        LONG width = min((LONG)border->g_w+2, (LONG)graphics->metrics.width*2);
+        LONG height = min((LONG)border->g_h+2, (LONG)graphics->metrics.height*2);
+        if (width > 32767 || height > 32767 ||
+            aes_vdi_surface_create(width,height,CDIS_XRGB8888_LE,&replacement.fd,&replacement.surface) != E_OK)
             return FALSE;
     }
     if (!configure_native(window,border)) { discard_backing(&replacement); return FALSE; }
@@ -453,7 +452,7 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, U
     AES_WINDOW_STATE *retained = window_state(global);
     WM_FRAME_STATE state;
     LONG result;
-    BOOL frame = kind == CUIS_NOTICE_REDRAW && window->kind && window->open;
+    BOOL frame = kind == CUIS_NOTICE_REDRAW && window->kind && window->open && window->backing.surface;
     if (!frame) return cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,
                                  (uintptr_t)message,sizeof(short)*8);
     result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,0,0,0,0);
@@ -985,7 +984,7 @@ short mt_wind_update(short code, AESGLOBAL *global)
     }
     app = aes_app_context(global);
     if (code == END_UPDATE) {
-        if (function == CUIS_DISPLAY_LOCK && app->graphics.surface_handle) {
+        if (function == CUIS_DISPLAY_LOCK) {
             if (app->windows.redraw_owner_tid != aes_redraw_tid()) return 0;
             if (!app->windows.update_depth || !end_redraw(app,app->windows.update_depth-1)) return 0;
             app->windows.update_depth--;
@@ -994,7 +993,7 @@ short mt_wind_update(short code, AESGLOBAL *global)
     }
     if (code != BEG_UPDATE && code != (BEG_UPDATE | NO_BLOCK)) return 0;
     if (cuis_call6(function, session, 1, !(code & NO_BLOCK), 0, 0, 0) != E_OK) return 0;
-    if (function == CUIS_DISPLAY_LOCK && app->graphics.surface_handle) {
+    if (function == CUIS_DISPLAY_LOCK) {
         aes_claim_redraws(app);
         if (app->windows.update_depth == GEM_UPDATE_LIMIT) {
             (void)cuis_call6(function,session,0,0,0,0,0);

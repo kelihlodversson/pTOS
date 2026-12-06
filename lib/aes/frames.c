@@ -64,10 +64,9 @@ BOOL aes_frame_paint_surface(LONG native, const WM_FRAME_STATE *state, WORD obje
 {
     WM_FRAME frame;
     WM_FRAME_STATE drawing = *state;
-    LONG session = aes_application_session(global), result, region[4];
-    ULONG index;
+    LONG session = aes_application_session(global), result;
     BOOL ok = TRUE;
-    if (session < 0 || cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return FALSE;
+    if (!surface || session < 0 || cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return FALSE;
     result = cuis_call6(CUIS_FOCUS_QUERY,native,0,0,0,0,0);
     if (result < 0) { ok = FALSE; goto done; }
     drawing.topped = result != 0;
@@ -76,33 +75,10 @@ BOOL aes_frame_paint_surface(LONG native, const WM_FRAME_STATE *state, WORD obje
     wm_frame_build(frame.tree,&frame.name,&frame.info,&drawing);
     if (selected && drawing.topped && (object == W_CLOSER || object == W_FULLER || object == W_NAME || object == W_SIZER || object == W_HELEV || object == W_VELEV || wm_arrow_action(object) >= 0))
         frame.tree[object].ob_state |= SELECTED;
-    if (surface) {
-        ok = aes_objc_draw_window(frame.tree,&state->border,global,surface);
-        goto done;
-    }
-    for (index = 0; ; index++) {
-        result = cuis_call6(CUIS_REGION_INFO,native,index,(uintptr_t)region,0,0,0);
-        if (result < 0) { ok = FALSE; break; }
-        if (!result) break;
-        if (region[0] < -32768 || region[0] > 32767 || region[1] < -32768 || region[1] > 32767 ||
-            region[2] <= 0 || region[2] > 32767 || region[3] <= 0 || region[3] > 32767 ||
-            !mt_objc_draw(frame.tree,ROOT,8,region[0],region[1],region[2],region[3],global)) {
-            ok = FALSE; break;
-        }
-    }
+    ok = aes_objc_draw_window(frame.tree,&state->border,global,surface);
 done:
     if (!ok) (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)state->border.g_x,
                               (QUAD)state->border.g_y,state->border.g_w+2,state->border.g_h+2,0);
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     return ok;
-}
-
-BOOL aes_frame_paint_control(LONG native, const WM_FRAME_STATE *state, WORD object, BOOL selected, AESGLOBAL *global)
-{
-    return aes_frame_paint_surface(native,state,object,selected,global,NULL);
-}
-
-BOOL aes_frame_paint(LONG native, const WM_FRAME_STATE *state, AESGLOBAL *global)
-{
-    return aes_frame_paint_control(native,state,0,FALSE,global);
 }

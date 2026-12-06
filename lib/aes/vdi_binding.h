@@ -9,7 +9,6 @@ struct vdi_surface;
 typedef struct vdi_surface VDI_SURFACE;
 typedef struct vdi_render_context VDI_RENDER_CONTEXT;
 
-short aes_vdi_open(VDI_SURFACE *surface, short device[45], short sizes[12]);
 short aes_vdi_open_context(VDI_RENDER_CONTEXT *context, short device[45], short sizes[12]);
 short aes_vdi_open_child(short parent, short device[45], short sizes[12]);
 VDI_RENDER_CONTEXT *vdi_context_create(void);

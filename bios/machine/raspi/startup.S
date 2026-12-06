@@ -59,7 +59,6 @@
         .extern __ebss
 
         // Overall memory map
-        .extern __endvdibss   // end of VDI BSS
 
 // ===========================================================================
 // ==== TEXT segment (TOS image) =============================================
@@ -108,7 +107,7 @@ reseth:
 C_SYM(os_beg):
     .word   C_SYM(os_entry)   // os_beg, base of os = _sysbase
 os_end:
-    .word   __endvdibss // os_end, end of VDI BSS
+    .word   __ebss   // end of kernel BSS
 os_res1:
     .word   C_SYM(main)       // os_res1, reserved
 C_SYM(os_magic):

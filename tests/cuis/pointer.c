@@ -55,14 +55,10 @@ static int pointer_checks(void)
     CHECK(legacy_pointer_calls == before);
     CHECK(!point_at(200,200,0)); cuis_mouse_packet(packet);
     CHECK(legacy_pointer_calls == before+1);
-    input_pointer_source=TRUE;
-    input_pointer_x=input_pointer_y=5;
-    input_pointer_max_x=input_pointer_max_y=9;
-    CHECK(cuis_pointer_packet(100,100,0,&x,&y) && x == 9 && y == 9);
-    input_pointer_x=input_pointer_y=8;
+    CHECK(cuis_pointer_packet(32767,32767,0,&x,&y) == FALSE);
+    CHECK(x == display_width - 1 && y == display_height - 1);
     CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c) == E_OK);
-    CHECK(copied[0] == 8 && copied[1] == 8);
-    input_pointer_source=FALSE;
+    CHECK(copied[0] == x && copied[1] == y);
     point_at(20,20,1); cuis_process_exit(&first);
     CHECK(!pointer_capture && pointer_suppressed);
     point_at(200,200,0); cuis_process_exit(&second);

@@ -69,7 +69,6 @@ static USER_CALLBACK_CPU *callback_cpu(void) { return ksched_callback_cpu(); }
 static USER_CALLBACK_CPU legacy_callback;
 static USER_CALLBACK_CPU *callback_cpu(void) { return &legacy_callback; }
 #endif
-static void (*work_hooks[4])(void);
 static USER_CALLBACK *timer_callback;
 static WORD timer_interval;
 static BOOL timer_pending;
@@ -580,6 +579,9 @@ void user_callback_timer_work(void)
 
     timer_pending = FALSE;
     interrupt_restore(flags);
+#if CONF_WITH_X86_64_MEMTEST
+    if (x86_64_memtest_callback_timer_quiet()) return;
+#endif
     if (pending)
         (void)user_callback_invoke(timer_callback, USER_CALLBACK_I32_VOID, interval, 0, &ignored);
 }
@@ -731,7 +733,7 @@ BOOL user_callback_syscall_allowed(UQUAD call, UQUAD first)
     /* Blocking/scheduling AES calls cannot suspend a callback continuation. */
     if (service == 0x101)
         return fn <= 6;
-    if (service == USER_CALLBACK_CLASS || service == 0x100)
+    if (service == USER_CALLBACK_CLASS)
         return TRUE;
     if (service != 1)
         return FALSE;
@@ -749,22 +751,7 @@ BOOL user_callback_active(void)
     return callback_cpu()->frame != NULL;
 }
 
-BOOL user_callback_work_register(void (*work)(void))
-{
-    UWORD i;
-
-    for (i = 0; i < ARRAY_SIZE(work_hooks); i++) {
-        if (work_hooks[i] == work)
-            return TRUE;
-        if (!work_hooks[i]) {
-            work_hooks[i] = work;
-            return TRUE;
-        }
-    }
-    return FALSE;
-}
-
-void user_callback_return_work(UQUAD rsp, BOOL allow_hooks)
+void user_callback_return_work(UQUAD rsp)
 {
     kproc_record_rsp(run, rsp);
     if (callback_cpu()->frame && (rsp < callback_cpu()->frame->stack_bottom || rsp > callback_cpu()->frame->stack_top))
@@ -772,16 +759,11 @@ void user_callback_return_work(UQUAD rsp, BOOL allow_hooks)
     if (callback_cpu()->frame && (LONG)((ULONG)hz_200 - callback_cpu()->frame->deadline) >= 0)
         user_callback_fault();
     check_fatal();
-    if (!callback_cpu()->frame && allow_hooks) {
-        UWORD i;
-
+    if (!callback_cpu()->frame) {
         user_callback_timer_work();
 #if CONF_WITH_CUIS
         pointer_work();
 #endif
-        for (i = 0; i < ARRAY_SIZE(work_hooks); i++)
-            if (work_hooks[i])
-                work_hooks[i]();
     }
 }
 

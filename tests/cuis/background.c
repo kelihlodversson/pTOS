@@ -53,7 +53,7 @@ static int background_checks(void)
     CHECK(BGREG(b,0) == 1 && cb->background->display_regions_valid);
     CHECK(cuis_display_lock(b,0,0) == E_OK);
     /* A background press owns a drag even after entering a foreign window. */
-    pointer_initialized = pointer_seen = TRUE; pointer_suppressed = pointer_legacy_drag = FALSE;
+    pointer_initialized = TRUE; pointer_suppressed = pointer_legacy_drag = FALSE;
     pointer_activation_drag = pointer_control_drag = FALSE; pointer_capture = NULL;
     pointer_x = 200; pointer_y = 200; pointer_buttons = 0;
     CHECK(cuis_pointer_packet(0,0,1,NULL,NULL) && background_capture == cb);

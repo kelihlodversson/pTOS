@@ -61,7 +61,6 @@ static __inline__ void aes_discard_redraws(AES_APP_CONTEXT *app)
 static __inline__ void aes_claim_redraws(AES_APP_CONTEXT *app)
 {
     ULONG tid;
-    if (!app->graphics.surface_handle) return;
     tid = aes_redraw_tid();
     if (app->windows.redraw_owner_tid != tid &&
         (app->windows.redraw_scopes || app->windows.update_depth || app->windows.frame_dialogs))

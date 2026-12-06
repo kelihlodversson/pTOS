@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-files-') as directory:
 
     # Actual registry destruction: a finalizer reenters the same PD and destroys
     # the predecessor that originally owned the outer live-list cursor.
-    for name in ('CONF_WITH_ELF_SHARED','CONF_WITH_CUIS','CONF_WITH_X32_VDI',
+    for name in ('CONF_WITH_ELF_SHARED','CONF_WITH_CUIS',
                  'CONF_WITH_USER_CALLBACKS'):
         config.syms[name].set_value(0)
     config.write_config(str(work/'config'))

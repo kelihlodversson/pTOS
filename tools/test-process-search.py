@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-files-') as directory:
     flags=cc+extra+['-fno-builtin','-std=gnu90','-O2','-Wall','-Wextra','-Werror','-fno-pie','-no-pie',
         '-ffunction-sections','-fdata-sections','-iquote',str(work),'-iquote','include',
         '-Iinclude/arch/x86_64','-iquote','bdos','-iquote','fs']
-    for name in ('CONF_WITH_ELF_SHARED','CONF_WITH_CUIS','CONF_WITH_X32_VDI',
+    for name in ('CONF_WITH_ELF_SHARED','CONF_WITH_CUIS',
                  'CONF_WITH_USER_CALLBACKS'):
         config.syms[name].set_value(0)
     config.write_config(str(work/'config'))

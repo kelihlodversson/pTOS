@@ -563,8 +563,8 @@ void screen_init_mode(void)
             boot_resolution = FALCON_DEFAULT_BOOT;  /* so pick one that is */
         }
 
-        if (!VALID_VDI_BPP(boot_resolution)) {      /* mustn't confuse VDI */
-            KDEBUG(("VDI doesn't support video mode 0x%04x, changed to 0x%04x\n",
+        if ((boot_resolution & VIDEL_BPPMASK) > VIDEL_8BPP) {
+            KDEBUG(("The boot console uses indexed video modes. Mode 0x%04x, changed to 0x%04x\n",
                     boot_resolution,FALCON_DEFAULT_BOOT));
             boot_resolution = FALCON_DEFAULT_BOOT;  /* so use default */
         }

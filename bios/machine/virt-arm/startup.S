@@ -17,7 +17,7 @@
         .globl  C_SYM(os_entry)
         .extern C_SYM(stktop)
         .extern C_SYM(biosmain)
-        .extern __endvdibss
+        .extern __ebss   // end of kernel BSS
         .extern C_SYM(virt_mmu_bootstrap)
         .extern C_SYM(phystop)
         .extern __bss
@@ -59,7 +59,7 @@ reseth:
 C_SYM(os_beg):
     .word   C_SYM(os_entry)
 os_end:
-    .word   __endvdibss
+    .word   __ebss   // end of kernel BSS
 os_res1:
     .word   C_SYM(main)
 C_SYM(os_magic):

@@ -14,7 +14,7 @@ Amiga with Zorro II RAM 68030, on-chip PMMU         amiga-aspace
 Amiga with Zorro II RAM 68040 or 68060 MMU          amiga-aspace040
 QEMU virt m68k          m68040                      virt-m68k-aspace
 Raspberry Pi 1 / Zero   ARM1176JZF-S                rpi1
-Raspberry Pi 2B          Cortex-A7 (AArch32)         rpi2, rpi2-aspace, rpi2-sparse
+Raspberry Pi 2B          Cortex-A7 (AArch32)         rpi2, rpi2-aspace
 Raspberry Pi 3 / CM3    Cortex-A53 (AArch32)        rpi3
 Raspberry Pi 4 / 400    Cortex-A72 (AArch32)        rpi4
 QEMU virt ARM           Cortex-A7, short descriptors virt-arm-aspace, virt-arm-tc32

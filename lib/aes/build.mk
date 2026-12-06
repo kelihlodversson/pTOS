@@ -41,7 +41,7 @@ obj/libaes/vdi_binding.o: lib/aes/vdi_binding.c lib/aes/vdi_binding.h include/li
 	$(CC) $(LIBAES_CFLAGS) -Ilib/vdi/include -Ilib/gemlib -Ilib/pt-libc/include -c $< -o $@
 obj/libaes/desktop.o obj/libaes/draw.o: lib/aes/vdi_binding.h include/libvdi_display.h
 obj/libaes/alerts.o obj/libaes/draw.o obj/libaes/fsel.o obj/libaes/menubar.o obj/libaes/popup.o: lib/aes/overlay.h
-obj/libaes/draw.o: lib/aes/draw.c aes/shared/gemslidegeom.h aes/shared/gemobjbounds.h aes/shared/gemsizegeom.h aes/shared/gemframegeom.h lib/aes/frames.h aes/shared/gemmovegeom.h aes/gemobjop.h lib/aes/style.h aes/shared/gemcicon.h include/vdi_colmap.h lib/aes/resource_context.h aes/shared/gemrender.h lib/aes/render_context.h include/libaes.h include/aesglobal.h include/vdi_service.h lib/aes/transport.h lib/aes/application.h $(AUTOCONF_H)
+obj/libaes/draw.o: lib/aes/draw.c aes/shared/gemslidegeom.h aes/shared/gemobjbounds.h aes/shared/gemsizegeom.h aes/shared/gemframegeom.h lib/aes/frames.h aes/shared/gemmovegeom.h aes/gemobjop.h lib/aes/style.h aes/shared/gemcicon.h include/vdi_colmap.h lib/aes/resource_context.h aes/shared/gemrender.h lib/aes/render_context.h include/libaes.h include/aesglobal.h lib/aes/transport.h lib/aes/application.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
 obj/libaes/events.o: lib/aes/events.c lib/aes/lifecycle.h lib/aes/menubar.h lib/aes/application.h lib/aes/transport.h include/libaes.h include/aesglobal.h include/cuis.h $(AUTOCONF_H)
@@ -54,7 +54,7 @@ obj/libaes/windows.o: lib/aes/windows.c lib/aes/transport.h lib/aes/native_bindi
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
 obj/libaes/events.o obj/libaes/windows.o: include/cuis_poll.h lib/aes/native_bindings.h lib/aes/app_context.h
-obj/libaes/transport.o: $(LIBAES_TRANSPORT-y) lib/aes/transport.h include/vdi_service.h include/cuis.h include/cuisbind.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/transport.o: $(LIBAES_TRANSPORT-y) lib/aes/transport.h include/cuis.h include/cuisbind.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
 obj/libaes/rectfunc.o: util/rectfunc.c include/rectfunc.h include/grect.h include/aesglobal.h $(AUTOCONF_H)
@@ -161,7 +161,7 @@ LDSO_RUNTIME_FILES += $(LDSO_RUNTIME_DIR)/LIB/X32/LIBAES.SO
 $(LDSO_RUNTIME_DIR): $(LDSO_RUNTIME_DIR)/LIB/X32/LIBAES.SO
 all: $(LDSO_RUNTIME_DIR)/LIB/X32/LIBAES.SO
 
-obj/libaes/CUIS.TOS: $(PTLIBC_CRT) tests/cuis/program.c tests/cuis/objects.c tests/cuis/drawing.c tests/x32_probe/exec.h \
+obj/libaes/CUIS.TOS: $(PTLIBC_CRT) tests/cuis/program.c tests/cuis/objects.c tests/x32_probe/exec.h \
                      obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/cuis.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -o $@ $(filter %.c %.S %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
@@ -238,9 +238,9 @@ ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMUPD.TOS
 endif
 
-obj/libaes/GEMFOC.TOS: $(PTLIBC_CRT) tests/cuis/gem_focus.c obj/libaes/gem_draw_probe.o obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/GEMFOC.TOS: $(PTLIBC_CRT) tests/cuis/gem_focus.c obj/libaes/gem_draw_probe.o obj/libaes/gem_probe_native.o obj/libvdi/libvdi.so obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/libvdi -lvdi $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMFOC.TOS
 endif
@@ -259,12 +259,15 @@ ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMMCTL.TOS
 endif
 
-obj/libaes/gem_draw_probe.o: tests/cuis/gem_draw_probe.c tests/cuis/gem_draw_probe.h tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/vdi_service.h $(AUTOCONF_H)
+obj/libaes/gem_draw_probe.o: tests/cuis/gem_draw_probe.c tests/cuis/gem_draw_probe.h tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
-obj/libaes/GEMDRAW.TOS: $(PTLIBC_CRT) tests/cuis/gem_selector.c tests/cuis/gem_selector.h tests/cuis/box_animations.c tests/cuis/box_animations.h tests/cuis/gem_tracking.c tests/cuis/gem_tracking.h tests/cuis/gem_menubar.c tests/cuis/gem_menubar.h tests/cuis/popup_menu.c tests/cuis/popup_menu.h tests/cuis/menu_items.c tests/cuis/menu_items.h tests/cuis/three_d.c tests/cuis/three_d.h tests/cuis/colour_objects.c tests/cuis/colour_objects.h tests/cuis/gem_resources.c tests/cuis/gem_resources.h tests/cuis/gem_forms.c tests/cuis/gem_forms.h tests/cuis/gem_draw.c tests/cuis/gem_buttons.c tests/cuis/gem_buttons.h tests/cuis/form_keys.c tests/cuis/form_keys.h tests/cuis/gem_layout.c tests/cuis/gem_layout.h tests/cuis/mono_objects.c tests/cuis/mono_objects.h tests/cuis/gem_draw_probe.h obj/libaes/gem_draw_probe.o obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+obj/libaes/gem_probe_native.o: tests/cuis/gem_probe_native.c include/libvdi_driver.h lib/gemlib/mt_gem.h $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(CC) $(LDSO_CLIENT_CFLAGS) -Iinclude -Ilib/gemlib -Ilib/vdi/include -c $< -o $@
+obj/libaes/GEMDRAW.TOS: $(PTLIBC_CRT) tests/cuis/gem_selector.c tests/cuis/gem_selector.h tests/cuis/box_animations.c tests/cuis/box_animations.h tests/cuis/gem_tracking.c tests/cuis/gem_tracking.h tests/cuis/gem_menubar.c tests/cuis/gem_menubar.h tests/cuis/popup_menu.c tests/cuis/popup_menu.h tests/cuis/menu_items.c tests/cuis/menu_items.h tests/cuis/three_d.c tests/cuis/three_d.h tests/cuis/colour_objects.c tests/cuis/colour_objects.h tests/cuis/gem_resources.c tests/cuis/gem_resources.h tests/cuis/gem_forms.c tests/cuis/gem_forms.h tests/cuis/gem_draw.c tests/cuis/gem_buttons.c tests/cuis/gem_buttons.h tests/cuis/form_keys.c tests/cuis/form_keys.h tests/cuis/gem_layout.c tests/cuis/gem_layout.h tests/cuis/mono_objects.c tests/cuis/mono_objects.h tests/cuis/gem_draw_probe.h obj/libaes/gem_draw_probe.o obj/libaes/gem_probe_native.o obj/libvdi/libvdi.so obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
+	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes -Lobj/libvdi -lvdi $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/libaes/GEMDRAW.TOS
 endif
@@ -290,7 +293,7 @@ obj/libaes/gemmenupopup.o: aes/shared/gemmenupopup.c aes/shared/gemmenupopup.h i
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes/shared -c $< -o $@
 
-obj/libaes/menubar.o: lib/aes/menubar.c lib/aes/menubar.h lib/aes/application.h lib/aes/transport.h lib/aes/layout.h lib/aes/resource_context.h aes/shared/gemobjtree.h aes/shared/gemobjbounds.h aes/shared/gemmenubar.h aes/shared/gemdesk.h include/vdi_service.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/menubar.o: lib/aes/menubar.c lib/aes/menubar.h lib/aes/application.h lib/aes/transport.h lib/aes/layout.h lib/aes/resource_context.h aes/shared/gemobjtree.h aes/shared/gemobjbounds.h aes/shared/gemmenubar.h aes/shared/gemdesk.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 obj/libaes/gemmenubar.o: aes/shared/gemmenubar.c aes/shared/gemmenubar.h include/aesglobal.h $(AUTOCONF_H)
@@ -302,7 +305,7 @@ obj/libaes/mforms.c obj/libaes/mforms.h &: mrd aes/mform.rsc aes/mform.def
 	./mrd -pmform aes/mform obj/libaes/mforms
 obj/libaes/mforms.o: obj/libaes/mforms.c obj/libaes/mforms.h include/libaes.h include/aesglobal.h include/mform.h $(AUTOCONF_H)
 	$(CC) $(LIBAES_CFLAGS) -Iobj/libaes -include gem.h -c $< -o $@
-obj/libaes/graphics.o: lib/aes/graphics.c lib/aes/graphics.h lib/aes/layout.h lib/aes/application.h lib/aes/transport.h include/libaes.h include/aesglobal.h include/mform.h include/vdi_service.h include/cuis.h obj/libaes/mforms.h $(AUTOCONF_H)
+obj/libaes/graphics.o: lib/aes/graphics.c lib/aes/graphics.h lib/aes/layout.h lib/aes/application.h lib/aes/transport.h include/libaes.h include/aesglobal.h include/mform.h include/cuis.h obj/libaes/mforms.h $(AUTOCONF_H)
 	$(CC) $(LIBAES_CFLAGS) -Iobj/libaes -c $< -o $@
 
 obj/libaes/tracking.o: lib/aes/tracking.c lib/aes/tracking.h include/libaes.h include/aesglobal.h aes/shared/gemobjbounds.h $(AUTOCONF_H)

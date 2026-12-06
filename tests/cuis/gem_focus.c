@@ -60,6 +60,21 @@ static int pointer_checks(AESGLOBAL *global)
     VERIFY(wind_delete(id) == 1);
     return 0;
 }
+static int background_pixel(WORD handle, WORD x, WORD y)
+{
+    short left, top, width, height, field = WF_FIRSTXYWH;
+    int pen = -1;
+    if (!wind_update(BEG_UPDATE)) return -1;
+    while (wind_get(0,field,&left,&top,&width,&height) && width && height) {
+        if (x >= left && y >= top && x < left+width && y < top+height) {
+            pen = gem_probe_pixel(handle,x,y);
+            break;
+        }
+        field = WF_NEXTXYWH;
+    }
+    return wind_update(END_UPDATE) ? pen : -1;
+}
+
 static int focus_checks(int argc, BOOL settings)
 {
     short id, peer, a, b, message[8] = { 0 }, top, owner, below, spare;
@@ -82,7 +97,7 @@ static int focus_checks(int argc, BOOL settings)
         if (argc > 1) desktop.ob_spec.index = 0x1174;
         VERIFY(mt_wind_set_ptr_int(0,WF_NEWDESK,&desktop,0,&global) == 1);
         VERIFY(wind_get_ptr(0,WF_NEWDESK,&pointer) == 1 && pointer == &desktop);
-        VERIFY(evnt_timer(0) == 1 && gem_probe_pixel(graphic_handle,200,200) == (argc > 1 ? 4 : 3));
+        VERIFY(evnt_timer(0) == 1 && background_pixel(graphic_handle,200,200) == (argc > 1 ? 4 : 3));
         VERIFY(wind_get(0,WF_SCREEN,&x,&y,&w,&h) == 1 && (x || y) && (w || h));
     }
     if (argc > 1) {
@@ -141,7 +156,8 @@ static int focus_checks(int argc, BOOL settings)
     VERIFY(peer > 0 && appl_find((const char *)(uintptr_t)(0xfffe0000UL | (UWORD)peer)) == child);
     VERIFY(foreign > 0 && foreign != a && foreign != b);
     if (graphics) {
-        VERIFY(gem_probe_pixel(graphic_handle,200,200) == 4);
+        VERIFY(gem_probe_pixel(graphic_handle,200,200) == -1);
+        VERIFY(background_pixel(graphic_handle,200,200) != 4);
         pointer = &desktop;
         VERIFY(wind_get_ptr(0,WF_NEWDESK,&pointer) == 0 && pointer == &desktop);
     }
@@ -172,7 +188,7 @@ static int focus_checks(int argc, BOOL settings)
     VERIFY(wind_get(0, WF_TOP, &top, &owner, &below, &spare) == 1 && top == a && owner == id);
     VERIFY(wind_get(foreign, WF_OWNER, &top, &owner, &below, &spare) == 0);
     VERIFY(wind_find(110,110) == b && wind_find(140,140) == 0);
-    if (graphics) VERIFY(evnt_timer(0) == 1 && gem_probe_pixel(graphic_handle,200,200) == 3);
+    if (graphics) VERIFY(evnt_timer(0) == 1 && background_pixel(graphic_handle,200,200) == 3);
     if (settings) {
         gadget = W_NAME;
         VERIFY(wind_get(b,WF_COLOR,&gadget,&colour,&bottom,&spare_colour) == 1 && colour == 0x11a1 && bottom == 0x1101);

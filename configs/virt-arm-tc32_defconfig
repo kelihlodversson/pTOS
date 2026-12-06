@@ -16,11 +16,6 @@ CPUFLAGS="-march=armv7-a -mtune=cortex-a7 -marm -mfpu=neon-vfpv4 -mfloat-abi=har
 # here explicitly.
 # CONF_WITH_IDE is not set
 
-# The truecolor backend plus its XRGB8888 variant exercise the test-only
-# guest-RAM framebuffer. The planar backend remains enabled by default.
-CONF_WITH_VDI_BACKEND_TRUECOLOR=y
-CONF_WITH_VDI_BACKEND_TRUECOLOR32=y
-
 # CONF_WITH_CLI is left at its default (y): cli/arch/arm/cmdasm.S provides
 # the ARM port, so EmuCON builds cleanly here (see virt-arm-cli_defconfig,
 # which boots straight into it).

@@ -1,3 +1,7 @@
+Historical design note. Current x32 accessories use the ELF accessory
+entry and link ordinary libaes.so and libvdi.so. This document describes
+the old kernel AES implementation and its original build configuration.
+
 Loaded x32 accessories (#389, #407)
 ===================================
 

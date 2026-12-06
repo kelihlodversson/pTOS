@@ -789,3 +789,13 @@ config USE_STATIC_INLINES
 	  compiler.
 
 endmenu
+
+config CONF_WITH_CDIS_SURFACES
+    bool "CDIS shared truecolor surfaces"
+    depends on CONF_WITH_MMAP && CONF_WITH_PROCESS_FILES
+    default y if ARCH_X86_64 || ARCH_ARM || MACHINE_VIRT_M68K
+    select CONF_WITH_RAMFS
+    help
+      Provide anonymous, fixed-size display surfaces backed by the shared
+      page provider. Native applications map the resulting descriptor with
+      Mmap(MAP_SHARED). Headless builds may omit this service.

@@ -54,11 +54,9 @@ assert all(name not in config.syms for name in
            ("AES_STACK_SIZE", "CONF_WITH_LOADABLE_CURSORS", "CONF_WITH_LEGACY_RSC_LOAD"))
 config.syms["CONF_EXTERNAL_DESK"].set_value(0)
 config.syms["CONF_EXTERNAL_DESK"].set_value(2)
-config.syms["CONF_WITH_X32_VDI"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "y"
 config.syms["CONF_WITH_CDIS_SURFACES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
-config.syms["CONF_WITH_X32_VDI"].set_value(2)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 config.syms["CONF_WITH_LIBAES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
@@ -68,7 +66,6 @@ config = kconfiglib.Kconfig(warn_to_stderr=False)
 config.load_config("configs/pc-x86_64-desktop_defconfig")
 for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_CDIS_SURFACES"):
     assert config.syms[name].str_value == "y", name
-assert config.syms["CONF_WITH_X32_VDI"].str_value == "n"
 assert config.syms["CONF_WITH_X86_64_MEMTEST"].str_value == "n"
 
 # Headless address-space presets expose the same native process profile.
@@ -113,10 +110,12 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
             command += ["-DLIBAES_CONTEXTS"]
         if any(str(arg).startswith("lib/aes/") and str(arg).endswith(".c") for arg in command):
             command += ["-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", str(bindings)]
-        if any(source in command for source in ("lib/aes/desktop.c", "lib/aes/graphics.c", "lib/aes/fsel.c")):
+        if "lib/aes/desktop.c" in command:
+            if "tests/cuis/application.c" in command:
+                command += ["-DTEST_WITH_WINDOW_BACKING"]
             if "lib/aes/draw.c" in command:
                 command += ["-DTEST_WITH_AES_DRAW"]
-            command += ["tests/cuis/legacy_vdi_binding.c"]
+            command += ["tests/cuis/headless_vdi_stub.c"]
         subprocess.run(command, check=True)
 
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
@@ -152,7 +151,6 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     session_config = work / "sessions.config"
     hosted = kconfiglib.Kconfig(warn_to_stderr=False)
     hosted.load_config("configs/pc-x86_64-desktop-tests_defconfig")
-    hosted.syms["CONF_WITH_X32_VDI"].set_value(2)
     hosted.syms["CONF_WITH_X86_64_MEMTEST"].set_value(2)
     hosted_cuis = work / "hosted-cuis"
     hosted_cuis.mkdir()

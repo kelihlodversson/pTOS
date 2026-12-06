@@ -8,29 +8,20 @@ from #1126. It still builds and uses the legacy kernel renderer.
 
 | Class 0x100 operation | Baseline consumers | Disposition |
 | --- | --- | --- |
-| OPEN, CLOSE | Old x32 client, libaes session and temporary draw workstations | Native screen workstations can retain a caller-authorized CDIS mapping. Migrate the legacy callers to those workstations. |
-| CHECK | libaes session | Use the userspace workstation lifecycle. |
-| LINE, CLIP, COLOR | x32 client and libaes object draw | Use native VDI dispatch. Solid one-pixel lines, clipping and pen selection work for packed bitmap workstations. |
-| DRAW | x32 client, libaes object draw and layout | libaes layout, style queries and mapped desktop painting use libvdi. The legacy scanout painter still translates its bounded requests. |
-| PIXEL | x32 client and native VDI contract tests | Read through the current authorized target. Implement VDI readback conventions in userspace. |
-| VECTOR | x32 client and user callback tests | Native timer and pointer exchange use the generic x32 user callback ABI. The old tests still exercise the legacy global vector and scanout path. |
-| SCREEN_COPY | Legacy file selector and other old scanout callers | The composited file selector scrolls using a target-scoped VDI raster copy. Other scanout clients still use the old service. |
-| SCREEN_BUFFER | Legacy menu, popup, file selector and alert fallbacks | Native menus, popups, file selectors and alerts use mapped scene layers over retained surfaces. Mixed scenes fall back when a scanout-only window would prevent restoration. |
+| OPEN, CLOSE, CHECK | Old x32 client, libaes workstation lifecycle | Migrated to libvdi. Workstations retain caller-authorized CDIS mappings or a scoped render context. |
+| LINE, CLIP, COLOR, DRAW | x32 client, libaes object draw and layout | Migrated to native VDI dispatch and direct userspace capability queries. |
+| PIXEL | x32 client and native VDI contract tests | Migrated to VDI readback from the active authorized target. Composed output is sampled externally by the native menu regression. |
+| VECTOR | x32 client and user callback tests | Replaced by typed callback class 0x102 for timer and routed pointer exchange. |
+| SCREEN_COPY | File selector and legacy scanout callers | Migrated to scoped VDI raster copy within an authorized target. |
+| SCREEN_BUFFER | Menu, popup, file selector and alert fallbacks | Replaced by temporary CDIS layers over retained surfaces. |
 
-The former kernel-loaded x32 VDI client image and private ELF import
-resolver are retired. Native clients link libvdi.so through the ELF
-interpreter. The older typed static client still requires the separate
-class 0x100 service during migration. The raw x32 GEM dispatch and the
-m68k supervisor VDI entry are retired. Native m68k TRAP #2 still routes
-CDIS and process-local compatibility handlers, and Line-A still uses
-generic exception delivery. The m68k kernel no longer links VDI
-workstation, primitive, blitter, mouse or timer code. The BIOS timer
-and vector input delivery still use their original interfaces. ARM no
-longer links a kernel VDI dispatcher, workstation or renderer. VirtIO GPU
-scanout and the console configuration do not depend on VDI. The regular
-x32 console and CDIS desktop profiles also omit these objects. The
-explicit legacy x32 VDI test configuration still builds class 0x100 and
-its renderer while the typed client and callback tests are migrated.
+The old x32 static VDI client, ELF import resolver and private syscall
+class are removed. Native clients link libvdi.so through the regular ELF
+interpreter. The complete legacy kernel VDI source tree and its Kconfig
+selections are removed. Native m68k TRAP #2 still routes CDIS and
+process-local compatibility handlers, and Line-A still uses generic
+exception delivery. The kernel retains BIOS timers, hardware input,
+display setup, CDIS composition and its independent console.
 
 ## Rendering inventory
 
@@ -56,54 +47,29 @@ GEM MFDB icons and images remains part of the cutover.
 
 ## Integration and retirement
 
-- `lib/aes/graphics.c` keeps the native screen workstation for surface clients
-  and the current service workstation for legacy clients.
-  `layout.c` and `objc_sysvar` query the native display and bitmap-font
-  metrics directly from libvdi. `draw.c` uses ordinary libvdi on mapped
-  desktops and window redraws, including frame painting and callbacks.
-  `forms.c`, `alerts.c`, `fsel.c`, `popup.c` and `menubar.c` use temporary CDIS layers
-  where the underlying pixels are retained. The menu strip follows CUIS
-  menu ownership, with its backing published in the existing menu
-  transaction. Native tracking uses a bounded inversion mask which CDIS
-  applies to the visible retained scene. EmuDesk's drag outlines use the
-  same scope. A CDIS build uses the CUIS pointer and the scanout cursor
-  sprite without depending on the legacy mouse workstation. The temporary
-  scanout adapter is compiled only in the explicit legacy profile.
-- The registered desktop background is painted into its own CDIS surface
-  before publication. The shared AES painter uses the registered tree and
-  root ancestry to route individual background redraws. CDIS keeps the
-  layers for existing scanout windows opaque, so those windows continue
-  to display their own contents during migration. Desktop trees with
-  `USERDEF` drawing stay on the scanout path while callback target scopes
-  are pending. The native x32 desktop test requires surface publication
-  when CDIS is enabled.
-- EmuDesk takes a native virtual workstation on CDIS builds. Direct
-  drawing, bitmap copies, text and clipping go through libvdi. The
-  ordinary AES visible-rectangle protocol selects the background or an
-  individual window for that workstation. The CI desktop build inspects
-  the kernel symbols for legacy dispatch, raster and workstation objects.
-- ParaTOS uses the same native libvdi adapter on x32 and ARM. The guest
-  marshaller translates big-endian arrays and MFDB data, and the adapter
-  encodes the resulting native MFDB pointers at GEM control word seven.
-  The launcher delegates a CDIS surface descriptor. Library workstations
-  retain independent mapping references through guest execution. OrthoTOS
-  dispatches through libvdi and preserves the native legacy trap frame.
-- BIOS `conout.c`, `vt52.c`, `font.c` and `cdis_console.c` provide
-  independent text rendering. Console font selection uses the current
-  display mode and the locale's built-in bitmaps. The kernel no longer
-  builds FreeType, scans for outline fonts or substitutes its system font.
-  The console objects have no VDI or Line-A symbol imports. The video
-  mode and boot entry points still initialize legacy graphics separately.
-- Before CDIS starts, VT52 writes to the hardware-backed scanout. Once
-  the kernel console surface exists it presents from that backing. Panic
+- libaes opens a native screen workstation for each rendering context.
+  Layout queries, object drawing, frames and USERDEF drawing use libvdi.
+  Forms, alerts, the file selector, popups and menus use temporary CDIS
+  layers over the retained scene. Menu backing follows CUIS menu ownership.
+  Tracking outlines use a bounded inversion mask that CDIS applies to the
+  visible scene. The cursor sprite follows authorized CUIS input routing.
+- The desktop background has its own CDIS surface. Every open composited
+  window has a separate backing. EmuDesk ordinary VDI calls share the scoped
+  redraw context selected by the AES visible-rectangle protocol.
+- ParaTOS uses the native libvdi adapter on x32 and ARM. The guest marshaller
+  translates big-endian arrays and MFDB data, and the adapter encodes
+  native MFDB pointers at GEM control word seven. The launcher delegates a
+  CDIS surface descriptor. Library workstations retain independent mapping
+  references through guest execution. OrthoTOS preserves the native legacy
+  trap frame around its libvdi dispatch.
+- BIOS console rendering selects locale bitmap fonts and uses its own CDIS
+  backing. Before CDIS starts, VT52 writes to the hardware scanout. Panic
   output detaches the surface without allocation or compositor scheduling.
-  The x32 scene regression covers restoring application surfaces after
-  a fullscreen console child exits or faults. Keep explicit early-boot
-  and panic validation in the final acceptance matrix.
-- Keep the kernel and userspace build paths usable during migration.
-  At retirement remove kernel VDI render objects, workstation lifecycle,
-  the selector and private class, retired import bindings and Kconfig
-  selections. Inspect linked maps and symbols on all retained architectures.
+  The scene regression exercises fullscreen takeover and desktop restoration
+  after normal exit and fault.
+- FreeType builds and ships as libft2.so, with the matching libft2f.so
+  variant for the m68k fastcall libvdi. Kernel builds exclude FreeType and
+  outline font discovery. The configured system font is resolved by libvdi.
 
 ## Mapped render targets
 

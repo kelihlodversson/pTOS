@@ -79,10 +79,12 @@ int gem_form_interactive(void)
     TEDINFO ted = { 0 };
     char text[7] = "@";
     setup(tree,&ted,text);
+    VERIFY(form_dial(FMD_START,0,0,0,0,0,0,120,80) == 1);
     VERIFY(objc_draw(tree,0,8,0,0,120,80) == 1);
     gem_form_input_stage(1);
     VERIFY(form_do(tree,0) == 2);
     VERIFY(text[0] == 'A' && text[1] == '2' && !text[2]);
+    VERIFY(form_dial(FMD_FINISH,0,0,0,0,0,0,120,80) == 1);
     gem_form_input_stage(2);
     VERIFY(form_alert(1,"[2][Shared AES forms|GEM compatible][OK|Cancel]") == 1);
     return 0;

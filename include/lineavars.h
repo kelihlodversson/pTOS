@@ -46,7 +46,6 @@ typedef struct _mcs {
 #define MCS_VALID   0x01        /* save area is valid */
 #define MCS_LONGS   0x02        /* saved data is in longword format */
 
-extern MCS ext_mouse_cursor_save;   /* use for v_planes > 4 */
 
 /*
  * user_mot vector on ARM and x86-64.  Neither is a legacy architecture with
@@ -248,7 +247,6 @@ extern struct _lineavars linea_vars;
 #define INTOUT linea_vars.local_pb.intout
 #define PTSOUT linea_vars.local_pb.ptsout
 
-extern const BYTE shift_offset[9];  /* pixel to address helper */
 
 /* font-specific variables */
 extern const UWORD *v_fnt_ad;   /* address of current monospace font */

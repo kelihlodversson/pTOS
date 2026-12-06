@@ -112,7 +112,6 @@ MACHINE = $(MACHINE-y)
 core-dirs-y = bios bdos fs util
 
 # Optional directories may be disabled for reduced features.
-optional-dirs-y = vdi
 optional-dirs-$(CONF_WITH_CUIS) += aes
 optional-dirs-$(CONF_EXTERNAL_DESK) += desk
 optional-dirs-$(CONF_WITH_USB) += usb
@@ -858,28 +857,6 @@ X32_CLI_LDFLAGS = -mx32 -nostdlib -static -no-pie -Wl,--build-id=none,-z,noexecs
 obj/x32:
 	mkdir -p $@
 
-# The native VDI entry is a user library. It never exports a ring-0 address
-# and never passes a general VDIPB across the syscall boundary.
-X32_VDI_OBJ = obj/x32/vdi_client.o obj/x32/vdi_user.o obj/x32/vdi_user_raster.o obj/x32/vdi_user_draw.o obj/x32/vdi_mfdb.o
-obj/x32/vdi_client.o: vdi/x32/vdi_client.c include/vdi_service.h include/vdi_user.h include/vdipb.h $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-obj/x32/vdi_user.o: vdi/vdi_user.c include/vdi_user.h $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-obj/x32/vdi_mfdb.o: lib/vdi/mfdb.c include/vdi_bitmap.h | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-
-obj/x32/vdi_user_raster.o: vdi/vdi_user_raster.c include/vdi_service.h include/vdi_user.h $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-obj/x32/vdi_user_draw.o: vdi/vdi_user_draw.c include/vdi_service.h $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-obj/x32/libptos-vdi.a: $(X32_VDI_OBJ)
-	$(X32_CROSS_COMPILE)ar rcs $@ $^
-.PHONY: x32-vdi
-x32-vdi: obj/x32/libptos-vdi.a
-
--include $(X32_VDI_OBJ:.o=.d)
-
-
 ifeq ($(CONF_WITH_CLI),y)
 X32_CLI_OBJ = $(addprefix obj/x32/, cmdmain.o cmdedit.o cmdexec.o cmdint.o \
               cmdparse.o cmdutil.o cmdgetwh.o x32rt.o x32crt.o \
@@ -927,9 +904,8 @@ obj/x32/x32probe.elf: tests/pclone/irq_registers.S tests/x32_probe/receipt_fault
                     tests/x32_probe/exec.h tests/x32_probe/startup.h lib/ldso/startup.h \
                     tests/cuis/native_probe.h include/cuis_process_receipt.h include/process_fd_abi.h \
                     include/user_callback.h \
-                    tests/vdi_contract/vdi_contract.c tests/vdi_contract/vdi_roundtrip.c \
-                    include/vdi_user.h include/vdipb.h include/vdi_service.h include/userptr.h \
-                    obj/x32/libptos-vdi.a include/mman.h include/pclone.h include/pexecve.h include/threadcalls.h $(AUTOCONF_H) $(X32_PROBE_LDSO) $(X32_PROBE_LDSO_HEADERS) | obj/x32
+                    tests/vdi_contract/vdi_contract.c lib/vdi/mfdb.c include/vdi_bitmap.h \
+                    include/mman.h include/pclone.h include/pexecve.h include/threadcalls.h $(AUTOCONF_H) $(X32_PROBE_LDSO) $(X32_PROBE_LDSO_HEADERS) | obj/x32
 	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj $(X32_CLI_LDFLAGS) -include $(AUTOCONF_H) -o $@ \
 	  $(filter %.c %.S %.a,$^)
 
@@ -947,9 +923,8 @@ endif
 .PHONY: vdi-contract-test
 vdi-contract-test: $(AUTOCONF_H)
 	$(filter-out -pedantic,$(NATIVECC)) -Iinclude -Iobj -DX32_USERLAND -DVDI_CONTRACT_HOST_TEST \
-	  tests/vdi_contract/vdi_contract.c vdi/vdi_user.c vdi/vdi_user_raster.c vdi/vdi_user_draw.c lib/vdi/mfdb.c -o obj/vdi-contract-test
+	  tests/vdi_contract/vdi_contract.c lib/vdi/mfdb.c -o obj/vdi-contract-test
 	./obj/vdi-contract-test
-	python3 tests/vdi_contract/check_inventory.py
 
 TOCLEAN += obj/vdi-contract-test
 
@@ -1253,8 +1228,7 @@ obj/version.c: obj/version2.c
 # Build rules
 #
 # The little black magic here allows e.g. $(bios_copts) to specify
-# additional options for the C sources in bios/, and $(vdi_sopts) to
-# specify additional options for the assembler sources in vdi/.
+# additional options for the C sources in bios/.
 #
 
 obj:
@@ -1292,21 +1266,6 @@ obj/version.o: obj/version.c
 EXTRA_OBJ = obj/minicrt.o obj/date.o obj/dumpkbd.o
 
 #
-# We don't generate this automatically, because it might be processed by
-# the wrong compiler when a non-m68k machine is configured.
-#
-include/arch/m68k/lineaasm.h: vdi/gen_asm_defines.c include/lineavars.h | obj
-ifdef ARCH_M68K
-	@$(CC) $(CFILE_FLAGS) -fno-lto -S $< -o obj/lineaasm.s
-	@grep '^#define' obj/lineaasm.s > obj/lineaasm.h
-	@cmp -s obj/lineaasm.h $@ || { echo "error: regenerate $@ with the selected m68k compiler" >&2; diff -u $@ obj/lineaasm.h; exit 1; }
-	@touch $@
-else
-	@echo "error: validate $@ under an m68k configuration" >&2
-	@exit 1
-endif
-
-#
 # Generic dsm handling
 #
 
@@ -1337,7 +1296,7 @@ show: dsm.txt
 #
 
 INDENT = indent -kr
-INDENTFILES = bdos/*.c bios/*.c util/*.c tools/*.c desk/*.c aes/*.c vdi/*.c
+INDENTFILES = bdos/*.c bios/*.c util/*.c tools/*.c desk/*.c aes/*.c
 
 .PHONY: checkindent
 checkindent:

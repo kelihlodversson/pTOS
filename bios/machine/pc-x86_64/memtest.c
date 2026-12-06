@@ -41,6 +41,7 @@
 #include "setjmp.h"
 #include "pgtable.h"
 #include "pmem.h"
+#include "page_reclaim.h"
 #include "pc_x86_64_memory.h"
 #include "progimage.h"
 #include "io.h"
@@ -82,38 +83,11 @@
 #include "ikbd.h"
 #include "iorec.h"
 #endif
-#if CONF_WITH_X32_VDI
-#include "lineavars.h"
-#include "console_state.h"
-#include "../../../vdi/vdi_defs.h"
-#include "screen_mode.h"
-#include "font.h"
-#include "vdi_service.h"
-#endif
 
 #if CONF_WITH_CUIS
 static BOOL cuis_input_watching, cuis_input_armed, cuis_input_legacy_clean;
 static ULONG cuis_input_injections, cuis_pointer_injections;
 static BOOL cuis_pointer_armed;
-#if CONF_WITH_X32_VDI
-static ULONG cuis_pointer_legacy_calls, cuis_pointer_cursor_calls;
-static BOOL cuis_pointer_callbacks_clean, cuis_pointer_cursor_updated, cuis_pointer_guard_clean;
-#if CONF_WITH_USER_CALLBACKS
-static BOOL cuis_pointer_stale_clean;
-#endif
-static void (*cuis_saved_cursor)(WORD, WORD);
-static void cuis_test_button(WORD buttons) { (void)buttons; cuis_pointer_legacy_calls++; }
-static ULONG cuis_test_motion(WORD x, WORD y)
-{
-    cuis_pointer_legacy_calls++;
-    return MAKE_ULONG(x, y);
-}
-static void cuis_test_cursor(WORD x, WORD y)
-{
-    cuis_pointer_cursor_calls++;
-    cuis_saved_cursor(x, y);
-}
-#endif
 void x86_64_memtest_cuis_wait(ULONG events)
 {
     if (!cuis_input_watching) return;
@@ -124,45 +98,10 @@ void x86_64_memtest_cuis_tick(void)
 {
     if (cuis_input_watching && cuis_pointer_armed) {
         SBYTE press[3] = { (SBYTE)0xfa, 1, -1 }, release[3] = { (SBYTE)0xf8, 0, 0 };
-#if CONF_WITH_X32_VDI
-        void (*button)(WORD) = linea_vars.user_but;
-        ULONG (*motion)(WORD, WORD) = linea_vars.user_mot;
-        WORD old_x = linea_vars.GCURX, old_y = linea_vars.GCURY;
-        cuis_saved_cursor = linea_vars.user_cur;
-        cuis_pointer_legacy_calls = cuis_pointer_cursor_calls = 0;
-        linea_vars.user_but = cuis_test_button;
-        linea_vars.user_mot = cuis_test_motion;
-        linea_vars.user_cur = cuis_test_cursor;
-#endif
         cuis_pointer_armed = FALSE;
         cuis_pointer_injections++;
-#if CONF_WITH_X32_VDI
-#if CONF_WITH_USER_CALLBACKS
-        vdi_service_test_motion_begin();
-#endif
-        linea_vars.mouse_flag++;
-#endif
         call_mousevec(press);
         call_mousevec(release);
-#if CONF_WITH_X32_VDI
-        cuis_pointer_guard_clean = !cuis_pointer_cursor_calls &&
-            linea_vars.GCURX == (old_x < xres ? old_x + 1 : old_x) &&
-            linea_vars.GCURY == (old_y > 0 ? old_y - 1 : 0);
-        /* Show/hide may clear this after the packet. Flush must re-arm it. */
-        linea_vars.draw_flag = FALSE;
-        linea_vars.mouse_flag--;
-        vdi_cuis_cursor_flush();
-#if CONF_WITH_USER_CALLBACKS
-        cuis_pointer_stale_clean = vdi_service_test_motion_end();
-#endif
-#endif
-#if CONF_WITH_X32_VDI
-        linea_vars.user_but = button;
-        linea_vars.user_mot = motion;
-        linea_vars.user_cur = cuis_saved_cursor;
-        cuis_pointer_callbacks_clean = !cuis_pointer_legacy_calls;
-        cuis_pointer_cursor_updated = cuis_pointer_cursor_calls != 0;
-#endif
     }
     if (cuis_input_watching && cuis_input_armed) {
         WORD tail = ikbdiorec.tail;
@@ -368,47 +307,6 @@ static ASPACE *must_create(const char *what)
 
 /* ---- physical page allocator ------------------------------------- */
 
-#if CONF_WITH_LIBAES && CONF_WITH_X32_VDI
-/* Exercise cursor composition with actual ring-3 VDI writes and the normal
- * native mouse-movement/VBL path; no user-facing cursor test API is needed. */
-static WORD renderer_vdi(WORD code, WORD value)
-{
-    VDICONTROL control = { 0 };
-    WORD input = value, points[12] = { 50,50 }, output[45] = { 0 };
-    VDIPB saved = linea_vars.local_pb;
-    VDIPB pb = { &control, &input, points, output, points };
-    control.code = code; control.handle = 1;
-    if (code == 105) control.nptsin = 1;
-    else control.nintin = 1;
-    GSX_ENTRY(0x73,&pb);
-    linea_vars.local_pb = saved;
-    return output[1];
-}
-static void test_renderer_cursor(void)
-{
-    WORD hidden = linea_vars.HIDE_CNT, x = linea_vars.GCURX, y = linea_vars.GCURY;
-    char tail[3] = { 1,'c',0 };
-    LONG result;
-    renderer_vdi(123,1);
-    linea_vars.GCURX = 50; linea_vars.GCURY = 50;
-    renderer_vdi(122,0);
-    CHECK(linea_vars.HIDE_CNT == 0, "renderer cursor test starts visible");
-    result = Pexec(PE_LOADGO,"C:\\GEMDRAW.TOS",tail,NULL);
-    CHECK(result == 0 && linea_vars.HIDE_CNT == 0, "object painting preserves visible cursor state");
-    linea_vars.GCURX = 120; linea_vars.GCURY = 120;
-    linea_vars.user_cur(120,120);
-    if (vblqueue[0]) vblqueue[0]();
-    CHECK(renderer_vdi(105,0) == 2, "cursor movement restores repainted object pixels");
-    renderer_vdi(123,1); renderer_vdi(123,1);
-    CHECK(linea_vars.HIDE_CNT == 2, "renderer cursor test starts with nested hides");
-    result = Pexec(PE_LOADGO,"C:\\GEMDRAW.TOS",tail,NULL);
-    CHECK(result == 0 && linea_vars.HIDE_CNT == 2, "object painting preserves nested cursor hides");
-    /* Both test passes have removed the cursor at this point. */
-    linea_vars.GCURX = x; linea_vars.GCURY = y;
-    linea_vars.HIDE_CNT = hidden ? hidden : 1;
-    if (!hidden) renderer_vdi(122,1);
-}
-#endif
 
 static void test_pmem(void)
 {
@@ -4684,87 +4582,20 @@ static BOOL probe_may_fail_early;   /* under memory pressure the basepage itself
 
 #if CONF_WITH_USER_CALLBACKS
 enum { CALLBACK_OOM_NONE, CALLBACK_OOM_ENTRY, CALLBACK_OOM_SERVICE };
+static BOOL callback_irq_watching, callback_irq_armed;
+static UWORD callback_irq_entries, callback_irq_exits;
+static BOOL callback_timer_quiet;
+
+BOOL x86_64_memtest_callback_timer_quiet(void) { return callback_timer_quiet; }
+
 static BOOL callback_test_watching, callback_test_entered;
 static PD *callback_test_owner;
 static UWORD callback_test_child_exits, callback_test_child_rc;
 static UWORD callback_test_oom_phase, callback_test_injected, callback_test_ooms;
 
-#if CONF_WITH_X32_VDI
-static BOOL callback_motion_watching;
-static BOOL callback_irq_watching, callback_irq_armed;
-static UWORD callback_irq_entries, callback_irq_exits;
-static UWORD callback_motion_phase, callback_motion_cursors;
-static void (*callback_motion_native_cursor)(WORD, WORD);
-extern void mouse_int(UBYTE *buf);
-
-static void callback_motion_cursor(WORD x, WORD y)
-{
-    static const WORD expected_x[3] = { 107, 110, 120 };
-    static const WORD expected_y[3] = { 109, 113, 133 };
-    UQUAD flags;
-
-    __asm__ volatile ("pushfq; popq %0" : "=r"(flags));
-    CHECK(!(flags & 0x200), "motion coordinates and native cursor notification exclude IRQs");
-    CHECK(callback_motion_cursors < 3, "stale motion results do not notify the cursor");
-    if (callback_motion_cursors < 3)
-        CHECK(x == expected_x[callback_motion_cursors] && y == expected_y[callback_motion_cursors],
-              "native cursor sees current coordinates only");
-    callback_motion_cursors++;
-    callback_motion_native_cursor(x, y);
-}
-
-static void callback_motion_packet(UBYTE *packet)
-{
-    UQUAD flags;
-
-    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
-    mouse_int(packet);
-    if (flags & 0x200)
-        __asm__ volatile ("sti" ::: "memory");
-}
-
-static void callback_motion_syscall(UQUAD call, UQUAD second)
-{
-    UBYTE packet[3] = { 0xf8, 7, 9 };
-
-    if (call == ((UQUAD)VDI_SERVICE_CLASS << 32 | VDI_SERVICE_VECTOR) && second == 126) {
-        if (!callback_motion_phase) {
-            /* Workstation setup has finished. Start the first delivery at
-             * this exchange's return boundary, without a test syscall. */
-            callback_motion_native_cursor = linea_vars.user_cur;
-            linea_vars.user_cur = callback_motion_cursor;
-            linea_vars.GCURX = linea_vars.GCURY = 100;
-            vdi_service_callback_event(VDI_CALLBACK_MOTION, 100, 100);
-            callback_motion_phase = 1;
-        } else if (callback_motion_phase == 4) {
-            CHECK(linea_vars.GCURX == 120 && linea_vars.GCURY == 133,
-                  "the newest motion handler result is applied");
-            callback_motion_phase = 5;
-        }
-    } else if (call == ((UQUAD)1 << 32 | 0x10b)) {
-        if (callback_motion_phase == 1) {
-            /* Same producer as the mouse IRQ, during a live user handler. */
-            callback_motion_packet(packet);
-            callback_motion_phase = 2;
-        } else if (callback_motion_phase == 2) {
-            CHECK(linea_vars.GCURX == 107 && linea_vars.GCURY == 109,
-                  "a stale handler result cannot rewind newer IRQ coordinates");
-            packet[1] = 3;
-            packet[2] = 4;
-            callback_motion_packet(packet);
-            callback_motion_phase = 3;
-        } else if (callback_motion_phase == 3) {
-            CHECK(linea_vars.GCURX == 110 && linea_vars.GCURY == 113,
-                  "following mouse packets accumulate from the latest position");
-            callback_motion_phase = 4;
-        }
-    }
-}
-#endif
 
 void x86_64_memtest_callback_exit(PD *pd, UWORD rc)
 {
-#if CONF_WITH_X32_VDI
     if (callback_irq_watching && pd == callback_test_owner) {
         UQUAD flags;
 
@@ -4772,7 +4603,6 @@ void x86_64_memtest_callback_exit(PD *pd, UWORD rc)
         CHECK(flags & 0x200, "callback termination enables IRQs before file cleanup");
         callback_irq_exits++;
     }
-#endif
     if (callback_test_owner && pd != callback_test_owner &&
         kproc_get_parent(pd) == callback_test_owner) {
         callback_test_child_exits++;
@@ -4789,14 +4619,10 @@ static void callback_test_inject(void)
 
 void x86_64_memtest_callback_entry(UQUAD flags)
 {
-#if CONF_WITH_X32_VDI
     if (callback_irq_watching && run == callback_test_owner) {
         CHECK(!(flags & 0x200), "the failing callback was delivered with IRQs masked");
         callback_irq_entries++;
     }
-#else
-    (void)flags;
-#endif
     if (run == callback_test_owner) {
         callback_test_entered = TRUE;
         if (callback_test_oom_phase == CALLBACK_OOM_ENTRY)
@@ -4806,20 +4632,15 @@ void x86_64_memtest_callback_entry(UQUAD flags)
 
 void x86_64_memtest_callback_syscall(UQUAD call, UQUAD output)
 {
-#if CONF_WITH_X32_VDI
-    if (callback_motion_watching && run == callback_test_owner)
-        callback_motion_syscall(call, output);
     if (callback_irq_watching && callback_irq_armed && run == callback_test_owner &&
-        call == ((UQUAD)VDI_SERVICE_CLASS << 32 | VDI_SERVICE_VECTOR) && output == 118) {
+        call == ((UQUAD)USER_CALLBACK_CLASS << 32 | USER_CALLBACK_TIMER_EXCHANGE)) {
         /* With no timer handler installed yet, drain old events and keep
          * IRQs masked until sysret restores the user's IF. The next delivery
          * then has to come from a real user-mode PIT interruption. */
         __asm__ volatile ("cli" ::: "memory");
         user_callback_timer_work();
-        vdi_service_callback_work();
         callback_irq_armed = FALSE;
     }
-#endif
     if (callback_test_entered && run == callback_test_owner &&
         callback_test_oom_phase == CALLBACK_OOM_SERVICE && output &&
         call == ((UQUAD)USER_CALLBACK_CLASS << 32 | USER_CALLBACK_ALTSTACK))
@@ -5487,7 +5308,9 @@ done:
     kcprintf("x86-64 unlinked file backing: %s\n", failures == before ? "PASS" : "FAIL");
 }
 
-#if CONF_WITH_USER_CALLBACKS && CONF_WITH_X32_VDI
+
+
+#if CONF_WITH_USER_CALLBACKS
 static void test_callback_irq_failure(char mode)
 {
     UQUAD flags;
@@ -5512,24 +5335,6 @@ static void test_callback_irq_failure(char mode)
     callback_test_owner = NULL;
 }
 
-static void test_callback_motion(void)
-{
-    WORD x = linea_vars.GCURX, y = linea_vars.GCURY;
-
-    callback_test_watching = callback_motion_watching = TRUE;
-    callback_motion_phase = callback_motion_cursors = 0;
-    callback_motion_native_cursor = NULL;
-    probe_expect('R', 0, "queued mouse motion survives overlapping ring-3 handlers");
-    CHECK(callback_motion_phase == 5 && callback_motion_cursors == 3,
-          "overlapping motion packets and the final result were all observed");
-    if (callback_motion_native_cursor)
-        linea_vars.user_cur = callback_motion_native_cursor;
-    linea_vars.GCURX = x;
-    linea_vars.GCURY = y;
-    callback_test_watching = callback_motion_watching = FALSE;
-    callback_test_owner = NULL;
-}
-
 static void test_callback_foreign_failure(char mode, UWORD phase)
 {
     callback_test_watching = TRUE;
@@ -5537,7 +5342,9 @@ static void test_callback_foreign_failure(char mode, UWORD phase)
     callback_test_child_exits = callback_test_injected = callback_test_ooms = 0;
     callback_test_child_rc = 0xffff;
     callback_test_oom_phase = phase;
+    callback_timer_quiet = TRUE;
     probe_expect(mode, 0xffff, "a foreign callback failure unwinds only its owner");
+    callback_timer_quiet = FALSE;
     x86_64_pmem_test_fail_after(0);
     CHECK(callback_test_child_exits == 1 && callback_test_child_rc == 0,
           "the invoking child independently completes and exits successfully");
@@ -5546,103 +5353,6 @@ static void test_callback_foreign_failure(char mode, UWORD phase)
           "the intended callback lazy-page OOM path was exercised");
     callback_test_watching = FALSE;
     callback_test_owner = NULL;
-}
-#endif
-
-#if CONF_WITH_X32_VDI
-static void test_vdi_coordinate_bounds(void)
-{
-    struct _lineavars *saved;
-    const UWORD heights[] = { 32768U, 32769U, 65535U };
-    SNAP s;
-    ULONG i;
-    int before = failures;
-
-    snap(&s);
-    saved = kalloc(sizeof(*saved));
-    CHECK(saved != NULL, "snapshot line-A state for VDI coordinate test");
-    if (!saved)
-        return;
-    *saved = linea_vars;
-    /* GOP can advertise more rows than a signed renderer WORD can
-     * address. The probe sends the high coordinate expecting rejection;
-     * the valid signed boundary uses an invalid output buffer so neither
-     * case needs to read beyond the real framebuffer. */
-    for (i = 0; i < ARRAY_SIZE(heights); i++) {
-#if CONF_WITH_CUIS
-        CHECK(vdi_service_test_reset(), "kernel boundary resets idle physical VDI fixture");
-#endif
-        linea_vars.V_REZ_VT = heights[i];
-        probe_expect('P', 0, "large-screen VDI coordinate bounds and visible clipped lines");
-    }
-#if CONF_WITH_CUIS
-    CHECK(vdi_service_test_reset(), "release physical VDI coordinate fixture");
-#endif
-    linea_vars = *saved;
-    kfree(saved);
-    same(&s, "coordinate bounds VDI test");
-    if (failures == before)
-        kcprintf("x86-64 VDI coordinate bounds: PASS\n");
-}
-
-static void test_vdi_padded_pitch(void)
-{
-    SCREEN_MODE_DESC mode;
-    struct _lineavars *saved;
-    UWORD saved_column = bios_console.last_column;
-    SNAP s;
-    ULONG x, y, stride, visible;
-    volatile ULONG *row;
-    BOOL pitch_ok, padding_ok = TRUE;
-    int before = failures;
-
-    screen_get_current_mode_desc(&mode);
-    CHECK(mode.layout == SCREEN_LAYOUT_PACKED && mode.bits_per_pixel == 32 &&
-          mode.width >= 64, "padded-pitch test has a packed GOP screen");
-    if (mode.layout != SCREEN_LAYOUT_PACKED || mode.bits_per_pixel != 32 || mode.width < 64)
-        return;
-    snap(&s);
-    saved = kalloc(sizeof(*saved));
-    CHECK(saved != NULL, "snapshot line-A state for padded-pitch test");
-    if (!saved)
-        return;
-    *saved = linea_vars;
-#if CONF_WITH_CUIS
-    CHECK(vdi_service_test_reset(), "kernel boundary resets physical VDI pitch fixture");
-#endif
-
-    /* Crop the visible viewport while retaining the hardware scanline
-     * stride. This creates real row padding even on unpadded QEMU GOP.
-     * Seed it before opening: esc_init() clears the console inside the
-     * physical open, before the service could repair an incorrect pitch. */
-    stride = mode.pitch / sizeof(ULONG);
-    visible = (mode.width - 32) & ~7UL;
-    linea_vars.V_REZ_HZ = visible;
-    bios_console.last_column = visible / 8 - 1;
-    for (y = 0; y < mode.height; y++) {
-        row = (volatile ULONG *)v_bas_ad + y * stride;
-        for (x = visible; x < stride; x++)
-            row[x] = 0x5a7193c5UL;
-    }
-    probe_expect('W', 0, "ring-3 VDI open, drawing and console clear preserve padded rows");
-    pitch_ok = linea_vars.v_lin_wr == mode.pitch && linea_vars.BYTES_LIN == mode.pitch;
-    for (y = 0; y < mode.height; y++) {
-        row = (volatile ULONG *)v_bas_ad + y * stride;
-        for (x = visible; x < stride; x++)
-            if (row[x] != 0x5a7193c5UL)
-                padding_ok = FALSE;
-    }
-#if CONF_WITH_CUIS
-    CHECK(vdi_service_test_reset(), "release physical VDI pitch fixture");
-#endif
-    bios_console.last_column = saved_column;
-    linea_vars = *saved;
-    kfree(saved);
-    CHECK(pitch_ok, "physical VDI open preserves the hardware pitch");
-    CHECK(padding_ok, "VDI and console output leave scanline padding untouched");
-    same(&s, "padded-pitch VDI test");
-    if (failures == before)
-        kcprintf("x86-64 VDI padded pitch: PASS\n");
 }
 #endif
 
@@ -5663,7 +5373,13 @@ static void test_async_processes(void)
         snap(&s);
         tail[1] = roles[i];
         if (!i) {
+#if CONF_WITH_USER_CALLBACKS
+            callback_timer_quiet = TRUE;
+#endif
             result = Pexec(PE_LOADGO, "C:\\ASYNC.TOS", tail, environment);
+#if CONF_WITH_USER_CALLBACKS
+            callback_timer_quiet = FALSE;
+#endif
         } else {
             rc = Pexec(PE_KERNEL|PE_LOAD, "C:\\ASYNC.TOS", tail, environment);
             CHECK(rc > 0, "load ordinary async process fixture");
@@ -5947,12 +5663,14 @@ static void test_ring3(void)
     {
         int before = failures;
 
-        probe_expect('C', 0, "typed callbacks, nested foreign OLD, revocation, alternate/normal stacks and GP/SSE/red zone");
-#if CONF_WITH_USER_CALLBACKS && CONF_WITH_X32_VDI
+        probe_expect('C', 0, "typed callbacks, alternate/normal stacks and GP/SSE/red zone");
+#if CONF_WITH_USER_CALLBACKS
         test_callback_irq_failure('Y');
         test_callback_irq_failure('~');
+        callback_timer_quiet = TRUE;
+        probe_expect('I', 0, "typed timer chain resumes its two PROCESS owners and revokes the child");
         probe_expect('K', 0, "failed OLD capability allocation preserves registrations and quota");
-        test_callback_motion();
+        callback_timer_quiet = FALSE;
         probe_expect('X', 0xffff, "a callback's privileged instruction ends only its owner");
         probe_expect('S', 0xffff, "callback stack exhaustion is contained");
         probe_expect('U', 0xffff, "an unmapped interrupted user stack cannot corrupt callback entry");
@@ -5980,22 +5698,12 @@ static void test_ring3(void)
                 kcprintf("x86-64 retired ELF imports: PASS\n");
         }
     }
-    probe_expect('V', 0, "x32 VDI control layout, opcode tags and bitmap bounds");
-#if CONF_WITH_X32_VDI
+    probe_expect('V', 0, "VDI boolean, transparent and format transforms");
     {
         int before = failures;
-
-        probe_expect('W', 0, "ring-3 VDI workstation, coordinate, raster and rejected-vector calls");
-        test_vdi_padded_pitch();
-        test_vdi_coordinate_bounds();
-        probe_expect('!', 0xffff, "a user fault reclaims its open VDI workstations");
-        probe_expect('W', 0, "VDI remains usable after a client's fault");
-        if (failures == before)
-            kcprintf("x86-64 VDI client: PASS\n");
+        probe_expect('W', 0, "all retired x32 VDI selectors are rejected before user pointer access");
+        if (failures == before) kcprintf("x86-64 retired VDI boundary: PASS\n");
     }
-#else
-    probe_expect('W', 0, "the optional VDI services are explicitly refused in the baseline");
-#endif
 
 #if CONF_WITH_MMAP
     test_mapping_ring3();
@@ -6030,26 +5738,11 @@ static void test_ring3(void)
         ULONG visible = cuis_visible_window_count();
         BOOL updating = cuis_update_active(), focused = cuis_focus_active();
         BOOL pointing = cuis_pointer_attached();
-#if CONF_WITH_X32_VDI
-        SCREEN_MODE_DESC mode;
-        volatile ULONG *marker = NULL;
-        ULONG ticks, spins;
-        CHECK(vdi_service_test_reset(), "first native open starts with an idle physical display");
-        screen_get_current_mode_desc(&mode);
-        if (mode.layout == SCREEN_LAYOUT_PACKED && mode.bits_per_pixel == 32 &&
-            mode.width >= 256 && mode.height >= 64) {
-            marker = (volatile ULONG *)((UBYTE *)v_bas_ad + 8 * mode.pitch) + mode.width - 8;
-        }
-        vdi_service_test_watch(marker);
-#endif
         cuis_input_watching = TRUE;
         cuis_input_legacy_clean = TRUE;
         cuis_input_armed = FALSE;
         cuis_input_injections = cuis_pointer_injections = 0;
         cuis_pointer_armed = FALSE;
-#if CONF_WITH_X32_VDI
-        cuis_pointer_callbacks_clean = cuis_pointer_cursor_updated = FALSE;
-#endif
         probe_expect(':', 0, "libaes/CUIS: nested owners, private state, geometry and fault cleanup");
         cuis_input_watching = FALSE;
         CHECK(cuis_pointer_injections == 1 && !cuis_pointer_armed,
@@ -6057,24 +5750,6 @@ static void test_ring3(void)
         CHECK(cuis_input_legacy_clean, "focused keyboard input did not leak to the BIOS queue");
         CHECK(cuis_input_injections == 1 && !cuis_input_armed,
               "CUIS keyboard wait woke from a translated key in a real timer IRQ");
-#if CONF_WITH_X32_VDI
-        CHECK(cuis_pointer_guard_clean, "CUIS guarded IRQ preserves logical coordinates and defers cursor drawing");
-#if CONF_WITH_USER_CALLBACKS
-        CHECK(cuis_pointer_stale_clean, "CUIS input rejects superseded native VDI motion completion");
-#endif
-        CHECK(cuis_pointer_callbacks_clean && cuis_pointer_cursor_updated,
-              "CUIS pointer routing preserves the cursor and suppresses legacy input callbacks");
-        CHECK(vdi_service_test_reopen(), "kernel physical reopen preserves the timer chain");
-        ticks = (ULONG)hz_200;
-        for (spins = 0; spins < 10000000UL && (ULONG)hz_200 == ticks; spins++)
-            __asm__ volatile ("pause");
-        CHECK((ULONG)hz_200 != ticks, "timer IRQs progress after native-to-kernel display handoff");
-        vdi_service_prepare_physical_open(); /* release the kernel reopen fixture */
-        CHECK(marker && vdi_service_test_preserved(),
-              "native first-open, last-close and fault cleanup preserve display pixels");
-        vdi_service_test_watch(NULL);
-        CHECK(vdi_service_test_reset(), "kernel releases idle CUIS display fixture");
-#endif
         CHECK(cuis_pointer_attached() == pointing, "CUIS pointer targets reclaimed after exits");
         CHECK(cuis_focus_active() == focused, "CUIS focus reclaimed after exits");
         CHECK(cuis_update_active() == updating, "CUIS update section reclaimed after exits");
@@ -6166,12 +5841,6 @@ static void test_ring3(void)
         CHECK(result == 0, "userspace GEM object drawing, state changes and callbacks");
         CHECK(cuis_session_count() == sessions && !cuis_update_active(), "GEM renderer sessions and updates reclaimed");
         same(&s, "GEM renderer workstations and callback process resources reclaimed");
-#if CONF_WITH_X32_VDI
-        snap(&s);
-        test_renderer_cursor();
-        CHECK(cuis_session_count() == sessions && !cuis_update_active(), "cursor repaint sessions and updates reclaimed");
-        same(&s, "cursor repaint workstations and process resources reclaimed");
-#endif
     }
 #else
     probe_expect(':', 0, "CUIS services are unavailable when disabled");
@@ -6740,6 +6409,9 @@ void x86_64_memtest_run(void)
 
     test_xfs_cwd_inheritance();
 
+    /* Sparse RAMFS mappings, including CDIS surfaces, share one permanent
+     * zero page. Account for it before measuring process resource lifetimes. */
+    CHECK(buffer_zero_page() != BUFFER_PAGE_NONE, "shared zero page initialized");
     snap(&s);
 
     test_pmem();

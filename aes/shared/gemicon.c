@@ -46,41 +46,6 @@ static void gr_gblt(AES_RENDER_PARAM WORD *pimage, GRECT *pi, WORD col1, WORD co
 
 #if OB_RENDER_COLOUR_ICONS
 /*
- *  Blit a previously-transformed colour icon from memory to screen.
- *  The write mode is backend-owned: planar keeps S_OR_D (mask-ANDed
- *  planes composed over the mask blit), packed truecolor needs
- *  BM_S_ONLY so RGB565 values are replaced, not ORed.
- */
-#ifndef OB_RENDER_COLOUR_BLIT
-static void gr_colourblit(WORD *pdata, GRECT *pi, WORD num_planes)
-{
-    WORD pxyarray[8];
-
-    gsx_fix(&gl_src, pdata, pi->g_w/8, pi->g_h);
-    gl_src.fd_nplanes = num_planes;
-
-    gsx_fix_screen(&gl_dst);
-    gl_dst.fd_nplanes = num_planes;
-
-    gsx_moff();
-    pxyarray[0] = 0;
-    pxyarray[1] = 0;
-    pxyarray[2] = pi->g_w - 1;
-    pxyarray[3] = pi->g_h - 1;
-    pxyarray[4] = pi->g_x;
-    pxyarray[5] = pi->g_y;
-    pxyarray[6] = pi->g_x + pi->g_w - 1;
-    pxyarray[7] = pi->g_y + pi->g_h - 1;
-    gsx_mon();
-
-    vro_cpyfm(vdi_colour_blit_mode(), pxyarray, &gl_src, &gl_dst);
-}
-
-
-#define OB_RENDER_COLOUR_BLIT(data,rect,planes) gr_colourblit(data,rect,planes)
-#endif
-
-/*
  *  Create a dithered copy of the specified mask and return its address
  *
  *  returns NULL if memory can't be allocated

@@ -204,10 +204,8 @@ on x32), whose slot may legitimately be 0 in the file with the real value
 carried in r_addend instead, ptos-elf-pack first writes that addend into the
 slot's file bytes so every listed slot ends up needing the same "add the bias"
 operation.
-The optional x32 VDI imports are packaged separately from these relocation
-slots. Import consumers use PIE code and the dynamic GOT/PLT relocation
-metadata, without retained static PC-relative relocations against undefined
-symbols; see the application recipe in doc/vdi-x32.txt.
+Native VDI clients use ordinary dynamic ELF linkage to libvdi.so. See
+doc/vdi-x32.txt for the application recipe and ABI.
 Relocation types the loader does not otherwise apply (PC-relative and
 similar) are never listed and need no entry -- but only when ptos-elf-pack
 recognises the type as one of the ones known not to need a load-time fixup;
