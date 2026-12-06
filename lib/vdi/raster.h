@@ -14,11 +14,16 @@ struct vdi_palette {
     short requested[256][3];
 };
 
+struct font_head;
+
 struct screen {
     VDI_SURFACE target;
     struct vdi_palette *palette;
+    const struct font_head *font;
+    uint16_t font_increment;
+    short font_up, text_horizontal, text_vertical, text_effects;
     short width, height, line_pen, fill_pen, text_pen, clip[4], mode;
-    short fill_style, fill_index, line_style;
+    short fill_style, fill_index, fill_perimeter, line_style;
     uint16_t fill_pattern[16], line_pattern;
     unsigned char owned, locked;
 };
@@ -35,10 +40,16 @@ void vdi_palette_get(const struct vdi_palette *palette, unsigned int pen,
                      int actual, short rgb[3]);
 uint32_t vdi_raster_pen(const struct screen *w, unsigned int pen);
 short vdi_raster_pixel(const struct screen *w, int x, int y);
+void vdi_bitmap_font_init(struct screen *w);
+void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb);
+void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int count);
 void vdi_raster_clip(struct screen *w);
 void vdi_raster_plot(struct screen *w, int x, int y, uint32_t rgb, int bit);
 uint32_t vdi_raster_read(const struct screen *w, int x, int y);
-uint16_t vdi_raster_line(struct screen *w, const short *p, int last, uint16_t pattern);
+uint16_t vdi_raster_line(struct screen *w, const short *p, int last,
+                         uint16_t pattern, short pen);
+void vdi_raster_polygon(struct screen *w, const short *p, int count,
+                        const uint16_t *pattern, uint16_t mask);
 void vdi_raster_rect(struct screen *w, const short *p, short pen,
                      const uint16_t *pattern, uint16_t mask);
 #endif

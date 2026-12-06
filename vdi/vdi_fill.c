@@ -54,6 +54,7 @@ const UWORD ROM_UD_PATRN[16] = {
 };
 
 #include "vdi_patterns.h"
+#include "vdi_geometry.h"
 
 const UWORD HOLLOW = 0;
 const UWORD SOLID = 0xFFFF;
@@ -265,34 +266,6 @@ st_fl_ptr(Vwk * vwk)
 
 
 /*
- * bub_sort - sorts an array of words
- *
- * This routine bubble-sorts an array of words into ascending order.
- *
- * input:
- *     buf   - ptr to start of array.
- *     count - number of words in array.
- */
-static void
-bub_sort (WORD * buf, WORD count)
-{
-    int i, j;
-
-    for (i = count-1; i > 0; i--) {
-        WORD * ptr = buf;               /* reset pointer to the array */
-        for (j = 0; j < i; j++) {
-            WORD val = *ptr++;   /* word */    /* get next value */
-            if ( val > *ptr ) {    /* yes - do nothing */
-                *(ptr-1) = *ptr;   /* word */    /* nope - swap them */
-                *ptr = val;   /* word */
-            }
-        }
-    }
-}
-
-
-
-/*
  * clc_flit - draw a filled polygon
  *
  * (Sutherland and Hodgman Polygon Clipping Algorithm)
@@ -327,48 +300,11 @@ void clc_flit(const VwkAttrib *attr, const VwkClip *clipper, const Point *point,
         bufptr = vdishare.main.fill_buffer;
 
         /* find intersection points of scan line with poly edges. */
-        for (i = 0; i < vectors; i++) {
-            WORD y1, y2, dy;
-
-            y1 = point[i].y;        /* fetch y-value of 1st endpoint. */
-            y2 = point[i+1].y;      /* fetch y-value of 2nd endpoint. */
-
-            /* if the current vector is horizontal, ignore it. */
-            dy = y2 - y1;
-            if (dy) {
-                WORD dy1, dy2;
-
-                /* fetch scan-line y. */
-                dy1 = y - y1;       /* d4 - delta y1. */
-                dy2 = y - y2;       /* d3 - delta y2. */
-
-                /*
-                 * Determine whether the current vector intersects with the scan
-                 * line we wish to draw.  This test is performed by computing the
-                 * y-deltas of the two endpoints from the scan line.
-                 * If both deltas have the same sign, then the line does
-                 * not intersect and can be ignored.  The origin for this
-                 * test is found in Newman and Sproull.
-                 */
-                if ((dy1^dy2) < 0) {
-                    int dx;
-                    WORD x1, x2;
-                    x1 = point[i].x;        /* fetch x-value of 1st endpoint. */
-                    x2 = point[i+1].x;      /* fetch x-value of 2nd endpoint. */
-                    dx = (x2 - x1) << 1;    /* so we can round by adding 1 below */
-                    if (intersections >= MAX_VERTICES)
-                        break;
-                    intersections++;
-                    /* fill edge buffer with x-values */
-                    if (dx < 0) {
-                        /* does ((dy2 * dx / dy + 1) >> 1) + x2; */
-                        *bufptr++ = ((mul_div(dy2, dx, dy) + 1) >> 1) + x2;
-                    }
-                    else {
-                        /* does ((dy1 * dx / dy + 1) >> 1) + x1; */
-                        *bufptr++ = ((mul_div(dy1, dx, dy) + 1) >> 1) + x1;
-                    }
-                }
+        for (i = 0; i < vectors && intersections < MAX_VERTICES; i++) {
+            if (vdi_scanline_crossing(point[i].x, point[i].y,
+                                      point[i+1].x, point[i+1].y, y, bufptr)) {
+                bufptr++;
+                intersections++;
             }
         }
 
@@ -382,12 +318,7 @@ void clc_flit(const VwkAttrib *attr, const VwkClip *clipper, const Point *point,
         if (intersections < 2)
             continue;
 
-        /*
-         * Sort the intersections.  There are almost always exactly 2, except
-         * for weird shapes (if this wasn't true, bubble sort would be a bad
-         * choice).
-         */
-        bub_sort(vdishare.main.fill_buffer, intersections);
+        vdi_sort_crossings(vdishare.main.fill_buffer, intersections);
 
         /*
          * Testing under Atari TOS shows that the fill area always *includes*

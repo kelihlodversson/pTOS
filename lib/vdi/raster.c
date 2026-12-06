@@ -2,6 +2,7 @@
 #include "raster.h"
 #include "vdi_colmap.h"
 #include "vdi_palette.h"
+#include "vdi_geometry.h"
 #include "cdisbind.h"
 #include "gemerror.h"
 #include "runtime.h"
@@ -168,44 +169,62 @@ short vdi_raster_pixel(const struct screen *w, int x, int y)
     return found == 256 ? 0 : found;
 }
 
-void vdi_raster_plot(struct screen *w, int x, int y, uint32_t rgb, int bit)
+static void plot(unsigned char *dst, int mode, uint32_t colour, uint32_t background,
+                 int bit)
 {
-    unsigned char *dst = pixel(w, x, y);
-    if (!dst) return;
-    if (w->mode == 3) {
+    if (mode == 3) {
         if (bit) { dst[0] ^= 255; dst[1] ^= 255; dst[2] ^= 255; }
         return;
     }
-    if (w->mode == 4 ? bit : (!bit && w->mode == 2)) return;
-    if (!bit && w->mode == 1) rgb = vdi_raster_pen(w, 0);
-    dst[0] = rgb; dst[1] = rgb >> 8; dst[2] = rgb >> 16;
+    if (mode == 4 ? bit : (!bit && mode == 2)) return;
+    if (!bit && mode == 1) colour = background;
+    dst[0] = colour; dst[1] = colour >> 8; dst[2] = colour >> 16;
+}
+
+void vdi_raster_plot(struct screen *w, int x, int y, uint32_t colour, int bit)
+{
+    unsigned char *dst = pixel(w, x, y);
+    uint32_t background = 0;
+    if (!dst) return;
+    if (w->mode == 1 && !bit) background = vdi_raster_pen(w, 0);
+    plot(dst, w->mode, colour, background, bit);
 }
 
 void vdi_raster_rect(struct screen *w, const short *p, short pen,
                      const uint16_t *pattern, uint16_t mask)
 {
-    uint32_t colour = vdi_raster_pen(w, pen);
+    const VDI_SURFACE *target = &w->target;
+    uint32_t colour = vdi_raster_pen(w, pen), background = vdi_raster_pen(w, 0);
     int x, y, left = p[0], top = p[1], right = p[2], bottom = p[3];
+    if (!target->pixels) return;
     if (left > right) { left = p[2]; right = p[0]; }
     if (top > bottom) { top = p[3]; bottom = p[1]; }
     if (left < w->clip[0]) left = w->clip[0];
     if (top < w->clip[1]) top = w->clip[1];
     if (right > w->clip[2]) right = w->clip[2];
     if (bottom > w->clip[3]) bottom = w->clip[3];
+    if (left < target->x) left = target->x;
+    if (top < target->y) top = target->y;
+    if (right >= target->x + target->width) right = target->x + target->width - 1;
+    if (bottom >= target->y + target->height) bottom = target->y + target->height - 1;
+    if (left > right) return;
     for (y = top; y <= bottom; y++) {
+        unsigned char *dst = target->pixels + (y - target->y) * target->stride +
+                             (left - target->x) * 4;
         uint16_t bits = pattern ? pattern[y & mask] : 0xffff;
-        for (x = left; x <= right; x++)
-            vdi_raster_plot(w, x, y, colour, bits & (0x8000U >> (x & 15)));
+        for (x = left; x <= right; x++, dst += 4)
+            plot(dst, w->mode, colour, background, bits & (0x8000U >> (x & 15)));
     }
 }
 
-uint16_t vdi_raster_line(struct screen *w, const short *p, int last, uint16_t pattern)
+uint16_t vdi_raster_line(struct screen *w, const short *p, int last,
+                         uint16_t pattern, short pen)
 {
     int x = p[0], y = p[1], endx = p[2], endy = p[3];
     int sx = endx > x ? 1 : -1, sy = endy > y ? 1 : -1;
     int dx = (endx - x) * sx, dy = (y - endy) * sy;
     int error = dx + dy;
-    uint32_t colour = vdi_raster_pen(w, w->line_pen);
+    uint32_t colour = vdi_raster_pen(w, pen);
     for (;;) {
         int twice;
         if (x == endx && y == endy) break;
@@ -220,4 +239,43 @@ uint16_t vdi_raster_line(struct screen *w, const short *p, int last, uint16_t pa
         pattern = (uint16_t)((pattern << 1) | (pattern >> 15));
     }
     return pattern;
+}
+
+
+void vdi_raster_polygon(struct screen *w, const short *p, int count,
+                        const uint16_t *pattern, uint16_t mask)
+{
+    short crossings[256], edge[4];
+    int top, bottom, y, i, j, n;
+    if (count < 3 || count > 256) return;
+    if (w->fill_style || w->mode == 1) {
+        top = bottom = p[1];
+        for (i = 1; i < count; i++) {
+            y = p[2*i+1];
+            if (y < top) top = y;
+            if (y > bottom) bottom = y;
+        }
+        if (top < w->clip[1]) top = w->clip[1] - 1;
+        if (bottom > w->clip[3]) bottom = w->clip[3];
+        for (y = bottom; y > top; y--) {
+            n = 0;
+            for (i = 0, j = count - 1; i < count; j = i++) {
+                if (vdi_scanline_crossing(p[2*j], p[2*j+1], p[2*i], p[2*i+1], y,
+                                          &crossings[n])) n++;
+            }
+            vdi_sort_crossings(crossings, n);
+            for (i = 1; i < n; i += 2) {
+                edge[0] = crossings[i-1]; edge[1] = y;
+                edge[2] = crossings[i];   edge[3] = y;
+                vdi_raster_rect(w, edge, w->fill_pen, pattern, mask);
+            }
+        }
+    }
+    if (w->fill_perimeter) {
+        for (i = 0, j = count - 1; i < count; j = i++) {
+            edge[0] = p[2*j]; edge[1] = p[2*j+1];
+            edge[2] = p[2*i]; edge[3] = p[2*i+1];
+            vdi_raster_line(w, edge, 0, 0xffff, w->fill_pen);
+        }
+    }
 }

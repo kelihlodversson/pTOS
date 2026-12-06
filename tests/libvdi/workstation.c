@@ -91,6 +91,18 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     VDI_CHECK(c[4] == 2 && pb->intout[0] == 4 && pb->intout[1] == 4);
     p[0] = 10;
     VDI_CHECK(vdi_draw_surface(pb, second, 0) == EACCDN && !c[4]);
+    /* The triangle is in screen coordinates, with its bottom-right corner
+     * falling outside the mapped surface. */
+    c[0] = 9; c[1] = 3;
+    p[0] = 11; p[1] = 12; p[2] = 11; p[3] = 13; p[4] = 14; p[5] = 13;
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(!b[20] && b[22] == 255 && b[26] == 255 && !b[30]);
+    c[0] = 25; c[3] = 1; in[0] = 4; vdi(pb);
+    c[0] = 11; c[3] = 0; c[5] = 5; c[1] = 2;
+    p[0] = 12; p[1] = 12; p[2] = p[3] = 1;
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(b[4] == 255 && !b[6] && !b[8] && !b[10]);
+    c[5] = 0;
     vdi_surface_unmap(second);
 
     VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_a, bytes, 0, 0, 0, 0));
@@ -161,6 +173,12 @@ int main(void)
     pts[0] = 0; pts[1] = 0; pts[2] = 1; pts[3] = 0; pts[4] = 2; pts[5] = 0;
     vdi(&pb);
     VDI_CHECK(data[0] == 0 && data[4] == 0 && data[8] == 0);
+    c[0] = 38; c[1] = c[3] = 0; vdi(&pb);
+    VDI_CHECK(c[4] == 6 && c[2] == 2 && points[2] == 8 && points[3] == 16);
+    c[0] = 12; c[1] = 1; pts[1] = 6; vdi(&pb);
+    VDI_CHECK(c[2] == 2 && points[1] == 6 && points[2] == 8 && points[3] == 8);
+    c[0] = 107; c[1] = 0; c[3] = 1; in[0] = 18; vdi(&pb);
+    VDI_CHECK(c[4] == 1 && out[0] == 18 && points[2] == 16 && points[3] == 16);
     c[0] = 101; c[5] = 1; vdi(&pb);
     (void)Cconws("libvdi mapped surfaces, MFDB and pixel readback: PASS\r\n");
     (void)Cconws("libvdi packed bitmap: PASS\r\n");

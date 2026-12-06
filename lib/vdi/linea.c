@@ -142,8 +142,8 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         regs->d0 = ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
         break;
     case 0xa003:
-        w->line_pen = pen;
-        v->_LNMASK = vdi_raster_line(w, points, w->mode != 3 || v->_LSTLIN, v->_LNMASK);
+        v->_LNMASK = vdi_raster_line(w, points, w->mode != 3 || v->_LSTLIN,
+                                    v->_LNMASK, pen);
         break;
     case 0xa004:
     case 0xa005:

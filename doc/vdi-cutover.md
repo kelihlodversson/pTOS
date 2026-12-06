@@ -91,8 +91,17 @@ The native palette starts with the existing truecolor defaults. The
 workstation implements 256 pens, requested and realized colour inquiries,
 and palette-index pixel readback. The packed raster uses the shared GEM
 line styles, fill patterns and hatch data. Line-A rectangle and scanline
-fills use the same userspace primitive. Line widths, markers and GDP
-geometry beyond the bar remain pending.
+fills use the same userspace primitive. Filled polygons share scanline
+geometry with GEM's existing renderer. GDP bars, circles, ellipses, arcs
+and pie slices reuse the same fill and line routines and original fixed-point
+curve table. Wide lines, markers, rounded boxes and justified text remain
+pending.
+
+System bitmap text now uses the shared ST 6×6, 8×8 and 8×16 glyph data
+and the existing fixed-point scaling rules. Native workstations provide
+height, point size, alignment, extent and font metrics, and render
+bold, light and underlined text. Rotated text, remaining effects,
+Unicode modes and scalable fonts still require migration.
 
 The x32 scene regression paints its background and two overlapping
 same-process windows through libvdi. It checks the original scanout

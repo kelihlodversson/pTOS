@@ -56,8 +56,8 @@ origin and retains the mapping through each call to vdi_draw_surface().
 The optional inclusive redraw rectangle intersects the workstation clip
 and the surface bounds. Selecting a surface for one draw leaves the
 workstation and other callers' draw targets unchanged. This interface
-currently covers polylines, bitmap text, bars, filled rectangles and
-MFDB raster operations and pixel inquiries. A screen MFDB names the
+currently covers polylines, bitmap text, bars, filled rectangles,
+polygons, circles, ellipses, arcs, pie slices and MFDB raster operations and pixel inquiries. A screen MFDB names the
 mapped target. Packed
 bitmap MFDB rows use the word width times bytes per 16-pixel group.
 The mapped backing survives Fclose of the descriptor. Release it with
