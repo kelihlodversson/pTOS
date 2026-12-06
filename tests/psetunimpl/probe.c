@@ -10,8 +10,9 @@
 #include "../../include/pclone.h"
 #include "../../include/threadcalls.h"
 #endif
-#if CONF_WITH_MULTITHREADING && CONF_WITH_FPOLL_TIME64 && CONF_WITH_FPIPE
+#if CONF_WITH_CUIS_WAIT_TEST && CONF_WITH_FPIPE
 #include "../../include/fpoll_abi.h"
+#include "../../include/wait_admission_test.h"
 #endif
 
 extern void probe_handler(void);
@@ -192,7 +193,7 @@ static int separate_registration(void)
 }
 #endif
 
-#if CONF_WITH_MULTITHREADING && CONF_WITH_FPOLL_TIME64 && CONF_WITH_FPIPE
+#if CONF_WITH_CUIS_WAIT_TEST && CONF_WITH_FPIPE
 static short pipe_fds[2];
 static volatile int handler_waiting, handler_returned;
 
@@ -215,6 +216,7 @@ static int cancellation_group(void)
 {
     struct ptos_clone_args clone = { 0 };
     int tries;
+    long tid, admitted = 0;
 
     CHECK(Fpipe(pipe_fds) == 0);
     CHECK(exchange(5, cancellation_handler) == 0);
@@ -223,12 +225,15 @@ static int cancellation_group(void)
     clone.stack_size = 8192;
     clone.stack_base = (void *)Malloc(clone.stack_size);
     CHECK((long)clone.stack_base > 0);
-    CHECK(trap_1_wll(GEMDOS_PCLONE, (long)&clone, sizeof(clone)) > 0);
-    for (tries = 0; tries < 128 && !handler_waiting; tries++)
+    tid = trap_1_wll(GEMDOS_PCLONE, (long)&clone, sizeof(clone));
+    CHECK(tid > 0);
+    for (tries = 0; tries < 128; tries++) {
+        admitted = trap_1_wll(GEMDOS_PCLONE, tid, KSCHED_TEST_WAIT_ADMISSION);
+        if (admitted != 0 || handler_returned)
+            break;
         (void)Syield();
-    CHECK(handler_waiting);
-    (void)Syield();
-    CHECK(!handler_returned);
+    }
+    CHECK(admitted == 1 && handler_waiting && !handler_returned);
     (void)trap_1_ww(GEMDOS_PTERMGRP, 37);
     return 1;
 }
@@ -353,7 +358,7 @@ int test_psetunimpl(const char *self)
     CHECK(exchange(0xff, NULL) == handler);
     args[1] = "check-exec";
     CHECK(Pexecve(0, self, args, env) == 37);
-#if CONF_WITH_MULTITHREADING && CONF_WITH_FPOLL_TIME64 && CONF_WITH_FPIPE
+#if CONF_WITH_CUIS_WAIT_TEST && CONF_WITH_FPIPE
     CHECK(check_cancellation() == 0);
 #endif
     return 0;

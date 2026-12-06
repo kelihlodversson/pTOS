@@ -76,6 +76,7 @@ extern LONG fputype;                            /* 0: no FPU (bios/bios.c) */
 
 #define SUPER       0x20
 #define ARG_WORDS   13                  /* fn, and the most a call takes: Mmap(), 6 longs */
+#define M68K_MAX_INSN_BYTES 22          /* includes brief/full extension words */
 
 /*
  * Copies the words the caller put on its stack for a call into pw, as many
@@ -235,6 +236,7 @@ static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG contin
 {
     KPROC_USER_COPY slot = { 0 };
     VADDR handler, stack;
+    ULONG reserved_end;
     LONG error;
     UWORD current;
 
@@ -244,9 +246,11 @@ static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG contin
         continuation < 2 || continuation >= USER_VA_LIMIT)
         return EIMBA;
     stack = f->usp - sizeof(continuation);
+    reserved_end = continuation + (trap_class >= PTOS_LINE_F_FIRST ? M68K_MAX_INSN_BYTES : 2);
     /* A legacy writable code page can coincide with the proposed stack.
-     * Do not overwrite the instruction or the first word of the return. */
-    if (stack < continuation + 2 && f->usp > continuation - 2)
+     * Leave room for all native extension words and the next instruction
+     * word for Line-F, whose length is intentionally decoded in userspace. */
+    if (stack < reserved_end && f->usp > continuation - 2)
         return EIMBA;
     error = kproc_user_copy_begin(&slot, stack, sizeof(continuation), TRUE);
     if (error)

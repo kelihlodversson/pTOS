@@ -57,6 +57,8 @@ and continuation addresses. It prepares a writable four-byte slot below
 USP using the usual checked user-copy/COW machinery and revalidates the
 binding before changing USP or PC. The slot cannot overlap the faulting
 word or the start of the handler or continuation at their user addresses.
+For Line-F, the kernel also excludes a full native instruction's worth
+of possible extension words.
 Each handler runs in user mode on the calling thread. Its four-byte stack
 slot contains the synthetic return
 address. Original application stack contents begin at 4(sp). D0-D7,
@@ -112,6 +114,8 @@ kernel does not determine instruction length past the first word. For
 example, an absent coprocessor branch with a WORD displacement requires
 advancing the synthetic return address by another two bytes. A handler
 that cannot decode an instruction should take its runtime's error path.
+Keep the stack slot separate from code aliases and any runtime-specific
+payload beyond the native instruction length.
 Retrying at the faulting address without changing its cause will raise the
 same exception again.
 
