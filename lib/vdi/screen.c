@@ -127,18 +127,28 @@ int32_t vdi_display_metrics(VDI_DISPLAY_METRICS *metrics)
     return 0;
 }
 
+short vdi_font_pixel_width(const struct screen *w)
+{
+    return w->target.pixels && !w->surface ? 372 : pixel_width(w->width, w->height);
+}
+
 static void capabilities(const struct screen *w, VDIPB *pb, int extended)
 {
     int i;
     for (i = 0; i < 45; i++) pb->intout[i] = 0;
     for (i = 0; i < 12; i++) pb->ptsout[i] = 0;
     if (extended) {
+        pb->intout[2] = VDI_TEXT_STYLES;
+        pb->intout[7] = 1;      /* contour fill */
+        pb->intout[8] = 1;      /* character rotation */
+        pb->intout[9] = 4;      /* writing modes */
+        pb->intout[11] = 1;     /* text alignment */
         pb->intout[4] = 32;
         for (i = 0; i < 4; i++) pb->ptsout[i] = w->clip[i];
     } else {
         pb->intout[0] = w->width - 1;
         pb->intout[1] = w->height - 1;
-        pb->intout[3] = w->target.pixels && !w->surface ? 372 : pixel_width(w->width, w->height);
+        pb->intout[3] = vdi_font_pixel_width(w);
         pb->intout[4] = 372;
         pb->intout[5] = 3;      /* system bitmap font sizes */
         pb->intout[6] = 7;      /* six standard patterns and one custom */
@@ -464,9 +474,12 @@ static int draw(struct screen *w, VDIPB *pb)
         if (!w->target.pixels) return EACCDN;
         if (p) markers(w, p, c[1]);
         break;
-    case 8: /* v_gtext, default left/baseline alignment */
+    case 8: /* v_gtext */
+    case 241: /* v_ftext and v_ftext_offset */
         if (!w->target.pixels) return EACCDN;
-        if (c[1] == 1 && p && in) vdi_bitmap_text(w, p[0], p[1], in, c[3]);
+        if (!p || !in || c[1] < 1 || (c[0] == 8 && c[1] != 1)) return EINVAL;
+        if (c[1] == 1) vdi_bitmap_text(w, p[0], p[1], in, c[3]);
+        else vdi_bitmap_positioned(w, p, c[1] - 1, in, c[3]);
         break;
     case 105: /* v_get_pixel */
         if (!p || c[1] != 1 || !pb->intout) return EINVAL;

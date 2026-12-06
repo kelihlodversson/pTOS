@@ -14,6 +14,13 @@ struct vdi_palette {
     short requested[256][3];
 };
 
+#define VDI_TEXT_BOLD       1
+#define VDI_TEXT_LIGHT      2
+#define VDI_TEXT_SKEW       4
+#define VDI_TEXT_UNDERLINE  8
+#define VDI_TEXT_OUTLINE   16
+#define VDI_TEXT_STYLES    (VDI_TEXT_BOLD|VDI_TEXT_LIGHT|VDI_TEXT_SKEW|VDI_TEXT_UNDERLINE|VDI_TEXT_OUTLINE)
+
 struct font_head;
 
 struct screen {
@@ -23,6 +30,9 @@ struct screen {
     short limit[4];
     struct vdi_palette *palette;
     const struct font_head *font;
+    int32_t font_em, font_width;
+    short font_top, font_skew, font_mirror;
+    short *font_error;
     uint16_t font_increment;
     short font_up, text_horizontal, text_vertical, text_angle, text_effects, char_map;
     short width, height, line_pen, fill_pen, text_pen, clip[4], mode;
@@ -45,6 +55,7 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
 int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
                     const int16_t clip[4]);
 int vdi_screen_call(void *state, VDIPB *pb);
+short vdi_font_pixel_width(const struct screen *w);
 int vdi_raster_blit(const struct screen *w, VDIPB *pb);
 void vdi_palette_init(struct vdi_palette *palette);
 void vdi_palette_set(struct vdi_palette *palette, unsigned int pen, const short rgb[3]);
@@ -58,6 +69,8 @@ const struct font_head *vdi_default_font(int height);
 void vdi_bitmap_font_sizes(short points[4]);
 int vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb);
 void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, short count);
+void vdi_bitmap_positioned(struct screen *w, const short *points, short moves,
+                            const short *chars, short count);
 void vdi_bitmap_justified(struct screen *w, const short points[4],
                           const short *input, short count);
 void vdi_raster_clip(struct screen *w);

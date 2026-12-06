@@ -180,17 +180,18 @@ static void sf_shrink(LONG *size, LONG *width, WORD *want)
  * points * 25400 / 72 / micron pixels, in 1/64 pixel and rounded, the
  * division in two steps so that nothing overflows a LONG
  */
-LONG vdi_sfont_size_for_points(WORD points)
+LONG vdi_sfont_size_for_points(LONG fixed_points, WORD micron)
 {
-    const LONG micron = 372;
-    LONG num, div;
+    const LONG divisor = micron * 72L;
+    if (fixed_points < 0x10000L) fixed_points = 0x10000L;
+    if (fixed_points > (3000L << 16)) fixed_points = 3000L << 16;
+    return sf_clamp((fixed_points / divisor * 25400L +
+                     fixed_points % divisor * 25400L / divisor + 512) >> 10);
+}
 
-    if (points < 1)
-        points = 1;
-    num = points * 25400L;
-    div = micron * 72;
-
-    return sf_clamp(num / div * 64 + ((num % div) * 64 + div / 2) / div);
+LONG vdi_sfont_points_for_size(LONG em, WORD micron)
+{
+    return ((em * (72L * micron) + 12700) / 25400) * 1024;
 }
 
 /*

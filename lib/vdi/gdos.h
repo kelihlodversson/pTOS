@@ -99,7 +99,8 @@ BOOL vdi_sfont_make_system(WORD index, Fonthead *font);
 WORD vdi_sfont_find(WORD font_id);
 
 /* the em size, in 1/64 pixel, for a size in points, or for a cell top height */
-LONG vdi_sfont_size_for_points(WORD points);
+LONG vdi_sfont_size_for_points(LONG fixed_points, WORD micron);
+LONG vdi_sfont_points_for_size(LONG em, WORD micron);
 void vdi_sfont_retain(const Fonthead *font);
 void vdi_sfont_release(const Fonthead *font);
 LONG vdi_sfont_size_for_top(WORD index, WORD top);

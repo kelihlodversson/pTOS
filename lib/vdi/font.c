@@ -12,10 +12,6 @@ static Fonthead system8, system16;
 static const Fonthead *fonts[] = { &fnt_st_6x6, &fnt_st_8x8, &fnt_st_8x16 };
 static BOOL system_ready;
 
-#define BOLD       1
-#define LIGHT       2
-#define UNDERLINE   8
-
 void vdi_bitmap_font_init(struct screen *w)
 {
     vdi_fonts_lock();
@@ -138,16 +134,157 @@ static unsigned int glyph(const struct screen *w, const short *chars, short coun
     return (*font)->off_table[ch + 1] - (*font)->off_table[ch];
 }
 
+static int outline(const struct screen *w) { return !!(w->text_effects & VDI_TEXT_OUTLINE); }
+static int bold(const struct screen *w, const Fonthead *font)
+{
+    return (w->text_effects & VDI_TEXT_BOLD) ? size(w,font->thicken) : 0;
+}
+static int glyph_extra(const struct screen *w, const Fonthead *font)
+{
+    return 2 * outline(w) + ((font->flags & (F_MONOSPACE | F_SFONT_FIXED)) ? 0 : bold(w,font));
+}
+static int skew_width(const struct screen *w, const Fonthead *font)
+{
+    return (w->text_effects & VDI_TEXT_SKEW) ? size(w,font->left_offset + font->right_offset) : 0;
+}
+static int text_height(const struct screen *w)
+{
+    return top(w,w->font->top) + size(w,w->font->bottom) + 1 + 2 * outline(w);
+}
+
 static int text_width(const struct screen *w, const short *chars, short count)
 {
     const Fonthead *font;
     unsigned int first, width = 0;
     short position = 0;
-    if (!(w->font->flags & F_SFONT))
-        return advance(w, glyph_count(w, chars, count) * (int)w->font->max_cell_width);
-    while (position < count)
-        width += glyph(w, chars, count, &position, &font, &first);
-    return advance(w, width);
+    int extra = 0;
+    if (!(w->font->flags & F_SFONT)) {
+        int cells = glyph_count(w, chars, count);
+        width = cells * w->font->max_cell_width;
+        extra = cells * glyph_extra(w,w->font);
+    } else {
+        while (position < count) {
+            width += glyph(w, chars, count, &position, &font, &first);
+            extra += glyph_extra(w,font);
+        }
+    }
+    return advance(w, width) + extra + (count ? skew_width(w,w->font) : 0);
+}
+
+/* Invert the font DDA for a destination pixel inside a scaled glyph.
+ * The estimate differs by at most one source pixel after DDA rounding. */
+static int glyph_source(const struct screen *w, int pixel)
+{
+    unsigned int rate, source;
+    if (!w->font_increment && w->font_up) return pixel;
+    if (w->font_increment == 0xffff) return pixel / 2;
+    rate = w->font_increment + (w->font_up ? 65536U : 0U);
+    if (!rate) return 0;
+    source = ((uint64_t)pixel * 65536U + 32768U) / rate;
+    while (source && advance(w,source) > pixel) --source;
+    while (advance(w,source + 1) <= pixel) ++source;
+    return source;
+}
+
+/* The classic skew mask shifts a row after each set bit, bottom to top. */
+static int glyph_skew(const struct screen *w, const Fonthead *font, int row)
+{
+    unsigned int rows, shifted;
+    UWORD pattern;
+    if (!(w->text_effects & VDI_TEXT_SKEW)) return 0;
+    rows = font->form_height - row - 1;
+    pattern = (font->skew << 1) | (font->skew >> 15);
+    shifted = (rows / 16) * __builtin_popcount(pattern);
+    if (rows & 15) shifted += __builtin_popcount(pattern >> (16 - (rows & 15)));
+    return advance(w,shifted);
+}
+
+struct styled_glyph {
+    const Fonthead *font;
+    int index, source_start, source_width, origin;
+    int width, height, ink_width, bold;
+};
+
+static BOOL styled_ink(const struct screen *w, const struct styled_glyph *glyph, int x, int y)
+{
+    const unsigned char *data;
+    int column, left, right, row;
+    if (y < 0 || y >= glyph->height) return FALSE;
+    row = glyph_source(w,y);
+    x -= glyph_skew(w,glyph->font,row);
+    if (x < 0 || x >= glyph->ink_width) return FALSE;
+    left = x < glyph->bold ? 0 : x - glyph->bold;
+    right = x < glyph->width ? x : glyph->width - 1;
+    column = glyph_source(w,glyph->origin + left) - glyph->source_start;
+    right = glyph_source(w,glyph->origin + right) - glyph->source_start;
+    if (column < 0) column = 0;
+    if (right >= glyph->source_width) right = glyph->source_width - 1;
+    data = glyph->font->dat_table + row * glyph->font->form_width;
+    for (; column <= right; ++column) {
+        unsigned int bit = glyph->font->off_table[glyph->index] + column;
+        if (data[bit / 8] & (0x80 >> (bit & 7))) return TRUE;
+    }
+    return FALSE;
+}
+
+/* The one-pixel legacy outline is the eight-neighbour dilation with
+ * the original ink cut out. Draw each output pixel once, including XOR. */
+static BOOL styled_outline(const struct screen *w, const struct styled_glyph *glyph, int x, int y)
+{
+    int row, col;
+    if (styled_ink(w,glyph,x,y)) return FALSE;
+    for (row = y - 1; row <= y + 1; ++row)
+        for (col = x - 1; col <= x + 1; ++col)
+            if (styled_ink(w,glyph,col,row)) return TRUE;
+    return FALSE;
+}
+
+static void paint_style(struct screen *w, const Fonthead *font, unsigned int index,
+                        int start, int end, int offset, int x, int y, int dx, int dy,
+                        const int clip[4], uint32_t colour)
+{
+    const int border = outline(w), thickness = bold(w,font);
+    const int cell_width = advance(w,end) - advance(w,start);
+    const struct styled_glyph glyph = {font,index,start,end - start,(int)advance(w,start),
+        cell_width,advance(w,font->form_height),
+        cell_width + glyph_extra(w,font) - 2 * border,thickness};
+    const int origin = glyph.origin + offset;
+    const int baseline = top(w,font->top);
+    int row, col;
+    int first = -border, last = glyph.height + border - 1;
+
+    if (!cell_width || !glyph.height) return;
+    if (first < clip[1]) first = clip[1];
+    if (last > clip[3]) last = clip[3];
+    for (row = first; row <= last; ++row) {
+        int upper = row - border, lower = row + border;
+        int left, right;
+        int underline = (w->text_effects & VDI_TEXT_UNDERLINE) &&
+                        row > baseline && row <= baseline + size(w,font->ul_size);
+        if (upper < 0) upper = 0;
+        if (lower >= glyph.height) lower = glyph.height - 1;
+        left = origin + glyph_skew(w,font,glyph_source(w,lower)) - border;
+        right = origin + glyph_skew(w,font,glyph_source(w,upper)) + glyph.ink_width + border - 1;
+        if (left < clip[0]) left = clip[0];
+        if (right > clip[2]) right = clip[2];
+        for (col = left; col <= right; ++col) {
+            int u = col - origin;
+            int ink = border ? styled_outline(w,&glyph,u,row) : styled_ink(w,&glyph,u,row);
+            int visible = !(w->text_effects & VDI_TEXT_LIGHT) ||
+                          (font->lighten & (0x8000U >> ((col + row) & 15)));
+            vdi_raster_plot(w,x + dx * col - dy * row,y + dy * col + dx * row,colour,
+                            (ink || underline) && visible);
+        }
+    }
+}
+
+static void text_direction(const struct screen *w, int *dx, int *dy)
+{
+    static const signed char horizontal[] = {1, 0, -1, 0};
+    static const signed char vertical[] = {0, -1, 0, 1};
+    unsigned int turn = (w->text_angle / 900) & 3;
+    *dx = horizontal[turn];
+    *dy = vertical[turn];
 }
 
 struct justify {
@@ -173,21 +310,36 @@ static void paint_overhang(struct screen *w, const Fonthead *font, unsigned int 
             for (col = 0; col < length; col++) {
                 int bit = first + col, ox = start + col;
                 if (!(data[bit / 8] & (0x80 >> (bit & 7)))) continue;
-                if (!(w->text_effects & LIGHT) || (font->lighten & (0x8000U >> ((ox + row) & 15))))
+                if (!(w->text_effects & VDI_TEXT_LIGHT) || (font->lighten & (0x8000U >> ((ox + row) & 15))))
                     vdi_raster_plot(w, x + dx * ox - dy * row, y + dy * ox + dx * row, colour, 1);
             }
         }
     }
 }
 
+static int text_alignment(const struct screen *w, int width)
+{
+    int align = text_left(w, width) - (w->text_horizontal ? outline(w) * w->text_horizontal : 0);
+    const Fonthead *font = w->font;
+    if (w->text_effects & VDI_TEXT_SKEW) {
+        int left = size(w,font->left_offset), right = size(w,font->right_offset);
+        switch (w->text_vertical) {
+        case 1: align += font->top ? font->half * right / font->top : 0; break;
+        case 2: align += font->top ? font->ascent * right / font->top : 0; break;
+        case 3: break;
+        case 4: align += font->bottom ? font->descent * left / font->bottom : 0; break;
+        case 5: align += left + right; break;
+        default: align += left; break;
+        }
+    }
+    return align;
+}
+
 static void bitmap_text(struct screen *w, int x, int y, const short *chars,
                         short count, int width, struct justify *justify)
 {
-    static const signed char horizontal[] = {1, 0, -1, 0};
-    static const signed char vertical[] = {0, -1, 0, 1};
     const Fonthead *font = w->font;
-    const unsigned int turn = (w->text_angle / 900) & 3;
-    const int dx = horizontal[turn], dy = vertical[turn];
+    int dx, dy;
     uint32_t colour = vdi_raster_pen(w, w->text_pen);
     int row, col, offset = 0, cell_x = 0;
     int baseline = top(w, font->top);
@@ -196,12 +348,15 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
     struct justify saved;
     int pass;
     int mode = w->mode;
+    BOOL styled = (w->text_effects & (VDI_TEXT_BOLD | VDI_TEXT_SKEW | VDI_TEXT_OUTLINE)) != 0;
     int overhang = (font->flags & F_SFONT) && mode != 4 &&
-                   (mode != 3 || !(w->text_effects & BOLD));
+                   !(w->text_effects & (VDI_TEXT_SKEW | VDI_TEXT_OUTLINE)) &&
+                   (mode != 3 || !(w->text_effects & VDI_TEXT_BOLD));
 
     if (count < 1) return;
+    text_direction(w,&dx,&dy);
     if (justify) saved = *justify;
-    align = text_left(w, width);
+    align = text_alignment(w,width);
     ascent = text_top(w);
     x -= dx * align - dy * ascent;
     y -= dy * align + dx * ascent;
@@ -223,6 +378,7 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
             int start_x = cell_x;
             int glyph_offset = offset;
             cell_x += cell;
+            offset += glyph_extra(w,font);
             if (justify) {
                 offset += vdi_text_justify_step(&justify->character);
                 if (next_glyph(w, chars, count, &next) == ' ')
@@ -230,6 +386,11 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
             }
             if (pass) {
                 paint_overhang(w, font, index, start_x + glyph_offset, cell, x, y, dx, dy, colour);
+                continue;
+            }
+            if (styled) {
+                int clip[4] = {left,upper,right,lower};
+                paint_style(w,font,index,start_x,cell_x,glyph_offset,x,y,dx,dy,clip,colour);
                 continue;
             }
             if (advance(w, start_x) + glyph_offset > right) {
@@ -242,22 +403,20 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
                 const unsigned char *data = font->dat_table + row * font->form_width;
                 int first_y = advance(w, row);
                 int last_y = advance(w, row + 1);
-                int previous = 0;
                 if (last_y <= upper) continue;
                 if (first_y > lower) break;
                 for (col = 0; (unsigned int)col < cell; col++) {
                     unsigned int bit = first + col;
                     int set = (data[bit / 8] >> (7 - (bit & 7))) & 1;
-                    int ink = set || ((w->text_effects & BOLD) && previous);
+                    int ink = set;
                     int ox, oy;
                     int first_x = advance(w, start_x + col) + glyph_offset;
                     int last_x = advance(w, start_x + col + 1) + glyph_offset;
-                    previous = set;
                     for (oy = first_y; oy < last_y; oy++) {
-                        int underline = (w->text_effects & UNDERLINE) &&
+                        int underline = (w->text_effects & VDI_TEXT_UNDERLINE) &&
                             oy > baseline && oy <= baseline + size(w, font->ul_size);
                         for (ox = first_x; ox < last_x; ox++) {
-                            int visible = !(w->text_effects & LIGHT) ||
+                            int visible = !(w->text_effects & VDI_TEXT_LIGHT) ||
                                           (font->lighten & (0x8000U >> ((ox + oy) & 15)));
                             vdi_raster_plot(w, x + dx * ox - dy * oy,
                                             y + dy * ox + dx * oy, colour,
@@ -276,6 +435,44 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, short c
     if (count < 1) return;
     vdi_fonts_lock();
     bitmap_text(w, x, y, chars, count, text_width(w, chars, count), 0);
+    vdi_fonts_unlock();
+}
+
+/* fVDI offset words give a move from the previous character's origin.
+ * A UTF-16 low surrogate belongs to its preceding character's move. */
+void vdi_bitmap_positioned(struct screen *w, const short *points, short moves,
+                            const short *chars, short count)
+{
+    struct screen drawing = *w;
+    short position, next;
+    int x, y, dx, dy, width = 0, pass;
+    if (count > moves) count = moves;
+    if (count < 1) return;
+    drawing.text_horizontal = 0;
+    text_direction(w,&dx,&dy);
+    vdi_fonts_lock();
+    for (position = 0; position < count; position = next) {
+        next = position;
+        next_glyph(w,chars,count,&next);
+        if (position) width += dx * points[2 + 2 * position] + dy * points[3 + 2 * position];
+        if (next == count) width += text_width(w,chars + position,next - position);
+    }
+    width = text_left(w,width);
+
+    /* Replace paints a glyph's background. Redraw the foreground in a
+     * transparent pass when positioning can overlap preceding glyphs. */
+    for (pass = 0; pass <= (w->mode == 1); ++pass) {
+        x = points[0] - dx * width;
+        y = points[1] - dy * width;
+        if (pass) drawing.mode = 2;
+        for (position = 0; position < count; position = next) {
+            next = position;
+            next_glyph(w,chars,count,&next);
+            x += points[2 + 2 * position];
+            y += points[3 + 2 * position];
+            bitmap_text(&drawing,x,y,chars + position,next - position,0,NULL);
+        }
+    }
     vdi_fonts_unlock();
 }
 
@@ -308,19 +505,37 @@ void vdi_bitmap_justified(struct screen *w, const short points[4],
     vdi_fonts_unlock();
 }
 
+static BOOL select_scalable(struct screen *w, short index, LONG em, short top_height,
+                            LONG width, short skew, short mirror)
+{
+    const Fonthead *font = vdi_sfont_size(index, em, top_height, width, skew, mirror);
+    if (!font) {
+        if (w->font_error) *w->font_error = SPEEDO_CACHE_FULL;
+        return FALSE;
+    }
+    vdi_sfont_retain(font);
+    vdi_sfont_release(w->font);
+    w->font = font;
+    w->font_em = em;
+    w->font_top = top_height;
+    w->font_width = width;
+    w->font_skew = skew;
+    w->font_mirror = mirror;
+    w->font_increment = 0;
+    w->font_up = 1;
+    vdi_sfont_trim();
+    return TRUE;
+}
+
 static void select_font(struct screen *w, short requested, int point, VDIPB *pb)
 {
     const Fonthead *chosen = fonts[0];
     int i, best = 0, scale = 1;
     if (w->font->flags & F_SFONT) {
         short index = vdi_sfont_find(w->font->font_id);
-        LONG em = point ? vdi_sfont_size_for_points(requested) : vdi_sfont_size_for_top(index, requested);
-        chosen = vdi_sfont_size(index, em, point ? 0 : requested, 0, 0, 0);
-        if (chosen) {
-            vdi_sfont_retain(chosen);
-            vdi_sfont_release(w->font);
-            w->font = chosen;
-        }
+        LONG em = point ? vdi_sfont_size_for_points(requested * 65536L, 372) :
+                          vdi_sfont_size_for_top(index, requested);
+        select_scalable(w,index,em,point ? 0 : requested,w->font_width,w->font_skew,w->font_mirror);
         metrics(w, pb->ptsout);
         pb->control[2] = 2;
         if (point) {
@@ -358,13 +573,12 @@ static void select_face(struct screen *w, short id)
     short index = vdi_sfont_find(id);
     const Fonthead *font;
     if (index >= 0 && index < w->loaded_fonts) {
-        LONG em = vdi_sfont_size_for_points(w->font->point);
-        font = vdi_sfont_size(index, em, 0, 0, 0, 0);
-        if (!font) return;
-    } else {
-        if (!(w->font->flags & F_SFONT)) return;
-        font = fonts[w->target.pixels || w->height >= 400 ? 2 : 1];
+        LONG em = vdi_sfont_size_for_points(w->font->point * 65536L, 372);
+        select_scalable(w,index,em,0,w->font_width,w->font_skew,w->font_mirror);
+        return;
     }
+    if (!(w->font->flags & F_SFONT)) return;
+    font = fonts[w->target.pixels || w->height >= 400 ? 2 : 1];
     vdi_sfont_retain(font);
     vdi_sfont_release(w->font);
     w->font = font;
@@ -432,6 +646,57 @@ static WORD character_index(const struct screen *w, const short *input)
 }
 
 
+/* Speedo uses native longs for its 16.16 variants, in adjacent WORDs. */
+static void font_fixed_size(struct screen *w, VDIPB *pb, BOOL set_width)
+{
+    const BOOL fixed = pb->control[3] >= 2;
+    const short micron = set_width ? vdi_font_pixel_width(w) : 372;
+    LONG points, magnitude;
+    BOOL mirrored;
+    if (fixed) __builtin_memcpy(&points,pb->intin,sizeof(points));
+    else points = pb->intin[0] * 65536L;
+    mirrored = points < 0;
+    if (points < -(3000L << 16)) points = -(3000L << 16);
+    if (points > (3000L << 16)) points = 3000L << 16;
+    magnitude = mirrored ? -points : points;
+
+    if (w->font->flags & F_SFONT) {
+        short index = vdi_sfont_find(w->font->font_id);
+        LONG requested = vdi_sfont_size_for_points(magnitude,micron);
+        if (set_width)
+            select_scalable(w,index,w->font_em,w->font_top,requested,w->font_skew,
+                            (w->font_mirror & ~SF_MIRROR_Y) | (mirrored ? SF_MIRROR_Y : 0));
+        else
+            select_scalable(w,index,requested,0,0,w->font_skew,mirrored ? SF_MIRROR_X : 0);
+        points = vdi_sfont_points_for_size(set_width ? vdi_sfont_em_width(w->font) :
+                                          vdi_sfont_em(w->font),micron);
+        if (w->font_mirror & (set_width ? SF_MIRROR_Y : SF_MIRROR_X)) points = -points;
+    } else {
+        if (!set_width) select_font(w,(magnitude + 0x8000) >> 16,TRUE,pb);
+        points = w->font->point * 65536L;
+    }
+    metrics(w,pb->ptsout);
+    pb->control[2] = 2;
+    if (fixed) __builtin_memcpy(pb->intout,&points,sizeof(points));
+    else pb->intout[0] = (points + 0x8000) >> 16;
+    pb->control[4] = fixed ? 2 : 1;
+}
+
+static void font_advance_vector(const struct screen *w, short c, LONG motion[2])
+{
+    unsigned int cell, glyph_index;
+    const Fonthead *font;
+    short position = 0;
+    int dx, dy;
+    text_direction(w,&dx,&dy);
+
+    cell = glyph(w,&c,1,&position,&font,&glyph_index);
+    cell = advance(w,cell);
+    cell += glyph_extra(w,font);
+    motion[0] = dx * (LONG)cell * 65536L;
+    motion[1] = dy * (LONG)cell * 65536L;
+}
+
 static int font_attributes(struct screen *w, VDIPB *pb)
 {
     short *c = pb->control, *out = pb->intout, *p = pb->ptsout;
@@ -474,20 +739,43 @@ static int font_attributes(struct screen *w, VDIPB *pb)
         break;
     case 106: /* vst_effects */
         if (out && in && c[3] == 1) {
-            out[0] = w->text_effects = in[0] & (BOLD | LIGHT | UNDERLINE);
+            out[0] = w->text_effects = in[0] & VDI_TEXT_STYLES;
             c[4] = 1;
         }
         break;
     case 107: /* vst_point */
-    case 246: /* vst_arbpt */
         if (out && p && in && c[3] == 1) select_font(w, in[0], 1, pb);
         break;
     case 116: /* vqt_extent */
+    case 240: /* vqt_f_extent or vqt_real_extent */
         if (p && c[3] >= 0 && (in || !c[3])) {
             width = text_width(w, in, c[3]);
+            if (c[0] == 240 && c[5] != 4200 && c[3]) width -= skew_width(w,font);
             if (width > INT16_MAX) break;
-            height = top(w, font->top) + size(w, font->bottom) + 1;
-            vdi_text_extent(w->text_angle, width, height, p);
+            height = text_height(w);
+            if (c[0] == 240 && c[5] == 4200) {
+                int dx, dy, left, top_row, x, y;
+                int corners_x[4], corners_y[4];
+                if (!pb->ptsin || c[1] != 1) return EINVAL;
+                text_direction(w,&dx,&dy);
+                x = pb->ptsin[0]; y = pb->ptsin[1];
+                left = -text_alignment(w,width) - outline(w);
+                top_row = -text_top(w) - outline(w);
+                corners_x[0] = corners_x[3] = left;
+                corners_x[1] = corners_x[2] = left + width;
+                corners_y[0] = corners_y[1] = top_row + height - 1;
+                corners_y[2] = corners_y[3] = top_row;
+                for (i = 0; i < 4; ++i) {
+                    int px = x + dx * corners_x[i] - dy * corners_y[i];
+                    int py = y + dy * corners_x[i] + dx * corners_y[i];
+                    if (px < INT16_MIN || px > INT16_MAX || py < INT16_MIN || py > INT16_MAX)
+                        return ERANGE;
+                }
+                for (i = 0; i < 4; ++i) {
+                    p[i * 2] = x + dx * corners_x[i] - dy * corners_y[i];
+                    p[i * 2 + 1] = y + dy * corners_x[i] + dx * corners_y[i];
+                }
+            } else vdi_text_extent(w->text_angle, width, height, p);
             c[2] = 4;
         }
         break;
@@ -551,7 +839,7 @@ static int font_attributes(struct screen *w, VDIPB *pb)
         if (out && p) {
             out[0] = font->first_ade; out[1] = font->last_ade;
             p[0] = size(w, font->max_cell_width); p[1] = size(w, font->bottom);
-            p[2] = w->text_effects & BOLD ? size(w, font->thicken) : 0;
+            p[2] = w->text_effects & VDI_TEXT_BOLD ? size(w, font->thicken) : 0;
             p[3] = size(w, font->descent); p[4] = 0; p[5] = top(w, font->half);
             p[6] = 0; p[7] = top(w, font->ascent); p[8] = 0; p[9] = top(w, font->top);
             c[4] = 2; c[2] = 5;
@@ -561,6 +849,52 @@ static int font_attributes(struct screen *w, VDIPB *pb)
         if (out && in && c[3] == 3) {
             out[0] = character_index(w, in);
             c[4] = 1;
+        }
+        break;
+    case 231: /* vst_width */
+        if (p && pb->ptsin && c[1] == 1) {
+            if ((font->flags & F_SFONT) && pb->ptsin[0] > 0)
+                select_scalable(w,vdi_sfont_find(font->font_id),w->font_em,w->font_top,
+                                pb->ptsin[0] * 64L,w->font_skew,w->font_mirror);
+            metrics(w,p); c[2] = 2;
+        }
+        break;
+    case 239: /* v_getbitmap_info reports advance; glyphs are held in shared forms. */
+    case 247: /* vqt_advance and vqt_advance32 */
+        if (in && c[3] == 1 && (c[0] == 239 ? !!out : !!p)) {
+            LONG motion[2];
+            font_advance_vector(w,in[0],motion);
+            if (c[0] == 239) {
+                for (i = 0; i < 12; i++) out[i] = 0;
+                __builtin_memcpy(out + 2,motion,sizeof(motion));
+                c[4] = 12;
+            } else {
+                p[0] = motion[0] / 65536L; p[1] = motion[1] / 65536L;
+                p[2] = p[3] = 0;
+                __builtin_memcpy(p + 4,motion,sizeof(motion));
+                c[2] = 4;
+            }
+        }
+        break;
+    case 245: /* vst_error */
+        if (in && c[3] == 3) {
+            __builtin_memcpy(&w->font_error,in + 1,sizeof(w->font_error));
+            if (w->font_error) *w->font_error = 0;
+        }
+        break;
+    case 246: /* vst_arbpt */
+    case 252: /* vst_setsize */
+        if (out && p && in && (c[3] == 1 || c[3] == 2))
+            font_fixed_size(w,pb,c[0] == 252);
+        break;
+    case 253: /* vst_skew */
+        if (out && in && c[3] == 1) {
+            short skew = in[0] > 800 ? 800 : in[0] < -800 ? -800 : in[0];
+            if (font->flags & F_SFONT)
+                select_scalable(w,vdi_sfont_find(font->font_id),w->font_em,w->font_top,
+                                w->font_width,skew,w->font_mirror);
+            else w->font_skew = skew;
+            out[0] = w->font_skew; c[4] = 1;
         }
         break;
     case 251: /* v_flushcache */

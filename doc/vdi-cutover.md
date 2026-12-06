@@ -101,8 +101,9 @@ userspace mappings when a live thread next acquires the redraw lease.
 A standalone mapped window can present before any desktop registers a
 background. CDIS uses the retained console backing for exposed strips
 and restores ordinary console scanout when the last window closes.
-Clients still linked to the old VDI client continue to use legacy scanout
-while their drawing paths are migrated.
+Applications link libvdi.so and select their own render destinations via
+the native surface or AES redraw interfaces. The old scanout client and
+its syscall class have been removed.
 
 The old x32 client and libvdi now share the caller-local MFDB raster
 engine. Native libvdi handles opaque copies, planar transforms, monochrome
@@ -173,12 +174,13 @@ regression exercises bitmap and mapped CDIS targets.
 | Native inquiries | 26 palette, 35–37 line, marker and fill, 38 text attributes, 102 limited extended capabilities, 105 pixel readback, 116/117 extent and width, 130/131 bitmap face name and metrics |
 | Native bitmap text | 12 height, 13 rotation, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
-| Rendering pending | Remaining effects in 106 |
+| Bitmap text effects | 106 follows the classic five style bits, including skew and one-pixel outlines |
 | x32 user vectors | 118 and 125–127 through the typed user callback service, plus 134 registration for hardware with a wheel event producer |
 | Userspace input state | 33/115 workstation input modes, 128 keyboard modifiers, x32 111/122/123/124 CUIS pointer form, visibility and position |
 | Userspace input pending | 28 locator, 30/31 choice and string, and x32 wheel event production |
 | Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush and capacity |
-| Font migration pending | 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 errors, fixed-point sizing and advance, 249–250 cache files, 252–254 size, skew and table handling, and remaining effects |
+| Native extended font operations | 231 width, 239 glyph advance reply, 240 logical and positioned extents, 241 text and explicit glyph offsets, 245 error variable, 246 fixed-point height, 247 rotated advance, 252 fixed-point width, 253 scalable slant |
+| Font migration pending | 229/230/232 font metadata, 234/235/237 kerning, 254 BICS table. Legacy 243 returned zero outline points and 249/250 returned failure without cache files. |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |
 | Baseline no-ops | 4, 10, 27, 29, 34, 132, 133, 233, 238, 242, 244, 248. Disabled Bézier GDP subcode 13 is outside current baseline coverage. |
 

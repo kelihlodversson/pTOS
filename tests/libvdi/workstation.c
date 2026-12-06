@@ -483,6 +483,74 @@ static int bitmap_justification(VDIPB *pb, short *in, short *pts,
     return 0;
 }
 
+static int bitmap_positioned(VDIPB *pb, short *in, short *pts,
+                              const unsigned char *pixels, unsigned long stride)
+{
+    static const short real_extent[] = {7, 15, 23, 15, 23, 0, 7, 0};
+    short *control = pb->control;
+    int row;
+
+    control[0] = 3; vdi(pb);
+    control[0] = 240; control[1] = 1; control[3] = 2; control[5] = 4200;
+    in[0] = 'A'; in[1] = 'B'; pts[0] = 7; pts[1] = 13;
+    VDI_CHECK(!vdi_call(pb) && control[2] == 4 &&
+              !__builtin_memcmp(real_extent,pb->ptsout,sizeof(real_extent)));
+    control[0] = 241; control[1] = 3; control[5] = 0;
+    pts[2] = 1; pts[3] = 0; pts[4] = 4; pts[5] = 0;
+    VDI_CHECK(!vdi_call(pb));
+
+    control[0] = 32; control[1] = 0; control[3] = 1; in[0] = 2; vdi(pb);
+    control[0] = 8; control[1] = 1; in[0] = 'A'; pts[0] = 40; vdi(pb);
+    in[0] = 'B'; pts[0] = 44; vdi(pb);
+    for (row = 0; row < 16; ++row)
+        VDI_CHECK(!__builtin_memcmp(pixels + row * stride + 8 * 4,
+                                   pixels + row * stride + 40 * 4,12 * 4));
+    control[0] = 32; in[0] = 1; vdi(pb);
+    return 0;
+}
+
+static int bitmap_styles(VDIPB *pb, short *in, short *pts,
+                           const unsigned char *pixels, unsigned long stride)
+{
+    short *control = pb->control;
+    int style, x, y, col, row, expected, actual;
+
+    control[0] = 3; vdi(pb);
+    control[0] = 8; control[1] = 1; control[3] = 1;
+    in[0] = 'A'; pts[0] = 0; pts[1] = 13; vdi(pb);
+    control[0] = 32; in[0] = 2; vdi(pb);
+    for (style = 1; style <= 16; style *= 4) {
+        control[0] = 106; in[0] = style;
+        VDI_CHECK(!vdi_call(pb) && control[4] == 1 && pb->intout[0] == style);
+        control[0] = 8; in[0] = 'A';
+        pts[0] = style == 1 ? 16 : style == 4 ? 32 : 52; vdi(pb);
+        for (y = 0; y < 16; ++y) {
+            int origin = pts[0] + (style == 4 ? (16-y)/2 - 1 : 0);
+            for (x = -1; x <= 8; ++x) {
+                expected = x >= 0 && x < 8 && !pixels[y * stride + x * 4];
+                if (style == 1 && x > 0 && x < 8)
+                    expected |= !pixels[y * stride + (x-1) * 4];
+                if (style == 16 && !expected) {
+                    for (row = y-1; row <= y+1; ++row)
+                        for (col = x-1; col <= x+1; ++col)
+                            if (row >= 0 && row < 16 && col >= 0 && col < 8)
+                                expected |= !pixels[row * stride + col * 4];
+                } else if (style == 16) expected = 0;
+                actual = !pixels[y * stride + (origin+x) * 4];
+                VDI_CHECK(actual == expected);
+            }
+        }
+    }
+    control[0] = 32; in[0] = 3; vdi(pb);
+    control[0] = 8; in[0] = 'A'; pts[0] = 52; vdi(pb);
+    for (row = 0; row < 16; ++row)
+        for (col = 51; col <= 60; ++col)
+            VDI_CHECK(pixels[row * stride + col * 4] == 255);
+    control[0] = 106; in[0] = 0; vdi(pb);
+    control[0] = 32; in[0] = 1; vdi(pb);
+    return 0;
+}
+
 static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
 {
     MFDB image = {0};
@@ -529,6 +597,8 @@ static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
     VDI_CHECK(c[4] == 1 && pb->intout[0] == 'A' - ' ' && pb->ptsout[0] == 8);
     VDI_CHECK(!bitmap_rotations(pb, in, pts, pixels, stride));
     VDI_CHECK(!bitmap_justification(pb, in, pts, pixels, stride));
+    VDI_CHECK(!bitmap_positioned(pb, in, pts, pixels, stride));
+    VDI_CHECK(!bitmap_styles(pb, in, pts, pixels, stride));
     c[0] = 101; c[5] = 1; vdi(pb);
     c[6] = parent;
     c[5] = 0;
@@ -564,6 +634,48 @@ static int scalable_font(VDIPB *pb, short *in, short *pts)
     VDI_CHECK(c[4] == 1 && pb->intout[0] == id);
     c[0] = 107; in[0] = 22; vdi(pb);
     VDI_CHECK(c[4] == 1 && c[2] == 2 && pb->ptsout[2] > 8 && pb->ptsout[3] > 16);
+    {
+        int32_t fixed, accepted, motion[2], copied[2];
+        short height, width, font_error = -1;
+        short *error_address = &font_error;
+        c[0] = 245; c[1] = 0; c[3] = 3; in[0] = 0;
+        __builtin_memcpy(in + 1,&error_address,sizeof(error_address));
+        VDI_CHECK(vdi_call(pb) == 0 && !font_error);
+
+        fixed = 24 * 65536 + 32768;
+        c[0] = 246; c[3] = 2;
+        __builtin_memcpy(in,&fixed,sizeof(fixed));
+        VDI_CHECK(vdi_call(pb) == 0 && c[4] == 2 && c[2] == 2);
+        __builtin_memcpy(&accepted,pb->intout,sizeof(accepted));
+        VDI_CHECK(accepted >= fixed - 2048 && accepted <= fixed + 2048);
+        height = pb->ptsout[3]; width = pb->ptsout[2];
+        fixed = -32 * 65536;
+        c[0] = 252;
+        __builtin_memcpy(in,&fixed,sizeof(fixed));
+        VDI_CHECK(vdi_call(pb) == 0 && c[4] == 2 && c[2] == 2);
+        __builtin_memcpy(&accepted,pb->intout,sizeof(accepted));
+        VDI_CHECK(accepted >= fixed - 2048 && accepted <= fixed + 2048);
+        VDI_CHECK(pb->ptsout[3] == height && pb->ptsout[2] > width);
+        c[0] = 231; c[1] = 1; c[3] = 0; pts[0] = 40;
+        VDI_CHECK(vdi_call(pb) == 0 && c[2] == 2 && pb->ptsout[3] == height);
+        c[0] = 253; c[1] = 0; c[3] = 1; in[0] = 200;
+        VDI_CHECK(vdi_call(pb) == 0 && c[4] == 1 && pb->intout[0] == 200);
+        c[0] = 13; in[0] = 900; vdi(pb);
+        c[0] = 247; in[0] = 'A';
+        VDI_CHECK(vdi_call(pb) == 0 && c[2] == 4 && !pb->ptsout[0] && pb->ptsout[1] < 0);
+        __builtin_memcpy(motion,pb->ptsout + 4,sizeof(motion));
+        VDI_CHECK(!motion[0] && motion[1] == (int32_t)pb->ptsout[1] * 65536L);
+        c[0] = 239;
+        VDI_CHECK(vdi_call(pb) == 0 && c[4] == 12);
+        __builtin_memcpy(copied,pb->intout + 2,sizeof(copied));
+        VDI_CHECK(copied[0] == motion[0] && copied[1] == motion[1]);
+        c[0] = 13; in[0] = 0; vdi(pb);
+        c[0] = 253; in[0] = 0; vdi(pb);
+        c[0] = 246; in[0] = 22; vdi(pb);
+        c[0] = 245; c[3] = 3; error_address = NULL;
+        __builtin_memcpy(in + 1,&error_address,sizeof(error_address));
+        VDI_CHECK(vdi_call(pb) == 0 && !font_error);
+    }
     c[0] = 236; c[3] = 2; in[0] = 2; in[1] = 1; vdi(pb);
     VDI_CHECK(c[4] == 1 && pb->intout[0] == 2);
     c[0] = 116; c[3] = 1; in[0] = 0x00e9; vdi(pb);
