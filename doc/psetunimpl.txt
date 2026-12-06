@@ -1,65 +1,148 @@
 Psetunimpl on native m68k MMU
 =============================
 
-Psetunimpl(trap_class, handler) exchanges the calling PROCESS's userspace
-fallback for one trap class. The public binding in include/psetunimpl.h
-returns the previous entry address, or zero for an empty slot. Test the
-result as a signed long for a negative GEMDOS error before using it as a
-function pointer. Pass a null handler to unregister. A rejected request
-leaves the previous registration in place.
+GEMDOS 0x195 exchanges the calling PROCESS's userspace handler for one
+class. TRAP #1 takes WORD 0x195 followed by a packed unsigned LONG class
+and a LONG entry address. D0 returns the previous entry address, zero for
+an empty slot, or a negative GEMDOS error. The binding is in
+include/psetunimpl.h. Check the result as a signed long before using it as
+a function pointer. Passing NULL removes the registration and returns
+its previous value, so this is a destructive query. Exchanging a known
+address for itself returns the current address.
 
-TRAP #1 takes WORD 0x195 followed by two packed LONGs, the trap number and
-the entry address. D0 holds the result. The supported classes are GEMDOS
-(1), BIOS (13) and XBIOS (14). An unsupported class returns EINVAL.
-A nonzero target must be an even address in a user-executable mapping of
-this process, otherwise registration returns EIMBA. The existing refusal
-of user trap #2 (AES/VDI) and of privileged operations still applies.
+    Class range      Selection
+    0x00-0x0f        Software TRAP #0-15 (PTOS_TRAP_FIRST/LAST)
+    0xa0-0xaf        Line-A instruction >> 8 (PTOS_LINE_A_FIRST/LAST)
+    0xf0-0xff        Eligible Line-F instruction >> 8 (PTOS_LINE_F_FIRST/LAST)
 
-Only an out-of-range opcode or an actual unimplemented table slot enters
-the fallback. Implemented operations can return EINVFN themselves. Such
-results, permission checks, invalid arguments and supervisor calls follow
-the ordinary kernel path. An empty registration preserves the historical
-class result, including the opcode returned by BIOS/XBIOS on a miss.
+All other class values return EINVAL, including values with nonzero upper
+bits. Class 0 is TRAP #0 (CPU vector 32). A9AB selects class 0xa9,
+regardless of its low byte. A nonzero entry must be an even address in a
+user-executable mapping, otherwise registration returns EIMBA. Errors
+leave the previous binding in place.
 
-Raw handler entry
------------------
+Dispatch precedence and failures
+--------------------------------
 
-The kernel checks the user format-0 TRAP frame, prepares a four-byte slot
-below USP with the normal checked copy/COW machinery, then validates the
-current handler and continuation before committing the return. A stale
-target returns EIMBA. Stack preparation errors return through the original
-trap frame. The handler executes in user mode on the calling thread.
-At entry, (sp) is the address immediately after the TRAP instruction,
-4(sp) is the original WORD opcode and 6(sp) begins its packed arguments.
-The incoming general registers and the caller's FPU state are preserved.
-The handler follows the caller's trap register convention and returns its
-result in D0. RTS consumes the synthetic return address and restores the
-original USP. The caller removes its original arguments.
+GEMDOS, BIOS and XBIOS first run implemented operations, including their
+permission and argument checks. Only out-of-range opcodes and explicit
+unimplemented slots use the fallback. An implemented operation's EINVFN
+or any other error is its final result. Without a handler, GEMDOS returns
+its ordinary miss result and BIOS/XBIOS return the opcode. A stale handler
+or invalid synthetic stack returns a normal GEMDOS error in D0 for these
+classes.
 
-For example, a handler for a missing WORD-argument operation could use
+On current native m68k, the supervisor uses the kernel GEM/VDI path of
+TRAP #2. The protected user path admits register-based handlers and
+returns -1 for an empty binding. In particular D0=115 and D0=200 can go to
+a userspace compatibility runtime. A handler gets D1 as supplied and must
+validate its own parameter block before use. Native CUIS/CDIS on this
+baseline use their established architecture entry points where present.
+When their m68k selectors are introduced, their kernel dispatch and
+permission checks must run before the user fallback (#1110 and #898).
 
-        move.w  6(sp),d0
-        ext.l   d0
-        rts
+An unbound TRAP #0, #3-12 or #15 follows its ordinary exception path.
+An unbound, rejected or undeliverable Line-A or Line-F exception also
+follows its ordinary fault path. The default Atari Line-A rasterizer
+remains available to supervisor code. Protected callers can each install
+different handlers for the same A-line class. Supervisor traps, IRQs,
+privilege violations, illegal instructions and the other processor
+exception vectors do not enter this ABI.
 
-A handler can call implemented syscalls, block, or take another trap.
-Each nested miss has its own user return address. Code mappings must
-remain valid while the handler runs, as for any userspace function.
+Raw handler entry and return
+---------------------------
+
+The kernel checks the user exception frame and the executable instruction
+and continuation addresses. It prepares a writable four-byte slot below
+USP using the usual checked user-copy/COW machinery and revalidates the
+binding before changing USP or PC. Each handler runs in user mode on the
+calling thread. Its four-byte stack slot contains the synthetic return
+address. Original application stack contents begin at 4(sp). D0-D7,
+A0-A6, CCR and FPU state enter as they were at the exception. The kernel
+does not hand out an SR or kernel exception frame.
+
+    Event             Synthetic return address at (sp)
+    TRAP #0-15        Address immediately after the TRAP
+    Line-A            Faulting instruction address + 2
+    Eligible Line-F   Faulting first instruction word address + 2
+
+For GEMDOS/BIOS/XBIOS the original WORD opcode is at 4(sp) and its packed
+arguments start at 6(sp). Those handlers return the service result in D0.
+Other trap classes have no stack argument format imposed by the kernel.
+The raw adapter implements the caller's register, stack and FPU contract.
+It can call implemented syscalls, block or take another trap. Each nested
+fallback has its own synthetic return slot.
+
+RTS consumes the return address and restores the original user stack
+pointer. A handler can replace the return address before RTS or select a
+different user stack and jump to a continuation, as its emulated ABI
+requires. User fetch and memory permissions still apply. RTS leaves the
+current CCR as-is. Save the original CCR before any flag-changing
+instruction and restore it with MOVE to CCR just before returning if the
+caller expects preservation. An instruction emulator can set the result
+CCR and registers instead. An adapter that uses the FPU must save and
+restore any FPU state that its ABI promises to preserve.
+
+Instruction frame qualification
+-------------------------------
+
+The native 68030/040/060 Line-A exception is vector 10, format 0, with
+saved PC at the faulting word. The handler can read the complete word at
+-2 relative to the synthetic continuation. The checked kernel fetch
+requires a readable user-executable mapping with a matching high nibble.
+
+Line-F registration is always available on these native MMU builds.
+Delivery requires a real vector 11 format-0 frame with faulting PC and an
+eligible opcode. On 68030 this admits unassigned coprocessor IDs 2-7 and
+ID 1 with no FPU. On 68040/060 it admits unassigned IDs 4-7. The kernel
+excludes coprocessor save/restore, PMMU/cache operations, FPU arithmetic,
+unimplemented integer instructions and 040/060 coprocessor frames with
+extension state (including formats 2 and 4). Executed hardware
+instructions do not take this path. QEMU's supervisor startup probe fixup
+for illegal F-line opcodes (#484) remains separate. It does not convert
+user illegal instruction exceptions into callbacks. QEMU's known 68060
+PFLUSHA boot limitation (#913) is also separate.
+
+For Line-F the address at (sp) is an instruction-stream anchor. A handler
+must decode the entire instruction and replace that address with the true
+continuation before RTS if the instruction has extension words. The
+kernel does not determine instruction length past the first word. For
+example, an absent coprocessor branch with a WORD displacement requires
+advancing the synthetic return address by another two bytes. A handler
+that cannot decode an instruction should take its runtime's error path.
+Retrying at the faulting address without changing its cause will raise the
+same exception again.
+
+Examples
+--------
+
+  - Register class 5 for an application-defined TRAP #5. A handler can add
+    D1 to D0 with `add.l d1,d0; rts` using an application-defined ABI.
+  - Register class 0 for a Linux-style adapter. D0 holds the syscall number
+    on entry and the result on return. D1-D5 and A0 hold arguments. Keep
+    the foreign syscall table and translation in the process.
+  - Register class 0xa0 for Atari A000-series operations or 0xa9 for a
+    Macintosh-style A-line group such as A9AB. For either, use
+    `move.l (sp),a0; move.w -2(a0),d0` after saving live registers and CCR.
+    Decode the complete word in userspace and restore or adjust the
+    emulated PC, stack and flags before returning. A runtime may register
+    multiple groups.
 
 Lifecycle and runtime ownership
 -------------------------------
 
-Threads in one PROCESS share its per-class registrations. Fork and vfork
-copy the values into the child. Changing a child's slot affects only that
-child. Loading a new process starts with empty slots. Successful image
-replacement resets them at commit. A failed replacement retains them.
-The fixed-size slots are part of the existing process record.
+Threads of one PROCESS share its per-class table. Fork, vfork and staged
+clones copy the bindings into a separate PROCESS. The new PROCESS can
+replace them independently even when the two PROCESSes share an ASPACE.
+A newly loaded process starts empty. Successful image replacement clears
+all classes at commit. A failed replacement retains them. Code mappings
+must remain valid while a handler is executing, as for any user function.
 
 OrthoTOS owns registration, decoding the m68k trap arguments, and legacy
 Pexec dispatch. The PRG supplies arguments on its WORD-aligned user stack.
 OrthoTOS and its compatibility library use the same userspace C ABI.
 The default build links libc.so and libcmpt.so. Building with ORTHOTOS_FASTCALL=ON
 links libcf.so and libcmptf.so and stages both under GEMSYS/LIB/M68K. Either pair can run
-on a kernel built with either convention. Public
-GEMDOS 0x4b enters the registered handler. Trusted kernel boot requests
-use the internal dispatcher. See doc/pexec-legacy-modes.txt.
+on a kernel built with either convention. Public GEMDOS 0x4b enters the
+registered handler. Trusted kernel boot requests use the internal dispatcher.
+See doc/pexec-legacy-modes.txt.

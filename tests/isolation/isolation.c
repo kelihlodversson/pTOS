@@ -229,6 +229,28 @@ static void check_xbios_fallback(void)
         expect(rc == 1, "an unhandled XBIOS slot returns the opcode", rc);
     }
 }
+
+static void check_exception_fallback(void)
+{
+    long rc;
+
+    rc = probe('T', 0, 0);
+    expect(rc == FAULT, "an unbound TRAP #5 follows the fault path", rc);
+    rc = probe('A', 0, 0);
+    expect(rc == FAULT, "an unbound Line-A follows the fault path", rc);
+    rc = probe('I', 0, 0);
+    expect(rc == FAULT, "an illegal instruction bypasses the software-trap table", rc);
+    rc = probe('P', 0, 0);
+    expect(rc == FAULT, "PFLUSHA bypasses the Line-F fallback", rc);
+#ifdef TEST_WITH_M68K_LINE_F
+    rc = probe('F', 0, 0);
+    expect(rc == 37, "a genuine Line-F delivers its word and adjustable continuation", rc);
+#endif
+#ifdef TEST_WITH_MMAP
+    rc = probe('X', 0, 0);
+    expect(rc == FAULT, "an instruction in a non-executable mapping bypasses fallback", rc);
+#endif
+}
 #endif
 
 /* the error each call gives for a pointer it may not use */
@@ -369,6 +391,7 @@ void test_isolation(void)
     check_pointer_refusals();
 #if defined(__m68k__)
     check_xbios_fallback();
+    check_exception_fallback();
 #endif
     check_faults_leave_nothing();
 #if defined(__mc68000__) || defined(__arm__)

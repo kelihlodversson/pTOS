@@ -26,6 +26,9 @@
 #include "../entry_args.h"
 #include <mint/osbind.h>
 #include "include/mmapcall.h"
+#if defined(__m68k__) && defined(TEST_WITH_USER_ASPACE)
+#include "../../include/psetunimpl.h"
+#endif
 
 #define SURVIVED 7
 #define BROKEN   99
@@ -49,6 +52,30 @@ static unsigned long hex(const char **p)
     }
 }
 
+#if defined(__m68k__) && defined(TEST_WITH_USER_ASPACE)
+static long unexpected_fallback(void)
+{
+    Pterm(BROKEN);
+    return BROKEN;
+}
+
+#ifdef TEST_WITH_M68K_LINE_F
+extern void line_f_handler(void) __asm__("isolation_line_f_handler");
+__asm__(".text\n"
+        ".even\n"
+        ".globl isolation_line_f_handler\n"
+        "isolation_line_f_handler:\n"
+        "move.l (%sp),%a0\n"
+        "cmpi.w #0xf880,-2(%a0)\n"
+        "bne 1f\n"
+        "cmpi.w #0x4afc,(%a0)\n"
+        "bne 1f\n"
+        "addq.l #2,(%sp)\n"
+        "moveq #37,%d0\n"
+        "rts\n"
+        "1: illegal");
+#endif
+#endif
 
 #if defined(__mc68000__) || defined(__arm__)
 /*
@@ -134,6 +161,49 @@ int main(int argc, char **argv)
     case 's':
         *p = v;
         break;
+#if defined(__m68k__) && defined(TEST_WITH_USER_ASPACE)
+    case 'T':                        /* unbound software-trap class */
+        __asm__ volatile ("trap #5");
+        break;
+    case 'A':                        /* unbound instruction class */
+        __asm__ volatile (".word 0xa9ab");
+        break;
+    case 'I':                        /* vector 4 is independent of TRAP #4 */
+        if (Psetunimpl(4, (ptos_trap_handler)unexpected_fallback))
+            return BROKEN;
+        __asm__ volatile ("illegal");
+        break;
+    case 'P':                        /* PFLUSHA must remain privileged */
+        if (Psetunimpl(0xf5, (ptos_trap_handler)unexpected_fallback))
+            return BROKEN;
+        __asm__ volatile (".word 0xf518");
+        break;
+#ifdef TEST_WITH_M68K_LINE_F
+    case 'F':                        /* absent coprocessor branch, with a displacement */
+    {
+        register long result __asm__("d0");
+
+        if (Psetunimpl(0xf8, line_f_handler))
+            return BROKEN;
+        __asm__ volatile (".word 0xf880,0x4afc" : "=d"(result) : : "a0", "cc", "memory");
+        return result;
+    }
+#endif
+#ifdef TEST_WITH_MMAP
+    case 'X':                        /* instruction address lacks logical executable rights */
+    {
+        long page = mm_map(0, 1, PROT_READ | PROT_WRITE, 0);
+        volatile unsigned short *words = (volatile unsigned short *)page;
+
+        if (page <= 0 || Psetunimpl(0xa9, (ptos_trap_handler)unexpected_fallback))
+            return BROKEN;
+        words[0] = 0xa9ab;
+        words[1] = 0x4e75;
+        ((void (*)(void))page)();
+        break;
+    }
+#endif
+#endif
 #if defined(__mc68000__) || defined(__arm__)
     case 'M':           /* a page of our own */
         return own_page(a, v) ? SURVIVED : BROKEN;

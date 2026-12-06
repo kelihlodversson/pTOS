@@ -147,7 +147,7 @@ static int run(const char *name, const char *kind, int mode, int classic, long e
 
 #ifdef __m68k__
 int test_psetunimpl(const char *self);
-#include "../../../include/psetunimpl.h"
+int test_psetunimpl_reset(void);
 #endif
 
 int main(int argc, char **argv)
@@ -157,7 +157,7 @@ int main(int argc, char **argv)
     int i;
 #ifdef __m68k__
     if (argc == 2 && !strcmp(argv[1], "check-reset"))
-        return Psetunimpl(1, NULL) == 0 ? 37 : 1;
+        return test_psetunimpl_reset() ? 1 : 37;
 #else
     (void)argc;
     (void)argv;

@@ -192,8 +192,6 @@ illg_vec:
 priv_vec:
         bsr.s   any_vec
         bsr.s   any_vec
-        .globl  C_SYM(linea_fault_vec)
-C_SYM(linea_fault_vec):
         bsr.s   any_vec         // vector 10
         bsr.s   any_vec
         bsr.s   any_vec
@@ -250,6 +248,10 @@ unimp_vec:
         bsr.s   any_vec
         bsr.s   any_vec
 
+#if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+        .globl C_SYM(m68k_default_exception)
+C_SYM(m68k_default_exception):
+#endif
 user_vec:
         pea     deflt_vec_table(pc)
 
@@ -1032,6 +1034,13 @@ ii_back:
  * instruction.
  */
 C_SYM(int_illegal_linef):
+#if CONF_WITH_USER_ASPACE
+        // The QEMU fixup serves supervisor CPU probes. Neither fetch an
+        // unchecked user PC here nor turn a user illegal instruction into
+        // an eligible Line-F exception.
+        btst    #5,(sp)
+        jeq     illg_vec
+#endif
         movem.l d0/a0,-(sp)             // saving d0 and a0 while we test
         movea.l 10(sp),a0               // the offending address
         move.w  (a0),d0                 // the offending instruction
@@ -1480,7 +1489,7 @@ mcp_ok:
 C_SYM(biostrap):
 #if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
         btst    #5,(sp)
-        jeq     C_SYM(m68k_user_trap_entry)
+        jeq     C_SYM(m68k_user_exception_entry)
 #endif
         move.w  C_SYM(bios_ent),d1
         lea     C_SYM(bios_vecs),a0
@@ -1491,7 +1500,7 @@ C_SYM(biostrap):
 C_SYM(xbiostrap):
 #if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
         btst    #5,(sp)
-        jeq     C_SYM(m68k_user_trap_entry)
+        jeq     C_SYM(m68k_user_exception_entry)
 #endif
         move.w  C_SYM(xbios_ent),d1
         lea     C_SYM(xbios_vecs),a0

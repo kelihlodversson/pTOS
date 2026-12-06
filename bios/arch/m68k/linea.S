@@ -52,17 +52,14 @@
 // ==== Definitions ==========================================================
 
         .globl  C_SYM(int_linea)              // entry for linea exception
-        .extern C_SYM(linea_fault_vec)
 
 // ==== Line-A handler ===============================
 C_SYM(int_linea):
 #if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
-        /* a process in an address space of its own has no drawing in the
-         * kernel to call: it is a fault like any other line 1010 opcode
-         * without a handler, and ends the process */
+        /* Process-local fallback, with no access to the kernel rasterizer. */
         btst    #5,(sp)
         jne     linea_super
-        jra     C_SYM(linea_fault_vec)
+        jra     C_SYM(m68k_user_exception_entry)
 linea_super:
 #endif
         /* save d0/d1/a0/a2 as they are needed for sprite undraw/draw */
