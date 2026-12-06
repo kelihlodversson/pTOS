@@ -160,39 +160,9 @@ int dl_file_open(DL_FILE_IMAGE *o, const char *path, const char *name)
     return open_image(o, path, name, 0);
 }
 
-/* Standalone modules use explicit lifetime hooks. ELF-level constructors and dependencies
- * require a process-wide link namespace and are outside this module ABI. */
-static int module_features(const DL_OBJECT *o)
+int dl_file_open_late(DL_FILE_IMAGE *o, const char *path, const char *name)
 {
-    const unsigned char *p = o->image + (o->dynamic - o->link_base);
-    uint32_t i, tag;
-    if (o->needed_count || o->features || (o->flags & ~8U) || (o->flags1 & ~1U))
-        return 0;
-    for (i = 0; i < o->dynamic_size; i += 8) {
-        __builtin_memcpy(&tag, p + i, sizeof(tag));
-        if (!tag) break;
-        if (tag == 12 || tag == 13 || (tag >= 25 && tag <= 28) || tag == 32 || tag == 33)
-            return 0;
-    }
-    return 1;
-}
-
-static int relocate(DL_FILE_IMAGE *f)
-{
-    const DL_OBJECT *o = &f->object;
-    uint32_t used, count = o->relasz / 12 + o->relsz / 8 + o->pltrelsz / 8;
-    DL_RELOC_WRITE *scratch;
-    int64_t storage;
-    int rc;
-    if (count > DL_MAX_RELOCATIONS) count = DL_MAX_RELOCATIONS;
-    if (!count) count = 1;
-    storage = dl_syscall(0x48, count * sizeof(*scratch), 0, 0, 0, 0, 0);
-    if (storage <= 0) return 0;
-    scratch = (DL_RELOC_WRITE *)(uintptr_t)storage;
-    rc = dl_relocate(o, (unsigned char *)o->image, &o, 1, f->writable, f->nwritable,
-                     scratch, count, &used, &dl_reloc_backend);
-    dl_syscall(0x49, (uintptr_t)scratch, 0, 0, 0, 0, 0);
-    return rc == DL_OK && dl_file_seal(f);
+    return open_image(o, path, name, 1);
 }
 
 int dl_file_code(const DL_FILE_IMAGE *f, uintptr_t address)
@@ -202,13 +172,4 @@ int dl_file_code(const DL_FILE_IMAGE *f, uintptr_t address)
 #endif
     return address >= f->object.bias &&
            dl_image_range(&f->plan, address - f->object.bias, 1, DL_PF_X);
-}
-
-int dl_file_open_standalone(DL_FILE_IMAGE *o, const char *path, const char *name)
-{
-    int rc = open_image(o, path, name, 1);
-    if (rc != DL_OK) return rc;
-    if (module_features(&o->object) && relocate(o)) return DL_OK;
-    dl_file_close(o);
-    return DL_UNSUPPORTED;
 }

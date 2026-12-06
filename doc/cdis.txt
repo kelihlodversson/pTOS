@@ -75,14 +75,14 @@ Drivers are freestanding native ELF shared objects with a SysV symbol hash.
 Export the ptos_vdi_driver data object declared by include/libvdi_driver.h.
 The loader checks the ELF machine and flags, manifest version, size, calling
 convention and executable callback addresses. Modules use the explicit
-initialize/teardown hooks. ABI v1 admits no ELF constructors or DT_NEEDED
-dependencies. Initialization returning zero publishes the driver. Capability
+initialize/teardown hooks. LD.SO resolves DT_NEEDED dependencies at open.
+Initialization returning zero publishes the driver. Capability
 queries use the ordinary open outputs and vq_extnd dispatch. Code stays
 resident until explicit removal after the last callback/destructor. Opening
 the same device while it is being initialized or removed returns handle zero
 and may be retried. Other devices remain available during module I/O.
-The loader shares ELF planning, relocation and final page protection with
-LD.SO, and keeps its private address range reserved throughout late loading.
+The driver handle retains the loaded code and dependencies through teardown.
+See doc/elf-shared.txt for the LD.SO runtime-loading ABI.
 
 The packed bitmap driver handles v_opnbm, v_clsbm, vq_extnd, vs_clip,
 solid polylines, solid rectangles, pen selection and writing mode. It can

@@ -1,10 +1,11 @@
 /* Freestanding module loaded from ASSIGN.SYS by a separately linked client. */
 #include "libvdi_driver.h"
 
+extern short vdi_probe_device(void);
 static short active;
 static int32_t initialize(short device)
 {
-    if (active || device != 22) return -1;
+    if (active || device != vdi_probe_device()) return -1;
     active = device;
     return 0;
 }

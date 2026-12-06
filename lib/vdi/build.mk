@@ -1,7 +1,5 @@
-LIBVDI_HEADERS = lib/vdi/raster.h include/fonthdr.h include/vdi_linea.h lib/vdi/include/compiler.h lib/vdi/module.h lib/ldso/file_image.h lib/ldso/dynamic.h lib/ldso/image.h lib/ldso/relocate.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
-LIBVDI_SOURCES = bios/fnt_st_8x16.c bios/fnt_off_8x8.c lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/module.c lib/ldso/file_image.c \
-    lib/ldso/image.c lib/ldso/image_plan.c lib/ldso/dynamic.c lib/ldso/relocate.c \
-    $(LDSO_SYSCALL-y) $(LDSO_BACKEND-y) $(LDSO_IMAGE_ABI-y) $(LDSO_TEST_SUPPORT-y)
+LIBVDI_HEADERS = lib/vdi/raster.h include/fonthdr.h include/vdi_linea.h lib/vdi/include/compiler.h lib/vdi/module.h include/dlfcn.h lib/ldso/runtime.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
+LIBVDI_SOURCES = bios/fnt_st_8x16.c bios/fnt_off_8x8.c lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/module.c $(LDSO_SYSCALL-y) $(LDSO_TEST_SUPPORT-y)
 ifeq ($(ARCH_M68K),y)
 LIBVDI_SOURCES += lib/vdi/linea.c
 endif
@@ -9,11 +7,11 @@ LIBVDI_FLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
     -Ilib/pt-libc/contrib/linea/include -Ilib/gemlib -Ilib/vdi/include -Ilib/pt-libc/include -Iinclude
 
 obj/libvdi/libvdif.so: LIBVDI_ABI = -mfastcall
-obj/libvdi/libvdi.so obj/libvdi/libvdif.so: $(LIBVDI_SOURCES) $(LIBVDI_HEADERS) lib/vdi/exports.map $(AUTOCONF_H)
+obj/libvdi/libvdi.so obj/libvdi/libvdif.so: $(LIBVDI_SOURCES) $(LIBVDI_HEADERS) obj/ldso/ld.so lib/vdi/exports.map $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(LIBVDI_ABI) -nostdlib -shared \
 	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,$(@F),--version-script,lib/vdi/exports.map \
-	  -o $@ $(LIBVDI_SOURCES) -lgcc
+	  -o $@ $(LIBVDI_SOURCES) obj/ldso/ld.so -lgcc
 
 $(PTLIBC_GUEST_DIR)/LIBVDI.SO: obj/libvdi/libvdi.so
 	@mkdir -p $(@D)
@@ -32,7 +30,7 @@ LIBVDI_TEST = obj/libvdi/VDITEST.TOS
 $(LIBVDI_TEST): tests/libvdi/workstation.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
 	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
-	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi $(PTLIBC_LINK) -lgcc
+	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
 obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI
 
 ifeq ($(CONF_WITH_CUIS)$(CONF_WITH_CDIS_SURFACES),yy)
@@ -46,12 +44,17 @@ test-cdis-scene: obj/libvdi/probe.so obj/libvdi/MODTEST.TOS pc-x86_64.efi obj/li
 	python3 tools/test-cdis-scene.py
 endif
 
-obj/libvdi/probe.so: tests/libvdi/driver.c $(LIBVDI_HEADERS) $(AUTOCONF_H)
+obj/libvdi/vdicaps.so: tests/libvdi/caps.c $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -shared \
-	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,probe.so -o $@ $<
+	  -Wl,--hash-style=sysv,-soname,vdicaps.so -o $@ $<
+
+obj/libvdi/probe.so: tests/libvdi/driver.c obj/libvdi/vdicaps.so $(LIBVDI_HEADERS) $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -shared \
+	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,probe.so -o $@ $< obj/libvdi/vdicaps.so
 
 obj/libvdi/MODTEST.TOS: tests/libvdi/module_client.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
 	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
-	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi $(PTLIBC_LINK) -lgcc
+	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc

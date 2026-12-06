@@ -41,6 +41,7 @@ def run(work):
     libraries.mkdir(parents=True)
     for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO"):
         shutil.copy(Path("obj/ldso/runtime/GEMSYS/LIB/X32") / name, libraries)
+    shutil.copy("obj/libvdi/vdicaps.so", libraries / "VDICAPS.SO")
     drivers = libraries / "VDI"
     drivers.mkdir()
     shutil.copy("tests/libvdi/assign.sys", drivers / "ASSIGN.SYS")

@@ -123,7 +123,7 @@ Initial applications should use PIC accesses to data even in ET_EXEC,
 avoiding COPY relocations until copy-relocation semantics are implemented.
 
 GNU-hash-only objects, TLS, symbol versioning, IFUNC, STB_GNU_UNIQUE,
-SHN_COMMON, dlopen/dlsym/dlclose, lazy binding, auditing and Linux libc
+SHN_COMMON, lazy binding, auditing and Linux libc
 compatibility are not in the initial subset.  Future load admission must
 reject unsupported required facilities explicitly.  The current metadata
 reader skips tags it does not interpret; it is not that admission check.
@@ -424,6 +424,36 @@ LD_LIBRARY_PATH or LD_PRELOAD.  RPATH/RUNPATH, $ORIGIN and privileged-launch
 policy need a separate specified extension; unsupported path tags must not
 be silently advertised as honoured.  The main program and interpreter can
 be installed independently of their dependent DSOs.
+
+
+Runtime loading with LD.SO
+--------------------------
+
+Native ELF clients include dlfcn.h and link against the target's
+obj/ldso/ld.so. Its SONAME is ld.so. The interpreter satisfies that dependency
+from the image already mapped for PT_INTERP. Its private symbols remain hidden.
+On m68k the loader calls use the stack ABI for both standard and fastcall
+clients. Calls to symbols returned by dlsym use the loaded library's own ABI.
+
+dlopen(name, RTLD_NOW | RTLD_LOCAL) eagerly binds an image and its DT_NEEDED
+closure. A bare name selects the architecture library directory on the boot
+drive. A fully qualified path can select a subdirectory there. Components
+follow the 8.3 profile below. DT_NEEDED uses bare names. Newly loaded DSOs may
+import startup symbols and symbols from their own dependency closure. They
+must use explicit initialization and teardown at this stage. Loading a new
+object with ELF lifecycle hooks fails before publication. Startup libraries
+with constructors remain available with their initialized state.
+
+dlsym(handle, name) searches the retained root and then its dependencies in
+breadth-first order. dlopen(NULL, RTLD_NOW) gives access to the permanent
+startup scope. An open or lookup failure returns NULL. dlclose returns zero
+on success and -1 for an invalid handle. An address obtained with dlsym
+is usable while its handle is retained. Repeated opens share a mapping.
+The last close releases each late mapping whose other users have also closed.
+
+For driver manifests, ptos_dlvalidate checks exported ELF symbol type, size
+and placement in the root image. It can also check an unnamed executable
+callback address supplied in a manifest.
 
 
 Initial runtime filesystem profile

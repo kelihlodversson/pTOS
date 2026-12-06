@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "runtime.h"
-#include "file_image.h"
+#include "namespace.h"
 #include "libdir.h"           /* DL_LIBDIR: the directory of the architecture (lib/ldso/arch/) */
 
 #define MAX_HOOKS 4096U
@@ -21,12 +21,35 @@ typedef struct {
 
 static OBJECT objects[DL_MAX_OBJECTS], self;
 static DL_GRAPH graph;
-static DL_RELOC_WRITE work[DL_MAX_RELOCATIONS];
 static uint32_t used_objects, argc, bootdrive, initialized, finalized;
 static const uint32_t *argv, *envp;
 static const char *error_name;
 static char error_buffer[64];
 extern const uint64_t dl_self_pointer64;
+
+const DL_GRAPH *dl_startup_scope(void) { return &graph; }
+DL_FILE_IMAGE *dl_interpreter(void) { return &self.file; }
+int dl_boot_drive(void) { return bootdrive; }
+
+/* LD.SO itself can be in the scope. Keep the relocation plan outside all
+ * ELF images, including the interpreter's own data and BSS. */
+int dl_bind_file(DL_FILE_IMAGE *f, const DL_OBJECT *const *scope, unsigned count)
+{
+    const DL_OBJECT *o = &f->object;
+    uint32_t planned, capacity = o->relasz / 12 + o->relsz / 8 + o->pltrelsz / 8;
+    DL_RELOC_WRITE *scratch = 0;
+    int rc;
+    if (capacity > DL_MAX_RELOCATIONS) capacity = DL_MAX_RELOCATIONS;
+    if (capacity) {
+        int64_t storage = dl_syscall(0x48, capacity * sizeof(*scratch), 0, 0, 0, 0, 0);
+        if (storage <= 0) return 0;
+        scratch = (DL_RELOC_WRITE *)(uintptr_t)storage;
+    }
+    rc = dl_relocate(o, (unsigned char *)o->image, scope, count, f->writable, f->nwritable,
+                     scratch, capacity, &planned, &dl_reloc_backend);
+    if (scratch) dl_syscall(0x49, (uintptr_t)scratch, 0, 0, 0, 0, 0);
+    return rc == DL_OK;
+}
 
 static uint32_t word(const unsigned char *p)
 {
@@ -128,6 +151,12 @@ static int acquire(void *context, const char *name, DL_MAPPING *mapping)
     for (i = 0; i < sizeof(error_buffer) - 1 && name[i]; i++) error_buffer[i] = name[i];
     error_buffer[i] = 0;
     error_name = error_buffer;
+    if (equal(name, "ld.so")) {
+        mapping->object = self.file.object;
+        mapping->identity = 0; /* reserved for the interpreter mapped by the kernel */
+        mapping->cookie = &self;
+        return DL_OK;
+    }
     if (!identity || used_objects == DL_MAX_OBJECTS) return DL_UNSUPPORTED;
     for (i = 1; i < used_objects; i++)
         if (objects[i].identity == identity && !equal(objects[i].canonical, canon))
@@ -148,7 +177,7 @@ static void release(void *context, const DL_MAPPING *mapping)
 {
     OBJECT *o = mapping->cookie;
     (void)context;
-    dl_file_close(&o->file);
+    if (o != &self) dl_file_close(&o->file);
 }
 static const DL_GRAPH_OPS operations = { acquire, release };
 
@@ -225,7 +254,7 @@ void dl_runtime_fini(void)
 uint32_t dl_runtime(const uint32_t *stack)
 {
     const uint32_t *aux, *v;
-    uint32_t i, phdr = 0, phnum = 0, entry = 0, base = 0, bias = UINT32_MAX, written;
+    uint32_t i, phdr = 0, phnum = 0, entry = 0, base = 0, bias = UINT32_MAX;
     const unsigned char *header;
     DL_MAPPING root;
     DL_LAUNCH *launch = 0;
@@ -264,13 +293,13 @@ uint32_t dl_runtime(const uint32_t *stack)
     if (dl_graph_open(&graph, &root, &operations, 0)) return fail();
     for (i = 0; i < graph.count; i++) {
         OBJECT *o = graph.nodes[i].mapping.cookie;
+        if (o == &self) continue;
         error_name = i ? dl_string(&o->file.object, o->file.object.soname) : "main executable";
-        if (dl_relocate(&o->file.object, (unsigned char *)o->file.object.image, graph.scope, graph.count,
-                        o->file.writable, o->file.nwritable, work, DL_MAX_RELOCATIONS, &written,
-                        &dl_reloc_backend)) goto error;
+        if (!dl_bind_file(&o->file, graph.scope, graph.count)) goto error;
     }
     for (i = 0; i < graph.count; i++) {
         OBJECT *o = graph.nodes[i].mapping.cookie;
+        if (o == &self) continue;
         error_name = i ? dl_string(&o->file.object, o->file.object.soname) : "main executable";
         if (!hooks(o, i == 0) || !dl_file_seal(&o->file)) goto error;
     }

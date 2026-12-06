@@ -1710,7 +1710,7 @@ $(ORTHOTOS_SOURCE)/CMakeLists.txt:
 $(ORTHOTOS_BINDIR): | obj
 	@mkdir -p $@
 
-$(ORTHOTOS_IMAGE): lib/gemlib/mt_gem.h $(ORTHOTOS_LIBC) $(ORTHOTOS_CRT) FORCE $(ORTHOTOS_SOURCE)/CMakeLists.txt | $(ORTHOTOS_BINDIR)
+$(ORTHOTOS_IMAGE): obj/ldso/ld.so lib/gemlib/mt_gem.h $(ORTHOTOS_LIBC) $(ORTHOTOS_CRT) FORCE $(ORTHOTOS_SOURCE)/CMakeLists.txt | $(ORTHOTOS_BINDIR)
 	cmake -S $(ORTHOTOS_SOURCE) -B obj/orthotos-build \
 	  -DCMAKE_TOOLCHAIN_FILE=$(abspath $(ORTHOTOS_SOURCE)/cmake/ptos-m68k.cmake) \
 	  -DPTOS_KERNEL_DIR=$(CURDIR) -DPTOS_LIBC_BUILD_DIR=$(LIBCMINI_BUILDDIR) \

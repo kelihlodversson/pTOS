@@ -1,7 +1,8 @@
 /* Device assignment and native ELF driver lifetime.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "module.h"
-#include "file_image.h"
+#include "dlfcn.h"
+#include "runtime.h"
 #include "libdir.h"
 #include <mint/osbind.h>
 
@@ -14,7 +15,7 @@
 #define NAME_BYTES 12
 
 struct vdi_module {
-    DL_FILE_IMAGE file;
+    void *handle;
     const VDI_MODULE *manifest;
 };
 
@@ -94,23 +95,22 @@ static int configured_name(char path[], short device, char name[NAME_BYTES])
     return Fclose(fd) == 0 && found;
 }
 
-static const VDI_MODULE *find_manifest(DL_FILE_IMAGE *f)
+static int module_code(void *handle, const void *address)
 {
-    const VDI_MODULE *m;
-    DL_SYMBOL symbol;
-    uint32_t address;
-    if (dl_find_symbol(&f->object, "ptos_vdi_driver", &symbol, &address) != DL_OK ||
-        (symbol.info & 15) != 1 || symbol.size < sizeof(*m) ||
-        address % __alignof__(VDI_MODULE) || address < f->object.bias ||
-        !dl_image_range(&f->plan, address - f->object.bias, sizeof(*m), DL_PF_R))
-        return 0;
-    m = (const VDI_MODULE *)(uintptr_t)address;
+    return ptos_dlvalidate(handle, 0, address, 1, PTOS_DL_FUNCTION);
+}
+
+static const VDI_MODULE *find_manifest(void *handle)
+{
+    const VDI_MODULE *m = dlsym(handle, "ptos_vdi_driver");
+    if ((uintptr_t)m % __alignof__(VDI_MODULE) ||
+        !ptos_dlvalidate(handle, "ptos_vdi_driver", m, sizeof(*m), PTOS_DL_OBJECT)) return 0;
     if (m->call_abi != VDI_CALL_ABI || m->driver.version != VDI_DRIVER_ABI ||
         m->driver.bytes != sizeof(m->driver) ||
-        !dl_file_code(f, (uintptr_t)m->driver.open) || !dl_file_code(f, (uintptr_t)m->driver.dispatch) ||
-        !dl_file_code(f, (uintptr_t)m->driver.close) ||
-        (m->initialize && !dl_file_code(f, (uintptr_t)m->initialize)) ||
-        (m->teardown && !dl_file_code(f, (uintptr_t)m->teardown))) return 0;
+        !module_code(handle, (const void *)m->driver.open) || !module_code(handle, (const void *)m->driver.dispatch) ||
+        !module_code(handle, (const void *)m->driver.close) ||
+        (m->initialize && !module_code(handle, (const void *)m->initialize)) ||
+        (m->teardown && !module_code(handle, (const void *)m->teardown))) return 0;
     return m;
 }
 
@@ -127,13 +127,14 @@ struct vdi_module *vdi_module_open(short number, const VDI_DRIVER **driver)
     }
     m = allocate(sizeof(*m));
     if (!m) return 0;
-    if (dl_file_open_standalone(&m->file, path, name) == DL_OK) {
-        m->manifest = find_manifest(&m->file);
+    m->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (m->handle) {
+        m->manifest = find_manifest(m->handle);
         if (m->manifest && (!m->manifest->initialize || !m->manifest->initialize(number))) {
             *driver = &m->manifest->driver;
             return m;
         }
-        dl_file_close(&m->file);
+        dlclose(m->handle);
     }
     Mfree(m);
     return 0;
@@ -142,6 +143,6 @@ struct vdi_module *vdi_module_open(short number, const VDI_DRIVER **driver)
 void vdi_module_close(struct vdi_module *m, short number)
 {
     if (m->manifest->teardown) m->manifest->teardown(number);
-    dl_file_close(&m->file);
+    dlclose(m->handle);
     Mfree(m);
 }
