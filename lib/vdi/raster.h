@@ -19,6 +19,7 @@ struct font_head;
 struct screen {
     VDI_SURFACE target;
     VDI_SURFACE *surface;
+    VDI_RENDER_CONTEXT *context;
     short limit[4];
     struct vdi_palette *palette;
     const struct font_head *font;
@@ -36,8 +37,10 @@ int vdi_target_map(VDI_SURFACE *target, int fd, int16_t x, int16_t y,
                    unsigned long max_stride);
 void vdi_target_unmap(const VDI_SURFACE *target);
 void vdi_surface_retain(VDI_SURFACE *surface);
+void vdi_context_retain(VDI_RENDER_CONTEXT *context);
+VDI_SURFACE *vdi_context_snapshot(VDI_RENDER_CONTEXT *context, VDI_SURFACE *view, int16_t clip[4]);
 void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
-                      const int16_t clip[4]);
+                      const int16_t clip[4], VDI_RENDER_CONTEXT *context);
 int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
                     const int16_t clip[4]);
 int vdi_screen_call(void *state, VDIPB *pb);

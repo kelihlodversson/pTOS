@@ -1,6 +1,9 @@
 /* Native VDI drawing for the scanout regression. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libvdi_surface.h"
 
+static VDI_RENDER_CONTEXT *context;
+static short workstation;
+
 static short pixel(VDIPB *pb, short x, short y)
 {
     short points[2] = {x, y};
@@ -20,43 +23,45 @@ int paint_surface(int fd, short x, short y, short width, short height, uint32_t 
     VDIPB pb = { control, intin, ptsin, intout, ptsout };
     short bounds[4] = {x, y, x + width - 1, y + height - 1};
     VDI_SURFACE *target;
-    short physical, virtual;
-    int ok = 0;
+    int32_t scope;
+    int ok;
 
-    if (vdi_surface_map(fd, x, y, &target)) return 0;
-    control[0] = 1;
-    control[3] = 11;
-    vdi_open_surface(&pb, target, bounds);
-    vdi_surface_unmap(target);
-    physical = control[6];
-    if (!physical) return 0;
-    control[0] = 100;
-    vdi(&pb);
-    virtual = control[6];
-    control[0] = 2;
-    control[6] = physical;
-    vdi(&pb);
-    if (virtual) {
-        /* Disabling clipping restores the immutable target bounds. The
-         * virtual handle retains its mapping after the physical close. */
-        control[6] = virtual;
-        control[0] = 129; control[3] = 1;
-        intin[0] = 0;
+    if (!workstation) {
+        short physical;
+        context = vdi_context_create();
+        if (!context) return 0;
+        control[0] = 1; control[3] = 11;
+        vdi_open_context(&pb, context);
+        physical = control[6];
+        if (!physical) return 0;
+        control[0] = 100;
         vdi(&pb);
-        control[0] = 14; control[3] = 4;
-        intin[0] = 1;
-        intin[1] = (((color >> 16) & 255) * 1000 + 127) / 255;
-        intin[2] = (((color >>  8) & 255) * 1000 + 127) / 255;
-        intin[3] = ((color & 255) * 1000 + 127) / 255;
+        workstation = control[6];
+        control[0] = 2; control[6] = physical;
         vdi(&pb);
-        control[0] = 114; control[1] = 2; control[3] = 0;
-        ptsin[0] = x; ptsin[1] = y;
-        ptsin[2] = x + width - 1; ptsin[3] = y + height - 1;
-        vdi(&pb);
-        ok = pixel(&pb, x + width - 1, y + height - 1) == 1 &&
-             pixel(&pb, x + width, y + height - 1) == -1;
-        control[0] = 101;
-        vdi(&pb);
+        if (!workstation) return 0;
     }
-    return ok;
+    if (vdi_surface_map(fd, 0, 0, &target)) return 0;
+    scope = vdi_context_begin(context, target, x, y, bounds);
+    vdi_surface_unmap(target);
+    if (scope < 0) return 0;
+
+    /* A single workstation follows each independent surface scope. */
+    control[6] = workstation;
+    control[0] = 129; control[3] = 1;
+    intin[0] = 0;
+    vdi(&pb);
+    control[0] = 14; control[3] = 4;
+    intin[0] = 1;
+    intin[1] = (((color >> 16) & 255) * 1000 + 127) / 255;
+    intin[2] = (((color >>  8) & 255) * 1000 + 127) / 255;
+    intin[3] = ((color & 255) * 1000 + 127) / 255;
+    vdi(&pb);
+    control[0] = 114; control[1] = 2; control[3] = 0;
+    ptsin[0] = x; ptsin[1] = y;
+    ptsin[2] = x + width - 1; ptsin[3] = y + height - 1;
+    vdi(&pb);
+    ok = pixel(&pb, x + width - 1, y + height - 1) == 1 &&
+         pixel(&pb, x + width, y + height - 1) == -1;
+    return !vdi_context_end(context, scope) && ok;
 }

@@ -7,6 +7,7 @@
 #include <mt_gem.h>
 
 typedef struct vdi_surface VDI_SURFACE;
+typedef struct vdi_render_context VDI_RENDER_CONTEXT;
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,6 +23,20 @@ void vdi_surface_unmap(VDI_SURFACE *surface);
  * The workstation and its virtual children retain their own mapping
  * references until closed. Their reported size is the logical display. */
 void vdi_open_surface(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4]);
+
+/* A redraw owner creates a context and opens a screen workstation on it.
+ * Virtual children keep the same context. Each independent redraw owner
+ * uses a separate context. Draws borrow the current scope for one call. */
+VDI_RENDER_CONTEXT *vdi_context_create(void);
+void vdi_context_release(VDI_RENDER_CONTEXT *context);
+void vdi_open_context(VDIPB *pb, VDI_RENDER_CONTEXT *context);
+
+/* Select a surface at the given screen position for a nested update. The
+ * optional inclusive clip is copied. A positive token must be used to end
+ * the matching scope. The scope retains the mapping until it is ended. */
+int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
+                          int16_t x, int16_t y, const int16_t clip[4]);
+int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token);
 
 /* Ordinary VDI dispatch under an unambiguous ELF symbol. Callers wrapping
  * a legacy vdi symbol can use this entry during their migration. */

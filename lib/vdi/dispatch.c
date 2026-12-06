@@ -156,7 +156,8 @@ static void release(struct station *w)
     unlock();
 }
 
-static int open_station(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4])
+static int open_station(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4],
+                        VDI_RENDER_CONTEXT *context)
 {
     short *control = pb->control;
     short parent_handle = control[6];
@@ -168,7 +169,7 @@ static int open_station(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4])
     control[6] = 0;
     lock();
     if (control[0] == 1) {
-        if (control[3] && pb->intin && (!surface || pb->intin[0] == 1))
+        if (control[3] && pb->intin && ((!surface && !context) || pb->intin[0] == 1))
             device = open_device(pb->intin[0]);
     } else {
         parent = find_station(parent_handle);
@@ -187,8 +188,8 @@ static int open_station(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4])
     if (parent) parent->refs++;
     unlock();
     control[6] = parent_handle;
-    if (surface)
-        instance = vdi_screen_open(0, pb, surface, clip);
+    if (surface || context)
+        instance = vdi_screen_open(0, pb, surface, clip, context);
     else
         instance = device->driver->open(parent ? parent->instance : 0, pb);
     if (parent) release(parent);
@@ -210,7 +211,19 @@ void vdi_open_surface(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4])
     control = pb->control;
     control[2] = control[4] = 0;
     if (surface && control[0] == 1)
-        open_station(pb, surface, clip);
+        open_station(pb, surface, clip, 0);
+    else
+        control[6] = 0;
+}
+
+void vdi_open_context(VDIPB *pb, VDI_RENDER_CONTEXT *context)
+{
+    short *control;
+    if (!pb || !pb->control) return;
+    control = pb->control;
+    control[2] = control[4] = 0;
+    if (context && control[0] == 1)
+        open_station(pb, 0, 0, context);
     else
         control[6] = 0;
 }
@@ -224,7 +237,7 @@ int32_t vdi_call(VDIPB *pb)
     control = pb->control;
     control[2] = control[4] = 0;
     if (control[0] == 1 || control[0] == 100)
-        return open_station(pb, 0, 0);
+        return open_station(pb, 0, 0, 0);
     lock();
     w = find_station(control[6]);
     if (!w) {

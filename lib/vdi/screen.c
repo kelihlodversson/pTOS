@@ -165,7 +165,7 @@ static short in_range(short value, int min, int max, short fallback)
 }
 
 void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
-                      const int16_t clip[4])
+                      const int16_t clip[4], VDI_RENDER_CONTEXT *context)
 {
     struct screen *w, *p = parent;
     VDI_DISPLAY_METRICS display;
@@ -182,6 +182,7 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
         w->height = p->height;
         surface = p->surface;
         clip = p->limit;
+        context = p->context;
     } else {
         if (p || pb->control[5] || vdi_display_metrics(&display)) goto fail;
         w->width = display.width;
@@ -215,6 +216,10 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
         if (clip) intersect_clip(w->clip, clip);
         __builtin_memcpy(w->limit, w->clip, sizeof(w->limit));
     }
+    if (context) {
+        vdi_context_retain(context);
+        w->context = context;
+    }
     capabilities(w, pb, 0);
     return w;
 fail:
@@ -224,7 +229,7 @@ fail:
 
 static void *screen_open(void *parent, VDIPB *pb)
 {
-    return vdi_screen_open(parent, pb, 0, 0);
+    return vdi_screen_open(parent, pb, 0, 0, 0);
 }
 
 static void screen_close(void *state)
@@ -233,6 +238,7 @@ static void screen_close(void *state)
     vdi_bitmap_font_close(w);
     if (w->owned) Mfree(w->target.pixels);
     vdi_surface_unmap(w->surface);
+    vdi_context_release(w->context);
     Mfree(w);
 }
 
@@ -440,18 +446,22 @@ static int draw(struct screen *w, VDIPB *pb)
     case 3: { /* v_clrwk */
         short bounds[4] = {0, 0, w->width - 1, w->height - 1};
         struct screen clear = *w;
+        if (!w->target.pixels) return EACCDN;
         clear.mode = 1;
         vdi_raster_rect(&clear, bounds, 0, 0, 0);
         break;
     }
     case 6: /* v_pline */
-        if (w->target.pixels && p) return polyline(w, p, c[1]);
+        if (!w->target.pixels) return EACCDN;
+        if (p) return polyline(w, p, c[1]);
         break;
     case 7: /* v_pmarker */
-        if (w->target.pixels && p) markers(w, p, c[1]);
+        if (!w->target.pixels) return EACCDN;
+        if (p) markers(w, p, c[1]);
         break;
     case 8: /* v_gtext, default left/baseline alignment */
-        if (w->target.pixels && c[1] == 1 && p && in) vdi_bitmap_text(w, p[0], p[1], in, c[3]);
+        if (!w->target.pixels) return EACCDN;
+        if (c[1] == 1 && p && in) vdi_bitmap_text(w, p[0], p[1], in, c[3]);
         break;
     case 105: /* v_get_pixel */
         if (!p || c[1] != 1 || !pb->intout) return EINVAL;
@@ -469,6 +479,7 @@ static int draw(struct screen *w, VDIPB *pb)
         uint16_t mask;
         const uint16_t *pattern = vdi_fill_pattern(w->fill_style, w->fill_index - 1,
                                                    w->fill_pattern, &mask);
+        if (!w->target.pixels) return EACCDN;
         if (!p) return EINVAL;
         if (c[0] == 9) {
             vdi_raster_polygon(w, p, c[1], pattern, mask);
@@ -652,14 +663,28 @@ static int attributes(struct screen *w, VDIPB *pb)
     return E_OK;
 }
 
+static int draw_target(const struct screen *w, VDIPB *pb, const VDI_SURFACE *target,
+                        const int16_t clip[4])
+{
+    struct screen drawing = *w;
+    drawing.target = *target;
+    clip_surface(drawing.clip, target);
+    if (clip) intersect_clip(drawing.clip, clip);
+    return draw(&drawing, pb);
+}
+
 int vdi_screen_call(void *state, VDIPB *pb)
 {
     struct screen *w = state;
+    VDI_SURFACE view, *surface = 0;
+    int16_t clip[4];
     int result;
+    if (w->context) surface = vdi_context_snapshot(w->context, &view, clip);
     while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
-    result = draw(w, pb);
+    result = surface ? draw_target(w, pb, &view, clip) : draw(w, pb);
     if (result == VDI_STATE_OPERATION) result = attributes(w, pb);
     __atomic_clear(&w->locked, __ATOMIC_RELEASE);
+    vdi_surface_unmap(surface);
     return result;
 }
 
@@ -669,20 +694,13 @@ int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
                     const int16_t clip[4])
 {
     struct screen *w = state;
-    struct screen drawing;
     int result;
     while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
     if (w->target.pixels) {
         __atomic_clear(&w->locked, __ATOMIC_RELEASE);
         return EINVFN;
     }
-    /* Clip and target belong to this draw. Attributes belong to the station. */
-    drawing = *w;
-    drawing.target = *target;
-    clip_surface(drawing.clip, target);
-    if (clip) intersect_clip(drawing.clip, clip);
-    /* drawing still points to the workstation's mutable palette. */
-    result = draw(&drawing, pb);
+    result = draw_target(w, pb, target, clip);
     __atomic_clear(&w->locked, __ATOMIC_RELEASE);
     return result == VDI_STATE_OPERATION ? EINVFN : result;
 }

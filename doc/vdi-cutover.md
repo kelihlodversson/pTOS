@@ -109,8 +109,12 @@ ordinary `vdi()` dispatch. Each handle keeps logical display dimensions.
 Its redraw clip can narrow access to the mapped target and remains in
 force when a client disables ordinary VDI clipping. The virtual
 workstation can outlive both the original mapping reference and the
-physical workstation. AES still needs to select these workstations from
-its redraw and update scopes.
+physical workstation. `vdi_open_context()` lets the redraw owner keep
+one workstation across successive surface selections. A selection keeps
+its mapping, logical origin and clip until its matching scope ends. A
+nested selection restores the preceding one on exit. The native CDIS
+scene test draws into overlapping placements via one scoped workstation.
+AES still needs to select these targets from its redraw and update scopes.
 
 The old x32 client and libvdi now share the caller-local MFDB raster
 engine. Native libvdi handles opaque copies, planar transforms, monochrome

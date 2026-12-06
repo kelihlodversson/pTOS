@@ -249,6 +249,62 @@ static int shapes_and_lines(VDIPB *pb, short *in, short *pts)
     return 0;
 }
 
+static int scoped_redraw(void)
+{
+    CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 4, 4, 16};
+    short c[15] = {1, 0, 0, 11}, in[11] = {1,1,1,1,1,1,1,1,1,2,2};
+    short out[45], sizes[12], points[4] = {19, 20, 25, 27};
+    VDIPB pb = {c, in, points, out, sizes};
+    VDI_RENDER_CONTEXT *context = vdi_context_create();
+    VDI_SURFACE *first, *second;
+    const unsigned char *a, *b;
+    int32_t outer, inner;
+    short parent, child;
+    long fa = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    long fb = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    long ra, rb;
+    short clip[4] = {21, 22, 21, 22};
+
+    VDI_CHECK(fa >= 0 && fb >= 0 && context);
+    VDI_CHECK(!vdi_surface_map(fa, 0, 0, &first) && !vdi_surface_map(fb, 0, 0, &second));
+    ra = sys6(GEMDOS_MMAP, 0, 64, PROT_READ, MAP_SHARED, fa, 0);
+    rb = sys6(GEMDOS_MMAP, 0, 64, PROT_READ, MAP_SHARED, fb, 0);
+    VDI_CHECK(ra > 0 && rb > 0 && !Fclose(fa) && !Fclose(fb));
+    a = (const unsigned char *)ra;
+    b = (const unsigned char *)rb;
+
+    vdi_open_context(&pb, context);
+    parent = c[6];
+    c[0] = 100; vdi(&pb);
+    child = c[6];
+    VDI_CHECK(parent && child && parent != child);
+    c[0] = 2; c[6] = parent; vdi(&pb);
+    c[0] = 114; c[6] = child; c[1] = 2; c[3] = 0;
+    VDI_CHECK(vdi_call(&pb) == EACCDN);
+
+    outer = vdi_context_begin(context, first, 20, 21, clip);
+    VDI_CHECK(outer > 0);
+    vdi_surface_unmap(first);
+    vdi(&pb);
+    VDI_CHECK(a[22] == 255 && !a[2] && !a[26] && !b[22]);
+    inner = vdi_context_begin(context, second, 21, 22, clip);
+    VDI_CHECK(inner > outer && vdi_context_end(context, outer) == EINVAL);
+    vdi_surface_unmap(second);
+    clip[0] = 44; /* Scope keeps the original rectangle by value. */
+    c[0] = 25; c[3] = 1; in[0] = 3; vdi(&pb);
+    c[0] = 114; c[3] = 0; vdi(&pb);
+    VDI_CHECK(b[1] == 255 && !b[5] && a[22] == 255 && !a[21]);
+    VDI_CHECK(!vdi_context_end(context, inner));
+    vdi(&pb);
+    VDI_CHECK(a[21] == 255 && !a[22] && !a[25] && b[1] == 255);
+    VDI_CHECK(!vdi_context_end(context, outer) && vdi_call(&pb) == EACCDN);
+    vdi_context_release(context);
+    c[0] = 101; vdi(&pb);
+    VDI_CHECK(!sys6(GEMDOS_MUNMAP, ra, 64, 0, 0, 0, 0));
+    VDI_CHECK(!sys6(GEMDOS_MUNMAP, rb, 64, 0, 0, 0, 0));
+    return 0;
+}
+
 static int bitmap_rotations(VDIPB *pb, short *in, short *pts,
                             const unsigned char *pixels, unsigned long stride)
 {
@@ -497,6 +553,7 @@ int main(void)
     VDI_CHECK(!linea_polygon());
 #endif
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
+    VDI_CHECK(!scoped_redraw());
     VDI_CHECK(!shapes_and_lines(&pb, in, pts));
     VDI_CHECK(!bitmap_charmap(&pb, in, pts));
     VDI_CHECK(!scalable_font(&pb, in, pts));
