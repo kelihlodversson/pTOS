@@ -153,6 +153,8 @@ static int draw(struct screen *w, VDIPB *pb)
     case 8: /* v_gtext, default left/baseline alignment */
         if (w->target.pixels && c[1] == 1 && p && in) text(w, p[0], p[1], in, c[3]);
         break;
+    case 109: case 110: case 121:
+        return vdi_raster_blit(w, pb);
     case 11: /* GDP bar */
         if (c[5] != 1) return EINVFN;
         /* fall through */

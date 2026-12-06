@@ -79,6 +79,14 @@ lifetime after the surface descriptors close. This validates explicit
 target selection at library level. AES redraw scope integration is
 pending.
 
+The old x32 client and libvdi now share the caller-local MFDB raster
+engine. Native libvdi handles opaque copies, planar transforms, monochrome
+transparent copies into packed truecolor or monochrome, and screen-form
+copies on a mapped target. Native tests verify clipped blits and readback
+with a nonzero origin and padded rows. Screen MFDBs resolve only to the
+supplied target. The legacy x32 client keeps its existing packed layout
+and input validation during the transition.
+
 ## Verification
 
 Run the workstation and module fixtures, `make test-cdis-scene`, CUIS and

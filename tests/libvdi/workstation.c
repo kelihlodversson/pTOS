@@ -27,6 +27,13 @@ static const VDI_DRIVER driver = {
     VDI_DRIVER_ABI, sizeof(driver), open_driver, draw_driver, close_driver
 };
 
+static void raster_forms(short *control, MFDB *source, MFDB *destination)
+{
+    __builtin_memcpy(control + 7, &source, sizeof(source));
+    __builtin_memcpy(control + 7 + sizeof(source) / sizeof(*control),
+                     &destination, sizeof(destination));
+}
+
 static int mapped_surfaces(VDIPB *pb, short *in, short *p)
 {
     CDIS_LAYOUT layout = { CDIS_XRGB8888_LE, 3, 2, 20 };
@@ -34,6 +41,11 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     volatile unsigned char *a, *b;
     unsigned long bytes = layout.height * layout.stride;
     int16_t clip[4] = { 11, 12, 12, 13 };
+    MFDB screen = {0};
+    uint16_t src_data[2] = { 0xa000, 0x4000 };
+    MFDB mono = { src_data, 3, 2, 1, 0, 1, 0, 0, 0 };
+    unsigned char readback[128] = {0};
+    MFDB image = { readback, 3, 2, 1, 0, 32, 0, 0, 0 };
     short *c = pb->control;
     long fa = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
     long fb = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
@@ -57,6 +69,22 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     vdi_surface_unmap(first);
     VDI_CHECK(!vdi_draw_surface(pb, second, clip));
     VDI_CHECK(b[2] == 255 && b[6] == 255 && b[10] == 0 && a[2] == 0);
+    c[0] = 121; c[1] = 4; c[3] = 3;
+    in[0] = 2; in[1] = 4; in[2] = 0;
+    p[0] = 0; p[1] = 0; p[2] = 2; p[3] = 1;
+    p[4] = 11; p[5] = 12; p[6] = 13; p[7] = 13;
+    raster_forms(c, &mono, &screen);
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(b[0] == 255 && !b[2] && b[6] == 255 && !b[8]);
+    VDI_CHECK(b[22] == 255 && b[24] == 255 && !b[26]);
+
+    c[0] = 109; c[3] = 1; in[0] = 3;
+    p[0] = 10; p[1] = 12; p[2] = 12; p[3] = 13;
+    p[4] = 0; p[5] = 0; p[6] = 2; p[7] = 1;
+    raster_forms(c, &screen, &image);
+    VDI_CHECK(!vdi_draw_surface(pb, second, 0));
+    VDI_CHECK(!readback[0] && readback[4] == 255 && readback[10] == 255);
+    VDI_CHECK(readback[70] == 255 && readback[72] == 255);
     vdi_surface_unmap(second);
 
     VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_a, bytes, 0, 0, 0, 0));
@@ -66,7 +94,7 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
 
 int main(void)
 {
-    short c[15] = {0}, in[20] = {0}, pts[6] = {0}, out[45], points[12];
+    short c[15] = {0}, in[20] = {0}, pts[8] = {0}, out[45], points[12];
     VDIPB pb = { c, in, pts, out, points };
     CDIS_DISPLAY display;
     MFDB form = {0};

@@ -5,6 +5,7 @@
  * This file is distributed under the GPL, version 2 or any later version.
  */
 #include "vdi_service.h"
+#include "vdi_bitmap.h"
 #include "gemerror.h"
 
 static UWORD packed_bytes(const VDI_USER_FDB *form)
@@ -78,85 +79,37 @@ LONG vdi_user_raster_shape(VDI_SERVICE_RASTER_REQUEST *r,
     return E_OK;
 }
 
-static ULONG word_index(const VDI_USER_FDB *form, ULONG xword, ULONG y, ULONG plane)
+static struct vdi_bitmap bitmap(const VDI_USER_FDB *form, UBYTE *data)
 {
-    ULONG at = y * (UWORD)form->fd_wdwidth + xword;
+    UWORD bytes = packed_bytes(form);
+    struct vdi_bitmap result = { data, 0, form->fd_h, form->fd_nplanes, VDI_PLANAR_DEVICE };
 
-    return form->fd_stand ? plane * (UWORD)form->fd_h * (UWORD)form->fd_wdwidth + at :
-                            at * (UWORD)form->fd_nplanes + plane;
-}
-
-static ULONG pixel(const VDI_USER_FDB *form, const UBYTE *data, ULONG x, ULONG y)
-{
-    UWORD bpp = packed_bytes(form);
-    ULONG at, value = 0, plane;
-
-    if (bpp) {
-        at = (y * (UWORD)form->fd_w + x) * bpp;
-        for (plane = 0; plane < bpp; plane++)
-            value |= (ULONG)data[at + plane] << (plane * 8);
+    if (bytes) {
+        result.format = VDI_PACKED_LE;
+        result.stride = (ULONG)form->fd_w * bytes;
+    } else if (form->fd_stand) {
+        result.format = VDI_PLANAR_STANDARD;
+        result.stride = (ULONG)form->fd_wdwidth * 2;
     } else {
-        for (plane = 0; plane < (UWORD)form->fd_nplanes; plane++)
-            if (((const UWORD *)data)[word_index(form, x / 16, y, plane)] & (0x8000U >> (x & 15)))
-                value |= 1UL << plane;
+        result.stride = (ULONG)form->fd_wdwidth * 2 * form->fd_nplanes;
     }
-    return value;
-}
-
-static void put_pixel(const VDI_USER_FDB *form, UBYTE *data, ULONG x, ULONG y, ULONG value)
-{
-    UWORD bpp = packed_bytes(form), bit;
-    ULONG at, plane;
-
-    if (bpp) {
-        at = (y * (UWORD)form->fd_w + x) * bpp;
-        for (plane = 0; plane < bpp; plane++)
-            data[at + plane] = value >> (plane * 8);
-    } else {
-        bit = 0x8000U >> (x & 15);
-        for (plane = 0; plane < (UWORD)form->fd_nplanes; plane++) {
-            at = word_index(form, x / 16, y, plane);
-            if (value & (1UL << plane))
-                ((UWORD *)data)[at] |= bit;
-            else
-                ((UWORD *)data)[at] &= ~bit;
-        }
-    }
+    return result;
 }
 
 void vdi_user_raster_execute(const VDI_SERVICE_RASTER_REQUEST *r,
                              const UBYTE *source, UBYTE *destination)
 {
-    ULONG x, y, plane, s, d, value, mask;
+    struct vdi_bitmap src = bitmap(&r->source, (UBYTE *)source);
+    struct vdi_bitmap dst = bitmap(&r->destination, destination);
 
     if (r->operation == 110) {
-        for (plane = 0; plane < (UWORD)r->source.fd_nplanes; plane++)
-            for (y = 0; y < (UWORD)r->source.fd_h; y++)
-                for (x = 0; x < (UWORD)r->source.fd_wdwidth; x++)
-                    ((UWORD *)destination)[word_index(&r->destination, x, y, plane)] =
-                        ((const UWORD *)source)[word_index(&r->source, x, y, plane)];
-        return;
-    }
-    mask = r->destination.fd_nplanes == 32 ? 0xffffffffUL : (1UL << r->destination.fd_nplanes) - 1;
-    for (y = 0; y <= (ULONG)(r->xy[3] - r->xy[1]); y++) {
-        for (x = 0; x <= (ULONG)(r->xy[2] - r->xy[0]); x++) {
-            s = pixel(&r->source, source, r->xy[0] + x, r->xy[1] + y);
-            d = pixel(&r->destination, destination, r->xy[4] + x, r->xy[5] + y);
-            if (r->operation == 109) {
-                value = ((r->mode & 1) ? s & d : 0) |
-                        ((r->mode & 2) ? s & ~d : 0) |
-                        ((r->mode & 4) ? ~s & d : 0) |
-                        ((r->mode & 8) ? ~s & ~d : 0);
-            } else {
-                value = d;
-                switch (r->mode) {
-                case 1: value = s ? r->foreground : r->background; break;
-                case 2: if (s) value = r->foreground; break;
-                case 3: if (s) value = d ^ mask; break;
-                case 4: if (!s) value = r->background; break;
-                }
-            }
-            put_pixel(&r->destination, destination, r->xy[4] + x, r->xy[5] + y, value & mask);
-        }
+        vdi_bitmap_transform(&src, &dst);
+    } else {
+        struct vdi_blit blit = {
+            r->xy[0], r->xy[1], r->xy[4], r->xy[5],
+            r->xy[2] - r->xy[0] + 1, r->xy[3] - r->xy[1] + 1,
+            r->mode, r->operation == 121, r->foreground, r->background
+        };
+        vdi_bitmap_copy(&src, &dst, &blit);
     }
 }
