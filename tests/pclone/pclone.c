@@ -998,13 +998,14 @@ static void join_leader(void *argument)
 static void join_cycle_a(void *argument)
 {
     (void)argument;
+    while (!joins.gate) (void)Syield();
     joins.result_a = join_tid(joins.b,0);
 }
 static void join_cycle_b(void *argument)
 {
     (void)argument;
+    while (!joins.gate) (void)Syield();
     joins.result_b = join_tid(joins.a,0);
-    joins.done = 1;
 }
 static void join_revoke_output(void *argument)
 {
@@ -1062,12 +1063,20 @@ static void test_joins(void)
     ptest_assert_msg(join_tid(joins.a,0)==0 && join_tid(joins.b,0)==0 && joins.result_a==0 && joins.status_a==57,
                      "blocked joiner wakes with correct status");
     ptest_assert_msg(join_tid(joins.target,0)==-20L,"competing target consumed once");
-    joins.done=0;
+    /* A timer can run either sibling first, even before both launches
+     * finish. Publish the TIDs together and check for rejection on either edge. */
+    joins.gate=0;
+    joins.result_a=joins.result_b=1;
     ptest_assert_msg(launch_entry(join_cycle_a,CLONE_VM|CLONE_SAME_PROCESS,runnable_stacks[0],&pid,&joins.a)>0,"cycle A created");
     ptest_assert_msg(launch_entry(join_cycle_b,CLONE_VM|CLONE_SAME_PROCESS,runnable_stacks[1],&pid,&joins.b)>0,"cycle B created");
-    for (cycle=0;cycle<64 && !joins.done;cycle++) (void)Syield();
-    ptest_assert_msg(joins.done && joins.result_b==-22L,"cyclic join is rejected");
-    ptest_assert_msg(join_tid(joins.a,0)==0 && joins.result_a==0,"cycle rejection lets survivor finish");
+    joins.gate=1;
+    for (cycle=0;cycle<64 && (joins.result_a==1 || joins.result_b==1);cycle++) (void)Syield();
+    ptest_assert_msg((joins.result_a==0 && joins.result_b==-22L) ||
+                     (joins.result_b==0 && joins.result_a==-22L),"cyclic join is rejected");
+    if (joins.result_a==0 || joins.result_b==0) {
+        tid = joins.result_a==0 ? joins.a : joins.b;
+        ptest_assert_msg(join_tid(tid,0)==0,"cycle rejection lets survivor finish");
+    }
     joins.output=(void *)Malloc(4096);
     ptest_assert_msg((long)joins.output>0,"revocable join output allocated");
     if ((long)joins.output>0) {
