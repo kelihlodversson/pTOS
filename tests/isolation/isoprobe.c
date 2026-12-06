@@ -71,6 +71,21 @@ __asm__(".text\n"
         "move.w -2(%a0),%d0\n"
         "rts");
 
+#ifdef TEST_WITH_MMAP
+static long executable_stub(unsigned short instruction)
+{
+    long page = mm_map(0, 1, PROT_READ | PROT_WRITE, 0);
+    volatile unsigned short *words = (volatile unsigned short *)page;
+
+    if (page <= 0)
+        return 0;
+    words[0] = instruction;
+    words[1] = 0x4e75;                 /* RTS */
+    /* Adding EXEC pushes the data and invalidates the instruction cache. */
+    return mm_prot(page, 1, PROT_READ | PROT_EXEC) == 0 ? page : 0;
+}
+#endif
+
 #ifdef TEST_WITH_M68K_LINE_F
 extern void line_f_handler(void) __asm__("isolation_line_f_handler");
 __asm__(".text\n"
@@ -235,26 +250,23 @@ int main(int argc, char **argv)
 #ifdef TEST_WITH_MMAP
     case '2':                        /* preserve the refusal even from a logical non-exec page */
     {
-        long page = mm_map(0, 1, PROT_READ | PROT_WRITE, 0);
-        volatile unsigned short *words = (volatile unsigned short *)page;
+        long page = executable_stub(0x4e42);
         long (*call)(void) = (long (*)(void))page;
 
-        if (page <= 0 || (v && Psetunimpl(2, (ptos_trap_handler)unexpected_fallback)))
+        if (!page || mm_prot(page, 1, PROT_READ | PROT_WRITE) ||
+            (v && Psetunimpl(2, (ptos_trap_handler)unexpected_fallback)))
             return BROKEN;
-        words[0] = 0x4e42;
-        words[1] = 0x4e75;
         return call() == (v ? EIMBA : -1) ? 37 : BROKEN;
     }
     case 'X':                        /* instruction address lacks logical executable rights */
     {
-        long page = mm_map(0, 1, PROT_READ | PROT_WRITE, 0);
-        volatile unsigned short *words = (volatile unsigned short *)page;
+        long page = executable_stub(0xa9ab);
+        long (*call)(void) = (long (*)(void))page;
 
-        if (page <= 0 || Psetunimpl(0xa9, (ptos_trap_handler)unexpected_fallback))
+        if (!page || Psetunimpl(0xa9, line_a_handler) || call() != 0xa9ab ||
+            mm_prot(page, 1, PROT_READ | PROT_WRITE))
             return BROKEN;
-        words[0] = 0xa9ab;
-        words[1] = 0x4e75;
-        ((void (*)(void))page)();
+        (void)call();
         break;
     }
 #endif
