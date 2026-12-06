@@ -1,4 +1,4 @@
 {
-    global: vdi; vdi_install_driver; vdi_remove_driver;
+    global: vdi; vdi_linea; vdi_install_driver; vdi_remove_driver;
     local: *;
 };

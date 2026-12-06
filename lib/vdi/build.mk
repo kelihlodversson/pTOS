@@ -1,9 +1,12 @@
-LIBVDI_HEADERS = lib/vdi/include/compiler.h lib/vdi/module.h lib/ldso/file_image.h lib/ldso/dynamic.h lib/ldso/image.h lib/ldso/relocate.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
-LIBVDI_SOURCES = lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/module.c lib/ldso/file_image.c \
+LIBVDI_HEADERS = lib/vdi/raster.h include/fonthdr.h include/vdi_linea.h lib/vdi/include/compiler.h lib/vdi/module.h lib/ldso/file_image.h lib/ldso/dynamic.h lib/ldso/image.h lib/ldso/relocate.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
+LIBVDI_SOURCES = bios/fnt_st_8x16.c bios/fnt_off_8x8.c lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/module.c lib/ldso/file_image.c \
     lib/ldso/image.c lib/ldso/image_plan.c lib/ldso/dynamic.c lib/ldso/relocate.c \
     $(LDSO_SYSCALL-y) $(LDSO_BACKEND-y) $(LDSO_IMAGE_ABI-y) $(LDSO_TEST_SUPPORT-y)
+ifeq ($(ARCH_M68K),y)
+LIBVDI_SOURCES += lib/vdi/linea.c
+endif
 LIBVDI_FLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
-    -Ilib/gemlib -Ilib/vdi/include -Ilib/pt-libc/include -Iinclude
+    -Ilib/pt-libc/contrib/linea/include -Ilib/gemlib -Ilib/vdi/include -Ilib/pt-libc/include -Iinclude
 
 obj/libvdi/libvdif.so: LIBVDI_ABI = -mfastcall
 obj/libvdi/libvdi.so obj/libvdi/libvdif.so: $(LIBVDI_SOURCES) $(LIBVDI_HEADERS) lib/vdi/exports.map $(AUTOCONF_H)

@@ -3,14 +3,12 @@
 #include "cdisbind.h"
 #include <mint/osbind.h>
 
-struct screen {
-    unsigned char *pixels;
-    unsigned long stride;
-    short width, height, line_pen, fill_pen, clip[4], mode;
-    unsigned char owned, locked;
-};
+#include "raster.h"
+#include "portab.h"
+#include "fonthdr.h"
+extern const Fonthead fnt_st_8x16;
 
-static const uint32_t pens[] = {
+const uint32_t vdi_pens[] = {
     0xffffff, 0x000000, 0xff0000, 0x00ff00, 0x0000ff, 0x00ffff, 0xffff00, 0xff00ff,
     0xbbbbbb, 0x888888, 0xaa0000, 0x00aa00, 0x0000aa, 0x00aaaa, 0xaaaa00, 0xaa00aa
 };
@@ -21,7 +19,7 @@ static void *allocate(unsigned long n)
     return address > 0 ? (void *)address : 0;
 }
 
-static void reset_clip(struct screen *w)
+void vdi_raster_clip(struct screen *w)
 {
     w->clip[0] = w->clip[1] = 0;
     w->clip[2] = w->width - 1;
@@ -80,6 +78,7 @@ static void capabilities(const struct screen *w, VDIPB *pb, int extended)
         pb->intout[0] = w->width - 1;
         pb->intout[1] = w->height - 1;
         pb->intout[6] = 1;      /* solid line */
+        pb->intout[10] = 1;      /* one bitmap font */
         pb->intout[13] = 16;    /* selectable colour indices */
         pb->intout[35] = 1;     /* colour display */
     }
@@ -109,8 +108,9 @@ static void *screen_open(void *parent, VDIPB *pb)
     }
     w->mode = 1;
     w->line_pen = (unsigned short)pb->intin[2] < 16 ? pb->intin[2] : 1;
+    w->text_pen = (unsigned short)pb->intin[6] < 16 ? pb->intin[6] : 1;
     w->fill_pen = (unsigned short)pb->intin[8] < 16 ? pb->intin[8] : 1;
-    reset_clip(w);
+    vdi_raster_clip(w);
     capabilities(w, pb, 0);
     return w;
 fail:
@@ -125,21 +125,35 @@ static void screen_close(void *state)
     Mfree(w);
 }
 
-static void pixel(struct screen *w, int x, int y, short pen)
+static int contains(const struct screen *w, int x, int y)
 {
-    unsigned char *dst;
-    uint32_t rgb = pens[pen];
-    if (!w->pixels || x < w->clip[0] || y < w->clip[1] ||
-        x > w->clip[2] || y > w->clip[3]) return;
-    dst = w->pixels + y * w->stride + x * 4;
-    if (w->mode == 3) {
-        dst[0] ^= 255; dst[1] ^= 255; dst[2] ^= 255;
-    } else if (w->mode != 4) {
-        dst[0] = rgb; dst[1] = rgb >> 8; dst[2] = rgb >> 16;
-    }
+    return w->pixels && x >= w->clip[0] && y >= w->clip[1] &&
+           x <= w->clip[2] && y <= w->clip[3];
 }
 
-static void rectangle(struct screen *w, const short *p, short pen)
+uint32_t vdi_raster_read(const struct screen *w, int x, int y)
+{
+    const unsigned char *p;
+    if (!contains(w, x, y)) return 0;
+    p = w->pixels + y * w->stride + x * 4;
+    return (uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0];
+}
+
+void vdi_raster_plot(struct screen *w, int x, int y, uint32_t rgb, int bit)
+{
+    unsigned char *dst;
+    if (!contains(w, x, y)) return;
+    dst = w->pixels + y * w->stride + x * 4;
+    if (w->mode == 3) {
+        if (bit) { dst[0] ^= 255; dst[1] ^= 255; dst[2] ^= 255; }
+        return;
+    }
+    if (w->mode == 4 ? bit : (!bit && w->mode == 2)) return;
+    if (!bit && w->mode == 1) rgb = vdi_pens[0];
+    dst[0] = rgb; dst[1] = rgb >> 8; dst[2] = rgb >> 16;
+}
+
+void vdi_raster_rect(struct screen *w, const short *p, short pen)
 {
     int x, y, left = p[0], top = p[1], right = p[2], bottom = p[3];
     if (left > right) { left = p[2]; right = p[0]; }
@@ -149,10 +163,10 @@ static void rectangle(struct screen *w, const short *p, short pen)
     if (right > w->clip[2]) right = w->clip[2];
     if (bottom > w->clip[3]) bottom = w->clip[3];
     for (y = top; y <= bottom; y++)
-        for (x = left; x <= right; x++) pixel(w, x, y, pen);
+        for (x = left; x <= right; x++) vdi_raster_plot(w, x, y, vdi_pens[pen], 1);
 }
 
-static void line(struct screen *w, const short *p, int last)
+void vdi_raster_line(struct screen *w, const short *p, int last, uint16_t pattern)
 {
     int x = p[0], y = p[1], endx = p[2], endy = p[3];
     int sx = endx > x ? 1 : -1, sy = endy > y ? 1 : -1;
@@ -161,12 +175,29 @@ static void line(struct screen *w, const short *p, int last)
     for (;;) {
         int twice;
         if (x == endx && y == endy) break;
-        pixel(w, x, y, w->line_pen);
+        vdi_raster_plot(w, x, y, vdi_pens[w->line_pen], pattern & 0x8000);
+        pattern = (uint16_t)((pattern << 1) | (pattern >> 15));
         twice = error * 2;
         if (twice >= dy) { error += dy; x += sx; }
         if (twice <= dx) { error += dx; y += sy; }
     }
-    if (last) pixel(w, x, y, w->line_pen);
+    if (last) vdi_raster_plot(w, x, y, vdi_pens[w->line_pen], pattern & 0x8000);
+}
+
+static void text(struct screen *w, int x, int baseline, const short *chars, int count)
+{
+    int c, row, col;
+    const Fonthead *font = &fnt_st_8x16;
+    for (c = 0; c < count && x <= w->clip[2]; c++, x += 8) {
+        unsigned int ch = (unsigned short)chars[c];
+        if (ch > font->last_ade) ch = '?';
+        for (row = 0; row < font->form_height; row++) {
+            unsigned char bits = font->dat_table[row * font->form_width + ch];
+            for (col = 0; col < 8; col++)
+                vdi_raster_plot(w, x + col, baseline - font->top + row,
+                                vdi_pens[w->text_pen], bits & (0x80 >> col));
+        }
+    }
 }
 
 static void screen_dispatch(void *state, VDIPB *pb)
@@ -179,19 +210,24 @@ static void screen_dispatch(void *state, VDIPB *pb)
     switch (c[0]) {
     case 6: /* v_pline */
         if (w->pixels && p)
-            for (i = 1; i < c[1]; i++) line(w, p + 2 * (i - 1), i == c[1] - 1);
+            for (i = 1; i < c[1]; i++) vdi_raster_line(w, p + 2 * (i - 1), i == c[1] - 1, 0xffff);
+        break;
+    case 8: /* v_gtext, default left/baseline alignment */
+        if (w->pixels && c[1] == 1 && p && in) text(w, p[0], p[1], in, c[3]);
         break;
     case 11: /* GDP bar */
         if (c[5] != 1) break;
         /* fall through */
     case 114: /* vr_recfl */
-        if (w->pixels && p && c[1] == 2) rectangle(w, p, w->fill_pen);
+        if (w->pixels && p && c[1] == 2) vdi_raster_rect(w, p, w->fill_pen);
         break;
     case 17: /* vsl_color */
+    case 22: /* vst_color */
     case 25: /* vsf_color */
     case 32: /* vswr_mode */
         if (in && c[3] == 1 && pb->intout) {
-            short *attr = c[0] == 17 ? &w->line_pen : c[0] == 25 ? &w->fill_pen : &w->mode;
+            short *attr = c[0] == 17 ? &w->line_pen : c[0] == 25 ? &w->fill_pen :
+                          c[0] == 22 ? &w->text_pen : &w->mode;
             if (c[0] == 32) *attr = in[0] >= 1 && in[0] <= 4 ? in[0] : 1;
             else *attr = (unsigned short)in[0] < 16 ? in[0] : 1;
             pb->intout[0] = *attr;
@@ -204,7 +240,7 @@ static void screen_dispatch(void *state, VDIPB *pb)
         break;
     case 129: /* vs_clip */
         if (in && c[3] == 1 && (!in[0] || (p && c[1] == 2))) {
-            reset_clip(w);
+            vdi_raster_clip(w);
             if (in[0]) {
                 if (w->clip[0] < p[0]) w->clip[0] = p[0];
                 if (w->clip[1] < p[1]) w->clip[1] = p[1];

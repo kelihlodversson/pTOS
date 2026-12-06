@@ -74,6 +74,13 @@ int main(void)
     c[0] = 114; c[3] = 0; pts[0] = -1; pts[2] = 3; vdi(&pb);
     VDI_CHECK(data[2] == 0 && data[4] == 0 && data[6] == 255 && data[10] == 0);
     VDI_CHECK(data[64 + 6] == 255 && data[64 + 14] == 0);
+    /* The 8x16 system 'A' has ink and background in its middle rows.
+     * Draw into a three-pixel clipped portion and preserve row padding. */
+    c[0] = 129; c[3] = 1; in[0] = 0; vdi(&pb);
+    c[0] = 22; c[3] = 1; in[0] = 4; vdi(&pb);
+    c[0] = 8; c[1] = 1; in[0] = 'A'; pts[0] = -2; pts[1] = 7; vdi(&pb);
+    VDI_CHECK(data[0] == 255 && !data[2] && data[4] == 255 && data[6] == 255);
+    VDI_CHECK(data[12] == 0 && data[64 + 12] == 0);
     c[0] = 101; c[5] = 1; vdi(&pb);
     (void)Cconws("libvdi packed bitmap: PASS\r\n");
     return 0;
