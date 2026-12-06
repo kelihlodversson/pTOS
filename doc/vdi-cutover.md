@@ -202,12 +202,12 @@ regression exercises bitmap and mapped CDIS targets.
 | Status | Opcode and operation |
 | --- | --- |
 | Native registry | 1/2 physical and 100/101 virtual and bitmap workstation lifetime |
-| Native target drawing | 3 clear, 6 narrow and wide polyline, 7 marker, 8 bitmap text, 9 polygon, 11/1–10 GDP bar, curves and justified bitmap text, 114 filled rectangle |
+| Native target drawing | 3 clear, 6 narrow and wide polyline, 7 marker, 8 bitmap text, 9 polygon, 103 contour fill, 11/1–10 GDP bar, curves and justified bitmap text, 114 filled rectangle |
 | Native drawing state | 14 palette, 15–17 line style, width and pen, 18–20 marker state, 22–25 text and fill pens/patterns, 32 writing mode, 104 perimeter, 108 square, round and arrowed ends, 112/113 custom patterns, 129 clipping |
 | Native inquiries | 26 palette, 35–37 line, marker and fill, 38 text attributes, 102 limited extended capabilities, 105 pixel readback, 116/117 extent and width, 130/131 bitmap face name and metrics |
 | Native bitmap text | 12 height, 13 rotation, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
-| Rendering pending | 103 contour fill and remaining effects in 106 |
+| Rendering pending | Remaining effects in 106 |
 | x32 user vectors | 118 and 125–127 through the typed user callback service, plus 134 registration for hardware with a wheel event producer |
 | Userspace input state | 33/115 workstation input modes, 128 keyboard modifiers, x32 111/122/123/124 CUIS pointer form, visibility and position |
 | Userspace input pending | 28 locator, 30/31 choice and string, and x32 wheel event production |

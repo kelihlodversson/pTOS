@@ -480,12 +480,17 @@ static int draw(struct screen *w, VDIPB *pb)
         return vdi_raster_blit(w, pb);
     case 9: /* v_fillarea */
     case 11: /* GDP */
+    case 103: /* v_contourfill */
     case 114: { /* vr_recfl */
         uint16_t mask;
         const uint16_t *pattern = vdi_fill_pattern(w->fill_style, w->fill_index - 1,
                                                    w->fill_pattern, &mask);
         if (!w->target.pixels) return EACCDN;
         if (!p) return EINVAL;
+        if (c[0] == 103) {
+            if (c[1] != 1 || c[3] != 1 || !in) return EINVAL;
+            return vdi_raster_contour(w, p[0], p[1], in[0], pattern, mask);
+        }
         if (c[0] == 9) {
             vdi_raster_polygon(w, p, c[1], pattern, mask);
         } else if (c[0] == 11) {

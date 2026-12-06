@@ -230,6 +230,112 @@ void vdi_raster_rect(struct screen *w, const short *p, short pen,
     }
 }
 
+/* Scan horizontal runs, then find the connected runs above and below
+ * them. Keep visitation separate from the destination so transparent
+ * patterns and XOR can traverse pixels they leave unchanged. */
+struct contour_span {
+    short left, right, y;
+};
+struct contour_fill {
+    struct screen *work;
+    unsigned char *visited;
+    struct contour_span *spans;
+    unsigned long count, capacity;
+    int pitch, match;
+    uint32_t colour;
+};
+
+static int contour_available(const struct contour_fill *fill, int x, int y)
+{
+    const short *clip = fill->work->clip;
+    unsigned int column = x - clip[0];
+    const unsigned char *row = fill->visited + (y - clip[1]) * fill->pitch;
+    return !(row[column / 8] & (1U << (column % 8))) &&
+           (vdi_raster_read(fill->work, x, y) == fill->colour) == fill->match;
+}
+
+static int contour_run(struct contour_fill *fill, int x, int y, int *end)
+{
+    const short *clip = fill->work->clip;
+    int left = x, right = x;
+    unsigned char *row = fill->visited + (y - clip[1]) * fill->pitch;
+    if (fill->count == fill->capacity) {
+        struct contour_span *grown;
+        unsigned long capacity = fill->capacity * 2;
+        long address;
+        if (capacity > INT32_MAX / sizeof(*grown)) return ENSMEM;
+        address = Malloc(capacity * sizeof(*grown));
+        if (address <= 0) return ENSMEM;
+        grown = (void *)address;
+        __builtin_memcpy(grown, fill->spans, fill->count * sizeof(*grown));
+        Mfree(fill->spans);
+        fill->capacity = capacity;
+        fill->spans = grown;
+    }
+    while (left > clip[0] && contour_available(fill, left-1, y)) left--;
+    while (right < clip[2] && contour_available(fill, right+1, y)) right++;
+    for (x = left; x <= right; x++) {
+        unsigned int column = x - clip[0];
+        row[column / 8] |= 1U << (column % 8);
+    }
+    fill->spans[fill->count++] = (struct contour_span){left, right, y};
+    *end = right;
+    return E_OK;
+}
+
+int vdi_raster_contour(struct screen *w, int x, int y, short pen,
+                       const uint16_t *pattern, uint16_t mask)
+{
+    const short *clip = w->clip;
+    struct contour_fill fill;
+    unsigned long i, bytes;
+    long address;
+    int result = E_OK;
+
+    if (!pixel(w, x, y) || pen >= 256) return E_OK;
+    fill.work = w;
+    fill.match = pen < 0;
+    fill.colour = fill.match ? vdi_raster_read(w, x, y) : vdi_raster_pen(w, pen);
+    if (!fill.match && vdi_raster_read(w, x, y) == fill.colour) return E_OK;
+    fill.pitch = (clip[2] - clip[0] + 8) / 8;
+    bytes = (unsigned long)fill.pitch * (clip[3] - clip[1] + 1);
+    fill.capacity = 32;
+    fill.count = 0;
+    address = Malloc(bytes);
+    if (address <= 0) return ENSMEM;
+    fill.visited = (void *)address;
+    address = Malloc(fill.capacity * sizeof(*fill.spans));
+    if (address <= 0) {
+        Mfree(fill.visited);
+        return ENSMEM;
+    }
+    fill.spans = (void *)address;
+    __builtin_memset(fill.visited, 0, bytes);
+    result = contour_run(&fill, x, y, &x);
+    for (i = 0; i < fill.count && result == E_OK; i++) {
+        struct contour_span span = fill.spans[i];
+        int offset;
+        for (offset = -1; offset <= 1; offset += 2) {
+            y = span.y + offset;
+            if (y < clip[1] || y > clip[3]) continue;
+            for (x = span.left; x <= span.right; x++) {
+                if (!contour_available(&fill, x, y)) continue;
+                result = contour_run(&fill, x, y, &x);
+                if (result != E_OK) break;
+            }
+            if (result != E_OK) break;
+        }
+    }
+    if (result == E_OK) for (i = 0; i < fill.count; i++) {
+        const struct contour_span *span = &fill.spans[i];
+        short bounds[4] = {span->left, span->y, span->right, span->y};
+        vdi_raster_rect(w, bounds, w->fill_pen, pattern, mask);
+    }
+    Mfree(fill.spans);
+    Mfree(fill.visited);
+    return result;
+}
+
 uint16_t vdi_raster_line(struct screen *w, const short *p, int last,
                          uint16_t pattern, short pen)
 {

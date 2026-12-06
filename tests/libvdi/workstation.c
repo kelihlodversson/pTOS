@@ -102,6 +102,48 @@ static int linea_raster(void)
 }
 #endif
 
+static int contour_fill(short parent)
+{
+    enum { WIDTH = 8, HEIGHT = 8, STRIDE = 64 };
+    unsigned char pixels[HEIGHT * STRIDE] = {0};
+    MFDB image = {pixels, WIDTH, HEIGHT, 1, 0, 32, 0, 0, 0};
+    MFDB *address = &image;
+    short c[15] = {100, 0, 0, 20, 0, 1, parent};
+    short in[20] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, WIDTH-1, HEIGHT-1};
+    short points[4] = {1, 1, WIDTH-1, HEIGHT-1}, out[45], extents[12];
+    VDIPB pb = {c, in, points, out, extents};
+    int x, y;
+
+    __builtin_memcpy(c+7, &address, sizeof(address));
+    VDI_CHECK(vdi_call(&pb) == E_OK && c[6] > 0);
+    /* A blue barrier separates two regions. The left contains both black
+     * and white pixels, while the clip leaves the first row and column out. */
+    for (y = 0; y < HEIGHT; y++) pixels[y*STRIDE+4*4] = 255;
+    for (x = 0; x < 3; x++) pixels[STRIDE+4*2+x] = 255;
+    c[0] = 129; c[1] = 2; c[3] = 1; in[0] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 103; c[1] = 1; in[0] = 4;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    for (y = 0; y < HEIGHT; y++) for (x = 0; x < WIDTH; x++) {
+        const unsigned char *p = pixels+y*STRIDE+x*4;
+        VDI_CHECK(p[2] == (x >= 1 && x < 4 && y >= 1 ? 255 : 0));
+        VDI_CHECK(p[0] == (x == 4 ? 255 : 0));
+    }
+    /* Seed colour mode and XOR must reach every pixel exactly once. */
+    c[0] = 32; c[1] = 0; in[0] = 3;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 103; c[1] = 1; in[0] = -1;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    for (y = 1; y < HEIGHT; y++) for (x = 1; x < 4; x++) {
+        const unsigned char *p = pixels+y*STRIDE+x*4;
+        VDI_CHECK(p[2] == 0 && p[1] == 255 && p[0] == 255);
+    }
+    c[0] = 101; c[1] = c[3] = 0;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    (void)Cconws("libvdi contour and seed fill: PASS\r\n");
+    return 0;
+}
+
 static int mapped_surfaces(VDIPB *pb, short *in, short *p)
 {
     CDIS_LAYOUT layout = { CDIS_XRGB8888_LE, 3, 2, 20 };
@@ -624,6 +666,7 @@ int main(void)
     VDI_CHECK(!linea_raster());
 #endif
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
+    VDI_CHECK(!contour_fill(parent));
     VDI_CHECK(!scoped_redraw());
     VDI_CHECK(!shapes_and_lines(&pb, in, pts));
     VDI_CHECK(!bitmap_charmap(&pb, in, pts));

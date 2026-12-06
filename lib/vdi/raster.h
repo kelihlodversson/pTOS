@@ -63,6 +63,8 @@ void vdi_bitmap_justified(struct screen *w, const short points[4],
 void vdi_raster_clip(struct screen *w);
 void vdi_raster_plot(struct screen *w, int x, int y, uint32_t rgb, int bit);
 uint32_t vdi_raster_read(const struct screen *w, int x, int y);
+int vdi_raster_contour(struct screen *w, int x, int y, short pen,
+                       const uint16_t *pattern, uint16_t mask);
 uint16_t vdi_raster_line(struct screen *w, const short *p, int last,
                          uint16_t pattern, short pen);
 void vdi_raster_polygon(struct screen *w, const short *p, int count,
