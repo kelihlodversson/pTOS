@@ -532,8 +532,6 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
     flags = cuis_input_lock();
     old = window->image;
     window->image = image;
-    if (handle == CUIS_REGION_BACKGROUND && image && !console_owner)
-        cdis_console_visible(FALSE);
     scene_changed = TRUE;
     cuis_input_unlock(flags);
     cdis_image_release(old);
@@ -1275,6 +1273,11 @@ LONG cuis_background(UQUAD handle, UQUAD action)
         surface_focus_pending = TRUE; surface_focus();
         cuis_pointer_sync(); sample_input_waits();
     }
+    /* Legacy desktops can draw through a typed VDI workstation before
+     * they have a CDIS surface. Registration transfers background
+     * ownership, so stop copying terminal pixels to physical scanout. */
+    if (action == 1 && result == E_OK && !console_owner)
+        cdis_console_visible(FALSE);
     cuis_input_unlock(flags); return result;
 }
 

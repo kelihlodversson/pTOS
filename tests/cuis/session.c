@@ -17,8 +17,9 @@ void vdi_cuis_pointer(const MFORM *form, BOOL hidden)
     if (form) displayed_pointer = *form;
 }
 #if CONF_WITH_CDIS_SURFACES
+static BOOL console_scanout_visible = TRUE;
 BOOL cdis_console_ready(void) { return TRUE; }
-void cdis_console_visible(BOOL visible) { (void)visible; }
+void cdis_console_visible(BOOL visible) { console_scanout_visible = visible; }
 #endif
 static BOOL text_console_active;
 void vt52_console_mode(BOOL active) { text_console_active = active; }

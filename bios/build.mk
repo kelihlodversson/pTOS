@@ -38,11 +38,11 @@ obj-$(CONF_WITH_USER_COPY) += biosaccess.o
 # comment in endrom.c), so this must stay last in bios/.
 obj-y += endrom.o
 
-# screen_mode_desc_valid() (screen_mode.c) has exactly one caller,
-# vdi_backend_select() (vdi/vdi_backend.c), which only exists when the VDI
-# backend is runtime-selectable -- see vdi/build.mk.
+# Backend selection and the CUIS compositor both validate scanout modes.
 obj-$(CONF_WITH_CDIS_SURFACES) += cdis_console.o
-obj-$(CONF_WITH_VDI_BACKEND_DISPATCH) += screen_mode.o
+ifneq ($(filter y,$(CONF_WITH_VDI_BACKEND_DISPATCH) $(CONF_WITH_CUIS) $(CONF_WITH_CDIS_SURFACES)),)
+obj-y += screen_mode.o
+endif
 
 obj-$(CONF_WITH_SCSI_DRIVER) += scsidriv.o
 obj-$(CONF_WITH_DSP) += dsp.o dsp2.o

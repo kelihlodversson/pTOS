@@ -109,7 +109,7 @@ static void *screen_open(void *parent, VDIPB *pb)
     w->mode = 1;
     w->line_pen = (unsigned short)pb->intin[2] < 16 ? pb->intin[2] : 1;
     w->text_pen = (unsigned short)pb->intin[6] < 16 ? pb->intin[6] : 1;
-    w->fill_pen = (unsigned short)pb->intin[8] < 16 ? pb->intin[8] : 1;
+    w->fill_pen = (unsigned short)pb->intin[9] < 16 ? pb->intin[9] : 1;
     vdi_raster_clip(w);
     capabilities(w, pb, 0);
     return w;
@@ -166,7 +166,7 @@ void vdi_raster_rect(struct screen *w, const short *p, short pen)
         for (x = left; x <= right; x++) vdi_raster_plot(w, x, y, vdi_pens[pen], 1);
 }
 
-void vdi_raster_line(struct screen *w, const short *p, int last, uint16_t pattern)
+uint16_t vdi_raster_line(struct screen *w, const short *p, int last, uint16_t pattern)
 {
     int x = p[0], y = p[1], endx = p[2], endy = p[3];
     int sx = endx > x ? 1 : -1, sy = endy > y ? 1 : -1;
@@ -181,7 +181,11 @@ void vdi_raster_line(struct screen *w, const short *p, int last, uint16_t patter
         if (twice >= dy) { error += dy; x += sx; }
         if (twice <= dx) { error += dx; y += sy; }
     }
-    if (last) vdi_raster_plot(w, x, y, vdi_pens[w->line_pen], pattern & 0x8000);
+    if (last) {
+        vdi_raster_plot(w, x, y, vdi_pens[w->line_pen], pattern & 0x8000);
+        pattern = (uint16_t)((pattern << 1) | (pattern >> 15));
+    }
+    return pattern;
 }
 
 static void text(struct screen *w, int x, int baseline, const short *chars, int count)
@@ -210,7 +214,7 @@ static void screen_dispatch(void *state, VDIPB *pb)
     switch (c[0]) {
     case 6: /* v_pline */
         if (w->pixels && p)
-            for (i = 1; i < c[1]; i++) vdi_raster_line(w, p + 2 * (i - 1), i == c[1] - 1, 0xffff);
+            for (i = 1; i < c[1]; i++) vdi_raster_line(w, p + 2 * (i - 1), w->mode != 3 || i == c[1] - 1, 0xffff);
         break;
     case 8: /* v_gtext, default left/baseline alignment */
         if (w->pixels && c[1] == 1 && p && in) text(w, p[0], p[1], in, c[3]);
@@ -242,10 +246,14 @@ static void screen_dispatch(void *state, VDIPB *pb)
         if (in && c[3] == 1 && (!in[0] || (p && c[1] == 2))) {
             vdi_raster_clip(w);
             if (in[0]) {
-                if (w->clip[0] < p[0]) w->clip[0] = p[0];
-                if (w->clip[1] < p[1]) w->clip[1] = p[1];
-                if (w->clip[2] > p[2]) w->clip[2] = p[2];
-                if (w->clip[3] > p[3]) w->clip[3] = p[3];
+                short left = p[0] < p[2] ? p[0] : p[2];
+                short right = p[0] < p[2] ? p[2] : p[0];
+                short top = p[1] < p[3] ? p[1] : p[3];
+                short bottom = p[1] < p[3] ? p[3] : p[1];
+                if (w->clip[0] < left) w->clip[0] = left;
+                if (w->clip[1] < top) w->clip[1] = top;
+                if (w->clip[2] > right) w->clip[2] = right;
+                if (w->clip[3] > bottom) w->clip[3] = bottom;
             }
         }
         break;

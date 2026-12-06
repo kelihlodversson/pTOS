@@ -43,7 +43,9 @@ static int composition_checks(void)
     session = cuis_service(CUIS_SESSION_START, 0);
     CHECK(session >= 0);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, CUIS_REGION_BACKGROUND, 0, 0, 0, 0) == EACCDN);
+    CHECK(console_scanout_visible);
     CHECK(cuis_display_lock(session, 1, 0) == E_OK && cuis_background(session, 1) == E_OK);
+    CHECK(!console_scanout_visible && !background_front->background);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, CUIS_REGION_BACKGROUND, 0, 0, 0, 0) == E_OK);
     CHECK(cuis_display_lock(session, 0, 0) == E_OK);
     rear = cuis_window_service(CUIS_WINDOW_CREATE, -1LL, 0, 5, 4, 0);

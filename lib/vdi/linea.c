@@ -116,7 +116,7 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
     if (!w->pixels) { regs->d0 = EACCDN; return; }
     w->mode = v->_WMODE + 1;
     vdi_raster_clip(w);
-    if (v->_CLIP) {
+    if (instruction >= 0xa003 && v->_CLIP) {
         if (v->_XMINCL > w->clip[0]) w->clip[0] = v->_XMINCL;
         if (v->_YMINCL > w->clip[1]) w->clip[1] = v->_YMINCL;
         if (v->_XMAXCL < w->clip[2]) w->clip[2] = v->_XMAXCL;
@@ -139,7 +139,7 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         break;
     case 0xa003:
         w->line_pen = pen;
-        vdi_raster_line(w, points, !v->_LSTLIN, v->_LNMASK);
+        v->_LNMASK = vdi_raster_line(w, points, w->mode != 3 || v->_LSTLIN, v->_LNMASK);
         break;
     case 0xa004:
     case 0xa005: {
