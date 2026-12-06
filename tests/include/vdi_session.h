@@ -20,6 +20,22 @@
 
 #include "vdi_speedo.h"
 
+#ifdef VDI_TEST_NATIVE
+
+long vs_native_gdos(void);
+short vs_native_open(short *out, short *points);
+static long __attribute__((unused)) vs_gdos(void) { return vs_native_gdos(); }
+
+/* Preserve the GEM calls and pixel assertions on a private bitmap. */
+static short vs_open_screen(void)
+{
+    return vs_native_open(vs_intout,vs_ptsout);
+}
+
+static void vs_close_screen(short handle) { vs_call(handle,101,1,0,0); }
+
+#else
+
 /* the AES, for the case of a desktop running the suite */
 static short aes_control[5], aes_global[15];
 static short aes_there;
@@ -133,5 +149,7 @@ static void vs_close_screen(short handle)
     else
         vs_call(handle, 2, 0, 0, 0);    /* v_clswk() */
 }
+
+#endif
 
 #endif /* VDI_SESSION_H */

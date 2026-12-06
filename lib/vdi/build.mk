@@ -38,8 +38,11 @@ LDSO_RUNTIME_FILES += $(LIBVDI_FILES)
 all $(LDSO_RUNTIME_DIR): $(LIBVDI_FILES)
 
 LIBVDI_TEST = obj/libvdi/VDITEST.TOS
-$(LIBVDI_TEST): tests/libvdi/workstation.c bios/fnt_st_8x16.c bios/fnt_off_8x8.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
-	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
+LIBVDI_TEST_SOURCES = tests/libvdi/workstation.c tests/libvdi/font_suite_bind.c \
+    tests/system_font/system_font.c tests/scalable_fonts/scalable_fonts.c tests/gdos_answer/gdos_answer.c tests/testlib.c \
+    bios/fnt_st_8x16.c bios/fnt_off_8x8.c
+$(LIBVDI_TEST): $(LIBVDI_TEST_SOURCES) tests/include/vdi_session.h tests/include/vdi_speedo.h obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -Itests -DVDI_TEST_NATIVE -DTEST_WITH_FONT_RESCAN -nostdlib -no-pie $(LDSO_APP_BASE) \
 	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y),-rpath-link,obj/libvdi \
 	  -o $@ $(PTLIBC_CRT) $(filter %.c,$^) -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
 obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI

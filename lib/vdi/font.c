@@ -118,12 +118,17 @@ static unsigned int glyph(const struct screen *w, const short *chars, short coun
     *font = w->font;
     if ((w->font->flags & F_SFONT) && w->char_map != MAP_ATARI) {
         int32_t cp = vdi_unicode_next(w->char_map, chars, count, position);
-        const Fonthead *page = cp >= 0 ? vdi_sfont_page(w->font, cp >> 8) : 0;
-        if (page) {
-            *font = page;
-            ch = cp & 255;
-        } else {
-            ch = '?';
+        ch = cp;
+        if (cp < 0x20 || cp >= 0x7f) {
+            const Fonthead *page;
+            if (cp < 0) cp = 0xfffd;
+            page = vdi_sfont_page(w->font, cp >> 8);
+            if (page) {
+                *font = page;
+                ch = cp & 255;
+            } else {
+                ch = '?';
+            }
         }
     } else {
         ch = next_glyph(w, chars, count, position);
@@ -194,8 +199,10 @@ static int kerning_offset(struct text_kerning *k, const struct screen *w,
         if (k->used == k->count) {
             LONG cps[KERN_BATCH];
             k->count = k->used = 0;
-            while (position < count && k->count < KERN_BATCH)
-                cps[k->count++] = font_codepoint(w,chars,count,&position);
+            while (position < count && k->count < KERN_BATCH) {
+                LONG cp = font_codepoint(w,chars,count,&position);
+                cps[k->count++] = cp < 0 && w->char_map != MAP_ATARI ? 0xfffd : cp;
+            }
             if (!vdi_sfont_kerning(w->font,k->previous,cps,k->count,k->pair))
                 __builtin_memset(k->pair,0,k->count*sizeof(*k->pair));
             k->previous = cps[k->count - 1];
@@ -207,12 +214,14 @@ static int kerning_offset(struct text_kerning *k, const struct screen *w,
     return (k->total + (k->total >= 0 ? 32768 : -32767)) / 65536;
 }
 
-static int text_width(const struct screen *w, const short *chars, short count)
+static int measure_text(const struct screen *w, const short *chars, short count,
+                        int *left, int *right)
 {
     const Fonthead *font;
     unsigned int first, width = 0;
     short position = 0;
-    int extra = 0, kern = 0;
+    int extra = 0, kern = 0, low = 0, high = 0;
+    int skew = count ? skew_width(w,w->font) : 0;
     if (!(w->font->flags & F_SFONT)) {
         int cells = glyph_count(w, chars, count);
         width = cells * w->font->max_cell_width;
@@ -220,12 +229,24 @@ static int text_width(const struct screen *w, const short *chars, short count)
     } else {
         struct text_kerning k = text_kerning(w);
         while (position < count) {
+            int start, end;
             if (k.pairs || k.tracking) kern = kerning_offset(&k,w,chars,count,position);
+            start = (int)advance(w,width) + extra + kern;
             width += glyph(w, chars, count, &position, &font, &first);
             extra += glyph_extra(w,font);
+            end = (int)advance(w,width) + extra + kern + skew;
+            if (start < low) low = start;
+            if (end > high) high = end;
         }
     }
-    return advance(w, width) + extra + kern + (count ? skew_width(w,w->font) : 0);
+    if (left) *left = low;
+    if (right) *right = w->font->flags & F_SFONT ? high : advance(w,width) + extra + skew;
+    return advance(w, width) + extra + kern + skew;
+}
+
+static int text_width(const struct screen *w, const short *chars, short count)
+{
+    return measure_text(w,chars,count,NULL,NULL);
 }
 
 /* Invert the font DDA for a destination pixel inside a scaled glyph.
@@ -296,6 +317,13 @@ static BOOL styled_outline(const struct screen *w, const struct styled_glyph *gl
     return FALSE;
 }
 
+static int glyph_visible(const struct screen *w, const Fonthead *font, int col, int row)
+{
+    /* The original packed scalable renderer only used the light mask on underlines. */
+    return (font->flags & F_SFONT) || !(w->text_effects & VDI_TEXT_LIGHT) ||
+           (font->lighten & (0x8000U >> ((col + row) & 15)));
+}
+
 static void paint_style(struct screen *w, const Fonthead *font, unsigned int index,
                         int start, int end, int offset, int x, int y, int dx, int dy,
                         const int clip[4], uint32_t colour)
@@ -306,7 +334,6 @@ static void paint_style(struct screen *w, const Fonthead *font, unsigned int ind
         cell_width,advance(w,font->form_height),
         cell_width + glyph_extra(w,font) - 2 * border,thickness};
     const int origin = glyph.origin + offset;
-    const int baseline = top(w,font->top);
     int row, col;
     int first = -border, last = glyph.height + border - 1;
 
@@ -316,8 +343,6 @@ static void paint_style(struct screen *w, const Fonthead *font, unsigned int ind
     for (row = first; row <= last; ++row) {
         int upper = row - border, lower = row + border;
         int left, right;
-        int underline = (w->text_effects & VDI_TEXT_UNDERLINE) &&
-                        row > baseline && row <= baseline + size(w,font->ul_size);
         if (upper < 0) upper = 0;
         if (lower >= glyph.height) lower = glyph.height - 1;
         left = origin + glyph_skew(w,font,glyph_source(w,lower)) - border;
@@ -327,10 +352,8 @@ static void paint_style(struct screen *w, const Fonthead *font, unsigned int ind
         for (col = left; col <= right; ++col) {
             int u = col - origin;
             int ink = border ? styled_outline(w,&glyph,u,row) : styled_ink(w,&glyph,u,row);
-            int visible = !(w->text_effects & VDI_TEXT_LIGHT) ||
-                          (font->lighten & (0x8000U >> ((col + row) & 15)));
             vdi_raster_plot(w,x + dx * col - dy * row,y + dy * col + dx * row,colour,
-                            (ink || underline) && visible);
+                            ink && glyph_visible(w,font,col,row));
         }
     }
 }
@@ -411,7 +434,7 @@ static void paint_overhang(struct screen *w, const Fonthead *font, unsigned int 
             for (col = 0; col < length; col++) {
                 int bit = first + col, ox = start + col;
                 if (!(data[bit / 8] & (0x80 >> (bit & 7)))) continue;
-                if (!(w->text_effects & VDI_TEXT_LIGHT) || (font->lighten & (0x8000U >> ((ox + row) & 15))))
+                if (glyph_visible(w,font,ox,row))
                     vdi_raster_plot(w, x + dx * ox - dy * row, y + dy * ox + dx * row, colour, 1);
             }
         }
@@ -436,6 +459,27 @@ static int text_alignment(const struct screen *w, int width)
     return align;
 }
 
+static void paint_underline(struct screen *w, int x, int y, int dx, int dy,
+                            int last, const int clip[4], uint32_t colour)
+{
+    const Fonthead *font = w->font;
+    int rows = font->ul_size, col, row;
+    int first_row = top(w,font->top) + rows - outline(w);
+    int first = clip[0] > 0 ? clip[0] : 0;
+    uint16_t pattern = w->text_effects & VDI_TEXT_LIGHT ? font->lighten : 0xffff;
+
+    if (font->bottom > rows) ++first_row;
+    else if (w->font_increment == 0xffff) --first_row;
+    if (last > clip[2]) last = clip[2];
+    for (row = first_row; row < first_row + rows; ++row) {
+        if (row >= clip[1] && row <= clip[3])
+            for (col = first; col <= last; ++col)
+                vdi_raster_plot(w, x + dx * col - dy * row, y + dy * col + dx * row,
+                                colour, pattern & (0x8000U >> (col & 15)));
+        pattern = (pattern >> 1) | (pattern << 15);
+    }
+}
+
 static void bitmap_text(struct screen *w, int x, int y, const short *chars,
                         short count, int width, struct justify *justify)
 {
@@ -443,7 +487,7 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
     int dx, dy;
     uint32_t colour = vdi_raster_pen(w, w->text_pen);
     int row, col, offset = 0, cell_x = 0;
-    int baseline = top(w, font->top);
+    int last = 0;
     int align, ascent, clip[4];
     short position = 0;
     struct justify saved;
@@ -488,6 +532,7 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
                 if (next_glyph(w, chars, count, &next) == ' ')
                     offset += vdi_text_justify_step(&justify->word);
             }
+            last = (int)advance(w,cell_x) + offset + kern;
             if (pass > repaint) {
                 paint_overhang(w, font, index, start_x + glyph_offset, cell, x, y, dx, dy, colour);
                 continue;
@@ -516,14 +561,10 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
                     int first_x = advance(w, start_x + col) + glyph_offset;
                     int last_x = advance(w, start_x + col + 1) + glyph_offset;
                     for (oy = first_y; oy < last_y; oy++) {
-                        int underline = (w->text_effects & VDI_TEXT_UNDERLINE) &&
-                            oy > baseline && oy <= baseline + size(w, font->ul_size);
                         for (ox = first_x; ox < last_x; ox++) {
-                            int visible = !(w->text_effects & VDI_TEXT_LIGHT) ||
-                                          (font->lighten & (0x8000U >> ((ox + oy) & 15)));
                             vdi_raster_plot(w, x + dx * ox - dy * oy,
                                             y + dy * ox + dx * oy, colour,
-                                            (ink || underline) && visible);
+                                            ink && glyph_visible(w,font,ox,oy));
                         }
                     }
                 }
@@ -531,6 +572,8 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
         }
     }
     w->mode = mode;
+    if (w->text_effects & VDI_TEXT_UNDERLINE)
+        paint_underline(w,x,y,dx,dy,last,clip,colour);
 }
 
 void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, short count)
@@ -538,6 +581,7 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, short c
     if (count < 1) return;
     vdi_fonts_lock();
     bitmap_text(w, x, y, chars, count, text_width(w, chars, count), 0);
+    vdi_sfont_trim();
     vdi_fonts_unlock();
 }
 
@@ -552,6 +596,7 @@ void vdi_bitmap_positioned(struct screen *w, const short *points, short moves,
     if (count > moves) count = moves;
     if (count < 1) return;
     drawing.text_horizontal = 0;
+    drawing.text_effects &= ~VDI_TEXT_UNDERLINE;
     text_direction(w,&dx,&dy);
     vdi_fonts_lock();
     for (position = 0; position < count; position = next) {
@@ -576,6 +621,25 @@ void vdi_bitmap_positioned(struct screen *w, const short *points, short moves,
             bitmap_text(&drawing,x,y,chars + position,next - position,0,NULL);
         }
     }
+    if (w->text_effects & VDI_TEXT_UNDERLINE) {
+        int ascent = text_top(w), align = text_alignment(&drawing,0);
+        uint32_t colour = vdi_raster_pen(w,w->text_pen);
+        x = points[0] - dx * (width + align) + dy * ascent;
+        y = points[1] - dy * (width + align) - dx * ascent;
+        for (position = 0; position < count; position = next) {
+            int clip[4], last;
+            next = position;
+            next_glyph(w,chars,count,&next);
+            x += points[2 + 2 * position];
+            y += points[3 + 2 * position];
+            last = text_width(w,chars + position,next - position) - skew_width(w,w->font);
+            if (next < count && points[2 + 2 * next] == dx * last &&
+                points[3 + 2 * next] == dy * last) --last;
+            text_clip(w,x,y,dx,dy,clip);
+            paint_underline(w,x,y,dx,dy,last,clip,colour);
+        }
+    }
+    vdi_sfont_trim();
     vdi_fonts_unlock();
 }
 
@@ -605,6 +669,7 @@ void vdi_bitmap_justified(struct screen *w, const short points[4],
     if (input[1])
         justify.character = vdi_text_spacing(points[2] - width, cells - 1);
     bitmap_text(w, points[0], points[1], chars, count, points[2], &justify);
+    vdi_sfont_trim();
     vdi_fonts_unlock();
 }
 
@@ -638,7 +703,7 @@ static void select_font(struct screen *w, short requested, int point, VDIPB *pb)
         short index = vdi_sfont_find(w->font->font_id);
         LONG em = point ? vdi_sfont_size_for_points(requested * 65536L, 372) :
                           vdi_sfont_size_for_top(index, requested);
-        select_scalable(w,index,em,point ? 0 : requested,w->font_width,w->font_skew,w->font_mirror);
+        select_scalable(w,index,em,point ? 0 : requested,0,w->font_skew,0);
         metrics(w, pb->ptsout);
         pb->control[2] = 2;
         if (point) {
@@ -676,8 +741,16 @@ void vdi_select_face(struct screen *w, short id)
     short index = vdi_sfont_find(id);
     const Fonthead *font;
     if (index >= 0 && index < w->loaded_fonts) {
-        LONG em = vdi_sfont_size_for_points(w->font->point * 65536L, 372);
-        select_scalable(w,index,em,0,w->font_width,w->font_skew,w->font_mirror);
+        LONG em;
+        short height = 0;
+        if (w->font->flags & F_SFONT) {
+            if (w->font->font_id == id) return;
+            height = w->font_top;
+            em = height ? vdi_sfont_size_for_top(index,height) : w->font_em;
+        } else {
+            em = vdi_sfont_size_for_points(w->font->point * 65536L, 372);
+        }
+        select_scalable(w,index,em,height,w->font_width,w->font_skew,w->font_mirror);
         return;
     }
     if (!(w->font->flags & F_SFONT)) return;
@@ -869,7 +942,8 @@ static int font_attributes(struct screen *w, VDIPB *pb)
     case 116: /* vqt_extent */
     case 240: /* vqt_f_extent or vqt_real_extent */
         if (p && c[3] >= 0 && (in || !c[3])) {
-            width = text_width(w, in, c[3]);
+            int ink_left, ink_right;
+            width = measure_text(w,in,c[3],&ink_left,&ink_right);
             if (c[0] == 240 && c[5] != 4200 && c[3]) width -= skew_width(w,font);
             if (width < INT16_MIN || width > INT16_MAX) break;
             height = text_height(w);
@@ -881,8 +955,8 @@ static int font_attributes(struct screen *w, VDIPB *pb)
                 x = pb->ptsin[0]; y = pb->ptsin[1];
                 left = -text_alignment(w,width) - outline(w);
                 top_row = -text_top(w) - outline(w);
-                corners_x[0] = corners_x[3] = left;
-                corners_x[1] = corners_x[2] = left + width;
+                corners_x[0] = corners_x[3] = left + ink_left;
+                corners_x[1] = corners_x[2] = left + ink_right;
                 corners_y[0] = corners_y[1] = top_row + height - 1;
                 corners_y[2] = corners_y[3] = top_row;
                 for (i = 0; i < 4; ++i) {
@@ -906,9 +980,15 @@ static int font_attributes(struct screen *w, VDIPB *pb)
             out[0] = -1;
             for (i = 0; i < 6; i++) p[i] = 0;
             if (font->flags & F_SFONT) {
+                LONG cp;
                 position = 0;
-                p[0] = glyph(w, in, 1, &position, &font, &ch);
-                out[0] = in[0];
+                cp = font_codepoint(w,in,1,&position);
+                if (w->char_map == MAP_ATARI ||
+                    (cp >= 0 && vdi_sfont_char_glyph(vdi_sfont_find(font->font_id),cp))) {
+                    position = 0;
+                    p[0] = glyph(w,in,1,&position,&font,&ch);
+                    out[0] = in[0];
+                }
             } else if (ch >= font->first_ade && ch <= font->last_ade) {
                 out[0] = in[0];
                 p[0] = size(w, font->max_cell_width);
@@ -929,7 +1009,7 @@ static int font_attributes(struct screen *w, VDIPB *pb)
     case 120: /* vst_unload_fonts */
         if (w->loaded_fonts) {
             w->loaded_fonts = 0;
-            vdi_select_face(w, 1);
+            /* Keep the selected form until vst_font or workstation close. */
             vdi_sfont_unloaded();
         }
         break;
@@ -1054,6 +1134,7 @@ int vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
     int result;
     vdi_fonts_lock();
     result = font_attributes(w, pb);
+    vdi_sfont_trim();
     vdi_fonts_unlock();
     return result;
 }

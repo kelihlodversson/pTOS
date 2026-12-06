@@ -6,6 +6,7 @@
 #include "gemerror.h"
 #include "portab.h"
 #include "fonthdr.h"
+#include "test.h"
 #include <mint/osbind.h>
 #ifdef __x86_64__
 #include "pclone.h"
@@ -19,6 +20,9 @@
 #define VDI_CHECK(expr) do { if (!(expr)) { (void)Cconws("libvdi FAIL " #expr "\r\n"); return 1; } } while (0)
 
 extern const Fonthead fnt_st_8x16;
+void test_system_font(void);
+void test_scalable_fonts(void);
+void test_gdos_answer(void);
 
 static short cookie;
 static VDIPB *seen;
@@ -85,7 +89,7 @@ static int linea_raster(void)
     table->_CONTRL[1] = 129;
     vdi_linea(&state, -1, 0xa006, &regs, 0);
     VDI_CHECK((int32_t)regs.d0 == ERANGE);
-    table->_INTIN[0] = 3;
+    table->_INTIN[0] = 3 | 16; /* Packed CPYRASTER ignores the planar pattern flag. */
     __builtin_memcpy(table->_PTSIN, copy_points, sizeof(copy_points));
     raster_forms(table->_CONTRL,&screen,&screen);
     regs.d0 = 0;
@@ -100,6 +104,9 @@ static int linea_raster(void)
     vdi_linea(&state, -1, 0xa00e, &regs, 0);
     VDI_CHECK(regs.d0 == 0 && pixels[40] == 0 && pixels[42] == 255 && pixels[46] == 0);
     table->_XMINCL = 0; table->_XMAXCL = 4;
+    table->_INTIN[1] = 42; /* Extended GEM pens apply to Line-A colour expansion. */
+    vdi_linea(&state, -1, 0xa00e, &regs, 0);
+    VDI_CHECK(regs.d0 == 0 && pixels[40] == 0xaa && pixels[41] == 0 && pixels[42] == 0xff);
     table->_YMINCL = 0; table->_YMAXCL = 0;
     table->_FBASE = (short *)&letter;
     table->_FWIDTH = table->_DELX = 2; table->_DELY = 1;
@@ -789,6 +796,9 @@ static int scalable_font(VDIPB *pb, short *in, short *pts)
     VDI_CHECK(ink > 0);
     c[0] = 120; c[3] = 1; in[0] = 0; vdi(pb);
     c[0] = 38; c[3] = 0; vdi(pb);
+    VDI_CHECK(c[4] == 6 && pb->intout[0] == id);
+    c[0] = 21; c[3] = 1; in[0] = 1; vdi(pb);
+    c[0] = 38; c[3] = 0; vdi(pb);
     VDI_CHECK(c[4] == 6 && pb->intout[0] == 1);
     c[0] = 101; c[5] = 1; vdi(pb);
     c[6] = parent;
@@ -829,7 +839,6 @@ static int configured_system_font(VDIPB *pb, short *in, short *pts)
     }
     VDI_CHECK(changed && ink > 0);
     c[0] = 101; c[5] = 1; vdi(pb);
-    (void)Cconws("libvdi configured system font: PASS\r\n");
     return 0;
 }
 
@@ -881,6 +890,9 @@ int main(void)
         VDI_CHECK(!Fclose(configuration));
         VDI_CHECK(!configured_system_font(&pb, in, pts));
         c[6] = parent; c[0] = 2; vdi(&pb);
+        test_system_font();
+        VDI_CHECK(!ptest_failures());
+        (void)Cconws("libvdi configured system font: PASS\r\n");
         return 0;
     }
 #ifdef __m68k__
@@ -892,6 +904,10 @@ int main(void)
     VDI_CHECK(!shapes_and_lines(&pb, in, pts));
     VDI_CHECK(!bitmap_charmap(&pb, in, pts));
     VDI_CHECK(!scalable_font(&pb, in, pts));
+    test_system_font();
+    test_scalable_fonts();
+    test_gdos_answer();
+    VDI_CHECK(!ptest_failures());
     form.fd_addr = data;
     form.fd_w = 3; form.fd_h = 2; form.fd_nplanes = 32; form.fd_wdwidth = 1;
     in[7] = 1; in[11] = 2; in[12] = 1; in[8] = 1; in[9] = 2; /* solid red */

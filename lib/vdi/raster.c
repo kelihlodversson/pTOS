@@ -55,7 +55,7 @@ void vdi_palette_get(const struct vdi_palette *palette, unsigned int pen,
 uint32_t vdi_raster_pen(const struct screen *w, unsigned int pen)
 {
     return w->palette ? __atomic_load_n(&w->palette->pixels[pen], __ATOMIC_RELAXED) :
-                        default_pixel(vdi_pen_order[pen]);
+                        default_pixel(vdi_palette_index(pen));
 }
 
 int vdi_target_map(VDI_SURFACE *target, int fd, int16_t x, int16_t y,
@@ -139,17 +139,20 @@ void vdi_surface_unmap(VDI_SURFACE *target)
     }
 }
 
-static unsigned char *pixel(const struct screen *w, int x, int y)
+static unsigned char *bounded_pixel(const VDI_SURFACE *target, const short bounds[4], int x, int y)
 {
-    const VDI_SURFACE *target = &w->target;
-    if (!target->pixels || x < w->clip[0] || y < w->clip[1] ||
-        x > w->clip[2] || y > w->clip[3])
+    if (!target->pixels || x < bounds[0] || y < bounds[1] || x > bounds[2] || y > bounds[3])
         return 0;
     x -= target->x;
     y -= target->y;
     if (x < 0 || y < 0 || x >= target->width || y >= target->height)
         return 0;
     return target->pixels + y * target->stride + x * 4;
+}
+
+static unsigned char *pixel(const struct screen *w, int x, int y)
+{
+    return bounded_pixel(&w->target,w->clip,x,y);
 }
 
 uint32_t vdi_raster_read(const struct screen *w, int x, int y)
@@ -161,7 +164,8 @@ uint32_t vdi_raster_read(const struct screen *w, int x, int y)
 
 short vdi_raster_pixel(const struct screen *w, int x, int y)
 {
-    const unsigned char *p = pixel(w, x, y);
+    /* v_get_pixel ignores vs_clip, but must honour the authorized redraw bounds. */
+    const unsigned char *p = bounded_pixel(&w->target,w->limit,x,y);
     uint32_t colour;
     int pen, found = 256;
     int index = 256;

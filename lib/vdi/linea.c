@@ -118,16 +118,17 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
     }
     if (instruction == 0xa00e) {
         short control[15] = {0, 4};
-        VDIPB pb = {control, v->_INTIN, v->_PTSIN, NULL, NULL};
+        short input[3] = {v->_INTIN[0] & ~16,v->_INTIN[1],v->_INTIN[2]};
+        VDIPB pb = {control, input, v->_PTSIN, NULL, NULL};
         int error;
         /* CPYRASTER ignores the Line-A clip and resolves screen MFDBs
          * against the delegated surface. The shared ROP clips to both
-         * backings and snapshots overlapping copies. */
+         * backings and snapshots overlapping copies. The legacy packed
+         * backend applied the raster operation without a pattern. */
         control[0] = v->_COPYTRAN ? 121 : 109;
         control[3] = v->_COPYTRAN ? 3 : 1;
         __builtin_memcpy(control+7, v->_CONTRL+7, 2*sizeof(MFDB *));
-        if (v->_INTIN[0] & 16) error = EINVFN; /* historical pattern flag */
-        else error = vdi_raster_blit(w,&pb);
+        error = vdi_raster_blit(w,&pb);
         if (error) regs->d0 = error;
         return;
     }

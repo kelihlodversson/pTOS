@@ -1725,6 +1725,9 @@ endif
 # suites, so they must never be linked into runtests.tos.
 TEST_SUITES := $(filter-out x32_hello x32_probe vdi_contract user_callback,$(TEST_SUITES))
 
+# These routines run in VDITEST.TOS through ordinary libvdi.so linkage.
+TEST_SUITES := $(filter-out gdos_answer scalable_fonts system_font,$(TEST_SUITES))
+
 # raster_copy and text_blit draw through the VDI, which x86-64 refuses to user
 # processes until #548 (and tools/pBench/gem.c, their bindings, has none for
 # it), so they are left out there.

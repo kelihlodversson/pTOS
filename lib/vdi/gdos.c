@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <stdlib.h>
 #include <string.h>
+#include <mint/fopen.h>
 #include <mint/osbind.h>
 #include "runtime.h"
 #include "gdos.h"
@@ -81,6 +82,57 @@ void vdi_ft_free(void *address)
 }
 
 ULONG vdi_ft_used(void) { return font_bytes; }
+
+static void release_face_data(void *object)
+{
+    vdi_ft_free(((FT_Face)object)->generic.data);
+}
+
+/* Preserve the original FreeType backend's memory stream. A font size can
+ * load hundreds of glyphs, each with several small reads from different
+ * tables. Snapshot the file once so this does not cross into GEMDOS per read. */
+FT_Error vdi_ft_open_face(const char *path, long index, FT_Face *face)
+{
+    const short share_deny_write = 0x20;
+    long fd = Fopen(path,share_deny_write | FO_NOINHERIT);
+    long size, capacity, used = 0;
+    unsigned char *data = NULL;
+    FT_Error result = FT_Err_Cannot_Open_Resource;
+
+    if (fd < 0) return result;
+    size = Fseek(0,fd,2);
+    if (size == 0 || (size > 0 && Fseek(0,fd,0) != 0)) goto done;
+    capacity = size > 0 ? size : 64 * 1024L;
+    data = vdi_ft_alloc(capacity);
+    if (!data) { result = FT_Err_Out_Of_Memory; goto done; }
+    for (;;) {
+        long got = Fread(fd,capacity-used,data+used);
+        if (got < 0) goto done;
+        if (!got) break;
+        used += got;
+        if (used < capacity) continue;
+        if (size > 0) break;
+        if (capacity > INT32_MAX / 2) { result = FT_Err_Array_Too_Large; goto done; }
+        capacity *= 2;
+        {
+            unsigned char *grown = resize_font_memory(data,capacity);
+            if (!grown) { result = FT_Err_Out_Of_Memory; goto done; }
+            data = grown;
+        }
+    }
+    if (used && (size < 0 || used == size)) {
+        result = FT_New_Memory_Face(vdi_ft_library,data,used,index,face);
+        if (!result) {
+            (*face)->generic.data = data;
+            (*face)->generic.finalizer = release_face_data;
+            data = NULL;
+        }
+    }
+done:
+    Fclose(fd);
+    vdi_ft_free(data);
+    return result;
+}
 
 static void *ft_alloc(FT_Memory memory, long bytes)
 {
@@ -174,7 +226,7 @@ static long sfont_open(void *arg)
     FT_Face face;
     const char *format;
 
-    if (FT_New_Face(vdi_ft_library, sfont_path, f->face, &face))
+    if (vdi_ft_open_face(sfont_path,f->face,&face))
         return -1;
     sfont_faces = face->num_faces;
     if (!FT_IS_SCALABLE(face))

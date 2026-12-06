@@ -24,6 +24,7 @@ extern FT_Library vdi_ft_library;
 void *vdi_ft_alloc(unsigned long bytes);
 void vdi_ft_free(void *address);
 ULONG vdi_ft_used(void);
+FT_Error vdi_ft_open_face(const char *path, long index, FT_Face *face);
 long vdi_ft_call(long (*function)(void *), void *argument);
 
 /* font_format of a font, as NVDI's vqt_ext_name() reports it */

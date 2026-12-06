@@ -26,12 +26,17 @@
 #define VDI_SPEEDO_H
 
 #include <string.h>
+#ifdef VDI_TEST_NATIVE
+void vs_native_dispatch(short *, const short *, const short *, short *, short *);
+#endif
 
 #define VS_MAX  256                     /* the largest array a call takes */
 
 static short vs_contrl[16], vs_intin[VS_MAX], vs_ptsin[VS_MAX];
 static short vs_intout[VS_MAX], vs_ptsout[VS_MAX];
+#ifndef VDI_TEST_NATIVE
 static void *vs_pb[5] = { vs_contrl, vs_intin, vs_ptsin, vs_intout, vs_ptsout };
+#endif
 
 /* NVDI's XFNT_INFO (vqt_xfntinfo()) */
 typedef struct
@@ -62,7 +67,9 @@ static inline short vs_call(short handle, short op, short sub, short nptsin, sho
     vs_contrl[3] = nintin;
     vs_contrl[5] = sub;
     vs_contrl[6] = handle;
-#ifdef __mc68000__
+#ifdef VDI_TEST_NATIVE
+    vs_native_dispatch(vs_contrl,vs_intin,vs_ptsin,vs_intout,vs_ptsout);
+#elif defined(__mc68000__)
     {
         register long d0 __asm__("d0") = 0x73;
         register void *d1 __asm__("d1") = vs_pb;

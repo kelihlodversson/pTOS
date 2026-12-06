@@ -229,8 +229,8 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
         w->target = *surface;
         clip_surface(w->clip, surface);
         if (clip) intersect_clip(w->clip, clip);
-        __builtin_memcpy(w->limit, w->clip, sizeof(w->limit));
     }
+    __builtin_memcpy(w->limit,w->clip,sizeof(w->limit));
     if (context) {
         vdi_context_retain(context);
         w->context = context;
@@ -704,8 +704,11 @@ static int draw_target(const struct screen *w, VDIPB *pb, const VDI_SURFACE *tar
 {
     struct screen drawing = *w;
     drawing.target = *target;
+    vdi_raster_clip(&drawing);
     clip_surface(drawing.clip, target);
     if (clip) intersect_clip(drawing.clip, clip);
+    __builtin_memcpy(drawing.limit,drawing.clip,sizeof(drawing.limit));
+    intersect_clip(drawing.clip,w->clip);
     return draw(&drawing, pb);
 }
 
