@@ -144,15 +144,16 @@ static void shared_vm_child(void *unused)
 static int separate_registration(void)
 {
     struct ptos_clone_args clone = { 0 };
-    long pid;
+    int32_t pid = 0;
 
     clone.flags = CLONE_VM;
     clone.entry = shared_vm_child;
     clone.stack_size = 8192;
     clone.stack_base = (void *)Malloc(clone.stack_size);
+    clone.child_pid = &pid;
     CHECK((long)clone.stack_base > 0);
-    pid = trap_1_wll(GEMDOS_PCLONE, (long)&clone, sizeof(clone));
-    CHECK(pid > 0 && Pwaitpid(pid, 0, NULL) == (pid << 16 | 37));
+    CHECK(trap_1_wll(GEMDOS_PCLONE, (long)&clone, sizeof(clone)) > 0);
+    CHECK(pid > 0 && Pwaitpid(pid, PTOS_WAIT_EXIT_WORD, NULL) == 37);
     CHECK(probe_mac_word() == 0xa9ab);
     CHECK(Mfree(clone.stack_base) == 0);
     return 0;
