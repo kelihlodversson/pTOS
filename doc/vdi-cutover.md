@@ -179,9 +179,9 @@ loader's 8.3 dependency rule. Builds with libvdi stage `LIBFT2.SO` in
 `GEMSYS/LIB/<arch>` alongside `LIBVDI.SO`. The m68k build also stages
 `LIBFT2F.SO` alongside `LIBVDIF.SO`. In a configured build, the standalone
 FreeType targets are `obj/libvdi/libft2.so` and `obj/libvdi/libft2f.so`.
-FreeType opens its cached font streams with close-on-exec and close-on-fork
-at descriptor publication. A desktop's private stream therefore stays
-out of the applications it launches.
+FreeType opens its cached font streams with close-on-exec at descriptor
+publication. The stream stays available to a child that inherits a
+cloned FreeType face and stays out of a replacement executable.
 
 The x32 scene regression paints its background and two overlapping
 same-process windows through ordinary `vdi()` dispatch. It checks the

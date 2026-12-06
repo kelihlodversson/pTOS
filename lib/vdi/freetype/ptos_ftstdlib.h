@@ -9,7 +9,8 @@
 static inline FILE *ptos_ft_fopen(const char *path, const char *mode)
 {
     const short share_deny_write = 0x20;
-    long fd = Fopen(path, share_deny_write | FO_NOINHERIT | FO_CLOFORK);
+    /* A cloned image can still own the copied FreeType face and stream. */
+    long fd = Fopen(path, share_deny_write | FO_NOINHERIT);
     FILE *stream;
 
     if (fd < 0) return NULL;
