@@ -898,9 +898,8 @@ static AESGLOBAL rs_own_global;
  *  up like rs_load() (including fix_objects(), which wires G_CICON
  *  ob_spec's to their CICONBLKs).  Returns the root tree, or NULL.
  *
- *  pglobal may be NULL: an internal AESGLOBAL is then used.  This is the
- *  desktop test hook's path (CONF_WITH_VDI_CICON_TEST) -- it has no
- *  application context of its own.
+ *  Callers without an application context can pass NULL to use the
+ *  internal AESGLOBAL.
  */
 OBJECT *rs_loadmem(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const void *rsmem, LONG size)
 {

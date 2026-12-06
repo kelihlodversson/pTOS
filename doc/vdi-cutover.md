@@ -209,3 +209,17 @@ FAT12 and FAT16 passed. The FAT32 probe reported
 A local boot of the same kernel baseline passed the FAT12, FAT16 and FAT32
 probes with the workspace toolchain and QEMU.
 [Baseline job](https://github.com/kelihlodversson/pTOS/actions/runs/47654002204/job/146096152130)
+
+### Emulator timings
+
+A local QEMU TCG workload drew 80 frames on a 640×400 packed bitmap.
+Each frame filled the bitmap, drew 40 line segments and rendered 320 bitmap
+glyphs. Guest time came from the 200 Hz clock. The x32 guest took 1,295 ms
+(16.2 ms/frame), ARM took 1,745 ms (21.8 ms/frame), and virt-m68k with an
+emulated 68040 took 2,100 ms (26.3 ms/frame).
+
+The x32 scene regression observed the changed scanout pixel 13 ms after
+the host first saw the serial marker immediately before a mapped CPU
+store. This sample includes QMP screenshot and observation overhead.
+Hosted CUIS also asserts that a stable scene emits zero new compositor
+spans. Timing on physical m68k, ARM and x86 hardware remains unverified.

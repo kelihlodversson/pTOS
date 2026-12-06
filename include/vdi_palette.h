@@ -4,22 +4,9 @@
 #include <stdint.h>
 
 /*
- * Default VDI palette, as packed 0x00BBGGRR values -- mirrors the full
- * 256-entry raspi_dflt_palette[] in bios/raspi_screen.c.
- *
- * Callers of put_pixel()/fill_rect() pass hardware palette register
- * indices (0-255, see MAP_COL[] in vdi/vdi_col.c), not VDI pen numbers
- * (0-15) -- vdi_col.c's init_colors() sets MAP_COL[1] to
- * DEV_TAB[13]-1, which is 255 on RPi (256-colour DEV_TAB[13]), so VDI
- * pen 1 (black, the default drawing colour) arrives here as index 255,
- * not 1. Indexing the same 256-entry space the hardware palette used
- * (rather than clamping anything outside 0-15 to index 0, which used
- * to alias pen 1 to default_prgb_palette[0] == white) keeps this
- * consistent with the indexed framebuffer the old 8bpp path used to
- * write into. This is only the boot-time default that
- * vdi_truecolor_init_palette() below (issue #89) seeds each workstation's
- * own tc_palette[] from -- vdi_truecolor_set_color() is what lets
- * vs_color() change a workstation's entries away from it at runtime.
+ * Default 256-colour palette in device index order, packed as 0x00BBGGRR.
+ * libvdi maps GEM pens through vdi_pen_order before using these values.
+ * For example, pen 1 (black) maps to index 255.
  */
 static const uint32_t default_prgb_palette[256] = {
     0x00ffffff, 0x000000ff, 0x0000ff00, 0x0000ffff,

@@ -7,13 +7,19 @@
 #include "console_query.h"
 
 #if defined(__x86_64__)
+#include "cuisbind.h"
 #include "cuis_wait.h"
+
+static UQUAD input_gemdos(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+{
+    return cuis_x32_syscall(1,function,a,b,c,d,0,0);
+}
 
 static LONG input_wait(LONG session, CUIS_POLL_REQUEST *request,
                        CUIS_POLL_RESULT *record, BOOL sample)
 {
     LONG fd = cuis_x32_call(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE,0,0,0,0);
-    return cuis_wait(fd,session,request,record,sample);
+    return cuis_wait(input_gemdos,fd,session,request,record,sample);
 }
 
 static LONG input_session(void)

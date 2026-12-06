@@ -25,7 +25,14 @@ LONG aes_poll_clock(LONG fd)
     return result < 0 ? result : (LONG)ticks;
 }
 
+static UQUAD poll_call(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+{
+    if (function == 0xff) return aes_process_call(function);
+    if (function == GEMDOS_FPOLL_TIME64) return aes_gemdos_call4(function,a,b,c,d);
+    return aes_gemdos_call(function,a,b,c);
+}
+
 LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record)
 {
-    return cuis_wait(fd,session,request,record,FALSE);
+    return cuis_wait(poll_call,fd,session,request,record,FALSE);
 }
