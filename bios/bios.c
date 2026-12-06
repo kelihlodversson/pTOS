@@ -282,10 +282,6 @@ static void vecs_init(void)
 #endif
 
     /* initialise some vectors we really need */
-#if ARCH_ARM
-    /* ARM keeps its legacy VDI chain until its native clients migrate. */
-    SET_VEC(VEC_GEM, gemtrap);
-#endif
     SET_VEC(VEC_BIOS, biostrap);
     SET_VEC(VEC_XBIOS, xbiostrap);
     /* Emulate some instructions unsupported by the processor. */

@@ -35,9 +35,6 @@
 #include "vdi_service.h"
 #endif
 
-#ifdef MACHINE_RPI
-#   include "raspi_mouse.h"
-#endif
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR
 #   include "vdi_backend.h"
 #endif
@@ -1097,10 +1094,7 @@ static void cur_display_clip(WORD op,Mcdb *sprite,MCS *mcs,UWORD *mask_start,UWO
  * within one screen word (per plane), so we only save 32 bytes/plane.
  */
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR
-/* The mcs struct is not big enough for a packed truecolor cursor (2 or 4
- * bytes/pixel).  Also serves as the software cursor's fallback save area
- * when CONF_RASPI_MOUSE_CURSOR is set but the hardware cursor is
- * unavailable at runtime -- see raspi_hw_cursor_available below. */
+/* The mcs struct is too small for a packed truecolor cursor. */
 static struct {
     WORD x;
     WORD y;
@@ -1108,20 +1102,6 @@ static struct {
     WORD height;
     ULONG buffer[16*16];
 } mouse_save;
-#endif
-
-#ifdef MACHINE_RPI
-#if CONF_RASPI_MOUSE_CURSOR
-/*
- * Starts TRUE and latches to FALSE the first time the hardware cursor's
- * mailbox calls fail (e.g. under QEMU, or firmware that doesn't implement
- * the cursor property tags). Once latched off, cur_display() stops trying
- * the hardware cursor and uses the software cursor for the rest of the
- * session -- a failed mailbox round-trip is not worth repeating on every
- * draw call.
- */
-static BOOL raspi_hw_cursor_available = TRUE;
-#endif
 #endif
 
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR
@@ -1162,19 +1142,6 @@ static ULONG *cursor_save_draw(UBYTE *addr8, ULONG *save, UWORD *data,
 
 void cur_display (Mcdb *sprite, MCS *mcs, WORD x, WORD y)
 {
-#ifdef MACHINE_RPI
-#if CONF_RASPI_MOUSE_CURSOR
-    if (raspi_hw_cursor_available && raspi_hw_cur_display(sprite, x, y))
-    {
-        mouse_save.height = 0;  /* hardware overlay drawn; nothing to restore */
-        return;
-    }
-    /* First failure (or already latched off): use the software cursor
-     * below, and don't try the hardware cursor again this session. */
-    raspi_hw_cursor_available = FALSE;
-#endif
-#endif
-
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR
     if (vdi_screen_is_truecolor())
     {

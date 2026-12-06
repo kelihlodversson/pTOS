@@ -148,7 +148,7 @@ static void TC_SPARSE_UNUSED tc_fill_rect(const VwkAttrib *attr, const Rect *rec
  *
  * The text source -- the font itself, or the intermediate buffer that
  * pre_blit() filled -- is a big-endian byte stream: normal_blit() in
- * vdi/arch/arm/vdi_tblit.c reads it as a sequence of bytes for that
+ * vdi/arch/x86_64/vdi_tblit.c reads it as a sequence of bytes for that
  * reason, and the m68k assembler reads it as big-endian words.  A native
  * UWORD load byte-swaps adjacent glyphs on little-endian machines (even
  * character codes render their successor, odd ones their predecessor),

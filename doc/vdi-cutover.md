@@ -25,8 +25,9 @@ m68k supervisor VDI entry are retired. Native m68k TRAP #2 still routes
 CDIS and process-local compatibility handlers, and Line-A still uses
 generic exception delivery. The m68k kernel no longer links VDI
 workstation, primitive, blitter, mouse or timer code. The BIOS timer
-and vector input delivery still use their original interfaces. The
-ARM legacy VDI entry remains a ParaTOS dependency.
+and vector input delivery still use their original interfaces. ARM no
+longer links a kernel VDI dispatcher, workstation or renderer. VirtIO GPU
+scanout and the console configuration do not depend on VDI.
 
 ## Rendering inventory
 
@@ -72,10 +73,12 @@ GEM MFDB icons and images remains part of the cutover.
 - `desk/deskrt.c` uses its own virtual workstation for direct drawing,
   bitmap blits, text and clipping. Move it with libaes to shared libvdi
   and keep the desktop content and decorations on their intended surfaces.
-- ParaTOS `host/ptos/x32/vdi.c` links the old client. Convert the guest
-  parameter block and nested MFDBs at the guest boundary and link
-  libvdi. OrthoTOS already dispatches through libvdi and preserves the
-  native legacy trap frame.
+- ParaTOS uses the same native libvdi adapter on x32 and ARM. The guest
+  marshaller translates big-endian arrays and MFDB data, and the adapter
+  encodes the resulting native MFDB pointers at GEM control word seven.
+  The launcher delegates a CDIS surface descriptor. Library workstations
+  retain independent mapping references through guest execution. OrthoTOS
+  dispatches through libvdi and preserves the native legacy trap frame.
 - BIOS `conout.c`, `vt52.c`, `font.c` and `cdis_console.c` provide
   independent text rendering. Console font selection uses the current
   display mode and the locale's built-in bitmaps. The kernel no longer
@@ -167,11 +170,11 @@ and explicitly selected CDIS targets.
 | --- | --- |
 | Native registry | 1/2 physical and 100/101 virtual and bitmap workstation lifetime |
 | Native target drawing | 3 clear, 6 narrow and wide polyline, 7 marker, 8 bitmap text, 9 polygon, 11/1–10 GDP bar, curves and justified bitmap text, 114 filled rectangle |
-| Native drawing state | 14 palette, 15–17 line style, width and pen, 18–20 marker state, 22–25 text and fill pens/patterns, 32 writing mode, 104 perimeter, 108 square and round ends, 112/113 custom patterns, 129 clipping |
+| Native drawing state | 14 palette, 15–17 line style, width and pen, 18–20 marker state, 22–25 text and fill pens/patterns, 32 writing mode, 104 perimeter, 108 square, round and arrowed ends, 112/113 custom patterns, 129 clipping |
 | Native inquiries | 26 palette, 35–37 line, marker and fill, 38 text attributes, 102 limited extended capabilities, 105 pixel readback, 116/117 extent and width, 130/131 bitmap face name and metrics |
 | Native bitmap text | 12 height, 13 rotation, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
-| Rendering pending | 103 contour fill, 108 arrowheads, remaining effects in 106 |
+| Rendering pending | 103 contour fill and remaining effects in 106 |
 | Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 118 timer vector, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
 | Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush and capacity |
 | Font migration pending | 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 errors, fixed-point sizing and advance, 249–250 cache files, 252–254 size, skew and table handling, and remaining effects |

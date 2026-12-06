@@ -1,16 +1,7 @@
 /*
  * vdi_entry.c - Front end of the screen driver and mouse stuff
  *
- * Identical to vdi/arch/arm/vdi_entry.c: none of it is actually ARM
- * assembly or ARM-specific -- GSX_ENTRY() relies only on ordinary C
- * parameter passing (any calling convention that passes the first two
- * arguments as plain values works, SysV x86-64 included), and mouse_int()/
- * wheel_int() only touch arch-neutral linea_vars state. Kept as a
- * separate per-arch copy rather than moved to a generic location for the
- * same reason as util/arch/x86_64/memmove.c: nothing forces vdi_entry.o
- * to build from here specifically, but co-locating it under arch/x86_64/
- * documents that this arch reached the same "no arch-specific mouse/GSX
- * hardware yet" state ARM did, rather than looking like an oversight.
+ * Front end for the remaining x32 kernel VDI service.
  *
  * mouse_int()/wheel_int() are registered as callbacks (vdi/vdi_mouse.c's
  * Initmous()/kbd_vectors->statvec) but never actually invoked on this

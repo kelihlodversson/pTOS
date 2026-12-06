@@ -18,7 +18,6 @@
 
 // ==== Definitions ==========================================================
 
-        .globl  C_SYM(gemtrap)        // call VDI/AES
         .globl  C_SYM(biostrap)       // call BIOS from C
         .globl  C_SYM(xbiostrap)      // call XBIOS from C
         .globl  C_SYM(xbios_unimpl)
@@ -70,42 +69,6 @@
         .extern C_SYM(proc_stk)
 
         .text
-/*
- * _gemtrap - VDI trap dispatcher
- *
- * This functions checks for a trap-2 VDI call and jumps to the VDI dispatcher
- * then. It also provides a simple vq_gdos call and the "d0=-1" query function
- * that returns the dispatcher's address.
- *
- * Note that this function does not care about AES calls since the AES later
- * hooks into the trap-2 vector itself.
- *
- */
-
-C_SYM(gemtrap):
-        cmp     r0, #0x73               // VDI call?
-        beq     2f
-
-no_vdi:
-        cmn     r0, #2                  // vq_gdos call? (r0 == -2)
-        beq     1f                      // r0 is already -2  -  no GDOS installed
-
-        cmn     r0, #1                  //  query for jsr:able address? (r0 == -1?)
-        ldreq   r0, =C_SYM(GSX_ENTRY)         // Return address of VDI dispatcher
-1:
-        movs    pc, lr                  // Return from exception
-2:
-        // save return state onto the SVC stack
-        srsfd sp!, #0x13
-        // the FPU registers the kernel may change (r2 is free)
-        FPU_PUSH_SCRATCH r2
-        // Call VDI entry. Arguments are already in registers at the right place
-        bl      C_SYM(GSX_ENTRY)
-        FPU_POP_SCRATCH r2
-        // return to caller with saved state on stack
-        rfefd   sp!
-
-
 #if CONF_WITH_USER_ASPACE
         .globl C_SYM(arm_cdis_svc)
 C_SYM(arm_cdis_svc):

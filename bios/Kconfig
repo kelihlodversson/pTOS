@@ -265,7 +265,7 @@ config CONF_WITH_VIRTIO_BLK
 config CONF_WITH_VIRTIO_GPU
 
 	bool "virtio-gpu 2D framebuffer driver"
-	depends on CONF_WITH_VIRTIO && (CONF_WITH_VDI_BACKEND_TRUECOLOR32 || MACHINE_VIRT_M68K)
+	depends on CONF_WITH_VIRTIO && (MACHINE_VIRT_ARM || MACHINE_VIRT_M68K)
 	default y
 	help
 	  Use a virtio-gpu-device's 2D resource as the XRGB8888 framebuffer on

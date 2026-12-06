@@ -38,7 +38,6 @@ void int_timerc(void);
 void biostrap(void);
 void xbiostrap(void);
 #if CONF_WITH_NATIVE_ABI
-void gemtrap(void);    /* ARM's own VDI trap dispatcher, bios/arch/arm/vectorsasm.S */
 #endif
 
 void just_rte(void);
