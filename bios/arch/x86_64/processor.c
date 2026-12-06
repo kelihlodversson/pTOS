@@ -172,9 +172,9 @@ void just_rts(void)
 }
 
 /*
- * just_rte()/gemtrap()/biostrap()/xbiostrap()/default_etv_critic():
+ * just_rte()/biostrap()/xbiostrap()/default_etv_critic():
  * on m68k/ARM these are real trap-entry assembly stubs, installed at
- * fixed vector addresses (VEC_LEVEL1..7, VEC_DIVNULL, VEC_GEM, VEC_BIOS,
+ * fixed vector addresses (VEC_LEVEL1..7, VEC_DIVNULL, VEC_BIOS,
  * VEC_XBIOS -- bios.c's vecs_init()) and reached via a CPU-level
  * trap/exception instruction (m68k's "trap #N", ARM's "svc"). This
  * arch's GEMDOS/BIOS/XBIOS calls never go through that mechanism at all
@@ -187,10 +187,6 @@ void just_rts(void)
  * than an unrelated address.
  */
 void just_rte(void)
-{
-}
-
-void gemtrap(void)
 {
 }
 

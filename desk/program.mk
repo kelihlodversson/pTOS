@@ -19,6 +19,7 @@ DESK_OBJ += $(DESK_OBJDIR)/desk_vdi.o
 DESK_VDI_DEP = obj/libvdi/libvdi.so
 DESK_VDI_LINK = -Lobj/libvdi -lvdi
 $(DESK_OBJDIR)/desk_vdi.o: DESK_CFLAGS += -Ilib/gemlib -Ilib/vdi/include
+$(DESK_OBJDIR)/desk_vdi.o: lib/gemlib/mt_gem.h include/libvdi_driver.h lib/vdi/include/compiler.h
 else
 DESK_VDI_DEP = obj/x32/libptos-vdi.a
 endif
