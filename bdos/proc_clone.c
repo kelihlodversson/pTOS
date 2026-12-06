@@ -157,7 +157,8 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
             !(args->resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS)))
             return EINVAL;
         if ((args->resources & PROC_CLONE_COPY_DESCRIPTORS) &&
-            ((args->resources & PROC_CLONE_COPY_FILES) || args->vm_policy != PROC_CLONE_SHARE_VM))
+            ((args->resources & PROC_CLONE_COPY_FILES) ||
+             (args->vm_policy != PROC_CLONE_SHARE_VM && args->vm_policy != PROC_CLONE_SCOPED_VM)))
             return EINVAL;
 #endif
         target = loaded_shared ? args->prepared_process : NULL;
@@ -794,7 +795,7 @@ LONG proc_clone_fork(SYSCALL_RETURN *saved, BOOL vfork)
 #endif
 
 static LONG clone_start_entry(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_ARGS *startup,
-                             VADDR pid, VADDR tid, BOOL return_pid,BOOL scoped,
+                             VADDR pid, VADDR tid, BOOL return_pid,
                              const struct kproc_image_policy *image_policy, const struct ptos_clone_blocks *blocks)
 {
     PROC_CLONE_TRANSACTION *tx = NULL;
@@ -808,9 +809,9 @@ static LONG clone_start_entry(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_
 #endif
     if (!args || !startup || (args->process_policy != PROC_CLONE_NEW_PROCESS &&
         args->process_policy != PROC_CLONE_SAME_PROCESS) ||
-        (scoped ? (args->vm_policy!=PROC_CLONE_SCOPED_VM || args->process_policy!=PROC_CLONE_NEW_PROCESS || return_pid) :
-         return_pid ? (args->vm_policy != PROC_CLONE_PRIVATE_VM || args->process_policy != PROC_CLONE_NEW_PROCESS || pid || tid)
-                    : args->vm_policy != PROC_CLONE_SHARE_VM))
+        (return_pid ? (args->vm_policy != PROC_CLONE_PRIVATE_VM || args->process_policy != PROC_CLONE_NEW_PROCESS || pid || tid)
+                    : (args->vm_policy != PROC_CLONE_SHARE_VM &&
+                      !(args->vm_policy == PROC_CLONE_SCOPED_VM && args->process_policy == PROC_CLONE_NEW_PROCESS))))
         return EINVAL;
     if (!ksched_clone_context(args->source,&controller)) return EINVFN;
     error = proc_clone(args,&tx);
@@ -844,7 +845,7 @@ done:
     return error ? error : (return_pid ? (LONG)created.pid : (LONG)identity);
 }
 LONG proc_clone_start_public(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_ARGS *startup, VADDR pid, VADDR tid)
-{ return clone_start_entry(args, startup, pid, tid, FALSE,FALSE,NULL,NULL); }
+{ return clone_start_entry(args, startup, pid, tid, FALSE,NULL,NULL); }
 #if CONF_WITH_IMAGE_POLICY_TEST
 LONG proc_clone_start_image_policy_test(const PROC_CLONE_ARGS *args,const THREAD_STARTUP_ARGS *startup)
 {
@@ -853,16 +854,12 @@ LONG proc_clone_start_image_policy_test(const PROC_CLONE_ARGS *args,const THREAD
     if (!args || args->process_policy!=PROC_CLONE_NEW_PROCESS || args->vm_policy!=PROC_CLONE_SHARE_VM)
         return EINVAL;
     error=kproc_image_policy_capture(args->source,&policy);
-    return error?error:clone_start_entry(args,startup,0,0,FALSE,FALSE,&policy,NULL);
+    return error?error:clone_start_entry(args,startup,0,0,FALSE,&policy,NULL);
 }
 #endif
 #if CONF_WITH_PRIVATE_CLONE || CONF_WITH_PRIVATE_CLONE_TEST
 LONG proc_clone_start_private(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_ARGS *startup, const struct ptos_clone_blocks *blocks)
-{ return clone_start_entry(args, startup, 0, 0, TRUE,FALSE,NULL,blocks); }
-#endif
-#if CONF_WITH_PRIVATE_CLONE_TEST
-LONG proc_clone_start_scoped_test(const PROC_CLONE_ARGS *args,const THREAD_STARTUP_ARGS *startup,VADDR pid,VADDR tid)
-{ return clone_start_entry(args,startup,pid,tid,FALSE,TRUE,NULL,NULL); }
+{ return clone_start_entry(args, startup, 0, 0, TRUE,NULL,blocks); }
 #endif
 
 LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *created)

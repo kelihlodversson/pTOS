@@ -136,8 +136,8 @@ LONG proc_clone_prepare_image_policy(PROC_CLONE_TRANSACTION *,const struct kproc
  * before publication preserves transaction and outputs; success consumes it
  * and waits using the existing cooperative scheduler, returning value ids. */
 LONG proc_clone_exec(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_COMPLETION *completion);
-/* Normalized public NEW_PROCESS or SAME_PROCESS/SHARE_VM request. Constructs and owns the
- * asynchronous observer, returns positive signed TID or an error, and retains
+/* Public shared-VM startup. A new process may request a separate allocation scope.
+ * Owns its asynchronous observer, returns a positive signed TID or error, and retains
  * no caller-stack data after return. Requires the current managed task. */
 LONG proc_clone_start_public(const PROC_CLONE_ARGS *, const THREAD_STARTUP_ARGS *, VADDR pid, VADDR tid);
 #if CONF_WITH_IMAGE_POLICY_TEST
@@ -146,9 +146,6 @@ LONG proc_clone_start_image_policy_test(const PROC_CLONE_ARGS *,const THREAD_STA
 #if CONF_WITH_PRIVATE_CLONE || CONF_WITH_PRIVATE_CLONE_TEST
 struct ptos_clone_blocks;
 LONG proc_clone_start_private(const PROC_CLONE_ARGS *, const THREAD_STARTUP_ARGS *, const struct ptos_clone_blocks *);
-#endif
-#if CONF_WITH_PRIVATE_CLONE_TEST
-LONG proc_clone_start_scoped_test(const PROC_CLONE_ARGS *, const THREAD_STARTUP_ARGS *,VADDR,VADDR);
 #endif
 /* Owned observer required. Success consumes transaction and returns identities
  * immediately into an existing group; failures preserve it for abort except

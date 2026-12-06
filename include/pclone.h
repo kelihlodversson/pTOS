@@ -33,7 +33,11 @@
 /* With COPY_ALL_HANDLES, also omit FD_CLOEXEC bindings when taking the
  * snapshot. FD_CLOFORK still applies. Used to launch a fresh image. */
 #define CLONE_CLOSE_ON_EXEC         (1U << 8)
-#define PTOS_CLONE_FLAG_MASK        (31U | CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS | CLONE_CLOSE_ON_EXEC)
+/* With VM and a new PROCESS, retain access to existing mappings and give
+ * the child its own allocation scope for Malloc and Mmap. The kernel
+ * reclaims that scope when its last owner exits, including fault exit. */
+#define CLONE_SCOPED_VM             (1U << 9)
+#define PTOS_CLONE_FLAG_MASK        (31U | CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS | CLONE_CLOSE_ON_EXEC | CLONE_SCOPED_VM)
 struct ptos_clone_blocks {
     uint32_t base, companion;
 };
