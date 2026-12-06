@@ -62,8 +62,17 @@ GEM MFDB icons and images remains part of the cutover.
   libvdi. OrthoTOS already dispatches through libvdi and preserves the
   native legacy trap frame.
 - BIOS `conout.c`, `vt52.c`, `font.c` and `cdis_console.c` provide
-  independent text rendering. Audit remaining uses of legacy screen
-  geometry, `lineavars`, font and cursor state before deleting kernel VDI.
+  independent text rendering. Console font selection uses the current
+  display mode and the locale's built-in bitmaps. Legacy Line-A font
+  publication and GDOS font substitutions are confined to `lineainit.c`.
+  The console objects have no VDI or Line-A symbol imports. The video
+  mode and boot entry points still initialize legacy graphics separately.
+- Before CDIS starts, VT52 writes to the hardware-backed scanout. Once
+  the kernel console surface exists it presents from that backing. Panic
+  output detaches the surface without allocation or compositor scheduling.
+  The x32 scene regression covers restoring application surfaces after
+  a fullscreen console child exits or faults. Keep explicit early-boot
+  and panic validation in the final acceptance matrix.
 - Keep the kernel and userspace build paths usable during migration.
   At retirement remove kernel VDI render objects, workstation lifecycle,
   the selector and private class, retired import bindings and Kconfig

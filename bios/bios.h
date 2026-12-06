@@ -34,6 +34,13 @@ void bconout_str(WORD handle, const char* str);
 
 /* Line-A functions */
 void linea_init(void); /* initialize variables */
+struct font_head;
+void linea_font_init(const struct font_head *small, const struct font_head *medium,
+                     const struct font_head *large);
+void linea_font_mode(void);
+#if CONF_WITH_VDI_SCALABLE_FONTS
+void linea_font_forms_changed(void);
+#endif
 
 /* functions below implemented in panicasm.S */
 

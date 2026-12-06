@@ -14,6 +14,7 @@
 
 #include "emutos.h"
 #include "bios.h"
+#include "biosext.h"
 #include "lineavars.h"
 #include "screen.h"
 #include "screen_mode.h"
@@ -35,6 +36,52 @@ MCS ext_mouse_cursor_save;   /* use for v_planes > 4 */
 
 MCS *mcs_ptr;   /* ptr to current mouse cursor save area, based on v_planes */
 struct _lineavars linea_vars;
+
+/* RAM copies of the three ROM fonts for the legacy VDI font chain. */
+Fonthead fon6x6, fon8x8, fon8x16;
+const Fonthead *sysfonts[4];
+
+void linea_font_init(const Fonthead *small, const Fonthead *medium, const Fonthead *large)
+{
+    fon6x6 = *small;
+    fon8x8 = *medium;
+    fon8x16 = *large;
+    /* The 8x8 and 8x16 headers form the size chain used by text_init(). */
+    fon8x8.next_font = &fon8x16;
+    linea_vars.font_count = 1;
+    sysfonts[0] = small;
+    sysfonts[1] = medium;
+    sysfonts[2] = large;
+    sysfonts[3] = NULL;
+}
+
+static void linea_font_tables(const Fonthead *font)
+{
+    linea_vars.v_fnt_wr = font->form_width;
+    linea_vars.v_fnt_ad = (const UWORD *)font->dat_table;
+    linea_vars.v_off_ad = font->off_table;
+}
+
+void linea_font_mode(void)
+{
+    const Fonthead *font = linea_vars.V_REZ_VT < 400 ? &fon8x8 : &fon8x16;
+    linea_vars.v_cel_ht = font->form_height;
+    linea_vars.v_cel_wr = linea_vars.v_lin_wr * font->form_height;
+    linea_vars.v_cel_mx = (linea_vars.V_REZ_HZ / font->max_cell_width) - 1;
+    linea_vars.v_cel_my = (linea_vars.V_REZ_VT / font->form_height) - 1;
+    linea_vars.v_fnt_st = font->first_ade;
+    linea_vars.v_fnt_nd = font->last_ade;
+    linea_font_tables(font);
+}
+
+#if CONF_WITH_VDI_SCALABLE_FONTS
+void linea_font_forms_changed(void)
+{
+    linea_font_tables(linea_vars.V_REZ_VT < 400 ? &fon8x8 : &fon8x16);
+    sysfonts[1] = &fon8x8;
+    sysfonts[2] = &fon8x16;
+}
+#endif
 
 /*
  * linea_init - init linea variables

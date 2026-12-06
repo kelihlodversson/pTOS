@@ -375,6 +375,7 @@ static void start_external_cli(char *env)
  */
 static void bios_init(void)
 {
+    const Fonthead *font6x6, *font8x8, *font8x16;
     KDEBUG(("bios_init()\n"));
 
     /* initialize Native Features, if available
@@ -454,7 +455,9 @@ static void bios_init(void)
     KDEBUG(("fill_cookie_jar()\n"));
     fill_cookie_jar();  /* detect hardware features and fill the cookie jar */
     KDEBUG(("font_init()\n"));
-    font_init();        /* initialize font ring (requires cookie_akp) */
+    get_fonts(&font6x6, &font8x8, &font8x16); /* requires cookie_akp */
+    font_init(font8x8, font8x16);
+    linea_font_init(font6x6, font8x8, font8x16);
 
 #if CONF_WITH_BLITTER
     /*
@@ -513,6 +516,7 @@ static void bios_init(void)
     screen_init_address();
 
     KDEBUG(("vt52_init()\n"));
+    linea_font_mode();
     vt52_init();        /* initialize the vt52 console */
 
     /* Now kcprintf() will also send debug info to the screen */

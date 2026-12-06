@@ -62,7 +62,7 @@
 #include "../bdos/bdosstub.h"
 #include "directory.h"
 #include "../bios/vectors.h"
-#include "../bios/font.h"
+#include "../bios/bios.h"
 #include "../bios/country.h"
 #include "vdistub.h"
 #include "vdi_ftsystem.h"
@@ -549,7 +549,7 @@ static void sfont_system(void)
         fon8x8.off_table = new8.off_table;
         fon8x8.form_width = new8.form_width;
         fon8x8.dat_table = new8.dat_table;
-        font_forms_changed();
+        linea_font_forms_changed();
         KINFO(("GDOS: %s (%s) is the system font\n", vdi_sfonts[i].name, name));
     }
     else

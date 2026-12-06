@@ -24,7 +24,6 @@
 #include "tosvars.h"
 #include "lineavars.h"
 #include "nvram.h"
-#include "font.h"
 #include "vt52.h"
 #include "xbiosbind.h"
 #include "vectors.h"
@@ -211,6 +210,7 @@ WORD esetshift(WORD mode)
      * because the resolution may have changed, we must reinitialise
      * the VT52 emulator
      */
+    linea_font_mode();
     vt52_init();
 
     return oldmode;
@@ -643,7 +643,7 @@ void screen_init_mode(void)
      * -- so the allocation has to happen here instead, not in
      * screen_init_address() where the m68k targets do their equivalent
      * VRAM setup. Without this, V_REZ_HZ/VT and v_lin_wr stay at their
-     * zeroed BSS defaults, font_set_default() derives a bogus (0/x)-1
+     * zeroed BSS defaults, the console derives a bogus (0/x)-1
      * cell count that underflows to 0xffff, and the first screen clear
      * sweeps far past the framebuffer into peripheral I/O space. */
     raspi_screen_init();
@@ -749,6 +749,7 @@ void set_rez_hacked(void)
 {
     rez_was_hacked = TRUE;
 
+    linea_font_mode();
     vt52_init();            /* initialize the vt52 console */
 }
 
@@ -1296,7 +1297,7 @@ WORD setscreen(UBYTE *logLoc, const UBYTE *physLoc, WORD rez, WORD videlmode)
     /* handle EmuCON extension */
     if ((logLoc == (UBYTE *)-1) && (physLoc == (UBYTE *)-1) && (rez == -1)) {
         MAYBE_UNUSED(videlmode);
-        font_set_default();
+        linea_font_mode();
         vt52_init();
         return 0;
     }
@@ -1350,6 +1351,7 @@ WORD setscreen(UBYTE *logLoc, const UBYTE *physLoc, WORD rez, WORD videlmode)
     vblsem = 0;
     /* Re-initialize line-a, VT52 etc: */
     linea_init();
+    linea_font_mode();
     vt52_init();
     /* Restart VBL processing */
     vblsem = 1;
