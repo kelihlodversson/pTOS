@@ -136,7 +136,7 @@ static int acquire(void *context, const char *name, DL_MAPPING *mapping)
     for (i = 0; DL_LIBDIR[i]; i++) path[i + 2] = DL_LIBDIR[i];
     for (j = 0; ; j++) { path[i + 2 + j] = name[j]; if (!name[j]) break; }
     o = &objects[used_objects];
-    rc = dl_file_open(&o->file, path, name, DL_FILE_SEGMENTS);
+    rc = dl_file_open(&o->file, path, name);
     if (rc) return rc;
     o->identity = identity;
     for (i = 0; i < sizeof(canon); i++) o->canonical[i] = canon[i];

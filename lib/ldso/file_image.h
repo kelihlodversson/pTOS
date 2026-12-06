@@ -10,10 +10,12 @@ typedef struct {
     uint32_t nwritable, reservation, reservation_size;
 } DL_FILE_IMAGE;
 
-typedef enum { DL_FILE_SEGMENTS, DL_PRIVATE_COPY } DL_FILE_MODE;
-
 void dl_file_writable(DL_FILE_IMAGE *image);
-int dl_file_open(DL_FILE_IMAGE *image, const char *path, const char *soname, DL_FILE_MODE mode);
+int dl_file_open(DL_FILE_IMAGE *image, const char *path, const char *soname);
+/* Late-loading a freestanding module keeps the address range continuously
+ * reserved and seals the image before exposing its entry points. */
+int dl_file_open_standalone(DL_FILE_IMAGE *image, const char *path, const char *soname);
+int dl_file_code(const DL_FILE_IMAGE *image, uintptr_t address);
 int dl_file_seal(DL_FILE_IMAGE *image);
 void dl_file_close(DL_FILE_IMAGE *image);
 #endif

@@ -1661,6 +1661,9 @@ endif
 endif
 endif
 
+lib/gemlib/mt_gem.h: lib/gemlib/mt_gem.h.in lib/gemlib/VERSION
+	$(MAKE) -C lib/gemlib CC="$(LDSO_CC)" mt_gem.h
+
 # Choose the interpreter/library ABI independently of the kernel build.
 ORTHOTOS_FASTCALL ?= OFF
 ORTHOTOS_BINDIR = obj/binfmt-root/BIN
@@ -1707,7 +1710,7 @@ $(ORTHOTOS_SOURCE)/CMakeLists.txt:
 $(ORTHOTOS_BINDIR): | obj
 	@mkdir -p $@
 
-$(ORTHOTOS_IMAGE): $(ORTHOTOS_LIBC) $(ORTHOTOS_CRT) FORCE $(ORTHOTOS_SOURCE)/CMakeLists.txt | $(ORTHOTOS_BINDIR)
+$(ORTHOTOS_IMAGE): lib/gemlib/mt_gem.h $(ORTHOTOS_LIBC) $(ORTHOTOS_CRT) FORCE $(ORTHOTOS_SOURCE)/CMakeLists.txt | $(ORTHOTOS_BINDIR)
 	cmake -S $(ORTHOTOS_SOURCE) -B obj/orthotos-build \
 	  -DCMAKE_TOOLCHAIN_FILE=$(abspath $(ORTHOTOS_SOURCE)/cmake/ptos-m68k.cmake) \
 	  -DPTOS_KERNEL_DIR=$(CURDIR) -DPTOS_LIBC_BUILD_DIR=$(LIBCMINI_BUILDDIR) \
