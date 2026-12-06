@@ -30,6 +30,8 @@ typedef struct kaspace_member KASPACE_MEMBER;
  * trusted construction uses these; identities are canonical, never raw PDs.
  * Prepared membership owns its root and must be moved or released once. */
 LONG kaspace_member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER **result);
+LONG kaspace_member_add_scope(KASPACE *space,UQUAD number,void *identity,
+                              KASPACE_MEMBER **members,KASPACE_SCOPE **scope);
 LONG kaspace_member_inherit(const KASPACE_MEMBER *source,UQUAD number,void *identity,
                            KASPACE_MEMBER **result);
 BOOL kaspace_member_selects(const KASPACE_MEMBER *,const KASPACE_SCOPE *);

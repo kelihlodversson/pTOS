@@ -33,7 +33,7 @@ static struct linea_state *create(int fd)
     struct linea_state *s;
     struct screen *w;
     short *end;
-    uintptr_t memory;
+    int64_t memory;
     unsigned long stride = 0;
     int64_t mapped = 0;
     if (fd >= 0) {
@@ -47,18 +47,18 @@ static struct linea_state *create(int fd)
     }
     if (display.width > INT16_MAX || display.height > INT16_MAX || stride > UINT16_MAX)
         return 0;
-    memory = (uintptr_t)Malloc(sizeof(*s));
-    if ((int32_t)memory <= 0) return 0;
-    s = (struct linea_state *)memory;
-    {
-        unsigned int i;
-        for (i = 0; i < sizeof(*s); i++) ((unsigned char *)s)[i] = 0;
-    }
+    memory = dl_syscall(GEMDOS_MMAP, 0, sizeof(*s), PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_SCOPED, UINT64_MAX, 0);
+    if (memory <= 0) return 0;
+    s = (struct linea_state *)(uintptr_t)memory;
     w = &s->target;
     if (fd >= 0) {
         mapped = dl_syscall(GEMDOS_MMAP, 0, surface.bytes, PROT_READ | PROT_WRITE,
-                            MAP_SHARED, fd, 0);
-        if (mapped <= 0) { Mfree(s); return 0; }
+                            MAP_SHARED | MAP_SCOPED, fd, 0);
+        if (mapped <= 0) {
+            dl_syscall(GEMDOS_MUNMAP, (uintptr_t)s, sizeof(*s), 0, 0, 0, 0);
+            return 0;
+        }
     }
     w->width = display.width; w->height = display.height;
     w->pixels = (void *)(uintptr_t)mapped; w->stride = stride;
@@ -101,7 +101,7 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
             if (fresh->target.pixels)
                 dl_syscall(GEMDOS_MUNMAP, (uintptr_t)fresh->target.pixels,
                            fresh->target.height * fresh->target.stride, 0, 0, 0, 0);
-            Mfree(fresh);
+            dl_syscall(GEMDOS_MUNMAP, (uintptr_t)fresh, sizeof(*fresh), 0, 0, 0, 0);
             s = empty;
         }
     }

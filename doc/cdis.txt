@@ -156,7 +156,10 @@ A graphical launcher can pass PTOS_VDI_SURFACE=<decimal fd> in the classic
 environment and grant the surface descriptor across exec. OrthoTOS binds
 the shared mapping before transferring control to the PRG. Later closing
 or reusing that descriptor leaves the mapping attached to its original
-object. A000 without a delegated surface can report display geometry.
+object. The Line-A tables and surface mapping use MAP_SCOPED so their
+lifetime follows the staged process and any descendants that retain them.
+The enclosing ELF's loader and shared VDI registry keep their ordinary
+allocation lifetime. A000 without a delegated surface can report geometry.
 Drawing outside an authorized target returns EACCDN.
 
 A001/A002 transfer RGB565 WORDs on the packed XRGB8888 surface. A003

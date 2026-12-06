@@ -35,6 +35,9 @@
 #define MAP_ANONYMOUS       0x20
 #define MAP_ANON            MAP_ANONYMOUS
 #define MAP_FIXED_NOREPLACE 0x100000
+/* The mapping follows the creating process and any descendants that retain
+ * it. Other processes sharing the VM do not retain it merely by sharing VM. */
+#define MAP_SCOPED          0x200000
 
 /* Preferred automatic placement; explicit mappings use the broader user
  * ranges of include/procmem.h, avoiding images and other reservations. */

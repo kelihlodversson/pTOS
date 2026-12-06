@@ -31,13 +31,6 @@ the logical basepage is shared and its original DTA field is unchanged.
 Shared-VM descendants keep that mirror isolation even when they request
 plain CLONE_VM or only standard handles. A private clone or replacement
 image can update its own basepage mirror.
-CLONE_SCOPED_VM = 1<<9 requires CLONE_VM and a new PROCESS. The child
-retains its access to the caller's existing allocations and mappings. New
-Malloc and Mmap calls use a separate allocation scope, which the kernel
-reclaims after the last owner leaves, including after a fault. OrthoTOS
-uses it for staged 4/104 launches so the parent keeps the TPA while the
-child's Line-A tables and surface mapping follow the child's lifetime.
-
 Each PROCESS keeps its own descriptor table and close rights. Inherited open
 files share their underlying file position and description. Later open, close,
 duplication and rebinding operations update the caller's table. CWD still

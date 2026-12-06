@@ -108,12 +108,6 @@ int main(void)
         a.child_pid = (int32_t *)(uintptr_t)0x4001; calls=0;
         assert(clone_validate_v1(&a,&abi,access_user,&calls) == CLONE_INVALID && !calls);
         a.child_pid = 0;
-        a.flags = CLONE_SCOPED_VM;
-        assert(clone_validate_v1(&a,&abi,access_user,&calls) == CLONE_INVALID);
-        a.flags |= CLONE_VM | CLONE_SAME_PROCESS;
-        assert(clone_validate_v1(&a,&abi,access_user,&calls) == CLONE_INVALID);
-        a.flags &= ~CLONE_SAME_PROCESS;
-        assert(clone_validate_v1(&a,&abi,access_user,&calls) == CLONE_VALID);
         a.flags = CLONE_MOVE_BLOCKS | CLONE_VM;
         assert(clone_validate_v1(&a, &abi, access_user, &calls) == CLONE_INVALID);
         a.flags = CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS | CLONE_COPY_ALL_HANDLES;

@@ -376,9 +376,6 @@ static long clone_request(uint64_t address, uint64_t size)
     copied = clone_copy_v1(&args, address, size, clone_copy, &copy_error);
     if (copied == CLONE_COPY_BAD_SIZE) return EINVAL;
     if (copied != CLONE_COPY_OK) return copy_error != E_OK ? copy_error : EIMBA;
-#if CONF_WITH_PRIVATE_CLONE_TEST
-    if (scoped_test) args.flags |= CLONE_SCOPED_VM;
-#endif
     valid = clone_validate_v1(&args, &abi, clone_access, NULL);
     if (valid == CLONE_INVALID) return EINVAL;
     if (valid != CLONE_VALID) return EIMBA;
@@ -396,7 +393,8 @@ static long clone_request(uint64_t address, uint64_t size)
     if (files_test && (args.flags&CLONE_SAME_PROCESS)) return EINVAL;
 #endif
 #if CONF_WITH_PRIVATE_CLONE_TEST
-    if (private_test && ((args.flags & CLONE_SAME_PROCESS) || args.child_pid || args.child_tid)) return EINVAL;
+    if ((private_test && ((args.flags & CLONE_SAME_PROCESS) || args.child_pid || args.child_tid)) ||
+        (scoped_test && (args.flags&CLONE_SAME_PROCESS))) return EINVAL;
 #endif
 #if CONF_WITH_MULTITHREADING
     {
@@ -423,8 +421,8 @@ static long clone_request(uint64_t address, uint64_t size)
         policy.vm_policy =
 #if CONF_WITH_PRIVATE_CLONE_TEST
             private_test ? PROC_CLONE_PRIVATE_VM :
+            scoped_test ? PROC_CLONE_SCOPED_VM :
 #endif
-            (args.flags & CLONE_SCOPED_VM) ? PROC_CLONE_SCOPED_VM :
             (args.flags & CLONE_PRIVATE_PID) ? PROC_CLONE_PRIVATE_VM : PROC_CLONE_SHARE_VM;
         policy.resources = ((args.flags & CLONE_COPY_STANDARD_HANDLES) ? PROC_CLONE_COPY_STANDARD_HANDLES : 0) |
                            ((args.flags & CLONE_COPY_CWD) ? PROC_CLONE_COPY_CWD : 0);
@@ -448,6 +446,8 @@ static long clone_request(uint64_t address, uint64_t size)
 #endif
 #if CONF_WITH_PRIVATE_CLONE_TEST
             private_test ? proc_clone_start_private(&policy, &startup, NULL) :
+            scoped_test ? proc_clone_start_scoped_test(&policy,&startup,
+                    (VADDR)(uintptr_t)args.child_pid,(VADDR)(uintptr_t)args.child_tid) :
 #endif
 #if CONF_WITH_PRIVATE_CLONE
             (args.flags & CLONE_PRIVATE_PID) ? proc_clone_start_private(&policy, &startup,

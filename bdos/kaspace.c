@@ -206,12 +206,13 @@ static void *mapping_alloc(ULONG bytes)
 #define mapping_alloc(bytes) kalloc(bytes)
 #endif
 
-static LONG member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER **result)
+static LONG member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER **result,
+                        BOOL mapping_mutation)
 {
     KASPACE_SCOPE *scope;
     KASPACE_MEMBER *member;
     if (!space || !number || !identity || !result || *result) return EINVAL;
-    if (space->mutating || space->reaping) return EACCDN;
+    if (space->reaping || (space->mutating && !mapping_mutation)) return EACCDN;
     scope=mapping_alloc(sizeof(*scope));
     if (!scope) return ENSMEM;
     member=mapping_alloc(sizeof(*member));
@@ -226,7 +227,24 @@ static LONG member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER
 }
 
 LONG kaspace_member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER **result)
-{ return member_new(space,number,identity,result); }
+{ return member_new(space,number,identity,result,FALSE); }
+
+LONG kaspace_member_add_scope(KASPACE *space,UQUAD number,void *identity,
+                              KASPACE_MEMBER **members,KASPACE_SCOPE **scope)
+{
+    KASPACE_MEMBER *member=NULL;
+    LONG error;
+    if (!space || !space->mutating || space->mutation_actor!=mapping_actor() ||
+        !members || !kaspace_member_matches(*members,space,number,identity) ||
+        !scope || *scope) return EACCDN;
+    error=member_new(space,number,identity,&member,TRUE);
+    if (!error) {
+        member->owner_next=*members;
+        *members=member;
+        *scope=member->scope;
+    }
+    return error;
+}
 
 LONG kaspace_member_inherit(const KASPACE_MEMBER *source,UQUAD number,void *identity,
                            KASPACE_MEMBER **result)
