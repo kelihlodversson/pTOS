@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Check physical x32 scanout while a native client sleeps, then computes."""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+
+
+def command(qemu, operation, **arguments):
+    qemu.stdin.write(json.dumps(dict(execute=operation, arguments=arguments)) + "\n")
+    qemu.stdin.flush()
+    for line in qemu.stdout:
+        message = json.loads(line)
+        if "error" in message:
+            raise RuntimeError(message["error"])
+        if "return" in message:
+            return
+    raise RuntimeError("QEMU closed the monitor")
+
+
+def sample(qemu, path):
+    command(qemu, "screendump", filename=str(path), format="ppm")
+    with path.open("rb") as f:
+        assert f.readline().strip() == b"P6"
+        width, height = map(int, f.readline().split())
+        assert width >= 100 and height >= 80 and f.readline().strip() == b"255"
+        rgb = f.read()
+    return tuple(rgb[3 * (y * width + x):3 * (y * width + x + 1)].hex()
+                 for x, y in ((4, 4), (12, 12), (47, 36), (37, 29)))
+
+
+def run(work):
+    boot = work / "EFI/BOOT"
+    boot.mkdir(parents=True)
+    shutil.copy("pc-x86_64.efi", boot / "BOOTX64.EFI")
+    libraries = work / "GEMSYS/LIB/X32"
+    libraries.mkdir(parents=True)
+    for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO"):
+        shutil.copy(Path("obj/ldso/runtime/GEMSYS/LIB/X32") / name, libraries)
+    shutil.copy("obj/libvdi/vdicaps.so", libraries / "VDICAPS.SO")
+    drivers = libraries / "VDI"
+    drivers.mkdir()
+    shutil.copy("tests/libvdi/assign.sys", drivers / "ASSIGN.SYS")
+    shutil.copy("obj/libvdi/probe.so", drivers / "PROBE.SO")
+    shutil.copy("obj/libvdi/probe.so", drivers / "WRONG.SO")
+    module_test = work / "MODTEST.TOS"
+    shutil.copy("obj/libvdi/MODTEST.TOS", module_test)
+    app = work / "EMUDESK.PRG"
+    shutil.copy("obj/libvdi/SCENE.TOS", app)
+    disk = work / "disk.img"
+    subprocess.run(["sh", "tools/mkhdisk.sh", disk, "16777216", work/"EFI", work/"GEMSYS", app, module_test],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    firmware = Path(os.environ.get("OVMF_DIR", "/usr/share/OVMF"))
+    shutil.copy(firmware / "OVMF_VARS_4M.fd", work / "vars.fd")
+    serial = work / "serial"
+    # PROBE.SO has a 192 MiB virtual span and must load without faulting in its gaps.
+    args = ["qemu-system-x86_64", "-machine", "pc", "-cpu", "qemu64,+pdpe1gb", "-m", "160",
+            "-display", "none", "-nic", "none", "-monitor", "none", "-qmp", "stdio",
+            "-serial", f"file:{serial}", "-drive", f"format=raw,file={disk}",
+            "-drive", f"if=pflash,readonly=on,format=raw,file={firmware}/OVMF_CODE_4M.fd",
+            "-drive", f"if=pflash,format=raw,file={work}/vars.fd"]
+    if os.environ.get("QEMU_DATA_DIR"):
+        args += ["-L", os.environ["QEMU_DATA_DIR"]]
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as qemu:
+        try:
+            assert "QMP" in json.loads(qemu.stdout.readline())
+            command(qemu, "qmp_capabilities")
+            while not serial.exists() or b"CDIS mapped scene ready" not in serial.read_bytes():
+                if qemu.poll() is not None or (serial.exists() and b"scene setup failed" in serial.read_bytes()):
+                    raise RuntimeError(serial.read_text(errors="replace") if serial.exists() else "QEMU exited")
+                time.sleep(0.05)
+            desktop = ("123456", "b07030", "2080e0", "2080e0")
+            for expected in (desktop, ("ff0000",) * 4, desktop, ("00ff00",) * 4,
+                             desktop[:3] + ("e01090",)):
+                while sample(qemu, work / "scanout.ppm") != expected:
+                    log = serial.read_bytes()
+                    if b"scene setup failed" in log or qemu.poll() is not None:
+                        raise RuntimeError(log.decode(errors="replace"))
+                    time.sleep(0.05)
+        finally:
+            qemu.terminate()
+            qemu.wait()
+    print("CDIS scanout, mapped windows, normal and faulted console leases: PASS")
+
+
+if __name__ == "__main__":
+    def timeout(signum, frame):
+        raise TimeoutError("Timed out waiting for expected CDIS scanout")
+    signal.signal(signal.SIGALRM, timeout)
+    signal.alarm(60)
+    with tempfile.TemporaryDirectory(prefix="cdis-scene-") as directory:
+        run(Path(directory))

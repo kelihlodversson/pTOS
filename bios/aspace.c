@@ -395,9 +395,12 @@ static void copy_user(const ASPACE *as, UBYTE *kernel, VADDR va, ULONG bytes, BO
             chunk = bytes;
         aspace_translate(as, va, &phys, NULL);
         user = (UBYTE *)pmem32_virt(phys);
-        if (to_user)
+        if (to_user) {
             memcpy(user, kernel, chunk);
-        else
+#if CONF_WITH_CDIS_SURFACES
+            buffer_shared_written(phys);
+#endif
+        } else
             memcpy(kernel, user, chunk);
         kernel += chunk;
         va += chunk;
@@ -437,6 +440,9 @@ void *aspace_user_write_alias(const ASPACE *as, VADDR va, ULONG bytes)
     PADDR physical;
     if (!bytes || bytes > USER_PAGE_SIZE - (va & (USER_PAGE_SIZE - 1)) ||
         !range_copyable(as, va, bytes, TRUE) || !aspace_translate(as, va, &physical, NULL)) return NULL;
+#if CONF_WITH_CDIS_SURFACES
+    buffer_shared_written(physical);
+#endif
     return pmem32_virt(physical);
 }
 
@@ -767,6 +773,45 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
     return 1;
 }
 
+#if CONF_WITH_CDIS_SURFACES
+BOOL aspace_collect_shared(ASPACE *as, VADDR va, PADDR physical)
+{
+    PADDR mapped;
+    UWORD rights, flags;
+    if (!aspace_hw_lookup(as->root, va, &mapped, &rights, &flags) || mapped != physical)
+        return FALSE;
+#if ARCH_ARM
+    if (!(rights & ASPACE_PROT_WRITE)) return FALSE;
+    aspace_hw_update(as->root, va, rights & ~ASPACE_PROT_WRITE, flags);
+#else
+    if (!aspace_hw_collect_modified(as->root, va)) return FALSE;
+#endif
+    flush_if_current(as);
+    return TRUE;
+}
+
+#if ARCH_ARM
+/* The region owner already validated logical write permission and MAP_SHARED.
+ * Only promote an existing leaf belonging to a tracked object. */
+int aspace_handle_watched_write(ASPACE *as, VADDR va, UWORD access)
+{
+    PADDR mapped;
+    UWORD rights, flags;
+    BUFFER_SHARED_PAGE *shared;
+    if (!(access & ASPACE_PROT_WRITE) ||
+        !aspace_hw_lookup(as->root, va, &mapped, &rights, &flags)) return -1;
+    shared = buffer_shared_find(mapped);
+    if (!shared || !shared->changed || !(rights & ASPACE_PROT_USER)) return -1;
+    *shared->changed = TRUE;
+    if (!(rights & ASPACE_PROT_WRITE)) {
+        aspace_hw_update(as->root, va, rights | ASPACE_PROT_WRITE, flags);
+        flush_if_current(as);
+    }
+    return 1;
+}
+#endif
+#endif
+
 int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
 {
     BUFFER_SHARED_PAGE *shared = buffer_shared_find(physical);
@@ -778,6 +823,9 @@ int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
     present = aspace_translate(as,va,&old,NULL);
     if (present && !buffer_is_zero_page(old)) return 3;
     if (!shared || shared->aliases == UINT32_MAX) return 2;
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
+    if (shared->changed && !*shared->changed) leaf &= ~ASPACE_PROT_WRITE;
+#endif
     shared->pins++;
     mapped = (present || buffer_make_room(PMEM32_FAULT_RESERVE + PMEM32_FAULT_COST)) &&
              kaspace_materialization_change(as,va,PAGE,prot) &&
@@ -928,6 +976,12 @@ static BOOL protect_private(ASPACE *as, VADDR va, VADDR bytes, UWORD prot, BOOL 
                  || buffer_is_zero_page(phys)
 #endif
                  ? (UWORD)(prot & ~ASPACE_PROT_WRITE) : prot;
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
+            {
+                BUFFER_SHARED_PAGE *shared = buffer_shared_find(phys);
+                if (shared && shared->changed && !*shared->changed) pr &= ~ASPACE_PROT_WRITE;
+            }
+#endif
             (void)aspace_hw_update(as->root, va + i * PAGE, pr, fl);
 #if CONF_WITH_PRIVATE_CLONE
         }

@@ -19,6 +19,7 @@
 void vt52_init(void);               /* initialize the vt52 console */
 WORD cursconf(WORD, WORD);          /* XBIOS cursor configuration */
 
+void vt52_console_mode(BOOL active);
 void cputc(WORD);
 void blink(void);                   /* toggle cursor visibility (called from VBL) */
 

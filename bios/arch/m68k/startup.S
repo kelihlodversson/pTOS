@@ -165,19 +165,7 @@ C_SYM(main):
 main_entry:
         bra.w   _realmain   // MUST be 4 bytes long
 
-/*
- * Feature flags in extended OS header (see below)
- *
- *  Bit #       Usage
- *    0         EmuTOS will pass the address of the lineA variables via NatFeats
- *   1-31       (currently reserved)
- */
-#if DETECT_NATIVE_FEATURES
-# define OSXH_LINEA     (1<<0)
-#else
-# define OSXH_LINEA     0
-#endif
-#define OSXH_FEATURES   (OSXH_LINEA)
+#define OSXH_FEATURES   0       /* no exported Line-A variable table */
 
 /*
  *  Machine flags in extended OS header

@@ -34,12 +34,18 @@ typedef struct buffer_shared_page {
     struct buffer_shared_page *next;
     PADDR physical;
     ULONG aliases, pins;
+#if CONF_WITH_CDIS_SURFACES
+    BOOL *changed;              /* optional owner invalidation, separate from file writeback */
+#endif
 } BUFFER_SHARED_PAGE;
 
 void buffer_shared_register(BUFFER_SHARED_PAGE *page, PADDR physical);
 void buffer_shared_unregister(BUFFER_SHARED_PAGE *page);
 BUFFER_SHARED_PAGE *buffer_shared_find(PADDR physical);
 BOOL buffer_shared_unmap(PADDR physical);
+#if CONF_WITH_CDIS_SURFACES
+void buffer_shared_written(PADDR physical);
+#endif
 PADDR buffer_zero_page(void);
 /* NULL before the immutable zero page has been allocated. */
 BUFFER_SHARED_PAGE *buffer_zero_record(void);

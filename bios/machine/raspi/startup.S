@@ -8,6 +8,7 @@
 
 
 #include "asmdefs.h"
+#include "cdis.h"
 #include "header.h"
 #include "raspi_memmap.h"
 #include "arch/arm/fpusave.h"
@@ -505,9 +506,16 @@ C_SYM(arm_dispatch_svc):
     tst ip, #0x20
     ldrneh ip, [lr, #-2]
     ldreq ip, [lr, #-4]
-    and ip, ip, #0xf
-    ldr r0, =C_SYM(tos_vec_svc)
-    ldr r0, [r0, ip, lsl #2]
+    andne ip, ip, #0xff            // Thumb has an eight-bit SVC immediate
+    biceq ip, ip, #0xff000000      // A32 has a 24-bit immediate
+    cmp ip, #16
+    ldrlo r0, =C_SYM(tos_vec_svc)
+    ldrlo r0, [r0, ip, lsl #2]
+    ldrhs r0, =C_SYM(arm_svc_unhandled)
+#if CONF_WITH_USER_ASPACE
+    cmp ip, #CDIS_ARM_SVC
+    ldreq r0, =C_SYM(arm_cdis_svc)
+#endif
     ldr ip, [sp, #4]
     str r0, [sp, #4]
     /* Keep the eight-byte routing frame aligned while IRQs are enabled.

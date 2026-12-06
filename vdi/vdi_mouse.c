@@ -611,6 +611,14 @@ static BOOL cuis_pointer_ready, cuis_pointer_active, cuis_pointer_hidden, cuis_p
 static MFORM cuis_pointer_form, cuis_pointer_requested_form;
 static BOOL cuis_pointer_pending, cuis_pointer_applying;
 static BOOL cuis_pointer_requested_default, cuis_pointer_requested_hidden;
+#if CONF_WITH_CDIS_SURFACES
+void cuis_scanout_pointer(BOOL hide)
+{
+    if (!cuis_pointer_ready) return;
+    if (hide) hide_cur();
+    else dis_cur();
+}
+#endif
 static void apply_cuis_pointer(const MFORM *form, BOOL hidden)
 {
     BOOL release_initial = FALSE;

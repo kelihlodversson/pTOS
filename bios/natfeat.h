@@ -64,6 +64,5 @@ BOOL has_nf_shutdown(void);
 BOOL mmu_is_emulated(void);
 
 /* propagate address of linea variables to emulators */
-void nf_setlinea(void);
 
 #endif /* _NATFEAT_H */

@@ -1,0 +1,44 @@
+/* Opaque packed surface compositor. SPDX-License-Identifier: GPL-2.0-or-later */
+#include "emutos.h"
+#include "cdis_compose.h"
+
+void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
+                       const CDIS_LAYER *layers, ULONG count, const CDIS_RECT *area)
+{
+    LONG x, y, left = area->left, top = area->top;
+    LONG right = area->right, bottom = area->bottom;
+    ULONG i, unit;
+
+    if (!base || mode->layout != SCREEN_LAYOUT_PACKED ||
+        mode->color_model != SCREEN_COLOR_TRUECOLOR) return;
+    if (mode->pixel_format == SCREEN_PIXEL_XRGB8888) unit = 4;
+    else if (mode->pixel_format == SCREEN_PIXEL_RGB565) unit = 2;
+    else return;
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (right > mode->width) right = mode->width;
+    if (bottom > mode->height) bottom = mode->height;
+    for (y = top; y < bottom; y++) {
+        UBYTE *row = base + (ULONG)y * mode->pitch;
+        for (x = left; x < right; ) {
+            LONG end = right;
+            for (i = 0; i < count; i++) {
+                const CDIS_LAYER *layer = &layers[i];
+                /* CUIS validates each exclusive edge before publishing. */
+                if (y < layer->y || y >= layer->y + layer->height ||
+                    x >= layer->x + layer->width) continue;
+                if (x < layer->x) {
+                    if (end > layer->x) end = layer->x;
+                    continue;
+                }
+                if (end > layer->x + layer->width) end = layer->x + layer->width;
+                if (layer->image)
+                    cdis_image_span(layer->image, (ULONG)x - (ULONG)layer->x,
+                                    (ULONG)y - (ULONG)layer->y, end - x,
+                                    row + (ULONG)x * unit, mode->pixel_format);
+                break;
+            }
+            x = end;
+        }
+    }
+}

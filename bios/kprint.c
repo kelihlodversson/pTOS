@@ -17,7 +17,8 @@
 #include <stdarg.h>
 #include "doprintf.h"
 #include "nls.h"
-#include "lineavars.h"
+#include "console_state.h"
+#include "cdis_console.h"
 #include "vt52.h"
 #include "conout.h"
 #include "tosvars.h"
@@ -341,6 +342,7 @@ void dopanic(const char *fmt, ...)
 
     MAYBE_UNUSED(sr);
 
+    cdis_console_emergency();
     /* hide cursor, new line, new line */
     cprintf("\033f\033v\n\n");
     /* TODO use sane screen settings (color, address) */
@@ -595,9 +597,9 @@ void dopanic(const char *fmt, ...)
     proc_enum = (proc_enum << 24) | (LONG)((uintptr_t)pc & 0xffffffUL);
 
     /* improve display in ST Low */
-    start = (linea_vars.v_cel_mx == 39) ? "" : " ";
-    wrap = linea_vars.v_stat_0 & M_CEOL;       /* remember line wrap status */
-    linea_vars.v_stat_0 &= ~M_CEOL;            /*  & disable it             */
+    start = (bios_console.last_column == 39) ? "" : " ";
+    wrap = bios_console.status & M_CEOL;       /* remember line wrap status */
+    bios_console.status &= ~M_CEOL;            /*  & disable it             */
 
 #ifdef __arm__
     kcprintf("\nR0-3:  %s%08lx %08lx %08lx %08lx\n",
@@ -651,7 +653,7 @@ void dopanic(const char *fmt, ...)
 #endif
 
     if (wrap)
-        linea_vars.v_stat_0 |= M_CEOL;         /* restore line wrap status */
+        bios_console.status |= M_CEOL;         /* restore line wrap status */
 
     if (run)
     {

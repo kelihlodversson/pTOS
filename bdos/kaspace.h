@@ -30,6 +30,8 @@ typedef struct kaspace_member KASPACE_MEMBER;
  * trusted construction uses these; identities are canonical, never raw PDs.
  * Prepared membership owns its root and must be moved or released once. */
 LONG kaspace_member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER **result);
+LONG kaspace_member_add_scope(KASPACE *space,UQUAD number,void *identity,
+                              KASPACE_MEMBER **members,KASPACE_SCOPE **scope);
 LONG kaspace_member_inherit(const KASPACE_MEMBER *source,UQUAD number,void *identity,
                            KASPACE_MEMBER **result);
 BOOL kaspace_member_selects(const KASPACE_MEMBER *,const KASPACE_SCOPE *);
@@ -152,6 +154,12 @@ BOOL kaspace_heap_protection(KASPACE *,UQUAD address,UWORD *rights);
 int kaspace_heap_demand_page(KASPACE *space, UQUAD address, UWORD access);
 #if CONF_WITH_MMAP
 #include "page_reclaim.h"
+#if CONF_WITH_CDIS_SURFACES
+BOOL kaspace_collect_shared_page(const void *identity, ULONG offset, PADDR physical);
+#if CONF_WITH_CUIS
+void kaspace_sample_shared(ULONG budget);
+#endif
+#endif
 /* Remove translations covering the requested file bytes. A supplied page
  * restricts the change to shared aliases of that particular physical page.
  * A fault may replace its own zero translation after publishing the page. */
@@ -174,6 +182,11 @@ typedef struct mmap_region {
     KASPACE_SCOPE *scope;
     struct mmap_region *next;
 } MMAP_REGION;
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+void kaspace_mmap_adjust_scan(MMAP_REGION *removed, MMAP_REGION *survivor);
+#else
+#define kaspace_mmap_adjust_scan(removed, survivor) ((void)0)
+#endif
 typedef struct {
     MMAP_REGION *regions;
     UQUAD bytes;

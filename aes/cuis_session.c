@@ -4,8 +4,15 @@
 #include "cuis_region.h"
 #include "cuis_input.h"
 #include "biosext.h"
+#include "../bios/vt52.h"
 #include "ksched.h"
 #include "screen_mode.h"
+#include "cdis_console.h"
+#if CONF_WITH_CDIS_SURFACES
+#include "../bdos/cdis_compose.h"
+#include "../bdos/kaspace.h"
+#include "../bios/screen.h"
+#endif
 #include "gemerror.h"
 #include "kheap.h"
 #include "string.h"
@@ -58,6 +65,10 @@ typedef struct cuis_window {
     struct cuis_window *next;
     struct cuis_window *znext;
     ULONG handle;
+#if CONF_WITH_CDIS_SURFACES
+    CDIS_IMAGE *image;
+    ULONG image_revision;
+#endif
     ULONG references; /* Registry/list reference plus retained event waiters. */
     BOOL retired;
     UWORD identifier; /* Globally unique among live windows; reusable after destruction. */
@@ -220,7 +231,7 @@ static CUIS_RECT display_clip;
  * ordinary GUI client; this lease survives its deregistration or exit. */
 static PD *console_owner;
 static PROCESS_FD_BINDING console_process;
-extern void vdi_cuis_console(BOOL active);
+
 
 /* A process-owned top strip is generic display coordination, not a GEM
  * tree/message protocol. Focus chooses among registered surfaces. */
@@ -407,17 +418,155 @@ static LONG visible_regions(CUIS_WINDOW *window, CUIS_RECT **rects, ULONG *total
     return E_OK;
 }
 
-static void damage_windows(void)
+#if CONF_WITH_CDIS_SURFACES
+static BOOL scene_changed = TRUE;
+static CDIS_RECT pending_damage;
+static CDIS_LAYER layers[CUIS_WINDOW_LIMIT + 1];
+
+static void damage_layer(const CDIS_LAYER *layer, const SCREEN_MODE_DESC *mode, LONG menu)
+{
+    LONG left = layer->x, right = left + layer->width;
+    LONG top = layer->y, bottom = top + layer->height;
+    if (left < 0) left = 0;
+    if (top < menu) top = menu;
+    if (right > mode->width) right = mode->width;
+    if (bottom > mode->height) bottom = mode->height;
+    if (left >= right || top >= bottom) return;
+    if (pending_damage.top >= pending_damage.bottom) {
+        pending_damage = (CDIS_RECT){left, top, right, bottom};
+        return;
+    }
+    if (left < pending_damage.left) pending_damage.left = left;
+    if (right > pending_damage.right) pending_damage.right = right;
+    if (top < pending_damage.top) pending_damage.top = top;
+    if (bottom > pending_damage.bottom) pending_damage.bottom = bottom;
+}
+
+static void sample_layer(CUIS_WINDOW *window, const CDIS_LAYER *layer,
+                         const SCREEN_MODE_DESC *mode, LONG menu)
+{
+    if (window->image) {
+        ULONG revision = cdis_image_revision(window->image);
+        if (revision != window->image_revision)
+            damage_layer(layer, mode, menu);
+        window->image_revision = revision;
+    }
+}
+
+/* Called at outer user IRQ return or in the scheduler's idle path. All
+ * references below are borrowed from the current, locked CUIS scene. */
+void cuis_compose_tick(void)
+{
+    static ULONG last_tick, last_sample;
+    CDIS_RECT strip;
+    SCREEN_MODE_DESC mode;
+    CUIS_WINDOW *window, *root;
+    LONG menu;
+    ULONG count = 0, tick;
+    BOOL sample;
+    UQUAD flags = cuis_input_lock();
+    if (!cdis_console_ready() || console_owner || console_process.file.owned || display_owner ||
+        !background_front || !(root = background_front->background) || !root->image)
+        goto done;
+    tick = cuis_input_ticks();
+    if (tick == last_tick) goto done;
+    last_tick = tick;
+    kaspace_sample_shared(128);
+    sample = pending_damage.top >= pending_damage.bottom;
+    if (sample && !scene_changed && tick - last_sample < 4) goto done;
+    screen_get_current_mode_desc(&mode);
+    if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR)
+        goto done;
+    menu = surface_owner ? surface_owner->surface_height : 0;
+    /* Finish the current strip sequence before applying a new full-scene
+     * invalidation. The layers below always describe the current scene. */
+    if (sample && scene_changed) {
+        pending_damage = (CDIS_RECT){0, menu, mode.width, mode.height};
+        scene_changed = FALSE;
+    }
+    if (sample) last_sample = tick;
+    for (window = window_front; window; window = window->znext) {
+        CDIS_LAYER *layer = &layers[count++];
+        *layer = (CDIS_LAYER){window->image, window->x, window->y,
+                    window->width + window->outset_right, window->height + window->outset_bottom};
+        if (sample) sample_layer(window, layer, &mode, menu);
+    }
+    layers[count] = (CDIS_LAYER){root->image, 0, 0, mode.width, mode.height};
+    if (sample) sample_layer(root, &layers[count], &mode, menu);
+    strip = pending_damage;
+    if (strip.top < menu) strip.top = menu;
+    if (strip.top < strip.bottom) {
+        /* Bound scanout per timer tick. Mutating a layer during this pass
+         * advances its revision for the next pass, even above this strip. */
+        if (strip.bottom - strip.top > 32) strip.bottom = strip.top + 32;
+        cuis_scanout_pointer(TRUE);
+        cdis_compose_rows(&mode, (UBYTE *)physbase(), layers, count + 1, &strip);
+        cuis_scanout_pointer(FALSE);
+    }
+    pending_damage.top = strip.bottom;
+done:
+    cuis_input_unlock(flags);
+}
+
+static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
+{
+    CDIS_IMAGE *image = NULL, *old;
+    CUIS_WINDOW *window;
+    UQUAD flags;
+    LONG result;
+
+    if (fd > UINT32_MAX) return EINVAL;
+    if (handle == CUIS_REGION_BACKGROUND) {
+        if (!client->background_registered) return EACCDN;
+        if (fd != CUIS_SURFACE_DETACH && !cdis_console_ready()) return ENSMEM;
+        if (!client->background) {
+            client->background = kalloc(sizeof(*window));
+            if (!client->background) return ENSMEM;
+            memset(client->background, 0, sizeof(*window));
+        }
+        window = client->background;
+    } else {
+        for (window = client->windows; window && window->handle != handle; window = window->next) ;
+        if (!window) return EACCDN;
+    }
+    if (fd != CUIS_SURFACE_DETACH) {
+        result = cdis_image_acquire(fd, &image);
+        if (result < 0) return result;
+    }
+    flags = cuis_input_lock();
+    old = window->image;
+    window->image = image;
+    scene_changed = TRUE;
+    cuis_input_unlock(flags);
+    cdis_image_release(old);
+    return E_OK;
+}
+#endif
+
+static void repaint_windows(BOOL exposed_console)
 {
     CUIS_WINDOW *window;
+    BOOL retained = FALSE;
     UQUAD flags = cuis_input_lock();
-    if (background_front) background_front->background_dirty = TRUE;
+#if CONF_WITH_CDIS_SURFACES
+    scene_changed = TRUE;
+    retained = exposed_console && background_front && background_front->background &&
+               background_front->background->image;
+#else
+    (void)exposed_console;
+#endif
+    if (background_front && !retained) background_front->background_dirty = TRUE;
     for (window = window_front; window; window = window->znext) {
+#if CONF_WITH_CDIS_SURFACES
+        if (retained && window->image) continue;
+#endif
         window->redraw = TRUE;
         if (window->managed_activation) raise_notice(window,CUIS_NOTICE_REDRAW);
     }
     cuis_input_unlock(flags);
 }
+
+static void damage_windows(void) { repaint_windows(FALSE); }
 
 /* Invalidate queued border gestures whenever their target changes. */
 static void cancel_controls(CUIS_WINDOW *window)
@@ -1020,12 +1169,16 @@ static void background_remove(CUIS_CLIENT *client)
     for (link = &background_front; *link && *link != client; link = &(*link)->background_next) ;
     if (*link) *link = client->background_next;
     client->background_next = NULL; client->background_dirty = FALSE;
+#if CONF_WITH_CDIS_SURFACES
+    scene_changed = TRUE;
+#endif
     if (background_capture == client) {
         background_capture = NULL; pointer_suppressed = pointer_buttons != 0;
     }
     if (active) {
         if (keyboard_owner != client) client->key_head = client->key_count = 0;
         if (background_front) background_front->background_dirty = TRUE;
+        else if (!console_owner) cdis_console_visible(TRUE);
     }
 }
 
@@ -1125,6 +1278,11 @@ LONG cuis_background(UQUAD handle, UQUAD action)
         surface_focus_pending = TRUE; surface_focus();
         cuis_pointer_sync(); sample_input_waits();
     }
+    /* Legacy desktops can draw through a typed VDI workstation before
+     * they have a CDIS surface. Registration transfers background
+     * ownership, so stop copying terminal pixels to physical scanout. */
+    if (action == 1 && result == E_OK && !console_owner)
+        cdis_console_visible(FALSE);
     cuis_input_unlock(flags); return result;
 }
 
@@ -1363,6 +1521,10 @@ static void window_put(CUIS_WINDOW *window)
 static void window_retire(CUIS_WINDOW *window)
 {
     UQUAD flags = cuis_input_lock();
+#if CONF_WITH_CDIS_SURFACES
+    cdis_image_release(window->image);
+    window->image = NULL;
+#endif
     window->retired = TRUE;
     window_put(window);
     cuis_input_unlock(flags);
@@ -1620,6 +1782,9 @@ static void session_exit_client(CUIS_CLIENT *client)
         }
         if (client->background) {
             clear_display_regions(client);
+#if CONF_WITH_CDIS_SURFACES
+            cdis_image_release(client->background->image);
+#endif
             kfree(client->background);
         }
         flags = cuis_input_lock();
@@ -1666,7 +1831,7 @@ static void enter_console(PD *owner)
         }
     }
     cuis_pointer_sync();
-    vdi_cuis_console(TRUE);
+    vt52_console_mode(TRUE);
 }
 
 void cuis_process_started(PD *pd)
@@ -1701,10 +1866,11 @@ void cuis_process_exit(PD *owner)
     if (console_owner && console_owner == owner) {
         UQUAD flags = cuis_input_lock();
         console_owner = NULL;
-        vdi_cuis_console(FALSE);
+        vt52_console_mode(FALSE);
+        if (!background_front) cdis_console_visible(TRUE);
         pointer_suppressed = pointer_buttons != 0;
         if (surface_owner) surface_owner->surface_events |= CUIS_SURFACE_DIRTY;
-        damage_windows(); cuis_pointer_sync();
+        repaint_windows(TRUE); cuis_pointer_sync();
         cuis_input_unlock(flags);
     }
     while ((client=*find_any_owner(owner))!=NULL) session_exit_client(client);
@@ -2372,6 +2538,9 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
     BOOL changed;
 
     if (!((function >= CUIS_WINDOW_CREATE && function <= CUIS_WINDOW_LOWER) || function == CUIS_FOCUS_QUERY
+#if CONF_WITH_CDIS_SURFACES
+          || function == CUIS_WINDOW_SURFACE
+#endif
 #ifdef CUIS_HOST_FIXTURE
           ||
           function == CUIS_WINDOW_IDENTIFY || function == CUIS_WINDOW_OUTSET || function == CUIS_WINDOW_POLICY ||
@@ -2380,6 +2549,9 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
           )) return EINVFN;
     client = *find_owner(run);
     if (!client) return EACCDN;
+#if CONF_WITH_CDIS_SURFACES
+    if (function == CUIS_WINDOW_SURFACE) return bind_surface(client, a, b);
+#endif
     if (function == CUIS_WINDOW_CREATE) {
         CUIS_WINDOW_FRAME frame = {0};
         KPROC_USER_COPY identifier = {0};
@@ -2416,6 +2588,10 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
             kfree(window);
             goto create_done;
         }
+#if CONF_WITH_CDIS_SURFACES
+        window->image = NULL;
+        window->image_revision = 0;
+#endif
         window->references = 1; window->retired = FALSE;
         window->client = client;
         window->handle = next_window_handle++;

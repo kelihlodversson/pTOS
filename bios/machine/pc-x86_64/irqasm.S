@@ -131,6 +131,12 @@ x86_64_irq_common:
         mov     X86_IRQ_VECTOR(%rsp), %rdi
 #endif
         call    C_SYM(x86_64_pc_irq_dispatch)
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+        testb   $3, X86_IRQ_CS(%rsp)
+        jz      2f
+        call    C_SYM(cuis_compose_tick)
+2:
+#endif
 
 #if CONF_WITH_USER_CALLBACKS
         /* The PIC has been acknowledged. Only a user interruption is a

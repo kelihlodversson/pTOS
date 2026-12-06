@@ -69,6 +69,7 @@ struct aspace {
 #define PTE_PRESENT  0x1ULL
 #define PTE_WRITABLE 0x2ULL
 #define PTE_USER     0x4ULL
+#define PTE_DIRTY    0x40ULL
 #define PTE_PS       0x80ULL
 #define PTE_NX       0x8000000000000000ULL
 #define PTE_ADDR     0xFFFFFFFFFF000ULL
@@ -440,9 +441,12 @@ static void copy_user(const ASPACE *as, UBYTE *kernel, UQUAD va, ULONG bytes, BO
             chunk = bytes;
         aspace_translate(as, va, &phys, NULL);
         user = (UBYTE *)(uintptr_t)(X86_64_PHYS_MAP_BASE + phys);
-        if (to_user)
+        if (to_user) {
             memcpy(user, kernel, chunk);
-        else
+#if CONF_WITH_CDIS_SURFACES
+            buffer_shared_written(phys);
+#endif
+        } else
             memcpy(kernel, user, chunk);
         kernel += chunk;
         va += chunk;
@@ -482,6 +486,9 @@ void *aspace_user_write_alias(const ASPACE *as, UQUAD va, ULONG bytes)
     PADDR physical;
     if (!bytes || bytes > USER_PAGE_SIZE - (va & (USER_PAGE_SIZE - 1)) ||
         !range_copyable(as, va, bytes, TRUE) || !aspace_translate(as, va, &physical, NULL)) return NULL;
+#if CONF_WITH_CDIS_SURFACES
+    buffer_shared_written(physical);
+#endif
     return (void *)(uintptr_t)(X86_64_PHYS_MAP_BASE + physical);
 }
 
@@ -693,6 +700,40 @@ int aspace_fault_file(ASPACE *as, UQUAD va, FILE_BACKING *backing, ULONG offset,
     if (x86_64_read_cr3() == as->pml4_phys) x86_64_write_cr3(as->pml4_phys);
     return 1;
 }
+
+#if CONF_WITH_CDIS_SURFACES
+static void clear_shared_dirty(ASPACE *as, VADDR va, volatile UQUAD *pte)
+{
+    *pte &= ~PTE_DIRTY;
+    if (aspace_is_current(as))
+        __asm__ volatile ("invlpg (%0)" : : "r" (va) : "memory");
+}
+
+BOOL aspace_collect_shared(ASPACE *as, VADDR va, PADDR physical)
+{
+    volatile UQUAD *pte = x86_64_user_pte(as->pml4_phys, va);
+    if (!pte || (*pte & (PTE_PRESENT | PTE_ADDR)) != (PTE_PRESENT | physical) ||
+        !(*pte & PTE_DIRTY)) return FALSE;
+    clear_shared_dirty(as, va, pte);
+    return TRUE;
+}
+
+#if CONF_WITH_CUIS
+VADDR aspace_sample_shared_page(ASPACE *as, VADDR va)
+{
+    VADDR next;
+    volatile UQUAD *pte = x86_64_user_pte_step(as->pml4_phys, va, &next);
+    if (pte && (*pte & (PTE_PRESENT | PTE_DIRTY)) == (PTE_PRESENT | PTE_DIRTY)) {
+        BUFFER_SHARED_PAGE *page = buffer_shared_find(*pte & PTE_ADDR);
+        if (page && page->changed) {
+            *page->changed = TRUE;
+            clear_shared_dirty(as, va, pte);
+        }
+    }
+    return next;
+}
+#endif
+#endif
 
 int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
 {
@@ -957,7 +998,7 @@ static BOOL protect_private(ASPACE *as, UQUAD va, UQUAD bytes, UWORD prot, BOOL 
 
         if (!pte || !(*pte & PTE_PRESENT))
             continue;
-        e = (*pte & (PTE_ADDR | X86_64_PTE_OWNED | PTE_FILE)) | PTE_PRESENT;
+        e = (*pte & (PTE_ADDR | X86_64_PTE_OWNED | PTE_FILE | 0x60)) | PTE_PRESENT;
 
 #if CONF_WITH_MMAP
         if (buffer_is_zero_page(e & PTE_ADDR)) leaf &= ~ASPACE_PROT_WRITE;

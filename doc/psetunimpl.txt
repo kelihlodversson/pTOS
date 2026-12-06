@@ -36,15 +36,18 @@ On current native m68k, the supervisor uses the kernel GEM/VDI path of
 TRAP #2. The protected user path admits register-based handlers and
 returns -1 for an empty binding. In particular D0=115 and D0=200 can go to
 a userspace compatibility runtime. A handler gets D1 as supplied and must
-validate its own parameter block before use. Native CUIS/CDIS on this
-baseline use their established architecture entry points where present.
-When their m68k selectors are introduced, their kernel dispatch and
-permission checks must run before the user fallback (#1110 and #898).
+validate its own parameter block before use. The native CDIS selector
+('CDIS' in D0) takes the normal service path first. A registered fallback
+cannot intercept that selector. OrthoTOS registers its own TRAP #2 handler
+on each PRG launch. D0=115 calls the vdi export of the native libvdi.so
+(libvdif.so for fastcall), using the original VDIPB in D1. A missing library
+leaves ordinary headless execution available. D0=200 is reserved for the
+native libaes work in #898.
 
 An unbound TRAP #0, #3-12 or #15 follows its ordinary exception path.
 An unbound, rejected or undeliverable Line-A or Line-F exception also
-follows its ordinary fault path. The default Atari Line-A rasterizer
-remains available to supervisor code. Protected callers can each install
+follows its ordinary fault path. A supervisor A-line fault follows the normal
+kernel exception path. Protected callers can each install
 different handlers for the same A-line class. Supervisor traps, IRQs,
 privilege violations, illegal instructions and the other processor
 exception vectors do not enter this ABI.

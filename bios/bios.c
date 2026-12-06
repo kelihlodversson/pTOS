@@ -53,6 +53,7 @@
 #include "gemerror.h"
 #include "lineavars.h"
 #include "vt52.h"
+#include "cdis_console.h"
 #include "processor.h"
 #include "initinfo.h"
 #include "machine.h"
@@ -296,9 +297,6 @@ static void vecs_init(void)
 #endif
     SET_VEC(VEC_BIOS, biostrap);
     SET_VEC(VEC_XBIOS, xbiostrap);
-#if CONF_WITH_LINEA
-    SET_VEC(VEC_LINEA, int_linea);
-#endif
     /* Emulate some instructions unsupported by the processor. */
 #ifdef __mcoldfire__
     /* On ColdFire, all the unsupported assembler instructions
@@ -523,13 +521,6 @@ static void bios_init(void)
     /* now we have output, let the user know we're alive */
     display_startup_msg();
 
-#if DETECT_NATIVE_FEATURES
-    /*
-     * Tell ARAnyM where the LineA variables are
-     */
-    nf_setlinea();
-#endif
-
     /* misc. variables */
     dumpflg = -1;
     sysbase = &os_header;
@@ -548,6 +539,9 @@ static void bios_init(void)
             vbl_list[i] = NULL;
         }
     }
+#if CONF_WITH_CDIS_SURFACES
+    vbl_list[2] = cdis_console_frame;
+#endif
 #if CONF_WITH_VIRTIO_GPU
     /* Slot zero belongs to the VDI mouse cursor.  The GPU update is polled
      * and only submits when its preceding request completed. */
@@ -1197,6 +1191,10 @@ void biosmain(void)
 
 #if CONF_WITH_X86_64_MEMTEST
     x86_64_memtest_run();       /* reports "x86-64 memtest: PASS" or FAIL */
+#endif
+
+#if CONF_WITH_CDIS_SURFACES
+    cdis_console_start();
 #endif
 
 #if ENABLE_RESET_RESIDENT

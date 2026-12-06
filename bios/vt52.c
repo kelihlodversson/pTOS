@@ -13,7 +13,8 @@
  */
 
 #include "emutos.h"
-#include "lineavars.h"
+#include "console_state.h"
+#include "cdis_console.h"
 #include "font.h"
 #include "tosvars.h"            /* for save_row */
 #include "sound.h"              /* for bell() */
@@ -233,7 +234,7 @@ static void do_backspace(void)
  */
 static void do_tab(void)
 {
-    move_cursor((linea_vars.v_cur_cx & 0xfff8) + 8, linea_vars.v_cur_cy);
+    move_cursor((bios_console.column & 0xfff8) + 8, bios_console.row);
 }
 
 
@@ -299,7 +300,7 @@ static void get_fg_col(WORD ch)
 #endif
 
     /* set the foreground color, low-order bits only. */
-    linea_vars.v_col_fg = ch & 0x0f;
+    bios_console.foreground = ch & 0x0f;
     con_state = normal_ascii;           /* Next char is not special */
 }
 
@@ -316,7 +317,7 @@ static void get_bg_col(WORD ch)
 #endif
 
     /* set the foreground color, low-order bits only. */
-    linea_vars.v_col_bg = ch & 0x0f;
+    bios_console.background = ch & 0x0f;
     con_state = normal_ascii;           /* Next char is not special */
 }
 
@@ -342,14 +343,14 @@ static void clear_and_home(void)
 # if SERIAL_CONSOLE_HONOR_HOME
     bconout_str(1, "\033[H\033[2J");
 # else
-    if ( linea_vars.v_cur_cx )
+    if ( bios_console.column )
         bconout_str(1, "\r\n");
 # endif
 #endif
 
     cursor_off();                               /* hide cursor */
     move_cursor(0, 0);                          /* cursor home */
-    blank_out (0, 0, linea_vars.v_cel_mx, linea_vars.v_cel_my);       /* clear screen */
+    blank_out (0, 0, bios_console.last_column, bios_console.last_row);       /* clear screen */
     cursor_on_cnt();                            /* show cursor */
 }
 
@@ -363,8 +364,8 @@ static void cursor_up(void)
     bconout_str(1, "\033[A");
 #endif
 
-    if ( linea_vars.v_cur_cy )
-        move_cursor(linea_vars.v_cur_cx, linea_vars.v_cur_cy - 1);
+    if ( bios_console.row )
+        move_cursor(bios_console.column, bios_console.row - 1);
 }
 
 
@@ -373,8 +374,8 @@ static void cursor_up(void)
  */
 static void cursor_down_impl(void)
 {
-    if ( linea_vars.v_cur_cy != linea_vars.v_cel_my)
-        move_cursor(linea_vars.v_cur_cx, linea_vars.v_cur_cy + 1);
+    if ( bios_console.row != bios_console.last_row)
+        move_cursor(bios_console.column, bios_console.row + 1);
 }
 
 
@@ -400,8 +401,8 @@ static void cursor_right(void)
     bconout_str(1, "\033[C");
 #endif
 
-    if ( linea_vars.v_cur_cx != linea_vars.v_cel_mx)
-        move_cursor(linea_vars.v_cur_cx + 1, linea_vars.v_cur_cy);
+    if ( bios_console.column != bios_console.last_column)
+        move_cursor(bios_console.column + 1, bios_console.row);
 }
 
 
@@ -410,8 +411,8 @@ static void cursor_right(void)
  */
 static void cursor_left_impl(void)
 {
-    if ( linea_vars.v_cur_cx )
-        move_cursor(linea_vars.v_cur_cx - 1, linea_vars.v_cur_cy);
+    if ( bios_console.column )
+        move_cursor(bios_console.column - 1, bios_console.row);
 }
 
 
@@ -437,7 +438,7 @@ static void cursor_home(void)
 # if SERIAL_CONSOLE_HONOR_HOME
     bconout_str(1, "\033[H");
 # else
-    if ( linea_vars.v_cur_cx )
+    if ( bios_console.column )
         bconout_str(1, "\r\n");
 # endif
 #endif
@@ -458,11 +459,11 @@ static void erase_to_eos(void)
     erase_to_eol_impl(); /* erase to end of line */
 
     /* last line? */
-    if ( linea_vars.v_cur_cy == linea_vars.v_cel_my )
+    if ( bios_console.row == bios_console.last_row )
         return;    /* yes, done */
 
     /* erase from upper left corner to lower right corner */
-    blank_out (0, linea_vars.v_cur_cy + 1, linea_vars.v_cel_mx, linea_vars.v_cel_my);
+    blank_out (0, bios_console.row + 1, bios_console.last_column, bios_console.last_row);
 }
 
 
@@ -471,30 +472,30 @@ static void erase_to_eos(void)
  */
 static void erase_to_eol_impl(void)
 {
-    BOOL wrap = linea_vars.v_stat_0 & M_CEOL;      /* save line wrap status */
+    BOOL wrap = bios_console.status & M_CEOL;      /* save line wrap status */
     WORD s_cur_x, s_cur_y;
 
-    linea_vars.v_stat_0 &= ~M_CEOL;    /* clear EOL handling bit (overwrite) */
+    bios_console.status &= ~M_CEOL;    /* clear EOL handling bit (overwrite) */
 
     cursor_off();               /* hide cursor */
     /* save the x and y coords of cursor */
-    s_cur_x = linea_vars.v_cur_cx;
-    s_cur_y = linea_vars.v_cur_cy;
+    s_cur_x = bios_console.column;
+    s_cur_y = bios_console.row;
 
     /* is x = x maximum? */
-    if ( linea_vars.v_cur_cx == linea_vars.v_cel_mx )
+    if ( bios_console.column == bios_console.last_column )
         ascii_out(' ');         /* output a space, the cell is odd! */
     else {
         /* test, if x is even or odd */
-        if ( IS_ODD(linea_vars.v_cur_cx) )
+        if ( IS_ODD(bios_console.column) )
             ascii_out(' ');     /* first output a space */
 
-        blank_out (linea_vars.v_cur_cx, linea_vars.v_cur_cy, linea_vars.v_cel_mx, linea_vars.v_cur_cy);
+        blank_out (bios_console.column, bios_console.row, bios_console.last_column, bios_console.row);
     }
 
     /* restore wrap flag, the result of EOL test */
     if ( wrap )
-        linea_vars.v_stat_0 |= M_CEOL;
+        bios_console.status |= M_CEOL;
 
     move_cursor(s_cur_x, s_cur_y); /* restore cursor position */
     cursor_on_cnt();            /* show cursor */
@@ -523,7 +524,7 @@ static void reverse_video_on(void)
     bconout_str(1, "\033[7m");
 #endif
 
-    linea_vars.v_stat_0 |= M_REVID;    /* set the reverse bit */
+    bios_console.status |= M_REVID;    /* set the reverse bit */
 }
 
 
@@ -536,7 +537,7 @@ static void reverse_video_off(void)
     bconout_str(1, "\033[27m");
 #endif
 
-    linea_vars.v_stat_0 &= ~M_REVID;    /* clear the reverse bit */
+    bios_console.status &= ~M_REVID;    /* clear the reverse bit */
 }
 
 
@@ -546,11 +547,11 @@ static void reverse_video_off(void)
 static void reverse_linefeed(void)
 {
     /* if not at top of screen */
-    if ( linea_vars.v_cur_cy ) {
-        move_cursor(linea_vars.v_cur_cx, linea_vars.v_cur_cy - 1);
+    if ( bios_console.row ) {
+        move_cursor(bios_console.column, bios_console.row - 1);
     }
     else {
-        int savex = linea_vars.v_cur_cx;           /* save current x position */
+        int savex = bios_console.column;           /* save current x position */
         insert_line();                  /* Insert a line */
         move_cursor(savex, 0);
     }
@@ -566,8 +567,8 @@ static void insert_line(void)
     bconout_str(1, "\033[L");
 #endif
     cursor_off();               /* hide cursor */
-    scroll_down(linea_vars.v_cur_cy);      /* scroll down 1 line & blank current line */
-    move_cursor(0, linea_vars.v_cur_cy);   /* move cursor to beginning of line */
+    scroll_down(bios_console.row);      /* scroll down 1 line & blank current line */
+    move_cursor(0, bios_console.row);   /* move cursor to beginning of line */
     cursor_on_cnt();            /* show cursor */
 }
 
@@ -581,8 +582,8 @@ static void delete_line(void)
     bconout_str(1, "\033[M");
 #endif
     cursor_off();               /* hide cursor */
-    scroll_up(linea_vars.v_cur_cy);        /* scroll up 1 line & blank bottom line */
-    move_cursor(0, linea_vars.v_cur_cy);   /* move cursor to beginning of line */
+    scroll_up(bios_console.row);        /* scroll up 1 line & blank bottom line */
+    move_cursor(0, bios_console.row);   /* move cursor to beginning of line */
     cursor_on_cnt();            /* show cursor */
 }
 
@@ -599,11 +600,11 @@ static void erase_from_home(void)
     erase_from_bol_impl(); /* erase from beginning of line */
 
     /* first line? */
-    if ( !linea_vars.v_cur_cy )
+    if ( !bios_console.row )
         return;    /* yes, done */
 
     /* erase rest of screen */
-    blank_out (0, 0, linea_vars.v_cel_mx, linea_vars.v_cur_cy - 1);        /* clear screen */
+    blank_out (0, 0, bios_console.last_column, bios_console.row - 1);        /* clear screen */
 }
 
 
@@ -612,15 +613,15 @@ static void erase_from_home(void)
  */
 static void do_cnt_esce(void)
 {
-    invert_cell(linea_vars.v_cur_cx, linea_vars.v_cur_cy);        /* complement cursor */
-    linea_vars.v_stat_0 |= M_CVIS;                     /* set visibility bit */
+    invert_cell(bios_console.column, bios_console.row);        /* complement cursor */
+    bios_console.status |= M_CVIS;                     /* set visibility bit */
 
     /* see if flashing is enabled */
-    if ( linea_vars.v_stat_0 & M_CFLASH ) {
-        linea_vars.v_stat_0 |= M_CSTATE;                   /* set cursor on */
+    if ( bios_console.status & M_CFLASH ) {
+        bios_console.status |= M_CSTATE;                   /* set cursor on */
 
         /* do not flash the cursor when it moves */
-        linea_vars.v_cur_tim = linea_vars.v_period;        /* reset the timer */
+        bios_console.blink_timer = bios_console.blink_period;        /* reset the timer */
     }
 }
 
@@ -636,10 +637,10 @@ static void cursor_on(void)
 #endif
 
     /* if disable count is zero (cursor still shown) then return */
-    if ( !linea_vars.disab_cnt )
+    if ( !bios_console.cursor_disable_depth )
         return;
 
-    linea_vars.disab_cnt = 0;           /* reset the disable counter */
+    bios_console.cursor_disable_depth = 0;           /* reset the disable counter */
     do_cnt_esce();
 }
 
@@ -650,11 +651,11 @@ static void cursor_on(void)
 static void cursor_on_cnt(void)
 {
     /* if disable count is zero (cursor still shown) then return */
-    if ( !linea_vars.disab_cnt )
+    if ( !bios_console.cursor_disable_depth )
         return;
 
-    linea_vars.disab_cnt--;             /* decrement the disable counter */
-    if (!linea_vars.disab_cnt)
+    bios_console.cursor_disable_depth--;             /* decrement the disable counter */
+    if (!bios_console.cursor_disable_depth)
         do_cnt_esce();                  /* if 0, do the enable */
 }
 
@@ -669,22 +670,22 @@ static void cursor_off(void)
     /* bconout_str(1, "\033[?25l"); */
 #endif
 
-    linea_vars.disab_cnt++;                        /* increment the disable counter */
+    bios_console.cursor_disable_depth++;                        /* increment the disable counter */
 
     /* test and clear the visible state bit */
-    if (!(linea_vars.v_stat_0 & M_CVIS) )
+    if (!(bios_console.status & M_CVIS) )
         return;                         /* if already invisible, just return */
 
-    linea_vars.v_stat_0 &= ~M_CVIS;                /* make invisible! */
+    bios_console.status &= ~M_CVIS;                /* make invisible! */
 
     /* see, if flashing is disabled */
-    if ( ! (linea_vars.v_stat_0 & M_CFLASH) ) {
-        invert_cell(linea_vars.v_cur_cx, linea_vars.v_cur_cy);
+    if ( ! (bios_console.status & M_CFLASH) ) {
+        invert_cell(bios_console.column, bios_console.row);
     }
     /* see, if cursor is on or off */
-    else if ( linea_vars.v_stat_0 & M_CSTATE ) {
-        linea_vars.v_stat_0 &= ~M_CSTATE;    /* cursor off? */
-        invert_cell(linea_vars.v_cur_cx, linea_vars.v_cur_cy);
+    else if ( bios_console.status & M_CSTATE ) {
+        bios_console.status &= ~M_CSTATE;    /* cursor off? */
+        invert_cell(bios_console.column, bios_console.row);
     }
 }
 
@@ -699,11 +700,11 @@ static void save_cursor_pos(void)
     /* bconout_str(1, "\033[s"); */
 #endif
 
-    linea_vars.v_stat_0 |= M_SVPOS;    /* set "position saved" status bit */
+    bios_console.status |= M_SVPOS;    /* set "position saved" status bit */
 
     /* save the x and y coords of cursor */
-    linea_vars.sav_cur_x = linea_vars.v_cur_cx;
-    linea_vars.sav_cur_y = linea_vars.v_cur_cy;
+    bios_console.saved_column = bios_console.column;
+    bios_console.saved_row = bios_console.row;
 }
 
 
@@ -717,12 +718,12 @@ static void restore_cursor_pos(void)
     /* bconout_str(1, "\033[u"); */
 #endif
 
-    if ( linea_vars.v_stat_0 & M_SVPOS )
-        move_cursor(linea_vars.sav_cur_x, linea_vars.sav_cur_y);      /* move to saved position */
+    if ( bios_console.status & M_SVPOS )
+        move_cursor(bios_console.saved_column, bios_console.saved_row);      /* move to saved position */
     else
         move_cursor(0, 0);      /* if position was not saved, home cursor */
 
-    linea_vars.v_stat_0 &= ~M_SVPOS;    /* clear "position saved" status bit */
+    bios_console.status &= ~M_SVPOS;    /* clear "position saved" status bit */
 }
 
 
@@ -738,8 +739,8 @@ static void erase_line(void)
 #endif
 
     cursor_off();               /* hide cursor */
-    blank_out (0, linea_vars.v_cur_cy, linea_vars.v_cel_mx, linea_vars.v_cur_cy);   /* blank whole line */
-    move_cursor(0, linea_vars.v_cur_cy);   /* move cursor to beginning of line */
+    blank_out (0, bios_console.row, bios_console.last_column, bios_console.row);   /* blank whole line */
+    move_cursor(0, bios_console.row);   /* move cursor to beginning of line */
     cursor_on_cnt();            /* show cursor */
 }
 
@@ -756,20 +757,20 @@ static void erase_from_bol_impl(void)
 
     cursor_off();               /* hide cursor */
     /* save the x and y coords of cursor */
-    s_cur_x = linea_vars.v_cur_cx;
-    s_cur_y = linea_vars.v_cur_cy;
+    s_cur_x = bios_console.column;
+    s_cur_y = bios_console.row;
 
     /* are we in column 0?*/
-    if ( linea_vars.v_cur_cx == 0 )
+    if ( bios_console.column == 0 )
         ascii_out(' ');         /* output a space */
     else {
         /* test, if x is even or odd */
-        if ( IS_ODD(linea_vars.v_cur_cx) ) {
+        if ( IS_ODD(bios_console.column) ) {
             ascii_out(' ');     /* first output a space */
-            blank_out (0, linea_vars.v_cur_cy, linea_vars.v_cur_cx - 2, linea_vars.v_cur_cy);
+            blank_out (0, bios_console.row, bios_console.column - 2, bios_console.row);
         }
         else
-            blank_out (0, linea_vars.v_cur_cy, linea_vars.v_cur_cx, linea_vars.v_cur_cy);
+            blank_out (0, bios_console.row, bios_console.column, bios_console.row);
     }
 
     move_cursor(s_cur_x, s_cur_y); /* restore cursor position */
@@ -801,7 +802,7 @@ static void line_wrap_on(void)
 #if CONF_SERIAL_CONSOLE_ANSI
     bconout_str(1, "\033[7h");
 #endif
-    linea_vars.v_stat_0 |= M_CEOL;    /* set the eol handling bit */
+    bios_console.status |= M_CEOL;    /* set the eol handling bit */
 }
 
 
@@ -813,7 +814,7 @@ static void line_wrap_off(void)
 #if CONF_SERIAL_CONSOLE_ANSI
     bconout_str(1, "\033[7l");
 #endif
-    linea_vars.v_stat_0 &= ~M_CEOL;    /* clear the eol handling bit */
+    bios_console.status &= ~M_CEOL;    /* clear the eol handling bit */
 }
 
 
@@ -823,7 +824,7 @@ static void line_wrap_off(void)
 static void ascii_cr(void)
 {
     /* beginning of current line */
-    move_cursor(0, linea_vars.v_cur_cy);
+    move_cursor(0, bios_console.row);
 }
 
 
@@ -833,7 +834,7 @@ static void ascii_cr(void)
 static void ascii_lf(void)
 {
     /* at bottom of screen? */
-    if ( linea_vars.v_cur_cy != linea_vars.v_cel_my )
+    if ( bios_console.row != bios_console.last_row )
         cursor_down_impl();
     else {
         cursor_off();                   /* yes, hide cursor */
@@ -851,27 +852,27 @@ static void ascii_lf(void)
 void blink(void)
 {
     /* test visibility/semaphore bit */
-    if (!(linea_vars.v_stat_0 & M_CVIS) )
+    if (!(bios_console.status & M_CVIS) )
         return;    /* if invisible or blocked, return */
 
     /* test flash bit */
-    if (!(linea_vars.v_stat_0 & M_CFLASH) )
+    if (!(bios_console.status & M_CFLASH) )
         return;    /* if not flashing, return */
 
     /* decrement cursor flash timer */
-    if ( --linea_vars.v_cur_tim )
+    if ( --bios_console.blink_timer )
         return;    /* if <> 0, return */
 
-    linea_vars.v_cur_tim = linea_vars.v_period;       /* else reset timer */
+    bios_console.blink_timer = bios_console.blink_period;       /* else reset timer */
 
     /* toggle cursor state */
-    if ( linea_vars.v_stat_0 & M_CSTATE )
-        linea_vars.v_stat_0 &= ~M_CSTATE;    /* clear bit (overwrite) */
+    if ( bios_console.status & M_CSTATE )
+        bios_console.status &= ~M_CSTATE;    /* clear bit (overwrite) */
     else
-        linea_vars.v_stat_0 |= M_CSTATE;    /* set bit (overwrite) */
+        bios_console.status |= M_CSTATE;    /* set bit (overwrite) */
 
     /* fetch x and y coords and complement cursor */
-    invert_cell(linea_vars.v_cur_cx, linea_vars.v_cur_cy);
+    invert_cell(bios_console.column, bios_console.row);
 }
 
 
@@ -902,16 +903,16 @@ WORD cursconf(WORD function, WORD operand)
         cursor_on();                    /* set cursor visible */
         break;
     case 2:
-        linea_vars.v_stat_0 &= ~M_CFLASH;          /* unset cursor flash bit */
+        bios_console.status &= ~M_CFLASH;          /* unset cursor flash bit */
         break;
     case 3:
-        linea_vars.v_stat_0 |= M_CFLASH;           /* set cursor flash bit */
+        bios_console.status |= M_CFLASH;           /* set cursor flash bit */
         break;
     case 4:
-        linea_vars.v_period = LOBYTE(operand);  /* set cursor flash interval */
+        bios_console.blink_period = LOBYTE(operand);  /* set cursor flash interval */
         break;
     case 5:
-        return(linea_vars.v_period);    /* set cursor flash interval */
+        return(bios_console.blink_period);    /* set cursor flash interval */
     }
     return 0;
 }
@@ -922,35 +923,47 @@ WORD cursconf(WORD function, WORD operand)
  */
 void vt52_init(void)
 {
-    /* set font-related lineA variables */
+    /* Select the built-in bitmap for this video mode. */
     font_set_default();
+    cdis_console_mode_changed();
 
     /* Initial cursor settings */
-    linea_vars.v_cur_cx = 0;            /* cursor to column 0, row 0 */
-    linea_vars.v_cur_cy = 0;
-    linea_vars.v_cur_of = 0;            /* line offset is 0 */
-    linea_vars.v_cur_ad = v_bas_ad;     /* set cursor to start of screen */
+    bios_console.column = 0;            /* cursor to column 0, row 0 */
+    bios_console.row = 0;
+    bios_console.cursor = cdis_console_target();     /* set cursor to start of screen */
 
-    linea_vars.v_stat_0 = M_CFLASH;     /* cursor invisible, flash, nowrap, normal video */
+    bios_console.status = M_CFLASH;     /* cursor invisible, flash, nowrap, normal video */
     cursconf(4, 30);                    /* 0.5 second blink rate (@ 60Hz vblank) */
-    linea_vars.v_cur_tim = linea_vars.v_period;               /* load initial value to blink timer */
-    linea_vars.disab_cnt = 1;           /* cursor disabled 1 level deep */
+    bios_console.blink_timer = bios_console.blink_period;               /* load initial value to blink timer */
+    bios_console.cursor_disable_depth = 1;           /* cursor disabled 1 level deep */
 
     /* set foreground color depending on color depth */
-    switch (linea_vars.v_planes) {
+    switch (bios_console.mode.bits_per_pixel) {
     case 1:
-        linea_vars.v_col_fg = 1;
+        bios_console.foreground = 1;
         break;
     case 2:
-        linea_vars.v_col_fg = 3;
+        bios_console.foreground = 3;
         break;
     default:
-        linea_vars.v_col_fg = 15;
+        bios_console.foreground = 15;
         break;
     }
-    linea_vars.v_col_bg = 0;
+    bios_console.background = 0;
 
     con_state = normal_ascii;           /* Init conout state machine */
 
     clear_and_home();
+}
+
+/* Both the CUIS fullscreen lease and the classic VDI cursor escapes
+ * enter the physical console here. Flush an incomplete escape before
+ * hiding the cursor, and reset the column when entering text mode. */
+void vt52_console_mode(BOOL active)
+{
+    const char *sequence = active ? "\033E\033e\015" : "\033H\033f\033E";
+
+    cdis_console_visible(active);
+    while (*sequence)
+        bconout(2, *sequence++);
 }

@@ -55,6 +55,29 @@ struct kaspace {
 
 static UQUAD lease_ids; /* Non-recycled storage identity; not an owning handle. */
 static KASPACE *spaces; /* borrowed registry; serialized with retain/release */
+
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+/* Only one compositor sampling pass runs at a time. Neither cursor owns
+ * a root or a mapping. Unlink and merge paths update it before freeing. */
+static struct {
+    KASPACE *space;
+    MMAP_REGION *region;
+    VADDR address;
+} shared_scan;
+
+static void scan_space(KASPACE *space)
+{
+    shared_scan.space = space;
+    shared_scan.region = space ? space->mmap.regions : NULL;
+    shared_scan.address = 0;
+}
+
+void kaspace_mmap_adjust_scan(MMAP_REGION *removed, MMAP_REGION *survivor)
+{
+    if (shared_scan.region == removed)
+        shared_scan.region = survivor;
+}
+#endif
 struct kaspace_lease {
     UQUAD identity;
     KASPACE *space; /* owning except IRQ slots borrowed from their executing KTHREAD */
@@ -206,12 +229,13 @@ static void *mapping_alloc(ULONG bytes)
 #define mapping_alloc(bytes) kalloc(bytes)
 #endif
 
-static LONG member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER **result)
+static LONG member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER **result,
+                        BOOL mapping_mutation)
 {
     KASPACE_SCOPE *scope;
     KASPACE_MEMBER *member;
     if (!space || !number || !identity || !result || *result) return EINVAL;
-    if (space->mutating || space->reaping) return EACCDN;
+    if (space->reaping || (space->mutating && !mapping_mutation)) return EACCDN;
     scope=mapping_alloc(sizeof(*scope));
     if (!scope) return ENSMEM;
     member=mapping_alloc(sizeof(*member));
@@ -226,7 +250,24 @@ static LONG member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER
 }
 
 LONG kaspace_member_new(KASPACE *space,UQUAD number,void *identity,KASPACE_MEMBER **result)
-{ return member_new(space,number,identity,result); }
+{ return member_new(space,number,identity,result,FALSE); }
+
+LONG kaspace_member_add_scope(KASPACE *space,UQUAD number,void *identity,
+                              KASPACE_MEMBER **members,KASPACE_SCOPE **scope)
+{
+    KASPACE_MEMBER *member=NULL;
+    LONG error;
+    if (!space || !space->mutating || space->mutation_actor!=mapping_actor() ||
+        !members || !kaspace_member_matches(*members,space,number,identity) ||
+        !scope || *scope) return EACCDN;
+    error=member_new(space,number,identity,&member,TRUE);
+    if (!error) {
+        member->owner_next=*members;
+        *members=member;
+        *scope=member->scope;
+    }
+    return error;
+}
 
 LONG kaspace_member_inherit(const KASPACE_MEMBER *source,UQUAD number,void *identity,
                            KASPACE_MEMBER **result)
@@ -1209,6 +1250,7 @@ void kaspace_mmap_coalesce(KASPACE *space)
             kaspace_mapping_same_owners(space,region->reservation,region->address,region->length,
                                         next->address,next->length)) {
             region->length+=next->length;region->next=next->next;
+            kaspace_mmap_adjust_scan(next, region);
             fileback_put(next->backing);kfree(next);
         } else region=next;
     }
@@ -1671,6 +1713,7 @@ static void reap_retired(KASPACE *space)
                 if (!*link) panic("ordinary cleanup metadata lost during reentry");
                 region=*link;*link=region->next;
                 space->mmap.bytes-=region->length;
+                kaspace_mmap_adjust_scan(region, region->next);
                 fileback_put(region->backing);kfree(region);
             }
 #else
@@ -1984,6 +2027,54 @@ BOOL kaspace_file_overlaps(const KASPACE *space, const void *identity, ULONG fro
     return FALSE;
 }
 
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+/* The compositor calls with IRQs masked. Each step costs one root, region,
+ * or page-table lookup, even when there are no resident tracked pages. */
+void kaspace_sample_shared(ULONG budget)
+{
+    if (!shared_scan.space) scan_space(spaces);
+    while (budget-- && shared_scan.space) {
+        KASPACE *space = shared_scan.space;
+        MMAP_REGION *region = shared_scan.region;
+        VADDR address;
+
+        if (space->mutating || space->reaping || !region) {
+            scan_space(space->next);
+            continue;
+        }
+        address = shared_scan.address;
+        if (address < region->address) address = region->address;
+        if (address - region->address >= region->length || !fileback_is_shared(region->backing)) {
+            shared_scan.region = region->next;
+            continue;
+        }
+        shared_scan.address = aspace_sample_shared_page(space->backend, address);
+    }
+}
+#endif
+
+#if CONF_WITH_CDIS_SURFACES
+/* The synchronous CDIS query collects the requested backing immediately.
+ * As in revocation, every resident operation in the walk is non-sleeping. */
+BOOL kaspace_collect_shared_page(const void *identity, ULONG offset, PADDR physical)
+{
+    KASPACE *space;
+    BOOL changed = FALSE;
+    for (space = spaces; space; space = space->next) {
+        MMAP_REGION *region;
+        for (region = space->mmap.regions; region; region = region->next) {
+            VADDR va;
+            if (offset < region->offset || offset - region->offset >= region->length ||
+                !fileback_is_shared(region->backing) || !fileback_matches(region->backing, identity))
+                continue;
+            va = region->address + (offset - region->offset);
+            if (aspace_collect_shared(space->backend, va, physical)) changed = TRUE;
+        }
+    }
+    return changed;
+}
+#endif
+
 BOOL kaspace_file_revoke(const void *identity, ULONG from, ULONG to,
                          BUFFER_SHARED_PAGE *page, const ASPACE *except, VADDR at)
 {
@@ -2067,6 +2158,13 @@ static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access
             }
             if (physical == BUFFER_PAGE_NONE) physical = buffer_zero_page();
             if (physical == BUFFER_PAGE_NONE) return 2;
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
+            if (write) {
+                int handled = aspace_handle_watched_write(space->backend, va, access);
+                if (handled >= 0) return handled;
+                buffer_shared_written(physical);
+            }
+#endif
             return aspace_fault_shared(space->backend,va,physical,region->prot);
         }
         return aspace_fault_file(space->backend, va, region->backing, (ULONG)offset,
@@ -2097,6 +2195,12 @@ int kaspace_mmap_demand_page(KASPACE *space, UQUAD address, UWORD access)
         if (result >= 0) return result;
     }
 #endif
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
+    if (fileback_is_shared(region->backing)) {
+        int handled = aspace_handle_watched_write(space->backend, va, access);
+        if (handled >= 0) return handled;
+    }
+#endif
     if (aspace_translate(space->backend, va, NULL, NULL) &&
         !((access & ASPACE_PROT_WRITE) && aspace_file_cow(space->backend, va)))
         return 0;
@@ -2118,6 +2222,7 @@ void kaspace_shutdown_file_mappings(void)
             }
             *link = region->next;
             space->mmap.bytes -= region->length;
+            kaspace_mmap_adjust_scan(region, region->next);
             fileback_put(region->backing);
             kfree(region);
         }
@@ -2134,6 +2239,9 @@ void kaspace_put(KASPACE *space)
     if (!space) { kowner_leave(&guard);return; }
     if(!space->refs)panic("ASPACE reference underflow");
     if (--space->refs) { kowner_leave(&guard);return; }
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+    if (shared_scan.space == space) scan_space(space->next);
+#endif
     {
         KASPACE **link;
         for (link = &spaces; *link; link = &(*link)->next)

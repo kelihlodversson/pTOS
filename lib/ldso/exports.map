@@ -1,2 +1,1 @@
-/* Interpreter implementation symbols never enter application lookup scope. */
-{ local: *; };
+{ global: dlopen; dlsym; dlclose; ptos_dlvalidate; local: *; };

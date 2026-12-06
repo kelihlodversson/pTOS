@@ -7,8 +7,7 @@
  * option any later version.  See doc/license.txt for details.
  */
 
-#include "emutos.h"
-#include "bios.h"
+#include "portab.h"
 #include "fonthdr.h"
 
 const UWORD off_8x8_table[] =

@@ -21,7 +21,8 @@
 #include "screen.h"
 #include "videl.h"
 #include "asm.h"
-#include "lineavars.h"
+#include "console_state.h"
+#include "cdis_console.h"
 #include "font.h"
 #include "conout.h"
 
@@ -304,15 +305,15 @@ WORD raspi_vgetmode(void)
 
 UBYTE * raspi_cell_addr(int x, int y)
 {
-    ULONG cell_wr = linea_vars.v_cel_wr;
+    ULONG cell_wr = bios_console.cell_stride;
      /* check bounds against screen limits */
-    if ( x >= linea_vars.v_cel_mx )
-        x = linea_vars.v_cel_mx;           /* clipped x */
+    if ( x >= bios_console.last_column )
+        x = bios_console.last_column;           /* clipped x */
 
-    if ( y >= linea_vars.v_cel_my )
-        y = linea_vars.v_cel_my;           /* clipped y */
+    if ( y >= bios_console.last_row )
+        y = bios_console.last_row;           /* clipped y */
 
-    return raspi_screenbase + x*8*(linea_vars.v_planes >> 3) + (cell_wr * y);
+    return cdis_console_target() + x*8*(bios_console.mode.bits_per_pixel >> 3) + (cell_wr * y);
 }
 
 /*
@@ -332,12 +333,12 @@ static UWORD raspi_console_color(UWORD index)
 
 void raspi_blank_out (int topx, int topy, int botx, int boty)
 {
-    UWORD color = raspi_console_color(linea_vars.v_col_bg); /* bg colour value */
+    UWORD color = raspi_console_color(bios_console.background); /* bg colour value */
     UWORD * addr;
     int width, height, row, px;
 
     width = (botx - topx + 1) * 8;              /* pixels */
-    height = (boty - topy + 1) * linea_vars.v_cel_ht;
+    height = (boty - topy + 1) * bios_console.cell_height;
     addr = (UWORD *) raspi_cell_addr(topx, topy);
 
     if (width * sizeof(UWORD) >= raspi_screen_width_in_bytes)
@@ -362,20 +363,20 @@ void raspi_cell_xfer(UBYTE * src, UBYTE * dst)
     UWORD bg;
     int fnt_wr, line_wr, y;
 
-    fg = raspi_console_color(linea_vars.v_col_fg);
-    bg = raspi_console_color(linea_vars.v_col_bg);
+    fg = raspi_console_color(bios_console.foreground);
+    bg = raspi_console_color(bios_console.background);
 
     /* check for reversed foreground and background colors */
-    if ( linea_vars.v_stat_0 & M_REVID ) {
+    if ( bios_console.status & M_REVID ) {
         UWORD tmp = fg;
         fg = bg;
         bg = tmp;
     }
 
-    fnt_wr = linea_vars.v_fnt_wr;
-    line_wr = linea_vars.v_lin_wr / sizeof(UWORD);
+    fnt_wr = bios_console.font_stride;
+    line_wr = bios_console.mode.pitch / sizeof(UWORD);
 
-    for(y = 0; y < linea_vars.v_cel_ht; y++)
+    for(y = 0; y < bios_console.cell_height; y++)
     {
         UBYTE cel = *src;
         UWORD * drow = (UWORD *) dst + line_wr*y;
@@ -393,12 +394,12 @@ void raspi_neg_cell(UBYTE * cell)
     int len, pixel;
     UWORD * c = (UWORD *) cell;
 
-    linea_vars.v_stat_0 |= M_CRIT;                 /* start of critical section. */
-    for(len = 0; len < linea_vars.v_cel_ht; len++)
+    bios_console.status |= M_CRIT;                 /* start of critical section. */
+    for(len = 0; len < bios_console.cell_height; len++)
     {
-        UWORD * drow = c + (linea_vars.v_lin_wr / sizeof(UWORD)) * len;
+        UWORD * drow = c + (bios_console.mode.pitch / sizeof(UWORD)) * len;
         for(pixel = 0; pixel < 8; pixel++)
             drow[pixel] = ~drow[pixel];
     }
-    linea_vars.v_stat_0 &= ~M_CRIT;                /* end of critical section. */
+    bios_console.status &= ~M_CRIT;                /* end of critical section. */
 }

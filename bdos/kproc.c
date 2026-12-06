@@ -179,6 +179,7 @@ struct kproc {
     UBYTE mapping_preparation; /* closes competing construction through rollback callbacks */
     KASPACE_SCOPE *allocation_scope; /* borrowed from those memberships */
     KASPACE_SCOPE *prepared_allocation_scope;
+    KASPACE_SCOPE *scoped_mmap; /* separate lifetime for explicitly scoped Mmap calls */
     KTHREAD *threads;     /* non-owning execution membership */
     UBYTE disposal_state; /* identity survives the final live-resource cleanup */
 #if CONF_WITH_MULTITHREADING
@@ -2773,6 +2774,7 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     s->aspace = kaspace_backend(s->active_space);
     s->mapping_members = b->members; b->members = NULL;
     s->allocation_scope = b->allocation_scope;
+    s->scoped_mmap = NULL;
     b->allocation_scope = NULL;
     b->image_space = i->pending_space;
     i->pending_space = NULL; i->pending_as = NULL;
@@ -3223,6 +3225,7 @@ void kproc_destroy(PD *pd)
 #endif
             kaspace_member_release(&kproc->mapping_members);
             kproc->allocation_scope=NULL;
+            kproc->scoped_mmap=NULL;
             kaspace_attachment_release_owner(kproc->active_space,kproc->number,kproc);
             kaspace_put(kproc->pending_space);
             /* Unlinked first, so the record is gone before its address
@@ -3746,6 +3749,7 @@ static BOOL prepare_failed(KPROC *kproc, KASPACE *owner)
     }
     kaspace_member_release(&kproc->mapping_members);
     kproc->allocation_scope=NULL;
+    kproc->scoped_mmap=NULL;
     kaspace_put(owner);
     if (kproc->kstack_phys)
         kstack_free(kproc->kstack_phys);
@@ -5121,7 +5125,8 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     BOOL exact = (flags & MAP_FIXED_NOREPLACE) != 0;
     KASPACE_SCOPE *selected;
     BOOL shared = (flags & MAP_SHARED) != 0;
-    UQUAD allowed = MAP_SHARED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
+    BOOL scoped = (flags & MAP_SCOPED) != 0;
+    UQUAD allowed = MAP_SHARED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE | MAP_SCOPED;
 
     if (!kproc || !kproc->aspace || !kproc->allocation_scope || !mapping_owner_live(kproc))
         return EACCDN;
@@ -5190,6 +5195,14 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     link=mapping_slot(kproc,&address,length,exact);
     if (!link || !kaspace_mapping_change(kproc->aspace,(VADDR)address,(VADDR)length)) {
         fileback_put(region->backing);kfree(region);return EACCDN;
+    }
+    if (scoped) {
+        if (!kproc->scoped_mmap) {
+            rc=kaspace_member_add_scope(kproc->active_space,kproc->number,kproc,
+                                        &kproc->mapping_members,&kproc->scoped_mmap);
+            if (rc) { fileback_put(region->backing);kfree(region);return rc; }
+        }
+        selected=kproc->scoped_mmap;
     }
     region->address = (ULONG)address;
     region->length = (ULONG)length;
@@ -5303,6 +5316,7 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULO
         kaspace_mmap(kproc->active_space)->bytes -= last - first;
         if (first == region->address && last == region_end) {
             *link = region->next;
+            kaspace_mmap_adjust_scan(region, region->next);
             fileback_put(region->backing);
             kfree(region);
         } else if (first == region->address) {
@@ -5619,6 +5633,7 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
             (!region->backing || (UQUAD)region->offset + region->length == next->offset)) {
             region->length += next->length;
             region->next = next->next;
+            kaspace_mmap_adjust_scan(next, region);
             fileback_put(next->backing);
             kfree(next);
         } else {

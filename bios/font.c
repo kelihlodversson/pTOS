@@ -15,6 +15,7 @@
 
 #include "emutos.h"
 #include "font.h"
+#include "console_state.h"
 #include "country.h"
 #include "string.h"
 #include "lineavars.h"
@@ -23,6 +24,8 @@
 Fonthead fon8x16;
 Fonthead fon8x8;
 Fonthead fon6x6;
+
+static const Fonthead *console_small, *console_large;
 
 /* system font array used by linea0 */
 const Fonthead *sysfonts[4];    /* all three fonts and NULL */
@@ -38,6 +41,9 @@ void font_init(void)
     /* ask country.c for the right fonts */
 
     get_fonts(&f6x6, &f8x8, &f8x16);
+
+    console_small = f8x8;
+    console_large = f8x16;
 
     /* copy the ROM-fontheaders of 3 system fonts to RAM */
 
@@ -63,12 +69,7 @@ void font_init(void)
 }
 
 #if CONF_WITH_VDI_SCALABLE_FONTS
-/*
- * A scalable font has taken the place of the system fonts' forms (#600):
- * the headers are those of the ring, and of the open workstations, still;
- * what the console has copied from the default one is not.  The cells are
- * the same size; so are the Line-A font table's.
- */
+/* Publish the new VDI forms in the legacy font table. */
 void font_forms_changed(void)
 {
     const Fonthead *font = (linea_vars.V_REZ_VT < 400) ? &fon8x8 : &fon8x16;
@@ -92,10 +93,22 @@ void font_forms_changed(void)
 
 void font_set_default(void)
 {
-    Fonthead *font;
+    const Fonthead *font;
 
-    font = (linea_vars.V_REZ_VT < 400) ? &fon8x8 : &fon8x16;
+    screen_get_current_mode_desc(&bios_console.mode);
+    font = bios_console.mode.height < 400 ? console_small : console_large;
+    bios_console.cell_height = font->form_height;
+    bios_console.cell_stride = bios_console.mode.pitch * font->form_height;
+    bios_console.last_column = bios_console.mode.width / font->max_cell_width - 1;
+    bios_console.last_row = bios_console.mode.height / font->form_height - 1;
+    bios_console.font_stride = font->form_width;
+    bios_console.font_first = font->first_ade;
+    bios_console.font_last = font->last_ade;
+    bios_console.font_bits = (const UBYTE *)font->dat_table;
+    bios_console.font_offsets = font->off_table;
 
+    /* The legacy graphics table still describes the VDI system font. */
+    font = linea_vars.V_REZ_VT < 400 ? &fon8x8 : &fon8x16;
     linea_vars.v_cel_ht = font->form_height;
     linea_vars.v_cel_wr = linea_vars.v_lin_wr * font->form_height;
     linea_vars.v_cel_mx = (linea_vars.V_REZ_HZ / font->max_cell_width) - 1;

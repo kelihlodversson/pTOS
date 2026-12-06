@@ -16,8 +16,17 @@ void vdi_cuis_pointer(const MFORM *form, BOOL hidden)
     displayed_style = form != NULL; displayed_hidden = hidden;
     if (form) displayed_pointer = *form;
 }
+#if CONF_WITH_CDIS_SURFACES
+static BOOL console_scanout_visible = TRUE;
+BOOL cdis_console_ready(void) { return TRUE; }
+void cdis_console_visible(BOOL visible) { console_scanout_visible = visible; }
+#endif
 static BOOL text_console_active;
-void vdi_cuis_console(BOOL active) { text_console_active = active; }
+void vt52_console_mode(BOOL active)
+{
+    text_console_active = active;
+    cdis_console_visible(active);
+}
 static PD first, second, third, fourth, fifth;
 PD *run = &first;
 static union {
@@ -193,8 +202,8 @@ void cuis_input_idle(void)
 static UWORD display_width = 1024, display_height = 768;
 void screen_get_current_mode_desc(SCREEN_MODE_DESC *mode)
 {
-    mode->width = display_width;
-    mode->height = display_height;
+    *mode = (SCREEN_MODE_DESC){display_width, display_height, (display_width + 2U) * 4U,
+          32, SCREEN_LAYOUT_PACKED, SCREEN_COLOR_TRUECOLOR, SCREEN_PIXEL_XRGB8888, 0};
 }
 BOOL kproc_validate_user_write(UQUAD address, ULONG size)
 {
@@ -325,6 +334,9 @@ WORD kproc_pid(PD *pd) { return pd == &first ? 1 : 2; }
 #include "endpoint_fixture.h"
 #include "observer_wait.c"
 #include "windows.c"
+#if CONF_WITH_CDIS_SURFACES
+#include "composition.c"
+#endif
 #include "visibility.c"
 #include "regions.c"
 #include "focus.c"
@@ -468,6 +480,10 @@ int main(void)
     CHECK(allocations == frees);
     rc = window_checks();
     if (rc) return rc;
+#if CONF_WITH_CDIS_SURFACES
+    rc = composition_checks();
+    if (rc) return rc;
+#endif
     rc = visibility_checks();
     if (rc) return rc;
     rc = region_checks();

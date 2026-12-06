@@ -239,8 +239,13 @@ static void make_desc(volatile ULONG *d, PADDR phys, UWORD prot, UWORD flags)
 #if CONF_WITH_MMAP
     /* Two user addresses in the same root can map the same provider page.
      * Bypass the 68030 logical cache so writes through either alias agree. */
-    if (buffer_shared_find(phys))
-        w0 |= D_CI;
+    {
+        BUFFER_SHARED_PAGE *shared = buffer_shared_find(phys);
+        if (shared) w0 |= D_CI;
+#if CONF_WITH_CDIS_SURFACES
+        if (shared && shared->changed) w0 &= ~D_MOD;
+#endif
+    }
 #endif
     d[1] = (ULONG)phys | ((flags & ASPACE_LEAF_OWNED) ? A_OWNED : 0) |
            ((prot & ASPACE_PROT_EXEC) ? A_EXEC : 0);
@@ -315,6 +320,16 @@ BOOL aspace_hw_lookup(PADDR root, VADDR va, PADDR *phys, UWORD *prot, UWORD *fla
     return TRUE;
 }
 
+#if CONF_WITH_CDIS_SURFACES
+BOOL aspace_hw_collect_modified(PADDR root, VADDR va)
+{
+    volatile ULONG *d = leaf(root, va, FALSE, NULL, NULL);
+    if (!d || (d[0] & DT_MASK) != DT_PAGE || !(d[0] & D_MOD)) return FALSE;
+    d[0] &= ~D_MOD;
+    return TRUE;
+}
+#endif
+
 BOOL aspace_hw_unmap(PADDR root, VADDR va)
 {
     volatile ULONG *d = leaf(root, va, FALSE, NULL, NULL);
@@ -334,7 +349,11 @@ BOOL aspace_hw_update(PADDR root, VADDR va, UWORD prot, UWORD flags)
 
     if (!d || (va >> 12) < LOW_PAGES || (d[0] & DT_MASK) != DT_PAGE)
         return FALSE;
-    make_desc(d, d[1] & ~(PAGE - 1), prot, flags);
+    {
+        ULONG modified = d[0] & D_MOD;
+        make_desc(d, d[1] & ~(PAGE - 1), prot, flags);
+        d[0] |= modified;
+    }
     return TRUE;
 }
 

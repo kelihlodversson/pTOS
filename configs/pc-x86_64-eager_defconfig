@@ -18,11 +18,5 @@ CONF_WITH_IDE=y
 # CONF_WITH_IDE above.
 CONF_WITH_XHDI=n
 
-# The Line-A emulator (vdi/Kconfig) is only implemented for 68k-class
-# hardware (bios/arch/m68k/linea.S) and ARM's own trap-based emulation
-# (bios/machine/raspi/startup.S); there is no x86-64 implementation of
-# either. Matched here explicitly, same precedent as CONF_WITH_IDE above.
-CONF_WITH_LINEA=n
-
 # The point of this configuration.
 # CONF_WITH_DEMAND_PAGING is not set

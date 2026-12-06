@@ -953,6 +953,14 @@ void screen_get_current_mode_desc(SCREEN_MODE_DESC *desc)
     MAYBE_UNUSED(vt_rez);
     MAYBE_UNUSED(planar_mode_desc);
 
+    /* Nova and the boot cartridge can replace the shifter's mode. Use the
+     * geometry installed by the active framebuffer before VT52 reinitializes. */
+    if (rez_was_hacked) {
+        planar_mode_desc(desc, linea_vars.v_planes, linea_vars.V_REZ_HZ, linea_vars.V_REZ_VT);
+        desc->pitch = linea_vars.v_lin_wr;
+        return;
+    }
+
 #if CONF_WITH_VIRTIO_GPU
     if (virtio_gpu_present())
         virtio_gpu_get_current_mode_desc(desc);

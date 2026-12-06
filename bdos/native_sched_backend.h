@@ -28,7 +28,17 @@ static inline void native_sched_irq_restore(uintptr_t flags)
     if (flags & 0x200) __asm__ volatile ("sti" ::: "memory");
 }
 static inline uintptr_t native_sched_masked(uintptr_t flags) { return flags & ~0x200UL; }
-static inline void native_sched_idle(void) { __asm__ volatile ("sti; hlt; cli" ::: "memory"); }
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+#include "../aes/cuis_input.h"
+#endif
+static inline void native_sched_idle(void)
+{
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+    cuis_input_idle();
+#else
+    __asm__ volatile ("sti; hlt; cli" ::: "memory");
+#endif
+}
 #else
 /* A continuation lives on its own supervisor stack. setjmp retains C's
  * callee-saved registers; trap frames on that stack retain user registers. */

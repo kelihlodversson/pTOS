@@ -86,7 +86,7 @@ PADDR pmem32_alloc(ULONG pages,ULONG align)
 { (void)align;return pages==WINDOW_PAGES ? (PADDR)(uintptr_t)window : ram_alloc(pages); }
 void pmem32_free(PADDR p,ULONG pages) { ram_free(p,pages); }
 BOOL pmem32_is_allocated(PADDR p) { return ram_owned(p); }
-struct modeled_leaf { PADDR physical; UWORD prot,flags; };
+struct modeled_leaf { PADDR physical; UWORD prot,flags; BOOL modified; };
 struct modeled_root { ULONG count,carve;struct { VADDR va;PADDR table; } groups[128]; };
 ULONG aspace_hw_root_pages(void) { return 1; }
 ULONG aspace_hw_root_align(void) { return 1; }
@@ -103,6 +103,15 @@ static struct modeled_leaf *model_leaf(PADDR p,VADDR va,ASPACE_TABLE_ALLOC alloc
     }
     return &((struct modeled_leaf *)(uintptr_t)r->groups[i].table)[(va>>12)&15];
 }
+#if CONF_WITH_CDIS_SURFACES && ARCH_M68K
+BOOL aspace_hw_collect_modified(PADDR p, VADDR va)
+{
+    struct modeled_leaf *leaf = model_leaf(p, va, NULL, NULL);
+    if (!leaf || !leaf->modified) return FALSE;
+    leaf->modified = FALSE;
+    return TRUE;
+}
+#endif
 BOOL aspace_hw_map(PADDR p,VADDR va,PADDR pa,UWORD prot,UWORD flags,ASPACE_TABLE_ALLOC alloc,void *ctx)
 {
     struct modeled_leaf *l=model_leaf(p,va,alloc,ctx);

@@ -1,0 +1,61 @@
+LIBVDI_HEADERS = lib/vdi/raster.h include/fonthdr.h include/vdi_linea.h include/vdi_colmap.h include/mman.h lib/vdi/include/compiler.h lib/vdi/module.h include/dlfcn.h lib/ldso/runtime.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
+LIBVDI_SOURCES = bios/fnt_st_8x16.c bios/fnt_off_8x8.c lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/module.c $(LDSO_SYSCALL-y) $(LDSO_TEST_SUPPORT-y)
+ifeq ($(ARCH_M68K),y)
+LIBVDI_SOURCES += lib/vdi/linea.c
+endif
+LIBVDI_FLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
+    -Ilib/pt-libc/contrib/linea/include -Ilib/gemlib -Ilib/vdi/include -Ilib/pt-libc/include -Iinclude
+
+obj/libvdi/libvdif.so: LIBVDI_ABI = -mfastcall
+obj/libvdi/libvdi.so obj/libvdi/libvdif.so: $(LIBVDI_SOURCES) $(LIBVDI_HEADERS) obj/ldso/ld.so lib/vdi/exports.map $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(LIBVDI_ABI) -nostdlib -shared \
+	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,$(@F),--version-script,lib/vdi/exports.map \
+	  -o $@ $(LIBVDI_SOURCES) obj/ldso/ld.so -lgcc
+
+$(PTLIBC_GUEST_DIR)/LIBVDI.SO: obj/libvdi/libvdi.so
+	@mkdir -p $(@D)
+	cp $< $@
+LIBVDI_FILES = $(PTLIBC_GUEST_DIR)/LIBVDI.SO
+ifeq ($(ARCH_M68K),y)
+$(PTLIBC_GUEST_DIR)/LIBVDIF.SO: obj/libvdi/libvdif.so
+	@mkdir -p $(@D)
+	cp $< $@
+LIBVDI_FILES += $(PTLIBC_GUEST_DIR)/LIBVDIF.SO
+endif
+LDSO_RUNTIME_FILES += $(LIBVDI_FILES)
+all $(LDSO_RUNTIME_DIR): $(LIBVDI_FILES)
+
+LIBVDI_TEST = obj/libvdi/VDITEST.TOS
+$(LIBVDI_TEST): tests/libvdi/workstation.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
+	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
+	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
+obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI
+
+ifeq ($(CONF_WITH_CUIS)$(CONF_WITH_CDIS_SURFACES),yy)
+obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cuis/native_probe.h tests/include/mmapcall.h include/cuis.h include/cdisbind.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
+	  -Iaes -Iaes/shared -o $@ $(PTLIBC_CRT) $< $(PTLIBC_LINK)
+
+.PHONY: test-cdis-scene
+test-cdis-scene: obj/libvdi/probe.so obj/libvdi/MODTEST.TOS pc-x86_64.efi obj/libvdi/SCENE.TOS $(LDSO_RUNTIME_DIR)
+	python3 tools/test-cdis-scene.py
+endif
+
+obj/libvdi/vdicaps.so: tests/libvdi/caps.c $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -shared \
+	  -Wl,--hash-style=sysv,-soname,vdicaps.so -o $@ $<
+
+obj/libvdi/probe.so: tests/libvdi/driver.c obj/libvdi/vdicaps.so $(LIBVDI_HEADERS) $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -shared \
+	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,probe.so \
+	  -Wl,--section-start,.probe_state=0x0c000000 -o $@ $< obj/libvdi/vdicaps.so
+
+obj/libvdi/MODTEST.TOS: tests/libvdi/module_client.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
+	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
+	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc

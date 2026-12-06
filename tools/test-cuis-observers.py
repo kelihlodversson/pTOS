@@ -30,6 +30,6 @@ with tempfile.TemporaryDirectory(prefix='ptos-cuis-observers-') as directory:
             '-std=gnu90','-O2','-Wall','-Wextra','-Werror','-fno-builtin','-fno-pie','-no-pie',
             '-ffunction-sections','-fdata-sections','-I'+str(work),'-Iinclude/arch/x86_64',
             '-Iinclude','-Ibdos','-Iaes','-Iaes/shared','tests/cuis/session.c','aes/cuis_region.c',
-            'aes/shared/gemframegeom.c','-Wl,--gc-sections','-o',str(work/'test')],check=True)
+            'aes/shared/gemframegeom.c','bdos/cdis_compose.c','bios/screen_mode.c','-Wl,--gc-sections','-o',str(work/'test')],check=True)
         subprocess.run([str(work/'test')],check=True)
         print('Production CUIS observer wait: '+str(enabled)+' PASS')

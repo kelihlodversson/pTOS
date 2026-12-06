@@ -7,6 +7,10 @@ void cuis_input_unlock(UQUAD flags);
 /* Called with IRQs masked; returns with IRQs masked after one interrupt. */
 void cuis_input_idle(void);
 ULONG cuis_input_ticks(void);
+#if CONF_WITH_CDIS_SURFACES
+void cuis_compose_tick(void);
+void cuis_scanout_pointer(BOOL hide);
+#endif
 BOOL cuis_input_standard_pointer(void);
 BOOL cuis_input_pointer_state(LONG *x, LONG *y, ULONG *buttons);
 /* IRQs masked; platform state without callbacks or event consumption.

@@ -13,6 +13,7 @@ config CONF_WITH_CLI
 	bool "Start the external EmuCON shell"
 	depends on CONF_WITH_ELF_LOADER && (ARCH_X86_64 || ARCH_ARM || BUILD_TOOLCHAIN_PTOS || BUILD_TOOLCHAIN_ELF)
 	default y if CONF_WITH_ELF_LOADER
+	select CONF_WITH_SSYSTEM
 	help
 	  Build EmuCON for the boot drive as EMUCON.TOS. All release profiles
 	  use native ELF. The early console and normal shell load it from disk. Disable this option for headless boot.

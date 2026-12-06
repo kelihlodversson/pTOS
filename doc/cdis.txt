@@ -1,0 +1,176 @@
+Core Display Interface Services
+
+CDIS_DISPLAY_INFO returns the packed truecolor display width and height in
+pixels. A headless or unsupported display returns EUNDEV. Surface creation
+does not require active scanout.
+
+CDIS_SURFACE_CREATE accepts a CDIS_LAYOUT and returns a GEMDOS file handle.
+The layout and allocation size are immutable. CDIS_XRGB8888_LE stores blue,
+green, red and an ignored byte at increasing addresses, including on m68k.
+The stride is in bytes, must be four-byte aligned, and may include padding.
+The backing starts zeroed. Replace a surface by creating a new one.
+
+Use Mmap with MAP_SHARED and PROT_READ or PROT_READ|PROT_WRITE. The active
+process must own the descriptor to create the mapping. Fdup and inherited
+handles refer to the same backing. Fclose drops a descriptor and Munmap drops
+a mapping. The final reference releases the pages. Handles are close-on-exec
+at creation. A reused descriptor number can refer to a different generation.
+
+CDIS_SURFACE_INFO copies the layout, byte length, allocation generation and
+content revision to the caller. Compare revisions for inequality within one
+generation. They wrap at 32 bits. Querying the revision collects pending
+changes across shared aliases. Multiple observers can keep independent last
+seen revisions. Moving a window or changing its visibility requires a separate
+scene invalidation. The revision is independent of filesystem writeback and
+does not indicate that a drawing transaction has finished.
+
+On x32 and m68k the VM samples and clears the hardware Dirty/Modified bit and
+invalidates cached translations before returning to the program. It scans
+resident shared pages. ARM initially protects a clean, logically writable
+leaf, marks the backing on its first write fault and restores its permission.
+Collection rearms writable leaves. Zero-page materialization, logical
+protection and private copy-on-write are handled by the ordinary fault path.
+Kernel writes and disappearing aliases invalidate the object conservatively.
+
+The transport and native C record definitions are in include/cdis.h and
+include/cdisbind.h. Arguments in order are operation, user buffer, buffer
+size and descriptor. Success is zero for queries. Errors use GEMDOS values.
+On m68k TRAP #2 receives 'CDIS' in D0 and the four arguments in D1..D4.
+ARM uses SVC 22 and R0..R3. x32 uses syscall class 0x104 in the upper
+32 bits of RAX, the operation in the low word of the class/operation pair
+and the other arguments in RDI, RSI and RDX.
+
+Native VDI workstations
+
+Link a native ELF client with libvdi.so and use GEMlib's ordinary vdi()
+entry. m68k fastcall clients link libvdif.so. Both variants use the original
+GEM parameter arrays. MFDB pointers are read from control word 7 without
+assuming natural pointer alignment. Each open creates independent drawing
+state. Workstation handle zero reports a failed open. Unsupported dispatches
+return empty output arrays. Calls on distinct workstations have independent
+state. Drivers must serialize concurrent calls to the same instance.
+
+The process registry has a built-in display device at ID 1. A driver can
+register a resident ABI v1 callback table with vdi_install_driver(). Virtual
+and bitmap workstation opens go to the driver owning the parent. Open may
+borrow that parent for the duration of the callback. A child must own any
+resources it needs after that. Driver removal requires all workstation
+destructors to have finished. The callback table must remain valid until
+removal succeeds.
+
+An unregistered physical device ID is resolved on first open using ASSIGN.SYS
+under the boot volume's GEMSYS/LIB/<arch>/VDI directory. m68k fastcall uses
+VDIF in the same architecture directory. Device 1 is the built-in screen.
+For example, the following assignment selects a module with SONAME plot.so.
+
+    22 plot.so
+
+IDs are decimal positive shorts. Driver names are local 8.3 basenames with
+extension .so and are normalized to lowercase for exact SONAME comparison.
+A semicolon or hash starts a comment. An absent, duplicate or invalid
+assignment fails the open. The file is limited to 4096 bytes. No application
+working directory or environment search path participates in lookup.
+
+Drivers are freestanding native ELF shared objects with a SysV symbol hash.
+Export the ptos_vdi_driver data object declared by include/libvdi_driver.h.
+The loader checks the ELF machine and flags, manifest version, size, calling
+convention and executable callback addresses. Modules use the explicit
+initialize/teardown hooks. LD.SO resolves DT_NEEDED dependencies at open.
+Initialization returning zero publishes the driver. Capability
+queries use the ordinary open outputs and vq_extnd dispatch. Code stays
+resident until explicit removal after the last callback/destructor. Opening
+the same device while it is being initialized or removed returns handle zero
+and may be retried. Other devices remain available during module I/O.
+The driver handle retains the loaded code and dependencies through teardown.
+See doc/elf-shared.txt for the LD.SO runtime-loading ABI.
+
+The packed bitmap driver handles v_opnbm, v_clsbm, vq_extnd, vs_clip,
+solid polylines, solid rectangles, pen selection and writing mode. It can
+use a caller-supplied device-format MFDB or allocate its own bitmap. Rows
+are padded to a multiple of 16 pixels. Caller-owned bytes outside the clip
+and row padding are preserved.
+
+CUIS window composition
+-----------------------
+
+CUIS_WINDOW_SURFACE(window, fd) binds an existing CDIS image to a window
+belonging to the caller's session. CUIS_REGION_BACKGROUND addresses that
+session's registered desktop background. CUIS_SURFACE_DETACH releases a
+binding. A successful bind takes a file-description reference. The caller
+may close the fd and continue drawing through an existing shared mapping.
+Replacement acquires the new image before releasing the old one. Window
+destruction and session retirement release their references.
+
+On x32, binding a desktop background enables compositing for that scene.
+Window positions, dimensions, decoration outsets, order and the menu band
+come from CUIS. The compositor clips opaque spans to the frontmost window.
+Pixels beyond an undersized backing are black. Windows awaiting migration
+reserve their visible area for their existing renderer. Mode and scanline
+pitch come from the BIOS. XRGB8888 scanout uses B,G,R,X byte order. RGB565
+uses the native packed word representation.
+
+The timer's return to userspace and the kernel's idle path drive scanout.
+The compositor visits at most 128 address spaces, regions or page-table
+entries per 200 Hz tick. It resumes the scan across ticks, skips missing
+page-table subtrees, and looks up shared backings only for dirty leaves.
+CDIS_SURFACE_INFO still collects the queried backing synchronously.
+A changed binding, geometry or stack invalidates the scene. Dirty images
+invalidate their window bounds. Each tick paints at most 32 rows, protecting
+the software cursor during the copy. A new scene invalidation queues the
+next pass while the current one reaches its last row. Pixel writes during
+an unfinished pass are sampled again afterwards. Display transactions
+suspend window composition. A fullscreen console lease
+holds the existing input and process-lifetime rights and hides the GUI.
+CDIS exposes the retained windows after both normal and fault exit. Legacy
+windows without backing and the unbacked menu band request repaint.
+
+The BIOS owns its terminal state and immutable bitmap fonts independently
+of VDI. The early console writes to the framebuffer. Before AUTO programs
+run, CDIS copies packed scanout into a kernel-owned console surface and
+redirects glyphs, scrolling, erase and cursor updates there. Console writes
+publish a dirty flag after the stores. A VBL copies at most 32 rows per
+tick while the terminal is visible. Modes without packed scanout or enough
+memory for the backing retain the boot console. A composited desktop
+requires successful handoff. Panic output can switch directly to the
+framebuffer without allocating memory or taking a compositor lock.
+
+With pc-x86_64-desktop_defconfig selected, make test-cdis-scene boots an ELF
+client and checks QEMU scanout for a padded background, overlapping windows
+and a subsequent CPU store after all three surface descriptors were closed.
+It also checks an opaque VT52 console lease and GUI restoration after
+normal exit and an unhandled fault, without a client redraw.
+The hosted CUIS suite also exercises visibility, movement, clean polling,
+ownership checks, failed replacement and final release.
+
+On m68k the generic vector handles A-line exceptions. A user process can
+claim individual opcode groups through Psetunimpl. Supervisor A-line
+instructions take a normal kernel exception. The kernel no longer exports
+its former Atari variable table to emulators or interprets graphics opcodes.
+
+Native Atari Line-A adapter
+---------------------------
+
+OrthoTOS uses Psetunimpl(0xa0) for its native PRGs when the matching
+libvdi is installed. It decodes the WORD immediately before the kernel's
+saved continuation and restores the original CCR. A000 returns the
+per-image variable table in D0/A0, a user bitmap font list in A1 and a
+table of callable user routines in A2. A staged image has a fresh table.
+Another process can claim the same opcode group with its own handler.
+
+A graphical launcher can pass PTOS_VDI_SURFACE=<decimal fd> in the classic
+environment and grant the surface descriptor across exec. OrthoTOS binds
+the shared mapping before transferring control to the PRG. Later closing
+or reusing that descriptor leaves the mapping attached to its original
+object. The Line-A tables and surface mapping use MAP_SCOPED so their
+lifetime follows the staged process and any descendants that retain them.
+The enclosing ELF's loader and shared VDI registry keep their ordinary
+allocation lifetime. A000 without a delegated surface can report geometry.
+Drawing outside an authorized target returns EACCDN.
+
+A001/A002 transfer RGB565 WORDs on the packed XRGB8888 surface. A003
+draws a patterned line. A004/A005 fill horizontal spans and rectangles
+with the selected pen, writing mode, clip and monochrome pattern. A000
+returns function pointers that call through the current process handler.
+Multiplane patterns and other A-line functions currently return EINVFN.
+Userspace VDI v_gtext also uses the retained 8x16 system font. This
+baseline supports the default baseline/left alignment and Atari ST glyphs.
