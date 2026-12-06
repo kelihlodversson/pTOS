@@ -5548,36 +5548,6 @@ static void test_callback_foreign_failure(char mode, UWORD phase)
 }
 #endif
 
-static void test_vdi_imports(void)
-{
-    SNAP s;
-    int before = failures;
-    long rc;
-
-    snap(&s);
-    rc = Pexec(PE_LOADGO, "VDIIMP.TOS", "", NULL);
-    if (rc == EFILNF) {
-        same(&s, "absent VDI imported client fixture");
-        kcprintf("x86-64 VDI imports: SKIP (no VDIIMP.TOS)\n");
-        return;
-    }
-#if CONF_WITH_X32_VDI
-    CHECK(rc == 0, "loaded application imports the x32 VDI client");
-    rc = Pexec(PE_LOADGO, "VDIIMP.TOS", "w", NULL);
-    CHECK(rc == 0xffff, "imported VDI code is read-only in user mode");
-    rc = Pexec(PE_LOADGO, "VDIIMP.TOS", "f", NULL);
-    CHECK(rc == 0xffff, "a fault in an imported client reclaims workstations");
-    rc = Pexec(PE_LOADGO, "VDIIMP.TOS", "", NULL);
-    CHECK(rc == 0, "imported VDI remains usable after a fault");
-#else
-    CHECK(rc == EPLFMT, "the baseline refuses optional VDI imports");
-#endif
-    same(&s, "VDI imported client processes");
-    probe_expect('I', 0, "VDI imports: nested Pexec, relocation and invalid metadata");
-    if (failures == before)
-        kcprintf("x86-64 VDI imports: PASS\n");
-}
-
 #if CONF_WITH_X32_VDI
 static void test_vdi_coordinate_bounds(void)
 {
@@ -5997,12 +5967,18 @@ static void test_ring3(void)
     }
     {
         int before = failures;
+        long rc;
 
         probe_expect('#', 0, "retired typed AES and generic AES trap are rejected before pointer access");
         if (failures == before)
             kcprintf("x86-64 retired AES boundary: PASS\n");
+        rc = Pexec(PE_LOADGO, "X32ABI.TOS", "", NULL);
+        if (rc != EFILNF) {
+            CHECK(rc == EPLFMT, "ELF with a retired private import segment is rejected");
+            if (rc == EPLFMT)
+                kcprintf("x86-64 retired ELF imports: PASS\n");
+        }
     }
-    test_vdi_imports();
     probe_expect('V', 0, "x32 VDI control layout, opcode tags and bitmap bounds");
 #if CONF_WITH_X32_VDI
     {

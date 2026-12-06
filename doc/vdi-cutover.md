@@ -17,11 +17,11 @@ from #1126. It still builds and uses the legacy kernel renderer.
 | SCREEN_COPY | libaes menus, popup, file selector and alerts | Convert modal save/restore to temporary composited surfaces where compatible. Use target-scoped raster copies for application operations. |
 | SCREEN_BUFFER | libaes menus, popup, file selector and alerts | Replace the kernel save buffer with CDIS overlay backing and userspace lifetime. |
 
-There is also a kernel-loaded x32 VDI image. Its loader and selector binding
-in `bdos/elfld.c` and `bdos/kproc.c` support the static client and
-`libptos-vdi.so.1` import packaging tests. Retire that path after desktop,
-ParaTOS and native test clients link the ordinary shared libvdi. ARM and
-m68k also have architecture-specific legacy VDI entries to retire.
+The former kernel-loaded x32 VDI client image and private ELF import
+resolver are retired. Native clients link libvdi.so through the ELF
+interpreter. The older typed static client still requires the separate
+class 0x100 service during migration. ARM and m68k also have
+architecture-specific legacy VDI entries to retire.
 
 ## Rendering inventory
 

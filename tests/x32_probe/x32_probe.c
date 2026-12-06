@@ -624,32 +624,6 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
               sys4(2,0xc8,1,~0ULL,~0ULL,~0ULL) == -1 &&
               sys4(2,0xc9,1,~0ULL,~0ULL,~0ULL) == -1 ? 0 : 1);
         break;
-    case 'I': {
-        const char *files[] = { "VDIIMP.TOS", "VDIREL.TOS", "VDIPLT.TOS" };
-        char bad_file[] = "VDIBAD1.TOS";
-        s64 rc;
-        int i;
-
-        for (i = 0; i < 3; i++) {
-            rc = run_elf(files[i], 0);
-#if CONF_WITH_X32_VDI
-            if (rc != 0)
-                pterm(0x100 + i);
-            if (run_elf(files[i], 0) != 0)
-                pterm(0x110 + i);
-#else
-            if (rc != -66)             /* EPLFMT: optional import unavailable */
-                pterm(0x100 + i);
-#endif
-        }
-        for (i = 0; i < 7; i++) {
-            bad_file[6] = '1' + i;
-            if (run_elf(bad_file, 0) != -66)
-                pterm(0x130 + i);
-        }
-        pterm(0);
-        break;
-    }
     case 'W':
         pterm(vdi_roundtrip_checks(0, 0));
         break;

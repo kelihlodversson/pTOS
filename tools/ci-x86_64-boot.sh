@@ -40,8 +40,8 @@ cp pc-x86_64.efi esp/EFI/BOOT/BOOTX64.EFI
 cp cli/emucon.tos esp/EMUCON.TOS
 # a real x32 ELF on the boot drive: the self-test runs it through
 # Pexec() from a ring-3 process (nested launch), as EmuCON does
-make x32test x32-vdi-import-test
-cp obj/x32/VDI*.TOS esp/
+make x32test
+cp obj/x32/X32ABI.TOS esp/
 cp obj/x32/x32probe.elf esp/X32CB.TOS
 cp x32hello.elf esp/X32HELLO.TOS
 # The optional VDI self-test loads a second client while the first
@@ -113,6 +113,7 @@ if ! grep -q 'x86-64 memtest: PASS' boot.log; then
   echo "::error::the boot-time memory-management self-test never reported PASS"
   exit 1
 fi
+grep -q 'x86-64 retired ELF imports: PASS' boot.log
 if ! grep -q 'x86-64 retired AES boundary: PASS' boot.log; then
   echo "::error::Retired AES syscall/trap rejection did not pass"
   exit 1

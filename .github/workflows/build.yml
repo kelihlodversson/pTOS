@@ -278,7 +278,7 @@ jobs:
         run: |
           export PATH=/tmp/elf-shared-venv/bin:$PATH
           make -j2
-          make x32test x32-vdi-import-test
+          make x32test
           sh tools/test-mmap-boot.sh
       - name: Boot-test standard GEM shared libraries, VDI, callbacks and CUIS
         run: |
@@ -294,7 +294,7 @@ jobs:
           config.write_config()
           PY
           make -j2
-          make x32test x32-vdi-import-test
+          make x32test
           readelf -d obj/libaes/CUIS.TOS | grep 'libaes.so'
           readelf -l obj/libaes/CUIS.TOS | grep '/GEMSYS/LIB/X32/LD.SO'
           python3 tools/check-libaes-elf.py obj/libaes/libaes.so obj/gemlib/libgem.a obj/libaes/GEM.TOS
@@ -341,7 +341,7 @@ jobs:
               assert config.syms[name].str_value == "y", name
           config.write_config()
           PY
-          make -j2 all x32test x32-vdi-import-test
+          make -j2 all x32test
           MMAP_BOOT_TIMEOUT=300 MMAP_BOOT_FORM_INPUT=1 sh tools/test-mmap-boot.sh
 
       - name: Boot-test ownership with eager managed scheduling

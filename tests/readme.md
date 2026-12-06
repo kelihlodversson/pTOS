@@ -366,14 +366,6 @@ only on the emulated screen.  The text reaches the harness through the log
 (Hatari's `--natfeats on`: `kprintf()` prints it there) or, in the TT modes,
 through the screen it reads.
 
-`make x32-vdi-import-test` builds the native VDI import applications and
-malformed metadata fixtures in `obj/x32/VDI*.TOS`. Copy those files to the PC
-boot drive alongside `X32VDI.TOS`. Both PC configurations require
-`x86-64 VDI imports: PASS`: the optional VDI configuration executes imported
-client calls through normal and relocated ELF loads, nested Pexec and
-PE_LOAD/GO; the baseline refuses the unavailable import. Both reject
-malformed metadata. See `doc/vdi-x32.txt` for the SDK link recipe.
-
 The retired typed x32 AES service and import ABI are no longer built.
 `tools/test-cuis.py` covers standard GEM bindings, native CUIS ownership,
 malformed scalar/buffer handling and shared geometry. The x32 boot requires

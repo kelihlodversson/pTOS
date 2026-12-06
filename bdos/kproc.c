@@ -37,7 +37,6 @@
 #endif
 #if CONF_WITH_X32_VDI
 #include "vdi_service.h"
-#include "x32vdi_image.h"
 #endif
 #if CONF_WITH_KHEAP
 #include "kheap.h"
@@ -2638,9 +2637,6 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
 #if CONF_WITH_USER_CALLBACKS
     if (!user_callback_image_load(as)) goto failed;
 #endif
-#if CONF_WITH_X32_VDI
-    if (!x32_vdi_image_load(as)) goto failed;
-#endif
     if (exec_image_injected(6)) goto failed;
     /* 7: the stack. Keep the PROCESS's Psetlimit() size. A classic PRG
      * starts in its TPA. ELF vector entry uses the loader's initial stack. */
@@ -3956,12 +3952,6 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
     }
 #if CONF_WITH_USER_CALLBACKS
     if (!user_callback_image_load(as))
-        return prepare_failed(kproc, owner);
-#endif
-#if CONF_WITH_X32_VDI
-    /* Before moving a PE_LOAD image: every allocation that can fail must
-     * precede that irreversible transfer from the launcher's address space. */
-    if (!x32_vdi_image_load(as))
         return prepare_failed(kproc, owner);
 #endif
     /* the limits of Psetlimit() are the launcher's at this moment (a stack

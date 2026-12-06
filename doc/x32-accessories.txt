@@ -70,8 +70,7 @@ These internal representations do not expose kernel pointers to x32 clients.
 Regression
 ----------
 
-Build the configuration and run make x32-accessory-test x32test
-x32-aes-import-test x32-vdi-import-test. The QEMU/OVMF job in build.yml installs
+Build the configuration and run make x32-accessory-test x32test. The QEMU/OVMF job in build.yml installs
 ACCONE.ACC, ACCTWO.ACC, ACCFAULT.ACC, ACCWAIT.ACC and an invalid BADACC.ACC
 on the boot drive beside the existing x32 process fixtures. Both libcmini
 startup variants are used.
