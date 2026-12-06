@@ -286,13 +286,44 @@ static void wide_polyline(struct screen *w, const short *p, int count, int close
     }
 }
 
-static void polyline(struct screen *w, const short *p, int count)
+static void arrowhead(struct screen *w, short *tip, int count, int step)
+{
+    int32_t head[4];
+    struct screen fill = *w;
+    short triangle[6], *candidate = tip;
+    int i;
+
+    for (i = 1; i < count; i++) {
+        candidate += step;
+        if (vdi_stroke_arrow((int32_t)tip[0] - candidate[0],
+                             (int32_t)tip[1] - candidate[1], w->line_width,
+                             pixel_width(w->width, w->height), 372, head)) {
+            triangle[0] = coordinate(tip[0] + head[2] - head[0]);
+            triangle[1] = coordinate(tip[1] + head[3] - head[1]);
+            triangle[2] = coordinate(tip[0] - head[2] - head[0]);
+            triangle[3] = coordinate(tip[1] - head[3] - head[1]);
+            triangle[4] = tip[0];
+            triangle[5] = tip[1];
+            fill.fill_pen = w->line_pen;
+            fill.fill_style = fill.fill_perimeter = 1;
+            vdi_raster_polygon(&fill, triangle, 3, 0, 0);
+
+            tip[0] = coordinate(tip[0] - head[0]);
+            tip[1] = coordinate(tip[1] - head[1]);
+            while ((candidate -= step) != tip) {
+                candidate[0] = tip[0];
+                candidate[1] = tip[1];
+            }
+            return;
+        }
+    }
+}
+
+static void stroke_polyline(struct screen *w, const short *p, int count, int closed)
 {
     static const uint16_t styles[] = VDI_LINE_STYLES;
     uint16_t pattern = w->line_style == 7 ? w->line_pattern : styles[w->line_style - 1];
-    int i, closed = count > 2 && p[0] == p[2 * (count - 1)] &&
-                    p[1] == p[2 * (count - 1) + 1];
-    if (count < 2) return;
+    int i;
     if (w->line_width > 1) {
         wide_polyline(w, p, count, closed);
         return;
@@ -300,6 +331,28 @@ static void polyline(struct screen *w, const short *p, int count)
     for (i = 1; i < count; i++)
         pattern = vdi_raster_line(w, p + 2 * (i - 1),
                                   i == count - 1 && !closed, pattern, w->line_pen);
+}
+
+static int polyline(struct screen *w, const short *p, int count)
+{
+    short local[32], *points;
+    unsigned long bytes;
+    int closed;
+    if (count < 2) return 0;
+    closed = count > 2 && p[0] == p[2 * (count - 1)] && p[1] == p[2 * (count - 1) + 1];
+    if (closed || (w->line_start != VDI_ARROW_END && w->line_end != VDI_ARROW_END)) {
+        stroke_polyline(w, p, count, closed);
+        return 0;
+    }
+    bytes = count * 2UL * sizeof(*p);
+    points = bytes <= sizeof(local) ? local : allocate(bytes);
+    if (!points) return ENSMEM;
+    __builtin_memcpy(points, p, bytes);
+    if (w->line_start == VDI_ARROW_END) arrowhead(w, points, count, 2);
+    if (w->line_end == VDI_ARROW_END) arrowhead(w, points + 2 * (count - 1), count, -2);
+    stroke_polyline(w, points, count, 0);
+    if (points != local) Mfree(points);
+    return 0;
 }
 
 static void markers(struct screen *w, const short *p, int count)
@@ -363,7 +416,7 @@ static int curve(struct screen *w, const VDIPB *pb, const uint16_t *pattern, uin
         count++;
     }
     if (sub == 2 || sub == 6) {
-        polyline(w, points, count);
+        return polyline(w, points, count);
     } else {
         if (sub == 3 || sub == 7) {
             points[2*count] = p[0]; points[2*count+1] = p[1];
@@ -391,7 +444,7 @@ static int draw(struct screen *w, VDIPB *pb)
         break;
     }
     case 6: /* v_pline */
-        if (w->target.pixels && p) polyline(w, p, c[1]);
+        if (w->target.pixels && p) return polyline(w, p, c[1]);
         break;
     case 7: /* v_pmarker */
         if (w->target.pixels && p) markers(w, p, c[1]);
@@ -430,7 +483,7 @@ static int draw(struct screen *w, VDIPB *pb)
             if (c[5] == 8 || c[5] == 9) {
                 short box[2 * (VDI_ROUND_BOX_EDGES + 1)];
                 vdi_rounded_box(p, w->width - 1, 1, 1, box);
-                if (c[5] == 8) polyline(w, box, VDI_ROUND_BOX_EDGES + 1);
+                if (c[5] == 8) return polyline(w, box, VDI_ROUND_BOX_EDGES + 1);
                 else vdi_raster_polygon(w, box, VDI_ROUND_BOX_EDGES, pattern, mask);
                 break;
             }
@@ -475,8 +528,8 @@ static void attributes(struct screen *w, VDIPB *pb)
         break;
     case 108: /* vsl_ends */
         if (in && c[3] == 2 && pb->intout) {
-            pb->intout[0] = w->line_start = in[0] == VDI_ROUND_END ? VDI_ROUND_END : VDI_SQUARE_END;
-            pb->intout[1] = w->line_end = in[1] == VDI_ROUND_END ? VDI_ROUND_END : VDI_SQUARE_END;
+            pb->intout[0] = w->line_start = in_range(in[0], VDI_SQUARE_END, VDI_ROUND_END, VDI_SQUARE_END);
+            pb->intout[1] = w->line_end = in_range(in[1], VDI_SQUARE_END, VDI_ROUND_END, VDI_SQUARE_END);
             c[4] = 2;
         }
         break;

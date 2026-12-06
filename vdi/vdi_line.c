@@ -10,7 +10,6 @@
  */
 
 #include "emutos.h"
-#include "intmath.h"
 #include "asm.h"
 #include "aesext.h"
 #include "vdi_defs.h"
@@ -1171,89 +1170,29 @@ void wideline(Vwk * vwk, Point * point, int count)
  */
 static void draw_arrow(Vwk * vwk, Point * point, int count, int inc)
 {
-    LONG line_len2;
-    WORD arrow_len, arrow_wid, line_len;
-    WORD dx, dy, dxfactor, dyfactor;
-    WORD base_x, base_y, ht_x, ht_y;
-    WORD i;
+    int32_t head[4];
     Point triangle[4];      /* allow room for polygon() to close triangle */
-    Point *ptr1, *ptr2, *xybeg;
+    Point *candidate = point;
+    int i;
 
-    line_len2 = dx = dy = 0;
-
-    /* Set up the arrow-head length and width as a function of line width. */
-    arrow_len = (vwk->line_width < 4) ? 8 : (3 * vwk->line_width - 1);
-    arrow_wid = arrow_len / 2;
-
-    /* Initialize the beginning pointer. */
-    ptr1 = ptr2 = point;
-
-    /* Find the first point which is not so close to the end point that it */
-    /* will be obscured by the arrowhead.                                  */
+    /* Skip the vertices hidden by the arrowhead. */
     for (i = 1; i < count; i++) {
-        /* Find the deltas between the next point and the end point. Transform */
-        /* to a space such that the aspect ratio is uniform and the x axis */
-        /* distance is preserved. */
+        candidate += inc;
+        if (vdi_stroke_arrow((LONG)point->x - candidate->x,
+                             (LONG)point->y - candidate->y,
+                             vwk->line_width, xsize, ysize, head)) {
+            triangle[0].x = point->x + head[2] - head[0];
+            triangle[0].y = point->y + head[3] - head[1];
+            triangle[1].x = point->x - head[2] - head[0];
+            triangle[1].y = point->y - head[3] - head[1];
+            triangle[2] = *point;
+            polygon(vwk, triangle, 3);
 
-        ptr1 += inc;
-        dx = ptr2->x - ptr1->x;
-        dy = mul_div_round(ptr2->y - ptr1->y, ysize, xsize);
-
-        /* Get length of vector connecting the point with the end point. */
-        /* If the vector is of sufficient length, the search is over. */
-        line_len2 = (LONG)dx*dx + (LONG)dy*dy;
-        if (line_len2 >= (LONG)arrow_len*arrow_len)
-            break;
-    }                           /* End for:  over i. */
-    line_len = Isqrt(line_len2);
-
-    /* Set xybeg to the point we found */
-    xybeg = ptr1;
-
-    /* If the longest vector is insufficiently long, don't draw an arrow. */
-    if (line_len < arrow_len)
-        return;
-
-    /* Rotate the arrow-head height and base vectors.  Perform calculations */
-    /* in 1000x space.                                                      */
-
-    dxfactor = mul_div_round(dx, 1000, line_len);
-    dyfactor = mul_div_round(dy, 1000, line_len);
-    ht_x = mul_div_round(arrow_len, dxfactor, 1000);
-    ht_y = mul_div_round(arrow_len, dyfactor, 1000);
-    base_x = mul_div_round(arrow_wid, -dyfactor, 1000);
-    base_y = mul_div_round(arrow_wid, dxfactor, 1000);
-
-    /* Transform the y offsets back to the correct aspect ratio space. */
-
-    ht_y = mul_div_round(ht_y, xsize, ysize);
-    base_y = mul_div_round(base_y, xsize, ysize);
-
-    /* Build a polygon into a local array first */
-    ptr1 = triangle;
-    ptr2 = point;
-
-    ptr1->x = ptr2->x + base_x - ht_x;
-    ptr1->y = ptr2->y + base_y - ht_y;
-    ptr1++;
-    ptr1->x = ptr2->x - base_x - ht_x;
-    ptr1->y = ptr2->y - base_y - ht_y;
-    ptr1++;
-    ptr1->x = ptr2->x;
-    ptr1->y = ptr2->y;
-
-    polygon(vwk, triangle, 3);
-
-    /* Adjust the end point and all points skipped. */
-    ptr1 = point;
-    ptr2 = xybeg;
-
-    ptr1->x -= ht_x;
-    ptr1->y -= ht_y;
-
-    while ((ptr2 -= inc) != ptr1) {
-        ptr2->x = ptr1->x;
-        ptr2->y = ptr1->y;
+            point->x -= head[0];
+            point->y -= head[1];
+            while ((candidate -= inc) != point) *candidate = *point;
+            return;
+        }
     }
 }
 

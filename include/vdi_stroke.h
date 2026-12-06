@@ -65,6 +65,43 @@ static inline int32_t vdi_stroke_abs(int32_t value)
     return value < 0 ? -value : value;
 }
 
+/* Compute the GEM arrowhead in square-pixel space, then scale the vertical
+ * offsets back to the device. head[0..1] is the shaft's new endpoint offset,
+ * head[2..3] is the perpendicular half-width. */
+static inline int32_t vdi_stroke_round(int64_t value, int32_t divisor)
+{
+    return value < 0 ? -((-value + divisor / 2) / divisor) :
+                        (value + divisor / 2) / divisor;
+}
+
+static inline int vdi_stroke_arrow(int32_t dx, int32_t dy, int width,
+                                    int pixel_width, int pixel_height, int32_t head[4])
+{
+    int length = width < 4 ? 8 : 3 * width - 1;
+    int half = length / 2;
+    uint64_t distance, root, closer;
+    int32_t ux, uy;
+
+    dy = vdi_stroke_round((int64_t)dy * pixel_height, pixel_width);
+    distance = (int64_t)dx * dx + (int64_t)dy * dy;
+    if (distance < (unsigned int)(length * length)) return 0;
+    /* Rounded integer square root of the squared vector length. */
+    root = distance;
+    closer = (root + 1) / 2;
+    while (closer < root) {
+        root = closer;
+        closer = (root + distance / root) / 2;
+    }
+    if (distance - root * root > root) root++;
+    ux = vdi_stroke_round((int64_t)dx * 1000, (int32_t)root);
+    uy = vdi_stroke_round((int64_t)dy * 1000, (int32_t)root);
+    head[0] = vdi_stroke_round(length * ux, 1000);
+    head[1] = vdi_stroke_round(vdi_stroke_round(length * uy, 1000) * pixel_width, pixel_height);
+    head[2] = vdi_stroke_round(-half * uy, 1000);
+    head[3] = vdi_stroke_round(vdi_stroke_round(half * ux, 1000) * pixel_width, pixel_height);
+    return 1;
+}
+
 /* Walk the octant until the offset nearest the perpendicular starts to
  * diverge. In a tie prefer the point nearest the 45-degree diagonal. */
 static inline void vdi_stroke_perpendicular(const short *spans, int rows,

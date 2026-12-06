@@ -157,6 +157,23 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     VDI_CHECK(!vdi_draw_surface(pb, second, clip));
     VDI_CHECK(b[20] == 255 && b[21] == 255 && b[22] == 255 && !b[30]);
 
+    /* A scoped target intersects the workstation clip as well as the
+     * redraw bounds and the physical surface. */
+    {
+        unsigned char previous[40];
+        __builtin_memcpy(previous, (const void *)b, sizeof(previous));
+        c[0] = 25; c[3] = 1; in[0] = 2; vdi(pb);
+        c[0] = 129; c[1] = 2; c[3] = 1; in[0] = 1;
+        p[0] = p[2] = 12; p[1] = p[3] = 13; vdi(pb);
+        c[0] = 114; c[3] = 0;
+        p[0] = 10; p[1] = 12; p[2] = 14; p[3] = 13;
+        VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+        VDI_CHECK(!__builtin_memcmp(previous, (const void *)b, 24));
+        VDI_CHECK(!b[24] && !b[25] && b[26] == 255);
+        VDI_CHECK(!__builtin_memcmp(previous + 28, (const void *)(b + 28), 12));
+    }
+    c[0] = 129; c[1] = 0; c[3] = 1; in[0] = 0; vdi(pb);
+
     /* A fixed redraw clip limits ordinary dispatch even after vs_clip(0).
      * Closing the caller's mapping reference must leave the workstation live. */
     clip[0] = 12;
@@ -177,7 +194,7 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     return 0;
 }
 
-static int rounded_boxes(VDIPB *pb, short *in, short *pts)
+static int shapes_and_lines(VDIPB *pb, short *in, short *pts)
 {
     MFDB image = {0};
     MFDB *address = &image;
@@ -213,6 +230,18 @@ static int rounded_boxes(VDIPB *pb, short *in, short *pts)
     vdi(pb);
     VDI_CHECK(pixels[11 * stride + 40 * 4] == 255 && !pixels[10 * stride + 40 * 4]);
     VDI_CHECK(pixels[13 * stride + 30 * 4] == 255 && !pixels[13 * stride + 50 * 4]);
+
+    c[0] = 16; c[1] = 1; pts[0] = 1; vdi(pb);
+    c[0] = 108; c[3] = 2; in[0] = in[1] = 1; vdi(pb);
+    VDI_CHECK(c[4] == 2 && pb->intout[0] == 1 && pb->intout[1] == 1);
+    c[0] = 6; c[1] = 4; c[3] = 0;
+    pts[0] = 64; pts[1] = 12; pts[2] = 65; pts[3] = 12;
+    pts[4] = 83; pts[5] = 12; pts[6] = 84; pts[7] = 12;
+    vdi(pb);
+    VDI_CHECK(pts[0] == 64 && pts[2] == 65 && pts[4] == 83 && pts[6] == 84);
+    VDI_CHECK(pixels[12 * stride + 64 * 4] == 255 && pixels[12 * stride + 84 * 4] == 255);
+    VDI_CHECK(pixels[10 * stride + 71 * 4] == 255 && pixels[10 * stride + 77 * 4] == 255);
+    VDI_CHECK(!pixels[10 * stride + 74 * 4] && !pixels[12 * stride + 85 * 4]);
     c[0] = 101; c[5] = 1; vdi(pb);
     c[6] = parent;
     c[5] = 0;
@@ -468,7 +497,7 @@ int main(void)
     VDI_CHECK(!linea_polygon());
 #endif
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
-    VDI_CHECK(!rounded_boxes(&pb, in, pts));
+    VDI_CHECK(!shapes_and_lines(&pb, in, pts));
     VDI_CHECK(!bitmap_charmap(&pb, in, pts));
     VDI_CHECK(!scalable_font(&pb, in, pts));
     form.fd_addr = data;
