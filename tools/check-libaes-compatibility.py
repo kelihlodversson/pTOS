@@ -56,6 +56,11 @@ def check(root=ROOT):
         if status == "unavailable":
             assert name not in exports and "mt_" + name not in exports, "update support status: " + name
             continue
+        if name.startswith("mt_"):
+            assert status != "helper" and name in exports, "invalid native extension: " + name
+            expected.add(name)
+            assert re.search(r"\b" + name + r"\s*\(", declarations), "missing public declaration: " + name
+            continue
         if status != "helper":
             expected.add("mt_" + name)
             assert re.search(r"\bmt_" + re.escape(name) + r"\s*\(", declarations), "missing public declaration: mt_" + name

@@ -10,6 +10,7 @@
 #include "gemframegeom.h"
 #include "gemobjbounds.h"
 #include "frame_colours.h"
+#include "desktop.h"
 
 BOOL aes_frame_prepare(WM_FRAME_STATE *state, UWORD kind, const GRECT *border,
                        char *name, char *info, AESGLOBAL *global)
@@ -58,7 +59,8 @@ BOOL aes_frame_control_inside(const WM_FRAME_STATE *state, WORD object, LONG x, 
     ob_3d_bounds(&frame.tree[object],1,FALSE,&left,&top,&width,&height);
     return x >= left && y >= top && x < left+width && y < top+height;
 }
-BOOL aes_frame_paint_control(LONG native, const WM_FRAME_STATE *state, WORD object, BOOL selected, AESGLOBAL *global)
+BOOL aes_frame_paint_surface(LONG native, const WM_FRAME_STATE *state, WORD object,
+                            BOOL selected, AESGLOBAL *global, VDI_SURFACE *surface)
 {
     WM_FRAME frame;
     WM_FRAME_STATE drawing = *state;
@@ -74,6 +76,10 @@ BOOL aes_frame_paint_control(LONG native, const WM_FRAME_STATE *state, WORD obje
     wm_frame_build(frame.tree,&frame.name,&frame.info,&drawing);
     if (selected && drawing.topped && (object == W_CLOSER || object == W_FULLER || object == W_NAME || object == W_SIZER || object == W_HELEV || object == W_VELEV || wm_arrow_action(object) >= 0))
         frame.tree[object].ob_state |= SELECTED;
+    if (surface) {
+        ok = aes_objc_draw_window(frame.tree,&state->border,global,surface);
+        goto done;
+    }
     for (index = 0; ; index++) {
         result = cuis_call6(CUIS_REGION_INFO,native,index,(uintptr_t)region,0,0,0);
         if (result < 0) { ok = FALSE; break; }
@@ -89,6 +95,11 @@ done:
                               (QUAD)state->border.g_y,state->border.g_w+2,state->border.g_h+2,0);
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     return ok;
+}
+
+BOOL aes_frame_paint_control(LONG native, const WM_FRAME_STATE *state, WORD object, BOOL selected, AESGLOBAL *global)
+{
+    return aes_frame_paint_surface(native,state,object,selected,global,NULL);
 }
 
 BOOL aes_frame_paint(LONG native, const WM_FRAME_STATE *state, AESGLOBAL *global)

@@ -1,25 +1,44 @@
 /* Keep the GEMlib and AES OBJECT declarations in separate translation units. */
 #include "vdi_binding.h"
 #include "libvdi_surface.h"
+#include "libvdi_driver.h"
 #include "cdisbind.h"
 #include "gemerror.h"
 #include <mint/osbind.h>
 
-short aes_vdi_open(VDI_SURFACE *surface, short device[45], short sizes[12])
+static short open_workstation(VDI_SURFACE *surface, VDI_RENDER_CONTEXT *context,
+                              short parent, short device[45], short sizes[12])
 {
-    short control[15] = {1, 0, 0, 11};
+    short control[15] = {parent ? 100 : 1, 0, 0, 11, 0, 0, parent};
     short input[11] = {1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 2};
     VDIPB pb = {control, input, 0, device, sizes};
-    vdi_open_surface(&pb, surface, 0);
+    if (surface) vdi_open_surface(&pb, surface, 0);
+    else if (context) vdi_open_context(&pb, context);
+    else vdi_dispatch(&pb);
     return control[6];
 }
 
-void aes_vdi_command(short handle, short opcode, short point_count, short int_count,
-                     const short *points, const short *input, short *out, short *outpoints)
+short aes_vdi_open(VDI_SURFACE *surface, short device[45], short sizes[12])
+{
+    return open_workstation(surface, 0, 0, device, sizes);
+}
+
+short aes_vdi_open_context(VDI_RENDER_CONTEXT *context, short device[45], short sizes[12])
+{
+    return open_workstation(0, context, 0, device, sizes);
+}
+
+short aes_vdi_open_child(short parent, short device[45], short sizes[12])
+{
+    return open_workstation(0, 0, parent, device, sizes);
+}
+
+int32_t aes_vdi_command(short handle, short opcode, short point_count, short int_count,
+                        const short *points, const short *input, short *out, short *outpoints)
 {
     short control[15] = {opcode, point_count, 0, int_count, 0, 0, handle};
     VDIPB pb = {control, input, points, out, outpoints};
-    vdi_dispatch(&pb);
+    return vdi_call(&pb);
 }
 
 int32_t aes_vdi_surface_create(int16_t width, int16_t height, int *fd, VDI_SURFACE **surface)

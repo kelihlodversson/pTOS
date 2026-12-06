@@ -30,6 +30,7 @@
         mt_graf_growbox;
         mt_graf_growbox_grect;
         mt_graf_handle;
+        mt_graf_surface_handle;
         mt_graf_mbox;
         mt_graf_mkstate;
         mt_graf_mouse;

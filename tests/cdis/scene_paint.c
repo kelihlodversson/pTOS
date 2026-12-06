@@ -16,6 +16,22 @@ static short pixel(VDIPB *pb, short x, short y)
     return pb->control[4] == 2 ? pb->intout[1] : -1;
 }
 
+short scene_virtual_workstation(short handle, int open)
+{
+    short control[15] = {open ? 100 : 101, 0, 0, open ? 11 : 0, 0, 0, handle};
+    short intin[11] = {1,1,1,1,1,1,1,1,1,1,2}, intout[45], ptsout[12];
+    VDIPB pb = {control, intin, 0, intout, ptsout};
+    vdi(&pb);
+    return control[6];
+}
+
+short scene_workstation_pixel(short handle, short x, short y)
+{
+    short control[15] = {0, 0, 0, 0, 0, 0, handle}, intout[2];
+    VDIPB pb = {control, 0, 0, intout, 0};
+    return pixel(&pb,x,y);
+}
+
 int paint_surface(int fd, short x, short y, short width, short height, uint32_t color)
 {
     short control[15] = {0}, intin[11] = {1,1,1,1,1,1,1,1,1,1,2};

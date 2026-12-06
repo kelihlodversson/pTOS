@@ -880,8 +880,10 @@ BOOL aes_frame_paint(LONG native, const WM_FRAME_STATE *state, AESGLOBAL *global
     if (frame_damage_once) { frame_damage_once = FALSE; notice_kind = CUIS_NOTICE_REDRAW; }
     return !frame_paint_failure;
 }
-BOOL aes_frame_paint_control(LONG native, const WM_FRAME_STATE *state, WORD object, BOOL selected, AESGLOBAL *global)
+BOOL aes_frame_paint_surface(LONG native, const WM_FRAME_STATE *state, WORD object, BOOL selected,
+                            AESGLOBAL *global, VDI_SURFACE *surface)
 {
+    if (surface) __builtin_trap();
     control_object = object; control_selection = selected;
     return aes_frame_paint(native,state,global);
 }

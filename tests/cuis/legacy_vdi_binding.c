@@ -15,11 +15,32 @@ short aes_vdi_open(VDI_SURFACE *surface, short device[45], short sizes[12])
     (void)surface; (void)device; (void)sizes;
     __builtin_trap();
 }
-void aes_vdi_command(short handle, short opcode, short point_count, short int_count,
-                     const short *points, const short *input, short *out, short *outpoints)
+short aes_vdi_open_child(short handle, short device[45], short sizes[12])
+{
+    (void)handle; (void)device; (void)sizes;
+    __builtin_trap();
+}
+int32_t aes_vdi_command(short handle, short opcode, short point_count, short int_count,
+                        const short *points, const short *input, short *out, short *outpoints)
 {
     (void)handle; (void)opcode; (void)point_count; (void)int_count;
     (void)points; (void)input; (void)out; (void)outpoints;
+    __builtin_trap();
+}
+void vdi_context_release(VDI_RENDER_CONTEXT *context) { if (context) __builtin_trap(); }
+void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
+{
+    if (context || surface) __builtin_trap();
+}
+int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
+                          int16_t x, int16_t y, const int16_t clip[4])
+{
+    (void)context; (void)surface; (void)x; (void)y; (void)clip;
+    __builtin_trap();
+}
+int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
+{
+    (void)context; (void)token;
     __builtin_trap();
 }
 
@@ -28,6 +49,12 @@ WORD aes_objc_draw_surface(OBJECT *tree, WORD start, const GRECT *clip, AESGLOBA
                            VDI_SURFACE *target)
 {
     (void)tree; (void)start; (void)clip; (void)global; (void)target;
+    __builtin_trap();
+}
+WORD aes_objc_draw_window(OBJECT *tree, const GRECT *border, AESGLOBAL *global,
+                          VDI_SURFACE *target)
+{
+    (void)tree; (void)border; (void)global; (void)target;
     __builtin_trap();
 }
 #endif

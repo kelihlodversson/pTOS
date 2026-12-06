@@ -20,6 +20,10 @@ void aes_graphics_reset(AESGLOBAL *global)
 {
     AES_GRAPHICS_STATE *state = &aes_app_context(global)->graphics;
     if (state->handle > 0) (void)aes_graphics_call(VDI_SERVICE_CLOSE,state->handle,0,0,0);
+    if (state->surface_handle > 0) aes_vdi_command(state->surface_handle,2,0,0,NULL,NULL,NULL,NULL);
+    vdi_context_release(state->render_context);
+    state->render_context = NULL;
+    state->surface_handle = 0;
     state->handle = state->mouse_depth = 0; state->cursor_initialized = FALSE;
 }
 void aes_graphics_wind_new(AESGLOBAL *global)
@@ -49,6 +53,13 @@ short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGL
     LONG checked;
     if (aes_application_session(global) < 0) return 0;
     state = &aes_app_context(global)->graphics;
+    if (state->surface_handle) {
+        if (wchar) *wchar = state->metrics.wchar;
+        if (hchar) *hchar = state->metrics.hchar;
+        if (wbox) *wbox = state->wbox;
+        if (hbox) *hbox = state->metrics.hbox;
+        return state->surface_handle;
+    }
     if (state->handle) {
         checked = aes_graphics_call(VDI_SERVICE_CHECK,state->handle,0,0,0);
         if (checked == EIHNDL) state->handle = 0;
@@ -67,6 +78,34 @@ short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGL
     if (wbox) *wbox = state->wbox;
     if (hbox) *hbox = state->metrics.hbox;
     return state->handle;
+}
+
+short mt_graf_surface_handle(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app;
+    AES_GRAPHICS_STATE *state;
+    VDI_RENDER_CONTEXT *context;
+    VDI_DISPLAY_METRICS display;
+    LAYOUT_METRICS metrics;
+    WORD device[45], sizes[12], handle, wbox;
+    unsigned int i;
+    if (aes_application_session(global) < 0) return 0;
+    app = aes_app_context(global);
+    state = &app->graphics;
+    if (state->surface_handle) return state->surface_handle;
+    if (state->handle || app->windows.update_depth) return 0;
+    for (i = 0; i < GEM_WINDOW_LIMIT; i++)
+        if (app->windows.entries[i].id) return 0;
+    if (vdi_display_metrics(&display) != E_OK || !aes_cell_metrics(&display,&metrics,&wbox)) return 0;
+    context = vdi_context_create();
+    if (!context) return 0;
+    handle = aes_vdi_open_context(context,device,sizes);
+    if (!handle) { vdi_context_release(context); return 0; }
+    state->render_context = context;
+    state->metrics = metrics;
+    state->wbox = wbox;
+    state->surface_handle = handle;
+    return handle;
 }
 
 short mt_graf_mouse(short mode, const MFORM *form, AESGLOBAL *global)

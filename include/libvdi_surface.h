@@ -37,6 +37,9 @@ void vdi_open_context(VDIPB *pb, VDI_RENDER_CONTEXT *context);
 int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
                           int16_t x, int16_t y, const int16_t clip[4]);
 int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token);
+/* Invalidate redraws that refer to detached or repositioned backing.
+ * Their tokens still end in stack order. */
+void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface);
 
 /* Ordinary VDI dispatch under an unambiguous ELF symbol. Callers wrapping
  * a legacy vdi symbol can use this entry during their migration. */

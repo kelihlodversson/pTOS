@@ -45,10 +45,10 @@ $(LIBVDI_TEST): tests/libvdi/workstation.c bios/fnt_st_8x16.c bios/fnt_off_8x8.c
 obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI
 
 ifeq ($(CONF_WITH_CUIS)$(CONF_WITH_CDIS_SURFACES),yy)
-obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cdis/scene_paint.c obj/libvdi/libvdi.so include/libvdi_surface.h tests/cuis/native_probe.h tests/include/mmapcall.h include/cuis.h include/cdisbind.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cdis/scene_paint.c tests/cdis/aes_redraw.c obj/libvdi/libvdi.so obj/libaes/libaes.so include/libvdi_surface.h tests/cuis/native_probe.h tests/include/mmapcall.h include/cuis.h include/cdisbind.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
-	  -Iaes -Iaes/shared -Ilib/gemlib -Ilib/vdi/include -o $@ $(PTLIBC_CRT) $(filter %.c,$^) -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK)
+	  -Iaes -Iaes/shared -Ilib/gemlib -Ilib/vdi/include -o $@ $(PTLIBC_CRT) $(filter %.c,$^) -Lobj/libvdi -lvdi -Lobj/libaes -laes obj/ldso/ld.so $(PTLIBC_LINK)
 
 .PHONY: test-cdis-scene
 test-cdis-scene: obj/libvdi/probe.so obj/libvdi/MODTEST.TOS pc-x86_64.efi obj/libvdi/SCENE.TOS $(LDSO_RUNTIME_DIR)

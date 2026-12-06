@@ -86,11 +86,26 @@ int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
     return E_OK;
 }
 
+void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
+{
+    unsigned int i, references = 0;
+    if (!context || !surface) return;
+    context_lock(context);
+    for (i = 0; i < context->depth; i++) {
+        if (context->scopes[i].surface == surface) {
+            context->scopes[i].surface = 0;
+            references++;
+        }
+    }
+    context_unlock(context);
+    while (references) { vdi_surface_unmap(surface); references--; }
+}
+
 VDI_SURFACE *vdi_context_snapshot(VDI_RENDER_CONTEXT *context, VDI_SURFACE *view, int16_t clip[4])
 {
     VDI_SURFACE *surface = 0;
     context_lock(context);
-    if (context->depth) {
+    if (context->depth && context->scopes[context->depth - 1].surface) {
         const struct render_scope *scope = &context->scopes[context->depth - 1];
         surface = scope->surface;
         vdi_surface_retain(surface);

@@ -147,6 +147,8 @@ short mt_evnt_multi(short events, short clicks, short button_mask, short button_
                     short message[], unsigned long interval, short *mx, short *my,
                     short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global_aes);
 short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGLOBAL *global);
+/* Native VDI clients select surface-backed redraws before opening windows. */
+short mt_graf_surface_handle(AESGLOBAL *global);
 short mt_graf_mouse(short mode, const MFORM *form, AESGLOBAL *global);
 #ifndef ARROW
 #define ARROW 0

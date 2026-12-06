@@ -14,5 +14,7 @@ VDI_SURFACE *aes_desktop_target(AESGLOBAL *global, OBJECT *tree, WORD object);
 BOOL aes_desktop_detach_surface(AESGLOBAL *global);
 WORD aes_objc_draw_surface(OBJECT *tree, WORD start, const GRECT *clip, AESGLOBAL *global,
                            VDI_SURFACE *target);
+WORD aes_objc_draw_window(OBJECT *tree, const GRECT *border, AESGLOBAL *global,
+                          VDI_SURFACE *target);
 void *aes_screen_buffer(LONG *bytes, AESGLOBAL *global);
 #endif

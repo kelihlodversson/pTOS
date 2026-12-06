@@ -112,9 +112,16 @@ workstation can outlive both the original mapping reference and the
 physical workstation. `vdi_open_context()` lets the redraw owner keep
 one workstation across successive surface selections. A selection keeps
 its mapping, logical origin and clip until its matching scope ends. A
-nested selection restores the preceding one on exit. The native CDIS
-scene test draws into overlapping placements via one scoped workstation.
-AES still needs to select these targets from its redraw and update scopes.
+nested selection restores the preceding one on exit. The x32 AES native
+workstation binding gives every window its own mapped backing. Within
+an update section, `WF_FIRSTXYWH` and `WF_NEXTXYWH` select the window and
+the corresponding clip for ordinary libvdi calls, AES painting and
+USERDEF callbacks. Move preserves backing pixels. Resize and close revoke
+affected redraw scopes before the old backing is released. The native
+CDIS scene test exercises overlapping AES windows on a single virtual
+workstation, including nested redraws, callbacks, move, resize and close.
+Clients still linked to the old VDI client continue to use legacy scanout
+while their drawing paths are migrated.
 
 The old x32 client and libvdi now share the caller-local MFDB raster
 engine. Native libvdi handles opaque copies, planar transforms, monochrome

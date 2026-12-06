@@ -2,6 +2,7 @@
     global: vdi; vdi_dispatch; vdi_call; vdi_linea; vdi_install_driver; vdi_remove_driver;
     vdi_surface_map; vdi_surface_unmap; vdi_open_surface; vdi_draw_surface;
     vdi_context_create; vdi_context_release; vdi_context_begin; vdi_context_end; vdi_open_context;
+    vdi_context_revoke_surface;
     vdi_display_metrics; vdi_gdos;
     local: *;
 };

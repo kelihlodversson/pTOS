@@ -35,6 +35,45 @@ static void discard_regions(struct visible_region **head)
     }
 }
 
+static void discard_backing(struct window_backing *backing)
+{
+    if (!backing->surface) return;
+    aes_vdi_surface_unmap(backing->surface);
+    aes_vdi_surface_close(backing->fd);
+    backing->surface = NULL;
+}
+
+static BOOL end_redraw(AES_APP_CONTEXT *app, unsigned int level)
+{
+    AES_WINDOW_STATE *windows = &app->windows;
+    LONG token = windows->redraw_tokens[level];
+    if (!token) return TRUE;
+    if (vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
+    windows->redraw_tokens[level] = 0;
+    windows->redraw_scopes--;
+    return TRUE;
+}
+
+static BOOL select_redraw(AESGLOBAL *global, struct gem_window *window, const GRECT *rect)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    unsigned int level;
+    WORD clip[4];
+    LONG token;
+    if (!app->graphics.surface_handle || !app->windows.update_depth) return TRUE;
+    level = app->windows.update_depth-1;
+    if (!end_redraw(app,level)) return FALSE;
+    if (!window->backing.surface || !rect->g_w || !rect->g_h) return TRUE;
+    clip[0] = rect->g_x; clip[1] = rect->g_y;
+    clip[2] = rect->g_x+rect->g_w-1; clip[3] = rect->g_y+rect->g_h-1;
+    token = vdi_context_begin(app->graphics.render_context,window->backing.surface,
+                              window->current.g_x,window->current.g_y,clip);
+    if (token < 0) return FALSE;
+    app->windows.redraw_tokens[level] = token;
+    app->windows.redraw_scopes++;
+    return TRUE;
+}
+
 #define ARROW_GADGETS (UPARROW|DNARROW|LFARROW|RTARROW)
 #define CONTROL_GADGETS (CLOSER|FULLER|MOVER|SIZER|ARROW_GADGETS|VSLIDE|HSLIDE)
 static BOOL thumb_control(WORD object) { return object == W_HELEV || object == W_VELEV; }
@@ -110,10 +149,13 @@ BOOL aes_frames_listening(AESGLOBAL *global)
 
 void aes_windows_reset(AESGLOBAL *global)
 {
-    AES_WINDOW_STATE *retained = window_state(global);
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_WINDOW_STATE *retained = &app->windows;
     short i;
+    while (retained->update_depth) (void)end_redraw(app,--retained->update_depth);
     for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
         discard_regions(&retained->entries[i].regions);
+        discard_backing(&retained->entries[i].backing);
         retained->entries[i].id = 0;
     }
     retained->frame_notice_blocked = retained->frame_display_blocked = FALSE;
@@ -188,13 +230,14 @@ static BOOL paint_window(struct gem_window *window, AESGLOBAL *global)
     AES_WINDOW_STATE *retained = window_state(global);
     WM_FRAME_STATE state;
     if (!window->kind || !window->open) return TRUE;
-    if (retained->frame_overlays) {
+    if (retained->frame_overlays && !window->backing.surface) {
         LONG session = aes_application_session(global);
         return session >= 0 && cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)window->current.g_x,
             (QUAD)window->current.g_y,window->current.g_w+2,window->current.g_h+2,0) == E_OK;
     }
     return prepare_window(window,&window->current,&state,global) &&
-        aes_frame_paint_control(window->native,&state,window->control,window->control_selected,global);
+        aes_frame_paint_surface(window->native,&state,window->control,window->control_selected,
+                                global,window->backing.surface);
 }
 
 static short local_wind_create(short kind, short x, short y, short w, short h, AESGLOBAL *global)
@@ -253,25 +296,57 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
 }
 
 
-static BOOL configure(struct gem_window *window, short x, short y, short w, short h, AESGLOBAL *global)
+static BOOL configure_native(const struct gem_window *window, const GRECT *border)
+{
+    return cuis_call6(CUIS_WINDOW_CONFIGURE,window->native,(QUAD)border->g_x,(QUAD)border->g_y,
+                      border->g_w,border->g_h,0) == E_OK;
+}
+
+static BOOL bind_backing(const struct gem_window *window, const struct window_backing *backing)
+{
+    return cuis_call6(CUIS_WINDOW_SURFACE,window->native,
+                      backing->surface ? (UQUAD)backing->fd : CUIS_SURFACE_DETACH,0,0,0,0) == E_OK;
+}
+
+static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visible,
+                       AESGLOBAL *global, struct window_backing *old_backing)
 {
     WM_FRAME_STATE state;
-    GRECT border = { x,y,w,h };
-    if (window->kind && !prepare_window(window,&border,&state,global)) return FALSE;
-    return w > 0 && h > 0 &&
-        mt_wind_calc(WC_WORK,0,x,y,w,h,NULL,NULL,NULL,NULL,NULL) &&
-        cuis_call6(CUIS_WINDOW_CONFIGURE, window->native,
-                     (QUAD)x, (QUAD)y, w, h, 0) == E_OK;
+    struct window_backing replacement = {0};
+    if (border->g_w <= 0 || border->g_h <= 0 ||
+        !mt_wind_calc(WC_WORK,0,border->g_x,border->g_y,border->g_w,border->g_h,NULL,NULL,NULL,NULL,NULL) ||
+        (window->kind && !prepare_window(window,border,&state,global))) return FALSE;
+    if (visible && aes_app_context(global)->graphics.surface_handle &&
+        (!window->backing.surface || window->current.g_w != border->g_w || window->current.g_h != border->g_h)) {
+        if (border->g_w > 32765 || border->g_h > 32765 ||
+            aes_vdi_surface_create(border->g_w+2,border->g_h+2,&replacement.fd,&replacement.surface) != E_OK)
+            return FALSE;
+    }
+    if (!configure_native(window,border)) { discard_backing(&replacement); return FALSE; }
+    if (replacement.surface) {
+        if (!bind_backing(window,&replacement)) {
+            if (window->open) (void)configure_native(window,&window->current);
+            discard_backing(&replacement);
+            return FALSE;
+        }
+        *old_backing = window->backing;
+        window->backing = replacement;
+    }
+    if (visible && window->open && (old_backing->surface || border->g_x != window->current.g_x ||
+                                     border->g_y != window->current.g_y))
+        vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,
+                                   old_backing->surface ? old_backing->surface : window->backing.surface);
+    return TRUE;
 }
 static short local_wind_open(short id, short x, short y, short w, short h, AESGLOBAL *global)
 {
     struct gem_window *window = lookup(id, global);
-    GRECT current, previous;
-    if (!window || window->open || !configure(window, x, y, w, h, global)) return 0;
+    GRECT current, previous, border = {x,y,w,h};
+    struct window_backing old_backing = {0};
+    if (!window || window->open || !configure(window,&border,TRUE,global,&old_backing)) return 0;
     current = window->current; previous = window->previous;
-    if (cuis_call6(CUIS_WINDOW_SHOW, window->native, 0, 0, 0, 0, 0) != E_OK) return 0;
-    window->current.g_x = x; window->current.g_y = y;
-    window->current.g_w = w; window->current.g_h = h;
+    if (cuis_call6(CUIS_WINDOW_SHOW, window->native, 0, 0, 0, 0, 0) != E_OK) goto failed;
+    window->current = border;
     window->previous = window->current;
     window->open = TRUE;
     discard_regions(&window->regions);
@@ -280,14 +355,22 @@ static short local_wind_open(short id, short x, short y, short w, short h, AESGL
             window->open = FALSE;
             window->current = current; window->previous = previous;
         }
-        return 0;
+        goto failed;
     }
+    discard_backing(&old_backing);
     return 1;
+failed:
+    if (!window->open && window->backing.surface && bind_backing(window,&old_backing)) {
+        discard_backing(&window->backing);
+        window->backing = old_backing;
+    } else discard_backing(&old_backing);
+    return 0;
 }
 
 static short local_wind_close(short id, AESGLOBAL *global)
 {
     struct gem_window *window = lookup(id, global);
+    const struct window_backing detached = {0};
     if (!window || !window->open ||
         cuis_call6(CUIS_WINDOW_HIDE, window->native, 0, 0, 0, 0, 0) != E_OK) return 0;
     window->previous = window->current;
@@ -296,6 +379,8 @@ static short local_wind_close(short id, AESGLOBAL *global)
     window->open = FALSE;
     window->control = 0; window->control_selected = FALSE;
     discard_regions(&window->regions);
+    vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,window->backing.surface);
+    if (window->backing.surface && bind_backing(window,&detached)) discard_backing(&window->backing);
     return 1;
 }
 
@@ -305,6 +390,8 @@ static short local_wind_delete(short id, AESGLOBAL *global)
     /* Native destruction hides an open window and reclaims its input queues. */
     if (!window || cuis_call6(CUIS_WINDOW_DESTROY, window->native, 0, 0, 0, 0, 0) != E_OK) return 0;
     discard_regions(&window->regions);
+    vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,window->backing.surface);
+    discard_backing(&window->backing);
     window->id = 0;
     return 1;
 }
@@ -377,7 +464,8 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, U
     /* Acknowledge before painting. Focus/damage arriving during the draw
      * remains pending for the next pass instead of being cleared afterward. */
     result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,(uintptr_t)message,sizeof(short)*8);
-    if ((result >= 0 || result == EAGAIN) && !aes_frame_paint_control(window->native,&state,window->control,window->control_selected,global)) {
+    if ((result >= 0 || result == EAGAIN) && !aes_frame_paint_surface(window->native,&state,window->control,
+            window->control_selected,global,window->backing.surface)) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)window->current.g_x,
                         (QUAD)window->current.g_y,window->current.g_w+2,window->current.g_h+2,0);
         if (result != EAGAIN) result = EACCDN;
@@ -773,7 +861,8 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
     switch (field) {
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
-        if (!visible_work(window, field == WF_FIRSTXYWH, &r, global)) return 0;
+        if (!visible_work(window, field == WF_FIRSTXYWH, &r, global) ||
+            !select_redraw(global,window,&r)) return 0;
         break;
     case WF_HSLIDE: r.g_x = window->hslide; r.g_y = r.g_w = r.g_h = 0; break;
     case WF_VSLIDE: r.g_x = window->vslide; r.g_y = r.g_w = r.g_h = 0; break;
@@ -850,20 +939,27 @@ static short local_wind_set(short id, short field, short a, short b, short c, sh
     if (field == WF_NAME || field == WF_INFO)
         return mt_wind_set_str(id,field,(const char *)(uintptr_t)(((ULONG)(UWORD)a<<16)|(UWORD)b),global);
     if (field == WF_CURRXYWH) {
-        GRECT current = window->current, previous = window->previous;
-        if (!configure(window, a, b, c, d, global)) return 0;
+        GRECT current = window->current, previous = window->previous, border = {a,b,c,d};
+        struct window_backing old_backing = {0};
+        if (!configure(window,&border,window->open,global,&old_backing)) return 0;
         discard_regions(&window->regions);
         window->control = 0; window->control_selected = FALSE;
         window->previous = window->current;
-        window->current.g_x = a; window->current.g_y = b;
-        window->current.g_w = c; window->current.g_h = d;
+        window->current = border;
         if (!paint_window(window,global)) {
-            if (configure(window,current.g_x,current.g_y,current.g_w,current.g_h,global)) {
+            if (configure_native(window,&current)) {
+                if (old_backing.surface && bind_backing(window,&old_backing)) {
+                    discard_backing(&window->backing);
+                    window->backing = old_backing;
+                    old_backing.surface = NULL;
+                }
                 window->current = current; window->previous = previous;
                 (void)paint_window(window,global);
             }
+            discard_backing(&old_backing);
             return 0;
         }
+        discard_backing(&old_backing);
         return 1;
     }
     if ((field == WF_TOP || field == WF_BOTTOM) && window->open) {
@@ -878,16 +974,31 @@ static short local_wind_set(short id, short field, short a, short b, short c, sh
 short mt_wind_update(short code, AESGLOBAL *global)
 {
     LONG session = aes_application_session(global);
+    AES_APP_CONTEXT *app;
     ULONG function = CUIS_DISPLAY_LOCK;
     if (session < 0) return 0;
     if (code == END_MCTRL || code == BEG_MCTRL || code == (BEG_MCTRL | NO_BLOCK)) {
         function = CUIS_MOUSE_LOCK;
         code -= END_MCTRL;
     }
-    if (code == END_UPDATE)
+    app = aes_app_context(global);
+    if (code == END_UPDATE) {
+        if (function == CUIS_DISPLAY_LOCK && app->graphics.surface_handle) {
+            if (!app->windows.update_depth || !end_redraw(app,app->windows.update_depth-1)) return 0;
+            app->windows.update_depth--;
+        }
         return cuis_call6(function, session, 0, 0, 0, 0, 0) == E_OK ? 1 : 0;
+    }
     if (code != BEG_UPDATE && code != (BEG_UPDATE | NO_BLOCK)) return 0;
-    return cuis_call6(function, session, 1, !(code & NO_BLOCK), 0, 0, 0) == E_OK ? 1 : 0;
+    if (cuis_call6(function, session, 1, !(code & NO_BLOCK), 0, 0, 0) != E_OK) return 0;
+    if (function == CUIS_DISPLAY_LOCK && app->graphics.surface_handle) {
+        if (app->windows.update_depth == GEM_UPDATE_LIMIT) {
+            (void)cuis_call6(function,session,0,0,0,0,0);
+            return 0;
+        }
+        app->windows.update_depth++;
+    }
+    return 1;
 }
 
 

@@ -4,8 +4,11 @@
 #include "libaes.h"
 #include "layout.h"
 #include "style.h"
+#include "vdi_binding.h"
 typedef struct {
     WORD handle, wbox, mouse_depth;
+    WORD surface_handle;
+    VDI_RENDER_CONTEXT *render_context;
     LAYOUT_METRICS metrics;
     MFORM current, previous, saved;
     BOOL cursor_initialized;

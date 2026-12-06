@@ -4,11 +4,13 @@
 #include "pexecve.h"
 #include "cuis_process_receipt.h"
 #include "../include/mmapcall.h"
+#include <stdio.h>
 
 /* Leave empty page tables between the scanlines of the front surface. */
 #define FRONT_STRIDE (4 * 1024 * 1024)
 
 int paint_surface(int fd, short x, short y, short width, short height, uint32_t color);
+int test_aes_redraw(void);
 
 static volatile uint32_t *surface(ULONG window, short x, short y,
                                   short width, short height, ULONG stride, ULONG color)
@@ -48,6 +50,7 @@ int main(int argc, char **argv)
 {
     const char *args[] = { "C:\\MODTEST.TOS", 0 };
     LONG session, rear, front;
+    int redraw_failure;
     volatile uint32_t *pixels;
     if (argc == 2) {
         const char *fill = argv[1][0] == 'f' ? "\033f\033c\002\033E" : "\033f\033c\001\033E";
@@ -57,6 +60,14 @@ int main(int argc, char **argv)
         return 0;
     }
     if (probe_gemdos(GEMDOS_PEXECVE, 0, (uintptr_t)args[0], (uintptr_t)args, (uintptr_t)(args + 1))) goto fail;
+    redraw_failure = test_aes_redraw();
+    if (redraw_failure) {
+        char message[64];
+        snprintf(message,sizeof(message),"AES redraw failure at line %d\r\n",redraw_failure);
+        probe_gemdos(9,(uintptr_t)message,0,0,0);
+        goto fail;
+    }
+    probe_gemdos(9,(uintptr_t)"AES CDIS nested window redraws: PASS\r\n",0,0,0);
     session = probe_session_open();
     if (session < 0 || probe_display_lock(session, 1, 0) < 0 ||
         probe_call5(CUIS_BACKGROUND, session, 1, 0, 0, 0) < 0 ||

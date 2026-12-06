@@ -54,7 +54,7 @@ static void invoke(PAINTER *p, WORD code, WORD npt, WORD nint,
     if (p->native) {
         memset(p->output,0,sizeof(p->output));
         memset(p->outpoints,0,sizeof(p->outpoints));
-        aes_vdi_command(p->handle,code,npt,nint,points,input,p->output,p->outpoints);
+        p->ok = aes_vdi_command(p->handle,code,npt,nint,points,input,p->output,p->outpoints) == E_OK;
         return;
     }
     request.code = code; request.nintin = nint; request.nptsin = npt;
@@ -147,7 +147,7 @@ static BOOL clip_segment(PAINTER *aes_painter, LONG *points)
 }
 static void draw_lines(PAINTER *p, WORD count, const WORD *points)
 {
-    if (p->native) aes_vdi_command(p->handle,6,count,0,points,NULL,NULL,NULL);
+    if (p->native) p->ok = aes_vdi_command(p->handle,6,count,0,points,NULL,NULL,NULL) == E_OK;
     else p->ok = aes_graphics_call(VDI_SERVICE_LINE,p->handle,count,(uintptr_t)points,0) == E_OK;
 }
 
@@ -205,7 +205,7 @@ void v_pline(PAINTER *aes_painter, WORD count, WORD *points)
 void vs_clip(PAINTER *aes_painter, WORD enabled, WORD *points)
 {
     if (!aes_painter->ok) return;
-    if (aes_painter->native) aes_vdi_command(aes_painter->handle,129,2,1,points,&enabled,NULL,NULL);
+    if (aes_painter->native) aes_painter->ok = aes_vdi_command(aes_painter->handle,129,2,1,points,&enabled,NULL,NULL) == E_OK;
     else aes_painter->ok = aes_graphics_call(VDI_SERVICE_CLIP,aes_painter->handle,enabled,(uintptr_t)points,0) == E_OK;
 }
 void aes_render_fill(PAINTER *aes_painter, LONG x, LONG y, LONG width, LONG height)
@@ -446,7 +446,8 @@ BOOL aes_render_ready(PAINTER *aes_painter, OBJECT *tree, WORD object, WORD x, W
 {
     /* USERDEF can change a later sibling after the subtree preflight. */
     if (aes_painter->ok && (!supported(&tree[object],x,y) ||
-        (aes_painter->native && LOBYTE(tree[object].ob_type) == G_USERDEF))) aes_painter->ok = FALSE;
+        (aes_painter->native && !aes_app_context(aes_painter->global)->windows.redraw_scopes &&
+         LOBYTE(tree[object].ob_type) == G_USERDEF))) aes_painter->ok = FALSE;
     return aes_painter->ok;
 }
 static BOOL preflight(OBJECT *tree, WORD object, WORD depth, LONG x, LONG y, BOOL native)
@@ -482,9 +483,12 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
     PAINTER p = { 0 }, *aes_painter = &p;
     LONG session = aes_application_session(global), right, bottom, lock, x, y;
     VDI_SERVICE_WORKSTATION ws;
+    AES_APP_CONTEXT *app;
     WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 }, parent, dummy;
-    BOOL opened = FALSE, success = FALSE;
+    BOOL opened = FALSE, success = FALSE, scoped;
     if (session < 0) return 0;
+    app = aes_app_context(global);
+    scoped = app->windows.redraw_scopes != 0;
     /* Resolve ancestors once; each descendant inherits its parent's absolute
      * position without rescanning the sibling chain through get_par(). */
     x = y = 0;
@@ -499,7 +503,7 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
      * owns a per-window section. Borrow its immutable clip without upgrading
      * to whole-screen ownership or changing its lifetime. */
     if (lock != E_OK && lock != EAGAIN) return 0;
-    if (!target && !operation) {
+    if (!scoped && !target && !operation) {
         target = aes_desktop_target(global,tree,start);
         if (target && !preflight(tree,start,depth,x,y,TRUE)) {
             if (!aes_desktop_detach_surface(global)) goto done;
@@ -507,13 +511,14 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
             target = NULL;
         }
     }
-    if (target) {
-        ws.handle = aes_vdi_open(target,ws.intout,ws.ptsout);
+    if (scoped || target) {
+        ws.handle = scoped ? aes_vdi_open_child(app->graphics.surface_handle,ws.intout,ws.ptsout) :
+                            aes_vdi_open(target,ws.intout,ws.ptsout);
         if (!ws.handle) goto done;
         p.native = TRUE;
     } else if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) goto done;
     p.global = global;
-    p.style = &aes_app_context(global)->graphics.style;
+    p.style = &app->graphics.style;
     opened = TRUE; p.handle = ws.handle; p.ok = TRUE;
     memcpy(&p.workstation,ws.intout,sizeof(ws.intout));
     memcpy((WORD *)&p.workstation+45,ws.ptsout,sizeof(ws.ptsout));
@@ -548,7 +553,9 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
     success = p.ok;
 done:
     if (opened) {
-        if (p.native) aes_vdi_command(p.handle,2,0,0,NULL,NULL,NULL,NULL);
+        if (p.native) {
+            if (aes_vdi_command(p.handle,scoped ? 101 : 2,0,0,NULL,NULL,NULL,NULL) != E_OK) success = FALSE;
+        }
         else if (aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) success = FALSE;
     }
     if (lock == E_OK && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) success = FALSE;
@@ -565,6 +572,21 @@ WORD aes_objc_draw_surface(OBJECT *tree, WORD start, const GRECT *clip, AESGLOBA
 {
     return render(tree,start,8,clip->g_x,clip->g_y,clip->g_w,clip->g_h,global,
                    FALSE,0,0,NULL,0,NULL,NULL,target);
+}
+
+WORD aes_objc_draw_window(OBJECT *tree, const GRECT *border, AESGLOBAL *global,
+                          VDI_SURFACE *target)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    VDI_RENDER_CONTEXT *context = app->graphics.render_context;
+    LONG token = vdi_context_begin(context,target,border->g_x,border->g_y,NULL);
+    WORD result;
+    if (token < 0) return 0;
+    app->windows.redraw_scopes++;
+    result = render(tree,ROOT,8,border->g_x,border->g_y,border->g_w+2,border->g_h+2,
+                    global,FALSE,0,0,NULL,0,NULL,NULL,NULL);
+    app->windows.redraw_scopes--;
+    return vdi_context_end(context,token) == E_OK ? result : 0;
 }
 
 WORD mt_objc_change(OBJECT *tree, WORD object, WORD reserved, WORD x, WORD y, WORD w, WORD h,

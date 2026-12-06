@@ -6,10 +6,19 @@
 
 struct vdi_surface;
 typedef struct vdi_surface VDI_SURFACE;
+typedef struct vdi_render_context VDI_RENDER_CONTEXT;
 
 short aes_vdi_open(VDI_SURFACE *surface, short device[45], short sizes[12]);
-void aes_vdi_command(short handle, short opcode, short point_count, short int_count,
-                     const short *points, const short *input, short *out, short *outpoints);
+short aes_vdi_open_context(VDI_RENDER_CONTEXT *context, short device[45], short sizes[12]);
+short aes_vdi_open_child(short parent, short device[45], short sizes[12]);
+VDI_RENDER_CONTEXT *vdi_context_create(void);
+void vdi_context_release(VDI_RENDER_CONTEXT *context);
+int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
+                          int16_t x, int16_t y, const int16_t clip[4]);
+int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token);
+void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface);
+int32_t aes_vdi_command(short handle, short opcode, short point_count, short int_count,
+                        const short *points, const short *input, short *out, short *outpoints);
 int32_t aes_vdi_surface_create(int16_t width, int16_t height, int *fd, VDI_SURFACE **surface);
 void aes_vdi_surface_unmap(VDI_SURFACE *surface);
 void aes_vdi_surface_close(int fd);
