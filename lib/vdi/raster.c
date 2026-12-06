@@ -284,11 +284,11 @@ static int contour_run(struct contour_fill *fill, int x, int y, int *end)
 }
 
 int vdi_raster_contour(struct screen *w, int x, int y, short pen,
-                       const uint16_t *pattern, uint16_t mask)
+                       const uint16_t *pattern, uint16_t mask, short (*abort_fill)(void))
 {
     const short *clip = w->clip;
     struct contour_fill fill;
-    unsigned long i, bytes;
+    unsigned long i, bytes, painted;
     long address;
     int result = E_OK;
 
@@ -315,6 +315,7 @@ int vdi_raster_contour(struct screen *w, int x, int y, short pen,
     for (i = 0; i < fill.count && result == E_OK; i++) {
         struct contour_span span = fill.spans[i];
         int offset;
+        if (abort_fill && abort_fill()) break;
         for (offset = -1; offset <= 1; offset += 2) {
             y = span.y + offset;
             if (y < clip[1] || y > clip[3]) continue;
@@ -326,8 +327,8 @@ int vdi_raster_contour(struct screen *w, int x, int y, short pen,
             if (result != E_OK) break;
         }
     }
-    if (result == E_OK) for (i = 0; i < fill.count; i++) {
-        const struct contour_span *span = &fill.spans[i];
+    if (result == E_OK) for (painted = 0; painted < i; painted++) {
+        const struct contour_span *span = &fill.spans[painted];
         short bounds[4] = {span->left, span->y, span->right, span->y};
         vdi_raster_rect(w, bounds, w->fill_pen, pattern, mask);
     }

@@ -2,8 +2,8 @@ include lib/vdi/freetype.mk
 
 LIBVDI_HEADERS = include/libvdi_display.h include/vdi_stroke.h include/vdi_charmap.h include/vdi_markers.h include/vdi_font_scale.h include/vdi_curves.h include/vdi_geometry.h include/vdi_patterns.h include/vdi_line_styles.h include/vdi_palette.h include/vdi_bitmap.h lib/vdi/raster.h include/libvdi_surface.h include/fonthdr.h include/vdi_linea.h include/vdi_colmap.h include/mman.h lib/vdi/include/compiler.h lib/vdi/module.h include/dlfcn.h lib/ldso/runtime.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
 LIBVDI_SOURCES = bios/fnt_st_6x6.c bios/fnt_st_8x8.c bios/fnt_st_8x16.c bios/fnt_off_6x6.c bios/fnt_off_8x8.c lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/font.c lib/vdi/font_info.c lib/vdi/raster.c lib/vdi/mfdb.c lib/vdi/blit.c lib/vdi/module.c $(LDSO_SYSCALL-y) $(LDSO_TEST_SUPPORT-y)
-LIBVDI_HEADERS += include/vdi_text_geometry.h include/threadcalls.h include/cuisbind.h include/cuis.h include/user_callback.h lib/vdi/gdos.h
-LIBVDI_SOURCES += lib/vdi/context.c lib/vdi/gdos.c lib/vdi/scalable.c lib/vdi/font_stack.c
+LIBVDI_HEADERS += include/vdi_text_geometry.h include/threadcalls.h include/cuisbind.h include/cuis.h include/cuis_wait.h include/cuis_poll.h include/fpoll_abi.h include/console_query.h include/user_callback.h lib/vdi/gdos.h
+LIBVDI_SOURCES += lib/vdi/context.c lib/vdi/gdos.c lib/vdi/scalable.c lib/vdi/font_stack.c lib/vdi/input.c
 ifeq ($(ARCH_M68K),y)
 LIBVDI_SOURCES += lib/vdi/linea.c
 endif

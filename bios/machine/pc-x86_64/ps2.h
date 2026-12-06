@@ -19,8 +19,7 @@
  * controller using a closely related scancode convention), so
  * x86_64_ps2_keyboard_irq() below needs no scancode translation of its
  * own -- enables both the keyboard and mouse ports, and enables the
- * mouse's own default (2-button, 3-byte-packet, no wheel) streaming
- * mode. Does not itself unmask or enable either device's IRQ -- that is
+ * mouse's relative streaming mode, including wheel packets when supported. Does not itself unmask or enable either device's IRQ -- that is
  * bios/machine/pc-x86_64/irq.c's job, once its own IDT gates and PIC
  * remap are in place.
  */
@@ -34,8 +33,8 @@ void x86_64_ps2_keyboard_irq(void);
 
 /*
  * Called from bios/machine/pc-x86_64/irq.c's IRQ12 dispatch: reads one
- * byte of the mouse's own 3-byte relative-movement packet (assembled
- * across three separate IRQ12 firings -- one byte each) and, once a full
+ * byte of the mouse's relative-movement packet (three bytes, or four with
+ * a negotiated wheel) and, once a full
  * packet is in hand, translates it into bios/ikbd.c's own IKBD-format
  * mouse_packet[] (button bits swapped, Y sign flipped -- see this
  * function's own comment in ps2.c for the exact PS/2-to-IKBD mapping)

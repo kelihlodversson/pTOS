@@ -30,6 +30,7 @@ void cuis_pointer_sync(void);
 BOOL cuis_keyboard_event(ULONG key);
 BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *x, LONG *y);
 void cuis_mouse_packet(SBYTE *packet);
+void cuis_mouse_packet_wheel(SBYTE *packet, WORD wheel);
 LONG cuis_control_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD changed);
 LONG cuis_endpoint_publish(UQUAD session, UQUAD address);
 LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD reserved, UQUAD address, UQUAD bytes);

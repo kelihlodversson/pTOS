@@ -14,6 +14,8 @@ int test_aes_redraw(void);
 int scene_pointer_position(short *x, short *y);
 int scene_pointer_vectors(int install);
 int scene_pointer_callbacks(int pressed);
+int scene_scroll_callbacks(void);
+int scene_legacy_input(void);
 
 static volatile uint32_t *surface(ULONG window, short x, short y,
                                   short width, short height, ULONG stride, ULONG color)
@@ -79,7 +81,12 @@ static int test_pointer_callbacks(void)
             probe_gemdos(GEMDOS_FPOLL_TIME64,0,0,0,20);
         if (i == 300) return 0;
     }
-    if (!scene_pointer_vectors(0) || probe_call5(CUIS_WINDOW_DESTROY,window,0,0,0,0) < 0) return 0;
+    probe_gemdos(9,(uintptr_t)"CDIS wheel callback ready\r\n",0,0,0);
+    for (i = 0; i < 300 && !scene_scroll_callbacks(); i++)
+        probe_gemdos(GEMDOS_FPOLL_TIME64,0,0,0,20);
+    if (i == 300 || !scene_pointer_vectors(0) || !scene_legacy_input() ||
+        probe_call5(CUIS_WINDOW_DESTROY,window,0,0,0,0) < 0) return 0;
+    probe_gemdos(9,(uintptr_t)"CDIS VDI workstation input: PASS\r\n",0,0,0);
     probe_gemdos(9,(uintptr_t)"CDIS routed pointer callbacks: PASS\r\n",0,0,0);
     return 1;
 }
@@ -135,6 +142,7 @@ int main(int argc, char **argv)
     if (!launch_console(session, "normal")) goto fail;
     probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1500);
     if (!launch_console(session, "fault")) goto fail;
+    probe_gemdos(9,(uintptr_t)"CDIS direct write imminent\r\n",0,0,0);
     pixels[5 * (FRONT_STRIDE / 4) + 5] = 0x00e01090;
     /* A pure pixel write must eventually be visible while the app computes. */
     for (;;) __asm__ volatile ("pause" ::: "memory");

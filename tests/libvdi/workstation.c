@@ -47,6 +47,8 @@ static void raster_forms(short *control, MFDB *source, MFDB *destination)
 }
 
 #ifdef __m68k__
+static short abort_seed_fill(void) { return 1; }
+
 static int linea_raster(void)
 {
     CDIS_LAYOUT layout = { CDIS_XRGB8888_LE, 5, 3, 20 };
@@ -54,6 +56,7 @@ static int linea_raster(void)
     const short copy_points[] = { 1, 1, 3, 1, 2, 1, 4, 1 };
     const short mono_points[] = { 0, 0, 1, 0, 0, 2, 1, 2 };
     unsigned short mono_data = 0x8000;
+    unsigned short letter = 0x8000;
     MFDB screen = {0}, mono = {&mono_data, 2, 1, 1, 0, 1, 0, 0, 0};
     struct vdi_linea_regs regs = {0};
     const unsigned char *pixels;
@@ -96,8 +99,25 @@ static int linea_raster(void)
     raster_forms(table->_CONTRL,&mono,&screen);
     vdi_linea(&state, -1, 0xa00e, &regs, 0);
     VDI_CHECK(regs.d0 == 0 && pixels[40] == 0 && pixels[42] == 255 && pixels[46] == 0);
+    table->_XMINCL = 0; table->_XMAXCL = 4;
+    table->_YMINCL = 0; table->_YMAXCL = 0;
+    table->_FBASE = (short *)&letter;
+    table->_FWIDTH = table->_DELX = 2; table->_DELY = 1;
+    table->_TEXTFG = 4; table->_WMODE = 1;
+    table->_DESTX = 1; table->_DESTY = 0;
+    vdi_linea(&state,-1,0xa008,&regs,0);
+    VDI_CHECK(regs.d0 == 0 && table->_DESTX == 3 && pixels[4] == 255 && pixels[8] == 0);
+    table->_COLBIT2 = 0; table->_COLBIT1 = 1; table->_WMODE = 0;
+    table->_XMINCL = 3;
+    table->_PTSIN[0] = 4; table->_PTSIN[1] = 0; table->_INTIN[0] = -1;
+    table->_SEEDABORT = abort_seed_fill;
+    vdi_linea(&state,-1,0xa00f,&regs,0);
+    VDI_CHECK(regs.d0 == 0 && pixels[13] == 0 && pixels[17] == 0);
+    table->_SEEDABORT = NULL;
+    vdi_linea(&state,-1,0xa00f,&regs,0);
+    VDI_CHECK(regs.d0 == 0 && pixels[13] == 255 && pixels[17] == 255 && pixels[33] == 255);
     VDI_CHECK(!sys6(GEMDOS_MUNMAP, mapping, layout.stride * layout.height, 0, 0, 0, 0));
-    (void)Cconws("libvdi Line-A polygon and raster copies: PASS\r\n");
+    (void)Cconws("libvdi Line-A polygon, text, fill and raster copies: PASS\r\n");
     return 0;
 }
 #endif
@@ -849,6 +869,13 @@ int main(void)
     }
     VDI_CHECK(parent && c[4] == 45 && c[2] == 6);
     VDI_CHECK(out[0] + 1U == display.width && out[1] + 1U == display.height);
+    c[0] = 5; c[3] = 0; c[5] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK && c[4] == 2 && out[0] > 0 && out[1] > 0);
+    c[3] = 2; c[5] = 11; in[0] = 2; in[1] = 3;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[3] = 0; c[5] = 15;
+    VDI_CHECK(vdi_call(&pb) == E_OK && c[4] == 2 && out[0] == 2 && out[1] == 3);
+    c[5] = 0;
     configuration = Fopen("C:\\GEMSYS\\PTOS.INF", 0);
     if (configuration >= 0) {
         VDI_CHECK(!Fclose(configuration));

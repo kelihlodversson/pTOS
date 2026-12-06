@@ -13,7 +13,8 @@ static void (*previous_timer)(int);
 static volatile short pointer_x, pointer_y, motion_x, motion_y;
 static volatile short pointer_buttons;
 static volatile int pointer_moved, pointer_drawn, button_calls;
-static void *pointer_previous[3];
+static volatile int scroll_up, scroll_down;
+static void *pointer_previous[4];
 
 static void scene_timer(int interval)
 {
@@ -42,6 +43,15 @@ static void track_cursor(short x, short y)
     pointer_drawn++;
 }
 
+static void track_wheel(short wheel, short amount)
+{
+    if (wheel != 0) return;
+    if (amount < 0) scroll_up -= amount;
+    if (amount > 0) scroll_down += amount;
+}
+
+int scene_scroll_callbacks(void) { return scroll_up == 1 && scroll_down == 1; }
+
 int scene_pointer_position(short *x, short *y)
 {
     short control[15] = {124, 0, 0, 0, 0, 0, workstation}, buttons, point[2];
@@ -51,12 +61,35 @@ int scene_pointer_position(short *x, short *y)
     return 1;
 }
 
+int scene_legacy_input(void)
+{
+    short c[15] = {30,0,0,0,0,0,workstation};
+    short in[2] = {0,0}, start[2] = {19,23}, out[4], points[2];
+    VDIPB pb = {c,in,start,out,points};
+    if (vdi_call(&pb) || c[4] != 1 || out[0] != 1) return 0;
+    c[0] = 28; c[1] = 1;
+    if (vdi_call(&pb) || c[2] != 1 || c[4] != 1 || out[0] != 0x20 ||
+        points[0] != start[0] || points[1] != start[1]) return 0;
+    c[0] = 33; c[1] = 0; c[3] = 2; in[0] = 4; in[1] = 2;
+    if (vdi_call(&pb)) return 0;
+    c[0] = 31; c[3] = 2; in[0] = 4; in[1] = 0;
+    if (vdi_call(&pb) || c[4]) return 0;
+    c[0] = 33; in[0] = 4; in[1] = 1;
+    if (vdi_call(&pb)) return 0;
+    {
+        static const char ready[] = "CDIS VDI string input ready\r\n";
+        sys6(9,(uintptr_t)ready,0,0,0,0,0);
+    }
+    c[0] = 31; in[0] = -4; in[1] = 0;
+    return !vdi_call(&pb) && c[4] == 1 && out[0] == 0x1e61;
+}
+
 int scene_pointer_vectors(int install)
 {
-    static void *const callbacks[] = {track_button, track_motion, track_cursor};
+    static void *const callbacks[] = {track_button, track_motion, track_cursor, track_wheel};
     int i;
-    for (i = 0; i < 3; i++) {
-        short control[15] = {125+i, 0, 0, 0, 0, 0, workstation};
+    for (i = 0; i < 4; i++) {
+        short control[15] = {i < 3 ? 125+i : 134, 0, 0, 0, 0, 0, workstation};
         VDIPB pb = {control, 0, 0, 0, 0};
         void *handler = install ? callbacks[i] : pointer_previous[i];
         void *old;

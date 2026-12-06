@@ -42,7 +42,7 @@ struct screen {
     short loaded_fonts;
     unsigned char input_mode[4];
     uint16_t fill_pattern[16], line_pattern;
-    unsigned char owned, locked, pair_kerning;
+    unsigned char owned, locked, pair_kerning, locator_started;
 };
 int vdi_target_map(VDI_SURFACE *target, int fd, int16_t x, int16_t y,
                    unsigned long max_stride);
@@ -55,6 +55,14 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
 int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
                     const int16_t clip[4]);
 int vdi_screen_call(void *state, VDIPB *pb);
+int vdi_workstation_input(struct screen *w, VDIPB *pb);
+int vdi_console_escape(VDIPB *pb);
+#if defined(__x86_64__)
+int vdi_cuis_pointer(unsigned long operation, uintptr_t form);
+#endif
+#if defined(__m68k__)
+int vdi_linea_glyph(struct screen *w, void *table, short pen);
+#endif
 short vdi_font_pixel_width(const struct screen *w);
 int vdi_raster_blit(const struct screen *w, VDIPB *pb);
 void vdi_palette_init(struct vdi_palette *palette);
@@ -79,7 +87,7 @@ void vdi_raster_clip(struct screen *w);
 void vdi_raster_plot(struct screen *w, int x, int y, uint32_t rgb, int bit);
 uint32_t vdi_raster_read(const struct screen *w, int x, int y);
 int vdi_raster_contour(struct screen *w, int x, int y, short pen,
-                       const uint16_t *pattern, uint16_t mask);
+                       const uint16_t *pattern, uint16_t mask, short (*abort_fill)(void));
 uint16_t vdi_raster_line(struct screen *w, const short *p, int last,
                          uint16_t pattern, short pen);
 void vdi_raster_polygon(struct screen *w, const short *p, int count,

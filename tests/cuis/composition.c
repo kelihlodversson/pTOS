@@ -12,7 +12,6 @@ void kaspace_sample_shared(ULONG budget) { (void)budget; }
 BOOL cdis_image_is_invert(const CDIS_IMAGE *image) { return image->invert; }
 
 const UBYTE *physbase(void) { return (const UBYTE *)test_scanout; }
-void vdi_legacy_scanout_pointer(BOOL hide) { (void)hide; }
 uintptr_t kowner_irq_save(void) { return cuis_input_lock(); }
 void kowner_irq_restore(uintptr_t flags) { cuis_input_unlock(flags); }
 LONG cdis_image_acquire(ULONG fd, CDIS_IMAGE **result)

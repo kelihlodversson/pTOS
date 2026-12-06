@@ -502,7 +502,7 @@ static int draw(struct screen *w, VDIPB *pb)
         if (!p) return EINVAL;
         if (c[0] == 103) {
             if (c[1] != 1 || c[3] != 1 || !in) return EINVAL;
-            return vdi_raster_contour(w, p[0], p[1], in[0], pattern, mask);
+            return vdi_raster_contour(w, p[0], p[1], in[0], pattern, mask,NULL);
         }
         if (c[0] == 9) {
             vdi_raster_polygon(w, p, c[1], pattern, mask);
@@ -631,9 +631,9 @@ static int attributes(struct screen *w, VDIPB *pb)
             unsigned char *mode = &w->input_mode[in[0] - 1];
             if (c[0] == 33) {
                 if (in[1] < 1 || in[1] > 2) return EINVAL;
-                *mode = in[1] - 1;
+                __atomic_store_n(mode,in[1] - 1,__ATOMIC_RELAXED);
             }
-            pb->intout[0] = *mode + (c[0] == 33);
+            pb->intout[0] = __atomic_load_n(mode,__ATOMIC_RELAXED) + (c[0] == 33);
             c[4] = 1;
         }
         break;
@@ -731,7 +731,6 @@ static int update_pointer(const VDIPB *pb)
 {
     ULONG operation;
     uintptr_t form = 0;
-    LONG session;
     switch (pb->control[0]) {
     case 111:
         if (!pb->intin || pb->control[3] != sizeof(MFORM)/sizeof(short)) return EINVAL;
@@ -746,8 +745,7 @@ static int update_pointer(const VDIPB *pb)
         operation = CUIS_POINTER_HIDE;
         break;
     }
-    session = cuis_x32_call(CUIS_SESSION_START,0,0,0,0,0,0);
-    return session < 0 ? session : cuis_x32_call(CUIS_POINTER_UPDATE,session,operation,form,0,0,0);
+    return vdi_cuis_pointer(operation,form);
 }
 
 static int exchange_timer(VDIPB *pb)
@@ -796,6 +794,9 @@ int vdi_screen_call(void *state, VDIPB *pb)
     VDI_SURFACE view, *surface = 0;
     int16_t clip[4];
     int result;
+    if (pb->control[0] == 5) return vdi_console_escape(pb);
+    if (pb->control[0] == 28 || pb->control[0] == 30 || pb->control[0] == 31)
+        return vdi_workstation_input(w,pb);
 #if defined(__x86_64__)
     /* A timer handler may reenter this workstation at the syscall return. */
     if (pb->control[0] == 118) return exchange_timer(pb);

@@ -1265,7 +1265,7 @@ static void refresh_pointer_bounds(void)
     if (pointer_x != old_x || pointer_y != old_y) route_pointer(0);
     cuis_input_unlock(flags);
 }
-BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *out_x, LONG *out_y)
+static BOOL pointer_packet(WORD dx, WORD dy, ULONG buttons, WORD wheel, LONG *out_x, LONG *out_y)
 {
     UQUAD flags = cuis_input_lock();
     LONG x, y;
@@ -1301,8 +1301,11 @@ BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *out_x, LONG *out
                 cuis_input_pointer_callback(routed->owner,USER_POINTER_BUTTON,pointer_buttons,0,packet);
             if (dx || dy)
                 cuis_input_pointer_callback(routed->owner,USER_POINTER_MOTION,pointer_x,pointer_y,packet);
+            if (wheel)
+                cuis_input_pointer_callback(routed->owner,USER_POINTER_WHEEL,0,wheel,packet);
         }
 #else
+        (void)wheel;
         consumed = route_pointer(old ^ pointer_buttons);
 #endif
     }
@@ -1312,13 +1315,20 @@ BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *out_x, LONG *out
     cuis_input_unlock(flags);
     return consumed;
 }
-void cuis_mouse_packet(SBYTE *packet)
+BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *out_x, LONG *out_y)
+{
+    return pointer_packet(dx,dy,buttons,0,out_x,out_y);
+}
+
+void cuis_mouse_packet_wheel(SBYTE *packet, WORD wheel)
 {
     if (((UBYTE)packet[0] & 0xf8) == 0xf8 &&
-        cuis_pointer_packet(packet[1], packet[2],
-            ((packet[0] & 2) >> 1) | ((packet[0] & 1) << 1), NULL, NULL)) return;
+        pointer_packet(packet[1],packet[2],((packet[0] & 2) >> 1) | ((packet[0] & 1) << 1),
+                       wheel,NULL,NULL)) return;
     cuis_input_call_pointer(packet);
 }
+
+void cuis_mouse_packet(SBYTE *packet) { cuis_mouse_packet_wheel(packet,0); }
 
 static void unlink_visible(CUIS_WINDOW *window)
 {

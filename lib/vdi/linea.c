@@ -71,10 +71,8 @@ static struct linea_state *create(int fd)
 }
 
 /* COLBIT0..3 name a device palette index, while the raster uses VDI pens. */
-static short linea_pen(const __LINEA *v)
+static short linea_pen(short index)
 {
-    short index = (!!v->_COLBIT0) | (!!v->_COLBIT1 << 1) |
-                  (!!v->_COLBIT2 << 2) | (!!v->_COLBIT3 << 3);
     unsigned int pen;
 
     for (pen = 0; pen < ARRAY_SIZE(vdi_pen_order); pen++)
@@ -91,7 +89,8 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
     __LINEA *v;
     uint32_t rgb;
     short pen, points[4];
-    if (instruction < 0xa000 || (instruction > 0xa006 && instruction != 0xa00e)) {
+    if (instruction < 0xa000 || (instruction > 0xa006 && instruction != 0xa008 &&
+                                 instruction != 0xa00e && instruction != 0xa00f)) {
         regs->d0 = EINVFN;
         return;
     }
@@ -144,7 +143,8 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
             if (v->_YMAXCL < w->clip[3]) w->clip[3] = v->_YMAXCL;
         }
     }
-    pen = linea_pen(v);
+    pen = linea_pen((!!v->_COLBIT0) | (!!v->_COLBIT1 << 1) |
+                    (!!v->_COLBIT2 << 2) | (!!v->_COLBIT3 << 3));
     points[0] = v->_X1; points[1] = v->_Y1; points[2] = v->_X2; points[3] = v->_Y2;
     switch (instruction) {
     case 0xa001: { /* TOS truecolor pixel value is an RGB565 WORD. */
@@ -177,6 +177,20 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         w->fill_pen = pen;
         vdi_raster_polygon_row(w, v->_PTSIN, count, v->_Y1,
                                 (const uint16_t *)v->_PATPTR, v->_PATMSK);
+        break;
+    }
+    case 0xa008: {
+        int error = vdi_linea_glyph(w,v,linea_pen(v->_TEXTFG));
+        if (error) regs->d0 = error;
+        break;
+    }
+    case 0xa00f: {
+        int error;
+        if (v->_MFILL) { regs->d0 = EINVFN; break; }
+        w->fill_pen = pen;
+        error = vdi_raster_contour(w,v->_PTSIN[0],v->_PTSIN[1],v->_INTIN[0],
+                                  (const uint16_t *)v->_PATPTR,v->_PATMSK,v->_SEEDABORT);
+        if (error) regs->d0 = error;
         break;
     }
     default:

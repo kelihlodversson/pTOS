@@ -90,24 +90,54 @@ def run(work):
                                   for axis in ("x", "y"))
                 events.append({"type": "btn", "data": {"button": "left", "down": pressed}})
                 command(qemu, "input-send-event", events=events)
+            while b"CDIS wheel callback ready" not in serial.read_bytes():
+                if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
+                    raise RuntimeError(serial.read_text(errors="replace"))
+                time.sleep(0.05)
+            for button in ("wheel-up", "wheel-down"):
+                command(qemu, "input-send-event", events=[{"type": "btn", "data": {
+                    "button": button, "down": down}} for down in (True, False)])
+                time.sleep(0.15)
+            while b"CDIS VDI string input ready" not in serial.read_bytes():
+                if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
+                    raise RuntimeError(serial.read_text(errors="replace"))
+                time.sleep(0.05)
+            for key in ("a", "ret"):
+                command(qemu, "send-key", keys=[{"type": "qcode", "data": key}])
+                time.sleep(0.25)
             while b"CDIS mapped scene ready" not in serial.read_bytes():
                 if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
                     raise RuntimeError(serial.read_text(errors="replace"))
                 time.sleep(0.05)
             desktop = ("123456", "b07030", "b07030", "2080e0", "2080e0")
             overlay = (desktop[0], "60e080", "4f8fcf", *desktop[3:])
+            direct_write_start = None
+            observed = None
             for expected in (overlay, desktop, ("ff0000",) * 5, desktop, ("00ff00",) * 5,
                              desktop[:-1] + ("e01090",)):
-                while sample(qemu, work / "scanout.ppm") != expected:
-                    log = serial.read_bytes()
-                    if b"scene setup failed" in log or qemu.poll() is not None:
-                        raise RuntimeError(log.decode(errors="replace"))
-                    time.sleep(0.05)
+                try:
+                    while True:
+                        log = serial.read_bytes()
+                        if b"scene setup failed" in log or qemu.poll() is not None:
+                            raise RuntimeError(log.decode(errors="replace"))
+                        if direct_write_start is None and b"CDIS direct write imminent" in log:
+                            direct_write_start = time.monotonic()
+                        observed = sample(qemu, work / "scanout.ppm")
+                        if observed == expected:
+                            break
+                        time.sleep(0.05)
+                except TimeoutError as error:
+                    raise TimeoutError(f"Expected {expected}, saw {observed}\n"
+                                       + serial.read_text(errors="replace")) from error
+            direct_write_elapsed = time.monotonic() - direct_write_start if direct_write_start is not None else None
         finally:
             qemu.terminate()
             qemu.wait()
     assert b"AES CDIS nested window redraws: PASS" in serial.read_bytes()
     assert b"CDIS routed pointer callbacks: PASS" in serial.read_bytes()
+    assert b"CDIS VDI workstation input: PASS" in serial.read_bytes()
+    if direct_write_elapsed is not None:
+        print(f"CDIS direct write to QMP sample: {1000 * direct_write_elapsed:.0f} ms")
     print("CDIS scanout, mapped AES windows, masked and inverted overlays, console leases: PASS")
 
 

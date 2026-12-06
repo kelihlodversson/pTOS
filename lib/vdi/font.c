@@ -344,6 +344,50 @@ static void text_direction(const struct screen *w, int *dx, int *dy)
     *dy = vertical[turn];
 }
 
+static void text_clip(const struct screen *w, int x, int y, int dx, int dy, int clip[4])
+{
+    clip[0] = dx * (w->clip[dx < 0 ? 2 : 0] - x) + dy * (w->clip[dy < 0 ? 3 : 1] - y);
+    clip[2] = dx * (w->clip[dx < 0 ? 0 : 2] - x) + dy * (w->clip[dy < 0 ? 1 : 3] - y);
+    clip[1] = -dy * (w->clip[dy > 0 ? 2 : 0] - x) + dx * (w->clip[dx < 0 ? 3 : 1] - y);
+    clip[3] = -dy * (w->clip[dy > 0 ? 0 : 2] - x) + dx * (w->clip[dx < 0 ? 1 : 3] - y);
+}
+
+#if defined(__m68k__)
+#include <mint/linea.h>
+
+int vdi_linea_glyph(struct screen *w, void *table, short pen)
+{
+    __LINEA *v = table;
+    Fonthead form = {0};
+    unsigned short start = v->_SOURCEX;
+    int clip[4], dx, dy, movement;
+    if (!v->_FBASE || v->_FWIDTH <= 0 || v->_SOURCEY < 0 || v->_SOURCEX < 0 ||
+        v->_DELX <= 0 || v->_DELY <= 0 || start + v->_DELX > v->_FWIDTH * 8)
+        return EINVAL;
+    if (w->mode < 1 || w->mode > 4) return EINVFN;
+    form.flags = v->_MONO ? F_MONOSPACE : 0;
+    form.off_table = &start;
+    form.dat_table = (const unsigned char *)v->_FBASE + (unsigned long)v->_SOURCEY * v->_FWIDTH;
+    form.form_width = v->_FWIDTH;
+    form.form_height = v->_DELY;
+    form.thicken = v->_WEIGHT > 0 ? v->_WEIGHT : 0;
+    form.lighten = v->_LITEMASK;
+    form.skew = v->_SKEWMASK;
+    w->text_effects = v->_STYLE & (VDI_TEXT_STYLES & ~VDI_TEXT_UNDERLINE);
+    w->text_angle = vdi_text_angle(v->_CHUP);
+    w->font_increment = v->_SCALE ? v->_DDAINC : 0;
+    w->font_up = !v->_SCALE || v->_SCALDIR;
+    if (!w->font_up && !w->font_increment) return E_OK;
+    text_direction(w,&dx,&dy);
+    text_clip(w,v->_DESTX,v->_DESTY,dx,dy,clip);
+    paint_style(w,&form,0,0,v->_DELX,0,v->_DESTX,v->_DESTY,dx,dy,clip,vdi_raster_pen(w,pen));
+    movement = advance(w,v->_DELX) + glyph_extra(w,&form);
+    v->_DESTX += dx * movement;
+    v->_DESTY += dy * movement;
+    return E_OK;
+}
+#endif
+
 struct justify {
     struct vdi_text_spacing word, character;
 };
@@ -400,7 +444,7 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
     uint32_t colour = vdi_raster_pen(w, w->text_pen);
     int row, col, offset = 0, cell_x = 0;
     int baseline = top(w, font->top);
-    int align, ascent, left, right, upper, lower;
+    int align, ascent, clip[4];
     short position = 0;
     struct justify saved;
     struct text_kerning kerning = text_kerning(w);
@@ -422,10 +466,7 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
     x -= dx * align - dy * ascent;
     y -= dy * align + dx * ascent;
     /* Transform the clip once into the glyph space of the whole run. */
-    left = dx * (w->clip[dx < 0 ? 2 : 0] - x) + dy * (w->clip[dy < 0 ? 3 : 1] - y);
-    right = dx * (w->clip[dx < 0 ? 0 : 2] - x) + dy * (w->clip[dy < 0 ? 1 : 3] - y);
-    upper = -dy * (w->clip[dy > 0 ? 2 : 0] - x) + dx * (w->clip[dx < 0 ? 3 : 1] - y);
-    lower = -dy * (w->clip[dy > 0 ? 0 : 2] - x) + dx * (w->clip[dx < 0 ? 1 : 3] - y);
+    text_clip(w,x,y,dx,dy,clip);
 
     for (pass = 0; pass <= repaint + overhang; pass++) {
         struct text_kerning k = kerning;
@@ -452,22 +493,21 @@ static void bitmap_text(struct screen *w, int x, int y, const short *chars,
                 continue;
             }
             if (styled) {
-                int clip[4] = {left,upper,right,lower};
                 paint_style(w,font,index,start_x,cell_x,glyph_offset,x,y,dx,dy,clip,colour);
                 continue;
             }
-            if (advance(w, start_x) + glyph_offset > right) {
+            if (advance(w, start_x) + glyph_offset > clip[2]) {
                 /* Negative adjustments can move the next glyph back into view. */
                 if (justify || can_overlap) continue;
                 break;
             }
-            if (advance(w, cell_x) + glyph_offset <= left) continue;
+            if (advance(w, cell_x) + glyph_offset <= clip[0]) continue;
             for (row = 0; row < font->form_height; row++) {
                 const unsigned char *data = font->dat_table + row * font->form_width;
                 int first_y = advance(w, row);
                 int last_y = advance(w, row + 1);
-                if (last_y <= upper) continue;
-                if (first_y > lower) break;
+                if (last_y <= clip[1]) continue;
+                if (first_y > clip[3]) break;
                 for (col = 0; (unsigned int)col < cell; col++) {
                     unsigned int bit = first + col;
                     int set = (data[bit / 8] >> (7 - (bit & 7))) & 1;

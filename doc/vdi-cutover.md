@@ -31,12 +31,12 @@ display setup, CDIS composition and its independent console.
 | Clear, clip, writing modes, colour set/query and pen selection | Clip, four writing modes and fixed 16-pen selection on bitmap targets | Reuse palette mapping and truecolor pseudo-palette rules from `vdi_col.c`. Clear and all writes respect target authorization. |
 | Polylines, line type, width, end caps, user pattern, markers and inquiries | Solid one-pixel polylines | Migrate patterns, clipping, wide-line joins and marker shapes from `vdi_line.c` and `vdi_marker.c` away from workstation and Line-A globals. |
 | Bar, filled rectangle/polygon, interior, hatch, fill pattern, perimeter and inquiries | Solid bar and rectangle | Migrate span and pattern logic in `vdi_fill.c` and the truecolor backends. Preserve GEM pattern phase in screen coordinates. |
-| GDP arcs, pie slices, circles, ellipses, rounded rectangles, justified text and Béziers | GDP bar | Reuse shape generation in `vdi_gdp.c` and `vdi_bezier.c` with the same userspace line and fill operations. |
+| GDP arcs, pie slices, circles, ellipses, rounded rectangles, justified text and Béziers | GDP bar | Curves, rounded boxes and justification reuse the original geometry and spacing. Bézier GDP was disabled in the retained baseline. |
 | Opaque and transparent raster copy, MFDB transform, pixel readback | Bitmap open and Line-A pixel primitives | Reuse the buffer ROP, planar word addressing and transform in `vdi_user_raster.c`. Separate its transport request from the algorithm. Add clipped, overlap-safe and stride-aware target operations, including monochrome icons on truecolor. |
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
-| GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages and fixed-cell system face run in libvdi. FreeType is a native shared dependency. Extended Speedo/NVDI inquiry and effects coverage is still incomplete. |
-| Mouse form, show/hide, input inquiries and vectors | Pending | x32 libvdi uses CUIS for pointer form, nested visibility and position. Key modifiers use BIOS and input modes live in each native workstation. Generic callbacks deliver the timer and routed button, motion and cursor events. Legacy locator/keyboard waits and a native x32 wheel producer remain pending. |
-| Atari Line-A | A000–A006 with per-image state and scoped mappings | A00E reuses ordinary opaque and transparent MFDB copies. The native m68k fixture verifies an overlapping screen copy and a transparent bitmap copy. The pattern flag and remaining opcodes need separate coverage. OrthoTOS retains trap and continuation handling. |
+| GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages, font metadata, kerning and configured system face run in libvdi. FreeType is a native shared dependency. |
+| Mouse form, show/hide, input inquiries and vectors | Pending | x32 libvdi uses CUIS for pointer form, visibility, position, locator and routed keyboard input. Other native systems use the BIOS keyboard. Generic callbacks deliver timer, button, motion, cursor and PS/2 wheel events on x32. |
+| Atari Line-A | A000–A005 with per-image state and scoped mappings | A006 uses polygon scanlines, A008 uses the bitmap glyph renderer, A00E shares MFDB copies, and A00F shares contour filling. OrthoTOS retains trap and continuation handling. Raw planar blitter frames, patterned copies and legacy cursor save-under and sprites are outside the truecolor coverage. |
 
 Deferred from truecolor acceptance are historical planar framebuffer
 virtualization, heterogeneous display surface formats (#1111), hardware
@@ -105,13 +105,12 @@ Applications link libvdi.so and select their own render destinations via
 the native surface or AES redraw interfaces. The old scanout client and
 its syscall class have been removed.
 
-The old x32 client and libvdi now share the caller-local MFDB raster
-engine. Native libvdi handles opaque copies, planar transforms, monochrome
+The caller-local MFDB raster engine moved from the x32 client to libvdi.
+It handles opaque copies, planar transforms, monochrome
 transparent copies into packed truecolor or monochrome, and screen-form
 copies on a mapped target. Native tests verify clipped blits and readback
 with a nonzero origin and padded rows. Screen MFDBs resolve only to the
-supplied target. The legacy x32 client keeps its existing packed layout
-and input validation during the transition.
+supplied target. ParaTOS preserves the full MFDB row stride while translating guest pixel data.
 
 The native palette starts with the existing truecolor defaults. The
 workstation implements 256 pens, requested and realized colour inquiries,
@@ -176,14 +175,13 @@ regression exercises bitmap and mapped CDIS targets.
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
 | Bitmap text effects | 106 follows the classic five style bits, including skew and one-pixel outlines |
 | x32 user vectors | 118 and 125–127 through the typed user callback service, plus 134 registration for hardware with a wheel event producer |
-| Userspace input state | 33/115 workstation input modes, 128 keyboard modifiers, x32 111/122/123/124 CUIS pointer form, visibility and position |
-| Userspace input pending | 28 locator, 30/31 choice and string, and x32 wheel event production |
+| Userspace input | 30/31 logical choice and string input, 33/115 workstation input modes, 128 keyboard modifiers, x32 28/111/122/123/124 CUIS locator, pointer form, visibility and position |
 | Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush, capacity and live allocation accounting |
 | Native extended font operations | 231 width, 239 glyph advance reply, 240 logical and positioned extents, 241 text and explicit glyph offsets, 245 error variable, 246 fixed-point height, 247 rotated advance, 252 fixed-point width, 253 scalable slant |
 | Native font metadata | 229 size-bounded XFNT_INFO, 230 font lookup and selection, 232 virtual Speedo header and path, 254 BICS table |
 | Native kerning | 234/235/237 track and pair queries and settings. Extents and rendering share FreeType pair lookup and fractional track spacing. |
 | Historical font limitations | 243 reports zero outline points and 249/250 report failure without cache files, matching the legacy results. |
-| Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |
+| Native console escape integration | 5/1–17 use BIOS console, raw character output and existing XBIOS printer delegation. 5/18–19 use CUIS pointer visibility on x32. The fullscreen console lease remains under CUIS. |
 | Baseline no-ops | 4, 10, 27, 29, 34, 132, 133, 233, 238, 242, 244, 248. Disabled Bézier GDP subcode 13 is outside current baseline coverage. |
 
 ## Verification

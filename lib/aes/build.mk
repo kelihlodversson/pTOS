@@ -47,7 +47,7 @@ obj/libaes/draw.o: lib/aes/draw.c aes/shared/gemslidegeom.h aes/shared/gemobjbou
 obj/libaes/events.o: lib/aes/events.c lib/aes/lifecycle.h lib/aes/menubar.h lib/aes/application.h lib/aes/transport.h include/libaes.h include/aesglobal.h include/cuis.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
-obj/libaes/session.o: lib/aes/session.c include/cuis_poll.h include/fpoll_abi.h lib/aes/transport.h lib/aes/native_bindings.h include/cuis.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/session.o: lib/aes/session.c include/cuis_wait.h include/cuis_poll.h include/cuisbind.h include/fpoll_abi.h lib/aes/transport.h lib/aes/native_bindings.h include/cuis.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
 obj/libaes/windows.o: lib/aes/windows.c lib/aes/transport.h lib/aes/native_bindings.h include/cuis.h include/aesglobal.h $(AUTOCONF_H)
