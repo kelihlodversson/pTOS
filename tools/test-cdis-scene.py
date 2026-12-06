@@ -30,7 +30,7 @@ def sample(qemu, path):
         assert width >= 100 and height >= 80 and f.readline().strip() == b"255"
         rgb = f.read()
     return tuple(rgb[3 * (y * width + x):3 * (y * width + x + 1)].hex()
-                 for x, y in ((4, 4), (12, 12), (47, 36), (37, 29)))
+                 for x, y in ((4, 4), (12, 12), (13, 13), (47, 36), (37, 29)))
 
 
 def run(work):
@@ -73,9 +73,10 @@ def run(work):
                 if qemu.poll() is not None or (serial.exists() and b"scene setup failed" in serial.read_bytes()):
                     raise RuntimeError(serial.read_text(errors="replace") if serial.exists() else "QEMU exited")
                 time.sleep(0.05)
-            desktop = ("123456", "b07030", "2080e0", "2080e0")
-            for expected in (desktop, ("ff0000",) * 4, desktop, ("00ff00",) * 4,
-                             desktop[:3] + ("e01090",)):
+            desktop = ("123456", "b07030", "b07030", "2080e0", "2080e0")
+            overlay = (desktop[0], "60e080", *desktop[2:])
+            for expected in (overlay, desktop, ("ff0000",) * 5, desktop, ("00ff00",) * 5,
+                             desktop[:-1] + ("e01090",)):
                 while sample(qemu, work / "scanout.ppm") != expected:
                     log = serial.read_bytes()
                     if b"scene setup failed" in log or qemu.poll() is not None:
@@ -85,7 +86,7 @@ def run(work):
             qemu.terminate()
             qemu.wait()
     assert b"AES CDIS nested window redraws: PASS" in serial.read_bytes()
-    print("CDIS scanout, mapped AES windows, normal and faulted console leases: PASS")
+    print("CDIS scanout, mapped AES windows, masked overlays and console leases: PASS")
 
 
 if __name__ == "__main__":

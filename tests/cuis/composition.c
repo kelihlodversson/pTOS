@@ -23,6 +23,12 @@ void cdis_image_release(CDIS_IMAGE *image)
     if (image) image->refs--;
 }
 ULONG cdis_image_revision(CDIS_IMAGE *image) { return image->revision; }
+ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, BOOL *opaque)
+{
+    (void)image; (void)x; (void)y;
+    *opaque = TRUE;
+    return n;
+}
 void cdis_image_span(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, UBYTE *dst, UBYTE format)
 {
     ULONG i;

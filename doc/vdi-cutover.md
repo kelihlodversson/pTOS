@@ -14,8 +14,8 @@ from #1126. It still builds and uses the legacy kernel renderer.
 | DRAW | x32 client, libaes object draw and layout | libaes layout, style queries and mapped desktop painting use libvdi. The legacy scanout painter still translates its bounded requests. |
 | PIXEL | x32 client and native VDI contract tests | Read through the current authorized target. Implement VDI readback conventions in userspace. |
 | VECTOR | x32 client and user callback tests | Preserve user callback semantics over generic input and timer delivery. |
-| SCREEN_COPY | libaes menus, popup, file selector and alerts | Convert modal save/restore to temporary composited surfaces where compatible. Use target-scoped raster copies for application operations. |
-| SCREEN_BUFFER | libaes menus, popup, file selector and alerts | Replace the kernel save buffer with CDIS overlay backing and userspace lifetime. |
+| SCREEN_COPY | Legacy file selector and other old scanout callers | The composited file selector scrolls using a target-scoped VDI raster copy. Other scanout clients still use the old service. |
+| SCREEN_BUFFER | Legacy menu, popup, file selector and alert fallbacks | Native menus, popups, file selectors and alerts use mapped scene layers over retained surfaces. Mixed scenes fall back when a scanout-only window would prevent restoration. |
 
 The former kernel-loaded x32 VDI client image and private ELF import
 resolver are retired. Native clients link libvdi.so through the ELF
@@ -58,10 +58,13 @@ GEM MFDB icons and images remains part of the cutover.
   `layout.c` and `objc_sysvar` query the native display and bitmap-font
   metrics directly from libvdi. `draw.c` uses ordinary libvdi on mapped
   desktops and window redraws, including frame painting and callbacks.
-  `alerts.c`, `fsel.c`, `popup.c` and `menubar.c` use the screen-save
-  path. `arch/x32/transport.c` is the syscall transport to delete after
-  conversion. The remaining scanout adapters serve existing clients and
-  modal overlays. CUIS visibility and CDIS mapping ownership remain independent.
+  `alerts.c`, `fsel.c`, `popup.c` and `menubar.c` use temporary CDIS layers
+  where the underlying pixels are retained. The menu strip follows CUIS
+  menu ownership, with its backing published in the existing menu
+  transaction. Legacy clients, mixed scenes and standalone dialog and
+  tracking operations can still enter the scanout adapter in
+  `arch/x32/transport.c`. CUIS visibility and CDIS mapping ownership
+  remain independent.
 - The registered desktop background is painted into its own CDIS surface
   before publication. The shared AES painter uses the registered tree and
   root ancestry to route individual background redraws. CDIS keeps the
@@ -169,15 +172,18 @@ FreeType targets are `obj/libvdi/libft2.so` and `obj/libvdi/libft2f.so`.
 The x32 scene regression paints its background and two overlapping
 same-process windows through ordinary `vdi()` dispatch. It checks the
 original scanout colours, console takeover and restoration after normal and fault exit,
-and composition after a direct mapped CPU write.
+and composition after a direct mapped CPU write. It also checks that
+masked truecolor layers reveal the underlying pixels, present while the
+owner holds the display lock, and are reclaimed on its release.
 
 ### Opcode status
 
 The following tracks dispatch in native libvdi. Production x32 EmuDesk
 uses libvdi for its CDIS background, window content and decorations. RCS
 links to that same library and passes the x32 resource edit and golden
-round-trip regression. AES menus and other overlays still use the old
-scanout adapter. The native regression exercises bitmap and mapped CDIS targets.
+round-trip regression. Native modal layers and their scoped copies use
+the same compositor as the desktop and ordinary windows. The native
+regression exercises bitmap and mapped CDIS targets.
 
 | Status | Opcode and operation |
 | --- | --- |

@@ -2,10 +2,11 @@
  * object painter is exercised by the desktop boot fixture. */
 #include "desktop.h"
 #include "gemerror.h"
+#include "overlay.h"
 
-int32_t aes_vdi_surface_create(int16_t width, int16_t height, int *fd, VDI_SURFACE **surface)
+int32_t aes_vdi_surface_create(int16_t width, int16_t height, int masked, int *fd, VDI_SURFACE **surface)
 {
-    (void)width; (void)height; (void)fd; (void)surface;
+    (void)width; (void)height; (void)masked; (void)fd; (void)surface;
     return EINVFN;
 }
 void aes_vdi_surface_close(int fd) { (void)fd; __builtin_trap(); }
@@ -27,6 +28,11 @@ int32_t aes_vdi_command(short handle, short opcode, short point_count, short int
     (void)points; (void)input; (void)out; (void)outpoints;
     __builtin_trap();
 }
+int32_t aes_vdi_copy_region(short handle, const short points[8], const short clip[4])
+{
+    (void)handle; (void)points; (void)clip;
+    __builtin_trap();
+}
 void vdi_context_release(VDI_RENDER_CONTEXT *context) { if (context) __builtin_trap(); }
 void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
 {
@@ -45,6 +51,17 @@ int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
 }
 
 #ifndef TEST_WITH_AES_DRAW
+BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *rect, AES_OVERLAY *overlay)
+{
+    (void)global; (void)rect; (void)overlay;
+    return FALSE;
+}
+BOOL aes_overlay_show(const AES_OVERLAY *overlay) { (void)overlay; __builtin_trap(); }
+BOOL aes_overlay_close(AESGLOBAL *global, AES_OVERLAY *overlay)
+{
+    (void)global;
+    return !overlay->token;
+}
 WORD aes_objc_draw_surface(OBJECT *tree, WORD start, const GRECT *clip, AESGLOBAL *global,
                            VDI_SURFACE *target)
 {

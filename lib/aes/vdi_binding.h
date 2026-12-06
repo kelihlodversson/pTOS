@@ -19,7 +19,8 @@ int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token);
 void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface);
 int32_t aes_vdi_command(short handle, short opcode, short point_count, short int_count,
                         const short *points, const short *input, short *out, short *outpoints);
-int32_t aes_vdi_surface_create(int16_t width, int16_t height, int *fd, VDI_SURFACE **surface);
+int32_t aes_vdi_copy_region(short handle, const short points[8], const short clip[4]);
+int32_t aes_vdi_surface_create(int16_t width, int16_t height, int masked, int *fd, VDI_SURFACE **surface);
 void aes_vdi_surface_unmap(VDI_SURFACE *surface);
 void aes_vdi_surface_close(int fd);
 

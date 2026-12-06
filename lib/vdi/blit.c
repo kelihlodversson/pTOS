@@ -1,6 +1,7 @@
 /* Native GEM MFDB adapter for the shared caller-local raster routines.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "raster.h"
+#include "cdis.h"
 #include "vdi_bitmap.h"
 #include "gemerror.h"
 #include <mint/osbind.h>
@@ -45,7 +46,8 @@ static int raster_form(struct form *result, const MFDB *form, const VDI_SURFACE 
     if (form->fd_addr) return bitmap_form(result, form, form->fd_stand);
     if (!target->pixels) return EACCDN;
     *result = (struct form){
-        { target->pixels, target->stride, target->height, 32, VDI_PACKED_LE },
+        { target->pixels, target->stride, target->height, 32,
+          target->format == CDIS_MASKED_RGB8888_LE ? VDI_PACKED_MASKED_LE : VDI_PACKED_LE },
         target->x, target->y, target->width, target->height, 0
     };
     return 0;
@@ -80,7 +82,7 @@ static int copy(const struct form *src, const struct form *dst, struct vdi_blit 
     scratch.data = (void *)address;
     scratch.height = blit->height;
     scratch.planes = 32;
-    scratch.format = VDI_PACKED_LE;
+    scratch.format = src->bitmap.format == VDI_PACKED_MASKED_LE ? VDI_PACKED_MASKED_LE : VDI_PACKED_LE;
     take.dx = take.dy = 0;
     take.mode = 3;   /* S_ONLY */
     take.transparent = 0;

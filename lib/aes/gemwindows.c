@@ -318,7 +318,7 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
     if (visible && aes_app_context(global)->graphics.surface_handle &&
         (!window->backing.surface || window->current.g_w != border->g_w || window->current.g_h != border->g_h)) {
         if (border->g_w > 32765 || border->g_h > 32765 ||
-            aes_vdi_surface_create(border->g_w+2,border->g_h+2,&replacement.fd,&replacement.surface) != E_OK)
+            aes_vdi_surface_create(border->g_w+2,border->g_h+2,FALSE,&replacement.fd,&replacement.surface) != E_OK)
             return FALSE;
     }
     if (!configure_native(window,border)) { discard_backing(&replacement); return FALSE; }

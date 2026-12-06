@@ -10,6 +10,7 @@
 #include "native_bindings.h"
 #include "desktop.h"
 #include "vdi_binding.h"
+#include "overlay.h"
 #include "libvdi_display.h"
 #include "../../aes/shared/gemobjtree.h"
 #include "../../aes/gemobjop.h"
@@ -577,16 +578,67 @@ WORD aes_objc_draw_surface(OBJECT *tree, WORD start, const GRECT *clip, AESGLOBA
 WORD aes_objc_draw_window(OBJECT *tree, const GRECT *border, AESGLOBAL *global,
                           VDI_SURFACE *target)
 {
-    AES_APP_CONTEXT *app = aes_app_context(global);
-    VDI_RENDER_CONTEXT *context = app->graphics.render_context;
-    LONG token = vdi_context_begin(context,target,border->g_x,border->g_y,NULL);
+    LONG token = aes_paint_begin(global,target,border->g_x,border->g_y);
     WORD result;
     if (token < 0) return 0;
-    app->windows.redraw_scopes++;
     result = render(tree,ROOT,8,border->g_x,border->g_y,border->g_w+2,border->g_h+2,
                     global,FALSE,0,0,NULL,0,NULL,NULL,NULL);
+    return aes_paint_end(global,token) ? result : 0;
+}
+
+LONG aes_paint_begin(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD y)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    LONG token = vdi_context_begin(app->graphics.render_context,surface,x,y,NULL);
+    if (token > 0) app->windows.redraw_scopes++;
+    return token;
+}
+
+BOOL aes_paint_end(AESGLOBAL *global, LONG token)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    if (vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
     app->windows.redraw_scopes--;
-    return vdi_context_end(context,token) == E_OK ? result : 0;
+    return TRUE;
+}
+
+BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *rect, AES_OVERLAY *overlay)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    CUIS_WINDOW_FRAME frame = {0};
+    VDI_SURFACE *target;
+    LONG window, token = 0;
+    int fd;
+    if (!app->graphics.surface_handle || app->windows.frame_overlays > app->windows.native_overlays+1 ||
+        aes_vdi_surface_create(rect->g_w,rect->g_h,TRUE,&fd,&target) != E_OK) return FALSE;
+    frame.flags = CUIS_WINDOW_OVERLAY;
+    window = cuis_call6(CUIS_WINDOW_CREATE,(QUAD)rect->g_x,(QUAD)rect->g_y,rect->g_w,rect->g_h,(uintptr_t)&frame,0);
+    if (window >= 0 && cuis_call6(CUIS_WINDOW_SURFACE,window,fd,0,0,0,0) == E_OK)
+        token = aes_paint_begin(global,target,rect->g_x,rect->g_y);
+    aes_vdi_surface_unmap(target);
+    aes_vdi_surface_close(fd);
+    if (token <= 0) {
+        if (window >= 0) (void)cuis_call6(CUIS_WINDOW_DESTROY,window,0,0,0,0,0);
+        return FALSE;
+    }
+    *overlay = (AES_OVERLAY){window,token};
+    app->windows.native_overlays++;
+    return TRUE;
+}
+
+BOOL aes_overlay_show(const AES_OVERLAY *overlay)
+{
+    return cuis_call6(CUIS_WINDOW_SHOW,overlay->window,0,0,0,0,0) == E_OK;
+}
+
+BOOL aes_overlay_close(AESGLOBAL *global, AES_OVERLAY *overlay)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    if (!overlay->token) return TRUE;
+    if (!aes_paint_end(global,overlay->token)) return FALSE;
+    app->windows.native_overlays--;
+    overlay->token = 0;
+    return cuis_call6(CUIS_WINDOW_DESTROY,overlay->window,0,0,0,0,0) == E_OK;
 }
 
 WORD mt_objc_change(OBJECT *tree, WORD object, WORD reserved, WORD x, WORD y, WORD w, WORD h,

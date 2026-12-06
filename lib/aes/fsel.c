@@ -9,6 +9,7 @@
 #include "gemobjbounds.h"
 #include "gemobjtree.h"
 #include "vdi_service.h"
+#include "app_context.h"
 #include "gemerror.h"
 #include "string.h"
 
@@ -112,6 +113,11 @@ void aes_fsel_copy_screen(FSEL_CONTEXT *aes_fsel, WORD sx, WORD sy, WORD dx, WOR
     request.xy[6] = dx+width-1; request.xy[7] = dy+height-1;
     clip[0] = c->clip.g_x; clip[1] = c->clip.g_y;
     clip[2] = clip[0]+c->clip.g_w-1; clip[3] = clip[1]+c->clip.g_h-1;
+    if (c->layer.token) {
+        WORD native = aes_app_context(c->global)->graphics.surface_handle;
+        if (aes_vdi_copy_region(native,request.xy,clip) != E_OK) c->ok = FALSE;
+        return;
+    }
     if (aes_graphics_call(VDI_SERVICE_CLIP,c->handle,1,(uintptr_t)clip,0) != E_OK ||
         aes_graphics_call(VDI_SERVICE_SCREEN_COPY,c->handle,(uintptr_t)&request,0,0) != E_OK) c->ok = FALSE;
     if (aes_graphics_call(VDI_SERVICE_CLIP,c->handle,0,(uintptr_t)clip,0) != E_OK) c->ok = FALSE;
@@ -145,8 +151,6 @@ WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *titl
     if (!c.ok || c.drives < 0) goto done;
     bytes = (ULONG)((c.bounds.g_w+15)&~15)*c.bounds.g_h*4;
     if (bytes > VDI_SERVICE_MAX_BITMAP) goto done;
-    snapshot = aes_temporary_alloc(bytes,global);
-    if (!snapshot) goto done;
     if (cuis_call6(CUIS_DISPLAY_LOCK,c.session,1,1,0,0,0) != E_OK) goto done;
     display = TRUE;
     if (cuis_call6(CUIS_MOUSE_LOCK,c.session,1,1,0,0,0) != E_OK) goto done;
@@ -155,14 +159,22 @@ WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *titl
     keyboard = TRUE;
     if (!aes_frames_suspend(global)) goto done;
     overlay = TRUE;
+    if (aes_overlay_open(global,&c.bounds,&c.layer)) {
+        if (aes_overlay_show(&c.layer)) goto interact;
+        if (!aes_overlay_close(global,&c.layer)) { c.ok = FALSE; goto done; }
+    }
+    snapshot = aes_temporary_alloc(bytes,global);
+    if (!snapshot) goto done;
     if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) goto done;
     opened = TRUE; c.handle = ws.handle;
     if (aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&c.bounds,(uintptr_t)snapshot,0) != E_OK) goto done;
     copied = TRUE;
+interact:
     result = aes_fsel_core(aes_fsel, staged_path,staged_selection,&pressed,(char *)title);
     if (!c.ok) result = 0;
 done:
     if (c.dial) (void)aes_fsel_dial(aes_fsel, FMD_FINISH,&c.center,&c.bounds);
+    if (!aes_overlay_close(global,&c.layer)) c.ok = FALSE;
     if (copied && aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&c.bounds,(uintptr_t)snapshot,1) != E_OK) c.ok = FALSE;
     if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) c.ok = FALSE;
     if (keyboard && cuis_call6(CUIS_KEYBOARD_LOCK,c.session,0,0,0,0,0) != E_OK) c.ok = FALSE;

@@ -46,6 +46,17 @@ static int launch_console(LONG session, const char *action)
     return status >= 0 && ((status & 0xffff) != 0) == (*action == 'f');
 }
 
+static int show_masked_surface(void)
+{
+    CDIS_LAYOUT layout = {CDIS_MASKED_RGB8888_LE, 16, 16, 64};
+    CUIS_WINDOW_FRAME frame = {.flags = CUIS_WINDOW_OVERLAY};
+    LONG window = probe_call5(CUIS_WINDOW_CREATE,12,12,16,16,(uintptr_t)&frame);
+    LONG fd = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    if (fd < 0 || window < 0 || !paint_surface(fd, 12, 12, 1, 1, 0x0060e080)) return 0;
+    return probe_call6(CUIS_WINDOW_SURFACE,window,fd,0,0,0,0) == 0 &&
+           probe_gemdos(0x3e,fd,0,0,0) == 0 && probe_window_show(window) == 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *args[] = { "C:\\MODTEST.TOS", 0 };
@@ -76,9 +87,12 @@ int main(int argc, char **argv)
     front = probe_window_create(32, 24, 48, 48);
     if (rear < 0 || front < 0 || !surface(rear, 8, 8, 56, 48, (56 + 3) * 4, 0x00b07030)) goto fail;
     pixels = surface(front, 32, 24, 48, 48, FRONT_STRIDE, 0x002080e0);
-    if (!pixels || probe_window_show(rear) < 0 || probe_window_show(front) < 0 ||
-        probe_display_lock(session, 0, 0) < 0) goto fail;
+    if (!pixels || probe_window_show(rear) < 0 || probe_window_show(front) < 0 || !show_masked_surface()) goto fail;
     probe_gemdos(9, (uintptr_t)"CDIS mapped scene ready\r\n", 0, 0, 0);
+    /* A modal overlay must present while its owner holds the display lock.
+     * Releasing the lock also reclaims the temporary layer. */
+    probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1500);
+    if (probe_display_lock(session, 0, 0) < 0) goto fail;
     probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 3000);
     if (!launch_console(session, "normal")) goto fail;
     probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1500);

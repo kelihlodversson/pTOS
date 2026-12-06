@@ -40,6 +40,7 @@ obj/libaes/vdi_binding.o: lib/aes/vdi_binding.c lib/aes/vdi_binding.h include/li
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Ilib/vdi/include -Ilib/gemlib -Ilib/pt-libc/include -c $< -o $@
 obj/libaes/desktop.o obj/libaes/draw.o: lib/aes/vdi_binding.h include/libvdi_display.h
+obj/libaes/alerts.o obj/libaes/draw.o obj/libaes/fsel.o obj/libaes/menubar.o obj/libaes/popup.o: lib/aes/overlay.h
 obj/libaes/draw.o: lib/aes/draw.c aes/shared/gemslidegeom.h aes/shared/gemobjbounds.h aes/shared/gemsizegeom.h aes/shared/gemframegeom.h lib/aes/frames.h aes/shared/gemmovegeom.h aes/gemobjop.h lib/aes/style.h aes/shared/gemcicon.h include/vdi_colmap.h lib/aes/resource_context.h aes/shared/gemrender.h lib/aes/render_context.h include/libaes.h include/aesglobal.h include/vdi_service.h lib/aes/transport.h lib/aes/application.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
@@ -193,7 +194,7 @@ endif
 
 obj/libaes/GEM.TOS: lib/aes/app_context.h include/cuis_poll.h include/fpoll_abi.h include/process_exec.h include/wait_admission_test.h $(AUTOCONF_H)
 
-obj/libaes/DESKGEM.PRG: $(PTLIBC_CRT) tests/x32_desktop/cuis_client.c obj/x32/libptos-vdi.a obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h
+obj/libaes/DESKGEM.PRG: $(PTLIBC_CRT) tests/x32_desktop/cuis_client.c tests/x32_desktop/window_paint.h $(AUTOCONF_H) obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -o $@ $(filter-out $(LIBAES_BINDINGS),$(filter %.c %.o %.a,$^)) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 
@@ -367,7 +368,7 @@ obj/libaes/shell_arguments.o: lib/aes/shell_arguments.c lib/aes/shell_arguments.
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 obj/libaes/shell.o: lib/aes/shell_arguments.h
 
-obj/libaes/DESKACC.ACC: $(PTLIBC_CRT) tests/x32_desktop/accessory.c obj/x32/libptos-vdi.a obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h
+obj/libaes/DESKACC.ACC: $(PTLIBC_CRT) tests/x32_desktop/accessory.c tests/x32_desktop/window_paint.h $(AUTOCONF_H) obj/libaes/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so include/libaes.h include/aesglobal.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -o $@ $(filter-out $(LIBAES_BINDINGS),$(filter %.c %.o %.a,$^)) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 

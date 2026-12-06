@@ -41,9 +41,30 @@ int32_t aes_vdi_command(short handle, short opcode, short point_count, short int
     return vdi_call(&pb);
 }
 
-int32_t aes_vdi_surface_create(int16_t width, int16_t height, int *fd, VDI_SURFACE **surface)
+int32_t aes_vdi_copy_region(short parent, const short points[8], const short clip[4])
 {
-    CDIS_LAYOUT format = {CDIS_XRGB8888_LE, width, height, (uint32_t)width * 4};
+    MFDB screen = {0}, *form = &screen;
+    short device[45], sizes[12], enabled = 1, mode = 3;
+    short control[15] = {109, 4, 0, 1};
+    VDIPB pb = {control, &mode, points, 0, 0};
+    int32_t result;
+    short handle = aes_vdi_open_child(parent,device,sizes);
+    if (!handle) return ENSMEM;
+    result = aes_vdi_command(handle,129,2,1,clip,&enabled,0,0);
+    if (result == E_OK) {
+        control[6] = handle;
+        __builtin_memcpy(control+7,&form,sizeof(form));
+        __builtin_memcpy(control+7+sizeof(form)/sizeof(short),&form,sizeof(form));
+        result = vdi_call(&pb);
+    }
+    aes_vdi_command(handle,101,0,0,0,0,0,0);
+    return result;
+}
+
+int32_t aes_vdi_surface_create(int16_t width, int16_t height, int masked, int *fd, VDI_SURFACE **surface)
+{
+    CDIS_LAYOUT format = {masked ? CDIS_MASKED_RGB8888_LE : CDIS_XRGB8888_LE,
+                          width, height, (uint32_t)width * 4};
     int32_t result, backing;
     backing = cdis_call(CDIS_SURFACE_CREATE, &format, sizeof(format), 0);
     if (backing < 0) return backing;

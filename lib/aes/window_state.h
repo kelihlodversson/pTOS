@@ -29,7 +29,7 @@ typedef struct {
     struct gem_window entries[GEM_WINDOW_LIMIT];
     BOOL frame_notice_blocked, frame_display_blocked;
     ULONG frame_overlays, frame_dialogs;
-    unsigned int update_depth, redraw_scopes;
+    unsigned int update_depth, redraw_scopes, native_overlays;
     LONG redraw_tokens[GEM_UPDATE_LIMIT];
     BOOL control_display_blocked, control_pipe_blocked;
 } AES_WINDOW_STATE;

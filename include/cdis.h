@@ -9,6 +9,7 @@
 #define CDIS_SURFACE_CREATE 1
 #define CDIS_SURFACE_INFO   2
 #define CDIS_XRGB8888_LE    1            /* bytes B, G, R, ignored */
+#define CDIS_MASKED_RGB8888_LE 2         /* bytes B, G, R, coverage (0 or opaque) */
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>

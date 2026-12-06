@@ -25,7 +25,7 @@ void test_cdis(void)
     layout.stride = 16;
     CHECK(cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0) == EINVAL);
     layout.stride = 32;
-    layout.format++;
+    layout.format = CDIS_MASKED_RGB8888_LE + 1;
     CHECK(cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0) == EOPNOTSUPP);
     layout.format = CDIS_XRGB8888_LE;
     fd = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);

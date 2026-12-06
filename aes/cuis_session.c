@@ -68,6 +68,7 @@ typedef struct cuis_window {
 #if CONF_WITH_CDIS_SURFACES
     CDIS_IMAGE *image;
     ULONG image_revision;
+    ULONG overlay_tid;
 #endif
     ULONG references; /* Registry/list reference plus retained event waiters. */
     BOOL retired;
@@ -120,6 +121,9 @@ typedef struct cuis_client {
     BOOL retired;
     ULONG handle;
     CUIS_WINDOW *windows, *background;
+#if CONF_WITH_CDIS_SURFACES
+    CDIS_IMAGE *menu_image;
+#endif
     struct cuis_client *background_next;
     BOOL background_dirty;
     BOOL background_registered;
@@ -212,6 +216,9 @@ static UWORD last_aes_id; /* Never recycled: unread sender metadata must not ali
 static ULONG next_window_handle;
 /* Front to back, containing only visible windows from all sessions. */
 static CUIS_WINDOW *window_front;
+#if CONF_WITH_CDIS_SURFACES
+static CUIS_WINDOW *overlay_front;
+#endif
 static CUIS_WINDOW *focus_window;
 static ULONG window_total;
 static CUIS_WINDOW *pointer_hover, *pointer_capture;
@@ -242,6 +249,10 @@ static CUIS_WINDOW *window_at(LONG x, LONG y);
 static BOOL surface_focus_pending;
 static UWORD surface_height, surface_paint_height;
 static CUIS_CLIENT *surface_painter;
+#if CONF_WITH_CDIS_SURFACES
+static CDIS_IMAGE *surface_paint_image;
+static BOOL menu_damage;
+#endif
 static ULONG surface_paint_tid, surface_ticket;
 static struct {
     CUIS_CLIENT *client;
@@ -251,6 +262,10 @@ static struct {
 
 static void discard_surface_paint(void)
 {
+#if CONF_WITH_CDIS_SURFACES
+    cdis_image_release(surface_paint_image);
+    surface_paint_image = NULL;
+#endif
     surface_painter = NULL;
     surface_paint_height = 0;
     surface_paint_tid = 0;
@@ -331,6 +346,9 @@ static void surface_choose(CUIS_CLIENT *client)
         if (changed && !keyboard_owner) surface_owner->key_head = surface_owner->key_count = 0;
     }
     surface_owner = client;
+#if CONF_WITH_CDIS_SURFACES
+    if (changed) menu_damage = TRUE;
+#endif
     surface_height = client ? client->surface_height : 0;
     if (client) {
         client->surface_events = CUIS_SURFACE_DIRTY;
@@ -453,6 +471,28 @@ static void sample_layer(CUIS_WINDOW *window, const CDIS_LAYER *layer,
     }
 }
 
+static void damage_overlay(CUIS_WINDOW *window)
+{
+    SCREEN_MODE_DESC mode;
+    CDIS_LAYER layer = {window->image, window->x, window->y, window->width, window->height};
+    screen_get_current_mode_desc(&mode);
+    damage_layer(&layer,&mode,surface_owner ? surface_owner->surface_height : 0);
+}
+
+static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, LONG height)
+{
+    static ULONG presented_revision;
+    ULONG revision = cdis_image_revision(image);
+    CDIS_LAYER layer = {image,0,0,mode->width,height};
+    CDIS_RECT bounds = {0,0,mode->width,height};
+    if (!menu_damage && revision == presented_revision) return;
+    cuis_scanout_pointer(TRUE);
+    cdis_compose_rows(mode,(UBYTE *)physbase(),&layer,1,&bounds);
+    cuis_scanout_pointer(FALSE);
+    presented_revision = revision;
+    menu_damage = FALSE;
+}
+
 /* Called at outer user IRQ return or in the scheduler's idle path. All
  * references below are borrowed from the current, locked CUIS scene. */
 void cuis_compose_tick(void)
@@ -465,19 +505,21 @@ void cuis_compose_tick(void)
     ULONG count = 0, tick;
     BOOL sample;
     UQUAD flags = cuis_input_lock();
-    if (!cdis_console_ready() || console_owner || console_process.file.owned || display_owner ||
-        !background_front || !(root = background_front->background) || !root->image)
-        goto done;
+    if (!cdis_console_ready() || console_owner || console_process.file.owned) goto done;
+    root = background_front ? background_front->background : NULL;
+    if ((!root || !root->image) && !(surface_owner && surface_owner->menu_image)) goto done;
     tick = cuis_input_ticks();
     if (tick == last_tick) goto done;
     last_tick = tick;
     kaspace_sample_shared(128);
-    sample = pending_damage.top >= pending_damage.bottom;
-    if (sample && !scene_changed && tick - last_sample < 4) goto done;
     screen_get_current_mode_desc(&mode);
     if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR)
         goto done;
     menu = surface_owner ? surface_owner->surface_height : 0;
+    if (menu && surface_owner->menu_image) compose_menu_strip(surface_owner->menu_image,&mode,menu);
+    if (!root || !root->image || (display_owner && (!overlay_front || overlay_front->client != display_owner))) goto done;
+    sample = pending_damage.top >= pending_damage.bottom;
+    if (sample && !scene_changed && tick - last_sample < 4) goto done;
     /* Finish the current strip sequence before applying a new full-scene
      * invalidation. The layers below always describe the current scene. */
     if (sample && scene_changed) {
@@ -485,6 +527,11 @@ void cuis_compose_tick(void)
         scene_changed = FALSE;
     }
     if (sample) last_sample = tick;
+    for (window = overlay_front; window; window = window->znext) {
+        CDIS_LAYER *layer = &layers[count++];
+        *layer = (CDIS_LAYER){window->image, window->x, window->y, window->width, window->height};
+        if (sample) sample_layer(window, layer, &mode, menu);
+    }
     for (window = window_front; window; window = window->znext) {
         CDIS_LAYER *layer = &layers[count++];
         *layer = (CDIS_LAYER){window->image, window->x, window->y,
@@ -516,6 +563,20 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
     LONG result;
 
     if (fd > UINT32_MAX) return EINVAL;
+    if (handle == CUIS_REGION_MENU_BAR) {
+        flags = cuis_input_lock();
+        if (display_owner != client || surface_painter != client || !surface_paint_height ||
+            surface_paint_tid != kthread_tid(ksched_exit_thread(run))) result = EACCDN;
+        else {
+            result = cdis_image_acquire(fd,&image);
+            if (result == E_OK) {
+                cdis_image_release(surface_paint_image);
+                surface_paint_image = image;
+            }
+        }
+        cuis_input_unlock(flags);
+        return result;
+    }
     if (handle == CUIS_REGION_BACKGROUND) {
         if (!client->background_registered) return EACCDN;
         if (fd != CUIS_SURFACE_DETACH && !cdis_console_ready()) return ENSMEM;
@@ -528,6 +589,8 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
     } else {
         for (window = client->windows; window && window->handle != handle; window = window->next) ;
         if (!window) return EACCDN;
+        if (window->overlay_tid && (window->overlay_tid != kthread_tid(ksched_exit_thread(run)) ||
+            display_owner != client || (window->visible && fd == CUIS_SURFACE_DETACH))) return EACCDN;
     }
     if (fd != CUIS_SURFACE_DETACH) {
         result = cdis_image_acquire(fd, &image);
@@ -536,7 +599,8 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
     flags = cuis_input_lock();
     old = window->image;
     window->image = image;
-    scene_changed = TRUE;
+    if (!window->overlay_tid) scene_changed = TRUE;
+    else if (window->visible) damage_overlay(window);
     cuis_input_unlock(flags);
     cdis_image_release(old);
     return E_OK;
@@ -550,6 +614,7 @@ static void repaint_windows(BOOL exposed_console)
     UQUAD flags = cuis_input_lock();
 #if CONF_WITH_CDIS_SURFACES
     scene_changed = TRUE;
+    if (exposed_console) menu_damage = TRUE;
     retained = exposed_console && background_front && background_front->background &&
                background_front->background->image;
 #else
@@ -1126,9 +1191,11 @@ void cuis_mouse_packet(SBYTE *packet)
 
 static void unlink_visible(CUIS_WINDOW *window)
 {
-    CUIS_WINDOW **link;
-    for (link = &window_front; *link && *link != window;
-         link = &(*link)->znext) ;
+    CUIS_WINDOW **link = &window_front;
+#if CONF_WITH_CDIS_SURFACES
+    if (window->overlay_tid) link = &overlay_front;
+#endif
+    while (*link && *link != window) link = &(*link)->znext;
     if (*link) *link = window->znext;
     window->znext = NULL;
 }
@@ -1138,8 +1205,15 @@ static void hide_window(CUIS_WINDOW *window)
     UQUAD flags = cuis_input_lock();
     if (!window->visible) { cuis_input_unlock(flags); return; }
     unlink_visible(window);
-    cancel_background_controls();
     window->visible = FALSE;
+#if CONF_WITH_CDIS_SURFACES
+    if (window->overlay_tid) {
+        damage_overlay(window);
+        cuis_input_unlock(flags);
+        return;
+    }
+#endif
+    cancel_background_controls();
     cancel_controls(window);
     window->redraw = FALSE;
     window->notices = 0;
@@ -1368,7 +1442,15 @@ LONG cuis_surface_service(ULONG function, UQUAD handle, UQUAD argument, UQUAD de
                  surface_ticket != argument) result = EACCDN;
         else if (detail && surface_capture && surface_capture != client) result = EAGAIN;
         else {
-            if (detail) surface_register(client,surface_paint_height);
+            if (detail) {
+#if CONF_WITH_CDIS_SURFACES
+                cdis_image_release(client->menu_image);
+                client->menu_image = surface_paint_image;
+                surface_paint_image = NULL;
+                menu_damage = TRUE;
+#endif
+                surface_register(client,surface_paint_height);
+            }
             discard_surface_paint();
             result = E_OK;
         }
@@ -1530,6 +1612,30 @@ static void window_retire(CUIS_WINDOW *window)
     cuis_input_unlock(flags);
 }
 
+static void destroy_window(CUIS_CLIENT *client, CUIS_WINDOW **link)
+{
+    CUIS_WINDOW *window = *link;
+    if (window->pending_regions) kfree(window->pending_regions);
+    if (window->display_regions) kfree(window->display_regions);
+    hide_window(window);
+    *link = window->next;
+    client->window_count--;
+    window_total--;
+    window_retire(window);
+}
+
+#if CONF_WITH_CDIS_SURFACES
+static void discard_overlays(CUIS_CLIENT *client, ULONG tid)
+{
+    CUIS_WINDOW **link = &client->windows;
+    while (*link) {
+        ULONG owner = (*link)->overlay_tid;
+        if (owner && (!tid || owner == tid)) destroy_window(client,link);
+        else link = &(*link)->next;
+    }
+}
+#endif
+
 /* Opt-in callers have an explicit cleanup boundary for retained references
  * and tentative state. They restore IRQs before entering termination. */
 static BOOL cancelable_wait(BOOL (*ready)(void *), void *argument)
@@ -1561,6 +1667,9 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
         if (!acquire) {
             if (display_owner != client) { cuis_input_unlock(flags); return EACCDN; }
             if (!--display_depth) {
+#if CONF_WITH_CDIS_SURFACES
+                discard_overlays(client,0);
+#endif
                 discard_surface_activity(client);
                 end_keyboard(); clear_display_regions(client); display_owner = NULL; surface_focus();
             }
@@ -1769,6 +1878,10 @@ static void session_exit_client(CUIS_CLIENT *client)
         if (pointer_fallback == client) pointer_fallback = NULL;
         discard_surface_activity(client);
         client->surface_height = 0; surface_remove(client);
+#if CONF_WITH_CDIS_SURFACES
+        cdis_image_release(client->menu_image);
+        client->menu_image = NULL;
+#endif
         if (surface_capture == client) { surface_capture = NULL; pointer_suppressed = pointer_buttons != 0; }
         if (surface_owner == client) surface_fallback(client);
         if (mouse_owner == client) end_mouse();
@@ -1982,6 +2095,9 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->references = 1; client->retired = FALSE;
     client->explicit_client = mode == CUIS_SESSION_NEW;
     client->windows = client->background = NULL;
+#if CONF_WITH_CDIS_SURFACES
+    client->menu_image = NULL;
+#endif
     client->background_next = NULL; client->background_dirty = FALSE;
     client->background_registered = FALSE;
     client->window_count = 0;
@@ -2556,6 +2672,9 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         CUIS_WINDOW_FRAME frame = {0};
         KPROC_USER_COPY identifier = {0};
         LONG result = ENSMEM;
+#if CONF_WITH_CDIS_SURFACES
+        ULONG overlay_tid = 0;
+#endif
 
         if (display_owner && display_owner != client) return EAGAIN;
         if (!valid_geometry(a, b, c, d)) return EINVAL;
@@ -2563,13 +2682,24 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
             if (e > 0x100000000ULL - sizeof(frame) || (e & 3)) return EINVAL;
             result = kproc_copy_from_user_checked(&frame, e, sizeof(frame));
             if (result) return result;
-            if ((frame.flags & ~CUIS_WINDOW_ACTIVATE) || frame.identifier ||
+            if ((frame.flags & ~(CUIS_WINDOW_ACTIVATE | CUIS_WINDOW_OVERLAY)) || frame.identifier ||
                 frame.content_left > 32767 || frame.content_top > 32767 ||
                 frame.content_right > 32767 || frame.content_bottom > 32767 ||
                 frame.corner_width > 32767 || frame.corner_height > 32767 ||
                 c + frame.outset_right > 0x7fffffffULL || d + frame.outset_bottom > 0x7fffffffULL ||
                 (QUAD)a + (QUAD)c + frame.outset_right > 0x7fffffffLL ||
                 (QUAD)b + (QUAD)d + frame.outset_bottom > 0x7fffffffLL) return EINVAL;
+            if (frame.flags & CUIS_WINDOW_OVERLAY) {
+#if CONF_WITH_CDIS_SURFACES
+                if (frame.flags != CUIS_WINDOW_OVERLAY || frame.outset_right || frame.outset_bottom ||
+                    frame.content_left || frame.content_top || frame.content_right || frame.content_bottom ||
+                    frame.corner_width || frame.corner_height) return EINVAL;
+                overlay_tid = kthread_tid(ksched_exit_thread(run));
+                if (!overlay_tid) return EACCDN;
+#else
+                return EINVFN;
+#endif
+            }
             result = kproc_user_copy_begin(&identifier, e + offsetof(CUIS_WINDOW_FRAME, identifier),
                                            sizeof(frame.identifier), TRUE);
             if (result) return result;
@@ -2578,6 +2708,11 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         result = ENSMEM;
         if (!client || ksched_cancellation_pending()) { result = EACCDN; goto create_done; }
         if (display_owner && display_owner != client) { result = EAGAIN; goto create_done; }
+#if CONF_WITH_CDIS_SURFACES
+        if ((frame.flags & CUIS_WINDOW_OVERLAY) && display_owner != client) {
+            result = EACCDN; goto create_done;
+        }
+#endif
         if (window_total >= CUIS_WINDOW_LIMIT || client->window_count >= CUIS_WINDOWS_PER_SESSION ||
             next_window_handle > 0x7fffffffUL) goto create_done;
         window = kalloc(sizeof(*window));
@@ -2591,6 +2726,7 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
 #if CONF_WITH_CDIS_SURFACES
         window->image = NULL;
         window->image_revision = 0;
+        window->overlay_tid = overlay_tid;
 #endif
         window->references = 1; window->retired = FALSE;
         window->client = client;
@@ -2635,15 +2771,34 @@ create_done:
 #endif
     if (function == CUIS_FOCUS_QUERY) return focus_window == window ? 1 : 0;
     if (display_owner && display_owner != client) return EAGAIN;
+#if CONF_WITH_CDIS_SURFACES
+    if (window->overlay_tid) {
+        if (window->overlay_tid != kthread_tid(ksched_exit_thread(run))) return EACCDN;
+        if (function == CUIS_WINDOW_SHOW) {
+            CUIS_WINDOW *base;
+            if (display_owner != client || !window->image || !background_front ||
+                !background_front->background || !background_front->background->image) return EACCDN;
+            /* Closing an overlay must reveal retained pixels. A mapped
+             * overlay cannot replace any part of a scanout-only window. */
+            for (base = window_front; base; base = base->znext)
+                if (!base->image && window->x < base->x+base->width+base->outset_right &&
+                    window->y < base->y+base->height+base->outset_bottom &&
+                    base->x < window->x+window->width && base->y < window->y+window->height) return EACCDN;
+            if (window->visible) return E_OK;
+            flags = cuis_input_lock();
+            window->znext = overlay_front;
+            overlay_front = window;
+            window->visible = TRUE;
+            damage_overlay(window);
+            cuis_input_unlock(flags);
+            return E_OK;
+        }
+        if (function != CUIS_WINDOW_HIDE && function != CUIS_WINDOW_DESTROY) return EINVFN;
+    }
+#endif
     switch (function) {
     case CUIS_WINDOW_DESTROY:
-        if (window->pending_regions) kfree(window->pending_regions);
-        if (window->display_regions) kfree(window->display_regions);
-        hide_window(window);
-        *link = window->next;
-        client->window_count--;
-        window_total--;
-        window_retire(window);
+        destroy_window(client,link);
         break;
     case CUIS_WINDOW_CONFIGURE:
         if (!valid_geometry(b, c, d, e) ||
@@ -3336,6 +3491,9 @@ void cuis_thread_exit(ULONG tid)
     if (!tid) return;
     retire_process_receipts_for_thread(tid);
     flags = cuis_input_lock();
+#if CONF_WITH_CDIS_SURFACES
+    for (client = clients; client; client = client->next) discard_overlays(client,tid);
+#endif
     if (surface_paint_tid == tid) discard_surface_paint();
     if (surface_work.tid == tid) {
         settle_surface_work(FALSE);

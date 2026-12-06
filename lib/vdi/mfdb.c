@@ -27,11 +27,16 @@ static void store_word(unsigned char *address, uint16_t value)
     __builtin_memcpy(address, &value, sizeof(value));
 }
 
+static int packed(const struct vdi_bitmap *form)
+{
+    return form->format == VDI_PACKED_LE || form->format == VDI_PACKED_MASKED_LE;
+}
+
 static uint32_t pixel(const struct vdi_bitmap *form, int x, int y)
 {
     int plane;
     uint32_t value = 0;
-    if (form->format == VDI_PACKED_LE) {
+    if (packed(form)) {
         int bytes = form->planes / 8;
         const unsigned char *p = form->data + y * form->stride + x * bytes;
         for (plane = 0; plane < bytes; plane++)
@@ -47,7 +52,7 @@ static uint32_t pixel(const struct vdi_bitmap *form, int x, int y)
 static void put_pixel(const struct vdi_bitmap *form, int x, int y, uint32_t value)
 {
     int plane;
-    if (form->format == VDI_PACKED_LE) {
+    if (packed(form)) {
         int bytes = form->planes / 8;
         unsigned char *p = form->data + y * form->stride + x * bytes;
         for (plane = 0; plane < bytes; plane++)
@@ -66,6 +71,7 @@ void vdi_bitmap_copy(const struct vdi_bitmap *src, const struct vdi_bitmap *dst,
                      const struct vdi_blit *b)
 {
     int x, y;
+    int coverage = dst->format == VDI_PACKED_MASKED_LE;
     uint32_t mask = dst->planes == 32 ? UINT32_MAX : (1UL << dst->planes) - 1;
     for (y = 0; y < b->height; y++) {
         for (x = 0; x < b->width; x++) {
@@ -86,6 +92,14 @@ void vdi_bitmap_copy(const struct vdi_bitmap *src, const struct vdi_bitmap *dst,
                 if (b->mode == 3)
                     value = pixel(dst, b->dx + x, b->dy + y) ^ mask;
             }
+            if (coverage) {
+                if (b->transparent && b->mode == 3) {
+                    value ^= 0xff000000U;
+                    if (!(value >> 24)) continue;
+                } else if (b->transparent || b->mode != 3 || src->format != VDI_PACKED_MASKED_LE) {
+                    value |= 0xff000000U;
+                }
+            }
             put_pixel(dst, b->dx + x, b->dy + y, value & mask);
         }
     }
@@ -95,7 +109,7 @@ void vdi_bitmap_transform(const struct vdi_bitmap *src, const struct vdi_bitmap 
 {
     int x, y, plane;
     unsigned long width = src->format == VDI_PLANAR_STANDARD ? src->stride : dst->stride;
-    if (src->format == VDI_PACKED_LE || dst->format == VDI_PACKED_LE) {
+    if (packed(src) || packed(dst)) {
         for (y = 0; y < src->height; y++)
             for (x = 0; (unsigned long)x < width * 8; x++)
                 put_pixel(dst, x, y, pixel(src, x, y));

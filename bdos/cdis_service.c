@@ -28,7 +28,7 @@ static LONG create_surface(ULONG buffer, ULONG bytes)
     if (bytes != sizeof(layout)) return ERANGE;
     rc = kproc_copy_from_user_checked(&layout, buffer, sizeof(layout));
     if (rc < 0) return rc;
-    if (layout.format != CDIS_XRGB8888_LE) return EOPNOTSUPP;
+    if (layout.format != CDIS_XRGB8888_LE && layout.format != CDIS_MASKED_RGB8888_LE) return EOPNOTSUPP;
     if (!layout.width || !layout.height || layout.width > INT32_MAX / 4 ||
         layout.stride < layout.width * 4 || (layout.stride & 3) ||
         layout.height > INT32_MAX / layout.stride)
@@ -75,6 +75,31 @@ void cdis_image_release(CDIS_IMAGE *image)
 ULONG cdis_image_revision(CDIS_IMAGE *image)
 {
     return ram_xfs_content_revision(&image->file);
+}
+
+/* Return the first run with a common coverage value. Sample a bounded
+ * number of pixels while IRQs are masked, using the existing RAMFS read. */
+ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG count, BOOL *opaque)
+{
+    const CDIS_LAYOUT *layout = &image->surface.layout;
+    UBYTE pixels[64 * 4];
+    ULONG i, offset;
+    *opaque = TRUE;
+    if (layout->format == CDIS_XRGB8888_LE) return count;
+    if (x >= layout->width || y >= layout->height) {
+        *opaque = FALSE;
+        return count;
+    }
+    if (count > layout->width - x) count = layout->width - x;
+    if (count > sizeof(pixels)/4) count = sizeof(pixels)/4;
+    offset = y * layout->stride + x * 4;
+    if (xfs_read_at(&image->file,offset,pixels,count*4) != (LONG)(count*4)) {
+        *opaque = FALSE;
+        return count;
+    }
+    *opaque = pixels[3] != 0;
+    for (i = 1; i < count && (pixels[i*4+3] != 0) == *opaque; i++) ;
+    return i;
 }
 
 /* Kernel-only scanout. Fixed RAMFS reads never allocate or fault. Pixels

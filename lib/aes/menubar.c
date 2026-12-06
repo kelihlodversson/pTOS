@@ -13,6 +13,7 @@
 #include "gemobjbounds.h"
 #include "gemobjtree.h"
 #include "vdi_service.h"
+#include "overlay.h"
 #include "string.h"
 
 static const WORD workin[11] = { 1,1,1,1,1,1,1,0,1,1,2 };
@@ -31,6 +32,18 @@ static BOOL paint(AESGLOBAL *global, WORD handle)
 {
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
     WORD points[4] = { 0,0,0,0 };
+    if (retained->surface) {
+        LONG token = aes_paint_begin(global,retained->surface,0,0);
+        OBJECT line = {-1,-1,-1,G_BOX,0,0,{0},0,0,0,1};
+        BOOL ok;
+        if (token < 0) return FALSE;
+        line.ob_spec.index = 0x71;
+        line.ob_y = retained->height-1;
+        line.ob_width = retained->metrics.width;
+        ok = mt_objc_draw(retained->tree,1,2,0,0,line.ob_width,retained->height,global) &&
+             mt_objc_draw(&line,0,0,0,line.ob_y,line.ob_width,1,global);
+        return aes_paint_end(global,token) && ok;
+    }
     points[1] = points[3] = retained->height-1; points[2] = retained->metrics.width-1;
     if (!mt_objc_draw(retained->tree,1,2,0,0,retained->metrics.width,retained->height,global)) return FALSE;
     if (aes_graphics_call(VDI_SERVICE_COLOR,handle,1,0,0) < 0) return FALSE;
@@ -77,9 +90,16 @@ static BOOL change(WORD object, BOOL selected, AESGLOBAL *global, const GRECT *c
 {
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
     UWORD state = retained->tree[object].ob_state;
+    LONG token = 0;
+    BOOL ok;
     if (selected) state |= SELECTED; else state &= ~SELECTED;
-    return mt_objc_change(retained->tree,object,0,clip ? clip->g_x : 0,clip ? clip->g_y : 0,
-                          clip ? clip->g_w : retained->metrics.width,clip ? clip->g_h : retained->height,state,1,global);
+    if (!clip && retained->surface) {
+        token = aes_paint_begin(global,retained->surface,0,0);
+        if (token < 0) return FALSE;
+    }
+    ok = mt_objc_change(retained->tree,object,0,clip ? clip->g_x : 0,clip ? clip->g_y : 0,
+                        clip ? clip->g_w : retained->metrics.width,clip ? clip->g_h : retained->height,state,1,global);
+    return (!token || aes_paint_end(global,token)) && ok;
 }
 static WORD title_at(WORD x, WORD y, AESGLOBAL *global)
 {
@@ -143,6 +163,7 @@ void aes_menu_reset(AESGLOBAL *global)
 {
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
     if (retained->entries) (void)aes_resource_discard(retained->entries);
+    if (retained->surface) aes_vdi_surface_unmap(retained->surface);
     memset(retained,0,sizeof(*retained));
 }
 
@@ -154,8 +175,9 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
     LONG count, bytes, ticket = 0;
     WORD original_width = 0, i;
     UBYTE *seen;
-    VDI_SERVICE_WORKSTATION ws;
+    VDI_SERVICE_WORKSTATION ws = {0};
     GRECT rect;
+    int fd = -1;
     void *buffer = NULL;
     BOOL locked = FALSE, opened = FALSE, staged = FALSE, installed = FALSE, ok = FALSE;
     if (session < 0 || (show != 0 && show != 1)) return 0;
@@ -201,18 +223,26 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
         tree[1].ob_width = original_width; goto done;
     }
     rect.g_x = rect.g_y = 0; rect.g_w = next.metrics.width; rect.g_h = next.height;
-    buffer = snapshot_allocate(&rect,global);
-    if (!buffer) { tree[1].ob_width = original_width; goto done; }
+    if (aes_app_context(global)->graphics.surface_handle) {
+        if (aes_vdi_surface_create(rect.g_w,rect.g_h,FALSE,&fd,&next.surface) != E_OK) goto rollback_width;
+    } else {
+        buffer = snapshot_allocate(&rect,global);
+        if (!buffer) goto rollback_width;
+    }
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) { tree[1].ob_width = original_width; goto done; }
     locked = TRUE;
-    if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)workin,(uintptr_t)&ws,0,0) != E_OK) goto rollback_width;
-    opened = TRUE;
-    if (aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,(uintptr_t)buffer,0) != E_OK) goto rollback_width;
+    if (!next.surface) {
+        if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)workin,(uintptr_t)&ws,0,0) != E_OK) goto rollback_width;
+        opened = TRUE;
+        if (aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,(uintptr_t)buffer,0) != E_OK) goto rollback_width;
+    }
     ticket = cuis_call6(CUIS_SURFACE_BEGIN,session,next.height,0,0,0,0);
     if (ticket <= 0) goto rollback_width;
-    staged = TRUE; *retained = next; retained->busy = TRUE;
+    staged = TRUE;
+    if (next.surface && cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_MENU_BAR,fd,0,0,0,0) != E_OK) goto rollback_width;
+    *retained = next; retained->busy = TRUE;
     ok = paint(global,ws.handle);
-    if (ok) {
+    if (ok && opened) {
         if (aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) ok = FALSE;
         else opened = FALSE;
     }
@@ -221,7 +251,7 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
         else { staged = FALSE; installed = TRUE; retained->busy = FALSE; }
     }
     if (!ok) {
-        (void)restore_snapshot(&ws,&opened,&rect,buffer);
+        if (buffer) (void)restore_snapshot(&ws,&opened,&rect,buffer);
         (void)cuis_call6(CUIS_SURFACE_END,session,ticket,0,0,0,0);
         staged = FALSE; *retained = old;
         tree[1].ob_width = original_width;
@@ -236,9 +266,13 @@ done:
     if (buffer) (void)aes_resource_discard(buffer);
     if (installed && retained->entries == next.entries) {
         if (old.entries) (void)aes_resource_discard(old.entries);
+        if (old.surface) aes_vdi_surface_unmap(old.surface);
         next.entries = NULL;
+        next.surface = NULL;
     }
     if (next.entries) (void)aes_resource_discard(next.entries);
+    if (next.surface) aes_vdi_surface_unmap(next.surface);
+    if (fd >= 0) aes_vdi_surface_close(fd);
     return ok;
 }
 
@@ -316,6 +350,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     BOOL locked = FALSE, grabbed = FALSE, opened = FALSE, copied = FALSE, overlay = FALSE;
     BOOL claimed = FALSE, ok = TRUE, pressed;
     GRECT rect;
+    AES_OVERLAY layer = {0};
     void *buffer = NULL;
     DESK_MENU desk = { 0 };
     OBJECT *original;
@@ -340,8 +375,10 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     if (flags < 0) { ok = FALSE; goto done; }
     claimed = (flags & (CUIS_SURFACE_DIRTY|CUIS_SURFACE_POINTER)) != 0;
     if (!claimed) goto done;
-    if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)workin,(uintptr_t)&ws,0,0) != E_OK) { ok = FALSE; goto done; }
-    opened = TRUE;
+    if (!retained->surface) {
+        if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)workin,(uintptr_t)&ws,0,0) != E_OK) { ok = FALSE; goto done; }
+        opened = TRUE;
+    } else ws.handle = 0;
     if ((flags & CUIS_SURFACE_DIRTY) && !paint(global,ws.handle)) { ok = FALSE; goto done; }
     if (!(flags & CUIS_SURFACE_POINTER)) goto done;
     if (!desk_menu(session,&desk,global)) { ok = FALSE; goto done; }
@@ -353,6 +390,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     grabbed = TRUE; pressed = (buttons & 1) != 0;
     for (;;) {
         if (pair != NIL && pair != current) {
+            if (!aes_overlay_close(global,&layer)) { ok = FALSE; break; }
             if (copied && aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,(uintptr_t)buffer,1) != E_OK) { ok = FALSE; break; }
             copied = FALSE;
             if (buffer) { (void)aes_resource_discard(buffer); buffer = NULL; }
@@ -360,10 +398,22 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
             if (current != NIL && !change(retained->entries[current].title,FALSE,global,NULL)) { ok = FALSE; break; }
             current = pair;
             if (!change(retained->entries[current].title,TRUE,global,NULL) || !snapshot_rect(retained->entries[current].menu,&rect,global)) { ok = FALSE; break; }
-            buffer = snapshot_allocate(&rect,global);
-            if (!buffer || aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,(uintptr_t)buffer,0) != E_OK) { ok = FALSE; break; }
-            copied = TRUE;
-            if (!mt_objc_draw(retained->tree,retained->entries[current].menu,1,rect.g_x,rect.g_y,rect.g_w,rect.g_h,global)) { ok = FALSE; break; }
+            if (retained->surface && aes_overlay_open(global,&rect,&layer)) {
+                if (!mt_objc_draw(retained->tree,retained->entries[current].menu,1,rect.g_x,rect.g_y,rect.g_w,rect.g_h,global) ||
+                    !aes_overlay_show(&layer)) {
+                    if (!aes_overlay_close(global,&layer)) { ok = FALSE; break; }
+                }
+            }
+            if (!layer.token) {
+                if (!opened) {
+                    if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)workin,(uintptr_t)&ws,0,0) != E_OK) { ok = FALSE; break; }
+                    opened = TRUE;
+                }
+                buffer = snapshot_allocate(&rect,global);
+                if (!buffer || aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,(uintptr_t)buffer,0) != E_OK) { ok = FALSE; break; }
+                copied = TRUE;
+                if (!mt_objc_draw(retained->tree,retained->entries[current].menu,1,rect.g_x,rect.g_y,rect.g_w,rect.g_h,global)) { ok = FALSE; break; }
+            }
         }
         candidate = aes_object_find(retained->tree,retained->entries[current].menu,1,mx,my);
         if (candidate == retained->entries[current].menu || candidate < 0 ||
@@ -405,6 +455,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     }
 done:
     if (active != NIL) retained->tree[active].ob_state &= ~SELECTED;
+    if (!aes_overlay_close(global,&layer)) ok = FALSE;
     if (copied && aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&rect,(uintptr_t)buffer,1) != E_OK) ok = FALSE;
     if (current != NIL && (!retained->pending || !ok || retained->message[0] == AC_OPEN) && !change(retained->entries[current].title,FALSE,global,NULL)) ok = FALSE;
     if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) ok = FALSE;

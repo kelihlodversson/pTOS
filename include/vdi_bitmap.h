@@ -3,7 +3,7 @@
 #define PTOS_VDI_BITMAP_H
 #include <stdint.h>
 
-enum vdi_bitmap_format { VDI_PLANAR_DEVICE, VDI_PLANAR_STANDARD, VDI_PACKED_LE };
+enum vdi_bitmap_format { VDI_PLANAR_DEVICE, VDI_PLANAR_STANDARD, VDI_PACKED_LE, VDI_PACKED_MASKED_LE };
 
 struct vdi_bitmap {
     unsigned char *data;

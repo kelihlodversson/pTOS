@@ -28,6 +28,7 @@
 #define CUIS_DISPLAY_LOCK 35UL
 #define CUIS_REGION_INFO 36UL
 #define CUIS_REGION_BACKGROUND 0x80000000UL
+#define CUIS_REGION_MENU_BAR   0x80000001UL /* Bind backing during a menu surface transaction. */
 /* REGION_INFO copies an indexed own-window or background clip rectangle. */
 typedef struct {
     LONG x, y, width, height;
@@ -172,6 +173,7 @@ typedef char CUIS_NOTICE_STATE_LAYOUT[sizeof(CUIS_NOTICE_STATE) == 16 ? 1 : -1];
 /* Optional fifth argument to WINDOW_CREATE. The kernel publishes a hidden
  * window only after copying out its public identifier to this record. */
 #define CUIS_WINDOW_ACTIVATE 1U
+#define CUIS_WINDOW_OVERLAY 2U /* Composited above windows; never receives focus or input. */
 typedef struct {
     UWORD outset_right, outset_bottom;
     UWORD content_left, content_top, content_right, content_bottom;

@@ -1,4 +1,4 @@
-/* Opaque packed surface compositor. SPDX-License-Identifier: GPL-2.0-or-later */
+/* Packed surface compositor. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "emutos.h"
 #include "cdis_compose.h"
 
@@ -32,10 +32,15 @@ void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
                     continue;
                 }
                 if (end > layer->x + layer->width) end = layer->x + layer->width;
-                if (layer->image)
-                    cdis_image_span(layer->image, (ULONG)x - (ULONG)layer->x,
-                                    (ULONG)y - (ULONG)layer->y, end - x,
-                                    row + (ULONG)x * unit, mode->pixel_format);
+                if (layer->image) {
+                    ULONG lx = (ULONG)x - (ULONG)layer->x;
+                    ULONG ly = (ULONG)y - (ULONG)layer->y;
+                    BOOL opaque;
+                    ULONG span = cdis_image_coverage(layer->image,lx,ly,end-x,&opaque);
+                    end = x + span;
+                    if (!opaque) continue;
+                    cdis_image_span(layer->image,lx,ly,span,row+(ULONG)x*unit,mode->pixel_format);
+                }
                 break;
             }
             x = end;

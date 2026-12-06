@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
             command += ["-DLIBAES_CONTEXTS"]
         if any(str(arg).startswith("lib/aes/") and str(arg).endswith(".c") for arg in command):
             command += ["-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", str(bindings)]
-        if "lib/aes/desktop.c" in command or "lib/aes/graphics.c" in command:
+        if any(source in command for source in ("lib/aes/desktop.c", "lib/aes/graphics.c", "lib/aes/fsel.c")):
             if "lib/aes/draw.c" in command:
                 command += ["-DTEST_WITH_AES_DRAW"]
             command += ["tests/cuis/legacy_vdi_binding.c"]
