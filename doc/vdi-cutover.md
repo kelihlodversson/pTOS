@@ -27,7 +27,10 @@ generic exception delivery. The m68k kernel no longer links VDI
 workstation, primitive, blitter, mouse or timer code. The BIOS timer
 and vector input delivery still use their original interfaces. ARM no
 longer links a kernel VDI dispatcher, workstation or renderer. VirtIO GPU
-scanout and the console configuration do not depend on VDI.
+scanout and the console configuration do not depend on VDI. The regular
+x32 console and CDIS desktop profiles also omit these objects. The
+explicit legacy x32 VDI test configuration still builds class 0x100 and
+its renderer while the typed client and callback tests are migrated.
 
 ## Rendering inventory
 
@@ -58,13 +61,14 @@ GEM MFDB icons and images remains part of the cutover.
   `layout.c` and `objc_sysvar` query the native display and bitmap-font
   metrics directly from libvdi. `draw.c` uses ordinary libvdi on mapped
   desktops and window redraws, including frame painting and callbacks.
-  `alerts.c`, `fsel.c`, `popup.c` and `menubar.c` use temporary CDIS layers
+  `forms.c`, `alerts.c`, `fsel.c`, `popup.c` and `menubar.c` use temporary CDIS layers
   where the underlying pixels are retained. The menu strip follows CUIS
   menu ownership, with its backing published in the existing menu
-  transaction. Legacy clients, mixed scenes and standalone dialog and
-  tracking operations can still enter the scanout adapter in
-  `arch/x32/transport.c`. CUIS visibility and CDIS mapping ownership
-  remain independent.
+  transaction. Native tracking uses a bounded inversion mask which CDIS
+  applies to the visible retained scene. EmuDesk's drag outlines use the
+  same scope. A CDIS build uses the CUIS pointer and the scanout cursor
+  sprite without depending on the legacy mouse workstation. The temporary
+  scanout adapter is compiled only in the explicit legacy profile.
 - The registered desktop background is painted into its own CDIS surface
   before publication. The shared AES painter uses the registered tree and
   root ancestry to route individual background redraws. CDIS keeps the
@@ -76,7 +80,8 @@ GEM MFDB icons and images remains part of the cutover.
 - EmuDesk takes a native virtual workstation on CDIS builds. Direct
   drawing, bitmap copies, text and clipping go through libvdi. The
   ordinary AES visible-rectangle protocol selects the background or an
-  individual window for that workstation.
+  individual window for that workstation. The CI desktop build inspects
+  the kernel symbols for legacy dispatch, raster and workstation objects.
 - ParaTOS uses the same native libvdi adapter on x32 and ARM. The guest
   marshaller translates big-endian arrays and MFDB data, and the adapter
   encodes the resulting native MFDB pointers at GEM control word seven.
@@ -146,7 +151,7 @@ curve table. Rounded boxes and filled rounded boxes use the same five
 fixed-point corner samples as the legacy VDI. Polymarker uses the
 original six GEM shapes. Wide polylines support square and round ends
 with the shared circle and perpendicular offset geometry. Arrowheads
-remain pending.
+reuse the legacy endpoint geometry under the same clipping rules.
 
 System bitmap text now uses the shared ST 6×6, 8×8 and 8×16 glyph data
 and the existing fixed-point scaling rules. Native workstations provide

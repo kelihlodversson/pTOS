@@ -9,15 +9,6 @@
 #include "../../include/mman.h"
 #include <mint/osbind.h>
 
-/* Keep the 16-colour Atari Line-A mapping independent of the VDI
- * workstation's 256-colour pen-to-register mapping. */
-unsigned int vdi_palette_index(unsigned int pen)
-{
-    if (pen == 1) return 255;
-    if (pen == 255) return 15;
-    return pen < 16 ? (unsigned int)vdi_pen_order[pen] : pen;
-}
-
 static uint32_t default_pixel(unsigned int index)
 {
     uint32_t rgb = default_prgb_palette[index];
@@ -79,7 +70,8 @@ int vdi_target_map(VDI_SURFACE *target, int fd, int16_t x, int16_t y,
     if (backing < 0) return backing;
     err = cdis_call(CDIS_SURFACE_INFO, &surface, sizeof(surface), backing);
     if (err == 0) {
-        if ((surface.layout.format != CDIS_XRGB8888_LE && surface.layout.format != CDIS_MASKED_RGB8888_LE) ||
+        if ((surface.layout.format != CDIS_XRGB8888_LE && surface.layout.format != CDIS_MASKED_RGB8888_LE &&
+             surface.layout.format != CDIS_INVERT_MASK_LE) ||
             surface.layout.width > INT16_MAX || surface.layout.height > INT16_MAX ||
             surface.layout.stride > max_stride) {
             err = EINVAL;
@@ -173,7 +165,7 @@ short vdi_raster_pixel(const struct screen *w, int x, int y)
     uint32_t colour;
     int pen, found = 256;
     int index = 256;
-    if (!p || (w->target.format == CDIS_MASKED_RGB8888_LE && !p[3])) return -1;
+    if (!p || (w->target.format != CDIS_XRGB8888_LE && !p[3])) return -1;
     colour = (uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0];
     for (pen = 0; pen < 256; pen++) {
         if (vdi_raster_pen(w, pen) == colour && vdi_palette_index(pen) < (unsigned int)index) {
@@ -185,16 +177,21 @@ short vdi_raster_pixel(const struct screen *w, int x, int y)
 }
 
 static void plot(unsigned char *dst, int mode, uint32_t colour, uint32_t background,
-                 int bit, int masked)
+                 int bit, uint32_t format)
 {
+    int masked = format == CDIS_MASKED_RGB8888_LE;
     if (mode == 3) {
+        if (format == CDIS_INVERT_MASK_LE) {
+            if (bit) dst[3] ^= 0xff;
+            return;
+        }
         if (bit && (!masked || dst[3])) { dst[0] ^= 255; dst[1] ^= 255; dst[2] ^= 255; }
         return;
     }
     if (mode == 4 ? bit : (!bit && mode == 2)) return;
     if (!bit && mode == 1) colour = background;
     dst[0] = colour; dst[1] = colour >> 8; dst[2] = colour >> 16;
-    if (masked) dst[3] = 0xff;
+    if (masked || format == CDIS_INVERT_MASK_LE) dst[3] = 0xff;
 }
 
 void vdi_raster_plot(struct screen *w, int x, int y, uint32_t colour, int bit)
@@ -203,7 +200,7 @@ void vdi_raster_plot(struct screen *w, int x, int y, uint32_t colour, int bit)
     uint32_t background = 0;
     if (!dst) return;
     if (w->mode == 1 && !bit) background = vdi_raster_pen(w, 0);
-    plot(dst, w->mode, colour, background, bit, w->target.format == CDIS_MASKED_RGB8888_LE);
+    plot(dst, w->mode, colour, background, bit,w->target.format);
 }
 
 void vdi_raster_rect(struct screen *w, const short *p, short pen,
@@ -211,7 +208,6 @@ void vdi_raster_rect(struct screen *w, const short *p, short pen,
 {
     const VDI_SURFACE *target = &w->target;
     uint32_t colour = vdi_raster_pen(w, pen), background = vdi_raster_pen(w, 0);
-    int masked = target->format == CDIS_MASKED_RGB8888_LE;
     int x, y, left = p[0], top = p[1], right = p[2], bottom = p[3];
     if (!target->pixels) return;
     if (left > right) { left = p[2]; right = p[0]; }
@@ -230,7 +226,7 @@ void vdi_raster_rect(struct screen *w, const short *p, short pen,
                              (left - target->x) * 4;
         uint16_t bits = pattern ? pattern[y & mask] : 0xffff;
         for (x = left; x <= right; x++, dst += 4)
-            plot(dst, w->mode, colour, background, bits & (0x8000U >> (x & 15)), masked);
+            plot(dst, w->mode, colour, background, bits & (0x8000U >> (x & 15)),target->format);
     }
 }
 

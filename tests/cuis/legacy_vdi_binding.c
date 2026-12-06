@@ -4,9 +4,9 @@
 #include "gemerror.h"
 #include "overlay.h"
 
-int32_t aes_vdi_surface_create(int16_t width, int16_t height, int masked, int *fd, VDI_SURFACE **surface)
+int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format, int *fd, VDI_SURFACE **surface)
 {
-    (void)width; (void)height; (void)masked; (void)fd; (void)surface;
+    (void)width; (void)height; (void)format; (void)fd; (void)surface;
     return EINVFN;
 }
 void aes_vdi_surface_close(int fd) { (void)fd; __builtin_trap(); }
@@ -34,6 +34,7 @@ int32_t aes_vdi_copy_region(short handle, const short points[8], const short cli
     __builtin_trap();
 }
 void vdi_context_release(VDI_RENDER_CONTEXT *context) { if (context) __builtin_trap(); }
+void vdi_context_reset(VDI_RENDER_CONTEXT *context) { if (context) __builtin_trap(); }
 void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
 {
     if (context || surface) __builtin_trap();

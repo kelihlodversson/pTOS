@@ -55,16 +55,20 @@ assert all(name not in config.syms for name in
 config.syms["CONF_EXTERNAL_DESK"].set_value(0)
 config.syms["CONF_EXTERNAL_DESK"].set_value(2)
 config.syms["CONF_WITH_X32_VDI"].set_value(0)
+assert config.syms["CONF_EXTERNAL_DESK"].str_value == "y"
+config.syms["CONF_WITH_CDIS_SURFACES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 config.syms["CONF_WITH_X32_VDI"].set_value(2)
+assert config.syms["CONF_EXTERNAL_DESK"].str_value == "y"
 config.syms["CONF_WITH_LIBAES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 assert config.syms["CONF_WITH_READ_INF"].str_value == "n"
 
 config = kconfiglib.Kconfig(warn_to_stderr=False)
 config.load_config("configs/pc-x86_64-desktop_defconfig")
-for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_X32_VDI"):
+for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_CDIS_SURFACES"):
     assert config.syms[name].str_value == "y", name
+assert config.syms["CONF_WITH_X32_VDI"].str_value == "n"
 assert config.syms["CONF_WITH_X86_64_MEMTEST"].str_value == "n"
 
 # Headless address-space presets expose the same native process profile.
@@ -148,6 +152,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     session_config = work / "sessions.config"
     hosted = kconfiglib.Kconfig(warn_to_stderr=False)
     hosted.load_config("configs/pc-x86_64-desktop-tests_defconfig")
+    hosted.syms["CONF_WITH_X32_VDI"].set_value(2)
     hosted.syms["CONF_WITH_X86_64_MEMTEST"].set_value(2)
     hosted_cuis = work / "hosted-cuis"
     hosted_cuis.mkdir()
@@ -166,7 +171,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                     "-Iaes", "-Iaes/shared", "tests/cuis/session.c", "aes/cuis_region.c",
                     "aes/shared/gemframegeom.c", "bios/screen_mode.c"]
         if surfaces:
-            command.append("bdos/cdis_compose.c")
+            command += ["bdos/cdis_compose.c", "bios/cdis_cursor.c"]
         command += ["-Wl,--gc-sections", "-o", str(work / "sessions")]
         compile_native(command)
         subprocess.run([str(work / "sessions")], check=True)

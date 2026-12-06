@@ -74,7 +74,7 @@ def run(work):
                     raise RuntimeError(serial.read_text(errors="replace") if serial.exists() else "QEMU exited")
                 time.sleep(0.05)
             desktop = ("123456", "b07030", "b07030", "2080e0", "2080e0")
-            overlay = (desktop[0], "60e080", *desktop[2:])
+            overlay = (desktop[0], "60e080", "4f8fcf", *desktop[3:])
             for expected in (overlay, desktop, ("ff0000",) * 5, desktop, ("00ff00",) * 5,
                              desktop[:-1] + ("e01090",)):
                 while sample(qemu, work / "scanout.ppm") != expected:
@@ -86,7 +86,7 @@ def run(work):
             qemu.terminate()
             qemu.wait()
     assert b"AES CDIS nested window redraws: PASS" in serial.read_bytes()
-    print("CDIS scanout, mapped AES windows, masked overlays and console leases: PASS")
+    print("CDIS scanout, mapped AES windows, masked and inverted overlays, console leases: PASS")
 
 
 if __name__ == "__main__":

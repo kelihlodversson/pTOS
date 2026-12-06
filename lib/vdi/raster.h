@@ -45,7 +45,6 @@ int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
                     const int16_t clip[4]);
 int vdi_screen_call(void *state, VDIPB *pb);
 int vdi_raster_blit(const struct screen *w, VDIPB *pb);
-unsigned int vdi_palette_index(unsigned int pen);
 void vdi_palette_init(struct vdi_palette *palette);
 void vdi_palette_set(struct vdi_palette *palette, unsigned int pen, const short rgb[3]);
 void vdi_palette_get(const struct vdi_palette *palette, unsigned int pen,

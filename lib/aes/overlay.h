@@ -4,9 +4,7 @@
 #include "libaes.h"
 #include "vdi_binding.h"
 
-typedef struct {
-    LONG window, token;
-} AES_OVERLAY;
+typedef AES_XOR_SCOPE AES_OVERLAY;
 
 /* Requires the display lock. The caller draws before showing the overlay. */
 BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *rect, AES_OVERLAY *overlay);

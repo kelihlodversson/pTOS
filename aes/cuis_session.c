@@ -11,6 +11,7 @@
 #if CONF_WITH_CDIS_SURFACES
 #include "../bdos/cdis_compose.h"
 #include "../bdos/kaspace.h"
+#include "../bios/cdis_cursor.h"
 #include "../bios/screen.h"
 #endif
 #include "gemerror.h"
@@ -307,9 +308,21 @@ static void surface_remove(CUIS_CLIENT *client)
     if (*link) *link = client->surface_next;
     client->surface_next = NULL;
 }
+#if CONF_WITH_X32_VDI
 extern void vdi_cuis_pointer(const MFORM *form, BOOL hidden);
+#endif
 static CUIS_CLIENT *pointer_fallback;
-/* VDI owns the pixels. CUIS retains bounded data, never a caller address. */
+#if CONF_WITH_CDIS_SURFACES
+void cuis_scanout_pointer(BOOL hide)
+{
+#if CONF_WITH_X32_VDI
+    vdi_legacy_scanout_pointer(hide);
+#endif
+    cdis_cursor_pause(hide);
+}
+#endif
+
+/* CUIS selects the pointer policy and passes only a bounded form. */
 void cuis_pointer_sync(void)
 {
     UQUAD flags = cuis_input_lock();
@@ -319,8 +332,15 @@ void cuis_pointer_sync(void)
         surface_owner && pointer_initialized && pointer_y < surface_height ? surface_owner :
         background_front && pointer_initialized && !window_at(pointer_x,pointer_y) ? background_front :
         focus_window ? focus_window->client : surface_owner;
+    const MFORM *form;
+    BOOL hidden;
     if (console_owner) {
+#if CONF_WITH_CDIS_SURFACES
+        cdis_cursor_set(0,0,NULL,TRUE);
+#endif
+#if CONF_WITH_X32_VDI
         vdi_cuis_pointer(NULL,TRUE);
+#endif
         cuis_input_unlock(flags); return;
     }
     if (!pointer_fallback || !pointer_fallback->pointer_style_set) {
@@ -328,8 +348,25 @@ void cuis_pointer_sync(void)
              pointer_fallback = pointer_fallback->next) ;
     }
     if (!owner) owner = pointer_fallback;
-    vdi_cuis_pointer(owner && owner->pointer_style_set ? &owner->pointer_style : NULL,
-                     owner && owner->pointer_hidden);
+    form = owner && owner->pointer_style_set ? &owner->pointer_style : NULL;
+    hidden = owner && owner->pointer_hidden;
+#if CONF_WITH_CDIS_SURFACES
+    if ((background_front && background_front->background && background_front->background->image) ||
+        (surface_owner && surface_owner->menu_image)) {
+#if CONF_WITH_X32_VDI
+        vdi_cuis_pointer(NULL,TRUE);
+#endif
+        cdis_cursor_set(pointer_x,pointer_y,form,hidden || !pointer_initialized);
+        cuis_input_unlock(flags);
+        return;
+    }
+    cdis_cursor_set(0,0,NULL,TRUE);
+#endif
+#if CONF_WITH_X32_VDI
+    vdi_cuis_pointer(form,hidden);
+#else
+    (void)form; (void)hidden;
+#endif
     cuis_input_unlock(flags);
 }
 static void surface_choose(CUIS_CLIENT *client)
@@ -569,6 +606,10 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
             surface_paint_tid != kthread_tid(ksched_exit_thread(run))) result = EACCDN;
         else {
             result = cdis_image_acquire(fd,&image);
+            if (result == E_OK && cdis_image_is_invert(image)) {
+                cdis_image_release(image);
+                result = EINVAL;
+            }
             if (result == E_OK) {
                 cdis_image_release(surface_paint_image);
                 surface_paint_image = image;
@@ -595,12 +636,17 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
     if (fd != CUIS_SURFACE_DETACH) {
         result = cdis_image_acquire(fd, &image);
         if (result < 0) return result;
+        if (!window->overlay_tid && cdis_image_is_invert(image)) {
+            cdis_image_release(image);
+            return EINVAL;
+        }
     }
     flags = cuis_input_lock();
     old = window->image;
     window->image = image;
     if (!window->overlay_tid) scene_changed = TRUE;
     else if (window->visible) damage_overlay(window);
+    if (handle == CUIS_REGION_BACKGROUND) cuis_pointer_sync();
     cuis_input_unlock(flags);
     cdis_image_release(old);
     return E_OK;

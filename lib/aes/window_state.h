@@ -2,7 +2,7 @@
 #ifndef LIBAES_WINDOW_STATE_H
 #define LIBAES_WINDOW_STATE_H
 #include "libaes.h"
-#include "vdi_binding.h"
+#include "overlay.h"
 #include "../../aes/shared/gemslidegeom.h"
 #define GEM_WINDOW_LIMIT 64
 #define GEM_UPDATE_LIMIT 16
@@ -31,6 +31,10 @@ typedef struct {
     ULONG frame_overlays, frame_dialogs;
     unsigned int update_depth, redraw_scopes, native_overlays;
     LONG redraw_tokens[GEM_UPDATE_LIMIT];
+    struct {
+        AES_OVERLAY layer;
+        unsigned int update_depth;
+    } dialogs[GEM_UPDATE_LIMIT];
     BOOL control_display_blocked, control_pipe_blocked;
 } AES_WINDOW_STATE;
 #endif

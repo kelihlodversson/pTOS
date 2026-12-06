@@ -2,8 +2,8 @@
 # vdi/build.mk - objects making up the VDI
 #
 
-# Only x32 still provides the legacy workstation and scanout paths.
-ifdef ARCH_X86_64
+# Only x32's explicit compatibility profile provides legacy scanout.
+ifeq ($(CONF_WITH_X32_VDI),y)
 obj-y += vdi_entry.o vdi_bezier.o vdi_col.o vdi_control.o vdi_esc.o \
 	 vdi_fill.o vdi_gdp.o vdi_input.o vdi_line.o vdi_main.o \
 	 vdi_marker.o vdi_misc.o vdi_mouse.o vdi_raster.o vdi_text.o \

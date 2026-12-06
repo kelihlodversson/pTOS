@@ -50,6 +50,19 @@ static void context_unlock(VDI_RENDER_CONTEXT *context)
     __atomic_clear(&context->locked, __ATOMIC_RELEASE);
 }
 
+void vdi_context_reset(VDI_RENDER_CONTEXT *context)
+{
+    VDI_SURFACE *targets[sizeof(context->scopes) / sizeof(context->scopes[0])];
+    unsigned int count, i;
+    if (!context) return;
+    context_lock(context);
+    count = context->depth;
+    for (i = 0; i < count; i++) targets[i] = context->scopes[i].surface;
+    context->depth = 0;
+    context_unlock(context);
+    for (i = 0; i < count; i++) vdi_surface_unmap(targets[i]);
+}
+
 int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
                           int16_t x, int16_t y, const int16_t clip[4])
 {

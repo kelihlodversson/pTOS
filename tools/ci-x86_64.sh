@@ -51,6 +51,11 @@ esac
 
 case $config in
     pc-x86_64-desktop)
+        nm emutos.efi > obj/desktop-kernel.symbols
+        if grep -Eq ' [Tt] (GSX_ENTRY|vdi_service[^ ]*|vdi_v_[^ ]*|vdimouse_[^ ]*)$' obj/desktop-kernel.symbols; then
+            echo 'The CDIS desktop must use the userspace VDI renderer' >&2
+            exit 1
+        fi
         make test-cdis-scene
         ;;
     pc-x86_64-desktop-tests*)

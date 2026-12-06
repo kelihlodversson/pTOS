@@ -149,6 +149,11 @@ short mt_evnt_multi(short events, short clicks, short button_mask, short button_
 short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGLOBAL *global);
 /* Native VDI clients select surface-backed redraws before opening windows. */
 short mt_graf_surface_handle(AESGLOBAL *global);
+/* Temporary XOR graphics above retained windows. Keep the scope through the
+ * draw/wait/erase cycle and end it before selecting a different destination. */
+typedef struct { LONG window, token; } AES_XOR_SCOPE;
+short mt_graf_xor_begin(const GRECT *bounds, AES_XOR_SCOPE *scope, AESGLOBAL *global);
+short mt_graf_xor_end(AES_XOR_SCOPE *scope, AESGLOBAL *global);
 short mt_graf_mouse(short mode, const MFORM *form, AESGLOBAL *global);
 #ifndef ARROW
 #define ARROW 0

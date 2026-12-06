@@ -22,6 +22,7 @@ void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
         UBYTE *row = base + (ULONG)y * mode->pitch;
         for (x = left; x < right; ) {
             LONG end = right;
+            BOOL invert = FALSE;
             for (i = 0; i < count; i++) {
                 const CDIS_LAYER *layer = &layers[i];
                 /* CUIS validates each exclusive edge before publishing. */
@@ -39,7 +40,19 @@ void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
                     ULONG span = cdis_image_coverage(layer->image,lx,ly,end-x,&opaque);
                     end = x + span;
                     if (!opaque) continue;
-                    cdis_image_span(layer->image,lx,ly,span,row+(ULONG)x*unit,mode->pixel_format);
+                    if (cdis_image_is_invert(layer->image)) {
+                        invert = !invert;
+                        continue;
+                    }
+                    {
+                        UBYTE *pixels = row + (ULONG)x*unit;
+                        ULONG pixel, channel, channels = unit == 4 ? 3 : unit;
+                        cdis_image_span(layer->image,lx,ly,span,pixels,mode->pixel_format);
+                        if (invert)
+                            for (pixel = 0; pixel < span; pixel++, pixels += unit)
+                                for (channel = 0; channel < channels; channel++)
+                                    pixels[channel] ^= 0xff;
+                    }
                 }
                 break;
             }

@@ -61,12 +61,11 @@ int32_t aes_vdi_copy_region(short parent, const short points[8], const short cli
     return result;
 }
 
-int32_t aes_vdi_surface_create(int16_t width, int16_t height, int masked, int *fd, VDI_SURFACE **surface)
+int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format, int *fd, VDI_SURFACE **surface)
 {
-    CDIS_LAYOUT format = {masked ? CDIS_MASKED_RGB8888_LE : CDIS_XRGB8888_LE,
-                          width, height, (uint32_t)width * 4};
+    CDIS_LAYOUT layout = {format, width, height, (uint32_t)width * 4};
     int32_t result, backing;
-    backing = cdis_call(CDIS_SURFACE_CREATE, &format, sizeof(format), 0);
+    backing = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
     if (backing < 0) return backing;
     result = vdi_surface_map(backing, 0, 0, surface);
     if (result) Fclose(backing);

@@ -61,6 +61,7 @@ WORD aes_fsel_form(FSEL_CONTEXT *aes_fsel, OBJECT *tree, WORD start)
 WORD aes_fsel_dial(FSEL_CONTEXT *aes_fsel, WORD kind, GRECT *small, GRECT *large)
 {
     WORD result;
+    if (aes_fsel->layer.token && (kind == FMD_START || kind == FMD_FINISH)) return 1;
     if (kind == FMD_FINISH && !aes_fsel->dial) return 1;
     if (kind != FMD_FINISH && !aes_fsel->ok) return 0;
     result = mt_form_dial(kind,small->g_x,small->g_y,small->g_w,small->g_h,

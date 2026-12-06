@@ -40,6 +40,9 @@ obj-y += endrom.o
 
 # Backend selection and the CUIS compositor both validate scanout modes.
 obj-$(CONF_WITH_CDIS_SURFACES) += cdis_console.o
+ifeq ($(CONF_WITH_CDIS_SURFACES),y)
+obj-$(CONF_WITH_CUIS) += cdis_cursor.o
+endif
 ifneq ($(filter y,$(CONF_WITH_VDI_BACKEND_DISPATCH) $(CONF_WITH_CUIS) $(CONF_WITH_CDIS_SURFACES)),)
 obj-y += screen_mode.o
 endif

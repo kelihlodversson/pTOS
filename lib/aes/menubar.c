@@ -224,7 +224,7 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
     }
     rect.g_x = rect.g_y = 0; rect.g_w = next.metrics.width; rect.g_h = next.height;
     if (aes_app_context(global)->graphics.surface_handle) {
-        if (aes_vdi_surface_create(rect.g_w,rect.g_h,FALSE,&fd,&next.surface) != E_OK) goto rollback_width;
+        if (aes_vdi_surface_create(rect.g_w,rect.g_h,CDIS_XRGB8888_LE,&fd,&next.surface) != E_OK) goto rollback_width;
     } else {
         buffer = snapshot_allocate(&rect,global);
         if (!buffer) goto rollback_width;

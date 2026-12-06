@@ -478,12 +478,54 @@ static void draw_object(void *walk_context, OBJECT *tree, WORD object, LONG x, L
     if (!supported(&tree[object],x,y)) { aes_painter->ok = FALSE; return; }
     ob_render_object(aes_painter, tree,object,(WORD)x,(WORD)y);
 }
+
+static BOOL open_overlay(AESGLOBAL *global, const GRECT *rect, ULONG format, AES_OVERLAY *overlay);
+
+static BOOL open_tracking_overlay(AESGLOBAL *global, const GRECT *area, AES_OVERLAY *overlay)
+{
+    VDI_DISPLAY_METRICS display;
+    CUIS_DISPLAY_STATE scene;
+    GRECT bounds, clipped = *area;
+    if (vdi_display_metrics(&display) != E_OK ||
+        cuis_call6(CUIS_DISPLAY_INFO,(uintptr_t)&scene,0,0,0,0,0) != E_OK)
+        return FALSE;
+    if (scene.menu_height >= display.height) return FALSE;
+    bounds = (GRECT){0,scene.menu_height,display.width,display.height-scene.menu_height};
+    if (!rc_intersect(&bounds,&clipped) ||
+        !open_overlay(global,&clipped,CDIS_INVERT_MASK_LE,overlay)) return FALSE;
+    if (aes_overlay_show(overlay)) return TRUE;
+    (void)aes_overlay_close(global,overlay);
+    return FALSE;
+}
+
+short mt_graf_xor_begin(const GRECT *bounds, AES_XOR_SCOPE *scope, AESGLOBAL *global)
+{
+    LONG session = aes_application_session(global);
+    if (session < 0 || !bounds || !scope || bounds->g_w <= 0 || bounds->g_h <= 0) return 0;
+    *scope = (AES_XOR_SCOPE){0};
+    if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return 0;
+    if (open_tracking_overlay(global,bounds,scope)) return 1;
+    (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0);
+    return 0;
+}
+
+short mt_graf_xor_end(AES_XOR_SCOPE *scope, AESGLOBAL *global)
+{
+    LONG session = aes_application_session(global);
+    BOOL ok;
+    if (session < 0 || !scope || !scope->token) return 0;
+    ok = aes_overlay_close(global,scope);
+    if (scope->token) return 0;
+    return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK && ok;
+}
+
 static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD cw, WORD ch,
                    AESGLOBAL *global, BOOL change, UWORD state, WORD key, WORD *index, WORD kind, void (*operation)(PAINTER *, void *), void *argument, VDI_SURFACE *target)
 {
     PAINTER p = { 0 }, *aes_painter = &p;
     LONG session = aes_application_session(global), right, bottom, lock, x, y;
     VDI_SERVICE_WORKSTATION ws;
+    AES_OVERLAY tracking = {0};
     AES_APP_CONTEXT *app;
     WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 }, parent, dummy;
     BOOL opened = FALSE, success = FALSE, scoped;
@@ -504,6 +546,10 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
      * owns a per-window section. Borrow its immutable clip without upgrading
      * to whole-screen ownership or changing its lifetime. */
     if (lock != E_OK && lock != EAGAIN) return 0;
+    if (lock == E_OK && operation && app->graphics.surface_handle) {
+        GRECT area = {cx,cy,cw,ch};
+        if (open_tracking_overlay(global,&area,&tracking)) scoped = TRUE;
+    }
     if (!scoped && !target && !operation) {
         target = aes_desktop_target(global,tree,start);
         if (target && !preflight(tree,start,depth,x,y,TRUE)) {
@@ -559,6 +605,7 @@ done:
         }
         else if (aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) success = FALSE;
     }
+    if (!aes_overlay_close(global,&tracking)) success = FALSE;
     if (lock == E_OK && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) success = FALSE;
     return success ? 1 : 0;
 }
@@ -602,7 +649,7 @@ BOOL aes_paint_end(AESGLOBAL *global, LONG token)
     return TRUE;
 }
 
-BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *rect, AES_OVERLAY *overlay)
+static BOOL open_overlay(AESGLOBAL *global, const GRECT *rect, ULONG format, AES_OVERLAY *overlay)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     CUIS_WINDOW_FRAME frame = {0};
@@ -610,7 +657,7 @@ BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *rect, AES_OVERLAY *overlay
     LONG window, token = 0;
     int fd;
     if (!app->graphics.surface_handle || app->windows.frame_overlays > app->windows.native_overlays+1 ||
-        aes_vdi_surface_create(rect->g_w,rect->g_h,TRUE,&fd,&target) != E_OK) return FALSE;
+        aes_vdi_surface_create(rect->g_w,rect->g_h,format,&fd,&target) != E_OK) return FALSE;
     frame.flags = CUIS_WINDOW_OVERLAY;
     window = cuis_call6(CUIS_WINDOW_CREATE,(QUAD)rect->g_x,(QUAD)rect->g_y,rect->g_w,rect->g_h,(uintptr_t)&frame,0);
     if (window >= 0 && cuis_call6(CUIS_WINDOW_SURFACE,window,fd,0,0,0,0) == E_OK)
@@ -624,6 +671,11 @@ BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *rect, AES_OVERLAY *overlay
     *overlay = (AES_OVERLAY){window,token};
     app->windows.native_overlays++;
     return TRUE;
+}
+
+BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *rect, AES_OVERLAY *overlay)
+{
+    return open_overlay(global,rect,CDIS_MASKED_RGB8888_LE,overlay);
 }
 
 BOOL aes_overlay_show(const AES_OVERLAY *overlay)

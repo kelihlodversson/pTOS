@@ -80,7 +80,7 @@ static LONG paint_desktop_surface(OBJECT *tree, WORD root, AESGLOBAL *global)
     LONG result = EINVFN;
     if (!aes_desktop_geometry(&full,FALSE,global)) return EINVFN;
     if (!target || retained->surface_width != full.g_w || retained->surface_height != full.g_h) {
-        if (aes_vdi_surface_create(full.g_w,full.g_h,FALSE,&fd,&target) != E_OK) target = NULL;
+        if (aes_vdi_surface_create(full.g_w,full.g_h,CDIS_XRGB8888_LE,&fd,&target) != E_OK) target = NULL;
     }
     if (target && aes_objc_draw_surface(tree,root,&full,global,target)) {
         if (fd < 0) return E_OK;

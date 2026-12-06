@@ -17,6 +17,9 @@
 #include "../../../bdos/kproc.h"
 #if CONF_WITH_CUIS
 #include "../../../aes/cuis.h"
+#if CONF_WITH_CDIS_SURFACES
+#include "../../../bios/cdis_cursor.h"
+#endif
 #include "kheap.h"
 #include "grect.h"
 #if CONF_WITH_X86_64_MEMTEST
@@ -288,7 +291,13 @@ static void invoke(VDICONTROL *control, WORD *intin, WORD *ptsin,
         cursor_block.intout = cursor_output;
         GSX_ENTRY(0x73, &cursor_block);
     }
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+    cdis_cursor_pause(TRUE);
+#endif
     GSX_ENTRY(0x73, &block);
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+    cdis_cursor_pause(FALSE);
+#endif
     if (protect) {
         cursor.code = 122;
         GSX_ENTRY(0x73, &cursor_block);

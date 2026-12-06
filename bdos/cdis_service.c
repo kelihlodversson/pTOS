@@ -28,7 +28,8 @@ static LONG create_surface(ULONG buffer, ULONG bytes)
     if (bytes != sizeof(layout)) return ERANGE;
     rc = kproc_copy_from_user_checked(&layout, buffer, sizeof(layout));
     if (rc < 0) return rc;
-    if (layout.format != CDIS_XRGB8888_LE && layout.format != CDIS_MASKED_RGB8888_LE) return EOPNOTSUPP;
+    if (layout.format != CDIS_XRGB8888_LE && layout.format != CDIS_MASKED_RGB8888_LE &&
+        layout.format != CDIS_INVERT_MASK_LE) return EOPNOTSUPP;
     if (!layout.width || !layout.height || layout.width > INT32_MAX / 4 ||
         layout.stride < layout.width * 4 || (layout.stride & 3) ||
         layout.height > INT32_MAX / layout.stride)
@@ -75,6 +76,11 @@ void cdis_image_release(CDIS_IMAGE *image)
 ULONG cdis_image_revision(CDIS_IMAGE *image)
 {
     return ram_xfs_content_revision(&image->file);
+}
+
+BOOL cdis_image_is_invert(const CDIS_IMAGE *image)
+{
+    return image->surface.layout.format == CDIS_INVERT_MASK_LE;
 }
 
 /* Return the first run with a common coverage value. Sample a bounded

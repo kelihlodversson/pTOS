@@ -37,6 +37,10 @@
 #include "deskmain.h"
 #include "desksupp.h"
 #include "deskins.h"
+#if defined(X32_USERLAND) && CONF_WITH_CDIS_SURFACES
+#include "gembind.h"
+#include "libaes.h"
+#endif
 
 
 /* defines */
@@ -212,6 +216,10 @@ static WORD gr_bwait(GRECT *po, WORD mx, WORD my, WORD numpts, Point *xylnpts,
                      WORD numobs, Point *xyobpts)
 {
     WORD  down;
+#if defined(X32_USERLAND) && CONF_WITH_CDIS_SURFACES
+    AES_XOR_SCOPE scope;
+    if (!mt_graf_xor_begin(po,&scope,&global)) return gr_isdown(TRUE,mx,my,2,2);
+#endif
 
     /*
      * Since the desktop and the AES currently share the same VDI work-
@@ -228,6 +236,9 @@ static WORD gr_bwait(GRECT *po, WORD mx, WORD my, WORD numpts, Point *xylnpts,
 
     /* erase old */
     gr_plns(po->g_x, po->g_y, numpts, xylnpts, numobs, xyobpts);
+#if defined(X32_USERLAND) && CONF_WITH_CDIS_SURFACES
+    (void)mt_graf_xor_end(&scope,&global);
+#endif
 
     /* return exit event */
     return down;

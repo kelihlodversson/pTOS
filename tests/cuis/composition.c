@@ -2,15 +2,19 @@
  * the production window ownership, stacking, sampling and compositor. */
 struct cdis_image {
     ULONG revision, refs, color;
+    BOOL invert;
 };
 static CDIS_IMAGE test_images[3];
 static ULONG test_scanout[10 * 72];
 static unsigned long span_count;
 
 void kaspace_sample_shared(ULONG budget) { (void)budget; }
+BOOL cdis_image_is_invert(const CDIS_IMAGE *image) { return image->invert; }
 
 const UBYTE *physbase(void) { return (const UBYTE *)test_scanout; }
-void cuis_scanout_pointer(BOOL hide) { (void)hide; }
+void vdi_legacy_scanout_pointer(BOOL hide) { (void)hide; }
+uintptr_t kowner_irq_save(void) { return cuis_input_lock(); }
+void kowner_irq_restore(uintptr_t flags) { cuis_input_unlock(flags); }
 LONG cdis_image_acquire(ULONG fd, CDIS_IMAGE **result)
 {
     if (fd >= 3) return EIHNDL;
@@ -45,7 +49,27 @@ static int composition_checks(void)
     LONG session, rear, front;
     unsigned long spans;
     ULONG i;
+    MFORM pointer = {1, 0, 1, 0, 2, {0xe000}, {0x6000}};
     display_width = 8; display_height = 5;
+    /* A left-clipped form must save only real scanout pixels. Moving while
+     * paused and repainting beneath it must preserve the newer pixels. */
+    test_scanout[0] = 0x123456; test_scanout[1] = 0x654321;
+    test_scanout[2] = 0x789abc;
+    cdis_cursor_set(0,0,&pointer,FALSE);
+    CHECK(test_scanout[0] == 0xff0000 && test_scanout[1] == 0xff0000 &&
+          test_scanout[2] == 0x789abc);
+    cdis_cursor_pause(TRUE); cdis_cursor_pause(TRUE);
+    CHECK(test_scanout[0] == 0x123456 && test_scanout[1] == 0x654321);
+    cdis_cursor_set(1,0,&pointer,FALSE);
+    test_scanout[1] = 0xabcdef;
+    cdis_cursor_pause(FALSE);
+    CHECK(test_scanout[1] == 0xabcdef);
+    cdis_cursor_pause(FALSE);
+    CHECK(test_scanout[0] == 0xffffff && test_scanout[1] == 0xff0000);
+    cdis_cursor_set(0,0,NULL,TRUE);
+    CHECK(test_scanout[0] == 0x123456 && test_scanout[1] == 0xabcdef &&
+          test_scanout[2] == 0x789abc);
+    cdis_cursor_pause(TRUE);
     run = &first;
     next_handle = next_window_handle = 0;
     session = cuis_service(CUIS_SESSION_START, 0);
@@ -104,6 +128,7 @@ static int composition_checks(void)
     CHECK(test_scanout[14] == 120);
     cuis_process_exit(run);
     CHECK(!test_images[0].refs && !test_images[1].refs && !test_images[2].refs);
+    cdis_cursor_pause(FALSE);
     display_width = 1024; display_height = 768;
     return 0;
 }

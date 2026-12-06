@@ -115,7 +115,8 @@ config CONF_WITH_EASTER_EGG
 
 config CONF_EXTERNAL_DESK
 	bool "Start the external GEM desktop"
-	depends on CONF_WITH_LIBAES && CONF_WITH_X32_VDI && CONF_WITH_USER_CALLBACKS
+	depends on CONF_WITH_LIBAES && CONF_WITH_USER_CALLBACKS
+	depends on CONF_WITH_CDIS_SURFACES || CONF_WITH_X32_VDI
 	select CONF_WITH_SSYSTEM
 	help
 	  Load EMUDESK.PRG or DESKTOP.PRG from the boot drive as an ELF

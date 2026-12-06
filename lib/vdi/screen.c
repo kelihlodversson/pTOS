@@ -6,6 +6,7 @@
 
 #include "raster.h"
 #include "portab.h"
+#include "vdi_colmap.h"
 #include "vdi_patterns.h"
 #include "vdi_curves.h"
 #include "vdi_geometry.h"

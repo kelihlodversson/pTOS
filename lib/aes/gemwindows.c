@@ -58,9 +58,12 @@ static BOOL select_redraw(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD 
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     unsigned int level;
+    ULONG dialogs = app->windows.frame_dialogs;
     WORD clip[4];
     LONG token;
     if (!app->graphics.surface_handle || !app->windows.update_depth) return TRUE;
+    if (dialogs && dialogs <= GEM_UPDATE_LIMIT && app->windows.dialogs[dialogs-1].layer.token &&
+        app->windows.update_depth <= app->windows.dialogs[dialogs-1].update_depth) return TRUE;
     level = app->windows.update_depth-1;
     if (!end_redraw(app,level)) return FALSE;
     if (!surface || !rect->g_w || !rect->g_h) return TRUE;
@@ -151,7 +154,10 @@ void aes_windows_reset(AESGLOBAL *global)
     AES_APP_CONTEXT *app = aes_app_context(global);
     AES_WINDOW_STATE *retained = &app->windows;
     short i;
-    while (retained->update_depth) (void)end_redraw(app,--retained->update_depth);
+    vdi_context_reset(app->graphics.render_context);
+    retained->update_depth = retained->redraw_scopes = retained->native_overlays = 0;
+    memset(retained->redraw_tokens,0,sizeof(retained->redraw_tokens));
+    memset(retained->dialogs,0,sizeof(retained->dialogs));
     for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
         discard_regions(&retained->entries[i].regions);
         discard_backing(&retained->entries[i].backing);
@@ -318,7 +324,7 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
     if (visible && aes_app_context(global)->graphics.surface_handle &&
         (!window->backing.surface || window->current.g_w != border->g_w || window->current.g_h != border->g_h)) {
         if (border->g_w > 32765 || border->g_h > 32765 ||
-            aes_vdi_surface_create(border->g_w+2,border->g_h+2,FALSE,&replacement.fd,&replacement.surface) != E_OK)
+            aes_vdi_surface_create(border->g_w+2,border->g_h+2,CDIS_XRGB8888_LE,&replacement.fd,&replacement.surface) != E_OK)
             return FALSE;
     }
     if (!configure_native(window,border)) { discard_backing(&replacement); return FALSE; }

@@ -6,6 +6,7 @@
 #include "transport.h"
 #include "modal_context.h"
 #include "animation.h"
+#include "app_context.h"
 
 
 BOOL aes_modal_enter(MODAL_CONTEXT *aes_modal)
@@ -75,17 +76,40 @@ WORD mt_form_do(OBJECT *tree, WORD start, AESGLOBAL *global)
 }
 
 
+static BOOL start_dialog(AESGLOBAL *global, LONG session, const GRECT *bounds)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    ULONG depth = app->windows.frame_dialogs;
+    AES_OVERLAY *dialog;
+    if (!aes_frames_dialog(TRUE,global)) return FALSE;
+    if (!app->graphics.surface_handle || depth >= GEM_UPDATE_LIMIT ||
+        bounds->g_w <= 0 || bounds->g_h <= 0) return TRUE;
+    if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return TRUE;
+    dialog = &app->windows.dialogs[depth].layer;
+    app->windows.dialogs[depth].update_depth = app->windows.update_depth;
+    if (aes_overlay_open(global,bounds,dialog) && aes_overlay_show(dialog)) return TRUE;
+    if (!aes_overlay_close(global,dialog)) {
+        if (!dialog->token) {
+            (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0);
+            (void)aes_frames_dialog(FALSE,global);
+        }
+        return FALSE;
+    }
+    return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK;
+}
+
 WORD mt_form_dial(WORD kind, WORD sx, WORD sy, WORD sw, WORD sh,
                    WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
     LONG session = aes_application_session(global);
     GRECT small, large;
     BOOL ok;
+    unsigned long depth;
+    AES_OVERLAY *dialog;
     if (session < 0 || kind < FMD_START || kind > FMD_FINISH) return 0;
     small.g_x = sx; small.g_y = sy; small.g_w = sw; small.g_h = sh;
     large.g_x = x; large.g_y = y; large.g_w = w; large.g_h = h;
-    /* No allocation or kernel ownership; retain only local overlay scope. */
-    if (kind == FMD_START) return aes_frames_dialog(TRUE,global);
+    if (kind == FMD_START) return start_dialog(global,session,&large);
     if (w <= 0 || h <= 0) return 0;
     if (kind == FMD_GROW || kind == FMD_SHRINK) {
         if (sw <= 0 || sh <= 0 || sw > w || sh > h) return 0;
@@ -93,6 +117,16 @@ WORD mt_form_dial(WORD kind, WORD sx, WORD sy, WORD sw, WORD sh,
         ok = aes_form_animation(kind,&small,&large,global);
         aes_frames_resume(global);
         return ok;
+    }
+    depth = aes_app_context(global)->windows.frame_dialogs;
+    if (depth && depth <= GEM_UPDATE_LIMIT) {
+        dialog = &aes_app_context(global)->windows.dialogs[depth-1].layer;
+        if (dialog->token) {
+            ok = aes_overlay_close(global,dialog);
+            if (dialog->token) return 0;
+            (void)aes_frames_dialog(FALSE,global);
+            return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK && ok;
+        }
     }
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return 0;
     ok = cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)x,(QUAD)y,w,h,0) == E_OK;

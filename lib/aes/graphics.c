@@ -1,5 +1,6 @@
 /* Standard GEM graphics setup and caller-local native cursor semantics.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
+#include "emutos.h"
 #include "libaes.h"
 #include "gemerror.h"
 #include "transport.h"
@@ -53,6 +54,9 @@ short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGL
     LONG checked;
     if (aes_application_session(global) < 0) return 0;
     state = &aes_app_context(global)->graphics;
+#if CONF_WITH_CDIS_SURFACES && !CONF_WITH_X32_VDI
+    if (!state->surface_handle && !mt_graf_surface_handle(global)) return 0;
+#endif
     if (state->surface_handle) {
         if (wchar) *wchar = state->metrics.wchar;
         if (hchar) *hchar = state->metrics.hchar;

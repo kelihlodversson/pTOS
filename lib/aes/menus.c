@@ -3,7 +3,22 @@
 #include "libaes.h"
 #include "application.h"
 #include "menu_bindings.h"
+#include "app_context.h"
+#include "overlay.h"
 #include "string.h"
+
+WORD aes_menu_apply(OBJECT *tree, WORD item, UWORD state, WORD draw, AESGLOBAL *global)
+{
+    AES_MENU_STATE *menu = &aes_app_context(global)->menu;
+    LONG token;
+    WORD ok;
+    if (!draw || tree != menu->tree || !menu->surface)
+        return mt_objc_change(tree,item,0,0,0,32767,32767,state,draw,global);
+    token = aes_paint_begin(global,menu->surface,0,0);
+    if (token <= 0) return 0;
+    ok = mt_objc_change(tree,item,0,0,0,menu->metrics.width,menu->height,state,draw,global);
+    return aes_paint_end(global,token) && ok;
+}
 
 
 static WORD change(OBJECT *tree, WORD item, UWORD bit, WORD set,
