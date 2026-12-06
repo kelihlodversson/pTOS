@@ -10,7 +10,7 @@
 #include "../../include/pclone.h"
 #include "../../include/threadcalls.h"
 #endif
-#if CONF_WITH_CUIS_WAIT_TEST && CONF_WITH_FPIPE
+#if CONF_WITH_CUIS_WAIT_TEST
 #include "../../include/fpoll_abi.h"
 #include "../../include/wait_admission_test.h"
 #endif
@@ -193,16 +193,15 @@ static int separate_registration(void)
 }
 #endif
 
-#if CONF_WITH_CUIS_WAIT_TEST && CONF_WITH_FPIPE
-static short pipe_fds[2];
+#if CONF_WITH_CUIS_WAIT_TEST
 static volatile int handler_waiting, handler_returned;
 
 static void cancellation_handler(void)
 {
-    PTOS_POLLFD descriptor = {pipe_fds[0], PTOS_POLLIN, 0};
-
     handler_waiting = 1;
-    (void)trap_1_wllll(GEMDOS_FPOLL_TIME64, (long)&descriptor, 1L, -1L, -1L);
+    /* A finite delay still blocks in the scheduler. It also lets a failed
+     * test retire the worker if the group-exit request itself fails. */
+    (void)trap_1_wllll(GEMDOS_FPOLL_TIME64, 0L, 0L, 0L, 5000L);
     handler_returned = 1;
 }
 
@@ -218,7 +217,6 @@ static int cancellation_group(void)
     int tries;
     long tid, admitted = 0;
 
-    CHECK(Fpipe(pipe_fds) == 0);
     CHECK(exchange(5, cancellation_handler) == 0);
     clone.flags = CLONE_VM | CLONE_SAME_PROCESS;
     clone.entry = cancellation_thread;
@@ -233,8 +231,12 @@ static int cancellation_group(void)
             break;
         (void)Syield();
     }
-    CHECK(admitted == 1 && handler_waiting && !handler_returned);
-    (void)trap_1_ww(GEMDOS_PTERMGRP, 37);
+    if (admitted == 1 && handler_waiting && !handler_returned) {
+        (void)trap_1_ww(GEMDOS_PTERMGRP, 37);
+    } else {
+        printf("m68k Psetunimpl cancellation wait admission was %ld\n", admitted);
+        (void)trap_1_ww(GEMDOS_PTERMGRP, 1);
+    }
     return 1;
 }
 
@@ -358,7 +360,7 @@ int test_psetunimpl(const char *self)
     CHECK(exchange(0xff, NULL) == handler);
     args[1] = "check-exec";
     CHECK(Pexecve(0, self, args, env) == 37);
-#if CONF_WITH_CUIS_WAIT_TEST && CONF_WITH_FPIPE
+#if CONF_WITH_CUIS_WAIT_TEST
     CHECK(check_cancellation() == 0);
 #endif
     return 0;
