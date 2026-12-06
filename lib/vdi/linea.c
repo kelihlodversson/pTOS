@@ -29,24 +29,15 @@ typedef char linea_negative_offsets[offsetof(struct linea_state, table) ==
 
 static struct linea_state *create(int fd)
 {
-    CDIS_SURFACE surface;
     CDIS_DISPLAY display;
     struct linea_state *s;
     struct screen *w;
     short *end;
     int64_t memory;
-    unsigned long stride = 0;
-    int64_t mapped = 0;
-    if (fd >= 0) {
-        if (cdis_call(CDIS_SURFACE_INFO, &surface, sizeof(surface), fd) ||
-            surface.layout.format != CDIS_XRGB8888_LE) return 0;
-        display.width = surface.layout.width;
-        display.height = surface.layout.height;
-        stride = surface.layout.stride;
-    } else if (cdis_call(CDIS_DISPLAY_INFO, &display, sizeof(display), 0)) {
-        return 0;
-    }
-    if (display.width > INT16_MAX || display.height > INT16_MAX || stride > UINT16_MAX)
+    unsigned long stride;
+
+    if (fd < 0 && (cdis_call(CDIS_DISPLAY_INFO, &display, sizeof(display), 0) ||
+                   display.width > INT16_MAX || display.height > INT16_MAX))
         return 0;
     memory = dl_syscall(GEMDOS_MMAP, 0, sizeof(*s), PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_SCOPED, UINT64_MAX, 0);
@@ -54,15 +45,16 @@ static struct linea_state *create(int fd)
     s = (struct linea_state *)(uintptr_t)memory;
     w = &s->target;
     if (fd >= 0) {
-        mapped = dl_syscall(GEMDOS_MMAP, 0, surface.bytes, PROT_READ | PROT_WRITE,
-                            MAP_SHARED | MAP_SCOPED, fd, 0);
-        if (mapped <= 0) {
+        if (vdi_target_map(&w->target, fd, 0, 0, UINT16_MAX)) {
             dl_syscall(GEMDOS_MUNMAP, (uintptr_t)s, sizeof(*s), 0, 0, 0, 0);
             return 0;
         }
+        display.width = w->target.width;
+        display.height = w->target.height;
     }
-    w->width = display.width; w->height = display.height;
-    w->pixels = (void *)(uintptr_t)mapped; w->stride = stride;
+    stride = w->target.stride;
+    w->width = display.width;
+    w->height = display.height;
     vdi_raster_clip(w);
     s->table._VPLANES = 32; s->table._VWRAP = stride;
     s->table._CONTRL = s->control; s->table._INTIN = s->intin;
@@ -112,9 +104,7 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
                                          __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
             s = fresh;
         } else {
-            if (fresh->target.pixels)
-                dl_syscall(GEMDOS_MUNMAP, (uintptr_t)fresh->target.pixels,
-                           fresh->target.height * fresh->target.stride, 0, 0, 0, 0);
+            vdi_target_unmap(&fresh->target.target);
             dl_syscall(GEMDOS_MUNMAP, (uintptr_t)fresh, sizeof(*fresh), 0, 0, 0, 0);
             s = empty;
         }
@@ -127,7 +117,7 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         regs->a2 = (uintptr_t)entries;
         return;
     }
-    if (!w->pixels) { regs->d0 = EACCDN; return; }
+    if (!w->target.pixels) { regs->d0 = EACCDN; return; }
     w->mode = v->_WMODE + 1;
     vdi_raster_clip(w);
     if (instruction >= 0xa003 && v->_CLIP) {
@@ -152,27 +142,15 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         regs->d0 = ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
         break;
     case 0xa003:
-        w->line_pen = pen;
-        v->_LNMASK = vdi_raster_line(w, points, w->mode != 3 || v->_LSTLIN, v->_LNMASK);
+        v->_LNMASK = vdi_raster_line(w, points, w->mode != 3 || v->_LSTLIN,
+                                    v->_LNMASK, pen);
         break;
     case 0xa004:
-    case 0xa005: {
-        int x, y, left = v->_X1, right = v->_X2;
-        int top = v->_Y1, bottom = instruction == 0xa004 ? top : v->_Y2;
-        if (left > right) { left = v->_X2; right = v->_X1; }
-        if (top > bottom) { top = v->_Y2; bottom = v->_Y1; }
-        if (left < w->clip[0]) left = w->clip[0];
-        if (top < w->clip[1]) top = w->clip[1];
-        if (right > w->clip[2]) right = w->clip[2];
-        if (bottom > w->clip[3]) bottom = w->clip[3];
+    case 0xa005:
         if (v->_MFILL) { regs->d0 = EINVFN; break; }
-        for (y = top; y <= bottom; y++) {
-            uint16_t bits = v->_PATPTR ? v->_PATPTR[y & (uint16_t)v->_PATMSK] : 0xffff;
-            for (x = left; x <= right; x++)
-                vdi_raster_plot(w, x, y, vdi_pens[pen], bits & (0x8000 >> (x & 15)));
-        }
+        if (instruction == 0xa004) points[3] = points[1];
+        vdi_raster_rect(w, points, pen, (const uint16_t *)v->_PATPTR, v->_PATMSK);
         break;
-    }
     default:
         regs->d0 = EINVFN;
     }

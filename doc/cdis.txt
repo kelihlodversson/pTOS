@@ -50,6 +50,19 @@ state. Workstation handle zero reports a failed open. Unsupported dispatches
 return empty output arrays. Calls on distinct workstations have independent
 state. Drivers must serialize concurrent calls to the same instance.
 
+The native surface interface in include/libvdi_surface.h maps a CDIS
+descriptor with vdi_surface_map(). The caller supplies the logical screen
+origin and retains the mapping through each call to vdi_draw_surface().
+The optional inclusive redraw rectangle intersects the workstation clip
+and the surface bounds. Selecting a surface for one draw leaves the
+workstation and other callers' draw targets unchanged. This interface
+currently covers polylines, bitmap text, bars, filled rectangles,
+polygons, circles, ellipses, arcs, pie slices and MFDB raster operations and pixel inquiries. A screen MFDB names the
+mapped target. Packed
+bitmap MFDB rows use the word width times bytes per 16-pixel group.
+The mapped backing survives Fclose of the descriptor. Release it with
+vdi_surface_unmap() after drawing has finished.
+
 The process registry has a built-in display device at ID 1. A driver can
 register a resident ABI v1 callback table with vdi_install_driver(). Virtual
 and bitmap workstation opens go to the driver owning the parent. Open may

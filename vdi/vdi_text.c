@@ -10,6 +10,7 @@
  */
 
 #include "emutos.h"
+#include "vdi_font_scale.h"
 #include "asm.h"
 #include "endian.h"
 #include "intmath.h"
@@ -1936,28 +1937,7 @@ static void text_height(Vwk * vwk)
  */
 static UWORD act_siz(Vwk * vwk, UWORD top)
 {
-    UWORD accu;
-    UWORD retval;
-    UWORD i;
-
-    if (vwk->dda_inc == 0xffff) {
-        /* double size */
-        return (top<<1);
-    }
-    accu = 0x7fff;
-    retval = vwk->t_sclsts ? top : 0;
-
-    for (i = 0; i < top; i++) {
-        accu += vwk->dda_inc;
-        if (accu < vwk->dda_inc)
-            retval++;
-    }
-
-    /* if input is non-zero, make return value at least 1 */
-    if (top && !retval)
-        retval = 1;
-
-    return retval;
+    return vdi_font_scaled_size(top, vwk->dda_inc, vwk->t_sclsts);
 }
 
 
@@ -2820,19 +2800,5 @@ void vdi_vst_unload_fonts(Vwk * vwk)
  */
 static UWORD clc_dda(Vwk * vwk, UWORD act, UWORD req)
 {
-    if ( req < act ) {
-        vwk->t_sclsts = 0;           /* we do scale down */
-        if ( req == 0 ) {
-            req = 1;            /* if 0 then make it 1 (minimum value) */
-        }
-    }
-    else {
-        vwk->t_sclsts = 1;           /* we do scale up */
-        req -= act;
-        /* if larger than 2x? */
-        if ( req >= act )
-            return 0xFFFF;          /* indicates 2x scale up */
-    }
-
-    return divu(((ULONG)req)<<16, act);
+    return vdi_font_increment(act, req, &vwk->t_sclsts);
 }

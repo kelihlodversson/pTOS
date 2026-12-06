@@ -57,7 +57,8 @@ const UBYTE op_nodraw[] = { 0x00, 0x04, 0x06, 0x01 };
 
 
 /* the six predefined line styles */
-const UWORD LINE_STYLE[6] = { 0xFFFF, 0xFFF0, 0xC0C0, 0xFF18, 0xFF00, 0xF191 };
+#include "vdi_line_styles.h"
+const UWORD LINE_STYLE[6] = VDI_LINE_STYLES;
 
 /*
  * The following array holds values that allow wideline() to draw a

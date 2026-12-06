@@ -1,5 +1,7 @@
 /* An ordinary ELF client of libvdi.so. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libvdi_driver.h"
+#include "libvdi_surface.h"
+#include "../include/mmapcall.h"
 #include "cdisbind.h"
 #include "gemerror.h"
 #include <mint/osbind.h>
@@ -25,9 +27,100 @@ static const VDI_DRIVER driver = {
     VDI_DRIVER_ABI, sizeof(driver), open_driver, draw_driver, close_driver
 };
 
+static void raster_forms(short *control, MFDB *source, MFDB *destination)
+{
+    __builtin_memcpy(control + 7, &source, sizeof(source));
+    __builtin_memcpy(control + 7 + sizeof(source) / sizeof(*control),
+                     &destination, sizeof(destination));
+}
+
+static int mapped_surfaces(VDIPB *pb, short *in, short *p)
+{
+    CDIS_LAYOUT layout = { CDIS_XRGB8888_LE, 3, 2, 20 };
+    VDI_SURFACE *first, *second;
+    volatile unsigned char *a, *b;
+    unsigned long bytes = layout.height * layout.stride;
+    int16_t clip[4] = { 11, 12, 12, 13 };
+    MFDB screen = {0};
+    uint16_t src_data[2] = { 0xa000, 0x4000 };
+    MFDB mono = { src_data, 3, 2, 1, 0, 1, 0, 0, 0 };
+    unsigned char readback[128] = {0};
+    MFDB image = { readback, 3, 2, 1, 0, 32, 0, 0, 0 };
+    short *c = pb->control;
+    long fa = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    long fb = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    long addr_a, addr_b;
+
+    VDI_CHECK(fa >= 0 && fb >= 0);
+    VDI_CHECK(!vdi_surface_map(fa, 10, 12, &first));
+    VDI_CHECK(!vdi_surface_map(fb, 11, 12, &second));
+    addr_a = sys6(GEMDOS_MMAP, 0, bytes, PROT_READ, MAP_SHARED, fa, 0);
+    addr_b = sys6(GEMDOS_MMAP, 0, bytes, PROT_READ, MAP_SHARED, fb, 0);
+    VDI_CHECK(addr_a > 0 && addr_b > 0 && !Fclose(fa) && !Fclose(fb));
+    a = (volatile unsigned char *)addr_a;
+    b = (volatile unsigned char *)addr_b;
+
+    c[0] = 23; c[3] = 1; in[0] = 1; vdi(pb);
+    c[0] = 25; c[3] = 1; in[0] = 2; vdi(pb);
+    c[0] = 114; c[1] = 2; c[3] = 0;
+    p[0] = 8; p[1] = 10; p[2] = 15; p[3] = 15;
+    VDI_CHECK(!vdi_draw_surface(pb, first, clip));
+    VDI_CHECK(a[2] == 0 && a[6] == 255 && a[10] == 255 && a[14] == 0);
+    VDI_CHECK(a[22] == 0 && a[26] == 255 && b[2] == 0 && b[6] == 0);
+    vdi_surface_unmap(first);
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(b[2] == 255 && b[6] == 255 && b[10] == 0 && a[2] == 0);
+    c[0] = 121; c[1] = 4; c[3] = 3;
+    in[0] = 2; in[1] = 4; in[2] = 0;
+    p[0] = 0; p[1] = 0; p[2] = 2; p[3] = 1;
+    p[4] = 11; p[5] = 12; p[6] = 13; p[7] = 13;
+    raster_forms(c, &mono, &screen);
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(b[0] == 255 && !b[2] && b[6] == 255 && !b[8]);
+    VDI_CHECK(b[22] == 255 && b[24] == 255 && !b[26]);
+
+    c[0] = 109; c[3] = 1; in[0] = 3;
+    p[0] = 10; p[1] = 12; p[2] = 12; p[3] = 13;
+    p[4] = 0; p[5] = 0; p[6] = 2; p[7] = 1;
+    raster_forms(c, &screen, &image);
+    VDI_CHECK(!vdi_draw_surface(pb, second, 0));
+    VDI_CHECK(!readback[0] && readback[4] == 255 && readback[10] == 255);
+    VDI_CHECK(readback[70] == 255 && readback[72] == 255);
+    c[0] = 105; c[1] = 1; c[3] = 0; p[0] = 11; p[1] = 12;
+    VDI_CHECK(!vdi_draw_surface(pb, second, 0));
+    VDI_CHECK(c[4] == 2 && pb->intout[0] == 4 && pb->intout[1] == 4);
+    p[0] = 10;
+    VDI_CHECK(vdi_draw_surface(pb, second, 0) == EACCDN && !c[4]);
+    /* The triangle is in screen coordinates, with its bottom-right corner
+     * falling outside the mapped surface. */
+    c[0] = 9; c[1] = 3;
+    p[0] = 11; p[1] = 12; p[2] = 11; p[3] = 13; p[4] = 14; p[5] = 13;
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(!b[20] && b[22] == 255 && b[26] == 255 && !b[30]);
+    c[0] = 25; c[3] = 1; in[0] = 4; vdi(pb);
+    c[0] = 11; c[3] = 0; c[5] = 5; c[1] = 2;
+    p[0] = 12; p[1] = 12; p[2] = p[3] = 1;
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(b[4] == 255 && !b[6] && !b[8] && !b[10]);
+    c[5] = 0;
+    c[0] = 18; c[3] = 1; in[0] = 1; vdi(pb);
+    c[0] = 20; c[3] = 1; in[0] = 3; vdi(pb);
+    c[0] = 7; c[1] = 1; c[3] = 0; p[0] = 11; p[1] = 13;
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(!b[20] && b[21] == 255 && !b[22] && b[24] == 255);
+    c[0] = 3;
+    VDI_CHECK(!vdi_draw_surface(pb, second, clip));
+    VDI_CHECK(b[20] == 255 && b[21] == 255 && b[22] == 255 && !b[30]);
+    vdi_surface_unmap(second);
+
+    VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_a, bytes, 0, 0, 0, 0));
+    VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_b, bytes, 0, 0, 0, 0));
+    return 0;
+}
+
 int main(void)
 {
-    short c[15] = {0}, in[20] = {0}, pts[6] = {0}, out[45], points[12];
+    short c[15] = {0}, in[20] = {0}, pts[8] = {0}, out[45], points[12];
     VDIPB pb = { c, in, pts, out, points };
     CDIS_DISPLAY display;
     MFDB form = {0};
@@ -60,9 +153,10 @@ int main(void)
     }
     VDI_CHECK(parent && c[4] == 45 && c[2] == 6);
     VDI_CHECK(out[0] + 1U == display.width && out[1] + 1U == display.height);
+    VDI_CHECK(!mapped_surfaces(&pb, in, pts));
     form.fd_addr = data;
     form.fd_w = 3; form.fd_h = 2; form.fd_nplanes = 32; form.fd_wdwidth = 1;
-    in[11] = 2; in[12] = 1; in[8] = 1; in[9] = 2; /* solid red */
+    in[7] = 1; in[11] = 2; in[12] = 1; in[8] = 1; in[9] = 2; /* solid red */
     c[0] = 100; c[5] = 1; c[3] = 20;
     __builtin_memcpy(c + 7, &address, sizeof(address));
     vdi(&pb);
@@ -87,7 +181,14 @@ int main(void)
     pts[0] = 0; pts[1] = 0; pts[2] = 1; pts[3] = 0; pts[4] = 2; pts[5] = 0;
     vdi(&pb);
     VDI_CHECK(data[0] == 0 && data[4] == 0 && data[8] == 0);
+    c[0] = 38; c[1] = c[3] = 0; vdi(&pb);
+    VDI_CHECK(c[4] == 6 && c[2] == 2 && points[2] == 8 && points[3] == 16);
+    c[0] = 12; c[1] = 1; pts[1] = 6; vdi(&pb);
+    VDI_CHECK(c[2] == 2 && points[1] == 6 && points[2] == 8 && points[3] == 8);
+    c[0] = 107; c[1] = 0; c[3] = 1; in[0] = 18; vdi(&pb);
+    VDI_CHECK(c[4] == 1 && out[0] == 18 && points[2] == 16 && points[3] == 16);
     c[0] = 101; c[5] = 1; vdi(&pb);
+    (void)Cconws("libvdi mapped surfaces, MFDB and pixel readback: PASS\r\n");
     (void)Cconws("libvdi packed bitmap: PASS\r\n");
     return 0;
 }

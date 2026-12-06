@@ -1,5 +1,6 @@
 /* Native userspace VDI entry. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "module.h"
+#include "raster.h"
 #include "gemerror.h"
 
 #define DRIVERS 32
@@ -229,4 +230,24 @@ void vdi(VDIPB *pb)
     unlock();
     if (!close) w->device->driver->dispatch(w->instance, pb);
     release(w);
+}
+
+int32_t vdi_draw_surface(VDIPB *pb, const VDI_SURFACE *surface,
+                         const int16_t clip[4])
+{
+    struct station *w;
+    int result;
+    if (!pb || !pb->control || !surface) return EINVAL;
+    pb->control[2] = pb->control[4] = 0;
+    lock();
+    w = find_station(pb->control[6]);
+    if (!w || w->device->driver != &vdi_screen_driver) {
+        unlock();
+        return EIHNDL;
+    }
+    w->refs++;
+    unlock();
+    result = vdi_screen_draw(w->instance, pb, surface, clip);
+    release(w);
+    return result;
 }

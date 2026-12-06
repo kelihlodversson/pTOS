@@ -1,0 +1,147 @@
+# Userspace VDI cutover (#1110)
+
+Baseline `733058edf2ef9041e82ce64cf9c41b6be9a64e9e` includes the shared
+library, native compatibility entry points and independent CDIS console
+from #1126. It still builds and uses the legacy kernel renderer.
+
+## Private x32 service inventory
+
+| Class 0x100 operation | Baseline consumers | Disposition |
+| --- | --- | --- |
+| OPEN, CLOSE | Old x32 client, libaes session and temporary draw workstations | Use native VDI open and close. The registry already implements lifetime. Screen instances need a CDIS target. |
+| CHECK | libaes session | Use the userspace workstation lifecycle. |
+| LINE, CLIP, COLOR | x32 client and libaes object draw | Use native VDI dispatch. Solid one-pixel lines, clipping and pen selection work for packed bitmap workstations. |
+| DRAW | x32 client, libaes object draw and layout | Move the opcodes listed below to native libvdi. Remove the bounded transport request and result records during retirement. |
+| PIXEL | x32 client and native VDI contract tests | Read through the current authorized target. Implement VDI readback conventions in userspace. |
+| VECTOR | x32 client and user callback tests | Preserve user callback semantics over generic input and timer delivery. |
+| SCREEN_COPY | libaes menus, popup, file selector and alerts | Convert modal save/restore to temporary composited surfaces where compatible. Use target-scoped raster copies for application operations. |
+| SCREEN_BUFFER | libaes menus, popup, file selector and alerts | Replace the kernel save buffer with CDIS overlay backing and userspace lifetime. |
+
+There is also a kernel-loaded x32 VDI image. Its loader and selector binding
+in `bdos/elfld.c` and `bdos/kproc.c` support the static client and
+`libptos-vdi.so.1` import packaging tests. Retire that path after desktop,
+ParaTOS and native test clients link the ordinary shared libvdi. ARM and
+m68k also have architecture-specific legacy VDI entries to retire.
+
+## Rendering inventory
+
+| Operations | Baseline libvdi coverage | Migration and kernel dependencies |
+| --- | --- | --- |
+| Physical and virtual open/close, bitmap workstations, ASSIGN.SYS, capability inquiries | Registry, loadable modules, packed bitmap MFDB and limited dimensions/capabilities | Retain registry and module loading. Replace framebuffer identity with scoped surface selection. Reconcile capability tables with implemented operations. |
+| Clear, clip, writing modes, colour set/query and pen selection | Clip, four writing modes and fixed 16-pen selection on bitmap targets | Reuse palette mapping and truecolor pseudo-palette rules from `vdi_col.c`. Clear and all writes respect target authorization. |
+| Polylines, line type, width, end caps, user pattern, markers and inquiries | Solid one-pixel polylines | Migrate patterns, clipping, wide-line joins and marker shapes from `vdi_line.c` and `vdi_marker.c` away from workstation and Line-A globals. |
+| Bar, filled rectangle/polygon, interior, hatch, fill pattern, perimeter and inquiries | Solid bar and rectangle | Migrate span and pattern logic in `vdi_fill.c` and the truecolor backends. Preserve GEM pattern phase in screen coordinates. |
+| GDP arcs, pie slices, circles, ellipses, rounded rectangles, justified text and Béziers | GDP bar | Reuse shape generation in `vdi_gdp.c` and `vdi_bezier.c` with the same userspace line and fill operations. |
+| Opaque and transparent raster copy, MFDB transform, pixel readback | Bitmap open and Line-A pixel primitives | Reuse the buffer ROP, planar word addressing and transform in `vdi_user_raster.c`. Separate its transport request from the algorithm. Add clipped, overlap-safe and stride-aware target operations, including monochrome icons on truecolor. |
+| Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
+| GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending | Migrate `vdi_gdos.c`, `vdi_sfont.c` and existing FreeType configuration. Replace kernel heap, file access and screen-blit dependencies with userspace services and explicit targets. |
+| Mouse form, show/hide, input inquiries and vectors | Pending | CDIS cursor presentation, CUIS input and generic kernel callbacks. Separate the hardware input path from `vdi_mouse.c` and `vdi_input.c`. |
+| Atari Line-A | A000–A005 with per-image state and scoped mappings | Reuse native raster operations for relevant remaining packed-surface compatibility. Preserve OrthoTOS trap/continuation handling. |
+
+Deferred from truecolor acceptance are historical planar framebuffer
+virtualization, heterogeneous display surface formats (#1111), hardware
+acceleration (#1127), full NVDI/EdDI, complete loader lifecycle (#1128),
+full PTY support, ARM/m68k AES desktop integration (#898) and the emulated
+AES environment (ParaTOS #6). Buffer-format support needed for existing
+GEM MFDB icons and images remains part of the cutover.
+
+## Integration and retirement
+
+- `lib/aes/graphics.c` owns the current service workstation. `draw.c` and
+  `layout.c` use the service for objects, USERDEF state and metrics.
+  `alerts.c`, `fsel.c`, `popup.c` and `menubar.c` use the screen-save
+  path. `arch/x32/transport.c` is the syscall transport to delete after
+  conversion. AES redraw scopes must identify a window and surface
+  explicitly, including nested callbacks and overlapping windows in one
+  process. CUIS visibility and CDIS mapping ownership remain independent.
+- `desk/deskrt.c` uses its own virtual workstation for direct drawing,
+  bitmap blits, text and clipping. Move it with libaes to shared libvdi
+  and keep the desktop content and decorations on their intended surfaces.
+- ParaTOS `host/ptos/x32/vdi.c` links the old client. Convert the guest
+  parameter block and nested MFDBs at the guest boundary and link
+  libvdi. OrthoTOS already dispatches through libvdi and preserves the
+  native legacy trap frame.
+- BIOS `conout.c`, `vt52.c`, `font.c` and `cdis_console.c` provide
+  independent text rendering. Audit remaining uses of legacy screen
+  geometry, `lineavars`, font and cursor state before deleting kernel VDI.
+- Keep the kernel and userspace build paths usable during migration.
+  At retirement remove kernel VDI render objects, workstation lifecycle,
+  the selector and private class, retired import bindings and Kconfig
+  selections. Inspect linked maps and symbols on all retained architectures.
+
+## Mapped render targets
+
+The libvdi screen rasterizer and native Line-A driver share a packed
+render target and a CDIS mapping path. The native workstation fixture
+draws with one workstation into two overlapping placements, checks
+each backing and its row padding independently, and exercises mapping
+lifetime after the surface descriptors close. This validates explicit
+target selection at library level. AES redraw scope integration is
+pending.
+
+The old x32 client and libvdi now share the caller-local MFDB raster
+engine. Native libvdi handles opaque copies, planar transforms, monochrome
+transparent copies into packed truecolor or monochrome, and screen-form
+copies on a mapped target. Native tests verify clipped blits and readback
+with a nonzero origin and padded rows. Screen MFDBs resolve only to the
+supplied target. The legacy x32 client keeps its existing packed layout
+and input validation during the transition.
+
+The native palette starts with the existing truecolor defaults. The
+workstation implements 256 pens, requested and realized colour inquiries,
+and palette-index pixel readback. The packed raster uses the shared GEM
+line styles, fill patterns and hatch data. Line-A rectangle and scanline
+fills use the same userspace primitive. Filled polygons share scanline
+geometry with GEM's existing renderer. GDP bars, circles, ellipses, arcs
+and pie slices reuse the same fill and line routines and original fixed-point
+curve table. Polymarker uses the original six GEM shapes. Wide lines,
+line ends, rounded boxes and justified text remain pending.
+
+System bitmap text now uses the shared ST 6×6, 8×8 and 8×16 glyph data
+and the existing fixed-point scaling rules. Native workstations provide
+height, point size, alignment, extent and font metrics, and render
+bold, light and underlined text. Rotated text, remaining effects,
+Unicode modes and scalable fonts still require migration.
+
+The x32 scene regression paints its background and two overlapping
+same-process windows through libvdi. It checks the original scanout
+colours, console takeover and restoration after normal and fault exit,
+and composition after a direct mapped CPU write.
+
+### Opcode status
+
+The following tracks dispatch in native libvdi. The production x32
+desktop and AES still use the legacy path. The current native regression
+exercises bitmap and explicitly selected CDIS targets.
+
+| Status | Opcode and operation |
+| --- | --- |
+| Native registry | 1/2 physical and 100/101 virtual and bitmap workstation lifetime |
+| Native target drawing | 3 clear, 6 narrow polyline, 7 marker, 8 bitmap text, 9 polygon, 11/1–7 GDP bar and curves, 114 filled rectangle |
+| Native drawing state | 14 palette, 15 line type, 17 line pen, 18–20 marker state, 22–25 text and fill pens/patterns, 32 writing mode, 104 perimeter, 112/113 custom patterns, 129 clipping |
+| Native inquiries | 26 palette, 36/37 marker and fill, 38 text attributes, 102 limited extended capabilities, 105 pixel readback, 116/117 extent and width, 130/131 bitmap face name and metrics |
+| Native bitmap text | 12 height, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point |
+| Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
+| Rendering pending | 11/8–10 rounded boxes and justified text, 13 rotation, 16 wide lines, 35 line attributes, 103 contour fill, 108 line ends, remaining effects in 106 |
+| Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 118 timer vector, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
+| Font migration pending | 119/120 GDOS font lifetime, 190 character index, 229–232 font metadata and width, 234–237 kerning and mapping modes, 239–241 glyph data/extent/text, 243 outline, 245–247 error/points/advance, 249–255 cache, size, skew and table handling |
+| Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |
+| Baseline no-ops | 4, 10, 27, 29, 34, 132, 133, 233, 238, 242, 244, 248. Disabled Bézier GDP subcode 13 is outside current baseline coverage. |
+
+## Verification
+
+Run the workstation and module fixtures, `make test-cdis-scene`, CUIS and
+desktop native suites, RCS editing and golden round-trip, OrthoTOS and
+ParaTOS native compatibility, hosted sanitizers and full Build and
+Amiberry CI. Verify two windows owned by one process as well as independent
+processes, window replacement and process-fault cleanup, unobscured and
+occluded redraws, modal surfaces and console takeover. Verify direct CPU
+writes and idle clean surfaces separately. Record rendering and composition
+timings per architecture with emulator and hardware results identified.
+
+The pristine master Build had a pre-existing virt-m68k VFAT failure.
+FAT12 and FAT16 passed. The FAT32 probe reported
+`XFS FreeMiNT native VFAT: FAIL (-10)`.
+A local boot of the same kernel baseline passed the FAT12, FAT16 and FAT32
+probes with the workspace toolchain and QEMU.
+[Baseline job](https://github.com/kelihlodversson/pTOS/actions/runs/47654002204/job/146096152130)

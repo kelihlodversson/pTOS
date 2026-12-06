@@ -8,23 +8,21 @@
 /* Leave empty page tables between the scanlines of the front surface. */
 #define FRONT_STRIDE (4 * 1024 * 1024)
 
-static volatile uint32_t *surface(ULONG window, ULONG width, ULONG height, ULONG stride, ULONG color)
+int paint_surface(int fd, short x, short y, short width, short height, uint32_t color);
+
+static volatile uint32_t *surface(ULONG window, short x, short y,
+                                  short width, short height, ULONG stride, ULONG color)
 {
     CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, width, height, stride};
     LONG fd = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
-    volatile uint32_t *pixels;
     LONG address;
-    ULONG x, y;
-    if (fd < 0) return NULL;
+    if (fd < 0 || !paint_surface(fd, x, y, width, height, color)) return NULL;
     address = sys6(GEMDOS_MMAP, 0, layout.stride * height,
                    PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (address <= 0) return NULL;
-    pixels = (volatile uint32_t *)(uintptr_t)address;
-    for (y = 0; y < height; y++)
-        for (x = 0; x < width; x++) pixels[y * (stride / 4) + x] = color;
-    if (probe_call6(CUIS_WINDOW_SURFACE, window, fd, 0, 0, 0, 0) < 0 ||
+    if (address <= 0 ||
+        probe_call6(CUIS_WINDOW_SURFACE, window, fd, 0, 0, 0, 0) < 0 ||
         probe_gemdos(0x3e, fd, 0, 0, 0) < 0) return NULL;
-    return pixels;
+    return (volatile uint32_t *)(uintptr_t)address;
 }
 
 static int launch_console(LONG session, const char *action)
@@ -62,11 +60,11 @@ int main(int argc, char **argv)
     session = probe_session_open();
     if (session < 0 || probe_display_lock(session, 1, 0) < 0 ||
         probe_call5(CUIS_BACKGROUND, session, 1, 0, 0, 0) < 0 ||
-        !surface(CUIS_REGION_BACKGROUND, 96, 80, (96 + 3) * 4, 0x00123456)) goto fail;
+        !surface(CUIS_REGION_BACKGROUND, 0, 0, 96, 80, (96 + 3) * 4, 0x00123456)) goto fail;
     rear = probe_window_create(8, 8, 56, 48);
     front = probe_window_create(32, 24, 48, 48);
-    if (rear < 0 || front < 0 || !surface(rear, 56, 48, (56 + 3) * 4, 0x00b07030)) goto fail;
-    pixels = surface(front, 48, 48, FRONT_STRIDE, 0x002080e0);
+    if (rear < 0 || front < 0 || !surface(rear, 8, 8, 56, 48, (56 + 3) * 4, 0x00b07030)) goto fail;
+    pixels = surface(front, 32, 24, 48, 48, FRONT_STRIDE, 0x002080e0);
     if (!pixels || probe_window_show(rear) < 0 || probe_window_show(front) < 0 ||
         probe_display_lock(session, 0, 0) < 0) goto fail;
     probe_gemdos(9, (uintptr_t)"CDIS mapped scene ready\r\n", 0, 0, 0);

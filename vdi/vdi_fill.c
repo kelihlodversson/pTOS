@@ -53,91 +53,8 @@ const UWORD ROM_UD_PATRN[16] = {
     0x1108, 0x0810, 0x0B70, 0x0650, 0x07A0, 0x1E20, 0x1BC0, 0x1800
 };
 
-static const UWORD OEMMSKPAT = 7;
-static const UWORD OEMPAT[128] = {
-    /* Brick */
-    0xFFFF, 0x8080, 0x8080, 0x8080, 0xFFFF, 0x0808, 0x0808, 0x0808,
-    /* Diagonal Bricks */
-    0x2020, 0x4040, 0x8080, 0x4141, 0x2222, 0x1414, 0x0808, 0x1010,
-    /* Grass */
-    0x0000, 0x0000, 0x1010, 0x2828, 0x0000, 0x0000, 0x0101, 0x8282,
-    /* Trees */
-    0x0202, 0x0202, 0xAAAA, 0x5050, 0x2020, 0x2020, 0xAAAA, 0x0505,
-    /* Dashed x's */
-    0x4040, 0x8080, 0x0000, 0x0808, 0x0404, 0x0202, 0x0000, 0x2020,
-    /* Cobble Stones */
-    0x6606, 0xC6C6, 0xD8D8, 0x1818, 0x8181, 0x8DB1, 0x0C33, 0x6000,
-    /* Sand */
-    0x0000, 0x0000, 0x0400, 0x0000, 0x0010, 0x0000, 0x8000, 0x0000,
-    /* Rough Weave */
-    0xF8F8, 0x6C6C, 0xC6C6, 0x8F8F, 0x1F1F, 0x3636, 0x6363, 0xF1F1,
-    /* Quilt */
-    0xAAAA, 0x0000, 0x8888, 0x1414, 0x2222, 0x4141, 0x8888, 0x0000,
-    /* Patterned Cross */
-    0x0808, 0x0000, 0xAAAA, 0x0000, 0x0808, 0x0000, 0x8888, 0x0000,
-    /* Balls */
-    0x7777, 0x9898, 0xF8F8, 0xF8F8, 0x7777, 0x8989, 0x8F8F, 0x8F8F,
-    /* Vertical Scales */
-    0x8080, 0x8080, 0x4141, 0x3E3E, 0x0808, 0x0808, 0x1414, 0xE3E3,
-    /* Diagonal scales */
-    0x8181, 0x4242, 0x2424, 0x1818, 0x0606, 0x0101, 0x8080, 0x8080,
-    /* Checker Board */
-    0xF0F0, 0xF0F0, 0xF0F0, 0xF0F0, 0x0F0F, 0x0F0F, 0x0F0F, 0x0F0F,
-    /* Filled Diamond */
-    0x0808, 0x1C1C, 0x3E3E, 0x7F7F, 0xFFFF, 0x7F7F, 0x3E3E, 0x1C1C,
-    /* Herringbone */
-    0x1111, 0x2222, 0x4444, 0xFFFF, 0x8888, 0x4444, 0x2222, 0xFFFF
-};
-
-static const UWORD DITHRMSK = 3;              /* mask off all but four scans */
-static const UWORD DITHER[32] = {
-    0x0000, 0x4444, 0x0000, 0x1111,     /* intensity level 2 */
-    0x0000, 0x5555, 0x0000, 0x5555,     /* intensity level 4 */
-    0x8888, 0x5555, 0x2222, 0x5555,     /* intensity level 6 */
-    0xAAAA, 0x5555, 0xAAAA, 0x5555,     /* intensity level 8 */
-    0xAAAA, 0xDDDD, 0xAAAA, 0x7777,     /* intensity level 10 */
-    0xAAAA, 0xFFFF, 0xAAAA, 0xFFFF,     /* intensity level 12 */
-    0xEEEE, 0xFFFF, 0xBBBB, 0xFFFF,     /* intensity level 14 */
-    0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF      /* intensity level 16 */
-};
-
-static const UWORD HAT_0_MSK = 7;
-static const UWORD HATCH0[48] = {
-    /* narrow spaced + 45 */
-    0x0101, 0x0202, 0x0404, 0x0808, 0x1010, 0x2020, 0x4040, 0x8080,
-    /* medium spaced thick 45 deg */
-    0x6060, 0xC0C0, 0x8181, 0x0303, 0x0606, 0x0C0C, 0x1818, 0x3030,
-    /* medium +-45 deg */
-    0x4242, 0x8181, 0x8181, 0x4242, 0x2424, 0x1818, 0x1818, 0x2424,
-    /* medium spaced vertical */
-    0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080,
-    /* medium spaced horizontal */
-    0xFFFF, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
-    /* medium spaced cross */
-    0xFFFF, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080
-};
-
-static const UWORD HAT_1_MSK = 0xF;
-static const UWORD HATCH1[96] = {
-    /* wide +45 deg */
-    0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080,
-    0x0100, 0x0200, 0x0400, 0x0800, 0x1000, 0x2000, 0x4000, 0x8000,
-    /* widely spaced thick 45 deg */
-    0x8003, 0x0007, 0x000E, 0x001C, 0x0038, 0x0070, 0x00E0, 0x01C0,
-    0x0380, 0x0700, 0x0E00, 0x1C00, 0x3800, 0x7000, 0x0E000, 0x0C001,
-    /* widely +- 45 deg */
-    0x8001, 0x4002, 0x2004, 0x1008, 0x0810, 0x0420, 0x0240, 0x0180,
-    0x0180, 0x0240, 0x0420, 0x0810, 0x1008, 0x2004, 0x4002, 0x8001,
-    /* widely spaced vertical */
-    0x8000, 0x8000, 0x8000, 0x8000, 0x8000, 0x8000, 0x8000, 0x8000,
-    0x8000, 0x8000, 0x8000, 0x8000, 0x8000, 0x8000, 0x8000, 0x8000,
-    /* widely spaced horizontal */
-    0xFFFF, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
-    0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
-    /* widely spaced horizontal/vert cross */
-    0xFFFF, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080,
-    0xFFFF, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080,
-};
+#include "vdi_patterns.h"
+#include "vdi_geometry.h"
 
 const UWORD HOLLOW = 0;
 const UWORD SOLID = 0xFFFF;
@@ -339,73 +256,11 @@ void vdi_vqf_attributes(Vwk * vwk)
 void
 st_fl_ptr(Vwk * vwk)
 {
-    WORD fi, pm;
-    const UWORD *pp = NULL;
-
-    fi = vwk->fill_index;
-    pm = 0;
-    switch (vwk->fill_style) {
-    case FIS_HOLLOW:
-        pp = &HOLLOW;
-        break;
-
-    case FIS_SOLID:
-        pp = &SOLID;
-        break;
-
-    case FIS_PATTERN:
-        if (fi < 8) {
-            pm = DITHRMSK;
-            pp = &DITHER[fi * (pm + 1)];
-        } else {
-            pm = OEMMSKPAT;
-            pp = &OEMPAT[(fi - 8) * (pm + 1)];
-        }
-        break;
-    case FIS_HATCH:
-        if (fi < 6) {
-            pm = HAT_0_MSK;
-            pp = &HATCH0[fi * (pm + 1)];
-        } else {
-            pm = HAT_1_MSK;
-            pp = &HATCH1[(fi - 6) * (pm + 1)];
-        }
-        break;
-    case FIS_USER:
-        pm = 0x000f;
-        pp = (UWORD *)&vwk->ud_patrn[0];
-        break;
-    }
-    vwk->patptr = (UWORD *)pp;
-    vwk->patmsk = pm;
-}
-
-
-
-/*
- * bub_sort - sorts an array of words
- *
- * This routine bubble-sorts an array of words into ascending order.
- *
- * input:
- *     buf   - ptr to start of array.
- *     count - number of words in array.
- */
-static void
-bub_sort (WORD * buf, WORD count)
-{
-    int i, j;
-
-    for (i = count-1; i > 0; i--) {
-        WORD * ptr = buf;               /* reset pointer to the array */
-        for (j = 0; j < i; j++) {
-            WORD val = *ptr++;   /* word */    /* get next value */
-            if ( val > *ptr ) {    /* yes - do nothing */
-                *(ptr-1) = *ptr;   /* word */    /* nope - swap them */
-                *ptr = val;   /* word */
-            }
-        }
-    }
+    UWORD mask;
+    const UWORD *pattern = vdi_fill_pattern(vwk->fill_style, vwk->fill_index,
+                                           (const UWORD *)vwk->ud_patrn, &mask);
+    vwk->patptr = (UWORD *)pattern;
+    vwk->patmsk = mask;
 }
 
 
@@ -445,48 +300,11 @@ void clc_flit(const VwkAttrib *attr, const VwkClip *clipper, const Point *point,
         bufptr = vdishare.main.fill_buffer;
 
         /* find intersection points of scan line with poly edges. */
-        for (i = 0; i < vectors; i++) {
-            WORD y1, y2, dy;
-
-            y1 = point[i].y;        /* fetch y-value of 1st endpoint. */
-            y2 = point[i+1].y;      /* fetch y-value of 2nd endpoint. */
-
-            /* if the current vector is horizontal, ignore it. */
-            dy = y2 - y1;
-            if (dy) {
-                WORD dy1, dy2;
-
-                /* fetch scan-line y. */
-                dy1 = y - y1;       /* d4 - delta y1. */
-                dy2 = y - y2;       /* d3 - delta y2. */
-
-                /*
-                 * Determine whether the current vector intersects with the scan
-                 * line we wish to draw.  This test is performed by computing the
-                 * y-deltas of the two endpoints from the scan line.
-                 * If both deltas have the same sign, then the line does
-                 * not intersect and can be ignored.  The origin for this
-                 * test is found in Newman and Sproull.
-                 */
-                if ((dy1^dy2) < 0) {
-                    int dx;
-                    WORD x1, x2;
-                    x1 = point[i].x;        /* fetch x-value of 1st endpoint. */
-                    x2 = point[i+1].x;      /* fetch x-value of 2nd endpoint. */
-                    dx = (x2 - x1) << 1;    /* so we can round by adding 1 below */
-                    if (intersections >= MAX_VERTICES)
-                        break;
-                    intersections++;
-                    /* fill edge buffer with x-values */
-                    if (dx < 0) {
-                        /* does ((dy2 * dx / dy + 1) >> 1) + x2; */
-                        *bufptr++ = ((mul_div(dy2, dx, dy) + 1) >> 1) + x2;
-                    }
-                    else {
-                        /* does ((dy1 * dx / dy + 1) >> 1) + x1; */
-                        *bufptr++ = ((mul_div(dy1, dx, dy) + 1) >> 1) + x1;
-                    }
-                }
+        for (i = 0; i < vectors && intersections < MAX_VERTICES; i++) {
+            if (vdi_scanline_crossing(point[i].x, point[i].y,
+                                      point[i+1].x, point[i+1].y, y, bufptr)) {
+                bufptr++;
+                intersections++;
             }
         }
 
@@ -500,12 +318,7 @@ void clc_flit(const VwkAttrib *attr, const VwkClip *clipper, const Point *point,
         if (intersections < 2)
             continue;
 
-        /*
-         * Sort the intersections.  There are almost always exactly 2, except
-         * for weird shapes (if this wasn't true, bubble sort would be a bad
-         * choice).
-         */
-        bub_sort(vdishare.main.fill_buffer, intersections);
+        vdi_sort_crossings(vdishare.main.fill_buffer, intersections);
 
         /*
          * Testing under Atari TOS shows that the fill area always *includes*

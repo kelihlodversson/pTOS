@@ -872,11 +872,14 @@ obj/x32:
 
 # The native VDI entry is a user library. It never exports a ring-0 address
 # and never passes a general VDIPB across the syscall boundary.
-X32_VDI_OBJ = obj/x32/vdi_client.o obj/x32/vdi_user.o obj/x32/vdi_user_raster.o obj/x32/vdi_user_draw.o
+X32_VDI_OBJ = obj/x32/vdi_client.o obj/x32/vdi_user.o obj/x32/vdi_user_raster.o obj/x32/vdi_user_draw.o obj/x32/vdi_mfdb.o
 obj/x32/vdi_client.o: vdi/x32/vdi_client.c include/vdi_service.h include/vdi_user.h include/vdipb.h $(AUTOCONF_H) | obj/x32
 	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
 obj/x32/vdi_user.o: vdi/vdi_user.c include/vdi_user.h $(AUTOCONF_H) | obj/x32
 	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
+obj/x32/vdi_mfdb.o: lib/vdi/mfdb.c include/vdi_bitmap.h | obj/x32
+	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
+
 obj/x32/vdi_user_raster.o: vdi/vdi_user_raster.c include/vdi_service.h include/vdi_user.h $(AUTOCONF_H) | obj/x32
 	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
 obj/x32/vdi_user_draw.o: vdi/vdi_user_draw.c include/vdi_service.h $(AUTOCONF_H) | obj/x32
@@ -995,7 +998,7 @@ endif
 .PHONY: vdi-contract-test
 vdi-contract-test: $(AUTOCONF_H)
 	$(filter-out -pedantic,$(NATIVECC)) -Iinclude -Iobj -DX32_USERLAND -DVDI_CONTRACT_HOST_TEST \
-	  tests/vdi_contract/vdi_contract.c vdi/vdi_user.c vdi/vdi_user_raster.c vdi/vdi_user_draw.c -o obj/vdi-contract-test
+	  tests/vdi_contract/vdi_contract.c vdi/vdi_user.c vdi/vdi_user_raster.c vdi/vdi_user_draw.c lib/vdi/mfdb.c -o obj/vdi-contract-test
 	./obj/vdi-contract-test
 	python3 tests/vdi_contract/check_inventory.py
 
