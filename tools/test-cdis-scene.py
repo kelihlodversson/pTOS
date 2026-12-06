@@ -57,7 +57,8 @@ def run(work):
     firmware = Path(os.environ.get("OVMF_DIR", "/usr/share/OVMF"))
     shutil.copy(firmware / "OVMF_VARS_4M.fd", work / "vars.fd")
     serial = work / "serial"
-    args = ["qemu-system-x86_64", "-machine", "pc", "-cpu", "qemu64,+pdpe1gb", "-m", "256",
+    # PROBE.SO has a 192 MiB virtual span and must load without faulting in its gaps.
+    args = ["qemu-system-x86_64", "-machine", "pc", "-cpu", "qemu64,+pdpe1gb", "-m", "160",
             "-display", "none", "-nic", "none", "-monitor", "none", "-qmp", "stdio",
             "-serial", f"file:{serial}", "-drive", f"format=raw,file={disk}",
             "-drive", f"if=pflash,readonly=on,format=raw,file={firmware}/OVMF_CODE_4M.fd",

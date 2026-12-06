@@ -43,7 +43,7 @@ void dl_file_writable(DL_FILE_IMAGE *o)
  * pages or non-page-congruent layouts use anonymous copies instead. Extra file
  * bytes outside a segment's logical extent may occupy its rounded file page,
  * as in ordinary ELF mappings; only actual BSS requires zeroing. */
-static int populate(DL_FILE_IMAGE *o, uint32_t file, uint32_t address, int handle)
+static int populate(DL_FILE_IMAGE *o, uint32_t file, uint32_t address, int handle, int map_pages)
 {
     uint32_t i, j, page, bias = address - o->plan.base;
     for (i = 0; i < o->plan.nload; i++) {
@@ -53,7 +53,7 @@ static int populate(DL_FILE_IMAGE *o, uint32_t file, uint32_t address, int handl
             uint32_t begin = page > l->address ? page : l->address;
             uint32_t end = page + 4096 < file_end ? page + 4096 : file_end;
             uint32_t at, offset = l->offset + begin - l->address;
-            int direct = (l->offset & 4095) == (l->address & 4095) &&
+            int direct = map_pages && (l->offset & 4095) == (l->address & 4095) &&
                          l->offset >= (l->address & 4095);
             for (j = 0; direct && j < o->plan.nload; j++) {
                 DL_LOAD *other = &o->plan.loads[j];
@@ -78,7 +78,7 @@ static int populate(DL_FILE_IMAGE *o, uint32_t file, uint32_t address, int handl
                 for (at = begin; at < end; at++) *to++ = *from++;
             }
         }
-        if (l->memsz > l->filesz && (file_end & 4095)) {
+        if (map_pages && l->memsz > l->filesz && (file_end & 4095)) {
             uint32_t end = (file_end + 4095) & ~4095U;
             if (end > l->address + l->memsz) end = l->address + l->memsz;
             for (page = file_end; page < end; page++)
@@ -111,7 +111,7 @@ void dl_file_close(DL_FILE_IMAGE *o)
     o->reservation = 0;
 }
 
-static int open_image(DL_FILE_IMAGE *o, const char *path, const char *name, int copy)
+static int open_image(DL_FILE_IMAGE *o, const char *path, const char *name, int map_pages)
 {
     uint32_t file = 0, size = 0, address, reserve;
     int64_t handle, length;
@@ -132,14 +132,9 @@ static int open_image(DL_FILE_IMAGE *o, const char *path, const char *name, int 
     if ((uint64_t)address + o->plan.size > (uint64_t)o->reservation + reserve) {
         dl_file_close(o); goto done;
     }
-    /* After startup, threads can map concurrently. Keep the entire private
-     * reservation continuously occupied while admitting a late-loaded image. */
-    if (copy)
-        populated = dl_image_copy(&o->plan, (const unsigned char *)(uintptr_t)file, size,
-                                   (unsigned char *)(uintptr_t)address, o->plan.size,
-                                   address - o->plan.base, &o->object) == DL_OK;
-    else
-        populated = populate(o, file, address, handle);
+    /* Late loads keep the private reservation continuously occupied. Copy
+     * only file bytes into its demand-zero pages, leaving BSS and gaps lazy. */
+    populated = populate(o, file, address, handle, map_pages);
     if (!populated ||
         !o->object.has_soname || !equal(dl_string(&o->object, o->object.soname), name)) {
         dl_file_close(o); goto done;
@@ -157,12 +152,12 @@ done:
 
 int dl_file_open(DL_FILE_IMAGE *o, const char *path, const char *name)
 {
-    return open_image(o, path, name, 0);
+    return open_image(o, path, name, 1);
 }
 
 int dl_file_open_late(DL_FILE_IMAGE *o, const char *path, const char *name)
 {
-    return open_image(o, path, name, 1);
+    return open_image(o, path, name, 0);
 }
 
 int dl_file_code(const DL_FILE_IMAGE *f, uintptr_t address)

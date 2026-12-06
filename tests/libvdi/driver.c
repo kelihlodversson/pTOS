@@ -2,7 +2,8 @@
 #include "libvdi_driver.h"
 
 extern short vdi_probe_device(void);
-static short active;
+/* The x32 scene fixture places this state after a large virtual gap. */
+static short active __attribute__((section(".probe_state")));
 static int32_t initialize(short device)
 {
     if (active || device != vdi_probe_device()) return -1;

@@ -52,7 +52,8 @@ obj/libvdi/vdicaps.so: tests/libvdi/caps.c $(AUTOCONF_H)
 obj/libvdi/probe.so: tests/libvdi/driver.c obj/libvdi/vdicaps.so $(LIBVDI_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -shared \
-	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,probe.so -o $@ $< obj/libvdi/vdicaps.so
+	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,probe.so \
+	  -Wl,--section-start,.probe_state=0x0c000000 -o $@ $< obj/libvdi/vdicaps.so
 
 obj/libvdi/MODTEST.TOS: tests/libvdi/module_client.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
