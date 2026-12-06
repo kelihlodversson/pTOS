@@ -26,10 +26,7 @@ CDIS and process-local compatibility handlers, and Line-A still uses
 generic exception delivery. The m68k kernel no longer links VDI
 workstation, primitive, blitter, mouse or timer code. The BIOS timer
 and vector input delivery still use their original interfaces. The
-boot-time scalable system-font setup still links the FreeType port,
-catalog scan and fixed-cell font builder on m68k. It has no VDI
-workstation lookup or scalable font cache. The ARM legacy VDI entry
-remains a ParaTOS dependency.
+ARM legacy VDI entry remains a ParaTOS dependency.
 
 ## Rendering inventory
 
@@ -42,7 +39,7 @@ remains a ParaTOS dependency.
 | GDP arcs, pie slices, circles, ellipses, rounded rectangles, justified text and Béziers | GDP bar | Reuse shape generation in `vdi_gdp.c` and `vdi_bezier.c` with the same userspace line and fill operations. |
 | Opaque and transparent raster copy, MFDB transform, pixel readback | Bitmap open and Line-A pixel primitives | Reuse the buffer ROP, planar word addressing and transform in `vdi_user_raster.c`. Separate its transport request from the algorithm. Add clipped, overlap-safe and stride-aware target operations, including monochrome icons on truecolor. |
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
-| GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending | Migrate `vdi_gdos.c`, `vdi_sfont.c` and existing FreeType configuration. Replace kernel heap, file access and screen-blit dependencies with userspace services and explicit targets. |
+| GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages and fixed-cell system face run in libvdi. FreeType is a native shared dependency. Extended Speedo/NVDI inquiry and effects coverage is still incomplete. |
 | Mouse form, show/hide, input inquiries and vectors | Pending | CDIS cursor presentation, CUIS input and generic kernel callbacks. Separate the hardware input path from `vdi_mouse.c` and `vdi_input.c`. |
 | Atari Line-A | A000–A006 with per-image state and scoped mappings | Reuse native raster operations for relevant remaining packed-surface compatibility. Preserve OrthoTOS trap/continuation handling. |
 
@@ -81,8 +78,8 @@ GEM MFDB icons and images remains part of the cutover.
   native legacy trap frame.
 - BIOS `conout.c`, `vt52.c`, `font.c` and `cdis_console.c` provide
   independent text rendering. Console font selection uses the current
-  display mode and the locale's built-in bitmaps. Legacy Line-A font
-  publication and GDOS font substitutions are confined to `lineainit.c`.
+  display mode and the locale's built-in bitmaps. The kernel no longer
+  builds FreeType, scans for outline fonts or substitutes its system font.
   The console objects have no VDI or Line-A symbol imports. The video
   mode and boot entry points still initialize legacy graphics separately.
 - Before CDIS starts, VT52 writes to the hardware-backed scanout. Once
@@ -141,8 +138,15 @@ BICS, UCS-2 and UTF-16 mapping rules. UTF-16 surrogate pairs consume one
 glyph, including the bitmap fallback glyph for unmapped characters.
 Bitmap glyphs support the four GEM text orientations and report rotated
 extents. GDP justified bitmap text shares the legacy adjustment and
-rounding rules for character and word spacing. Remaining effects and
-scalable fonts still require migration.
+rounding rules for character and word spacing. The native GDOS scans the
+boot drive’s `GEMSYS/FONTS` directory and supports TrueType, OpenType and
+collections. It assigns stable face IDs, retains selected sizes and maps
+Unicode pages to the shared packed rasterizer. `GEMSYS/PTOS.INF` can select
+a monospaced system face for VDI with `SYSTEMFONT=NAME.TTF`. Its glyphs
+keep the 8×8 and 8×16 cell geometry, with ROM bitmap fallback for glyphs
+missing in the configured font. FreeType is linked as `libft2.so`, with an
+ABI-matched `libft2f.so` for m68k fastcall. The library names fit the
+loader's 8.3 dependency rule.
 
 The x32 scene regression paints its background and two overlapping
 same-process windows through ordinary `vdi()` dispatch. It checks the
@@ -166,7 +170,8 @@ and explicitly selected CDIS targets.
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
 | Rendering pending | 103 contour fill, 108 arrowheads, remaining effects in 106 |
 | Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 118 timer vector, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
-| Font migration pending | 119/120 GDOS font lifetime, 190 character index, 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 error/points/advance, 249–255 cache, size, skew and table handling |
+| Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush and capacity |
+| Font migration pending | 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 errors, fixed-point sizing and advance, 249–250 cache files, 252–254 size, skew and table handling, and remaining effects |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |
 | Baseline no-ops | 4, 10, 27, 29, 34, 132, 133, 233, 238, 242, 244, 248. Disabled Bézier GDP subcode 13 is outside current baseline coverage. |
 
@@ -182,8 +187,9 @@ writes and idle clean surfaces separately. Record rendering and composition
 timings per architecture with emulator and hardware results identified.
 
 `make orthotos-boot-test` checks the virt-m68k kernel symbol table for
-the retired entry points, workstation and blitters. With CDIS enabled
-it runs the native OrthoTOS VDI and Line-A fixtures through libvdi.
+the retired entry points, workstation and blitters and for FreeType.
+With CDIS enabled it runs the native OrthoTOS VDI, GDOS and Line-A
+fixtures through libvdi.
 It also runs the headless fixture with no graphics shared library.
 
 The pristine master Build had a pre-existing virt-m68k VFAT failure.

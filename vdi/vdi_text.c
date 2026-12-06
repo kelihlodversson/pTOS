@@ -24,7 +24,6 @@
 #include "biosext.h"
 #include "has.h"
 #include "vdi_textblit.h"
-#include "vdi_gdos.h"
 
 
 extern WORD deftxbuf[];         /* Default text scratch buffer */
@@ -59,10 +58,6 @@ static WORD calc_height(Vwk *vwk)
  */
 static BOOL bold_in_cell(const Fonthead *fnt_ptr)
 {
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if ((fnt_ptr->flags & (F_SFONT | F_SFONT_FIXED)) == (F_SFONT | F_SFONT_FIXED))
-        return TRUE;
-#endif
     return (fnt_ptr->flags & F_MONOSPACE) != 0;
 }
 
@@ -288,133 +283,6 @@ static inline void justify_step(JUSTINFO *justified, WORD ch)
     }
 }
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-/*
- * The ink of a scalable font's glyphs that leaves their cells (an italic f, the
- * tail of a j, a slanted letter) is not in the cells, which are as wide as the
- * advances: it is in cells of its own (vdi_sfont_overhang()), two to a
- * character, the part left of its cell and the part right of it.  Replace
- * mode, in which a cell's background is drawn too, would have a character
- * cover the ink of the one before it, so that ink is output after all the
- * characters, transparently, in a pass of its own (see output_text()): the
- * string is gone through again, from where it started and with the same
- * spacing, and these cells are output where the characters' cells are, the
- * left part before it and the right part after it.
- */
-static BOOL over_pass;                  /* output_run(): only the ink outside the cells */
-static BOOL overhang_seen;              /* a run was in a font with such ink */
-
-/* move the destination 'd' pixels along the baseline */
-static void move_along(WORD d)
-{
-    switch(linea_vars.CHUP) {
-    default:
-        linea_vars.DESTX += d;
-        break;
-    case 900:
-        linea_vars.DESTY -= d;
-        break;
-    case 1800:
-        linea_vars.DESTX -= d;
-        break;
-    case 2700:
-        linea_vars.DESTY += d;
-        break;
-    }
-}
-
-/*
- * In the overhang pass, instead of a character's cell (set up by load_char(),
- * and in 'temp' of the font): the cells of ink that leave it (none if the
- * font has no 'off'), and the move on to where the next character goes, which
- * is what text_blt() makes of the cell's width and the style
- */
-static void draw_overhang(WORD temp, const UWORD *off, const UBYTE *form, UWORD form_width)
-{
-    WORD x = linea_vars.DESTX, y = linea_vars.DESTY;
-    WORD delx = linea_vars.DELX, adv = delx;
-    WORD mono = linea_vars.MONO;
-    WORD left, right;
-    const UBYTE *fbase = linea_vars.FBASE;
-    WORD fwidth = linea_vars.FWIDTH;
-    BOOL turned = linea_vars.CHUP == 900 || linea_vars.CHUP == 2700;
-
-    if ((linea_vars.STYLE & F_THICKEN) && !mono)
-        adv += linea_vars.WEIGHT;
-    if (linea_vars.STYLE & F_OUTLINE)
-        adv += OUTLINE_THICKNESS * 2;
-
-    left = right = 0;
-    if (off)
-    {
-        left = off[2 * temp + 1] - off[2 * temp];
-        right = off[2 * temp + 2] - off[2 * temp + 1];
-    }
-    /*
-     * XOR toggles a pixel each time it is drawn: the cell and a piece, each
-     * thickened, outlined or slanted by itself, overlap, and would toggle the
-     * same pixels twice.  That ink is left as the cells have it.
-     */
-    if (linea_vars.WRT_MODE == WM_XOR && (linea_vars.STYLE & (F_THICKEN | F_OUTLINE | F_SKEW)))
-        left = right = 0;
-    /*
-     * the true colour backends do not keep skewed text inside the clip
-     * (see tc_text_blit() and the transparent loops of text_blt()): a
-     * piece at the edge of the screen would write into the line before or
-     * after.  That ink is left as the cells have it.
-     */
-    if (linea_vars.STYLE & F_SKEW)
-        left = right = 0;
-    /*
-     * the light mask is rotated for each row of the screen, from the
-     * bottom of what is drawn: turned by 90 or 270 degrees a piece would
-     * have to start it where the cell's would be at that row, which
-     * depends on the clipping, the bold and the outline.  Not drawn.
-     */
-    if ((linea_vars.STYLE & F_LIGHT) && turned)
-        left = right = 0;
-    if (left > 0 || right > 0)
-    {
-        linea_vars.FBASE = form;
-        linea_vars.FWIDTH = form_width;
-        /*
-         * A piece is not a cell of a fixed-pitch font, whose bold stays in
-         * it (the last columns of the source are not drawn, as thickening
-         * puts them in the cell's): it is thickened as the cell of any
-         * other font is, and so is one column wide.  Each piece is drawn
-         * from the top of the form, whatever clipping the one before
-         * moved the source by (do_clip() does that to SOURCEX and SOURCEY).
-         */
-        linea_vars.MONO = 0;
-        if (left > 0)
-        {
-            linea_vars.SOURCEX = off[2 * temp];
-            linea_vars.SOURCEY = 0;
-            linea_vars.DELX = left;
-            move_along(-left);
-            text_blt();
-            linea_vars.DESTX = x;
-            linea_vars.DESTY = y;
-        }
-        if (right > 0)
-        {
-            /* where the cell ends, which its thickening or outline does not move */
-            linea_vars.SOURCEX = off[2 * temp + 1];
-            linea_vars.SOURCEY = 0;
-            linea_vars.DELX = right;
-            move_along(delx);
-            text_blt();
-            linea_vars.DESTX = x;
-            linea_vars.DESTY = y;
-        }
-        linea_vars.MONO = mono;
-        linea_vars.FBASE = fbase;
-        linea_vars.FWIDTH = fwidth;
-        linea_vars.DELX = delx;
-    }
-    move_along(adv);
-}
-#endif
 
 /*
  * output specified text string, in one of the workstation's fonts
@@ -450,11 +318,6 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
 #if CONF_WITH_BLITTER
     WORD (*blitter_string)(const Fonthead *, WORD, const WORD *, JUSTINFO *);
 #endif
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    const UWORD *over_off = NULL;       /* the cells of ink outside the cells */
-    const UBYTE *over_form = NULL;
-    UWORD over_width = 0;
-#endif
 
     if (count <= 0)     /* quick out for unlikely occurrence */
         return;
@@ -472,15 +335,6 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
     linea_vars.WRT_MODE = vwk->wrt_mode;
 
     linea_vars.CLIP = vwk->clip;
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /*
-     * the ink outside the cells can be off the screen where the cells are
-     * not (a j at the left edge): the bounds of the workstation are the
-     * screen's if it does not clip, so this clips it to the screen
-     */
-    if (over_pass)
-        linea_vars.CLIP = TRUE;
-#endif
     linea_vars.XMINCL = vwk->xmn_clip;
     linea_vars.YMINCL = vwk->ymn_clip;
     linea_vars.XMAXCL = vwk->xmx_clip;
@@ -489,15 +343,6 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
     linea_vars.CHUP = vwk->chup;
     linea_vars.SCRPT2 = vwk->scrpt2;
     linea_vars.SCRTCHP = vwk->scrtchp;
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /* a scalable font's glyphs can be bigger than the default buffer holds */
-    if (fnt_ptr->flags & F_SFONT)
-    {
-        vdi_sfont_scratch(fnt_ptr, &linea_vars.SCRTCHP, &linea_vars.SCRPT2);
-        if (!linea_vars.SCALE && vdi_sfont_overhang(fnt_ptr, &over_off, &over_form, &over_width))
-            overhang_seen = TRUE;
-    }
-#endif
 
     if (vwk->style & F_THICKEN)
         linea_vars.WEIGHT = fnt_ptr->thicken;
@@ -630,9 +475,6 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
     /*
      * call special direct screen blit routine if applicable
      */
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if (!over_pass)
-#endif
     if (ok_for_direct_blit(vwk, fnt_ptr, width, justified))
     {
         direct_screen_blit(count, str);
@@ -647,9 +489,6 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
 #if CONF_WITH_BLITTER
     /* the blitter's way of outputting several characters at once, if any */
     blitter_string = NULL;
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if (!over_pass)
-#endif
     if (ok_for_blitter_string(vwk))
 #if CONF_WITH_VDI_TEXT_EFFECTS_SPEEDUP
         blitter_string = (vwk->style & F_THICKEN) ? blitter_bold_string : blitter_text_string;
@@ -680,10 +519,6 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
     adv_extra = clip_extra = xmn = xmx = xlim = 0;
     line_out = run_mode = FALSE;
     skip_clipped = vwk->clip && !vwk->chup && !vwk->scaled;
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if (over_pass)
-        skip_clipped = FALSE;           /* ink of a character outside the window can be in it */
-#endif
     if (skip_clipped && justified
      && (justified->chary || justified->rmchary
       || justified->wordy || justified->rmwordy))
@@ -827,11 +662,6 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
                 }
             }
 #endif
-#if CONF_WITH_VDI_SCALABLE_FONTS
-            if (over_pass)
-                draw_overhang(temp, over_off, over_form, over_width);
-            else
-#endif
             text_blt();
         }
 
@@ -857,10 +687,6 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
         }
     }
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if (over_pass)
-        return;                         /* the underline is drawn with the characters */
-#endif
     if ((vwk->style & F_UNDER) && !more) {
         Line * line = (Line*)PTSIN;
         line->x1 = startx;
@@ -907,498 +733,14 @@ static void output_run(Vwk *vwk, const Fonthead *fnt_ptr, WORD count, WORD *str,
     }
 }
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-/*
- * Text in a character map other than the Atari character set
- * (vst_map_mode()): BICS, Unicode's first plane (UCS-2) or all of it
- * (UTF-16, which pairs surrogates).  A bitmap font only has the Atari
- * characters, so the text is turned into those, '?' where there is none.
- * A scalable font has a size for each Unicode page of 256 characters
- * (vdi_sfont_page()): the text is cut into runs of characters in one page,
- * each output where the one before left off, in its page's size.  ASCII,
- * the most of most text, is the same in the Atari character set, so it
- * stays in the size itself and its characters as they are.
- *
- * Kerning (vst_kern()) is applied in the same way, in any character map:
- * a run also ends before a character that is kerned against the one before
- * it, and the next run starts that much further on.  The kerning is in
- * fractions of a pixel (16.16), which are carried on, so that a track
- * offset of less than a pixel per character adds up as it should.  The
- * underline is drawn once, under all the runs.
- */
-
-/* a distance along the baseline as a move on the screen, for the rotation */
-static void along_baseline(Vwk *vwk, WORD d, WORD *dx, WORD *dy)
-{
-    switch(vwk->chup) {
-    default:
-        *dx = d;
-        *dy = 0;
-        break;
-    case 900:
-        *dx = 0;
-        *dy = -d;
-        break;
-    case 1800:
-        *dx = -d;
-        *dy = 0;
-        break;
-    case 2700:
-        *dx = 0;
-        *dy = d;
-        break;
-    }
-}
-
-/* how far a move on the screen goes along the baseline */
-static WORD baseline_part(Vwk *vwk, WORD dx, WORD dy)
-{
-    switch(vwk->chup) {
-    default:
-        return dx;
-    case 900:
-        return -dy;
-    case 1800:
-        return -dx;
-    case 2700:
-        return dy;
-    }
-}
-
-/* whether kerning applies to text in the workstation's current font */
-static BOOL kerning_applies(Vwk *vwk)
-{
-    const Fonthead *font = vwk->cur_font;
-    WORD index;
-
-    if (!(font->flags & F_SFONT))
-        return FALSE;
-    if (vwk->track_offset)
-        return TRUE;
-    index = vwk->pair_kern ? vdi_sfont_find(font->font_id) : -1;
-
-    return index >= 0 && vdi_sfonts[index].kern_pairs;
-}
-
-#define RUN_MAX     32              /* characters copied for a run */
-#define RUN_SAME    (-1)            /* the run is in the current font itself */
-
-typedef struct
-{
-    const WORD *str;                /* the string */
-    WORD count;                     /* how long it is */
-    WORD pos;                       /* how far it has been read */
-    const Fonthead *font;           /* the run's font */
-    WORD *chars;                    /* its characters, as the font has them */
-    WORD n;                         /* how many */
-    WORD kern;                      /* how far on it starts, in pixels: kerning */
-    BOOL kerning;                   /* whether kerning applies */
-    LONG prev_cp;                   /* the character before the run, or -1 */
-    LONG kern_sum;                  /* the kerning so far, in 16.16 pixels, */
-    LONG kern_done;                 /* and what of it has been applied, in pixels */
-    LONG kept[RUN_MAX];             /* the pairs' kerning past where the last run was cut, */
-    WORD kept_n;                    /* for how many characters, */
-    WORD kept_pos;                  /* from where in the string */
-    WORD buf[RUN_MAX];
-} TEXT_RUN;
-
-/*
- * where a code point is in the workstation's current font: in the font
- * itself (RUN_SAME), as the character in *ch, or in a Unicode page of it,
- * whose number is returned, as *ch in it
- */
-static LONG char_place(Vwk *vwk, LONG cp, WORD *ch)
-{
-    WORD atari;
-
-    if (cp >= 0x20 && cp < 0x7f)
-    {
-        *ch = (WORD)cp;
-        return RUN_SAME;
-    }
-    if (vwk->cur_font->flags & F_SFONT)
-    {
-        if (cp < 0)
-            cp = 0xfffdL;               /* a lone surrogate: the replacement character */
-        *ch = (WORD)(cp & 0xff);
-        return cp >> 8;
-    }
-    atari = vdi_unicode_to_atari(cp);
-    *ch = atari >= 0 ? atari : '?';
-    return RUN_SAME;
-}
-
-/*
- * the font a page is in (a page of a scalable font, or failing that the
- * font itself, the characters then turned into the Atari ones)
- */
-static const Fonthead *place_font(Vwk *vwk, LONG page, WORD *chars, WORD n)
-{
-    const Fonthead *font;
-    WORD i, atari;
-
-    if (page == RUN_SAME)
-        return vwk->cur_font;
-    font = vdi_sfont_page(vwk->cur_font, (UWORD)page);
-    if (font)
-        return font;
-    for (i = 0; i < n; i++)
-    {
-        atari = vdi_unicode_to_atari((page << 8) | (UBYTE)chars[i]);
-        chars[i] = atari >= 0 ? atari : '?';
-    }
-    return vwk->cur_font;
-}
-
-/* whether text in the workstation's current font goes in runs */
-static BOOL text_in_runs(Vwk *vwk)
-{
-    return vwk->char_map != MAP_ATARI || kerning_applies(vwk);
-}
-
-static void run_begin(Vwk *vwk, TEXT_RUN *r, const WORD *str, WORD count)
-{
-    r->str = str;
-    r->count = count;
-    r->pos = 0;
-    r->kerning = kerning_applies(vwk);
-    r->prev_cp = -1;
-    r->kern_sum = r->kern_done = 0;
-    r->kept_n = 0;
-}
-
-/*
- * The kerning before each character of a run (as yet): where it comes to
- * a whole pixel more after the first character, the run is cut there.
- * It goes on from what the runs before have had, and from the pairs'
- * kerning they worked out past where they were cut ('start' is where the
- * run starts in the string), so that each pair is looked up once.
- */
-static void run_kern(Vwk *vwk, TEXT_RUN *r, WORD start, const LONG *cps, const WORD *ends)
-{
-    LONG kern[RUN_MAX], sum = r->kern_sum, done = r->kern_done, next, px;
-    WORD i, n = r->n, known = 0;
-
-    if (r->kept_n && r->kept_pos == start)
-    {
-        known = r->kept_n < n ? r->kept_n : n;
-        memcpy(kern, r->kept, known * sizeof(LONG));
-    }
-    r->kept_n = 0;
-    if (known < n && (!vwk->pair_kern
-                      || !vdi_sfont_kerning(vwk->cur_font, known ? cps[known - 1] : r->prev_cp,
-                                            cps + known, n - known, kern + known)))
-        bzero(kern + known, (n - known) * sizeof(LONG));
-
-    r->kern = 0;
-    for (i = 0; i < r->n; i++)
-    {
-        next = sum;
-        if (r->prev_cp >= 0 || i)
-            next += (kern[i] << 10) + vwk->track_offset;    /* in 16.16 */
-        px = (next >= 0 ? next + 0x8000L : next - 0x7fffL) / 0x10000L - done;
-        if (i && px)
-        {
-            /* the run ends before this one, which the next run starts with */
-            r->n = i;
-            r->pos = ends[i - 1];
-            if (vwk->pair_kern)
-            {
-                r->kept_n = n - i;
-                r->kept_pos = r->pos;
-                memcpy(r->kept, kern + i, r->kept_n * sizeof(LONG));
-            }
-            break;
-        }
-        if (!i)
-            r->kern = (WORD)px;
-        sum = next;
-        done += px;
-    }
-    r->kern_sum = sum;
-    r->kern_done = done;
-    r->prev_cp = cps[r->n - 1];
-}
-
-/*
- * the next run of characters in one font: as they are in the string where
- * that is what the font has (ASCII in Unicode, all in the Atari set),
- * else copied, RUN_MAX at most; copied, with their code points, for
- * kerning too
- */
-static BOOL next_run(Vwk *vwk, TEXT_RUN *r)
-{
-    WORD start = r->pos, here, ch;
-    LONG place, run_place = RUN_SAME, cp;
-    BOOL direct = !r->kerning;
-    LONG cps[RUN_MAX];
-    WORD ends[RUN_MAX];
-
-    r->n = 0;
-    while (r->pos < r->count)
-    {
-        here = r->pos;
-        if (vwk->char_map == MAP_ATARI)
-        {
-            ch = r->str[r->pos++];
-            cp = ch >= 0 && ch < 256 ? vdi_atari_to_unicode((UBYTE)ch) : 0;
-            place = RUN_SAME;
-        }
-        else
-        {
-            cp = vdi_unicode_next(vwk->char_map, r->str, r->count, &r->pos);
-            place = char_place(vwk, cp, &ch);
-            if (cp < 0 && (vwk->cur_font->flags & F_SFONT))
-                cp = 0xfffdL;           /* drawn as the replacement character: kerned so */
-        }
-        if (r->n == 0)
-            run_place = place;
-        else if (place != run_place)
-        {
-            r->pos = here;
-            break;
-        }
-        if (direct && (place != RUN_SAME || r->pos != here + 1 || ch != r->str[here]))
-        {
-            /* not as it is in the string: copied from here on */
-            if (r->n > RUN_MAX - 1)
-            {
-                r->pos = here;
-                break;
-            }
-            memcpy(r->buf, r->str + start, r->n * sizeof(WORD));
-            direct = FALSE;
-        }
-        if (!direct)
-        {
-            if (r->n == RUN_MAX)
-            {
-                r->pos = here;
-                break;
-            }
-            r->buf[r->n] = ch;
-            cps[r->n] = cp;
-            ends[r->n] = r->pos;
-        }
-        r->n++;
-    }
-    if (!r->n)
-        return FALSE;
-
-    r->kern = 0;
-    if (r->kerning)
-        run_kern(vwk, r, start, cps, ends);
-    r->chars = direct ? (WORD *)(r->str + start) : r->buf;
-    r->font = place_font(vwk, run_place, r->chars, r->n);
-
-    return TRUE;
-}
-
-/*
- * the width of a string in the character map: what its runs add up to,
- * less what skewing adds to each but once
- */
-static WORD text_bounds(Vwk *vwk, WORD count, const WORD *str, WORD *lo, WORD *hi)
-{
-    TEXT_RUN run;
-    WORD width = 0, skew = 0, raw = 0, n = 0, start;
-
-    *lo = *hi = 0;
-    run_begin(vwk, &run, str, count);
-    while (next_run(vwk, &run))
-    {
-        if (vwk->scaled)
-        {
-            /* one font, scaled as one string, as it is drawn */
-            raw += raw_width(run.font, run.n, run.chars);
-            n += run.n;
-            width += run.kern;
-            continue;
-        }
-        /* a negative offset can take a run back over those before it */
-        start = width + run.kern - skew;
-        width = start + calc_width(vwk, run.font, run.n, run.chars);
-        if (start < *lo)
-            *lo = start;
-        if (width > *hi)
-            *hi = width;
-        if (vwk->style & F_SKEW)
-            skew = run.font->left_offset + run.font->right_offset;
-    }
-    if (vwk->scaled)
-    {
-        width += styled_width(vwk, vwk->cur_font, n, raw);
-        *hi = width;
-    }
-    vdi_sfont_trim();                   /* the pages it took past the cache's bound */
-
-    return width;
-}
-
-static WORD text_width(Vwk *vwk, WORD count, const WORD *str)
-{
-    WORD lo, hi;
-
-    return text_bounds(vwk, count, str, &lo, &hi);
-}
-
-/* how many blanks a string has in the character map */
-static WORD text_spaces(Vwk *vwk, WORD count, const WORD *str)
-{
-    WORD pos = 0, n = 0;
-
-    while (pos < count)
-        if (vdi_unicode_next(vwk->char_map, str, count, &pos) == ' ')
-            n++;
-
-    return n;
-}
-
-/* how many characters a string has in the character map (pairs being one) */
-static WORD text_chars(Vwk *vwk, WORD count, const WORD *str)
-{
-    WORD pos = 0, n = 0;
-
-    while (pos < count)
-    {
-        vdi_unicode_next(vwk->char_map, str, count, &pos);
-        n++;
-    }
-
-    return n;
-}
-
-/*
- * The font and the character in it of a character in the character map
- * (one WORD: a code point of the first plane in UTF-16), for the calls
- * about one character; NULL if it has none
- */
-const Fonthead *vdi_text_char(Vwk *vwk, WORD c, WORD *ch)
-{
-    WORD pos = 0;
-    LONG cp, place;
-
-    if (vwk->char_map == MAP_ATARI)
-    {
-        *ch = c;
-        return vwk->cur_font;
-    }
-    cp = vdi_unicode_next(vwk->char_map, &c, 1, &pos);
-    if (cp < 0)
-        return NULL;
-    place = char_place(vwk, cp, ch);
-
-    return place_font(vwk, place, ch, 1);
-}
-
-/*
- * whether the current font has a character (one WORD, as for
- * vdi_text_char()) of a character map other than the Atari one: not just
- * a shape drawn for it, the missing-glyph one or an Atari '?'
- */
-static BOOL text_char_exists(Vwk *vwk, WORD c)
-{
-    const Fonthead *font = vwk->cur_font;
-    WORD pos = 0, atari, index;
-    LONG cp;
-
-    cp = vdi_unicode_next(vwk->char_map, &c, 1, &pos);
-    if (cp <= 0)
-        return FALSE;
-    if (font->flags & F_SFONT)
-    {
-        index = vdi_sfont_find(font->font_id);
-        return index >= 0 && vdi_sfont_char_glyph(index, cp) != 0;
-    }
-    atari = vdi_unicode_to_atari(cp);
-
-    return atari >= font->first_ade && atari <= font->last_ade;
-}
-
-/*
- * a character's advance, as the text path moves on after it: its width,
- * scaled as the font is, with what bold and outline add (not skewing,
- * which is added once per string); 0 if the font has no such character
- */
-WORD vdi_text_advance(Vwk *vwk, WORD c)
-{
-    const Fonthead *font;
-    WORD ch, adv;
-
-    font = vdi_text_char(vwk, c, &ch);
-    if (!font)
-        return 0;
-    if (ch < font->first_ade || ch > font->last_ade)
-        ch = '?';                       /* as load_char() draws it */
-    adv = calc_width(vwk, font, 1, &ch);
-    if (vwk->style & F_SKEW)
-        adv -= font->left_offset + font->right_offset;
-    vdi_sfont_trim();                   /* a page it took past the cache's bound */
-
-    return adv;
-}
-#endif
 
 /* the width of a string in the current font, in the character map */
 WORD vdi_text_width(Vwk *vwk, WORD count, const WORD *str)
 {
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if (text_in_runs(vwk))
-        return text_width(vwk, count, str);
-#endif
 
     return calc_width(vwk, vwk->cur_font, count, str);
 }
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-/* a text string in runs, aligned for 'width' */
-static void text_runs(Vwk *vwk, WORD count, WORD *str, WORD width, JUSTINFO *justified)
-{
-    TEXT_RUN run;
-    BOOL cont = FALSE;
-    WORD dx, dy;
-    Point ul_start;
-    JUSTINFO words;
-    BOOL page;
-
-    run_begin(vwk, &run, str, count);
-    while (next_run(vwk, &run))
-    {
-        if (cont && run.kern)
-        {
-            along_baseline(vwk, run.kern, &dx, &dy);
-            linea_vars.DESTX += dx;
-            linea_vars.DESTY += dy;
-        }
-        /*
-         * a blank is always in the font itself: in a page, the
-         * character 0x20 (U+0420, say) is none, and gets no word space
-         */
-        page = justified && run.font != vwk->cur_font;
-        if (page)
-        {
-            words = *justified;
-            justified->wordx = justified->wordy = 0;
-            justified->rmword = 0;
-        }
-        output_run(vwk, run.font, run.n, run.chars, -1, cont ? ALIGN_UNSET : width,
-                   justified, cont, run.pos < count, &ul_start);
-        if (page)
-        {
-            justified->wordx = words.wordx;
-            justified->wordy = words.wordy;
-            justified->rmword = words.rmword;
-        }
-        cont = TRUE;
-    }
-}
-
-/* whether a character can be drawn over one before it: negative spacing */
-static BOOL runs_overlap(Vwk *vwk)
-{
-    return vwk->track_offset < 0 || (vwk->pair_kern && kerning_applies(vwk));
-}
-#endif
 
 /*
  * output a text string, in the workstation's character map
@@ -1408,42 +750,6 @@ static BOOL runs_overlap(Vwk *vwk)
  */
 static void output_text_pass(Vwk *vwk, WORD count, WORD *str, WORD width, JUSTINFO *justified)
 {
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if (text_in_runs(vwk))
-    {
-        if (count <= 0)
-            return;
-        if (width < 0)
-            width = text_width(vwk, count, str);
-        if (vwk->wrt_mode == WM_REPLACE && runs_overlap(vwk))
-        {
-            /*
-             * a character's cell, background and all, would cover the ink
-             * of one before it that it is drawn over: the string is drawn
-             * as it is, then its characters again, transparently, from the
-             * same point (which the underline has taken over) and with
-             * the same spacing
-             */
-            WORD x = PTSIN[0], y = PTSIN[1];
-            JUSTINFO just;
-
-            if (justified)
-                just = *justified;
-            text_runs(vwk, count, str, width, justified);
-            PTSIN[0] = x;
-            PTSIN[1] = y;
-            if (justified)
-                *justified = just;
-            vwk->wrt_mode = WM_TRANS;
-            text_runs(vwk, count, str, width, justified);
-            vwk->wrt_mode = WM_REPLACE;
-        }
-        else
-            text_runs(vwk, count, str, width, justified);
-        vdi_sfont_trim();               /* the pages it took past the cache's bound */
-        return;
-    }
-#endif
 
     output_run(vwk, vwk->cur_font, count, str, width, ALIGN_UNSET, justified, FALSE, FALSE, NULL);
 }
@@ -1456,42 +762,6 @@ static void output_text_pass(Vwk *vwk, WORD count, WORD *str, WORD width, JUSTIN
  */
 static void output_text(Vwk *vwk, WORD count, WORD *str, WORD width, JUSTINFO *justified)
 {
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if ((vwk->cur_font->flags & F_SFONT) && !vwk->scaled && count > 0)
-    {
-        WORD x = PTSIN[0], y = PTSIN[1], mode = vwk->wrt_mode;
-        WORD kept[4];
-        JUSTINFO just;
-
-        if (justified)
-            just = *justified;
-        overhang_seen = FALSE;
-        output_text_pass(vwk, count, str, width, justified);
-        if (!overhang_seen || mode == WM_ERASE)     /* erase would blank the next glyph's ink */
-            return;
-
-        /* the underline has taken the point, and what follows it in ptsin */
-        kept[0] = PTSIN[0];
-        kept[1] = PTSIN[1];
-        kept[2] = PTSIN[2];
-        kept[3] = PTSIN[3];
-        PTSIN[0] = x;
-        PTSIN[1] = y;
-        if (justified)
-            *justified = just;
-        over_pass = TRUE;
-        if (mode == WM_REPLACE)
-            vwk->wrt_mode = WM_TRANS;   /* not a background over the characters */
-        output_text_pass(vwk, count, str, width, justified);
-        vwk->wrt_mode = mode;
-        over_pass = FALSE;
-        PTSIN[0] = kept[0];
-        PTSIN[1] = kept[1];
-        PTSIN[2] = kept[2];
-        PTSIN[3] = kept[3];
-        return;
-    }
-#endif
     output_text_pass(vwk, count, str, width, justified);
 }
 
@@ -1500,189 +770,6 @@ void vdi_v_gtext(Vwk * vwk)
     output_text(vwk, CONTRL->nintin, INTIN, -1, NULL);
 }
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-/*
- * v_ftext() is v_gtext(), and v_ftext_offset() (more than one point in
- * ptsin) places each character at its own offset (ptsin[2..], a pair per
- * WORD of the string) from where the one before it is, the first from the
- * point, instead of after the one before, as fVDI does.  In UTF-16, the
- * second WORD of a surrogate pair is no character of its own: its offset
- * is not used.  The alignment is for the extent from the first character
- * to the end of the last.
- */
-void vdi_v_ftext(Vwk * vwk)
-{
-    WORD count = CONTRL->nintin, noffs = CONTRL->nptsin - 1;
-    WORD *str = INTIN, *off = PTSIN + 2, *old_ptsin = PTSIN;
-    WORD pos, next, last = 0, along, h_align, dx, dy, pen_x, pen_y;
-    WORD pts[4];                        /* the underline is drawn through PTSIN[0..3] */
-    WORD lstlin = linea_vars.LSTLIN, pass, passes;
-
-    if (noffs < 1)
-    {
-        output_text(vwk, count, str, -1, NULL);
-        return;
-    }
-
-    /* the extent along the baseline, for the alignment */
-    along = 0;
-    if (count > noffs)
-        count = noffs;
-    for (pos = 0; pos < count; pos = next)
-    {
-        next = pos;
-        vdi_unicode_next(vwk->char_map, str, count, &next);
-        if (pos)
-            along += baseline_part(vwk, off[2 * pos], off[2 * pos + 1]);
-        last = pos;
-    }
-    along += vdi_text_width(vwk, pos - last, str + last);
-    along_baseline(vwk, vwk->h_align == 1 ? along / 2 : vwk->h_align == 2 ? along : 0,
-                   &dx, &dy);
-
-    h_align = vwk->h_align;
-    vwk->h_align = 0;
-    PTSIN = pts;
-
-    /*
-     * In replace mode, a character placed over the one before it would
-     * cover its ink with its cell's background: the characters are all
-     * drawn as they are, then all again, transparently, as output_text()
-     * does with a string whose spacing is negative.
-     */
-    passes = vwk->wrt_mode == WM_REPLACE ? 2 : 1;
-    for (pass = 0; pass < passes; pass++)
-    {
-        if (pass)
-            vwk->wrt_mode = WM_TRANS;
-        pen_x = old_ptsin[0] - dx;
-        pen_y = old_ptsin[1] - dy;
-        for (pos = 0; pos < count; pos = next)
-        {
-            next = pos;
-            vdi_unicode_next(vwk->char_map, str, count, &next);
-            pen_x += off[2 * pos];
-            pen_y += off[2 * pos + 1];
-            pts[0] = pen_x;
-            pts[1] = pen_y;
-            /*
-             * underlined in XOR mode, each character's underline leaves its
-             * last pixel to the next one's, as the lines of a polyline do,
-             * so that where they meet is not drawn twice
-             */
-            linea_vars.LSTLIN = next < count ? FALSE : lstlin;
-            output_text(vwk, next - pos, str + pos, -1, NULL);
-        }
-    }
-    if (passes == 2)
-        vwk->wrt_mode = WM_REPLACE;
-    linea_vars.LSTLIN = lstlin;
-    PTSIN = old_ptsin;
-    vwk->h_align = h_align;
-}
-
-static void extent_box(Vwk *vwk, WORD width);
-
-/*
- * vqt_f_extent() is vqt_extent() without the skewing (it is the sum of the
- * advances, as NVDI has it); vqt_real_extent() (subcode 4200) is the box
- * the text takes when output at the point in ptsin, alignment and rotation
- * and all: its lower left, lower right, upper right and upper left
- * corners, as the text has them
- */
-void vdi_vqt_f_extent(Vwk * vwk)
-{
-    const Fonthead *fnt_ptr = vwk->cur_font;
-    WORD x = PTSIN[0], y = PTSIN[1], width, height, delh, delv, i;
-    WORD outline, d1, d2, lo, hi;
-    WORD u[4], v[4];
-
-    /*
-     * vqt_f_extent() itself: the advances, for where the cursor goes, as
-     * vqt_extent() has them but without what skewing adds to the box
-     */
-    if (CONTRL->subcode != 4200)
-    {
-        width = vdi_text_width(vwk, CONTRL->nintin, INTIN);
-        if (vwk->style & F_SKEW)
-            width -= fnt_ptr->left_offset + fnt_ptr->right_offset;
-        extent_box(vwk, width);
-        return;
-    }
-
-    /*
-     * placed as output_run() places the text: alignment, skew, outline;
-     * the alignment is for where the text ends, the box from where it
-     * goes furthest each way (a negative offset taking it back)
-     */
-    lo = 0;
-    if (text_in_runs(vwk))
-        width = text_bounds(vwk, CONTRL->nintin, INTIN, &lo, &hi);
-    else
-        width = hi = calc_width(vwk, fnt_ptr, CONTRL->nintin, INTIN);
-    height = calc_height(vwk);
-    outline = (vwk->style & F_OUTLINE) ? OUTLINE_THICKNESS : 0;
-    d1 = (vwk->style & F_SKEW) ? fnt_ptr->left_offset : 0;
-    d2 = (vwk->style & F_SKEW) ? fnt_ptr->right_offset : 0;
-    delh = vwk->h_align == 1 ? width / 2 - outline
-         : vwk->h_align == 2 ? width - outline * 2 : 0;
-    switch(vwk->v_align) {
-    default:
-        delv = fnt_ptr->top;
-        delh += d1;
-        break;
-    case 1:
-        delv = fnt_ptr->top - fnt_ptr->half;
-        delh += divs(muls(fnt_ptr->half, d2), fnt_ptr->top);
-        break;
-    case 2:
-        delv = fnt_ptr->top - fnt_ptr->ascent;
-        delh += divs(muls(fnt_ptr->ascent, d2), fnt_ptr->top);
-        break;
-    case 3:
-        delv = fnt_ptr->top + fnt_ptr->bottom;
-        break;
-    case 4:
-        delv = fnt_ptr->top + fnt_ptr->descent;
-        delh += divs(muls(fnt_ptr->descent, d1), fnt_ptr->bottom);
-        break;
-    case 5:
-        delv = 0;
-        delh += d1 + d2;
-        break;
-    }
-    delh += outline;
-    delv += outline;
-
-    /* along the baseline and down from the top, in the order of the corners */
-    u[0] = u[3] = lo - delh;
-    u[1] = u[2] = hi - delh;
-    v[0] = v[1] = height - 1 - delv;
-    v[2] = v[3] = -delv;
-    for (i = 0; i < 4; i++)
-    {
-        WORD dx, dy;
-
-        along_baseline(vwk, u[i], &dx, &dy);
-        switch(vwk->chup) {
-        default:
-            dy += v[i];
-            break;
-        case 900:
-            dx += v[i];
-            break;
-        case 1800:
-            dy -= v[i];
-            break;
-        case 2700:
-            dx -= v[i];
-            break;
-        }
-        PTSOUT[2 * i] = x + dx;
-        PTSOUT[2 * i + 1] = y + dy;
-    }
-}
-#endif
 
 #if CONF_WITH_GDOS
 /*
@@ -1713,18 +800,6 @@ void text_init2(Vwk * vwk)
     vwk->scrpt2 = scrtsiz;
     vwk->scrtchp = deftxbuf;
     vwk->num_fonts = linea_vars.font_count;
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    vwk->sfonts_loaded = 0;
-    vwk->error_var = NULL;
-    vwk->char_map = MAP_ATARI;
-    vwk->sf_size = 0;
-    vwk->sf_want = 0;
-    vwk->sf_width = 0;
-    vwk->sf_skew = 0;
-    vwk->sf_mirror = 0;
-    vwk->pair_kern = FALSE;
-    vwk->track_offset = 0;
-#endif
 
     vwk->style = 0;        /* reset special effects */
     vwk->scaled = FALSE;
@@ -1838,25 +913,6 @@ static void text_height(Vwk * vwk)
     font_id = vwk->cur_font->font_id;
     vwk->pts_mode = FALSE;
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /* a scalable font: exactly that height, nothing nearest or scaled */
-    if (vwk->cur_font->flags & F_SFONT)
-    {
-        WORD index = vdi_sfont_find(font_id);
-        const Fonthead *f = NULL;
-
-        if (index >= 0)
-            f = vdi_sfont_select(vwk, index, vdi_sfont_size_for_top(index, PTSIN[1]), PTSIN[1]);
-        if (f)
-            vwk->cur_font = f;
-        else
-            vdi_sfont_error(vwk, SPEEDO_CACHE_FULL);
-        vdi_sfont_trim();               /* the size it had may go now */
-        vwk->scaled = FALSE;
-        setup_width_height(vwk->cur_font);
-        return;
-    }
-#endif
 
     /* Find the smallest font in the requested face */
     chain_ptr = linea_vars.font_ring;
@@ -1977,26 +1033,6 @@ static void text_point(Vwk * vwk)
     font_id = vwk->cur_font->font_id;
     vwk->pts_mode = TRUE;
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /* a scalable font: exactly that size, nothing nearest or doubled */
-    if (vwk->cur_font->flags & F_SFONT)
-    {
-        WORD index = vdi_sfont_find(font_id);
-        const Fonthead *f = NULL;
-
-        if (index >= 0)
-            f = vdi_sfont_select(vwk, index, vdi_sfont_size_for_points(INTIN[0]), 0);
-        if (f)
-            vwk->cur_font = f;
-        else
-            vdi_sfont_error(vwk, SPEEDO_CACHE_FULL);
-        vdi_sfont_trim();               /* the size it had may go now */
-        vwk->scaled = FALSE;
-        setup_width_height(vwk->cur_font);
-        INTOUT[0] = vwk->cur_font->point;
-        return;
-    }
-#endif
 
     /* Find the smallest font in the requested face */
     chain_ptr = linea_vars.font_ring;
@@ -2054,19 +1090,11 @@ static void text_point(Vwk * vwk)
  */
 void vdi_vst_height(Vwk * vwk)
 {
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    vwk->sf_width = 0;
-    vwk->sf_mirror = 0;
-#endif
     text_height(vwk);
 }
 
 void vdi_vst_point(Vwk * vwk)
 {
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    vwk->sf_width = 0;
-    vwk->sf_mirror = 0;
-#endif
     text_point(vwk);
 }
 
@@ -2126,10 +1154,6 @@ void vdi_vst_font(Vwk * vwk)
     WORD face;
     const Fonthead *test_font, **chain_ptr;
     BOOL found;
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    const Fonthead *old_font = vwk->cur_font;
-    BOOL exact = FALSE;                 /* a scalable font, sized here */
-#endif
 
     test_font = vwk->cur_font;
     point = test_font->point;
@@ -2146,49 +1170,6 @@ void vdi_vst_font(Vwk * vwk)
         } while (!found && (test_font = test_font->next_font));
     }
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /* a scalable font the built-in GDOS added to this workstation */
-    if (!found && vwk->sfonts_loaded)
-    {
-        WORD index = vdi_sfont_find(face);
-
-        if (index >= 0 && index < vwk->sfonts_loaded)   /* not one that a later scan added */
-        {
-            const Fonthead *f;
-            LONG size;
-            WORD want;
-
-            /*
-             * the size as it was: from a scalable font, the exact one asked
-             * for (a fractional one from vst_arbpt32(), say), not its point
-             * size, which is rounded
-             */
-            if (old_font->flags & F_SFONT)
-            {
-                size = vwk->sf_size;
-                want = vwk->sf_want;
-                if (want)
-                    size = vdi_sfont_size_for_top(index, want);
-            }
-            else if (vwk->pts_mode)
-            {
-                size = vdi_sfont_size_for_points(point);
-                want = 0;
-            }
-            else
-            {
-                size = vdi_sfont_size_for_top(index, dummy[1]);
-                want = dummy[1];
-            }
-            f = vdi_sfont_select(vwk, index, size, want);
-            if (f)
-            {
-                test_font = f;
-                found = exact = TRUE;
-            }
-        }
-    }
-#endif
 
     /* If we fell through the loop, we could not find the face. */
     /* Default to the system font.                  */
@@ -2198,16 +1179,6 @@ void vdi_vst_font(Vwk * vwk)
     /* Call down to the set text height routine to get the proper size */
     vwk->cur_font = test_font;
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if (exact)
-    {
-        /* already at its size: sizing it again from the points would round it */
-        vwk->scaled = FALSE;
-        vdi_sfont_trim();
-        INTOUT[0] = vwk->cur_font->font_id;
-        return;
-    }
-#endif
 
     old_intin = INTIN;
     old_ptsin = PTSIN;
@@ -2224,9 +1195,6 @@ void vdi_vst_font(Vwk * vwk)
     PTSIN = old_ptsin;
     PTSOUT = old_ptsout;
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    vdi_sfont_trim();                   /* a scalable size it had may go now */
-#endif
 
     INTOUT[0] = vwk->cur_font->font_id;
 }
@@ -2295,15 +1263,6 @@ void vdi_vqt_width(Vwk * vwk)
     *(pointer + 4) = 0;
 
     k = INTIN[0];
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /* the character as the font has it, in a page of it maybe */
-    fnt_ptr = vdi_text_char(vwk, INTIN[0], &k);
-    if (!fnt_ptr || (vwk->char_map != MAP_ATARI && !text_char_exists(vwk, INTIN[0])))
-    {
-        fnt_ptr = vwk->cur_font;
-        k = -1;
-    }
-#endif
     if ((k < fnt_ptr->first_ade) || (k > fnt_ptr->last_ade))
         INTOUT[0] = -1;
     else {
@@ -2322,54 +1281,12 @@ void vdi_vqt_width(Vwk * vwk)
             *(pointer + 4) = fnt_ptr->hor_table[(k * 2) + 1];
         }
     }
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    vdi_sfont_trim();                   /* a page it took past the cache's bound */
-#endif
 
     flip_y = 1;
 }
 
 
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-/*
- * The font at a place in the workstation's list, as vqt_name() counts
- * them from 1: a bitmap font, or after those, once vst_load_fonts() has
- * added them, a scalable font, whose index in vdi_sfonts goes in *sfont
- * (else -1).  FALSE if there is no font there.
- */
-BOOL vdi_font_at(Vwk *vwk, WORD element, const Fonthead **font, WORD *sfont)
-{
-    WORD i, current_font_id;
-    const Fonthead *tmp_font, **chain_ptr;
-
-    *font = NULL;
-    *sfont = -1;
-    chain_ptr = linea_vars.font_ring;
-    i = 0;
-    current_font_id = -1;
-
-    while ((tmp_font = *chain_ptr++)) {
-        do {
-            if (tmp_font->font_id != current_font_id) {
-                current_font_id = tmp_font->font_id;    /* remember current id */
-                if ((++i) == element) {
-                    *font = tmp_font;
-                    return TRUE;
-                }
-            }
-        } while ((tmp_font = tmp_font->next_font));
-    }
-
-    if (vwk->sfonts_loaded && element > i && element - i <= vwk->sfonts_loaded)
-    {
-        *sfont = element - i - 1;
-        return TRUE;
-    }
-
-    return FALSE;
-}
-#endif
 
 void vdi_vqt_name(Vwk * vwk)
 {
@@ -2381,48 +1298,6 @@ void vdi_vqt_name(Vwk * vwk)
 
     element = INTIN[0];
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /*
-     * After the bitmap fonts come the built-in GDOS's scalable fonts, once
-     * vst_load_fonts() has added them; intout[33] says which kind a font
-     * is, 0 for a bitmap font, 1 for an outline font, as with SpeedoGDOS.
-     * NVDI's vqt_ext_name() (subcode 1, with a second intin) keeps that
-     * in intout[33], and adds the format and flags in intout[34].
-     */
-    if (vdi_gdos_id)
-    {
-        const VDI_SFONT *sfont = NULL;
-        WORD index;
-        BOOL ext = CONTRL->subcode == 1 && CONTRL->nintin >= 2;
-
-        if (!vdi_font_at(vwk, element, &tmp_font, &index))
-            tmp_font = &fon6x6;
-        if (index >= 0)
-            sfont = &vdi_sfonts[index];
-
-        int_out = INTOUT;
-        *int_out++ = sfont ? sfont->id : tmp_font->font_id;
-        name = sfont ? sfont->name : tmp_font->name;
-        /* at most 31 characters, so that the name always ends in a NUL */
-        for (i = 0; i < FONT_NAME_LEN - 1 && name[i]; i++)
-            *int_out++ = (UBYTE)name[i];
-        while (i++ < FONT_NAME_LEN)
-            *int_out++ = 0;
-        *int_out++ = sfont ? 1 : 0;
-        if (ext)
-        {
-            if (sfont)
-                *int_out = ((sfont->flags & SFONT_MONOSPACE) << 8) | sfont->format;
-            else
-                *int_out = ((tmp_font->flags & F_MONOSPACE) ? SFONT_MONOSPACE << 8 : 0)
-                         | SFONT_BITMAP;
-            CONTRL->nintout = 35;
-        }
-        else
-            CONTRL->nintout = 34;
-        return;
-    }
-#endif
 
     chain_ptr = linea_vars.font_ring;
     i = 0;
@@ -2513,22 +1388,12 @@ void gdp_justified(Vwk * vwk)
      * if interword adjustment required, count spaces
      */
     if (interword) {
-#if CONF_WITH_VDI_SCALABLE_FONTS
-        if (vwk->char_map != MAP_ATARI)
-            spaces = text_spaces(vwk, cnt, str);    /* a BICS blank is 0 */
-        else
-#endif
         for (i = 0; i < cnt; i++)
             if (*(pointer++) == ' ')
                 spaces++;
     }
 
     width = vdi_text_width(vwk, cnt, str);
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    if (vwk->char_map != MAP_ATARI)
-        cnt_chars = text_chars(vwk, cnt, str);  /* a pair of surrogates is one */
-    else
-#endif
         cnt_chars = cnt;
 
     max_x = PTSIN[2];
@@ -2608,34 +1473,6 @@ void vdi_vst_load_fonts(Vwk * vwk)
 
     Fonthead *first_font;
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /*
-     * The built-in GDOS is only active when no GDOS was loaded from disk,
-     * so this is an application's own call, not a GDOS passing its fonts
-     * on: add the scalable fonts, once, as SpeedoGDOS does.
-     */
-    if (vdi_gdos_id)
-    {
-        if (vwk->sfonts_loaded)
-            INTOUT[0] = 0;
-        else
-        {
-            vdi_sfont_rescan();     /* if the boot-time scan found none, or after an unload */
-            /*
-             * Loaded only if there are fonts to add: a workstation that
-             * found none can ask again, once they are there, and cannot
-             * see a list that its count does not include.
-             */
-            if (vdi_sfont_count)
-            {
-                vwk->sfonts_loaded = vdi_sfont_count;   /* the fonts of this workstation: later scans add more */
-                vwk->num_fonts += vdi_sfont_count;
-            }
-            INTOUT[0] = vwk->sfonts_loaded;
-        }
-        return;
-    }
-#endif
 
     /* Init some common variables */
     control = (WORD *) CONTRL;
@@ -2694,10 +1531,6 @@ void vdi_vst_load_fonts(Vwk * vwk)
 void vdi_vst_unload_fonts(Vwk * vwk)
 {
 #if CONF_WITH_GDOS
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    vwk->sfonts_loaded = 0;
-    vdi_sfont_unloaded();
-#endif
     /* Since we always unload all fonts, this is easy. */
     vwk->loaded_fonts = NULL;           /* No fonts installed */
     linea_vars.font_ring[2] = NULL;

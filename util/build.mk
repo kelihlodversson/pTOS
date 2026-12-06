@@ -19,6 +19,3 @@ obj-$(ARCH_M68K) += memset.o stringasm.o
 
 # Atari DSP loader GEMDOS bindings.
 obj-$(CONF_ATARI_HIGHER_HALF) += gemdos.o
-
-# C library routines that only FreeType needs (CONF_WITH_VDI_SCALABLE_FONTS).
-obj-$(CONF_WITH_VDI_SCALABLE_FONTS) += clibext.o

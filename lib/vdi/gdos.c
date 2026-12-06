@@ -7,117 +7,48 @@
  * option any later version.  See doc/license.txt for details.
  */
 
-/*
- * Applications only ask for fonts beyond the system fonts when they find
- * a GDOS: vq_gdos() (trap #2 with d0 = -2) must say there is one, and
- * those that use outline fonts look for the FSMC cookie as well.  Then
- * they call vst_load_fonts() and list the fonts with vqt_name().  With
- * CONF_WITH_VDI_SCALABLE_FONTS, pTOS answers them as SpeedoGDOS does
- * (#582):
- *
- * - vq_gdos() returns '_FSM', the answer of SpeedoGDOS (and of its
- *   predecessor FSMGDOS, whose interface it kept), and the FSMC cookie
- *   points to a structure with the magic '_SPD', which is how
- *   applications tell SpeedoGDOS from FSMGDOS.  Its version is 4.00, the
- *   first SpeedoGDOS, which introduced the outline flag of vqt_name().
- *
- * - vst_load_fonts() adds the fonts found here to the workstation and
- *   returns how many, and vqt_name() lists them after the system fonts,
- *   flagged as outline fonts (vdi/vdi_text.c).
- *
- * The fonts are the TrueType (*.TTF), OpenType (*.OTF) and TrueType
- * collection (*.TTC, each of its faces) files in CONF_VDI_FONT_DIR, which
- * is scanned once, as the AUTO folder has run: a missing or empty
- * directory just leaves the system without scalable fonts, and if the
- * scan found none the first vst_load_fonts() looks again.  Each gets a font id from a hash of its full family
- * and style names, in a range of its own (SFONT_ID_FIRST on), so that a
- * document which stores a font id finds the same font at the next boot.
- * When two fonts hash to the same id, the one that sorts later takes the
- * next free one.  The hash is of the names as the font has them, not of
- * the 32 characters vqt_name() returns: two faces whose names only differ
- * past those stay two fonts with ids of their own.
- *
- * A GDOS loaded from disk (NVDI, SpeedoGDOS, FSMGDOS, FontGDOS, ... in the
- * AUTO folder) takes precedence: the built-in one only starts once the
- * AUTO folder has run, and stays out altogether if trap #2 has been
- * hooked by then, or if an FSMC or NVDI cookie is there.  That GDOS then
- * answers vq_gdos() in front of the ROM, uses the VDI as a driver as
- * before, and gets no scalable fonts of pTOS's underneath its own.
- * GEM bitmap fonts (*.FNT, listed in ASSIGN.SYS) are left to such a
- * GDOS too: the built-in one does not load them.
- *
- * On x86-64 only the kernel itself can call the VDI (trap class 2 is
- * refused from ring 3), and the cookie jar holds 32-bit values, so there
- * is no FSMC cookie there: the GDOS is just active, and vq_gdos() answers
- * '_FSM' to a kernel caller.
- */
-
-#include "emutos.h"
-#include "biosext.h"
-#include "cookie.h"
-#include "kprint.h"
-#include "stdlib.h"
-#include "string.h"
-#include "tosvars.h"
-#include "../bdos/bdosstub.h"
-#include "directory.h"
-#include "../bios/vectors.h"
-#include "../bios/bios.h"
-#include "../bios/country.h"
-#include "vdistub.h"
-#include "vdi_ftsystem.h"
-#include "vdi_gdos.h"
-
-#include <ft2build.h>
-#include <freetype/freetype.h>
+/* Native GDOS catalog. Keep the existing name, face and ID assignment rules. */
+#include <dirent.h>
+#include <stdlib.h>
+#include <string.h>
+#include <mint/osbind.h>
+#include "runtime.h"
+#include "gdos.h"
+#include "libvdi_driver.h"
 #include <freetype/ftfntfmt.h>
 #include <freetype/tttables.h>
 #include <freetype/tttags.h>
 
-/* an empty option is not defined at all (tools/genconfig.py): the root */
-#ifndef CONF_VDI_FONT_DIR
-#define CONF_VDI_FONT_DIR ""
-#endif
-
-/* an empty option is not defined at all: the ROM fonts stay the system fonts */
-#ifndef CONF_VDI_SYSTEM_FONT
-#define CONF_VDI_SYSTEM_FONT ""
-#endif
-
-ULONG vdi_gdos_id;
+#define CONF_VDI_FONT_DIR "\\GEMSYS\\FONTS"
+#define SFONT_MAX 256
+#define SFONT_ID_FIRST 10000
+#define SFONT_ID_COUNT 20000
 
 WORD vdi_sfont_count;
 VDI_SFONT *vdi_sfonts;
-
-#define SFONT_MAX       256         /* fonts considered from the directory */
-#define SFONT_ID_FIRST  10000       /* the scalable fonts' ids: past the */
-#define SFONT_ID_COUNT  20000       /* system and bitmap GDOS fonts' */
-
-#if !ARCH_X86_64
-/* what the FSMC cookie points to */
-static struct
-{
-    ULONG magic;                    /* '_SPD': SpeedoGDOS */
-    UWORD version;                  /* 0x0400 for 4.00 */
-    WORD quality;                   /* -1, as fVDI's SpeedoGDOS mode has it */
-} fsmc;
-#endif
-
-/*
- * The directory, made absolute: on the boot drive unless it names one,
- * and from the root.  The files are opened again later on behalf of
- * whichever program uses a font, whose current drive and directory may
- * be anywhere.
- */
+FT_Library vdi_ft_library;
+static long bootdrive = -1;
 static char sfont_dir[3 + sizeof(CONF_VDI_FONT_DIR)];
-static char sfont_path[sizeof(sfont_dir) + 16];
-static long sfont_faces;            /* faces in the file sfont_open() opened */
+static char sfont_path[sizeof(sfont_dir) + sizeof(((VDI_SFONT *)0)->file) + 1];
+static char sfont_wanted[sizeof(((VDI_SFONT *)0)->file)];
+static long sfont_faces;
+static BOOL sfont_stale;
+static unsigned char font_lock;
 
+int32_t vdi_gdos(void) { return 0x5f46534d; } /* '_FSM' */
 
-/*
- * Opening a font file, on FreeType's stack (vdi_ft_call()): the file is
- * sfont_path, and its name, format and flags go into the VDI_SFONT
- */
+void vdi_fonts_lock(void)
+{
+    while (__atomic_test_and_set(&font_lock, __ATOMIC_ACQUIRE)) { }
+}
+
+void vdi_fonts_unlock(void)
+{
+    __atomic_clear(&font_lock, __ATOMIC_RELEASE);
+}
+
+void *vdi_ft_alloc(unsigned long bytes) { return malloc(bytes); }
+void vdi_ft_free(void *address) { free(address); }
 
 /* the names fonts give their regular style (DejaVu calls it "Book") */
 static BOOL sfont_is_regular(const char *style)
@@ -226,22 +157,9 @@ static long sfont_open(void *arg)
 
 static void sfont_set_dir(void)
 {
-    const char *dir = CONF_VDI_FONT_DIR;
-    char *p = sfont_dir;
-
-    if (dir[0] && dir[1] == ':')
-    {
-        *p++ = *dir++;
-        *p++ = *dir++;
-    }
-    else
-    {
-        *p++ = 'A' + bootdev;
-        *p++ = ':';
-    }
-    if (*dir != '\\')
-        *p++ = '\\';
-    strcpy(p, dir);
+    sfont_dir[0] = 'A' + bootdrive;
+    sfont_dir[1] = ':';
+    strcpy(sfont_dir + 2, CONF_VDI_FONT_DIR);
 }
 
 static void sfont_set_path(const char *file)
@@ -279,9 +197,6 @@ static BOOL sfont_known(const VDI_SFONT *fonts, WORD count, const char *file)
     return FALSE;
 }
 
-/* the file name of the system font that is wanted (upper case), set before the scan: see sfont_scan() */
-static char sfont_wanted[sizeof(CONF_VDI_SYSTEM_FONT) > 14 ? sizeof(CONF_VDI_SYSTEM_FONT) : 14];   /* BSS: .data may be in ROM */
-
 /*
  * whether fonts[count] has the identity of one of the first count fonts (the
  * same font as a .TTF and an .OTF, say): it would be dropped in the end, so it
@@ -292,7 +207,7 @@ static BOOL sfont_duplicate(const VDI_SFONT *fonts, WORD count)
 {
     WORD i;
 
-    if (!strcmp(fonts[count].file, sfont_wanted))
+    if (!strcasecmp(fonts[count].file, sfont_wanted))
         return FALSE;
     for (i = 0; i < count; i++)
         if (fonts[i].key == fonts[count].key && !strcmp(fonts[i].name, fonts[count].name))
@@ -307,31 +222,27 @@ static BOOL sfont_duplicate(const VDI_SFONT *fonts, WORD count)
  */
 static WORD sfont_find(VDI_SFONT *fonts, WORD known, WORD count, const char *extension)
 {
-    char name[LEN_ZFNAME];
-    LONG handle, attr, face;
-    const char *dot;
+    DIR *dir;
+    struct dirent *entry;
+    long face;
+    const char *name, *dot;
 
-    handle = kdos_opendir(sfont_dir, 1);
-    if (handle < 0)
+    dir = opendir(sfont_dir);
+    if (!dir)
         return count;
-    while (count < SFONT_MAX && (attr = kdos_read_short(handle, name)) >= 0)
+    while (count < SFONT_MAX && (entry = readdir(dir)) != NULL)
     {
-        if (attr & (FA_SUBDIR | FA_VOL) ||
-            (attr && !(attr & (FA_RO | FA_ARCHIVE))))
-            continue;
-        dot = strchr(name, '.');
-        if (!dot || strncasecmp(dot, extension, sizeof(".TTF")) || sfont_known(fonts, known, name))
+        name = entry->d_name;
+        if (strlen(name) >= sizeof(fonts[count].file)) continue;
+        dot = strrchr(name, '.');
+        if (!dot || strcasecmp(dot, extension) || sfont_known(fonts, known, name))
             continue;
         strcpy(fonts[count].file, name);
         sfont_set_path(name);
         fonts[count].face = 0;
         sfont_faces = 1;
         if (vdi_ft_call(sfont_open, &fonts[count]) != 0)
-        {
-            KINFO(("GDOS: %s is not a scalable font FreeType can open\n",
-                   name));
             continue;
-        }
         if (!sfont_duplicate(fonts, count))
             count++;
 
@@ -345,7 +256,7 @@ static WORD sfont_find(VDI_SFONT *fonts, WORD known, WORD count, const char *ext
         }
     }
 
-    kdos_closedir(handle);
+    closedir(dir);
     return count;
 }
 
@@ -377,10 +288,6 @@ static BOOL sfont_id_used(const VDI_SFONT *fonts, WORD count, WORD id)
 
 /* the fonts in CONF_VDI_FONT_DIR, sorted by name, with their ids */
 
-#if !ARCH_M68K
-static BOOL sfont_stale;            /* a workstation unloaded its fonts since the last scan */
-#endif
-
 /*
  * Scan the font directory.  With add, the fonts found already stay as
  * they are, at the same index and with the same id, since workstations
@@ -397,10 +304,7 @@ static void sfont_scan(BOOL add)
     known = add ? vdi_sfont_count : 0;
     fonts = known ? vdi_sfonts : vdi_ft_alloc(SFONT_MAX * sizeof(VDI_SFONT));
     if (!fonts)
-    {
-        KINFO(("GDOS: no memory to list the scalable fonts\n"));
         return;
-    }
 
     count = sfont_find(fonts, known, known, ".TTF");
     count = sfont_find(fonts, known, count, ".OTF");
@@ -413,7 +317,7 @@ static void sfont_scan(BOOL add)
         if (n > 0 && i > known && fonts[i].key == fonts[n - 1].key
             && !strcmp(fonts[i].name, fonts[n - 1].name))
         {
-            if (n - 1 >= known && !strcmp(fonts[i].file, sfont_wanted))
+            if (n - 1 >= known && !strcasecmp(fonts[i].file, sfont_wanted))
                 fonts[n - 1] = fonts[i];    /* unless the system font is the other file */
             continue;
         }
@@ -432,8 +336,6 @@ static void sfont_scan(BOOL add)
         while (sfont_id_used(fonts, i, (WORD)(SFONT_ID_FIRST + slot)))
             slot = (slot + 1) % SFONT_ID_COUNT;
         fonts[i].id = (WORD)(SFONT_ID_FIRST + slot);
-        KINFO(("GDOS: font %d: %s (%s)\n", fonts[i].id, fonts[i].name,
-               fonts[i].file));
     }
 
     if (!count)
@@ -443,9 +345,7 @@ static void sfont_scan(BOOL add)
     }
     vdi_sfonts = fonts;
     vdi_sfont_count = count;
-#if !ARCH_M68K
     sfont_stale = FALSE;
-#endif
 }
 
 
@@ -466,14 +366,14 @@ static BOOL sfont_system_setting(char *name)
     char *p, *end;
     const char *key;
 
-    path[0] = 'A' + bootdev;
+    path[0] = 'A' + bootdrive;
     path[1] = ':';
     strcpy(path + 2, SYSTEM_FONT_FILE);
-    h = kdos_fopen((long)path, 0);
+    h = Fopen(path, 0x20a0);
     if (h < 0)
         return FALSE;
-    n = kdos_fread(h, (long)sizeof(buf) - 1, (long)buf);
-    kdos_fclose(h);
+    n = Fread(h, sizeof(buf) - 1, buf);
+    Fclose(h);
     if (n <= 0)
         return FALSE;
     buf[n] = '\0';
@@ -491,7 +391,7 @@ static BOOL sfont_system_setting(char *name)
             for (p++; *p == ' ' || *p == '\t'; p++)
                 ;
             for (end = name; *p && *p != '\r' && *p != '\n' && *p != ' ' && *p != '\t'
-                             && end < name + 13; p++)
+                             && end < name + sizeof(sfont_wanted) - 1; p++)
                 *end++ = (*p >= 'a' && *p <= 'z') ? (char)(*p - 'a' + 'A') : *p;
             *end = '\0';
 
@@ -504,133 +404,34 @@ static BOOL sfont_system_setting(char *name)
     return FALSE;
 }
 
-/* the wanted system font: the file's, else the option's, in upper case */
-static void sfont_system_wanted(void)
+/* The boot-drive configuration supplies the optional fixed-cell system face. */
+void vdi_gdos_system_fonts(Fonthead *font16, Fonthead *font8)
 {
-    char *c;
-
-    strcpy(sfont_wanted, CONF_VDI_SYSTEM_FONT);
-    (void)sfont_system_setting(sfont_wanted);   /* the file takes the place of the option */
-    for (c = sfont_wanted; *c; c++)             /* GEMDOS names are upper case */
-        if (*c >= 'a' && *c <= 'z')
-            *c = (char)(*c - 'a' + 'A');
-}
-
-static void sfont_system(void)
-{
-    char *name = sfont_wanted;
-    Fonthead new16 = fon8x16, new8 = fon8x8;
+    Fonthead new16 = *font16, new8 = *font8;
     WORD i;
 
-    if (!name[0])
-        return;
-
+    if (!sfont_wanted[0]) return;
     for (i = 0; i < vdi_sfont_count; i++)
-        if (!strcmp(vdi_sfonts[i].file, name))
-            break;
-    if (i == vdi_sfont_count)
-    {
-        KINFO(("GDOS: the system font %s is not in %s; the ROM fonts stay\n", name, sfont_dir));
+        if (!strcasecmp(vdi_sfonts[i].file, sfont_wanted)) break;
+    if (i == vdi_sfont_count || !(vdi_sfonts[i].flags & SFONT_MONOSPACE)) return;
+    if (!vdi_sfont_make_system(i, &new16)) return;
+    if (!vdi_sfont_make_system(i, &new8)) {
+        vdi_ft_free((void *)new16.off_table);
         return;
     }
-    if (!(vdi_sfonts[i].flags & SFONT_MONOSPACE))
-    {
-        KINFO(("GDOS: the system font %s is not monospaced; the ROM fonts stay\n", name));
-        return;
-    }
-    if (!country_charset_is_st())
-    {
-        KINFO(("GDOS: no scalable system font for this character set; the ROM fonts stay\n"));
-        return;
-    }
-
-    /* both sizes or neither: rendered into copies of the headers, which replace the ROM's when both are done */
-    if (vdi_sfont_make_system(i, &new16) && vdi_sfont_make_system(i, &new8))
-    {
-        fon8x16.off_table = new16.off_table;
-        fon8x16.form_width = new16.form_width;
-        fon8x16.dat_table = new16.dat_table;
-        fon8x8.off_table = new8.off_table;
-        fon8x8.form_width = new8.form_width;
-        fon8x8.dat_table = new8.dat_table;
-        linea_font_forms_changed();
-        KINFO(("GDOS: %s (%s) is the system font\n", vdi_sfonts[i].name, name));
-    }
-    else
-    {
-        if (new16.off_table != fon8x16.off_table)   /* the first was made, the second was not */
-            vdi_ft_free((void *)new16.off_table);
-        KINFO(("GDOS: the system font %s cannot be rendered; the ROM fonts stay\n", name));
-    }
+    *font16 = new16;
+    *font8 = new8;
 }
 
-#if !ARCH_M68K
-void vdi_sfont_unloaded(void)
+void vdi_sfont_unloaded(void) { sfont_stale = TRUE; }
+
+void vdi_gdos_load(void)
 {
-    sfont_stale = TRUE;
-}
-
-void vdi_sfont_rescan(void)
-{
-    if (!vdi_gdos_id || !sfont_dir[0])
-        return;
-    if (!vdi_sfont_count)
-        sfont_scan(FALSE);
-#if CONF_VDI_FONT_RESCAN
-    else if (sfont_stale)
-        sfont_scan(TRUE);
-#endif
-    else
-        return;
-    KINFO(("GDOS: %d scalable fonts in %s now\n", vdi_sfont_count, sfont_dir));
-}
-#endif
-
-
-/*
- * Starting the built-in GDOS, from bios/bios.c once the AUTO folder has
- * run, so that a GDOS loaded from there takes precedence
- */
-void vdi_gdos_init(void)
-{
-#if !ARCH_X86_64
-    ULONG value;
-#endif
-
-    if (!vdi_ft_library)
-        return;                     /* no FreeType, no scalable fonts */
-
-#if !ARCH_X86_64
-    if (!is_text_pointer((const void *)VEC_GEM)
-        || cookie_get(COOKIE_FSMC, &value) || cookie_get(COOKIE_NVDI, &value))
-    {
-        KINFO(("GDOS: one was loaded from disk; the built-in one stays out\n"));
-        return;
+    if (!vdi_ft_library) {
+        bootdrive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0);
+        if (bootdrive < 0 || bootdrive >= 26 || FT_Init_FreeType(&vdi_ft_library)) return;
+        sfont_set_dir();
+        (void)sfont_system_setting(sfont_wanted);
     }
-#endif
-
-#if !ARCH_X86_64
-    /*
-     * The cookie says which GDOS this is, so without it there is none:
-     * cookie_add() does nothing when the AUTO folder has filled the jar.
-     */
-    fsmc.magic = 0x5f535044UL;      /* '_SPD' */
-    fsmc.version = 0x0400;
-    fsmc.quality = -1;
-    cookie_add(COOKIE_FSMC, (ULONG)&fsmc);
-    if (!cookie_get(COOKIE_FSMC, &value))
-    {
-        KINFO(("GDOS: no room in the cookie jar for FSMC; no built-in GDOS\n"));
-        return;
-    }
-#endif
-
-    sfont_set_dir();
-    sfont_system_wanted();
-    sfont_scan(FALSE);
-    sfont_system();
-    vdi_gdos_id = GDOS_ID_FSM;
-
-    KINFO(("GDOS: built in, %d scalable fonts in %s\n",
-           vdi_sfont_count, sfont_dir));
+    if (!vdi_sfont_count || sfont_stale) sfont_scan(vdi_sfont_count != 0);
 }

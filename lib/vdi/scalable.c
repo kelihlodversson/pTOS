@@ -30,28 +30,16 @@
  * text path outputs after the characters (vdi_sfont_overhang(), #607).
  * A size can also have its own width (vst_setsize(), vst_width()).
  *
- * Each size also carries a text scratch buffer big enough for its
- * glyphs: rotation, outlining and skewing copy a glyph there, and the
- * workstation's default buffer is only as big as the 8x16 system font
- * needs.  (A GDOS loaded from disk hands vst_load_fonts() a buffer for
- * its fonts instead.)  The text path takes it from the font.
- *
  * Rendered sizes are kept, up to CONF_VDI_FONT_CACHE KB: the one used
  * longest ago that no workstation has selected goes first.  A size too
  * big for that by itself, or too big for the text path (its form wider
- * than a WORD can address, or its scratch buffer halves bigger than a
- * WORD offset), is rendered smaller until it fits.  The face last used
+ * than a WORD can address), is rendered smaller until it fits.  The face last used
  * stays open, so that changing sizes does not read its file again.
  */
 
-#include "emutos.h"
-#include "kprint.h"
-#include "string.h"
+#include <string.h>
 #include <stddef.h>
-#include "vdi_defs.h"
-#include "vdi_ftsystem.h"
-#include "vdi_gdos.h"
-#include "lineavars.h"
+#include "gdos.h"
 
 #include <ft2build.h>
 #include <freetype/freetype.h>
@@ -104,13 +92,12 @@ static BOOL sf_open(WORD index)
  */
 #define SF_LOAD     (FT_LOAD_TARGET_MONO | FT_LOAD_NO_BITMAP)
 
-#if !ARCH_M68K
+#define CONF_VDI_FONT_CACHE 1024
 #define SF_MAX_PIXELS   400
 #define SF_MAX_WIDTH    0x7ff0L     /* the text path's source x is a WORD */
-#define SF_MAX_HALF     0x7ff0L     /* and so is the scratch buffer's SCRPT2 */
 #define SF_OVER_GUARD   4UL         /* zeroed bytes after the overhang form: blits read past a piece */
 
-/* a rendered size: its Fonthead, offsets, form and scratch buffer, in one block */
+/* a rendered size: its Fonthead, offsets, form and overhang in one block */
 typedef struct sf_size
 {
     struct sf_size *next;
@@ -124,16 +111,15 @@ typedef struct sf_size
     LONG ask_size;                  /* the request it answers: em size, */
     WORD ask_want;                  /* top, */
     LONG ask_width;                 /* and width, when that was too big to have */
-    WORD half;                      /* offset of the scratch buffer's second half */
     ULONG bytes;                    /* of the whole block */
+    unsigned int refs;              /* workstations that have selected it */
     ULONG used;                     /* when last asked for */
-    WORD *scratch;                  /* the scratch buffer, after the form */
-    UBYTE *over_form;               /* the overhang form, after the scratch buffer */
+    UBYTE *over_form;               /* the overhang form, after the main form */
     UWORD over_fw;                  /* its row, in bytes; 0: no glyph has any overhang */
     Fonthead head;
     UWORD off[SF_CHARS + 1];
     UWORD over_off[2 * SF_CHARS + 1];   /* the overhang form's cells, see sf_build() */
-    /* the form follows, then the scratch buffer, then the overhang form */
+    /* the main form and its overhang follow */
 } SF_SIZE;
 
 static SF_SIZE *sf_sizes;
@@ -196,11 +182,9 @@ static void sf_shrink(LONG *size, LONG *width, WORD *want)
  */
 LONG vdi_sfont_size_for_points(WORD points)
 {
-    LONG micron = linea_vars.DEV_TAB[4];
+    const LONG micron = 372;
     LONG num, div;
 
-    if (micron <= 0)
-        micron = 353;                   /* 72 dpi */
     if (points < 1)
         points = 1;
     num = points * 25400L;
@@ -252,12 +236,11 @@ typedef struct
 {
     UWORD off[SF_CHARS + 1];
     UWORD max_cell;
-    UWORD max_over;                 /* the most ink of a glyph outside its cell on a side */
+    UWORD max_over;                 /* largest overhang on either side */
     BOOL mono;                      /* all advances the same */
     WORD top, bottom;
     UWORD form_width, form_height;
     WORD skew, thicken;
-    LONG half;                      /* scratch buffer half, in bytes */
     UWORD over_fw;                  /* the overhang form's row, in bytes (0: none) */
     ULONG bytes;
     BOOL drawable;
@@ -314,28 +297,6 @@ static BOOL sf_set(SF_BUILD *b)
 }
 
 /*
- * The half of the scratch buffer that one glyph of the size needs (see
- * pre_blit() and rotate() in vdi/vdi_textblit.c): thickened, outlined and
- * skewed into the buffer, a row of words per pixel row, and that turned
- * by 90 degrees into the other half, a row of words per pixel column.
- */
-static LONG sf_scratch_half(const SF_LAYOUT *l)
-{
-    LONG w = (LONG)(l->max_over > l->max_cell ? l->max_over : l->max_cell)
-             + l->thicken + 3 + l->skew;                    /* widest glyph or piece of it */
-    LONG h = (LONG)l->form_height + 3;                      /* tallest */
-    LONG flat = (((w + 15) >> 4) * 2 + 2) * h;
-    LONG turned = (((h + 15) >> 4) * 2 + 2) * (w + 1);
-    LONG half = (flat > turned ? flat : turned) + 16;
-
-    half = (half + 1) & ~1L;
-    if (half < SCRATCHBUF_SIZE / 2)
-        half = SCRATCHBUF_SIZE / 2;     /* as the default buffer: see vdi_raster.c */
-
-    return half;
-}
-
-/*
  * how many columns of ink the glyph just loaded can have outside its cell,
  * the advance 'adv' wide, to its left and to its right: from its outline,
  * which is the glyph as rendered (the pixels are those of the box, rounded
@@ -369,7 +330,6 @@ static BOOL sf_layout(SF_LAYOUT *l, WORD pixels, WORD want)
     FT_Error err;
 
     l->max_cell = 0;
-    l->max_over = 0;
     l->mono = (vdi_sfonts[sf_face_index].flags & SFONT_MONOSPACE) != 0;
     for (ch = 0; ch < SF_CHARS; ch++)
     {
@@ -411,13 +371,10 @@ static BOOL sf_layout(SF_LAYOUT *l, WORD pixels, WORD want)
     l->skew = (l->bottom + 1) / 2 + (l->top + 1) / 2;   /* left + right offset */
     l->thicken = 1 + pixels / 24;
     l->over_fw = (over > 0 && over <= SF_MAX_WIDTH) ? (UWORD)(((over + 15) / 16) * 2) : 0;
-    if (!l->over_fw)
-        l->max_over = 0;                /* no overhang form: no scratch for its pieces */
-    l->half = sf_scratch_half(l);
-    l->bytes = sizeof(SF_SIZE) + (ULONG)l->form_width * l->form_height + 2UL * l->half;
+    l->bytes = sizeof(SF_SIZE) + (ULONG)l->form_width * l->form_height;
     if (l->over_fw)                     /* and a zeroed guard: blits read a word or two past a piece */
         l->bytes += (ULONG)l->over_fw * l->form_height + SF_OVER_GUARD;
-    l->drawable = x <= SF_MAX_WIDTH && l->half <= SF_MAX_HALF;
+    l->drawable = x <= SF_MAX_WIDTH;
 
     return TRUE;
 }
@@ -566,22 +523,22 @@ static long sf_build(void *arg)
     s = vdi_ft_alloc(l.bytes);
     if (!s)
         return -1;
+    s->refs = 0;
     form = (UBYTE *)(s + 1);
-    bzero(form, (ULONG)l.form_width * l.form_height);
+    memset(form, 0, (ULONG)l.form_width * l.form_height);
     memcpy(s->off, l.off, sizeof(l.off));
 
     /*
      * the ink that leaves its cell goes in a second form of cells, after the
-     * scratch buffer, two for each character: what is left of its cell and
-     * what is right of it (see output_run() in vdi/vdi_text.c)
+     * main glyphs: one piece before and another after each advance.
      */
-    bzero(s->over_off, sizeof(s->over_off));
+    memset(s->over_off, 0, sizeof(s->over_off));
     s->over_fw = l.over_fw;
     s->over_form = NULL;
     if (l.over_fw)
     {
-        s->over_form = form + (ULONG)l.form_width * l.form_height + 2UL * l.half;
-        bzero(s->over_form, (ULONG)l.over_fw * l.form_height + SF_OVER_GUARD);
+        s->over_form = form + (ULONG)l.form_width * l.form_height;
+        memset(s->over_form, 0, (ULONG)l.over_fw * l.form_height + SF_OVER_GUARD);
     }
 
     /* the glyphs, each in its cell, the baseline on row 'top' */
@@ -661,7 +618,7 @@ static long sf_build(void *arg)
     sf_mirror(form, &l, b->mirror);
 
     h = &s->head;
-    bzero(h, sizeof(*h));
+    memset(h, 0, sizeof(*h));
     h->font_id = vdi_sfonts[b->index].id;
     memcpy(h->name, vdi_sfonts[b->index].name, FONT_NAME_LEN);
     h->first_ade = 0;
@@ -708,8 +665,6 @@ static long sf_build(void *arg)
     s->ask_size = b->size;
     s->ask_want = b->want;
     s->ask_width = b->width;
-    s->half = (WORD)l.half;
-    s->scratch = (WORD *)(form + (ULONG)l.form_width * l.form_height);
     s->bytes = l.bytes;
     b->result = s;
 
@@ -727,7 +682,7 @@ static BOOL sf_evict(void)
     SF_SIZE **link, **oldest = NULL, *s;
 
     for (link = &sf_sizes; (s = *link) != NULL; link = &s->next)
-        if (!vdi_font_in_use(&s->head) && (!oldest || s->used < (*oldest)->used))
+        if (!s->refs && (!oldest || s->used < (*oldest)->used))
             oldest = link;
     if (!oldest)
         return FALSE;
@@ -747,7 +702,7 @@ static BOOL sf_evict(void)
  */
 static const Fonthead *sf_head(SF_SIZE *s)
 {
-    LONG micron = linea_vars.DEV_TAB[4] > 0 ? linea_vars.DEV_TAB[4] : 353;
+    const LONG micron = 372;
 
     s->head.point = (WORD)((s->size * 72L * micron + 64 * 12700L) / (64 * 25400L));
     s->used = ++sf_clock;
@@ -901,14 +856,11 @@ const Fonthead *vdi_sfont_size(WORD index, LONG size, WORD want, LONG width, WOR
         s->ask_width = asked_width;
     }
     sf_keep(s);
-    KDEBUG(("sfont: %s at %ld/64 pixels, top %d (%ld/64, %d asked): %lu bytes, %lu in all\n",
-            vdi_sfonts[index].name, (long)s->size, s->head.top, (long)asked, asked_want,
-            (unsigned long)s->bytes, (unsigned long)sf_bytes));
+
 
     return sf_head(s);
 
 fail:
-    KINFO(("sfont: cannot render %s at %ld/64 pixels\n", vdi_sfonts[index].name, (long)asked));
     return NULL;
 }
 
@@ -917,6 +869,18 @@ static SF_SIZE *sf_of(const Fonthead *font)
 {
     return (SF_SIZE *)((const UBYTE *)font - offsetof(SF_SIZE, head));
 }
+
+void vdi_sfont_retain(const Fonthead *font)
+{
+    if (font->flags & F_SFONT) sf_of(font)->refs++;
+}
+
+void vdi_sfont_release(const Fonthead *font)
+{
+    if (font->flags & F_SFONT) sf_of(font)->refs--;
+    vdi_sfont_trim();
+}
+
 
 /*
  * A Unicode page of a size (vst_map_mode()), its 256 characters as the
@@ -1095,15 +1059,6 @@ ULONG vdi_sfont_cache_free(void)
     return sf_bytes < limit ? limit - sf_bytes : 0;
 }
 
-/* the scratch buffer of a size, for the text path (vdi/vdi_text.c) */
-void vdi_sfont_scratch(const Fonthead *font, WORD **buffer, WORD *half)
-{
-    const SF_SIZE *s = sf_of(font);
-
-    *buffer = s->scratch;
-    *half = s->half;
-}
-
 /*
  * the cells of ink that leave their characters' cells in a size, for the
  * text path (vdi/vdi_text.c): two for each character, the one that goes to
@@ -1125,8 +1080,6 @@ BOOL vdi_sfont_overhang(const Fonthead *font, const UWORD **off, const UBYTE **f
     return TRUE;
 }
 
-
-#endif /* !ARCH_M68K */
 
 /*
  * A system font from a scalable one (#600)
@@ -1224,7 +1177,7 @@ static long sf_system_build(void *arg)
     if (!off)
         return -1;
     form = (UBYTE *)(off + SF_CHARS + 1);
-    bzero(form, (ULONG)form_width * height);
+    memset(form, 0, (ULONG)form_width * height);
     for (ch = 0; ch <= SF_CHARS; ch++)
         off[ch] = (UWORD)(ch * cell);
 

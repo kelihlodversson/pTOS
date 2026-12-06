@@ -1,6 +1,6 @@
 /*
  * pTOS's copy of FreeType's include/freetype/config/ftoption.h (2.15.0),
- * selected with FT_CONFIG_OPTIONS_H (see vdi/freetype/freetype.mk).  The
+ * selected with FT_CONFIG_OPTIONS_H (see lib/vdi/freetype.mk).  The
  * lines changed from the original are marked "pTOS": no compression,
  * Mac resource forks, SVG, colour, variation or BDF support, no
  * environment variables, and no inline assembly, so that the same C is

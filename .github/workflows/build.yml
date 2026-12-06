@@ -388,7 +388,7 @@ jobs:
           - {group: arm-rpi, arch: arm}
           - {group: arm-virt, arch: arm}
     steps:
-      # the configurations with CONF_WITH_VDI_SCALABLE_FONTS build lib/freetype
+      # native graphics libraries use the FreeType submodule
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -425,7 +425,7 @@ jobs:
         include:
           - {group: m68k-atari, arch: m68k}
     steps:
-      # the configurations with CONF_WITH_VDI_SCALABLE_FONTS build lib/freetype
+      # native graphics libraries use the FreeType submodule
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -466,7 +466,7 @@ jobs:
           - {group: x86-boot-b}
           - {group: x86-desktop}
     steps:
-      # the configurations with CONF_WITH_VDI_SCALABLE_FONTS build lib/freetype
+      # native graphics libraries use the FreeType submodule
       - uses: actions/checkout@v4
         with:
           submodules: true

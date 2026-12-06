@@ -1,23 +1,33 @@
+include lib/vdi/freetype.mk
+
 LIBVDI_HEADERS = include/libvdi_display.h include/vdi_stroke.h include/vdi_charmap.h include/vdi_markers.h include/vdi_font_scale.h include/vdi_curves.h include/vdi_geometry.h include/vdi_patterns.h include/vdi_line_styles.h include/vdi_palette.h include/vdi_bitmap.h lib/vdi/raster.h include/libvdi_surface.h include/fonthdr.h include/vdi_linea.h include/vdi_colmap.h include/mman.h lib/vdi/include/compiler.h lib/vdi/module.h include/dlfcn.h lib/ldso/runtime.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
 LIBVDI_SOURCES = bios/fnt_st_6x6.c bios/fnt_st_8x8.c bios/fnt_st_8x16.c bios/fnt_off_6x6.c bios/fnt_off_8x8.c lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/font.c lib/vdi/raster.c lib/vdi/mfdb.c lib/vdi/blit.c lib/vdi/module.c $(LDSO_SYSCALL-y) $(LDSO_TEST_SUPPORT-y)
-LIBVDI_HEADERS += include/vdi_text_geometry.h
+LIBVDI_HEADERS += include/vdi_text_geometry.h lib/vdi/gdos.h
+LIBVDI_SOURCES += lib/vdi/gdos.c lib/vdi/scalable.c lib/vdi/font_stack.c
 ifeq ($(ARCH_M68K),y)
 LIBVDI_SOURCES += lib/vdi/linea.c
 endif
 LIBVDI_FLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
     -Ilib/pt-libc/contrib/linea/include -Ilib/gemlib -Ilib/vdi/include -Ilib/pt-libc/include -Iinclude
 
+obj/libvdi/libvdi.so: LIBVDI_FREETYPE = obj/libvdi/libft2.so
+obj/libvdi/libvdi.so: LIBVDI_LIBC = $(PTLIBC_SHARED_DIR)/libc.so
+obj/libvdi/libvdi.so: obj/libvdi/libft2.so
 obj/libvdi/libvdif.so: LIBVDI_ABI = -mfastcall
+obj/libvdi/libvdif.so: LIBVDI_FREETYPE = obj/libvdi/libft2f.so
+obj/libvdi/libvdif.so: LIBVDI_LIBC = $(PTLIBC_FAST_SHARED)
+obj/libvdi/libvdif.so: obj/libvdi/libft2f.so
 obj/libvdi/libvdi.so obj/libvdi/libvdif.so: $(LIBVDI_SOURCES) $(LIBVDI_HEADERS) obj/ldso/ld.so lib/vdi/exports.map $(AUTOCONF_H)
 	@mkdir -p $(@D)
-	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(LIBVDI_ABI) -nostdlib -shared \
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(LIBFT_INCLUDES) $(LIBVDI_ABI) -nostdlib -shared \
 	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,$(@F),--version-script,lib/vdi/exports.map \
-	  -o $@ $(LIBVDI_SOURCES) obj/ldso/ld.so -lgcc
+	  -o $@ $(LIBVDI_SOURCES) obj/ldso/ld.so $(LIBVDI_FREETYPE) $(LIBVDI_LIBC) \
+	  -Wl,-rpath-link,$(dir $(LIBVDI_LIBC)):$(PTLIBC_CMPT_DIR)/mfastcall:$(PTLIBC_CMPT_DIR) -lgcc
 
 $(PTLIBC_GUEST_DIR)/LIBVDI.SO: obj/libvdi/libvdi.so
 	@mkdir -p $(@D)
 	cp $< $@
-LIBVDI_FILES = $(PTLIBC_GUEST_DIR)/LIBVDI.SO
+LIBVDI_FILES = $(PTLIBC_GUEST_DIR)/LIBVDI.SO $(LIBFT_FILES)
 ifeq ($(ARCH_M68K),y)
 $(PTLIBC_GUEST_DIR)/LIBVDIF.SO: obj/libvdi/libvdif.so
 	@mkdir -p $(@D)
@@ -28,10 +38,10 @@ LDSO_RUNTIME_FILES += $(LIBVDI_FILES)
 all $(LDSO_RUNTIME_DIR): $(LIBVDI_FILES)
 
 LIBVDI_TEST = obj/libvdi/VDITEST.TOS
-$(LIBVDI_TEST): tests/libvdi/workstation.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+$(LIBVDI_TEST): tests/libvdi/workstation.c bios/fnt_st_8x16.c bios/fnt_off_8x8.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
-	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
-	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
+	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y),-rpath-link,obj/libvdi \
+	  -o $@ $(PTLIBC_CRT) $(filter %.c,$^) -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
 obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI
 
 ifeq ($(CONF_WITH_CUIS)$(CONF_WITH_CDIS_SURFACES),yy)
@@ -58,5 +68,5 @@ obj/libvdi/probe.so: tests/libvdi/driver.c obj/libvdi/vdicaps.so $(LIBVDI_HEADER
 
 obj/libvdi/MODTEST.TOS: tests/libvdi/module_client.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
-	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
+	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y),-rpath-link,obj/libvdi \
 	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc

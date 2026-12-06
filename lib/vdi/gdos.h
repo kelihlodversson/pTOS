@@ -10,19 +10,20 @@
 #ifndef VDI_GDOS_H
 #define VDI_GDOS_H
 
+#include "portab.h"
 #include "fonthdr.h"
+#include <ft2build.h>
+#include <freetype/freetype.h>
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-
-/*
- * What vq_gdos() answers when the built-in GDOS is active: '_FSM', as
- * SpeedoGDOS does.  0 while it is not (before the AUTO folder has run,
- * or when a GDOS was loaded from disk), and the trap #2 handlers then
- * leave d0 at -2.  Read by the trap #2 entry of each architecture.
- */
-extern ULONG vdi_gdos_id;
-
-#define GDOS_ID_FSM         0x5f46534dUL    /* '_FSM' */
+/* Serialize access to the shared FreeType faces, catalog and size cache. */
+void vdi_fonts_lock(void);
+void vdi_fonts_unlock(void);
+void vdi_gdos_load(void);
+void vdi_gdos_system_fonts(Fonthead *font16, Fonthead *font8);
+extern FT_Library vdi_ft_library;
+void *vdi_ft_alloc(unsigned long bytes);
+void vdi_ft_free(void *address);
+long vdi_ft_call(long (*function)(void *), void *argument);
 
 /* font_format of a font, as NVDI's vqt_ext_name() reports it */
 #define SFONT_BITMAP        0x01
@@ -49,7 +50,7 @@ typedef struct
     UBYTE style;                    /* where the style starts in name, 0 if regular */
     UBYTE face;                     /* which face of its file: 0, but in a .TTC */
     char name[FONT_NAME_LEN + 1];   /* "Family Style", as vqt_name() gives it */
-    char file[14];                  /* its 8.3 file name in CONF_VDI_FONT_DIR */
+    char file[256];                 /* native UTF-8 name within the system font directory */
 } VDI_SFONT;
 
 /* the scalable fonts, sorted by name; none unless the GDOS is active */
@@ -69,7 +70,6 @@ LONG vdi_sfont_face(WORD index);
  * (vdi_sfont_unloaded()): the fonts of files that are new are added after
  * the others, which keep their index and id.
  */
-void vdi_sfont_rescan(void);
 
 /* a workstation unloaded its fonts: the next vst_load_fonts() looks again */
 void vdi_sfont_unloaded(void);
@@ -100,6 +100,8 @@ WORD vdi_sfont_find(WORD font_id);
 
 /* the em size, in 1/64 pixel, for a size in points, or for a cell top height */
 LONG vdi_sfont_size_for_points(WORD points);
+void vdi_sfont_retain(const Fonthead *font);
+void vdi_sfont_release(const Fonthead *font);
 LONG vdi_sfont_size_for_top(WORD index, WORD top);
 
 /* a scalable font at that em size (1/64 pixel), or with that top when
@@ -142,13 +144,8 @@ BOOL vdi_sfont_kerning(const Fonthead *font, LONG prev_cp, const LONG *cps, WORD
 void vdi_sfont_flush(void);
 ULONG vdi_sfont_cache_free(void);
 
-/* the text scratch buffer of a size (an F_SFONT font), and its halves' offset */
-void vdi_sfont_scratch(const Fonthead *font, WORD **buffer, WORD *half);
-
 /* the cells of ink that leave their characters' cells in a size (see vdi_sfont.c) */
 BOOL vdi_sfont_overhang(const Fonthead *font, const UWORD **off, const UBYTE **form,
                         UWORD *form_width);
-
-#endif /* CONF_WITH_VDI_SCALABLE_FONTS */
 
 #endif /* VDI_GDOS_H */

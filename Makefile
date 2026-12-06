@@ -429,18 +429,6 @@ SFILE_FLAGS = $(strip $(CFLAGS) $($(current_dir)_sopts))
 LD = $(LTO_LDPREFIX) $(CC) $(MULTILIBFLAGS) $(OPTFLAGS) $(LTOFLAGS) $(LTOFLAGS_LD) -nostartfiles -nostdlib
 LIBS = -lgcc
 
-# FreeType, for the scalable fonts: a library of its own, linked into the
-# image only (not into the test programs, which also use $(LIBS)), ahead
-# of libgcc.  It is built by vdi/freetype/freetype.mk, included further down.
-FREETYPE_LIB =
-ifdef CONF_WITH_VDI_SCALABLE_FONTS
-FREETYPE_LIB = obj/freetype-build/libfreetype.a
-ifdef CONFIGURED
-ifeq (,$(wildcard lib/freetype/src/base/ftinit.c))
-$(error CONF_WITH_VDI_SCALABLE_FONTS needs FreeType: run "git submodule update --init lib/freetype", or disable the option in "make menuconfig")
-endif
-endif
-endif
 LDFLAGS = -Wl,-T,obj/emutospp.ld
 
 ifdef ARCH_X86_64
@@ -699,21 +687,18 @@ ifdef ARCH_X86_64
 # path the way it would for an ordinary $(CC)-driven link, so -lgcc below
 # needs an explicit -L for it, found the same way gcc itself would.
 #
-# The PE backend does not look up symbols in an archive's ELF index, so the
-# FreeType library is linked as a whole (it only holds what is used anyway).
 # Set PE relocation/NX compatibility explicitly; binutils defaults vary.
 X86_64_LD = $(CROSS_COMPILE)ld
 X86_64_LIBGCC_DIR = $(shell dirname $(shell $(CC) $(MULTILIBFLAGS) -print-libgcc-file-name))
 
-$(EMUTOS_IMG): $(OBJECTS) $(FREETYPE_LIB)
+$(EMUTOS_IMG): $(OBJECTS)
 	$(X86_64_LD) -m i386pep -pie --subsystem 10 -e efi_main \
 	  --dynamicbase --high-entropy-va --nxcompat \
 	  -L$(X86_64_LIBGCC_DIR) \
-	  -Map=emutos.map -o $@ $(CORE_OBJ) $(LIBS) $(OPTIONAL_OBJ) \
-	  $(if $(FREETYPE_LIB),--whole-archive $(FREETYPE_LIB) --no-whole-archive) $(LIBS)
+	  -Map=emutos.map -o $@ $(CORE_OBJ) $(LIBS) $(OPTIONAL_OBJ) $(LIBS)
 else
-$(EMUTOS_IMG): $(OBJECTS) $(FREETYPE_LIB) obj/emutospp.ld
-	$(LD) $(CORE_OBJ) $(LIBS) $(OPTIONAL_OBJ) $(FREETYPE_LIB) $(LIBS) $(LDFLAGS) \
+$(EMUTOS_IMG): $(OBJECTS) obj/emutospp.ld
+	$(LD) $(CORE_OBJ) $(LIBS) $(OPTIONAL_OBJ) $(LIBS) $(LDFLAGS) \
 	  -Wl,-Map=emutos.map -o $@
 	@# .data shares the read-only ROM region with .text (emutos.ld), so it
 	@# must stay empty -- unless the image is loaded into RAM
@@ -1296,11 +1281,6 @@ endif
 obj/%.o : %.S | obj
 	$(CC) $(SFILE_FLAGS) $(DEPFLAGS) -c $< -o $@
 
-# FreeType, after the rules above as it uses $(M68K_LOCAL_LABEL_FIX).
-ifdef CONF_WITH_VDI_SCALABLE_FONTS
-include vdi/freetype/freetype.mk
-endif
-
 %.dsm : %.c
 	$(CC) $(CFILE_FLAGS) -S $< -o $@
 
@@ -1619,6 +1599,20 @@ $(PTLIBC_GUEST_DIR)/LIBC.SO: $(PTLIBC_SHARED_DIR)/libc.so
 $(PTLIBC_GUEST_DIR)/LIBCMPT.SO: $(PTLIBC_SHARED_DIR)/libc.so
 	@mkdir -p $(@D)
 	cp $(PTLIBC_CMPT_DIR)/libcmpt.so $@
+ifeq ($(ARCH_M68K),y)
+PTLIBC_FAST_SHARED = $(PTLIBC_SHARED_DIR)/mfastcall/libcf.so
+PTLIBC_FAST_MULTILIB := $(shell $(CC) -m68020 -mfastcall -print-multi-directory)
+PTLIBC_FAST_CRT = $(LIBCMINI_BUILDDIR)/$(PTLIBC_FAST_MULTILIB)/objs/elfcrt0.o
+$(PTLIBC_FAST_SHARED): FORCE $(LIBCMINI_STAMP) $(PTLIBC_SHARED_DIR)/libc.so
+	+$(LIBCMINI_MAKE) MULTILIBDIRS=$(PTLIBC_FAST_MULTILIB) libcf.so $(PTLIBC_FAST_CRT)
+$(PTLIBC_FAST_CRT): $(PTLIBC_FAST_SHARED)
+$(PTLIBC_GUEST_DIR)/LIBCF.SO: $(PTLIBC_FAST_SHARED)
+	@mkdir -p $(@D)
+	cp $< $@
+$(PTLIBC_GUEST_DIR)/LIBCMPTF.SO: $(PTLIBC_FAST_SHARED)
+	@mkdir -p $(@D)
+	cp $(PTLIBC_CMPT_DIR)/mfastcall/libcmptf.so $@
+endif
 PTLIBC_RUNTIME_FILES = $(PTLIBC_GUEST_DIR)/LIBC.SO $(PTLIBC_GUEST_DIR)/LIBCMPT.SO
 LDSO_RUNTIME_FILES += $(PTLIBC_RUNTIME_FILES)
 all $(LDSO_RUNTIME_DIR): $(PTLIBC_RUNTIME_FILES)
@@ -1639,10 +1633,12 @@ ifeq ($(ORTHOTOS_FASTCALL),ON)
 ORTHOTOS_CMPT_FILE = LIBCMPTF.SO
 ORTHOTOS_LIBC_FILE = LIBCF.SO
 ORTHOTOS_VDI_FILE = LIBVDIF.SO
+ORTHOTOS_FONT_FILE = LIBFT2F.SO
 else ifeq ($(ORTHOTOS_FASTCALL),OFF)
 ORTHOTOS_CMPT_FILE = LIBCMPT.SO
 ORTHOTOS_LIBC_FILE = LIBC.SO
 ORTHOTOS_VDI_FILE = LIBVDI.SO
+ORTHOTOS_FONT_FILE = LIBFT2.SO
 else
 $(error ORTHOTOS_FASTCALL must be ON or OFF)
 endif
@@ -1651,19 +1647,8 @@ ifeq ($(ARCH_M68K)$(CONF_WITH_BINFMT)$(CONF_WITH_ELF_SHARED),yyy)
 ORTHOTOS_SOURCE = external/paratos
 ORTHOTOS_IMAGE = $(ORTHOTOS_BINDIR)/ortho.tos
 ifeq ($(ORTHOTOS_FASTCALL),ON)
-ORTHOTOS_MULTILIB := $(shell $(CC) -m68020 -mfastcall -print-multi-directory)
-ORTHOTOS_CRT = $(LIBCMINI_BUILDDIR)/$(ORTHOTOS_MULTILIB)/objs/elfcrt0.o
-ORTHOTOS_LIBC = $(PTLIBC_SHARED_DIR)/mfastcall/libcf.so
-$(ORTHOTOS_LIBC): FORCE $(LIBCMINI_STAMP) $(PTLIBC_SHARED_DIR)/libc.so
-	+$(LIBCMINI_MAKE) MULTILIBDIRS=$(ORTHOTOS_MULTILIB) libcf.so $(ORTHOTOS_CRT)
-$(ORTHOTOS_CRT): $(ORTHOTOS_LIBC)
-
-$(ORTHOTOS_LIBDIR)/LIBCF.SO: $(ORTHOTOS_LIBC)
-	@mkdir -p $(@D)
-	cp $< $@
-$(ORTHOTOS_LIBDIR)/LIBCMPTF.SO: $(ORTHOTOS_LIBC)
-	@mkdir -p $(@D)
-	cp $(PTLIBC_CMPT_DIR)/mfastcall/libcmptf.so $@
+ORTHOTOS_CRT = $(PTLIBC_FAST_CRT)
+ORTHOTOS_LIBC = $(PTLIBC_FAST_SHARED)
 else
 ORTHOTOS_CRT = $(LIBCMINI_OBJDIR)/elfcrt0.o
 ORTHOTOS_LIBC = $(PTLIBC_SHARED_DIR)/libc.so
@@ -1688,9 +1673,9 @@ $(ORTHOTOS_IMAGE): obj/ldso/ld.so lib/gemlib/mt_gem.h $(ORTHOTOS_LIBC) $(ORTHOTO
 	+cmake --build obj/orthotos-build --target orthotos
 
 .PHONY: orthotos-boot-files orthotos-boot-test
-orthotos-boot-test: orthotos-boot-files $(if $(CONF_WITH_CDIS_SURFACES),$(ORTHOTOS_LIBDIR)/$(ORTHOTOS_VDI_FILE))
+orthotos-boot-test: orthotos-boot-files $(if $(CONF_WITH_CDIS_SURFACES),$(addprefix $(ORTHOTOS_LIBDIR)/,$(ORTHOTOS_VDI_FILE) $(ORTHOTOS_FONT_FILE)))
 	$(CROSS_COMPILE)nm --defined-only virt-m68k.elf > obj/orthotos-kernel.sym
-	! grep -E ' (GSX_ENTRY|vditrap|phys_work|vdi_v[[:alnum:]_]*|normal_blit|bit_blt)$$' obj/orthotos-kernel.sym
+	! grep -E ' (GSX_ENTRY|vditrap|phys_work|vdi_v[[:alnum:]_]*|normal_blit|bit_blt|FT_[[:alnum:]_]+)$$' obj/orthotos-kernel.sym
 ifdef CONF_WITH_CDIS_SURFACES
 	$(ORTHOTOS_SOURCE)/tests/orthotos/boot.sh "$(CURDIR)" $(ORTHOTOS_IMAGE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_LIBC_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_VDI_FILE)
 endif
@@ -1891,8 +1876,7 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(CONF_ATARI_HIGHER_HALF),-DTEST_MMU_IO_ADDR=0xffff8240UL -DTEST_MMU_IO_CACHE) \
               $(if $(CONF_AMIGA_HIGHER_HALF),-DTEST_MMU_IO_ADDR=0xf0dff180UL -DTEST_MMU_IO_CACHE) \
               $(if $(filter y,$(CONF_WITH_ELF_SHARED)),$(if $(or $(ARCH_ARM),$(ARCH_M68K),$(ARCH_X86_64)),-DTEST_WITH_ELF_SHARED)) \
-              $(if $(TEST_PRG_FIXTURES),-DTEST_HAS_PRG_FIXTURES) \
-              $(if $(CONF_VDI_FONT_RESCAN),-DTEST_WITH_FONT_RESCAN)
+              $(if $(TEST_PRG_FIXTURES),-DTEST_HAS_PRG_FIXTURES)
 
 # obj/pbench_gem.o (tools/pBench/gem.c) gives suites that need it minimal
 # AES/VDI bindings, e.g. text_blit; it is compiled by the pBench rules below.
@@ -2554,7 +2538,7 @@ TOCLEAN += $(GEN_SRC)
 .PHONY: clean
 clean: $(TOCLEAN_POST)
 	rm -f $(TOCLEAN)
-	rm -rf test-dir obj/freetype-build obj/ldso
+	rm -rf test-dir obj/ldso
 
 .PHONY: distclean
 distclean: clean

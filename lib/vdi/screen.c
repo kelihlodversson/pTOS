@@ -229,6 +229,7 @@ static void *screen_open(void *parent, VDIPB *pb)
 static void screen_close(void *state)
 {
     struct screen *w = state;
+    vdi_bitmap_font_close(w);
     if (w->owned) Mfree(w->target.pixels);
     vdi_surface_unmap(w->surface);
     Mfree(w);

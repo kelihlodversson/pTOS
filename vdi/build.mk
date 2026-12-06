@@ -22,11 +22,7 @@ obj-$(CONF_WITH_VDI_BACKEND_TRUECOLOR32) += vdi_backend_truecolor32.o
 obj-$(MACHINE_RPI) += raspi_mouse.o
 
 obj-y += vdi_tblit.o
-obj-$(CONF_WITH_VDI_SCALABLE_FONTS) += vdi_speedo.o
 endif
-
-# Preserve boot-time system font setup independently of workstation support.
-obj-$(CONF_WITH_VDI_SCALABLE_FONTS) += vdi_ftsystem.o vdi_gdos.o vdi_sfont.o
 
 # This one must be the last VDI object.
 obj-y += endvdi.o

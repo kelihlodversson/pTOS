@@ -138,7 +138,6 @@ esac
                                   ("virt-arm-aspace", "-march=armv6k"),
                                   ("pc-x86_64", "-mx32")):
             config = self.config(preset)
-            config.syms["CONF_WITH_VDI_SCALABLE_FONTS"].set_value("n")
             config.syms["CONF_WITH_ELF_SHARED"].set_value("y")
             for enabled in ("y", "n"):
                 config.syms["BUILD_M68K_LRA"].set_value(enabled)
@@ -199,7 +198,6 @@ esac
 
         for preset in ("falcon-aspace", "rpi2"):
             config = self.config(preset)
-            config.syms["CONF_WITH_VDI_SCALABLE_FONTS"].set_value("n")
             mini_preset = "mintelf_defconfig" if preset == "falcon-aspace" else "ptos_arm_defconfig"
             configure_libcmini(mini_preset)
             identities = []

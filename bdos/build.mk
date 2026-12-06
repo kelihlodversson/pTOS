@@ -25,9 +25,9 @@ obj-$(CONF_WITH_USER_CALLBACKS) += user_callback.o callback_entry.o
 obj-$(CONF_WITH_SSYSTEM) += ssystem.o
 obj-$(CONF_WITH_KCALL) += kcall.o
 
-# the file calls of kernel code (the scalable fonts' font files; Fopen() & co.
+# the file calls of kernel code (Fopen() & co.
 # of x86-64 kernel code)
-ifneq ($(CONF_WITH_KCALL)$(CONF_WITH_VDI_SCALABLE_FONTS)$(CONF_WITH_ELF_SHARED)$(CONF_WITH_BINFMT),)
+ifneq ($(CONF_WITH_KCALL)$(CONF_WITH_ELF_SHARED)$(CONF_WITH_BINFMT),)
 obj-y += kfile.o
 endif
 obj-$(CONF_WITH_KPROC) += mintproc.o

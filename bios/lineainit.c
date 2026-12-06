@@ -74,14 +74,6 @@ void linea_font_mode(void)
     linea_font_tables(font);
 }
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-void linea_font_forms_changed(void)
-{
-    linea_font_tables(linea_vars.V_REZ_VT < 400 ? &fon8x8 : &fon8x16);
-    sysfonts[1] = &fon8x8;
-    sysfonts[2] = &fon8x16;
-}
-#endif
 
 /*
  * linea_init - init linea variables

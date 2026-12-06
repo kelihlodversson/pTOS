@@ -4,6 +4,8 @@
 #include "../include/mmapcall.h"
 #include "cdisbind.h"
 #include "gemerror.h"
+#include "portab.h"
+#include "fonthdr.h"
 #include <mint/osbind.h>
 #ifdef __m68k__
 #include <mint/linea.h>
@@ -11,6 +13,8 @@
 #endif
 
 #define VDI_CHECK(expr) do { if (!(expr)) { (void)Cconws("libvdi FAIL " #expr "\r\n"); return 1; } } while (0)
+
+extern const Fonthead fnt_st_8x16;
 
 static short cookie;
 static VDIPB *seen;
@@ -334,6 +338,89 @@ static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
     return 0;
 }
 
+static int scalable_font(VDIPB *pb, short *in, short *pts)
+{
+    static const char family[] = "PTOS Test Mono";
+    MFDB image = {0}, *address = &image;
+    short *c = pb->control, parent = c[6], count, id = 0;
+    const unsigned char *pixels;
+    int i, j, ink = 0;
+
+    c[0] = 100; c[5] = 1; c[3] = 20;
+    in[6] = 1; in[11] = 63; in[12] = 47;
+    __builtin_memcpy(c + 7, &address, sizeof(address));
+    vdi(pb);
+    VDI_CHECK(c[6] && c[6] != parent);
+    c[0] = 3; vdi(pb);
+    c[0] = 119; c[5] = 0; c[3] = 1; in[0] = 0; vdi(pb);
+    VDI_CHECK(c[4] == 1 && pb->intout[0] > 0);
+    count = pb->intout[0];
+    for (i = 2; i <= count + 1; i++) {
+        c[0] = 130; in[0] = i; vdi(pb);
+        VDI_CHECK(c[4] == 34 && pb->intout[33] == 1);
+        for (j = 0; j < (int)sizeof(family) && pb->intout[j+1] == family[j]; j++) { }
+        if (j == sizeof(family)) { id = pb->intout[0]; break; }
+    }
+    VDI_CHECK(id >= 10000);
+    c[0] = 21; in[0] = id; vdi(pb);
+    VDI_CHECK(c[4] == 1 && pb->intout[0] == id);
+    c[0] = 107; in[0] = 22; vdi(pb);
+    VDI_CHECK(c[4] == 1 && c[2] == 2 && pb->ptsout[2] > 8 && pb->ptsout[3] > 16);
+    c[0] = 236; c[3] = 2; in[0] = 2; in[1] = 1; vdi(pb);
+    VDI_CHECK(c[4] == 1 && pb->intout[0] == 2);
+    c[0] = 116; c[3] = 1; in[0] = 0x00e9; vdi(pb);
+    VDI_CHECK(c[2] == 4 && pb->ptsout[2] > 8);
+    c[0] = 8; c[1] = 1; pts[0] = 2; pts[1] = 30; vdi(pb);
+    pixels = image.fd_addr;
+    for (i = 0; i < (int)(image.fd_wdwidth * 64 * image.fd_h); i += 4)
+        if (!pixels[i]) ink++;
+    VDI_CHECK(ink > 0);
+    c[0] = 120; c[3] = 1; in[0] = 0; vdi(pb);
+    c[0] = 38; c[3] = 0; vdi(pb);
+    VDI_CHECK(c[4] == 6 && pb->intout[0] == 1);
+    c[0] = 101; c[5] = 1; vdi(pb);
+    c[6] = parent;
+    c[5] = 0;
+    in[11] = in[12] = 0;
+    (void)Cconws("libvdi shared scalable font: PASS\r\n");
+    return 0;
+}
+
+static int configured_system_font(VDIPB *pb, short *in, short *pts)
+{
+    MFDB image = {0}, *address = &image;
+    short *c = pb->control;
+    int x, y, changed = 0, ink = 0;
+    unsigned int offset = fnt_st_8x16.off_table['A'];
+    const unsigned char *pixels;
+
+    c[0] = 100; c[5] = 1; c[3] = 20;
+    in[6] = 1; in[11] = 15; in[12] = 31;
+    __builtin_memcpy(c + 7, &address, sizeof(address));
+    vdi(pb);
+    VDI_CHECK(c[6] && image.fd_addr);
+    c[0] = 3; vdi(pb);
+    c[0] = 38; c[5] = 0; c[3] = 0; vdi(pb);
+    VDI_CHECK(pb->intout[0] == 1 && pb->ptsout[2] == 8 && pb->ptsout[3] == 16);
+    c[0] = 8; c[1] = 1; c[3] = 1; in[0] = 'A';
+    pts[0] = 0; pts[1] = 13; vdi(pb);
+    pixels = image.fd_addr;
+    for (y = 0; y < 16; y++) {
+        for (x = 0; x < 8; x++) {
+            unsigned int bit = offset + x;
+            unsigned int index = y * fnt_st_8x16.form_width + bit / 8;
+            int rom = !!(fnt_st_8x16.dat_table[index] & (0x80 >> (bit & 7)));
+            int drawn = !pixels[y * 64 + x * 4];
+            changed |= rom != drawn;
+            ink += drawn;
+        }
+    }
+    VDI_CHECK(changed && ink > 0);
+    c[0] = 101; c[5] = 1; vdi(pb);
+    (void)Cconws("libvdi configured system font: PASS\r\n");
+    return 0;
+}
+
 int main(void)
 {
     short c[15] = {0}, in[20] = {0}, pts[8] = {0}, out[45], points[12];
@@ -343,6 +430,7 @@ int main(void)
     MFDB *address = &form;
     unsigned char data[2 * 64] = {0};
     short parent, child;
+    long configuration;
 
     VDI_CHECK(!vdi_install_driver(21, &driver));
     in[0] = 21; c[0] = 1; c[3] = 11;
@@ -369,12 +457,20 @@ int main(void)
     }
     VDI_CHECK(parent && c[4] == 45 && c[2] == 6);
     VDI_CHECK(out[0] + 1U == display.width && out[1] + 1U == display.height);
+    configuration = Fopen("C:\\GEMSYS\\PTOS.INF", 0);
+    if (configuration >= 0) {
+        VDI_CHECK(!Fclose(configuration));
+        VDI_CHECK(!configured_system_font(&pb, in, pts));
+        c[6] = parent; c[0] = 2; vdi(&pb);
+        return 0;
+    }
 #ifdef __m68k__
     VDI_CHECK(!linea_polygon());
 #endif
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
     VDI_CHECK(!rounded_boxes(&pb, in, pts));
     VDI_CHECK(!bitmap_charmap(&pb, in, pts));
+    VDI_CHECK(!scalable_font(&pb, in, pts));
     form.fd_addr = data;
     form.fd_w = 3; form.fd_h = 2; form.fd_nplanes = 32; form.fd_wdwidth = 1;
     in[7] = 1; in[11] = 2; in[12] = 1; in[8] = 1; in[9] = 2; /* solid red */

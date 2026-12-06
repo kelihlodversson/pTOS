@@ -41,6 +41,7 @@ if grep -q '^CONF_WITH_ELF_SHARED=y' .config; then
     if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
         cp obj/libaes/libaes.so "$work/GEMSYS/LIB/X32/LIBAES.SO"
         cp obj/libvdi/libvdi.so "$work/GEMSYS/LIB/X32/LIBVDI.SO"
+        cp obj/libvdi/libft2.so "$work/GEMSYS/LIB/X32/LIBFT2.SO"
         cp obj/libaes/CUIS.TOS "$work/CUIS.TOS"
         cp obj/libaes/CUISCHED.TOS "$work/CUISCHED.TOS"
         cp obj/libaes/ASYNC.TOS "$work/ASYNC.TOS"

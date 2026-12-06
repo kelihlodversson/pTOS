@@ -39,6 +39,8 @@ extern "C" {
 /* The table must remain resident until successful removal. */
 int32_t vdi_install_driver(short device, const VDI_DRIVER *driver);
 int32_t vdi_remove_driver(short device);
+/* Value returned to the legacy vq_gdos query. */
+int32_t vdi_gdos(void);
 #ifdef __cplusplus
 }
 #endif

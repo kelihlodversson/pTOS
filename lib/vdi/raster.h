@@ -28,6 +28,7 @@ struct screen {
     short fill_style, fill_index, fill_perimeter, line_style;
     short line_width, line_start, line_end;
     short mark_pen, mark_style, mark_height, mark_scale;
+    short loaded_fonts;
     uint16_t fill_pattern[16], line_pattern;
     unsigned char owned, locked;
 };
@@ -48,6 +49,7 @@ void vdi_palette_get(const struct vdi_palette *palette, unsigned int pen,
 uint32_t vdi_raster_pen(const struct screen *w, unsigned int pen);
 short vdi_raster_pixel(const struct screen *w, int x, int y);
 void vdi_bitmap_font_init(struct screen *w);
+void vdi_bitmap_font_close(struct screen *w);
 const struct font_head *vdi_default_font(int height);
 void vdi_bitmap_font_sizes(short points[4]);
 void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb);

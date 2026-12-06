@@ -657,14 +657,6 @@ if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_
     fi
 fi
 
-# -- a machine with a scalable system font (#600) -----------------------------
-#
-# The whole suite again, on a screen whose system font is a monospaced
-# scalable one, when the host has one (DejaVu Sans Mono, that is on the disk
-# for the other tests): every program and test that draws text then does it
-# with that font, and the log must say that it was made.
-
-# (and only for a build that has scalable fonts: the kernel of the tree in $top)
 # A console-owned TOS launch deliberately suppresses GUI button input. Keep
 # that compatibility run, and exercise the public GUI wait in a separate PRG
 # launch without a console lease. Never bypass ownership in the kernel.
@@ -695,8 +687,10 @@ if [ "$machine" = pc-x86_64 ] && [ "$autorun" = true ] &&
     stop_vm
 fi
 
+# Boot the suite with a configured system font. The native VDI probe checks
+# its raster against the ROM font while the suite also verifies startup.
 if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_log" && [ -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf ] \
-   && grep -q '^#define CONF_WITH_VDI_SCALABLE_FONTS 1' "$top/obj/autoconf.h" 2>/dev/null; then
+   && [ -f "$top/test-dir/VDITEST.TOS" ]; then
     system_font=DJVUMONO.TTF
     start_vm sysfont
     system_font=
@@ -707,8 +701,8 @@ if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_
         sleep 1
         n=$((n + 1))
     done
-    if ! grep -aq 'is the system font' "$log"; then
-        record "scalable system font" FAIL "the kernel did not make the font the system font"
+    if ! grep -aq 'libvdi configured system font: PASS' "$log"; then
+        record "scalable system font" FAIL "native VDI did not render the configured system face"
     elif grep -aq 'All tests passed\.' "$log" && ! grep -aq 'FAIL' "$log"; then
         record "scalable system font" PASS
     else
