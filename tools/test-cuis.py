@@ -59,7 +59,7 @@ assert config.syms["CONF_EXTERNAL_DESK"].str_value == "y"
 config.syms["CONF_WITH_CDIS_SURFACES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 config.syms["CONF_WITH_X32_VDI"].set_value(2)
-assert config.syms["CONF_EXTERNAL_DESK"].str_value == "y"
+assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 config.syms["CONF_WITH_LIBAES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 assert config.syms["CONF_WITH_READ_INF"].str_value == "n"

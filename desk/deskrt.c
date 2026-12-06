@@ -20,15 +20,12 @@
 #include "obdefs.h"
 #include "aesdefs.h"
 #include "gsxdefs.h"
-#if defined(X32_USERLAND)
-#include "vdipb.h"
-#endif
 #include "aesbind.h"
 #include "biosext.h"
 #include "xbiosbind.h"
 #include "bdosbind.h"
 #include "string.h"
-#if defined(X32_USERLAND) && CONF_WITH_CDIS_SURFACES
+#if defined(X32_USERLAND)
 #include "desk_vdi.h"
 #endif
 #include "nls.h"
@@ -64,7 +61,7 @@ WORD intin[128];
 WORD ptsin[20];
 static WORD intout[64];
 static WORD ptsout[16];
-#if !defined(X32_USERLAND) || !CONF_WITH_CDIS_SURFACES
+#if !defined(X32_USERLAND)
 static VDIPB vdipb = { &contrl, intin, ptsin, intout, ptsout };
 #endif
 
@@ -82,7 +79,6 @@ static void vdi_call(void)
 {
 #if defined(X32_USERLAND)
     LONG rc;
-#if CONF_WITH_CDIS_SURFACES
     short control[15] = {contrl.code, contrl.nptsin, 0, contrl.nintin, 0, contrl.subcode, contrl.handle};
     if (contrl.code == 109 || contrl.code == 110) {
         memcpy(control+7,&contrl.args.raster.source,sizeof(contrl.args.raster.source));
@@ -90,9 +86,6 @@ static void vdi_call(void)
     }
     rc = desk_native_vdi(control,intin,ptsin,intout,ptsout);
     contrl.handle = control[6]; contrl.nptsout = control[2]; contrl.nintout = control[4];
-#else
-    rc = vdi(&vdipb);
-#endif
     if (rc < 0) {
         char message[64];
         sprintf(message, "VDI %d error %ld\r\n", contrl.code, (long)rc);

@@ -14,15 +14,11 @@
 DESK_PRG = emudesk.prg
 DESK_OBJDIR = obj/desk
 DESK_OBJ = $(addprefix $(DESK_OBJDIR)/,$(desk-prog-y))
-ifeq ($(CONF_WITH_CDIS_SURFACES),y)
 DESK_OBJ += $(DESK_OBJDIR)/desk_vdi.o
 DESK_VDI_DEP = obj/libvdi/libvdi.so
 DESK_VDI_LINK = -Lobj/libvdi -lvdi
 $(DESK_OBJDIR)/desk_vdi.o: DESK_CFLAGS += -Ilib/gemlib -Ilib/vdi/include
 $(DESK_OBJDIR)/desk_vdi.o: lib/gemlib/mt_gem.h include/libvdi_driver.h lib/vdi/include/compiler.h
-else
-DESK_VDI_DEP = obj/x32/libptos-vdi.a
-endif
 
 # Keep the desktop's private AES wrappers local to the executable.
 DESK_CFLAGS = $(X32_CLI_CFLAGS) $(LDSO_APP_CFLAGS) -DX32_USERLAND -Idesk/x32 -Iinclude -Iobj -Idesk -Iaes -Iaes/shared -Iutil -Iinclude/arch/x86_64 -ffunction-sections -fdata-sections -fvisibility=hidden
