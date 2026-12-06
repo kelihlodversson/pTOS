@@ -1562,7 +1562,7 @@ static void cnx_get(void)
  *  separator lines
  *
  *  Note - the code below is based on the assumption that the width of
- *  the system font is CHAR_WIDTH pixels (documented as such in lineavars.h)
+ *  the system font is CHAR_WIDTH pixels
  */
 static void adjust_menu(OBJECT *obj_array)
 {

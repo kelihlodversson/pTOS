@@ -21,7 +21,6 @@
 #include "delay.h"
 #include "tosvars.h"
 #include "screen.h"
-#include "lineavars.h"
 #include "disk.h"
 #include "gemerror.h"
 

@@ -92,18 +92,8 @@ void gop_probe(void *bs_arg)
      * but desc->width/height (screen_mode.h's SCREEN_MODE_DESC, filled in
      * by gop_get_current_mode_desc() below) are UWORD -- an
      * unchecked value above 65535 would silently truncate there.
-     * PixelsPerScanLine needs a tighter cap than that: linea_init()
-     * (bios/lineainit.c) stores desc->pitch (PixelsPerScanLine * 4, this
-     * file's own byte stride) into linea_vars.v_lin_wr, also a UWORD, so
-     * PixelsPerScanLine itself must stay small enough that *4 still fits
-     * -- 0x3FFF (16383), not 0xFFFF (Copilot review, PR #373: a mode
-     * between 16384 and 65535 pixels/scanline would pass a plain 0xFFFF
-     * cap here but still silently truncate the pitch there, corrupting
-     * every row address past the first). Capping HorizontalResolution/
-     * VerticalResolution at 0xFFFF and PixelsPerScanLine at 0x3FFF also
-     * bounds the PixelsPerScanLine * 4 * VerticalResolution multiplication
-     * below well clear of UQUAD overflow, rather than needing a separate
-     * overflow check for it. No real GOP mode approaches either cap.
+     * Keep the established scanline cap of 16383 pixels. Together these
+     * bounds keep the framebuffer size calculation well within UQUAD.
      */
     if (gop->Mode->Info->HorizontalResolution == 0
         || gop->Mode->Info->VerticalResolution == 0

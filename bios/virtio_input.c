@@ -22,7 +22,7 @@
 #include "ikbd.h"
 #include "tosvars.h"
 #include "virtio_input_keytbl.h"
-#include "lineavars.h"
+#include "screen_mode.h"
 
 #if defined(MACHINE_VIRT_ARM)
 #include "virt_memmap.h"
@@ -205,11 +205,14 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
             virtio_input_send_mouse_delta(0, (WORD)value);
         break;
 
-    case EV_ABS:
+    case EV_ABS: {
+        SCREEN_MODE_DESC mode;
+
+        screen_get_current_mode_desc(&mode);
         if (code == ABS_X)
         {
             LONG scaled = virtio_input_scale_abs(value, virtio_input_abs_min_x, virtio_input_abs_max_x,
-                                                  (WORD)(linea_vars.V_REZ_HZ - 1));
+                                                  (WORD)(mode.width - 1));
             if (virtio_input_x_valid)
                 virtio_input_send_mouse_delta((WORD)(scaled - virtio_input_last_scaled_x), 0);
             virtio_input_last_scaled_x = scaled;
@@ -218,13 +221,14 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
         else if (code == ABS_Y)
         {
             LONG scaled = virtio_input_scale_abs(value, virtio_input_abs_min_y, virtio_input_abs_max_y,
-                                                  (WORD)(linea_vars.V_REZ_VT - 1));
+                                                  (WORD)(mode.height - 1));
             if (virtio_input_y_valid)
                 virtio_input_send_mouse_delta(0, (WORD)(scaled - virtio_input_last_scaled_y));
             virtio_input_last_scaled_y = scaled;
             virtio_input_y_valid = TRUE;
         }
         break;
+    }
 
     default:
         break;   /* EV_SYN and anything else: nothing to do per-event */

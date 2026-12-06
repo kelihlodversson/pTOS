@@ -63,7 +63,9 @@ GEM MFDB icons and images remains part of the cutover.
   references through guest execution. OrthoTOS preserves the native legacy
   trap frame around its libvdi dispatch.
 - BIOS console rendering selects locale bitmap fonts and uses its own CDIS
-  backing. Before CDIS starts, VT52 writes to the hardware scanout. Panic
+  backing. BIOS and hardware input query the screen-mode descriptor, and
+  the kernel no longer carries the legacy Line-A raster state. Before CDIS
+  starts, VT52 writes to the hardware scanout. Panic
   output detaches the surface without allocation or compositor scheduling.
   The scene regression exercises fullscreen takeover and desktop restoration
   after normal exit and fault.

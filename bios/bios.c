@@ -50,7 +50,6 @@
 #endif
 #endif
 #include "gemerror.h"
-#include "lineavars.h"
 #include "vt52.h"
 #include "cdis_console.h"
 #include "processor.h"
@@ -443,7 +442,6 @@ static void bios_init(void)
     KDEBUG(("font_init()\n"));
     get_fonts(&font6x6, &font8x8, &font8x16); /* requires cookie_akp */
     font_init(font8x8, font8x16);
-    linea_font_init(font8x8, font8x16);
 
 #if CONF_WITH_BLITTER
     /*
@@ -483,27 +481,13 @@ static void bios_init(void)
     }
 #endif
 
-    /*
-     * Initialize the screen mode
-     * Must be done before calling linea_init().
-     */
     KDEBUG(("screen_init_mode()\n"));
-    screen_init_mode(); /* detect monitor type, ... */
-
-    /* Set up the BIOS console output */
-    KDEBUG(("linea_init()\n"));
-    linea_init();       /* initialize screen related line-a variables */
-
-    /*
-     * Initialize the screen address
-     * Must be done after calling linea_init().
-     */
+    screen_init_mode();
     KDEBUG(("screen_init_address()\n"));
     screen_init_address();
 
     KDEBUG(("vt52_init()\n"));
-    linea_font_mode();
-    vt52_init();        /* initialize the vt52 console */
+    vt52_init();
 
     /* Now kcprintf() will also send debug info to the screen */
     KDEBUG(("after vt52_init()\n"));
@@ -730,7 +714,7 @@ static void bios_init(void)
             }
 #endif
 
-            set_rez_hacked();   /* also reinitializes the vt52 console */
+            vt52_init();
         }
 
         /* Restore old cache state on the Falcon */
@@ -796,23 +780,10 @@ static void bios_init(void)
     vblsem = 1;
 
 #if CONF_WITH_CARTRIDGE
-    {
-        WORD save_hz = linea_vars.V_REZ_HZ, save_vt = linea_vars.V_REZ_VT, save_pl = linea_vars.v_planes;
-
-        /* Run all boot applications from the application cartridge.
-         * Beware: Hatari features a special cartridge which is used
-         * for GEMDOS drive emulation. It will hack drvbits and hook Pexec().
-         * It will also hack Line A variables to enable extended VDI video modes.
-         */
-        KDEBUG(("run_cartridge_applications(3)\n"));
-        run_cartridge_applications(3); /* Type "Execute prior to bootdisk" */
-        KDEBUG(("after run_cartridge_applications()\n"));
-
-        if ((linea_vars.V_REZ_HZ != save_hz) || (linea_vars.V_REZ_VT != save_vt) || (linea_vars.v_planes != save_pl))
-        {
-            set_rez_hacked();   /* also reinitializes the vt52 console */
-        }
-    }
+    /* Type 3 cartridge applications run before the boot disk. */
+    KDEBUG(("run_cartridge_applications(3)\n"));
+    run_cartridge_applications(3);
+    KDEBUG(("after run_cartridge_applications()\n"));
 #endif
 
     /* Boot hard disks */

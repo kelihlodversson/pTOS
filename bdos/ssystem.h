@@ -80,12 +80,8 @@ LONG xsysconf(WORD which);
  * range (a negative WORD, the same idiom S_INQUIRE already uses) so it
  * can never collide with a real MiNT mode.
  *
- * Returns the console's text-cell dimensions without Line-A: on m68k
- * that's a genuine CPU trap, but it doesn't exist at all on ARM (see
- * kelihlodversson/pTOS#235), where the only other way to read
- * v_cel_mx/v_cel_my (bios/lineavars.h) is compiling straight into the
- * kernel's own address space -- not usable from a standalone userland
- * program.
+ * Returns the BIOS console dimensions to native applications on all
+ * supported architectures.
  *
  * arg1 is a struct console_dim*, arg2 is sizeof(*arg1) as the caller
  * knows it -- not a fixed size, so the struct can grow in a later pTOS
@@ -187,9 +183,8 @@ struct desk_info {
 struct console_dim {
     UWORD width;        /* columns */
     UWORD height;       /* rows */
-    UWORD cell_width;   /* font cell width, in pixels -- always 8 (see
-                          * bios/lineavars.h's v_cel_ht comment) */
-    UWORD cell_height;  /* font cell height, in pixels (v_cel_ht) */
+    UWORD cell_width;   /* font cell width in pixels */
+    UWORD cell_height;  /* font cell height in pixels */
 };
 
 /*

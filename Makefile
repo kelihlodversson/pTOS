@@ -1634,7 +1634,7 @@ $(ORTHOTOS_IMAGE): obj/ldso/ld.so lib/gemlib/mt_gem.h $(ORTHOTOS_LIBC) $(ORTHOTO
 .PHONY: orthotos-boot-files orthotos-boot-test
 orthotos-boot-test: orthotos-boot-files $(if $(CONF_WITH_CDIS_SURFACES),$(addprefix $(ORTHOTOS_LIBDIR)/,$(ORTHOTOS_VDI_FILE) $(ORTHOTOS_FONT_FILE)))
 	$(CROSS_COMPILE)nm --defined-only virt-m68k.elf > obj/orthotos-kernel.sym
-	! grep -E ' (GSX_ENTRY|vditrap|phys_work|vdi_v[[:alnum:]_]*|normal_blit|bit_blt|FT_[[:alnum:]_]+)$$' obj/orthotos-kernel.sym
+	! grep -E ' (GSX_ENTRY|vditrap|linea_vars|linea_init|phys_work|vdi_v[[:alnum:]_]*|normal_blit|bit_blt|FT_[[:alnum:]_]+)$$' obj/orthotos-kernel.sym
 ifdef CONF_WITH_CDIS_SURFACES
 	$(ORTHOTOS_SOURCE)/tests/orthotos/boot.sh "$(CURDIR)" $(ORTHOTOS_IMAGE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_LIBC_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_VDI_FILE)
 endif

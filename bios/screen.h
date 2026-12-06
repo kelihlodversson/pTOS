@@ -96,15 +96,15 @@ WORD esetsmear(WORD mode);
 /* set screen address, mode, ... */
 void screen_init_address(void);
 void screen_init_mode(void);
-void set_rez_hacked(void);
-void screen_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
+#if CONF_WITH_NOVA
+void screen_set_fixed_planar_mode(UWORD planes, UWORD width, UWORD height);
+#endif
 #if CONF_WITH_VIRTIO_GPU
 void virtio_gpu_init(void);
 BOOL virtio_gpu_present(void);
 void virtio_gpu_get_current_mode_desc(SCREEN_MODE_DESC *desc);
 void virtio_gpu_update(void);
 #endif
-void get_pixel_size(WORD *width,WORD *height);
 
 /* hardware independant xbios routines */
 

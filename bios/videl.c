@@ -22,7 +22,6 @@
 #include "asm.h"
 #include "natfeat.h"
 #include "tosvars.h"
-#include "lineavars.h"
 #include "nvram.h"
 #include "font.h"
 #include "vt52.h"
@@ -311,12 +310,8 @@ static const VMODE_ENTRY other_init_table[] = {
  */
 
 /*
- * get the number of bits-per-pixel from the current hardware settings;
- * this is ultimately used by linea_init() to derive v_planes & V_REZ_HZ
- * when the resolution changes.
- *
- * note that we used to clamp this to 8, but this causes V_REZ_HZ to be
- * wrong in TC modes.
+ * Get the depth from hardware, including the truecolor depths needed to
+ * compute the scanline size after a mode change.
  */
 static UWORD get_videl_bpp(void)
 {

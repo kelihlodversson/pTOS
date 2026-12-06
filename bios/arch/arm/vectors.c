@@ -18,7 +18,6 @@
 #include "biosext.h"
 #include "bios.h"
 #include "tosvars.h"
-#include "lineavars.h"
 #include "ikbd.h"
 #include "iorec.h"
 #include "vectors.h"
