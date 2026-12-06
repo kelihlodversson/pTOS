@@ -153,8 +153,19 @@ static int background_keyboard_checks(void)
         }
         run = &first;
         CHECK(background_front == ca && !check_key(a,0));
+#if CONF_WITH_CDIS_SURFACES
+        CHECK(!console_scanout_visible);
+#endif
         CHECK(cuis_keyboard_event(0x2166) && !check_key(a,0x2166));
-        cuis_process_exit(&first);
+        if (exiting) cuis_process_exit(&first);
+        else {
+            CHECK(cuis_display_lock(a,1,0) == E_OK && cuis_background(a,0) == E_OK);
+            CHECK(cuis_display_lock(a,0,0) == E_OK);
+            cuis_process_exit(&first);
+        }
+#if CONF_WITH_CDIS_SURFACES
+        CHECK(console_scanout_visible);
+#endif
         if (!exiting) cuis_process_exit(&second);
         CHECK(!background_front && !keyboard_owner && !display_owner && allocations == frees);
     }

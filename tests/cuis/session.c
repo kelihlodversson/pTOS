@@ -22,7 +22,11 @@ BOOL cdis_console_ready(void) { return TRUE; }
 void cdis_console_visible(BOOL visible) { console_scanout_visible = visible; }
 #endif
 static BOOL text_console_active;
-void vt52_console_mode(BOOL active) { text_console_active = active; }
+void vt52_console_mode(BOOL active)
+{
+    text_console_active = active;
+    cdis_console_visible(active);
+}
 static PD first, second, third, fourth, fifth;
 PD *run = &first;
 static union {

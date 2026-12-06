@@ -113,6 +113,9 @@ static int process_receipt_checks(void)
     CHECK(console_owner == &third && first_file->pins == 1 && !first_file->alias);
     cuis_process_exit(&third);
     CHECK(!console_owner && !console_process.file.owned && !text_console_active);
+#if CONF_WITH_CDIS_SURFACES
+    CHECK(console_scanout_visible);
+#endif
 
     run = &second;
     for (i = 0; i < CUIS_RECEIPT_SLOTS; i++)

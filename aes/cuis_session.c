@@ -1178,6 +1178,7 @@ static void background_remove(CUIS_CLIENT *client)
     if (active) {
         if (keyboard_owner != client) client->key_head = client->key_count = 0;
         if (background_front) background_front->background_dirty = TRUE;
+        else if (!console_owner) cdis_console_visible(TRUE);
     }
 }
 
@@ -1866,6 +1867,7 @@ void cuis_process_exit(PD *owner)
         UQUAD flags = cuis_input_lock();
         console_owner = NULL;
         vt52_console_mode(FALSE);
+        if (!background_front) cdis_console_visible(TRUE);
         pointer_suppressed = pointer_buttons != 0;
         if (surface_owner) surface_owner->surface_events |= CUIS_SURFACE_DIRTY;
         repaint_windows(TRUE); cuis_pointer_sync();
