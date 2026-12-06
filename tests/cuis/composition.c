@@ -50,6 +50,23 @@ static int composition_checks(void)
     ULONG i;
     MFORM pointer = {1, 0, 1, 0, 2, {0xe000}, {0x6000}};
     display_width = 8; display_height = 5;
+    {
+        SCREEN_MODE_DESC mode;
+        const CDIS_RECT bounds = {0, 0, 5, 1};
+        const CDIS_LAYER overlays[] = {
+            { &test_images[0], 1, 0, 2, 1 },
+            { &test_images[1], 2, 0, 2, 1 }
+        };
+
+        screen_get_current_mode_desc(&mode);
+        test_images[0].invert = test_images[1].invert = TRUE;
+        for (i = 0; i < 5; i++) test_scanout[i] = 0xa1123456;
+        cdis_compose_rows(&mode, (UBYTE *)test_scanout, overlays, 2, &bounds);
+        CHECK(test_scanout[0] == 0xa1123456 && test_scanout[1] == 0xa1edcba9 &&
+              test_scanout[2] == 0xa1123456 && test_scanout[3] == 0xa1edcba9 &&
+              test_scanout[4] == 0xa1123456);
+        test_images[0].invert = test_images[1].invert = FALSE;
+    }
     /* A left-clipped form must save only real scanout pixels. Moving while
      * paused and repainting beneath it must preserve the newer pixels. */
     test_scanout[0] = 0x123456; test_scanout[1] = 0x654321;

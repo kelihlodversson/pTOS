@@ -111,7 +111,8 @@ int main(int argc, char **argv)
             return report_aes_failure("Child GEM window",test_independent_aes(1));
         const char *fill = argv[1][0] == 'f' ? "\033f\033c\002\033E" : "\033f\033c\001\033E";
         probe_gemdos(9, (uintptr_t)fill, 0, 0, 0);
-        probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 2200);
+        /* Hold the lease until QMP observes the actual fullscreen frame. */
+        while ((probe_gemdos(7, 0, 0, 0, 0) & 0xff) != 'v') ; /* Crawcin */
         if (argv[1][0] == 'f') __builtin_trap();
         return 0;
     }

@@ -26,13 +26,13 @@ long vs_native_gdos(void);
 short vs_native_open(short *out, short *points);
 static long __attribute__((unused)) vs_gdos(void) { return vs_native_gdos(); }
 
-/* Preserve the GEM calls and pixel assertions on a private bitmap. */
+/* Preserve the GEM calls and pixel assertions on a private surface. */
 static short vs_open_screen(void)
 {
     return vs_native_open(vs_intout,vs_ptsout);
 }
 
-static void vs_close_screen(short handle) { vs_call(handle,101,1,0,0); }
+static void vs_close_screen(short handle) { vs_call(handle,101,0,0,0); }
 
 #else
 

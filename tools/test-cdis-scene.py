@@ -132,6 +132,8 @@ def run(work):
                             direct_write_start = time.monotonic()
                         observed = sample(qemu, work / "scanout.ppm")
                         if observed == expected:
+                            if expected in (("ff0000",) * 5, ("00ff00",) * 5):
+                                command(qemu, "send-key", keys=[{"type": "qcode", "data": "v"}])
                             break
                         time.sleep(0.05)
                 except TimeoutError as error:

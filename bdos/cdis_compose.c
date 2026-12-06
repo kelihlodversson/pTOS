@@ -23,6 +23,7 @@ void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
         for (x = left; x < right; ) {
             LONG end = right;
             BOOL invert = FALSE;
+            UBYTE *pixels = row + (ULONG)x*unit;
             for (i = 0; i < count; i++) {
                 const CDIS_LAYER *layer = &layers[i];
                 /* CUIS validates each exclusive edge before publishing. */
@@ -44,17 +45,17 @@ void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
                         invert = !invert;
                         continue;
                     }
-                    {
-                        UBYTE *pixels = row + (ULONG)x*unit;
-                        ULONG pixel, channel, channels = unit == 4 ? 3 : unit;
-                        cdis_image_span(layer->image,lx,ly,span,pixels,mode->pixel_format);
-                        if (invert)
-                            for (pixel = 0; pixel < span; pixel++, pixels += unit)
-                                for (channel = 0; channel < channels; channel++)
-                                    pixels[channel] ^= 0xff;
-                    }
+                    cdis_image_span(layer->image,lx,ly,span,pixels,mode->pixel_format);
                 }
                 break;
+            }
+            /* An exposed span still contains the retained console backdrop. */
+            if (invert) {
+                LONG pixel;
+                ULONG channel, channels = unit == 4 ? 3 : unit;
+                for (pixel = x; pixel < end; pixel++, pixels += unit)
+                    for (channel = 0; channel < channels; channel++)
+                        pixels[channel] ^= 0xff;
             }
             x = end;
         }
