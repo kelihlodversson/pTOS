@@ -807,19 +807,7 @@ void vdi_vq_extnd(Vwk * vwk)
 #if CONF_WITH_VDI_BACKEND_DISPATCH
 const vdi_backend_ops *vdi_screen_backend(void)
 {
-    /*
-     * phys_work.backend is BSS-zero (NULL) until vdi_v_opnwk() runs,
-     * but Line-A (bios/arch/m68k/linea.S) dispatches straight to the
-     * put_pix/get_pix/line/rect/fill routines below, and is reachable
-     * from AUTO-folder programs before a desktop opens a workstation. Initialize
-     * here so the first Line-A call gets a real backend instead of a
-     * NULL one, mirroring what vdi_v_opnwk() itself does.
-     *
-     * Only built when CONF_WITH_VDI_BACKEND_DISPATCH is set: with one
-     * renderer the primitives that would dispatch through this call that
-     * renderer's primitives directly instead (see vdi_misc.c/vdi_fill.c/
-     * vdi_line.c) and this function has no caller.
-     */
+    /* Kernel display clients can query the backend before v_opnwk. */
     if (!phys_work.backend)
     {
         screen_get_current_mode_desc(&phys_work.mode);

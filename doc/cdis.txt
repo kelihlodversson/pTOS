@@ -136,3 +136,8 @@ It also checks an opaque VT52 console lease and GUI restoration after
 normal exit and an unhandled fault, without a client redraw.
 The hosted CUIS suite also exercises visibility, movement, clean polling,
 ownership checks, failed replacement and final release.
+
+On m68k the generic vector handles A-line exceptions. A user process can
+claim individual opcode groups through Psetunimpl. Supervisor A-line
+instructions take a normal kernel exception. The kernel no longer exports
+its former Atari variable table to emulators or interprets graphics opcodes.

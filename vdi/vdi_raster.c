@@ -819,12 +819,7 @@ static void bit_blt(struct blit_frame *blit_info)
         fg >>= 1;
         bg >>= 1;
 
-        /*
-         * op 5 (D' = D) leaves the plane as it is: nothing to blit.  only
-         * Line-A BitBlt gets here with it: the VDI's opaque copy in mode 5
-         * is left out in cpy_raster(), its transparent copy has no op 5,
-         * and a Line-A blit where every plane has it, in linea_blit()
-         */
+        /* Boolean operation 5 preserves the destination. */
         if (blt->op == 5) {
             s_addr += blit_info->s_nxpl;
             d_addr += blit_info->d_nxpl;
@@ -2356,7 +2351,7 @@ static void vrt_cpyfm16(struct blit_frame *info)
 }
 #endif
 
-/* common functionality for vdi_vro_cpyfm, vdi_vrt_cpyfm, linea_raster */
+/* Shared by the opaque and transparent VDI copies. */
 static void
 cpy_raster(struct raster_t *raster, struct blit_frame *info)
 {
@@ -2568,71 +2563,4 @@ vdi_vrt_cpyfm(Vwk * vwk)
     raster.transparent = 1;
 
     cpy_raster(&raster, &vdi_info);
-}
-
-/* line-A wrapper for Copy raster form */
-void linea_raster(void)
-{
-    struct raster_t raster;
-
-    raster.clipper = NULL;
-    raster.clip = 0;
-    raster.multifill = linea_vars.MFILL;
-    raster.transparent = linea_vars.COPYTRAN;
-
-    cpy_raster(&raster, &vdi_info);
-}
-
-/* line-A wrapper for blitting */
-void linea_blit(struct blit_frame *info)
-{
-    WORD plane;
-    UWORD fg, bg;
-
-    /* with line-A, need to calculate these for bit_blt()
-     * (whereas VDI needs to calculate wd & ht)
-     */
-    info->s_xmax = info->s_xmin + info->b_wd - 1;
-    info->s_ymax = info->s_ymin + info->b_ht - 1;
-    info->d_xmax = info->d_xmin + info->b_wd - 1;
-    info->d_ymax = info->d_ymin + info->b_ht - 1;
-
-    /*
-     * op 5 (D' = D) leaves a plane as it is.  if that is so for every
-     * plane, there is nothing to do, and the setup and the work on the data
-     * cache in bit_blt() can be left out too.  this is looked at here and not
-     * in bit_blt(), as only Line-A can ask for it plane by plane, and the
-     * VDI should not pay for it on every blit
-     */
-    fg = info->fg_col;
-    bg = info->bg_col;
-    for (plane = 0; plane < info->plane_ct; plane++) {
-        if ((info->op_tab[((fg & 1) << 1) | (bg & 1)] & 0x0f) != 5)
-            break;
-        fg >>= 1;
-        bg >>= 1;
-    }
-    if (plane == info->plane_ct)
-        return;
-
-    /*
-     * call assembler blit routine or C-implementation.  we call the
-     * assembler version if we're not on ColdFire and either
-     * (a) the blitter isn't configured, or
-     * (b) it's configured but not available.
-     */
-#if ASM_BLIT_IS_AVAILABLE
-#if CONF_WITH_BLITTER
-    if (blitter_is_enabled)
-    {
-        bit_blt(info);
-    }
-    else
-#endif
-    {
-        fast_bit_blt(info);
-    }
-#else
-    bit_blt(info);
-#endif
 }

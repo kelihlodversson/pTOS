@@ -93,14 +93,6 @@ config CONF_VDI_SPARSE_TABLE
 	  (otherwise there is no dispatcher).  Do not enable in production
 	  images.
 
-config CONF_WITH_LINEA
-	bool "Line-A emulator"
-	default n if MACHINE_RPI
-	default y
-	help
-	  Install the obsolete line-A emulator.  It should be enabled for
-	  backwards compatibility on 68k-class hardware.
-
 config CONF_WITH_VDI_EXTENSIONS
 	bool "VDI extension functions"
 	default n if TARGET_192 || TARGET_CART

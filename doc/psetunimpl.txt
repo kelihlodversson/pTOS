@@ -46,8 +46,8 @@ native libaes work in #898.
 
 An unbound TRAP #0, #3-12 or #15 follows its ordinary exception path.
 An unbound, rejected or undeliverable Line-A or Line-F exception also
-follows its ordinary fault path. The default Atari Line-A rasterizer
-remains available to supervisor code. Protected callers can each install
+follows its ordinary fault path. A supervisor A-line fault follows the normal
+kernel exception path. Protected callers can each install
 different handlers for the same A-line class. Supervisor traps, IRQs,
 privilege violations, illegal instructions and the other processor
 exception vectors do not enter this ABI.

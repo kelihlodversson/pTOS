@@ -1003,7 +1003,7 @@ static WORD get_seed(const VwkAttrib *attr, const VwkClip *clip,
 
 
 
-/* common function for line-A linea_fill() and VDI d_countourfill() */
+/* Fill a connected region using the current workstation attributes. */
 void contourfill(const VwkAttrib * attr, const VwkClip *clip)
 {
     WORD newxleft;              /* ends of line at oldy +       */
@@ -1211,100 +1211,6 @@ void vdi_v_get_pixel(Vwk * vwk)
 }
 
 
-
-/*
- * get_pix - gets a pixel (just for line-A)
- *
- * input:
- *     PTSIN(0) = x coordinate.
- *     PTSIN(1) = y coordinate.
- * output:
- *     pixel value
- */
-WORD
-get_pix(void)
-{
-    /* return the composed color value */
-    return pixelread(PTSIN[0], PTSIN[1]);
-}
-
-
-
-/*
- * put_pix - plot a pixel (just for line-A)
- *
- * NOTE: this does not work for Truecolor modes in TOS4 due to a bug.
- * Register a4 is used to reference the lineA pointer table, but has
- * never been set; the code should be using a1 instead.  So we can
- * safely assume that no existing program is expecting this to work.
- *
- * However, because EmuTOS aims to be better than TOS, a functioning
- * Truecolor mode has been implemented.  The EmuTOS Truecolor code
- * is based on what TOS4 apparently intends to do, i.e. just stores
- * the word passed in INTIN[0] as-is.  This also meshes with the
- * operation of linea2 in TOS4 Truecolor modes, which just retrieves
- * the word at the specified address.
- *
- * input:
- *     INTIN(0) = pixel value.
- *     PTSIN(0) = x coordinate.
- *     PTSIN(1) = y coordinate.
- */
-void
-put_pix(void)
-{
-    UWORD *addr;
-    const WORD x = PTSIN[0];
-    const WORD y = PTSIN[1];
-    UWORD color;
-
-#if CONF_WITH_VDI_16BIT
-    if (TRUECOLOR_MODE)
-    {
-        /*
-         * convert x,y to start address & validate
-         */
-        addr = get_start_addr16(x, y);
-        if (addr < (UWORD*)v_bas_ad || addr >= get_start_addr16(linea_vars.V_REZ_HZ, linea_vars.V_REZ_VT))
-            return;
-        *addr = INTIN[0];   /* store 16-bit Truecolor value */
-        return;
-    }
-#endif
-
-    /* convert x,y to start address */
-    addr = get_start_addr(x, y);
-#if CONF_WITH_VDI_BACKEND_DISPATCH
-    /* see the comment in get_start_addr() (vdi_misc.c) -- addr can be NULL
-     * here, and comparing a NULL pointer against v_bas_ad below would be
-     * undefined behaviour, not just a wrong answer */
-    if (!addr)
-        return;
-#endif
-    /* co-ordinates can wrap, but cannot write outside screen,
-     * alternatively this could check against v_bas_ad+vram_size()
-     */
-    if (addr < (UWORD*)v_bas_ad || addr >= get_start_addr(linea_vars.V_REZ_HZ, linea_vars.V_REZ_VT)) {
-        return;
-    }
-    color = INTIN[0];           /* device dependent encoded color bits */
-
-#if CONF_WITH_VDI_BACKEND_DISPATCH
-    {
-        const vdi_backend_ops *backend = vdi_screen_backend();
-
-        /* see the comment in get_start_addr() (vdi_misc.c) */
-        if (backend)
-            backend->put_pixel(x, y, color);
-    }
-#elif CONF_WITH_VDI_BACKEND_TRUECOLOR
-    /* see the comment in get_start_addr() (vdi_misc.c) */
-    truecolor_put_pixel(x, y, color);
-#else
-    /* see the comment in get_start_addr() (vdi_misc.c) */
-    planar_put_pixel(x, y, color);
-#endif
-}
 
 void planar_put_pixel(WORD x, WORD y, UWORD color)
 {

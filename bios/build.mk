@@ -48,7 +48,7 @@ obj-$(CONF_WITH_SCSI_DRIVER) += scsidriv.o
 obj-$(CONF_WITH_DSP) += dsp.o dsp2.o
 obj-$(CONF_WITH_VAMPIRE_SPI) += spi_vamp.o
 
-obj-$(ARCH_M68K) += aciavecs.o kprintasm.o linea.o natfeat.o natfeats.o \
+obj-$(ARCH_M68K) += aciavecs.o kprintasm.o natfeat.o natfeats.o \
 	 amiga.o amiga2.o aros.o aros2.o delayasm.o \
 	 nova.o
 

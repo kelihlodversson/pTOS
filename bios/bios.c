@@ -297,9 +297,6 @@ static void vecs_init(void)
 #endif
     SET_VEC(VEC_BIOS, biostrap);
     SET_VEC(VEC_XBIOS, xbiostrap);
-#if CONF_WITH_LINEA
-    SET_VEC(VEC_LINEA, int_linea);
-#endif
     /* Emulate some instructions unsupported by the processor. */
 #ifdef __mcoldfire__
     /* On ColdFire, all the unsupported assembler instructions
@@ -523,13 +520,6 @@ static void bios_init(void)
 
     /* now we have output, let the user know we're alive */
     display_startup_msg();
-
-#if DETECT_NATIVE_FEATURES
-    /*
-     * Tell ARAnyM where the LineA variables are
-     */
-    nf_setlinea();
-#endif
 
     /* misc. variables */
     dumpflg = -1;

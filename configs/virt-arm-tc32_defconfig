@@ -25,12 +25,6 @@ CONF_WITH_VDI_BACKEND_TRUECOLOR32=y
 # the ARM port, so EmuCON builds cleanly here (see virt-arm-cli_defconfig,
 # which boots straight into it).
 
-# The Line-A emulator (vdi/Kconfig) is only implemented for 68k-class
-# hardware (bios/arch/m68k/linea.S provides int_linea()); there is no ARM
-# implementation. Raspberry Pi already turns this off via a Kconfig
-# default (MACHINE_RPI); matched here explicitly.
-# CONF_WITH_LINEA is not set
-
 # XHDI support (bios/Kconfig) pulls in bios/xhdi.c, which references
 # xhdi_vec, implemented only in bios/arch/m68k/natfeat.S. Raspberry Pi
 # already turns this off via a Kconfig default (MACHINE_RPI); matched
