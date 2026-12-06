@@ -7,4 +7,6 @@ struct vdi_linea_regs {
 };
 typedef void (*vdi_linea_fn)(void **instance, int fd, unsigned int instruction,
                             struct vdi_linea_regs *regs, const void *entries);
+void vdi_linea(void **instance, int fd, unsigned int instruction,
+               struct vdi_linea_regs *regs, const void *entries);
 #endif

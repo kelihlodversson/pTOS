@@ -257,11 +257,29 @@ uint16_t vdi_raster_line(struct screen *w, const short *p, int last,
 }
 
 
+void vdi_raster_polygon_row(struct screen *w, const short *p, int count, int y,
+                            const uint16_t *pattern, uint16_t mask)
+{
+    short crossings[256], edge[4];
+    int i, j, n = 0;
+    if (count < 3 || count > 256 || y < w->clip[1] || y > w->clip[3]) return;
+    for (i = 0, j = count - 1; i < count; j = i++) {
+        if (vdi_scanline_crossing(p[2*j], p[2*j+1], p[2*i], p[2*i+1], y,
+                                  &crossings[n])) n++;
+    }
+    vdi_sort_crossings(crossings, n);
+    edge[1] = edge[3] = y;
+    for (i = 1; i < n; i += 2) {
+        edge[0] = crossings[i-1]; edge[2] = crossings[i];
+        vdi_raster_rect(w, edge, w->fill_pen, pattern, mask);
+    }
+}
+
 void vdi_raster_polygon(struct screen *w, const short *p, int count,
                         const uint16_t *pattern, uint16_t mask)
 {
-    short crossings[256], edge[4];
-    int top, bottom, y, i, j, n;
+    short edge[4];
+    int top, bottom, y, i, j;
     if (count < 3 || count > 256) return;
     if (w->fill_style || w->mode == 1) {
         top = bottom = p[1];
@@ -272,19 +290,8 @@ void vdi_raster_polygon(struct screen *w, const short *p, int count,
         }
         if (top < w->clip[1]) top = w->clip[1] - 1;
         if (bottom > w->clip[3]) bottom = w->clip[3];
-        for (y = bottom; y > top; y--) {
-            n = 0;
-            for (i = 0, j = count - 1; i < count; j = i++) {
-                if (vdi_scanline_crossing(p[2*j], p[2*j+1], p[2*i], p[2*i+1], y,
-                                          &crossings[n])) n++;
-            }
-            vdi_sort_crossings(crossings, n);
-            for (i = 1; i < n; i += 2) {
-                edge[0] = crossings[i-1]; edge[1] = y;
-                edge[2] = crossings[i];   edge[3] = y;
-                vdi_raster_rect(w, edge, w->fill_pen, pattern, mask);
-            }
-        }
+        for (y = bottom; y > top; y--)
+            vdi_raster_polygon_row(w, p, count, y, pattern, mask);
     }
     if (w->fill_perimeter) {
         for (i = 0, j = count - 1; i < count; j = i++) {

@@ -91,7 +91,7 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
     __LINEA *v;
     uint32_t rgb;
     short pen, points[4];
-    if (instruction < 0xa000 || instruction > 0xa005) {
+    if (instruction < 0xa000 || instruction > 0xa006) {
         regs->d0 = EINVFN;
         return;
     }
@@ -122,9 +122,12 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
     vdi_raster_clip(w);
     if (instruction >= 0xa003 && v->_CLIP) {
         if (v->_XMINCL > w->clip[0]) w->clip[0] = v->_XMINCL;
-        if (v->_YMINCL > w->clip[1]) w->clip[1] = v->_YMINCL;
         if (v->_XMAXCL < w->clip[2]) w->clip[2] = v->_XMAXCL;
-        if (v->_YMAXCL < w->clip[3]) w->clip[3] = v->_YMAXCL;
+        /* A006 receives a single selected row. TOS only clips its X span. */
+        if (instruction != 0xa006) {
+            if (v->_YMINCL > w->clip[1]) w->clip[1] = v->_YMINCL;
+            if (v->_YMAXCL < w->clip[3]) w->clip[3] = v->_YMAXCL;
+        }
     }
     pen = linea_pen(v);
     points[0] = v->_X1; points[1] = v->_Y1; points[2] = v->_X2; points[3] = v->_Y2;
@@ -151,6 +154,16 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         if (instruction == 0xa004) points[3] = points[1];
         vdi_raster_rect(w, points, pen, (const uint16_t *)v->_PATPTR, v->_PATMSK);
         break;
+    case 0xa006: {
+        int count = v->_CONTRL[1];
+        int limit = v->_PTSIN == s->ptsin ? ARRAY_SIZE(s->ptsin) / 2 : 256;
+        if (count < 3 || count > limit) { regs->d0 = ERANGE; break; }
+        /* Like the legacy Line-A polygon, use a single plane of pattern. */
+        w->fill_pen = pen;
+        vdi_raster_polygon_row(w, v->_PTSIN, count, v->_Y1,
+                                (const uint16_t *)v->_PATPTR, v->_PATMSK);
+        break;
+    }
     default:
         regs->d0 = EINVFN;
     }

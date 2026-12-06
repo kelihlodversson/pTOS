@@ -182,8 +182,10 @@ Drawing outside an authorized target returns EACCDN.
 
 A001/A002 transfer RGB565 WORDs on the packed XRGB8888 surface. A003
 draws a patterned line. A004/A005 fill horizontal spans and rectangles
-with the selected pen, writing mode, clip and monochrome pattern. A000
+with the selected pen, writing mode, clip and monochrome pattern. A006
+fills a single polygon scanline with the same renderer as VDI, using Y1
+and clipping horizontally as in the Atari interface. A000
 returns function pointers that call through the current process handler.
 Multiplane patterns and other A-line functions currently return EINVFN.
-Userspace VDI v_gtext also uses the retained 8x16 system font. This
-baseline supports the default baseline/left alignment and Atari ST glyphs.
+Userspace VDI bitmap text uses the retained system fonts and supports
+Atari ST, BICS, UCS-2 and UTF-16 character mapping.

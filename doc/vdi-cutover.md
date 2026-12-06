@@ -36,7 +36,7 @@ m68k also have architecture-specific legacy VDI entries to retire.
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
 | GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending | Migrate `vdi_gdos.c`, `vdi_sfont.c` and existing FreeType configuration. Replace kernel heap, file access and screen-blit dependencies with userspace services and explicit targets. |
 | Mouse form, show/hide, input inquiries and vectors | Pending | CDIS cursor presentation, CUIS input and generic kernel callbacks. Separate the hardware input path from `vdi_mouse.c` and `vdi_input.c`. |
-| Atari Line-A | A000–A005 with per-image state and scoped mappings | Reuse native raster operations for relevant remaining packed-surface compatibility. Preserve OrthoTOS trap/continuation handling. |
+| Atari Line-A | A000–A006 with per-image state and scoped mappings | Reuse native raster operations for relevant remaining packed-surface compatibility. Preserve OrthoTOS trap/continuation handling. |
 
 Deferred from truecolor acceptance are historical planar framebuffer
 virtualization, heterogeneous display surface formats (#1111), hardware

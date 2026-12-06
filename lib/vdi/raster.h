@@ -59,6 +59,8 @@ uint16_t vdi_raster_line(struct screen *w, const short *p, int last,
                          uint16_t pattern, short pen);
 void vdi_raster_polygon(struct screen *w, const short *p, int count,
                         const uint16_t *pattern, uint16_t mask);
+void vdi_raster_polygon_row(struct screen *w, const short *p, int count, int y,
+                            const uint16_t *pattern, uint16_t mask);
 void vdi_raster_rect(struct screen *w, const short *p, short pen,
                      const uint16_t *pattern, uint16_t mask);
 #endif

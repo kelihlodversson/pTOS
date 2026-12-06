@@ -5,6 +5,10 @@
 #include "cdisbind.h"
 #include "gemerror.h"
 #include <mint/osbind.h>
+#ifdef __m68k__
+#include <mint/linea.h>
+#include "vdi_linea.h"
+#endif
 
 #define VDI_CHECK(expr) do { if (!(expr)) { (void)Cconws("libvdi FAIL " #expr "\r\n"); return 1; } } while (0)
 
@@ -26,6 +30,43 @@ static void close_driver(void *instance)
 static const VDI_DRIVER driver = {
     VDI_DRIVER_ABI, sizeof(driver), open_driver, draw_driver, close_driver
 };
+
+#ifdef __m68k__
+static int linea_polygon(void)
+{
+    CDIS_LAYOUT layout = { CDIS_XRGB8888_LE, 5, 3, 20 };
+    const short vertices[] = { 0, 0, 0, 2, 4, 2, 4, 0 };
+    struct vdi_linea_regs regs = {0};
+    const unsigned char *pixels;
+    __LINEA *table;
+    void *state = 0;
+    long fd = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    long mapping;
+
+    VDI_CHECK(fd >= 0);
+    mapping = sys6(GEMDOS_MMAP, 0, layout.stride * layout.height, PROT_READ, MAP_SHARED, fd, 0);
+    VDI_CHECK(mapping > 0);
+    pixels = (const unsigned char *)mapping;
+    vdi_linea(&state, fd, 0xa000, &regs, 0);
+    VDI_CHECK(state && regs.a0 && !Fclose(fd));
+    table = (__LINEA *)(uintptr_t)regs.a0;
+    __builtin_memcpy(table->_PTSIN, vertices, sizeof(vertices));
+    table->_CONTRL[1] = 4;
+    table->_Y1 = 1;
+    table->_CLIP = 1;
+    table->_XMINCL = 1; table->_XMAXCL = 3;
+    table->_YMINCL = table->_YMAXCL = 2;
+    vdi_linea(&state, -1, 0xa006, &regs, 0);
+    VDI_CHECK(pixels[20] == 0 && pixels[24] == 255 && pixels[28] == 255 &&
+              pixels[32] == 255 && pixels[36] == 0);
+    VDI_CHECK(pixels[4] == 0 && pixels[44] == 0);
+    table->_CONTRL[1] = 129;
+    vdi_linea(&state, -1, 0xa006, &regs, 0);
+    VDI_CHECK((int32_t)regs.d0 == ERANGE);
+    VDI_CHECK(!sys6(GEMDOS_MUNMAP, mapping, layout.stride * layout.height, 0, 0, 0, 0));
+    return 0;
+}
+#endif
 
 static void raster_forms(short *control, MFDB *source, MFDB *destination)
 {
@@ -261,6 +302,9 @@ int main(void)
     }
     VDI_CHECK(parent && c[4] == 45 && c[2] == 6);
     VDI_CHECK(out[0] + 1U == display.width && out[1] + 1U == display.height);
+#ifdef __m68k__
+    VDI_CHECK(!linea_polygon());
+#endif
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
     VDI_CHECK(!rounded_boxes(&pb, in, pts));
     VDI_CHECK(!bitmap_charmap(&pb, in, pts));
