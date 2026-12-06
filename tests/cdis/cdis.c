@@ -70,7 +70,7 @@ void test_cdis(void)
 #ifdef TEST_LIBVDI
     {
         const char *args[] = { "C:\\VDITEST.TOS", 0 };
-        CHECK(Pexecve(0, args[0], args, 0) == 0);
+        CHECK(Pexecve(0, args[0], args, args + 1) == 0);
     }
 #endif
     ptest_pass();

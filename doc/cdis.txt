@@ -58,6 +58,32 @@ resources it needs after that. Driver removal requires all workstation
 destructors to have finished. The callback table must remain valid until
 removal succeeds.
 
+An unregistered physical device ID is resolved on first open using ASSIGN.SYS
+under the boot volume's GEMSYS/LIB/<arch>/VDI directory. m68k fastcall uses
+VDIF in the same architecture directory. Device 1 is the built-in screen.
+For example, the following assignment selects a module with SONAME plot.so.
+
+    22 plot.so
+
+IDs are decimal positive shorts. Driver names are local 8.3 basenames with
+extension .so and are normalized to lowercase for exact SONAME comparison.
+A semicolon or hash starts a comment. An absent, duplicate or invalid
+assignment fails the open. The file is limited to 4096 bytes. No application
+working directory or environment search path participates in lookup.
+
+Drivers are freestanding native ELF shared objects with a SysV symbol hash.
+Export the ptos_vdi_driver data object declared by include/libvdi_driver.h.
+The loader checks the ELF machine and flags, manifest version, size, calling
+convention and executable callback addresses. Modules use the explicit
+initialize/teardown hooks. ABI v1 admits no ELF constructors or DT_NEEDED
+dependencies. Initialization returning zero publishes the driver. Capability
+queries use the ordinary open outputs and vq_extnd dispatch. Code stays
+resident until explicit removal after the last callback/destructor. Opening
+the same device while it is being initialized or removed returns handle zero
+and may be retried. Other devices remain available during module I/O.
+The loader shares ELF planning, relocation and final page protection with
+LD.SO, and keeps its private address range reserved throughout late loading.
+
 The packed bitmap driver handles v_opnbm, v_clsbm, vq_extnd, vs_clip,
 solid polylines, solid rectangles, pen selection and writing mode. It can
 use a caller-supplied device-format MFDB or allocate its own bitmap. Rows

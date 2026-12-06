@@ -1,5 +1,5 @@
 /* Native userspace VDI entry. SPDX-License-Identifier: GPL-2.0-or-later */
-#include "libvdi_driver.h"
+#include "module.h"
 #include "gemerror.h"
 
 #define DRIVERS 32
@@ -10,6 +10,7 @@ struct device {
     short number;
     unsigned int users;
     const VDI_DRIVER *driver;
+    struct vdi_module *module;
 };
 
 struct station {
@@ -19,7 +20,7 @@ struct station {
     short closing, open_opcode, subcode;
 };
 
-static struct device devices[DRIVERS] = {{1, 0, &vdi_screen_driver}};
+static struct device devices[DRIVERS] = {{1, 0, &vdi_screen_driver, 0}};
 static struct station handles[WORKSTATIONS];
 static unsigned char registry_lock;
 
@@ -37,14 +38,51 @@ static struct device *find_device(short number)
 {
     int i;
     for (i = 0; i < DRIVERS; i++)
-        if (devices[i].driver && devices[i].number == number)
+        if (devices[i].number == number)
             return &devices[i];
     return 0;
 }
 
-int32_t vdi_install_driver(short number, const VDI_DRIVER *driver)
+/* A positive number with no driver reserves a slot during load or teardown.
+ * Driver callbacks may reenter the registry while filesystem I/O is in flight. */
+static struct device *reserve_device(short number)
 {
     int i;
+    for (i = 1; i < DRIVERS; i++) {
+        if (!devices[i].number) {
+            devices[i].number = number;
+            return &devices[i];
+        }
+    }
+    return 0;
+}
+
+/* Called with the registry locked and returns with it locked. */
+static struct device *open_device(short number)
+{
+    struct device *d;
+    struct vdi_module *module;
+    const VDI_DRIVER *driver;
+    if (number <= 0) return 0;
+    d = find_device(number);
+    if (d) return d->driver ? d : 0;
+    d = reserve_device(number);
+    if (!d) return 0;
+    unlock();
+    module = vdi_module_open(number, &driver);
+    lock();
+    if (!module) {
+        d->number = 0;
+        return 0;
+    }
+    d->module = module;
+    d->driver = driver;
+    return d;
+}
+
+int32_t vdi_install_driver(short number, const VDI_DRIVER *driver)
+{
+    struct device *d;
     if (number <= 0 || !driver || driver->version != VDI_DRIVER_ABI ||
         driver->bytes < sizeof(*driver) || !driver->open || !driver->dispatch || !driver->close)
         return EINVAL;
@@ -53,28 +91,32 @@ int32_t vdi_install_driver(short number, const VDI_DRIVER *driver)
         unlock();
         return EACCDN;
     }
-    for (i = 0; i < DRIVERS; i++) {
-        if (!devices[i].driver) {
-            devices[i].number = number;
-            devices[i].driver = driver;
-            unlock();
-            return E_OK;
-        }
-    }
+    d = reserve_device(number);
+    if (d) d->driver = driver;
     unlock();
-    return ENSMEM;
+    return d ? E_OK : ENSMEM;
 }
 
 int32_t vdi_remove_driver(short number)
 {
     struct device *device;
+    struct vdi_module *module;
     int32_t result = EUNDEV;
+    if (number <= 0) return result;
     lock();
     device = find_device(number);
     if (device) {
         result = EACCDN;
-        if (device != devices && !device->users) {
+        if (device != devices && device->driver && !device->users) {
+            module = device->module;
             device->driver = 0;
+            if (module) {
+                unlock();
+                vdi_module_close(module, number);
+                lock();
+            }
+            device->module = 0;
+            device->number = 0;
             result = E_OK;
         }
     }
@@ -126,7 +168,7 @@ static void open_station(VDIPB *pb)
     lock();
     if (control[0] == 1) {
         if (control[3] && pb->intin)
-            device = find_device(pb->intin[0]);
+            device = open_device(pb->intin[0]);
     } else {
         parent = find_station(parent_handle);
         if (parent) device = parent->device;

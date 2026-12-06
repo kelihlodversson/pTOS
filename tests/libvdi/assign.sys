@@ -1,0 +1,7 @@
+; Native, per-ABI driver fixtures
+22 probe.so
+23 absent.so
+24 ../probe.so
+25 probe.so
+25 probe.so
+26 wrong.so

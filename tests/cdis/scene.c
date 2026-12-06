@@ -1,6 +1,7 @@
 /* Native x32 visual regression. The QMP observer checks actual scanout. */
 #include "../cuis/native_probe.h"
 #include "cdisbind.h"
+#include "pexecve.h"
 #include "../include/mmapcall.h"
 
 static volatile uint32_t *surface(ULONG window, ULONG width, ULONG height, ULONG color)
@@ -24,8 +25,11 @@ static volatile uint32_t *surface(ULONG window, ULONG width, ULONG height, ULONG
 
 int main(void)
 {
-    LONG session = probe_session_open(), rear, front;
+    const char *args[] = { "C:\\MODTEST.TOS", 0 };
+    LONG session, rear, front;
     volatile uint32_t *pixels;
+    if (probe_gemdos(GEMDOS_PEXECVE, 0, (uintptr_t)args[0], (uintptr_t)args, (uintptr_t)(args + 1))) goto fail;
+    session = probe_session_open();
     if (session < 0 || probe_display_lock(session, 1, 0) < 0 ||
         probe_call5(CUIS_BACKGROUND, session, 1, 0, 0, 0) < 0 ||
         !surface(CUIS_REGION_BACKGROUND, 96, 80, 0x00123456)) goto fail;

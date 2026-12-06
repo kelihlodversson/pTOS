@@ -19,6 +19,20 @@ typedef struct {
     void (*close)(void *station);
 } VDI_DRIVER;
 
+/* The exported ptos_vdi_driver object describes a freestanding ELF module.
+ * Hooks run once per installed device, outside the workstation registry lock. */
+#ifdef __FASTCALL__
+#define VDI_CALL_ABI 1
+#else
+#define VDI_CALL_ABI 0
+#endif
+typedef struct {
+    uint32_t call_abi;
+    VDI_DRIVER driver;
+    int32_t (*initialize)(short device);
+    void (*teardown)(short device);
+} VDI_MODULE;
+
 #ifdef __cplusplus
 extern "C" {
 #endif

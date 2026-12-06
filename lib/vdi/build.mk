@@ -1,5 +1,7 @@
-LIBVDI_HEADERS = include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
-LIBVDI_SOURCES = lib/vdi/dispatch.c lib/vdi/screen.c $(LDSO_TEST_SUPPORT-y)
+LIBVDI_HEADERS = lib/vdi/module.h lib/ldso/file_image.h lib/ldso/dynamic.h lib/ldso/image.h lib/ldso/relocate.h lib/ldso/arch/$(LDSO_ARCH-y)/libdir.h include/libvdi_driver.h include/cdisbind.h include/cdis.h include/gemerror.h lib/gemlib/mt_gem.h
+LIBVDI_SOURCES = lib/vdi/dispatch.c lib/vdi/screen.c lib/vdi/module.c lib/ldso/file_image.c \
+    lib/ldso/image.c lib/ldso/image_plan.c lib/ldso/dynamic.c lib/ldso/relocate.c \
+    $(LDSO_SYSCALL-y) $(LDSO_BACKEND-y) $(LDSO_IMAGE_ABI-y) $(LDSO_TEST_SUPPORT-y)
 LIBVDI_FLAGS = $(LDSO_CFLAGS) -fno-builtin -fno-tree-loop-distribute-patterns \
     -Ilib/gemlib -Ilib/gemlib/include/arm -Ilib/pt-libc/include -Iinclude
 
@@ -40,6 +42,16 @@ obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cuis/native_probe.h tests/include
 	  -Iaes -Iaes/shared -o $@ $(PTLIBC_CRT) $< $(PTLIBC_LINK)
 
 .PHONY: test-cdis-scene
-test-cdis-scene: pc-x86_64.efi obj/libvdi/SCENE.TOS $(LDSO_RUNTIME_DIR)
+test-cdis-scene: obj/libvdi/probe.so obj/libvdi/MODTEST.TOS pc-x86_64.efi obj/libvdi/SCENE.TOS $(LDSO_RUNTIME_DIR)
 	python3 tools/test-cdis-scene.py
 endif
+
+obj/libvdi/probe.so: tests/libvdi/driver.c $(LIBVDI_HEADERS) $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -shared \
+	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,probe.so -o $@ $<
+
+obj/libvdi/MODTEST.TOS: tests/libvdi/module_client.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
+	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
+	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi $(PTLIBC_LINK) -lgcc

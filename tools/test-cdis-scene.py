@@ -39,12 +39,19 @@ def run(work):
     shutil.copy("pc-x86_64.efi", boot / "BOOTX64.EFI")
     libraries = work / "GEMSYS/LIB/X32"
     libraries.mkdir(parents=True)
-    for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO"):
+    for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO"):
         shutil.copy(Path("obj/ldso/runtime/GEMSYS/LIB/X32") / name, libraries)
+    drivers = libraries / "VDI"
+    drivers.mkdir()
+    shutil.copy("tests/libvdi/assign.sys", drivers / "ASSIGN.SYS")
+    shutil.copy("obj/libvdi/probe.so", drivers / "PROBE.SO")
+    shutil.copy("obj/libvdi/probe.so", drivers / "WRONG.SO")
+    module_test = work / "MODTEST.TOS"
+    shutil.copy("obj/libvdi/MODTEST.TOS", module_test)
     app = work / "EMUDESK.PRG"
     shutil.copy("obj/libvdi/SCENE.TOS", app)
     disk = work / "disk.img"
-    subprocess.run(["sh", "tools/mkhdisk.sh", disk, "16777216", work/"EFI", work/"GEMSYS", app],
+    subprocess.run(["sh", "tools/mkhdisk.sh", disk, "16777216", work/"EFI", work/"GEMSYS", app, module_test],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     firmware = Path(os.environ.get("OVMF_DIR", "/usr/share/OVMF"))
     shutil.copy(firmware / "OVMF_VARS_4M.fd", work / "vars.fd")
@@ -62,7 +69,7 @@ def run(work):
             command(qemu, "qmp_capabilities")
             while not serial.exists() or b"CDIS mapped scene ready" not in serial.read_bytes():
                 if qemu.poll() is not None or (serial.exists() and b"scene setup failed" in serial.read_bytes()):
-                    raise RuntimeError("CDIS scene client failed to start")
+                    raise RuntimeError(serial.read_text(errors="replace") if serial.exists() else "QEMU exited")
                 time.sleep(0.05)
             for pixel in ("2080e0", "e01090"):
                 expected = ("123456", "b07030", "2080e0", pixel)
