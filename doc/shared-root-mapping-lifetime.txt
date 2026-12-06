@@ -196,9 +196,10 @@ without allocation. PRIVATE_VM checks source ownership before backend cloning,
 rejects pending reservations, gives copied metadata new births and a fresh
 scope, and copies no source scope pointers. SAME_PROCESS adds no mapping owner.
 
-PROC_CLONE_SCOPED_VM is a trusted NEW_PROCESS policy, sharing the backend with
-fresh allocation scope and exact current dependencies. The public clone entry
-rejects it; only a regression-kernel adapter invokes it for native proof.
+PROC_CLONE_SCOPED_VM is a NEW_PROCESS policy that shares the backend and
+prepares a fresh allocation scope with exact current dependencies. The
+public Pclone entry selects it when CLONE_VM and CLONE_SCOPED_VM are both
+set. OrthoTOS selects it for staged modes 4 and 104.
 For a loader-created target, kproc_prepare_scoped_mapping_owners(target,source,
 space,&members) prepares the same lifetime policy independently of executable
 format. The target must be empty and unlaunched. The source must own each

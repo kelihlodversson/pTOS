@@ -411,11 +411,21 @@ static void test_public_contract(unsigned char *stack)
     ptest_assert_msg(result > 0 && bad.flags == (unsigned long)result,"snapshot survives input/output alias");
     phase1_finish(result,pid);
     phase1_account("input alias",baseline);
+    bad = good; bad.flags |= CLONE_SCOPED_VM; phase1_entered = 0;
+    result = pclone_trap(&bad,32);
+    ptest_assert_msg(result > 0 && result == tid, "public scoped clone returns its TID");
+    phase1_finish(result,pid);
+    phase1_account("scoped allocation",baseline);
 #define REJECT(error) phase1_reject(&bad,32,(error),&pid,&tid,stack)
     bad = good; bad.flags = 0; REJECT(-32L);
     bad = good; bad.flags = CLONE_SAME_PROCESS; REJECT(-25L);
     bad = good; bad.flags = CLONE_COPY_ALL_HANDLES; REJECT(-25L);
-    for (bit = 5; bit < 32; bit++) { bad = good; bad.flags |= 1UL << bit; REJECT(-25L); }
+    for (bit = 5; bit < 32; bit++) {
+        if ((1UL << bit) == CLONE_SCOPED_VM) continue;
+        bad = good; bad.flags |= 1UL << bit; REJECT(-25L);
+    }
+    bad = good; bad.flags = CLONE_SCOPED_VM; REJECT(-25L);
+    bad.flags |= CLONE_VM | CLONE_SAME_PROCESS; REJECT(-25L);
     for (bit = 2; bit <= 4; bit++) {
         bad = good; bad.flags |= CLONE_SAME_PROCESS | (1UL << bit); REJECT(-25L);
     }
