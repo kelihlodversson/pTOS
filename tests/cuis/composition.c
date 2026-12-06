@@ -4,7 +4,7 @@ struct cdis_image {
     ULONG revision, refs, color;
 };
 static CDIS_IMAGE test_images[3];
-static ULONG test_scanout[50];
+static ULONG test_scanout[10 * 72];
 static unsigned long span_count;
 
 void kaspace_sample_shared(ULONG budget) { (void)budget; }
@@ -78,6 +78,21 @@ static int composition_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 1, 4, 3) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[12] == 419 && test_scanout[14] == 300);
+
+    /* Changes on consecutive ticks must still allow the scan to reach the
+     * bottom strip, then repaint the earlier rows of the final scene. */
+    display_height = 72;
+    test_scanout[71 * 10] = 0;
+    for (i = 0; i < 3; i++) {
+        CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 2 + i, 1, 4, 3) == E_OK);
+        input_ticks++; cuis_compose_tick();
+    }
+    CHECK(test_scanout[71 * 10] == 100 + 71 * 16);
+    for (i = 0; i < 3; i++) {
+        input_ticks++; cuis_compose_tick();
+    }
+    CHECK(test_scanout[12] == 419 && test_scanout[14] == 300);
+    display_height = 5;
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, front, 0, 0, 0, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[14] == 120);

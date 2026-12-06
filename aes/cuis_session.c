@@ -478,10 +478,11 @@ void cuis_compose_tick(void)
     if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR)
         goto done;
     menu = surface_owner ? surface_owner->surface_height : 0;
-    if (scene_changed) {
+    /* Finish the current strip sequence before applying a new full-scene
+     * invalidation. The layers below always describe the current scene. */
+    if (sample && scene_changed) {
         pending_damage = (CDIS_RECT){0, menu, mode.width, mode.height};
         scene_changed = FALSE;
-        sample = TRUE;
     }
     if (sample) last_sample = tick;
     for (window = window_front; window; window = window->znext) {
@@ -493,6 +494,7 @@ void cuis_compose_tick(void)
     layers[count] = (CDIS_LAYER){root->image, 0, 0, mode.width, mode.height};
     if (sample) sample_layer(root, &layers[count], &mode, menu);
     strip = pending_damage;
+    if (strip.top < menu) strip.top = menu;
     if (strip.top < strip.bottom) {
         /* Bound scanout per timer tick. Mutating a layer during this pass
          * advances its revision for the next pass, even above this strip. */
@@ -500,8 +502,8 @@ void cuis_compose_tick(void)
         cuis_scanout_pointer(TRUE);
         cdis_compose_rows(&mode, (UBYTE *)physbase(), layers, count + 1, &strip);
         cuis_scanout_pointer(FALSE);
-        pending_damage.top = strip.bottom;
     }
+    pending_damage.top = strip.bottom;
 done:
     cuis_input_unlock(flags);
 }
