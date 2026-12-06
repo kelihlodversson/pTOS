@@ -531,7 +531,6 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
     BOOL opened = FALSE, success = FALSE, scoped;
     if (session < 0) return 0;
     app = aes_app_context(global);
-    scoped = app->windows.redraw_scopes != 0;
     /* Resolve ancestors once; each descendant inherits its parent's absolute
      * position without rescanning the sibling chain through get_par(). */
     x = y = 0;
@@ -546,6 +545,8 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
      * owns a per-window section. Borrow its immutable clip without upgrading
      * to whole-screen ownership or changing its lifetime. */
     if (lock != E_OK && lock != EAGAIN) return 0;
+    if (lock == E_OK) aes_claim_redraws(app);
+    scoped = app->windows.redraw_scopes != 0;
     if (lock == E_OK && operation && app->graphics.surface_handle) {
         GRECT area = {cx,cy,cw,ch};
         if (open_tracking_overlay(global,&area,&tracking)) scoped = TRUE;
@@ -636,7 +637,9 @@ WORD aes_objc_draw_window(OBJECT *tree, const GRECT *border, AESGLOBAL *global,
 LONG aes_paint_begin(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD y)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
-    LONG token = vdi_context_begin(app->graphics.render_context,surface,x,y,NULL);
+    LONG token;
+    aes_claim_redraws(app);
+    token = vdi_context_begin(app->graphics.render_context,surface,x,y,NULL);
     if (token > 0) app->windows.redraw_scopes++;
     return token;
 }

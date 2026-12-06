@@ -1,11 +1,14 @@
 /* Scoped native VDI destinations. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "raster.h"
 #include "gemerror.h"
+#include "runtime.h"
+#include "threadcalls.h"
 #include <mint/osbind.h>
 
 struct render_scope {
     VDI_SURFACE *surface;
     int32_t token;
+    uint32_t owner;
     int16_t x, y, clip[4];
 };
 
@@ -50,6 +53,24 @@ static void context_unlock(VDI_RENDER_CONTEXT *context)
     __atomic_clear(&context->locked, __ATOMIC_RELEASE);
 }
 
+static uint32_t context_owner(void)
+{
+    int32_t tid = dl_syscall(GEMDOS_PINFO,PINFO_CURRENT_TID,0,0,0,0,0);
+    return tid > 0 ? (uint32_t)tid : 0;
+}
+
+/* Preserve nesting within each THREAD even if another THREAD adds a scope
+ * to the same virtual workstation while this one is suspended. */
+static struct render_scope *current_scope(VDI_RENDER_CONTEXT *context, uint32_t owner)
+{
+    unsigned int i = context->depth;
+    while (i) {
+        struct render_scope *scope = &context->scopes[--i];
+        if (scope->owner == owner) return scope;
+    }
+    return 0;
+}
+
 void vdi_context_reset(VDI_RENDER_CONTEXT *context)
 {
     VDI_SURFACE *targets[sizeof(context->scopes) / sizeof(context->scopes[0])];
@@ -68,7 +89,9 @@ int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
 {
     struct render_scope *scope;
     int32_t token;
+    uint32_t owner;
     if (!context || !surface) return EINVAL;
+    owner = context_owner();
     context_lock(context);
     if (context->depth == sizeof(context->scopes) / sizeof(context->scopes[0]) ||
         context->last_token == INT32_MAX) {
@@ -78,7 +101,7 @@ int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
     token = ++context->last_token;
     scope = &context->scopes[context->depth++];
     vdi_surface_retain(surface);
-    *scope = (struct render_scope){surface, token, x, y, {INT16_MIN, INT16_MIN, INT16_MAX, INT16_MAX}};
+    *scope = (struct render_scope){surface, token, owner, x, y, {INT16_MIN, INT16_MIN, INT16_MAX, INT16_MAX}};
     if (clip) __builtin_memcpy(scope->clip, clip, sizeof(scope->clip));
     context_unlock(context);
     return token;
@@ -87,13 +110,21 @@ int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
 int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
 {
     VDI_SURFACE *surface;
+    struct render_scope *scope;
+    unsigned int i;
+    uint32_t owner;
     if (!context || token <= 0) return EINVAL;
+    owner = context_owner();
     context_lock(context);
-    if (!context->depth || context->scopes[context->depth - 1].token != token) {
+    scope = current_scope(context,owner);
+    if (!scope || scope->token != token) {
         context_unlock(context);
         return EINVAL;
     }
-    surface = context->scopes[--context->depth].surface;
+    surface = scope->surface;
+    for (i = scope - context->scopes; i + 1 < context->depth; i++)
+        context->scopes[i] = context->scopes[i+1];
+    context->depth--;
     context_unlock(context);
     vdi_surface_unmap(surface);
     return E_OK;
@@ -117,9 +148,11 @@ void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surfac
 VDI_SURFACE *vdi_context_snapshot(VDI_RENDER_CONTEXT *context, VDI_SURFACE *view, int16_t clip[4])
 {
     VDI_SURFACE *surface = 0;
+    const struct render_scope *scope;
+    uint32_t owner = context_owner();
     context_lock(context);
-    if (context->depth && context->scopes[context->depth - 1].surface) {
-        const struct render_scope *scope = &context->scopes[context->depth - 1];
+    scope = current_scope(context,owner);
+    if (scope && scope->surface) {
         surface = scope->surface;
         vdi_surface_retain(surface);
         *view = *surface;

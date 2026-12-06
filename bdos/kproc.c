@@ -51,6 +51,7 @@
 #include "exec_handoff.h"
 #endif
 #include "kthread.h"
+#include "threadcalls.h"
 #include "ksignal.h"
 #include "proc_clone.h"
 #include "userlayout.h"
@@ -1047,6 +1048,14 @@ LONG kproc_pinfo(long op, VADDR address, unsigned long size)
     BOOL bind;
     LONG rc;
 
+    if (op == PINFO_CURRENT_TID) {
+        if (address || size) return EINVAL;
+#if CONF_WITH_MULTITHREADING
+        return kthread_tid(ksched_exit_thread(run));
+#else
+        return 0;
+#endif
+    }
     if (op != PINFO_RUNTIME_GET && op != PINFO_RUNTIME_REGISTER && op != PINFO_RUNTIME_BIND)
         return EINVFN;
     if (size != sizeof(info))

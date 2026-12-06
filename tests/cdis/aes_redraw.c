@@ -1,6 +1,9 @@
 /* Two overlapping AES windows on a single native VDI workstation. */
 #include "libaes.h"
 #include <mint/osbind.h>
+#include "pclone.h"
+#include "threadcalls.h"
+#include "../include/mmapcall.h"
 
 short scene_virtual_workstation(short handle, int open);
 short scene_workstation_pixel(short handle, short x, short y);
@@ -22,6 +25,49 @@ static short paint_colour(AESGLOBAL *aes, const GRECT *rect, short colour)
     box.ob_x = rect->g_x; box.ob_y = rect->g_y;
     box.ob_width = rect->g_w; box.ob_height = rect->g_h;
     return mt_objc_draw(&box,0,0,rect->g_x,rect->g_y,rect->g_w,rect->g_h,aes);
+}
+
+struct retired_redraw {
+    AESGLOBAL *aes;
+    short window;
+    int fault;
+    volatile int entered;
+};
+
+static void abandon_redraw(void *argument)
+{
+    struct retired_redraw *worker = argument;
+    GRECT bounds;
+    if (!mt_wind_update(BEG_UPDATE,worker->aes) ||
+        !mt_wind_get_grect(worker->window,WF_FIRSTXYWH,&bounds,worker->aes) || bounds.g_w <= 0)
+        Pterm(1);
+    worker->entered = 1;
+    if (worker->fault) __builtin_trap();
+    Pterm(0);
+}
+
+static int retired_thread_redraw(AESGLOBAL *aes, short window, GRECT *region, int fault)
+{
+    enum { stack_bytes = 16384 };
+    struct retired_redraw worker = {aes, window, fault, 0};
+    struct ptos_clone_args clone = {0};
+    int32_t status = -1;
+    long tid, stack = Malloc(stack_bytes);
+    VERIFY(stack > 0);
+    clone.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    clone.entry = abandon_redraw;
+    clone.argument = &worker;
+    clone.stack_base = (void *)stack;
+    clone.stack_size = stack_bytes;
+    tid = sys6(GEMDOS_PCLONE,(long)&clone,sizeof(clone),0,0,0,0);
+    VERIFY(tid > 0 && !sys6(GEMDOS_PTHJOIN,tid,(long)&status,0,0,0,0));
+    VERIFY(worker.entered && ((status != 0) == fault) && !Mfree((void *)stack));
+    VERIFY(mt_wind_update(BEG_UPDATE,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,region->g_x+1,region->g_y+1) == -1);
+    VERIFY(mt_wind_get_grect(window,WF_FIRSTXYWH,region,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,region->g_x+1,region->g_y+1) == BLUE);
+    VERIFY(mt_wind_update(END_UPDATE,aes));
+    return 0;
 }
 
 int test_aes_redraw(void)
@@ -66,6 +112,8 @@ int test_aes_redraw(void)
     VERIFY(scene_workstation_pixel(userdef_handle,rear_region.g_x+1,rear_region.g_y+1) == RED);
     VERIFY(mt_wind_update(END_UPDATE,&aes));
     VERIFY(scene_workstation_pixel(userdef_handle,rear_region.g_x+1,rear_region.g_y+1) == -1);
+    VERIFY(!retired_thread_redraw(&aes,front,&front_region,0));
+    VERIFY(!retired_thread_redraw(&aes,front,&front_region,1));
 
     VERIFY(mt_wind_set(front,WF_CURRXYWH,400,110,180,180,&aes));
     VERIFY(mt_wind_update(BEG_UPDATE,&aes));

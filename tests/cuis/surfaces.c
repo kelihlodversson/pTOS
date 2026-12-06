@@ -90,8 +90,8 @@ static int surface_checks(void)
     fixture_tid = 2;
     CHECK(cuis_surface_service(CUIS_SURFACE_END,a,surface_ticket,1) == EACCDN);
     cuis_thread_exit(1);
-    CHECK(!surface_painter && surface_owner == previous);
-    fixture_tid = 1;
+    CHECK(!surface_painter && !display_owner && surface_owner == previous);
+    CHECK(cuis_display_lock(a,1,1) == E_OK);
     CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25,0) > previous_ticket);
     run = &third;
     cuis_process_exit(&third);
@@ -99,6 +99,7 @@ static int surface_checks(void)
     CHECK(cuis_surface_service(CUIS_SURFACE_END,a,surface_ticket,0) == E_OK);
     CHECK((*find_owner(run))->surface_height == 19 && !surface_painter);
     CHECK(cuis_display_lock(a,0,0) == E_OK);
+    fixture_tid = 1;
     run = &first;
     CHECK(cuis_surface_service(CUIS_SURFACE_STATUS,a,CUIS_SURFACE_PEEK,0) & CUIS_SURFACE_OWNED);
     cuis_process_exit(&first);

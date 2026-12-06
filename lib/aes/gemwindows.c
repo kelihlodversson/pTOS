@@ -154,10 +154,7 @@ void aes_windows_reset(AESGLOBAL *global)
     AES_APP_CONTEXT *app = aes_app_context(global);
     AES_WINDOW_STATE *retained = &app->windows;
     short i;
-    vdi_context_reset(app->graphics.render_context);
-    retained->update_depth = retained->redraw_scopes = retained->native_overlays = 0;
-    memset(retained->redraw_tokens,0,sizeof(retained->redraw_tokens));
-    memset(retained->dialogs,0,sizeof(retained->dialogs));
+    aes_discard_redraws(app);
     for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
         discard_regions(&retained->entries[i].regions);
         discard_backing(&retained->entries[i].backing);
@@ -165,7 +162,6 @@ void aes_windows_reset(AESGLOBAL *global)
     }
     retained->frame_notice_blocked = retained->frame_display_blocked = FALSE;
     retained->control_display_blocked = retained->control_pipe_blocked = FALSE;
-    retained->frame_overlays = retained->frame_dialogs = 0;
 }
 
 static struct gem_window *lookup(short id, AESGLOBAL *global)
@@ -990,6 +986,7 @@ short mt_wind_update(short code, AESGLOBAL *global)
     app = aes_app_context(global);
     if (code == END_UPDATE) {
         if (function == CUIS_DISPLAY_LOCK && app->graphics.surface_handle) {
+            if (app->windows.redraw_owner_tid != aes_redraw_tid()) return 0;
             if (!app->windows.update_depth || !end_redraw(app,app->windows.update_depth-1)) return 0;
             app->windows.update_depth--;
         }
@@ -998,6 +995,7 @@ short mt_wind_update(short code, AESGLOBAL *global)
     if (code != BEG_UPDATE && code != (BEG_UPDATE | NO_BLOCK)) return 0;
     if (cuis_call6(function, session, 1, !(code & NO_BLOCK), 0, 0, 0) != E_OK) return 0;
     if (function == CUIS_DISPLAY_LOCK && app->graphics.surface_handle) {
+        aes_claim_redraws(app);
         if (app->windows.update_depth == GEM_UPDATE_LIMIT) {
             (void)cuis_call6(function,session,0,0,0,0,0);
             return 0;

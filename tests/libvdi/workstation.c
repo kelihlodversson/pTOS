@@ -7,6 +7,10 @@
 #include "portab.h"
 #include "fonthdr.h"
 #include <mint/osbind.h>
+#ifdef __x86_64__
+#include "pclone.h"
+#include "threadcalls.h"
+#endif
 #ifdef __m68k__
 #include <mint/linea.h>
 #include "vdi_linea.h"
@@ -268,6 +272,46 @@ static int shapes_and_lines(VDIPB *pb, short *in, short *pts)
     return 0;
 }
 
+#ifdef __x86_64__
+struct thread_redraw {
+    VDI_RENDER_CONTEXT *context;
+    VDI_SURFACE *target;
+    short handle;
+    int32_t parent_scope;
+};
+
+static void draw_on_thread(void *argument)
+{
+    const struct thread_redraw *draw = argument;
+    short control[15] = {114, 2, 0, 0, 0, 0, draw->handle};
+    short points[] = {21, 22, 21, 22};
+    VDIPB pb = {control, 0, points, 0, 0};
+    int32_t scope;
+    if (vdi_call(&pb) != EACCDN || vdi_context_end(draw->context,draw->parent_scope) != EINVAL) Pterm(1);
+    scope = vdi_context_begin(draw->context,draw->target,21,22,0);
+    if (scope <= 0 || vdi_call(&pb) || vdi_context_end(draw->context,scope)) Pterm(2);
+    Pterm(0);
+}
+
+static int thread_redraw(struct thread_redraw *draw)
+{
+    enum { stack_bytes = 16384 };
+    struct ptos_clone_args clone = {0};
+    int32_t status = -1;
+    long tid, stack = Malloc(stack_bytes);
+    VDI_CHECK(stack > 0);
+    clone.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    clone.entry = draw_on_thread;
+    clone.argument = draw;
+    clone.stack_base = (void *)stack;
+    clone.stack_size = stack_bytes;
+    tid = sys6(GEMDOS_PCLONE,(long)&clone,sizeof(clone),0,0,0,0);
+    VDI_CHECK(tid > 0 && !sys6(GEMDOS_PTHJOIN,tid,(long)&status,0,0,0,0) && !status);
+    VDI_CHECK(!Mfree((void *)stack));
+    return 0;
+}
+#endif
+
 static int scoped_redraw(void)
 {
     CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 4, 4, 16};
@@ -306,6 +350,14 @@ static int scoped_redraw(void)
     vdi_surface_unmap(first);
     vdi(&pb);
     VDI_CHECK(a[22] == 255 && !a[2] && !a[26] && !b[22]);
+#ifdef __x86_64__
+    if (sys6(GEMDOS_PINFO,PINFO_CURRENT_TID,0,0,0,0,0) > 0) {
+        struct thread_redraw draw = {context, second, child, outer};
+        VDI_CHECK(!thread_redraw(&draw));
+        VDI_CHECK(a[22] == 255 && b[2] == 255);
+        (void)Cconws("libvdi shared-workstation THREAD redraw isolation: PASS\r\n");
+    }
+#endif
     inner = vdi_context_begin(context, second, 21, 22, clip);
     VDI_CHECK(inner > outer && vdi_context_end(context, outer) == EINVAL);
     vdi_surface_unmap(second);

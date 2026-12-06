@@ -17,6 +17,16 @@ static int display_checks(void)
     CHECK(cuis_display_lock(first_session, 0, 0) == EACCDN);
     CHECK(cuis_display_lock(first_session, 1, 1) == E_OK);
     CHECK(cuis_display_lock(first_session, 1, 0) == E_OK && display_depth == 2);
+    fixture_tid = 2;
+    CHECK(cuis_display_lock(first_session, 1, 0) == EAGAIN);
+    CHECK(cuis_display_lock(first_session, 0, 0) == EACCDN);
+    CHECK(cuis_vdi_policy() == EAGAIN && !cuis_vdi_clip(0, &clip));
+    cuis_thread_exit(1);
+    CHECK(cuis_display_lock(first_session, 1, 0) == E_OK && display_depth == 1);
+    CHECK(cuis_display_lock(first_session, 0, 0) == E_OK);
+    fixture_tid = 1;
+    CHECK(cuis_display_lock(first_session, 1, 1) == E_OK);
+    CHECK(cuis_display_lock(first_session, 1, 0) == E_OK && display_depth == 2);
     CHECK(cuis_vdi_policy() == 1 && cuis_vdi_clip(0, &clip));
     CHECK(!clip.x && !clip.y && clip.width == display_width && clip.height == display_height);
     CHECK(!cuis_vdi_clip(1, &clip));

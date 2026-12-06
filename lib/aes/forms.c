@@ -79,23 +79,26 @@ WORD mt_form_do(OBJECT *tree, WORD start, AESGLOBAL *global)
 static BOOL start_dialog(AESGLOBAL *global, LONG session, const GRECT *bounds)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
-    ULONG depth = app->windows.frame_dialogs;
+    ULONG depth;
     AES_OVERLAY *dialog;
-    if (!aes_frames_dialog(TRUE,global)) return FALSE;
-    if (!app->graphics.surface_handle || depth >= GEM_UPDATE_LIMIT ||
-        bounds->g_w <= 0 || bounds->g_h <= 0) return TRUE;
-    if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return TRUE;
-    dialog = &app->windows.dialogs[depth].layer;
-    app->windows.dialogs[depth].update_depth = app->windows.update_depth;
-    if (aes_overlay_open(global,bounds,dialog) && aes_overlay_show(dialog)) return TRUE;
-    if (!aes_overlay_close(global,dialog)) {
-        if (!dialog->token) {
-            (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0);
+    BOOL ok;
+    if (!app->graphics.surface_handle || bounds->g_w <= 0 || bounds->g_h <= 0)
+        return aes_frames_dialog(TRUE,global);
+    if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return FALSE;
+    aes_claim_redraws(app);
+    depth = app->windows.frame_dialogs;
+    ok = aes_frames_dialog(TRUE,global);
+    if (ok && depth < GEM_UPDATE_LIMIT) {
+        dialog = &app->windows.dialogs[depth].layer;
+        app->windows.dialogs[depth].update_depth = app->windows.update_depth;
+        if (aes_overlay_open(global,bounds,dialog) && aes_overlay_show(dialog)) return TRUE;
+        if (!aes_overlay_close(global,dialog)) {
+            if (dialog->token) return FALSE;
             (void)aes_frames_dialog(FALSE,global);
+            ok = FALSE;
         }
-        return FALSE;
     }
-    return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK;
+    return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK && ok;
 }
 
 WORD mt_form_dial(WORD kind, WORD sx, WORD sy, WORD sw, WORD sh,
