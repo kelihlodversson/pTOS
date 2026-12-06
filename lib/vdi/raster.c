@@ -108,28 +108,43 @@ void vdi_target_unmap(const VDI_SURFACE *target)
         dl_syscall(GEMDOS_MUNMAP, (uintptr_t)target->pixels, target->bytes, 0, 0, 0, 0);
 }
 
+struct mapped_surface {
+    VDI_SURFACE target;
+    unsigned int references;
+};
+
 int32_t vdi_surface_map(int fd, int16_t x, int16_t y, VDI_SURFACE **result)
 {
     long address;
-    VDI_SURFACE *target;
+    struct mapped_surface *mapping;
     int err;
     if (!result) return EINVAL;
-    address = Malloc(sizeof(*target));
+    address = Malloc(sizeof(*mapping));
     if (address <= 0) return ENSMEM;
-    target = (void *)address;
-    err = vdi_target_map(target, fd, x, y, UINT32_MAX);
+    mapping = (void *)address;
+    err = vdi_target_map(&mapping->target, fd, x, y, UINT32_MAX);
     if (err < 0) {
-        Mfree(target);
+        Mfree(mapping);
         return err;
     }
-    *result = target;
+    mapping->references = 1;
+    *result = &mapping->target;
     return 0;
+}
+
+void vdi_surface_retain(VDI_SURFACE *target)
+{
+    struct mapped_surface *mapping = (void *)target;
+    __atomic_add_fetch(&mapping->references, 1, __ATOMIC_RELAXED);
 }
 
 void vdi_surface_unmap(VDI_SURFACE *target)
 {
-    vdi_target_unmap(target);
-    Mfree(target);
+    struct mapped_surface *mapping = (void *)target;
+    if (mapping && __atomic_sub_fetch(&mapping->references, 1, __ATOMIC_ACQ_REL) == 0) {
+        vdi_target_unmap(target);
+        Mfree(mapping);
+    }
 }
 
 static unsigned char *pixel(const struct screen *w, int x, int y)

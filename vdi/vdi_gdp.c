@@ -16,15 +16,7 @@
 #include "lineavars.h"
 
 
-/*
- * the number of points used to describe the corners of a rounded
- * rectangle.  this should be 5 for TOS visual compatibility.
- */
 #include "vdi_curves.h"
-
-#define CORNER_POINTS   5
-#define RBOX_POINTS     (4*CORNER_POINTS+1)     /* for polyline()/wideline() */
-#define RFBOX_POINTS    (4*CORNER_POINTS)       /* for polygon() */
 
 /* Definitions for sine and cosine */
 #define    HALFPI    900
@@ -38,17 +30,6 @@
  */
 static WORD beg_ang, del_ang, end_ang;
 static WORD xc, xrad, yc, yrad;
-
-
-/* precalculated sine/cosine values used in gdp_rbox()
- * NOTE: these are scaled to a max value of 32767!
- */
-#define Isin225     12539
-#define Isin450     23170
-#define Isin675     30273
-#define Icos225     Isin675
-#define Icos450     Isin450
-#define Icos675     Isin225
 
 
 static void clc_pts(Point *point, WORD angle)
@@ -116,112 +97,18 @@ static void clc_arc(Vwk * vwk, int steps)
  */
 static void gdp_rbox(Vwk *vwk)
 {
-    WORD i, xcentre, ycentre, xradius, yradius;
-    WORD x1, y1, x2, y2;
-    WORD xoff[CORNER_POINTS], yoff[CORNER_POINTS];
-    WORD *p, *xp, *yp;
-    Line * line = (Line*)PTSIN;
+    WORD points[2 * (VDI_ROUND_BOX_EDGES + 1)];
+    Point *box = (Point *)points;
 
-    /*
-     * set (x1,y1) to LL corner of box, (x2,y2) to UR corner of box
-     */
-    arb_line(line);
-    x1 = line->x1;
-    y1 = line->y1;
-    x2 = line->x2;
-    y2 = line->y2;
-
-    /*
-     * calculate x & y radii:
-     * . the x radius is nominally 1/64th of the screen width
-     * . because the corners are nominally quadrants of a circle, we
-     *   scale the y radius according to pixel dimensions
-     * . we clamp both radii to a maximum of half the length of the
-     *   corresponding box side
-     */
-    xradius = min(xres>>6,(x2-x1)/2);
-    yradius = min(mul_div(xradius,xsize,ysize),(y1-y2)/2);
-
-    /*
-     * for each corner we generate 5 points.  the following calculates
-     * the unsigned offset of those points from the centre of the
-     * 'circle', one quarter of which is drawn at each box corner.
-     */
-    xoff[0] = 0;
-    xoff[1] = mul_div(Icos675, xradius, 32767);
-    xoff[2] = mul_div(Icos450, xradius, 32767);
-    xoff[3] = mul_div(Icos225, xradius, 32767);
-    xoff[4] = xradius;
-    yoff[0] = yradius;
-    yoff[1] = mul_div(Isin675, yradius, 32767);
-    yoff[2] = mul_div(Isin450, yradius, 32767);
-    yoff[3] = mul_div(Isin225, yradius, 32767);
-    yoff[4] = 0;
-
-    /*
-     * now we fill in PTSIN, starting with the UR corner of the box
-     *
-     * we first calculate the centre of the circle used for the quadrant
-     * and then add in the offset (appropriately signed)
-     */
-    p = PTSIN;
-
-    xcentre = x2 - xradius;
-    ycentre = y2 + yradius;
-    xp = xoff;
-    yp = yoff;
-    for (i = 0; i < CORNER_POINTS; i++) {
-        *p++ = xcentre + *xp++;
-        *p++ = ycentre - *yp++;
-    }
-
-    /*
-     * handle LR corner: note that the offset sequence is reversed
-     *
-     * xcentre, xp and yp are already set correctly
-     */
-    ycentre = y1 - yradius;
-    for (i = 0; i < CORNER_POINTS; i++) {
-        *p++ = xcentre + *--xp;
-        *p++ = ycentre + *--yp;
-    }
-
-    /*
-     * handle LL corner
-     *
-     * ycentre, xp and yp are already set correctly
-     */
-    xcentre = x1 + xradius;
-    for (i = 0; i < CORNER_POINTS; i++) {
-        *p++ = xcentre - *xp++;
-        *p++ = ycentre + *yp++;
-    }
-
-    /*
-     * handle UL corner: the offset sequence is reversed here too
-     *
-     * xcentre, xp and yp are already set correctly
-     */
-    ycentre = y2 + yradius;
-    for (i = 0; i < CORNER_POINTS; i++) {
-        *p++ = xcentre - *--xp;
-        *p++ = ycentre - *--yp;
-    }
-
-    if (CONTRL->subcode == 8) {       /* v_rbox() */
+    vdi_rounded_box(PTSIN, xres, xsize, ysize, points);
+    if (CONTRL->subcode == 8) {
         set_LN_MASK(vwk);
-
-        /* join up the polyline */
-        *p++ = PTSIN[0];
-        *p = PTSIN[1];
-
-        if (vwk->line_width == 1) {
-            polyline(vwk, (Point*)PTSIN, RBOX_POINTS, vwk->line_color);
-        } else
-            wideline(vwk, (Point*)PTSIN, RBOX_POINTS);
-    } else {                    /* v_rfbox() */
-        /* polygon() will join up the first & last points itself */
-        polygon(vwk, (Point*)PTSIN, RFBOX_POINTS);
+        if (vwk->line_width == 1)
+            polyline(vwk, box, VDI_ROUND_BOX_EDGES + 1, vwk->line_color);
+        else
+            wideline(vwk, box, VDI_ROUND_BOX_EDGES + 1);
+    } else {
+        polygon(vwk, box, VDI_ROUND_BOX_EDGES);
     }
 }
 

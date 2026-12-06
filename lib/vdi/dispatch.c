@@ -156,7 +156,7 @@ static void release(struct station *w)
     unlock();
 }
 
-static void open_station(VDIPB *pb)
+static void open_station(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4])
 {
     short *control = pb->control;
     short parent_handle = control[6];
@@ -168,7 +168,7 @@ static void open_station(VDIPB *pb)
     control[6] = 0;
     lock();
     if (control[0] == 1) {
-        if (control[3] && pb->intin)
+        if (control[3] && pb->intin && (!surface || pb->intin[0] == 1))
             device = open_device(pb->intin[0]);
     } else {
         parent = find_station(parent_handle);
@@ -187,7 +187,10 @@ static void open_station(VDIPB *pb)
     if (parent) parent->refs++;
     unlock();
     control[6] = parent_handle;
-    instance = device->driver->open(parent ? parent->instance : 0, pb);
+    if (surface)
+        instance = vdi_screen_open(0, pb, surface, clip);
+    else
+        instance = device->driver->open(parent ? parent->instance : 0, pb);
     if (parent) release(parent);
     lock();
     w->instance = instance;
@@ -199,6 +202,18 @@ static void open_station(VDIPB *pb)
     unlock();
 }
 
+void vdi_open_surface(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4])
+{
+    short *control;
+    if (!pb || !pb->control) return;
+    control = pb->control;
+    control[2] = control[4] = 0;
+    if (surface && control[0] == 1)
+        open_station(pb, surface, clip);
+    else
+        control[6] = 0;
+}
+
 void vdi(VDIPB *pb)
 {
     short *control;
@@ -208,7 +223,7 @@ void vdi(VDIPB *pb)
     control = pb->control;
     control[2] = control[4] = 0;
     if (control[0] == 1 || control[0] == 100) {
-        open_station(pb);
+        open_station(pb, 0, 0);
         return;
     }
     lock();

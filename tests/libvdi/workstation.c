@@ -46,7 +46,7 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     MFDB mono = { src_data, 3, 2, 1, 0, 1, 0, 0, 0 };
     unsigned char readback[128] = {0};
     MFDB image = { readback, 3, 2, 1, 0, 32, 0, 0, 0 };
-    short *c = pb->control;
+    short *c = pb->control, original = c[6];
     long fa = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
     long fb = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
     long addr_a, addr_b;
@@ -111,10 +111,106 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     c[0] = 3;
     VDI_CHECK(!vdi_draw_surface(pb, second, clip));
     VDI_CHECK(b[20] == 255 && b[21] == 255 && b[22] == 255 && !b[30]);
+
+    /* A fixed redraw clip limits ordinary dispatch even after vs_clip(0).
+     * Closing the caller's mapping reference must leave the workstation live. */
+    clip[0] = 12;
+    c[0] = 1; c[3] = 11; in[0] = in[7] = 1; in[9] = 2;
+    vdi_open_surface(pb, second, clip);
+    VDI_CHECK(c[6] && c[6] != original);
     vdi_surface_unmap(second);
+    c[0] = 129; c[1] = 0; c[3] = 1; in[0] = 0; vdi(pb);
+    c[0] = 114; c[1] = 2; c[3] = 0;
+    p[0] = 11; p[1] = 12; p[2] = 13; p[3] = 13;
+    vdi(pb);
+    VDI_CHECK(b[20] == 255 && !b[24] && !b[25] && b[26] == 255 && !b[30]);
+    c[0] = 2; vdi(pb);
+    c[6] = original;
 
     VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_a, bytes, 0, 0, 0, 0));
     VDI_CHECK(!sys6(GEMDOS_MUNMAP, addr_b, bytes, 0, 0, 0, 0));
+    return 0;
+}
+
+static int rounded_boxes(VDIPB *pb, short *in, short *pts)
+{
+    MFDB image = {0};
+    MFDB *address = &image;
+    short *c = pb->control, parent = c[6];
+    const unsigned char *pixels;
+    unsigned long stride;
+
+    c[0] = 100; c[5] = 1; c[3] = 20;
+    in[1] = 1; in[2] = 4; in[7] = 1; in[9] = 2;
+    in[11] = 319; in[12] = 23;
+    __builtin_memcpy(c + 7, &address, sizeof(address));
+    vdi(pb);
+    VDI_CHECK(c[6] && c[6] != parent && pb->intout[14] == 9);
+    pixels = image.fd_addr;
+    stride = image.fd_wdwidth * 64UL;
+    c[0] = 11; c[5] = 9; c[1] = 2; c[3] = 0;
+    pts[0] = 23; pts[1] = 18; pts[2] = 2; pts[3] = 2;
+    vdi(pb);
+    VDI_CHECK(!pixels[2 * stride + 2 * 4 + 2]);
+    VDI_CHECK(pixels[3 * stride + 10 * 4 + 2] == 255);
+    c[5] = 8; vdi(pb);
+    VDI_CHECK(pixels[2 * stride + 10 * 4] == 255 && !pixels[2 * stride + 10 * 4 + 2]);
+    VDI_CHECK(!pixels[3 * stride + 10 * 4] && pixels[3 * stride + 10 * 4 + 2] == 255);
+    c[0] = 101; c[5] = 1; vdi(pb);
+    c[6] = parent;
+    c[5] = 0;
+    in[11] = in[12] = 0;
+    return 0;
+}
+
+static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
+{
+    MFDB image = {0};
+    MFDB *address = &image;
+    short *c = pb->control, parent = c[6];
+    const unsigned char *pixels;
+    unsigned long stride;
+    int row, ink = 0;
+
+    c[0] = 100; c[5] = 1; c[3] = 20;
+    in[6] = 1; in[11] = 63; in[12] = 15;
+    __builtin_memcpy(c + 7, &address, sizeof(address));
+    vdi(pb);
+    VDI_CHECK(c[6] && c[6] != parent && pb->ptsout[1] == 4 && pb->ptsout[3] == 13);
+    pixels = image.fd_addr;
+    stride = image.fd_wdwidth * 64UL;
+
+    c[0] = 8; c[1] = 1; c[3] = 3;
+    in[0] = 0x82; in[1] = '?'; in[2] = 'A';
+    pts[0] = 0; pts[1] = 13;
+    vdi(pb);
+    c[0] = 236; c[3] = 2; in[0] = 3; in[1] = 1; vdi(pb);
+    VDI_CHECK(c[4] == 1 && pb->intout[0] == 3);
+    c[0] = 116; c[1] = 0; c[3] = 4;
+    in[0] = 0x00e9; in[1] = (short)0xd83d; in[2] = (short)0xde00; in[3] = 'A';
+    vdi(pb);
+    VDI_CHECK(c[2] == 4 && pb->ptsout[2] == 24);
+    c[0] = 8; c[1] = 1; pts[0] = 32; vdi(pb);
+    for (row = 0; row < 16; row++) {
+        const unsigned char *line = pixels + row * stride;
+        int x;
+        VDI_CHECK(!__builtin_memcmp(line, line + 32 * 4, 24 * 4));
+        for (x = 0; x < 24; x++) ink |= !line[x * 4];
+        VDI_CHECK(!line[56 * 4]);
+    }
+    VDI_CHECK(ink && pixels[0] == 255);
+    c[0] = 236; c[3] = 2; in[0] = 2; in[1] = 1; vdi(pb);
+    VDI_CHECK(c[4] == 1 && pb->intout[0] == 2);
+    c[0] = 117; c[3] = 1; in[0] = 0x00e9; vdi(pb);
+    VDI_CHECK(c[4] == 1 && pb->intout[0] == 0x00e9 && pb->ptsout[0] == 8);
+    c[0] = 236; c[3] = 2; in[0] = 0; in[1] = 1; vdi(pb);
+    VDI_CHECK(c[4] == 1 && pb->intout[0] == 0);
+    c[0] = 117; c[3] = 1; in[0] = 'A' - ' '; vdi(pb);
+    VDI_CHECK(c[4] == 1 && pb->intout[0] == 'A' - ' ' && pb->ptsout[0] == 8);
+    c[0] = 101; c[5] = 1; vdi(pb);
+    c[6] = parent;
+    c[5] = 0;
+    in[11] = in[12] = 0;
     return 0;
 }
 
@@ -154,6 +250,8 @@ int main(void)
     VDI_CHECK(parent && c[4] == 45 && c[2] == 6);
     VDI_CHECK(out[0] + 1U == display.width && out[1] + 1U == display.height);
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
+    VDI_CHECK(!rounded_boxes(&pb, in, pts));
+    VDI_CHECK(!bitmap_charmap(&pb, in, pts));
     form.fd_addr = data;
     form.fd_w = 3; form.fd_h = 2; form.fd_nplanes = 32; form.fd_wdwidth = 1;
     in[7] = 1; in[11] = 2; in[12] = 1; in[8] = 1; in[9] = 2; /* solid red */

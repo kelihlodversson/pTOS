@@ -79,4 +79,38 @@ static inline void vdi_curve_offset(int angle, unsigned int rx, unsigned int ry,
     if (quadrant == 0 || quadrant == 1) *y = -*y;
 }
 
+#define VDI_ROUND_CORNER_POINTS 5
+#define VDI_ROUND_BOX_EDGES (4 * VDI_ROUND_CORNER_POINTS)
+
+/* Preserve the five TOS samples per corner and the nominal radius of
+ * 1/64 of the device width. The final point closes an outline. */
+static inline void vdi_rounded_box(const short corners[4], int xmax,
+                                   int pixel_width, int pixel_height,
+                                   short points[2 * (VDI_ROUND_BOX_EDGES + 1)])
+{
+    static const int offsets[] = {0, 12539, 23170, 30273, 32767};
+    int left = corners[0], top = corners[1], right = corners[2], bottom = corners[3];
+    int xradius, yradius, swap, corner, i;
+    if (left > right) { swap = left; left = right; right = swap; }
+    if (top > bottom) { swap = top; top = bottom; bottom = swap; }
+    xradius = xmax >> 6;
+    if (xradius > ((int32_t)right - left) / 2) xradius = ((int32_t)right - left) / 2;
+    yradius = xradius * (int32_t)pixel_width / pixel_height;
+    if (yradius > ((int32_t)bottom - top) / 2) yradius = ((int32_t)bottom - top) / 2;
+    for (corner = 0; corner < 4; corner++) {
+        int cx = corner < 2 ? right - xradius : left + xradius;
+        int cy = corner == 0 || corner == 3 ? top + yradius : bottom - yradius;
+        for (i = 0; i < VDI_ROUND_CORNER_POINTS; i++) {
+            int sample = corner & 1 ? VDI_ROUND_CORNER_POINTS - 1 - i : i;
+            int dx = offsets[sample] * (int32_t)xradius / 32767;
+            int dy = offsets[VDI_ROUND_CORNER_POINTS - 1 - sample] * (int32_t)yradius / 32767;
+            int index = 2 * (corner * VDI_ROUND_CORNER_POINTS + i);
+            points[index] = corner < 2 ? cx + dx : cx - dx;
+            points[index + 1] = corner == 0 || corner == 3 ? cy - dy : cy + dy;
+        }
+    }
+    points[2 * VDI_ROUND_BOX_EDGES] = points[0];
+    points[2 * VDI_ROUND_BOX_EDGES + 1] = points[1];
+}
+
 #endif

@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "raster.h"
 #include "vdi_font_scale.h"
+#include "vdi_charmap.h"
 #include "portab.h"
 #include "fonthdr.h"
 
@@ -16,6 +17,15 @@ void vdi_bitmap_font_init(struct screen *w)
 {
     w->font = &fnt_st_8x16;
     w->font_up = 1;
+    w->char_map = MAP_ATARI;
+}
+
+void vdi_bitmap_font_sizes(short points[4])
+{
+    points[0] = fnt_st_6x6.max_char_width;
+    points[1] = fnt_st_6x6.top;
+    points[2] = fnt_st_8x16.max_char_width;
+    points[3] = fnt_st_8x16.top;
 }
 
 static int size(const struct screen *w, unsigned int n)
@@ -61,6 +71,24 @@ static int text_top(const struct screen *w)
     }
 }
 
+static int glyph_count(const struct screen *w, const short *chars, short count)
+{
+    short position = 0;
+    int total = 0;
+    if (w->char_map != MAP_UTF16) return count;
+    while (position < count) {
+        vdi_unicode_next(w->char_map, chars, count, &position);
+        total++;
+    }
+    return total;
+}
+
+static int next_glyph(const struct screen *w, const short *chars, short count, short *position)
+{
+    if (w->char_map == MAP_ATARI) return (unsigned short)chars[(*position)++];
+    return vdi_unicode_to_atari(vdi_unicode_next(w->char_map, chars, count, position));
+}
+
 void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int count)
 {
     const Fonthead *font = w->font;
@@ -68,13 +96,14 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int cou
     uint32_t colour = vdi_raster_pen(w, w->text_pen);
     int index, row, col;
     int baseline = top(w, font->top);
+    short position = 0;
 
     if (count < 1) return;
-    x -= text_left(w, advance(w, count * cell));
+    x -= text_left(w, advance(w, glyph_count(w, chars, count) * cell));
     y -= text_top(w);
 
-    for (index = 0; index < count; index++) {
-        unsigned int ch = (unsigned short)chars[index], first;
+    for (index = 0; position < count; index++) {
+        unsigned int ch = next_glyph(w, chars, count, &position), first;
         int cell_x = index * cell;
         if (x + advance(w, cell_x) > w->clip[2]) break;
         if (x + advance(w, cell_x + cell) <= w->clip[0]) continue;
@@ -181,8 +210,8 @@ void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
         if (out && p && in && c[3] == 1) select_font(w, in[0], 1, pb);
         break;
     case 116: /* vqt_extent */
-        if (p && c[3] >= 0) {
-            width = advance(w, c[3] * (unsigned int)font->max_cell_width);
+        if (p && c[3] >= 0 && (w->char_map != MAP_UTF16 || in || !c[3])) {
+            width = advance(w, glyph_count(w, in, c[3]) * (unsigned int)font->max_cell_width);
             if (width > INT16_MAX) break;
             height = top(w, font->top) + size(w, font->bottom) + 1;
             p[0] = p[1] = p[3] = p[6] = 0;
@@ -192,14 +221,24 @@ void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb)
         break;
     case 117: /* vqt_width */
         if (out && p && in && c[3] == 1) {
-            unsigned int ch = (unsigned short)in[0];
+            short position = 0;
+            unsigned int ch = next_glyph(w, in, 1, &position);
             out[0] = -1;
             for (i = 0; i < 6; i++) p[i] = 0;
             if (ch >= font->first_ade && ch <= font->last_ade) {
-                out[0] = ch;
+                out[0] = in[0];
                 p[0] = size(w, font->max_cell_width);
             }
             c[4] = 1; c[2] = 3;
+        }
+        break;
+    case 236: /* vst_charmap and vst_map_mode */
+        if (in && c[3] >= 1) {
+            if (in[0] >= MAP_BICS && in[0] <= MAP_UTF16) w->char_map = in[0];
+            if (out && c[3] >= 2 && in[1] == 1) {
+                out[0] = w->char_map;
+                c[4] = 1;
+            }
         }
         break;
     case 130: /* vqt_name */

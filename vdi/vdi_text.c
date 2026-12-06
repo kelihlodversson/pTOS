@@ -1001,33 +1001,6 @@ typedef struct
     WORD buf[RUN_MAX];
 } TEXT_RUN;
 
-/* the next character of a string, as a Unicode code point; -1 if none */
-static LONG next_char(WORD map, const WORD *str, WORD count, WORD *pos)
-{
-    UWORD c = str[(*pos)++], c2;
-
-    switch (map) {
-    case MAP_BICS:
-        return vdi_bics_to_unicode(c);
-    case MAP_UTF16:
-        if (c >= 0xdc00 && c < 0xe000)
-            return -1;                  /* half a pair */
-        if (c >= 0xd800 && c < 0xdc00)
-        {
-            if (*pos >= count)
-                return -1;
-            c2 = str[*pos];
-            if (c2 < 0xdc00 || c2 >= 0xe000)
-                return -1;
-            (*pos)++;
-            return 0x10000L + (((LONG)c - 0xd800) << 10) + (c2 - 0xdc00);
-        }
-        return c;
-    default:                            /* MAP_UCS2 */
-        return c;
-    }
-}
-
 /*
  * where a code point is in the workstation's current font: in the font
  * itself (RUN_SAME), as the character in *ch, or in a Unicode page of it,
@@ -1172,7 +1145,7 @@ static BOOL next_run(Vwk *vwk, TEXT_RUN *r)
         }
         else
         {
-            cp = next_char(vwk->char_map, r->str, r->count, &r->pos);
+            cp = vdi_unicode_next(vwk->char_map, r->str, r->count, &r->pos);
             place = char_place(vwk, cp, &ch);
             if (cp < 0 && (vwk->cur_font->flags & F_SFONT))
                 cp = 0xfffdL;           /* drawn as the replacement character: kerned so */
@@ -1274,7 +1247,7 @@ static WORD text_spaces(Vwk *vwk, WORD count, const WORD *str)
     WORD pos = 0, n = 0;
 
     while (pos < count)
-        if (next_char(vwk->char_map, str, count, &pos) == ' ')
+        if (vdi_unicode_next(vwk->char_map, str, count, &pos) == ' ')
             n++;
 
     return n;
@@ -1287,7 +1260,7 @@ static WORD text_chars(Vwk *vwk, WORD count, const WORD *str)
 
     while (pos < count)
     {
-        next_char(vwk->char_map, str, count, &pos);
+        vdi_unicode_next(vwk->char_map, str, count, &pos);
         n++;
     }
 
@@ -1309,7 +1282,7 @@ const Fonthead *vdi_text_char(Vwk *vwk, WORD c, WORD *ch)
         *ch = c;
         return vwk->cur_font;
     }
-    cp = next_char(vwk->char_map, &c, 1, &pos);
+    cp = vdi_unicode_next(vwk->char_map, &c, 1, &pos);
     if (cp < 0)
         return NULL;
     place = char_place(vwk, cp, ch);
@@ -1328,7 +1301,7 @@ static BOOL text_char_exists(Vwk *vwk, WORD c)
     WORD pos = 0, atari, index;
     LONG cp;
 
-    cp = next_char(vwk->char_map, &c, 1, &pos);
+    cp = vdi_unicode_next(vwk->char_map, &c, 1, &pos);
     if (cp <= 0)
         return FALSE;
     if (font->flags & F_SFONT)
@@ -1557,7 +1530,7 @@ void vdi_v_ftext(Vwk * vwk)
     for (pos = 0; pos < count; pos = next)
     {
         next = pos;
-        next_char(vwk->char_map, str, count, &next);
+        vdi_unicode_next(vwk->char_map, str, count, &next);
         if (pos)
             along += baseline_part(vwk, off[2 * pos], off[2 * pos + 1]);
         last = pos;
@@ -1586,7 +1559,7 @@ void vdi_v_ftext(Vwk * vwk)
         for (pos = 0; pos < count; pos = next)
         {
             next = pos;
-            next_char(vwk->char_map, str, count, &next);
+            vdi_unicode_next(vwk->char_map, str, count, &next);
             pen_x += off[2 * pos];
             pen_y += off[2 * pos + 1];
             pts[0] = pen_x;

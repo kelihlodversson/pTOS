@@ -8,7 +8,7 @@ from #1126. It still builds and uses the legacy kernel renderer.
 
 | Class 0x100 operation | Baseline consumers | Disposition |
 | --- | --- | --- |
-| OPEN, CLOSE | Old x32 client, libaes session and temporary draw workstations | Use native VDI open and close. The registry already implements lifetime. Screen instances need a CDIS target. |
+| OPEN, CLOSE | Old x32 client, libaes session and temporary draw workstations | Native screen workstations can retain a caller-authorized CDIS mapping. Migrate the legacy callers to those workstations. |
 | CHECK | libaes session | Use the userspace workstation lifecycle. |
 | LINE, CLIP, COLOR | x32 client and libaes object draw | Use native VDI dispatch. Solid one-pixel lines, clipping and pen selection work for packed bitmap workstations. |
 | DRAW | x32 client, libaes object draw and layout | Move the opcodes listed below to native libvdi. Remove the bounded transport request and result records during retirement. |
@@ -76,8 +76,14 @@ render target and a CDIS mapping path. The native workstation fixture
 draws with one workstation into two overlapping placements, checks
 each backing and its row padding independently, and exercises mapping
 lifetime after the surface descriptors close. This validates explicit
-target selection at library level. AES redraw scope integration is
-pending.
+target selection at library level. `vdi_open_surface()` also binds a
+physical workstation and its virtual children to a retained mapping for
+ordinary `vdi()` dispatch. Each handle keeps logical display dimensions.
+Its redraw clip can narrow access to the mapped target and remains in
+force when a client disables ordinary VDI clipping. The virtual
+workstation can outlive both the original mapping reference and the
+physical workstation. AES still needs to select these workstations from
+its redraw and update scopes.
 
 The old x32 client and libvdi now share the caller-local MFDB raster
 engine. Native libvdi handles opaque copies, planar transforms, monochrome
@@ -94,18 +100,22 @@ line styles, fill patterns and hatch data. Line-A rectangle and scanline
 fills use the same userspace primitive. Filled polygons share scanline
 geometry with GEM's existing renderer. GDP bars, circles, ellipses, arcs
 and pie slices reuse the same fill and line routines and original fixed-point
-curve table. Polymarker uses the original six GEM shapes. Wide lines,
-line ends, rounded boxes and justified text remain pending.
+curve table. Rounded boxes and filled rounded boxes use the same five
+fixed-point corner samples as the legacy VDI. Polymarker uses the
+original six GEM shapes. Wide lines, line ends and justified text remain
+pending.
 
 System bitmap text now uses the shared ST 6×6, 8×8 and 8×16 glyph data
 and the existing fixed-point scaling rules. Native workstations provide
 height, point size, alignment, extent and font metrics, and render
-bold, light and underlined text. Rotated text, remaining effects,
-Unicode modes and scalable fonts still require migration.
+bold, light and underlined text. Bitmap text supports the baseline Atari,
+BICS, UCS-2 and UTF-16 mapping rules. UTF-16 surrogate pairs consume one
+glyph, including the bitmap fallback glyph for unmapped characters.
+Rotated text, remaining effects and scalable fonts still require migration.
 
 The x32 scene regression paints its background and two overlapping
-same-process windows through libvdi. It checks the original scanout
-colours, console takeover and restoration after normal and fault exit,
+same-process windows through ordinary `vdi()` dispatch. It checks the
+original scanout colours, console takeover and restoration after normal and fault exit,
 and composition after a direct mapped CPU write.
 
 ### Opcode status
@@ -117,14 +127,14 @@ exercises bitmap and explicitly selected CDIS targets.
 | Status | Opcode and operation |
 | --- | --- |
 | Native registry | 1/2 physical and 100/101 virtual and bitmap workstation lifetime |
-| Native target drawing | 3 clear, 6 narrow polyline, 7 marker, 8 bitmap text, 9 polygon, 11/1–7 GDP bar and curves, 114 filled rectangle |
+| Native target drawing | 3 clear, 6 narrow polyline, 7 marker, 8 bitmap text, 9 polygon, 11/1–9 GDP bar and curves, 114 filled rectangle |
 | Native drawing state | 14 palette, 15 line type, 17 line pen, 18–20 marker state, 22–25 text and fill pens/patterns, 32 writing mode, 104 perimeter, 112/113 custom patterns, 129 clipping |
 | Native inquiries | 26 palette, 36/37 marker and fill, 38 text attributes, 102 limited extended capabilities, 105 pixel readback, 116/117 extent and width, 130/131 bitmap face name and metrics |
-| Native bitmap text | 12 height, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point |
+| Native bitmap text | 12 height, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
-| Rendering pending | 11/8–10 rounded boxes and justified text, 13 rotation, 16 wide lines, 35 line attributes, 103 contour fill, 108 line ends, remaining effects in 106 |
+| Rendering pending | 11/10 justified text, 13 rotation, 16 wide lines, 35 line attributes, 103 contour fill, 108 line ends, remaining effects in 106 |
 | Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 118 timer vector, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
-| Font migration pending | 119/120 GDOS font lifetime, 190 character index, 229–232 font metadata and width, 234–237 kerning and mapping modes, 239–241 glyph data/extent/text, 243 outline, 245–247 error/points/advance, 249–255 cache, size, skew and table handling |
+| Font migration pending | 119/120 GDOS font lifetime, 190 character index, 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 error/points/advance, 249–255 cache, size, skew and table handling |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |
 | Baseline no-ops | 4, 10, 27, 29, 34, 132, 133, 233, 238, 242, 244, 248. Disabled Bézier GDP subcode 13 is outside current baseline coverage. |
 

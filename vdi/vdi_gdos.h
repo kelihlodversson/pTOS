@@ -126,17 +126,7 @@ void vdi_sfont_trim(void);
 /* vst_error()'s code when a size cannot be had: no memory for it */
 #define SPEEDO_CACHE_FULL   11
 
-/* the character maps of vst_map_mode(): mode 3 is pTOS's */
-#define MAP_BICS            0       /* Bitstream International Character Set */
-#define MAP_ATARI           1       /* the Atari character set */
-#define MAP_UCS2            2       /* Unicode, its first plane */
-#define MAP_UTF16           3       /* Unicode, all of it, with surrogate pairs */
-
-/* a BICS character in Unicode, or -1; a Unicode one in BICS or the Atari set, or -1 */
-LONG vdi_bics_to_unicode(UWORD c);
-WORD vdi_unicode_to_bics(LONG cp);
-WORD vdi_unicode_to_atari(LONG cp);
-UWORD vdi_atari_to_unicode(UBYTE c);
+#include "vdi_charmap.h"
 
 /* a code point's glyph in a scalable font, 0 if none */
 UWORD vdi_sfont_char_glyph(WORD index, LONG cp);

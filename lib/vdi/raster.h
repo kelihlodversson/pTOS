@@ -18,10 +18,12 @@ struct font_head;
 
 struct screen {
     VDI_SURFACE target;
+    VDI_SURFACE *surface;
+    short limit[4];
     struct vdi_palette *palette;
     const struct font_head *font;
     uint16_t font_increment;
-    short font_up, text_horizontal, text_vertical, text_effects;
+    short font_up, text_horizontal, text_vertical, text_effects, char_map;
     short width, height, line_pen, fill_pen, text_pen, clip[4], mode;
     short fill_style, fill_index, fill_perimeter, line_style;
     short mark_pen, mark_style, mark_height, mark_scale;
@@ -31,6 +33,9 @@ struct screen {
 int vdi_target_map(VDI_SURFACE *target, int fd, int16_t x, int16_t y,
                    unsigned long max_stride);
 void vdi_target_unmap(const VDI_SURFACE *target);
+void vdi_surface_retain(VDI_SURFACE *surface);
+void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
+                      const int16_t clip[4]);
 int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
                     const int16_t clip[4]);
 int vdi_raster_blit(const struct screen *w, VDIPB *pb);
@@ -42,6 +47,7 @@ void vdi_palette_get(const struct vdi_palette *palette, unsigned int pen,
 uint32_t vdi_raster_pen(const struct screen *w, unsigned int pen);
 short vdi_raster_pixel(const struct screen *w, int x, int y);
 void vdi_bitmap_font_init(struct screen *w);
+void vdi_bitmap_font_sizes(short points[4]);
 void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb);
 void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int count);
 void vdi_raster_clip(struct screen *w);

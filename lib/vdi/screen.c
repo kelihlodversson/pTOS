@@ -26,6 +26,24 @@ void vdi_raster_clip(struct screen *w)
     w->clip[3] = w->height - 1;
 }
 
+static void intersect_clip(short bounds[4], const short clip[4])
+{
+    if (clip[0] > bounds[0]) bounds[0] = clip[0];
+    if (clip[1] > bounds[1]) bounds[1] = clip[1];
+    if (clip[2] < bounds[2]) bounds[2] = clip[2];
+    if (clip[3] < bounds[3]) bounds[3] = clip[3];
+}
+
+static void clip_surface(short clip[4], const VDI_SURFACE *target)
+{
+    int right = target->x + target->width - 1;
+    int bottom = target->y + target->height - 1;
+    if (target->x > clip[0]) clip[0] = target->x;
+    if (target->y > clip[1]) clip[1] = target->y;
+    if (right < clip[2]) clip[2] = right;
+    if (bottom < clip[3]) clip[3] = bottom;
+}
+
 static int bitmap(struct screen *w, VDIPB *pb)
 {
     MFDB *form;
@@ -89,13 +107,14 @@ static void capabilities(const struct screen *w, VDIPB *pb, int extended)
         pb->intout[11] = 24;    /* fill patterns */
         pb->intout[12] = 12;    /* hatch styles */
         pb->intout[13] = 256;    /* selectable colour indices */
-        pb->intout[14] = 7;     /* supported GDP operations */
-        for (i = 0; i < 7; i++) {
+        pb->intout[14] = 9;     /* supported GDP operations */
+        for (i = 0; i < 9; i++) {
             pb->intout[15 + i] = i + 1;
-            pb->intout[25 + i] = i == 1 || i == 5 ? 0 : 3;
+            pb->intout[25 + i] = i == 1 || i == 5 || i == 7 ? 0 : 3;
         }
         pb->intout[35] = 1;     /* colour display */
         pb->intout[37] = 1;     /* polygon fill */
+        vdi_bitmap_font_sizes(pb->ptsout);
         pb->ptsout[8] = MARK_WIDTH; pb->ptsout[9] = MARK_HEIGHT;
         pb->ptsout[10] = MARK_WIDTH * 8; pb->ptsout[11] = MARK_MAX_HEIGHT;
     }
@@ -108,7 +127,8 @@ static short in_range(short value, int min, int max, short fallback)
     return value >= min && value <= max ? value : fallback;
 }
 
-static void *screen_open(void *parent, VDIPB *pb)
+void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
+                      const int16_t clip[4])
 {
     struct screen *w, *p = parent;
     CDIS_DISPLAY display;
@@ -120,9 +140,11 @@ static void *screen_open(void *parent, VDIPB *pb)
     *w = (struct screen){0};
     if (p && pb->control[5] == 1) {
         if (!bitmap(w, pb)) goto fail;
-    } else if (p && !pb->control[5] && !p->target.pixels) {
+    } else if (p && !pb->control[5] && (!p->target.pixels || p->surface)) {
         w->width = p->width;
         w->height = p->height;
+        surface = p->surface;
+        clip = p->limit;
     } else {
         if (p || pb->control[5] || cdis_call(CDIS_DISPLAY_INFO, &display, sizeof(display), 0) ||
             display.width > INT16_MAX || display.height > INT16_MAX) goto fail;
@@ -148,6 +170,14 @@ static void *screen_open(void *parent, VDIPB *pb)
     w->text_pen = (unsigned short)pb->intin[6] < 256 ? pb->intin[6] : 1;
     w->fill_pen = (unsigned short)pb->intin[9] < 256 ? pb->intin[9] : 1;
     vdi_raster_clip(w);
+    if (surface) {
+        vdi_surface_retain(surface);
+        w->surface = surface;
+        w->target = *surface;
+        clip_surface(w->clip, surface);
+        if (clip) intersect_clip(w->clip, clip);
+        __builtin_memcpy(w->limit, w->clip, sizeof(w->limit));
+    }
     capabilities(w, pb, 0);
     return w;
 fail:
@@ -155,10 +185,16 @@ fail:
     return 0;
 }
 
+static void *screen_open(void *parent, VDIPB *pb)
+{
+    return vdi_screen_open(parent, pb, 0, 0);
+}
+
 static void screen_close(void *state)
 {
     struct screen *w = state;
     if (w->owned) Mfree(w->target.pixels);
+    vdi_surface_unmap(w->surface);
     Mfree(w);
 }
 
@@ -166,10 +202,11 @@ static void polyline(struct screen *w, const short *p, int count)
 {
     static const uint16_t styles[] = VDI_LINE_STYLES;
     uint16_t pattern = w->line_style == 7 ? w->line_pattern : styles[w->line_style - 1];
-    int i;
+    int i, closed = count > 2 && p[0] == p[2 * (count - 1)] &&
+                    p[1] == p[2 * (count - 1) + 1];
     for (i = 1; i < count; i++)
         pattern = vdi_raster_line(w, p + 2 * (i - 1),
-                                  i == count - 1, pattern, w->line_pen);
+                                  i == count - 1 && !closed, pattern, w->line_pen);
 }
 
 static short coordinate(int value)
@@ -298,8 +335,15 @@ static int draw(struct screen *w, VDIPB *pb)
         } else if (c[0] == 11) {
             short corners[8];
             if (c[5] >= 2 && c[5] <= 7) return curve(w, pb, pattern, mask);
-            if (c[5] != 1) return EINVFN;
             if (c[1] != 2) return EINVAL;
+            if (c[5] == 8 || c[5] == 9) {
+                short box[2 * (VDI_ROUND_BOX_EDGES + 1)];
+                vdi_rounded_box(p, w->width - 1, 1, 1, box);
+                if (c[5] == 8) polyline(w, box, VDI_ROUND_BOX_EDGES + 1);
+                else vdi_raster_polygon(w, box, VDI_ROUND_BOX_EDGES, pattern, mask);
+                break;
+            }
+            if (c[5] != 1) return EINVFN;
             corners[0] = corners[6] = p[0]; corners[1] = corners[3] = p[1];
             corners[2] = corners[4] = p[2]; corners[5] = corners[7] = p[3];
             vdi_raster_polygon(w, corners, 4, pattern, mask);
@@ -423,15 +467,13 @@ static void attributes(struct screen *w, VDIPB *pb)
     case 129: /* vs_clip */
         if (in && c[3] == 1 && (!in[0] || (p && c[1] == 2))) {
             vdi_raster_clip(w);
+            if (w->surface) intersect_clip(w->clip, w->limit);
             if (in[0]) {
-                short left = p[0] < p[2] ? p[0] : p[2];
-                short right = p[0] < p[2] ? p[2] : p[0];
-                short top = p[1] < p[3] ? p[1] : p[3];
-                short bottom = p[1] < p[3] ? p[3] : p[1];
-                if (w->clip[0] < left) w->clip[0] = left;
-                if (w->clip[1] < top) w->clip[1] = top;
-                if (w->clip[2] > right) w->clip[2] = right;
-                if (w->clip[3] > bottom) w->clip[3] = bottom;
+                short bounds[4] = {p[0], p[1], p[2], p[3]};
+                short tmp;
+                if (bounds[0] > bounds[2]) { tmp = bounds[0]; bounds[0] = bounds[2]; bounds[2] = tmp; }
+                if (bounds[1] > bounds[3]) { tmp = bounds[1]; bounds[1] = bounds[3]; bounds[3] = tmp; }
+                intersect_clip(w->clip, bounds);
             }
         }
         break;
@@ -463,18 +505,8 @@ int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
     drawing = *w;
     __atomic_clear(&w->locked, __ATOMIC_RELEASE);
     drawing.target = *target;
-    if (target->x > drawing.clip[0]) drawing.clip[0] = target->x;
-    if (target->y > drawing.clip[1]) drawing.clip[1] = target->y;
-    if (target->x + target->width - 1 < drawing.clip[2])
-        drawing.clip[2] = target->x + target->width - 1;
-    if (target->y + target->height - 1 < drawing.clip[3])
-        drawing.clip[3] = target->y + target->height - 1;
-    if (clip) {
-        if (clip[0] > drawing.clip[0]) drawing.clip[0] = clip[0];
-        if (clip[1] > drawing.clip[1]) drawing.clip[1] = clip[1];
-        if (clip[2] < drawing.clip[2]) drawing.clip[2] = clip[2];
-        if (clip[3] < drawing.clip[3]) drawing.clip[3] = clip[3];
-    }
+    clip_surface(drawing.clip, target);
+    if (clip) intersect_clip(drawing.clip, clip);
     return draw(&drawing, pb);
 }
 
