@@ -11,6 +11,7 @@
 #include "portab.h"
 #include "fonthdr.h"
 #include "gemerror.h"
+#include "vdi_colmap.h"
 
 extern const Fonthead fnt_st_8x16;
 struct linea_state {
@@ -77,6 +78,19 @@ static struct linea_state *create(int fd)
     return s;
 }
 
+/* COLBIT0..3 name a device palette index, while the raster uses VDI pens. */
+static short linea_pen(const __LINEA *v)
+{
+    short index = (!!v->_COLBIT0) | (!!v->_COLBIT1 << 1) |
+                  (!!v->_COLBIT2 << 2) | (!!v->_COLBIT3 << 3);
+    unsigned int pen;
+
+    for (pen = 0; pen < ARRAY_SIZE(vdi_pen_order); pen++)
+        if (vdi_pen_order[pen] == index)
+            return pen;
+    return 0;
+}
+
 void vdi_linea(void **instance, int fd, unsigned int instruction,
                struct vdi_linea_regs *regs, const void *entries)
 {
@@ -122,7 +136,7 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         if (v->_XMAXCL < w->clip[2]) w->clip[2] = v->_XMAXCL;
         if (v->_YMAXCL < w->clip[3]) w->clip[3] = v->_YMAXCL;
     }
-    pen = (!!v->_COLBIT0) | (!!v->_COLBIT1 << 1) | (!!v->_COLBIT2 << 2) | (!!v->_COLBIT3 << 3);
+    pen = linea_pen(v);
     points[0] = v->_X1; points[1] = v->_Y1; points[2] = v->_X2; points[3] = v->_Y2;
     switch (instruction) {
     case 0xa001: { /* TOS truecolor pixel value is an RGB565 WORD. */
