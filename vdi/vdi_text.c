@@ -2495,12 +2495,12 @@ void vdi_vqt_fontinfo(Vwk * vwk)
 void gdp_justified(Vwk * vwk)
 {
     WORD spaces = 0;
-    WORD expand;
     WORD interword, interchar;
     WORD cnt, cnt_chars, width, max_x;
     WORD i, direction, delword, delchar;
     WORD *pointer, *str;
     JUSTINFO just;
+    struct vdi_text_spacing spacing;
 
     cnt = CONTRL->nintin - 2;
 
@@ -2539,27 +2539,14 @@ void gdp_justified(Vwk * vwk)
      * calculate values for interword spacing
      */
     if (interword && spaces) {
-        delword = divs((WORD)(max_x - width), spaces);
-        just.rmword = mods((WORD)(max_x - width), spaces);
-
-        if (just.rmword < 0) {
-            direction = -1;
-            just.rmword = 0 - just.rmword;
-        } else
-            direction = 1;
-
+        spacing = vdi_text_spacing((WORD)(max_x - width), spaces);
         if (interchar) {
-            expand = vwk->cur_font->max_cell_width / 2;
-            if (delword > expand) {
-                delword = expand;
-                just.rmword = 0;
-            }
-            if (delword < (0 - expand)) {
-                delword = 0 - expand;
-                just.rmword = 0;
-            }
-            width += (delword * spaces) + (just.rmword * direction);
+            vdi_text_limit_spacing(&spacing, vwk->cur_font->max_cell_width / 2);
+            width += spacing.step * spaces + spacing.remainder;
         }
+        delword = spacing.step;
+        direction = spacing.remainder < 0 ? -1 : 1;
+        just.rmword = spacing.remainder * direction;
 
         switch (vwk->chup) {
         default:                /* normally case 0: no rotation */
@@ -2585,14 +2572,10 @@ void gdp_justified(Vwk * vwk)
      * calculate values for intercharacter spacing
      */
     if (interchar && cnt_chars > 1) {
-        delchar = divs((WORD)(max_x - width), cnt_chars - 1);
-        just.rmchar = mods((WORD)(max_x - width), cnt_chars - 1);
-
-        if (just.rmchar < 0) {
-            direction = -1;
-            just.rmchar = 0 - just.rmchar;
-        } else
-            direction = 1;
+        spacing = vdi_text_spacing((WORD)(max_x - width), cnt_chars - 1);
+        delchar = spacing.step;
+        direction = spacing.remainder < 0 ? -1 : 1;
+        just.rmchar = spacing.remainder * direction;
 
         switch (vwk->chup) {
         default:                /* normally case 0: no rotation */

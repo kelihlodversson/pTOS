@@ -51,7 +51,9 @@ void vdi_bitmap_font_init(struct screen *w);
 const struct font_head *vdi_default_font(int height);
 void vdi_bitmap_font_sizes(short points[4]);
 void vdi_bitmap_font_attributes(struct screen *w, VDIPB *pb);
-void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int count);
+void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, short count);
+void vdi_bitmap_justified(struct screen *w, const short points[4],
+                          const short *input, short count);
 void vdi_raster_clip(struct screen *w);
 void vdi_raster_plot(struct screen *w, int x, int y, uint32_t rgb, int bit);
 uint32_t vdi_raster_read(const struct screen *w, int x, int y);

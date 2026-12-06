@@ -95,7 +95,12 @@ static int next_glyph(const struct screen *w, const short *chars, short count, s
     return vdi_unicode_to_atari(vdi_unicode_next(w->char_map, chars, count, position));
 }
 
-void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int count)
+struct justify {
+    struct vdi_text_spacing word, character;
+};
+
+static void bitmap_text(struct screen *w, int x, int y, const short *chars,
+                        short count, int width, struct justify *justify)
 {
     static const signed char horizontal[] = {1, 0, -1, 0};
     static const signed char vertical[] = {0, -1, 0, 1};
@@ -104,13 +109,13 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int cou
     const unsigned int turn = (w->text_angle / 900) & 3;
     const int dx = horizontal[turn], dy = vertical[turn];
     uint32_t colour = vdi_raster_pen(w, w->text_pen);
-    int index, row, col;
+    int index, row, col, offset = 0;
     int baseline = top(w, font->top);
     int align, ascent, left, right, upper, lower;
     short position = 0;
 
     if (count < 1) return;
-    align = text_left(w, advance(w, glyph_count(w, chars, count) * cell));
+    align = text_left(w, width);
     ascent = text_top(w);
     x -= dx * align - dy * ascent;
     y -= dy * align + dx * ascent;
@@ -123,8 +128,17 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int cou
     for (index = 0; position < count; index++) {
         unsigned int ch = next_glyph(w, chars, count, &position), first;
         int cell_x = index * cell;
-        if (advance(w, cell_x) > right) break;
-        if (advance(w, cell_x + cell) <= left) continue;
+        int glyph_offset = offset;
+        if (justify) {
+            offset += vdi_text_justify_step(&justify->character);
+            if (ch == ' ') offset += vdi_text_justify_step(&justify->word);
+        }
+        if (advance(w, cell_x) + glyph_offset > right) {
+            /* Negative adjustments can move the next glyph back into view. */
+            if (justify) continue;
+            break;
+        }
+        if (advance(w, cell_x + cell) + glyph_offset <= left) continue;
         if (ch < font->first_ade || ch > font->last_ade) ch = '?';
         first = font->off_table[ch - font->first_ade];
         for (row = 0; row < font->form_height; row++) {
@@ -139,8 +153,8 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int cou
                 int set = (data[bit / 8] >> (7 - (bit & 7))) & 1;
                 int ink = set || ((w->text_effects & BOLD) && previous);
                 int ox, oy;
-                int first_x = advance(w, cell_x + col);
-                int last_x = advance(w, cell_x + col + 1);
+                int first_x = advance(w, cell_x + col) + glyph_offset;
+                int last_x = advance(w, cell_x + col + 1) + glyph_offset;
                 previous = set;
                 for (oy = first_y; oy < last_y; oy++) {
                     int underline = (w->text_effects & UNDERLINE) &&
@@ -156,6 +170,41 @@ void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, int cou
             }
         }
     }
+}
+
+void vdi_bitmap_text(struct screen *w, int x, int y, const short *chars, short count)
+{
+    int cells;
+    if (count < 1) return;
+    cells = glyph_count(w, chars, count);
+    bitmap_text(w, x, y, chars, count, advance(w, cells * (int)w->font->max_cell_width), 0);
+}
+
+void vdi_bitmap_justified(struct screen *w, const short points[4],
+                          const short *input, short count)
+{
+    struct justify justify = {{0, 0}, {0, 0}};
+    const short *chars = input + 2;
+    short position = 0;
+    int cells = 0, spaces = 0, width;
+
+    count -= 2;
+    if (!count) return;
+    while (position < count) {
+        if (next_glyph(w, chars, count, &position) == ' ') spaces++;
+        cells++;
+    }
+    width = advance(w, cells * (int)w->font->max_cell_width);
+    if (input[0] && spaces) {
+        justify.word = vdi_text_spacing(points[2] - width, spaces);
+        if (input[1]) {
+            vdi_text_limit_spacing(&justify.word, w->font->max_cell_width / 2);
+            width += justify.word.step * spaces + justify.word.remainder;
+        }
+    }
+    if (input[1])
+        justify.character = vdi_text_spacing(points[2] - width, cells - 1);
+    bitmap_text(w, points[0], points[1], chars, count, points[2], &justify);
 }
 
 static void select_font(struct screen *w, short requested, int point, VDIPB *pb)

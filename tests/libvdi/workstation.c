@@ -257,6 +257,30 @@ static int bitmap_rotations(VDIPB *pb, short *in, short *pts,
     return 0;
 }
 
+static int bitmap_justification(VDIPB *pb, short *in, short *pts,
+                                const unsigned char *pixels, unsigned long stride)
+{
+    short *control = pb->control;
+    int row, col;
+
+    control[0] = 3; vdi(pb);
+    control[0] = 13; control[3] = 1; in[0] = 0; vdi(pb);
+    control[0] = 11; control[1] = 2; control[3] = 5; control[5] = 10;
+    in[0] = 1; in[1] = 1; in[2] = 'A'; in[3] = ' '; in[4] = 'A';
+    pts[0] = 0; pts[1] = 13; pts[2] = 35; pts[3] = 0;
+    vdi(pb);
+    control[0] = 8; control[1] = 1; control[3] = 1; control[5] = 0;
+    pts[0] = 48; in[0] = 'A';
+    vdi(pb);
+    for (row = 0; row < 16; row++) {
+        const unsigned char *line = pixels + row * stride;
+        VDI_CHECK(!__builtin_memcmp(line, line + 48 * 4, 8 * 4));
+        VDI_CHECK(!__builtin_memcmp(line + 27 * 4, line + 48 * 4, 8 * 4));
+        for (col = 8; col < 27; col++) VDI_CHECK(line[col * 4] == 255);
+    }
+    return 0;
+}
+
 static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
 {
     MFDB image = {0};
@@ -302,6 +326,7 @@ static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
     c[0] = 117; c[3] = 1; in[0] = 'A' - ' '; vdi(pb);
     VDI_CHECK(c[4] == 1 && pb->intout[0] == 'A' - ' ' && pb->ptsout[0] == 8);
     VDI_CHECK(!bitmap_rotations(pb, in, pts, pixels, stride));
+    VDI_CHECK(!bitmap_justification(pb, in, pts, pixels, stride));
     c[0] = 101; c[5] = 1; vdi(pb);
     c[6] = parent;
     c[5] = 0;

@@ -6,6 +6,40 @@
 #ifndef PTOS_VDI_TEXT_GEOMETRY_H
 #define PTOS_VDI_TEXT_GEOMETRY_H
 
+struct vdi_text_spacing {
+    int step;
+    int remainder;
+};
+
+/* Allocate signed rounding pixels to the first gaps, as GEM does. */
+static inline struct vdi_text_spacing vdi_text_spacing(int difference, int gaps)
+{
+    struct vdi_text_spacing spacing = {0, 0};
+    if (gaps > 0) {
+        spacing.step = difference / gaps;
+        spacing.remainder = difference % gaps;
+    }
+    return spacing;
+}
+
+static inline void vdi_text_limit_spacing(struct vdi_text_spacing *spacing, int expand)
+{
+    if (spacing->step > expand) {
+        spacing->step = expand;
+        spacing->remainder = 0;
+    } else if (spacing->step < -expand) {
+        spacing->step = -expand;
+        spacing->remainder = 0;
+    }
+}
+
+static inline int vdi_text_justify_step(struct vdi_text_spacing *spacing)
+{
+    int adjustment = (spacing->remainder > 0) - (spacing->remainder < 0);
+    spacing->remainder -= adjustment;
+    return spacing->step + adjustment;
+}
+
 /* Preserve the Atari distinction between 0 and a rounded full turn. */
 static inline short vdi_text_angle(short angle)
 {

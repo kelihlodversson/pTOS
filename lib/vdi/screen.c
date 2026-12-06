@@ -409,7 +409,7 @@ static int draw(struct screen *w, VDIPB *pb)
     case 109: case 110: case 121:
         return vdi_raster_blit(w, pb);
     case 9: /* v_fillarea */
-    case 11: /* GDP bar */
+    case 11: /* GDP */
     case 114: { /* vr_recfl */
         uint16_t mask;
         const uint16_t *pattern = vdi_fill_pattern(w->fill_style, w->fill_index - 1,
@@ -421,6 +421,11 @@ static int draw(struct screen *w, VDIPB *pb)
             short corners[8];
             if (c[5] >= 2 && c[5] <= 7) return curve(w, pb, pattern, mask);
             if (c[1] != 2) return EINVAL;
+            if (c[5] == 10) {
+                if (c[3] < 2 || !in) return EINVAL;
+                if (w->target.pixels) vdi_bitmap_justified(w, p, in, c[3]);
+                break;
+            }
             if (c[5] == 8 || c[5] == 9) {
                 short box[2 * (VDI_ROUND_BOX_EDGES + 1)];
                 vdi_rounded_box(p, w->width - 1, 1, 1, box);
@@ -605,6 +610,7 @@ int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
 {
     struct screen *w = state;
     struct screen drawing;
+    int result;
     while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
     if (w->target.pixels) {
         __atomic_clear(&w->locked, __ATOMIC_RELEASE);
@@ -612,11 +618,13 @@ int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
     }
     /* Clip and target belong to this draw. Attributes belong to the station. */
     drawing = *w;
-    __atomic_clear(&w->locked, __ATOMIC_RELEASE);
     drawing.target = *target;
     clip_surface(drawing.clip, target);
     if (clip) intersect_clip(drawing.clip, clip);
-    return draw(&drawing, pb);
+    /* drawing still points to the workstation's mutable palette. */
+    result = draw(&drawing, pb);
+    __atomic_clear(&w->locked, __ATOMIC_RELEASE);
+    return result;
 }
 
 const VDI_DRIVER vdi_screen_driver = {
