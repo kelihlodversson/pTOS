@@ -30,6 +30,7 @@ struct screen {
     short line_width, line_start, line_end;
     short mark_pen, mark_style, mark_height, mark_scale;
     short loaded_fonts;
+    unsigned char input_mode[4];
     uint16_t fill_pattern[16], line_pattern;
     unsigned char owned, locked;
 };

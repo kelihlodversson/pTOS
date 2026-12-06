@@ -661,6 +661,12 @@ int main(void)
     VDI_CHECK(c[2] == 2 && points[1] == 6 && points[2] == 8 && points[3] == 8);
     c[0] = 107; c[1] = 0; c[3] = 1; in[0] = 18; vdi(&pb);
     VDI_CHECK(c[4] == 1 && out[0] == 18 && points[2] == 16 && points[3] == 16);
+    c[0] = 33; c[3] = 2; in[0] = 4; in[1] = 2;
+    VDI_CHECK(vdi_call(&pb) == E_OK && c[4] == 1 && out[0] == 2);
+    c[0] = 115; c[3] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK && c[4] == 1 && out[0] == 1);
+    in[0] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK && c[4] == 1 && out[0] == 0);
     c[0] = 101; c[5] = 1; vdi(&pb);
     (void)Cconws("libvdi mapped surfaces, MFDB and pixel readback: PASS\r\n");
     (void)Cconws("libvdi packed bitmap: PASS\r\n");

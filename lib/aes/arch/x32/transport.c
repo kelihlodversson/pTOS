@@ -2,6 +2,7 @@
 #include "config.h"
 #include "../../transport.h"
 #include "gemerror.h"
+#include "cuisbind.h"
 #if CONF_WITH_X32_VDI
 #include "vdi_service.h"
 #endif
@@ -36,14 +37,7 @@ LONG cuis_call5(ULONG function, LONG a, LONG b, LONG c, LONG d, LONG e)
 
 LONG cuis_call6(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
-    register UQUAD ax __asm__("rax") = ((UQUAD)CUIS_SERVICE_CLASS << 32) | function;
-    register UQUAD di __asm__("rdi") = a, si __asm__("rsi") = b;
-    register UQUAD dx __asm__("rdx") = c, r10 __asm__("r10") = d;
-    register UQUAD r8 __asm__("r8") = e, r9 __asm__("r9") = f;
-    __asm__ volatile ("syscall" : "+a"(ax)
-        : "r"(di), "r"(si), "r"(dx), "r"(r10), "r"(r8), "r"(r9)
-        : "rcx", "r11", "memory", "cc");
-    return (LONG)ax;
+    return cuis_x32_call(function,a,b,c,d,e,f);
 }
 
 LONG aes_graphics_call(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)

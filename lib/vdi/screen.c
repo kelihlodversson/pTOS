@@ -16,6 +16,7 @@
 #include "libvdi_display.h"
 #include "fonthdr.h"
 #if defined(__x86_64__)
+#include "cuisbind.h"
 #include "user_callback.h"
 #endif
 
@@ -605,6 +606,19 @@ static int attributes(struct screen *w, VDIPB *pb)
             c[4] = 5;
         }
         break;
+    case 33: /* vsin_mode */
+    case 115: /* vqin_mode (TOS returns request=0, sample=1) */
+        if (in && pb->intout && c[3] == (c[0] == 33 ? 2 : 1) &&
+            in[0] >= 1 && in[0] <= 4) {
+            unsigned char *mode = &w->input_mode[in[0] - 1];
+            if (c[0] == 33) {
+                if (in[1] < 1 || in[1] > 2) return EINVAL;
+                *mode = in[1] - 1;
+            }
+            pb->intout[0] = *mode + (c[0] == 33);
+            c[4] = 1;
+        }
+        break;
     case 15: /* vsl_type */
     case 23: /* vsf_interior */
     case 24: /* vsf_style */
@@ -678,6 +692,46 @@ static int draw_target(const struct screen *w, VDIPB *pb, const VDI_SURFACE *tar
 }
 
 #if defined(__x86_64__)
+static int query_pointer(VDIPB *pb)
+{
+    LONG x, y, session, result;
+    ULONG buttons, modifiers;
+    if (!pb->intout || !pb->ptsout) return EINVAL;
+    session = cuis_x32_call(CUIS_SESSION_START,0,0,0,0,0,0);
+    if (session < 0) return session;
+    result = cuis_x32_call(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
+                          (uintptr_t)&buttons,(uintptr_t)&modifiers,0);
+    if (result != E_OK) return result;
+    pb->intout[0] = buttons;
+    pb->ptsout[0] = coordinate(x);
+    pb->ptsout[1] = coordinate(y);
+    pb->control[2] = pb->control[4] = 1;
+    return E_OK;
+}
+
+static int update_pointer(const VDIPB *pb)
+{
+    ULONG operation;
+    uintptr_t form = 0;
+    LONG session;
+    switch (pb->control[0]) {
+    case 111:
+        if (!pb->intin || pb->control[3] != sizeof(MFORM)/sizeof(short)) return EINVAL;
+        operation = CUIS_POINTER_FORM;
+        form = (uintptr_t)pb->intin;
+        break;
+    case 122:
+        if (!pb->intin || pb->control[3] != 1) return EINVAL;
+        operation = pb->intin[0] ? CUIS_POINTER_SHOW : CUIS_POINTER_SHOW_RESET;
+        break;
+    default:
+        operation = CUIS_POINTER_HIDE;
+        break;
+    }
+    session = cuis_x32_call(CUIS_SESSION_START,0,0,0,0,0,0);
+    return session < 0 ? session : cuis_x32_call(CUIS_POINTER_UPDATE,session,operation,form,0,0,0);
+}
+
 static int exchange_timer(VDIPB *pb)
 {
     register UQUAD call __asm__("rax") = ((UQUAD)USER_CALLBACK_CLASS << 32) | USER_CALLBACK_TIMER_EXCHANGE;
@@ -706,7 +760,19 @@ int vdi_screen_call(void *state, VDIPB *pb)
 #if defined(__x86_64__)
     /* A timer handler may reenter this workstation at the syscall return. */
     if (pb->control[0] == 118) return exchange_timer(pb);
+    if (pb->control[0] == 124) return query_pointer(pb);
+    if (pb->control[0] == 111 || pb->control[0] == 122 || pb->control[0] == 123)
+        return update_pointer(pb);
 #endif
+    if (pb->control[0] == 128) {
+        LONG state;
+        if (!pb->intout) return EINVAL;
+        state = Kbshift(-1);
+        if (state < 0) return state;
+        pb->intout[0] = state & 15;
+        pb->control[4] = 1;
+        return E_OK;
+    }
     if (w->context) surface = vdi_context_snapshot(w->context, &view, clip);
     while (__atomic_test_and_set(&w->locked, __ATOMIC_ACQUIRE)) { }
     result = surface ? draw_target(w, pb, &view, clip) : draw(w, pb);

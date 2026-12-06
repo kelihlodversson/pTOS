@@ -160,7 +160,7 @@ typedef struct cuis_client {
     ULONG saved_head, saved_count, saved_recent_count, saved_recent_buttons;
     BOOL isolated_mouse;
     BOOL pointer_style_set;
-    UWORD pointer_hidden;
+    UWORD pointer_hidden, pointer_hide_depth;
     MFORM pointer_style;
     CUIS_INPUT_FILTER input_filter;
     CUIS_INPUT_WAIT *input_wait; /* Borrowed sampler in retained client storage. */
@@ -365,13 +365,14 @@ void cuis_pointer_sync(void)
 #endif
         cuis_input_unlock(flags); return;
     }
-    if (!pointer_fallback || !pointer_fallback->pointer_style_set) {
-        for (pointer_fallback = clients; pointer_fallback && !pointer_fallback->pointer_style_set;
+    if (!pointer_fallback || (!pointer_fallback->pointer_style_set && !pointer_fallback->pointer_hide_depth)) {
+        for (pointer_fallback = clients; pointer_fallback &&
+             !pointer_fallback->pointer_style_set && !pointer_fallback->pointer_hide_depth;
              pointer_fallback = pointer_fallback->next) ;
     }
     if (!owner) owner = pointer_fallback;
     form = owner && owner->pointer_style_set ? &owner->pointer_style : NULL;
-    hidden = owner && owner->pointer_hidden;
+    hidden = owner && (owner->pointer_hidden || owner->pointer_hide_depth);
 #if CONF_WITH_CDIS_SURFACES
     if (mapped_display()) {
 #if CONF_WITH_X32_VDI
@@ -1416,6 +1417,41 @@ LONG cuis_pointer_style(UQUAD handle, UQUAD address, UQUAD hidden)
     cuis_pointer_sync();
     cuis_input_unlock(flags); return E_OK;
 }
+
+LONG cuis_pointer_update(UQUAD handle, UQUAD operation, UQUAD address)
+{
+    CUIS_CLIENT *client = *find_owner(run);
+    MFORM form;
+    UQUAD flags;
+    LONG result = E_OK;
+
+    if (handle > 0x7fffffffULL || operation > CUIS_POINTER_SHOW_RESET ||
+        (operation != CUIS_POINTER_FORM && address)) return EINVAL;
+    if (!client || handle != client->handle) return EACCDN;
+    if (operation == CUIS_POINTER_FORM &&
+        (!address || !kproc_copy_from_user(&form,address,sizeof(form)))) return EIMBA;
+    flags = cuis_input_lock();
+    switch (operation) {
+    case CUIS_POINTER_FORM:
+        client->pointer_style = form;
+        client->pointer_style_set = TRUE;
+        break;
+    case CUIS_POINTER_HIDE:
+        if (client->pointer_hide_depth == 32767) result = ERANGE;
+        else client->pointer_hide_depth++;
+        break;
+    case CUIS_POINTER_SHOW:
+        if (client->pointer_hide_depth) client->pointer_hide_depth--;
+        break;
+    case CUIS_POINTER_SHOW_RESET:
+        client->pointer_hide_depth = 0;
+        break;
+    }
+    if (result == E_OK) cuis_pointer_sync();
+    cuis_input_unlock(flags);
+    return result;
+}
+
 /* Generic bottom surface ownership. GEM tree pointers stay in libaes. */
 LONG cuis_background(UQUAD handle, UQUAD action)
 {
@@ -1980,7 +2016,7 @@ static void session_exit_client(CUIS_CLIENT *client)
         client->input_wait = NULL;
         if (windowless_focus == client) windowless_focus = NULL;
         background_remove(client);
-        client->pointer_style_set = FALSE; client->pointer_hidden = 0;
+        client->pointer_style_set = FALSE; client->pointer_hidden = client->pointer_hide_depth = 0;
         if (pointer_fallback == client) pointer_fallback = NULL;
         discard_surface_activity(client);
         client->surface_height = 0; surface_remove(client);
@@ -2232,7 +2268,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->button_resume_active = FALSE; client->resume_operation = 0;
     client->button_resume_head = client->button_resume_count = 0;
     client->isolated_mouse = FALSE;
-    client->pointer_style_set = FALSE; client->pointer_hidden = 0;
+    client->pointer_style_set = FALSE; client->pointer_hidden = client->pointer_hide_depth = 0;
     client->surface_height = client->surface_events = 0; client->surface_next = NULL;
     client->key_head = client->key_count = 0;
     memset(&client->input_filter, 0, sizeof(client->input_filter));
@@ -3035,7 +3071,7 @@ LONG cuis_windows_reset(UQUAD handle, UQUAD head)
         if (result != E_OK) { (void)cuis_display_lock(handle,0,0); return result; }
     }
     flags = cuis_input_lock();
-    client->pointer_hidden = 0;
+    client->pointer_hidden = client->pointer_hide_depth = 0;
     discard_surface_activity(client);
     clear_display_regions(client);
     display_tid = display_depth = 0; display_owner = NULL;

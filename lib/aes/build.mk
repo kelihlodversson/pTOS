@@ -54,7 +54,7 @@ obj/libaes/windows.o: lib/aes/windows.c lib/aes/transport.h lib/aes/native_bindi
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
 obj/libaes/events.o obj/libaes/windows.o: include/cuis_poll.h lib/aes/native_bindings.h lib/aes/app_context.h
-obj/libaes/transport.o: $(LIBAES_TRANSPORT-y) lib/aes/transport.h include/vdi_service.h include/cuis.h include/aesglobal.h $(AUTOCONF_H)
+obj/libaes/transport.o: $(LIBAES_TRANSPORT-y) lib/aes/transport.h include/vdi_service.h include/cuis.h include/cuisbind.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -c $< -o $@
 obj/libaes/rectfunc.o: util/rectfunc.c include/rectfunc.h include/grect.h include/aesglobal.h $(AUTOCONF_H)

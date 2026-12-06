@@ -521,6 +521,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
                  cuis_stream_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
              fn == CUIS_ENDPOINT_PUBLISH ? cuis_endpoint_publish(frame->rdi, frame->rsi) :
              fn == CUIS_POINTER_STYLE ? cuis_pointer_style(frame->rdi, frame->rsi, frame->rdx) :
+             fn == CUIS_POINTER_UPDATE ? cuis_pointer_update(frame->rdi, frame->rsi, frame->rdx) :
              fn == CUIS_CONTROL_READ ? cuis_control_service(frame->rdi,
                  frame->rsi, frame->rdx, frame->r10, frame->r8) :
              fn == CUIS_SESSION_START ? cuis_endpoint_start(frame->rdi, frame->rsi) :

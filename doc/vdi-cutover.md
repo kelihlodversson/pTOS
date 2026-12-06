@@ -44,7 +44,7 @@ its renderer while the typed client and callback tests are migrated.
 | Opaque and transparent raster copy, MFDB transform, pixel readback | Bitmap open and Line-A pixel primitives | Reuse the buffer ROP, planar word addressing and transform in `vdi_user_raster.c`. Separate its transport request from the algorithm. Add clipped, overlap-safe and stride-aware target operations, including monochrome icons on truecolor. |
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
 | GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages and fixed-cell system face run in libvdi. FreeType is a native shared dependency. Extended Speedo/NVDI inquiry and effects coverage is still incomplete. |
-| Mouse form, show/hide, input inquiries and vectors | Pending | CDIS cursor presentation, CUIS input and generic kernel callbacks. Separate the hardware input path from `vdi_mouse.c` and `vdi_input.c`. |
+| Mouse form, show/hide, input inquiries and vectors | Pending | x32 libvdi uses CUIS for pointer form, nested visibility and position. Key modifiers use BIOS and input modes live in each native workstation. The timer vector uses generic callbacks. The pointer vectors and legacy locator/keyboard waits still require migration. |
 | Atari Line-A | A000–A006 with per-image state and scoped mappings | A00E reuses ordinary opaque and transparent MFDB copies. The native m68k fixture verifies an overlapping screen copy and a transparent bitmap copy. The pattern flag and remaining opcodes need separate coverage. OrthoTOS retains trap and continuation handling. |
 
 Deferred from truecolor acceptance are historical planar framebuffer
@@ -209,7 +209,8 @@ regression exercises bitmap and mapped CDIS targets.
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
 | Rendering pending | 103 contour fill and remaining effects in 106 |
 | x32 user timer vector | 118 through the typed user callback service |
-| Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
+| Userspace input state | 33/115 workstation input modes, 128 keyboard modifiers, x32 111/122/123/124 CUIS pointer form, visibility and position |
+| Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 125–127 button/motion/cursor vectors, 134 wheel vector |
 | Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush and capacity |
 | Font migration pending | 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 errors, fixed-point sizing and advance, 249–250 cache files, 252–254 size, skew and table handling, and remaining effects |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |

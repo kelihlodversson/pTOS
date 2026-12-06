@@ -28,6 +28,17 @@ static int pointer_style_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_POLICY,wb,1,0,0,0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_RAISE,wb,0,0,0,0) == E_OK);
     CHECK(displayed_pointer.mf_fg == 2 && !displayed_hidden);
+    CHECK(cuis_pointer_update(a,CUIS_POINTER_HIDE,0) == EACCDN);
+    CHECK(cuis_pointer_update(b,CUIS_POINTER_HIDE,0) == E_OK && displayed_hidden);
+    CHECK(cuis_pointer_update(b,CUIS_POINTER_HIDE,0) == E_OK && displayed_hidden);
+    CHECK(cuis_pointer_update(b,CUIS_POINTER_SHOW,0) == E_OK && displayed_hidden);
+    form->mf_fg = 3;
+    CHECK(cuis_pointer_update(b,CUIS_POINTER_FORM,0x10000) == E_OK &&
+          displayed_pointer.mf_fg == 3 && displayed_hidden);
+    form->mf_fg = 2;
+    CHECK(cuis_pointer_style(b,0x10000,1) == E_OK && displayed_hidden);
+    CHECK(cuis_pointer_update(b,CUIS_POINTER_SHOW_RESET,0) == E_OK && displayed_hidden);
+    CHECK(cuis_pointer_style(b,0x10000,0) == E_OK && displayed_pointer.mf_fg == 2 && !displayed_hidden);
     run = &first;
     CHECK(test_surface_install(a,40) == E_OK);
     pointer_suppressed = pointer_legacy_drag = FALSE;

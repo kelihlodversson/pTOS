@@ -17,10 +17,17 @@ user address separately from native kernel callback slots. Addresses must
 be executable user mappings of the registering process at registration and
 again at delivery. User addresses never become native kernel vectors.
 
+The timer vector is exchanged using operation 3 of class 0x102.
+Arguments are the new handler address and a pointer to an eight-byte
+result with the previous callable address (32 bits), cadence in
+milliseconds (16 bits), and one reserved word. libvdi implements
+vex_timv with this operation. The old x32 VDI wrapper reaches the same
+registration during its migration.
+
 Consumers may invoke synchronously from a safe process context, or register
 a return-work hook. IRQ producers must only queue bounded work: they must
-not allocate, switch processes or invoke users. VDI coalesces the latest
-arguments per event kind. The PIT supplies timer events; mouse input supplies
+not allocate, switch processes or invoke users. The generic callback service
+coalesces PIT ticks. The old pointer adapters coalesce per event kind. Mouse input supplies
 button/motion events, followed by cursor delivery after the returned motion
 coordinates have been bounded to the screen. Extended wheel events use the
 same path. The existing PC PS/2 driver does not negotiate IntelliMouse wheel

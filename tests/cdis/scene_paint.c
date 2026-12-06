@@ -3,6 +3,7 @@
 #include "libvdi_driver.h"
 #include "gemerror.h"
 #include "fpoll_abi.h"
+#include "cuisbind.h"
 #include "../include/mmapcall.h"
 
 static VDI_RENDER_CONTEXT *context;
@@ -14,6 +15,36 @@ static void scene_timer(int interval)
 {
     if (interval > 0) timer_calls++;
     if (previous_timer) previous_timer(interval);
+}
+
+int scene_input_state(short handle)
+{
+    short control[15] = {124, 0, 0, 0, 0, 0, handle}, state, point[2];
+    VDIPB pb = {control, 0, 0, &state, point};
+    MFORM form = {0};
+    LONG x, y, session;
+    short show = 0;
+    ULONG buttons, modifiers;
+
+    session = cuis_x32_call(CUIS_SESSION_START,0,0,0,0,0,0);
+    if (session < 0 ||
+        cuis_x32_call(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
+                      (uintptr_t)&buttons,(uintptr_t)&modifiers,0) != E_OK) return 0;
+    if (vdi_call(&pb) != E_OK || control[2] != 1 || control[4] != 1 ||
+        point[0] != x || point[1] != y || state != (short)buttons) return 0;
+    control[0] = 128;
+    if (vdi_call(&pb) != E_OK || control[4] != 1 || state != (short)modifiers) return 0;
+    form.mf_nplanes = 1;
+    form.mf_fg = 1;
+    form.mf_mask[0] = 0x8000;
+    control[0] = 111; control[3] = sizeof(form)/sizeof(short);
+    pb.intin = (const short *)&form;
+    if (vdi_call(&pb) != E_OK) return 0;
+    control[0] = 123; control[3] = 0;
+    if (vdi_call(&pb) != E_OK) return 0;
+    control[0] = 122; control[3] = 1;
+    pb.intin = &show;
+    return vdi_call(&pb) == E_OK;
 }
 
 int scene_timer_exchange(short handle)
