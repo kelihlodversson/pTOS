@@ -1,0 +1,33 @@
+/* Hosted fixtures exercise the legacy scanout backend. The native CDIS
+ * object painter is exercised by the desktop boot fixture. */
+#include "desktop.h"
+#include "gemerror.h"
+
+int32_t aes_vdi_surface_create(int16_t width, int16_t height, int *fd, VDI_SURFACE **surface)
+{
+    (void)width; (void)height; (void)fd; (void)surface;
+    return EINVFN;
+}
+void aes_vdi_surface_close(int fd) { (void)fd; __builtin_trap(); }
+void aes_vdi_surface_unmap(VDI_SURFACE *surface) { (void)surface; __builtin_trap(); }
+short aes_vdi_open(VDI_SURFACE *surface, short device[45], short sizes[12])
+{
+    (void)surface; (void)device; (void)sizes;
+    __builtin_trap();
+}
+void aes_vdi_command(short handle, short opcode, short point_count, short int_count,
+                     const short *points, const short *input, short *out, short *outpoints)
+{
+    (void)handle; (void)opcode; (void)point_count; (void)int_count;
+    (void)points; (void)input; (void)out; (void)outpoints;
+    __builtin_trap();
+}
+
+#ifndef TEST_WITH_AES_DRAW
+WORD aes_objc_draw_surface(OBJECT *tree, WORD start, const GRECT *clip, AESGLOBAL *global,
+                           VDI_SURFACE *target)
+{
+    (void)tree; (void)start; (void)clip; (void)global; (void)target;
+    __builtin_trap();
+}
+#endif

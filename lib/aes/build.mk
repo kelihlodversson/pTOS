@@ -4,6 +4,7 @@ $(LIBAES_BINDINGS): $(wildcard lib/gemlib/ptos/*.[ch]) lib/gemlib/ptos/build.mk 
 	$(MAKE) -C lib/gemlib BACKEND=ptos ARCH=x32 PTOS_INCLUDE="$(abspath include)" PTOS_BUILD="$(abspath obj/gemlib)" CC="$(X32_CC)" AR="$(AR)"
 
 # Ordinary shared ELF, distinct from the historic fixed-image import stubs.
+PTLIBC_LINK += -Wl,-rpath-link,$(abspath obj/libvdi):$(abspath obj/ldso)
 LIBAES_CFLAGS = -DLIBAES_CONTEXTS $(LDSO_CFLAGS) -DOB_WALK_COORD=LONG -Iinclude -Iobj -Iutil
 LIBAES_TRANSPORT-$(ARCH_X86_64) = lib/aes/arch/x32/transport.c
 LIBAES_ARCH_HEADERS-$(ARCH_X86_64) = -Iinclude/arch/x86_64
@@ -35,6 +36,10 @@ $(LIBAES_RENDER_OBJECTS): obj/libaes/%.o: aes/shared/%.c aes/shared/gemobjbounds
 obj/libaes/gemobjwalk.o: aes/shared/gemobjwalk.c aes/gemobjop.h aes/shared/gemrender.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
+obj/libaes/vdi_binding.o: lib/aes/vdi_binding.c lib/aes/vdi_binding.h include/libvdi_surface.h include/cdisbind.h lib/gemlib/mt_gem.h $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(CC) $(LIBAES_CFLAGS) -Ilib/vdi/include -Ilib/gemlib -Ilib/pt-libc/include -c $< -o $@
+obj/libaes/desktop.o obj/libaes/draw.o: lib/aes/vdi_binding.h include/libvdi_display.h
 obj/libaes/draw.o: lib/aes/draw.c aes/shared/gemslidegeom.h aes/shared/gemobjbounds.h aes/shared/gemsizegeom.h aes/shared/gemframegeom.h lib/aes/frames.h aes/shared/gemmovegeom.h aes/gemobjop.h lib/aes/style.h aes/shared/gemcicon.h include/vdi_colmap.h lib/aes/resource_context.h aes/shared/gemrender.h lib/aes/render_context.h include/libaes.h include/aesglobal.h include/vdi_service.h lib/aes/transport.h lib/aes/application.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
@@ -63,7 +68,7 @@ obj/libaes/objects.o: lib/aes/objects.c aes/shared/gemobjbounds.h aes/shared/gem
 obj/libaes/gemlayout.o: aes/shared/gemlayout.c aes/shared/gemlayout.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
-obj/libaes/layout.o: lib/aes/layout.c lib/aes/layout.h aes/shared/gemlayout.h include/libaes.h include/aesglobal.h include/vdi_service.h lib/aes/transport.h lib/aes/application.h $(AUTOCONF_H)
+obj/libaes/layout.o: lib/aes/layout.c include/libvdi_display.h lib/aes/layout.h aes/shared/gemlayout.h include/libaes.h include/aesglobal.h lib/aes/application.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
 obj/libaes/gemformkey.o: aes/shared/gemformkey.c aes/shared/gemformkey.h lib/aes/formkey_bindings.h include/aesglobal.h $(AUTOCONF_H)
@@ -144,10 +149,10 @@ obj/libaes/directory_alias.o: lib/aes/directory_alias.c lib/aes/directory_alias.
 	@mkdir -p $(@D)
 	$(CC) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
 
-obj/libaes/libaes.so: obj/libaes/string_helpers.o obj/libaes/directory_alias.o obj/libaes/formatter.o obj/libaes/startup.o obj/libaes/lifecycle.o obj/libaes/shell_arguments.o obj/libaes/children.o obj/libaes/shell_metadata.o obj/libaes/shell_buffer.o obj/libaes/shell.o obj/libaes/gemshquery.o obj/libaes/fsel.o obj/libaes/gemfslib.o obj/libaes/selector_optimize.o obj/libaes/selector_miscutil.o obj/libaes/desktop.o obj/libaes/animations.o obj/libaes/tracking.o obj/libaes/gemgrtrack.o obj/libaes/graphics.o obj/libaes/mforms.o obj/libaes/gemslidegeom.o obj/libaes/gemsizegeom.o obj/libaes/gemmovegeom.o obj/libaes/frames.o obj/libaes/gemframe.o obj/libaes/gemframegeom.o obj/libaes/menubar.o obj/libaes/gemmenubar.o obj/libaes/popup.o obj/libaes/gemmenupopup.o obj/libaes/menus.o obj/libaes/gemmenuchange.o $(LIBAES_RESOURCE_OBJECTS) $(PTLIBC_SHARED_DIR)/libc.so obj/libaes/form_resources.o obj/libaes/alerts.o obj/libaes/gemalert.o obj/libaes/gemformerror.o obj/libaes/gemformanim.o obj/libaes/gemformdo.o obj/libaes/forms.o obj/libaes/gemedit.o $(LIBAES_FORM_OBJECTS) obj/libaes/formbutton.o obj/libaes/formkeys.o obj/libaes/gemformkey.o obj/libaes/gemlayout.o obj/libaes/layout.o $(LIBAES_RENDER_OBJECTS) obj/libaes/gemobjwalk.o obj/libaes/draw_string.o obj/libaes/draw_memory.o obj/libaes/draw.o obj/libaes/gemwindows.o obj/libaes/window_settings.o obj/libaes/events.o obj/libaes/application.o obj/libaes/windows.o obj/libaes/session.o obj/libaes/transport.o obj/libaes/rectfunc.o obj/libaes/objtree.o obj/libaes/objects.o lib/aes/exports.map
+obj/libaes/libaes.so: obj/libvdi/libvdi.so obj/libaes/vdi_binding.o obj/libaes/string_helpers.o obj/libaes/directory_alias.o obj/libaes/formatter.o obj/libaes/startup.o obj/libaes/lifecycle.o obj/libaes/shell_arguments.o obj/libaes/children.o obj/libaes/shell_metadata.o obj/libaes/shell_buffer.o obj/libaes/shell.o obj/libaes/gemshquery.o obj/libaes/fsel.o obj/libaes/gemfslib.o obj/libaes/selector_optimize.o obj/libaes/selector_miscutil.o obj/libaes/desktop.o obj/libaes/animations.o obj/libaes/tracking.o obj/libaes/gemgrtrack.o obj/libaes/graphics.o obj/libaes/mforms.o obj/libaes/gemslidegeom.o obj/libaes/gemsizegeom.o obj/libaes/gemmovegeom.o obj/libaes/frames.o obj/libaes/gemframe.o obj/libaes/gemframegeom.o obj/libaes/menubar.o obj/libaes/gemmenubar.o obj/libaes/popup.o obj/libaes/gemmenupopup.o obj/libaes/menus.o obj/libaes/gemmenuchange.o $(LIBAES_RESOURCE_OBJECTS) $(PTLIBC_SHARED_DIR)/libc.so obj/libaes/form_resources.o obj/libaes/alerts.o obj/libaes/gemalert.o obj/libaes/gemformerror.o obj/libaes/gemformanim.o obj/libaes/gemformdo.o obj/libaes/forms.o obj/libaes/gemedit.o $(LIBAES_FORM_OBJECTS) obj/libaes/formbutton.o obj/libaes/formkeys.o obj/libaes/gemformkey.o obj/libaes/gemlayout.o obj/libaes/layout.o $(LIBAES_RENDER_OBJECTS) obj/libaes/gemobjwalk.o obj/libaes/draw_string.o obj/libaes/draw_memory.o obj/libaes/draw.o obj/libaes/gemwindows.o obj/libaes/window_settings.o obj/libaes/events.o obj/libaes/application.o obj/libaes/windows.o obj/libaes/session.o obj/libaes/transport.o obj/libaes/rectfunc.o obj/libaes/objtree.o obj/libaes/objects.o lib/aes/exports.map
 	$(CC) $(LDSO_LDFLAGS) $(LIBAES_CFLAGS) -nostdlib -shared \
 	  -Wl,--gc-sections,--no-undefined,--hash-style=sysv,-z,now,-z,relro,-z,noexecstack,-soname,libaes.so \
-	  -Wl,--version-script,lib/aes/exports.map -o $@ $(filter %.o,$^) $(PTLIBC_LINK)
+	  -Wl,--version-script,lib/aes/exports.map -o $@ $(filter %.o,$^) -Lobj/libvdi -lvdi $(PTLIBC_LINK)
 $(LDSO_RUNTIME_DIR)/LIB/X32/LIBAES.SO: obj/libaes/libaes.so
 	@mkdir -p $(@D)
 	cp $< $@

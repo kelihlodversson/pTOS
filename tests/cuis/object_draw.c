@@ -79,7 +79,8 @@ static int gesture_count, gesture_at, bad_gesture;
 static WORD mouse_x = 50, mouse_y = 50;
 static BOOL tracking_mode, tracking_stale;
 static WORD tracking_buttons;
-static BOOL invalidate_global, bad_layout_font, fail_layout_close;
+static BOOL invalidate_global, bad_layout_font;
+static LONG display_error;
 static ULONG callbacks;
 static OBJECT *mutation_target;
 static int mutation_kind;
@@ -349,6 +350,14 @@ short mt_evnt_button(short clicks, short mask, short state, short *mx, short *my
     *mx = mouse_x; *my = mouse_y; *buttons = *mods = 0;
     return 1;
 }
+int32_t vdi_display_metrics(VDI_DISPLAY_METRICS *metrics)
+{
+    if (display_error) return display_error;
+    *metrics = (VDI_DISPLAY_METRICS){display_width, display_height, pixel_width,
+                                    pixel_height, bad_layout_font ? 0 : 8, 16, 256};
+    return E_OK;
+}
+
 LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
     VDI_SERVICE_DRAW_REQUEST *r = (void *)(uintptr_t)b;
@@ -359,7 +368,7 @@ LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
         if (bar_close_error && a == (UWORD)bar_snapshot_handle) {
             bar_close_error = FALSE; bar_failed_closes++; return EACCDN;
         }
-        closes++; return fail_layout_close ? EACCDN : E_OK;
+        closes++; return E_OK;
     }
     if (graphics_error) return graphics_error;
     if (fn == VDI_SERVICE_OPEN) {
@@ -452,7 +461,6 @@ LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     else if (r->code == 38 || r->code == 12) {
         out->ptsout[0] = out->ptsout[2] = 8;
         out->ptsout[1] = 13; out->ptsout[3] = 16;
-        if (bad_layout_font) out->ptsout[2] = 0;
     } else if (r->code == 32) workstation[a].mode = r->intin[0];
     else if (r->code == 15) workstation[a].line_type = r->intin[0];
     else if (r->code == 113) workstation[a].line_pattern = r->intin[0];
@@ -531,16 +539,13 @@ static int layout_failures(void)
     root.ob_type = G_BOX; root.ob_spec.index = 0x1172;
     root.ob_x = 0x0203; root.ob_y = 0x0304; root.ob_width = 80; root.ob_height = 40;
     saved = root;
-    graphics_error = EINVFN;
+    display_error = EINVFN;
     VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == before);
-    graphics_error = 0;
-    draw_error = TRUE;
-    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == closes);
-    draw_error = FALSE; bad_layout_font = TRUE;
-    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == closes);
-    bad_layout_font = FALSE; fail_layout_close = TRUE;
-    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == closes);
-    fail_layout_close = FALSE; before = opens; session_error = EACCDN;
+    display_error = EACCDN;
+    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == before);
+    display_error = E_OK; bad_layout_font = TRUE;
+    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == before);
+    bad_layout_font = FALSE; session_error = EACCDN;
     VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == before);
     session_error = 0;
     VERIFY(!__builtin_memcmp(&root,&saved,sizeof(root)));
@@ -925,9 +930,9 @@ static int frame_metric_checks(void)
     VERIFY(!aes_frame_metrics(&wbox,&hbox,NULL,NULL,&aes_global) && wbox == 12 && hbox == 19);
     pixel_width = 1; pixel_height = 32767;
     VERIFY(!aes_frame_metrics(&wbox,&hbox,NULL,NULL,&aes_global) && wbox == 12 && hbox == 19);
-    pixel_height = 1; fail_layout_close = TRUE;
+    pixel_height = 1; display_error = EACCDN;
     VERIFY(!aes_frame_metrics(&wbox,&hbox,NULL,NULL,&aes_global) && wbox == 12 && hbox == 19);
-    fail_layout_close = FALSE;
+    display_error = E_OK;
     VERIFY(opens == closes);
     return 0;
 }
@@ -1712,9 +1717,9 @@ int main(void)
         VERIFY(last_text_x == x+1 && last_text_y == y+1);
         VERIFY(objc_change(&button,0,0,0,0,160,120,0,1) == 1);
         VERIFY(last_text_x == x+1 && last_text_y == y+1);
-        fail_layout_close = TRUE;
+        display_error = EACCDN;
         VERIFY(objc_sysvar(SV_SET,LK3DACT,1,1,NULL,NULL) == 0);
-        fail_layout_close = FALSE;
+        display_error = E_OK;
         VERIFY(objc_sysvar(SV_INQUIRE,LK3DACT,0,0,&move,&change) == 1);
         VERIFY(move == 0 && change == 0);
         VERIFY(objc_sysvar(SV_SET,LK3DACT,1,0,NULL,NULL) == 1);

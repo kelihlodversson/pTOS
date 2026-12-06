@@ -469,6 +469,8 @@ def libaes_desktop(guest):
     text = guest.ready(1)
     assert "x32 desktop LIBAES PASS" in text
     assert "x32 desktop custom icons PASS" in text
+    if "CONF_WITH_CDIS_SURFACES = y" in Path("obj/auto.conf").read_text():
+        guest.wait("x32 desktop CDIS background mapped")
     guest.wait("x32 libaes accessory READY")
     guest.wait("x32 libaes accessory FORGED TERM")
 

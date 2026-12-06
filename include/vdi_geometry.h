@@ -10,6 +10,13 @@
 
 #include <stdint.h>
 
+/* ST-compatible pixel-width heuristic used by GEM's device geometry. */
+static inline short vdi_st_pixel_width(uint32_t width, uint32_t height)
+{
+    if (5 * width >= 12 * height) return 169;
+    return width < 480 ? 338 : 372;
+}
+
 /* GEM's fill pairs intersections. Count the upper endpoint of each edge
  * and omit the lower endpoint, so shared vertices have the right parity. */
 static inline int vdi_scanline_crossing(int x1, int y1, int x2, int y2, int y, short *x)

@@ -26,6 +26,19 @@ void aes_graphics_wind_new(AESGLOBAL *global)
 {
     aes_app_context(global)->graphics.mouse_depth = 0;
 }
+static BOOL workstation_metrics(WORD handle, const WORD device[45], LAYOUT_METRICS *m, WORD *wbox)
+{
+    VDI_SERVICE_DRAW_REQUEST request = { 0 };
+    VDI_SERVICE_DRAW_RESULT result = { 0 };
+    VDI_DISPLAY_METRICS display;
+    request.code = 38;
+    if (aes_graphics_call(VDI_SERVICE_DRAW,handle,(uintptr_t)&request,(uintptr_t)&result,0) != E_OK ||
+        device[0] < 0 || device[0] >= 32767 || device[1] < 0 || device[1] >= 32767) return FALSE;
+    display = (VDI_DISPLAY_METRICS){device[0]+1, device[1]+1, device[3], device[4],
+                                   result.ptsout[2], result.ptsout[3], device[13]};
+    return aes_cell_metrics(&display,m,wbox);
+}
+
 short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGLOBAL *global)
 {
     AES_GRAPHICS_STATE *state;
@@ -43,7 +56,7 @@ short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGL
     }
     if (!state->handle) {
         if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) return 0;
-        if (ws.handle <= 0 || !aes_workstation_metrics(ws.handle,ws.intout,&metrics,&box)) {
+        if (ws.handle <= 0 || !workstation_metrics(ws.handle,ws.intout,&metrics,&box)) {
             if (ws.handle > 0) (void)aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0);
             return 0;
         }

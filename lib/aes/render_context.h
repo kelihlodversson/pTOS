@@ -10,6 +10,7 @@
 typedef struct painter {
     WORD handle, colour_planes;
     BOOL ok;
+    BOOL native;
     TEDINFO edit;
     WS workstation;
     GRECT clip;

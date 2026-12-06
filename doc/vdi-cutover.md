@@ -11,7 +11,7 @@ from #1126. It still builds and uses the legacy kernel renderer.
 | OPEN, CLOSE | Old x32 client, libaes session and temporary draw workstations | Native screen workstations can retain a caller-authorized CDIS mapping. Migrate the legacy callers to those workstations. |
 | CHECK | libaes session | Use the userspace workstation lifecycle. |
 | LINE, CLIP, COLOR | x32 client and libaes object draw | Use native VDI dispatch. Solid one-pixel lines, clipping and pen selection work for packed bitmap workstations. |
-| DRAW | x32 client, libaes object draw and layout | Move the opcodes listed below to native libvdi. Remove the bounded transport request and result records during retirement. |
+| DRAW | x32 client, libaes object draw and layout | libaes layout, style queries and mapped desktop painting use libvdi. The legacy scanout painter still translates its bounded requests. |
 | PIXEL | x32 client and native VDI contract tests | Read through the current authorized target. Implement VDI readback conventions in userspace. |
 | VECTOR | x32 client and user callback tests | Preserve user callback semantics over generic input and timer delivery. |
 | SCREEN_COPY | libaes menus, popup, file selector and alerts | Convert modal save/restore to temporary composited surfaces where compatible. Use target-scoped raster copies for application operations. |
@@ -47,13 +47,23 @@ GEM MFDB icons and images remains part of the cutover.
 
 ## Integration and retirement
 
-- `lib/aes/graphics.c` owns the current service workstation. `draw.c` and
-  `layout.c` use the service for objects, USERDEF state and metrics.
+- `lib/aes/graphics.c` owns the current service workstation for `graf_handle`.
+  `layout.c` and `objc_sysvar` query the native display and bitmap-font
+  metrics directly from libvdi. `draw.c` uses ordinary VDI on the mapped
+  desktop target and retains the legacy scanout adapter for other targets.
   `alerts.c`, `fsel.c`, `popup.c` and `menubar.c` use the screen-save
   path. `arch/x32/transport.c` is the syscall transport to delete after
   conversion. AES redraw scopes must identify a window and surface
   explicitly, including nested callbacks and overlapping windows in one
   process. CUIS visibility and CDIS mapping ownership remain independent.
+- The registered desktop background is painted into its own CDIS surface
+  before publication. The shared AES painter uses the registered tree and
+  root ancestry to route individual background redraws. CDIS keeps the
+  layers for existing scanout windows opaque, so those windows continue
+  to display their own contents during migration. Desktop trees with
+  `USERDEF` drawing stay on the scanout path while callback target scopes
+  are pending. The native x32 desktop test requires surface publication
+  when CDIS is enabled.
 - `desk/deskrt.c` uses its own virtual workstation for direct drawing,
   bitmap blits, text and clipping. Move it with libaes to shared libvdi
   and keep the desktop content and decorations on their intended surfaces.
@@ -130,9 +140,10 @@ and composition after a direct mapped CPU write.
 
 ### Opcode status
 
-The following tracks dispatch in native libvdi. The production x32
-desktop and AES still use the legacy path. The current native regression
-exercises bitmap and explicitly selected CDIS targets.
+The following tracks dispatch in native libvdi. Production x32 EmuDesk
+uses libvdi for its CDIS background. Window contents, decorations and
+overlays still need migration. The native regression exercises bitmap
+and explicitly selected CDIS targets.
 
 | Status | Opcode and operation |
 | --- | --- |

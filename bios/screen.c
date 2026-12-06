@@ -23,6 +23,7 @@
 #include "asm.h"
 #include "tosvars.h"
 #include "lineavars.h"
+#include "vdi_geometry.h"
 #include "nvram.h"
 #include "vt52.h"
 #include "xbiosbind.h"
@@ -1067,12 +1068,7 @@ void get_pixel_size(WORD *width,WORD *height)
         get_std_pixel_size(width,height);
     else
     {
-        /* ST TOS has its own set of magic numbers */
-        if (5 * linea_vars.V_REZ_HZ >= 12 * linea_vars.V_REZ_VT)  /* includes ST medium */
-            *width = 169;
-        else if (linea_vars.V_REZ_HZ >= 480)   /* ST high */
-            *width = 372;
-        else *width = 338;          /* ST low */
+        *width = vdi_st_pixel_width(linea_vars.V_REZ_HZ,linea_vars.V_REZ_VT);
         *height = 372;
     }
 #endif

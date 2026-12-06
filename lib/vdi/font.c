@@ -15,9 +15,14 @@ static const Fonthead *const fonts[] = { &fnt_st_6x6, &fnt_st_8x8, &fnt_st_8x16 
 
 void vdi_bitmap_font_init(struct screen *w)
 {
-    w->font = &fnt_st_8x16;
+    w->font = w->target.pixels ? &fnt_st_8x16 : vdi_default_font(w->height);
     w->font_up = 1;
     w->char_map = MAP_ATARI;
+}
+
+const Fonthead *vdi_default_font(int height)
+{
+    return height < 400 ? &fnt_st_8x8 : &fnt_st_8x16;
 }
 
 void vdi_bitmap_font_sizes(short points[4])

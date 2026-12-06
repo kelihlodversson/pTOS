@@ -109,6 +109,10 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
             command += ["-DLIBAES_CONTEXTS"]
         if any(str(arg).startswith("lib/aes/") and str(arg).endswith(".c") for arg in command):
             command += ["-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", str(bindings)]
+        if "lib/aes/desktop.c" in command:
+            if "lib/aes/draw.c" in command:
+                command += ["-DTEST_WITH_AES_DRAW"]
+            command += ["tests/cuis/legacy_vdi_binding.c"]
         subprocess.run(command, check=True)
 
     command = shlex.split(os.environ.get("HOSTCC", "cc"))

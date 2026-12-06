@@ -8,11 +8,15 @@
 #include "portab.h"
 #include "vdi_patterns.h"
 #include "vdi_curves.h"
+#include "vdi_geometry.h"
 #include "vdi_line_styles.h"
 #include "vdi_markers.h"
 #include "vdi_stroke.h"
+#include "libvdi_display.h"
+#include "fonthdr.h"
 
 enum { MARK_WIDTH = 15, MARK_HEIGHT = 11, MARK_MAX_HEIGHT = 88 };
+#define SCREEN_PENS 256
 
 static void *allocate(unsigned long n)
 {
@@ -88,6 +92,35 @@ static int bitmap(struct screen *w, VDIPB *pb)
     return 1;
 }
 
+static short pixel_width(int width, int height)
+{
+#if defined(__x86_64__)
+    /* Match the x32 GEM layout geometry during the workstation migration. */
+    return vdi_st_pixel_width(width,height);
+#else
+    (void)width;
+    (void)height;
+    return 372;
+#endif
+}
+
+int32_t vdi_display_metrics(VDI_DISPLAY_METRICS *metrics)
+{
+    CDIS_DISPLAY display;
+    const Fonthead *font;
+    int32_t result;
+    if (!metrics) return EINVAL;
+    result = cdis_call(CDIS_DISPLAY_INFO, &display, sizeof(display), 0);
+    if (result) return result;
+    if (!display.width || !display.height ||
+        display.width > INT16_MAX || display.height > INT16_MAX) return ERANGE;
+    font = vdi_default_font(display.height);
+    *metrics = (VDI_DISPLAY_METRICS){display.width, display.height,
+        pixel_width(display.width, display.height), 372,
+        font->max_cell_width, font->form_height, SCREEN_PENS};
+    return 0;
+}
+
 static void capabilities(const struct screen *w, VDIPB *pb, int extended)
 {
     int i;
@@ -99,7 +132,8 @@ static void capabilities(const struct screen *w, VDIPB *pb, int extended)
     } else {
         pb->intout[0] = w->width - 1;
         pb->intout[1] = w->height - 1;
-        pb->intout[3] = pb->intout[4] = 372; /* square pixels */
+        pb->intout[3] = w->target.pixels && !w->surface ? 372 : pixel_width(w->width, w->height);
+        pb->intout[4] = 372;
         pb->intout[5] = 3;      /* system bitmap font sizes */
         pb->intout[6] = 7;      /* six standard patterns and one custom */
         pb->intout[8] = 6;      /* six marker shapes */
@@ -107,7 +141,7 @@ static void capabilities(const struct screen *w, VDIPB *pb, int extended)
         pb->intout[10] = 1;      /* one bitmap font */
         pb->intout[11] = 24;    /* fill patterns */
         pb->intout[12] = 12;    /* hatch styles */
-        pb->intout[13] = 256;    /* selectable colour indices */
+        pb->intout[13] = SCREEN_PENS; /* selectable colour indices */
         pb->intout[14] = 9;     /* supported GDP operations */
         for (i = 0; i < 9; i++) {
             pb->intout[15 + i] = i + 1;
@@ -133,7 +167,7 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
                       const int16_t clip[4])
 {
     struct screen *w, *p = parent;
-    CDIS_DISPLAY display;
+    VDI_DISPLAY_METRICS display;
     int i;
     if (!pb->intout || !pb->ptsout || !pb->intin || pb->control[3] < 11)
         return 0;
@@ -148,8 +182,7 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
         surface = p->surface;
         clip = p->limit;
     } else {
-        if (p || pb->control[5] || cdis_call(CDIS_DISPLAY_INFO, &display, sizeof(display), 0) ||
-            display.width > INT16_MAX || display.height > INT16_MAX) goto fail;
+        if (p || pb->control[5] || vdi_display_metrics(&display)) goto fail;
         w->width = display.width;
         w->height = display.height;
     }

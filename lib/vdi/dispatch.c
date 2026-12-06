@@ -214,7 +214,7 @@ void vdi_open_surface(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4])
         control[6] = 0;
 }
 
-void vdi(VDIPB *pb)
+void vdi_dispatch(VDIPB *pb)
 {
     short *control;
     struct station *w;
@@ -246,6 +246,8 @@ void vdi(VDIPB *pb)
     if (!close) w->device->driver->dispatch(w->instance, pb);
     release(w);
 }
+
+void vdi(VDIPB *pb) __attribute__((alias("vdi_dispatch")));
 
 int32_t vdi_draw_surface(VDIPB *pb, const VDI_SURFACE *surface,
                          const int16_t clip[4])
