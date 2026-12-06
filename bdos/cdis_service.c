@@ -5,6 +5,7 @@
 #include "gemerror.h"
 #include "kproc.h"
 #include "screen_mode.h"
+#include "string.h"
 #if CONF_WITH_CDIS_SURFACES
 #include "fs.h"
 #include "ram_xfs.h"
@@ -12,16 +13,16 @@
 
 /* Kept on the open file description so every alias observes one immutable
  * layout. XFS releases the enclosing allocation at its final reference. */
-typedef struct {
+struct cdis_image {
     XFS_FILE file;
     CDIS_SURFACE surface;
-} CDIS_FILE;
+};
 static const char surface_type;
 
 static LONG create_surface(ULONG buffer, ULONG bytes)
 {
     CDIS_LAYOUT layout;
-    CDIS_FILE *surface;
+    CDIS_IMAGE *surface;
     LONG rc;
 
     if (bytes != sizeof(layout)) return ERANGE;
@@ -34,7 +35,7 @@ static LONG create_surface(ULONG buffer, ULONG bytes)
         return EINVAL;
     surface = ptos_xfs_alloc(sizeof(*surface));
     if (!surface) return ENSMEM;
-    *surface = (CDIS_FILE){0};
+    *surface = (CDIS_IMAGE){0};
     surface->surface.layout = layout;
     surface->surface.bytes = layout.stride * layout.height;
     rc = ram_xfs_init_fixed(&surface->file, surface->surface.bytes, &surface_type);
@@ -48,18 +49,80 @@ static LONG create_surface(ULONG buffer, ULONG bytes)
     return rc;
 }
 
-static LONG surface_info(ULONG fd, ULONG buffer, ULONG bytes)
+static CDIS_IMAGE *lookup_surface(ULONG fd)
 {
     FS_HANDLE handle;
+    if (fd >= NUMHANDLES || fs_handle_lookup((WORD)fd, &handle) != E_OK ||
+        handle.bios || !ram_xfs_fixed_type(handle.slot->f_xfs, &surface_type))
+        return NULL;
+    return (CDIS_IMAGE *)handle.slot->f_xfs;
+}
+
+LONG cdis_image_acquire(ULONG fd, CDIS_IMAGE **result)
+{
+    CDIS_IMAGE *image = lookup_surface(fd);
+    if (!image) return EIHNDL;
+    if (!xfs_hold_file(&image->file)) return EAGAIN;
+    *result = image;
+    return E_OK;
+}
+
+void cdis_image_release(CDIS_IMAGE *image)
+{
+    if (image) xfs_close_file(&image->file);
+}
+
+ULONG cdis_image_revision(CDIS_IMAGE *image)
+{
+    return ram_xfs_collect_changes(&image->file);
+}
+
+/* Kernel-only scanout. Fixed RAMFS reads never allocate or fault. Pixels
+ * outside a smaller backing after a resize are opaque black. */
+void cdis_image_span(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG count,
+                     UBYTE *destination, UBYTE format)
+{
+    const CDIS_LAYOUT *layout = &image->surface.layout;
+    ULONG available = 0, offset, i;
+    ULONG unit = format == SCREEN_PIXEL_RGB565 ? 2 : 4;
+    UBYTE pixels[64 * 4];
+    if (y < layout->height && x < layout->width) {
+        available = layout->width - x;
+        if (available > count) available = count;
+    }
+    if (available < count)
+        memset(destination + available * unit, 0, (count - available) * unit);
+    if (!available) return;
+    offset = y * layout->stride + x * 4;
+    if (format == SCREEN_PIXEL_XRGB8888) {
+        xfs_read_at(&image->file, offset, destination, available * 4);
+        return;
+    }
+    while (available) {
+        ULONG n = available < sizeof(pixels)/4 ? available : sizeof(pixels)/4;
+        xfs_read_at(&image->file, offset, pixels, n * 4);
+        for (i = 0; i < n; i++) {
+            UBYTE *p = pixels + i * 4;
+            UWORD value = ((p[2] & 248U) << 8) | ((p[1] & 252U) << 3) | (p[0] >> 3);
+            memcpy(destination, &value, sizeof(value));
+            destination += unit;
+        }
+        offset += n * 4;
+        available -= n;
+    }
+}
+
+static LONG surface_info(ULONG fd, ULONG buffer, ULONG bytes)
+{
+    CDIS_IMAGE *image;
     CDIS_SURFACE snapshot;
 
     if (bytes != sizeof(snapshot)) return ERANGE;
-    if (fd >= NUMHANDLES || fs_handle_lookup((WORD)fd, &handle) != E_OK ||
-        handle.bios || !ram_xfs_fixed_type(handle.slot->f_xfs, &surface_type))
-        return EIHNDL;
+    image = lookup_surface(fd);
+    if (!image) return EIHNDL;
     /* Copyout can fault. Do not retain a borrowed descriptor across it. */
-    snapshot = ((CDIS_FILE *)handle.slot->f_xfs)->surface;
-    snapshot.content_revision = ram_xfs_collect_changes(handle.slot->f_xfs);
+    snapshot = image->surface;
+    snapshot.content_revision = cdis_image_revision(image);
     return kproc_copy_to_user_checked(buffer, &snapshot, sizeof(snapshot));
 }
 #endif

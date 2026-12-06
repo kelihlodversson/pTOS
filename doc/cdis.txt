@@ -63,3 +63,37 @@ solid polylines, solid rectangles, pen selection and writing mode. It can
 use a caller-supplied device-format MFDB or allocate its own bitmap. Rows
 are padded to a multiple of 16 pixels. Caller-owned bytes outside the clip
 and row padding are preserved.
+
+CUIS window composition
+-----------------------
+
+CUIS_WINDOW_SURFACE(window, fd) binds an existing CDIS image to a window
+belonging to the caller's session. CUIS_REGION_BACKGROUND addresses that
+session's registered desktop background. CUIS_SURFACE_DETACH releases a
+binding. A successful bind takes a file-description reference. The caller
+may close the fd and continue drawing through an existing shared mapping.
+Replacement acquires the new image before releasing the old one. Window
+destruction and session retirement release their references.
+
+On x32, binding a desktop background enables compositing for that scene.
+Window positions, dimensions, decoration outsets, order and the menu band
+come from CUIS. The compositor clips opaque spans to the frontmost window.
+Pixels beyond an undersized backing are black. Windows awaiting migration
+reserve their visible area for their existing renderer. Mode and scanline
+pitch come from the BIOS. XRGB8888 scanout uses B,G,R,X byte order. RGB565
+uses the native packed word representation.
+
+The timer's return to userspace and the kernel's idle path drive scanout.
+The compositor samples revisions at most every four 200 Hz ticks when idle.
+A changed binding, geometry or stack invalidates the scene. Dirty images
+invalidate their window bounds. Each tick paints at most 32 rows, protecting
+the software cursor during the copy. Pixel writes during an unfinished
+pass are sampled again afterwards. Display transactions and the fullscreen
+console lease suspend scanout. The existing console handoff still requests
+a redraw. USB/serial-only boots can omit surface backing.
+
+With pc-x86_64-desktop_defconfig selected, make test-cdis-scene boots an ELF
+client and checks QEMU scanout for a padded background, overlapping windows
+and a subsequent CPU store after all three surface descriptors were closed.
+The hosted CUIS suite also exercises visibility, movement, clean polling,
+ownership checks, failed replacement and final release.

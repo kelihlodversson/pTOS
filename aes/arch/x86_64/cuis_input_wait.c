@@ -24,6 +24,9 @@ void cuis_input_unlock(UQUAD flags)
 }
 void cuis_input_idle(void)
 {
+#if CONF_WITH_CDIS_SURFACES
+    cuis_compose_tick();
+#endif
     /* STI's interrupt shadow covers HLT: a pending key cannot arrive after
      * the predicate check yet before sleep and leave this waiter stranded. */
     __asm__ volatile ("sti; hlt; cli" ::: "memory");

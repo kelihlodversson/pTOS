@@ -32,3 +32,14 @@ $(LIBVDI_TEST): tests/libvdi/workstation.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(
 	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y) \
 	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi $(PTLIBC_LINK) -lgcc
 obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI
+
+ifeq ($(CONF_WITH_CUIS)$(CONF_WITH_CDIS_SURFACES),yy)
+obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cuis/native_probe.h tests/include/mmapcall.h include/cuis.h include/cdisbind.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
+	  -Iaes -Iaes/shared -o $@ $(PTLIBC_CRT) $< $(PTLIBC_LINK)
+
+.PHONY: test-cdis-scene
+test-cdis-scene: pc-x86_64.efi obj/libvdi/SCENE.TOS $(LDSO_RUNTIME_DIR)
+	python3 tools/test-cdis-scene.py
+endif

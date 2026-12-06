@@ -73,3 +73,7 @@ ifneq ($(filter y,$(CONF_WITH_EXIT_HANDOFF_TEST) $(CONF_WITH_X86_64_MEMTEST)),)
 obj-y += region_selftest.o
 endif
 endif
+
+ifeq ($(CONF_WITH_CUIS),y)
+obj-$(CONF_WITH_CDIS_SURFACES) += cdis_compose.o
+endif

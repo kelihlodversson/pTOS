@@ -155,7 +155,8 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror",
                 "-ffunction-sections", "-fdata-sections", "-fno-builtin",
                 "-I" + str(hosted_cuis), "-Iinclude/arch/x86_64", "-Iinclude", "-Ibdos",
-                "-Iaes", "-Iaes/shared", "tests/cuis/session.c", "aes/cuis_region.c", "aes/shared/gemframegeom.c", "-Wl,--gc-sections",
+                "-Iaes", "-Iaes/shared", "tests/cuis/session.c", "aes/cuis_region.c", "aes/shared/gemframegeom.c", "bdos/cdis_compose.c",
+                "bios/screen_mode.c", "-Wl,--gc-sections",
                 "-o", str(work / "sessions")]
     compile_native(command)
     subprocess.run([str(work / "sessions")], check=True)

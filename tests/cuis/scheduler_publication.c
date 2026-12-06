@@ -19,6 +19,9 @@ typedef char kernel_context_fits_host_buffer[sizeof(jmp_buf) >= 13*sizeof(long) 
 #endif
 #include "scheduler_irq_model.h"
 #include "../../bdos/native_sched.c"
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+void cuis_input_idle(void) { abort(); } /* This fixture never sleeps on hardware. */
+#endif
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"publication:%d: %s\n",__LINE__,#c); abort(); } } while (0)
 static BOOL allocate_task_table(UWORD count)
 { KERNEL_TASK *slots[KSCHED_LIMIT]; return prepare_batch(count,slots); }
