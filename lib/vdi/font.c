@@ -568,7 +568,7 @@ static void select_font(struct screen *w, short requested, int point, VDIPB *pb)
     }
 }
 
-static void select_face(struct screen *w, short id)
+void vdi_select_face(struct screen *w, short id)
 {
     short index = vdi_sfont_find(id);
     const Fonthead *font;
@@ -717,7 +717,7 @@ static int font_attributes(struct screen *w, VDIPB *pb)
         break;
     case 21: /* vst_font */
         if (out && in && c[3] == 1) {
-            select_face(w, in[0]);
+            vdi_select_face(w, in[0]);
             out[0] = w->font->font_id;
             c[4] = 1;
         }
@@ -809,7 +809,7 @@ static int font_attributes(struct screen *w, VDIPB *pb)
     case 120: /* vst_unload_fonts */
         if (w->loaded_fonts) {
             w->loaded_fonts = 0;
-            select_face(w, 1);
+            vdi_select_face(w, 1);
             vdi_sfont_unloaded();
         }
         break;
@@ -820,19 +820,6 @@ static int font_attributes(struct screen *w, VDIPB *pb)
                 out[0] = w->char_map;
                 c[4] = 1;
             }
-        }
-        break;
-    case 130: /* vqt_name */
-        if (out && in && ((c[3] == 1 && c[5] == 0) || (c[3] >= 2 && c[5] == 1))) {
-            const VDI_SFONT *face = in[0] > 1 && in[0] - 2 < w->loaded_fonts ? &vdi_sfonts[in[0] - 2] : 0;
-            const char *name = face ? face->name : fnt_st_6x6.name;
-            out[0] = face ? face->id : fnt_st_6x6.font_id;
-            for (i = 0; i < FONT_NAME_LEN - 1 && name[i]; i++) out[i + 1] = (unsigned char)name[i];
-            while (i < FONT_NAME_LEN) out[++i] = 0;
-            c[4] = FONT_NAME_LEN + 1;
-            if (face || w->loaded_fonts || c[5] == 1) out[c[4]++] = face != 0;
-            if (c[5] == 1)
-                out[c[4]++] = face ? ((face->flags & SFONT_MONOSPACE) << 8) | face->format : 0x101;
         }
         break;
     case 131: /* vqt_fontinfo */
@@ -913,7 +900,7 @@ static int font_attributes(struct screen *w, VDIPB *pb)
         }
         break;
     default:
-        return EINVFN;
+        return vdi_font_metadata(w,pb);
     }
     return E_OK;
 }

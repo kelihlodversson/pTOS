@@ -606,6 +606,55 @@ static int bitmap_charmap(VDIPB *pb, short *in, short *pts)
     return 0;
 }
 
+static int font_metadata(VDIPB *pb, short *in, short id, short index)
+{
+    static const char family[] = "PTOS Test Mono";
+    struct {
+        int32_t bytes;
+        short format, id, index;
+        char name[50], family[50];
+    } info;
+    unsigned char header[340];
+    short *control = pb->control;
+    const short *table;
+    void *result;
+    unsigned short units;
+    unsigned i;
+
+    control[0] = 229; control[1] = 0; control[3] = 5; control[5] = 0;
+    in[0] = 1 | 2; in[1] = id; in[2] = 0;
+    result = &info;
+    __builtin_memset(&info,0xa5,sizeof(info));
+    info.bytes = 10 + sizeof(info.name);
+    __builtin_memcpy(in+3,&result,sizeof(result));
+    VDI_CHECK(!vdi_call(pb) && control[4] == 3 && pb->intout[1] == id && pb->intout[2] == index);
+    VDI_CHECK(info.id == id && info.index == index && !__builtin_strcmp(info.name,family));
+    VDI_CHECK((unsigned char)info.family[0] == 0xa5);
+
+    control[0] = 230; control[5] = 100;
+    in[0] = 4;
+    for (i = 0; i < sizeof(family); ++i) in[i+1] = family[i];
+    control[3] = i+1;
+    VDI_CHECK(!vdi_call(pb) && control[4] > 1 && pb->intout[0] == id);
+    control[5] = 0;
+    VDI_CHECK(!vdi_call(pb) && pb->intout[0] == id);
+    control[0] = 232; control[3] = 2;
+    result = header;
+    __builtin_memset(header,0xa5,sizeof(header));
+    __builtin_memcpy(in,&result,sizeof(result));
+    VDI_CHECK(!vdi_call(pb) && control[4] > 0);
+    VDI_CHECK(!__builtin_memcmp(header,"D1.0\r\n",6) &&
+              !__builtin_memcmp(header+24,family,sizeof(family)) && header[332] == 0xa5);
+    __builtin_memcpy(&units,header+330,sizeof(units));
+    VDI_CHECK(units > 0);
+
+    control[0] = 254; control[3] = 0;
+    VDI_CHECK(!vdi_call(pb) && control[4] == 2);
+    __builtin_memcpy(&table,pb->intout,sizeof(table));
+    VDI_CHECK(table && table[0] == 0 && table['A'-32] == 'A'-32 && table[95] == -1);
+    return 0;
+}
+
 static int scalable_font(VDIPB *pb, short *in, short *pts)
 {
     static const char family[] = "PTOS Test Mono";
@@ -632,7 +681,8 @@ static int scalable_font(VDIPB *pb, short *in, short *pts)
     VDI_CHECK(id >= 10000);
     c[0] = 21; in[0] = id; vdi(pb);
     VDI_CHECK(c[4] == 1 && pb->intout[0] == id);
-    c[0] = 107; in[0] = 22; vdi(pb);
+    VDI_CHECK(!font_metadata(pb,in,id,i));
+    c[0] = 107; c[3] = 1; in[0] = 22; vdi(pb);
     VDI_CHECK(c[4] == 1 && c[2] == 2 && pb->ptsout[2] > 8 && pb->ptsout[3] > 16);
     {
         int32_t fixed, accepted, motion[2], copied[2];

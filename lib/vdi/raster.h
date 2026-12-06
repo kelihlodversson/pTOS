@@ -63,6 +63,8 @@ void vdi_palette_get(const struct vdi_palette *palette, unsigned int pen,
                      int actual, short rgb[3]);
 uint32_t vdi_raster_pen(const struct screen *w, unsigned int pen);
 short vdi_raster_pixel(const struct screen *w, int x, int y);
+void vdi_select_face(struct screen *w, short id);
+int vdi_font_metadata(struct screen *w, VDIPB *pb);
 void vdi_bitmap_font_init(struct screen *w);
 void vdi_bitmap_font_close(struct screen *w);
 const struct font_head *vdi_default_font(int height);
