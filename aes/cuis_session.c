@@ -7,10 +7,10 @@
 #include "../bios/vt52.h"
 #include "ksched.h"
 #include "screen_mode.h"
+#include "cdis_console.h"
 #if CONF_WITH_CDIS_SURFACES
 #include "../bdos/cdis_compose.h"
 #include "../bdos/kaspace.h"
-#include "cdis_console.h"
 #include "../bios/screen.h"
 #endif
 #include "gemerror.h"

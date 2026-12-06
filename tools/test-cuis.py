@@ -145,21 +145,27 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     hosted = kconfiglib.Kconfig(warn_to_stderr=False)
     hosted.load_config("configs/pc-x86_64-desktop-tests_defconfig")
     hosted.syms["CONF_WITH_X86_64_MEMTEST"].set_value(2)
-    hosted.write_config(str(session_config))
     hosted_cuis = work / "hosted-cuis"
     hosted_cuis.mkdir()
-    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
-                    "--config", str(session_config), "--header", str(hosted_cuis / "autoconf.h"),
-                    "--makefile", str(hosted_cuis / "auto.conf")], check=True)
-    command = shlex.split(os.environ.get("HOSTCC", "cc"))
-    command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror",
-                "-ffunction-sections", "-fdata-sections", "-fno-builtin",
-                "-I" + str(hosted_cuis), "-Iinclude/arch/x86_64", "-Iinclude", "-Ibdos",
-                "-Iaes", "-Iaes/shared", "tests/cuis/session.c", "aes/cuis_region.c", "aes/shared/gemframegeom.c", "bdos/cdis_compose.c",
-                "bios/screen_mode.c", "-Wl,--gc-sections",
-                "-o", str(work / "sessions")]
-    compile_native(command)
-    subprocess.run([str(work / "sessions")], check=True)
+    for surfaces in (True, False):
+        hosted.syms["CONF_WITH_CDIS_SURFACES"].set_value(2 if surfaces else 0)
+        assert hosted.syms["CONF_WITH_CUIS"].str_value == "y"
+        assert hosted.syms["CONF_WITH_CDIS_SURFACES"].str_value == ("y" if surfaces else "n")
+        hosted.write_config(str(session_config))
+        subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
+                        "--config", str(session_config), "--header", str(hosted_cuis / "autoconf.h"),
+                        "--makefile", str(hosted_cuis / "auto.conf")], check=True)
+        command = shlex.split(os.environ.get("HOSTCC", "cc"))
+        command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror",
+                    "-ffunction-sections", "-fdata-sections", "-fno-builtin",
+                    "-I" + str(hosted_cuis), "-Iinclude/arch/x86_64", "-Iinclude", "-Ibdos",
+                    "-Iaes", "-Iaes/shared", "tests/cuis/session.c", "aes/cuis_region.c",
+                    "aes/shared/gemframegeom.c", "bios/screen_mode.c"]
+        if surfaces:
+            command.append("bdos/cdis_compose.c")
+        command += ["-Wl,--gc-sections", "-o", str(work / "sessions")]
+        compile_native(command)
+        subprocess.run([str(work / "sessions")], check=True)
     # Compile the real loader, termination, scheduler and close wrapper. Use the
     # hosted setjmp ABI so an injected disk longjmp also works under ASan.
     rollback = work / "deferred-rollback"
