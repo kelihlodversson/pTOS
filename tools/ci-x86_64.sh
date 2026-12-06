@@ -50,6 +50,9 @@ case $config in
 esac
 
 case $config in
+    pc-x86_64-desktop)
+        make test-cdis-scene
+        ;;
     pc-x86_64-desktop-tests*)
         make -j2 x32-desktop-test
 

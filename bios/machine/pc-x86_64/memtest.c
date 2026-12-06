@@ -84,6 +84,7 @@
 #endif
 #if CONF_WITH_X32_VDI
 #include "lineavars.h"
+#include "console_state.h"
 #include "../../../vdi/vdi_defs.h"
 #include "screen_mode.h"
 #include "font.h"
@@ -5617,6 +5618,7 @@ static void test_vdi_padded_pitch(void)
 {
     SCREEN_MODE_DESC mode;
     struct _lineavars *saved;
+    UWORD saved_column = bios_console.last_column;
     SNAP s;
     ULONG x, y, stride, visible;
     volatile ULONG *row;
@@ -5645,7 +5647,7 @@ static void test_vdi_padded_pitch(void)
     stride = mode.pitch / sizeof(ULONG);
     visible = (mode.width - 32) & ~7UL;
     linea_vars.V_REZ_HZ = visible;
-    font_set_default();
+    bios_console.last_column = visible / 8 - 1;
     for (y = 0; y < mode.height; y++) {
         row = (volatile ULONG *)v_bas_ad + y * stride;
         for (x = visible; x < stride; x++)
@@ -5662,6 +5664,7 @@ static void test_vdi_padded_pitch(void)
 #if CONF_WITH_CUIS
     CHECK(vdi_service_test_reset(), "release physical VDI pitch fixture");
 #endif
+    bios_console.last_column = saved_column;
     linea_vars = *saved;
     kfree(saved);
     CHECK(pitch_ok, "physical VDI open preserves the hardware pitch");

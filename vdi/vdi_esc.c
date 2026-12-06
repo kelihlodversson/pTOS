@@ -12,6 +12,7 @@
 #include "emutos.h"
 #include "vdi_defs.h"
 #include "lineavars.h"
+#include "console_state.h"
 #include "../bios/vt52.h"
 #include "asm.h"
 #include "bdosbind.h"
@@ -63,8 +64,8 @@ static void escfn0(Vwk * vwk)
 static void escfn1(Vwk * vwk)
 {
     CONTRL->nintout = 2;
-    INTOUT[0] = linea_vars.v_cel_my + 1;
-    INTOUT[1] = linea_vars.v_cel_mx + 1;
+    INTOUT[0] = bios_console.last_row + 1;
+    INTOUT[1] = bios_console.last_column + 1;
 }
 
 
@@ -233,8 +234,8 @@ static void escfn14(Vwk * vwk)
 static void escfn15(Vwk * vwk)
 {
     CONTRL->nintout = 2;              /* 2 integers are returned */
-    INTOUT[0] = linea_vars.v_cur_cy + 1;   /* row (starting at 1) */
-    INTOUT[1] = linea_vars.v_cur_cx + 1;   /* column (starting at 1) */
+    INTOUT[0] = bios_console.row + 1;   /* row (starting at 1) */
+    INTOUT[1] = bios_console.column + 1;   /* column (starting at 1) */
 }
 
 

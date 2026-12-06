@@ -71,14 +71,18 @@ def run(work):
                 if qemu.poll() is not None or (serial.exists() and b"scene setup failed" in serial.read_bytes()):
                     raise RuntimeError(serial.read_text(errors="replace") if serial.exists() else "QEMU exited")
                 time.sleep(0.05)
-            for pixel in ("2080e0", "e01090"):
-                expected = ("123456", "b07030", "2080e0", pixel)
+            desktop = ("123456", "b07030", "2080e0", "2080e0")
+            for expected in (desktop, ("ff0000",) * 4, desktop, ("00ff00",) * 4,
+                             desktop[:3] + ("e01090",)):
                 while sample(qemu, work / "scanout.ppm") != expected:
+                    log = serial.read_bytes()
+                    if b"scene setup failed" in log or qemu.poll() is not None:
+                        raise RuntimeError(log.decode(errors="replace"))
                     time.sleep(0.05)
         finally:
             qemu.terminate()
             qemu.wait()
-    print("CDIS shared-memory desktop, overlapping windows and subsequent pixel store: PASS")
+    print("CDIS scanout, mapped windows, normal and faulted console leases: PASS")
 
 
 if __name__ == "__main__":

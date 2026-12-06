@@ -36,18 +36,17 @@
 #include "xbiosbind.h"
 #include "biosext.h"
 #include "version.h"
-#include "lineavars.h"
+#include "console_state.h"
 
 #include "initinfo.h"
 #include "conout.h"
 #include "../bdos/bdosstub.h"
-#include "lineavars.h"
 #ifdef MACHINE_PC_X86_64
 #include "pmem.h"
 #endif
 
 /* Screen width, in characters, as signed value */
-#define SCREEN_WIDTH ((WORD)linea_vars.v_cel_mx + 1)
+#define SCREEN_WIDTH ((WORD)bios_console.last_column + 1)
 
 #if FULL_INITINFO
 
@@ -292,7 +291,7 @@ static void cprintf_bytesize(ULONG bytes)
  */
 WORD initinfo(ULONG *pshiftbits)
 {
-    int screen_height = linea_vars.v_cel_my + 1;
+    int screen_height = bios_console.last_row + 1;
     /*
      * The lines that are always printed: the logo, two separators of two
      * lines each, six 'pair' lines, two messages, a blank line, and the
@@ -412,7 +411,7 @@ WORD initinfo(ULONG *pshiftbits)
 
 #ifdef ENABLE_KDEBUG
     /* We need +1 because the previous line is not ended with CRLF */
-    actual_initinfo_height = linea_vars.v_cur_cy + 1 - top_margin;
+    actual_initinfo_height = bios_console.row + 1 - top_margin;
     if (actual_initinfo_height == initinfo_height)
         KDEBUG(("initinfo_height is correct\n"));
     else

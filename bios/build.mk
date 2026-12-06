@@ -41,6 +41,7 @@ obj-y += endrom.o
 # screen_mode_desc_valid() (screen_mode.c) has exactly one caller,
 # vdi_backend_select() (vdi/vdi_backend.c), which only exists when the VDI
 # backend is runtime-selectable -- see vdi/build.mk.
+obj-$(CONF_WITH_CDIS_SURFACES) += cdis_console.o
 obj-$(CONF_WITH_VDI_BACKEND_DISPATCH) += screen_mode.o
 
 obj-$(CONF_WITH_SCSI_DRIVER) += scsidriv.o

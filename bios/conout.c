@@ -18,7 +18,8 @@
  */
 
 #include "emutos.h"
-#include "lineavars.h"
+#include "console_state.h"
+#include "cdis_console.h"
 #include "tosvars.h"            /* for v_bas_ad */
 #include "sound.h"              /* for bell() */
 #include "string.h"
@@ -26,6 +27,8 @@
 #include "raspi_screen.h"
 #include "endian.h"
 #include "intmath.h"
+
+CONSOLE_STATE bios_console;
 
 #define PLANE_OFFSET    2       /* interleaved planes */
 
@@ -46,17 +49,8 @@ static BOOL next_cell(void);
 
 /* VT52 colours are four-bit ST hardware palette indices. The console
  * must work before the first VDI workstation opens and after it closes. */
-#define TRUECOLOR32_MODE (linea_vars.v_planes == 32)
-#define TRUECOLOR16_MODE (linea_vars.v_planes == 16)
-
-static ULONG cell_wrap(void)
-{
-#if CONF_WITH_VDI_BACKEND_TRUECOLOR32
-    if (TRUECOLOR32_MODE)
-        return (ULONG)linea_vars.v_lin_wr * linea_vars.v_cel_ht;
-#endif
-    return linea_vars.v_cel_wr;
-}
+#define TRUECOLOR32_MODE (bios_console.mode.bits_per_pixel == 32)
+#define TRUECOLOR16_MODE (bios_console.mode.bits_per_pixel == 16)
 
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR32
 static ULONG console_pixel(WORD color)
@@ -79,9 +73,9 @@ static void blank_out32(int topx, int topy, int botx, int boty)
     WORD offs, rows, width;
 
     width = (botx - topx + 1) * 8;
-    offs = linea_vars.v_lin_wr / sizeof(ULONG) - width;
-    rows = (boty - topy + 1) * linea_vars.v_cel_ht;
-    bgcol = console_pixel(linea_vars.v_col_bg);
+    offs = bios_console.mode.pitch / sizeof(ULONG) - width;
+    rows = (boty - topy + 1) * bios_console.cell_height;
+    bgcol = console_pixel(bios_console.background);
     addr = (ULONG *)cell_addr(topx, topy);
     for (i = 0; i < rows; i++) {
         for (j = 0; j < width; j++)
@@ -93,19 +87,20 @@ static void blank_out32(int topx, int topy, int botx, int boty)
 static void cell_xfer32(UBYTE *src, UBYTE *dst)
 {
     ULONG fg, bg;
-    WORD fnt_wr, line_wr, i, mask;
+    WORD fnt_wr, i, mask;
+    ULONG line_wr;
 
-    if (linea_vars.v_stat_0 & M_REVID) {
-        fg = console_pixel(linea_vars.v_col_bg);
-        bg = console_pixel(linea_vars.v_col_fg);
+    if (bios_console.status & M_REVID) {
+        fg = console_pixel(bios_console.background);
+        bg = console_pixel(bios_console.foreground);
     } else {
-        fg = console_pixel(linea_vars.v_col_fg);
-        bg = console_pixel(linea_vars.v_col_bg);
+        fg = console_pixel(bios_console.foreground);
+        bg = console_pixel(bios_console.background);
     }
 
-    fnt_wr = linea_vars.v_fnt_wr;
-    line_wr = linea_vars.v_lin_wr;
-    for (i = linea_vars.v_cel_ht; i--; ) {
+    fnt_wr = bios_console.font_stride;
+    line_wr = bios_console.mode.pitch;
+    for (i = bios_console.cell_height; i--; ) {
         ULONG *p;
 
         for (mask = 0x80, p = (ULONG *)dst; mask; mask >>= 1)
@@ -134,14 +129,14 @@ static UBYTE *char_addr(WORD ch)
     UWORD offs;
 
     /* test against limits */
-    if ( ch >= linea_vars.v_fnt_st ) {
-        if ( ch <= linea_vars.v_fnt_nd ) {
+    if ( ch >= bios_console.font_first ) {
+        if ( ch <= bios_console.font_last ) {
             /* getch offset from offset table */
-            offs = linea_vars.v_off_ad[ch];
+            offs = bios_console.font_offsets[ch];
             offs >>= 3;                 /* convert from pixels to bytes. */
 
             /* return valid address */
-            return CONST_CAST(UBYTE*, linea_vars.v_fnt_ad) + offs;
+            return CONST_CAST(UBYTE*, bios_console.font_bits) + offs;
         }
     }
 
@@ -163,54 +158,55 @@ void
 ascii_out (int ch)
 {
     UBYTE * src, * dst;
-    ULONG cell_wr = cell_wrap();
+    ULONG cell_wr = bios_console.cell_stride;
     BOOL visible;                       /* was the cursor visible? */
 
     src = char_addr(ch);                /* a0 -> get character source */
     if (src == NULL)
         return;                         /* no valid character */
 
-    dst = linea_vars.v_cur_ad;          /* a1 -> get destination */
+    dst = bios_console.cursor;          /* a1 -> get destination */
 
-    visible = linea_vars.v_stat_0 & M_CVIS;        /* test visibility bit */
+    visible = bios_console.status & M_CVIS;        /* test visibility bit */
     if ( visible ) {
-        neg_cell(linea_vars.v_cur_ad);  /* delete cursor. */
-        linea_vars.v_stat_0 &= ~M_CVIS;                    /* start of critical section */
+        neg_cell(bios_console.cursor);  /* delete cursor. */
+        bios_console.status &= ~M_CVIS;                    /* start of critical section */
     }
 
     /* put the cell out (this covers the cursor) */
     cell_xfer(src, dst);
+    cdis_console_written();
 
     /* advance the cursor and update cursor address and coordinates */
     if (next_cell()) {
         UBYTE * cell;
 
-        int y = linea_vars.v_cur_cy;
+        int y = bios_console.row;
 
         /* perform cell carriage return. */
-        cell = v_bas_ad + cell_wr * y;
-        linea_vars.v_cur_cx = 0;        /* set X to first cell in line */
+        cell = cdis_console_target() + cell_wr * y;
+        bios_console.column = 0;        /* set X to first cell in line */
 
         /* perform cell line feed. */
-        if ( y < linea_vars.v_cel_my ) {
+        if ( y < bios_console.last_row ) {
             cell += cell_wr;            /* move down one cell */
-            linea_vars.v_cur_cy = y + 1;/* update cursor's y coordinate */
+            bios_console.row = y + 1;/* update cursor's y coordinate */
         }
         else {
             scroll_up(0);               /* scroll from top of screen */
         }
-        linea_vars.v_cur_ad = cell;     /* update cursor address */
+        bios_console.cursor = cell;     /* update cursor address */
     }
 
     /* if visible */
     if ( visible ) {
-        neg_cell(linea_vars.v_cur_ad);  /* display cursor. */
-        linea_vars.v_stat_0 |= M_CSTATE;           /* set state flag (cursor on). */
-        linea_vars.v_stat_0 |= M_CVIS;             /* end of critical section. */
+        neg_cell(bios_console.cursor);  /* display cursor. */
+        bios_console.status |= M_CSTATE;           /* set state flag (cursor on). */
+        bios_console.status |= M_CVIS;             /* end of critical section. */
 
         /* do not flash the cursor when it moves */
-        if (linea_vars.v_stat_0 & M_CFLASH) {
-            linea_vars.v_cur_tim = linea_vars.v_period;       /* reset the timer. */
+        if (bios_console.status & M_CFLASH) {
+            bios_console.blink_timer = bios_console.blink_period;       /* reset the timer. */
         }
     }
 }
@@ -252,12 +248,12 @@ static void blank_out16(int topx, int topy, int botx, int boty)
     width = (botx - topx + 1) * 8;          /* in words */
 
     /* calculate the offset from the end of row to next row start */
-    offs = linea_vars.v_lin_wr/sizeof(WORD) - width;   /* in words */
+    offs = bios_console.mode.pitch/sizeof(WORD) - width;   /* in words */
 
-    rows = (boty - topy + 1) * linea_vars.v_cel_ht;    /* in pixels */
+    rows = (boty - topy + 1) * bios_console.cell_height;    /* in pixels */
 
     /* set standard background colour */
-    bgcol = falcon_default_palette[linea_vars.v_col_bg & 0xf];
+    bgcol = falcon_default_palette[bios_console.background & 0xf];
 
 
     addr = (UWORD *)cell_addr(topx, topy);  /* running pointer to screen */
@@ -271,8 +267,7 @@ static void blank_out16(int topx, int topy, int botx, int boty)
 #endif
 
 
-void
-blank_out (int topx, int topy, int botx, int boty)
+static void clear_cells(int topx, int topy, int botx, int boty)
 {
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR32
     if (TRUECOLOR32_MODE) {
@@ -289,7 +284,7 @@ blank_out (int topx, int topy, int botx, int boty)
 #if defined(MACHINE_RPI)
     raspi_blank_out(topx, topy, botx, boty);
 #else
-    UWORD color = linea_vars.v_col_bg;             /* bg color value */
+    UWORD color = bios_console.background;             /* bg color value */
     int pair, pairs, row, rows, offs;
     UBYTE * addr = cell_addr(topx, topy);   /* running pointer to screen */
 
@@ -297,18 +292,18 @@ blank_out (int topx, int topy, int botx, int boty)
     pairs = (botx - topx) / 2 + 1;      /* pairs of characters */
 
     /* calculate the BYTE offset from the end of one row to next start */
-    offs = linea_vars.v_lin_wr - muls(pairs * 2, linea_vars.v_planes);
+    offs = bios_console.mode.pitch - muls(pairs * 2, bios_console.mode.bits_per_pixel);
 
     /* # of lines in region - 1 */
-    rows = (boty - topy + 1) * linea_vars.v_cel_ht;
+    rows = (boty - topy + 1) * bios_console.cell_height;
 
-    if (linea_vars.v_planes > 1) {
+    if (bios_console.mode.bits_per_pixel > 1) {
         /* Color modes are optimized for handling 2 planes at once */
         ULONG pair_planes[4];        /* bits on screen for 8 planes max */
         UWORD i;
 
         /* Precalculate the pairs of plane data */
-        for (i = 0; i < linea_vars.v_planes / 2; i++) {
+        for (i = 0; i < bios_console.mode.bits_per_pixel / 2; i++) {
             /* set the high WORD of our LONG for the current plane */
             if ( color & 0x1 )
                 pair_planes[i] = 0xffff0000;
@@ -326,7 +321,7 @@ blank_out (int topx, int topy, int botx, int boty)
         for (row = rows; row--;) {
             /* loop through all cell pairs */
             for (pair = pairs; pair--;) {
-                for (i = 0; i < linea_vars.v_planes / 2; i++) {
+                for (i = 0; i < bios_console.mode.bits_per_pixel / 2; i++) {
                     *(ULONG*)addr = pair_planes[i];
                     addr += sizeof(ULONG);
                 }
@@ -372,6 +367,12 @@ blank_out (int topx, int topy, int botx, int boty)
  * returns pointer to first byte of cell
  */
 
+void blank_out(int topx, int topy, int botx, int boty)
+{
+    clear_cells(topx, topy, botx, boty);
+    cdis_console_written();
+}
+
 static UBYTE *cell_addr(UWORD x, UWORD y)
 {
 #ifdef MACHINE_RPI
@@ -380,20 +381,20 @@ static UBYTE *cell_addr(UWORD x, UWORD y)
     ULONG disx, disy;
 
     /* check bounds against screen limits */
-    if (x > linea_vars.v_cel_mx)
-        x = linea_vars.v_cel_mx;           /* clipped x */
+    if (x > bios_console.last_column)
+        x = bios_console.last_column;           /* clipped x */
 
-    if (y > linea_vars.v_cel_my)
-        y = linea_vars.v_cel_my;           /* clipped y */
+    if (y > bios_console.last_row)
+        y = bios_console.last_row;           /* clipped y */
 
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR32
     if (TRUECOLOR32_MODE)
-        disx = 8UL * (linea_vars.v_planes / 8) * x;
+        disx = 8UL * (bios_console.mode.bits_per_pixel / 8) * x;
     else
 #endif
 #if CONF_WITH_VIDEL
     if (TRUECOLOR16_MODE) {       /* chunky pixels */
-        disx = linea_vars.v_planes * x;
+        disx = bios_console.mode.bits_per_pixel * x;
     }
     else
 #endif
@@ -404,20 +405,20 @@ static UBYTE *cell_addr(UWORD x, UWORD y)
          *
          * X displacement = even(X) * v_planes + Xmod2
          */
-        disx = muls(linea_vars.v_planes, x & ~1);
+        disx = muls(bios_console.mode.bits_per_pixel, x & ~1);
         if (IS_ODD(x)) {        /* Xmod2 = 0 ? */
             disx++;             /* Xmod2 = 1 */
         }
     }
 
     /* Y displacement = Y // cell conversion factor */
-    disy = cell_wrap() * y;
+    disy = bios_console.cell_stride * y;
 
     /*
      * cell address = screen base address + Y displacement
      * + X displacement + offset from screen-begin (fix)
      */
-    return v_bas_ad + disy + disx + linea_vars.v_cur_of;
+    return cdis_console_target() + disy + disx;
 #endif
 }
 
@@ -434,23 +435,24 @@ static void cell_xfer16(UBYTE *src, UBYTE *dst)
     UWORD *p;
     UWORD fg, fgcol;
     UWORD bg, bgcol;
-    WORD fnt_wr, line_wr, i, mask;
+    WORD fnt_wr, i, mask;
+    ULONG line_wr;
 
-    fnt_wr = linea_vars.v_fnt_wr;
-    line_wr = linea_vars.v_lin_wr;
+    fnt_wr = bios_console.font_stride;
+    line_wr = bios_console.mode.pitch;
 
-    if (linea_vars.v_stat_0 & M_REVID) {   /* handle reversed foreground and background colours */
-        fg = linea_vars.v_col_bg;
-        bg = linea_vars.v_col_fg;
+    if (bios_console.status & M_REVID) {   /* handle reversed foreground and background colours */
+        fg = bios_console.background;
+        bg = bios_console.foreground;
     } else {
-        fg = linea_vars.v_col_fg;
-        bg = linea_vars.v_col_bg;
+        fg = bios_console.foreground;
+        bg = bios_console.background;
     }
 
     fgcol = falcon_default_palette[fg & 0xf];
     bgcol = falcon_default_palette[bg & 0xf];
 
-    for (i = linea_vars.v_cel_ht; i--; ) {
+    for (i = bios_console.cell_height; i--; ) {
         for (mask = 0x80, p = (UWORD *)dst; mask; mask >>= 1) {
             *p++ = (*src & mask) ? fgcol : bgcol;
         }
@@ -504,24 +506,24 @@ static void cell_xfer(UBYTE *src, UBYTE *dst)
     }
 #endif
 
-    fnt_wr = linea_vars.v_fnt_wr;
-    line_wr = linea_vars.v_lin_wr;
+    fnt_wr = bios_console.font_stride;
+    line_wr = bios_console.mode.pitch;
 
     /* check for reversed foreground and background colors */
-    if ( linea_vars.v_stat_0 & M_REVID ) {
-        fg = linea_vars.v_col_bg;
-        bg = linea_vars.v_col_fg;
+    if ( bios_console.status & M_REVID ) {
+        fg = bios_console.background;
+        bg = bios_console.foreground;
 
     }
     else {
-        fg = linea_vars.v_col_fg;
-        bg = linea_vars.v_col_bg;
+        fg = bios_console.foreground;
+        bg = bios_console.background;
     }
 
     src_sav = src;
     dst_sav = dst;
 
-    for (plane = linea_vars.v_planes; plane--; ) {
+    for (plane = bios_console.mode.bits_per_pixel; plane--; ) {
         int i;
 
         src = src_sav;                  /* reload src */
@@ -530,14 +532,14 @@ static void cell_xfer(UBYTE *src, UBYTE *dst)
         if (bg & 0x0001) {
             if (fg & 0x0001) {
                 /* back:1  fore:1  =>  all ones */
-                for (i = linea_vars.v_cel_ht; i--; ) {
+                for (i = bios_console.cell_height; i--; ) {
                     *dst = 0xff;                /* inject a block */
                     dst += line_wr;
                 }
             }
             else {
                 /* back:1  fore:0  =>  invert block */
-                for (i = linea_vars.v_cel_ht; i--; ) {
+                for (i = bios_console.cell_height; i--; ) {
                     /* inject the inverted source block */
                     *dst = ~*src;
                     dst += line_wr;
@@ -548,7 +550,7 @@ static void cell_xfer(UBYTE *src, UBYTE *dst)
         else {
             if (fg & 0x0001) {
                 /* back:0  fore:1  =>  direct substitution */
-                for (i = linea_vars.v_cel_ht; i--; ) {
+                for (i = bios_console.cell_height; i--; ) {
                     *dst = *src;
                     dst += line_wr;
                     src += fnt_wr;
@@ -556,7 +558,7 @@ static void cell_xfer(UBYTE *src, UBYTE *dst)
             }
             else {
                 /* back:0  fore:0  =>  all zeros */
-                for (i = linea_vars.v_cel_ht; i--; ) {
+                for (i = bios_console.cell_height; i--; ) {
                     *dst = 0x00;                /* inject a block */
                     dst += line_wr;
                 }
@@ -592,10 +594,10 @@ static void neg_cell(UBYTE *cell)
     raspi_neg_cell(cell);
 #else
     int plane, len;
-    int cell_len = linea_vars.v_cel_ht;
-    int lin_wr = linea_vars.v_lin_wr;
+    int cell_len = bios_console.cell_height;
+    int lin_wr = bios_console.mode.pitch;
 
-    linea_vars.v_stat_0 |= M_CRIT;                 /* start of critical section. */
+    bios_console.status |= M_CRIT;                 /* start of critical section. */
 
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR32
     if (TRUECOLOR32_MODE) {
@@ -623,7 +625,7 @@ static void neg_cell(UBYTE *cell)
     else
 #endif
     {
-        for (plane = linea_vars.v_planes; plane--; ) {
+        for (plane = bios_console.mode.bits_per_pixel; plane--; ) {
             UBYTE * addr = cell;        /* top of current dest plane */
 
             /* reset cell length counter */
@@ -635,8 +637,9 @@ static void neg_cell(UBYTE *cell)
         }
     }
 
-    linea_vars.v_stat_0 &= ~M_CRIT;                /* end of critical section. */
+    bios_console.status &= ~M_CRIT;                /* end of critical section. */
 #endif
+    cdis_console_written();
 }
 
 
@@ -654,8 +657,8 @@ static void neg_cell(UBYTE *cell)
 static BOOL next_cell(void)
 {
     /* check bounds against screen limits */
-    if ( linea_vars.v_cur_cx == linea_vars.v_cel_mx ) {               /* increment cell ptr */
-        if ( !( linea_vars.v_stat_0 & M_CEOL ) ) {
+    if ( bios_console.column == bios_console.last_column ) {               /* increment cell ptr */
+        if ( !( bios_console.status & M_CEOL ) ) {
             /* overwrite in effect */
             return 0;                   /* no wrap condition exists */
                                         /* don't change cell parameters */
@@ -666,32 +669,32 @@ static BOOL next_cell(void)
         return 1;                       /* indicate that CR LF is required */
     }
 
-    linea_vars.v_cur_cx += 1;           /* next cell to right */
+    bios_console.column += 1;           /* next cell to right */
 
 #ifdef MACHINE_RPI
-    linea_vars.v_cur_ad = raspi_cell_addr(linea_vars.v_cur_cx, linea_vars.v_cur_cy);
+    bios_console.cursor = raspi_cell_addr(bios_console.column, bios_console.row);
 #else
 #if CONF_WITH_VDI_BACKEND_TRUECOLOR32
     if (TRUECOLOR32_MODE) {
-        linea_vars.v_cur_ad += 8 * (linea_vars.v_planes / 8);
+        bios_console.cursor += 8 * (bios_console.mode.bits_per_pixel / 8);
         return 0;
     }
 #endif
 #if CONF_WITH_VIDEL
     if (TRUECOLOR16_MODE) {               /* chunky pixels */
-        linea_vars.v_cur_ad += 16;
+        bios_console.cursor += 16;
         return 0;
     }
 #endif
     /* if X is even, move to next word in the plane */
-    if ( IS_ODD(linea_vars.v_cur_cx) ) {
+    if ( IS_ODD(bios_console.column) ) {
         /* x is odd */
-        linea_vars.v_cur_ad += 1;       /* a1 -> new cell */
+        bios_console.cursor += 1;       /* a1 -> new cell */
         return 0;                       /* indicate no wrap needed */
     }
 
     /* new cell (1st plane), added offset to next word in plane */
-    linea_vars.v_cur_ad += (linea_vars.v_planes << 1) - 1;
+    bios_console.cursor += (bios_console.mode.bits_per_pixel << 1) - 1;
 #endif
     return 0;                           /* indicate no wrap needed */
 }
@@ -737,53 +740,53 @@ void move_cursor(int x, int y)
     /* clamp x,y to valid ranges */
     if (x < 0)
         x = 0;
-    else if (x > linea_vars.v_cel_mx)
-        x = linea_vars.v_cel_mx;
+    else if (x > bios_console.last_column)
+        x = bios_console.last_column;
 
     if (y < 0)
         y = 0;
-    else if (y > linea_vars.v_cel_my)
-        y = linea_vars.v_cel_my;
+    else if (y > bios_console.last_row)
+        y = bios_console.last_row;
 
-    linea_vars.v_cur_cx = x;
-    linea_vars.v_cur_cy = y;
+    bios_console.column = x;
+    bios_console.row = y;
 
     /* is cursor visible? */
-    if ( !(linea_vars.v_stat_0 & M_CVIS) ) {
+    if ( !(bios_console.status & M_CVIS) ) {
         /* not visible */
-        linea_vars.v_cur_ad = cell_addr(x, y);             /* just set new coordinates */
+        bios_console.cursor = cell_addr(x, y);             /* just set new coordinates */
         return;                                 /* and quit */
     }
 
     /* is cursor flashing? */
-    if ( linea_vars.v_stat_0 & M_CFLASH ) {
-        linea_vars.v_stat_0 &= ~M_CVIS;                    /* yes, make invisible...semaphore. */
+    if ( bios_console.status & M_CFLASH ) {
+        bios_console.status &= ~M_CVIS;                    /* yes, make invisible...semaphore. */
 
         /* is cursor presently displayed ? */
-        if ( !(linea_vars.v_stat_0 & M_CSTATE )) {
+        if ( !(bios_console.status & M_CSTATE )) {
             /* not displayed */
-            linea_vars.v_cur_ad = cell_addr(x, y);         /* just set new coordinates */
+            bios_console.cursor = cell_addr(x, y);         /* just set new coordinates */
 
             /* show the cursor when it moves */
-            neg_cell(linea_vars.v_cur_ad);                 /* complement cursor. */
-            linea_vars.v_stat_0 |= M_CSTATE;
-            linea_vars.v_cur_tim = linea_vars.v_period;    /* reset the timer. */
+            neg_cell(bios_console.cursor);                 /* complement cursor. */
+            bios_console.status |= M_CSTATE;
+            bios_console.blink_timer = bios_console.blink_period;    /* reset the timer. */
 
-            linea_vars.v_stat_0 |= M_CVIS;                 /* end of critical section. */
+            bios_console.status |= M_CVIS;                 /* end of critical section. */
             return;
         }
     }
 
     /* move the cursor after all special checks failed */
-    neg_cell(linea_vars.v_cur_ad);              /* erase present cursor */
+    neg_cell(bios_console.cursor);              /* erase present cursor */
 
-    linea_vars.v_cur_ad = cell_addr(x, y);      /* fetch x and y coords. */
-    neg_cell(linea_vars.v_cur_ad);              /* complement cursor. */
+    bios_console.cursor = cell_addr(x, y);      /* fetch x and y coords. */
+    neg_cell(bios_console.cursor);              /* complement cursor. */
 
     /* do not flash the cursor when it moves */
-    linea_vars.v_cur_tim = linea_vars.v_period;                       /* reset the timer. */
+    bios_console.blink_timer = bios_console.blink_period;                       /* reset the timer. */
 
-    linea_vars.v_stat_0 |= M_CVIS;                         /* end of critical section. */
+    bios_console.status |= M_CVIS;                         /* end of critical section. */
 }
 
 
@@ -809,23 +812,23 @@ void move_cursor(int x, int y)
 void scroll_up(UWORD top_line)
 {
     ULONG count;
-    ULONG cell_wr = cell_wrap();
+    ULONG cell_wr = bios_console.cell_stride;
     UBYTE * src, * dst;
 
     /* screen base addr + cell y nbr * cell wrap */
-    dst = v_bas_ad + top_line * cell_wr;
+    dst = cdis_console_target() + top_line * cell_wr;
 
     /* form source address from cell wrap + base address */
     src = dst + cell_wr;
 
     /* form # of bytes to move */
-    count = cell_wr * (UWORD)(linea_vars.v_cel_my - top_line);
+    count = cell_wr * (UWORD)(bios_console.last_row - top_line);
 
     /* move BYTEs of memory*/
     memmove(dst, src, count);
 
     /* exit thru blank out, bottom line cell address y to top/left cell */
-    blank_out(0, linea_vars.v_cel_my , linea_vars.v_cel_mx, linea_vars.v_cel_my );
+    blank_out(0, bios_console.last_row , bios_console.last_column, bios_console.last_row );
 }
 
 
@@ -837,21 +840,21 @@ void scroll_up(UWORD top_line)
 void scroll_down(UWORD start_line)
 {
     ULONG count;
-    ULONG cell_wr = cell_wrap();
+    ULONG cell_wr = bios_console.cell_stride;
     UBYTE * src, * dst;
 
     /* screen base addr + offset of start line */
-    src = v_bas_ad + start_line * cell_wr;
+    src = cdis_console_target() + start_line * cell_wr;
 
     /* form destination from source + cell wrap */
     dst = src + cell_wr;
 
     /* form # of bytes to move */
-    count = cell_wr * (UWORD)(linea_vars.v_cel_my - start_line);
+    count = cell_wr * (UWORD)(bios_console.last_row - start_line);
 
     /* move BYTEs of memory*/
     memmove(dst, src, count);
 
     /* exit thru blank out */
-    blank_out(0, start_line , linea_vars.v_cel_mx, start_line );
+    blank_out(0, start_line , bios_console.last_column, start_line );
 }

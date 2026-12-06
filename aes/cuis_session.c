@@ -9,6 +9,7 @@
 #include "screen_mode.h"
 #if CONF_WITH_CDIS_SURFACES
 #include "../bdos/cdis_compose.h"
+#include "cdis_console.h"
 #include "../bios/screen.h"
 #endif
 #include "gemerror.h"
@@ -463,7 +464,7 @@ void cuis_compose_tick(void)
     ULONG count = 0, tick;
     BOOL sample;
     UQUAD flags = cuis_input_lock();
-    if (console_owner || console_process.file.owned || display_owner ||
+    if (!cdis_console_ready() || console_owner || console_process.file.owned || display_owner ||
         !background_front || !(root = background_front->background) || !root->image)
         goto done;
     tick = cuis_input_ticks();
@@ -513,6 +514,7 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
     if (fd > UINT32_MAX) return EINVAL;
     if (handle == CUIS_REGION_BACKGROUND) {
         if (!client->background_registered) return EACCDN;
+        if (fd != CUIS_SURFACE_DETACH && !cdis_console_ready()) return ENSMEM;
         if (!client->background) {
             client->background = kalloc(sizeof(*window));
             if (!client->background) return ENSMEM;
@@ -530,6 +532,8 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
     flags = cuis_input_lock();
     old = window->image;
     window->image = image;
+    if (handle == CUIS_REGION_BACKGROUND && image && !console_owner)
+        cdis_console_visible(FALSE);
     scene_changed = TRUE;
     cuis_input_unlock(flags);
     cdis_image_release(old);
@@ -537,20 +541,30 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd)
 }
 #endif
 
-static void damage_windows(void)
+static void repaint_windows(BOOL exposed_console)
 {
     CUIS_WINDOW *window;
+    BOOL retained = FALSE;
     UQUAD flags = cuis_input_lock();
 #if CONF_WITH_CDIS_SURFACES
     scene_changed = TRUE;
+    retained = exposed_console && background_front && background_front->background &&
+               background_front->background->image;
+#else
+    (void)exposed_console;
 #endif
-    if (background_front) background_front->background_dirty = TRUE;
+    if (background_front && !retained) background_front->background_dirty = TRUE;
     for (window = window_front; window; window = window->znext) {
+#if CONF_WITH_CDIS_SURFACES
+        if (retained && window->image) continue;
+#endif
         window->redraw = TRUE;
         if (window->managed_activation) raise_notice(window,CUIS_NOTICE_REDRAW);
     }
     cuis_input_unlock(flags);
 }
+
+static void damage_windows(void) { repaint_windows(FALSE); }
 
 /* Invalidate queued border gestures whenever their target changes. */
 static void cancel_controls(CUIS_WINDOW *window)
@@ -1847,7 +1861,7 @@ void cuis_process_exit(PD *owner)
         vt52_console_mode(FALSE);
         pointer_suppressed = pointer_buttons != 0;
         if (surface_owner) surface_owner->surface_events |= CUIS_SURFACE_DIRTY;
-        damage_windows(); cuis_pointer_sync();
+        repaint_windows(TRUE); cuis_pointer_sync();
         cuis_input_unlock(flags);
     }
     while ((client=*find_any_owner(owner))!=NULL) session_exit_client(client);

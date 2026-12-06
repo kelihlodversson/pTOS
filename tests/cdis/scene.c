@@ -2,6 +2,7 @@
 #include "../cuis/native_probe.h"
 #include "cdisbind.h"
 #include "pexecve.h"
+#include "cuis_process_receipt.h"
 #include "../include/mmapcall.h"
 
 static volatile uint32_t *surface(ULONG window, ULONG width, ULONG height, ULONG color)
@@ -23,11 +24,37 @@ static volatile uint32_t *surface(ULONG window, ULONG width, ULONG height, ULONG
     return pixels;
 }
 
-int main(void)
+static int launch_console(LONG session, const char *action)
+{
+    const char *args[] = { "C:\\EMUDESK.PRG", action, 0 };
+    PEXECVE_LAUNCH launch = {0};
+    LONG fd, pid, status;
+    fd = probe_call6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_RESERVE_FD,
+                     CUIS_RECEIPT_CONSOLE, 0, 0, 0);
+    if (fd < 0) return 0;
+    launch.path = (uintptr_t)args[0];
+    launch.argv = (uintptr_t)args;
+    launch.envp = (uintptr_t)(args + 2);
+    launch.process_fd = fd;
+    pid = probe_gemdos(GEMDOS_PEXECVE, PEXECVE_START_ATTRS, (uintptr_t)&launch, sizeof(launch), 0);
+    probe_call6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_FINISH_LAUNCH, fd, 0, 0, 0);
+    if (pid <= 0) return 0;
+    status = probe_gemdos(0x13a, pid, 0, 0, 0); /* Pwaitpid */
+    return status >= 0 && ((status & 0xffff) != 0) == (*action == 'f');
+}
+
+int main(int argc, char **argv)
 {
     const char *args[] = { "C:\\MODTEST.TOS", 0 };
     LONG session, rear, front;
     volatile uint32_t *pixels;
+    if (argc == 2) {
+        const char *fill = argv[1][0] == 'f' ? "\033f\033c\002\033E" : "\033f\033c\001\033E";
+        probe_gemdos(9, (uintptr_t)fill, 0, 0, 0);
+        probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 2200);
+        if (argv[1][0] == 'f') __builtin_trap();
+        return 0;
+    }
     if (probe_gemdos(GEMDOS_PEXECVE, 0, (uintptr_t)args[0], (uintptr_t)args, (uintptr_t)(args + 1))) goto fail;
     session = probe_session_open();
     if (session < 0 || probe_display_lock(session, 1, 0) < 0 ||
@@ -41,6 +68,9 @@ int main(void)
         probe_display_lock(session, 0, 0) < 0) goto fail;
     probe_gemdos(9, (uintptr_t)"CDIS mapped scene ready\r\n", 0, 0, 0);
     probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 3000);
+    if (!launch_console(session, "normal")) goto fail;
+    probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1500);
+    if (!launch_console(session, "fault")) goto fail;
     pixels[5 * 51 + 5] = 0x00e01090;
     /* A pure pixel write must eventually be visible while the app computes. */
     for (;;) __asm__ volatile ("pause" ::: "memory");

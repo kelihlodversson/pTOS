@@ -31,7 +31,7 @@
 #include "gemerror.h"
 #include "tosvars.h"
 #include "cookie.h"
-#include "lineavars.h"
+#include "console_state.h"
 #include "ahdi.h"
 #include "biosdefs.h"
 #include "fs.h"            /* OPNFILES */
@@ -489,14 +489,6 @@ static LONG ssystem_osversion(void)
 /*
  * ssystem_console_dim - S_CONSOLE_DIM (pTOS extension, see ssystem.h)
  *
- * v_cel_mx/v_cel_my (bios/lineavars.h) hold the screen's last valid
- * column/row index, i.e. one less than the actual width/height -- add 1
- * to report the usable count a caller like getwh() actually wants.
- * v_cel_ht is already the cell height itself (in pixels), not an index,
- * so it's copied as is. There's no v_cel_wd to match it: cell width is
- * a fixed 8 pixels everywhere pTOS runs (see v_cel_ht's own comment in
- * bios/lineavars.h), not a stored variable.
- *
  * arg1 is the caller's struct console_dim*, arg2 its sizeof() -- only
  * min(arg2, sizeof(our struct)) bytes are copied, so a caller's struct
  * that's smaller (built against an older pTOS) or larger (built against
@@ -520,10 +512,10 @@ static LONG ssystem_console_dim(long arg1, LONG arg2)
     if (!arg1 || arg2 <= 0)
         return EINVFN;
 
-    dim.width = linea_vars.v_cel_mx + 1;
-    dim.height = linea_vars.v_cel_my + 1;
+    dim.width = bios_console.last_column + 1;
+    dim.height = bios_console.last_row + 1;
     dim.cell_width = 8;
-    dim.cell_height = linea_vars.v_cel_ht;
+    dim.cell_height = bios_console.cell_height;
 
     n = arg2 < (LONG)sizeof(dim) ? arg2 : (LONG)sizeof(dim);
     svar_copy((void *)arg1, &dim, n);
