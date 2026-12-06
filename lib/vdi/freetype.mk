@@ -7,6 +7,7 @@ LIBFT_SOURCES = $(addprefix lib/freetype/src/, \
 LIBFT_INCLUDES = -Ilib/freetype/include -Ilib/vdi/freetype \
     -D'FT_CONFIG_OPTIONS_H=<ptos_ftoption.h>' -D'FT_CONFIG_MODULES_H=<ptos_ftmodule.h>'
 LIBFT_HEADERS = lib/vdi/freetype/ptos_ftoption.h lib/vdi/freetype/ptos_ftmodule.h \
+    lib/vdi/freetype/ptos_ftstdlib.h \
     $(wildcard lib/freetype/include/freetype/*.h lib/freetype/include/freetype/*/*.h)
 
 obj/libvdi/libft2.so: LIBFT_LIBC = $(PTLIBC_SHARED_DIR)/libc.so
@@ -21,7 +22,8 @@ obj/libvdi/libft2.so obj/libvdi/libft2f.so: $(LIBFT_SOURCES) $(LIBFT_HEADERS) li
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(filter-out -std=gnu90 -Werror,$(LDSO_CFLAGS)) \
 	  $(if $(ARCH_ARM),-fno-tree-slp-vectorize) $(LIBFT_ABI) -std=gnu99 \
-	  -DFT2_BUILD_LIBRARY $(LIBFT_INCLUDES) -Ilib/pt-libc/include -nostdlib -shared \
+	  -DFT2_BUILD_LIBRARY $(LIBFT_INCLUDES) -D'FT_CONFIG_STANDARD_LIBRARY_H=<ptos_ftstdlib.h>' \
+	  -Ilib/pt-libc/include -nostdlib -shared \
 	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,$(@F),--version-script,lib/vdi/freetype.map \
 	  -o $@ $(LIBFT_SOURCES) $(LIBFT_LIBC) -Wl,-rpath-link,$(dir $(LIBFT_LIBC)):$(PTLIBC_CMPT_DIR)/mfastcall:$(PTLIBC_CMPT_DIR) -lgcc
 

@@ -13,7 +13,7 @@ from #1126. It still builds and uses the legacy kernel renderer.
 | LINE, CLIP, COLOR | x32 client and libaes object draw | Use native VDI dispatch. Solid one-pixel lines, clipping and pen selection work for packed bitmap workstations. |
 | DRAW | x32 client, libaes object draw and layout | libaes layout, style queries and mapped desktop painting use libvdi. The legacy scanout painter still translates its bounded requests. |
 | PIXEL | x32 client and native VDI contract tests | Read through the current authorized target. Implement VDI readback conventions in userspace. |
-| VECTOR | x32 client and user callback tests | Preserve user callback semantics over generic input and timer delivery. |
+| VECTOR | x32 client and user callback tests | Timer exchange uses the generic x32 user callback ABI. Button, motion, cursor and wheel exchange still need to migrate. |
 | SCREEN_COPY | Legacy file selector and other old scanout callers | The composited file selector scrolls using a target-scoped VDI raster copy. Other scanout clients still use the old service. |
 | SCREEN_BUFFER | Legacy menu, popup, file selector and alert fallbacks | Native menus, popups, file selectors and alerts use mapped scene layers over retained surfaces. Mixed scenes fall back when a scanout-only window would prevent restoration. |
 
@@ -129,6 +129,12 @@ USERDEF callbacks. Move preserves backing pixels. Resize and close revoke
 affected redraw scopes before the old backing is released. The native
 CDIS scene test exercises overlapping AES windows on a single virtual
 workstation, including nested redraws, callbacks, move, resize and close.
+Redraw ownership is scoped to the current native thread. CUIS releases a
+retired thread's admission and overlays, and libaes clears abandoned
+userspace mappings when a live thread next acquires the redraw lease.
+A standalone mapped window can present before any desktop registers a
+background. CDIS uses the retained console backing for exposed strips
+and restores ordinary console scanout when the last window closes.
 Clients still linked to the old VDI client continue to use legacy scanout
 while their drawing paths are migrated.
 
@@ -173,6 +179,9 @@ loader's 8.3 dependency rule. Builds with libvdi stage `LIBFT2.SO` in
 `GEMSYS/LIB/<arch>` alongside `LIBVDI.SO`. The m68k build also stages
 `LIBFT2F.SO` alongside `LIBVDIF.SO`. In a configured build, the standalone
 FreeType targets are `obj/libvdi/libft2.so` and `obj/libvdi/libft2f.so`.
+FreeType opens its cached font streams with close-on-exec and close-on-fork
+at descriptor publication. A desktop's private stream therefore stays
+out of the applications it launches.
 
 The x32 scene regression paints its background and two overlapping
 same-process windows through ordinary `vdi()` dispatch. It checks the
@@ -199,7 +208,8 @@ regression exercises bitmap and mapped CDIS targets.
 | Native bitmap text | 12 height, 13 rotation, 21 face, 39 alignment, 106 bold/light/underline subset, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
 | Rendering pending | 103 contour fill and remaining effects in 106 |
-| Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 118 timer vector, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
+| x32 user timer vector | 118 through the typed user callback service |
+| Userspace input and callbacks pending | 28 locator, 30/31 choice and string, 33/115 input modes, 111 cursor form, 122–124 show/hide and mouse, 125–128 button/motion/cursor vectors and key state, 134 wheel vector |
 | Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush and capacity |
 | Font migration pending | 229–232 font metadata and width, 234/235/237 kerning, 239–241 glyph data/extent/text, 243 outline, 245–247 errors, fixed-point sizing and advance, 249–250 cache files, 252–254 size, skew and table handling, and remaining effects |
 | Escape audit pending | 5/1–19 terminal, cursor, screen and device escapes. Route terminal work to the independent console where applicable. Defer printer-only operations outside truecolor screen cutover. |
