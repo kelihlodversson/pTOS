@@ -59,7 +59,7 @@ long Dxreaddir(short size, long handle, void *buffer, void *attributes, long *re
     attr->attr = 0;
     if (files >= 12) {
         __builtin_snprintf(name,size,"FILE%04d.TXT",item);
-    } else if (strstr(searched,"BETA")) strcpy(name,"INSIDE.TXT");
+    } else if (!strncmp(searched,"C:\\BETA",7)) strcpy(name,"INSIDE.TXT");
     else {
         static const char *names[] = { "ZETA.TXT","BETA","ALPHA.TXT","OTHER.DAT" };
         strcpy(name,names[item]);
@@ -78,7 +78,7 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
     if (function == GEMDOS_DOPENDIR && b == 1 && !dir_live) {
         searches++; strcpy(searched,(char *)(uintptr_t)a); item = 0;
         if (first_error) return (QUAD)first_error;
-        if (mode == 3 || mode == 4) files = strstr(searched,"BETA") ? 1 : 4;
+        if (mode == 3 || mode == 4) files = !strncmp(searched,"C:\\BETA",7) ? 1 : 4;
         dir_live = 1;
         return 0x12345;
     }

@@ -46,6 +46,7 @@ BOOL aes_desktop_detach_surface(AESGLOBAL *global)
     if (!retained->surface) return TRUE;
     if (cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,CUIS_SURFACE_DETACH,0,0,0,0) != E_OK)
         return FALSE;
+    vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,retained->surface);
     aes_vdi_surface_unmap(retained->surface);
     retained->surface = NULL;
     return TRUE;
@@ -84,7 +85,10 @@ static LONG paint_desktop_surface(OBJECT *tree, WORD root, AESGLOBAL *global)
     if (target && aes_objc_draw_surface(tree,root,&full,global,target)) {
         if (fd < 0) return E_OK;
         if (cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,fd,0,0,0,0) == E_OK) {
-            if (retained->surface) aes_vdi_surface_unmap(retained->surface);
+            if (retained->surface) {
+                vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,retained->surface);
+                aes_vdi_surface_unmap(retained->surface);
+            }
             retained->surface = target;
             retained->surface_width = full.g_w;
             retained->surface_height = full.g_h;

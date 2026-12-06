@@ -14,6 +14,14 @@
 DESK_PRG = emudesk.prg
 DESK_OBJDIR = obj/desk
 DESK_OBJ = $(addprefix $(DESK_OBJDIR)/,$(desk-prog-y))
+ifeq ($(CONF_WITH_CDIS_SURFACES),y)
+DESK_OBJ += $(DESK_OBJDIR)/desk_vdi.o
+DESK_VDI_DEP = obj/libvdi/libvdi.so
+DESK_VDI_LINK = -Lobj/libvdi -lvdi
+$(DESK_OBJDIR)/desk_vdi.o: DESK_CFLAGS += -Ilib/gemlib -Ilib/vdi/include
+else
+DESK_VDI_DEP = obj/x32/libptos-vdi.a
+endif
 
 # Keep the desktop's private AES wrappers local to the executable.
 DESK_CFLAGS = $(X32_CLI_CFLAGS) $(LDSO_APP_CFLAGS) -DX32_USERLAND -Idesk/x32 -Iinclude -Iobj -Idesk -Iaes -Iaes/shared -Iutil -Iinclude/arch/x86_64 -ffunction-sections -fdata-sections -fvisibility=hidden
@@ -41,7 +49,7 @@ $(DESK_OBJDIR)/%.o: %.c $(AUTOCONF_H) | $(DESK_OBJDIR)
 $(DESK_OBJDIR)/version.o: obj/version.c | $(DESK_OBJDIR)
 	$(X32_CC) $(DESK_CFILE_FLAGS) $(DEPFLAGS) -c $< -o $@
 
-$(DESK_PRG): $(PTLIBC_CRT) obj/libaes/string_helpers.o $(DESK_OBJ) obj/x32/libptos-vdi.a $(PTLIBC_SHARED_DIR)/libc.so obj/libaes/libaes.so $(LIBAES_BINDINGS)
-	$(X32_CC) $(LDSO_APP_LDFLAGS) -Wl,--gc-sections -o $@ $(filter %.o %.a,$^) -Lobj/libaes -laes $(PTLIBC_LINK)
+$(DESK_PRG): $(PTLIBC_CRT) obj/libaes/string_helpers.o $(DESK_OBJ) $(DESK_VDI_DEP) $(PTLIBC_SHARED_DIR)/libc.so obj/libaes/libaes.so $(LIBAES_BINDINGS)
+	$(X32_CC) $(LDSO_APP_LDFLAGS) -Wl,--gc-sections -o $@ $(filter %.o %.a,$^) -Lobj/libaes -laes $(DESK_VDI_LINK) $(PTLIBC_LINK)
 
 -include $(DESK_OBJ:.o=.d)

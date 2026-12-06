@@ -61,6 +61,9 @@ case $config in
         readelf -l emudesk.prg | grep '/GEMSYS/LIB/X32/LD.SO'
         readelf -d emudesk.prg | grep '\[libc\.so\]'
         readelf -d emudesk.prg | grep 'libaes.so'
+        if grep -q '^CONF_WITH_CDIS_SURFACES=y$' .config; then
+            readelf -d emudesk.prg | grep '\[libvdi\.so\]'
+        fi
         nm emutos.efi > obj/desktop-kernel.symbols
         grep -q ' T cuis_service$' obj/desktop-kernel.symbols
         if grep -Eq ' [Tt] (ui_start|aes_service|aes_tree_validate)$' obj/desktop-kernel.symbols; then

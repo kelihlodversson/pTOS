@@ -53,15 +53,15 @@ GEM MFDB icons and images remains part of the cutover.
 
 ## Integration and retirement
 
-- `lib/aes/graphics.c` owns the current service workstation for `graf_handle`.
+- `lib/aes/graphics.c` keeps the native screen workstation for surface clients
+  and the current service workstation for legacy clients.
   `layout.c` and `objc_sysvar` query the native display and bitmap-font
-  metrics directly from libvdi. `draw.c` uses ordinary VDI on the mapped
-  desktop target and retains the legacy scanout adapter for other targets.
+  metrics directly from libvdi. `draw.c` uses ordinary libvdi on mapped
+  desktops and window redraws, including frame painting and callbacks.
   `alerts.c`, `fsel.c`, `popup.c` and `menubar.c` use the screen-save
   path. `arch/x32/transport.c` is the syscall transport to delete after
-  conversion. AES redraw scopes must identify a window and surface
-  explicitly, including nested callbacks and overlapping windows in one
-  process. CUIS visibility and CDIS mapping ownership remain independent.
+  conversion. The remaining scanout adapters serve existing clients and
+  modal overlays. CUIS visibility and CDIS mapping ownership remain independent.
 - The registered desktop background is painted into its own CDIS surface
   before publication. The shared AES painter uses the registered tree and
   root ancestry to route individual background redraws. CDIS keeps the
@@ -70,9 +70,10 @@ GEM MFDB icons and images remains part of the cutover.
   `USERDEF` drawing stay on the scanout path while callback target scopes
   are pending. The native x32 desktop test requires surface publication
   when CDIS is enabled.
-- `desk/deskrt.c` uses its own virtual workstation for direct drawing,
-  bitmap blits, text and clipping. Move it with libaes to shared libvdi
-  and keep the desktop content and decorations on their intended surfaces.
+- EmuDesk takes a native virtual workstation on CDIS builds. Direct
+  drawing, bitmap copies, text and clipping go through libvdi. The
+  ordinary AES visible-rectangle protocol selects the background or an
+  individual window for that workstation.
 - ParaTOS uses the same native libvdi adapter on x32 and ARM. The guest
   marshaller translates big-endian arrays and MFDB data, and the adapter
   encodes the resulting native MFDB pointers at GEM control word seven.
@@ -173,9 +174,10 @@ and composition after a direct mapped CPU write.
 ### Opcode status
 
 The following tracks dispatch in native libvdi. Production x32 EmuDesk
-uses libvdi for its CDIS background. Window contents, decorations and
-overlays still need migration. The native regression exercises bitmap
-and explicitly selected CDIS targets.
+uses libvdi for its CDIS background, window content and decorations. RCS
+links to that same library and passes the x32 resource edit and golden
+round-trip regression. AES menus and other overlays still use the old
+scanout adapter. The native regression exercises bitmap and mapped CDIS targets.
 
 | Status | Opcode and operation |
 | --- | --- |

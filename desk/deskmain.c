@@ -2009,6 +2009,7 @@ BOOL deskmain(void)
 
     /* initialize libraries */
     gl_apid = appl_init();
+    if (gl_apid < 0) return TRUE;
     shutdown_pending = shutdown_poweroff = FALSE; shutdown_token = 0;
     (void)shel_write(SWM_NEWMSG,NM_APTERM,0,NULL,NULL);
 

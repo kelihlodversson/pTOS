@@ -28,6 +28,9 @@
 #include "xbiosbind.h"
 #include "bdosbind.h"
 #include "string.h"
+#if defined(X32_USERLAND) && CONF_WITH_CDIS_SURFACES
+#include "desk_vdi.h"
+#endif
 #include "nls.h"
 #include "bdosdefs.h"
 #include "../bdos/ssystem.h"
@@ -61,7 +64,9 @@ WORD intin[128];
 WORD ptsin[20];
 static WORD intout[64];
 static WORD ptsout[16];
+#if !defined(X32_USERLAND) || !CONF_WITH_CDIS_SURFACES
 static VDIPB vdipb = { &contrl, intin, ptsin, intout, ptsout };
+#endif
 
 static WORD vdi_handle;         /* the desktop's workstation */
 static WORD vdi_planes;
@@ -76,7 +81,18 @@ GRECT gl_clip;
 static void vdi_call(void)
 {
 #if defined(X32_USERLAND)
-    LONG rc = vdi(&vdipb);
+    LONG rc;
+#if CONF_WITH_CDIS_SURFACES
+    short control[15] = {contrl.code, contrl.nptsin, 0, contrl.nintin, 0, contrl.subcode, contrl.handle};
+    if (contrl.code == 109 || contrl.code == 110) {
+        memcpy(control+7,&contrl.args.raster.source,sizeof(contrl.args.raster.source));
+        memcpy(control+9,&contrl.args.raster.destination,sizeof(contrl.args.raster.destination));
+    }
+    rc = desk_native_vdi(control,intin,ptsin,intout,ptsout);
+    contrl.handle = control[6]; contrl.nptsout = control[2]; contrl.nintout = control[4];
+#else
+    rc = vdi(&vdipb);
+#endif
     if (rc < 0) {
         char message[64];
         sprintf(message, "VDI %d error %ld\r\n", contrl.code, (long)rc);

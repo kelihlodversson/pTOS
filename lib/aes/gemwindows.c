@@ -54,7 +54,7 @@ static BOOL end_redraw(AES_APP_CONTEXT *app, unsigned int level)
     return TRUE;
 }
 
-static BOOL select_redraw(AESGLOBAL *global, struct gem_window *window, const GRECT *rect)
+static BOOL select_redraw(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD y, const GRECT *rect)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     unsigned int level;
@@ -63,11 +63,10 @@ static BOOL select_redraw(AESGLOBAL *global, struct gem_window *window, const GR
     if (!app->graphics.surface_handle || !app->windows.update_depth) return TRUE;
     level = app->windows.update_depth-1;
     if (!end_redraw(app,level)) return FALSE;
-    if (!window->backing.surface || !rect->g_w || !rect->g_h) return TRUE;
+    if (!surface || !rect->g_w || !rect->g_h) return TRUE;
     clip[0] = rect->g_x; clip[1] = rect->g_y;
     clip[2] = rect->g_x+rect->g_w-1; clip[3] = rect->g_y+rect->g_h-1;
-    token = vdi_context_begin(app->graphics.render_context,window->backing.surface,
-                              window->current.g_x,window->current.g_y,clip);
+    token = vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
     if (token < 0) return FALSE;
     app->windows.redraw_tokens[level] = token;
     app->windows.redraw_scopes++;
@@ -838,7 +837,8 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
             if (!aes_desktop_geometry(&r,FALSE,global)) return 0;
             break;
         case WF_FIRSTXYWH: case WF_NEXTXYWH:
-            if (!aes_desktop_region(field == WF_FIRSTXYWH,&r,global)) return 0;
+            if (!aes_desktop_region(field == WF_FIRSTXYWH,&r,global) ||
+                !select_redraw(global,aes_app_context(global)->desktop.surface,0,0,&r)) return 0;
             break;
         case WF_KIND: r.g_x = r.g_y = r.g_w = r.g_h = 0; break;
         default: return 0;
@@ -862,7 +862,7 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
         if (!visible_work(window, field == WF_FIRSTXYWH, &r, global) ||
-            !select_redraw(global,window,&r)) return 0;
+            !select_redraw(global,window->backing.surface,window->current.g_x,window->current.g_y,&r)) return 0;
         break;
     case WF_HSLIDE: r.g_x = window->hslide; r.g_y = r.g_w = r.g_h = 0; break;
     case WF_VSLIDE: r.g_x = window->vslide; r.g_y = r.g_w = r.g_h = 0; break;
