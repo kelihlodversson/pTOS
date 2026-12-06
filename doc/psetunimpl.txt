@@ -55,8 +55,10 @@ Raw handler entry and return
 The kernel checks the user exception frame and the executable instruction
 and continuation addresses. It prepares a writable four-byte slot below
 USP using the usual checked user-copy/COW machinery and revalidates the
-binding before changing USP or PC. Each handler runs in user mode on the
-calling thread. Its four-byte stack slot contains the synthetic return
+binding before changing USP or PC. The slot cannot overlap the faulting
+word or the start of the handler or continuation at their user addresses.
+Each handler runs in user mode on the calling thread. Its four-byte stack
+slot contains the synthetic return
 address. Original application stack contents begin at 4(sp). D0-D7,
 A0-A6, CCR and FPU state enter as they were at the exception. The kernel
 does not hand out an SR or kernel exception frame.

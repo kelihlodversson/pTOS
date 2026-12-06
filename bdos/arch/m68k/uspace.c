@@ -234,16 +234,21 @@ static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG contin
                            UWORD instruction)
 {
     KPROC_USER_COPY slot = { 0 };
-    VADDR handler;
+    VADDR handler, stack;
     LONG error;
     UWORD current;
 
     if (!kproc_unimpl_handler(trap_class))
         return EINVFN;
-    if ((f->usp & 1) || f->usp < sizeof(continuation) || (continuation & 1))
+    if ((f->usp & 1) || f->usp < sizeof(continuation) || (continuation & 1) ||
+        continuation < 2 || continuation >= USER_VA_LIMIT)
         return EIMBA;
-    error = kproc_user_copy_begin(&slot, f->usp - sizeof(continuation),
-                                  sizeof(continuation), TRUE);
+    stack = f->usp - sizeof(continuation);
+    /* A legacy writable code page can coincide with the proposed stack.
+     * Do not overwrite the instruction or the first word of the return. */
+    if (stack < continuation + 2 && f->usp > continuation - 2)
+        return EIMBA;
+    error = kproc_user_copy_begin(&slot, stack, sizeof(continuation), TRUE);
     if (error)
         return error;
     /* Preparing the stack can fault in backing. Resolve the current binding
@@ -251,7 +256,8 @@ static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG contin
     handler = kproc_unimpl_handler(trap_class);
     if (!handler) {
         error = EINVFN;
-    } else if (!kproc_validate_user_exec(handler) ||
+    } else if ((handler >= stack && handler < f->usp) ||
+               !kproc_validate_user_exec(handler) ||
                !kproc_validate_user_exec(continuation - 2) ||
                !kproc_validate_user_exec(continuation) ||
                !kproc_copy_from_user_resident(&current, continuation - 2, sizeof(current)) ||
@@ -259,7 +265,7 @@ static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG contin
                !kproc_user_copy_write(&slot, &continuation)) {
         error = EIMBA;
     } else {
-        f->usp -= sizeof(continuation);
+        f->usp = stack;
         f->pc = handler;
     }
     kproc_user_copy_end(&slot);

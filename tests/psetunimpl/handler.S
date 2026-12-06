@@ -91,6 +91,13 @@ C(probe_stack):
         move.l  %a0,%sp
         rts
 
+        .globl C(probe_overlap)
+C(probe_overlap):
+        move.l  4(%sp),%a0
+        move.l  %sp,%a1
+        lea     4(%a0),%sp             /* return slot overlaps the first two instructions */
+        jmp     (%a0)
+
         /* Linux-style D0/D1-D5/A0 and original stack at 4(sp). */
         .globl C(probe_trap0)
 C(probe_trap0):

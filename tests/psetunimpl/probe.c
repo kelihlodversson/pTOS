@@ -18,6 +18,7 @@ extern void probe_handler(void);
 extern long probe_gemdos(void);
 extern long probe_bios(void);
 extern long probe_stack(unsigned short *opcode);
+extern long probe_overlap(void *code);
 extern long probe_trap0(void);
 extern long probe_trap2(long selector, const void *pb);
 extern long probe_other_traps(void);
@@ -31,6 +32,7 @@ extern void probe_atari_handler(void);
 extern void probe_mac_handler(void);
 int test_psetunimpl(const char *self);
 int test_psetunimpl_reset(void);
+int test_psetunimpl_exec(const char *self);
 
 #define CHECK(expr) do { if (!(expr)) { \
     printf("m68k Psetunimpl failed at %d: %s\n", __LINE__, #expr); return 1; \
@@ -58,6 +60,19 @@ int test_psetunimpl_reset(void)
         for (index = 0; index < 16; index++)
             CHECK(exchange(class_blocks[block] + index, NULL) == 0);
     return 0;
+}
+
+int test_psetunimpl_exec(const char *self)
+{
+    unsigned int block, index;
+    char *args[] = { (char *)self, "check-reset", NULL };
+    char *env[] = { NULL };
+
+    for (block = 0; block < sizeof(class_blocks) / sizeof(*class_blocks); block++)
+        for (index = 0; index < 16; index++)
+            CHECK(exchange(class_blocks[block] + index, probe_constant_handler) == 0);
+    (void)Pexecve(200, self, args, env);
+    return 1;
 }
 
 static int new_classes(void)
@@ -96,6 +111,23 @@ static int new_classes(void)
     CHECK(probe_fpu() == 39);
     CHECK(exchange(0xf2, NULL) == (long)probe_constant_handler);
     CHECK(exchange(0xff, probe_handler) == 0);
+    return 0;
+}
+
+static int check_overlap(void)
+{
+    long page = trap_1_wllllll(GEMDOS_MMAP, 0L, 4096L, PROT_READ | PROT_WRITE,
+                               MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0L);
+    volatile unsigned short *code = (volatile unsigned short *)page;
+
+    CHECK(page > 0);
+    code[0] = 0x4e42;                  /* trap #2 */
+    code[1] = 0x2e49;                  /* move.l a1,sp */
+    code[2] = 0x4e75;                  /* rts */
+    CHECK(trap_1_wlll(GEMDOS_MPROT, page, 4096L, PROT_M68K_TEXTDATA) == 0);
+    CHECK(probe_overlap((void *)page) == EIMBA);
+    CHECK(code[0] == 0x4e42 && code[1] == 0x2e49);
+    CHECK(trap_1_wll(GEMDOS_MUNMAP, page, 4096L) == 0);
     return 0;
 }
 
@@ -179,12 +211,8 @@ static void cancellation_thread(void *unused)
     __asm__ volatile ("trap #5" : : : "d0", "d1", "a0", "a1", "cc", "memory");
     handler_returned = 1;
 }
-#endif
-
-int test_psetunimpl_cancel(void);
-int test_psetunimpl_cancel(void)
+static int cancellation_group(void)
 {
-#if CONF_WITH_MULTITHREADING && CONF_WITH_FPOLL_TIME64 && CONF_WITH_FPIPE
     struct ptos_clone_args clone = { 0 };
     int tries;
 
@@ -203,10 +231,32 @@ int test_psetunimpl_cancel(void)
     CHECK(!handler_returned);
     (void)trap_1_ww(GEMDOS_PTERMGRP, 37);
     return 1;
-#else
-    return 37;
-#endif
 }
+
+static void cancellation_process(void *unused)
+{
+    (void)unused;
+    Pterm(cancellation_group());
+}
+
+static int check_cancellation(void)
+{
+    struct ptos_clone_args clone = { 0 };
+    int32_t pid = 0;
+
+    clone.flags = CLONE_VM;
+    clone.entry = cancellation_process;
+    clone.stack_size = 8192;
+    clone.stack_base = (void *)Malloc(clone.stack_size);
+    clone.child_pid = &pid;
+    CHECK((long)clone.stack_base > 0);
+    CHECK(trap_1_wll(GEMDOS_PCLONE, (long)&clone, sizeof(clone)) > 0);
+    CHECK(pid > 0 && Pwaitpid(pid, PTOS_WAIT_EXIT_WORD, NULL) == 37);
+    CHECK(handler_waiting && !handler_returned);
+    CHECK(Mfree(clone.stack_base) == 0);
+    return 0;
+}
+#endif
 
 int test_psetunimpl(const char *self)
 {
@@ -220,6 +270,7 @@ int test_psetunimpl(const char *self)
 
     CHECK(missing_call() == EINVFN);
     CHECK(new_classes() == 0);
+    CHECK(check_overlap() == 0);
     CHECK(exchange(1, probe_handler) == 0);
     CHECK(exchange(1, (ptos_trap_handler)(handler | 1)) == EIMBA);
     CHECK(probe_gemdos() == 75);
@@ -300,7 +351,10 @@ int test_psetunimpl(const char *self)
     CHECK(exchange(0xa0, NULL) == (long)probe_atari_handler);
     CHECK(exchange(0xa9, NULL) == (long)probe_mac_handler);
     CHECK(exchange(0xff, NULL) == handler);
-    args[1] = "check-cancel";
+    args[1] = "check-exec";
     CHECK(Pexecve(0, self, args, env) == 37);
+#if CONF_WITH_MULTITHREADING && CONF_WITH_FPOLL_TIME64 && CONF_WITH_FPIPE
+    CHECK(check_cancellation() == 0);
+#endif
     return 0;
 }
