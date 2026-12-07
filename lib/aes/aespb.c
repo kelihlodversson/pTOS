@@ -4,6 +4,7 @@
 #include "gemsuper.h"
 #include "libaes.h"
 #include "gemobjop.h"
+#include "gemformkey.h"
 #include "app_context.h"
 #include "application.h"
 #include "object_helpers.h"
@@ -161,6 +162,18 @@ static BOOL object_spec(const OBJECT *object, OBSPEC *spec)
     if (!aligned_access(object->ob_spec.indirect,sizeof(*spec),FALSE)) return FALSE;
     *spec = *object->ob_spec.indirect;
     return TRUE;
+}
+
+static BOOL object_border(const OBJECT *object)
+{
+    OBSPEC spec;
+    if (!object_spec(object,&spec)) return FALSE;
+    switch (object->ob_type & 255) {
+    case G_TEXT: case G_BOXTEXT: case G_FTEXT: case G_FBOXTEXT:
+        return spec.index == -1 || aligned_access(spec.tedinfo,sizeof(*spec.tedinfo),FALSE);
+    default:
+        return TRUE;
+    }
 }
 
 static BOOL icon_payload(const OBSPEC *spec, BOOL colour)
@@ -328,9 +341,22 @@ static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD ot
             !(tree[index].ob_flags & HIDETREE) && !object_payload(tree+index,FALSE)) goto done;
     } else if (opcode == OBJC_EDIT) {
         if (!object_payload(tree+index,TRUE)) goto done;
+    } else if (opcode == FORM_KEYBD) {
+        WORD key = in[1], target = NIL;
+        BOOL continues = fm_keybd_step((OBJECT *)tree,index,&key,&target);
+        /* A key unrelated to navigation simply passes through the caller's
+         * proposed index. Only a selected field must belong to this tree. */
+        if (target != NIL && (!connected[target] ||
+            (!continues && !(tree[target].ob_state & SELECTED) &&
+             !object_payload(tree+target,FALSE)))) goto done;
     } else if (uses_payload) {
         for (i = 0; i < count; i++) {
-            BOOL edit = opcode == FORM_DO && (tree[i].ob_flags & EDITABLE);
+            UWORD flags = tree[i].ob_flags;
+            BOOL edit = opcode == FORM_DO && ((flags & EDITABLE) || (i && i == (unsigned int)index));
+            /* Modal keyboard search visits the flat array. A detached field
+             * cannot supply the parent coordinates used by editing or drawing. */
+            if (opcode == FORM_DO && !connected[i] && (flags & (EDITABLE | DEFAULT)) &&
+                !(flags & HIDETREE) && !(tree[i].ob_state & DISABLED)) goto done;
             if ((connected[i] || opcode == MENU_POPUP) && !object_payload(tree+i,edit)) goto done;
         }
     }
@@ -399,8 +425,11 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
     case OBJC_FIND: case OBJC_OFFSET: case OBJC_ORDER: case OBJC_EDIT:
     case OBJC_CHANGE: case FORM_DO: case FORM_BUTTON: case FORM_KEYBD: case RSRC_OBFIX:
         return object_operands(first,opcode,in[0],NIL,in,NULL,global);
-    case FORM_CENTER:
-        return object_operands(first,opcode,ROOT,NIL,in,NULL,global);
+    case FORM_CENTER: {
+        const OBJECT *root = first;
+        return aligned_access(root,sizeof(*root),TRUE) &&
+               (!(root->ob_state & SHADOWED) || object_border(root));
+    }
     case OBJC_ADD: case GRAF_SLIDEBOX:
         return object_operands(first,opcode,in[0],in[1],in,NULL,global);
     case GRAF_WATCHBOX:

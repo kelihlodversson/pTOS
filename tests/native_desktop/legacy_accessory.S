@@ -52,6 +52,16 @@ _start:
 	cmp.w #1,intout
 	bne fail
 
+	move.w #54,control		/* form_center only needs the root geometry */
+	clr.w control+2
+	move.w #5,control+4
+	bsr aes_call
+	tst.l %d0
+	bne fail
+	cmp.w #1,intout
+	bne fail
+	move.w #1,control+4
+
 	move.w global+4,intin
 	move.l #name,addrin
 	move.w #35,control		/* menu_register */
@@ -136,6 +146,6 @@ global:
 intin:
 	.space 12
 intout:
-	.space 2
+	.space 10
 addrin:
 	.space 4

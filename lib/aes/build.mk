@@ -173,7 +173,7 @@ $(LIBAES_OBJDIR)/directory_alias.o: lib/aes/directory_alias.c lib/aes/directory_
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_ABI) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
 
-$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h aes/gemobjop.h lib/aes/object_helpers.h lib/aes/resource_context.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h aes/gemobjop.h aes/shared/gemformkey.h lib/aes/object_helpers.h lib/aes/resource_context.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 
