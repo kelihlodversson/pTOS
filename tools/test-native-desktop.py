@@ -32,7 +32,10 @@ def boot(arch, work, screenshot, legacy):
     root = work / "root"
     libs = root / "GEMSYS/LIB" / arch
     libs.mkdir(parents=True)
-    for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBFT2.SO", "LIBVDI.SO", "LIBAES.SO"):
+    runtime = ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBFT2.SO", "LIBVDI.SO", "LIBAES.SO")
+    if legacy:
+        runtime += ("LIBCF.SO", "LIBCMPTF.SO", "LIBFT2F.SO", "LIBVDIF.SO", "LIBAESF.SO")
+    for name in runtime:
         shutil.copy(Path("obj/ldso/runtime/GEMSYS/LIB") / arch / name, libs)
     shutil.copy("emudesk.prg", root / "EMUDESK.PRG")
     shutil.copy("cli/emucon.tos", root / "EMUCON.TOS")

@@ -118,6 +118,7 @@ jobs:
             make -j2 orthotos-boot-test obj/desk/CLASSIC.ACC
             python3 tools/test-native-desktop.py "$GUEST" --legacy-accessory
             make -j2 orthotos-boot-test ORTHOTOS_FASTCALL=ON
+            python3 tools/test-native-desktop.py "$GUEST" --legacy-accessory
           fi
 
   xfs-bio:
