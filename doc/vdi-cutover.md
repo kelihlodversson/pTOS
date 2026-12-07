@@ -36,7 +36,7 @@ display setup, CDIS composition and its independent console.
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
 | GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages, font metadata, kerning and configured system face run in libvdi. FreeType is a native shared dependency. |
 | Mouse form, show/hide, input inquiries and vectors | Pending | libvdi uses CUIS for pointer form, visibility, position, locator and routed keyboard input on x32, ARM and classic m68k. Standalone builds without CUIS use the BIOS for string input. Generic callbacks deliver timer, button, motion, cursor and PS/2 wheel events on x32. ARM and m68k vector delivery is still pending. |
-| Atari Line-A | A000–A005 with per-image state and scoped mappings | A006 uses polygon scanlines, A008 uses the bitmap glyph renderer, A00E shares MFDB copies with the historical packed pattern behaviour, and A00F shares contour filling. OrthoTOS retains trap and continuation handling. Raw planar blitter frames and legacy cursor save-under and sprites remain outside the truecolor coverage. |
+| Atari Line-A | A000–A005 with per-image state and scoped mappings | A006 uses polygon scanlines, A008 uses the bitmap glyph renderer, A009–A00B use CUIS for cursor visibility and form, A00E shares MFDB copies with the historical packed pattern behaviour, and A00F shares contour filling. OrthoTOS retains trap and continuation handling. Raw planar blitter frames and legacy cursor save-under and sprites remain outside the truecolor coverage. |
 
 Deferred from truecolor acceptance are historical planar framebuffer
 virtualization, heterogeneous display surface formats (#1111), hardware
@@ -222,7 +222,10 @@ The `Native libvdi and CDIS scanout` CI job also runs the scene fixture on
 virt-ARM and virt-m68k with CUIS enabled, including a fastcall m68k kernel.
 It checks native VDI drawing on a window surface, routes pointer and keyboard
 input to that window, observes a direct mapped write on the QEMU scanout,
-and checks console restoration after closing the mapped window.
+and checks console restoration after closing the mapped window. It also checks
+cursor form, nested hide/show and the reset operation on the presented pixels.
+The probe uses VDI on ARM and the same Line-A adapter that OrthoTOS uses on
+m68k.
 
 `make orthotos-boot-test` checks the virt-m68k kernel symbol table for
 the retired entry points, workstation and blitters and for FreeType.
@@ -253,5 +256,9 @@ emulated 68040 took 2,100 ms (26.3 ms/frame).
 The x32 scene regression observed the changed scanout pixel 13 ms after
 the host first saw the serial marker immediately before a mapped CPU
 store. This sample includes QMP screenshot and observation overhead.
+The native scene probe measured 383 ms on virt-ARM and 441–489 ms on
+virt-m68k with the ARM and both m68k jobs running concurrently on one host.
+These samples include completing the earlier scene strips and observing
+the new pixel on the emulated VirtIO scanout.
 Hosted CUIS also asserts that a stable scene emits zero new compositor
 spans. Timing on physical m68k, ARM and x86 hardware remains unverified.

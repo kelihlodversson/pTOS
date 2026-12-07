@@ -7,8 +7,52 @@
 #include "libvdi_driver.h"
 #include "libvdi_surface.h"
 #include "../include/mmapcall.h"
+#ifdef __m68k__
+#include <mint/linea.h>
+#include "vdi_linea.h"
+#endif
 
 #define REQUIRE(expr) do { if (!(expr)) { puts("CDIS native FAIL: " #expr); return 1; } } while (0)
+
+static int cursor(short handle, short opcode, short value)
+{
+    short data[37] = {0};
+    unsigned int i;
+
+    if (opcode == 111) {
+        /* An opaque black square with its hot spot at the top left. */
+        data[2] = 1;
+        data[4] = 1;
+        for (i = 5; i < 37; i++) data[i] = -1;
+    } else data[0] = value;
+
+#ifdef __m68k__
+    {
+        static void *linea;
+        struct vdi_linea_regs regs = {0};
+        __LINEA *table;
+
+        (void)handle;
+        vdi_linea(&linea,-1,0xa000,&regs,NULL);
+        REQUIRE(linea && regs.a0 && regs.d0 == regs.a0);
+        table = (void *)(uintptr_t)regs.a0;
+        for (i = 0; i < 37; i++) table->_INTIN[i] = data[i];
+        regs.d0 = 0x13572468;
+        vdi_linea(&linea,-1,opcode == 111 ? 0xa00b : opcode == 122 ? 0xa009 : 0xa00a,&regs,NULL);
+        REQUIRE(regs.d0 == 0x13572468);
+    }
+#else
+    {
+        short control[15] = {0};
+        VDIPB pb = {control,data,NULL,NULL,NULL};
+        control[0] = opcode;
+        control[3] = opcode == 111 ? 37 : opcode == 122;
+        control[6] = handle;
+        REQUIRE(vdi_call(&pb) == 0);
+    }
+#endif
+    return 0;
+}
 
 int main(void)
 {
@@ -51,6 +95,8 @@ int main(void)
     points[2] = x + layout.width - 1; points[3] = y + layout.height - 1;
     REQUIRE(vdi_call(&pb) == 0);
     REQUIRE(cuis_native_call(CUIS_WINDOW_SHOW,window,0,0,0,0,0) == 0);
+    REQUIRE(cursor(handle,111,0) == 0 && cursor(handle,123,0) == 0 &&
+            cursor(handle,123,0) == 0 && cursor(handle,122,1) == 0);
     c[0] = 124; c[1] = 0;
     REQUIRE(vdi_call(&pb) == 0 && c[2] == 1 && c[4] == 1);
     REQUIRE(coords[0] == x + 24 && coords[1] == y + 24 && out[0] == 0);
@@ -63,10 +109,11 @@ int main(void)
     }
     REQUIRE(step < 300);
 
+    REQUIRE(cursor(handle,122,0) == 0);
+    printf("CDIS native pointer and direct write ready %d %d\n", coords[0], coords[1]);
+    fflush(stdout);
     /* A mapped write alone must schedule a fresh scanout. */
     pixels[0] = 0xe0; pixels[1] = 0x80; pixels[2] = 0x20;
-    puts("CDIS native pointer and direct write ready");
-    fflush(stdout);
     for (step = 0; step < 300; step++) {
         REQUIRE(Fpoll(NULL,0,20) == 0);
         REQUIRE(vdi_call(&pb) == 0);

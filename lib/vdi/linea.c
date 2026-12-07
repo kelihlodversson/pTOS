@@ -6,6 +6,7 @@
 #include "vdi_linea.h"
 #include "raster.h"
 #include "cdisbind.h"
+#include "cuis.h"
 #include "runtime.h"
 #include "../../include/mman.h"
 #include "portab.h"
@@ -89,8 +90,8 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
     __LINEA *v;
     uint32_t rgb;
     short pen, points[4];
-    if (instruction < 0xa000 || (instruction > 0xa006 && instruction != 0xa008 &&
-                                 instruction != 0xa00e && instruction != 0xa00f)) {
+    if (instruction < 0xa000 || instruction > 0xa00f || instruction == 0xa007 ||
+        instruction == 0xa00c || instruction == 0xa00d) {
         regs->d0 = EINVFN;
         return;
     }
@@ -114,6 +115,18 @@ void vdi_linea(void **instance, int fd, unsigned int instruction,
         regs->d0 = regs->a0 = (uintptr_t)v;
         regs->a1 = (uintptr_t)s->fonts;
         regs->a2 = (uintptr_t)entries;
+        return;
+    }
+    if (instruction >= 0xa009 && instruction <= 0xa00b) {
+        int error;
+
+        if (instruction == 0xa00b)
+            error = vdi_cuis_pointer(CUIS_POINTER_FORM,(uintptr_t)v->_INTIN);
+        else if (instruction == 0xa00a)
+            error = vdi_cuis_pointer(CUIS_POINTER_HIDE,0);
+        else
+            error = vdi_cuis_pointer(v->_INTIN[0] ? CUIS_POINTER_SHOW : CUIS_POINTER_SHOW_RESET,0);
+        if (error) regs->d0 = error;
         return;
     }
     if (instruction == 0xa00e) {

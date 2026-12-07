@@ -26,14 +26,19 @@ def wait(qemu, serial, condition):
         time.sleep(0.05)
 
 
-def pixel(qemu, screenshot, x, y):
+def pixels(qemu, screenshot, *points):
     command(qemu, "screendump", filename=str(screenshot), format="ppm")
     with screenshot.open("rb") as stream:
         assert stream.readline().strip() == b"P6"
         width, height = map(int, stream.readline().split())
-        assert x < width and y < height and stream.readline().strip() == b"255"
-        stream.seek(3 * (y * width + x), os.SEEK_CUR)
-        return stream.read(3).hex()
+        assert stream.readline().strip() == b"255"
+        start = stream.tell()
+        colours = []
+        for x, y in points:
+            assert 0 <= x < width and 0 <= y < height
+            stream.seek(start + 3 * (y * width + x), os.SEEK_SET)
+            colours.append(stream.read(3).hex())
+        return tuple(colours)
 
 
 def boot(arch, work):
@@ -66,15 +71,21 @@ def boot(arch, work):
             match = wait(qemu, serial, lambda log: re.search(r"CDIS native scene ready (\d+) (\d+)", log))
             x, y = map(int, match.groups())
             screenshot = work / "scanout.ppm"
-            wait(qemu, serial, lambda log: pixel(qemu, screenshot, x, y) == "ff0000")
+            wait(qemu, serial, lambda log:
+                 pixels(qemu, screenshot, (x, y), (x + 24, y + 24)) == ("ff0000", "ff0000"))
             command(qemu, "input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 6}},
                                                        {"type": "btn", "data": {"button": "left", "down": True}}])
-            wait(qemu, serial, lambda log: "CDIS native pointer and direct write ready" in log and
-                 pixel(qemu, screenshot, x, y) == "2080e0")
+            pointer = wait(qemu, serial, lambda log:
+                           re.search(r"CDIS native pointer and direct write ready (\d+) (\d+)", log))
+            cursor = tuple(map(int, pointer.groups()))
+            start = time.monotonic()
+            wait(qemu, serial, lambda log:
+                 pixels(qemu, screenshot, (x, y), cursor) == ("2080e0", "000000"))
+            print(f"{arch} direct write to QMP sample: {round((time.monotonic() - start) * 1000)} ms")
             command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": False}}])
             command(qemu, "send-key", keys=[{"type": "qcode", "data": "a"}])
             wait(qemu, serial, lambda log: "CDIS native scene, routed input and mapping lifetime: PASS" in log
-                 and pixel(qemu, screenshot, x, y) != "2080e0")
+                 and pixels(qemu, screenshot, (x, y)) != ("2080e0",))
         except TimeoutError as error:
             raise TimeoutError(serial.read_text(errors="replace")) from error
         finally:
