@@ -237,9 +237,11 @@ child deliberately stalls in its timer callback. The watchdog retires
 the child, after which the parent runs the scene and restores the
 console. The m68k probe uses the legacy packed timer word and mouse
 D0/D1 register ABI with both userspace and kernel calling conventions.
-The tested m68k FPU path admits 68040 null and idle frames. Other
-hardware FPU contexts and physical display/input timing still need
-validation.
+An independent callback probe verifies interrupted FP0 preservation with
+the 68881 and 68882 in Hatari and the 68040 in QEMU. The Amiberry FPU matrix
+also runs this probe, including its 68060 lane. Pending FPU exception frames
+are restored without entering the callback. Physical display/input timing
+still needs validation.
 
 The regular native regression also runs CUIS endpoint retirement, stream
 ownership, observed child completion and cancellation of admitted waits on
@@ -248,7 +250,11 @@ both virtual machines through their normal syscall bindings.
 `make orthotos-boot-test` checks the virt-m68k kernel symbol table for
 the retired entry points, workstation and blitters and for FreeType.
 With CDIS enabled it runs the native OrthoTOS VDI, GDOS and Line-A
-fixtures through libvdi.
+fixtures through libvdi. A classic PRG registers a timer vector through
+TRAP #2 and receives it on a process-owned callback stack while running
+on its TPA stack. The same fixture then exercises staged launch and
+`Pexec(200)`. Image commit revokes the old callback registrations before
+publication and retires them with the old image.
 It also runs the headless fixture with no graphics shared library.
 The native QEMU regression repeats the suite with `SYSTEMFONT` configured
 and verifies the rendered glyph through the CDIS workstation test.

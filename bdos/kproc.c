@@ -2525,8 +2525,8 @@ static BOOL exec_image_source_ok(const KPROC *source, const KPROC *image)
         return FALSE;
 #endif
 #if CONF_WITH_USER_CALLBACKS
-    /* Registered handlers are code addresses of the image being replaced. */
-    if (source->callbacks) return FALSE;
+    if (user_callback_owner_active(source->pd) || user_callback_owner_failed(source->pd))
+        return FALSE;
 #endif
     /* A child still being launched; the staging container's own basepage and
      * environment, which its loader borrowed from the source, are not one. */
@@ -2755,6 +2755,14 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     UWORD k;
     if (!kproc_exec_image_sealable(b)) panic("exec image: commit preconditions changed");
     s = b->source; i = b->image; old = s->pd; new = i->pd;
+#if CONF_WITH_USER_CALLBACKS
+    /* Stop delivery before rekeying the PROCESS. The old basepage's
+     * disposal releases the registrations and their queued references. */
+    user_callback_revoke(s->callbacks);
+    i->callbacks = s->callbacks;
+    s->callbacks = NULL;
+    s->resume_rsp = 0;
+#endif
 #if ARCH_M68K
     memset(s->trap_handlers, 0, sizeof(s->trap_handlers));
 #endif

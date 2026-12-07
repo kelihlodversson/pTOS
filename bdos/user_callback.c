@@ -274,7 +274,7 @@ static BOOL on_altstack(PD *pd)
     return FALSE;
 }
 
-static BOOL owner_active(PD *pd)
+BOOL user_callback_owner_active(PD *pd)
 {
     CALLBACK_FRAME *frame;
 
@@ -311,7 +311,7 @@ static LONG altstack(UQUAD input, UQUAD output)
     if (on_altstack(run))
         old.ss_flags |= USER_CALLBACK_SS_ONSTACK;
     if (input) {
-        if (owner_active(run))
+        if (user_callback_owner_active(run))
             return EACCDN;
         if (!kproc_copy_from_user(&next, input, sizeof(next)))
             return EIMBA;
@@ -335,10 +335,12 @@ static LONG altstack(UQUAD input, UQUAD output)
     return !output || kproc_copy_to_user(output, &old, sizeof(old)) ? E_OK : EIMBA;
 }
 
-static void revoke(USER_CALLBACK_STATE *state)
+void user_callback_revoke(USER_CALLBACK_STATE *state)
 {
     USER_CALLBACK *cb;
 
+    if (!state)
+        return;
     state->fatal = TRUE;
     for (cb = state->owned; cb; cb = cb->next) {
         cb->owner = NULL;
@@ -353,8 +355,7 @@ BOOL user_callback_fault(void)
     if (!callback_cpu()->frame || callback_cpu()->frame->owner != run)
         return FALSE;
     state = kproc_callbacks_get(run);
-    if (state)
-        revoke(state);
+    user_callback_revoke(state);
     callback_cpu()->frame->failed = TRUE;
     longjmp(callback_cpu()->frame->resume, 1);
 }
@@ -768,7 +769,7 @@ void user_callback_process_exit(PD *pd)
 
     if (!state)
         return;
-    if (owner_active(pd))
+    if (user_callback_owner_active(pd))
         panic("callback owner retired with a live continuation");
     if (user_callback_owner(timer_callback, pd))
         user_callback_drop(&timer_callback);
@@ -780,7 +781,7 @@ void user_callback_process_exit(PD *pd)
         user_callback_drop(&state->pointer[i]);
     }
 #endif
-    revoke(state);
+    user_callback_revoke(state);
     for (i = 0; i < state->ncaps; i++)
         release(state->cap[i].target);
     for (cb = state->owned; cb; cb = next) {
