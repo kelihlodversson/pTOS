@@ -48,6 +48,13 @@ $(LIBVDI_TEST): $(LIBVDI_TEST_SOURCES) tests/include/vdi_session.h tests/include
 obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI
 
 ifeq ($(CONF_WITH_CUIS)$(CONF_WITH_CDIS_SURFACES),yy)
+obj/libvdi/SCENEN.TOS: tests/cdis/native_scene.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
+	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y),-rpath-link,obj/libvdi \
+	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
+endif
+
+ifeq ($(CONF_WITH_LIBAES)$(CONF_WITH_CDIS_SURFACES),yy)
 obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cdis/scene_paint.c tests/cdis/aes_redraw.c obj/libvdi/libvdi.so obj/libaes/libaes.so include/libvdi_surface.h tests/cuis/native_probe.h tests/include/mmapcall.h include/cuis.h include/cdisbind.h include/threadcalls.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \

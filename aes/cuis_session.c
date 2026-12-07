@@ -542,8 +542,8 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
     menu_damage = FALSE;
 }
 
-/* Called at outer user IRQ return or in the scheduler's idle path. All
- * references below are borrowed from the current, locked CUIS scene. */
+/* Called at the x32 user IRQ return and idle boundaries, or on native
+ * ARM/m68k VBL. References come from the current, locked CUIS scene. */
 void cuis_compose_tick(void)
 {
     static ULONG last_tick, last_sample;

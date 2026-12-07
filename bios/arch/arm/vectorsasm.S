@@ -70,8 +70,9 @@
 
         .text
 #if CONF_WITH_USER_ASPACE
-        .globl C_SYM(arm_cdis_svc)
-C_SYM(arm_cdis_svc):
+        .macro  native_user_svc entry, service
+        .globl \entry
+\entry:
         srsfd   sp!, #0x13
         push    {r1-r3,ip}
         mrs     ip, spsr
@@ -80,10 +81,15 @@ C_SYM(arm_cdis_svc):
         mvnne   r0, #31                 // EINVFN for supervisor callers
         bne     1f
         FPU_PUSH_SCRATCH ip
-        bl      C_SYM(cdis_service)
+        bl      \service
         FPU_POP_SCRATCH ip
 1:      pop     {r1-r3,ip}
         rfefd   sp!
+        .endm
+        native_user_svc C_SYM(arm_cdis_svc), C_SYM(cdis_service)
+#if CONF_WITH_CUIS
+        native_user_svc C_SYM(arm_cuis_svc), C_SYM(cuis_user_service)
+#endif
 #endif
 
 // ==== Critical error handler functions =====================================

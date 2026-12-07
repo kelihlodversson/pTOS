@@ -15,8 +15,8 @@
 #include "vdi_stroke.h"
 #include "libvdi_display.h"
 #include "fonthdr.h"
-#if defined(__x86_64__)
 #include "cuisbind.h"
+#if defined(__x86_64__)
 #include "user_callback.h"
 #endif
 
@@ -712,15 +712,14 @@ static int draw_target(const struct screen *w, VDIPB *pb, const VDI_SURFACE *tar
     return draw(&drawing, pb);
 }
 
-#if defined(__x86_64__)
 static int query_pointer(VDIPB *pb)
 {
     LONG x, y, session, result;
     ULONG buttons, modifiers;
     if (!pb->intout || !pb->ptsout) return EINVAL;
-    session = cuis_x32_call(CUIS_SESSION_START,0,0,0,0,0,0);
+    session = cuis_native_call(CUIS_SESSION_START,0,0,0,0,0,0);
     if (session < 0) return session;
-    result = cuis_x32_call(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
+    result = cuis_native_call(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
                           (uintptr_t)&buttons,(uintptr_t)&modifiers,0);
     if (result != E_OK) return result;
     pb->intout[0] = buttons;
@@ -751,6 +750,7 @@ static int update_pointer(const VDIPB *pb)
     return vdi_cuis_pointer(operation,form);
 }
 
+#if defined(__x86_64__)
 static int exchange_timer(VDIPB *pb)
 {
     register UQUAD call __asm__("rax") = ((UQUAD)USER_CALLBACK_CLASS << 32) | USER_CALLBACK_TIMER_EXCHANGE;
@@ -803,12 +803,12 @@ int vdi_screen_call(void *state, VDIPB *pb)
 #if defined(__x86_64__)
     /* A timer handler may reenter this workstation at the syscall return. */
     if (pb->control[0] == 118) return exchange_timer(pb);
-    if (pb->control[0] == 124) return query_pointer(pb);
     if ((pb->control[0] >= 125 && pb->control[0] <= 127) || pb->control[0] == 134)
         return exchange_pointer(pb);
+#endif
+    if (pb->control[0] == 124) return query_pointer(pb);
     if (pb->control[0] == 111 || pb->control[0] == 122 || pb->control[0] == 123)
         return update_pointer(pb);
-#endif
     if (pb->control[0] == 128) {
         LONG state;
         if (!pb->intout) return EINVAL;

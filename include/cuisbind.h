@@ -23,4 +23,28 @@ static __inline__ LONG cuis_x32_call(ULONG function, UQUAD a, UQUAD b, UQUAD c,
     return cuis_x32_syscall(CUIS_SERVICE_CLASS,function,a,b,c,d,e,f);
 }
 #endif
+
+static inline LONG cuis_native_call(ULONG function, UQUAD a, UQUAD b, UQUAD c,
+                            UQUAD d, UQUAD e, UQUAD f)
+{
+#if defined(__arm__)
+    const UQUAD arguments[6] = {a,b,c,d,e,f};
+    register ULONG r0 __asm__("r0") = function;
+    register const UQUAD *r1 __asm__("r1") = arguments;
+    __asm__ volatile ("svc %c2" : "+r"(r0) : "r"(r1), "i"(CUIS_ARM_SVC) : "memory", "cc");
+    return (LONG)r0;
+#elif defined(__m68k__)
+    const UQUAD arguments[6] = {a,b,c,d,e,f};
+    register ULONG d0 __asm__("d0") = CUIS_M68K_SELECTOR;
+    register ULONG d1 __asm__("d1") = function;
+    register const UQUAD *d2 __asm__("d2") = arguments;
+    __asm__ volatile ("trap #2" : "+d"(d0) : "d"(d1), "d"(d2) : "memory", "cc");
+    return (LONG)d0;
+#elif defined(__x86_64__) && defined(__ILP32__)
+    return cuis_x32_call(function,a,b,c,d,e,f);
+#else
+    (void)function; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+    return -32; /* EINVFN on hosted builds. */
+#endif
+}
 #endif

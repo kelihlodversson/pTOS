@@ -9,6 +9,7 @@
 
 #include "asmdefs.h"
 #include "cdis.h"
+#include "cuis.h"
 #include "header.h"
 #include "raspi_memmap.h"
 #include "arch/arm/fpusave.h"
@@ -514,6 +515,10 @@ C_SYM(arm_dispatch_svc):
 #if CONF_WITH_USER_ASPACE
     cmp ip, #CDIS_ARM_SVC
     ldreq r0, =C_SYM(arm_cdis_svc)
+#endif
+#if CONF_WITH_CUIS
+    cmp ip, #CUIS_ARM_SVC
+    ldreq r0, =C_SYM(arm_cuis_svc)
 #endif
     ldr ip, [sp, #4]
     str r0, [sp, #4]

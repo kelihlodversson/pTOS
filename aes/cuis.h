@@ -4,6 +4,10 @@
 #include "bdosdefs.h"
 #include "cuis_region.h"
 #include "../include/cuis.h"
+LONG cuis_dispatch(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f);
+#if !ARCH_X86_64
+LONG cuis_user_service(ULONG function, ULONG address);
+#endif
 LONG cuis_surface_service(ULONG function, UQUAD session, UQUAD argument, UQUAD detail);
 LONG cuis_input_interval(UQUAD session, UQUAD interval, UQUAD set, UQUAD c, UQUAD d, UQUAD e);
 LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e);

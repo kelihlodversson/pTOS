@@ -1,6 +1,9 @@
 /* Native CUIS syscall numbers. Arguments and results are scalars. */
 #ifndef CUIS_H
 #define CUIS_H
+#define CUIS_M68K_SELECTOR 0x43554953    /* "CUIS" in D0 */
+#define CUIS_ARM_SVC       23
+#ifndef __ASSEMBLER__
 #include "portab.h"
 
 /* Former wait/input selectors 20, 24, 32, and 43–45 are reserved. */
@@ -187,4 +190,5 @@ typedef struct {
 } __attribute__((aligned(4))) CUIS_WINDOW_FRAME;
 typedef char CUIS_WINDOW_FRAME_LAYOUT[sizeof(CUIS_WINDOW_FRAME) == 20 &&
     offsetof(CUIS_WINDOW_FRAME, identifier) == 18 ? 1 : -1];
+#endif /* !__ASSEMBLER__ */
 #endif

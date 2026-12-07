@@ -774,21 +774,41 @@ int aspace_fault_file(ASPACE *as, VADDR va, FILE_BACKING *backing, ULONG offset,
 }
 
 #if CONF_WITH_CDIS_SURFACES
+static BOOL collect_shared_leaf(ASPACE *as, VADDR va, UWORD rights, UWORD flags)
+{
+#if ARCH_ARM
+    if (!(rights & ASPACE_PROT_WRITE)) return FALSE;
+    aspace_hw_update(as->root, va, rights & ~ASPACE_PROT_WRITE, flags);
+#else
+    UNUSED(rights); UNUSED(flags);
+    if (!aspace_hw_collect_modified(as->root, va)) return FALSE;
+#endif
+    flush_if_current(as);
+    return TRUE;
+}
+
 BOOL aspace_collect_shared(ASPACE *as, VADDR va, PADDR physical)
 {
     PADDR mapped;
     UWORD rights, flags;
     if (!aspace_hw_lookup(as->root, va, &mapped, &rights, &flags) || mapped != physical)
         return FALSE;
-#if ARCH_ARM
-    if (!(rights & ASPACE_PROT_WRITE)) return FALSE;
-    aspace_hw_update(as->root, va, rights & ~ASPACE_PROT_WRITE, flags);
-#else
-    if (!aspace_hw_collect_modified(as->root, va)) return FALSE;
-#endif
-    flush_if_current(as);
-    return TRUE;
+    return collect_shared_leaf(as, va, rights, flags);
 }
+
+#if CONF_WITH_CUIS
+VADDR aspace_sample_shared_page(ASPACE *as, VADDR va)
+{
+    PADDR mapped;
+    UWORD rights, flags;
+    if (aspace_hw_lookup(as->root, va, &mapped, &rights, &flags)) {
+        BUFFER_SHARED_PAGE *page = buffer_shared_find(mapped);
+        if (page && page->changed && collect_shared_leaf(as, va, rights, flags))
+            *page->changed = TRUE;
+    }
+    return va + PAGE;
+}
+#endif
 
 #if ARCH_ARM
 /* The region owner already validated logical write permission and MAP_SHARED.

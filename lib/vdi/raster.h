@@ -57,9 +57,7 @@ int vdi_screen_draw(void *state, VDIPB *pb, const VDI_SURFACE *target,
 int vdi_screen_call(void *state, VDIPB *pb);
 int vdi_workstation_input(struct screen *w, VDIPB *pb);
 int vdi_console_escape(VDIPB *pb);
-#if defined(__x86_64__)
 int vdi_cuis_pointer(unsigned long operation, uintptr_t form);
-#endif
 #if defined(__m68k__)
 int vdi_linea_glyph(struct screen *w, void *table, short pen);
 #endif

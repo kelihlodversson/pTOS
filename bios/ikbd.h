@@ -129,6 +129,9 @@ void ikbd_writew(WORD w);
 void push_ascii_ikbdiorec(UBYTE ascii);
 #endif
 
+#if ARCH_M68K
+void bios_call_mousevec(SBYTE *packet);
+#endif
 #if CONF_WITH_CUIS
 void cuis_mouse_packet(SBYTE *packet);
 #define call_mousevec cuis_mouse_packet
@@ -136,7 +139,7 @@ void cuis_mouse_packet(SBYTE *packet);
 #define call_mousevec ((void (*)(SBYTE *))kbdvecs.mousevec)
 #else /*__arm__*/
 /* the following is in aciavecs.S */
-void call_mousevec(SBYTE *packet);
+#define call_mousevec bios_call_mousevec
 #ifdef MACHINE_AMIGA
 void call_joyvec(UBYTE *packet);
 #endif

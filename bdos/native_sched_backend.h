@@ -31,13 +31,10 @@ static inline uintptr_t native_sched_masked(uintptr_t flags) { return flags & ~0
 #if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
 #include "../aes/cuis_input.h"
 #endif
-static inline void native_sched_idle(void)
+static inline void native_sched_wait_irq(void)
 {
-#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
-    cuis_input_idle();
-#else
+    /* The interrupt shadow after STI covers HLT. */
     __asm__ volatile ("sti; hlt; cli" ::: "memory");
-#endif
 }
 #else
 /* A continuation lives on its own supervisor stack. setjmp retains C's
@@ -82,7 +79,7 @@ static inline uintptr_t native_sched_masked(uintptr_t flags) { return flags | 0x
 /* WFI observes a pending IRQ even while CPSR.I is set. Do not enable IRQs
  * before WFI: an IRQ could run/clear its source in that gap and leave a ready
  * queue asleep. Service the pending IRQ after waking, then return masked. */
-static inline void native_sched_idle(void)
+static inline void native_sched_wait_irq(void)
 {
     data_sync_barrier();
     __asm__ volatile ("wfi; cpsie i" ::: "memory", "cc");
@@ -100,9 +97,17 @@ static inline void native_sched_irq_disable(void) { __asm__ volatile ("ori.w #0x
 static inline void native_sched_irq_restore(uintptr_t flags)
 { __asm__ volatile ("move.w %0,%%sr" :: "d"((UWORD)flags) : "memory", "cc"); }
 static inline uintptr_t native_sched_masked(uintptr_t flags) { return flags | 0x0700; }
-static inline void native_sched_idle(void) { __asm__ volatile ("stop #0x2000; ori.w #0x0700,%%sr" ::: "memory", "cc"); }
+static inline void native_sched_wait_irq(void) { __asm__ volatile ("stop #0x2000; ori.w #0x0700,%%sr" ::: "memory", "cc"); }
 #endif
 #endif
+static inline void native_sched_idle(void)
+{
+#if ARCH_X86_64 && CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+    cuis_input_idle();
+#else
+    native_sched_wait_irq();
+#endif
+}
 /* Remove every borrowed caller execution identity from root CPU storage.
  * Root never enters user mode; these supervisor stacks are kernel-owned. */
 static inline void native_sched_root_context(NATIVE_SCHED_CONTEXT *c,PD *pd,uintptr_t top)

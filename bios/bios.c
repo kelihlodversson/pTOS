@@ -52,6 +52,9 @@
 #include "gemerror.h"
 #include "vt52.h"
 #include "cdis_console.h"
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES && !ARCH_X86_64
+#include "../aes/cuis_input.h"
+#endif
 #include "processor.h"
 #include "initinfo.h"
 #include "machine.h"
@@ -515,6 +518,9 @@ static void bios_init(void)
     }
 #if CONF_WITH_CDIS_SURFACES
     vbl_list[2] = cdis_console_frame;
+#if CONF_WITH_CUIS && !ARCH_X86_64
+    vbl_list[0] = cuis_compose_tick;
+#endif
 #endif
 #if CONF_WITH_VIRTIO_GPU
     /* The GPU update only submits when its preceding request completed. */

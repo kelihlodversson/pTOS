@@ -5,32 +5,31 @@
 #include "raster.h"
 #include "gemerror.h"
 #include "console_query.h"
-
-#if defined(__x86_64__)
+#include "runtime.h"
 #include "cuisbind.h"
 #include "cuis_wait.h"
 
 static UQUAD input_gemdos(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
-    return cuis_x32_syscall(1,function,a,b,c,d,0,0);
+    return dl_syscall(function,a,b,c,d,0,0);
 }
 
 static LONG input_wait(LONG session, CUIS_POLL_REQUEST *request,
                        CUIS_POLL_RESULT *record, BOOL sample)
 {
-    LONG fd = cuis_x32_call(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE,0,0,0,0);
+    LONG fd = cuis_native_call(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE,0,0,0,0);
     return cuis_wait(input_gemdos,fd,session,request,record,sample);
 }
 
 static LONG input_session(void)
 {
-    return cuis_x32_call(CUIS_SESSION_START,0,0,0,0,0,0);
+    return cuis_native_call(CUIS_SESSION_START,0,0,0,0,0,0);
 }
 
 int vdi_cuis_pointer(unsigned long operation, uintptr_t form)
 {
     LONG session = input_session();
-    return session < 0 ? session : cuis_x32_call(CUIS_POINTER_UPDATE,session,operation,form,0,0,0);
+    return session < 0 ? session : cuis_native_call(CUIS_POINTER_UPDATE,session,operation,form,0,0,0);
 }
 
 static int locator(struct screen *w, VDIPB *pb, BOOL sample)
@@ -42,7 +41,7 @@ static int locator(struct screen *w, VDIPB *pb, BOOL sample)
     if (pb->control[1] != 1 || !pb->ptsin || !pb->ptsout || !pb->intout) return EINVAL;
     session = input_session();
     if (session < 0) return session;
-    result = cuis_x32_call(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
+    result = cuis_native_call(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
                           (uintptr_t)&buttons,(uintptr_t)&modifiers,0);
     if (result != E_OK) return result;
     if (!__atomic_test_and_set(&w->locator_started,__ATOMIC_RELAXED)) {
@@ -69,27 +68,20 @@ static int locator(struct screen *w, VDIPB *pb, BOOL sample)
     }
     return E_OK;
 }
-#endif
-
 static int string_input(VDIPB *pb, BOOL sample)
 {
     int count, i;
     unsigned int mask;
-#if defined(__x86_64__)
     LONG session;
-#endif
     if (!pb->intin || !pb->intout || pb->control[3] < 1) return EINVAL;
-#if defined(__x86_64__)
     session = input_session();
     if (session < 0 && session != EINVFN) return session;
-#endif
     count = pb->intin[0];
     if (count == INT16_MIN) return ERANGE;
     mask = count < 0 ? 0xffffU : 0xffU;
     if (count < 0) count = -count;
     for (i = 0; i < count; ++i) {
         LONG key;
-#if defined(__x86_64__)
         if (session >= 0) {
             CUIS_POLL_REQUEST request = {0};
             CUIS_POLL_RESULT record;
@@ -99,7 +91,6 @@ static int string_input(VDIPB *pb, BOOL sample)
             if (ready <= 0 || !(ready & CUIS_READY_KEY)) return ready < 0 ? ready : E_OK;
             key = record.key;
         } else
-#endif
         {
             if (sample && !Bconstat(2)) break;
             key = Bconin(2);
@@ -122,11 +113,7 @@ int vdi_workstation_input(struct screen *w, VDIPB *pb)
     }
     mode = __atomic_load_n(&w->input_mode[pb->control[0] == 28 ? 0 : 3],__ATOMIC_RELAXED);
     if (pb->control[0] == 31) return string_input(pb,mode);
-#if defined(__x86_64__)
     return locator(w,pb,mode);
-#else
-    return EINVFN;
-#endif
 }
 
 static void console_write(const char *text)
@@ -174,10 +161,8 @@ int vdi_console_escape(VDIPB *pb)
         pb->intout[0] = pb->control[4] = 1;
         break;
     case 17: Scrdmp(); break;
-#if defined(__x86_64__)
     case 18: case 19:
         return vdi_cuis_pointer(operation == 18 ? CUIS_POINTER_SHOW_RESET : CUIS_POINTER_HIDE,0);
-#endif
     default:
         return EINVFN;
     }

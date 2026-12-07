@@ -39,6 +39,49 @@ permissions:
   contents: read
 
 jobs:
+  native-cdis-scene:
+    name: Native libvdi and CDIS scanout (${{ matrix.arch }}${{ matrix.fastcall && ' fastcall' || '' }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: arm, guest: ARM, qemu: qemu-system-arm}
+          - {arch: m68k, guest: M68K, qemu: qemu-system-misc}
+          - {arch: m68k, guest: M68K, qemu: qemu-system-misc, fastcall: 'y'}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: ${{ matrix.arch }}
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: dosfstools mtools ${{ matrix.qemu }}
+      - name: Verify routed input, direct surface writes and console restoration
+        env:
+          ARCH_NAME: ${{ matrix.arch }}
+          FASTCALL: ${{ matrix.fastcall }}
+          GUEST: ${{ matrix.guest }}
+        run: |
+          make "virt-${ARCH_NAME}-aspace_defconfig"
+          CONFIG_= python3 - <<'PYCONFIG'
+          import os
+          import kconfiglib
+          config = kconfiglib.Kconfig()
+          config.load_config()
+          options = ["CONF_WITH_MMAP", "CONF_WITH_ELF_SHARED", "CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS"]
+          if os.environ["FASTCALL"] == "y":
+              options.append("CONF_WITH_MFASTCALL")
+          for name in options:
+              config.syms[name].set_value(2)
+              assert config.syms[name].str_value == "y", name
+          config.write_config()
+          PYCONFIG
+          make -j2 all obj/libvdi/SCENEN.TOS
+          python3 tools/test-cdis-native.py "$GUEST"
+
   xfs-bio:
     name: XFS BIO ext2 (${{ matrix.config }}${{ matrix.fastcall && ' fastcall' || '' }})
     runs-on: ubuntu-24.04

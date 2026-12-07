@@ -77,6 +77,20 @@ for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "n", preset
 
+# CUIS can be enabled on native truecolor targets before their libaes port.
+for preset in ("virt-arm-aspace", "virt-m68k-aspace"):
+    config = kconfiglib.Kconfig(warn_to_stderr=False)
+    config.load_config("configs/" + preset + "_defconfig")
+    for name in ("CONF_WITH_MMAP", "CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS"):
+        config.syms[name].set_value(2)
+        assert config.syms[name].str_value == "y", (preset, name)
+    assert config.syms["CONF_WITH_LIBAES"].str_value == "n", preset
+    config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
+    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
+    config.syms["CONF_WITH_MULTITHREADING"].set_value(2)
+    config.syms["CONF_WITH_CDIS_SURFACES"].set_value(0)
+    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
+
 # Master's 32-bit address-space presets must not enable kernel AES; they
 # retain the external CLI until libaes is ported to those architectures.
 for preset in ("virt-arm-aspace", "virt-m68k-aspace", "falcon-aspace", "amiga-aspace"):
@@ -180,9 +194,11 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     native = kconfiglib.Kconfig(warn_to_stderr=False)
     native.load_config("configs/pc-x86_64_defconfig")
     native.load_config("tools/hosted-legacy-profile.config", replace=False)
+    native.syms["CONF_WITH_MULTITHREADING"].set_value(2)
     native.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     native.syms["CONF_WITH_LIBAES"].set_value(2)
     native.syms["CONF_WITH_XFS"].set_value(2)
+    assert native.syms["CONF_WITH_CUIS"].str_value == "y"
     # These fixtures mock physical stacks; real stack-address assertions run
     # in the QEMU memtest, not on the host process's stack.
     native.syms["CONF_WITH_X86_64_MEMTEST"].set_value(0)

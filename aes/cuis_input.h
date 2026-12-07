@@ -1,4 +1,4 @@
-/* Interrupt backend for the currently x32-only CUIS input path. */
+/* Interrupt backend for CUIS input. */
 #ifndef CUIS_INPUT_H
 #define CUIS_INPUT_H
 #include "portab.h"
