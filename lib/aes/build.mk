@@ -173,9 +173,9 @@ $(LIBAES_OBJDIR)/directory_alias.o: lib/aes/directory_alias.c lib/aes/directory_
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_ABI) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
 
-$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h lib/aes/object_helpers.h lib/aes/resource_context.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)
-	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -c $< -o $@
+	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 
 LIBAES_OBJECTS = $(LIBAES_OBJDIR)/aespb.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
     $(LIBAES_OBJDIR)/directory_alias.o $(LIBAES_OBJDIR)/formatter.o $(LIBAES_OBJDIR)/startup.o \
@@ -360,12 +360,12 @@ $(LIBAES_OBJDIR)/gemmenubar.o: aes/shared/gemmenubar.c aes/shared/gemmenubar.h i
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes/shared -c $< -o $@
 
 $(LIBAES_OBJDIR)/mforms.c $(LIBAES_OBJDIR)/mforms.h &: mrd aes/mform.rsc aes/mform.def
-	@mkdir -p obj/libaes
+	@mkdir -p $(@D)
 	./mrd -pmform aes/mform $(LIBAES_OBJDIR)/mforms
 $(LIBAES_OBJDIR)/mforms.o: $(LIBAES_OBJDIR)/mforms.c $(LIBAES_OBJDIR)/mforms.h include/libaes.h include/aesglobal.h include/mform.h $(AUTOCONF_H)
-	$(LDSO_CC) $(LIBAES_CFLAGS) -Iobj/libaes -include gem.h -c $< -o $@
+	$(LDSO_CC) $(LIBAES_CFLAGS) -I$(LIBAES_OBJDIR) -include gem.h -c $< -o $@
 $(LIBAES_OBJDIR)/graphics.o: lib/aes/graphics.c lib/aes/graphics.h lib/aes/layout.h lib/aes/application.h lib/aes/transport.h include/libaes.h include/aesglobal.h include/mform.h include/cuis.h $(LIBAES_OBJDIR)/mforms.h $(AUTOCONF_H)
-	$(LDSO_CC) $(LIBAES_CFLAGS) -Iobj/libaes -c $< -o $@
+	$(LDSO_CC) $(LIBAES_CFLAGS) -I$(LIBAES_OBJDIR) -c $< -o $@
 
 $(LIBAES_OBJDIR)/tracking.o: lib/aes/tracking.c lib/aes/tracking.h include/libaes.h include/aesglobal.h aes/shared/gemobjbounds.h $(AUTOCONF_H)
 	@mkdir -p $(@D)

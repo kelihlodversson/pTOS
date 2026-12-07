@@ -13,12 +13,14 @@ rpi2-aspace                              arm-rpi
 rpi3                                     arm-rpi
 rpi4                                     arm-rpi
 virt-arm-aspace                          arm-virt
+virt-arm-desktop                         arm-virt
 virt-arm-tc32                            arm-virt
 amiga-aspace                             m68k-amiga
 amiga-aspace040                          m68k-amiga
 falcon-aspace                            m68k-atari
 falcon-aspace040                         m68k-atari
 virt-m68k-aspace                         m68k-other
+virt-m68k-desktop                        m68k-other
 pc-x86_64                                x86-boot-a
 pc-x86_64-callbacks                      x86-boot-b
 pc-x86_64-desktop                        x86-desktop

@@ -4,6 +4,10 @@
 #include "gemsuper.h"
 #include "libaes.h"
 #include "app_context.h"
+#include "object_helpers.h"
+#include "pexecve.h"
+#include "resource_context.h"
+#include "shell_state.h"
 #include "transport.h"
 #include "gemerror.h"
 #include "string.h"
@@ -99,44 +103,238 @@ static BOOL accessible(const void *p, unsigned long bytes, BOOL write)
 
 /* GEM strings can end near a page boundary. Only check bytes that may be
  * read, even when the API permits a longer string. */
-static BOOL readable_string(const char *text, unsigned int maximum)
+static BOOL readable_terminator(const char *text, unsigned int maximum, BOOL environment)
 {
+    BOOL zero = FALSE;
     while (maximum && text) {
         unsigned int bytes = 4096 - ((uintptr_t)text & 4095);
         if (bytes > maximum) bytes = maximum;
         if (!accessible(text,bytes,FALSE)) return FALSE;
         while (bytes--) {
-            if (!*text++) return TRUE;
+            if (!*text) {
+                if (!environment || zero) return TRUE;
+                zero = TRUE;
+            } else zero = FALSE;
+            text++;
             --maximum;
         }
     }
     return FALSE;
 }
 
-static BOOL object_tree(const OBJECT *tree, BOOL write)
+static BOOL readable_string(const char *text, unsigned int maximum)
 {
-    unsigned int count;
-    if (!tree || ((uintptr_t)tree & 1)) return FALSE;
-    for (count = 0; count <= 32767; ++count) {
-        if (!accessible(tree + count,sizeof(*tree),write)) return FALSE;
-        if (tree[count].ob_flags & LASTOB) return TRUE;
-    }
-    return FALSE;
+    return readable_terminator(text,maximum,FALSE);
 }
 
-/* Validate pointers that cross the PB boundary before invoking an operation.
- * The object/resource engine retains ownership of its native nested layouts. */
-static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a)
+static BOOL aligned_access(const void *p, unsigned long bytes, BOOL write)
+{
+    return !((uintptr_t)p & 1) && accessible(p,bytes,write);
+}
+
+static BOOL object_spec(const OBJECT *object, OBSPEC *spec)
+{
+    if (!(object->ob_flags & INDIRECT)) {
+        *spec = object->ob_spec;
+        return TRUE;
+    }
+    if (!aligned_access(object->ob_spec.indirect,sizeof(*spec),FALSE)) return FALSE;
+    *spec = *object->ob_spec.indirect;
+    return TRUE;
+}
+
+static BOOL icon_payload(const OBSPEC *spec, BOOL colour)
+{
+    const ICONBLK *icon;
+    const CICON *variant, *slow;
+    ULONG bytes;
+    BOOL advance = FALSE;
+
+    if (!aligned_access(spec->iconblk,colour ? sizeof(CICONBLK) : sizeof(ICONBLK),FALSE))
+        return FALSE;
+    icon = spec->iconblk;
+    if (icon->ib_wicon <= 0 || (icon->ib_wicon & 15) || icon->ib_hicon <= 0)
+        return FALSE;
+    bytes = (ULONG)(icon->ib_wicon/8)*icon->ib_hicon;
+    if (!aligned_access(icon->ib_pmask,bytes,FALSE) ||
+        !aligned_access(icon->ib_pdata,bytes,FALSE) || !readable_string(icon->ib_ptext,128))
+        return FALSE;
+    if (!colour) return TRUE;
+
+    slow = variant = spec->ciconblk->mainlist;
+    for (; variant; variant = variant->next_res) {
+        ULONG pixels;
+        if (!aligned_access(variant,sizeof(*variant),FALSE) ||
+            variant->num_planes <= 0 || variant->num_planes > 16)
+            return FALSE;
+        pixels = bytes*(UWORD)variant->num_planes;
+        if (!aligned_access(variant->col_data,pixels,FALSE) ||
+            !aligned_access(variant->col_mask,bytes,FALSE) ||
+            (variant->sel_data && (!aligned_access(variant->sel_data,pixels,FALSE) ||
+                                   !aligned_access(variant->sel_mask,bytes,FALSE))))
+            return FALSE;
+        if (variant->next_res == slow) return FALSE;
+        if (advance) slow = slow->next_res;
+        advance = !advance;
+    }
+    return TRUE;
+}
+
+static BOOL object_payload(const OBJECT *object, BOOL edit)
+{
+    WORD type = object->ob_type & 255;
+    OBSPEC spec;
+    const TEDINFO *ted;
+    const BITBLK *bitmap;
+    BOOL formatted;
+
+    if (!object_spec(object,&spec)) return FALSE;
+    if (spec.index == -1) return !edit;
+    switch (type) {
+    case G_STRING: case G_BUTTON: case G_TITLE:
+        return readable_string(spec.free_string,128);
+    case G_TEXT: case G_BOXTEXT: case G_FTEXT: case G_FBOXTEXT:
+        ted = spec.tedinfo;
+        if (!aligned_access(ted,sizeof(*ted),FALSE)) return FALSE;
+        formatted = type == G_FTEXT || type == G_FBOXTEXT;
+        if (!readable_string(ted->te_ptext,formatted ? MAX_LEN : 128) ||
+            (formatted && !readable_string(ted->te_ptmplt,MAX_LEN)))
+            return FALSE;
+        if (!formatted || !edit) return TRUE;
+        return ted->te_txtlen >= 2 && ted->te_txtlen <= MAX_LEN &&
+               ted->te_tmplen >= 1 && ted->te_tmplen < MAX_LEN &&
+               accessible(ted->te_ptext,ted->te_txtlen,TRUE) &&
+               readable_string(ted->te_pvalid,MAX_LEN);
+    case G_IMAGE:
+        bitmap = spec.bitblk;
+        return aligned_access(bitmap,sizeof(*bitmap),FALSE) &&
+               bitmap->bi_wb > 0 && !(bitmap->bi_wb & 1) && bitmap->bi_hl > 0 &&
+               aligned_access(bitmap->bi_pdata,(ULONG)bitmap->bi_wb*bitmap->bi_hl,FALSE);
+    case G_ICON: case G_CICON:
+        return icon_payload(&spec,type == G_CICON);
+    case G_USERDEF:
+        return aligned_access(spec.userblk,sizeof(*spec.userblk),FALSE) &&
+               spec.userblk->ub_code &&
+               accessible((const void *)((uintptr_t)spec.userblk->ub_code & ~(uintptr_t)1),2,FALSE);
+    default:
+        /* Scalar specs and unsupported kinds have no interpreted payload. */
+        return TRUE;
+    }
+}
+
+/* A tree may contain detached objects, which a later objc_add can attach.
+ * Mark connected object indices and reject cycles in any detached subtree. */
+static BOOL object_roots(const WORD *parents, UBYTE *state, unsigned int count)
+{
+    enum { VISITING = 1, CONNECTED, DETACHED };
+    unsigned int i;
+    WORD node;
+    UBYTE result;
+
+    memset(state,0,count);
+    state[ROOT] = CONNECTED;
+    for (i = 1; i < count; i++) {
+        node = (WORD)i;
+        while (node != NIL && !state[node]) {
+            state[node] = VISITING;
+            node = parents[node];
+        }
+        if (node != NIL && state[node] == VISITING) return FALSE;
+        result = node != NIL && state[node] == CONNECTED ? CONNECTED : DETACHED;
+        node = (WORD)i;
+        while (node != NIL && state[node] == VISITING) {
+            state[node] = result;
+            node = parents[node];
+        }
+    }
+    /* Normalize to booleans for operation-specific index checks. */
+    for (i = 1; i < count; i++) state[i] = state[i] == CONNECTED;
+    state[ROOT] = TRUE;
+    return TRUE;
+}
+
+static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD other,
+                            const char *text, AESGLOBAL *global)
+{
+    unsigned int count, i;
+    WORD *parents, parent;
+    UBYTE *connected;
+    OBSPEC spec;
+    BOOL ok = FALSE;
+    BOOL write = opcode != OBJC_DRAW && opcode != OBJC_FIND && opcode != OBJC_OFFSET &&
+        opcode != WIND_SET && opcode != MENU_POPUP;
+    BOOL draw = opcode != OBJC_OFFSET && opcode != OBJC_ADD && opcode != OBJC_DELETE &&
+        opcode != OBJC_ORDER && opcode != RSRC_OBFIX && opcode != MENU_ICHECK;
+
+    for (count = 0; count <= 32767; count++) {
+        if (!aligned_access(tree ? tree+count : NULL,sizeof(*tree),write)) return FALSE;
+        if (tree[count].ob_flags & LASTOB) break;
+    }
+    if (count > 32767 || index < ROOT || (unsigned int)index > count ||
+        (other != NIL && (other < ROOT || (unsigned int)other > count)))
+        return FALSE;
+    count++;
+    if (tree[ROOT].ob_next != NIL) return FALSE;
+    parents = aes_temporary_alloc(count*(sizeof(*parents)+sizeof(*connected)),global);
+    if (!parents) return FALSE;
+    connected = (UBYTE *)(parents+count);
+    if (!aes_object_map_parents(tree,count,parents) || !object_roots(parents,connected,count)) goto done;
+
+    if (opcode == OBJC_ADD) {
+        if (other <= ROOT || parents[other] != NIL) goto done;
+        for (parent = index; parent != NIL; parent = parents[parent])
+            if (parent == other) goto done;
+    } else if (opcode != RSRC_OBFIX && opcode != MENU_POPUP) {
+        if (!connected[index] || (other != NIL && !connected[other])) goto done;
+    }
+    if (draw)
+        for (i = 0; i < count; i++) {
+            BOOL edit = (opcode == OBJC_EDIT && i == (unsigned int)index) ||
+                (opcode == FORM_DO && (tree[i].ob_flags & EDITABLE));
+            if ((connected[i] || opcode == MENU_POPUP) && !object_payload(tree+i,edit)) goto done;
+        }
+    if (opcode == MENU_TEXT &&
+        (!object_spec(tree+index,&spec) || spec.index == -1 ||
+         !accessible(spec.free_string,strlen(text)+1,TRUE))) goto done;
+    ok = TRUE;
+done:
+    if (aes_resource_discard(parents) != E_OK) ok = FALSE;
+    return ok;
+}
+
+static BOOL shell_write_operands(WORD mode, WORD execution, const void *command,
+                                 const char *tail)
+{
+    UWORD extensions = (UWORD)mode & 0xff00;
+    BOOL parse;
+    UBYTE length;
+
+    mode = (UWORD)mode & 255;
+    if (extensions & ~(SW_ENVIRON|SW_DEFDIR)) return TRUE; /* Unsupported by shell_write. */
+    if (mode == SWM_AESMSG) return extensions || accessible(command,16,FALSE);
+    if (mode != SWM_LAUNCH && mode != SWM_LAUNCHNOW && mode != SWM_LAUNCHACC) return TRUE;
+    if (extensions) {
+        const SHELW *extended = command;
+        if (!aligned_access(extended,sizeof(*extended),FALSE)) return FALSE;
+        if ((extensions & SW_DEFDIR) && extended->defdir &&
+            !readable_string(extended->defdir,AES_SHELL_PATH)) return FALSE;
+        if ((extensions & SW_ENVIRON) && extended->env &&
+            !readable_terminator(extended->env,AES_SHELL_ENV,TRUE)) return FALSE;
+        command = extended->newcmd;
+    }
+    if (!readable_string(command,AES_SHELL_PATH) || !accessible(tail,1,FALSE)) return FALSE;
+    parse = mode != SWM_LAUNCHNOW && execution == CL_PARSE;
+    length = (UBYTE)tail[0];
+    if (length == 127 && parse) return readable_string(tail+1,PEXECVE_ARG_MAX);
+    return length <= 126 && accessible(tail+1,length,FALSE);
+}
+
+/* Classic callers retain ownership of their parameter arrays and objects.
+ * Check the ranges the native operation will use before dispatching. */
+static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
+                           const void *window_pointer, AESGLOBAL *global)
 {
     const void *first = (const void *)a[0], *second = (const void *)a[1];
-    if ((opcode >= MENU_ICHECK && opcode <= MENU_TEXT) ||
-        (opcode >= OBJC_ADD && opcode <= OBJC_CHANGE) ||
-        opcode == FORM_DO || opcode == FORM_CENTER || opcode == FORM_KEYBD ||
-        opcode == FORM_BUTTON || opcode == GRAF_WATCHBOX || opcode == GRAF_SLIDEBOX ||
-        opcode == RSRC_OBFIX) {
-        BOOL read_only = opcode == OBJC_DRAW || opcode == OBJC_FIND || opcode == OBJC_OFFSET;
-        if (!object_tree(first,!read_only)) return FALSE;
-    }
     switch (opcode) {
     case APPL_READ: case APPL_WRITE:
         return in[1] >= 0 && accessible(first,in[1],opcode == APPL_READ);
@@ -151,14 +349,29 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a)
     case EVNT_MULTI:
         return !(in[0] & MU_MESAG) || accessible(first,16,TRUE);
     case MENU_BAR:
-        return !first || object_tree(first,TRUE);
+        return !first || object_operands(first,opcode,ROOT,NIL,NULL,global);
+    case MENU_IENABLE:
+        return object_operands(first,opcode,in[0] & 0x7fff,NIL,NULL,global);
     case MENU_TEXT:
-        return readable_string(second,256);
+        return readable_string(second,256) && object_operands(first,opcode,in[0],NIL,second,global);
+    case MENU_ICHECK: case MENU_TNORMAL: case OBJC_DELETE: case OBJC_DRAW:
+    case OBJC_FIND: case OBJC_OFFSET: case OBJC_ORDER: case OBJC_EDIT:
+    case OBJC_CHANGE: case FORM_DO: case FORM_BUTTON: case RSRC_OBFIX:
+        return object_operands(first,opcode,in[0],NIL,NULL,global);
+    case FORM_CENTER:
+        return object_operands(first,opcode,ROOT,NIL,NULL,global);
+    case OBJC_ADD: case FORM_KEYBD: case GRAF_SLIDEBOX:
+        return object_operands(first,opcode,in[0],in[1],NULL,global);
+    case GRAF_WATCHBOX:
+        return object_operands(first,opcode,in[1],NIL,NULL,global);
     case MENU_REGISTER: case FORM_ALERT: case RSRC_LOAD: case SCRP_WRITE:
         return readable_string(first,256);
-    case MENU_POPUP:
-        return accessible(first,sizeof(MENU),FALSE) && accessible(second,sizeof(MENU),TRUE) &&
-               object_tree(((const MENU *)first)->mn_tree,TRUE);
+    case MENU_POPUP: {
+        const MENU *menu = first;
+        return aligned_access(menu,sizeof(*menu),FALSE) && aligned_access(second,sizeof(MENU),TRUE) &&
+               menu->mn_item >= ROOT &&
+               object_operands(menu->mn_tree,opcode,menu->mn_menu,menu->mn_item,NULL,global);
+    }
     case GRAF_MOUSE:
         return in[0] != USER_DEF || accessible(first,sizeof(MFORM),FALSE);
     case FSEL_INPUT: case FSEL_EXINPUT:
@@ -169,15 +382,31 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a)
                (opcode != SHEL_FIND || readable_string(first,128));
     case SHEL_READ: case SHEL_RDEF:
         return accessible(first,128,TRUE) && accessible(second,128,TRUE);
-    case SHEL_WRITE: case SHEL_WDEF:
+    case WIND_SET:
+        switch (in[1]) {
+        case WF_NAME: case WF_INFO:
+            return readable_string(window_pointer,128);
+        case WF_NEWDESK:
+            return !window_pointer || object_operands(window_pointer,opcode,in[4],NIL,NULL,global);
+        default:
+            return TRUE;
+        }
+    case SHEL_WRITE:
+        return shell_write_operands(in[0],in[2],first,second);
+    case SHEL_WDEF:
         return (!first || readable_string(first,1024)) &&
-               (!second || (opcode == SHEL_WDEF ? readable_string(second,1024) : accessible(second,128,FALSE)));
+               (!second || readable_string(second,1024));
     case SHEL_ENVRN:
         return accessible(first,sizeof(void *),TRUE) && readable_string(second,256);
-    case SHEL_GET: case SHEL_PUT:
-        return in[0] >= 0 && accessible(first,in[0],opcode == SHEL_GET);
-    case 115:
-        return accessible(first,36,TRUE); /* RSHDR; the relocation code validates its records. */
+    case SHEL_GET:
+        return in[0] == SHEL_BUFSIZE || (in[0] >= 0 && accessible(first,in[0],TRUE));
+    case SHEL_PUT:
+        return in[0] >= 0 && accessible(first,in[0],FALSE);
+    case 115: {
+        const RSHDR *header = first;
+        return aligned_access(header,sizeof(*header),TRUE) &&
+               header->rsh_rssize >= sizeof(*header) && accessible(header,header->rsh_rssize,TRUE);
+    }
     default:
         return TRUE;
     }
@@ -191,7 +420,7 @@ LONG aes(AESPB *pb)
     WORD opcode;
     AESGLOBAL *g;
     OBJECT *tree;
-    void *pointer;
+    void *pointer = NULL;
     const struct aes_shape *shape;
 
     if (((uintptr_t)pb & 1) || !accessible(pb,sizeof(block),FALSE)) return EIMBA;
@@ -226,7 +455,13 @@ LONG aes(AESPB *pb)
     if (opcode != APPL_INIT && !g->ap_3resv) return EINVFN;
     if (control[1]) memcpy(in,block.intin,control[1]*sizeof(WORD));
     if (control[3]) memcpy(a,block.addrin,control[3]*sizeof(intptr_t));
-    if (!valid_operands(opcode,in,a)) return EIMBA;
+    if (opcode == WIND_GET && (in[1] == WF_COLOR || in[1] == WF_DCOLOR)) {
+        if (control[1] < 3) return EINVFN;
+        r[1] = in[2];
+    }
+    if (opcode == WIND_SET && (in[1] == WF_NAME || in[1] == WF_INFO || in[1] == WF_NEWDESK))
+        memcpy(&pointer,in+2,sizeof(pointer));
+    if (!valid_operands(opcode,in,a,pointer,g)) return EIMBA;
     tree = (OBJECT *)a[0];
 
     switch (opcode) {
@@ -304,7 +539,6 @@ LONG aes(AESPB *pb)
     case WIND_GET: r[0] = mt_wind_get(in[0],in[1],r+1,r+2,r+3,r+4,g); break;
     case WIND_CALC: r[0] = mt_wind_calc_grect(in[0],in[1],(GRECT *)(in+2),(GRECT *)(r+1),g); break;
     case WIND_SET:
-        memcpy(&pointer,in+2,sizeof(pointer));
         if (in[1] == WF_NAME || in[1] == WF_INFO)
             r[0] = mt_wind_set_str(in[0],in[1],pointer,g);
         else if (in[1] == WF_NEWDESK)

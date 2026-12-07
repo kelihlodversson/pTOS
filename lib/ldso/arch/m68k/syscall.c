@@ -34,6 +34,7 @@ static const char *shape(uint32_t fn)
     case 0x4b: return "wlll";           /* Pexec (mode, name, tail, environment) */
     case 0x4c: return "w";              /* Pterm (code) */
     case 0x104: return "wlw";           /* Fcntl (handle, argument, command) */
+    case 0x130: return "wll";           /* Dcntl (command, path, argument) */
     case 0x13a: return "wwl";          /* Pwaitpid (pid, flags, usage) */
     case 0x154: return "wll";           /* Ssystem (mode, arg1, arg2) */
     case 0x17d: return "llw";           /* Maccess (address, length, mode) */
