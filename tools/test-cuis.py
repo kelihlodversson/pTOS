@@ -22,13 +22,13 @@ for preset, available in (("pc-x86_64", True), ("virt-arm-aspace", False),
     config.syms["CONF_WITH_LIBAES"].set_value(2)
     config.syms["CONF_WITH_XFS"].set_value(0)
     assert config.syms["CONF_WITH_XFS"].str_value == "y"
-    assert (config.syms["CONF_WITH_CUIS"].str_value == "y") == available
-    if available:
-        assert config.syms["CONF_WITH_FPOLL_TIME64"].str_value == "y"
+    assert (config.syms["CONF_WITH_LIBAES"].str_value == "y") == available
+    assert config.syms["CONF_WITH_CUIS"].str_value == "y"
+    assert config.syms["CONF_WITH_FPOLL_TIME64"].str_value == "y"
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
     config.syms["CONF_WITH_ELF_SHARED"].set_value(0)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n"
+    assert config.syms["CONF_WITH_CUIS"].str_value == ("n" if available else "y")
     # The native process profile of the MMU presets does not depend on CUIS.
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
 
@@ -37,7 +37,7 @@ for preset in ("pc-x86_64", "pc-x86_64-eager", "virt-arm-aspace", "virt-m68k-asp
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n"
+    assert config.syms["CONF_WITH_CUIS"].str_value == ("y" if preset.startswith("virt-") else "n")
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
 
 # The external GEM desktop/resources must survive removal of both kernel
@@ -68,14 +68,14 @@ for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_CDIS_SURFACES"):
     assert config.syms[name].str_value == "y", name
 assert config.syms["CONF_WITH_X86_64_MEMTEST"].str_value == "n"
 
-# Headless address-space presets expose the same native process profile.
+# Console-first address-space presets expose the same native process profile.
 for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y", preset
     config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "n", preset
+    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
 
 # CUIS can be enabled on native truecolor targets before their libaes port.
 for preset in ("virt-arm-aspace", "virt-m68k-aspace"):

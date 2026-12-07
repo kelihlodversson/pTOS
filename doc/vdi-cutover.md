@@ -113,7 +113,8 @@ the native surface or AES redraw interfaces. The old scanout client and
 its syscall class have been removed.
 
 ARM and classic m68k can enable `CONF_WITH_CUIS` on builds with CDIS,
-private address spaces and `Fpoll_time64`. Both call the same CUIS
+private address spaces and `Fpoll_time64`. The virt-ARM and virt-m68k
+address-space presets enable it and continue to boot the console. Both call the same CUIS
 dispatcher as x32. ARM uses SVC 23 and m68k uses TRAP #2 with D0 set
 to the `CUIS` selector. The 32-bit transports copy six native-endian
 64-bit arguments from the caller before dispatch. CUIS runs the common
@@ -228,6 +229,9 @@ cursor form, nested hide/show and the reset operation on the presented pixels.
 The probe uses VDI on ARM and the same Line-A adapter that OrthoTOS uses on
 m68k. It checks that a second managed thread can open its own render scope
 but cannot close the first thread’s scope.
+The regular native regression also runs CUIS endpoint retirement, stream
+ownership, observed child completion and cancellation of admitted waits on
+both virtual machines through their normal syscall bindings.
 
 `make orthotos-boot-test` checks the virt-m68k kernel symbol table for
 the retired entry points, workstation and blitters and for FreeType.
