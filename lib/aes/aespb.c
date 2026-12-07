@@ -581,6 +581,10 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
         return EINVFN;
     }
     shape = shapes + opcode;
+    /* Legacy AES fills addrout[0] for rsrc_gaddr even when the caller
+     * declares zero address outputs. Normalize before checking the buffer. */
+    if (opcode == RSRC_GADDR && control[4] == 0)
+        control[4] = shape->addrout;
     if (control[1] < shape->intin || control[1] > 16 ||
         control[2] < shape->intout || control[2] > 7 ||
         control[3] < shape->addrin || control[3] > 3 ||
