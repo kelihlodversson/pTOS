@@ -6,7 +6,7 @@
 #include <stddef.h>
 struct kthread;
 struct kaspace;
-#if CONF_WITH_SAVED_RETURN
+#if CONF_WITH_SAVED_RETURN || (ARCH_M68K && CONF_WITH_USER_CALLBACKS)
 #if ARCH_X86_64
 #include "arch/x86_64/thread_startup_x32.h"
 typedef X32_THREAD_ENTRY_IMAGE SYSCALL_USER_IMAGE;
@@ -28,6 +28,8 @@ typedef char syscall_m68k_layout_check[(sizeof(SYSCALL_M68K_FRAME) == 72 &&
     offsetof(SYSCALL_M68K_FRAME, sr) == 64 && offsetof(SYSCALL_M68K_FRAME, pc) == 66 &&
     offsetof(SYSCALL_M68K_FRAME, format) == 70 && offsetof(SYSCALL_USER_IMAGE, fpu) == 72) ? 1 : -1];
 #endif
+#endif
+#if CONF_WITH_SAVED_RETURN
 typedef struct syscall_return {
     struct kthread *owner; /* borrowed only during this authenticated invocation */
     struct kaspace *space;

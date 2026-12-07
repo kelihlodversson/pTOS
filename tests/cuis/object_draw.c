@@ -29,13 +29,40 @@
 #include "gem_forms.h"
 #include "box_animations.h"
 #include "gem_draw_probe.h"
-#include "vdi_service.h"
 #include "../../lib/aes/transport.h"
 #define VERIFY(c) do { if (!(c)) { __builtin_printf("object draw failure: %d\n",__LINE__); return __LINE__; } } while (0)
 static LONG session_error, graphics_error;
 static int opens, closes, nesting, calls, texts;
-static WORD image[120][160], last_text[256], last_count, last_text_x, last_text_y;
+static WORD last_text[256], last_count, last_text_x, last_text_y;
 static struct { WORD mode, color, interior, clip[4], line, line_type, line_pattern; } workstation[4096];
+struct vdi_surface {
+    WORD pixels[120][160];
+    int fd, refs;
+    ULONG format;
+};
+static VDI_SURFACE frame_surface = { .refs = 1, .format = CDIS_XRGB8888_LE };
+
+static BOOL paint_test_frame(const WM_FRAME_STATE *state, WORD object, BOOL selected)
+{
+    GRECT viewport = state->border;
+    viewport.g_w += 2;
+    viewport.g_h += 2;
+    return aes_frame_paint_surface(99,state,object,selected,&aes_global,&frame_surface,&viewport);
+}
+
+#define image (frame_surface.pixels)
+struct vdi_render_context {
+    VDI_SURFACE *scope[16];
+    unsigned depth;
+};
+static struct vdi_render_context display_context;
+static int surface_fd, surface_window;
+static unsigned surface_count;
+static WORD (*render_pixels(void))[160]
+{
+    if (!display_context.depth) return image;
+    return display_context.scope[display_context.depth-1]->pixels;
+}
 static PARMBLK callback_parameters;
 static BOOL draw_error, window_update, allocation_error, release_error;
 static ULONG background_state;
@@ -50,10 +77,11 @@ static WORD corner_x, corner_y, corner_width;
 static int corner_vertical, corner_horizontal, patterned_segments, bad_line_type;
 static int releases, mouse_nesting, mouse_releases;
 static BOOL input_error, mouse_error, foreign_display, popup_mode, bar_mode;
+static BOOL check_dropdown_redraw, dropdown_redraw_ok;
 static WORD bar_height, bar_events, bar_message[8];
 static BOOL bar_stream, bar_line_error, bar_close_error, bar_write_block;
 static int bar_writes;
-static WORD bar_trial_height, bar_snapshot_handle, bar_claimed;
+static WORD bar_trial_height, bar_claimed;
 static LONG bar_ticket;
 static BOOL bar_trial, bar_finish_error;
 static int bar_failed_closes;
@@ -61,8 +89,8 @@ static BOOL accessory_entry, accessory_gone;
 static BOOL accessory_self, self_blocked;
 static int opaque_entry;
 static LONG bar_recipient;
-static int display_waits, keyboard_nesting, snapshot_reads, snapshot_writes, redraws, unowned_redraws;
-static BOOL keyboard_error, snapshot_error, popup_paint_failure, popup_changed_before_failure;
+static int display_waits, keyboard_nesting, scopes_opened, scopes_closed, redraws, unowned_redraws;
+static BOOL keyboard_error, layer_error, popup_paint_failure, popup_changed_before_failure;
 static int popup_paints;
 static WORD modal_keys[16];
 static int modal_count, modal_at;
@@ -79,7 +107,8 @@ static int gesture_count, gesture_at, bad_gesture;
 static WORD mouse_x = 50, mouse_y = 50;
 static BOOL tracking_mode, tracking_stale;
 static WORD tracking_buttons;
-static BOOL invalidate_global, bad_layout_font, fail_layout_close;
+static BOOL invalidate_global, bad_layout_font;
+static LONG display_error;
 static ULONG callbacks;
 static OBJECT *mutation_target;
 static int mutation_kind;
@@ -113,8 +142,17 @@ BOOL aes_frames_suspend(AESGLOBAL *global) { (void)global; frame_overlay_depth++
 void aes_frames_resume(AESGLOBAL *global) { (void)global; if (frame_overlay_depth) frame_overlay_depth--; else bad_overlay_scope++; }
 BOOL aes_frames_dialog(BOOL begin, AESGLOBAL *global)
 {
-    if (begin) { frame_dialog_depth++; return aes_frames_suspend(global); }
-    if (frame_dialog_depth) { frame_dialog_depth--; aes_frames_resume(global); }
+    AES_WINDOW_STATE *windows = &aes_app_context(global)->windows;
+    if (begin) {
+        frame_dialog_depth++;
+        windows->frame_dialogs++;
+        return aes_frames_suspend(global);
+    }
+    if (frame_dialog_depth) {
+        frame_dialog_depth--;
+        windows->frame_dialogs--;
+        aes_frames_resume(global);
+    }
     return TRUE;
 }
 LONG aes_application_session(AESGLOBAL *global) { return global && global->ap_id >= 0 && !session_error ? 7 : EACCDN; }
@@ -145,6 +183,9 @@ LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     (void)c; (void)d; (void)e; (void)f;
+    if (fn == CUIS_WINDOW_CREATE) return ++surface_window;
+    if (fn == CUIS_WINDOW_SURFACE || fn == CUIS_WINDOW_DESTROY || fn == CUIS_WINDOW_SHOW)
+        return nesting ? E_OK : EACCDN;
     if (fn == CUIS_ENTRY_INFO) {
         CUIS_ENTRY_STATE *entry = (CUIS_ENTRY_STATE *)(uintptr_t)d;
         if (opaque_entry && b == 0) {
@@ -313,6 +354,18 @@ short mt_evnt_multi(short events, short clicks, short mask, short state,
     if (!mouse_nesting || events != (MU_BUTTON|MU_M1) || clicks != 1 || mask != 255 || (!bar_mode && state != (popup_mode ? 1 : 0))) {
         bad_gesture++; return 0;
     }
+    if (check_dropdown_redraw && bar_mode && gesture_at == 1) {
+        AES_MENU_STATE *menu = &aes_app_context(global)->menu;
+        int scopes = scopes_opened, draws = texts;
+        WORD item = (WORD)0x8009;
+        dropdown_redraw_ok = display_context.depth &&
+            display_context.scope[display_context.depth-1] != menu->surface &&
+            mt_menu_ienable(menu->tree,item,DISABLE,global) &&
+            (menu->tree[9].ob_state & OS_DISABLED) && texts > draws &&
+            mt_menu_ienable(menu->tree,item,ENABLE,global) &&
+            !(menu->tree[9].ob_state & OS_DISABLED) && scopes_opened == scopes;
+        check_dropdown_redraw = FALSE;
+    }
     ready = MU_BUTTON;
     if (popup_mode) sb = 1;
     if (gesture_count) {
@@ -349,21 +402,43 @@ short mt_evnt_button(short clicks, short mask, short state, short *mx, short *my
     *mx = mouse_x; *my = mouse_y; *buttons = *mods = 0;
     return 1;
 }
-LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+int32_t vdi_display_metrics(VDI_DISPLAY_METRICS *metrics)
 {
-    VDI_SERVICE_DRAW_REQUEST *r = (void *)(uintptr_t)b;
-    VDI_SERVICE_DRAW_RESULT *out = (void *)(uintptr_t)c;
+    if (display_error) return display_error;
+    *metrics = (VDI_DISPLAY_METRICS){display_width, display_height, pixel_width,
+                                    pixel_height, bad_layout_font ? 0 : 8, 16, 256};
+    return E_OK;
+}
+
+enum { ORACLE_OPEN, ORACLE_CLOSE, ORACLE_CLIP, ORACLE_LINE, ORACLE_DRAW };
+typedef struct {
+    WORD handle, intout[45], ptsout[12];
+} ORACLE_WORKSTATION;
+typedef struct {
+    WORD code, nintin, nptsin;
+    WORD intin[128], ptsin[4];
+} ORACLE_DRAW_REQUEST;
+typedef struct {
+    WORD intout[45], ptsout[12];
+} ORACLE_DRAW_RESULT;
+
+static LONG raster_fixture(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+{
+    ORACLE_DRAW_REQUEST *r = (void *)(uintptr_t)b;
+    ORACLE_DRAW_RESULT *out = (void *)(uintptr_t)c;
     LONG x,y;
+    WORD (*pixels)[160] = render_pixels();
     (void)d;
-    if (fn == VDI_SERVICE_CLOSE) {
-        if (bar_close_error && a == (UWORD)bar_snapshot_handle) {
+    if (fn == ORACLE_CLOSE) {
+        closes++;
+        if (bar_close_error && bar_trial && display_context.depth) {
             bar_close_error = FALSE; bar_failed_closes++; return EACCDN;
         }
-        closes++; return fail_layout_close ? EACCDN : E_OK;
+        return E_OK;
     }
     if (graphics_error) return graphics_error;
-    if (fn == VDI_SERVICE_OPEN) {
-        VDI_SERVICE_WORKSTATION *ws = (void *)(uintptr_t)b;
+    if (fn == ORACLE_OPEN) {
+        ORACLE_WORKSTATION *ws = (void *)(uintptr_t)b;
         if (opens+1 >= (int)(sizeof(workstation)/sizeof(workstation[0]))) return ENSMEM;
         __builtin_memset(ws,0,sizeof(*ws));
         ws->handle = ++opens; ws->intout[0] = display_width-1; ws->intout[1] = display_height-1;
@@ -375,25 +450,12 @@ LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
         return E_OK;
     }
     if (a <= 0 || a >= sizeof(workstation)/sizeof(workstation[0])) return EACCDN;
-    if (!nesting && !window_update && !(fn == VDI_SERVICE_DRAW && r->code == 38)) return EACCDN;
-    if (fn == VDI_SERVICE_SCREEN_BUFFER) {
-        GRECT *rect = (void *)(uintptr_t)b;
-        WORD *buffer = (void *)(uintptr_t)c;
-        if (snapshot_error) return EACCDN;
-        if (bar_close_error && !d) bar_snapshot_handle = a;
-        for (y = 0; y < rect->g_h; y++) for (x = 0; x < rect->g_w; x++) {
-            if (d) image[y+rect->g_y][x+rect->g_x] = buffer[y*rect->g_w+x];
-            else buffer[y*rect->g_w+x] = image[y+rect->g_y][x+rect->g_x];
-        }
-        if (d) snapshot_writes++; else snapshot_reads++;
-        return E_OK;
-    }
-    if (fn == VDI_SERVICE_CLIP) {
+    if (!nesting && !window_update && !(fn == ORACLE_DRAW && r->code == 38)) return EACCDN;
+    if (fn == ORACLE_CLIP) {
         __builtin_memcpy(workstation[a].clip,(void *)(uintptr_t)c,8);
         return E_OK;
     }
-    if (fn == VDI_SERVICE_COLOR) { workstation[a].line = b; return (LONG)b; }
-    if (fn == VDI_SERVICE_LINE) {
+    if (fn == ORACLE_LINE) {
         if (!animation_fail_after) return EACCDN;
         if (animation_fail_after > 0) animation_fail_after--;
         if (bar_line_error) return EACCDN;
@@ -408,8 +470,6 @@ LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
             if (b == 2 && points[0] == corner_x && points[1] == corner_y &&
                 points[2] == corner_x+corner_width && points[3] == corner_y) corner_horizontal++;
         }
-        for (i = 0; i < (LONG)b*2; i++)
-            if (!tracking_mode && (points[i] < -10000 || points[i] > 10000)) return EINVAL;
         for (i = 1; i < (LONG)b; i++) {
             x = points[(i-1)*2]; y = points[(i-1)*2+1];
             x2 = points[i*2]; y2 = points[i*2+1];
@@ -420,8 +480,8 @@ LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
                     x >= workstation[a].clip[0] && x <= workstation[a].clip[2] &&
                     y >= workstation[a].clip[1] && y <= workstation[a].clip[3])
                     {
-                        if (workstation[a].mode == MD_XOR) image[y][x] ^= 15;
-                        else image[y][x] = workstation[a].line;
+                        if (workstation[a].mode == MD_XOR) pixels[y][x] ^= 15;
+                        else pixels[y][x] = workstation[a].line;
                     }
                 if (x == x2 && y == y2) break;
                 twice = error*2;
@@ -431,45 +491,143 @@ LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
         }
         return E_OK;
     }
-    if (fn != VDI_SERVICE_DRAW) return EINVFN;
-    if (draw_error) return EACCDN;
+    if (fn != ORACLE_DRAW) return EINVFN;
+    if (draw_error || (bar_line_error && bar_trial && r->code == 114 &&
+                       r->ptsin[1] == bar_trial_height-1)) return EACCDN;
     /* Permit the box fill, then fail the next painting operation. Font and
      * attribute queries and snapshot restoration must still succeed. */
     if (popup_paint_failure && (r->code == 114 || r->code == 8) && popup_paints++ > 0) {
-        popup_changed_before_failure = image[35][25] != 1;
+        popup_changed_before_failure = pixels[35][25] != 1;
         return EACCDN;
-    }
-    if (r->code == 114 || r->code == 8) {
-        int i;
-        for (i = 0; i < r->nptsin*2; i++) if (r->ptsin[i] < -10000 || r->ptsin[i] > 10000) return EINVAL;
     }
     if (r->code == 8) {
         int i;
-        for (i = r->nintin; i < VDI_SERVICE_MAX_TEXT; i++) if (r->intin[i]) return EINVAL;
+        for (i = r->nintin; i < (int)(sizeof(r->intin)/sizeof(r->intin[0])); i++) if (r->intin[i]) return EINVAL;
     }
     calls++;
     if (r->code == 102) out->intout[4] = screen_planes;
     else if (r->code == 38 || r->code == 12) {
         out->ptsout[0] = out->ptsout[2] = 8;
         out->ptsout[1] = 13; out->ptsout[3] = 16;
-        if (bad_layout_font) out->ptsout[2] = 0;
-    } else if (r->code == 32) workstation[a].mode = r->intin[0];
+    } else if (r->code == 17) workstation[a].line = r->intin[0];
+    else if (r->code == 32) workstation[a].mode = r->intin[0];
     else if (r->code == 15) workstation[a].line_type = r->intin[0];
     else if (r->code == 113) workstation[a].line_pattern = r->intin[0];
     else if (r->code == 25) workstation[a].color = r->intin[0];
     else if (r->code == 23) workstation[a].interior = r->intin[0];
     else if (r->code == 8) {
-        texts++; last_count = r->nintin; last_text_x = r->ptsin[0]; last_text_y = r->ptsin[1];
-        __builtin_memcpy(last_text,r->intin,2*last_count);
+        const WORD *clip = workstation[a].clip;
+        LONG left = r->ptsin[0], top = (LONG)r->ptsin[1]-13;
+        WORD i;
+        last_count = 0;
+        if (top > clip[3] || top+15 < clip[1]) return E_OK;
+        for (i = 0; i < r->nintin; i++, left += 8) {
+            if (left > clip[2] || left+7 < clip[0]) continue;
+            if (!last_count) { last_text_x = left; last_text_y = r->ptsin[1]; }
+            last_text[last_count++] = r->intin[i];
+        }
+        if (last_count) texts++;
     } else if (r->code == 114) {
         for (y = r->ptsin[1]; y <= r->ptsin[3]; y++) for (x = r->ptsin[0]; x <= r->ptsin[2]; x++) {
             if (x < 0 || x >= 160 || y < 0 || y >= 120 || x < workstation[a].clip[0] || x > workstation[a].clip[2] ||
                 y < workstation[a].clip[1] || y > workstation[a].clip[3]) continue;
-            if (workstation[a].mode == MD_XOR) image[y][x] ^= 15;
-            else image[y][x] = workstation[a].interior == FIS_HOLLOW ? WHITE : workstation[a].color;
+            if (workstation[a].mode == MD_XOR) pixels[y][x] ^= 15;
+            else pixels[y][x] = workstation[a].interior == FIS_HOLLOW ? WHITE : workstation[a].color;
         }
     }
     return E_OK;
+}
+int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format, int *fd,
+                               VDI_SURFACE **result)
+{
+    VDI_SURFACE *surface;
+    if (width <= 0 || height <= 0 || layer_error) return EACCDN;
+    surface = __builtin_malloc(sizeof(*surface));
+    if (!surface) return ENSMEM;
+    __builtin_memcpy(surface->pixels,render_pixels(),sizeof(surface->pixels));
+    surface->fd = ++surface_fd;
+    surface->refs = 1;
+    surface->format = format;
+    *fd = surface->fd;
+    *result = surface;
+    surface_count++;
+    return E_OK;
+}
+void aes_vdi_surface_close(int fd) { (void)fd; }
+void aes_vdi_surface_unmap(VDI_SURFACE *surface)
+{
+    if (surface && !--surface->refs) {
+        surface_count--;
+        __builtin_free(surface);
+    }
+}
+short mt_graf_surface_handle(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app;
+    if (aes_application_session(global) < 0) return 0;
+    app = aes_app_context(global);
+    app->graphics.render_context = &display_context;
+    app->graphics.surface_handle = 4095;
+    return app->graphics.surface_handle;
+}
+void vdi_context_release(VDI_RENDER_CONTEXT *context) { (void)context; }
+void vdi_context_reset(VDI_RENDER_CONTEXT *context)
+{
+    if (context && context->depth) __builtin_trap();
+}
+void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
+{
+    unsigned i;
+    if (context) for (i = 0; i < context->depth; i++)
+        if (context->scope[i] == surface) __builtin_trap();
+}
+int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
+                          int16_t x, int16_t y, const int16_t clip[4])
+{
+    (void)x; (void)y; (void)clip;
+    if (!context || !surface || context->depth == 16) return EACCDN;
+    if (surface->format != CDIS_INVERT_MASK_LE) scopes_opened++;
+    surface->refs++;
+    context->scope[context->depth++] = surface;
+    return context->depth;
+}
+int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
+{
+    VDI_SURFACE *surface;
+    if (!context || token <= 0 || (unsigned)token != context->depth) return EACCDN;
+    surface = context->scope[--context->depth];
+    if (surface->format != CDIS_INVERT_MASK_LE) scopes_closed++;
+    aes_vdi_surface_unmap(surface);
+    return E_OK;
+}
+short aes_vdi_open_child(short handle, short device[45], short sizes[12])
+{
+    ORACLE_WORKSTATION ws;
+    if (!handle || raster_fixture(ORACLE_OPEN,0,(uintptr_t)&ws,0,0) != E_OK) return 0;
+    __builtin_memcpy(device,ws.intout,sizeof(ws.intout));
+    __builtin_memcpy(sizes,ws.ptsout,sizeof(ws.ptsout));
+    return ws.handle;
+}
+int32_t aes_vdi_command(short handle, short opcode, short point_count, short int_count,
+                        const short *points, const short *input, short *out, short *outpoints)
+{
+    ORACLE_DRAW_REQUEST request = {0};
+    ORACLE_DRAW_RESULT result = {0};
+    LONG rc;
+    switch (opcode) {
+    case 2: case 101: return raster_fixture(ORACLE_CLOSE,handle,0,0,0);
+    case 6: return raster_fixture(ORACLE_LINE,handle,point_count,(uintptr_t)points,0);
+    case 129: return raster_fixture(ORACLE_CLIP,handle,*input,(uintptr_t)points,0);
+    }
+    request.code = opcode;
+    request.nintin = int_count;
+    request.nptsin = point_count;
+    if (int_count) __builtin_memcpy(request.intin,input,int_count*sizeof(short));
+    if (point_count) __builtin_memcpy(request.ptsin,points,2*point_count*sizeof(short));
+    rc = raster_fixture(ORACLE_DRAW,handle,(uintptr_t)&request,(uintptr_t)&result,0);
+    if (out) __builtin_memcpy(out,result.intout,sizeof(result.intout));
+    if (outpoints) __builtin_memcpy(outpoints,result.ptsout,sizeof(result.ptsout));
+    return rc;
 }
 static WORD callback(PARMBLK *parameters)
 {
@@ -490,7 +648,7 @@ LONG gem_probe_cell(WORD handle, WORD *width, WORD *height)
 int gem_probe_pixel(WORD handle, WORD x, WORD y)
 {
     (void)handle;
-    return image[y][x];
+    return render_pixels()[y][x];
 }
 /* Count ancestor searches independently of node visits. A flat tree should
  * need a constant number, rather than one scan of the remaining siblings
@@ -531,16 +689,13 @@ static int layout_failures(void)
     root.ob_type = G_BOX; root.ob_spec.index = 0x1172;
     root.ob_x = 0x0203; root.ob_y = 0x0304; root.ob_width = 80; root.ob_height = 40;
     saved = root;
-    graphics_error = EINVFN;
+    display_error = EINVFN;
     VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == before);
-    graphics_error = 0;
-    draw_error = TRUE;
-    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == closes);
-    draw_error = FALSE; bad_layout_font = TRUE;
-    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == closes);
-    bad_layout_font = FALSE; fail_layout_close = TRUE;
-    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == closes);
-    fail_layout_close = FALSE; before = opens; session_error = EACCDN;
+    display_error = EACCDN;
+    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == before);
+    display_error = E_OK; bad_layout_font = TRUE;
+    VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == before);
+    bad_layout_font = FALSE; session_error = EACCDN;
     VERIFY(rsrc_obfix(&root,0) == 0 && form_center_grect(&root,&bounds) == 0 && opens == before);
     session_error = 0;
     VERIFY(!__builtin_memcmp(&root,&saved,sizeof(root)));
@@ -645,10 +800,10 @@ static int frame_paint_checks(void)
     int x,y, changed = 0;
     __builtin_memcpy(saved,image,sizeof(image));
     VERIFY(aes_frame_prepare(&state,NAME|INFO,&border,"Title","Info",&aes_global));
-    VERIFY(aes_frame_paint(99,&state,&aes_global));
+    VERIFY(paint_test_frame(&state,0,FALSE));
     /* Frame clipping must not touch application work pixels or its neighbour. */
     for (y = 0; y < 120; y++) for (x = 0; x < 160; x++) {
-        if (x < 20 || x >= 120 || y < 20 || y >= 100 ||
+        if (x < 20 || x >= 122 || y < 20 || y >= 102 ||
             (x >= 21 && x < 119 && y >= 62 && y < 99))
             VERIFY(image[y][x] == saved[y][x]);
         else if (image[y][x] != saved[y][x]) changed++;
@@ -664,9 +819,9 @@ static int frame_paint_checks(void)
     VERIFY(aes_frame_control(&state,65578,25) == 0);
     VERIFY(aes_frame_control(&state,110,25) == W_FULLER);
     VERIFY(aes_frame_control(&state,70,70) == 0);
-    VERIFY(aes_frame_paint_control(99,&state,W_CLOSER,FALSE,&aes_global));
+    VERIFY(paint_test_frame(&state,W_CLOSER,FALSE));
     __builtin_memcpy(unselected,image,sizeof(image));
-    VERIFY(aes_frame_paint_control(99,&state,W_CLOSER,TRUE,&aes_global));
+    VERIFY(paint_test_frame(&state,W_CLOSER,TRUE));
     changed = 0;
     for (y = 0; y < 120; y++) for (x = 0; x < 160; x++) {
         if (image[y][x] != unselected[y][x]) {
@@ -778,26 +933,26 @@ static int size_frame_limits_checks(void)
         ob_3d_bounds(&frame.tree[W_SIZER],1,FALSE,&x,&y,&w,&h);
         VERIFY(x >= proposed.g_x && x+w <= (LONG)proposed.g_x+proposed.g_w);
         VERIFY(y >= proposed.g_y+frame.tree[W_DATA].ob_y && y+h <= (LONG)proposed.g_y+proposed.g_h);
-        VERIFY(aes_frame_paint_control(99,&state,W_SIZER,TRUE,&aes_global));
+        VERIFY(paint_test_frame(&state,W_SIZER,TRUE));
         proposed.g_h--;
         VERIFY(!aes_frame_prepare(&state,kinds[i],&proposed,"Title","Info",&aes_global));
     }
     for (i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
         VERIFY(aes_frame_prepare(&state,cases[i].kind,&cases[i].border,"Title","Info",&aes_global));
-        VERIFY(aes_frame_paint_control(99,&state,W_SIZER,FALSE,&aes_global));
+        VERIFY(paint_test_frame(&state,W_SIZER,FALSE));
         VERIFY(wm_size_position(&cases[i].border,cases[i].kind,cases[i].x,cases[i].y,
                                8,16,19,19,160,120,&proposed));
         VERIFY(aes_frame_prepare(&state,cases[i].kind,&proposed,"Title","Info",&aes_global));
-        VERIFY(aes_frame_paint_control(99,&state,W_SIZER,FALSE,&aes_global));
-        VERIFY(aes_frame_paint_control(99,&state,W_SIZER,TRUE,&aes_global));
+        VERIFY(paint_test_frame(&state,W_SIZER,FALSE));
+        VERIFY(paint_test_frame(&state,W_SIZER,TRUE));
     }
     start.g_x = 0; start.g_y = 30; start.g_w = 32758; start.g_h = 140;
     VERIFY(aes_frame_prepare(&state,MOVER|SIZER,&start,"","",&aes_global));
     VERIFY(wm_move_position(&start,MOVER|SIZER,80,35,130,35,160,120,19,19,&proposed));
     VERIFY(proposed.g_x == 0 && proposed.g_y == 30 && proposed.g_w == start.g_w && proposed.g_h == start.g_h);
     VERIFY(aes_frame_prepare(&state,MOVER|SIZER,&proposed,"","",&aes_global));
-    VERIFY(aes_frame_paint_control(99,&state,W_SIZER,FALSE,&aes_global));
-    VERIFY(aes_frame_paint_control(99,&state,W_SIZER,TRUE,&aes_global));
+    VERIFY(paint_test_frame(&state,W_SIZER,FALSE));
+    VERIFY(paint_test_frame(&state,W_SIZER,TRUE));
     VERIFY(!nesting && opens == closes);
     __builtin_memcpy(image,saved,sizeof(image));
     return 0;
@@ -824,7 +979,7 @@ static int arrow_frame_checks(void)
             VERIFY(wm_frame_limits(kind,20,30,19,19,display_width,display_height,&limits));
             border.g_x = 20; border.g_y = 30; border.g_w = limits.min_w; border.g_h = limits.min_h;
             VERIFY(aes_frame_prepare(&state,kind,&border,"Arrows","Info",&aes_global));
-            VERIFY(aes_frame_paint(99,&state,&aes_global));
+            VERIFY(paint_test_frame(&state,0,FALSE));
             wm_frame_init(&frame); wm_frame_build(frame.tree,&frame.name,&frame.info,&state);
             for (i = 0; i < 4; i++) if (mask & (1U << i)) {
                 WORD object = objects[i], bar = i < 2 ? W_VBAR : W_HBAR;
@@ -832,7 +987,7 @@ static int arrow_frame_checks(void)
                 y = (LONG)border.g_y+frame.tree[W_DATA].ob_y+frame.tree[bar].ob_y+frame.tree[object].ob_y+9;
                 VERIFY(wm_arrow_action(aes_frame_control(&state,x,y)) == actions[i]);
             }
-            VERIFY(aes_frame_paint_control(99,&state,objects[mask & 1 ? 0 : mask & 2 ? 1 : mask & 4 ? 2 : 3],TRUE,&aes_global));
+            VERIFY(paint_test_frame(&state,objects[mask & 1 ? 0 : mask & 2 ? 1 : mask & 4 ? 2 : 3],TRUE));
             border.g_w--;
             VERIFY(!aes_frame_prepare(&state,kind,&border,"Arrows","Info",&aes_global));
             border.g_w++; border.g_h--;
@@ -844,7 +999,7 @@ static int arrow_frame_checks(void)
         VERIFY(wm_frame_limits(kind,32600,32600,19,19,display_width,display_height,&limits));
         border.g_x = border.g_y = 32600; border.g_w = limits.max_w; border.g_h = limits.max_h;
         VERIFY(aes_frame_prepare(&state,kind,&border,"","",&aes_global));
-        VERIFY(aes_frame_paint_control(99,&state,W_RTARROW,TRUE,&aes_global));
+        VERIFY(paint_test_frame(&state,W_RTARROW,TRUE));
     }
     VERIFY(wm_arrow_action(W_SIZER) == -1 && wm_arrow_action(W_VSLIDE) == -1 && wm_arrow_action(W_WORK) == -1);
     display_width = 160; display_height = 120;
@@ -869,17 +1024,17 @@ static int slider_paint_checks(void)
             state.hslsiz = state.vslsiz = sizes[size]; state.hslide = state.vslide = positions[position];
             VERIFY(wm_slider_geometry(&state,W_HELEV,&slider));
             VERIFY(aes_frame_control(&state,slider.thumb.g_x+3,slider.thumb.g_y+3) == W_HELEV);
-            VERIFY(aes_frame_paint_control(99,&state,W_HELEV,TRUE,&aes_global));
+            VERIFY(paint_test_frame(&state,W_HELEV,TRUE));
             VERIFY(wm_slider_geometry(&state,W_VELEV,&slider));
             VERIFY(aes_frame_control(&state,slider.thumb.g_x+3,slider.thumb.g_y+3) == W_VELEV);
-            VERIFY(aes_frame_paint_control(99,&state,W_VELEV,TRUE,&aes_global));
+            VERIFY(paint_test_frame(&state,W_VELEV,TRUE));
         }
         VERIFY(wm_frame_limits(HSLIDE|VSLIDE,32600,32600,19,19,display_width,display_height,&limits));
         border.g_x = border.g_y = 32600; border.g_w = limits.max_w; border.g_h = limits.max_h;
         VERIFY(aes_frame_prepare(&state,HSLIDE|VSLIDE,&border,"","",&aes_global));
         state.hslsiz = state.vslsiz = 1000; state.hslide = state.vslide = 1000;
-        VERIFY(aes_frame_paint_control(99,&state,W_HELEV,TRUE,&aes_global));
-        VERIFY(aes_frame_paint_control(99,&state,W_VELEV,TRUE,&aes_global));
+        VERIFY(paint_test_frame(&state,W_HELEV,TRUE));
+        VERIFY(paint_test_frame(&state,W_VELEV,TRUE));
         border.g_x = border.g_y = 20; border.g_w = 120; border.g_h = 95;
     }
     display_width = 160; display_height = 120;
@@ -887,12 +1042,12 @@ static int slider_paint_checks(void)
     border.g_x = -32000; border.g_y = 20; border.g_w = limits.max_w; border.g_h = 95;
     VERIFY(aes_frame_prepare(&state,HSLIDE,&border,"","",&aes_global));
     state.hslsiz = state.hslide = 1000;
-    VERIFY(aes_frame_paint_control(99,&state,W_HELEV,TRUE,&aes_global));
+    VERIFY(paint_test_frame(&state,W_HELEV,TRUE));
     VERIFY(wm_frame_limits(VSLIDE,20,-32000,19,19,160,120,&limits));
     border.g_x = 20; border.g_y = -32000; border.g_w = 120; border.g_h = limits.max_h;
     VERIFY(aes_frame_prepare(&state,VSLIDE,&border,"","",&aes_global));
     state.vslsiz = state.vslide = 1000;
-    VERIFY(aes_frame_paint_control(99,&state,W_VELEV,TRUE,&aes_global));
+    VERIFY(paint_test_frame(&state,W_VELEV,TRUE));
     border.g_x = border.g_y = 20; border.g_w = 120; border.g_h = 95;
     VERIFY(aes_frame_prepare(&state,NAME|HSLIDE|VSLIDE,&border,"Sliders","",&aes_global));
     VERIFY(wm_slider_geometry(&state,W_HELEV,&slider));
@@ -925,9 +1080,9 @@ static int frame_metric_checks(void)
     VERIFY(!aes_frame_metrics(&wbox,&hbox,NULL,NULL,&aes_global) && wbox == 12 && hbox == 19);
     pixel_width = 1; pixel_height = 32767;
     VERIFY(!aes_frame_metrics(&wbox,&hbox,NULL,NULL,&aes_global) && wbox == 12 && hbox == 19);
-    pixel_height = 1; fail_layout_close = TRUE;
+    pixel_height = 1; display_error = EACCDN;
     VERIFY(!aes_frame_metrics(&wbox,&hbox,NULL,NULL,&aes_global) && wbox == 12 && hbox == 19);
-    fail_layout_close = FALSE;
+    display_error = E_OK;
     VERIFY(opens == closes);
     return 0;
 }
@@ -980,7 +1135,7 @@ static int animation_checks(void)
     damaged = redraws; pointer_releases = mouse_releases;
     bar_height = 19; bar_events = 0; pixel = image[0][21]; animation_fail_after = 1;
     VERIFY(graf_mbox(4,4,20,0,60,0) == 0);
-    VERIFY(image[0][21] != pixel && redraws == damaged+1 && (bar_events & CUIS_SURFACE_DIRTY));
+    VERIFY(image[0][21] == pixel && !surface_count && redraws == damaged+1 && (bar_events & CUIS_SURFACE_DIRTY));
     animation_fail_after = -1; bar_height = bar_events = 0;
     for (kind = FMD_GROW; kind <= FMD_SHRINK; kind++) for (nested = 0; nested < 2; nested++) {
         if (nested) VERIFY(wind_update(BEG_UPDATE) == 1);
@@ -988,7 +1143,7 @@ static int animation_checks(void)
         bar_height = 19; bar_events = 0; animation_fail_after = 1;
         __builtin_memcpy(original,image,sizeof(image));
         VERIFY(form_dial(kind,20,0,4,4,0,0,120,80) == 0);
-        VERIFY(__builtin_memcmp(original,image,sizeof(image)) != 0);
+        VERIFY(!__builtin_memcmp(original,image,sizeof(image)) && !surface_count);
         VERIFY(redraws == damaged+1 && unowned_redraws == rejected && (bar_events & CUIS_SURFACE_DIRTY));
         VERIFY(nesting == nested && !frame_overlay_depth && opens == closes);
         animation_fail_after = -1; bar_height = bar_events = 0;
@@ -1013,8 +1168,10 @@ static int modal_checks(void)
     VERIFY(objc_add(tree,0,1) == 1);
     modal_keys[0] = 0x1e61; modal_keys[1] = 0x0332; modal_keys[2] = 0x1c0d; modal_keys[3] = 0x1c0d;
     modal_count = 4; modal_at = 0;
+    scopes_opened = scopes_closed = 0;
     VERIFY(gem_form_interactive() == 0 && modal_at == 4);
-    VERIFY(snapshot_reads == 1 && snapshot_writes == 1 && !keyboard_nesting && !nesting && !mouse_nesting);
+    VERIFY(scopes_opened > 0 && scopes_opened == scopes_closed &&
+           !surface_count && !keyboard_nesting && !nesting && !mouse_nesting);
     /* An alert must leave every saved background pixel unchanged. */
     __builtin_memset(image,0x0202,sizeof(image));
     modal_count = 1; modal_at = 0; modal_keys[0] = 0x1c0d;
@@ -1026,9 +1183,9 @@ static int modal_checks(void)
     VERIFY(form_do(tree,0) == 0 && releases == before+1 && !nesting && !mouse_nesting && !keyboard_nesting);
     keyboard_error = FALSE; input_error = TRUE;
     VERIFY(form_do(tree,0) == 0 && !nesting && !mouse_nesting && !keyboard_nesting);
-    input_error = FALSE; snapshot_error = TRUE;
+    input_error = FALSE; layer_error = TRUE;
     VERIFY(form_alert(1,"[0][Error][OK]") == 0 && !nesting && !mouse_nesting && !keyboard_nesting);
-    snapshot_error = FALSE;
+    layer_error = FALSE;
     return 0;
 }
 static void tracking_events(WORD x, WORD y)
@@ -1085,13 +1242,13 @@ static int tracking_checks(void)
     tracking_events(80,70); input_error = TRUE;
     VERIFY(graf_dragbox(20,20,40,40,0,0,100,90,&rx,&ry) == 0 && rx == -1 && ry == -1);
     input_error = FALSE;
-    /* Fail after painting over our own menu strip. Recovery must dirty the
-     * surface independently of window damage and retain balanced ownership. */
+    /* Fail after painting over our own menu strip. The overlay must retire
+     * without altering its backdrop, with the recovery notice still sent. */
     bar_height = 19; bar_events = 0; damaged = redraws;
     tracking_events(80,70); input_error = TRUE;
     VERIFY(image[0][1] == 1);
     VERIFY(graf_rubberbox(0,0,10,10,&rx,&ry) == 0 && rx == -1 && ry == -1);
-    VERIFY(image[0][1] != 1 && (bar_events & CUIS_SURFACE_DIRTY) && redraws == damaged+1);
+    VERIFY(image[0][1] == 1 && !surface_count && (bar_events & CUIS_SURFACE_DIRTY) && redraws == damaged+1);
     VERIFY(!nesting && !mouse_nesting && opens == closes);
     input_error = FALSE; bar_height = bar_events = 0;
     tracking_events(80,70); mouse_error = TRUE;
@@ -1139,20 +1296,24 @@ static int tracking_checks(void)
 static int desktop_drawing_checks(void)
 {
     OBJECT tree = { NIL,NIL,NIL,G_BOX,LASTOB,NORMAL,{0x1173},0,0,160,120 };
+    VDI_SURFACE *retained;
     WORD x, y, saved[120][160];
     int before;
     __builtin_memcpy(saved,image,sizeof(saved));
     VERIFY(aes_desktop_set(&tree,0,&aes_global) == 1 && !nesting);
     VERIFY(aes_desktop_dispatch(&aes_global) == E_OK && !nesting && background_state == 1);
+    retained = aes_app_context(&aes_global)->desktop.surface;
+    VERIFY(retained && surface_count == 1);
     for (y = 0; y < 120; y++) for (x = 0; x < 160; x++)
-        VERIFY(image[y][x] == (x >= 20 && x < 60 && y >= 40 && y < 60 ? 3 : saved[y][x]));
+        VERIFY(retained->pixels[y][x] == 3 && image[y][x] == saved[y][x]);
     background_state |= 2; draw_error = TRUE;
     VERIFY(aes_desktop_dispatch(&aes_global) == EACCDN && background_state == 3 && !nesting);
     draw_error = FALSE;
     VERIFY(aes_desktop_dispatch(&aes_global) == E_OK && background_state == 1 && !nesting);
-    background_state |= 2; allocation_error = TRUE;
-    VERIFY(aes_desktop_dispatch(&aes_global) == ENSMEM && background_state == 3 && !nesting);
-    allocation_error = FALSE;
+    background_state |= 2; layer_error = TRUE; display_width = 159;
+    VERIFY(aes_desktop_dispatch(&aes_global) == EACCDN && background_state == 3 && !nesting);
+    VERIFY(aes_app_context(&aes_global)->desktop.surface == retained && surface_count == 1);
+    layer_error = FALSE; display_width = 160;
     before = calls;
     VERIFY(aes_frames_suspend(&aes_global));
     VERIFY(aes_desktop_dispatch(&aes_global) == E_OK && background_state == 3 && calls == before);
@@ -1162,6 +1323,7 @@ static int desktop_drawing_checks(void)
     foreign_display = FALSE;
     VERIFY(aes_desktop_dispatch(&aes_global) == E_OK && background_state == 1);
     aes_desktop_reset(&aes_global); background_state = 0;
+    VERIFY(!surface_count && !__builtin_memcmp(saved,image,sizeof(saved)));
     return 0;
 }
 
@@ -1286,6 +1448,8 @@ int main(void)
     char raw[] = "AB", pattern[] = "__.__", big[258];
     aes_global = (AESGLOBAL){ 0 };
     aes_global.ap_3resv = &context;
+    context.windows.redraw_scopes = 1; /* A mapped root for the painter oracle. */
+    (void)mt_graf_surface_handle(&aes_global);
     VERIFY(tracking_checks() == 0);
     VERIFY(frame_metric_checks() == 0);
     VERIFY(frame_paint_checks() == 0);
@@ -1516,9 +1680,9 @@ int main(void)
         popup_mode = TRUE; gesture_count = gesture_at = 0;
         for (mode = 0; mode < 6; mode++) {
             allocation_error = mode == 0; mouse_error = mode == 1;
-            snapshot_error = mode == 2; popup_paint_failure = mode == 3;
+            layer_error = mode == 2; popup_paint_failure = mode == 3;
             popup_paints = 0; popup_changed_before_failure = FALSE;
-            reads = snapshot_reads; writes = snapshot_writes;
+            reads = scopes_opened; writes = scopes_closed;
             mouse_ends = mouse_releases; display_ends = releases;
             previous_pixel = image[35][25];
             if (mode == 3) {
@@ -1532,13 +1696,13 @@ int main(void)
             VERIFY(!nesting && !mouse_nesting && !popup[1].ob_state);
             if (mode == 3) {
                 VERIFY(popup_paints == 2 && popup_changed_before_failure);
-                VERIFY(snapshot_reads == reads+1 && snapshot_writes == writes+1);
+                VERIFY(scopes_opened == reads+1 && scopes_closed == writes+1);
                 VERIFY(mouse_releases == mouse_ends+1 && releases > display_ends);
                 VERIFY(!__builtin_memcmp(saved,image,sizeof(image)));
                 image[35][25] = previous_pixel;
             }
             popup_paint_failure = FALSE;
-            allocation_error = mouse_error = snapshot_error = draw_error = input_error = release_error = FALSE;
+            allocation_error = mouse_error = layer_error = draw_error = input_error = release_error = FALSE;
             aes_resources_reset(&aes_global);
         }
         popup_mode = FALSE;
@@ -1549,20 +1713,20 @@ int main(void)
     VERIFY(before == 0);
     {
         WORD saved[120][160];
-        int reads = snapshot_reads, writes = snapshot_writes;
+        int reads = scopes_opened, writes = scopes_closed;
         __builtin_memcpy(saved,image,sizeof(image));
         bar_line_error = TRUE;
         VERIFY(gem_menubar_install(0,2) == 0);
         bar_line_error = FALSE;
         VERIFY(!nesting && !mouse_nesting && !bar_height && !aes_menu_registered(&aes_global));
-        VERIFY(snapshot_reads == reads+1 && snapshot_writes == writes+1);
+        VERIFY(scopes_opened == reads+1 && scopes_closed == writes+1);
         VERIFY(!__builtin_memcmp(saved,image,sizeof(image)));
-        reads = snapshot_reads; writes = snapshot_writes;
-        bar_close_error = TRUE; bar_snapshot_handle = 0;
+        reads = scopes_opened; writes = scopes_closed;
+        bar_close_error = TRUE;
         VERIFY(gem_menubar_install(0,3) == 0);
         VERIFY(bar_failed_closes == 1 && !bar_close_error && !bar_trial_height);
         VERIFY(!bar_height && !aes_menu_registered(&aes_global) && !nesting && !mouse_nesting);
-        VERIFY(snapshot_reads == reads+1 && snapshot_writes == writes+1);
+        VERIFY(scopes_opened == reads+1 && scopes_closed == writes+1);
         VERIFY(!__builtin_memcmp(saved,image,sizeof(image)));
     }
     {
@@ -1574,7 +1738,7 @@ int main(void)
             VERIFY(aes_menu_dispatch(&aes_global) == E_OK && !aes_menu_listening(&aes_global));
             before = bar_writes;
             bar_write_block = FALSE;
-            if (mode) { bar_close_error = TRUE; bar_snapshot_handle = 0; }
+            if (mode) { bar_close_error = TRUE; }
             else bar_line_error = TRUE;
             VERIFY(gem_menubar_install(0,3) == 0);
             bar_line_error = FALSE;
@@ -1585,19 +1749,29 @@ int main(void)
         }
     }
     VERIFY(gem_menubar_install(0,2) == 1);
+    {
+        OBJECT *tree = aes_app_context(&aes_global)->menu.tree;
+        int scopes = scopes_opened;
+        WORD item = (WORD)0x8009;
+        VERIFY(mt_menu_ienable(tree,item,DISABLE,&aes_global) && (tree[9].ob_state & OS_DISABLED));
+        VERIFY(mt_menu_ienable(tree,item,ENABLE,&aes_global) && !(tree[9].ob_state & OS_DISABLED));
+        VERIFY(scopes_opened == scopes);
+    }
     VERIFY(cuis_call6(CUIS_DISPLAY_LOCK,7,1,1,0,0,0) == E_OK);
     bar_finish_error = TRUE;
     VERIFY(menu_bar(NULL,MENU_REMOVE) == 0 && !bar_trial && nesting == 1 && aes_menu_registered(&aes_global));
     bar_finish_error = FALSE;
     VERIFY(cuis_call6(CUIS_DISPLAY_LOCK,7,0,0,0,0,0) == E_OK);
     gem_menubar_mutate();
-    before = snapshot_reads;
-    VERIFY(aes_menu_dispatch(&aes_global) < 0 && snapshot_reads == before);
+    before = scopes_opened;
+    VERIFY(aes_menu_dispatch(&aes_global) < 0 && scopes_opened == before);
     VERIFY(menu_bar(NULL,MENU_REMOVE) == 1 && !aes_menu_registered(&aes_global));
+    check_dropdown_redraw = TRUE;
     before = gem_menubar_checks(0);
     bar_mode = FALSE; gesture_count = gesture_at = 0;
     if (before) __builtin_printf("menu bar failure: %x\n",before);
     VERIFY(before == 0);
+    VERIFY(dropdown_redraw_ok);
     VERIFY(!nesting && !mouse_nesting && !bar_height);
     {
         int mode;
@@ -1712,9 +1886,9 @@ int main(void)
         VERIFY(last_text_x == x+1 && last_text_y == y+1);
         VERIFY(objc_change(&button,0,0,0,0,160,120,0,1) == 1);
         VERIFY(last_text_x == x+1 && last_text_y == y+1);
-        fail_layout_close = TRUE;
+        display_error = EACCDN;
         VERIFY(objc_sysvar(SV_SET,LK3DACT,1,1,NULL,NULL) == 0);
-        fail_layout_close = FALSE;
+        display_error = E_OK;
         VERIFY(objc_sysvar(SV_INQUIRE,LK3DACT,0,0,&move,&change) == 1);
         VERIFY(move == 0 && change == 0);
         VERIFY(objc_sysvar(SV_SET,LK3DACT,1,0,NULL,NULL) == 1);

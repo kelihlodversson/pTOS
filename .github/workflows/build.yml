@@ -39,6 +39,54 @@ permissions:
   contents: read
 
 jobs:
+  native-cdis-scene:
+    name: Native libvdi and CDIS scanout (${{ matrix.arch }}${{ matrix.fastcall && ' fastcall' || '' }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: arm, guest: ARM, qemu: qemu-system-arm}
+          - {arch: m68k, guest: M68K, qemu: qemu-system-misc}
+          - {arch: m68k, guest: M68K, qemu: qemu-system-misc, fastcall: 'y'}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: ${{ matrix.arch }}
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: dosfstools mtools ${{ matrix.qemu }}
+      - name: Verify routed input, direct surface writes and console restoration
+        env:
+          ARCH_NAME: ${{ matrix.arch }}
+          FASTCALL: ${{ matrix.fastcall }}
+          GUEST: ${{ matrix.guest }}
+        run: |
+          make "virt-${ARCH_NAME}-aspace_defconfig"
+          CONFIG_= python3 - <<'PYCONFIG'
+          import os
+          import kconfiglib
+          config = kconfiglib.Kconfig()
+          config.load_config()
+          options = ["CONF_WITH_MMAP", "CONF_WITH_ELF_SHARED", "CONF_WITH_CDIS_SURFACES",
+                     "CONF_WITH_CUIS", "CONF_WITH_USER_CALLBACKS"]
+          if os.environ["FASTCALL"] == "y":
+              options.append("CONF_WITH_MFASTCALL")
+          for name in options:
+              config.syms[name].set_value(2)
+              assert config.syms[name].str_value == "y", name
+          config.write_config()
+          PYCONFIG
+          make -j2 all obj/libvdi/SCENEN.TOS obj/libvdi/MODTEST.TOS obj/libvdi/probe.so
+          python3 tools/test-cdis-native.py "$GUEST" --typed-vectors
+          if [ "$GUEST" = M68K ]; then
+            make -j2 obj/libvdi/SCENEF.TOS obj/libvdi/MODTEF.TOS obj/libvdi/fast/probe.so
+            python3 tools/test-cdis-native.py "$GUEST" --fastcall --typed-vectors
+          fi
+
   xfs-bio:
     name: XFS BIO ext2 (${{ matrix.config }}${{ matrix.fastcall && ' fastcall' || '' }})
     runs-on: ubuntu-24.04
@@ -278,7 +326,7 @@ jobs:
         run: |
           export PATH=/tmp/elf-shared-venv/bin:$PATH
           make -j2
-          make x32test x32-vdi-import-test
+          make x32test
           sh tools/test-mmap-boot.sh
       - name: Boot-test standard GEM shared libraries, VDI, callbacks and CUIS
         run: |
@@ -287,15 +335,16 @@ jobs:
           import kconfiglib
           config = kconfiglib.Kconfig()
           config.load_config()
-          for name in ("CONF_WITH_X32_VDI", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES", "CONF_WITH_XFS"):
+          for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES", "CONF_WITH_XFS"):
               config.syms[name].set_value(2)
+              assert config.syms[name].str_value == "y", name
           assert config.syms["CONF_WITH_CUIS"].str_value == "y"
           assert config.syms["CONF_WITH_CUIS_WAIT_TEST"].str_value == "y"
           config.write_config()
           PY
           make -j2
-          make x32test x32-vdi-import-test
-          readelf -d obj/libaes/CUIS.TOS | grep 'libaes.so'
+          make x32test
+          readelf -d obj/libaes/CUIS.TOS | grep -E '\(NEEDED\).*\[libaes\.so\]$'
           readelf -l obj/libaes/CUIS.TOS | grep '/GEMSYS/LIB/X32/LD.SO'
           python3 tools/check-libaes-elf.py obj/libaes/libaes.so obj/gemlib/libgem.a obj/libaes/GEM.TOS
           MMAP_BOOT_TIMEOUT=90 MMAP_BOOT_FORM_INPUT=1 sh tools/test-mmap-boot.sh
@@ -341,7 +390,7 @@ jobs:
               assert config.syms[name].str_value == "y", name
           config.write_config()
           PY
-          make -j2 all x32test x32-vdi-import-test
+          make -j2 all x32test
           MMAP_BOOT_TIMEOUT=300 MMAP_BOOT_FORM_INPUT=1 sh tools/test-mmap-boot.sh
 
       - name: Boot-test ownership with eager managed scheduling
@@ -388,7 +437,7 @@ jobs:
           - {group: arm-rpi, arch: arm}
           - {group: arm-virt, arch: arm}
     steps:
-      # the configurations with CONF_WITH_VDI_SCALABLE_FONTS build lib/freetype
+      # native graphics libraries use the FreeType submodule
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -425,7 +474,7 @@ jobs:
         include:
           - {group: m68k-atari, arch: m68k}
     steps:
-      # the configurations with CONF_WITH_VDI_SCALABLE_FONTS build lib/freetype
+      # native graphics libraries use the FreeType submodule
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -466,7 +515,7 @@ jobs:
           - {group: x86-boot-b}
           - {group: x86-desktop}
     steps:
-      # the configurations with CONF_WITH_VDI_SCALABLE_FONTS build lib/freetype
+      # native graphics libraries use the FreeType submodule
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -724,6 +773,42 @@ jobs:
             obj/auto.conf
           retention-days: 14
 
+  hatari-pbench:
+    name: Native libvdi pBench on Hatari ${{ matrix.cpu }}
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {cpu: '68030', config: falcon-aspace}
+          - {cpu: '68040', config: falcon-aspace040}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: m68k
+      - uses: ./.github/actions/setup-hatari
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: dosfstools mtools
+      - name: Time the pBench drawing workloads through libvdi
+        run: |
+          make '${{ matrix.config }}_defconfig'
+          CONFIG_= python3 -m setconfig CONF_WITH_CDIS_SURFACES=y
+          grep -qx CONF_WITH_CDIS_SURFACES=y .config
+          make -j2 ptos512k.img obj/ldso/runtime/GEMSYS obj/libvdi/PBENCH.TOS
+          python3 tools/pBench/run-native-hatari.py --cpu '${{ matrix.cpu }}' --output logs/pbench-native.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hatari-pbench-${{ matrix.cpu }}
+          path: logs/pbench-native.*
+          retention-days: 14
+
   hatari-preemption:
     name: Native 68040 timer preemption on Hatari
     runs-on: ubuntu-26.04
@@ -866,10 +951,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The kernel images the arm-rpi job above already built for rpi1-4 --
-      # rebuilding them here too would just double the wait.  The artifact
-      # also holds rpi2-sparse and rpi2-aspace, which are VDI and
-      # test variants and not part of the SD card: they are not copied.
+      # Reuse the release kernels from the arm-rpi build artifacts.
       - name: Collect the rpi1-4 kernel images
         uses: actions/download-artifact@v4
         with:

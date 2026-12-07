@@ -300,7 +300,7 @@ LONG kdos_closedir(LONG handle)
     return kdos_fclose(handle);
 }
 
-#if CONF_WITH_VDI_SCALABLE_FONTS || CONF_WITH_KCALL
+#if CONF_WITH_KCALL
 typedef struct {
     char *name;
     LONG attr;

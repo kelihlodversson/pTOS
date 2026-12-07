@@ -22,19 +22,14 @@ esac
 mkdir -p "$work/EFI/BOOT"
 cp pc-x86_64.efi "$work/EFI/BOOT/BOOTX64.EFI"
 cp x32hello.elf "$work/X32HELLO.TOS"
+cp obj/x32/X32ABI.TOS "$work/X32ABI.TOS"
 cp obj/x32/x32probe.elf "$work/X32CB.TOS"
-cp obj/x32/x32probe.elf "$work/X32VDI.TOS"
 if grep -q '^CONF_WITH_CLI *= *y' obj/auto.conf; then
     cp cli/emucon.tos "$work/EMUCON.TOS"
 fi
 cp x32reloc.elf "$work/X32RELOC.TOS"
 cp x32noreloc.elf "$work/X32NOREL.TOS"
 cp x32big.elf "$work/X32BIG.TOS"
-# Include the VDI import fixtures when built, so the same boot exercises
-# their admission and teardown alongside the standard shared-library path.
-if [ -f obj/x32/VDIIMP.TOS ]; then
-    cp obj/x32/VDI*.TOS "$work/"
-fi
 head -c 2000 x32hello.elf > "$work/X32TRUNC.TOS"
 if grep -q '^CONF_WITH_ELF_SHARED=y' .config; then
     mkdir -p "$work/GEMSYS/LIB/X32"
@@ -44,6 +39,8 @@ if grep -q '^CONF_WITH_ELF_SHARED=y' .config; then
     cp obj/ldso/ld.so "$work/GEMSYS/LIB/X32/LD.SO"
     if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
         cp obj/libaes/libaes.so "$work/GEMSYS/LIB/X32/LIBAES.SO"
+        cp obj/libvdi/libvdi.so "$work/GEMSYS/LIB/X32/LIBVDI.SO"
+        cp obj/libvdi/libft2.so "$work/GEMSYS/LIB/X32/LIBFT2.SO"
         cp obj/libaes/CUIS.TOS "$work/CUIS.TOS"
         cp obj/libaes/CUISCHED.TOS "$work/CUISCHED.TOS"
         cp obj/libaes/ASYNC.TOS "$work/ASYNC.TOS"
@@ -103,16 +100,13 @@ cp "$firmware/OVMF_VARS_4M.fd" "$work/vars.fd"
 
 # A raw image also works in restricted containers where QEMU fat:rw cannot
 # create its temporary files in /var/tmp. Always use private disk/NVRAM copies.
-set -- "$work/EFI" "$work/X32CB.TOS" "$work/X32VDI.TOS"
+set -- "$work/EFI" "$work/X32CB.TOS" "$work/X32ABI.TOS"
 if grep -q '^CONF_WITH_ELF_VECTOR_ENTRY_TEST=y' .config; then
     cp obj/ldso/test/STKVEC.ELF "$work/STKVEC.ELF"
     set -- "$@" "$work/STKVEC.ELF"
 fi
 if [ -f "$work/EMUCON.TOS" ]; then
     set -- "$@" "$work/EMUCON.TOS"
-fi
-if [ -f "$work/VDIIMP.TOS" ]; then
-    set -- "$@" "$work"/VDI*.TOS
 fi
 if [ -d "$work/GEMSYS" ]; then
     set -- "$@" "$work/GEMSYS" "$work"/SO*.TOS "$work"/CLIENT*.TOS "$work/STATICPH.TOS"
@@ -178,6 +172,8 @@ if grep -q '^CONF_WITH_CUIS=y' .config; then
     grep -q 'x86-64 CUIS input history: PASS' "$log"
 fi
 grep -q 'x86-64 unlinked file backing: PASS' "$log"
+grep -q 'x86-64 retired VDI boundary: PASS' "$log"
+grep -q 'x86-64 retired ELF imports: PASS' "$log"
 if grep -q '^CONF_WITH_CUIS_RECEIPT_TEST=y' .config &&
    grep -q '^CONF_WITH_MULTITHREADING=y' .config &&
    grep -q '^CONF_WITH_MMAP=y' .config; then
@@ -203,15 +199,9 @@ if grep -q '^CONF_WITH_ELF_SHARED=y' .config; then
     grep -q 'x86-64 LD.SO runtime: PASS' "$log"
     grep -q 'x86-64 PT_INTERP startup: PASS' "$log"
 fi
-if [ -f "$work/VDIIMP.TOS" ]; then
-    grep -q 'x86-64 VDI imports: PASS' "$log"
-fi
 if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
-    if grep -q '^CONF_WITH_X32_VDI *= *y' obj/auto.conf; then
-        grep -q 'x32 CUIS VDI enforcement: PASS' "$log"
-        if grep -q '^CONF_WITH_USER_CALLBACKS *= *y' obj/auto.conf; then
-            grep -q 'x32 async foreign callback: PASS' "$log"
-        fi
+    if grep -q '^CONF_WITH_USER_CALLBACKS *= *y' obj/auto.conf; then
+        grep -q 'x32 async foreign callback: PASS' "$log"
     fi
     grep -q 'x32 async launch/wait: PASS' "$log"
     grep -q 'x32 GEM lifecycle/timers: PASS' "$log"
@@ -238,7 +228,7 @@ if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
     grep -q 'x32 GEM file-backed AES defaults: PASS' "$log"
     grep -q 'x32 GEM input events: PASS' "$log"
     grep -q 'x32 GEM mouse control: PASS' "$log"
-    if grep -q '^CONF_WITH_X32_VDI *= *y' obj/auto.conf; then
+    if grep -q '^CONF_WITH_CDIS_SURFACES *= *y' obj/auto.conf; then
         grep -q 'x32 GEM object drawing: PASS' "$log"
         grep -q 'x32 GEM colour icons: PASS' "$log"
         grep -q 'x32 GEM menu items: PASS' "$log"

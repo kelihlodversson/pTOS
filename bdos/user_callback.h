@@ -24,14 +24,21 @@ typedef union {
 } USER_CALLBACK_NATIVE;
 
 BOOL user_callback_image_load(ASPACE *as);
-BOOL user_callback_work_register(void (*work)(void));
+void user_callback_timer_tick(WORD interval);
+void user_callback_timer_work(void);
+LONG user_callback_timer_exchange(UQUAD handler, UQUAD output);
+#if CONF_WITH_CUIS
+void user_callback_pointer_event(PD *owner, UWORD channel, LONG a, LONG b, UQUAD packet);
+#endif
 BOOL user_callback_active(void);
 LONG user_callback_exchange(USER_CALLBACK **slot, UWORD signature,
                              UQUAD handler, const USER_CALLBACK_NATIVE *fallback,
                              ULONG *old);
 void user_callback_drop(USER_CALLBACK **slot);
 BOOL user_callback_owner(USER_CALLBACK *handler, PD *pd);
+BOOL user_callback_owner_active(PD *pd);
 BOOL user_callback_owner_failed(PD *pd);
+void user_callback_revoke(USER_CALLBACK_STATE *state);
 LONG user_callback_invoke(USER_CALLBACK *handler, UWORD signature,
                            LONG a, LONG b, ULONG *result);
 LONG user_callback_invoke_data(USER_CALLBACK *handler, const void *data,
@@ -40,7 +47,7 @@ void user_callback_process_exit(PD *pd);
 BOOL user_callback_pinned(PD *pd, UQUAD address, UQUAD size);
 /* Committed syscall returns retain boundary validation but defer optional
  * hooks until a later syscall or user IRQ boundary. */
-void user_callback_return_work(UQUAD rsp, BOOL allow_hooks);
+void user_callback_return_work(UQUAD rsp);
 BOOL user_callback_fault(void);
 BOOL user_callback_syscall_allowed(UQUAD call, UQUAD first);
 LONG user_callback_service(ULONG fn, UQUAD a, UQUAD b, UQUAD c,

@@ -59,7 +59,7 @@ for name in $(sed -e 's/#.*//' "$skip" | awk 'NF { print $1 }'); do
     case $(sed -e 's/#.*//' "$list" | awk -v n="$name" '$1 == n { print $2 }') in
         x86-*)
             case $name in
-                pc-x86_64|pc-x86_64-vdi|pc-x86_64-callbacks|pc-x86_64-eager|pc-x86_64-desktop-tests*)
+                pc-x86_64|pc-x86_64-callbacks|pc-x86_64-eager|pc-x86_64-desktop-tests*)
                     fail "$skip has $name, which tools/ci-x86_64.sh boots or tests: a pull request needs it" ;;
             esac
             ;;

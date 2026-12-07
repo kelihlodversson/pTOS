@@ -1562,7 +1562,7 @@ static void cnx_get(void)
  *  separator lines
  *
  *  Note - the code below is based on the assumption that the width of
- *  the system font is CHAR_WIDTH pixels (documented as such in lineavars.h)
+ *  the system font is CHAR_WIDTH pixels
  */
 static void adjust_menu(OBJECT *obj_array)
 {
@@ -2009,6 +2009,7 @@ BOOL deskmain(void)
 
     /* initialize libraries */
     gl_apid = appl_init();
+    if (gl_apid < 0) return TRUE;
     shutdown_pending = shutdown_poweroff = FALSE; shutdown_token = 0;
     (void)shel_write(SWM_NEWMSG,NM_APTERM,0,NULL,NULL);
 

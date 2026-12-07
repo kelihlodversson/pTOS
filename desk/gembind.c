@@ -32,8 +32,6 @@
 
 #if defined(X32_USERLAND)
 #include "deskaes.h"
-#elif defined(__x86_64__)
-#include "asm.h"        /* kernel_trap() */
 #endif
 
 
@@ -117,17 +115,8 @@ static __inline__ WORD gem(const GEMBLK *gb)
     );
     (void)gbreg_clobbered;
 #elif defined(__x86_64__)
-    /*
-     * x86-64 calling convention (bios/arch/x86_64/trap.h): trap class 2 is
-     * X86_64_TRAP_GEM, packed into the high 32 bits the same way
-     * xbiosbind.h's own x86_64 branches pack trap class 14; opcode 0xC8
-     * (200, "AES call") is the low 32 bits, and gb is the single argument,
-     * matching every other arch's r1/d1. GEMBLK and AESPB (gemsuper.h)
-     * share the same field layout and order, so the cast below is the
-     * same kind of "generic pointer, opaque to the trap dispatcher itself"
-     * cast super()'s own caller does on every other arch.
-     */
-    WORD retval = (WORD)kernel_trap(((long)2 << 32) | 200, (long)gb, 0, 0, 0);
+    (void)gb;
+    WORD retval = -1;
 #else
     register WORD retval __asm__("d0");
     register WORD opcode __asm__("d0") = 200; /* AES */

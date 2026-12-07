@@ -35,10 +35,6 @@
 #if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_CALLBACKS
 #include "../bios/machine/pc-x86_64/pc_x86_64_memtest.h"
 #endif
-#if CONF_WITH_X32_VDI
-#include "vdi_service.h"
-#include "x32vdi_image.h"
-#endif
 #if CONF_WITH_KHEAP
 #include "kheap.h"
 #include "kprint.h"
@@ -52,6 +48,7 @@
 #include "exec_handoff.h"
 #endif
 #include "kthread.h"
+#include "threadcalls.h"
 #include "ksignal.h"
 #include "proc_clone.h"
 #include "userlayout.h"
@@ -1048,6 +1045,14 @@ LONG kproc_pinfo(long op, VADDR address, unsigned long size)
     BOOL bind;
     LONG rc;
 
+    if (op == PINFO_CURRENT_TID) {
+        if (address || size) return EINVAL;
+#if CONF_WITH_MULTITHREADING
+        return kthread_tid(ksched_exit_thread(run));
+#else
+        return 0;
+#endif
+    }
     if (op != PINFO_RUNTIME_GET && op != PINFO_RUNTIME_REGISTER && op != PINFO_RUNTIME_BIND)
         return EINVFN;
     if (size != sizeof(info))
@@ -2520,8 +2525,8 @@ static BOOL exec_image_source_ok(const KPROC *source, const KPROC *image)
         return FALSE;
 #endif
 #if CONF_WITH_USER_CALLBACKS
-    /* Registered handlers are code addresses of the image being replaced. */
-    if (source->callbacks) return FALSE;
+    if (user_callback_owner_active(source->pd) || user_callback_owner_failed(source->pd))
+        return FALSE;
 #endif
     /* A child still being launched; the staging container's own basepage and
      * environment, which its loader borrowed from the source, are not one. */
@@ -2638,9 +2643,6 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
 #if CONF_WITH_USER_CALLBACKS
     if (!user_callback_image_load(as)) goto failed;
 #endif
-#if CONF_WITH_X32_VDI
-    if (!x32_vdi_image_load(as)) goto failed;
-#endif
     if (exec_image_injected(6)) goto failed;
     /* 7: the stack. Keep the PROCESS's Psetlimit() size. A classic PRG
      * starts in its TPA. ELF vector entry uses the loader's initial stack. */
@@ -2753,6 +2755,14 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     UWORD k;
     if (!kproc_exec_image_sealable(b)) panic("exec image: commit preconditions changed");
     s = b->source; i = b->image; old = s->pd; new = i->pd;
+#if CONF_WITH_USER_CALLBACKS
+    /* Stop delivery before rekeying the PROCESS. The old basepage's
+     * disposal releases the registrations and their queued references. */
+    user_callback_revoke(s->callbacks);
+    i->callbacks = s->callbacks;
+    s->callbacks = NULL;
+    s->resume_rsp = 0;
+#endif
 #if ARCH_M68K
     memset(s->trap_handlers, 0, sizeof(s->trap_handlers));
 #endif
@@ -3157,9 +3167,6 @@ void kproc_destroy(PD *pd)
 
 #if CONF_WITH_CUIS
             cuis_process_exit(pd);
-#endif
-#if CONF_WITH_X32_VDI
-            vdi_service_process_exit(pd);
 #endif
 #if CONF_WITH_USER_CALLBACKS
             user_callback_process_exit(pd);
@@ -3956,12 +3963,6 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
     }
 #if CONF_WITH_USER_CALLBACKS
     if (!user_callback_image_load(as))
-        return prepare_failed(kproc, owner);
-#endif
-#if CONF_WITH_X32_VDI
-    /* Before moving a PE_LOAD image: every allocation that can fail must
-     * precede that irreversible transfer from the launcher's address space. */
-    if (!x32_vdi_image_load(as))
         return prepare_failed(kproc, owner);
 #endif
     /* the limits of Psetlimit() are the launcher's at this moment (a stack

@@ -14,6 +14,8 @@ void cdis_console_frame(void);
 void cdis_console_written(void);
 BOOL cdis_console_ready(void);
 UBYTE *cdis_console_target(void);
+/* Copy a backdrop rectangle using the scanout's native pitch and format. */
+void cdis_console_copy_area(UBYTE *screen, ULONG x, ULONG y, ULONG columns, ULONG rows);
 #else
 #define cdis_console_mode_changed() ((void)0)
 #define cdis_console_written() ((void)0)

@@ -5,7 +5,6 @@
 #include "menu_bindings.h"
 #include "string.h"
 
-
 static WORD change(OBJECT *tree, WORD item, UWORD bit, WORD set,
                    WORD draw, WORD check_disabled, AESGLOBAL *global)
 {

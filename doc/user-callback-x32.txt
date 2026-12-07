@@ -2,8 +2,7 @@ Typed kernel-to-user callbacks on x32 (#432)
 ==========================================
 
 CONF_WITH_USER_CALLBACKS enables the process/trap facility in
-bdos/user_callback.c. It defaults on with CONF_WITH_X32_VDI, and may be
-disabled independently. m68k retains supervisor callbacks; ARM is unchanged.
+bdos/user_callback.c. The PC callback preset enables it. Native m68k and ARM use their architecture-specific delivery paths.
 The private x32 service class is 0x102. This is not a Linux signal ABI or
 a claim to implement MiNT signal delivery.
 
@@ -17,10 +16,25 @@ user address separately from native kernel callback slots. Addresses must
 be executable user mappings of the registering process at registration and
 again at delivery. User addresses never become native kernel vectors.
 
-Consumers may invoke synchronously from a safe process context, or register
-a return-work hook. IRQ producers must only queue bounded work: they must
-not allocate, switch processes or invoke users. VDI coalesces the latest
-arguments per event kind. The PIT supplies timer events; mouse input supplies
+The timer vector is exchanged using operation 3 of class 0x102.
+Arguments are the new handler address and a pointer to an eight-byte
+result with the previous callable address (32 bits), cadence in
+milliseconds (16 bits), and one reserved word. libvdi implements
+vex_timv with this operation.
+
+Operation 4 of class 0x102 exchanges a process's routed pointer vector.
+The arguments are the channel number (button 0, motion 1, cursor 2,
+wheel 3), the new address, and a pointer to the previous 32-bit
+callable address. CUIS queues button and motion for the process that
+owns the routed input. Motion results are confined to the active
+pointer region and discarded when a newer packet or routing change
+supersedes them. A cursor callback receives the accepted coordinates.
+The current x32 PS/2 driver supplies button and relative motion events.
+
+Consumers may invoke synchronously from a safe process context. IRQ
+producers queue bounded work for delivery at the return boundary. The
+generic callback service coalesces PIT ticks and pending pointer work per
+event kind. Mouse input supplies
 button/motion events, followed by cursor delivery after the returned motion
 coordinates have been bounded to the screen. Extended wheel events use the
 same path. The existing PC PS/2 driver does not negotiate IntelliMouse wheel
@@ -35,6 +49,10 @@ which could have interrupted an allocator, and while a callback is active.
 Explicit OLD chaining can nest. A pass visits each queued VDI kind at most
 once. Timer overruns coalesce, rather than building an unbounded queue.
 
+Callbacks can query Pinfo(PINFO_CURRENT_TID, NULL, 0) to identify the
+managed thread and resolve its userspace AES or VDI redraw scope. The
+other Pinfo operations remain unavailable in callbacks.
+
 Entry and return frame
 -----------------------
 
@@ -46,7 +64,9 @@ and x87/SSE state in a kernel-only continuation. Every active delivery owns
 a separate 16 KiB kernel stack, used for its syscalls and user IDT entries.
 This protects suspended syscall and IRQ frames during cross-process nesting.
 
-Below the selected stack top, entry preserves the 128-byte x32 red zone:
+The current managed thread uses the exact bounds of its kernel-held stack
+when it has one. A registered alternate stack takes precedence. Below the
+selected stack top, entry preserves the 128-byte x32 red zone:
 
     handler_rsp = align_down(top - 144, 16) - 8
     [handler_rsp + 0]   8-byte return address: 0x0ffc0000
@@ -141,7 +161,7 @@ does not execute iretq. The process launcher restores its saved interrupt-enable
 state after restoring its stacks, page tables and GS context; an ordinary
 callback return still resumes through the original IRQ frame unchanged.
 
-Callbacks may use typed VDI/AES services, callback services, allocation,
+Callbacks may use the allowed AES operations, callback services, allocation,
 private-heap free/shrink, Maccess and process identity queries. Mfree during
 delivery accepts only the start of an ordinary private Malloc/Mxalloc block;
 child basepages, environments and loaded images return EACCDN. In particular,

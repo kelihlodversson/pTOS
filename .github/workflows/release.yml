@@ -116,7 +116,7 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      # the configurations with CONF_WITH_VDI_SCALABLE_FONTS build lib/freetype
+      # native graphics libraries use the FreeType submodule
       - uses: actions/checkout@v4
         with:
           # the kernels' EmuCON (CONF_WITH_CLI) builds against pt/libc

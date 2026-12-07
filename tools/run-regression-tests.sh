@@ -263,7 +263,7 @@ p.write_bytes(("\r\n".join("#Z " + kind + " C:\\" + sys.argv[2] + "@" if line.st
                           for line in lines) + "\r\n").encode("ascii"))
 PY
     fi
-    # scalable fonts for the built-in GDOS (gdos_answer), when the host
+    # scalable fonts for userspace GDOS, when the host
     # has them: the default set of the release images (DejaVu Sans, Serif
     # and Sans Mono, regular and bold: the names tools/fetch-fonts.sh
     # gives them), OpenType with CFF outlines (Inter, and its italic, whose
@@ -342,6 +342,9 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         fi
         if [ -n "${QEMU_DATA_DIR:-}" ]; then
             set -- "$@" -L "$QEMU_DATA_DIR"
+        fi
+        if [ "$label" = sysfont ]; then
+            set -- "$@" -device virtio-gpu-device
         fi
         # a host directory over virtio-9p as well (Q:), for the suites
         # that test the pluggable file system (xfs_seek)
@@ -423,7 +426,11 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
             die "cannot create regression disk" "disk creation failed"
         fi
         rm -f "$work/mon.sock"
-        qemu-system-x86_64 -machine pc -m 256 -cpu qemu64,+pdpe1gb \
+        set -- qemu-system-x86_64 -machine pc -m 256 -cpu qemu64,+pdpe1gb
+        if [ -n "${QEMU_DATA_DIR:-}" ]; then
+            set -- "$@" -L "$QEMU_DATA_DIR"
+        fi
+        "$@" \
             -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE:-$firmware/OVMF_CODE_4M.fd}" \
             -drive if=pflash,format=raw,file="$work/vars-$label.fd" \
             -drive format=raw,file="$disk_image" \
@@ -657,14 +664,6 @@ if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_
     fi
 fi
 
-# -- a machine with a scalable system font (#600) -----------------------------
-#
-# The whole suite again, on a screen whose system font is a monospaced
-# scalable one, when the host has one (DejaVu Sans Mono, that is on the disk
-# for the other tests): every program and test that draws text then does it
-# with that font, and the log must say that it was made.
-
-# (and only for a build that has scalable fonts: the kernel of the tree in $top)
 # A console-owned TOS launch deliberately suppresses GUI button input. Keep
 # that compatibility run, and exercise the public GUI wait in a separate PRG
 # launch without a console lease. Never bypass ownership in the kernel.
@@ -695,8 +694,11 @@ if [ "$machine" = pc-x86_64 ] && [ "$autorun" = true ] &&
     stop_vm
 fi
 
+# Boot the suite with a configured system font. The CDIS test launches the
+# native VDI probe to compare the resulting glyph raster against the ROM font.
 if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_log" && [ -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf ] \
-   && grep -q '^#define CONF_WITH_VDI_SCALABLE_FONTS 1' "$top/obj/autoconf.h" 2>/dev/null; then
+   && grep -q '^#define CONF_WITH_CDIS_SURFACES 1$' "$top/obj/autoconf.h" \
+   && [ -f "$top/test-dir/VDITEST.TOS" ]; then
     system_font=DJVUMONO.TTF
     start_vm sysfont
     system_font=
@@ -707,8 +709,8 @@ if [ "${machine#raspi}" = "$machine" ] && grep -aq 'All tests passed\.' "$suite_
         sleep 1
         n=$((n + 1))
     done
-    if ! grep -aq 'is the system font' "$log"; then
-        record "scalable system font" FAIL "the kernel did not make the font the system font"
+    if ! grep -aq 'libvdi configured system font: PASS' "$log"; then
+        record "scalable system font" FAIL "native VDI did not render the configured system face"
     elif grep -aq 'All tests passed\.' "$log" && ! grep -aq 'FAIL' "$log"; then
         record "scalable system font" PASS
     else

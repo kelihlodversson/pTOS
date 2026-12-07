@@ -8,7 +8,7 @@ static void replace_label_owner(void)
 static int peer_checks(void)
 {
     LONG first_handle, second_handle, replacement;
-    CUIS_RECT before, during;
+    CUIS_RECT before;
     CUIS_PEER_STATE state;
     CUIS_ENDPOINT_METADATA metadata = {
         .fields = CUIS_META_LABEL | CUIS_META_TAG, .tag = 0x1234,
@@ -71,10 +71,12 @@ static int peer_checks(void)
     run = &first;
     CHECK(cuis_display_lock(first_handle,1,0) == E_OK);
     CHECK(test_surface_install(first_handle,20) == E_OK);
-    CHECK(cuis_vdi_clip(0,&before) && before.y == 0);
+    CHECK(cuis_display_redraw(first_handle,0,0,20,20) == E_OK);
+    before = display_clip;
     CHECK(cuis_peer_service(CUIS_PEER_RAISE,first_handle,second_handle,0,0,0) == E_OK);
     CHECK(surface_owner && surface_owner->handle == (ULONG)first_handle);
-    CHECK(cuis_vdi_clip(0,&during) && !memcmp(&before,&during,sizeof(before)));
+    CHECK(cuis_display_redraw(first_handle,0,0,20,20) == E_OK);
+    CHECK(!memcmp(&before,&display_clip,sizeof(before)));
     CHECK(surface_focus_pending && windowless_focus->handle == (ULONG)second_handle);
     CHECK(cuis_display_lock(first_handle,0,0) == E_OK);
     CHECK(surface_owner && surface_owner->handle == (ULONG)second_handle && !surface_focus_pending);

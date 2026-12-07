@@ -230,8 +230,6 @@ typedef struct aspace ASPACE;     /* defined by the backend */
  *   0x0f000000 - 0x0ffbffff   optional standard ELF interpreter (Kconfig gated)
  *   0x0ffc0000 - 0x0ffc0fff   optional read-only executable callback stubs
  *   0x0ffd0000 - 0x0ffdffff   optional read-only executable x32 AES client
- *   0x0ffe0000 - 0x0ffeffff   optional read-only executable x32 VDI client;
- *                             private pages, outside image/heap windows
  *   0x0fff0000 - 0x0fff0fff   ancestors' basepages, read-only (see below)
  *   0x0fff1000 - 0x0fff1fff   optional ARM/m68k trusted THREAD return bridge
  *   0x10000000 - 0x7effefff   ELF images, mappings and Malloc() memory,

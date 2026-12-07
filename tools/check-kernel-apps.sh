@@ -11,3 +11,7 @@ if grep -E "^LOAD obj/($objects)\.o$" emutos.map; then
     echo 'Found an unexpected built-in user interface in the kernel' >&2
     exit 1
 fi
+if grep -E '^LOAD .*[/](vdi_(gdos|sfont|ftsystem|speedo)\.o|libfreetype\.a)$|[[:space:]]FT_Init_FreeType$' emutos.map; then
+    echo 'Found scalable font code in the kernel' >&2
+    exit 1
+fi

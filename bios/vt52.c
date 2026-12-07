@@ -14,6 +14,7 @@
 
 #include "emutos.h"
 #include "console_state.h"
+#include "console_query.h"
 #include "cdis_console.h"
 #include "font.h"
 #include "tosvars.h"            /* for save_row */
@@ -913,6 +914,14 @@ WORD cursconf(WORD function, WORD operand)
         break;
     case 5:
         return(bios_console.blink_period);    /* set cursor flash interval */
+    case CURS_QUERY_ROWS:
+        return bios_console.last_row + 1;
+    case CURS_QUERY_COLUMNS:
+        return bios_console.last_column + 1;
+    case CURS_QUERY_ROW:
+        return bios_console.row + 1;
+    case CURS_QUERY_COLUMN:
+        return bios_console.column + 1;
     }
     return 0;
 }
@@ -956,12 +965,12 @@ void vt52_init(void)
     clear_and_home();
 }
 
-/* Both the CUIS fullscreen lease and the classic VDI cursor escapes
- * enter the physical console here. Flush an incomplete escape before
+/* The CUIS fullscreen lease enters the physical console here.
+ * Flush an incomplete escape before
  * hiding the cursor, and reset the column when entering text mode. */
 void vt52_console_mode(BOOL active)
 {
-    const char *sequence = active ? "\033E\033e\015" : "\033H\033f\033E";
+    const char *sequence = active ? VT52_ENTER_SEQUENCE : VT52_LEAVE_SEQUENCE;
 
     cdis_console_visible(active);
     while (*sequence)

@@ -4,7 +4,6 @@ static int display_checks(void)
 {
     LONG a, b, cover, first_session, second_session;
     ULONG before;
-    CUIS_RECT clip;
     next_handle = next_window_handle = 0;
     run = &first;
     first_session = cuis_service(CUIS_SESSION_START, 0);
@@ -17,9 +16,18 @@ static int display_checks(void)
     CHECK(cuis_display_lock(first_session, 0, 0) == EACCDN);
     CHECK(cuis_display_lock(first_session, 1, 1) == E_OK);
     CHECK(cuis_display_lock(first_session, 1, 0) == E_OK && display_depth == 2);
-    CHECK(cuis_vdi_policy() == 1 && cuis_vdi_clip(0, &clip));
-    CHECK(!clip.x && !clip.y && clip.width == display_width && clip.height == display_height);
-    CHECK(!cuis_vdi_clip(1, &clip));
+    fixture_tid = 2;
+    CHECK(cuis_display_lock(first_session, 1, 0) == EAGAIN);
+    CHECK(cuis_display_lock(first_session, 0, 0) == EACCDN);
+    CHECK(cuis_display_redraw(first_session,0,0,20,20) == EACCDN);
+    cuis_thread_exit(1);
+    CHECK(cuis_display_lock(first_session, 1, 0) == E_OK && display_depth == 1);
+    CHECK(cuis_display_lock(first_session, 0, 0) == E_OK);
+    fixture_tid = 1;
+    CHECK(cuis_display_lock(first_session, 1, 1) == E_OK);
+    CHECK(cuis_display_lock(first_session, 1, 0) == E_OK && display_depth == 2);
+    CHECK(cuis_display_redraw(first_session,0,0,20,20) == E_OK);
+    CHECK(!display_clip.x && !display_clip.y && display_clip.width == display_width && display_clip.height == display_height);
     CHECK(cuis_window_service(CUIS_WINDOW_OUTSET, a, 65536, 0, 0, 0) == EINVAL);
     CHECK(cuis_window_service(CUIS_WINDOW_OUTSET, a, 2, 2, 0, 0) == E_OK);
     CHECK(REGION(a, 0) == 1 && copied[2] == 22 && copied[3] == 22);
@@ -47,7 +55,7 @@ static int display_checks(void)
     CHECK(cuis_display_lock(first_session, 1, 0) == EACCDN);
     CHECK(cuis_display_lock(second_session, 1, 0) == EAGAIN);
     CHECK(cuis_display_lock(second_session, 0, 0) == EACCDN);
-    CHECK(cuis_vdi_policy() == EAGAIN && !cuis_vdi_clip(0, &clip));
+    CHECK(cuis_display_redraw(second_session,0,0,20,20) == EACCDN);
     CHECK(cuis_window_service(CUIS_WINDOW_CREATE, 0, 0, 1, 1, 0) == EAGAIN);
     run = &first;
     CHECK(cuis_display_lock(first_session, 0, 0) == E_OK && display_depth == 1);

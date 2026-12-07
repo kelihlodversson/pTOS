@@ -54,7 +54,6 @@
 #include "nls.h"
 #include "scancode.h"
 #include "biosext.h"
-#include "lineavars.h"      /* for MOUSE_BT, V_REZ_HZ */
 #include "asm.h"
 #include "intmath.h"
 

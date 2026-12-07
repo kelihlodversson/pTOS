@@ -22,9 +22,7 @@
 #include "videl.h"
 #include "asm.h"
 #include "tosvars.h"
-#include "lineavars.h"
 #include "nvram.h"
-#include "font.h"
 #include "vt52.h"
 #include "xbiosbind.h"
 #include "vectors.h"
@@ -475,7 +473,9 @@ UWORD mask;
 #endif /* CONF_WITH_ATARI_VIDEO */
 }
 
-static char rez_was_hacked;
+#if CONF_WITH_NOVA
+static SCREEN_MODE_DESC fixed_planar_mode;
+#endif
 
 /* Get the default PAL/NTSC mode according to OS header.
  * Returns TRUE for PAL 50 Hz, or FALSE for NTSC 60 Hz.
@@ -562,8 +562,8 @@ void screen_init_mode(void)
             boot_resolution = FALCON_DEFAULT_BOOT;  /* so pick one that is */
         }
 
-        if (!VALID_VDI_BPP(boot_resolution)) {      /* mustn't confuse VDI */
-            KDEBUG(("VDI doesn't support video mode 0x%04x, changed to 0x%04x\n",
+        if ((boot_resolution & VIDEL_BPPMASK) > VIDEL_8BPP) {
+            KDEBUG(("The boot console uses indexed video modes. Mode 0x%04x, changed to 0x%04x\n",
                     boot_resolution,FALCON_DEFAULT_BOOT));
             boot_resolution = FALCON_DEFAULT_BOOT;  /* so use default */
         }
@@ -637,15 +637,6 @@ void screen_init_mode(void)
 #endif
     sshiftmod = rez;
 #elif defined(MACHINE_RPI)
-    /* screen_init_address() runs after linea_init() (see the comment
-     * there), but linea_init() needs the real screen dimensions right
-     * away via screen_get_current_mode_desc()/raspi_get_current_mode_desc()
-     * -- so the allocation has to happen here instead, not in
-     * screen_init_address() where the m68k targets do their equivalent
-     * VRAM setup. Without this, V_REZ_HZ/VT and v_lin_wr stay at their
-     * zeroed BSS defaults, font_set_default() derives a bogus (0/x)-1
-     * cell count that underflows to 0xffff, and the first screen clear
-     * sweeps far past the framebuffer into peripheral I/O space. */
     raspi_screen_init();
     initialise_palette_registers(0,0);
 #endif /* CONF_WITH_ATARI_VIDEO */
@@ -662,7 +653,9 @@ void screen_init_mode(void)
     lisa_screen_init();
 #endif
 
-    rez_was_hacked = FALSE; /* initial assumption */
+#if CONF_WITH_NOVA
+    fixed_planar_mode.width = 0;
+#endif
 }
 
 /* Initialize the video address (mode is already set) */
@@ -682,8 +675,6 @@ void screen_init_address(void)
         setphys(v_bas_ad);
     }
 #elif defined(MACHINE_RPI)
-    /* raspi_screen_init() itself now runs in screen_init_mode(), before
-     * linea_init() -- see the comment there. */
     v_bas_ad = raspi_physbase();
     setphys(v_bas_ad);
 #elif defined(MACHINE_PC_X86_64)
@@ -740,27 +731,16 @@ void screen_init_address(void)
 }
 
 /*
- * Mark resolution as hacked
- *
- * called by bios_init() if a special video mode (Nova support, Hatari
- * cartridge extended VDI) has altered key lineA variables
- */
-void set_rez_hacked(void)
-{
-    rez_was_hacked = TRUE;
-
-    vt52_init();            /* initialize the vt52 console */
-}
-
-/*
  * Check if resolution can be changed
  *
  * returns 1 iff TRUE
  */
 int rez_changeable(void)
 {
-    if (rez_was_hacked)
+#if CONF_WITH_NOVA
+    if (fixed_planar_mode.width)
         return FALSE;
+#endif
 
 #if defined(MACHINE_AMIGA) || defined(MACHINE_RPI)
     return TRUE;
@@ -829,6 +809,7 @@ static ULONG initial_vram_size(void)
     return 32*1024UL;
 #else
     ULONG vram_size;
+    SCREEN_MODE_DESC desc;
 
 #if CONF_WITH_VIDEL
     if (has_videl)
@@ -846,7 +827,8 @@ static ULONG initial_vram_size(void)
     }
 #endif
 
-    vram_size = (ULONG)linea_vars.BYTES_LIN * linea_vars.V_REZ_VT;
+    screen_get_current_mode_desc(&desc);
+    vram_size = desc.pitch * desc.height;
 
     /* TT TOS allocates 256 bytes more than actually needed. */
     if (HAS_TT_SHIFTER)
@@ -888,30 +870,7 @@ static void atari_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_
     }
 }
 
-void screen_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
-{
-    MAYBE_UNUSED(atari_get_current_mode_info);
-
-#ifdef MACHINE_AMIGA
-    amiga_get_current_mode_info(planes, hz_rez, vt_rez);
-#elif defined(MACHINE_RPI)
-    raspi_get_current_mode_info(planes, hz_rez, vt_rez);
-#elif defined(MACHINE_LISA)
-    *planes = 1;
-    *hz_rez = 720;
-    *vt_rez = 364;
-#else
-    atari_get_current_mode_info(planes, hz_rez, vt_rez);
-#endif
-}
-
-/*
- * Fills in a descriptor for a planar (interleaved-bitplane) mode from
- * the legacy planes/resolution triple. v_lin_wr's classic formula
- * (V_REZ_HZ/8*planes) is only correct for planar layouts -- that's
- * exactly why it can't be reused as-is for packed depths, which is why
- * this helper is planar-only.
- */
+/* A hardware mode with interleaved bitplanes. */
 static void planar_mode_desc(SCREEN_MODE_DESC *desc, UWORD planes, UWORD hz_rez, UWORD vt_rez)
 {
     desc->width = hz_rez;
@@ -922,17 +881,6 @@ static void planar_mode_desc(SCREEN_MODE_DESC *desc, UWORD planes, UWORD hz_rez,
     desc->pixel_format = SCREEN_PIXEL_NONE;
     desc->pitch = (ULONG)hz_rez / 8 * planes;
 
-    /*
-     * Which hardware palette family drives this screen (issue #173) -- a
-     * boot-time constant, like has_videl/has_tt_shifter/has_ste_shifter
-     * themselves (see detect_video(), machine.c), so this only needs
-     * computing once per workstation open, not on every vs_color()/
-     * vq_color() call. HAS_VIDEL/HAS_TT_SHIFTER/HAS_STE_SHIFTER (machine.h)
-     * are always-defined macros (0 when the corresponding CONF_WITH_* is
-     * off), so no #if is needed here; on machines with none of these
-     * chips (e.g. Amiga), every branch reads 0 and shifter falls through
-     * to the single generic hardware-palette family, SCREEN_SHIFTER_ST.
-     */
     if (HAS_VIDEL)
         desc->shifter = SCREEN_SHIFTER_VIDEL;
     else if (HAS_TT_SHIFTER)
@@ -942,6 +890,13 @@ static void planar_mode_desc(SCREEN_MODE_DESC *desc, UWORD planes, UWORD hz_rez,
     else
         desc->shifter = SCREEN_SHIFTER_ST;
 }
+
+#if CONF_WITH_NOVA
+void screen_set_fixed_planar_mode(UWORD planes, UWORD width, UWORD height)
+{
+    planar_mode_desc(&fixed_planar_mode, planes, width, height);
+}
+#endif
 
 void screen_get_current_mode_desc(SCREEN_MODE_DESC *desc)
 {
@@ -953,13 +908,12 @@ void screen_get_current_mode_desc(SCREEN_MODE_DESC *desc)
     MAYBE_UNUSED(vt_rez);
     MAYBE_UNUSED(planar_mode_desc);
 
-    /* Nova and the boot cartridge can replace the shifter's mode. Use the
-     * geometry installed by the active framebuffer before VT52 reinitializes. */
-    if (rez_was_hacked) {
-        planar_mode_desc(desc, linea_vars.v_planes, linea_vars.V_REZ_HZ, linea_vars.V_REZ_VT);
-        desc->pitch = linea_vars.v_lin_wr;
+#if CONF_WITH_NOVA
+    if (fixed_planar_mode.width) {
+        *desc = fixed_planar_mode;
         return;
     }
+#endif
 
 #if CONF_WITH_VIRTIO_GPU
     if (virtio_gpu_present())
@@ -988,95 +942,6 @@ void screen_get_current_mode_desc(SCREEN_MODE_DESC *desc)
 #endif
 }
 
-/*
- * used by vdi_v_opnwk()
- *
- * returns the palette (number of colour choices) for the current hardware
- */
-WORD get_palette(void)
-{
-#ifdef MACHINE_AMIGA
-    return 2;               /* we currently only support monochrome */
-#else
-    WORD palette;
-
-#if CONF_WITH_VIDEL
-    /* we return the same values as Atari TOS 4.04 */
-    if (has_videl)
-    {
-        WORD mode = vsetmode(-1);
-        if ((mode&VIDEL_COMPAT)
-         || ((mode&VIDEL_BPPMASK) == VIDEL_4BPP))
-            return 4096;
-        return 0;
-    }
-#endif
-
-    palette = 4096;         /* for STe/TT colour modes */
-
-    switch(sshiftmod) {
-    case ST_HIGH:
-#if CONF_WITH_TT_SHIFTER
-    case TT_HIGH:
-#endif
-        return 2;
-    case ST_LOW:
-    case ST_MEDIUM:
-#if CONF_WITH_STE_SHIFTER
-        if (has_ste_shifter)
-            break;
-#endif
-        palette = 512;     /* colour modes on plain ST */
-    }
-
-    return palette;
-#endif
-}
-
-/* returns 'standard' pixel sizes */
-static __inline__ void get_std_pixel_size(WORD *width,WORD *height)
-{
-    *width = (linea_vars.V_REZ_HZ < 640) ? 556 : 278;  /* magic numbers as used */
-    *height = (linea_vars.V_REZ_VT < 400) ? 556 : 278; /*  by TOS 3 & TOS 4     */
-}
-
-/*
- * used by vdi_v_opnwk()
- *
- * pixel sizes returned here affect (at least) how the following
- * are displayed:
- *  - the output from v_arc()/v_circle()/v_pieslice()
- *  - the size of gl_wbox in pixels
- *
- * we used to base the pixel sizes for ST(e) systems on exact screen
- * width and height values.  however, this does not work for enhanced
- * screens, such as Hatari's 'extended VDI screen' or add-on hardware.
- *
- * we now use some heuristics in the hope that this will cover the most
- * common situations.  unfortunately we cannot set the sizes based on
- * the value from getrez(), since this may be inaccurate for non-standard
- * hardware.
- */
-void get_pixel_size(WORD *width,WORD *height)
-{
-#if defined(MACHINE_AMIGA) || defined(MACHINE_RPI)
-    get_std_pixel_size(width,height);
-#else
-    if (HAS_VIDEL || HAS_TT_SHIFTER)
-        get_std_pixel_size(width,height);
-    else
-    {
-        /* ST TOS has its own set of magic numbers */
-        if (5 * linea_vars.V_REZ_HZ >= 12 * linea_vars.V_REZ_VT)  /* includes ST medium */
-            *width = 169;
-        else if (linea_vars.V_REZ_HZ >= 480)   /* ST high */
-            *width = 372;
-        else *width = 338;          /* ST low */
-        *height = 372;
-    }
-#endif
-}
-
 #if CONF_WITH_ATARI_VIDEO
 
 static const UBYTE *atari_physbase(void)
@@ -1084,7 +949,7 @@ static const UBYTE *atari_physbase(void)
     ULONG addr;
 
 #if CONF_WITH_NOVA
-    if (HAS_NOVA && rez_was_hacked) {
+    if (HAS_NOVA && fixed_planar_mode.width) {
         /* Nova/Vofa present and in use? Return its screen memory */
         return get_novamembase();
     }
@@ -1296,15 +1161,16 @@ WORD setscreen(UBYTE *logLoc, const UBYTE *physLoc, WORD rez, WORD videlmode)
     /* handle EmuCON extension */
     if ((logLoc == (UBYTE *)-1) && (physLoc == (UBYTE *)-1) && (rez == -1)) {
         MAYBE_UNUSED(videlmode);
-        font_set_default();
         vt52_init();
         return 0;
     }
 
-    /* forbid res changes if Line A variables were 'hacked' or 'rez' is -1 */
-    if (rez_was_hacked || (rez == -1)) {
+    if (rez == -1)
         return 0;
-    }
+#if CONF_WITH_NOVA
+    if (fixed_planar_mode.width)
+        return 0;
+#endif
 
     /* return error for requests for invalid resolutions */
     if ((rez < MIN_REZ) || (rez > MAX_REZ)) {
@@ -1348,8 +1214,7 @@ WORD setscreen(UBYTE *logLoc, const UBYTE *physLoc, WORD rez, WORD videlmode)
 
     /* Temporarily halt VBL processing */
     vblsem = 0;
-    /* Re-initialize line-a, VT52 etc: */
-    linea_init();
+    /* Reinitialize VT52 for the new mode. */
     vt52_init();
     /* Restart VBL processing */
     vblsem = 1;

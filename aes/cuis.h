@@ -4,6 +4,10 @@
 #include "bdosdefs.h"
 #include "cuis_region.h"
 #include "../include/cuis.h"
+LONG cuis_dispatch(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f);
+#if !ARCH_X86_64
+LONG cuis_user_service(ULONG function, ULONG address);
+#endif
 LONG cuis_surface_service(ULONG function, UQUAD session, UQUAD argument, UQUAD detail);
 LONG cuis_input_interval(UQUAD session, UQUAD interval, UQUAD set, UQUAD c, UQUAD d, UQUAD e);
 LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e);
@@ -25,12 +29,12 @@ LONG cuis_service(ULONG function, UQUAD handle);
 LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
                          UQUAD d, UQUAD e);
 LONG cuis_pointer_style(UQUAD handle, UQUAD form, UQUAD hidden);
+LONG cuis_pointer_update(UQUAD handle, UQUAD operation, UQUAD form);
 void cuis_pointer_sync(void);
-LONG cuis_vdi_policy(void);
-BOOL cuis_vdi_clip(ULONG index, CUIS_RECT *rect);
 BOOL cuis_keyboard_event(ULONG key);
 BOOL cuis_pointer_packet(WORD dx, WORD dy, ULONG buttons, LONG *x, LONG *y);
 void cuis_mouse_packet(SBYTE *packet);
+void cuis_mouse_packet_wheel(SBYTE *packet, WORD wheel);
 LONG cuis_control_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD changed);
 LONG cuis_endpoint_publish(UQUAD session, UQUAD address);
 LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD reserved, UQUAD address, UQUAD bytes);

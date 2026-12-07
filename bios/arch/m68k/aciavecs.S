@@ -88,7 +88,7 @@
         .globl  C_SYM(ikbdiorec)
         .globl  C_SYM(midiiorec)
 
-        .globl  C_SYM(call_mousevec)
+        .globl  C_SYM(bios_call_mousevec)
 
         .bss
 
@@ -520,7 +520,15 @@ kbd_status:
         jra     kbd_jump_vec
 kbd_abs_mouse:
         addq.l  #1,a0
+#if CONF_WITH_CUIS
+        jra     kbd_legacy_mouse
+#endif
 kbd_rel_mouse:
+#if CONF_WITH_CUIS
+        lea     C_SYM(cuis_mouse_packet),a1
+        jra     kbd_jump_vec
+kbd_legacy_mouse:
+#endif
         move.l  mousevec,a1
         jra     kbd_jump_vec
 kbd_clock:
@@ -568,9 +576,9 @@ kbd_jump_vec:
 /* Call mousevec from C                                                       */
 /******************************************************************************/
 
-C_SYM(call_mousevec):
+C_SYM(bios_call_mousevec):
         /*
-         * call_mousevec(SBYTE *packet) is an ordinary internal C
+         * bios_call_mousevec(SBYTE *packet) is an ordinary internal C
          * function called from various C files: under -mfastcall its
          * one pointer arg arrives in a0 already, not on the stack.
          */

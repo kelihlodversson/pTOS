@@ -3,11 +3,14 @@
 #include "emutos.h"
 #include "libaes.h"
 #include "gemerror.h"
-#include "vdi_service.h"
 #include "transport.h"
 #include "application.h"
 #include "app_context.h"
 #include "native_bindings.h"
+#include "desktop.h"
+#include "vdi_binding.h"
+#include "overlay.h"
+#include "libvdi_display.h"
 #include "../../aes/shared/gemobjtree.h"
 #include "../../aes/gemobjop.h"
 #include "../../aes/gemoblib.h"
@@ -40,62 +43,30 @@ WORD aes_edit_core(PAINTER *aes_painter, OBJECT *tree, WORD object, WORD key, WO
 
 
 
-/* Only these low-level GSX bindings differ from the native renderer. They
- * translate bounded primitive buffers, never OBJECT or USERBLK pointers. */
-static void invoke(PAINTER *aes_painter, VDI_SERVICE_DRAW_REQUEST *request)
+/* Resource bitmaps are validated before the shared GEM object walker. */
+#define MAX_RESOURCE_BITMAP (1024UL * 1024UL)
+
+static void invoke(PAINTER *p, WORD code, WORD npt, WORD nint,
+                   const WORD *points, const WORD *input)
 {
-    VDI_SERVICE_DRAW_RESULT result = { 0 };
-    if (!aes_painter->ok) return;
-    aes_painter->ok = aes_graphics_call(VDI_SERVICE_DRAW,aes_painter->handle,(uintptr_t)request,(uintptr_t)&result,0) == E_OK;
-    if (aes_painter->ok) {
-        memcpy(aes_painter->output,result.intout,sizeof(result.intout));
-        memcpy(aes_painter->outpoints,result.ptsout,sizeof(result.ptsout));
-    }
+    if (!p->ok) return;
+    memset(p->output,0,sizeof(p->output));
+    memset(p->outpoints,0,sizeof(p->outpoints));
+    p->ok = aes_vdi_command(p->handle,code,npt,nint,points,input,p->output,p->outpoints) == E_OK;
 }
-/* System GSX fonts use fixed cells and a left-aligned baseline. Drop only
- * complete off-screen cells, retaining the origin of partially clipped glyphs. */
-static BOOL visible_text(PAINTER *aes_painter, VDI_SERVICE_DRAW_REQUEST *request)
+
+void gsx2(PAINTER *p)
 {
-    PAINTER *p = aes_painter;
-    LONG x = request->ptsin[0], y = request->ptsin[1];
-    WORD width = p->font == SMALL ? p->wschar : p->wchar;
-    WORD height = p->font == SMALL ? p->hschar : p->hchar;
-    WORD top = p->font == SMALL ? p->small_top : p->char_top;
-    WORD first = 0, last = request->nintin, i;
-    LONG right = (LONG)p->clip.g_x+p->clip.g_w;
-    if (y-top >= (LONG)p->clip.g_y+p->clip.g_h || y-top+height <= p->clip.g_y)
-        return FALSE;
-    while (first < last && x+(LONG)(first+1)*width <= p->clip.g_x) first++;
-    while (last > first && x+(LONG)(last-1)*width >= right) last--;
-    if (first == last) return FALSE;
-    for (i = first; i < last; i++) request->intin[i-first] = request->intin[i];
-    for (i = last-first; i < request->nintin; i++) request->intin[i] = 0;
-    request->nintin = last-first;
-    request->ptsin[0] = x+(LONG)first*width;
-    return TRUE;
-}
-void gsx2(PAINTER *aes_painter)
-{
-    VDI_SERVICE_DRAW_REQUEST request = { 0 };
-    WORD i;
-    if (!aes_painter->ok) return;
-    if (aes_painter->control.code == SET_LINE_COLOR) {
-        aes_painter->ok = aes_graphics_call(VDI_SERVICE_COLOR,aes_painter->handle,(UWORD)aes_painter->input[0],0,0) >= 0;
-        return;
-    }
-    if (aes_painter->control.nintin < 0 || aes_painter->control.nintin > 128 || aes_painter->control.nptsin < 0 || aes_painter->control.nptsin > 2) {
-        aes_painter->ok = FALSE; return;
-    }
-    request.code = aes_painter->control.code; request.nintin = aes_painter->control.nintin; request.nptsin = aes_painter->control.nptsin;
-    for (i = 0; i < aes_painter->control.nintin; i++) request.intin[i] = aes_painter->input[i];
-    for (i = 0; i < aes_painter->control.nptsin*2; i++) request.ptsin[i] = aes_painter->points[i];
-    if (request.code == TEXT && !visible_text(aes_painter, &request)) return;
-    /* Native VDI clamps style zero to one; preserve that result within the
-     * typed service's canonical range (solid/hollow fills ignore the style). */
-    if (request.code == SET_FILL_STYLE && request.intin[0] == 0) request.intin[0] = 1;
-    if ((request.code == SET_TEXT_COLOR || request.code == SET_FILL_COLOR) && request.intin[0] < 0)
-        request.intin[0] = BLACK;
-    invoke(aes_painter, &request);
+    WORD code = p->control.code, npt = p->control.nptsin, nint = p->control.nintin;
+    const WORD *input = p->input;
+    WORD points[4], value;
+    if (!p->ok) return;
+    if (nint < 0 || nint > 128 || npt < 0 || npt > 2) { p->ok = FALSE; return; }
+    memcpy(points,p->points,npt*2*sizeof(WORD));
+    /* Preserve GEM's clamping before passing settings to VDI. */
+    if (code == SET_FILL_STYLE && input[0] == 0) { value = 1; input = &value; }
+    if ((code == SET_TEXT_COLOR || code == SET_FILL_COLOR) && input[0] < 0) { value = BLACK; input = &value; }
+    invoke(p,code,npt,nint,points,input);
 }
 void gsx_1code(PAINTER *aes_painter, WORD code, WORD value)
 {
@@ -138,12 +109,17 @@ static BOOL clip_segment(PAINTER *aes_painter, LONG *points)
     points[0] = x1; points[1] = y1; points[2] = x2; points[3] = y2;
     return TRUE;
 }
+static void draw_lines(PAINTER *p, WORD count, const WORD *points)
+{
+    p->ok = aes_vdi_command(p->handle,6,count,0,points,NULL,NULL,NULL) == E_OK;
+}
+
 static void draw_segment(PAINTER *aes_painter, LONG *segment)
 {
     WORD points[4], i;
     if (!aes_painter->ok || !clip_segment(aes_painter, segment)) return;
     for (i = 0; i < 4; i++) points[i] = segment[i];
-    aes_painter->ok = aes_graphics_call(VDI_SERVICE_LINE,aes_painter->handle,2,(uintptr_t)points,0) == E_OK;
+    draw_lines(aes_painter,2,points);
 }
 void aes_render_line(PAINTER *aes_painter, LONG x1, LONG y1, LONG x2, LONG y2)
 {
@@ -178,7 +154,7 @@ void v_pline(PAINTER *aes_painter, WORD count, WORD *points)
     for (i = 0; i < count*2; i++)
         if (points[i] < -MAX_COORDINATE || points[i] > MAX_COORDINATE) oversized = TRUE;
     if (!oversized) {
-        aes_painter->ok = aes_graphics_call(VDI_SERVICE_LINE,aes_painter->handle,count,(uintptr_t)points,0) == E_OK;
+        draw_lines(aes_painter,count,points);
         return;
     }
     /* The classic painter uses solid replace/transparent border lines.
@@ -191,20 +167,19 @@ void v_pline(PAINTER *aes_painter, WORD count, WORD *points)
 }
 void vs_clip(PAINTER *aes_painter, WORD enabled, WORD *points)
 {
-    if (aes_painter->ok) aes_painter->ok = aes_graphics_call(VDI_SERVICE_CLIP,aes_painter->handle,enabled,(uintptr_t)points,0) == E_OK;
+    if (!aes_painter->ok) return;
+    aes_painter->ok = aes_vdi_command(aes_painter->handle,129,2,1,points,&enabled,NULL,NULL) == E_OK;
 }
 void aes_render_fill(PAINTER *aes_painter, LONG x, LONG y, LONG width, LONG height)
 {
-    VDI_SERVICE_DRAW_REQUEST request = { 0 };
+    WORD points[4];
     LONG left = max(x,aes_painter->clip.g_x);
     LONG top = max(y,aes_painter->clip.g_y);
     LONG right = min(x+width-1,(LONG)aes_painter->clip.g_x+aes_painter->clip.g_w-1);
     LONG bottom = min(y+height-1,(LONG)aes_painter->clip.g_y+aes_painter->clip.g_h-1);
     if (width <= 0 || height <= 0 || left > right || top > bottom) return;
-    request.code = FILL_RECTANGLE; request.nptsin = 2;
-    request.ptsin[0] = left; request.ptsin[1] = top;
-    request.ptsin[2] = right; request.ptsin[3] = bottom;
-    invoke(aes_painter, &request);
+    points[0] = left; points[1] = top; points[2] = right; points[3] = bottom;
+    invoke(aes_painter,FILL_RECTANGLE,2,0,points,NULL);
 }
 void vr_recfl(PAINTER *aes_painter, WORD *points)
 {
@@ -212,18 +187,15 @@ void vr_recfl(PAINTER *aes_painter, WORD *points)
 }
 void vst_height(PAINTER *aes_painter, WORD height, WORD *charw, WORD *charh, WORD *cellw, WORD *cellh)
 {
-    VDI_SERVICE_DRAW_REQUEST request = { 0 };
-    request.code = SET_CHAR_HEIGHT; request.nptsin = 1; request.ptsin[1] = height;
-    invoke(aes_painter, &request);
+    WORD points[2] = {0, height};
+    invoke(aes_painter,SET_CHAR_HEIGHT,1,0,points,NULL);
     if (aes_painter->ok) { *charw = aes_painter->outpoints[0]; *charh = aes_painter->outpoints[1]; *cellw = aes_painter->outpoints[2]; *cellh = aes_painter->outpoints[3]; }
 }
-/* The VDI service protects each framebuffer write with balanced cursor
- * removal/recomposition. USERDEF VDI writes receive the same protection. */
+/* CDIS presents the cursor separately from the mapped backing. */
 void gsx_moff(void) { }
 void gsx_mon(void) { }
-/* Mono forms remain in application memory. Submit only visible runs of set
- * bits through the existing solid-fill service: no bitmap or object pointers
- * cross the kernel boundary. The original image/icon painter uses MD_TRANS. */
+/* The original image/icon painter uses MD_TRANS. Draw visible set-bit runs
+ * to preserve its clipping and color semantics. */
 void gsx_blt(PAINTER *aes_painter, void *address, WORD sx, WORD sy, WORD dx, WORD dy, WORD w, WORD h, WORD rule, WORD fg, WORD bg)
 {
     const UWORD *bitmap = address;
@@ -274,11 +246,10 @@ void *aes_render_alloc(PAINTER *aes_painter, LONG bytes) { return aes_temporary_
 WORD aes_render_free(void *memory) { return aes_resource_discard(memory); }
 CICON *aes_render_cicon(PAINTER *aes_painter, CICONBLK *block)
 {
-    VDI_SERVICE_DRAW_REQUEST request = { 0 };
+    WORD extended = 1;
     if (!aes_painter->ok || !block->mainlist) return NULL;
     if (!aes_painter->colour_planes) {
-        request.code = 102; request.nintin = 1; request.intin[0] = 1;
-        invoke(aes_painter, &request);
+        invoke(aes_painter,102,0,1,NULL,&extended);
         if (!aes_painter->ok) return NULL;
         aes_painter->colour_planes = aes_painter->output[4];
         /* External x32 graphics currently uses packed GOP screens. Native
@@ -378,7 +349,7 @@ static BOOL supported_payload(OBJECT *object, LONG x, LONG y)
         bitmap = spec.bitblk;
         return bitmap && bitmap->bi_pdata && bitmap->bi_wb > 0 && !(bitmap->bi_wb & 1) &&
             bitmap->bi_wb <= 4094 && bitmap->bi_hl > 0 &&
-            (ULONG)bitmap->bi_wb*bitmap->bi_hl <= VDI_SERVICE_MAX_BITMAP &&
+            (ULONG)bitmap->bi_wb*bitmap->bi_hl <= MAX_RESOURCE_BITMAP &&
             bitmap->bi_x >= 0 && bitmap->bi_x < bitmap->bi_wb*8 &&
             bitmap->bi_y >= 0 && bitmap->bi_y < bitmap->bi_hl &&
             bitmap->bi_color >= 0 && bitmap->bi_color <= 255;
@@ -394,7 +365,7 @@ static BOOL supported_payload(OBJECT *object, LONG x, LONG y)
         bytes = (ULONG)(icon->ib_wicon/8)*icon->ib_hicon;
         for (variant = spec.ciconblk->mainlist; variant; variant = variant->next_res)
             if (variant->num_planes <= 0 || variant->num_planes > 16 ||
-                bytes > VDI_SERVICE_MAX_BITMAP/(UWORD)variant->num_planes ||
+                bytes > MAX_RESOURCE_BITMAP/(UWORD)variant->num_planes ||
                 !variant->col_data || !variant->col_mask ||
                 (variant->sel_data && !variant->sel_mask)) return FALSE;
         FALLTHROUGH;
@@ -402,7 +373,7 @@ static BOOL supported_payload(OBJECT *object, LONG x, LONG y)
         icon = spec.iconblk;
         return icon && icon->ib_pdata && icon->ib_pmask && icon->ib_wicon > 0 &&
             !(icon->ib_wicon & 15) && icon->ib_hicon > 0 &&
-            (ULONG)(icon->ib_wicon/8)*icon->ib_hicon <= VDI_SERVICE_MAX_BITMAP &&
+            (ULONG)(icon->ib_wicon/8)*icon->ib_hicon <= MAX_RESOURCE_BITMAP &&
             bounded_length(icon->ib_ptext,127) <= 127 && icon_position(icon,x,y);
     case G_USERDEF: return spec.userblk && spec.userblk->ub_code;
     default: return FALSE;
@@ -464,16 +435,59 @@ static void draw_object(void *walk_context, OBJECT *tree, WORD object, LONG x, L
     if (!supported(&tree[object],x,y)) { aes_painter->ok = FALSE; return; }
     ob_render_object(aes_painter, tree,object,(WORD)x,(WORD)y);
 }
+
+static BOOL open_overlay(AESGLOBAL *global, const GRECT *rect, ULONG format, AES_OVERLAY *overlay);
+
+static BOOL open_tracking_overlay(AESGLOBAL *global, const GRECT *area, AES_OVERLAY *overlay)
+{
+    VDI_DISPLAY_METRICS display;
+    CUIS_DISPLAY_STATE scene;
+    GRECT bounds, clipped = *area;
+    if (vdi_display_metrics(&display) != E_OK ||
+        cuis_call6(CUIS_DISPLAY_INFO,(uintptr_t)&scene,0,0,0,0,0) != E_OK)
+        return FALSE;
+    if (scene.menu_height >= display.height) return FALSE;
+    bounds = (GRECT){0,scene.menu_height,display.width,display.height-scene.menu_height};
+    if (!rc_intersect(&bounds,&clipped) ||
+        !open_overlay(global,&clipped,CDIS_INVERT_MASK_LE,overlay)) return FALSE;
+    if (aes_overlay_show(overlay)) return TRUE;
+    (void)aes_overlay_close(global,overlay);
+    return FALSE;
+}
+
+short mt_graf_xor_begin(const GRECT *bounds, AES_XOR_SCOPE *scope, AESGLOBAL *global)
+{
+    LONG session = aes_application_session(global);
+    if (session < 0 || !bounds || !scope || bounds->g_w <= 0 || bounds->g_h <= 0) return 0;
+    *scope = (AES_XOR_SCOPE){0};
+    if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return 0;
+    if (open_tracking_overlay(global,bounds,scope)) return 1;
+    (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0);
+    return 0;
+}
+
+short mt_graf_xor_end(AES_XOR_SCOPE *scope, AESGLOBAL *global)
+{
+    LONG session = aes_application_session(global);
+    BOOL ok;
+    if (session < 0 || !scope || !scope->token) return 0;
+    ok = aes_overlay_close(global,scope);
+    if (scope->token) return 0;
+    return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK && ok;
+}
+
 static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD cw, WORD ch,
-                   AESGLOBAL *global, BOOL change, UWORD state, WORD key, WORD *index, WORD kind, void (*operation)(PAINTER *, void *), void *argument)
+                   AESGLOBAL *global, BOOL change, UWORD state, WORD key, WORD *index, WORD kind, void (*operation)(PAINTER *, void *), void *argument, VDI_SURFACE *target)
 {
     PAINTER p = { 0 }, *aes_painter = &p;
     LONG session = aes_application_session(global), right, bottom, lock, x, y;
-    VDI_SERVICE_WORKSTATION ws;
-    VDI_SERVICE_DRAW_REQUEST request = { 0 };
-    WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 }, parent, dummy;
-    BOOL opened = FALSE, success = FALSE;
+    AES_OVERLAY tracking = {0};
+    AES_APP_CONTEXT *app;
+    LONG target_token = 0;
+    WORD device[45], sizes[12], parent, dummy;
+    BOOL success = FALSE;
     if (session < 0) return 0;
+    app = aes_app_context(global);
     /* Resolve ancestors once; each descendant inherits its parent's absolute
      * position without rescanning the sibling chain through get_par(). */
     x = y = 0;
@@ -488,26 +502,39 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
      * owns a per-window section. Borrow its immutable clip without upgrading
      * to whole-screen ownership or changing its lifetime. */
     if (lock != E_OK && lock != EAGAIN) return 0;
-    if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) goto done;
+    if (lock == E_OK) aes_claim_redraws(app);
+    if (!mt_graf_surface_handle(global)) goto done;
+    if (lock == E_OK && operation) {
+        GRECT area = {cx,cy,cw,ch};
+        if (!open_tracking_overlay(global,&area,&tracking) && !app->windows.redraw_scopes) goto done;
+    }
+    if (!target && !operation && !app->windows.redraw_scopes)
+        target = aes_desktop_target(global,tree,start);
+    if (target) {
+        target_token = aes_paint_begin(global,target,0,0);
+        if (target_token <= 0) goto done;
+    }
+    if (!app->windows.redraw_scopes) goto done;
+    p.handle = aes_vdi_open_child(app->graphics.surface_handle,device,sizes);
+    if (!p.handle) goto done;
     p.global = global;
-    p.style = &aes_app_context(global)->graphics.style;
-    opened = TRUE; p.handle = ws.handle; p.ok = TRUE;
-    memcpy(&p.workstation,ws.intout,sizeof(ws.intout));
-    memcpy((WORD *)&p.workstation+45,ws.ptsout,sizeof(ws.ptsout));
+    p.style = &app->graphics.style;
+    p.ok = TRUE;
+    memcpy(&p.workstation,device,sizeof(device));
+    memcpy((WORD *)&p.workstation+45,sizes,sizeof(sizes));
     if (!p.style->ready) { aes_init_3d(aes_painter); p.style->ready = TRUE; }
     p.mode = p.text_color = p.line_color = p.interior = p.pattern = p.font = -1;
     p.clip.g_x = cx < 0 ? 0 : cx; p.clip.g_y = cy < 0 ? 0 : cy;
     right = (LONG)cx+cw; bottom = (LONG)cy+ch;
-    if (right > (LONG)ws.intout[0]+1) right = (LONG)ws.intout[0]+1;
-    if (bottom > (LONG)ws.intout[1]+1) bottom = (LONG)ws.intout[1]+1;
+    if (right > (LONG)device[0]+1) right = (LONG)device[0]+1;
+    if (bottom > (LONG)device[1]+1) bottom = (LONG)device[1]+1;
     if (right <= p.clip.g_x || bottom <= p.clip.g_y) {
         if (change) tree[start].ob_state = state;
         success = TRUE; goto done;
     }
     p.clip.g_w = right-p.clip.g_x; p.clip.g_h = bottom-p.clip.g_y;
     gsx_sclip(aes_painter, &p.clip);
-    request.code = INQ_TEXT_ATTRIBUTES;
-    invoke(aes_painter, &request);
+    invoke(aes_painter,INQ_TEXT_ATTRIBUTES,0,0,NULL,NULL);
     if (!p.ok) goto done;
     p.char_width = p.outpoints[0]; p.char_top = p.outpoints[1]; p.wchar = p.outpoints[2]; p.hchar = p.outpoints[3];
     /* Same normal/small font setup as gsx_start(), without kernel globals. */
@@ -525,14 +552,97 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
     }
     success = p.ok;
 done:
-    if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) success = FALSE;
+    if (p.handle && aes_vdi_command(p.handle,101,0,0,NULL,NULL,NULL,NULL) != E_OK) success = FALSE;
+    if (target_token > 0 && !aes_paint_end(global,target_token)) success = FALSE;
+    if (!aes_overlay_close(global,&tracking)) success = FALSE;
     if (lock == E_OK && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) success = FALSE;
     return success ? 1 : 0;
 }
 WORD mt_objc_draw(OBJECT *tree, WORD start, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
     if (!tree || start < 0 || depth < 0 || depth > MAX_DEPTH) return 0;
-    return render(tree,start,depth,x,y,w,h,global,FALSE,0,0,NULL,0,NULL,NULL);
+    return render(tree,start,depth,x,y,w,h,global,FALSE,0,0,NULL,0,NULL,NULL,NULL);
+}
+
+WORD aes_objc_draw_surface(OBJECT *tree, WORD start, const GRECT *clip, AESGLOBAL *global,
+                           VDI_SURFACE *target)
+{
+    return render(tree,start,8,clip->g_x,clip->g_y,clip->g_w,clip->g_h,global,
+                   FALSE,0,0,NULL,0,NULL,NULL,target);
+}
+
+WORD aes_objc_draw_window(OBJECT *tree, const GRECT *viewport, AESGLOBAL *global,
+                          VDI_SURFACE *target)
+{
+    LONG token = aes_paint_begin(global,target,viewport->g_x,viewport->g_y);
+    WORD result;
+    if (token < 0) return 0;
+    result = render(tree,ROOT,8,viewport->g_x,viewport->g_y,viewport->g_w,viewport->g_h,
+                    global,FALSE,0,0,NULL,0,NULL,NULL,NULL);
+    return aes_paint_end(global,token) ? result : 0;
+}
+
+LONG aes_paint_begin(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD y)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    LONG token;
+    if (!surface || !mt_graf_surface_handle(global)) return EACCDN;
+    aes_claim_redraws(app);
+    token = vdi_context_begin(app->graphics.render_context,surface,x,y,NULL);
+    if (token > 0) app->windows.redraw_scopes++;
+    return token;
+}
+
+BOOL aes_paint_end(AESGLOBAL *global, LONG token)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    if (vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
+    app->windows.redraw_scopes--;
+    return TRUE;
+}
+
+static BOOL open_overlay(AESGLOBAL *global, const GRECT *rect, ULONG format, AES_OVERLAY *overlay)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    CUIS_WINDOW_FRAME frame = {0};
+    VDI_SURFACE *target;
+    LONG window, token = 0;
+    int fd;
+    if (!app->graphics.surface_handle || app->windows.frame_overlays > app->windows.native_overlays+1 ||
+        aes_vdi_surface_create(rect->g_w,rect->g_h,format,&fd,&target) != E_OK) return FALSE;
+    frame.flags = CUIS_WINDOW_OVERLAY;
+    window = cuis_call6(CUIS_WINDOW_CREATE,(QUAD)rect->g_x,(QUAD)rect->g_y,rect->g_w,rect->g_h,(uintptr_t)&frame,0);
+    if (window >= 0 && cuis_call6(CUIS_WINDOW_SURFACE,window,fd,0,0,0,0) == E_OK)
+        token = aes_paint_begin(global,target,rect->g_x,rect->g_y);
+    aes_vdi_surface_unmap(target);
+    aes_vdi_surface_close(fd);
+    if (token <= 0) {
+        if (window >= 0) (void)cuis_call6(CUIS_WINDOW_DESTROY,window,0,0,0,0,0);
+        return FALSE;
+    }
+    *overlay = (AES_OVERLAY){window,token};
+    app->windows.native_overlays++;
+    return TRUE;
+}
+
+BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *rect, AES_OVERLAY *overlay)
+{
+    return open_overlay(global,rect,CDIS_MASKED_RGB8888_LE,overlay);
+}
+
+BOOL aes_overlay_show(const AES_OVERLAY *overlay)
+{
+    return cuis_call6(CUIS_WINDOW_SHOW,overlay->window,0,0,0,0,0) == E_OK;
+}
+
+BOOL aes_overlay_close(AESGLOBAL *global, AES_OVERLAY *overlay)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    if (!overlay->token) return TRUE;
+    if (!aes_paint_end(global,overlay->token)) return FALSE;
+    app->windows.native_overlays--;
+    overlay->token = 0;
+    return cuis_call6(CUIS_WINDOW_DESTROY,overlay->window,0,0,0,0,0) == E_OK;
 }
 
 WORD mt_objc_change(OBJECT *tree, WORD object, WORD reserved, WORD x, WORD y, WORD w, WORD h,
@@ -544,7 +654,7 @@ WORD mt_objc_change(OBJECT *tree, WORD object, WORD reserved, WORD x, WORD y, WO
     old = tree[object].ob_state;
     if (old == (UWORD)state) return 1;
     if (!redraw || (tree[object].ob_flags & HIDETREE)) { tree[object].ob_state = state; return 1; }
-    if (!render(tree,object,0,x,y,w,h,global,TRUE,(UWORD)state,0,NULL,0,NULL,NULL)) {
+    if (!render(tree,object,0,x,y,w,h,global,TRUE,(UWORD)state,0,NULL,0,NULL,NULL,NULL)) {
         tree[object].ob_state = old;
         return 0;
     }
@@ -589,7 +699,7 @@ WORD mt_objc_edit(OBJECT *tree, WORD object, WORD key, WORD *index, WORD kind, A
     /* find_pos() needs a template slot for every legal insertion position. */
     if (slots < ted->te_txtlen-1 || (kind != EDINIT && (*index < 0 || *index > raw))) return 0;
     staged = kind == EDINIT ? 0 : *index;
-    if (!render(tree,object,0,0,0,32767,32767,global,FALSE,0,key,&staged,kind,NULL,NULL)) return 0;
+    if (!render(tree,object,0,0,0,32767,32767,global,FALSE,0,key,&staged,kind,NULL,NULL,NULL)) return 0;
     *index = staged;
     return 1;
 }
@@ -670,7 +780,7 @@ WORD aes_form_animation(WORD kind, const GRECT *small, const GRECT *large, AESGL
     dummy.ob_type = G_IBOX; dummy.ob_flags = LASTOB;
     dummy.ob_next = dummy.ob_head = dummy.ob_tail = NIL;
     a.kind = kind; a.small = *small; a.large = *large;
-    result = render(&dummy,0,0,0,0,32767,32767,global,FALSE,0,0,NULL,0,animate_form,&a);
+    result = render(&dummy,0,0,0,0,32767,32767,global,FALSE,0,0,NULL,0,animate_form,&a,NULL);
     if (!result && session >= 0) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,0,0,32767,32767,0);
     }
@@ -761,7 +871,7 @@ static BOOL track_frame(WORD object, LONG native, const WM_FRAME_STATE *state, L
     drag.sliding = object == W_HELEV || object == W_VELEV;
     if (drag.sliding && !wm_slider_geometry(state,object,&drag.slider)) return FALSE;
     ok = render(&dummy,0,0,0,state->hbox,32767,32767-state->hbox,global,
-                FALSE,0,0,NULL,0,drag_frame,&drag) != 0;
+                FALSE,0,0,NULL,0,drag_frame,&drag,NULL) != 0;
     if (!ok) (void)cuis_call6(CUIS_DISPLAY_REDRAW,drag.session,0,0,32767,32767,0);
     if (ok && drag.completed) {
         *result = drag.result;
@@ -788,17 +898,15 @@ BOOL aes_frame_slide(LONG native, const WM_FRAME_STATE *state, WORD object, LONG
 WORD mt_objc_sysvar(WORD mode, WORD which, WORD in1, WORD in2, WORD *out1, WORD *out2, AESGLOBAL *global)
 {
     PAINTER p = { 0 }, *aes_painter = &p;
-    VDI_SERVICE_WORKSTATION ws;
-    WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 }, first = 0, second = 0, result;
+    VDI_DISPLAY_METRICS display;
+    WORD first = 0, second = 0, result;
     if ((mode != SV_INQUIRE && mode != SV_SET) || aes_application_session(global) < 0) return 0;
     /* Negative colours are not VDI pens and cannot index xor_color's table. */
     if (mode == SV_SET && (which == INDBUTCOL || which == ACTBUTCOL || which == BACKGRCOL) && in1 < 0) return 0;
-    if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) return 0;
-    if (aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK ||
-        ws.intout[13] <= 0 || ws.intout[13] > 256) return 0;
+    if (vdi_display_metrics(&display) != E_OK || display.pens <= 0 || display.pens > 256) return 0;
     p.global = global;
     p.style = &aes_app_context(global)->graphics.style;
-    p.workstation.ws_ncolors = ws.intout[13];
+    p.workstation.ws_ncolors = display.pens;
     if (!p.style->ready) { aes_init_3d(aes_painter); p.style->ready = TRUE; }
     result = aes_sysvar_core(aes_painter, mode,which,in1,in2,&first,&second);
     if (result && !mode) {
@@ -891,7 +999,7 @@ BOOL aes_graphics_track(AES_TRACK *t)
     if (mouse) {
         dummy.ob_type = G_IBOX; dummy.ob_flags = LASTOB;
         dummy.ob_next = dummy.ob_head = dummy.ob_tail = NIL;
-        ok = render(&dummy,0,0,0,0,32767,32767,t->global,FALSE,0,0,NULL,0,track_graphics,t) != 0;
+        ok = render(&dummy,0,0,0,0,32767,32767,t->global,FALSE,0,0,NULL,0,track_graphics,t,NULL) != 0;
     }
     if (!ok) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,0,0,32767,32767,0);

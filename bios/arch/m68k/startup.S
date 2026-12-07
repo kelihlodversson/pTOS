@@ -73,7 +73,7 @@
         // Overall memory map
         .extern __etext       // end of text section
         .extern __edata       // end of data section
-        .extern __endvdibss   // end of VDI BSS
+        .extern __ebss   // end of kernel BSS
 
         .extern C_SYM(root)
         .extern C_SYM(shifty)
@@ -137,7 +137,7 @@ C_SYM(os_beg):
     .dc.l   C_SYM(os_header)  // base of OS = _sysbase
 #endif
 os_end:
-    .dc.l   __endvdibss // end of VDI BSS
+    .dc.l   __ebss   // end of kernel BSS
 os_res1:
     .dc.l   C_SYM(main)       // os_res1, reserved
 _os_magic:

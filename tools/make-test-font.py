@@ -5,7 +5,7 @@
 # Usage: make-test-font.py <DejaVuSansMono.ttf> <PTOSTEST.TTF>
 #
 # Subsets DejaVu Sans Mono (the pinned release of tools/fetch-fonts.sh) to
-# the printable ASCII and Latin-1 characters and renames it "PTOS Test
+# printable ASCII, Latin-1 and glyphs used in Unicode page tests and renames it "PTOS Test
 # Mono", as the Bitstream Vera licence (tests/fonts/LICENSE) requires of a
 # modified version.  The result is deterministic for a given fontTools, and
 # is committed as tests/fonts/PTOSTEST.TTF so that the tests do not depend
@@ -39,7 +39,8 @@ def main():
     opts.drop_tables += ["DSIG", "GPOS", "GSUB", "GDEF", "BASE", "JSTF", "MATH"]
     font = TTFont(src, recalcTimestamp=False)
     sub = subset.Subsetter(opts)
-    sub.populate(unicodes=list(range(0x20, 0x7f)) + list(range(0xa0, 0x100)))
+    unicode_samples = [0x03b1, 0x03c9, 0x0416, 0x0420]
+    sub.populate(unicodes=list(range(0x20, 0x7f)) + list(range(0xa0, 0x100)) + unicode_samples)
     sub.subset(font)
 
     name = font["name"]

@@ -21,7 +21,6 @@
 #include "delay.h"
 #include "tosvars.h"
 #include "screen.h"
-#include "../vdi/vdi_defs.h"
 #include "disk.h"
 #include "gemerror.h"
 

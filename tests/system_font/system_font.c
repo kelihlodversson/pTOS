@@ -27,7 +27,7 @@
 
 void test_system_font(void);
 
-#if !defined(__mc68000__) && !defined(__arm__)
+#if !defined(VDI_TEST_NATIVE) && !defined(__mc68000__) && !defined(__arm__)
 
 void test_system_font(void)
 {
@@ -165,7 +165,11 @@ void test_system_font(void)
     if (handle <= 0)
     {
         ptest_begin("system_font (#600)");
+#ifdef VDI_TEST_NATIVE
+        ptest_fail("could not open the native bitmap workstation");
+#else
         conws("SKIP (no workstation to open)\r\n");
+#endif
         return;
     }
     screen_h = vs_intout[1] + 1;

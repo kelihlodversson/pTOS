@@ -24,9 +24,8 @@
 
         .extern C_SYM(stktop)
         .extern C_SYM(biosmain)
-        .extern __endvdibss
+        .extern __ebss   // end of kernel BSS
         .extern __bss
-        .extern __ebss
         .extern C_SYM(phystop)
         .extern __low_stram_end
         .extern C_SYM(warm_magic)
@@ -68,7 +67,7 @@ reseth:
 C_SYM(os_beg):
         .dc.l   C_SYM(os_entry)   // os_beg, base of os = _sysbase
 os_end:
-        .dc.l   __endvdibss // os_end, end of VDI BSS
+        .dc.l   __ebss   // end of kernel BSS
 os_res1:
         .dc.l   C_SYM(main)       // os_res1, reserved
 C_SYM(os_magic):

@@ -147,6 +147,13 @@ short mt_evnt_multi(short events, short clicks, short button_mask, short button_
                     short message[], unsigned long interval, short *mx, short *my,
                     short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global_aes);
 short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGLOBAL *global);
+/* Native VDI clients select surface-backed redraws before opening windows. */
+short mt_graf_surface_handle(AESGLOBAL *global);
+/* Temporary XOR graphics above retained windows. Keep the scope through the
+ * draw/wait/erase cycle and end it before selecting a different destination. */
+typedef struct { LONG window, token; } AES_XOR_SCOPE;
+short mt_graf_xor_begin(const GRECT *bounds, AES_XOR_SCOPE *scope, AESGLOBAL *global);
+short mt_graf_xor_end(AES_XOR_SCOPE *scope, AESGLOBAL *global);
 short mt_graf_mouse(short mode, const MFORM *form, AESGLOBAL *global);
 #ifndef ARROW
 #define ARROW 0
@@ -204,6 +211,11 @@ short mt_graf_mkstate(short *mx, short *my, short *buttons, short *modifiers, AE
 #define WF_NEXTXYWH 12
 #endif
 short mt_wind_update(short code, AESGLOBAL *global);
+/* An application-owned work area, including occluded pixels. Pair these
+ * calls on one thread when an edit needs both drawing and readback. */
+typedef struct { LONG token; unsigned int depth; } AES_WINDOW_SCOPE;
+short mt_wind_draw_begin(short id, AES_WINDOW_SCOPE *scope, AESGLOBAL *global);
+short mt_wind_draw_end(AES_WINDOW_SCOPE *scope, AESGLOBAL *global);
 #ifndef NAME
 #define NAME 0x0001
 #endif

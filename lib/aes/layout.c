@@ -2,42 +2,33 @@
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "libaes.h"
 #include "gemerror.h"
-#include "vdi_service.h"
 #include "application.h"
-#include "transport.h"
 #include "gemlayout.h"
 #include "layout.h"
 #include "gemobjop.h"
 
-BOOL aes_workstation_metrics(WORD handle, const WORD device[45], LAYOUT_METRICS *m, WORD *wbox)
+BOOL aes_cell_metrics(const VDI_DISPLAY_METRICS *display, LAYOUT_METRICS *m, WORD *wbox)
 {
-    VDI_SERVICE_DRAW_REQUEST request = { 0 };
-    VDI_SERVICE_DRAW_RESULT result = { 0 };
     LONG width;
-    request.code = 38;
-    if (aes_graphics_call(VDI_SERVICE_DRAW,handle,(uintptr_t)&request,(uintptr_t)&result,0) != E_OK ||
-        device[0] < 0 || device[0] >= 32767 || device[1] < 0 || device[1] >= 32767 ||
-        result.ptsout[2] <= 0 || result.ptsout[3] <= 0 || result.ptsout[3] > 32764) return FALSE;
-    m->width = device[0]+1; m->height = device[1]+1;
-    m->wchar = result.ptsout[2]; m->hchar = result.ptsout[3]; m->hbox = m->hchar+3;
+    if (display->width <= 0 || display->height <= 0 || display->cell_width <= 0 ||
+        display->cell_height <= 0 || display->cell_height > 32764) return FALSE;
+    m->width = display->width; m->height = display->height;
+    m->wchar = display->cell_width; m->hchar = display->cell_height; m->hbox = m->hchar+3;
     if (wbox) {
-        if (device[3] <= 0 || device[4] <= 0) return FALSE;
-        width = (LONG)m->hbox*device[4]/device[3];
+        if (display->pixel_width <= 0 || display->pixel_height <= 0) return FALSE;
+        width = (LONG)m->hbox*display->pixel_height/display->pixel_width;
         if (width < (LONG)m->wchar+4) width = (LONG)m->wchar+4;
         if (width > 32767) return FALSE;
         *wbox = width;
     }
     return TRUE;
 }
+
 static BOOL layout_metrics(LAYOUT_METRICS *m, WORD *wbox, AESGLOBAL *global)
 {
-    WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 };
-    VDI_SERVICE_WORKSTATION ws;
-    BOOL ok;
-    if (aes_application_session(global) < 0 ||
-        aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) return FALSE;
-    ok = aes_workstation_metrics(ws.handle,ws.intout,m,wbox);
-    return aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) == E_OK && ok;
+    VDI_DISPLAY_METRICS display;
+    return aes_application_session(global) >= 0 && vdi_display_metrics(&display) == E_OK &&
+           aes_cell_metrics(&display,m,wbox);
 }
 
 BOOL aes_layout_metrics(LAYOUT_METRICS *m, AESGLOBAL *global)

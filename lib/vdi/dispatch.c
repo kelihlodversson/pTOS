@@ -1,5 +1,6 @@
 /* Native userspace VDI entry. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "module.h"
+#include "raster.h"
 #include "gemerror.h"
 
 #define DRIVERS 32
@@ -155,7 +156,8 @@ static void release(struct station *w)
     unlock();
 }
 
-static void open_station(VDIPB *pb)
+static int open_station(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4],
+                        VDI_RENDER_CONTEXT *context)
 {
     short *control = pb->control;
     short parent_handle = control[6];
@@ -167,7 +169,7 @@ static void open_station(VDIPB *pb)
     control[6] = 0;
     lock();
     if (control[0] == 1) {
-        if (control[3] && pb->intin)
+        if (control[3] && pb->intin && ((!surface && !context) || pb->intin[0] == 1))
             device = open_device(pb->intin[0]);
     } else {
         parent = find_station(parent_handle);
@@ -176,7 +178,7 @@ static void open_station(VDIPB *pb)
     for (i = 0; i < WORKSTATIONS && handles[i].device; i++) { }
     if (!device || i == WORKSTATIONS) {
         unlock();
-        return;
+        return device ? ENSMEM : control[0] == 1 ? EUNDEV : EIHNDL;
     }
     w = &handles[i];
     w->device = device;
@@ -186,7 +188,10 @@ static void open_station(VDIPB *pb)
     if (parent) parent->refs++;
     unlock();
     control[6] = parent_handle;
-    instance = device->driver->open(parent ? parent->instance : 0, pb);
+    if (surface || context)
+        instance = vdi_screen_open(0, pb, surface, clip, context);
+    else
+        instance = device->driver->open(parent ? parent->instance : 0, pb);
     if (parent) release(parent);
     lock();
     w->instance = instance;
@@ -196,25 +201,48 @@ static void open_station(VDIPB *pb)
     }
     control[6] = instance ? (short)(i + 1) : 0;
     unlock();
+    return instance ? E_OK : EUNDEV;
 }
 
-void vdi(VDIPB *pb)
+void vdi_open_surface(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4])
 {
     short *control;
-    struct station *w;
-    int close;
     if (!pb || !pb->control) return;
     control = pb->control;
     control[2] = control[4] = 0;
-    if (control[0] == 1 || control[0] == 100) {
-        open_station(pb);
-        return;
-    }
+    if (surface && control[0] == 1)
+        open_station(pb, surface, clip, 0);
+    else
+        control[6] = 0;
+}
+
+void vdi_open_context(VDIPB *pb, VDI_RENDER_CONTEXT *context)
+{
+    short *control;
+    if (!pb || !pb->control) return;
+    control = pb->control;
+    control[2] = control[4] = 0;
+    if (context && control[0] == 1)
+        open_station(pb, 0, 0, context);
+    else
+        control[6] = 0;
+}
+
+int32_t vdi_call(VDIPB *pb)
+{
+    short *control;
+    struct station *w;
+    int close, result = E_OK;
+    if (!pb || !pb->control) return EINVAL;
+    control = pb->control;
+    control[2] = control[4] = 0;
+    if (control[0] == 1 || control[0] == 100)
+        return open_station(pb, 0, 0, 0);
     lock();
     w = find_station(control[6]);
     if (!w) {
         unlock();
-        return;
+        return EIHNDL;
     }
     close = control[0] == 2 || control[0] == 101;
     /* Physical close has no subfunction word. Opcode 101 distinguishes
@@ -222,11 +250,41 @@ void vdi(VDIPB *pb)
     if (close && (control[0] != w->open_opcode + 1 ||
                   (control[0] == 101 && control[5] != w->subcode))) {
         unlock();
-        return;
+        return EIHNDL;
     }
     w->refs++;
     if (close) w->closing = 1;
     unlock();
-    if (!close) w->device->driver->dispatch(w->instance, pb);
+    if (!close) {
+        if (w->device->driver == &vdi_screen_driver)
+            result = vdi_screen_call(w->instance, pb);
+        else
+            w->device->driver->dispatch(w->instance, pb);
+    }
     release(w);
+    return result;
+}
+
+void vdi_dispatch(VDIPB *pb) { (void)vdi_call(pb); }
+
+void vdi(VDIPB *pb) __attribute__((alias("vdi_dispatch")));
+
+int32_t vdi_draw_surface(VDIPB *pb, const VDI_SURFACE *surface,
+                         const int16_t clip[4])
+{
+    struct station *w;
+    int result;
+    if (!pb || !pb->control || !surface) return EINVAL;
+    pb->control[2] = pb->control[4] = 0;
+    lock();
+    w = find_station(pb->control[6]);
+    if (!w || w->device->driver != &vdi_screen_driver) {
+        unlock();
+        return EIHNDL;
+    }
+    w->refs++;
+    unlock();
+    result = vdi_screen_draw(w->instance, pb, surface, clip);
+    release(w);
+    return result;
 }

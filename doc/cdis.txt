@@ -35,7 +35,8 @@ Kernel writes and disappearing aliases invalidate the object conservatively.
 The transport and native C record definitions are in include/cdis.h and
 include/cdisbind.h. Arguments in order are operation, user buffer, buffer
 size and descriptor. Success is zero for queries. Errors use GEMDOS values.
-On m68k TRAP #2 receives 'CDIS' in D0 and the four arguments in D1..D4.
+On m68k TRAP #2 receives 'CDIS' (0x43444953) in D0 and the four arguments
+in D1..D4.
 ARM uses SVC 22 and R0..R3. x32 uses syscall class 0x104 in the upper
 32 bits of RAX, the operation in the low word of the class/operation pair
 and the other arguments in RDI, RSI and RDX.
@@ -47,8 +48,22 @@ entry. m68k fastcall clients link libvdif.so. Both variants use the original
 GEM parameter arrays. MFDB pointers are read from control word 7 without
 assuming natural pointer alignment. Each open creates independent drawing
 state. Workstation handle zero reports a failed open. Unsupported dispatches
-return empty output arrays. Calls on distinct workstations have independent
-state. Drivers must serialize concurrent calls to the same instance.
+clear the output counts. vdi_call() also reports the error to native callers
+that need it. Calls on distinct workstations have independent state. Drivers
+must serialize concurrent calls to the same instance.
+
+The native surface interface in include/libvdi_surface.h maps a CDIS
+descriptor with vdi_surface_map(). The caller supplies the logical screen
+origin and retains the mapping through each call to vdi_draw_surface().
+The optional inclusive redraw rectangle intersects the workstation clip
+and the surface bounds. Selecting a surface for one draw leaves the
+workstation and other callers' draw targets unchanged. This interface
+currently covers polylines, bitmap text, bars, filled rectangles,
+polygons, circles, ellipses, arcs, pie slices and MFDB raster operations and pixel inquiries. A screen MFDB names the
+mapped target. Packed
+bitmap MFDB rows use the word width times bytes per 16-pixel group.
+The mapped backing survives Fclose of the descriptor. Release it with
+vdi_surface_unmap() after drawing has finished.
 
 The process registry has a built-in display device at ID 1. A driver can
 register a resident ABI v1 callback table with vdi_install_driver(). Virtual
@@ -93,23 +108,29 @@ and row padding are preserved.
 CUIS window composition
 -----------------------
 
-CUIS_WINDOW_SURFACE(window, fd) binds an existing CDIS image to a window
-belonging to the caller's session. CUIS_REGION_BACKGROUND addresses that
+CUIS_WINDOW_SURFACE(window, fd, x, y) binds an existing CDIS image to a window
+belonging to the caller's session. The nonnegative offsets place the image
+within that window so a viewport can cover the visible parts of a larger
+window. Overlays, the menu band and the desktop background use zero offsets.
+CUIS_REGION_BACKGROUND addresses that
 session's registered desktop background. CUIS_SURFACE_DETACH releases a
 binding. A successful bind takes a file-description reference. The caller
 may close the fd and continue drawing through an existing shared mapping.
 Replacement acquires the new image before releasing the old one. Window
 destruction and session retirement release their references.
 
-On x32, binding a desktop background enables compositing for that scene.
+On x32, ARM and classic m68k, a visible window with a bound surface can
+compose over the retained console. A desktop may attach its own backdrop.
 Window positions, dimensions, decoration outsets, order and the menu band
 come from CUIS. The compositor clips opaque spans to the frontmost window.
-Pixels beyond an undersized backing are black. Windows awaiting migration
-reserve their visible area for their existing renderer. Mode and scanline
+An opaque desktop or menu band supplies its own backdrop. Uncovered pixels
+in a masked desktop or menu band show the retained BIOS console. Pixels
+beyond an undersized opaque backing are black. Mode and scanline
 pitch come from the BIOS. XRGB8888 scanout uses B,G,R,X byte order. RGB565
 uses the native packed word representation.
 
-The timer's return to userspace and the kernel's idle path drive scanout.
+The timer's return to userspace and the kernel's idle path drive x32 scanout.
+ARM and classic m68k run the same compositor from the native VBL.
 The compositor visits at most 128 address spaces, regions or page-table
 entries per 200 Hz tick. It resumes the scan across ticks, skips missing
 page-table subtrees, and looks up shared backings only for dirty leaves.
@@ -169,8 +190,12 @@ Drawing outside an authorized target returns EACCDN.
 
 A001/A002 transfer RGB565 WORDs on the packed XRGB8888 surface. A003
 draws a patterned line. A004/A005 fill horizontal spans and rectangles
-with the selected pen, writing mode, clip and monochrome pattern. A000
+with the selected pen, writing mode, clip and monochrome pattern. A006
+fills a single polygon scanline with the same renderer as VDI, using Y1
+and clipping horizontally as in the Atari interface. A000
 returns function pointers that call through the current process handler.
-Multiplane patterns and other A-line functions currently return EINVFN.
-Userspace VDI v_gtext also uses the retained 8x16 system font. This
-baseline supports the default baseline/left alignment and Atari ST glyphs.
+A008 draws bitmap glyphs. A009–A00B use CUIS cursor form and visibility.
+A00E performs raster copies and A00F performs seed fill. Multiplane
+patterns and raw planar framebuffer operations remain unsupported.
+Userspace VDI bitmap text uses the retained system fonts and supports
+Atari ST, BICS, UCS-2 and UTF-16 character mapping.

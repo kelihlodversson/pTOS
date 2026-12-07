@@ -269,7 +269,7 @@ char *strchr(const char *s, int c)
 
 #endif
 
-#if CONF_WITH_VDI_SCALABLE_FONTS || CONF_WITH_XFS
+#if CONF_WITH_XFS
 char *strrchr(const char *s, int c)
 {
     const char *last = NULL;

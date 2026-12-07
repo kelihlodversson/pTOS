@@ -35,7 +35,7 @@ LONG xfs_bio_sync_all(void)
 }
 
 int kprintf(const char *format,...)
-{ CHECK(strstr(format,"Shutdown:")!=NULL); shutdown_errors++; return 0; }
+{ CHECK(!strncmp(format,"Shutdown:",9)); shutdown_errors++; return 0; }
 int main(void)
 {
     FS_CLOSE_REPORT result;

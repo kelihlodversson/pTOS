@@ -30,7 +30,6 @@
 #if CONF_WITH_BINFMT
 #include "../bdos/binfmt.h"
 #endif
-#include "../vdi/vdistub.h"
 #include "bdosbind.h"
 #include "directory.h"
 #if CONF_WITH_RAMFS
@@ -51,9 +50,11 @@
 #endif
 #endif
 #include "gemerror.h"
-#include "lineavars.h"
 #include "vt52.h"
 #include "cdis_console.h"
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES && !ARCH_X86_64
+#include "../aes/cuis_input.h"
+#endif
 #include "processor.h"
 #include "initinfo.h"
 #include "machine.h"
@@ -282,19 +283,6 @@ static void vecs_init(void)
 #endif
 
     /* initialise some vectors we really need */
-#if !CONF_WITH_NATIVE_ABI
-    SET_VEC(VEC_GEM, vditrap);
-#else
-    /* ARM's own gemtrap() (bios/arch/arm/vectorsasm.S) is the equivalent
-     * of m68k's vditrap(): it decodes the svc #2 trap and dispatches into
-     * GSX_ENTRY. It predates vditrap()/vdistub.h and was never converted
-     * to that newer interface, so it isn't declared there -- without this
-     * assignment, VEC_GEM keeps its any_vec() panic-on-use default and
-     * every VDI call (even v_opnwk()) panics with "Exception number 28"
-     * (any_vec() computing 0x88/4 from VEC_GEM's own address) the first
-     * time anything traps into it. */
-    SET_VEC(VEC_GEM, gemtrap);
-#endif
     SET_VEC(VEC_BIOS, biostrap);
     SET_VEC(VEC_XBIOS, xbiostrap);
     /* Emulate some instructions unsupported by the processor. */
@@ -375,6 +363,7 @@ static void start_external_cli(char *env)
  */
 static void bios_init(void)
 {
+    const Fonthead *font6x6, *font8x8, *font8x16;
     KDEBUG(("bios_init()\n"));
 
     /* initialize Native Features, if available
@@ -454,7 +443,8 @@ static void bios_init(void)
     KDEBUG(("fill_cookie_jar()\n"));
     fill_cookie_jar();  /* detect hardware features and fill the cookie jar */
     KDEBUG(("font_init()\n"));
-    font_init();        /* initialize font ring (requires cookie_akp) */
+    get_fonts(&font6x6, &font8x8, &font8x16); /* requires cookie_akp */
+    font_init(font8x8, font8x16);
 
 #if CONF_WITH_BLITTER
     /*
@@ -494,26 +484,13 @@ static void bios_init(void)
     }
 #endif
 
-    /*
-     * Initialize the screen mode
-     * Must be done before calling linea_init().
-     */
     KDEBUG(("screen_init_mode()\n"));
-    screen_init_mode(); /* detect monitor type, ... */
-
-    /* Set up the BIOS console output */
-    KDEBUG(("linea_init()\n"));
-    linea_init();       /* initialize screen related line-a variables */
-
-    /*
-     * Initialize the screen address
-     * Must be done after calling linea_init().
-     */
+    screen_init_mode();
     KDEBUG(("screen_init_address()\n"));
     screen_init_address();
 
     KDEBUG(("vt52_init()\n"));
-    vt52_init();        /* initialize the vt52 console */
+    vt52_init();
 
     /* Now kcprintf() will also send debug info to the screen */
     KDEBUG(("after vt52_init()\n"));
@@ -541,10 +518,12 @@ static void bios_init(void)
     }
 #if CONF_WITH_CDIS_SURFACES
     vbl_list[2] = cdis_console_frame;
+#if CONF_WITH_CUIS && !ARCH_X86_64
+    vbl_list[0] = cuis_compose_tick;
+#endif
 #endif
 #if CONF_WITH_VIRTIO_GPU
-    /* Slot zero belongs to the VDI mouse cursor.  The GPU update is polled
-     * and only submits when its preceding request completed. */
+    /* The GPU update only submits when its preceding request completed. */
     vbl_list[1] = virtio_gpu_update;
 #endif
 
@@ -713,11 +692,6 @@ static void bios_init(void)
     clock_init();       /* init clock */
     KDEBUG(("after clock_init()\n"));
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    /* before GEMDOS, which takes the memory that is left; late enough for
-     * KINFO() to reach the serial port everywhere */
-    vdi_freetype_init();    /* the scalable fonts' FreeType (#573) */
-#endif
 
 #if CONF_WITH_NOVA
     /* Detect and initialize a Nova card, skip if Ctrl is pressed */
@@ -746,7 +720,7 @@ static void bios_init(void)
             }
 #endif
 
-            set_rez_hacked();   /* also reinitializes the vt52 console */
+            vt52_init();
         }
 
         /* Restore old cache state on the Falcon */
@@ -812,23 +786,10 @@ static void bios_init(void)
     vblsem = 1;
 
 #if CONF_WITH_CARTRIDGE
-    {
-        WORD save_hz = linea_vars.V_REZ_HZ, save_vt = linea_vars.V_REZ_VT, save_pl = linea_vars.v_planes;
-
-        /* Run all boot applications from the application cartridge.
-         * Beware: Hatari features a special cartridge which is used
-         * for GEMDOS drive emulation. It will hack drvbits and hook Pexec().
-         * It will also hack Line A variables to enable extended VDI video modes.
-         */
-        KDEBUG(("run_cartridge_applications(3)\n"));
-        run_cartridge_applications(3); /* Type "Execute prior to bootdisk" */
-        KDEBUG(("after run_cartridge_applications()\n"));
-
-        if ((linea_vars.V_REZ_HZ != save_hz) || (linea_vars.V_REZ_VT != save_vt) || (linea_vars.v_planes != save_pl))
-        {
-            set_rez_hacked();   /* also reinitializes the vt52 console */
-        }
-    }
+    /* Type 3 cartridge applications run before the boot disk. */
+    KDEBUG(("run_cartridge_applications(3)\n"));
+    run_cartridge_applications(3);
+    KDEBUG(("after run_cartridge_applications()\n"));
 #endif
 
     /* Boot hard disks */
@@ -1185,16 +1146,13 @@ void biosmain(void)
     binfmt_boot_init();         /* before early CLI, AUTO or any user program */
 #endif
 
-#if CONF_WITH_VDI_SCALABLE_FONTS && defined(CONF_DEBUG_FREETYPE_TEST_FONT)
-    vdi_freetype_test_font();   /* check FreeType's port layer with a font */
+
+#if CONF_WITH_CDIS_SURFACES
+    cdis_console_start();
 #endif
 
 #if CONF_WITH_X86_64_MEMTEST
     x86_64_memtest_run();       /* reports "x86-64 memtest: PASS" or FAIL */
-#endif
-
-#if CONF_WITH_CDIS_SURFACES
-    cdis_console_start();
 #endif
 
 #if ENABLE_RESET_RESIDENT
@@ -1209,9 +1167,6 @@ void biosmain(void)
 
     autoexec();                 /* autoexec PRGs from AUTO folder */
 
-#if CONF_WITH_VDI_SCALABLE_FONTS
-    vdi_gdos_init();            /* the built-in GDOS, unless AUTO had one */
-#endif
 
     /* clear commandline */
 
@@ -1805,7 +1760,7 @@ const PFLONG bios_vecs[] = {
 
 const UWORD bios_ent = ARRAY_SIZE(bios_vecs);
 
-#if CONF_WITH_EXTENDED_MOUSE || (CONF_WITH_VDI_SCALABLE_FONTS && !ARCH_X86_64)
+#if CONF_WITH_EXTENDED_MOUSE
 
 /* Does this pointer belong to our TEXT segment? */
 BOOL is_text_pointer(const void *p)
@@ -1814,4 +1769,4 @@ BOOL is_text_pointer(const void *p)
     return (pb >= (UBYTE *)&os_header) && (pb < _etext);
 }
 
-#endif /* CONF_WITH_EXTENDED_MOUSE || (CONF_WITH_VDI_SCALABLE_FONTS && !ARCH_X86_64) */
+#endif /* CONF_WITH_EXTENDED_MOUSE */

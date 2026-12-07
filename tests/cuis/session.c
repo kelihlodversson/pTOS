@@ -9,17 +9,33 @@
 #define CUIS_WINDOW_CORNER 57UL
 #include "../../aes/cuis_session.c"
 
-static MFORM displayed_pointer;
-static BOOL displayed_hidden, displayed_style;
-void vdi_cuis_pointer(const MFORM *form, BOOL hidden)
+static WORD displayed_pen(void)
 {
-    displayed_style = form != NULL; displayed_hidden = hidden;
-    if (form) displayed_pointer = *form;
+    BOOL hidden;
+    const MFORM *form = pointer_presentation(&hidden);
+    return form ? form->mf_fg : -1;
+}
+
+static BOOL displayed_hidden(void)
+{
+    BOOL hidden;
+    (void)pointer_presentation(&hidden);
+    return hidden;
 }
 #if CONF_WITH_CDIS_SURFACES
 static BOOL console_scanout_visible = TRUE;
 BOOL cdis_console_ready(void) { return TRUE; }
 void cdis_console_visible(BOOL visible) { console_scanout_visible = visible; }
+void cdis_console_copy_area(UBYTE *screen, ULONG x, ULONG y, ULONG columns, ULONG rows)
+{
+    SCREEN_MODE_DESC mode;
+    ULONG row, column;
+    screen_get_current_mode_desc(&mode);
+    for (row = y; row < y + rows; row++) {
+        ULONG *pixels = (ULONG *)(screen + row * mode.pitch);
+        for (column = x; column < x + columns; column++) pixels[column] = 0x00555555;
+    }
+}
 #endif
 static BOOL text_console_active;
 void vt52_console_mode(BOOL active)
@@ -83,28 +99,16 @@ void cuis_input_unlock(UQUAD flags) { input_irqs = (flags & 0x200) != 0; }
 ULONG cuis_input_ticks(void) { return input_ticks; }
 UQUAD fpoll_now(void) { return input_ticks; }
 void fpoll_notify(void) {}
-static BOOL input_pointer_source;
-static LONG input_pointer_x, input_pointer_y, input_pointer_max_x = 1023, input_pointer_max_y = 767;
-static ULONG input_pointer_buttons, legacy_pointer_calls;
+static ULONG legacy_pointer_calls;
 static ULONG input_modifiers;
-void cuis_input_snapshot(LONG *x, LONG *y, ULONG *buttons, ULONG *modifiers)
-{
-    *x = input_pointer_x; *y = input_pointer_y;
-    *buttons = input_pointer_buttons; *modifiers = input_modifiers;
-}
-BOOL cuis_input_standard_pointer(void) { return input_pointer_source; }
-BOOL cuis_input_pointer_state(LONG *x, LONG *y, ULONG *buttons)
-{
-    if (!input_pointer_source) return FALSE;
-    *x = input_pointer_x; *y = input_pointer_y; *buttons = input_pointer_buttons;
-    return TRUE;
-}
-void cuis_input_clip_pointer(LONG *x, LONG *y)
-{
-    *x = *x < 0 ? 0 : *x > input_pointer_max_x ? input_pointer_max_x : *x;
-    *y = *y < 0 ? 0 : *y > input_pointer_max_y ? input_pointer_max_y : *y;
-}
+ULONG cuis_input_modifiers(void) { return input_modifiers; }
 void cuis_input_call_pointer(SBYTE *packet) { (void)packet; legacy_pointer_calls++; }
+#if CONF_WITH_USER_CALLBACKS
+void cuis_input_pointer_callback(PD *owner, UWORD channel, LONG a, LONG b, UQUAD packet)
+{
+    (void)owner; (void)channel; (void)a; (void)b; (void)packet;
+}
+#endif
 
 void cuis_input_test_wait(ULONG events) { (void)events; }
 static void (*stream_wait_hook)(void);

@@ -4,7 +4,7 @@
 #include "transport.h"
 #include "gemerror.h"
 #include "directory.h"
-#include "vdi_service.h"
+#include "app_context.h"
 #include "gemobjtree.h"
 #include "optimize.h"
 #include "string.h"
@@ -59,7 +59,7 @@ long Dxreaddir(short size, long handle, void *buffer, void *attributes, long *re
     attr->attr = 0;
     if (files >= 12) {
         __builtin_snprintf(name,size,"FILE%04d.TXT",item);
-    } else if (strstr(searched,"BETA")) strcpy(name,"INSIDE.TXT");
+    } else if (!strncmp(searched,"C:\\BETA",7)) strcpy(name,"INSIDE.TXT");
     else {
         static const char *names[] = { "ZETA.TXT","BETA","ALPHA.TXT","OTHER.DAT" };
         strcpy(name,names[item]);
@@ -78,7 +78,7 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
     if (function == GEMDOS_DOPENDIR && b == 1 && !dir_live) {
         searches++; strcpy(searched,(char *)(uintptr_t)a); item = 0;
         if (first_error) return (QUAD)first_error;
-        if (mode == 3 || mode == 4) files = strstr(searched,"BETA") ? 1 : 4;
+        if (mode == 3 || mode == 4) files = !strncmp(searched,"C:\\BETA",7) ? 1 : 4;
         dir_live = 1;
         return 0x12345;
     }
@@ -97,19 +97,34 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     if (fn == CUIS_KEYBOARD_LOCK) { keyboard_depth += b ? 1 : -1; return E_OK; }
     return EINVFN;
 }
-LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+BOOL aes_overlay_open(AESGLOBAL *global, const GRECT *bounds, AES_OVERLAY *overlay)
 {
-    (void)a; (void)c;
-    if (graphics_error) return graphics_error;
-    if (fn == VDI_SERVICE_OPEN) { ((VDI_SERVICE_WORKSTATION *)(uintptr_t)b)->handle = 1; opens++; return E_OK; }
-    if (fn == VDI_SERVICE_CLOSE) { closes++; return E_OK; }
-    if (fn == VDI_SERVICE_CLIP) return E_OK;
-    if (fn == VDI_SERVICE_SCREEN_COPY) { copies++; return E_OK; }
-    if (fn == VDI_SERVICE_SCREEN_BUFFER) {
-        if (d) { restores++; return fail_restore ? EACCDN : E_OK; }
-        saves++; return E_OK;
-    }
-    return EINVFN;
+    if (graphics_error || !global || bounds->g_w <= 0 || bounds->g_h <= 0 ||
+        display_depth != 3 || mouse_depth != 4 || keyboard_depth != 2) return FALSE;
+    overlay->token = ++opens;
+    return TRUE;
+}
+BOOL aes_overlay_show(const AES_OVERLAY *overlay)
+{
+    if (!overlay->token || opens != closes+1) return FALSE;
+    saves++;
+    return TRUE;
+}
+BOOL aes_overlay_close(AESGLOBAL *global, AES_OVERLAY *overlay)
+{
+    (void)global;
+    if (!overlay->token) return TRUE;
+    overlay->token = 0;
+    closes++;
+    restores++;
+    return !fail_restore;
+}
+int32_t aes_vdi_copy_region(short handle, const short points[8], const short clip[4])
+{
+    if (handle != 1 || opens != closes+1 || points[0] != points[4] ||
+        clip[2] < clip[0] || clip[3] < clip[1]) return EACCDN;
+    copies++;
+    return E_OK;
 }
 WORD mt_objc_draw(OBJECT *tree, WORD object, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
@@ -179,10 +194,13 @@ static int call_selector(BOOL success, WORD expected, const char *initial, const
 }
 int main(void)
 {
+    AES_APP_CONTEXT context = {0};
     char path[128] = "C:\\*.TXT", selection[13] = "";
     WORD button = 99;
     int error;
     aes_global = (AESGLOBAL){ .ap_version = 0x400, .ap_count = -1, .ap_id = 7 };
+    context.graphics.surface_handle = 1;
+    aes_global.ap_3resv = &context;
     display_depth = 2; mouse_depth = 3; keyboard_depth = 1;
     CHECK(!fsel_input(NULL,selection,&button) && !fsel_input(path,NULL,&button));
     CHECK(!fsel_input(path,selection,NULL) && !mt_fsel_input(path,selection,&button,NULL));

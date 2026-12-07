@@ -18,7 +18,6 @@
 
 // ==== Definitions ==========================================================
 
-        .globl  C_SYM(gemtrap)        // call VDI/AES
         .globl  C_SYM(biostrap)       // call BIOS from C
         .globl  C_SYM(xbiostrap)      // call XBIOS from C
         .globl  C_SYM(xbios_unimpl)
@@ -70,55 +69,10 @@
         .extern C_SYM(proc_stk)
 
         .text
-/*
- * _gemtrap - VDI trap dispatcher
- *
- * This functions checks for a trap-2 VDI call and jumps to the VDI dispatcher
- * then. It also provides a simple vq_gdos call and the "d0=-1" query function
- * that returns the dispatcher's address.
- *
- * Note that this function does not care about AES calls since the AES later
- * hooks into the trap-2 vector itself.
- *
- */
-
-C_SYM(gemtrap):
-        cmp     r0, #0x73               // VDI call?
-        beq     2f
-
-no_vdi:
-        cmn     r0, #2                  // vq_gdos call? (r0 == -2)
-#if CONF_WITH_VDI_SCALABLE_FONTS
-        bne     3f
-        ldr     r0, =C_SYM(vdi_gdos_id) // the built-in GDOS's id, once active
-        ldr     r0, [r0]                //  (vdi/vdi_gdos.c), else 0
-        cmp     r0, #0
-        mvneq   r0, #1                  // not active: -2, no GDOS installed
-        b       1f
-3:
-#else
-        beq     1f                      // r0 is already -2  -  no GDOS installed
-#endif
-
-        cmn     r0, #1                  //  query for jsr:able address? (r0 == -1?)
-        ldreq   r0, =C_SYM(GSX_ENTRY)         // Return address of VDI dispatcher
-1:
-        movs    pc, lr                  // Return from exception
-2:
-        // save return state onto the SVC stack
-        srsfd sp!, #0x13
-        // the FPU registers the kernel may change (r2 is free)
-        FPU_PUSH_SCRATCH r2
-        // Call VDI entry. Arguments are already in registers at the right place
-        bl      C_SYM(GSX_ENTRY)
-        FPU_POP_SCRATCH r2
-        // return to caller with saved state on stack
-        rfefd   sp!
-
-
 #if CONF_WITH_USER_ASPACE
-        .globl C_SYM(arm_cdis_svc)
-C_SYM(arm_cdis_svc):
+        .macro  native_user_svc entry, service
+        .globl \entry
+\entry:
         srsfd   sp!, #0x13
         push    {r1-r3,ip}
         mrs     ip, spsr
@@ -127,11 +81,21 @@ C_SYM(arm_cdis_svc):
         mvnne   r0, #31                 // EINVFN for supervisor callers
         bne     1f
         FPU_PUSH_SCRATCH ip
-        bl      C_SYM(cdis_service)
+        bl      \service
         FPU_POP_SCRATCH ip
 1:      pop     {r1-r3,ip}
         rfefd   sp!
+        .endm
+        native_user_svc C_SYM(arm_cdis_svc), C_SYM(cdis_service)
+#if CONF_WITH_CUIS
+        native_user_svc C_SYM(arm_cuis_svc), C_SYM(cuis_user_service)
 #endif
+#endif
+
+        .globl  C_SYM(arm_svc_unavailable)
+C_SYM(arm_svc_unavailable):
+        mvn     r0,#31                  // EINVFN for a disabled native service
+        movs    pc,lr
 
 // ==== Critical error handler functions =====================================
 

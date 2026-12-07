@@ -41,13 +41,6 @@
 #define FRGB_LTYELLOW  0xaaaa0000
 #define FRGB_WHITE     0xffff00ff
 
-/* test for VDI support of videomode */
-#if CONF_WITH_VDI_16BIT
-#define VALID_VDI_BPP(mode) ((mode&VIDEL_BPPMASK)<=VIDEL_TRUECOLOR)
-#else
-#define VALID_VDI_BPP(mode) ((mode&VIDEL_BPPMASK)<=VIDEL_8BPP)
-#endif
-
 /* selected Falcon videomodes */
 #define FALCON_ST_HIGH      (VIDEL_COMPAT|VIDEL_80COL|VIDEL_1BPP)
 #define FALCON_ST_MEDIUM    (VIDEL_COMPAT|VIDEL_80COL|VIDEL_2BPP)

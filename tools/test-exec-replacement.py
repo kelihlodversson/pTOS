@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-exec-replacement-') as directory:
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config('configs/pc-x86_64_defconfig')
     assert config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].str_value == 'n'
-    for name in ('CONF_WITH_ELF_SHARED', 'CONF_WITH_CUIS', 'CONF_WITH_X32_VDI',
+    for name in ('CONF_WITH_ELF_SHARED', 'CONF_WITH_CUIS',
                  'CONF_WITH_USER_CALLBACKS', 'CONF_WITH_MULTITHREADING'):
         config.syms[name].set_value(0)
     for name in ('CONF_WITH_MMAP', 'CONF_WITH_X86_64_MEMTEST', 'CONF_WITH_MULTITHREADING',

@@ -17,7 +17,7 @@
 #include "delay.h"
 #include "vectors.h"
 #include "tosvars.h"
-#include "lineavars.h"
+#include "screen.h"
 #include "machine.h"
 #include "has.h"
 #include "biosext.h"
@@ -734,15 +734,7 @@ static void init_system_vars(void)
     /* Fake 640x400x2 video mode (ST high) */
     sshiftmod = 2;
 
-    /* Line A vars */
-    /* Number of bitplanes */
-    linea_vars.v_planes = 1;
-    /* Bytes per scan-line */
-    linea_vars.BYTES_LIN = linea_vars.v_lin_wr = 80;
-    /* Vertical resolution */
-    linea_vars.V_REZ_VT = 480;
-    /* Horizontal resolution */
-    linea_vars.V_REZ_HZ = 640;
+    screen_set_fixed_planar_mode(1, 640, 480);
 }
 
 /* Initialize Nova card */

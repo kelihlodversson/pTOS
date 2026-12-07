@@ -2,8 +2,15 @@
 #ifndef LIBAES_WINDOW_STATE_H
 #define LIBAES_WINDOW_STATE_H
 #include "libaes.h"
+#include "overlay.h"
 #include "../../aes/shared/gemslidegeom.h"
 #define GEM_WINDOW_LIMIT 64
+#define GEM_UPDATE_LIMIT 16
+struct window_backing {
+    VDI_SURFACE *surface;
+    int fd;
+    WORD x, y, width, height;         /* Backing rectangle relative to the window. */
+};
 struct gem_window {
     short id;
     WORD top_colours[NUM_ELEM], bottom_colours[NUM_ELEM];
@@ -16,12 +23,20 @@ struct gem_window {
     WM_SLIDER_GEOMETRY drag_slider;
     GRECT control_rectangle;
     struct visible_region *regions;
+    struct window_backing backing;
     GRECT current, previous, full;
 };
 typedef struct {
     struct gem_window entries[GEM_WINDOW_LIMIT];
     BOOL frame_notice_blocked, frame_display_blocked;
     ULONG frame_overlays, frame_dialogs;
+    unsigned int update_depth, redraw_scopes, native_overlays;
+    ULONG redraw_owner_tid;
+    LONG redraw_tokens[GEM_UPDATE_LIMIT];
+    struct {
+        AES_OVERLAY layer;
+        unsigned int update_depth;
+    } dialogs[GEM_UPDATE_LIMIT];
     BOOL control_display_blocked, control_pipe_blocked;
 } AES_WINDOW_STATE;
 #endif

@@ -2,15 +2,19 @@
  * the production window ownership, stacking, sampling and compositor. */
 struct cdis_image {
     ULONG revision, refs, color;
+    BOOL invert, transparent_first_pixel;
 };
 static CDIS_IMAGE test_images[3];
 static ULONG test_scanout[10 * 72];
 static unsigned long span_count;
 
 void kaspace_sample_shared(ULONG budget) { (void)budget; }
+BOOL cdis_image_is_opaque(const CDIS_IMAGE *image) { return !image->invert && !image->transparent_first_pixel; }
+BOOL cdis_image_is_invert(const CDIS_IMAGE *image) { return image->invert; }
 
 const UBYTE *physbase(void) { return (const UBYTE *)test_scanout; }
-void cuis_scanout_pointer(BOOL hide) { (void)hide; }
+uintptr_t kowner_irq_save(void) { return cuis_input_lock(); }
+void kowner_irq_restore(uintptr_t flags) { cuis_input_unlock(flags); }
 LONG cdis_image_acquire(ULONG fd, CDIS_IMAGE **result)
 {
     if (fd >= 3) return EIHNDL;
@@ -23,6 +27,13 @@ void cdis_image_release(CDIS_IMAGE *image)
     if (image) image->refs--;
 }
 ULONG cdis_image_revision(CDIS_IMAGE *image) { return image->revision; }
+ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, BOOL *opaque)
+{
+    (void)y;
+    *opaque = !image->transparent_first_pixel || x != 0;
+    if (!*opaque) return 1;
+    return n;
+}
 void cdis_image_span(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, UBYTE *dst, UBYTE format)
 {
     ULONG i;
@@ -36,10 +47,47 @@ void cdis_image_span(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, UBYTE *dst, U
 
 static int composition_checks(void)
 {
+    SCREEN_MODE_DESC mode;
     LONG session, rear, front;
     unsigned long spans;
     ULONG i;
+    MFORM pointer = {1, 0, 1, 0, 2, {0xe000}, {0x6000}};
     display_width = 8; display_height = 5;
+    {
+        const CDIS_RECT bounds = {0, 0, 5, 1};
+        const CDIS_LAYER overlays[] = {
+            { &test_images[0], 1, 0, 2, 1 },
+            { &test_images[1], 2, 0, 2, 1 }
+        };
+
+        screen_get_current_mode_desc(&mode);
+        test_images[0].invert = test_images[1].invert = TRUE;
+        for (i = 0; i < 5; i++) test_scanout[i] = 0xa1123456;
+        cdis_compose_rows(&mode, (UBYTE *)test_scanout, overlays, 2, &bounds);
+        CHECK(test_scanout[0] == 0xa1123456 && test_scanout[1] == 0xa1edcba9 &&
+              test_scanout[2] == 0xa1123456 && test_scanout[3] == 0xa1edcba9 &&
+              test_scanout[4] == 0xa1123456);
+        test_images[0].invert = test_images[1].invert = FALSE;
+    }
+    /* A left-clipped form must save only real scanout pixels. Moving while
+     * paused and repainting beneath it must preserve the newer pixels. */
+    test_scanout[0] = 0x123456; test_scanout[1] = 0x654321;
+    test_scanout[2] = 0x789abc;
+    cdis_cursor_set(0,0,&pointer,FALSE);
+    CHECK(test_scanout[0] == 0xff0000 && test_scanout[1] == 0xff0000 &&
+          test_scanout[2] == 0x789abc);
+    cdis_cursor_pause(TRUE); cdis_cursor_pause(TRUE);
+    CHECK(test_scanout[0] == 0x123456 && test_scanout[1] == 0x654321);
+    cdis_cursor_set(1,0,&pointer,FALSE);
+    test_scanout[1] = 0xabcdef;
+    cdis_cursor_pause(FALSE);
+    CHECK(test_scanout[1] == 0xabcdef);
+    cdis_cursor_pause(FALSE);
+    CHECK(test_scanout[0] == 0xffffff && test_scanout[1] == 0xff0000);
+    cdis_cursor_set(0,0,NULL,TRUE);
+    CHECK(test_scanout[0] == 0x123456 && test_scanout[1] == 0xabcdef &&
+          test_scanout[2] == 0x789abc);
+    cdis_cursor_pause(TRUE);
     run = &first;
     next_handle = next_window_handle = 0;
     session = cuis_service(CUIS_SESSION_START, 0);
@@ -78,6 +126,11 @@ static int composition_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 1, 4, 3) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[12] == 419 && test_scanout[14] == 300);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 4, 0, 0) == EINVAL);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 1, 0, 0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[14] == 120 && test_scanout[15] == 300);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 0, 0, 0) == E_OK);
 
     /* Changes on consecutive ticks must still allow the scan to reach the
      * bottom strip, then repaint the earlier rows of the final scene. */
@@ -96,8 +149,43 @@ static int composition_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, front, 0, 0, 0, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[14] == 120);
+
+    /* Closing the last window over a masked desktop must restore the
+     * console through the hole and retain the desktop's opaque pixels. */
+    test_images[0].transparent_first_pixel = TRUE;
+    test_images[0].revision++;
+    CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, rear, 0, 0, 5, 4) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[0] == 400 && test_scanout[1] == 401);
+    CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, rear, 0, 0, 0, 0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[0] == 0x00555555 && test_scanout[1] == 101);
+    test_scanout[0] = test_scanout[1] = 0x00ee3322;
+    screen_get_current_mode_desc(&mode);
+    compose_menu_strip(&test_images[0], &mode, 1);
+    CHECK(test_scanout[0] == 0x00555555 && test_scanout[1] == 101);
+    test_images[0].transparent_first_pixel = FALSE;
     cuis_process_exit(run);
     CHECK(!test_images[0].refs && !test_images[1].refs && !test_images[2].refs);
+
+    /* A console-backed standalone scene has two windows sharing scanlines.
+     * Repainting one must preserve the other outside the damaged columns. */
+    CHECK(cuis_service(CUIS_SESSION_START, 0) >= 0);
+    rear = cuis_window_service(CUIS_WINDOW_CREATE, 0, 1, 3, 2, 0);
+    front = cuis_window_service(CUIS_WINDOW_CREATE, 4, 1, 3, 2, 0);
+    CHECK(rear >= 0 && front >= 0);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SHOW, rear, 0, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SHOW, front, 0, 0, 0, 0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[10] == 400 && test_scanout[13] == 0x00555555 && test_scanout[14] == 300);
+    test_images[1].color = 500;
+    test_images[1].revision++;
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[10] == 500 && test_scanout[13] == 0x00555555 && test_scanout[14] == 300);
+    cuis_process_exit(run);
+    cdis_cursor_pause(FALSE);
     display_width = 1024; display_height = 768;
     return 0;
 }

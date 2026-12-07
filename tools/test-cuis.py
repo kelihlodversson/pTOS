@@ -22,13 +22,13 @@ for preset, available in (("pc-x86_64", True), ("virt-arm-aspace", False),
     config.syms["CONF_WITH_LIBAES"].set_value(2)
     config.syms["CONF_WITH_XFS"].set_value(0)
     assert config.syms["CONF_WITH_XFS"].str_value == "y"
-    assert (config.syms["CONF_WITH_CUIS"].str_value == "y") == available
-    if available:
-        assert config.syms["CONF_WITH_FPOLL_TIME64"].str_value == "y"
+    assert (config.syms["CONF_WITH_LIBAES"].str_value == "y") == available
+    assert config.syms["CONF_WITH_CUIS"].str_value == "y"
+    assert config.syms["CONF_WITH_FPOLL_TIME64"].str_value == "y"
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
     config.syms["CONF_WITH_ELF_SHARED"].set_value(0)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n"
+    assert config.syms["CONF_WITH_CUIS"].str_value == ("n" if available else "y")
     # The native process profile of the MMU presets does not depend on CUIS.
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
 
@@ -37,7 +37,7 @@ for preset in ("pc-x86_64", "pc-x86_64-eager", "virt-arm-aspace", "virt-m68k-asp
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n"
+    assert config.syms["CONF_WITH_CUIS"].str_value == ("y" if preset.startswith("virt-") else "n")
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
 
 # The external GEM desktop/resources must survive removal of both kernel
@@ -54,27 +54,42 @@ assert all(name not in config.syms for name in
            ("AES_STACK_SIZE", "CONF_WITH_LOADABLE_CURSORS", "CONF_WITH_LEGACY_RSC_LOAD"))
 config.syms["CONF_EXTERNAL_DESK"].set_value(0)
 config.syms["CONF_EXTERNAL_DESK"].set_value(2)
-config.syms["CONF_WITH_X32_VDI"].set_value(0)
+assert config.syms["CONF_EXTERNAL_DESK"].str_value == "y"
+config.syms["CONF_WITH_CDIS_SURFACES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
-config.syms["CONF_WITH_X32_VDI"].set_value(2)
+assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 config.syms["CONF_WITH_LIBAES"].set_value(0)
 assert config.syms["CONF_EXTERNAL_DESK"].str_value == "n"
 assert config.syms["CONF_WITH_READ_INF"].str_value == "n"
 
 config = kconfiglib.Kconfig(warn_to_stderr=False)
 config.load_config("configs/pc-x86_64-desktop_defconfig")
-for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_X32_VDI"):
+for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_CDIS_SURFACES"):
     assert config.syms[name].str_value == "y", name
 assert config.syms["CONF_WITH_X86_64_MEMTEST"].str_value == "n"
 
-# Headless address-space presets expose the same native process profile.
+# Console-first address-space presets expose the same native process profile.
 for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y", preset
     config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "n", preset
+    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
+
+# CUIS can be enabled on native truecolor targets before their libaes port.
+for preset in ("virt-arm-aspace", "virt-m68k-aspace"):
+    config = kconfiglib.Kconfig(warn_to_stderr=False)
+    config.load_config("configs/" + preset + "_defconfig")
+    for name in ("CONF_WITH_MMAP", "CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS"):
+        config.syms[name].set_value(2)
+        assert config.syms[name].str_value == "y", (preset, name)
+    assert config.syms["CONF_WITH_LIBAES"].str_value == "n", preset
+    config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
+    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
+    config.syms["CONF_WITH_MULTITHREADING"].set_value(2)
+    config.syms["CONF_WITH_CDIS_SURFACES"].set_value(0)
+    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
 
 # Master's 32-bit address-space presets must not enable kernel AES; they
 # retain the external CLI until libaes is ported to those architectures.
@@ -109,6 +124,12 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
             command += ["-DLIBAES_CONTEXTS"]
         if any(str(arg).startswith("lib/aes/") and str(arg).endswith(".c") for arg in command):
             command += ["-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", str(bindings)]
+        if "lib/aes/desktop.c" in command:
+            if "tests/cuis/application.c" in command:
+                command += ["-DTEST_WITH_WINDOW_BACKING"]
+            if "lib/aes/draw.c" in command:
+                command += ["-DTEST_WITH_AES_DRAW"]
+            command += ["tests/cuis/headless_vdi_stub.c"]
         subprocess.run(command, check=True)
 
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
@@ -162,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                     "-Iaes", "-Iaes/shared", "tests/cuis/session.c", "aes/cuis_region.c",
                     "aes/shared/gemframegeom.c", "bios/screen_mode.c"]
         if surfaces:
-            command.append("bdos/cdis_compose.c")
+            command += ["bdos/cdis_compose.c", "bios/cdis_cursor.c"]
         command += ["-Wl,--gc-sections", "-o", str(work / "sessions")]
         compile_native(command)
         subprocess.run([str(work / "sessions")], check=True)
@@ -173,9 +194,11 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     native = kconfiglib.Kconfig(warn_to_stderr=False)
     native.load_config("configs/pc-x86_64_defconfig")
     native.load_config("tools/hosted-legacy-profile.config", replace=False)
+    native.syms["CONF_WITH_MULTITHREADING"].set_value(2)
     native.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     native.syms["CONF_WITH_LIBAES"].set_value(2)
     native.syms["CONF_WITH_XFS"].set_value(2)
+    assert native.syms["CONF_WITH_CUIS"].str_value == "y"
     # These fixtures mock physical stacks; real stack-address assertions run
     # in the QEMU memtest, not on the host process's stack.
     native.syms["CONF_WITH_X86_64_MEMTEST"].set_value(0)

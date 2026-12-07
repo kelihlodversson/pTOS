@@ -38,15 +38,17 @@ mkdir -p esp/EFI/BOOT
 cp pc-x86_64.efi esp/EFI/BOOT/BOOTX64.EFI
 # EmuCON, the x32 program the kernel loads from the boot drive
 cp cli/emucon.tos esp/EMUCON.TOS
+if grep -q '^CONF_WITH_ELF_SHARED=y$' .config; then
+    cp -R obj/ldso/runtime/GEMSYS esp/
+fi
 # a real x32 ELF on the boot drive: the self-test runs it through
 # Pexec() from a ring-3 process (nested launch), as EmuCON does
-make x32test x32-vdi-import-test
-cp obj/x32/VDI*.TOS esp/
+make x32test
+cp obj/x32/X32ABI.TOS esp/
 cp obj/x32/x32probe.elf esp/X32CB.TOS
 cp x32hello.elf esp/X32HELLO.TOS
 # The optional VDI self-test loads a second client while the first
 # still owns a workstation, to check process isolation.
-cp obj/x32/x32probe.elf esp/X32VDI.TOS
 # the same program linked for another address, which Pexec() has to
 # move into the image window and relocate
 cp x32reloc.elf esp/X32RELOC.TOS
@@ -113,6 +115,7 @@ if ! grep -q 'x86-64 memtest: PASS' boot.log; then
   echo "::error::the boot-time memory-management self-test never reported PASS"
   exit 1
 fi
+grep -q 'x86-64 retired ELF imports: PASS' boot.log
 if ! grep -q 'x86-64 retired AES boundary: PASS' boot.log; then
   echo "::error::Retired AES syscall/trap rejection did not pass"
   exit 1
@@ -121,20 +124,8 @@ if ! grep -q 'x86-64 user callbacks: PASS' boot.log; then
   echo "::error::typed callbacks, nesting, alternate stacks, faults or baseline refusal failed"
   exit 1
 fi
-if ! grep -q 'x86-64 VDI imports: PASS' boot.log; then
-  echo "::error::VDI import resolution, isolation or baseline refusal did not pass"
-  exit 1
-fi
-if grep -q '^CONF_WITH_X32_VDI=y' .config && ! grep -q 'x86-64 VDI client: PASS' boot.log; then
-  echo "::error::the ring-3 VDI client, validation and ownership tests did not pass"
-  exit 1
-fi
-if grep -q '^CONF_WITH_X32_VDI=y' .config && ! grep -q 'x86-64 VDI padded pitch: PASS' boot.log; then
-  echo "::error::VDI initialization or drawing corrupted padded framebuffer rows"
-  exit 1
-fi
-if grep -q '^CONF_WITH_X32_VDI=y' .config && ! grep -q 'x86-64 VDI coordinate bounds: PASS' boot.log; then
-  echo "::error::VDI coordinate bounds or large-screen drawing checks did not pass"
+if ! grep -q 'x86-64 retired VDI boundary: PASS' boot.log; then
+  echo '::error::Retired VDI syscall rejection did not pass'
   exit 1
 fi
 

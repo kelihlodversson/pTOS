@@ -67,7 +67,7 @@ static int region_checks(void)
     next_handle=next_window_handle=0;
     run=&first; session=cuis_service(CUIS_SESSION_START,0);
     a=cuis_window_service(CUIS_WINDOW_CREATE,0,0,10,10,0);
-    CHECK(a >= 0 && REGION(a,0) == 0 && cuis_vdi_policy() == EACCDN);
+    CHECK(a >= 0 && REGION(a,0) == 0 && cuis_display_redraw(session,0,0,10,10) == EACCDN);
     CHECK(W(CUIS_WINDOW_SHOW,a) == E_OK);
     before=allocations-frees;
     fail_allocation=TRUE; CHECK(REGION(a,0) == ENSMEM); fail_allocation=FALSE;
@@ -86,7 +86,7 @@ static int region_checks(void)
     CHECK(REGION(0x100000000ULL,0) == EINVAL && REGION(a,4) == 0);
     CHECK(cuis_region_info(a,4,0) == 0);
     run=&second;
-    CHECK(REGION(a,0) == EACCDN && cuis_vdi_policy() == EAGAIN);
+    CHECK(REGION(a,0) == EACCDN && cuis_display_redraw(session,0,0,10,10) == EACCDN);
     CHECK(W(CUIS_WINDOW_DESTROY,b) == EAGAIN);
     cuis_process_exit(&second); run=&first;
     /* NEXT preserves the held list; FIRST explicitly refreshes it. */

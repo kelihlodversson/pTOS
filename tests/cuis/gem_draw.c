@@ -53,6 +53,19 @@ void gem_menubar_input_stage(short stage)
     (void)stage;
     write(1,message,sizeof(message)-1);
 }
+/* The QMP driver checks the composed menu while this phase is stable.
+ * The pointer acknowledgement works even when the child owns focus. */
+static int menu_handoff_stage(short stage)
+{
+    char message[] = "x32 GEM menu handoff 0: READY\r\n";
+    short y;
+    message[21] = '0' + stage;
+    if (write(1,message,sizeof(message)-1) != sizeof(message)-1) return 0;
+    do {
+        if (!evnt_timer(10) || !graf_mkstate(NULL,&y,NULL,NULL)) return 0;
+    } while (y != 160 + stage);
+    return 1;
+}
 /* Native pTOS bindings use the canonical typed AESGLOBAL. */
 static int idle_click_check(void)
 {
@@ -75,6 +88,18 @@ static int idle_click_check(void)
     VERIFY(evnt_button(1,1,0,NULL,NULL,NULL,NULL) == 1);
     VERIFY(wind_delete(window) == 1);
     return 0;
+}
+
+static int canvas_open(WORD width, WORD height)
+{
+    OBJECT background = { -1,-1,-1,G_BOX,0,0,{0x1170},0,0,width,height };
+    return form_dial(FMD_START,0,0,0,0,0,0,width,height) &&
+           objc_draw(&background,0,0,0,0,width,height);
+}
+
+static int canvas_close(WORD width, WORD height)
+{
+    return form_dial(FMD_FINISH,0,0,0,0,0,0,width,height);
 }
 
 static int graphics_checks(void)
@@ -107,10 +132,12 @@ static int graphics_checks(void)
         }
     } while (x != 300 || y != 250);
     VERIFY(evnt_timer(20) == 1);
-    /* Earlier GUI clients may have made the default cursor visible. Sample
-     * its backing pixel, independently of their final cursor state. */
+    /* Cursor changes are CDIS composition, so the backing readback has to
+     * remain identical as the shape and visibility change. */
+    VERIFY(canvas_open(x+64,y+32));
     VERIFY(graf_mouse(M_OFF,NULL) == 1);
     background = gem_probe_pixel(physical,x,y);
+    VERIFY(background >= 0);
     VERIFY(graf_mouse(M_ON,NULL) == 1);
     pen = 1;
     VERIFY(gem_probe_swatch(physical,x+30,y,pen,&color) == 0);
@@ -122,22 +149,23 @@ static int graphics_checks(void)
     __builtin_memcpy(&custom,native_form,sizeof(custom));
     custom.mf_mask[0] = custom.mf_data[0] = (short)0x8000;
     VERIFY(mt_graf_mouse(USER_DEF,&custom,&global) == 1);
-    VERIFY(gem_probe_pixel(physical,x,y) == color);
+    VERIFY(gem_probe_pixel(physical,x,y) == background);
     VERIFY(graf_mouse(M_OFF,NULL) == 1 && graf_mouse(M_OFF,NULL) == 1);
     VERIFY(gem_probe_pixel(physical,x,y) == background);
     VERIFY(graf_mouse(M_ON,NULL) == 1 && gem_probe_pixel(physical,x,y) == background);
-    VERIFY(graf_mouse(M_ON,NULL) == 1 && gem_probe_pixel(physical,x,y) == color);
+    VERIFY(graf_mouse(M_ON,NULL) == 1 && gem_probe_pixel(physical,x,y) == background);
     VERIFY(graf_mouse(M_SAVE,NULL) == 1);
     custom.mf_data[0] = custom.mf_mask[0] = 0;
     VERIFY(graf_mouse(USER_DEF,&custom) == 1 && gem_probe_pixel(physical,x,y) == background);
-    VERIFY(graf_mouse(M_RESTORE,NULL) == 1 && gem_probe_pixel(physical,x,y) == color);
+    VERIFY(graf_mouse(M_RESTORE,NULL) == 1 && gem_probe_pixel(physical,x,y) == background);
     VERIFY(graf_mouse(M_PREVIOUS,NULL) == 1 && gem_probe_pixel(physical,x,y) == background);
-    VERIFY(graf_mouse(M_PREVIOUS,NULL) == 1 && gem_probe_pixel(physical,x,y) == color);
+    VERIFY(graf_mouse(M_PREVIOUS,NULL) == 1 && gem_probe_pixel(physical,x,y) == background);
+    VERIFY(canvas_close(x+64,y+32));
     {
         char child_tail[3] = { 1,'g',0 };
         VERIFY(x32_exec_argument(0, "\\GEMDRAW.TOS", child_tail + 1, 0) == 0);
         VERIFY(graf_handle(NULL,NULL,NULL,NULL) == physical);
-        VERIFY(gem_probe_pixel(physical,x,y) == color);
+        VERIFY(gem_probe_pixel(physical,x,y) == -1);
     }
     for (i = 0; i < 8; i++) VERIFY(graf_mouse(i,NULL) == 1);
     VERIFY(graf_mouse(M_OFF,NULL) == 1); /* Keep pixel fixtures cursor-free. */
@@ -445,7 +473,7 @@ static int demo(WORD width, WORD height)
     scene[3].ob_spec.tedinfo = &title;
     object(&scene[4],G_BOXCHAR,551,4,20,20); scene[4].ob_spec.index = 0x58011178;
     object(&scene[5],G_STRING,24,50,530,24); scene[5].ob_spec.free_string = "Object drawing in user mode";
-    object(&scene[6],G_STRING,24,78,530,20); scene[6].ob_spec.free_string = "Shared libaes.so  |  Existing VDI services";
+    object(&scene[6],G_STRING,24,78,530,20); scene[6].ob_spec.free_string = "Shared libaes.so and libvdi.so";
     object(&scene[7],G_BOX,24,116,532,130); scene[7].ob_spec.index = 0x11170;
     object(&scene[8],G_STRING,12,8,490,20); scene[8].ob_spec.free_string = "Classic GEM object states";
     object(&scene[9],G_BUTTON,14,44,128,30); scene[9].ob_spec.free_string = "Normal";
@@ -464,23 +492,28 @@ static int demo(WORD width, WORD height)
     for (i = 5; i <= 7; i++) VERIFY(objc_add(scene,1,i) == 1);
     for (i = 8; i <= 12; i++) VERIFY(objc_add(scene,7,i) == 1);
     for (i = 13; i <= 15; i++) VERIFY(objc_add(scene,1,i) == 1);
-    VERIFY(objc_draw(scene,0,8,0,0,width,height) == 1);
+    VERIFY(wind_set_ptr(0,WF_NEWDESK,scene) == 1);
+    VERIFY(evnt_timer(0) == 1);
     frame = wind_create(NAME|INFO,0,0,width,height);
     VERIFY(frame > 0 && wind_set_str(frame,WF_NAME,"Native GEM window") == 1);
     VERIFY(wind_set_str(frame,WF_INFO,"Shared AES frame builder") == 1);
     VERIFY(wind_open(frame,width-300,height-190,260,140) == 1);
     VERIFY(wind_get(frame,WF_WORKXYWH,&wx,&wy,&ww,&wh) == 1);
     object(&work,G_BOX,wx,wy,ww,wh); work.ob_spec.index = 0x1170;
-    VERIFY(objc_draw(&work,0,0,wx,wy,ww,wh) == 1);
+    {
+        short xclip, yclip, wclip, hclip;
+        VERIFY(wind_get(frame,WF_FIRSTXYWH,&xclip,&yclip,&wclip,&hclip) == 1 && wclip && hclip);
+        VERIFY(objc_draw(&work,0,0,xclip,yclip,wclip,hclip) == 1);
+    }
 
     {
         static const char ready[] = "x32 GEM object screenshot: READY\r\n";
         write(1,ready,sizeof(ready)-1);
     }
     /* Keep the serial test marker out of the visual framebuffer. */
-    VERIFY(objc_draw(scene,0,0,0,height-32,width,32) == 1);
     VERIFY(evnt_timer(1800) == 1);
     VERIFY(wind_close(frame) == 1 && wind_delete(frame) == 1);
+    VERIFY(wind_set_ptr(0,WF_NEWDESK,NULL) == 1);
     return 0;
 }
 int main(int argc, char **argv, char **envp)
@@ -523,6 +556,7 @@ int main(int argc, char **argv, char **envp)
     if (argc > 1 && (argv[1][0] == 'f' || argv[1][0] == 'b')) {
         box.ob_type = G_USERDEF; box.ob_spec.userblk = &user;
         user.ub_code = fault_callback; user.ub_parm = 0;
+        VERIFY(canvas_open(100,100));
         if (argv[1][0] == 'b') (void)graf_watchbox(&box,0,OS_SELECTED,0);
         else (void)objc_draw(&box,0,0,0,0,100,100);
         return 99;
@@ -573,10 +607,12 @@ int main(int argc, char **argv, char **envp)
         return 0;
     }
     if (argc > 1 && argv[1][0] == 'c') {
+        VERIFY(canvas_open(100,100));
         box.ob_spec.index = 0x1172;
         VERIFY(objc_draw(&box,0,0,0,0,100,100) == 1);
         VERIFY(objc_change(&box,0,0,0,0,100,100,OS_SELECTED,1) == 1);
         VERIFY(objc_change(&box,0,0,0,0,100,100,0,1) == 1);
+        VERIFY(canvas_close(100,100));
         VERIFY(gem_probe_close(handle) == 0 && appl_exit() == 1);
         return 0;
     }
@@ -601,7 +637,9 @@ int main(int argc, char **argv, char **envp)
         static const char pass[] = "x32 GEM modal forms: PASS\r\n";
         VERIFY(process(0x3e,status,0,0,0) == 0);
         status = graphics_checks(); if (status) return status;
+        VERIFY(canvas_open(300,220));
         status = gem_box_animation_checks(graf_handle(NULL,NULL,NULL,NULL)); if (status) return status;
+        VERIFY(canvas_close(300,220));
         {
             static const char pass[] = "x32 GEM box animations: PASS\r\n";
             write(1,pass,sizeof(pass)-1);
@@ -618,8 +656,10 @@ int main(int argc, char **argv, char **envp)
         VERIFY(wind_open(overlay_window,width/2-100,height/2-30,240,140) == 1);
         status = gem_form_interactive(); if (status) return status;
         write(1,pass,sizeof(pass)-1);
+        VERIFY(canvas_open(width,height));
         status = gem_selector_checks(handle); if (status) return status;
         status = gem_popup_checks(handle); if (status) return status;
+        VERIFY(canvas_close(width,height));
         {
             static const char popup_pass[] = "x32 GEM popup menus: PASS\r\n";
             write(1,popup_pass,sizeof(popup_pass)-1);
@@ -651,17 +691,17 @@ int main(int argc, char **argv, char **envp)
                     tail[1] = 'm';
                     child = x32_exec_argument(100, "GEMDRAW.TOS", tail + 1, 0);
                     VERIFY(child > 0 && control_message(control) == 1 && control[0] == 0x7020);
-                    VERIFY(gem_probe_pixel(handle,130,5) == 3);
+                    VERIFY(menu_handoff_stage(0));
                     VERIFY(wind_set(window,WF_TOP,0,0,0,0) == 1 && evnt_timer(0) == 1);
-                    VERIFY(gem_probe_pixel(handle,130,5) == 2);
+                    VERIFY(menu_handoff_stage(1));
                     control[0] = 0x7021;
                     VERIFY(appl_write(process_client(child),16,control) == 1);
                     VERIFY(control_message(control) == 1 && control[0] == 0x7022);
-                    VERIFY(gem_probe_pixel(handle,130,5) == 3);
+                    VERIFY(menu_handoff_stage(2));
                     control[0] = 0x7023;
                     VERIFY(appl_write(process_client(child),16,control) == 1);
                     VERIFY(process(0x13a,child,0,0,0) == (LONG)((ULONG)child<<16));
-                    VERIFY(evnt_timer(0) == 1 && gem_probe_pixel(handle,130,5) == 2);
+                    VERIFY(menu_handoff_stage(3));
                     VERIFY(menu_bar(NULL,MENU_REMOVE) == 1);
                     VERIFY(wind_close(window) == 1 && wind_delete(window) == 1);
                     {
@@ -695,6 +735,7 @@ int main(int argc, char **argv, char **envp)
         static const char marker[] = "x32 GEM resource loading: PASS\r\n";
         write(1,marker,sizeof(marker)-1);
     }
+    VERIFY(canvas_open(width,height));
     status = gem_form_checks(1); if (status) return status;
     status = gem_button_checks(1); if (status) return status;
     status = gem_form_key_checks(handle); if (status) return status;
@@ -751,6 +792,7 @@ int main(int argc, char **argv, char **envp)
     user.ub_code = callback; user.ub_parm = 123;
     VERIFY(objc_draw(&box,0,0,20,20,10,10) == 1 && gem_probe_pixel(handle,23,23) == 3);
     VERIFY(wind_update(END_UPDATE) == 1);
+    VERIFY(canvas_close(width,height));
     child = x32_exec_argument(100, "C:\\GEMDRAW.TOS", tail + 1, 0);
     VERIFY(child > 0);
     status = process(0x13a,child,0,0,0);

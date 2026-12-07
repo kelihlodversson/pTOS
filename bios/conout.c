@@ -52,7 +52,7 @@ static BOOL next_cell(void);
 #define TRUECOLOR32_MODE (bios_console.mode.bits_per_pixel == 32)
 #define TRUECOLOR16_MODE (bios_console.mode.bits_per_pixel == 16)
 
-#if CONF_WITH_VDI_BACKEND_TRUECOLOR32
+#if CONF_WITH_VIRTIO_GPU || defined(MACHINE_PC_X86_64)
 static ULONG console_pixel(WORD color)
 {
     static const ULONG palette[16] = {
@@ -269,7 +269,7 @@ static void blank_out16(int topx, int topy, int botx, int boty)
 
 static void clear_cells(int topx, int topy, int botx, int boty)
 {
-#if CONF_WITH_VDI_BACKEND_TRUECOLOR32
+#if CONF_WITH_VIRTIO_GPU || defined(MACHINE_PC_X86_64)
     if (TRUECOLOR32_MODE) {
         blank_out32(topx, topy, botx, boty);
         return;
@@ -387,7 +387,7 @@ static UBYTE *cell_addr(UWORD x, UWORD y)
     if (y > bios_console.last_row)
         y = bios_console.last_row;           /* clipped y */
 
-#if CONF_WITH_VDI_BACKEND_TRUECOLOR32
+#if CONF_WITH_VIRTIO_GPU || defined(MACHINE_PC_X86_64)
     if (TRUECOLOR32_MODE)
         disx = 8UL * (bios_console.mode.bits_per_pixel / 8) * x;
     else
@@ -492,7 +492,7 @@ static void cell_xfer(UBYTE *src, UBYTE *dst)
     int fnt_wr, line_wr;
     int plane;
 
-#if CONF_WITH_VDI_BACKEND_TRUECOLOR32
+#if CONF_WITH_VIRTIO_GPU || defined(MACHINE_PC_X86_64)
     if (TRUECOLOR32_MODE) {
         cell_xfer32(src, dst);
         return;
@@ -599,7 +599,7 @@ static void neg_cell(UBYTE *cell)
 
     bios_console.status |= M_CRIT;                 /* start of critical section. */
 
-#if CONF_WITH_VDI_BACKEND_TRUECOLOR32
+#if CONF_WITH_VIRTIO_GPU || defined(MACHINE_PC_X86_64)
     if (TRUECOLOR32_MODE) {
         for (len = cell_len; len--; ) {
             WORD i;
@@ -674,7 +674,7 @@ static BOOL next_cell(void)
 #ifdef MACHINE_RPI
     bios_console.cursor = raspi_cell_addr(bios_console.column, bios_console.row);
 #else
-#if CONF_WITH_VDI_BACKEND_TRUECOLOR32
+#if CONF_WITH_VIRTIO_GPU || defined(MACHINE_PC_X86_64)
     if (TRUECOLOR32_MODE) {
         bios_console.cursor += 8 * (bios_console.mode.bits_per_pixel / 8);
         return 0;

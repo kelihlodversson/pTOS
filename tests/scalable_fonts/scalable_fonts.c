@@ -47,7 +47,7 @@
 
 void test_scalable_fonts(void);
 
-#if !defined(__mc68000__) && !defined(__arm__)
+#if !defined(VDI_TEST_NATIVE) && !defined(__mc68000__) && !defined(__arm__)
 
 void test_scalable_fonts(void)
 {
@@ -1332,6 +1332,7 @@ static void check_rescan(void)
     vs_intin[10] = 2;
     vs_call(handle, 100, 0, 0, 11);         /* v_opnvwk() */
     other = vs_contrl[6];
+    CHECK(other > 0 && other != handle, "rescan: could not open a second workstation:", other, handle);
     if (other > 0)
     {
         short main_handle = handle;
@@ -1351,12 +1352,11 @@ static void check_rescan(void)
         return;
     }
 
-    /* Keep a caller-owned DTA live while GDOS opens the same directory.
-     * On m68k its historical trap also has a search to continue. */
+    /* Keep a caller-owned DTA and search live while GDOS opens the same directory. */
     original = (_DTA *)Fgetdta();
     memset(&dta, 0x5a, sizeof(dta));
     (void)Fsetdta(&dta);
-#ifdef __mc68000__
+#if defined(VDI_TEST_NATIVE) || defined(__mc68000__)
     rc = Fsfirst("\\GEMSYS\\FONTS\\PTOSTES?.TTF", 0);
     CHECK(rc == 0, "rescan: start caller search:", rc, 0);
 #endif
@@ -1364,7 +1364,7 @@ static void check_rescan(void)
     n1 = unload_load();
     CHECK((_DTA *)Fgetdta() == &dta && !memcmp(&before, &dta, sizeof(dta)),
           "rescan: caller DTA changed:", 1, 0);
-#ifdef __mc68000__
+#if defined(VDI_TEST_NATIVE) || defined(__mc68000__)
     if (!rc) {
         rc = Fsnext();
         CHECK(!rc && strcmp(dta.dta_name, before.dta_name),
@@ -1406,14 +1406,22 @@ void test_scalable_fonts(void)
     {
         /* no GDOS (the fixed-size images): nothing to test, and no VDI call to risk */
         ptest_begin("scalable_fonts (#579)");
+#ifdef VDI_TEST_NATIVE
+        ptest_fail("native libvdi reported no GDOS");
+#else
         conws("SKIP (no GDOS)\r\n");
+#endif
         return;
     }
     handle = vs_open_screen();
     if (handle <= 0)
     {
         ptest_begin("scalable_fonts (#579)");
+#ifdef VDI_TEST_NATIVE
+        ptest_fail("could not open the native bitmap workstation");
+#else
         conws("SKIP (no workstation to open)\r\n");
+#endif
         return;
     }
     vs_call(handle, 123, 0, 0, 0);          /* v_hide_c() */

@@ -100,8 +100,7 @@ The constants are in include/procmem.h.
                               (CONF_WITH_USER_CALLBACKS; doc/user-callback-x32.txt)
     0x0ffd0000 - 0x0ffdffff   optional x32 AES client, private read-only code
                               (CONF_WITH_X32_AES; doc/aes-x32.txt)
-    0x0ffe0000 - 0x0ffeffff   optional x32 VDI client, private read-only code
-                              (CONF_WITH_X32_VDI; doc/vdi-x32.txt)
+    0x0ffe0000 - 0x0ffeffff   reserved (the former VDI client slot)
     0x0fff0000 - 0x0fff0fff   ancestors' basepages, read-only (below)
     0x10000000 - 0x7effefff   ELF images, private mappings and Malloc() memory
     0x7efff000 - 0x7effffff   guard page, never mapped: between heap and stack

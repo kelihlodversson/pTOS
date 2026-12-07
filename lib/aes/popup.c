@@ -9,7 +9,7 @@
 #include "resource_context.h"
 #include "gemmenupopup.h"
 #include "gemobjbounds.h"
-#include "vdi_service.h"
+#include "overlay.h"
 #include "string.h"
 #define POPUP_ITEMS 4096
 
@@ -68,14 +68,13 @@ WORD mt_menu_popup(MENU *menu, WORD xpos, WORD ypos, MENU *result, AESGLOBAL *gl
 {
     MENU input, output;
     POPUP_CONTEXT c;
+    AES_OVERLAY layer = {0};
     LAYOUT_METRICS m;
-    VDI_SERVICE_WORKSTATION ws;
-    WORD workin[11] = { 1,1,1,1,1,1,1,0,1,1,2 }, mouse[4], count = 0, item, i, start = NIL;
+    WORD mouse[4], count = 0, item, i, start = NIL;
     WORD selection = NIL, modifiers = 0, *map = NULL;
     OBJECT *original, *tree = NULL, *box;
-    void *buffer = NULL;
     LONG session = aes_application_session(global), x, y, pad, right, bottom, bytes;
-    BOOL display = FALSE, grabbed = FALSE, opened = FALSE, copied = FALSE, overlay = FALSE, ok = FALSE;
+    BOOL display = FALSE, grabbed = FALSE, overlay = FALSE, ok = FALSE;
     if (!result) return 0;
     if (!menu || session < 0) { result->mn_keystate = 0; return 0; }
     input = *menu; output = input;
@@ -136,11 +135,7 @@ WORD mt_menu_popup(MENU *menu, WORD xpos, WORD ypos, MENU *result, AESGLOBAL *gl
     if (bottom > m.height) bottom = m.height;
     c.global = global; c.clip.g_x = x; c.clip.g_y = y;
     c.clip.g_w = right-x; c.clip.g_h = bottom-y;
-    if (c.clip.g_w <= 0 || c.clip.g_h <= 0 ||
-        (ULONG)((c.clip.g_w+15L)&~15L)*(UWORD)c.clip.g_h > VDI_SERVICE_MAX_BITMAP/4) goto done;
-    bytes = (LONG)((c.clip.g_w+15L)&~15L)*c.clip.g_h*4;
-    buffer = aes_temporary_alloc(bytes,global);
-    if (!buffer) goto done;
+    if (c.clip.g_w <= 0 || c.clip.g_h <= 0) goto done;
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) goto done;
     display = TRUE;
     if (!aes_frames_suspend(global)) goto done;
@@ -148,20 +143,15 @@ WORD mt_menu_popup(MENU *menu, WORD xpos, WORD ypos, MENU *result, AESGLOBAL *gl
     if (cuis_call6(CUIS_MOUSE_LOCK,session,1,1,0,0,0) != E_OK) goto done;
     grabbed = TRUE;
     if (mt_evnt_button(1,1,0,mouse,mouse+1,mouse+2,mouse+3,global) <= 0) goto done;
-    if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)workin,(uintptr_t)&ws,0,0) != E_OK) goto done;
-    opened = TRUE;
-    if (aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&c.clip,(uintptr_t)buffer,0) != E_OK) goto done;
-    copied = TRUE;
+    if (!aes_overlay_open(global,&c.clip,&layer) || !aes_overlay_show(&layer)) goto done;
     selection = mn_popup_track(tree,0,start,&popup_ops,&c,&modifiers,&ok);
     if (ok && mt_evnt_button(1,1,0,mouse,mouse+1,mouse+2,mouse+3,global) <= 0) ok = FALSE;
     if (selection > 0) output.mn_item = map[selection];
     output.mn_keystate = modifiers;
 done:
-    if (copied && aes_graphics_call(VDI_SERVICE_SCREEN_BUFFER,ws.handle,(uintptr_t)&c.clip,(uintptr_t)buffer,1) != E_OK) ok = FALSE;
-    if (opened && aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0) != E_OK) ok = FALSE;
+    if (!aes_overlay_close(global,&layer)) ok = FALSE;
     if (grabbed && cuis_call6(CUIS_MOUSE_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     if (display && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
-    if (buffer && aes_resource_discard(buffer) != E_OK) ok = FALSE;
     if (tree && aes_resource_discard(tree) != E_OK) ok = FALSE;
     if (overlay) aes_frames_resume(global);
     if (ok && selection > 0) { *result = output; return 1; }

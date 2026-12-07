@@ -179,26 +179,13 @@ WORD mode, monitor;
             obj->ob_spec.free_string = desktop_str_addr(STREZ1+i);
     }
 
-    /*
-     * if we're not compiling with 16-bit support in the VDI,
-     * hide the Truecolor header text
-     */
-#if !CONF_WITH_VDI_16BIT
-    obj = tree + FREZTEXT;          /* this hides the "TC" header text */
-    obj->ob_flags |= HIDETREE;
-#endif
+    /* Offer the indexed Falcon modes used by the console. */
+    tree[FREZTEXT].ob_flags |= HIDETREE;
 
     for (i = 0, obj = tree+FREZLIST; i < NUM_FALCON_BUTTONS; i++, obj++) {
         mode = falconmode_from_button[i];
-        if ((mode&VIDEL_BPPMASK) > VIDEL_8BPP) {
-            /* hide unsupported TC modes for VGA monitors */
-            if ((monitor == MON_VGA) && (mode&VIDEL_80COL))
-                obj->ob_flags |= HIDETREE;
-            /* hide all TC modes if we're not compiling with 16-bit VDI */
-#if !CONF_WITH_VDI_16BIT
+        if ((mode & VIDEL_BPPMASK) > VIDEL_8BPP)
             obj->ob_flags |= HIDETREE;
-#endif
-        }
         if (i == selected)
             obj->ob_state |= SELECTED;
         else obj->ob_state &= ~SELECTED;

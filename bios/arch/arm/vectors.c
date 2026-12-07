@@ -18,7 +18,6 @@
 #include "biosext.h"
 #include "bios.h"
 #include "tosvars.h"
-#include "lineavars.h"
 #include "ikbd.h"
 #include "iorec.h"
 #include "vectors.h"
@@ -31,6 +30,9 @@
 #include "fpoll_kernel.h"
 #if CONF_WITH_PREEMPTION
 #include "ksched.h"
+#endif
+#if CONF_WITH_USER_CALLBACKS
+#include "../../../bdos/user_callback.h"
 #endif
 
 // ==== Definitions ==========================================================
@@ -212,10 +214,10 @@ void int_timerc(void)
         // hook has been pointed at a real vsync source's fallback.
         timer_vbl_hook();
 
-        // The 50 Hz user timer, as on m68k (vectors.S): the VDI hooks it
-        // (tick_int), and through vex_timv the AES, whose evnt_timer()
-        // and timer events never fired without it.
         etv_timer(timer_ms);
+#if CONF_WITH_USER_CALLBACKS
+        user_callback_timer_tick(timer_ms);
+#endif
     }
 }
 

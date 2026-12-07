@@ -35,10 +35,7 @@ typedef struct {
     UBYTE layout;          /* SCREEN_LAYOUT_* */
     UBYTE color_model;     /* SCREEN_COLOR_* */
     UBYTE pixel_format;    /* SCREEN_PIXEL_*, meaningful only for SCREEN_COLOR_TRUECOLOR */
-    UBYTE shifter;         /* SCREEN_SHIFTER_*, meaningful only for SCREEN_LAYOUT_PLANAR:
-                             * which hardware palette family drives vs_color()/vq_color()
-                             * (issue #173), so vdi_backend_select() can resolve it once
-                             * per workstation instead of every palette read/write */
+    UBYTE shifter;         /* SCREEN_SHIFTER_*, hardware palette family for planar modes */
 } SCREEN_MODE_DESC;
 
 /*
@@ -49,10 +46,7 @@ typedef struct {
  */
 BOOL screen_mode_desc_valid(const SCREEN_MODE_DESC *desc);
 
-/*
- * Called by the VDI to query the current screen mode before initializing a
- * workstation's mode descriptor.  Implemented by the BIOS (screen.c).
- */
+/* Query the active hardware scanout mode. */
 void screen_get_current_mode_desc(SCREEN_MODE_DESC *desc);
 
 #endif /* SCREEN_MODE_H */

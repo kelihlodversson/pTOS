@@ -12,6 +12,9 @@
 #include "../../lib/aes/application.h"
 #include "../../lib/aes/app_context.h"
 #include "../../lib/aes/frames.h"
+#include "../../lib/aes/graphics.h"
+#include "../../lib/aes/vdi_binding.h"
+#include "cdis.h"
 #include "../../lib/aes/desktop.h"
 #include "../../lib/aes/lifecycle.h"
 #include "gemmovegeom.h"
@@ -208,10 +211,17 @@ static LONG window_transport(ULONG fn, UQUAD a, UQUAD e)
     return E_OK;
 }
 short mt_objc_draw(OBJECT *tree, short object, short depth, short x, short y,
-                    short w, short h, AESGLOBAL *global)
+                   short w, short h, AESGLOBAL *global)
 {
-    (void)tree; (void)object; (void)depth; (void)x; (void)y; (void)global;
-    if (w > 0 && h > 0) desktop_paints++;
+    (void)depth; (void)x; (void)y; (void)global;
+    return tree && object >= 0 && !w && !h;
+}
+WORD aes_objc_draw_surface(OBJECT *tree, WORD object, const GRECT *clip, AESGLOBAL *global,
+                           VDI_SURFACE *target)
+{
+    (void)global;
+    if (!tree || object < 0 || !target || !clip || clip->g_w <= 0 || clip->g_h <= 0) return 0;
+    desktop_paints++;
     return 1;
 }
 static int resource_resets;
@@ -547,6 +557,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (c) click_interval = (ULONG)b;
         return (LONG)click_interval;
     }
+    if (fn == CUIS_WINDOW_SURFACE) return E_OK;
     if (fn == CUIS_WINDOW_INFO) {
         CUIS_WINDOW_STATE *state = (CUIS_WINDOW_STATE *)(uintptr_t)b;
         *state = (CUIS_WINDOW_STATE){ stack_values[0],stack_values[1],stack_values[2],stack_values[3] };
@@ -849,6 +860,44 @@ BOOL aes_layout_metrics(LAYOUT_METRICS *metrics, AESGLOBAL *global)
     metrics->wchar = 8; metrics->hchar = 16; metrics->hbox = 19;
     return TRUE;
 }
+short mt_graf_surface_handle(AESGLOBAL *global)
+{
+    AES_GRAPHICS_STATE *graphics = &aes_app_context(global)->graphics;
+    if (!aes_layout_metrics(&graphics->metrics,global)) return 0;
+    graphics->surface_handle = 1;
+    return 1;
+}
+int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format,
+                              int *fd, VDI_SURFACE **surface)
+{
+    static int sequence = 6;
+    if (width <= 0 || height <= 0 || format != CDIS_XRGB8888_LE) return EINVAL;
+    *surface = (VDI_SURFACE *)malloc(1);
+    if (!*surface) return ENSMEM;
+    *fd = sequence++;
+    return E_OK;
+}
+void aes_vdi_surface_close(int fd) { if (fd < 6) __builtin_trap(); }
+void aes_vdi_surface_unmap(VDI_SURFACE *surface) { free(surface); }
+void vdi_surface_copy_overlap(VDI_SURFACE *dst, const VDI_SURFACE *src, int16_t dx, int16_t dy)
+{
+    (void)dst; (void)src; (void)dx; (void)dy;
+}
+void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
+{
+    (void)context; (void)surface;
+}
+int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
+                          int16_t x, int16_t y, const int16_t clip[4])
+{
+    (void)context; (void)x; (void)y;
+    return surface && clip && clip[0] <= clip[2] && clip[1] <= clip[3] ? 1 : EINVAL;
+}
+int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
+{
+    (void)context;
+    return token == 1 ? E_OK : EINVAL;
+}
 /* Window lifecycle tests isolate the private paint adapter; pixel and native
  * frame construction contracts run against production code in other suites. */
 static BOOL frame_paint_failure;
@@ -880,8 +929,11 @@ BOOL aes_frame_paint(LONG native, const WM_FRAME_STATE *state, AESGLOBAL *global
     if (frame_damage_once) { frame_damage_once = FALSE; notice_kind = CUIS_NOTICE_REDRAW; }
     return !frame_paint_failure;
 }
-BOOL aes_frame_paint_control(LONG native, const WM_FRAME_STATE *state, WORD object, BOOL selected, AESGLOBAL *global)
+BOOL aes_frame_paint_surface(LONG native, const WM_FRAME_STATE *state, WORD object, BOOL selected,
+                            AESGLOBAL *global, VDI_SURFACE *surface, const GRECT *viewport)
 {
+    (void)viewport;
+    if (!surface) __builtin_trap();
     control_object = object; control_selection = selected;
     return aes_frame_paint(native,state,global);
 }

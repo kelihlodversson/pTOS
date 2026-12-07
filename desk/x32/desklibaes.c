@@ -94,6 +94,10 @@ WORD desk_aes_dispatch(UWORD opcode, AESGLOBAL *global, UWORD *input, UWORD *out
     switch (opcode) {
     case APPL_INIT:
         r[0] = mt_appl_init(g);
+        if (r[0] > 0 && !mt_graf_surface_handle(g)) {
+            (void)mt_appl_exit(g);
+            r[0] = -1;
+        }
 #if CONF_WITH_X32_DESKTOP_TEST
         ready = FALSE;
         if (r[0] >= 0) desk_test_record("x32 desktop LIBAES PASS\r\n");

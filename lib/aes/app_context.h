@@ -10,6 +10,8 @@
 #include "resource_state.h"
 #include "menu_state.h"
 #include "shell_state.h"
+#include "threadcalls.h"
+#include "transport.h"
 typedef struct {
     BOOL accessory, coordinator, reset_wait_display;
     ULONG stale_window_bytes;
@@ -36,5 +38,33 @@ AES_SHELL_STATE *aes_shell_state(AESGLOBAL *global);
 static __inline__ AES_APP_CONTEXT *aes_app_context(AESGLOBAL *global)
 {
     return (AES_APP_CONTEXT *)global->ap_3resv;
+}
+
+static __inline__ ULONG aes_redraw_tid(void)
+{
+    LONG tid = aes_gemdos_call(GEMDOS_PINFO,PINFO_CURRENT_TID,0,0);
+    return tid > 0 ? (ULONG)tid : 0;
+}
+
+static __inline__ void aes_discard_redraws(AES_APP_CONTEXT *app)
+{
+    AES_WINDOW_STATE *windows = &app->windows;
+    vdi_context_reset(app->graphics.render_context);
+    windows->redraw_owner_tid = windows->update_depth = windows->redraw_scopes = windows->native_overlays = 0;
+    windows->frame_dialogs = windows->frame_overlays = 0;
+    __builtin_memset(windows->redraw_tokens,0,sizeof(windows->redraw_tokens));
+    __builtin_memset(windows->dialogs,0,sizeof(windows->dialogs));
+}
+
+/* CUIS transfers the display grant only after its former THREAD released it
+ * or was retired. Discard its incomplete userspace scopes on the next grant. */
+static __inline__ void aes_claim_redraws(AES_APP_CONTEXT *app)
+{
+    ULONG tid;
+    tid = aes_redraw_tid();
+    if (app->windows.redraw_owner_tid != tid &&
+        (app->windows.redraw_scopes || app->windows.update_depth || app->windows.frame_dialogs))
+        aes_discard_redraws(app);
+    app->windows.redraw_owner_tid = tid;
 }
 #endif

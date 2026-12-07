@@ -1,5 +1,6 @@
 /* Standard GEM graphics setup and caller-local native cursor semantics.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
+#include "emutos.h"
 #include "libaes.h"
 #include "gemerror.h"
 #include "transport.h"
@@ -7,7 +8,6 @@
 #include "app_context.h"
 #include "layout.h"
 #include "graphics.h"
-#include "vdi_service.h"
 #include "mforms.h"
 static void cursor_init(AES_GRAPHICS_STATE *state)
 {
@@ -19,8 +19,11 @@ static void cursor_init(AES_GRAPHICS_STATE *state)
 void aes_graphics_reset(AESGLOBAL *global)
 {
     AES_GRAPHICS_STATE *state = &aes_app_context(global)->graphics;
-    if (state->handle > 0) (void)aes_graphics_call(VDI_SERVICE_CLOSE,state->handle,0,0,0);
-    state->handle = state->mouse_depth = 0; state->cursor_initialized = FALSE;
+    if (state->surface_handle > 0) aes_vdi_command(state->surface_handle,2,0,0,NULL,NULL,NULL,NULL);
+    vdi_context_release(state->render_context);
+    state->render_context = NULL;
+    state->surface_handle = 0;
+    state->mouse_depth = 0; state->cursor_initialized = FALSE;
 }
 void aes_graphics_wind_new(AESGLOBAL *global)
 {
@@ -29,31 +32,38 @@ void aes_graphics_wind_new(AESGLOBAL *global)
 short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGLOBAL *global)
 {
     AES_GRAPHICS_STATE *state;
-    VDI_SERVICE_WORKSTATION ws;
-    WORD input[11] = { 1,1,1,1,1,1,1,0,1,1,2 };
-    LAYOUT_METRICS metrics;
-    WORD box;
-    LONG checked;
-    if (aes_application_session(global) < 0) return 0;
+    WORD handle = mt_graf_surface_handle(global);
+    if (!handle) return 0;
     state = &aes_app_context(global)->graphics;
-    if (state->handle) {
-        checked = aes_graphics_call(VDI_SERVICE_CHECK,state->handle,0,0,0);
-        if (checked == EIHNDL) state->handle = 0;
-        else if (checked != E_OK) return 0;
-    }
-    if (!state->handle) {
-        if (aes_graphics_call(VDI_SERVICE_OPEN,(uintptr_t)input,(uintptr_t)&ws,0,0) != E_OK) return 0;
-        if (ws.handle <= 0 || !aes_workstation_metrics(ws.handle,ws.intout,&metrics,&box)) {
-            if (ws.handle > 0) (void)aes_graphics_call(VDI_SERVICE_CLOSE,ws.handle,0,0,0);
-            return 0;
-        }
-        state->handle = ws.handle; state->metrics = metrics; state->wbox = box;
-    }
     if (wchar) *wchar = state->metrics.wchar;
     if (hchar) *hchar = state->metrics.hchar;
     if (wbox) *wbox = state->wbox;
     if (hbox) *hbox = state->metrics.hbox;
-    return state->handle;
+    return handle;
+}
+
+short mt_graf_surface_handle(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app;
+    AES_GRAPHICS_STATE *state;
+    VDI_RENDER_CONTEXT *context;
+    VDI_DISPLAY_METRICS display;
+    LAYOUT_METRICS metrics;
+    WORD device[45], sizes[12], handle, wbox;
+    if (aes_application_session(global) < 0) return 0;
+    app = aes_app_context(global);
+    state = &app->graphics;
+    if (state->surface_handle) return state->surface_handle;
+    if (vdi_display_metrics(&display) != E_OK || !aes_cell_metrics(&display,&metrics,&wbox)) return 0;
+    context = vdi_context_create();
+    if (!context) return 0;
+    handle = aes_vdi_open_context(context,device,sizes);
+    if (!handle) { vdi_context_release(context); return 0; }
+    state->render_context = context;
+    state->metrics = metrics;
+    state->wbox = wbox;
+    state->surface_handle = handle;
+    return handle;
 }
 
 short mt_graf_mouse(short mode, const MFORM *form, AESGLOBAL *global)

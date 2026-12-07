@@ -7,18 +7,17 @@
 #include "bdosdefs.h"
 #include "../elf_client.h"
 #include <unistd.h>
-#if CONF_WITH_USER_CALLBACKS && CONF_WITH_X32_VDI
-#include "vdi_service.h"
-static LONG vcall(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+#if CONF_WITH_USER_CALLBACKS
+#include "user_callback.h"
+static LONG timer_exchange(uintptr_t handler, USER_CALLBACK_TIMER_RESULT *old)
 {
-    register UQUAD ax __asm__("rax") = ((UQUAD)VDI_SERVICE_CLASS << 32) | fn;
-    register UQUAD fourth __asm__("r10") = d;
-    __asm__ volatile ("syscall" : "+a"(ax) : "D"(a), "S"(b), "d"(c), "r"(fourth)
-        : "rcx", "r11", "memory", "cc");
+    register UQUAD ax __asm__("rax") = ((UQUAD)USER_CALLBACK_CLASS << 32) | USER_CALLBACK_TIMER_EXCHANGE;
+    __asm__ volatile ("syscall" : "+a"(ax) : "D"((UQUAD)handler), "S"((UQUAD)(uintptr_t)old)
+                      : "rcx", "r11", "memory", "cc");
     return (LONG)ax;
 }
-static void fault_button(WORD state) { (void)state; __asm__ volatile ("ud2"); }
-static void safe_button(WORD state) { (void)state; }
+static void fault_timer(int ms) { (void)ms; __asm__ volatile ("ud2"); }
+static void safe_timer(int ms) { (void)ms; }
 #endif
 #undef CHECK
 #define CHECK(c) do { if (!(c)) return 0x6000 | __LINE__; } while (0)
@@ -68,13 +67,10 @@ int main(int argc, char **argv, char **envp)
     CHECK(argc == 2);
     session = probe_session_open(); me = call(0x10b, 0, 0, 0, 0);
     CHECK(session >= 0 && me > 0);
-#if CONF_WITH_USER_CALLBACKS && CONF_WITH_X32_VDI
+#if CONF_WITH_USER_CALLBACKS
     if (argv[1][0] == 'b') {
-        VDI_SERVICE_WORKSTATION ws;
-        VDI_SERVICE_VECTOR_RESULT old;
-        WORD input[11] = { 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 2 };
-        CHECK(vcall(VDI_SERVICE_OPEN, (uintptr_t)input, (uintptr_t)&ws, 0, 0) == E_OK);
-        CHECK(vcall(VDI_SERVICE_VECTOR, ws.handle, 125, (uintptr_t)fault_button, (uintptr_t)&old) == E_OK);
+        USER_CALLBACK_TIMER_RESULT old;
+        CHECK(timer_exchange((uintptr_t)fault_timer, &old) == E_OK);
         CHECK(probe_packet_write((LONG)unhex(argv[1]+2), session, me, 0, 0, 0) == sizeof(PROBE_PACKET));
         CHECK(probe_packet_wait(session, -1) == 1);
         return 0x6000; /* The foreign callback must terminate us before returning. */
@@ -119,23 +115,20 @@ int main(int argc, char **argv, char **envp)
     CHECK(call(0x4b, 104, 0, 0, 0) == EINVFN);
     CHECK(call(0x4b, 106, 0, 0, 0) == EINVFN);
     CHECK(call(0x4b, 3, (uintptr_t)argv[0], (uintptr_t)"", 0) == EINVFN);
-#if CONF_WITH_USER_CALLBACKS && CONF_WITH_X32_VDI
+#if CONF_WITH_USER_CALLBACKS
     {
-        VDI_SERVICE_WORKSTATION ws;
-        VDI_SERVICE_VECTOR_RESULT old;
-        WORD input[11] = { 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 2 };
-        CHECK(vcall(VDI_SERVICE_OPEN, (uintptr_t)input, (uintptr_t)&ws, 0, 0) == E_OK);
+        USER_CALLBACK_TIMER_RESULT old;
         tail(command, '0', session, me); command[1] = 'b';
         pid = spawn(argv[0], command); CHECK(pid > 0);
         CHECK(probe_packet_wait(session, -1) == 1);
         CHECK(probe_packet_read(session, &packet) == sizeof(PROBE_PACKET) && packet.word[0] == (ULONG)pid);
-        CHECK(vcall(VDI_SERVICE_VECTOR, ws.handle, 125, (uintptr_t)safe_button, (uintptr_t)&old) == E_OK);
+        CHECK(timer_exchange((uintptr_t)safe_timer, &old) == E_OK);
         CHECK(old.old_handler != 0);
-        ((void (*)(WORD))(uintptr_t)old.old_handler)(0x1234);
+        ((void (*)(int))(uintptr_t)old.old_handler)(0x1234);
         CHECK(call(0x10b, 0, 0, 0, 0) == me); /* The invoking parent survives. */
         CHECK(probe_packet_write(packet.endpoint, session, 0, 0, 0, 0) == sizeof(PROBE_PACKET)); /* Resume the owner for deferred exit. */
         CHECK(waitpid(pid, 0, 0) == (LONG)(((ULONG)pid << 16) | 0x0400));
-        CHECK(vcall(VDI_SERVICE_CLOSE, ws.handle, 0, 0, 0) == E_OK);
+        CHECK(timer_exchange(0, &old) == E_OK);
         {
             static const char marker[] = "x32 async foreign callback: PASS\r\n";
             write(1, marker, sizeof(marker)-1);

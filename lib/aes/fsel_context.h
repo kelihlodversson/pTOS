@@ -5,10 +5,11 @@
 #include "libaes.h"
 #include "bdosdefs.h"
 #include "layout.h"
+#include "overlay.h"
 #include "gem_rsc.h"
 typedef struct aes_fsel_call {
     AESGLOBAL *global;
-    WORD handle;
+    AES_OVERLAY layer;
     LONG session;
     BOOL ok, dial;
     OBJECT objects[RS_NOBS], *trees[1];

@@ -18,7 +18,7 @@ obj-y += lowstram.o
 obj-y += memory.o processor.o intmask.o vectors.o bios.o xbios.o acsi.o biosmem.o \
 	 blkdev.o chardev.o clock.o conout.o country.o disk.o \
 	 dma.o dmasound.o floppy.o font.o ide.o ikbd.o initinfo.o kprint.o \
-	 lineainit.o machine.o mfp.o midi.o mouse.o nvram.o panicasm.o \
+	 machine.o mfp.o midi.o mouse.o nvram.o panicasm.o \
 	 parport.o screen.o serport.o sound.o videl.o vt52.o xhdi.o delay.o \
 	 sd.o memory2.o bootparams.o bootargs.o scsi.o
 
@@ -38,9 +38,12 @@ obj-$(CONF_WITH_USER_COPY) += biosaccess.o
 # comment in endrom.c), so this must stay last in bios/.
 obj-y += endrom.o
 
-# Backend selection and the CUIS compositor both validate scanout modes.
+# The CUIS compositor validates scanout modes.
 obj-$(CONF_WITH_CDIS_SURFACES) += cdis_console.o
-ifneq ($(filter y,$(CONF_WITH_VDI_BACKEND_DISPATCH) $(CONF_WITH_CUIS) $(CONF_WITH_CDIS_SURFACES)),)
+ifeq ($(CONF_WITH_CDIS_SURFACES),y)
+obj-$(CONF_WITH_CUIS) += cdis_cursor.o
+endif
+ifneq ($(filter y,$(CONF_WITH_CUIS) $(CONF_WITH_CDIS_SURFACES)),)
 obj-y += screen_mode.o
 endif
 

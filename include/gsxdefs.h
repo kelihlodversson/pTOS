@@ -110,18 +110,4 @@ extern GRECT    gl_rzero;       /* 0,0,0,0 */
 extern GRECT    gl_rcenter;     /* a box centered in the 'gl_rfull' area */
 extern GRECT    gl_rmenu;       /* the menu bar */
 
-/*
- * Backend-owned screen queries for the packed-truecolor backend.  The
- * AES may not include vdi/vdi_backend.h (its inline vdi_screen_is_truecolor()
- * is not linkable), so these thin externs are the interface -- the
- * definitions live in vdi/vdi_raster.c (vdi_colour_blit_mode) and
- * vdi/vdi_backend_truecolor.c (vdi_truecolor_screen).
- */
-#if CONF_WITH_VDI_BACKEND_TRUECOLOR
-BOOL vdi_truecolor_screen(void);
-ULONG vdi_truecolor_pixel_for_index(WORD index);
-UWORD vdi_truecolor_pixel_size(void);
-#endif
-WORD vdi_colour_blit_mode(void);
-
 #endif

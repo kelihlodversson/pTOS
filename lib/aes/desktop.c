@@ -7,6 +7,7 @@
 #include "resource_context.h"
 #include "layout.h"
 #include "gemerror.h"
+#include "gemobjtree.h"
 
 static __inline__ AES_DESKTOP_STATE *desktop_state(AESGLOBAL *global)
 {
@@ -24,6 +25,33 @@ static void free_regions(DESKTOP_REGION **head)
         *head = item->next; (void)aes_resource_discard(item);
     }
 }
+
+/* A tree may be shared by the desktop and several windows. Identify the
+ * registered subtree by ancestry so other drawing requires its own scope. */
+VDI_SURFACE *aes_desktop_target(AESGLOBAL *global, OBJECT *tree, WORD object)
+{
+    AES_DESKTOP_STATE *retained = desktop_state(global);
+    if (retained->surface && tree == retained->tree && !aes_frames_suspended(global)) {
+        while (object != NIL) {
+            if (object == retained->root) return retained->surface;
+            object = get_par(tree,object);
+        }
+    }
+    return NULL;
+}
+
+BOOL aes_desktop_detach_surface(AESGLOBAL *global)
+{
+    AES_DESKTOP_STATE *retained = desktop_state(global);
+    if (!retained->surface) return TRUE;
+    if (cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,CUIS_SURFACE_DETACH,0,0,0,0) != E_OK)
+        return FALSE;
+    vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,retained->surface);
+    aes_vdi_surface_unmap(retained->surface);
+    retained->surface = NULL;
+    return TRUE;
+}
+
 BOOL aes_desktop_registered(AESGLOBAL *global)
 {
     AES_DESKTOP_STATE *retained = desktop_state(global);
@@ -35,7 +63,44 @@ void aes_desktop_reset(AESGLOBAL *global)
     free_regions(&retained->regions);
     if (retained->screen_buffer) (void)aes_resource_discard(retained->screen_buffer);
     retained->screen_buffer = NULL; retained->screen_bytes = 0;
+    if (retained->surface) aes_vdi_surface_unmap(retained->surface);
+    retained->surface = NULL;
     retained->tree = NULL; retained->root = 0; retained->installed = retained->painting = FALSE;
+}
+
+/* The compositor clips the opaque desktop against visible surfaces. */
+static LONG paint_desktop_surface(OBJECT *tree, WORD root, AESGLOBAL *global)
+{
+    AES_DESKTOP_STATE *retained = desktop_state(global);
+    VDI_SURFACE *target;
+    GRECT full;
+    int fd;
+    LONG result;
+
+    if (!aes_desktop_geometry(&full,FALSE,global)) return EINVFN;
+    if (retained->surface && retained->surface_width == full.g_w && retained->surface_height == full.g_h)
+        return aes_objc_draw_surface(tree,root,&full,global,retained->surface) ? E_OK : EACCDN;
+
+    result = aes_vdi_surface_create(full.g_w,full.g_h,CDIS_XRGB8888_LE,&fd,&target);
+    if (result != E_OK) return result;
+    result = aes_objc_draw_surface(tree,root,&full,global,target) ?
+        cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,fd,0,0,0,0) : EACCDN;
+    aes_vdi_surface_close(fd);
+    if (result != E_OK) {
+        aes_vdi_surface_unmap(target);
+        return result;
+    }
+    if (retained->surface) {
+        vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,retained->surface);
+        aes_vdi_surface_unmap(retained->surface);
+    }
+    retained->surface = target;
+    retained->surface_width = full.g_w;
+    retained->surface_height = full.g_h;
+#if CONF_WITH_X32_DESKTOP_TEST
+    aes_gemdos_call(9,(uintptr_t)"x32 desktop CDIS background mapped\r\n",0,0);
+#endif
+    return E_OK;
 }
 BOOL aes_desktop_geometry(GRECT *rect, BOOL work, AESGLOBAL *global)
 {
@@ -100,7 +165,6 @@ LONG aes_desktop_dispatch(AESGLOBAL *global)
 {
     AES_DESKTOP_STATE *retained;
     LONG session = aes_application_session(global), status, result = E_OK;
-    DESKTOP_REGION *snapshot = NULL, *item;
     OBJECT fallback = { NIL,NIL,NIL,G_BOX,LASTOB,NORMAL,{ 0x00001143L },0,0,0,0 };
     OBJECT *tree;
     GRECT full;
@@ -124,13 +188,11 @@ LONG aes_desktop_dispatch(AESGLOBAL *global)
         }
         /* Clear before callbacks can invalidate the background again. */
         if (result == E_OK) result = cuis_call6(CUIS_BACKGROUND,session,3,0,0,0,0);
-        if (result == E_OK && !collect_regions(&snapshot,global)) result = ENSMEM;
-        for (item = snapshot; item && result == E_OK; item = item->next)
-            if (!mt_objc_draw(tree,retained->tree ? retained->root : ROOT,8,
-                item->rect.g_x,item->rect.g_y,item->rect.g_w,item->rect.g_h,global)) result = EACCDN;
+        if (result == E_OK)
+            result = paint_desktop_surface(tree,retained->tree ? retained->root : ROOT,global);
         if (result != E_OK) (void)cuis_call6(CUIS_BACKGROUND,session,4,0,0,0,0);
     }
-    free_regions(&snapshot); retained->painting = FALSE;
+    retained->painting = FALSE;
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) result = EACCDN;
     return result;
 }

@@ -214,11 +214,22 @@ static void test_process_files(void)
                          (size==PTOS_CLONE_ARGS_MIN_SIZE ? pid==0x12345678 : pid>0 && pid!=Pgetpid()),
                          "public 28/32-byte clone keeps distinct PID/TID output semantics");
         if(result>0) {
+            long published[8];
+            int consistent;
             /* COPY_ALL inherits four regular-file bindings and an independent
              * directory cursor for the live Fsfirst search. The directory's
              * close-on-exec flag takes effect only at image replacement. */
-            ptest_assert_msg(files_query(0)==prepared[0]+5 && files_query(3)==prepared[3]+5 &&
-                             files_query(1)==prepared[1] && !files_query(4) && !files_query(5),
+            files_counts(published);
+            consistent = published[0]==prepared[0]+5 && published[3]==prepared[3]+5 &&
+                         published[1]==prepared[1] && !published[4] && !published[5];
+            if (!consistent) {
+                char detail[160];
+                sprintf(detail,"descriptor publication mode %d SFT %ld->%ld bindings %ld->%ld staged %ld->%ld snapshots %ld operations %ld\r\n",
+                        mode,prepared[0],published[0],prepared[3],published[3],prepared[1],published[1],
+                        published[4],published[5]);
+                conws(detail);
+            }
+            ptest_assert_msg(consistent,
                              "publication owns four regular bindings and one search cursor and releases admission");
             files_probe.later=Fopen(second,2);
             ptest_assert_msg(files_probe.later>=6 && Fforce(0,files_probe.later)==0,

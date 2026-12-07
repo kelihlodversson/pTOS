@@ -8,6 +8,8 @@ the Falcon and TT ROMs, and Amiberry covers the 030 and 040/060 Amiga ROMs.
 The x32 jobs exercise UEFI boot and the userspace desktop. In the FAT
 interoperability job only, FreeMiNT boots with an older ST ROM built from
 pinned source. The pTOS peer uses the MMU kernel built from the change.
+On pull requests and manual runs, Hatari's 68030 and 68040 Falcon profiles
+run pBench's native libvdi drawing workloads and publish their timings.
 
 The job counts, retired target names and timings below document past audits.
 
@@ -331,7 +333,6 @@ only that configuration compiles (the same source, the same preprocessing).
     rpi1                       24        keep
     rpi2                        0        keep (the SD card image needs it)
     rpi2-kproc                 96        keep
-    rpi2-sparse                13        keep
     rpi3                        1        one source differs from rpi2; keep (cheap,
                                          and the SD card image needs it)
     rpi4                       22        keep

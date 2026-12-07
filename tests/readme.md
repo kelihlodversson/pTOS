@@ -39,24 +39,13 @@ On x86-64 the programs are built as x32 programs (pt/libc's
 `ptos_x86_64_defconfig`, with the compiler and flags of the other x32
 programs). There is no disk image target for x86-64: use `make test-dir`.
 
-The separate `make vdi-contract-test` target checks the typed x32 VDI
-layouts, opcode inventory and memory raster semantics on the host. The
-same contract tests run in ring 3 during the PC boot self-test.
-`pc-x86_64-vdi_defconfig` also exercises the callable VDI client, drawing
-with pixel readback, memory rasters, callback refusal, handle ownership and
-fault cleanup. Copy `obj/x32/x32probe.elf` to `X32VDI.TOS` in the EFI boot
-drive alongside the existing x32 loader fixtures; CI does this for both PC
-configurations. The enabled configuration must print `x86-64 VDI client:
-PASS`, and both must print `x86-64 memtest: PASS`. See
-[the VDI contract](../doc/vdi-x32.txt) for the supported calls and bounds.
-The VDI configuration also requires `x86-64 VDI padded pitch: PASS`: it
-opens a workstation with a narrower viewport over the real GOP pitch and
-checks that console clearing and ring-3 drawing preserve the sentinel
-pixels in every row's padding.
-`x86-64 VDI coordinate bounds: PASS` checks simulated screen heights of
-32768, 32769 and 65535 rows: signed WORD bounds before narrowing, 64-bit
-pixel arguments, unchanged output buffers on rejection, and visible
-low-coordinate lines with optional clipping disabled and enabled.
+The separate `make vdi-contract-test` target checks the shared MFDB address
+and pixel operations on the host. The same test runs in ring 3 during the
+PC boot self-test. The boot self-test also verifies rejection of all
+operations in retired class 0x100. Native workstation tests exercise
+strides, clipping and pixel readback directly on authorized CDIS mappings.
+The CDIS scene and libaes fixtures check composed output, surface lifetime,
+window ownership and fault cleanup. See [native VDI](../doc/vdi-x32.txt).
 
 ## Running
 
@@ -365,14 +354,6 @@ for a key, so without this the run would wait out its timeout with the text
 only on the emulated screen.  The text reaches the harness through the log
 (Hatari's `--natfeats on`: `kprintf()` prints it there) or, in the TT modes,
 through the screen it reads.
-
-`make x32-vdi-import-test` builds the native VDI import applications and
-malformed metadata fixtures in `obj/x32/VDI*.TOS`. Copy those files to the PC
-boot drive alongside `X32VDI.TOS`. Both PC configurations require
-`x86-64 VDI imports: PASS`: the optional VDI configuration executes imported
-client calls through normal and relocated ELF loads, nested Pexec and
-PE_LOAD/GO; the baseline refuses the unavailable import. Both reject
-malformed metadata. See `doc/vdi-x32.txt` for the SDK link recipe.
 
 The retired typed x32 AES service and import ABI are no longer built.
 `tools/test-cuis.py` covers standard GEM bindings, native CUIS ownership,

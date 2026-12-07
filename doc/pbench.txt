@@ -173,6 +173,26 @@ virtio-blk-device,drive=hd0, plus virtio-gpu-device and virtio-keyboard-device
 collects the results.
 
 
+Native libvdi timing on Hatari
+------------------------------
+
+The #1110 timing gate reuses the seven pBench drawing workloads on a
+private 640x480 XRGB8888 CDIS surface. The MMU Falcon runs the native ELF
+program as its shell and draws through the production libvdi.so. The
+timings cover the drawing operations in the emulated CPU, while the
+separate CDIS scanout tests exercise presentation. The GEM dialog, window
+and input inquiry tests use the desktop build of pBench.
+
+    make falcon-aspace_defconfig
+    CONFIG_= python3 -m setconfig CONF_WITH_CDIS_SURFACES=y
+    make -j2 ptos512k.img obj/ldso/runtime/GEMSYS obj/libvdi/PBENCH.TOS
+    python3 tools/pBench/run-native-hatari.py --cpu 68030 --output logs/pbench-68030.txt
+
+For the 68040 lane, use falcon-aspace040_defconfig and --cpu 68040. The
+runner uses one pass and requires a complete report with the established
+operation counts. CI retains the raw timings and the emulator log.
+
+
 The tests
 ---------
 

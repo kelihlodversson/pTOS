@@ -279,34 +279,14 @@ config CONF_WITH_ELF_LOADER
 	  ELF is the native process image format on every supported machine.
 	  Other executable formats may be registered through binfmt.
 
-config CONF_WITH_PTOS_ABI_IMPORTS
-	bool "Native pTOS ABI imports for ELF executables"
-	depends on CONF_WITH_ELF_LOADER
-	default n
-	help
-	  Let a native ELF executable import pTOS system functions as ordinary
-	  typed C function calls, resolved by Pexec() against a kernel-side
-	  export table instead of requiring the caller to build a TRAP #1
-	  parameter block by hand. See doc/elfload.txt's "Native pTOS ABI
-	  imports" section for the .ptos.imports/.ptos.bind ELF metadata format
-	  and bdos/elfld.c's resolution mechanism this enables.
-
-	  CONF_WITH_X32_VDI selects this and registers vdi:vdi, ABI 1.0, for
-	  x32 programs. That entry executes in a read-only user client image
-	  mapped privately into each process, with narrow syscalls for hardware
-	  access. No LP64 kernel code or data address is bound into x32 code.
-	  AES applications use the standard userspace libaes shared library.
-	  Other native namespaces, including retired aes: and gemdos imports,
-	  are refused.
-
 config CONF_WITH_USER_CALLBACKS
-	bool "Typed callbacks on x32 user stacks"
-	depends on ARCH_X86_64 && CONF_WITH_USER_ASPACE && CONF_WITH_KHEAP
-	default y if CONF_WITH_X32_VDI
+	bool "Typed callbacks on native user stacks"
+	depends on ARCH_X86_64 || ((ARCH_ARM || ARCH_M68K_CLASSIC) && CONF_WITH_MULTITHREADING)
+	depends on CONF_WITH_USER_ASPACE && CONF_WITH_KHEAP
+	default y if CONF_WITH_CUIS && (ARCH_ARM || ARCH_M68K_CLASSIC)
 	help
 	  Process-owned callback registrations, authenticated return/chaining
-	  stubs, alternate stacks and bounded nested ring-3 delivery. The
-	  legacy m68k and ARM callback conventions are unchanged.
+	  stubs, alternate stacks and bounded nested userspace delivery.
 
 config CONF_WITH_KPROC
 	bool "Kernel-private process records" if !ARCH_X86_64

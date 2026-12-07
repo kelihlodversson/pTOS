@@ -15,7 +15,7 @@ static int input_history_checks(void)
     session=cuis_service(CUIS_SESSION_START,0);
     CHECK(session>=0);
     client=*find_owner(run);
-    input_pointer_source=FALSE; pointer_buttons=0;
+    pointer_buttons=0;
     pointer_suppressed=pointer_legacy_drag=FALSE;
     window=cuis_window_service(CUIS_WINDOW_CREATE,0,0,100,100,0);
     CHECK(window>=0 && cuis_window_service(CUIS_WINDOW_POLICY,window,1,0,0,0)==0);

@@ -24,9 +24,9 @@ static int mouse_control_checks(void)
     run = &second;
     CHECK(ML(b,1,0) == EAGAIN && ML(b,0,0) == EACCDN);
     input_sleeps = 0;
-    CHECK(cuis_display_lock(b,1,0) == E_OK && cuis_vdi_policy() == 1);
+    CHECK(cuis_display_lock(b,1,0) == E_OK && cuis_display_redraw(b,0,0,20,20) == E_OK);
     run = &first;
-    CHECK(cuis_vdi_policy() == EAGAIN); /* Grabs do not grant drawing permission. */
+    CHECK(cuis_display_redraw(a,0,0,20,20) == EACCDN); /* Grabs do not grant drawing permission. */
     /* A owns mouse control, B owns BEG_UPDATE and may be waiting for A's
      * mouse. A's redraw must fail before sleeping; use a fake display release
      * so the old blocking implementation fails the test rather than hangs. */

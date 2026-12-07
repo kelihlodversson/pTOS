@@ -25,6 +25,7 @@ void x86_64_memtest_task_thread(struct kthread *thread, UQUAD stack_phys, UWORD 
 #endif
 #endif
 #if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_CALLBACKS
+BOOL x86_64_memtest_callback_timer_quiet(void);
 void x86_64_memtest_callback_entry(UQUAD flags);
 void x86_64_memtest_callback_lazy_oom(void);
 void x86_64_memtest_callback_syscall(UQUAD call, UQUAD output);

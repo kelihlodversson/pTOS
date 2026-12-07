@@ -9,5 +9,7 @@ typedef struct {
     struct desktop_region *regions;
     void *screen_buffer;
     LONG screen_bytes;
+    struct vdi_surface *surface;
+    WORD surface_width, surface_height;
 } AES_DESKTOP_STATE;
 #endif

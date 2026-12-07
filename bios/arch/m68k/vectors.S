@@ -77,7 +77,6 @@
         .extern C_SYM(proc_usp)
         .extern C_SYM(proc_stk)
 
-        .extern C_SYM(GSX_ENTRY)
         .extern C_SYM(vblsem)
         .extern C_SYM(colorptr)
 #if CONF_WITH_VIDEL
@@ -648,6 +647,17 @@ C_SYM(int_timerc):
         move.l  C_SYM(etv_timer).w, a0
         jsr     (a0)                    // jump to etv_timer routine
         addq.l  #2, sp                  // correct stack
+#if CONF_WITH_USER_CALLBACKS
+        move.w  C_SYM(timer_ms).w,d0
+#if CONF_WITH_MFASTCALL
+        jsr     C_SYM(user_callback_timer_tick)
+#else
+        ext.l   d0
+        move.l  d0,-(sp)
+        jsr     C_SYM(user_callback_timer_tick)
+        addq.l  #4,sp
+#endif
+#endif
 
 #ifdef __mcoldfire__
         // On ColdFire, d0 and a0 will be restored later
@@ -679,7 +689,7 @@ timerc_end:
         // exception stack frame pointing to a pseudo-VBL routine. In that case,
         // the RTE below jumps to that pseudo-VBL. Then that one will return to
         // our caller with RTE.
-#if CONF_WITH_IRQ_RESTART && REAL_TIMER_C_HANDLER
+#if (CONF_WITH_IRQ_RESTART || CONF_WITH_USER_CALLBACKS) && REAL_TIMER_C_HANDLER
         M68K_IRQ_RESTART_RETURN
 #endif
         rte

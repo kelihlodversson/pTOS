@@ -22,8 +22,8 @@
 #if CONF_WITH_PREEMPTION
 #include "ksched.h"
 #endif
-#if CONF_WITH_X32_VDI && CONF_WITH_USER_CALLBACKS
-#include "vdi_service.h"
+#if CONF_WITH_USER_CALLBACKS
+#include "../../../bdos/user_callback.h"
 #endif
 
 /*
@@ -110,8 +110,8 @@ void int_timerc(void)
 #endif
         timer_vbl_hook();
         etv_timer(timer_ms);
-#if CONF_WITH_X32_VDI && CONF_WITH_USER_CALLBACKS
-        vdi_service_callback_event(VDI_CALLBACK_TIMER, timer_ms, 0);
+#if CONF_WITH_USER_CALLBACKS
+        user_callback_timer_tick(timer_ms);
 #endif
     }
 }

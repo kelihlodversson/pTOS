@@ -20,9 +20,12 @@
 #include "virtio_input.h"
 #include "bios.h"
 #include "ikbd.h"
+#if CONF_WITH_CUIS
+#include "../aes/cuis.h"
+#endif
 #include "tosvars.h"
 #include "virtio_input_keytbl.h"
-#include "lineavars.h"
+#include "screen_mode.h"
 
 #if defined(MACHINE_VIRT_ARM)
 #include "virt_memmap.h"
@@ -63,6 +66,7 @@ extern void invalidate_data_cache(void *start, long size);
 
 #define REL_X  0x00
 #define REL_Y  0x01
+#define REL_WHEEL 0x08
 
 #define BTN_LEFT    0x110
 #define BTN_RIGHT   0x111
@@ -124,7 +128,7 @@ static LONG virtio_input_last_scaled_x, virtio_input_last_scaled_y;
  * it. Always sends at least one packet (even (0, 0), for button-only
  * changes), since the ST always reports current button state alongside
  * whatever motion happened. */
-static void virtio_input_send_mouse_delta(WORD dx, WORD dy)
+static void virtio_input_send_mouse_delta(WORD dx, WORD dy, WORD wheel)
 {
     SBYTE packet[3];
     WORD step_x, step_y;
@@ -137,7 +141,13 @@ static void virtio_input_send_mouse_delta(WORD dx, WORD dy)
         packet[0] = (SBYTE)(0xf8 | virtio_input_ptr_buttons);
         packet[1] = (SBYTE)step_x;
         packet[2] = (SBYTE)step_y;
+#if CONF_WITH_CUIS
+        cuis_mouse_packet_wheel(packet,wheel);
+        wheel = 0;
+#else
+        UNUSED(wheel);
         call_mousevec(packet);
+#endif
 
         dx = (WORD)(dx - step_x);
         dy = (WORD)(dy - step_y);
@@ -165,14 +175,14 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
                 virtio_input_ptr_buttons |= VIRTIO_INPUT_MOUSE_LEFT;
             else
                 virtio_input_ptr_buttons &= ~VIRTIO_INPUT_MOUSE_LEFT;
-            virtio_input_send_mouse_delta(0, 0);
+            virtio_input_send_mouse_delta(0, 0, 0);
             break;
         case BTN_RIGHT:
             if (value)
                 virtio_input_ptr_buttons |= VIRTIO_INPUT_MOUSE_RIGHT;
             else
                 virtio_input_ptr_buttons &= ~VIRTIO_INPUT_MOUSE_RIGHT;
-            virtio_input_send_mouse_delta(0, 0);
+            virtio_input_send_mouse_delta(0, 0, 0);
             break;
         case BTN_MIDDLE:
             /* No 3rd button bit in the relative-mouse packet; matches
@@ -200,31 +210,39 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
          * self-corrected by the next event -- no crash, no persistent
          * state damage (unlike the ABS path, this keeps no accumulator). */
         if (code == REL_X)
-            virtio_input_send_mouse_delta((WORD)value, 0);
+            virtio_input_send_mouse_delta((WORD)value, 0, 0);
         else if (code == REL_Y)
-            virtio_input_send_mouse_delta(0, (WORD)value);
+            virtio_input_send_mouse_delta(0, (WORD)value, 0);
+#if CONF_WITH_CUIS && CONF_WITH_USER_CALLBACKS
+        else if (code == REL_WHEEL && value)
+            virtio_input_send_mouse_delta(0, 0, (WORD)value);
+#endif
         break;
 
-    case EV_ABS:
+    case EV_ABS: {
+        SCREEN_MODE_DESC mode;
+
+        screen_get_current_mode_desc(&mode);
         if (code == ABS_X)
         {
             LONG scaled = virtio_input_scale_abs(value, virtio_input_abs_min_x, virtio_input_abs_max_x,
-                                                  (WORD)(linea_vars.V_REZ_HZ - 1));
+                                                  (WORD)(mode.width - 1));
             if (virtio_input_x_valid)
-                virtio_input_send_mouse_delta((WORD)(scaled - virtio_input_last_scaled_x), 0);
+                virtio_input_send_mouse_delta((WORD)(scaled - virtio_input_last_scaled_x), 0, 0);
             virtio_input_last_scaled_x = scaled;
             virtio_input_x_valid = TRUE;
         }
         else if (code == ABS_Y)
         {
             LONG scaled = virtio_input_scale_abs(value, virtio_input_abs_min_y, virtio_input_abs_max_y,
-                                                  (WORD)(linea_vars.V_REZ_VT - 1));
+                                                  (WORD)(mode.height - 1));
             if (virtio_input_y_valid)
-                virtio_input_send_mouse_delta(0, (WORD)(scaled - virtio_input_last_scaled_y));
+                virtio_input_send_mouse_delta(0, (WORD)(scaled - virtio_input_last_scaled_y), 0);
             virtio_input_last_scaled_y = scaled;
             virtio_input_y_valid = TRUE;
         }
         break;
+    }
 
     default:
         break;   /* EV_SYN and anything else: nothing to do per-event */
@@ -303,33 +321,11 @@ static void virtio_input_setup_eventq(VIRTIO_DEV *dev, struct virtio_input_event
     virtio_notify(dev);
 }
 
-/* Everything this driver dispatches into -- bios/ikbd.c's kbd_int(), and the
- * VDI/AES chain behind call_mousevec() (vdi/arch/m68k/vdi_entry.S's
- * mouse_int(), then the AES's far_bcha()/far_mcha() in
- * aes/arch/m68k/gemdosif.S) -- is written on the assumption that it cannot be
- * interrupted by the system timer tick.  On every other m68k machine that
- * holds for free: mouse and key packets arrive from the IKBD interrupt at the
- * same IPL as the tick (both are IPL 6 on the Atari -- ACIA and MFP timer C),
- * so the two paths can never nest.  aes/gemdisp.c's forkq() states the
- * requirement outright ("q a fork process, enter with ints OFF"), and both
- * far_mcha() and the AES's own tick routine _tikcod call it; those two also
- * switch to private stacks whose saved stack pointer lives in a single global
- * slot each (gstksave/tstksave, aes/arch/m68k/gemdosif.S), which likewise only
- * works if they cannot interrupt one another.
- *
- * QEMU's m68k virt board gives no such guarantee.  The virtio-mmio slots hang
- * off Goldfish PIC instances 1-4, which hw/intc/m68k_irqc.c takes at CPU
- * autovector levels 2-5 -- all *below* the Goldfish RTC on instance 5, whose
- * level 6 drives EmuTOS's 200 Hz tick.  So the tick preempts this dispatch
- * mid-flight and re-enters forkq(), corrupting the AES fork queue (fpt/fpcnt
- * and D.g_fpdx[]) until the dispatcher calls a garbage f_code.
- *
- * Masking to IPL 7 for the duration of the dispatch restores the mutual
- * exclusion those handlers require.  No tick is lost by it: the Goldfish RTC's
- * interrupt line stays asserted until goldfish_rtc_service() acknowledges it,
- * so a tick raised while we are masked is simply taken on the way out.
- *
- * Nothing is needed on ARM, where the CPU masks IRQs on exception entry.
+/* Keep the BIOS keyboard and mouse vector delivery serialized with the
+ * timer. Real Atari hardware delivers input and timer C at IPL 6. QEMU's
+ * m68k virtio interrupts arrive at IPL 2-5, below the Goldfish RTC at IPL 6.
+ * Raise IPL during dispatch so those handlers see the same ordering. The
+ * RTC interrupt stays asserted until serviced. ARM masks IRQs on entry.
  */
 static void virtio_input_drain(VIRTIO_DEV *dev, struct virtio_input_event *buf, VIRTIO_INPUT_ROLE role)
 {

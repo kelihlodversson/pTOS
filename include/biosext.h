@@ -103,19 +103,14 @@ extern void (*mousexvec)(WORD scancode);    /* Additional mouse buttons */
 
 /* determine monitor type, ... */
 WORD get_monitor_type(void);
-WORD get_palette(void);
-void get_pixel_size(WORD *width,WORD *height);
 int rez_changeable(void);
 WORD check_moderez(WORD moderez);
 void initialise_palette_registers(WORD rez,WORD mode);
 
 /* RAM-copies of the ROM-fontheaders. See bios/fntxxx.c */
-extern struct font_head fon6x6;
-extern struct font_head fon8x8;
-extern struct font_head fon8x16;
 
 /* Memory map information */
-#if CONF_WITH_EXTENDED_MOUSE || (CONF_WITH_VDI_SCALABLE_FONTS && !ARCH_X86_64)
+#if CONF_WITH_EXTENDED_MOUSE
 BOOL is_text_pointer(const void *p);
 #endif
 

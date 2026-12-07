@@ -112,7 +112,6 @@ MACHINE = $(MACHINE-y)
 core-dirs-y = bios bdos fs util
 
 # Optional directories may be disabled for reduced features.
-optional-dirs-y = vdi
 optional-dirs-$(CONF_WITH_CUIS) += aes
 optional-dirs-$(CONF_EXTERNAL_DESK) += desk
 optional-dirs-$(CONF_WITH_USB) += usb
@@ -429,18 +428,6 @@ SFILE_FLAGS = $(strip $(CFLAGS) $($(current_dir)_sopts))
 LD = $(LTO_LDPREFIX) $(CC) $(MULTILIBFLAGS) $(OPTFLAGS) $(LTOFLAGS) $(LTOFLAGS_LD) -nostartfiles -nostdlib
 LIBS = -lgcc
 
-# FreeType, for the scalable fonts: a library of its own, linked into the
-# image only (not into the test programs, which also use $(LIBS)), ahead
-# of libgcc.  It is built by vdi/freetype/freetype.mk, included further down.
-FREETYPE_LIB =
-ifdef CONF_WITH_VDI_SCALABLE_FONTS
-FREETYPE_LIB = obj/freetype-build/libfreetype.a
-ifdef CONFIGURED
-ifeq (,$(wildcard lib/freetype/src/base/ftinit.c))
-$(error CONF_WITH_VDI_SCALABLE_FONTS needs FreeType: run "git submodule update --init lib/freetype", or disable the option in "make menuconfig")
-endif
-endif
-endif
 LDFLAGS = -Wl,-T,obj/emutospp.ld
 
 ifdef ARCH_X86_64
@@ -699,21 +686,18 @@ ifdef ARCH_X86_64
 # path the way it would for an ordinary $(CC)-driven link, so -lgcc below
 # needs an explicit -L for it, found the same way gcc itself would.
 #
-# The PE backend does not look up symbols in an archive's ELF index, so the
-# FreeType library is linked as a whole (it only holds what is used anyway).
 # Set PE relocation/NX compatibility explicitly; binutils defaults vary.
 X86_64_LD = $(CROSS_COMPILE)ld
 X86_64_LIBGCC_DIR = $(shell dirname $(shell $(CC) $(MULTILIBFLAGS) -print-libgcc-file-name))
 
-$(EMUTOS_IMG): $(OBJECTS) $(FREETYPE_LIB)
+$(EMUTOS_IMG): $(OBJECTS)
 	$(X86_64_LD) -m i386pep -pie --subsystem 10 -e efi_main \
 	  --dynamicbase --high-entropy-va --nxcompat \
 	  -L$(X86_64_LIBGCC_DIR) \
-	  -Map=emutos.map -o $@ $(CORE_OBJ) $(LIBS) $(OPTIONAL_OBJ) \
-	  $(if $(FREETYPE_LIB),--whole-archive $(FREETYPE_LIB) --no-whole-archive) $(LIBS)
+	  -Map=emutos.map -o $@ $(CORE_OBJ) $(LIBS) $(OPTIONAL_OBJ) $(LIBS)
 else
-$(EMUTOS_IMG): $(OBJECTS) $(FREETYPE_LIB) obj/emutospp.ld
-	$(LD) $(CORE_OBJ) $(LIBS) $(OPTIONAL_OBJ) $(FREETYPE_LIB) $(LIBS) $(LDFLAGS) \
+$(EMUTOS_IMG): $(OBJECTS) obj/emutospp.ld
+	$(LD) $(CORE_OBJ) $(LIBS) $(OPTIONAL_OBJ) $(LIBS) $(LDFLAGS) \
 	  -Wl,-Map=emutos.map -o $@
 	@# .data shares the read-only ROM region with .text (emutos.ld), so it
 	@# must stay empty -- unless the image is loaded into RAM
@@ -849,7 +833,10 @@ x32big.elf: tests/x32_hello/x32_hello.c tests/x32_hello/x32_start.S tests/x32_pr
 	$(X32_CC) $(X32_CFLAGS) -DX32_BIG $(X32_LDFLAGS) -Wl,-Ttext-segment=0x20000000 -o $@ $(filter %.c %.S,$^)
 
 .PHONY: x32test
-x32test: x32hello.elf x32reloc.elf x32noreloc.elf x32big.elf
+x32test: x32hello.elf x32reloc.elf x32noreloc.elf x32big.elf obj/x32/X32ABI.TOS
+
+obj/x32/X32ABI.TOS: x32hello.elf tools/make-retired-import-fixture.py | obj/x32
+	python3 tools/make-retired-import-fixture.py $< $@
 
 TOCLEAN += x32hello.elf x32reloc.elf x32noreloc.elf x32big.elf
 
@@ -869,64 +856,6 @@ X32_CLI_LDFLAGS = -mx32 -nostdlib -static -no-pie -Wl,--build-id=none,-z,noexecs
 
 obj/x32:
 	mkdir -p $@
-
-# The native VDI entry is a user library. It never exports a ring-0 address
-# and never passes a general VDIPB across the syscall boundary.
-X32_VDI_OBJ = obj/x32/vdi_client.o obj/x32/vdi_user.o obj/x32/vdi_user_raster.o obj/x32/vdi_user_draw.o
-obj/x32/vdi_client.o: vdi/x32/vdi_client.c include/vdi_service.h include/vdi_user.h include/vdipb.h $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-obj/x32/vdi_user.o: vdi/vdi_user.c include/vdi_user.h $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-obj/x32/vdi_user_raster.o: vdi/vdi_user_raster.c include/vdi_service.h include/vdi_user.h $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-obj/x32/vdi_user_draw.o: vdi/vdi_user_draw.c include/vdi_service.h $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj -MMD -MP -c $< -o $@
-obj/x32/libptos-vdi.a: $(X32_VDI_OBJ)
-	$(X32_CROSS_COMPILE)ar rcs $@ $^
-.PHONY: x32-vdi
-x32-vdi: obj/x32/libptos-vdi.a
-
-# A link-time stub for .ptos.imports consumers; never loaded as a DSO.
-obj/x32/libptos-vdi.so.1: vdi/x32/vdi_import_stub.S | obj/x32
-	$(X32_CC) $(X32_CFLAGS) -nostdlib -shared -Wl,-shared,-m,elf32_x86_64 \
-	  -Wl,--build-id=none -Wl,-soname,libptos-vdi.so.1 -o $@ $<
-
-obj/x32/vdi_image.ld: vdi/x32/vdi_image.ld.S include/x32vdi_image.h | obj/x32
-	$(X32_CC) -E -P -x c -Iinclude $< -o $@
-obj/x32/vdi_client.elf: $(X32_VDI_OBJ) obj/x32/vdi_image.ld
-	$(X32_CC) -mx32 -nostdlib -static -no-pie -Wl,-m,elf32_x86_64 \
-	  -Wl,--build-id=none,-z,noexecstack -Wl,-T,obj/x32/vdi_image.ld -o $@ $(X32_VDI_OBJ)
-obj/x32/vdi_client.bin: obj/x32/vdi_client.elf
-	$(X32_CROSS_COMPILE)objcopy -O binary $< $@
-obj/vdi_image.o: obj/x32/vdi_client.bin
-
-x32-vdi: obj/x32/libptos-vdi.so.1
-
-# The same imported client at two application link addresses. The second
-# exercises relocation into the image window and PE_LOAD into a user heap.
-obj/x32/vdi-import-reloc.elf: X32_IMPORT_LINK_BASE = -Wl,-Ttext-segment=0x20000000
-obj/x32/vdi-import-plt.elf: X32_IMPORT_FLAGS = -DVDI_IMPORT_PLT
-obj/x32/vdi-import.elf obj/x32/vdi-import-reloc.elf obj/x32/vdi-import-plt.elf: \
-  tests/x32_vdi_import/vdi_import.c tests/x32_probe/x32_probe_start.S tests/x32_probe/startup.h tests/x32_probe/exec.h lib/ldso/startup.h \
-  tests/vdi_contract/vdi_roundtrip.c obj/x32/libptos-vdi.so.1 $(AUTOCONF_H) | obj/x32
-	$(X32_CC) $(filter-out -fno-pie,$(X32_CLI_CFLAGS)) -fPIE -DVDI_IMPORT_TEST $(X32_IMPORT_FLAGS) -Iinclude -Iobj \
-	  -nostdlib -Wl,-pie,--no-dynamic-linker,--build-id=none -Wl,-m,elf32_x86_64 \
-	  -Wl,-z,max-page-size=0x1000,-z,noseparate-code -Wl,-e,_start \
-	  $(X32_IMPORT_LINK_BASE) \
-	  -o $@ $(filter %.c %.S,$^) -Lobj/x32 -l:libptos-vdi.so.1
-
-obj/x32/VDIIMP.TOS: obj/x32/vdi-import.elf ptos-elf-pack
-	./ptos-elf-pack --strip-shdr $< $@
-obj/x32/VDIREL.TOS: obj/x32/vdi-import-reloc.elf ptos-elf-pack
-	./ptos-elf-pack --strip-shdr $< $@
-.PHONY: x32-vdi-import-test
-obj/x32/VDIPLT.TOS: obj/x32/vdi-import-plt.elf ptos-elf-pack
-	./ptos-elf-pack --strip-shdr $< $@
-x32-vdi-import-test: obj/x32/VDIIMP.TOS obj/x32/VDIREL.TOS obj/x32/VDIPLT.TOS
-	python3 tests/x32_vdi_import/check_imports.py obj/x32
-
--include $(X32_VDI_OBJ:.o=.d)
-
 
 ifeq ($(CONF_WITH_CLI),y)
 X32_CLI_OBJ = $(addprefix obj/x32/, cmdmain.o cmdedit.o cmdexec.o cmdint.o \
@@ -975,9 +904,8 @@ obj/x32/x32probe.elf: tests/pclone/irq_registers.S tests/x32_probe/receipt_fault
                     tests/x32_probe/exec.h tests/x32_probe/startup.h lib/ldso/startup.h \
                     tests/cuis/native_probe.h include/cuis_process_receipt.h include/process_fd_abi.h \
                     include/user_callback.h \
-                    tests/vdi_contract/vdi_contract.c tests/vdi_contract/vdi_roundtrip.c \
-                    include/vdi_user.h include/vdipb.h include/vdi_service.h include/userptr.h \
-                    obj/x32/libptos-vdi.a include/mman.h include/pclone.h include/pexecve.h include/threadcalls.h $(AUTOCONF_H) $(X32_PROBE_LDSO) $(X32_PROBE_LDSO_HEADERS) | obj/x32
+                    tests/vdi_contract/vdi_contract.c lib/vdi/mfdb.c include/vdi_bitmap.h \
+                    include/mman.h include/pclone.h include/pexecve.h include/threadcalls.h $(AUTOCONF_H) $(X32_PROBE_LDSO) $(X32_PROBE_LDSO_HEADERS) | obj/x32
 	$(X32_CC) $(X32_CLI_CFLAGS) -Iinclude -Iobj $(X32_CLI_LDFLAGS) -include $(AUTOCONF_H) -o $@ \
 	  $(filter %.c %.S %.a,$^)
 
@@ -995,9 +923,8 @@ endif
 .PHONY: vdi-contract-test
 vdi-contract-test: $(AUTOCONF_H)
 	$(filter-out -pedantic,$(NATIVECC)) -Iinclude -Iobj -DX32_USERLAND -DVDI_CONTRACT_HOST_TEST \
-	  tests/vdi_contract/vdi_contract.c vdi/vdi_user.c vdi/vdi_user_raster.c vdi/vdi_user_draw.c -o obj/vdi-contract-test
+	  tests/vdi_contract/vdi_contract.c lib/vdi/mfdb.c -o obj/vdi-contract-test
 	./obj/vdi-contract-test
-	python3 tests/vdi_contract/check_inventory.py
 
 TOCLEAN += obj/vdi-contract-test
 
@@ -1301,8 +1228,7 @@ obj/version.c: obj/version2.c
 # Build rules
 #
 # The little black magic here allows e.g. $(bios_copts) to specify
-# additional options for the C sources in bios/, and $(vdi_sopts) to
-# specify additional options for the assembler sources in vdi/.
+# additional options for the C sources in bios/.
 #
 
 obj:
@@ -1329,11 +1255,6 @@ endif
 obj/%.o : %.S | obj
 	$(CC) $(SFILE_FLAGS) $(DEPFLAGS) -c $< -o $@
 
-# FreeType, after the rules above as it uses $(M68K_LOCAL_LABEL_FIX).
-ifdef CONF_WITH_VDI_SCALABLE_FONTS
-include vdi/freetype/freetype.mk
-endif
-
 %.dsm : %.c
 	$(CC) $(CFILE_FLAGS) -S $< -o $@
 
@@ -1343,21 +1264,6 @@ obj/version.o: obj/version.c
 
 # Objects used by the standalone utility programs.
 EXTRA_OBJ = obj/minicrt.o obj/date.o obj/dumpkbd.o
-
-#
-# We don't generate this automatically, because it might be processed by
-# the wrong compiler when a non-m68k machine is configured.
-#
-include/arch/m68k/lineaasm.h: vdi/gen_asm_defines.c include/lineavars.h | obj
-ifdef ARCH_M68K
-	@$(CC) $(CFILE_FLAGS) -fno-lto -S $< -o obj/lineaasm.s
-	@grep '^#define' obj/lineaasm.s > obj/lineaasm.h
-	@cmp -s obj/lineaasm.h $@ || { echo "error: regenerate $@ with the selected m68k compiler" >&2; diff -u $@ obj/lineaasm.h; exit 1; }
-	@touch $@
-else
-	@echo "error: validate $@ under an m68k configuration" >&2
-	@exit 1
-endif
 
 #
 # Generic dsm handling
@@ -1390,7 +1296,7 @@ show: dsm.txt
 #
 
 INDENT = indent -kr
-INDENTFILES = bdos/*.c bios/*.c util/*.c tools/*.c desk/*.c aes/*.c vdi/*.c
+INDENTFILES = bdos/*.c bios/*.c util/*.c tools/*.c desk/*.c aes/*.c
 
 .PHONY: checkindent
 checkindent:
@@ -1652,10 +1558,24 @@ $(PTLIBC_GUEST_DIR)/LIBC.SO: $(PTLIBC_SHARED_DIR)/libc.so
 $(PTLIBC_GUEST_DIR)/LIBCMPT.SO: $(PTLIBC_SHARED_DIR)/libc.so
 	@mkdir -p $(@D)
 	cp $(PTLIBC_CMPT_DIR)/libcmpt.so $@
+ifeq ($(ARCH_M68K),y)
+PTLIBC_FAST_SHARED = $(PTLIBC_SHARED_DIR)/mfastcall/libcf.so
+PTLIBC_FAST_MULTILIB := $(shell $(CC) -m68020 -mfastcall -print-multi-directory)
+PTLIBC_FAST_CRT = $(LIBCMINI_BUILDDIR)/$(PTLIBC_FAST_MULTILIB)/objs/elfcrt0.o
+$(PTLIBC_FAST_SHARED): FORCE $(LIBCMINI_STAMP) $(PTLIBC_SHARED_DIR)/libc.so
+	+$(LIBCMINI_MAKE) MULTILIBDIRS=$(PTLIBC_FAST_MULTILIB) libcf.so $(PTLIBC_FAST_CRT)
+$(PTLIBC_FAST_CRT): $(PTLIBC_FAST_SHARED)
+$(PTLIBC_GUEST_DIR)/LIBCF.SO: $(PTLIBC_FAST_SHARED)
+	@mkdir -p $(@D)
+	cp $< $@
+$(PTLIBC_GUEST_DIR)/LIBCMPTF.SO: $(PTLIBC_FAST_SHARED)
+	@mkdir -p $(@D)
+	cp $(PTLIBC_CMPT_DIR)/mfastcall/libcmptf.so $@
+endif
 PTLIBC_RUNTIME_FILES = $(PTLIBC_GUEST_DIR)/LIBC.SO $(PTLIBC_GUEST_DIR)/LIBCMPT.SO
 LDSO_RUNTIME_FILES += $(PTLIBC_RUNTIME_FILES)
 all $(LDSO_RUNTIME_DIR): $(PTLIBC_RUNTIME_FILES)
-ifeq ($(CONF_WITH_CDIS_SURFACES),y)
+ifneq (,$(filter y,$(CONF_WITH_CDIS_SURFACES) $(CONF_WITH_LIBAES)))
 include lib/vdi/build.mk
 endif
 endif
@@ -1671,9 +1591,13 @@ ORTHOTOS_LIBDIR = obj/ldso/runtime/GEMSYS/LIB/M68K
 ifeq ($(ORTHOTOS_FASTCALL),ON)
 ORTHOTOS_CMPT_FILE = LIBCMPTF.SO
 ORTHOTOS_LIBC_FILE = LIBCF.SO
+ORTHOTOS_VDI_FILE = LIBVDIF.SO
+ORTHOTOS_FONT_FILE = LIBFT2F.SO
 else ifeq ($(ORTHOTOS_FASTCALL),OFF)
 ORTHOTOS_CMPT_FILE = LIBCMPT.SO
 ORTHOTOS_LIBC_FILE = LIBC.SO
+ORTHOTOS_VDI_FILE = LIBVDI.SO
+ORTHOTOS_FONT_FILE = LIBFT2.SO
 else
 $(error ORTHOTOS_FASTCALL must be ON or OFF)
 endif
@@ -1682,19 +1606,8 @@ ifeq ($(ARCH_M68K)$(CONF_WITH_BINFMT)$(CONF_WITH_ELF_SHARED),yyy)
 ORTHOTOS_SOURCE = external/paratos
 ORTHOTOS_IMAGE = $(ORTHOTOS_BINDIR)/ortho.tos
 ifeq ($(ORTHOTOS_FASTCALL),ON)
-ORTHOTOS_MULTILIB := $(shell $(CC) -m68020 -mfastcall -print-multi-directory)
-ORTHOTOS_CRT = $(LIBCMINI_BUILDDIR)/$(ORTHOTOS_MULTILIB)/objs/elfcrt0.o
-ORTHOTOS_LIBC = $(PTLIBC_SHARED_DIR)/mfastcall/libcf.so
-$(ORTHOTOS_LIBC): FORCE $(LIBCMINI_STAMP) $(PTLIBC_SHARED_DIR)/libc.so
-	+$(LIBCMINI_MAKE) MULTILIBDIRS=$(ORTHOTOS_MULTILIB) libcf.so $(ORTHOTOS_CRT)
-$(ORTHOTOS_CRT): $(ORTHOTOS_LIBC)
-
-$(ORTHOTOS_LIBDIR)/LIBCF.SO: $(ORTHOTOS_LIBC)
-	@mkdir -p $(@D)
-	cp $< $@
-$(ORTHOTOS_LIBDIR)/LIBCMPTF.SO: $(ORTHOTOS_LIBC)
-	@mkdir -p $(@D)
-	cp $(PTLIBC_CMPT_DIR)/mfastcall/libcmptf.so $@
+ORTHOTOS_CRT = $(PTLIBC_FAST_CRT)
+ORTHOTOS_LIBC = $(PTLIBC_FAST_SHARED)
 else
 ORTHOTOS_CRT = $(LIBCMINI_OBJDIR)/elfcrt0.o
 ORTHOTOS_LIBC = $(PTLIBC_SHARED_DIR)/libc.so
@@ -1719,7 +1632,12 @@ $(ORTHOTOS_IMAGE): obj/ldso/ld.so lib/gemlib/mt_gem.h $(ORTHOTOS_LIBC) $(ORTHOTO
 	+cmake --build obj/orthotos-build --target orthotos
 
 .PHONY: orthotos-boot-files orthotos-boot-test
-orthotos-boot-test: orthotos-boot-files
+orthotos-boot-test: orthotos-boot-files $(if $(CONF_WITH_CDIS_SURFACES),$(addprefix $(ORTHOTOS_LIBDIR)/,$(ORTHOTOS_VDI_FILE) $(ORTHOTOS_FONT_FILE)))
+	$(CROSS_COMPILE)nm --defined-only virt-m68k.elf > obj/orthotos-kernel.sym
+	! grep -E ' (GSX_ENTRY|vditrap|linea_vars|linea_init|phys_work|vdi_v[[:alnum:]_]*|normal_blit|bit_blt|FT_[[:alnum:]_]+)$$' obj/orthotos-kernel.sym
+ifdef CONF_WITH_CDIS_SURFACES
+	$(ORTHOTOS_SOURCE)/tests/orthotos/boot.sh "$(CURDIR)" $(ORTHOTOS_IMAGE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_LIBC_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_VDI_FILE)
+endif
 	$(ORTHOTOS_SOURCE)/tests/orthotos/boot.sh "$(CURDIR)" $(ORTHOTOS_IMAGE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_CMPT_FILE) $(ORTHOTOS_LIBDIR)/$(ORTHOTOS_LIBC_FILE)
 
 orthotos-boot-files: $(ORTHOTOS_IMAGE) $(ORTHOTOS_INI) $(ORTHOTOS_LIBS)
@@ -1805,7 +1723,14 @@ endif
 
 # Standalone boot probes and the host/x32 contract checks are not ptest
 # suites, so they must never be linked into runtests.tos.
-TEST_SUITES := $(filter-out x32_hello x32_probe vdi_contract x32_vdi_import user_callback,$(TEST_SUITES))
+TEST_SUITES := $(filter-out x32_hello x32_probe vdi_contract user_callback,$(TEST_SUITES))
+
+ifndef CONF_WITH_CALLBACK_FPU_TEST
+TEST_SUITES := $(filter-out callback_fpu,$(TEST_SUITES))
+endif
+
+# These routines run in VDITEST.TOS through ordinary libvdi.so linkage.
+TEST_SUITES := $(filter-out gdos_answer scalable_fonts system_font,$(TEST_SUITES))
 
 # raster_copy and text_blit draw through the VDI, which x86-64 refuses to user
 # processes until #548 (and tools/pBench/gem.c, their bindings, has none for
@@ -1917,8 +1842,7 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(CONF_ATARI_HIGHER_HALF),-DTEST_MMU_IO_ADDR=0xffff8240UL -DTEST_MMU_IO_CACHE) \
               $(if $(CONF_AMIGA_HIGHER_HALF),-DTEST_MMU_IO_ADDR=0xf0dff180UL -DTEST_MMU_IO_CACHE) \
               $(if $(filter y,$(CONF_WITH_ELF_SHARED)),$(if $(or $(ARCH_ARM),$(ARCH_M68K),$(ARCH_X86_64)),-DTEST_WITH_ELF_SHARED)) \
-              $(if $(TEST_PRG_FIXTURES),-DTEST_HAS_PRG_FIXTURES) \
-              $(if $(CONF_VDI_FONT_RESCAN),-DTEST_WITH_FONT_RESCAN)
+              $(if $(TEST_PRG_FIXTURES),-DTEST_HAS_PRG_FIXTURES)
 
 # obj/pbench_gem.o (tools/pBench/gem.c) gives suites that need it minimal
 # AES/VDI bindings, e.g. text_blit; it is compiled by the pBench rules below.
@@ -1956,7 +1880,7 @@ TEST_PRG_LDFLAGS = $(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf) -Wl,-e_start
 # Each test suite object depends on its source and the generated run_tests.c.
 define test-suite-rule
 obj/$(1).o: tests/$(1)/$(1).c tests/run_tests.c $(AUTOCONF_H) | obj
-	$(TEST_CC) $(TEST_CFLAGS) -Itools/pBench $(DEPFLAGS) -c $$< -o $$@
+	$(TEST_CC) $$(TEST_CFLAGS) -Itools/pBench $(DEPFLAGS) -c $$< -o $$@
 endef
 $(foreach s,$(TEST_SUITES),$(eval $(call test-suite-rule,$(s))))
 
@@ -2580,7 +2504,7 @@ TOCLEAN += $(GEN_SRC)
 .PHONY: clean
 clean: $(TOCLEAN_POST)
 	rm -f $(TOCLEAN)
-	rm -rf test-dir obj/freetype-build obj/ldso
+	rm -rf test-dir obj/ldso
 
 .PHONY: distclean
 distclean: clean

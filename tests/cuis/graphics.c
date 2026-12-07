@@ -1,41 +1,54 @@
 /* Standard API behavior over production graphics/metric adapters. */
 #include "gem.h"
 #include "gemerror.h"
-#include "vdi_service.h"
 #include "graphics.h"
 #include "app_context.h"
 #include "cuis.h"
 #include "mforms.h"
 #undef CHECK
 #define CHECK(c) do { if (!(c)) { __builtin_printf("graphics failure: %d\n",__LINE__); return __LINE__; } } while (0)
-static LONG session = 7, open_error, query_error, check_error, style_error;
+static LONG session = 7, open_error, query_error, style_error;
 static WORD next_handle = 10, closed_handle;
-static unsigned opens, closes, queries, styles;
+static unsigned opens, closes, queries, styles, contexts;
 static WORD pixel_x = 1, pixel_y = 1, char_w = 8, char_h = 16;
 static MFORM installed;
 static ULONG hidden;
 LONG aes_application_session(AESGLOBAL *global) { return global ? session : -1; }
-LONG aes_graphics_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+VDI_RENDER_CONTEXT *vdi_context_create(void)
 {
-    (void)c; (void)d;
-    if (fn == VDI_SERVICE_OPEN) {
-        VDI_SERVICE_WORKSTATION *ws = (void *)(uintptr_t)b;
-        if (open_error) return open_error;
-        __builtin_memset(ws,0,sizeof(*ws)); ws->handle = next_handle++; opens++;
-        ws->intout[0] = 639; ws->intout[1] = 399; ws->intout[3] = pixel_x; ws->intout[4] = pixel_y;
-        return E_OK;
+    void *context = __builtin_malloc(1);
+    if (context) contexts++;
+    return context;
+}
+void vdi_context_release(VDI_RENDER_CONTEXT *context)
+{
+    if (context) {
+        contexts--;
+        __builtin_free(context);
     }
-    if (fn == VDI_SERVICE_CHECK) return check_error;
-    if (fn == VDI_SERVICE_CLOSE) { closes++; closed_handle = a; return E_OK; }
-    if (fn == VDI_SERVICE_DRAW) {
-        VDI_SERVICE_DRAW_RESULT *out = (void *)(uintptr_t)c;
-        VDI_SERVICE_DRAW_REQUEST *in = (void *)(uintptr_t)b;
-        queries++;
-        if (query_error) return query_error;
-        if (in->code != 38) return EINVFN;
-        out->ptsout[2] = char_w; out->ptsout[3] = char_h; return E_OK;
-    }
-    return EINVFN;
+}
+short aes_vdi_open_context(VDI_RENDER_CONTEXT *context, short device[45], short sizes[12])
+{
+    if (!context || open_error) return 0;
+    (void)device; (void)sizes;
+    opens++;
+    return next_handle++;
+}
+int32_t aes_vdi_command(short handle, short opcode, short point_count, short int_count,
+                        const short *points, const short *input, short *out, short *outpoints)
+{
+    (void)point_count; (void)int_count; (void)points; (void)input; (void)out; (void)outpoints;
+    if (opcode != 2) return EINVFN;
+    closed_handle = handle;
+    closes++;
+    return E_OK;
+}
+int32_t vdi_display_metrics(VDI_DISPLAY_METRICS *metrics)
+{
+    queries++;
+    if (query_error) return query_error;
+    *metrics = (VDI_DISPLAY_METRICS){640,400,pixel_x,pixel_y,char_w,char_h,256};
+    return E_OK;
 }
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
@@ -60,17 +73,16 @@ int main(void)
     session = -1;
     CHECK(!graf_handle(&w,&h,&bw,&bh) && w == 99 && !graf_mouse(ARROW,NULL));
     session = 7; open_error = ENSMEM;
-    CHECK(!graf_handle(&w,&h,&bw,&bh) && w == 99); open_error = 0;
+    CHECK(!graf_handle(&w,&h,&bw,&bh) && w == 99 && !contexts); open_error = 0;
     query_error = EINVAL;
-    CHECK(!graf_handle(&w,&h,&bw,&bh) && opens == closes && w == 99); query_error = 0;
+    CHECK(!graf_handle(&w,&h,&bw,&bh) && opens == closes && w == 99 && !contexts); query_error = 0;
     handle = mt_graf_handle(&w,&h,&bw,&bh,&other);
     CHECK(handle > 0 && w == 8 && h == 16 && bw == 19 && bh == 19);
     before = opens;
     CHECK(graf_handle(NULL,NULL,NULL,NULL) == handle && opens == before);
-    check_error = EACCDN; w = 99;
-    CHECK(!graf_handle(&w,NULL,NULL,NULL) && w == 99 && opens == before);
-    check_error = 0;
-    CHECK(graf_handle(NULL,NULL,NULL,NULL) == handle);
+    query_error = EACCDN;
+    CHECK(graf_handle(NULL,NULL,NULL,NULL) == handle && contexts == 1 && opens == before);
+    query_error = 0;
     CHECK(graf_mouse(HOURGLASS,NULL) == 1 && !__builtin_memcmp(&installed,mform_rs_data[2],sizeof(installed)));
     CHECK(graf_mouse(M_SAVE,NULL) == 1);
     CHECK(graf_mouse(POINT_HAND,NULL) == 1 && graf_mouse(M_PREVIOUS,NULL) == 1);
@@ -92,8 +104,8 @@ int main(void)
     CHECK(graf_mouse(999,NULL) == 1 && styles == before);
     CHECK(graf_mouse(-1,NULL) == 1 && !__builtin_memcmp(&installed,mform_rs_data[0],sizeof(installed)));
     CHECK(graf_mouse(42,NULL) == 1 && !__builtin_memcmp(&installed,mform_rs_data[0],sizeof(installed)));
-    check_error = EIHNDL;
-    CHECK(graf_handle(NULL,NULL,NULL,NULL) != handle); check_error = 0;
+    aes_graphics_reset(&aes_global);
+    CHECK(contexts == 0 && closed_handle == handle && graf_handle(NULL,NULL,NULL,NULL) != handle);
     CHECK(graf_mouse(M_OFF,NULL) == 1 && graf_mouse(M_OFF,NULL) == 1 && hidden == 2);
     aes_graphics_wind_new(&aes_global);
     CHECK(graf_mouse(M_OFF,NULL) == 1 && hidden == 1);
@@ -134,5 +146,6 @@ int main(void)
           !__builtin_memcmp(&installed,mform_rs_data[ARROW],sizeof(installed)));
     aes_graphics_reset(&aes_global);
     aes_graphics_reset(&independent);
+    CHECK(!contexts && opens == closes && queries > 0);
     return 0;
 }

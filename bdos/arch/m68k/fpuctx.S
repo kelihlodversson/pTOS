@@ -82,7 +82,7 @@ C_SYM(m68k_fpu_init):
 
 #endif /* CONF_WITH_USER_ASPACE */
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_SAVED_RETURN
+#if CONF_WITH_USER_ASPACE && (CONF_WITH_SAVED_RETURN || CONF_WITH_USER_CALLBACKS)
         /* Unlike launcher preservation, snapshot all user registers even for
          * a NULL FSAVE image. No old kernel/peer FP registers may leak. */
         .globl C_SYM(m68k_fpu_save_complete)
@@ -93,6 +93,11 @@ C_SYM(m68k_fpu_save_complete):
         move.l 4(sp),a1
 #endif
         fsave (%a1)
+        move.l C_SYM(mcpu),d0
+        cmpi.l #60,d0
+        jeq .Lsaved_fpu_060
+        cmpi.l #40,d0
+        jne .Lsaved_fpu_coprocessor
         tst.l (%a1)
         jeq .Lsaved_fpu_idle
         cmpi.b #0x40,(%a1)
@@ -104,6 +109,37 @@ C_SYM(m68k_fpu_save_complete):
         jne .Lsaved_fpu_refuse
         tst.w 2(%a1)
         jne .Lsaved_fpu_refuse
+        jra .Lsaved_fpu_idle
+.Lsaved_fpu_060:
+        /* In a 68060 frame the type byte follows the exponent. */
+        tst.b 2(%a1)
+        jeq .Lsaved_fpu_idle
+        cmpi.b #0x60,2(%a1)
+        jeq .Lsaved_fpu_idle
+        jra .Lsaved_fpu_refuse
+.Lsaved_fpu_coprocessor:
+        /* The version alone distinguishes NULL on a 68881/68882.
+         * Their idle frames can also retain an exception. Admit the
+         * model's exact idle length only when the BIU reports none. */
+        tst.b (%a1)
+        jeq .Lsaved_fpu_idle
+        cmpi.b #0x1f,(%a1)
+        jne .Lsaved_fpu_refuse
+        move.l C_SYM(fputype),d0
+        cmpi.l #0x00040000,d0
+        jne .Lsaved_fpu_68882
+        cmpi.b #0x18,1(%a1)
+        jne .Lsaved_fpu_refuse
+        btst #3,0x18(%a1)
+        jne .Lsaved_fpu_idle
+        jra .Lsaved_fpu_refuse
+.Lsaved_fpu_68882:
+        cmpi.l #0x00060000,d0
+        jne .Lsaved_fpu_refuse
+        cmpi.b #0x38,1(%a1)
+        jne .Lsaved_fpu_refuse
+        btst #3,0x38(%a1)
+        jeq .Lsaved_fpu_refuse
 .Lsaved_fpu_idle:
         fmovem.x %fp0-%fp7,FPU_REGS(%a1)
         fmovem.l %fpcr/%fpsr/%fpiar,FPU_CTL(%a1)

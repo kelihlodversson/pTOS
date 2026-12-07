@@ -411,49 +411,11 @@ Their trusted input copies survive suspension and output is revalidated.
 Registration revocation cancels the call even if a callback immediately
 registers again; in-flight window records retire only after the call unwinds.
 
-Imports and SDK
-----------------
+Building native clients
+-----------------------
 
-    make pc-x86_64-aes_defconfig
-    make
-    make x32-aes x32-vdi
-
-obj/x32/libptos-aes.a supports static linking. libptos-aes.so.1 is a link-time
-stub for .ptos.imports consumers, not a filesystem DSO to install or execute.
-It exports 31 functions, including five rectangle helpers and three object/
-dialog/resource functions described in aes-objects-x32.txt, and aes_shell.
-The single ordered list in aes_client_exports.h is used by the stub, client
-image, packer and loader. The namespace is aes:, ABI major 1/minor 0.
-
-An application may link both libptos-aes.so.1 and libptos-vdi.so.1. The packer
-accepts these explicit dependencies once each and maps each known symbol to
-its namespace. Unknown libraries, duplicate dependencies, unknown functions,
-data symbols and legacy gemdos imports remain refused. Both namespaces use
-the existing PT_PTOS_IMPORTS format without changing its version. Pexec
-validates every import before binding; unavailable/unknown namespace, name,
-version, kind or malformed binding yields EPLFMT and releases the image.
-
-Example (supply the application's process-entry startup object):
-
-    $CC -mx32 -ffreestanding -fPIE -nostdlib -Wl,-pie,--no-dynamic-linker \
-        -Wl,-m,elf32_x86_64,--build-id=none,-e,_start \
-        -Wl,-z,max-page-size=0x1000,-z,noseparate-code \
-        -Iinclude app.c start.o -Lobj/x32 \
-        -l:libptos-aes.so.1 -l:libptos-vdi.so.1 -o app.elf
-    ./ptos-elf-pack --strip-shdr app.elf APP.TOS
-
-The optional kernel embeds the client image at a private read-only executable
-window at 0x0ffd0000 (maximum 64 KiB, before the separate VDI/ancestors windows).
-The linker rejects mutable global state. Its validated export header supplies
-all entry addresses; applications contain no address constants or runtime
-symbol lookup. Mapping happens before an irreversible PE_LOAD image transfer
-and the process address space owns/frees every mapped page. Neither namespace
-exports a raw LP64 kernel address.
-
-desk/gembind.c stays on its existing ARM/m68k trap ABI. The typed x32 library
-provides one reusable binding layer for future standalone EmuDesk and gemlib
-ports, coordinated with #123. It does not add another copy of desk's GEMBLK
-marshaling or pretend that the native API is the classic AESPB ABI.
+Link native AES clients against libaes.so with the standard pTOS ELF
+interpreter. The historic private ELF import ABI is retired.
 
 Legacy operation inventory
 ---------------------------

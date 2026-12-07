@@ -1,6 +1,9 @@
 /* Native CUIS syscall numbers. Arguments and results are scalars. */
 #ifndef CUIS_H
 #define CUIS_H
+#define CUIS_M68K_SELECTOR 0x43554953    /* "CUIS" in D0 */
+#define CUIS_ARM_SVC       23
+#ifndef __ASSEMBLER__
 #include "portab.h"
 
 /* Former wait/input selectors 20, 24, 32, and 43–45 are reserved. */
@@ -28,6 +31,7 @@
 #define CUIS_DISPLAY_LOCK 35UL
 #define CUIS_REGION_INFO 36UL
 #define CUIS_REGION_BACKGROUND 0x80000000UL
+#define CUIS_REGION_MENU_BAR   0x80000001UL /* Bind backing during a menu surface transaction. */
 /* REGION_INFO copies an indexed own-window or background clip rectangle. */
 typedef struct {
     LONG x, y, width, height;
@@ -68,9 +72,14 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_PEER_RAISE 78UL
 #define CUIS_ENDPOINT_BARRIER 95UL
 #define CUIS_STREAM_BATCH 96UL
-#define CUIS_WINDOW_SURFACE 98UL /* Own window or registered background, surface fd. */
+#define CUIS_WINDOW_SURFACE 98UL /* Own window, surface fd, and backing x/y offsets. */
 #define CUIS_SURFACE_DETACH 0xffffffffUL
 #define CUIS_ENDPOINT_FD 97UL /* Query or acquire the GEMDOS wait descriptor. */
+#define CUIS_POINTER_UPDATE 99UL /* Session, operation, optional form. */
+#define CUIS_POINTER_FORM 0UL
+#define CUIS_POINTER_HIDE 1UL
+#define CUIS_POINTER_SHOW 2UL
+#define CUIS_POINTER_SHOW_RESET 3UL
 #define CUIS_BARRIER_ACQUIRE 0UL
 #define CUIS_BARRIER_RELEASE 1UL
 /* STREAM_BATCH packs the operation into the upper 32 bits. The low 32 bits
@@ -172,6 +181,7 @@ typedef char CUIS_NOTICE_STATE_LAYOUT[sizeof(CUIS_NOTICE_STATE) == 16 ? 1 : -1];
 /* Optional fifth argument to WINDOW_CREATE. The kernel publishes a hidden
  * window only after copying out its public identifier to this record. */
 #define CUIS_WINDOW_ACTIVATE 1U
+#define CUIS_WINDOW_OVERLAY 2U /* Composited above windows; never receives focus or input. */
 typedef struct {
     UWORD outset_right, outset_bottom;
     UWORD content_left, content_top, content_right, content_bottom;
@@ -180,4 +190,5 @@ typedef struct {
 } __attribute__((aligned(4))) CUIS_WINDOW_FRAME;
 typedef char CUIS_WINDOW_FRAME_LAYOUT[sizeof(CUIS_WINDOW_FRAME) == 20 &&
     offsetof(CUIS_WINDOW_FRAME, identifier) == 18 ? 1 : -1];
+#endif /* !__ASSEMBLER__ */
 #endif

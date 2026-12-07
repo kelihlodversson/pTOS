@@ -9,6 +9,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+from itertools import product
 from pathlib import Path
 
 import kconfiglib
@@ -32,7 +33,7 @@ cc = shlex.split(os.environ.get('ARMCC', 'arm-unknown-ptos-elf-gcc'))
 objdump = shlex.split(os.environ.get('ARMOBJDUMP', 'arm-unknown-ptos-elf-objdump'))
 with tempfile.TemporaryDirectory(prefix='ptos-svc-alignment-') as temporary:
     work = Path(temporary)
-    for machine in ('virt-arm', 'raspi'):
+    for machine, callbacks in product(('virt-arm', 'raspi'), (0, 1)):
         source = (ROOT / 'bios' / 'machine' / machine / 'startup.S').read_text()
         start = source.index('C_SYM(arm_dispatch_svc):')
         end = source.index('    .globl C_SYM(arm_dispatch_prefetch_abort)', start)
@@ -40,8 +41,13 @@ with tempfile.TemporaryDirectory(prefix='ptos-svc-alignment-') as temporary:
         # on RPi just as the user-ASPACE configuration does. No copied router.
         (work / 'route.S').write_text(
             '#define C_SYM(n) n\n#define CONF_WITH_HIGHER_HALF 1\n'
+            '#define ASM_SOURCE 1\n'
+            f'#define CONF_WITH_USER_CALLBACKS {callbacks}\n'
+            f'#define CONF_WITH_CUIS {callbacks}\n'
+            '#include "cuis.h"\n#include "arch/arm/entry.h"\n'
             '.arm\n.text\n.global arm_dispatch_svc\n' + source[start:end])
-        subprocess.run(cc + ['-march=armv7-a', '-marm', '-c', str(work / 'route.S'),
+        subprocess.run(cc + ['-march=armv7-a', '-marm', '-I', str(ROOT / 'include'),
+                             '-c', str(work / 'route.S'),
                              '-o', str(work / 'route.o')], check=True)
         assembly = subprocess.check_output(objdump + ['-d', str(work / 'route.o')], text=True)
         delta, enabled, returned = 0, False, False
@@ -68,4 +74,4 @@ with tempfile.TemporaryDirectory(prefix='ptos-svc-alignment-') as temporary:
             if returned:
                 break
         assert returned and enabled and delta == 0, (machine, assembly)
-        print(machine + ': assembled SVC IRQ boundaries aligned, routing frame balanced')
+        print(f'{machine}: assembled SVC IRQ boundaries aligned with callbacks={callbacks}')

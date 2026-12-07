@@ -31,9 +31,9 @@ static void observer_release(void *context)
 }
 void panic(const char *fmt, ...)
 {
-    CHECK(phase && ((phase == 1 && strstr(fmt,"cleanup callback escaped")) ||
-                   (phase == 2 && strstr(fmt,"outside stopped scheduler root")) ||
-                   (phase == 3 && strstr(fmt,"abort after publication"))));
+    CHECK((phase == 1 && !strcmp(fmt,"startup reclaim: cleanup callback escaped")) ||
+          (phase == 2 && !strcmp(fmt,"startup reclaim outside stopped scheduler root")) ||
+          (phase == 3 && !strcmp(fmt,"startup abort after publication")));
     longjmp(fatal,1);
 }
 int main(void)

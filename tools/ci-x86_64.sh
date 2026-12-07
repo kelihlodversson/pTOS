@@ -19,6 +19,12 @@ make 2>&1 | tee -a build.log
 tools/check-build-warnings.sh build.log
 tools/check-kernel-apps.sh
 
+nm emutos.efi > obj/kernel.symbols
+if grep -Eq ' (GSX_ENTRY|vditrap|phys_work|vdi_service[^ ]*|vdi_v_[^ ]*|vdimouse_[^ ]*|normal_blit|bit_blt|FT_[[:alnum:]_]+)$' obj/kernel.symbols; then
+    echo 'The kernel links a retired VDI or FreeType symbol' >&2
+    exit 1
+fi
+
 make vdi-contract-test
 
 # The PE32+ EFI application, plus the map file with its symbols.
@@ -44,7 +50,7 @@ fi
 # image.  Only pc-x86_64 and pc-x86_64-eager boot this way (EFI/OVMF); a future non-EFI x86-64
 # config would need its own check instead of this one.
 case $config in
-    pc-x86_64|pc-x86_64-vdi|pc-x86_64-callbacks|pc-x86_64-eager)
+    pc-x86_64|pc-x86_64-callbacks|pc-x86_64-eager)
         tools/ci-x86_64-boot.sh
         ;;
 esac
@@ -54,16 +60,18 @@ case $config in
         make test-cdis-scene
         ;;
     pc-x86_64-desktop-tests*)
+        grep -qx 'CONF_WITH_CDIS_SURFACES=y' .config
         make -j2 x32-desktop-test
 
         # The shared desktop links against the loader and the libraries, and
         # the kernel has no AES of its own (the external libaes desktop).
         readelf -l emudesk.prg | grep '/GEMSYS/LIB/X32/LD.SO'
-        readelf -d emudesk.prg | grep '\[libc\.so\]'
-        readelf -d emudesk.prg | grep 'libaes.so'
-        nm emutos.efi > obj/desktop-kernel.symbols
-        grep -q ' T cuis_service$' obj/desktop-kernel.symbols
-        if grep -Eq ' [Tt] (ui_start|aes_service|aes_tree_validate)$' obj/desktop-kernel.symbols; then
+        readelf -d emudesk.prg | grep -E '\(NEEDED\).*\[libc\.so\]$'
+        readelf -d emudesk.prg | grep -E '\(NEEDED\).*\[libaes\.so\]$'
+        readelf -d emudesk.prg | grep -E '\(NEEDED\).*\[libvdi\.so\]$'
+        readelf -d obj/libaes/libaes.so | grep -E '\(NEEDED\).*\[libvdi\.so\]$'
+        grep -q ' T cuis_service$' obj/kernel.symbols
+        if grep -Eq ' [Tt] (ui_start|aes_service|aes_tree_validate)$' obj/kernel.symbols; then
             echo 'External libaes desktop must not link kernel AES services' >&2
             exit 1
         fi

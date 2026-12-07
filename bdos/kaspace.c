@@ -84,6 +84,9 @@ struct kaspace_lease {
     VADDR first, last; /* inclusive page addresses; no end-address overflow */
     UWORD access;
     BOOL revoked, sealed, held, stack;
+#if CONF_WITH_USER_CALLBACKS
+    VADDR stack_base, stack_size;
+#endif
     BOOL copying; /* temporary user-copy fence, never backing or clone authority */
 #if CONF_WITH_PREEMPTION
     BOOL irq_reserved, irq_linked;
@@ -650,6 +653,10 @@ LONG kaspace_stack_hold_acquire(KASPACE *space, VADDR address, VADDR bytes, KASP
     if (error) return error;
     if (!kaspace_lease_hold_private(lease)) { kaspace_lease_release(&lease); return EACCDN; }
     lease->stack = TRUE;
+#if CONF_WITH_USER_CALLBACKS
+    lease->stack_base = address;
+    lease->stack_size = bytes;
+#endif
     *result = lease;
     return E_OK;
 }
@@ -658,6 +665,16 @@ KASPACE *kaspace_stack_hold_space(const KASPACE_LEASE *hold)
 {
     return hold && hold->stack && hold->held && kaspace_lease_valid(hold) ? hold->space : NULL;
 }
+
+#if CONF_WITH_USER_CALLBACKS
+BOOL kaspace_stack_hold_bounds(const KASPACE_LEASE *hold, VADDR *bottom, VADDR *top)
+{
+    if (!kaspace_stack_hold_space(hold)) return FALSE;
+    *bottom = hold->stack_base;
+    *top = hold->stack_base + hold->stack_size;
+    return TRUE;
+}
+#endif
 
 #if CONF_WITH_PRIVATE_CLONE && CONF_WITH_SAVED_RETURN
 LONG kaspace_stack_hold_private_copy(KASPACE *space,VADDR address,VADDR bytes,KASPACE_LEASE **result)
@@ -669,6 +686,10 @@ LONG kaspace_stack_hold_private_copy(KASPACE *space,VADDR address,VADDR bytes,KA
     if (error) return error;
     if (!kaspace_lease_hold_private(lease)) { kaspace_lease_release(&lease);return EACCDN; }
     lease->stack=TRUE;
+#if CONF_WITH_USER_CALLBACKS
+    lease->stack_base = address;
+    lease->stack_size = bytes;
+#endif
     *result=lease;
     return E_OK;
 }

@@ -8,6 +8,16 @@
 #include "string.h"
 #include "biosext.h"
 extern PD *run;
+#if CONF_WITH_USER_CALLBACKS
+#include "../../user_callback.h"
+
+void arm_callback_irq_return(const ARM_USER_IRQ_FRAME *frame);
+void arm_callback_irq_return(const ARM_USER_IRQ_FRAME *frame)
+{
+    if ((frame->cpsr & 0x3f) == 0x10)
+        user_callback_return_work(frame->user_sp);
+}
+#endif
 #if CONF_WITH_EXIT_HANDOFF_TEST
 static ULONG irq_pattern_seen, irq_roundtrip_seen;
 static BOOL irq_pattern_bad, irq_pattern_reported;
@@ -123,6 +133,10 @@ void arm_restart_user_irq(ARM_USER_IRQ_FRAME *frame)
     ULONG tid;
     ARM_USER_IRQ_CAPTURE *c;
     ARM_IRQ_BINDING b;
+#if CONF_WITH_USER_CALLBACKS
+    /* A callback's temporary kernel stack belongs to its synchronous caller. */
+    if (user_callback_active()) return;
+#endif
     if ((frame->cpsr&0x1f)!=0x10) return;
     execution=ksched_interrupt_target(run,&space,&tid);
     if (!execution || execution->irq_restart.state!=IRQ_RESTART_ARMED) return;

@@ -30,6 +30,9 @@
         mt_graf_growbox;
         mt_graf_growbox_grect;
         mt_graf_handle;
+        mt_graf_surface_handle;
+        mt_graf_xor_begin;
+        mt_graf_xor_end;
         mt_graf_mbox;
         mt_graf_mkstate;
         mt_graf_mouse;
@@ -93,5 +96,7 @@
         mt_wind_set_ptr_int;
         mt_wind_set_str;
         mt_wind_update;
+        mt_wind_draw_begin;
+        mt_wind_draw_end;
     local: *;
 };

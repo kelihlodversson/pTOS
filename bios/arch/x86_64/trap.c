@@ -19,13 +19,11 @@
 #include "io.h"
 #include "pgtable.h"
 #include "trap.h"
-#include "vdi_service.h"
 #include "cuis.h"
 #include "cdis.h"
 #include "../../../bdos/cdis_service.h"
 #if CONF_WITH_CUIS
 #include "../../../aes/cuis.h"
-#include "../../ikbd.h"
 #endif
 #include "user_callback.h"
 #if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_CALLBACKS
@@ -54,9 +52,6 @@ static ULONG x86_64_flopfmt_buffer_size(LONG spt)
         return 12500UL; /* HD: TRACK_SIZE_HD in bios/floppy.c */
     return 0;
 }
-
-#include "../../../vdi/vdi_defs.h"
-#include "../../../vdi/vdi_gdos.h"
 
 
 /*
@@ -329,7 +324,7 @@ void x86_64_trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
     trap_dispatch(frame, from_ring3);
 #if CONF_WITH_USER_CALLBACKS
     if (from_ring3)
-        user_callback_return_work(x86_64_get_saved_user_rsp(), TRUE);
+        user_callback_return_work(x86_64_get_saved_user_rsp());
 #endif
 #if CONF_WITH_SIGNALS
     if (from_ring3
@@ -470,16 +465,6 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
      * XBIOS calls still trust theirs unless they check it themselves (#352).
      */
 
-    /* Trap class 2 (GEM) is not safe from ring 3 yet -- it dereferences
-     * AESPB/VDIPB pointers (rdi) directly without validation or
-     * translation, which would fault the kernel if rdi points at
-     * unmapped/kernel memory from user mode. Reject the entire class
-     * from ring 3 until the #352 copy/validation path exists. */
-    if (from_ring3 && trap_class == X86_64_TRAP_GEM) {
-        frame->rax = (UQUAD)-1L;
-        return;
-    }
-
     switch (trap_class) {
     case USER_CALLBACK_CLASS:
 #if CONF_WITH_USER_CALLBACKS
@@ -500,55 +485,7 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
     case CUIS_SERVICE_CLASS:
 #if CONF_WITH_CUIS
         frame->rax = (UQUAD)(QUAD)(from_ring3 ?
-            ((fn == CUIS_SURFACE_STATUS ||
-              fn == CUIS_SURFACE_BEGIN || fn == CUIS_SURFACE_END) ?
-                 cuis_surface_service(fn, frame->rdi, frame->rsi, frame->rdx) :
-             fn == CUIS_INPUT_INTERVAL ?
-                 cuis_input_interval(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
-             (fn == CUIS_NOTICE_PEEK || fn == CUIS_NOTICE_PUBLISH) ?
-                 cuis_notice_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8, frame->r9) :
-             fn == CUIS_WINDOW_INFO ? cuis_window_info(frame->rdi, frame->rsi) :
-             fn == CUIS_WINDOW_AT ? cuis_window_at(frame->rdi, frame->rsi) :
-             fn == CUIS_BACKGROUND ? cuis_background(frame->rdi, frame->rsi) :
-             fn == CUIS_DISPLAY_INFO ? cuis_display_info(frame->rdi) :
-             fn == CUIS_KEYMAP_LOOKUP ? keyboard_map_lookup(frame->rdi,frame->rsi) :
-             fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(frame->rdi, frame->rsi) :
-             fn == CUIS_ENDPOINT_BARRIER ?
-                 cuis_endpoint_barrier(frame->rdi,frame->rsi,frame->rdx) :
-             fn == CUIS_STREAM_BATCH ?
-                 cuis_stream_batch(frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) :
-             (fn == CUIS_PEER_QUERY || fn == CUIS_PEER_RAISE) ?
-                 cuis_peer_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
-             (fn == CUIS_ENTRY_PUBLISH || fn == CUIS_ENTRY_INFO) ?
-                 cuis_entry_service(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8) :
-             fn == CUIS_WINDOWS_RESET ? cuis_windows_reset(frame->rdi,frame->rsi) :
-             fn == CUIS_STREAM_RECEIPT ?
-                 cuis_stream_receipt(frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) :
-             fn == CUIS_KEYBOARD_LOCK ? cuis_keyboard_lock(frame->rdi, frame->rsi) :
-             fn == CUIS_DISPLAY_REDRAW ? cuis_display_redraw(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             fn == CUIS_MOUSE_LOCK ? cuis_mouse_lock(frame->rdi, frame->rsi, frame->rdx) :
-             fn == CUIS_DISPLAY_LOCK ? cuis_display_lock(frame->rdi, frame->rsi, frame->rdx) :
-             fn == CUIS_REGION_INFO ? cuis_region_info(frame->rdi, frame->rsi, frame->rdx) :
-             fn == CUIS_INPUT_STATE ? cuis_state_service(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ) ?
-                 cuis_stream_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             fn == CUIS_ENDPOINT_PUBLISH ? cuis_endpoint_publish(frame->rdi, frame->rsi) :
-             fn == CUIS_POINTER_STYLE ? cuis_pointer_style(frame->rdi, frame->rsi, frame->rdx) :
-             fn == CUIS_CONTROL_READ ? cuis_control_service(frame->rdi,
-                 frame->rsi, frame->rdx, frame->r10, frame->r8) :
-             fn == CUIS_SESSION_START ? cuis_endpoint_start(frame->rdi, frame->rsi) :
-             fn <= CUIS_SESSION_END ? cuis_service(fn, frame->rdi) :
-             cuis_window_service(fn, frame->rdi, frame->rsi, frame->rdx,
-                                 frame->r10, frame->r8)) : EINVFN);
-        if (from_ring3) fpoll_notify();
-#else
-        frame->rax = (UQUAD)(QUAD)EINVFN;
-#endif
-        break;
-    case VDI_SERVICE_CLASS:
-#if CONF_WITH_X32_VDI
-        frame->rax = (UQUAD)(QUAD)(from_ring3 ?
-            vdi_service(fn, frame->rdi, frame->rsi, frame->rdx, frame->r10) : EINVFN);
+            cuis_dispatch(fn,frame->rdi,frame->rsi,frame->rdx,frame->r10,frame->r8,frame->r9) : EINVFN);
 #else
         frame->rax = (UQUAD)(QUAD)EINVFN;
 #endif
@@ -765,39 +702,6 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
             else if (from_ring3)
                 frame->rax = (UQUAD)xbios_user_result((WORD)fn, (long)frame->rax);
         }
-        break;
-    case X86_64_TRAP_GEM:
-        /*
-         * Real trap#2, AES/VDI's shared entry: fn is the opcode
-         * (desk/gembind.c's gem() puts 0xC8 there, aes/gsx2.c's gsx2()
-         * puts 0x73, ...) and rdi is the pointer the caller built (an
-         * AESPB for AES's own opcodes, a VDIPB for everything else) --
-         * exactly the ARM/m68k convention, just without a separate
-         * assembly trap-entry stub: this dispatcher already is that
-         * entry point for every trap class.
-         *
-         * ARM's own aestrap (aes/arch/arm/gemdosif.S) treats 0xC8/0xC9 as
-         * AES's own two meta-opcodes and sends everything else straight
-         * to the previously-installed VDI trap-2 handler (savetrap2);
-         * there is no equivalent chaining needed here since this arch has
-         * no earlier VDI-only trap-2 handler to chain to in the first
-         * place -- GSX_ENTRY() below is simply the unconditional "not one
-         * of AES's two meta-opcodes" fallback, same as ARM's chain target
-         * ultimately resolves to.
-         */
-        if (fn == 0xC8 || fn == 0xC9)
-            /* AES isn't built: these two opcodes can't occur legitimately
-             * (nothing on this image ever issues them), but a stray call
-             * with the right opcode should still get a harmless answer
-             * rather than being misrouted into GSX_ENTRY() as if it were
-             * ordinary VDI opcode 0xC8/0xC9. */
-            frame->rax = (UQUAD)-1L;
-#if CONF_WITH_VDI_SCALABLE_FONTS
-        else if (fn == 0xFFFFFFFEUL)    /* vq_gdos(): the built-in GDOS */
-            frame->rax = vdi_gdos_id ? (UQUAD)vdi_gdos_id : (UQUAD)-2L;
-#endif
-        else
-            frame->rax = (UQUAD)GSX_ENTRY((int)fn, (VDIPB *)(uintptr_t)frame->rdi);
         break;
     default:
         frame->rax = (UQUAD)-1L;
