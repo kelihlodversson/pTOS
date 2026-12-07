@@ -1,6 +1,6 @@
 # External libaes compatibility and cutover
 
-This is the current **x32 `CONF_WITH_LIBAES`** source API inventory for #661.
+This is the native libaes source API inventory for #661 and the classic m68k entry added in #898.
 Native applications use GEMlib's pTOS `gem.h` backend and `libaes.so`, without
 CUIS setup or a userspace AES server. The native `mt_*` interface takes
 `AESGLOBAL *`. Initialize submodules before building; pTOS builds the static
@@ -13,7 +13,9 @@ documented resource/queue limits. `partial` identifies selectors or extensions
 that are still missing. `unavailable` means there is no library entry point:
 an application using it cannot currently link; this is **not** a runtime stub
 returning GEM failure. Every available/partial operation below has an `mt_*` export in libaes
-and a classic binding in GEMlib. libaes exports only `mt_*` functions. `helper` rows have no `mt_*` form.
+and a classic binding in GEMlib. The public source bindings use the `mt_*`
+exports. The `aes()` and `aes_prg()` parameter-block entries serve runtime
+dispatch. `helper` rows have no `mt_*` form.
 
 The check in `tools/check-libaes-compatibility.py` compares this inventory with
 the export map, public declarations and legacy AES opcode inventory. It also
