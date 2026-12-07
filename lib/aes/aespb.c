@@ -282,8 +282,9 @@ static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD ot
     BOOL ok = FALSE;
     BOOL write = opcode != OBJC_DRAW && opcode != OBJC_FIND && opcode != OBJC_OFFSET &&
         opcode != WIND_SET && opcode != MENU_POPUP;
-    BOOL draw = opcode != OBJC_OFFSET && opcode != OBJC_ADD && opcode != OBJC_DELETE &&
-        opcode != OBJC_ORDER && opcode != RSRC_OBFIX && opcode != MENU_ICHECK;
+    BOOL draw = opcode != OBJC_FIND && opcode != OBJC_OFFSET && opcode != OBJC_ADD &&
+        opcode != OBJC_DELETE && opcode != OBJC_ORDER && opcode != RSRC_OBFIX &&
+        opcode != MENU_ICHECK;
 
     for (count = 0; count <= 32767; count++) {
         if (!aligned_access(tree ? tree+count : NULL,sizeof(*tree),write)) return FALSE;

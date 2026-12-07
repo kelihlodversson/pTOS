@@ -19,7 +19,20 @@ _start:
 	move.w intout,%d0
 	ble fail
 
-	move.w %d0,intin
+	move.w #43,control		/* objc_find on a geometry-only string object */
+	move.w #4,control+2
+	move.w #1,control+6
+	clr.l intin
+	move.w #16,intin+4
+	move.w #16,intin+6
+	move.l #hit_tree,addrin
+	bsr aes_call
+	tst.l %d0
+	bne fail
+	tst.w intout
+	bne fail
+
+	move.w global+4,intin
 	move.l #name,addrin
 	move.w #35,control		/* menu_register */
 	move.w #1,control+2
@@ -71,6 +84,10 @@ failed:
 	.even
 control:
 	.word 10,0,1,0,0
+hit_tree:
+	.word -1,-1,-1,28,0x20,0	/* G_STRING, LASTOB */
+	.long 0
+	.word 0,0,32,32
 	.bss
 	.even
 block:
@@ -78,7 +95,7 @@ block:
 global:
 	.space 30
 intin:
-	.space 2
+	.space 8
 intout:
 	.space 2
 addrin:
