@@ -62,7 +62,7 @@ obj/libvdi/SCENEF.TOS: SCENE_CRT = $(PTLIBC_FAST_CRT)
 obj/libvdi/SCENEF.TOS: SCENE_LIBS = obj/libvdi/libvdif.so $(PTLIBC_FAST_SHARED) -Wl,-rpath-link,$(PTLIBC_CMPT_DIR)/mfastcall
 obj/libvdi/SCENEF.TOS: tests/cdis/native_scene.c obj/libvdi/libvdif.so $(PTLIBC_FAST_CRT) $(PTLIBC_FAST_SHARED)
 endif
-$(LIBVDI_NATIVE_SCENES): $(LIBVDI_HEADERS) tests/include/mmapcall.h tests/pclone/trap.h include/pclone.h include/vdi_linea.h lib/vdi/build.mk
+$(LIBVDI_NATIVE_SCENES): $(LIBVDI_HEADERS) tests/include/mmapcall.h tests/pclone/trap.h include/pclone.h include/vdi_linea.h tests/cdis/console_lease.h lib/vdi/build.mk
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(SCENE_ABI) \
 	  $(if $(CONF_WITH_USER_CALLBACKS),-DTEST_WITH_TYPED_CALLBACKS) -nostdlib -no-pie $(LDSO_APP_BASE) \
 	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y),-rpath-link,obj/libvdi \
@@ -70,7 +70,7 @@ $(LIBVDI_NATIVE_SCENES): $(LIBVDI_HEADERS) tests/include/mmapcall.h tests/pclone
 endif
 
 ifeq ($(CONF_WITH_LIBAES)$(CONF_WITH_CDIS_SURFACES),yy)
-obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cdis/scene_paint.c tests/cdis/aes_redraw.c obj/libvdi/libvdi.so obj/libaes/libaes.so include/libvdi_surface.h tests/cuis/native_probe.h tests/include/mmapcall.h include/cuis.h include/cdisbind.h include/threadcalls.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cdis/scene_paint.c tests/cdis/aes_redraw.c obj/libvdi/libvdi.so obj/libaes/libaes.so include/libvdi_surface.h tests/cuis/native_probe.h tests/include/mmapcall.h tests/cdis/console_lease.h include/cuis.h include/cdisbind.h include/threadcalls.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -Iaes -Iaes/shared -Ilib/gemlib -Ilib/vdi/include -o $@ $(PTLIBC_CRT) $(filter %.c,$^) -Lobj/libvdi -lvdi -Lobj/libaes -laes obj/ldso/ld.so $(PTLIBC_LINK)

@@ -97,6 +97,14 @@ def boot(arch, fastcall, typed_vectors, work):
                                                        {"type": "btn", "data": {"button": "wheel-up", "down": False}}])
             command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": False}}])
             command(qemu, "send-key", keys=[{"type": "qcode", "data": "a"}])
+            for role, colour in (("normal", "ff0000"), ("fault", "00ff00")):
+                wait(qemu, serial, lambda log:
+                     pixels(qemu, screenshot, (0, 0), (x, y)) == (colour, colour))
+                command(qemu, "send-key", keys=[{"type": "qcode", "data": "v"}])
+                wait(qemu, serial, lambda log: f"CDIS native console-{role} restored" in log
+                     and pixels(qemu, screenshot, (x, y)) == ("2080e0",))
+                command(qemu, "input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 6}}])
+            print("CDIS fullscreen console takeover and restore after exit and fault: PASS")
             wait(qemu, serial, lambda log: "CDIS native scene, routed input and mapping lifetime: PASS" in log
                  and pixels(qemu, screenshot, (x, y)) != ("2080e0",))
             log = serial.read_text(errors="replace")

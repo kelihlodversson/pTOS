@@ -1,8 +1,7 @@
 /* Native x32 visual regression. The QMP observer checks actual scanout. */
 #include "../cuis/native_probe.h"
 #include "cdisbind.h"
-#include "pexecve.h"
-#include "cuis_process_receipt.h"
+#include "console_lease.h"
 #include "../include/mmapcall.h"
 #include <stdio.h>
 
@@ -31,25 +30,6 @@ static volatile uint32_t *surface(ULONG window, short x, short y,
         probe_call6(CUIS_WINDOW_SURFACE, window, fd, 0, 0, 0, 0) < 0 ||
         probe_gemdos(0x3e, fd, 0, 0, 0) < 0) return NULL;
     return (volatile uint32_t *)(uintptr_t)address;
-}
-
-static int launch_console(LONG session, const char *action)
-{
-    const char *args[] = { "C:\\EMUDESK.PRG", action, 0 };
-    PEXECVE_LAUNCH launch = {0};
-    LONG fd, pid, status;
-    fd = probe_call6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_RESERVE_FD,
-                     CUIS_RECEIPT_CONSOLE, 0, 0, 0);
-    if (fd < 0) return 0;
-    launch.path = (uintptr_t)args[0];
-    launch.argv = (uintptr_t)args;
-    launch.envp = (uintptr_t)(args + 2);
-    launch.process_fd = fd;
-    pid = probe_gemdos(GEMDOS_PEXECVE, PEXECVE_START_ATTRS, (uintptr_t)&launch, sizeof(launch), 0);
-    probe_call6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_FINISH_LAUNCH, fd, 0, 0, 0);
-    if (pid <= 0) return 0;
-    status = probe_gemdos(0x13a, pid, 0, 0, 0); /* Pwaitpid */
-    return status >= 0 && ((status & 0xffff) != 0) == (*action == 'f');
 }
 
 static int wait_for_scanout(const char *marker)
@@ -148,12 +128,7 @@ int main(int argc, char **argv)
     if (argc == 2) {
         if (argv[1][0] == 'w')
             return report_aes_failure("Child GEM window",test_independent_aes(1));
-        const char *fill = argv[1][0] == 'f' ? "\033f\033c\002\033E" : "\033f\033c\001\033E";
-        probe_gemdos(9, (uintptr_t)fill, 0, 0, 0);
-        /* Hold the lease until QMP observes the actual fullscreen frame. */
-        while ((probe_gemdos(7, 0, 0, 0, 0) & 0xff) != 'v') ; /* Crawcin */
-        if (argv[1][0] == 'f') __builtin_trap();
-        return 0;
+        return scene_console_child(argv[1][0] == 'f');
     }
     if (probe_gemdos(GEMDOS_PEXECVE, 0, (uintptr_t)args[0], (uintptr_t)args, (uintptr_t)(args + 1))) goto fail;
     if (report_aes_failure("AES redraw",test_aes_redraw())) goto fail;
@@ -191,9 +166,9 @@ int main(int argc, char **argv)
     if (!wait_for_scanout("CDIS mapped scene ready\r\n")) goto fail;
     if (probe_display_lock(session, 0, 0) < 0) goto fail;
     if (!wait_for_scanout("CDIS overlays retired\r\n")) goto fail;
-    if (!launch_console(session, "normal")) goto fail;
+    if (!scene_launch_console(session,"C:\\EMUDESK.PRG","normal",0)) goto fail;
     if (!wait_for_scanout("CDIS normal console restored\r\n")) goto fail;
-    if (!launch_console(session, "fault")) goto fail;
+    if (!scene_launch_console(session,"C:\\EMUDESK.PRG","fault",1)) goto fail;
     probe_gemdos(9,(uintptr_t)"CDIS direct write imminent\r\n",0,0,0);
     pixels[5 * (FRONT_STRIDE / 4) + 5] = 0x00e01090;
     /* A pure pixel write must eventually be visible while the app computes. */

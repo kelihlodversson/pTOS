@@ -11,6 +11,7 @@
 #include "pclone.h"
 #include "threadcalls.h"
 #include "user_callback.h"
+#include "console_lease.h"
 #include "../include/mmapcall.h"
 #include "../pclone/trap.h"
 #ifdef __m68k__
@@ -211,14 +212,14 @@ int main(int argc, char **argv)
     short x, y, handle;
     int step;
     char *module_test[] = {"C:\\MODTEST.TOS", NULL};
+    int fault;
 
+    if (argc == 2 && !strncmp(argv[1],"console-",8))
+        return scene_console_child(!strcmp(argv[1],"console-fault"));
 #ifdef TEST_WITH_TYPED_CALLBACKS
     if (argc == 2 && !strcmp(argv[1],"callback-watchdog"))
         return callback_watchdog_child();
     REQUIRE(check_callback_watchdog() == 0);
-#else
-    (void)argc;
-    (void)argv;
 #endif
     REQUIRE(Pexecve(0,module_test[0],module_test,module_test + 1) == 0);
     REQUIRE(cdis_call(CDIS_DISPLAY_INFO,&display,sizeof(display),0) == 0);
@@ -315,6 +316,22 @@ int main(int argc, char **argv)
     REQUIRE(exchange_vector(handle,134,0));
     puts("CDIS native typed timer and pointer vectors: PASS");
 #endif
+    c[0] = 124; c[3] = 0;
+    for (fault = 0; fault <= 1; fault++) {
+        const char *role = fault ? "console-fault" : "console-normal";
+        short before;
+
+        REQUIRE(scene_launch_console(session,"C:\\EMUCON.TOS",role,fault));
+        REQUIRE(vdi_call(&pb) == 0);
+        before = coords[0];
+        printf("CDIS native %s restored\n",role);
+        fflush(stdout);
+        for (step = 0; step < 300 && coords[0] == before; step++) {
+            REQUIRE(Fpoll(NULL,0,20) == 0);
+            REQUIRE(vdi_call(&pb) == 0);
+        }
+        REQUIRE(coords[0] != before);
+    }
     REQUIRE(cuis_native_call(CUIS_WINDOW_DESTROY,window,0,0,0,0,0) == 0);
     REQUIRE(vdi_context_end(context,scope) == 0);
     c[0] = 2; c[6] = handle;

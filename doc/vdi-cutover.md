@@ -256,8 +256,10 @@ and checks discovery, dependency binding, invalid assignments, removal
 while a workstation is live, teardown and subsequent reload.
 It checks native VDI drawing on a window surface, routes pointer and keyboard
 input to that window, observes a direct mapped write on the QEMU scanout,
-and checks console restoration after closing the mapped window. It also checks
-cursor form, nested hide/show and the reset operation on the presented pixels.
+and checks console restoration after closing the mapped window. It verifies
+fullscreen VT52 takeover and restoration of the mapped window after both
+normal exit and an unhandled fault, without repainting the window. It also
+checks cursor form, nested hide/show and reset on the presented pixels.
 The probe uses VDI on ARM and the same Line-A adapter that OrthoTOS uses on
 m68k. It checks that a second managed thread can open its own render scope
 but cannot close the first thread’s scope.
