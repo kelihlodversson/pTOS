@@ -407,10 +407,10 @@ static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon
     if (!layout_add(&offset, cicons->ciconblks * sizeof(CICONBLK))) return FALSE;
     layout->cicons = align_long(offset);
     if (!layout_add(&offset, cicons->cicons * sizeof(CICON))) return FALSE;
-    layout->raw = align_long(offset);
-    if (!layout_add(&offset, disk->size)) return FALSE;
     layout->cicon_data = align_long(offset);
     if (!layout_add(&offset, cicons->data_size)) return FALSE;
+    layout->raw = align_long(offset);
+    if (!layout_add(&offset, disk->size)) return FALSE;
     layout->total = offset;
     return layout->total <= 0xffffL;
 }
