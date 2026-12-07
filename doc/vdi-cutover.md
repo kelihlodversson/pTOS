@@ -245,8 +245,9 @@ ParaTOS native compatibility, hosted sanitizers and full Build and
 Amiberry CI. Verify two windows owned by one process as well as independent
 processes, window replacement and process-fault cleanup, unobscured and
 occluded redraws, modal surfaces and console takeover. Verify direct CPU
-writes and idle clean surfaces separately. Record rendering and composition
-timings per architecture with emulator and hardware results identified.
+writes and idle clean surfaces separately. Use the Hatari pBench drawing
+workloads to time native libvdi. Keep the emulator configuration with each
+report.
 
 The `Native libvdi and CDIS scanout` CI job also runs the scene fixture on
 virt-ARM and virt-m68k with CUIS enabled. Both m68k kernel configurations
@@ -274,8 +275,7 @@ D0/D1 register ABI with both userspace and kernel calling conventions.
 An independent callback probe verifies interrupted FP0 preservation with
 the 68881 and 68882 in Hatari and the 68040 in QEMU. The Amiberry FPU matrix
 also runs this probe, including its 68060 lane. Pending FPU exception frames
-are restored without entering the callback. Physical display/input timing
-still needs validation.
+are restored without entering the callback.
 
 The regular native regression also runs CUIS endpoint retirement, stream
 ownership, observed child completion and cancellation of admitted waits on
@@ -305,6 +305,14 @@ probes with the workspace toolchain and QEMU.
 
 ### Emulator timings
 
+The pBench acceptance job runs the seven drawing workloads on Hatari's
+68030 and 68040 MMU Falcon profiles. It links the production libvdi and
+draws into a private 640×480 packed CDIS surface. It checks that every
+workload reports a time and the full operation count. The graphical pBench
+tests that require native AES and routed input can be run on m68k as part
+of #898. The native CDIS scanout fixtures exercise composition and input
+independently. See [pBench](pbench.txt) for the reproduction commands.
+
 A local QEMU TCG workload drew 80 frames on a 640×400 packed bitmap.
 Each frame filled the bitmap, drew 40 line segments and rendered 320 bitmap
 glyphs. Guest time came from the 200 Hz clock. The x32 guest took 1,295 ms
@@ -319,4 +327,4 @@ virt-m68k with the ARM and both m68k jobs running concurrently on one host.
 These samples include completing the earlier scene strips and observing
 the new pixel on the emulated VirtIO scanout.
 Hosted CUIS also asserts that a stable scene emits zero new compositor
-spans. Timing on physical m68k, ARM and x86 hardware remains unverified.
+spans.

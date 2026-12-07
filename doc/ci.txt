@@ -8,6 +8,8 @@ the Falcon and TT ROMs, and Amiberry covers the 030 and 040/060 Amiga ROMs.
 The x32 jobs exercise UEFI boot and the userspace desktop. In the FAT
 interoperability job only, FreeMiNT boots with an older ST ROM built from
 pinned source. The pTOS peer uses the MMU kernel built from the change.
+On pull requests and manual runs, Hatari's 68030 and 68040 Falcon profiles
+run pBench's native libvdi drawing workloads and publish their timings.
 
 The job counts, retired target names and timings below document past audits.
 

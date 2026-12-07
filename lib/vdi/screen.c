@@ -184,7 +184,7 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
 {
     struct screen *w, *p = parent;
     VDI_DISPLAY_METRICS display;
-    int i;
+    int i, result;
     if (!pb->intout || !pb->ptsout || !pb->intin || pb->control[3] < 11)
         return 0;
     w = allocate(sizeof(*w) + sizeof(*w->palette));
@@ -199,9 +199,17 @@ void *vdi_screen_open(void *parent, VDIPB *pb, VDI_SURFACE *surface,
         clip = p->limit;
         context = p->context;
     } else {
-        if (p || pb->control[5] || vdi_display_metrics(&display)) goto fail;
-        w->width = display.width;
-        w->height = display.height;
+        if (p || pb->control[5]) goto fail;
+        result = vdi_display_metrics(&display);
+        if (result == EUNDEV && surface && !surface->x && !surface->y) {
+            w->width = surface->width;
+            w->height = surface->height;
+        } else if (result) {
+            goto fail;
+        } else {
+            w->width = display.width;
+            w->height = display.height;
+        }
     }
     w->palette = (void *)(w + 1);
     vdi_palette_init(w->palette);

@@ -42,6 +42,12 @@
 #include <mint/osbind.h>
 #include "gem.h"
 
+#ifdef PBENCH_NATIVE_VDI
+static const int native_vdi = 1;
+#else
+static const int native_vdi = 0;
+#endif
+
 /* the test region, in the coordinates GEM Bench's tests draw in */
 static GRECT area = { 8, 23, 624, 159 };
 
@@ -581,8 +587,13 @@ static void aux_puts(const char *s)
 
 static void emit(const char *line)
 {
-    aux_puts(line);
-    aux_puts("\r\n");
+    if (native_vdi) {
+        con(line);
+        con("\r\n");
+    } else {
+        aux_puts(line);
+        aux_puts("\r\n");
+    }
     if (nreport < NTESTS + 3)
     {
         size_t n = strlen(line);
@@ -745,12 +756,22 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    if (appl_init() < 0)
-    {
-        con("pBench needs the AES\r\n");
-        return 1;
+    if (native_vdi) {
+        static const char drawing[] = "tfsgbrj";
+
+        if (!sel) sel = drawing;
+        if (!*sel || strspn(sel, drawing) != strlen(sel)) {
+            con("pBench native VDI tests: tfsgbrj\r\n");
+            return 1;
+        }
+        handle = 0;
+    } else {
+        if (appl_init() < 0) {
+            con("pBench needs the AES\r\n");
+            return 1;
+        }
+        handle = graf_handle(&gl_wchar, &gl_hchar, &ww, &hh);
     }
-    handle = graf_handle(&gl_wchar, &gl_hchar, &ww, &hh);
     vh = v_opnvwk(handle, ext);
     scr_w = ext[0] + 1;
     scr_h = ext[1] + 1;
@@ -763,23 +784,29 @@ int main(int argc, char **argv)
         vq_extnd(vh, 1, vext);
         planes = vext[4];
     }
-    blitmode = Blitmode(-1);
-    if (noblit && (blitmode & 2))
-        set_blitter(0);
-    blitter = (Blitmode(-1) & 3) == 3;
-    reference = find_reference();
+    blitmode = 0;
+    if (!native_vdi) {
+        blitmode = Blitmode(-1);
+        if (noblit && (blitmode & 2))
+            set_blitter(0);
+        blitter = (Blitmode(-1) & 3) == 3;
+        reference = find_reference();
 
-    build_dialog();
-    graf_mouse(M_OFF, 0);
-    form_dial(FMD_START, 0, 0, 0, 0, 0, 0, scr_w, scr_h);
-    v_hide_c(vh);
+        build_dialog();
+        graf_mouse(M_OFF, 0);
+        form_dial(FMD_START, 0, 0, 0, 0, 0, 0, scr_w, scr_h);
+        v_hide_c(vh);
+    }
     {
         char hdr[96];
 
-        sprintf(hdr, "Screen %dx%d, %d planes", scr_w, scr_h, planes);
+        sprintf(hdr, "%s %dx%d, %d planes",
+                native_vdi ? "CDIS surface" : "Screen", scr_w, scr_h, planes);
         emit(hdr);
-        sprintf(hdr, "Speed relative to %.60s", reference->name);
-        emit(hdr);
+        if (reference) {
+            sprintf(hdr, "Speed relative to %.60s", reference->name);
+            emit(hdr);
+        }
     }
     for (i = 0; i < NTESTS; i++)
         if (selected(&tests[i], sel))
@@ -787,16 +814,23 @@ int main(int argc, char **argv)
             /* the dialog and window tests need the mouse hidden by VDI only */
             run_test(i);
         }
-    show_report();
-    v_show_c(vh, 0);
+    if (!native_vdi) {
+        show_report();
+        v_show_c(vh, 0);
+    }
+    if (native_vdi) v_clsvwk(vh);
     save_report();
-    if (noblit && (blitmode & 2))
-        set_blitter((int)(blitmode & 1));
-    if (!quit)
-        evnt_keybd();
-    form_dial(FMD_FINISH, 0, 0, 0, 0, 0, 0, scr_w, scr_h);
-    graf_mouse(M_ON, 0);
-    v_clsvwk(vh);
-    appl_exit();
+    if (!native_vdi) {
+        if (noblit && (blitmode & 2))
+            set_blitter((int)(blitmode & 1));
+        if (!quit)
+            evnt_keybd();
+        form_dial(FMD_FINISH, 0, 0, 0, 0, 0, 0, scr_w, scr_h);
+        graf_mouse(M_ON, 0);
+    }
+    if (!native_vdi) {
+        v_clsvwk(vh);
+        appl_exit();
+    }
     return 0;
 }

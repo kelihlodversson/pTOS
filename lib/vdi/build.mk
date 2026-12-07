@@ -47,6 +47,15 @@ $(LIBVDI_TEST): $(LIBVDI_TEST_SOURCES) tests/include/vdi_session.h tests/include
 	  -o $@ $(PTLIBC_CRT) $(filter %.c,$^) -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
 obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI
 
+ifeq ($(ARCH_M68K)$(CONF_WITH_CDIS_SURFACES),yy)
+obj/libvdi/PBENCH.TOS: tools/pBench/pbench.c tools/pBench/gem.c tools/pBench/native.c \
+                      tools/pBench/gem.h tools/pBench/native.h tools/pBench/refs.h \
+                      obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -DPBENCH_NATIVE_VDI -nostdlib -no-pie $(LDSO_APP_BASE) \
+	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y),-rpath-link,obj/libvdi \
+	  -o $@ $(PTLIBC_CRT) $(filter %.c,$^) obj/libvdi/libvdi.so obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
+endif
+
 ifeq ($(CONF_WITH_CUIS)$(CONF_WITH_CDIS_SURFACES),yy)
 LIBVDI_NATIVE_SCENES = obj/libvdi/SCENEN.TOS
 obj/libvdi/SCENEN.TOS: SCENE_CRT = $(PTLIBC_CRT)

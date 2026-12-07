@@ -9,6 +9,9 @@
 
 #include <string.h>
 #include "gem.h"
+#ifdef PBENCH_NATIVE_VDI
+#include "native.h"
+#endif
 
 /* the AES/VDI parameter blocks */
 typedef struct {
@@ -38,7 +41,9 @@ static WORD intin[MAX_STR + 16];
 static WORD ptsin[16];
 static WORD intout[64];
 static WORD ptsout[16];
+#ifndef PBENCH_NATIVE_VDI
 static VDIPB vdipb = { contrl, intin, ptsin, intout, ptsout };
+#endif
 
 static WORD control[5];
 static WORD global[15];
@@ -87,7 +92,11 @@ static void vdi(WORD opcode, WORD nptsin, WORD nintin, WORD sub, WORD handle)
     contrl[4] = 0;
     contrl[5] = sub;
     contrl[6] = handle;
+#ifdef PBENCH_NATIVE_VDI
+    pbench_native_vdi(contrl, intin, ptsin, intout, ptsout);
+#else
     gem_call(VDI_OPCODE, &vdipb);
+#endif
 }
 
 /* issue an AES call, returning intout[0] */

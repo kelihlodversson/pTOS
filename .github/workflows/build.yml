@@ -773,6 +773,42 @@ jobs:
             obj/auto.conf
           retention-days: 14
 
+  hatari-pbench:
+    name: Native libvdi pBench on Hatari ${{ matrix.cpu }}
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {cpu: '68030', config: falcon-aspace}
+          - {cpu: '68040', config: falcon-aspace040}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: m68k
+      - uses: ./.github/actions/setup-hatari
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: dosfstools mtools
+      - name: Time the pBench drawing workloads through libvdi
+        run: |
+          make '${{ matrix.config }}_defconfig'
+          CONFIG_= python3 -m setconfig CONF_WITH_CDIS_SURFACES=y
+          grep -qx CONF_WITH_CDIS_SURFACES=y .config
+          make -j2 ptos512k.img obj/ldso/runtime/GEMSYS obj/libvdi/PBENCH.TOS
+          python3 tools/pBench/run-native-hatari.py --cpu '${{ matrix.cpu }}' --output logs/pbench-native.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hatari-pbench-${{ matrix.cpu }}
+          path: logs/pbench-native.*
+          retention-days: 14
+
   hatari-preemption:
     name: Native 68040 timer preemption on Hatari
     runs-on: ubuntu-26.04

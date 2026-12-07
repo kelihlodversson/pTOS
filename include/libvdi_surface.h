@@ -24,7 +24,8 @@ void vdi_surface_copy_overlap(VDI_SURFACE *dst, const VDI_SURFACE *src, int16_t 
  * As with v_opnwk, control[6] receives zero on failure. Subsequent vdi()
  * calls use this target and an optional immutable inclusive screen clip.
  * The workstation and its virtual children retain their own mapping
- * references until closed. Their reported size is the logical display. */
+ * references until closed. Their reported size is the logical display.
+ * Without a packed display, a surface at (0,0) supplies the size. */
 void vdi_open_surface(VDIPB *pb, VDI_SURFACE *surface, const int16_t clip[4]);
 
 /* A redraw owner creates a context and opens a screen workstation on it.
