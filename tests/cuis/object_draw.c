@@ -77,6 +77,7 @@ static WORD corner_x, corner_y, corner_width;
 static int corner_vertical, corner_horizontal, patterned_segments, bad_line_type;
 static int releases, mouse_nesting, mouse_releases;
 static BOOL input_error, mouse_error, foreign_display, popup_mode, bar_mode;
+static BOOL check_dropdown_redraw, dropdown_redraw_ok;
 static WORD bar_height, bar_events, bar_message[8];
 static BOOL bar_stream, bar_line_error, bar_close_error, bar_write_block;
 static int bar_writes;
@@ -352,6 +353,18 @@ short mt_evnt_multi(short events, short clicks, short mask, short state,
     }
     if (!mouse_nesting || events != (MU_BUTTON|MU_M1) || clicks != 1 || mask != 255 || (!bar_mode && state != (popup_mode ? 1 : 0))) {
         bad_gesture++; return 0;
+    }
+    if (check_dropdown_redraw && bar_mode && gesture_at == 1) {
+        AES_MENU_STATE *menu = &aes_app_context(global)->menu;
+        int scopes = scopes_opened, draws = texts;
+        WORD item = (WORD)0x8009;
+        dropdown_redraw_ok = display_context.depth &&
+            display_context.scope[display_context.depth-1] != menu->surface &&
+            mt_menu_ienable(menu->tree,item,DISABLE,global) &&
+            (menu->tree[9].ob_state & OS_DISABLED) && texts > draws &&
+            mt_menu_ienable(menu->tree,item,ENABLE,global) &&
+            !(menu->tree[9].ob_state & OS_DISABLED) && scopes_opened == scopes;
+        check_dropdown_redraw = FALSE;
     }
     ready = MU_BUTTON;
     if (popup_mode) sb = 1;
@@ -1736,6 +1749,14 @@ int main(void)
         }
     }
     VERIFY(gem_menubar_install(0,2) == 1);
+    {
+        OBJECT *tree = aes_app_context(&aes_global)->menu.tree;
+        int scopes = scopes_opened;
+        WORD item = (WORD)0x8009;
+        VERIFY(mt_menu_ienable(tree,item,DISABLE,&aes_global) && (tree[9].ob_state & OS_DISABLED));
+        VERIFY(mt_menu_ienable(tree,item,ENABLE,&aes_global) && !(tree[9].ob_state & OS_DISABLED));
+        VERIFY(scopes_opened == scopes);
+    }
     VERIFY(cuis_call6(CUIS_DISPLAY_LOCK,7,1,1,0,0,0) == E_OK);
     bar_finish_error = TRUE;
     VERIFY(menu_bar(NULL,MENU_REMOVE) == 0 && !bar_trial && nesting == 1 && aes_menu_registered(&aes_global));
@@ -1745,10 +1766,12 @@ int main(void)
     before = scopes_opened;
     VERIFY(aes_menu_dispatch(&aes_global) < 0 && scopes_opened == before);
     VERIFY(menu_bar(NULL,MENU_REMOVE) == 1 && !aes_menu_registered(&aes_global));
+    check_dropdown_redraw = TRUE;
     before = gem_menubar_checks(0);
     bar_mode = FALSE; gesture_count = gesture_at = 0;
     if (before) __builtin_printf("menu bar failure: %x\n",before);
     VERIFY(before == 0);
+    VERIFY(dropdown_redraw_ok);
     VERIFY(!nesting && !mouse_nesting && !bar_height);
     {
         int mode;

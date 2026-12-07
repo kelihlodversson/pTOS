@@ -7,10 +7,12 @@
 #include "../../aes/shared/gemmenubar.h"
 typedef struct {
     OBJECT *tree;
+    OBJECT *tracking_source;
     MENU_BAR_ENTRY *entries;
     VDI_SURFACE *surface;
-    WORD count, pairs, height;
+    WORD count, pairs, height, dropdown;
     LAYOUT_METRICS metrics;
+    GRECT dropdown_clip;
     BOOL busy, pending;
     LONG recipient;
     WORD message[8];

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the AES ELF mutable-state guard using actual ELF sections."""
+"""Exercise the AES ELF state and dependency guards using actual ELF files."""
 import importlib.util
 import os
 from pathlib import Path
@@ -33,4 +33,17 @@ with tempfile.TemporaryDirectory(prefix="libaes-state-") as temp:
             assert reject, name
         else:
             assert not reject, name
+
+    soname_only = work / "soname-only.so"
+    subprocess.run(shlex.split(os.environ.get("HOSTCC", "cc")) + [
+        "-fno-sanitize=all", "-fPIC", "-shared", "-nostdlib", "-Wl,-soname,libaes.so",
+        str(work / "readonly.c"), "-o", str(soname_only),
+    ], check=True)
+    try:
+        aes_elf.require_dependencies(soname_only, {"libaes.so"})
+    except AssertionError as error:
+        assert "missing DT_NEEDED libraries" in str(error)
+    else:
+        raise AssertionError("the SONAME-only fixture passed the dependency check")
 print("AES helper state: read-only relocation tables accepted; data/BSS/TLS rejected: PASS")
+print("AES ELF dependency check rejects a matching SONAME without DT_NEEDED: PASS")

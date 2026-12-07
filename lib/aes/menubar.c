@@ -7,6 +7,7 @@
 #include "app_context.h"
 #include "transport.h"
 #include "layout.h"
+#include "menu_bindings.h"
 #include "resource_context.h"
 #include "menubar.h"
 #include "gemmenubar.h"
@@ -63,20 +64,71 @@ static BOOL dropdown_bounds(WORD object, GRECT *rect, AESGLOBAL *global)
     rect->g_x = x; rect->g_y = y; rect->g_w = right-x; rect->g_h = bottom-y;
     return TRUE;
 }
+static WORD paint_state(AESGLOBAL *global, WORD item, UWORD state, const GRECT *clip)
+{
+    AES_MENU_STATE *menu = &aes_app_context(global)->menu;
+    GRECT strip = {0,0,menu->metrics.width,menu->height};
+    LONG token = 0;
+    WORD ok;
+    if (!clip) {
+        token = aes_paint_begin(global,menu->surface,0,0);
+        if (token <= 0) return 0;
+        clip = &strip;
+    }
+    ok = mt_objc_change(menu->tree,item,0,clip->g_x,clip->g_y,clip->g_w,clip->g_h,state,1,global);
+    return (!token || aes_paint_end(global,token)) && ok;
+}
+
+static BOOL is_strip_object(const AES_MENU_STATE *menu, WORD item)
+{
+    WORD i;
+    if (item <= 2) return TRUE;
+    for (i = 0; i < menu->pairs; i++)
+        if (menu->entries[i].title == item) return TRUE;
+    return FALSE;
+}
+
+static BOOL is_active_dropdown_object(const AES_MENU_STATE *menu, WORD item)
+{
+    WORD child, i;
+    if (!menu->dropdown) return FALSE;
+    if (menu->dropdown == item) return TRUE;
+    child = menu->tree[menu->dropdown].ob_head;
+    for (i = 0; i < menu->count && child >= 0 && child < menu->count && child != menu->dropdown; i++) {
+        if (child == item) return TRUE;
+        child = menu->tree[child].ob_next;
+    }
+    return FALSE;
+}
+
+WORD aes_menu_apply(OBJECT *tree, WORD item, UWORD state, WORD draw, AESGLOBAL *global)
+{
+    AES_MENU_STATE *menu = &aes_app_context(global)->menu;
+    LONG session;
+    WORD ok;
+    if (!draw || (tree != menu->tree && tree != menu->tracking_source))
+        return mt_objc_change(tree,item,0,0,0,32767,32767,state,draw,global);
+    session = aes_application_session(global);
+    if (session < 0 || cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) return 0;
+    if (tree != menu->tree && tree != menu->tracking_source)
+        ok = mt_objc_change(tree,item,0,0,0,32767,32767,state,draw,global);
+    else {
+        if (is_strip_object(menu,item))
+            ok = paint_state(global,item,state,NULL);
+        else if (is_active_dropdown_object(menu,item))
+            ok = paint_state(global,item,state,&menu->dropdown_clip);
+        else
+            ok = mt_objc_change(menu->tree,item,0,0,0,0,0,state,0,global);
+        if (ok && tree != menu->tree) tree[item].ob_state = state;
+    }
+    return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK && ok;
+}
+
 static BOOL change(WORD object, BOOL selected, AESGLOBAL *global, const GRECT *clip)
 {
-    AES_MENU_STATE *retained = &aes_app_context(global)->menu;
-    UWORD state = retained->tree[object].ob_state;
-    LONG token = 0;
-    BOOL ok;
+    UWORD state = aes_app_context(global)->menu.tree[object].ob_state;
     if (selected) state |= SELECTED; else state &= ~SELECTED;
-    if (!clip && retained->surface) {
-        token = aes_paint_begin(global,retained->surface,0,0);
-        if (token < 0) return FALSE;
-    }
-    ok = mt_objc_change(retained->tree,object,0,clip ? clip->g_x : 0,clip ? clip->g_y : 0,
-                        clip ? clip->g_w : retained->metrics.width,clip ? clip->g_h : retained->height,state,1,global);
-    return (!token || aes_paint_end(global,token)) && ok;
+    return paint_state(global,object,state,clip);
 }
 static WORD title_at(WORD x, WORD y, AESGLOBAL *global)
 {
@@ -334,7 +386,10 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     if ((flags & CUIS_SURFACE_DIRTY) && !paint(global)) { ok = FALSE; goto done; }
     if (!(flags & CUIS_SURFACE_POINTER)) goto done;
     if (!desk_menu(session,&desk,global)) { ok = FALSE; goto done; }
-    if (desk.tree) retained->tree = desk.tree;
+    if (desk.tree) {
+        retained->tracking_source = original;
+        retained->tree = desk.tree;
+    }
     if (!mt_graf_mkstate(&mx,&my,&buttons,&modifiers,global)) { ok = FALSE; goto done; }
     pair = title_at(mx,my,global);
     if (pair == NIL) goto done;
@@ -342,13 +397,16 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     grabbed = TRUE; pressed = (buttons & 1) != 0;
     for (;;) {
         if (pair != NIL && pair != current) {
+            retained->dropdown = 0;
             if (!aes_overlay_close(global,&layer)) { ok = FALSE; break; }
             if (active != NIL) { retained->tree[active].ob_state &= ~SELECTED; active = NIL; }
             if (current != NIL && !change(retained->entries[current].title,FALSE,global,NULL)) { ok = FALSE; break; }
             current = pair;
             if (!change(retained->entries[current].title,TRUE,global,NULL) || !dropdown_bounds(retained->entries[current].menu,&rect,global)) { ok = FALSE; break; }
-            if (!aes_overlay_open(global,&rect,&layer) ||
-                !mt_objc_draw(retained->tree,retained->entries[current].menu,1,rect.g_x,rect.g_y,rect.g_w,rect.g_h,global) ||
+            if (!aes_overlay_open(global,&rect,&layer)) { ok = FALSE; break; }
+            retained->dropdown = retained->entries[current].menu;
+            retained->dropdown_clip = rect;
+            if (!mt_objc_draw(retained->tree,retained->dropdown,1,rect.g_x,rect.g_y,rect.g_w,rect.g_h,global) ||
                 !aes_overlay_show(&layer)) { ok = FALSE; break; }
         }
         candidate = aes_object_find(retained->tree,retained->entries[current].menu,1,mx,my);
@@ -391,13 +449,15 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     }
 done:
     if (active != NIL) retained->tree[active].ob_state &= ~SELECTED;
+    retained->dropdown = 0;
     if (!aes_overlay_close(global,&layer)) ok = FALSE;
     if (current != NIL && (!retained->pending || !ok || retained->message[0] == AC_OPEN) && !change(retained->entries[current].title,FALSE,global,NULL)) ok = FALSE;
     if (grabbed && cuis_call6(CUIS_MOUSE_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     if (claimed && cuis_call6(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_SETTLE,ok,0,0,0) != E_OK) ok = FALSE;
-    if (locked && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     if (overlay) aes_frames_resume(global);
     retained->tree = original;
+    retained->tracking_source = NULL;
+    if (locked && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     if (desk.tree) (void)aes_resource_discard(desk.tree);
     retained->busy = FALSE;
     if (!ok) {

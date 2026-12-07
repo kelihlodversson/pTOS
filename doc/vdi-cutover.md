@@ -51,6 +51,8 @@ GEM MFDB icons and images remains part of the cutover.
   Layout queries, object drawing, frames and USERDEF drawing use libvdi.
   Forms, alerts, the file selector, popups and menus use temporary CDIS
   layers over the retained scene. Menu backing follows CUIS menu ownership.
+  Menu item state changes repaint the open dropdown when it contains the
+  item. Changes to closed dropdowns take effect when they are next drawn.
   Tracking outlines use a bounded inversion mask that CDIS applies to the
   visible scene. The cursor sprite follows authorized CUIS input routing.
 - The desktop background has its own CDIS surface. Every open composited

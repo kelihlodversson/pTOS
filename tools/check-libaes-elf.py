@@ -20,6 +20,12 @@ def symbols(path, dynamic=False):
     return result
 
 
+def require_dependencies(path, expected):
+    dynamic = subprocess.check_output(["readelf", "--wide", "--dynamic", str(path)], text=True)
+    needed = set(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]$", dynamic, re.MULTILINE))
+    assert expected <= needed, (path, "missing DT_NEEDED libraries", expected - needed)
+
+
 def check_mutable_state(library):
     relro = []
     for line in subprocess.check_output(["readelf", "--wide", "--program-headers", str(library)], text=True).splitlines():
@@ -45,6 +51,7 @@ def check_mutable_state(library):
 
 def check(library, archive, clients):
     check_mutable_state(library)
+    require_dependencies(library, {"libvdi.so"})
     expected = set(re.findall(r"\bmt_\w+\b", (ROOT / "lib/aes/exports.map").read_text()))
     dynamic = symbols(library, True)
     public = {name for name, value in dynamic.items()
@@ -62,6 +69,7 @@ def check(library, archive, clients):
     bindings = {name[3:] for name in expected - native_only} | state | {"inside", "rc_constrain", "rc_equal", "rc_intersect", "rc_union"}
     assert definitions == bindings, ("GEMlib archive ownership", definitions - bindings, bindings - definitions)
     for client in clients:
+        require_dependencies(client, {"libaes.so"})
         defined = symbols(client)
         for name in state:
             assert name in defined and defined[name]["section"] != "UND", (client, "missing caller-owned binding data", name)

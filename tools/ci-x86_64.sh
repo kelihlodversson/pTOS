@@ -66,7 +66,7 @@ case $config in
         # the kernel has no AES of its own (the external libaes desktop).
         readelf -l emudesk.prg | grep '/GEMSYS/LIB/X32/LD.SO'
         readelf -d emudesk.prg | grep '\[libc\.so\]'
-        readelf -d emudesk.prg | grep 'libaes.so'
+        readelf -d emudesk.prg | grep -E '\(NEEDED\).*\[libaes\.so\]$'
         if grep -q '^CONF_WITH_CDIS_SURFACES=y$' .config; then
             readelf -d emudesk.prg | grep '\[libvdi\.so\]'
         fi
