@@ -69,7 +69,7 @@ typedef struct gemblkstr
 
 static GEMBLK           gb;
 
-static UWORD            control[C_SIZE];
+static UWORD            desk_control[C_SIZE];
 GLOBAL AESGLOBAL        global;
 static UWORD            int_in[I_SIZE];
 static UWORD            int_out[O_SIZE];
@@ -136,7 +136,7 @@ static __inline__ WORD gem(const GEMBLK *gb)
 
 static void gem_if0(UWORD ctrlcode)
 {
-    UWORD *pc = control;
+    UWORD *pc = desk_control;
 
     *pc++ = (ctrlcode >> 9) + 10;
     *pc++ = (ctrlcode >> 5) & 0x0f;
@@ -158,7 +158,7 @@ static WORD gem_if(UWORD ctrlcode)
  */
 WORD appl_init(void)
 {
-    gb.gb_pcontrol = control;
+    gb.gb_pcontrol = desk_control;
     gb.gb_pglobal = &global;
     gb.gb_pintin = int_in;
     gb.gb_pintout = int_out;
@@ -314,7 +314,7 @@ WORD evnt_multi(UWORD flags, UWORD bclk, UWORD bmsk, UWORD bst,
     MT_HICOUNT = thc;
 
     gem_if0(AES_CTRL_CODE(EVNT_MULTI, 0, 7, 1));
-    control[1] = 16;
+    desk_control[1] = 16;
     gem(&gb);
 
     *pmx = EV_MX;

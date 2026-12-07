@@ -54,3 +54,8 @@ $(DESK_PRG): $(PTLIBC_CRT) obj/libaes/string_helpers.o $(DESK_OBJ) $(DESK_VDI_DE
 	$(LDSO_CC) $(LDSO_APP_LDFLAGS) -Wl,--gc-sections -o $@ $(filter %.o %.a,$^) -Lobj/libaes -laes $(DESK_VDI_LINK) $(PTLIBC_LINK) -lgcc
 
 -include $(DESK_OBJ:.o=.d)
+
+# A native accessory opens and redraws an independent window at desktop boot.
+obj/desk/NATIVES.ACC: $(PTLIBC_CRT) tests/native_desktop/accessory.c tests/x32_desktop/window_paint.h $(LIBAES_BINDINGS) obj/libaes/libaes.so $(PTLIBC_SHARED_DIR)/libc.so $(AUTOCONF_H)
+	$(LDSO_CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Ilib/gemlib/ptos -Iinclude -Iobj \
+	  -o $@ $(filter %.c %.o %.a,$^) -Lobj/libaes -laes $(PTLIBC_LINK)

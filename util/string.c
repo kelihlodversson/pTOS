@@ -233,8 +233,8 @@ int sprintf(char *RESTRICT str, const char *RESTRICT fmt, ...)
     return n;
 }
 
-/* m68k provides these routines in assembly. */
-#if CONF_WITH_NATIVE_ABI
+/* The m68k kernel uses assembly, while libaes is built for either user ABI. */
+#if CONF_WITH_NATIVE_ABI || defined(LIBAES_CONTEXTS)
 
 /*
  * WORD strlencpy(char *dest, const char *src)
@@ -251,6 +251,9 @@ short strlencpy(char *dest, const char *src)
     return len;
 }
 
+#endif
+
+#if CONF_WITH_NATIVE_ABI
 /*
  * char *strchr(const char *s, int c)
  *

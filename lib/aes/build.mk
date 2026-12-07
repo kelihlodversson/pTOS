@@ -170,7 +170,7 @@ $(LIBAES_OBJDIR)/string_helpers.o: util/string_helpers.c $(AUTOCONF_H)
 
 $(LIBAES_OBJDIR)/directory_alias.o: lib/aes/directory_alias.c lib/aes/directory_alias.h
 	@mkdir -p $(@D)
-	$(LDSO_CC) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
+	$(LDSO_CC) $(LIBAES_ABI) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
 
 $(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)

@@ -250,8 +250,17 @@ static __inline__ long trap1_wllw(short fn, const char *path, char *label, short
 /* Wrapper around the STOP instruction. This preserves SR. */
 extern void stop_until_interrupt(void);
 
-/* perform WORD multiply/divide with rounding */
+/* The kernel has an assembly entry, while native userspace compiles for
+ * the library's own ABI. */
+#if defined(LIBAES_CONTEXTS) || defined(DESK_USERLAND)
+static __inline__ WORD mul_div_round(WORD a, WORD b, WORD divisor)
+{
+    LONG doubled = ((LONG)a * b * 2) / divisor;
+    return (WORD)((doubled + (doubled >= 0 ? 1 : -1)) / 2);
+}
+#else
 WORD mul_div_round(WORD mult1, WORD mult2, WORD divisor);
+#endif
 
 /* protect d2/a2 when calling external user-supplied code */
 LONG protect_v(LONG (*func)(void));
