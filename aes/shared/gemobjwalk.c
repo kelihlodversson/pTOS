@@ -43,6 +43,7 @@ BYTE ob_sst(OBJECT *tree, WORD obj, OBSPEC *pspec, WORD *pstate, WORD *ptype,
     case G_BOXTEXT:
     case G_FTEXT:
     case G_FBOXTEXT:
+        /* An absent spec still supplies the object's geometry and state. */
         if (pspec->index != -1L)
             th = pspec->tedinfo->te_thickness;
         break;

@@ -32,7 +32,7 @@ _start:
 	tst.w intout
 	bne fail
 
-	move.w #42,control		/* objc_draw: hidden and depth-limited payloads */
+	move.w #42,control		/* objc_draw: hidden, depth-limited and absent payloads */
 	move.w #6,control+2
 	move.l #draw_tree,addrin
 	clr.w intin
@@ -109,7 +109,7 @@ hit_tree:
 	.long 0
 	.word 0,0,32,32
 draw_tree:
-	.word -1,1,3,20,0,0		/* root box */
+	.word -1,1,5,20,0,0		/* root box */
 	.long 0x1100
 	.word 0,0,64,64
 	.word 3,2,2,31,0x80,0		/* hidden icon with a child */
@@ -118,12 +118,15 @@ draw_tree:
 	.word 1,-1,-1,31,0,0
 	.long 0
 	.word 0,0,16,16
-	.word 0,4,4,20,0,0		/* visible box, but its child is below depth one */
+	.word 5,4,4,20,0,0		/* visible box, but its child is below depth one */
 	.long 0x1100
 	.word 32,0,32,32
-	.word 3,-1,-1,31,0x20,0
+	.word 3,-1,-1,31,0,0
 	.long 0
 	.word 0,0,16,16
+	.word 0,-1,-1,21,0x20,0	/* visible G_TEXT with the no-draw marker */
+	.long -1
+	.word 0,32,32,16
 	.bss
 	.even
 block:
