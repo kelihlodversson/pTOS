@@ -814,23 +814,21 @@ int main(int argc, char **argv)
             /* the dialog and window tests need the mouse hidden by VDI only */
             run_test(i);
         }
-    if (!native_vdi) {
-        show_report();
-        v_show_c(vh, 0);
-    }
-    if (native_vdi) v_clsvwk(vh);
-    save_report();
-    if (!native_vdi) {
-        if (noblit && (blitmode & 2))
-            set_blitter((int)(blitmode & 1));
-        if (!quit)
-            evnt_keybd();
-        form_dial(FMD_FINISH, 0, 0, 0, 0, 0, 0, scr_w, scr_h);
-        graf_mouse(M_ON, 0);
-    }
-    if (!native_vdi) {
+    if (native_vdi) {
         v_clsvwk(vh);
-        appl_exit();
+        con("pBench native VDI drawing: PASS\r\n");
+        return 0;
     }
+    show_report();
+    v_show_c(vh, 0);
+    save_report();
+    if (noblit && (blitmode & 2))
+        set_blitter((int)(blitmode & 1));
+    if (!quit)
+        evnt_keybd();
+    form_dial(FMD_FINISH, 0, 0, 0, 0, 0, 0, scr_w, scr_h);
+    graf_mouse(M_ON, 0);
+    v_clsvwk(vh);
+    appl_exit();
     return 0;
 }

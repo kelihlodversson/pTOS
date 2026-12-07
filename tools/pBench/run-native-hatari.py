@@ -20,6 +20,8 @@ WORKLOAD = {
     "Justified Text": (1460, "lines"),
 }
 ROW = re.compile(r"(.+?)\s+(\d+\.\d{3}) s\s+(\d+) (\w+)\s*")
+TARGET = "CDIS surface 640x480, 32 planes"
+DONE = "pBench native VDI drawing: PASS"
 
 
 def main():
@@ -52,15 +54,17 @@ def main():
         with log.open("w") as stream:
             subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT,
                            check=True, timeout=options.timeout)
-        result = subprocess.run(["mtype", "-i", f"{disk}@@1048576", "::PBENCH.TXT"],
-                                check=True, capture_output=True, text=True, timeout=30)
-    options.output.write_text(f"Hatari Falcon {options.cpu}\n{result.stdout}")
-    print(options.output.read_text(), end="")
-    lines = result.stdout.splitlines()
-    if not lines or lines[0] != "CDIS surface 640x480, 32 planes":
-        raise SystemExit(f"Unexpected pBench target, see {options.output}")
+    lines = log.read_text(errors="replace").splitlines()
+    try:
+        start = lines.index(TARGET)
+        end = lines.index(DONE, start + 1)
+    except ValueError:
+        raise SystemExit(f"pBench did not complete on the expected target, see {log}") from None
+    report = "\n".join([f"Hatari Falcon {options.cpu}", *lines[start:end]]) + "\n"
+    options.output.write_text(report)
+    print(report, end="")
     measured = {}
-    for line in lines[1:]:
+    for line in lines[start + 1:end]:
         row = ROW.fullmatch(line)
         if not row:
             raise SystemExit(f"Unrecognized pBench result: {line}")
@@ -70,7 +74,7 @@ def main():
         measured[workload] = (int(operations), unit)
     if measured != WORKLOAD:
         raise SystemExit(f"Incomplete pBench workload, see {options.output}")
-    print("pBench native VDI drawing: PASS")
+    print(DONE)
 
 
 if __name__ == "__main__":

@@ -72,7 +72,6 @@ static int copy(const struct form *src, const struct form *dst, struct vdi_blit 
     struct vdi_bitmap scratch;
     struct vdi_blit take = *blit;
     long address;
-    if (blit->width <= 0 || blit->height <= 0) return 0;
     if ((unsigned long)blit->width > INT32_MAX / 4 / (unsigned long)blit->height ||
         blit->height > UINT16_MAX)
         return ENSMEM;
@@ -91,6 +90,20 @@ static int copy(const struct form *src, const struct form *dst, struct vdi_blit 
     vdi_bitmap_copy(&scratch, &dst->bitmap, blit);
     Mfree(scratch.data);
     return 0;
+}
+
+/* Both rectangles are clipped and name the same packed surface mapping. */
+static void copy_within_surface(const VDI_SURFACE *target, const struct vdi_blit *blit)
+{
+    int backwards = blit->dy > blit->sy;
+    int row;
+
+    for (row = 0; row < blit->height; row++) {
+        int offset = backwards ? blit->height - 1 - row : row;
+        __builtin_memmove(target->pixels + (blit->dy + offset) * target->stride + blit->dx * 4UL,
+                          target->pixels + (blit->sy + offset) * target->stride + blit->sx * 4UL,
+                          blit->width * 4UL);
+    }
 }
 
 static int transform(const MFDB *source, MFDB *destination)
@@ -178,5 +191,11 @@ int vdi_raster_blit(const struct screen *w, VDIPB *pb)
     blit.sy -= src.y;
     blit.dx -= dst.x;
     blit.dy -= dst.y;
+    if (blit.width <= 0 || blit.height <= 0) return 0;
+    if (!source->fd_addr && !destination->fd_addr &&
+        w->target.format == CDIS_XRGB8888_LE && !blit.transparent && blit.mode == S_ONLY) {
+        copy_within_surface(&w->target, &blit);
+        return 0;
+    }
     return copy(&src, &dst, &blit);
 }

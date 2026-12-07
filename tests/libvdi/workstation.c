@@ -286,6 +286,50 @@ static int mapped_surfaces(VDIPB *pb, short *in, short *p)
     return 0;
 }
 
+static int overlapping_surface_copy(short handle)
+{
+    enum { STRIDE = 20, HEIGHT = 4 };
+    const CDIS_LAYOUT layout = { CDIS_XRGB8888_LE, 4, HEIGHT, STRIDE };
+    const short moves[][8] = {
+        {0, 0, 2, 2, 1, 1, 3, 3},
+        {1, 1, 3, 3, 0, 0, 2, 2},
+        {0, 0, 2, 2, 1, 0, 3, 2}
+    };
+    short control[15] = {109, 4, 0, 1, 0, 0, handle};
+    short mode = S_ONLY;
+    VDIPB blit = {control, &mode, NULL, NULL, NULL};
+    MFDB screen = {0};
+    VDI_SURFACE *target;
+    unsigned char before[STRIDE * HEIGHT], expected[STRIDE * HEIGHT];
+    unsigned char *pixels;
+    long address;
+    int i, j, row;
+    long fd = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+
+    VDI_CHECK(fd >= 0);
+    VDI_CHECK(!vdi_surface_map(fd, 0, 0, &target));
+    address = sys6(GEMDOS_MMAP, 0, sizeof(before), PROT_READ | PROT_WRITE,
+                   MAP_SHARED, fd, 0);
+    VDI_CHECK(address > 0 && !Fclose(fd));
+    pixels = (void *)(uintptr_t)address;
+    for (i = 0; i < (int)sizeof(before); i++) before[i] = i + 1;
+    raster_forms(control, &screen, &screen);
+    for (j = 0; j < (int)(sizeof(moves)/sizeof(moves[0])); j++) {
+        const short *move = moves[j];
+        __builtin_memcpy(pixels, before, sizeof(before));
+        __builtin_memcpy(expected, before, sizeof(before));
+        for (row = 0; row < 3; row++)
+            __builtin_memcpy(expected + (move[5] + row) * STRIDE + move[4] * 4,
+                             before + (move[1] + row) * STRIDE + move[0] * 4, 12);
+        blit.ptsin = move;
+        VDI_CHECK(!vdi_draw_surface(&blit, target, NULL));
+        VDI_CHECK(!__builtin_memcmp(pixels, expected, sizeof(expected)));
+    }
+    vdi_surface_unmap(target);
+    VDI_CHECK(!sys6(GEMDOS_MUNMAP, address, sizeof(before), 0, 0, 0, 0));
+    return 0;
+}
+
 static int shapes_and_lines(VDIPB *pb, short *in, short *pts)
 {
     MFDB image = {0};
@@ -899,6 +943,7 @@ int main(void)
     VDI_CHECK(!linea_raster());
 #endif
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
+    VDI_CHECK(!overlapping_surface_copy(parent));
     VDI_CHECK(!contour_fill(parent));
     VDI_CHECK(!scoped_redraw());
     VDI_CHECK(!shapes_and_lines(&pb, in, pts));
