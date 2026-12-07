@@ -70,6 +70,7 @@
 #define D_CICON_SEL_DATA    10
 #define D_CICON_SEL_MASK    14
 #define D_CICON_NEXT_RES    18
+#define DISK_CICON_TEXT_SIZE 12
 
 #define D_USERBLK_CODE      0
 #define D_USERBLK_PARM      4
@@ -83,7 +84,7 @@ struct disk_rsc {
 struct native_rsc_layout {
     LONG object, tedinfo, iconblk, bitblk;
     LONG userblk, trindex, frstr, frimg;
-    LONG extension, cicon_table, ciconblks, cicons, raw, total;
+    LONG extension, cicon_table, ciconblks, cicons, raw, cicon_data, total;
     LONG nuserblk;
     LONG indirect;
 };
@@ -91,7 +92,7 @@ struct native_rsc_layout {
 struct disk_cicon_info {
     LONG table, blocks;
     LONG ciconblks;
-    LONG cicons;
+    LONG cicons, data_size;
 };
 
 static BOOL disk_range(const struct disk_rsc *disk, LONG offset, LONG length)
@@ -238,7 +239,7 @@ static BOOL userblk_offset(const struct disk_rsc *disk, ULONG spec, LONG *index)
 }
 
 static BOOL scan_disk_ciconblk(const struct disk_rsc *disk, LONG offset,
-                               LONG *cicon_count, LONG *end)
+                               struct disk_cicon_info *info, LONG *end)
 {
     LONG words, pos, i, planes, header, payload;
     BOOL selected;
@@ -249,11 +250,11 @@ static BOOL scan_disk_ciconblk(const struct disk_rsc *disk, LONG offset,
     words = (((LONG)disk_word(disk, offset+22L) + 15L) / 16L)
         * disk_word(disk, offset+24L);
     if ((disk_word(disk, offset+22L) < 0) || (disk_word(disk, offset+24L) < 0)
-        || (words < 0L) || (words > (disk->size-DISK_CICONBLK_SIZE-12L)/4L))
+        || (words < 0L) || (words > (disk->size-DISK_CICONBLK_SIZE-DISK_CICON_TEXT_SIZE)/4L))
         return FALSE;
-    pos = offset + DISK_CICONBLK_SIZE + words*4L + 12L;
+    pos = offset + DISK_CICONBLK_SIZE + words*4L + DISK_CICON_TEXT_SIZE;
     count = disk_ulong(disk, offset+D_CICONBLK_MAINLIST);
-    if (!disk_range(disk, pos, 0L) || (count > (ULONG)(0x7fffL-*cicon_count))
+    if (!disk_range(disk, pos, 0L) || (count > (ULONG)(0x7fffL-info->cicons))
         || (count > (ULONG)((disk->size-pos)/DISK_CICON_SIZE)))
         return FALSE;
     for (i = 0; i < (LONG)count; i++)
@@ -281,7 +282,8 @@ static BOOL scan_disk_ciconblk(const struct disk_rsc *disk, LONG offset,
         if (next != (ULONG)((i+1L < (LONG)count) ? 1L : 0L))
             return FALSE;
     }
-    *cicon_count += count;
+    info->cicons += count;
+    info->data_size += pos - offset - DISK_CICONBLK_SIZE - (LONG)count*DISK_CICON_SIZE + 2;
     *end = pos;
     return TRUE;
 }
@@ -295,9 +297,11 @@ static BOOL scan_disk_cicons(const struct disk_rsc *disk, struct disk_cicon_info
     info->blocks = 0L;
     info->ciconblks = 0L;
     info->cicons = 0L;
+    info->data_size = 0L;
     if ((disk->hdr.rsh_vrsn & NEW_FORMAT_RSC) == 0)
         return TRUE;
-    if (!disk_range(disk, disk->hdr.rsh_rssize, 12L)
+    if (disk->hdr.rsh_rssize < DISK_RSHDR_SIZE ||
+        !disk_range(disk, disk->hdr.rsh_rssize, 12L)
         || (disk_ulong(disk, disk->hdr.rsh_rssize) != (ULONG)disk->size))
         return FALSE;
     offset = disk_ulong(disk, disk->hdr.rsh_rssize+4L);
@@ -321,7 +325,7 @@ static BOOL scan_disk_cicons(const struct disk_rsc *disk, struct disk_cicon_info
     info->blocks = pos + 4L;
     pos = info->blocks;
     for (offset = 0; offset < (ULONG)info->ciconblks; offset++)
-        if (!scan_disk_ciconblk(disk, pos, &info->cicons, &pos))
+        if (!scan_disk_ciconblk(disk, pos, info, &pos))
             return FALSE;
     return TRUE;
 }
@@ -405,6 +409,8 @@ static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon
     if (!layout_add(&offset, cicons->cicons * sizeof(CICON))) return FALSE;
     layout->raw = align_long(offset);
     if (!layout_add(&offset, disk->size)) return FALSE;
+    layout->cicon_data = align_long(offset);
+    if (!layout_add(&offset, cicons->data_size)) return FALSE;
     layout->total = offset;
     return layout->total <= 0xffffL;
 }
@@ -542,6 +548,16 @@ static BOOL copy_disk_words(WORD *dest, const struct disk_rsc *disk, LONG offset
     return TRUE;
 }
 
+static WORD *copy_cicon_words(UBYTE **data, const struct disk_rsc *disk, LONG *pos, LONG words)
+{
+    WORD *dest = (WORD *)*data;
+    if (!copy_disk_words(dest, disk, *pos, words))
+        return NULL;
+    *pos += words*2L;
+    *data += words*2L;
+    return dest;
+}
+
 static BOOL materialize_cicons(UBYTE *image, const struct native_rsc_layout *layout,
                                const struct disk_rsc *disk, const struct disk_cicon_info *info)
 {
@@ -549,6 +565,7 @@ static BOOL materialize_cicons(UBYTE *image, const struct native_rsc_layout *lay
     CICONBLK **table;
     CICONBLK *ciconblk;
     CICON *cicon;
+    UBYTE *data = image + layout->cicon_data;
     BOOL selected;
 
     table = (CICONBLK **)(image + layout->cicon_table);
@@ -577,14 +594,14 @@ static BOOL materialize_cicons(UBYTE *image, const struct native_rsc_layout *lay
         ciconblk->monoblk.ib_wtext = disk_word(disk, block+30L);
         ciconblk->monoblk.ib_htext = disk_word(disk, block+32L);
         pos = block + DISK_CICONBLK_SIZE;
-        ciconblk->monoblk.ib_pdata = (WORD *)(image + layout->raw + pos);
-        if (!copy_disk_words(ciconblk->monoblk.ib_pdata, disk, pos, words)) return FALSE;
-        pos += words*2L;
-        ciconblk->monoblk.ib_pmask = (WORD *)(image + layout->raw + pos);
-        if (!copy_disk_words(ciconblk->monoblk.ib_pmask, disk, pos, words)) return FALSE;
-        pos += words*2L;
-        ciconblk->monoblk.ib_ptext = (BYTE *)(image + layout->raw + pos);
-        pos += 12L;
+        ciconblk->monoblk.ib_pdata = copy_cicon_words(&data, disk, &pos, words);
+        ciconblk->monoblk.ib_pmask = copy_cicon_words(&data, disk, &pos, words);
+        if (!ciconblk->monoblk.ib_pdata || !ciconblk->monoblk.ib_pmask) return FALSE;
+        ciconblk->monoblk.ib_ptext = (BYTE *)data;
+        memcpy(data, disk->base + pos, DISK_CICON_TEXT_SIZE);
+        pos += DISK_CICON_TEXT_SIZE;
+        /* Reserve a zero terminator and keep the following bitmap aligned. */
+        data += DISK_CICON_TEXT_SIZE + 2;
         count = disk_ulong(disk, block+D_CICONBLK_MAINLIST);
         ciconblk->mainlist = count ? cicon : NULL;
         for (j = 0; j < count; j++, cicon++)
@@ -593,22 +610,16 @@ static BOOL materialize_cicons(UBYTE *image, const struct native_rsc_layout *lay
             selected = disk_ulong(disk, header+D_CICON_SEL_DATA) != 0L;
             cicon->num_planes = disk_word(disk, header+D_CICON_PLANES);
             pos += DISK_CICON_SIZE;
-            cicon->col_data = (WORD *)(image + layout->raw + pos);
-            if (!copy_disk_words(cicon->col_data, disk, pos, words*cicon->num_planes)) return FALSE;
-            pos += words*cicon->num_planes*2L;
-            cicon->col_mask = (WORD *)(image + layout->raw + pos);
-            if (!copy_disk_words(cicon->col_mask, disk, pos, words)) return FALSE;
-            pos += words*2L;
+            cicon->col_data = copy_cicon_words(&data, disk, &pos, words*cicon->num_planes);
+            cicon->col_mask = copy_cicon_words(&data, disk, &pos, words);
+            if (!cicon->col_data || !cicon->col_mask) return FALSE;
             cicon->sel_data = NULL;
             cicon->sel_mask = NULL;
             if (selected)
             {
-                cicon->sel_data = (WORD *)(image + layout->raw + pos);
-                if (!copy_disk_words(cicon->sel_data, disk, pos, words*cicon->num_planes)) return FALSE;
-                pos += words*cicon->num_planes*2L;
-                cicon->sel_mask = (WORD *)(image + layout->raw + pos);
-                if (!copy_disk_words(cicon->sel_mask, disk, pos, words)) return FALSE;
-                pos += words*2L;
+                cicon->sel_data = copy_cicon_words(&data, disk, &pos, words*cicon->num_planes);
+                cicon->sel_mask = copy_cicon_words(&data, disk, &pos, words);
+                if (!cicon->sel_data || !cicon->sel_mask) return FALSE;
             }
             cicon->next_res = (j+1L < count) ? cicon+1 : NULL;
         }
@@ -659,6 +670,8 @@ static BOOL decode_object_spec(OBSPEC *native, UWORD type, ULONG spec,
 
 static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct disk_rsc *disk)
 {
+    const struct disk_rsc *packed = disk;
+    struct disk_rsc ordinary = *disk;
     struct native_rsc_layout layout;
     struct disk_cicon_info cicons;
     RSHDR *hdr;
@@ -675,7 +688,15 @@ static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct 
     LONG j;
     USERBLK *userblk;
 
-    if (!scan_disk_cicons(disk, &cicons) || !layout_ordinary(disk, &cicons, &layout))
+    if (!scan_disk_cicons(packed, &cicons))
+        return FALSE;
+    /* Keep an ordinary copy plus the native colour icons and their data.
+     * Duplicating the packed headers and trailing extensions can make an
+     * otherwise valid resource overflow the 16-bit native resource length. */
+    if (disk->hdr.rsh_vrsn & NEW_FORMAT_RSC)
+        ordinary.size = disk->hdr.rsh_rssize;
+    disk = &ordinary;
+    if (!layout_ordinary(disk, &cicons, &layout))
         return FALSE;
     image = dos_alloc_anyram(layout.total);
     if (!image)
@@ -708,7 +729,7 @@ static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct 
     ((LONG *)(image + layout.extension))[0] = layout.total;
     ((LONG *)(image + layout.extension))[1] = cicons.table ? layout.cicon_table : 0L;
     ((LONG *)(image + layout.extension))[2] = 0L;
-    if (!materialize_cicons(image, &layout, disk, &cicons))
+    if (!materialize_cicons(image, &layout, packed, &cicons))
         goto fail;
 
     if (!disk_range(disk, disk->hdr.rsh_object, (LONG)hdr->rsh_nobs * DISK_OBJECT_SIZE)

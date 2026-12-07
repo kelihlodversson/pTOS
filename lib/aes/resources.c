@@ -346,12 +346,19 @@ static BOOL fix_extended_resource(RESOURCE_CONTEXT *resource, RSHDR *header, LON
 {
     AESGLOBAL loaded = { 0 };
     LONG size = extended_size(header);
+    void *snapshot;
+    BOOL decoded;
     if (!size) return FALSE;
 #ifdef __m68k__
     if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)header,size,0) != E_OK)
         return FALSE;
 #endif
-    if (!aes_resource_decode(resource,&loaded,header,size)) return FALSE;
+    snapshot = aes_resource_alloc(size,resource->owner);
+    if (!snapshot) return FALSE;
+    memcpy(snapshot,header,size);
+    decoded = aes_resource_decode(resource,&loaded,snapshot,size);
+    aes_resource_discard(snapshot);
+    if (!decoded) return FALSE;
 #ifdef __m68k__
     {
         CICONBLK **colours = aes_resource_cicons(loaded.ap_rscmem);

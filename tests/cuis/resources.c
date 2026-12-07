@@ -10,8 +10,8 @@
 extern void *fopen(const char *, const char *);
 extern size_t fread(void *, size_t, size_t, void *);
 extern int fclose(void *);
-static UBYTE disk[16384] __attribute__((aligned(__alignof__(void *))));
-static UBYTE original[16384];
+static UBYTE disk[65535] __attribute__((aligned(__alignof__(void *))));
+static UBYTE original[sizeof(disk)];
 static LONG disk_size, position;
 static int files, allocations, alloc_after = -1, reads, short_read, close_error, seek_error, graphics_error;
 static int close_keeps_handle, close_calls;
@@ -330,7 +330,14 @@ int main(int argc, char **argv)
         disk_size++;
         disk_long(extension,disk_size-1);
         VERIFY(!mt_rsrc_rcfix(disk,&aes_global) && !allocations);
+        /* Trailing extension data need not fit twice in the native image. */
+        disk_long(extension+8,disk_size);
+        disk_size = sizeof(disk);
         disk_long(extension,disk_size);
+        VERIFY(rsrc_load("GEMTEST.RSC") == 1 && rsrc_free() == 1 && !allocations);
+        VERIFY(mt_rsrc_rcfix(disk,&aes_global) == 1 && rsrc_free() == 1 && !allocations);
+        disk_size = second+54;
+        disk_long(extension,disk_size); disk_long(extension+8,0);
         /* Invalid indices must fail before any pointer fixup. */
         disk_long(slot,2);
         VERIFY(rsrc_load("GEMTEST.RSC") == 0 && !allocations && !files);
