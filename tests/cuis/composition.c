@@ -2,13 +2,14 @@
  * the production window ownership, stacking, sampling and compositor. */
 struct cdis_image {
     ULONG revision, refs, color;
-    BOOL invert;
+    BOOL invert, transparent_first_pixel;
 };
 static CDIS_IMAGE test_images[3];
 static ULONG test_scanout[10 * 72];
 static unsigned long span_count;
 
 void kaspace_sample_shared(ULONG budget) { (void)budget; }
+BOOL cdis_image_is_opaque(const CDIS_IMAGE *image) { return !image->invert && !image->transparent_first_pixel; }
 BOOL cdis_image_is_invert(const CDIS_IMAGE *image) { return image->invert; }
 
 const UBYTE *physbase(void) { return (const UBYTE *)test_scanout; }
@@ -28,8 +29,9 @@ void cdis_image_release(CDIS_IMAGE *image)
 ULONG cdis_image_revision(CDIS_IMAGE *image) { return image->revision; }
 ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, BOOL *opaque)
 {
-    (void)image; (void)x; (void)y;
-    *opaque = TRUE;
+    (void)y;
+    *opaque = !image->transparent_first_pixel || x != 0;
+    if (!*opaque) return 1;
     return n;
 }
 void cdis_image_span(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, UBYTE *dst, UBYTE format)
@@ -45,13 +47,13 @@ void cdis_image_span(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, UBYTE *dst, U
 
 static int composition_checks(void)
 {
+    SCREEN_MODE_DESC mode;
     LONG session, rear, front;
     unsigned long spans;
     ULONG i;
     MFORM pointer = {1, 0, 1, 0, 2, {0xe000}, {0x6000}};
     display_width = 8; display_height = 5;
     {
-        SCREEN_MODE_DESC mode;
         const CDIS_RECT bounds = {0, 0, 5, 1};
         const CDIS_LAYER overlays[] = {
             { &test_images[0], 1, 0, 2, 1 },
@@ -147,6 +149,22 @@ static int composition_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, front, 0, 0, 0, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[14] == 120);
+
+    /* Closing the last window over a masked desktop must restore the
+     * console through the hole and retain the desktop's opaque pixels. */
+    test_images[0].transparent_first_pixel = TRUE;
+    test_images[0].revision++;
+    CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, rear, 0, 0, 5, 4) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[0] == 400 && test_scanout[1] == 401);
+    CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, rear, 0, 0, 0, 0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[0] == 0x00555555 && test_scanout[1] == 101);
+    test_scanout[0] = test_scanout[1] = 0x00ee3322;
+    screen_get_current_mode_desc(&mode);
+    compose_menu_strip(&test_images[0], &mode, 1);
+    CHECK(test_scanout[0] == 0x00555555 && test_scanout[1] == 101);
+    test_images[0].transparent_first_pixel = FALSE;
     cuis_process_exit(run);
     CHECK(!test_images[0].refs && !test_images[1].refs && !test_images[2].refs);
 

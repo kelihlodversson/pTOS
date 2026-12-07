@@ -123,15 +123,13 @@ def run(work):
                     if sample(qemu, work / "scanout.ppm")[1:] == ("ff0000", "ff0000", "0000ff", "0000ff"):
                         break
                 time.sleep(0.05)
-            while b"CDIS mapped scene ready" not in serial.read_bytes():
-                if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
-                    raise RuntimeError(serial.read_text(errors="replace"))
-                time.sleep(0.05)
             desktop = ("123456", "b07030", "b07030", "2080e0", "2080e0")
             overlay = (desktop[0], "60e080", "4f8fcf", *desktop[3:])
             direct_write_start = None
             observed = None
             for marker, expected in (
+                (b"CDIS masked background covered", ("203860", "203860")),
+                (b"CDIS masked background revealed", ("ff0000", "60e080")),
                 (b"CDIS mapped scene ready", overlay),
                 (b"CDIS overlays retired", desktop),
                 (b"", ("ff0000",) * 5),
@@ -143,11 +141,12 @@ def run(work):
                     while True:
                         log = serial.read_bytes()
                         if b"scene setup failed" in log or qemu.poll() is not None:
-                            raise RuntimeError(log.decode(errors="replace"))
+                            raise RuntimeError(f"Expected {marker!r} with {expected}, saw {observed}\n"
+                                               + log.decode(errors="replace"))
                         if direct_write_start is None and b"CDIS direct write imminent" in log:
                             direct_write_start = time.monotonic()
                         observed = sample(qemu, work / "scanout.ppm")
-                        if marker in log and observed == expected:
+                        if marker in log and observed[:len(expected)] == expected:
                             if not marker:
                                 command(qemu, "send-key", keys=[{"type": "qcode", "data": "v"}])
                             elif marker != b"CDIS direct write imminent":

@@ -78,6 +78,11 @@ ULONG cdis_image_revision(CDIS_IMAGE *image)
     return ram_xfs_content_revision(&image->file);
 }
 
+BOOL cdis_image_is_opaque(const CDIS_IMAGE *image)
+{
+    return image->surface.layout.format == CDIS_XRGB8888_LE;
+}
+
 BOOL cdis_image_is_invert(const CDIS_IMAGE *image)
 {
     return image->surface.layout.format == CDIS_INVERT_MASK_LE;
@@ -91,7 +96,7 @@ ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG count, BOOL
     UBYTE pixels[64 * 4];
     ULONG i, offset;
     *opaque = TRUE;
-    if (layout->format == CDIS_XRGB8888_LE) return count;
+    if (cdis_image_is_opaque(image)) return count;
     if (x >= layout->width || y >= layout->height) {
         *opaque = FALSE;
         return count;

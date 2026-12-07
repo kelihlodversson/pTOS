@@ -534,6 +534,8 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
     CDIS_RECT bounds = {0,0,mode->width,height};
     if (!menu_damage && revision == presented_revision) return;
     cuis_scanout_pointer(TRUE);
+    if (!cdis_image_is_opaque(image))
+        cdis_console_copy_area((UBYTE *)physbase(),0,0,mode->width,height);
     cdis_compose_rows(mode,(UBYTE *)physbase(),&layer,1,&bounds);
     cuis_scanout_pointer(FALSE);
     presented_revision = revision;
@@ -570,7 +572,8 @@ void cuis_compose_tick(void)
     screen_get_current_mode_desc(&mode);
     if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR)
         goto done;
-    need_backdrop = !root || !root->image;
+    /* A masked desktop can expose the console where a window used to be. */
+    need_backdrop = !root || !root->image || !cdis_image_is_opaque(root->image);
     if (need_backdrop != standalone) {
         standalone = need_backdrop;
         scene_changed = TRUE;

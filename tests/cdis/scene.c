@@ -79,6 +79,31 @@ static int show_masked_surface(ULONG format, short x, short y, uint32_t color, L
            probe_gemdos(0x3e,fd,0,0,0) == 0 && probe_window_show(window) == 0;
 }
 
+static int test_masked_background(LONG session)
+{
+    const char *console = "\033f\033c\001\033E\033Y0 ";
+    CDIS_LAYOUT layout = {CDIS_MASKED_RGB8888_LE, 96, 80, 96 * 4};
+    LONG fd = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+    LONG window = probe_window_create(0,0,32,32);
+    ULONG bytes = layout.stride * layout.height;
+    LONG address;
+
+    if (fd < 0 || window < 0) return 0;
+    address = sys6(GEMDOS_MMAP,0,bytes,PROT_READ | PROT_WRITE,MAP_SHARED,fd,0);
+    if (address <= 0) return 0;
+    ((volatile uint32_t *)(uintptr_t)address)[12 * layout.width + 12] = 0xff60e080;
+    if (probe_gemdos(GEMDOS_MUNMAP,address,bytes,0,0) < 0) return 0;
+    probe_gemdos(9,(uintptr_t)console,0,0,0);
+    if (probe_display_lock(session,1,0) < 0 || probe_call5(CUIS_BACKGROUND,session,1,0,0,0) < 0 ||
+        probe_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,fd,0,0,0,0) < 0 ||
+        probe_gemdos(0x3e,fd,0,0,0) < 0 ||
+        !surface(window,0,0,32,32,32 * 4,0x00203860) || probe_window_show(window) < 0 ||
+        probe_display_lock(session,0,0) < 0 || !wait_for_scanout("CDIS masked background covered\r\n") ||
+        probe_call5(CUIS_WINDOW_DESTROY,window,0,0,0,0) < 0 ||
+        !wait_for_scanout("CDIS masked background revealed\r\n")) return 0;
+    return 1;
+}
+
 static int test_pointer_callbacks(void)
 {
     short x, y;
@@ -150,7 +175,7 @@ int main(int argc, char **argv)
     if (report_aes_failure("Parent GEM window",test_independent_aes(0))) goto fail;
     probe_gemdos(9,(uintptr_t)"CDIS independent GEM windows: PASS\r\n",0,0,0);
     session = probe_session_open();
-    if (session < 0) goto fail;
+    if (session < 0 || !test_masked_background(session)) goto fail;
     if (probe_display_lock(session, 1, 0) < 0 ||
         probe_call5(CUIS_BACKGROUND, session, 1, 0, 0, 0) < 0 ||
         !surface(CUIS_REGION_BACKGROUND, 0, 0, 96, 80, (96 + 3) * 4, 0x00123456)) goto fail;

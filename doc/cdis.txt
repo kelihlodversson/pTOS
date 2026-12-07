@@ -120,7 +120,9 @@ destruction and session retirement release their references.
 On x32, binding a desktop background enables compositing for that scene.
 Window positions, dimensions, decoration outsets, order and the menu band
 come from CUIS. The compositor clips opaque spans to the frontmost window.
-Pixels beyond an undersized backing are black. Windows awaiting migration
+An opaque desktop or menu band supplies its own backdrop. Uncovered pixels
+in a masked desktop or menu band show the retained BIOS console. Pixels
+beyond an undersized opaque backing are black. Windows awaiting migration
 reserve their visible area for their existing renderer. Mode and scanline
 pitch come from the BIOS. XRGB8888 scanout uses B,G,R,X byte order. RGB565
 uses the native packed word representation.
