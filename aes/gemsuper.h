@@ -20,4 +20,7 @@ typedef struct aespb {
     intptr_t *addrout;
 } AESPB;
 
+/* Native userspace parameter-block entry. */
+LONG aes(AESPB *pb);
+
 #endif
