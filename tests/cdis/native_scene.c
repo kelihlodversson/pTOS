@@ -2,6 +2,7 @@
 #include <mint/mintbind.h>
 #include <mint/osbind.h>
 #include <stdio.h>
+#include <string.h>
 #include "cdisbind.h"
 #include "cuisbind.h"
 #include "gemerror.h"
@@ -9,6 +10,7 @@
 #include "libvdi_surface.h"
 #include "pclone.h"
 #include "threadcalls.h"
+#include "user_callback.h"
 #include "../include/mmapcall.h"
 #include "../pclone/trap.h"
 #ifdef __m68k__
@@ -98,7 +100,104 @@ static int cursor(short handle, short opcode, short value)
     return 0;
 }
 
-int main(void)
+#ifdef TEST_WITH_TYPED_CALLBACKS
+#ifdef __m68k__
+volatile int timer_calls, timer_error, button_calls, motion_calls, cursor_calls, wheel_calls;
+void timer_vector(void);
+void button_vector(void);
+void motion_vector(void);
+void cursor_vector(void);
+void wheel_vector(void);
+void check_timer_syscall(void)
+{
+    if (Fopen("C:\\EMUCON.TOS",0) != EACCDN) timer_error = 1;
+}
+#else
+static volatile int timer_calls, timer_error, button_calls, motion_calls, cursor_calls, wheel_calls;
+
+static void timer_vector(int milliseconds)
+{
+    if (milliseconds <= 0 || Fopen("C:\\EMUCON.TOS",0) != EACCDN)
+        timer_error = 1;
+    timer_calls++;
+}
+
+static void button_vector(short buttons) { if (buttons & 1) button_calls++; }
+static ULONG motion_vector(short x, short y)
+{
+    motion_calls++;
+    return ((ULONG)(UWORD)x << 16) | (UWORD)y;
+}
+static void cursor_vector(short x, short y) { if (x >= 0 && y >= 0) cursor_calls++; }
+static void wheel_vector(short wheel, short delta) { if (!wheel && delta) wheel_calls++; }
+#endif
+
+static uintptr_t exchange_vector(short handle, short opcode, uintptr_t target)
+{
+    short c[15] = {0}, out[1];
+    VDIPB pb = {c,NULL,NULL,out,NULL};
+    uintptr_t previous;
+
+    c[0] = opcode;
+    c[6] = handle;
+    memcpy(c + 7,&target,sizeof(target));
+    if (vdi_call(&pb)) return 0;
+    memcpy(&previous,c + 9,sizeof(previous));
+    return previous;
+}
+
+static int register_vectors(short handle)
+{
+    uintptr_t old_timer;
+    volatile unsigned long spins;
+
+    old_timer = exchange_vector(handle,118,(uintptr_t)timer_vector);
+    REQUIRE(old_timer);
+#ifdef __m68k__
+    __asm__ volatile ("move.w #20,-(%%sp)\n\tjsr (%0)\n\taddq.l #2,%%sp"
+                      : : "a"(old_timer) : "d0","d1","d2","a0","a1","cc","memory");
+#else
+    ((void (*)(int))old_timer)(20);
+#endif
+    REQUIRE(exchange_vector(handle,125,(uintptr_t)button_vector));
+    REQUIRE(exchange_vector(handle,126,(uintptr_t)motion_vector));
+    REQUIRE(exchange_vector(handle,127,(uintptr_t)cursor_vector));
+    REQUIRE(exchange_vector(handle,134,(uintptr_t)wheel_vector));
+    /* No GEMDOS call inside the loop. A device IRQ must enter the timer
+     * handler and then resume the interrupted user instructions. */
+    for (spins = 0; spins < 10000000UL && timer_calls < 2; spins++) { }
+    REQUIRE(timer_calls >= 2 && !timer_error);
+    return 0;
+}
+
+static void stall_timer_vector(void)
+{
+    for (;;) __asm__ volatile ("" ::: "memory");
+}
+
+static int callback_watchdog_child(void)
+{
+    USER_CALLBACK_TIMER_RESULT reply;
+    volatile unsigned long spins;
+
+    REQUIRE(user_callback_call(USER_CALLBACK_TIMER_EXCHANGE,(uintptr_t)stall_timer_vector,
+                               (uintptr_t)&reply,0) == E_OK && reply.old_handler);
+    for (spins = 0; spins < 10000000UL; spins++) { }
+    return 17;
+}
+
+static int check_callback_watchdog(void)
+{
+    char *args[] = {"C:\\EMUCON.TOS", "callback-watchdog", NULL};
+
+    REQUIRE(Pexecve(0,args[0],args,args + 2) == 0xffffL);
+    puts("CDIS native callback watchdog and child cleanup: PASS");
+    fflush(stdout);
+    return 0;
+}
+#endif
+
+int main(int argc, char **argv)
 {
     CDIS_DISPLAY display;
     CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 48, 48, 48 * 4};
@@ -112,6 +211,14 @@ int main(void)
     short x, y, handle;
     int step;
 
+#ifdef TEST_WITH_TYPED_CALLBACKS
+    if (argc == 2 && !strcmp(argv[1],"callback-watchdog"))
+        return callback_watchdog_child();
+    REQUIRE(check_callback_watchdog() == 0);
+#else
+    (void)argc;
+    (void)argv;
+#endif
     REQUIRE(cdis_call(CDIS_DISPLAY_INFO,&display,sizeof(display),0) == 0);
     x = display.width / 2 - 24;
     y = display.height / 2 - 24;
@@ -147,6 +254,9 @@ int main(void)
     REQUIRE(cuis_native_call(CUIS_WINDOW_SHOW,window,0,0,0,0,0) == 0);
     REQUIRE(cursor(handle,111,0) == 0 && cursor(handle,123,0) == 0 &&
             cursor(handle,123,0) == 0 && cursor(handle,122,1) == 0);
+#ifdef TEST_WITH_TYPED_CALLBACKS
+    REQUIRE(register_vectors(handle) == 0);
+#endif
     c[0] = 124; c[1] = 0;
     REQUIRE(vdi_call(&pb) == 0 && c[2] == 1 && c[4] == 1);
     REQUIRE(coords[0] == x + 24 && coords[1] == y + 24 && out[0] == 0);
@@ -155,7 +265,18 @@ int main(void)
     for (step = 0; step < 300; step++) {
         REQUIRE(Fpoll(NULL,0,20) == 0);
         REQUIRE(vdi_call(&pb) == 0);
-        if (coords[0] > x + 24 && (out[0] & 1)) break;
+        if (coords[0] > x + 24) break;
+    }
+    REQUIRE(step < 300);
+#ifdef TEST_WITH_TYPED_CALLBACKS
+    REQUIRE(motion_calls && cursor_calls);
+#endif
+    puts("CDIS native motion ready");
+    fflush(stdout);
+    for (step = 0; step < 300; step++) {
+        REQUIRE(Fpoll(NULL,0,20) == 0);
+        REQUIRE(vdi_call(&pb) == 0);
+        if (out[0] & 1) break;
     }
     REQUIRE(step < 300);
 
@@ -180,6 +301,18 @@ int main(void)
         if (c[4] != 0) break;
     }
     REQUIRE(step < 300 && c[4] == 1 && out[0] == 'a');
+#ifdef TEST_WITH_TYPED_CALLBACKS
+    if (!button_calls || !motion_calls || !cursor_calls || !wheel_calls || timer_error)
+        printf("CDIS native vector counts button=%d motion=%d cursor=%d wheel=%d timer=%d error=%d\n",
+               button_calls,motion_calls,cursor_calls,wheel_calls,timer_calls,timer_error);
+    REQUIRE(button_calls && motion_calls && cursor_calls && wheel_calls && !timer_error);
+    REQUIRE(exchange_vector(handle,118,0));
+    REQUIRE(exchange_vector(handle,125,0));
+    REQUIRE(exchange_vector(handle,126,0));
+    REQUIRE(exchange_vector(handle,127,0));
+    REQUIRE(exchange_vector(handle,134,0));
+    puts("CDIS native typed timer and pointer vectors: PASS");
+#endif
     REQUIRE(cuis_native_call(CUIS_WINDOW_DESTROY,window,0,0,0,0,0) == 0);
     REQUIRE(vdi_context_end(context,scope) == 0);
     c[0] = 2; c[6] = handle;

@@ -57,6 +57,8 @@
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
 #include "ksignal_return.h"
+#include "threadcalls.h"
+#include "../../user_callback.h"
 extern LONG mcpu;
 #if CONF_WITH_SAVED_RETURN
 extern void m68k_enter_saved_user(const void *, ULONG) NORETURN;
@@ -127,6 +129,15 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
         f->d[0] = (ULONG)ERANGE;
         return 0;
     }
+#if CONF_WITH_USER_CALLBACKS
+    kproc_record_rsp(run,f->usp);
+    if (!user_callback_syscall_allowed((1ULL << 32) | (UWORD)pw[0],
+            pw[0] == GEMDOS_PINFO ? (UWORD)pw[1] :
+            ((ULONG)(UWORD)pw[1] << 16) | (UWORD)pw[2])) {
+        f->d[0] = EACCDN;
+        return pw[0];
+    }
+#endif
 #if CONF_WITH_SAVED_RETURN
     if (
 #if CONF_WITH_FORK_RETURN_TEST
@@ -324,6 +335,14 @@ BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
      * with different PC and coprocessor state. Leave those frames alone. */
     if ((f->sr & 0x2000) || (vector & 0xf003))
         return FALSE;
+#if CONF_WITH_USER_CALLBACKS
+    if (user_callback_active() && vector != 0x84 &&
+        !(vector == 0x88 && f->d[0] == USER_CALLBACK_M68K_SELECTOR)) {
+        if (vector < 0x80) return FALSE;
+        f->d[0] = EACCDN;
+        return TRUE;
+    }
+#endif
     if (vector == 0x28 || vector == 0x2c) {
         UWORD line = vector == 0x28 ? 0xa000 : 0xf000;
 
@@ -341,6 +360,10 @@ BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
         m68k_user_biosxbios(f, trap);
     } else if (trap == 1) {
         WORD fn = gemdos_call(f);
+#if CONF_WITH_USER_CALLBACKS
+        user_callback_return_work(f->usp);
+        if (user_callback_active()) return TRUE;
+#endif
 #if CONF_WITH_SIGNALS
         signal_syscall_return(f, fn == GEMDOS_PSIGRETURN);
 #else
@@ -351,6 +374,16 @@ BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
     } else if (trap == 2 && f->d[0] == CUIS_M68K_SELECTOR) {
 #if CONF_WITH_CUIS
         f->d[0] = cuis_user_service(f->d[1], f->d[2]);
+#else
+        f->d[0] = EINVFN;
+#endif
+    } else if (trap == 2 && f->d[0] == USER_CALLBACK_M68K_SELECTOR) {
+#if CONF_WITH_USER_CALLBACKS
+        kproc_record_rsp(run,f->usp);
+        if (!user_callback_syscall_allowed(((UQUAD)USER_CALLBACK_CLASS << 32) | f->d[1], f->d[2]))
+            f->d[0] = EACCDN;
+        else
+            f->d[0] = user_callback_service(f->d[1],f->d[2],f->d[3],f->d[4],f->pc);
 #else
         f->d[0] = EINVFN;
 #endif

@@ -54,15 +54,19 @@ obj/libvdi/SCENEN.TOS: SCENE_LIBS = obj/libvdi/libvdi.so $(PTLIBC_LINK)
 obj/libvdi/SCENEN.TOS: tests/cdis/native_scene.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 ifeq ($(ARCH_M68K),y)
 LIBVDI_NATIVE_SCENES += obj/libvdi/SCENEF.TOS
+ifeq ($(CONF_WITH_USER_CALLBACKS),y)
+$(LIBVDI_NATIVE_SCENES): tests/cdis/native_vectors_m68k.S
+endif
 obj/libvdi/SCENEF.TOS: SCENE_ABI = -mfastcall
 obj/libvdi/SCENEF.TOS: SCENE_CRT = $(PTLIBC_FAST_CRT)
 obj/libvdi/SCENEF.TOS: SCENE_LIBS = obj/libvdi/libvdif.so $(PTLIBC_FAST_SHARED) -Wl,-rpath-link,$(PTLIBC_CMPT_DIR)/mfastcall
 obj/libvdi/SCENEF.TOS: tests/cdis/native_scene.c obj/libvdi/libvdif.so $(PTLIBC_FAST_CRT) $(PTLIBC_FAST_SHARED)
 endif
 $(LIBVDI_NATIVE_SCENES): $(LIBVDI_HEADERS) tests/include/mmapcall.h tests/pclone/trap.h include/pclone.h include/vdi_linea.h lib/vdi/build.mk
-	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(SCENE_ABI) -nostdlib -no-pie $(LDSO_APP_BASE) \
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(SCENE_ABI) \
+	  $(if $(CONF_WITH_USER_CALLBACKS),-DTEST_WITH_TYPED_CALLBACKS) -nostdlib -no-pie $(LDSO_APP_BASE) \
 	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y),-rpath-link,obj/libvdi \
-	  -o $@ $(SCENE_CRT) $(filter %.c,$^) $(SCENE_LIBS) obj/ldso/ld.so -lgcc
+	  -o $@ $(SCENE_CRT) $(filter %.c %.S,$^) $(SCENE_LIBS) obj/ldso/ld.so -lgcc
 endif
 
 ifeq ($(CONF_WITH_LIBAES)$(CONF_WITH_CDIS_SURFACES),yy)

@@ -41,7 +41,7 @@ def pixels(qemu, screenshot, *points):
         return tuple(colours)
 
 
-def boot(arch, fastcall, work):
+def boot(arch, fastcall, typed_vectors, work):
     arm = arch == "ARM"
     machine = "virt,highmem=off" if arm else "virt"
     cpu = "cortex-a7" if arm else "m68040"
@@ -75,8 +75,9 @@ def boot(arch, fastcall, work):
             screenshot = work / "scanout.ppm"
             wait(qemu, serial, lambda log:
                  pixels(qemu, screenshot, (x, y), (x + 24, y + 24)) == ("ff0000", "ff0000"))
-            command(qemu, "input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 6}},
-                                                       {"type": "btn", "data": {"button": "left", "down": True}}])
+            command(qemu, "input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 6}}])
+            wait(qemu, serial, lambda log: "CDIS native motion ready" in log)
+            command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": True}}])
             pointer = wait(qemu, serial, lambda log:
                            re.search(r"CDIS native pointer and direct write ready (\d+) (\d+)", log))
             cursor = tuple(map(int, pointer.groups()))
@@ -84,10 +85,19 @@ def boot(arch, fastcall, work):
             wait(qemu, serial, lambda log:
                  pixels(qemu, screenshot, (x, y), cursor) == ("2080e0", "000000"))
             print(f"{arch} direct write to QMP sample: {round((time.monotonic() - start) * 1000)} ms")
+            command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "wheel-up", "down": True}},
+                                                       {"type": "btn", "data": {"button": "wheel-up", "down": False}}])
             command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": False}}])
             command(qemu, "send-key", keys=[{"type": "qcode", "data": "a"}])
             wait(qemu, serial, lambda log: "CDIS native scene, routed input and mapping lifetime: PASS" in log
                  and pixels(qemu, screenshot, (x, y)) != ("2080e0",))
+            log = serial.read_text(errors="replace")
+            for marker in ("CDIS native callback watchdog and child cleanup: PASS",
+                           "CDIS native typed timer and pointer vectors: PASS"):
+                if marker in log:
+                    print(marker)
+                elif typed_vectors:
+                    raise RuntimeError(log)
         except TimeoutError as error:
             raise TimeoutError(serial.read_text(errors="replace")) from error
         finally:
@@ -100,6 +110,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=("ARM", "M68K"))
     parser.add_argument("--fastcall", action="store_true", help="use fastcall m68k userspace libraries")
+    parser.add_argument("--typed-vectors", action="store_true", help="require typed callback results")
     args = parser.parse_args()
     if args.fastcall and args.arch != "M68K":
         parser.error("--fastcall requires M68K")
@@ -110,4 +121,4 @@ if __name__ == "__main__":
     signal.signal(signal.SIGALRM, timeout)
     signal.alarm(60)
     with tempfile.TemporaryDirectory(prefix="cdis-native-") as temp:
-        boot(args.arch, args.fastcall, Path(temp))
+        boot(args.arch, args.fastcall, args.typed_vectors, Path(temp))

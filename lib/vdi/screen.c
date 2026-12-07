@@ -16,7 +16,7 @@
 #include "libvdi_display.h"
 #include "fonthdr.h"
 #include "cuisbind.h"
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__arm__) || defined(__m68k__)
 #include "user_callback.h"
 #endif
 
@@ -750,31 +750,29 @@ static int update_pointer(const VDIPB *pb)
     return vdi_cuis_pointer(operation,form);
 }
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__arm__) || defined(__m68k__)
 static int exchange_timer(VDIPB *pb)
 {
-    register UQUAD call __asm__("rax") = ((UQUAD)USER_CALLBACK_CLASS << 32) | USER_CALLBACK_TIMER_EXCHANGE;
     USER_CALLBACK_TIMER_RESULT reply = {0};
     uintptr_t handler;
     short *control = pb->control;
+    LONG result;
 
     if (!pb->intout) return EINVAL;
     __builtin_memcpy(&handler, control + 7, sizeof(handler));
-    __asm__ volatile ("syscall" : "+a"(call)
-        : "D"((UQUAD)handler), "S"((UQUAD)(uintptr_t)&reply)
-        : "rcx", "r11", "memory", "cc");
+    result = user_callback_call(USER_CALLBACK_TIMER_EXCHANGE,handler,(uintptr_t)&reply,0);
     pb->intout[0] = reply.tick_ms;
     __builtin_memcpy(control + 7 + sizeof(handler) / sizeof(*control), &reply.old_handler, sizeof(handler));
-    if ((LONG)call == E_OK) control[4] = 1;
-    return (LONG)call;
+    if (result == E_OK) control[4] = 1;
+    return result;
 }
 
 static int exchange_pointer(VDIPB *pb)
 {
-    register UQUAD call __asm__("rax") = ((UQUAD)USER_CALLBACK_CLASS << 32) | USER_CALLBACK_POINTER_EXCHANGE;
     uintptr_t handler;
     ULONG channel, old = 0;
     short *control = pb->control;
+    LONG result;
 
     switch (control[0]) {
     case 125: channel = USER_POINTER_BUTTON; break;
@@ -783,11 +781,9 @@ static int exchange_pointer(VDIPB *pb)
     default: channel = USER_POINTER_WHEEL; break;
     }
     __builtin_memcpy(&handler, control + 7, sizeof(handler));
-    __asm__ volatile ("syscall" : "+a"(call)
-        : "D"((UQUAD)channel), "S"((UQUAD)handler), "d"((UQUAD)(uintptr_t)&old)
-        : "rcx", "r11", "memory", "cc");
+    result = user_callback_call(USER_CALLBACK_POINTER_EXCHANGE,channel,handler,(uintptr_t)&old);
     __builtin_memcpy(control + 7 + sizeof(handler) / sizeof(*control), &old, sizeof(handler));
-    return (LONG)call;
+    return result;
 }
 #endif
 
@@ -800,7 +796,7 @@ int vdi_screen_call(void *state, VDIPB *pb)
     if (pb->control[0] == 5) return vdi_console_escape(pb);
     if (pb->control[0] == 28 || pb->control[0] == 30 || pb->control[0] == 31)
         return vdi_workstation_input(w,pb);
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__arm__) || defined(__m68k__)
     /* A timer handler may reenter this workstation at the syscall return. */
     if (pb->control[0] == 118) return exchange_timer(pb);
     if ((pb->control[0] >= 125 && pb->control[0] <= 127) || pb->control[0] == 134)

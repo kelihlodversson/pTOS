@@ -20,6 +20,7 @@
 #include "asmdefs.h"
 #include "arch/arm/fpusave.h"
 #include "arch/arm/entry.h"
+#include "user_callback.h"
 
 #if CONF_WITH_USER_ASPACE
 
@@ -45,7 +46,8 @@
  * GEMDOS calls here: the kernel calls the implementations directly
  * (CONF_WITH_KCALL, bdos/kcall.c), so a call from the SVC mode is refused.
  */
-C_SYM(enter):
+        .macro  native_full_svc entry, dispatch
+\entry:
         srsfd   sp!, #0x13              // return address and status
         sub     sp, sp, #4              // (pad)
         stmfd   sp!, {r0-r12}
@@ -58,7 +60,7 @@ C_SYM(enter):
         stmia   sp, {sp, lr}^           // the user stack pointer and link register
         FPU_PUSH_ALL r4                 // the FPU state: the call may start another process
         mov     r0, sp                  // the frame
-        bl      C_SYM(arm_gemdos_dispatch)
+        bl      \dispatch
         FPU_POP_ALL r4
         ldmia   sp, {sp, lr}^
         add     sp, sp, #8
@@ -71,6 +73,18 @@ C_SYM(enter):
         add     sp, sp, #4
         mvn     r0, #31                 // EINVFN (-32)
         rfefd   sp!
+        .endm
+
+        native_full_svc C_SYM(enter), C_SYM(arm_gemdos_dispatch)
+#if CONF_WITH_USER_CALLBACKS
+        .globl C_SYM(arm_callback_svc)
+        native_full_svc C_SYM(arm_callback_svc), C_SYM(arm_user_callback_service)
+
+        .globl C_SYM(arm_callback_denied_svc)
+C_SYM(arm_callback_denied_svc):
+        mvn     r0,#35                 // EACCDN
+        movs    pc,lr
+#endif
 
 /*
  * TRAP #2 as GEMDOS hooks it (bdosmain.c: only to catch the old Pterm() by
@@ -100,6 +114,7 @@ C_SYM(bdos_trap2):
  */
 C_SYM(arm_enter_user):
         mov     r7, #0                  // ordinary program has no return bridge
+        mov     r9, #ARM_ENTRY_PROGRAM
         b       arm_user_entry_common
 #if CONF_WITH_MULTITHREADING
         .globl C_SYM(arm_enter_prepared_user)
@@ -110,6 +125,19 @@ C_SYM(arm_enter_prepared_user):
         ldr     r2, [r0, #8]
         ldr     r1, [r0, #4]
         ldr     r0, [r0]
+        mov     r9, #ARM_ENTRY_PROGRAM
+        b       arm_user_entry_common
+#endif
+#if CONF_WITH_USER_CALLBACKS
+        .globl C_SYM(arm_callback_enter)
+C_SYM(arm_callback_enter):
+        ldr     r9, [sp]                // read the second callback argument before switching
+        ldr     r7, =USER_CALLBACK_IMAGE
+        mov     ip, r0                  // stack_top, entry, stack, a -> entry, stack, a, stack_top
+        mov     r0, r1
+        mov     r1, r2
+        mov     r2, r3
+        mov     r3, ip
 #endif
 arm_user_entry_common:
         mov     r4, r0                  // the entry point
@@ -134,7 +162,7 @@ arm_user_entry_common:
         mov     lr, r7
         cps     #0x13
         mov     r0, r6                  // C basepage or standard ELF finalizer
-        mov     r1, #ARM_ENTRY_PROGRAM
+        mov     r1, r9                  // launch kind or second callback argument
         mov     r2, #0
         mov     r3, #0
         mov     r4, #0

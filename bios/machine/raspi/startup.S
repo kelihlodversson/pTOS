@@ -13,6 +13,7 @@
 #include "header.h"
 #include "raspi_memmap.h"
 #include "arch/arm/fpusave.h"
+#include "arch/arm/entry.h"
 #if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
 #include "arch/arm/irqframe.h"
 #endif
@@ -522,6 +523,12 @@ C_SYM(arm_dispatch_svc):
 #else
     ldreq r0, =C_SYM(arm_svc_unavailable)
 #endif
+#if CONF_WITH_USER_CALLBACKS
+    ARM_CALLBACK_FILTER_SVC
+#else
+    cmp ip, #USER_CALLBACK_ARM_SVC
+    ldreq r0, =C_SYM(arm_svc_unavailable)
+#endif
     ldr ip, [sp, #4]
     str r0, [sp, #4]
     /* Keep the eight-byte routing frame aligned while IRQs are enabled.
@@ -601,6 +608,10 @@ C_SYM(arm_dispatch_irq):
 #if CONF_WITH_IRQ_RESTART
     mov    r0,sp
     bl     C_SYM(arm_restart_user_irq)
+#endif
+#if CONF_WITH_USER_CALLBACKS
+    mov    r0,sp
+    bl     C_SYM(arm_callback_irq_return)
 #endif
 #if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
     ARM_IRQ_POP_CAPTURE

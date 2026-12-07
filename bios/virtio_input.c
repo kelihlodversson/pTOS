@@ -20,6 +20,9 @@
 #include "virtio_input.h"
 #include "bios.h"
 #include "ikbd.h"
+#if CONF_WITH_CUIS
+#include "../aes/cuis.h"
+#endif
 #include "tosvars.h"
 #include "virtio_input_keytbl.h"
 #include "screen_mode.h"
@@ -63,6 +66,7 @@ extern void invalidate_data_cache(void *start, long size);
 
 #define REL_X  0x00
 #define REL_Y  0x01
+#define REL_WHEEL 0x08
 
 #define BTN_LEFT    0x110
 #define BTN_RIGHT   0x111
@@ -124,7 +128,7 @@ static LONG virtio_input_last_scaled_x, virtio_input_last_scaled_y;
  * it. Always sends at least one packet (even (0, 0), for button-only
  * changes), since the ST always reports current button state alongside
  * whatever motion happened. */
-static void virtio_input_send_mouse_delta(WORD dx, WORD dy)
+static void virtio_input_send_mouse_delta(WORD dx, WORD dy, WORD wheel)
 {
     SBYTE packet[3];
     WORD step_x, step_y;
@@ -137,7 +141,13 @@ static void virtio_input_send_mouse_delta(WORD dx, WORD dy)
         packet[0] = (SBYTE)(0xf8 | virtio_input_ptr_buttons);
         packet[1] = (SBYTE)step_x;
         packet[2] = (SBYTE)step_y;
+#if CONF_WITH_CUIS
+        cuis_mouse_packet_wheel(packet,wheel);
+        wheel = 0;
+#else
+        UNUSED(wheel);
         call_mousevec(packet);
+#endif
 
         dx = (WORD)(dx - step_x);
         dy = (WORD)(dy - step_y);
@@ -165,14 +175,14 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
                 virtio_input_ptr_buttons |= VIRTIO_INPUT_MOUSE_LEFT;
             else
                 virtio_input_ptr_buttons &= ~VIRTIO_INPUT_MOUSE_LEFT;
-            virtio_input_send_mouse_delta(0, 0);
+            virtio_input_send_mouse_delta(0, 0, 0);
             break;
         case BTN_RIGHT:
             if (value)
                 virtio_input_ptr_buttons |= VIRTIO_INPUT_MOUSE_RIGHT;
             else
                 virtio_input_ptr_buttons &= ~VIRTIO_INPUT_MOUSE_RIGHT;
-            virtio_input_send_mouse_delta(0, 0);
+            virtio_input_send_mouse_delta(0, 0, 0);
             break;
         case BTN_MIDDLE:
             /* No 3rd button bit in the relative-mouse packet; matches
@@ -200,9 +210,13 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
          * self-corrected by the next event -- no crash, no persistent
          * state damage (unlike the ABS path, this keeps no accumulator). */
         if (code == REL_X)
-            virtio_input_send_mouse_delta((WORD)value, 0);
+            virtio_input_send_mouse_delta((WORD)value, 0, 0);
         else if (code == REL_Y)
-            virtio_input_send_mouse_delta(0, (WORD)value);
+            virtio_input_send_mouse_delta(0, (WORD)value, 0);
+#if CONF_WITH_CUIS && CONF_WITH_USER_CALLBACKS
+        else if (code == REL_WHEEL && value)
+            virtio_input_send_mouse_delta(0, 0, (WORD)value);
+#endif
         break;
 
     case EV_ABS: {
@@ -214,7 +228,7 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
             LONG scaled = virtio_input_scale_abs(value, virtio_input_abs_min_x, virtio_input_abs_max_x,
                                                   (WORD)(mode.width - 1));
             if (virtio_input_x_valid)
-                virtio_input_send_mouse_delta((WORD)(scaled - virtio_input_last_scaled_x), 0);
+                virtio_input_send_mouse_delta((WORD)(scaled - virtio_input_last_scaled_x), 0, 0);
             virtio_input_last_scaled_x = scaled;
             virtio_input_x_valid = TRUE;
         }
@@ -223,7 +237,7 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
             LONG scaled = virtio_input_scale_abs(value, virtio_input_abs_min_y, virtio_input_abs_max_y,
                                                   (WORD)(mode.height - 1));
             if (virtio_input_y_valid)
-                virtio_input_send_mouse_delta(0, (WORD)(scaled - virtio_input_last_scaled_y));
+                virtio_input_send_mouse_delta(0, (WORD)(scaled - virtio_input_last_scaled_y), 0);
             virtio_input_last_scaled_y = scaled;
             virtio_input_y_valid = TRUE;
         }

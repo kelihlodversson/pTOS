@@ -71,7 +71,8 @@ jobs:
           import kconfiglib
           config = kconfiglib.Kconfig()
           config.load_config()
-          options = ["CONF_WITH_MMAP", "CONF_WITH_ELF_SHARED", "CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS"]
+          options = ["CONF_WITH_MMAP", "CONF_WITH_ELF_SHARED", "CONF_WITH_CDIS_SURFACES",
+                     "CONF_WITH_CUIS", "CONF_WITH_USER_CALLBACKS"]
           if os.environ["FASTCALL"] == "y":
               options.append("CONF_WITH_MFASTCALL")
           for name in options:
@@ -80,10 +81,10 @@ jobs:
           config.write_config()
           PYCONFIG
           make -j2 all obj/libvdi/SCENEN.TOS
-          python3 tools/test-cdis-native.py "$GUEST"
+          python3 tools/test-cdis-native.py "$GUEST" --typed-vectors
           if [ "$GUEST" = M68K ]; then
             make -j2 obj/libvdi/SCENEF.TOS
-            python3 tools/test-cdis-native.py "$GUEST" --fastcall
+            python3 tools/test-cdis-native.py "$GUEST" --fastcall --typed-vectors
           fi
 
   xfs-bio:

@@ -10,6 +10,16 @@
 #include "biosext.h"
 #include "gemerror.h"
 extern PD *run;
+#if CONF_WITH_USER_CALLBACKS
+#include "../../user_callback.h"
+
+void m68k_callback_irq_return(const M68K_USER_IRQ_FRAME *frame);
+void m68k_callback_irq_return(const M68K_USER_IRQ_FRAME *frame)
+{
+    if (!(frame->sr & 0x2000) && !(frame->format_vector & 0xf000))
+        user_callback_return_work(frame->usp);
+}
+#endif
 #if CONF_WITH_EXIT_HANDOFF_TEST
 /* Debugger-readable evidence: seen, mismatch, nonzero FPIAR, owned copy-backs.
  * Test-only, serialized under the entry wrapper's local IRQ exclusion. These
@@ -198,6 +208,10 @@ ULONG m68k_restart_user_irq(M68K_USER_IRQ_FRAME *frame)
     ULONG tid;
     M68K_USER_IRQ_CAPTURE *c;
     M68K_IRQ_BINDING b;
+#if CONF_WITH_USER_CALLBACKS
+    /* A callback's temporary kernel stack belongs to its synchronous caller. */
+    if (user_callback_active()) return 0;
+#endif
     if ((frame->sr&0x3000) || (frame->format_vector&0xf000)) return 0;
     execution=ksched_interrupt_target(run,&space,&tid);
     if (!execution || execution->irq_restart.state!=IRQ_RESTART_ARMED) return 0;

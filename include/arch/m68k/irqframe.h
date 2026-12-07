@@ -147,7 +147,7 @@ extern volatile ULONG m68k_irq_test_state[4];
     move.w d0,sr
     movem.l (sp)+,d0-d7/a0-a6
 .endm
-#if CONF_WITH_IRQ_RESTART
+#if CONF_WITH_IRQ_RESTART || CONF_WITH_USER_CALLBACKS
 /* Run only after the device epilogue restores its registers and acknowledges
  * hardware. Rebuild a fresh full prefix: the entry capture's prefix is gone. */
 .macro M68K_IRQ_RESTART_RETURN
@@ -158,6 +158,17 @@ extern volatile ULONG m68k_irq_test_state[4];
     move.w sr,(sp)
     ori.w #0x0700,sr
     lea 4(sp),a0
+#if CONF_WITH_USER_CALLBACKS
+#if CONF_WITH_MFASTCALL
+    jsr C_SYM(m68k_callback_irq_return)
+#else
+    move.l a0,-(sp)
+    jsr C_SYM(m68k_callback_irq_return)
+    addq.l #4,sp
+#endif
+    lea 4(sp),a0
+#endif
+#if CONF_WITH_IRQ_RESTART
 #if CONF_WITH_MFASTCALL
     jsr C_SYM(m68k_restart_user_irq)
 #else
@@ -178,6 +189,7 @@ extern volatile ULONG m68k_irq_test_state[4];
     addq.l #4,sp
 #endif
 .Lirq_restart_no_fpu\@:
+#endif
 #endif
     move.w (sp),d0
     addq.l #4,sp

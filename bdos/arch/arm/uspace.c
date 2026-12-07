@@ -48,6 +48,9 @@
 #include "arch/arm/fpusave.h"
 #include "syscall_return.h"
 #include "ksignal_return.h"
+#if CONF_WITH_USER_CALLBACKS
+#include "../../user_callback.h"
+#endif
 #if CONF_WITH_SAVED_RETURN
 extern void arm_enter_saved_user(const void *, ULONG) NORETURN;
 #endif
@@ -81,6 +84,19 @@ struct uframe {
  * GEMDOS's: a process stays in user mode (Super(1) says so).
  */
 void arm_gemdos_dispatch(struct uframe *f);
+#if CONF_WITH_USER_CALLBACKS
+void arm_user_callback_service(struct uframe *f);
+
+void arm_user_callback_service(struct uframe *f)
+{
+    kproc_record_rsp(run,f->usp);
+    if (!user_callback_syscall_allowed(((UQUAD)USER_CALLBACK_CLASS << 32) | f->r[0], f->r[1])) {
+        f->r[0] = EACCDN;
+        return;
+    }
+    f->r[0] = user_callback_service(f->r[0],f->r[1],f->r[2],f->r[3],f->lr);
+}
+#endif
 
 static void gemdos_call(struct uframe *f)
 {
@@ -177,7 +193,18 @@ void arm_gemdos_dispatch(struct uframe *f)
 #if CONF_WITH_SIGNALS
     BOOL returning = f->r[0] == GEMDOS_PSIGRETURN;
 #endif
+#if CONF_WITH_USER_CALLBACKS
+    kproc_record_rsp(run, f->usp);
+    if (!user_callback_syscall_allowed((1ULL << 32) | f->r[0], f->r[1])) {
+        f->r[0] = EACCDN;
+        return;
+    }
+#endif
     gemdos_call(f);
+#if CONF_WITH_USER_CALLBACKS
+    user_callback_return_work(f->usp);
+    if (user_callback_active()) return;
+#endif
 #if CONF_WITH_SIGNALS
     signal_syscall_return(f, returning);
 #endif

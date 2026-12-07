@@ -11,7 +11,7 @@ from #1126. It still builds and uses the legacy kernel renderer.
 | OPEN, CLOSE, CHECK | Old x32 client, libaes workstation lifecycle | Migrated to libvdi. Workstations retain caller-authorized CDIS mappings or a scoped render context. |
 | LINE, CLIP, COLOR, DRAW | x32 client, libaes object draw and layout | Migrated to native VDI dispatch and direct userspace capability queries. |
 | PIXEL | x32 client and native VDI contract tests | Migrated to VDI readback from the active authorized target. Composed output is sampled externally by the native menu regression. |
-| VECTOR | x32 client and user callback tests | Replaced by typed callback class 0x102 for timer and routed pointer exchange. |
+| VECTOR | x32 client and user callback tests | Replaced by the shared native typed callback service for timer and routed pointer exchange. |
 | SCREEN_COPY | File selector and legacy scanout callers | Migrated to scoped VDI raster copy within an authorized target. |
 | SCREEN_BUFFER | Menu, popup, file selector and alert fallbacks | Replaced by temporary CDIS layers over retained surfaces. |
 
@@ -35,7 +35,7 @@ display setup, CDIS composition and its independent console.
 | Opaque and transparent raster copy, MFDB transform, pixel readback | Bitmap open and Line-A pixel primitives | Reuse the buffer ROP, planar word addressing and transform in `vdi_user_raster.c`. Separate its transport request from the algorithm. Add clipped, overlap-safe and stride-aware target operations, including monochrome icons on truecolor. |
 | Bitmap text, height, point, face, alignment, width, extent and effects | Fixed ST 8×16 glyphs at left/baseline alignment | Reuse font tables, glyph/metric logic and text effects in `vdi_text.c` and `vdi_textblit.c`. Replace implicit font and scratch state with workstation state. |
 | GDOS, Unicode, scalable font selection/rasterization and inquiries | Pending at baseline | The font catalog, size cache, Unicode glyph pages, font metadata, kerning and configured system face run in libvdi. FreeType is a native shared dependency. |
-| Mouse form, show/hide, input inquiries and vectors | Pending | libvdi uses CUIS for pointer form, visibility, position, locator and routed keyboard input on x32, ARM and classic m68k. Standalone builds without CUIS use the BIOS for string input. Generic callbacks deliver timer, button, motion, cursor and PS/2 wheel events on x32. ARM and m68k vector delivery is still pending. |
+| Mouse form, show/hide, input inquiries and vectors | Pending | libvdi uses CUIS for pointer form, visibility, position, locator and routed keyboard input on x32, ARM and classic m68k. Standalone builds without CUIS use the BIOS for string input. Typed callbacks deliver timer, button, motion, cursor and wheel events from supported devices. |
 | Atari Line-A | A000–A005 with per-image state and scoped mappings | A006 uses polygon scanlines, A008 uses the bitmap glyph renderer, A009–A00B use CUIS for cursor visibility and form, A00E shares MFDB copies with the historical packed pattern behaviour, and A00F shares contour filling. OrthoTOS retains trap and continuation handling. Raw planar blitter frames and legacy cursor save-under and sprites remain outside the truecolor coverage. |
 
 Deferred from truecolor acceptance are historical planar framebuffer
@@ -198,7 +198,7 @@ regression exercises bitmap and mapped CDIS targets.
 | Native bitmap text | 12 height, 13 rotation, 21 face, 39 alignment, 107 point, 236 character maps |
 | Native MFDB | 109 opaque copy, 110 transform, 121 monochrome transparent copy into packed or monochrome |
 | Bitmap text effects | 106 follows the classic five style bits, including skew and one-pixel outlines |
-| x32 user vectors | 118 and 125–127 through the typed user callback service, plus 134 registration for hardware with a wheel event producer |
+| Native user vectors | 118 and 125–127 through the typed callback service on x32, ARM and classic m68k, plus 134 for a supported wheel event producer |
 | Userspace input | 30/31 logical choice and string input, 33/115 workstation input modes, 128 keyboard modifiers, 28/111/122/123/124 CUIS locator, pointer form, visibility and position on x32, ARM and classic m68k |
 | Native scalable fonts | 12/21/107 height, face and point size, 116/117 extent and width, 119/120 GDOS font lifetime, 130 name and format, 190 character index, 236 character maps, 246 integer point size, 251/255 cache flush, capacity and live allocation accounting |
 | Native extended font operations | 231 width, 239 glyph advance reply, 240 logical and positioned extents, 241 text and explicit glyph offsets, 245 error variable, 246 fixed-point height, 247 rotated advance, 252 fixed-point width, 253 scalable slant |
@@ -229,6 +229,18 @@ cursor form, nested hide/show and the reset operation on the presented pixels.
 The probe uses VDI on ARM and the same Line-A adapter that OrthoTOS uses on
 m68k. It checks that a second managed thread can open its own render scope
 but cannot close the first thread’s scope.
+
+The same job verifies typed timer, button, motion, cursor and VirtIO
+wheel delivery. The timer interrupts a userspace loop, checks the
+callback syscall allowlist, and uses the returned chain thunk. A separate
+child deliberately stalls in its timer callback. The watchdog retires
+the child, after which the parent runs the scene and restores the
+console. The m68k probe uses the legacy packed timer word and mouse
+D0/D1 register ABI with both userspace and kernel calling conventions.
+The tested m68k FPU path admits 68040 null and idle frames. Other
+hardware FPU contexts and physical display/input timing still need
+validation.
+
 The regular native regression also runs CUIS endpoint retirement, stream
 ownership, observed child completion and cancellation of admitted waits on
 both virtual machines through their normal syscall bindings.
