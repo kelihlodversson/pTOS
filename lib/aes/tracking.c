@@ -1,6 +1,7 @@
 /* Standard GEM tracking bindings; writable state remains caller-local.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "tracking.h"
+#include "object_helpers.h"
 #include "application.h"
 #include "gemerror.h"
 #include "resource_context.h"
@@ -38,7 +39,7 @@ WORD mt_graf_slidebox(OBJECT *tree, WORD parent, WORD object, WORD vertical, AES
 {
     AES_TRACK t = { 0 };
     LONG x = 0, y = 0, width, height;
-    WORD count, current, steps, i, child, last, border, dummy;
+    WORD count, current, steps, border, dummy;
     WORD *parents;
     OBSPEC spec;
     GRECT rect;
@@ -50,16 +51,7 @@ WORD mt_graf_slidebox(OBJECT *tree, WORD parent, WORD object, WORD vertical, AES
     if (count == 4096 || parent > count || object > count) return 0;
     parents = aes_temporary_alloc((count+1L)*sizeof(*parents),global);
     if (!parents) return 0;
-    for (i = 0; i <= count; i++) parents[i] = NIL;
-    for (i = 0; i <= count; i++) {
-        child = tree[i].ob_head; last = NIL;
-        if (child == NIL) { if (tree[i].ob_tail != NIL) goto done; continue; }
-        while (child != i) {
-            if (child <= ROOT || child > count || parents[child] != NIL) goto done;
-            parents[child] = i; last = child; child = tree[child].ob_next;
-        }
-        if (last == NIL || last != tree[i].ob_tail) goto done;
-    }
+    if (!aes_object_map_parents(tree,count+1,parents)) goto done;
     if (parents[object] != parent) goto done;
     current = parent;
     for (steps = 0; ; steps++) {

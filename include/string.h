@@ -99,7 +99,7 @@ void * memset(void *address, int c, size_t size);
 /* clear memory
  * we use our own name to circumvent GCC converting bzero to memset
  */
-#ifdef X32_USERLAND
+#if defined(X32_USERLAND) || defined(DESK_USERLAND)
 #define bzero(address, size) ((void)memset((address), 0, (size)))
 #else
 #define bzero bzero_nobuiltin

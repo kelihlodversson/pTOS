@@ -14,21 +14,20 @@ subprocess.run([sys.executable, "tests/cuis/compatibility.py"], check=True)
 os.environ["CONFIG_"] = ""
 import kconfiglib
 
-for preset, available in (("pc-x86_64", True), ("virt-arm-aspace", False),
-                          ("virt-m68k-aspace", False)):
+for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")
     config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     config.syms["CONF_WITH_LIBAES"].set_value(2)
     config.syms["CONF_WITH_XFS"].set_value(0)
     assert config.syms["CONF_WITH_XFS"].str_value == "y"
-    assert (config.syms["CONF_WITH_LIBAES"].str_value == "y") == available
+    assert config.syms["CONF_WITH_LIBAES"].str_value == "y"
     assert config.syms["CONF_WITH_CUIS"].str_value == "y"
     assert config.syms["CONF_WITH_FPOLL_TIME64"].str_value == "y"
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
     config.syms["CONF_WITH_ELF_SHARED"].set_value(0)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
-    assert config.syms["CONF_WITH_CUIS"].str_value == ("n" if available else "y")
+    assert config.syms["CONF_WITH_CUIS"].str_value == ("n" if preset == "pc-x86_64" else "y")
     # The native process profile of the MMU presets does not depend on CUIS.
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
 
@@ -77,7 +76,7 @@ for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "n", preset
     assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
 
-# CUIS can be enabled on native truecolor targets before their libaes port.
+# CUIS can run independently of libaes on native truecolor targets.
 for preset in ("virt-arm-aspace", "virt-m68k-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")

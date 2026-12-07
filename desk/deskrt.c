@@ -25,7 +25,7 @@
 #include "xbiosbind.h"
 #include "bdosbind.h"
 #include "string.h"
-#if defined(X32_USERLAND)
+#if defined(DESK_USERLAND)
 #include "desk_vdi.h"
 #endif
 #include "nls.h"
@@ -399,7 +399,7 @@ void gsx_tblt(WORD tb_f, WORD x, WORD y, WORD tb_nc)
     desk_vdi(8, 1, tb_nc, 0);                /* v_gtext() */
 }
 
-#if defined(X32_USERLAND)
+#if defined(DESK_USERLAND)
 void gsx_1code(WORD code, WORD value)
 {
     intin[0] = value;
@@ -438,7 +438,7 @@ static void fix_mfdb(FDB *pfd, void *addr, WORD wb, WORD h)
 /* a monochrome standard form to the device format, in place */
 void gsx_trans(void *addr, UWORD wb, UWORD h)
 {
-#if defined(X32_USERLAND)
+#if defined(DESK_USERLAND)
     /* With one plane the standard and device forms are identical (see
      * vrn_trnfm()). Built-in bitmaps may reside in a read-only ELF segment. */
     MAYBE_UNUSED(addr);

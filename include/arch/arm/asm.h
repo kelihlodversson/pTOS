@@ -50,7 +50,7 @@
 
 /* OS entry points implemented in util/miscasm.S (kernel code with address
  * spaces calls GEMDOS directly instead: include/bdosbind.h) */
-#if !CONF_WITH_KCALL
+#if !CONF_WITH_KCALL || defined(DESK_USERLAND)
 extern long trap1(int, ...);
 extern long trap1_pexec(short mode, const char * path,
   const char * tail, const char * env);

@@ -3,7 +3,17 @@
 #define LIBAES_APPLICATION_H
 #include "portab.h"
 #include "aesglobal.h"
+#include "aes_prg.h"
 #include "pexecve.h"
+enum {
+    AES_FIND_SELF = 0,
+    AES_FIND_ID_TO_PID = 0xfffe,
+    AES_FIND_PID_TO_ID = 0xffff
+};
+static inline uintptr_t aes_appl_find_selector(const char *name)
+{
+    return (uintptr_t)name >> 16;
+}
 LONG aes_window_messages(LONG session, AESGLOBAL *global);
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global);
 BOOL aes_resources_reset(AESGLOBAL *global);
@@ -20,6 +30,7 @@ BOOL aes_frames_suspend(AESGLOBAL *global);
 void aes_frames_resume(AESGLOBAL *global);
 BOOL aes_frames_dialog(BOOL begin, AESGLOBAL *global);
 LONG aes_application_session(AESGLOBAL *global);
+short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg);
 LONG aes_child_messages(LONG session);
 LONG aes_child_launch(LONG session, PEXECVE_LAUNCH *request, BOOL console, BOOL observed);
 LONG aes_child_defer(PEXECVE_LAUNCH *request);

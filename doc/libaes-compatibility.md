@@ -1,10 +1,10 @@
 # External libaes compatibility and cutover
 
-This is the current **x32 `CONF_WITH_LIBAES`** source API inventory for #661.
+This is the native libaes source API inventory for #661 and the classic m68k entry added in #898.
 Native applications use GEMlib's pTOS `gem.h` backend and `libaes.so`, without
 CUIS setup or a userspace AES server. The native `mt_*` interface takes
 `AESGLOBAL *`. Initialize submodules before building; pTOS builds the static
-`obj/gemlib/libgem.a` bindings automatically. External clients link that archive
+`obj/gemlib/<arch>/libgem.a` bindings automatically. External clients link that archive
 before `-laes`. `include/gem.h` forwards to GEMlib; `include/libaes.h` declares
 only the implementation API. On pTOS, GEMlib calls userspace libaes over CUIS.
 
@@ -13,7 +13,9 @@ documented resource/queue limits. `partial` identifies selectors or extensions
 that are still missing. `unavailable` means there is no library entry point:
 an application using it cannot currently link; this is **not** a runtime stub
 returning GEM failure. Every available/partial operation below has an `mt_*` export in libaes
-and a classic binding in GEMlib. libaes exports only `mt_*` functions. `helper` rows have no `mt_*` form.
+and a classic binding in GEMlib. The public source bindings use the `mt_*`
+exports. The `aes()` and `aes_prg()` parameter-block entries serve runtime
+dispatch. `helper` rows have no `mt_*` form.
 
 The check in `tools/check-libaes-compatibility.py` compares this inventory with
 the export map, public declarations and legacy AES opcode inventory. It also
@@ -210,15 +212,43 @@ integration test from host fixtures that supply distinct mock sessions.
 
 ## Boot/configuration audit
 
-The x32 desktop links userspace libaes and uses native VDI. The ARM and
-m68k releases start external EmuCON while the libaes port is tracked in #898.
+The desktop profiles link userspace libaes and use native VDI. ARM
+and 68k use the same CUIS operation numbers and descriptor waits as
+x32. ARM enters CUIS with SVC 23, R0 as opcode and R1 pointing to
+six little-endian 64-bit slots. Classic 68k enters with TRAP #2,
+D0=0x43554953, D1 as opcode and D2 pointing to six big-endian
+64-bit slots. Extend 32-bit signed and unsigned arguments accordingly,
+and put zero in unused slots. R0 and D0 return a signed LONG.
+
+Native ELF clients use the mt_* library exports. A classic PRG
+running in OrthoTOS selects TRAP #2 opcode 200 with an AESPB in D1.
+OrthoTOS registers the process-local handler through Psetunimpl.
+It resolves aes_prg() from libaes.so or libaesf.so for its own C ABI.
+The same handler routes opcode 115 to the matching libvdi. The
+AESPB and GEM structures have their classic 68k layout, including
+the 30-byte AES global array and C stack convention for USERDEF.
+Classic accessories receive their basepage in A0. They retain the
+accessory role in the native ELF interpreter and in the CUIS endpoint.
+The per-image trap binding supplies the PRG's command, tail, environment and
+entry role to aes_prg(). AES captures them at appl_init, including for a
+staged PRG sharing its parent's address space. The dispatcher checks the
+parameter arrays and executes the operation in the process. GEM function
+results are returned in intout/addrout and the trap returns status in D0.
+
+CUIS, CDIS and the callback service retain their implemented kernel
+selectors ahead of the generic fallback. A missing graphics library
+leaves the classic selector unavailable. The fixed-address emulated
+guest AES image and its ParaTOS service adapter are separate work
+tracked in ParaTOS #6.
 
 Configuration | Current path | Validation
 --- | --- | ---
 x32 CLI | External ELF EmuCON | `configs/pc-x86_64_defconfig`, x86 boot CI
 x32 with libaes | Shared GEM applications over CUIS | `tests/cuis/gem.c`, combined boot CI
 x32 external desktop | Resident desktop, accessories and applications | `tests/x32_desktop/run.py`
-ARM/m68k MMU | External ELF EmuCON | Architecture boot and regression CI
+ARM/m68k console-first | External ELF EmuCON | Architecture boot and regression CI
+ARM/m68k external desktop | Resident desktop, native accessory and keyboard routing | `tools/test-native-desktop.py`
+Classic m68k PRG | OrthoTOS AES and VDI fallback | `make orthotos-boot-test` with standard and fastcall runtime
 
 RCS integration is merged in kelihlodversson/rcs#40, with libcmini#24 fixing
 x32 cookie lookup. Its GUI test uses normal GEMlib headers and the shared CRT,

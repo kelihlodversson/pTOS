@@ -25,7 +25,7 @@ static __inline__ AES_WINDOW_STATE *window_state(AESGLOBAL *global)
 
 struct visible_region {
     struct visible_region *next;
-    LONG bounds[4];
+    CUIS_RECT bounds;
 };
 static void discard_regions(struct visible_region **head)
 {
@@ -428,21 +428,21 @@ static short local_wind_delete(short id, AESGLOBAL *global)
 
 static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AESGLOBAL *global)
 {
-    LONG state[4], result, left, top, right, bottom, edge;
+    CUIS_RECT state;
+    LONG result, left, top, right, bottom, edge;
     ULONG index;
     GRECT work;
     struct visible_region *snapshot = NULL, **tail = &snapshot, *item;
     if (first) {
         /* Copy the complete CUIS snapshot before frame painting can replace it. */
         for (index = 0; ; index++) {
-            result = cuis_call6(CUIS_REGION_INFO,window->native,index,(uintptr_t)state,0,0,0);
+            result = cuis_call6(CUIS_REGION_INFO,window->native,index,(uintptr_t)&state,0,0,0);
             if (result < 0) { discard_regions(&snapshot); return 0; }
             if (!result) break;
             item = aes_temporary_alloc(sizeof(*item),global);
             if (!item) { discard_regions(&snapshot); return 0; }
             item->next = NULL;
-            item->bounds[0] = state[0]; item->bounds[1] = state[1];
-            item->bounds[2] = state[2]; item->bounds[3] = state[3];
+            item->bounds = state;
             *tail = item; tail = &item->next;
         }
         discard_regions(&window->regions);
@@ -457,15 +457,14 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
             out->g_x = out->g_y = out->g_w = out->g_h = 0;
             return 1;
         }
-        state[0] = item->bounds[0]; state[1] = item->bounds[1];
-        state[2] = item->bounds[2]; state[3] = item->bounds[3];
+        state = item->bounds;
         window->regions = item->next;
         (void)aes_resource_discard(item);
-        left = state[0] > work.g_x ? state[0] : work.g_x;
-        top = state[1] > work.g_y ? state[1] : work.g_y;
-        right = state[0] + state[2]; edge = (LONG)work.g_x + work.g_w;
+        left = state.x > work.g_x ? state.x : work.g_x;
+        top = state.y > work.g_y ? state.y : work.g_y;
+        right = state.x + state.width; edge = (LONG)work.g_x + work.g_w;
         if (right > edge) right = edge;
-        bottom = state[1] + state[3]; edge = (LONG)work.g_y + work.g_h;
+        bottom = state.y + state.height; edge = (LONG)work.g_y + work.g_h;
         if (bottom > edge) bottom = edge;
         if (work.g_w > 0 && work.g_h > 0 && right > left && bottom > top) {
             out->g_x = (short)left; out->g_y = (short)top;

@@ -30,7 +30,7 @@
 #include "string.h"
 #include <stdarg.h>
 
-#if defined(X32_USERLAND)
+#if defined(DESK_USERLAND)
 #include "deskaes.h"
 #endif
 
@@ -50,7 +50,7 @@
  * with 16 input parameters)
  */
 #define CHECK_RANGE(v, min, max) \
-    ((v) >= min && (v) <= max ? (v) : __extension__({ int x[-((v) < min) - ((v) > max)]; sizeof(x); }) )
+    ((v) >= min && (v) <= max ? (v) : __extension__({ int x[-((v) < min) - ((v) > max)]; (int)sizeof(x); }) )
 #define AES_CTRL_CODE(op, nintin, nintout, naddrin) \
     ((((CHECK_RANGE(op, 10, 137)) - 10) << 9) | \
      ((CHECK_RANGE(nintin, 0, 15)) << 5) | \
@@ -69,7 +69,7 @@ typedef struct gemblkstr
 
 static GEMBLK           gb;
 
-static UWORD            control[C_SIZE];
+static UWORD            desk_control[C_SIZE];
 GLOBAL AESGLOBAL        global;
 static UWORD            int_in[I_SIZE];
 static UWORD            int_out[O_SIZE];
@@ -78,7 +78,7 @@ static intptr_t         addr_out[AO_SIZE];
 
 static __inline__ WORD gem(const GEMBLK *gb)
 {
-#if defined(X32_USERLAND)
+#if defined(DESK_USERLAND)
     WORD retval = desk_aes_dispatch(gb->gb_pcontrol[0], gb->gb_pglobal,
                          gb->gb_pintin, gb->gb_pintout, gb->gb_padrin, gb->gb_padrout);
 #elif defined(__arm__)
@@ -136,7 +136,7 @@ static __inline__ WORD gem(const GEMBLK *gb)
 
 static void gem_if0(UWORD ctrlcode)
 {
-    UWORD *pc = control;
+    UWORD *pc = desk_control;
 
     *pc++ = (ctrlcode >> 9) + 10;
     *pc++ = (ctrlcode >> 5) & 0x0f;
@@ -158,7 +158,7 @@ static WORD gem_if(UWORD ctrlcode)
  */
 WORD appl_init(void)
 {
-    gb.gb_pcontrol = control;
+    gb.gb_pcontrol = desk_control;
     gb.gb_pglobal = &global;
     gb.gb_pintin = int_in;
     gb.gb_pintout = int_out;
@@ -314,7 +314,7 @@ WORD evnt_multi(UWORD flags, UWORD bclk, UWORD bmsk, UWORD bst,
     MT_HICOUNT = thc;
 
     gem_if0(AES_CTRL_CODE(EVNT_MULTI, 0, 7, 1));
-    control[1] = 16;
+    desk_control[1] = 16;
     gem(&gb);
 
     *pmx = EV_MX;

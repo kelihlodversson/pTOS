@@ -24,7 +24,8 @@ config CONF_WITH_CUIS_OBSERVER_TEST
 
 config CONF_WITH_LIBAES
     bool "Experimental userspace GEM AES library over CUIS"
-    depends on ARCH_X86_64 && CONF_WITH_ELF_SHARED && CONF_WITH_XFS && CONF_WITH_FPOLL_TIME64
+    depends on CONF_WITH_ELF_SHARED && CONF_WITH_XFS && CONF_WITH_FPOLL_TIME64
+    depends on ARCH_X86_64 || ((ARCH_ARM || ARCH_M68K_CLASSIC) && CONF_WITH_CDIS_SURFACES)
     select CONF_WITH_CUIS
     select CONF_WITH_RAMFS
     default n

@@ -30,7 +30,7 @@ LONG dos_avail_anyram(void);
 WORD dos_free(void *maddr);
 WORD dos_shrink(void *maddr, LONG length);
 
-#ifdef X32_USERLAND
+#if defined(X32_USERLAND) || defined(DESK_USERLAND)
 /* The external desktop shares the pt/libc directory bindings with EmuCON. */
 struct _dta;
 struct _dta *Fgetdta(void);

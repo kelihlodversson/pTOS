@@ -31,7 +31,7 @@
 
 /* The staged load belongs to kernel AES accessory startup. External x32
  * EmuDesk uses libaes and has no caller or kernel-mode binding for it. */
-#ifndef X32_USERLAND
+#if !defined(X32_USERLAND) && !defined(DESK_USERLAND)
 WORD pgmld(WORD handle, char *pname, LONG **ldaddr)
 {
     LONG    length, ret;

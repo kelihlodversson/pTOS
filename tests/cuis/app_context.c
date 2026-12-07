@@ -107,6 +107,11 @@ void aes_shell_init(AES_APP_CONTEXT *context)
 {
     shell_initializations++; context->shell.command[0] = 'A';
 }
+void aes_shell_init_prg(AES_APP_CONTEXT *context, const AES_PRG_LAUNCH *prg)
+{
+    (void)prg;
+    aes_shell_init(context);
+}
 void aes_windows_reset(AESGLOBAL *global) { (void)global; }
 void aes_desktop_reset(AESGLOBAL *global) { (void)global; }
 void aes_graphics_reset(AESGLOBAL *global) { (void)global; }

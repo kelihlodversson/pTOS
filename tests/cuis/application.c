@@ -237,6 +237,8 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
 }
 void aes_menu_reset(AESGLOBAL *global) { (void)global; }
 void aes_shell_init(AES_APP_CONTEXT *context) { (void)context; }
+void aes_shell_init_prg(AES_APP_CONTEXT *context, const AES_PRG_LAUNCH *prg)
+{ (void)context; (void)prg; }
 static LONG complete_poll(CUIS_POLL_RESULT *record)
 {
     if (state_error) return state_error;

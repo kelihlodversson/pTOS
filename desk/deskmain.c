@@ -1974,7 +1974,7 @@ static WORD desk_xlate_fix(void)
 /*
  *  Close desktop windows
  */
-void static close_desktop_windows(void)
+static void close_desktop_windows(void)
 {
     WNODE *pw;
 

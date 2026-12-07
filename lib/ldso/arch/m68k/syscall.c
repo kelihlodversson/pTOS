@@ -12,20 +12,35 @@
 #include "runtime.h"
 #include "../../../../include/pexecve.h"
 #include "../../../../include/threadcalls.h"
+#include "../../../../include/fpoll_abi.h"
 
 static const char *shape(uint32_t fn)
 {
     switch (fn) {
     case 0x09: return "l";              /* Cconws (string) */
     case 0x3d: return "lw";             /* Fopen (name, mode) */
+    case 0x36:                         /* Dfree */
+    case 0x3c:                         /* Fcreate */
+    case 0x44:                         /* Mxalloc */
+    case 0x47: return "lw";             /* Dgetpath */
     case 0x3e: return "w";              /* Fclose (handle) */
+    case 0x3f:                         /* Fread */
+    case 0x40:                         /* Fwrite */
+    case 0x4a:                         /* Mshrink */
+    case 0x56: return "wll";            /* Frename */
+    case 0x43:                         /* Fattrib */
+    case 0x57:                         /* Fdatime */
     case 0x42: return "lww";            /* Fseek (offset, handle, mode) */
     case 0x4b: return "wlll";           /* Pexec (mode, name, tail, environment) */
     case 0x4c: return "w";              /* Pterm (code) */
     case 0x104: return "wlw";           /* Fcntl (handle, argument, command) */
+    case 0x130: return "wll";           /* Dcntl (command, path, argument) */
     case 0x13a: return "wwl";          /* Pwaitpid (pid, flags, usage) */
     case 0x154: return "wll";           /* Ssystem (mode, arg1, arg2) */
     case 0x17d: return "llw";           /* Maccess (address, length, mode) */
+    case 0x06:                         /* Crawio */
+    case 0x0e: return "w";              /* Dsetdrv */
+    case GEMDOS_FPOLL_TIME64: return "llll";
     case GEMDOS_PINFO: return "wll";    /* Pinfo (operation, output, size) */
     case GEMDOS_PEXECVE: return "wlll";
     default: return "llllll";

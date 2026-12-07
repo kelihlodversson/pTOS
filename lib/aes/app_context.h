@@ -4,6 +4,7 @@
 #define LIBAES_APP_CONTEXT_H
 #include "autoconf.h"
 #include "aesglobal.h"
+#include "aes_prg.h"
 #include "graphics_state.h"
 #include "window_state.h"
 #include "desktop_state.h"
@@ -31,6 +32,7 @@ typedef struct aes_app_context {
 } AES_APP_CONTEXT;
 
 void aes_shell_init(AES_APP_CONTEXT *context);
+void aes_shell_init_prg(AES_APP_CONTEXT *context, const AES_PRG_LAUNCH *prg);
 AES_SHELL_STATE *aes_shell_state(AESGLOBAL *global);
 
 /* A live context is a caller precondition, just as for other heap objects.

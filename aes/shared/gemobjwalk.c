@@ -23,7 +23,6 @@ BYTE ob_sst(OBJECT *tree, WORD obj, OBSPEC *pspec, WORD *pstate, WORD *ptype,
 {
     WORD    th;
     OBJECT  *objptr = tree + obj;
-    TEDINFO *ted;
 
     pt->g_w = objptr->ob_width;
     pt->g_h = objptr->ob_height;
@@ -44,8 +43,9 @@ BYTE ob_sst(OBJECT *tree, WORD obj, OBSPEC *pspec, WORD *pstate, WORD *ptype,
     case G_BOXTEXT:
     case G_FTEXT:
     case G_FBOXTEXT:
-        ted = pspec->tedinfo;
-        th = ted->te_thickness;
+        /* An absent spec still supplies the object's geometry and state. */
+        if (pspec->index != -1L)
+            th = pspec->tedinfo->te_thickness;
         break;
     case G_BOX:
     case G_BOXCHAR:
