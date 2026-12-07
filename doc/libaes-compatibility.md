@@ -4,7 +4,7 @@ This is the current **x32 `CONF_WITH_LIBAES`** source API inventory for #661.
 Native applications use GEMlib's pTOS `gem.h` backend and `libaes.so`, without
 CUIS setup or a userspace AES server. The native `mt_*` interface takes
 `AESGLOBAL *`. Initialize submodules before building; pTOS builds the static
-`obj/gemlib/libgem.a` bindings automatically. External clients link that archive
+`obj/gemlib/<arch>/libgem.a` bindings automatically. External clients link that archive
 before `-laes`. `include/gem.h` forwards to GEMlib; `include/libaes.h` declares
 only the implementation API. On pTOS, GEMlib calls userspace libaes over CUIS.
 

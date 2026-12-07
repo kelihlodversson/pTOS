@@ -32,6 +32,26 @@ _start:
 	tst.w intout
 	bne fail
 
+	move.w #42,control		/* objc_draw: hidden and depth-limited payloads */
+	move.w #6,control+2
+	move.l #draw_tree,addrin
+	clr.w intin
+	move.w #1,intin+2
+	clr.l intin+4
+	clr.l intin+8
+	bsr aes_call
+	tst.l %d0
+	bne fail
+	cmp.w #1,intout
+	bne fail
+	move.w #1,intin
+	move.w #8,intin+2		/* draw the hidden subtree directly */
+	bsr aes_call
+	tst.l %d0
+	bne fail
+	cmp.w #1,intout
+	bne fail
+
 	move.w global+4,intin
 	move.l #name,addrin
 	move.w #35,control		/* menu_register */
@@ -88,6 +108,22 @@ hit_tree:
 	.word -1,-1,-1,28,0x20,0	/* G_STRING, LASTOB */
 	.long 0
 	.word 0,0,32,32
+draw_tree:
+	.word -1,1,3,20,0,0		/* root box */
+	.long 0x1100
+	.word 0,0,64,64
+	.word 3,2,2,31,0x80,0		/* hidden icon with a child */
+	.long 0
+	.word 0,0,32,32
+	.word 1,-1,-1,31,0,0
+	.long 0
+	.word 0,0,16,16
+	.word 0,4,4,20,0,0		/* visible box, but its child is below depth one */
+	.long 0x1100
+	.word 32,0,32,32
+	.word 3,-1,-1,31,0x20,0
+	.long 0
+	.word 0,0,16,16
 	.bss
 	.even
 block:
@@ -95,7 +131,7 @@ block:
 global:
 	.space 30
 intin:
-	.space 8
+	.space 12
 intout:
 	.space 2
 addrin:

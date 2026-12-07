@@ -15,9 +15,9 @@ LIBAES_LINK = $(PTLIBC_LINK)
 endif
 
 # Classic bindings are linked into each native client from GEMlib.
-LIBAES_BINDINGS = obj/gemlib/libgem.a
+LIBAES_BINDINGS = obj/gemlib/$(LDSO_ARCH-y)/libgem.a
 $(LIBAES_BINDINGS): $(wildcard lib/gemlib/ptos/*.[ch]) lib/gemlib/ptos/build.mk include/libaes.h include/aesglobal.h
-	$(MAKE) -C lib/gemlib BACKEND=ptos ARCH=$(LDSO_ARCH-y) PTOS_INCLUDE="$(abspath include)" PTOS_BUILD="$(abspath obj/gemlib)" CC="$(LDSO_CC)" AR="$(LDSO_AR)"
+	$(MAKE) -C lib/gemlib BACKEND=ptos ARCH=$(LDSO_ARCH-y) PTOS_INCLUDE="$(abspath include)" PTOS_BUILD="$(abspath $(@D))" CC="$(LDSO_CC)" AR="$(LDSO_AR)"
 
 # Ordinary shared ELF, distinct from the historic fixed-image import stubs.
 PTLIBC_LINK += -Wl,-rpath-link,$(abspath obj/libvdi):$(abspath obj/ldso)
@@ -173,7 +173,7 @@ $(LIBAES_OBJDIR)/directory_alias.o: lib/aes/directory_alias.c lib/aes/directory_
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_ABI) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
 
-$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h lib/aes/object_helpers.h lib/aes/resource_context.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h aes/gemobjop.h lib/aes/object_helpers.h lib/aes/resource_context.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 

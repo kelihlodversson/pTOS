@@ -4,7 +4,7 @@ Native ELF clients use the mt_* functions declared by include/libaes.h
 with the canonical AESGLOBAL from include/aesglobal.h. OrthoTOS calls
 the separate userspace aes() parameter-block entry on 68k. Classic wrappers,
 aes_global, gl_apid/gl_ap_version and public rectangle helpers are supplied by
-GEMlib's pTOS backend, linked into each caller from obj/gemlib/libgem.a before
+GEMlib's pTOS backend, linked into each caller from obj/gemlib/<arch>/libgem.a before
 -laes. include/gem.h forwards to that backend. Initialize the GEMlib submodule
 before building, and rebuild native clients against this private ABI change.
 GEMlib's appl_init and successful appl_exit update its binding id/version;

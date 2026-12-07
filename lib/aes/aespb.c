@@ -3,6 +3,7 @@
 #include "aesdefs.h"
 #include "gemsuper.h"
 #include "libaes.h"
+#include "gemobjop.h"
 #include "app_context.h"
 #include "application.h"
 #include "object_helpers.h"
@@ -272,8 +273,17 @@ static BOOL object_roots(const WORD *parents, UBYTE *state, unsigned int count)
     return TRUE;
 }
 
+static void check_draw_payload(void *context, OBJECT *tree, WORD index, LONG x, LONG y)
+{
+    BOOL *ok = context;
+    (void)x;
+    (void)y;
+    if (*ok && !(tree[index].ob_flags & HIDETREE))
+        *ok = object_payload(tree+index,FALSE);
+}
+
 static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD other,
-                            const char *text, AESGLOBAL *global)
+                            const WORD *in, const char *text, AESGLOBAL *global)
 {
     unsigned int count, i;
     WORD *parents, parent;
@@ -282,7 +292,7 @@ static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD ot
     BOOL ok = FALSE;
     BOOL write = opcode != OBJC_DRAW && opcode != OBJC_FIND && opcode != OBJC_OFFSET &&
         opcode != WIND_SET && opcode != MENU_POPUP;
-    BOOL draw = opcode != OBJC_FIND && opcode != OBJC_OFFSET && opcode != OBJC_ADD &&
+    BOOL uses_payload = opcode != OBJC_FIND && opcode != OBJC_OFFSET && opcode != OBJC_ADD &&
         opcode != OBJC_DELETE && opcode != OBJC_ORDER && opcode != RSRC_OBFIX &&
         opcode != MENU_ICHECK;
 
@@ -307,12 +317,22 @@ static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD ot
     } else if (opcode != RSRC_OBFIX && opcode != MENU_POPUP) {
         if (!connected[index] || (other != NIL && !connected[other])) goto done;
     }
-    if (draw)
+    if (opcode == OBJC_DRAW) {
+        BOOL valid = TRUE;
+        if (in[1] >= 0 && in[1] <= MAX_DEPTH)
+            everyobj(&valid,(OBJECT *)tree,index,tree[index].ob_next,check_draw_payload,0,0,in[1]);
+        if (!valid) goto done;
+    } else if (opcode == OBJC_CHANGE) {
+        if (in[7] && (UWORD)in[6] != tree[index].ob_state &&
+            !(tree[index].ob_flags & HIDETREE) && !object_payload(tree+index,FALSE)) goto done;
+    } else if (opcode == OBJC_EDIT) {
+        if (!object_payload(tree+index,TRUE)) goto done;
+    } else if (uses_payload) {
         for (i = 0; i < count; i++) {
-            BOOL edit = (opcode == OBJC_EDIT && i == (unsigned int)index) ||
-                (opcode == FORM_DO && (tree[i].ob_flags & EDITABLE));
+            BOOL edit = opcode == FORM_DO && (tree[i].ob_flags & EDITABLE);
             if ((connected[i] || opcode == MENU_POPUP) && !object_payload(tree+i,edit)) goto done;
         }
+    }
     if (opcode == MENU_TEXT &&
         (!object_spec(tree+index,&spec) || spec.index == -1 ||
          !accessible(spec.free_string,strlen(text)+1,TRUE))) goto done;
@@ -369,28 +389,28 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
     case EVNT_MULTI:
         return !(in[0] & MU_MESAG) || accessible(first,16,TRUE);
     case MENU_BAR:
-        return !first || object_operands(first,opcode,ROOT,NIL,NULL,global);
+        return !first || object_operands(first,opcode,ROOT,NIL,in,NULL,global);
     case MENU_IENABLE:
-        return object_operands(first,opcode,in[0] & 0x7fff,NIL,NULL,global);
+        return object_operands(first,opcode,in[0] & 0x7fff,NIL,in,NULL,global);
     case MENU_TEXT:
-        return readable_string(second,256) && object_operands(first,opcode,in[0],NIL,second,global);
+        return readable_string(second,256) && object_operands(first,opcode,in[0],NIL,in,second,global);
     case MENU_ICHECK: case MENU_TNORMAL: case OBJC_DELETE: case OBJC_DRAW:
     case OBJC_FIND: case OBJC_OFFSET: case OBJC_ORDER: case OBJC_EDIT:
     case OBJC_CHANGE: case FORM_DO: case FORM_BUTTON: case FORM_KEYBD: case RSRC_OBFIX:
-        return object_operands(first,opcode,in[0],NIL,NULL,global);
+        return object_operands(first,opcode,in[0],NIL,in,NULL,global);
     case FORM_CENTER:
-        return object_operands(first,opcode,ROOT,NIL,NULL,global);
+        return object_operands(first,opcode,ROOT,NIL,in,NULL,global);
     case OBJC_ADD: case GRAF_SLIDEBOX:
-        return object_operands(first,opcode,in[0],in[1],NULL,global);
+        return object_operands(first,opcode,in[0],in[1],in,NULL,global);
     case GRAF_WATCHBOX:
-        return object_operands(first,opcode,in[1],NIL,NULL,global);
+        return object_operands(first,opcode,in[1],NIL,in,NULL,global);
     case MENU_REGISTER: case FORM_ALERT: case RSRC_LOAD: case SCRP_WRITE:
         return readable_string(first,256);
     case MENU_POPUP: {
         const MENU *menu = first;
         return aligned_access(menu,sizeof(*menu),FALSE) && aligned_access(second,sizeof(MENU),TRUE) &&
                menu->mn_item >= ROOT &&
-               object_operands(menu->mn_tree,opcode,menu->mn_menu,menu->mn_item,NULL,global);
+               object_operands(menu->mn_tree,opcode,menu->mn_menu,menu->mn_item,in,NULL,global);
     }
     case GRAF_MOUSE:
         return in[0] != USER_DEF || accessible(first,sizeof(MFORM),FALSE);
@@ -410,7 +430,7 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
         case WF_NAME: case WF_INFO:
             return readable_string(window_pointer,128);
         case WF_NEWDESK:
-            return !window_pointer || object_operands(window_pointer,opcode,in[4],NIL,NULL,global);
+            return !window_pointer || object_operands(window_pointer,opcode,in[4],NIL,in,NULL,global);
         default:
             return TRUE;
         }
