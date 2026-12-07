@@ -4,7 +4,7 @@
 #include "cuis.h"
 
 #if defined(__x86_64__) && defined(__ILP32__)
-static __inline__ LONG cuis_x32_syscall(ULONG service, ULONG function, UQUAD a,
+static __inline__ UQUAD cuis_x32_syscall(ULONG service, ULONG function, UQUAD a,
                                         UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     register UQUAD ax __asm__("rax") = ((UQUAD)service << 32) | function;
@@ -14,7 +14,7 @@ static __inline__ LONG cuis_x32_syscall(ULONG service, ULONG function, UQUAD a,
     __asm__ volatile ("syscall" : "+a"(ax)
         : "r"(di), "r"(si), "r"(dx), "r"(r10), "r"(r8), "r"(r9)
         : "rcx", "r11", "memory", "cc");
-    return (LONG)ax;
+    return ax;
 }
 
 static __inline__ LONG cuis_x32_call(ULONG function, UQUAD a, UQUAD b, UQUAD c,

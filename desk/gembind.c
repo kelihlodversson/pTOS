@@ -30,7 +30,7 @@
 #include "string.h"
 #include <stdarg.h>
 
-#if defined(X32_USERLAND)
+#if defined(DESK_USERLAND)
 #include "deskaes.h"
 #endif
 
@@ -50,7 +50,7 @@
  * with 16 input parameters)
  */
 #define CHECK_RANGE(v, min, max) \
-    ((v) >= min && (v) <= max ? (v) : __extension__({ int x[-((v) < min) - ((v) > max)]; sizeof(x); }) )
+    ((v) >= min && (v) <= max ? (v) : __extension__({ int x[-((v) < min) - ((v) > max)]; (int)sizeof(x); }) )
 #define AES_CTRL_CODE(op, nintin, nintout, naddrin) \
     ((((CHECK_RANGE(op, 10, 137)) - 10) << 9) | \
      ((CHECK_RANGE(nintin, 0, 15)) << 5) | \
@@ -78,7 +78,7 @@ static intptr_t         addr_out[AO_SIZE];
 
 static __inline__ WORD gem(const GEMBLK *gb)
 {
-#if defined(X32_USERLAND)
+#if defined(DESK_USERLAND)
     WORD retval = desk_aes_dispatch(gb->gb_pcontrol[0], gb->gb_pglobal,
                          gb->gb_pintin, gb->gb_pintout, gb->gb_padrin, gb->gb_padrout);
 #elif defined(__arm__)

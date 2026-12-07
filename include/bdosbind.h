@@ -17,7 +17,7 @@
 #include "directory.h"
 #include "config.h"
 
-#if CONF_WITH_KCALL && (defined(__LP64__) || !defined(__x86_64__))   /* (not the x32 programs) */
+#if CONF_WITH_KCALL && !defined(DESK_USERLAND) && (defined(__LP64__) || !defined(__x86_64__))   /* (not the x32 programs) */
 /*
  * Kernel code (CONF_WITH_KCALL) does not trap into GEMDOS: these are plain C calls
  * to the implementations (bdos/kcall.c).  Only the calls kernel

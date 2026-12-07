@@ -1,10 +1,14 @@
-/* Freestanding x32 EmuDesk process runtime. GPL version 2 or later. */
+/* Native EmuDesk process runtime. GPL version 2 or later. */
 #include "emutos.h"
 #include "gemdos.h"
 #include "bdosdefs.h"
 #include "obdefs.h"
 #include "deskmain.h"
+#if defined(__x86_64__)
 #include "syscall.h"
+#elif defined(__arm__)
+#include "runtime.h"
+#endif
 #include "asm.h"
 #include <stdarg.h>
 #include "string.h"
@@ -41,7 +45,12 @@ int main(int argc, char **argv, char **envp)
 
 /* Every supported variadic call has an explicit arity. Unused registers
  * are always zero, including the no-argument calls. */
+#if !defined(__m68k__)
+#if defined(__arm__)
+long trap1(int function, ...)
+#else
 long trap1(WORD function, ...)
+#endif
 {
     va_list ap;
     long args[4] = { 0, 0, 0, 0 };
@@ -65,8 +74,13 @@ long trap1(WORD function, ...)
     for (i = 0; i < n; i++)
         args[i] = va_arg(ap, long);
     va_end(ap);
+#if defined(__arm__)
+    return dl_syscall((UWORD)function,args[0],args[1],args[2],args[3],0,0);
+#else
     return desk_syscall(1, (UWORD)function, args[0], args[1], args[2], args[3]);
+#endif
 }
+#endif
 
 /* Resource paths supplied by EmuDesk are already absolute boot-drive paths. */
 WORD sh_find(char *path);

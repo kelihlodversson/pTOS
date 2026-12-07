@@ -575,6 +575,7 @@ PTLIBC_CRT = $(LIBCMINI_OBJDIR)/elfcrt0.o
 PTLIBC_LINK = -L$(PTLIBC_SHARED_DIR) -lc -Wl,-rpath-link,$(PTLIBC_CMPT_DIR)
 
 include lib/ldso/build.mk
+PTLIBC_GUEST_DIR = $(LDSO_RUNTIME_DIR)/LIB/$(if $(ARCH_X86_64),X32,$(LDSO_LIBNAME-y))
 endif
 ifeq ($(CONF_WITH_LIBAES),y)
 include lib/aes/build.mk
@@ -1549,7 +1550,6 @@ endif
 # Stage the native SDK runtime beside the ELF interpreter.
 ifeq ($(CONF_WITH_ELF_SHARED),y)
 ifneq (,$(findstring -unknown-ptos-,$(PTLIBC_TARGET)))
-PTLIBC_GUEST_DIR = $(LDSO_RUNTIME_DIR)/LIB/$(if $(ARCH_X86_64),X32,$(LDSO_LIBNAME-y))
 $(PTLIBC_SHARED_DIR)/libc.so: FORCE $(LIBCMINI_STAMP)
 	+$(LIBCMINI_MAKE) libc.so
 $(PTLIBC_GUEST_DIR)/LIBC.SO: $(PTLIBC_SHARED_DIR)/libc.so

@@ -225,10 +225,10 @@ ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/ldso/test/runtime-fixtures.stamp
 endif
 
-ifdef ARCH_X86_64
 # Native client programs use the SDK startup object and shared libc.
 LDSO_CLIENT_CFLAGS = $(LDSO_CFLAGS) -fno-builtin -Ilib/pt-libc/include
 
+ifdef ARCH_X86_64
 obj/ldso/test/libuse.so: tests/ldso_client/library.c $(PTLIBC_SHARED_DIR)/libc.so tests/elf_client.h
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -nostdlib -shared -Wl,--hash-style=sysv,-z,now,-soname,libuse.so \
@@ -244,13 +244,13 @@ ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: obj/ldso/test/client.elf obj/ldso/test/clientpie.elf
 endif
 
+endif # ARCH_X86_64
+
 # Native consumers use the ordinary ELF interpreter and shared runtime.
 LDSO_APP_CFLAGS = -fPIC
 LDSO_APP_LDFLAGS = $(LDSO_CFLAGS-y) $(LDSO_LDFLAGS) -nostdlib -no-pie \
-                  -Wl,--hash-style=sysv,-z,now,-z,noexecstack,-e,_start \
-                  -Wl,--dynamic-linker,/GEMSYS/LIB/X32/LD.SO \
-                  -Wl,-Ttext-segment=0x400000
-endif # ARCH_X86_64
+                  -Wl,--hash-style=sysv,-z,now,-e,_start \
+                  -Wl,--dynamic-linker,$(LDSO_INTERP-y) $(LDSO_APP_BASE)
 
 LDSO_RUNTIME_DIR = obj/ldso/runtime/GEMSYS
 ifdef ARCH_X86_64

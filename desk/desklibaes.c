@@ -6,8 +6,8 @@
 #include "aesdefs.h"
 #include "string.h"
 #include "gemrslib.h"
-#include "cuis.h"
-#include "syscall.h"
+#include "cuisbind.h"
+#include "runtime.h"
 #include "shutdown.h"
 
 LONG desk_reap_child(WORD pid);
@@ -15,20 +15,29 @@ LONG desk_reap_child(WORD pid)
 {
     /* EmuDesk is the launching parent. AES notification does not reap for it.
      * A stale message must never turn into wait-any or a blocking wait. */
-    return pid > 0 ? desk_syscall(1,0x13a,pid,1,0,0) : -33;
+    if (pid <= 0) return EFILNF;
+#if defined(__x86_64__)
+    return cuis_x32_syscall(1,0x13a,pid,1,0,0,0,0);
+#else
+    return dl_syscall(0x13a,pid,1,0,0,0,0);
+#endif
 }
 
 void desk_poweroff(void);
 void desk_poweroff(void)
 {
-    (void)desk_syscall(1,GEMDOS_SHUTDOWN,SHUT_POWER,0,0,0);
+#if defined(__x86_64__)
+    (void)cuis_x32_syscall(1,GEMDOS_SHUTDOWN,SHUT_POWER,0,0,0,0,0);
+#else
+    (void)dl_syscall(GEMDOS_SHUTDOWN,SHUT_POWER,0,0,0,0,0);
+#endif
 }
 static LONG desk_batch_status(CUIS_BATCH_STATUS *status)
 {
-    LONG session = desk_syscall(CUIS_SERVICE_CLASS,CUIS_SESSION_START,0,0,0,0);
+    LONG session = cuis_native_call(CUIS_SESSION_START,0,0,0,0,0,0);
 
-    return session < 0 ? session : desk_syscall(CUIS_SERVICE_CLASS,CUIS_STREAM_BATCH,
-        session,CUIS_BATCH_COMMAND(CUIS_BATCH_QUERY,0),(uintptr_t)status,0);
+    return session < 0 ? session : cuis_native_call(CUIS_STREAM_BATCH,
+        session,CUIS_BATCH_COMMAND(CUIS_BATCH_QUERY,0),(uintptr_t)status,0,0,0);
 }
 
 LONG desk_shutdown_token(void);
@@ -67,7 +76,7 @@ BOOL desk_shutdown_ready(void)
 WORD desk_shifted_key(WORD scancode);
 WORD desk_shifted_key(WORD scancode)
 {
-    return desk_syscall(CUIS_SERVICE_CLASS,CUIS_KEYMAP_LOOKUP,scancode,1,0,0);
+    return cuis_native_call(CUIS_KEYMAP_LOOKUP,scancode,1,0,0,0,0);
 }
 
 WORD desk_aes_dispatch(UWORD opcode, AESGLOBAL *global, UWORD *input, UWORD *out,
