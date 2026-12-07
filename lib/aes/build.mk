@@ -23,7 +23,8 @@ $(LIBAES_BINDINGS): $(wildcard lib/gemlib/ptos/*.[ch]) lib/gemlib/ptos/build.mk 
 PTLIBC_LINK += -Wl,-rpath-link,$(abspath obj/libvdi):$(abspath obj/ldso)
 LIBAES_RELRO-$(ARCH_X86_64) = -Wl,-z,relro
 LIBAES_RELRO-$(ARCH_M68K) = -Wl,-z,relro
-LIBAES_CFLAGS = $(LIBAES_ABI) -DLIBAES_CONTEXTS $(LDSO_CFLAGS) -DOB_WALK_COORD=LONG -MMD -MP -Iinclude -Iobj -Iutil $(if $(ARCH_X86_64),,-Iinclude/arch/$(ARCH))
+LIBAES_AS_FLAGS-$(ARCH_M68K) = -Wa,--register-prefix-optional
+LIBAES_CFLAGS = $(LIBAES_ABI) $(LIBAES_AS_FLAGS-y) -DLIBAES_CONTEXTS $(LDSO_CFLAGS) -DOB_WALK_COORD=LONG -MMD -MP -Iinclude -Iobj -Iutil $(if $(ARCH_X86_64),,-Iinclude/arch/$(ARCH))
 LIBAES_TRANSPORT-y = lib/aes/transport.c
 LIBAES_OS_OBJECTS = $(if $(ARCH_X86_64),$(LIBAES_OBJDIR)/draw_memory.o,$(LIBAES_OBJDIR)/gemdos_syscall.o)
 $(LIBAES_OBJDIR)/gemdos_syscall.o: $(LDSO_SYSCALL-y) $(AUTOCONF_H)

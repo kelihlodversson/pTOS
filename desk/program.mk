@@ -25,7 +25,8 @@ $(DESK_OBJDIR)/desk_vdi.o: lib/gemlib/mt_gem.h include/libvdi_driver.h lib/vdi/i
 
 # Keep the desktop's private AES wrappers local to the executable.
 DESK_NATIVE_INCLUDES = $(if $(ARCH_X86_64),-Idesk/x32,-idirafter desk/x32) -Iinclude/arch/$(ARCH)
-DESK_CFLAGS = $(filter-out -Wextra -Werror,$(LDSO_CFLAGS)) -fno-builtin -fno-tree-loop-distribute-patterns -DDESK_USERLAND               $(DESK_NATIVE_INCLUDES) -Iinclude -Iobj -Idesk -Iaes -Iaes/shared -Iutil -ffunction-sections -fdata-sections -fvisibility=hidden
+DESK_AS_FLAGS-$(ARCH_M68K) = -Wa,--register-prefix-optional
+DESK_CFLAGS = $(DESK_AS_FLAGS-y) $(filter-out -Wextra -Werror,$(LDSO_CFLAGS)) -fno-builtin -fno-tree-loop-distribute-patterns -DDESK_USERLAND               $(DESK_NATIVE_INCLUDES) -Iinclude -Iobj -Idesk -Iaes -Iaes/shared -Iutil -ffunction-sections -fdata-sections -fvisibility=hidden
 $(DESK_OBJDIR)/%.o: desk/x32/%.c $(AUTOCONF_H) | $(DESK_OBJDIR)
 	$(LDSO_CC) $(DESK_CFILE_FLAGS) $(DEPFLAGS) -c $< -o $@
 DESK_CFILE_FLAGS = $(strip $(DESK_CFLAGS) $($(current_dir)_copts))
