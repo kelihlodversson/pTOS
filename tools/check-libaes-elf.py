@@ -64,7 +64,8 @@ def check(library, archive, clients):
         fields = line.split()
         if len(fields) == 3:
             definitions.add(fields[2])
-    native_only = {"mt_graf_surface_handle", "mt_graf_xor_begin", "mt_graf_xor_end"}
+    native_only = {"mt_graf_surface_handle", "mt_graf_xor_begin", "mt_graf_xor_end",
+                   "mt_wind_draw_begin", "mt_wind_draw_end"}
     assert native_only <= expected, ("missing native-only exports", native_only - expected)
     bindings = {name[3:] for name in expected - native_only} | state | {"inside", "rc_constrain", "rc_equal", "rc_intersect", "rc_union"}
     assert definitions == bindings, ("GEMlib archive ownership", definitions - bindings, bindings - definitions)
