@@ -129,6 +129,56 @@ static int linea_raster(void)
 }
 #endif
 
+static int adjacent_bars(short parent)
+{
+    enum { WIDTH = 8, HEIGHT = 8, STRIDE = 64 };
+    unsigned char pixels[HEIGHT * STRIDE] = {0};
+    MFDB image = {pixels, WIDTH, HEIGHT, 1, 0, 32, 0, 0, 0};
+    MFDB *address = &image;
+    short c[15] = {100, 0, 0, 20, 0, 1, parent};
+    short in[20] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, WIDTH-1, HEIGHT-1};
+    short points[4] = {1, 1, WIDTH-2, HEIGHT-2}, out[45], extents[12];
+    VDIPB pb = {c, in, points, out, extents};
+    int x, y;
+
+    __builtin_memcpy(c+7, &address, sizeof(address));
+    VDI_CHECK(vdi_call(&pb) == E_OK && c[6] > 0);
+    c[0] = 129; c[1] = 2; c[3] = 1; in[0] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 104; c[1] = 0; in[0] = 0;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 25;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 11; c[1] = 2; c[3] = 0; c[5] = 1;
+    points[0] = 0; points[1] = 1; points[2] = WIDTH-1; points[3] = 3;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    points[0] = WIDTH-1; points[1] = HEIGHT-2; points[2] = 0; points[3] = 4;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    for (y = 0; y < HEIGHT; y++) for (x = 0; x < WIDTH; x++) {
+        unsigned char expected = x > 0 && x < WIDTH-1 && y > 0 && y < HEIGHT-1 ? 255 : 0;
+        const unsigned char *p = pixels+y*STRIDE+x*4;
+        VDI_CHECK(p[0] == expected && p[1] == expected && p[2] == expected);
+    }
+    c[0] = 23; c[1] = 0; c[3] = 1; in[0] = 0;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 25; in[0] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 104;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 11; c[1] = 2; c[3] = 0;
+    points[0] = 2; points[1] = 2; points[2] = 5; points[3] = 5;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    for (y = 2; y <= 5; y++) for (x = 2; x <= 5; x++) {
+        unsigned char expected = x == 2 || x == 5 || y == 2 || y == 5 ? 0 : 255;
+        const unsigned char *p = pixels+y*STRIDE+x*4;
+        VDI_CHECK(p[0] == expected && p[1] == expected && p[2] == expected);
+    }
+    c[0] = 101; c[1] = 0; c[5] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    (void)Cconws("libvdi adjacent bars without perimeters: PASS\r\n");
+    return 0;
+}
+
 static int contour_fill(short parent)
 {
     enum { WIDTH = 8, HEIGHT = 8, STRIDE = 64 };
@@ -943,6 +993,7 @@ int main(void)
     VDI_CHECK(!linea_raster());
 #endif
     VDI_CHECK(!mapped_surfaces(&pb, in, pts));
+    VDI_CHECK(!adjacent_bars(parent));
     VDI_CHECK(!overlapping_surface_copy(parent));
     VDI_CHECK(!contour_fill(parent));
     VDI_CHECK(!scoped_redraw());

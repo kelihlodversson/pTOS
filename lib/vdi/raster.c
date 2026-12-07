@@ -402,11 +402,31 @@ void vdi_raster_polygon_row(struct screen *w, const short *p, int count, int y,
     }
 }
 
+static void fill_perimeter(struct screen *w, const short *p, int count)
+{
+    short edge[4];
+    int i, j;
+    for (i = 0, j = count - 1; i < count; j = i++) {
+        edge[0] = p[2*j]; edge[1] = p[2*j+1];
+        edge[2] = p[2*i]; edge[3] = p[2*i+1];
+        vdi_raster_line(w, edge, 0, 0xffff, w->fill_pen);
+    }
+}
+
+void vdi_raster_bar(struct screen *w, const short *p, const uint16_t *pattern, uint16_t mask)
+{
+    /* A GEM bar fills both endpoint rows even with its perimeter disabled. */
+    vdi_raster_rect(w, p, w->fill_pen, pattern, mask);
+    if (w->fill_perimeter) {
+        const short corners[] = {p[0], p[1], p[2], p[1], p[2], p[3], p[0], p[3]};
+        fill_perimeter(w, corners, 4);
+    }
+}
+
 void vdi_raster_polygon(struct screen *w, const short *p, int count,
                         const uint16_t *pattern, uint16_t mask)
 {
-    short edge[4];
-    int top, bottom, y, i, j;
+    int top, bottom, y, i;
     if (count < 3 || count > 256) return;
     if (w->fill_style || w->mode == 1) {
         top = bottom = p[1];
@@ -420,11 +440,5 @@ void vdi_raster_polygon(struct screen *w, const short *p, int count,
         for (y = bottom; y > top; y--)
             vdi_raster_polygon_row(w, p, count, y, pattern, mask);
     }
-    if (w->fill_perimeter) {
-        for (i = 0, j = count - 1; i < count; j = i++) {
-            edge[0] = p[2*j]; edge[1] = p[2*j+1];
-            edge[2] = p[2*i]; edge[3] = p[2*i+1];
-            vdi_raster_line(w, edge, 0, 0xffff, w->fill_pen);
-        }
-    }
+    if (w->fill_perimeter) fill_perimeter(w, p, count);
 }
