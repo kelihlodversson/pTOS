@@ -209,7 +209,9 @@ static BOOL object_payload(const OBJECT *object, BOOL edit)
     BOOL formatted;
 
     if (!object_spec(object,&spec)) return FALSE;
-    if (spec.index == -1) return !edit;
+    if (spec.index == -1)
+        return !edit && type != G_TEXT && type != G_BOXTEXT &&
+               type != G_FTEXT && type != G_FBOXTEXT;
     switch (type) {
     case G_STRING: case G_BUTTON: case G_TITLE:
         return readable_string(spec.free_string,128);
