@@ -10,7 +10,8 @@
 extern void *fopen(const char *, const char *);
 extern size_t fread(void *, size_t, size_t, void *);
 extern int fclose(void *);
-static UBYTE disk[16384], original[16384];
+static UBYTE disk[16384] __attribute__((aligned(__alignof__(void *))));
+static UBYTE original[16384];
 static LONG disk_size, position;
 static int files, allocations, alloc_after = -1, reads, short_read, close_error, seek_error, graphics_error;
 static int close_keeps_handle, close_calls;
@@ -92,6 +93,11 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
         if (seek_error) return (UQUAD)(QUAD)EACCDN;
         position = (c == 1 ? position : c == 2 ? disk_size : 0)+(LONG)a;
         return position;
+    case 0x17d:
+        if (a < (uintptr_t)disk || a > (uintptr_t)disk+(ULONG)disk_size ||
+            b > (uintptr_t)disk+(ULONG)disk_size-a)
+            return (QUAD)EIMBA;
+        return E_OK;
     default: return (UQUAD)(QUAD)EINVFN;
     }
 }
@@ -277,7 +283,7 @@ int main(int argc, char **argv)
     }
     VERIFY(rsrc_free() == 1 && !allocations);
     /* Two indirect colour icons alias the same disk specification slot.
-     * Include a direct reference to the same icon as well. */
+     * A direct reference selects the second packed icon. */
     {
         OBJECT *tree;
         CICONBLK *colour;
@@ -285,30 +291,50 @@ int main(int argc, char **argv)
             ((int)disk[36+2*24+13]<<16) |
             ((int)disk[36+2*24+14]<<8) | disk[36+2*24+15];
         int extension = (size+3)&~3;
-        int table = extension+12, block = table+8;
+        int table = extension+12, block = table+12, second = block+54;
         disk_word(0,4); disk_word(34,extension);
-        memset(disk+size,0,block+54-size);
-        disk_long(extension,block+54); disk_long(extension+4,table);
-        disk_long(table,block); disk_long(table+4,0xffffffffUL);
+        memset(disk+size,0,second+54-size);
+        disk_long(extension,second+54); disk_long(extension+4,table);
+        disk_long(table+4,0xdeadbeefUL); disk_long(table+8,0xffffffffUL);
         disk_word(block+22,16); disk_word(block+24,1);
         disk_word(block+38,0xa55a); disk_word(block+40,0xffff);
+        disk_word(second+22,16); disk_word(second+24,1);
+        disk_word(second+38,0x4321); disk_word(second+40,0xffff);
         disk_long(slot,0);
         disk_word(36+2*24+6,G_CICON); disk_word(36+3*24+6,G_CICON);
-        disk_word(36+5*24+6,G_CICON); disk_long(36+5*24+12,0);
-        disk_size = block+54;
+        disk_word(36+5*24+6,G_CICON); disk_long(36+5*24+12,1);
+        disk_size = second+54;
         VERIFY(rsrc_load("GEMTEST.RSC") == 1);
         VERIFY(rsrc_gaddr(R_TREE,0,&address) == 1); tree = address;
         VERIFY(tree[2].ob_spec.indirect == tree[3].ob_spec.indirect);
         colour = tree[2].ob_spec.indirect->ciconblk;
         VERIFY(colour == tree[3].ob_spec.indirect->ciconblk &&
-            colour == tree[5].ob_spec.ciconblk);
+            colour != tree[5].ob_spec.ciconblk &&
+            tree[5].ob_spec.ciconblk->monoblk.ib_pdata[0] == 0x4321);
         VERIFY(colour->monoblk.ib_wicon == 16 &&
             colour->monoblk.ib_pdata[0] == (WORD)0xa55a &&
             colour->monoblk.ib_pmask[0] == (WORD)0xffff);
         VERIFY(rsrc_free() == 1 && !allocations && !files);
+        /* rcfix decodes the same packed file. On this host the returned
+         * native trees own their storage and the source stays serialized. */
+        VERIFY(mt_rsrc_rcfix(disk,&aes_global) == 1 && allocations == 2);
+        VERIFY(!mt_rsrc_rcfix(disk,&aes_global));
+        VERIFY(rsrc_gaddr(R_TREE,0,&address) == 1); tree = address;
+        VERIFY(tree[2].ob_spec.indirect == tree[3].ob_spec.indirect &&
+            tree[2].ob_spec.indirect->ciconblk->monoblk.ib_pdata[0] == (WORD)0xa55a &&
+            tree[5].ob_spec.ciconblk->monoblk.ib_pdata[0] == 0x4321);
+        VERIFY(disk[1] == 4 && disk[table+4] == 0xde);
+        VERIFY(rsrc_free() == 1 && !allocations && !files);
+        disk_size--;
+        VERIFY(!mt_rsrc_rcfix(disk,&aes_global) && !allocations);
+        disk_size++;
+        disk_long(extension,disk_size-1);
+        VERIFY(!mt_rsrc_rcfix(disk,&aes_global) && !allocations);
+        disk_long(extension,disk_size);
         /* Invalid indices must fail before any pointer fixup. */
-        disk_long(slot,1);
+        disk_long(slot,2);
         VERIFY(rsrc_load("GEMTEST.RSC") == 0 && !allocations && !files);
+        VERIFY(!mt_rsrc_rcfix(disk,&aes_global) && !allocations);
         memcpy(disk,original,sizeof(disk)); disk_size = size;
     }
     /* Failed reset releases retain ownership, but never remain selectable.

@@ -1,7 +1,6 @@
 /* Native-endian, native-structure GEM resource relocation.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "gemrcfix.h"
-#include "obdefs.h"
 #include "string.h"
 
 static BOOL region(const RSHDR *h, uintptr_t offset, size_t bytes, size_t alignment)
@@ -57,7 +56,7 @@ static void *relocated(const RSHDR *h, uintptr_t offset)
 {
     return offset == (uintptr_t)-1 ? (void *)-1L : (char *)h+offset;
 }
-/* Values 2..6 identify compatible pointer-slot interpretations. 1 protects
+/* Values 2..7 identify compatible pointer-slot interpretations. 1 protects
  * data that must remain unchanged, including immediate indirect box specs. */
 static UBYTE slot_role(UWORD type)
 {
@@ -68,10 +67,12 @@ static UBYTE slot_role(UWORD type)
     case G_ICON: return 4;
     case G_IMAGE: return 5;
     case G_USERDEF: return 6;
+    case G_CICON: return 7;
     default: return 0;
     }
 }
-static BOOL spec(const RSHDR *h, const OBSPEC *from, OBSPEC *to, UWORD type, UBYTE *roles)
+static BOOL spec(const RSHDR *h, const OBSPEC *from, OBSPEC *to, UWORD type, UBYTE *roles,
+                 CICONBLK *const *colours, LONG ncolours)
 {
     uintptr_t offset;
     /* Read a complete native slot, including wide-host offset fixtures. */
@@ -93,13 +94,18 @@ static BOOL spec(const RSHDR *h, const OBSPEC *from, OBSPEC *to, UWORD type, UBY
     case G_STRING: case G_BUTTON: case G_TITLE:
         if (!text(h,offset,0,roles)) return FALSE;
         break;
-    default: return FALSE; /* Colour/extended resources are a separate format. */
+    case G_CICON:
+        if (offset >= (uintptr_t)ncolours) return FALSE;
+        to->ciconblk = colours[offset];
+        return TRUE;
+    default: return FALSE;
     }
     to->indirect = relocated(h,offset);
     return TRUE;
 }
 
-BOOL rs_rcfix_native(const RSHDR *h, RSHDR *out, UBYTE *roles)
+BOOL rs_rcfix_native(const RSHDR *h, RSHDR *out, UBYTE *roles,
+                     CICONBLK *const *colours, LONG ncolours)
 {
     const OBJECT *objects;
     const TEDINFO *ted;
@@ -115,7 +121,7 @@ BOOL rs_rcfix_native(const RSHDR *h, RSHDR *out, UBYTE *roles)
     size_t bytes;
     WORD i, j;
     struct { size_t start, end; } spans[7];
-    if (h->rsh_rssize < sizeof(*h) || (h->rsh_vrsn & ~1)) return FALSE;
+    if (h->rsh_rssize < sizeof(*h) || (h->rsh_vrsn & ~(NEW_FORMAT_RSC | 1))) return FALSE;
 #define TABLE(field,count,type) table(h,h->field,h->count,sizeof(type),__alignof__(type))
     if (!TABLE(rsh_object,rsh_nobs,OBJECT) || !TABLE(rsh_tedinfo,rsh_nted,TEDINFO) ||
         !TABLE(rsh_iconblk,rsh_nib,ICONBLK) || !TABLE(rsh_bitblk,rsh_nbb,BITBLK) ||
@@ -141,9 +147,9 @@ BOOL rs_rcfix_native(const RSHDR *h, RSHDR *out, UBYTE *roles)
             if (!slot_role(objects[i].ob_type) ||
                 !payload(h,offset,sizeof(OBSPEC),__alignof__(OBSPEC),roles,slot_role(objects[i].ob_type)) ||
                 !spec(h,(const OBSPEC *)((const char *)h+offset),
-                      (OBSPEC *)((char *)out+offset),objects[i].ob_type,roles)) return FALSE;
+                      (OBSPEC *)((char *)out+offset),objects[i].ob_type,roles,colours,ncolours)) return FALSE;
             target[i].ob_spec.indirect = relocated(h,offset);
-        } else if (!spec(h,&objects[i].ob_spec,&target[i].ob_spec,objects[i].ob_type,roles)) return FALSE;
+        } else if (!spec(h,&objects[i].ob_spec,&target[i].ob_spec,objects[i].ob_type,roles,colours,ncolours)) return FALSE;
     }
     ted = (const TEDINFO *)((const char *)h+h->rsh_tedinfo);
     tt = (TEDINFO *)((char *)out+h->rsh_tedinfo);

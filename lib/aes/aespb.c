@@ -13,6 +13,7 @@
 #include "shell_state.h"
 #include "transport.h"
 #include "gemerror.h"
+#include "endian.h"
 #include "string.h"
 
 #define CLASSIC_CONTEXT_TAG 0x41455343L
@@ -527,8 +528,9 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
         return in[0] >= 0 && accessible(first,in[0],FALSE);
     case 115: {
         const RSHDR *header = first;
-        return aligned_access(header,sizeof(*header),TRUE) &&
-               header->rsh_rssize >= sizeof(*header) && accessible(header,header->rsh_rssize,TRUE);
+        return aligned_access(header,sizeof(*header),FALSE) &&
+               (((be2cpu16(header->rsh_vrsn) & ~1) == NEW_FORMAT_RSC) ||
+                (header->rsh_rssize >= sizeof(*header) && accessible(header,header->rsh_rssize,TRUE)));
     }
     default:
         return TRUE;

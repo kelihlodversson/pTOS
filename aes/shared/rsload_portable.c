@@ -89,7 +89,7 @@ struct native_rsc_layout {
 };
 
 struct disk_cicon_info {
-    LONG table;
+    LONG table, blocks;
     LONG ciconblks;
     LONG cicons;
 };
@@ -238,7 +238,7 @@ static BOOL userblk_offset(const struct disk_rsc *disk, ULONG spec, LONG *index)
 }
 
 static BOOL scan_disk_ciconblk(const struct disk_rsc *disk, LONG offset,
-                               LONG *cicon_count)
+                               LONG *cicon_count, LONG *end)
 {
     LONG words, pos, i, planes, header, payload;
     BOOL selected;
@@ -282,6 +282,7 @@ static BOOL scan_disk_ciconblk(const struct disk_rsc *disk, LONG offset,
             return FALSE;
     }
     *cicon_count += count;
+    *end = pos;
     return TRUE;
 }
 
@@ -291,6 +292,7 @@ static BOOL scan_disk_cicons(const struct disk_rsc *disk, struct disk_cicon_info
     ULONG offset;
 
     info->table = 0L;
+    info->blocks = 0L;
     info->ciconblks = 0L;
     info->cicons = 0L;
     if ((disk->hdr.rsh_vrsn & NEW_FORMAT_RSC) == 0)
@@ -301,20 +303,27 @@ static BOOL scan_disk_cicons(const struct disk_rsc *disk, struct disk_cicon_info
     offset = disk_ulong(disk, disk->hdr.rsh_rssize+4L);
     if ((offset == 0L) || (offset == (ULONG)-1L))
         return TRUE;
-    if ((offset & 1L) || !disk_range(disk, offset, 4L))
+    if ((offset & 1L) || offset < (ULONG)disk->hdr.rsh_rssize + 12 || !disk_range(disk, offset, 4L))
         return FALSE;
     info->table = offset;
+    /* The on-disk table counts icons. Its slots are placeholders for
+     * pointers, and the packed blocks follow the terminator in order. */
     for (pos = offset; disk_range(disk, pos, 4L); pos += 4L)
     {
-        offset = disk_ulong(disk, pos);
-        if (offset == (ULONG)-1L)
-            return TRUE;
-        if (!scan_disk_ciconblk(disk, offset, &info->cicons)
-            || (info->ciconblks == 0x7fffL))
+        if (disk_ulong(disk, pos) == (ULONG)-1L)
+            break;
+        if (info->ciconblks == 0x7fffL)
             return FALSE;
         info->ciconblks++;
     }
-    return FALSE;
+    if (!disk_range(disk, pos, 4L))
+        return FALSE;
+    info->blocks = pos + 4L;
+    pos = info->blocks;
+    for (offset = 0; offset < (ULONG)info->ciconblks; offset++)
+        if (!scan_disk_ciconblk(disk, pos, &info->cicons, &pos))
+            return FALSE;
+    return TRUE;
 }
 
 static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon_info *cicons,
@@ -536,7 +545,7 @@ static BOOL copy_disk_words(WORD *dest, const struct disk_rsc *disk, LONG offset
 static BOOL materialize_cicons(UBYTE *image, const struct native_rsc_layout *layout,
                                const struct disk_rsc *disk, const struct disk_cicon_info *info)
 {
-    LONG pos, table_pos, block, words, count, i, j, header;
+    LONG pos, block, words, count, i, j, header;
     CICONBLK **table;
     CICONBLK *ciconblk;
     CICON *cicon;
@@ -549,9 +558,9 @@ static BOOL materialize_cicons(UBYTE *image, const struct native_rsc_layout *lay
         return TRUE;
     }
     cicon = (CICON *)(image + layout->cicons);
-    for (i = 0, table_pos = info->table; i < info->ciconblks; i++, table_pos += 4L)
+    for (i = 0, pos = info->blocks; i < info->ciconblks; i++)
     {
-        block = disk_ulong(disk, table_pos);
+        block = pos;
         ciconblk = (CICONBLK *)(image + layout->ciconblks + i*sizeof(CICONBLK));
         table[i] = ciconblk;
         words = (((LONG)disk_word(disk, block+22L) + 15L) / 16L)
@@ -914,3 +923,14 @@ OBJECT *rs_loadmem(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const void *rsmem, LON
 
     return pglobal->ap_ptree[0];
 }
+
+#ifdef LIBAES_CONTEXTS
+/* Leave coordinate fixing and tree validation to the owning AES context,
+ * just as when reading a resource from a file. */
+WORD aes_resource_decode(RESOURCE_CONTEXT *aes_resource, AESGLOBAL *pglobal,
+                         const void *rsmem, LONG size)
+{
+    struct disk_rsc disk;
+    return disk_header(&disk, rsmem, size) && materialize_rsc(aes_resource,pglobal,&disk);
+}
+#endif
