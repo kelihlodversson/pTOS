@@ -132,14 +132,24 @@ void cdis_console_emergency(void)
     }
 }
 
-void cdis_console_copy_rows(UBYTE *screen, ULONG first_row, ULONG rows)
+void cdis_console_copy_area(UBYTE *screen, ULONG x, ULONG y, ULONG columns, ULONG rows)
 {
-    ULONG offset;
+    ULONG offset, unit;
 
-    if (!terminal.base || !screen || first_row >= terminal.height) return;
-    if (rows > terminal.height - first_row) rows = terminal.height - first_row;
-    offset = first_row * terminal.pitch;
-    memcpy(screen + offset, terminal.base + offset, rows * terminal.pitch);
+    if (!terminal.base || !screen || x >= terminal.width || y >= terminal.height) return;
+    if (rows > terminal.height - y) rows = terminal.height - y;
+    if (columns > terminal.width - x) columns = terminal.width - x;
+    offset = y * terminal.pitch;
+    if (!x && columns == terminal.width) {
+        memcpy(screen + offset, terminal.base + offset, rows * terminal.pitch);
+        return;
+    }
+    unit = terminal.format == SCREEN_PIXEL_RGB565 ? 2 : 4;
+    offset += x * unit;
+    while (rows--) {
+        memcpy(screen + offset, terminal.base + offset, columns * unit);
+        offset += terminal.pitch;
+    }
 }
 
 void cdis_console_frame(void)
@@ -157,7 +167,7 @@ void cdis_console_frame(void)
     if (!screen) return;
     rows = terminal.height - terminal.row;
     if (rows > 32) rows = 32;
-    cdis_console_copy_rows(screen, terminal.row, rows);
+    cdis_console_copy_area(screen, 0, terminal.row, terminal.width, rows);
     terminal.row += rows;
     if (terminal.row == terminal.height) terminal.copying = FALSE;
 }

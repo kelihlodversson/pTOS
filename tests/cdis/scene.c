@@ -52,6 +52,20 @@ static int launch_console(LONG session, const char *action)
     return status >= 0 && ((status & 0xffff) != 0) == (*action == 'f');
 }
 
+static int wait_for_scanout(const char *marker)
+{
+    short start_x, start_y, x, y;
+    int i;
+    if (!scene_pointer_position(&start_x,&start_y)) return 0;
+    probe_gemdos(9,(uintptr_t)marker,0,0,0);
+    for (i = 0; i < 500; i++) {
+        if (!scene_pointer_position(&x,&y)) return 0;
+        if (x != start_x || y != start_y) return 1;
+        probe_gemdos(GEMDOS_FPOLL_TIME64,0,0,0,20);
+    }
+    return 0;
+}
+
 static int show_masked_surface(ULONG format, short x, short y, uint32_t color, LONG ordinary_window)
 {
     CDIS_LAYOUT layout = {format, 16, 16, 64};
@@ -104,7 +118,7 @@ static int report_aes_failure(const char *test, int line)
 int main(int argc, char **argv)
 {
     const char *args[] = { "C:\\MODTEST.TOS", 0 };
-    LONG session, rear, front;
+    LONG session, rear, front, beside;
     volatile uint32_t *pixels;
     if (argc == 2) {
         if (argv[1][0] == 'w')
@@ -122,11 +136,15 @@ int main(int argc, char **argv)
     session = probe_session_open();
     if (session < 0) goto fail;
     front = probe_window_create(8, 8, 56, 48);
-    if (front < 0 || !surface(front, 8, 8, 56, 48, 56 * 4, 0x00905610) ||
-        probe_window_show(front) < 0) goto fail;
-    probe_gemdos(9, (uintptr_t)"CDIS standalone window ready\r\n", 0, 0, 0);
-    probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1800);
-    if (probe_call5(CUIS_WINDOW_DESTROY,front,0,0,0,0) < 0) goto fail;
+    beside = probe_window_create(0, 0, 8, 48);
+    if (front < 0 || beside < 0 || !surface(beside, 0, 0, 8, 48, 8 * 4, 0x00c58137)) goto fail;
+    pixels = surface(front, 8, 8, 56, 48, 56 * 4, 0x00905610);
+    if (!pixels || probe_window_show(beside) < 0 || probe_window_show(front) < 0) goto fail;
+    if (!wait_for_scanout("CDIS standalone window ready\r\n")) goto fail;
+    pixels[4 * 56 + 4] = 0x0016307a;
+    if (!wait_for_scanout("CDIS standalone write ready\r\n")) goto fail;
+    if (probe_call5(CUIS_WINDOW_DESTROY,front,0,0,0,0) < 0 ||
+        probe_call5(CUIS_WINDOW_DESTROY,beside,0,0,0,0) < 0) goto fail;
     probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1800);
     if (!test_pointer_callbacks()) goto fail;
     if (report_aes_failure("Parent GEM window",test_independent_aes(0))) goto fail;
@@ -143,14 +161,13 @@ int main(int argc, char **argv)
     if (!pixels || probe_window_show(rear) < 0 || probe_window_show(front) < 0 ||
         !show_masked_surface(CDIS_MASKED_RGB8888_LE,12,12,0x0060e080,rear) ||
         !show_masked_surface(CDIS_INVERT_MASK_LE,13,13,0x0060e080,rear)) goto fail;
-    probe_gemdos(9, (uintptr_t)"CDIS mapped scene ready\r\n", 0, 0, 0);
     /* A modal overlay must present while its owner holds the display lock.
      * Releasing the lock also reclaims the temporary layer. */
-    probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1500);
+    if (!wait_for_scanout("CDIS mapped scene ready\r\n")) goto fail;
     if (probe_display_lock(session, 0, 0) < 0) goto fail;
-    probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 3000);
+    if (!wait_for_scanout("CDIS overlays retired\r\n")) goto fail;
     if (!launch_console(session, "normal")) goto fail;
-    probe_gemdos(GEMDOS_FPOLL_TIME64, 0, 0, 0, 1500);
+    if (!wait_for_scanout("CDIS normal console restored\r\n")) goto fail;
     if (!launch_console(session, "fault")) goto fail;
     probe_gemdos(9,(uintptr_t)"CDIS direct write imminent\r\n",0,0,0);
     pixels[5 * (FRONT_STRIDE / 4) + 5] = 0x00e01090;

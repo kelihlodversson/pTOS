@@ -33,6 +33,10 @@ def sample(qemu, path):
                  for x, y in ((4, 4), (12, 12), (13, 13), (47, 36), (37, 29)))
 
 
+def acknowledge(qemu):
+    command(qemu, "input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 4}}])
+
+
 def run(work):
     boot = work / "EFI/BOOT"
     boot.mkdir(parents=True)
@@ -73,11 +77,17 @@ def run(work):
                 if qemu.poll() is not None or (serial.exists() and b"scene setup failed" in serial.read_bytes()):
                     raise RuntimeError(serial.read_text(errors="replace") if serial.exists() else "QEMU exited")
                 time.sleep(0.05)
-            for visible in (True, False):
-                while (sample(qemu, work / "scanout.ppm")[1] == "905610") != visible:
+            for marker, expected in ((b"CDIS standalone window ready", ("c58137", "905610")),
+                                     (b"CDIS standalone write ready", ("c58137", "16307a"))):
+                while marker not in serial.read_bytes() or sample(qemu, work / "scanout.ppm")[:2] != expected:
                     if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
                         raise RuntimeError(serial.read_text(errors="replace"))
                     time.sleep(0.05)
+                acknowledge(qemu)
+            while sample(qemu, work / "scanout.ppm")[1] == "16307a":
+                if b"scene setup failed" in serial.read_bytes() or qemu.poll() is not None:
+                    raise RuntimeError(serial.read_text(errors="replace"))
+                time.sleep(0.05)
             for pressed in (True, False):
                 marker = b"CDIS pointer callback ready" if pressed else b"CDIS pointer callback down"
                 while marker not in serial.read_bytes():
@@ -121,8 +131,14 @@ def run(work):
             overlay = (desktop[0], "60e080", "4f8fcf", *desktop[3:])
             direct_write_start = None
             observed = None
-            for expected in (overlay, desktop, ("ff0000",) * 5, desktop, ("00ff00",) * 5,
-                             desktop[:-1] + ("e01090",)):
+            for marker, expected in (
+                (b"CDIS mapped scene ready", overlay),
+                (b"CDIS overlays retired", desktop),
+                (b"", ("ff0000",) * 5),
+                (b"CDIS normal console restored", desktop),
+                (b"", ("00ff00",) * 5),
+                (b"CDIS direct write imminent", desktop[:-1] + ("e01090",)),
+            ):
                 try:
                     while True:
                         log = serial.read_bytes()
@@ -131,13 +147,15 @@ def run(work):
                         if direct_write_start is None and b"CDIS direct write imminent" in log:
                             direct_write_start = time.monotonic()
                         observed = sample(qemu, work / "scanout.ppm")
-                        if observed == expected:
-                            if expected in (("ff0000",) * 5, ("00ff00",) * 5):
+                        if marker in log and observed == expected:
+                            if not marker:
                                 command(qemu, "send-key", keys=[{"type": "qcode", "data": "v"}])
+                            elif marker != b"CDIS direct write imminent":
+                                acknowledge(qemu)
                             break
                         time.sleep(0.05)
                 except TimeoutError as error:
-                    raise TimeoutError(f"Expected {expected}, saw {observed}\n"
+                    raise TimeoutError(f"Expected {marker!r} with {expected}, saw {observed}\n"
                                        + serial.read_text(errors="replace")) from error
             direct_write_elapsed = time.monotonic() - direct_write_start if direct_write_start is not None else None
         finally:

@@ -26,9 +26,15 @@ static BOOL displayed_hidden(void)
 static BOOL console_scanout_visible = TRUE;
 BOOL cdis_console_ready(void) { return TRUE; }
 void cdis_console_visible(BOOL visible) { console_scanout_visible = visible; }
-void cdis_console_copy_rows(UBYTE *screen, ULONG first_row, ULONG rows)
+void cdis_console_copy_area(UBYTE *screen, ULONG x, ULONG y, ULONG columns, ULONG rows)
 {
-    (void)screen; (void)first_row; (void)rows;
+    SCREEN_MODE_DESC mode;
+    ULONG row, column;
+    screen_get_current_mode_desc(&mode);
+    for (row = y; row < y + rows; row++) {
+        ULONG *pixels = (ULONG *)(screen + row * mode.pitch);
+        for (column = x; column < x + columns; column++) pixels[column] = 0x00555555;
+    }
 }
 #endif
 static BOOL text_console_active;

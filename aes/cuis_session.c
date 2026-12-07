@@ -616,7 +616,8 @@ void cuis_compose_tick(void)
         if (strip.bottom - strip.top > 32) strip.bottom = strip.top + 32;
         cuis_scanout_pointer(TRUE);
         if (need_backdrop)
-            cdis_console_copy_rows((UBYTE *)physbase(), strip.top, strip.bottom - strip.top);
+            cdis_console_copy_area((UBYTE *)physbase(), strip.left, strip.top,
+                                   strip.right - strip.left, strip.bottom - strip.top);
         cdis_compose_rows(&mode, (UBYTE *)physbase(), layers, count, &strip);
         cuis_scanout_pointer(FALSE);
     }

@@ -166,6 +166,8 @@ and composition after a direct mapped CPU write. Two independent GEM
 processes also paint overlapping windows. It checks that
 masked truecolor layers reveal the underlying pixels, present while the
 owner holds the display lock, and are reclaimed on its release.
+In a standalone scene, repainting a window preserves its unchanged neighbor
+on the same console scanlines.
 
 ### Opcode status
 

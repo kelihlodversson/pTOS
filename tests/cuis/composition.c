@@ -149,6 +149,24 @@ static int composition_checks(void)
     CHECK(test_scanout[14] == 120);
     cuis_process_exit(run);
     CHECK(!test_images[0].refs && !test_images[1].refs && !test_images[2].refs);
+
+    /* A console-backed standalone scene has two windows sharing scanlines.
+     * Repainting one must preserve the other outside the damaged columns. */
+    CHECK(cuis_service(CUIS_SESSION_START, 0) >= 0);
+    rear = cuis_window_service(CUIS_WINDOW_CREATE, 0, 1, 3, 2, 0);
+    front = cuis_window_service(CUIS_WINDOW_CREATE, 4, 1, 3, 2, 0);
+    CHECK(rear >= 0 && front >= 0);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SHOW, rear, 0, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SHOW, front, 0, 0, 0, 0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[10] == 400 && test_scanout[13] == 0x00555555 && test_scanout[14] == 300);
+    test_images[1].color = 500;
+    test_images[1].revision++;
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[10] == 500 && test_scanout[13] == 0x00555555 && test_scanout[14] == 300);
+    cuis_process_exit(run);
     cdis_cursor_pause(FALSE);
     display_width = 1024; display_height = 768;
     return 0;
