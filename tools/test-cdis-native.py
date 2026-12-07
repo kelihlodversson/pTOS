@@ -41,7 +41,7 @@ def pixels(qemu, screenshot, *points):
         return tuple(colours)
 
 
-def boot(arch, work):
+def boot(arch, fastcall, work):
     arm = arch == "ARM"
     machine = "virt,highmem=off" if arm else "virt"
     cpu = "cortex-a7" if arm else "m68040"
@@ -49,9 +49,11 @@ def boot(arch, work):
     guest = work / "root"
     libraries = guest / "GEMSYS/LIB" / arch
     libraries.mkdir(parents=True)
-    for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO", "LIBFT2.SO"):
+    runtime = ("LIBCF.SO", "LIBCMPTF.SO", "LIBVDIF.SO", "LIBFT2F.SO") if fastcall else (
+        "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO", "LIBFT2.SO")
+    for name in ("LD.SO", *runtime):
         shutil.copy(Path("obj/ldso/runtime/GEMSYS/LIB") / arch / name, libraries)
-    shutil.copy("obj/libvdi/SCENEN.TOS", guest / "EMUCON.TOS")
+    shutil.copy("obj/libvdi/SCENEF.TOS" if fastcall else "obj/libvdi/SCENEN.TOS", guest / "EMUCON.TOS")
     disk = work / "disk.img"
     subprocess.run(["sh", "tools/mkhdisk.sh", disk, "16777216", *sorted(guest.iterdir())],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -91,13 +93,16 @@ def boot(arch, work):
         finally:
             qemu.terminate()
             qemu.wait()
-    print(f"{arch} native CUIS input and VDI/CDIS scanout: PASS")
+    print(f"{arch}{' fastcall' if fastcall else ''} native CUIS input and VDI/CDIS scanout: PASS")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=("ARM", "M68K"))
+    parser.add_argument("--fastcall", action="store_true", help="use fastcall m68k userspace libraries")
     args = parser.parse_args()
+    if args.fastcall and args.arch != "M68K":
+        parser.error("--fastcall requires M68K")
 
     def timeout(signum, frame):
         raise TimeoutError("Timed out waiting for native CDIS scanout")
@@ -105,4 +110,4 @@ if __name__ == "__main__":
     signal.signal(signal.SIGALRM, timeout)
     signal.alarm(60)
     with tempfile.TemporaryDirectory(prefix="cdis-native-") as temp:
-        boot(args.arch, Path(temp))
+        boot(args.arch, args.fastcall, Path(temp))

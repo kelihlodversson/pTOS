@@ -4,15 +4,59 @@
 #include <stdio.h>
 #include "cdisbind.h"
 #include "cuisbind.h"
+#include "gemerror.h"
 #include "libvdi_driver.h"
 #include "libvdi_surface.h"
+#include "pclone.h"
+#include "threadcalls.h"
 #include "../include/mmapcall.h"
+#include "../pclone/trap.h"
 #ifdef __m68k__
 #include <mint/linea.h>
 #include "vdi_linea.h"
 #endif
 
 #define REQUIRE(expr) do { if (!(expr)) { puts("CDIS native FAIL: " #expr); return 1; } } while (0)
+
+struct scope_peer {
+    VDI_RENDER_CONTEXT *context;
+    VDI_SURFACE *target;
+    LONG owner_scope;
+    volatile int passed;
+};
+
+#if defined(__m68k__) && defined(__FASTCALL__)
+__attribute__((__cdecl__))
+#endif
+static void check_peer_scope(void *argument)
+{
+    struct scope_peer *peer = argument;
+    LONG scope;
+
+    if (vdi_context_end(peer->context,peer->owner_scope) != EINVAL) return;
+    scope = vdi_context_begin(peer->context,peer->target,0,0,NULL);
+    if (scope > 0 && vdi_context_end(peer->context,scope) == E_OK) peer->passed = 1;
+}
+
+static int check_context(VDI_RENDER_CONTEXT *context, VDI_SURFACE *target, LONG scope)
+{
+    struct ptos_clone_args clone = {0};
+    struct scope_peer peer = {context,target,scope,0};
+    long tid;
+    int32_t status = -1;
+
+    clone.flags = CLONE_VM | CLONE_SAME_PROCESS;
+    clone.entry = check_peer_scope;
+    clone.argument = &peer;
+    clone.stack_size = 16384;
+    clone.stack_base = (void *)Malloc(clone.stack_size);
+    REQUIRE((intptr_t)clone.stack_base > 0);
+    tid = pclone_trap(&clone,sizeof(clone));
+    REQUIRE(tid > 0);
+    REQUIRE(trap_1_wll(GEMDOS_PTHJOIN,tid,(long)&status) == E_OK && status == 0);
+    REQUIRE(Mfree(clone.stack_base) == E_OK && peer.passed);
+    return 0;
+}
 
 static int cursor(short handle, short opcode, short value)
 {
@@ -59,10 +103,11 @@ int main(void)
     CDIS_DISPLAY display;
     CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 48, 48, 48 * 4};
     VDI_SURFACE *target;
+    VDI_RENDER_CONTEXT *context;
     short c[15] = {1, 0, 0, 11}, in[11] = {1,1,1,1,1,1,1,1,1,1,2};
     short points[4], out[45], coords[12];
     VDIPB pb = {c,in,points,out,coords};
-    LONG session, window, fd, address;
+    LONG session, window, fd, address, scope;
     volatile unsigned char *pixels;
     short x, y, handle;
     int step;
@@ -82,7 +127,12 @@ int main(void)
     REQUIRE(window >= 0);
     REQUIRE(cuis_native_call(CUIS_WINDOW_SURFACE,window,fd,0,0,0,0) == 0);
     REQUIRE(vdi_surface_map(fd,x,y,&target) == 0);
-    vdi_open_surface(&pb,target,0);
+    context = vdi_context_create();
+    REQUIRE(context);
+    vdi_open_context(&pb,context);
+    scope = vdi_context_begin(context,target,x,y,NULL);
+    REQUIRE(scope > 0);
+    REQUIRE(check_context(context,target,scope) == 0);
     vdi_surface_unmap(target);
     REQUIRE(c[6] > 0);
     handle = c[6];
@@ -131,8 +181,10 @@ int main(void)
     }
     REQUIRE(step < 300 && c[4] == 1 && out[0] == 'a');
     REQUIRE(cuis_native_call(CUIS_WINDOW_DESTROY,window,0,0,0,0,0) == 0);
+    REQUIRE(vdi_context_end(context,scope) == 0);
     c[0] = 2; c[6] = handle;
     REQUIRE(vdi_call(&pb) == 0);
+    vdi_context_release(context);
     REQUIRE(Fclose(fd) == 0);
     REQUIRE(sys6(GEMDOS_MUNMAP,address,layout.stride * layout.height,0,0,0,0) == 0);
     REQUIRE(cuis_native_call(CUIS_SESSION_END,session,0,0,0,0,0) == 0);

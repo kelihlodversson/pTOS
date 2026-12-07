@@ -219,13 +219,15 @@ writes and idle clean surfaces separately. Record rendering and composition
 timings per architecture with emulator and hardware results identified.
 
 The `Native libvdi and CDIS scanout` CI job also runs the scene fixture on
-virt-ARM and virt-m68k with CUIS enabled, including a fastcall m68k kernel.
+virt-ARM and virt-m68k with CUIS enabled. Both m68k kernel configurations
+run the fixture with standard and fastcall userspace libraries.
 It checks native VDI drawing on a window surface, routes pointer and keyboard
 input to that window, observes a direct mapped write on the QEMU scanout,
 and checks console restoration after closing the mapped window. It also checks
 cursor form, nested hide/show and the reset operation on the presented pixels.
 The probe uses VDI on ARM and the same Line-A adapter that OrthoTOS uses on
-m68k.
+m68k. It checks that a second managed thread can open its own render scope
+but cannot close the first thread’s scope.
 
 `make orthotos-boot-test` checks the virt-m68k kernel symbol table for
 the retired entry points, workstation and blitters and for FreeType.

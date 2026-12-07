@@ -8,7 +8,7 @@
 struct render_scope {
     VDI_SURFACE *surface;
     int32_t token;
-    uint32_t owner;
+    int32_t owner;
     int16_t x, y, clip[4];
 };
 
@@ -53,15 +53,14 @@ static void context_unlock(VDI_RENDER_CONTEXT *context)
     __atomic_clear(&context->locked, __ATOMIC_RELEASE);
 }
 
-static uint32_t context_owner(void)
+static int32_t context_owner(void)
 {
-    int32_t tid = dl_syscall(GEMDOS_PINFO,PINFO_CURRENT_TID,0,0,0,0,0);
-    return tid > 0 ? (uint32_t)tid : 0;
+    return dl_syscall(GEMDOS_PINFO,PINFO_CURRENT_TID,0,0,0,0,0);
 }
 
 /* Preserve nesting within each THREAD even if another THREAD adds a scope
  * to the same virtual workstation while this one is suspended. */
-static struct render_scope *current_scope(VDI_RENDER_CONTEXT *context, uint32_t owner)
+static struct render_scope *current_scope(VDI_RENDER_CONTEXT *context, int32_t owner)
 {
     unsigned int i = context->depth;
     while (i) {
@@ -89,9 +88,10 @@ int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
 {
     struct render_scope *scope;
     int32_t token;
-    uint32_t owner;
+    int32_t owner;
     if (!context || !surface) return EINVAL;
     owner = context_owner();
+    if (owner < 0) return owner;
     context_lock(context);
     if (context->depth == sizeof(context->scopes) / sizeof(context->scopes[0]) ||
         context->last_token == INT32_MAX) {
@@ -112,9 +112,10 @@ int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
     VDI_SURFACE *surface;
     struct render_scope *scope;
     unsigned int i;
-    uint32_t owner;
+    int32_t owner;
     if (!context || token <= 0) return EINVAL;
     owner = context_owner();
+    if (owner < 0) return owner;
     context_lock(context);
     scope = current_scope(context,owner);
     if (!scope || scope->token != token) {
@@ -149,7 +150,8 @@ VDI_SURFACE *vdi_context_snapshot(VDI_RENDER_CONTEXT *context, VDI_SURFACE *view
 {
     VDI_SURFACE *surface = 0;
     const struct render_scope *scope;
-    uint32_t owner = context_owner();
+    int32_t owner = context_owner();
+    if (owner < 0) return 0;
     context_lock(context);
     scope = current_scope(context,owner);
     if (scope && scope->surface) {

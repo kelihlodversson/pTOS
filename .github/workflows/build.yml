@@ -81,6 +81,10 @@ jobs:
           PYCONFIG
           make -j2 all obj/libvdi/SCENEN.TOS
           python3 tools/test-cdis-native.py "$GUEST"
+          if [ "$GUEST" = M68K ]; then
+            make -j2 obj/libvdi/SCENEF.TOS
+            python3 tools/test-cdis-native.py "$GUEST" --fastcall
+          fi
 
   xfs-bio:
     name: XFS BIO ext2 (${{ matrix.config }}${{ matrix.fastcall && ' fastcall' || '' }})
