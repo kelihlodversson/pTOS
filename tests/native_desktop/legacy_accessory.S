@@ -62,6 +62,33 @@ _start:
 	bne fail
 	move.w #1,control+4
 
+	move.w #32,control		/* menu_ienable without redraw */
+	move.w #2,control+2
+	move.w #2,intin
+	clr.w intin+2
+	bsr aes_call
+	tst.l %d0
+	bne fail
+	cmp.w #1,intout
+	bne fail
+	move.w menu_item+10,%d0
+	andi.w #8,%d0			/* DISABLED */
+	beq fail
+
+	move.w #114,control		/* rsrc_obfix past the first LASTOB */
+	move.w #1,control+2
+	move.w #1,intin
+	move.l #resource_objects,addrin
+	bsr aes_call
+	tst.l %d0
+	bne fail
+	cmp.w #1,intout
+	bne fail
+	cmp.w #1,resource_objects+20
+	bne fail
+	cmp.w #1,resource_later+20
+	ble fail
+
 	move.w global+4,intin
 	move.l #name,addrin
 	move.w #35,control		/* menu_register */
@@ -125,6 +152,7 @@ draw_tree:
 	.word 3,2,2,31,0x80,0		/* hidden icon with a child */
 	.long 0
 	.word 0,0,32,32
+menu_item:
 	.word 1,-1,-1,31,0,0
 	.long 0
 	.word 0,0,16,16
@@ -137,6 +165,14 @@ draw_tree:
 	.word 0,-1,-1,21,0x20,0	/* visible G_TEXT with the no-draw marker */
 	.long -1
 	.word 0,32,32,16
+resource_objects:
+	.word -1,-1,-1,20,0x20,0
+	.long 0x1100
+	.word 0,0,1,1
+resource_later:
+	.word -1,-1,-1,20,0x20,0
+	.long 0x1100
+	.word 0,0,1,1
 	.bss
 	.even
 block:
