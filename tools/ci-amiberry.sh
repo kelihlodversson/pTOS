@@ -94,8 +94,8 @@ if os.environ.get('IRQ_RESTART_TEST') == '1':
     fastcall = os.environ.get('IRQ_RESTART_FASTCALL') == '1'
     k.syms['CONF_WITH_MFASTCALL'].set_value(2 if fastcall else 0)
     assert k.syms['CONF_WITH_MFASTCALL'].str_value == ('y' if fastcall else 'n')
-    for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_MMAP',
-                 'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_IRQ_RESTART_TEST'):
+    for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_MMAP', 'CONF_WITH_USER_CALLBACKS',
+                 'CONF_WITH_CALLBACK_FPU_TEST', 'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_IRQ_RESTART_TEST'):
         k.syms[name].set_value(2)
         assert k.syms[name].str_value == 'y', name
     assert k.syms['CONF_WITH_PREEMPTION'].str_value == 'n'

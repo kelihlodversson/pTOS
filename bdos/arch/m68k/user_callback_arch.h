@@ -44,7 +44,7 @@ static inline void user_callback_arch_stack(UQUAD words[2], ULONG token, LONG ar
 static inline BOOL user_callback_arch_save(USER_CALLBACK_ARCH *state)
 {
     __asm__ volatile ("move.l %%usp,%0" : "=a"(state->user_sp) : : "memory");
-    return !fputype || (mcpu == 40 && m68k_fpu_save_complete(&state->fpu) == E_OK);
+    return !fputype || m68k_fpu_save_complete(&state->fpu) == E_OK;
 }
 
 static inline void user_callback_arch_select(USER_CALLBACK_ARCH *state) { UNUSED(state); }

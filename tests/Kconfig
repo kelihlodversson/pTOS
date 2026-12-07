@@ -50,6 +50,13 @@ config CONF_WITH_CUIS_WAIT_TEST
       injecting input, replacing a descriptor or cancelling a poll. This uses
       a private Pclone test selector.
 
+config CONF_WITH_CALLBACK_FPU_TEST
+    bool "Test typed callback FPU preservation"
+    depends on ARCH_M68K_CLASSIC && CONF_WITH_REGRESSION_TESTS && CONF_WITH_USER_CALLBACKS
+    help
+      Deliver a typed timer callback while an m68k application has an active
+      hardware FPU context. Enable this test only for machines with an FPU.
+
 config CONF_WITH_IRQ_RESTART_TEST
     bool "Test retained hardware user interruption across another THREAD"
     depends on CONF_WITH_MULTITHREADING && CONF_WITH_PRIVATE_CLONE_TEST

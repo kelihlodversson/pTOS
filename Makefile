@@ -1725,6 +1725,10 @@ endif
 # suites, so they must never be linked into runtests.tos.
 TEST_SUITES := $(filter-out x32_hello x32_probe vdi_contract user_callback,$(TEST_SUITES))
 
+ifndef CONF_WITH_CALLBACK_FPU_TEST
+TEST_SUITES := $(filter-out callback_fpu,$(TEST_SUITES))
+endif
+
 # These routines run in VDITEST.TOS through ordinary libvdi.so linkage.
 TEST_SUITES := $(filter-out gdos_answer scalable_fonts system_font,$(TEST_SUITES))
 
