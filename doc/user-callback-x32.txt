@@ -49,6 +49,10 @@ which could have interrupted an allocator, and while a callback is active.
 Explicit OLD chaining can nest. A pass visits each queued VDI kind at most
 once. Timer overruns coalesce, rather than building an unbounded queue.
 
+Callbacks can query Pinfo(PINFO_CURRENT_TID, NULL, 0) to identify the
+managed thread and resolve its userspace AES or VDI redraw scope. The
+other Pinfo operations remain unavailable in callbacks.
+
 Entry and return frame
 -----------------------
 
@@ -60,7 +64,9 @@ and x87/SSE state in a kernel-only continuation. Every active delivery owns
 a separate 16 KiB kernel stack, used for its syscalls and user IDT entries.
 This protects suspended syscall and IRQ frames during cross-process nesting.
 
-Below the selected stack top, entry preserves the 128-byte x32 red zone:
+The current managed thread uses the exact bounds of its kernel-held stack
+when it has one. A registered alternate stack takes precedence. Below the
+selected stack top, entry preserves the 128-byte x32 red zone:
 
     handler_rsp = align_down(top - 144, 16) - 8
     [handler_rsp + 0]   8-byte return address: 0x0ffc0000

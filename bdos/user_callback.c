@@ -12,8 +12,14 @@
 #include "proc.h"
 #include "gemerror.h"
 #include "kheap.h"
+#if CONF_WITH_MULTITHREADING
+#include "kaspace.h"
+#include "ksched.h"
+#include "kthread.h"
+#endif
 #include "setjmp.h"
 #include "string.h"
+#include "threadcalls.h"
 #include "tosvars.h"
 #if CONF_WITH_CUIS
 #include "../aes/cuis_input.h"
@@ -410,7 +416,7 @@ static LONG invoke(USER_CALLBACK *cb, UWORD signature, LONG a, LONG b,
 {
     USER_CALLBACK_STATE *state;
     CALLBACK_FRAME *frame;
-    UQUAD sp, top, bottom, stack_top, words[2], payload = 0;
+    UQUAD sp, top, bottom, limit, stack_top, words[2], payload = 0;
     BOOL failed;
 
     *result = signature == USER_CALLBACK_I16_I16_U32 ? MAKE_ULONG(a, b) : 0;
@@ -461,16 +467,27 @@ static LONG invoke(USER_CALLBACK *cb, UWORD signature, LONG a, LONG b,
     frame->root = aspace_enter(kproc_user_aspace(run));
     top = kproc_resume_rsp(run);
     bottom = kproc_stack_bottom(run);
+    limit = kproc_stack_top(run);
+#if CONF_WITH_MULTITHREADING
+    if (frame->owner == frame->caller) {
+        const KASPACE_LEASE *hold = kthread_stack_hold(ksched_exit_thread(run));
+        VADDR held_bottom, held_top;
+        if (kaspace_stack_hold_bounds(hold, &held_bottom, &held_top)) {
+            bottom = held_bottom;
+            limit = held_top;
+        }
+    }
+#endif
     if (!(state->stack.ss_flags & USER_CALLBACK_SS_DISABLE)) {
         bottom = state->stack.ss_sp;
+        limit = bottom + state->stack.ss_size;
         if (!on_altstack(run))
-            top = bottom + state->stack.ss_size;
+            top = limit;
         frame->alternate = TRUE;
     }
     /* Preserve the interrupted x32 ABI's 128-byte red zone, and keep a full
      * page for the handler before its first instruction can run. */
-    frame->failed = top > (frame->alternate ?
-        (UQUAD)state->stack.ss_sp + state->stack.ss_size : kproc_stack_top(run));
+    frame->failed = top > limit;
     if (bytes && top >= 144 + bytes) {
         payload = (top - 128 - bytes) & ~15ULL;
         top = payload;
@@ -478,10 +495,8 @@ static LONG invoke(USER_CALLBACK *cb, UWORD signature, LONG a, LONG b,
     }
     sp = top >= 152 ? ((top - 144) & ~15ULL) - 8 : 0;
     frame->stack_bottom = bottom;
-    frame->stack_top = frame->alternate ?
-        (UQUAD)state->stack.ss_sp + state->stack.ss_size : kproc_stack_top(run);
-    frame->failed |= sp < bottom + 4096 ||
-        top > (frame->alternate ? (UQUAD)state->stack.ss_sp + state->stack.ss_size : kproc_stack_top(run));
+    frame->stack_top = limit;
+    frame->failed |= sp < bottom + 4096;
     frame->gs_swapped = x86_64_gs_to_user();
     callback_cpu()->frame = frame;
     callback_cpu()->depth++;
@@ -737,6 +752,9 @@ BOOL user_callback_syscall_allowed(UQUAD call, UQUAD first)
         return TRUE;
     if (service != 1)
         return FALSE;
+    /* AES and VDI use this scalar identity to find their THREAD's scope. */
+    if (fn == GEMDOS_PINFO)
+        return first == PINFO_CURRENT_TID;
     /* Other Mfree targets can tear down child records and close inherited
      * files. Only ordinary private heap blocks have a bounded release path. */
     if (fn == 0x49)

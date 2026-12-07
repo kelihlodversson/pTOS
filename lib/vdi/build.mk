@@ -48,7 +48,7 @@ $(LIBVDI_TEST): $(LIBVDI_TEST_SOURCES) tests/include/vdi_session.h tests/include
 obj/cdis.o: TEST_CFLAGS += -DTEST_LIBVDI
 
 ifeq ($(CONF_WITH_CUIS)$(CONF_WITH_CDIS_SURFACES),yy)
-obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cdis/scene_paint.c tests/cdis/aes_redraw.c obj/libvdi/libvdi.so obj/libaes/libaes.so include/libvdi_surface.h tests/cuis/native_probe.h tests/include/mmapcall.h include/cuis.h include/cdisbind.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+obj/libvdi/SCENE.TOS: tests/cdis/scene.c tests/cdis/scene_paint.c tests/cdis/aes_redraw.c obj/libvdi/libvdi.so obj/libaes/libaes.so include/libvdi_surface.h tests/cuis/native_probe.h tests/include/mmapcall.h include/cuis.h include/cdisbind.h include/threadcalls.h $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -Iaes -Iaes/shared -Ilib/gemlib -Ilib/vdi/include -o $@ $(PTLIBC_CRT) $(filter %.c,$^) -Lobj/libvdi -lvdi -Lobj/libaes -laes obj/ldso/ld.so $(PTLIBC_LINK)

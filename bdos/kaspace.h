@@ -92,6 +92,10 @@ BOOL kaspace_lease_hold_private(KASPACE_LEASE *lease);
 LONG kaspace_stack_hold_acquire(KASPACE *space, VADDR address, VADDR bytes,
                                KASPACE_LEASE **result);
 KASPACE *kaspace_stack_hold_space(const KASPACE_LEASE *hold); /* borrowed */
+#if CONF_WITH_USER_CALLBACKS
+/* Exact half-open range within a live stack hold. */
+BOOL kaspace_stack_hold_bounds(const KASPACE_LEASE *hold, VADDR *bottom, VADDR *top);
+#endif
 /* Backend mutation barrier, called BEFORE changing leaves or lazy metadata.
  * FALSE means a sealed lease or durable hold rejects it, nothing revoked.
  * TRUE revokes overlapping preparation leases even if the mutation later fails.

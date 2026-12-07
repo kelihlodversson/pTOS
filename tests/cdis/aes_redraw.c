@@ -10,6 +10,7 @@
 short scene_virtual_workstation(short handle, int open);
 short scene_workstation_pixel(short handle, short x, short y);
 int scene_timer_exchange(short handle);
+int scene_timer_scope(short handle, short x, short y, short colour);
 int scene_input_state(short handle);
 
 #define VERIFY(condition) do { if (!(condition)) return __LINE__; } while (0)
@@ -45,6 +46,8 @@ static void abandon_redraw(void *argument)
     if (!mt_wind_update(BEG_UPDATE,worker->aes) ||
         !mt_wind_get_grect(worker->window,WF_FIRSTXYWH,&bounds,worker->aes) || bounds.g_w <= 0)
         Pterm(1);
+    if (!worker->fault && !scene_timer_scope(userdef_handle,bounds.g_x+1,bounds.g_y+1,BLUE))
+        Pterm(2);
     worker->entered = 1;
     if (worker->fault) __builtin_trap();
     Pterm(0);
