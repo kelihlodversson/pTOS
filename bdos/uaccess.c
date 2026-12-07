@@ -286,11 +286,10 @@ static long ssystem_ok(const long *pw)
     LONG size = (LONG)pw[3];            /* ssystem_console_dim() takes a LONG */
 
 #if CONF_WITH_USER_ASPACE
-    /* S_SETLVAL/S_SETWVAL/S_SETBVAL store a caller-chosen value into a kernel
-     * system variable, among them vectors the kernel calls in ring 0: not for
-     * a user process.  (Without address spaces every caller is trusted.) */
-    if (mode >= 0x000d && mode <= 0x000f)
-        return EACCDN;
+    /* Allow the byte write to the global keyboard and console flags.
+     * Other writes can alter kernel state, including callable vectors. */
+    if (mode >= S_SETLVAL && mode <= S_SETBVAL)
+        return mode == S_SETBVAL && arg1 == SSYSTEM_CONTERM_ADDR ? E_OK : EACCDN;
     /* S_DESKSET changes the state of the AES and of the CPU caches, for the
      * desktop of a kernel that has no address spaces */
     if (mode == S_DESKSET)

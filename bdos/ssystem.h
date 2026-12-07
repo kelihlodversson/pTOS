@@ -64,6 +64,9 @@ LONG xsysconf(WORD which);
 #define S_CNAME         910
 #define S_CVERSION      911
 
+/* TOS system-variable address used by the S_GETBVAL/S_SETBVAL ABI. */
+#define SSYSTEM_CONTERM_ADDR 0x484L
+
 /* The strings of S_KNAME, S_CNAME and S_CVERSION.  The bytes the call writes (the
  * string and its NUL) are what the pointer check of bdos/uaccess.c looks at. */
 #define SSYSTEM_KNAME       "pTOS"
