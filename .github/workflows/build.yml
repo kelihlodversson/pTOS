@@ -87,6 +87,39 @@ jobs:
             python3 tools/test-cdis-native.py "$GUEST" --fastcall --typed-vectors
           fi
 
+  native-aes-desktop:
+    name: Native libaes desktop (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: arm, guest: ARM, qemu: qemu-system-arm}
+          - {arch: m68k, guest: M68K, qemu: qemu-system-misc}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: ${{ matrix.arch }}
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: dosfstools mtools cmake ${{ matrix.qemu }}
+      - name: Boot the external desktop and exercise native GEM
+        env:
+          ARCH_NAME: ${{ matrix.arch }}
+          GUEST: ${{ matrix.guest }}
+        run: |
+          make "virt-${ARCH_NAME}-desktop_defconfig"
+          make -j2 all obj/desk/NATIVES.ACC
+          python3 tools/test-native-desktop.py "$GUEST"
+          if [ "$GUEST" = M68K ]; then
+            make -j2 orthotos-boot-test obj/desk/CLASSIC.ACC
+            python3 tools/test-native-desktop.py "$GUEST" --legacy-accessory
+            make -j2 orthotos-boot-test ORTHOTOS_FASTCALL=ON
+          fi
+
   xfs-bio:
     name: XFS BIO ext2 (${{ matrix.config }}${{ matrix.fastcall && ' fastcall' || '' }})
     runs-on: ubuntu-24.04

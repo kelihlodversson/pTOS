@@ -24,8 +24,8 @@ $(DESK_OBJDIR)/desk_vdi.o: DESK_CFLAGS += -Ilib/gemlib -Ilib/vdi/include
 $(DESK_OBJDIR)/desk_vdi.o: lib/gemlib/mt_gem.h include/libvdi_driver.h lib/vdi/include/compiler.h
 
 # Keep the desktop's private AES wrappers local to the executable.
-DESK_NATIVE_INCLUDES = $(if $(ARCH_X86_64),-Idesk/x32) -Iinclude/arch/$(ARCH)
-DESK_CFLAGS = $(filter-out -Wextra -Werror,$(LDSO_CFLAGS)) -fno-builtin -fno-tree-loop-distribute-patterns -DDESK_USERLAND               $(DESK_NATIVE_INCLUDES) -Iinclude -idirafter desk/x32 -Iobj -Idesk -Iaes -Iaes/shared -Iutil -ffunction-sections -fdata-sections -fvisibility=hidden
+DESK_NATIVE_INCLUDES = $(if $(ARCH_X86_64),-Idesk/x32,-idirafter desk/x32) -Iinclude/arch/$(ARCH)
+DESK_CFLAGS = $(filter-out -Wextra -Werror,$(LDSO_CFLAGS)) -fno-builtin -fno-tree-loop-distribute-patterns -DDESK_USERLAND               $(DESK_NATIVE_INCLUDES) -Iinclude -Iobj -Idesk -Iaes -Iaes/shared -Iutil -ffunction-sections -fdata-sections -fvisibility=hidden
 $(DESK_OBJDIR)/%.o: desk/x32/%.c $(AUTOCONF_H) | $(DESK_OBJDIR)
 	$(LDSO_CC) $(DESK_CFILE_FLAGS) $(DEPFLAGS) -c $< -o $@
 DESK_CFILE_FLAGS = $(strip $(DESK_CFLAGS) $($(current_dir)_copts))
@@ -59,3 +59,8 @@ $(DESK_PRG): $(PTLIBC_CRT) obj/libaes/string_helpers.o $(DESK_OBJ) $(DESK_VDI_DE
 obj/desk/NATIVES.ACC: $(PTLIBC_CRT) tests/native_desktop/accessory.c tests/x32_desktop/window_paint.h $(LIBAES_BINDINGS) obj/libaes/libaes.so $(PTLIBC_SHARED_DIR)/libc.so $(AUTOCONF_H)
 	$(LDSO_CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Ilib/gemlib/ptos -Iinclude -Iobj \
 	  -o $@ $(filter %.c %.o %.a,$^) -Lobj/libaes -laes $(PTLIBC_LINK)
+
+ifeq ($(ARCH_M68K),y)
+obj/desk/CLASSIC.ACC: tests/native_desktop/legacy_accessory.S | $(DESK_OBJDIR)
+	$(LDSO_CC) -m68000 -nostdlib -no-pie -Wl,-m,m68kmintelf,-e,_start,--build-id=none -o $@ $<
+endif

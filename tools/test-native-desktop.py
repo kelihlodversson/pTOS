@@ -18,7 +18,7 @@ def wait_serial(qemu, log, marker):
     text = ""
     while qemu.poll() is None and time.monotonic() < deadline:
         text = log.read_text(errors="replace") if log.exists() else ""
-        if "Native desktop accessory: FAIL" in text:
+        if "accessory: FAIL" in text:
             break
         if marker in text:
             return
@@ -26,7 +26,7 @@ def wait_serial(qemu, log, marker):
     raise RuntimeError(f"Missing desktop marker {marker!r}\n{text}")
 
 
-def boot(arch, work, screenshot):
+def boot(arch, work, screenshot, legacy):
     arm = arch == "ARM"
     target = "arm" if arm else "m68k"
     root = work / "root"
@@ -36,7 +36,13 @@ def boot(arch, work, screenshot):
         shutil.copy(Path("obj/ldso/runtime/GEMSYS/LIB") / arch / name, libs)
     shutil.copy("emudesk.prg", root / "EMUDESK.PRG")
     shutil.copy("cli/emucon.tos", root / "EMUCON.TOS")
-    shutil.copy("obj/desk/NATIVES.ACC", root / "NATIVES.ACC")
+    if legacy:
+        (root / "BIN").mkdir()
+        shutil.copy("obj/binfmt-root/BIN/ortho.tos", root / "BIN/ortho.tos")
+        shutil.copy("configs/m68k/PTOS.INI", root / "PTOS.INI")
+        shutil.copy("obj/desk/CLASSIC.ACC", root / "CLASSIC.ACC")
+    else:
+        shutil.copy("obj/desk/NATIVES.ACC", root / "NATIVES.ACC")
     disk, serial = work / "disk.img", work / "serial"
     subprocess.run(["sh", "tools/mkhdisk.sh", disk, "33554432", *sorted(root.iterdir())],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -52,6 +58,10 @@ def boot(arch, work, screenshot):
         try:
             assert "QMP" in json.loads(qemu.stdout.readline())
             command(qemu, "qmp_capabilities")
+            if legacy:
+                wait_serial(qemu, serial, "Classic OrthoTOS accessory: PASS")
+                print("m68k external EmuDesk and classic OrthoTOS accessory: PASS")
+                return
             wait_serial(qemu, serial, "Native desktop accessory ready")
             if screenshot:
                 command(qemu, "screendump", filename=str(screenshot), format="ppm")
@@ -67,6 +77,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=("ARM", "M68K"))
     parser.add_argument("--screenshot", type=lambda path: Path(path).resolve())
+    parser.add_argument("--legacy-accessory", action="store_true")
     args = parser.parse_args()
+    if args.legacy_accessory and args.arch != "M68K":
+        parser.error("--legacy-accessory requires M68K")
     with tempfile.TemporaryDirectory(prefix="ptos-native-desktop-") as work:
-        boot(args.arch, Path(work), args.screenshot)
+        boot(args.arch, Path(work), args.screenshot, args.legacy_accessory)

@@ -76,7 +76,7 @@ for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "n", preset
     assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
 
-# CUIS can be enabled on native truecolor targets before their libaes port.
+# CUIS can run independently of libaes on native truecolor targets.
 for preset in ("virt-arm-aspace", "virt-m68k-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")

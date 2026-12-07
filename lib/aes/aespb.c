@@ -116,7 +116,7 @@ static BOOL readable_string(const char *text, unsigned int maximum)
 static BOOL object_tree(const OBJECT *tree, BOOL write)
 {
     unsigned int count;
-    if ((uintptr_t)tree & 1) return FALSE;
+    if (!tree || ((uintptr_t)tree & 1)) return FALSE;
     for (count = 0; count <= 32767; ++count) {
         if (!accessible(tree + count,sizeof(*tree),write)) return FALSE;
         if (tree[count].ob_flags & LASTOB) return TRUE;
@@ -199,8 +199,12 @@ LONG aes(AESPB *pb)
     if (((uintptr_t)block.control & 1) || !accessible(block.control,sizeof(control),FALSE)) return EIMBA;
     memcpy(control,block.control,sizeof(control));
     opcode = control[0];
-    if (opcode < 0 || (unsigned int)opcode >= ARRAY_SIZE(shapes) || !shapes[opcode].supported)
+    if (opcode < 0 || (unsigned int)opcode >= ARRAY_SIZE(shapes) || !shapes[opcode].supported) {
+        if (control[2] > 0 && !((uintptr_t)block.intout & 1) &&
+            accessible(block.intout,sizeof(WORD),TRUE))
+            block.intout[0] = 0;
         return EINVFN;
+    }
     shape = shapes + opcode;
     if (control[1] < shape->intin || control[1] > 16 ||
         control[2] < shape->intout || control[2] > 7 ||

@@ -145,7 +145,7 @@ fixture names existing regression evidence to carry forward.
 
 | Selector | Production consumer | Current authority and data boundary | Proposed destination and reason | Regression fixtures |
 | --- | --- | --- | --- | --- |
-| 0 SESSION_START | session.c, desk/x32/desklibaes.c | Registers the current PROCESS by default or allocates another client for that PROCESS. Returns an opaque handle | Retain endpoint creation with explicit endpoint identity | session.c, client_identity.c, app_context.c |
+| 0 SESSION_START | session.c, desk/desklibaes.c | Registers the current PROCESS by default or allocates another client for that PROCESS. Returns an opaque handle | Retain endpoint creation with explicit endpoint identity | session.c, client_identity.c, app_context.c |
 | 1 SESSION_QUERY | session.c | Tests ownership and liveness of a handle without copying data | Consolidate validity into endpoint authentication or a typed endpoint snapshot | session.c, app_context.c |
 | 2 SESSION_END | session.c | Retires the caller's endpoint and detaches shared resources. PROCESS exit also retires clients | Retain authoritative retirement and wakeup | session.c, exit_unwind.c, stream_lifetime.c |
 | 26 SESSION_LABEL | application.c | Copies bounded opaque label bytes for an owned endpoint | Consolidate into endpoint metadata publication. GEM label normalization stays in libaes | application.c, peers.c |
@@ -202,7 +202,7 @@ fixture names existing regression evidence to carry forward.
 | 46 INPUT_INTERVAL | events.c | Reads or updates shared click interval used by kernel predicates. AES maps rate indices | Retain kernel duration if needed by #930. Keep rate translation in libaes | gem_buttons.c, input_history.c |
 | 56 CONTROL_READ | gemwindows.c, draw.c | Owner copies native control data before consuming it | Consolidate routed input records. Move gadget recognition to libaes where ordering and capture permit | controls.c, gem_tracking.c |
 | 58 POINTER_STYLE | graphics.c | Copies bounded cursor form and applies gated shape/visibility | Keep owner decision in input coordination. Move device/rendering handoff to display owner | pointer_style.c, graphics.c |
-| 71 KEYMAP_LOOKUP | desk/x32/desklibaes.c | Scalar lookup through the BIOS keyboard map | Move to BIOS/XBIOS after verifying that replacement preserves shifted desktop shortcuts | keymap.c, x32 desktop keyboard coverage |
+| 71 KEYMAP_LOOKUP | desk/desklibaes.c | Scalar lookup through the BIOS keyboard map | Move to BIOS/XBIOS after verifying that replacement preserves shifted desktop shortcuts | keymap.c, x32 desktop keyboard coverage |
 
 ### Queue and notice operations
 
@@ -232,7 +232,7 @@ fixture names existing regression evidence to carry forward.
 | 93 LAUNCH_ATTACH | children.c observed/console launch | #1118 removes loader invocation from GUI authority. Terminal association is coordinated with #1110 |
 | 94 STREAM_RECEIPT | children.c CH_EXIT publication | #1118 changes binding from private observer tags to retained process descriptor descriptions. GEM encoding stays in libaes |
 | 95 ENDPOINT_BARRIER | lifecycle.c | Retains acquire/release for the existing shutdown enrollment barrier |
-| 96 STREAM_BATCH | lifecycle.c via transport.h, desk/x32/desklibaes.c | Adds one coherent status record for staged work, drain and reply provenance |
+| 96 STREAM_BATCH | lifecycle.c via transport.h, desk/desklibaes.c | Adds one coherent status record for staged work, drain and reply provenance |
 | 97 ENDPOINT_FD | application.c | Preserve #930's pollable endpoint contract. Two actions acquire/release the descriptor |
 
 Libaes uses a boot-volume file lock and two checked generations for writable

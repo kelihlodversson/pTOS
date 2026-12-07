@@ -124,21 +124,22 @@ BOOL aes_desktop_geometry(GRECT *rect, BOOL work, AESGLOBAL *global)
 /* Capture the complete native list before replacing the caller's iterator. */
 static BOOL collect_regions(DESKTOP_REGION **head, AESGLOBAL *global)
 {
-    LONG session = aes_application_session(global), state[4], result;
+    CUIS_RECT state;
+    LONG session = aes_application_session(global), result;
     ULONG index;
     DESKTOP_REGION *item, **tail = head;
     if (session < 0) return FALSE;
     for (index = 0; ; index++) {
-        result = cuis_call6(CUIS_REGION_INFO,CUIS_REGION_BACKGROUND,index,(uintptr_t)state,0,0,0);
+        result = cuis_call6(CUIS_REGION_INFO,CUIS_REGION_BACKGROUND,index,(uintptr_t)&state,0,0,0);
         if (!result) return TRUE;
-        if (result < 0 || state[0] < 0 || state[0] > 32767 || state[1] < 0 || state[1] > 32767 ||
-            state[2] <= 0 || state[2] > 32767 || state[3] <= 0 || state[3] > 32767 ||
-            state[0]+state[2] > 32767 || state[1]+state[3] > 32767) return FALSE;
+        if (result < 0 || state.x < 0 || state.x > 32767 || state.y < 0 || state.y > 32767 ||
+            state.width <= 0 || state.width > 32767 || state.height <= 0 || state.height > 32767 ||
+            state.x+state.width > 32767 || state.y+state.height > 32767) return FALSE;
         item = aes_temporary_alloc(sizeof(*item),global);
         if (!item) return FALSE;
         item->next = NULL;
-        item->rect.g_x = state[0]; item->rect.g_y = state[1];
-        item->rect.g_w = state[2]; item->rect.g_h = state[3];
+        item->rect.g_x = state.x; item->rect.g_y = state.y;
+        item->rect.g_w = state.width; item->rect.g_h = state.height;
         *tail = item; tail = &item->next;
     }
 }

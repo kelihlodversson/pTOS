@@ -1,7 +1,8 @@
 Native AES global-state and binding ABI (#953)
 ---------------------------------------------
-Native libaes exports only mt_* functions taking AESGLOBAL * from the canonical
-include/aesglobal.h. include/libaes.h declares this API. Classic wrappers,
+Native ELF clients use the mt_* functions declared by include/libaes.h
+with the canonical AESGLOBAL from include/aesglobal.h. OrthoTOS calls
+the separate userspace aes() parameter-block entry on 68k. Classic wrappers,
 aes_global, gl_apid/gl_ap_version and public rectangle helpers are supplied by
 GEMlib's pTOS backend, linked into each caller from obj/gemlib/libgem.a before
 -laes. include/gem.h forwards to that backend. Initialize the GEMlib submodule
