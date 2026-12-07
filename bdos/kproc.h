@@ -453,20 +453,17 @@ int kproc_demand_page(PD *pd, VADDR va, UWORD access);
 #define PSETLIMIT_STACK 0x100
 LONG kproc_psetlimit(PD *pd, WORD mode, LONG value);
 /* The mode word of Mxalloc() (MiNT's, sys/mint/mem.h): bits 0-2 the RAM kind
- * (there is one kind of memory here: accepted, and ignored), bit 3 asks to
- * change the protection of a block already allocated (MiNT has that disabled),
+ * (there is one kind of memory here: accepted and ignored), bit 3 is ignored,
  * bits 4-7 the protection of a new block plus one (0: the program's default),
  * 0x2000 zeroed memory (it always is), 0x4000 "keep after termination". */
 #define MXMODE_RAMKIND  0x0007
-#define MXMODE_CHANGE   0x0008
 #define MXMODE_PROT     0x00f0
-#define MXMODE_PROTP    0x0010  /* private: nobody else sees it (the only kind here) */
+#define MXMODE_PROTP    0x0010  /* private */
+#define MXMODE_PROTG    0x0020  /* global selector, allocated as private */
 #define MXMODE_ZERO     0x2000
 #define MXMODE_KEEP     0x4000
-/* E_OK if a block of this mode can be allocated from the private heap, else
- * EINVFN: a protection other than private (others cannot be given access to
- * memory of this process), a protection change of an existing block, memory
- * that outlives the process. */
+/* E_OK for default, private and global selectors on the private heap.
+ * Other protection selectors and "keep after termination" return EINVFN. */
 LONG kproc_uheap_mode(WORD mode);
 /* Maccess(), Mvalidate(): MiNT's checks of the caller's own memory */
 LONG kproc_maccess(PD *pd, VADDR address, LONG size, WORD mode);

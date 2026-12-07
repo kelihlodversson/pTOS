@@ -59,15 +59,31 @@ void test_mint_memory(void)
     block = (char *)Mxalloc(8192L, MXT_PRIVATE);
     ptest_assert_msg(block != 0 && (long)block > 0, "Mxalloc(8192, private) failed");
     Mfree(block);
+    block = (char *)Mxalloc(8192L, MXT_GLOBAL);
+    ptest_assert_msg((long)block > 0, "Mxalloc(global) failed");
+    Mfree(block);
+    block = (char *)Mxalloc(8192L, MXT_CHANGE);
+    ptest_assert_msg((long)block > 0, "Mxalloc with reserved bit 3 failed");
+    Mfree(block);
+    block = (char *)Mxalloc(8192L, 3 | MXT_GLOBAL | MXT_CHANGE);
+    ptest_assert_msg((long)block > 0, "Mxalloc(8192, 0x2b) failed");
+    if ((long)block > 0)
+    {
+        flags = -1L;
+        ptest_assert_msg(Mvalidate(0, block, 8192L, &flags) == 0 && flags == 0,
+                         "Mxalloc(8192, 0x2b) must allocate private memory");
+        Mfree(block);
+    }
+    rc = (long)Mxalloc(-1L, 3 | MXT_GLOBAL | MXT_CHANGE);
+    ptest_assert_msg(rc > 0 && rc == (long)Mxalloc(-1L, 3),
+                     "Mxalloc(-1, 0x2b) must query the normal private heap");
     block = (char *)Mxalloc(8192L, MXT_ZERO);
     ptest_assert_msg(block != 0 && (long)block > 0, "Mxalloc(8192, zeroed) failed");
 
-    /* ... and the ones it cannot: refused, not allocated as something else */
-    ptest_assert_msg(Mxalloc(8192L, MXT_GLOBAL) == EINVFN, "Mxalloc(global) was not refused");
+    /* Reject the remaining unsupported selectors and the keep flag. */
     ptest_assert_msg(Mxalloc(8192L, MXT_SUPER) == EINVFN, "Mxalloc(super) was not refused");
     ptest_assert_msg(Mxalloc(8192L, MXT_READABLE) == EINVFN, "Mxalloc(readable) was not refused");
     ptest_assert_msg(Mxalloc(8192L, MXT_INVALID) == EINVFN, "Mxalloc(invalid) was not refused");
-    ptest_assert_msg(Mxalloc(8192L, MXT_CHANGE) == EINVFN, "Mxalloc(change) was not refused");
     ptest_assert_msg(Mxalloc(8192L, MXT_KEEP) == EINVFN, "Mxalloc(keep) was not refused");
 
     if (block && (long)block > 0)
