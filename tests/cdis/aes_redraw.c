@@ -32,6 +32,27 @@ static short paint_colour(AESGLOBAL *aes, const GRECT *rect, short colour)
     return mt_objc_draw(&box,0,0,rect->g_x,rect->g_y,rect->g_w,rect->g_h,aes);
 }
 
+static int edit_occluded_window(AESGLOBAL *aes, short rear, short front)
+{
+    AES_WINDOW_SCOPE rear_scope = {0}, front_scope = {0};
+    GRECT overlap = {170,120,5,5}, visible;
+    short x = overlap.g_x+1, y = overlap.g_y+1;
+
+    VERIFY(mt_wind_draw_begin(rear,&rear_scope,aes));
+    VERIFY(paint_colour(aes,&overlap,GREEN));
+    VERIFY(scene_workstation_pixel(userdef_handle,x,y) == GREEN);
+    VERIFY(mt_wind_draw_begin(front,&front_scope,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,x,y) == BLUE);
+    VERIFY(!mt_wind_draw_end(&rear_scope,aes));
+    VERIFY(mt_wind_draw_end(&front_scope,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,x,y) == GREEN);
+    VERIFY(mt_wind_get_grect(front,WF_FIRSTXYWH,&visible,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,x,y) == BLUE);
+    VERIFY(mt_wind_draw_end(&rear_scope,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,x,y) == -1);
+    return 0;
+}
+
 struct retired_redraw {
     AESGLOBAL *aes;
     short window;
@@ -143,6 +164,7 @@ int test_aes_redraw(void)
     VERIFY(scene_workstation_pixel(userdef_handle,rear_region.g_x+1,rear_region.g_y+1) == RED);
     VERIFY(mt_wind_update(END_UPDATE,&aes));
     VERIFY(scene_workstation_pixel(userdef_handle,rear_region.g_x+1,rear_region.g_y+1) == -1);
+    VERIFY(!edit_occluded_window(&aes,rear,front));
     VERIFY(!retired_thread_redraw(&aes,front,&front_region,0));
     VERIFY(!retired_thread_redraw(&aes,front,&front_region,1));
 

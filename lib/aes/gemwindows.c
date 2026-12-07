@@ -55,12 +55,20 @@ static BOOL end_redraw(AES_APP_CONTEXT *app, unsigned int level)
     return TRUE;
 }
 
+static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
+                         const GRECT *rect)
+{
+    WORD clip[4] = { rect->g_x, rect->g_y, rect->g_x+rect->g_w-1, rect->g_y+rect->g_h-1 };
+    LONG token = vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
+    if (token > 0) app->windows.redraw_scopes++;
+    return token;
+}
+
 static BOOL select_redraw(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD y, const GRECT *rect)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     unsigned int level;
     ULONG dialogs = app->windows.frame_dialogs;
-    WORD clip[4];
     LONG token;
     if (!app->graphics.surface_handle || !app->windows.update_depth) return TRUE;
     if (dialogs && dialogs <= GEM_UPDATE_LIMIT && app->windows.dialogs[dialogs-1].layer.token &&
@@ -68,12 +76,9 @@ static BOOL select_redraw(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD 
     level = app->windows.update_depth-1;
     if (!end_redraw(app,level)) return FALSE;
     if (!surface || !rect->g_w || !rect->g_h) return TRUE;
-    clip[0] = rect->g_x; clip[1] = rect->g_y;
-    clip[2] = rect->g_x+rect->g_w-1; clip[3] = rect->g_y+rect->g_h-1;
-    token = vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
+    token = begin_redraw(app,surface,x,y,rect);
     if (token < 0) return FALSE;
     app->windows.redraw_tokens[level] = token;
-    app->windows.redraw_scopes++;
     return TRUE;
 }
 
@@ -1026,6 +1031,44 @@ short mt_wind_update(short code, AESGLOBAL *global)
         app->windows.update_depth++;
     }
     return 1;
+}
+
+short mt_wind_draw_begin(short id, AES_WINDOW_SCOPE *scope, AESGLOBAL *global)
+{
+    struct gem_window *window;
+    AES_APP_CONTEXT *app;
+    GRECT work;
+    LONG token;
+
+    if (!scope || scope->token || !mt_wind_update(BEG_UPDATE,global)) return 0;
+    app = aes_app_context(global);
+    window = lookup(id,global);
+    if (window && window->open && window->backing.surface &&
+        mt_wind_calc(WC_WORK,window->kind,window->current.g_x,window->current.g_y,
+                     window->current.g_w,window->current.g_h,
+                     &work.g_x,&work.g_y,&work.g_w,&work.g_h,global) &&
+        work.g_w > 0 && work.g_h > 0) {
+        token = begin_redraw(app,window->backing.surface,window->current.g_x+window->backing.x,
+                             window->current.g_y+window->backing.y,&work);
+        if (token > 0) {
+            *scope = (AES_WINDOW_SCOPE){token,app->windows.update_depth};
+            return 1;
+        }
+    }
+    (void)mt_wind_update(END_UPDATE,global);
+    return 0;
+}
+
+short mt_wind_draw_end(AES_WINDOW_SCOPE *scope, AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app;
+
+    if (!scope || scope->token <= 0 || !scope->depth || aes_application_session(global) < 0) return 0;
+    app = aes_app_context(global);
+    if (scope->depth != app->windows.update_depth || app->windows.redraw_owner_tid != aes_redraw_tid() ||
+        !end_redraw(app,scope->depth-1) || !aes_paint_end(global,scope->token)) return 0;
+    scope->token = 0;
+    return mt_wind_update(END_UPDATE,global);
 }
 
 

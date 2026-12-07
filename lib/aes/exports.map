@@ -96,5 +96,7 @@
         mt_wind_set_ptr_int;
         mt_wind_set_str;
         mt_wind_update;
+        mt_wind_draw_begin;
+        mt_wind_draw_end;
     local: *;
 };

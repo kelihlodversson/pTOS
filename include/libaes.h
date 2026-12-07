@@ -211,6 +211,11 @@ short mt_graf_mkstate(short *mx, short *my, short *buttons, short *modifiers, AE
 #define WF_NEXTXYWH 12
 #endif
 short mt_wind_update(short code, AESGLOBAL *global);
+/* An application-owned work area, including occluded pixels. Pair these
+ * calls on one thread when an edit needs both drawing and readback. */
+typedef struct { LONG token; unsigned int depth; } AES_WINDOW_SCOPE;
+short mt_wind_draw_begin(short id, AES_WINDOW_SCOPE *scope, AESGLOBAL *global);
+short mt_wind_draw_end(AES_WINDOW_SCOPE *scope, AESGLOBAL *global);
 #ifndef NAME
 #define NAME 0x0001
 #endif
