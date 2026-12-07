@@ -89,6 +89,20 @@ _start:
 	cmp.w #1,resource_later+20
 	ble fail
 
+	pea form_ready
+	move.w #9,-(%sp)		/* Cconws */
+	trap #1
+	addq.l #6,%sp
+	move.w #50,control		/* form_do with a hidden text object */
+	move.w #1,control+2
+	clr.w intin
+	move.l #form_tree,addrin
+	bsr aes_call
+	tst.l %d0
+	bne fail
+	cmp.w #2,intout
+	bne fail
+
 	move.w global+4,intin
 	move.l #name,addrin
 	move.w #35,control		/* menu_register */
@@ -132,6 +146,8 @@ aes_call:
 
 name:
 	.asciz "Classic 68k accessory"
+form_ready:
+	.asciz "Classic OrthoTOS form ready\r\n"
 passed:
 	.asciz "Classic OrthoTOS accessory: PASS\r\n"
 failed:
@@ -173,6 +189,16 @@ resource_later:
 	.word -1,-1,-1,20,0x20,0
 	.long 0x1100
 	.word 0,0,1,1
+form_tree:
+	.word -1,1,2,20,0,0
+	.long 0x1100
+	.word 0,0,64,64
+	.word 2,-1,-1,21,0x88,0		/* hidden editable text with no TEDINFO */
+	.long 0
+	.word 0,0,32,16
+	.word 0,-1,-1,26,0x27,1		/* selected default exit button, LASTOB */
+	.long name
+	.word 0,16,32,16
 	.bss
 	.even
 block:

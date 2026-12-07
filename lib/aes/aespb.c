@@ -309,6 +309,36 @@ static void check_draw_payload(void *context, OBJECT *tree, WORD index, LONG x, 
         *ok = object_payload(tree+index,FALSE);
 }
 
+static void check_form_mouse_payload(void *context, OBJECT *tree, WORD index, LONG x, LONG y)
+{
+    BOOL *ok = context;
+    UWORD flags = tree[index].ob_flags, state = tree[index].ob_state;
+    BOOL edit = (flags & EDITABLE) != 0;
+    (void)x;
+    (void)y;
+    if (*ok && !(flags & HIDETREE) && (edit ||
+        ((flags & SELECTABLE) && !(state & DISABLED)) ||
+        ((flags & RBUTTON) && (state & SELECTED))))
+        *ok = object_payload(tree+index,edit);
+}
+
+static BOOL form_dialog_payloads(OBJECT *tree, WORD start, const UBYTE *connected, unsigned int count)
+{
+    unsigned int i;
+    BOOL valid = TRUE;
+    if (start != ROOT && !object_payload(tree+start,TRUE)) return FALSE;
+    /* Keyboard navigation scans the flat array. A field in a hidden
+     * branch can still be selected if its own flags allow navigation. */
+    for (i = 1; i < count; i++) {
+        UWORD flags = tree[i].ob_flags;
+        if ((flags & (EDITABLE | DEFAULT)) && !(flags & HIDETREE) &&
+            !(tree[i].ob_state & DISABLED) &&
+            (!connected[i] || !object_payload(tree+i,(flags & EDITABLE) != 0))) return FALSE;
+    }
+    everyobj(&valid,tree,ROOT,NIL,check_form_mouse_payload,0,0,MAX_DEPTH);
+    return valid;
+}
+
 static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD other,
                             const WORD *in, AESGLOBAL *global)
 {
@@ -362,16 +392,11 @@ static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD ot
         if (target != NIL && (!connected[target] ||
             (!continues && !(tree[target].ob_state & SELECTED) &&
              !object_payload(tree+target,FALSE)))) goto done;
+    } else if (opcode == FORM_DO) {
+        if (!form_dialog_payloads((OBJECT *)tree,index,connected,count)) goto done;
     } else if (uses_payload) {
-        for (i = 0; i < count; i++) {
-            UWORD flags = tree[i].ob_flags;
-            BOOL edit = opcode == FORM_DO && ((flags & EDITABLE) || (i && i == (unsigned int)index));
-            /* Modal keyboard search visits the flat array. A detached field
-             * cannot supply the parent coordinates used by editing or drawing. */
-            if (opcode == FORM_DO && !connected[i] && (flags & (EDITABLE | DEFAULT)) &&
-                !(flags & HIDETREE) && !(tree[i].ob_state & DISABLED)) goto done;
-            if ((connected[i] || opcode == MENU_POPUP) && !object_payload(tree+i,edit)) goto done;
-        }
+        for (i = 0; i < count; i++)
+            if ((connected[i] || opcode == MENU_POPUP) && !object_payload(tree+i,FALSE)) goto done;
     }
     ok = TRUE;
 done:

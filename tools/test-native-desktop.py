@@ -13,7 +13,7 @@ import time
 command = runpy.run_path(str(Path(__file__).with_name("test-cdis-scene.py")))["command"]
 
 
-def wait_serial(qemu, log, marker):
+def wait_serial(qemu, log, marker, retry_key=None):
     deadline = time.monotonic() + 40
     text = ""
     while qemu.poll() is None and time.monotonic() < deadline:
@@ -22,6 +22,8 @@ def wait_serial(qemu, log, marker):
             break
         if marker in text:
             return
+        if retry_key:
+            command(qemu, "send-key", keys=[{"type": "qcode", "data": retry_key}], **{"hold-time": 30})
         time.sleep(0.1)
     raise RuntimeError(f"Missing desktop marker {marker!r}\n{text}")
 
@@ -62,7 +64,8 @@ def boot(arch, work, screenshot, legacy):
             assert "QMP" in json.loads(qemu.stdout.readline())
             command(qemu, "qmp_capabilities")
             if legacy:
-                wait_serial(qemu, serial, "Classic OrthoTOS accessory: PASS")
+                wait_serial(qemu, serial, "Classic OrthoTOS form ready")
+                wait_serial(qemu, serial, "Classic OrthoTOS accessory: PASS", retry_key="ret")
                 print("m68k external EmuDesk and classic OrthoTOS accessory: PASS")
                 return
             wait_serial(qemu, serial, "Native desktop accessory ready")
