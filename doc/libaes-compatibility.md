@@ -221,15 +221,17 @@ and put zero in unused slots. R0 and D0 return a signed LONG.
 Native ELF clients use the mt_* library exports. A classic PRG
 running in OrthoTOS selects TRAP #2 opcode 200 with an AESPB in D1.
 OrthoTOS registers the process-local handler through Psetunimpl.
-It resolves aes() from libaes.so or libaesf.so for its own C ABI.
+It resolves aes_prg() from libaes.so or libaesf.so for its own C ABI.
 The same handler routes opcode 115 to the matching libvdi. The
 AESPB and GEM structures have their classic 68k layout, including
 the 30-byte AES global array and C stack convention for USERDEF.
 Classic accessories receive their basepage in A0. They retain the
 accessory role in the native ELF interpreter and in the CUIS endpoint.
-The aes() entry checks parameter arrays and executes the requested
-operation in the process. GEM function results are returned in
-intout/addrout and the trap returns status in D0.
+The per-image trap binding supplies the PRG's command, tail, environment and
+entry role to aes_prg(). AES captures them at appl_init, including for a
+staged PRG sharing its parent's address space. The dispatcher checks the
+parameter arrays and executes the operation in the process. GEM function
+results are returned in intout/addrout and the trap returns status in D0.
 
 CUIS, CDIS and the callback service retain their implemented kernel
 selectors ahead of the generic fallback. A missing graphics library

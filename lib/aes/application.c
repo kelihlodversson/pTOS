@@ -48,16 +48,25 @@ static void application_label(const char *name, char label[8])
         label[i] = name[i] >= 'a' && name[i] <= 'z' ? name[i] - ('a' - 'A') : name[i];
 }
 
-static LONG open_application(BOOL *accessory)
+static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg)
 {
     CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL | CUIS_META_TAG, .label_length = 8 };
     char name[33];
-    LONG result = (LONG)aes_gemdos_call(0x154, 0xfff9, (uintptr_t)name, sizeof(name));
+    const char *label, *p;
 
-    if (result < 0) return result;
-    *accessory = __ptos_entry_type() == PTOS_ENTRY_ACCESSORY;
+    if (prg) {
+        *accessory = prg->accessory != 0;
+        label = prg->command;
+        for (p = label; *p; p++)
+            if (*p == '\\' || *p == '/' || *p == ':') label = p+1;
+    } else {
+        LONG result = (LONG)aes_gemdos_call(0x154,0xfff9,(uintptr_t)name,sizeof(name));
+        if (result < 0) return result;
+        *accessory = __ptos_entry_type() == PTOS_ENTRY_ACCESSORY;
+        label = name;
+    }
     metadata.tag = *accessory ? APP_ACCESSORY : APP_APPLICATION;
-    application_label(name,metadata.label);
+    application_label(label,metadata.label);
     return aes_session_open(&metadata);
 }
 
@@ -106,7 +115,7 @@ static short client_from_pid(LONG session, short pid)
     }
 }
 
-short mt_appl_init(AESGLOBAL *global)
+short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
 {
     AES_APP_CONTEXT *context;
     CUIS_PEER_STATE identity;
@@ -125,8 +134,9 @@ short mt_appl_init(AESGLOBAL *global)
         context = (AES_APP_CONTEXT *)(uintptr_t)address;
         memset(context,0,sizeof(*context));
         context->search_after = -1;
-        aes_shell_init(context);
-        handle = open_application(&context->lifecycle.accessory);
+        if (prg) aes_shell_init_prg(context,prg);
+        else aes_shell_init(context);
+        handle = open_application(&context->lifecycle.accessory,prg);
         context->wait_fd = handle < 0 ? handle : cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
         if (context->wait_fd < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
             identity.process_low != process.number_low || identity.process_high != process.number_high) {
@@ -148,6 +158,10 @@ short mt_appl_init(AESGLOBAL *global)
     return global->ap_id;
 }
 
+short mt_appl_init(AESGLOBAL *global)
+{
+    return aes_appl_init(global,NULL);
+}
 
 short mt_appl_exit(AESGLOBAL *global)
 {
@@ -236,17 +250,17 @@ short mt_appl_getinfo(short type, short *a, short *b, short *c, short *d, AESGLO
 
 short mt_appl_find(const char *name, AESGLOBAL *global)
 {
-    uintptr_t value = (uintptr_t)name;
+    uintptr_t selector = aes_appl_find_selector(name);
+    short argument = (short)(uintptr_t)name;
     LONG session = aes_application_session(global);
     CUIS_PEER_STATE identity;
     PROCESS_IDENTITY process;
     char label[8];
     if (session < 0) return -1;
-    if ((value >> 16) == 0) return global->ap_id;
-    if ((value >> 16) == 0xffff) return client_from_pid(session,(short)(value & 0xffff));
-    if ((value >> 16) == 0xfffe) {
-        short id = (short)(value & 0xffff);
-        if (id <= 0 || client_query(session,id,CUIS_PEER_BY_ID,&identity) != E_OK) return -1;
+    if (selector == AES_FIND_SELF) return global->ap_id;
+    if (selector == AES_FIND_PID_TO_ID) return client_from_pid(session,argument);
+    if (selector == AES_FIND_ID_TO_PID) {
+        if (argument <= 0 || client_query(session,argument,CUIS_PEER_BY_ID,&identity) != E_OK) return -1;
         memset(&process,0,sizeof(process)); process.selector = PROCESS_IDENTITY_NUMBER;
         process.number_low = identity.process_low; process.number_high = identity.process_high;
         if (process_identity(&process) != E_OK || process.pid <= 0 || process.pid > 32767) return -1;

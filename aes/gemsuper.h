@@ -10,6 +10,7 @@
 #ifndef GEMSUPER_H
 #define GEMSUPER_H
 #include "aesglobal.h"
+#include "aes_prg.h"
 
 typedef struct aespb {
     WORD *control;
@@ -22,5 +23,6 @@ typedef struct aespb {
 
 /* Native userspace parameter-block entry. */
 LONG aes(AESPB *pb);
+LONG aes_prg(AESPB *pb, const AES_PRG_LAUNCH *prg);
 
 #endif

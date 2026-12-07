@@ -1,5 +1,6 @@
 /* Standard GEM desktop-default and clipboard metadata, shared across clients.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
+#include "config.h"
 #include "libaes.h"
 #include "application.h"
 #include "runtime_state.h"
@@ -8,12 +9,10 @@
 
 /* Classic AES bounds include the terminating NUL. Keep the default
  * command and directory in one record. */
-#define DEFAULT_COMMAND_BYTES 13
-#define DEFAULT_DIRECTORY_BYTES 114
 #define SCRAP_PATH_BYTES 128
 typedef struct {
-    char command[DEFAULT_COMMAND_BYTES];
-    char directory[DEFAULT_DIRECTORY_BYTES];
+    char command[LEN_ZFNAME];
+    char directory[LEN_ZPATH];
 } DEFAULT_DESKTOP;
 
 static ULONG string_bytes(const char *text, ULONG capacity)

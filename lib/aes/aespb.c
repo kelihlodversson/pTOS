@@ -4,6 +4,7 @@
 #include "gemsuper.h"
 #include "libaes.h"
 #include "app_context.h"
+#include "application.h"
 #include "object_helpers.h"
 #include "pexecve.h"
 #include "resource_context.h"
@@ -125,6 +126,22 @@ static BOOL readable_terminator(const char *text, unsigned int maximum, BOOL env
 static BOOL readable_string(const char *text, unsigned int maximum)
 {
     return readable_terminator(text,maximum,FALSE);
+}
+
+static BOOL appl_find_operand(const char *name)
+{
+    unsigned int i;
+    switch (aes_appl_find_selector(name)) {
+    case AES_FIND_SELF: case AES_FIND_ID_TO_PID: case AES_FIND_PID_TO_ID:
+        return TRUE;
+    default:
+        /* GEM pads or truncates the application label to eight characters. */
+        for (i = 0; i < 8; i++) {
+            if (!accessible(name+i,1,FALSE)) return FALSE;
+            if (!name[i] || name[i] == '.') return TRUE;
+        }
+        return TRUE;
+    }
 }
 
 static BOOL aligned_access(const void *p, unsigned long bytes, BOOL write)
@@ -339,7 +356,7 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
     case APPL_READ: case APPL_WRITE:
         return in[1] >= 0 && accessible(first,in[1],opcode == APPL_READ);
     case APPL_FIND:
-        return !first || (LONG)a[0] < 0 || readable_string(first,256);
+        return appl_find_operand(first);
     case 18:
         return accessible(first,9,TRUE);
     case 129:
@@ -356,11 +373,11 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
         return readable_string(second,256) && object_operands(first,opcode,in[0],NIL,second,global);
     case MENU_ICHECK: case MENU_TNORMAL: case OBJC_DELETE: case OBJC_DRAW:
     case OBJC_FIND: case OBJC_OFFSET: case OBJC_ORDER: case OBJC_EDIT:
-    case OBJC_CHANGE: case FORM_DO: case FORM_BUTTON: case RSRC_OBFIX:
+    case OBJC_CHANGE: case FORM_DO: case FORM_BUTTON: case FORM_KEYBD: case RSRC_OBFIX:
         return object_operands(first,opcode,in[0],NIL,NULL,global);
     case FORM_CENTER:
         return object_operands(first,opcode,ROOT,NIL,NULL,global);
-    case OBJC_ADD: case FORM_KEYBD: case GRAF_SLIDEBOX:
+    case OBJC_ADD: case GRAF_SLIDEBOX:
         return object_operands(first,opcode,in[0],in[1],NULL,global);
     case GRAF_WATCHBOX:
         return object_operands(first,opcode,in[1],NIL,NULL,global);
@@ -375,13 +392,16 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
     case GRAF_MOUSE:
         return in[0] != USER_DEF || accessible(first,sizeof(MFORM),FALSE);
     case FSEL_INPUT: case FSEL_EXINPUT:
-        return accessible(first,128,TRUE) && accessible(second,16,TRUE) &&
-               (opcode != FSEL_EXINPUT || !a[2] || readable_string((const char *)a[2],256));
-    case SCRP_READ: case SHEL_FIND:
-        return accessible(first,128,TRUE) &&
-               (opcode != SHEL_FIND || readable_string(first,128));
-    case SHEL_READ: case SHEL_RDEF:
-        return accessible(first,128,TRUE) && accessible(second,128,TRUE);
+        return accessible(first,MAXPATHLEN,TRUE) && accessible(second,LEN_ZFNAME,TRUE) &&
+               (opcode != FSEL_EXINPUT || !a[2] || readable_string((const char *)a[2],128));
+    case SCRP_READ:
+        return accessible(first,128,TRUE);
+    case SHEL_FIND:
+        return accessible(first,MAXPATHLEN,TRUE) && readable_string(first,MAXPATHLEN);
+    case SHEL_READ:
+        return accessible(first,MAXPATHLEN,TRUE) && accessible(second,PDCLSIZE,TRUE);
+    case SHEL_RDEF:
+        return accessible(first,LEN_ZFNAME,TRUE) && accessible(second,LEN_ZPATH,TRUE);
     case WIND_SET:
         switch (in[1]) {
         case WF_NAME: case WF_INFO:
@@ -394,8 +414,7 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
     case SHEL_WRITE:
         return shell_write_operands(in[0],in[2],first,second);
     case SHEL_WDEF:
-        return (!first || readable_string(first,1024)) &&
-               (!second || readable_string(second,1024));
+        return readable_string(first,LEN_ZFNAME) && readable_string(second,LEN_ZPATH);
     case SHEL_ENVRN:
         return accessible(first,sizeof(void *),TRUE) && readable_string(second,256);
     case SHEL_GET:
@@ -412,7 +431,28 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
     }
 }
 
-LONG aes(AESPB *pb)
+/* Native callers have larger path buffers. Preserve the classic output
+ * buffers on failure and copy a result only when the entire path fits. */
+static WORD classic_shel_read(char *command, char *tail, AESGLOBAL *global)
+{
+    char staged_command[AES_SHELL_PATH], staged_tail[PDCLSIZE];
+    if (!mt_shel_read(staged_command,staged_tail,global) ||
+        strlen(staged_command) >= MAXPATHLEN) return 0;
+    strcpy(command,staged_command);
+    memcpy(tail,staged_tail,sizeof(staged_tail));
+    return 1;
+}
+
+static WORD classic_shel_find(char *path, AESGLOBAL *global)
+{
+    char staged[AES_SHELL_PATH];
+    strcpy(staged,path);
+    if (!mt_shel_find(staged,global) || strlen(staged) >= MAXPATHLEN) return 0;
+    strcpy(path,staged);
+    return 1;
+}
+
+static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
 {
     AESPB block;
     WORD control[5], in[16] = { 0 }, r[7] = { 0 };
@@ -465,7 +505,7 @@ LONG aes(AESPB *pb)
     tree = (OBJECT *)a[0];
 
     switch (opcode) {
-    case APPL_INIT: r[0] = mt_appl_init(g); break;
+    case APPL_INIT: r[0] = aes_appl_init(g,prg); break;
     case APPL_READ: r[0] = mt_appl_read(in[0],in[1],(void *)a[0],g); break;
     case APPL_YIELD: r[0] = mt_appl_yield(g); break;
     case APPL_GETINFO: r[0] = mt_appl_getinfo(in[0],r+1,r+2,r+3,r+4,g); break;
@@ -514,7 +554,7 @@ LONG aes(AESPB *pb)
     case FORM_ALERT: r[0] = mt_form_alert(in[0],(char *)a[0],g); break;
     case FORM_ERROR: r[0] = mt_form_error(in[0],g); break;
     case FORM_BUTTON: r[0] = mt_form_button(tree,in[0],in[1],r+1,g); break;
-    case FORM_KEYBD: r[0] = mt_form_keybd(tree,in[0],in[1],in[2],r+1,r+2,g); break;
+    case FORM_KEYBD: r[0] = mt_form_keybd(tree,in[0],in[2],in[1],r+1,r+2,g); break;
     case GRAF_HANDLE: r[0] = mt_graf_handle(r+1,r+2,r+3,r+4,g); break;
     case GRAF_MOUSE: r[0] = mt_graf_mouse(in[0],(MFORM *)a[0],g); break;
     case GRAF_MKSTATE: r[0] = mt_graf_mkstate(r+1,r+2,r+3,r+4,g); break;
@@ -555,8 +595,8 @@ LONG aes(AESPB *pb)
         r[0] = mt_rsrc_rcfix((void *)a[0],g);
         break;
     case RSRC_OBFIX: r[0] = mt_rsrc_obfix(tree,in[0],g); break;
-    case SHEL_READ: r[0] = mt_shel_read((char *)a[0],(char *)a[1],g); break;
-    case SHEL_FIND: r[0] = mt_shel_find((char *)a[0],g); break;
+    case SHEL_READ: r[0] = classic_shel_read((char *)a[0],(char *)a[1],g); break;
+    case SHEL_FIND: r[0] = classic_shel_find((char *)a[0],g); break;
     case SHEL_ENVRN: r[0] = mt_shel_envrn((char **)a[0],(char *)a[1],g); break;
     case SHEL_RDEF: mt_shel_rdef((char *)a[0],(char *)a[1],g); r[0] = 1; break;
     case SHEL_WRITE: r[0] = mt_shel_write(in[0],in[1],in[2],(void *)a[0],(char *)a[1],g); break;
@@ -569,4 +609,15 @@ LONG aes(AESPB *pb)
     if (control[2]) memcpy(block.intout,r,control[2]*sizeof(WORD));
     if (control[4]) memcpy(block.addrout,&address,sizeof(address));
     return E_OK;
+}
+
+LONG aes(AESPB *pb)
+{
+    return dispatch(pb,NULL);
+}
+
+LONG aes_prg(AESPB *pb, const AES_PRG_LAUNCH *prg)
+{
+    if (!prg || !prg->command || !prg->tail || !prg->environment) return EIMBA;
+    return dispatch(pb,prg);
 }

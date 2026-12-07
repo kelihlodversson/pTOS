@@ -56,7 +56,7 @@ def check(library, archive, clients):
     dynamic = symbols(library, True)
     public = {name for name, value in dynamic.items()
               if value["section"] != "UND" and value["bind"] in {"GLOBAL", "WEAK"}}
-    public_entries = expected | {"aes"}
+    public_entries = expected | {"aes", "aes_prg"}
     assert public == public_entries, ("libaes export ownership", public - public_entries, public_entries - public)
     state = {"aes_global", "gl_apid", "gl_ap_version"}
     assert not state & dynamic.keys(), "libaes must neither define nor import binding data"
