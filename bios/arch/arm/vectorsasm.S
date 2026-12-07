@@ -92,6 +92,11 @@
 #endif
 #endif
 
+        .globl  C_SYM(arm_svc_unavailable)
+C_SYM(arm_svc_unavailable):
+        mvn     r0,#31                  // EINVFN for a disabled native service
+        movs    pc,lr
+
 // ==== Critical error handler functions =====================================
 
 /*

@@ -516,9 +516,11 @@ C_SYM(arm_dispatch_svc):
     cmp ip, #CDIS_ARM_SVC
     ldreq r0, =C_SYM(arm_cdis_svc)
 #endif
-#if CONF_WITH_CUIS
     cmp ip, #CUIS_ARM_SVC
+#if CONF_WITH_CUIS
     ldreq r0, =C_SYM(arm_cuis_svc)
+#else
+    ldreq r0, =C_SYM(arm_svc_unavailable)
 #endif
     ldr ip, [sp, #4]
     str r0, [sp, #4]
