@@ -210,6 +210,7 @@ int main(int argc, char **argv)
     volatile unsigned char *pixels;
     short x, y, handle;
     int step;
+    char *module_test[] = {"C:\\MODTEST.TOS", NULL};
 
 #ifdef TEST_WITH_TYPED_CALLBACKS
     if (argc == 2 && !strcmp(argv[1],"callback-watchdog"))
@@ -219,6 +220,7 @@ int main(int argc, char **argv)
     (void)argc;
     (void)argv;
 #endif
+    REQUIRE(Pexecve(0,module_test[0],module_test,module_test + 1) == 0);
     REQUIRE(cdis_call(CDIS_DISPLAY_INFO,&display,sizeof(display),0) == 0);
     x = display.width / 2 - 24;
     y = display.height / 2 - 24;

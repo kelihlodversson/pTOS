@@ -80,10 +80,10 @@ jobs:
               assert config.syms[name].str_value == "y", name
           config.write_config()
           PYCONFIG
-          make -j2 all obj/libvdi/SCENEN.TOS
+          make -j2 all obj/libvdi/SCENEN.TOS obj/libvdi/MODTEST.TOS obj/libvdi/probe.so
           python3 tools/test-cdis-native.py "$GUEST" --typed-vectors
           if [ "$GUEST" = M68K ]; then
-            make -j2 obj/libvdi/SCENEF.TOS
+            make -j2 obj/libvdi/SCENEF.TOS obj/libvdi/MODTEF.TOS obj/libvdi/fast/probe.so
             python3 tools/test-cdis-native.py "$GUEST" --fastcall --typed-vectors
           fi
 

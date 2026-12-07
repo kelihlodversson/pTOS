@@ -85,13 +85,26 @@ obj/libvdi/vdicaps.so: tests/libvdi/caps.c $(AUTOCONF_H)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -shared \
 	  -Wl,--hash-style=sysv,-soname,vdicaps.so -o $@ $<
 
-obj/libvdi/probe.so: tests/libvdi/driver.c obj/libvdi/vdicaps.so $(LIBVDI_HEADERS) $(AUTOCONF_H)
+LIBVDI_MODULE_PROBES = obj/libvdi/probe.so
+LIBVDI_MODULE_CLIENTS = obj/libvdi/MODTEST.TOS
+ifeq ($(ARCH_M68K),y)
+LIBVDI_MODULE_PROBES += obj/libvdi/fast/probe.so
+LIBVDI_MODULE_CLIENTS += obj/libvdi/MODTEF.TOS
+obj/libvdi/fast/probe.so obj/libvdi/MODTEF.TOS: MODULE_ABI = -mfastcall
+obj/libvdi/MODTEF.TOS: MODULE_CRT = $(PTLIBC_FAST_CRT)
+obj/libvdi/MODTEF.TOS: MODULE_LIBS = obj/libvdi/libvdif.so $(PTLIBC_FAST_SHARED) -Wl,-rpath-link,$(PTLIBC_CMPT_DIR)/mfastcall
+obj/libvdi/MODTEF.TOS: obj/libvdi/libvdif.so $(PTLIBC_FAST_CRT) $(PTLIBC_FAST_SHARED)
+endif
+$(LIBVDI_MODULE_PROBES): tests/libvdi/driver.c obj/libvdi/vdicaps.so $(LIBVDI_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)
-	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -shared \
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(MODULE_ABI) -nostdlib -shared \
 	  -Wl,--no-undefined,--hash-style=sysv,-z,now,-soname,probe.so \
 	  -Wl,--section-start,.probe_state=0x0c000000 -o $@ $< obj/libvdi/vdicaps.so
 
-obj/libvdi/MODTEST.TOS: tests/libvdi/module_client.c obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
-	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) -nostdlib -no-pie $(LDSO_APP_BASE) \
+obj/libvdi/MODTEST.TOS: MODULE_CRT = $(PTLIBC_CRT)
+obj/libvdi/MODTEST.TOS: MODULE_LIBS = obj/libvdi/libvdi.so $(PTLIBC_LINK)
+obj/libvdi/MODTEST.TOS: obj/libvdi/libvdi.so $(PTLIBC_CRT) $(PTLIBC_SHARED_DIR)/libc.so
+$(LIBVDI_MODULE_CLIENTS): tests/libvdi/module_client.c
+	$(LDSO_CC) $(LDSO_LDFLAGS) $(LIBVDI_FLAGS) $(MODULE_ABI) -nostdlib -no-pie $(LDSO_APP_BASE) \
 	  -Wl,--hash-style=sysv,-z,now,-e,_start,--dynamic-linker,$(LDSO_INTERP-y),-rpath-link,obj/libvdi \
-	  -o $@ $(PTLIBC_CRT) $< -Lobj/libvdi -lvdi obj/ldso/ld.so $(PTLIBC_LINK) -lgcc
+	  -o $@ $(MODULE_CRT) tests/libvdi/module_client.c $(MODULE_LIBS) obj/ldso/ld.so -lgcc

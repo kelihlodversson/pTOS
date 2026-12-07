@@ -54,6 +54,14 @@ def boot(arch, fastcall, typed_vectors, work):
     for name in ("LD.SO", *runtime):
         shutil.copy(Path("obj/ldso/runtime/GEMSYS/LIB") / arch / name, libraries)
     shutil.copy("obj/libvdi/SCENEF.TOS" if fastcall else "obj/libvdi/SCENEN.TOS", guest / "EMUCON.TOS")
+    shutil.copy("obj/libvdi/MODTEF.TOS" if fastcall else "obj/libvdi/MODTEST.TOS", guest / "MODTEST.TOS")
+    shutil.copy("obj/libvdi/vdicaps.so", libraries / "VDICAPS.SO")
+    drivers = libraries / ("VDIF" if fastcall else "VDI")
+    drivers.mkdir()
+    shutil.copy("tests/libvdi/assign.sys", drivers / "ASSIGN.SYS")
+    probe = "obj/libvdi/fast/probe.so" if fastcall else "obj/libvdi/probe.so"
+    shutil.copy(probe, drivers / "PROBE.SO")
+    shutil.copy(probe, drivers / "WRONG.SO")
     disk = work / "disk.img"
     subprocess.run(["sh", "tools/mkhdisk.sh", disk, "16777216", *sorted(guest.iterdir())],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -73,10 +81,10 @@ def boot(arch, fastcall, typed_vectors, work):
             match = wait(qemu, serial, lambda log: re.search(r"CDIS native scene ready (\d+) (\d+)", log))
             x, y = map(int, match.groups())
             screenshot = work / "scanout.ppm"
-            wait(qemu, serial, lambda log:
-                 pixels(qemu, screenshot, (x, y), (x + 24, y + 24)) == ("ff0000", "ff0000"))
             command(qemu, "input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 6}}])
             wait(qemu, serial, lambda log: "CDIS native motion ready" in log)
+            wait(qemu, serial, lambda log:
+                 pixels(qemu, screenshot, (x, y), (x + 24, y + 24)) == ("ff0000", "ff0000"))
             command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": True}}])
             pointer = wait(qemu, serial, lambda log:
                            re.search(r"CDIS native pointer and direct write ready (\d+) (\d+)", log))
@@ -92,6 +100,9 @@ def boot(arch, fastcall, typed_vectors, work):
             wait(qemu, serial, lambda log: "CDIS native scene, routed input and mapping lifetime: PASS" in log
                  and pixels(qemu, screenshot, (x, y)) != ("2080e0",))
             log = serial.read_text(errors="replace")
+            if "libvdi configured module: PASS" not in log:
+                raise RuntimeError(log)
+            print("libvdi configured module: PASS")
             for marker in ("CDIS native callback watchdog and child cleanup: PASS",
                            "CDIS native typed timer and pointer vectors: PASS"):
                 if marker in log:

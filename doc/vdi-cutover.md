@@ -23,6 +23,35 @@ process-local compatibility handlers, and Line-A still uses generic
 exception delivery. The kernel retains BIOS timers, hardware input,
 display setup, CDIS composition and its independent console.
 
+## ABI decisions
+
+The public VDI entry remains `vdi(VDIPB *)` with the original GEM parameter
+arrays. Native clients link the ELF exports in `libvdi.so` or `libvdif.so`.
+This supersedes the proposed kernel `vdi:` imports in #314. Workstation and
+raster operations use caller-local parameters and explicit render targets,
+superseding the kernel-global parameter-block refactor in #325.
+
+The CDIS entry points from #912 and the native records are documented in
+[doc/cdis.txt](cdis.txt). Native drivers export `ptos_vdi_driver`; that
+manifest and its callbacks form the separate driver ABI. libaes uses the
+reduced CUIS ownership and event contract from #915. Window backings are CDIS
+descriptors and userspace rendering uses mapped memory.
+
+### Off-screen workstations and direct window buffers
+
+The EdDI bindings in GEMlib describe the historical `v_opnbm`, `v_clsbm`
+and `vq_scrninfo` exchanges, including the screen pointer and scanline
+format information in EdDI 1.1. libvdi implements packed bitmap
+workstations for supported MFDBs, explicit stride, data ownership and
+per-workstation clipping. It also implements the individual NVDI font
+extensions in the opcode inventory below.
+The compositor's scanout address is kernel-owned. Native direct drawing
+uses an authorized window descriptor and an explicit surface and redraw
+scope. Future native desktop ports can reuse these bindings and retain
+the current authorization, resize and mapping-lifetime rules. Additional
+EdDI/NVDI compatibility calls need their own ABI and format validation.
+[GEMlib bitmap open](../lib/gemlib/n_v_opnbm.c) · [GEMlib screen information](../lib/gemlib/n_vq_scrninfo.c)
+
 ## Rendering inventory
 
 | Operations | Baseline libvdi coverage | Migration and kernel dependencies |
@@ -222,6 +251,9 @@ timings per architecture with emulator and hardware results identified.
 The `Native libvdi and CDIS scanout` CI job also runs the scene fixture on
 virt-ARM and virt-m68k with CUIS enabled. Both m68k kernel configurations
 run the fixture with standard and fastcall userspace libraries.
+The fixture runs the configured driver client in an independent process
+and checks discovery, dependency binding, invalid assignments, removal
+while a workstation is live, teardown and subsequent reload.
 It checks native VDI drawing on a window surface, routes pointer and keyboard
 input to that window, observes a direct mapped write on the QEMU scanout,
 and checks console restoration after closing the mapped window. It also checks
