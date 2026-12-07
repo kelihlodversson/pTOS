@@ -10,7 +10,7 @@ typedef struct {
     const struct dl_launch_vectors *vectors;
     char *environment;
     ULONG environment_bytes;
-    BOOL startup_ready, capture_pending;
+    BOOL startup_ready, capture_pending, classic_prg;
     char empty_environment[2];
 } AES_SHELL_STATE;
 #endif

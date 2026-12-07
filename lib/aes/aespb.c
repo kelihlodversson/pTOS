@@ -13,6 +13,8 @@
 #include "gemerror.h"
 #include "string.h"
 
+#define CLASSIC_CONTEXT_TAG 0x41455343L
+
 struct aes_shape {
     UBYTE intin, intout, addrin, addrout, supported;
 };
@@ -490,6 +492,10 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
         !accessible(block.addrin,control[3]*sizeof(intptr_t),FALSE) ||
         !accessible(block.addrout,control[4]*sizeof(intptr_t),TRUE))
         return EIMBA;
+    /* Classic bindings initialize only selected AES global words. The tag
+     * survives their reset of the version and application ID on reentry. */
+    if (opcode == APPL_INIT && g->ap_4resv != CLASSIC_CONTEXT_TAG)
+        g->ap_3resv = NULL;
     if (g->ap_3resv && !accessible(g->ap_3resv,sizeof(AES_APP_CONTEXT),TRUE))
         return EIMBA;
     if (opcode != APPL_INIT && !g->ap_3resv) return EINVFN;
@@ -505,7 +511,10 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     tree = (OBJECT *)a[0];
 
     switch (opcode) {
-    case APPL_INIT: r[0] = aes_appl_init(g,prg); break;
+    case APPL_INIT:
+        r[0] = aes_appl_init(g,prg);
+        if (r[0] > 0) g->ap_4resv = CLASSIC_CONTEXT_TAG;
+        break;
     case APPL_READ: r[0] = mt_appl_read(in[0],in[1],(void *)a[0],g); break;
     case APPL_YIELD: r[0] = mt_appl_yield(g); break;
     case APPL_GETINFO: r[0] = mt_appl_getinfo(in[0],r+1,r+2,r+3,r+4,g); break;

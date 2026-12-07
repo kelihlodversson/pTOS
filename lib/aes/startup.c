@@ -93,6 +93,7 @@ void aes_shell_init_prg(AES_APP_CONTEXT *context, const AES_PRG_LAUNCH *prg)
 {
     AES_SHELL_STATE *state = &context->shell;
     memset(state,0,sizeof(*state));
+    state->classic_prg = TRUE;
     state->environment = (char *)prg->environment;
     state->environment_bytes = prg->environment_bytes;
     capture_directory(state,prg->command,FALSE);

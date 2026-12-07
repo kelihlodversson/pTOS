@@ -1,6 +1,7 @@
 #include "directory.h"
 /* Standard GEM shell queries use startup metadata without changing the caller’s DTA. */
 #include "gem.h"
+#include "aes_prg.h"
 #include "../../lib/aes/app_context.h"
 #include "shell_context.h"
 #include "resource_context.h"
@@ -455,6 +456,21 @@ static int argument_checks(void)
     before = launches;
     long_prefix[32765] = 'X';
     VERIFY(!shel_write(SWM_LAUNCH|SW_ENVIRON,GEMAPP,CL_NORMAL,&extended,tail) && launches == before);
+    {
+        static const char inherited[] = "PATH=GOOD\0ONLY=classic\0ARGV=\0OLD.PRG\0";
+        static const AES_PRG_LAUNCH prg = {
+            "C:\\APPS\\PARENT.PRG", (const char *)initial_tail,
+            inherited, sizeof(inherited), 0
+        };
+        AES_APP_CONTEXT context = { 0 };
+        AESGLOBAL classic = { .ap_id = 7, .ap_3resv = &context };
+        aes_shell_init_prg(&context,&prg);
+        VERIFY(mt_shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_PARALLEL,name,tail,&classic) == 42);
+        VERIFY(!memcmp(launched_environment,"PATH=GOOD\0ONLY=classic\0",24));
+        extended.env = custom;
+        VERIFY(mt_shel_write(SWM_LAUNCHNOW|SW_ENVIRON,GEMAPP,SHW_PARALLEL,&extended,tail,&classic) == 42);
+        VERIFY(!memcmp(launched_environment,"ONLY=child\0",12) && !allocation_balance);
+    }
     return 0;
 }
 static int context_checks(void)

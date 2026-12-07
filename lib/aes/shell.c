@@ -168,6 +168,13 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
             directory[end] = 0;
         }
     }
+    if (!argv && !environment) {
+        const AES_SHELL_STATE *state = aes_shell_state(global);
+        if (state->classic_prg) {
+            if (!environment_valid(state)) return 0;
+            environment = state->environment;
+        }
+    }
     if (!argv && !aes_shell_arguments(path,tail,parse,environment,&arguments,global)) return 0;
     request.path = (ULONG)(uintptr_t)path;
     request.argv = (ULONG)(uintptr_t)(argv ? argv : arguments.argv);
