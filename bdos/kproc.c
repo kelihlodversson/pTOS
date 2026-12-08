@@ -1574,7 +1574,7 @@ static LONG prepare_mapping_owners(KPROC *p,KPROC *source,KASPACE *space,
         if (source->active_space!=space || !source->mapping_members)
             { kcprintf("PDBG: pmo inherit admit\n"); error=EACCDN;goto failed; }
         error=kaspace_member_inherit(source->mapping_members,p->number,p,result);
-        if (error) goto failed;
+        if (error) { kcprintf("PDBG: pmo inherit %ld\n",(long)error); goto failed; }
         p->prepared_mapping_members=*result;
         p->prepared_allocation_scope=source->allocation_scope;
         error=kaspace_attachment_inherit(space,source->number,source,p->number,p);
@@ -6597,6 +6597,7 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
     UWORD rights = ASPACE_PROT_USER|ASPACE_PROT_WRITE|ASPACE_PROT_EXEC;
     ULONG i;
     BOOL raw = FALSE, lazy = FALSE, captured = FALSE;
+    BOOL image_birth = FALSE;
     UQUAD captured_birth=0;
     if (!result || !bytes || address >= USER_VA_LIMIT || bytes > USER_VA_LIMIT-address) return EINVAL;
     if (!owner || kproc_live_pd(owner)!=pd || !owner->active_space || !owner->aspace) return EACCDN;
@@ -6674,7 +6675,14 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
                 UQUAD length=layout->seg[i].memsz;
                 if (start<USER_VA_LIMIT && length<=USER_VA_LIMIT-start &&
                     address>=start && address-start<length && bytes<=length-(address-start)) {
-                    birth=&owner->reservation_birth[3+which]; break;
+                    birth=&owner->reservation_birth[3+which];
+#if CONF_WITH_MMAP
+                    /* #1102: a file-backed image segment is a demand-faulted
+                     * mmap region, not an eagerly mapped private page. */
+                    image_birth=TRUE;
+                    lazy=CONF_WITH_DEMAND_PAGING;
+#endif
+                    break;
                 }
             }
         }
@@ -6683,7 +6691,7 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
         birth=&captured_birth;
         lazy=(info.flags&KASPACE_RESERVATION_LAZY)!=0;
     }
-    if (!birth) return EACCDN;
+    if (!birth) { kcprintf("PDBG: pri nobirth\n"); return EACCDN; }
     last=(address+bytes-1)&~(VADDR)(USER_PAGE_SIZE-1);
     for (page=address&~(VADDR)(USER_PAGE_SIZE-1);;page+=USER_PAGE_SIZE) {
         PADDR physical;
@@ -6695,8 +6703,12 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
         if (mapped) {
             if (raw) {
                 if (physical!=procmem_phys_of(page)) return EACCDN;
-            } else if (!captured_birth && !aspace_private_range_ok(owner->aspace,page,USER_PAGE_SIZE)) return EACCDN;
-        } else if (!lazy || !lazy_area(owner,page,&protection)) return EACCDN;
+            } else if (!captured_birth && !aspace_private_range_ok(owner->aspace,page,USER_PAGE_SIZE)
+#if CONF_WITH_MMAP
+                && !(image_birth && aspace_file_cow(owner->aspace,page))
+#endif
+                ) { kcprintf("PDBG: pri walk2\n"); return EACCDN; }
+        } else if (!lazy || !lazy_area(owner,page,&protection)) { kcprintf("PDBG: pri lazy\n"); return EACCDN; }
         rights &= protection;
         if (page==last) break;
     }
