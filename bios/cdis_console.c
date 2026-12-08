@@ -11,6 +11,10 @@
 #include "kowner.h"
 #include "screen.h"
 #include "string.h"
+#if CONF_WITH_MULTITHREADING
+#include "ksched.h"
+#include "../bdos/native_sched_backend.h"
+#endif
 #if ARCH_X86_64
 #include "pgtable.h"
 #include "pmem.h"
@@ -30,6 +34,28 @@ static struct {
     BOOL started, visible, copying, emergency;
     volatile BOOL dirty;
 } terminal;
+
+void cdis_slice_start(CDIS_SLICE *slice, BOOL scheduled)
+{
+    slice->scheduled = scheduled;
+    slice->tick = (ULONG)hz_200;
+    /* Boot and unmanaged execution can only service scanout from IRQs.
+     * Bound that fallback by bytes, independently of the mode's pitch. */
+    slice->bytes_left = 64UL * 1024;
+}
+
+BOOL cdis_slice_continue(CDIS_SLICE *slice, ULONG bytes_written)
+{
+#if CONF_WITH_MULTITHREADING
+    if (slice->scheduled) {
+        native_sched_service_irq();
+        return (ULONG)hz_200 == slice->tick;
+    }
+#endif
+    if (bytes_written >= slice->bytes_left) return FALSE;
+    slice->bytes_left -= bytes_written;
+    return TRUE;
+}
 
 static UBYTE *alloc_pixels(ULONG pages, PADDR *phys)
 {
@@ -158,30 +184,54 @@ void cdis_console_copy_area(UBYTE *screen, ULONG x, ULONG y, ULONG columns, ULON
     cdis_copy_rows(screen + offset, terminal.base + offset, terminal.pitch, bytes, rows);
 }
 
-void cdis_console_frame(void)
+static void console_copyout(BOOL scheduled)
 {
     UBYTE *screen;
-    ULONG rows;
-    if (!terminal.base || !terminal.visible || terminal.emergency) return;
+    CDIS_SLICE slice;
+    uintptr_t irq = kowner_irq_save();
+    if (!terminal.base || !terminal.visible || terminal.emergency) goto done;
 #if CONF_WITH_VIRTIO_GPU
-    if (!virtio_gpu_transfer_idle()) return;
+    if (!virtio_gpu_transfer_idle()) goto done;
 #endif
     if (!terminal.copying) {
-        if (!terminal.dirty) return;
+        if (!terminal.dirty) goto done;
         terminal.dirty = FALSE;
         terminal.copying = TRUE;
         terminal.row = 0;
     }
     screen = CONST_CAST(UBYTE *, physbase());
-    if (!screen) return;
+    if (!screen) goto done;
 #if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
     /* Hiding the desktop cursor can defer restoring its saved pixels
      * while a transfer reads scanout. Restore them before painting. */
     cdis_cursor_refresh();
 #endif
-    rows = terminal.height - terminal.row;
-    if (rows > 32) rows = 32;
-    cdis_console_copy_area(screen, 0, terminal.row, terminal.width, rows);
-    terminal.row += rows;
-    if (terminal.row == terminal.height) terminal.copying = FALSE;
+    cdis_slice_start(&slice, scheduled);
+    do {
+        cdis_console_copy_area(screen, 0, terminal.row, terminal.width, 1);
+        if (++terminal.row == terminal.height) {
+            terminal.copying = FALSE;
+            break;
+        }
+        if (!cdis_slice_continue(&slice, terminal.pitch) || !terminal.copying ||
+            terminal.emergency || screen != physbase()) break;
+#if CONF_WITH_VIRTIO_GPU
+        if (!virtio_gpu_transfer_idle()) break;
+#endif
+    } while (TRUE);
+done:
+    kowner_irq_restore(irq);
+}
+
+void cdis_console_frame(void)
+{
+#if CONF_WITH_MULTITHREADING
+    if (ksched_dispatching()) return;
+#endif
+    console_copyout(FALSE);
+}
+
+void cdis_console_run(void)
+{
+    console_copyout(TRUE);
 }

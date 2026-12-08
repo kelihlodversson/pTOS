@@ -13,8 +13,14 @@ static inline uintptr_t native_sched_irq_save(void)
 static inline void native_sched_irq_restore(uintptr_t flags) { scheduler_model_flags=flags; }
 static inline void native_sched_irq_disable(void) { scheduler_model_flags=0; }
 
-#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+#if CONF_WITH_CDIS_SURFACES
+#include "cdis_console.h"
+void cdis_console_run(void) { }
+#if CONF_WITH_CUIS
+#include "../../aes/cuis_input.h"
+void cuis_compose_run(void) { }
 #include "../../bdos/cdis_service.h"
 /* The scheduler model has no CDIS backings to reclaim. */
 void cdis_reap_images(void) { }
+#endif
 #endif

@@ -129,25 +129,28 @@ beyond an undersized opaque backing are black. Mode and scanline
 pitch come from the BIOS. XRGB8888 scanout uses B,G,R,X byte order. RGB565
 uses the native packed word representation.
 
-The timer's return to userspace and the kernel's idle path drive x32 scanout.
-ARM and classic m68k normally run the same compositor from the native VBL.
-virt-arm composes on the 200 Hz timer and submits to virtio-gpu on the VBL.
+The native scheduler runs composition and console copyout before dispatching
+the next task. Between rows it services device IRQs with the retained scene
+still pinned. A 200 Hz tick ends the display slice and gives runnable tasks
+a turn. Each row is written under local IRQ exclusion. Before the scheduler
+attaches, the BIOS VBL or machine timer services a bounded number of bytes at
+a time. virtio-gpu submits the prepared damage on the VBL.
 The compositor visits at most 128 address spaces, regions or page-table
 entries per 200 Hz tick. It resumes the scan across ticks, skips missing
 page-table subtrees, and looks up shared backings only for dirty leaves.
 CDIS_SURFACE_INFO still collects the queried backing synchronously.
 A changed binding, size or stack invalidates the scene. A move that retains
 the window backing invalidates the old and new bounds, including decoration
-outsets. Dirty images invalidate their window bounds. The compositor
-normally paints at most 32 rows per tick. A full scene invalidation queues
+outsets. Dirty images invalidate their window bounds. A full scene invalidation queues
 the next pass while the current one reaches its last row. Pixel writes during
 an unfinished pass are sampled again afterwards.
-The virtio-gpu compositor paints the strips into one private work buffer
-and copies the completed damage to scanout. Cursor movement can update
-scanout while a display transaction suspends the current scene. Composition
-and cursor writes wait for in-flight transfers from scanout. When the work
-buffer is unavailable, virtio presents completed strips as they arrive.
-The compositor keeps the same row budget in both modes.
+The virtio-gpu compositor paints into one private work buffer and copies the
+completed damage to scanout. Cursor movement can update scanout while a display
+transaction suspends painting. Virtio holds transfers while staged copyout is
+in progress, then submits the completed damage and any accumulated cursor
+damage. Composition and cursor writes wait for in-flight transfers from
+scanout. When the work buffer is unavailable, virtio presents completed rows
+as they arrive.
 A fullscreen console lease
 holds the existing input and process-lifetime rights and hides the GUI.
 CDIS exposes the retained windows after both normal and fault exit. Legacy
@@ -157,9 +160,10 @@ The BIOS owns its terminal state and immutable bitmap fonts independently
 of VDI. The early console writes to the framebuffer. Before AUTO programs
 run, CDIS copies packed scanout into a kernel-owned console surface and
 redirects glyphs, scrolling, erase and cursor updates there. Console writes
-publish a dirty flag after the stores. A VBL copies at most 32 rows per
-tick while the terminal is visible. The console copy runs before virtio
-submits its transfer. Modes without packed scanout or enough
+publish a dirty flag after the stores. The scheduler copies the visible
+terminal in the same kind of timed slice as a desktop update. The VBL
+can copy console bytes before virtio submits its transfer when execution
+is unmanaged. Modes without packed scanout or enough
 memory for the backing retain the boot console. A composited desktop
 requires successful handoff. Panic output can switch directly to the
 framebuffer without allocating memory or taking a compositor lock.

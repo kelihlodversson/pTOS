@@ -248,6 +248,9 @@ void virtio_gpu_update(void)
     }
 #if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
     tracked = cuis_scanout_tracks_damage();
+    /* A staged update can span scheduler turns. Finish it before starting
+     * a transfer, including cursor-only damage accumulated during copyout. */
+    if (cuis_scanout_publishing()) goto done;
 #endif
     /* Boot, emergency and direct console writers can bypass compositing. */
     if (!tracked) virtio_gpu_damage(0, 0, gpu_width, gpu_height);

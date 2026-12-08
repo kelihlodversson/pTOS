@@ -204,8 +204,7 @@ void int_timerc(void)
     fpoll_tick();
 #endif
 #if defined(MACHINE_VIRT_ARM) && CONF_WITH_VIRTIO_GPU && CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
-    /* Compose one bounded strip per 5 ms tick. Submit completed updates
-     * through the ordinary VBL queue. */
+    /* Unmanaged execution has no scheduler root to service display work. */
     cuis_compose_tick();
 #endif
     // rotate left, as m68k's rol.w: unsigned, or the sign bit smears in and

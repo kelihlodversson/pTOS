@@ -7,6 +7,19 @@ struct cdis_image {
 static CDIS_IMAGE test_images[3];
 static ULONG test_scanout[10 * 72], test_composition[10 * 72];
 static unsigned long span_count;
+static ULONG slice_checkpoints = UINT32_MAX;
+
+void cdis_slice_start(CDIS_SLICE *slice, BOOL scheduled)
+{
+    (void)scheduled;
+    slice->bytes_left = slice_checkpoints;
+}
+
+BOOL cdis_slice_continue(CDIS_SLICE *slice, ULONG bytes_written)
+{
+    (void)bytes_written;
+    return --slice->bytes_left != 0;
+}
 
 void kaspace_sample_shared(ULONG budget) { (void)budget; }
 BOOL cdis_image_is_opaque(const CDIS_IMAGE *image) { return !image->invert && !image->transparent_first_pixel; }
@@ -159,7 +172,8 @@ static int composition_checks(void)
     test_scanout[107] = 0x654321;
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 50, 4, 3) == E_OK);
     test_images[0].revision++;
-    input_ticks++; cuis_compose_tick();
+    slice_checkpoints = 32;
+    input_ticks++; cuis_compose_run();
     CHECK(frame_active() && test_images[2].refs == 2);
     /* While the display lock suspends the frame, the software cursor can
      * still move on the completed scanout and restore its previous pixels. */
@@ -180,14 +194,22 @@ static int composition_checks(void)
     input_ticks++; cuis_compose_tick();
     CHECK(frame_active());
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 3, 1, 4, 3) == E_OK);
-    input_ticks++; cuis_compose_tick();
+    /* Expire the simulated time slice during scanout publication. Keep the
+     * captured images pinned and suppress virtio transfers until it finishes. */
+    slice_checkpoints = 13;
+    input_ticks++; cuis_compose_run();
+    CHECK(cuis_scanout_publishing() && test_images[2].refs == 2 && !test_scanout[71 * 10]);
+    slice_checkpoints = UINT32_MAX;
+    cuis_compose_run();
     CHECK(!frame_active() && test_images[2].refs == 1);
     CHECK(test_scanout[14] == 120 && test_scanout[50 * 10 + 4] == 300);
     CHECK(test_scanout[71 * 10] == 100 + 71 * 16);
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 1, 4, 3) == E_OK);
+    slice_checkpoints = 32;
     input_ticks++; cuis_compose_tick();
     CHECK(frame_active());
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 2, 1, 4, 3) == E_OK);
+    slice_checkpoints = UINT32_MAX;
     input_ticks++; cuis_compose_tick();
     CHECK(!frame_active() && test_scanout[14] == 300 && test_scanout[50 * 10 + 4] == 904);
     input_ticks++; cuis_compose_tick();
@@ -195,9 +217,11 @@ static int composition_checks(void)
     /* Destroying a surface owner mid-frame must leave its sampled image
      * alive through the last strip. The next frame drops the old pixels. */
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 50, 4, 3) == E_OK);
+    slice_checkpoints = 32;
     input_ticks++; cuis_compose_tick();
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, front, 0, 0, 0, 0) == E_OK);
     CHECK(frame_active() && test_images[2].refs == 1);
+    slice_checkpoints = UINT32_MAX;
     input_ticks++; cuis_compose_tick();
     CHECK(!frame_active() && !test_images[2].refs && test_scanout[50 * 10 + 4] == 300);
     for (i = 0; i < 3; i++) {
@@ -264,14 +288,22 @@ static int composition_checks(void)
     CHECK(test_scanout[13] == 0x00555555);
     CHECK(poll_notifications == notifications + 1);
 
-    /* The final client may exit between strips without another tick. */
+    /* A direct update can finish more than 32 rows in one scheduler turn. */
     display_height = 72;
+    test_scanout[71 * 10] = 0;
     damage_windows();
+    input_ticks++; cuis_compose_run();
+    CHECK(!frame_active() && test_scanout[71 * 10] == 0x00555555);
+
+    /* The final client may exit between slices without another tick. */
+    damage_windows();
+    slice_checkpoints = 32;
     input_ticks++; cuis_compose_tick();
     CHECK(frame_active() && test_images[1].refs == 2 && test_images[2].refs == 2);
     cuis_process_exit(run);
     CHECK(!frame_active() && !test_images[1].refs && !test_images[2].refs);
     cdis_cursor_pause(FALSE);
+    slice_checkpoints = UINT32_MAX;
     display_width = 1024; display_height = 768;
     return 0;
 }

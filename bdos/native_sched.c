@@ -7,6 +7,10 @@
 #endif
 #include "biosext.h"
 #include "cdis_service.h"
+#include "cdis_console.h"
+#if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
+#include "../aes/cuis_input.h"
+#endif
 #include "ksched.h"
 #include "ksched_lifetime.h"
 #include "ksched_wake.h"
@@ -3389,6 +3393,14 @@ static void scheduler_root_entry(void)
         if (execution_cpu.waiter_attached &&
             ((execution_cpu.pump && !execution_cpu.budget) ||
              (!execution_cpu.pump && execution_cpu.entry_ready(execution_cpu.entry_argument)))) break;
+#if CONF_WITH_CDIS_SURFACES
+        /* Service display work on the permanent supervisor stack. The
+         * scanout routines can service timer IRQs at their safe points. */
+#if CONF_WITH_CUIS
+        cuis_compose_run();
+#endif
+        cdis_console_run();
+#endif
         first = scheduler.next;
         task = first;
         do {

@@ -6,11 +6,19 @@
 #include "tosvars.h"
 
 #if CONF_WITH_CDIS_SURFACES
+typedef struct {
+    ULONG tick, bytes_left;
+    BOOL scheduled;
+} CDIS_SLICE;
+
+void cdis_slice_start(CDIS_SLICE *slice, BOOL scheduled);
+BOOL cdis_slice_continue(CDIS_SLICE *slice, ULONG bytes_written);
 void cdis_console_start(void);
 void cdis_console_mode_changed(void);
 void cdis_console_emergency(void);
 void cdis_console_visible(BOOL visible);
 void cdis_console_frame(void);
+void cdis_console_run(void);
 void cdis_console_written(void);
 BOOL cdis_console_ready(void);
 UBYTE *cdis_console_target(void);
