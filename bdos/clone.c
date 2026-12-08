@@ -46,6 +46,9 @@ static int clone_copy(void *context, uint64_t address, void *dst, uint32_t size)
 {
     LONG *error = context;
     *error = kproc_copy_from_user_checked(dst, (VADDR)address, size);
+    if (*error != E_OK)
+        kcprintf("PDBG: clcopy %ld addr=%lx size=%u\n", (long)*error,
+                 (unsigned long)address, size);
     return *error == E_OK;
 }
 

@@ -6873,14 +6873,22 @@ static LONG user_operation_begin(KPROC_USER_COPY *copy,PD *pd,VADDR address,ULON
     kowner_leave(&guard);
     if(!error && copy->space)
         error=kaspace_copy_begin(copy->space,address,bytes,write,&copy->lease);
+    if(error && error!=ENSMEM)kcprintf("PDBG: ucopy begin %ld\n",(long)error);
     if(!error && materialize) {
         if(copy->space)error=back_user_range(copy->process,address,bytes,write,&copy->backing_failed);
         else if(!validate_user(address,bytes,write,FALSE))error=EIMBA;
+        if(error)kcprintf("PDBG: ucopy back %ld\n",(long)error);
     }
     if(!error && (kproc_live_pd(copy->process)!=copy->pd || (materialize && run!=copy->pd) ||
        kproc_ref_number(copy->process)!=copy->number ||
        kproc_active_space(copy->process)!=copy->space ||
-       (materialize && copy->lease && !kaspace_copy_valid(copy->lease))))error=EACCDN;
+       (materialize && copy->lease && !kaspace_copy_valid(copy->lease))))
+        { kcprintf("PDBG: ucopy post live=%d run=%d num=%d space=%d lease=%d\n",
+            kproc_live_pd(copy->process)!=copy->pd,
+            materialize && run!=copy->pd,
+            kproc_ref_number(copy->process)!=copy->number,
+            kproc_active_space(copy->process)!=copy->space,
+            materialize && copy->lease && !kaspace_copy_valid(copy->lease));error=EACCDN; }
     if(error) {
         BOOL failed=copy->backing_failed;
         kproc_user_copy_end(copy);

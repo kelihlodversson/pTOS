@@ -492,7 +492,9 @@ LONG kaspace_copy_begin(KASPACE *space,VADDR address,VADDR bytes,BOOL write,KASP
     lease->access=ASPACE_PROT_USER|(write?ASPACE_PROT_WRITE:0);
     lease->copying=TRUE;lease->copy_actor=mapping_actor();
     kowner_enter(&guard,KOWNER_MAPPING);
-    if(space->mutating || space->reaping || pending_overlap(space,address,bytes))error=EACCDN;
+    if(space->mutating || space->reaping || pending_overlap(space,address,bytes))
+        { kcprintf("PDBG: copybegin mut=%d reap=%d ovl=%d first=%lx\n",space->mutating,
+            space->reaping,pending_overlap(space,address,bytes),(unsigned long)(address&~(VADDR)(USER_PAGE_SIZE-1)));error=EACCDN; }
     else if(lease_ids==~(UQUAD)0 || !kaspace_share(space))error=ENSMEM;
     else {
         lease->identity=++lease_ids;lease->next=space->leases;space->leases=lease;
