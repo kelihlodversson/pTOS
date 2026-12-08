@@ -2249,7 +2249,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     UQUAD flags;
     LONG result;
 
-    if (mode & ~(CUIS_SESSION_NEW | CUIS_SESSION_BE_WORDS)) return EINVAL;
+    if (mode & ~(UQUAD)(CUIS_SESSION_NEW | CUIS_SESSION_BE_WORDS)) return EINVAL;
     if (address) {
         result = copy_endpoint_metadata(address,&metadata);
         if (result != E_OK) return result;
