@@ -2006,6 +2006,92 @@ KASPACE_MMAP *kaspace_mmap(KASPACE *space)
     return space ? &space->mmap : NULL;
 }
 
+/* Trusted loader insertion of one private image mapping (#1102): the caller
+ * owns image placement and validation, this installs canonical metadata only.
+ * `backing` may be NULL for an anonymous zero page; otherwise it is retained
+ * with its own reference. Used only on unpublished construction spaces. */
+static LONG mmap_insert_region(KASPACE *space, VADDR address, VADDR bytes, UWORD prot,
+                               FILE_BACKING *backing, ULONG offset)
+{
+    MMAP_REGION *region, **link;
+
+    if (!space || (address & (VADDR)(USER_PAGE_SIZE - 1)) ||
+        (bytes & (VADDR)(USER_PAGE_SIZE - 1)) || !bytes ||
+        address >= USER_VA_LIMIT || bytes > USER_VA_LIMIT - address)
+        return EINVAL;
+    if (backing && offset > INT32_MAX) return EINVAL;
+    region = kalloc(sizeof(*region));
+    if (!region) return ENSMEM;
+#if ARCH_M68K
+    region->block_id = region->block_parent = 0;
+    region->block_base = region->block_end = 0;
+#endif
+    region->address = (ULONG)address;
+    region->length = (ULONG)bytes;
+    region->prot = prot;
+    region->backing = backing;
+    region->offset = offset;
+    region->reservation = kaspace_reservation_next();
+    region->scope = NULL;
+    if (!region->reservation) { kfree(region); return ENSMEM; }
+    fileback_hold(backing);
+    for (link = &space->mmap.regions; *link && (*link)->address < address;
+         link = &(*link)->next)
+        ;
+    region->next = *link;
+    *link = region;
+    space->mmap.bytes += bytes;
+    return E_OK;
+}
+
+LONG kaspace_mmap_insert(KASPACE *space, VADDR address, VADDR bytes, UWORD prot,
+                         FILE_BACKING *backing, ULONG offset)
+{
+    MMAP_REGION *region;
+
+    if (!space) return EINVAL;
+    for (region = space->mmap.regions; region; region = region->next)
+        if (address < (VADDR)region->address + region->length &&
+            (VADDR)region->address < address + bytes)
+            return EACCDN;
+    return mmap_insert_region(space, address, bytes, prot, backing, offset);
+}
+
+/* Same as kaspace_mmap_insert, for ELF image segments (#1102): a candidate
+ * whose front overlaps an earlier mapping of the same image is trimmed of
+ * that overlap when the covered pages are identical (same protection and,
+ * for file pages, the same backing and file offset); any other overlap
+ * means the image is malformed for this loader. */
+LONG kaspace_mmap_insert_image(KASPACE *space, VADDR address, VADDR bytes,
+                               UWORD prot, FILE_BACKING *backing, ULONG offset)
+{
+    MMAP_REGION *region;
+
+    if (!space) return EINVAL;
+    while (bytes) {
+        for (region = space->mmap.regions; region; region = region->next)
+            if (address < (VADDR)region->address + region->length &&
+                (VADDR)region->address < address + bytes)
+                break;
+        if (!region)
+            break;
+        if ((VADDR)region->address != address || region->prot != prot)
+            return EPLFMT;
+        if (!region->backing != !backing)
+            return EPLFMT;
+        if (backing && (region->backing != backing ||
+                        (ULONG)(region->address - region->offset) !=
+                        (ULONG)(address - offset)))
+            return EPLFMT;
+        bytes -= region->length;
+        address += region->length;
+        offset += region->length;
+    }
+    if (!bytes)
+        return E_OK;
+    return mmap_insert_region(space, address, bytes, prot, backing, offset);
+}
+
 static MMAP_REGION *mmap_find(KASPACE *space, UQUAD address)
 {
     MMAP_REGION *region;

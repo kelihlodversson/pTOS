@@ -197,6 +197,17 @@ typedef struct {
 } KASPACE_MMAP;
 /* Borrowed metadata, valid only while holding the containing space. */
 KASPACE_MMAP *kaspace_mmap(KASPACE *space);
+/* Trusted loader insertion of one private image mapping into a construction
+ * space (#1102): page-aligned, non-overlapping, canonical reservation and
+ * retained file backing; NULL backing means an anonymous zero page. The
+ * region holds its own backing reference on success. */
+LONG kaspace_mmap_insert(KASPACE *space, VADDR address, VADDR bytes, UWORD prot,
+                         FILE_BACKING *backing, ULONG offset);
+/* Like kaspace_mmap_insert, for ELF image segments (#1102): a front overlap
+ * with an earlier identical mapping of the same image is trimmed away;
+ * any other overlap is a malformed image (EPLFMT). */
+LONG kaspace_mmap_insert_image(KASPACE *space, VADDR address, VADDR bytes,
+                               UWORD prot, FILE_BACKING *backing, ULONG offset);
 /* Return the logical protection of a reservation without faulting it in. */
 BOOL kaspace_mmap_protection(KASPACE *space, UQUAD address, UWORD *protection);
 /* Shutdown drops file mappings from every live space, including spaces with

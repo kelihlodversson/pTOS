@@ -34,6 +34,15 @@ typedef struct {
 
 extern const DL_IMAGE_ABI dl_image_abi;
 
+/* Bounded byte source for admission: read exactly `size` bytes at `offset`
+ * into `out` and return 0, or return nonzero without touching `out`. Every
+ * read stays within the constants of the admission policy (the ELF header,
+ * one program-header entry, or a PT_INTERP string). */
+typedef struct {
+    int (*read)(void *context, uint32_t offset, uint32_t size, void *out);
+    void *context;
+} DL_IMAGE_SOURCE;
+
 /* Inspect a complete immutable ELF file without section headers or allocation.
  * Output is cleared on error. DSO/interpreter roles require ET_DYN without
  * PT_INTERP; interpreter and executable entries must lie in executable bytes.
@@ -48,6 +57,12 @@ extern const DL_IMAGE_ABI dl_image_abi;
  */
 int dl_image_read(DL_IMAGE *out, const unsigned char *file, uint32_t length,
                     uint32_t role, const DL_IMAGE_ABI *abi);
+
+/* The same admission policy over bounded reads from `source`, so a loader
+ * never needs the whole file in memory. `length` is the trusted file size;
+ * every access is checked against it exactly as in dl_image_read(). */
+int dl_image_read_source(DL_IMAGE *out, const DL_IMAGE_SOURCE *source,
+                            uint32_t length, uint32_t role, const DL_IMAGE_ABI *abi);
 
 /* Does one readable load segment contain this entire link-time range?
  * flags are required ELF PF_* bits, not GEMDOS PROT_* bits. */

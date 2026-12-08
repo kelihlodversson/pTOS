@@ -221,6 +221,9 @@ struct kproc {
 #endif
     PROG_LAYOUT layout;          /* the program to map private (built in, or loaded) */
     BOOL has_image;             /* ... if there is one */
+#if CONF_WITH_ELF_SHARED
+    BOOL image_backed;          /* image lives in file-backed private mappings */
+#endif
 #if CONF_WITH_IMAGE_POLICY_TEST
     KPROC_IMAGE_PREPARATION *image_preparation; /* borrowed exact construction */
     BOOL image_policy_only; /* projected metadata never mints image authority */
@@ -2792,6 +2795,10 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     /* Image, interpreter and stack. */
     s->layout = i->layout; s->has_image = i->has_image;
     i->has_image = FALSE; memset(&i->layout, 0, sizeof(i->layout));
+#if CONF_WITH_ELF_SHARED
+    s->image_backed = i->image_backed;
+    i->image_backed = FALSE;
+#endif
 #if CONF_WITH_IMAGE_POLICY_TEST
     s->image_policy_only = FALSE;
 #endif
@@ -4106,7 +4113,7 @@ BOOL kproc_set_image(PD *pd, const PROG_IMAGE *image)
 static ASPACE_ROOT load_prev_root;
 static KPROC *load_active;
 
-BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes)
+static BOOL kproc_load_begin_map(PD *pd, VADDR va, VADDR bytes, BOOL eager)
 {
     KPROC *kproc = kproc_find(pd);
     ASPACE *as;
@@ -4128,7 +4135,7 @@ BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes)
         owner = kaspace_adopt(as);
         if (!owner) { aspace_destroy(as); return FALSE; }
     }
-    if (!aspace_map_private(as, va, bytes, ASPACE_PROT_WRITE | ASPACE_PROT_USER)) {
+    if (eager && !aspace_map_private(as, va, bytes, ASPACE_PROT_WRITE | ASPACE_PROT_USER)) {
 #if CONF_WITH_EXEC_REPLACE
         if (!kproc->exec_image_staging)
 #endif
@@ -4139,6 +4146,18 @@ BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes)
     kproc->pending_space = owner;
     return TRUE;
 }
+
+BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes)
+{
+    return kproc_load_begin_map(pd, va, bytes, TRUE);
+}
+
+#if CONF_WITH_ELF_SHARED
+BOOL kproc_load_begin_backed(PD *pd, VADDR va, VADDR bytes)
+{
+    return kproc_load_begin_map(pd, va, bytes, FALSE);
+}
+#endif
 
 void kproc_load_enter(PD *pd)
 {
@@ -4378,32 +4397,101 @@ LONG kproc_set_static_elf_entry(PD *pd, const char *filename,
 #define INTERPRETER_BASE  0x0f000000UL
 #define INTERPRETER_LIMIT 0x0ffc0000UL
 
-static BOOL interpreter_fill(ASPACE *as, const DL_IMAGE *plan, const UBYTE *file, ULONG bias)
+/*
+ * File-backed private image mappings (#1102). Each validated PT_LOAD becomes
+ * one or more canonical mappings of the pending address space: the segment's
+ * whole file pages map the retained backing at its aligned offset, the page
+ * holding a partial final file page is a private page filled with those
+ * bytes and zeroed past them, and whole BSS pages stay anonymous and
+ * zero-filled on demand. Unmapped gaps fault. Clean file pages are shared
+ * with every other user of the same backing and offset; the first write
+ * takes a private copy.
+ */
+static UWORD image_protection(uint32_t flags)
 {
-    ULONG i;
-    for (i = 0; i < plan->nload; i++) {
-        const DL_LOAD *s = &plan->loads[i];
-        if (s->filesz && !aspace_copy_to_user(as, (UQUAD)s->address + bias,
-                                             file + s->offset, s->filesz))
-            return FALSE;
-    }
-    if (!aspace_protect_private(as, (UQUAD)plan->base + bias, plan->size, 0))
-        return FALSE;
-    for (i = 0; i < plan->nload; i++) {
-        const DL_LOAD *s = &plan->loads[i];
-        UQUAD first = s->address & ~(USER_PAGE_SIZE - 1);
-        UQUAD end = ((UQUAD)s->address + s->memsz + USER_PAGE_SIZE - 1) & ~(USER_PAGE_SIZE - 1);
-        UWORD prot = ASPACE_PROT_USER;
-        if (s->flags & DL_PF_W) prot |= ASPACE_PROT_WRITE;
-        if (s->flags & DL_PF_X) prot |= ASPACE_PROT_EXEC;
-        if (!aspace_protect_private(as, first + bias, end - first, prot))
-            return FALSE;
-    }
-    return TRUE;
+    UWORD prot = ASPACE_PROT_USER;
+
+    if (flags & DL_PF_W) prot |= ASPACE_PROT_WRITE;
+    if (flags & DL_PF_X) prot |= ASPACE_PROT_EXEC;
+    return prot;
 }
 
-LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, const UBYTE *file,
-                           const DL_IMAGE *interpreter, const UBYTE *interp_file,
+static LONG image_segment_regions(KPROC *kproc, FILE_BACKING *backing,
+                                  const DL_LOAD *s, ULONG bias)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const ULONG delta = s->address & (page - 1);
+    const VADDR first = (VADDR)(s->address & ~(page - 1)) + bias;
+    const ULONG file_pages = s->filesz ?
+                             (ULONG)(((UQUAD)s->filesz + delta + page - 1) & ~(page - 1)) : 0;
+    const ULONG total = ((UQUAD)s->memsz + delta + page - 1) & ~(page - 1);
+    UBYTE *tail = NULL;
+    ULONG tail_len = 0;
+    UWORD prot = image_protection(s->flags);
+    LONG rc = E_OK;
+
+    if (s->filesz) {
+        ULONG full = file_pages;
+
+        if ((delta + s->filesz) & (page - 1)) {
+            ULONG skip = (file_pages - 1) * page > delta ?
+                         (file_pages - 1) * page - delta : 0;
+
+            full = file_pages - 1;
+            tail_len = s->filesz - skip;
+            tail = kalloc(page);
+            if (!tail)
+                return ENSMEM;
+            memset(tail, 0, page);
+            rc = fileback_read(backing, s->offset + skip, tail + delta + skip, tail_len);
+            if (rc)
+                rc = EREADF;
+        }
+        if (!rc && full) {
+            rc = kaspace_mmap_insert_image(kproc->pending_space, first, full * page,
+                                           prot, backing, s->offset & ~(page - 1));
+        }
+        if (!rc && tail) {
+            /* A private page with the file's own bytes; the rest of it,
+             * where zero-fill is required, stays zero. */
+            if (!aspace_load_private(kproc->pending_as, first + (file_pages - 1) * page,
+                                     page, prot, tail, page))
+                rc = ENSMEM;
+        }
+        kfree(tail);
+        if (rc)
+            return rc;
+    }
+    if (total > file_pages) {
+        return kaspace_mmap_insert_image(kproc->pending_space, first + file_pages * page,
+                                         (total - file_pages) * page, prot, NULL, 0);
+    }
+    return E_OK;
+}
+
+static LONG image_map_backed(KPROC *kproc, FILE_BACKING *backing, const DL_IMAGE *plan,
+                             ULONG bias, BOOL record_filesz, PROG_LAYOUT *layout)
+{
+    ULONG i;
+
+    layout->nseg = plan->nload;
+    for (i = 0; i < plan->nload; i++) {
+        PROG_SEGMENT *s = &layout->seg[i];
+        LONG rc = image_segment_regions(kproc, backing, &plan->loads[i], bias);
+
+        if (rc)
+            return rc;
+        s->vaddr = plan->loads[i].address + bias;
+        s->filesz = record_filesz ? plan->loads[i].filesz : 0;
+        s->memsz = plan->loads[i].memsz;
+        s->flags = plan->loads[i].flags;
+        s->src = NULL;                 /* the mappings carry the image */
+    }
+    return E_OK;
+}
+
+LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, FILE_BACKING *program_backing,
+                           const DL_IMAGE *interpreter, FILE_BACKING *interp_backing,
                            const char *filename, const DL_START_VECTORS *vectors)
 {
     KPROC *kproc = kproc_find(pd);
@@ -4426,14 +4514,14 @@ LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, const UBYTE *file,
         (UQUAD)interpreter->base + ibias < INTERPRETER_BASE ||
         (UQUAD)interpreter->base + ibias + interpreter->size > INTERPRETER_LIMIT)
         return EPLFMT;
-    if (!kproc_load_begin(pd, program->base + bias, program->size))
+    if (!kproc_load_begin_backed(pd, program->base + bias, program->size))
         return ENSMEM;
-    if (!aspace_map_private(kproc->pending_as, interpreter->base + ibias, interpreter->size,
-                            ASPACE_PROT_USER | ASPACE_PROT_WRITE))
-        return ENSMEM;
-    if (!interpreter_fill(kproc->pending_as, program, file, bias) ||
-        !interpreter_fill(kproc->pending_as, interpreter, interp_file, ibias))
-        return ENSMEM;
+    rc = image_map_backed(kproc, program_backing, program, bias, TRUE, &kproc->layout);
+    if (!rc)
+        rc = image_map_backed(kproc, interp_backing, interpreter, ibias, FALSE,
+                              &kproc->interpreter_layout);
+    if (rc)
+        return rc;
     info.phdr = program->phdr + bias;
     info.phent = 32;
     info.phnum = program->phnum;
@@ -4443,26 +4531,12 @@ LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, const UBYTE *file,
     rc = set_elf_stack(kproc, filename, vectors, info);
     if (rc != E_OK)
         return rc;
-    kproc->layout.nseg = program->nload;
     kproc->layout.entry = info.entry;
     kproc->layout.end = program->base + bias + program->size;
-    for (i = 0; i < program->nload; i++) {
-        PROG_SEGMENT *s = &kproc->layout.seg[i];
-        s->vaddr = program->loads[i].address + bias;
-        s->filesz = program->loads[i].filesz;
-        s->memsz = program->loads[i].memsz;
-        s->flags = program->loads[i].flags;
-        s->src = NULL;                 /* already in the child's private pages */
-    }
-    kproc->interpreter_layout.nseg = interpreter->nload;
-    for (i = 0; i < interpreter->nload; i++) {
-        PROG_SEGMENT *s = &kproc->interpreter_layout.seg[i];
-        s->vaddr = interpreter->loads[i].address + ibias;
-        s->memsz = interpreter->loads[i].memsz;
-        s->flags = interpreter->loads[i].flags;
-        kproc->interp_bytes += s->memsz;
-    }
+    for (i = 0; i < interpreter->nload; i++)
+        kproc->interp_bytes += kproc->interpreter_layout.seg[i].memsz;
     kproc->has_image = TRUE;
+    kproc->image_backed = TRUE;
     kproc->interp_entry = interpreter->entry + ibias;
     pd->p_tbase = PTR_TO_USERPTR_UNCHECKED((UBYTE *)(uintptr_t)info.entry);
     pd->p_tlen = program->size;
@@ -5240,6 +5314,32 @@ void kproc_shutdown_file_mappings(void)
     kaspace_shutdown_file_mappings();
 }
 
+#if CONF_WITH_ELF_SHARED
+/* Any overlap with a file-backed image segment's pages: those mappings are
+ * the image itself, owned by the kernel layout, not reservations a Munmap
+ * may drop. */
+static BOOL backed_image_touched(const KPROC *kproc, UQUAD address, UQUAD length)
+{
+    UQUAD end = address + length;
+    unsigned which;
+    ULONG i;
+
+    if (!kproc->image_backed) return FALSE;
+    for (which = 0; which < 2; which++) {
+        const PROG_LAYOUT *layout = which ? &kproc->interpreter_layout : &kproc->layout;
+
+        for (i = 0; i < layout->nseg; i++) {
+            UQUAD first = (UQUAD)layout->seg[i].vaddr & ~(UQUAD)(USER_PAGE_SIZE - 1);
+            UQUAD last = ((UQUAD)layout->seg[i].vaddr + layout->seg[i].memsz + USER_PAGE_SIZE - 1)
+                         & ~(UQUAD)(USER_PAGE_SIZE - 1);
+
+            if (address < last && first < end) return TRUE;
+        }
+    }
+    return FALSE;
+}
+#endif
+
 static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULONG companion, BOOL preflight)
 {
     KPROC *kproc = kproc_find(pd);
@@ -5251,6 +5351,9 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULO
         return EACCDN;
     if (address & (USER_PAGE_SIZE - 1))
         return EINVAL;
+#if CONF_WITH_ELF_SHARED
+    if (backed_image_touched(kproc, address, length)) return EACCDN;
+#endif
     rc = mapping_length(&length);
     if (rc)
         return rc;
@@ -5566,7 +5669,10 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
     if (standard_image_range(kproc, address, length)) {
         if (protection == PROT_M68K_TEXTDATA)
             return EACCDN;
-        return aspace_protect_private(kproc->aspace, address, length, prot) ? E_OK : EINTRN;
+        /* A demand-paged image changes its canonical mapping protections
+         * like any other private file mapping; eager pages stay leaf-private. */
+        if (!kproc->image_backed)
+            return aspace_protect_private(kproc->aspace, address, length, prot) ? E_OK : EINTRN;
     }
 #endif
     if (!mapping_range(address, length))

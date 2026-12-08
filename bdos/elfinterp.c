@@ -10,32 +10,48 @@
 #include "tosvars.h"
 #include "bdosstub.h"
 #include "kproc.h"
+#include "fileback.h"
 #include "elfinterp.h"
 #include "../lib/ldso/image.h"
 
-/* Bound transient kernel storage; file data is freed before launch. */
-#define INTERP_FILE_LIMIT 0x00800000L
+/*
+ * Both images are admitted through bounded reads of their retained file
+ * backings (#1102): the loader never holds the files in the kernel heap, and
+ * the mappings keep the files' identity after the loader's handles close.
+ */
+typedef struct {
+    DL_IMAGE_SOURCE source;
+    FILE_BACKING *backing;
+    LONG error;
+} BACKED_SOURCE;
 
-static LONG read_at(PGM_FILE h, ULONG offset, void *buffer, LONG count)
+static int backed_read(void *context, uint32_t offset, uint32_t size, void *out)
 {
-    LONG rc = DISK_CALL(pgm_file_read(h, offset, buffer, count));
-    return rc < 0 ? rc : rc == count ? E_OK : EPLFMT;
+    BACKED_SOURCE *source = context;
+    LONG rc = fileback_read(source->backing, offset, out, size);
+
+    if (rc != E_OK && !source->error)
+        source->error = rc;
+    return rc != E_OK;
 }
 
-static LONG file_image(PGM_FILE h, UBYTE **buffer, ULONG *size)
+static void backed_source(BACKED_SOURCE *source, FILE_BACKING *backing)
 {
-    LONG rc = DISK_CALL(pgm_file_size(h));
-    if (rc < 0)
-        return rc;
-    if (rc < 52)
-        return EPLFMT;
-    if (rc > INTERP_FILE_LIMIT)
-        return ENSMEM;
-    *size = rc;
-    *buffer = kalloc(*size);
-    if (!*buffer)
-        return ENSMEM;
-    return read_at(h, 0, *buffer, *size);
+    source->source.read = backed_read;
+    source->source.context = source;
+    source->backing = backing;
+    source->error = E_OK;
+}
+
+static LONG plan_read(BACKED_SOURCE *source, uint32_t role, DL_IMAGE *plan)
+{
+    int status = dl_image_read_source(plan, &source->source,
+                                      fileback_size(source->backing),
+                                      role, &dl_image_abi);
+
+    if (status == DL_OK)
+        return E_OK;
+    return source->error ? source->error : EPLFMT;
 }
 
 /* a field of the ELF header or of a program header, in the byte order of the
@@ -55,17 +71,18 @@ static ULONG half(const UBYTE *p, BOOL big)
 LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
                      const struct dl_start_vectors *vectors)
 {
-    UBYTE header[52], ph[32];
+    UBYTE header[52], ph[32], interp[DL_MAX_INTERP];
     char pathname[DL_MAX_INTERP + 3];
-    UBYTE *program = NULL, *interpreter = NULL;
+    BACKED_SOURCE main_source, interp_source;
+    FILE_BACKING *backing = NULL;
     DL_IMAGE main_plan, interp_plan;
-    ULONG phoff, entsize, count, i, main_size = 0, interp_size = 0;
+    ULONG phoff, entsize, count, i;
     LONG rc;
     PGM_FILE handle = 0;
     BOOL opened = FALSE;
     BOOL big;
 
-    rc = read_at(h, 0, header, sizeof(header));
+    rc = DISK_CALL(pgm_file_read(h, 0, header, sizeof(header)));
     if (rc)
         return rc;
     /* The sizing pass has checked class/machine/endian. Do not parse an
@@ -78,7 +95,7 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
         phoff > 0x7fffffffUL || count * entsize > 0x7fffffffUL - phoff)
         return EPLFMT;
     for (i = 0; i < count; i++) {
-        rc = read_at(h, phoff + i * entsize, ph, sizeof(ph));
+        rc = DISK_CALL(pgm_file_read(h, phoff + i * entsize, ph, sizeof(ph)));
         if (rc)
             return rc;
         if (word(ph, big) == 3)
@@ -86,24 +103,28 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
     }
     if (i == count)
         return 1;                       /* ordinary static ELF/PIE */
-    rc = file_image(h, &program, &main_size);
+    rc = fileback_get_description(h, &backing);
+    if (rc < 0)
+        return rc;
+    backed_source(&main_source, backing);
+    rc = plan_read(&main_source, DL_IMAGE_EXECUTABLE, &main_plan);
     if (rc)
         goto done;
-    if (dl_image_read(&main_plan, program, main_size,
-                        DL_IMAGE_EXECUTABLE, &dl_image_abi)) {
-        rc = EPLFMT;
-        goto done;
-    }
     /* ELF absolute paths are rooted on the boot filesystem. Translate
      * separators for GEMDOS explicitly; never inherit a caller's drive/CWD. */
     if (bootdev < 0 || bootdev >= 26) {
         rc = EPLFMT;
         goto done;
     }
+    rc = fileback_read(main_source.backing, main_plan.interp_offset,
+                       interp, main_plan.interp_size);
+    if (rc)
+        goto done;
     pathname[0] = 'A' + bootdev;
     pathname[1] = ':';
     for (i = 0; i < main_plan.interp_size; i++) {
-        UBYTE c = program[main_plan.interp_offset + i];
+        UBYTE c = interp[i];
+
         if (c == ':' || c == '\\' || (c && (c < 32 || c == 127))) {
             rc = EPLFMT;
             goto done;
@@ -114,22 +135,23 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
     if (rc < 0)
         goto done;
     opened = TRUE;
-    rc = file_image(handle, &interpreter, &interp_size);
+    rc = fileback_get_description(handle, &backing);
+    if (rc < 0)
+        goto done;
+    backed_source(&interp_source, backing);
+    rc = plan_read(&interp_source, DL_IMAGE_INTERPRETER, &interp_plan);
     if (rc)
         goto done;
-    if (dl_image_read(&interp_plan, interpreter, interp_size,
-                        DL_IMAGE_INTERPRETER, &dl_image_abi)) {
-        rc = EPLFMT;
-        goto done;
-    }
-    rc = kproc_set_interpreter(pd, &main_plan, program, &interp_plan, interpreter, filename, vectors);
+    rc = kproc_set_interpreter(pd, &main_plan, main_source.backing,
+                               &interp_plan, interp_source.backing,
+                               filename, vectors);
 done:
     if (opened) {
         LONG closed = pgm_file_close(handle, NULL);
         if (!rc && closed < 0)
             rc = closed;
     }
-    kfree(interpreter);
-    kfree(program);
+    fileback_put(interp_source.backing);
+    fileback_put(main_source.backing);
     return rc;
 }

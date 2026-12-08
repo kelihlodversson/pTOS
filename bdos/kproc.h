@@ -357,8 +357,12 @@ LONG kproc_set_static_elf_entry(PD *pd, const char *filename,
 #endif
 #if CONF_WITH_ELF_SHARED
 #include "../lib/ldso/image.h"
-LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, const UBYTE *file,
-                           const DL_IMAGE *interpreter, const UBYTE *interp_file,
+/* Maps both validated ELF images into the pending address space as
+ * file-backed private mappings (#1102): untouched file pages demand-fault
+ * from the retained backings and stay shared by backing identity and file
+ * offset. Takes no kernel copy of either file. */
+LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, struct file_backing *program_backing,
+                           const DL_IMAGE *interpreter, struct file_backing *interp_backing,
                            const char *filename, const struct dl_start_vectors *vectors);
 #endif
 BOOL kproc_standard_entry(PD *pd);
@@ -397,6 +401,9 @@ BOOL kproc_set_image(PD *pd, const PROG_IMAGE *image);
  * the address space.  If the launch fails after that the program is gone, and
  * the basepage can only be freed. */
 BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes);
+/* The same construction space without the eager image mapping (#1102): the
+ * caller installs its image as file-backed mappings before the launch. */
+BOOL kproc_load_begin_backed(PD *pd, VADDR va, VADDR bytes);
 void kproc_load_enter(PD *pd);
 void kproc_load_leave(void);
 BOOL kproc_set_loaded_image(PD *pd, const PROG_LAYOUT *layout);

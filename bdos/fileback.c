@@ -89,6 +89,73 @@ void fileback_reap(void)
     (void)DISK_CALL(fileback_barrier());
 }
 
+/* A backing for a program reader's open description: same contract as the
+ * handle path, so image faults keep file identity without the loader's
+ * handle. Private backings with an identity are shared by cached reference. */
+static LONG fileback_from_description(XFS_FILE *description, BOOL shared,
+                                        BOOL write, FILE_BACKING **out)
+{
+    FILE_BACKING *b, *cached;
+    LONG rc;
+
+    *out = NULL;
+#if CONF_WITH_MMAP
+    if (shared && !xfs_shared_supported(description)) return EOPNOTSUPP;
+    if (shared && write && !xfs_shared_writable(description)) return EACCDN;
+#else
+    (void)write;
+    if (shared) return EOPNOTSUPP;
+#endif
+    if (!xfs_hold_file(description)) return EAGAIN;
+    b = kalloc(sizeof(*b));
+    if (!b) {
+        xfs_close_file(description);
+        return ENSMEM;
+    }
+    memset(b, 0, sizeof(*b));
+    b->description = description;
+    rc = DISK_CALL(xfs_backing_size(description, &b->size));
+    if (rc < 0) {
+        xfs_close_file(description);
+        kfree(b);
+        return rc;
+    }
+    b->provider = description->extensions;
+    xfs_backing_key(description, &b->identity, &b->generation);
+    if (shared && !b->identity) {
+        xfs_close_file(description);
+        kfree(b);
+        return EOPNOTSUPP;
+    }
+    for (cached = backings; !shared && b->identity && b->generation != ~(UQUAD)0 && cached;
+         cached = cached->next) {
+        if (cached->file || cached->shared || !cached->references || cached->provider != b->provider ||
+            cached->identity != b->identity || cached->generation != b->generation)
+            continue;
+        rc = fileback_try_hold(cached) ? E_OK : EAGAIN;
+        xfs_close_file(description);
+        kfree(b);
+        if (rc == E_OK)
+            *out = cached;
+        return rc;
+    }
+    b->references = 1;
+    b->shared = shared;
+#if CONF_WITH_MMAP
+    if (shared) xfs_shared_hold(description,TRUE);
+#endif
+    b->next = backings;
+    backings = b;
+    *out = b;
+    return E_OK;
+}
+
+LONG fileback_get_description(XFS_FILE *description, FILE_BACKING **out)
+{
+    fileback_reap();
+    return fileback_from_description(description, FALSE, FALSE, out);
+}
+
 static LONG fileback_open(LONG handle, BOOL shared, BOOL write, FILE_BACKING **out)
 {
     FILE_BACKING *b;
@@ -98,60 +165,8 @@ static LONG fileback_open(LONG handle, BOOL shared, BOOL write, FILE_BACKING **o
     fileback_reap();
     if (handle < 0 || handle >= NUMHANDLES) return EIHNDL;
     if (fs_handle_lookup(handle, &opened) != E_OK || opened.bios) return EIHNDL;
-    if (opened.slot->f_xfs) {
-        XFS_FILE *description = opened.slot->f_xfs;
-        FILE_BACKING *cached;
-        LONG rc;
-#if CONF_WITH_MMAP
-        if (shared && !xfs_shared_supported(description)) return EOPNOTSUPP;
-        if (shared && write && !xfs_shared_writable(description)) return EACCDN;
-#else
-        (void)write;
-        if (shared) return EOPNOTSUPP;
-#endif
-        if (!xfs_hold_file(description)) return EAGAIN;
-        b = kalloc(sizeof(*b));
-        if (!b) {
-            xfs_close_file(description);
-            return ENSMEM;
-        }
-        memset(b, 0, sizeof(*b));
-        b->description = description;
-        rc = DISK_CALL(xfs_backing_size(description, &b->size));
-        if (rc < 0) {
-            xfs_close_file(description);
-            kfree(b);
-            return rc;
-        }
-        b->provider = description->extensions;
-        xfs_backing_key(description, &b->identity, &b->generation);
-        if (shared && !b->identity) {
-            xfs_close_file(description);
-            kfree(b);
-            return EOPNOTSUPP;
-        }
-        for (cached = backings; !shared && b->identity && b->generation != ~(UQUAD)0 && cached;
-             cached = cached->next) {
-            if (cached->file || cached->shared || !cached->references || cached->provider != b->provider ||
-                cached->identity != b->identity || cached->generation != b->generation)
-                continue;
-            rc = fileback_try_hold(cached) ? E_OK : EAGAIN;
-            xfs_close_file(description);
-            kfree(b);
-            if (rc == E_OK)
-                *out = cached;
-            return rc;
-        }
-        b->references = 1;
-        b->shared = shared;
-#if CONF_WITH_MMAP
-        if (shared) xfs_shared_hold(description,TRUE);
-#endif
-        b->next = backings;
-        backings = b;
-        *out = b;
-        return E_OK;
-    }
+    if (opened.slot->f_xfs)
+        return fileback_from_description(opened.slot->f_xfs, shared, write, out);
     if (shared) return EOPNOTSUPP;
     fd = opened.slot->f_ofd;
     if ((fd->o_mod & MODE_FAC) == WO_MODE || (fd->o_dfd->o_flag & (O_MEDIA_LOST | O_CLOSING))) return EACCDN;
