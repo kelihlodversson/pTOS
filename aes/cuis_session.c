@@ -1664,6 +1664,11 @@ static void clear_display_regions(CUIS_CLIENT *client)
     }
 }
 
+static BOOL display_unowned(void)
+{
+    return !console_owner && !console_process.file.owned && !display_owner;
+}
+
 static BOOL display_available(void *argument)
 {
     (void)argument;
@@ -1672,7 +1677,7 @@ static BOOL display_available(void *argument)
      * publication to finish or be abandoned before handing out a grant. */
     if (cuis_scanout_publishing()) return FALSE;
 #endif
-    return !console_owner && !console_process.file.owned && !display_owner;
+    return display_unowned();
 }
 
 LONG cuis_pointer_style(UQUAD handle, UQUAD address, UQUAD hidden)
@@ -2102,11 +2107,12 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
             display_tid = kthread_tid(ksched_exit_thread(run));
             cuis_input_unlock(flags); return E_OK;
         }
-        /* A mouse owner must never sleep behind a foreign drawing owner:
-         * that owner can be waiting for this gesture's mouse control.
+        /* A mouse owner must never sleep behind a foreign display owner:
+         * that owner can be waiting for this gesture's mouse control. An
+         * in-progress compositor copyout does not depend on mouse control.
          * EACCDN distinguishes contention from the EAGAIN borrow case below;
          * ordinary nonblocking callers retain their existing EAGAIN result. */
-        if (block && mouse_owner == client) {
+        if (block && mouse_owner == client && !display_unowned()) {
             cuis_input_unlock(flags); return EACCDN;
         }
         if (!block) { cuis_input_unlock(flags); return EAGAIN; }
