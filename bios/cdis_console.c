@@ -1,7 +1,7 @@
 /* Kernel-owned fullscreen console surface. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "emutos.h"
 #include "cdis_console.h"
-#include "../bdos/cdis_compose.h"
+#include "cdis_copy.h"
 #if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
 #include "../aes/cuis_input.h"
 #endif

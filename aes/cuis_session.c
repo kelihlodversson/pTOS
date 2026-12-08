@@ -11,6 +11,7 @@
 #if CONF_WITH_CDIS_SURFACES
 #include "../bdos/cdis_compose.h"
 #include "../bdos/kaspace.h"
+#include "../bios/cdis_copy.h"
 #include "../bios/cdis_cursor.h"
 #include "../bios/screen.h"
 #endif

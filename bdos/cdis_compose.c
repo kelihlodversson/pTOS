@@ -1,20 +1,6 @@
 /* Packed surface compositor. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "emutos.h"
 #include "cdis_compose.h"
-#include "string.h"
-
-void cdis_copy_rows(UBYTE *destination, const UBYTE *source, ULONG pitch,
-                    ULONG row_bytes, ULONG rows)
-{
-    ULONG row;
-
-    if (row_bytes == pitch) {
-        memcpy(destination, source, rows * pitch);
-        return;
-    }
-    for (row = 0; row < rows; row++)
-        memcpy(destination + row * pitch, source + row * pitch, row_bytes);
-}
 
 void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
                        const CDIS_LAYER *layers, ULONG count, const CDIS_RECT *area)
