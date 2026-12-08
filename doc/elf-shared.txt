@@ -523,6 +523,9 @@ anonymous copies. BSS is lazy zero-fill; a partial file page needing BSS zeroing
 becomes private through COW. Rounded file pages may contain file bytes outside
 the segment's logical extent, as with ordinary ELF file mappings. Relocation
 writes use COW; final permissions seal R/RW/RX and RELRO before constructors.
+On 68030, LD.SO reads each shared-library code page before execution to avoid
+Hatari replaying the stack push of a BSR when its instruction crosses into a
+cold page. The reads preserve clean file-backed sharing.
 Main executable/interpreter startup pages remain private for now.
 
 
