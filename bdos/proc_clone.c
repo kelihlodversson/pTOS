@@ -592,7 +592,7 @@ void proc_clone_release(PROC_CLONE_RESULT *result)
 /* Materialize validated KASPACE reservations before acquiring startup leases.
  * Unlike ordinary user-copy demand handling, construction failure returns an
  * error rather than terminating the caller on allocation/I/O failure. */
-static LONG public_back_range(KASPACE *space, VADDR address, ULONG bytes, UWORD access)
+LONG proc_clone_back_range(KASPACE *space, VADDR address, ULONG bytes, UWORD access)
 {
     VADDR page, last;
     ASPACE *as = kaspace_backend(space);
@@ -644,10 +644,10 @@ static LONG proc_clone_prepare_saved_return(PROC_CLONE_TRANSACTION *tx, const SY
  * syscall-return child construction helpers or enable either fork entry. */
 static LONG return_back_continuation(KASPACE *space, const SYSCALL_RETURN *saved)
 {
-    LONG error = public_back_range(space, saved->mappings.entry, 1,
+    LONG error = proc_clone_back_range(space, saved->mappings.entry, 1,
                                    ASPACE_PROT_USER | ASPACE_PROT_EXEC);
     if (error) return error;
-    return public_back_range(space, saved->mappings.stack_base,
+    return proc_clone_back_range(space, saved->mappings.stack_base,
                              saved->mappings.stack_size, ASPACE_PROT_USER | ASPACE_PROT_WRITE);
 }
 static BOOL return_child_completed(void *context)
@@ -817,10 +817,10 @@ static LONG clone_start_entry(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_
     if (error) return error;
     identity = kthread_tid(tx->thread);
     if (!identity || identity > 0x7fffffffUL) { error = EAGAIN; goto done; }
-    error = public_back_range(tx->space,startup->entry,1,ASPACE_PROT_USER | ASPACE_PROT_EXEC);
-    if (!error) error = public_back_range(tx->space,startup->stack_base,startup->stack_size,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
-    if (!error && pid) error = public_back_range(tx->space,pid,4,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
-    if (!error && tid) error = public_back_range(tx->space,tid,4,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
+    error = proc_clone_back_range(tx->space,startup->entry,1,ASPACE_PROT_USER | ASPACE_PROT_EXEC);
+    if (!error) error = proc_clone_back_range(tx->space,startup->stack_base,startup->stack_size,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
+    if (!error && pid) error = proc_clone_back_range(tx->space,pid,4,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
+    if (!error && tid) error = proc_clone_back_range(tx->space,tid,4,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
     if (!error) error =
 #if CONF_WITH_PRIVATE_CLONE
         return_pid ? thread_startup_prepare_cloned(tx->source_space, tx->space, startup, TRUE, &tx->startup) :

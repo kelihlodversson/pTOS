@@ -2688,7 +2688,13 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
     }
     if (!b->entry || exec_image_injected(7)) goto failed;
     /* 8: fresh scheduler/syscall stacks and leases on the new entry and the
-     * resident stack; the old ones stay in use until retirement. */
+     * resident stack; the old ones stay in use until retirement. The lease
+     * needs the entry page resident; a file-backed image's is demand-faulted,
+     * so materialize it as clone_start_entry() does. */
+    error = proc_clone_back_range(selected, b->entry, 1,
+                                  ASPACE_PROT_USER | ASPACE_PROT_EXEC);
+    if (error) goto failed;
+    error = ENSMEM;
     {
         THREAD_STARTUP_ARGS args;
         args.entry = b->entry; args.argument = 0; args.flags = 0;
