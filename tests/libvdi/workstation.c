@@ -139,7 +139,7 @@ static int adjacent_bars(short parent)
     short in[20] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, WIDTH-1, HEIGHT-1};
     short points[4] = {1, 1, WIDTH-2, HEIGHT-2}, out[45], extents[12];
     VDIPB pb = {c, in, points, out, extents};
-    int x, y;
+    int x, y, perimeter;
 
     __builtin_memcpy(c+7, &address, sizeof(address));
     VDI_CHECK(vdi_call(&pb) == E_OK && c[6] > 0);
@@ -182,6 +182,30 @@ static int adjacent_bars(short parent)
         unsigned char expected = x == 2 || x == 5 || y == 2 || y == 5 ? 0 : 255;
         const unsigned char *p = pixels+y*STRIDE+x*4;
         VDI_CHECK(p[0] == expected && p[1] == expected && p[2] == expected);
+    }
+    c[0] = 23; c[1] = 0; c[3] = 1; in[0] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 32; in[0] = 3;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    /* A solid XOR fill toggles every pixel, then the optional outline
+     * toggles the boundary once more. A second call restores the pixels. */
+    for (perimeter = 0; perimeter <= 1; perimeter++) {
+        c[0] = 104; c[1] = 0; c[3] = 1; in[0] = perimeter;
+        VDI_CHECK(vdi_call(&pb) == E_OK);
+        c[0] = 11; c[1] = 2; c[3] = 0;
+        VDI_CHECK(vdi_call(&pb) == E_OK);
+        for (y = 2; y <= 5; y++) for (x = 2; x <= 5; x++) {
+            int edge = x == 2 || x == 5 || y == 2 || y == 5;
+            unsigned char expected = edge && !perimeter ? 255 : 0;
+            const unsigned char *p = pixels+y*STRIDE+x*4;
+            VDI_CHECK(p[0] == expected && p[1] == expected && p[2] == expected);
+        }
+        VDI_CHECK(vdi_call(&pb) == E_OK);
+        for (y = 2; y <= 5; y++) for (x = 2; x <= 5; x++) {
+            unsigned char expected = x == 2 || x == 5 || y == 2 || y == 5 ? 0 : 255;
+            const unsigned char *p = pixels+y*STRIDE+x*4;
+            VDI_CHECK(p[0] == expected && p[1] == expected && p[2] == expected);
+        }
     }
     c[0] = 101; c[1] = 0; c[5] = 1;
     VDI_CHECK(vdi_call(&pb) == E_OK);
