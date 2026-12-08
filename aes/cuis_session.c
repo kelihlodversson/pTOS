@@ -622,6 +622,13 @@ static void release_frame(void)
     frame.row = 0;
 }
 
+static void invalidate_frame(void)
+{
+    release_frame();
+    pending_damage = (CDIS_RECT){0};
+    scene_changed = TRUE;
+}
+
 static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *root, BOOL backdrop)
 {
     CUIS_WINDOW *window;
@@ -780,9 +787,7 @@ void cuis_compose_tick(void)
     if (!frame_active()) finish_frame();
     goto done;
 inactive:
-    if (frame_active()) release_frame();
-    pending_damage = (CDIS_RECT){0};
-    scene_changed = TRUE;
+    invalidate_frame();
 done:
     cuis_input_unlock(flags);
 }
@@ -2262,6 +2267,11 @@ static void session_exit_client(CUIS_CLIENT *client)
         }
         flags = cuis_input_lock();
         surface_focus();
+#if CONF_WITH_CDIS_SURFACES
+        /* No mapped scene remains to display. Release its pins here so
+         * final closes need not wait for another composition tick. */
+        if (!mapped_display()) invalidate_frame();
+#endif
         cuis_pointer_sync();
         *link = client->next;
         client->owner = NULL;
@@ -2347,6 +2357,9 @@ void cuis_process_exit(PD *owner)
         cuis_input_unlock(flags);
     }
     while ((client=*find_any_owner(owner))!=NULL) session_exit_client(client);
+#if CONF_WITH_CDIS_SURFACES
+    cdis_reap_images();
+#endif
 }
 
 #if CONF_WITH_X86_64_MEMTEST

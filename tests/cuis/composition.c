@@ -34,6 +34,7 @@ void cdis_image_release(CDIS_IMAGE *image)
 {
     if (image) image->refs--;
 }
+void cdis_reap_images(void) { }
 ULONG cdis_image_revision(CDIS_IMAGE *image) { return image->revision; }
 ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, BOOL *opaque)
 {
@@ -262,7 +263,14 @@ static int composition_checks(void)
     CHECK(unbacked->redraw && unbacked->notices == CUIS_NOTICE_REDRAW);
     CHECK(test_scanout[13] == 0x00555555);
     CHECK(poll_notifications == notifications + 1);
+
+    /* The final client may exit between strips without another tick. */
+    display_height = 72;
+    damage_windows();
+    input_ticks++; cuis_compose_tick();
+    CHECK(frame_active() && test_images[1].refs == 2 && test_images[2].refs == 2);
     cuis_process_exit(run);
+    CHECK(!frame_active() && !test_images[1].refs && !test_images[2].refs);
     cdis_cursor_pause(FALSE);
     display_width = 1024; display_height = 768;
     return 0;
