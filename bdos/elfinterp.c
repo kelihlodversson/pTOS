@@ -43,6 +43,14 @@ static void backed_source(BACKED_SOURCE *source, FILE_BACKING *backing)
     source->error = E_OK;
 }
 
+/* pgm_file_read() reports the transferred length; dispatch needs E_OK. */
+static LONG read_at(PGM_FILE h, ULONG offset, void *buffer, LONG count)
+{
+    LONG rc = DISK_CALL(pgm_file_read(h, offset, buffer, count));
+
+    return rc < 0 ? rc : rc == count ? E_OK : EPLFMT;
+}
+
 static LONG plan_read(BACKED_SOURCE *source, uint32_t role, DL_IMAGE *plan)
 {
     int status = dl_image_read_source(plan, &source->source,
@@ -73,7 +81,8 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
 {
     UBYTE header[52], ph[32], interp[DL_MAX_INTERP];
     char pathname[DL_MAX_INTERP + 3];
-    BACKED_SOURCE main_source, interp_source;
+    BACKED_SOURCE main_source = { {NULL, NULL}, NULL, E_OK };
+    BACKED_SOURCE interp_source = { {NULL, NULL}, NULL, E_OK };
     FILE_BACKING *backing = NULL;
     DL_IMAGE main_plan, interp_plan;
     ULONG phoff, entsize, count, i;
@@ -82,7 +91,7 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
     BOOL opened = FALSE;
     BOOL big;
 
-    rc = DISK_CALL(pgm_file_read(h, 0, header, sizeof(header)));
+    rc = read_at(h, 0, header, sizeof(header));
     if (rc)
         return rc;
     /* The sizing pass has checked class/machine/endian. Do not parse an
@@ -95,7 +104,7 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
         phoff > 0x7fffffffUL || count * entsize > 0x7fffffffUL - phoff)
         return EPLFMT;
     for (i = 0; i < count; i++) {
-        rc = DISK_CALL(pgm_file_read(h, phoff + i * entsize, ph, sizeof(ph)));
+        rc = read_at(h, phoff + i * entsize, ph, sizeof(ph));
         if (rc)
             return rc;
         if (word(ph, big) == 3)
