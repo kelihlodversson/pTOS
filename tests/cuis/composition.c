@@ -199,9 +199,13 @@ static int composition_checks(void)
     slice_checkpoints = 13;
     input_ticks++; cuis_compose_run();
     CHECK(cuis_scanout_publishing() && test_images[2].refs == 2 && !test_scanout[71 * 10]);
+    CHECK(!display_available(NULL) && cuis_display_lock(session, 1, 0) == EAGAIN);
+    notifications = poll_notifications;
     slice_checkpoints = UINT32_MAX;
     cuis_compose_run();
     CHECK(!frame_active() && test_images[2].refs == 1);
+    CHECK(display_available(NULL) && poll_notifications == notifications + 1);
+    CHECK(cuis_display_lock(session, 1, 0) == E_OK && cuis_display_lock(session, 0, 0) == E_OK);
     CHECK(test_scanout[14] == 120 && test_scanout[50 * 10 + 4] == 300);
     CHECK(test_scanout[71 * 10] == 100 + 71 * 16);
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 1, 4, 3) == E_OK);
@@ -295,13 +299,16 @@ static int composition_checks(void)
     input_ticks++; cuis_compose_run();
     CHECK(!frame_active() && test_scanout[71 * 10] == 0x00555555);
 
-    /* The final client may exit between slices without another tick. */
+    /* The final client may exit during copyout without another tick.
+     * Abandoning publication must make the display available again. */
+    cuis_set_composition_buffer((UBYTE *)test_composition, sizeof(test_composition));
     damage_windows();
-    slice_checkpoints = 32;
+    slice_checkpoints = 73;
     input_ticks++; cuis_compose_tick();
-    CHECK(frame_active() && test_images[1].refs == 2 && test_images[2].refs == 2);
+    CHECK(cuis_scanout_publishing() && test_images[1].refs == 2 && test_images[2].refs == 2);
     cuis_process_exit(run);
-    CHECK(!frame_active() && !test_images[1].refs && !test_images[2].refs);
+    CHECK(!frame_active() && display_available(NULL) && !test_images[1].refs && !test_images[2].refs);
+    cuis_set_composition_buffer(NULL, 0);
     cdis_cursor_pause(FALSE);
     slice_checkpoints = UINT32_MAX;
     display_width = 1024; display_height = 768;

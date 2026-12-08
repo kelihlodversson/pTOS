@@ -107,7 +107,9 @@ static inline void native_sched_service_irq(void)
 #if ARCH_X86_64
     __asm__ volatile ("sti; nop; cli" ::: "memory");
 #elif ARCH_ARM
-    __asm__ volatile ("cpsie i; isb; cpsid i" ::: "memory", "cc");
+    __asm__ volatile ("cpsie i" ::: "memory", "cc");
+    instruction_sync_barrier();
+    native_sched_irq_disable();
 #else
     __asm__ volatile ("andi.w #0xf8ff,%%sr; nop; ori.w #0x0700,%%sr" ::: "memory", "cc");
 #endif

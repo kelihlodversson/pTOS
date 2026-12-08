@@ -611,17 +611,24 @@ static BOOL frame_active(void)
     return frame.area.top < frame.area.bottom;
 }
 
-static void release_frame(void)
+BOOL cuis_scanout_publishing(void)
 {
+    return frame_active() && frame.target != frame.base && frame.copy_row > frame.area.top;
+}
+
+static void release_frame(BOOL notify)
+{
+    notify |= cuis_scanout_publishing();
     while (frame.count)
         cdis_image_unpin(frame.layers[--frame.count].image);
     frame.area = (CDIS_RECT){0};
     frame.row = frame.copy_row = 0;
+    if (notify) fpoll_notify();
 }
 
 static void invalidate_frame(void)
 {
-    release_frame();
+    release_frame(FALSE);
     pending_damage = (CDIS_RECT){0};
     scene_changed = TRUE;
 }
@@ -698,13 +705,7 @@ static void finish_frame(void)
             request_window_redraw(window);
             redraw = TRUE;
         }
-    if (redraw) fpoll_notify();
-    release_frame();
-}
-
-BOOL cuis_scanout_publishing(void)
-{
-    return frame_active() && frame.target != frame.base && frame.copy_row > frame.area.top;
+    release_frame(redraw);
 }
 
 /* A row publishes with IRQs masked. The scheduler can service IRQs and
@@ -791,7 +792,7 @@ static void compose_scanout(BOOL scheduled)
     if (frame.base && (frame.base != physbase() || frame.mode.width != mode.width ||
         frame.mode.height != mode.height || frame.mode.pitch != mode.pitch ||
         frame.mode.pixel_format != mode.pixel_format || frame.menu != menu)) {
-        release_frame();
+        release_frame(FALSE);
         scene_changed = menu_damage = TRUE;
     }
     root = background_front ? background_front->background : NULL;
@@ -803,8 +804,7 @@ static void compose_scanout(BOOL scheduled)
     }
     if (need_backdrop) cdis_console_visible(FALSE);
     if (menu && surface_owner->menu_image) compose_menu_strip(surface_owner->menu_image,&mode,menu);
-    if (display_owner && (!overlay_front || overlay_front->client != display_owner) &&
-        !cuis_scanout_publishing()) goto done;
+    if (display_owner && (!overlay_front || overlay_front->client != display_owner)) goto done;
     if (!frame_active()) {
         if (!scene_changed && pending_damage.top >= pending_damage.bottom && tick - last_sample < 4)
             goto done;
@@ -915,7 +915,7 @@ static void repaint_windows(BOOL exposed_console)
 #if CONF_WITH_CDIS_SURFACES
     scene_changed = TRUE;
     if (exposed_console) {
-        release_frame();
+        release_frame(FALSE);
         menu_damage = TRUE;
     }
     retained = exposed_console && background_front && background_front->background &&
@@ -1669,6 +1669,11 @@ static void clear_display_regions(CUIS_CLIENT *client)
 static BOOL display_available(void *argument)
 {
     (void)argument;
+#if CONF_WITH_CDIS_SURFACES
+    /* A staged frame can yield after changing scanout. Wait for its
+     * publication to finish or be abandoned before handing out a grant. */
+    if (cuis_scanout_publishing()) return FALSE;
+#endif
     return !console_owner && !console_process.file.owned && !display_owner;
 }
 
@@ -2090,7 +2095,7 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
             display_depth++;
             cuis_input_unlock(flags); return E_OK;
         }
-        if (!console_owner && !console_process.file.owned && !display_owner) {
+        if (display_available(NULL)) {
             screen_get_current_mode_desc(&mode);
             if (!mode.width || !mode.height) { cuis_input_unlock(flags); return EINVFN; }
             display_clip.x = display_clip.y = 0;

@@ -148,7 +148,8 @@ The virtio-gpu compositor paints into one private work buffer and copies the
 completed damage to scanout. Cursor movement can update scanout while a display
 transaction suspends painting. Virtio holds transfers while staged copyout is
 in progress, then submits the completed damage and any accumulated cursor
-damage. Composition and cursor writes wait for in-flight transfers from
+damage. A new drawing grant also waits for staged copyout to finish or be
+abandoned. Composition and cursor writes wait for in-flight transfers from
 scanout. When the work buffer is unavailable, virtio presents completed rows
 as they arrive.
 A fullscreen console lease
