@@ -95,5 +95,6 @@ short mt_graf_mouse(short mode, const MFORM *form, AESGLOBAL *global)
         cuis_call6(CUIS_POINTER_STYLE,session,(uintptr_t)&next,depth,0,0,0) != E_OK) return 0;
     if (change) { state->previous = state->current; state->current = next; }
     state->mouse_depth = depth;
+    if (mode == M_ON && !depth && !aes_end_legacy_redraw(global)) return 0;
     return 1;
 }

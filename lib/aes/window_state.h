@@ -31,6 +31,7 @@ typedef struct {
     BOOL frame_notice_blocked, frame_display_blocked;
     ULONG frame_overlays, frame_dialogs;
     unsigned int update_depth, redraw_scopes, native_overlays;
+    BOOL legacy_redraw;
     ULONG redraw_owner_tid;
     LONG redraw_tokens[GEM_UPDATE_LIMIT];
     struct {

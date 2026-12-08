@@ -55,6 +55,41 @@ static BOOL end_redraw(AES_APP_CONTEXT *app, unsigned int level)
     return TRUE;
 }
 
+static BOOL release_update(AES_APP_CONTEXT *app, LONG session)
+{
+    AES_WINDOW_STATE *windows = &app->windows;
+    if (!windows->update_depth || windows->redraw_owner_tid != aes_redraw_tid() ||
+        !end_redraw(app,windows->update_depth-1)) return FALSE;
+    if (!--windows->update_depth) windows->legacy_redraw = FALSE;
+    return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK;
+}
+
+BOOL aes_end_legacy_redraw(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_WINDOW_STATE *windows = &app->windows;
+    if (!windows->legacy_redraw || windows->update_depth != 1 ||
+        windows->redraw_scopes > (unsigned int)(windows->redraw_tokens[0] != 0) ||
+        windows->redraw_owner_tid != aes_redraw_tid()) return TRUE;
+    return release_update(app,aes_application_session(global));
+}
+
+static BOOL begin_legacy_redraw(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_WINDOW_STATE *windows = &app->windows;
+    /* Classic apps may bracket incremental drawing with a hidden mouse
+     * and a visible-region query, without an explicit wind_update().
+     * Wait for the grant before returning a region for them to draw. */
+    if (global->ap_4resv != CLASSIC_CONTEXT_TAG ||
+        !app->graphics.surface_handle || !app->graphics.mouse_depth) return TRUE;
+    if (windows->redraw_owner_tid == aes_redraw_tid() &&
+        (windows->update_depth || windows->frame_overlays || windows->redraw_scopes)) return TRUE;
+    if (!mt_wind_update(BEG_UPDATE,global)) return FALSE;
+    windows->legacy_redraw = TRUE;
+    return TRUE;
+}
+
 static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
                          const GRECT *rect)
 {
@@ -71,13 +106,17 @@ static BOOL select_redraw(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD 
     ULONG dialogs = app->windows.frame_dialogs;
     LONG token;
     if (!app->graphics.surface_handle || !app->windows.update_depth) return TRUE;
+    if (app->windows.redraw_owner_tid != aes_redraw_tid()) return TRUE;
     if (dialogs && dialogs <= GEM_UPDATE_LIMIT && app->windows.dialogs[dialogs-1].layer.token &&
         app->windows.update_depth <= app->windows.dialogs[dialogs-1].update_depth) return TRUE;
     level = app->windows.update_depth-1;
     if (!end_redraw(app,level)) return FALSE;
-    if (!surface || !rect->g_w || !rect->g_h) return TRUE;
+    if (!surface || !rect->g_w || !rect->g_h) return aes_end_legacy_redraw(global);
     token = begin_redraw(app,surface,x,y,rect);
-    if (token < 0) return FALSE;
+    if (token < 0) {
+        (void)aes_end_legacy_redraw(global);
+        return FALSE;
+    }
     app->windows.redraw_tokens[level] = token;
     return TRUE;
 }
@@ -896,9 +935,13 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
     switch (field) {
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
-        if (!visible_work(window, field == WF_FIRSTXYWH, &r, global) ||
+        if (!begin_legacy_redraw(global)) return 0;
+        if (window->id != id || !visible_work(window, field == WF_FIRSTXYWH, &r, global) ||
             !select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
-                           window->current.g_y+window->backing.y,&r)) return 0;
+                           window->current.g_y+window->backing.y,&r)) {
+            (void)aes_end_legacy_redraw(global);
+            return 0;
+        }
         break;
     case WF_HSLIDE: r.g_x = window->hslide; r.g_y = r.g_w = r.g_h = 0; break;
     case WF_VSLIDE: r.g_x = window->vslide; r.g_y = r.g_w = r.g_h = 0; break;
@@ -1020,9 +1063,8 @@ short mt_wind_update(short code, AESGLOBAL *global)
     app = aes_app_context(global);
     if (code == END_UPDATE) {
         if (function == CUIS_DISPLAY_LOCK) {
-            if (app->windows.redraw_owner_tid != aes_redraw_tid()) return 0;
-            if (!app->windows.update_depth || !end_redraw(app,app->windows.update_depth-1)) return 0;
-            app->windows.update_depth--;
+            if (!release_update(app,session)) return 0;
+            return app->graphics.mouse_depth || aes_end_legacy_redraw(global);
         }
         return cuis_call6(function, session, 0, 0, 0, 0, 0) == E_OK ? 1 : 0;
     }

@@ -13,6 +13,7 @@
 #include "shell_state.h"
 #include "threadcalls.h"
 #include "transport.h"
+#define CLASSIC_CONTEXT_TAG 0x41455343L
 typedef struct {
     BOOL accessory, coordinator, reset_wait_display;
     ULONG stale_window_bytes;
@@ -53,6 +54,7 @@ static __inline__ void aes_discard_redraws(AES_APP_CONTEXT *app)
     AES_WINDOW_STATE *windows = &app->windows;
     vdi_context_reset(app->graphics.render_context);
     windows->redraw_owner_tid = windows->update_depth = windows->redraw_scopes = windows->native_overlays = 0;
+    windows->legacy_redraw = FALSE;
     windows->frame_dialogs = windows->frame_overlays = 0;
     __builtin_memset(windows->redraw_tokens,0,sizeof(windows->redraw_tokens));
     __builtin_memset(windows->dialogs,0,sizeof(windows->dialogs));

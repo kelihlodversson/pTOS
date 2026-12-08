@@ -16,8 +16,6 @@
 #include "endian.h"
 #include "string.h"
 
-#define CLASSIC_CONTEXT_TAG 0x41455343L
-
 struct aes_shape {
     UBYTE intin, intout, addrin, addrout, supported;
 };
@@ -616,6 +614,8 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     if (opcode == WIND_SET && (in[1] == WF_NAME || in[1] == WF_INFO || in[1] == WF_NEWDESK))
         memcpy(&pointer,in+2,sizeof(pointer));
     if (!valid_operands(opcode,in,a,pointer,g)) return EIMBA;
+    if (opcode >= EVNT_KEYBD && opcode <= EVNT_MULTI &&
+        !aes_end_legacy_redraw(g)) return EACCDN;
     tree = (OBJECT *)a[0];
 
     switch (opcode) {
