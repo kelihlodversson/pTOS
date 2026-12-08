@@ -100,6 +100,20 @@ static inline uintptr_t native_sched_masked(uintptr_t flags) { return flags | 0x
 static inline void native_sched_wait_irq(void) { __asm__ volatile ("stop #0x2000; ori.w #0x0700,%%sr" ::: "memory", "cc"); }
 #endif
 #endif
+/* A supervisor safe point with no mutable scheduler state in flight. Let
+ * the devices and the 200 Hz timer run, then return with IRQs masked. */
+static inline void native_sched_service_irq(void)
+{
+#if ARCH_X86_64
+    __asm__ volatile ("sti; nop; cli" ::: "memory");
+#elif ARCH_ARM
+    __asm__ volatile ("cpsie i" ::: "memory", "cc");
+    instruction_sync_barrier();
+    native_sched_irq_disable();
+#else
+    __asm__ volatile ("andi.w #0xf8ff,%%sr; nop; ori.w #0x0700,%%sr" ::: "memory", "cc");
+#endif
+}
 static inline void native_sched_idle(void)
 {
 #if ARCH_X86_64 && CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES

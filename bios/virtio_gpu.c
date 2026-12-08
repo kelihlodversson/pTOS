@@ -13,6 +13,7 @@
 #include "tosvars.h"
 #include "virtio.h"
 #if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
+#include "cdis_console.h"
 #include "cdis_cursor.h"
 #include "../aes/cuis_input.h"
 #endif
@@ -229,7 +230,7 @@ void virtio_gpu_update(void)
 
     if (!gpu_is_present || !gpu_command_complete()) goto done;
 #if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
-    cdis_cursor_refresh();
+    if (cdis_console_ready()) cdis_cursor_refresh();
 #endif
     if (gpu_present_state != GPU_PRESENT_IDLE) {
         virtio_invalidate_buffer(&gpu_response, sizeof(GPU_HDR));
@@ -248,6 +249,9 @@ void virtio_gpu_update(void)
     }
 #if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
     tracked = cuis_scanout_tracks_damage();
+    /* Finish a staged desktop update before transferring it. Console and
+     * emergency output take over scanout and can abandon that frame. */
+    if (tracked && cuis_scanout_publishing()) goto done;
 #endif
     /* Boot, emergency and direct console writers can bypass compositing. */
     if (!tracked) virtio_gpu_damage(0, 0, gpu_width, gpu_height);

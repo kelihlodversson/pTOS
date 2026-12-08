@@ -11,7 +11,6 @@
 #if CONF_WITH_CDIS_SURFACES
 #include "../bdos/cdis_compose.h"
 #include "../bdos/kaspace.h"
-#include "../bios/cdis_copy.h"
 #include "../bios/cdis_cursor.h"
 #include "../bios/screen.h"
 #endif
@@ -494,8 +493,6 @@ static LONG visible_regions(CUIS_WINDOW *window, CUIS_RECT **rects, ULONG *total
 }
 
 #if CONF_WITH_CDIS_SURFACES
-#define CUIS_COMPOSE_ROWS 32
-
 static BOOL scene_changed = TRUE;
 /* The virtio desktop may finish a scene in private memory while the
  * completed scanout remains available for cursor updates. */
@@ -507,7 +504,7 @@ static struct {
     SCREEN_MODE_DESC mode;
     const UBYTE *base;
     UBYTE *target;
-    LONG row, menu;
+    LONG row, copy_row, menu;
     BOOL backdrop;
     ULONG count;
     CDIS_LAYER layers[CUIS_WINDOW_LIMIT + 1];
@@ -611,20 +608,27 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
 
 static BOOL frame_active(void)
 {
-    return frame.row < frame.area.bottom;
+    return frame.area.top < frame.area.bottom;
 }
 
-static void release_frame(void)
+BOOL cuis_scanout_publishing(void)
 {
+    return frame_active() && frame.target != frame.base && frame.copy_row > frame.area.top;
+}
+
+static void release_frame(BOOL notify)
+{
+    notify |= cuis_scanout_publishing();
     while (frame.count)
         cdis_image_unpin(frame.layers[--frame.count].image);
     frame.area = (CDIS_RECT){0};
-    frame.row = 0;
+    frame.row = frame.copy_row = 0;
+    if (notify) fpoll_notify();
 }
 
 static void invalidate_frame(void)
 {
-    release_frame();
+    release_frame(FALSE);
     pending_damage = (CDIS_RECT){0};
     scene_changed = TRUE;
 }
@@ -669,10 +673,10 @@ static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *
     frame.mode = *mode;
     frame.base = physbase();
     frame.target = (UBYTE *)frame.base;
-    if (frame.area.bottom - frame.area.top > CUIS_COMPOSE_ROWS &&
-        mode->height <= composition_bytes / mode->pitch)
+    if (mode->height <= composition_bytes / mode->pitch)
         frame.target = composition_buffer;
     frame.row = frame.area.top;
+    frame.copy_row = frame.area.top;
     frame.menu = menu;
     frame.backdrop = backdrop;
     pending_damage = (CDIS_RECT){0};
@@ -686,19 +690,9 @@ static void finish_frame(void)
     const CDIS_RECT *area = &frame.area;
     BOOL redraw = FALSE;
 
-    if (frame.target != frame.base) {
-        ULONG unit = frame.mode.pixel_format == SCREEN_PIXEL_RGB565 ? 2 : 4;
-        ULONG offset = area->top * frame.mode.pitch + area->left * unit;
-        BOOL pointer_paused = pause_pointer_in_area(area);
-
-        cdis_copy_rows((UBYTE *)frame.base + offset, frame.target + offset, frame.mode.pitch,
-                       (area->right - area->left) * unit, area->bottom - area->top);
-        if (pointer_paused) cdis_cursor_pause(FALSE);
 #if CONF_WITH_VIRTIO_GPU
+    if (frame.target != frame.base)
         virtio_gpu_damage(area->left, area->top, area->right, area->bottom);
-#endif
-    }
-#if CONF_WITH_VIRTIO_GPU
     virtio_gpu_frame_ready();
 #endif
 
@@ -711,17 +705,65 @@ static void finish_frame(void)
             request_window_redraw(window);
             redraw = TRUE;
         }
-    if (redraw) fpoll_notify();
-    release_frame();
+    release_frame(redraw);
 }
 
-/* Called at a native timer, VBL, or x32 user return/idle boundary. */
-void cuis_compose_tick(void)
+/* A row publishes with IRQs masked. The scheduler can service IRQs and
+ * give another task a turn between rows, with every backing still pinned. */
+static BOOL paint_frame(CDIS_SLICE *slice)
+{
+    CDIS_RECT row = frame.area;
+    ULONG unit = frame.mode.pixel_format == SCREEN_PIXEL_RGB565 ? 2 : 4;
+    ULONG bytes = (row.right - row.left) * unit;
+
+    while (frame.row < frame.area.bottom) {
+        BOOL paused;
+
+        row.top = frame.row;
+        row.bottom = frame.row + 1;
+        paused = frame.target == frame.base && pause_pointer_in_area(&row);
+        if (frame.backdrop)
+            cdis_console_copy_area(frame.target, row.left, row.top, row.right - row.left, 1);
+        cdis_compose_rows(&frame.mode, frame.target, frame.layers, frame.count, &row);
+        if (paused) cdis_cursor_pause(FALSE);
+        frame.row++;
+#if CONF_WITH_VIRTIO_GPU
+        if (frame.target == frame.base)
+            virtio_gpu_damage(row.left, row.top, row.right, row.bottom);
+#endif
+        if ((frame.row < frame.area.bottom || frame.target != frame.base) &&
+            !cdis_slice_continue(slice, bytes)) return FALSE;
+        if (frame.base != physbase()) return FALSE;
+#if CONF_WITH_VIRTIO_GPU
+        if (frame.target == frame.base && !virtio_gpu_transfer_idle()) return FALSE;
+#endif
+    }
+    if (frame.target == frame.base) return TRUE;
+
+#if CONF_WITH_VIRTIO_GPU
+    /* A cursor transfer can have started while we painted private memory. */
+    if (!virtio_gpu_transfer_idle()) return FALSE;
+#endif
+    do {
+        ULONG offset = frame.copy_row * frame.mode.pitch + row.left * unit;
+        BOOL paused;
+
+        row.top = frame.copy_row;
+        row.bottom = frame.copy_row + 1;
+        paused = pause_pointer_in_area(&row);
+        memcpy((UBYTE *)frame.base + offset, frame.target + offset, bytes);
+        if (paused) cdis_cursor_pause(FALSE);
+        if (++frame.copy_row == frame.area.bottom) return TRUE;
+    } while (cdis_slice_continue(slice, bytes) && frame.base == physbase());
+    return FALSE;
+}
+
+static void compose_scanout(BOOL scheduled)
 {
     static ULONG last_tick, last_sample;
     static BOOL standalone;
-    BOOL need_backdrop, pointer_paused;
-    CDIS_RECT strip;
+    BOOL need_backdrop;
+    CDIS_SLICE slice;
     SCREEN_MODE_DESC mode;
     CUIS_WINDOW *root;
     LONG menu;
@@ -740,16 +782,17 @@ void cuis_compose_tick(void)
     if (!virtio_gpu_can_compose()) goto done;
 #endif
     tick = cuis_input_ticks();
-    if (tick == last_tick) goto done;
-    last_tick = tick;
-    kaspace_sample_shared(128);
+    if (tick != last_tick) {
+        last_tick = tick;
+        kaspace_sample_shared(128);
+    } else if (!scheduled) goto done;
     screen_get_current_mode_desc(&mode);
     if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR) goto inactive;
     menu = surface_owner ? surface_owner->surface_height : 0;
     if (frame.base && (frame.base != physbase() || frame.mode.width != mode.width ||
         frame.mode.height != mode.height || frame.mode.pitch != mode.pitch ||
         frame.mode.pixel_format != mode.pixel_format || frame.menu != menu)) {
-        release_frame();
+        release_frame(FALSE);
         scene_changed = menu_damage = TRUE;
     }
     root = background_front ? background_front->background : NULL;
@@ -769,29 +812,24 @@ void cuis_compose_tick(void)
         if (!capture_frame(&mode, menu, root, need_backdrop)) goto done;
     }
 
-    strip = frame.area;
-    strip.top = frame.row;
-    if (strip.bottom - strip.top > CUIS_COMPOSE_ROWS)
-        strip.bottom = strip.top + CUIS_COMPOSE_ROWS;
-    pointer_paused = frame.target == frame.base && pause_pointer_in_area(&strip);
-    if (frame.backdrop)
-        cdis_console_copy_area(frame.target, strip.left, strip.top,
-                               strip.right - strip.left, strip.bottom - strip.top);
-    cdis_compose_rows(&mode, frame.target, frame.layers, frame.count, &strip);
-    if (pointer_paused) cdis_cursor_pause(FALSE);
-#if CONF_WITH_VIRTIO_GPU
-    /* Direct rendering, including a failed work-buffer allocation, can
-     * upload this strip immediately. Keep rendering bounded in either mode. */
-    if (frame.target == frame.base)
-        virtio_gpu_damage(strip.left, strip.top, strip.right, strip.bottom);
-#endif
-    frame.row = strip.bottom;
-    if (!frame_active()) finish_frame();
+    cdis_slice_start(&slice, scheduled);
+    if (paint_frame(&slice)) finish_frame();
     goto done;
 inactive:
     invalidate_frame();
 done:
     cuis_input_unlock(flags);
+}
+
+void cuis_compose_tick(void)
+{
+    if (cdis_scanout_running()) return;
+    compose_scanout(FALSE);
+}
+
+void cuis_compose_run(void)
+{
+    compose_scanout(TRUE);
 }
 
 BOOL cuis_scanout_tracks_damage(void)
@@ -875,7 +913,7 @@ static void repaint_windows(BOOL exposed_console)
 #if CONF_WITH_CDIS_SURFACES
     scene_changed = TRUE;
     if (exposed_console) {
-        release_frame();
+        release_frame(FALSE);
         menu_damage = TRUE;
     }
     retained = exposed_console && background_front && background_front->background &&
@@ -1626,10 +1664,20 @@ static void clear_display_regions(CUIS_CLIENT *client)
     }
 }
 
+static BOOL display_unowned(void)
+{
+    return !console_owner && !console_process.file.owned && !display_owner;
+}
+
 static BOOL display_available(void *argument)
 {
     (void)argument;
-    return !console_owner && !console_process.file.owned && !display_owner;
+#if CONF_WITH_CDIS_SURFACES
+    /* A staged frame can yield after changing scanout. Wait for its
+     * publication to finish or be abandoned before handing out a grant. */
+    if (cuis_scanout_publishing()) return FALSE;
+#endif
+    return display_unowned();
 }
 
 LONG cuis_pointer_style(UQUAD handle, UQUAD address, UQUAD hidden)
@@ -2050,7 +2098,7 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
             display_depth++;
             cuis_input_unlock(flags); return E_OK;
         }
-        if (!console_owner && !console_process.file.owned && !display_owner) {
+        if (display_available(NULL)) {
             screen_get_current_mode_desc(&mode);
             if (!mode.width || !mode.height) { cuis_input_unlock(flags); return EINVFN; }
             display_clip.x = display_clip.y = 0;
@@ -2059,11 +2107,12 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
             display_tid = kthread_tid(ksched_exit_thread(run));
             cuis_input_unlock(flags); return E_OK;
         }
-        /* A mouse owner must never sleep behind a foreign drawing owner:
-         * that owner can be waiting for this gesture's mouse control.
+        /* A mouse owner must never sleep behind a foreign display owner:
+         * that owner can be waiting for this gesture's mouse control. An
+         * in-progress compositor copyout does not depend on mouse control.
          * EACCDN distinguishes contention from the EAGAIN borrow case below;
          * ordinary nonblocking callers retain their existing EAGAIN result. */
-        if (block && mouse_owner == client) {
+        if (block && mouse_owner == client && !display_unowned()) {
             cuis_input_unlock(flags); return EACCDN;
         }
         if (!block) { cuis_input_unlock(flags); return EAGAIN; }

@@ -7,6 +7,22 @@ struct cdis_image {
 static CDIS_IMAGE test_images[3];
 static ULONG test_scanout[10 * 72], test_composition[10 * 72];
 static unsigned long span_count;
+static ULONG slice_checkpoints = UINT32_MAX;
+static BOOL scanout_running;
+
+BOOL cdis_scanout_running(void) { return scanout_running; }
+
+void cdis_slice_start(CDIS_SLICE *slice, BOOL scheduled)
+{
+    (void)scheduled;
+    slice->bytes_left = slice_checkpoints;
+}
+
+BOOL cdis_slice_continue(CDIS_SLICE *slice, ULONG bytes_written)
+{
+    (void)bytes_written;
+    return --slice->bytes_left != 0;
+}
 
 void kaspace_sample_shared(ULONG budget) { (void)budget; }
 BOOL cdis_image_is_opaque(const CDIS_IMAGE *image) { return !image->invert && !image->transparent_first_pixel; }
@@ -132,7 +148,13 @@ static int composition_checks(void)
     CHECK(spans == span_count);
     test_images[1].color = 400;
     test_images[1].revision++;
+    /* A timer IRQ during a scheduled slice must leave the frame alone.
+     * The same IRQ path services damage between scheduler turns. */
+    scanout_running = TRUE;
     input_ticks += 4; cuis_compose_tick();
+    CHECK(spans == span_count && test_scanout[11] == 218);
+    scanout_running = FALSE;
+    cuis_compose_tick();
     CHECK(span_count > spans && test_scanout[11] == 418 && test_scanout[12] == 300);
     /* A retained move repaints both footprints, with no background redraw
      * request or scanout writes outside the affected area. */
@@ -159,7 +181,8 @@ static int composition_checks(void)
     test_scanout[107] = 0x654321;
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 50, 4, 3) == E_OK);
     test_images[0].revision++;
-    input_ticks++; cuis_compose_tick();
+    slice_checkpoints = 32;
+    input_ticks++; cuis_compose_run();
     CHECK(frame_active() && test_images[2].refs == 2);
     /* While the display lock suspends the frame, the software cursor can
      * still move on the completed scanout and restore its previous pixels. */
@@ -180,14 +203,31 @@ static int composition_checks(void)
     input_ticks++; cuis_compose_tick();
     CHECK(frame_active());
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 3, 1, 4, 3) == E_OK);
-    input_ticks++; cuis_compose_tick();
+    /* Expire the simulated time slice during scanout publication. Keep the
+     * captured images pinned and suppress virtio transfers until it finishes. */
+    slice_checkpoints = 13;
+    input_ticks++; cuis_compose_run();
+    CHECK(cuis_scanout_publishing() && test_images[2].refs == 2 && !test_scanout[71 * 10]);
+    CHECK(!display_available(NULL) && cuis_display_lock(session, 1, 0) == EAGAIN);
+    CHECK(cuis_mouse_lock(session, 1, 0) == E_OK);
+    notifications = poll_notifications;
+    slice_checkpoints = UINT32_MAX;
+    input_sleeps = 0;
+    display_idle_hook = cuis_compose_run;
+    CHECK(cuis_display_lock(session, 1, 1) == E_OK && input_sleeps == 1);
+    display_idle_hook = NULL;
     CHECK(!frame_active() && test_images[2].refs == 1);
+    CHECK(cuis_display_lock(session, 0, 0) == E_OK);
+    CHECK(display_available(NULL) && poll_notifications == notifications + 1);
+    CHECK(cuis_mouse_lock(session, 0, 0) == E_OK);
     CHECK(test_scanout[14] == 120 && test_scanout[50 * 10 + 4] == 300);
     CHECK(test_scanout[71 * 10] == 100 + 71 * 16);
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 1, 4, 3) == E_OK);
+    slice_checkpoints = 32;
     input_ticks++; cuis_compose_tick();
     CHECK(frame_active());
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 2, 1, 4, 3) == E_OK);
+    slice_checkpoints = UINT32_MAX;
     input_ticks++; cuis_compose_tick();
     CHECK(!frame_active() && test_scanout[14] == 300 && test_scanout[50 * 10 + 4] == 904);
     input_ticks++; cuis_compose_tick();
@@ -195,9 +235,11 @@ static int composition_checks(void)
     /* Destroying a surface owner mid-frame must leave its sampled image
      * alive through the last strip. The next frame drops the old pixels. */
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 50, 4, 3) == E_OK);
+    slice_checkpoints = 32;
     input_ticks++; cuis_compose_tick();
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, front, 0, 0, 0, 0) == E_OK);
     CHECK(frame_active() && test_images[2].refs == 1);
+    slice_checkpoints = UINT32_MAX;
     input_ticks++; cuis_compose_tick();
     CHECK(!frame_active() && !test_images[2].refs && test_scanout[50 * 10 + 4] == 300);
     for (i = 0; i < 3; i++) {
@@ -264,14 +306,25 @@ static int composition_checks(void)
     CHECK(test_scanout[13] == 0x00555555);
     CHECK(poll_notifications == notifications + 1);
 
-    /* The final client may exit between strips without another tick. */
+    /* A direct update can finish more than 32 rows in one scheduler turn. */
     display_height = 72;
+    test_scanout[71 * 10] = 0;
     damage_windows();
+    input_ticks++; cuis_compose_run();
+    CHECK(!frame_active() && test_scanout[71 * 10] == 0x00555555);
+
+    /* The final client may exit during copyout without another tick.
+     * Abandoning publication must make the display available again. */
+    cuis_set_composition_buffer((UBYTE *)test_composition, sizeof(test_composition));
+    damage_windows();
+    slice_checkpoints = 73;
     input_ticks++; cuis_compose_tick();
-    CHECK(frame_active() && test_images[1].refs == 2 && test_images[2].refs == 2);
+    CHECK(cuis_scanout_publishing() && test_images[1].refs == 2 && test_images[2].refs == 2);
     cuis_process_exit(run);
-    CHECK(!frame_active() && !test_images[1].refs && !test_images[2].refs);
+    CHECK(!frame_active() && display_available(NULL) && !test_images[1].refs && !test_images[2].refs);
+    cuis_set_composition_buffer(NULL, 0);
     cdis_cursor_pause(FALSE);
+    slice_checkpoints = UINT32_MAX;
     display_width = 1024; display_height = 768;
     return 0;
 }

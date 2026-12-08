@@ -89,6 +89,9 @@ static ULONG mouse_release_steps;
 static BOOL mouse_release_exit;
 static PD *display_release_owner;
 static BOOL display_release_exit;
+#if CONF_WITH_CDIS_SURFACES
+static void (*display_idle_hook)(void);
+#endif
 UQUAD cuis_input_lock(void)
 {
     UQUAD flags = input_irqs ? 0x200 : 0;
@@ -201,6 +204,9 @@ void cuis_input_idle(void)
         else cuis_display_lock((*find_owner(run))->handle, 0, 0);
         run = saved;
     }
+#if CONF_WITH_CDIS_SURFACES
+    if (display_idle_hook) display_idle_hook();
+#endif
     input_irqs = FALSE;
 }
 static UWORD display_width = 1024, display_height = 768;
