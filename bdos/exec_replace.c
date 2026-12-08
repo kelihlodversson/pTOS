@@ -222,22 +222,19 @@ static LONG exec_replace(char *path, char *tail, char *env,
     selected = kaspace_adopt(backend);
     if (!selected) { aspace_destroy(backend); error = ENSMEM; goto done; }
     error = kproc_exec_replacement_prepare(source, thread, selected, &receipt);
-    if (error) { kcprintf("Pexec200: prepare rc=%ld\n", (long)error); goto done; }
+    if (error) goto done;
     error = proc_exec_replacement_stage(receipt, path, tail, env, vectors);
-    if (error) kcprintf("Pexec200: stage rc=%ld\n", (long)error);
     /* Staging has copied all data into the new image. The receipt still
      * protects this execution, and the old stack may disappear at handoff. */
     if (args) pexecve_args_release(args);
     if (!error)
         error = kproc_exec_image_prepare(source, kproc_exec_replacement_image(receipt), selected, &bundle);
-    if (error) kcprintf("Pexec200: image rc=%ld\n", (long)error);
     if (!error) {
         /* The receipt and bundle hold their own references from here on;
          * success does not return to release ours. */
         kaspace_put(selected); selected = NULL;
         kproc_release(source); source = NULL;
         error = ksched_exec_replace(&receipt, &bundle);
-        if (error) kcprintf("Pexec200: commit rc=%ld\n", (long)error);
     }
     kproc_exec_image_abort(&bundle);
     kproc_exec_replacement_abort(&receipt);

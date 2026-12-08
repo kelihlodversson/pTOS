@@ -4448,25 +4448,19 @@ static LONG image_segment_regions(KPROC *kproc, FILE_BACKING *backing,
              * spans more than one page. */
             rc = fileback_read(backing, s->offset + skip,
                                tail + ((delta + skip) & (page - 1)), tail_len);
-            if (rc) {
-                kcprintf("image_segment: tail read rc=%ld\n", (long)rc);
+            if (rc)
                 rc = EREADF;
-            }
         }
         if (!rc && full) {
             rc = kaspace_mmap_insert_image(kproc->pending_space, first, full * page,
                                            prot, backing, s->offset & ~(page - 1));
-            if (rc)
-                kcprintf("image_segment: insert rc=%ld\n", (long)rc);
         }
         if (!rc && tail) {
             /* A private page with the file's own bytes; the rest of it,
              * where zero-fill is required, stays zero. */
             if (!aspace_load_private(kproc->pending_as, first + (file_pages - 1) * page,
-                                     page, prot, tail, page)) {
-                kcprintf("image_segment: load_private failed\n");
+                                     page, prot, tail, page))
                 rc = ENSMEM;
-            }
         }
         kfree(tail);
         if (rc)
@@ -4512,10 +4506,8 @@ LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, FILE_BACKING *progra
     if (!kproc || kproc->has_image || kproc->pending_as || kproc->aspace ||
         program->nload > PROG_MAX_SEGMENTS || interpreter->nload > PROG_MAX_SEGMENTS ||
         (program->type == 3 && program->base > USER_IMAGE_BASE) ||
-        interpreter->base > INTERPRETER_BASE) {
-        kcprintf("set_interpreter: admission rc=EPLFMT\n");
+        interpreter->base > INTERPRETER_BASE)
         return EPLFMT;
-    }
     if (program->type == 3)
         bias = USER_IMAGE_BASE - program->base;
     ibias = INTERPRETER_BASE - interpreter->base;
@@ -4524,22 +4516,16 @@ LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, FILE_BACKING *progra
         bias % program->align ||
         !user_layout_range((VADDR)program->base + bias, program->size + USER_IMAGE_SLACK, USER_ALLOC_LIMIT) ||
         (UQUAD)interpreter->base + ibias < INTERPRETER_BASE ||
-        (UQUAD)interpreter->base + ibias + interpreter->size > INTERPRETER_LIMIT) {
-        kcprintf("set_interpreter: layout rc=EPLFMT\n");
+        (UQUAD)interpreter->base + ibias + interpreter->size > INTERPRETER_LIMIT)
         return EPLFMT;
-    }
-    if (!kproc_load_begin_backed(pd, program->base + bias, program->size)) {
-        kcprintf("set_interpreter: load_begin ENSMEM\n");
+    if (!kproc_load_begin_backed(pd, program->base + bias, program->size))
         return ENSMEM;
-    }
     rc = image_map_backed(kproc, program_backing, program, bias, TRUE, &kproc->layout);
     if (!rc)
         rc = image_map_backed(kproc, interp_backing, interpreter, ibias, FALSE,
                               &kproc->interpreter_layout);
-    if (rc) {
-        kcprintf("set_interpreter: map rc=%ld\n", (long)rc);
+    if (rc)
         return rc;
-    }
     info.phdr = program->phdr + bias;
     info.phent = 32;
     info.phnum = program->phnum;
@@ -4547,10 +4533,8 @@ LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, FILE_BACKING *progra
     info.base = ibias;
     info.load_bias = bias;
     rc = set_elf_stack(kproc, filename, vectors, info);
-    if (rc != E_OK) {
-        kcprintf("set_interpreter: stack rc=%ld\n", (long)rc);
+    if (rc != E_OK)
         return rc;
-    }
     kproc->layout.entry = info.entry;
     kproc->layout.end = program->base + bias + program->size;
     for (i = 0; i < interpreter->nload; i++)
