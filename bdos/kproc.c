@@ -6594,7 +6594,9 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
     UWORD rights = ASPACE_PROT_USER|ASPACE_PROT_WRITE|ASPACE_PROT_EXEC;
     ULONG i;
     BOOL raw = FALSE, lazy = FALSE, captured = FALSE;
+#if CONF_WITH_MMAP
     BOOL image_birth = FALSE;
+#endif
     UQUAD captured_birth=0;
     if (!result || !bytes || address >= USER_VA_LIMIT || bytes > USER_VA_LIMIT-address) return EINVAL;
     if (!owner || kproc_live_pd(owner)!=pd || !owner->active_space || !owner->aspace) return EACCDN;
