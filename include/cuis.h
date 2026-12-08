@@ -10,6 +10,7 @@
 #define CUIS_SERVICE_CLASS 0x103UL
 #define CUIS_SESSION_START 0UL
 #define CUIS_SESSION_NEW 1UL /* START argument: fresh endpoint, same owning PROCESS. */
+#define CUIS_SESSION_BE_WORDS 2UL /* Encode typed stream payloads as big-endian words. */
 #define CUIS_SESSION_QUERY 1UL
 #define CUIS_SESSION_END 2UL
 #define CUIS_WINDOW_CREATE 3UL
@@ -26,6 +27,10 @@
 /* STREAM_READ mode 2 polls and copies a LONG indicating whether the exact
  * transfer came from a receipt committed to its own endpoint. */
 #define CUIS_STREAM_READ_ORIGIN 2UL
+/* Length flag for STREAM_WRITE, NOTICE_PUBLISH and receipt publication.
+ * The supplied bytes represent native-order 16-bit words. CUIS converts
+ * them once for the destination endpoint. Unmarked data stays opaque. */
+#define CUIS_STREAM_WORDS 0x80000000UL
 #define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
 #define CUIS_DISPLAY_LOCK 35UL
@@ -82,6 +87,7 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_POINTER_SHOW_RESET 3UL
 #define CUIS_BARRIER_ACQUIRE 0UL
 #define CUIS_BARRIER_RELEASE 1UL
+#define CUIS_BARRIER_ACQUIRE_WORDS 2UL /* Batch stream payloads are native-order words. */
 /* STREAM_BATCH packs the operation into the upper 32 bits. The low 32 bits
  * are zero for QUERY and the barrier token for other operations. */
 #define CUIS_BATCH_STAGE 0UL

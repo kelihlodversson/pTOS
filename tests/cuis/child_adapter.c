@@ -35,7 +35,7 @@ LONG cuis_call6(ULONG function, UQUAD session, UQUAD action, UQUAD a, UQUAD b, U
             const PROCESS_COMPLETION *completed = &completions[next_completion];
             short expected = completed->kind == PROCESS_COMPLETION_SIGNAL ?
                              (short)(completed->signal << 8) : (short)completed->status;
-            VERIFY(b == sizeof(*receipt) && d == 16 && receipt->slot == next_completion);
+            VERIFY(b == sizeof(*receipt) && d == (CUIS_STREAM_WORDS | 16) && receipt->slot == next_completion);
             VERIFY(receipt->generation_low == 23 + next_completion && message[0] == CH_EXIT);
             VERIFY(!message[1] && !message[2] && message[3] == completed->pid && message[4] == expected);
             VERIFY(!message[5] && !message[6] && !message[7]);

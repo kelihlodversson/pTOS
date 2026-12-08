@@ -487,7 +487,7 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, U
     BOOL frame = kind == CUIS_NOTICE_REDRAW && (window->kind & FRAME_GADGETS) &&
                  window->open && window->backing.surface;
     if (!frame) return cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,
-                                 (uintptr_t)message,sizeof(short)*8);
+                                 (uintptr_t)message,CUIS_STREAM_WORDS | sizeof(short)*8);
     result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,0,0,0,0);
     if (result == EAGAIN) { retained->frame_display_blocked = TRUE; return result; }
     if (result != E_OK) return result;
@@ -496,7 +496,8 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, U
     }
     /* Acknowledge before painting. Focus/damage arriving during the draw
      * remains pending for the next pass instead of being cleared afterward. */
-    result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,(uintptr_t)message,sizeof(short)*8);
+    result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,
+                        (uintptr_t)message,CUIS_STREAM_WORDS | sizeof(short)*8);
     if ((result >= 0 || result == EAGAIN) && !paint_frame(window,&state,global)) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)window->current.g_x,
                         (QUAD)window->current.g_y,window->current.g_w+2,window->current.g_h+2,0);
@@ -519,7 +520,8 @@ static LONG flush_control(struct gem_window *window, LONG session, AESGLOBAL *gl
     message[0] = window->control_message; message[3] = window->id;
     message[4] = window->control_rectangle.g_x; message[5] = window->control_rectangle.g_y;
     message[6] = window->control_rectangle.g_w; message[7] = window->control_rectangle.g_h;
-    result = cuis_call6(CUIS_STREAM_WRITE,session,(uintptr_t)message,16,0,(UQUAD)session+1,0);
+    result = cuis_call6(CUIS_STREAM_WRITE,session,(uintptr_t)message,CUIS_STREAM_WORDS | sizeof(message),
+                        0,(UQUAD)session+1,0);
     if (result == EAGAIN) { retained->control_pipe_blocked = TRUE; return E_OK; }
     if (result != 16) return result < 0 ? result : EACCDN;
     window->control_message = 0;

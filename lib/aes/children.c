@@ -21,7 +21,8 @@ LONG aes_child_messages(LONG session)
         message[4] = (short)(receipt.completion.kind == PROCESS_COMPLETION_SIGNAL ?
                              (UWORD)receipt.completion.signal << 8 : receipt.completion.status);
         result = cuis_call6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_PUBLISH_COMPLETION,
-                            (uintptr_t)&receipt, sizeof(receipt), (uintptr_t)message, sizeof(message));
+                            (uintptr_t)&receipt, sizeof(receipt), (uintptr_t)message,
+                            CUIS_STREAM_WORDS | sizeof(message));
         if (result == EAGAIN || result == EIHNDL)
             return E_OK;
         if (result < 0)

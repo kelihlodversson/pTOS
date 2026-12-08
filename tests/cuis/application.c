@@ -510,7 +510,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
             receipt->completion.order_low = 1;
             return 1;
         }
-        if (b != CUIS_RECEIPT_PUBLISH_COMPLETION || f != 16 || receipt->generation_low != 17)
+        if (b != CUIS_RECEIPT_PUBLISH_COMPLETION || f != (CUIS_STREAM_WORDS | 16) || receipt->generation_low != 17)
             return EINVAL;
         if (child_publish_error) return child_publish_error;
         if (pipe_count + 16 > sizeof(pipe_data)) return EAGAIN;
@@ -573,6 +573,8 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     if (fn == CUIS_NOTICE_PUBLISH) {
         if (publish_failure) return publish_failure;
         if (b != (UQUAD)notice_native || c != (UQUAD)notice_kind || d != 1) return E_CHNG;
+        if (f != (CUIS_STREAM_WORDS | 16)) return EINVAL;
+        f &= ~(UQUAD)CUIS_STREAM_WORDS;
         if (pipe_count + f > sizeof(pipe_data)) return EAGAIN;
         __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)e, f);
         __builtin_memset(pipe_receipt_start+pipe_count,0,f);
@@ -623,6 +625,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     }
     if (fn == CUIS_STREAM_WRITE) {
         if (failure) return failure;
+        c &= ~(UQUAD)CUIS_STREAM_WORDS;
         pipe_block = d == 1;
         if (shared_process_peer && a == SIBLING_HANDLE) {
             last_message_peer = (LONG)a; return (LONG)c;

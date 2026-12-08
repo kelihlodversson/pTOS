@@ -104,6 +104,25 @@ static int stream_checks(void)
     CHECK(SW(a, 0x10000, 32767, 0) == 32767 && SW(a, 0x10000, 32767, 0) == 32767 && SW(a, 0x10000, 2, 0) == 2);
     cuis_process_exit(&first);
     CHECK(allocations == frees && !process_references && input_irqs && !input_bad_idle);
+    {
+        const UWORD words[] = {0x1234,0x5678,0x9abc,0xdef0,1,2,3,4};
+        const UBYTE encoded[] = {0x12,0x34,0x56,0x78,0x9a,0xbc,0xde,0xf0,0,1,0,2,0,3,0,4};
+        CUIS_STREAM_STATE snapshot;
+
+        a = cuis_endpoint_start(CUIS_SESSION_BE_WORDS,0);
+        CHECK(a >= 0);
+        memcpy(stream_input,words,sizeof(words));
+        CHECK(SW(a,0x10000,CUIS_STREAM_WORDS | 3,0) == EINVAL);
+        CHECK(SW(a,0x10000,sizeof(words),0) == sizeof(words));
+        CHECK(SW(a,0x10000,CUIS_STREAM_WORDS | sizeof(words),0) == sizeof(words));
+        CHECK(snapshot_stream(a,16,&snapshot) == 16 && !memcmp(stream_output,words,16));
+        CHECK(SR(a,0x20000,16,0,0) == 16 && !memcmp(stream_output,words,16));
+        CHECK(snapshot_stream(a,16,&snapshot) == 16 && !memcmp(stream_output,encoded,16));
+        CHECK(SR(a,0x20000,7,0,0) == 7 && !memcmp(stream_output,encoded,7));
+        CHECK(SR(a,0x20000,9,0,0) == 9 && !memcmp(stream_output,encoded+7,9));
+        cuis_process_exit(&first);
+        CHECK(allocations == frees && !process_references);
+    }
     return 0;
 }
 #undef SW

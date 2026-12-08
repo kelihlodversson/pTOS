@@ -245,6 +245,7 @@ LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c,
     CUIS_CLIENT *client;
     UQUAD flags;
     LONG result;
+    BOOL words = action == CUIS_RECEIPT_PUBLISH_COMPLETION && (d & CUIS_STREAM_WORDS);
 
     if (action < CUIS_RECEIPT_RESERVE_FD || action > CUIS_RECEIPT_PUBLISH_COMPLETION)
         return EINVFN;
@@ -273,7 +274,10 @@ LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c,
         goto done;
     }
     if (action == CUIS_RECEIPT_PUBLISH_COMPLETION) {
-        if (!c || !d || d > sizeof(packet) || c > 0x100000000ULL - d) { result = EINVAL; goto done; }
+        if (words) d &= ~(UQUAD)CUIS_STREAM_WORDS;
+        if (!c || !d || d > sizeof(packet) || c > 0x100000000ULL - d || (words && (d & 1))) {
+            result = EINVAL; goto done;
+        }
         result = kproc_copy_from_user_checked(&requested, a, sizeof(requested));
         if (!result)
             result = kproc_copy_from_user_checked(packet, c, (ULONG)d);
@@ -296,7 +300,7 @@ LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c,
                  CUIS_STREAM_BYTES - client->stream_bytes < d)
             result = EAGAIN;
         else {
-            stream_append(client, packet, (ULONG)d, client->aes_id, TRUE);
+            stream_append(client, packet, (ULONG)d, client->aes_id, TRUE, words);
             binding = slot->fd;
             memset(slot, 0, sizeof(*slot));
             result = E_OK;

@@ -143,7 +143,7 @@ typedef struct cuis_client {
     BOOL cohort_exit, cohort_delivered, cohort_accepted;
     UBYTE cohort_data[CUIS_BATCH_BYTES];
     UWORD aes_id;
-    BOOL explicit_client;
+    BOOL explicit_client, stream_be_words;
     KPROC *process;
     CUIS_STREAM_OPERATION *stream_read, *stream_write;
     UQUAD stream_sequence;
@@ -205,6 +205,7 @@ static struct {
     CUIS_CLIENT *owner;
     ULONG token, remaining, phase, bytes, reply_publish_bytes;
     WORD sender;
+    BOOL words;
     UBYTE data[CUIS_BATCH_BYTES];
 } cohort;
 static ULONG next_cohort;
@@ -2248,7 +2249,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     UQUAD flags;
     LONG result;
 
-    if (mode > CUIS_SESSION_NEW) return EINVAL;
+    if (mode & ~(CUIS_SESSION_NEW | CUIS_SESSION_BE_WORDS)) return EINVAL;
     if (address) {
         result = copy_endpoint_metadata(address,&metadata);
         if (result != E_OK) return result;
@@ -2261,8 +2262,12 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
         cuis_input_unlock(flags);
         return EACCDN;
     }
-    client = mode == CUIS_SESSION_NEW ? NULL : *find_owner(run);
+    client = mode & CUIS_SESSION_NEW ? NULL : *find_owner(run);
     if (client) {
+        if ((address || mode) && client->stream_be_words != !!(mode & CUIS_SESSION_BE_WORDS)) {
+            cuis_input_unlock(flags);
+            return EINVAL;
+        }
         result = address ? open_endpoint(client) : E_OK;
         if (result >= 0) {
             if (address) publish_endpoint_metadata(client,&metadata);
@@ -2292,7 +2297,8 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     }
     client->process = process;
     client->references = 1; client->retired = FALSE;
-    client->explicit_client = mode == CUIS_SESSION_NEW;
+    client->explicit_client = (mode & CUIS_SESSION_NEW) != 0;
+    client->stream_be_words = (mode & CUIS_SESSION_BE_WORDS) != 0;
     client->windows = client->background = NULL;
 #if CONF_WITH_CDIS_SURFACES
     client->menu_image = NULL;
@@ -2419,14 +2425,23 @@ static BOOL cohort_ready(CUIS_CLIENT *client) { return cohort_work(client) != 0;
 
 /* The caller holds input exclusion and has reserved ring capacity. */
 static void stream_append(CUIS_CLIENT *client, const UBYTE *data, ULONG bytes, UWORD sender,
-                          BOOL own_receipt)
+                          BOOL own_receipt, BOOL words)
 {
     ULONG at = (client->stream_head+client->stream_bytes)%CUIS_STREAM_BYTES;
     ULONG first = CUIS_STREAM_BYTES-at, i;
     UWORD *senders = (UWORD *)(client->stream_data+CUIS_STREAM_BYTES);
-    if (first > bytes) first = bytes;
-    memcpy(client->stream_data+at,data,first);
-    if (first < bytes) memcpy(client->stream_data,data+first,bytes-first);
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (client->stream_be_words && words) {
+        for (i = 0; i < bytes; i++)
+            client->stream_data[(at+i)%CUIS_STREAM_BYTES] = data[i^1];
+    } else
+#endif
+    {
+        (void)words;
+        if (first > bytes) first = bytes;
+        memcpy(client->stream_data+at,data,first);
+        if (first < bytes) memcpy(client->stream_data,data+first,bytes-first);
+    }
     for (i = 0; i < bytes; i++) senders[(at+i)%CUIS_STREAM_BYTES] = (UWORD)sender;
     if (own_receipt) senders[at] = STREAM_RECEIPT_START | (UWORD)bytes;
     client->stream_bytes += bytes;
@@ -2436,7 +2451,7 @@ LONG cuis_endpoint_barrier(UQUAD session, UQUAD action, UQUAD token)
     CUIS_CLIENT *client, *peer;
     UQUAD flags;
     LONG result=E_OK;
-    if (session>0x7fffffffULL || token>0x7fffffffULL || action>CUIS_BARRIER_RELEASE)
+    if (session>0x7fffffffULL || token>0x7fffffffULL || action>CUIS_BARRIER_ACQUIRE_WORDS)
         return EINVAL;
     flags=cuis_input_lock();
     client=owned_client(session);
@@ -2456,6 +2471,7 @@ LONG cuis_endpoint_barrier(UQUAD session, UQUAD action, UQUAD token)
     cohort.token=++next_cohort;
     cohort.phase=BATCH_STAGING;
     cohort.sender=client->aes_id;
+    cohort.words=action == CUIS_BARRIER_ACQUIRE_WORDS;
     for (peer=clients;peer;peer=peer->next) if (peer!=client) {
         peer->cohort_id=cohort.token;
         peer->cohort_bytes=peer->cohort_unread=0;
@@ -2544,7 +2560,7 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
             if (a || b || c || d) { result=EINVAL; goto out; }
             if (work!=CUIS_BATCH_REQUEST) { result=EAGAIN; goto out; }
             client->cohort_unread=client->stream_bytes+client->cohort_bytes;
-            stream_append(client,client->cohort_data,client->cohort_bytes,cohort.owner->aes_id,FALSE);
+            stream_append(client,client->cohort_data,client->cohort_bytes,cohort.owner->aes_id,FALSE,cohort.words);
             client->cohort_delivered=TRUE;
             goto out;
         }
@@ -2553,6 +2569,7 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
          * refusal may arrive between QUERY and PUBLISH or during copyin. */
         if (work!=d) { result=EAGAIN; goto out; }
         if ((!a && (b || work==CUIS_BATCH_DRAINED)) ||
+            (cohort.words && (b & 1)) ||
             (a && (!b || b>CUIS_BATCH_BYTES || (work==CUIS_BATCH_DRAINED && b!=cohort.bytes))) ||
             (work==CUIS_BATCH_REPLY && cohort.reply_publish_bytes &&
              (a ? b:cohort.bytes)!=cohort.reply_publish_bytes)) {
@@ -2576,13 +2593,14 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         client->cohort_result_token=cohort.token;
         client->cohort_result_bytes=length;
         client->cohort_result_unread=client->stream_bytes+length;
-        stream_append(client,a ? data:cohort.data,length,sender,FALSE);
+        stream_append(client,a ? data:cohort.data,length,sender,FALSE,cohort.words);
         if (c) cohort_clear(); /* Generic barrier disposition selected by the owner. */
         else cohort.phase=CUIS_BATCH_FINISHED;
         goto out;
     }
     if (function==CUIS_BATCH_SEAL) {
-        if (!owner || cohort.phase!=BATCH_STAGING || !a || a>CUIS_BATCH_BYTES || b>CUIS_BATCH_BYTES || c || d) {
+        if (!owner || cohort.phase!=BATCH_STAGING || !a || a>CUIS_BATCH_BYTES || b>CUIS_BATCH_BYTES || c || d ||
+            (cohort.words && ((a | b) & 1))) {
             result=EINVAL;
             goto out;
         }
@@ -2606,6 +2624,7 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         }
         address = a; length = (ULONG)b;
     } else { result = EINVFN; goto out; }
+    if (cohort.words && (length & 1)) { result = EINVAL; goto out; }
     cuis_input_unlock(flags);
     if (!kproc_copy_from_user(data,address,length)) return EIMBA;
     flags = cuis_input_lock();
@@ -4133,10 +4152,13 @@ LONG cuis_stream_service(ULONG function, UQUAD handle, UQUAD buffer, UQUAD lengt
     LONG source_info;
     BOOL write, copied;
     BOOL receipt_origin = function == CUIS_STREAM_READ && block == CUIS_STREAM_READ_ORIGIN;
+    BOOL words = function == CUIS_STREAM_WRITE && (length & CUIS_STREAM_WORDS);
     UBYTE *storage;
     if (function != CUIS_STREAM_READ && function != CUIS_STREAM_WRITE) return EINVFN;
+    if (words) length &= ~(UQUAD)CUIS_STREAM_WORDS;
     if (handle > 0x7fffffffULL || length > CUIS_STREAM_MAX ||
-        (block > 1 && !receipt_origin) || (receipt_origin && !sender)) return EINVAL;
+        (block > 1 && !receipt_origin) || (receipt_origin && !sender) ||
+        (words && (length & 1))) return EINVAL;
     block = block == 1;
     if (function==CUIS_STREAM_WRITE && sender>0x80000000ULL) return EINVAL;
     flags=cuis_input_lock();
@@ -4207,7 +4229,7 @@ LONG cuis_stream_service(ULONG function, UQUAD handle, UQUAD buffer, UQUAD lengt
         if (!stream_owned(operation)) return stream_finish(&operation,flags,EACCDN);
         if (stream_ready(operation)) {
             if (write) {
-                stream_append(peer,operation->packet->data,(ULONG)length,(UWORD)operation->packet->sender_id,FALSE);
+                stream_append(peer,operation->packet->data,(ULONG)length,(UWORD)operation->packet->sender_id,FALSE,words);
                 operation->state = STREAM_COMMITTED;
                 return stream_finish(&operation,flags,(LONG)length);
             }
@@ -4332,6 +4354,7 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
     CUIS_WINDOW *window;
     UBYTE data[32], *storage = NULL;
     BOOL need_storage;
+    BOOL words = function == CUIS_NOTICE_PUBLISH && (e & CUIS_STREAM_WORDS);
     LONG result;
     UQUAD flags;
 
@@ -4341,8 +4364,10 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
     if (!client || client->handle != session) { cuis_input_unlock(flags); return EACCDN; }
     if (function == CUIS_NOTICE_PEEK && !(b || c || d || e))
         return peek_notice(client,a,flags);
+    if (words) e &= ~(UQUAD)CUIS_STREAM_WORDS;
     if (function != CUIS_NOTICE_PUBLISH || a > 0x7fffffffULL ||
-        (b != CUIS_NOTICE_REDRAW && b != CUIS_NOTICE_ACTIVATE) || !c || !e || e > sizeof(data)) {
+        (b != CUIS_NOTICE_REDRAW && b != CUIS_NOTICE_ACTIVATE) || !c || !e || e > sizeof(data) ||
+        (words && (e & 1))) {
         cuis_input_unlock(flags);
         return EINVAL;
     }
@@ -4369,7 +4394,7 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
         if (!storage) { result = EACCDN; goto publish_done; }
         client->stream_data = storage; storage = NULL;
     }
-    stream_append(client,data,(ULONG)e,client->aes_id,FALSE);
+    stream_append(client,data,(ULONG)e,client->aes_id,FALSE,words);
     window->notices &= ~(ULONG)b;
     if (b == CUIS_NOTICE_REDRAW) window->redraw = FALSE;
     result = E_OK;
