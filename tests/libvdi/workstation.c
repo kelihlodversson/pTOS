@@ -163,10 +163,20 @@ static int adjacent_bars(short parent)
     VDI_CHECK(vdi_call(&pb) == E_OK);
     c[0] = 25; in[0] = 1;
     VDI_CHECK(vdi_call(&pb) == E_OK);
-    c[0] = 104;
+    c[0] = 32; in[0] = 4; /* Reverse-transparent hollow bars leave the interior alone. */
     VDI_CHECK(vdi_call(&pb) == E_OK);
     c[0] = 11; c[1] = 2; c[3] = 0;
     points[0] = 2; points[1] = 2; points[2] = 5; points[3] = 5;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    for (y = 2; y <= 5; y++) for (x = 2; x <= 5; x++) {
+        const unsigned char *p = pixels+y*STRIDE+x*4;
+        VDI_CHECK(p[0] == 255 && p[1] == 255 && p[2] == 255);
+    }
+    c[0] = 32; c[1] = 0; c[3] = 1; in[0] = 1;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 104;
+    VDI_CHECK(vdi_call(&pb) == E_OK);
+    c[0] = 11; c[1] = 2; c[3] = 0;
     VDI_CHECK(vdi_call(&pb) == E_OK);
     for (y = 2; y <= 5; y++) for (x = 2; x <= 5; x++) {
         unsigned char expected = x == 2 || x == 5 || y == 2 || y == 5 ? 0 : 255;

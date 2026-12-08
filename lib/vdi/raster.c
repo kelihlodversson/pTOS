@@ -415,8 +415,10 @@ static void fill_perimeter(struct screen *w, const short *p, int count)
 
 void vdi_raster_bar(struct screen *w, const short *p, const uint16_t *pattern, uint16_t mask)
 {
-    /* A GEM bar fills both endpoint rows even with its perimeter disabled. */
-    vdi_raster_rect(w, p, w->fill_pen, pattern, mask);
+    /* A GEM bar fills both endpoint rows even with its perimeter disabled.
+     * A hollow interior is erased only in replace mode. */
+    if (w->fill_style || w->mode == 1)
+        vdi_raster_rect(w, p, w->fill_pen, pattern, mask);
     if (w->fill_perimeter) {
         const short corners[] = {p[0], p[1], p[2], p[1], p[2], p[3], p[0], p[3]};
         fill_perimeter(w, corners, 4);
