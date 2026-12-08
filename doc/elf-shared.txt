@@ -261,9 +261,19 @@ The initial kernel policy limits the executable to [0x00400000,0x00800000)
 biased into this window. The interpreter is aligned in
 [0x0f000000,0x0ffc0000), above Mmap and below the callback/AES/VDI
 client windows and ancestors page, avoiding the
-supervisor framebuffer window. Each ELF file has an 8 MiB input limit, with
-allocation failure returning ENSMEM. Temporary file buffers are freed before
-launch. Interpreter bytes count with the main image for Psetlimit core limits.
+supervisor framebuffer window. Each ELF file is admitted with bounded reads
+(ELF header, program headers, the interpreter path) from a retained backing
+of the open file; there is no whole-file kernel buffer and no input size
+limit. The executable's and the interpreter's PT_LOAD segments become
+file-backed private mappings of the pending address space (#1102): whole
+file pages map the retained backing at the segment's page-aligned offset and
+share physical pages with every other user of the same file identity until
+a private write faults, a partial final file page is a private page holding
+those bytes with zeros past them, and BSS pages stay anonymous and zero-fill
+on demand. Gaps between segments stay unmapped. Segment permissions come
+from the PT_LOAD flags with W^X enforced at admission; a writable and
+executable segment is EPLFMT. Interpreter bytes count with the main image
+for Psetlimit core limits.
 The inherited stack limit must accommodate the populated initial stack.
 The kernel leaves RELRO writable until the interpreter has bound relocations.
 
@@ -286,8 +296,14 @@ implemented. The interpreter uses file mappings for eligible DSO pages and
 lazy anonymous pages for BSS and incompatible shared boundary pages.
 For standard PT_INTERP processes, Mprot also permits changes to the main
 image/interpreter segment pages recorded in kernel-owned layouts, enabling
-RELRO sealing. Stack, basepage and image holes remain ineligible; W^X applies. ELF32
+RELRO sealing. Stack, basepage and image holes remain ineligible; W^X applies. The
+kernel-loaded image pages are mapping regions like any other private mapping,
+so protection changes follow the ordinary region path (lazy reservations for
+untouched pages, boundary split/coalesce otherwise), and Munmap refuses image
+ranges. ELF32
 admission is in lib/ldso/image_plan.c; userspace population is in image.c.
+The kernel maps executable and interpreter images from retained file backings
+in bdos/elfinterp.c and bdos/kproc.c.
 
 The mapping window is [0x01000000, 0x0f000000), outside USER_IMAGE_*, the
 ancestors page, heap/stack and guards. Anonymous reservations are atomic and
@@ -526,7 +542,12 @@ writes use COW; final permissions seal R/RW/RX and RELRO before constructors.
 On 68030, LD.SO reads each shared-library code page before execution to avoid
 Hatari replaying the stack push of a BSR when its instruction crosses into a
 cold page. The reads preserve clean file-backed sharing.
-Main executable/interpreter startup pages remain private for now.
+The kernel maps the main executable and interpreter with the same file-backed
+private mappings (#1102): clean file pages share physical backing across
+processes by file identity and offset, relocation and data writes take private
+copies, and BSS stays anonymous demand-zero. Statically linked ELF executables
+(bdos/elfld.c) and built-in embedded images keep their eager private-copy
+load, since the relocation pass writes the image in place.
 
 
 Native FAT backing lifetime
@@ -618,6 +639,11 @@ Implementation and validation milestones
    nothing behind.  m68k -fPIC was verified: the MiNT compilers cannot make it,
    GNU/Linux's can (see "m68k").  PIE is not a prerequisite.  FDPIC, non-MMU,
    TLS and advanced features stay separate.
+8. Kernel ELF executable/interpreter loading uses demand-paged file-backed
+   private mappings (#1102): dynamic ET_EXEC and PIE executables and their
+   PT_INTERP ld.so are mapped from retained file backings with bounded reads,
+   sharing clean pages across processes instead of whole-file kernel copies.
+   Statically linked ELF and embedded images keep their existing loading.
 
 Run the first milestone's tests with:
 

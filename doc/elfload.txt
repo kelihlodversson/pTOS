@@ -41,6 +41,11 @@ interpreter, and the userspace LD.SO loads and links shared libraries.  This
 experimental option is off by default and initially available only on x32
 with isolated MMU-backed address spaces; see doc/elf-shared.txt (#660) for
 its supported ELF features, build instructions and runtime installation.
+Under that option the kernel maps dynamically linked executables and their
+interpreter into the pending address space as demand-paged file-backed
+private mappings (#1102) instead of reading the image into private pages.
+The static loader keeps its eager whole-image load: its relocation pass
+writes the image in place, which a shared file mapping cannot offer.
 ET_DYN/static PIE support in the static loader does not itself enable shared
 libraries.
 
