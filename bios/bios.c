@@ -517,14 +517,14 @@ static void bios_init(void)
         }
     }
 #if CONF_WITH_CDIS_SURFACES
-    vbl_list[2] = cdis_console_frame;
+    vbl_list[1] = cdis_console_frame;
 #if CONF_WITH_CUIS && !ARCH_X86_64 && !(defined(MACHINE_VIRT_ARM) && CONF_WITH_VIRTIO_GPU)
     vbl_list[0] = cuis_compose_tick;
 #endif
 #endif
 #if CONF_WITH_VIRTIO_GPU
-    /* The GPU update only submits when its preceding request completed. */
-    vbl_list[1] = virtio_gpu_update;
+    /* Copy console rows before submitting the transfer that reads them. */
+    vbl_list[2] = virtio_gpu_update;
 #endif
 
     /*

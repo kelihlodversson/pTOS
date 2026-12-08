@@ -694,9 +694,11 @@ static void finish_frame(void)
         cdis_copy_rows((UBYTE *)frame.base + offset, frame.target + offset, frame.mode.pitch,
                        (area->right - area->left) * unit, area->bottom - area->top);
         if (pointer_paused) cdis_cursor_pause(FALSE);
+#if CONF_WITH_VIRTIO_GPU
+        virtio_gpu_damage(area->left, area->top, area->right, area->bottom);
+#endif
     }
 #if CONF_WITH_VIRTIO_GPU
-    virtio_gpu_damage(area->left, area->top, area->right, area->bottom);
     virtio_gpu_frame_ready();
 #endif
 
@@ -769,20 +771,20 @@ void cuis_compose_tick(void)
 
     strip = frame.area;
     strip.top = frame.row;
-    /* If virtio could not allocate its work buffer, paint the damage in a
-     * single pass so the VBL can still submit a complete scene. */
-    if (strip.bottom - strip.top > CUIS_COMPOSE_ROWS) {
-#if CONF_WITH_VIRTIO_GPU
-        if (frame.target != frame.base || !virtio_gpu_present())
-#endif
-            strip.bottom = strip.top + CUIS_COMPOSE_ROWS;
-    }
+    if (strip.bottom - strip.top > CUIS_COMPOSE_ROWS)
+        strip.bottom = strip.top + CUIS_COMPOSE_ROWS;
     pointer_paused = frame.target == frame.base && pause_pointer_in_area(&strip);
     if (frame.backdrop)
         cdis_console_copy_area(frame.target, strip.left, strip.top,
                                strip.right - strip.left, strip.bottom - strip.top);
     cdis_compose_rows(&mode, frame.target, frame.layers, frame.count, &strip);
     if (pointer_paused) cdis_cursor_pause(FALSE);
+#if CONF_WITH_VIRTIO_GPU
+    /* Direct rendering, including a failed work-buffer allocation, can
+     * upload this strip immediately. Keep rendering bounded in either mode. */
+    if (frame.target == frame.base)
+        virtio_gpu_damage(strip.left, strip.top, strip.right, strip.bottom);
+#endif
     frame.row = strip.bottom;
     if (!frame_active()) finish_frame();
     goto done;

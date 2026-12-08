@@ -146,7 +146,8 @@ The virtio-gpu compositor paints the strips into one private work buffer
 and copies the completed damage to scanout. Cursor movement can update
 scanout while a display transaction suspends the current scene. Composition
 and cursor writes wait for in-flight transfers from scanout. When the work
-buffer is unavailable, the compositor paints the virtio damage in one pass.
+buffer is unavailable, virtio presents completed strips as they arrive.
+The compositor keeps the same row budget in both modes.
 A fullscreen console lease
 holds the existing input and process-lifetime rights and hides the GUI.
 CDIS exposes the retained windows after both normal and fault exit. Legacy
@@ -157,7 +158,8 @@ of VDI. The early console writes to the framebuffer. Before AUTO programs
 run, CDIS copies packed scanout into a kernel-owned console surface and
 redirects glyphs, scrolling, erase and cursor updates there. Console writes
 publish a dirty flag after the stores. A VBL copies at most 32 rows per
-tick while the terminal is visible. Modes without packed scanout or enough
+tick while the terminal is visible. The console copy runs before virtio
+submits its transfer. Modes without packed scanout or enough
 memory for the backing retain the boot console. A composited desktop
 requires successful handoff. Panic output can switch directly to the
 framebuffer without allocating memory or taking a compositor lock.
