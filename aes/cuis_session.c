@@ -2593,7 +2593,8 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         client->cohort_result_token=cohort.token;
         client->cohort_result_bytes=length;
         client->cohort_result_unread=client->stream_bytes+length;
-        stream_append(client,a ? data:cohort.data,length,sender,FALSE,cohort.words);
+        /* An unmodified participant refusal is an opaque byte payload. */
+        stream_append(client,a ? data:cohort.data,length,sender,FALSE,cohort.words && a);
         if (c) cohort_clear(); /* Generic barrier disposition selected by the owner. */
         else cohort.phase=CUIS_BATCH_FINISHED;
         goto out;
@@ -2612,7 +2613,8 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         goto out;
     }
     if (function == CUIS_BATCH_STAGE) {
-        if (!owner || cohort.phase != BATCH_STAGING || a > 0x7fffffffULL || !c || c > CUIS_BATCH_BYTES || d > 1) {
+        if (!owner || cohort.phase != BATCH_STAGING || a > 0x7fffffffULL || !c || c > CUIS_BATCH_BYTES || d > 1 ||
+            (cohort.words && (c & 1))) {
             result = EINVAL; goto out;
         }
         address = b; length = (ULONG)c;
@@ -2624,7 +2626,6 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         }
         address = a; length = (ULONG)b;
     } else { result = EINVFN; goto out; }
-    if (cohort.words && (length & 1)) { result = EINVAL; goto out; }
     cuis_input_unlock(flags);
     if (!kproc_copy_from_user(data,address,length)) return EIMBA;
     flags = cuis_input_lock();

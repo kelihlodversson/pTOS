@@ -87,7 +87,7 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_POINTER_SHOW_RESET 3UL
 #define CUIS_BARRIER_ACQUIRE 0UL
 #define CUIS_BARRIER_RELEASE 1UL
-#define CUIS_BARRIER_ACQUIRE_WORDS 2UL /* Batch stream payloads are native-order words. */
+#define CUIS_BARRIER_ACQUIRE_WORDS 2UL /* Coordinator payloads are native-order words. */
 /* STREAM_BATCH packs the operation into the upper 32 bits. The low 32 bits
  * are zero for QUERY and the barrier token for other operations. */
 #define CUIS_BATCH_STAGE 0UL
