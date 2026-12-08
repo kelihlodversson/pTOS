@@ -130,17 +130,21 @@ pitch come from the BIOS. XRGB8888 scanout uses B,G,R,X byte order. RGB565
 uses the native packed word representation.
 
 The timer's return to userspace and the kernel's idle path drive x32 scanout.
-ARM and classic m68k run the same compositor from the native VBL.
+ARM and classic m68k normally run the same compositor from the native VBL.
+virt-arm composes on the 200 Hz timer and submits to virtio-gpu on the VBL.
 The compositor visits at most 128 address spaces, regions or page-table
 entries per 200 Hz tick. It resumes the scan across ticks, skips missing
 page-table subtrees, and looks up shared backings only for dirty leaves.
 CDIS_SURFACE_INFO still collects the queried backing synchronously.
-A changed binding, geometry or stack invalidates the scene. Dirty images
-invalidate their window bounds. Each tick paints at most 32 rows, protecting
-the software cursor during the copy. A new scene invalidation queues the
-next pass while the current one reaches its last row. Pixel writes during
-an unfinished pass are sampled again afterwards. Display transactions
-suspend window composition. A fullscreen console lease
+A changed binding, size or stack invalidates the scene. A move that retains
+the window backing invalidates the old and new bounds, including decoration
+outsets. Dirty images invalidate their window bounds. Each tick paints at
+most 32 rows, protecting the software cursor during the copy. A full scene
+invalidation queues the next pass while the current one reaches its last
+row. Pixel writes during an unfinished pass are sampled again afterwards.
+virtio-gpu waits for the remaining strips before uploading the scene and
+the compositor waits for an in-flight upload to release the guest framebuffer.
+Display transactions suspend window composition. A fullscreen console lease
 holds the existing input and process-lifetime rights and hides the GUI.
 CDIS exposes the retained windows after both normal and fault exit. Legacy
 windows without backing and the unbacked menu band request repaint.

@@ -312,6 +312,19 @@ static UQUAD notice_sequence(const CUIS_WINDOW *window, ULONG kind)
 {
     return kind == CUIS_NOTICE_REDRAW ? window->redraw_sequence : window->activation_sequence;
 }
+
+static void request_window_redraw(CUIS_WINDOW *window)
+{
+    window->redraw = TRUE;
+    if (window->managed_activation) raise_notice(window,CUIS_NOTICE_REDRAW);
+}
+
+static BOOL window_intersects(const CUIS_WINDOW *window, LONG x, LONG y, LONG width, LONG height)
+{
+    return window->x < (QUAD)x + width && (QUAD)window->x + window->width + window->outset_right > x &&
+           window->y < (QUAD)y + height && (QUAD)window->y + window->height + window->outset_bottom > y;
+}
+
 static void damage_windows(void);
 static void cancel_controls(CUIS_WINDOW *window);
 static void surface_remove(CUIS_CLIENT *client)
@@ -486,6 +499,7 @@ static LONG visible_regions(CUIS_WINDOW *window, CUIS_RECT **rects, ULONG *total
 
 #if CONF_WITH_CDIS_SURFACES
 static BOOL scene_changed = TRUE;
+static BOOL scanout_partial;
 static CDIS_RECT pending_damage;
 static CDIS_LAYER layers[CUIS_WINDOW_LIMIT + 1];
 
@@ -527,6 +541,29 @@ static void damage_overlay(CUIS_WINDOW *window)
     damage_layer(&layer,&mode,surface_owner ? surface_owner->surface_height : 0);
 }
 
+/* A retained move affects only the old and new footprints. Keep redraw
+ * notices for windows whose visible regions may have changed. */
+static void damage_window_move(const CUIS_WINDOW *window, LONG old_x, LONG old_y)
+{
+    SCREEN_MODE_DESC mode;
+    LONG menu = surface_owner ? surface_owner->surface_height : 0;
+    CDIS_LAYER layer = {window->image, window->x, window->y,
+                        window->width + window->outset_right, window->height + window->outset_bottom};
+    CUIS_WINDOW *other;
+
+    screen_get_current_mode_desc(&mode);
+    damage_layer(&layer,&mode,menu);
+    layer.x = old_x;
+    layer.y = old_y;
+    damage_layer(&layer,&mode,menu);
+    if (background_front && (!background_front->background || !background_front->background->image))
+        background_front->background_dirty = TRUE;
+    for (other = window_front; other; other = other->znext)
+        if (window_intersects(other,old_x,old_y,layer.width,layer.height) ||
+            window_intersects(other,window->x,window->y,layer.width,layer.height))
+            request_window_redraw(other);
+}
+
 static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, LONG height)
 {
     static ULONG presented_revision;
@@ -543,8 +580,8 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
     menu_damage = FALSE;
 }
 
-/* Called at the x32 user IRQ return and idle boundaries, or on native
- * ARM/m68k VBL. References come from the current, locked CUIS scene. */
+/* Called at a native timer, VBL, or x32 user return/idle boundary.
+ * References come from the current, locked CUIS scene. */
 void cuis_compose_tick(void)
 {
     static ULONG last_tick, last_sample;
@@ -557,22 +594,24 @@ void cuis_compose_tick(void)
     ULONG count = 0, tick;
     BOOL sample;
     UQUAD flags = cuis_input_lock();
-    if (!cdis_console_ready() || console_owner || console_process.file.owned) goto done;
+    if (!cdis_console_ready() || console_owner || console_process.file.owned) goto inactive;
     root = background_front ? background_front->background : NULL;
     if (!mapped_display()) {
         if (standalone) {
             standalone = FALSE;
             cdis_console_visible(TRUE);
         }
-        goto done;
+        goto inactive;
     }
+#if CONF_WITH_VIRTIO_GPU
+    if (!virtio_gpu_can_compose()) goto done;
+#endif
     tick = cuis_input_ticks();
     if (tick == last_tick) goto done;
     last_tick = tick;
     kaspace_sample_shared(128);
     screen_get_current_mode_desc(&mode);
-    if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR)
-        goto done;
+    if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR) goto inactive;
     /* A masked desktop can expose the console where a window used to be. */
     need_backdrop = !root || !root->image || !cdis_image_is_opaque(root->image);
     if (need_backdrop != standalone) {
@@ -626,8 +665,18 @@ void cuis_compose_tick(void)
         cuis_scanout_pointer(FALSE);
     }
     pending_damage.top = strip.bottom;
+    scanout_partial = pending_damage.top < pending_damage.bottom || scene_changed;
+    goto done;
+inactive:
+    pending_damage = (CDIS_RECT){0};
+    scanout_partial = FALSE;
 done:
     cuis_input_unlock(flags);
+}
+
+BOOL cuis_scanout_ready(void)
+{
+    return !scanout_partial || !cdis_console_ready() || console_owner || console_process.file.owned;
 }
 
 static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd, UQUAD x, UQUAD y)
@@ -716,8 +765,7 @@ static void repaint_windows(BOOL exposed_console)
 #if CONF_WITH_CDIS_SURFACES
         if (retained && window->image) continue;
 #endif
-        window->redraw = TRUE;
-        if (window->managed_activation) raise_notice(window,CUIS_NOTICE_REDRAW);
+        request_window_redraw(window);
     }
     cuis_input_unlock(flags);
 }
@@ -1961,13 +2009,9 @@ LONG cuis_display_redraw(UQUAD handle, UQUAD x, UQUAD y, UQUAD width, UQUAD heig
     if (width && height && surface_owner == client && (LONG)y < surface_height &&
         (QUAD)(LONG)y + (LONG)height > 0 && (LONG)x < display_clip.width && (QUAD)(LONG)x + (LONG)width > 0)
         client->surface_events |= CUIS_SURFACE_DIRTY;
-    if (width && height) for (window = window_front; window; window = window->znext) {
-        if ((QUAD)window->x < (QUAD)(LONG)x + (LONG)width && (QUAD)window->x + window->width + window->outset_right > (LONG)x &&
-            (QUAD)window->y < (QUAD)(LONG)y + (LONG)height && (QUAD)window->y + window->height + window->outset_bottom > (LONG)y) {
-            window->redraw = TRUE;
-            if (window->managed_activation) raise_notice(window,CUIS_NOTICE_REDRAW);
-        }
-    }
+    if (width && height) for (window = window_front; window; window = window->znext)
+        if (window_intersects(window,(LONG)x,(LONG)y,(LONG)width,(LONG)height))
+            request_window_redraw(window);
     cuis_input_unlock(flags); return E_OK;
 }
 
@@ -3013,6 +3057,11 @@ create_done:
         destroy_window(client,link);
         break;
     case CUIS_WINDOW_CONFIGURE:
+    {
+#if CONF_WITH_CDIS_SURFACES
+        LONG old_x, old_y;
+#endif
+        BOOL retained_move = FALSE;
         if (!valid_geometry(b, c, d, e) ||
             d + window->outset_right > 0x7fffffffULL || e + window->outset_bottom > 0x7fffffffULL ||
             (QUAD)b + (QUAD)d + window->outset_right > 0x7fffffffLL ||
@@ -3020,13 +3069,22 @@ create_done:
         if (window->x == (LONG)b && window->y == (LONG)c &&
             window->width == (LONG)d && window->height == (LONG)e) break;
         flags = cuis_input_lock();
+#if CONF_WITH_CDIS_SURFACES
+        old_x = window->x;
+        old_y = window->y;
+        retained_move = window->visible && window->image && window->width == (LONG)d && window->height == (LONG)e;
+#endif
         cancel_controls(window);
         window->x = (LONG)b; window->y = (LONG)c;
         window->width = (LONG)d; window->height = (LONG)e;
         route_pointer(0);
+#if CONF_WITH_CDIS_SURFACES
+        if (retained_move) damage_window_move(window,old_x,old_y);
+#endif
         cuis_input_unlock(flags);
-        if (window->visible) damage_windows();
+        if (window->visible && !retained_move) damage_windows();
         break;
+    }
 #ifdef CUIS_HOST_FIXTURE
     case CUIS_WINDOW_CORNER:
         /* Generic bottom-right control rectangle, independent of content

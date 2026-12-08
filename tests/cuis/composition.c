@@ -101,6 +101,7 @@ static int composition_checks(void)
     rear = cuis_window_service(CUIS_WINDOW_CREATE, -1LL, 0, 5, 4, 0);
     front = cuis_window_service(CUIS_WINDOW_CREATE, 2, 1, 4, 3, 0);
     CHECK(rear >= 0 && front >= 0);
+    CHECK(cuis_window_service(CUIS_WINDOW_OUTSET, front, 1, 1, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 0, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 9, 0, 0, 0) == EIHNDL);
@@ -123,28 +124,39 @@ static int composition_checks(void)
     test_images[1].revision++;
     input_ticks += 4; cuis_compose_tick();
     CHECK(span_count > spans && test_scanout[11] == 418 && test_scanout[12] == 300);
+    /* A retained move repaints both footprints, with no background redraw
+     * request or scanout writes outside the affected area. */
+    background_front->background_dirty = FALSE;
+    test_scanout[0] = 0xabababab;
+    CHECK(test_scanout[42] == 348 && test_scanout[44] == 350);
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 1, 4, 3) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[12] == 419 && test_scanout[14] == 300);
-    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 4, 0, 0) == EINVAL);
+    CHECK(test_scanout[42] == 166 && test_scanout[44] == 348);
+    CHECK(test_scanout[0] == 0xabababab && !background_front->background_dirty);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 5, 0, 0) == EINVAL);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 1, 0, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[14] == 120 && test_scanout[15] == 300);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 0, 0, 0) == E_OK);
 
-    /* Changes on consecutive ticks must still allow the scan to reach the
-     * bottom strip, then repaint the earlier rows of the final scene. */
+    /* A move into rows already rendered during a full pass must repaint
+     * those rows before the framebuffer can be transferred. */
     display_height = 72;
     test_scanout[71 * 10] = 0;
+    test_images[0].revision++;
+    input_ticks++; cuis_compose_tick();
+    CHECK(!cuis_scanout_ready());
     for (i = 0; i < 3; i++) {
         CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 2 + i, 1, 4, 3) == E_OK);
         input_ticks++; cuis_compose_tick();
+        CHECK(!cuis_scanout_ready());
     }
-    CHECK(test_scanout[71 * 10] == 100 + 71 * 16);
     for (i = 0; i < 3; i++) {
         input_ticks++; cuis_compose_tick();
     }
-    CHECK(test_scanout[12] == 419 && test_scanout[14] == 300);
+    CHECK(cuis_scanout_ready() && test_scanout[12] == 419 && test_scanout[14] == 300);
+    CHECK(test_scanout[71 * 10] == 100 + 71 * 16);
     display_height = 5;
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, front, 0, 0, 0, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();

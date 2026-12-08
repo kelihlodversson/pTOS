@@ -11,6 +11,9 @@
 #include "screen_mode.h"
 #include "tosvars.h"
 #include "virtio.h"
+#if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
+#include "../aes/cuis_input.h"
+#endif
 
 #define VIRTIO_ID_GPU                 16
 #define VIRTIO_GPU_CMD_GET_DISPLAY_INFO 0x0100UL
@@ -142,6 +145,23 @@ void virtio_gpu_get_current_mode_desc(SCREEN_MODE_DESC *desc)
     desc->pixel_format = SCREEN_PIXEL_XRGB8888; desc->shifter = SCREEN_SHIFTER_NONE;
 }
 
+static BOOL gpu_command_complete(void)
+{
+    if (gpu_in_flight) {
+        virtio_poll(&gpu_dev);
+        if (!gpu_dev.done) return FALSE;
+        gpu_in_flight = FALSE;
+    }
+    return TRUE;
+}
+
+/* A transfer still reads the guest framebuffer. A flush only touches
+ * the completed host resource, so composition can resume during it. */
+BOOL virtio_gpu_can_compose(void)
+{
+    return !gpu_flush_pending || gpu_command_complete();
+}
+
 void virtio_gpu_update(void)
 {
 #ifdef ENABLE_KDEBUG
@@ -152,16 +172,15 @@ void virtio_gpu_update(void)
     if ((++vbl_count % 900UL) == 0UL)
         KDEBUG(("virtio_gpu: vbl %lu alive, v_bas_ad=%p\n", vbl_count, v_bas_ad));
 #endif
-    if (gpu_in_flight) {
-        virtio_poll(&gpu_dev);
-        if (!gpu_dev.done) return;
-        gpu_in_flight = FALSE;
-    }
+    if (!gpu_command_complete()) return;
     if (gpu_flush_pending) {
         gpu_header(&gpu_command.flush.hdr, VIRTIO_GPU_CMD_RESOURCE_FLUSH); gpu_rect(&gpu_command.flush.rect);
         gpu_command.flush.resource_id = cpu2le32(1); gpu_command.flush.padding = 0;
         gpu_submit(sizeof(gpu_command.flush)); gpu_flush_pending = FALSE; return;
     }
+#if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
+    if (!cuis_scanout_ready()) return;
+#endif
     virtio_flush_buffer(v_bas_ad, gpu_size);
     gpu_header(&gpu_command.transfer.hdr, VIRTIO_GPU_CMD_TRANSFER_2D); gpu_rect(&gpu_command.transfer.rect);
     gpu_command.transfer.offset = 0; gpu_command.transfer.resource_id = cpu2le32(1); gpu_command.transfer.padding = 0;

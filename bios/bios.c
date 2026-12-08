@@ -518,7 +518,7 @@ static void bios_init(void)
     }
 #if CONF_WITH_CDIS_SURFACES
     vbl_list[2] = cdis_console_frame;
-#if CONF_WITH_CUIS && !ARCH_X86_64
+#if CONF_WITH_CUIS && !ARCH_X86_64 && !(defined(MACHINE_VIRT_ARM) && CONF_WITH_VIRTIO_GPU)
     vbl_list[0] = cuis_compose_tick;
 #endif
 #endif
