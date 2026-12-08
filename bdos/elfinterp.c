@@ -155,6 +155,8 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
                                &interp_plan, interp_source.backing,
                                filename, vectors);
 done:
+    if (rc < 0)
+        kcprintf("elf_interp_load: rc=%ld\n", (long)rc);
     if (opened) {
         LONG closed = pgm_file_close(handle, NULL);
         if (!rc && closed < 0)
