@@ -77,15 +77,16 @@ BOOL aes_end_legacy_redraw(AESGLOBAL *global)
 static BOOL begin_legacy_redraw(AESGLOBAL *global)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_WINDOW_STATE *windows = &app->windows;
     /* Classic apps may bracket incremental drawing with a hidden mouse
      * and a visible-region query, without an explicit wind_update().
      * Wait for the grant before returning a region for them to draw. */
     if (global->ap_4resv != CLASSIC_CONTEXT_TAG ||
-        !app->graphics.surface_handle || !app->graphics.mouse_depth ||
-        app->windows.update_depth || app->windows.frame_overlays ||
-        app->windows.redraw_scopes) return TRUE;
+        !app->graphics.surface_handle || !app->graphics.mouse_depth) return TRUE;
+    if (windows->redraw_owner_tid == aes_redraw_tid() &&
+        (windows->update_depth || windows->frame_overlays || windows->redraw_scopes)) return TRUE;
     if (!mt_wind_update(BEG_UPDATE,global)) return FALSE;
-    app->windows.legacy_redraw = TRUE;
+    windows->legacy_redraw = TRUE;
     return TRUE;
 }
 

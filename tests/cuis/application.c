@@ -93,6 +93,7 @@ static LONG native_windows[64], next_native = 2147483000L;
 static ULONG window_error_fn;
 static LONG window_error;
 static ULONG window_calls, display_nesting;
+static ULONG current_tid = 1;
 static LONG display_error, region_error, mouse_error;
 static ULONG display_block_requests;
 static BOOL release_display_on_block;
@@ -253,6 +254,7 @@ static LONG complete_poll(CUIS_POLL_RESULT *record)
 }
 UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 {
+    if (fn == GEMDOS_PINFO && a == PINFO_CURRENT_TID) return current_tid;
     if (a == MODEL_WAIT_FD && fn == 0x104) {
         if (c == CUIS_FD_COMMIT) {
             const CUIS_POLL_COMMIT *commit = (const CUIS_POLL_COMMIT *)(uintptr_t)b;
@@ -1563,7 +1565,22 @@ static int display_api_checks(void)
     CHECK(wind_update(END_UPDATE) == 1 && !display_nesting && !app->windows.redraw_scopes);
     app->graphics.mouse_depth = 1;
     CHECK(wind_get(id,WF_FIRSTXYWH,&x,&y,&w,&h) && display_nesting == 1);
+    current_tid = 2;
+    display_error = EACCDN;
+    blocks = display_block_requests;
+    x = y = w = h = 99;
+    CHECK(!wind_get(id,WF_FIRSTXYWH,&x,&y,&w,&h) && x == 99 && y == 99 && w == 99 && h == 99);
+    CHECK(display_block_requests == blocks+1 && display_nesting == 1 &&
+          app->windows.redraw_owner_tid == 1 && app->windows.redraw_scopes == 1);
+    /* Retiring the owner releases the kernel grant while its AES scopes remain. */
+    display_nesting = 0;
+    display_error = 0;
+    CHECK(wind_get(id,WF_FIRSTXYWH,&x,&y,&w,&h) && x == 1 && w == 9);
+    CHECK(display_block_requests == blocks+2 && display_nesting == 1 &&
+          app->windows.redraw_owner_tid == current_tid && app->windows.update_depth == 1 &&
+          app->windows.legacy_redraw && app->windows.redraw_scopes == 1 && app->windows.redraw_tokens[0]);
     CHECK(aes_end_legacy_redraw(&aes_global) && !display_nesting && !app->windows.legacy_redraw);
+    current_tid = 1;
     app->graphics.mouse_depth = 0;
     aes_global.ap_4resv = 0;
     CHECK(wind_delete(id) == 1 && wind_delete(other) == 1 && !display_nesting);
