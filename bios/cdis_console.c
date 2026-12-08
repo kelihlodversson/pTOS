@@ -2,9 +2,11 @@
 #include "emutos.h"
 #include "cdis_console.h"
 #include "cdis_copy.h"
-#if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
-#include "cdis_cursor.h"
+#if CONF_WITH_CUIS
 #include "../aes/cuis_input.h"
+#if CONF_WITH_VIRTIO_GPU
+#include "cdis_cursor.h"
+#endif
 #endif
 #include <aspace_types.h>
 #include "console_state.h"
@@ -12,7 +14,6 @@
 #include "screen.h"
 #include "string.h"
 #if CONF_WITH_MULTITHREADING
-#include "ksched.h"
 #include "../bdos/native_sched_backend.h"
 #endif
 #if ARCH_X86_64
@@ -34,13 +35,15 @@ static struct {
     BOOL started, visible, copying, emergency;
     volatile BOOL dirty;
 } terminal;
+static volatile BOOL scanout_running;
+
+BOOL cdis_scanout_running(void) { return scanout_running; }
 
 void cdis_slice_start(CDIS_SLICE *slice, BOOL scheduled)
 {
     slice->scheduled = scheduled;
     slice->tick = (ULONG)hz_200;
-    /* Boot and unmanaged execution can only service scanout from IRQs.
-     * Bound that fallback by bytes, independently of the mode's pitch. */
+    /* Bound IRQ work by bytes, independently of the mode's pitch. */
     slice->bytes_left = 64UL * 1024;
 }
 
@@ -225,13 +228,18 @@ done:
 
 void cdis_console_frame(void)
 {
-#if CONF_WITH_MULTITHREADING
-    if (ksched_dispatching()) return;
-#endif
+    if (cdis_scanout_running()) return;
     console_copyout(FALSE);
 }
 
-void cdis_console_run(void)
+void cdis_scanout_run(void)
 {
+    /* The scheduler enters masked. A checkpoint may service an IRQ, but
+     * that IRQ must leave both display continuations to this invocation. */
+    scanout_running = TRUE;
+#if CONF_WITH_CUIS
+    cuis_compose_run();
+#endif
     console_copyout(TRUE);
+    scanout_running = FALSE;
 }

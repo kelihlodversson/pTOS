@@ -117,8 +117,22 @@ void arm_irq_capture_report(void);
     ldr r1,[sp,#76]
     str r1,[sp,#20]
     FPU_PUSH_ALL r0
-    mov r0,sp
+.endm
+
+/* A supervisor IRQ can arrive at any word-aligned SP. Preserve the exact
+ * hardware frame pointer while keeping SP 8-byte aligned for every C call. */
+.macro ARM_IRQ_ENTER_C
+    push {r4}
+    add r4,sp,#4
+    bic sp,sp,#7
+#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+    mov r0,r4
     bl C_SYM(arm_capture_user_irq)
+#endif
+.endm
+.macro ARM_IRQ_LEAVE_C
+    sub sp,r4,#4
+    pop {r4}
 .endm
 .macro ARM_IRQ_POP_CAPTURE
 #if CONF_WITH_IRQ_RESTART && CPU_ARMV7

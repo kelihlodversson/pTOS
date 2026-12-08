@@ -8,6 +8,9 @@ static CDIS_IMAGE test_images[3];
 static ULONG test_scanout[10 * 72], test_composition[10 * 72];
 static unsigned long span_count;
 static ULONG slice_checkpoints = UINT32_MAX;
+static BOOL scanout_running;
+
+BOOL cdis_scanout_running(void) { return scanout_running; }
 
 void cdis_slice_start(CDIS_SLICE *slice, BOOL scheduled)
 {
@@ -145,7 +148,13 @@ static int composition_checks(void)
     CHECK(spans == span_count);
     test_images[1].color = 400;
     test_images[1].revision++;
+    /* A timer IRQ during a scheduled slice must leave the frame alone.
+     * The same IRQ path services damage between scheduler turns. */
+    scanout_running = TRUE;
     input_ticks += 4; cuis_compose_tick();
+    CHECK(spans == span_count && test_scanout[11] == 218);
+    scanout_running = FALSE;
+    cuis_compose_tick();
     CHECK(span_count > spans && test_scanout[11] == 418 && test_scanout[12] == 300);
     /* A retained move repaints both footprints, with no background redraw
      * request or scanout writes outside the affected area. */

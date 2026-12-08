@@ -204,7 +204,7 @@ void int_timerc(void)
     fpoll_tick();
 #endif
 #if defined(MACHINE_VIRT_ARM) && CONF_WITH_VIRTIO_GPU && CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
-    /* Unmanaged execution has no scheduler root to service display work. */
+    /* Keep display work moving between opportunities to run the scheduler. */
     cuis_compose_tick();
 #endif
     // rotate left, as m68k's rol.w: unsigned, or the sign bit smears in and

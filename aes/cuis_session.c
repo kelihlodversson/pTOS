@@ -823,9 +823,7 @@ done:
 
 void cuis_compose_tick(void)
 {
-#if CONF_WITH_MULTITHREADING && !defined(CUIS_HOST_FIXTURE)
-    if (ksched_dispatching()) return;
-#endif
+    if (cdis_scanout_running()) return;
     compose_scanout(FALSE);
 }
 

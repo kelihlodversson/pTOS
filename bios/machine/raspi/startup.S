@@ -14,9 +14,7 @@
 #include "raspi_memmap.h"
 #include "arch/arm/fpusave.h"
 #include "arch/arm/entry.h"
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
 #include "arch/arm/irqframe.h"
-#endif
 
 #if defined(TARGET_RPI4)
 #define CORE0_MBOX3_SET             0xff80008C
@@ -604,10 +602,7 @@ C_SYM(arm_dispatch_irq):
     stmfd  sp!, {r0-r3, ip, lr} /* store registers not saved by the C handler (link register is important in case the interrupt interrupted while the processor was in SVC mode.)*/
     FPU_PUSH_ALL r0        /* the interrupted code's FPU state */
 #endif
-    /* A timer interrupt can land at a word-aligned supervisor checkpoint. */
-    push   {r4}
-    add    r4, sp, #4
-    bic    sp, sp, #7
+    ARM_IRQ_ENTER_C
     bl     C_SYM(raspi_int_handler)
 #if CONF_WITH_IRQ_RESTART
     mov    r0,r4
@@ -617,8 +612,7 @@ C_SYM(arm_dispatch_irq):
     mov    r0,r4
     bl     C_SYM(arm_callback_irq_return)
 #endif
-    sub    sp, r4, #4
-    pop    {r4}
+    ARM_IRQ_LEAVE_C
 #if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
     ARM_IRQ_POP_CAPTURE
 #else

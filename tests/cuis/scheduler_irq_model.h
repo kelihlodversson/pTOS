@@ -15,10 +15,8 @@ static inline void native_sched_irq_disable(void) { scheduler_model_flags=0; }
 
 #if CONF_WITH_CDIS_SURFACES
 #include "cdis_console.h"
-void cdis_console_run(void) { }
+void cdis_scanout_run(void) { }
 #if CONF_WITH_CUIS
-#include "../../aes/cuis_input.h"
-void cuis_compose_run(void) { }
 #include "../../bdos/cdis_service.h"
 /* The scheduler model has no CDIS backings to reclaim. */
 void cdis_reap_images(void) { }
