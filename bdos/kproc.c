@@ -4423,8 +4423,8 @@ static LONG image_segment_regions(KPROC *kproc, FILE_BACKING *backing,
     const ULONG delta = s->address & (page - 1);
     const VADDR first = (VADDR)(s->address & ~(page - 1)) + bias;
     const ULONG file_pages = s->filesz ?
-                             (ULONG)(((UQUAD)s->filesz + delta + page - 1) & ~(page - 1)) : 0;
-    const ULONG total = ((UQUAD)s->memsz + delta + page - 1) & ~(page - 1);
+                             (ULONG)(((UQUAD)s->filesz + delta + page - 1) / page) : 0;
+    const ULONG total = (ULONG)(((UQUAD)s->memsz + delta + page - 1) / page);
     UBYTE *tail = NULL;
     ULONG tail_len = 0;
     UWORD prot = image_protection(s->flags);
@@ -4443,7 +4443,11 @@ static LONG image_segment_regions(KPROC *kproc, FILE_BACKING *backing,
             if (!tail)
                 return ENSMEM;
             memset(tail, 0, page);
-            rc = fileback_read(backing, s->offset + skip, tail + delta + skip, tail_len);
+            /* The last file page holds the bytes from s->offset + skip at the
+             * segment's own page offset, which is zero once the segment
+             * spans more than one page. */
+            rc = fileback_read(backing, s->offset + skip,
+                               tail + ((delta + skip) & (page - 1)), tail_len);
             if (rc)
                 rc = EREADF;
         }
