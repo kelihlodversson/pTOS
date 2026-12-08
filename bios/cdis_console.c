@@ -3,6 +3,7 @@
 #include "cdis_console.h"
 #include "cdis_copy.h"
 #if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
+#include "cdis_cursor.h"
 #include "../aes/cuis_input.h"
 #endif
 #include <aspace_types.h>
@@ -173,6 +174,11 @@ void cdis_console_frame(void)
     }
     screen = CONST_CAST(UBYTE *, physbase());
     if (!screen) return;
+#if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
+    /* Hiding the desktop cursor can defer restoring its saved pixels
+     * while a transfer reads scanout. Restore them before painting. */
+    cdis_cursor_refresh();
+#endif
     rows = terminal.height - terminal.row;
     if (rows > 32) rows = 32;
     cdis_console_copy_area(screen, 0, terminal.row, terminal.width, rows);
