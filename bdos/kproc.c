@@ -1551,10 +1551,14 @@ static LONG mapping_prepare_begin(KPROC *p,KPROC *source,KASPACE *space,KASPACE_
 {
     if (!result || *result) return EINVAL;
     if (!p || !source || p==source || !space || p->mapping_members || p->mapping_preparation ||
-        !kproc_clone_target_ready(p,NULL) || !mapping_owner_live(p) || !mapping_owner_live(source)) return EACCDN;
+        !kproc_clone_target_ready(p,NULL) || !mapping_owner_live(p) || !mapping_owner_live(source))
+        { kcprintf("PDBG: mpb1 admit\n"); return EACCDN; }
     p->mapping_preparation=MAPPING_PREPARING;
     if (!mapping_wait_idle(space) || !mapping_owner_live(p) || !mapping_owner_live(source) ||
         !kproc_clone_target_ready(p,NULL)) {
+        kcprintf("PDBG: mpb2 idle=%d live_p=%d live_s=%d ready=%d\n",
+            mapping_wait_idle(space),mapping_owner_live(p),mapping_owner_live(source),
+            kproc_clone_target_ready(p,NULL));
         p->mapping_preparation=0;return EACCDN;
     }
     return E_OK;
@@ -1567,13 +1571,14 @@ static LONG prepare_mapping_owners(KPROC *p,KPROC *source,KASPACE *space,
     error=mapping_prepare_begin(p,source,space,result);
     if (error) return error;
     if (!private_vm) {
-        if (source->active_space!=space || !source->mapping_members) { error=EACCDN;goto failed; }
+        if (source->active_space!=space || !source->mapping_members)
+            { kcprintf("PDBG: pmo inherit admit\n"); error=EACCDN;goto failed; }
         error=kaspace_member_inherit(source->mapping_members,p->number,p,result);
         if (error) goto failed;
         p->prepared_mapping_members=*result;
         p->prepared_allocation_scope=source->allocation_scope;
         error=kaspace_attachment_inherit(space,source->number,source,p->number,p);
-        if (error) goto failed;
+        if (error) { kcprintf("PDBG: pmo attach %ld\n",(long)error); goto failed; }
     } else {
         error=kaspace_member_new(space,p->number,p,result);
         if (error) goto failed;

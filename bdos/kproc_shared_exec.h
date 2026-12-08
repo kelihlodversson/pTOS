@@ -130,7 +130,9 @@ LONG kproc_shared_dependencies_prepare(KPROC *target,KPROC *source)
     LONG error=ENSMEM;
     if(!target || !source || target==source || target->shared_exec || target->shared_inherited ||
         target->threads || target->mapping_preparation!=MAPPING_PREPARED ||
-        !source->active_space || !mapping_owner_live(source)) return EACCDN;
+        !source->active_space || !mapping_owner_live(source))
+        { kcprintf("PDBG: sdep admit thr=%lu prep=%d\n",(unsigned long)target->threads,
+            target->mapping_preparation);return EACCDN; }
 #if !CONF_WITH_SHARED_VM_PEXEC
     /* Native private snapshots carry release authority for compatibility
      * pages and an optional lazy top stack. A new PROCESS sharing that
