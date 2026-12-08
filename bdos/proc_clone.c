@@ -835,6 +835,7 @@ static LONG clone_start_entry(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_
     if (!error) error = proc_clone_prepare_outputs(tx,pid,tid);
     if (error) kcprintf("PDBG: pcl6 outputs %ld\n", (long)error);
     if (!error) error = proc_clone_observe_async(tx,&observer);
+    if (error) kcprintf("PDBG: pcl14 observe %ld\n", (long)error);
 #if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
     if (!error && blocks) tx->blocks = *blocks;
 #else
@@ -891,7 +892,7 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
     if (thread_startup_state(tx->startup) != THREAD_STARTUP_OBSERVED) return EINVAL;
     if (!(tx->loaded_shared ? ksched_loaded_clone_context(tx->source,&controller) : ksched_clone_context(tx->source,&controller))) return EINVFN;
     error = ksched_task_reserve(FALSE, &slot);
-    if (error) return error;
+    if (error) { kcprintf("PDBG: pcl15 reserve %ld\n", (long)error); return error; }
     if (tx->policy == PROC_CLONE_SAME_PROCESS) {
         if (tx->process != tx->source || !kproc_clone_sibling_ready(tx->process, tx->thread, tx->space) ||
             kproc_get_parent(run) != controller) { error = EACCDN; goto failed; }
@@ -902,7 +903,7 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
             !kproc_clone_prepare_parent(tx->process, tx->source)) { error = ENSMEM; goto failed; }
     }
     error = thread_startup_run_preflight(tx->startup);
-    if (error) goto failed;
+    if (error) { kcprintf("PDBG: pcl16 preflight %ld\n", (long)error); goto failed; }
 #if CONF_WITH_FORK_CORE
     if (tx->parent_dependency && !fork_parent_validate(tx->parent_dependency)) { error=EACCDN;goto failed; }
 #endif
@@ -921,7 +922,7 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
     {
         PD *confirmed;
         if (!(tx->loaded_shared ? ksched_loaded_clone_begin(tx->source,&confirmed,&guard) : ksched_clone_begin(tx->source,&confirmed,&guard))) { error = EINVFN; goto failed; }
-        if (confirmed != controller) { ksched_clone_end(&guard); error = EACCDN; goto failed; }
+        if (confirmed != controller) { kcprintf("PDBG: pcl17 controller\n"); ksched_clone_end(&guard); error = EACCDN; goto failed; }
     }
     error = thread_startup_seal(tx->startup);
 #if CONF_WITH_PROCESS_FILES
