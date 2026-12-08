@@ -74,16 +74,19 @@ BOOL aes_end_legacy_redraw(AESGLOBAL *global)
     return release_update(app,aes_application_session(global));
 }
 
-static void begin_legacy_redraw(AESGLOBAL *global)
+static BOOL begin_legacy_redraw(AESGLOBAL *global)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     /* Classic apps may bracket incremental drawing with a hidden mouse
-     * and a visible-region query, without an explicit wind_update(). */
-    if (global->ap_4resv == CLASSIC_CONTEXT_TAG &&
-        app->graphics.surface_handle && app->graphics.mouse_depth &&
-        !app->windows.update_depth && !app->windows.frame_overlays &&
-        !app->windows.redraw_scopes && mt_wind_update(BEG_UPDATE|NO_BLOCK,global))
-        app->windows.legacy_redraw = TRUE;
+     * and a visible-region query, without an explicit wind_update().
+     * Wait for the grant before returning a region for them to draw. */
+    if (global->ap_4resv != CLASSIC_CONTEXT_TAG ||
+        !app->graphics.surface_handle || !app->graphics.mouse_depth ||
+        app->windows.update_depth || app->windows.frame_overlays ||
+        app->windows.redraw_scopes) return TRUE;
+    if (!mt_wind_update(BEG_UPDATE,global)) return FALSE;
+    app->windows.legacy_redraw = TRUE;
+    return TRUE;
 }
 
 static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
@@ -931,7 +934,7 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
     switch (field) {
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
-        begin_legacy_redraw(global);
+        if (!begin_legacy_redraw(global)) return 0;
         if (window->id != id || !visible_work(window, field == WF_FIRSTXYWH, &r, global) ||
             !select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
                            window->current.g_y+window->backing.y,&r)) {
