@@ -8,7 +8,8 @@
 typedef struct resource_context {
     struct resource_context *next;
     AES_RESOURCE_STATE *owner;
-    RSHDR *image;
+    RSHDR *image, *extended;
+    const void *rcfix_source;
     OBJECT **trees;
     UWORD length;
     RSHDR header;
@@ -16,6 +17,7 @@ typedef struct resource_context {
     BOOL caller_owned;
 } RESOURCE_CONTEXT;
 WORD aes_resource_read(RESOURCE_CONTEXT *aes_resource, AESGLOBAL *global, UWORD handle);
+WORD aes_resource_decode(RESOURCE_CONTEXT *aes_resource, AESGLOBAL *global, const void *image, LONG size);
 void aes_resource_fix(RESOURCE_CONTEXT *aes_resource);
 void *aes_resource_addr(RESOURCE_CONTEXT *aes_resource, UWORD type, UWORD index);
 void *aes_resource_sub(RESOURCE_CONTEXT *aes_resource, UWORD index, UWORD offset, UWORD size);

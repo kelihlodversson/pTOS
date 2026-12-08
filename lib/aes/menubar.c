@@ -146,7 +146,8 @@ static BOOL flush(LONG session, BOOL block, AESGLOBAL *global)
     LONG result;
     if (!retained->pending) return TRUE;
     result = cuis_call6(CUIS_STREAM_WRITE,retained->message[0] == AC_OPEN ? retained->recipient : session,
-                        (uintptr_t)retained->message,16,retained->message[0] == AC_OPEN && retained->recipient != session && block,(UQUAD)session+1,0);
+                        (uintptr_t)retained->message,CUIS_STREAM_WORDS | sizeof(retained->message),
+                        retained->message[0] == AC_OPEN && retained->recipient != session && block,(UQUAD)session+1,0);
     if (result == 16) { retained->pending = FALSE; return TRUE; }
     /* A selected accessory may exit while its queue is full. Its session
      * handle is never recycled; discard instead of opening a replacement. */

@@ -111,7 +111,7 @@ static const SVAR wval_table[] = {
 static const SVAR bval_table[] = {
     SVAR_ENTRY(0x44a, defshiftmod),
     SVAR_ENTRY(0x44c, sshiftmod),
-    SVAR_ENTRY(0x484, conterm),
+    SVAR_ENTRY(SSYSTEM_CONTERM_ADDR, conterm),
 };
 
 #undef SVAR_ENTRY

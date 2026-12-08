@@ -21,11 +21,17 @@
 #define SS_OSVERSION     2
 #define SS_OSBUILDDATE   4
 #define SS_OSFEATURES    7
+#define SS_GETBVAL       12
+#define SS_SETWVAL       14
+#define SS_SETBVAL       15
 #define SS_KNAME         900
 
 #define EINVFN          (-32L)
+#define EACCDN          (-36L)
 #define ERANGE          (-64L)
 #define EIMBA           (-40L)
+
+#define CONTERM_ADDR    0x484L
 
 void test_ssystem_info(void);
 
@@ -139,6 +145,25 @@ void test_ssystem_info(void)
     ptest_assert_msg(Ssystem(SS_INQUIRE, SS_INQUIRE, 0L) == 0, "S_INQUIRE does not know itself");
     ptest_assert_msg(Ssystem(SS_INQUIRE, 0x7001, 0L) == EINVFN, "S_INQUIRE claims a mode that does not exist");
     ptest_assert_msg(Ssystem(0x7001, 0L, 0L) == EINVFN, "a mode that does not exist is not refused");
+
+    /* Toggle the modifier state flag and restore the global byte. */
+    rc = Ssystem(SS_GETBVAL, CONTERM_ADDR, 0L);
+    ptest_assert_msg(rc >= 0 && rc <= 255, "read the conterm byte");
+    if (rc >= 0 && rc <= 255) {
+        long changed = rc ^ 8L;
+        ptest_assert_msg(Ssystem(SS_SETBVAL, CONTERM_ADDR, changed) == 0,
+                         "user process can change conterm");
+        ptest_assert_msg(Ssystem(SS_GETBVAL, CONTERM_ADDR, 0L) == changed,
+                         "read the updated conterm byte");
+        ptest_assert_msg(Ssystem(SS_SETBVAL, CONTERM_ADDR, rc) == 0,
+                         "restore the original conterm byte");
+    }
+#ifdef TEST_WITH_USER_ASPACE
+    ptest_assert_msg(Ssystem(SS_SETBVAL, 0x44aL, Ssystem(SS_GETBVAL, 0x44aL, 0L)) == EACCDN,
+                     "other system byte writes remain privileged");
+    ptest_assert_msg(Ssystem(SS_SETWVAL, CONTERM_ADDR, 0L) == EACCDN,
+                     "conterm permits a byte write only");
+#endif
 
     /* identification */
     ptest_assert_msg(Ssystem(SS_OSNAME, 0L, 0L) == 0x70544f53L, "S_OSNAME is not 'pTOS'");

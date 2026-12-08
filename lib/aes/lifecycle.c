@@ -215,7 +215,7 @@ WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command
         if (token <= 0 || cuis_call6(CUIS_ENDPOINT_BARRIER,session,CUIS_BARRIER_RELEASE,token,0,0,0) != E_OK) return 0;
         state->coordinator = FALSE; state->owner_token = 0; return 1;
     }
-    token = cuis_call6(CUIS_ENDPOINT_BARRIER,session,CUIS_BARRIER_ACQUIRE,0,0,0,0);
+    token = cuis_call6(CUIS_ENDPOINT_BARRIER,session,CUIS_BARRIER_ACQUIRE_WORDS,0,0,0,0);
     if (token <= 0) return 0;
     state->coordinator = TRUE; state->owner_token = token; after = -1;
     for (;;) {

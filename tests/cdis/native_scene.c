@@ -226,6 +226,7 @@ int main(int argc, char **argv)
     x = display.width / 2 - 24;
     y = display.height / 2 - 24;
     REQUIRE(x >= 0 && y >= 0);
+    REQUIRE(cuis_native_call(CUIS_SESSION_START,1ULL << 32,0,0,0,0,0) == EINVAL);
     session = cuis_native_call(CUIS_SESSION_START,0,0,0,0,0,0);
     REQUIRE(session >= 0);
     fd = cdis_call(CDIS_SURFACE_CREATE,&layout,sizeof(layout),0);

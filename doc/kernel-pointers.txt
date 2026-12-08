@@ -102,7 +102,8 @@ GEMDOS (trap 1), bdos/ssystem.c
                         (FRB_, MCF_, __NF, XHDI, SCSI, _5MS): "not found".
                         The other cookies are numbers.
   S_SETLVAL, S_SETWVAL, S_SETBVAL
-                        refuse (before #563)
+                        refuse, except for S_SETBVAL at 0x484 (conterm).
+                        That byte controls the global keyboard and console flags.
   S_SETCOOKIE, S_DELCOOKIE
                         unchanged: the jar is the kernel's, a cookie a
                         process sets is its own number

@@ -17,12 +17,14 @@ static LONG process(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 #include "control_message.h"
 static int headless_window_checks(AESGLOBAL *global)
 {
+    const short smaller = 0x4000;
     short window, x = 99,y = 99,w = 99,h = 99;
     VERIFY(mt_graf_handle(&x,&y,&w,&h,global) == 0 && x == 99 && y == 99 && w == 99 && h == 99);
     VERIFY(graf_mouse(ARROW,NULL) == 0 && graf_mouse(M_OFF,NULL) == 0);
     VERIFY(wind_create(NAME,0,0,100,80) == -1);
-    window = wind_create(0,10,20,100,80);
+    window = wind_create(smaller,10,20,100,80);
     VERIFY(window > 0 && wind_open(window,10,20,100,80) == 1);
+    VERIFY(wind_get(window,WF_KIND,&x,&y,&w,&h) == 1 && x == smaller);
     VERIFY(wind_get(window,WF_WORKXYWH,&x,&y,&w,&h) == 1 && x == 11 && y == 21 && w == 98 && h == 78);
     VERIFY(wind_set(window,WF_CURRXYWH,20,30,120,90) == 1);
     VERIFY(wind_get(window,WF_PREVXYWH,&x,&y,&w,&h) == 1 && x == 10 && y == 20 && w == 100 && h == 80);

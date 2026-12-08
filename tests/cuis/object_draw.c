@@ -269,7 +269,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         }
         return value;
     }
-    if (fn == CUIS_STREAM_WRITE && bar_mode && c == 16) {
+    if (fn == CUIS_STREAM_WRITE && bar_mode && c == (CUIS_STREAM_WORDS | 16)) {
         bar_recipient = (LONG)a;
         if (a == 7 && bar_write_block && d) { self_blocked = TRUE; return EACCDN; }
         if (a == 99 && accessory_gone) return EACCDN;

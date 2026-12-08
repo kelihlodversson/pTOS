@@ -6096,22 +6096,17 @@ LONG kproc_psetlimit(PD *pd, WORD mode, LONG value)
 }
 
 /*
- * Mxalloc()'s mode word, after MiNT (sys/dosmem.c sys_m_xalloc()).  A new
- * block of this port is private pages: no other process can be given access
- * to them, so MiNT's "global", "readable by all" (and "super", "invalid") kinds
- * cannot be honoured and the call says so instead of allocating something else.
- * A program's default protection (the bits 4-7 of its flags) is not applied to
- * Malloc() either: memory is private.  The bit that changes the protection of a
- * block is disabled in MiNT too; "keep" would have the block outlive the process,
- * which an address space of its own cannot.
+ * The native heap always allocates private pages. Treat the MiNT global
+ * selector as the default for compatibility and ignore bit 3, as MiNT does.
+ * Validate the full protection field since its selectors overlap.
  */
 LONG kproc_uheap_mode(WORD mode)
 {
-    UWORD m = (UWORD)mode;
+    UWORD protection = (UWORD)mode & MXMODE_PROT;
 
-    if (m & (MXMODE_CHANGE | MXMODE_KEEP))
+    if (mode & MXMODE_KEEP)
         return EINVFN;
-    if ((m & MXMODE_PROT) != 0 && (m & MXMODE_PROT) != MXMODE_PROTP)
+    if (protection != 0 && protection != MXMODE_PROTP && protection != MXMODE_PROTG)
         return EINVFN;
     return E_OK;
 }

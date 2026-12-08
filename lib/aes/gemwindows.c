@@ -84,6 +84,7 @@ static BOOL select_redraw(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD 
 
 #define ARROW_GADGETS (UPARROW|DNARROW|LFARROW|RTARROW)
 #define CONTROL_GADGETS (CLOSER|FULLER|MOVER|SIZER|ARROW_GADGETS|VSLIDE|HSLIDE)
+#define FRAME_GADGETS (NAME|INFO|CONTROL_GADGETS)
 static BOOL thumb_control(WORD object) { return object == W_HELEV || object == W_VELEV; }
 static BOOL drag_control(WORD object) { return object == W_NAME || object == W_SIZER || thumb_control(object); }
 static BOOL repeat_control(WORD object) { return wm_arrow_action(object) >= 0 || object == W_VSLIDE || object == W_HSLIDE; }
@@ -146,7 +147,8 @@ BOOL aes_frames_registered(AESGLOBAL *global)
     short i;
     if (aes_desktop_registered(global)) return TRUE;
     for (i = 0; i < GEM_WINDOW_LIMIT; i++)
-        if (retained->entries[i].id && retained->entries[i].open && retained->entries[i].kind) return TRUE;
+        if (retained->entries[i].id && retained->entries[i].open &&
+            (retained->entries[i].kind & FRAME_GADGETS)) return TRUE;
     return FALSE;
 }
 BOOL aes_frames_listening(AESGLOBAL *global)
@@ -203,8 +205,8 @@ short mt_wind_calc(short type, short kind, short x, short y, short w, short h,
     WM_FRAME_INSETS insets;
     WORD wbox = 1, hbox = 1, screen_width = 640, screen_height = 400;
     LONG nx, ny, nw, nh, sign;
-    /* Classic gadgets and PC-GEM HOTCLOSE; extension bits are unsupported. */
-    if (((UWORD)kind & ~0x1fffU) || (type != WC_BORDER && type != WC_WORK)) return 0;
+    if (type != WC_BORDER && type != WC_WORK) return 0;
+    kind &= FRAME_GADGETS;
     if (kind && !aes_frame_metrics(&wbox,&hbox,&screen_width,&screen_height,global)) return 0;
     if (!wm_frame_insets((UWORD)kind,wbox,hbox,TRUE,screen_width,screen_height,&insets)) return 0;
     sign = type == WC_WORK ? 1 : -1;
@@ -222,7 +224,7 @@ short mt_wind_calc(short type, short kind, short x, short y, short w, short h,
 
 static BOOL prepare_window(struct gem_window *window, const GRECT *border, WM_FRAME_STATE *state, AESGLOBAL *global)
 {
-    if (!aes_frame_prepare(state,window->kind,border,window->name,window->info,global)) return FALSE;
+    if (!aes_frame_prepare(state,window->kind & FRAME_GADGETS,border,window->name,window->info,global)) return FALSE;
     state->hslide = window->hslide; state->vslide = window->vslide;
     state->hslsiz = window->hslsiz; state->vslsiz = window->vslsiz;
     {
@@ -244,7 +246,7 @@ static BOOL paint_frame(const struct gem_window *window, const WM_FRAME_STATE *s
 static BOOL paint_window(struct gem_window *window, AESGLOBAL *global)
 {
     WM_FRAME_STATE state;
-    if (!window->kind || !window->open || !window->backing.surface) return TRUE;
+    if (!(window->kind & FRAME_GADGETS) || !window->open || !window->backing.surface) return TRUE;
     return prepare_window(window,&window->current,&state,global) && paint_frame(window,&state,global);
 }
 
@@ -258,12 +260,13 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
     WM_FRAME_INSETS insets;
     CUIS_WINDOW_FRAME frame = {0};
     AES_WINDOW_COLOURS colours;
-    if (((UWORD)kind & ~(NAME|INFO|CLOSER|FULLER|MOVER|SIZER|ARROW_GADGETS|VSLIDE|HSLIDE)) || aes_application_session(global) < 0) return -1;
+    UWORD gadgets = kind & FRAME_GADGETS;
+    if (aes_application_session(global) < 0) return -1;
     retained = window_state(global);
     for (i = 0; i < GEM_WINDOW_LIMIT && retained->entries[i].id; i++) ;
     if (i == GEM_WINDOW_LIMIT) return -1;
-    if ((kind && !aes_frame_metrics(&wbox,&hbox,&width,&height,global)) ||
-        !wm_frame_insets(kind,wbox,hbox,TRUE,width,height,&insets)) return -1;
+    if ((gadgets && !aes_frame_metrics(&wbox,&hbox,&width,&height,global)) ||
+        !wm_frame_insets(gadgets,wbox,hbox,TRUE,width,height,&insets)) return -1;
     if (aes_window_defaults_load(&colours) != E_OK) return -1;
     for (i = 0; i < GEM_WINDOW_LIMIT && retained->entries[i].id; i++) ;
     /* GEM starts closed with zero current/previous geometry. CUIS requires
@@ -287,6 +290,7 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
     memcpy(window->top_colours,colours.top,sizeof(colours.top));
     memcpy(window->bottom_colours,colours.bottom,sizeof(colours.bottom));
     window->native = native;
+    /* Preserve the requested kind for WF_KIND, including unknown gadgets. */
     window->kind = kind; window->name = window->info = "";
     window->hslide = window->vslide = 0; window->hslsiz = window->vslsiz = -1;
     window->control_action = -1;
@@ -335,7 +339,7 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
     AES_GRAPHICS_STATE *graphics = &aes_app_context(global)->graphics;
     if (border->g_w <= 0 || border->g_h <= 0 ||
         !mt_wind_calc(WC_WORK,0,border->g_x,border->g_y,border->g_w,border->g_h,NULL,NULL,NULL,NULL,NULL) ||
-        (window->kind && !prepare_window(window,border,&state,global))) return FALSE;
+        ((window->kind & FRAME_GADGETS) && !prepare_window(window,border,&state,global))) return FALSE;
     if (visible && mt_graf_surface_handle(global)) {
         LONG width = min((LONG)border->g_w+2, min(32767,(LONG)graphics->metrics.width*2));
         LONG height = min((LONG)border->g_h+2, min(32767,(LONG)graphics->metrics.height*2));
@@ -480,9 +484,10 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, U
     AES_WINDOW_STATE *retained = window_state(global);
     WM_FRAME_STATE state;
     LONG result;
-    BOOL frame = kind == CUIS_NOTICE_REDRAW && window->kind && window->open && window->backing.surface;
+    BOOL frame = kind == CUIS_NOTICE_REDRAW && (window->kind & FRAME_GADGETS) &&
+                 window->open && window->backing.surface;
     if (!frame) return cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,
-                                 (uintptr_t)message,sizeof(short)*8);
+                                 (uintptr_t)message,CUIS_STREAM_WORDS | sizeof(short)*8);
     result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,0,0,0,0);
     if (result == EAGAIN) { retained->frame_display_blocked = TRUE; return result; }
     if (result != E_OK) return result;
@@ -491,7 +496,8 @@ static LONG publish_notice(struct gem_window *window, LONG session, LONG kind, U
     }
     /* Acknowledge before painting. Focus/damage arriving during the draw
      * remains pending for the next pass instead of being cleared afterward. */
-    result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,(uintptr_t)message,sizeof(short)*8);
+    result = cuis_call6(CUIS_NOTICE_PUBLISH,session,window->native,kind,sequence,
+                        (uintptr_t)message,CUIS_STREAM_WORDS | sizeof(short)*8);
     if ((result >= 0 || result == EAGAIN) && !paint_frame(window,&state,global)) {
         (void)cuis_call6(CUIS_DISPLAY_REDRAW,session,(QUAD)window->current.g_x,
                         (QUAD)window->current.g_y,window->current.g_w+2,window->current.g_h+2,0);
@@ -514,7 +520,8 @@ static LONG flush_control(struct gem_window *window, LONG session, AESGLOBAL *gl
     message[0] = window->control_message; message[3] = window->id;
     message[4] = window->control_rectangle.g_x; message[5] = window->control_rectangle.g_y;
     message[6] = window->control_rectangle.g_w; message[7] = window->control_rectangle.g_h;
-    result = cuis_call6(CUIS_STREAM_WRITE,session,(uintptr_t)message,16,0,(UQUAD)session+1,0);
+    result = cuis_call6(CUIS_STREAM_WRITE,session,(uintptr_t)message,CUIS_STREAM_WORDS | sizeof(message),
+                        0,(UQUAD)session+1,0);
     if (result == EAGAIN) { retained->control_pipe_blocked = TRUE; return E_OK; }
     if (result != 16) return result < 0 ? result : EACCDN;
     window->control_message = 0;

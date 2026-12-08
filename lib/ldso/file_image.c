@@ -3,6 +3,11 @@
 #include "../../include/mman.h"
 
 #define FILE_LIMIT 0x00800000U
+#ifdef __m68k__
+#define GEMDOS_SSYSTEM 0x154
+#define S_GETCOOKIE 8
+#define COOKIE_CPU 0x5f435055U
+#endif
 static int equal(const char *a, const char *b)
 {
     while (*a && *a == *b) { a++; b++; }
@@ -91,6 +96,10 @@ int dl_file_seal(DL_FILE_IMAGE *o)
 {
     uint32_t i;
     if (o->reservation) {
+#ifdef __m68k__
+        int prefault_code = dl_syscall(GEMDOS_SSYSTEM, S_GETCOOKIE, COOKIE_CPU,
+                                      0, 0, 0, 0) == 30;
+#endif
         if (!protect(o->reservation, o->reservation_size, PROT_NONE)) return 0;
         for (i = 0; i < o->plan.nload; i++) {
             DL_LOAD *l = &o->plan.loads[i];
@@ -100,6 +109,17 @@ int dl_file_seal(DL_FILE_IMAGE *o)
             if (l->flags & DL_PF_W) prot |= PROT_WRITE;
             if (l->flags & DL_PF_X) prot |= PROT_EXEC;
             if (!protect(o->object.bias + first, end - first, prot)) return 0;
+#ifdef __m68k__
+            /* Hatari's 68030 can push the return address twice when it
+             * restarts a BSR whose extension crosses into a cold page.
+             * Fault in code through reads before handing control to it.
+             * Clean executable pages stay shared with the backing file. */
+            if (prefault_code && (l->flags & DL_PF_X)) {
+                uint32_t page;
+                for (page = first; page < end; page += 4096)
+                    (void)*(const volatile unsigned char *)(uintptr_t)(o->object.bias + page);
+            }
+#endif
         }
     }
     return protect(o->object.bias + o->plan.relro, o->plan.relro_size, PROT_READ);

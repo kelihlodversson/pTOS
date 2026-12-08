@@ -515,7 +515,6 @@ static int draw(struct screen *w, VDIPB *pb)
         if (c[0] == 9) {
             vdi_raster_polygon(w, p, c[1], pattern, mask);
         } else if (c[0] == 11) {
-            short corners[8];
             if (c[5] >= 2 && c[5] <= 7) return curve(w, pb, pattern, mask);
             if (c[1] != 2) return EINVAL;
             if (c[5] == 10) {
@@ -531,9 +530,7 @@ static int draw(struct screen *w, VDIPB *pb)
                 break;
             }
             if (c[5] != 1) return EINVFN;
-            corners[0] = corners[6] = p[0]; corners[1] = corners[3] = p[1];
-            corners[2] = corners[4] = p[2]; corners[5] = corners[7] = p[3];
-            vdi_raster_polygon(w, corners, 4, pattern, mask);
+            vdi_raster_bar(w, p, pattern, mask);
         } else {
             if (c[1] != 2) return EINVAL;
             vdi_raster_rect(w, p, w->fill_pen, pattern, mask);

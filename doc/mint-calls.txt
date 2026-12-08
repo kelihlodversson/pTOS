@@ -21,12 +21,12 @@ Memory
   Mxalloc(amt,mode) 0x44    mode word: bits 0-2 RAM   generic path (m68k, and ARM and    DONE (group 2): on the private heap
                             kind (ST/TT), bit 3       x86-64 for the kernel and for a      the RAM kind and 0x2000 (zeroed) are
                             "change the protection    process without its own space):      accepted; private (0x10) is the
-                            of the block" (disabled   xmxalloc() masks the mode to 0-3    default and the only protection kind;
-                            in MiNT), bits 4-7 the    and picks pmd or pmdalt by it (only  global/super/readable/invalid, the
-                            protection of the new     with alternative RAM). The private   change bit and "keep" (0x4000) are
-                            block plus one (0: the    heap of a process with an address    EINVFN: other processes cannot be given
-                            program's default),       space takes the mode as above        access to a private address space, and
-                            0x4000 keep               (kproc_uheap_mode)                   nothing outlives its process
+                            of the block" (disabled   xmxalloc() masks the mode to 0-3    default; global (0x20) also allocates
+                            in MiNT), bits 4-7 the    and picks pmd or pmdalt by it (only  private memory. Bit 3 is ignored.
+                            protection of the new     with alternative RAM). The private   Other protection selectors and "keep"
+                            block plus one (0: the    heap of a process with an address    (0x4000) return EINVFN.
+                            program's default),       space takes the mode as above
+                            0x4000 keep               (kproc_uheap_mode)
   Maccess(a,sz,m)   0x17d   a CHECK, not a change:    not there                           DONE (group 2): 0 if the caller may
                             may the caller use the                                         use the range (mode 0: read and
                             range (0: read/write,                                          write, 1: read), else EINVAL; pages

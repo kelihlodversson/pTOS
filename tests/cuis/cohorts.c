@@ -192,7 +192,7 @@ static int cohort_result_checks(void)
     CHECK(cuis_stream_service(CUIS_STREAM_WRITE,owner,0x10000,32767,0,0) == 32767);
     CHECK(cuis_stream_service(CUIS_STREAM_WRITE,owner,0x10000,32761,0,0) == 32761);
     run = &first;
-    new_token = cuis_endpoint_barrier(owner,CUIS_BARRIER_ACQUIRE,0);
+    new_token = cuis_endpoint_barrier(owner,CUIS_BARRIER_ACQUIRE_WORDS,0);
     CHECK(new_token > 0 && CJ(CUIS_BATCH_STAGE,owner,new_token,member,0x10000,16,1) == E_OK);
     CHECK(CJ(CUIS_BATCH_SEAL,owner,new_token,16,129,0,0) == EINVAL);
     CHECK(CJ(CUIS_BATCH_SEAL,owner,new_token,16,16,0,0) == E_OK);
@@ -217,7 +217,7 @@ static int cohort_result_checks(void)
 
     /* A longer opaque refusal still fits once its replacement fits. */
     CHECK(cuis_stream_service(CUIS_STREAM_READ,owner,0x20000,16,0,0) == 16);
-    new_token = cuis_endpoint_barrier(owner,CUIS_BARRIER_ACQUIRE,0);
+    new_token = cuis_endpoint_barrier(owner,CUIS_BARRIER_ACQUIRE_WORDS,0);
     CHECK(new_token > 0 && CJ(CUIS_BATCH_STAGE,owner,new_token,member,0x10000,16,1) == E_OK);
     CHECK(CJ(CUIS_BATCH_SEAL,owner,new_token,16,16,0,0) == E_OK);
     run = &second;

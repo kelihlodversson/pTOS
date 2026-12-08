@@ -827,6 +827,17 @@ reclamation. These GUI services compile only with CONF_WITH_CUIS;
 PROCESS basename and identity snapshots are generic Ssystem services. Message/timer combined waits are described below; input/window integration
 remains subsequent work.
 
+A session started with CUIS_SESSION_BE_WORDS receives explicitly typed
+16-bit words in big-endian order. STREAM_WRITE, notice publication, and
+receipt publication mark word payloads with CUIS_STREAM_WORDS in the length.
+CUIS_BARRIER_ACQUIRE_WORDS selects word payloads for a lifecycle batch's
+staged requests and coordinator-supplied results. A participant can still
+submit an opaque refusal of any length up to the batch limit.
+The producer supplies native-order words. CUIS converts at enqueue, so reads
+and snapshots can split words or cross writes without consulting message
+headers or tracking formats on the read side. Unmarked transfers, including
+appl_write payloads, keep their exact bytes.
+
 Host tests cover lookup/ownership, capacity and allocation failures,
 wrapped reads and copy failures, partial/cross-writer reads, captured input
 mutation, historical sender metadata, update ownership and receiver exit.

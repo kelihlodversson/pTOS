@@ -8,6 +8,7 @@
 #include "resource_context.h"
 #include "rsload.h"
 #include "gemrcfix.h"
+#include "endian.h"
 #include "gemlayout.h"
 #include "string.h"
 #include "launch.h"
@@ -62,6 +63,10 @@ WORD aes_resource_discard(void *memory)
  * until both the image and the record itself have actually been released. */
 static BOOL release_resource(RESOURCE_CONTEXT *resource)
 {
+    if (resource->extended) {
+        if (aes_resource_release(resource->extended) != E_OK) return FALSE;
+        resource->extended = NULL;
+    }
     if (resource->image && !resource->caller_owned) {
         if (aes_resource_release(resource->image) != E_OK) return FALSE;
         resource->image = NULL;
@@ -283,57 +288,145 @@ WORD mt_rsrc_load(const char *name, AESGLOBAL *global)
 }
 
 
-WORD mt_rsrc_rcfix(void *image, AESGLOBAL *global)
+/* A version 4 file has a big-endian size in an extension after the ordinary
+ * resource. rcfix has no length argument, so validate the extension and
+ * the complete image against the caller's mapping before decoding it. */
+static LONG extended_size(const RSHDR *image)
 {
-    RSHDR *header = image, *staged;
+    ULONG total, offset = be2cpu16(image->rsh_rssize);
+    uintptr_t base = (uintptr_t)image;
+    if (offset < sizeof(*image) || UINTPTR_MAX-base < offset+12 ||
+        (LONG)aes_gemdos_call(0x17d,base+offset,12,1) != E_OK)
+        return 0;
+    memcpy(&total,(const char *)image+offset,sizeof(total));
+    total = be2cpu32(total);
+    if (total < offset+12 || total > 65535 || total > UINTPTR_MAX-base ||
+        (LONG)aes_gemdos_call(0x17d,base,total,1) != E_OK)
+        return 0;
+    return total;
+}
+
+static BOOL fix_caller_resource(RESOURCE_CONTEXT *resource, RSHDR *header, LONG session,
+                                AESGLOBAL *global, CICONBLK *const *colours, LONG ncolours)
+{
+    RSHDR *staged;
     UBYTE *roles;
-    RESOURCE_CONTEXT *resource, *p;
-    AES_RESOURCE_STATE *owner;
     OBJECT *objects;
-    LONG session;
     WORD i;
     BOOL ok;
+    resource->caller_owned = TRUE;
+    resource->image = header;
+    resource->length = header->rsh_rssize;
+    resource->trees = (OBJECT **)((char *)header+header->rsh_trindex);
+    resource->header = *header;
+    staged = aes_resource_alloc(header->rsh_rssize,resource->owner);
+    if (!staged) return FALSE;
+    roles = aes_resource_alloc(header->rsh_rssize,resource->owner);
+    if (!roles) {
+        aes_resource_discard(staged);
+        return FALSE;
+    }
+    memcpy(staged,header,header->rsh_rssize);
+    ok = rs_rcfix_native(header,staged,roles,colours,ncolours) &&
+         valid_trees(resource,TRUE) && aes_application_session(global) == session;
+    if (ok) {
+        objects = (OBJECT *)((char *)staged+staged->rsh_object);
+        for (i = 0; i < staged->rsh_nobs; i++)
+            rs_obfix_metrics(objects,i,resource->metrics.wchar,resource->metrics.hchar,resource->metrics.width);
+        /* The staged pointers refer to caller storage or retained icons. */
+        memcpy(header,staged,header->rsh_rssize);
+    }
+    aes_resource_discard(roles);
+    aes_resource_discard(staged);
+    return ok;
+}
+
+static BOOL fix_extended_resource(RESOURCE_CONTEXT *resource, RSHDR *header, LONG session,
+                                  AESGLOBAL *global)
+{
+    AESGLOBAL loaded = { 0 };
+    LONG size = extended_size(header);
+    void *snapshot;
+    BOOL decoded;
+    if (!size) return FALSE;
+#ifdef __m68k__
+    if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)header,size,0) != E_OK)
+        return FALSE;
+#endif
+    snapshot = aes_resource_alloc(size,resource->owner);
+    if (!snapshot) return FALSE;
+    memcpy(snapshot,header,size);
+    decoded = aes_resource_decode(resource,&loaded,snapshot,size);
+    aes_resource_discard(snapshot);
+    if (!decoded) return FALSE;
+#ifdef __m68k__
+    {
+        CICONBLK **colours = aes_resource_cicons(loaded.ap_rscmem);
+        ULONG table = 0;
+        LONG count = 0;
+        UWORD ordinary_size = header->rsh_rssize;
+        resource->extended = loaded.ap_rscmem;
+        if (colours) {
+            while (colours[count] != (CICONBLK *)-1L) count++;
+            if ((ULONG)ordinary_size+12 > (ULONG)size) return FALSE;
+            memcpy(&table,(const char *)header+ordinary_size+4,sizeof(table));
+            if (table < (ULONG)ordinary_size+12 || (table & 1) || table > (ULONG)size ||
+                (ULONG)count+1 > ((ULONG)size-table)/sizeof(*colours))
+                return FALSE;
+        }
+        if (!fix_caller_resource(resource,header,session,global,colours,count))
+            return FALSE;
+        if (colours)
+            memcpy((char *)header+table,colours,(size_t)count*sizeof(*colours));
+        return TRUE;
+    }
+#else
+    /* Serialized 68k tables have different byte order and may have
+     * different structure sizes. Publish a native image owned by AES. */
+    resource->image = loaded.ap_rscmem;
+    resource->trees = loaded.ap_ptree;
+    resource->length = loaded.ap_rsclen;
+    resource->header = *resource->image;
+    if (!valid_trees(resource,FALSE) || aes_application_session(global) != session)
+        return FALSE;
+    aes_resource_fix(resource);
+    return TRUE;
+#endif
+}
+
+WORD mt_rsrc_rcfix(void *image, AESGLOBAL *global)
+{
+    RSHDR *header = image;
+    RESOURCE_CONTEXT *resource, *p;
+    AES_RESOURCE_STATE *owner;
+    LONG session;
+    BOOL extended, ok;
     if (!header || (uintptr_t)header % __alignof__(void *)) return 0;
     session = aes_application_session(global);
-    if (session < 0 || header->rsh_rssize < sizeof(*header)) return 0;
+    if (session < 0) return 0;
+    extended = (be2cpu16(header->rsh_vrsn) & ~1) == NEW_FORMAT_RSC;
+    if (!extended && (header->rsh_rssize < sizeof(*header) || (header->rsh_vrsn & ~1)))
+        return 0;
     owner = &aes_app_context(global)->resources;
     /* Fixing a live image twice must never relocate pointers or scale twice.
      * GEM callers release the selected resource before installing rcfix data. */
     if (*selected(global,FALSE)) return 0;
     for (p = owner->resources; p; p = p->next)
-        if (p->image == image) return 0;
+        if (p->image == image || p->rcfix_source == image) return 0;
     retry_resource_releases(owner);
     resource = aes_resource_alloc(sizeof(*resource),owner);
     if (!resource) return 0;
     memset(resource,0,sizeof(*resource));
     resource->owner = owner;
-    resource->caller_owned = TRUE;
-    resource->image = image;
-    resource->length = header->rsh_rssize;
-    resource->trees = (OBJECT **)((char *)image+header->rsh_trindex);
-    resource->header = *header;
+    resource->rcfix_source = image;
     if (!aes_layout_metrics(&resource->metrics,global)) { dispose_resource(resource); return 0; }
-    staged = aes_resource_alloc(header->rsh_rssize,owner);
-    if (!staged) { dispose_resource(resource); return 0; }
-    roles = aes_resource_alloc(header->rsh_rssize,owner);
-    if (!roles) {
-        aes_resource_discard(staged); dispose_resource(resource); return 0;
-    }
-    memcpy(staged,image,header->rsh_rssize);
-    ok = rs_rcfix_native(header,staged,roles) && valid_trees(resource,TRUE);
-    if (ok && aes_application_session(global) != session) ok = FALSE;
+    ok = extended ? fix_extended_resource(resource,header,session,global) :
+                    fix_caller_resource(resource,header,session,global,NULL,0);
     if (ok) {
-        objects = (OBJECT *)((char *)staged+staged->rsh_object);
-        for (i = 0; i < staged->rsh_nobs; i++)
-            rs_obfix_metrics(objects,i,resource->metrics.wchar,resource->metrics.hchar,resource->metrics.width);
-        /* All fallible work precedes the in-place commit. Pointer targets
-         * already refer to caller storage, never to the temporary copy. */
-        memcpy(image,staged,header->rsh_rssize);
-        resource->next = owner->resources; owner->resources = resource;
+        resource->next = owner->resources;
+        owner->resources = resource;
         publish(global,resource);
     } else dispose_resource(resource);
-    aes_resource_discard(roles);
-    aes_resource_discard(staged);
     return ok ? 1 : 0;
 }
 
