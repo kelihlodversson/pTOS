@@ -102,6 +102,10 @@ void screen_set_fixed_planar_mode(UWORD planes, UWORD width, UWORD height);
 #if CONF_WITH_VIRTIO_GPU
 void virtio_gpu_init(void);
 BOOL virtio_gpu_present(void);
+BOOL virtio_gpu_transfer_idle(void);
+BOOL virtio_gpu_can_compose(void);
+void virtio_gpu_damage(ULONG left, ULONG top, ULONG right, ULONG bottom);
+void virtio_gpu_frame_ready(void);
 void virtio_gpu_get_current_mode_desc(SCREEN_MODE_DESC *desc);
 void virtio_gpu_update(void);
 #endif

@@ -6,6 +6,7 @@
 #include "fork_parent.h"
 #endif
 #include "biosext.h"
+#include "cdis_service.h"
 #include "ksched.h"
 #include "ksched_lifetime.h"
 #include "ksched_wake.h"
@@ -3353,6 +3354,9 @@ static void scheduler_root_entry(void)
 #endif
         if (scheduler.stopping) panic("scheduler: dispatch during shutdown");
         runqueue_unlocked(); /* predicates and notifications are outside leaf exclusion */
+#if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
+        cdis_reap_images();
+#endif
         check_root_stack();
 #if CONF_WITH_PREEMPTION && CONF_WITH_PRIVATE_CLONE_TEST
         if (execution_cpu.preempt_patterns==3 && !execution_cpu.preempt_patterns_reported) {

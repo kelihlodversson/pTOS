@@ -8,6 +8,7 @@
 #include "string.h"
 #if CONF_WITH_CDIS_SURFACES
 #include "fs.h"
+#include "kowner.h"
 #include "ram_xfs.h"
 #include "xfs.h"
 
@@ -16,8 +17,12 @@
 struct cdis_image {
     XFS_FILE file;
     CDIS_SURFACE surface;
+    struct cdis_image *deferred_next;
+    ULONG frame_pins;
+    BOOL deferred_release;
 };
 static const char surface_type;
+static CDIS_IMAGE *deferred_images;
 
 static LONG create_surface(ULONG buffer, ULONG bytes)
 {
@@ -68,9 +73,56 @@ LONG cdis_image_acquire(ULONG fd, CDIS_IMAGE **result)
     return E_OK;
 }
 
+/* The compositor holds these pins with IRQs masked. Reuse an existing
+ * XFS reference if the image is detached before the frame has finished. */
+void cdis_image_pin(CDIS_IMAGE *image)
+{
+    image->frame_pins++;
+}
+
+void cdis_image_unpin(CDIS_IMAGE *image)
+{
+    image->frame_pins--;
+}
+
 void cdis_image_release(CDIS_IMAGE *image)
 {
-    if (image) xfs_close_file(&image->file);
+    uintptr_t irq;
+
+    if (!image) return;
+    irq = kowner_irq_save();
+    if (image->frame_pins && !image->deferred_release) {
+        image->deferred_next = deferred_images;
+        image->deferred_release = TRUE;
+        deferred_images = image;
+        kowner_irq_restore(irq);
+        return;
+    }
+    kowner_irq_restore(irq);
+    xfs_close_file(&image->file);
+}
+
+void cdis_reap_images(void)
+{
+    CDIS_IMAGE **link, *image;
+    uintptr_t irq;
+
+    /* XFS final close and RAMFS reclamation run in task context, never in
+     * the strip renderer. A rebound image may have been pinned again. */
+    for (;;) {
+        irq = kowner_irq_save();
+        for (link = &deferred_images; *link && (*link)->frame_pins;
+             link = &(*link)->deferred_next) ;
+        image = *link;
+        if (image) {
+            *link = image->deferred_next;
+            image->deferred_next = NULL;
+            image->deferred_release = FALSE;
+        }
+        kowner_irq_restore(irq);
+        if (!image) return;
+        xfs_close_file(&image->file);
+    }
 }
 
 ULONG cdis_image_revision(CDIS_IMAGE *image)

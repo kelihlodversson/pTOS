@@ -9,7 +9,9 @@ void cuis_input_idle(void);
 ULONG cuis_input_ticks(void);
 #if CONF_WITH_CDIS_SURFACES
 void cuis_compose_tick(void);
-void cuis_scanout_pointer(BOOL hide);
+/* Supply one private work buffer at boot for a device that uploads scanout. */
+void cuis_set_composition_buffer(UBYTE *buffer, ULONG bytes);
+BOOL cuis_scanout_tracks_damage(void);
 #endif
 /* Snapshot the BIOS key modifiers while IRQs are masked. */
 ULONG cuis_input_modifiers(void);

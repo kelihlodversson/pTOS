@@ -12,3 +12,9 @@ static inline uintptr_t native_sched_irq_save(void)
 { uintptr_t old=scheduler_model_flags; scheduler_model_flags=0; return old; }
 static inline void native_sched_irq_restore(uintptr_t flags) { scheduler_model_flags=flags; }
 static inline void native_sched_irq_disable(void) { scheduler_model_flags=0; }
+
+#if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
+#include "../../bdos/cdis_service.h"
+/* The scheduler model has no CDIS backings to reclaim. */
+void cdis_reap_images(void) { }
+#endif

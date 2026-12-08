@@ -1,6 +1,11 @@
 /* Kernel-owned fullscreen console surface. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "emutos.h"
 #include "cdis_console.h"
+#include "cdis_copy.h"
+#if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
+#include "cdis_cursor.h"
+#include "../aes/cuis_input.h"
+#endif
 #include <aspace_types.h>
 #include "console_state.h"
 #include "kowner.h"
@@ -114,6 +119,14 @@ void cdis_console_start(void)
     terminal.started = TRUE;
     terminal.visible = TRUE;
     cdis_console_mode_changed();
+#if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
+    if (terminal.base && virtio_gpu_present()) {
+        PADDR phys;
+        UBYTE *work = alloc_pixels(terminal.pages, &phys);
+
+        if (work) cuis_set_composition_buffer(work, terminal.pitch * terminal.height);
+    }
+#endif
 }
 
 void cdis_console_emergency(void)
@@ -134,22 +147,15 @@ void cdis_console_emergency(void)
 
 void cdis_console_copy_area(UBYTE *screen, ULONG x, ULONG y, ULONG columns, ULONG rows)
 {
-    ULONG offset, unit;
+    ULONG offset, unit, bytes;
 
     if (!terminal.base || !screen || x >= terminal.width || y >= terminal.height) return;
     if (rows > terminal.height - y) rows = terminal.height - y;
     if (columns > terminal.width - x) columns = terminal.width - x;
-    offset = y * terminal.pitch;
-    if (!x && columns == terminal.width) {
-        memcpy(screen + offset, terminal.base + offset, rows * terminal.pitch);
-        return;
-    }
     unit = terminal.format == SCREEN_PIXEL_RGB565 ? 2 : 4;
-    offset += x * unit;
-    while (rows--) {
-        memcpy(screen + offset, terminal.base + offset, columns * unit);
-        offset += terminal.pitch;
-    }
+    offset = y * terminal.pitch + x * unit;
+    bytes = !x && columns == terminal.width ? terminal.pitch : columns * unit;
+    cdis_copy_rows(screen + offset, terminal.base + offset, terminal.pitch, bytes, rows);
 }
 
 void cdis_console_frame(void)
@@ -157,6 +163,9 @@ void cdis_console_frame(void)
     UBYTE *screen;
     ULONG rows;
     if (!terminal.base || !terminal.visible || terminal.emergency) return;
+#if CONF_WITH_VIRTIO_GPU
+    if (!virtio_gpu_transfer_idle()) return;
+#endif
     if (!terminal.copying) {
         if (!terminal.dirty) return;
         terminal.dirty = FALSE;
@@ -165,6 +174,11 @@ void cdis_console_frame(void)
     }
     screen = CONST_CAST(UBYTE *, physbase());
     if (!screen) return;
+#if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
+    /* Hiding the desktop cursor can defer restoring its saved pixels
+     * while a transfer reads scanout. Restore them before painting. */
+    cdis_cursor_refresh();
+#endif
     rows = terminal.height - terminal.row;
     if (rows > 32) rows = 32;
     cdis_console_copy_area(screen, 0, terminal.row, terminal.width, rows);
