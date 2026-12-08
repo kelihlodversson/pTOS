@@ -5,6 +5,7 @@
 #include "app_context.h"
 #include "cuis.h"
 #include "mforms.h"
+#include "transport.h"
 #undef CHECK
 #define CHECK(c) do { if (!(c)) { __builtin_printf("graphics failure: %d\n",__LINE__); return __LINE__; } } while (0)
 static LONG session = 7, open_error, query_error, style_error;
@@ -13,8 +14,19 @@ static unsigned opens, closes, queries, styles, contexts;
 static WORD pixel_x = 1, pixel_y = 1, char_w = 8, char_h = 16;
 static MFORM installed;
 static ULONG hidden;
+static BOOL display_granted;
+static LONG redraw_error;
+enum { TEST_TID = 7, REDRAW_TOKEN = 1 };
 LONG aes_application_session(AESGLOBAL *global) { return global ? session : -1; }
-BOOL aes_end_legacy_redraw(AESGLOBAL *global) { (void)global; return TRUE; }
+UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
+{
+    if (function == GEMDOS_PINFO && a == PINFO_CURRENT_TID && !b && !c) return TEST_TID;
+    return (QUAD)EINVFN;
+}
+int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
+{
+    return context && token == REDRAW_TOKEN ? redraw_error : EINVAL;
+}
 VDI_RENDER_CONTEXT *vdi_context_create(void)
 {
     void *context = __builtin_malloc(1);
@@ -54,10 +66,54 @@ int32_t vdi_display_metrics(VDI_DISPLAY_METRICS *metrics)
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     (void)d; (void)e; (void)f;
-    if (fn != CUIS_POINTER_STYLE || a != (UQUAD)session) return EINVAL;
+    if (a != (UQUAD)session) return EINVAL;
+    if (fn == CUIS_DISPLAY_LOCK && !b && !c) {
+        if (!display_granted) return EACCDN;
+        display_granted = FALSE;
+        return E_OK;
+    }
+    if (fn != CUIS_POINTER_STYLE) return EINVAL;
     if (style_error) return style_error;
     installed = *(MFORM *)(uintptr_t)b; hidden = c; styles++; return E_OK;
 }
+
+/* The window API tests cover acquisition. Start with the grant and scope
+ * installed by a classic visible-region query to exercise cursor cleanup. */
+static void hold_legacy_redraw(AES_WINDOW_STATE *windows)
+{
+    display_granted = TRUE;
+    windows->redraw_owner_tid = TEST_TID;
+    windows->update_depth = windows->redraw_scopes = 1;
+    windows->legacy_redraw = TRUE;
+    windows->redraw_tokens[0] = REDRAW_TOKEN;
+}
+
+static int legacy_redraw_checks(AES_WINDOW_STATE *windows)
+{
+    CHECK(graf_mouse(M_OFF,NULL) == 1 && graf_mouse(M_OFF,NULL) == 1 && hidden == 2);
+    hold_legacy_redraw(windows);
+    CHECK(graf_mouse(M_ON,NULL) == 1 && hidden == 1 && display_granted &&
+          windows->legacy_redraw && windows->redraw_tokens[0] == REDRAW_TOKEN);
+    CHECK(graf_mouse(M_ON,NULL) == 1 && !hidden && !display_granted &&
+          !windows->legacy_redraw && !windows->update_depth && !windows->redraw_scopes);
+
+    CHECK(graf_mouse(M_OFF,NULL) == 1 && hidden == 1);
+    hold_legacy_redraw(windows);
+    redraw_error = EACCDN;
+    CHECK(graf_mouse(M_ON,NULL) == 0 && !hidden && display_granted &&
+          windows->legacy_redraw && windows->redraw_tokens[0] == REDRAW_TOKEN);
+    redraw_error = E_OK;
+    CHECK(graf_mouse(M_ON,NULL) == 1 && !hidden && !display_granted &&
+          !windows->legacy_redraw && !windows->update_depth && !windows->redraw_scopes);
+
+    CHECK(graf_mouse(M_OFF,NULL) == 1 && hidden == 1);
+    hold_legacy_redraw(windows);
+    display_granted = FALSE; /* CUIS has already revoked the grant. */
+    CHECK(graf_mouse(M_ON,NULL) == 0 && !hidden &&
+          !windows->legacy_redraw && !windows->update_depth && !windows->redraw_scopes);
+    return 0;
+}
+
 int main(void)
 {
     WORD w = 99, h = 99, bw = 99, bh = 99, handle, independent_handle;
@@ -98,6 +154,7 @@ int main(void)
     CHECK(graf_mouse(M_OFF,NULL) == 1 && hidden == 1 && graf_mouse(M_OFF,NULL) == 1 && hidden == 2);
     CHECK(graf_mouse(M_ON,NULL) == 1 && hidden == 1 && graf_mouse(M_ON,NULL) == 1 && !hidden);
     CHECK(graf_mouse(M_ON,NULL) == 1 && !hidden);
+    CHECK(legacy_redraw_checks(&primary.windows) == 0);
     style_error = EACCDN;
     CHECK(!graf_mouse(M_OFF,NULL)); style_error = 0;
     CHECK(graf_mouse(M_ON,NULL) == 1 && !hidden);
