@@ -1552,13 +1552,10 @@ static LONG mapping_prepare_begin(KPROC *p,KPROC *source,KASPACE *space,KASPACE_
     if (!result || *result) return EINVAL;
     if (!p || !source || p==source || !space || p->mapping_members || p->mapping_preparation ||
         !kproc_clone_target_ready(p,NULL) || !mapping_owner_live(p) || !mapping_owner_live(source))
-        { kcprintf("PDBG: mpb1 admit\n"); return EACCDN; }
+        return EACCDN;
     p->mapping_preparation=MAPPING_PREPARING;
     if (!mapping_wait_idle(space) || !mapping_owner_live(p) || !mapping_owner_live(source) ||
         !kproc_clone_target_ready(p,NULL)) {
-        kcprintf("PDBG: mpb2 idle=%d live_p=%d live_s=%d ready=%d\n",
-            mapping_wait_idle(space),mapping_owner_live(p),mapping_owner_live(source),
-            kproc_clone_target_ready(p,NULL));
         p->mapping_preparation=0;return EACCDN;
     }
     return E_OK;
@@ -1572,13 +1569,13 @@ static LONG prepare_mapping_owners(KPROC *p,KPROC *source,KASPACE *space,
     if (error) return error;
     if (!private_vm) {
         if (source->active_space!=space || !source->mapping_members)
-            { kcprintf("PDBG: pmo inherit admit\n"); error=EACCDN;goto failed; }
+            { error=EACCDN;goto failed; }
         error=kaspace_member_inherit(source->mapping_members,p->number,p,result);
-        if (error) { kcprintf("PDBG: pmo inherit %ld\n",(long)error); goto failed; }
+        if (error) goto failed;
         p->prepared_mapping_members=*result;
         p->prepared_allocation_scope=source->allocation_scope;
         error=kaspace_attachment_inherit(space,source->number,source,p->number,p);
-        if (error) { kcprintf("PDBG: pmo attach %ld\n",(long)error); goto failed; }
+        if (error) goto failed;
     } else {
         error=kaspace_member_new(space,p->number,p,result);
         if (error) goto failed;
@@ -6691,7 +6688,7 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
         birth=&captured_birth;
         lazy=(info.flags&KASPACE_RESERVATION_LAZY)!=0;
     }
-    if (!birth) { kcprintf("PDBG: pri nobirth\n"); return EACCDN; }
+    if (!birth) return EACCDN;
     last=(address+bytes-1)&~(VADDR)(USER_PAGE_SIZE-1);
     for (page=address&~(VADDR)(USER_PAGE_SIZE-1);;page+=USER_PAGE_SIZE) {
         PADDR physical;
@@ -6707,8 +6704,8 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
 #if CONF_WITH_MMAP
                 && !(image_birth && aspace_file_cow(owner->aspace,page))
 #endif
-                ) { kcprintf("PDBG: pri walk2\n"); return EACCDN; }
-        } else if (!lazy || !lazy_area(owner,page,&protection)) { kcprintf("PDBG: pri lazy\n"); return EACCDN; }
+                ) return EACCDN;
+        } else if (!lazy || !lazy_area(owner,page,&protection)) return EACCDN;
         rights &= protection;
         if (page==last) break;
     }
@@ -6890,22 +6887,15 @@ static LONG user_operation_begin(KPROC_USER_COPY *copy,PD *pd,VADDR address,ULON
     kowner_leave(&guard);
     if(!error && copy->space)
         error=kaspace_copy_begin(copy->space,address,bytes,write,&copy->lease);
-    if(error && error!=ENSMEM)kcprintf("PDBG: ucopy begin %ld\n",(long)error);
     if(!error && materialize) {
         if(copy->space)error=back_user_range(copy->process,address,bytes,write,&copy->backing_failed);
         else if(!validate_user(address,bytes,write,FALSE))error=EIMBA;
-        if(error)kcprintf("PDBG: ucopy back %ld\n",(long)error);
     }
     if(!error && (kproc_live_pd(copy->process)!=copy->pd || (materialize && run!=copy->pd) ||
        kproc_ref_number(copy->process)!=copy->number ||
        kproc_active_space(copy->process)!=copy->space ||
        (materialize && copy->lease && !kaspace_copy_valid(copy->lease))))
-        { kcprintf("PDBG: ucopy post live=%d run=%d num=%d space=%d lease=%d\n",
-            kproc_live_pd(copy->process)!=copy->pd,
-            materialize && run!=copy->pd,
-            kproc_ref_number(copy->process)!=copy->number,
-            kproc_active_space(copy->process)!=copy->space,
-            materialize && copy->lease && !kaspace_copy_valid(copy->lease));error=EACCDN; }
+        error=EACCDN;
     if(error) {
         BOOL failed=copy->backing_failed;
         kproc_user_copy_end(copy);

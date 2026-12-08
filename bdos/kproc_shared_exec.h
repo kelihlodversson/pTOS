@@ -30,7 +30,6 @@ static LONG shared_logical(struct shared_exec_regions *set,KPROC *source,VADDR v
                         kproc_ref_number(owner),owner,&set->logical[set->nlogical]);
         if(error) kproc_release(owner);else set->nlogical++;
     }
-    if (error) kcprintf("PDBG: shlogical %ld\n",(long)error);
     return error;
 }
 /* Generic Pclone compatibility metadata is deliberately supervisor-only.
@@ -132,8 +131,7 @@ LONG kproc_shared_dependencies_prepare(KPROC *target,KPROC *source)
     if(!target || !source || target==source || target->shared_exec || target->shared_inherited ||
         target->threads || target->mapping_preparation!=MAPPING_PREPARED ||
         !source->active_space || !mapping_owner_live(source))
-        { kcprintf("PDBG: sdep admit thr=%lu prep=%d\n",(unsigned long)target->threads,
-            target->mapping_preparation);return EACCDN; }
+        return EACCDN;
 #if !CONF_WITH_SHARED_VM_PEXEC
     /* Native private snapshots carry release authority for compatibility
      * pages and an optional lazy top stack. A new PROCESS sharing that
@@ -203,7 +201,6 @@ LONG kproc_shared_dependencies_prepare(KPROC *target,KPROC *source)
     target->shared_inherited=set; /* prepared, not committed/runnable */
     return E_OK;
 failed:
-    kcprintf("PDBG: sdep failed %ld\n",(long)error);
     shared_regions_release(target,set);
     return error;
 #undef DEPENDENCY
