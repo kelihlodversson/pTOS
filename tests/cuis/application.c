@@ -1495,6 +1495,7 @@ static int control_timer_checks(void)
 static int display_api_checks(void)
 {
     short id, other, x = 99, y, w, h;
+    AES_APP_CONTEXT *app = aes_app_context(&aes_global);
     CHECK(wind_update(END_UPDATE) == 0);
     CHECK(wind_update(END_MCTRL) == 0 && wind_update(-1) == 0);
     CHECK(wind_update(BEG_MCTRL | NO_BLOCK) == 1 && !mouse_block && mouse_nesting == 1);
@@ -1532,8 +1533,24 @@ static int display_api_checks(void)
     CHECK(wind_get(id, WF_NEXTXYWH, &x, &y, &w, &h) == 1 && !w && !h);
     region_error = 0;
     CHECK(wind_get(id, WF_FIRSTXYWH, &x, &y, &w, &h) == 1 && x == 1);
-    CHECK(wind_delete(id) == 1 && wind_delete(other) == 1 && display_nesting == 1);
     CHECK(wind_update(END_UPDATE) == 1 && !display_nesting);
+    CHECK(wind_get(id,WF_FIRSTXYWH,&x,&y,&w,&h) && !display_nesting);
+    app->graphics.mouse_depth = 1;
+    CHECK(wind_get(id,WF_FIRSTXYWH,&x,&y,&w,&h) && !display_nesting);
+    aes_global.ap_4resv = CLASSIC_CONTEXT_TAG;
+    CHECK(wind_get(id,WF_WORKXYWH,&x,&y,&w,&h) && !display_nesting);
+    CHECK(wind_get(id,WF_FIRSTXYWH,&x,&y,&w,&h) && display_nesting == 1 &&
+          app->windows.legacy_redraw && app->windows.redraw_scopes == 1);
+    CHECK(wind_update(BEG_UPDATE) == 1 && display_nesting == 2);
+    app->graphics.mouse_depth = 0;
+    CHECK(aes_end_legacy_redraw(&aes_global) && display_nesting == 2);
+    CHECK(wind_update(END_UPDATE) == 1 && !display_nesting && !app->windows.redraw_scopes);
+    app->graphics.mouse_depth = 1;
+    CHECK(wind_get(id,WF_FIRSTXYWH,&x,&y,&w,&h) && display_nesting == 1);
+    CHECK(aes_end_legacy_redraw(&aes_global) && !display_nesting && !app->windows.legacy_redraw);
+    app->graphics.mouse_depth = 0;
+    aes_global.ap_4resv = 0;
+    CHECK(wind_delete(id) == 1 && wind_delete(other) == 1 && !display_nesting);
     display_error = EAGAIN;
     CHECK(wind_update(BEG_UPDATE | NO_BLOCK) == 0 && wind_create(0, 0, 0, 20, 20) == -1);
     display_error = 0; region_count = 0;

@@ -14,6 +14,7 @@ static WORD pixel_x = 1, pixel_y = 1, char_w = 8, char_h = 16;
 static MFORM installed;
 static ULONG hidden;
 LONG aes_application_session(AESGLOBAL *global) { return global ? session : -1; }
+BOOL aes_end_legacy_redraw(AESGLOBAL *global) { (void)global; return TRUE; }
 VDI_RENDER_CONTEXT *vdi_context_create(void)
 {
     void *context = __builtin_malloc(1);
