@@ -70,7 +70,7 @@ static BOOL claim(UBYTE *seen, WORD object, WORD count)
     seen[object >> 3] |= bit;
     return TRUE;
 }
-static BOOL text(const OBJECT *object)
+static BOOL item_payload(const OBJECT *object)
 {
     OBSPEC spec;
     WORD n;
@@ -79,6 +79,8 @@ static BOOL text(const OBJECT *object)
     if ((object->ob_flags & INDIRECT) && !object->ob_spec.indirect) return FALSE;
     spec = object->ob_flags & INDIRECT ? *object->ob_spec.indirect : object->ob_spec;
     if (!spec.free_string || spec.index == -1L) return FALSE;
+    if ((object->ob_type & 255) == G_USERDEF)
+        return spec.userblk->ub_code != NULL;
     for (n = 0; n <= 127; n++) if (!spec.free_string[n]) return TRUE;
     return FALSE;
 }
@@ -102,14 +104,15 @@ WORD mn_bar_admit(const OBJECT *tree, WORD count, UBYTE *scratch, ULONG bytes)
     claim(scratch,MENU_ACTIVE,count); claim(scratch,container,count);
     title = tree[MENU_ACTIVE].ob_head; menu = tree[container].ob_head;
     for (i = 0; i < total; i++) {
-        if (!claim(scratch,title,count) || !claim(scratch,menu,count) || !box_spec(tree+menu) || !text(tree+title) ||
+        if (!claim(scratch,title,count) || !claim(scratch,menu,count) || !box_spec(tree+menu) || !item_payload(tree+title) ||
             (tree[title].ob_flags & SUBMENU)) return 0;
         item = tree[menu].ob_head; last = NIL;
         while (item != menu && item != NIL) {
             if (!claim(scratch,item,count)) return 0;
             type = tree[item].ob_type & 255;
-            if ((type != G_STRING && type != G_TITLE) || tree[item].ob_head != NIL ||
-                tree[item].ob_tail != NIL || (tree[item].ob_flags & SUBMENU) || !text(tree+item)) return 0;
+            /* Libraries such as CF-Lib draw separators with a USERBLK. */
+            if ((type != G_STRING && type != G_TITLE && type != G_USERDEF) || tree[item].ob_head != NIL ||
+                tree[item].ob_tail != NIL || (tree[item].ob_flags & SUBMENU) || !item_payload(tree+item)) return 0;
             last = item; item = tree[item].ob_next;
         }
         /* Empty boxes have NIL/NIL children. Nonempty lists must terminate

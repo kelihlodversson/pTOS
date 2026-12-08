@@ -28,6 +28,11 @@ static BOOL unchanged(const MENU_BAR_ENTRY *entries)
     return entries[0].title == 123 && entries[0].menu == 456 &&
         entries[1].title == 789 && entries[1].menu == 1011;
 }
+static WORD paint_separator(PARMBLK *params)
+{
+    return params->pb_currstate;
+}
+
 int main(void)
 {
     OBJECT tree[12];
@@ -67,6 +72,7 @@ int main(void)
     {
         UBYTE seen[2] = { 123,234 };
         OBSPEC indirect;
+        USERBLK separator = { paint_separator, 0 };
         char long_text[129];
         int i;
         setup(tree);
@@ -95,13 +101,20 @@ int main(void)
             case 3: tree[4].ob_next = NIL; break;
             case 4: tree[11].ob_tail = NIL; break;
             case 5: tree[11].ob_head = 12; break;
-            case 6: tree[4].ob_type = G_USERDEF; break;
+            case 6: tree[4].ob_type = G_USERDEF; tree[4].ob_spec.userblk = NULL; break;
             case 7: tree[4].ob_flags = SUBMENU; break;
             case 8: tree[4].ob_head = 9; break;
             default: tree[11].ob_head = 11; tree[11].ob_tail = NIL; break;
             }
             VERIFY(mn_bar_admit(tree,12,seen,2) == 0);
         }
+        setup(tree);
+        tree[4].ob_type = (G_STRING << 8) | G_USERDEF;
+        tree[4].ob_state = DISABLED;
+        tree[4].ob_spec.userblk = &separator;
+        VERIFY(mn_bar_admit(tree,12,seen,2) == 2);
+        separator.ub_code = NULL;
+        VERIFY(mn_bar_admit(tree,12,seen,2) == 0);
         setup(tree); tree[11].ob_head = tree[11].ob_tail = NIL;
         VERIFY(mn_bar_admit(tree,12,seen,2) == 2);
     }
