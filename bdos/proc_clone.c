@@ -180,14 +180,14 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
 #endif
     }
 #if CONF_WITH_MULTITHREADING
-    if (kproc_group_status(args->source, NULL)) return EACCDN;
+    if (kproc_group_status(args->source, NULL)) { kcprintf("PDBG: pcl1 group\n"); return EACCDN; }
 #endif
     space = args->process_policy == PROC_CLONE_LOADED_PROCESS ? args->prepared_space :
         kproc_active_space(args->source);
     if (args->process_policy == PROC_CLONE_LOADED_PROCESS &&
         kproc_active_space(args->source) && kproc_active_space(args->source) != space) return EACCDN;
     if (!space || (target && target != args->source && !kproc_clone_target_ready(target, NULL)))
-        return EACCDN;
+        { kcprintf("PDBG: pcl2 space/target\n"); return EACCDN; }
     tx = kalloc(sizeof(*tx));
     if (!tx) return ENSMEM;
     tx->source = tx->process = NULL;
@@ -213,7 +213,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
     tx->parent_dependency=NULL;
 #endif
     tx->source = kproc_retain_live(args->source);
-    if (!tx->source) { error = EACCDN; goto failed; }
+    if (!tx->source) { kcprintf("PDBG: pcl3 source\n"); error = EACCDN; goto failed; }
     tx->source_space = kaspace_share(space);
     if (!tx->source_space) goto failed;
     if ((args->process_policy != PROC_CLONE_LOADED_PROCESS && injected(1))) goto failed;
@@ -231,7 +231,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
             context = PROC_CONTEXT_EMPTY;
 #endif
         error = proc_create_clone_process(tx->source, resources, context, &tx->process);
-        if (error != E_OK) goto failed;
+        if (error != E_OK) { kcprintf("PDBG: pcl4 create %ld\n", (long)error); goto failed; }
         tx->owns_process = TRUE;
 #if CONF_WITH_PROCESS_FILES
         if (tx->files) {
@@ -321,7 +321,7 @@ LONG proc_clone_commit(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_RESULT *
     tx = *transaction;
 #if CONF_WITH_MULTITHREADING
     if (kproc_group_status(tx->source, NULL) || kproc_group_status(tx->process, NULL))
-        return EACCDN;
+        { kcprintf("PDBG: pcl7 commit group\n"); return EACCDN; }
 #endif
     if (tx->policy == PROC_CLONE_LOADED_PROCESS) {
         KASPACE *active = kproc_active_space(tx->process);
@@ -329,7 +329,7 @@ LONG proc_clone_commit(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_RESULT *
             !kproc_unlaunched(kproc_live_pd(tx->process)) || (active && active != tx->space) ||
             tx->startup || kthread_process(tx->thread) != tx->process ||
             kthread_aspace(tx->thread) != tx->space) return EACCDN;
-    } else if (kproc_active_space(tx->source) != tx->source_space) return EACCDN;
+    } else if (kproc_active_space(tx->source) != tx->source_space) { kcprintf("PDBG: pcl8 commit space\n"); return EACCDN; }
 #if CONF_WITH_PRIVATE_CLONE
     if (tx->space != tx->source_space &&
         !kproc_clone_private_runtime(tx->source,tx->fork_caller)) return EACCDN;
@@ -343,7 +343,7 @@ LONG proc_clone_commit(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_RESULT *
 
     if (tx->policy != PROC_CLONE_SAME_PROCESS && tx->policy != PROC_CLONE_LOADED_PROCESS) {
         if (!kproc_clone_adopt_space(tx->process, tx->thread, tx->space))
-            return EACCDN;
+            { kcprintf("PDBG: pcl9 adopt\n"); return EACCDN; }
         kproc_clone_commit_mapping_owners(tx->process,tx->space,&tx->mapping_members);
         tx->space = NULL; /* moved, not another reference */
     }
@@ -826,11 +826,14 @@ static LONG clone_start_entry(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_
         return_pid ? thread_startup_prepare_cloned(tx->source_space, tx->space, startup, TRUE, &tx->startup) :
 #endif
         thread_startup_prepare_public(tx->space,startup,&tx->startup);
+    if (error) kcprintf("PDBG: pcl11 prepare %ld\n", (long)error);
     if (!error) error = proc_clone_retain_startup_stack(tx);
+    if (error) kcprintf("PDBG: pcl5 retain_stack %ld\n", (long)error);
 #if CONF_WITH_IMAGE_POLICY_TEST
     if (!error && image_policy) error=proc_clone_prepare_image_policy(tx,image_policy);
 #endif
     if (!error) error = proc_clone_prepare_outputs(tx,pid,tid);
+    if (error) kcprintf("PDBG: pcl6 outputs %ld\n", (long)error);
     if (!error) error = proc_clone_observe_async(tx,&observer);
 #if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
     if (!error && blocks) tx->blocks = *blocks;
@@ -883,7 +886,8 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
     if (((tx->policy != PROC_CLONE_NEW_PROCESS || (!tx->owns_process && !tx->loaded_shared)) &&
          tx->policy != PROC_CLONE_SAME_PROCESS) || !tx->startup ||
         !tx->observer || tx->observer->state != PROC_CLONE_OBSERVER_PREPARED) return EINVFN;
-    if (!startup_target_live(tx) || !kthread_clone_run_ready(tx->thread)) return EACCDN;
+    if (!startup_target_live(tx) || !kthread_clone_run_ready(tx->thread))
+        { kcprintf("PDBG: pcl10 spawn ready\n"); return EACCDN; }
     if (thread_startup_state(tx->startup) != THREAD_STARTUP_OBSERVED) return EINVAL;
     if (!(tx->loaded_shared ? ksched_loaded_clone_context(tx->source,&controller) : ksched_clone_context(tx->source,&controller))) return EINVFN;
     error = ksched_task_reserve(FALSE, &slot);
@@ -905,7 +909,7 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
     if (!(tx->policy == PROC_CLONE_SAME_PROCESS ?
           kproc_clone_sibling_ready(tx->process, tx->thread, tx->space) :
           kproc_clone_run_ready(tx->process, tx->thread, tx->space)) ||
-        !startup_target_live(tx)) { error = EACCDN; goto failed; }
+        !startup_target_live(tx)) { kcprintf("PDBG: pcl12 run ready\n"); error = EACCDN; goto failed; }
 #if ARCH_M68K && CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE
     if (tx->blocks.base) {
         error = kproc_block_move_prepare(run, tx->blocks.base, tx->blocks.companion, &move);
@@ -923,7 +927,7 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
 #if CONF_WITH_PROCESS_FILES
     if (!error && tx->files) error=kproc_files_snapshot_seal(tx->files);
 #endif
-    if (error) { ksched_clone_end(&guard); goto failed; }
+    if (error) { kcprintf("PDBG: pcl13 seal %ld\n", (long)error); ksched_clone_end(&guard); goto failed; }
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_PRIVATE_CLONE_TEST || CONF_WITH_PROCESS_FILES_TEST
     if (cancel_publication) {
         cancel_publication = FALSE;

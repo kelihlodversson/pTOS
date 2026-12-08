@@ -418,7 +418,8 @@ LONG kaspace_lease_acquire(KASPACE *space, VADDR address, VADDR bytes,
         KOWNER_GUARD guard; kowner_enter(&guard,KOWNER_MAPPING);
         denied=space->mutating || space->reaping || pending_overlap(space,address,bytes);
         kowner_leave(&guard);
-        if(denied)return EACCDN;
+        if(denied){kcprintf("PDBG: lease denied mut=%d reap=%d ovl=%d first=%lx\n",
+            space->mutating,space->reaping,pending_overlap(space,address,bytes),(unsigned long)(address&~(VADDR)(USER_PAGE_SIZE-1)));return EACCDN;}
     }
 #if CONF_WITH_X86_64_MEMTEST
     if (fail_lease_after && !--fail_lease_after) return ENSMEM;
