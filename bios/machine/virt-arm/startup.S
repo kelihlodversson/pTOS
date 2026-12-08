@@ -638,15 +638,22 @@ C_SYM(arm_dispatch_irq):
     stmfd  sp!, {r0-r3, ip, lr}
     FPU_PUSH_ALL r0                 /* the interrupted code's FPU state */
 #endif
+    /* An IRQ can interrupt SVC code with SP only word-aligned. Keep
+     * the saved frame intact, but align SP for the C calls (AAPCS). */
+    push   {r4}
+    add    r4, sp, #4
+    bic    sp, sp, #7
     bl     C_SYM(virt_int_handler)
 #if CONF_WITH_IRQ_RESTART
-    mov    r0,sp
+    mov    r0,r4
     bl     C_SYM(arm_restart_user_irq)
 #endif
 #if CONF_WITH_USER_CALLBACKS
-    mov    r0,sp
+    mov    r0,r4
     bl     C_SYM(arm_callback_irq_return)
 #endif
+    sub    sp, r4, #4
+    pop    {r4}
 #if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
     ARM_IRQ_POP_CAPTURE
 #else

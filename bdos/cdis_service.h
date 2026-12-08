@@ -6,6 +6,11 @@ LONG cdis_service(ULONG operation, ULONG buffer, ULONG bytes, ULONG fd);
 #if CONF_WITH_CDIS_SURFACES
 typedef struct cdis_image CDIS_IMAGE;
 LONG cdis_image_acquire(ULONG fd, CDIS_IMAGE **result);
+/* Called while the compositor has IRQs masked and owns a bound image. */
+void cdis_image_pin(CDIS_IMAGE *image);
+void cdis_image_unpin(CDIS_IMAGE *image);
+/* Retire bindings deferred by in-progress frames, in task context. */
+void cdis_reap_images(void);
 void cdis_image_release(CDIS_IMAGE *image);
 ULONG cdis_image_revision(CDIS_IMAGE *image);
 BOOL cdis_image_is_opaque(const CDIS_IMAGE *image);

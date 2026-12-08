@@ -10,7 +10,7 @@ ULONG cuis_input_ticks(void);
 #if CONF_WITH_CDIS_SURFACES
 void cuis_compose_tick(void);
 BOOL cuis_scanout_ready(void);
-void cuis_scanout_pointer(BOOL hide);
+BOOL cuis_scanout_tracks_damage(void);
 #endif
 /* Snapshot the BIOS key modifiers while IRQs are masked. */
 ULONG cuis_input_modifiers(void);

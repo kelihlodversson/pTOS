@@ -13,7 +13,7 @@ static struct {
     MFORM form;
     LONG x, y;
     ULONG paused;
-    BOOL visible;
+    BOOL visible, pending;
     UBYTE *base;
     ULONG pitch;
     UWORD width, height;
@@ -42,6 +42,9 @@ static void restore(void)
         for (y = cursor.top; y < cursor.bottom; y++)
             memcpy(cursor.base + (ULONG)y*cursor.pitch + cursor.left*cursor.bytes,
                    cursor.saved + (y-cursor.top)*bytes,bytes);
+#if CONF_WITH_VIRTIO_GPU
+        virtio_gpu_damage(cursor.left, cursor.top, cursor.right, cursor.bottom);
+#endif
     }
     cursor.base = NULL;
 }
@@ -95,7 +98,36 @@ static void present(void)
             } else memcpy(p,&colour,sizeof(colour));
         }
     }
+#if CONF_WITH_VIRTIO_GPU
+    virtio_gpu_damage(cursor.left, cursor.top, cursor.right, cursor.bottom);
+#endif
 }
+
+BOOL cdis_cursor_intersects(LONG left, LONG top, LONG right, LONG bottom)
+{
+    return cursor.base && cursor.base == physbase() && cursor.left < right &&
+           cursor.right > left && cursor.top < bottom && cursor.bottom > top;
+}
+
+static void refresh(void)
+{
+    if (!cursor.pending || cursor.paused) return;
+#if CONF_WITH_VIRTIO_GPU
+    if (!virtio_gpu_transfer_idle()) return;
+#endif
+    cursor.pending = FALSE;
+    restore();
+    present();
+}
+
+#if CONF_WITH_VIRTIO_GPU
+void cdis_cursor_refresh(void)
+{
+    uintptr_t irq = kowner_irq_save();
+    refresh();
+    kowner_irq_restore(irq);
+}
+#endif
 
 void cdis_cursor_set(LONG x, LONG y, const MFORM *form, BOOL hidden)
 {
@@ -103,11 +135,11 @@ void cdis_cursor_set(LONG x, LONG y, const MFORM *form, BOOL hidden)
     if (!form) form = &arrow_mform;
     if (cursor.visible != !hidden || (!hidden && (cursor.x != x || cursor.y != y ||
         memcmp(&cursor.form,form,sizeof(*form)) || (!cursor.base && !cursor.paused)))) {
-        restore();
         cursor.visible = !hidden;
         cursor.x = x; cursor.y = y; cursor.form = *form;
-        present();
+        cursor.pending = TRUE;
     }
+    refresh();
     kowner_irq_restore(irq);
 }
 
@@ -116,6 +148,9 @@ void cdis_cursor_pause(BOOL pause)
     uintptr_t irq = kowner_irq_save();
     if (pause) {
         if (!cursor.paused++) restore();
-    } else if (cursor.paused && !--cursor.paused) present();
+    } else if (cursor.paused && !--cursor.paused) {
+        cursor.pending = TRUE;
+        refresh();
+    }
     kowner_irq_restore(irq);
 }

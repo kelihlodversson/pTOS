@@ -4,6 +4,7 @@
 #include "fpoll_kernel.h"
 #include "gemerror.h"
 #include "../bdos/kproc.h"
+#include "../bdos/cdis_service.h"
 #include "../bios/ikbd.h"
 
 LONG cuis_dispatch(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
@@ -49,6 +50,9 @@ LONG cuis_dispatch(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD 
         fn <= CUIS_SESSION_END ? cuis_service(fn, a) :
         cuis_window_service(fn, a, b, c,
                             d, e);
+#if CONF_WITH_CDIS_SURFACES
+    cdis_reap_images();
+#endif
     fpoll_notify();
     return result;
 }

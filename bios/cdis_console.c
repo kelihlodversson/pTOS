@@ -157,6 +157,9 @@ void cdis_console_frame(void)
     UBYTE *screen;
     ULONG rows;
     if (!terminal.base || !terminal.visible || terminal.emergency) return;
+#if CONF_WITH_VIRTIO_GPU
+    if (!virtio_gpu_transfer_idle()) return;
+#endif
     if (!terminal.copying) {
         if (!terminal.dirty) return;
         terminal.dirty = FALSE;
