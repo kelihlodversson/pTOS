@@ -75,7 +75,7 @@ static LONG copied[5];
 static BOOL fail_copy;
 static UQUAD fail_copy_address;
 static BOOL input_irqs = TRUE, input_bad_idle;
-static ULONG input_ticks, input_sleeps;
+static ULONG input_ticks, input_sleeps, poll_notifications;
 static UBYTE stream_input[32768], stream_output[32768];
 static BOOL stream_kill_peer, stream_drain_peer, stream_send_peer;
 static ULONG stream_change_after;
@@ -98,7 +98,7 @@ UQUAD cuis_input_lock(void)
 void cuis_input_unlock(UQUAD flags) { input_irqs = (flags & 0x200) != 0; }
 ULONG cuis_input_ticks(void) { return input_ticks; }
 UQUAD fpoll_now(void) { return input_ticks; }
-void fpoll_notify(void) {}
+void fpoll_notify(void) { poll_notifications++; }
 static ULONG legacy_pointer_calls;
 static ULONG input_modifiers;
 ULONG cuis_input_modifiers(void) { return input_modifiers; }

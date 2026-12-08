@@ -5,7 +5,7 @@ struct cdis_image {
     BOOL invert, transparent_first_pixel;
 };
 static CDIS_IMAGE test_images[3];
-static ULONG test_scanout[10 * 72];
+static ULONG test_scanout[10 * 72], test_composition[10 * 72];
 static unsigned long span_count;
 
 void kaspace_sample_shared(ULONG budget) { (void)budget; }
@@ -59,7 +59,7 @@ static int composition_checks(void)
     LONG session, rear, front, gap;
     CUIS_WINDOW *unbacked;
     unsigned long spans;
-    ULONG i;
+    ULONG i, notifications;
     MFORM pointer = {1, 0, 1, 0, 2, {0xe000}, {0x6000}};
     display_width = 8; display_height = 5;
     {
@@ -152,40 +152,59 @@ static int composition_checks(void)
     /* Continuing moves must not rewind the strip cursor or change which
      * geometry the current frame uses for its remaining rows. */
     display_height = 72;
+    cuis_set_composition_buffer((UBYTE *)test_composition, sizeof(test_composition));
     test_scanout[71 * 10] = 0;
+    test_scanout[103] = 0x123456;
+    test_scanout[107] = 0x654321;
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 50, 4, 3) == E_OK);
     test_images[0].revision++;
     input_ticks++; cuis_compose_tick();
-    CHECK(!cuis_scanout_ready() && test_images[2].refs == 2);
+    CHECK(frame_active() && test_images[2].refs == 2);
+    /* While the display lock suspends the frame, the software cursor can
+     * still move on the completed scanout and restore its previous pixels. */
+    CHECK(test_composition[103] == 263 && test_scanout[103] == 0x123456);
+    CHECK(cuis_display_lock(session, 1, 0) == E_OK);
+    cdis_cursor_pause(FALSE);
+    cdis_cursor_set(3,10,&pointer,FALSE);
+    CHECK(test_scanout[103] == 0xff0000);
+    input_ticks++; cuis_compose_tick();
+    CHECK(frame.row == 32);
+    cdis_cursor_set(7,10,&pointer,FALSE);
+    CHECK(test_scanout[103] == 0x123456 && test_scanout[107] == 0xff0000);
+    cdis_cursor_set(0,0,NULL,TRUE);
+    CHECK(test_scanout[107] == 0x654321);
+    cdis_cursor_pause(TRUE);
+    CHECK(cuis_display_lock(session, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 2, 1, 4, 3) == E_OK);
     input_ticks++; cuis_compose_tick();
-    CHECK(!cuis_scanout_ready());
+    CHECK(frame_active());
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 3, 1, 4, 3) == E_OK);
     input_ticks++; cuis_compose_tick();
-    CHECK(cuis_scanout_ready() && test_images[2].refs == 1);
+    CHECK(!frame_active() && test_images[2].refs == 1);
     CHECK(test_scanout[14] == 120 && test_scanout[50 * 10 + 4] == 300);
     CHECK(test_scanout[71 * 10] == 100 + 71 * 16);
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 1, 4, 3) == E_OK);
     input_ticks++; cuis_compose_tick();
-    CHECK(!cuis_scanout_ready());
+    CHECK(frame_active());
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 2, 1, 4, 3) == E_OK);
     input_ticks++; cuis_compose_tick();
-    CHECK(cuis_scanout_ready() && test_scanout[14] == 300 && test_scanout[50 * 10 + 4] == 904);
+    CHECK(!frame_active() && test_scanout[14] == 300 && test_scanout[50 * 10 + 4] == 904);
     input_ticks++; cuis_compose_tick();
-    CHECK(cuis_scanout_ready() && test_scanout[12] == 300);
+    CHECK(!frame_active() && test_scanout[12] == 300);
     /* Destroying a surface owner mid-frame must leave its sampled image
      * alive through the last strip. The next frame drops the old pixels. */
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 4, 50, 4, 3) == E_OK);
     input_ticks++; cuis_compose_tick();
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, front, 0, 0, 0, 0) == E_OK);
-    CHECK(!cuis_scanout_ready() && test_images[2].refs == 1);
+    CHECK(frame_active() && test_images[2].refs == 1);
     input_ticks++; cuis_compose_tick();
-    CHECK(cuis_scanout_ready() && !test_images[2].refs && test_scanout[50 * 10 + 4] == 300);
+    CHECK(!frame_active() && !test_images[2].refs && test_scanout[50 * 10 + 4] == 300);
     for (i = 0; i < 3; i++) {
         input_ticks++; cuis_compose_tick();
     }
-    CHECK(cuis_scanout_ready() && test_scanout[50 * 10 + 4] == 904);
+    CHECK(!frame_active() && test_scanout[50 * 10 + 4] == 904);
     display_height = 5;
+    cuis_set_composition_buffer(NULL, 0);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[14] == 120);
 
@@ -228,16 +247,21 @@ static int composition_checks(void)
      * unbacked window between them, which must receive fresh redraw work. */
     gap = cuis_window_service(CUIS_WINDOW_CREATE, 3, 1, 1, 1, 0);
     CHECK(gap >= 0);
+    CHECK(cuis_window_service(CUIS_WINDOW_POLICY, gap, 1, 0, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_SHOW, gap, 0, 0, 0, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     unbacked = window_front;
     CHECK(unbacked->handle == (UQUAD)gap);
     unbacked->redraw = FALSE;
+    unbacked->notices = 0;
     test_scanout[13] = 0x123456;
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, rear, 6, 1, 3, 2) == E_OK);
-    CHECK(!unbacked->redraw);
+    CHECK(!unbacked->redraw && !unbacked->notices);
+    notifications = poll_notifications;
     input_ticks++; cuis_compose_tick();
-    CHECK(unbacked->redraw && test_scanout[13] == 0x00555555);
+    CHECK(unbacked->redraw && unbacked->notices == CUIS_NOTICE_REDRAW);
+    CHECK(test_scanout[13] == 0x00555555);
+    CHECK(poll_notifications == notifications + 1);
     cuis_process_exit(run);
     cdis_cursor_pause(FALSE);
     display_width = 1024; display_height = 768;

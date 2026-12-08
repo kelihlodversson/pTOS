@@ -14,6 +14,8 @@ typedef struct {
 typedef struct {
     LONG left, top, right, bottom;
 } CDIS_RECT;
+void cdis_copy_rows(UBYTE *destination, const UBYTE *source, ULONG pitch,
+                    ULONG row_bytes, ULONG rows);
 void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
                        const CDIS_LAYER *layers, ULONG count, const CDIS_RECT *area);
 #endif

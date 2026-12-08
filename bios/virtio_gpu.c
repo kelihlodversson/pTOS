@@ -247,7 +247,6 @@ void virtio_gpu_update(void)
         gpu_present_state = GPU_PRESENT_IDLE;
     }
 #if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
-    if (!cuis_scanout_ready()) goto done;
     tracked = cuis_scanout_tracks_damage();
 #endif
     /* Boot, emergency and direct console writers can bypass compositing. */

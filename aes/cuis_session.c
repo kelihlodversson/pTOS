@@ -493,18 +493,30 @@ static LONG visible_regions(CUIS_WINDOW *window, CUIS_RECT **rects, ULONG *total
 }
 
 #if CONF_WITH_CDIS_SURFACES
+#define CUIS_COMPOSE_ROWS 32
+
 static BOOL scene_changed = TRUE;
-static BOOL scanout_incomplete;
+/* The virtio desktop may finish a scene in private memory while the
+ * completed scanout remains available for cursor updates. */
+static UBYTE *composition_buffer;
+static ULONG composition_bytes;
 static CDIS_RECT pending_damage;
 static struct {
     CDIS_RECT area;
     SCREEN_MODE_DESC mode;
     const UBYTE *base;
+    UBYTE *target;
     LONG row, menu;
     BOOL backdrop;
     ULONG count;
     CDIS_LAYER layers[CUIS_WINDOW_LIMIT + 1];
 } frame;
+
+void cuis_set_composition_buffer(UBYTE *buffer, ULONG bytes)
+{
+    composition_buffer = buffer;
+    composition_bytes = bytes;
+}
 
 static void damage_layer(const CDIS_LAYER *layer, const SCREEN_MODE_DESC *mode, LONG menu)
 {
@@ -648,10 +660,13 @@ static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *
     frame.area = pending_damage;
     frame.mode = *mode;
     frame.base = physbase();
+    frame.target = (UBYTE *)frame.base;
+    if (frame.area.bottom - frame.area.top > CUIS_COMPOSE_ROWS &&
+        mode->height <= composition_bytes / mode->pitch)
+        frame.target = composition_buffer;
     frame.row = frame.area.top;
     frame.menu = menu;
     frame.backdrop = backdrop;
-    scanout_incomplete = TRUE;
     pending_damage = (CDIS_RECT){0};
     scene_changed = FALSE;
     return TRUE;
@@ -661,18 +676,32 @@ static void finish_frame(void)
 {
     CUIS_WINDOW *window;
     const CDIS_RECT *area = &frame.area;
+    BOOL redraw = FALSE;
+
+    if (frame.target != frame.base) {
+        ULONG unit = frame.mode.pixel_format == SCREEN_PIXEL_RGB565 ? 2 : 4;
+        ULONG offset = area->top * frame.mode.pitch + area->left * unit;
+        BOOL pointer_paused = pause_pointer_in_area(area);
+
+        cdis_copy_rows((UBYTE *)frame.base + offset, frame.target + offset, frame.mode.pitch,
+                       (area->right - area->left) * unit, area->bottom - area->top);
+        if (pointer_paused) cdis_cursor_pause(FALSE);
+    }
+#if CONF_WITH_VIRTIO_GPU
+    virtio_gpu_damage(area->left, area->top, area->right, area->bottom);
+    virtio_gpu_frame_ready();
+#endif
 
     /* Backdrop pixels can overwrite unbacked windows anywhere in the
      * coalesced rectangle, even between two disjoint move footprints. */
     for (window = window_front; window; window = window->znext)
         if (!window->image &&
             window_intersects(window, area->left, area->top,
-                              area->right - area->left, area->bottom - area->top))
+                              area->right - area->left, area->bottom - area->top)) {
             request_window_redraw(window);
-#if CONF_WITH_VIRTIO_GPU
-    virtio_gpu_frame_ready();
-#endif
-    scanout_incomplete = FALSE;
+            redraw = TRUE;
+        }
+    if (redraw) fpoll_notify();
     release_frame();
 }
 
@@ -732,16 +761,20 @@ void cuis_compose_tick(void)
 
     strip = frame.area;
     strip.top = frame.row;
-    if (strip.bottom - strip.top > 32) strip.bottom = strip.top + 32;
-    pointer_paused = pause_pointer_in_area(&strip);
-    if (frame.backdrop)
-        cdis_console_copy_area((UBYTE *)physbase(), strip.left, strip.top,
-                               strip.right - strip.left, strip.bottom - strip.top);
-    cdis_compose_rows(&mode, (UBYTE *)physbase(), frame.layers, frame.count, &strip);
-    if (pointer_paused) cdis_cursor_pause(FALSE);
+    /* If virtio could not allocate its work buffer, paint the damage in a
+     * single pass so the VBL can still submit a complete scene. */
+    if (strip.bottom - strip.top > CUIS_COMPOSE_ROWS) {
 #if CONF_WITH_VIRTIO_GPU
-    virtio_gpu_damage(strip.left, strip.top, strip.right, strip.bottom);
+        if (frame.target != frame.base || !virtio_gpu_present())
 #endif
+            strip.bottom = strip.top + CUIS_COMPOSE_ROWS;
+    }
+    pointer_paused = frame.target == frame.base && pause_pointer_in_area(&strip);
+    if (frame.backdrop)
+        cdis_console_copy_area(frame.target, strip.left, strip.top,
+                               strip.right - strip.left, strip.bottom - strip.top);
+    cdis_compose_rows(&mode, frame.target, frame.layers, frame.count, &strip);
+    if (pointer_paused) cdis_cursor_pause(FALSE);
     frame.row = strip.bottom;
     if (!frame_active()) finish_frame();
     goto done;
@@ -749,7 +782,6 @@ inactive:
     if (frame_active()) release_frame();
     pending_damage = (CDIS_RECT){0};
     scene_changed = TRUE;
-    scanout_incomplete = FALSE;
 done:
     cuis_input_unlock(flags);
 }
@@ -757,11 +789,6 @@ done:
 BOOL cuis_scanout_tracks_damage(void)
 {
     return cdis_console_ready() && !console_owner && !console_process.file.owned && mapped_display();
-}
-
-BOOL cuis_scanout_ready(void)
-{
-    return !scanout_incomplete || !cuis_scanout_tracks_damage();
 }
 
 static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd, UQUAD x, UQUAD y)
