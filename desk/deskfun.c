@@ -709,12 +709,6 @@ static BOOL search_display(WORD curr, BYTE *pathname, BYTE *searchwild)
         newwin = TRUE;
     }
 
-    /*
-     * we open the new path, after closing the previous one (which
-     * doesn't exist if this is a new window)
-     */
-    if (!newwin)
-        pn_close(&search_window->w_pnode);
     if (!do_diropen(search_window, newwin, curr, pathname,
                     (GRECT *)&G.g_screen[search_window->w_root].ob_x, FALSE))
     {
@@ -1230,9 +1224,9 @@ static WORD fun_file2any(WORD sobj, WNODE *wn_dest, ANODE *an_dest, FNODE *fn_de
         set_all_files(path+3);
     }
 
-    pn_src = pn_open(path, NULL);
+    pn_src = &G.g_wdesktop.w_pnode;
 
-    if (pn_src)
+    if (pn_open(path, pn_src))
     {
         okay = pn_active(pn_src, FALSE);
 
@@ -1423,8 +1417,8 @@ static WORD delete_ffd(char *path, WORD icontype)
     FNODE *fn;
     WORD ret = 0;
 
-    pn = pn_open(path, NULL);
-    if (pn == NULL)     /* "can't happen" - pathname too long! */
+    pn = &G.g_wdesktop.w_pnode;
+    if (!pn_open(path, pn))     /* "can't happen" - pathname too long! */
         return 0;
 
     desk_busy_on();

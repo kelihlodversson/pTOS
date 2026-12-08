@@ -66,26 +66,15 @@ void pn_close(PNODE *thepath)
 /*
  *  Open a particular path
  */
-PNODE *pn_open(char *pathname, WNODE *pw)
+BOOL pn_open(const char *pathname, PNODE *pn)
 {
-    PNODE *thepath;
-
     if (strlen(pathname) >= LEN_ZPATH)
-        return NULL;
+        return FALSE;
 
-    /*
-     * if not associated with a specific window, use the PNODE in the
-     * desktop pseudo-window.  this happens for e.g. disk->disk copy
-     */
-    if (!pw)
-        pw = &G.g_wdesktop;
-
-    thepath = &pw->w_pnode;
-    thepath->p_flist = NULL;    /* file list starts empty */
-    strcpy(thepath->p_spec,pathname);
-    thepath->p_attr = DISPATTR;
-
-    return thepath;
+    memset(pn, 0, sizeof(*pn));
+    strcpy(pn->p_spec, pathname);
+    pn->p_attr = DISPATTR;
+    return TRUE;
 }
 
 

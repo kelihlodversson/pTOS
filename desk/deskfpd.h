@@ -84,7 +84,7 @@ typedef struct _windnode WNODE; /* see deskwin.h */
 /* Prototypes: */
 void pn_clear(WNODE *pw);
 void pn_close(PNODE *thepath);
-PNODE *pn_open(char *pathname, WNODE *pw);
+BOOL pn_open(const char *pathname, PNODE *pn);
 FNODE *pn_sort(PNODE *pn);
 WORD pn_active(PNODE *thepath, BOOL include_folders);
 FNODE *pn_selected(WNODE *pw);
