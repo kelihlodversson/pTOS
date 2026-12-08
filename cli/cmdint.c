@@ -28,7 +28,7 @@ PRIVATE LONG check_path_component(char *component);
 PRIVATE LONG copy_move(WORD argc,char **argv,WORD delete);
 PRIVATE void display_dta_detail(void);
 PRIVATE char *extract_path(char *dest,const char *src);
-PRIVATE void fixup_filespec(char *filespec);
+PRIVATE WORD fixup_filespec(char *filespec);
 PRIVATE char getyn(void);
 PRIVATE void help_display(const COMMAND *p);
 PRIVATE WORD help_lines(const COMMAND *p);
@@ -372,7 +372,7 @@ char filespec[MAXPATHLEN];
 char buf[20];
 LONG rc;
 WORD names_per_line, n;
-WORD detail = 0;
+WORD list_directory, detail = 0;
 
     if (argc > 1) {
         if (strequal(argv[1],"-l")) {
@@ -387,13 +387,18 @@ WORD detail = 0;
     filespec[0] = '\0';
     if (argc > 1)
         strcpy(filespec,argv[1]);
-    fixup_filespec(filespec);
+    list_directory = fixup_filespec(filespec);
 
     if (detail) {
         output(_("Listing of "));
         outputnl(filespec);
     }
-    for (rc = Fsfirst(filespec,0x17), n = 0; rc == 0; rc = Fsnext()) {
+    rc = Fsfirst(filespec,0x17);
+    /* Fsfirst reports an empty search as EFILNF and a missing path as EPTHNF. */
+    if (rc == EFILNF && list_directory)
+        return 0L;
+
+    for (n = 0; rc == 0; rc = Fsnext()) {
         if (constat())
             if (user_input(-1))
                 return USER_BREAK;
@@ -1058,7 +1063,8 @@ PRIVATE WORD help_wanted(const COMMAND *p,char *cmd)
     return 0;
 }
 
-PRIVATE void fixup_filespec(char *filespec)
+/* Return true for a listing of all entries in the directory. */
+PRIVATE WORD fixup_filespec(char *filespec)
 {
 char *p, *q;
 WORD drive;
@@ -1082,17 +1088,19 @@ WORD drive;
 
     strupper(filespec);
 
-    for (q = p; (*q != PATHSEP) && (q >= filespec); q--)
-        if (*q == '*')  /* wildcard, no more tweaks */
-            return;
+    for (q = p; q > filespec && q[-1] != PATHSEP && q[-1] != DRIVESEP; q--)
+        ;
+    if (strchr(q,'*') || strchr(q,'?'))
+        return strequal(q,"*.*");
 
     /* no wildcards, see if we're pointing to a dir */
     if (Fsfirst(filespec,0xff) == 0)
         if (!(dta->d_attrib & 0x10))    /* not a dir */
-            return;
+            return FALSE;
 
     /* we assume the user wants to list the contents of the directory */
     strcpy(p,"\\*.*");
+    return TRUE;
 }
 
 PRIVATE void padname(char *buf,const char *name)

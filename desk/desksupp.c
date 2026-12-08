@@ -280,17 +280,9 @@ void do_xyfix(WORD *px, WORD *py)
  * object is coming, so we do not do the zoom effect & we do not try to
  * reset the object state.
  *
- * if curr > 0, there *is* a source object: we always do the zoom effect,
- * and change the object state, but we only redraw the object when we are
- * opening a new window.  otherwise, we must be showing the new data in
- * an existing window: the FNODE for the 'source' object has already been
- * freed via pn_close(), but would be needed for the redraw because:
- *  . in text mode, a redraw will cause the userdef code for text display
- *    to access the FNODE corresponding to the source object
- *  . in icon mode, a redraw will use the name from the FNODE as the icon
- *    name.
- * if we did allow a redraw, at best the display would show the wrong
- * values (or garbage) briefly; at worst, the desktop would crash.
+ * if curr > 0, use the source object for the zoom effect and clear its
+ * selection.  When replacing a directory in the same window, defer
+ * redrawing until the caller has built the new view.
  */
 void do_wopen(WORD new_win, WORD wh, WORD curr, GRECT *pt)
 {
@@ -423,13 +415,14 @@ void remove_locate_shortcut(WORD curr)
 WORD do_diropen(WNODE *pw, WORD new_win, WORD curr_icon,
                 char *pathname, GRECT *pt, WORD redraw)
 {
+    PNODE next, previous;
     WORD ret;
 
     /* convert to hourglass */
     desk_busy_on();
 
     /* open a path node */
-    if (!pn_open(pathname, pw)) /* pathname is too long */
+    if (!pn_open(pathname, &next)) /* pathname is too long */
     {
         KDEBUG(("Pathname is too long\n"));
         desk_busy_off();
@@ -437,14 +430,19 @@ WORD do_diropen(WNODE *pw, WORD new_win, WORD curr_icon,
     }
 
     /* activate path by search and sort of directory */
-    ret = pn_active(&pw->w_pnode, TRUE);
+    ret = pn_active(&next, TRUE);
     if (ret < 0)    /* error reading directory */
     {
         KDEBUG(("Error reading directory %s\n",pathname));
-        pn_close(&pw->w_pnode);
+        pn_close(&next);
         desk_busy_off();
         return FALSE;
     }
+
+    /* Keep the old file nodes alive while the screen objects still use them. */
+    if (!new_win)
+        previous = pw->w_pnode;
+    pw->w_pnode = next;
 
     /* set new name and info lines for window */
     win_sname(pw);
@@ -461,6 +459,8 @@ WORD do_diropen(WNODE *pw, WORD new_win, WORD curr_icon,
      * by building view and make it curr.
      */
     desk_verify(pw->w_id, TRUE);
+    if (!new_win)
+        pn_close(&previous);
 
     /* make it redraw */
     if (redraw && !new_win)
@@ -1146,11 +1146,6 @@ void do_fopen(WNODE *pw, WORD curr, char *pathname, WORD allow_new_win)
         }
         rc_copy((GRECT *)&G.g_screen[pw->w_root].ob_x,&t);
     }
-    else
-    {
-        pn_close(&pw->w_pnode);
-    }
-
     if (!do_diropen(pw, new_win, curr, app_path, &t, TRUE))
     {
         if (new_win)
