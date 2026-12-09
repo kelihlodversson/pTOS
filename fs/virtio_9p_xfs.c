@@ -464,6 +464,20 @@ static long _cdecl v9p_backing_size(const FILEPTR *file, ULONG *size)
     return E_OK;
 }
 
+static void _cdecl v9p_backing_key(const FILEPTR *file, const void **identity, UQUAD *generation)
+{
+    P9GETATTR attr;
+    LONG rc = v9p_getattr((ULONG)file->fc.index, &attr);
+
+    *identity = file;
+    if (rc < 0 || (attr.mode & XFS_IFMT) != XFS_IFREG)
+    {
+        *generation = 0;
+        return;
+    }
+    *generation = attr.qid.version;
+}
+
 static long _cdecl v9p_read_at(const FILEPTR *file, ULONG offset, void *buffer, LONG len)
 {
     ULONG fid = (ULONG)file->fc.index;
@@ -805,6 +819,7 @@ void v9p_xfs_init(void)
         .component_names = v9p_component_names,
         .entry_stat = v9p_entry_stat,
         .backing_size = v9p_backing_size,
+        .backing_key = v9p_backing_key,
         .read_at = v9p_read_at,
         .ready = v9p_xfs_ready,
         .flags = PTOS_XFS_LEGACY_OPEN | PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_NO_DOS_ATTRIB |

@@ -4644,8 +4644,9 @@ static LONG image_map_backed(KPROC *kproc, FILE_BACKING *backing, const DL_IMAGE
                  hi : first + image_file_pages(s) * USER_PAGE_SIZE;
             for (va = lo & ~(VADDR)(USER_PAGE_SIZE - 1); va < hi && !rc;
                  va += USER_PAGE_SIZE) {
-                if (va >= lo && !image_page_composed(kproc, va))
-                    rc = image_compose_page(kproc, backing, plan, bias, va);
+                if (va >= lo && !image_page_composed(kproc, va + bias))
+                    rc = image_compose_page(kproc, backing, plan, bias,
+                                            va + bias);
             }
         }
     }

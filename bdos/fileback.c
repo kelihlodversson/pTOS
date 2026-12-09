@@ -269,6 +269,8 @@ BOOL fileback_current(const FILE_BACKING *b)
     if (!b->description)
         return TRUE;
     xfs_backing_key(b->description, &identity, &generation);
+    if (!identity || generation == ~(UQUAD)0)
+        return FALSE;
     return identity == b->identity && generation == b->generation;
 }
 
