@@ -25,6 +25,7 @@
 #include "kprint.h"
 #include "string.h"
 #include "endian.h"
+#include "asm.h"
 #include "mfp.h"
 #include "tosvars.h"
 #include "virtio.h"
@@ -53,6 +54,7 @@
 
 #define V9P_TIMEOUT_MSEC   1000UL
 #define V9P_TIMEOUT_TICKS  ((V9P_TIMEOUT_MSEC*CLOCKS_PER_SEC+999)/1000)
+#define V9P_POLL_LIMIT     1000000UL
 
 /* Every request but Tversion reuses this fixed tag: the driver is fully
  * synchronous (one request in flight at a time, see the design notes in
@@ -270,10 +272,19 @@ static void v9p_read_mount_tag(ULONG base)
 static LONG v9p_transact(ULONG len)
 {
     ULONG idx, rlen;
-    LONG timeout;
+    ULONG start, polls = 0;
+    BOOL polled = FALSE;
 
     if (v9p_failed)
         return EDRVNR;
+
+    /* Image retirement can close the retained fid with IRQs masked.
+     * Poll the queue then, since neither the device nor timer ISR can run. */
+#if ARCH_ARM
+    polled = (get_cpsr() & 0x80) != 0;
+#elif ARCH_M68K
+    polled = (get_sr() & 0x0700) != 0;
+#endif
 
     virtio_desc_set(&v9p_dev, 0, VIRTIO_PHYS(&v9p_dev, v9p_tbuf), len,
                      VIRTIO_DESC_F_NEXT, 1);
@@ -287,17 +298,21 @@ static LONG v9p_transact(ULONG len)
     virtio_submit(&v9p_dev, 0);
     virtio_notify(&v9p_dev);
 
-    timeout = hz_200 + V9P_TIMEOUT_TICKS;
+    start = (ULONG)hz_200;
     while (!v9p_dev.done)
     {
-        if (hz_200 >= timeout)
+        if ((ULONG)hz_200 - start >= V9P_TIMEOUT_TICKS ||
+            (polled && polls++ == V9P_POLL_LIMIT))
         {
             v9p_failed = TRUE;
             KDEBUG(("virtio_9p: request timed out\n"));
             return ETIMEDOUT;
         }
+        if (polled)
+            virtio_poll(&v9p_dev);
 #if ARCH_ARM
-        __asm__ volatile("wfi");
+        else
+            __asm__ volatile("wfi");
 #endif
     }
 
