@@ -286,6 +286,7 @@ struct private_image_snapshot {
 #if CONF_WITH_ELF_SHARED
     PROG_LAYOUT interpreter;
     UQUAD interp_entry,interp_bytes;
+    BOOL image_backed;
 #endif
 #if CONF_WITH_ELF_LOADER
     BOOL standard_entry;
@@ -1286,6 +1287,7 @@ LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source, const KTHRE
         snapshot->interpreter.seg[i].src=NULL;snapshot->interpreter.seg[i].filesz=0;
     }
     snapshot->interp_entry=source->interp_entry;snapshot->interp_bytes=source->interp_bytes;
+    snapshot->image_backed=source->image_backed;
 #endif
 #if CONF_WITH_ELF_LOADER
     snapshot->standard_entry=source->standard_entry;snapshot->initial_rsp=source->initial_rsp;
@@ -1314,6 +1316,7 @@ static void private_image_commit(KPROC *target)
 #if CONF_WITH_ELF_SHARED
     target->interpreter_layout=snapshot->interpreter;
     target->interp_entry=snapshot->interp_entry;target->interp_bytes=snapshot->interp_bytes;
+    target->image_backed=snapshot->image_backed;
 #endif
 #if CONF_WITH_ELF_LOADER
     target->standard_entry=snapshot->standard_entry;target->initial_rsp=snapshot->initial_rsp;
@@ -4424,82 +4427,176 @@ static UWORD image_protection(uint32_t flags)
     return prot;
 }
 
-static LONG image_segment_regions(KPROC *kproc, FILE_BACKING *backing,
-                                  const DL_LOAD *s, ULONG bias)
+static ULONG image_file_pages(const DL_LOAD *s)
 {
     const ULONG page = USER_PAGE_SIZE;
     const ULONG delta = s->address & (page - 1);
-    const VADDR first = (VADDR)(s->address & ~(page - 1)) + bias;
-    const ULONG file_pages = s->filesz ?
-                             (ULONG)(((UQUAD)s->filesz + delta + page - 1) / page) : 0;
-    const ULONG total = (ULONG)(((UQUAD)s->memsz + delta + page - 1) / page);
-    UBYTE *tail = NULL;
-    ULONG tail_len = 0;
-    UWORD prot = image_protection(s->flags);
+
+    return s->filesz ? (ULONG)(((UQUAD)s->filesz + delta + page - 1) / page) : 0;
+}
+
+static ULONG image_total_pages(const DL_LOAD *s)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const ULONG delta = s->address & (page - 1);
+
+    return (ULONG)(((UQUAD)s->memsz + delta + page - 1) / page);
+}
+
+/* The page holding a segment's partial final file bytes, if any. Such a
+ * page is a private page, and admitted segments may share it, so every
+ * contribution to it is composed before it is installed once. */
+static BOOL image_tail_page(const DL_LOAD *s, ULONG bias, VADDR *tail)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const ULONG delta = s->address & (page - 1);
+
+    if (!s->filesz || !((delta + s->filesz) & (page - 1)))
+        return FALSE;
+    *tail = (VADDR)((s->address + s->filesz - 1) & ~(page - 1)) + bias;
+    return TRUE;
+}
+
+/* Insert one run of whole pages, excepting pages another segment's partial
+ * tail composes; those are installed by the composition pass instead. */
+static LONG image_insert_run(KPROC *kproc, const DL_IMAGE *plan, ULONG bias,
+                             VADDR start, ULONG pages, UWORD prot,
+                             FILE_BACKING *backing, ULONG offset)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    ULONG begin = 0, j;
     LONG rc = E_OK;
 
-    if (s->filesz) {
-        ULONG full = file_pages;
+    for (j = 0; j <= pages && !rc; j++) {
+        BOOL boundary = FALSE;
 
-        if ((delta + s->filesz) & (page - 1)) {
-            ULONG skip = (file_pages - 1) * page > delta ?
-                         (file_pages - 1) * page - delta : 0;
+        if (j < pages) {
+            VADDR va = start + j * page;
+            ULONG i;
 
-            full = file_pages - 1;
-            tail_len = s->filesz - skip;
-            tail = kalloc(page);
-            if (!tail)
-                return ENSMEM;
-            memset(tail, 0, page);
-            /* The last file page holds the bytes from s->offset + skip at the
-             * segment's own page offset, which is zero once the segment
-             * spans more than one page. */
+            for (i = 0; i < plan->nload; i++) {
+                VADDR tail;
+
+                if (image_tail_page(&plan->loads[i], bias, &tail) && tail == va) {
+                    boundary = TRUE;
+                    break;
+                }
+            }
+        }
+        if (j == pages || boundary) {
+            if (j > begin)
+                rc = kaspace_mmap_insert_image(kproc->pending_space,
+                                               start + begin * page,
+                                               (j - begin) * page, prot, backing,
+                                               backing ? offset + begin * page : 0);
+            begin = j + 1;
+        }
+    }
+    return rc;
+}
+
+static LONG image_compose_page(KPROC *kproc, FILE_BACKING *backing,
+                               const DL_IMAGE *plan, ULONG bias, VADDR tail)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const VADDR un = tail - bias;
+    UBYTE *buf;
+    UWORD prot = 0;
+    ULONG i;
+    LONG rc = E_OK;
+
+    buf = kalloc(page);
+    if (!buf)
+        return ENSMEM;
+    memset(buf, 0, page);
+    for (i = 0; i < plan->nload && !rc; i++) {
+        const DL_LOAD *s = &plan->loads[i];
+        const ULONG delta = s->address & (page - 1);
+        const VADDR first = (VADDR)(s->address & ~(page - 1)) + bias;
+        const ULONG file_pages = image_file_pages(s);
+        const ULONG total = image_total_pages(s);
+        VADDR seg_tail;
+
+        if (un < first || un >= first + total * page)
+            continue;
+        prot |= image_protection(s->flags);
+        if (!s->filesz)
+            continue;
+        if (un + page <= (VADDR)(s->address + s->filesz)) {
+            rc = fileback_read(backing, (s->offset & ~(page - 1)) +
+                                         (ULONG)(un - (s->address & ~(page - 1))),
+                               buf, page);
+        } else if (image_tail_page(s, bias, &seg_tail) && seg_tail == tail) {
+            ULONG skip = (file_pages - 1) * page;
+
+            skip = skip > delta ? skip - delta : 0;
             rc = fileback_read(backing, s->offset + skip,
-                               tail + ((delta + skip) & (page - 1)), tail_len);
-            if (rc)
-                rc = EREADF;
+                               buf + ((delta + skip) & (page - 1)), s->filesz - skip);
+        } else {
+            continue;
         }
-        if (!rc && full) {
-            rc = kaspace_mmap_insert_image(kproc->pending_space, first, full * page,
-                                           prot, backing, s->offset & ~(page - 1));
-        }
-        if (!rc && tail) {
-            /* A private page with the file's own bytes; the rest of it,
-             * where zero-fill is required, stays zero. */
-            if (!aspace_load_private(kproc->pending_as, first + (file_pages - 1) * page,
-                                     page, prot, tail, page))
-                rc = ENSMEM;
-        }
-        kfree(tail);
         if (rc)
-            return rc;
+            rc = EREADF;
     }
-    if (total > file_pages) {
-        return kaspace_mmap_insert_image(kproc->pending_space, first + file_pages * page,
-                                         (total - file_pages) * page, prot, NULL, 0);
+    if (!rc) {
+        rc = kaspace_mmap_insert_image(kproc->pending_space, tail, page, prot, NULL, 0);
+        if (!rc && !aspace_load_private(kproc->pending_as, tail, page, prot, buf, page))
+            rc = ENSMEM;
     }
-    return E_OK;
+    kfree(buf);
+    return rc;
 }
 
 static LONG image_map_backed(KPROC *kproc, FILE_BACKING *backing, const DL_IMAGE *plan,
                              ULONG bias, BOOL record_filesz, PROG_LAYOUT *layout)
 {
-    ULONG i;
+    ULONG i, j;
+    LONG rc = E_OK;
 
     layout->nseg = plan->nload;
     for (i = 0; i < plan->nload; i++) {
         PROG_SEGMENT *s = &layout->seg[i];
-        LONG rc = image_segment_regions(kproc, backing, &plan->loads[i], bias);
 
-        if (rc)
-            return rc;
         s->vaddr = plan->loads[i].address + bias;
         s->filesz = record_filesz ? plan->loads[i].filesz : 0;
         s->memsz = plan->loads[i].memsz;
         s->flags = plan->loads[i].flags;
         s->src = NULL;                 /* the mappings carry the image */
     }
-    return E_OK;
+    for (i = 0; i < plan->nload && !rc; i++) {
+        const DL_LOAD *s = &plan->loads[i];
+        const VADDR first = (VADDR)(s->address & ~(USER_PAGE_SIZE - 1)) + bias;
+        const ULONG file_pages = image_file_pages(s);
+        const ULONG total = image_total_pages(s);
+        UWORD prot = image_protection(s->flags);
+        ULONG full = file_pages;
+        VADDR tail;
+
+        if (image_tail_page(s, bias, &tail))
+            full = file_pages - 1;
+        if (full)
+            rc = image_insert_run(kproc, plan, bias, first, full, prot, backing,
+                                  s->offset & ~(USER_PAGE_SIZE - 1));
+        if (!rc && total > file_pages)
+            rc = image_insert_run(kproc, plan, bias,
+                                  first + file_pages * USER_PAGE_SIZE,
+                                  total - file_pages, prot, NULL, 0);
+    }
+    for (i = 0; i < plan->nload && !rc; i++) {
+        VADDR tail;
+
+        if (!image_tail_page(&plan->loads[i], bias, &tail))
+            continue;
+        for (j = 0; j < i; j++) {
+            VADDR other;
+
+            if (image_tail_page(&plan->loads[j], bias, &other) && other == tail)
+                break;
+        }
+        if (j == i)
+            rc = image_compose_page(kproc, backing, plan, bias, tail);
+    }
+    return rc;
 }
 
 LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, FILE_BACKING *program_backing,
@@ -5089,8 +5186,11 @@ static VADDR heap_malloc_bytes(const KPROC *kproc)
         for (i = 0; i < heap->count; i++)
             bytes += (VADDR)heap->blocks[i].pages * USER_PAGE_SIZE;
 #if CONF_WITH_MMAP
-    if (kproc->active_space)
-        bytes += kaspace_mmap(kproc->active_space)->bytes;
+    if (kproc->active_space) {
+        KASPACE_MMAP *mmap = kaspace_mmap(kproc->active_space);
+
+        bytes += mmap->bytes - mmap->image_bytes;
+    }
 #endif
     return bytes;
 }

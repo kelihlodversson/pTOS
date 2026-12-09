@@ -129,6 +129,18 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
                        interp, main_plan.interp_size);
     if (rc)
         goto done;
+    /* The admission pass validated the path bytes in an earlier read; a
+     * retained backing does not promise the file has not changed since. */
+    if (interp[0] != '/' || interp[main_plan.interp_size - 1]) {
+        rc = EPLFMT;
+        goto done;
+    }
+    for (i = 1; i < main_plan.interp_size - 1; i++) {
+        if (!interp[i]) {
+            rc = EPLFMT;
+            goto done;
+        }
+    }
     pathname[0] = 'A' + bootdev;
     pathname[1] = ':';
     for (i = 0; i < main_plan.interp_size; i++) {

@@ -1735,6 +1735,8 @@ static void reap_retired(KASPACE *space)
                 if (!*link) panic("ordinary cleanup metadata lost during reentry");
                 region=*link;*link=region->next;
                 space->mmap.bytes-=region->length;
+                if (region->image)
+                    space->mmap.image_bytes-=region->length;
                 kaspace_mmap_adjust_scan(region, region->next);
                 fileback_put(region->backing);kfree(region);
             }
@@ -1919,6 +1921,7 @@ KASPACE *kaspace_adopt(ASPACE *backend)
 #if CONF_WITH_MMAP
     space->mmap.regions = NULL;
     space->mmap.bytes = 0;
+    space->mmap.image_bytes = 0;
 #endif
     {
         KOWNER_GUARD guard; kowner_enter(&guard,KOWNER_MAPPING);
@@ -2012,7 +2015,7 @@ KASPACE_MMAP *kaspace_mmap(KASPACE *space)
  * `backing` may be NULL for an anonymous zero page; otherwise it is retained
  * with its own reference. Used only on unpublished construction spaces. */
 static LONG mmap_insert_region(KASPACE *space, VADDR address, VADDR bytes, UWORD prot,
-                               FILE_BACKING *backing, ULONG offset)
+                               FILE_BACKING *backing, ULONG offset, BOOL image)
 {
     MMAP_REGION *region, **link;
 
@@ -2032,6 +2035,7 @@ static LONG mmap_insert_region(KASPACE *space, VADDR address, VADDR bytes, UWORD
     region->prot = prot;
     region->backing = backing;
     region->offset = offset;
+    region->image = image;
     region->reservation = kaspace_reservation_next();
     region->scope = NULL;
     if (!region->reservation) { kfree(region); return ENSMEM; }
@@ -2042,6 +2046,8 @@ static LONG mmap_insert_region(KASPACE *space, VADDR address, VADDR bytes, UWORD
     region->next = *link;
     *link = region;
     space->mmap.bytes += bytes;
+    if (image)
+        space->mmap.image_bytes += bytes;
     return E_OK;
 }
 
@@ -2055,14 +2061,14 @@ LONG kaspace_mmap_insert(KASPACE *space, VADDR address, VADDR bytes, UWORD prot,
         if (address < (VADDR)region->address + region->length &&
             (VADDR)region->address < address + bytes)
             return EACCDN;
-    return mmap_insert_region(space, address, bytes, prot, backing, offset);
+    return mmap_insert_region(space, address, bytes, prot, backing, offset, FALSE);
 }
 
 /* Same as kaspace_mmap_insert, for ELF image segments (#1102): a candidate
  * whose front overlaps an earlier mapping of the same image is trimmed of
- * that overlap when the covered pages are identical (same protection and,
- * for file pages, the same backing and file offset); any other overlap
- * means the image is malformed for this loader. */
+ * the intersecting prefix when the covered pages are identical (same
+ * protection and, for file pages, the same backing and file offset); any
+ * other overlap means the image is malformed for this loader. */
 LONG kaspace_mmap_insert_image(KASPACE *space, VADDR address, VADDR bytes,
                                UWORD prot, FILE_BACKING *backing, ULONG offset)
 {
@@ -2070,13 +2076,14 @@ LONG kaspace_mmap_insert_image(KASPACE *space, VADDR address, VADDR bytes,
 
     if (!space) return EINVAL;
     while (bytes) {
+        VADDR region_end, candidate_end, trim;
         for (region = space->mmap.regions; region; region = region->next)
             if (address < (VADDR)region->address + region->length &&
                 (VADDR)region->address < address + bytes)
                 break;
         if (!region)
             break;
-        if ((VADDR)region->address != address || region->prot != prot)
+        if ((VADDR)region->address > address || region->prot != prot)
             return EPLFMT;
         if (!region->backing != !backing)
             return EPLFMT;
@@ -2084,13 +2091,16 @@ LONG kaspace_mmap_insert_image(KASPACE *space, VADDR address, VADDR bytes,
                         (ULONG)(region->address - region->offset) !=
                         (ULONG)(address - offset)))
             return EPLFMT;
-        bytes -= region->length;
-        address += region->length;
-        offset += region->length;
+        region_end = (VADDR)region->address + region->length;
+        candidate_end = address + bytes;
+        trim = (region_end < candidate_end ? region_end : candidate_end) - address;
+        bytes -= trim;
+        address += trim;
+        offset += trim;
     }
     if (!bytes)
         return E_OK;
-    return mmap_insert_region(space, address, bytes, prot, backing, offset);
+    return mmap_insert_region(space, address, bytes, prot, backing, offset, TRUE);
 }
 
 static MMAP_REGION *mmap_find(KASPACE *space, UQUAD address)
@@ -2330,6 +2340,8 @@ void kaspace_shutdown_file_mappings(void)
             }
             *link = region->next;
             space->mmap.bytes -= region->length;
+            if (region->image)
+                space->mmap.image_bytes -= region->length;
             kaspace_mmap_adjust_scan(region, region->next);
             fileback_put(region->backing);
             kfree(region);
@@ -2512,6 +2524,7 @@ static LONG clone_prepared(const KASPACE *source, KASPACE **result)
             *tail = cloned; tail = &cloned->next;
         }
         copy->mmap.bytes = source->mmap.bytes;
+        copy->mmap.image_bytes = source->mmap.image_bytes;
     }
 #endif
     error=clone_captures(source,copy);

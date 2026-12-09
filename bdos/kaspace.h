@@ -184,6 +184,7 @@ typedef struct mmap_region {
     ULONG offset;
     UQUAD reservation; /* split fragments preserve this original identity */
     KASPACE_SCOPE *scope;
+    BOOL image;        /* kernel-loaded image mapping, not user allocation */
     struct mmap_region *next;
 } MMAP_REGION;
 #if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
@@ -194,6 +195,7 @@ void kaspace_mmap_adjust_scan(MMAP_REGION *removed, MMAP_REGION *survivor);
 typedef struct {
     MMAP_REGION *regions;
     UQUAD bytes;
+    UQUAD image_bytes; /* the image part of bytes, excluded from allocation use */
 } KASPACE_MMAP;
 /* Borrowed metadata, valid only while holding the containing space. */
 KASPACE_MMAP *kaspace_mmap(KASPACE *space);

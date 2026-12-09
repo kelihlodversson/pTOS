@@ -287,6 +287,11 @@ int dl_image_read(DL_IMAGE *out, const unsigned char *file, uint32_t length,
 {
     DL_IMAGE_SOURCE source;
 
+    if (!out)
+        return DL_BAD_ELF;
+    zero(out, sizeof(*out));
+    if (!file)
+        return DL_BAD_ELF;
     source.read = memory_read;
     source.context = (void *)file;
     return dl_image_read_source(out, &source, length, role, abi);
