@@ -5186,6 +5186,7 @@ static void test_interpreter_page_sharing(void)
     KASPACE *one = NULL, *two = NULL;
     const MMAP_REGION *region;
     const FILE_BACKING *previous = NULL;
+    BOOL checked_read_error = FALSE;
     unsigned shared = 0;
     int before = failures;
 
@@ -5205,12 +5206,26 @@ static void test_interpreter_page_sharing(void)
         CHECK(!aspace_translate(kaspace_backend(one), page, NULL, NULL) &&
               !aspace_translate(kaspace_backend(two), page, NULL, NULL),
               "whole image file page stays absent until first access");
+        if (!checked_read_error && (region->prot & ASPACE_PROT_EXEC)) {
+            ULONG pages = aspace_file_pages(), refs = aspace_file_references();
+            LONG error;
+
+            fileback_test_fail_reads(region->backing);
+            error = proc_clone_back_range(one, page, 1, ASPACE_PROT_USER | ASPACE_PROT_EXEC);
+            fileback_test_fail_reads(NULL);
+            CHECK(error == EREADF, "exec preparation reports a lazy entry backing read error");
+            CHECK(!aspace_translate(kaspace_backend(one), page, NULL, NULL) &&
+                  aspace_file_pages() == pages && aspace_file_references() == refs,
+                  "failed entry preparation publishes no file page or cache reference");
+            checked_read_error = TRUE;
+        }
         if (kaspace_mmap_demand_page(one, page, 0) == 1 &&
             kaspace_mmap_demand_page(two, page, 0) == 1 &&
             aspace_translate(kaspace_backend(one), page, &pa, NULL) &&
             aspace_translate(kaspace_backend(two), page, &pb, NULL) && pa == pb)
             shared++;
     }
+    CHECK(checked_read_error, "exercised an executable file-backed image page");
     CHECK(shared == 2, "independent launches share both executable and interpreter physical pages");
 done:
     kaspace_put(one);

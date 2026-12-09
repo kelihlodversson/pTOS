@@ -611,6 +611,7 @@ LONG proc_clone_back_range(KASPACE *space, VADDR address, ULONG bytes, UWORD acc
             if (backed == -1) backed = kaspace_mmap_demand_page(space,page,access);
 #endif
             if (backed == 2) return ENSMEM;
+            if (backed == 3) return EREADF;
             if (backed != 1 || !aspace_translate(as,page,NULL,&prot) || (prot & access) != access)
                 return EIMBA;
         }
