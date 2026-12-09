@@ -901,11 +901,18 @@ void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surfac
 {
     (void)context; (void)surface;
 }
+static VDI_SURFACE *redraw_surface;
+static WORD redraw_clip[4];
+static BOOL redraw_begin_failure;
 int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
                           int16_t x, int16_t y, const int16_t clip[4])
 {
     (void)context; (void)x; (void)y;
-    return surface && clip && clip[0] <= clip[2] && clip[1] <= clip[3] ? 1 : EINVAL;
+    if (redraw_begin_failure || !surface || !clip || clip[0] > clip[2] || clip[1] > clip[3])
+        return EINVAL;
+    redraw_surface = surface;
+    __builtin_memcpy(redraw_clip,clip,sizeof(redraw_clip));
+    return 1;
 }
 int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
 {
@@ -1589,6 +1596,64 @@ static int display_api_checks(void)
     display_error = 0; region_count = 0;
     return 0;
 }
+static int classic_message_redraw_checks(void)
+{
+    AES_APP_CONTEXT *app = aes_app_context(&aes_global);
+    WORD id, other, message[8] = {WM_REDRAW,0,0,0,9,20,8,7};
+    VDI_SURFACE *other_surface;
+    ULONG blocks;
+
+    id = wind_create(0,0,0,100,100);
+    other = wind_create(0,0,0,100,100);
+    CHECK(id > 0 && other > 0 && wind_open(id,10,20,30,40) && wind_open(other,10,20,30,40));
+    message[3] = id;
+    aes_global.ap_4resv = CLASSIC_CONTEXT_TAG;
+
+    region_values[0][0] = 10; region_values[0][1] = 20;
+    region_values[0][2] = 30; region_values[0][3] = 40;
+    region_count = 1;
+    CHECK(wind_update(BEG_UPDATE) && wind_get(other,WF_FIRSTXYWH,NULL,NULL,NULL,NULL));
+    other_surface = redraw_surface;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_nesting == 1 && app->windows.redraw_scopes == 1 &&
+          !app->windows.legacy_redraw && redraw_surface == other_surface);
+    CHECK(wind_update(END_UPDATE) && !display_nesting);
+    region_count = 0;
+
+    CHECK(!app->graphics.mouse_depth);
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_nesting == 1 && app->windows.legacy_redraw &&
+          app->windows.redraw_scopes == 1 && redraw_surface != other_surface);
+    CHECK(redraw_clip[0] == 11 && redraw_clip[1] == 21 && redraw_clip[2] == 16 && redraw_clip[3] == 26);
+    CHECK(aes_end_legacy_redraw(&aes_global) && !display_nesting && !app->windows.redraw_scopes);
+
+    blocks = display_block_requests;
+    message[3] = 32767;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_block_requests == blocks);
+    message[3] = id;
+    message[0] = WM_TOPPED;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_block_requests == blocks);
+    message[0] = WM_REDRAW;
+    message[4] = 100;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(!display_nesting && !app->windows.legacy_redraw && !app->windows.redraw_scopes);
+    message[4] = 9;
+    redraw_begin_failure = TRUE;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(!display_nesting && !app->windows.legacy_redraw && !app->windows.redraw_scopes);
+    redraw_begin_failure = FALSE;
+
+    CHECK(wind_close(id));
+    blocks = display_block_requests;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_block_requests == blocks && !display_nesting);
+    aes_global.ap_4resv = 0;
+    CHECK(wind_delete(id) && wind_delete(other));
+    return 0;
+}
+
 static int window_message_checks(void)
 {
     short id, message[8], x, y, buttons, mods, key, clicks;
@@ -1873,6 +1938,7 @@ int main(void)
     failure = 0;
     CHECK(child_message_checks() == 0 && event_checks() == 0 && input_api_checks() == 0);
     CHECK(gem_window_checks(&other) == 0 && window_failures() == 0 && frame_failures() == 0 && frame_event_checks() == 0 && control_api_checks() == 0 && control_timer_checks() == 0 && move_api_checks() == 0 && arrow_api_checks() == 0 && slider_api_checks() == 0 && size_api_checks() == 0 && display_api_checks() == 0 && window_message_checks() == 0 && metadata_checks() == 0);
+    CHECK(classic_message_redraw_checks() == 0);
     CHECK(window_desktop_api_checks(&other) == 0);
     CHECK(mt_appl_getinfo(-1, NULL, NULL, NULL, NULL, &other) == 0);
     held = wind_create(0, 0, 0, 10, 10); CHECK(held > 0);

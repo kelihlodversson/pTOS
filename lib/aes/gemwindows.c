@@ -74,17 +74,18 @@ BOOL aes_end_legacy_redraw(AESGLOBAL *global)
     return release_update(app,aes_application_session(global));
 }
 
-static BOOL begin_legacy_redraw(AESGLOBAL *global)
+static BOOL begin_legacy_redraw(AESGLOBAL *global, BOOL from_message)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     AES_WINDOW_STATE *windows = &app->windows;
-    /* Classic apps may bracket incremental drawing with a hidden mouse
-     * and a visible-region query, without an explicit wind_update().
-     * Wait for the grant before returning a region for them to draw. */
+    /* A classic redraw message or a hidden-mouse region query can start
+     * drawing without an explicit wind_update(). Wait for the display grant. */
     if (global->ap_4resv != CLASSIC_CONTEXT_TAG ||
-        !app->graphics.surface_handle || !app->graphics.mouse_depth) return TRUE;
+        !app->graphics.surface_handle || (!from_message && !app->graphics.mouse_depth))
+        return !from_message;
     if (windows->redraw_owner_tid == aes_redraw_tid() &&
-        (windows->update_depth || windows->frame_overlays || windows->redraw_scopes)) return TRUE;
+        (windows->update_depth || windows->frame_overlays || windows->redraw_scopes))
+        return !from_message;  /* A message must never replace a caller-owned target. */
     if (!mt_wind_update(BEG_UPDATE,global)) return FALSE;
     windows->legacy_redraw = TRUE;
     return TRUE;
@@ -218,6 +219,46 @@ static struct gem_window *lookup(short id, AESGLOBAL *global)
     for (i = 0; i < GEM_WINDOW_LIMIT; i++)
         if (window_state(global)->entries[i].id == id) return &window_state(global)->entries[i];
     return NULL;
+}
+
+static BOOL window_work(const struct gem_window *window, GRECT *work, AESGLOBAL *global)
+{
+    return mt_wind_calc(WC_WORK,window->kind,window->current.g_x,window->current.g_y,
+                        window->current.g_w,window->current.g_h,
+                        &work->g_x,&work->g_y,&work->g_w,&work->g_h,global);
+}
+
+static BOOL clip_to_work(const CUIS_RECT *region, const GRECT *work, GRECT *out)
+{
+    LONG left = max(region->x,work->g_x), top = max(region->y,work->g_y);
+    LONG right = min(region->x + region->width,(LONG)work->g_x + work->g_w);
+    LONG bottom = min(region->y + region->height,(LONG)work->g_y + work->g_h);
+    if (right <= left || bottom <= top) return FALSE;
+    *out = (GRECT){left,top,right-left,bottom-top};
+    return TRUE;
+}
+
+void aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
+{
+    struct gem_window *window;
+    CUIS_RECT damage;
+    GRECT work, clip;
+    WORD id;
+
+    if (message[0] != WM_REDRAW || message[6] <= 0 || message[7] <= 0)
+        return;
+    id = message[3];
+    damage = (CUIS_RECT){message[4],message[5],message[6],message[7]};
+    window = lookup(id,global);
+    if (!window || !window->open || !begin_legacy_redraw(global,TRUE)) return;
+    /* Resolve the backing again after a potentially blocking grant. */
+    window = lookup(id,global);
+    if (window && window->open && window->backing.surface &&
+        window_work(window,&work,global) && clip_to_work(&damage,&work,&clip) &&
+        select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
+                      window->current.g_y+window->backing.y,&clip))
+        return;
+    (void)aes_end_legacy_redraw(global);
 }
 
 static void output(const GRECT *r, short *x, short *y, short *w, short *h)
@@ -472,7 +513,7 @@ static short local_wind_delete(short id, AESGLOBAL *global)
 static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AESGLOBAL *global)
 {
     CUIS_RECT state;
-    LONG result, left, top, right, bottom, edge;
+    LONG result;
     ULONG index;
     GRECT work;
     struct visible_region *snapshot = NULL, **tail = &snapshot, *item;
@@ -491,9 +532,7 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
         discard_regions(&window->regions);
         window->regions = snapshot;
     }
-    if (!mt_wind_calc(WC_WORK, window->kind, window->current.g_x, window->current.g_y,
-                  window->current.g_w, window->current.g_h,
-                  &work.g_x, &work.g_y, &work.g_w, &work.g_h, global)) return 0;
+    if (!window_work(window,&work,global)) return 0;
     for (;;) {
         item = window->regions;
         if (!item) {
@@ -503,17 +542,7 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
         state = item->bounds;
         window->regions = item->next;
         (void)aes_resource_discard(item);
-        left = state.x > work.g_x ? state.x : work.g_x;
-        top = state.y > work.g_y ? state.y : work.g_y;
-        right = state.x + state.width; edge = (LONG)work.g_x + work.g_w;
-        if (right > edge) right = edge;
-        bottom = state.y + state.height; edge = (LONG)work.g_y + work.g_h;
-        if (bottom > edge) bottom = edge;
-        if (work.g_w > 0 && work.g_h > 0 && right > left && bottom > top) {
-            out->g_x = (short)left; out->g_y = (short)top;
-            out->g_w = (short)(right - left); out->g_h = (short)(bottom - top);
-            return 1;
-        }
+        if (clip_to_work(&state,&work,out)) return 1;
     }
 }
 
@@ -790,9 +819,7 @@ static LONG window_messages(LONG session, AESGLOBAL *global, BOOL polling)
         message[3] = window->id;
         if (kind == CUIS_NOTICE_REDRAW) {
             message[0] = WM_REDRAW;
-            if (!mt_wind_calc(WC_WORK, window->kind, window->current.g_x, window->current.g_y,
-                          window->current.g_w, window->current.g_h,
-                          &work.g_x, &work.g_y, &work.g_w, &work.g_h, global)) return EIMBA;
+            if (!window_work(window,&work,global)) return EIMBA;
             message[4] = work.g_x; message[5] = work.g_y;
             message[6] = work.g_w > 0 ? work.g_w : 0;
             message[7] = work.g_h > 0 ? work.g_h : 0;
@@ -935,7 +962,7 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
     switch (field) {
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
-        if (!begin_legacy_redraw(global)) return 0;
+        if (!begin_legacy_redraw(global,FALSE)) return 0;
         if (window->id != id || !visible_work(window, field == WF_FIRSTXYWH, &r, global) ||
             !select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
                            window->current.g_y+window->backing.y,&r)) {
@@ -1092,9 +1119,7 @@ short mt_wind_draw_begin(short id, AES_WINDOW_SCOPE *scope, AESGLOBAL *global)
     app = aes_app_context(global);
     window = lookup(id,global);
     if (window && window->open && window->backing.surface &&
-        mt_wind_calc(WC_WORK,window->kind,window->current.g_x,window->current.g_y,
-                     window->current.g_w,window->current.g_h,
-                     &work.g_x,&work.g_y,&work.g_w,&work.g_h,global) &&
+        window_work(window,&work,global) &&
         work.g_w > 0 && work.g_h > 0) {
         token = begin_redraw(app,window->backing.surface,window->current.g_x+window->backing.x,
                              window->current.g_y+window->backing.y,&work);

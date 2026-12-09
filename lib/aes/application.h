@@ -18,6 +18,7 @@ LONG aes_window_messages(LONG session, AESGLOBAL *global);
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global);
 BOOL aes_resources_reset(AESGLOBAL *global);
 void aes_windows_reset(AESGLOBAL *global);
+void aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global);
 BOOL aes_end_legacy_redraw(AESGLOBAL *global);
 LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD head);
 BOOL aes_windows_pending(AESGLOBAL *global);
