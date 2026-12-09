@@ -200,6 +200,9 @@ static void rights(void)
     union { struct cmsghdr align; unsigned char data[CMSG_SPACE(sizeof(int))]; } control;
     struct cmsghdr *cmsg;
     const char *path = "V:\\RAM\\REGRIGHT.TMP";
+#ifdef TEST_WITH_MMAP
+    long original;
+#endif
 
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     (void)Fdelete(path);
@@ -207,6 +210,10 @@ static void rights(void)
     CHECK(fd >= 0);
     CHECK(Fwrite(fd, 3, "XYz") == 3 && Fseek(1, fd, 0) == 1);
     CHECK(Fdelete(path) == 0);
+#ifdef TEST_WITH_MMAP
+    original = trap_1_wllllll(0x17e, 0L, PAGE, PROT_READ_WRITE, MAP_SHARED, fd, 0L);
+    CHECK(original > 0);
+#endif
     raw.msg_iov = &vec;
     raw.msg_iovlen = 1;
     raw.msg_accrights = invalid;
@@ -260,7 +267,9 @@ static void rights(void)
         CHECK(close(received) == 0);
         CHECK(((volatile char *)mapped)[0] == 'X');
         ((volatile char *)mapped)[0] = 'Z';
+        CHECK(((volatile char *)original)[0] == 'Z');
         CHECK(trap_1_wll(0x17f, mapped, PAGE) == 0);
+        CHECK(trap_1_wll(0x17f, original, PAGE) == 0);
     }
 #else
     CHECK(close(received) == 0);
