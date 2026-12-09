@@ -198,6 +198,7 @@ if grep -q '^CONF_WITH_ELF_SHARED=y' .config; then
     [ "$(grep -c 'x32 dynamic CRT lifecycle: PASS' "$log")" -eq 8 ]
     grep -q 'x86-64 LD.SO runtime: PASS' "$log"
     grep -q 'x86-64 PT_INTERP startup: PASS' "$log"
+    grep -q 'x86-64 kernel ELF image demand paging and sharing: PASS' "$log"
 fi
 if grep -q '^CONF_WITH_LIBAES *= *y' obj/auto.conf; then
     if grep -q '^CONF_WITH_USER_CALLBACKS *= *y' obj/auto.conf; then

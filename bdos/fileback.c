@@ -19,7 +19,7 @@ struct file_backing {
     const struct ptos_xfs_extensions *provider;
     UQUAD generation;
     ULONG references, size;
-    BOOL current, shared;
+    BOOL current, shared, versioned;
 };
 static FILE_BACKING *backings;
 #if CONF_WITH_X86_64_MEMTEST
@@ -89,11 +89,11 @@ void fileback_reap(void)
     (void)DISK_CALL(fileback_barrier());
 }
 
-/* A backing for a program reader's open description: same contract as the
- * handle path, so image faults keep file identity without the loader's
- * handle. Private backings with an identity are shared by cached reference. */
+/* Private backings with an identity are shared by cached reference. Keep
+ * versioned images in a separate cache generation from ordinary mappings,
+ * which can populate file pages without checking for a mutation. */
 static LONG fileback_from_description(XFS_FILE *description, BOOL shared,
-                                        BOOL write, FILE_BACKING **out)
+                                      BOOL write, BOOL versioned, FILE_BACKING **out)
 {
     FILE_BACKING *b, *cached;
     LONG rc;
@@ -114,14 +114,20 @@ static LONG fileback_from_description(XFS_FILE *description, BOOL shared,
     }
     memset(b, 0, sizeof(*b));
     b->description = description;
+    b->versioned = versioned;
+    if (versioned)
+        xfs_backing_key(description, &b->identity, &b->generation);
     rc = DISK_CALL(xfs_backing_size(description, &b->size));
+    if (rc == E_OK && versioned && !fileback_current(b))
+        rc = EREADF;
     if (rc < 0) {
         xfs_close_file(description);
         kfree(b);
         return rc;
     }
     b->provider = description->extensions;
-    xfs_backing_key(description, &b->identity, &b->generation);
+    if (!versioned)
+        xfs_backing_key(description, &b->identity, &b->generation);
     if (shared && !b->identity) {
         xfs_close_file(description);
         kfree(b);
@@ -130,7 +136,8 @@ static LONG fileback_from_description(XFS_FILE *description, BOOL shared,
     for (cached = backings; !shared && b->identity && b->generation != ~(UQUAD)0 && cached;
          cached = cached->next) {
         if (cached->file || cached->shared || !cached->references || cached->provider != b->provider ||
-            cached->identity != b->identity || cached->generation != b->generation)
+            cached->identity != b->identity || cached->generation != b->generation ||
+            cached->versioned != versioned || (versioned && cached->size != b->size))
             continue;
         rc = fileback_try_hold(cached) ? E_OK : EAGAIN;
         xfs_close_file(description);
@@ -150,10 +157,10 @@ static LONG fileback_from_description(XFS_FILE *description, BOOL shared,
     return E_OK;
 }
 
-LONG fileback_get_description(XFS_FILE *description, FILE_BACKING **out)
+LONG fileback_get_image(XFS_FILE *description, FILE_BACKING **out)
 {
     fileback_reap();
-    return fileback_from_description(description, FALSE, FALSE, out);
+    return fileback_from_description(description, FALSE, FALSE, TRUE, out);
 }
 
 static LONG fileback_open(LONG handle, BOOL shared, BOOL write, FILE_BACKING **out)
@@ -166,7 +173,7 @@ static LONG fileback_open(LONG handle, BOOL shared, BOOL write, FILE_BACKING **o
     if (handle < 0 || handle >= NUMHANDLES) return EIHNDL;
     if (fs_handle_lookup(handle, &opened) != E_OK || opened.bios) return EIHNDL;
     if (opened.slot->f_xfs)
-        return fileback_from_description(opened.slot->f_xfs, shared, write, out);
+        return fileback_from_description(opened.slot->f_xfs, shared, write, FALSE, out);
     if (shared) return EOPNOTSUPP;
     fd = opened.slot->f_ofd;
     if ((fd->o_mod & MODE_FAC) == WO_MODE || (fd->o_dfd->o_flag & (O_MEDIA_LOST | O_CLOSING))) return EACCDN;
@@ -179,6 +186,7 @@ static LONG fileback_open(LONG handle, BOOL shared, BOOL write, FILE_BACKING **o
     b = kalloc(sizeof(*b));
     if (!b) return ENSMEM;
     if (!ofd_hold(fd)) { kfree(b); return EACCDN; }
+    memset(b, 0, sizeof(*b));
     b->file = fd; b->references = 1; b->size = fd->o_dfd->o_fileln; b->current = TRUE;
     b->next = backings; backings = b; *out = b;
     return E_OK;
@@ -218,7 +226,8 @@ LONG fileback_shared_page(FILE_BACKING *b, ULONG offset, BOOL write, PADDR *phys
 
 BOOL fileback_hole(FILE_BACKING *b, ULONG offset, ULONG length)
 {
-    return b->description && xfs_backing_hole(b->description,offset,length);
+    /* A versioned page must be read with both version checks, even for holes. */
+    return !b->versioned && b->description && xfs_backing_hole(b->description,offset,length);
 }
 
 const void *fileback_identity(const FILE_BACKING *b) { return b->identity; }
@@ -306,17 +315,17 @@ static LONG fileback_transfer(FILE_BACKING *b, ULONG offset, void *buffer, LONG 
     return fat_read_at(b->file, offset, buffer, size);
 }
 
-LONG fileback_read_at(FILE_BACKING *b, ULONG offset, void *buffer, LONG size)
+LONG fileback_read_image(FILE_BACKING *b, ULONG offset, void *buffer, ULONG size)
 {
-    ULONG limit;
     LONG rc;
 
-    if (size < 0) return ERANGE;
-    rc = fileback_read_limit(b,&limit);
-    if (rc < 0) return rc;
-    if (offset > limit) return ERANGE;
-    if ((ULONG)size > limit - offset) size = (LONG)(limit - offset);
-    return fileback_transfer(b,offset,buffer,size);
+    if (!b->versioned || offset > b->size || size > b->size - offset ||
+        size > INT32_MAX || !fileback_current(b))
+        return EREADF;
+    rc = DISK_CALL(fileback_transfer(b, offset, buffer, (LONG)size));
+    if (rc < 0)
+        return rc;
+    return rc == (LONG)size && fileback_current(b) ? E_OK : EREADF;
 }
 
 LONG fileback_read(FILE_BACKING *b, ULONG offset, void *buffer, ULONG size)
@@ -324,6 +333,8 @@ LONG fileback_read(FILE_BACKING *b, ULONG offset, void *buffer, ULONG size)
     ULONG limit, count;
     LONG rc;
 
+    if (b->versioned)
+        return fileback_read_image(b, offset, buffer, size);
     if (size > INT32_MAX || fileback_read_limit(b,&limit) < 0 || offset >= limit)
         return EREADF;
     count = limit - offset < size ? limit - offset : size;

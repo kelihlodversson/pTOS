@@ -5176,6 +5176,53 @@ static void discard_interpreter(long address)
     CHECK(Mfree(pd) == 0 && Mfree(env) == 0, "discard staged interpreter and environment");
 }
 
+static void test_interpreter_page_sharing(void)
+{
+    static const char tail[] = { 0, 0 };
+    static const char env[] = "\0";
+    static char path[] = "C:\\CLIENT.TOS";
+    long a = Pexec(PE_KERNEL|PE_LOAD, path, tail, env);
+    long b = Pexec(PE_KERNEL|PE_LOAD, path, tail, env);
+    KASPACE *one = NULL, *two = NULL;
+    const MMAP_REGION *region;
+    const FILE_BACKING *previous = NULL;
+    unsigned shared = 0;
+    int before = failures;
+
+    CHECK(a > 0 && b > 0, "stage independent dynamic executable launches");
+    if (a <= 0 || b <= 0) goto done;
+    one = kproc_test_retain_pending((PD *)(uintptr_t)a);
+    two = kproc_test_retain_pending((PD *)(uintptr_t)b);
+    CHECK(one && two && one != two, "retain independent pending image roots");
+    if (!one || !two || one == two) goto done;
+    for (region = kaspace_mmap(one)->regions; region; region = region->next) {
+        VADDR page = region->address;
+        PADDR pa, pb;
+
+        if (!region->image || !region->backing || region->backing == previous)
+            continue;
+        previous = region->backing;
+        CHECK(!aspace_translate(kaspace_backend(one), page, NULL, NULL) &&
+              !aspace_translate(kaspace_backend(two), page, NULL, NULL),
+              "whole image file page stays absent until first access");
+        if (kaspace_mmap_demand_page(one, page, 0) == 1 &&
+            kaspace_mmap_demand_page(two, page, 0) == 1 &&
+            aspace_translate(kaspace_backend(one), page, &pa, NULL) &&
+            aspace_translate(kaspace_backend(two), page, &pb, NULL) && pa == pb)
+            shared++;
+    }
+    CHECK(shared == 2, "independent launches share both executable and interpreter physical pages");
+done:
+    kaspace_put(one);
+    kaspace_put(two);
+    if (a > 0) discard_interpreter(a);
+    if (b > 0) discard_interpreter(b);
+    CHECK(!aspace_file_pages() && !aspace_file_references(),
+          "staged image pages and cache references are reclaimed");
+    kcprintf("x86-64 kernel ELF image demand paging and sharing: %s\n",
+             failures == before ? "PASS" : "FAIL");
+}
+
 static void test_interpreter_failures(void)
 {
     static const char tail[] = { 0, 0 };
@@ -5719,6 +5766,7 @@ static void test_ring3(void)
         probe_expect('3', 0, "ring-3 shared objects: relocations, GOT/PLT, constructor, private data");
         probe_expect('2', 0, "PT_INTERP initial stack, auxv and argument vectors with repeated cleanup");
         test_interpreter_failures();
+        test_interpreter_page_sharing();
         shared_before = aspace_file_cross_shares();
         probe_expect('1', 0, "filesystem LD.SO: binding, preinit/init/fini order, repeated cleanup");
         CHECK(aspace_file_cross_shares() != shared_before,

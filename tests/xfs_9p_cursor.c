@@ -31,6 +31,8 @@ static const UQUAD identities[] = {0x100001234ULL, 0x200001234ULL};
 static const char *names[] = {"first", "second"};
 static ULONG reply_size;
 static const char *invalid_name;
+static BOOL getattr_failed;
+static UQUAD mtime_nsec = 7;
 
 /* File seeking is outside this directory-only transport fixture. */
 LONG xfs_bounded_seek(LONG position, ULONG size, LONG offset, WORD whence)
@@ -64,12 +66,31 @@ void virtio_notify(VIRTIO_DEV *dev)
 {
     UBYTE *p = v9p_rbuf + 7;
     UQUAD received;
+    ULONG fid;
     unsigned entry;
-    if (v9p_tbuf[4] == P9_TWALK) {
+    if (v9p_tbuf[4] == P9_TWALK ||
+        (v9p_tbuf[4] == P9_TGETATTR && getattr_failed)) {
         v9p_rbuf[4] = P9_RLERROR;
         v9p_put16(v9p_rbuf + 5, V9P_TAG);
         v9p_put32(p, 2);  /* ENOENT: the listed name was removed before the walk. */
         reply_size = 11;
+        v9p_put32(v9p_rbuf, reply_size);
+        dev->done = TRUE;
+        return;
+    }
+    if (v9p_tbuf[4] == P9_TGETATTR) {
+        v9p_get32(v9p_tbuf + 7, &fid);
+        CHECK(fid < 3);
+        v9p_rbuf[4] = P9_RGETATTR;
+        v9p_put16(v9p_rbuf + 5, V9P_TAG);
+        memset(p, 0, 153);
+        v9p_put64(p, P9_GETATTR_BASIC);
+        v9p_put64(p + 13, identities[fid == 2]);
+        v9p_put32(p + 21, XFS_IFREG | 0644);
+        v9p_put64(p + 49, 8192);
+        v9p_put64(p + 89, 42);
+        v9p_put64(p + 97, mtime_nsec);
+        reply_size = 160;
         v9p_put32(v9p_rbuf, reply_size);
         dev->done = TRUE;
         return;
@@ -104,6 +125,27 @@ BOOL virtio_pop_used(VIRTIO_DEV *dev, ULONG *index, ULONG *bytes)
     *index = 0;
     *bytes = reply_size;
     return TRUE;
+}
+
+static void check_backing_keys(void)
+{
+    FILEPTR one = {0}, two = {0};
+    const void *identity, *other;
+    UQUAD generation, version;
+
+    two.fc.index = 1;
+    v9p_backing_key(&one, &identity, &generation);
+    v9p_backing_key(&two, &other, &version);
+    CHECK(identity && identity == other && generation == version);
+    two.fc.index = 2;
+    v9p_backing_key(&two, &other, &version);
+    CHECK(other && other != identity);
+    mtime_nsec++;
+    v9p_backing_key(&one, &other, &version);
+    CHECK(other == identity && version != generation);
+    getattr_failed = TRUE;
+    v9p_backing_key(&one, &other, &version);
+    CHECK(!other);
 }
 
 int main(void)
@@ -146,6 +188,8 @@ int main(void)
         CHECK(!v9p_xfs_release(&fc) && !v9p_xfs_release(&dup));
         CHECK(!v9p_fid_pool[0].used);
     }
+    check_backing_keys();
     puts("9p full-width directory offsets, colliding QIDs and UTF-8 records: PASS");
+    puts("9p backing keys: independent opens, full QIDs, same-second mutation and failed getattr: PASS");
     return 0;
 }

@@ -906,9 +906,9 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
         return EINTRN;
     }
 
-    /* The fixed prefix through ctime_sec is 120 bytes, including the
+    /* The fixed prefix through ctime_nsec is 128 bytes, including the
      * seven-byte message header. All offsets are independent of padding. */
-    if ((ULONG)rc < 120)
+    if ((ULONG)rc < 128)
     {
         KDEBUG(("virtio_9p: Rgetattr reply too short\n"));
         return EINTRN;
@@ -926,7 +926,9 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
     rp = v9p_get64(rp, &out->blocks);
     rp = v9p_get64(rp, &out->atime_sec);
     rp = v9p_get64(rp + 8, &out->mtime_sec);
-    v9p_get64(rp + 8, &out->ctime_sec);
+    rp = v9p_get64(rp, &out->mtime_nsec);
+    rp = v9p_get64(rp, &out->ctime_sec);
+    v9p_get64(rp, &out->ctime_nsec);
 
     return E_OK;
 }

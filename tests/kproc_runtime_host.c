@@ -55,6 +55,45 @@ BOOL fileback_try_hold(FILE_BACKING *backing) { CHECK(!backing);return TRUE; }
 LONG fileback_get(LONG handle,FILE_BACKING **backing)
 { (void)handle;(void)backing;abort();return EIHNDL; }
 ULONG fileback_size(const FILE_BACKING *backing) { (void)backing;abort();return 0; }
+
+static void shared_image_mappings(void)
+{
+    KPROC owner = {0}, peer = {0};
+    PD pd = {0};
+    VADDR image = PTOS_MMAP_BASE, ordinary = image + 4 * TEST_PAGE;
+    ULONG metadata = metadata_live, ram = physical_live;
+    UWORD rights = ASPACE_PROT_USER | ASPACE_PROT_WRITE;
+
+    owner.aspace = aspace_create();
+    owner.active_space = kaspace_adopt(owner.aspace);
+    CHECK(owner.active_space);
+    CHECK(kaspace_mmap_insert_image(owner.active_space, image, 3 * TEST_PAGE,
+                                    rights, NULL, 0) == E_OK);
+    owner.has_image = TRUE;
+    owner.layout.nseg = 1;
+    owner.layout.seg[0].memsz = 3 * TEST_PAGE;
+    owner.lim_data = TEST_PAGE;
+    owner.lim_core = 4 * TEST_PAGE;
+    CHECK(heap_malloc_bytes(&owner) == 0 && alloc_room(&owner) == TEST_PAGE);
+
+    peer.pd = &pd;
+    peer.number = 1;
+    peer.aspace = owner.aspace;
+    peer.active_space = kaspace_share(owner.active_space);
+    kproc_list = &peer;
+    CHECK(!peer.image_backed && do_munmap(&pd, image, TEST_PAGE, 0, 0, FALSE) == EACCDN);
+    CHECK(do_mprot(&pd, image + TEST_PAGE, TEST_PAGE, PROT_READ) == E_OK);
+    CHECK(do_munmap(&pd, image + TEST_PAGE, TEST_PAGE, 0, 0, FALSE) == EACCDN);
+    CHECK(kaspace_mmap_insert(owner.active_space, ordinary, TEST_PAGE, rights, NULL, 0) == E_OK);
+    CHECK(heap_malloc_bytes(&owner) == TEST_PAGE && alloc_room(&owner) == 0);
+    CHECK(do_munmap(&pd, ordinary, TEST_PAGE, 0, 0, FALSE) == E_OK);
+    CHECK(heap_malloc_bytes(&owner) == 0 && alloc_room(&owner) == TEST_PAGE);
+    kproc_list = NULL;
+    kaspace_put(peer.active_space);
+    kaspace_put(owner.active_space);
+    CHECK(metadata_live == metadata && physical_live == ram);
+    puts("Shared ELF image mappings: canonical unmap protection across Mprot splits and allocation limits: PASS");
+}
 #endif
 #if defined(BORROW_GENERIC)
 void aspace_hw_drop_tables(PADDR root,const PADDR *pages,ULONG count)
@@ -194,6 +233,9 @@ int main(void)
     legacy_image_policy();
 #endif
     retiring_construction_borrows();
+#if CONF_WITH_MMAP
+    shared_image_mappings();
+#endif
 #if CONF_WITH_SHARED_VM_PEXEC
     supervisor_clone_metadata();
 #endif

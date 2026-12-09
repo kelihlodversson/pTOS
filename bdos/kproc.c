@@ -4457,19 +4457,6 @@ static BOOL image_tail_page(const DL_LOAD *s, ULONG bias, VADDR *tail)
     return TRUE;
 }
 
-/* Loader reads must be exact and mutation-free: unlike ordinary mappings,
- * image metadata and content describe one file version (#1102). */
-static LONG image_read_backing(FILE_BACKING *backing, ULONG offset,
-                               void *buffer, ULONG size)
-{
-    LONG rc = fileback_current(backing) ?
-              fileback_read_at(backing, offset, buffer, (LONG)size) : EREADF;
-
-    if (rc < 0)
-        return rc;
-    return rc == (LONG)size ? E_OK : EREADF;
-}
-
 /* Pages composed from several segments' contributions: partial tail pages,
  * and full file pages sharing a page with another segment's zero-fill. */
 static BOOL image_shared_page(const DL_IMAGE *plan, ULONG bias, VADDR va)
@@ -4573,7 +4560,7 @@ static LONG image_compose_page(KPROC *kproc, FILE_BACKING *backing,
         hi = un + page <= (VADDR)(s->address + s->filesz) ?
              un + page : (VADDR)(s->address + s->filesz);
         if (lo < hi)
-            rc = image_read_backing(backing, s->offset + (ULONG)(lo - s->address),
+            rc = fileback_read_image(backing, s->offset + (ULONG)(lo - s->address),
                                     buf + (ULONG)(lo - un), (ULONG)(hi - lo));
     }
     if (!rc) {
@@ -5408,7 +5395,7 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     region->block_id = region->block_parent = 0;
     region->block_base = region->block_end = 0;
 #endif
-    region->backing = NULL; region->offset = 0;
+    region->backing = NULL; region->offset = 0; region->image = FALSE;
     if (!(flags & MAP_ANONYMOUS)) {
         if (fd >= NUMHANDLES) { kfree(region); return EIHNDL; }
         rc = shared ? fileback_get_shared((LONG)fd,(prot & ASPACE_PROT_WRITE) != 0,&region->backing) :
@@ -5480,31 +5467,17 @@ void kproc_shutdown_file_mappings(void)
     kaspace_shutdown_file_mappings();
 }
 
-#if CONF_WITH_ELF_SHARED
-/* Any overlap with a file-backed image segment's pages: those mappings are
- * the image itself, owned by the kernel layout, not reservations a Munmap
- * may drop. */
-static BOOL backed_image_touched(const KPROC *kproc, UQUAD address, UQUAD length)
+/* The canonical regions protect the image for every member of this root. */
+static BOOL mapped_image_touched(const KPROC *kproc, UQUAD address, UQUAD end)
 {
-    UQUAD end = address + length;
-    unsigned which;
-    ULONG i;
+    const MMAP_REGION *region;
 
-    if (!kproc->image_backed) return FALSE;
-    for (which = 0; which < 2; which++) {
-        const PROG_LAYOUT *layout = which ? &kproc->interpreter_layout : &kproc->layout;
-
-        for (i = 0; i < layout->nseg; i++) {
-            UQUAD first = (UQUAD)layout->seg[i].vaddr & ~(UQUAD)(USER_PAGE_SIZE - 1);
-            UQUAD last = ((UQUAD)layout->seg[i].vaddr + layout->seg[i].memsz + USER_PAGE_SIZE - 1)
-                         & ~(UQUAD)(USER_PAGE_SIZE - 1);
-
-            if (address < last && first < end) return TRUE;
-        }
-    }
+    for (region = kaspace_mmap(kproc->active_space)->regions;
+         region && region->address < end; region = region->next)
+        if (region->image && address < (UQUAD)region->address + region->length)
+            return TRUE;
     return FALSE;
 }
-#endif
 
 static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULONG companion, BOOL preflight)
 {
@@ -5517,18 +5490,19 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULO
         return EACCDN;
     if (address & (USER_PAGE_SIZE - 1))
         return EINVAL;
-#if CONF_WITH_ELF_SHARED
-    if (backed_image_touched(kproc, address, length)) return EACCDN;
-#endif
     rc = mapping_length(&length);
     if (rc)
         return rc;
+    if (address >= USER_VA_LIMIT)
+        return EIMBA;
+    end = address + length;
+    if (mapped_image_touched(kproc, address, end))
+        return EACCDN;
     if (!mapping_range(address, length) ||
         !reservation_clear(kproc, (VADDR)address, (VADDR)length, FALSE))
         return EIMBA;
     if (!mapping_owned_range(kproc,(VADDR)address,(VADDR)length)) return EACCDN;
     if (!kaspace_mapping_can_change(kproc->aspace, address, length)) return EACCDN;
-    end = address + length;
 #if !ARCH_M68K
     (void)block_base; (void)companion;
 #endif
@@ -5575,6 +5549,7 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULO
             tail->reservation = region->reservation;
             tail->scope=region->scope;
             tail->backing = region->backing;
+            tail->image = region->image;
             tail->offset = region->offset + (ULONG)(last - region->address);
             tail->next = region->next;
         }
@@ -5708,11 +5683,11 @@ static LONG mapped_block(PD *pd, ULONG base, LONG size, ULONG related, BOOL resi
         if (!rc && size) first->block_end = base + size;
     } else if (!resize && size > 0 && (ULONG)size <= USER_VA_LIMIT - base) {
         end = (base + size + USER_PAGE_SIZE - 1) & ~(ULONG)(USER_PAGE_SIZE - 1);
-        if (related && (peer->address != end || peer->block_parent ||
+        if (related && (peer->address != end || peer->block_parent || peer->image ||
             !mapping_owned_range(mutation.process, end, peer->length))) goto out;
         cursor = start;
         for (r = first; r && cursor < end; r = r->next) {
-            if (r->address != cursor || r->block_base ||
+            if (r->address != cursor || r->block_base || r->image ||
                 r->scope != mutation.process->allocation_scope || r->length > end - cursor)
                 goto out;
             cursor += r->length;
@@ -5850,6 +5825,8 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
             continue;
         if (region->address > at)
             return EIMBA;
+        if (region->image && protection == PROT_M68K_TEXTDATA)
+            return EACCDN;
         if (fileback_is_shared(region->backing) &&
             ((prot & ASPACE_PROT_EXEC) ||
              ((prot & ASPACE_PROT_WRITE) && !fileback_shared_writable(region->backing))))
@@ -5899,7 +5876,7 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
             region->block_id == next->block_id &&
 #endif
             region->reservation == next->reservation &&
-            region->scope == next->scope &&
+            region->scope == next->scope && region->image == next->image &&
             kaspace_mapping_same_owners(kproc->active_space,region->reservation,region->address,region->length,
                                         next->address,next->length) &&
             region->prot == next->prot && region->backing == next->backing &&

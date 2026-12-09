@@ -28,12 +28,11 @@ typedef struct {
 static int backed_read(void *context, uint32_t offset, uint32_t size, void *out)
 {
     BACKED_SOURCE *source = context;
-    LONG rc = fileback_current(source->backing) ?
-              fileback_read_at(source->backing, offset, out, (LONG)size) : EREADF;
+    LONG rc = fileback_read_image(source->backing, offset, out, size);
 
-    if (rc != (LONG)size && !source->error)
-        source->error = rc < 0 ? rc : EREADF;
-    return rc != (LONG)size;
+    if (rc && !source->error)
+        source->error = rc;
+    return rc != E_OK;
 }
 
 static void backed_source(BACKED_SOURCE *source, FILE_BACKING *backing)
@@ -113,7 +112,7 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
     }
     if (i == count)
         return 1;                       /* ordinary static ELF/PIE */
-    rc = fileback_get_description(h, &backing);
+    rc = fileback_get_image(h, &backing);
     if (rc < 0)
         return rc;
     backed_source(&main_source, backing);
@@ -126,17 +125,11 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
         rc = EPLFMT;
         goto done;
     }
-    rc = fileback_current(main_source.backing) ?
-         fileback_read_at(main_source.backing, main_plan.interp_offset,
-                          interp, (LONG)main_plan.interp_size) : EREADF;
-    if (rc < 0)
+    rc = fileback_read_image(main_source.backing, main_plan.interp_offset,
+                             interp, main_plan.interp_size);
+    if (rc)
         goto done;
-    if (rc != (LONG)main_plan.interp_size) {
-        rc = EPLFMT;
-        goto done;
-    }
-    /* The admission pass validated the path bytes in an earlier read; a
-     * retained backing does not promise the file has not changed since. */
+    /* Check the bytes used to construct the GEMDOS pathname. */
     if (interp[0] != '/' || interp[main_plan.interp_size - 1]) {
         rc = EPLFMT;
         goto done;
@@ -162,7 +155,7 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
     if (rc < 0)
         goto done;
     opened = TRUE;
-    rc = fileback_get_description(handle, &backing);
+    rc = fileback_get_image(handle, &backing);
     if (rc < 0)
         goto done;
     backed_source(&interp_source, backing);

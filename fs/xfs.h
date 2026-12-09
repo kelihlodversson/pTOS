@@ -62,7 +62,8 @@ struct ptos_xfs_extensions {
     long _cdecl (*read_at)(const FILEPTR *, ULONG offset, void *, LONG length);
     /* A non-NULL identity is unique while the open object remains held.
      * The generation changes whenever cached contents can change. Use all
-     * bits set while direct writes make a generation unsuitable for reuse. */
+     * bits set while direct writes make a generation unsuitable for reuse,
+     * and clear the identity if the key cannot be verified. */
     void _cdecl (*backing_key)(const FILEPTR *, const void **identity, UQUAD *generation);
     /* Given a resolved directory entry, return its UTF-8 component and
      * verified 8.3 alias (empty when unavailable). Buffers are VFS_NAME_MAX

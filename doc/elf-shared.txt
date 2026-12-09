@@ -263,11 +263,11 @@ biased into this window. The interpreter is aligned in
 client windows and ancestors page, avoiding the
 supervisor framebuffer window. Each ELF file is admitted with bounded reads
 (ELF header, program headers, the interpreter path) from a retained backing
-of the open file; there is no whole-file kernel buffer and no input size
-limit. The executable's and the interpreter's PT_LOAD segments become
+of the open file; there is no whole-file kernel buffer or 8 MiB cap.
+The executable's and the interpreter's PT_LOAD segments become
 file-backed private mappings of the pending address space (#1102): whole
 file pages map the retained backing at the segment's page-aligned offset and
-share physical pages with every other user of the same file identity until
+share clean physical pages across launches of the same file version until
 a private write faults, a partial final file page is a private page holding
 those bytes with zeros past them, and BSS pages stay anonymous and zero-fill
 on demand. Gaps between segments stay unmapped. Segment permissions come

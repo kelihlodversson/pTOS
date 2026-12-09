@@ -36,6 +36,9 @@ static void extra_handler(void)
         if (atexit(late_handler)) _Exit(102);
     }
 }
+/* Keep whole file pages in this executable for the native paging test. */
+static const unsigned char image_file_pages[8192] __attribute__((used)) = { 1 };
+
 int main(int argc, char **argv, char **envp)
 {
     int i;
