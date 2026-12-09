@@ -13,12 +13,6 @@
 #include "gemerror.h"
 #include "biosext.h"
 #include "string.h"
-/* Temporary EACCDN path diagnostics (removed once the failing case is fixed). */
-#ifdef ELF_TOOLCHAIN
-#define PDBG kcprintf
-#else
-#define PDBG(...) ((void)0)
-#endif
 #if CONF_WITH_PREEMPTION && CONF_WITH_PRIVATE_CLONE_TEST
 #include "tosvars.h"
 typedef struct { ULONG start,ticks; } PREEMPT_TEST_DELAY;
@@ -151,13 +145,12 @@ static LONG prepare(KTHREAD_CONTEXT *c, KASPACE *space, ULONG tid,
     KTHREAD *thread=ksched_exit_thread(run);
     LONG error;
     if (!thread || c->irq_restart.state!=IRQ_RESTART_EMPTY ||
-        ksched_cancellation_pending()) { PDBG("PDBG: irt state\n"); return EACCDN; }
+        ksched_cancellation_pending()) return EACCDN;
     if (!a->code_bytes || !a->stack_bytes || a->code_bytes>65536 || a->stack_bytes>65536 ||
         a->code>=USER_VA_LIMIT || a->stack>=USER_VA_LIMIT ||
         a->code_bytes>USER_VA_LIMIT-a->code || a->stack_bytes>USER_VA_LIMIT-a->stack) return EINVAL;
     if (!resident(space,(VADDR)a->code,(VADDR)a->code_bytes,ASPACE_PROT_USER|ASPACE_PROT_EXEC) ||
-        !resident(space,(VADDR)a->stack,(VADDR)a->stack_bytes,ASPACE_PROT_USER|ASPACE_PROT_WRITE))
-        { PDBG("PDBG: irt resident\n"); return EACCDN; }
+        !resident(space,(VADDR)a->stack,(VADDR)a->stack_bytes,ASPACE_PROT_USER|ASPACE_PROT_WRITE)) return EACCDN;
     memset(&draft,0,sizeof(draft));
     draft.space=space; draft.thread=thread; draft.process=kthread_process(thread);
     draft.process_number=kproc_ref_number(draft.process);
@@ -169,7 +162,7 @@ static LONG prepare(KTHREAD_CONTEXT *c, KASPACE *space, ULONG tid,
     error=kaspace_lease_acquire(space,draft.code_address,draft.code_bytes,
                                ASPACE_PROT_USER|ASPACE_PROT_EXEC,&draft.code);
     if (error) goto failed;
-    if (!kaspace_lease_hold_private(draft.code)) { PDBG("PDBG: irt hold\n"); error=EACCDN;goto failed; }
+    if (!kaspace_lease_hold_private(draft.code)) { error=EACCDN;goto failed; }
     if (fail==1) { error=ENSMEM;goto failed; }
     error=kaspace_stack_hold_acquire(space,draft.stack_address,draft.stack_bytes,&draft.stack);
     if (error) goto failed;
@@ -184,7 +177,7 @@ static LONG prepare(KTHREAD_CONTEXT *c, KASPACE *space, ULONG tid,
             current_space!=space || current_tid!=tid || !holds_valid(&draft) ||
             kproc_live_pd(draft.process)!=run || ksched_cancellation_pending() ||
             c->irq_restart.state!=IRQ_RESTART_EMPTY) {
-            native_sched_irq_restore(flags); PDBG("PDBG: irt final\n"); error=EACCDN;goto failed;
+            native_sched_irq_restore(flags); error=EACCDN;goto failed;
         }
         c->irq_restart=draft; /* move both owned handles, never a second owner */
         memset(&draft,0,sizeof(draft));
@@ -207,16 +200,14 @@ LONG interrupt_restart_test(UQUAD address, UQUAD selector)
     if (!c) return EINVFN;
     r=&c->irq_restart;
     if (selector==IRQ_RESTART_QUERY) {
-        if (address) { PDBG("PDBG: irt q1\n"); return EACCDN; }
+        if (address) return EACCDN;
         if (r->state==IRQ_RESTART_EMPTY) return !r->code && !r->stack ? IRQ_RESTART_EMPTY:EACCDN;
-        if (!owner_valid(c)) { PDBG("PDBG: irt q3\n"); return EACCDN; }
-        return (LONG)r->state;
+        return owner_valid(c) ? (LONG)r->state:EACCDN;
     }
     if (selector==IRQ_RESTART_FINISH || selector==IRQ_RESTART_ABORT) {
         LONG result;
-        if (address || (r->state!=IRQ_RESTART_ARMED && r->state!=IRQ_RESTART_ACKED))
-            { PDBG("PDBG: irt f1\n"); return EACCDN; }
-        if (!owner_valid(c)) { PDBG("PDBG: irt f2\n"); return EACCDN; }
+        if (address || (r->state!=IRQ_RESTART_ARMED && r->state!=IRQ_RESTART_ACKED)) return EACCDN;
+        if (!owner_valid(c)) return EACCDN;
         result=selector==IRQ_RESTART_ABORT || (r->state==IRQ_RESTART_ACKED && r->peer_ran) ? E_OK:EAGAIN;
         if (selector==IRQ_RESTART_FINISH && r->suppress_credit && !r->transported)
             result=r->captured ? EINVFN:EACCDN; /* refusal and no IRQ are different verdicts */

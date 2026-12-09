@@ -4,12 +4,6 @@
 #include "string.h"
 #include "clone.h"
 #include "biosext.h"
-/* Temporary EACCDN path diagnostics (removed once the failing case is fixed). */
-#ifdef ELF_TOOLCHAIN
-#define PDBG kcprintf
-#else
-#define PDBG(...) ((void)0)
-#endif
 #if CONF_WITH_USER_ASPACE
 #include "fs.h"
 #include "bdosstub.h"
@@ -52,9 +46,6 @@ static int clone_copy(void *context, uint64_t address, void *dst, uint32_t size)
 {
     LONG *error = context;
     *error = kproc_copy_from_user_checked(dst, (VADDR)address, size);
-    if (*error != E_OK)
-        PDBG("PDBG: clcopy %ld addr=%lx size=%lu\n", (long)*error,
-                 (unsigned long)address, (unsigned long)size);
     return *error == E_OK;
 }
 
