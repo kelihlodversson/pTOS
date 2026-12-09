@@ -763,8 +763,7 @@ static LONG socket_bind(LOCAL_SOCKET *socket, const PTOS_SOCKADDR_UN *name)
         return EINVAL;
     /* Let XFS enforce path resolution, exclusivity, sharing and access.
      * Hold the object identity so unlink/recreate cannot alias an endpoint. */
-    rc = xfs_open_description(name->path, RW_MODE | XFS_DENY_NONE | XFS_CREAT | XFS_EXCL,
-                              0, FALSE, &file);
+    rc = xfs_open_socket_name(name->path, TRUE, &file);
     if (rc < 0)
         return rc == EEXIST ? EADDRINUSE : rc;
     xfs_backing_key(file, &key, &generation);
@@ -795,7 +794,7 @@ static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
         return EISCONN;
     if (socket->listening)
         return EINVAL;
-    rc = xfs_open_description(name->path, RW_MODE | XFS_DENY_NONE, 0, FALSE, &file);
+    rc = xfs_open_socket_name(name->path, FALSE, &file);
     if (rc < 0)
         return rc;
     xfs_backing_key(file, &key, &generation);

@@ -135,6 +135,10 @@ LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
  * entry. On success out owns one file description. */
 LONG xfs_open(XFS_DIRREF *, const char *, XFS_DIRREF *, UWORD, UWORD, BOOL, XFS_FILE **);
 LONG xfs_open_description(const char *, UWORD, UWORD, BOOL, XFS_FILE **);
+#if CONF_WITH_FPIPE
+LONG xfs_open_socket_name(const char *, BOOL, XFS_FILE **);
+BOOL xfs_mount_has_backing_key(const struct ptos_xfs_mount *);
+#endif
 BOOL xfs_hold_file(XFS_FILE *);
 LONG xfs_close_file(XFS_FILE *);
 #if CONF_WITH_PROCESS_FILES

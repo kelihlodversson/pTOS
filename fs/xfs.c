@@ -672,6 +672,15 @@ LONG xfs_read_at(const XFS_FILE *description, ULONG offset, void *buffer, LONG l
     return result > len ? EGENRL : xfs_result(result);
 }
 
+#if CONF_WITH_FPIPE
+BOOL xfs_mount_has_backing_key(const struct ptos_xfs_mount *mount)
+{
+    const struct ptos_xfs_extensions *ext = mount ? mount->extensions : NULL;
+
+    return XFS_HAS(ext, backing_key) && ext->backing_key;
+}
+#endif
+
 void xfs_backing_key(const XFS_FILE *description, const void **identity, UQUAD *generation)
 {
     const struct ptos_xfs_extensions *ext = description->extensions;
