@@ -17,6 +17,9 @@
 #include "kowner.h"
 #if ARCH_M68K && CONF_WITH_USER_ASPACE
 #include "psetunimpl.h"
+#if CONF_WITH_ELF_SHARED
+#include "../bios/processor.h"
+#endif
 #define TRAP_CLASS_COUNT 48
 #endif
 #if CONF_WITH_MULTITHREADING
@@ -4672,6 +4675,28 @@ LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, FILE_BACKING *progra
                               &kproc->interpreter_layout);
     if (rc)
         return rc;
+#if ARCH_M68K
+    if (mcpu == 30) {
+        const MMAP_REGION *region;
+
+        /* Match LD.SO's 68030 workaround for cross-page BSR restarts.
+         * Both images are in this pending root; executable file pages
+         * materialized here still use the clean page cache. */
+        for (region = kaspace_mmap(kproc->pending_space)->regions; region; region = region->next) {
+            VADDR page, end = (VADDR)region->address + region->length;
+
+            if (!(region->prot & ASPACE_PROT_EXEC))
+                continue;
+            for (page = region->address; page < end; page += USER_PAGE_SIZE) {
+                if (aspace_translate(kproc->pending_as, page, NULL, NULL))
+                    continue;
+                rc = kaspace_mmap_demand_page(kproc->pending_space, page, ASPACE_PROT_EXEC);
+                if (rc != 1)
+                    return rc == 2 ? ENSMEM : rc == 3 ? EREADF : EIMBA;
+            }
+        }
+    }
+#endif
     info.phdr = program->phdr + bias;
     info.phent = 32;
     info.phnum = program->phnum;
@@ -6725,9 +6750,6 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
     UWORD rights = ASPACE_PROT_USER|ASPACE_PROT_WRITE|ASPACE_PROT_EXEC;
     ULONG i;
     BOOL raw = FALSE, lazy = FALSE, captured = FALSE;
-#if CONF_WITH_MMAP
-    BOOL image_birth = FALSE;
-#endif
     UQUAD captured_birth=0;
     if (!result || !bytes || address >= USER_VA_LIMIT || bytes > USER_VA_LIMIT-address) return EINVAL;
     if (!owner || kproc_live_pd(owner)!=pd || !owner->active_space || !owner->aspace) return EACCDN;
@@ -6784,6 +6806,9 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
         }
     }
     if (!birth && owner->has_image
+#if CONF_WITH_ELF_SHARED
+        && !owner->image_backed
+#endif
 #if CONF_WITH_IMAGE_POLICY_TEST
         && !owner->image_policy_only
 #endif
@@ -6805,14 +6830,7 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
                 UQUAD length=layout->seg[i].memsz;
                 if (start<USER_VA_LIMIT && length<=USER_VA_LIMIT-start &&
                     address>=start && address-start<length && bytes<=length-(address-start)) {
-                    birth=&owner->reservation_birth[3+which];
-#if CONF_WITH_MMAP
-                    /* #1102: a file-backed image segment is a demand-faulted
-                     * mmap region, not an eagerly mapped private page. */
-                    image_birth=TRUE;
-                    lazy=CONF_WITH_DEMAND_PAGING;
-#endif
-                    break;
+                    birth=&owner->reservation_birth[3+which]; break;
                 }
             }
         }
@@ -6833,11 +6851,8 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
         if (mapped) {
             if (raw) {
                 if (physical!=procmem_phys_of(page)) return EACCDN;
-            } else if (!captured_birth && !aspace_private_range_ok(owner->aspace,page,USER_PAGE_SIZE)
-#if CONF_WITH_MMAP
-                && !(image_birth && aspace_file_cow(owner->aspace,page))
-#endif
-                ) return EACCDN;
+            } else if (!captured_birth && !aspace_private_range_ok(owner->aspace,page,USER_PAGE_SIZE))
+                return EACCDN;
         } else if (!lazy || !lazy_area(owner,page,&protection)) return EACCDN;
         rights &= protection;
         if (page==last) break;

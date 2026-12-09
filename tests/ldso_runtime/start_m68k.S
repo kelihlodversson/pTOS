@@ -4,6 +4,11 @@
         .globl _start
         .type _start,@function
 _start:
+#ifndef PTOS_STATIC_PROBE
+        bsr.l   check_bsr_page_edge
+        tst.l   %d0
+        bne.w   exit
+#endif
         move.l  %d1,%d2                 | the finalizer (d2-d4 survive the calls)
         move.l  (%sp),%d0               | argc
         lea     4(%sp),%a0              | argv
@@ -38,4 +43,26 @@ exit:
         trap    #1
         bra.s   .
         .size _start,.-_start
+
+#ifndef PTOS_STATIC_PROBE
+        | The BSR extension starts on a new page. Check that the restart
+        | cannot leave an extra return address on a 68030.
+        .balign 4096
+check_bsr_page_edge:
+        move.l  %sp,%a0
+        bra.w   .Ledge
+        .org    check_bsr_page_edge+4094
+.Ledge:
+        bsr.w   .Ledge_target
+        moveq   #0,%d0
+        cmpa.l  %sp,%a0
+        beq.s   .Ledge_return
+        move.l  %a0,%sp
+        moveq   #94,%d0
+.Ledge_return:
+        rts
+.Ledge_target:
+        rts
+        .balign 4096                   | keep the extension in a whole file page
+#endif
         .section .note.GNU-stack,"",@progbits

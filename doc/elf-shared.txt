@@ -276,6 +276,8 @@ executable segment is EPLFMT. Interpreter bytes count with the main image
 for Psetlimit core limits.
 The inherited stack limit must accommodate the populated initial stack.
 The kernel leaves RELRO writable until the interpreter has bound relocations.
+On 68030, it faults in executable pages of both images before startup to
+avoid Hatari's cross-page BSR restart issue. Clean file pages stay shared.
 
 Boot tests cover ET_EXEC and PIE, direct/split launch, extended argv,
 entry-register clearing,

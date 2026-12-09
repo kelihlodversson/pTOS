@@ -44,14 +44,33 @@ struct kthread { KPROC *process;KASPACE *space;KTHREAD *next; };
 KPROC *kthread_process(const KTHREAD *thread) {return thread->process;}
 KASPACE *kthread_aspace(const KTHREAD *thread) {return thread->space;}
 KTHREAD **kthread_next_link(KTHREAD *thread) {return &thread->next;}
-/* This fixture has no file-backed reservations; an unexpected read is a bug. */
+static UBYTE image_file_token;
+static ULONG image_file_refs;
+#define IMAGE_FILE ((FILE_BACKING *)&image_file_token)
+
 LONG fileback_read(FILE_BACKING *backing,ULONG offset,void *buffer,ULONG size)
-{ (void)backing;(void)offset;(void)buffer;(void)size;abort();return EREADF; }
+{
+    CHECK(backing == IMAGE_FILE && offset < 2 * TEST_PAGE && size == TEST_PAGE);
+    memset(buffer, 7, size);
+    return E_OK;
+}
 #if CONF_WITH_MMAP
-void fileback_put(FILE_BACKING *backing) { if(backing) abort(); }
+void fileback_put(FILE_BACKING *backing)
+{
+    if (backing) {
+        CHECK(backing == IMAGE_FILE && image_file_refs);
+        image_file_refs--;
+    }
+}
 void fileback_put_page(FILE_BACKING *backing) { fileback_put(backing); }
-void fileback_hold(FILE_BACKING *backing) { if(backing) abort(); }
-BOOL fileback_try_hold(FILE_BACKING *backing) { CHECK(!backing);return TRUE; }
+void fileback_hold(FILE_BACKING *backing)
+{
+    if (backing) {
+        CHECK(backing == IMAGE_FILE);
+        image_file_refs++;
+    }
+}
+BOOL fileback_try_hold(FILE_BACKING *backing) { fileback_hold(backing);return TRUE; }
 LONG fileback_get(LONG handle,FILE_BACKING **backing)
 { (void)handle;(void)backing;abort();return EIHNDL; }
 ULONG fileback_size(const FILE_BACKING *backing) { (void)backing;abort();return 0; }
@@ -94,6 +113,82 @@ static void shared_image_mappings(void)
     CHECK(metadata_live == metadata && physical_live == ram);
     puts("Shared ELF image mappings: canonical unmap protection across Mprot splits and allocation limits: PASS");
 }
+
+#if CONF_WITH_ELF_SHARED && CONF_WITH_PRIVATE_CLONE
+static void fork_then_share_image(void)
+{
+    KPROC source = {0}, forked = {0}, peer = {0};
+    PD source_pd = {0}, forked_pd = {0};
+    struct private_image_snapshot snapshot = {0};
+    KASPACE_RESERVATION_INFO info;
+    VADDR relro = PTOS_MMAP_BASE, file = relro + TEST_PAGE, bss = file + TEST_PAGE;
+    UWORD rw = ASPACE_PROT_USER | ASPACE_PROT_WRITE;
+    ULONG metadata = metadata_live, ram = physical_live;
+    UBYTE value = 42, result;
+
+    source.pd = &source_pd;
+    source.number = 1;
+    source.aspace = aspace_create();
+    source.active_space = kaspace_adopt(source.aspace);
+    CHECK(source.active_space);
+    CHECK(kaspace_mmap_insert_image(source.active_space, relro, 2 * TEST_PAGE,
+                                    rw, IMAGE_FILE, 0) == E_OK);
+    CHECK(kaspace_mmap_insert_image(source.active_space, bss, TEST_PAGE, rw, NULL, 0) == E_OK);
+    kproc_list = &source;
+    CHECK(do_mprot(&source_pd, relro, TEST_PAGE, PROT_READ) == E_OK);
+    CHECK(kaspace_mmap_demand_page(source.active_space, file, 0) == 1);
+    CHECK(aspace_file_cow(source.aspace, file));
+
+    CHECK(kaspace_clone(source.active_space, &forked.active_space) == E_OK);
+    forked.aspace = kaspace_backend(forked.active_space);
+    forked.pd = &forked_pd;
+    forked.number = 2;
+    forked.references = 1;
+    forked.clone_guarded = TRUE;
+    forked.user_start = procmem_alloc(TEST_PAGE, 0);
+    forked.env_start = procmem_alloc(TEST_PAGE, 0);
+    CHECK(forked.user_start && forked.env_start);
+    forked.user_end = forked.user_start + TEST_PAGE;
+    forked.env_end = forked.env_start + TEST_PAGE;
+    forked.tpa_gen = procmem_gen(forked.user_start);
+    forked.env_gen = procmem_gen(forked.env_start);
+    CHECK(procmem_set_owner(forked.user_start, &forked_pd) &&
+          procmem_set_owner(forked.env_start, &forked_pd));
+    CHECK(aspace_map_procmem(forked.aspace, (VADDR)(uintptr_t)forked.user_start, TEST_PAGE, rw));
+    CHECK(aspace_map_procmem(forked.aspace, (VADDR)(uintptr_t)forked.env_start, TEST_PAGE, rw));
+    snapshot.has_image = snapshot.image_backed = TRUE;
+    snapshot.layout.nseg = 1;
+    snapshot.layout.seg[0].vaddr = relro;
+    snapshot.layout.seg[0].memsz = 3 * TEST_PAGE;
+    forked.private_image = &snapshot;
+    private_image_commit(&forked);
+
+    peer.number = 3;
+    peer.mapping_preparation = MAPPING_PREPARED;
+    kproc_list = &forked;
+    CHECK(kproc_shared_dependencies_prepare(&peer, &forked) == E_OK && peer.shared_inherited);
+    CHECK(kproc_reservation_info(&forked_pd, file, TEST_PAGE, &info) == E_OK && info.rights == rw);
+    CHECK(aspace_file_cow(forked.aspace, file));
+    CHECK(!aspace_translate(forked.aspace, bss, NULL, NULL));
+    CHECK(kaspace_mmap_demand_page(peer.shared_inherited->space, relro, ASPACE_PROT_WRITE) == 0);
+    CHECK(kaspace_mmap_demand_page(peer.shared_inherited->space, file, ASPACE_PROT_WRITE) == 1);
+    CHECK(aspace_copy_to_user(forked.aspace, file, &value, 1));
+    CHECK(aspace_copy_from_user(source.aspace, &result, file, 1) && result == 7);
+    CHECK(kaspace_mmap_demand_page(peer.shared_inherited->space, bss, ASPACE_PROT_WRITE) == 1);
+    CHECK(aspace_copy_from_user(forked.aspace, &result, bss, 1) && result == 0);
+    CHECK(aspace_copy_to_user(forked.aspace, bss, &value, 1));
+    CHECK(kproc_reservation_info(&forked_pd, relro, 3 * TEST_PAGE, &info) == EACCDN);
+
+    kproc_shared_exec_abort(&peer);
+    kproc_list = NULL;
+    CHECK(forked.references == 1);
+    kaspace_put(forked.active_space);
+    kaspace_put(source.active_space);
+    CHECK(procmem_free(forked.user_start) && procmem_free(forked.env_start));
+    CHECK(!image_file_refs && metadata_live == metadata && physical_live == ram);
+    puts("Fork then shared image clone: RELRO, writable file COW and untouched BSS: PASS");
+}
+#endif
 #endif
 #if defined(BORROW_GENERIC)
 void aspace_hw_drop_tables(PADDR root,const PADDR *pages,ULONG count)
@@ -235,6 +330,9 @@ int main(void)
     retiring_construction_borrows();
 #if CONF_WITH_MMAP
     shared_image_mappings();
+#if CONF_WITH_ELF_SHARED && CONF_WITH_PRIVATE_CLONE
+    fork_then_share_image();
+#endif
 #endif
 #if CONF_WITH_SHARED_VM_PEXEC
     supervisor_clone_metadata();
