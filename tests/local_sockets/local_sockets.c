@@ -1,0 +1,287 @@
+/* Exercise the native socket ABI and its BSD pt/libc adapter. */
+#include "test.h"
+#include <errno.h>
+#include <stdio.h>
+#include <mint/mintbind.h>
+#include <mint/osbind.h>
+#include <mint/poll.h>
+#include <mint/socket.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+void test_local_sockets(void);
+
+#define CHECK(expr) ptest_assert_msg((expr), #expr)
+#define PAGE 4096L
+#define MAP_SHARED 1L
+#define PROT_READ_WRITE 3L
+
+static void stream(void)
+{
+    short pair[2];
+    POLLFD ready = {0};
+    char byte = 0;
+    long copy;
+
+    CHECK(Fsocketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    CHECK(Fcntl(pair[0], 0, F_GETFD) & FD_CLOEXEC);
+    ready.fd = pair[1];
+    ready.events = 1;
+    CHECK(Fpoll_time64(&ready, 1, 0) == 0);
+    CHECK(Fcntl(pair[1], 0x100, F_SETFL) == 0);
+    CHECK(Fread(pair[1], 1, &byte) == -EAGAIN);
+    CHECK(Fwrite(pair[0], 1, "Q") == 1);
+    CHECK(Fpoll_time64(&ready, 1, 0) == 1 && ready.revents == 1);
+    CHECK(Frecvfrom(pair[1], &byte, 1, MSG_PEEK, 0, 0) == 1 && byte == 'Q');
+    CHECK(Fread(pair[1], 1, &byte) == 1 && byte == 'Q');
+    copy = Fdup(pair[0]);
+    CHECK(copy >= 0);
+    CHECK(Fclose(pair[0]) == 0);
+    CHECK(Fshutdown(copy, SHUT_WR) == 0);
+    CHECK(Fread(pair[1], 1, &byte) == 0);
+    CHECK(Fsendto(copy, "X", 1, MSG_NOSIGNAL, 0, 0) == -EPIPE);
+    CHECK(Fwrite(pair[1], 1, "R") == 1 && Fread(copy, 1, &byte) == 1 && byte == 'R');
+    CHECK(Fclose(copy) == 0);
+    CHECK(Fclose(pair[1]) == 0);
+}
+
+static void packets(void)
+{
+    int pair[2];
+    long type = 0;
+    socklen_t len = sizeof(type);
+    char byte = 0, block[PAGE] = {0};
+    struct iovec vec = { &byte, 1 };
+    struct msghdr recvbuf = {0};
+    unsigned i;
+
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0);
+    CHECK(getsockopt(pair[1], SOL_SOCKET, SO_TYPE, &type, &len) == 0 && type == SOCK_SEQPACKET);
+    CHECK(send(pair[0], "abc", 3, 0) == 3 && send(pair[0], "W", 1, 0) == 1);
+    recvbuf.msg_iov = &vec;
+    recvbuf.msg_iovlen = 1;
+    CHECK(recvmsg(pair[1], &recvbuf, 0) == 1 && byte == 'a' &&
+          recvbuf.msg_flags == (MSG_TRUNC | MSG_EOR));
+    CHECK(recv(pair[1], &byte, 1, 0) == 1 && byte == 'W');
+    for (i = 0; i < 4; i++)
+        CHECK(send(pair[0], block, sizeof(block), 0) == sizeof(block));
+    CHECK(send(pair[0], "!", 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    for (i = 0; i < 4; i++)
+        CHECK(recv(pair[1], block, sizeof(block), 0) == sizeof(block));
+    CHECK(close(pair[0]) == 0 && recv(pair[1], &byte, 1, 0) == 0 && close(pair[1]) == 0);
+}
+
+static void pathname(void)
+{
+    struct sockaddr_un path = { AF_UNIX, "C:\\REGSOCK.TMP" };
+    struct sockaddr_un returned = {0};
+    struct ucred peer = {0};
+    socklen_t len;
+    int a, b, client, server;
+    const struct sockaddr *address = (const struct sockaddr *)&path;
+    char byte = 0;
+
+    (void)Fdelete(path.sun_path);
+    a = socket(AF_UNIX, SOCK_STREAM, 0);
+    b = socket(AF_UNIX, SOCK_STREAM, 0);
+    client = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(a >= 0 && b >= 0 && client >= 0);
+    CHECK(bind(a, address, sizeof(path)) == 0 && listen(a, 2) == 0);
+    CHECK(bind(b, address, sizeof(path)) < 0 && errno == EADDRINUSE);
+    CHECK(Fcntl(client, 0x100, F_SETFL) == 0);
+    CHECK(connect(client, address, sizeof(path)) < 0 && errno == EINPROGRESS);
+    server = accept(a, 0, 0);
+    CHECK(server >= 0);
+    len = sizeof(returned);
+    CHECK(getpeername(client, (struct sockaddr *)&returned, &len) == 0 &&
+          returned.sun_family == AF_UNIX && !strcmp(returned.sun_path, path.sun_path));
+    len = sizeof(peer);
+    CHECK(getsockopt(server, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.pid == Pgetpid());
+    CHECK(Fdelete(path.sun_path) == 0 && bind(b, address, sizeof(path)) == 0);
+    CHECK(send(client, "L", 1, 0) == 1 && recv(server, &byte, 1, 0) == 1 && byte == 'L');
+    CHECK(Fdelete(path.sun_path) == 0);
+    CHECK(close(server) == 0 && close(client) == 0 && close(a) == 0 && close(b) == 0);
+}
+
+static void rights_failures(void)
+{
+    short pair[2], sent, received, aliases[80];
+    unsigned count = 0;
+    long file, fd;
+    char byte = 'E';
+    struct iovec vec = { &byte, 1 };
+    struct mint_msghdr msg = {0};
+
+    (void)Fdelete("C:\\RGTFAIL.TMP");
+    file = Fcreate("C:\\RGTFAIL.TMP", 0);
+    CHECK(file >= 0);
+    CHECK(Fsocketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    msg.msg_iov = &vec;
+    msg.msg_iovlen = 1;
+    sent = 0x7fff;
+    msg.msg_accrights = &sent;
+    msg.msg_accrightslen = sizeof(sent);
+    CHECK(Fsendmsg(pair[0], &msg, MINT_MSG_RIGHTS) == -EBADF);
+    sent = file;
+    CHECK(Fsendmsg(pair[0], &msg, MINT_MSG_RIGHTS) == 1);
+
+    msg.msg_accrights = (void *)1;
+    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS) < 0);
+    msg.msg_accrights = &received;
+    do {
+        fd = Fdup(file);
+        if (fd >= 0)
+            aliases[count++] = fd;
+    } while (fd >= 0 && count < sizeof(aliases) / sizeof(*aliases));
+    CHECK(fd == -EMFILE && count > 0);
+    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS) == -EMFILE);
+    CHECK(count > 0 && Fclose(aliases[--count]) == 0);
+    byte = 0;
+    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS) == 1 && byte == 'E');
+    CHECK(Fclose(received) == 0);
+    while (count)
+        CHECK(Fclose(aliases[--count]) == 0);
+
+    msg.msg_accrights = &sent;
+    CHECK(Fsendmsg(pair[0], &msg, MINT_MSG_RIGHTS) == 1);
+    {
+        struct msghdr no_control = {0};
+
+        no_control.msg_iov = &vec;
+        no_control.msg_iovlen = 1;
+        CHECK(recvmsg(pair[1], &no_control, 0) == 1 && no_control.msg_flags == MSG_CTRUNC);
+    }
+    CHECK(Fsendmsg(pair[0], &msg, MINT_MSG_RIGHTS) == 1);
+    CHECK(Fclose(file) == 0 && Fclose(pair[1]) == 0 && Fclose(pair[0]) == 0);
+    CHECK(Fdelete("C:\\RGTFAIL.TMP") == 0);
+}
+
+#ifdef TEST_WITH_FORK
+static void blocking_connect(void)
+{
+    struct sockaddr_un path = { AF_UNIX, "C:\\BLKSOCK.TMP" };
+    const struct sockaddr *name = (const struct sockaddr *)&path;
+    int listener, child_socket, connection;
+    long child;
+    char value = 0;
+
+    (void)Fdelete(path.sun_path);
+    listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(listener >= 0 && bind(listener, name, sizeof(path)) == 0 && listen(listener, 1) == 0);
+    child = Pfork();
+    CHECK(child >= 0);
+    if (!child) {
+        child_socket = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (child_socket < 0 || connect(child_socket, name, sizeof(path)) ||
+            write(child_socket, "B", 1) != 1)
+            Pterm(1);
+        Pterm(0);
+    }
+    connection = accept(listener, NULL, NULL);
+    CHECK(connection >= 0);
+    CHECK(read(connection, &value, 1) == 1 && value == 'B');
+    CHECK((Pwaitpid(child, 0, 0) & 0xffffL) == 0);
+    CHECK(close(connection) == 0 && close(listener) == 0 && Fdelete(path.sun_path) == 0);
+}
+#endif
+
+#ifdef TEST_WITH_RAMFS
+static void rights(void)
+{
+    int pair[2], received = -1;
+    long fd;
+    short invalid[1];
+    char byte = 'D';
+    struct iovec vec = { &byte, 1 };
+    struct mint_msghdr raw = {0};
+    struct msghdr message = {0};
+    union { struct cmsghdr align; unsigned char data[CMSG_SPACE(sizeof(int))]; } control;
+    struct cmsghdr *cmsg;
+    const char *path = "V:\\RAM\\REGRIGHT.TMP";
+
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    (void)Fdelete(path);
+    fd = Fcreate(path, 0);
+    CHECK(fd >= 0);
+    CHECK(Fwrite(fd, 3, "XYz") == 3 && Fseek(1, fd, 0) == 1);
+    CHECK(Fdelete(path) == 0);
+    raw.msg_iov = &vec;
+    raw.msg_iovlen = 1;
+    raw.msg_accrights = invalid;
+    raw.msg_accrightslen = sizeof(invalid);
+    invalid[0] = pair[0];
+    CHECK(Fsendmsg(pair[0], &raw, MINT_MSG_RIGHTS) == -EOPNOTSUPP);
+
+    message.msg_iov = &vec;
+    message.msg_iovlen = 1;
+    message.msg_control = control.data;
+    message.msg_controllen = sizeof(control.data);
+    cmsg = CMSG_FIRSTHDR(&message);
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+    received = fd;
+    memcpy(CMSG_DATA(cmsg), &received, sizeof(received));
+
+#ifdef TEST_WITH_FORK
+    {
+        long child = Pfork();
+
+        CHECK(child >= 0);
+        if (!child) {
+            long status;
+
+            (void)Fclose(pair[1]);
+            status = sendmsg(pair[0], &message, 0);
+            Pterm(status == 1 ? 0 : 1);
+        }
+        CHECK(Fclose(fd) == 0);
+        CHECK(Fclose(pair[0]) == 0);
+        CHECK((Pwaitpid(child, 0, 0) & 0xffffL) == 0);
+    }
+#else
+    CHECK(sendmsg(pair[0], &message, 0) == 1);
+    CHECK(Fclose(fd) == 0 && Fclose(pair[0]) == 0);
+#endif
+    CHECK(recvmsg(pair[1], &message, MSG_CMSG_CLOEXEC) == 1 && byte == 'D');
+    cmsg = CMSG_FIRSTHDR(&message);
+    CHECK(cmsg && cmsg->cmsg_type == SCM_RIGHTS && cmsg->cmsg_level == SOL_SOCKET &&
+          cmsg->cmsg_len == CMSG_LEN(sizeof(int)) && message.msg_flags == 0);
+    memcpy(&received, CMSG_DATA(cmsg), sizeof(received));
+    CHECK(Fcntl(received, 0, F_GETFD) & FD_CLOEXEC);
+    CHECK(Fread(received, 1, &byte) == 1 && byte == 'Y');
+#ifdef TEST_WITH_MMAP
+    {
+        long mapped = trap_1_wllllll(0x17e, 0L, PAGE, PROT_READ_WRITE, MAP_SHARED, received, 0L);
+
+        CHECK(mapped > 0);
+        CHECK(close(received) == 0);
+        CHECK(((volatile char *)mapped)[0] == 'X');
+        ((volatile char *)mapped)[0] = 'Z';
+        CHECK(trap_1_wll(0x17f, mapped, PAGE) == 0);
+    }
+#else
+    CHECK(close(received) == 0);
+#endif
+    CHECK(close(pair[1]) == 0);
+}
+
+#endif
+
+void test_local_sockets(void)
+{
+    ptest_begin("FreeMiNT local sockets");
+    stream();
+    packets();
+    pathname();
+    rights_failures();
+#ifdef TEST_WITH_FORK
+    blocking_connect();
+#endif
+#ifdef TEST_WITH_RAMFS
+    rights();
+#endif
+    ptest_pass();
+}

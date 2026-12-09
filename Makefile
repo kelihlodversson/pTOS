@@ -1656,6 +1656,10 @@ ifdef CONF_WITH_REGRESSION_TESTS
 TEST_SUITES := $(sort $(foreach d,$(patsubst tests/%/,%,$(wildcard tests/*/)),\
                  $(if $(wildcard tests/$(d)/$(d).c),$(d))))
 
+ifndef CONF_WITH_FPIPE
+TEST_SUITES := $(filter-out local_sockets,$(TEST_SUITES))
+endif
+
 ifndef CONF_WITH_CDIS_SURFACES
 TEST_SUITES := $(filter-out cdis,$(TEST_SUITES))
 endif

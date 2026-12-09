@@ -11,6 +11,8 @@ LONG xfpoll_time64(UQUAD address, UQUAD nfds, QUAD timeout);
  * Notification retains no driver pointer and never dispatches a waiter. */
 void fpoll_tick(void);
 void fpoll_notify(void);
+struct ksched_wait_observation;
+void fpoll_observe(struct ksched_wait_observation *);
 UQUAD fpoll_now(void);
 #endif
 #endif

@@ -2,6 +2,8 @@
  * Serialized cooperative publication; never a lock across backend callbacks. */
 #include "emutos.h"
 #include "process_files.h"
+#include "unix_socket_abi.h"
+#include "fpoll_kernel.h"
 #include "kproc.h"
 #include "kheap.h"
 #include "gemerror.h"
@@ -293,7 +295,7 @@ LONG process_files_open_end(PD *pd,WORD descriptor,WORD backend,UBYTE fd_flags)
 }
 
 #if CONF_WITH_FPIPE
-LONG process_files_open_pair(PD *pd,const WORD backend[2],KPROC_USER_COPY *output)
+LONG process_files_open_pair(PD *pd,const WORD backend[2],KPROC_USER_COPY *output,UBYTE fd_flags)
 {
     PROCESS_FILES *table=kproc_files(pd);
     UQUAD generation[2],epoch;
@@ -321,13 +323,58 @@ LONG process_files_open_pair(PD *pd,const WORD backend[2],KPROC_USER_COPY *outpu
     for (i=0;i<2;i++) {
         PROCESS_FILE_BINDING *binding=&table->binding[handles[i]];
 
-        binding->fd_flags=0;
+        binding->fd_flags=fd_flags;
         binding->handle=backend[i];
         binding->incarnation=sft[backend[i]-NUMSTD].f_incarnation;
         binding->generation=generation[i];
         binding->state=FILE_LIVE;
     }
     table->epoch=epoch;
+    return E_OK;
+}
+/* Allocate all receiver-local aliases and publish only after resident
+ * copyout succeeds. Each entry consumes one exact staged reference. */
+LONG process_files_receive(PD *pd, FS_FILE_REFERENCE *references, unsigned count,
+                           KPROC_USER_COPY *output, UBYTE fd_flags)
+{
+    PROCESS_FILES *table = kproc_files(pd);
+    UQUAD generations[PTOS_SOCKET_RIGHTS_MAX], epoch;
+    WORD descriptors[PTOS_SOCKET_RIGHTS_MAX], fd = NUMSTD;
+    unsigned i;
+    LONG rc = process_files_change_admission(pd);
+
+    if (rc < 0)
+        return rc;
+    if (!table || !count || count > ARRAY_SIZE(descriptors))
+        return EINVAL;
+    for (i = 0; i < count; i++) {
+        if (!fs_reference_publishable(&references[i]))
+            return EIHNDL;
+        while (fd < NUMHANDLES && table->binding[fd].state != FILE_EMPTY)
+            fd++;
+        if (fd == NUMHANDLES)
+            return ENHNDL;
+        descriptors[i] = fd++;
+        if (!next_id(&generations[i]))
+            return EAGAIN;
+    }
+    if (!next_id(&epoch))
+        return EAGAIN;
+    if (!output || output->pd != pd ||
+        !kproc_user_copy_range(output, 0, descriptors, count * sizeof(WORD)))
+        return EIMBA;
+
+    for (i = 0; i < count; i++) {
+        PROCESS_FILE_BINDING *binding = &table->binding[descriptors[i]];
+
+        binding->handle = references[i].handle;
+        binding->incarnation = references[i].incarnation;
+        binding->generation = generations[i];
+        binding->fd_flags = fd_flags;
+        fs_reference_publish(&references[i]);
+        binding->state = FILE_LIVE;
+    }
+    table->epoch = epoch;
     return E_OK;
 }
 #endif
@@ -457,6 +504,9 @@ LONG process_files_close_begin(PD *pd,WORD descriptor,PROCESS_FILE_CLOSE *operat
     operation->empty_generation=generation;operation->active=TRUE;
     binding->state=FILE_EMPTY;binding->generation=generation;table->operations++;
     mirror(table,descriptor,descriptor<NUMSTD?get_default_handle(descriptor):0);
+#if CONF_WITH_FPOLL_TIME64
+    fpoll_notify();
+#endif
     return E_OK;
 }
 LONG process_files_close_end(PROCESS_FILE_CLOSE *operation,FS_CLOSE_REPORT *report)

@@ -44,6 +44,11 @@ void fpoll_notify(void)
     ksched_wake_sequence(&readiness_changes);
 }
 
+void fpoll_observe(KSCHED_WAIT_OBSERVATION *observation)
+{
+    ksched_sequence_observe(&readiness_changes, observation);
+}
+
 UQUAD fpoll_now(void)
 {
     uintptr_t flags = kowner_irq_save();
@@ -229,7 +234,7 @@ static LONG poll_wait(void *entries, ULONG nfds, BOOL bound, QUAD timeout, UQUAD
             result = EACCDN;
             break;
         }
-        ksched_sequence_observe(&readiness_changes, &observation);
+        fpoll_observe(&observation);
         wait.sample_tick = fpoll_now();
         wait.sample = FALSE;
         wait.provider = FALSE;

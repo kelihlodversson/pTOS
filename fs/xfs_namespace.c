@@ -1288,7 +1288,7 @@ LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags)
 #if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's
  * resident copyout cannot yield on the boot CPU. */
-LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *output)
+LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *output, UBYTE fd_flags)
 {
     WORD backend[2];
     LONG result;
@@ -1300,7 +1300,7 @@ LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *o
     }
     backend[1] = (WORD)xfs_claim_slot(write, write->fp.flags, FALSE);
     if (backend[1] >= 0) {
-        result = process_files_open_pair(run, backend, output);
+        result = process_files_open_pair(run, backend, output, fd_flags);
         if (!result)
             return E_OK;
         xfs_discard_slot(backend[1]);

@@ -343,7 +343,7 @@ LONG xfpipe(UQUAD address)
         goto done;
     }
     pipe->reader = pipe->writer = TRUE;
-    result = xfs_publish_device_pair(read, write, &output);
+    result = xfs_publish_device_pair(read, write, &output, 0);
 
 done:
     kproc_user_copy_end(&output);

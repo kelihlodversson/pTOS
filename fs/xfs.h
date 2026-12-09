@@ -145,7 +145,7 @@ LONG xfs_publish_private_device(XFS_FILE *);
 LONG xfs_publish_private_device_flags(XFS_FILE *, UBYTE fd_flags);
 #if CONF_WITH_FPIPE
 struct kproc_user_copy;
-LONG xfs_publish_device_pair(XFS_FILE *, XFS_FILE *, struct kproc_user_copy *);
+LONG xfs_publish_device_pair(XFS_FILE *, XFS_FILE *, struct kproc_user_copy *, UBYTE);
 #endif
 #endif
 BOOL xfs_concurrent_io(const XFS_FILE *);

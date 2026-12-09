@@ -615,10 +615,11 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
     *out = NULL;
     if (create)
         mode = RW_MODE;
+    if (existing && (mode & (XFS_CREAT | XFS_EXCL)) == (XFS_CREAT | XFS_EXCL))
+        return EEXIST;
     if (policy & PTOS_XFS_NATIVE_OPEN) {
         UWORD share = mode & MODE_FSM;
         if ((mode & MODE_FAC) > RW_MODE || share > XFS_DENY_NONE) return EINVFN;
-        if (existing && (mode & (XFS_CREAT | XFS_EXCL)) == (XFS_CREAT | XFS_EXCL)) return EEXIST;
         if ((mode & XFS_TRUNC) && (mode & MODE_FAC) == RO_MODE) return EACCDN;
         mode &= MODE_FAC | MODE_FSM | XFS_APPEND | XFS_CREAT | XFS_TRUNC;
         if (!share) mode |= XFS_DENY_NONE;

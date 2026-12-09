@@ -55,6 +55,9 @@
 #endif
 #include "fpoll_kernel.h"
 #include "fpipe.h"
+#if CONF_WITH_FPIPE
+#include "unix_socket.h"
+#endif
 #include "process_fd.h"
 #include "process_fd_abi.h"
 #include "uaccess.h"
@@ -807,6 +810,29 @@ restrt:
 #if CONF_WITH_FPIPE
     if (fn == GEMDOS_FPIPE)
         return xfpipe(POLL_ARG(1));
+    if (fn >= GEMDOS_FSOCKET && fn <= GEMDOS_FSHUTDOWN) {
+        ULONG args[6] = {0};
+        unsigned n;
+#if !CONF_WITH_NATIVE_ABI
+        /* Fsocket and Fsocketpair take LONGs throughout. All other
+         * socket traps start with a WORD descriptor. */
+        const unsigned short_fd = fn >= GEMDOS_FACCEPT;
+        const unsigned count = fn == GEMDOS_FSOCKET ? 3 :
+            fn == GEMDOS_FSOCKETPAIR ? 4 :
+            fn == GEMDOS_FRECVFROM || fn == GEMDOS_FSENDTO ? 6 :
+            fn == GEMDOS_FSETSOCKOPT || fn == GEMDOS_FGETSOCKOPT ? 5 :
+            fn == GEMDOS_FLISTEN || fn == GEMDOS_FSHUTDOWN ? 2 : 3;
+
+        if (short_fd)
+            args[0] = (LONG)pw[1];
+        for (n = short_fd; n < count; n++)
+            args[n] = (ULONG)pwlong(pw, 1 + 2 * n - short_fd);
+#else
+        for (n = 0; n < ARRAY_SIZE(args); n++)
+            args[n] = (ULONG)pw[n + 1];
+#endif
+        return unix_socket_call(fn, args);
+    }
 #endif
 #undef POLL_ARG
 #endif
