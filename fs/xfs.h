@@ -135,6 +135,10 @@ LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
  * entry. On success out owns one file description. */
 LONG xfs_open(XFS_DIRREF *, const char *, XFS_DIRREF *, UWORD, UWORD, BOOL, XFS_FILE **);
 LONG xfs_open_description(const char *, UWORD, UWORD, BOOL, XFS_FILE **);
+#if CONF_WITH_FPIPE
+LONG xfs_open_socket_name(const char *, BOOL, XFS_FILE **);
+BOOL xfs_mount_has_backing_key(const struct ptos_xfs_mount *);
+#endif
 BOOL xfs_hold_file(XFS_FILE *);
 LONG xfs_close_file(XFS_FILE *);
 #if CONF_WITH_PROCESS_FILES
@@ -145,7 +149,7 @@ LONG xfs_publish_private_device(XFS_FILE *);
 LONG xfs_publish_private_device_flags(XFS_FILE *, UBYTE fd_flags);
 #if CONF_WITH_FPIPE
 struct kproc_user_copy;
-LONG xfs_publish_device_pair(XFS_FILE *, XFS_FILE *, struct kproc_user_copy *);
+LONG xfs_publish_device_pair(XFS_FILE *, XFS_FILE *, struct kproc_user_copy *, UBYTE);
 #endif
 #endif
 BOOL xfs_concurrent_io(const XFS_FILE *);
@@ -153,6 +157,7 @@ BOOL xfs_concurrent_io(const XFS_FILE *);
 BOOL xfs_has_user_transfer(const XFS_FILE *);
 LONG xfs_user_transfer(XFS_FILE *, BOOL write, const void *, LONG);
 #endif
+BOOL xfs_has_backing_size(const XFS_FILE *);
 LONG xfs_backing_size(const XFS_FILE *, ULONG *);
 void xfs_backing_key(const XFS_FILE *, const void **, UQUAD *);
 #if CONF_WITH_MMAP

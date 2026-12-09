@@ -1656,6 +1656,10 @@ ifdef CONF_WITH_REGRESSION_TESTS
 TEST_SUITES := $(sort $(foreach d,$(patsubst tests/%/,%,$(wildcard tests/*/)),\
                  $(if $(wildcard tests/$(d)/$(d).c),$(d))))
 
+ifndef CONF_WITH_FPIPE
+TEST_SUITES := $(filter-out local_sockets,$(TEST_SUITES))
+endif
+
 ifndef CONF_WITH_CDIS_SURFACES
 TEST_SUITES := $(filter-out cdis,$(TEST_SUITES))
 endif
@@ -1830,6 +1834,7 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(filter y,$(CONF_WITH_PRIVATE_SNAPSHOT_TEST)),-DTEST_WITH_PRIVATE_SNAPSHOT) \
               $(if $(filter y,$(CONF_WITH_PROCESS_FILES_TEST)),-DTEST_WITH_PROCESS_FILES) \
               $(if $(filter y,$(CONF_WITH_FPOLL_TIME64)),-DTEST_WITH_FPOLL_TIME64) \
+              $(if $(filter local_sockets,$(TEST_SUITES)),-DTEST_WITH_LOCAL_SOCKET_SUITE) \
               $(if $(filter y,$(CONF_WITH_FPIPE)),-DTEST_WITH_FPIPE) \
               $(if $(filter y,$(CONF_WITH_VOLUMEFS)),-DTEST_WITH_VOLUMEFS) \
               $(if $(filter y,$(CONF_WITH_RAMFS)),-DTEST_WITH_RAMFS) \

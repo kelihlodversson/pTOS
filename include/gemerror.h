@@ -70,6 +70,19 @@
 #define ENOTEMPTY  -83L  /* Directory not empty */
 #define EEXIST     -85L  /* File exists */
 #define ENOSPC     -91L  /* No space left on device */
+#define ENOTSOCK   -300L
+#define EMSGSIZE   -302L
+#define EPROTOTYPE -303L
+#define ENOPROTOOPT -304L
+#define EPROTONOSUPPORT -305L
+#define ESOCKTNOSUPPORT -306L
+#define EAFNOSUPPORT -309L
+#define EADDRINUSE -310L
+#define EISCONN    -317L
+#define ENOTCONN   -318L
+#define ECONNREFUSED -321L
+#define EALREADY   -324L
+#define EINPROGRESS -325L
 #define    EOPNOTSUPP -307L /* Operation not supported.  */
 #define    ESHUTDOWN  -319L /* Cannot send after shutdown.  */
 #define ETIMEDOUT  -320L /* Time out error */

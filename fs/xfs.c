@@ -615,10 +615,11 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
     *out = NULL;
     if (create)
         mode = RW_MODE;
+    if (existing && (mode & (XFS_CREAT | XFS_EXCL)) == (XFS_CREAT | XFS_EXCL))
+        return EEXIST;
     if (policy & PTOS_XFS_NATIVE_OPEN) {
         UWORD share = mode & MODE_FSM;
         if ((mode & MODE_FAC) > RW_MODE || share > XFS_DENY_NONE) return EINVFN;
-        if (existing && (mode & (XFS_CREAT | XFS_EXCL)) == (XFS_CREAT | XFS_EXCL)) return EEXIST;
         if ((mode & XFS_TRUNC) && (mode & MODE_FAC) == RO_MODE) return EACCDN;
         mode &= MODE_FAC | MODE_FSM | XFS_APPEND | XFS_CREAT | XFS_TRUNC;
         if (!share) mode |= XFS_DENY_NONE;
@@ -647,13 +648,20 @@ static LONG xfs_transfer_result(FILEPTR *file, long result, LONG position, LONG 
     return rc;
 }
 
+BOOL xfs_has_backing_size(const XFS_FILE *description)
+{
+    const struct ptos_xfs_extensions *ext = description ? description->extensions : NULL;
+
+    return XFS_HAS(ext, backing_size) && ext->backing_size;
+}
+
 LONG xfs_backing_size(const XFS_FILE *description, ULONG *size)
 {
     const struct ptos_xfs_extensions *ext = description->extensions;
 
     if ((description->fp.flags & MODE_FAC) == WO_MODE)
         return EACCDN;
-    if (!XFS_HAS(ext, read_at) || !ext->read_at || !ext->backing_size)
+    if (!XFS_HAS(ext, read_at) || !ext->read_at || !xfs_has_backing_size(description))
         return EOPNOTSUPP;
     return xfs_result(ext->backing_size(&description->fp, size));
 }
@@ -670,6 +678,15 @@ LONG xfs_read_at(const XFS_FILE *description, ULONG offset, void *buffer, LONG l
     result = ext->read_at(&description->fp, offset, buffer, len);
     return result > len ? EGENRL : xfs_result(result);
 }
+
+#if CONF_WITH_FPIPE
+BOOL xfs_mount_has_backing_key(const struct ptos_xfs_mount *mount)
+{
+    const struct ptos_xfs_extensions *ext = mount ? mount->extensions : NULL;
+
+    return XFS_HAS(ext, backing_key) && ext->backing_key;
+}
+#endif
 
 void xfs_backing_key(const XFS_FILE *description, const void **identity, UQUAD *generation)
 {

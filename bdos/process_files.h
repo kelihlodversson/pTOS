@@ -67,7 +67,9 @@ LONG process_files_open_end(PD *,WORD descriptor,WORD backend,UBYTE fd_flags);
 #if CONF_WITH_FPIPE
 struct kproc_user_copy;
 /* Both new backends belong to the caller until the resident copy succeeds. */
-LONG process_files_open_pair(PD *,const WORD backend[2],struct kproc_user_copy *);
+LONG process_files_open_pair(PD *,const WORD backend[2],struct kproc_user_copy *,UBYTE);
+LONG process_files_receive(PD *, FS_FILE_REFERENCE *, unsigned,
+                           struct kproc_user_copy *, UBYTE);
 #endif
 LONG process_files_bind_bios(PD *,WORD descriptor,WORD bios);
 LONG process_files_force_bios(PD *,WORD descriptor,WORD bios);

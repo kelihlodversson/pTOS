@@ -11,6 +11,9 @@
 #include "test.h"
 #include <mint/osbind.h>
 #include <string.h>
+#if defined(TEST_WITH_LOCAL_SOCKET_SUITE) && defined(TEST_WITH_FORK)
+void local_sockets_run(void);
+#endif
 #if defined(__arm__) && defined(TEST_NATIVE_ELF_ENTRY) && !defined(TEST_WITH_USER_ASPACE) && !defined(TEST_WITH_FAT_FILE_LIFETIMES)
 int test_open_unlink_inherited(int foreign);
 #endif
@@ -48,6 +51,16 @@ int main(int argc, char **argv)
     const char *role = test_entry_argument(argc, argv);
     int failures;
 
+#if defined(TEST_WITH_LOCAL_SOCKET_SUITE) && defined(TEST_WITH_FORK)
+    if (!strcmp(role, "--local-sockets")) {
+        ptest_log_append();
+        local_sockets_run();
+        failures = ptest_failures();
+        ptest_log_flush();
+        Pterm(failures);
+        return failures;
+    }
+#endif
     (void)role;
 #if defined(__arm__) && defined(TEST_NATIVE_ELF_ENTRY) && !defined(TEST_WITH_USER_ASPACE) && !defined(TEST_WITH_FAT_FILE_LIFETIMES)
     if (!strcmp(role, "--inherit-fat"))

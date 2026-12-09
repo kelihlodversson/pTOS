@@ -1,0 +1,1179 @@
+/* Local sockets on XFS descriptions and the PROCESS descriptor table.
+ * GPL version 2 or later. See doc/license.txt. */
+#include "emutos.h"
+#include "bdosstub.h"
+#include "fpipe.h"
+#include "fpoll_kernel.h"
+#include "fs.h"
+#include "gemerror.h"
+#include "kheap.h"
+#include "kproc.h"
+#include "ksched.h"
+#include "ksched_sequence.h"
+#include "ksignal.h"
+#include "process_files.h"
+#include "string.h"
+#include "unix_socket.h"
+#include "user_callback.h"
+#include "xfs.h"
+
+#define SOCKET_CHUNK 4096U
+#define SOCKET_CAPACITY (4U * SOCKET_CHUNK)
+#define SOCKET_QUEUE_LIMIT 16U
+#define SOCKET_BACKLOG 16U
+
+typedef struct socket_message {
+    struct socket_message *next;
+    unsigned len, offset, nr;
+    FS_FILE_REFERENCE rights[PTOS_SOCKET_RIGHTS_MAX];
+    UBYTE data[];
+} SOCKET_MESSAGE;
+
+typedef struct local_socket {
+    XFS_FILE file;
+    struct local_socket *peer, *bound_next, *pending_next;
+    struct local_socket *pending_head, *pending_tail, *listener;
+    SOCKET_MESSAGE *head, *tail;
+    XFS_FILE *name_file;
+    const void *name_key;
+    PTOS_SOCKADDR_UN local, remote;
+    PTOS_SOCKET_CREDENTIALS credentials, peer_credentials;
+    unsigned type, queued, bytes, pending, backlog, receive_capacity, send_capacity;
+    LONG connect_error;
+    BOOL connected, connecting, read_closed, write_closed, listening;
+} LOCAL_SOCKET;
+
+typedef struct {
+    KPROC_USER_COPY *copies;
+    const PTOS_SOCKET_IOV *iov;
+    unsigned count, length, prepared;
+} SOCKET_IO;
+
+typedef struct {
+    KPROC_USER_COPY name, size;
+    ULONG capacity;
+} SOCKET_ADDRESS_OUTPUT;
+
+typedef struct {
+    SOCKET_MESSAGE *consumed;
+    FS_FILE_REFERENCE discarded[PTOS_SOCKET_RIGHTS_MAX];
+    unsigned nr;
+    LONG rights_bytes, flags;
+} SOCKET_DELIVERY;
+
+typedef struct {
+    LOCAL_SOCKET *socket;
+    unsigned minimum;
+    PD *owner;
+    WORD fd;
+    UQUAD generation;
+    BOOL write, accept, connect;
+} SOCKET_WAIT;
+
+static const DEVDRV socket_device;
+static const struct ptos_xfs_extensions socket_extensions;
+static LOCAL_SOCKET *bound_sockets;
+
+static unsigned minimum(unsigned a, unsigned b)
+{
+    return a < b ? a : b;
+}
+
+static LONG socket_copy(ULONG address, void *data, ULONG bytes, BOOL write)
+{
+    KPROC_USER_COPY copy = {0};
+    LONG rc = kproc_user_copy_begin(&copy, address, bytes, write);
+
+    if (rc == E_OK && !kproc_user_copy_range(&copy, 0, data, bytes))
+        rc = EIMBA;
+    kproc_user_copy_end(&copy);
+    return rc;
+}
+
+static void socket_changed(void)
+{
+    fpoll_notify();
+}
+
+static LOCAL_SOCKET *socket_alloc(unsigned type)
+{
+    LOCAL_SOCKET *socket = ptos_xfs_alloc(sizeof(*socket));
+
+    if (!socket)
+        return NULL;
+    memset(socket, 0, sizeof(*socket));
+    socket->file.fp.links = 1;
+    socket->file.fp.flags = RW_MODE;
+    socket->file.fp.dev = (DEVDRV *)&socket_device;
+    socket->file.extensions = &socket_extensions;
+    socket->type = type;
+    socket->receive_capacity = socket->send_capacity = SOCKET_CAPACITY;
+    socket->local.family = socket->remote.family = PTOS_AF_UNIX;
+    socket->credentials.pid = kproc_pid(run);
+    /* pTOS currently has one uid/gid, root. */
+    return socket;
+}
+
+static LOCAL_SOCKET *socket_of(const FILEPTR *fp)
+{
+    return (LOCAL_SOCKET *)(uintptr_t)fp;
+}
+
+static void socket_link(LOCAL_SOCKET *a, LOCAL_SOCKET *b)
+{
+    a->peer = b;
+    b->peer = a;
+    a->connected = b->connected = TRUE;
+    a->remote = b->local;
+    b->remote = a->local;
+    a->peer_credentials = b->credentials;
+    b->peer_credentials = a->credentials;
+}
+
+static void socket_dispose_message(SOCKET_MESSAGE *msg)
+{
+    unsigned i;
+
+    for (i = 0; i < msg->nr; i++)
+        if (msg->rights[i].owned)
+            fs_reference_unpin(&msg->rights[i]);
+    kfree(msg);
+}
+
+static void socket_finish_delivery(SOCKET_DELIVERY *delivery)
+{
+    unsigned i;
+
+    if (delivery->consumed)
+        socket_dispose_message(delivery->consumed);
+    for (i = 0; i < delivery->nr; i++)
+        if (delivery->discarded[i].owned)
+            fs_reference_unpin(&delivery->discarded[i]);
+}
+
+static void socket_discard_queue(LOCAL_SOCKET *socket)
+{
+    SOCKET_MESSAGE *msg = socket->head;
+
+    socket->head = socket->tail = NULL;
+    socket->queued = socket->bytes = 0;
+    while (msg) {
+        SOCKET_MESSAGE *next = msg->next;
+
+        socket_dispose_message(msg);
+        msg = next;
+    }
+}
+
+static void socket_dequeue(LOCAL_SOCKET *child)
+{
+    LOCAL_SOCKET *listener = child->listener;
+    LOCAL_SOCKET *current = listener->pending_head, *previous = NULL;
+
+    while (current != child) {
+        previous = current;
+        current = current->pending_next;
+    }
+    if (previous)
+        previous->pending_next = child->pending_next;
+    else
+        listener->pending_head = child->pending_next;
+    if (listener->pending_tail == child)
+        listener->pending_tail = previous;
+    listener->pending--;
+    child->listener = child->pending_next = NULL;
+}
+
+static void socket_abort_connect(LOCAL_SOCKET *client)
+{
+    LOCAL_SOCKET *child = client->peer;
+
+    socket_dequeue(child);
+    client->connecting = client->connected = FALSE;
+    client->peer = child->peer = NULL;
+    socket_changed();
+    xfs_close_file(&child->file);
+}
+
+static void socket_unlink_peer(LOCAL_SOCKET *socket)
+{
+    LOCAL_SOCKET *peer = socket->peer;
+
+    if (!peer)
+        return;
+    peer->peer = NULL;
+    socket->peer = NULL;
+    if (peer->connecting) {
+        peer->connecting = peer->connected = FALSE;
+        peer->connect_error = ECONNREFUSED;
+    }
+}
+
+static long _cdecl socket_close(FILEPTR *fp, int pid)
+{
+    LOCAL_SOCKET *socket = socket_of(fp);
+    LOCAL_SOCKET **bound = &bound_sockets;
+    LOCAL_SOCKET *pending = socket->pending_head, *entry;
+
+    UNUSED(pid);
+    if (socket->connecting)
+        socket_abort_connect(socket);
+    socket_unlink_peer(socket);
+    if (socket->name_file) {
+        while (*bound && *bound != socket)
+            bound = &(*bound)->bound_next;
+        if (*bound)
+            *bound = socket->bound_next;
+    }
+    /* Reject the entire queue before entering any close callback. A woken
+     * connector can no longer dequeue an entry from this dying listener. */
+    socket->pending_head = socket->pending_tail = NULL;
+    socket->pending = 0;
+    for (entry = pending; entry; entry = entry->pending_next) {
+        entry->listener = NULL;
+        socket_unlink_peer(entry);
+    }
+    socket_changed();
+    socket_discard_queue(socket);
+    while (pending) {
+        LOCAL_SOCKET *next = pending->pending_next;
+
+        pending->pending_next = NULL;
+        xfs_close_file(&pending->file);
+        pending = next;
+    }
+    if (socket->name_file)
+        xfs_close_file(socket->name_file);
+    return E_OK;
+}
+
+static BOOL socket_eof(const LOCAL_SOCKET *socket)
+{
+    return socket->read_closed || !socket->peer || socket->peer->write_closed;
+}
+
+static BOOL socket_broken(const LOCAL_SOCKET *socket)
+{
+    return socket->write_closed || !socket->peer || socket->peer->read_closed;
+}
+
+static unsigned socket_space(const LOCAL_SOCKET *socket)
+{
+    const LOCAL_SOCKET *peer = socket->peer;
+    unsigned capacity = minimum(socket->send_capacity, peer->receive_capacity);
+
+    if (peer->queued == SOCKET_QUEUE_LIMIT || peer->bytes >= capacity)
+        return 0;
+    return capacity - peer->bytes;
+}
+
+static BOOL socket_wait_condition(const SOCKET_WAIT *wait)
+{
+    const LOCAL_SOCKET *socket = wait->socket;
+
+    if (wait->connect)
+        return !socket->connecting;
+    if (wait->accept)
+        return socket->pending_head != NULL;
+    if (wait->write)
+        return socket_broken(socket) || socket_space(socket) >= wait->minimum;
+    return socket->head != NULL || socket_eof(socket);
+}
+
+static BOOL socket_wait_invalid(const SOCKET_WAIT *wait)
+{
+    return wait->generation &&
+        process_files_binding_generation(wait->owner, wait->fd) != wait->generation;
+}
+
+static BOOL socket_wait_ready(void *argument)
+{
+    const SOCKET_WAIT *wait = argument;
+
+    return socket_wait_invalid(wait) || (wait->socket->file.fp.flags & GEMDOS_O_NDELAY) ||
+        socket_wait_condition(wait);
+}
+
+static LONG socket_wait(SOCKET_WAIT *wait, ULONG flags)
+{
+    KSCHED_WAIT_OBSERVATION observation;
+
+    for (;;) {
+        KSCHED_WAIT_RESULT status;
+
+        fpoll_observe(&observation);
+        if (ksched_cancellation_pending())
+            return EACCDN;
+        if (socket_wait_invalid(wait))
+            return EIHNDL;
+        if (socket_wait_condition(wait))
+            return E_OK;
+        if ((flags & PTOS_MSG_DONTWAIT) || (wait->socket->file.fp.flags & GEMDOS_O_NDELAY) ||
+#if CONF_WITH_USER_CALLBACKS
+            user_callback_active() ||
+#endif
+            !ksched_spawn_allowed() || !ksched_exit_thread(run))
+            return EAGAIN;
+        status = ksched_wait_signal_observed(socket_wait_ready, wait, &observation);
+        if (status != KSCHED_WAIT_READY)
+            return status == KSCHED_WAIT_SIGNAL ? EINTR :
+                status == KSCHED_WAIT_CANCELLED ? EACCDN : EAGAIN;
+    }
+}
+
+/* All ranges used by one delivery are made resident before queue inspection.
+ * The pinned pages can be copied without invoking a pager or yielding. */
+static LONG socket_prepare_io(SOCKET_IO *io, BOOL write)
+{
+    unsigned i, remaining = io->length;
+
+    if (!remaining)
+        return E_OK;
+    io->copies = kalloc(io->count * sizeof(*io->copies));
+    if (!io->copies)
+        return ENSMEM;
+    memset(io->copies, 0, io->count * sizeof(*io->copies));
+    for (i = 0; remaining && i < io->count; i++) {
+        unsigned len = minimum(remaining, io->iov[i].len);
+        LONG rc;
+
+        if (!len)
+            continue;
+        io->prepared = i + 1;
+        rc = kproc_user_copy_begin(&io->copies[i], io->iov[i].base, len, write);
+        if (rc < 0)
+            return rc;
+        remaining -= len;
+    }
+    return E_OK;
+}
+
+static void socket_release_io(SOCKET_IO *io)
+{
+    while (io->prepared)
+        kproc_user_copy_end(&io->copies[--io->prepared]);
+    if (io->copies)
+        kfree(io->copies);
+}
+
+static BOOL socket_copy_io(SOCKET_IO *io, void *kernel, UBYTE *data, unsigned length, BOOL receive)
+{
+    unsigned i;
+
+    if (kernel) {
+        if (receive)
+            memcpy(kernel, data, length);
+        else
+            memcpy(data, kernel, length);
+        return TRUE;
+    }
+    for (i = 0; length && i < io->prepared; i++) {
+        unsigned len = minimum(length, io->copies[i].bytes);
+
+        if (len && !kproc_user_copy_range(&io->copies[i], 0, data, len))
+            return FALSE;
+        length -= len;
+        data += len;
+    }
+    return length == 0;
+}
+
+static LONG socket_pin_rights(SOCKET_MESSAGE *msg, const WORD *descriptors, unsigned count)
+{
+    FS_HANDLE handle;
+    unsigned i;
+    LONG rc;
+
+    for (i = 0; i < count; i++) {
+        rc = fs_handle_lookup(descriptors[i], &handle);
+        if (rc < 0)
+            return rc;
+        /* Regular descriptions can outlive their sender. Restrict passes to
+         * filesystem descriptions with regular-file backing, which excludes
+         * sockets (cycles), process observers and private device endpoints. */
+        if (handle.bios || !handle.slot->f_xfs || handle.slot->f_process_private ||
+            handle.slot->f_xfs->fp.dev == &socket_device ||
+            !xfs_has_backing_size(handle.slot->f_xfs))
+            return EOPNOTSUPP;
+        rc = fs_reference_pin(&handle, &msg->rights[msg->nr]);
+        if (rc < 0)
+            return rc;
+        msg->nr++;
+    }
+    return E_OK;
+}
+
+static LONG socket_send(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG flags,
+                         const WORD *descriptors, unsigned rights)
+{
+    LOCAL_SOCKET *socket = wait->socket;
+    LOCAL_SOCKET *peer;
+    SOCKET_MESSAGE *msg;
+    LONG rc;
+
+    if (!socket->connected || socket->connecting)
+        return ENOTCONN;
+    if (!io->length && socket->type == PTOS_SOCK_STREAM)
+        return rights ? EINVAL : E_OK;
+    wait->write = TRUE;
+    /* Retain the supplied descriptions, and snapshot the user data, before
+     * blocking. Reusing the sender's fd while blocked cannot change a pass. */
+    msg = kalloc(sizeof(*msg) + io->length);
+    if (!msg)
+        return ENSMEM;
+    memset(msg, 0, sizeof(*msg));
+    rc = socket_pin_rights(msg, descriptors, rights);
+    if (rc == E_OK && !socket_copy_io(io, kernel, msg->data, io->length, FALSE))
+        rc = EIMBA;
+    wait->minimum = socket->type == PTOS_SOCK_SEQPACKET ? io->length : 1;
+    if (!wait->minimum)
+        wait->minimum = 1; /* a zero-length packet still uses a queue slot */
+    if (rc == E_OK)
+        rc = socket_wait(wait, flags);
+    if (rc == E_OK && socket_broken(socket))
+        rc = EPIPE;
+    if (rc < 0) {
+        socket_dispose_message(msg);
+#if CONF_WITH_SIGNALS
+        if (rc == EPIPE && !(flags & PTOS_MSG_NOSIGNAL))
+            ksignal_pipe();
+#endif
+        return rc;
+    }
+
+    peer = socket->peer;
+    msg->len = minimum(io->length, socket_space(socket));
+    if (peer->tail)
+        peer->tail->next = msg;
+    else
+        peer->head = msg;
+    peer->tail = msg;
+    peer->queued++;
+    peer->bytes += msg->len;
+    socket_changed();
+    return msg->len;
+}
+
+static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG flags,
+                           KPROC_USER_COPY *rights, SOCKET_DELIVERY *delivery,
+                           const KPROC_USER_COPY *header, const SOCKET_ADDRESS_OUTPUT *address)
+{
+    LOCAL_SOCKET *socket = wait->socket;
+    SOCKET_MESSAGE *msg;
+    unsigned len, install;
+    BOOL packet = socket->type == PTOS_SOCK_SEQPACKET;
+    LONG rc;
+
+    if (!socket->connected || socket->connecting)
+        return ENOTCONN;
+    if (!io->length && !packet)
+        return E_OK;
+    rc = socket_wait(wait, flags);
+    if (rc < 0)
+        return rc;
+    if ((header && header->active && !kproc_user_copy_valid(header)) ||
+        (address && address->name.active && !kproc_user_copy_valid(&address->name)) ||
+        (address && address->size.active && !kproc_user_copy_valid(&address->size)))
+        return EIMBA;
+    msg = socket->head;
+    if (!msg)
+        return E_OK;
+
+    len = minimum(io->length, msg->len - msg->offset);
+    install = flags & PTOS_MSG_PEEK ? 0 :
+        minimum(msg->nr, rights->bytes / sizeof(WORD));
+    if (install < msg->nr)
+        delivery->flags |= PTOS_MSG_CTRUNC;
+    if (packet) {
+        delivery->flags |= PTOS_MSG_EOR;
+        if (len < msg->len)
+            delivery->flags |= PTOS_MSG_TRUNC;
+    }
+    if (!socket_copy_io(io, kernel, msg->data + msg->offset, len, TRUE))
+        return EIMBA;
+    if (flags & PTOS_MSG_PEEK)
+        return len;
+    if (install) {
+        rc = process_files_receive(run, msg->rights, install, rights,
+                  flags & PTOS_MSG_CMSG_CLOEXEC ? GEMDOS_FD_CLOEXEC : 0);
+        if (rc < 0)
+            return rc;
+        delivery->rights_bytes = install * sizeof(WORD);
+    }
+    if (packet || len == msg->len - msg->offset) {
+        socket->head = msg->next;
+        if (!socket->head)
+            socket->tail = NULL;
+        socket->bytes -= msg->len - msg->offset;
+        socket->queued--;
+        delivery->consumed = msg;
+    } else {
+        delivery->nr = msg->nr;
+        memcpy(delivery->discarded, msg->rights, msg->nr * sizeof(*delivery->discarded));
+        msg->nr = 0;
+        msg->offset += len;
+        socket->bytes -= len;
+    }
+    socket_changed();
+    return len;
+}
+
+static LONG socket_transfer(FILEPTR *fp, BOOL write, void *buffer, ULONG address, LONG len)
+{
+    LOCAL_SOCKET *socket = socket_of(fp);
+    PTOS_SOCKET_IOV iov = { address, len };
+    SOCKET_IO io = {0};
+    SOCKET_WAIT wait = {0};
+    KPROC_USER_COPY rights = {0};
+    SOCKET_DELIVERY delivery = {0};
+    LONG rc;
+
+    if (len < 0)
+        return EINVAL;
+    if (!len && !write)
+        return E_OK;
+    if (write && socket->type == PTOS_SOCK_SEQPACKET && len > SOCKET_CHUNK)
+        return EMSGSIZE;
+    io.iov = &iov;
+    io.count = 1;
+    io.length = minimum(len, SOCKET_CHUNK);
+    wait.socket = socket;
+    rc = buffer ? E_OK : socket_prepare_io(&io, !write);
+    if (rc == E_OK)
+        rc = write ? socket_send(&wait, &io, buffer, 0, NULL, 0) :
+            socket_receive(&wait, &io, buffer, 0, &rights, &delivery, NULL, NULL);
+    socket_release_io(&io);
+    socket_finish_delivery(&delivery);
+    return rc;
+}
+
+static long _cdecl socket_read(FILEPTR *fp, char *buffer, long len)
+{
+    return socket_transfer(fp, FALSE, buffer, 0, len);
+}
+
+static long _cdecl socket_write(FILEPTR *fp, const char *buffer, long len)
+{
+    return socket_transfer(fp, TRUE, (void *)buffer, 0, len);
+}
+
+static long _cdecl socket_user_transfer(FILEPTR *fp, BOOL write, ULONG address, LONG len)
+{
+    return socket_transfer(fp, write, NULL, address, len);
+}
+
+static long _cdecl socket_seek(FILEPTR *fp, long offset, int whence)
+{
+    UNUSED(fp);
+    UNUSED(offset);
+    UNUSED(whence);
+    return E_SEEK;
+}
+
+static long _cdecl socket_ready(const FILEPTR *fp, UWORD events)
+{
+    const LOCAL_SOCKET *socket = socket_of(fp);
+    LONG ready = 0;
+
+    if (socket->listening)
+        return socket->pending_head ? events & FS_READY_READ : 0;
+    if (socket->connecting)
+        return 0;
+    if (!socket->connected)
+        return socket->connect_error ? FS_READY_ERROR | (events & FS_READY_WRITE) : 0;
+    if (socket->head || socket_eof(socket))
+        ready |= events & FS_READY_READ;
+    if (socket_broken(socket))
+        ready |= FS_READY_ERROR;
+    else if (socket_space(socket))
+        ready |= events & FS_READY_WRITE;
+    if (!socket->peer)
+        ready |= FS_READY_HANGUP;
+    return ready;
+}
+
+static long _cdecl socket_ioctl_spec(const FILEPTR *fp, UWORD command, XFS_IOCTL_SPEC *spec)
+{
+    UNUSED(fp);
+    switch (command) {
+    case GEMDOS_F_SETFL:
+        spec->kind = XFS_IOCTL_SCALAR;
+        spec->size = 0;
+        return E_OK;
+    case GEMDOS_FIONREAD:
+    case GEMDOS_FIONWRITE:
+    case GEMDOS_FIOEXCEPT:
+        spec->kind = XFS_IOCTL_OUT;
+        spec->size = sizeof(LONG);
+        return E_OK;
+    default:
+        return EINVFN;
+    }
+}
+
+static long _cdecl socket_ioctl(FILEPTR *fp, UWORD command, void *value, ULONG size)
+{
+    LOCAL_SOCKET *socket = socket_of(fp);
+    LONG *out = value;
+
+    if (size != sizeof(*out))
+        return EINVAL;
+    switch (command) {
+    case GEMDOS_F_SETFL:
+        fp->flags = (fp->flags & ~GEMDOS_O_NDELAY) | (*out & GEMDOS_O_NDELAY);
+        socket_changed();
+        return E_OK;
+    case GEMDOS_FIONREAD:
+        *out = socket->type == PTOS_SOCK_SEQPACKET && socket->head ?
+               socket->head->len : socket->bytes;
+        return E_OK;
+    case GEMDOS_FIONWRITE:
+        *out = socket_broken(socket) ? 0 : socket_space(socket);
+        return E_OK;
+    case GEMDOS_FIOEXCEPT:
+        *out = 0;
+        return E_OK;
+    default:
+        return EINVFN;
+    }
+}
+
+static const DEVDRV socket_device = {
+    .read = socket_read,
+    .write = socket_write,
+    .lseek = socket_seek,
+    .close = socket_close
+};
+
+static const struct ptos_xfs_extensions socket_extensions = {
+    .version = PTOS_XFS_EXT_VERSION,
+    .size = sizeof(socket_extensions),
+    .ready = socket_ready,
+    .ioctl_spec = socket_ioctl_spec,
+    .ioctl = socket_ioctl,
+    .flags = PTOS_XFS_STREAM_IO | PTOS_XFS_CONCURRENT_IO,
+    .user_transfer = socket_user_transfer
+};
+
+static LONG socket_create(WORD fn, const ULONG args[6])
+{
+    LOCAL_SOCKET *first, *second;
+    KPROC_USER_COPY copy = {0};
+    LONG rc;
+
+    /* Additional protocol families can use the same trap numbers. */
+    if (args[0] != PTOS_AF_UNIX)
+        return EAFNOSUPPORT;
+    if (args[1] != PTOS_SOCK_STREAM && args[1] != PTOS_SOCK_SEQPACKET)
+        return ESOCKTNOSUPPORT;
+    if (args[2])
+        return EPROTONOSUPPORT;
+
+    first = socket_alloc(args[1]);
+    if (!first)
+        return ENSMEM;
+    if (fn == GEMDOS_FSOCKET) {
+        rc = xfs_publish_file(&first->file, FALSE, GEMDOS_FD_CLOEXEC);
+        if (rc < 0)
+            xfs_close_file(&first->file);
+        return rc;
+    }
+    rc = kproc_user_copy_begin(&copy, args[3], 2 * sizeof(WORD), TRUE);
+    if (rc == E_OK) {
+        second = socket_alloc(args[1]);
+        if (second) {
+            socket_link(first, second);
+            rc = xfs_publish_device_pair(&first->file, &second->file, &copy, GEMDOS_FD_CLOEXEC);
+            first = NULL; /* xfs_publish_device_pair consumes both */
+        } else {
+            rc = ENSMEM;
+        }
+    }
+    kproc_user_copy_end(&copy);
+    if (first)
+        xfs_close_file(&first->file);
+    return rc;
+}
+
+static LONG socket_read_address(ULONG address, ULONG bytes, PTOS_SOCKADDR_UN *name)
+{
+    LONG rc;
+
+    if (bytes <= sizeof(name->family) || bytes > sizeof(*name))
+        return EINVAL;
+    memset(name, 0, sizeof(*name));
+    rc = socket_copy(address, name, bytes, FALSE);
+    if (rc < 0)
+        return rc;
+    if (name->family != PTOS_AF_UNIX)
+        return EAFNOSUPPORT;
+    name->path[sizeof(name->path) - 1] = 0;
+    if (!name->path[0])
+        return EINVAL;
+    return E_OK;
+}
+
+static LONG socket_prepare_address(SOCKET_ADDRESS_OUTPUT *out, ULONG address, ULONG size)
+{
+    LONG rc;
+
+    if (!address)
+        return E_OK;
+    rc = kproc_user_copy_begin(&out->size, size, sizeof(LONG), TRUE);
+    if (rc == E_OK)
+        rc = socket_copy(size, &out->capacity, sizeof(LONG), FALSE);
+    if (rc == E_OK && (LONG)out->capacity < 0)
+        rc = EINVAL;
+    if (rc == E_OK && out->capacity)
+        rc = kproc_user_copy_begin(&out->name, address,
+                                   minimum(out->capacity, sizeof(PTOS_SOCKADDR_UN)), TRUE);
+    return rc;
+}
+
+static LONG socket_write_address(SOCKET_ADDRESS_OUTPUT *out, const PTOS_SOCKADDR_UN *name)
+{
+    LONG size = 0;
+    ULONG copied;
+
+    if (!out->size.active)
+        return E_OK;
+    if (name->path[0])
+        size = sizeof(name->family) + strlen(name->path) + 1;
+    copied = minimum(size, out->capacity);
+    if (copied && !kproc_user_copy_range(&out->name, 0, (void *)name, copied))
+        return EIMBA;
+    return kproc_user_copy_write(&out->size, &size) ? E_OK : EIMBA;
+}
+
+static void socket_release_address(SOCKET_ADDRESS_OUTPUT *out)
+{
+    kproc_user_copy_end(&out->name);
+    kproc_user_copy_end(&out->size);
+}
+
+static LONG socket_bind(LOCAL_SOCKET *socket, const PTOS_SOCKADDR_UN *name)
+{
+    const void *key;
+    XFS_FILE *file;
+    UQUAD generation;
+    LONG rc;
+
+    if (socket->connected || socket->name_file)
+        return EINVAL;
+    /* Let XFS enforce path resolution, exclusivity, sharing and access.
+     * Hold the object identity so unlink/recreate cannot alias an endpoint. */
+    rc = xfs_open_socket_name(name->path, TRUE, &file);
+    if (rc < 0)
+        return rc == EEXIST ? EADDRINUSE : rc;
+    xfs_backing_key(file, &key, &generation);
+    if (!key || socket->connected || socket->name_file) {
+        xfs_close_file(file);
+        return !key ? EOPNOTSUPP : EINVAL;
+    }
+    socket->local = *name;
+    socket->name_file = file;
+    socket->name_key = key;
+    socket->bound_next = bound_sockets;
+    bound_sockets = socket;
+    return E_OK;
+}
+
+static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
+{
+    LOCAL_SOCKET *socket = wait->socket;
+    LOCAL_SOCKET *listener, *child;
+    XFS_FILE *file;
+    const void *key;
+    UQUAD generation;
+    LONG rc;
+
+    if (socket->connecting)
+        return EALREADY;
+    if (socket->connected)
+        return EISCONN;
+    if (socket->listening)
+        return EINVAL;
+    rc = xfs_open_socket_name(name->path, FALSE, &file);
+    if (rc < 0)
+        return rc;
+    xfs_backing_key(file, &key, &generation);
+    for (listener = bound_sockets; listener; listener = listener->bound_next)
+        if (listener->name_key == key)
+            break;
+    if (socket_wait_invalid(wait))
+        rc = EIHNDL;
+    else if (socket->connecting)
+        rc = EALREADY;
+    else if (socket->connected || socket->listening)
+        rc = EISCONN;
+    else if (!listener || !listener->listening)
+        rc = ECONNREFUSED;
+    else if (listener->type != socket->type)
+        rc = EPROTOTYPE;
+    else if (listener->pending >= listener->backlog)
+        rc = ETIMEDOUT;
+    else {
+        child = socket_alloc(socket->type);
+        if (!child)
+            rc = ENSMEM;
+        else {
+            child->credentials = listener->credentials;
+            child->local = listener->local;
+            child->receive_capacity = listener->receive_capacity;
+            child->send_capacity = listener->send_capacity;
+            socket->credentials.pid = kproc_pid(run);
+            socket_link(socket, child);
+            socket->connect_error = 0;
+            socket->connecting = TRUE;
+            child->listener = listener;
+            if (listener->pending_tail)
+                listener->pending_tail->pending_next = child;
+            else
+                listener->pending_head = child;
+            listener->pending_tail = child;
+            listener->pending++;
+            socket_changed();
+        }
+    }
+    xfs_close_file(file);
+    if (rc < 0)
+        return rc;
+    wait->connect = TRUE;
+    rc = socket_wait(wait, 0);
+    if (rc == EAGAIN && (socket->file.fp.flags & GEMDOS_O_NDELAY))
+        return EINPROGRESS;
+    if (rc < 0) {
+        if (socket->connecting)
+            socket_abort_connect(socket);
+        return rc;
+    }
+    return socket->connect_error;
+}
+
+static LONG socket_listen(LOCAL_SOCKET *socket, LONG backlog)
+{
+    if (!socket->name_file || socket->connected)
+        return EINVAL;
+    if (backlog < 0)
+        return EINVAL;
+    socket->backlog = minimum(backlog ? (ULONG)backlog : 1, SOCKET_BACKLOG);
+    socket->credentials.pid = kproc_pid(run);
+    socket->listening = TRUE;
+    return E_OK;
+}
+
+static LONG socket_accept(SOCKET_WAIT *wait, SOCKET_ADDRESS_OUTPUT *out)
+{
+    LOCAL_SOCKET *listener = wait->socket;
+    LOCAL_SOCKET *child;
+    LONG rc;
+
+    if (!listener->listening)
+        return EINVAL;
+    wait->accept = TRUE;
+    rc = socket_wait(wait, 0);
+    if (rc < 0)
+        return rc;
+    child = listener->pending_head;
+    rc = socket_write_address(out, &child->remote);
+    if (rc == E_OK)
+        rc = xfs_publish_file(&child->file, FALSE, GEMDOS_FD_CLOEXEC);
+    if (rc < 0)
+        return rc;
+    socket_dequeue(child);
+    if (child->peer)
+        child->peer->connecting = FALSE;
+    socket_changed();
+    return rc;
+}
+
+static LONG socket_shutdown(LOCAL_SOCKET *socket, LONG how)
+{
+    if (how < 0 || how > 2)
+        return EINVAL;
+    if (!socket->connected || socket->connecting)
+        return ENOTCONN;
+    if (how != 0)
+        socket->write_closed = TRUE;
+    if (how != 1)
+        socket->read_closed = TRUE;
+    socket_changed();
+    if (socket->read_closed)
+        socket_discard_queue(socket);
+    return E_OK;
+}
+
+static LONG socket_option(LOCAL_SOCKET *socket, BOOL set, const ULONG args[6])
+{
+    KPROC_USER_COPY output = {0}, size = {0};
+    void *data;
+    LONG value, length, capacity, rc;
+
+    if (args[1] != PTOS_SOL_SOCKET)
+        return ENOPROTOOPT;
+    if (set) {
+        unsigned *limit;
+        if (args[2] == PTOS_SO_SNDBUF)
+            limit = &socket->send_capacity;
+        else if (args[2] == PTOS_SO_RCVBUF)
+            limit = &socket->receive_capacity;
+        else
+            return ENOPROTOOPT;
+        if (args[4] != sizeof(value))
+            return EINVAL;
+        rc = socket_copy(args[3], &value, sizeof(value), FALSE);
+        if (rc < 0)
+            return rc;
+        if (value <= 0)
+            return EINVAL;
+        *limit = value < SOCKET_CHUNK ? SOCKET_CHUNK : minimum(value, SOCKET_CAPACITY);
+        socket_changed();
+        return E_OK;
+    }
+    length = sizeof(value);
+    data = &value;
+    switch (args[2]) {
+    case PTOS_SO_TYPE: value = socket->type; break;
+    case PTOS_SO_ERROR: value = -socket->connect_error; break;
+    case PTOS_SO_ACCEPTCONN: value = socket->listening; break;
+    case PTOS_SO_SNDBUF: value = socket->send_capacity; break;
+    case PTOS_SO_RCVBUF: value = socket->receive_capacity; break;
+    case PTOS_SO_PEERCRED:
+        if (!socket->connected)
+            return ENOTCONN;
+        data = &socket->peer_credentials;
+        length = sizeof(socket->peer_credentials);
+        break;
+    default: return ENOPROTOOPT;
+    }
+    rc = socket_copy(args[4], &capacity, sizeof(capacity), FALSE);
+    if (rc < 0)
+        return rc;
+    if (capacity < length)
+        return EINVAL;
+    rc = kproc_user_copy_begin(&size, args[4], sizeof(length), TRUE);
+    if (rc == E_OK)
+        rc = kproc_user_copy_begin(&output, args[3], length, TRUE);
+    if (rc == E_OK && (!kproc_user_copy_write(&output, data) ||
+                       !kproc_user_copy_write(&size, &length)))
+        rc = EIMBA;
+    if (rc == E_OK && args[2] == PTOS_SO_ERROR)
+        socket->connect_error = 0;
+    kproc_user_copy_end(&output);
+    kproc_user_copy_end(&size);
+    return rc;
+}
+
+static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, const ULONG args[6])
+{
+    PTOS_SOCKET_MSG msg = {0};
+    PTOS_SOCKET_IOV scalar, *vectors = NULL;
+    SOCKET_ADDRESS_OUTPUT address = {0};
+    SOCKET_IO io = {0};
+    KPROC_USER_COPY header = {0}, control = {0};
+    WORD rights[PTOS_SOCKET_RIGHTS_MAX];
+    SOCKET_DELIVERY delivery = {0};
+    ULONG flags = args[vector ? 2 : 3];
+    ULONG permitted = receive ? PTOS_MSG_PEEK | PTOS_MSG_CMSG_CLOEXEC | PTOS_MSG_RESULT :
+                                 PTOS_MSG_NOSIGNAL;
+    LONG rc;
+    unsigned i;
+
+    if (vector)
+        permitted |= PTOS_MSG_RIGHTS;
+    if (flags & ~(permitted | PTOS_MSG_DONTWAIT))
+        return EOPNOTSUPP;
+    if (vector) {
+        rc = socket_copy(args[1], &msg, sizeof(msg), FALSE);
+        if (rc < 0)
+            return rc;
+        if (!(flags & PTOS_MSG_RIGHTS))
+            msg.rightslen = 0;
+        if (msg.iovlen <= 0 || msg.iovlen > PTOS_SOCKET_IOV_MAX ||
+            msg.namelen < 0 || msg.rightslen < 0 || msg.rightslen % sizeof(WORD) ||
+            (!msg.rights && msg.rightslen))
+            return EINVAL;
+        if (!receive && msg.rightslen > sizeof(rights))
+            return EMSGSIZE;
+        if (!receive && msg.name)
+            return EISCONN;
+
+        if (receive) {
+            unsigned bytes = sizeof(msg) + (flags & PTOS_MSG_RESULT ? sizeof(LONG) : 0);
+            rc = kproc_user_copy_begin(&header, args[1], bytes, TRUE);
+            if (rc < 0)
+                goto done;
+            if (msg.name && msg.namelen) {
+                rc = kproc_user_copy_begin(&address.name, msg.name,
+                         minimum(msg.namelen, sizeof(PTOS_SOCKADDR_UN)), TRUE);
+                if (rc < 0)
+                    goto done;
+            }
+            if (msg.rightslen) {
+                rc = kproc_user_copy_begin(&control, msg.rights,
+                        minimum(msg.rightslen, sizeof(rights)), TRUE);
+                if (rc < 0)
+                    goto done;
+            }
+        } else if (msg.rightslen) {
+            rc = socket_copy(msg.rights, rights, msg.rightslen, FALSE);
+            if (rc < 0)
+                goto done;
+        }
+        vectors = kalloc(msg.iovlen * sizeof(*vectors));
+        if (!vectors) {
+            rc = ENSMEM;
+            goto done;
+        }
+        rc = socket_copy(msg.iov, vectors, msg.iovlen * sizeof(*vectors), FALSE);
+        if (rc < 0)
+            goto done;
+        io.iov = vectors;
+        io.count = msg.iovlen;
+    } else {
+        if (!receive && args[4])
+            return EISCONN;
+        if (receive) {
+            rc = socket_prepare_address(&address, args[4], args[5]);
+            if (rc < 0)
+                goto done;
+        }
+        scalar.base = args[1];
+        scalar.len = args[2];
+        io.iov = &scalar;
+        io.count = 1;
+    }
+
+    for (i = 0; i < io.count; i++) {
+        LONG len = io.iov[i].len;
+
+        if (len < 0) {
+            rc = EINVAL;
+            goto done;
+        }
+        if (!receive && wait->socket->type == PTOS_SOCK_SEQPACKET && len > SOCKET_CHUNK - io.length) {
+            rc = EMSGSIZE;
+            goto done;
+        }
+        io.length += minimum(len, SOCKET_CHUNK - io.length);
+    }
+    rc = socket_prepare_io(&io, receive);
+    if (rc < 0)
+        goto done;
+
+    if (receive) {
+        const PTOS_SOCKADDR_UN *remote = &wait->socket->remote;
+        LONG size = remote->path[0] ? sizeof(remote->family) + strlen(remote->path) + 1 :
+                                    0;
+        ULONG copied = minimum(size, msg.namelen);
+
+        rc = socket_receive(wait, &io, NULL, flags, &control, &delivery, &header, &address);
+        if (rc < 0)
+            goto done;
+        if (vector) {
+            if (msg.name && copied && !kproc_user_copy_range(&address.name, 0, (void *)remote, copied))
+                rc = EIMBA;
+            if (!msg.name)
+                size = 0;
+            if (!kproc_user_copy_range(&header, offsetof(PTOS_SOCKET_MSG, namelen), &size, sizeof(size)) ||
+                !kproc_user_copy_range(&header, offsetof(PTOS_SOCKET_MSG, rightslen), &delivery.rights_bytes, sizeof(LONG)) ||
+                ((flags & PTOS_MSG_RESULT) &&
+                 !kproc_user_copy_range(&header, sizeof(msg), &delivery.flags, sizeof(LONG))))
+                rc = EIMBA;
+        } else if (socket_write_address(&address, remote) < 0) {
+            rc = EIMBA;
+        }
+    } else {
+        rc = socket_send(wait, &io, NULL, flags, rights, msg.rightslen / sizeof(WORD));
+    }
+
+done:
+    socket_release_io(&io);
+    if (vectors)
+        kfree(vectors);
+    kproc_user_copy_end(&control);
+    socket_release_address(&address);
+    kproc_user_copy_end(&header);
+    socket_finish_delivery(&delivery);
+    return rc;
+}
+
+LONG unix_socket_call(WORD fn, const ULONG args[6])
+{
+    FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
+    SOCKET_ADDRESS_OUTPUT out = {0};
+    SOCKET_WAIT wait = {0};
+    PTOS_SOCKADDR_UN name;
+    FS_HANDLE handle;
+    LONG rc;
+    KSCHED_CLEANUP_SCOPE cleanup = {0};
+    DISK_ERROR disk = {0};
+
+    if (!process_files_managed(run))
+        return EACCDN;
+    if (fn == GEMDOS_FSOCKET || fn == GEMDOS_FSOCKETPAIR)
+        return socket_create(fn, args);
+    if ((LONG)args[0] != (WORD)args[0])
+        return EIHNDL;
+    rc = fs_handle_lookup((WORD)args[0], &handle);
+    if (rc < 0)
+        return rc;
+    if (handle.bios || !handle.slot->f_xfs || handle.slot->f_xfs->fp.dev != &socket_device)
+        return ENOTSOCK;
+    rc = fs_reference_pin(&handle, &pin);
+    if (rc < 0)
+        return rc;
+    ksched_cleanup_begin(&cleanup);
+    wait.socket = socket_of(&handle.slot->f_xfs->fp);
+    wait.owner = run;
+    wait.fd = (WORD)args[0];
+    wait.generation = process_files_binding_generation(run, wait.fd);
+    switch (fn) {
+    case GEMDOS_FBIND:
+    case GEMDOS_FCONNECT:
+        rc = socket_read_address(args[1], args[2], &name);
+        if (rc == E_OK)
+            rc = DISK_CALL_ERROR(fn == GEMDOS_FBIND ? socket_bind(wait.socket, &name) :
+                                 socket_connect(&wait, &name), &disk);
+        break;
+    case GEMDOS_FLISTEN:
+        rc = socket_listen(wait.socket, args[1]);
+        break;
+    case GEMDOS_FACCEPT:
+    case GEMDOS_FGETPEERNAME:
+    case GEMDOS_FGETSOCKNAME:
+        rc = socket_prepare_address(&out, args[1], args[2]);
+        if (rc == E_OK) {
+            if (fn == GEMDOS_FACCEPT)
+                rc = socket_accept(&wait, &out);
+            else if (fn == GEMDOS_FGETPEERNAME &&
+                     (!wait.socket->connected || wait.socket->connecting))
+                rc = ENOTCONN;
+            else
+                rc = socket_write_address(&out, fn == GEMDOS_FGETPEERNAME ?
+                                          &wait.socket->remote : &wait.socket->local);
+        }
+        socket_release_address(&out);
+        break;
+    case GEMDOS_FRECVMSG:
+    case GEMDOS_FRECVFROM:
+    case GEMDOS_FSENDMSG:
+    case GEMDOS_FSENDTO:
+        rc = socket_message_call(&wait, fn == GEMDOS_FRECVMSG || fn == GEMDOS_FRECVFROM,
+                                 fn == GEMDOS_FRECVMSG || fn == GEMDOS_FSENDMSG, args);
+        break;
+    case GEMDOS_FGETSOCKOPT:
+    case GEMDOS_FSETSOCKOPT:
+        rc = socket_option(wait.socket, fn == GEMDOS_FSETSOCKOPT, args);
+        break;
+    case GEMDOS_FSHUTDOWN:
+        rc = socket_shutdown(wait.socket, args[1]);
+        break;
+    default:
+        rc = EINVFN;
+        break;
+    }
+    fs_reference_unpin(&pin);
+    ksched_cleanup_end(&cleanup);
+    return rc;
+}

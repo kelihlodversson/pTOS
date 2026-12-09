@@ -1288,7 +1288,7 @@ LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags)
 #if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's
  * resident copyout cannot yield on the boot CPU. */
-LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *output)
+LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *output, UBYTE fd_flags)
 {
     WORD backend[2];
     LONG result;
@@ -1300,7 +1300,7 @@ LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *o
     }
     backend[1] = (WORD)xfs_claim_slot(write, write->fp.flags, FALSE);
     if (backend[1] >= 0) {
-        result = process_files_open_pair(run, backend, output);
+        result = process_files_open_pair(run, backend, output, fd_flags);
         if (!result)
             return E_OK;
         xfs_discard_slot(backend[1]);
@@ -1316,7 +1316,8 @@ done:
 #endif
 #endif
 
-LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create, XFS_FILE **out)
+static LONG xfs_open_resolved(const char *path, UWORD mode, UWORD attr, BOOL create,
+                              BOOL socket_name, XFS_FILE **out)
 {
     XFS_RESOLVED target = {0};
     LONG rc;
@@ -1330,12 +1331,37 @@ LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create,
         xfs_release_path(&target);
         return EFILNF;
     }
+#if CONF_WITH_FPIPE
+    if (socket_name && !xfs_mount_has_backing_key(target.next.directory ?
+                              target.next.mount : target.directory.mount)) {
+        xfs_release_path(&target);
+        return EOPNOTSUPP;
+    }
+#else
+    UNUSED(socket_name);
+#endif
     rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, &target.next, mode, attr, create,
                                 out, &_xfs_failure),
                    xfs_release_path(&target));
     xfs_release_path(&target);
     return rc;
 }
+
+LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create, XFS_FILE **out)
+{
+    return xfs_open_resolved(path, mode, attr, create, FALSE, out);
+}
+
+#if CONF_WITH_FPIPE
+LONG xfs_open_socket_name(const char *path, BOOL bind, XFS_FILE **out)
+{
+    UWORD mode = RW_MODE | XFS_DENY_NONE;
+
+    if (bind)
+        mode |= XFS_CREAT | XFS_EXCL;
+    return xfs_open_resolved(path, mode, 0, FALSE, TRUE, out);
+}
+#endif
 
 static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
 {

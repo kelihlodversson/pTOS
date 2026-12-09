@@ -1,0 +1,76 @@
+# Local sockets
+
+pTOS implements local stream and sequenced-packet sockets on XFS open file
+descriptions. GEMDOS uses the FreeMiNT trap numbers 0x160 through 0x16e.
+The m68k stack uses WORD handles and LONG scalar arguments. ARM and x32
+carry equivalent arguments in registers. Socket addresses have a native
+16-bit family followed by up to 128 pathname bytes. All user pointers and
+lengths in the six-field FreeMiNT message header and its iovecs are 32-bit.
+Fsocketpair copies out two GEMDOS WORD handles.
+
+The implementation follows FreeMiNT's default close-on-exec policy for
+Fsocket, Fsocketpair and Faccept. Fcntl can change inheritance and
+O_NDELAY. Blocking connect waits for accept. A nonblocking connect returns
+EINPROGRESS after entering the queue. Poll for write readiness and read
+SO_ERROR to distinguish acceptance from rejection. A full listen queue
+returns ETIMEDOUT. The backlog is limited to 16. SO_PEERCRED reports the
+PID of the PROCESS that called connect or listen, or created a socketpair,
+and pTOS's current root-only UID and GID.
+
+Bind creates an exclusive XFS pathname marker. Its open filesystem object
+identifies the endpoint, so neither a copied marker nor the replacement
+of an unlinked pathname can grant access to the old endpoint. Closing a
+listener drops pending connections. Its marker persists until unlink.
+Existing connections survive unlink. Bind and connect use normal XFS path,
+share, and access checks. RAMFS and FAT supply the object identities for
+pathname binding. The marker appears as a regular directory entry, as on
+FreeMiNT.
+
+Each endpoint accepts up to 16 queued chunks and 16 KiB of payload.
+SO_SNDBUF and SO_RCVBUF accept a LONG and clamp the requested size to
+4–16 KiB. SOCK_SEQPACKET preserves message boundaries, limits a record to
+4 KiB and discards an unread suffix on a consuming short receive.
+SOCK_STREAM permits partial transfers. Poll and nonblocking operations
+report backpressure. A write-half shutdown preserves queued data for the
+reader. A read-half shutdown discards its receive queue. Broken writes
+return EPIPE and deliver SIGPIPE where signals are enabled, unless the
+caller uses MSG_NOSIGNAL.
+
+## Descriptor passing
+
+The FreeMiNT kernel does not implement descriptor passing through its
+historical access-rights fields. For that ABI, pTOS retains the FreeMiNT
+behavior unless the caller sets bit 28 (MINT_MSG_RIGHTS). With that flag
+the fields describe an array of native-endian WORD descriptors and a
+byte count. Bit 29 (MINT_MSG_RESULT) on Frecvmsg enables a seventh output
+LONG for MSG_EOR, MSG_TRUNC and MSG_CTRUNC. Bit 30
+(MSG_CMSG_CLOEXEC) publishes received descriptors close-on-exec in the
+same transaction.
+
+The pt/libc BSD API translates SCM_RIGHTS records to this format and
+reports truncation through msg_flags. It combines multiple input
+SCM_RIGHTS records into one batch of up to 16 descriptors. The kernel
+pins the exact open descriptions. It installs new numbers in the
+receiver's PROCESS table without changing the open offsets. Failure
+to allocate the full receiver batch leaves the message queued. A
+short control buffer installs the fitting prefix, discards excess
+rights and sets MSG_CTRUNC. Peeking reports pending rights as truncated
+without installing them. Plain Fread discards controls associated with
+the bytes it consumes. A stream control accompanies the first byte
+of its chunk. A sequenced-packet control accompanies the entire packet.
+
+Transfer is restricted to regular-file XFS descriptions with backing
+support, including anonymous or unlinked RAMFS objects. Sockets and
+private or unsupported descriptions return EOPNOTSUPP. The restriction
+prevents descriptor cycles. A shared file mapping retains its backing
+after the last descriptor closes.
+
+## Compatibility and scope
+
+ParaTOS translates the guest m68k trap layout to the native pTOS ABI,
+including nested iovecs, address fields, descriptor words and option
+scalars. OrthoTOS's native PRGs use the kernel's m68k traps directly.
+
+AF_UNIX SOCK_DGRAM, abstract addresses and networking families are
+outside this implementation. Unsupported socket types return
+ESOCKTNOSUPPORT and unsupported families return EAFNOSUPPORT.
