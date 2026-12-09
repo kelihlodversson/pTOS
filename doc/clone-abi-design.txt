@@ -63,14 +63,13 @@ bounds and copy result
 before publishing decoded arguments. It takes a caller-supplied copy
 function connected to the caller's address-space copy operation.
 
-The optional CONF_WITH_MULTITHREADING configuration routes GEMDOS 0x190 through
-mintproc_call() to xclone(). Native ARM and x32 trap frames have one slot per
+The initial, opt-in CONF_WITH_MULTITHREADING configuration routed GEMDOS 0x190
+through mintproc_call() to xclone(). Native ARM and x32 trap frames have one slot per
 argument; m68k trap frames contain two big-endian words per argument. Native
 slots retain their full width so validation can reject out-of-range values.
-On address-space kernels xclone() validates the snapshot and referenced
-memory before returning EINVFN for a valid request. Without user address spaces
-it currently returns EINVFN without reading the structure. The option
-defaults off and does not provide a working clone call.
+The initial xclone() on address-space kernels validated the snapshot and
+referenced memory before returning EINVFN for a valid request. Flat builds
+returned EINVFN without reading the structure.
 
 The size parameter determines which append-only fields are present; there is
 no version field. An implementation reads only fields it understands and
@@ -144,9 +143,9 @@ runtime failure behavior. The pclone regression suite invokes the real ARM
 svc and m68k packed trap interfaces. Run it with the existing regression flow:
   bash tools/ci-regression.sh virt-arm-aspace
   bash tools/ci-regression.sh virt-m68k-aspace
-These two regression configurations explicitly enable CONF_WITH_MULTITHREADING. The
-test checks valid-but-unsupported and malformed requests, unchanged TID output,
-and that the supplied entry never executes. In restricted workspaces the runner
+Both regression configurations exercise the scheduler required by address-space
+kernels. The test checks valid-but-unsupported and malformed requests,
+unchanged TID output, and that the supplied entry never executes. In restricted workspaces the runner
 supports REGRESSION_RAW_DISK=1 and QEMU_DATA_DIR for a local QEMU installation.
 The trap test has been executed on virt-arm-aspace (QEMU cortex-a7, 32-bit EABI)
 and virt-m68k-aspace (QEMU m68040, packed GEMDOS trap ABI). Other ARM boards,

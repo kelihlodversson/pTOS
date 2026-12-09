@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-phase6-') as directory:
     for name, (preset, sources) in cases.items():
         if args.require and args.require != name:
             continue
-        config = kconfiglib.Kconfig(warn_to_stderr=False)
+        config = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
         config.load_config('configs/' + preset + '_defconfig')
         config.load_config('tools/hosted-legacy-profile.config', replace=False)
         if name == 'fs':
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-phase6-') as directory:
             config.syms['CONF_WITH_MULTITHREADING'].set_value(2)
             config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].set_value(2)
         config.write_config(str(work/'config'))
-        subprocess.run([sys.executable, 'tools/genconfig.py', '--kconfig', 'Kconfig',
+        subprocess.run([sys.executable, 'tools/genconfig.py', '--kconfig', 'tools/hosted-Kconfig',
                         '--config', str(work/'config'), '--header', str(work/'autoconf.h'),
                         '--makefile', str(work/'auto.conf')], check=True)
         output = work/name

@@ -18,7 +18,7 @@ parser.add_argument("--shared", action="store_true", help="also capture interpre
 args = parser.parse_args()
 with tempfile.TemporaryDirectory(prefix="ptos-image-policy-") as directory:
     work = Path(directory)
-    config = kconfiglib.Kconfig(warn_to_stderr=False)
+    config = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     config.load_config("configs/pc-x86_64_defconfig")
     config.load_config("tools/hosted-legacy-profile.config", replace=False)
     assert config.syms["CONF_WITH_IMAGE_POLICY_TEST"].str_value == "n"
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-image-policy-") as directory:
         config.syms[name].set_value(2)
         assert config.syms[name].str_value == "y", name
     config.write_config(str(work / "config"))
-    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig", "--config", str(work / "config"),
+    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "tools/hosted-Kconfig", "--config", str(work / "config"),
                     "--header", str(work / "autoconf.h"), "--makefile", str(work / "auto.conf")], check=True)
     flags = []
     if args.mode == "asan":

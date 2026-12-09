@@ -20,7 +20,7 @@ os.chdir(root)
 os.environ['CONFIG_'] = ''
 with tempfile.TemporaryDirectory(prefix='ptos-irq-restart-') as directory:
     work = Path(directory)
-    k = kconfiglib.Kconfig(warn_to_stderr=False)
+    k = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     k.load_config('configs/pc-x86_64_defconfig')
     k.load_config('tools/hosted-legacy-profile.config', replace=False)
     assert k.syms['CONF_WITH_IRQ_RESTART_TEST'].str_value == 'n'
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-irq-restart-') as directory:
         assert k.syms['CONF_WITH_IRQ_RESTART_TEST'].str_value == 'n'
     assert k.syms['CONF_WITH_IRQ_RESTART'].str_value == 'y'
     k.write_config(str(work / 'config'))
-    subprocess.run(['python3', 'tools/genconfig.py', '--kconfig', 'Kconfig',
+    subprocess.run(['python3', 'tools/genconfig.py', '--kconfig', 'tools/hosted-Kconfig',
                     '--config', str(work / 'config'), '--header', str(work / 'autoconf.h'),
                     '--makefile', str(work / 'auto.conf')], check=True)
     flags = ['-std=gnu90', '-O2', '-Wall', '-Wextra', '-Werror',

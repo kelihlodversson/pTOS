@@ -13,7 +13,7 @@ os.chdir(ROOT)
 os.environ['CONFIG_'] = ''
 with tempfile.TemporaryDirectory(prefix='ptos-shared-root-') as directory:
     work = Path(directory)
-    config = kconfiglib.Kconfig(warn_to_stderr=False)
+    config = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     config.load_config('configs/pc-x86_64_defconfig')
     config.load_config('tools/hosted-legacy-profile.config', replace=False)
     for name in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_ELF_SHARED',
@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-shared-root-') as directory:
     assert config.syms['CONF_WITH_MMAP'].str_value == 'y'
     assert config.syms['CONF_WITH_X86_64_MEMTEST'].str_value == 'y'
     config.write_config(str(work / 'config'))
-    subprocess.run([sys.executable, 'tools/genconfig.py', '--kconfig', 'Kconfig',
+    subprocess.run([sys.executable, 'tools/genconfig.py', '--kconfig', 'tools/hosted-Kconfig',
                     '--config', str(work / 'config'), '--header', str(work / 'autoconf.h'),
                     '--makefile', str(work / 'auto.conf')], check=True)
     cc = shlex.split(os.environ.get('HOSTCC', 'cc'))
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-shared-root-') as directory:
     config.syms['CONF_WITH_FORK'].set_value(0)
     assert config.syms['CONF_WITH_MULTITHREADING'].str_value=='y'
     config.write_config(str(work/'config'))
-    subprocess.run([sys.executable,'tools/genconfig.py','--kconfig','Kconfig',
+    subprocess.run([sys.executable,'tools/genconfig.py','--kconfig','tools/hosted-Kconfig',
         '--config',str(work/'config'),'--header',str(work/'autoconf.h'),
         '--makefile',str(work/'auto.conf')],check=True)
     subprocess.run(cc+['-fno-builtin','-std=gnu90','-O2','-Wall','-Wextra','-Werror',

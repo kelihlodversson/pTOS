@@ -4,9 +4,9 @@ Native managed clone execution on MMU kernels (#892 / #713 / #893)
 One dispatcher, three CPU backends
 ----------------------------------
 
-CONF_WITH_MULTITHREADING is selectable on USER_ASPACE kernels independently of
-CUIS/libaes. bdos/native_sched.c is the existing persistent global cooperative dispatcher,
-not a new scheduler. KTHREAD_CONTEXT and scheduler-stack helpers now live in
+Kconfig enables CONF_WITH_MULTITHREADING on all USER_ASPACE kernels, including
+those built without CUIS/libaes. bdos/native_sched.c contains the persistent
+global cooperative dispatcher. KTHREAD_CONTEXT and scheduler-stack helpers live in
 bdos/. Queue states, root-only reap, observer lifetime, PROCESS anchors, child
 waits, publication and thread-only exit policy are unchanged shared code.
 

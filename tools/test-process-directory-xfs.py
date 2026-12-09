@@ -12,7 +12,7 @@ os.chdir(ROOT)
 os.environ['CONFIG_']=''
 with tempfile.TemporaryDirectory(prefix='ptos-process-observer-') as directory:
     work=Path(directory)
-    config=kconfiglib.Kconfig(warn_to_stderr=False)
+    config=kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     config.load_config('configs/pc-x86_64_defconfig')
     config.load_config('tools/hosted-legacy-profile.config', replace=False)
     config.syms['CONF_WITH_ELF_SHARED'].set_value(0)
@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-observer-') as directory:
     config.syms['CONF_XFS_MAX_CWD'].set_value('8')
     assert config.syms['CONF_WITH_XFS'].str_value == 'y'
     config.write_config(str(work/'config'))
-    subprocess.run([sys.executable,'tools/genconfig.py','--kconfig','Kconfig','--config',str(work/'config'),
+    subprocess.run([sys.executable,'tools/genconfig.py','--kconfig','tools/hosted-Kconfig','--config',str(work/'config'),
                     '--header',str(work/'autoconf.h'),'--makefile',str(work/'auto.conf')],check=True)
     (work/'setjmp.h').write_text('#include <setjmp.h>\n'
         '#ifdef SETJMP_H\n#error kernel jump ABI selected for hosted libc unwind\n#endif\n')

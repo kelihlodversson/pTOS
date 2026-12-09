@@ -570,11 +570,10 @@ kernel provenance. Public GEM messages remain libaes policy.
 
 Kernel-managed native task scheduling
 -------------------------------------
-CONF_WITH_CUIS selects the hidden CONF_WITH_MULTITHREADING option. Generic
-process scheduling and MiNT process calls use that option, while GUI
-services retain CONF_WITH_CUIS guards. Initially Kconfig limits the native
-scheduler backend to x32 with separate address spaces. It reuses the
-existing process-context save/restore implementation, without AESPD/EVB/UDA
+Address-space kernels require CONF_WITH_MULTITHREADING for native process
+scheduling and MiNT process calls. CONF_WITH_CUIS controls the GUI services.
+The native scheduler reuses the existing process-context save/restore
+implementation, without AESPD/EVB/UDA
 state or the legacy AES dispatcher. No userspace daemon or application-facing
 CUIS scheduling syscall is introduced. Standard asynchronous calls within
 managed groups and ordinary launch integration are described below. Full
