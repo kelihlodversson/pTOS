@@ -14,8 +14,8 @@ O_NDELAY. Blocking connect waits for accept. A nonblocking connect returns
 EINPROGRESS after entering the queue. Poll for write readiness and read
 SO_ERROR to distinguish acceptance from rejection. A full listen queue
 returns ETIMEDOUT. The backlog is limited to 16. SO_PEERCRED reports the
-peer PROCESS PID captured at connection time and pTOS's current root-only
-UID and GID.
+PID of the PROCESS that called connect or listen, or created a socketpair,
+and pTOS's current root-only UID and GID.
 
 Bind creates an exclusive XFS pathname marker. Its open filesystem object
 identifies the endpoint, so neither a copied marker nor the replacement

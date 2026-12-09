@@ -157,6 +157,7 @@ BOOL xfs_concurrent_io(const XFS_FILE *);
 BOOL xfs_has_user_transfer(const XFS_FILE *);
 LONG xfs_user_transfer(XFS_FILE *, BOOL write, const void *, LONG);
 #endif
+BOOL xfs_has_backing_size(const XFS_FILE *);
 LONG xfs_backing_size(const XFS_FILE *, ULONG *);
 void xfs_backing_key(const XFS_FILE *, const void **, UQUAD *);
 #if CONF_WITH_MMAP

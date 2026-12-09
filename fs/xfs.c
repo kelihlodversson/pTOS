@@ -648,13 +648,20 @@ static LONG xfs_transfer_result(FILEPTR *file, long result, LONG position, LONG 
     return rc;
 }
 
+BOOL xfs_has_backing_size(const XFS_FILE *description)
+{
+    const struct ptos_xfs_extensions *ext = description ? description->extensions : NULL;
+
+    return XFS_HAS(ext, backing_size) && ext->backing_size;
+}
+
 LONG xfs_backing_size(const XFS_FILE *description, ULONG *size)
 {
     const struct ptos_xfs_extensions *ext = description->extensions;
 
     if ((description->fp.flags & MODE_FAC) == WO_MODE)
         return EACCDN;
-    if (!XFS_HAS(ext, read_at) || !ext->read_at || !ext->backing_size)
+    if (!XFS_HAS(ext, read_at) || !ext->read_at || !xfs_has_backing_size(description))
         return EOPNOTSUPP;
     return xfs_result(ext->backing_size(&description->fp, size));
 }

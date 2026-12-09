@@ -1,5 +1,6 @@
 /* Exercise the native socket ABI and its BSD pt/libc adapter. */
 #include "test.h"
+#include "launch.h"
 #include <errno.h>
 #include <stdio.h>
 #include <mint/mintbind.h>
@@ -12,6 +13,7 @@
 #include <unistd.h>
 
 void test_local_sockets(void);
+void local_sockets_run(void);
 
 #define CHECK(expr) ptest_assert_msg((expr), #expr)
 #define PAGE 4096L
@@ -159,31 +161,53 @@ static void rights_failures(void)
 }
 
 #ifdef TEST_WITH_FORK
-static void blocking_connect(void)
+static void blocking_connect(int child_listens)
 {
     struct sockaddr_un path = { AF_UNIX, "C:\\BLKSOCK.TMP" };
     const struct sockaddr *name = (const struct sockaddr *)&path;
-    int listener, child_socket, connection;
+    struct ucred peer;
+    socklen_t len = sizeof(peer);
+    int listener, client, connection;
+    short ready[2];
     long child;
     char value = 0;
 
     (void)Fdelete(path.sun_path);
     listener = socket(AF_UNIX, SOCK_STREAM, 0);
-    CHECK(listener >= 0 && bind(listener, name, sizeof(path)) == 0 && listen(listener, 1) == 0);
+    client = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(listener >= 0 && client >= 0 && bind(listener, name, sizeof(path)) == 0);
+    CHECK(Fpipe(ready) == 0);
+    if (!child_listens)
+        CHECK(listen(listener, 1) == 0);
     child = Pfork();
     CHECK(child >= 0);
     if (!child) {
-        child_socket = socket(AF_UNIX, SOCK_STREAM, 0);
-        if (child_socket < 0 || connect(child_socket, name, sizeof(path)) ||
-            write(child_socket, "B", 1) != 1)
+        if (child_listens) {
+            if (listen(listener, 1) || write(ready[1], "L", 1) != 1)
+                Pterm(1);
+            connection = accept(listener, NULL, NULL);
+            if (connection < 0 || write(connection, "B", 1) != 1)
+                Pterm(1);
+        } else if (connect(client, name, sizeof(path)) || write(client, "B", 1) != 1) {
             Pterm(1);
+        }
         Pterm(0);
     }
-    connection = accept(listener, NULL, NULL);
-    CHECK(connection >= 0);
+    CHECK(close(ready[1]) == 0);
+    if (child_listens) {
+        CHECK(read(ready[0], &value, 1) == 1 && value == 'L');
+        CHECK(connect(client, name, sizeof(path)) == 0);
+        connection = client;
+    } else {
+        connection = accept(listener, NULL, NULL);
+        CHECK(connection >= 0);
+    }
+    CHECK(getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.pid == child);
     CHECK(read(connection, &value, 1) == 1 && value == 'B');
     CHECK((Pwaitpid(child, 0, 0) & 0xffffL) == 0);
-    CHECK(close(connection) == 0 && close(listener) == 0 && Fdelete(path.sun_path) == 0);
+    if (!child_listens)
+        CHECK(close(connection) == 0);
+    CHECK(close(client) == 0 && close(listener) == 0 && close(ready[0]) == 0 && Fdelete(path.sun_path) == 0);
 }
 #endif
 
@@ -279,7 +303,7 @@ static void rights(void)
 
 #endif
 
-void test_local_sockets(void)
+void local_sockets_run(void)
 {
     ptest_begin("FreeMiNT local sockets");
     stream();
@@ -287,10 +311,29 @@ void test_local_sockets(void)
     pathname();
     rights_failures();
 #ifdef TEST_WITH_FORK
-    blocking_connect();
+    blocking_connect(0);
+    blocking_connect(1);
 #endif
 #ifdef TEST_WITH_RAMFS
     rights();
 #endif
     ptest_pass();
+}
+void test_local_sockets(void)
+{
+#ifdef TEST_WITH_FORK
+    /* Pfork leaves the caller's untouched COW mappings in place. Use a
+     * disposable image so the later private-VM tests start with clean counts. */
+    long child, result;
+
+    ptest_log_flush();
+    child = test_launch(100, "runtests.tos", "--local-sockets");
+    result = child > 0 ? Pwaitpid(child, 0, 0) : child;
+    ptest_begin("local socket test worker");
+    ptest_assert_msg(child > 0 && result == (child << 16),
+                     "isolated socket tests completed successfully");
+    ptest_pass();
+#else
+    local_sockets_run();
+#endif
 }

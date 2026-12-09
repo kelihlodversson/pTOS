@@ -10,6 +10,7 @@
 #undef main
 #include "process_files.h"
 #include "kproc.h"
+#include "fpoll_kernel.h"
 extern void *malloc(size_t);
 extern void free(void *);
 struct kproc { PD *pd;UQUAD number;ULONG refs;BOOL dead;PROCESS_FILES files; };
@@ -21,6 +22,8 @@ static BOOL fail_allocation,rebind_retained;
 static FS_FILE_REFERENCE poll_pin = FS_FILE_REFERENCE_INIT;
 static UQUAD poll_generation;
 static BOOL pin_during_flush;
+static unsigned poll_wakes;
+void fpoll_notify(void) { poll_wakes++; }
 #endif
 void *kalloc(ULONG bytes)
 { void *p;if(fail_allocation)return NULL;p=malloc(bytes);if(p)allocations++;return p; }
@@ -195,7 +198,8 @@ int main(void)
     descriptor = open_bound();
     CHECK(ixforce(0, descriptor, &owner) == E_OK);
     pin_during_flush = TRUE;
-    CHECK(xclose(descriptor) == E_OK && !pin_during_flush);
+    poll_wakes = 0;
+    CHECK(xclose(descriptor) == E_OK && !pin_during_flush && poll_wakes == 1);
     CHECK(kproc_files(run)->binding[0].generation == poll_generation);
     CHECK(fs_reference_ready(&poll_pin, FS_READY_READ) == FS_READY_READ);
     CHECK(sft[0].f_use == 2 && sft[0].f_staged_refs == 1);

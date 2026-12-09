@@ -393,8 +393,7 @@ static LONG socket_pin_rights(SOCKET_MESSAGE *msg, const WORD *descriptors, unsi
          * sockets (cycles), process observers and private device endpoints. */
         if (handle.bios || !handle.slot->f_xfs || handle.slot->f_process_private ||
             handle.slot->f_xfs->fp.dev == &socket_device ||
-            !handle.slot->f_xfs->extensions ||
-            !handle.slot->f_xfs->extensions->backing_size)
+            !xfs_has_backing_size(handle.slot->f_xfs))
             return EOPNOTSUPP;
         rc = fs_reference_pin(&handle, &msg->rights[msg->nr]);
         if (rc < 0)
@@ -822,6 +821,7 @@ static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
             child->local = listener->local;
             child->receive_capacity = listener->receive_capacity;
             child->send_capacity = listener->send_capacity;
+            socket->credentials.pid = kproc_pid(run);
             socket_link(socket, child);
             socket->connect_error = 0;
             socket->connecting = TRUE;
@@ -857,6 +857,7 @@ static LONG socket_listen(LOCAL_SOCKET *socket, LONG backlog)
     if (backlog < 0)
         return EINVAL;
     socket->backlog = minimum(backlog ? (ULONG)backlog : 1, SOCKET_BACKLOG);
+    socket->credentials.pid = kproc_pid(run);
     socket->listening = TRUE;
     return E_OK;
 }
