@@ -28,11 +28,12 @@ typedef struct {
 static int backed_read(void *context, uint32_t offset, uint32_t size, void *out)
 {
     BACKED_SOURCE *source = context;
-    LONG rc = fileback_read(source->backing, offset, out, size);
+    LONG rc = fileback_current(source->backing) ?
+              fileback_read_at(source->backing, offset, out, (LONG)size) : EREADF;
 
-    if (rc != E_OK && !source->error)
-        source->error = rc;
-    return rc != E_OK;
+    if (rc != (LONG)size && !source->error)
+        source->error = rc < 0 ? rc : EREADF;
+    return rc != (LONG)size;
 }
 
 static void backed_source(BACKED_SOURCE *source, FILE_BACKING *backing)
@@ -125,10 +126,15 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
         rc = EPLFMT;
         goto done;
     }
-    rc = fileback_read(main_source.backing, main_plan.interp_offset,
-                       interp, main_plan.interp_size);
-    if (rc)
+    rc = fileback_current(main_source.backing) ?
+         fileback_read_at(main_source.backing, main_plan.interp_offset,
+                          interp, (LONG)main_plan.interp_size) : EREADF;
+    if (rc < 0)
         goto done;
+    if (rc != (LONG)main_plan.interp_size) {
+        rc = EPLFMT;
+        goto done;
+    }
     /* The admission pass validated the path bytes in an earlier read; a
      * retained backing does not promise the file has not changed since. */
     if (interp[0] != '/' || interp[main_plan.interp_size - 1]) {

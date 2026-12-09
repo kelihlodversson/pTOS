@@ -2254,6 +2254,10 @@ static int mmap_back(KASPACE *space, MMAP_REGION *region, VADDR va, UWORD access
 
         if (offset > INT32_MAX || !fileback_in_live_range(region->backing,(ULONG)offset))
             return 3;
+        /* Image mappings promise the file version their metadata validated;
+         * ordinary mappings may mix pages across later mutations. */
+        if (region->image && !fileback_current(region->backing))
+            return 3;
         if (fileback_is_shared(region->backing)) {
             PADDR physical;
             LONG rc = fileback_shared_page(region->backing,(ULONG)offset,FALSE,&physical);

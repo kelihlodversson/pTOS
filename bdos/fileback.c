@@ -259,6 +259,19 @@ void fileback_put_page(FILE_BACKING *b)
 }
 ULONG fileback_size(const FILE_BACKING *b) { return b->size; }
 
+BOOL fileback_current(const FILE_BACKING *b)
+{
+    const void *identity;
+    UQUAD generation;
+
+    if (b->file)
+        return b->current;
+    if (!b->description)
+        return TRUE;
+    xfs_backing_key(b->description, &identity, &generation);
+    return identity == b->identity && generation == b->generation;
+}
+
 /* A mutation starts a new cache generation. Existing MAP_PRIVATE views need
  * not reflect subsequent writes; they never write modifications to the file. */
 void fileback_changed(void *dfd)

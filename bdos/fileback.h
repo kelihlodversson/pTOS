@@ -20,6 +20,9 @@ void fileback_put_page(FILE_BACKING *backing);
 ULONG fileback_size(const FILE_BACKING *backing);
 LONG fileback_read_at(FILE_BACKING *, ULONG offset, void *buffer, LONG size);
 LONG fileback_read(FILE_BACKING *backing, ULONG offset, void *buffer, ULONG size);
+/* Whether the file still has the identity and version the backing was
+ * acquired with; image mappings must not mix bytes across mutations. */
+BOOL fileback_current(const FILE_BACKING *backing);
 void fileback_changed(void *dfd);
 void fileback_reap(void);
 #if CONF_WITH_MMAP

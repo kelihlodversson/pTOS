@@ -4457,8 +4457,54 @@ static BOOL image_tail_page(const DL_LOAD *s, ULONG bias, VADDR *tail)
     return TRUE;
 }
 
-/* Insert one run of whole pages, excepting pages another segment's partial
- * tail composes; those are installed by the composition pass instead. */
+/* Loader reads must be exact and mutation-free: unlike ordinary mappings,
+ * image metadata and content describe one file version (#1102). */
+static LONG image_read_backing(FILE_BACKING *backing, ULONG offset,
+                               void *buffer, ULONG size)
+{
+    LONG rc = fileback_current(backing) ?
+              fileback_read_at(backing, offset, buffer, (LONG)size) : EREADF;
+
+    if (rc < 0)
+        return rc;
+    return rc == (LONG)size ? E_OK : EREADF;
+}
+
+/* Pages composed from several segments' contributions: partial tail pages,
+ * and full file pages sharing a page with another segment's zero-fill. */
+static BOOL image_shared_page(const DL_IMAGE *plan, ULONG bias, VADDR va)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const VADDR un = va - bias;
+    ULONG i, j;
+
+    for (i = 0; i < plan->nload; i++) {
+        VADDR tail;
+
+        if (image_tail_page(&plan->loads[i], bias, &tail) && tail == va)
+            return TRUE;
+    }
+    for (i = 0; i < plan->nload; i++) {
+        const DL_LOAD *s = &plan->loads[i];
+
+        if (!s->filesz || un < (VADDR)(s->address & ~(page - 1)) ||
+            un + page > (VADDR)(s->address + s->filesz))
+            continue;
+        for (j = 0; j < plan->nload; j++) {
+            const DL_LOAD *t = &plan->loads[j];
+            const VADDR tfirst = (VADDR)(t->address & ~(page - 1));
+
+            if (j != i && t->memsz > t->filesz &&
+                un >= tfirst + image_file_pages(t) * page &&
+                un < tfirst + image_total_pages(t) * page)
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Insert one run of whole pages, excepting shared pages; those are installed
+ * by the composition pass instead. */
 static LONG image_insert_run(KPROC *kproc, const DL_IMAGE *plan, ULONG bias,
                              VADDR start, ULONG pages, UWORD prot,
                              FILE_BACKING *backing, ULONG offset)
@@ -4468,21 +4514,9 @@ static LONG image_insert_run(KPROC *kproc, const DL_IMAGE *plan, ULONG bias,
     LONG rc = E_OK;
 
     for (j = 0; j <= pages && !rc; j++) {
-        BOOL boundary = FALSE;
+        BOOL boundary = j < pages &&
+                        image_shared_page(plan, bias, start + j * page);
 
-        if (j < pages) {
-            VADDR va = start + j * page;
-            ULONG i;
-
-            for (i = 0; i < plan->nload; i++) {
-                VADDR tail;
-
-                if (image_tail_page(&plan->loads[i], bias, &tail) && tail == va) {
-                    boundary = TRUE;
-                    break;
-                }
-            }
-        }
         if (j == pages || boundary) {
             if (j > begin)
                 rc = kaspace_mmap_insert_image(kproc->pending_space,
@@ -4493,6 +4527,20 @@ static LONG image_insert_run(KPROC *kproc, const DL_IMAGE *plan, ULONG bias,
         }
     }
     return rc;
+}
+
+static BOOL image_page_composed(KPROC *kproc, VADDR va)
+{
+    KASPACE_MMAP *mmap = kaspace_mmap(kproc->pending_space);
+    MMAP_REGION *region;
+
+    if (!aspace_translate(kproc->pending_as, va, NULL, NULL))
+        return FALSE;
+    for (region = mmap->regions; region; region = region->next)
+        if (region->address == (ULONG)va && region->length == USER_PAGE_SIZE &&
+            !region->backing)
+            return TRUE;
+    return FALSE;
 }
 
 static LONG image_compose_page(KPROC *kproc, FILE_BACKING *backing,
@@ -4511,32 +4559,22 @@ static LONG image_compose_page(KPROC *kproc, FILE_BACKING *backing,
     memset(buf, 0, page);
     for (i = 0; i < plan->nload && !rc; i++) {
         const DL_LOAD *s = &plan->loads[i];
-        const ULONG delta = s->address & (page - 1);
-        const VADDR first = (VADDR)(s->address & ~(page - 1)) + bias;
-        const ULONG file_pages = image_file_pages(s);
-        const ULONG total = image_total_pages(s);
-        VADDR seg_tail;
+        const VADDR unfirst = (VADDR)(s->address & ~(page - 1));
+        VADDR lo, hi;
 
-        if (un < first || un >= first + total * page)
+        if (un < unfirst || un >= unfirst + image_total_pages(s) * page)
             continue;
         prot |= image_protection(s->flags);
         if (!s->filesz)
             continue;
-        if (un + page <= (VADDR)(s->address + s->filesz)) {
-            rc = fileback_read(backing, (s->offset & ~(page - 1)) +
-                                         (ULONG)(un - (s->address & ~(page - 1))),
-                               buf, page);
-        } else if (image_tail_page(s, bias, &seg_tail) && seg_tail == tail) {
-            ULONG skip = (file_pages - 1) * page;
-
-            skip = skip > delta ? skip - delta : 0;
-            rc = fileback_read(backing, s->offset + skip,
-                               buf + ((delta + skip) & (page - 1)), s->filesz - skip);
-        } else {
-            continue;
-        }
-        if (rc)
-            rc = EREADF;
+        /* Only this segment's own file bytes, so disjoint segments sharing
+         * the page keep each contribution and the zero padding. */
+        lo = un >= (VADDR)s->address ? un : (VADDR)s->address;
+        hi = un + page <= (VADDR)(s->address + s->filesz) ?
+             un + page : (VADDR)(s->address + s->filesz);
+        if (lo < hi)
+            rc = image_read_backing(backing, s->offset + (ULONG)(lo - s->address),
+                                    buf + (ULONG)(lo - un), (ULONG)(hi - lo));
     }
     if (!rc) {
         rc = kaspace_mmap_insert_image(kproc->pending_space, tail, page, prot, NULL, 0);
@@ -4583,18 +4621,33 @@ static LONG image_map_backed(KPROC *kproc, FILE_BACKING *backing, const DL_IMAGE
                                   total - file_pages, prot, NULL, 0);
     }
     for (i = 0; i < plan->nload && !rc; i++) {
+        const DL_LOAD *s = &plan->loads[i];
         VADDR tail;
 
-        if (!image_tail_page(&plan->loads[i], bias, &tail))
-            continue;
-        for (j = 0; j < i; j++) {
-            VADDR other;
-
-            if (image_tail_page(&plan->loads[j], bias, &other) && other == tail)
-                break;
-        }
-        if (j == i)
+        if (image_tail_page(s, bias, &tail) && !image_page_composed(kproc, tail))
             rc = image_compose_page(kproc, backing, plan, bias, tail);
+        if (rc || !s->filesz)
+            continue;
+        for (j = 0; j < plan->nload && !rc; j++) {
+            const DL_LOAD *t = &plan->loads[j];
+            const VADDR tfirst = (VADDR)(t->address & ~(USER_PAGE_SIZE - 1));
+            const VADDR first = (VADDR)(s->address & ~(USER_PAGE_SIZE - 1));
+            VADDR lo, hi, va;
+
+            if (j == i || t->filesz == t->memsz)
+                continue;
+            lo = tfirst + image_file_pages(t) * USER_PAGE_SIZE;
+            hi = tfirst + image_total_pages(t) * USER_PAGE_SIZE;
+            if (lo < first)
+                lo = first;
+            hi = hi < first + image_file_pages(s) * USER_PAGE_SIZE ?
+                 hi : first + image_file_pages(s) * USER_PAGE_SIZE;
+            for (va = lo & ~(VADDR)(USER_PAGE_SIZE - 1); va < hi && !rc;
+                 va += USER_PAGE_SIZE) {
+                if (va >= lo && !image_page_composed(kproc, va))
+                    rc = image_compose_page(kproc, backing, plan, bias, va);
+            }
+        }
     }
     return rc;
 }
