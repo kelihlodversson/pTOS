@@ -2064,43 +2064,44 @@ LONG kaspace_mmap_insert(KASPACE *space, VADDR address, VADDR bytes, UWORD prot,
     return mmap_insert_region(space, address, bytes, prot, backing, offset, FALSE);
 }
 
-/* Same as kaspace_mmap_insert, for ELF image segments (#1102): a candidate
- * whose front overlaps an earlier mapping of the same image is trimmed of
- * the intersecting prefix when the covered pages are identical (same
- * protection and, for file pages, the same backing and file offset); any
- * other overlap means the image is malformed for this loader. */
+/* ELF byte ranges are disjoint, but adjacent segments can share boundary
+ * pages. Keep compatible pages at either end of the run, regardless of
+ * which segment was mapped first. The remaining range is inserted once. */
 LONG kaspace_mmap_insert_image(KASPACE *space, VADDR address, VADDR bytes,
                                UWORD prot, FILE_BACKING *backing, ULONG offset)
 {
     MMAP_REGION *region;
+    VADDR end;
 
-    if (!space) return EINVAL;
-    while (bytes) {
-        VADDR region_end, candidate_end, trim;
-        for (region = space->mmap.regions; region; region = region->next)
-            if (address < (VADDR)region->address + region->length &&
-                (VADDR)region->address < address + bytes)
-                break;
-        if (!region)
-            break;
-        if ((VADDR)region->address > address || region->prot != prot)
-            return EPLFMT;
-        if (!region->backing != !backing)
-            return EPLFMT;
-        if (backing && (region->backing != backing ||
-                        (ULONG)(region->address - region->offset) !=
-                        (ULONG)(address - offset)))
-            return EPLFMT;
-        region_end = (VADDR)region->address + region->length;
-        candidate_end = address + bytes;
-        trim = (region_end < candidate_end ? region_end : candidate_end) - address;
-        bytes -= trim;
-        address += trim;
-        offset += trim;
-    }
+    if (!space || address >= USER_VA_LIMIT || bytes > USER_VA_LIMIT - address ||
+        ((address | bytes) & (VADDR)(USER_PAGE_SIZE - 1)) ||
+        (backing && offset > INT32_MAX))
+        return EINVAL;
     if (!bytes)
         return E_OK;
-    return mmap_insert_region(space, address, bytes, prot, backing, offset, TRUE);
+    end = address + bytes;
+    for (region = space->mmap.regions; region && region->address < end; region = region->next) {
+        VADDR region_end = (VADDR)region->address + region->length;
+
+        if (region_end <= address)
+            continue;
+        if (!region->image || region->prot != prot || region->backing != backing)
+            return EPLFMT;
+        if (backing && (UQUAD)region->offset + address != (UQUAD)offset + region->address)
+            return EPLFMT;
+        if (region->address > address) {
+            if (region_end < end)
+                return EPLFMT;   /* overlap in the interior of a load run */
+            end = region->address;
+            break;
+        }
+        if (region_end >= end)
+            return E_OK;
+        if (backing)
+            offset += (ULONG)(region_end - address);
+        address = region_end;
+    }
+    return mmap_insert_region(space, address, end - address, prot, backing, offset, TRUE);
 }
 
 static MMAP_REGION *mmap_find(KASPACE *space, UQUAD address)

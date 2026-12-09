@@ -75,6 +75,65 @@ LONG fileback_get(LONG handle,FILE_BACKING **backing)
 { (void)handle;(void)backing;abort();return EIHNDL; }
 ULONG fileback_size(const FILE_BACKING *backing) { (void)backing;abort();return 0; }
 
+#if CONF_WITH_ELF_SHARED
+LONG fileback_read_image(FILE_BACKING *backing, ULONG offset, void *buffer, ULONG size)
+{
+    (void)backing;
+    (void)offset;
+    (void)buffer;
+    (void)size;
+    abort(); /* The segment-order fixture only maps anonymous pages. */
+}
+
+static void image_load_order(void)
+{
+    static const unsigned orders[][3] = { {0, 1, 2}, {2, 1, 0}, {0, 2, 1} };
+    const VADDR base = PTOS_MMAP_BASE;
+    const DL_LOAD segments[] = {
+        { .address = base, .memsz = TEST_PAGE + TEST_PAGE / 2, .flags = DL_PF_R | DL_PF_W },
+        { .address = base + TEST_PAGE + TEST_PAGE / 2, .offset = TEST_PAGE / 2,
+          .memsz = 2 * TEST_PAGE, .flags = DL_PF_R | DL_PF_W },
+        { .address = base + 3 * TEST_PAGE + TEST_PAGE / 2, .offset = TEST_PAGE / 2,
+          .memsz = TEST_PAGE + TEST_PAGE / 2, .flags = DL_PF_R | DL_PF_W }
+    };
+    ULONG metadata = metadata_live, ram = physical_live;
+    unsigned order;
+
+    for (order = 0; order < ARRAY_SIZE(orders); order++) {
+        KPROC process = {0};
+        DL_IMAGE plan = {0};
+        PROG_LAYOUT layout;
+        KASPACE_MMAP *mmap;
+        unsigned i;
+
+        process.pending_as = aspace_create();
+        process.pending_space = kaspace_adopt(process.pending_as);
+        CHECK(process.pending_space);
+        plan.nload = ARRAY_SIZE(segments);
+        for (i = 0; i < plan.nload; i++)
+            plan.loads[i] = segments[orders[order][i]];
+        CHECK(image_map_backed(&process, NULL, &plan, 0, TRUE, &layout) == E_OK);
+        CHECK(layout.nseg == plan.nload);
+        for (i = 0; i < layout.nseg; i++)
+            CHECK(layout.seg[i].vaddr == plan.loads[i].address);
+
+        mmap = kaspace_mmap(process.pending_space);
+        CHECK(mmap->bytes == 5 * TEST_PAGE && mmap->image_bytes == mmap->bytes);
+        for (i = 0; i < 5; i++) {
+            VADDR page = base + i * TEST_PAGE;
+            UBYTE value;
+
+            CHECK(!aspace_translate(process.pending_as, page, NULL, NULL));
+            CHECK(kaspace_mmap_demand_page(process.pending_space, page, ASPACE_PROT_WRITE) == 1);
+            CHECK(aspace_copy_from_user(process.pending_as, &value, page, 1) && value == 0);
+        }
+        kaspace_put(process.pending_space);
+        CHECK(metadata_live == metadata && physical_live == ram);
+    }
+    puts("ELF PT_LOAD order: shared BSS boundaries, lazy allocation and accounting: PASS");
+}
+#endif
+
 static void shared_image_mappings(void)
 {
     KPROC owner = {0}, peer = {0};
@@ -330,6 +389,9 @@ int main(void)
     retiring_construction_borrows();
 #if CONF_WITH_MMAP
     shared_image_mappings();
+#if CONF_WITH_ELF_SHARED
+    image_load_order();
+#endif
 #if CONF_WITH_ELF_SHARED && CONF_WITH_PRIVATE_CLONE
     fork_then_share_image();
 #endif

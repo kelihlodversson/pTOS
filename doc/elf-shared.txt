@@ -270,10 +270,11 @@ file pages map the retained backing at the segment's page-aligned offset and
 share clean physical pages across launches of the same file version until
 a private write faults, a partial final file page is a private page holding
 those bytes with zeros past them, and BSS pages stay anonymous and zero-fill
-on demand. Gaps between segments stay unmapped. Segment permissions come
-from the PT_LOAD flags with W^X enforced at admission; a writable and
-executable segment is EPLFMT. Interpreter bytes count with the main image
-for Psetlimit core limits.
+on demand. Gaps between segments stay unmapped. pTOS accepts PT_LOAD headers
+out of virtual-address order if they pass the same range and permission
+checks. The loader derives permissions from the PT_LOAD flags and rejects
+writable executable segments with EPLFMT. Interpreter bytes count with the
+main image for Psetlimit core limits.
 The inherited stack limit must accommodate the populated initial stack.
 The kernel leaves RELRO writable until the interpreter has bound relocations.
 On 68030, it faults in executable pages of both images before startup to
