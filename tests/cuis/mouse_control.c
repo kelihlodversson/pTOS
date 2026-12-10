@@ -5,6 +5,8 @@ static int mouse_control_checks(void)
     LONG a, b, window, own;
     CUIS_CLIENT *ca, *cb;
     CUIS_WINDOW *wb;
+    CUIS_POLL_REQUEST redraw_wait = {0};
+    CUIS_POLL_RESULT redraw_result;
     ULONG before;
     run = &first; a = cuis_service(CUIS_SESSION_START,0); ca = *find_owner(run);
     run = &second; b = cuis_service(CUIS_SESSION_START,0); cb = *find_owner(run);
@@ -35,7 +37,15 @@ static int mouse_control_checks(void)
     CHECK(mouse_owner == ca && mouse_depth == 2 && display_owner == cb && display_depth == 1);
     CHECK(cuis_display_lock(a,1,0) == EAGAIN);
     CHECK(cuis_display_lock(a,1,CUIS_DISPLAY_TRY_REDRAW) == EACCDN && !input_sleeps);
+    /* An actual CUIS endpoint reports the lock conflict only to redraw
+     * waiters. The wake leaves both ownership grants in place. */
+    redraw_wait.events = CUIS_READY_DISPLAY|CUIS_READY_TIMER;
+    CHECK(read_cuis_event(a,&redraw_wait,&redraw_result) == CUIS_READY_TIMER);
+    redraw_wait.generation = redraw_wait.initial_events = 0;
+    redraw_wait.flags = CUIS_POLL_REDRAW_DISPLAY;
+    CHECK(read_cuis_event(a,&redraw_wait,&redraw_result) == (CUIS_READY_DISPLAY|CUIS_READY_TIMER));
     CHECK(mouse_owner == ca && mouse_depth == 2 && display_owner == cb && display_depth == 1);
+    CHECK(!input_sleeps);
     display_release_owner = NULL;
     run = &second; CHECK(cuis_display_lock(b,0,0) == E_OK);
     run = &first;
