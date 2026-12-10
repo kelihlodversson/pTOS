@@ -667,8 +667,10 @@ static void set_move_preview(CUIS_WINDOW *window, LONG x, LONG y, ULONG state)
     layer.y = enabled ? y : window->y;
     damage_layer(&layer,&mode,menu);
     /* Discard stale preview geometry without losing damage already captured
-     * by an unfinished frame. */
-    if ((!enabled || released) && frame_active()) invalidate_frame();
+     * by an unfinished frame. During a scanout IRQ checkpoint the painter
+     * still owns the frame; leave its snapshot intact and repaint afterward. */
+    if ((!enabled || released) && frame_active() && !cdis_scanout_running())
+        invalidate_frame();
     move_preview = enabled ? window : NULL;
     move_preview_released = released;
     if (released) move_preview_released_at = cuis_input_ticks();

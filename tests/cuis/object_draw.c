@@ -73,6 +73,12 @@ static BOOL trace_animation, move_test;
 static int animation_fail_after = -1;
 static LONG move_records[4][4], move_error;
 static WORD move_count, move_at, move_waits;
+#if CONF_WITH_AES_OPAQUE_MOVES
+static LONG preview_calls[4][3];
+static WORD preview_count;
+static LONG preview_start_error, preview_update_error;
+static BOOL preview_wait_error;
+#endif
 static WORD corner_x, corner_y, corner_width;
 static int corner_vertical, corner_horizontal, patterned_segments, bad_line_type;
 static int releases, mouse_nesting, mouse_releases;
@@ -161,7 +167,12 @@ LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_
     (void)fd;
     (void)session;
     if (move_test && request->window == 99 && request->window_events == CUIS_EVENT_CONTROL) {
+#if CONF_WITH_AES_OPAQUE_MOVES
+        if (preview_wait_error) return EACCDN;
+        if (!nesting && (!preview_count || preview_start_error)) return EACCDN;
+#else
         if (!nesting) return EACCDN;
+#endif
         move_waits++; move_count = 2;
         return CUIS_READY_CONTROL;
     }
@@ -228,6 +239,18 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *(CUIS_RECT *)(uintptr_t)c = (CUIS_RECT){ 20,40,40,20 };
         return 1;
     }
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (move_test && fn == CUIS_WINDOW_MOVE_PREVIEW && a == 99) {
+        WORD index = preview_count++;
+        if (index >= 4) return ERANGE;
+        preview_calls[index][0] = (LONG)b;
+        preview_calls[index][1] = (LONG)c;
+        preview_calls[index][2] = (LONG)d;
+        if (index == 0) return preview_start_error;
+        if (d == CUIS_MOVE_DRAG) return preview_update_error;
+        return E_OK;
+    }
+#endif
     if (move_test && fn == CUIS_CONTROL_READ && a == 99) {
         if (move_error) { LONG result = move_error; move_error = 0; return result; }
         if (move_at == move_count) return 0;
@@ -864,6 +887,41 @@ static int move_paint_checks(void)
     VERIFY(redraws > before && !nesting && opens == closes);
     VERIFY(!__builtin_memcmp(saved,image,sizeof(image)));
     bar_line_error = FALSE;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    move_records[0][2] = 1;
+    before = patterned_segments;
+    move_count = move_at = move_waits = preview_count = 0;
+    VERIFY(aes_frame_move(99,&state,40,25,&result,&aes_global,TRUE));
+    VERIFY(move_waits == 1 && move_at == 2 && patterned_segments == before);
+    VERIFY(preview_count == 3 && preview_calls[0][0] == 20 && preview_calls[0][1] == 20 &&
+           preview_calls[0][2] == CUIS_MOVE_DRAG && preview_calls[1][0] == 50 &&
+           preview_calls[1][1] == 55 && preview_calls[1][2] == CUIS_MOVE_DRAG &&
+           preview_calls[2][0] == 70 && preview_calls[2][1] == 75 &&
+           preview_calls[2][2] == CUIS_MOVE_RELEASE);
+    VERIFY(result.g_x == 70 && result.g_y == 75);
+
+    move_at = preview_count = 0;
+    preview_update_error = EACCDN; /* The release raced the held-position update. */
+    VERIFY(aes_frame_move(99,&state,40,25,&result,&aes_global,TRUE));
+    VERIFY(move_at == 2 && preview_count == 3 && preview_calls[2][2] == CUIS_MOVE_RELEASE);
+    preview_update_error = E_OK;
+
+    move_at = preview_count = 0;
+    preview_start_error = EACCDN;
+    VERIFY(aes_frame_move(99,&state,40,25,&result,&aes_global,TRUE));
+    VERIFY(move_at == 2 && preview_count == 1 && patterned_segments > before);
+    preview_start_error = E_OK;
+
+    move_at = preview_count = 0;
+    move_error = ERANGE;
+    VERIFY(!aes_frame_move(99,&state,40,25,&result,&aes_global,TRUE));
+    VERIFY(move_at == 0 && preview_count == 2 && preview_calls[1][2] == CUIS_MOVE_CANCEL);
+    move_count = preview_count = 0;
+    preview_wait_error = TRUE;
+    VERIFY(!aes_frame_move(99,&state,40,25,&result,&aes_global,TRUE));
+    VERIFY(preview_count == 2 && preview_calls[1][2] == CUIS_MOVE_CANCEL);
+    preview_wait_error = FALSE;
+#endif
     move_test = trace_animation = FALSE;
     VERIFY(aes_frame_prepare(&state,NAME|CLOSER|FULLER|MOVER,&border,"Mover","",&aes_global));
     VERIFY(aes_frame_control(&state,42,25) == W_NAME);

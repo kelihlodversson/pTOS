@@ -186,6 +186,20 @@ static int composition_checks(void)
     CHECK(cuis_display_lock(session, 0, 0) == E_OK);
     input_ticks += MOVE_PREVIEW_GRACE_TICKS; cuis_compose_tick();
     CHECK(!move_preview && test_scanout[10] == 300);
+
+    set_move_preview(window_front, 2, 1, CUIS_MOVE_RELEASE);
+    slice_checkpoints = 1;
+    input_ticks++; cuis_compose_run();
+    CHECK(frame_active() && frame.row == 2);
+    scanout_running = TRUE;
+    set_move_preview(window_front, 0, 0, CUIS_MOVE_CANCEL);
+    CHECK(!move_preview && frame_active() && frame.row == 2);
+    scanout_running = FALSE;
+    slice_checkpoints = UINT32_MAX;
+    input_ticks++; cuis_compose_run();
+    input_ticks++; cuis_compose_run();
+    CHECK(!frame_active() && test_scanout[10] == 300);
+
     CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 2, 1, 4, 3) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[11] == 218 && test_scanout[12] == 300);
