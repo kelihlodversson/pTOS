@@ -723,9 +723,6 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     default: return EINVFN;
     }
 
-    if (prg && ((opcode == EVNT_MESAG && r[0] > 0) ||
-                (opcode == EVNT_MULTI && (r[0] & MU_MESAG))))
-        aes_begin_message_redraw((const WORD *)a[0],g);
     if (control[2]) memcpy(block.intout,r,control[2]*sizeof(WORD));
     if (control[4]) memcpy(block.addrout,&address,sizeof(address));
     return E_OK;

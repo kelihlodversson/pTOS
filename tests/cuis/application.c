@@ -1600,8 +1600,9 @@ static int classic_message_redraw_checks(void)
 {
     AES_APP_CONTEXT *app = aes_app_context(&aes_global);
     WORD id, other, message[8] = {WM_REDRAW,0,0,0,9,20,8,7};
+    WORD received[8] = {0};
     VDI_SURFACE *other_surface;
-    ULONG blocks;
+    ULONG blocks, waits;
 
     id = wind_create(0,0,0,100,100);
     other = wind_create(0,0,0,100,100);
@@ -1625,7 +1626,37 @@ static int classic_message_redraw_checks(void)
     CHECK(display_nesting == 1 && app->windows.legacy_redraw &&
           app->windows.redraw_scopes == 1 && redraw_surface != other_surface);
     CHECK(redraw_clip[0] == 11 && redraw_clip[1] == 21 && redraw_clip[2] == 16 && redraw_clip[3] == 26);
-    CHECK(aes_end_legacy_redraw(&aes_global) && !display_nesting && !app->windows.redraw_scopes);
+    CHECK(appl_read(APR_NOWAIT,16,received) == 0 && display_nesting == 1);
+    CHECK(appl_read(aes_global.ap_id,0,NULL) == 1 && display_nesting == 1);
+    waits = wait_calls;
+    wait_error = EAGAIN;
+    CHECK(appl_read(aes_global.ap_id,16,received) == 0 && wait_calls == waits+1);
+    CHECK(!display_nesting && !app->windows.redraw_scopes);
+    wait_error = 0;
+
+    /* A full stream starts with a redraw, followed by ordinary messages.
+     * The grant owner can need 32 bytes of stream space before releasing it. */
+    app->prg_message_redraw = TRUE;
+    CHECK(appl_write(aes_global.ap_id,16,message));
+    received[0] = 123;
+    while (pipe_count < sizeof(pipe_data)) CHECK(appl_write(aes_global.ap_id,16,received));
+    display_error = EAGAIN;
+    blocks = display_block_requests;
+    CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER && pipe_count == 48 &&
+          received[0] == 123 && aes_message_redraw_pending(&aes_global));
+    CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == (MU_MESAG|MU_TIMER) &&
+          received[0] == 123 && pipe_count == 32 && !display_nesting);
+    while (pipe_count) CHECK(appl_read(APR_NOWAIT,16,received) == 1);
+    release_display_on_wait = TRUE;
+    CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == (MU_MESAG|MU_TIMER) &&
+          received[0] == WM_REDRAW && received[3] == id && received[6] == 28 &&
+          redraw_surface != other_surface && display_nesting == 1 &&
+          display_block_requests == blocks && !aes_message_redraw_pending(&aes_global));
+    CHECK(aes_end_legacy_redraw(&aes_global));
+    app->prg_message_redraw = FALSE;
 
     blocks = display_block_requests;
     message[3] = 32767;

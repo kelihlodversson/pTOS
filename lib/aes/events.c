@@ -45,7 +45,7 @@ static short event_once(short events, short clicks, short button_mask, short but
 {
     LONG session, ready, result = 0, state[4], input[5];
     ULONG mask = 0, wait_mask;
-    BOOL frame_work, child_failed = FALSE, retry_display = FALSE;
+    BOOL frame_work, child_failed = FALSE, retry_display = FALSE, retry_redraw = FALSE;
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record;
     LONG (*messages)(LONG,AESGLOBAL *) = ((events & MU_TIMER) && !interval) ?
@@ -93,6 +93,8 @@ static short event_once(short events, short clicks, short button_mask, short but
         wait_mask &= ~(CUIS_READY_STREAM|CUIS_READY_NOTICE|CUIS_READY_CHILD|CUIS_READY_BATCH|
                        CUIS_READY_CONTROL|CUIS_READY_SURFACE|CUIS_READY_SERVICE);
         if (events & MU_MESAG) wait_mask |= CUIS_READY_DISPLAY;
+    } else if ((events & MU_MESAG) && aes_message_redraw_pending(global)) {
+        wait_mask |= CUIS_READY_DISPLAY;
     }
     /* Internal service wakes also work with double-click-capable calls.
      * CUIS defers them while a real multi-click is accumulating, without
@@ -126,9 +128,10 @@ static short event_once(short events, short clicks, short button_mask, short but
         if (!ready) return -1;
     }
     retry_display = (ready & CUIS_READY_DISPLAY) && aes_lifecycle_wait_display(global) && (events & MU_MESAG);
+    retry_redraw = (ready & CUIS_READY_DISPLAY) && (events & MU_MESAG) && aes_message_redraw_pending(global);
     if (ready & (CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE)) {
         ready &= ~(CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE);
-        if (!ready && !retry_display) return -1;
+        if (!ready && !retry_display && !retry_redraw) return -1;
     }
     if ((ready & CUIS_READY_NOTICE) && !(mask & CUIS_READY_NOTICE)) {
         ready &= ~CUIS_READY_NOTICE;
@@ -139,8 +142,8 @@ static short event_once(short events, short clicks, short button_mask, short but
         ready &= ~CUIS_READY_SURFACE;
         if (!ready) return -1; /* Re-arm user predicates after internal tracking. */
     }
-    if ((ready & (CUIS_READY_STREAM | CUIS_READY_NOTICE | CUIS_READY_CHILD)) || retry_display) {
-        LONG count = aes_lifecycle_read(message,16,global,TRUE);
+    if ((ready & (CUIS_READY_STREAM | CUIS_READY_NOTICE | CUIS_READY_CHILD)) || retry_display || retry_redraw) {
+        LONG count = aes_read_event_message(message,global,TRUE);
         /* A background notice may only repaint, without publishing a GEM
          * message. Keep simultaneous public events and otherwise re-arm. */
         if (count == 16) result |= MU_MESAG;

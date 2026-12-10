@@ -23,6 +23,7 @@ typedef struct {
 typedef struct aes_app_context {
     LONG session, search_after;
     LONG wait_fd;
+    BOOL prg_message_redraw;
     AES_LIFECYCLE_STATE lifecycle;
     AES_GRAPHICS_STATE graphics;
     AES_WINDOW_STATE windows;
