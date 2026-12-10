@@ -104,6 +104,7 @@ LONG xfs_set_process_directory(const char *path, PD *process);
 LONG xfs_getcwd(char *buf, WORD drive, WORD size, BOOL short_names);
 LONG xfs_do_getdir(char *buf, WORD drv);
 LONG xfs_do_open(const char *path, WORD mode);
+LONG xfs_do_open_bounded(const char *path, WORD mode, LONG max_fd);
 LONG xfs_do_create(const char *path, UWORD attr);
 LONG xfs_do_unlink(const char *path);
 LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod);

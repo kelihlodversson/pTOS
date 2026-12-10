@@ -1229,7 +1229,6 @@ static LONG xfs_claim_slot(XFS_FILE *file, UWORD mode, BOOL process_private)
     return i + NUMSTD;
 }
 
-#if CONF_WITH_PROCESS_FILES
 static void xfs_discard_slot(WORD backend)
 {
     FTAB *slot = &sft[backend - NUMSTD];
@@ -1238,15 +1237,15 @@ static void xfs_discard_slot(WORD backend)
     slot->f_own = NULL;
     slot->f_use = 0;
 }
-#endif
 
-static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private, UBYTE fd_flags)
+static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private,
+                             UBYTE fd_flags, LONG max_fd)
 {
     LONG backend = xfs_claim_slot(file, mode, process_private);
 
 #if CONF_WITH_PROCESS_FILES
     if (backend >= 0 && process_files_managed(run)) {
-        LONG descriptor = process_files_open_begin(run, (WORD)backend);
+        LONG descriptor = process_files_open_begin(run, (WORD)backend, max_fd);
 
         if (descriptor<0) {
             /* The caller still owns the file description on failure. */
@@ -1266,6 +1265,10 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private, U
     }
 #endif
     (void)fd_flags;
+    if (backend >= 0 && backend > max_fd) {
+        xfs_discard_slot((WORD)backend);
+        return ENHNDL;
+    }
     return backend;
 }
 
@@ -1283,7 +1286,7 @@ LONG xfs_publish_private_device_flags(XFS_FILE *file, UBYTE fd_flags)
 LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags)
 {
     if (!process_files_managed(run)) return EACCDN;
-    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags);
+    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags, INT32_MAX);
 }
 #if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's
@@ -1363,7 +1366,7 @@ LONG xfs_open_socket_name(const char *path, BOOL bind, XFS_FILE **out)
 }
 #endif
 
-static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
+static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create, LONG max_fd)
 {
     XFS_FILE *file;
     LONG rc;
@@ -1376,7 +1379,7 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
     rc = xfs_open_description(path, mode, attr, create, &file);
     if (rc < 0)
         return rc;
-    rc = xfs_alloc_handle(file, mode, FALSE, 0);
+    rc = xfs_alloc_handle(file, mode, FALSE, 0, max_fd);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);
         xfs_close_file(file);
@@ -1386,21 +1389,26 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
 }
 
 #if CONF_WITH_USER_ASPACE
-static LONG open_dir_fd(const char *path, UWORD mode);
+static LONG open_dir_fd(const char *path, UWORD mode, LONG max_fd);
 #endif
 
 LONG xfs_do_open(const char *path, WORD mode)
 {
+    return xfs_do_open_bounded(path, mode, INT32_MAX);
+}
+
+LONG xfs_do_open_bounded(const char *path, WORD mode, LONG max_fd)
+{
 #if CONF_WITH_USER_ASPACE
     if ((mode & 0x70) == FO_DIRECTORY)
-        return open_dir_fd(path, mode);
+        return open_dir_fd(path, mode, max_fd);
 #endif
-    return xfs_open_path(path, mode, 0, FALSE);
+    return xfs_open_path(path, mode, 0, FALSE, max_fd);
 }
 
 LONG xfs_do_create(const char *path, UWORD attr)
 {
-    return xfs_open_path(path, RW_MODE, attr, TRUE);
+    return xfs_open_path(path, RW_MODE, attr, TRUE, INT32_MAX);
 }
 
 LONG xfs_do_unlink(const char *path)
@@ -1850,7 +1858,7 @@ LONG xfs_fork_directory(const FS_HANDLE *handle, KPROC *target, FS_FILE_REFERENC
 }
 #endif
 
-static LONG open_dir_fd(const char *path, UWORD mode)
+static LONG open_dir_fd(const char *path, UWORD mode, LONG max_fd)
 {
     XFS_DIRREF owned = {0};
     DENT_STREAM *stream;
@@ -1897,7 +1905,7 @@ static LONG open_dir_fd(const char *path, UWORD mode)
         return EACCDN;
     }
 #endif
-    rc = xfs_alloc_handle(file, mode, FALSE, 0);
+    rc = xfs_alloc_handle(file, mode, FALSE, 0, max_fd);
     if (rc < 0)
         xfs_close_file(file);
     return rc;

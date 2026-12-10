@@ -1,0 +1,35 @@
+Native GEMDOS file descriptors (#1151)
+=====================================
+
+The range 0x1a0 through 0x1df is reserved for native GEMDOS entries whose
+legacy TOS or FreeMiNT ABI has a different descriptor argument, result or
+memory layout. pTOS-exclusive calls keep their existing opcodes. Entries
+with an already suitable ABI, such as Fpoll_time64 (0x194), keep their
+existing layout and opcode.
+
+This table lists the entries implemented so far. W is a 16-bit word and
+L is a 32-bit value. Pointer arguments are 32-bit addresses. The result
+register carries a signed 32-bit result.
+
+  Operation   Legacy   Native   m68k legacy args    m68k native args
+  Fopen       0x003d   0x01a0   path:L mode:W       path:L mode:W
+  Fclose      0x003e   0x01a1   fd:W                fd:L
+  Fread       0x003f   0x01a2   fd:W count:L buf:L  fd:L count:L buf:L
+
+On m68k the opcode is a WORD followed immediately by the packed arguments.
+On ARMv7-A and x32, both sets of opcodes take one argument per register in
+the existing GEMDOS syscall convention. Descriptor and byte-count
+arguments are signed. Fopen keeps the existing mode bits and Fread keeps
+the signed 32-bit byte count on all targets.
+
+Fopen selects the inclusive allocation limit by opcode. The legacy entry
+passes 32767 and the native entry passes INT32_MAX. Both use the same
+PROCESS descriptor table. The legacy Fopen result for CON:, AUX: and PRN:
+keeps its existing device encoding. Native Fopen allocates a numbered
+PROCESS descriptor for these device names. Fread and Fclose accept the
+documented BIOS pseudo-handles -1 through -3 where applicable.
+
+The fixed descriptor and open-file tables still limit the number of
+available slots in this implementation. Native Fread and Fclose check the
+full signed descriptor against that table before converting it for the
+existing file backend.

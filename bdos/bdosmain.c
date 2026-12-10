@@ -60,6 +60,7 @@
 #endif
 #include "process_fd.h"
 #include "process_fd_abi.h"
+#include "native_fd_abi.h"
 #include "uaccess.h"
 #include "bdosstub.h"
 #include "tosvars.h"
@@ -96,6 +97,8 @@ static long xgetver(void);
  */
 #define GEMDOS_FCREATE  0x3c
 #define GEMDOS_FOPEN    0x3d
+#define GEMDOS_FCLOSE   0x3e
+#define GEMDOS_FREAD    0x3f
 #define GEMDOS_SUPER    0x20
 #define GEMDOS_MXALLOC  0x44
 #define GEMDOS_MALLOC   0x48
@@ -183,18 +186,9 @@ static const SPECNAME specname_table[] =
  * arguments arrive as one uniform native `long` per parameter (pw[]
  * indexed by parameter number) or packed m68k-native-width on the trap's
  * own stack frame (mixed WORD/LONG, requiring per-call offset
- * arithmetic). x86-64 joins ARM on the long-array side of that split
- * (#349): its own trap entry (bios/arch/x86_64/trap.c) already marshals
- * arguments into a uniform `long` pw[] before calling osif(), the same
- * shape ARM's _enter (bdos/arch/arm/rwa.S) builds for the same reason --
- * neither CPU has m68k's stack-based calling convention to reuse the
- * trap frame's arguments from directly. Deliberately `long`, not
- * portab.h's always-32-bit LONG: osif() below reinterprets a slot's
- * address directly as a pointer of the real argument's width (e.g.
- * `*((char **)&pw[1])`), which is only correct if each slot is exactly
- * pointer-width -- true of LONG on ARM's ILP32, but not of x86-64's LP64,
- * where a LONG-sized slot would truncate every pointer argument to its
- * low 32 bits.
+ * arithmetic). The x86-64 and ARM trap entries marshal arguments into
+ * a uniform `long` array before calling osif(). On the x86-64 kernel,
+ * keep the full register slot until user addresses have been checked.
  */
 typedef struct
 {
@@ -702,6 +696,8 @@ static long check_frame_args(const short *pw)
     /* the calls beyond the table that take pointers (see bdos_check_user_args()) */
     static const struct { WORD fn; const char *w; } extra[] =
     {
+        { GEMDOS_FOPEN32, "lw" },
+        { GEMDOS_FREAD32, "lll" },
         { GEMDOS_SSYSTEM, "wll" },      /* mode, arg1, arg2 */
         { GEMDOS_MVALIDATE, "wlll" }    /* pid, addr, size, flags */
     };
@@ -759,6 +755,9 @@ static long osif_impl(OSARG *pw, BOOL *missing)
     int max;
     long rc;
     const FND *f;
+#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
+    const BOOL native_fd = pw[0] >= GEMDOS_FOPEN32 && pw[0] <= GEMDOS_FREAD32;
+#endif
 
 #if CONF_WITH_USER_COPY
 #if CONF_WITH_NATIVE_ABI
@@ -772,6 +771,12 @@ static long osif_impl(OSARG *pw, BOOL *missing)
 
 restrt:
     fn = pw[0];
+#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
+    /* Both ranges list open, close and read in the same order. Share
+     * media-change handling, special paths and the existing file backend. */
+    if (native_fd)
+        fn = GEMDOS_FOPEN + (fn - GEMDOS_FOPEN32);
+#endif
 
 #if CONF_WITH_GEMDOS_SYNC
     /* FreeMiNT Fsync takes a WORD but synchronizes all filesystems. */
@@ -1242,18 +1247,24 @@ restrt:
     if ((fn == GEMDOS_FOPEN) || (fn == GEMDOS_FCREATE)) /* open, create */
     {
         const SPECNAME *entry;
-        p = *((char **) &pw[1]);
+#if CONF_WITH_USER_ASPACE
+#if CONF_WITH_NATIVE_ABI
+        WORD mode = (WORD)pw[2];
+#else
+        WORD mode = pw[3];
+#endif
+#endif
+#if CONF_WITH_NATIVE_ABI
+        p = (char *)(uintptr_t)pw[1];
+#else
+        p = (char *)(uintptr_t)pwlong(pw, 1);
+#endif
         for (i = 0, entry = specname_table; i < SN_ENTRIES; i++, entry++)
         {
             if (strcmp(p,entry->name) == 0)
             {
 #if CONF_WITH_USER_ASPACE
-                if (fn == GEMDOS_FOPEN &&
-#if CONF_WITH_NATIVE_ABI
-                    (pw[2] & 0x70) == FO_DIRECTORY)
-#else
-                    (pw[3] & 0x70) == FO_DIRECTORY)
-#endif
+                if (fn == GEMDOS_FOPEN && (mode & 0x70) == FO_DIRECTORY)
                     rc = EPTHNF;
                 else
 #endif
@@ -1261,7 +1272,36 @@ restrt:
                 break;
             }
         }
+#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
+        if (fn == GEMDOS_FOPEN) {
+            if (rc)
+                return native_fd && rc > 0
+                    ? process_files_open_bios(run, (WORD)rc, INT32_MAX) : rc;
+            return xopen_bounded(p, mode, native_fd ? INT32_MAX : INT16_MAX);
+        }
+#endif
     }
+
+#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
+    if (native_fd && (fn == GEMDOS_FCLOSE || fn == GEMDOS_FREAD)) {
+#if CONF_WITH_NATIVE_ABI
+        LONG fd = (LONG)pw[1];
+#else
+        LONG fd = (LONG)pwlong(pw, 1);
+#endif
+        /* The current table is fixed. Check the full native descriptor
+         * before converting it for the old backend. */
+        if (fd < BIOS_HANDLE_MIN || fd >= NUMHANDLES)
+            return EIHNDL;
+        if (fn == GEMDOS_FCLOSE)
+            return xclose((WORD)fd);
+#if CONF_WITH_NATIVE_ABI
+        return xread_user((WORD)fd, (LONG)pw[2], (void *)(uintptr_t)pw[3]);
+#else
+        return xread_user((WORD)fd, (LONG)pwlong(pw, 3), (void *)(uintptr_t)pwlong(pw, 5));
+#endif
+    }
+#endif
 
     if (!rc)
     {

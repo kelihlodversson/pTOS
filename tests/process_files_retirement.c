@@ -40,7 +40,7 @@ int main(void)
     CHECK(fs_sft_claim(0));sft[0].f_own=&child;sft[0].f_use=1;
     bind_xfs_file(0);
     driver_fs.release = retirement_release;
-    descriptor=(WORD)process_files_open_begin(&child,NUMSTD);
+    descriptor=(WORD)process_files_open_begin(&child,NUMSTD,INT32_MAX);
     CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,NUMSTD,FALSE)==E_OK);
     kproc_destroy(&child);
     CHECK(retirement_callbacks==1 && !kproc_find(&child) && !kproc_find(&caller));

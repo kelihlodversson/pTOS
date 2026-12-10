@@ -17,9 +17,65 @@
 #include "test.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
+#include "../../include/native_fd_abi.h"
 
 #define EIMBA   (-40L)
 #define ERANGE  (-64L)
+
+#define EIHNDL  (-37L)
+
+#if defined(TEST_WITH_USER_ASPACE) && defined(TEST_WITH_MULTITHREADING) && defined(TEST_WITH_XFS)
+static void native_fd_calls(void)
+{
+    static const char path[] = "FDABI.TMP";
+    char out = 0;
+    long fd = Fcreate(path, 0);
+
+    ptest_assert_msg(fd >= 0, "could not create the descriptor ABI fixture");
+    if (fd < 0)
+        return;
+    ptest_assert_msg(Fwrite((short)fd, 1, "Q") == 1, "could not fill the descriptor ABI fixture");
+    ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, fd) == 0, "native close of legacy create failed");
+
+    fd = trap_1_wlw(GEMDOS_FOPEN32, (long)path, 0);
+    ptest_assert_msg(fd >= 0, "native open failed");
+    if (fd >= 0) {
+        ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, fd + 0x10000L) == EIHNDL,
+                         "native close truncated a 32-bit descriptor");
+        ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, fd - 0x10000L, 1, (long)&out) == EIHNDL,
+                         "native read truncated a negative 32-bit descriptor");
+        ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, fd + 0x10000L, 1, (long)&out) == EIHNDL,
+                         "native read truncated a positive 32-bit descriptor");
+        ptest_assert_msg(Fread((short)fd, 1, &out) == 1 && out == 'Q',
+                         "legacy read of native open failed");
+        ptest_assert_msg(Fclose((short)fd) == 0, "legacy close of native open failed");
+    }
+
+    fd = Fopen(path, 0);
+    ptest_assert_msg(fd >= 0, "legacy open failed");
+    if (fd >= 0) {
+        out = 0;
+        ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, fd, 1, (long)&out) == 1 && out == 'Q',
+                         "native read of legacy open failed");
+        ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, fd) == 0, "native close of legacy open failed");
+    }
+    ptest_assert_msg(Fdelete(path) == 0, "could not remove the descriptor ABI fixture");
+
+    fd = trap_1_wlw(GEMDOS_FOPEN32, (long)"CON:", 0);
+    ptest_assert_msg(fd >= 6, "native device open did not allocate a numbered descriptor");
+    if (fd >= 6)
+        ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, fd) == 0, "native device close failed");
+    ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, -1) == 0, "native close rejected BIOS handle -1");
+    ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, -4) == EIHNDL, "native close accepted an invalid BIOS handle");
+
+#ifdef TEST_WITH_USER_COPY
+    ptest_assert_msg(trap_1_wlw(GEMDOS_FOPEN32, 0, 0) == EIMBA, "native open accepted a null path");
+    ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, 0, 1, 0) == EIMBA, "native read accepted a null buffer");
+    ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, 0, -1, (long)&out) == ERANGE,
+                     "native read accepted a negative count");
+#endif
+}
+#endif
 
 void test_gemdos_pointers(void);
 
@@ -86,5 +142,8 @@ void test_gemdos_pointers(void)
     ptest_assert_msg(Fread(0, 0L, buf) == 0, "Fread() of no bytes failed");
 #endif
 
+#if defined(TEST_WITH_USER_ASPACE) && defined(TEST_WITH_MULTITHREADING) && defined(TEST_WITH_XFS)
+    native_fd_calls();
+#endif
     ptest_pass();
 }

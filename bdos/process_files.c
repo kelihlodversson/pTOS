@@ -251,20 +251,41 @@ LONG process_files_poll_pin(const PROCESS_FILES *table, WORD descriptor, UQUAD e
 }
 #endif
 
-static WORD open_descriptor(const PROCESS_FILES *table,WORD backend,WORD excluded)
+static WORD open_descriptor(const PROCESS_FILES *table,WORD backend,WORD excluded,LONG max_fd)
 {
     WORD descriptor;
 
     /* Prefer the legacy number without overwriting an inherited binding. */
-    if (backend!=excluded && table->binding[backend].state==FILE_EMPTY)
+    if (backend>=NUMSTD && backend<=max_fd && backend!=excluded &&
+        table->binding[backend].state==FILE_EMPTY)
         return backend;
-    for (descriptor=NUMSTD;descriptor<NUMHANDLES;descriptor++)
+    for (descriptor=NUMSTD;descriptor<NUMHANDLES && descriptor<=max_fd;descriptor++)
         if (descriptor!=excluded && table->binding[descriptor].state==FILE_EMPTY)
             return descriptor;
     return ENHNDL;
 }
 
-LONG process_files_open_begin(PD *pd,WORD backend)
+LONG process_files_open_bios(PD *pd, WORD bios, LONG max_fd)
+{
+    PROCESS_FILES *table = kproc_files(pd);
+    WORD descriptor;
+    LONG error;
+
+    if (!IS_BIOS_HANDLE(bios))
+        return EIHNDL;
+    error = process_files_change_admission(pd);
+    if (error)
+        return error;
+    if (!table)
+        return EACCDN;
+    descriptor = open_descriptor(table, -1, -1, max_fd);
+    if (descriptor < 0)
+        return descriptor;
+    error = process_files_bind_bios(pd, descriptor, bios);
+    return error ? error : descriptor;
+}
+
+LONG process_files_open_begin(PD *pd,WORD backend,LONG max_fd)
 {
     PROCESS_FILES *table=kproc_files(pd);
     PROCESS_FILE_BINDING *binding;
@@ -272,7 +293,7 @@ LONG process_files_open_begin(PD *pd,WORD backend)
     UQUAD generation;
     LONG error;
     if (!table || !valid_backend(backend)) return EIHNDL;
-    descriptor=open_descriptor(table,backend,-1);
+    descriptor=open_descriptor(table,backend,-1,max_fd);
     if (descriptor<0) return descriptor;
     error=mutate(table,&generation);if (error) return error;
     binding=&table->binding[descriptor];binding->generation=generation;
@@ -307,9 +328,9 @@ LONG process_files_open_pair(PD *pd,const WORD backend[2],KPROC_USER_COPY *outpu
         backend[0]==backend[1]) return EIHNDL;
     error=process_files_change_admission(pd);
     if (error) return error;
-    handles[0]=open_descriptor(table,backend[0],-1);
+    handles[0]=open_descriptor(table,backend[0],-1,INT32_MAX);
     if (handles[0]<0) return handles[0];
-    handles[1]=open_descriptor(table,backend[1],handles[0]);
+    handles[1]=open_descriptor(table,backend[1],handles[0],INT32_MAX);
     if (handles[1]<0) return handles[1];
     if (!next_id(&generation[0]) || !next_id(&generation[1]) || !next_id(&epoch)) {
         table->exhausted=TRUE;

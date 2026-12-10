@@ -54,6 +54,7 @@
 #include "../../../aes/cuis.h"
 #endif
 #include "psetunimpl.h"
+#include "native_fd_abi.h"
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
 #include "ksignal_return.h"
@@ -90,24 +91,22 @@ extern LONG fputype;                            /* 0: no FPU (bios/bios.c) */
  * Copies the words the caller put on its stack for a call into pw, as many
  * as are readable: what is not (a call with no arguments at the top of the
  * stack) reads as 0, so that the kernel never touches an unmapped address.
- * Returns FALSE if not even the function number is.
+ * Returns the number of readable words.
  */
-BOOL user_stack_words(ULONG usp, WORD *pw, int n)
+int user_stack_words(ULONG usp, WORD *pw, int n)
 {
     int k;
 
     for (k = 0; k < n; k++)
         pw[k] = 0;
     if (usp & 1)
-        return FALSE;
+        return 0;
     for (k = n; k > 0; k--)
         if (user_buf_check((long)usp, 2L * k, FALSE) == E_OK)
             break;
-    if (k == 0)
-        return FALSE;
     for (n = 0; n < k; n++)
         pw[n] = ((volatile WORD *)usp)[n];
-    return TRUE;
+    return k;
 }
 
 /*
@@ -119,16 +118,28 @@ BOOL user_stack_words(ULONG usp, WORD *pw, int n)
 static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
 {
     WORD pw[ARG_WORDS];
+    int words;
 #if CONF_WITH_IRQ_RESTART
     /* This entry's real TRAP frame follows its saved USP/GPR prefix. This is
      * observation only, never an IRQ-frame or saved-return layout conversion. */
     if (!(f->sr & 0x2000)) interrupt_restart_user_entry();
 #endif
 
-    if (!user_stack_words(f->usp, pw, ARG_WORDS)) {
+    words = user_stack_words(f->usp, pw, ARG_WORDS);
+    if (!words) {
         f->d[0] = (ULONG)ERANGE;
         return 0;
     }
+#if CONF_WITH_PROCESS_FILES && CONF_WITH_XFS
+    if (pw[0] >= GEMDOS_FOPEN32 && pw[0] <= GEMDOS_FREAD32) {
+        static const UBYTE frame_words[] = { 4, 3, 7 };
+
+        if (words < frame_words[pw[0] - GEMDOS_FOPEN32]) {
+            f->d[0] = (ULONG)EIMBA;
+            return pw[0];
+        }
+    }
+#endif
 #if CONF_WITH_USER_CALLBACKS
     kproc_record_rsp(run,f->usp);
     if (!user_callback_syscall_allowed((1ULL << 32) | (UWORD)pw[0],

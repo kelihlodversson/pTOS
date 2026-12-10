@@ -558,6 +558,7 @@ long ixcreat(char *name, UBYTE attr);
 
 /* open a file (path name) */
 long xopen(char *name, WORD mod);
+long xopen_bounded(const char *name, WORD mod, LONG max_fd);
 
 /* Close a file */
 long xclose(WORD h);

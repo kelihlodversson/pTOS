@@ -41,6 +41,7 @@
 #include "fs.h"
 #include "proc.h"
 #include "bdosstub.h"
+#include "native_fd_abi.h"
 #include "ssystem.h"
 #if CONF_WITH_MMU_PROBE
 #include "mmuprobe.h"
@@ -82,6 +83,10 @@ static const UARG uargs[] = {
     { 0x3C, 1, UA_STR,    UD_R,  0, 0 },                 /* Fcreate */
     { 0x3D, 1, UA_STR,    UD_R,  0, 0 },                 /* Fopen */
     { 0x3F, 3, UA_BUF,    UD_W,  2, 0 },                 /* Fread */
+#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
+    { GEMDOS_FOPEN32, 1, UA_STR, UD_R, 0, 0 },
+    { GEMDOS_FREAD32, 3, UA_BUF, UD_W, 2, 0 },
+#endif
     { 0x40, 3, UA_BUF,    UD_R,  2, 0 },                 /* Fwrite */
     { 0x41, 1, UA_STR,    UD_R,  0, 0 },                 /* Fdelete */
     { 0x43, 1, UA_STR,    UD_R,  0, 0 },                 /* Fattrib */

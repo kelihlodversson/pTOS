@@ -120,6 +120,11 @@ long xcreat(char *name, UBYTE attr)
  */
 long xopen(char *name, WORD mod)
 {
+    return xopen_bounded(name, mod, INT32_MAX);
+}
+
+long xopen_bounded(const char *name, WORD mod, LONG max_fd)
+{
 #if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(run)) return EACCDN;
 #if CONF_WITH_PROCESS_FILES
@@ -130,7 +135,7 @@ long xopen(char *name, WORD mod)
 #endif
 #endif
     ofd_reap();
-    return xfs_do_open(name, mod);
+    return xfs_do_open_bounded(name, mod, max_fd);
 }
 
 
@@ -234,7 +239,7 @@ long opnfil(FCB *f, DND *dn, int mod)
     h = i + NUMSTD;
 #if CONF_WITH_PROCESS_FILES
     if (process_files_managed(run)) {
-        LONG descriptor=process_files_open_begin(run,(WORD)h);
+        LONG descriptor=process_files_open_begin(run,(WORD)h,INT32_MAX);
         if (descriptor<0) {
             FS_CLOSE_REPORT report;
             fs_close_bounded((WORD)h,TRUE,&report);
