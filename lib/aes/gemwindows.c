@@ -284,7 +284,8 @@ BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
     native = window->native;
     session = aes_application_session(global);
     result = acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW);
-    if (result == EAGAIN) {
+    /* Leave extended messages intact so appl_read() can consume their payload. */
+    if (result == EAGAIN && message[2] <= 0) {
         /* Drain this packet now. A grant holder may need several packets
          * removed before its write can finish and it can release the display. */
         __atomic_store_n(&window->pending_redraw,(ULONG)native+1,__ATOMIC_RELAXED);

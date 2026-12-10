@@ -1660,6 +1660,22 @@ static int classic_message_redraw_checks(void)
           display_block_requests == blocks && !aes_message_redraw_pending(&aes_global));
     CHECK(aes_end_legacy_redraw(&aes_global));
 
+    /* A redraw header and its extension must stay in stream order. */
+    {
+        WORD extended[16] = {WM_REDRAW,0,16,id,9,20,8,7,123,1,2,3,4,5,6,7};
+        WORD following[8] = {WM_TOPPED,0,0,id};
+
+        display_error = EAGAIN;
+        CHECK(appl_write(aes_global.ap_id,sizeof(extended),extended));
+        CHECK(appl_write(aes_global.ap_id,sizeof(following),following));
+        CHECK(evnt_mesag(received) && !__builtin_memcmp(received,extended,sizeof(received)) &&
+              !display_nesting && !aes_message_redraw_pending(&aes_global));
+        CHECK(appl_read(aes_global.ap_id,received[2],received) &&
+              !__builtin_memcmp(received,extended+8,sizeof(received)));
+        CHECK(evnt_mesag(received) && !__builtin_memcmp(received,following,sizeof(received)) && !pipe_count);
+        display_error = 0;
+    }
+
     /* A caller already holding mouse control must receive WM_REDRAW
      * without waiting for or acquiring the foreign display grant. */
     CHECK(wind_update(BEG_MCTRL));
