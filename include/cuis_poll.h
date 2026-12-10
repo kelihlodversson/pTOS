@@ -14,6 +14,8 @@
 #define CUIS_FD_RELEASE   1UL
 
 #define CUIS_POLL_ABSOLUTE_TIMER 1UL
+/* Also wake a display waiter when mouse ownership makes waiting unsafe. */
+#define CUIS_POLL_REDRAW_DISPLAY 2UL
 
 typedef struct {
     LONG x, y, width, height;

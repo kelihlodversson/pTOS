@@ -391,7 +391,10 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
             CUIS_POLL_REQUEST request = {0};
             CUIS_POLL_RESULT record;
             const AES_APP_CONTEXT *context = aes_app_context(global);
-            if (event && aes_message_redraw_pending(global)) mask |= CUIS_READY_DISPLAY;
+            if (event && aes_message_redraw_pending(global) && !aes_lifecycle_wait_display(global)) {
+                mask |= CUIS_READY_DISPLAY;
+                request.flags |= CUIS_POLL_REDRAW_DISPLAY;
+            }
             request.events = mask; request.minimum = length;
             if (aes_poll_wait(context->wait_fd,context->session,&request,&record) <= 0) return 0;
         }

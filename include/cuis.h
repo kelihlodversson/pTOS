@@ -150,6 +150,8 @@ typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_READY_CONTROL 512UL
 #define CUIS_READY_SERVICE 1024UL
 #define CUIS_MOUSE_FRESH 2UL
+/* Nonblocking display acquisition with explicit lock-order conflict reporting. */
+#define CUIS_DISPLAY_TRY_REDRAW 2UL
 #define CUIS_READY_SURFACE 128UL
 #define CUIS_READY_DISPLAY 256UL
 #define CUIS_SURFACE_OWNED 1UL

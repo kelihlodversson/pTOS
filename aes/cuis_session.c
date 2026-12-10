@@ -2082,7 +2082,7 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
     CUIS_CLIENT *client;
     SCREEN_MODE_DESC mode;
     UQUAD flags;
-    if (handle > 0x7fffffffULL || acquire > 1 || block > 1 || (!acquire && block)) return EINVAL;
+    if (handle > 0x7fffffffULL || acquire > 1 || block > CUIS_DISPLAY_TRY_REDRAW || (!acquire && block)) return EINVAL;
     flags = cuis_input_lock();
     for (;;) {
         if (ksched_cancellation_pending()) return cancel_after_unlock(flags);
@@ -2111,11 +2111,12 @@ LONG cuis_display_lock(UQUAD handle, UQUAD acquire, UQUAD block)
          * that owner can be waiting for this gesture's mouse control. An
          * in-progress compositor copyout does not depend on mouse control.
          * EACCDN distinguishes contention from the EAGAIN borrow case below;
-         * ordinary nonblocking callers retain their existing EAGAIN result. */
+         * ordinary nonblocking callers retain their existing EAGAIN result,
+         * while redraw-specific probes also report the lock-order conflict. */
         if (block && mouse_owner == client && !display_unowned()) {
             cuis_input_unlock(flags); return EACCDN;
         }
-        if (!block) { cuis_input_unlock(flags); return EAGAIN; }
+        if (block != 1) { cuis_input_unlock(flags); return EAGAIN; }
         /* This is an IRQ mask, not a held mutex. ksched_block requires
          * masked IRQs and restores the selected task's saved context; idle
          * uses STI/HLT/CLI. Unlocking here would race the availability check
@@ -3493,6 +3494,7 @@ ULONG cuis_observer_test_leases(void) { return observer_wait_leases; }
 typedef struct cuis_session_wait {
     CUIS_CLIENT *client;
     ULONG events, minimum, start, timer_start, duration;
+    BOOL redraw_display;
     CUIS_WINDOW *window;
     ULONG window_events;
     BOOL resumed_button;
@@ -3657,9 +3659,10 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
     }
     if ((wait->events & CUIS_READY_BATCH) && cohort_ready(wait->client) &&
         (!wait->input->tracking || result)) result |= CUIS_READY_BATCH;
-    if ((wait->events & CUIS_READY_DISPLAY) && !console_owner &&
-        ((display_owner == wait->client && display_tid == wait->client->poll_tid) ||
-         display_available(wait->client)) &&
+    if ((wait->events & CUIS_READY_DISPLAY) &&
+        ((!console_owner && ((display_owner == wait->client && display_tid == wait->client->poll_tid) ||
+                            display_available(wait->client))) ||
+         (wait->redraw_display && mouse_owner == wait->client && !display_unowned())) &&
         (!wait->input->tracking || result)) result |= CUIS_READY_DISPLAY;
     /* Internal work must not end an unfinished multi-click wait. Keep its
      * count, snapshot and original deadline resident until a user event is
@@ -4066,9 +4069,10 @@ static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request)
     ULONG i;
 
     if (request->size != sizeof(*request) || request->generation || request->initial_events || request->reserved ||
-        (request->flags & ~CUIS_POLL_ABSOLUTE_TIMER) || request->timer_start > 0x7fffffffUL ||
-        (request->flags && !(request->events & CUIS_READY_TIMER)) ||
-        (!request->flags && request->timer_start) ||
+        (request->flags & ~(CUIS_POLL_ABSOLUTE_TIMER|CUIS_POLL_REDRAW_DISPLAY)) || request->timer_start > 0x7fffffffUL ||
+        ((request->flags & CUIS_POLL_ABSOLUTE_TIMER) && !(request->events & CUIS_READY_TIMER)) ||
+        (!(request->flags & CUIS_POLL_ABSOLUTE_TIMER) && request->timer_start) ||
+        ((request->flags & CUIS_POLL_REDRAW_DISPLAY) && !(request->events & CUIS_READY_DISPLAY)) ||
         !request->events || (request->events & ~CUIS_READY_ALL) ||
         ((request->events & CUIS_READY_STREAM) && (!request->minimum || request->minimum > CUIS_STREAM_MAX)) ||
         request->observer_count > CUIS_PROCESS_WAIT_MAX ||
@@ -4153,6 +4157,7 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
         }
     }
     if (!result) {
+        wait->redraw_display = (request->flags & CUIS_POLL_REDRAW_DISPLAY) != 0;
         if (request->flags & CUIS_POLL_ABSOLUTE_TIMER) {
             ULONG elapsed = (wait->timer_start - request->timer_start) & 0x7fffffffUL;
             wait->duration = elapsed < wait->duration ? wait->duration - elapsed : 0;

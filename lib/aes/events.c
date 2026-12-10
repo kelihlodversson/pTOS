@@ -95,6 +95,7 @@ static short event_once(short events, short clicks, short button_mask, short but
         if (events & MU_MESAG) wait_mask |= CUIS_READY_DISPLAY;
     } else if ((events & MU_MESAG) && aes_message_redraw_pending(global)) {
         wait_mask |= CUIS_READY_DISPLAY;
+        request.flags |= CUIS_POLL_REDRAW_DISPLAY;
     }
     /* Internal service wakes also work with double-click-capable calls.
      * CUIS defers them while a real multi-click is accumulating, without
@@ -102,7 +103,7 @@ static short event_once(short events, short clicks, short button_mask, short but
     if (aes_controls_repeating(global)) wait_mask |= CUIS_READY_SERVICE;
     request.events = wait_mask; request.milliseconds = interval; request.minimum = 16;
     if (clocked) {
-        request.flags = CUIS_POLL_ABSOLUTE_TIMER;
+        request.flags |= CUIS_POLL_ABSOLUTE_TIMER;
         request.timer_start = start;
     }
     ready = aes_poll_wait(aes_app_context(global)->wait_fd,session,&request,&record);

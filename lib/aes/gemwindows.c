@@ -64,9 +64,9 @@ static BOOL release_update(AES_APP_CONTEXT *app, LONG session)
     return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK;
 }
 
-static LONG acquire_update(AES_APP_CONTEXT *app, LONG session, BOOL block)
+static LONG acquire_update(AES_APP_CONTEXT *app, LONG session, ULONG mode)
 {
-    LONG result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,block,0,0,0);
+    LONG result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,mode,0,0,0);
     if (result != E_OK) return result;
     aes_claim_redraws(app);
     if (app->windows.update_depth == GEM_UPDATE_LIMIT) {
@@ -109,7 +109,9 @@ static BOOL begin_legacy_redraw(AESGLOBAL *global)
 static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
                          const GRECT *rect)
 {
-    WORD clip[4] = { rect->g_x, rect->g_y, rect->g_x+rect->g_w-1, rect->g_y+rect->g_h-1 };
+    LONG right = min((LONG)rect->g_x + rect->g_w,(LONG)32768);
+    LONG bottom = min((LONG)rect->g_y + rect->g_h,(LONG)32768);
+    WORD clip[4] = { rect->g_x, rect->g_y, right-1, bottom-1 };
     LONG token = vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
     if (token > 0) app->windows.redraw_scopes++;
     return token;
@@ -248,6 +250,7 @@ static BOOL clip_to_work(const CUIS_RECT *region, const GRECT *work, GRECT *out)
     LONG left = max(region->x,work->g_x), top = max(region->y,work->g_y);
     LONG right = min(region->x + region->width,(LONG)work->g_x + work->g_w);
     LONG bottom = min(region->y + region->height,(LONG)work->g_y + work->g_h);
+    right = min(right,(LONG)32768); bottom = min(bottom,(LONG)32768);
     if (right <= left || bottom <= top) return FALSE;
     *out = (GRECT){left,top,right-left,bottom-top};
     return TRUE;
@@ -280,13 +283,15 @@ BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
     if (!window || !window->open) return TRUE;
     native = window->native;
     session = aes_application_session(global);
-    result = acquire_update(app,session,FALSE);
+    result = acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW);
     if (result == EAGAIN) {
         /* Drain this packet now. A grant holder may need several packets
          * removed before its write can finish and it can release the display. */
         __atomic_store_n(&window->pending_redraw,(ULONG)native+1,__ATOMIC_RELAXED);
         return FALSE;
     }
+    /* A mouse owner must receive the message without an implicit grant
+     * when waiting would invert the display/mouse lock order. */
     if (result != E_OK) return TRUE;
     app->windows.legacy_redraw = TRUE;
     window = lookup(message[3],global);
@@ -317,14 +322,21 @@ BOOL aes_retry_message_redraw(WORD message[8], AESGLOBAL *global)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     LONG session = aes_application_session(global);
-    BOOL scoped = owns_redraw_scope(&app->windows);
+    BOOL scoped = owns_redraw_scope(&app->windows), acquired = FALSE;
+    LONG result;
     struct gem_window *window;
     GRECT work;
     CUIS_RECT damage;
     WORD redraw[8] = {WM_REDRAW};
-    if (!pending_redraw(global) || (!scoped && acquire_update(app,session,FALSE) != E_OK))
-        return FALSE;
-    if (!scoped) app->windows.legacy_redraw = TRUE;
+    if (!pending_redraw(global)) return FALSE;
+    if (!scoped) {
+        result = acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW);
+        if (result != E_OK && result != EACCDN) return FALSE;
+        /* The caller may have obtained mouse control since deferring the
+         * redraw. Deliver it unbound rather than wait behind its dependent. */
+        acquired = result == E_OK;
+        if (acquired) app->windows.legacy_redraw = TRUE;
+    }
     while ((window = pending_redraw(global)) != NULL) {
         __atomic_store_n(&window->pending_redraw,0,__ATOMIC_RELAXED);
         /* Coalesce blocked messages into one redraw of the current work area. */
@@ -333,13 +345,13 @@ BOOL aes_retry_message_redraw(WORD message[8], AESGLOBAL *global)
         redraw[4] = work.g_x; redraw[5] = work.g_y;
         redraw[6] = work.g_w; redraw[7] = work.g_h;
         memcpy(message,redraw,sizeof(redraw));
-        if (!scoped) {
+        if (acquired) {
             damage = (CUIS_RECT){work.g_x,work.g_y,work.g_w,work.g_h};
             select_message_redraw(window,&damage,global);
         }
         return TRUE;
     }
-    if (!scoped) (void)aes_end_legacy_redraw(global);
+    if (acquired) (void)aes_end_legacy_redraw(global);
     return FALSE;
 }
 

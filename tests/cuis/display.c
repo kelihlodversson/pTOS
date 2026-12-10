@@ -11,7 +11,8 @@ static int display_checks(void)
     CHECK(a >= 0 && cuis_window_service(CUIS_WINDOW_SHOW, a, 0, 0, 0, 0) == E_OK);
     CHECK(cuis_display_lock(first_session, 2, 0) == EINVAL);
     CHECK(cuis_display_lock(first_session, 0, 1) == EINVAL);
-    CHECK(cuis_display_lock(first_session, 1, 2) == EINVAL);
+    CHECK(cuis_display_lock(first_session, 1, 3) == EINVAL);
+    CHECK(cuis_display_lock(first_session, 0, CUIS_DISPLAY_TRY_REDRAW) == EINVAL);
     CHECK(cuis_display_lock(0x100000000ULL, 1, 1) == EINVAL);
     CHECK(cuis_display_lock(first_session, 0, 0) == EACCDN);
     CHECK(cuis_display_lock(first_session, 1, 1) == E_OK);

@@ -34,12 +34,16 @@ static int mouse_control_checks(void)
     CHECK(cuis_display_lock(a,1,1) == EACCDN && !input_sleeps);
     CHECK(mouse_owner == ca && mouse_depth == 2 && display_owner == cb && display_depth == 1);
     CHECK(cuis_display_lock(a,1,0) == EAGAIN);
+    CHECK(cuis_display_lock(a,1,CUIS_DISPLAY_TRY_REDRAW) == EACCDN && !input_sleeps);
+    CHECK(mouse_owner == ca && mouse_depth == 2 && display_owner == cb && display_depth == 1);
     display_release_owner = NULL;
     run = &second; CHECK(cuis_display_lock(b,0,0) == E_OK);
     run = &first;
     /* A windowless modal owner captures keyboard only when explicitly asked,
      * retaining the foreign focused window and its queued keys. */
     CHECK(cuis_keyboard_lock(a,1) == EACCDN);
+    CHECK(cuis_display_lock(a,1,CUIS_DISPLAY_TRY_REDRAW) == E_OK);
+    CHECK(cuis_display_lock(a,0,0) == E_OK);
     CHECK(cuis_display_lock(a,1,1) == E_OK);
     CHECK(cuis_keyboard_lock(1ULL<<32,1) == EINVAL && cuis_keyboard_lock(a,2) == EINVAL);
     CHECK(cuis_keyboard_lock(b,1) == EACCDN && cuis_keyboard_lock(a,0) == EACCDN);
