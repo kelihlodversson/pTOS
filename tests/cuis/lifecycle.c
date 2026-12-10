@@ -145,7 +145,7 @@ static void begin(BOOL acc, WORD consent, const WORD *request, ULONG size)
 }
 static LONG next(WORD message[8])
 {
-    LONG result = aes_lifecycle_read(message,16,&aes_global,FALSE);
+    LONG result = aes_lifecycle_read(message,16,&aes_global,FALSE,FALSE);
     return result == 16 ? E_OK : result == 0 ? EAGAIN : result;
 }
 static LONG deliver(WORD message[8])
@@ -217,22 +217,22 @@ int main(void)
     stream[queued/2] = WM_REDRAW; stream[queued/2+3] = 7;
     stream[queued/2+8] = 1234; queued += 32;
     reset_busy = TRUE;
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE) == EAGAIN && last_poll);
+    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == EAGAIN && last_poll);
     VERIFY(consumed == 16 && !resets && aes_lifecycle_wait_display(&aes_global) && !rejected);
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE) == EAGAIN && consumed == 16);
+    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == EAGAIN && consumed == 16);
     reset_busy = FALSE;
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE) == 16 && message[0] == AC_CLOSE && resets == 1);
+    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 16 && message[0] == AC_CLOSE && resets == 1);
     VERIFY(!aes_lifecycle_wait_display(&aes_global)); windows = 1; /* A new window reused ID 7. */
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE) == 16 && message[0] == AC_CLOSE);
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE) == 0 && windows == 1);
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE) == 16 && message[0] == 1234);
+    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 16 && message[0] == AC_CLOSE);
+    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 0 && windows == 1);
+    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 16 && message[0] == 1234);
     begin(TRUE,0,request,32);
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK);
     reset_busy = TRUE;
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE) == EAGAIN && aes_lifecycle_wait_display(&aes_global));
+    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == EAGAIN && aes_lifecycle_wait_display(&aes_global));
     token = 0;
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && !aes_lifecycle_wait_display(&aes_global));
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE) == 0 && !resets);
+    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 0 && !resets);
     aes_lifecycle_reset(FALSE,&aes_global);
     VERIFY(aes_lifecycle_write(SWM_SHUTDOWN,0,SD_COMPLETE,NULL,&aes_global) == 1);
     old_token = token;

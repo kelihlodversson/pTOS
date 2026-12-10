@@ -71,6 +71,8 @@ static UQUAD pipe_head = 1;
 static BOOL lifecycle_test;
 static ULONG lifecycle_unread;
 static LONG wait_error, state_error, read_error;
+static const WORD *redraw_payload_on_wait;
+static ULONG redraw_display_on_wait;
 static LONG state_values[4] = { 17, 23, 2, 5 };
 static ULONG wait_calls, menu_ticks, menu_dispatch_ticks, menu_wakes;
 static BOOL menu_test;
@@ -609,13 +611,14 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return E_OK;
     }
     if (fn == CUIS_DISPLAY_LOCK) {
-        if (b && c) {
+        if (b && c == 1) {
             display_block_requests++;
             if (release_display_on_block) {
                 display_error = 0;
                 release_display_on_block = FALSE;
             }
         }
+        if (b && c == CUIS_DISPLAY_TRY_REDRAW && mouse_nesting && display_error == EAGAIN) return EACCDN;
         if (display_error) return display_error;
         if (a != (UQUAD)handle || !live) return EACCDN;
         if (b) display_nesting++;
@@ -678,11 +681,19 @@ static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds)
         return CUIS_READY_CONTROL;
     }
     if ((events & CUIS_READY_CONTROL) && (control_at < control_count || control_read_error)) ready |= CUIS_READY_CONTROL;
-    if ((events & CUIS_READY_DISPLAY) && !display_error) ready |= CUIS_READY_DISPLAY;
+    if ((events & CUIS_READY_DISPLAY) && (!display_error ||
+        ((pending_wait.flags & CUIS_POLL_REDRAW_DISPLAY) && mouse_nesting && display_error == EAGAIN)))
+        ready |= CUIS_READY_DISPLAY;
     if (notice_on_wait) { notice_kind = notice_on_wait; notice_on_wait = 0; }
     if ((events & CUIS_READY_NOTICE) && notice_kind) {
         ready |= CUIS_READY_NOTICE;
         if (notice_only_wakes) { notice_only_wakes--; menu_ticks += 3; return ready; }
+    }
+    if (redraw_payload_on_wait && (events & CUIS_READY_STREAM)) {
+        redraw_display_on_wait = display_nesting;
+        __builtin_memcpy(pipe_data+pipe_count,redraw_payload_on_wait,16);
+        pipe_count += 16;
+        redraw_payload_on_wait = NULL;
     }
     if (wait_error) return wait_error;
     if ((events & CUIS_READY_STREAM) && pipe_count >= minimum) ready |= CUIS_READY_STREAM;
@@ -901,11 +912,18 @@ void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surfac
 {
     (void)context; (void)surface;
 }
+static VDI_SURFACE *redraw_surface;
+static WORD redraw_clip[4];
+static BOOL redraw_begin_failure;
 int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
                           int16_t x, int16_t y, const int16_t clip[4])
 {
     (void)context; (void)x; (void)y;
-    return surface && clip && clip[0] <= clip[2] && clip[1] <= clip[3] ? 1 : EINVAL;
+    if (redraw_begin_failure || !surface || !clip || clip[0] > clip[2] || clip[1] > clip[3])
+        return EINVAL;
+    redraw_surface = surface;
+    __builtin_memcpy(redraw_clip,clip,sizeof(redraw_clip));
+    return 1;
 }
 int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
 {
@@ -1589,6 +1607,190 @@ static int display_api_checks(void)
     display_error = 0; region_count = 0;
     return 0;
 }
+static int classic_message_redraw_checks(void)
+{
+    AES_APP_CONTEXT *app = aes_app_context(&aes_global);
+    WORD id, other, message[8] = {WM_REDRAW,0,0,0,9,20,8,7};
+    WORD received[8] = {0};
+    VDI_SURFACE *other_surface;
+    ULONG blocks, waits;
+
+    id = wind_create(0,0,0,100,100);
+    other = wind_create(0,0,0,100,100);
+    CHECK(id > 0 && other > 0 && wind_open(id,10,20,30,40) && wind_open(other,10,20,30,40));
+    message[3] = id;
+    aes_global.ap_4resv = CLASSIC_CONTEXT_TAG;
+
+    region_values[0][0] = 10; region_values[0][1] = 20;
+    region_values[0][2] = 30; region_values[0][3] = 40;
+    region_count = 1;
+    CHECK(wind_update(BEG_UPDATE) && wind_get(other,WF_FIRSTXYWH,NULL,NULL,NULL,NULL));
+    other_surface = redraw_surface;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_nesting == 1 && app->windows.redraw_scopes == 1 &&
+          !app->windows.legacy_redraw && redraw_surface == other_surface);
+    CHECK(wind_update(END_UPDATE) && !display_nesting);
+    region_count = 0;
+
+    CHECK(!app->graphics.mouse_depth);
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_nesting == 1 && app->windows.legacy_redraw &&
+          app->windows.redraw_scopes == 1 && redraw_surface != other_surface);
+    CHECK(redraw_clip[0] == 11 && redraw_clip[1] == 21 && redraw_clip[2] == 16 && redraw_clip[3] == 26);
+    CHECK(appl_read(APR_NOWAIT,16,received) == 0 && display_nesting == 1);
+    CHECK(appl_read(aes_global.ap_id,0,NULL) == 1 && display_nesting == 1);
+    waits = wait_calls;
+    wait_error = EAGAIN;
+    CHECK(appl_read(aes_global.ap_id,16,received) == 0 && wait_calls == waits+1);
+    CHECK(!display_nesting && !app->windows.redraw_scopes);
+    wait_error = 0;
+
+    /* A full stream starts with a redraw, followed by ordinary messages.
+     * The grant owner can need 32 bytes of stream space before releasing it. */
+    app->prg_message_redraw = TRUE;
+    CHECK(appl_write(aes_global.ap_id,16,message));
+    received[0] = 123;
+    while (pipe_count < sizeof(pipe_data)) CHECK(appl_write(aes_global.ap_id,16,received));
+    display_error = EAGAIN;
+    blocks = display_block_requests;
+    CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER && pipe_count == 48 &&
+          received[0] == 123 && aes_message_redraw_pending(&aes_global));
+    CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == (MU_MESAG|MU_TIMER) &&
+          received[0] == 123 && pipe_count == 32 && !display_nesting);
+    while (pipe_count) CHECK(appl_read(APR_NOWAIT,16,received) == 1);
+    release_display_on_wait = TRUE;
+    CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == (MU_MESAG|MU_TIMER) &&
+          received[0] == WM_REDRAW && received[3] == id && received[6] == 28 &&
+          redraw_surface != other_surface && display_nesting == 1 &&
+          display_block_requests == blocks && !aes_message_redraw_pending(&aes_global));
+    CHECK(aes_end_legacy_redraw(&aes_global));
+
+    /* An appl_read message receive can claim a deferred redraw even while
+     * the display remains busy. Both blocking modes leave the grant alone. */
+    {
+        const WORD ids[] = {APR_NOWAIT,aes_global.ap_id};
+        unsigned int i;
+
+        display_error = EAGAIN;
+        for (i = 0; i < sizeof(ids)/sizeof(ids[0]); i++) {
+            CHECK(appl_write(aes_global.ap_id,16,message));
+            CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                             NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER && aes_message_redraw_pending(&aes_global));
+            waits = wait_calls;
+            CHECK(appl_read(ids[i],16,received) && received[0] == WM_REDRAW && received[3] == id &&
+                  wait_calls == waits && !display_nesting && !aes_message_redraw_pending(&aes_global));
+        }
+        display_error = 0;
+    }
+
+    /* A redraw header and its extension must stay in stream order. */
+    {
+        WORD extended[16] = {WM_REDRAW,0,16,id,9,20,8,7,123,1,2,3,4,5,6,7};
+        WORD following[8] = {WM_TOPPED,0,0,id};
+
+        display_error = EAGAIN;
+        CHECK(appl_write(aes_global.ap_id,sizeof(extended),extended));
+        CHECK(appl_write(aes_global.ap_id,sizeof(following),following));
+        CHECK(evnt_mesag(received) && !__builtin_memcmp(received,extended,sizeof(received)) &&
+              !display_nesting && !aes_message_redraw_pending(&aes_global));
+        CHECK(appl_read(aes_global.ap_id,received[2],received) &&
+              !__builtin_memcmp(received,extended+8,sizeof(received)));
+        CHECK(evnt_mesag(received) && !__builtin_memcmp(received,following,sizeof(received)) && !pipe_count);
+        display_error = 0;
+
+        /* The payload is opaque even when it looks like a lifecycle packet. */
+        extended[8] = AC_CLOSE;
+        CHECK(appl_write(aes_global.ap_id,sizeof(extended),extended));
+        CHECK(evnt_mesag(received) && display_nesting == 1);
+        CHECK(appl_read(aes_global.ap_id,received[2],received) &&
+              !__builtin_memcmp(received,extended+8,sizeof(received)) && display_nesting == 1);
+        CHECK(aes_end_legacy_redraw(&aes_global));
+
+        CHECK(appl_write(aes_global.ap_id,16,extended));
+        CHECK(evnt_mesag(received) && display_nesting == 1);
+        redraw_payload_on_wait = extended+8;
+        redraw_display_on_wait = 1;
+        CHECK(appl_read(aes_global.ap_id,received[2],received) &&
+              !__builtin_memcmp(received,extended+8,sizeof(received)) &&
+              !redraw_display_on_wait && display_nesting == 1);
+        CHECK(aes_end_legacy_redraw(&aes_global));
+    }
+
+    /* A caller already holding mouse control must receive WM_REDRAW
+     * without waiting for or acquiring the foreign display grant. */
+    CHECK(wind_update(BEG_MCTRL));
+    display_error = EAGAIN;
+    CHECK(appl_write(aes_global.ap_id,16,message));
+    CHECK(evnt_mesag(received) && received[0] == WM_REDRAW && received[3] == id &&
+          mouse_nesting == 1 && !display_nesting && !aes_message_redraw_pending(&aes_global));
+    CHECK(appl_write(aes_global.ap_id,16,message));
+    CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == (MU_MESAG|MU_TIMER) &&
+          received[0] == WM_REDRAW && !display_nesting && !aes_message_redraw_pending(&aes_global));
+    CHECK(wind_update(END_MCTRL));
+
+    /* Mouse control can also be acquired between deferral and retry. */
+    CHECK(appl_write(aes_global.ap_id,16,message));
+    CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER && aes_message_redraw_pending(&aes_global));
+    CHECK(wind_update(BEG_MCTRL));
+    CHECK(evnt_multi(MU_MESAG,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                     NULL,NULL,NULL,NULL,NULL,NULL) == MU_MESAG && received[0] == WM_REDRAW &&
+          !display_nesting && !aes_message_redraw_pending(&aes_global));
+    CHECK(wind_update(END_MCTRL));
+    CHECK(display_block_requests == blocks);
+    display_error = 0;
+
+    /* Both clip endpoints can exceed signed WORD range even for a valid
+     * window and message. The hosted surface stub avoids a huge allocation. */
+    CHECK(wind_set(other,WF_CURRXYWH,600,600,32700,32700));
+    {
+        WORD large[8] = {WM_REDRAW,0,0,other,600,600,32700,32700};
+        CHECK(appl_write(aes_global.ap_id,16,large) && evnt_mesag(received));
+        CHECK(display_nesting == 1 && redraw_clip[0] == 601 && redraw_clip[1] == 601 &&
+              redraw_clip[2] == 32767 && redraw_clip[3] == 32767);
+        CHECK(aes_end_legacy_redraw(&aes_global));
+        display_error = EAGAIN;
+        CHECK(appl_write(aes_global.ap_id,16,large));
+        CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                         NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER && aes_message_redraw_pending(&aes_global));
+        display_error = 0;
+        CHECK(evnt_mesag(received) && received[0] == WM_REDRAW && received[3] == other);
+        CHECK(display_nesting == 1 && redraw_clip[2] == 32767 && redraw_clip[3] == 32767);
+        CHECK(aes_end_legacy_redraw(&aes_global));
+    }
+    app->prg_message_redraw = FALSE;
+
+    blocks = display_block_requests;
+    message[3] = 32767;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_block_requests == blocks);
+    message[3] = id;
+    message[0] = WM_TOPPED;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_block_requests == blocks);
+    message[0] = WM_REDRAW;
+    message[4] = 100;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(!display_nesting && !app->windows.legacy_redraw && !app->windows.redraw_scopes);
+    message[4] = 9;
+    redraw_begin_failure = TRUE;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(!display_nesting && !app->windows.legacy_redraw && !app->windows.redraw_scopes);
+    redraw_begin_failure = FALSE;
+
+    CHECK(wind_close(id));
+    blocks = display_block_requests;
+    aes_begin_message_redraw(message,&aes_global);
+    CHECK(display_block_requests == blocks && !display_nesting);
+    aes_global.ap_4resv = 0;
+    CHECK(wind_delete(id) && wind_delete(other));
+    return 0;
+}
+
 static int window_message_checks(void)
 {
     short id, message[8], x, y, buttons, mods, key, clicks;
@@ -1873,6 +2075,7 @@ int main(void)
     failure = 0;
     CHECK(child_message_checks() == 0 && event_checks() == 0 && input_api_checks() == 0);
     CHECK(gem_window_checks(&other) == 0 && window_failures() == 0 && frame_failures() == 0 && frame_event_checks() == 0 && control_api_checks() == 0 && control_timer_checks() == 0 && move_api_checks() == 0 && arrow_api_checks() == 0 && slider_api_checks() == 0 && size_api_checks() == 0 && display_api_checks() == 0 && window_message_checks() == 0 && metadata_checks() == 0);
+    CHECK(classic_message_redraw_checks() == 0);
     CHECK(window_desktop_api_checks(&other) == 0);
     CHECK(mt_appl_getinfo(-1, NULL, NULL, NULL, NULL, &other) == 0);
     held = wind_create(0, 0, 0, 10, 10); CHECK(held > 0);

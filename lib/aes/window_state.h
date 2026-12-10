@@ -25,6 +25,7 @@ struct gem_window {
     struct visible_region *regions;
     struct window_backing backing;
     GRECT current, previous, full;
+    ULONG pending_redraw;             /* Native window ID plus one, or zero. */
 };
 typedef struct {
     struct gem_window entries[GEM_WINDOW_LIMIT];

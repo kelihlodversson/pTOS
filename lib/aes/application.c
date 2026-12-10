@@ -10,6 +10,7 @@
 #include "desktop.h"
 #include "lifecycle.h"
 #include "string.h"
+#include "intmath.h"
 #include "process_identity.h"
 #include "../entry_role.h"
 
@@ -134,6 +135,7 @@ short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
         context = (AES_APP_CONTEXT *)(uintptr_t)address;
         memset(context,0,sizeof(*context));
         context->search_after = -1;
+        context->prg_message_redraw = prg != NULL;
         if (prg) aes_shell_init_prg(context,prg);
         else aes_shell_init(context);
         handle = open_application(&context->lifecycle.accessory,prg);
@@ -346,21 +348,75 @@ short mt_appl_write(short id, short length, void *buffer, AESGLOBAL *global)
 }
 
 
-short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global)
+LONG aes_read_event_message(WORD message[8], AESGLOBAL *global, BOOL polling)
 {
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    WORD packet[8];
+    LONG result;
+    if (!app->prg_message_redraw)
+        return aes_lifecycle_read(message,16,global,polling,FALSE);
+    result = aes_lifecycle_read(packet,sizeof(packet),global,polling,FALSE);
+    if (result == sizeof(packet)) {
+        app->redraw_payload_native = -1;
+        if (!aes_begin_message_redraw(packet,global)) return 0;
+        memcpy(message,packet,sizeof(packet));
+        app->redraw_payload_bytes = 0;
+        if (packet[0] == WM_REDRAW && packet[2] > 0) {
+            app->redraw_payload_bytes = packet[2];
+            memcpy(app->redraw_payload_header,packet,sizeof(packet));
+        }
+    }
+    if (result == EAGAIN && !aes_lifecycle_wait_display(global) &&
+        aes_retry_message_redraw(message,global,TRUE)) {
+        app->redraw_payload_bytes = 0;
+        return 16;
+    }
+    return result;
+}
+
+static short read_application(short id, short length, void *buffer, AESGLOBAL *global, BOOL event)
+{
+    AES_APP_CONTEXT *app;
+    BOOL payload, restore_redraw = FALSE;
+    LONG result;
+
     if (!registered(global) || (id != APR_NOWAIT && id != global->ap_id) ||
         length < 0 || (length && !buffer)) return 0;
     if (!length) return 1;
+    app = aes_app_context(global);
+    payload = !event && app->redraw_payload_bytes > 0;
+    if (payload && length <= app->redraw_payload_bytes) {
+        /* Payload is opaque even when its size equals a GEM header. Try it
+         * before running event services or releasing the selected surface. */
+        result = aes_lifecycle_read(buffer,length,global,TRUE,TRUE);
+        if (result == length) {
+            app->redraw_payload_bytes = max(0,app->redraw_payload_bytes-length);
+            return 1;
+        }
+        if (result != EAGAIN || id == APR_NOWAIT) return 0;
+        restore_redraw = app->redraw_payload_native >= 0 && app->windows.legacy_redraw &&
+                         app->windows.redraw_owner_tid == aes_redraw_tid();
+    }
+    if (id != APR_NOWAIT && !aes_end_legacy_redraw(global)) return 0;
     for (;;) {
-        LONG result;
         if (aes_lifecycle_messages(global) < 0) return 0;
         if (aes_child_messages(aes_app_context(global)->session) < 0) return 0;
         if ((id == APR_NOWAIT ? aes_menu_flush(global) : aes_menu_dispatch(global)) < 0) return 0;
         if (!aes_lifecycle_wait_display(global) && (id == APR_NOWAIT ? aes_window_messages_poll(aes_app_context(global)->session,global) :
              aes_window_messages(aes_app_context(global)->session,global)) < 0) return 0;
-        result = aes_lifecycle_read(buffer,length,global,id == APR_NOWAIT);
-        if (result == length) return 1;
+        result = event ? aes_read_event_message(buffer,global,FALSE) :
+                         aes_lifecycle_read(buffer,length,global,id == APR_NOWAIT,payload);
+        if (result == length) {
+            if (payload) {
+                app->redraw_payload_bytes = max(0,app->redraw_payload_bytes-length);
+                if (restore_redraw) aes_resume_message_redraw(global);
+            }
+            return 1;
+        }
         if (!result) continue;
+        if (result == EAGAIN && !event && !payload && length == 16 &&
+            !aes_lifecycle_wait_display(global) && aes_retry_message_redraw(buffer,global,FALSE))
+            return 1;
         if (result != EAGAIN || id == APR_NOWAIT) return 0;
         {
             ULONG mask = (aes_lifecycle_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_STREAM | CUIS_READY_CHILD) |
@@ -372,13 +428,22 @@ short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global)
             CUIS_POLL_REQUEST request = {0};
             CUIS_POLL_RESULT record;
             const AES_APP_CONTEXT *context = aes_app_context(global);
+            if (event && aes_message_redraw_pending(global) && !aes_lifecycle_wait_display(global)) {
+                mask |= CUIS_READY_DISPLAY;
+                request.flags |= CUIS_POLL_REDRAW_DISPLAY;
+            }
             request.events = mask; request.minimum = length;
             if (aes_poll_wait(context->wait_fd,context->session,&request,&record) <= 0) return 0;
         }
     }
 }
 
+short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global)
+{
+    return read_application(id,length,buffer,global,FALSE);
+}
+
 short mt_evnt_mesag(short message[8], AESGLOBAL *global)
 {
-    return global ? mt_appl_read(global->ap_id, 16, message, global) : 0;
+    return global ? read_application(global->ap_id,16,message,global,TRUE) : 0;
 }

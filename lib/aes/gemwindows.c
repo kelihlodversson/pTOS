@@ -64,6 +64,19 @@ static BOOL release_update(AES_APP_CONTEXT *app, LONG session)
     return cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) == E_OK;
 }
 
+static LONG acquire_update(AES_APP_CONTEXT *app, LONG session, ULONG mode)
+{
+    LONG result = cuis_call6(CUIS_DISPLAY_LOCK,session,1,mode,0,0,0);
+    if (result != E_OK) return result;
+    aes_claim_redraws(app);
+    if (app->windows.update_depth == GEM_UPDATE_LIMIT) {
+        (void)cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0);
+        return ENSMEM;
+    }
+    app->windows.update_depth++;
+    return E_OK;
+}
+
 BOOL aes_end_legacy_redraw(AESGLOBAL *global)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
@@ -74,26 +87,31 @@ BOOL aes_end_legacy_redraw(AESGLOBAL *global)
     return release_update(app,aes_application_session(global));
 }
 
+static BOOL owns_redraw_scope(const AES_WINDOW_STATE *windows)
+{
+    return windows->redraw_owner_tid == aes_redraw_tid() &&
+        (windows->update_depth || windows->frame_overlays || windows->redraw_scopes);
+}
+
 static BOOL begin_legacy_redraw(AESGLOBAL *global)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
-    AES_WINDOW_STATE *windows = &app->windows;
-    /* Classic apps may bracket incremental drawing with a hidden mouse
-     * and a visible-region query, without an explicit wind_update().
-     * Wait for the grant before returning a region for them to draw. */
+    /* A classic hidden-mouse region query can start drawing without an
+     * explicit wind_update(). */
     if (global->ap_4resv != CLASSIC_CONTEXT_TAG ||
-        !app->graphics.surface_handle || !app->graphics.mouse_depth) return TRUE;
-    if (windows->redraw_owner_tid == aes_redraw_tid() &&
-        (windows->update_depth || windows->frame_overlays || windows->redraw_scopes)) return TRUE;
+        !app->graphics.surface_handle || !app->graphics.mouse_depth ||
+        owns_redraw_scope(&app->windows)) return TRUE;
     if (!mt_wind_update(BEG_UPDATE,global)) return FALSE;
-    windows->legacy_redraw = TRUE;
+    app->windows.legacy_redraw = TRUE;
     return TRUE;
 }
 
 static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
                          const GRECT *rect)
 {
-    WORD clip[4] = { rect->g_x, rect->g_y, rect->g_x+rect->g_w-1, rect->g_y+rect->g_h-1 };
+    LONG right = min((LONG)rect->g_x + rect->g_w,(LONG)32768);
+    LONG bottom = min((LONG)rect->g_y + rect->g_h,(LONG)32768);
+    WORD clip[4] = { rect->g_x, rect->g_y, right-1, bottom-1 };
     LONG token = vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
     if (token > 0) app->windows.redraw_scopes++;
     return token;
@@ -220,6 +238,139 @@ static struct gem_window *lookup(short id, AESGLOBAL *global)
     return NULL;
 }
 
+static BOOL window_work(const struct gem_window *window, GRECT *work, AESGLOBAL *global)
+{
+    return mt_wind_calc(WC_WORK,window->kind,window->current.g_x,window->current.g_y,
+                        window->current.g_w,window->current.g_h,
+                        &work->g_x,&work->g_y,&work->g_w,&work->g_h,global);
+}
+
+static BOOL clip_to_work(const CUIS_RECT *region, const GRECT *work, GRECT *out)
+{
+    LONG left = max(region->x,work->g_x), top = max(region->y,work->g_y);
+    LONG right = min(region->x + region->width,(LONG)work->g_x + work->g_w);
+    LONG bottom = min(region->y + region->height,(LONG)work->g_y + work->g_h);
+    right = min(right,(LONG)32768); bottom = min(bottom,(LONG)32768);
+    if (right <= left || bottom <= top) return FALSE;
+    *out = (GRECT){left,top,right-left,bottom-top};
+    return TRUE;
+}
+
+static void select_message_redraw(const struct gem_window *window, const CUIS_RECT *damage,
+                                  AESGLOBAL *global)
+{
+    GRECT work, clip;
+
+    if (window && window->open && window->backing.surface &&
+        window_work(window,&work,global) && clip_to_work(damage,&work,&clip) &&
+        select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
+                      window->current.g_y+window->backing.y,&clip))
+        return;
+    (void)aes_end_legacy_redraw(global);
+}
+
+static BOOL begin_message_redraw(const WORD message[8], AESGLOBAL *global, LONG expected_native)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    struct gem_window *window;
+    CUIS_RECT damage;
+    LONG session, native, result;
+
+    if (message[0] != WM_REDRAW || message[6] <= 0 || message[7] <= 0 ||
+        !app->graphics.surface_handle || owns_redraw_scope(&app->windows))
+        return TRUE;
+    window = lookup(message[3],global);
+    if (!window || !window->open) return TRUE;
+    native = window->native;
+    if (expected_native >= 0 && native != expected_native) return TRUE;
+    session = aes_application_session(global);
+    result = acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW);
+    /* Leave extended messages intact so appl_read() can consume their payload. */
+    if (result == EAGAIN && message[2] <= 0) {
+        /* Drain this packet now. A grant holder may need several packets
+         * removed before its write can finish and it can release the display. */
+        __atomic_store_n(&window->pending_redraw,(ULONG)native+1,__ATOMIC_RELAXED);
+        return FALSE;
+    }
+    /* A mouse owner must receive the message without an implicit grant
+     * when waiting would invert the display/mouse lock order. */
+    if (result != E_OK) return TRUE;
+    app->windows.legacy_redraw = TRUE;
+    window = lookup(message[3],global);
+    damage = (CUIS_RECT){message[4],message[5],message[6],message[7]};
+    select_message_redraw(window && window->native == native ? window : NULL,&damage,global);
+    if (message[2] > 0 && app->windows.legacy_redraw)
+        app->redraw_payload_native = native;
+    return TRUE;
+}
+
+BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
+{
+    return begin_message_redraw(message,global,-1);
+}
+
+void aes_resume_message_redraw(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+
+    (void)begin_message_redraw(app->redraw_payload_header,global,app->redraw_payload_native);
+}
+
+static struct gem_window *pending_redraw(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    int i;
+    if (!app->prg_message_redraw) return NULL;
+    for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
+        struct gem_window *window = &app->windows.entries[i];
+        ULONG pending = __atomic_load_n(&window->pending_redraw,__ATOMIC_RELAXED);
+        if (pending && window->id && window->open && (ULONG)window->native+1 == pending) return window;
+    }
+    return NULL;
+}
+
+BOOL aes_message_redraw_pending(AESGLOBAL *global)
+{
+    return pending_redraw(global) != NULL;
+}
+
+BOOL aes_retry_message_redraw(WORD message[8], AESGLOBAL *global, BOOL bind)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    LONG session = aes_application_session(global);
+    BOOL scoped = owns_redraw_scope(&app->windows), acquired = FALSE;
+    LONG result;
+    struct gem_window *window;
+    GRECT work;
+    CUIS_RECT damage;
+    WORD redraw[8] = {WM_REDRAW};
+    if (!pending_redraw(global)) return FALSE;
+    if (bind && !scoped) {
+        result = acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW);
+        if (result != E_OK && result != EACCDN) return FALSE;
+        /* The caller may have obtained mouse control since deferring the
+         * redraw. Deliver it unbound rather than wait behind its dependent. */
+        acquired = result == E_OK;
+        if (acquired) app->windows.legacy_redraw = TRUE;
+    }
+    while ((window = pending_redraw(global)) != NULL) {
+        __atomic_store_n(&window->pending_redraw,0,__ATOMIC_RELAXED);
+        /* Coalesce blocked messages into one redraw of the current work area. */
+        if (!window_work(window,&work,global) || work.g_w <= 0 || work.g_h <= 0) continue;
+        redraw[3] = window->id;
+        redraw[4] = work.g_x; redraw[5] = work.g_y;
+        redraw[6] = work.g_w; redraw[7] = work.g_h;
+        memcpy(message,redraw,sizeof(redraw));
+        if (acquired) {
+            damage = (CUIS_RECT){work.g_x,work.g_y,work.g_w,work.g_h};
+            select_message_redraw(window,&damage,global);
+        }
+        return TRUE;
+    }
+    if (acquired) (void)aes_end_legacy_redraw(global);
+    return FALSE;
+}
+
 static void output(const GRECT *r, short *x, short *y, short *w, short *h)
 {
     if (x) *x = r->g_x;
@@ -334,6 +485,7 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
     window->hslide = window->vslide = 0; window->hslsiz = window->vslsiz = -1;
     window->control_action = -1;
     window->control_message = 0;
+    __atomic_store_n(&window->pending_redraw,0,__ATOMIC_RELAXED);
     window->open = FALSE;
     window->control = 0; window->control_selected = FALSE;
     discard_regions(&window->regions);
@@ -450,6 +602,7 @@ static short local_wind_close(short id, AESGLOBAL *global)
     window->current.g_w = window->current.g_h = 0;
     window->open = FALSE;
     window->control = 0; window->control_selected = FALSE;
+    __atomic_store_n(&window->pending_redraw,0,__ATOMIC_RELAXED);
     discard_regions(&window->regions);
     vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,window->backing.surface);
     if (window->backing.surface && bind_backing(window,&detached)) discard_backing(&window->backing);
@@ -472,7 +625,7 @@ static short local_wind_delete(short id, AESGLOBAL *global)
 static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AESGLOBAL *global)
 {
     CUIS_RECT state;
-    LONG result, left, top, right, bottom, edge;
+    LONG result;
     ULONG index;
     GRECT work;
     struct visible_region *snapshot = NULL, **tail = &snapshot, *item;
@@ -491,9 +644,7 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
         discard_regions(&window->regions);
         window->regions = snapshot;
     }
-    if (!mt_wind_calc(WC_WORK, window->kind, window->current.g_x, window->current.g_y,
-                  window->current.g_w, window->current.g_h,
-                  &work.g_x, &work.g_y, &work.g_w, &work.g_h, global)) return 0;
+    if (!window_work(window,&work,global)) return 0;
     for (;;) {
         item = window->regions;
         if (!item) {
@@ -503,17 +654,7 @@ static short visible_work(struct gem_window *window, BOOL first, GRECT *out, AES
         state = item->bounds;
         window->regions = item->next;
         (void)aes_resource_discard(item);
-        left = state.x > work.g_x ? state.x : work.g_x;
-        top = state.y > work.g_y ? state.y : work.g_y;
-        right = state.x + state.width; edge = (LONG)work.g_x + work.g_w;
-        if (right > edge) right = edge;
-        bottom = state.y + state.height; edge = (LONG)work.g_y + work.g_h;
-        if (bottom > edge) bottom = edge;
-        if (work.g_w > 0 && work.g_h > 0 && right > left && bottom > top) {
-            out->g_x = (short)left; out->g_y = (short)top;
-            out->g_w = (short)(right - left); out->g_h = (short)(bottom - top);
-            return 1;
-        }
+        if (clip_to_work(&state,&work,out)) return 1;
     }
 }
 
@@ -790,9 +931,7 @@ static LONG window_messages(LONG session, AESGLOBAL *global, BOOL polling)
         message[3] = window->id;
         if (kind == CUIS_NOTICE_REDRAW) {
             message[0] = WM_REDRAW;
-            if (!mt_wind_calc(WC_WORK, window->kind, window->current.g_x, window->current.g_y,
-                          window->current.g_w, window->current.g_h,
-                          &work.g_x, &work.g_y, &work.g_w, &work.g_h, global)) return EIMBA;
+            if (!window_work(window,&work,global)) return EIMBA;
             message[4] = work.g_x; message[5] = work.g_y;
             message[6] = work.g_w > 0 ? work.g_w : 0;
             message[7] = work.g_h > 0 ? work.g_h : 0;
@@ -1069,16 +1208,9 @@ short mt_wind_update(short code, AESGLOBAL *global)
         return cuis_call6(function, session, 0, 0, 0, 0, 0) == E_OK ? 1 : 0;
     }
     if (code != BEG_UPDATE && code != (BEG_UPDATE | NO_BLOCK)) return 0;
-    if (cuis_call6(function, session, 1, !(code & NO_BLOCK), 0, 0, 0) != E_OK) return 0;
-    if (function == CUIS_DISPLAY_LOCK) {
-        aes_claim_redraws(app);
-        if (app->windows.update_depth == GEM_UPDATE_LIMIT) {
-            (void)cuis_call6(function,session,0,0,0,0,0);
-            return 0;
-        }
-        app->windows.update_depth++;
-    }
-    return 1;
+    if (function == CUIS_DISPLAY_LOCK)
+        return acquire_update(app,session,!(code & NO_BLOCK)) == E_OK;
+    return cuis_call6(function, session, 1, !(code & NO_BLOCK), 0, 0, 0) == E_OK;
 }
 
 short mt_wind_draw_begin(short id, AES_WINDOW_SCOPE *scope, AESGLOBAL *global)
@@ -1092,9 +1224,7 @@ short mt_wind_draw_begin(short id, AES_WINDOW_SCOPE *scope, AESGLOBAL *global)
     app = aes_app_context(global);
     window = lookup(id,global);
     if (window && window->open && window->backing.surface &&
-        mt_wind_calc(WC_WORK,window->kind,window->current.g_x,window->current.g_y,
-                     window->current.g_w,window->current.g_h,
-                     &work.g_x,&work.g_y,&work.g_w,&work.g_h,global) &&
+        window_work(window,&work,global) &&
         work.g_w > 0 && work.g_h > 0) {
         token = begin_redraw(app,window->backing.surface,window->current.g_x+window->backing.x,
                              window->current.g_y+window->backing.y,&work);
