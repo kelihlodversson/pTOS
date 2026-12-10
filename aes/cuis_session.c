@@ -557,7 +557,7 @@ static void sample_layer(CUIS_WINDOW *window, const CDIS_LAYER *layer,
 static void damage_overlay(CUIS_WINDOW *window)
 {
     SCREEN_MODE_DESC mode;
-    CDIS_LAYER layer = {window->image, window->x, window->y, window->width, window->height};
+    CDIS_LAYER layer = {window->image, window->x, window->y, window->width, window->height, FALSE};
     screen_get_current_mode_desc(&mode);
     damage_layer(&layer,&mode,surface_owner ? surface_owner->surface_height : 0);
 }
@@ -569,7 +569,7 @@ static void damage_window_move(const CUIS_WINDOW *window, LONG old_x, LONG old_y
     SCREEN_MODE_DESC mode;
     LONG menu = surface_owner ? surface_owner->surface_height : 0;
     CDIS_LAYER layer = {window->image, window->x, window->y,
-                        window->width + window->outset_right, window->height + window->outset_bottom};
+                        window->width + window->outset_right, window->height + window->outset_bottom, FALSE};
     CUIS_WINDOW *other;
 
     screen_get_current_mode_desc(&mode);
@@ -597,7 +597,7 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
 {
     static ULONG presented_revision;
     ULONG revision = cdis_image_revision(image);
-    CDIS_LAYER layer = {image,0,0,mode->width,height};
+    CDIS_LAYER layer = {image,0,0,mode->width,height, FALSE};
     CDIS_RECT bounds = {0,0,mode->width,height};
     BOOL pointer_paused;
 
@@ -647,7 +647,7 @@ static void set_move_preview(CUIS_WINDOW *window, LONG x, LONG y, BOOL enabled)
     SCREEN_MODE_DESC mode;
     LONG menu = surface_owner ? surface_owner->surface_height : 0;
     CDIS_LAYER layer = {window->image, window->x, window->y,
-                        window->width + window->outset_right, window->height + window->outset_bottom};
+                        window->width + window->outset_right, window->height + window->outset_bottom, FALSE};
 
     if (!enabled && move_preview != window) return;
     if (enabled && move_preview == window && x == move_preview_x && y == move_preview_y) return;
@@ -676,7 +676,7 @@ static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *
     if (scene_changed) pending_damage = (CDIS_RECT){0, menu, mode->width, mode->height};
     for (window = overlay_front; window; window = window->znext) {
         layer = &frame.layers[count++];
-        *layer = (CDIS_LAYER){window->image, window->x, window->y, window->width, window->height};
+        *layer = (CDIS_LAYER){window->image, window->x, window->y, window->width, window->height, FALSE};
         sample_layer(window, layer, mode, menu);
     }
     for (window = window_front; window; window = window->znext) {
@@ -685,18 +685,19 @@ static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *
         layer = &frame.layers[count++];
         *layer = (CDIS_LAYER){window->image, window->x + window->image_x, window->y + window->image_y,
                     window->width + window->outset_right - window->image_x,
-                    window->height + window->outset_bottom - window->image_y};
+                    window->height + window->outset_bottom - window->image_y, FALSE};
 #if CONF_WITH_AES_OPAQUE_MOVES
         if (window == move_preview) {
             layer->x = move_preview_x + window->image_x;
             layer->y = move_preview_y + window->image_y;
+            layer->move_preview = TRUE;
         }
 #endif
         sample_layer(window, layer, mode, menu);
     }
     if (root && root->image) {
         layer = &frame.layers[count++];
-        *layer = (CDIS_LAYER){root->image, 0, 0, mode->width, mode->height};
+        *layer = (CDIS_LAYER){root->image, 0, 0, mode->width, mode->height, FALSE};
         sample_layer(root, layer, mode, menu);
     }
     if (pending_damage.top < menu) pending_damage.top = menu;

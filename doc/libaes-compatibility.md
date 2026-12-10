@@ -69,7 +69,8 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `inside`, `rc_constrain`, `rc_equal`, `rc_intersect`, `rc_union` | helper | Existing caller-local rectangle helpers, declared in rectfunc.h. | `tests/cuis/program.c`
 
 With `CONF_WITH_AES_OPAQUE_MOVES`, dragging a title bar previews the move using
-the retained CDIS window image when it covers the complete window frame. The
+the retained CDIS window image at 70% opacity when it covers the complete window
+frame. The
 option defaults to enabled on ARM and x32 builds with CDIS surfaces and to
 disabled on m68k. When a preview is unavailable, title-bar drags use the XOR
 outline. On release the application receives the standard `WM_MOVED` message

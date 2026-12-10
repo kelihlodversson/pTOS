@@ -62,10 +62,14 @@ ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, BOOL *op
 void cdis_image_span(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, UBYTE *dst, UBYTE format)
 {
     ULONG i;
-    (void)format;
     for (i = 0; i < n; i++) {
         ULONG color = image->color + x + i + y * 16;
-        memcpy(dst + i * 4, &color, 4);
+        if (format == SCREEN_PIXEL_RGB565) {
+            UWORD packed = ((color >> 8) & 0xf800) | ((color >> 5) & 0x07e0) | ((color >> 3) & 0x1f);
+            memcpy(dst + i * 2, &packed, sizeof(packed));
+        } else {
+            memcpy(dst + i * 4, &color, sizeof(color));
+        }
     }
     span_count++;
 }
@@ -82,8 +86,8 @@ static int composition_checks(void)
     {
         const CDIS_RECT bounds = {0, 0, 5, 1};
         const CDIS_LAYER overlays[] = {
-            { &test_images[0], 1, 0, 2, 1 },
-            { &test_images[1], 2, 0, 2, 1 }
+            { &test_images[0], 1, 0, 2, 1, FALSE },
+            { &test_images[1], 2, 0, 2, 1, FALSE }
         };
 
         screen_get_current_mode_desc(&mode);
@@ -94,6 +98,20 @@ static int composition_checks(void)
               test_scanout[2] == 0xa1123456 && test_scanout[3] == 0xa1edcba9 &&
               test_scanout[4] == 0xa1123456);
         test_images[0].invert = test_images[1].invert = FALSE;
+    }
+    {
+        const CDIS_RECT bounds = {0, 0, 2, 1};
+        const CDIS_LAYER layers[] = {
+            { &test_images[0], 0, 0, 1, 1, TRUE },
+            { &test_images[1], 0, 0, 2, 1, FALSE }
+        };
+        UWORD pixels[2];
+
+        mode.pixel_format = SCREEN_PIXEL_RGB565;
+        test_images[0].color = 0xff0000;
+        test_images[1].color = 0x00fffe;
+        cdis_compose_rows(&mode, (UBYTE *)pixels, layers, 2, &bounds);
+        CHECK(pixels[0] == ((22 << 11) | (19 << 5) | 9) && pixels[1] == 0x07ff);
     }
     /* A left-clipped form must save only real scanout pixels. Moving while
      * paused and repainting beneath it must preserve the newer pixels. */
@@ -143,6 +161,18 @@ static int composition_checks(void)
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[0] == 201 && test_scanout[11] == 218 && test_scanout[12] == 300);
     CHECK(test_scanout[17] == 123 && test_scanout[18] == 0xabababab);
+#if CONF_WITH_AES_OPAQUE_MOVES
+    CHECK(cuis_display_lock(session, 1, 0) == E_OK);
+    set_move_preview(window_front, 1, 1, TRUE);
+    input_ticks += 4; cuis_compose_tick();
+    /* The preview's blue channel is 44 (300 & 255), over the rear's 218. */
+    CHECK(test_scanout[11] == 352 && test_scanout[16] == 122);
+    CHECK(window_front->x == 2 && window_front->y == 1);
+    set_move_preview(window_front, 0, 0, FALSE);
+    CHECK(cuis_display_lock(session, 0, 0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[11] == 218 && test_scanout[12] == 300);
+#endif
     spans = span_count;
     input_ticks += 4; cuis_compose_tick();
     CHECK(spans == span_count);

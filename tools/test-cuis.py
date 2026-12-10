@@ -161,6 +161,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
         hosted.syms["CONF_WITH_CDIS_SURFACES"].set_value(2 if surfaces else 0)
         assert hosted.syms["CONF_WITH_CUIS"].str_value == "y"
         assert hosted.syms["CONF_WITH_CDIS_SURFACES"].str_value == ("y" if surfaces else "n")
+        assert hosted.syms["CONF_WITH_AES_OPAQUE_MOVES"].str_value == ("y" if surfaces else "n")
         hosted.write_config(str(session_config))
         subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
                         "--config", str(session_config), "--header", str(hosted_cuis / "autoconf.h"),

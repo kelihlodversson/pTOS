@@ -7,6 +7,7 @@
 typedef struct {
     CDIS_IMAGE *image;
     LONG x, y, width, height;
+    BOOL move_preview; /* At most one layer uses 70% opacity. */
 } CDIS_LAYER;
 
 /* All rectangles are half open. The final layer covers the desktop. An
