@@ -269,7 +269,7 @@ static void select_message_redraw(const struct gem_window *window, const CUIS_RE
     (void)aes_end_legacy_redraw(global);
 }
 
-BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
+static BOOL begin_message_redraw(const WORD message[8], AESGLOBAL *global, LONG expected_native)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     struct gem_window *window;
@@ -282,6 +282,7 @@ BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
     window = lookup(message[3],global);
     if (!window || !window->open) return TRUE;
     native = window->native;
+    if (expected_native >= 0 && native != expected_native) return TRUE;
     session = aes_application_session(global);
     result = acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW);
     /* Leave extended messages intact so appl_read() can consume their payload. */
@@ -298,7 +299,21 @@ BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
     window = lookup(message[3],global);
     damage = (CUIS_RECT){message[4],message[5],message[6],message[7]};
     select_message_redraw(window && window->native == native ? window : NULL,&damage,global);
+    if (message[2] > 0 && app->windows.legacy_redraw)
+        app->redraw_payload_native = native;
     return TRUE;
+}
+
+BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
+{
+    return begin_message_redraw(message,global,-1);
+}
+
+void aes_resume_message_redraw(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+
+    (void)begin_message_redraw(app->redraw_payload_header,global,app->redraw_payload_native);
 }
 
 static struct gem_window *pending_redraw(AESGLOBAL *global)

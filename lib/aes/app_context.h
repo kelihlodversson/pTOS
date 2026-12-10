@@ -22,8 +22,9 @@ typedef struct {
 } AES_LIFECYCLE_STATE;
 typedef struct aes_app_context {
     LONG session, search_after;
-    LONG wait_fd;
+    LONG wait_fd, redraw_payload_native;
     BOOL prg_message_redraw;
+    WORD redraw_payload_bytes, redraw_payload_header[8];
     AES_LIFECYCLE_STATE lifecycle;
     AES_GRAPHICS_STATE graphics;
     AES_WINDOW_STATE windows;

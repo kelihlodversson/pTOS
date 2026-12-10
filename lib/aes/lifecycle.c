@@ -118,7 +118,7 @@ static BOOL request_message(const AES_LIFECYCLE_STATE *state, const CUIS_STREAM_
 
 /* Standard GEM messages use the origin of the successful dequeue. Arbitrary
  * byte transfers keep the appl_read stream contract. */
-LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL polling)
+LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL polling, BOOL payload)
 {
     AES_APP_CONTEXT *context = aes_app_context(global);
     AES_LIFECYCLE_STATE *state = &context->lifecycle;
@@ -133,7 +133,7 @@ LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL pollin
     request.output = (uintptr_t)&head;
     request.length = bytes;
     request.session = (ULONG)session + 1;
-    if (bytes == 16) {
+    if (bytes == 16 && !payload) {
         /* Preflight the caller's full buffer before applying close policy.
          * A close awaiting display ownership leaves the exact head queued. */
         request.flags = CUIS_STREAM_SNAPSHOT;
@@ -161,7 +161,7 @@ LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL pollin
     obsolete = state->stale_window_bytes != 0;
     state->stale_window_bytes = (ULONG)result >= state->stale_window_bytes ?
         0 : state->stale_window_bytes - (ULONG)result;
-    if (bytes == 16) {
+    if (bytes == 16 && !payload) {
         memcpy(message,buffer,sizeof(message));
         if (message[0] == CH_EXIT)
             return (head.flags & CUIS_STREAM_OWN_RECEIPT) ? result : 0;

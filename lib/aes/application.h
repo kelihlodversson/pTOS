@@ -19,6 +19,7 @@ LONG aes_window_messages_poll(LONG session, AESGLOBAL *global);
 BOOL aes_resources_reset(AESGLOBAL *global);
 void aes_windows_reset(AESGLOBAL *global);
 BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global);
+void aes_resume_message_redraw(AESGLOBAL *global);
 BOOL aes_message_redraw_pending(AESGLOBAL *global);
 BOOL aes_retry_message_redraw(WORD message[8], AESGLOBAL *global);
 LONG aes_read_event_message(WORD message[8], AESGLOBAL *global, BOOL polling);

@@ -71,6 +71,8 @@ static UQUAD pipe_head = 1;
 static BOOL lifecycle_test;
 static ULONG lifecycle_unread;
 static LONG wait_error, state_error, read_error;
+static const WORD *redraw_payload_on_wait;
+static ULONG redraw_display_on_wait;
 static LONG state_values[4] = { 17, 23, 2, 5 };
 static ULONG wait_calls, menu_ticks, menu_dispatch_ticks, menu_wakes;
 static BOOL menu_test;
@@ -686,6 +688,12 @@ static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds)
     if ((events & CUIS_READY_NOTICE) && notice_kind) {
         ready |= CUIS_READY_NOTICE;
         if (notice_only_wakes) { notice_only_wakes--; menu_ticks += 3; return ready; }
+    }
+    if (redraw_payload_on_wait && (events & CUIS_READY_STREAM)) {
+        redraw_display_on_wait = display_nesting;
+        __builtin_memcpy(pipe_data+pipe_count,redraw_payload_on_wait,16);
+        pipe_count += 16;
+        redraw_payload_on_wait = NULL;
     }
     if (wait_error) return wait_error;
     if ((events & CUIS_READY_STREAM) && pipe_count >= minimum) ready |= CUIS_READY_STREAM;
@@ -1674,6 +1682,23 @@ static int classic_message_redraw_checks(void)
               !__builtin_memcmp(received,extended+8,sizeof(received)));
         CHECK(evnt_mesag(received) && !__builtin_memcmp(received,following,sizeof(received)) && !pipe_count);
         display_error = 0;
+
+        /* The payload is opaque even when it looks like a lifecycle packet. */
+        extended[8] = AC_CLOSE;
+        CHECK(appl_write(aes_global.ap_id,sizeof(extended),extended));
+        CHECK(evnt_mesag(received) && display_nesting == 1);
+        CHECK(appl_read(aes_global.ap_id,received[2],received) &&
+              !__builtin_memcmp(received,extended+8,sizeof(received)) && display_nesting == 1);
+        CHECK(aes_end_legacy_redraw(&aes_global));
+
+        CHECK(appl_write(aes_global.ap_id,16,extended));
+        CHECK(evnt_mesag(received) && display_nesting == 1);
+        redraw_payload_on_wait = extended+8;
+        redraw_display_on_wait = 1;
+        CHECK(appl_read(aes_global.ap_id,received[2],received) &&
+              !__builtin_memcmp(received,extended+8,sizeof(received)) &&
+              !redraw_display_on_wait && display_nesting == 1);
+        CHECK(aes_end_legacy_redraw(&aes_global));
     }
 
     /* A caller already holding mouse control must receive WM_REDRAW
