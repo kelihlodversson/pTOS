@@ -45,8 +45,8 @@ exit:
         .size _start,.-_start
 
 #ifndef PTOS_STATIC_PROBE
-        | The BSR extension starts on a new page. Check that the restart
-        | cannot leave an extra return address on a 68030.
+        | The BSR extension starts on a new page. Check that the page can
+        | be supplied and the restart leaves exactly one return address.
         .balign 4096
 check_bsr_page_edge:
         move.l  %sp,%a0
