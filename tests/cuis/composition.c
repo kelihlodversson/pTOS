@@ -165,11 +165,20 @@ static int composition_checks(void)
     CHECK(cuis_display_lock(session, 1, 0) == E_OK);
     pointer_capture = window_front;
     pointer_control_drag = TRUE;
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, CUIS_SURFACE_DETACH, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
+    CHECK(!move_preview && pointer_capture == window_front && pointer_control_drag);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     /* The preview's blue channel is 44 (300 & 255), over the rear's 218. */
     CHECK(test_scanout[11] == 352 && test_scanout[16] == 122);
     CHECK(window_front->x == 2 && window_front->y == 1);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, CUIS_SURFACE_DETACH, 0, 0, 0) == E_OK);
+    spans = span_count;
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(span_count == spans && test_scanout[11] == 352);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, 0) == E_OK);
 
     pointer_capture = NULL;
     pointer_control_drag = FALSE;

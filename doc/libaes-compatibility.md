@@ -73,7 +73,7 @@ the retained CDIS window image at 70% opacity when it covers the complete window
 frame. The
 option defaults to enabled on ARM and x32 builds with CDIS surfaces and to
 disabled on m68k. When a preview is unavailable, title-bar drags use the XOR
-outline. On release the application receives the standard `WM_MOVED` message
+outline, including when a visible window lacks a retained image. On release the application receives the standard `WM_MOVED` message
 and can commit the new geometry with `wind_set(WF_CURRXYWH)`. CDIS holds the
 released preview at full opacity until the application responds, a new pointer
 press cancels it, or one second elapses.

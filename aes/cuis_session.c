@@ -535,6 +535,12 @@ static void damage_layer(const CDIS_LAYER *layer, const SCREEN_MODE_DESC *mode, 
     if (bottom > pending_damage.bottom) pending_damage.bottom = bottom;
 }
 
+static BOOL has_window_layer(const CUIS_WINDOW *window)
+{
+    return window->image && window->image_x < window->width + window->outset_right &&
+           window->image_y < window->height + window->outset_bottom;
+}
+
 #if CONF_WITH_AES_OPAQUE_MOVES
 /* One title-bar gesture can own the pointer capture at a time. This
  * geometry is only used by the compositor, never by hit testing. */
@@ -544,6 +550,16 @@ static ULONG move_preview_released_at;
 static BOOL move_preview_released;
 #define MOVE_PREVIEW_GRACE_TICKS 200 /* One second on the 200 Hz clock. */
 
+/* A drag can damage any part of the window scene, including the area
+ * between consecutive positions. Legacy scanout drawing cannot be replayed. */
+static BOOL has_unbacked_windows(void)
+{
+    const CUIS_WINDOW *window;
+
+    for (window = window_front; window; window = window->znext)
+        if (!has_window_layer(window)) return TRUE;
+    return FALSE;
+}
 #endif
 
 static void sample_layer(CUIS_WINDOW *window, const CDIS_LAYER *layer,
@@ -692,8 +708,7 @@ static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *
         sample_layer(window, layer, mode, menu);
     }
     for (window = window_front; window; window = window->znext) {
-        if (!window->image || window->image_x >= window->width + window->outset_right ||
-            window->image_y >= window->height + window->outset_bottom) continue;
+        if (!has_window_layer(window)) continue;
         layer = &frame.layers[count++];
         *layer = (CDIS_LAYER){window->image, window->x + window->image_x, window->y + window->image_y,
                     window->width + window->outset_right - window->image_x,
@@ -862,6 +877,11 @@ static void compose_scanout(BOOL scheduled)
     }
     if (need_backdrop) cdis_console_visible(FALSE);
     if (menu && surface_owner->menu_image) compose_menu_strip(surface_owner->menu_image,&mode,menu);
+#if CONF_WITH_AES_OPAQUE_MOVES
+    /* A client can detach its surface while another client owns the display. */
+    if (display_owner && move_preview && !move_preview_released && has_unbacked_windows())
+        goto done;
+#endif
     if (display_owner && (!overlay_front || overlay_front->client != display_owner)
 #if CONF_WITH_AES_OPAQUE_MOVES
         && (!move_preview || move_preview_released || move_preview->client != display_owner)
@@ -3322,7 +3342,8 @@ create_done:
         if (d && (!owns_display(client) || !window->visible || !window->image ||
             !cdis_console_ready() ||
             (d == CUIS_MOVE_DRAG && (pointer_capture != window || !pointer_control_drag ||
-                (move_preview && (move_preview != window || move_preview_released)))) ||
+                (move_preview && (move_preview != window || move_preview_released)) ||
+                (!move_preview && has_unbacked_windows()))) ||
             (d == CUIS_MOVE_RELEASE && (move_preview != window || move_preview_released)))) {
             cuis_input_unlock(flags);
             return EACCDN;
