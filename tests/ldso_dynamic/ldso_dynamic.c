@@ -115,6 +115,22 @@ static void test_failures(void)
     ptest_assert_msg(procs_after == procs_before, "a process record is left from a failed launch");
     ptest_assert_msg(free_after + 4 >= free_before, "memory is left from a failed launch");
 }
+
+static void test_virtio_9p_image(void)
+{
+    const char *path = "Q:\\LDSOAPP.ELF";
+    long fd = Fopen(path, 0), first, repeat;
+
+    if (fd < 0)
+        return;                         /* Only the virtio-9p runner stages it. */
+    Fclose((int)fd);
+    first = launch_dynamic(path);
+    repeat = launch_dynamic(path);
+    expect(first == EXPECTED, "9P executable launch", first);
+    expect(repeat == EXPECTED, "9P executable relaunch after retained backing close", repeat);
+    if (first == EXPECTED && repeat == EXPECTED)
+        Cconws("native dynamic ELF executable from virtio-9p: PASS\r\n");
+}
 #endif
 
 void test_ldso_dynamic(void)
@@ -137,6 +153,7 @@ void test_ldso_dynamic(void)
             return;
         }
         test_failures();
+        test_virtio_9p_image();
     }
 #endif
     ptest_pass();

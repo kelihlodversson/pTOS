@@ -50,7 +50,10 @@ printf '%s\n' 'Acquire::Retries "5";' \
 if compgen -G "$dir/*.deb" >/dev/null; then
   # Resolve the whole dependency set before unpacking. A cached set may
   # rely on packages that were present on the runner that filled it.
-  if sudo apt-get install -y --no-download ${opts[@]+"${opts[@]}"} "$dir"/*.deb && installed; then
+  # Disable repository sources so APT can acquire the local files even
+  # when --no-download would leave their paths unresolved.
+  if sudo apt-get install -y -o Dir::Etc::sourcelist= -o Dir::Etc::sourceparts= \
+      ${opts[@]+"${opts[@]}"} "$dir"/*.deb && installed; then
     echo "installed from the cache: ${pkgs[*]}"
     exit 0
   fi

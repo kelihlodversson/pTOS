@@ -260,7 +260,7 @@ class Metadata(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def test_fat_reclaim_retry_after_mirrored_write_failure(self):
+    def test_retained_backing_reclaim_and_version_checks(self):
         old_cwd = Path.cwd()
         old_prefix = os.environ.get("CONFIG_")
         try:
@@ -288,6 +288,13 @@ class Metadata(unittest.TestCase):
                       "-ffunction-sections", "-fdata-sections", "-fno-builtin",
                       "-I" + str(self.path), "-Iinclude", "-Iinclude/arch/x86_64",
                       "-Ibdos", "-Ibios", "-Ifs", "tests/fat_reclaim/backing.c",
+                      "-Wl,--gc-sections", "-o", str(binary)])
+            run([str(binary)])
+            binary = self.path / "backing-version"
+            run(CC + ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror",
+                      "-ffunction-sections", "-fdata-sections", "-fno-builtin",
+                      "-I" + str(self.path), "-Iinclude", "-Iinclude/arch/x86_64",
+                      "-Ibdos", "-Ibios", "-Ifs", "tests/fileback_version.c",
                       "-Wl,--gc-sections", "-o", str(binary)])
             run([str(binary)])
         finally:

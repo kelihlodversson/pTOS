@@ -12,7 +12,7 @@ python3 tools/test-shared-root-mapping.py
 work=$(mktemp -d "${TMPDIR:-/tmp}/ptos-kaspace.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 cat configs/pc-x86_64_defconfig tools/hosted-legacy-profile.config > "$work/legacy.config"
-CONFIG_= python3 tools/genconfig.py --kconfig Kconfig --config "$work/legacy.config" \
+CONFIG_= python3 tools/genconfig.py --kconfig tools/hosted-Kconfig --config "$work/legacy.config" \
     --header "$work/autoconf.h" --makefile "$work/auto.conf"
 ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -iquote include -I"$work" \
     -Iinclude/arch/x86_64 -Iinclude/machine/pc-x86_64 -iquote bdos \
@@ -41,14 +41,14 @@ ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -iquote include -I"$work" \
 for preset in pc-x86_64 virt-arm-aspace virt-m68k-aspace; do
     CONFIG_= python3 - "$preset" "$work/config" <<'PY'
 import kconfiglib, sys
-k = kconfiglib.Kconfig(warn_to_stderr=False)
+k = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
 k.load_config('configs/' + sys.argv[1] + '_defconfig')
 k.load_config('tools/hosted-legacy-profile.config', replace=False)
 k.syms['CONF_WITH_MMAP'].set_value(2)
 assert k.syms['CONF_WITH_MMAP'].str_value == 'y'
 k.write_config(sys.argv[2])
 PY
-    CONFIG_= python3 tools/genconfig.py --kconfig Kconfig --config "$work/config" \
+    CONFIG_= python3 tools/genconfig.py --kconfig tools/hosted-Kconfig --config "$work/config" \
         --header "$work/autoconf.h" --makefile "$work/auto.conf"
     arch_include=include/arch/x86_64
     [ "$preset" != virt-arm-aspace ] || arch_include=include/arch/arm
@@ -79,7 +79,7 @@ PY
     # models PROCESS resources; native x32 tests use production KPROC instead.
     CONFIG_= python3 - "$preset" "$work/config" <<'PYCONFIG'
 import kconfiglib, sys
-k = kconfiglib.Kconfig(warn_to_stderr=False)
+k = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
 k.load_config('configs/' + sys.argv[1] + '_defconfig')
 k.load_config('tools/hosted-legacy-profile.config', replace=False)
 k.syms['CONF_WITH_MMAP'].set_value(0)
@@ -88,7 +88,7 @@ if sys.argv[1] == 'pc-x86_64':
     assert k.syms['CONF_WITH_X86_64_MEMTEST'].str_value == 'y'
 k.write_config(sys.argv[2])
 PYCONFIG
-    CONFIG_= python3 tools/genconfig.py --kconfig Kconfig --config "$work/config" \
+    CONFIG_= python3 tools/genconfig.py --kconfig tools/hosted-Kconfig --config "$work/config" \
         --header "$work/autoconf.h" --makefile "$work/auto.conf"
     ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
         -iquote include -I"$work" -I"$arch_include" -idirafter include -iquote bdos \
@@ -113,7 +113,7 @@ echo 'KTHREAD_CONTEXT stack allocation and release: PASS'
 # x32 backend planning and cancellation with host-owned mapping/stack models.
 CONFIG_= python3 - "$work/config" <<'PY'
 import kconfiglib, sys
-k = kconfiglib.Kconfig(warn_to_stderr=False)
+k = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
 k.load_config('configs/pc-x86_64_defconfig')
 k.load_config('tools/hosted-legacy-profile.config', replace=False)
 k.syms['CONF_WITH_ELF_SHARED'].set_value(2)
@@ -125,7 +125,7 @@ assert k.syms['CONF_WITH_FORK_RETURN_TEST'].str_value == 'y'
 assert k.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
 k.write_config(sys.argv[1])
 PY
-CONFIG_= python3 tools/genconfig.py --kconfig Kconfig --config "$work/config" \
+CONFIG_= python3 tools/genconfig.py --kconfig tools/hosted-Kconfig --config "$work/config" \
     --header "$work/autoconf.h" --makefile "$work/auto.conf"
 ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -iquote include -I"$work" -Iinclude/arch/x86_64 -iquote bdos \

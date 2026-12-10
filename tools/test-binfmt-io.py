@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="binfmt-io-") as temp:
     # profile off (tools/hosted-legacy-profile.config).
     (work / "legacy.config").write_text(Path("configs/pc-x86_64_defconfig").read_text() +
                                         Path("tools/hosted-legacy-profile.config").read_text())
-    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
+    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "tools/hosted-Kconfig",
                     "--config", str(work / "legacy.config"), "--header",
                     str(work / "autoconf.h"), "--makefile", str(work / "auto.conf")], check=True)
     (work / "setjmp.h").write_text("#include <setjmp.h>\n")

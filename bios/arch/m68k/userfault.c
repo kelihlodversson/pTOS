@@ -128,10 +128,11 @@ extern PD *run;                         /* bdos/proc.c */
 #define F4_FADDR    8
 #define F4_FSLW     12
 
-#define FSLW_MA     0x08000000UL        /* misaligned: it crosses a page */
+#define FSLW_MA     0x08000000UL        /* misaligned data access or instruction extension */
 #define FSLW_LK     0x02000000UL        /* locked: a read-modify-write cycle */
 #define FSLW_WRITE  0x00800000UL        /* R/W is 01 (write) or 11 (read-modify-write); 10 is a read */
 #define FSLW_SIZE   0x00600000UL        /* 0 long, 1 byte, 2 word, 3 line, as the 68040's */
+#define FSLW_IO     0x00008000UL        /* an instruction fetch */
 
 /*
  * A write the 68040 still owes (a write-back of the frame): done now that the
@@ -222,6 +223,13 @@ int m68k_user_busfault(const UBYTE *f)
         address = *(const ULONG *)(f + F4_FADDR);
         write = (fslw & (FSLW_WRITE | FSLW_LK)) != 0;
         misaligned = (fslw & FSLW_MA) != 0;
+        fetch = (fslw & FSLW_IO) != 0;
+        if (fetch && misaligned && address < USER_VA_LIMIT) {
+            /* An extension-word fault reports the opcode address. Round
+             * up to the page that can hold the missing extension. */
+            address = (address + USER_PAGE_SIZE - 1) & ~(ULONG)(USER_PAGE_SIZE - 1);
+            misaligned = FALSE;
+        }
         size = sizes[(fslw & FSLW_SIZE) >> 21];
         ssw = (UWORD)(fslw >> 16);
         writebacks = FALSE;

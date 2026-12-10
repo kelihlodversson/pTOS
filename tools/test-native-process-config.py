@@ -55,26 +55,44 @@ for preset in presets:
     except AssertionError as error:
         raise AssertionError(preset.name, *error.args) from error
 
-# User settings and old saved choices cannot configure a supported kernel flat.
+# User settings cannot disable the MMU or its scheduler.
 for preset in presets:
     config = load(preset)
     for symbol in ('CONF_WITH_ARM_PMMU', 'CONF_REQUIRE_PMMU', 'CONF_ATARI_HIGHER_HALF',
-                   'CONF_AMIGA_HIGHER_HALF', 'CONF_WITH_PROCESS_ASPACES', 'CONF_WITH_USER_ASPACE'):
+                   'CONF_AMIGA_HIGHER_HALF', 'CONF_WITH_PROCESS_ASPACES',
+                   'CONF_WITH_USER_ASPACE', 'CONF_WITH_MULTITHREADING'):
         config.syms[symbol].set_value(0)
     assert enabled(config, 'CONF_WITH_USER_ASPACE'), preset
+    assert enabled(config, 'CONF_WITH_MULTITHREADING'), preset
+    assert not any(node.prompt for node in config.syms['CONF_WITH_MULTITHREADING'].nodes)
     if not enabled(config, 'ARCH_X86_64'):
         assert enabled(config, 'CONF_WITH_HIGHER_HALF'), preset
 
-# Building or updating a saved ColdFire config must not select the Atari ROM.
 with tempfile.TemporaryDirectory() as temp:
     tmp = Path(temp)
     old = tmp / 'config'
-    old.write_text('MACHINE_FIREBEE=y\nTARGET_SREC=y\n')
     files = [tmp / 'autoconf.h', tmp / 'auto.conf']
-    for command in ([sys.executable, 'tools/genconfig.py', '--config', str(old),
-                     '--header', str(files[0]), '--makefile', str(files[1])],
-                    ['make', 'PYTHON=' + sys.executable, 'KCONFIG_CONFIG=' + str(old),
-                     'olddefconfig']):
+    generate = [sys.executable, 'tools/genconfig.py', '--config', str(old),
+                '--header', str(files[0]), '--makefile', str(files[1])]
+    olddefconfig = ['make', 'PYTHON=' + sys.executable, 'KCONFIG_CONFIG=' + str(old),
+                    'olddefconfig']
+
+    # The former scheduler-free configuration must link the ELF memtest helper.
+    old.write_text(Path('configs/pc-x86_64_defconfig').read_text() +
+                   '\n# CONF_WITH_MULTITHREADING is not set\n'
+                   'CONF_WITH_ELF_SHARED=y\nCONF_WITH_X86_64_MEMTEST=y\n')
+    subprocess.run(generate, check=True, capture_output=True)
+    header = files[0].read_text().splitlines()
+    for symbol in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_ELF_SHARED', 'CONF_WITH_X86_64_MEMTEST'):
+        assert f'#define {symbol} 1' in header
+    subprocess.run(olddefconfig, check=True, capture_output=True)
+    assert 'CONF_WITH_MULTITHREADING=y' in old.read_text().splitlines()
+    for path in files:
+        path.unlink()
+
+    # Building or updating a saved ColdFire config must not select the Atari ROM.
+    old.write_text('MACHINE_FIREBEE=y\nTARGET_SREC=y\n')
+    for command in (generate, olddefconfig):
         result = subprocess.run(command, capture_output=True, text=True)
         assert result.returncode and 'MACHINE_FIREBEE' in result.stderr, result
         assert 'MACHINE_FIREBEE=y' in old.read_text() and not any(p.exists() for p in files)
@@ -90,9 +108,6 @@ expect(config, PRIVATE_CLONE=True, FORK=False, EXEC_REPLACEMENT_TEST=False)
 config.syms['CONF_WITH_PREEMPTION'].set_value(0)
 config.syms['CONF_WITH_IRQ_RESTART_TEST'].set_value(2)
 expect(config, PREEMPTION=False, IRQ_RESTART_TEST=True, IRQ_RESTART=True)
-config.syms['CONF_WITH_MULTITHREADING'].set_value(0)
-expect(config, MULTITHREADING=False, PROCESS_FILES=False, PRIVATE_CLONE=True,
-       EXEC_REPLACE=False, FORK=False, PREEMPTION=False, IRQ_RESTART=False)
 
 for preset in ('falcon-aspace040', 'amiga-aspace040'):
     config = load(f'configs/{preset}_defconfig')

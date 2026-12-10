@@ -10,7 +10,7 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 mkdir "$work/base"
 CONFIG_= python3 - "$work/base/config" <<'PY'
 import kconfiglib, sys
-k = kconfiglib.Kconfig(warn_to_stderr=False)
+k = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
 k.load_config('configs/pc-x86_64_defconfig')
 k.load_config('tools/hosted-legacy-profile.config', replace=False)
 k.syms['CONF_WITH_ELF_SHARED'].set_value(2)
@@ -24,7 +24,7 @@ assert k.syms['CONF_WITH_PRIVATE_CLONE'].str_value == 'y'
 assert k.syms['CONF_WITH_USER_PAGE_FAULTS'].str_value == 'y'
 k.write_config(sys.argv[1])
 PY
-CONFIG_= python3 tools/genconfig.py --kconfig Kconfig --config "$work/base/config" \
+CONFIG_= python3 tools/genconfig.py --kconfig tools/hosted-Kconfig --config "$work/base/config" \
     --header "$work/base/autoconf.h" --makefile "$work/base/auto.conf"
 ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror \
     -iquote include -I"$work/base" -Iobj -Iinclude/arch/x86_64 -Iinclude/machine/pc-x86_64 \

@@ -31,10 +31,11 @@ for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     # The native process profile of the MMU presets does not depend on CUIS.
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
 
-# Native scheduling defaults on without either AES on all MMU targets.
+# Native scheduling is required independently of either AES.
 for preset in ("pc-x86_64", "pc-x86_64-eager", "virt-arm-aspace", "virt-m68k-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")
+    config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
     assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
     assert config.syms["CONF_WITH_CUIS"].str_value == ("y" if preset.startswith("virt-") else "n")
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
@@ -67,15 +68,6 @@ for name in ("CONF_WITH_CUIS", "CONF_EXTERNAL_DESK", "CONF_WITH_CDIS_SURFACES"):
     assert config.syms[name].str_value == "y", name
 assert config.syms["CONF_WITH_X86_64_MEMTEST"].str_value == "n"
 
-# Console-first address-space presets expose the same native process profile.
-for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
-    config = kconfiglib.Kconfig(warn_to_stderr=False)
-    config.load_config("configs/" + preset + "_defconfig")
-    assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y", preset
-    config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
-    assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "n", preset
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
-
 # CUIS can run independently of libaes on native truecolor targets.
 for preset in ("virt-arm-aspace", "virt-m68k-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
@@ -84,9 +76,6 @@ for preset in ("virt-arm-aspace", "virt-m68k-aspace"):
         config.syms[name].set_value(2)
         assert config.syms[name].str_value == "y", (preset, name)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n", preset
-    config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
-    assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
-    config.syms["CONF_WITH_MULTITHREADING"].set_value(2)
     config.syms["CONF_WITH_CDIS_SURFACES"].set_value(0)
     assert config.syms["CONF_WITH_CUIS"].str_value == "n", preset
 
@@ -103,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     work = Path(temp)
     (work / "legacy.config").write_text(Path("configs/pc-x86_64_defconfig").read_text() +
                                         Path("tools/hosted-legacy-profile.config").read_text())
-    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
+    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "tools/hosted-Kconfig",
                     "--config", str(work / "legacy.config"), "--header",
                     str(work / "autoconf.h"), "--makefile", str(work / "auto.conf")],
                    check=True)
@@ -194,7 +183,6 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     native = kconfiglib.Kconfig(warn_to_stderr=False)
     native.load_config("configs/pc-x86_64_defconfig")
     native.load_config("tools/hosted-legacy-profile.config", replace=False)
-    native.syms["CONF_WITH_MULTITHREADING"].set_value(2)
     native.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     native.syms["CONF_WITH_LIBAES"].set_value(2)
     native.syms["CONF_WITH_XFS"].set_value(2)
@@ -238,13 +226,13 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     subprocess.run([str(rollback / "startup-unwind")], check=True)
     noncuis = work / "noncuis-cleanup"
     noncuis.mkdir()
-    plain = kconfiglib.Kconfig(warn_to_stderr=False)
+    plain = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     plain.load_config("configs/pc-x86_64_defconfig")
     plain.load_config("tools/hosted-legacy-profile.config", replace=False)
     assert plain.syms["CONF_WITH_PROCMEM"].str_value == "y"
     assert plain.syms["CONF_WITH_CUIS"].str_value == "n"
     plain.write_config(str(noncuis / "config"))
-    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
+    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "tools/hosted-Kconfig",
                     "--config", str(noncuis / "config"), "--header", str(noncuis / "autoconf.h"),
                     "--makefile", str(noncuis / "auto.conf")], check=True)
     (noncuis / "setjmp.h").write_text("#include <setjmp.h>\n")

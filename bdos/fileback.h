@@ -3,17 +3,26 @@
 #define FILEBACK_H
 #include "portab.h"
 #if CONF_WITH_MMAP
+struct xfs_file;
 #include <aspace_types.h>
 #endif
 typedef struct file_backing FILE_BACKING;
 LONG fileback_get(LONG handle, FILE_BACKING **out);
+#if CONF_WITH_MMAP
+/* Retain a versioned backing for a program loader's open XFS description. */
+LONG fileback_get_image(struct xfs_file *description, FILE_BACKING **out);
+#endif
 void fileback_hold(FILE_BACKING *backing);
 BOOL fileback_try_hold(FILE_BACKING *backing);
 void fileback_put(FILE_BACKING *backing);
 void fileback_put_page(FILE_BACKING *backing);
 ULONG fileback_size(const FILE_BACKING *backing);
-LONG fileback_read_at(FILE_BACKING *, ULONG offset, void *buffer, LONG size);
+/* Exact read with version checks on both sides of the transfer. */
+LONG fileback_read_image(FILE_BACKING *, ULONG offset, void *buffer, ULONG size);
 LONG fileback_read(FILE_BACKING *backing, ULONG offset, void *buffer, ULONG size);
+/* Whether the file still has the identity and version the backing was
+ * acquired with; image mappings must not mix bytes across mutations. */
+BOOL fileback_current(const FILE_BACKING *backing);
 void fileback_changed(void *dfd);
 void fileback_reap(void);
 #if CONF_WITH_MMAP

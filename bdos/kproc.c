@@ -17,6 +17,9 @@
 #include "kowner.h"
 #if ARCH_M68K && CONF_WITH_USER_ASPACE
 #include "psetunimpl.h"
+#if CONF_WITH_ELF_SHARED
+#include "../bios/processor.h"
+#endif
 #define TRAP_CLASS_COUNT 48
 #endif
 #if CONF_WITH_MULTITHREADING
@@ -221,6 +224,9 @@ struct kproc {
 #endif
     PROG_LAYOUT layout;          /* the program to map private (built in, or loaded) */
     BOOL has_image;             /* ... if there is one */
+#if CONF_WITH_ELF_SHARED
+    BOOL image_backed;          /* image lives in file-backed private mappings */
+#endif
 #if CONF_WITH_IMAGE_POLICY_TEST
     KPROC_IMAGE_PREPARATION *image_preparation; /* borrowed exact construction */
     BOOL image_policy_only; /* projected metadata never mints image authority */
@@ -283,6 +289,7 @@ struct private_image_snapshot {
 #if CONF_WITH_ELF_SHARED
     PROG_LAYOUT interpreter;
     UQUAD interp_entry,interp_bytes;
+    BOOL image_backed;
 #endif
 #if CONF_WITH_ELF_LOADER
     BOOL standard_entry;
@@ -1283,6 +1290,7 @@ LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source, const KTHRE
         snapshot->interpreter.seg[i].src=NULL;snapshot->interpreter.seg[i].filesz=0;
     }
     snapshot->interp_entry=source->interp_entry;snapshot->interp_bytes=source->interp_bytes;
+    snapshot->image_backed=source->image_backed;
 #endif
 #if CONF_WITH_ELF_LOADER
     snapshot->standard_entry=source->standard_entry;snapshot->initial_rsp=source->initial_rsp;
@@ -1311,6 +1319,7 @@ static void private_image_commit(KPROC *target)
 #if CONF_WITH_ELF_SHARED
     target->interpreter_layout=snapshot->interpreter;
     target->interp_entry=snapshot->interp_entry;target->interp_bytes=snapshot->interp_bytes;
+    target->image_backed=snapshot->image_backed;
 #endif
 #if CONF_WITH_ELF_LOADER
     target->standard_entry=snapshot->standard_entry;target->initial_rsp=snapshot->initial_rsp;
@@ -1548,7 +1557,8 @@ static LONG mapping_prepare_begin(KPROC *p,KPROC *source,KASPACE *space,KASPACE_
 {
     if (!result || *result) return EINVAL;
     if (!p || !source || p==source || !space || p->mapping_members || p->mapping_preparation ||
-        !kproc_clone_target_ready(p,NULL) || !mapping_owner_live(p) || !mapping_owner_live(source)) return EACCDN;
+        !kproc_clone_target_ready(p,NULL) || !mapping_owner_live(p) || !mapping_owner_live(source))
+        return EACCDN;
     p->mapping_preparation=MAPPING_PREPARING;
     if (!mapping_wait_idle(space) || !mapping_owner_live(p) || !mapping_owner_live(source) ||
         !kproc_clone_target_ready(p,NULL)) {
@@ -1564,7 +1574,8 @@ static LONG prepare_mapping_owners(KPROC *p,KPROC *source,KASPACE *space,
     error=mapping_prepare_begin(p,source,space,result);
     if (error) return error;
     if (!private_vm) {
-        if (source->active_space!=space || !source->mapping_members) { error=EACCDN;goto failed; }
+        if (source->active_space!=space || !source->mapping_members)
+            { error=EACCDN;goto failed; }
         error=kaspace_member_inherit(source->mapping_members,p->number,p,result);
         if (error) goto failed;
         p->prepared_mapping_members=*result;
@@ -2685,7 +2696,13 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
     }
     if (!b->entry || exec_image_injected(7)) goto failed;
     /* 8: fresh scheduler/syscall stacks and leases on the new entry and the
-     * resident stack; the old ones stay in use until retirement. */
+     * resident stack; the old ones stay in use until retirement. The lease
+     * needs the entry page resident; a file-backed image's is demand-faulted,
+     * so materialize it as clone_start_entry() does. */
+    error = proc_clone_back_range(selected, b->entry, 1,
+                                  ASPACE_PROT_USER | ASPACE_PROT_EXEC);
+    if (error) goto failed;
+    error = ENSMEM;
     {
         THREAD_STARTUP_ARGS args;
         args.entry = b->entry; args.argument = 0; args.flags = 0;
@@ -2792,6 +2809,10 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     /* Image, interpreter and stack. */
     s->layout = i->layout; s->has_image = i->has_image;
     i->has_image = FALSE; memset(&i->layout, 0, sizeof(i->layout));
+#if CONF_WITH_ELF_SHARED
+    s->image_backed = i->image_backed;
+    i->image_backed = FALSE;
+#endif
 #if CONF_WITH_IMAGE_POLICY_TEST
     s->image_policy_only = FALSE;
 #endif
@@ -4106,7 +4127,7 @@ BOOL kproc_set_image(PD *pd, const PROG_IMAGE *image)
 static ASPACE_ROOT load_prev_root;
 static KPROC *load_active;
 
-BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes)
+static BOOL kproc_load_begin_map(PD *pd, VADDR va, VADDR bytes, BOOL eager)
 {
     KPROC *kproc = kproc_find(pd);
     ASPACE *as;
@@ -4128,7 +4149,7 @@ BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes)
         owner = kaspace_adopt(as);
         if (!owner) { aspace_destroy(as); return FALSE; }
     }
-    if (!aspace_map_private(as, va, bytes, ASPACE_PROT_WRITE | ASPACE_PROT_USER)) {
+    if (eager && !aspace_map_private(as, va, bytes, ASPACE_PROT_WRITE | ASPACE_PROT_USER)) {
 #if CONF_WITH_EXEC_REPLACE
         if (!kproc->exec_image_staging)
 #endif
@@ -4139,6 +4160,18 @@ BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes)
     kproc->pending_space = owner;
     return TRUE;
 }
+
+BOOL kproc_load_begin(PD *pd, VADDR va, VADDR bytes)
+{
+    return kproc_load_begin_map(pd, va, bytes, TRUE);
+}
+
+#if CONF_WITH_ELF_SHARED
+BOOL kproc_load_begin_backed(PD *pd, VADDR va, VADDR bytes)
+{
+    return kproc_load_begin_map(pd, va, bytes, FALSE);
+}
+#endif
 
 void kproc_load_enter(PD *pd)
 {
@@ -4378,32 +4411,240 @@ LONG kproc_set_static_elf_entry(PD *pd, const char *filename,
 #define INTERPRETER_BASE  0x0f000000UL
 #define INTERPRETER_LIMIT 0x0ffc0000UL
 
-static BOOL interpreter_fill(ASPACE *as, const DL_IMAGE *plan, const UBYTE *file, ULONG bias)
+/*
+ * File-backed private image mappings (#1102). Each validated PT_LOAD becomes
+ * one or more canonical mappings of the pending address space: the segment's
+ * whole file pages map the retained backing at its aligned offset, the page
+ * holding a partial final file page is a private page filled with those
+ * bytes and zeroed past them, and whole BSS pages stay anonymous and
+ * zero-filled on demand. Unmapped gaps fault. Clean file pages are shared
+ * with every other user of the same backing and offset; the first write
+ * takes a private copy.
+ */
+static UWORD image_protection(uint32_t flags)
 {
-    ULONG i;
-    for (i = 0; i < plan->nload; i++) {
-        const DL_LOAD *s = &plan->loads[i];
-        if (s->filesz && !aspace_copy_to_user(as, (UQUAD)s->address + bias,
-                                             file + s->offset, s->filesz))
-            return FALSE;
-    }
-    if (!aspace_protect_private(as, (UQUAD)plan->base + bias, plan->size, 0))
+    UWORD prot = ASPACE_PROT_USER;
+
+    if (flags & DL_PF_W) prot |= ASPACE_PROT_WRITE;
+    if (flags & DL_PF_X) prot |= ASPACE_PROT_EXEC;
+    return prot;
+}
+
+static ULONG image_file_pages(const DL_LOAD *s)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const ULONG delta = s->address & (page - 1);
+
+    return s->filesz ? (ULONG)(((UQUAD)s->filesz + delta + page - 1) / page) : 0;
+}
+
+static ULONG image_total_pages(const DL_LOAD *s)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const ULONG delta = s->address & (page - 1);
+
+    return (ULONG)(((UQUAD)s->memsz + delta + page - 1) / page);
+}
+
+/* The page holding a segment's partial final file bytes, if any. Such a
+ * page is a private page, and admitted segments may share it, so every
+ * contribution to it is composed before it is installed once. */
+static BOOL image_tail_page(const DL_LOAD *s, ULONG bias, VADDR *tail)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const ULONG delta = s->address & (page - 1);
+
+    if (!s->filesz || !((delta + s->filesz) & (page - 1)))
         return FALSE;
-    for (i = 0; i < plan->nload; i++) {
-        const DL_LOAD *s = &plan->loads[i];
-        UQUAD first = s->address & ~(USER_PAGE_SIZE - 1);
-        UQUAD end = ((UQUAD)s->address + s->memsz + USER_PAGE_SIZE - 1) & ~(USER_PAGE_SIZE - 1);
-        UWORD prot = ASPACE_PROT_USER;
-        if (s->flags & DL_PF_W) prot |= ASPACE_PROT_WRITE;
-        if (s->flags & DL_PF_X) prot |= ASPACE_PROT_EXEC;
-        if (!aspace_protect_private(as, first + bias, end - first, prot))
-            return FALSE;
-    }
+    *tail = (VADDR)((s->address + s->filesz - 1) & ~(page - 1)) + bias;
     return TRUE;
 }
 
-LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, const UBYTE *file,
-                           const DL_IMAGE *interpreter, const UBYTE *interp_file,
+/* Pages composed from several segments' contributions: partial tail pages,
+ * and full file pages sharing a page with another segment's zero-fill. */
+static BOOL image_shared_page(const DL_IMAGE *plan, ULONG bias, VADDR va)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const VADDR un = va - bias;
+    ULONG i, j;
+
+    for (i = 0; i < plan->nload; i++) {
+        VADDR tail;
+
+        if (image_tail_page(&plan->loads[i], bias, &tail) && tail == va)
+            return TRUE;
+    }
+    for (i = 0; i < plan->nload; i++) {
+        const DL_LOAD *s = &plan->loads[i];
+
+        if (!s->filesz || un < (VADDR)(s->address & ~(page - 1)) ||
+            un + page > (VADDR)(s->address + s->filesz))
+            continue;
+        for (j = 0; j < plan->nload; j++) {
+            const DL_LOAD *t = &plan->loads[j];
+            const VADDR tfirst = (VADDR)(t->address & ~(page - 1));
+
+            if (j != i && t->memsz > t->filesz &&
+                un >= tfirst + image_file_pages(t) * page &&
+                un < tfirst + image_total_pages(t) * page)
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Insert one run of whole pages, excepting shared pages; those are installed
+ * by the composition pass instead. */
+static LONG image_insert_run(KPROC *kproc, const DL_IMAGE *plan, ULONG bias,
+                             VADDR start, ULONG pages, UWORD prot,
+                             FILE_BACKING *backing, ULONG offset)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    ULONG begin = 0, j;
+    LONG rc = E_OK;
+
+    for (j = 0; j <= pages && !rc; j++) {
+        BOOL boundary = j < pages &&
+                        image_shared_page(plan, bias, start + j * page);
+
+        if (j == pages || boundary) {
+            if (j > begin)
+                rc = kaspace_mmap_insert_image(kproc->pending_space,
+                                               start + begin * page,
+                                               (j - begin) * page, prot, backing,
+                                               backing ? offset + begin * page : 0);
+            begin = j + 1;
+        }
+    }
+    return rc;
+}
+
+static BOOL image_page_composed(KPROC *kproc, VADDR va)
+{
+    KASPACE_MMAP *mmap = kaspace_mmap(kproc->pending_space);
+    MMAP_REGION *region;
+
+    if (!aspace_translate(kproc->pending_as, va, NULL, NULL))
+        return FALSE;
+    for (region = mmap->regions; region; region = region->next)
+        if (region->address == (ULONG)va && region->length == USER_PAGE_SIZE &&
+            !region->backing)
+            return TRUE;
+    return FALSE;
+}
+
+static LONG image_compose_page(KPROC *kproc, FILE_BACKING *backing,
+                               const DL_IMAGE *plan, ULONG bias, VADDR tail)
+{
+    const ULONG page = USER_PAGE_SIZE;
+    const VADDR un = tail - bias;
+    UBYTE *buf;
+    UWORD prot = 0;
+    ULONG i;
+    LONG rc = E_OK;
+
+    buf = kalloc(page);
+    if (!buf)
+        return ENSMEM;
+    memset(buf, 0, page);
+    for (i = 0; i < plan->nload && !rc; i++) {
+        const DL_LOAD *s = &plan->loads[i];
+        const VADDR unfirst = (VADDR)(s->address & ~(page - 1));
+        VADDR lo, hi;
+
+        if (un < unfirst || un >= unfirst + image_total_pages(s) * page)
+            continue;
+        prot |= image_protection(s->flags);
+        if (!s->filesz)
+            continue;
+        /* Only this segment's own file bytes, so disjoint segments sharing
+         * the page keep each contribution and the zero padding. */
+        lo = un >= (VADDR)s->address ? un : (VADDR)s->address;
+        hi = un + page <= (VADDR)(s->address + s->filesz) ?
+             un + page : (VADDR)(s->address + s->filesz);
+        if (lo < hi)
+            rc = fileback_read_image(backing, s->offset + (ULONG)(lo - s->address),
+                                    buf + (ULONG)(lo - un), (ULONG)(hi - lo));
+    }
+    if (!rc) {
+        rc = kaspace_mmap_insert_image(kproc->pending_space, tail, page, prot, NULL, 0);
+        if (!rc && !aspace_load_private(kproc->pending_as, tail, page, prot, buf, page))
+            rc = ENSMEM;
+    }
+    kfree(buf);
+    return rc;
+}
+
+static LONG image_map_backed(KPROC *kproc, FILE_BACKING *backing, const DL_IMAGE *plan,
+                             ULONG bias, BOOL record_filesz, PROG_LAYOUT *layout)
+{
+    ULONG i, j;
+    LONG rc = E_OK;
+
+    layout->nseg = plan->nload;
+    for (i = 0; i < plan->nload; i++) {
+        PROG_SEGMENT *s = &layout->seg[i];
+
+        s->vaddr = plan->loads[i].address + bias;
+        s->filesz = record_filesz ? plan->loads[i].filesz : 0;
+        s->memsz = plan->loads[i].memsz;
+        s->flags = plan->loads[i].flags;
+        s->src = NULL;                 /* the mappings carry the image */
+    }
+    for (i = 0; i < plan->nload && !rc; i++) {
+        const DL_LOAD *s = &plan->loads[i];
+        const VADDR first = (VADDR)(s->address & ~(USER_PAGE_SIZE - 1)) + bias;
+        const ULONG file_pages = image_file_pages(s);
+        const ULONG total = image_total_pages(s);
+        UWORD prot = image_protection(s->flags);
+        ULONG full = file_pages;
+        VADDR tail;
+
+        if (image_tail_page(s, bias, &tail))
+            full = file_pages - 1;
+        if (full)
+            rc = image_insert_run(kproc, plan, bias, first, full, prot, backing,
+                                  s->offset & ~(USER_PAGE_SIZE - 1));
+        if (!rc && total > file_pages)
+            rc = image_insert_run(kproc, plan, bias,
+                                  first + file_pages * USER_PAGE_SIZE,
+                                  total - file_pages, prot, NULL, 0);
+    }
+    for (i = 0; i < plan->nload && !rc; i++) {
+        const DL_LOAD *s = &plan->loads[i];
+        VADDR tail;
+
+        if (image_tail_page(s, bias, &tail) && !image_page_composed(kproc, tail))
+            rc = image_compose_page(kproc, backing, plan, bias, tail);
+        if (rc || !s->filesz)
+            continue;
+        for (j = 0; j < plan->nload && !rc; j++) {
+            const DL_LOAD *t = &plan->loads[j];
+            const VADDR tfirst = (VADDR)(t->address & ~(USER_PAGE_SIZE - 1));
+            const VADDR first = (VADDR)(s->address & ~(USER_PAGE_SIZE - 1));
+            VADDR lo, hi, va;
+
+            if (j == i || t->filesz == t->memsz)
+                continue;
+            lo = tfirst + image_file_pages(t) * USER_PAGE_SIZE;
+            hi = tfirst + image_total_pages(t) * USER_PAGE_SIZE;
+            if (lo < first)
+                lo = first;
+            hi = hi < first + image_file_pages(s) * USER_PAGE_SIZE ?
+                 hi : first + image_file_pages(s) * USER_PAGE_SIZE;
+            for (va = lo & ~(VADDR)(USER_PAGE_SIZE - 1); va < hi && !rc;
+                 va += USER_PAGE_SIZE) {
+                if (va >= lo && !image_page_composed(kproc, va + bias))
+                    rc = image_compose_page(kproc, backing, plan, bias,
+                                            va + bias);
+            }
+        }
+    }
+    return rc;
+}
+
+LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, FILE_BACKING *program_backing,
+                           const DL_IMAGE *interpreter, FILE_BACKING *interp_backing,
                            const char *filename, const DL_START_VECTORS *vectors)
 {
     KPROC *kproc = kproc_find(pd);
@@ -4426,14 +4667,36 @@ LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, const UBYTE *file,
         (UQUAD)interpreter->base + ibias < INTERPRETER_BASE ||
         (UQUAD)interpreter->base + ibias + interpreter->size > INTERPRETER_LIMIT)
         return EPLFMT;
-    if (!kproc_load_begin(pd, program->base + bias, program->size))
+    if (!kproc_load_begin_backed(pd, program->base + bias, program->size))
         return ENSMEM;
-    if (!aspace_map_private(kproc->pending_as, interpreter->base + ibias, interpreter->size,
-                            ASPACE_PROT_USER | ASPACE_PROT_WRITE))
-        return ENSMEM;
-    if (!interpreter_fill(kproc->pending_as, program, file, bias) ||
-        !interpreter_fill(kproc->pending_as, interpreter, interp_file, ibias))
-        return ENSMEM;
+    rc = image_map_backed(kproc, program_backing, program, bias, TRUE, &kproc->layout);
+    if (!rc)
+        rc = image_map_backed(kproc, interp_backing, interpreter, ibias, FALSE,
+                              &kproc->interpreter_layout);
+    if (rc)
+        return rc;
+#if ARCH_M68K
+    if (mcpu == 30) {
+        const MMAP_REGION *region;
+
+        /* Match LD.SO's 68030 workaround for cross-page BSR restarts.
+         * Both images are in this pending root; executable file pages
+         * materialized here still use the clean page cache. */
+        for (region = kaspace_mmap(kproc->pending_space)->regions; region; region = region->next) {
+            VADDR page, end = (VADDR)region->address + region->length;
+
+            if (!(region->prot & ASPACE_PROT_EXEC))
+                continue;
+            for (page = region->address; page < end; page += USER_PAGE_SIZE) {
+                if (aspace_translate(kproc->pending_as, page, NULL, NULL))
+                    continue;
+                rc = kaspace_mmap_demand_page(kproc->pending_space, page, ASPACE_PROT_EXEC);
+                if (rc != 1)
+                    return rc == 2 ? ENSMEM : rc == 3 ? EREADF : EIMBA;
+            }
+        }
+    }
+#endif
     info.phdr = program->phdr + bias;
     info.phent = 32;
     info.phnum = program->phnum;
@@ -4443,26 +4706,12 @@ LONG kproc_set_interpreter(PD *pd, const DL_IMAGE *program, const UBYTE *file,
     rc = set_elf_stack(kproc, filename, vectors, info);
     if (rc != E_OK)
         return rc;
-    kproc->layout.nseg = program->nload;
     kproc->layout.entry = info.entry;
     kproc->layout.end = program->base + bias + program->size;
-    for (i = 0; i < program->nload; i++) {
-        PROG_SEGMENT *s = &kproc->layout.seg[i];
-        s->vaddr = program->loads[i].address + bias;
-        s->filesz = program->loads[i].filesz;
-        s->memsz = program->loads[i].memsz;
-        s->flags = program->loads[i].flags;
-        s->src = NULL;                 /* already in the child's private pages */
-    }
-    kproc->interpreter_layout.nseg = interpreter->nload;
-    for (i = 0; i < interpreter->nload; i++) {
-        PROG_SEGMENT *s = &kproc->interpreter_layout.seg[i];
-        s->vaddr = interpreter->loads[i].address + ibias;
-        s->memsz = interpreter->loads[i].memsz;
-        s->flags = interpreter->loads[i].flags;
-        kproc->interp_bytes += s->memsz;
-    }
+    for (i = 0; i < interpreter->nload; i++)
+        kproc->interp_bytes += kproc->interpreter_layout.seg[i].memsz;
     kproc->has_image = TRUE;
+    kproc->image_backed = TRUE;
     kproc->interp_entry = interpreter->entry + ibias;
     pd->p_tbase = PTR_TO_USERPTR_UNCHECKED((UBYTE *)(uintptr_t)info.entry);
     pd->p_tlen = program->size;
@@ -5003,8 +5252,11 @@ static VADDR heap_malloc_bytes(const KPROC *kproc)
         for (i = 0; i < heap->count; i++)
             bytes += (VADDR)heap->blocks[i].pages * USER_PAGE_SIZE;
 #if CONF_WITH_MMAP
-    if (kproc->active_space)
-        bytes += kaspace_mmap(kproc->active_space)->bytes;
+    if (kproc->active_space) {
+        KASPACE_MMAP *mmap = kaspace_mmap(kproc->active_space);
+
+        bytes += mmap->bytes - mmap->image_bytes;
+    }
 #endif
     return bytes;
 }
@@ -5168,7 +5420,7 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
     region->block_id = region->block_parent = 0;
     region->block_base = region->block_end = 0;
 #endif
-    region->backing = NULL; region->offset = 0;
+    region->backing = NULL; region->offset = 0; region->image = FALSE;
     if (!(flags & MAP_ANONYMOUS)) {
         if (fd >= NUMHANDLES) { kfree(region); return EIHNDL; }
         rc = shared ? fileback_get_shared((LONG)fd,(prot & ASPACE_PROT_WRITE) != 0,&region->backing) :
@@ -5240,6 +5492,18 @@ void kproc_shutdown_file_mappings(void)
     kaspace_shutdown_file_mappings();
 }
 
+/* The canonical regions protect the image for every member of this root. */
+static BOOL mapped_image_touched(const KPROC *kproc, UQUAD address, UQUAD end)
+{
+    const MMAP_REGION *region;
+
+    for (region = kaspace_mmap(kproc->active_space)->regions;
+         region && region->address < end; region = region->next)
+        if (region->image && address < (UQUAD)region->address + region->length)
+            return TRUE;
+    return FALSE;
+}
+
 static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULONG companion, BOOL preflight)
 {
     KPROC *kproc = kproc_find(pd);
@@ -5254,12 +5518,16 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULO
     rc = mapping_length(&length);
     if (rc)
         return rc;
+    if (address >= USER_VA_LIMIT)
+        return EIMBA;
+    end = address + length;
+    if (mapped_image_touched(kproc, address, end))
+        return EACCDN;
     if (!mapping_range(address, length) ||
         !reservation_clear(kproc, (VADDR)address, (VADDR)length, FALSE))
         return EIMBA;
     if (!mapping_owned_range(kproc,(VADDR)address,(VADDR)length)) return EACCDN;
     if (!kaspace_mapping_can_change(kproc->aspace, address, length)) return EACCDN;
-    end = address + length;
 #if !ARCH_M68K
     (void)block_base; (void)companion;
 #endif
@@ -5306,6 +5574,7 @@ static LONG do_munmap(PD *pd, UQUAD address, UQUAD length, ULONG block_base, ULO
             tail->reservation = region->reservation;
             tail->scope=region->scope;
             tail->backing = region->backing;
+            tail->image = region->image;
             tail->offset = region->offset + (ULONG)(last - region->address);
             tail->next = region->next;
         }
@@ -5439,11 +5708,11 @@ static LONG mapped_block(PD *pd, ULONG base, LONG size, ULONG related, BOOL resi
         if (!rc && size) first->block_end = base + size;
     } else if (!resize && size > 0 && (ULONG)size <= USER_VA_LIMIT - base) {
         end = (base + size + USER_PAGE_SIZE - 1) & ~(ULONG)(USER_PAGE_SIZE - 1);
-        if (related && (peer->address != end || peer->block_parent ||
+        if (related && (peer->address != end || peer->block_parent || peer->image ||
             !mapping_owned_range(mutation.process, end, peer->length))) goto out;
         cursor = start;
         for (r = first; r && cursor < end; r = r->next) {
-            if (r->address != cursor || r->block_base ||
+            if (r->address != cursor || r->block_base || r->image ||
                 r->scope != mutation.process->allocation_scope || r->length > end - cursor)
                 goto out;
             cursor += r->length;
@@ -5566,7 +5835,10 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
     if (standard_image_range(kproc, address, length)) {
         if (protection == PROT_M68K_TEXTDATA)
             return EACCDN;
-        return aspace_protect_private(kproc->aspace, address, length, prot) ? E_OK : EINTRN;
+        /* A demand-paged image changes its canonical mapping protections
+         * like any other private file mapping; eager pages stay leaf-private. */
+        if (!kproc->image_backed)
+            return aspace_protect_private(kproc->aspace, address, length, prot) ? E_OK : EINTRN;
     }
 #endif
     if (!mapping_range(address, length))
@@ -5578,6 +5850,8 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
             continue;
         if (region->address > at)
             return EIMBA;
+        if (region->image && protection == PROT_M68K_TEXTDATA)
+            return EACCDN;
         if (fileback_is_shared(region->backing) &&
             ((prot & ASPACE_PROT_EXEC) ||
              ((prot & ASPACE_PROT_WRITE) && !fileback_shared_writable(region->backing))))
@@ -5627,7 +5901,7 @@ static LONG do_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection)
             region->block_id == next->block_id &&
 #endif
             region->reservation == next->reservation &&
-            region->scope == next->scope &&
+            region->scope == next->scope && region->image == next->image &&
             kaspace_mapping_same_owners(kproc->active_space,region->reservation,region->address,region->length,
                                         next->address,next->length) &&
             region->prot == next->prot && region->backing == next->backing &&
@@ -6532,6 +6806,9 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
         }
     }
     if (!birth && owner->has_image
+#if CONF_WITH_ELF_SHARED
+        && !owner->image_backed
+#endif
 #if CONF_WITH_IMAGE_POLICY_TEST
         && !owner->image_policy_only
 #endif
@@ -6574,7 +6851,8 @@ LONG kproc_reservation_info(PD *pd, VADDR address, VADDR bytes,
         if (mapped) {
             if (raw) {
                 if (physical!=procmem_phys_of(page)) return EACCDN;
-            } else if (!captured_birth && !aspace_private_range_ok(owner->aspace,page,USER_PAGE_SIZE)) return EACCDN;
+            } else if (!captured_birth && !aspace_private_range_ok(owner->aspace,page,USER_PAGE_SIZE))
+                return EACCDN;
         } else if (!lazy || !lazy_area(owner,page,&protection)) return EACCDN;
         rights &= protection;
         if (page==last) break;
@@ -6764,7 +7042,8 @@ static LONG user_operation_begin(KPROC_USER_COPY *copy,PD *pd,VADDR address,ULON
     if(!error && (kproc_live_pd(copy->process)!=copy->pd || (materialize && run!=copy->pd) ||
        kproc_ref_number(copy->process)!=copy->number ||
        kproc_active_space(copy->process)!=copy->space ||
-       (materialize && copy->lease && !kaspace_copy_valid(copy->lease))))error=EACCDN;
+       (materialize && copy->lease && !kaspace_copy_valid(copy->lease))))
+        error=EACCDN;
     if(error) {
         BOOL failed=copy->backing_failed;
         kproc_user_copy_end(copy);

@@ -314,37 +314,48 @@ static ULONG v9p_dos_count(UQUAD value)
     return value > UINT32_MAX ? UINT32_MAX : (ULONG)value;
 }
 
-/* The 9p mount lasts from boot to shutdown. qid.path is its file identity;
- * qid.version changes on writes. Never truncate a 64-bit path to the
- * four-byte public index. Allocate an index only when one is requested. */
+/* The single 9p mount lasts from boot to shutdown. Intern the full qid.path
+ * for backing identity and allocate a four-byte public index on demand. */
 typedef struct v9p_inode {
     struct v9p_inode *next;
     UQUAD path;
+    UQUAD generation, mtime_sec, ctime_sec;
+    ULONG version, size, mtime_nsec, ctime_nsec;
     ULONG number;
 } V9P_INODE;
 
 static V9P_INODE *v9p_inodes[32];
 static ULONG v9p_last_index;
 
-static LONG v9p_file_index(UQUAD path, ULONG *out)
+static V9P_INODE *v9p_inode_for_path(UQUAD path)
 {
     V9P_INODE **bucket = &v9p_inodes[(ULONG)(path ^ (path >> 32)) % ARRAY_SIZE(v9p_inodes)];
     V9P_INODE *inode;
 
     for (inode = *bucket; inode; inode = inode->next)
-        if (inode->path == path) {
-            *out = inode->number;
-            return E_OK;
-        }
-    if (v9p_last_index == UINT32_MAX)
-        return ERANGE;
+        if (inode->path == path)
+            return inode;
     inode = ptos_xfs_alloc(sizeof(*inode));
     if (!inode)
-        return ENSMEM;
+        return NULL;
+    memset(inode, 0, sizeof(*inode));
     inode->path = path;
-    inode->number = ++v9p_last_index;
     inode->next = *bucket;
     *bucket = inode;
+    return inode;
+}
+
+static LONG v9p_file_index(UQUAD path, ULONG *out)
+{
+    V9P_INODE *inode = v9p_inode_for_path(path);
+
+    if (!inode)
+        return ENSMEM;
+    if (!inode->number) {
+        if (v9p_last_index == UINT32_MAX)
+            return ERANGE;
+        inode->number = ++v9p_last_index;
+    }
     *out = inode->number;
     return E_OK;
 }
@@ -462,6 +473,39 @@ static long _cdecl v9p_backing_size(const FILEPTR *file, ULONG *size)
         return ERANGE;
     *size = (ULONG)attr.size;
     return E_OK;
+}
+
+static void _cdecl v9p_backing_key(const FILEPTR *file, const void **identity, UQUAD *generation)
+{
+    const unsigned fields = V9P_ATTR_MODE | V9P_ATTR_SIZE | V9P_ATTR_MTIME | V9P_ATTR_CTIME;
+    P9GETATTR attr;
+    V9P_INODE *inode;
+
+    *identity = NULL;
+    *generation = 0;
+    if (v9p_getattr((ULONG)file->fc.index, &attr) < 0 ||
+        (attr.valid & fields) != fields || (attr.mode & XFS_IFMT) != XFS_IFREG ||
+        attr.size > INT32_MAX || attr.mtime_nsec >= 1000000000UL ||
+        attr.ctime_nsec >= 1000000000UL)
+        return;
+    inode = v9p_inode_for_path(attr.qid.path);
+    if (!inode || inode->generation == ~(UQUAD)0)
+        return;
+    /* QEMU's qid.version can stay unchanged on same-second writes.
+     * Compare the full-precision times and size as well as the version. */
+    if (!inode->generation || inode->version != attr.qid.version || inode->size != attr.size ||
+        inode->mtime_sec != attr.mtime_sec || inode->mtime_nsec != attr.mtime_nsec ||
+        inode->ctime_sec != attr.ctime_sec || inode->ctime_nsec != attr.ctime_nsec) {
+        inode->generation++;
+        inode->version = attr.qid.version;
+        inode->size = (ULONG)attr.size;
+        inode->mtime_sec = attr.mtime_sec;
+        inode->mtime_nsec = (ULONG)attr.mtime_nsec;
+        inode->ctime_sec = attr.ctime_sec;
+        inode->ctime_nsec = (ULONG)attr.ctime_nsec;
+    }
+    *identity = inode;
+    *generation = inode->generation;
 }
 
 static long _cdecl v9p_read_at(const FILEPTR *file, ULONG offset, void *buffer, LONG len)
@@ -805,6 +849,7 @@ void v9p_xfs_init(void)
         .component_names = v9p_component_names,
         .entry_stat = v9p_entry_stat,
         .backing_size = v9p_backing_size,
+        .backing_key = v9p_backing_key,
         .read_at = v9p_read_at,
         .ready = v9p_xfs_ready,
         .flags = PTOS_XFS_LEGACY_OPEN | PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_NO_DOS_ATTRIB |

@@ -4,6 +4,16 @@ static struct shared_exec_regions *shared_regions(const KPROC *p)
     return p->shared_exec?p->shared_exec:p->shared_inherited;
 }
 #if CONF_WITH_SHARED_VM_PEXEC || CONF_WITH_PRIVATE_CLONE
+/* The shared root already retains the canonical regions of a backed image.
+ * A capture of a whole PT_LOAD could mask mixed rights after RELRO or COW. */
+static BOOL shared_image_needs_capture(const KPROC *source)
+{
+#if CONF_WITH_ELF_SHARED
+    if (source->image_backed) return FALSE;
+#endif
+    return source->has_image;
+}
+
 static LONG shared_logical(struct shared_exec_regions *set,KPROC *source,VADDR va,VADDR bytes,UWORD access)
 {
     KASPACE_RESERVATION_INFO info;
@@ -130,7 +140,8 @@ LONG kproc_shared_dependencies_prepare(KPROC *target,KPROC *source)
     LONG error=ENSMEM;
     if(!target || !source || target==source || target->shared_exec || target->shared_inherited ||
         target->threads || target->mapping_preparation!=MAPPING_PREPARED ||
-        !source->active_space || !mapping_owner_live(source)) return EACCDN;
+        !source->active_space || !mapping_owner_live(source))
+        return EACCDN;
 #if !CONF_WITH_SHARED_VM_PEXEC
     /* Native private snapshots carry release authority for compatibility
      * pages and an optional lazy top stack. A new PROCESS sharing that
@@ -186,7 +197,7 @@ LONG kproc_shared_dependencies_prepare(KPROC *target,KPROC *source)
             ))
             DEPENDENCY(shared_logical(set,source,USER_STACK_TOP-stack_bytes(source),stack_bytes(source),ASPACE_PROT_USER));
     }
-    if(source->has_image) {
+    if(shared_image_needs_capture(source)) {
         for(i=0;i<source->layout.nseg;i++) if(source->layout.seg[i].memsz)
             DEPENDENCY(shared_logical(set,source,source->layout.seg[i].vaddr,
                                         source->layout.seg[i].memsz,ASPACE_PROT_USER));
@@ -394,11 +405,11 @@ LONG kproc_shared_exec_prepare(KPROC *source,KPROC *target,THREAD_STARTUP_ARGS *
     SHARED_TRY(shared_compat_logical(set,source,source->env_start,source->env_gen,
                                    &source->reservation_birth[1]));
     if(!source->legacy && owns_top_stack(source)) SHARED_TRY(shared_logical(set,source,USER_STACK_TOP-stack_bytes(source),stack_bytes(source),ASPACE_PROT_USER));
-    if(source->has_image) for(i=0;i<source->layout.nseg;i++)
+    if(shared_image_needs_capture(source)) for(i=0;i<source->layout.nseg;i++)
         if(source->layout.seg[i].memsz) SHARED_TRY(shared_logical(set,source,source->layout.seg[i].vaddr,
                                                                source->layout.seg[i].memsz,ASPACE_PROT_USER));
 #if CONF_WITH_ELF_SHARED
-    if(source->has_image) for(i=0;i<source->interpreter_layout.nseg;i++)
+    if(shared_image_needs_capture(source)) for(i=0;i<source->interpreter_layout.nseg;i++)
         if(source->interpreter_layout.seg[i].memsz) SHARED_TRY(shared_logical(set,source,source->interpreter_layout.seg[i].vaddr,
                 source->interpreter_layout.seg[i].memsz,ASPACE_PROT_USER));
 #endif

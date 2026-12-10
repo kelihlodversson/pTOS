@@ -82,6 +82,7 @@ typedef struct
     ULONG uid, gid;
     UQUAD nlink, rdev, size, blksize, blocks;
     UQUAD atime_sec, mtime_sec, ctime_sec; /* seconds since the Unix epoch, UTC */
+    UQUAD mtime_nsec, ctime_nsec;
 } P9GETATTR;
 
 /* Bits for the fields published in a directory XATTR. */

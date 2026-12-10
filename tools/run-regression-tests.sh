@@ -353,6 +353,9 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
         if [ -f "$disk/pieprobe.tos" ]; then
             cp "$disk/pieprobe.tos" "$host/VFSROOT/PIEPROBE.TOS"
         fi
+        if [ -f "$disk/LDSOAPP.ELF" ]; then
+            cp "$disk/LDSOAPP.ELF" "$host/LDSOAPP.ELF"
+        fi
         printf x >"$host/VFSROOT/INNER/MARKER"
         ln -s '../INNER/MARKER' "$host/VFSROOT/INNER/RELFILE"
         ln -s 'INNER' "$host/VFSROOT/DIRLINK"
@@ -1006,6 +1009,10 @@ virt-arm|virt-m68k-aspace)
         if ! grep -aqF 'native virtio-9p through XFS: PASS' "$suite_log" ||
            ! grep -aqF 'native virtio-9p symlink traversal exercised' "$suite_log"; then
             record "native virtio-9p XFS" FAIL "the default host drive did not pass filesystem tests"
+        fi
+        if grep -qx '#define CONF_WITH_ELF_SHARED 1' "$top/obj/autoconf.h" &&
+           ! grep -aqF 'native dynamic ELF executable from virtio-9p: PASS' "$suite_log"; then
+            record "native virtio-9p executable" FAIL "dynamic ELF launch or backing retirement did not pass"
         fi
     fi
     ;;

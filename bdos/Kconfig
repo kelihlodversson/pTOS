@@ -132,14 +132,12 @@ config CONF_PCLONE_ENTRY_ALIGNMENT
     default 2
 
 config CONF_WITH_MULTITHREADING
-    bool "Native process scheduling and multithreading"
-    depends on CONF_WITH_USER_ASPACE
-    default y
+    def_bool CONF_WITH_USER_ASPACE
     help
       Native PROCESS and THREAD scheduling, asynchronous launch, yield,
       child and thread waits, runnable Pclone and Ptermgrp. Managed
       processes own their descriptors, current directories and DTA state.
-      Available with or without a desktop.
+      Required on kernels with user address spaces, with or without a desktop.
 
 config CONF_WITH_PREEMPTION
     bool "Timer preemption of supported native USER continuations"

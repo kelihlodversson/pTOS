@@ -44,6 +44,12 @@ BOOL fileback_in_live_range(const FILE_BACKING *backing, ULONG offset)
     return TRUE;
 }
 
+BOOL fileback_current(const FILE_BACKING *backing)
+{
+    (void)backing;
+    return TRUE;
+}
+
 LONG fileback_shared_page(FILE_BACKING *backing, ULONG offset, BOOL write, PADDR *physical)
 {
     (void)backing; (void)offset; (void)write; (void)physical;

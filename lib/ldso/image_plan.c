@@ -48,6 +48,26 @@ static int overlap(uint32_t a, uint32_t n, uint32_t b, uint32_t m)
                         (uint64_t)b < (uint64_t)a + n;
 }
 
+/* A failed bounded read is reported through DL_BAD_ELF; the source's own
+ * context records the reason for callers that distinguish I/O errors. */
+static int fetch(const DL_IMAGE_SOURCE *source, uint32_t offset,
+                    uint32_t size, void *out)
+{
+    if (!source || !source->read || source->read(source->context, offset, size, out))
+        return DL_BAD_ELF;
+    return DL_OK;
+}
+
+static int memory_read(void *context, uint32_t offset, uint32_t size, void *out)
+{
+    const unsigned char *file = context;
+    unsigned char *to = out;
+
+    while (size--)
+        *to++ = file[offset++];
+    return 0;
+}
+
 static int covered(const DL_IMAGE *p, uint32_t address, uint32_t size,
                     uint32_t flags, int file_backed)
 {
@@ -71,10 +91,11 @@ int dl_image_range(const DL_IMAGE *p, uint32_t address, uint32_t size,
     return covered(p, address, size, flags, 0);
 }
 
-int dl_image_read(DL_IMAGE *out, const unsigned char *file, uint32_t length,
-                    uint32_t role, const DL_IMAGE_ABI *abi)
+int dl_image_read_source(DL_IMAGE *out, const DL_IMAGE_SOURCE *source,
+                            uint32_t length, uint32_t role, const DL_IMAGE_ABI *abi)
 {
     DL_IMAGE p;
+    unsigned char head[52], ph[32], interp[DL_MAX_INTERP];
     uint32_t endian, page, phoff, phnum, i, j, end = 0, dynoff = 0;
     uint32_t relro_va = 0, relro_size = 0, relro_off = 0, relro_fs = 0, phdr_va = 0;
     int have_dynamic = 0, have_interp = 0, have_relro = 0, have_phdr = 0;
@@ -83,48 +104,58 @@ int dl_image_read(DL_IMAGE *out, const unsigned char *file, uint32_t length,
         return DL_BAD_ELF;
     zero(out, sizeof(*out));
     zero(&p, sizeof(p));
-    if (!abi || !file || length < 52 || role < DL_IMAGE_DSO ||
+    if (!abi || length < 52 || role < DL_IMAGE_DSO ||
         role > DL_IMAGE_EXECUTABLE || (abi->endian != 1 && abi->endian != 2))
+        return DL_BAD_ELF;
+    if (fetch(source, 0, sizeof(head), head))
         return DL_BAD_ELF;
     endian = abi->endian;
     page = abi->page_size;
     if (!page || (page & (page - 1)) || !abi->max_span ||
-        file[0] != 0x7f || file[1] != 'E' || file[2] != 'L' || file[3] != 'F' ||
-        file[4] != 1 || file[5] != endian || file[6] != 1 ||
-        number(file + 18, 2, endian) != abi->machine ||
-        number(file + 20, 4, endian) != 1 ||
-        (number(file + 36, 4, endian) & ~abi->eflags_allowed) ||
-        (number(file + 36, 4, endian) & abi->eflags_required) != abi->eflags_required ||
-        number(file + 40, 2, endian) != 52 || number(file + 42, 2, endian) != 32)
+        head[0] != 0x7f || head[1] != 'E' || head[2] != 'L' || head[3] != 'F' ||
+        head[4] != 1 || head[5] != endian || head[6] != 1 ||
+        number(head + 18, 2, endian) != abi->machine ||
+        number(head + 20, 4, endian) != 1 ||
+        (number(head + 36, 4, endian) & ~abi->eflags_allowed) ||
+        (number(head + 36, 4, endian) & abi->eflags_required) != abi->eflags_required ||
+        number(head + 40, 2, endian) != 52 || number(head + 42, 2, endian) != 32)
         return DL_BAD_ELF;
-    p.type = number(file + 16, 2, endian);
+    p.type = number(head + 16, 2, endian);
     if ((p.type != 3 && (role != DL_IMAGE_EXECUTABLE || p.type != 2)))
         return DL_BAD_ELF;
-    p.entry = number(file + 24, 4, endian);
-    phoff = number(file + 28, 4, endian);
-    phnum = number(file + 44, 2, endian);
+    p.entry = number(head + 24, 4, endian);
+    phoff = number(head + 28, 4, endian);
+    phnum = number(head + 44, 2, endian);
     if (!phnum || phnum > DL_MAX_PHDRS || !extent(phoff, phnum * 32, length))
         return DL_BAD_ELF;
     p.phnum = phnum;
     p.base = UINT32_MAX;
     p.align = page;
     for (i = 0; i < phnum; i++) {
-        const unsigned char *ph = file + phoff + i * 32;
-        uint32_t type = number(ph, 4, endian), off = number(ph + 4, 4, endian);
-        uint32_t va = number(ph + 8, 4, endian), fs = number(ph + 16, 4, endian);
-        uint32_t ms = number(ph + 20, 4, endian), flags = number(ph + 24, 4, endian);
-        uint32_t align = number(ph + 28, 4, endian);
+        uint32_t type, off, va, fs, ms, flags, align;
+
+        if (fetch(source, phoff + i * 32, sizeof(ph), ph))
+            return DL_BAD_ELF;
+        type = number(ph, 4, endian);
+        off = number(ph + 4, 4, endian);
+        va = number(ph + 8, 4, endian);
+        fs = number(ph + 16, 4, endian);
+        ms = number(ph + 20, 4, endian);
+        flags = number(ph + 24, 4, endian);
+        align = number(ph + 28, 4, endian);
 
         if (type == PT_TLS || type == PT_PTOS_RELOC || type == PT_PTOS_IMPORTS ||
             (type == PT_GNU_STACK && (flags & DL_PF_X)))
             return DL_UNSUPPORTED;
         if (type == PT_INTERP) {
             if (have_interp++ || role != DL_IMAGE_EXECUTABLE || fs < 2 || fs != ms ||
-                fs > DL_MAX_INTERP || !extent(off, fs, length) || file[off] != '/' ||
-                file[off + fs - 1])
+                fs > DL_MAX_INTERP || !extent(off, fs, length) ||
+                fetch(source, off, fs, interp))
+                return DL_BAD_ELF;
+            if (interp[0] != '/' || interp[fs - 1])
                 return DL_BAD_ELF;
             for (j = 0; j < fs - 1; j++)
-                if (!file[off + j])
+                if (!interp[j])
                     return DL_BAD_ELF;
             p.interp_offset = off;
             p.interp_size = fs;
@@ -249,6 +280,21 @@ int dl_image_read(DL_IMAGE *out, const unsigned char *file, uint32_t length,
     }
     *out = p;
     return DL_OK;
+}
+
+int dl_image_read(DL_IMAGE *out, const unsigned char *file, uint32_t length,
+                    uint32_t role, const DL_IMAGE_ABI *abi)
+{
+    DL_IMAGE_SOURCE source;
+
+    if (!out)
+        return DL_BAD_ELF;
+    zero(out, sizeof(*out));
+    if (!file)
+        return DL_BAD_ELF;
+    source.read = memory_read;
+    source.context = (void *)file;
+    return dl_image_read_source(out, &source, length, role, abi);
 }
 
 int dl_image_file_range(const DL_IMAGE *p, uint32_t address, uint32_t size, uint32_t flags)

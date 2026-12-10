@@ -121,8 +121,19 @@ With CONF_WITH_ELF_SHARED, a standard PT_INTERP process may also protect
 pages belonging to its main executable/interpreter PT_LOAD segments. Kernel
 layouts establish ownership independently of the public basepage; the whole
 range must be segment pages, excluding gaps, stack and basepage. These pages
-are already privately backed. This allows LD.SO to seal RELRO after relocation;
-it does not allow Munmap to remove kernel-loaded images.
+are file-backed private mappings or anonymous BSS pages (#1102), so the
+change follows the ordinary mapping-region path below: untouched pages stay
+unbacked with only their recorded permissions, present pages are updated
+lazily, and boundary regions are split and coalesced. This allows LD.SO to
+seal RELRO after relocation; it does not allow Munmap to remove kernel-loaded
+images, including from another process sharing the address space. Psetlimit
+charges the executable and interpreter once against the core limit.
+Kernel-loaded images require a provider with a verifiable backing identity
+and version (FAT, RAM files without shared writers, or virtio-9p with file
+attributes). The kernel checks the version before and after each backing
+read. A changed or unverifiable version fails admission or a later file fault
+with an I/O error. On virtio-9p the key uses the full QID path and tracks
+changes in QID version, size and nanosecond mtime and ctime.
 
 Protection flags are NONE=0, READ=1, WRITE=2 and EXEC=4. Initially effective
 access is NONE, R, RW or RX; the x32 MMU implies read access when WRITE or
@@ -266,8 +277,11 @@ runner when boot-testing that configuration.
 LD.SO uses file-backed private mappings for DSO pages, keeps anonymous BSS,
 and seals segment permissions/RELRO after eager relocation. Code pages can
 remain physically shared across live programs; relocated writable pages become
-private on first write. The main executable and interpreter are still mapped
-privately by the kernel startup path. TLS and MAP_SHARED remain unsupported.
+private on first write. The kernel startup path maps the main executable and
+interpreter the same way (#1102), from retained file backings: clean file
+pages are shared by file identity and offset, writable pages become private
+on first write, and BSS stays anonymous demand-zero. TLS and MAP_SHARED remain
+unsupported.
 Run the tests for the 32-bit backends with tools/run-regression-tests.sh
 virt-arm, raspi2b-aspace or virt-m68k-aspace (suite "mmap"); the x32 ones are
 run as described above.
