@@ -367,7 +367,7 @@ LONG aes_read_event_message(WORD message[8], AESGLOBAL *global, BOOL polling)
         }
     }
     if (result == EAGAIN && !aes_lifecycle_wait_display(global) &&
-        aes_retry_message_redraw(message,global)) {
+        aes_retry_message_redraw(message,global,TRUE)) {
         app->redraw_payload_bytes = 0;
         return 16;
     }
@@ -414,6 +414,9 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
             return 1;
         }
         if (!result) continue;
+        if (result == EAGAIN && !event && !payload && length == 16 &&
+            !aes_lifecycle_wait_display(global) && aes_retry_message_redraw(buffer,global,FALSE))
+            return 1;
         if (result != EAGAIN || id == APR_NOWAIT) return 0;
         {
             ULONG mask = (aes_lifecycle_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_STREAM | CUIS_READY_CHILD) |

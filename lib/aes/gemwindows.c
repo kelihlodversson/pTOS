@@ -334,7 +334,7 @@ BOOL aes_message_redraw_pending(AESGLOBAL *global)
     return pending_redraw(global) != NULL;
 }
 
-BOOL aes_retry_message_redraw(WORD message[8], AESGLOBAL *global)
+BOOL aes_retry_message_redraw(WORD message[8], AESGLOBAL *global, BOOL bind)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     LONG session = aes_application_session(global);
@@ -345,7 +345,7 @@ BOOL aes_retry_message_redraw(WORD message[8], AESGLOBAL *global)
     CUIS_RECT damage;
     WORD redraw[8] = {WM_REDRAW};
     if (!pending_redraw(global)) return FALSE;
-    if (!scoped) {
+    if (bind && !scoped) {
         result = acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW);
         if (result != E_OK && result != EACCDN) return FALSE;
         /* The caller may have obtained mouse control since deferring the

@@ -1668,6 +1668,24 @@ static int classic_message_redraw_checks(void)
           display_block_requests == blocks && !aes_message_redraw_pending(&aes_global));
     CHECK(aes_end_legacy_redraw(&aes_global));
 
+    /* An appl_read message receive can claim a deferred redraw even while
+     * the display remains busy. Both blocking modes leave the grant alone. */
+    {
+        const WORD ids[] = {APR_NOWAIT,aes_global.ap_id};
+        unsigned int i;
+
+        display_error = EAGAIN;
+        for (i = 0; i < sizeof(ids)/sizeof(ids[0]); i++) {
+            CHECK(appl_write(aes_global.ap_id,16,message));
+            CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,received,0,
+                             NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER && aes_message_redraw_pending(&aes_global));
+            waits = wait_calls;
+            CHECK(appl_read(ids[i],16,received) && received[0] == WM_REDRAW && received[3] == id &&
+                  wait_calls == waits && !display_nesting && !aes_message_redraw_pending(&aes_global));
+        }
+        display_error = 0;
+    }
+
     /* A redraw header and its extension must stay in stream order. */
     {
         WORD extended[16] = {WM_REDRAW,0,16,id,9,20,8,7,123,1,2,3,4,5,6,7};
