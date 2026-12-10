@@ -1000,10 +1000,10 @@ WORD aes_frame_control(const WM_FRAME_STATE *state, LONG x, LONG y)
     if ((state->kind & FULLER) && x >= state->border.g_x+state->border.g_w-18 && x < state->border.g_x+state->border.g_w-2) return W_FULLER;
     return (state->kind & MOVER) ? W_NAME : 0;
 }
-BOOL aes_frame_move(LONG native, const WM_FRAME_STATE *state, LONG press_x, LONG press_y, GRECT *out, AESGLOBAL *global)
+BOOL aes_frame_move(LONG native, const WM_FRAME_STATE *state, LONG press_x, LONG press_y, GRECT *out, AESGLOBAL *global, BOOL backed)
 {
     LONG event[4], result;
-    (void)global; move_calls++;
+    (void)global; (void)backed; move_calls++;
     for (;;) {
         result = cuis_call6(CUIS_CONTROL_READ,native,(uintptr_t)&event[0],(uintptr_t)&event[1],
             (uintptr_t)&event[2],(uintptr_t)&event[3],0);
