@@ -891,7 +891,7 @@ static LONG track_opaque_move(LONG native, const WM_FRAME_STATE *state, LONG pre
 
     if (!aes_frame_metrics(&wbox,&hbox,&width,&height,global)) return EINVFN;
     status = cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,(QUAD)state->border.g_x,
-                        (QUAD)state->border.g_y,1,0,0);
+                        (QUAD)state->border.g_y,CUIS_MOVE_DRAG,0,0);
     if (status != E_OK) return status;
 
     for (;;) {
@@ -905,16 +905,18 @@ static LONG track_opaque_move(LONG native, const WM_FRAME_STATE *state, LONG pre
             !wm_move_position(&state->border,state->kind,press_x,press_y,event[0],event[1],
                               width,height,wbox,hbox,position)) break;
         if (!(event[2] & 1)) {
-            (void)cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,0,0,0,0,0);
-            return (event[3] & 1) != 0;
+            if (!(event[3] & 1)) break;
+            (void)cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,(QUAD)position->g_x,
+                            (QUAD)position->g_y,CUIS_MOVE_RELEASE,0,0);
+            return TRUE;
         }
         status = cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,(QUAD)position->g_x,
-                            (QUAD)position->g_y,1,0,0);
+                            (QUAD)position->g_y,CUIS_MOVE_DRAG,0,0);
         /* Release can race this update. Consume the queued release event
          * so its final position still becomes WM_MOVED. */
         if (status != E_OK && status != EACCDN) break;
     }
-    (void)cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,0,0,0,0,0);
+    (void)cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,0,0,CUIS_MOVE_CANCEL,0,0);
     return FALSE;
 }
 #endif

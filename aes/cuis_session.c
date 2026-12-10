@@ -540,6 +540,9 @@ static void damage_layer(const CDIS_LAYER *layer, const SCREEN_MODE_DESC *mode, 
  * geometry is only used by the compositor, never by hit testing. */
 static CUIS_WINDOW *move_preview;
 static LONG move_preview_x, move_preview_y;
+static ULONG move_preview_released_at;
+static BOOL move_preview_released;
+#define MOVE_PREVIEW_GRACE_TICKS 200 /* One second on the 200 Hz clock. */
 
 #endif
 
@@ -642,15 +645,18 @@ static void invalidate_frame(void)
 }
 
 #if CONF_WITH_AES_OPAQUE_MOVES
-static void set_move_preview(CUIS_WINDOW *window, LONG x, LONG y, BOOL enabled)
+static void set_move_preview(CUIS_WINDOW *window, LONG x, LONG y, ULONG state)
 {
+    BOOL enabled = state != CUIS_MOVE_CANCEL;
+    BOOL released = state == CUIS_MOVE_RELEASE;
     SCREEN_MODE_DESC mode;
     LONG menu = surface_owner ? surface_owner->surface_height : 0;
     CDIS_LAYER layer = {window->image, window->x, window->y,
                         window->width + window->outset_right, window->height + window->outset_bottom, FALSE};
 
     if (!enabled && move_preview != window) return;
-    if (enabled && move_preview == window && x == move_preview_x && y == move_preview_y) return;
+    if (enabled && move_preview == window && x == move_preview_x && y == move_preview_y &&
+        released == move_preview_released) return;
     screen_get_current_mode_desc(&mode);
     if (move_preview == window) {
         layer.x = move_preview_x;
@@ -660,8 +666,12 @@ static void set_move_preview(CUIS_WINDOW *window, LONG x, LONG y, BOOL enabled)
     layer.x = enabled ? x : window->x;
     layer.y = enabled ? y : window->y;
     damage_layer(&layer,&mode,menu);
-    if (!enabled) release_frame(FALSE);
+    /* Discard stale preview geometry without losing damage already captured
+     * by an unfinished frame. */
+    if ((!enabled || released) && frame_active()) invalidate_frame();
     move_preview = enabled ? window : NULL;
+    move_preview_released = released;
+    if (released) move_preview_released_at = cuis_input_ticks();
     move_preview_x = x;
     move_preview_y = y;
 }
@@ -690,7 +700,7 @@ static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *
         if (window == move_preview) {
             layer->x = move_preview_x + window->image_x;
             layer->y = move_preview_y + window->image_y;
-            layer->move_preview = TRUE;
+            layer->move_preview = !move_preview_released;
         }
 #endif
         sample_layer(window, layer, mode, menu);
@@ -823,6 +833,11 @@ static void compose_scanout(BOOL scheduled)
     if (!virtio_gpu_can_compose()) goto done;
 #endif
     tick = cuis_input_ticks();
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (move_preview && move_preview_released &&
+        tick - move_preview_released_at >= MOVE_PREVIEW_GRACE_TICKS)
+        set_move_preview(move_preview,0,0,CUIS_MOVE_CANCEL);
+#endif
     if (tick != last_tick) {
         last_tick = tick;
         kaspace_sample_shared(128);
@@ -847,7 +862,7 @@ static void compose_scanout(BOOL scheduled)
     if (menu && surface_owner->menu_image) compose_menu_strip(surface_owner->menu_image,&mode,menu);
     if (display_owner && (!overlay_front || overlay_front->client != display_owner)
 #if CONF_WITH_AES_OPAQUE_MOVES
-        && (!move_preview || move_preview->client != display_owner)
+        && (!move_preview || move_preview_released || move_preview->client != display_owner)
 #endif
        ) goto done;
     if (!frame_active()) {
@@ -983,7 +998,7 @@ static void cancel_controls(CUIS_WINDOW *window)
 {
     if (!window) return;
 #if CONF_WITH_AES_OPAQUE_MOVES
-    if (move_preview == window) set_move_preview(window,0,0,FALSE);
+    if (move_preview == window) set_move_preview(window,0,0,CUIS_MOVE_CANCEL);
 #endif
     if (window->control_count || (pointer_capture == window && pointer_control_drag))
         window->control_overflow = TRUE;
@@ -1361,6 +1376,10 @@ static BOOL route_pointer_to(ULONG changed, CUIS_CLIENT **routed)
     BOOL consumed;
     if (console_owner) return TRUE;
     if (!pointer_initialized || pointer_suppressed || pointer_legacy_drag) return FALSE;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (move_preview && move_preview_released && (changed & pointer_buttons))
+        set_move_preview(move_preview,0,0,CUIS_MOVE_CANCEL);
+#endif
     hit = window_at(pointer_x, pointer_y);
     if (mouse_owner) {
         if (mouse_owner->isolated_mouse) {
@@ -2098,8 +2117,8 @@ static void discard_overlays(CUIS_CLIENT *client, ULONG tid)
 static void release_display(CUIS_CLIENT *client)
 {
 #if CONF_WITH_AES_OPAQUE_MOVES
-    if (move_preview && move_preview->client == client)
-        set_move_preview(move_preview,0,0,FALSE);
+    if (move_preview && !move_preview_released && move_preview->client == client)
+        set_move_preview(move_preview,0,0,CUIS_MOVE_CANCEL);
 #endif
 #if CONF_WITH_CDIS_SURFACES
     discard_overlays(client,0);
@@ -3294,17 +3313,19 @@ create_done:
         break;
 #if CONF_WITH_AES_OPAQUE_MOVES
     case CUIS_WINDOW_MOVE_PREVIEW:
-        if (d > 1 || e || (d && (!valid_geometry(b,c,window->width,window->height) ||
+        if (d > CUIS_MOVE_RELEASE || e || (d && (!valid_geometry(b,c,window->width,window->height) ||
             (QUAD)b + window->width + window->outset_right > 0x7fffffffLL ||
             (QUAD)c + window->height + window->outset_bottom > 0x7fffffffLL))) return EINVAL;
         flags = cuis_input_lock();
         if (d && (!owns_display(client) || !window->visible || !window->image ||
-            !cdis_console_ready() || pointer_capture != window || !pointer_control_drag ||
-            (move_preview && move_preview != window))) {
+            !cdis_console_ready() ||
+            (d == CUIS_MOVE_DRAG && (pointer_capture != window || !pointer_control_drag ||
+                (move_preview && (move_preview != window || move_preview_released)))) ||
+            (d == CUIS_MOVE_RELEASE && (move_preview != window || move_preview_released)))) {
             cuis_input_unlock(flags);
             return EACCDN;
         }
-        set_move_preview(window,(LONG)b,(LONG)c,d != 0);
+        set_move_preview(window,(LONG)b,(LONG)c,(ULONG)d);
         cuis_input_unlock(flags);
         break;
 #endif
@@ -3318,9 +3339,16 @@ create_done:
             d + window->outset_right > 0x7fffffffULL || e + window->outset_bottom > 0x7fffffffULL ||
             (QUAD)b + (QUAD)d + window->outset_right > 0x7fffffffLL ||
             (QUAD)c + (QUAD)e + window->outset_bottom > 0x7fffffffLL) return EINVAL;
-        if (window->x == (LONG)b && window->y == (LONG)c &&
-            window->width == (LONG)d && window->height == (LONG)e) break;
         flags = cuis_input_lock();
+        if (window->x == (LONG)b && window->y == (LONG)c &&
+            window->width == (LONG)d && window->height == (LONG)e) {
+#if CONF_WITH_AES_OPAQUE_MOVES
+            if (move_preview == window && move_preview_released)
+                set_move_preview(window,0,0,CUIS_MOVE_CANCEL);
+#endif
+            cuis_input_unlock(flags);
+            break;
+        }
 #if CONF_WITH_CDIS_SURFACES
         old_x = window->x;
         old_y = window->y;

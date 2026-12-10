@@ -163,13 +163,30 @@ static int composition_checks(void)
     CHECK(test_scanout[17] == 123 && test_scanout[18] == 0xabababab);
 #if CONF_WITH_AES_OPAQUE_MOVES
     CHECK(cuis_display_lock(session, 1, 0) == E_OK);
-    set_move_preview(window_front, 1, 1, TRUE);
+    pointer_capture = window_front;
+    pointer_control_drag = TRUE;
+    CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     /* The preview's blue channel is 44 (300 & 255), over the rear's 218. */
     CHECK(test_scanout[11] == 352 && test_scanout[16] == 122);
     CHECK(window_front->x == 2 && window_front->y == 1);
-    set_move_preview(window_front, 0, 0, FALSE);
+
+    pointer_capture = NULL;
+    pointer_control_drag = FALSE;
+    CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 0, 1, CUIS_MOVE_RELEASE, 0) == E_OK);
     CHECK(cuis_display_lock(session, 0, 0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[10] == 300 && test_scanout[12] == 302 && window_front->x == 2);
+    CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 0, 1, 4, 3) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(!move_preview && test_scanout[10] == 300 && test_scanout[12] == 302);
+
+    CHECK(cuis_display_lock(session, 1, 0) == E_OK);
+    set_move_preview(window_front, 2, 1, CUIS_MOVE_RELEASE);
+    CHECK(cuis_display_lock(session, 0, 0) == E_OK);
+    input_ticks += MOVE_PREVIEW_GRACE_TICKS; cuis_compose_tick();
+    CHECK(!move_preview && test_scanout[10] == 300);
+    CHECK(cuis_window_service(CUIS_WINDOW_CONFIGURE, front, 2, 1, 4, 3) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     CHECK(test_scanout[11] == 218 && test_scanout[12] == 300);
 #endif

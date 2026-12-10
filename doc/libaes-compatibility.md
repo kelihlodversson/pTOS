@@ -74,7 +74,9 @@ frame. The
 option defaults to enabled on ARM and x32 builds with CDIS surfaces and to
 disabled on m68k. When a preview is unavailable, title-bar drags use the XOR
 outline. On release the application receives the standard `WM_MOVED` message
-and can commit the new geometry with `wind_set(WF_CURRXYWH)`.
+and can commit the new geometry with `wind_set(WF_CURRXYWH)`. CDIS holds the
+released preview at full opacity until the application responds, a new pointer
+press cancels it, or one second elapses.
 
 Native `aes_*` transport/session/window/message helpers are library-private
 and declared only in `lib/aes/native_bindings.h`. Applications use the standard
