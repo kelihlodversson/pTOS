@@ -81,6 +81,7 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_SURFACE_DETACH 0xffffffffUL
 #define CUIS_ENDPOINT_FD 97UL /* Query or acquire the GEMDOS wait descriptor. */
 #define CUIS_POINTER_UPDATE 99UL /* Session, operation, optional form. */
+#define CUIS_WINDOW_MOVE_PREVIEW 100UL /* Own window, x, y, enable. */
 #define CUIS_POINTER_FORM 0UL
 #define CUIS_POINTER_HIDE 1UL
 #define CUIS_POINTER_SHOW 2UL

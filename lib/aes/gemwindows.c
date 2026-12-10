@@ -710,12 +710,17 @@ static LONG flush_control(struct gem_window *window, LONG session, AESGLOBAL *gl
 static LONG service_drag(struct gem_window *window, const WM_FRAME_STATE *state, LONG session, AESGLOBAL *global)
 {
     BOOL sizing = window->control == W_SIZER;
+    const struct window_backing *backing = &window->backing;
+    BOOL backed = backing->surface && !backing->x && !backing->y &&
+        backing->width >= (LONG)window->current.g_w + 2 &&
+        backing->height >= (LONG)window->current.g_h + 2;
     window->control_selected = TRUE;
     if (paint_window(window,global) && (sizing ?
         aes_frame_size(window->native,state,window->drag_x,window->drag_y,&window->control_rectangle,global) :
         thumb_control(window->control) ? aes_frame_slide(window->native,state,window->control,
             window->drag_x,window->drag_y,&window->control_rectangle,global) :
-        aes_frame_move(window->native,state,window->drag_x,window->drag_y,&window->control_rectangle,global)))
+        aes_frame_move(window->native,state,window->drag_x,window->drag_y,
+                       &window->control_rectangle,global,backed)))
         window->control_message = sizing ? WM_SIZED : window->control == W_HELEV ? WM_HSLID :
             window->control == W_VELEV ? WM_VSLID : WM_MOVED;
     window->control = 0; window->control_selected = FALSE;

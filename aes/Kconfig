@@ -40,6 +40,15 @@ config CONF_WITH_LIBAES
 # Shared rendering/resource options also configure userspace libaes.
 if CONF_WITH_LIBAES
 
+config CONF_WITH_AES_OPAQUE_MOVES
+	bool "Opaque AES title-bar window moves"
+	depends on CONF_WITH_CDIS_SURFACES
+	default y if ARCH_ARM || ARCH_X86_64
+	help
+	  Preview title-bar moves by compositing the existing window backing
+	  at the drag position. GEM applications still receive WM_MOVED
+	  on release and commit the move through wind_set.
+
 config CONF_WITH_PCGEM
 	bool "PC-GEM compatible AES functions"
 	default y
