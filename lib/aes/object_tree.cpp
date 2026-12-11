@@ -1652,8 +1652,10 @@ extern "C" int16_t mt_menu_item_68k(uint32_t tree, uint16_t opcode, int16_t item
     }
     const bool registered = registered_menu && registered_menu->address == tree;
     ClassicMenuChange change{view, global, index, state};
-    if (!redraw || !registered) return change_classic_menu_item(&change, nullptr);
-    return aes_classic_menu_repaint(global, index, change_classic_menu_item, &change);
+    if (!redraw) return change_classic_menu_item(&change, nullptr);
+    if (registered) return aes_classic_menu_repaint(global, index, change_classic_menu_item, &change);
+    const GRECT clip{0, 0, INT16_MAX, INT16_MAX};
+    return change_classic_menu_item(&change, &clip);
 }
 
 #endif
