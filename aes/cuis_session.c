@@ -936,7 +936,7 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd,
     UQUAD flags;
     LONG result;
 
-    if (fd > UINT32_MAX || options > CUIS_SURFACE_DRAWN) return EINVAL;
+    if (fd > UINT32_MAX || options > CUIS_SURFACE_PARTIAL) return EINVAL;
     if ((handle == CUIS_REGION_MENU_BAR || handle == CUIS_REGION_BACKGROUND ||
          fd == CUIS_SURFACE_DETACH) && (x || y)) return EINVAL;
     if (handle == CUIS_REGION_MENU_BAR) {
@@ -986,9 +986,9 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd,
     flags = cuis_input_lock();
     old = window->image;
 #if CONF_WITH_AES_OPAQUE_MOVES
-    if (options == CUIS_SURFACE_DRAWN && old == image && image &&
+    if (options && old == image && image &&
         window->image_x == (LONG)x && window->image_y == (LONG)y) {
-        window->image_drawn = TRUE;
+        window->image_drawn = options == CUIS_SURFACE_DRAWN;
         cuis_input_unlock(flags);
         cdis_image_release(image);
         return E_OK;

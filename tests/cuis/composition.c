@@ -176,6 +176,9 @@ static int composition_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 0, 0, CUIS_SURFACE_DRAWN) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, CUIS_SURFACE_DRAWN) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, CUIS_SURFACE_PARTIAL) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, CUIS_SURFACE_DRAWN) == E_OK);
     test_images[1].width = 4;
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
     test_images[1].width = 0;
