@@ -12,6 +12,7 @@
 #include "../../lib/aes/transport.h"
 #include "../../lib/aes/application.h"
 #include "../../lib/aes/app_context.h"
+#include "../../lib/aes/classic_painter.h"
 #include "../../lib/aes/frames.h"
 #include "../../lib/aes/graphics.h"
 #include "../../lib/aes/vdi_binding.h"
@@ -931,6 +932,14 @@ int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
     (void)context;
     return token == 1 ? E_OK : EINVAL;
 }
+BOOL aes_paint_end(AESGLOBAL *global, LONG token)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    if (!app->windows.redraw_scopes || vdi_context_end(app->graphics.render_context,token) != E_OK)
+        return FALSE;
+    app->windows.redraw_scopes--;
+    return TRUE;
+}
 /* Window lifecycle tests isolate the private paint adapter; pixel and native
  * frame construction contracts run against production code in other suites. */
 static BOOL frame_paint_failure;
@@ -1614,11 +1623,14 @@ static int classic_message_redraw_checks(void)
     WORD id, other, message[8] = {WM_REDRAW,0,0,0,9,20,8,7};
     WORD received[8] = {0};
     VDI_SURFACE *other_surface;
+    GRECT work;
+    AES_WINDOW_SCOPE scope;
+    const LONG previous_at = window_at_result;
     ULONG blocks, waits;
 
     id = wind_create(0,0,0,100,100);
     other = wind_create(0,0,0,100,100);
-    CHECK(id > 0 && other > 0 && wind_open(id,10,20,30,40) && wind_open(other,10,20,30,40));
+    CHECK(id > 0 && other > 0 && wind_open(id,10,20,30,40) && wind_open(other,8,18,30,40));
     message[3] = id;
     aes_global.ap_4resv = CLASSIC_CONTEXT_TAG;
 
@@ -1632,6 +1644,12 @@ static int classic_message_redraw_checks(void)
           !app->windows.legacy_redraw && redraw_surface == other_surface);
     CHECK(wind_update(END_UPDATE) && !display_nesting);
     region_count = 0;
+
+    window_at_result = other;
+    CHECK(wind_get(id,WF_WORKXYWH,&work.g_x,&work.g_y,&work.g_w,&work.g_h));
+    CHECK(aes_classic_draw_begin(&aes_global,&work,&scope) && redraw_surface != other_surface);
+    CHECK(mt_wind_draw_end(&scope,&aes_global) && !display_nesting);
+    window_at_result = previous_at;
 
     CHECK(!app->graphics.mouse_depth);
     aes_begin_message_redraw(message,&aes_global);

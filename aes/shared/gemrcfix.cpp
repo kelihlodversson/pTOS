@@ -14,6 +14,7 @@ using classic_gem::BigLong;
 using classic_gem::BigWord;
 
 enum Table { objects, tedinfos, icons, bitmaps, trees, strings, images, table_count };
+constexpr UBYTE unchanged_role = 1;
 
 struct TableFormat {
     size_t size, alignment;
@@ -141,8 +142,11 @@ struct Relocation {
                 offset < range.start + range.count * Abi::tables[i].size) return false;
         }
         for (size_t i = 0; i < bytes; ++i) {
-            if (roles[offset + i] && roles[offset + i] != role) return false;
-            roles[offset + i] = role;
+            /* Relocated slots must agree on both the role and the byte
+             * position. Unchanged payloads can share individual bytes. */
+            const UBYTE mark = role == unchanged_role ? role : role + i * 8;
+            if (roles[offset + i] && roles[offset + i] != mark) return false;
+            roles[offset + i] = mark;
         }
         return true;
     }
@@ -153,7 +157,8 @@ struct Relocation {
         if (capacity < 0 || !region(offset, capacity ? capacity : 1, 1)) return false;
         const size_t limit = capacity ? size_t(capacity) : length - offset;
         for (size_t i = 0; i < limit; ++i)
-            if (!source[offset + i]) return payload(offset, capacity ? size_t(capacity) : i + 1, 1, 1);
+            if (!source[offset + i])
+                return payload(offset, capacity ? size_t(capacity) : i + 1, 1, unchanged_role);
         return false;
     }
 
@@ -177,7 +182,7 @@ struct Relocation {
         case G_ICON: return relocate_slot(at, entry(offset, icons), offset);
         case G_IMAGE: return relocate_slot(at, entry(offset, bitmaps), offset);
         case G_USERDEF:
-            return relocate_slot(at, payload(offset, Abi::user_size, Abi::user_align, 1), offset);
+            return relocate_slot(at, payload(offset, Abi::user_size, Abi::user_align, unchanged_role), offset);
         case G_STRING: case G_BUTTON: case G_TITLE:
             return relocate_slot(at, text(offset, 0), offset);
         case G_CICON:
@@ -218,7 +223,7 @@ struct Relocation {
     bool relocate_bitmap(size_t at, size_t bytes) const
     {
         const Address offset = Abi::pointer(source + at);
-        return relocate_slot(at, payload(offset, bytes, 2, 1), offset);
+        return relocate_slot(at, payload(offset, bytes, 2, unchanged_role), offset);
     }
 
     bool relocate_table_pointer(size_t at, Table table) const
@@ -233,7 +238,7 @@ struct Relocation {
 UBYTE slot_role(UWORD type)
 {
     switch (type & 0xff) {
-    case G_BOX: case G_IBOX: case G_BOXCHAR: return 1;
+    case G_BOX: case G_IBOX: case G_BOXCHAR: return unchanged_role;
     case G_STRING: case G_BUTTON: case G_TITLE: return 2;
     case G_TEXT: case G_BOXTEXT: case G_FTEXT: case G_FBOXTEXT: return 3;
     case G_ICON: return 4;
