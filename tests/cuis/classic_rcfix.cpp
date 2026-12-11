@@ -57,8 +57,10 @@ int main()
 
     /* A packed colour icon with one two-plane variant. The bitmap bytes
      * remain in guest order, with pointers encoded into the guest image. */
-    enum { ordinary = 64, table = 76, block = 84, variant = 138, total = 166 };
-    uint8_t packed[total] = {0}, relocated[total], extended_roles[total];
+    enum { ordinary = 64, table = 76, block = 84, width = 512, height = 256,
+           plane = (width / 16) * height * 2, variant = block + 38 + 2 * plane + 12,
+           total = variant + 22 + 3 * plane };
+    static uint8_t packed[total] = {0}, relocated[total], extended_roles[total];
     word(packed, 0, NEW_FORMAT_RSC);
     word(packed, 2, objects);
     word(packed, 18, 60);
@@ -71,8 +73,8 @@ int main()
     pointer(packed, ordinary, total);
     pointer(packed, ordinary + 4, table);
     pointer(packed, table + 4, UINT32_MAX);
-    word(packed, block + 22, 16);
-    word(packed, block + 24, 1);
+    word(packed, block + 22, width);
+    word(packed, block + 24, height);
     pointer(packed, block + 34, 1);
     word(packed, variant, 2);
     const libaes_classic_metrics metrics{320, 200, 8, 16};
@@ -81,7 +83,7 @@ int main()
     assert(pointer(relocated, table) == base + block);
     assert(pointer(relocated, block + 34) == base + variant);
     assert(pointer(relocated, variant + 2) == base + variant + 22);
-    assert(pointer(relocated, variant + 6) == base + variant + 26);
+    assert(pointer(relocated, variant + 6) == base + variant + 22 + 2 * plane);
     uint32_t guest_address = 0;
     assert(mt_rsrc_addr_68k(relocated, total, base, R_TREE, 0, &guest_address, 0));
     assert(guest_address == base + objects);

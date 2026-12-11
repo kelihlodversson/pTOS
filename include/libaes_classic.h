@@ -15,6 +15,7 @@ extern "C" {
 /* The emulator owns a zero-initialized, native AESGLOBAL for each guest
  * image. Only the public scalar fields are copied into classic AESGLOBAL. */
 int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch);
+int32_t mt_appl_wait_fd_68k(AESGLOBAL *host_global);
 int16_t mt_evnt_prepare_68k(AESGLOBAL *host_global);
 
 /* Validate a readable guest span and return its identity-mapped address.
@@ -74,14 +75,14 @@ int16_t mt_menu_popup_68k(uint32_t tree, const int16_t *menu, const int16_t *pos
                             libaes_classic_read read_span,
                             libaes_classic_write write_span, void *context);
 
-/* Prepare an ordinary classic resource in staging storage. Original,
+/* Prepare a classic resource in staging storage. Original,
  * staging and the byte-per-byte roles buffer must be disjoint. */
 int16_t mt_rsrc_fix_68k(const void *source, void *staged, uint8_t *roles,
-                        uint16_t length, uint32_t base, const libaes_classic_metrics *metrics);
+                        uint32_t length, uint32_t base, const libaes_classic_metrics *metrics);
 
 /* Look up an entry in an already relocated classic image. With slot_only,
  * return only an address of an assignable pointer slot. */
-int16_t mt_rsrc_addr_68k(const void *source, uint16_t length, uint32_t base,
+int16_t mt_rsrc_addr_68k(const void *source, uint32_t length, uint32_t base,
                          int16_t type, int16_t index, uint32_t *value, int16_t slot_only);
 #endif
 

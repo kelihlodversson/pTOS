@@ -210,6 +210,8 @@ static BOOL scan_disk_ciconblk(const struct disk_rsc *disk, LONG offset,
     if ((disk_word(disk, offset+22L) < 0) || (disk_word(disk, offset+24L) < 0)
         || (words < 0L) || (words > (disk->size-DISK_CICONBLK_SIZE-DISK_CICON_TEXT_SIZE)/4L))
         return FALSE;
+    if (!disk_range(disk, offset, DISK_CICONBLK_SIZE + words*4L + DISK_CICON_TEXT_SIZE))
+        return FALSE;
     pos = offset + DISK_CICONBLK_SIZE + words*4L + DISK_CICON_TEXT_SIZE;
     count = disk_ulong(disk, offset+D_CICONBLK_MAINLIST);
     if (!disk_range(disk, pos, 0L) || (count > (ULONG)(0x7fffL-info->cicons))
@@ -299,7 +301,7 @@ static void classic_address(UBYTE *out, LONG at, ULONG address)
     out[at+3] = address;
 }
 
-BOOL aes_classic_packed_cicons(const UBYTE *source, UBYTE *out, UWORD length,
+BOOL aes_classic_packed_cicons(const UBYTE *source, UBYTE *out, ULONG length,
                               ULONG base, const UBYTE **table, LONG *count)
 {
     struct disk_rsc disk;
@@ -307,7 +309,7 @@ BOOL aes_classic_packed_cicons(const UBYTE *source, UBYTE *out, UWORD length,
     LONG i, j, at, words, variants, pos, header, planes, bytes;
     BOOL selected;
 
-    if (!disk_header(&disk, source, length) || disk.size != length ||
+    if (length > INT32_MAX || !disk_header(&disk, source, (LONG)length) || disk.size != (LONG)length ||
         (ULONG)length-1 > UINT32_MAX-base || !scan_disk_cicons(&disk, &info))
         return FALSE;
     *table = info.table ? out + info.table : NULL;

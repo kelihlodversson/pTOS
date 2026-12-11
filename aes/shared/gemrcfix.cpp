@@ -333,10 +333,11 @@ extern "C" BOOL rs_rcfix_classic(const UBYTE *source, UBYTE *staged, UBYTE *role
            relocate_resource<ClassicAbi>(source, staged, roles, address, header, colours, ncolours);
 }
 extern "C" int16_t mt_rsrc_fix_68k(const void *source, void *staged, uint8_t *roles,
-                                      uint16_t length, uint32_t base,
+                                      uint32_t length, uint32_t base,
                                       const libaes_classic_metrics *metrics)
 {
-    if (!source || !staged || !roles || length < sizeof(RSHDR) || !metrics ||
+    if (!source || !staged || !roles || length < sizeof(RSHDR) || length > INT32_MAX ||
+        length - 1U > UINT32_MAX - base || !metrics ||
         metrics->width <= 0 || metrics->cell_width <= 0 || metrics->cell_height <= 0)
         return 0;
     const auto *original = static_cast<const UBYTE *>(source);
@@ -368,7 +369,7 @@ extern "C" int16_t mt_rsrc_fix_68k(const void *source, void *staged, uint8_t *ro
     return 1;
 }
 
-extern "C" int16_t mt_rsrc_addr_68k(const void *source, uint16_t length, uint32_t base,
+extern "C" int16_t mt_rsrc_addr_68k(const void *source, uint32_t length, uint32_t base,
                                        int16_t type, int16_t index, uint32_t *value,
                                        int16_t slot_only)
 {

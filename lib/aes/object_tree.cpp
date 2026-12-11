@@ -583,6 +583,7 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         return false;
     const uint32_t value = spec.value();
     const uint16_t type = object.ob_type & 0xff;
+    if (value == UINT32_MAX && payload.edit) return false;
     if (value == UINT32_MAX || type == G_BOX || type == G_IBOX || type == G_BOXCHAR) {
         object.ob_spec.index = LONG(value);
         return true;
@@ -1020,7 +1021,8 @@ BOOL load_classic_popup(void *context, WORD index, OBJECT *object)
     ClassicObject source;
     if (index < ROOT || uint32_t(index) >= view.count || !view.load(index, source))
         return false;
-    switch (source.type.value() & 0xff) {
+    const uint16_t type = source.type.value() & 0xff;
+    switch (type) {
     case G_BOX: case G_IBOX: case G_STRING: case G_TITLE:
         break;
     default:
@@ -1028,6 +1030,7 @@ BOOL load_classic_popup(void *context, WORD index, OBJECT *object)
     }
     PaintPayload payload{};
     if (!decode_paint_object(view, source, *object, payload)) return false;
+    if ((type == G_STRING || type == G_TITLE) && object->ob_spec.index == -1) return false;
     object->ob_next = source.next.value();
     object->ob_head = source.head.value();
     object->ob_tail = source.tail.value();

@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-BOOL aes_classic_packed_cicons(const UBYTE *source, UBYTE *out, UWORD length,
+BOOL aes_classic_packed_cicons(const UBYTE *source, UBYTE *out, ULONG length,
                               ULONG base, const UBYTE **table, LONG *count);
 #ifdef __cplusplus
 }

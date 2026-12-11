@@ -4,6 +4,7 @@
 #include "cuis_process_receipt.h"
 /* Exercise the public GEM bindings against a failing/private transport. */
 #include "gem.h"
+#include "libaes_classic.h"
 #include "process_identity.h"
 #include "../../lib/aes/native_bindings.h"
 #include "gemerror.h"
@@ -2030,6 +2031,7 @@ int main(void)
     CHECK(mt_appl_init(&other) == 7 && other.ap_id == 7 && gl_apid == 7);
     CHECK(aes_global.ap_private == 0x12345678L && other.ap_private == 0x76543210L);
     CHECK(appl_init() == 7 && closes == 0); /* Repeated registration is idempotent. */
+    CHECK(mt_appl_wait_fd_68k(&aes_global) == MODEL_WAIT_FD);
     window_at_result = 0;
     CHECK(wind_find(-32768,32767) == 0 && window_at_calls == 1);
     CHECK(window_at_x == (UQUAD)(QUAD)-32768 && window_at_y == 32767);

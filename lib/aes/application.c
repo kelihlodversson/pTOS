@@ -188,6 +188,11 @@ int16_t mt_evnt_prepare_68k(AESGLOBAL *global)
 {
     return registered(global) && aes_end_legacy_redraw(global);
 }
+
+int32_t mt_appl_wait_fd_68k(AESGLOBAL *global)
+{
+    return registered(global) ? aes_app_context(global)->wait_fd : EIHNDL;
+}
 #endif
 
 #if !defined(__m68k__)
@@ -205,6 +210,7 @@ short mt_appl_exit(AESGLOBAL *global)
     if (context->session >= 0) {
         LONG close = cuis_call6(CUIS_ENDPOINT_FD,context->session,CUIS_FD_RELEASE,0,0,0,0);
         if (close < 0 && close != EIHNDL) return 0;
+        context->wait_fd = -1;
         if (aes_session_close(context->session) != E_OK) return 0;
         context->session = -1;
         aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
