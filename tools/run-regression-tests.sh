@@ -310,14 +310,7 @@ c.save(sys.argv[1])' "$disk/GEMSYS/FONTS/LIBSANS.TTC" \
     # QEMU's vvfat writer cannot model (it asserts in
     # check_directory_consistency): use real sectors there, as the x86 boot
     # does. REGRESSION_RAW_DISK=0/1 overrides.
-    raw_disk=${REGRESSION_RAW_DISK:-}
-    if [ -z "$raw_disk" ]; then
-        if grep -q '^#define CONF_WITH_PROCESS_FILES 1' "$top/obj/autoconf.h"; then
-            raw_disk=1
-        else
-            raw_disk=0
-        fi
-    fi
+    raw_disk=${REGRESSION_RAW_DISK:-1}
     case $machine in
     raspi0 | raspi2b | raspi2b-aspace)
         if [ "$raw_disk" = 1 ]; then
@@ -794,7 +787,6 @@ fi
 
 # A managed THREAD's Pexec(0) children are anchors (#1015).
 if grep -q '^#define CONF_WITH_MULTITHREADING 1' "$top/obj/autoconf.h" &&
-   grep -q '^#define CONF_WITH_USER_ASPACE 1' "$top/obj/autoconf.h" &&
    ! grep -aqF 'native anchored Pexec(0) chains, exit modes and peers: PASS' "$suite_log"; then
     record "native anchored Pexec(0) chains" FAIL "anchored synchronous chains did not pass"
 fi
@@ -869,13 +861,11 @@ if [ -f "$top/test-dir/STKVEC.ELF" ] &&
     record "native Pexecve syscall" FAIL "configured syscall probe did not execute"
 fi
 
-if grep -q '^#define CONF_WITH_FPOLL_TIME64 1' "$top/obj/autoconf.h" &&
-   ! grep -aq 'native Fpoll_time64 descriptor generations and scheduler deadlines: PASS' "$suite_log"; then
+if ! grep -aq 'native Fpoll_time64 descriptor generations and scheduler deadlines: PASS' "$suite_log"; then
     record "native Fpoll_time64" FAIL "configured descriptor and deadline probe did not pass"
 fi
 
-if grep -q '^#define CONF_WITH_FPIPE 1' "$top/obj/autoconf.h" &&
-   ! grep -aq 'native Fpipe blocking, ownership and readiness: PASS' "$suite_log"; then
+if ! grep -aq 'native Fpipe blocking, ownership and readiness: PASS' "$suite_log"; then
     record "native Fpipe" FAIL "configured pipe ownership and blocking probe did not pass"
 fi
 
@@ -950,8 +940,7 @@ case "$machine" in
             if ! grep -aq 'native Pclone ABI prefix/flags/pointers/atomic outputs: PASS' "$suite_log"; then
                 record "native Pclone ABI contract" FAIL "public trap matrix did not execute successfully"
             fi
-            if grep -q '^#define CONF_WITH_USER_ASPACE 1' "$top/obj/autoconf.h" &&
-               ! grep -aqF 'native anchored Pexec(0) child owns dependents: PASS' "$suite_log"; then
+            if ! grep -aqF 'native anchored Pexec(0) child owns dependents: PASS' "$suite_log"; then
                 record "native anchored Pexec(0)" FAIL "a Pexec(0) child did not run as an anchor (#1015)"
             fi
             if ! grep -aq 'native shared image execute policy nested/orphan: PASS' "$suite_log"; then
@@ -974,13 +963,11 @@ if [ "${FPOLL_PROVIDER_TEST:-0}" = 1 ] &&
 fi
 # The XFS probes run in the managed Pclone test worker.
 if grep -qx '#define CONF_WITH_MULTITHREADING 1' "$top/obj/autoconf.h" &&
-   grep -qx '#define CONF_WITH_XFS 1' "$top/obj/autoconf.h" &&
    grep -qx '#define CONF_WITH_XFS_TEST 1' "$top/obj/autoconf.h"; then
     if ! grep -aqF 'native FreeMiNT XFS over shared XFS descriptions: PASS' "$suite_log"; then
         record "native FreeMiNT XFS bridge" FAIL "the XFS fixture did not pass"
     fi
-    if grep -qx '#define CONF_WITH_FPOLL_TIME64 1' "$top/obj/autoconf.h" &&
-       ! grep -aqF 'native XFS Fcntl and pollable device ownership: PASS' "$suite_log"; then
+    if ! grep -aqF 'native XFS Fcntl and pollable device ownership: PASS' "$suite_log"; then
         record "native XFS Fcntl and pollable device" FAIL "the device ioctl, notify and close fixture did not pass"
     fi
 fi
@@ -997,8 +984,7 @@ virt-arm|virt-m68k-aspace|raspi0|raspi2b-aspace)
 esac
 # End native initial-entry marker.
 
-if grep -qx '#define CONF_WITH_XFS 1' "$top/obj/autoconf.h" &&
-   ! grep -aqF 'native FAT through XFS directory and OFD: PASS' "$suite_log"; then
+if ! grep -aqF 'native FAT through XFS directory and OFD: PASS' "$suite_log"; then
     record "native FAT XFS" FAIL "the FAT directory and native-handle probe did not pass"
 fi
 

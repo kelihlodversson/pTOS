@@ -10,7 +10,6 @@
 #define KPROC_H
 
 #include "bdosdefs.h"
-#if CONF_WITH_USER_ASPACE
 #if CONF_WITH_MMAP
 #include "mman.h"
 typedef struct { struct kproc *process; struct kaspace *space; } MAPPING_MUTATION;
@@ -37,7 +36,6 @@ LONG kproc_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection);
 #include "procmem.h"      /* ASPACE */
 #include "kaspace.h"      /* reservation-hold token, internal only */
 #include "progimage.h"
-#endif
 
 /*
  * A classic PRG on the 68k keeps the TOS contract (doc/mmu-address-space.txt):
@@ -45,12 +43,7 @@ LONG kproc_mprot(PD *pd, UQUAD address, UQUAD length, UQUAD protection);
  * stack pointer at the top of the TPA and manages it itself, and Mshrink()
  * gives the rest back.  Programs in ELF have a private stack and no such TPA.
  */
-#if CONF_WITH_USER_ASPACE && defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
-#define KPROC_LEGACY_PRG 1
-#define KPROC_LEGACY_TPA_MAX  0x100000L    /* half of the window of procmem */
-#else
 #define KPROC_LEGACY_PRG 0
-#endif
 
 
 
@@ -76,9 +69,7 @@ void kproc_destroy(PD *pd);
 typedef struct kproc KPROC;
 struct _dnd;
 struct dta_info;
-#if CONF_WITH_PROCESS_FILES
 void kproc_invalidate_file_snapshots(void);
-#endif
 
 #include "process_identity.h"
 #include "process_completion.h"
@@ -95,7 +86,7 @@ void kproc_release(KPROC *process);
 /* Duplicate an already owned live or retired identity; caller keeps its own
  * reference across this serialized acquisition. No numeric lookup/authority. */
 KPROC *kproc_retain_identity(KPROC *process);
-#if CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING
+#if CONF_WITH_MULTITHREADING
 struct process_exec_handle;
 struct process_exec_handle **kproc_exec_handles(KPROC *owner);
 /* Read from a retained PROCESS. Publish when CLOSE consumes a right, before
@@ -130,7 +121,6 @@ BOOL kproc_test_number_next(UQUAD *previous, UQUAD *number);
 UQUAD kproc_test_number_cursor(UQUAD replacement); /* serialized test injection only */
 /* Restrict the next PID search to a bounded number of candidates for tests. */
 void kproc_test_pid_search(WORD previous, UWORD candidates);
-#if CONF_WITH_USER_ASPACE
 /* Test private pending images only; this does not enable active VM sharing. */
 struct kaspace;
 ULONG kproc_test_child_ticks(const KPROC *process);
@@ -140,16 +130,13 @@ struct kaspace *kproc_test_retain_active(PD *pd);
 /* Non-runnable ownership test only; does not establish VM sharing policy. */
 BOOL kproc_test_share_active(PD *pd, struct kaspace *space);
 #endif
-#endif
 /* The launching process, recorded by proc_go() and used by Pterm() instead
  * of the user-writable p_parent field. */
 void kproc_set_parent(PD *pd, PD *parent);
 PD *kproc_get_parent(PD *pd);
-#if CONF_WITH_USER_ASPACE
 /* Borrowed only for immediate notification; NULL if the tracked parent has
  * retired. Does not keep its PD or heavyweight resources alive. */
 PD *kproc_notification_parent(PD *pd);
-#endif
 void kproc_mark_started(PD *pd);        /* proc_go() launched it */
 /* The process-id calls (bdos/mintproc.c).  A pid is 1..32767 and names a record;
  * 0 is the kernel's own context, which has none and is every boot-time basepage's
@@ -160,7 +147,6 @@ WORD kproc_pid(PD *pd);                 /* 0: no record */
  * without writing. The caller owns the reference; no PD is borrowed. */
 void kproc_set_executable_name(PD *pd, const char *path);
 LONG kproc_ref_name(const KPROC *process, char *name, ULONG capacity);
-#if CONF_WITH_USER_ASPACE
 /* Snapshot all live standard-handle aliases into OPNFILES counters. */
 void kproc_standard_file_refs(ULONG *references);
 /* Unpublish the aliases of this exact file owner before retiring it. */
@@ -171,11 +157,8 @@ void kproc_file_owner_invalidate(struct file_owner *owner);
 BOOL kproc_begin_file_cleanup(PD *pd);
 BOOL kproc_file_references_allowed(PD *pd);
 void kproc_note_file_cleanup(PD *pd, LONG error, BOOL transferred);
-#if CONF_WITH_PROCESS_FILES
 void kproc_note_file_owner_cleanup(KPROC *,LONG error,BOOL transferred);
-#endif
 LONG kproc_ref_file_cleanup(const KPROC *process, ULONG *transferred);
-#endif
 WORD kproc_parent_pid(PD *pd);          /* 0: launched by the kernel, or no record */
 SBYTE kproc_get_prio(PD *pd);
 void kproc_set_prio(PD *pd, SBYTE prio);
@@ -186,20 +169,15 @@ ULONG kproc_count(void);                /* live records, for leak tests and S_ME
  * that was never launched, whose inherited file and directory references
  * are therefore still held. */
 BOOL kproc_discard(PD *pd);
-#if CONF_WITH_USER_ASPACE
 void kproc_discard_after_free(PD *pd);
-#endif
 BOOL kproc_unlaunched(PD *pd);
-#if CONF_WITH_USER_ASPACE
 /* Retained unstarted identity: checked no-allocation disposal ownership for
  * its recorded compatibility allocations, then final release after ixterm.
  * The finalizer identity stays owned through any pending THREAD retirement. */
 BOOL kproc_prepare_discard(KPROC *process);
 void kproc_finish_discard_allocations(KPROC *process);
-#endif
           /* has a record and was never launched */
 #endif
-#if CONF_WITH_USER_ASPACE
 struct kthread;
 struct kaspace;
 /* Borrowed execution policy; terminal processes cannot publish new work. */
@@ -424,13 +402,6 @@ VADDR kproc_user_entry(PD *pd);         /* image entry point; 0 if no image (it 
  * block is freed.
  */
 BOOL kproc_borrow(PD *launcher, void *block);
-#if CONF_WITH_LEGACY_PEXEC
-/* 68k staged Pexec from ring 3: who made a basepage, handing its blocks to
- * that caller, and checking a basepage it asks to launch (E_OK, EIMBA,
- * EPLFMT). */
-void kproc_hand_over(PD *caller, PD *child);
-LONG kproc_check_launch(PD *pd, PD *caller);
-#endif
 void kproc_set_creator(PD *pd, PD *creator);
 /* Pure allocation/borrow/staged-image mutation check, before any disposal. */
 BOOL kproc_allocation_disposal_allowed(const void *base);
@@ -524,7 +495,6 @@ LONG kproc_allocation_duplicate(const KPROC_ALLOCATION_HOLD *source,
 
 BOOL kproc_validate_user_write(VADDR address, ULONG size);
 BOOL kproc_copy_from_user(void *dst, VADDR address, ULONG size);
-#if CONF_WITH_USER_ASPACE
 #if CONF_WITH_MULTITHREADING
 #include "ksched_cleanup.h"
 #endif
@@ -557,7 +527,6 @@ BOOL kproc_user_copy_write(KPROC_USER_COPY *,const void *);
 BOOL kproc_user_copy_valid(const KPROC_USER_COPY *);
 BOOL kproc_user_copy_range(KPROC_USER_COPY *,ULONG offset,void *,ULONG bytes);
 void kproc_user_copy_end(KPROC_USER_COPY *);
-#endif
 BOOL kproc_copy_to_user(VADDR address, const void *src, ULONG size);
 /* No demand backing, allocation, I/O or xterm. Call after ordinary preflight;
  * later mapping changes fail instead of unwinding resource-owning callers. */
@@ -571,7 +540,6 @@ BOOL kproc_copy_to_user_resident(VADDR address, const void *src, ULONG size);
 #if CONF_WITH_SHARED_VM_PEXEC && CONF_WITH_PRIVATE_CLONE_TEST
 void kproc_shared_test_fail_after(UWORD after);
 UWORD kproc_shared_test_steps(void);
-#endif
 #endif
 
 #endif

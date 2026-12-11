@@ -397,17 +397,14 @@ CPPFLAGS = $(CFLAGS)
 # Per-directory extra options; $(bios_copts) applies to bios/, and so on.
 # The USB code is conceptually part of the BIOS and needs access to the
 # BIOS private headers.  It also pulls in bdos/fs.h (via usb_global.h),
-# which needs -Ifs below when CONF_WITH_XFS is set.
+# which needs -Ifs below.
 usb_copts = $(addprefix -Ibios/,$(arch_subdirs)) -Ibios -Ifs
 
 # virtio_blk.c (bios/) needs the shared virtio-mmio transport header from
 # util/.
 bios_copts = -Iutil
 
-# bdosmain.c's osif() dispatch hook needs the pluggable filesystem layer's
-# public API from fs/, when CONF_WITH_XFS is set - as does every
-# other bdos/ file that includes fs.h, since FTAB now embeds a XFS_DIRREF
-# by value when that option is on.
+# GEMDOS dispatch and other users of fs.h need the filesystem headers in fs/.
 bdos_copts = -Ifs
 
 # fatfs.c (fs/) wraps the built-in FAT filesystem, so it needs bdos/'s
@@ -935,7 +932,7 @@ TOCLEAN += obj/vdi-contract-test
 
 ifdef TARGET_AMIGA_ROM
 $(IMAGE): $(EMUTOS_IMG) mkrom
-	./mkrom $(if $(CONF_AMIGA_ROM_512K),amiga-512,amiga) $< $@
+	./mkrom amiga-512 $< $@
 endif
 
 #
@@ -1523,7 +1520,7 @@ $(EMUCON_TOS): FORCE obj/x32/emucon.elf
 else
 EMUCON_MAKE = $(MAKE) -s -C cli CC=$(CC) ARCH=$(if $(ARCH_ARM),arm,m68k) \
     BUILD_M68K_LRA=$(if $(M68K_LRA_FLAGS),y,n) \
-    CLI_SSYSTEM=$(if $(filter y,$(CONF_WITH_USER_ASPACE)),1,0) \
+    CLI_SSYSTEM=1 \
     CLI_VECTOR_EXEC=$(if $(CONF_WITH_CLI_VECTOR_EXEC),1,0) \
     M68K_ELF=$(and $(ARCH_M68K),$(CONF_WITH_ELF_LOADER)) \
     M68K_PRG_FLAGS="$(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf)" \
@@ -1656,10 +1653,6 @@ ifdef CONF_WITH_REGRESSION_TESTS
 TEST_SUITES := $(sort $(foreach d,$(patsubst tests/%/,%,$(wildcard tests/*/)),\
                  $(if $(wildcard tests/$(d)/$(d).c),$(d))))
 
-ifndef CONF_WITH_FPIPE
-TEST_SUITES := $(filter-out local_sockets,$(TEST_SUITES))
-endif
-
 ifndef CONF_WITH_CDIS_SURFACES
 TEST_SUITES := $(filter-out cdis,$(TEST_SUITES))
 endif
@@ -1703,12 +1696,8 @@ TEST_SUITES := $(filter-out ptos_reloc_load,$(TEST_SUITES))
 endif
 
 # isolation shows from user mode what the per-process address spaces keep out
-# (ISOPROBE.TOS, built below, makes the forbidden accesses); there is nothing
-# to show where the processes share one address space, and x32 has its own
+# (ISOPROBE.TOS, built below, makes the forbidden accesses). x32 has its own
 # ring-3 probe at boot.
-ifndef CONF_WITH_USER_ASPACE
-TEST_SUITES := $(filter-out isolation broad_va,$(TEST_SUITES))
-endif
 ifndef CONF_WITH_MMAP
 TEST_SUITES := $(filter-out broad_va,$(TEST_SUITES))
 endif
@@ -1809,17 +1798,14 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(CONF_WITH_FAT_FILE_LIFETIMES),-DTEST_WITH_FAT_FILE_LIFETIMES) \
               $(if $(CONF_WITH_KPROC),-DTEST_WITH_KPROC) \
               $(if $(CONF_WITH_USER_COPY),-DTEST_WITH_USER_COPY) \
-              $(if $(CONF_WITH_USER_ASPACE),-DTEST_WITH_USER_ASPACE) \
+              -DTEST_WITH_USER_ASPACE \
               $(if $(ARCH_M68K),$(if $(MACHINE_VIRT_M68K),,-DTEST_WITH_M68K_LINE_F)) \
               $(if $(CONF_WITH_MULTITHREADING),-DTEST_WITH_MULTITHREADING) \
               $(if $(CONF_WITH_MFASTCALL),-DTEST_WITH_KERNEL_MFASTCALL) \
               $(if $(CONF_WITH_ELF_LOADER),-DTEST_WITH_ELF_LOADER) \
-              $(if $(CONF_WITH_XFS),-DTEST_WITH_XFS) \
-              $(if $(CONF_WITH_XFS),-DTEST_WITH_FAT_XFS) \
+              -DTEST_WITH_XFS -DTEST_WITH_FAT_XFS \
               $(if $(CONF_WITH_GEMDOS_SYNC),-DTEST_WITH_GEMDOS_SYNC) \
               $(if $(filter y,$(CONF_WITH_SHARED_VM_PEXEC)),$(if $(BUILD_TOOLCHAIN_ELF),,-DTEST_WITH_SHARED_VM_PEXEC)) \
-              $(if $(filter y,$(CONF_WITH_LEGACY_PEXEC)),-DTEST_WITH_LEGACY_PEXEC) \
-              $(if $(filter y,$(CONF_WITH_STAGED_PEXEC)),-DTEST_WITH_STAGED_PEXEC) \
               $(if $(filter y,$(CONF_WITH_FORK_RETURN_TEST)),-DTEST_WITH_FORK_RETURN_TEST) \
               $(if $(filter y,$(CONF_WITH_EXEC_REPLACEMENT_TEST)),-DTEST_WITH_EXEC_REPLACEMENT_TEST) \
               $(if $(filter y,$(CONF_WITH_EXEC_HANDOFF_TEST)),-DTEST_WITH_EXEC_HANDOFF_TEST) \
@@ -1833,9 +1819,9 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(and $(CONF_WITH_IMAGE_POLICY_TEST),$(CONF_WITH_PRIVATE_CLONE_TEST),$(CONF_WITH_PRIVATE_CLONE)),-DTEST_WITH_IMAGE_POLICY_TEST) \
               $(if $(filter y,$(CONF_WITH_PRIVATE_SNAPSHOT_TEST)),-DTEST_WITH_PRIVATE_SNAPSHOT) \
               $(if $(filter y,$(CONF_WITH_PROCESS_FILES_TEST)),-DTEST_WITH_PROCESS_FILES) \
-              $(if $(filter y,$(CONF_WITH_FPOLL_TIME64)),-DTEST_WITH_FPOLL_TIME64) \
+              -DTEST_WITH_FPOLL_TIME64 \
               $(if $(filter local_sockets,$(TEST_SUITES)),-DTEST_WITH_LOCAL_SOCKET_SUITE) \
-              $(if $(filter y,$(CONF_WITH_FPIPE)),-DTEST_WITH_FPIPE) \
+              -DTEST_WITH_FPIPE \
               $(if $(filter y,$(CONF_WITH_VOLUMEFS)),-DTEST_WITH_VOLUMEFS) \
               $(if $(filter y,$(CONF_WITH_RAMFS)),-DTEST_WITH_RAMFS) \
               $(if $(filter y,$(CONF_WITH_SIGNALS)),-DTEST_WITH_SIGNALS) \
@@ -2039,7 +2025,6 @@ TOCLEAN += EXEC200.TOS EXEC200B.TOS EXEC200P.TOS
 # with text. Setting only .text leaves the note at the default 4 MiB base
 # and makes the loader allocate the intervening span for every nested child.
 ifdef ARCH_M68K
-ifdef CONF_WITH_USER_ASPACE
 ifdef CONF_WITH_MULTITHREADING
 ifdef CONF_WITH_ELF_LOADER
 TEST_CLONE_ABI_FILES = CLNABI.TOS
@@ -2048,7 +2033,6 @@ CLNABI.TOS: $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext-segment=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
 	  $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB) \
 	  -L$(TEST_CLONE_LIBGCC_DIR) -lgcc -o $@
-endif
 endif
 endif
 endif
@@ -2360,13 +2344,11 @@ TEST_GLOBAL_BUILD += FIRST.TOS
 endif
 endif
 
-ifdef CONF_WITH_FPOLL_TIME64
 obj/process_transport_child.o: tests/process_transport/child.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 PROCXIT.TOS: $(TEST_STARTUP) obj/process_transport_child.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/process_transport_child.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 TEST_PROCESS_EXEC_FILES = PROCXIT.TOS
-endif
 
 # The x32 ldso_dynamic failure fixtures (a missing or bad library, a missing
 # interpreter) and the nested ordinary isolated launch they exercise.

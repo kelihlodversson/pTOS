@@ -4,7 +4,6 @@
 #include "string.h"
 #include "clone.h"
 #include "biosext.h"
-#if CONF_WITH_USER_ASPACE
 #include "fs.h"
 #include "bdosstub.h"
 #include "kproc.h"
@@ -55,9 +54,8 @@ static int clone_access(void *context, uintptr_t address, uint32_t size, int kin
     if (kind == CLONE_ACCESS_EXEC) return kproc_validate_user_exec((VADDR)address);
     return kproc_user_access(run, (VADDR)address, size, TRUE);
 }
-#endif
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING && CONF_WITH_PRIVATE_CLONE_TEST
+#if CONF_WITH_MULTITHREADING && CONF_WITH_PRIVATE_CLONE_TEST
 static LONG mapping_snapshot(VADDR output)
 {
     MAPPING_LIFETIME_SNAPSHOT snapshot={ {0} };
@@ -95,7 +93,6 @@ static LONG mapping_snapshot(VADDR output)
         if (j==i) v[MLT_OFD_REFS]+=sft[i].f_ofd->o_refs;
 #endif
     }
-#if CONF_WITH_PROCESS_FILES
     {
         const FTAB *owner;
 
@@ -105,7 +102,6 @@ static LONG mapping_snapshot(VADDR output)
                 v[MLT_SFT_REFS] += owner->f_use;
             }
     }
-#endif
     /* No fault, retain, reap or checkpoint: only resident checked copyout. */
     return aspace_copy_to_user(as,output,&snapshot,sizeof(snapshot))?E_OK:EIMBA;
 }
@@ -144,7 +140,6 @@ static LONG shared_move_probe(void)
 
 static long clone_request(uint64_t address, uint64_t size)
 {
-#if CONF_WITH_USER_ASPACE
     CLONE_ARGS args;
     LONG copy_error = E_OK;
     enum clone_copy_result copied;
@@ -229,7 +224,6 @@ static long clone_request(uint64_t address, uint64_t size)
             out.count[SP_SFT_STAGED]+=sft[i].f_staged_refs;
             out.count[SP_SFT_CLEANUP]+=sft[i].f_cleanup_refs;
         }
-#if CONF_WITH_PROCESS_FILES
         {
             const FTAB *owner;
 
@@ -239,7 +233,6 @@ static long clone_request(uint64_t address, uint64_t size)
                 out.count[SP_SFT_CLEANUP] += owner->f_cleanup_refs;
             }
         }
-#endif
         for(i=0;i<NCURDIR;i++) out.count[SP_DIRECTORY_USES]+=dirtbl[i].use;
         return kproc_copy_to_user_resident((VADDR)address,&out,sizeof(out))?E_OK:EIMBA;
     }
@@ -413,9 +406,6 @@ static long clone_request(uint64_t address, uint64_t size)
 #if !CONF_WITH_PRIVATE_CLONE
     if (args.flags & CLONE_PRIVATE_PID) return EINVFN;
 #endif
-#if !CONF_WITH_PROCESS_FILES
-    if (args.flags & CLONE_COPY_ALL_HANDLES) return EINVFN;
-#endif
 #if CONF_WITH_IMAGE_POLICY_TEST
     if (image_policy_test && ((args.flags&CLONE_SAME_PROCESS) || args.child_pid || args.child_tid)) return EINVAL;
 #endif
@@ -456,12 +446,10 @@ static long clone_request(uint64_t address, uint64_t size)
             (args.flags & CLONE_PRIVATE_PID) ? PROC_CLONE_PRIVATE_VM : PROC_CLONE_SHARE_VM;
         policy.resources = ((args.flags & CLONE_COPY_STANDARD_HANDLES) ? PROC_CLONE_COPY_STANDARD_HANDLES : 0) |
                            ((args.flags & CLONE_COPY_CWD) ? PROC_CLONE_COPY_CWD : 0);
-#if CONF_WITH_PROCESS_FILES
         if (args.flags & CLONE_COPY_ALL_HANDLES)
             policy.resources |= (args.flags & CLONE_PRIVATE_PID) ? PROC_CLONE_COPY_FILES : PROC_CLONE_COPY_DESCRIPTORS;
         if (args.flags & CLONE_CLOSE_ON_EXEC)
             policy.resources |= PROC_CLONE_CLOSE_ON_EXEC;
-#endif
 #if CONF_WITH_PROCESS_FILES_TEST
         if (files_test) policy.resources|=PROC_CLONE_COPY_FILES;
 #endif
@@ -488,10 +476,6 @@ static long clone_request(uint64_t address, uint64_t size)
         kproc_release(policy.source);
         return result;
     }
-#endif
-#else
-    (void)address;
-    (void)size;
 #endif
     /* Configurations without the native execution backend remain unsupported. */
     return EINVFN;
@@ -535,7 +519,7 @@ long xclone(uint64_t address, uint64_t size)
         return ksched_exec_handoff_test(&startup, (UWORD)(size - EXEC_HANDOFF_RUN));
     }
 #endif
-#if CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING
+#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope = { 0 };
     LONG result;
     /* Factory rollback may release files and yield. Keep local transactions

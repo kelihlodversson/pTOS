@@ -221,7 +221,6 @@ extern long kdos_dfree(long buffer, long drive);
 
 #endif /* __m68k__ */
 
-#if CONF_WITH_PROCESS_FILES
 #undef Fopen
 #undef Fcreate
 #undef Fclose
@@ -248,7 +247,6 @@ extern long kdos_dfree(long buffer, long drive);
 #define Fseek(off,fd,how) trap1_llw(GEMDOS_FSEEK32, off, fd, how)
 #define Fdatime(buf,fd,flag) trap1_llw(GEMDOS_FDATIME32, (long)(buf), fd, flag)
 #define Fsync(fd) trap1_wl(GEMDOS_FSYNC32, fd)
-#endif
 #endif
 
 #endif  /* x86-64 kernel or trap */

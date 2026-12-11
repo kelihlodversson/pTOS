@@ -16,9 +16,7 @@
 
 #include "emutos.h"
 #include "fs.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 #include "gemerror.h"
 #include "biosext.h"
 #include "kprint.h"
@@ -27,9 +25,7 @@
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #endif
-#if CONF_WITH_MMAP || CONF_WITH_PROCESS_FILES
 #include "kproc.h"
-#endif
 
 /* set when a Shutdown() has started; a second one is refused */
 static BOOL shutting_down;
@@ -42,7 +38,6 @@ static BOOL shutting_down;
  * others are not.
  */
 
-#if CONF_WITH_PROCESS_FILES
 /* The list stays linked while the iterator holds each owner. A finalizer can
  * retire other owners or open a replacement, so choose the next entry only
  * after the close and stop at the shutdown admission's last incarnation. */
@@ -83,7 +78,6 @@ static void close_native_owners(void)
         owner = next;
     }
 }
-#endif
 
 /* close every file that is open, whoever owns it */
 static void close_files(void)
@@ -91,11 +85,8 @@ static void close_files(void)
     volatile int i;
     volatile LONG k;
 
-#if CONF_WITH_USER_ASPACE
-#if CONF_WITH_PROCESS_FILES
     kproc_files_shutdown();
     close_native_owners();
-#endif
     for (i=0;i<OPNFILES;i++) {
         UQUAD incarnation=sft[i].f_incarnation;
         /* Bound work to references owned at admission, never a callback's
@@ -116,18 +107,6 @@ static void close_files(void)
             if (result.disposition!=FS_CLOSE_CONSUMED) break;
         }
     }
-#else
-    for (i = 0; i < OPNFILES; i++)
-        /* a slot used more than once (a redirected or inherited standard
-         * handle) needs one close for each use before it is free; a disk
-         * error gives the slot up */
-        for (k = sft[i].f_use; k > 0 && sft[i].f_own; k--)
-        {
-            if (setjmp(errbuf))
-                break;
-            xclose(i + NUMSTD);
-        }
-#endif
 }
 
 long xshutdown(LONG mode)

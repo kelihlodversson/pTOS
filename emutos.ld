@@ -59,16 +59,11 @@ ENTRY(C_SYM(os_entry))
  * though EMUTOS_LIVES_IN_RAM is set for it: unlike EmuTOS's other
  * RAM-resident targets, its .text is still placed at a fixed address
  * (the ARM kernel load address) rather than following REGION_RAM. */
-#if defined(MACHINE_AMIGA) && CONF_AMIGA_HIGHER_HALF && CONF_AMIGA_ROM_512K
+#if defined(MACHINE_AMIGA) && CONF_AMIGA_HIGHER_HALF
 /* the ROM is at 0x00f80000, and runs in the window, 0x80000000 above */
 # define ROM_ORIGIN 0x80f80000
-#elif defined(MACHINE_AMIGA) && CONF_AMIGA_HIGHER_HALF
-/* the ROM is at 0x00fc0000, and runs in the window, 0x80000000 above */
-# define ROM_ORIGIN 0x80fc0000
-#elif defined(MACHINE_AMIGA) && CONF_AMIGA_ROM_512K
-# define ROM_ORIGIN 0x00f80000
 #elif defined(MACHINE_AMIGA)
-# define ROM_ORIGIN 0x00fc0000
+# define ROM_ORIGIN 0x00f80000
 #elif defined (MACHINE_RPI) && CONF_WITH_HIGHER_HALF
 # define ROM_ORIGIN 0x80008000
 #elif defined (MACHINE_RPI)
@@ -237,7 +232,7 @@ SECTIONS
     .stack : LMA_LOW(.stack)
     {
         C_SYM(stkbot) = .;
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
         /* The boot CPU still loads its first managed program on this stack,
          * before entering the permanent scheduler root. Native loader/error
          * contexts (especially under LTO) exceed the legacy 2-KiB budget and
@@ -287,7 +282,7 @@ SECTIONS
          ASSERT(ABSOLUTE(C_SYM(shifty)) < 0x8000, "error: bad _shifty address");
 #endif
         ASSERT((ABSOLUTE(C_SYM(dskbuf)) & 3) == 0, "error: bad _dskbuf alignment");
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
         ASSERT(ABSOLUTE(__low_stram_end) <= M68K_LOW_KERNEL_LIMIT, "kernel low RAM overlaps private mappings");
 #elif !NO_LOW_MEMORY
         ASSERT(ABSOLUTE(__low_stram_end) <= 0x8000, "error: .low_stram section extends beyond 32k");

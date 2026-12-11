@@ -83,6 +83,7 @@ k = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
 k.load_config('configs/' + sys.argv[1] + '_defconfig')
 k.load_config('tools/hosted-legacy-profile.config', replace=False)
 k.syms['CONF_WITH_MMAP'].set_value(0)
+k.syms['CONF_WITH_CUIS'].set_value(0)
 if sys.argv[1] == 'pc-x86_64':
     k.syms['CONF_WITH_X86_64_MEMTEST'].set_value(2)
     assert k.syms['CONF_WITH_X86_64_MEMTEST'].str_value == 'y'

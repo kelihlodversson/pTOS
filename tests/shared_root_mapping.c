@@ -35,6 +35,13 @@ void doassert(const char *f,long l,const char *fn,const char *e)
 SBYTE get_default_handle(int i) { (void)i; return -1; }
 UQUAD procmem_gen(const void *p) { return p?1:0; }
 ULONG procmem_size(const void *p) { (void)p; return 0; }
+/* This MMU model creates processes with no file bindings. */
+BOOL process_files_prepare(PROCESS_FILES *table, PD *pd)
+{ (void)pd; CHECK(!table->page_count); return TRUE; }
+BOOL process_files_init(PROCESS_FILES *table, KPROC *owner, SBYTE *standard)
+{ table->owner=owner; table->standard=standard; return TRUE; }
+void process_files_discard_unpublished(PROCESS_FILES *table) { CHECK(!table->page_count); }
+void process_files_retire(PROCESS_FILES *table) { CHECK(!table->page_count); table->retiring=TRUE; }
 void kstack_free(PADDR p) { CHECK(!p); }
 void aspace_leave(ASPACE_ROOT r) { CHECK(!r); }
 void aspace_destroy(ASPACE *as) { CHECK(!as->destroyed); as->destroyed++; }

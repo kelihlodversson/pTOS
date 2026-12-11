@@ -141,22 +141,9 @@ LONG keyboard_map_lookup(UQUAD scancode, UQUAD table)
 
 LONG keytbl(const UBYTE* norm, const UBYTE* shft, const UBYTE* caps)
 {
-#if CONF_WITH_USER_ASPACE
     /* XBIOS Keytbl() returns a 32-bit pointer. current_keytbl is kernel
      * memory, so it cannot be exposed to a caller in its own address space. */
     return -1;
-#else
-    if (norm != (UBYTE*)-1) {
-        current_keytbl.norm = norm;
-    }
-    if (shft != (UBYTE*)-1) {
-        current_keytbl.shft = shft;
-    }
-    if (caps != (UBYTE*)-1) {
-        current_keytbl.caps = caps;
-    }
-    return (LONG) & current_keytbl;
-#endif
 }
 
 void bioskeys(void)

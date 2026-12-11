@@ -2,6 +2,7 @@
 #include "emutos.h"
 #include "biosext.h"
 #include "kproc.h"
+#include "process_files.h"
 #include "kaspace.h"
 #include "kthread.h"
 #include "proc_clone.h"
@@ -54,6 +55,19 @@ BOOL kproc_clone_private_runtime(KPROC *source, const KTHREAD *fork_caller)
 }
 LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source, const KTHREAD *fork_caller)
 { (void)target; (void)source; (void)fork_caller; abort(); }
+/* This fixture exercises clone requests without inherited file bindings. */
+LONG kproc_files_snapshot_begin(KPROC *source, KPROC_FILE_SNAPSHOT **snapshot)
+{ (void)source; (void)snapshot; abort(); }
+BOOL kproc_files_snapshot_validate(const KPROC_FILE_SNAPSHOT *snapshot)
+{ (void)snapshot; abort(); }
+LONG kproc_files_snapshot_prepare(KPROC_FILE_SNAPSHOT *snapshot, KPROC *target, UWORD policy)
+{ (void)snapshot; (void)target; (void)policy; abort(); }
+LONG kproc_files_snapshot_seal(KPROC_FILE_SNAPSHOT *snapshot)
+{ (void)snapshot; abort(); }
+void kproc_files_snapshot_commit(KPROC_FILE_SNAPSHOT *snapshot, KPROC *target)
+{ (void)snapshot; (void)target; abort(); }
+void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **snapshot)
+{ assert(snapshot && !*snapshot); }
 LONG aspace_clone(ASPACE *as, ASPACE **copy)
 { (void)as; (void)copy; abort(); }
 void aspace_cow_collapse(ASPACE *as)

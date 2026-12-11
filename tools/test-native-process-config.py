@@ -27,10 +27,12 @@ def expect(config, **expected):
     assert not config.warnings, config.warnings
 
 presets = sorted((root / 'configs').glob('*_defconfig'))
+built_in = ('CONF_WITH_USER_ASPACE', 'CONF_WITH_PROCESS_FILES', 'CONF_WITH_XFS',
+            'CONF_WITH_FPOLL_TIME64', 'CONF_WITH_FPIPE')
 for preset in presets:
     config = load(preset)
     on = lambda name: enabled(config, name)
-    assert on('CONF_WITH_USER_ASPACE'), preset
+    assert not any(name in config.syms for name in built_in), preset
     assert on('CONF_WITH_CLI') and on('CONF_WITH_ELF_LOADER'), preset
     assert 'CONF_WITH_AES' not in config.syms and 'CONF_EXTERNAL_CLI' not in config.syms
     if not on('ARCH_X86_64'):
@@ -39,8 +41,7 @@ for preset in presets:
         assert on('CONF_WITH_ARM_PMMU'), preset
     if on('MACHINE_VIRT_M68K'):
         assert on('CONF_REQUIRE_PMMU'), preset
-    native = on('CONF_WITH_USER_ASPACE')
-    exec_replace = native and on('CONF_WITH_ELF_LOADER')
+    exec_replace = on('CONF_WITH_ELF_LOADER')
     can_fork = on('ARCH_X86_64') or on('CPU_ARMV7') or (
         on('ARCH_M68K_CLASSIC') and not on('CONF_WITH_MFASTCALL') and
         not on('CONF_M68K_ROM_WINDOW'))
@@ -48,9 +49,9 @@ for preset in presets:
         on('ARCH_M68K_CLASSIC') and not on('CONF_WITH_MFASTCALL') and
         (on('MACHINE_VIRT_M68K') or on('CONF_M68K_ROM_WINDOW_040')))
     try:
-        expect(config, MULTITHREADING=native, PROCESS_FILES=native,
+        expect(config, MULTITHREADING=True,
                EXEC_REPLACE=exec_replace, FORK=exec_replace and can_fork,
-               PREEMPTION=native and can_preempt, IRQ_RESTART=native and can_preempt,
+               PREEMPTION=can_preempt, IRQ_RESTART=can_preempt,
                PRIVATE_CLONE=True)
     except AssertionError as error:
         raise AssertionError(preset.name, *error.args) from error
@@ -60,9 +61,8 @@ for preset in presets:
     config = load(preset)
     for symbol in ('CONF_WITH_ARM_PMMU', 'CONF_REQUIRE_PMMU', 'CONF_ATARI_HIGHER_HALF',
                    'CONF_AMIGA_HIGHER_HALF', 'CONF_WITH_PROCESS_ASPACES',
-                   'CONF_WITH_USER_ASPACE', 'CONF_WITH_MULTITHREADING'):
+                   'CONF_WITH_MULTITHREADING'):
         config.syms[symbol].set_value(0)
-    assert enabled(config, 'CONF_WITH_USER_ASPACE'), preset
     assert enabled(config, 'CONF_WITH_MULTITHREADING'), preset
     assert not any(node.prompt for node in config.syms['CONF_WITH_MULTITHREADING'].nodes)
     if not enabled(config, 'ARCH_X86_64'):

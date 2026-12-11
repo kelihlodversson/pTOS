@@ -23,9 +23,7 @@
 #include "proc.h"
 #include "kproc.h"
 #include "ksignal.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 #include "proc_clone.h"
 #include "process_fd.h"
 #include "process_observer.h"
@@ -35,9 +33,7 @@
 #include "exec_handoff.h"
 #endif
 #include "launch_args.h"
-#if CONF_WITH_FPOLL_TIME64
 #include "kheap.h"
-#endif
 #include "gemerror.h"
 #include "biosbind.h"
 #include "string.h"
@@ -103,20 +99,6 @@ static BOOL caller_has_aspace(void)
     return kproc_user_aspace(run) != NULL;
 }
 
-#if CONF_WITH_LEGACY_PEXEC
-/* 68k staged modes: the caller may only launch what the kernel made for it. */
-static LONG check_launch(PD *p)
-{
-    return caller_has_aspace() ? kproc_check_launch(p, run) : E_OK;
-}
-
-static void hand_over(PD *p)
-{
-    kproc_set_creator(p, run);
-    if (caller_has_aspace())
-        kproc_hand_over(run, p);
-}
-#endif
 
 /* Prepare the user address space while Pexec can still report allocation failure. */
 static BOOL prepare_launch(PD *p)
@@ -342,12 +324,10 @@ static void release_pd_files(PD *r)
     /* Close admission before any callback can attach another reference to
      * this retiring table, including an already-visited standard index. */
     if (!kproc_begin_file_cleanup(r)) return;
-#if CONF_WITH_PROCESS_FILES
     if (process_files_managed(r)) {
         process_files_retire(kproc_files(r));
         goto directories;
     }
-#endif
     /* Snapshot before removing aliases. Residual kernel references are not
      * a retiring PROCESS's explicit handle, nor another live alias. */
     kproc_standard_file_refs(explicit_refs);
@@ -367,9 +347,7 @@ static void release_pd_files(PD *r)
             release_file_reference(r,i+NUMSTD);
         }
 
-#if CONF_WITH_PROCESS_FILES
 directories:
-#endif
     release_pd_cwd(r);
     /* Inherited aliases and service-owned residual references reserve their
      * exact SFT incarnation, never this retiring PD address. */
@@ -466,18 +444,13 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
  * Shared ARM's internal veneer enters exec_common() separately. */
 static BOOL pexec_public_mode(WORD flag)
 {
-#if CONF_WITH_STAGED_PEXEC
-    UNUSED(flag);
-    return TRUE;
-#else
     return flag == PE_LOADGO || flag == PE_ASYNC_LOADGO || flag == PE_EXEC_REPLACE;
-#endif
 }
 long xexec(WORD flag, char *path, char *tail, char *env)
 {
     /* Only a kernel with user address spaces honours PE_KERNEL; elsewhere
      * the bit is not part of any mode and the call fails as before. */
-    WORD kernel = CONF_WITH_USER_ASPACE ? (flag & PE_KERNEL) : 0;
+    WORD kernel = flag & PE_KERNEL;
     /* Refused before any argument is used: no image, no ownership change. */
     if (kernel) {
         if (kproc_user_aspace(run)) return EINVFN;
@@ -487,7 +460,7 @@ long xexec(WORD flag, char *path, char *tail, char *env)
 #if CONF_WITH_EXEC_REPLACE
     if (flag == PE_EXEC_REPLACE) return proc_exec_replace(path, tail, env);
 #endif
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
     /* #1015: a managed caller's Pexec(0) child is an anchor, launched as by
      * Pexec(100) (it owns its basepage and environment, and can own
      * dependents), and the calling THREAD waits for exactly that child, as
@@ -517,7 +490,6 @@ long proc_exec_kernel_vectors(WORD mode, const char *path,
 
 
 #if CONF_WITH_PEXECVE
-#if CONF_WITH_FPOLL_TIME64
 static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
 {
     KSCHED_CLEANUP_SCOPE cleanup = {0};
@@ -608,7 +580,6 @@ done:
     ksched_cleanup_end(&cleanup);
     return result;
 }
-#endif
 
 LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
 {
@@ -621,7 +592,6 @@ LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
     LONG rc;
 
     switch (mode) {
-#if CONF_WITH_FPOLL_TIME64
     case PEXECVE_START_ATTRS:
     case PEXECVE_DEFER_ATTRS:
         return envp ? EINVAL : xpexecve_launch(mode, path, argv);
@@ -629,7 +599,6 @@ LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
         if (path || argv || envp)
             return EINVAL;
         return kproc_user_aspace(run) ? ksched_defer_cancel() : EACCDN;
-#endif
     case PE_LOADGO:
 #if CONF_WITH_MULTITHREADING
         if (ksched_anchor_launch_allowed()) {
@@ -695,7 +664,7 @@ long xexec_selftest(WORD flag, char *path, char *tail, char *env)
     return exec_common(flag|PE_KERNEL,path,tail,env,FALSE,NULL,NULL,NULL,NULL,NULL);
 }
 #endif
-#if CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING
+#if CONF_WITH_MULTITHREADING
 long proc_exec_observe(char *path, char *tail, char *env, char *directory,
                        PROCESS_OBSERVER **out)
 {
@@ -737,7 +706,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #if CONF_WITH_MULTITHREADING
     LONG scheduled_result;
 #endif
-    BOOL kernel = CONF_WITH_USER_ASPACE && (flag & PE_KERNEL) != 0;
+    BOOL kernel = (flag & PE_KERNEL) != 0;
     const BOOL accessory = FALSE;
     long needed;
     PGM_FILE fh;
@@ -746,7 +715,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #endif
     PD *cur_p; /* assigned before setjmp, never changed across its return */
     FS_ERROR_SCOPE loader_error;
-#if CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING
+#if CONF_WITH_MULTITHREADING
     PROCESS_OBSERVER *observed = NULL;
 #else
     UNUSED(observe);
@@ -831,26 +800,8 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
             xexec_free(p);
             return rc;
         }
-#if CONF_WITH_USER_ASPACE && CONF_WITH_LEGACY_PEXEC
-        hand_over(p);
-#endif
 
         return (long)p;
-#if CONF_WITH_MULTITHREADING && CONF_WITH_LEGACY_PEXEC
-    case 104: /* m68k MMU: async shared-VM start of a staged PRG (#1018) */
-#if CONF_WITH_SHARED_VM_PEXEC
-        return caller_has_aspace() ? proc_shared_vm_exec((PD *)tail,TRUE) : EINVFN;
-#else
-        return EINVFN;
-#endif
-    case PE_ASYNC_GO_FREE:
-        if (!ksched_async_allowed()) return EINVFN;
-        p = (PD *)tail;
-        rc = check_launch(p);
-        if (rc) return rc;
-        if (!kproc_create(p)) return ENSMEM;
-        return ksched_spawn(p);
-#endif
 #if CONF_WITH_MULTITHREADING
     case PE_ASYNC_LOADGO:
         if (!ksched_async_allowed()) return EINVFN;
@@ -858,11 +809,6 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #endif
     case PE_GOTHENFREE:
         p = (PD *) tail;
-#if CONF_WITH_USER_ASPACE && CONF_WITH_LEGACY_PEXEC
-        rc = check_launch(p);
-        if (rc)
-            return rc;
-#endif
         /* The allocation can fail; retain the parent's ownership until it
          * succeeds so an ENSMEM return leaves the retained basepage freeable. */
         if (!kproc_create(p))
@@ -877,22 +823,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         set_owner(USERPTR_TO_PTR(p->p_env), p);
         FALLTHROUGH;
     case PE_GO:
-#if CONF_WITH_USER_ASPACE && CONF_WITH_LEGACY_PEXEC
-        /* Ring-3 mode 4 is shared-VM Pexec of a staged PRG (#894, #1018);
-         * without the scheduler it is refused before touching the image. */
-        if (flag == PE_GO && caller_has_aspace()) {
-#if CONF_WITH_MULTITHREADING && CONF_WITH_SHARED_VM_PEXEC
-            return proc_shared_vm_exec((PD *)tail,FALSE);
-#else
-            return EINVFN;
-#endif
-        }
-#endif
         p = (PD *) tail;
-#if CONF_WITH_USER_ASPACE && CONF_WITH_LEGACY_PEXEC
-        if (flag == PE_GO && (rc = check_launch(p)) != E_OK)
-            return rc;
-#endif
         if (flag == PE_GO && !kproc_create(p))
             return ENSMEM;
 #if CONF_WITH_MULTITHREADING
@@ -925,12 +856,10 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
          */
         return run->p_dreg[0];
     case PE_LOAD:
-#if CONF_WITH_USER_ASPACE && !CONF_WITH_LEGACY_PEXEC
         /* Only Pexec(200) and the kernel itself stage an image here. A
          * kernel request has no address space to load into: the image is
          * the new process's own (doc/pexec-legacy-modes.txt). */
         if (!replacement && !kernel) return EINVFN;
-#endif
         break;
     case PE_LOADGO:
         break;
@@ -968,18 +897,6 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         KDEBUG(("BDOS xexec: kpgmhdrld returned %ld (0x%lx)\n",rc,rc));
         return rc;
     }
-#if CONF_WITH_LEGACY_PEXEC
-    /* #1018: public mode 3 names an executable and loads a PRG only. An
-     * ELF, or an interpreter that resolved to one, is refused here, before
-     * an environment or TPA is allocated or any ownership is recorded. */
-    if (flag == PE_LOAD && !kernel && !replacement) {
-#if CONF_WITH_BINFMT
-        binfmt_release(&interpreter);
-#endif
-        pgm_file_close(fh, NULL);
-        return EPLFMT;
-    }
-#endif
 
     /* allocate the environment first, depending on memory policy */
     if (vectors && !tail) {
@@ -1165,10 +1082,6 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     ksched_cleanup_end(&scope);
     }
 #endif
-#if CONF_WITH_USER_ASPACE && CONF_WITH_LEGACY_PEXEC
-    if (flag == PE_LOAD && !replacement)
-        hand_over(cur_p);
-#endif
 
     /* invalidate instruction cache for the TEXT segment only
      * programs that jump into their DATA, BSS or HEAP are kindly invited
@@ -1204,7 +1117,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         }
 #endif
         proc_go(cur_p, 0);
-        /* Returns here, unlike without CONF_WITH_USER_ASPACE (see the PE_GO case above), once
+        /* Returns here once
          * the child has exited: its exit code is in the launcher's D0. */
         return run->p_dreg[0];
     }
@@ -1254,13 +1167,9 @@ static LONG init_pd_standard_files_from(PD *p, PD *source, BOOL exec_all)
 {
     int i;
     LONG error = E_OK, rc;
-#if CONF_WITH_PROCESS_FILES
     if (process_files_managed(p))
         return process_files_inherit(p,source,
             exec_all ? PROCESS_FILES_EXEC : PROCESS_FILES_STANDARD);
-#else
-    (void)exec_all;
-#endif
 
     /* Preserve existing Pexec inheritance while allowing checked factory use. */
     for (i = 0; i < NUMSTD; i++) {
@@ -1288,7 +1197,6 @@ static LONG init_pd_files(PD *p)
     /* A PROCESS-local child must not start without its parent's descriptors
      * (redirected standard handles included): its caller disposes the new
      * PROCESS on failure. The legacy global table keeps its best effort. */
-#if CONF_WITH_PROCESS_FILES
     if (process_files_managed(p)) {
         rc = init_pd_standard_files_from(p, run, TRUE);
         if (rc != E_OK) {
@@ -1300,7 +1208,6 @@ static LONG init_pd_files(PD *p)
         }
         return rc;
     }
-#endif
     (void)init_pd_standard_files_from(p, run, TRUE);
     return E_OK;
 }
@@ -1327,10 +1234,8 @@ LONG proc_create_clone_process(KPROC *source, UWORD resources, UWORD context, KP
     KPROC *process;
 
     if (!result || *result || (resources & ~PROC_CLONE_RESOURCE_MASK)) return EINVAL;
-#if CONF_WITH_PROCESS_FILES
     /* Full descriptor snapshots belong to the publication transaction. */
     if (resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS | PROC_CLONE_CLOSE_ON_EXEC)) return EINVAL;
-#endif
     parent = kproc_live_pd(source);
     if (!parent) return EACCDN;
     /* Existing allocation helpers map their temporary construction buffers in

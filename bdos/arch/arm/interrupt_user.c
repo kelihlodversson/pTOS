@@ -1,6 +1,6 @@
 /* Diagnostic capture and the restricted default-off outer USER IRQ tail. */
 #include "emutos.h"
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
 #include "kthread_context.h"
 #include "ksched.h"
 #include "kaspace.h"

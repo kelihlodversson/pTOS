@@ -4,7 +4,6 @@
 #include "fs_close.h"
 #include "process_observer.h"
 
-#if CONF_WITH_FPOLL_TIME64
 struct process_file;
 struct _pd;
 /* The SFT reference pins an exact anonymous description across callbacks. */
@@ -23,6 +22,5 @@ void process_fd_close_exact(struct _pd *, const PROCESS_FD_BINDING *);
 LONG process_fd_bind_begin(LONG descriptor, PROCESS_FD_BINDING *);
 LONG process_fd_publish(PROCESS_FD_BINDING *, PROCESS_OBSERVER **, void **);
 void process_fd_bind_end(PROCESS_FD_BINDING *);
-#endif
 
 #endif

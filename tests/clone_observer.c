@@ -30,6 +30,8 @@ KASPACE *kproc_active_space(const KPROC *p) { return p->live ? space : NULL; }
 BOOL kproc_clone_private_runtime(KPROC *source, const KTHREAD *fork_caller)
 { (void)source; (void)fork_caller; abort(); } /* These observers all share the source VM. */
 BOOL kproc_clone_target_ready(const KPROC *p, KTHREAD *t) { (void)t; return p->live; }
+BOOL kproc_files_snapshot_validate(const KPROC_FILE_SNAPSHOT *snapshot)
+{ (void)snapshot; abort(); } /* This fixture has no file snapshot. */
 BOOL kthread_exit_status(const KTHREAD *t, UWORD *s) { assert(t); if (!thread_done) return FALSE; *s=thread_status; return TRUE; }
 ULONG kthread_tid(const KTHREAD *thread) { return (ULONG)(uintptr_t)thread + 70; }
 LONG thread_startup_observe(THREAD_STARTUP_DRAFT *d, const THREAD_STARTUP_OBSERVER *ops, void *context)

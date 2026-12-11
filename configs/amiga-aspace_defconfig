@@ -5,7 +5,6 @@
 # its own; there is no desktop yet.  Amiberry: tools/run-amiberry.py --cpu 68030.
 # The private-clone kernel uses the 512 KiB ROM at 0x00f80000.
 MACHINE_AMIGA=y
-CONF_AMIGA_ROM_512K=y
 CONF_AMIGA_HIGHER_HALF=y
 CONF_WITH_ELF_LOADER=y
 CONF_WITH_PROCESS_ASPACES=y

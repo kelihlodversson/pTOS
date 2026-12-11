@@ -50,12 +50,7 @@ static LONG permission_prepare(KASPACE *space,const PROCMEM_HOLD *hold,
         for(page=ranges[r].address&~(VADDR)(USER_PAGE_SIZE-1);;page+=USER_PAGE_SIZE) {
             PADDR physical;UWORD rights;
             if(hold) {
-#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
-                if(!aspace_procmem_permission_info(space->backend,(const void *)(uintptr_t)hold->base,
-                        hold->allocation,page,&physical,&rights)) goto denied;
-#else
                 goto denied;
-#endif
             } else if(!aspace_translate(space->backend,page,&physical,&rights) ||
                 !aspace_private_range_ok(space->backend,page,USER_PAGE_SIZE)) goto denied;
 #if CONF_WITH_PRIVATE_CLONE
@@ -90,11 +85,6 @@ static LONG permission_prepare(KASPACE *space,const PROCMEM_HOLD *hold,
      * Providers only update existing leaves; no allocation or callback follows. */
     for(i=0;i<tx->pages;i++) {
         BOOL changed;
-#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
-        if(hold) changed=aspace_protect_procmem(space->backend,(const void *)(uintptr_t)hold->base,
-                hold->allocation,tx->page[i].address,USER_PAGE_SIZE,tx->page[i].after);
-        else
-#endif
         changed=aspace_protect_private(space->backend,tx->page[i].address,USER_PAGE_SIZE,tx->page[i].after);
         if(!changed) panic("preflighted loader protection changed");
     }
@@ -110,13 +100,8 @@ LONG kaspace_permission_prepare(KASPACE *space,const KASPACE_PROTECTION *ranges,
 LONG kaspace_permission_prepare_procmem(KASPACE *space,const struct procmem_hold *hold,
         const KASPACE_PROTECTION *ranges,UWORD count,KASPACE_PERMISSION_TRANSACTION **out)
 {
-#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
-    if(!hold) return EINVAL;
-    return permission_prepare(space,hold,ranges,count,out);
-#else
     UNUSED(space);UNUSED(hold);UNUSED(ranges);UNUSED(count);UNUSED(out);
     return EINVFN;
-#endif
 }
 void kaspace_permission_finish(KASPACE_PERMISSION_TRANSACTION **handle,BOOL commit)
 {
@@ -130,12 +115,6 @@ void kaspace_permission_finish(KASPACE_PERMISSION_TRANSACTION **handle,BOOL comm
     if(!commit) {
         for(i=0;i<tx->pages;i++) {
             PADDR physical;
-#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
-            if(tx->procmem.ticket &&
-                !aspace_procmem_permission_info(tx->space->backend,(const void *)(uintptr_t)tx->procmem.base,
-                    tx->procmem.allocation,tx->page[i].address,NULL,NULL))
-                panic("loader rollback lost borrowed allocation");
-#endif
             if(!aspace_translate(tx->space->backend,tx->page[i].address,&physical,NULL) ||
                 physical!=tx->page[i].physical ||
                 !kaspace_mapping_can_change(tx->space->backend,tx->page[i].address,USER_PAGE_SIZE))
@@ -143,12 +122,6 @@ void kaspace_permission_finish(KASPACE_PERMISSION_TRANSACTION **handle,BOOL comm
         }
         for(i=0;i<tx->pages;i++) {
             BOOL changed;
-#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
-            if(tx->procmem.ticket) changed=aspace_protect_procmem(tx->space->backend,
-                (const void *)(uintptr_t)tx->procmem.base,tx->procmem.allocation,
-                tx->page[i].address,USER_PAGE_SIZE,tx->page[i].before);
-            else
-#endif
             changed=aspace_protect_private(tx->space->backend,tx->page[i].address,USER_PAGE_SIZE,tx->page[i].before);
             if(!changed) panic("loader permission rollback failed");
         }

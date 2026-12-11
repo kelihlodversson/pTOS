@@ -1,5 +1,4 @@
 /* Production descriptor namespace + SFT close; disk/PROCESS execution modeled. */
-#define main legacy_close_fixture_main
 #define kproc_file_references_allowed legacy_reference_admission
 #define kproc_file_owner_invalidate legacy_invalidate
 #define flush legacy_flush
@@ -9,7 +8,6 @@
 #undef flush
 #undef kproc_file_owner_invalidate
 #undef kproc_file_references_allowed
-#undef main
 #include "process_files.h"
 #include "kproc.h"
 #include "kowner.h"
@@ -21,13 +19,11 @@ static PD child_pd,other_pd;
 static KPROC processes[3];
 static unsigned allocations,frees, fail_at = UINT32_MAX;
 static BOOL fail_allocation,rebind_retained;
-#if CONF_WITH_FPOLL_TIME64
 static FS_FILE_REFERENCE poll_pin = FS_FILE_REFERENCE_INIT;
 static UQUAD poll_generation;
 static BOOL pin_during_flush;
 static unsigned poll_wakes;
 void fpoll_notify(void) { poll_wakes++; }
-#endif
 void *kalloc(ULONG bytes)
 { void *p;kowner_assert_unlocked();if(fail_allocation || allocations == fail_at)return NULL;p=malloc(bytes);if(p)allocations++;return p; }
 void kfree(void *p) { kowner_assert_unlocked();if(p){frees++;free(p);} }
@@ -70,7 +66,6 @@ void kproc_file_owner_invalidate(FTAB *file)
 void flush(BCB *b)
 {
     if(rebind_retained){rebind_retained=FALSE;CHECK(ixforce(0,NUMSTD+1,&owner)==E_OK);}
-#if CONF_WITH_FPOLL_TIME64
     if (pin_during_flush) {
         WORD bios = 0;
 
@@ -80,7 +75,6 @@ void flush(BCB *b)
         CHECK(poll_pin.owned && poll_pin.owner == &sft[0] && !bios && poll_generation);
         CHECK(fs_reference_ready(&poll_pin, FS_READY_READ) == EAGAIN);
     }
-#endif
     legacy_flush(b);
 }
 static void init_process(int i,PD *pd)
@@ -122,7 +116,6 @@ static WORD xfs_second(void)
     CHECK(process_files_open_end(run,descriptor,&sft[1],FALSE)==E_OK);
     return (WORD)descriptor;
 }
-#if CONF_WITH_FPIPE
 static PROCESS_FD pipe_result[2];
 BOOL kproc_user_copy_range(KPROC_USER_COPY *output, ULONG offset, void *value, ULONG size)
 {
@@ -144,7 +137,6 @@ static void pair_slot_exhaustion(void)
     CHECK(allocations - frees == active && !kproc_files(run)->page_count);
     CHECK(pipe_result[0] == -1 && pipe_result[1] == -1);
 }
-#endif
 
 static void sparse_bindings(void)
 {
@@ -161,9 +153,7 @@ static void sparse_bindings(void)
     FS_FILE_REFERENCE poll_reference = FS_FILE_REFERENCE_INIT;
 
     run = &owner;
-#if CONF_WITH_FPIPE
     pair_slot_exhaustion();
-#endif
     descriptor = open_bound();
     CHECK(process_files_duplicate(run, descriptor, run, 0x8000, INT16_MAX) == EIHNDL);
     CHECK(process_files_duplicate(run, descriptor, run, INT16_MAX, INT16_MAX) == INT16_MAX);
@@ -353,7 +343,6 @@ int main(void)
     CHECK(xclose(0) == E_OK && xclose(descriptor) == E_OK);
     CHECK(!sft[0].f_use && !sft[0].f_own);
     puts("Independent same-number parent/child bindings, both close orders, shared OFD cursor, exact refs: PASS");
-#if CONF_WITH_FPOLL_TIME64
     run = &owner;
     descriptor = open_bound();
     CHECK(ixforce(0, descriptor, &owner) == E_OK);
@@ -369,7 +358,6 @@ int main(void)
     CHECK(fs_reference_pin_poll(&sft[0], poll_pin.incarnation, &poll_pin) == EIHNDL);
     CHECK(!poll_pin.owned && xclose(descriptor) == E_OK);
     puts("Poll pins a live alias during close and rejects a stale SFT incarnation: PASS");
-#endif
     run=&owner;descriptor=open_bound();CHECK(ixforce(0,descriptor,&owner)==E_OK);
     duplicate=(WORD)xdup(0);CHECK(duplicate==NUMSTD+1);
     second=xfs_second();CHECK(second==NUMSTD+2);

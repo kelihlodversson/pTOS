@@ -47,14 +47,7 @@
  * spaces, else (every caller is trusted) just copied, if it is a pointer at all */
 static BOOL to_user(UQUAD address, const void *src, ULONG n)
 {
-#if CONF_WITH_USER_ASPACE
     return kproc_copy_to_user(address, src, n);
-#else
-    if (!address || address > 0xffffffffULL || n > 0x100000000ULL - address)
-        return FALSE;                   /* no pointer, or a range that runs off the 4 GiB end */
-    memcpy((void *)(uintptr_t)address, src, n);
-    return TRUE;
-#endif
 }
 
 /* the process a pid names: only the caller (0 or its own pid) can be, as there is

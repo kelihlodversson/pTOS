@@ -64,14 +64,8 @@ normally after consumption, and a nonlocal exit at that point is a
 fail-stop. Shutdown retires managed tables first, then sweeps exact legacy
 and residual owners. [fsclose.c](../bdos/fsclose.c) · [process_files.c](../bdos/process_files.c) · [proc.c](../bdos/proc.c) · [xshutdown.c](../bdos/xshutdown.c)
 
-`CONF_WITH_PROCESS_FILES` is derived from native multithreading. Its separate
-test option enables private test controls. USER_ASPACE can still be built
-with legacy handle routing. Non-MMU builds use the direct close path without
-incarnation, staged and residual fields. The 192 KiB profile defaults to
-traditional FAT deletion, while extended unlink lifetimes and backing pins
-have separate gates. PFS is optional on x32. FAT keeps the full-width
-directory pointer in its cookie independently of the iterator slot.
-FAT works with and without PFS enabled. [bdos/Kconfig](../bdos/Kconfig) · [fs/Kconfig](../fs/Kconfig)
+Every supported kernel includes PROCESS descriptor tables and XFS. The
+separate `CONF_WITH_PROCESS_FILES_TEST` option enables private test controls.
 
 ## Baseline open descriptions and dispatch
 
@@ -213,7 +207,7 @@ FreeMiNT driver and establish the driver-visible layout and callback ABI.
 Use `tools/test-fs-close.py` and `tools/test-process-files.py` as hosted
 controls for exact references, rollback, stale identity, reentrant close,
 media revocation and shutdown. Native controls require x32 FAT, ARM FAT/PFS,
-m68k MMU FAT/PFS, and representative non-MMU and small ROMs. Compare
+and m68k MMU FAT/PFS. Compare
 default-on preemption with cooperative execution and keep the existing
 public clone, fork and Pexec regressions. Record the real driver and readiness
 evidence with the #978/#929 adapter work.

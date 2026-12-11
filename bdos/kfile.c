@@ -27,9 +27,7 @@
 #include "string.h"
 #include "fs.h"
 #include "gemerror.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 #include "bdosstub.h"
 
 long kdos_fopen(long name, long mode)
@@ -56,17 +54,14 @@ long kdos_fopen(long name, long mode)
  */
 long kdos_fclose_error(long h, DISK_ERROR *error)
 {
-#if CONF_WITH_USER_ASPACE
     FS_CLOSE_REPORT report;
     long result;
 
     if (h < INT32_MIN || h > INT32_MAX)
         return EIHNDL;
     memset(&report, 0, sizeof(report));
-#if CONF_WITH_PROCESS_FILES
     if (h>=0 && process_files_managed(run)) result=process_files_close(run,(PROCESS_FD)h,FALSE,&report);
     else
-#endif
     {
         if (h < INT16_MIN || h > INT16_MAX)
             return EIHNDL;
@@ -79,27 +74,6 @@ long kdos_fclose_error(long h, DISK_ERROR *error)
         error->rw = report.first_rw;
     }
     return result;
-#else
-    long rc = 0, r;
-    volatile BOOL returned;
-    int tries;
-
-    for (tries = 0; tries <= BLKDEVNUM; tries++)
-    {
-        returned = FALSE;
-        r = DISK_CALL_ERROR(__extension__ ({
-            long closed = xclose((WORD)h);
-            returned = TRUE;
-            closed;
-        }), error);
-        if (!tries)
-            rc = r;
-        if (returned)
-            break;
-    }
-
-    return rc;
-#endif
 }
 
 long kdos_fclose(long h)

@@ -206,18 +206,11 @@ long xclose(WORD handle)
 }
 void mark_bcbs_invalid(int drive) { CHECK(drive == (int)invalidations); invalidations++; }
 long ixsfirst(char *path, WORD attr, DTAINFO *dta) { return E_OK; }
-#if CONF_WITH_XFS
 LONG xfs_close_file(struct xfs_file *reader)
 {
     CHECK((uintptr_t)reader == NUMSTD+2);
     return E_OK;
 }
-#elif CONF_WITH_MMAP
-void fileback_put(FILE_BACKING *reader)
-{
-    CHECK((uintptr_t)reader == NUMSTD+2);
-}
-#endif
 LONG kpgmhdrld(char *path, PGM_REQUIREMENTS *header, PGM_FILE *handle)
 {
     memset(header,0,sizeof(*header));

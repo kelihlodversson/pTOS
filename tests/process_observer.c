@@ -18,10 +18,8 @@ static unsigned allocations, frees;
 static BOOL fail_allocate;
 static unsigned post_unlink_checks;
 static PROCESS_OBSERVER *during_retirement;
-#if CONF_WITH_FPOLL_TIME64
 static unsigned poll_notifications;
 void fpoll_notify(void) { poll_notifications++; }
-#endif
 static void (*allocation_finished)(void *);
 static void *allocation_token;
 BOOL procmem_on_free(void *base, void (*notify)(void *), void *token)
@@ -81,7 +79,6 @@ BOOL aspace_move_private(ASPACE *from, ASPACE *to, VADDR address, VADDR bytes, U
 { (void)from; (void)to; (void)address; (void)bytes; (void)prot; abort(); }
 FTAB sft[OPNFILES];
 #if CONF_WITH_MULTITHREADING
-static OFD callback_file;
 static unsigned child_finalizers;
 BOOL ksched_pid_reserved(WORD pid) { (void)pid; return FALSE; }
 void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
@@ -112,23 +109,20 @@ void proc_exec_owner_exit(KPROC *owner)
     /* Model a prepared-child finalizer at the REAL post-unlink owner hook.
      * Real ixforce must reject before touching fallback PD storage/refcounts. */
     assert(!kproc_find(&child) && owner->destroying_pd==&child);
-    callback_file.o_dfd=&callback_file.o_disk;
-    sft[0].f_own=&caller; sft[0].f_use=1; sft[0].f_ofd=&callback_file;
-    assert(ixforce(0,NUMSTD,&child)==EACCDN && sft[0].f_use==1);
-    assert(ixforce(NUMSTD-1,NUMSTD,&child)==EACCDN && sft[0].f_use==1);
+    assert(ixforce(0,H_Console,&child)==EACCDN);
+    assert(ixforce(NUMSTD-1,H_Console,&child)==EACCDN);
     assert(kproc_file_references_allowed(&caller));
     child_finalizers++;
     post_unlink_checks++;
-    memset(&sft[0],0,sizeof(sft[0])); /* End the fixture's synthetic file. */
 }
 #endif
 static void check_standard_invalidation(void)
 {
     KPROC *parent=kproc_find(&caller),*process=kproc_find(&child);
-#if CONF_WITH_PROCESS_FILES
     PROCESS_FILE_BINDING *bindings[] = {
         &parent->files.standard_binding[0], &process->files.standard_binding[1], &process->files.standard_binding[2]
     };
+    FTAB files[2] = { { .f_incarnation = 1 }, { .f_incarnation = 2 } };
     PROCESS_FILE_BINDING original[ARRAY_SIZE(bindings)];
     unsigned i;
     assert(process_files_bind_bios(&caller,0,-1)==E_OK);
@@ -137,23 +131,15 @@ static void check_standard_invalidation(void)
     for (i=0; i<ARRAY_SIZE(bindings); i++) {
         original[i]=*bindings[i];
         /* Model existing aliases without opening or closing a file. */
-        bindings[i]->file = &sft[i == 2 ? 1 : 0];
+        bindings[i]->file = &files[i == 2 ? 1 : 0];
         bindings[i]->incarnation=i==2 ? 2 : 1;
     }
-    sft[0].f_incarnation=1;
-#endif
-    parent->uft[0]=NUMSTD;
-    process->uft[1]=NUMSTD;
-    process->uft[2]=NUMSTD+1;
-    kproc_file_owner_invalidate(&sft[0]);
-    assert(parent->uft[0]<0 && process->uft[1]<0 && process->uft[2]==NUMSTD+1);
-#if CONF_WITH_PROCESS_FILES
+    kproc_file_owner_invalidate(&files[0]);
+    assert(!bindings[0]->file && !bindings[1]->file && bindings[2]->file==&files[1]);
     for (i=0; i<ARRAY_SIZE(bindings); i++) *bindings[i]=original[i];
-    sft[0].f_incarnation=0;
     parent->uft[0]=original[0].bios;
     process->uft[1]=original[1].bios;
     process->uft[2]=original[2].bios;
-#endif
 }
 
 int main(void)
@@ -194,16 +180,12 @@ int main(void)
 #endif
     assert(kproc_ref_file_cleanup(p,&references)==EWRITF && references==1);
     assert(!process_observer_ready(a)); /* Scheduler has not published wait yet. */
-#if CONF_WITH_FPOLL_TIME64
     {
         unsigned before = poll_notifications;
         kproc_publish_observers(p);
         kproc_publish_observers(p);
         assert(poll_notifications == before + 1);
     }
-#else
-    kproc_publish_observers(p); kproc_publish_observers(p);
-#endif
     assert(process_observer_ready(a));
     assert(process_observer_snapshot(a,&snap) && snap.order_low && !snap.order_high);
     first_order=snap.order_low;

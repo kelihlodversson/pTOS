@@ -2,7 +2,7 @@
  * uspaceasm.S - GEMDOS entry and user-mode entry of a process in an address
  *               space of its own (68040, 68060)
  *
- * With CONF_WITH_USER_ASPACE (doc/mmu-address-space.txt) a GEMDOS call from a
+ * With per-process address spaces (doc/mmu-address-space.txt), a GEMDOS call from a
  * process runs on the supervisor stack of that process, the one the CPU
  * switches to for an exception from user mode (gouser() in uspace.c leaves
  * it at the top of the kernel stack of the process it enters), and returns
@@ -20,7 +20,6 @@
 #include "asmdefs.h"
 #include "arch/m68k/userentry.h"
 
-#if CONF_WITH_USER_ASPACE
 
         .globl  C_SYM(enter)
         .globl  C_SYM(bdos_trap2)
@@ -172,9 +171,8 @@ no_fpu_reset:
 #endif
         rte
 
-#endif /* CONF_WITH_USER_ASPACE */
 
-#if CONF_WITH_USER_ASPACE && (CONF_WITH_SAVED_RETURN || CONF_WITH_USER_CALLBACKS)
+#if CONF_WITH_SAVED_RETURN || CONF_WITH_USER_CALLBACKS
         .text
         .globl C_SYM(m68k_enter_saved_user)
 C_SYM(m68k_enter_saved_user):

@@ -244,7 +244,7 @@ static void vecs_init(void)
     init_exc_vec();
     init_user_vec(FIRST_BOOT);
 
-#if ARCH_M68K && CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+#if ARCH_M68K && !defined(__mcoldfire__)
     {
         unsigned trap;
         /* GEMDOS, GEM, BIOS and XBIOS install their own dispatchers below

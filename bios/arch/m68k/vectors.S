@@ -10,7 +10,7 @@
 #define DBG_CHECK_READ_BYTE 0   // to trace check_read_byte() calls
 
 #include "asmdefs.h"
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
 #include "arch/m68k/irqframe.h"
 #endif
 
@@ -118,7 +118,7 @@ set_vec:
 #else
         dbra    d0, set_vec
 #endif
-#if CONF_WITH_USER_ASPACE && CONF_WITH_USER_PAGE_FAULTS && !defined(__mcoldfire__)
+#if CONF_WITH_USER_PAGE_FAULTS && !defined(__mcoldfire__)
         // the bus error of a process may be recoverable
         lea     buserr_user(pc), a0
         move.l  a0, 8.w
@@ -247,7 +247,7 @@ unimp_vec:
         bsr.s   any_vec
         bsr.s   any_vec
 
-#if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+#if !defined(__mcoldfire__)
         .globl C_SYM(m68k_default_exception)
 C_SYM(m68k_default_exception):
 #endif
@@ -295,7 +295,7 @@ any_vec:
 #endif /* CONF_WITH_ADVANCED_CPU && !defined(__mcoldfire__) */
 
 dump_stack:
-#if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+#if !defined(__mcoldfire__)
         // a fault in a process in an address space of its own ends that
         // process, and only that (the frame is at (sp); its status first)
         btst    #5,(sp)
@@ -327,7 +327,7 @@ dump_kernel_stack:
         lea     panic_stack,sp
         jmp     C_SYM(dopanic)
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_USER_PAGE_FAULTS && !defined(__mcoldfire__)
+#if CONF_WITH_USER_PAGE_FAULTS && !defined(__mcoldfire__)
 /*
  * Vector 2 on a kernel with recoverable user faults. The frame of the
  * exception is at (sp), its status register first. A user fault may need
@@ -579,7 +579,7 @@ vbl_end:
 #define REAL_TIMER_C_HANDLER (CONF_WITH_MFP && !CONF_COLDFIRE_TIMER_C)
 
 C_SYM(int_timerc):
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
         M68K_IRQ_CAPTURE
 #endif
 #if CONF_WITH_PREEMPTION
@@ -588,12 +588,10 @@ C_SYM(int_timerc):
         movem.l (sp)+,d0-d1/a0-a1
 #endif
         addq.l  #1, C_SYM(hz_200).w           // increment 200 Hz counter
-#if CONF_WITH_FPOLL_TIME64
         // The polling clock also runs with -mfastcall, where D2 is volatile.
         movem.l d0-d2/a0-a1,-(sp)
         jsr     C_SYM(fpoll_tick)
         movem.l (sp)+,d0-d2/a0-a1
-#endif
 
 #ifdef __mcoldfire__
         // Save early ColdFire registers
@@ -1044,13 +1042,11 @@ ii_back:
  * instruction.
  */
 C_SYM(int_illegal_linef):
-#if CONF_WITH_USER_ASPACE
         // The QEMU fixup serves supervisor CPU probes. Neither fetch an
         // unchecked user PC here nor turn a user illegal instruction into
         // an eligible Line-F exception.
         btst    #5,(sp)
         jeq     illg_vec
-#endif
         movem.l d0/a0,-(sp)             // saving d0 and a0 while we test
         movea.l 10(sp),a0               // the offending address
         move.w  (a0),d0                 // the offending instruction
@@ -1077,10 +1073,8 @@ iil_back:
  */
 C_SYM(int_priv):
         movem.l d0/a0,-(sp)             // saving d0 and a0 while we test
-#if CONF_WITH_USER_ASPACE
         btst    #5,8(sp)                // a process in user mode: its code may be
         jeq     pi_back                 // read-only, so it is not patched, it is a fault
-#endif
         movea.l 10(sp),a0               // the offending address
         move.w  (a0),d0                 // the offending instruction
         andi.w  #0xffc0,d0              // isolate move from SR opcode
@@ -1180,14 +1174,12 @@ C_SYM(int_unimpint):
         btst.b  #0,(a0)                     // quick test for movep
         movea.l (sp)+,a0                    // restore a0, sp (does not change cc)
         jeq     unimp_vec                   // not movep, go to panic handler
-#if CONF_WITH_USER_ASPACE
         // The accesses below are the supervisor's, with a check of the range that is
         // the flat model's: for a process in an address space of its own they would
         // reach the kernel's memory and the I/O.  Its movep ends that process, as any
         // other exception of a process does (any_vec).
         btst    #5,(sp)                     // supervisor mode?
         jeq     unimp_vec                   // no
-#endif
         link    a6,#-SIZE_VARS              // reserve stack space
         movem.l d0-d7/a0-a5,UI_DREGS(a6)    // save d0-d7, a0-a5
         move.l  (a6),UI_A6(a6)              // save a6
@@ -1497,7 +1489,7 @@ mcp_ok:
 // ==== Trap 13 - BIOS entry point ==========================================
 
 C_SYM(biostrap):
-#if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+#if !defined(__mcoldfire__)
         btst    #5,(sp)
         jeq     C_SYM(m68k_user_exception_entry)
 #endif
@@ -1508,7 +1500,7 @@ C_SYM(biostrap):
 // ==== Trap 14 - XBIOS entry point =========================================
 
 C_SYM(xbiostrap):
-#if CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+#if !defined(__mcoldfire__)
         btst    #5,(sp)
         jeq     C_SYM(m68k_user_exception_entry)
 #endif

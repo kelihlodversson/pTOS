@@ -111,7 +111,6 @@ long xbios_check_user_args(WORD fn, const long *a)
         return E_OK;
     case 0x2A:                      /* DMAread(sector, count, buf, major) */
     case 0x2B: {                    /* DMAwrite */
-#if CONF_WITH_USER_ASPACE
         ULONG bytes;
         long unit = NUMFLOPPIES + (long)(WORD)a[3];
         WORD count = (WORD)a[1];
@@ -129,9 +128,6 @@ long xbios_check_user_args(WORD fn, const long *a)
         if (!blkdev_rwabs_buffer_size(rw, count, (WORD)unit, &bytes))
             return ERANGE;
         return user_buf_check(a[2], bytes, fn == 0x2A);
-#else
-        return E_OK;
-#endif
     }
     case 0x2C:                      /* Bconmap(dev): -2 is the kernel's table */
         if ((WORD)a[0] == -2)

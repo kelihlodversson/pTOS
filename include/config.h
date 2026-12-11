@@ -58,11 +58,7 @@
  * unchanged, so FreeMiNT, Hatari's GEMDOS hook and other trap #1 filters see
  * the TOS modes they know.
  */
-#if CONF_WITH_USER_ASPACE
 #define PE_KERNEL_TAG 0x4000
-#else
-#define PE_KERNEL_TAG 0
-#endif
 
 /*
  * System configuration definitions

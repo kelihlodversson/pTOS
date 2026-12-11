@@ -200,9 +200,7 @@ void int_timerc(void)
     ksched_preempt_tick();
 #endif
     hz_200++;
-#if CONF_WITH_FPOLL_TIME64
     fpoll_tick();
-#endif
 #if defined(MACHINE_VIRT_ARM) && CONF_WITH_VIRTIO_GPU && CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
     /* Keep display work moving between opportunities to run the scheduler. */
     cuis_compose_tick();
@@ -230,7 +228,6 @@ void int_timerc(void)
 
 // A side effect of that we are using a dispatch routine to calculate the correct
 // vector number, the r0 register should contain the (simulated) vector address.
-#if CONF_WITH_USER_ASPACE
 /* bdos/proc.c: ends the process that is running, and resumes its launcher */
 extern void proc_fault(const char *cause, UQUAD code, UQUAD address, UQUAD pc, UQUAD sp) NORETURN;
 #include "../../../bdos/kproc.h"
@@ -251,13 +248,11 @@ static void note_process_fault(WORD signal)
 
 /* bdos/arch/arm/uspace.c: lazy pages (see there for the answers) */
 extern int arm_demand_page(ULONG address, ULONG fsr, int fetch);
-#endif
 
 void any_vec(int vector_addr, exception_frame_t* stack_frame, ULONG fsr, ULONG far)
 {
     int i;
 
-#if CONF_WITH_USER_ASPACE
     /*
      * A fault in a process in user mode is the process's own: it ends, and
      * its launcher goes on, instead of the machine stopping (only a fault of
@@ -301,7 +296,6 @@ void any_vec(int vector_addr, exception_frame_t* stack_frame, ULONG fsr, ULONG f
         proc_fault(cause, fsr, far, (UQUAD)(ULONG)stack_frame->user_pc,
                    (UQUAD)stack_frame->user_sp);
     }
-#endif
     cpsr_id(); // Disable interrupts
     for(i = 0; i<12; i++)
     {

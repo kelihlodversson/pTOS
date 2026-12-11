@@ -59,18 +59,6 @@ static void owner_copy_operation(void)
     kcprintf("native B1 copy operation and checked rollback: PASS\n");
 }
 #endif
-#define REGION_FILE_TEST (CONF_WITH_MMAP && !CONF_WITH_XFS && \
-    (CONF_WITH_KCALL || CONF_WITH_ELF_SHARED))
-#if REGION_FILE_TEST
-static UQUAD file_reference_count(void)
-{
-    UQUAD count=0;
-    ULONG i;
-    for (i=0;i<OPNFILES;i++) count+=sft[i].f_use;
-    return count;
-}
-#endif
-
 
 /* Real current-root descriptor/pin rollback, plus the actual loader's
  * ownerless environment/TPA failure paths. No new syscall or CPU model. */
@@ -277,19 +265,10 @@ void kproc_region_selftest(void)
     ULONG actual=0;
     KASPACE_RESERVATION_HOLD mapping={0};
 #endif
-#if REGION_FILE_TEST
-    LONG file,descriptor;
-    UWORD file_magic=0;
-    UQUAD file_references;
-    KASPACE_RESERVATION_HOLD file_hold={0};
-#endif
     if (tested || !ksched_exit_thread(run) || ksched_cleanup_active() || ksched_cancellation_pending()) return;
     tested=TRUE; /* prevent reentry from any future teardown callback */
     error=*fs_error_current();
     ksched_cleanup_begin(&scope);
-#if REGION_FILE_TEST
-    fileback_reap();file_references=file_reference_count();
-#endif
     procmem_stats(&before); records=kproc_count();
     source=kproc_retain(run); REQUIRE(source);
     borrow_rollback();
@@ -355,23 +334,6 @@ void kproc_region_selftest(void)
     REQUIRE(kproc_munmap(pd,a,2*PAGE)==EACCDN && kproc_mprot(pd,a,2*PAGE,PROT_READ)==EACCDN);
     REQUIRE(aspace_copy_from_user(backend,&actual,a,sizeof(actual)) && actual==value);
 #endif
-#if REGION_FILE_TEST
-    descriptor=kdos_fopen((long)(uintptr_t)
-#if CONF_WITH_X86_64_MEMTEST
-                         "C:\\X32HELLO.TOS",
-#else
-                         "C:\\RUNTESTS.TOS",
-#endif
-                         0);
-#if CONF_WITH_X86_64_MEMTEST
-    if (descriptor==EFILNF) descriptor=kdos_fopen((long)(uintptr_t)"C:\\RUNTESTS.TOS",0);
-#endif
-    REQUIRE(descriptor>=NUMSTD);
-    file=kproc_mmap(pd,0,PAGE,PROT_READ,MAP_PRIVATE,descriptor,0);REQUIRE(file>0);
-    REQUIRE(kproc_reservation_info(pd,file,PAGE,&info)==E_OK);
-    REQUIRE(kproc_reservation_hold(pd,file,PAGE,info.identity,ASPACE_PROT_USER,&file_hold)==E_OK);
-    REQUIRE(!aspace_translate(backend,file,NULL,NULL) && kdos_fclose(descriptor)==E_OK);
-#endif
 #if CONF_WITH_MMAP && CONF_WITH_PRIVATE_CLONE_TEST && (defined(MACHINE_PC_X86_64) || defined(MACHINE_VIRT_ARM) || defined(MACHINE_VIRT_M68K))
     {
         KASPACE *child_space=NULL;
@@ -413,11 +375,6 @@ void kproc_region_selftest(void)
     REQUIRE(kaspace_mmap_demand_page(space,b,ASPACE_PROT_WRITE)==1);
     REQUIRE(kproc_reservation_release(&mapping));
 #endif
-#if REGION_FILE_TEST
-    REQUIRE(kaspace_mmap_demand_page(space,file,ASPACE_PROT_USER)==1 &&
-            aspace_copy_from_user(backend,&file_magic,file,sizeof(file_magic)) && file_magic);
-    REQUIRE(kproc_reservation_release(&file_hold));
-#endif
     REQUIRE(kproc_allocation_release(&raw_copy));
     REQUIRE(procmem_size(env)); /* mapping pin still owns the retired allocation */
     REQUIRE(kproc_reservation_release(&base));
@@ -428,9 +385,6 @@ void kproc_region_selftest(void)
     REQUIRE(kproc_reservation_release(&image));
     REQUIRE(kproc_reservation_release(&data));
     kproc_release(owner); kproc_release(source);
-#if REGION_FILE_TEST
-    fileback_reap();REQUIRE(file_reference_count()==file_references);
-#endif
 #if CONF_WITH_PRIVATE_CLONE
     REQUIRE(aspace_cow_frames()==cow_frames && aspace_cow_references()==cow_references);
 #endif

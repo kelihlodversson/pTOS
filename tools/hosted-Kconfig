@@ -1,8 +1,7 @@
 # Hosted fixtures compile selected kernel sources with modeled CPU services.
-# Some exercise the legacy global descriptor table and need to disable the
-# scheduler. Production builds load the top-level Kconfig directly.
+# Tests that provide their own scheduler model can disable the production
+# scheduler. Kernel builds load the top-level Kconfig directly.
 source "Kconfig"
 
 config CONF_WITH_MULTITHREADING
     bool "Native scheduler in the hosted model"
-    depends on CONF_WITH_USER_ASPACE

@@ -126,11 +126,7 @@ C_SYM(cold_reset):
 #if CONF_WITH_PROCESS_ASPACES
         jsr     C_SYM(machine_reset_prepare)    // the tree that maps the low alias of the ROM
 #endif
-#if CONF_AMIGA_ROM_512K
-        move.l  0x00f80004,a0   // Get the entry adress from offset 4 in the ROM (it starts at 0x00f80000)
-#else
-        move.l  0x00fc0004,a0   // Get the entry adress from offset 4 in the ROM
-#endif
+        move.l  0x00f80004,a0   // Entry address at offset 4 of the ROM
         reset                   // The entry usually points just after reset
         jmp     (a0)
 #elif defined(MACHINE_FIREBEE)

@@ -10,10 +10,8 @@
 #include "console.h"
 #include "kproc.h"
 #include "string.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #include "kheap.h"
-#endif
 
 static UQUAD last_incarnation;
 #if CONF_WITH_X86_64_MEMTEST
@@ -26,14 +24,11 @@ static BOOL valid_slot(int n) { return n>=0 && n<OPNFILES; }
 
 WORD fs_owner_legacy_handle(const FTAB *owner)
 {
-#if CONF_WITH_PROCESS_FILES
     if (owner->f_dynamic)
         return 0;
-#endif
     return (WORD)(owner - sft + NUMSTD);
 }
 
-#if CONF_WITH_PROCESS_FILES
 static FTAB *first_owner, *last_owner;
 static PD native_file_owner;
 
@@ -108,7 +103,6 @@ void fs_owner_discard(FTAB *owner)
     owner->f_use = 0;
     reap_owner(owner);
 }
-#endif
 
 BOOL fs_sft_busy(int n) { return valid_slot(n) && sft[n].f_close_busy; }
 
@@ -130,9 +124,7 @@ BOOL fs_sft_claim(int n)
     if (f->f_own || f->f_use || f->f_close_busy || f->f_cleanup_refs || f->f_staged_refs) return FALSE;
     if (f->f_io_busy) return FALSE;
     f->f_incarnation=++last_incarnation;
-#if CONF_WITH_PROCESS_FILES
     f->f_process_private = FALSE;
-#endif
     f->f_cleanup_issued=f->f_cleanup_consumed=f->f_cleanup_invalid_from=0;
     f->f_cleanup_first_error=f->f_cleanup_last_error=0;
     f->f_cleanup_state=0; f->f_close_cleanup=FALSE; f->f_close_staged=FALSE;
@@ -334,7 +326,6 @@ LONG fs_close_bounded(WORD h, BOOL dispose, FS_CLOSE_REPORT *out)
     return bounded_close(legacy_owner(h), h < NUMSTD ? h : -1, FALSE, FALSE, dispose, out);
 }
 
-#if CONF_WITH_PROCESS_FILES
 LONG fs_owner_close_bounded(FTAB *owner, FS_CLOSE_REPORT *report)
 {
     LONG error;
@@ -344,7 +335,6 @@ LONG fs_owner_close_bounded(FTAB *owner, FS_CLOSE_REPORT *report)
     fs_owner_put(owner);
     return error;
 }
-#endif
 
 static LONG retain_slot(FTAB *file, FS_FILE_REFERENCE *out)
 {
@@ -353,9 +343,7 @@ static LONG retain_slot(FTAB *file, FS_FILE_REFERENCE *out)
         return EAGAIN;
     file->f_use++;
     file->f_staged_refs++;
-#if CONF_WITH_PROCESS_FILES
     fs_owner_hold(file);
-#endif
     out->owner = file;
     out->incarnation = file->f_incarnation;
     out->owned = TRUE;
@@ -368,11 +356,7 @@ static void release_reference(FS_FILE_REFERENCE *reference)
 
     reference->owned = FALSE;
     reference->owner = NULL;
-#if CONF_WITH_PROCESS_FILES
     fs_owner_put(owner);
-#else
-    (void)owner;
-#endif
 }
 
 LONG fs_reference_pin(const FS_HANDLE *handle, FS_FILE_REFERENCE *out)
@@ -391,14 +375,11 @@ LONG fs_reference_pin(const FS_HANDLE *handle, FS_FILE_REFERENCE *out)
     return retain_slot(file, out);
 }
 
-#if CONF_WITH_PROCESS_FILES
 static BOOL ordinary_close_active(const FTAB *file)
 {
     return file->f_close_busy && !file->f_close_cleanup && !file->f_close_staged;
 }
-#endif
 
-#if CONF_WITH_FPOLL_TIME64
 LONG fs_reference_pin_poll(FTAB *file, UQUAD incarnation, FS_FILE_REFERENCE *out)
 {
     if (!out || out->owned || out->closing)
@@ -418,7 +399,6 @@ LONG fs_reference_pin_poll(FTAB *file, UQUAD incarnation, FS_FILE_REFERENCE *out
         return EIHNDL;
     return retain_slot(file, out);
 }
-#endif
 
 LONG fs_reference_lookup(const FS_FILE_REFERENCE *reference, FS_HANDLE *out)
 {
@@ -458,15 +438,11 @@ LONG xfcntl(PROCESS_FD descriptor, UQUAD arg, UWORD command)
 
     if (error != E_OK)
         return error;
-#if CONF_WITH_PROCESS_FILES
     if ((command == GEMDOS_F_GETFD || command == GEMDOS_F_SETFD) && process_files_managed(run))
         return process_files_fdflags(run, descriptor, command == GEMDOS_F_SETFD, arg);
-#endif
     if (command == GEMDOS_F_GETFL) {
-#if CONF_WITH_FPIPE
         if (!handle.bios && handle.slot->f_xfs)
             return xfs_handle_status_flags(&handle);
-#endif
         return file_open_mode(&handle);
     }
     if (!handle.bios && handle.slot->f_xfs)
@@ -548,7 +524,6 @@ static LONG reference_acquire(PD *pd, PROCESS_FD descriptor, UQUAD expected, FS_
         return EACCDN;
     if (descriptor < 0)
         return EIHNDL;
-#if CONF_WITH_PROCESS_FILES
     if (process_files_managed(pd)) {
         FS_HANDLE file;
         LONG error = process_files_resolve(pd, descriptor, &file);
@@ -557,7 +532,6 @@ static LONG reference_acquire(PD *pd, PROCESS_FD descriptor, UQUAD expected, FS_
             return error;
         owner = file.slot;
     } else
-#endif
     {
         if (descriptor >= NUMHANDLES)
             return EIHNDL;
@@ -571,7 +545,6 @@ static LONG reference_acquire(PD *pd, PROCESS_FD descriptor, UQUAD expected, FS_
             /* f_own alone survives an explicit close if another PROCESS or
              * the cleanup service still owns an alias. */
             kproc_standard_file_refs(aliases);
-#if CONF_WITH_PROCESS_FILES
             {
                 WORD i;
 
@@ -582,7 +555,6 @@ static LONG reference_acquire(PD *pd, PROCESS_FD descriptor, UQUAD expected, FS_
                         aliases[alias - NUMSTD]++;
                 }
             }
-#endif
             if (owner->f_own != pd || (ULONG)owner->f_use <=
                 aliases[handle - NUMSTD] + owner->f_cleanup_refs + owner->f_staged_refs)
                 return EACCDN;
@@ -600,7 +572,6 @@ LONG fs_reference_acquire(KPROC *source, PROCESS_FD descriptor, UQUAD expected, 
     if (!pd) return EACCDN;
     return reference_acquire(pd,descriptor,expected,out);
 }
-#if CONF_WITH_PROCESS_FILES
 /* Trusted pre-KPROC boot handoff only. A normal PROCESS must authenticate its
  * canonical identity and binding; numeric SFT membership alone grants nothing. */
 LONG fs_reference_acquire_boot(PD *source,WORD descriptor,UQUAD expected,FS_FILE_REFERENCE *out)
@@ -608,8 +579,6 @@ LONG fs_reference_acquire_boot(PD *source,WORD descriptor,UQUAD expected,FS_FILE
     if (!source || source!=run || process_files_managed(source)) return EACCDN;
     return reference_acquire(source,descriptor,expected,out);
 }
-#endif
-#if CONF_WITH_PROCESS_FILES
 BOOL fs_reference_publishable(const FS_FILE_REFERENCE *reference)
 {
     FTAB *f;
@@ -666,7 +635,6 @@ LONG fs_reference_dispose(FS_FILE_REFERENCE *reference, FS_CLOSE_REPORT *report)
     *report = transferred;
     return E_OK;
 }
-#endif
 
 LONG fs_reference_close(FS_FILE_REFERENCE *reference, BOOL dispose, FS_CLOSE_REPORT *out)
 {
@@ -712,11 +680,9 @@ static FTAB *cleanup_owner(const FS_CLEANUP_TOKEN *token)
 {
     FTAB *owner = legacy_owner(token->handle);
 
-#if CONF_WITH_PROCESS_FILES
     if (!token->handle)
         for (owner = fs_owner_first(); owner && owner->f_incarnation < token->incarnation;
              owner = fs_owner_next(owner)) { }
-#endif
     return owner && token->incarnation && owner->f_incarnation == token->incarnation ? owner : NULL;
 }
 
@@ -753,14 +719,10 @@ LONG fs_cleanup_retry(const FS_CLEANUP_TOKEN *token, FS_CLOSE_REPORT *out)
     owner = cleanup_owner(token);
     if (token->reference != owner->f_cleanup_consumed + 1)
         return EAGAIN;
-#if CONF_WITH_PROCESS_FILES
     fs_owner_hold(owner);
-#endif
     error = bounded_close(owner, -1, TRUE, FALSE, FALSE, out);
     owner->f_cleanup_last_error = out->last_error;
-#if CONF_WITH_PROCESS_FILES
     fs_owner_put(owner);
-#endif
     return error;
 }
 long xclose(WORD h)
@@ -773,11 +735,9 @@ long xclose_fd(PROCESS_FD h)
     FS_CLOSE_REPORT result;
     LONG error;
 
-#if CONF_WITH_PROCESS_FILES
     if (h >= 0 && process_files_managed(run))
         error = process_files_close(run, h, FALSE, &result);
     else
-#endif
     {
         if (h >= NUMHANDLES || h < INT16_MIN)
             return EIHNDL;

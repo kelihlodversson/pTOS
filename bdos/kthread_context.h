@@ -6,11 +6,11 @@
 #include "native_sched_backend.h"
 #include "procmem.h"
 #include "interrupt_restart.h"
-#if ARCH_X86_64 && CONF_WITH_USER_ASPACE
+#if ARCH_X86_64
 #include "arch/x86_64/irqframe.h"
-#elif ARCH_ARM && CONF_WITH_USER_ASPACE
+#elif ARCH_ARM
 #include "arch/arm/irqframe.h"
-#elif ARCH_M68K && CONF_WITH_USER_ASPACE
+#elif ARCH_M68K
 #include "arch/m68k/irqframe.h"
 #endif
 
@@ -34,11 +34,11 @@ typedef struct kthread_context {
 #if CONF_WITH_IRQ_RESTART
     IRQ_RESTART irq_restart;
 #endif
-#if ARCH_X86_64 && CONF_WITH_USER_ASPACE
+#if ARCH_X86_64
     X86_USER_IRQ_CAPTURE interrupted_user; /* preallocated image; pending authority is separate */
-#elif ARCH_ARM && CONF_WITH_USER_ASPACE
+#elif ARCH_ARM
     ARM_USER_IRQ_CAPTURE interrupted_user;
-#elif ARCH_M68K && CONF_WITH_USER_ASPACE
+#elif ARCH_M68K
     M68K_USER_IRQ_CAPTURE interrupted_user;
 #endif
 } KTHREAD_CONTEXT;

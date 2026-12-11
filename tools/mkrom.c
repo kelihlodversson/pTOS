@@ -34,7 +34,6 @@ typedef enum
     CMD_PAD,
     CMD_PAK3,
     CMD_STC,
-    CMD_AMIGA,
     CMD_AMIGA_512,
     CMD_AMIGA_KICKDISK,
     CMD_AMIGA_FLOPPY,
@@ -458,8 +457,9 @@ static int compute_amiga_checksum(FILE* file, const char* filename, size_t files
 
 /* Amiga ROM image */
 static int cmd_amiga(FILE* infile, const char* infilename,
-                     FILE* outfile, const char* outfilename, size_t target_size)
+                     FILE* outfile, const char* outfilename)
 {
+    const size_t target_size = 512 * 1024;
     int i;
     size_t nwrite;
     size_t source_size;
@@ -1113,13 +1113,6 @@ int main(int argc, char* argv[])
         infilename = argv[2];
         outfilename = argv[3];
     }
-    else if (argc == 4 && !strcmp(argv[1], "amiga"))
-    {
-        op = CMD_AMIGA;
-        infilename = argv[2];
-        outfilename = argv[3];
-        outmode = "w+b"; /* Computing the checksum requires read/write */
-    }
     else if (argc == 4 && !strcmp(argv[1], "amiga-512"))
     {
         op = CMD_AMIGA_512;
@@ -1166,7 +1159,6 @@ int main(int argc, char* argv[])
         fprintf(stderr, "  %s stc <source.img> <destination.stc>\n", g_argv0);
         fprintf(stderr, "\n");
         fprintf(stderr, "  # Amiga ROM image\n");
-        fprintf(stderr, "  %s amiga <source.img> <destination.rom>\n", g_argv0);
         fprintf(stderr, "  %s amiga-512 <source.img> <destination.rom>     (512 KB)\n", g_argv0);
         fprintf(stderr, "\n");
         fprintf(stderr, "  # Amiga 1000 Kickstart disk\n");
@@ -1227,12 +1219,8 @@ int main(int argc, char* argv[])
             ret = cmd_stc(infile, infilename, outfile, outfilename);
         break;
 
-        case CMD_AMIGA:
-            ret = cmd_amiga(infile, infilename, outfile, outfilename, 256 * 1024);
-        break;
-
         case CMD_AMIGA_512:
-            ret = cmd_amiga(infile, infilename, outfile, outfilename, 512 * 1024);
+            ret = cmd_amiga(infile, infilename, outfile, outfilename);
         break;
 
         case CMD_AMIGA_KICKDISK:

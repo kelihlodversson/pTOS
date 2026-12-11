@@ -2,7 +2,6 @@
 #ifndef PROCESS_FILES_H
 #define PROCESS_FILES_H
 #include "fs.h"
-#if CONF_WITH_PROCESS_FILES
 struct kproc;
 LONG xfs_fork_directory(const FS_HANDLE *, struct kproc *, FS_FILE_REFERENCE *);
 typedef struct kproc_file_snapshot KPROC_FILE_SNAPSHOT;
@@ -67,25 +66,21 @@ PROCESS_FD process_files_next(const PROCESS_FILES *, PROCESS_FD previous,
 BOOL process_files_binding_matches(const PROCESS_FILES *, PROCESS_FD, UQUAD generation);
 LONG process_files_change_admission(PD *pd);
 LONG process_files_resolve(PD *, PROCESS_FD descriptor, FS_HANDLE *);
-#if CONF_WITH_FPOLL_TIME64
 UQUAD process_files_binding_generation(PD *, PROCESS_FD descriptor);
 /* Kernel-owned aliases can be retired after an admitted snapshot is done. */
 void process_files_close_exact(PD *, PROCESS_FD descriptor, UQUAD generation);
 /* Capture the exact binding under a live PROCESS file operation. */
 LONG process_files_poll_pin(const PROCESS_FILES *, PROCESS_FD descriptor, UQUAD expected,
                             FS_FILE_REFERENCE *, WORD *bios, UQUAD *generation);
-#endif
 LONG process_files_open_bios(PD *, WORD bios, LONG max_fd);
 LONG process_files_open_begin(PD *, FTAB *file, PROCESS_FD max_fd);
 LONG process_files_open_end(PD *, PROCESS_FD descriptor, FTAB *file, UBYTE fd_flags);
-#if CONF_WITH_FPIPE
 struct kproc_user_copy;
 /* Both new backends belong to the caller until the resident copy succeeds. */
 LONG process_files_open_pair(PD *, FTAB *const files[2], struct kproc_user_copy *,
                             UBYTE, PROCESS_FD max_fd, BOOL wide);
 LONG process_files_receive(PD *, FS_FILE_REFERENCE *, unsigned,
                            struct kproc_user_copy *, UBYTE, PROCESS_FD max_fd);
-#endif
 LONG process_files_bind_bios(PD *,PROCESS_FD descriptor,WORD bios);
 LONG process_files_force_bios(PD *,PROCESS_FD descriptor,WORD bios);
 LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target, PROCESS_FD destination, PROCESS_FD max_fd);
@@ -105,5 +100,4 @@ LONG kproc_files_snapshot_prepare(KPROC_FILE_SNAPSHOT *,struct kproc *target,UWO
 LONG kproc_files_snapshot_seal(KPROC_FILE_SNAPSHOT *);
 void kproc_files_snapshot_commit(KPROC_FILE_SNAPSHOT *,struct kproc *target);
 void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **);
-#endif
 #endif

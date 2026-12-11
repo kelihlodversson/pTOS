@@ -22,10 +22,6 @@
  * With mmap, file transfers and fixed-size directory queries check logical
  * access here and take a user-copy lease before faulting any pages.
  *
- * Without per-process address spaces (CONF_WITH_USER_ASPACE off) there is no
- * mapping to check against, and the checks reduce to null pointers and bad
- * lengths: enough to run the same descriptors on every architecture.
- *
  * Copyright (C) 2026 The pTOS development team.
  *
  * This file is distributed under the GPL, version 2 or at your
@@ -70,11 +66,9 @@ typedef struct {
 static const UARG uargs[] = {
     { 0x09, 1, UA_STR,    UD_R,  0, 0 },                 /* Cconws */
     { 0x0A, 1, UA_CONRS,  UD_RW, 0, 0 },                 /* Cconrs */
-#if CONF_WITH_USER_ASPACE
     { 0x14, 0, UA_PRIV,   0,     0, 0 },                 /* Maddalt: not for a user process */
 #if CONF_ATARI_HIGHER_HALF
     { 0x15, 0, UA_PRIV,   0,     0, 0 },                 /* Srealloc: the screen, and the size is not range-checked (#727) */
-#endif
 #endif
     { GEMDOS_DFREE, 1, UA_FIXED, UD_W, 0, UA_DFREE },
     { 0x39, 1, UA_STR,    UD_R,  0, 0 },                 /* Dcreate */
@@ -83,12 +77,10 @@ static const UARG uargs[] = {
     { 0x3C, 1, UA_STR,    UD_R,  0, 0 },                 /* Fcreate */
     { 0x3D, 1, UA_STR,    UD_R,  0, 0 },                 /* Fopen */
     { 0x3F, 3, UA_BUF,    UD_W,  2, 0 },                 /* Fread */
-#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
     { GEMDOS_FOPEN32, 1, UA_STR, UD_R, 0, 0 },
     { GEMDOS_FCREATE32, 1, UA_STR, UD_R, 0, 0 },
     { GEMDOS_FREAD32, 3, UA_BUF, UD_W, 2, 0 },
     { GEMDOS_FWRITE32, 3, UA_BUF, UD_R, 2, 0 },
-#endif
     { 0x40, 3, UA_BUF,    UD_R,  2, 0 },                 /* Fwrite */
     { 0x41, 1, UA_STR,    UD_R,  0, 0 },                 /* Fdelete */
     { 0x43, 1, UA_STR,    UD_R,  0, 0 },                 /* Fattrib */
@@ -117,12 +109,8 @@ static BOOL range_ok(ULONG a, ULONG len, BOOL write)
         return TRUE;
     if (a + len < a)                    /* wraps around the 4 GiB space */
         return FALSE;
-#if CONF_WITH_USER_ASPACE
     return write ? kproc_validate_user_write(a, len)
                  : kproc_validate_user_range(a, len);
-#else
-    return a != 0;
-#endif
 }
 
 /* A NUL-terminated string of at most `max` bytes (the NUL included), all of
@@ -133,7 +121,6 @@ static long str_ok(long v, ULONG max)
 
     if (!uaddr(v, &a) || !a)
         return EIMBA;
-#if CONF_WITH_USER_ASPACE
     while (n < max) {
         ULONG chunk = 4096UL - (a & 4095UL);
         const char *s;
@@ -151,11 +138,6 @@ static long str_ok(long v, ULONG max)
         n += chunk;
     }
     return ERANGE;
-#else
-    (void)n;
-    (void)max;
-    return E_OK;
-#endif
 }
 
 static long buf_address(long v, long len, ULONG *address)
@@ -195,70 +177,9 @@ static long conrs_ok(long v)
 
     if (!uaddr(v, &a) || !range_ok(a, 1, FALSE))
         return EIMBA;
-#if CONF_WITH_USER_ASPACE
     return buf_ok(v, 2L + *(const UBYTE *)(uintptr_t)a, TRUE);
-#else
-    return E_OK;
-#endif
 }
 
-#if !CONF_WITH_USER_ASPACE && !ARCH_ARM
-static long pexec_ok(const long *pw)
-{
-    WORD mode = (WORD)pw[1];
-    long rc;
-
-#if CONF_WITH_STAGED_PEXEC
-    if (mode == PE_GO || mode == PE_GOTHENFREE
-#if CONF_WITH_MULTITHREADING && CONF_WITH_SHARED_VM_PEXEC
-        || mode == 104
-#endif
-#if CONF_WITH_MULTITHREADING
-        || mode == PE_ASYNC_GO_FREE
-#endif
-    ) {
-        ULONG bp;
-
-        /* the basepage is found in the kernel's records and never
-         * dereferenced here, but it cannot be null or beyond 32 bits */
-        if (!uaddr(pw[3], &bp) || !bp)
-            return EIMBA;
-        return E_OK;
-    }
-#endif
-    if (mode == PE_LOADGO
-#if CONF_WITH_STAGED_PEXEC
-        || mode == PE_LOAD
-#endif
-#if CONF_WITH_MULTITHREADING
-        || mode == PE_ASYNC_LOADGO
-#endif
-#if CONF_WITH_EXEC_REPLACE
-        || mode == PE_EXEC_REPLACE      /* path, tail and environment as mode 0 */
-#endif
-    ) {
-        rc = str_ok(pw[2], UA_PATH_MAX);
-        if (rc)
-            return rc;
-    }
-#if CONF_WITH_STAGED_PEXEC
-    else if (mode != PE_BASEPAGE && mode != PE_BASEPAGEFLAGS) {
-        return E_OK;                    /* not a mode: the call says EINVFN */
-    }
-#else
-    else
-        return EINVFN;                  /* not a mode of this platform */
-#endif
-    rc = str_ok(pw[3], UA_TAIL_MAX);
-    if (rc)
-        return rc;
-    if (pw[4]) {
-        ULONG address;
-        return uaddr(pw[4], &address) ? E_OK : EIMBA;
-    }
-    return run->p_env ? E_OK : EIMBA;
-}
-#endif
 
 /* Fdatime(buf, handle, wflag): the two words are read when setting, else written */
 static long fdatime_ok(const long *pw)
@@ -292,7 +213,6 @@ static long ssystem_ok(const long *pw)
     long arg1 = pw[2], arg2 = pw[3];
     LONG size = (LONG)pw[3];            /* ssystem_console_dim() takes a LONG */
 
-#if CONF_WITH_USER_ASPACE
     /* Allow the byte write to the global keyboard and console flags.
      * Other writes can alter kernel state, including callable vectors. */
     if (mode >= S_SETLVAL && mode <= S_SETBVAL)
@@ -301,7 +221,6 @@ static long ssystem_ok(const long *pw)
      * desktop of a kernel that has no address spaces */
     if (mode == S_DESKSET)
         return EACCDN;
-#endif
     if (mode == S_KNAME)                                /* the buffers of the strings */
         return string_buf_ok(arg1, size, sizeof(SSYSTEM_KNAME));
     if (mode == S_CNAME)
@@ -335,10 +254,6 @@ long bdos_check_user_args(const long *pw)
     UWORD i;
     long rc;
 
-#if !CONF_WITH_USER_ASPACE && !ARCH_ARM
-    if (fn == 0x4B)
-        return pexec_ok(pw);
-#endif
     if (fn == 0x57 || fn == GEMDOS_FDATIME32)
         return fdatime_ok(pw);
     if (fn == GEMDOS_SSYSTEM)

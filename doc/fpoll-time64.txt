@@ -34,11 +34,8 @@ FreeMiNT's published dispatch table ends at 0x18f. pTOS previously used
   ARMv7:  SVC #1, 0x194 in R0, arguments in R1/R2/R3/R4.
   m68k:   TRAP #1, function WORD then four packed LONGs on the user stack.
 
-The canonical entry is available with native scheduling and checked user
-copy. Unmanaged callers, callback continuations and kernels without
-those facilities return EINVFN. The 256 KiB Amiga ROM also returns EINVFN
-for the poll calls. The 512 KiB Amiga ROM supports polling with native
-scheduling on the 68030, 68040 and 68060. The kernel decodes the legacy
+The canonical entry is built into every supported kernel. Unmanaged callers
+and callback continuations return EINVFN. The kernel decodes the legacy
 Fpoll (0x15a) and Fselect (0x11d) entries on m68k, ARM and x32. Legacy Fpoll
 reports POLLNVAL for descriptors above 32767. The native pt/libc source
 bindings use userspace adapters over Fpoll_time64 (0x194).

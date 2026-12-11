@@ -98,14 +98,12 @@ struct x86_64_process_launch {
     PD *pd;
     UQUAD stack_phys;
     WORD entry_type;
-#if CONF_WITH_USER_ASPACE
     KPROC * volatile exit_process;
     KPROC * volatile fallback_observer;
     volatile UWORD exit_status;
     volatile BOOL exit_resident;
     volatile ULONG exit_resident_len;
     volatile BOOL exit_final;
-#endif
 #if CONF_WITH_EXEC_REPLACE
     volatile BOOL relaunch; /* Pexec(200): enter the committed image again */
 #endif
@@ -119,7 +117,6 @@ static X86_64_PROCESS_LAUNCH *legacy_launch;
 static X86_64_PROCESS_LAUNCH *get_current_launch(void) { return legacy_launch; }
 static void set_current_launch(X86_64_PROCESS_LAUNCH *launch) { legacy_launch=launch; }
 #endif
-#if CONF_WITH_USER_ASPACE
 #if CONF_WITH_X86_64_MEMTEST
 static BOOL fail_next_exit_handoff;
 void x86_64_memtest_fail_next_exit_handoff(void) { fail_next_exit_handoff = TRUE; }
@@ -174,7 +171,6 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
 #endif
     return TRUE;
 }
-#endif
 extern UQUAD x86_64_get_irq_stack(void);
 extern void x86_64_set_irq_stack(UQUAD rsp);
 
@@ -271,7 +267,6 @@ void x86_64_process_cancel(X86_64_PROCESS_CONTEXT *context, PD *root)
         PD *pd = launch->pd;
         UQUAD stack_phys = launch->stack_phys;
 
-#if CONF_WITH_USER_ASPACE
         if (launch->fallback_observer) {
             KPROC *observer = launch->fallback_observer;
             launch->fallback_observer = NULL;
@@ -288,7 +283,6 @@ void x86_64_process_cancel(X86_64_PROCESS_CONTEXT *context, PD *root)
             proc_finalize_exit(process, status, resident, resident_len);
             kproc_release(process);
         } else
-#endif
         {
             proc_dispose_detached(pd);
             kstack_free(stack_phys);
@@ -410,10 +404,8 @@ void gouser_entry(WORD entry_type)
     launch.pd = p;
     launch.stack_phys = kstack_phys;
     launch.entry_type = entry_type;
-#if CONF_WITH_USER_ASPACE
     launch.exit_process = NULL;
     launch.fallback_observer = NULL;
-#endif
 #if CONF_WITH_EXEC_REPLACE
     launch.relaunch = FALSE;
 #endif
@@ -500,7 +492,7 @@ relaunch:
     x86_64_set_kernel_stack(launcher_stack);
     x86_64_set_saved_user_rsp(launcher_user_rsp);
     x86_64_set_irq_stack(launcher_irq_rsp);
-#if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_ASPACE
+#if CONF_WITH_X86_64_MEMTEST
     if (launch.exit_process)
         x86_64_memtest_exit_handoff(launch.exit_process, launch.pd, kstack_phys,
                                     launch.exit_status, 1);
@@ -511,7 +503,6 @@ relaunch:
 
         x86_64_write_cr3(launcher_pml4 ? launcher_pml4 : x86_64_kernel_pml4_phys());
     }
-#if CONF_WITH_USER_ASPACE
     if (launch.fallback_observer) {
         kproc_publish_observers(launch.fallback_observer);
 #if CONF_WITH_X86_64_MEMTEST
@@ -540,7 +531,6 @@ relaunch:
 #endif
         kproc_release(process);
     }
-#endif
     if (launcher_in_syscall)
         x86_64_gs_back_to_syscall();
     /* longjmp does not restore RFLAGS. Put the launcher's IF back only

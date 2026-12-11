@@ -554,10 +554,8 @@ C_SYM(arm_dispatch_svc):
     ldrlo r0, =C_SYM(tos_vec_svc)
     ldrlo r0, [r0, ip, lsl #2]
     ldrhs r0, =C_SYM(arm_svc_unhandled)
-#if CONF_WITH_USER_ASPACE
     cmp ip, #CDIS_ARM_SVC
     ldreq r0, =C_SYM(arm_cdis_svc)
-#endif
     cmp ip, #CUIS_ARM_SVC
 #if CONF_WITH_CUIS
     ldreq r0, =C_SYM(arm_cuis_svc)
@@ -630,7 +628,7 @@ C_SYM(arm_dispatch_irq):
     sub    lr, lr, #4
     srsfd  sp!, #0x13
     cps    #0x13
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
     ARM_IRQ_PUSH_CAPTURE
 #else
     stmfd  sp!, {r0-r3, ip, lr}
@@ -647,7 +645,7 @@ C_SYM(arm_dispatch_irq):
     bl     C_SYM(arm_callback_irq_return)
 #endif
     ARM_IRQ_LEAVE_C
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
     ARM_IRQ_POP_CAPTURE
 #else
     FPU_POP_ALL r0

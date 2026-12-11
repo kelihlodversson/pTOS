@@ -147,9 +147,8 @@ long xread_fd(PROCESS_FD handle, long size, void *buffer)
     return n;
 }
 
-#if CONF_WITH_USER_ASPACE
-/* Model of the bounded close in bdos/fsclose.c, which tests/fs_close.c
- * exercises in production: up to BLKDEVNUM+1 attempts while a hard error
+/* Model of the bounded close in bdos/fsclose.c: up to BLKDEVNUM+1
+ * attempts while a hard error
  * interrupts the close before the handle is released. The first result and
  * the first hard error are reported, as kdos_fclose_error() relies on. */
 LONG fs_close_bounded(WORD handle, BOOL dispose, FS_CLOSE_REPORT *out)
@@ -181,7 +180,18 @@ LONG fs_close_bounded(WORD handle, BOOL dispose, FS_CLOSE_REPORT *out)
     out->error = first;
     return first;
 }
-#endif
+
+BOOL process_files_managed(PD *pd)
+{
+    return pd == &parent;
+}
+
+LONG process_files_close(PD *pd, PROCESS_FD descriptor, BOOL dispose,
+                         FS_CLOSE_REPORT *out)
+{
+    assert(pd == &parent && descriptor <= INT16_MAX);
+    return fs_close_bounded((WORD)descriptor, dispose, out);
+}
 
 long xclose(WORD handle)
 {

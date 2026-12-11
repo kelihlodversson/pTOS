@@ -31,9 +31,7 @@
 #include "mem.h"
 #include "proc.h"
 #include "kproc.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 #include "xfs_namespace.h"
 #include "mint_fat.h"
 #include "directory.h"
@@ -50,14 +48,10 @@
 #include "shutdown.h"
 #include "mintproc.h"
 #include "pexecve.h"
-#if CONF_WITH_USER_ASPACE
 #include "../lib/pt-libc/include/mint/pinfo.h"
-#endif
 #include "fpoll_kernel.h"
 #include "fpipe.h"
-#if CONF_WITH_FPIPE
 #include "unix_socket.h"
-#endif
 #include "process_fd.h"
 #include "process_fd_abi.h"
 #include "native_fd_abi.h"
@@ -65,12 +59,6 @@
 #include "bdosstub.h"
 #include "tosvars.h"
 
-#if !CONF_WITH_FPIPE && !CONF_WITH_MMAP
-#define xread_user xread
-#define xread_user_fd xread_fd
-#define xwrite_user xwrite
-#define xwrite_user_fd xwrite_fd
-#endif
 
 /*
 **  externals
@@ -452,11 +440,7 @@ static const FND funcs[] =
     { F(xmalloc),  0, W_N(1,RL) },     /* 0x48 */
     { F(xmfree),   0, W_N(1,P) },      /* 0x49 */
     { F(xsetblk),  0, W_N(3,WPL) },    /* 0x4A */
-#if CONF_WITH_USER_ASPACE || ARCH_ARM
     { NI,          0, W_N(0,V) },      /* 0x4B: historical Pexec */
-#else
-    { F(xexec),    0, W_N(4,WLLL) },   /* 0x4B */
-#endif
     { F(xterm),    0, W_N(1,W) },      /* 0x4C */
 
     { NI, 0, 0 },
@@ -638,9 +622,7 @@ LONG fs_media_changed(WORD drive)
         return E_CHNG;
     media = drvtbl[drive];
     directory = media->m_dtl;
-#if CONF_WITH_PROCESS_FILES
     kproc_invalidate_file_snapshots();
-#endif
     offree(media);
     xmfreblk(media);
     drvtbl[drive] = NULL;
@@ -745,7 +727,7 @@ typedef long OSARG;
 #else
 typedef short OSARG;
 #endif
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
 #include "arch/m68k/usertrap.h"
 #else
 long osif(OSARG *pw);
@@ -757,15 +739,11 @@ static long osif_impl(OSARG *pw, BOOL *missing)
 {
     char *pb2, *p, ctmp;
     int typ, h, i, fn;
-#if CONF_WITH_PROCESS_FILES
     BOOL redirected;
-#endif
     int max;
     long rc;
     const FND *f;
-#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
     BOOL native_fd;
-#endif
 
 #if CONF_WITH_USER_COPY
 #if CONF_WITH_NATIVE_ABI
@@ -779,7 +757,6 @@ static long osif_impl(OSARG *pw, BOOL *missing)
 
 restrt:
     fn = pw[0];
-#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
     native_fd = TRUE;
     switch (fn) {
 #define FILE_LEGACY(op, legacy, shape, words) case op: fn = legacy; break;
@@ -787,9 +764,8 @@ restrt:
 #undef FILE_LEGACY
     default: native_fd = FALSE; break;
     }
-#endif
 
-#if CONF_WITH_NATIVE_ABI && CONF_WITH_PROCESS_FILES
+#if CONF_WITH_NATIVE_ABI
     /* A wide register value must never alias a low legacy descriptor. */
     if ((pw[0] == GEMDOS_FCLOSE || pw[0] == GEMDOS_FREAD || pw[0] == GEMDOS_FWRITE ||
          pw[0] == GEMDOS_FDUP || pw[0] == GEMDOS_FCNTL || pw[0] == GEMDOS_FFORCE) &&
@@ -805,7 +781,6 @@ restrt:
     if (fn == GEMDOS_SYNC || fn == GEMDOS_FSYNC)
         return fs_sync();
 #endif
-#if CONF_WITH_USER_ASPACE
     if (fn == GEMDOS_DREADENTS) {
 #if CONF_WITH_NATIVE_ABI
         if ((unsigned long)pw[3] > UINT32_MAX || (unsigned long)pw[4] > UINT32_MAX)
@@ -816,11 +791,9 @@ restrt:
                              (ULONG)pwlong(pw, 5), (ULONG)pwlong(pw, 7));
 #endif
     }
-#endif
     if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL || fn == GEMDOS_DCNTL)
         return directory_call(fn, pw);
 
-#if CONF_WITH_FPOLL_TIME64
     if (fn == GEMDOS_PFDOPEN)
         return xpfdopen();
 
@@ -844,7 +817,6 @@ restrt:
                                (ULONG)pwlong(pw, 4), (ULONG)pwlong(pw, 6));
 #endif
     }
-#if CONF_WITH_FPIPE
     if (fn == GEMDOS_FPIPE || fn == GEMDOS_FPIPE32)
         return xfpipe(POLL_ARG(1), fn == GEMDOS_FPIPE32);
     if ((fn >= GEMDOS_FSOCKET && fn <= GEMDOS_FSHUTDOWN) ||
@@ -871,11 +843,9 @@ restrt:
 #endif
         return unix_socket_call(fn, args, wide ? INT32_MAX : INT16_MAX);
     }
-#endif
 #undef POLL_ARG
-#endif
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_KPROC
+#if CONF_WITH_KPROC
     if (fn == GEMDOS_PINFO) {
 #if CONF_WITH_NATIVE_ABI
         return kproc_pinfo(pw[1], (VADDR)(unsigned long)pw[2], (unsigned long)pw[3]);
@@ -976,7 +946,6 @@ restrt:
     }
 #endif
 
-#if CONF_WITH_USER_ASPACE
     /*
      * Malloc(), Mxalloc(), Mfree() and Mshrink() of a process with an address
      * space of its own are served from private pages of that address space,
@@ -1091,9 +1060,7 @@ restrt:
             break;
         }
     }
-#endif
 
-#if CONF_WITH_USER_ASPACE
     /*
      * Super() (function 0x20): m68k/ARM intercept this directly in their
      * own assembly GEMDOS trap entry (bdos/arch/{m68k,arm}/rwa.S) before
@@ -1118,17 +1085,13 @@ restrt:
      */
     if (fn == GEMDOS_SUPER)
         return 0;
-#endif
 
-#if CONF_WITH_USER_ASPACE
     if (fn == GEMDOS_FCNTL) {
-#if CONF_WITH_PROCESS_FILES && CONF_WITH_XFS
         if (native_fd)
 #if CONF_WITH_NATIVE_ABI
             return xfcntl((LONG)pw[1], (UQUAD)(unsigned long)pw[2], (UWORD)pw[3]);
 #else
             return xfcntl((LONG)pwlong(pw, 1), (ULONG)pwlong(pw, 3), (UWORD)pw[5]);
-#endif
 #endif
 #if CONF_WITH_NATIVE_ABI
         return xfcntl((WORD)pw[1], (UQUAD)(unsigned long)pw[2], (UWORD)pw[3]);
@@ -1136,9 +1099,8 @@ restrt:
         return xfcntl(pw[1], (ULONG)pwlong((const WORD *)pw, 2), (UWORD)pw[4]);
 #endif
     }
-#endif
     if (fn < 0 || fn > MAX_FNCALL
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
         || funcs[fn].fncall.v == ni
 #endif
         ) {
@@ -1188,7 +1150,6 @@ restrt:
     if (typ && fn && ((fn<12) || ((fn>=16) && (fn<=19)))) /* std funcs */
     {
         h = PD_UFT(run)[typ & 0x7f];
-#if CONF_WITH_PROCESS_FILES
         redirected=h>0;
         if (process_files_managed(run)) {
             FS_HANDLE handle;
@@ -1197,12 +1158,7 @@ restrt:
             redirected = !handle.bios;
             h = redirected ? (typ & 0x7f) : handle.bios;
         }
-#endif
-#if CONF_WITH_PROCESS_FILES
         if (redirected)
-#else
-        if (h > 0)
-#endif
         {   /* handle standard device functions redirected to a file */
             switch(fn)
             {
@@ -1245,11 +1201,9 @@ restrt:
             case 10:                /* Cconrs() */
                 pb2 = *((char **) &pw[1]);
                 max = (unsigned char)*pb2++;
-#if CONF_WITH_FPIPE
                 rc = xfs_read_console_line(h, (UBYTE *)pb2, max);
                 if (rc != EINVFN)
                     return rc;
-#endif
                 p = pb2 + 1;
                 for (i = 0; max--; i++, p++)
                 {
@@ -1289,12 +1243,10 @@ restrt:
     if ((fn == GEMDOS_FOPEN) || (fn == GEMDOS_FCREATE)) /* open, create */
     {
         const SPECNAME *entry;
-#if CONF_WITH_USER_ASPACE
 #if CONF_WITH_NATIVE_ABI
         WORD mode = (WORD)pw[2];
 #else
         WORD mode = pw[3];
-#endif
 #endif
 #if CONF_WITH_NATIVE_ABI
         p = (char *)(uintptr_t)pw[1];
@@ -1305,16 +1257,13 @@ restrt:
         {
             if (strcmp(p,entry->name) == 0)
             {
-#if CONF_WITH_USER_ASPACE
                 if (fn == GEMDOS_FOPEN && (mode & 0x70) == FO_DIRECTORY)
                     rc = EPTHNF;
                 else
-#endif
                     rc = entry->handle;
                 break;
             }
         }
-#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
         if (fn == GEMDOS_FOPEN) {
             if (rc)
                 return native_fd && rc > 0
@@ -1326,10 +1275,8 @@ restrt:
                 return rc > 0 ? process_files_open_bios(run, (WORD)rc, INT32_MAX) : rc;
             return xcreat_bounded(p, (UBYTE)mode, INT32_MAX);
         }
-#endif
     }
 
-#if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
     if (native_fd) {
 #if CONF_WITH_NATIVE_ABI
 #define FD_LONG(reg, word) pw[reg]
@@ -1362,7 +1309,6 @@ restrt:
 #undef FD_LONG
 #undef FD_WORD
     }
-#endif
 
     if (!rc)
     {
@@ -1489,13 +1435,13 @@ restrt:
     return rc;
 }
 
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
 long m68k_osif(OSARG *pw, BOOL *missing)
 #else
 long osif(OSARG *pw)
 #endif
 {
-#if !(ARCH_M68K && CONF_WITH_USER_ASPACE)
+#if !ARCH_M68K
     BOOL *missing = NULL;
 #endif
 #if CONF_WITH_MULTITHREADING

@@ -137,12 +137,10 @@
 #include "kproc.h"
 #include "bdosstub.h"
 #include "vfs_path.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #include "kaspace.h"
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
 #endif
 #include "xfs_namespace.h"
 

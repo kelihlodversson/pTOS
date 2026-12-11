@@ -252,7 +252,6 @@ static __inline__ long trap1_wllw(short fn, const char *path, char *label, short
     return trap1_llw(fn, (long)path, (long)label, size);
 }
 
-#if CONF_WITH_PROCESS_FILES
 static __inline__ long trap1_lll(short fn, long first, long second, long third)
 {
     register long result __asm__("d0");
@@ -264,7 +263,6 @@ static __inline__ long trap1_lll(short fn, long first, long second, long third)
                       : "d1", "d2", "a0", "a1", "a2", "memory", "cc");
     return result;
 }
-#endif
 
 /* Wrapper around the STOP instruction. This preserves SR. */
 extern void stop_until_interrupt(void);

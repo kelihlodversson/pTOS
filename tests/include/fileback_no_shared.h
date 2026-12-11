@@ -68,5 +68,14 @@ int aspace_fault_shared(ASPACE *as, VADDR va, PADDR physical, UWORD prot)
 PADDR buffer_zero_page(void) { abort(); return BUFFER_PAGE_NONE; }
 BUFFER_SHARED_PAGE *buffer_zero_record(void) { abort(); return NULL; }
 BOOL buffer_is_zero_page(PADDR physical) { (void)physical; return FALSE; }
+#if CONF_WITH_CDIS_SURFACES && ARCH_ARM
+int aspace_handle_watched_write(ASPACE *as, VADDR va, UWORD access)
+{
+    (void)as; (void)va; (void)access;
+    abort();
+}
+
+void buffer_shared_written(PADDR physical) { (void)physical; abort(); }
+#endif
 #endif
 #endif

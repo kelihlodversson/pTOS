@@ -15,7 +15,7 @@
 #include "procmem.h"
 #include "pmem32.h"
 
-#if CONF_WITH_USER_ASPACE && !defined(__x86_64__)
+#if !defined(__x86_64__)
 
 /* The process window of include/procmem.h: where procmem blocks (basepage,
  * environment and TPA) are, in every address space that maps them. */
@@ -76,6 +76,6 @@ BOOL aspace_kernel_init(void);          /* the kernel's own address space; after
 PADDR aspace_kernel_root(void);
 BOOL procmem_window_init(PADDR *phys);  /* bios/procmem.c */
 
-#endif /* CONF_WITH_USER_ASPACE */
+#endif
 
 #endif /* ASPACE32_H */

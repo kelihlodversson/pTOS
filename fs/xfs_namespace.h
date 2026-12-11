@@ -41,15 +41,11 @@ typedef struct {
 
 LONG xfs_handle_read(const struct fs_handle *handle, LONG len, UBYTE *buf);
 LONG xfs_handle_write(const struct fs_handle *handle, LONG len, const UBYTE *buf);
-#if CONF_WITH_FPIPE
 LONG xfs_handle_user_transfer(const struct fs_handle *, BOOL write, LONG len, void *buf);
 LONG xfs_read_console_line(WORD descriptor, UBYTE *output, unsigned limit);
 UWORD xfs_handle_status_flags(const struct fs_handle *);
-#endif
-#if CONF_WITH_USER_ASPACE
 LONG xfs_handle_ioctl(const struct fs_handle *handle, UWORD command, void *arg, ULONG size);
 LONG xfs_handle_user_ioctl(const struct fs_handle *handle, UWORD command, UQUAD arg);
-#endif
 
 /* Fseek on a pluggable handle: 'flg' 0/1/2 = from the start, the current
  * position, the end.  Returns the new position, ERANGE for one before
@@ -86,10 +82,8 @@ LONG xfs_cwd_inherit(PD *child, PD *parent);
 void xfs_invalidate_fat_drive(WORD drive);
 
 /* GEMDOS entry points for configurations with XFS enabled. */
-#if CONF_WITH_USER_ASPACE
 LONG xfs_dreadents(LONG, uintptr_t, ULONG, ULONG);
 LONG xfs_read_kernel_entry(LONG, WORD, DIR_EMIT_ENTRY, void *);
-#endif
 LONG xfs_do_label(const char *, char *, WORD, BOOL);
 LONG xfs_do_pathconf(const char *path, WORD which);
 LONG xfs_do_fs_info(const char *path, GEMDOS_FS_INFORMATION *info);

@@ -24,9 +24,7 @@ typedef struct snapshot_binding {
     PROCESS_FILE_BINDING binding;
     FS_FILE_REFERENCE reference;
     struct snapshot_binding *next_directory;
-#if CONF_WITH_FPOLL_TIME64
     UQUAD pending_close;
-#endif
 } SNAPSHOT_BINDING;
 
 #define SNAPSHOT_BLOCK_SIZE 48
@@ -533,7 +531,6 @@ BOOL process_files_binding_matches(const PROCESS_FILES *table, PROCESS_FD descri
     return generation && !live_binding(table, descriptor, &binding) && binding->generation == generation;
 }
 
-#if CONF_WITH_FPOLL_TIME64
 UQUAD process_files_binding_generation(PD *pd, PROCESS_FD descriptor)
 {
     const PROCESS_FILE_BINDING *binding;
@@ -598,7 +595,6 @@ LONG process_files_poll_pin(const PROCESS_FILES *table, PROCESS_FD descriptor, U
     *generation = binding->generation;
     return E_OK;
 }
-#endif
 
 LONG process_files_open_bios(PD *pd, WORD bios, LONG max_fd)
 {
@@ -672,7 +668,6 @@ LONG process_files_open_end(PD *pd, PROCESS_FD descriptor, FTAB *file, UBYTE fd_
     return E_OK;
 }
 
-#if CONF_WITH_FPIPE
 typedef struct {
     PROCESS_FD descriptor;
     UQUAD generation;
@@ -810,7 +805,6 @@ LONG process_files_receive(PD *pd, FS_FILE_REFERENCE *references, unsigned count
     release_reservations(table, slots, pinned);
     return error;
 }
-#endif
 LONG process_files_bind_bios(PD *pd, PROCESS_FD descriptor, WORD bios)
 {
     PROCESS_FILES *table = kproc_files(pd);
@@ -972,9 +966,7 @@ LONG process_files_close_begin(PD *pd,PROCESS_FD descriptor,PROCESS_FILE_CLOSE *
     binding->generation=generation;table->operations++;
     if (descriptor < NUMSTD)
         write_standard(table, descriptor, get_default_handle(descriptor));
-#if CONF_WITH_FPOLL_TIME64
     fpoll_notify();
-#endif
     return E_OK;
 fail:
     unpin_binding(table, descriptor);
@@ -1452,7 +1444,6 @@ void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **handle)
     }
     if (snapshot->table->preparation == snapshot)
         snapshot->table->preparation = NULL;
-#if CONF_WITH_FPOLL_TIME64
     for (block = snapshot->bindings; block; block = block->next) {
         for (i = 0; i < block->count; i++) {
             const SNAPSHOT_BINDING *entry = &block->entries[i];
@@ -1462,7 +1453,6 @@ void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **handle)
                 process_files_close_exact(owner, entry->descriptor, entry->pending_close);
         }
     }
-#endif
     for (block = snapshot->bindings; block; block = block->next) {
         for (i = 0; i < block->count; i++) {
             FS_FILE_REFERENCE *reference = &block->entries[i].reference;

@@ -2,7 +2,7 @@
  * Timer policy and test-only preparation are separate admission gates. */
 #include "emutos.h"
 
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
 #include "kthread_context.h"
 #include "ksched.h"
 #include "kaspace.h"

@@ -30,14 +30,10 @@ typedef enum { PROC_CLONE_SHARE_VM, PROC_CLONE_PRIVATE_VM,
              } PROC_CLONE_VM_POLICY;
 #define PROC_CLONE_COPY_STANDARD_HANDLES 1U
 #define PROC_CLONE_COPY_CWD              2U
-#if CONF_WITH_PROCESS_FILES
 #define PROC_CLONE_COPY_FILES            4U /* every descriptor plus DTA/search (fork) */
 #define PROC_CLONE_COPY_DESCRIPTORS      8U /* every descriptor (shared-VM Pclone) */
 #define PROC_CLONE_CLOSE_ON_EXEC        16U /* omit close-on-exec bindings from the snapshot */
 #define PROC_CLONE_RESOURCE_MASK        31U
-#else
-#define PROC_CLONE_RESOURCE_MASK         3U
-#endif
 
 typedef struct {
     /* Borrowed live identities; caller retains them throughout prepare.

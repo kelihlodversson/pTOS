@@ -15,7 +15,7 @@
 #include "gemerror.h"
 #include "kproc.h"
 #include "kowner.h"
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
 #include "psetunimpl.h"
 #if CONF_WITH_ELF_SHARED
 #include "../bios/processor.h"
@@ -43,7 +43,6 @@
 #include "kprint.h"
 #include "proc.h"
 #endif
-#if CONF_WITH_USER_ASPACE
 #include "procmem.h"
 #include "kaspace.h"
 #include "exec_replace.h"
@@ -58,9 +57,7 @@
 #include "../lib/pt-libc/include/mint/pinfo.h"
 #include "progimage.h"
 #include "kproc_image_policy.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 #if CONF_WITH_LEGACY_ELF_ARGS
 #include "argv_legacy.h"
 #elif CONF_WITH_ELF_LOADER
@@ -74,7 +71,6 @@
 #define KPROC_BORROWS 16       /* two per child a ring-3 process holds */
 enum { PROCESS_LIVE, PROCESS_DISPOSAL_PENDING, PROCESS_EXIT_HANDOFF,
        PROCESS_DISPOSING, PROCESS_RETIRED };
-#endif
 
 #if CONF_WITH_KPROC
 
@@ -98,15 +94,12 @@ struct shared_exec_regions {
 };
 static void shared_exec_commit(KPROC *target);
 #endif
-#if CONF_WITH_USER_ASPACE
 static BOOL owns_top_stack(const KPROC *kproc);
-#endif
 
 /* PD is the public GEMDOS basepage and is writable by its process. Keep
  * native pointers and the user-range snapshot in this kernel-only record. */
 struct kproc {
     ULONG references;            /* live lookup plus explicit retained references */
-#if CONF_WITH_USER_ASPACE
 #if ARCH_M68K
     VADDR trap_handlers[TRAP_CLASS_COUNT]; /* Three consecutive blocks of 16 classes. */
 #endif
@@ -114,22 +107,17 @@ struct kproc {
     UWORD runtime_prefix;  /* byte count to inherit for a new shared-VM PROCESS */
     BOOL runtime_page;     /* second page of this factory TPA belongs to userspace */
     ULONG user_copies; /* in-flight rights, separate from identity references */
-#endif
     UQUAD number;                /* Generic non-recycled PROCESS identity. */
-#if CONF_WITH_USER_ASPACE
     BOOL file_cleanup_started; /* No new references once retirement starts. */
     PD *destroying_pd; /* Non-owning address only during active destruction. */
     LONG cleanup_error;
     ULONG cleanup_transferred;
-#if CONF_WITH_PROCESS_FILES
     PROCESS_FILES files; /* identity-owned table; empty after resource retirement */
-#endif
     UQUAD completion_order;
     UQUAD exec_generation; /* canonical committed executable replacement only */
     UQUAD reservation_birth[5]; /* TPA, env, initial stack, image, interpreter */
     BOOL retired, observer_ready; /* Published terminal flags; not SMP locks. */
     WORD exit_signal; /* Pending only for final execution; immutable at completion. */
-#endif
     BOOL completed;
     BOOL started;
 #if CONF_WITH_SIGNALS
@@ -145,18 +133,15 @@ struct kproc {
 #endif
     PD *pd;
     PD *parent;                 /* who launched it: the trusted copy of p_parent */
-#if CONF_WITH_USER_ASPACE
     KPROC *parent_identity;     /* owning identity, never live parent resources */
     BOOL parent_untracked;      /* legacy kernel parent without a KPROC */
     UQUAD parent_gen;            /* generation if that parent has an allocation */
-#endif
     SBYTE prio;                 /* Psetpriority(): kept, and with no effect (scheduling is cooperative) */
     ULONG start_tick;           /* hz_200 when the record was made, for Prusage() */
     ULONG child_ticks;          /* the ticks the processes it launched have used up */
     SBYTE uft[NUMSTD];          /* its standard-handle map and current directories: */
     UBYTE curdir[NUMCURDIR];    /* the authoritative ones, see PD_UFT() */
     UBYTE curdrive;
-#if CONF_WITH_USER_ASPACE
     /* The two separate allocations a process owns: its environment block
      * and its basepage/TPA/stack.  The window does not keep them adjacent,
      * and whatever lies between them is somebody else's. */
@@ -266,7 +251,6 @@ struct kproc {
         VADDR va, bytes;        /* process, mapped supervisor-only into its */
         UQUAD generation, reservation; /* authenticated incarnation and view birth */
     } borrowed[KPROC_BORROWS];  /* address space until they are freed */
-#endif
     KPROC *next;
 };
 
@@ -299,9 +283,7 @@ struct private_image_snapshot {
 static void private_image_commit(KPROC *target);
 static LONG back_user_range(KPROC *,VADDR,ULONG,BOOL,BOOL *);
 #endif
-#if CONF_WITH_USER_ASPACE
 static LONG user_operation_begin(KPROC_USER_COPY *,PD *,VADDR,ULONG,BOOL,BOOL);
-#endif
 
 static KPROC *kproc_list;
 #if CONF_WITH_PRIVATE_CLONE_TEST
@@ -318,7 +300,6 @@ VADDR kproc_test_contended_allocation(void)
     return result;
 }
 #endif
-#if CONF_WITH_USER_ASPACE
 #if CONF_WITH_MULTITHREADING
 static BOOL mapping_idle(void *space) { return !kaspace_mutation_busy(space); }
 #endif
@@ -364,7 +345,6 @@ static void mapping_close(MAPPING_MUTATION *mutation)
     kaspace_put(mutation->space);kproc_release(mutation->process);
     mutation->space=NULL;mutation->process=NULL;
 }
-#endif
 #if CONF_WITH_SAVED_RETURN
 BOOL kproc_has_aspace_peer(const KPROC *source)
 {
@@ -376,9 +356,7 @@ BOOL kproc_has_aspace_peer(const KPROC *source)
     return FALSE;
 }
 #endif
-#if CONF_WITH_USER_ASPACE
 static UQUAD last_completion_order; /* Serialized terminal publication, not IRQ producer state. */
-#endif
 static KPROC *retired_processes; /* identities retained after removal from lookup */
 #if CONF_WITH_SIGNALS
 static BOOL request_signal_exit(KPROC *process, WORD signal);
@@ -520,7 +498,7 @@ static KPROC *kproc_find(PD *pd)
     return NULL;
 }
 
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
 static int trap_handler_slot(ULONG trap)
 {
     if (trap <= PTOS_TRAP_LAST)
@@ -619,14 +597,11 @@ static BOOL kproc_create_owned(KPROC *kproc,PD *pd)
     memcpy(kproc->uft, pd->p_uft, sizeof kproc->uft);
     memcpy(kproc->curdir, pd->p_curdir, sizeof kproc->curdir);
     kproc->curdrive = pd->p_curdrv;
-#if CONF_WITH_PROCESS_FILES
     if (!process_files_init(&kproc->files,kproc,kproc->uft)) {
         return FALSE;
     }
-#endif
     bzero(pd->p_uft, sizeof pd->p_uft);
     bzero(pd->p_curdir, sizeof pd->p_curdir);
-#if CONF_WITH_USER_ASPACE
     /* Snapshot bounds before ring 3 can modify the public basepage. */
     kproc->env_start = USERPTR_TO_PTR(pd->p_env);
     kproc->env_end = kproc->env_start +
@@ -645,7 +620,6 @@ static BOOL kproc_create_owned(KPROC *kproc,PD *pd)
         if (kproc->user_end > alloc_end || kproc->user_end < kproc->user_start)
             kproc->user_end = alloc_end;
     }
-#endif
     kproc->next = kproc_list;
     kproc_list = kproc;
     return TRUE;
@@ -661,28 +635,23 @@ BOOL kproc_create(PD *pd)
     if(exists)return TRUE;
     process=KPROC_ALLOC();if(!process)return FALSE;
     bzero(process,sizeof(*process));
-#if CONF_WITH_PROCESS_FILES
     if (!process_files_prepare(&process->files, pd)) {
         process_files_discard_unpublished(&process->files);
         KPROC_FREE(process);
         return FALSE;
     }
-#endif
     kowner_enter(&guard,KOWNER_PROCESS);
     exists=kproc_find(pd)!=NULL;
     created=!exists && kproc_create_owned(process,pd);
     kowner_leave(&guard);
     if (!created) {
         kowner_assert_unlocked();
-#if CONF_WITH_PROCESS_FILES
         process_files_discard_unpublished(&process->files);
-#endif
         KPROC_FREE(process);
     }
     return exists || created;
 }
 
-#if CONF_WITH_USER_ASPACE
 #if CONF_WITH_X86_64_MEMTEST
 ULONG kproc_test_child_ticks(const KPROC *process) { return process->child_ticks; }
 void kproc_test_age_unstarted(KPROC *process, ULONG ticks)
@@ -718,7 +687,6 @@ BOOL kproc_test_share_active(PD *pd, KASPACE *space)
     return TRUE;
 }
 #endif
-#endif
 
 static KPROC *kproc_reference_owned(KPROC *process)
 {
@@ -746,7 +714,7 @@ KPROC *kproc_retain_identity(KPROC *process)
     kowner_leave(&owner_guard);
     return result;
 }
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
 struct process_exec_handle **kproc_exec_handles(KPROC *owner)
 {
     return owner && !owner->retired ? &owner->exec_handles : NULL;
@@ -893,7 +861,6 @@ BOOL kproc_ref_status(const KPROC *process, UWORD *status)
     kowner_leave(&owner_guard);
     return result;
 }
-#if CONF_WITH_USER_ASPACE
 static BOOL completion_flag(const BOOL *flag)
 {
     return *(const volatile BOOL *)flag; /* Single-copy IRQ observation, not SMP acquire. */
@@ -960,9 +927,7 @@ static void kproc_publish_observers_owned(KPROC *process)
         process->signal_parent = 0;
     }
 #endif
-#if CONF_WITH_FPOLL_TIME64
     fpoll_notify();
-#endif
 }
 void kproc_publish_observers(KPROC *process)
 {
@@ -1016,7 +981,6 @@ void kproc_note_fault(PD *pd, WORD signal)
     kproc_note_fault_owned(pd,signal);
     kowner_leave(&owner_guard);
 }
-#endif
 static void kproc_complete_owned(PD *pd, UWORD status)
 {
     KPROC *process = kproc_find(pd);
@@ -1033,7 +997,6 @@ void kproc_complete(PD *pd, UWORD status)
     kowner_leave(&owner_guard);
 }
 
-#if CONF_WITH_USER_ASPACE
 static KPROC *kproc_retain_live_owned(KPROC *process)
 {
     if (!process || !process->pd || process->completed ||
@@ -3139,9 +3102,7 @@ BOOL kproc_thread_detach(KPROC *process, KTHREAD *thread, KTHREAD *next)
     kowner_leave(&owner_guard);
     return result;
 }
-#endif
 
-#if CONF_WITH_USER_ASPACE
 static void retire_process_borrows(KPROC *process)
 {
     ULONG i;
@@ -3157,14 +3118,12 @@ static void retire_process_borrows(KPROC *process)
             panic("retiring PROCESS borrow has no cleanup owner");
     }
 }
-#endif
 
 static KPROC *kproc_claim_destroy(PD *pd)
 {
     KPROC *process;
     KOWNER_GUARD guard; kowner_enter(&guard,KOWNER_PROCESS);
     process=kproc_find(pd);
-#if CONF_WITH_USER_ASPACE
     if(process && (process->destroying_pd==pd || process->user_copies))process=NULL;
     if(process) {
         if(process->threads)panic("kproc_destroy: attached non-runnable threads");
@@ -3174,7 +3133,6 @@ static KPROC *kproc_claim_destroy(PD *pd)
         process->destroying_pd=pd;
         process->file_cleanup_started=TRUE;
     }
-#endif
     kowner_leave(&guard);
     return process;
 }
@@ -3183,20 +3141,14 @@ void kproc_destroy(PD *pd)
     KPROC *kproc=kproc_claim_destroy(pd);
     if(!kproc)return;
     {
-#if CONF_WITH_USER_ASPACE
             KPROC *launcher = kproc->parent_identity;
             if (launcher && !launcher->pd) launcher = NULL;
-#else
-            KPROC *launcher = kproc->parent ? kproc_find(kproc->parent) : NULL;
-#endif
 
-#if CONF_WITH_USER_ASPACE
             if (kproc->threads)
                 panic("kproc_destroy: attached non-runnable threads");
             kproc->file_cleanup_started=TRUE;
 #if CONF_WITH_IMAGE_POLICY_TEST
             image_policy_cancel(kproc);
-#endif
 #endif
 
 #if CONF_WITH_CUIS
@@ -3208,12 +3160,10 @@ void kproc_destroy(PD *pd)
 #if CONF_WITH_MULTITHREADING
             kthread_forget_completions(kproc);
 #endif
-#if CONF_WITH_USER_ASPACE
             /* The live-registry cursor must be detached before child cleanup
              * can reenter. Preserve closed admission through that cleanup and
              * the later payload wipe; this address owns no PD resource. */
             kproc->destroying_pd=pd;
-#endif
             {
                 KPROC **link;
                 KOWNER_GUARD guard; kowner_enter(&guard,KOWNER_PROCESS);
@@ -3225,17 +3175,13 @@ void kproc_destroy(PD *pd)
                 kproc->next=retired_processes;retired_processes=kproc;
                 kowner_leave(&guard);
             }
-#if CONF_WITH_PROCESS_FILES
             /* Close callbacks can destroy this or a preceding PROCESS. The
              * live cursor is detached and lookup ownership still pins self. */
             process_files_retire(&kproc->files);
-#endif
-#if CONF_WITH_USER_ASPACE
             /* A shared root may outlive this record. Root destruction cannot
              * stand in for disposing this PROCESS's construction pin rights. */
             retire_process_borrows(kproc);
-#endif
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
+#if CONF_WITH_MULTITHREADING
             /* Registry cursor is detached; the lookup reference still owns
              * this identity. Child teardown cannot invalidate an outer link. */
             proc_exec_owner_exit(kproc);
@@ -3246,9 +3192,7 @@ void kproc_destroy(PD *pd)
             /* Identity-only construction/cancellation consumed no child CPU
              * lifetime. Preserve classic accounting outside user-ASPACE. */
             if (launcher
-#if CONF_WITH_USER_ASPACE
                 && kproc->started
-#endif
 #if CONF_WITH_MULTITHREADING
                 /* Active clones keep logical parent identity: their usage
                  * is credited by existing Pwait, never also at retirement. */
@@ -3256,7 +3200,6 @@ void kproc_destroy(PD *pd)
 #endif
             )
                 launcher->child_ticks += (ULONG)hz_200 - kproc->start_tick;
-#if CONF_WITH_USER_ASPACE
             kproc_load_leave();             /* (a disk error jumped out of a load) */
 #if CONF_WITH_MULTITHREADING
             kproc_clone_drop_compat(kproc);
@@ -3279,7 +3222,6 @@ void kproc_destroy(PD *pd)
                 kfree(kproc->private_image);
             }
 #endif
-#endif
 #if CONF_WITH_SIGNALS
             kfree(kproc->signals.actions);
             memset(&kproc->signals, 0, sizeof(kproc->signals));
@@ -3288,17 +3230,13 @@ void kproc_destroy(PD *pd)
              * no retained reference may dereference the now-releasable PD. */
             {
                 KPROC *next;
-#if CONF_WITH_USER_ASPACE
                 KPROC *parent_identity;
-#endif
                 KOWNER_GUARD guard; kowner_enter(&guard,KOWNER_PROCESS);
                 next=kproc->next;
-#if CONF_WITH_USER_ASPACE
                 parent_identity=kproc->parent_identity;
 #if CONF_WITH_SIGNALS
                 if (kproc->completed && parent_identity)
                     kproc->signal_parent = parent_identity->number;
-#endif
 #endif
                 /* IRQ readiness can inspect a retained identity during cleanup.
                  * Never zero its identity/completion prefix and restore it later. */
@@ -3308,21 +3246,13 @@ void kproc_destroy(PD *pd)
                 kproc->callbacks = NULL; kproc->resume_rsp = 0;
 #endif
                 kproc->next = next;
-#if CONF_WITH_USER_ASPACE
                 kproc->disposal_state = PROCESS_RETIRED;
-#endif
                 __asm__ volatile ("" : : : "memory");
-#if CONF_WITH_USER_ASPACE
                 kproc->retired = TRUE;
-#endif
                 kowner_leave(&guard);
-#if CONF_WITH_USER_ASPACE
                 kproc_release(parent_identity);
-#endif
             }
-#if CONF_WITH_USER_ASPACE
             kproc->destroying_pd=NULL; /* No callback/PD access after this point. */
-#endif
             kproc_release(kproc); /* drop the lookup's ownership */
             return;
         }
@@ -3360,13 +3290,9 @@ WORD kproc_parent_pid(PD *pd)
 {
     KPROC *kproc = kproc_find(pd);
 
-#if CONF_WITH_USER_ASPACE
     if (kproc && kproc->parent_identity)
         return kproc->parent_identity->pd ? kproc->parent_identity->pid : 0;
     return 0; /* an untracked parent had no PID at association */
-#else
-    return (kproc && kproc->parent) ? kproc_pid(kproc->parent) : 0;
-#endif
 }
 
 SBYTE kproc_get_prio(PD *pd)
@@ -3406,10 +3332,8 @@ void kproc_usage(PD *pd, ULONG r[8])
         elapsed = kproc->child_ticks;
     r[1] = (elapsed - kproc->child_ticks) * (1000UL / CLOCKS_PER_SEC);
     r[3] = kproc->child_ticks * (1000UL / CLOCKS_PER_SEC);
-#if CONF_WITH_USER_ASPACE
     if (kproc->aspace)
         r[4] = aspace_private_pages(kproc->aspace) * (ULONG)USER_PAGE_SIZE;
-#endif
 }
 
 /* The tables of a process with a record are in it; the few without one (the
@@ -3421,7 +3345,6 @@ SBYTE *kproc_uft(PD *pd)
     return kproc ? kproc->uft : pd->p_uft;
 }
 
-#if CONF_WITH_USER_ASPACE
 /* Diagnostic only: residual file references are owned by the SFT service,
  * never by this retained identity. The first error survives PD retirement. */
 static KPROC *file_admission_owner(PD *pd)
@@ -3445,7 +3368,6 @@ BOOL kproc_file_references_allowed(PD *pd)
     KPROC *p=file_admission_owner(pd);
     return !p || !p->file_cleanup_started;
 }
-#if CONF_WITH_PROCESS_FILES
 PROCESS_FILES *kproc_files(PD *pd)
 {
     KPROC *p=file_admission_owner(pd);
@@ -3493,7 +3415,6 @@ void kproc_files_shutdown(void)
         kproc_release(p);
     }
 }
-#endif
 void kproc_note_file_cleanup(PD *pd, LONG error, BOOL transferred)
 {
     KPROC *p=kproc_find(pd);
@@ -3504,7 +3425,6 @@ void kproc_note_file_cleanup(PD *pd, LONG error, BOOL transferred)
         p->cleanup_transferred++;
     }
 }
-#if CONF_WITH_PROCESS_FILES
 void kproc_note_file_owner_cleanup(KPROC *p,LONG error,BOOL transferred)
 {
     if (!p) return;
@@ -3514,7 +3434,6 @@ void kproc_note_file_owner_cleanup(KPROC *p,LONG error,BOOL transferred)
         p->cleanup_transferred++;
     }
 }
-#endif
 LONG kproc_ref_file_cleanup(const KPROC *p, ULONG *transferred)
 {
     if (!p) return EINVAL;
@@ -3528,13 +3447,7 @@ void kproc_file_owner_invalidate(FTAB *owner)
     WORD i;
 
     for (p = kproc_list; p; p = p->next)
-#if CONF_WITH_PROCESS_FILES
         process_files_invalidate(&p->files, owner);
-#else
-        for (i = 0; i < NUMSTD; i++)
-            if (p->uft[i] == handle)
-                p->uft[i] = get_default_handle(i);
-#endif
     if (handle >= NUMSTD && run && !kproc_find(run))
         for (i = 0; i < NUMSTD; i++)
             if (run->p_uft[i] == handle)
@@ -3543,13 +3456,9 @@ void kproc_file_owner_invalidate(FTAB *owner)
 void kproc_standard_file_refs(ULONG *references)
 {
     KPROC *kproc;
-#if !CONF_WITH_PROCESS_FILES
-    WORD i;
-#endif
 
     bzero(references,OPNFILES*sizeof(*references));
     for (kproc = kproc_list; kproc; kproc = kproc->next)
-#if CONF_WITH_PROCESS_FILES
         {
             PROCESS_FD fd = -1;
             const PROCESS_FILE_BINDING *binding;
@@ -3561,15 +3470,7 @@ void kproc_standard_file_refs(ULONG *references)
                     references[handle - NUMSTD]++;
             }
         }
-#else
-        for (i = 0; i < NUMSTD; i++) {
-            WORD handle = kproc->uft[i];
-            if (handle >= NUMSTD && handle < NUMHANDLES)
-                references[handle-NUMSTD]++;
-        }
-#endif
 }
-#endif
 
 UBYTE *kproc_curdir(PD *pd)
 {
@@ -3587,7 +3488,6 @@ UBYTE *kproc_curdrive(PD *pd)
 
 /* TRUE for a record whose process was never launched: it still holds the
  * references init_pd_files() took, which nothing else will release. */
-#if CONF_WITH_USER_ASPACE
 BOOL kproc_prepare_discard(KPROC *process)
 {
     const void *tpa_owner,*env_owner;
@@ -3624,7 +3524,6 @@ void kproc_finish_discard_allocations(KPROC *process)
      * finalizer. No resource keyed by its former PD survives only for cleanup. */
     procmem_free_owned(process,retire_discard_borrow);
 }
-#endif
 
 BOOL kproc_unlaunched(PD *pd)
 {
@@ -3637,11 +3536,8 @@ void kproc_set_parent(PD *pd, PD *parent)
 {
     KOWNER_GUARD guard; kowner_enter(&guard,KOWNER_PROCESS);
     KPROC *kproc=kproc_find(pd);
-#if CONF_WITH_USER_ASPACE
     KPROC *old;
-#endif
     if(!kproc)panic("missing PROCESS parent owner");
-#if CONF_WITH_USER_ASPACE
     old=kproc->parent_identity;
     {
         KPROC *record=parent && parent!=pd?kproc_find(parent):NULL;
@@ -3649,15 +3545,11 @@ void kproc_set_parent(PD *pd, PD *parent)
         kproc->parent_untracked=parent && parent!=pd && !record;
         kproc->parent_gen=kproc->parent_untracked?procmem_gen(parent):0;
     }
-#endif
     kproc->parent=parent;
     kowner_leave(&guard);
-#if CONF_WITH_USER_ASPACE
     kproc_release(old);
-#endif
 }
 
-#if CONF_WITH_USER_ASPACE
 PD *kproc_notification_parent(PD *pd)
 {
     KPROC *process = kproc_find(pd);
@@ -3671,7 +3563,6 @@ PD *kproc_notification_parent(PD *pd)
         return NULL;
     return process->parent;
 }
-#endif
 
 PD *kproc_get_parent(PD *pd)
 {
@@ -3682,13 +3573,8 @@ PD *kproc_get_parent(PD *pd)
      * code (and then continues running) by it.  The launcher recorded here
      * is the only trusted value. */
     if (!kproc || !kproc->parent) {
-#if CONF_WITH_USER_ASPACE
         KINFO(("Missing parent for process record %p\n", pd));
         halt();
-#else
-        /* no memory protection to defeat: p_parent is as good as it ever was */
-        return (PD *)USERPTR_TO_PTR(pd->p_parent);
-#endif
     }
     return kproc->parent;
 }
@@ -3707,7 +3593,6 @@ void kproc_mark_started(PD *pd)
     kowner_leave(&owner_guard);
 }
 
-#if CONF_WITH_USER_ASPACE
 static void publish_discarded_identity(void *token)
 {
     KPROC *process = token;
@@ -3726,7 +3611,6 @@ void kproc_discard_after_free(PD *pd)
     }
     kproc_discard(pd);
 }
-#endif
 
 BOOL kproc_discard(PD *pd)
 {
@@ -3737,7 +3621,6 @@ BOOL kproc_discard(PD *pd)
     return unstarted;
 }
 
-#if CONF_WITH_USER_ASPACE
 /*
  * The ancestors page (include/procmem.h): `parent`'s basepage, then the copies
  * its own page holds, each scrubbed of what must not leak or be believed --
@@ -4105,7 +3988,6 @@ BOOL kproc_prepare_user(PD *pd, PD *parent)
     return kproc_prepare_user_thread(pd, parent, NULL);
 }
 
-#if CONF_WITH_PROCESS_FILES
 void kproc_invalidate_file_snapshots(void)
 {
     KPROC *process;
@@ -4115,7 +3997,6 @@ void kproc_invalidate_file_snapshots(void)
     for(process=retired_processes;process;process=process->next)
         process_files_invalidate_epoch(&process->files);
 }
-#endif
 
 VADDR kproc_ancestors_va(PD *pd)
 {
@@ -4753,30 +4634,6 @@ void kproc_set_creator(PD *pd, PD *creator)
         kproc->creator = creator;
 }
 
-#if CONF_WITH_LEGACY_PEXEC
-/*
- * Pexec(PE_BASEPAGE*, PE_LOAD) from ring 3: the basepage and its blocks,
- * borrowed supervisor-only while they were built, are handed to the caller
- * (which owns them) as ordinary user memory.  They go back, as every borrow
- * does, when they are freed.
- */
-void kproc_hand_over(PD *caller, PD *child)
-{
-    KPROC *launcher = kproc_find(caller);
-    KPROC *kproc = kproc_find(child);
-
-    if (!launcher || !launcher->aspace || !kproc)
-        return;
-    /* the caller may grow the TPA (p_hitpa) up to the end of its block */
-    kproc->user_end = kproc->user_start + procmem_size(kproc->user_start);
-    aspace_regrant(launcher->aspace, (VADDR)(uintptr_t)kproc->env_start,
-                          kproc->env_end - kproc->env_start,
-                          ASPACE_PROT_WRITE | ASPACE_PROT_USER);
-    aspace_regrant(launcher->aspace, (VADDR)(uintptr_t)kproc->user_start,
-                          procmem_size(kproc->user_start),
-                          ASPACE_PROT_WRITE | ASPACE_PROT_EXEC | ASPACE_PROT_USER);
-}
-#endif
 
 
 
@@ -4802,43 +4659,6 @@ BOOL kproc_allocation_disposal_allowed(const void *base)
     return TRUE;
 }
 
-#if CONF_WITH_LEGACY_PEXEC
-LONG kproc_check_launch(PD *pd, PD *caller)
-{
-    KPROC *kproc = kproc_find(pd);
-    VADDR lowtpa, hitpa, tbase, first;
-    UBYTE *alloc_end;
-
-    if (!kproc || kproc->started || kproc->creator != caller || kproc->aspace)
-        return EIMBA;
-    /* the blocks must still be the ones recorded: freed and reused ones are not */
-    if (procmem_gen(kproc->user_start) != kproc->tpa_gen ||
-        procmem_gen(kproc->env_start) != kproc->env_gen)
-        return EIMBA;
-    if (!procmem_mutation_allowed(kproc->user_start,kproc->tpa_gen,0,procmem_size(kproc->user_start)) ||
-        !procmem_mutation_allowed(kproc->env_start,kproc->env_gen,0,procmem_size(kproc->env_start))) return EACCDN;
-    if (!kproc_allocation_disposal_allowed(pd) || !kproc_allocation_disposal_allowed(kproc->env_start)) return EACCDN;
-    /* each field is read once into a local: that is the value validated */
-    lowtpa = (VADDR)(uintptr_t)USERPTR_TO_PTR(pd->p_lowtpa);
-    hitpa = (((VADDR)(uintptr_t)USERPTR_TO_PTR(pd->p_hitpa) + 8UL) & ~15UL) - 8;   /* RSP + 8 divisible by 16 */
-    tbase = (VADDR)(uintptr_t)USERPTR_TO_PTR(pd->p_tbase);
-    first = (VADDR)(uintptr_t)kproc->user_start + sizeof(PD);
-    /* the block's own end, not user_end: that is the bound of the launch
-     * last validated, and a launch that failed for lack of memory may be
-     * retried with different fields */
-    alloc_end = (UBYTE *)kproc->user_start + procmem_size(kproc->user_start);
-    if (lowtpa != (VADDR)(uintptr_t)kproc->user_start ||
-        hitpa < first || hitpa > (VADDR)(uintptr_t)alloc_end ||
-        /* a program with an image of its own starts at the entry point the
-         * kernel recorded, not at p_tbase, and that lies in the image */
-        (!kproc->has_image && (tbase < first || tbase >= hitpa)) ||
-        pd->p_env != PTR_TO_USERPTR((char *)kproc->env_start))
-        return EPLFMT;
-    pd->p_hitpa = PTR_TO_USERPTR_UNCHECKED((UBYTE *)(uintptr_t)hitpa);
-    kproc->user_end = (UBYTE *)(uintptr_t)hitpa;    /* the trusted bound */
-    return E_OK;
-}
-#endif
 
 #if KPROC_LEGACY_PRG
 BOOL kproc_record_legacy_text(PD *pd, ULONG text_bytes)
@@ -7244,7 +7064,6 @@ static BOOL shared_failure_point(void) {return FALSE;}
 #include "kproc_shared_exec.h"
 #endif
 
-#endif
 
 #else /* CONF_WITH_KPROC */
 

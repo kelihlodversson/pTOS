@@ -411,7 +411,6 @@ typedef struct file_owner
     PD  *f_own;         /* file owners */
     LONG f_use;         /* ordinary, staged and residual close rights */
     SBYTE f_bios;       /* negative device number, or zero for files */
-#if CONF_WITH_USER_ASPACE
     UQUAD f_incarnation; /* never reused, even if slot/OFD addresses are */
     ULONG f_cleanup_refs;
     ULONG f_staged_refs; /* checked live refs not yet descriptor-bound */
@@ -419,15 +418,12 @@ typedef struct file_owner
     LONG f_cleanup_first_error, f_cleanup_last_error;
     UWORD f_cleanup_state;
     BOOL f_close_busy, f_close_cleanup, f_close_staged;
-#if CONF_WITH_PROCESS_FILES
     BOOL f_process_private; /* Only the original PROCESS binding may expose this file. */
     BOOL f_dynamic;
     ULONG f_storage_pins;   /* keeps the allocation alive after revocation */
     struct file_owner *f_prev, *f_next;
-#endif
     BOOL f_io_busy;
     UWORD f_open_mode;
-#endif
     XFS_FILE *f_xfs;     /* XFS description owned by this entry. */
 } FTAB;
 
@@ -436,9 +432,7 @@ typedef struct file_owner
 typedef struct fs_handle {
     FTAB *slot;
     WORD bios;
-#if CONF_WITH_USER_ASPACE
     UQUAD incarnation;
-#endif
 } FS_HANDLE;
 
 #include "fs_close.h"
@@ -450,20 +444,16 @@ typedef struct fs_handle {
 #define FS_READY_HANGUP   0x10
 #define FS_READY_RESAMPLE 0x20 /* The provider supplied an absolute tick. */
 
-#if CONF_WITH_USER_ASPACE
 /* Retain an admitted file for I/O or readiness across callback boundaries.
  * Acquire before yielding, and revalidate before using a retained owner. */
 LONG fs_reference_pin(const FS_HANDLE *handle, FS_FILE_REFERENCE *out);
-#if CONF_WITH_FPOLL_TIME64
 /* A live managed alias may retain an SFT slot during another alias's close. */
 LONG fs_reference_pin_poll(FTAB *owner, UQUAD incarnation, FS_FILE_REFERENCE *out);
-#endif
 LONG fs_reference_lookup(const FS_FILE_REFERENCE *reference, FS_HANDLE *out);
 LONG fs_reference_unpin(FS_FILE_REFERENCE *reference);
 
 WORD fs_owner_legacy_handle(const FTAB *owner); /* zero for a native owner */
 BOOL fs_owner_accessible(const FTAB *owner);
-#if CONF_WITH_PROCESS_FILES
 FTAB *fs_owner_create(void);
 void fs_owner_discard(FTAB *owner); /* failed publication, caller still owns provider */
 FTAB *fs_owner_first(void);
@@ -472,7 +462,6 @@ UQUAD fs_owner_latest_incarnation(void);
 void fs_owner_hold(FTAB *owner);
 void fs_owner_put(FTAB *owner);
 LONG fs_owner_close_bounded(FTAB *owner, FS_CLOSE_REPORT *report);
-#endif
 #define GEMDOS_FCNTL  0x104
 #define GEMDOS_F_GETFD 1
 #define GEMDOS_F_SETFD 2
@@ -490,7 +479,6 @@ LONG fs_file_ioctl(WORD descriptor, UWORD command, void *arg, ULONG size);
  * in progress reports EAGAIN so the waiter can retry the level check. */
 LONG fs_reference_ready(const FS_FILE_REFERENCE *reference, UWORD events);
 LONG fs_reference_ready_at(const FS_FILE_REFERENCE *reference, UWORD events, UQUAD *next_tick);
-#endif
 
 
 
@@ -561,9 +549,7 @@ WORD log_media(BPB *b, int drv);
  */
 
 long xforce(WORD std, WORD h);
-#if CONF_WITH_PROCESS_FILES
 LONG xforce_fd(PROCESS_FD destination, PROCESS_FD source);
-#endif
 long ixforce(int std, int h, PD *p);
 
 /* duplicate a file handle. */
@@ -584,9 +570,7 @@ long xopen_bounded(const char *name, WORD mod, LONG max_fd);
 
 /* Close a file */
 long xclose(WORD h);
-#if CONF_WITH_USER_ASPACE
 long xclose_fd(PROCESS_FD h);
-#endif
 long ixclose(OFD *fd, int part);
 /* Native FAT backing references, independent of SFT handle lifetime.
  * ofd_put can perform disk I/O: wrap in DISK_CALL outside osif. A failed
@@ -668,12 +652,10 @@ long ixread(OFD *p, long len, void *ubufr);
 
 long xwrite(WORD h, long len, void *ubufr);
 long xwrite_fd(PROCESS_FD h, long len, void *ubufr);
-#if CONF_WITH_FPIPE || CONF_WITH_MMAP
 long xread_user(WORD h, long len, void *buf);
 long xread_user_fd(PROCESS_FD h, long len, void *buf);
 long xwrite_user(WORD h, long len, void *buf);
 long xwrite_user_fd(PROCESS_FD h, long len, void *buf);
-#endif
 long ixwrite(OFD *p, long len, void *ubufr);
 
 /*

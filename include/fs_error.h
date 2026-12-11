@@ -22,17 +22,10 @@ extern FS_ERROR_STATE fs_legacy_error;
 #endif
 /* Non-MMU classic kernels retain their historical jump-only nested scope;
  * MMU execution must preserve error metadata across retained continuations. */
-#if CONF_WITH_USER_ASPACE
 typedef FS_ERROR_STATE FS_ERROR_SCOPE;
 #define fs_error_scope_save(s) ((s)=*fs_error_current())
 #define fs_error_scope_restore(s) (*fs_error_current()=(s))
 #define fs_error_scope_jump(s) ((s).jump)
-#else
-typedef jmp_buf FS_ERROR_SCOPE;
-#define fs_error_scope_save(s) memcpy((s),fs_error_current()->jump,sizeof(jmp_buf))
-#define fs_error_scope_restore(s) memcpy(fs_error_current()->jump,(s),sizeof(jmp_buf))
-#define fs_error_scope_jump(s) (s)
-#endif
 #define errbuf (fs_error_current()->jump)
 #define errcode (fs_error_current()->code)
 #define rwerr (fs_error_current()->rw)

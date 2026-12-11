@@ -36,7 +36,7 @@ long bdos_check_user_args(const long *pw);
  */
 long user_buf_check(long v, long len, BOOL write);
 
-#if CONF_WITH_USER_ASPACE && defined(__m68k__)
+#if defined(__m68k__)
 /* Copy up to n readable trap stack words, zero the rest and return the count. */
 int user_stack_words(ULONG usp, WORD *pw, int n);
 #endif

@@ -12,7 +12,6 @@
 #include "portab.h"
 #include "procmem.h"
 
-#if CONF_WITH_USER_ASPACE
 
 /*
  * A program image: where the segments of an x32 program go in its private
@@ -80,6 +79,5 @@ BOOL layout_load(ASPACE *as, const PROG_LAYOUT *layout);
 /* The ring-3 probe program of the boot self-test (tests/x32_probe/). */
 const PROG_IMAGE *testprobe_image(void);
 
-#endif /* CONF_WITH_USER_ASPACE */
 
 #endif /* PROGIMAGE_H */

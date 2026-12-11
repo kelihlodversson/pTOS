@@ -13,7 +13,6 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE
 
 #include "emutos.h"
 #include "tosvars.h"
@@ -317,5 +316,3 @@ int m68k_user_busfault(const UBYTE *f)
     return 1;
 }
 #endif /* CONF_WITH_USER_PAGE_FAULTS */
-
-#endif /* CONF_WITH_USER_ASPACE */

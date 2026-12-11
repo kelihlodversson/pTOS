@@ -2,7 +2,7 @@
  * uspace.c - GEMDOS process switching of processes in address spaces of their
  *            own (ARM)
  *
- * The ARM counterpart of bdos/arch/x86_64/rwa.c, for CONF_WITH_USER_ASPACE
+ * The ARM counterpart of bdos/arch/x86_64/rwa.c
  * (doc/mmu-address-space.txt).  Pexec() waits in gouser() on the kernel stack
  * of the launcher, with a jmp_buf of its own; the new process runs on a kernel
  * stack and in an address space of its own, and when it ends -- by Pterm() or
@@ -19,7 +19,6 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE
 
 #include "portab.h"
 #include "bdosdefs.h"
@@ -566,5 +565,3 @@ void termuser(void)
 
     panic("process terminated with no launch to resume, rc=%ld\n", (long)run->p_dreg[0]);
 }
-
-#endif /* CONF_WITH_USER_ASPACE */

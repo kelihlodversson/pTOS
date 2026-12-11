@@ -131,7 +131,6 @@ if os.environ.get('PROCESS_FILES_TEST') == '1':
     config.syms['CONF_WITH_FORK'].set_value(2)
     assert config.syms['CONF_WITH_FORK'].str_value == 'y'
 if os.environ.get('FPOLL_PROVIDER_TEST') == '1':
-    assert config.syms['CONF_WITH_FPOLL_TIME64'].str_value == 'y'
     config.syms['CONF_WITH_XFS_TEST'].set_value(2)
     assert config.syms['CONF_WITH_XFS_TEST'].str_value == 'y'
 if config.syms['CONF_WITH_ELF_SHARED'].str_value == 'y' and any(
@@ -144,7 +143,6 @@ PY
         ;;
 esac
 make $make_args 2>&1 | tee -a build.log
-grep -qx '#define CONF_WITH_XFS 1' obj/autoconf.h
 tools/check-build-warnings.sh build.log
 tools/check-kernel-apps.sh
 if [ "${IRQ_RESTART_TEST:-0}" = 1 ]; then

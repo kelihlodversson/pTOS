@@ -4,7 +4,6 @@
 #define OBSERVER_WITH_CLOSE_FIXTURE
 #include "process_observer.c"
 #undef main
-#define main close_fixture_main
 #define run close_fixture_run
 #define panic close_fixture_panic
 #define get_default_handle close_fixture_default
@@ -20,7 +19,6 @@
 #undef get_default_handle
 #undef panic
 #undef run
-#undef main
 static unsigned retirement_callbacks;
 static long _cdecl retirement_release(fcookie *cookie)
 {

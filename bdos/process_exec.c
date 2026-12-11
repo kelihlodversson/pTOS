@@ -9,7 +9,7 @@
 #include "launch_args.h"
 #include "../lib/ldso/startup.h"
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING
+#if CONF_WITH_MULTITHREADING
 struct process_exec_handle {
     struct process_exec_handle *next;
     ULONG number;

@@ -304,9 +304,7 @@ static void cpu_acknowledge_handoff(void)
     if (task) {
         if (!task->execution.on_cpu || task->execution.owner_cpu!=execution_cpu.number)
             panic("scheduler: foreign CPU handoff");
-#if CONF_WITH_USER_ASPACE
         task->execution.interrupted_user.valid=FALSE;
-#endif
 #if CONF_WITH_IRQ_RESTART
         interrupt_restart_root_ack(&task->execution);
 #endif

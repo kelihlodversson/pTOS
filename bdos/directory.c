@@ -15,9 +15,7 @@
 #include "ptos_xfs.h"
 #include "xfs.h"
 #include "../lib/pt-libc/include/mint/dreadents.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 #if CONF_WITH_KHEAP
 #include "kheap.h"
 #define dir_alloc(n) kalloc(n)
@@ -36,28 +34,11 @@
 #endif
 
 /* Capture all path input before any provider callback or disk retry. */
-#if CONF_WITH_USER_ASPACE
 #include "launch_args.h"
 static LONG copy_string(char *out, uintptr_t address, ULONG capacity)
 {
     return launch_copy_user_string(address, out, capacity, FALSE, NULL);
 }
-#else
-static LONG copy_string(char *out, uintptr_t address, ULONG capacity)
-{
-    ULONG n;
-    if (!address)
-        return EIMBA;
-    for (n = 0; n < capacity; n++) {
-        if (n > UINT32_MAX - address)
-            return EIMBA;
-        out[n] = ((const char *)address)[n];
-        if (!out[n])
-            return E_OK;
-    }
-    return ERANGE;
-}
-#endif
 
 typedef char check_xattr_layout[(sizeof(GEMDOS_XATTR) == (ARCH_M68K ? 52 : 56) &&
     offsetof(GEMDOS_XATTR,index) == (ARCH_M68K ? 2 : 4) &&
@@ -67,9 +48,7 @@ typedef char check_xattr_layout[(sizeof(GEMDOS_XATTR) == (ARCH_M68K ? 52 : 56) &
 typedef struct {
     uintptr_t address;
     ULONG size;
-#if CONF_WITH_USER_ASPACE
     KPROC_USER_COPY copy;
-#endif
 } DIR_OUTPUT;
 
 static LONG prepare_output(DIR_OUTPUT *out,uintptr_t address,WORD capacity)
@@ -80,32 +59,17 @@ static LONG prepare_output(DIR_OUTPUT *out,uintptr_t address,WORD capacity)
         return EIMBA;
     out->address=address;
     out->size=capacity;
-#if CONF_WITH_USER_ASPACE
     return kproc_user_copy_begin(&out->copy,address,capacity,TRUE);
-#else
-    return E_OK;
-#endif
 }
 
 static void end_output(DIR_OUTPUT *out)
 {
-#if CONF_WITH_USER_ASPACE
     kproc_user_copy_end(&out->copy);
-#else
-    (void)out;
-#endif
 }
 
 static BOOL write_output(DIR_OUTPUT *out,const void *data,ULONG bytes)
 {
-#if CONF_WITH_USER_ASPACE
     return kproc_user_copy_range(&out->copy,0,(void *)data,bytes);
-#else
-    if (bytes > out->size)
-        return FALSE;
-    memcpy((void *)(uintptr_t)out->address,data,bytes);
-    return TRUE;
-#endif
 }
 
 #if CONF_WITH_MMAP
@@ -226,9 +190,7 @@ long directory_call(WORD fn,const void *frame)
     char *path=NULL;
     DISK_ERROR disk={0};
     LONG rc=E_OK;
-#if CONF_WITH_PROCESS_FILES
     PROCESS_FILE_OPERATION op=PROCESS_FILE_OPERATION_INIT;
-#endif
 #if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE cleanup={0};
     ksched_cleanup_begin(&cleanup);
@@ -240,14 +202,10 @@ long directory_call(WORD fn,const void *frame)
         path=dir_alloc(VFS_PATH_MAX);
         rc=path ? copy_string(path,address,VFS_PATH_MAX) : ENSMEM;
     }
-#if CONF_WITH_PROCESS_FILES
     if (!rc) rc=process_files_search_begin(run,&op);
-#endif
     if (!rc)
         rc=dispatch(fn,frame,path,&disk);
-#if CONF_WITH_PROCESS_FILES
     process_files_operation_end(&op);
-#endif
     rc = finish_disk_call(rc, &disk);
     if (path) dir_free(path);
 #if CONF_WITH_MULTITHREADING
@@ -262,21 +220,15 @@ LONG kdos_readlabel(const char *path, char *label, WORD size)
 {
     DISK_ERROR disk = {0};
     LONG rc = E_OK;
-#if CONF_WITH_PROCESS_FILES
     PROCESS_FILE_OPERATION op = PROCESS_FILE_OPERATION_INIT;
-#endif
 #if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE cleanup = {0};
     ksched_cleanup_begin(&cleanup);
 #endif
-#if CONF_WITH_PROCESS_FILES
     rc = process_files_search_begin(run, &op);
-#endif
     if (!rc)
         rc = guarded_call(GEMDOS_DREADLABEL, 0, (char *)path, label, size, &disk);
-#if CONF_WITH_PROCESS_FILES
     process_files_operation_end(&op);
-#endif
     rc = finish_disk_call(rc, &disk);
 #if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&cleanup);
@@ -289,9 +241,7 @@ LONG kdos_readlabel(const char *path, char *label, WORD size)
 LONG kdos_opendir(const char *path, WORD flags)
 {
     UWORD mode = FO_DIRECTORY | (flags ? FO_SHORTNAME : 0);
-#if CONF_WITH_PROCESS_FILES
     if (process_files_managed(run)) mode |= FO_NOINHERIT;
-#endif
     return kdos_fopen((long)path, mode);
 }
 

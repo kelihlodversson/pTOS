@@ -1454,7 +1454,6 @@ class Metadata(unittest.TestCase):
                     option = config.syms["CONF_WITH_ELF_SHARED"]
                     option.set_value(2)
                     self.assertEqual(option.tri_value, 2)
-                    self.assertEqual(config.syms["CONF_WITH_USER_ASPACE"].tri_value, 2)
                     self.assertEqual(config.syms["CONF_WITH_MMAP"].tri_value, 2)
                     config.syms["CONF_WITH_DEMAND_PAGING"].set_value(0)
                     self.assertEqual(option.tri_value, 0)

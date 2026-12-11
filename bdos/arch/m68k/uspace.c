@@ -2,7 +2,7 @@
  * uspace.c - GEMDOS process switching of processes in address spaces of their
  *            own (68040, 68060)
  *
- * The m68k counterpart of bdos/arch/arm/uspace.c, for CONF_WITH_USER_ASPACE
+ * The m68k counterpart of bdos/arch/arm/uspace.c
  * (doc/mmu-address-space.txt).  Pexec() waits in gouser() on the kernel stack
  * of the launcher, with a jmp_buf of its own; the new process runs on a kernel
  * stack and in an address space of its own, and when it ends -- by Pterm() or
@@ -19,7 +19,6 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE
 
 #include "portab.h"
 #include "bdosdefs.h"
@@ -57,9 +56,7 @@
 #include "native_fd_abi.h"
 #include "../../../lib/pt-libc/include/mint/dreadents.h"
 #include "fpoll_abi.h"
-#if CONF_WITH_FPIPE
 #include "unix_socket_abi.h"
-#endif
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
 #include "ksignal_return.h"
@@ -136,25 +133,19 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
         f->d[0] = (ULONG)ERANGE;
         return 0;
     }
-#if CONF_WITH_PROCESS_FILES && CONF_WITH_XFS
     switch (pw[0]) {
 #define FILE_WORDS(op, legacy, shape, words) case op: required = words; break;
         GEMDOS_NATIVE_FILE_OPS(FILE_WORDS)
 #undef FILE_WORDS
-#if CONF_WITH_FPIPE
     case GEMDOS_FPIPE32: required = 3; break;
-#endif
     case GEMDOS_DREADENTS: required = 9; break;
     case GEMDOS_FPOLL: required = 7; break;
     case GEMDOS_FSELECT: required = 8; break;
     }
-#if CONF_WITH_FPIPE
     if (pw[0] >= GEMDOS_FSOCKET32 && pw[0] <= GEMDOS_FSHUTDOWN32)
         required = 1 + 2 * gemdos_socket_arg_count(pw[0] - GEMDOS_FSOCKET32 + GEMDOS_FSOCKET);
     if (pw[0] >= GEMDOS_FSOCKET && pw[0] <= GEMDOS_FSHUTDOWN)
         required = 1 + 2 * gemdos_socket_arg_count(pw[0]) - (pw[0] >= GEMDOS_FACCEPT);
-#endif
-#endif
     if (words < required) {
         f->d[0] = (ULONG)EIMBA;
         return pw[0];
@@ -781,5 +772,3 @@ void termuser(void)
 
     panic("process terminated with no launch to resume, rc=%ld\n", (long)run->p_dreg[0]);
 }
-
-#endif /* CONF_WITH_USER_ASPACE */

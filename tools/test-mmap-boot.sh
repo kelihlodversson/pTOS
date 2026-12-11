@@ -275,9 +275,7 @@ if grep -q '^CONF_WITH_MULTITHREADING *= *y' obj/auto.conf; then
     grep -q 'native allocation/reservation ownership and orphan reclamation: PASS' "$log"
 fi
 grep -q 'x86-64 memtest: PASS' "$log"
-if grep -q '^CONF_WITH_XFS *= *y' obj/auto.conf; then
-    grep -q 'native XFS non-root basepage CWD inheritance and retirement: PASS' "$log"
-fi
+grep -q 'native XFS non-root basepage CWD inheritance and retirement: PASS' "$log"
 grep -q 'Welcome to EmuCON2' "$log"
 if sed -n '/x86-64 memtest: PASS/,$p' "$log" | grep -q 'process fault:'; then
     echo 'Process fault after memory tests completed' >&2

@@ -54,13 +54,6 @@ BOOL ksched_wait_ready(BOOL (*ready)(void *),void *argument)
 { return ready(argument); }
 void proc_exec_owner_exit(KPROC *p) { (void)p; }
 void proc_dispose_process(KPROC *p) { (void)p;abort(); }
-/* This MMU fixture never opens a descriptor. */
-BOOL process_files_prepare(PROCESS_FILES *files,PD *pd)
-{ (void)files; (void)pd; return TRUE; }
-BOOL process_files_init(PROCESS_FILES *files,KPROC *owner,SBYTE *standard)
-{ (void)files; (void)owner; (void)standard; return TRUE; }
-void process_files_discard_unpublished(PROCESS_FILES *files) { (void)files; }
-void process_files_retire(PROCESS_FILES *files) { (void)files; }
 static unsigned executions_reaped;
 static void copy_execution_reap(void *resource)
 { CHECK(resource && !kowner_locked());executions_reaped++; }

@@ -92,11 +92,7 @@
 #endif
 
 #if defined(MACHINE_AMIGA) && !EMUTOS_LIVES_IN_RAM
-#if CONF_AMIGA_ROM_512K
     .dc.w   0x1114      // 512 KB ROM
-#else
-    .dc.w   0x1111      // 256 KB ROM
-#endif
     .dc.w   0x4ef9      // jmp
 #if CONF_AMIGA_HIGHER_HALF
     .dc.l   amiga_main - window_base    // pc at power on: the physical address of the ROM

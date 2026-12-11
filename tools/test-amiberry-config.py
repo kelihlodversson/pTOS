@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-amiberry-config-') as directory:
             ('amiga-aspace040', False, False, True, True)]:
         config = kconfiglib.Kconfig(warn_to_stderr=False)
         config.load_config('configs/' + preset + '_defconfig')
-        assert config.syms['CONF_AMIGA_ROM_512K'].str_value == 'y'
+        assert config.syms['TARGET_AMIGA_ROM'].str_value == 'y'
         assert config.syms['CONF_WITH_PRIVATE_CLONE'].str_value == 'y'
         config.write_config()
         os.environ['IRQ_COPY_PROOF'] = str(int(proof))
@@ -46,5 +46,5 @@ with tempfile.TemporaryDirectory(prefix='ptos-amiberry-config-') as directory:
         assert configured.syms['CONF_WITH_FORK'].str_value == 'n'
         assert configured.syms['CONF_WITH_PREEMPTION'].str_value == ('y' if preempt else 'n')
         assert configured.syms['CONF_WITH_IRQ_RESTART_TEST'].str_value == ('y' if restart else 'n')
-        assert configured.syms['CONF_AMIGA_ROM_512K'].str_value == 'y'
+        assert configured.syms['TARGET_AMIGA_ROM'].str_value == 'y'
 print('Amiberry native config: cooperative, deferred IRQ, timer and unsupported stack/FPU profiles: PASS (configuration only)')

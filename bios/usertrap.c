@@ -2,7 +2,7 @@
  * usertrap.c - what a user process may ask of the BIOS and the XBIOS (ARM)
  *
  * The BIOS and XBIOS trap entries (vectorsasm.S) call bios_user_check() before
- * a call made by a process in user mode (CONF_WITH_USER_ASPACE) and
+ * a call made by a process in user mode and
  * bios_user_result_filter() after it.  The rules are those of bios/biosaccess.c, which
  * has them for the calls with up to four arguments in registers; what a
  * call with more, or that takes its arguments in a way only the architecture
@@ -16,7 +16,6 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE
 
 #include "emutos.h"
 #include "gemerror.h"
@@ -110,5 +109,3 @@ long bios_user_result_filter(long r, WORD fn, int xbios)
 {
     return xbios ? xbios_user_result(fn, r) : bios_user_result(fn, r);
 }
-
-#endif /* CONF_WITH_USER_ASPACE */
