@@ -16,7 +16,7 @@ BOOL rs_rcfix_native(const RSHDR *source, RSHDR *staged, UBYTE *roles,
 /* The caller provides disjoint original, staged and roles buffers. The staged
  * bytes initially match the original, and are committed only after success. */
 BOOL rs_rcfix_classic(const UBYTE *source, UBYTE *staged, UBYTE *roles, size_t capacity,
-                     uint32_t address, const uint32_t *colours, LONG ncolours);
+                     uint32_t address, const UBYTE *colours, LONG ncolours);
 #endif
 #ifdef __cplusplus
 }

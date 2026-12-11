@@ -1,5 +1,6 @@
 /* GEM application lifetime through the caller's explicit private context. */
 #include "libaes.h"
+#include "libaes_classic.h"
 #include "native_bindings.h"
 #include "gemerror.h"
 #include "transport.h"
@@ -164,6 +165,15 @@ short mt_appl_init(AESGLOBAL *global)
 {
     return aes_appl_init(global,NULL);
 }
+
+#if !defined(__m68k__)
+int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
+{
+    if (!launch || !launch->command || !launch->tail || !launch->environment)
+        return -1;
+    return aes_appl_init(host_global, launch);
+}
+#endif
 
 short mt_appl_exit(AESGLOBAL *global)
 {

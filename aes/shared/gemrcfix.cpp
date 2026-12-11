@@ -1,7 +1,11 @@
 /* Caller-owned GEM resource relocation for native and classic layouts.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "gemrcfix.h"
+#include "libaes.h"
+#include "libaes_classic.h"
+#include "gemlayout.h"
 #include "rsc_disk_header.h"
+#include "rsc_classic_cicons.h"
 #include "../../lib/aes/classic_gem.hpp"
 
 namespace {
@@ -96,9 +100,9 @@ struct ClassicAbi {
                                uint8_t(value >> 8), uint8_t(value)}};
         __builtin_memcpy(target, &encoded, sizeof(encoded));
     }
-    static Address colour(const uint32_t *list, Address index)
+    static Address colour(const UBYTE *list, Address index)
     {
-        return list[index];
+        return pointer(list + index * sizeof(Address));
     }
 };
 #endif
@@ -313,7 +317,7 @@ extern "C" BOOL rs_rcfix_native(const RSHDR *source, RSHDR *staged, UBYTE *roles
 
 #if !defined(__m68k__)
 extern "C" BOOL rs_rcfix_classic(const UBYTE *source, UBYTE *staged, UBYTE *roles, size_t capacity,
-                                 uint32_t address, const uint32_t *colours, LONG ncolours)
+                                 uint32_t address, const UBYTE *colours, LONG ncolours)
 {
     static_assert(sizeof(RSHDR) == 36 && offsetof(RSHDR, rsh_rssize) == 34);
     if (!source || !staged || !roles || capacity < sizeof(RSHDR) || !address || (address & 1))
@@ -322,5 +326,94 @@ extern "C" BOOL rs_rcfix_classic(const UBYTE *source, UBYTE *staged, UBYTE *role
     rsc_disk_header(source, &header);
     return header.rsh_rssize <= capacity &&
            relocate_resource<ClassicAbi>(source, staged, roles, address, header, colours, ncolours);
+}
+extern "C" int16_t mt_rsrc_fix_68k(const void *source, void *staged, uint8_t *roles,
+                                      uint16_t length, uint32_t base,
+                                      const libaes_classic_metrics *metrics)
+{
+    if (!source || !staged || !roles || length < sizeof(RSHDR) || !metrics ||
+        metrics->width <= 0 || metrics->cell_width <= 0 || metrics->cell_height <= 0)
+        return 0;
+    const auto *original = static_cast<const UBYTE *>(source);
+    auto *output = static_cast<UBYTE *>(staged);
+    RSHDR h;
+    rsc_disk_header(original, &h);
+    if (h.rsh_rssize > length) return 0;
+    __builtin_memcpy(output, original, length);
+    const UBYTE *colours = nullptr;
+    LONG ncolours = 0;
+    if (h.rsh_vrsn & NEW_FORMAT_RSC) {
+        if (!aes_classic_packed_cicons(original, output, length, base, &colours, &ncolours))
+            return 0;
+    } else if (h.rsh_rssize != length) {
+        return 0;
+    }
+    if (!rs_rcfix_classic(original, output, roles, length, base, colours, ncolours)) return 0;
+    for (WORD i = 0; i < h.rsh_nobs; ++i) {
+        size_t coordinates = h.rsh_object + size_t(i) * sizeof(classic_gem::ClassicObject)
+                           + offsetof(classic_gem::ClassicObject, x);
+        for (WORD field = 0; field < 4; ++field) {
+            UBYTE *at = output + coordinates + size_t(field) * sizeof(BigWord);
+            BigWord word;
+            word.store(gem_obfix_coordinate(ClassicAbi::word(at), field,
+                       metrics->cell_width, metrics->cell_height, metrics->width));
+            __builtin_memcpy(at, &word, sizeof(word));
+        }
+    }
+    return 1;
+}
+
+extern "C" int16_t mt_rsrc_addr_68k(const void *source, uint16_t length, uint32_t base,
+                                       int16_t type, int16_t index, uint32_t *value,
+                                       int16_t slot_only)
+{
+    if (!source || !value || index < 0 || length < sizeof(RSHDR) ||
+        length - 1U > UINT32_MAX - base)
+        return 0;
+    const auto *image = static_cast<const UBYTE *>(source);
+    RSHDR h;
+    rsc_disk_header(image, &h);
+    if (h.rsh_rssize < sizeof(RSHDR) || h.rsh_rssize > length) return 0;
+    length = h.rsh_rssize;
+    const TableRange ranges[table_count] = {
+        {h.rsh_object, size_t(h.rsh_nobs)}, {h.rsh_tedinfo, size_t(h.rsh_nted)},
+        {h.rsh_iconblk, size_t(h.rsh_nib)}, {h.rsh_bitblk, size_t(h.rsh_nbb)},
+        {h.rsh_trindex, size_t(h.rsh_ntree)}, {h.rsh_frstr, size_t(h.rsh_nstring)},
+        {h.rsh_frimg, size_t(h.rsh_nimages)}
+    };
+    Table table;
+    unsigned field = 0;
+    bool indirect = false, pointer_slot = false;
+    switch (type) {
+    case R_TREE: table = trees; indirect = true; break;
+    case R_OBJECT: table = objects; break;
+    case R_TEDINFO: table = tedinfos; break;
+    case R_ICONBLK: table = icons; break;
+    case R_BITBLK: table = bitmaps; break;
+    case R_STRING: table = strings; indirect = true; break;
+    case R_IMAGEDATA: table = images; indirect = true; break;
+    case R_OBSPEC:
+        table = objects; field = ClassicAbi::object_spec; pointer_slot = true; break;
+    case R_TEPVALID: field += 4; [[fallthrough]];
+    case R_TEPTMPLT: field += 4; [[fallthrough]];
+    case R_TEPTEXT: table = tedinfos; pointer_slot = true; break;
+    case R_IBPTEXT: field += 4; [[fallthrough]];
+    case R_IBPDATA: field += 4; [[fallthrough]];
+    case R_IBPMASK: table = icons; pointer_slot = true; break;
+    case R_BIPDATA: table = bitmaps; pointer_slot = true; break;
+    case R_FRSTR: table = strings; pointer_slot = true; break;
+    case R_FRIMG: table = images; pointer_slot = true; break;
+    default: return 0;
+    }
+    if (slot_only && !pointer_slot) return 0;
+    const TableRange range = ranges[table];
+    const size_t size = ClassicAbi::tables[table].size;
+    if (range.count > INT16_MAX || size_t(index) >= range.count ||
+        range.start < sizeof(RSHDR) || range.start > length ||
+        (size_t(index) + 1) * size > length - range.start)
+        return 0;
+    const size_t offset = range.start + size_t(index) * size + field;
+    *value = indirect ? ClassicAbi::pointer(image + offset) : base + offset;
+    return *value != UINT32_MAX;
 }
 #endif

@@ -288,6 +288,64 @@ static BOOL scan_disk_cicons(const struct disk_rsc *disk, struct disk_cicon_info
     return TRUE;
 }
 
+#if defined(LIBAES_CONTEXTS) && !defined(__m68k__)
+#include "rsc_classic_cicons.h"
+
+static void classic_address(UBYTE *out, LONG at, ULONG address)
+{
+    out[at] = address >> 24;
+    out[at+1] = address >> 16;
+    out[at+2] = address >> 8;
+    out[at+3] = address;
+}
+
+BOOL aes_classic_packed_cicons(const UBYTE *source, UBYTE *out, UWORD length,
+                              ULONG base, const UBYTE **table, LONG *count)
+{
+    struct disk_rsc disk;
+    struct disk_cicon_info info;
+    LONG i, j, at, words, variants, pos, header, planes, bytes;
+    BOOL selected;
+
+    if (!disk_header(&disk, source, length) || disk.size != length ||
+        (ULONG)length-1 > UINT32_MAX-base || !scan_disk_cicons(&disk, &info))
+        return FALSE;
+    *table = info.table ? out + info.table : NULL;
+    *count = info.ciconblks;
+    for (i = 0, at = info.blocks; i < info.ciconblks; ++i) {
+        classic_address(out, info.table+i*4L, base+at);
+        words = (((LONG)disk_word(&disk, at+22L)+15L)/16L) * disk_word(&disk, at+24L);
+        variants = (LONG)disk_ulong(&disk, at+D_CICONBLK_MAINLIST);
+        pos = at+DISK_CICONBLK_SIZE;
+        classic_address(out, at+4L, base+pos);
+        pos += words*2L;
+        classic_address(out, at, base+pos);
+        pos += words*2L;
+        classic_address(out, at+8L, base+pos);
+        pos += DISK_CICON_TEXT_SIZE;
+        classic_address(out, at+D_CICONBLK_MAINLIST, variants ? base+pos : 0L);
+        for (j = 0; j < variants; ++j) {
+            header = pos;
+            planes = disk_word(&disk, header+D_CICON_PLANES);
+            selected = disk_ulong(&disk, header+D_CICON_SEL_DATA) != 0;
+            bytes = words*2L;
+            pos += DISK_CICON_SIZE;
+            classic_address(out, header+D_CICON_COL_DATA, base+pos);
+            pos += bytes*planes;
+            classic_address(out, header+D_CICON_COL_MASK, base+pos);
+            pos += bytes;
+            classic_address(out, header+D_CICON_SEL_DATA, selected ? base+pos : 0L);
+            if (selected) pos += bytes*planes;
+            classic_address(out, header+D_CICON_SEL_MASK, selected ? base+pos : 0L);
+            if (selected) pos += bytes;
+            classic_address(out, header+D_CICON_NEXT_RES, j+1 < variants ? base+pos : 0L);
+        }
+        at = pos;
+    }
+    return TRUE;
+}
+#endif
+
 static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon_info *cicons,
                             struct native_rsc_layout *layout)
 {

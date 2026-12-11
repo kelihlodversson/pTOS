@@ -32,6 +32,7 @@
 #include "gemframegeom.h"
 
 #include "render_context.h"
+#include "classic_painter.h"
 #include "form_context.h"
 #include "resource_context.h"
 #include "gemcicon.h"
@@ -491,8 +492,10 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
     /* Resolve ancestors once; each descendant inherits its parent's absolute
      * position without rescanning the sibling chain through get_par(). */
     x = y = 0;
-    if (!(tree[start].ob_flags & HIDETREE)) absolute_position(tree,start,&x,&y);
-    if (!preflight(tree,start,depth,x,y)) return 0;
+    if (tree) {
+        if (!(tree[start].ob_flags & HIDETREE)) absolute_position(tree,start,&x,&y);
+        if (!preflight(tree,start,depth,x,y)) return 0;
+    }
     if (cw <= 0 || ch <= 0) {
         if (change) tree[start].ob_state = state;
         return 1;
@@ -504,7 +507,7 @@ static WORD render(OBJECT *tree, WORD start, WORD depth, WORD cx, WORD cy, WORD 
     if (lock != E_OK && lock != EAGAIN) return 0;
     if (lock == E_OK) aes_claim_redraws(app);
     if (!mt_graf_surface_handle(global)) goto done;
-    if (lock == E_OK && operation) {
+    if (lock == E_OK && operation && tree) {
         GRECT area = {cx,cy,cw,ch};
         if (!open_tracking_overlay(global,&area,&tracking) && !app->windows.redraw_scopes) goto done;
     }
@@ -558,6 +561,26 @@ done:
     if (lock == E_OK && cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) success = FALSE;
     return success ? 1 : 0;
 }
+#if !defined(__m68k__)
+WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, aes_classic_paint paint, void *argument)
+{
+    return render(NULL,0,0,clip->g_x,clip->g_y,clip->g_w,clip->g_h,global,
+                  FALSE,0,0,NULL,0,paint,argument,NULL);
+}
+BOOL aes_classic_paint_object(PAINTER *painter, OBJECT *object, LONG x, LONG y)
+{
+    if (!supported(object,x,y)) return FALSE;
+    if (!painter) return TRUE;
+    if (!painter->ok) return FALSE;
+    ob_render_object(painter,object,0,(WORD)x,(WORD)y);
+    return painter->ok;
+}
+void aes_classic_paint_fail(PAINTER *painter)
+{
+    painter->ok = FALSE;
+}
+#endif
+
 WORD mt_objc_draw(OBJECT *tree, WORD start, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
     if (!tree || start < 0 || depth < 0 || depth > MAX_DEPTH) return 0;

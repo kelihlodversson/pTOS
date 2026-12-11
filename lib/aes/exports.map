@@ -7,6 +7,7 @@
         mt_appl_find;
         mt_appl_getinfo;
         mt_appl_init;
+        mt_appl_init_68k;
         mt_appl_read;
         mt_appl_search;
         mt_appl_write;
@@ -54,6 +55,7 @@
         mt_objc_change;
         mt_objc_delete;
         mt_objc_draw;
+        mt_objc_draw_68k;
         mt_objc_edit;
         mt_objc_find;
         mt_objc_offset;
@@ -65,6 +67,8 @@
         mt_rsrc_free;
         mt_rsrc_gaddr;
         mt_rsrc_load;
+        mt_rsrc_fix_68k;
+        mt_rsrc_addr_68k;
         mt_rsrc_obfix;
         mt_rsrc_rcfix;
         mt_rsrc_saddr;

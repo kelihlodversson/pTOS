@@ -5,6 +5,7 @@
 #include "libaes_classic.h"
 #include "aesopcodes.h"
 #include "classic_gem.hpp"
+#include "classic_painter.h"
 #include "../../aes/shared/gemobjbounds.h"
 #include "../../aes/shared/gemlayout.h"
 #include "../../aes/shared/gemmenu_state.h"
@@ -89,6 +90,17 @@ struct ClassicTree {
         if (!span) return false;
         __builtin_memcpy(&payload, span, sizeof(payload));
         return true;
+    }
+
+    const char *string(uint32_t address, unsigned limit) const
+    {
+        if (!address || limit > UINT32_MAX - address) return nullptr;
+        for (unsigned i = 0; i <= limit; ++i) {
+            const auto *byte = static_cast<const char *>(read_span(context, address + i, 1));
+            if (!byte) return nullptr;
+            if (!*byte) return static_cast<const char *>(read_span(context, address, i + 1));
+        }
+        return nullptr;
     }
 
     bool thickness(const ClassicObject &object, int16_t &result) const
@@ -206,13 +218,13 @@ bool next_parent(const Tree &tree, int16_t &index, Node &node, unsigned &remaini
     return false;
 }
 
-template<class Tree>
-bool object_offset(const Tree &tree, int16_t index, int16_t *x, int16_t *y)
+template<class Tree, class Position>
+bool object_offset(const Tree &tree, int16_t index, Position *x, Position *y)
 {
     Node object;
     if (!tree.read(index, object)) return false;
     unsigned remaining = max_objects;
-    int16_t screen_x = 0, screen_y = 0;
+    Position screen_x = 0, screen_y = 0;
     for (;;) {
         screen_x += object.x;
         screen_y += object.y;
@@ -401,6 +413,163 @@ bool object_move(const Tree &tree, int16_t index, bool remove, int16_t position)
     return tree.apply(changes, count);
 }
 
+#if !defined(__m68k__)
+/* The native painter consumes one decoded object at a time. Tree links and
+ * the underlying application-owned bytes stay in their classic layout. */
+struct PaintPayload {
+    TEDINFO ted{};
+    BITBLK bitmap{};
+    ICONBLK icon{};
+    struct painter *painter;
+    UWORD *planes[2]{};
+
+    ~PaintPayload()
+    {
+        for (UWORD *plane : planes)
+            if (plane && aes_render_free(plane) < 0 && painter)
+                aes_classic_paint_fail(painter);
+    }
+
+    const void *bitmap_words(const ClassicTree &view, uint32_t address, uint32_t bytes, unsigned slot)
+    {
+        if (!address || (address & 1) || !bytes || (bytes & 1) ||
+            bytes > 1024UL * 1024UL || bytes - 1 > UINT32_MAX - address) return nullptr;
+        const auto *source = static_cast<const uint8_t *>(view.read_span(view.context, address, bytes));
+        if (!source || !painter) return source;
+        planes[slot] = static_cast<UWORD *>(aes_render_alloc(painter, bytes));
+        if (!planes[slot]) return nullptr;
+        for (uint32_t i = 0; i < bytes / 2; ++i)
+            planes[slot][i] = (UWORD(source[2 * i]) << 8) | source[2 * i + 1];
+        return planes[slot];
+    }
+};
+
+bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
+                         OBJECT &object, PaintPayload &payload)
+{
+    object.ob_next = object.ob_head = object.ob_tail = NIL;
+    object.ob_type = uint16_t(source.type.value());
+    object.ob_flags = uint16_t(source.flags.value()) & ~INDIRECT;
+    object.ob_state = uint16_t(source.state.value());
+    object.ob_width = source.width.value();
+    object.ob_height = source.height.value();
+    BigLong spec = source.spec;
+    if ((uint16_t(source.flags.value()) & INDIRECT) && !view.load_at(spec.value(), spec))
+        return false;
+    const uint32_t value = spec.value();
+    const uint16_t type = object.ob_type & 0xff;
+    if (value == UINT32_MAX || type == G_BOX || type == G_IBOX || type == G_BOXCHAR) {
+        object.ob_spec.index = LONG(value);
+        return true;
+    }
+    switch (type) {
+    case G_STRING: case G_TITLE: case G_BUTTON:
+        object.ob_spec.const_free_string = view.string(value, 127);
+        return object.ob_spec.const_free_string != nullptr;
+    case G_TEXT: case G_BOXTEXT: case G_FTEXT: case G_FBOXTEXT: {
+        TEDINFO &ted = payload.ted;
+        ClassicTedinfo source;
+        if (!view.load_at(value, source)) return false;
+        const bool formatted = type == G_FTEXT || type == G_FBOXTEXT;
+        ted.te_ptext = const_cast<char *>(view.string(source.text.address(), formatted ? MAX_LEN-1 : 127));
+        ted.te_ptmplt = formatted ? const_cast<char *>(view.string(source.template_text.address(), MAX_LEN-1)) : nullptr;
+        ted.te_font = source.font.value();
+        ted.te_just = source.justification.value();
+        ted.te_color = source.colour.value();
+        ted.te_thickness = source.thickness.value();
+        object.ob_spec.tedinfo = &ted;
+        return ted.te_ptext && (!formatted || ted.te_ptmplt);
+    }
+    case G_IMAGE: {
+        ClassicBitblk source;
+        if (!view.load_at(value, source)) return false;
+        BITBLK &bit = payload.bitmap;
+        bit.bi_wb = source.byte_width.value();
+        bit.bi_hl = source.height.value();
+        bit.bi_x = source.x.value();
+        bit.bi_y = source.y.value();
+        bit.bi_color = source.colour.value();
+        if (bit.bi_wb <= 0 || (bit.bi_wb & 1) || bit.bi_wb > 4094 || bit.bi_hl <= 0)
+            return false;
+        const uint32_t bytes = uint32_t(bit.bi_wb) * bit.bi_hl;
+        bit.bi_pdata = const_cast<void *>(payload.bitmap_words(view, source.data.address(), bytes, 0));
+        object.ob_spec.bitblk = &bit;
+        return bit.bi_pdata != nullptr;
+    }
+    case G_ICON: {
+        ClassicIconblk source;
+        if (!view.load_at(value, source)) return false;
+        ICONBLK &icon = payload.icon;
+        icon.ib_wicon = source.width.value();
+        icon.ib_hicon = source.height.value();
+        if (icon.ib_wicon <= 0 || (icon.ib_wicon & 15) || icon.ib_hicon <= 0) return false;
+        const uint32_t bytes = (uint32_t(icon.ib_wicon) / 8) * icon.ib_hicon;
+        icon.ib_pmask = static_cast<WORD *>(const_cast<void *>(payload.bitmap_words(view, source.mask.address(), bytes, 0)));
+        icon.ib_pdata = static_cast<WORD *>(const_cast<void *>(payload.bitmap_words(view, source.data.address(), bytes, 1)));
+        icon.ib_ptext = const_cast<char *>(view.string(source.text.address(), 127));
+        icon.ib_char = source.character.value();
+        icon.ib_xchar = source.xchar.value();
+        icon.ib_ychar = source.ychar.value();
+        icon.ib_xicon = source.xicon.value();
+        icon.ib_yicon = source.yicon.value();
+        icon.ib_xtext = source.xtext.value();
+        icon.ib_ytext = source.ytext.value();
+        icon.ib_wtext = source.text_width.value();
+        icon.ib_htext = source.text_height.value();
+        object.ob_spec.iconblk = &icon;
+        return icon.ib_pmask && icon.ib_pdata && icon.ib_ptext;
+    }
+    default:
+        return false;
+    }
+}
+
+struct ClassicDraw {
+    const ClassicTree &view;
+    int16_t start, depth;
+    LONG x, y;
+};
+
+bool walk_paint(const ClassicTree &view, ClassicObject &source, int16_t index, int16_t depth,
+                LONG x, LONG y, unsigned &remaining, struct painter *painter)
+{
+    if (!remaining) return false;
+    --remaining;
+    if (uint16_t(source.flags.value()) & HIDETREE) return true;
+    OBJECT object{};
+    {
+        PaintPayload payload{{}, {}, {}, painter};
+        if (!decode_paint_object(view, source, object, payload) ||
+            !aes_classic_paint_object(painter, &object, x, y))
+            return false;
+    }
+    if (!depth || source.head.value() == NIL) return true;
+    for (int16_t child = source.head.value(); child != index;) {
+        if (child <= ROOT || uint32_t(child) >= view.count) return false;
+        ClassicObject entry;
+        if (!view.load(child, entry) ||
+            !walk_paint(view, entry, child, depth - 1, x + entry.x.value(),
+                        y + entry.y.value(), remaining, painter)) return false;
+        child = entry.next.value();
+    }
+    return true;
+}
+
+bool paint_tree(const ClassicDraw &draw, struct painter *painter)
+{
+    ClassicObject root;
+    unsigned remaining = max_objects;
+    return draw.view.load(draw.start, root)
+        && walk_paint(draw.view, root, draw.start, draw.depth, draw.x, draw.y, remaining, painter);
+}
+
+void paint_classic(struct painter *painter, void *argument)
+{
+    if (!paint_tree(*static_cast<const ClassicDraw *>(argument), painter))
+        aes_classic_paint_fail(painter);
+}
+#endif
+
 } // namespace
 
 extern "C" WORD mt_objc_offset(OBJECT *tree, WORD object, WORD *x, WORD *y,
@@ -539,5 +708,17 @@ extern "C" int16_t mt_objc_layout_68k(uint32_t tree, uint16_t opcode, int16_t in
     }
     output[0] = 1;
     return 1;
+}
+extern "C" int16_t mt_objc_draw_68k(uint32_t tree, int16_t start, int16_t depth,
+                                      const GRECT *clip, AESGLOBAL *global,
+                                      libaes_classic_read read_span, void *context)
+{
+    if (!tree || (tree & 1) || start < ROOT || depth < 0 || depth > MAX_DEPTH ||
+        !clip || !global || !read_span) return 0;
+    ClassicTree view{tree, read_span, context, 0, nullptr};
+    ClassicDraw draw{view, start, depth, 0, 0};
+    if (!view.find_end() || !object_offset(view, start, &draw.x, &draw.y) ||
+        !paint_tree(draw, nullptr)) return 0;
+    return aes_render_classic(global, clip, paint_classic, &draw);
 }
 #endif

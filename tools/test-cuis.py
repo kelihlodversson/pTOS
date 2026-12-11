@@ -110,7 +110,8 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     object_tree = str(work / "object-tree.o")
     subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
                    ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-fno-exceptions",
-                    "-fno-rtti", "-Iinclude", "-c", "lib/aes/object_tree.cpp",
+                    "-fno-rtti", "-ffunction-sections", "-fdata-sections", "-Iinclude",
+                    "-c", "lib/aes/object_tree.cpp",
                     "-o", object_tree], check=True)
 
     resource_fix = str(work / "resource-fix.o")
@@ -119,9 +120,16 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                     "-fno-rtti", "-Iinclude", "-c", "aes/shared/gemrcfix.cpp",
                     "-o", resource_fix], check=True)
 
+    resource_parser = str(work / "resource-parser.o")
+    subprocess.run(shlex.split(os.environ.get("HOSTCC", "cc")) +
+                   ["-std=gnu90", "-ffunction-sections", "-fdata-sections", "-DLIBAES_CONTEXTS",
+                    "-I" + temp, "-Iinclude", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso",
+                    '-DAES_RSC_BINDINGS="resource_bindings.h"', "-c", "aes/shared/rsload_portable.c",
+                    "-o", resource_parser], check=True)
+
     subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
                    ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-Iinclude",
-                    resource_fix, "tests/cuis/classic_rcfix.cpp",
+                    resource_fix, resource_parser, "tests/cuis/classic_rcfix.cpp", "-Wl,--gc-sections",
                     "-o", str(work / "classic-rcfix")], check=True)
     subprocess.run([str(work / "classic-rcfix")], check=True)
 

@@ -1,9 +1,11 @@
 #include <assert.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #include "aesopcodes.h"
 #include "libaes.h"
 #include "libaes_classic.h"
+#include "../../lib/aes/classic_painter.h"
 
 static constexpr uint32_t tree_address = 0x1000;
 static uint8_t classic[5][24];
@@ -35,6 +37,42 @@ static void *write_span(void *context, uint32_t address, uint32_t length)
 static int16_t get_word(unsigned index, unsigned offset)
 {
     return int16_t((uint16_t(classic[index][offset]) << 8) | classic[index][offset + 1]);
+}
+
+struct painter { bool failed; };
+static unsigned objects_drawn;
+
+extern "C" WORD aes_render_classic(AESGLOBAL *, const GRECT *, aes_classic_paint paint, void *argument)
+{
+    painter p{};
+    paint(&p, argument);
+    return !p.failed;
+}
+
+extern "C" BOOL aes_classic_paint_object(struct painter *p, OBJECT *object, LONG, LONG)
+{
+    if (p) {
+        ++objects_drawn;
+        if (object->ob_type == G_IMAGE)
+            assert(*static_cast<UWORD *>(object->ob_spec.bitblk->bi_pdata) == 0x8001);
+    }
+    return object->ob_next == NIL && object->ob_head == NIL && object->ob_tail == NIL;
+}
+
+extern "C" void *aes_render_alloc(struct painter *, LONG bytes)
+{
+    return malloc(bytes);
+}
+
+extern "C" WORD aes_render_free(void *memory)
+{
+    free(memory);
+    return 0;
+}
+
+extern "C" void aes_classic_paint_fail(struct painter *p)
+{
+    p->failed = true;
 }
 
 int main()
@@ -146,4 +184,26 @@ int main()
     assert(mt_objc_layout_68k(tree_address, FORM_CENTER, 0, layout, &metrics,
                              read_span, write_span, &available));
     assert(layout[3] == 114 && layout[4] == 114);
+
+    AESGLOBAL global{};
+    const GRECT clip{0, 0, 320, 200};
+    put_word(0, 6, G_BOX);
+    put_word(0, 8, 0);
+    put_word(1, 6, G_BOX);
+    put_word(2, 6, G_BUTTON);
+    put_word(2, 14, tree_address + 110);
+    assert(mt_objc_draw_68k(tree_address, 0, 1, &clip, &global, read_span, &available));
+    assert(objects_drawn == 3);
+    put_word(2, 14, tree_address + 120);
+    assert(!mt_objc_draw_68k(tree_address, 0, 1, &clip, &global, read_span, &available));
+    assert(objects_drawn == 3);
+
+    put_word(2, 6, G_IMAGE);
+    put_word(2, 14, tree_address + 96);
+    put_word(4, 2, tree_address + 112);
+    put_word(4, 4, 2);
+    put_word(4, 6, 1);
+    put_word(4, 16, 0x8001);
+    assert(mt_objc_draw_68k(tree_address, 0, 1, &clip, &global, read_span, &available));
+    assert(objects_drawn == 6);
 }
