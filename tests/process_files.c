@@ -10,13 +10,14 @@
 #undef main
 #include "process_files.h"
 #include "kproc.h"
+#include "kowner.h"
 #include "fpoll_kernel.h"
 extern void *malloc(size_t);
 extern void free(void *);
 struct kproc { PD *pd;UQUAD number;ULONG refs;BOOL dead;PROCESS_FILES files; };
 static PD child_pd,other_pd;
 static KPROC processes[3];
-static unsigned allocations,frees;
+static unsigned allocations,frees, fail_at = UINT32_MAX;
 static BOOL fail_allocation,rebind_retained;
 #if CONF_WITH_FPOLL_TIME64
 static FS_FILE_REFERENCE poll_pin = FS_FILE_REFERENCE_INIT;
@@ -26,8 +27,8 @@ static unsigned poll_wakes;
 void fpoll_notify(void) { poll_wakes++; }
 #endif
 void *kalloc(ULONG bytes)
-{ void *p;if(fail_allocation)return NULL;p=malloc(bytes);if(p)allocations++;return p; }
-void kfree(void *p) { if(p){frees++;free(p);} }
+{ void *p;kowner_assert_unlocked();if(fail_allocation || allocations == fail_at)return NULL;p=malloc(bytes);if(p)allocations++;return p; }
+void kfree(void *p) { kowner_assert_unlocked();if(p){frees++;free(p);} }
 PROCESS_FILES *kproc_files(PD *pd)
 { int i;for(i=0;i<3;i++)if(processes[i].pd==pd)return &processes[i].files;return NULL; }
 PROCESS_FILES *kproc_ref_files(KPROC *p) { return p?&p->files:NULL; }
@@ -46,10 +47,15 @@ void kproc_note_file_owner_cleanup(KPROC *p,LONG error,BOOL transferred)
 { (void)p;(void)error;(void)transferred; }
 void kproc_standard_file_refs(ULONG *refs)
 {
-    int i,j;memset(refs,0,OPNFILES*sizeof(*refs));
-    for(i=0;i<3;i++)for(j=0;j<NUMHANDLES;j++) {
-        PROCESS_FILE_BINDING *b=&processes[i].files.binding[j];
-        if(b->state && b->handle>=NUMSTD)refs[b->handle-NUMSTD]++;
+    int i;
+    memset(refs, 0, OPNFILES * sizeof(*refs));
+    for (i = 0; i < 3; i++) {
+        PROCESS_FD fd = -1;
+        const PROCESS_FILE_BINDING *binding;
+
+        while ((fd = process_files_next(&processes[i].files, fd, &binding)) >= 0)
+            if (binding->handle >= NUMSTD)
+                refs[binding->handle - NUMSTD]++;
     }
 }
 void kproc_standard_file_invalidate(WORD backend)
@@ -110,6 +116,107 @@ static WORD xfs_second(void)
     CHECK(process_files_open_end(run,(WORD)descriptor,NUMSTD+1,FALSE)==E_OK);
     return (WORD)descriptor;
 }
+#if CONF_WITH_FPIPE
+static PROCESS_FD pipe_result[2];
+BOOL kproc_user_copy_write(KPROC_USER_COPY *output, const void *value)
+{
+    CHECK(output->bytes == sizeof(pipe_result));
+    memcpy(pipe_result, value, sizeof(pipe_result));
+    return TRUE;
+}
+
+static void pair_slot_exhaustion(void)
+{
+    WORD backends[] = { NUMSTD, NUMSTD + 1 };
+    KPROC_USER_COPY output = {0};
+    unsigned active = allocations - frees;
+
+    output.pd = run;
+    output.bytes = sizeof(pipe_result);
+    pipe_result[0] = pipe_result[1] = -1;
+    CHECK(process_files_open_pair(run, backends, &output, 0, NUMSTD, TRUE) == ENHNDL);
+    CHECK(allocations - frees == active && !kproc_files(run)->page_count);
+    CHECK(pipe_result[0] == -1 && pipe_result[1] == -1);
+}
+#endif
+
+static void sparse_bindings(void)
+{
+    const PROCESS_FD above_word = 0x10000L;
+    PROCESS_FILES *table = kproc_files(&owner);
+    const PROCESS_FILE_BINDING *binding;
+    PROCESS_FILE_CLOSE pending = PROCESS_FILE_CLOSE_INIT;
+    KOWNER_GUARD guard;
+    FS_CLOSE_REPORT report = {0};
+    KPROC_FILE_SNAPSHOT *snapshot = NULL;
+    UQUAD generation;
+    unsigned i, previous_pages, active_allocations;
+    WORD descriptor, bios = 0;
+    FS_FILE_REFERENCE poll_reference = FS_FILE_REFERENCE_INIT;
+
+    run = &owner;
+#if CONF_WITH_FPIPE
+    pair_slot_exhaustion();
+#endif
+    descriptor = open_bound();
+    CHECK(process_files_duplicate(run, descriptor, run, 0x8000, INT16_MAX) == EIHNDL);
+    CHECK(process_files_duplicate(run, descriptor, run, INT16_MAX, INT16_MAX) == INT16_MAX);
+    CHECK(xclose_fd(INT16_MAX) == E_OK);
+    fail_allocation = TRUE;
+    CHECK(process_files_duplicate(run, descriptor, run, above_word, INT32_MAX) == ENSMEM);
+    fail_allocation = FALSE;
+    CHECK(table->page_count == 1 && sft[0].f_use == 1);
+    CHECK(process_files_duplicate(run, descriptor, run, above_word, INT32_MAX) == above_word);
+    CHECK(process_files_duplicate(run, descriptor, run, INT32_MAX, INT32_MAX) == INT32_MAX);
+    CHECK(getofd(INT32_MAX) == &file && table->page_count == 3);
+    CHECK(process_files_next(table, above_word, &binding) == INT32_MAX);
+    CHECK(process_files_next(table, INT32_MAX, &binding) == -1);
+    CHECK(process_files_fdflags(run, above_word, TRUE, GEMDOS_FD_CLOEXEC) == E_OK);
+
+    CHECK(process_files_close_begin(run, INT32_MAX, &pending) == E_OK);
+    CHECK(table->page_count == 3);
+    CHECK(process_files_duplicate(run, descriptor, run, INT32_MAX, INT32_MAX) == INT32_MAX);
+    CHECK(fs_reference_close(&pending.reference, TRUE, &report) == E_OK);
+    CHECK(process_files_close_end(&pending, &report) == E_OK && getofd(INT32_MAX) == &file);
+
+    CHECK(process_files_poll_pin(table, INT32_MAX, 0, &poll_reference, &bios, &generation) == E_OK);
+    CHECK(process_files_binding_matches(table, INT32_MAX, generation));
+    CHECK(fs_reference_unpin(&poll_reference) == E_OK);
+    for (i = 1; i <= 100; i++)
+        CHECK(process_files_open_bios(run, -1, INT32_MAX) == NUMSTD + (LONG)i);
+    previous_pages = table->page_count;
+    active_allocations = allocations - frees;
+    fail_at = allocations + 2;
+    CHECK(kproc_files_snapshot_begin(&processes[0], &snapshot) == ENSMEM && !snapshot);
+    fail_at = UINT32_MAX;
+    CHECK(!table->snapshot && allocations - frees == active_allocations);
+    CHECK(process_files_bind_bios(&child_pd, 0x20000, -1) == E_OK);
+    CHECK(kproc_files_snapshot_begin(&processes[0], &snapshot) == E_OK);
+    process_files_close_exact(run, INT32_MAX, generation);
+    CHECK(kproc_files_snapshot_prepare(snapshot, &processes[1], PROCESS_FILES_ALL) == E_OK);
+    CHECK(kproc_files_snapshot_seal(snapshot) == E_OK);
+    kowner_enter(&guard, KOWNER_PROCESS);
+    kproc_files_snapshot_commit(snapshot, &processes[1]);
+    kowner_leave(&guard);
+    kproc_files_snapshot_end(&snapshot);
+    CHECK(!process_files_binding_matches(table, INT32_MAX, generation));
+    CHECK(table->page_count == previous_pages - 1);
+    run = &child_pd;
+    CHECK(getofd(INT32_MAX) == &file && getofd(above_word) == &file);
+    process_files_retire_image(run);
+    CHECK(getofd(above_word) == NULL && getofd(INT32_MAX) == &file);
+    CHECK(xclose_fd(INT32_MAX) == E_OK && xclose(descriptor) == E_OK);
+    for (i = 1; i <= 100; i++)
+        CHECK(xclose_fd(NUMSTD + (LONG)i) == E_OK);
+    CHECK(!kproc_files(run)->page_count);
+    run = &owner;
+    CHECK(xclose_fd(above_word) == E_OK && xclose(descriptor) == E_OK);
+    for (i = 1; i <= 100; i++)
+        CHECK(xclose_fd(NUMSTD + (LONG)i) == E_OK);
+    CHECK(!table->page_count && allocations == frees);
+    puts("Sparse INT32_MAX aliases, retained generations, inheritance and bounded batch rollback: PASS");
+}
+
 int main(void)
 {
     WORD descriptor,backend,duplicate,second;
@@ -118,7 +225,7 @@ int main(void)
     FS_CLOSE_REPORT report;
     FS_CLEANUP_TOKEN residual;
     KPROC_FILE_SNAPSHOT *snapshot=NULL;
-    unsigned before;
+    unsigned before, with_open_file;
     int order;
     init_process(0,&owner);init_process(1,&child_pd);init_process(2,&other_pd);
     /* Initial KPROC precedes stdhdl_init in the real boot path. */
@@ -129,6 +236,7 @@ int main(void)
     CHECK(process_files_resolve(&owner,0,&backend,NULL)==E_OK && backend==-1);
     CHECK(xclose(NUMHANDLES)==EIHNDL && xclose(32767)==EIHNDL);
     puts("Empty initial UFT gains canonical BIOS bindings; invalid local Fclose retains EIHNDL: PASS");
+    sparse_bindings();
     for(order=0;order<2;order++) {
         run=&owner;descriptor=open_bound();CHECK(descriptor==NUMSTD);
         CHECK(ixforce(0,descriptor,&owner)==E_OK && sft[0].f_use==2);
@@ -202,7 +310,7 @@ int main(void)
     pin_during_flush = TRUE;
     poll_wakes = 0;
     CHECK(xclose(descriptor) == E_OK && !pin_during_flush && poll_wakes == 1);
-    CHECK(kproc_files(run)->binding[0].generation == poll_generation);
+    CHECK(kproc_files(run)->standard_binding[0].generation == poll_generation);
     CHECK(fs_reference_ready(&poll_pin, FS_READY_READ) == FS_READY_READ);
     CHECK(sft[0].f_use == 2 && sft[0].f_staged_refs == 1);
     CHECK(fs_reference_unpin(&poll_pin) == E_OK && !poll_pin.owned);
@@ -237,11 +345,15 @@ int main(void)
         CHECK(!process_files_init(&imported,&processes[0],owner.p_uft));
         owner.p_uft[0]=owner.p_uft[1]=-1;
         CHECK(process_files_init(&imported,&processes[0],owner.p_uft));
-        CHECK(imported.binding[NUMSTD].handle==NUMSTD && imported.binding[NUMSTD].incarnation==sft[0].f_incarnation);
+        {
+            const PROCESS_FILE_BINDING *binding;
+            CHECK(process_files_next(&imported, NUMSTD - 1, &binding) == NUMSTD);
+            CHECK(binding->handle == NUMSTD && binding->incarnation == sft[0].f_incarnation);
+        }
         process_files_retire(&imported);CHECK(!sft[0].f_use);
     }
     puts("Trusted boot standard handoff and preexisting explicit ownership import preserve refs; inconsistent aliases rejected: PASS");
-    run=&owner;descriptor=open_bound();before=allocations-frees;
+    run=&owner;before=allocations-frees;descriptor=open_bound();with_open_file=allocations-frees;
     {
         PROCESS_FILE_OPERATION operation=PROCESS_FILE_OPERATION_INIT;
         UQUAD epoch=processes[0].files.epoch;
@@ -256,7 +368,7 @@ int main(void)
         CHECK(!kproc_files_snapshot_validate(snapshot));kproc_files_snapshot_end(&snapshot);
     }
     fail_allocation=TRUE;CHECK(kproc_files_snapshot_begin(&processes[0],&snapshot)==ENSMEM && !snapshot);fail_allocation=FALSE;
-    CHECK(allocations-frees==before);
+    CHECK(allocations-frees==with_open_file);
     CHECK(kproc_files_snapshot_begin(&processes[0],&snapshot)==E_OK);
     CHECK(xclose(descriptor)==EACCDN && xdup(0)==EACCDN);
     CHECK(ixforce(0,descriptor,&owner)==EACCDN);

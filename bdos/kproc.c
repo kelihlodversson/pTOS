@@ -3443,13 +3443,16 @@ LONG kproc_files_test_count(UWORD field)
 {
     KPROC *p;
     ULONG count=0;
-    WORD i;
     for (p=kproc_list;p;p=p->next) {
         if (field==3) count+=p->references;
         if (field==4) count++;
-        if (field==0) for(i=0;i<NUMHANDLES;i++) {
-            PROCESS_FILE_BINDING *binding=&p->files.binding[i];
-            if (binding->state && binding->handle>=NUMSTD) count++;
+        if (field == 0) {
+            PROCESS_FD fd = -1;
+            const PROCESS_FILE_BINDING *binding;
+
+            while ((fd = process_files_next(&p->files, fd, &binding)) >= 0)
+                if (binding->handle >= NUMSTD)
+                    count++;
         }
         if (field==1 && p->files.snapshot) count++;
         if (field==2) count+=p->files.operations;
@@ -3525,17 +3528,20 @@ void kproc_standard_file_invalidate(WORD handle)
 void kproc_standard_file_refs(ULONG *references)
 {
     KPROC *kproc;
+#if !CONF_WITH_PROCESS_FILES
     WORD i;
+#endif
 
     bzero(references,OPNFILES*sizeof(*references));
     for (kproc = kproc_list; kproc; kproc = kproc->next)
 #if CONF_WITH_PROCESS_FILES
         {
-            for (i=0;i<NUMHANDLES;i++) {
-                PROCESS_FILE_BINDING *binding=&kproc->files.binding[i];
-                if (binding->state && binding->handle>=NUMSTD && binding->handle<NUMHANDLES)
-                    references[binding->handle-NUMSTD]++;
-            }
+            PROCESS_FD fd = -1;
+            const PROCESS_FILE_BINDING *binding;
+
+            while ((fd = process_files_next(&kproc->files, fd, &binding)) >= 0)
+                if (binding->handle >= NUMSTD && binding->handle < NUMHANDLES)
+                    references[binding->handle - NUMSTD]++;
         }
 #else
         for (i = 0; i < NUMSTD; i++) {

@@ -489,6 +489,11 @@ static long read_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL use
 
 long xread(WORD h, long len, void *ubufr)
 {
+    return xread_fd(h, len, ubufr);
+}
+
+long xread_fd(PROCESS_FD h, long len, void *ubufr)
+{
     FS_HANDLE handle;
     LONG rc = fs_handle_lookup(h, &handle);
 
@@ -617,7 +622,7 @@ long xwrite(WORD h, long len, void *ubufr)
 }
 
 #if CONF_WITH_FPIPE || CONF_WITH_MMAP
-static long user_file_io(WORD h, long len, void *buf, BOOL write)
+static long user_file_io(PROCESS_FD h, long len, void *buf, BOOL write)
 {
     FS_HANDLE handle;
     long rc = fs_handle_lookup(h, &handle);
@@ -671,7 +676,12 @@ static long user_file_io(WORD h, long len, void *buf, BOOL write)
 
 long xread_user(WORD h, long len, void *buf)
 {
-    return user_file_io(h,len,buf,FALSE);
+    return xread_user_fd(h, len, buf);
+}
+
+long xread_user_fd(PROCESS_FD h, long len, void *buf)
+{
+    return user_file_io(h, len, buf, FALSE);
 }
 
 long xwrite_user(WORD h, long len, void *buf)

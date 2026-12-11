@@ -15,6 +15,7 @@ register carries a signed 32-bit result.
   Fopen       0x003d   0x01a0   path:L mode:W       path:L mode:W
   Fclose      0x003e   0x01a1   fd:W                fd:L
   Fread       0x003f   0x01a2   fd:W count:L buf:L  fd:L count:L buf:L
+  Fpipe       0x0100   0x01a3   pair:L             pair:L
 
 On m68k the opcode is a WORD followed immediately by the packed arguments.
 On ARMv7-A and x32, both sets of opcodes take one argument per register in
@@ -29,7 +30,16 @@ keeps its existing device encoding. Native Fopen allocates a numbered
 PROCESS descriptor for these device names. Fread and Fclose accept the
 documented BIOS pseudo-handles -1 through -3 where applicable.
 
-The fixed descriptor and open-file tables still limit the number of
-available slots in this implementation. Native Fread and Fclose check the
-full signed descriptor against that table before converting it for the
-existing file backend.
+Fpipe takes a pointer to an output array. The legacy array contains two
+signed WORDs. The native array contains two signed LONGs. Both entries
+select the lowest eligible slots and publish them together after the
+checked copy. Exhaustion leaves the output and descriptor namespace
+intact. Legacy socket pairs and descriptor receive also reserve their
+output slots before publishing.
+
+The PROCESS table holds standard streams directly and allocates pages
+of 32 descriptors through a sorted sparse index. Open uses the lowest
+free number at or above 6. Fork and exec visit allocated bindings and
+preserve their numeric identities under the existing inheritance rules.
+Native read, close and Fpoll_time64 resolve full descriptor numbers.
+The system-wide open-file table remains fixed during this migration.

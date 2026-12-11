@@ -25,7 +25,7 @@ LONG fs_handle_lookup(int fd, FS_HANDLE *handle)
 }
 
 static UQUAD fixture_process_binding(PD *owner, WORD fd);
-UQUAD process_files_binding_generation(PD *owner, WORD fd)
+UQUAD process_files_binding_generation(PD *owner, PROCESS_FD fd)
 {
     return owner == endpoint_owner && fd == NUMSTD && endpoint_slot.f_xfs ?
            endpoint_binding : fixture_process_binding(owner, fd);
@@ -38,7 +38,7 @@ LONG xfs_close_file(XFS_FILE *file)
     return result;
 }
 
-LONG process_files_close(PD *owner, WORD fd, BOOL dispose, FS_CLOSE_REPORT *report)
+LONG process_files_close(PD *owner, PROCESS_FD fd, BOOL dispose, FS_CLOSE_REPORT *report)
 {
     FS_HANDLE handle;
     XFS_FILE *file;
@@ -61,7 +61,7 @@ ULONG kthread_tid(const KTHREAD *thread) { return thread ? fixture_tid : 0; }
 static struct process_file {
     PD *owner;
     UQUAD generation;
-    WORD descriptor;
+    LONG descriptor;
     ULONG pins;
     BOOL alias, revoked, console;
     PROCESS_COMPLETION completion;
@@ -106,7 +106,7 @@ LONG xpfdopen(void)
     return ENHNDL;
 }
 
-LONG process_fd_pin(WORD fd, PROCESS_FD_BINDING *binding)
+LONG process_fd_pin(LONG fd, PROCESS_FD_BINDING *binding)
 {
     struct process_file *file = fixture_process_alias(fd);
 

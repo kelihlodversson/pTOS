@@ -128,6 +128,11 @@ LONG xfs_read_at(const XFS_FILE *file, ULONG offset, void *buffer, LONG size)
 
 long xread(WORD handle, long size, void *buffer)
 {
+    return xread_fd(handle, size, buffer);
+}
+
+long xread_fd(PROCESS_FD handle, long size, void *buffer)
+{
     long n;
     assert(handle >= 6 && handle < 16 && files[handle].open);
     if (scenario == READ_THEN_CLOSE && files[handle].kind == 2 && !interrupted) {

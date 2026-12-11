@@ -177,14 +177,14 @@ LONG xfs_fork_directory(const FS_HANDLE *handle, struct kproc *target, FS_FILE_R
 
 /* These backend fixtures operate on legacy SFT aliases. */
 void __attribute__((weak)) kproc_files_shutdown(void) { }
-LONG __attribute__((weak)) process_files_fdflags(PD *pd, WORD fd, BOOL set, UQUAD arg)
+LONG __attribute__((weak)) process_files_fdflags(PD *pd, PROCESS_FD fd, BOOL set, UQUAD arg)
 { (void)pd; (void)fd; (void)set; (void)arg; CHECK(0); return EIHNDL; }
 BOOL __attribute__((weak)) process_files_managed(PD *pd) { (void)pd; return FALSE; }
-LONG __attribute__((weak)) process_files_duplicate(PD *source,WORD handle,PD *target,WORD destination)
-{ (void)source; (void)handle; (void)target; (void)destination; CHECK(0); return EINVFN; }
-LONG __attribute__((weak)) process_files_force_bios(PD *pd,WORD descriptor,WORD bios)
+LONG __attribute__((weak)) process_files_duplicate(PD *source, PROCESS_FD handle, PD *target, PROCESS_FD destination, PROCESS_FD max_fd)
+{ (void)source; (void)handle; (void)target; (void)destination; (void)max_fd; CHECK(0); return EINVFN; }
+LONG __attribute__((weak)) process_files_force_bios(PD *pd,PROCESS_FD descriptor,WORD bios)
 { (void)pd; (void)descriptor; (void)bios; CHECK(0); return EINVFN; }
-LONG __attribute__((weak)) process_files_resolve(PD *pd,WORD descriptor,WORD *backend,UQUAD *incarnation)
+LONG __attribute__((weak)) process_files_resolve(PD *pd,PROCESS_FD descriptor,WORD *backend,UQUAD *incarnation)
 { (void)pd; (void)descriptor; (void)backend; (void)incarnation; CHECK(0); return EINVFN; }
 #endif
 

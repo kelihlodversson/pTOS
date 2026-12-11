@@ -98,9 +98,9 @@ static LONG poll_pin(const PROCESS_FILES *files, LONG fd, UQUAD expected, POLL_R
 {
     LONG error;
 
-    if (fd < 0 || fd >= NUMHANDLES)
+    if (fd < 0)
         return E_OK;
-    error = process_files_poll_pin(files, (WORD)fd, expected, &reference->file,
+    error = process_files_poll_pin(files, fd, expected, &reference->file,
                                    &reference->bios, &reference->generation);
     return error == EIHNDL || error == EACCDN ? E_OK : error;
 }
@@ -120,8 +120,7 @@ static LONG poll_bios_status(const POLL_REFERENCE *reference, UWORD events)
 static BOOL poll_binding_current(const PROCESS_FILES *files, LONG fd,
                                  const POLL_REFERENCE *reference)
 {
-    return reference->generation &&
-           files->binding[fd].generation == reference->generation;
+    return process_files_binding_matches(files, fd, reference->generation);
 }
 
 static UWORD poll_revents(const PTOS_POLLFD *fd, const POLL_REFERENCE *reference,

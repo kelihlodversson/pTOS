@@ -1259,7 +1259,7 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private,
             if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
             if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
         }
-        if (process_files_open_end(run, (WORD)descriptor, (WORD)backend, fd_flags) != E_OK)
+        if (process_files_open_end(run, descriptor, (WORD)backend, fd_flags) != E_OK)
             panic("XFS descriptor publication revoked");
         return descriptor;
     }
@@ -1286,12 +1286,13 @@ LONG xfs_publish_private_device_flags(XFS_FILE *file, UBYTE fd_flags)
 LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags)
 {
     if (!process_files_managed(run)) return EACCDN;
-    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags, INT32_MAX);
+    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags, INT16_MAX);
 }
 #if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's
  * resident copyout cannot yield on the boot CPU. */
-LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *output, UBYTE fd_flags)
+LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *output,
+                             UBYTE fd_flags, BOOL wide)
 {
     WORD backend[2];
     LONG result;
@@ -1303,7 +1304,7 @@ LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *o
     }
     backend[1] = (WORD)xfs_claim_slot(write, write->fp.flags, FALSE);
     if (backend[1] >= 0) {
-        result = process_files_open_pair(run, backend, output, fd_flags);
+        result = process_files_open_pair(run, backend, output, fd_flags, wide ? INT32_MAX : INT16_MAX, wide);
         if (!result)
             return E_OK;
         xfs_discard_slot(backend[1]);
@@ -1408,7 +1409,7 @@ LONG xfs_do_open_bounded(const char *path, WORD mode, LONG max_fd)
 
 LONG xfs_do_create(const char *path, UWORD attr)
 {
-    return xfs_open_path(path, RW_MODE, attr, TRUE, INT32_MAX);
+    return xfs_open_path(path, RW_MODE, attr, TRUE, INT16_MAX);
 }
 
 LONG xfs_do_unlink(const char *path)

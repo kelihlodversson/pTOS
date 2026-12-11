@@ -67,7 +67,7 @@ long ixforce(int std, int h, PD *p)
             return process_files_force_bios(p,(WORD)std,(WORD)h);
         }
         if (h<NUMSTD) return EIHNDL;
-        result=process_files_duplicate(run,(WORD)h,p,(WORD)std);
+        result=process_files_duplicate(run,h,p,std,INT16_MAX);
         return result<0?result:E_OK;
     }
 #endif
@@ -131,7 +131,7 @@ long xdup(WORD h)
     FS_HANDLE source;
 
 #if CONF_WITH_PROCESS_FILES
-    if (process_files_managed(run)) return process_files_duplicate(run,h,run,-1);
+    if (process_files_managed(run)) return process_files_duplicate(run,h,run,-1,INT16_MAX);
 #endif
     if ((h < 0) || (h >= NUMSTD))
         return EIHNDL;          /* legacy TOS only duplicates standard handles */

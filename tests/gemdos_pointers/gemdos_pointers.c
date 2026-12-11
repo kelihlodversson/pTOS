@@ -17,6 +17,10 @@
 #include "test.h"
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
+#if defined(TEST_WITH_PROCESS_FILES) && defined(TEST_WITH_FPIPE)
+#include <stdlib.h>
+#include <mint/poll.h>
+#endif
 #include "../../include/native_fd_abi.h"
 
 #define EIMBA   (-40L)
@@ -68,6 +72,28 @@ static void native_fd_calls(void)
     ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, -1) == 0, "native close rejected BIOS handle -1");
     ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, -4) == EIHNDL, "native close accepted an invalid BIOS handle");
 
+#ifdef TEST_WITH_FPIPE
+    {
+        struct {
+            long fd[2];
+            unsigned long guard;
+        } pipe = {{-1, -1}, 0x41424344UL};
+
+        ptest_assert_msg(trap_1_wl(GEMDOS_FPIPE32, (long)&pipe.fd) == 0,
+                         "native pipe creation failed");
+        ptest_assert_msg(pipe.fd[0] >= 6 && pipe.fd[1] > pipe.fd[0] && pipe.guard == 0x41424344UL,
+                         "native pipe did not copy two 32-bit descriptors");
+        if (pipe.fd[0] >= 6 && pipe.fd[1] > pipe.fd[0]) {
+            out = 0;
+            ptest_assert_msg(Fwrite((short)pipe.fd[1], 1, "P") == 1, "legacy write to native pipe failed");
+            ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, pipe.fd[0], 1, (long)&out) == 1 && out == 'P',
+                             "native pipe read failed");
+            ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, pipe.fd[0]) == 0, "native pipe reader close failed");
+            ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, pipe.fd[1]) == 0, "native pipe writer close failed");
+        }
+    }
+#endif
+
 #ifdef TEST_WITH_USER_COPY
     ptest_assert_msg(trap_1_wlw(GEMDOS_FOPEN32, 0, 0) == EIMBA, "native open accepted a null path");
     ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, 0, 1, 0) == EIMBA, "native read accepted a null buffer");
@@ -75,6 +101,64 @@ static void native_fd_calls(void)
                      "native read accepted a negative count");
 #endif
 }
+
+#if defined(TEST_WITH_PROCESS_FILES) && defined(TEST_WITH_FPIPE)
+static void native_high_fds(void)
+{
+    static const char path[] = "FDHIGH.TMP";
+    const unsigned limit = 0x10000UL;
+    long *aliases = malloc(limit * sizeof(*aliases));
+    unsigned count = 0;
+    long fd = Fcreate(path, 0), pair[2] = {-1, -1};
+    short legacy_pair[2] = {-1, -1};
+    char byte = 0;
+
+    ptest_assert_msg(aliases && fd >= 0, "could not prepare high descriptor fixture");
+    if (fd < 0 || !aliases)
+        goto done;
+    ptest_assert_msg(Fwrite((short)fd, 1, "H") == 1, "could not fill high descriptor fixture");
+    Fclose((short)fd);
+    fd = -1;
+    while (count < limit) {
+        long alias = trap_1_wlw(GEMDOS_FOPEN32, (long)"CON:", 0);
+
+        if (alias < 0)
+            break;
+        aliases[count++] = alias;
+        if ((unsigned long)alias >= limit - 1)
+            break;
+    }
+    ptest_assert_msg(count && aliases[count - 1] == (long)limit - 1, "could not fill the low fd range");
+    ptest_assert_msg(Fpipe(legacy_pair) == -35L && legacy_pair[0] == -1 && legacy_pair[1] == -1,
+                     "legacy pipe must fail without writing results when its fd range is full");
+    fd = trap_1_wlw(GEMDOS_FOPEN32, (long)path, 0);
+    ptest_assert_msg(fd >= (long)limit, "native open did not allocate a high file descriptor");
+    if (fd >= 0)
+        ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, fd, 1, (long)&byte) == 1 && byte == 'H',
+                         "native read of high file descriptor failed");
+    if (trap_1_wl(GEMDOS_FPIPE32, (long)pair) == 0) {
+        POLLFD ready = {0};
+
+        ready.fd = pair[1];
+        ready.events = 4;
+        ptest_assert_msg(pair[0] >= (long)limit && pair[1] > pair[0], "native pipe did not allocate high fds");
+        ptest_assert_msg(Fpoll_time64(&ready, 1, 0) == 1 && ready.revents == 4,
+                         "poll could not resolve a high pipe descriptor");
+        ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, pair[0]) == 0 &&
+                         trap_1_wl(GEMDOS_FCLOSE32, pair[1]) == 0, "native high pipe close failed");
+    } else {
+        ptest_assert_msg(0, "could not create native high pipe");
+    }
+
+done:
+    if (fd >= 0)
+        ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, fd) == 0, "native high file close failed");
+    while (count)
+        trap_1_wl(GEMDOS_FCLOSE32, aliases[--count]);
+    free(aliases);
+    Fdelete(path);
+}
+#endif
 #endif
 
 void test_gemdos_pointers(void);
@@ -144,6 +228,9 @@ void test_gemdos_pointers(void)
 
 #if defined(TEST_WITH_USER_ASPACE) && defined(TEST_WITH_MULTITHREADING) && defined(TEST_WITH_XFS)
     native_fd_calls();
+#if defined(TEST_WITH_PROCESS_FILES) && defined(TEST_WITH_FPIPE)
+    native_high_fds();
+#endif
 #endif
     ptest_pass();
 }

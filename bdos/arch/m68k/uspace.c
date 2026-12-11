@@ -131,8 +131,8 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
         return 0;
     }
 #if CONF_WITH_PROCESS_FILES && CONF_WITH_XFS
-    if (pw[0] >= GEMDOS_FOPEN32 && pw[0] <= GEMDOS_FREAD32) {
-        static const UBYTE frame_words[] = { 4, 3, 7 };
+    if (pw[0] >= GEMDOS_FOPEN32 && pw[0] <= (CONF_WITH_FPIPE ? GEMDOS_FPIPE32 : GEMDOS_FREAD32)) {
+        static const UBYTE frame_words[] = { 4, 3, 7, 3 };
 
         if (words < frame_words[pw[0] - GEMDOS_FOPEN32]) {
             f->d[0] = (ULONG)EIMBA;

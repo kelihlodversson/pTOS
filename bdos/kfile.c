@@ -26,6 +26,7 @@
 #include "emutos.h"
 #include "string.h"
 #include "fs.h"
+#include "gemerror.h"
 #if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #endif
@@ -59,12 +60,18 @@ long kdos_fclose_error(long h, DISK_ERROR *error)
     FS_CLOSE_REPORT report;
     long result;
 
+    if (h < INT32_MIN || h > INT32_MAX)
+        return EIHNDL;
     memset(&report, 0, sizeof(report));
 #if CONF_WITH_PROCESS_FILES
-    if (h>=0 && process_files_managed(run)) result=process_files_close(run,(WORD)h,FALSE,&report);
+    if (h>=0 && process_files_managed(run)) result=process_files_close(run,(PROCESS_FD)h,FALSE,&report);
     else
 #endif
-    result=fs_close_bounded((WORD)h,FALSE,&report);
+    {
+        if (h < INT16_MIN || h > INT16_MAX)
+            return EIHNDL;
+        result=fs_close_bounded((WORD)h,FALSE,&report);
+    }
     if (error && !error->code && report.first_disk_error)
     {
         error->code = report.error;
@@ -102,7 +109,9 @@ long kdos_fclose(long h)
 
 long kdos_fread(long h, long count, long buf)
 {
-    return DISK_CALL(xread((WORD)h, count, (void *)buf));
+    if (h < INT32_MIN || h > INT32_MAX)
+        return EIHNDL;
+    return DISK_CALL(xread_fd((PROCESS_FD)h, count, (void *)buf));
 }
 
 long kdos_fseek(long offset, long h, long mode)

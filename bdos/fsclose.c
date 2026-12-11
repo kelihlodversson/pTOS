@@ -385,9 +385,9 @@ LONG fs_reference_unpin(FS_FILE_REFERENCE *reference)
  * resolution for ALL managed descriptors, not just inherited child tables.
  * Caller holds source identity and reversible descriptor admission; this
  * check/count publication is non-yielding under today's single-CPU contract. */
-static LONG reference_acquire(PD *pd,WORD descriptor,UQUAD expected,FS_FILE_REFERENCE *out)
+static LONG reference_acquire(PD *pd, PROCESS_FD descriptor, UQUAD expected, FS_FILE_REFERENCE *out)
 {
-    WORD handle=descriptor;
+    WORD handle;
     FTAB *f;
     ULONG aliases[OPNFILES];
     if (!out || out->owned || out->closing || !expected) return EINVAL;
@@ -401,7 +401,11 @@ static LONG reference_acquire(PD *pd,WORD descriptor,UQUAD expected,FS_FILE_REFE
         if (incarnation!=expected) return EIHNDL;
     } else
 #endif
-    if (descriptor<NUMSTD) handle=PD_UFT(pd)[descriptor];
+    {
+        if (descriptor >= NUMHANDLES)
+            return EIHNDL;
+        handle = descriptor < NUMSTD ? PD_UFT(pd)[descriptor] : (WORD)descriptor;
+    }
     if (handle<NUMSTD || !valid_slot(handle-NUMSTD)) return EIHNDL;
     f=&sft[handle-NUMSTD];
     if (f->f_incarnation!=expected || f->f_cleanup_state==FS_CLEANUP_INVALIDATED ||
@@ -431,7 +435,7 @@ static LONG reference_acquire(PD *pd,WORD descriptor,UQUAD expected,FS_FILE_REFE
     }
     return retain_slot(f, out);
 }
-LONG fs_reference_acquire(KPROC *source,WORD descriptor,UQUAD expected,FS_FILE_REFERENCE *out)
+LONG fs_reference_acquire(KPROC *source, PROCESS_FD descriptor, UQUAD expected, FS_FILE_REFERENCE *out)
 {
     PD *pd=kproc_live_pd(source);
     if (!pd) return EACCDN;
@@ -566,12 +570,24 @@ LONG fs_cleanup_retry(const FS_CLEANUP_TOKEN *token, FS_CLOSE_REPORT *out)
 }
 long xclose(WORD h)
 {
+    return xclose_fd(h);
+}
+
+long xclose_fd(PROCESS_FD h)
+{
     FS_CLOSE_REPORT result;
-    LONG error=
+    LONG error;
+
 #if CONF_WITH_PROCESS_FILES
-        h>=0 && process_files_managed(run)?process_files_close(run,h,FALSE,&result):
+    if (h >= 0 && process_files_managed(run))
+        error = process_files_close(run, h, FALSE, &result);
+    else
 #endif
-        fs_close_once(h,FALSE,&result);
+    {
+        if (h >= NUMHANDLES || h < INT16_MIN)
+            return EIHNDL;
+        error = fs_close_once((WORD)h, FALSE, &result);
+    }
     if (result.disk_error) {
         /* Preserve osif's existing media-change/error policy. The operation
          * has already unpublished its owner and restored the enclosing target. */

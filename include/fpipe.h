@@ -10,7 +10,7 @@
 #define GEMDOS_O_NDELAY  0x0100
 
 #if defined(CONF_WITH_FPIPE) && CONF_WITH_FPIPE
-LONG xfpipe(UQUAD address);
+LONG xfpipe(UQUAD address, BOOL wide);
 #endif
 
 #endif

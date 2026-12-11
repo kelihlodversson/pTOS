@@ -17,7 +17,7 @@ struct kproc;
  * Initialize to zero. Never copy an owned record; storage must survive cleanup. */
 typedef struct { UQUAD incarnation; WORD handle; BOOL owned, closing; } FS_FILE_REFERENCE;
 #define FS_FILE_REFERENCE_INIT { 0, 0, FALSE, FALSE }
-LONG fs_reference_acquire(struct kproc *source, WORD descriptor,
+LONG fs_reference_acquire(struct kproc *source, LONG descriptor,
                           UQUAD expected_incarnation, FS_FILE_REFERENCE *out);
 #if CONF_WITH_PROCESS_FILES
 /* Descriptor-owner publication and unpublication, outside backend callbacks.

@@ -59,6 +59,9 @@
 #define OPNFILES    75              /* max open files in system */
 #define NCURDIR     40              /* max current directories in use in system */
 #define NUMHANDLES  (NUMSTD+OPNFILES)
+
+/* A PROCESS-local descriptor, independent of the transitional SFT index. */
+typedef LONG PROCESS_FD;
 #define KBBUFSZ     64              /* size of typeahead buffer -- must be power of 2!! */
 #define KBBUFMASK   (KBBUFSZ-1)
 
@@ -562,6 +565,9 @@ long xopen_bounded(const char *name, WORD mod, LONG max_fd);
 
 /* Close a file */
 long xclose(WORD h);
+#if CONF_WITH_USER_ASPACE
+long xclose_fd(PROCESS_FD h);
+#endif
 long ixclose(OFD *fd, int part);
 /* Native FAT backing references, independent of SFT handle lifetime.
  * ofd_put can perform disk I/O: wrap in DISK_CALL outside osif. A failed
@@ -637,11 +643,13 @@ long ixlseek(OFD *p, long n);
 FCB *ixgetfcb(OFD *p);
 
 long xread(WORD h, long len, void *ubufr);
+long xread_fd(PROCESS_FD h, long len, void *ubufr);
 long ixread(OFD *p, long len, void *ubufr);
 
 long xwrite(WORD h, long len, void *ubufr);
 #if CONF_WITH_FPIPE || CONF_WITH_MMAP
 long xread_user(WORD h, long len, void *buf);
+long xread_user_fd(PROCESS_FD h, long len, void *buf);
 long xwrite_user(WORD h, long len, void *buf);
 #endif
 long ixwrite(OFD *p, long len, void *ubufr);
@@ -707,7 +715,7 @@ char *packit(char *s, char *d);
  */
 long xsetdrv(WORD drv);
 long xgetdrv(void);
-LONG fs_handle_lookup(int h, FS_HANDLE *handle);
+LONG fs_handle_lookup(PROCESS_FD h, FS_HANDLE *handle);
 OFD  *getofd(int h);
 
 

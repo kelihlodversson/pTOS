@@ -431,17 +431,17 @@ long xgetdrv(void)
  * Resolve the descriptor once. BIOS values are numbers at the GEMDOS
  * boundary and never part of the FAT pointer representation.
  */
-LONG fs_handle_lookup(int h, FS_HANDLE *handle)
+LONG fs_handle_lookup(PROCESS_FD h, FS_HANDLE *handle)
 {
     FTAB *slot;
 
-    if (h >= NUMHANDLES || h < BIOS_HANDLE_MIN)
+    if (h < BIOS_HANDLE_MIN)
         return EIHNDL;
 
 #if CONF_WITH_PROCESS_FILES
     if (h >= 0 && process_files_managed(run)) {
         WORD backend;
-        LONG error = process_files_resolve(run, (WORD)h, &backend, NULL);
+        LONG error = process_files_resolve(run, h, &backend, NULL);
         if (error != E_OK)
             return error;
         h = backend;

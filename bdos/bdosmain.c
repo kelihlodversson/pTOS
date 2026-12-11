@@ -67,6 +67,7 @@
 
 #if !CONF_WITH_FPIPE && !CONF_WITH_MMAP
 #define xread_user xread
+#define xread_user_fd xread_fd
 #define xwrite_user xwrite
 #endif
 
@@ -813,8 +814,8 @@ restrt:
         return xfpoll_time64(POLL_ARG(1), POLL_ARG(2), timeout);
     }
 #if CONF_WITH_FPIPE
-    if (fn == GEMDOS_FPIPE)
-        return xfpipe(POLL_ARG(1));
+    if (fn == GEMDOS_FPIPE || fn == GEMDOS_FPIPE32)
+        return xfpipe(POLL_ARG(1), fn == GEMDOS_FPIPE32);
     if (fn >= GEMDOS_FSOCKET && fn <= GEMDOS_FSHUTDOWN) {
         ULONG args[6] = {0};
         unsigned n;
@@ -1289,16 +1290,14 @@ restrt:
 #else
         LONG fd = (LONG)pwlong(pw, 1);
 #endif
-        /* The current table is fixed. Check the full native descriptor
-         * before converting it for the old backend. */
-        if (fd < BIOS_HANDLE_MIN || fd >= NUMHANDLES)
+        if (fd < BIOS_HANDLE_MIN)
             return EIHNDL;
         if (fn == GEMDOS_FCLOSE)
-            return xclose((WORD)fd);
+            return xclose_fd(fd);
 #if CONF_WITH_NATIVE_ABI
-        return xread_user((WORD)fd, (LONG)pw[2], (void *)(uintptr_t)pw[3]);
+        return xread_user_fd(fd, (LONG)pw[2], (void *)(uintptr_t)pw[3]);
 #else
-        return xread_user((WORD)fd, (LONG)pwlong(pw, 3), (void *)(uintptr_t)pwlong(pw, 5));
+        return xread_user_fd(fd, (LONG)pwlong(pw, 3), (void *)(uintptr_t)pwlong(pw, 5));
 #endif
     }
 #endif

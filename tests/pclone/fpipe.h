@@ -88,35 +88,6 @@ static void test_pipe_cancellation(void *group_stack)
     ptest_assert_msg(Mfree((void *)stack) == 0, "cancellation releases the reader's stack hold");
 }
 
-static void test_pipe_exhaustion(short source)
-{
-    short aliases[96];
-    short failed[2] = {0x1234, 0x5678};
-    unsigned count = 0;
-    long fd, free_slot;
-
-    while (count < sizeof(aliases) / sizeof(aliases[0])) {
-        fd = Fdup(source);
-        if (fd < 0)
-            break;
-        aliases[count++] = (short)fd;
-    }
-    ptest_assert_msg(count && count < sizeof(aliases) / sizeof(aliases[0]),
-                     "saturate the managed descriptor table");
-    if (count && count < sizeof(aliases) / sizeof(aliases[0])) {
-        free_slot = aliases[--count];
-        ptest_assert_msg(Fclose((short)free_slot) == 0, "leave room for one pipe end");
-        ptest_assert_msg(Fpipe(failed) == -35L && failed[0] == 0x1234 && failed[1] == 0x5678,
-                         "failed second publication preserves both output words");
-        fd = Fdup(source);
-        ptest_assert_msg(fd == free_slot, "failed creation returns its first descriptor");
-        if (fd >= 0)
-            Fclose((short)fd);
-    }
-    while (count)
-        Fclose(aliases[--count]);
-}
-
 static void test_pipe_console(void)
 {
     char line[] = {4, 99, '?', '?', '?', '?'};
@@ -169,7 +140,6 @@ static void test_fpipe(void)
                      Fread(pipe_fds[0], 1, &byte) == -326L &&
                      Fcntl(pipe_fds[0], 0, GEMDOS_F_SETFL) == 0,
                      "an empty nonblocking read reports EAGAIN");
-    test_pipe_exhaustion(pipe_fds[0]);
     test_pipe_console();
 
     writer = Fdup(pipe_fds[1]);

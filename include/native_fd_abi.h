@@ -5,5 +5,6 @@
 #define GEMDOS_FOPEN32  0x1a0
 #define GEMDOS_FCLOSE32 0x1a1
 #define GEMDOS_FREAD32  0x1a2
+#define GEMDOS_FPIPE32  0x1a3
 
 #endif

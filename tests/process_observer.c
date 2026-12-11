@@ -127,7 +127,7 @@ static void check_standard_invalidation(void)
     KPROC *parent=kproc_find(&caller),*process=kproc_find(&child);
 #if CONF_WITH_PROCESS_FILES
     PROCESS_FILE_BINDING *bindings[] = {
-        &parent->files.binding[0], &process->files.binding[1], &process->files.binding[2]
+        &parent->files.standard_binding[0], &process->files.standard_binding[1], &process->files.standard_binding[2]
     };
     PROCESS_FILE_BINDING original[ARRAY_SIZE(bindings)];
     unsigned i;

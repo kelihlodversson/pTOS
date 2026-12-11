@@ -683,7 +683,7 @@ static LONG socket_create(WORD fn, const ULONG args[6])
         second = socket_alloc(args[1]);
         if (second) {
             socket_link(first, second);
-            rc = xfs_publish_device_pair(&first->file, &second->file, &copy, GEMDOS_FD_CLOEXEC);
+            rc = xfs_publish_device_pair(&first->file, &second->file, &copy, GEMDOS_FD_CLOEXEC, FALSE);
             first = NULL; /* xfs_publish_device_pair consumes both */
         } else {
             rc = ENSMEM;

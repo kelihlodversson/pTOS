@@ -3,6 +3,7 @@
 #include "launch.h"
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <mint/mintbind.h>
 #include <mint/osbind.h>
 #include <mint/poll.h>
@@ -107,53 +108,71 @@ static void pathname(void)
     CHECK(close(server) == 0 && close(client) == 0 && close(a) == 0 && close(b) == 0);
 }
 
-static void rights_failures(void)
+static void publication_failures(void)
 {
-    short pair[2], sent, received, aliases[80];
+    const unsigned limit = 0x8000UL;
+    short pair[2], sent[2], received[2] = {-1, -1}, pipe[2] = {0x1234, 0x5678};
+    short *aliases = malloc(limit * sizeof(*aliases));
     unsigned count = 0;
-    long file, fd;
+    long file, fd, free_slot = -1;
     char byte = 'E';
     struct iovec vec = { &byte, 1 };
     struct mint_msghdr msg = {0};
 
+    CHECK(aliases != NULL);
+    if (!aliases)
+        return;
     (void)Fdelete("C:\\RGTFAIL.TMP");
     file = Fcreate("C:\\RGTFAIL.TMP", 0);
     CHECK(file >= 0);
     CHECK(Fsocketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     msg.msg_iov = &vec;
     msg.msg_iovlen = 1;
-    sent = 0x7fff;
-    msg.msg_accrights = &sent;
+    sent[0] = 0x7fff;
+    sent[1] = file;
+    msg.msg_accrights = sent;
     msg.msg_accrightslen = sizeof(sent);
     CHECK(Fsendmsg(pair[0], &msg, MINT_MSG_RIGHTS) == -EBADF);
-    sent = file;
+    sent[0] = file;
     CHECK(Fsendmsg(pair[0], &msg, MINT_MSG_RIGHTS) == 1);
 
     msg.msg_accrights = (void *)1;
-    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS) < 0);
-    msg.msg_accrights = &received;
+    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS | MSG_DONTWAIT) < 0);
+    msg.msg_accrights = received;
     do {
         fd = Fdup(file);
         if (fd >= 0)
             aliases[count++] = fd;
-    } while (fd >= 0 && count < sizeof(aliases) / sizeof(*aliases));
-    CHECK(fd == -EMFILE && count > 0);
-    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS) == -EMFILE);
+    } while (fd >= 0 && count < limit);
+    CHECK(fd == -EMFILE && count > 0 && aliases[count - 1] == (long)limit - 1);
+    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS | MSG_DONTWAIT) == -EMFILE);
+    if (count)
+        free_slot = aliases[--count];
+    CHECK(free_slot >= 0 && Fclose((short)free_slot) == 0);
+    CHECK(Fpipe(pipe) == -EMFILE && pipe[0] == 0x1234 && pipe[1] == 0x5678);
+    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS | MSG_DONTWAIT) == -EMFILE);
+    CHECK(received[0] == -1 && received[1] == -1);
+    fd = Fdup(file);
+    CHECK(fd == free_slot && fd >= 0);
+    if (fd >= 0)
+        CHECK(Fclose((short)fd) == 0);
     CHECK(count > 0 && Fclose(aliases[--count]) == 0);
     byte = 0;
-    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS) == 1 && byte == 'E');
-    CHECK(Fclose(received) == 0);
+    CHECK(Frecvmsg(pair[1], &msg, MINT_MSG_RIGHTS | MSG_DONTWAIT) == 1 && byte == 'E');
+    CHECK(received[0] >= 0 && received[1] > received[0]);
+    CHECK(Fclose(received[0]) == 0 && Fclose(received[1]) == 0);
     while (count)
         CHECK(Fclose(aliases[--count]) == 0);
+    free(aliases);
 
-    msg.msg_accrights = &sent;
+    msg.msg_accrights = sent;
     CHECK(Fsendmsg(pair[0], &msg, MINT_MSG_RIGHTS) == 1);
     {
         struct msghdr no_control = {0};
 
         no_control.msg_iov = &vec;
         no_control.msg_iovlen = 1;
-        CHECK(recvmsg(pair[1], &no_control, 0) == 1 && no_control.msg_flags == MSG_CTRUNC);
+        CHECK(recvmsg(pair[1], &no_control, MSG_DONTWAIT) == 1 && no_control.msg_flags == MSG_CTRUNC);
     }
     CHECK(Fsendmsg(pair[0], &msg, MINT_MSG_RIGHTS) == 1);
     CHECK(Fclose(file) == 0 && Fclose(pair[1]) == 0 && Fclose(pair[0]) == 0);
@@ -309,7 +328,7 @@ void local_sockets_run(void)
     stream();
     packets();
     pathname();
-    rights_failures();
+    publication_failures();
 #ifdef TEST_WITH_FORK
     blocking_connect(0);
     blocking_connect(1);

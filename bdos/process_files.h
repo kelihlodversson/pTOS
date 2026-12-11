@@ -6,6 +6,7 @@
 struct kproc;
 LONG xfs_fork_directory(const FS_HANDLE *, struct kproc *, FS_FILE_REFERENCE *);
 typedef struct kproc_file_snapshot KPROC_FILE_SNAPSHOT;
+struct process_file_page;
 typedef struct {
     UQUAD generation, incarnation;
     WORD handle;
@@ -18,7 +19,10 @@ typedef struct {
     ULONG operations;
     BOOL retiring, exhausted, search_busy;
     SBYTE *standard; /* this KPROC's own UFT mirror, cleared at retirement */
-    PROCESS_FILE_BINDING binding[NUMHANDLES];
+    PROCESS_FILE_BINDING standard_binding[NUMSTD];
+    struct process_file_page **pages;
+    ULONG page_count, page_capacity;
+    PROCESS_FD first_free;
 } PROCESS_FILES;
 /* Operation-owned exact binding; never a new descriptor or a raw close right.
  * No descriptor mutation admission is held during backend work. */
@@ -26,7 +30,7 @@ typedef struct {
     PROCESS_FILES *table;
     struct kproc *owner; /* retained across filesystem callbacks */
     UQUAD empty_generation;
-    WORD descriptor;
+    PROCESS_FD descriptor;
     FS_FILE_REFERENCE reference;
     BOOL active;
 } PROCESS_FILE_CLOSE;
@@ -52,36 +56,41 @@ BOOL process_files_init(PROCESS_FILES *,struct kproc *,SBYTE *standard);
 PROCESS_FILES *kproc_files(PD *pd);
 PROCESS_FILES *kproc_ref_files(struct kproc *owner);
 BOOL process_files_managed(PD *pd);
+/* Borrow the next occupied binding until the next table mutation. */
+PROCESS_FD process_files_next(const PROCESS_FILES *, PROCESS_FD previous,
+                              const PROCESS_FILE_BINDING **);
+BOOL process_files_binding_matches(const PROCESS_FILES *, PROCESS_FD, UQUAD generation);
 LONG process_files_change_admission(PD *pd);
-LONG process_files_resolve(PD *,WORD descriptor,WORD *backend,UQUAD *incarnation);
+LONG process_files_resolve(PD *,PROCESS_FD descriptor,WORD *backend,UQUAD *incarnation);
 #if CONF_WITH_FPOLL_TIME64
-UQUAD process_files_binding_generation(PD *, WORD descriptor);
+UQUAD process_files_binding_generation(PD *, PROCESS_FD descriptor);
 /* Kernel-owned aliases can be retired after an admitted snapshot is done. */
-void process_files_close_exact(PD *, WORD descriptor, UQUAD generation);
+void process_files_close_exact(PD *, PROCESS_FD descriptor, UQUAD generation);
 /* Capture the exact binding under a live PROCESS file operation. */
-LONG process_files_poll_pin(const PROCESS_FILES *, WORD descriptor, UQUAD expected,
+LONG process_files_poll_pin(const PROCESS_FILES *, PROCESS_FD descriptor, UQUAD expected,
                             FS_FILE_REFERENCE *, WORD *bios, UQUAD *generation);
 #endif
 LONG process_files_open_bios(PD *, WORD bios, LONG max_fd);
 LONG process_files_open_begin(PD *,WORD backend,LONG max_fd);
-LONG process_files_open_end(PD *,WORD descriptor,WORD backend,UBYTE fd_flags);
+LONG process_files_open_end(PD *,PROCESS_FD descriptor,WORD backend,UBYTE fd_flags);
 #if CONF_WITH_FPIPE
 struct kproc_user_copy;
 /* Both new backends belong to the caller until the resident copy succeeds. */
-LONG process_files_open_pair(PD *,const WORD backend[2],struct kproc_user_copy *,UBYTE);
+LONG process_files_open_pair(PD *, const WORD backend[2], struct kproc_user_copy *,
+                            UBYTE, PROCESS_FD max_fd, BOOL wide);
 LONG process_files_receive(PD *, FS_FILE_REFERENCE *, unsigned,
                            struct kproc_user_copy *, UBYTE);
 #endif
-LONG process_files_bind_bios(PD *,WORD descriptor,WORD bios);
-LONG process_files_force_bios(PD *,WORD descriptor,WORD bios);
-LONG process_files_duplicate(PD *source,WORD descriptor,PD *target,WORD destination);
-LONG process_files_close_begin(PD *,WORD descriptor,PROCESS_FILE_CLOSE *);
+LONG process_files_bind_bios(PD *,PROCESS_FD descriptor,WORD bios);
+LONG process_files_force_bios(PD *,PROCESS_FD descriptor,WORD bios);
+LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target, PROCESS_FD destination, PROCESS_FD max_fd);
+LONG process_files_close_begin(PD *,PROCESS_FD descriptor,PROCESS_FILE_CLOSE *);
 LONG process_files_close_end(PROCESS_FILE_CLOSE *,FS_CLOSE_REPORT *);
-LONG process_files_close(PD *,WORD descriptor,BOOL dispose,FS_CLOSE_REPORT *);
+LONG process_files_close(PD *,PROCESS_FD descriptor,BOOL dispose,FS_CLOSE_REPORT *);
 void process_files_invalidate(PROCESS_FILES *,WORD backend,UQUAD incarnation);
 void process_files_retire(PROCESS_FILES *);
 void process_files_retire_image(PD *);
-LONG process_files_fdflags(PD *, WORD descriptor, BOOL set, UQUAD flags);
+LONG process_files_fdflags(PD *, PROCESS_FD descriptor, BOOL set, UQUAD flags);
 void kproc_files_shutdown(void);
 LONG kproc_files_test_count(UWORD field);
 LONG process_files_inherit(PD *target,PD *source,UWORD policy);

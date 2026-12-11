@@ -120,7 +120,7 @@ long xcreat(char *name, UBYTE attr)
  */
 long xopen(char *name, WORD mod)
 {
-    return xopen_bounded(name, mod, INT32_MAX);
+    return xopen_bounded(name, mod, INT16_MAX);
 }
 
 long xopen_bounded(const char *name, WORD mod, LONG max_fd)
@@ -239,14 +239,14 @@ long opnfil(FCB *f, DND *dn, int mod)
     h = i + NUMSTD;
 #if CONF_WITH_PROCESS_FILES
     if (process_files_managed(run)) {
-        LONG descriptor=process_files_open_begin(run,(WORD)h,INT32_MAX);
+        LONG descriptor=process_files_open_begin(run,(WORD)h,INT16_MAX);
         if (descriptor<0) {
             FS_CLOSE_REPORT report;
             fs_close_bounded((WORD)h,TRUE,&report);
             return descriptor;
         }
         sft[i].f_ofd = makopn(f,dn,mod,shared);
-        if (process_files_open_end(run,(WORD)descriptor,(WORD)h,FALSE)!=E_OK)
+        if (process_files_open_end(run,descriptor,(WORD)h,FALSE)!=E_OK)
             panic("descriptor open publication revoked");
         return descriptor;
     }
