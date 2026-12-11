@@ -166,9 +166,9 @@ AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global)
     return &aes_app_context(global)->classic_trees;
 }
 
-BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCOPE *scope)
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, WORD x, WORD y, AES_WINDOW_SCOPE *scope)
 {
-    (void)global; (void)clip; (void)scope;
+    (void)global; (void)clip; (void)x; (void)y; (void)scope;
     return FALSE;
 }
 

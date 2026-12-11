@@ -775,7 +775,7 @@ bool classic_object_call(const ClassicTree &view, uint16_t opcode, const int16_t
     }
 
     const GRECT clip{input[2], input[3], input[4], input[5]};
-    output[0] = aes_change_classic(operand.tree, &clip, input[6], view.address, index, global);
+    output[0] = aes_change_classic(operand.tree, &clip, &clip, input[6], view.address, index, global);
     return !output[0] || operand.publish(view, index, source.state.value());
 }
 

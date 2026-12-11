@@ -10,7 +10,6 @@
 #include "../../aes/gemobjop.h"
 #include "render_context.h"
 #include "classic_painter.h"
-#include "rectfunc.h"
 
 
 BOOL aes_form_grab(FORM_CONTEXT *aes_form_context)
@@ -78,15 +77,12 @@ void aes_form_change(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, 
     top = c->full_screen ? 0 : c->metrics.hbox;
 #if !defined(__m68k__)
     if (c->classic_tree) {
-        GRECT screen = {0,top,c->metrics.width,c->metrics.height-top}, clip;
-        if (!aes_form_bounds(tree,object,&clip)) {
-            c->ok = FALSE;
-            return;
-        }
-        /* Select the backing store using the object's coordinates and
-         * original tree. Each repaint releases the display before waiting. */
-        if (!rc_intersect(&screen,&clip)) clip.g_w = clip.g_h = 0;
-        c->ok = aes_change_classic(tree,&clip,state,c->classic_tree,c->classic_object,c->global) != 0;
+        const GRECT screen = {0,top,c->metrics.width,c->metrics.height-top};
+        GRECT origin = {0};
+        ob_offset(tree,object,&origin.g_x,&origin.g_y);
+        /* Select the backing store at the object, while leaving its border
+         * and state decorations free to paint across the normal clip. */
+        c->ok = aes_change_classic(tree,&screen,&origin,state,c->classic_tree,c->classic_object,c->global) != 0;
         return;
     }
 #endif

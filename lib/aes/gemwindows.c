@@ -307,7 +307,7 @@ static void select_message_redraw(const struct gem_window *window, const CUIS_RE
 }
 
 #if !defined(__m68k__)
-BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCOPE *scope)
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, WORD x, WORD y, AES_WINDOW_SCOPE *scope)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     LONG session = aes_application_session(global), token;
@@ -318,20 +318,20 @@ BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCO
 
     if (session < 0 || app->windows.redraw_scopes ||
         acquire_update(app,session,TRUE) != E_OK) return FALSE;
-    /* A clip that starts at a single work origin identifies its backing
+    /* A point at a single work origin identifies its backing
      * even if another window owned by the application covers that point. */
     for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
         candidate = app->windows.entries+i;
         if (!candidate->id || !candidate->open || !candidate->backing.surface ||
             !window_work(candidate,&work,global) ||
-            work.g_x != clip->g_x || work.g_y != clip->g_y) continue;
+            work.g_x != x || work.g_y != y) continue;
         if (window) {
             window = NULL;
             break;
         }
         window = candidate;
     }
-    if (!window) window = lookup(mt_wind_find(clip->g_x,clip->g_y,global),global);
+    if (!window) window = lookup(mt_wind_find(x,y,global),global);
     damage = (CUIS_RECT){clip->g_x,clip->g_y,clip->g_w,clip->g_h};
     if (!window || !window->open || !window->backing.surface ||
         !window_work(window,&work,global) || !clip_to_work(&damage,&work,&visible))

@@ -1652,7 +1652,10 @@ static int classic_message_redraw_checks(void)
 
     window_at_result = other;
     CHECK(wind_get(id,WF_WORKXYWH,&work.g_x,&work.g_y,&work.g_w,&work.g_h));
-    CHECK(aes_classic_draw_begin(&aes_global,&work,&scope) && redraw_surface != other_surface);
+    const GRECT screen = {0,0,640,400};
+    CHECK(aes_classic_draw_begin(&aes_global,&screen,work.g_x,work.g_y,&scope) &&
+          redraw_surface != other_surface && redraw_clip[0] == work.g_x && redraw_clip[1] == work.g_y &&
+          redraw_clip[2] == work.g_x+work.g_w-1 && redraw_clip[3] == work.g_y+work.g_h-1);
     CHECK(mt_wind_draw_end(&scope,&aes_global) && !display_nesting);
     window_at_result = previous_at;
 

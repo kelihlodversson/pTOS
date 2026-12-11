@@ -562,17 +562,17 @@ done:
     return success ? 1 : 0;
 }
 static VDI_SURFACE *classic_draw_target(AESGLOBAL *global, const GRECT *clip,
-                                        uint32_t tree, WORD start, AES_WINDOW_SCOPE *scope)
+                                        const GRECT *origin, uint32_t tree, WORD start, AES_WINDOW_SCOPE *scope)
 {
     VDI_SURFACE *desktop = NULL;
 #if !defined(__m68k__)
     if (tree && aes_application_session(global) >= 0 &&
         !aes_app_context(global)->windows.redraw_scopes && clip->g_w > 0 && clip->g_h > 0) {
         desktop = aes_desktop_classic_target(global,tree,start);
-        if (!desktop) (void)aes_classic_draw_begin(global,clip,scope);
+        if (!desktop) (void)aes_classic_draw_begin(global,clip,origin->g_x,origin->g_y,scope);
     }
 #else
-    (void)global; (void)clip; (void)tree; (void)start; (void)scope;
+    (void)global; (void)clip; (void)origin; (void)tree; (void)start; (void)scope;
 #endif
     return desktop;
 }
@@ -582,7 +582,7 @@ WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, uint32_t tree, WOR
                         aes_classic_paint paint, void *argument)
 {
     AES_WINDOW_SCOPE scope = {0};
-    VDI_SURFACE *desktop = classic_draw_target(global,clip,tree,start,&scope);
+    VDI_SURFACE *desktop = classic_draw_target(global,clip,clip,tree,start,&scope);
     WORD result;
     result = render(NULL,0,0,clip->g_x,clip->g_y,clip->g_w,clip->g_h,global,
                     FALSE,0,0,NULL,0,paint,argument,desktop);
@@ -690,7 +690,7 @@ BOOL aes_overlay_close(AESGLOBAL *global, AES_OVERLAY *overlay)
     return cuis_call6(CUIS_WINDOW_DESTROY,overlay->window,0,0,0,0,0) == E_OK;
 }
 
-static WORD change_object(OBJECT *tree, WORD object, const GRECT *clip, WORD state, WORD redraw,
+static WORD change_object(OBJECT *tree, WORD object, const GRECT *clip, const GRECT *origin, WORD state, WORD redraw,
                           uint32_t classic_tree, WORD classic_object, AESGLOBAL *global)
 {
     UWORD old;
@@ -701,7 +701,7 @@ static WORD change_object(OBJECT *tree, WORD object, const GRECT *clip, WORD sta
     old = tree[object].ob_state;
     if (old == (UWORD)state) return 1;
     if (!redraw || (tree[object].ob_flags & HIDETREE)) { tree[object].ob_state = state; return 1; }
-    target = classic_draw_target(global,clip,classic_tree,classic_object,&scope);
+    target = classic_draw_target(global,clip,origin,classic_tree,classic_object,&scope);
     result = render(tree,object,0,clip->g_x,clip->g_y,clip->g_w,clip->g_h,
                     global,TRUE,(UWORD)state,0,NULL,0,NULL,NULL,target);
     if (scope.token && !mt_wind_draw_end(&scope,global)) result = 0;
@@ -714,14 +714,14 @@ WORD mt_objc_change(OBJECT *tree, WORD object, WORD reserved, WORD x, WORD y, WO
 {
     const GRECT clip = {x,y,w,h};
     (void)reserved;
-    return change_object(tree,object,&clip,state,redraw,0,0,global);
+    return change_object(tree,object,&clip,&clip,state,redraw,0,0,global);
 }
 
 #if !defined(__m68k__)
-WORD aes_change_classic(OBJECT *operand, const GRECT *clip, WORD state,
+WORD aes_change_classic(OBJECT *operand, const GRECT *clip, const GRECT *origin, WORD state,
                         uint32_t tree, WORD start, AESGLOBAL *global)
 {
-    return change_object(operand,1,clip,state,TRUE,tree,start,global);
+    return change_object(operand,1,clip,origin,state,TRUE,tree,start,global);
 }
 #endif
 
@@ -768,7 +768,7 @@ static WORD edit_object(OBJECT *tree, WORD object, WORD key, WORD *index, WORD k
     if (classic_tree) {
         GRECT bounds;
         if (!aes_form_bounds(tree,object,&bounds)) return 0;
-        target = classic_draw_target(global,&bounds,classic_tree,classic_object,&scope);
+        target = classic_draw_target(global,&bounds,&bounds,classic_tree,classic_object,&scope);
     }
     result = render(tree,object,0,0,0,32767,32767,global,FALSE,0,key,&staged,kind,NULL,NULL,target);
     if (scope.token && !mt_wind_draw_end(&scope,global)) result = 0;

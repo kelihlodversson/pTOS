@@ -18,7 +18,7 @@ typedef struct {
     BOOL interrupted;
 } AES_CLASSIC_TREES;
 AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global);
-BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCOPE *scope);
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, WORD x, WORD y, AES_WINDOW_SCOPE *scope);
 void aes_classic_trees_reset(AESGLOBAL *global);
 BOOL aes_classic_menu_registered(AESGLOBAL *global);
 typedef BOOL (*aes_classic_menu_change)(void *context, const GRECT *clip);
@@ -54,7 +54,7 @@ WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, uint32_t tree, WOR
                         aes_classic_paint paint, void *argument);
 WORD aes_edit_classic(OBJECT *operand, WORD key, WORD *cursor, WORD kind,
                       uint32_t tree, WORD start, AESGLOBAL *global);
-WORD aes_change_classic(OBJECT *operand, const GRECT *clip, WORD state,
+WORD aes_change_classic(OBJECT *operand, const GRECT *clip, const GRECT *origin, WORD state,
                         uint32_t tree, WORD start, AESGLOBAL *global);
 BOOL aes_classic_paint_object(struct painter *painter, OBJECT *object, LONG x, LONG y);
 void *aes_render_alloc(struct painter *painter, LONG bytes);
