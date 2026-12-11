@@ -189,9 +189,22 @@ int16_t mt_evnt_prepare_68k(AESGLOBAL *global)
     return registered(global) && aes_end_legacy_redraw(global);
 }
 
-int32_t mt_appl_wait_fd_68k(AESGLOBAL *global)
+int32_t mt_appl_private_fd_68k(AESGLOBAL *global, int32_t after)
 {
-    return registered(global) ? aes_app_context(global)->wait_fd : EIHNDL;
+    AES_APP_CONTEXT *app;
+    int32_t next = EIHNDL, fd;
+    unsigned int i;
+    if (!registered(global)) return EIHNDL;
+    app = aes_app_context(global);
+    if (app->wait_fd >= 0 && app->wait_fd > after) next = app->wait_fd;
+    fd = app->desktop.paint_fd;
+    if (fd > 0 && fd > after && (next < 0 || fd < next)) next = fd;
+    for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
+        const struct window_backing *backing = &app->windows.entries[i].backing;
+        fd = backing->fd;
+        if (backing->surface && fd > after && (next < 0 || fd < next)) next = fd;
+    }
+    return next;
 }
 #endif
 

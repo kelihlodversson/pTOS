@@ -101,9 +101,11 @@ static LONG paint_desktop_surface(OBJECT *tree, WORD root, AESGLOBAL *global)
 
     result = aes_vdi_surface_create(full.g_w,full.g_h,CDIS_XRGB8888_LE,&fd,&target);
     if (result != E_OK) return result;
+    retained->paint_fd = fd;
     result = paint_desktop_tree(tree,root,&full,global,target) ?
         cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,fd,0,0,CUIS_SURFACE_DRAWN,0) : EACCDN;
     aes_vdi_surface_close(fd);
+    retained->paint_fd = 0;
     if (result != E_OK) {
         aes_vdi_surface_unmap(target);
         return result;

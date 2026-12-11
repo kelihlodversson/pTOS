@@ -15,7 +15,8 @@ extern "C" {
 /* The emulator owns a zero-initialized, native AESGLOBAL for each guest
  * image. Only the public scalar fields are copied into classic AESGLOBAL. */
 int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch);
-int32_t mt_appl_wait_fd_68k(AESGLOBAL *host_global);
+/* Return the next private descriptor above the cursor, or a negative error. */
+int32_t mt_appl_private_fd_68k(AESGLOBAL *host_global, int32_t after);
 int16_t mt_evnt_prepare_68k(AESGLOBAL *host_global);
 
 /* Validate a readable guest span and return its identity-mapped address.

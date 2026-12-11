@@ -57,7 +57,7 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `mt_menu_item_68k` | available | Updates classic menu text, checkmarks, disabled state and title selection on ARM and x32. | `tests/cuis/menu_items.c`
 `mt_menu_popup_68k` | partial | Runs a classic popup on ARM and x32 and returns the original guest object indices. Covers standalone popup tracking without scrolling or nested submenus. | `tests/cuis/popup_track.c`, `tests/cuis/popup_menu.c`
 `mt_evnt_prepare_68k` | available | Ends a classic client's pending redraw scope before entering a native event wait on ARM and x32. | `tests/cdis/aes_redraw.c`, `tests/cuis/gem_events.c`
-`mt_appl_wait_fd_68k` | available | Identifies the native AES wait descriptor so the host can keep it private from classic file operations on ARM and x32. | `tests/cuis/application.c`
+`mt_appl_private_fd_68k` | available | Enumerates the native AES wait and backing-store descriptors so the host can keep them private from classic file operations on ARM and x32. | `tests/cuis/application.c`
 `objc_edit` | available | Standard text/template/validation editing and caret control. | `tests/cuis/gem_forms.c`
 `objc_sysvar` | partial | Native MultiTOS 3D colour/offset selectors; extended selectors are rejected. | `tests/cuis/three_d.c`
 `form_do`, `form_button`, `form_keybd`, `form_dial`, `form_alert`, `form_error`, `form_center`, `form_center_grect` | available | Classic modal forms, radio/exit/watch semantics, native alerts, exact screen restoration and centering; no windowed-form extensions. | `tests/cuis/gem_forms.c`, `tests/cuis/gem_buttons.c`

@@ -1553,6 +1553,10 @@ static int display_api_checks(void)
     other = wind_create(0, 0, 0, 100, 100);
     CHECK(id > 0 && other > 0 && display_nesting == 2);
     CHECK(wind_open(id, 0, 0, 20, 20) == 1 && wind_open(other, 0, 0, 20, 20) == 1);
+    {
+        int32_t fd = mt_appl_private_fd_68k(&aes_global,-1);
+        CHECK(fd >= 0 && mt_appl_private_fd_68k(&aes_global,fd) > fd);
+    }
     CHECK(display_nesting == 2 && wind_update(END_UPDATE) == 1 && display_nesting == 1);
     region_values[0][0] = 0; region_values[0][1] = 0; region_values[0][2] = 1; region_values[0][3] = 20;
     region_values[1][0] = 0; region_values[1][1] = 0; region_values[1][2] = 10; region_values[1][3] = 10;
@@ -2031,7 +2035,7 @@ int main(void)
     CHECK(mt_appl_init(&other) == 7 && other.ap_id == 7 && gl_apid == 7);
     CHECK(aes_global.ap_private == 0x12345678L && other.ap_private == 0x76543210L);
     CHECK(appl_init() == 7 && closes == 0); /* Repeated registration is idempotent. */
-    CHECK(mt_appl_wait_fd_68k(&aes_global) == MODEL_WAIT_FD);
+    CHECK(mt_appl_private_fd_68k(&aes_global,-1) == MODEL_WAIT_FD);
     window_at_result = 0;
     CHECK(wind_find(-32768,32767) == 0 && window_at_calls == 1);
     CHECK(window_at_x == (UQUAD)(QUAD)-32768 && window_at_y == 32767);

@@ -404,6 +404,8 @@ static WORD menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global, WORD entries_co
     if (ticket <= 0) goto rollback_width;
     staged = TRUE;
     if (cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_MENU_BAR,fd,0,0,0,0) != E_OK) goto rollback_width;
+    aes_vdi_surface_close(fd);
+    fd = -1;
     *retained = next; retained->busy = TRUE;
     ok = paint(global);
     if (ok) {
