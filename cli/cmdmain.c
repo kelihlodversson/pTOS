@@ -256,7 +256,7 @@ LONG rc;
 PRIVATE void close_redir(void)
 {
     if (redir_handle >= 0)
-        Fclose((WORD)redir_handle);
+        Fclose(redir_handle);
 
     redir_name[0] = '\0';
     redir_handle = -1L;

@@ -137,7 +137,7 @@ LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL pollin
         /* Preflight the caller's full buffer before applying close policy.
          * A close awaiting display ownership leaves the exact head queued. */
         request.flags = CUIS_STREAM_SNAPSHOT;
-        result = (LONG)aes_gemdos_call(0x104,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
+        result = (LONG)aes_gemdos_call(GEMDOS_FCNTL32,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
         if (result != 16) return result;
         memcpy(message,buffer,sizeof(message));
         if (message[0] == AC_CLOSE && request_message(state,&head) && state->reset_token != (LONG)head.batch) {
@@ -155,7 +155,7 @@ LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL pollin
         request.expected_head = head.head;
         request.flags = 0;
     }
-    result = (LONG)aes_gemdos_call(0x104,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
+    result = (LONG)aes_gemdos_call(GEMDOS_FCNTL32,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
     if (result <= 0) return result;
     if (reset) state->stale_window_bytes = head.queued;
     obsolete = state->stale_window_bytes != 0;

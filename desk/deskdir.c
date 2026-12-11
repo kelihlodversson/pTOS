@@ -380,7 +380,8 @@ static WORD output_fname(char *psrc_file, char *pdst_file)
 static WORD d_dofcopy(char *psrc_file, char *pdst_file, WORD time, WORD date, WORD attr)
 {
     BOOL diskfull = FALSE;
-    WORD srcfh, dstfh, rc;
+    WORD rc;
+    LONG srcfh, dstfh;
     LONG readlen, writelen, error;
 
     while(1)
@@ -398,7 +399,7 @@ static WORD d_dofcopy(char *psrc_file, char *pdst_file, WORD time, WORD date, WO
             return 0;
         }
     }
-    srcfh = (WORD)error;
+    srcfh = error;
 
     rc = output_fname(psrc_file, pdst_file);
     if (rc <= 0)        /* not allowed to copy file */
@@ -429,7 +430,7 @@ static WORD d_dofcopy(char *psrc_file, char *pdst_file, WORD time, WORD date, WO
             return 0;
         }
     }
-    dstfh = (WORD)error;
+    dstfh = error;
 
     /*
      * perform copy

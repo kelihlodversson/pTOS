@@ -675,7 +675,8 @@ PRIVATE LONG run_wrap(WORD argc,char **argv)
 PRIVATE LONG output_files(WORD argc,char **argv,WORD paging)
 {
 LONG bufsize, n, rc = 0L;
-WORD handle, i;
+LONG handle;
+WORD i;
 char name[MAXPATHLEN];
 char *iobuf, *p;
 
@@ -691,7 +692,7 @@ char *iobuf, *p;
             rc = Fopen(name,0);
             if (rc < 0L)
                 break;
-            handle = LOWORD(rc);
+            handle = rc;
             linecount = 0L;
             do {
                 n = rc = Fread(handle,bufsize,iobuf);
@@ -820,7 +821,8 @@ PRIVATE LONG copy_move(WORD argc,char **argv,WORD delete)
 {
 char inname[MAXPATHLEN], outname[MAXPATHLEN], fullname[MAXPATHLEN];
 char *inptr, *outptr;
-WORD in, out, output_is_dir = 0;
+LONG in, out;
+WORD output_is_dir = 0;
 char *iobuf;
 LONG bufsize, n, rc;
 
@@ -898,14 +900,14 @@ LONG bufsize, n, rc;
         rc = Fopen(inname,0);
         if (rc < 0L)
             break;
-        in = LOWORD(rc);
+        in = rc;
 
         rc = Fcreate(outname,0);
         if (rc < 0L) {
             Fclose(in);
             break;
         }
-        out = LOWORD(rc);
+        out = rc;
 
         do {
             /* allow user to interrupt during file copy/move */
@@ -1231,7 +1233,7 @@ PRIVATE void output(const char *s)
 {
     if (redir_handle < 0L)
         message(s);
-    else Fwrite((WORD)redir_handle,strlen(s),s);
+    else Fwrite(redir_handle,strlen(s),s);
 }
 
 /*
@@ -1287,7 +1289,7 @@ char c, cprev = 0, response;
         return len;
     }
 
-    rc = Fwrite((WORD)redir_handle,len,s);
+    rc = Fwrite(redir_handle,len,s);
     if (rc >= 0) {
         if (constat())
             if (user_break())

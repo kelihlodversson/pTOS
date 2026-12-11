@@ -34,7 +34,7 @@
 
 long kdos_fopen(long name, long mode)
 {
-    return DISK_CALL(xopen((char *)name, (WORD)mode));
+    return DISK_CALL(xopen_bounded((const char *)name, (WORD)mode, INT32_MAX));
 }
 
 /*
@@ -116,5 +116,7 @@ long kdos_fread(long h, long count, long buf)
 
 long kdos_fseek(long offset, long h, long mode)
 {
-    return DISK_CALL(xlseek(offset, (WORD)h, (WORD)mode));
+    if (h < INT32_MIN || h > INT32_MAX)
+        return EIHNDL;
+    return DISK_CALL(xlseek_fd((LONG)offset, (PROCESS_FD)h, (WORD)mode));
 }

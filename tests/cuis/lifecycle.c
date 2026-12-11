@@ -1,5 +1,6 @@
 /* Receiver policy and delivery ordering over an untrusted native request. */
 #include <stdio.h>
+#include "native_fd_abi.h"
 #include "gem.h"
 #include "gemerror.h"
 #include "lifecycle.h"
@@ -47,7 +48,7 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD fd, UQUAD arg, UQUAD command)
     LONG offset;
 
     (void)fd;
-    if (fn != 0x104 || command != CUIS_FD_STREAM) return (QUAD)EINVFN;
+    if (fn != GEMDOS_FCNTL32 || command != CUIS_FD_STREAM) return (QUAD)EINVFN;
     length = request->length;
     if (request->session != 43 || queued - consumed < length ||
         (request->expected_head && request->expected_head != consumed + 1)) return (QUAD)EAGAIN;

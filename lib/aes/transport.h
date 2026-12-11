@@ -1,6 +1,7 @@
 #ifndef LIBAES_TRANSPORT_H
 #define LIBAES_TRANSPORT_H
 #include "cuis.h"
+#include "native_fd_abi.h"
 LONG cuis_call(ULONG function, LONG handle);
 LONG cuis_call5(ULONG function, LONG a, LONG b, LONG c, LONG d, LONG e);
 LONG cuis_call6(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f);

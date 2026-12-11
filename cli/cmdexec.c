@@ -12,7 +12,7 @@
 #include "cmd.h"
 #include "string.h"
 
-static UWORD old_stdout;
+static LONG old_stdout;
 
 /*
  *  function prototypes

@@ -236,6 +236,17 @@ static void native_high_fds(void)
     ptest_assert_msg(count && aliases[count - 1] == (long)limit - 1, "could not fill the low fd range");
     ptest_assert_msg(Fpipe(legacy_pair) == -35L && legacy_pair[0] == -1 && legacy_pair[1] == -1,
                      "legacy pipe must fail without writing results when its fd range is full");
+    {
+        unsigned char record[PTOS_DENT_MAX];
+        long dir = trap_1_wlw(GEMDOS_FOPEN32, (long)"C:\\", FO_DIRECTORY);
+
+        ptest_assert_msg(dir >= (long)limit, "native directory open did not allocate a high descriptor");
+        if (dir >= 0) {
+            ptest_assert_msg(Dreadents(dir, record, sizeof(record), DENT_SINGLE) > 0,
+                             "Dreadents rejected a high directory descriptor at its original opcode");
+            trap_1_wl(GEMDOS_FCLOSE32, dir);
+        }
+    }
     fd = trap_1_wlw(GEMDOS_FOPEN32, (long)path, 0);
     ptest_assert_msg(fd >= (long)limit, "native open did not allocate a high file descriptor");
     if (fd >= 0)

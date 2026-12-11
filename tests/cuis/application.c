@@ -1,3 +1,4 @@
+#include "native_fd_abi.h"
 #include "../../lib/aes/window_settings.h"
 #include "runtime_files_fixture.h"
 #include "cuis_process_receipt.h"
@@ -127,12 +128,12 @@ static LONG colour_file_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
     LONG slot, runtime = runtime_file_call(fn,a,b,c);
     if (runtime != EINVFN) return runtime;
     if (fn == 0x154 && a == 11 && b == 0x446 && !c) return 2;
-    if (fn == 0x3c || fn == 0x3d || fn == 0x41) {
+    if (fn == GEMDOS_FCREATE32 || fn == GEMDOS_FOPEN32 || fn == 0x41) {
         const char *path;
         if (a < 0x10000) return EIMBA;
         path = (const char *)(uintptr_t)a;
         if (!__builtin_strcmp(path,"C:\\AESET.LCK")) {
-            if (fn != 0x3d || (b != 0x2080 + 0x20 && b != 0x2080 + 0x12 + 0x200)) return EINVFN;
+            if (fn != GEMDOS_FOPEN32 || (b != 0x2080 + 0x20 && b != 0x2080 + 0x12 + 0x200)) return EINVFN;
             if (colour_lock_open) return EACCDN;
             if (!colour_lock_exists && !(b & 0x200)) return EFILNF;
             if (!colour_lock_exists && colour_read_only) return EWRPRO;
@@ -142,32 +143,32 @@ static LONG colour_file_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
         if (!__builtin_strcmp(path,"C:\\AESET0.DAT")) slot = 0;
         else if (!__builtin_strcmp(path,"C:\\AESET1.DAT")) slot = 1;
         else return EINVFN;
-        if (fn == 0x3d) {
+        if (fn == GEMDOS_FOPEN32) {
             if (b) return EINVFN;
             return colour_file[slot].size ? COLOUR_SLOT_FD + slot : EFILNF;
         }
         if (!colour_lock_open || colour_read_only) return colour_read_only ? EWRPRO : EACCDN;
         colour_file[slot].size = 0;
-        return fn == 0x3c ? COLOUR_SLOT_FD + slot : E_OK;
+        return fn == GEMDOS_FCREATE32 ? COLOUR_SLOT_FD + slot : E_OK;
     }
-    if (fn == 0x104 && a == COLOUR_LOCK_FD && c == 1 && colour_lock_open)
+    if (fn == GEMDOS_FCNTL32 && a == COLOUR_LOCK_FD && c == 1 && colour_lock_open)
         return colour_classic_open ? 0 : 3;
-    if (fn == 0x103 && a == COLOUR_LOCK_FD && colour_lock_open) return colour_sync_error;
-    if (fn == 0x3e && a == COLOUR_LOCK_FD && colour_lock_open) {
+    if (fn == GEMDOS_FSYNC32 && a == COLOUR_LOCK_FD && colour_lock_open) return colour_sync_error;
+    if (fn == GEMDOS_FCLOSE32 && a == COLOUR_LOCK_FD && colour_lock_open) {
         colour_lock_open = FALSE;
         return E_OK;
     }
     if (a < COLOUR_SLOT_FD || a > COLOUR_SLOT_FD + 1) return EINVFN;
     slot = (LONG)a - COLOUR_SLOT_FD;
-    if (fn == 0x3e) return E_OK;
-    if (fn == 0x3f) {
+    if (fn == GEMDOS_FCLOSE32) return E_OK;
+    if (fn == GEMDOS_FREAD32) {
         LONG count = colour_file[slot].size;
         if (colour_read_error == slot) return EREADF;
         if ((UQUAD)count > b) count = (LONG)b;
         __builtin_memcpy((void *)(uintptr_t)c,colour_file[slot].data,count);
         return count;
     }
-    if (fn == 0x40 && colour_lock_open && b <= sizeof(colour_file[slot].data)) {
+    if (fn == GEMDOS_FWRITE32 && colour_lock_open && b <= sizeof(colour_file[slot].data)) {
         LONG count = (LONG)b - colour_short_write;
         __builtin_memcpy(colour_file[slot].data,(void *)(uintptr_t)c,count);
         colour_file[slot].size = count;
@@ -257,7 +258,7 @@ static LONG complete_poll(CUIS_POLL_RESULT *record)
 UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 {
     if (fn == GEMDOS_PINFO && a == PINFO_CURRENT_TID) return current_tid;
-    if (a == MODEL_WAIT_FD && fn == 0x104) {
+    if (a == MODEL_WAIT_FD && fn == GEMDOS_FCNTL32) {
         if (c == CUIS_FD_COMMIT) {
             const CUIS_POLL_COMMIT *commit = (const CUIS_POLL_COMMIT *)(uintptr_t)b;
             if (!pending_wait.generation || commit->generation != pending_wait.generation) {
@@ -329,7 +330,7 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
             return E_OK;
         }
     }
-    if (a == MODEL_WAIT_FD && fn == 0x3f && b == sizeof(CUIS_POLL_RESULT)) {
+    if (a == MODEL_WAIT_FD && fn == GEMDOS_FREAD32 && b == sizeof(CUIS_POLL_RESULT)) {
         if (reused_descriptor) { reused_reads++; return (QUAD)EACCDN; }
         return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)c);
     }

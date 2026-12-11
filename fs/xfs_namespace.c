@@ -2008,7 +2008,7 @@ LONG xfs_dreadents(PROCESS_FD fd, uintptr_t address, ULONG size, ULONG flags)
 }
 
 /* Boot and VDI consume one record in kernel memory before returning to a visitor. */
-LONG xfs_read_kernel_entry(WORD fd, WORD capacity, DIR_EMIT_ENTRY emit, void *data)
+LONG xfs_read_kernel_entry(PROCESS_FD fd, WORD capacity, DIR_EMIT_ENTRY emit, void *data)
 {
     LONG rc = read_directory(fd, data, PTOS_DENT_MAX,
                              DENT_SINGLE | DENT_STAT | DENT_NAME_LIMIT(capacity), emit, TRUE);

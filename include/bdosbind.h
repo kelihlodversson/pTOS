@@ -16,6 +16,7 @@
 #include "bdosdefs.h"
 #include "directory.h"
 #include "config.h"
+#include "native_fd_abi.h"
 
 #if CONF_WITH_KCALL && !defined(DESK_USERLAND) && (defined(__LP64__) || !defined(__x86_64__))   /* (not the x32 programs) */
 /*
@@ -219,6 +220,36 @@ extern long kdos_dfree(long buffer, long drive);
 #define Pexec(mode,name,cmdline,env) trap1_pexec(mode, name, cmdline, env)
 
 #endif /* __m68k__ */
+
+#if CONF_WITH_PROCESS_FILES
+#undef Fopen
+#undef Fcreate
+#undef Fclose
+#undef Fread
+#undef Fwrite
+#undef Fseek
+#undef Fdatime
+#undef Fsync
+#if CONF_WITH_NATIVE_ABI
+#define Fopen(name,mode) trap1(GEMDOS_FOPEN32, TRAP1_ARG(name), TRAP1_ARG(mode))
+#define Fcreate(name,attr) trap1(GEMDOS_FCREATE32, TRAP1_ARG(name), TRAP1_ARG(attr))
+#define Fclose(fd) trap1(GEMDOS_FCLOSE32, TRAP1_ARG(fd))
+#define Fread(fd,n,buf) trap1(GEMDOS_FREAD32, TRAP1_ARG(fd), TRAP1_ARG(n), TRAP1_ARG(buf))
+#define Fwrite(fd,n,buf) trap1(GEMDOS_FWRITE32, TRAP1_ARG(fd), TRAP1_ARG(n), TRAP1_ARG(buf))
+#define Fseek(off,fd,how) trap1(GEMDOS_FSEEK32, TRAP1_ARG(off), TRAP1_ARG(fd), TRAP1_ARG(how))
+#define Fdatime(buf,fd,flag) trap1(GEMDOS_FDATIME32, TRAP1_ARG(buf), TRAP1_ARG(fd), TRAP1_ARG(flag))
+#define Fsync(fd) trap1(GEMDOS_FSYNC32, TRAP1_ARG(fd))
+#else
+#define Fopen(name,mode) trap1_wlw(GEMDOS_FOPEN32, name, mode)
+#define Fcreate(name,attr) trap1_wlw(GEMDOS_FCREATE32, name, attr)
+#define Fclose(fd) trap1_wl(GEMDOS_FCLOSE32, fd)
+#define Fread(fd,n,buf) trap1_lll(GEMDOS_FREAD32, fd, n, (long)(buf))
+#define Fwrite(fd,n,buf) trap1_lll(GEMDOS_FWRITE32, fd, n, (long)(buf))
+#define Fseek(off,fd,how) trap1_llw(GEMDOS_FSEEK32, off, fd, how)
+#define Fdatime(buf,fd,flag) trap1_llw(GEMDOS_FDATIME32, (long)(buf), fd, flag)
+#define Fsync(fd) trap1_wl(GEMDOS_FSYNC32, fd)
+#endif
+#endif
 
 #endif  /* x86-64 kernel or trap */
 

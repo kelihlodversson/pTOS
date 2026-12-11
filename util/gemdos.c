@@ -70,7 +70,7 @@ WORD pgmld(WORD handle, char *pname, LONG **ldaddr)
 }
 #endif
 
-WORD dos_setdt(UWORD h, UWORD time, UWORD date)
+WORD dos_setdt(LONG h, UWORD time, UWORD date)
 {
     UWORD   buf[2];
 
@@ -162,13 +162,13 @@ WORD dos_shrink(void *maddr, LONG length)
  */
 LONG dos_load_file(char *filename, LONG count, char *buf)
 {
-    WORD    fh;
+    LONG    fh;
     LONG    ret;
 
     ret = dos_open(filename, 0);
     if (ret >= 0L)
     {
-        fh = (WORD)ret;
+        fh = ret;
         ret = dos_read(fh, count, buf);
         dos_close(fh);
     }
