@@ -5,3 +5,7 @@ source "Kconfig"
 
 config CONF_WITH_MULTITHREADING
     bool "Native scheduler in the hosted model"
+
+config CONF_WITH_EXEC_REPLACE
+    bool "Executable replacement in the hosted model"
+    depends on CONF_WITH_MULTITHREADING && CONF_WITH_ELF_LOADER

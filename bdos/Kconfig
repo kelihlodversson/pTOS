@@ -19,13 +19,11 @@ config CONF_WITH_IMAGE_POLICY_TEST
       clone lifetime diagnostics. This has no public executable ABI.
 
 config CONF_WITH_EXEC_REPLACE
-    bool "Pexec(200): replace the program in the same process"
-    depends on CONF_WITH_MULTITHREADING
-    depends on CONF_WITH_ELF_LOADER
-    default y
+    def_bool CONF_WITH_MULTITHREADING && CONF_WITH_ELF_LOADER
     help
-      Replace the calling program with a new executable while keeping its
-      PROCESS, PID, THREAD, files, current directories, parent and children.
+      Pexecve(200) replaces the calling program with a new executable while
+      keeping its PROCESS, PID, THREAD, files, current directories, parent
+      and children.
       The replacement's format determines its startup ABI. On classic m68k
       this supports PRG and ELF independently of the caller's format.
       Successful replacement frees the old image after a safe handoff.

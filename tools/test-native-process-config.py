@@ -56,14 +56,15 @@ for preset in presets:
     except AssertionError as error:
         raise AssertionError(preset.name, *error.args) from error
 
-# User settings cannot disable the MMU or its scheduler.
+# User settings cannot disable the MMU, native scheduler or exec replacement.
 for preset in presets:
     config = load(preset)
     for symbol in ('CONF_WITH_ARM_PMMU', 'CONF_REQUIRE_PMMU', 'CONF_ATARI_HIGHER_HALF',
                    'CONF_AMIGA_HIGHER_HALF', 'CONF_WITH_PROCESS_ASPACES',
-                   'CONF_WITH_MULTITHREADING'):
+                   'CONF_WITH_MULTITHREADING', 'CONF_WITH_EXEC_REPLACE'):
         config.syms[symbol].set_value(0)
     assert enabled(config, 'CONF_WITH_MULTITHREADING'), preset
+    assert enabled(config, 'CONF_WITH_EXEC_REPLACE'), preset
     assert not any(node.prompt for node in config.syms['CONF_WITH_MULTITHREADING'].nodes)
     if not enabled(config, 'ARCH_X86_64'):
         assert enabled(config, 'CONF_WITH_HIGHER_HALF'), preset
@@ -102,7 +103,7 @@ config = load('configs/virt-m68k-aspace_defconfig')
 assert not config.syms['CONF_WITH_ELF_LOADER'].nodes[0].prompt
 assert 'CONF_WITH_PRG_LOADER' not in config.syms
 expect(config, ELF_LOADER=True, CLI=True)
-config.syms['CONF_WITH_EXEC_REPLACE'].set_value(0)
+config.syms['CONF_WITH_FORK'].set_value(0)
 config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].set_value(2)
 expect(config, PRIVATE_CLONE=True, FORK=False, EXEC_REPLACEMENT_TEST=False)
 config.syms['CONF_WITH_PREEMPTION'].set_value(0)

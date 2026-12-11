@@ -177,9 +177,10 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     # hosted setjmp ABI so an injected disk longjmp also works under ASan.
     rollback = work / "deferred-rollback"
     rollback.mkdir()
-    native = kconfiglib.Kconfig(warn_to_stderr=False)
+    native = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     native.load_config("configs/pc-x86_64_defconfig")
     native.load_config("tools/hosted-legacy-profile.config", replace=False)
+    native.syms["CONF_WITH_MULTITHREADING"].set_value(2)
     native.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     native.syms["CONF_WITH_LIBAES"].set_value(2)
     assert native.syms["CONF_WITH_CUIS"].str_value == "y"
@@ -192,7 +193,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     # Like binfmt, Pexec(200) is outside this launcher-rollback fixture.
     native.syms["CONF_WITH_EXEC_REPLACE"].set_value(0)
     native.write_config(str(rollback / "config"))
-    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
+    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "tools/hosted-Kconfig",
                     "--config", str(rollback / "config"), "--header",
                     str(rollback / "autoconf.h"), "--makefile", str(rollback / "auto.conf")],
                    check=True)
