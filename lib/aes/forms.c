@@ -60,18 +60,27 @@ WORD aes_modal_button(MODAL_CONTEXT *aes_modal, OBJECT *tree, WORD object, WORD 
     if (!ok) aes_modal->ok = FALSE;
     return result;
 }
+BOOL aes_modal_prepare(MODAL_CONTEXT *context, AESGLOBAL *global)
+{
+    context->session = aes_application_session(global);
+    if (context->session < 0 || !aes_layout_metrics(&context->metrics,global)) return FALSE;
+    context->global = global;
+    context->ok = TRUE;
+    return aes_frames_suspend(global);
+}
+
+void aes_modal_complete(MODAL_CONTEXT *context)
+{
+    aes_frames_resume(context->global);
+}
+
 WORD mt_form_do(OBJECT *tree, WORD start, AESGLOBAL *global)
 {
     MODAL_CONTEXT c = { 0 };
-    MODAL_CONTEXT *aes_modal = &c;
     WORD result;
-    if (!tree || start < 0) return 0;
-    c.session = aes_application_session(global);
-    if (c.session < 0 || !aes_layout_metrics(&c.metrics,global)) return 0;
-    c.global = global; c.ok = TRUE;
-    if (!aes_frames_suspend(global)) return 0;
-    result = aes_form_do_core(aes_modal, tree,start);
-    aes_frames_resume(global);
+    if (!tree || start < 0 || !aes_modal_prepare(&c,global)) return 0;
+    result = aes_form_do_core(&c,tree,start);
+    aes_modal_complete(&c);
     return c.ok ? result : 0;
 }
 

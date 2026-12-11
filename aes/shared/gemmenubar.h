@@ -5,6 +5,11 @@
 #include "portab.h"
 #include "obdefs.h"
 typedef struct { WORD title, menu; } MENU_BAR_ENTRY;
+typedef BOOL (*MENU_BAR_READ)(void *context, WORD index, OBJECT *object);
+WORD mn_bar_index_from(MENU_BAR_READ read, void *context, WORD count,
+                       MENU_BAR_ENTRY *output, WORD capacity);
+WORD mn_bar_admit_from(MENU_BAR_READ read, void *context, WORD count,
+                       UBYTE *scratch, ULONG bytes);
 /* count bounds the caller-owned object array. A NULL output queries the
  * number of pairs. On invalid structure/insufficient capacity return zero
  * without modifying output. Output storage must not overlap the tree. */

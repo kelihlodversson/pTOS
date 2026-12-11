@@ -21,18 +21,33 @@ const OBJECT *aes_classic_retained_tree(AESGLOBAL *global, WORD opcode);
 BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCOPE *scope);
 void aes_classic_trees_reset(AESGLOBAL *global);
 BOOL aes_classic_menu_registered(AESGLOBAL *global);
-OBJECT *aes_classic_menu_begin(AESGLOBAL *global);
-void aes_classic_menu_end(AESGLOBAL *global);
+typedef BOOL (*aes_classic_menu_change)(void *context, const GRECT *clip);
+BOOL aes_classic_menu_repaint(AESGLOBAL *global, WORD item, aes_classic_menu_change change, void *context);
+typedef BOOL (*aes_menu_source)(void *context, WORD index, OBJECT *object);
+WORD aes_menu_bar_from(WORD count, AESGLOBAL *global, aes_menu_source read,
+                       void *context, BOOL *installed);
+void *aes_classic_desk_item(AESGLOBAL *global, WORD index, OBJECT *object);
+void aes_classic_desk_release(void *item);
+BOOL aes_classic_menu_read(AESGLOBAL *global, WORD index, OBJECT *object);
+WORD aes_classic_menu_index(AESGLOBAL *global, void *entries, WORD capacity);
+WORD aes_classic_menu_admit(AESGLOBAL *global, UBYTE *scratch, ULONG bytes);
+BOOL aes_classic_menu_offset(AESGLOBAL *global, WORD index, WORD *x, WORD *y);
+WORD aes_classic_menu_find(AESGLOBAL *global, WORD root, WORD depth, WORD x, WORD y);
+BOOL aes_classic_menu_state(AESGLOBAL *global, WORD index, UWORD state, const GRECT *clip);
+WORD aes_classic_menu_draw(AESGLOBAL *global, WORD start, WORD depth, const GRECT *clip);
+BOOL aes_classic_menu_width(AESGLOBAL *global, WORD width);
 uint32_t aes_classic_menu_address(AESGLOBAL *global);
 uint32_t aes_classic_desktop_address(AESGLOBAL *global);
 WORD aes_classic_desktop_draw(AESGLOBAL *global, struct vdi_surface *target,
                               WORD root, const GRECT *clip);
-void aes_classic_bind_menu(AESGLOBAL *global, OBJECT *tree);
 void aes_classic_unbind_tree(AESGLOBAL *global, WORD opcode);
 void *aes_temporary_alloc(LONG bytes, AESGLOBAL *global);
 WORD aes_resource_discard(void *memory);
 BOOL aes_validate_classic_tree(const OBJECT *tree, WORD opcode, const WORD *input, AESGLOBAL *global);
 #endif
+typedef BOOL (*aes_popup_source)(void *context, WORD index, OBJECT *object);
+WORD aes_menu_popup_from(MENU *menu, WORD x, WORD y, MENU *result, AESGLOBAL *global,
+                         aes_popup_source load, void *context);
 typedef void (*aes_classic_paint)(struct painter *painter, void *argument);
 LONG aes_paint_begin(AESGLOBAL *global, struct vdi_surface *surface, WORD x, WORD y);
 BOOL aes_paint_end(AESGLOBAL *global, LONG token);

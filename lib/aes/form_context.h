@@ -10,6 +10,9 @@ typedef struct aes_form_call {
     LAYOUT_METRICS metrics;
     GRECT screen;
 } FORM_CONTEXT;
+BOOL aes_form_grab(FORM_CONTEXT *context);
+BOOL aes_form_prepare(FORM_CONTEXT *context, AESGLOBAL *global);
+BOOL aes_form_finish(FORM_CONTEXT *context);
 BOOL aes_form_bounds(OBJECT *tree, WORD object, GRECT *rect);
 WORD aes_form_button_core(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, WORD clicks, WORD *next);
 WORD aes_form_watch_core(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, WORD in_state, WORD out_state);
