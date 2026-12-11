@@ -7,7 +7,7 @@
 #include "cuis_poll.h"
 LONG aes_poll_clock(LONG fd);
 LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record);
-LONG aes_session_open(const CUIS_ENDPOINT_METADATA *metadata);
+LONG aes_session_open(const CUIS_ENDPOINT_METADATA *metadata, ULONG mode);
 LONG aes_session_query(LONG handle);
 LONG aes_session_close(LONG handle);
 LONG aes_window_create(LONG x, LONG y, LONG width, LONG height);

@@ -51,7 +51,7 @@ static void application_label(const char *name, char label[8])
         label[i] = name[i] >= 'a' && name[i] <= 'z' ? name[i] - ('a' - 'A') : name[i];
 }
 
-static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg)
+static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg, ULONG mode)
 {
     CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL | CUIS_META_TAG, .label_length = 8 };
     char name[33];
@@ -70,7 +70,7 @@ static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg)
     }
     metadata.tag = *accessory ? APP_ACCESSORY : APP_APPLICATION;
     application_label(label,metadata.label);
-    return aes_session_open(&metadata);
+    return aes_session_open(&metadata,mode);
 }
 
 /* AES IDs route to client endpoints; PROCESS lookup is used only by the
@@ -118,7 +118,7 @@ static short client_from_pid(LONG session, short pid)
     }
 }
 
-short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
+static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classic_stream_be)
 {
     AES_APP_CONTEXT *context;
     CUIS_PEER_STATE identity;
@@ -138,9 +138,11 @@ short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
         memset(context,0,sizeof(*context));
         context->search_after = -1;
         context->prg_message_redraw = prg != NULL;
+        context->classic_stream_be = classic_stream_be;
         if (prg) aes_shell_init_prg(context,prg);
         else aes_shell_init(context);
-        handle = open_application(&context->lifecycle.accessory,prg);
+        handle = open_application(&context->lifecycle.accessory,prg,
+                                  classic_stream_be ? CUIS_SESSION_BE_WORDS : 0);
         context->wait_fd = handle < 0 ? handle : cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
         if (context->wait_fd < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
             identity.process_low != process.number_low || identity.process_high != process.number_high) {
@@ -162,6 +164,11 @@ short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
     return global->ap_id;
 }
 
+short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
+{
+    return appl_init(global,prg,FALSE);
+}
+
 short mt_appl_init(AESGLOBAL *global)
 {
     return aes_appl_init(global,NULL);
@@ -172,7 +179,7 @@ int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
 {
     if (!launch || !launch->command || !launch->tail || !launch->environment)
         return -1;
-    const int16_t result = aes_appl_init(host_global, launch);
+    const int16_t result = appl_init(host_global,launch,TRUE);
     if (result > 0) host_global->ap_4resv = CLASSIC_CONTEXT_TAG;
     return result;
 }
@@ -390,6 +397,7 @@ LONG aes_read_event_message(WORD message[8], AESGLOBAL *global, BOOL polling)
     }
     result = aes_lifecycle_read(packet,sizeof(packet),global,polling,FALSE);
     if (result == sizeof(packet)) {
+        aes_message_copy(packet,packet,app->classic_stream_be);
         app->redraw_payload_native = -1;
         if (!aes_begin_message_redraw(packet,global)) return 0;
         memcpy(message,packet,sizeof(packet));
@@ -443,7 +451,7 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
 #if CONF_WITH_AES_OPAQUE_MOVES
             if (!event && !payload && length == 16) {
                 WORD message[8];
-                memcpy(message,buffer,sizeof(message));
+                aes_message_copy(message,buffer,app->classic_stream_be);
                 aes_note_window_redraw(message,global);
             }
 #endif
@@ -455,8 +463,10 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
         }
         if (!result) continue;
         if (result == EAGAIN && !event && !payload && length == 16 &&
-            !aes_lifecycle_wait_display(global) && aes_retry_message_redraw(buffer,global,FALSE))
+            !aes_lifecycle_wait_display(global) && aes_retry_message_redraw(buffer,global,FALSE)) {
+            aes_message_copy(buffer,buffer,app->classic_stream_be);
             return 1;
+        }
         if (result != EAGAIN || id == APR_NOWAIT) return 0;
         {
             ULONG mask = (aes_lifecycle_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_STREAM | CUIS_READY_CHILD) |

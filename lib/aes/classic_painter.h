@@ -37,6 +37,7 @@ WORD aes_classic_menu_draw(AESGLOBAL *global, WORD start, WORD depth, const GREC
 BOOL aes_classic_menu_width(AESGLOBAL *global, WORD width);
 uint32_t aes_classic_menu_address(AESGLOBAL *global);
 uint32_t aes_classic_desktop_address(AESGLOBAL *global);
+BOOL aes_classic_desktop_contains(AESGLOBAL *global, uint32_t tree, WORD object, WORD root);
 WORD aes_classic_desktop_draw(AESGLOBAL *global, struct vdi_surface *target,
                               WORD root, const GRECT *clip);
 void *aes_temporary_alloc(LONG bytes, AESGLOBAL *global);
@@ -48,7 +49,8 @@ WORD aes_menu_popup_from(MENU *menu, WORD x, WORD y, MENU *result, AESGLOBAL *gl
 typedef void (*aes_classic_paint)(struct painter *painter, void *argument);
 LONG aes_paint_begin(AESGLOBAL *global, struct vdi_surface *surface, WORD x, WORD y);
 BOOL aes_paint_end(AESGLOBAL *global, LONG token);
-WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, aes_classic_paint paint, void *argument);
+WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, uint32_t tree, WORD start,
+                        aes_classic_paint paint, void *argument);
 BOOL aes_classic_paint_object(struct painter *painter, OBJECT *object, LONG x, LONG y);
 void *aes_render_alloc(struct painter *painter, LONG bytes);
 WORD aes_render_free(void *memory);

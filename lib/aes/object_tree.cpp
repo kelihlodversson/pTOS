@@ -383,6 +383,7 @@ bool object_move(const Tree &tree, int16_t index, bool remove, int16_t position)
     owner = entry;
     unsigned remaining = max_objects;
     if (!next_parent(tree, parent, owner, remaining)) return false;
+    remaining = max_objects;
 
     int16_t previous = NIL, remove_previous = NIL, displaced_previous = NIL;
     bool found = false;
@@ -438,11 +439,28 @@ struct ClassicUserDraw {
     void *context;
     uint32_t code, tree, parameter;
     uint16_t index;
+    const ClassicTree *state_view{};
+    bool state_published{}, state_failed{};
 };
+
+bool publish_classic_state(const ClassicTree &view, int16_t index, uint16_t previous, uint16_t state)
+{
+    const uint16_t changed = state ^ previous;
+    ClassicObject current;
+    return !changed || (view.load(index, current) &&
+        view.write_state(index, (uint16_t(current.state.value()) & ~changed) | (state & changed)));
+}
 
 extern "C" WORD paint_userdef(PARMBLK *native)
 {
-    const auto &user = *reinterpret_cast<const ClassicUserDraw *>(uintptr_t(native->pb_parm));
+    auto &user = *reinterpret_cast<ClassicUserDraw *>(uintptr_t(native->pb_parm));
+    if (user.state_view && native->pb_prevstate != native->pb_currstate) {
+        if (!publish_classic_state(*user.state_view, user.index, native->pb_prevstate, native->pb_currstate)) {
+            user.state_failed = true;
+            return native->pb_currstate;
+        }
+        user.state_published = true;
+    }
     ClassicParmblk guest;
     guest.tree.encoded.store(user.tree);
     guest.object.store(user.index);
@@ -685,6 +703,7 @@ struct ClassicOperand {
         payload.index = index;
         OBJECT &object = tree[1];
         if (!decode_paint_object(view, source, object, payload)) return false;
+        if ((object.ob_type & 0xff) == G_USERDEF) payload.user_call.state_view = &view;
         object.ob_next = ROOT;
         object.ob_flags |= LASTOB;
         object.ob_x = x;
@@ -694,11 +713,9 @@ struct ClassicOperand {
 
     bool publish(const ClassicTree &view, int16_t index, uint16_t previous) const
     {
-        const uint16_t changed = tree[1].ob_state ^ previous;
-        ClassicObject current;
-        return !changed || (view.load(index, current) &&
-            view.write_state(index, (uint16_t(current.state.value()) & ~changed) |
-                                    (tree[1].ob_state & changed)));
+        return !payload.user_call.state_failed &&
+               (payload.user_call.state_published ||
+                publish_classic_state(view, index, previous, tree[1].ob_state));
     }
 };
 
@@ -835,6 +852,7 @@ bool classic_form_button(const ClassicTree &view, int16_t index, int16_t clicks,
             unsigned remaining = view.count;
             form.ok = index != ROOT && next_parent(view, parent_index, parent, remaining) &&
                       aes_form_grab(&form);
+            remaining = view.count;
             Node sibling;
             for (int16_t child = parent.head; form.ok && child != parent_index; child = sibling.next) {
                 if (!remaining-- || child <= ROOT || !view.read(child, sibling)) {
@@ -1310,7 +1328,7 @@ extern "C" int16_t mt_objc_draw_68k(uint32_t tree, int16_t start, int16_t depth,
     ClassicDraw draw{view, start, depth > MAX_DEPTH ? int16_t(MAX_DEPTH) : depth, 0, 0, global};
     if (!view.find_end() || !object_offset(view, start, &draw.x, &draw.y) ||
         !paint_tree(draw, nullptr)) return 0;
-    return aes_render_classic(global, clip, paint_classic, &draw);
+    return aes_render_classic(global, clip, tree, start, paint_classic, &draw);
 }
 extern "C" int16_t mt_objc_form_68k(uint32_t tree, uint16_t opcode,
                                      const int16_t *input, int16_t *output,
@@ -1462,6 +1480,20 @@ extern "C" uint32_t aes_classic_desktop_address(AESGLOBAL *global)
 {
     const auto *desktop = static_cast<const ClassicTree *>(aes_classic_trees(global)->desktop);
     return desktop ? desktop->address : 0;
+}
+
+extern "C" BOOL aes_classic_desktop_contains(AESGLOBAL *global, uint32_t tree, WORD object, WORD root)
+{
+    const auto *retained = static_cast<const ClassicTree *>(aes_classic_trees(global)->desktop);
+    if (!retained || retained->address != tree) return false;
+    ClassicTree view = *retained;
+    Node node;
+    if (!view.find_end() || !view.read(object, node)) return false;
+    unsigned budget = view.count;
+    while (object != root) {
+        if (object == ROOT || !next_parent(view, object, node, budget)) return false;
+    }
+    return true;
 }
 
 extern "C" WORD aes_classic_desktop_draw(AESGLOBAL *global, struct vdi_surface *target,

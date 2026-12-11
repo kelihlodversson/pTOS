@@ -40,6 +40,15 @@ VDI_SURFACE *aes_desktop_target(AESGLOBAL *global, OBJECT *tree, WORD object)
     return NULL;
 }
 
+#if !defined(__m68k__)
+VDI_SURFACE *aes_desktop_classic_target(AESGLOBAL *global, uint32_t tree, WORD start)
+{
+    AES_DESKTOP_STATE *retained = desktop_state(global);
+    return retained->surface && !aes_frames_suspended(global) &&
+           aes_classic_desktop_contains(global,tree,start,retained->root) ? retained->surface : NULL;
+}
+#endif
+
 BOOL aes_desktop_detach_surface(AESGLOBAL *global)
 {
     AES_DESKTOP_STATE *retained = desktop_state(global);

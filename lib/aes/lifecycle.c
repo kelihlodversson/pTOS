@@ -116,6 +116,28 @@ static BOOL request_message(const AES_LIFECYCLE_STATE *state, const CUIS_STREAM_
         !(head->flags & CUIS_STREAM_BATCH_RESULT);
 }
 
+/* Translate a complete AES header at the point where native code interprets
+ * it. Byte-stream reads retain the byte order chosen by the destination. */
+void aes_message_copy(void *destination, const void *source, BOOL classic_stream_be)
+{
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (classic_stream_be) {
+        UBYTE *out = destination;
+        const UBYTE *in = source;
+        unsigned int i;
+        for (i = 0; i < 16; i += 2) {
+            UBYTE high = in[i];
+            out[i] = in[i+1];
+            out[i+1] = high;
+        }
+        return;
+    }
+#else
+    (void)classic_stream_be;
+#endif
+    if (destination != source) memcpy(destination,source,16);
+}
+
 /* Standard GEM messages use the origin of the successful dequeue. Arbitrary
  * byte transfers keep the appl_read stream contract. */
 LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL polling, BOOL payload)
@@ -139,7 +161,7 @@ LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL pollin
         request.flags = CUIS_STREAM_SNAPSHOT;
         result = (LONG)aes_gemdos_call(GEMDOS_FCNTL32,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
         if (result != 16) return result;
-        memcpy(message,buffer,sizeof(message));
+        aes_message_copy(message,buffer,context->classic_stream_be);
         if (message[0] == AC_CLOSE && request_message(state,&head) && state->reset_token != (LONG)head.batch) {
             result = aes_windows_reset_policy(global,polling,head.batch,head.head);
             if (result == EAGAIN) { state->reset_wait_display = TRUE; return EAGAIN; }
@@ -161,8 +183,8 @@ LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL pollin
     obsolete = state->stale_window_bytes != 0;
     state->stale_window_bytes = (ULONG)result >= state->stale_window_bytes ?
         0 : state->stale_window_bytes - (ULONG)result;
-    if (bytes == 16 && !payload) {
-        memcpy(message,buffer,sizeof(message));
+    if (result == 16 && bytes == 16 && !payload) {
+        aes_message_copy(message,buffer,context->classic_stream_be);
         if (message[0] == CH_EXIT)
             return (head.flags & CUIS_STREAM_OWN_RECEIPT) ? result : 0;
         if (obsolete && message[0] >= WM_REDRAW && message[0] <= WM_MOVED && message[3] > 0) return 0;
@@ -177,7 +199,7 @@ LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL pollin
                 message[0] = AP_TFAIL; message[1] = 1;
             }
             if (message[0] == AP_TFAIL) { state->coordinator = FALSE; state->owner_token = 0; }
-            memcpy(buffer,message,sizeof(message));
+            aes_message_copy(buffer,message,context->classic_stream_be);
         }
     }
     return result;

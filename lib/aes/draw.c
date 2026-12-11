@@ -562,17 +562,19 @@ done:
     return success ? 1 : 0;
 }
 #if !defined(__m68k__)
-WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, aes_classic_paint paint, void *argument)
+WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, uint32_t tree, WORD start,
+                        aes_classic_paint paint, void *argument)
 {
     WORD result;
     AES_WINDOW_SCOPE scope = {0};
-    AES_APP_CONTEXT *app;
+    VDI_SURFACE *desktop = NULL;
     if (aes_application_session(global) < 0) return 0;
-    app = aes_app_context(global);
-    if (!app->windows.redraw_scopes && clip->g_w > 0 && clip->g_h > 0)
-        (void)aes_classic_draw_begin(global,clip,&scope);
+    if (!aes_app_context(global)->windows.redraw_scopes && clip->g_w > 0 && clip->g_h > 0) {
+        desktop = aes_desktop_classic_target(global,tree,start);
+        if (!desktop) (void)aes_classic_draw_begin(global,clip,&scope);
+    }
     result = render(NULL,0,0,clip->g_x,clip->g_y,clip->g_w,clip->g_h,global,
-                    FALSE,0,0,NULL,0,paint,argument,NULL);
+                    FALSE,0,0,NULL,0,paint,argument,desktop);
     if (scope.token && !mt_wind_draw_end(&scope,global)) return 0;
     return result;
 }

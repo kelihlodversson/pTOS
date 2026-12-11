@@ -59,7 +59,8 @@ extern "C" WORD aes_resource_discard(void *memory)
     return 0;
 }
 
-extern "C" WORD aes_render_classic(AESGLOBAL *, const GRECT *, aes_classic_paint paint, void *argument)
+extern "C" WORD aes_render_classic(AESGLOBAL *, const GRECT *, uint32_t, WORD,
+                                    aes_classic_paint paint, void *argument)
 {
     painter p{};
     paint(&p, argument);

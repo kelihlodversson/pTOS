@@ -5,9 +5,9 @@
 #include "transport.h"
 #include "cuis_wait.h"
 
-LONG aes_session_open(const CUIS_ENDPOINT_METADATA *metadata)
+LONG aes_session_open(const CUIS_ENDPOINT_METADATA *metadata, ULONG mode)
 {
-    return cuis_call6(CUIS_SESSION_START,0,(uintptr_t)metadata,0,0,0,0);
+    return cuis_call6(CUIS_SESSION_START,mode,(uintptr_t)metadata,0,0,0,0);
 }
 LONG aes_session_query(LONG handle)
 {
