@@ -230,11 +230,11 @@ int16_t mt_appl_abandon_68k(AESGLOBAL *global)
     unsigned int i;
     if (!global || global->ap_id <= 0 || global->ap_4resv != CLASSIC_CONTEXT_TAG) return 0;
     app = aes_app_context(global);
+    app->resources.close_pending = FALSE;
     if (app->session >= 0) {
         /* These descriptors belonged to the departed PROCESS. The same
          * numbers can now refer to open files in the caller's table. */
         app->session = app->wait_fd = -1;
-        app->resources.close_pending = FALSE;
         for (i = 0; i < GEM_WINDOW_LIMIT; i++)
             app->windows.entries[i].backing.fd = -1;
         reset_adapters(global);
