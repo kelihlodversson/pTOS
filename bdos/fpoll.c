@@ -412,7 +412,8 @@ LONG xfselect_legacy(UWORD timeout, UQUAD read, UQUAD write, UQUAD except)
             result = EIMBA;
     }
 done:
-    for (i = 0; i < ARRAY_SIZE(masks); i++)
-        kproc_user_copy_end(&masks[i]);
+    /* Each prepared mask opens a nested cleanup scope. */
+    for (i = ARRAY_SIZE(masks); i > 0; i--)
+        kproc_user_copy_end(&masks[i - 1]);
     return result;
 }
