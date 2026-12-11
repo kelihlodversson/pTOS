@@ -15,6 +15,9 @@ extern "C" {
 /* The emulator owns a zero-initialized, native AESGLOBAL for each guest
  * image. Only the public scalar fields are copied into classic AESGLOBAL. */
 int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch);
+/* Release shared userspace state after the owning native PROCESS has exited.
+ * The kernel has already released its endpoint and descriptors. */
+int16_t mt_appl_abandon_68k(AESGLOBAL *host_global);
 /* Return the next private descriptor above the cursor, or a negative error. */
 int32_t mt_appl_private_fd_68k(AESGLOBAL *host_global, int32_t after);
 int16_t mt_evnt_prepare_68k(AESGLOBAL *host_global);
@@ -25,9 +28,11 @@ int16_t mt_evnt_prepare_68k(AESGLOBAL *host_global);
 typedef const void *(*libaes_classic_read)(void *context, uint32_t address,
                                           uint32_t length);
 
-/* Invoke the emulated routine with an encoded 30-byte classic PARMBLK. */
+/* Invoke the emulated routine with an encoded 30-byte classic PARMBLK.
+ * Set interrupted when the guest has exited or faulted during the callback. */
 typedef int16_t (*libaes_classic_userdef)(void *context, uint32_t routine,
-                                          const void *parmblock, int16_t state);
+                                          const void *parmblock, int16_t state,
+                                          int16_t *interrupted);
 void mt_userdef_68k(libaes_classic_userdef routine, void *context, AESGLOBAL *global);
 
 /* Coordinates are host-endian. Failure leaves both outputs untouched. */

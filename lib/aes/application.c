@@ -186,7 +186,7 @@ int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
 
 int16_t mt_evnt_prepare_68k(AESGLOBAL *global)
 {
-    return registered(global) && aes_end_legacy_redraw(global);
+    return registered(global) && !aes_event_interrupted(global) && aes_end_legacy_redraw(global);
 }
 
 int32_t mt_appl_private_fd_68k(AESGLOBAL *global, int32_t after)
@@ -215,6 +215,34 @@ AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global)
 }
 #endif
 
+static void reset_adapters(AESGLOBAL *global)
+{
+    aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
+#if !defined(__m68k__)
+    aes_classic_trees_reset(global);
+#endif
+}
+
+#if !defined(__m68k__)
+int16_t mt_appl_abandon_68k(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app;
+    unsigned int i;
+    if (!global || global->ap_id <= 0 || global->ap_4resv != CLASSIC_CONTEXT_TAG) return 0;
+    app = aes_app_context(global);
+    if (app->session >= 0) {
+        /* These descriptors belonged to the departed PROCESS. The same
+         * numbers can now refer to open files in the caller's table. */
+        app->session = app->wait_fd = -1;
+        app->resources.close_pending = FALSE;
+        for (i = 0; i < GEM_WINDOW_LIMIT; i++)
+            app->windows.entries[i].backing.fd = -1;
+        reset_adapters(global);
+    }
+    return mt_appl_exit(global);
+}
+#endif
+
 short mt_appl_exit(AESGLOBAL *global)
 {
     AES_APP_CONTEXT *context;
@@ -226,10 +254,7 @@ short mt_appl_exit(AESGLOBAL *global)
         context->wait_fd = -1;
         if (aes_session_close(context->session) != E_OK) return 0;
         context->session = -1;
-        aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
-#if !defined(__m68k__)
-        aes_classic_trees_reset(global);
-#endif
+        reset_adapters(global);
     }
     /* Deferred resource cleanup also keeps the context alive for retry. */
     if (!aes_resources_reset(global)) return 0;
@@ -251,7 +276,7 @@ short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
 {
     LONG session = aes_application_session(global);
 
-    if (session < 0 || interval > 0xffffffffUL) return 0;
+    if (session < 0 || interval > 0xffffffffUL || aes_event_interrupted(global)) return 0;
     if (!aes_menu_registered(global) && !aes_frames_registered(global) &&
         !aes_controls_listening(global) && !aes_frames_wait_display(global) && !aes_lifecycle_listening(global)) {
         CUIS_POLL_REQUEST request = {0};
@@ -440,7 +465,7 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
     BOOL payload, restore_redraw = FALSE;
     LONG result;
 
-    if (!registered(global) || (id != APR_NOWAIT && id != global->ap_id) ||
+    if (!registered(global) || aes_event_interrupted(global) || (id != APR_NOWAIT && id != global->ap_id) ||
         length < 0 || (length && !buffer)) return 0;
     if (!length) return 1;
     app = aes_app_context(global);
@@ -464,6 +489,7 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
         if ((id == APR_NOWAIT ? aes_menu_flush(global) : aes_menu_dispatch(global)) < 0) return 0;
         if (!aes_lifecycle_wait_display(global) && (id == APR_NOWAIT ? aes_window_messages_poll(aes_app_context(global)->session,global) :
              aes_window_messages(aes_app_context(global)->session,global)) < 0) return 0;
+        if (aes_event_interrupted(global)) return 0;
         result = event ? aes_read_event_message(buffer,global,FALSE) :
                          aes_lifecycle_read(buffer,length,global,id == APR_NOWAIT,payload);
         if (result == length) {
@@ -487,6 +513,7 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
             return 1;
         }
         if (result != EAGAIN || id == APR_NOWAIT) return 0;
+        if (aes_event_interrupted(global)) return 0;
         {
             ULONG mask = (aes_lifecycle_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_STREAM | CUIS_READY_CHILD) |
                 (aes_frames_suspended(global) ? 0 : aes_frames_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_NOTICE) |

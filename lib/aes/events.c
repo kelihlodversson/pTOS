@@ -73,6 +73,7 @@ static short event_once(short events, short clicks, short button_mask, short but
         mask |= CUIS_READY_RECT2;
     }
     if (!aes_lifecycle_wait_display(global) && ((events & MU_MESAG) || frame_work) && messages(session, global) < 0) return 0;
+    if (aes_event_interrupted(global)) return 0;
     if (events & MU_MESAG) {
         child_failed = aes_child_messages(session) < 0;
         mask |= CUIS_READY_STREAM | CUIS_READY_NOTICE | CUIS_READY_CHILD;
@@ -170,7 +171,7 @@ short mt_evnt_multi(short events, short clicks, short button_mask, short button_
     LONG start = 0;
     short result;
     BOOL clocked;
-    if (aes_application_session(global) < 0) return 0;
+    if (aes_application_session(global) < 0 || aes_event_interrupted(global)) return 0;
     clocked = (events & MU_TIMER) &&
         ((events & MU_MESAG) || aes_menu_registered(global) || aes_frames_registered(global) ||
          aes_controls_listening(global) || aes_frames_wait_display(global) || aes_lifecycle_listening(global));

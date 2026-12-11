@@ -15,6 +15,7 @@ typedef struct {
     void *menu, *desktop;
     libaes_classic_userdef userdef;
     void *userdef_context;
+    BOOL interrupted;
 } AES_CLASSIC_TREES;
 AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global);
 BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCOPE *scope);

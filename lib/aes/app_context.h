@@ -49,6 +49,17 @@ static __inline__ AES_APP_CONTEXT *aes_app_context(AESGLOBAL *global)
     return (AES_APP_CONTEXT *)global->ap_3resv;
 }
 
+static __inline__ BOOL aes_event_interrupted(AESGLOBAL *global)
+{
+#if !defined(__m68k__)
+    return global && global->ap_4resv == CLASSIC_CONTEXT_TAG && aes_app_context(global) &&
+           aes_app_context(global)->classic_trees.interrupted;
+#else
+    (void)global;
+    return FALSE;
+#endif
+}
+
 static __inline__ ULONG aes_redraw_tid(void)
 {
     LONG tid = aes_gemdos_call(GEMDOS_PINFO,PINFO_CURRENT_TID,0,0);

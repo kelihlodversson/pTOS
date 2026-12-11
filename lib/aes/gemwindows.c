@@ -40,7 +40,7 @@ static void discard_backing(struct window_backing *backing)
 {
     if (!backing->surface) return;
     aes_vdi_surface_unmap(backing->surface);
-    aes_vdi_surface_close(backing->fd);
+    if (backing->fd >= 0) aes_vdi_surface_close(backing->fd);
     backing->surface = NULL;
 }
 

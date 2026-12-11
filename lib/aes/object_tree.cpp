@@ -436,8 +436,7 @@ bool object_move(const Tree &tree, int16_t index, bool remove, int16_t position)
 /* The native painter consumes one decoded object at a time. Tree links and
  * the underlying application-owned bytes stay in their classic layout. */
 struct ClassicUserDraw {
-    libaes_classic_userdef call;
-    void *context;
+    AES_CLASSIC_TREES *trees;
     uint32_t code, tree, parameter;
     uint16_t index;
     const ClassicTree *state_view{};
@@ -455,6 +454,7 @@ bool publish_classic_state(const ClassicTree &view, int16_t index, uint16_t prev
 extern "C" WORD paint_userdef(PARMBLK *native)
 {
     auto &user = *reinterpret_cast<ClassicUserDraw *>(uintptr_t(native->pb_parm));
+    if (user.trees->interrupted) return native->pb_currstate;
     if (user.state_view && native->pb_prevstate != native->pb_currstate) {
         if (!publish_classic_state(*user.state_view, user.index, native->pb_prevstate, native->pb_currstate)) {
             user.state_failed = true;
@@ -476,7 +476,11 @@ extern "C" WORD paint_userdef(PARMBLK *native)
     guest.clip_width.store(native->pb_wc);
     guest.clip_height.store(native->pb_hc);
     guest.parameter.store(user.parameter);
-    return user.call(user.context, user.code, &guest, native->pb_currstate);
+    int16_t interrupted = 0;
+    const WORD state = user.trees->userdef(user.trees->userdef_context, user.code, &guest,
+                                            native->pb_currstate, &interrupted);
+    if (interrupted) user.trees->interrupted = TRUE;
+    return state;
 }
 
 struct PaintPayload {
@@ -623,11 +627,11 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
     case G_USERDEF: {
         ClassicUserblk source;
         if (!payload.user_global || !view.load_at(value, source)) return false;
-        const auto *trees = aes_classic_trees(payload.user_global);
+        auto *trees = aes_classic_trees(payload.user_global);
         const uint32_t code = source.code.encoded.value();
-        if (!trees->userdef || !code || (code & 1) || !view.read_span(view.context, code, 2))
+        if (trees->interrupted || !trees->userdef || !code || (code & 1) || !view.read_span(view.context, code, 2))
             return false;
-        payload.user_call = {trees->userdef, trees->userdef_context, code, view.address,
+        payload.user_call = {trees, code, view.address,
                              source.parameter.value(), payload.index};
         payload.user.ub_code = paint_userdef;
         payload.user.ub_parm = reinterpret_cast<intptr_t>(&payload.user_call);
@@ -728,6 +732,7 @@ struct ClassicOperand {
     bool publish(const ClassicTree &view, int16_t index, uint16_t previous) const
     {
         return !payload.user_call.state_failed &&
+               (!payload.user_call.trees || !payload.user_call.trees->interrupted) &&
                (payload.user_call.state_published ||
                 publish_classic_state(view, index, previous, tree[1].ob_state));
     }
@@ -1158,6 +1163,7 @@ bool walk_paint(const ClassicTree &view, ClassicObject &source, int16_t index, i
         if (!decode_paint_object(view, source, object, payload) ||
             !aes_classic_paint_object(painter, &object, x, y))
             return false;
+        if (payload.user_call.trees && payload.user_call.trees->interrupted) return false;
         if (painter && (object.ob_type & 0xff) == G_USERDEF && !view.load(index, source))
             return false;
     }

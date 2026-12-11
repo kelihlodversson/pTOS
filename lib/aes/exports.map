@@ -8,6 +8,7 @@
         mt_appl_getinfo;
         mt_appl_init;
         mt_appl_init_68k;
+        mt_appl_abandon_68k;
         mt_appl_private_fd_68k;
         mt_appl_read;
         mt_appl_search;

@@ -2128,6 +2128,14 @@ int main(void)
         short type = -7, found = -7;
         CHECK(appl_search(APP_FIRST,name,&type,&found) == 0 && type == -7 && found == -7);
         label_result = 0; pid = 7; client_id = 7;
+        const AES_PRG_LAUNCH classic = {"GemTest.Prg", "", "", 1, FALSE};
+        CHECK(mt_appl_init_68k(&other,&classic) == 7);
+        aes_app_context(&other)->classic_trees.interrupted = TRUE;
+        CHECK(!mt_evnt_prepare_68k(&other) && !mt_evnt_mesag(result,&other) && !mt_evnt_timer(10,&other));
+        live = FALSE; /* The worker's kernel endpoint is already retired. */
+        close_result = EACCDN;
+        CHECK(mt_appl_abandon_68k(&other) == 1 && other.ap_id == -1 && closes == 3);
+        close_result = E_OK;
         CHECK(appl_init() == 7);
         CHECK(appl_control(7,APC_INFO,&type) == 1 && type == 0);
         CHECK(appl_control(7,APC_TOP,NULL) == 1);
