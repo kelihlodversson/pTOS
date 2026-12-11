@@ -18,7 +18,9 @@
 static UQUAD last_incarnation;
 #if CONF_WITH_X86_64_MEMTEST
 static WORD test_exhaust_handle=-1;
+static const FTAB *test_exhaust_owner;
 void fs_close_test_exhaust(WORD handle) { test_exhaust_handle=handle; }
+void fs_close_test_exhaust_owner(const FTAB *owner) { test_exhaust_owner=owner; }
 #endif
 static BOOL valid_slot(int n) { return n>=0 && n<OPNFILES; }
 
@@ -208,7 +210,7 @@ static LONG close_once(FTAB *f, BOOL cleanup, BOOL staged, FS_CLOSE_REPORT *out)
         out->rw = out->first_rw = rwerr;
     } else {
 #if CONF_WITH_X86_64_MEMTEST
-        if (out->token.handle == test_exhaust_handle) {
+        if (f == test_exhaust_owner || out->token.handle == test_exhaust_handle) {
             errcode = EWRITF;
             errdrv = 0;
             rwerr = EWRITF;

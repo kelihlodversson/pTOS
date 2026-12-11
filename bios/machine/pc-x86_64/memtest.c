@@ -59,6 +59,9 @@
 #include "../../../bdos/proc_clone.h"
 #include "../../../bdos/process_observer.h"
 #include "../../../bdos/process_exec_internal.h"
+#if CONF_WITH_PROCESS_FILES
+#include "../../../bdos/process_files.h"
+#endif
 #if CONF_WITH_CUIS_OBSERVER_TEST
 #include "cuis_poll.h"
 #include "fpoll_kernel.h"
@@ -1571,6 +1574,81 @@ void x86_64_memtest_disposal_committed(PD *pd)
  * the last non-runnable association is detached. */
 /* Native kernel execution with a real FAT handle and real PROCESS teardown.
  * Only the repeated I/O error is injected; recovery uses the actual backend. */
+#if CONF_WITH_PROCESS_FILES
+static void test_checked_file_references(void)
+{
+    SNAP before;
+    PD *saved=run,*pd;
+    KPROC *identity;
+    FS_HANDLE file;
+    FS_FILE_REFERENCE first=FS_FILE_REFERENCE_INIT,second=FS_FILE_REFERENCE_INIT,empty=FS_FILE_REFERENCE_INIT;
+    FS_CLOSE_REPORT report;
+    FS_CLEANUP_TOKEN recovery={0}, staged={0};
+    LONG handle;
+    UQUAD incarnation;
+    int initial_failures=failures;
+
+    snap(&before);
+    pd=new_basepage();
+    if (!pd) return;
+    set_owner(pd,pd); set_owner(USERPTR_TO_PTR(pd->p_env),pd);
+    identity=kproc_retain(pd);
+    run=pd;
+    handle=DISK_CALL(xopen("C:\\X32HELLO.TOS",0));
+    if (handle>=NUMSTD && fs_handle_lookup(handle,&file)==E_OK && file.slot) {
+        incarnation=file.incarnation;
+        CHECK(!fs_owner_legacy_handle(file.slot),"real FAT file has a native file owner");
+        CHECK(fs_reference_acquire(identity,handle,incarnation+1,&first)==EIHNDL && !first.owned,
+              "stale incarnation cannot acquire current owner");
+        CHECK(fs_reference_acquire(identity,handle,incarnation,&first)==E_OK && first.owned,
+              "authenticate explicit source reference");
+        CHECK(ixforce(0,handle,pd)==E_OK && fs_reference_acquire(identity,0,incarnation,&second)==E_OK,
+              "retain an exact owner reference through each descriptor");
+        fs_close_test_exhaust_owner(file.slot);
+        CHECK(process_files_close(pd,handle,TRUE,&report)==EWRITF && report.disposition==FS_CLOSE_TRANSFERRED,
+              "transfer a failed close from the explicit descriptor");
+        if (report.disposition==FS_CLOSE_TRANSFERRED) recovery=report.token;
+        fs_close_test_exhaust_owner(NULL);
+        CHECK(fs_reference_acquire(identity,handle,incarnation,&empty)==EIHNDL && !empty.owned,
+              "closed descriptor cannot acquire a transferred right");
+        CHECK(process_files_close(pd,0,FALSE,&report)==E_OK &&
+              fs_reference_acquire(identity,0,incarnation,&empty)==EIHNDL && !empty.owned,
+              "close the independent standard alias and restore the BIOS binding");
+    } else {
+        CHECK(FALSE,"open and resolve a real FAT file for the managed PROCESS");
+    }
+    run=saved;
+    proc_dispose_process(identity);
+    CHECK(!kproc_ref_has_basepage(identity),"staged and residual rights do not retain the source PD");
+    if (first.owned && second.owned) {
+        CHECK(first.owner==second.owner && first.owner->f_use==3 && first.owner->f_staged_refs==2 &&
+              first.owner->f_cleanup_refs==1,"teardown leaves exactly two staged rights and one residual right");
+    }
+    if (first.owned)
+        CHECK(fs_reference_close(&first,FALSE,&report)==E_OK && !first.owned,"close the first staged right");
+    if (second.owned) {
+        fs_close_test_exhaust_owner(second.owner);
+        CHECK(fs_reference_close(&second,TRUE,&report)==EWRITF && report.disposition==FS_CLOSE_TRANSFERRED,
+              "bounded failure transfers the last staged right");
+        if (report.disposition==FS_CLOSE_TRANSFERRED) staged=report.token;
+        fs_close_test_exhaust_owner(NULL);
+        if (second.owned) fs_reference_close(&second,TRUE,&report);
+    }
+    if (recovery.incarnation && staged.incarnation)
+        CHECK(fs_cleanup_retry(&staged,&report)==EAGAIN,"a later ticket cannot consume the first residual right");
+    if (recovery.incarnation) {
+        CHECK(fs_cleanup_retry(&recovery,&report)==E_OK && fs_cleanup_retry(&recovery,&report)==EIHNDL,
+              "recover the original residual right exactly once");
+    }
+    if (staged.incarnation) {
+        CHECK(fs_cleanup_retry(&staged,&report)==E_OK && fs_cleanup_retry(&staged,&report)==EIHNDL,
+              "recover the staged right exactly once");
+    }
+    kproc_release(identity);
+    same(&before,"checked native file reference retirement restores baseline");
+    if (failures==initial_failures) kprintf("native checked file owners across PROCESS retirement: PASS\r\n");
+}
+#else
 static void test_checked_file_references(void)
 {
     int initial_failures=failures;
@@ -1669,9 +1747,6 @@ static void test_residual_alias_retirement(void)
     if (failures==initial_failures) kprintf("native exhausted ordinary aliases with retained SFT owner: PASS\r\n");
 }
 
-/* Legacy (non-PROCESS-local) descriptor table contract: see
- * test_proc_clone_factory(). Not built with CONF_WITH_PROCESS_FILES. */
-#if !CONF_WITH_PROCESS_FILES
 static void test_residual_file_ownership(void)
 {
     SNAP s;
@@ -1726,13 +1801,10 @@ static void test_residual_file_ownership(void)
     kproc_release(identity);
     same(&s,"residual file recovery returns exact resource baseline");
 }
-#endif
-
 /* Native production media invalidation/PD cleanup with a test-owned FAT OFD.
  * No mounted drive is changed; the synthetic medium owns only this OFD. */
 /* Legacy (non-PROCESS-local) descriptor table contract: see
  * test_proc_clone_factory(). Not built with CONF_WITH_PROCESS_FILES. */
-#if !CONF_WITH_PROCESS_FILES
 static void test_invalidated_standard_aliases(void)
 {
     SNAP before;
@@ -1786,6 +1858,9 @@ static void test_kthread_live_disposal(void)
     void *env;
     KTHREAD *a, *b;
     KPROC *observer;
+    FS_HANDLE file;
+    FS_FILE_REFERENCE retained=FS_FILE_REFERENCE_INIT;
+    FS_CLOSE_REPORT close_report;
     LONG handle, count;
     WORD pid;
     UWORD status;
@@ -1846,17 +1921,22 @@ static void test_kthread_live_disposal(void)
     CHECK(!kthread_reap(a), "thread cannot be reclaimed before stop");
     run = pd;
     handle = DISK_CALL(xopen("C:\\X32HELLO.TOS", 0));
+    CHECK(handle >= NUMSTD && fs_handle_lookup(handle,&file)==E_OK && file.slot &&
+          fs_reference_acquire(observer,handle,file.incarnation,&retained)==E_OK,
+          "retain a process-owned file to inspect disposal");
     run = saved;
-    CHECK(handle >= NUMSTD && handle < NUMHANDLES, "open process-owned file");
     proc_dispose_retained(pd);
     proc_dispose_retained(pd); /* repeated cancellation must not double-clean */
     CHECK(kproc_ref_has_basepage(observer) && procmem_size(pd) &&
           !kthread_create(pd), "disposal retains PD and rejects new threads");
     CHECK(procmem_mfree(pd) == EACCDN,
           "retained process basepage cannot be freed and reused");
-    if (handle >= NUMSTD && handle < NUMHANDLES)
-        CHECK(sft[handle-NUMSTD].f_own == pd && sft[handle-NUMSTD].f_use,
+    if (handle >= NUMSTD) {
+        run = pd;
+        CHECK(fs_handle_lookup(handle,&file)==E_OK && file.slot,
               "process-owned file remains open while threads remain");
+        run = saved;
+    }
     CHECK(!kthread_start(a), "disposal-pending process cannot start a prepared execution");
     CHECK(kthread_stop(a) && !kthread_stop(a), "thread stop is once-only");
 #if CONF_WITH_MULTITHREADING
@@ -1872,11 +1952,11 @@ static void test_kthread_live_disposal(void)
         CHECK(!execution.stack.physical && !execution.syscall_stack && execution.reclaims == 1,
               "safe-context reap frees both stacks once");
 #endif
-    if (handle >= NUMSTD && handle < NUMHANDLES) {
-        CHECK(kproc_ref_has_basepage(observer) && sft[handle-NUMSTD].f_own == pd,
-              "first thread release preserves process resources");
+    if (handle >= NUMSTD) {
         run = pd;
-        count = DISK_CALL(xread((WORD)handle, sizeof(bytes), bytes));
+        CHECK(kproc_ref_has_basepage(observer) && fs_handle_lookup(handle,&file)==E_OK && file.slot,
+              "first thread release preserves process resources");
+        count = DISK_CALL(xread_fd(handle, sizeof(bytes), bytes));
         run = saved;
         CHECK(count == sizeof(bytes), "retained process can still read its file");
     }
@@ -1886,8 +1966,12 @@ static void test_kthread_live_disposal(void)
     CHECK(disposal_test_commits == 1, "reentrant disposal commits once");
     disposal_test_pd = NULL;
     disposal_test_observer = NULL;
-    if (handle >= NUMSTD && handle < NUMHANDLES)
-        CHECK(!sft[handle-NUMSTD].f_own, "last thread closes process-owned file");
+    if (retained.owned) {
+        CHECK(retained.owner->f_use==1 && retained.owner->f_staged_refs==1,
+              "last thread closes the descriptor-owned right");
+        CHECK(fs_reference_close(&retained,FALSE,&close_report)==E_OK,
+              "release the retained file after deferred disposal");
+    }
     CHECK(observer && !kproc_ref_has_basepage(observer),
           "identity survives final live-resource teardown");
     CHECK(kproc_ref_pid(observer) == pid && !kproc_ref_status(observer, &status),
@@ -6505,8 +6589,8 @@ void x86_64_memtest_run(void)
     test_residual_file_ownership();
 #endif
     test_checked_file_references();
-    test_residual_alias_retirement();
 #if !CONF_WITH_PROCESS_FILES
+    test_residual_alias_retirement();
     test_invalidated_standard_aliases();
 #endif
     test_kthread_live_disposal();

@@ -97,8 +97,9 @@ static long open_fixture(const char *path, WORD mode)
     return h;
 }
 
-long xopen(char *path, WORD mode)
+long xopen_bounded(const char *path, WORD mode, LONG max_fd)
 {
+    assert(max_fd == INT32_MAX);
     return open_fixture(path, mode);
 }
 

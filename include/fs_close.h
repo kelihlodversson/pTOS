@@ -77,6 +77,7 @@ BOOL fs_sft_busy(int slot);
 void fs_sft_invalidated(int slot);
 #if CONF_WITH_X86_64_MEMTEST
 void fs_close_test_exhaust(WORD handle);
+void fs_close_test_exhaust_owner(const struct file_owner *owner);
 #endif
 long fs_close_backend(struct file_owner *, volatile BOOL *consumed);
 #endif
