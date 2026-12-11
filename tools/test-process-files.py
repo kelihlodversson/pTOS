@@ -31,6 +31,10 @@ with tempfile.TemporaryDirectory(prefix='ptos-process-files-') as directory:
         'bdos/fshand.c','bdos/fsmain.c','bdos/kowner.c','tests/kowner_model.c','-Wl,--gc-sections','-o',str(work/'files')],check=True)
     subprocess.run([str(work/'files')],check=True)
 
+    subprocess.run(flags+['tests/process_raw_console.c','bdos/console.c',
+        '-Wl,--gc-sections','-o',str(work/'raw-console')],check=True)
+    subprocess.run([str(work/'raw-console')],check=True)
+
     # Actual registry destruction: a finalizer reenters the same PD and destroys
     # the predecessor that originally owned the outer live-list cursor.
     for name in ('CONF_WITH_ELF_SHARED','CONF_WITH_CUIS',

@@ -462,15 +462,27 @@ long xauxin(void)
  */
 long xrawio(WORD parm)
 {
-    int i;
+    WORD standard = parm == 0xFF ? 0 : 1;
+    WORD bios;
+    int device;
 
-    if (parm == 0xFF)
+#if CONF_WITH_PROCESS_FILES
+    if (process_files_managed(run)) {
+        FS_HANDLE handle;
+
+        if (fs_handle_lookup(standard, &handle) != E_OK || !handle.bios)
+            return 0;
+        bios = handle.bios;
+    } else
+#endif
     {
-        i = HXFORM(PD_UFT(run)[0]);
-        return constat(i) ? getch(i) : 0L;
+        bios = PD_UFT(run)[standard];
     }
+    device = HXFORM(bios);
+    if (parm == 0xFF)
+        return constat(device) ? getch(device) : 0L;
 
-    Bconout(HXFORM(PD_UFT(run)[1]), parm);
+    Bconout(device, parm);
     return 0; /* dummy */
 }
 
