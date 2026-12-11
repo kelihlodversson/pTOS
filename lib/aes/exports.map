@@ -18,6 +18,7 @@
         mt_evnt_mesag;
         mt_evnt_mouse;
         mt_evnt_multi;
+        mt_evnt_prepare_68k;
         mt_evnt_timer;
         mt_form_alert;
         mt_form_button;
@@ -45,9 +46,13 @@
         mt_graf_slidebox;
         mt_graf_watchbox;
         mt_menu_bar;
+        mt_menu_item_68k;
+        mt_tree_install_68k;
+        mt_tree_address_68k;
         mt_menu_icheck;
         mt_menu_ienable;
         mt_menu_popup;
+        mt_menu_popup_68k;
         mt_menu_register;
         mt_menu_text;
         mt_menu_tnormal;
@@ -57,6 +62,8 @@
         mt_objc_draw;
         mt_objc_draw_68k;
         mt_objc_edit;
+        mt_objc_form_68k;
+        mt_userdef_68k;
         mt_objc_find;
         mt_objc_offset;
         mt_objc_offset_68k;

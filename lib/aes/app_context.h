@@ -13,6 +13,7 @@
 #include "shell_state.h"
 #include "threadcalls.h"
 #include "transport.h"
+#include "classic_painter.h"
 #define CLASSIC_CONTEXT_TAG 0x41455343L
 typedef struct {
     BOOL accessory, coordinator, reset_wait_display;
@@ -32,6 +33,9 @@ typedef struct aes_app_context {
     AES_RESOURCE_STATE resources;
     AES_MENU_STATE menu;
     AES_SHELL_STATE shell;
+#if !defined(__m68k__)
+    AES_CLASSIC_TREES classic_trees;
+#endif
 } AES_APP_CONTEXT;
 
 void aes_shell_init(AES_APP_CONTEXT *context);

@@ -15,12 +15,18 @@ extern "C" {
 /* The emulator owns a zero-initialized, native AESGLOBAL for each guest
  * image. Only the public scalar fields are copied into classic AESGLOBAL. */
 int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch);
+int16_t mt_evnt_prepare_68k(AESGLOBAL *host_global);
 
 /* Validate a readable guest span and return its identity-mapped address.
  * Returning NULL rejects the access. The caller keeps the mapping alive
  * until the operation returns. */
 typedef const void *(*libaes_classic_read)(void *context, uint32_t address,
                                           uint32_t length);
+
+/* Invoke the emulated routine with an encoded 30-byte classic PARMBLK. */
+typedef int16_t (*libaes_classic_userdef)(void *context, uint32_t routine,
+                                          const void *parmblock, int16_t state);
+void mt_userdef_68k(libaes_classic_userdef routine, void *context, AESGLOBAL *global);
 
 /* Coordinates are host-endian. Failure leaves both outputs untouched. */
 int16_t mt_objc_offset_68k(uint32_t tree, int16_t object, int16_t *x, int16_t *y,
@@ -46,6 +52,27 @@ int16_t mt_objc_layout_68k(uint32_t tree, uint16_t opcode, int16_t index,
 int16_t mt_objc_draw_68k(uint32_t tree, int16_t start, int16_t depth,
                           const GRECT *clip, AESGLOBAL *global,
                           libaes_classic_read read_span, void *context);
+
+/* Run a native modal form, edit, or form input operation on a classic tree. */
+int16_t mt_objc_form_68k(uint32_t tree, uint16_t opcode,
+                         const int16_t *input, int16_t *output, AESGLOBAL *global,
+                         libaes_classic_read read_span,
+                         libaes_classic_write write_span, void *context);
+
+/* Retain a decoded classic menu bar or desktop until it is replaced. */
+int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t value,
+                             AESGLOBAL *global, libaes_classic_read read_span,
+                             libaes_classic_write write_span, void *context);
+uint32_t mt_tree_address_68k(uint16_t opcode, const OBJECT *objects, AESGLOBAL *global);
+int16_t mt_menu_item_68k(uint32_t tree, uint16_t opcode, int16_t item,
+                           int16_t value, uint32_t text, AESGLOBAL *global,
+                           libaes_classic_read read_span,
+                           libaes_classic_write write_span, void *context);
+
+int16_t mt_menu_popup_68k(uint32_t tree, const int16_t *menu, const int16_t *position,
+                            int16_t *selection, AESGLOBAL *global,
+                            libaes_classic_read read_span,
+                            libaes_classic_write write_span, void *context);
 
 /* Prepare an ordinary classic resource in staging storage. Original,
  * staging and the byte-per-byte roles buffer must be disjoint. */

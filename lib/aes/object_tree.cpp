@@ -1,6 +1,10 @@
 /* GEM object trees in native and classic layouts. GPL-2.0-or-later. */
 #include <stddef.h>
 
+#if !defined(__m68k__)
+inline void *operator new(size_t, void *address) noexcept { return address; }
+#endif
+
 #include "libaes.h"
 #include "libaes_classic.h"
 #include "aesopcodes.h"
@@ -416,17 +420,56 @@ bool object_move(const Tree &tree, int16_t index, bool remove, int16_t position)
 #if !defined(__m68k__)
 /* The native painter consumes one decoded object at a time. Tree links and
  * the underlying application-owned bytes stay in their classic layout. */
+struct ClassicUserDraw {
+    libaes_classic_userdef call;
+    void *context;
+    uint32_t code, tree, parameter;
+    uint16_t index;
+};
+
+extern "C" WORD paint_userdef(PARMBLK *native)
+{
+    const auto &user = *reinterpret_cast<const ClassicUserDraw *>(uintptr_t(native->pb_parm));
+    ClassicParmblk guest;
+    guest.tree.encoded.store(user.tree);
+    guest.object.store(user.index);
+    guest.previous_state.store(native->pb_prevstate);
+    guest.current_state.store(native->pb_currstate);
+    guest.x.store(native->pb_x);
+    guest.y.store(native->pb_y);
+    guest.width.store(native->pb_w);
+    guest.height.store(native->pb_h);
+    guest.clip_x.store(native->pb_xc);
+    guest.clip_y.store(native->pb_yc);
+    guest.clip_width.store(native->pb_wc);
+    guest.clip_height.store(native->pb_hc);
+    guest.parameter.store(user.parameter);
+    return user.call(user.context, user.code, &guest, native->pb_currstate);
+}
+
 struct PaintPayload {
     TEDINFO ted{};
     BITBLK bitmap{};
-    ICONBLK icon{};
+    CICONBLK icon{};
     struct painter *painter;
     UWORD *planes[2]{};
+    AESGLOBAL *global{};
+    bool edit{};
+    AESGLOBAL *user_global{};
+    uint16_t index{}, original_state{};
+    USERBLK user{};
+    ClassicUserDraw user_call{};
 
     ~PaintPayload()
     {
+        while (icon.mainlist) {
+            CICON *variant = icon.mainlist;
+            icon.mainlist = variant->next_res;
+            if (aes_resource_discard(variant) < 0 && painter)
+                aes_classic_paint_fail(painter);
+        }
         for (UWORD *plane : planes)
-            if (plane && aes_render_free(plane) < 0 && painter)
+            if (plane && aes_resource_discard(plane) < 0 && painter)
                 aes_classic_paint_fail(painter);
     }
 
@@ -435,13 +478,64 @@ struct PaintPayload {
         if (!address || (address & 1) || !bytes || (bytes & 1) ||
             bytes > 1024UL * 1024UL || bytes - 1 > UINT32_MAX - address) return nullptr;
         const auto *source = static_cast<const uint8_t *>(view.read_span(view.context, address, bytes));
-        if (!source || !painter) return source;
-        planes[slot] = static_cast<UWORD *>(aes_render_alloc(painter, bytes));
+        if (!source || (!painter && !global)) return source;
+        planes[slot] = static_cast<UWORD *>(painter ? aes_render_alloc(painter, bytes)
+                                                   : aes_temporary_alloc(bytes, global));
         if (!planes[slot]) return nullptr;
         for (uint32_t i = 0; i < bytes / 2; ++i)
             planes[slot][i] = (UWORD(source[2 * i]) << 8) | source[2 * i + 1];
         return planes[slot];
     }
+
+    bool colour_variants(const ClassicTree &view, uint32_t address, uint32_t bytes)
+    {
+        CICON **link = &icon.mainlist;
+        unsigned remaining = 16;
+        while (address) {
+            ClassicCicon source;
+            if (!remaining-- || !view.load_at(address, source)) return false;
+            const int16_t count = source.planes.value();
+            if (count < 1 || count > 16 || bytes > (1024UL * 1024UL) / count)
+                return false;
+            const uint32_t colour_bytes = bytes * count;
+            const uint32_t addresses[] = {source.colour_data.address(), source.colour_mask.address(),
+                                          source.selected_data.address(), source.selected_mask.address()};
+            const uint32_t lengths[] = {colour_bytes, bytes, colour_bytes, bytes};
+            const unsigned fields = addresses[2] ? 4 : 2;
+            if (fields == 2 && addresses[3]) return false;
+            const uint8_t *input[4];
+            uint32_t total = 0;
+            for (unsigned i = 0; i < fields; ++i) {
+                if (!addresses[i] || (addresses[i] & 1) || lengths[i] - 1 > UINT32_MAX - addresses[i])
+                    return false;
+                input[i] = static_cast<const uint8_t *>(view.read_span(view.context, addresses[i], lengths[i]));
+                if (!input[i]) return false;
+                total += lengths[i];
+            }
+
+            if (painter || global) {
+                const LONG size = sizeof(CICON) + total;
+                auto *variant = static_cast<CICON *>(painter ? aes_render_alloc(painter, size)
+                                                             : aes_temporary_alloc(size, global));
+                if (!variant) return false;
+                *variant = {};
+                variant->num_planes = count;
+                WORD **destinations[] = {&variant->col_data, &variant->col_mask,
+                                         &variant->sel_data, &variant->sel_mask};
+                auto *bits = reinterpret_cast<WORD *>(variant + 1);
+                for (unsigned i = 0; i < fields; ++i) {
+                    *destinations[i] = bits;
+                    for (uint32_t j = 0; j < lengths[i]; j += 2)
+                        *bits++ = int16_t((uint16_t(input[i][j]) << 8) | input[i][j + 1]);
+                }
+                *link = variant;
+                link = &variant->next_res;
+            }
+            address = source.next.address();
+        }
+        return true;
+    }
+
 };
 
 bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
@@ -477,8 +571,34 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         ted.te_just = source.justification.value();
         ted.te_color = source.colour.value();
         ted.te_thickness = source.thickness.value();
+        if (payload.edit && formatted && (object.ob_flags & EDITABLE)) {
+            ted.te_txtlen = source.text_length.value();
+            ted.te_tmplen = source.template_length.value();
+            ted.te_pvalid = const_cast<char *>(view.string(source.validation.address(), MAX_LEN-1));
+            if (!ted.te_ptext || ted.te_txtlen < 2 || ted.te_txtlen > MAX_LEN ||
+                ted.te_tmplen < 1 || ted.te_tmplen > MAX_LEN || !ted.te_pvalid ||
+                !view.string(source.text.address(), ted.te_txtlen - 1) ||
+                !view.string(source.template_text.address(), ted.te_tmplen - 1) ||
+                !(ted.te_ptext = static_cast<char *>(view.write_span(
+                    view.context, source.text.address(), ted.te_txtlen))))
+                return false;
+        }
         object.ob_spec.tedinfo = &ted;
         return ted.te_ptext && (!formatted || ted.te_ptmplt);
+    }
+    case G_USERDEF: {
+        ClassicUserblk source;
+        if (!payload.user_global || !view.load_at(value, source)) return false;
+        const auto *trees = aes_classic_trees(payload.user_global);
+        const uint32_t code = source.code.encoded.value();
+        if (!trees->userdef || !code || (code & 1) || !view.read_span(view.context, code, 2))
+            return false;
+        payload.user_call = {trees->userdef, trees->userdef_context, code, view.address,
+                             source.parameter.value(), payload.index};
+        payload.user.ub_code = paint_userdef;
+        payload.user.ub_parm = reinterpret_cast<intptr_t>(&payload.user_call);
+        object.ob_spec.userblk = &payload.user;
+        return true;
     }
     case G_IMAGE: {
         ClassicBitblk source;
@@ -496,10 +616,11 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         object.ob_spec.bitblk = &bit;
         return bit.bi_pdata != nullptr;
     }
+    case G_CICON:
     case G_ICON: {
         ClassicIconblk source;
         if (!view.load_at(value, source)) return false;
-        ICONBLK &icon = payload.icon;
+        ICONBLK &icon = payload.icon.monoblk;
         icon.ib_wicon = source.width.value();
         icon.ib_hicon = source.height.value();
         if (icon.ib_wicon <= 0 || (icon.ib_wicon & 15) || icon.ib_hicon <= 0) return false;
@@ -516,7 +637,15 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         icon.ib_ytext = source.ytext.value();
         icon.ib_wtext = source.text_width.value();
         icon.ib_htext = source.text_height.value();
-        object.ob_spec.iconblk = &icon;
+        if (type == G_CICON) {
+            ClassicCiconblk colour;
+            if (!view.load_at(value, colour) ||
+                !payload.colour_variants(view, colour.variants.address(), bytes))
+                return false;
+            object.ob_spec.ciconblk = &payload.icon;
+        } else {
+            object.ob_spec.iconblk = &icon;
+        }
         return icon.ib_pmask && icon.ib_pdata && icon.ib_ptext;
     }
     default:
@@ -524,23 +653,80 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
     }
 }
 
+struct ClassicSnapshot {
+    ClassicTree view;
+    OBJECT *objects{};
+    PaintPayload *payloads{};
+    uint32_t decoded{};
+
+    ~ClassicSnapshot()
+    {
+        while (decoded)
+            payloads[--decoded].~PaintPayload();
+        if (payloads) aes_resource_discard(payloads);
+        if (objects) aes_resource_discard(objects);
+    }
+
+    bool load(AESGLOBAL *global, bool edit)
+    {
+        if (!view.address || (view.address & 1) || !view.find_end() ||
+            !view.write_span(view.context, view.address, view.count * sizeof(ClassicObject)))
+            return false;
+        objects = static_cast<OBJECT *>(aes_temporary_alloc(view.count * sizeof(OBJECT), global));
+        payloads = static_cast<PaintPayload *>(aes_temporary_alloc(view.count * sizeof(PaintPayload), global));
+        if (!objects || !payloads) return false;
+        for (; decoded < view.count;) {
+            const uint32_t i = decoded++;
+            new (&payloads[i]) PaintPayload{};
+            payloads[i].global = global;
+            payloads[i].edit = edit;
+            payloads[i].index = i;
+            payloads[i].user_global = global;
+            ClassicObject source;
+            if (!view.load(i, source) || !decode_paint_object(view, source, objects[i], payloads[i]))
+                return false;
+            payloads[i].original_state = source.state.value();
+            objects[i].ob_next = source.next.value();
+            objects[i].ob_head = source.head.value();
+            objects[i].ob_tail = source.tail.value();
+            objects[i].ob_x = source.x.value();
+            objects[i].ob_y = source.y.value();
+        }
+        return true;
+    }
+};
+
+void discard_snapshot(void *&slot)
+{
+    if (!slot) return;
+    static_cast<ClassicSnapshot *>(slot)->~ClassicSnapshot();
+    aes_resource_discard(slot);
+    slot = nullptr;
+}
+
 struct ClassicDraw {
     const ClassicTree &view;
     int16_t start, depth;
     LONG x, y;
+    AESGLOBAL *global;
 };
 
 bool walk_paint(const ClassicTree &view, ClassicObject &source, int16_t index, int16_t depth,
-                LONG x, LONG y, unsigned &remaining, struct painter *painter)
+                LONG x, LONG y, unsigned &remaining, struct painter *painter, AESGLOBAL *global)
 {
     if (!remaining) return false;
     --remaining;
     if (uint16_t(source.flags.value()) & HIDETREE) return true;
     OBJECT object{};
     {
-        PaintPayload payload{{}, {}, {}, painter};
+        PaintPayload payload{};
+        payload.painter = painter;
+        payload.index = index;
+        payload.user_global = global;
         if (!decode_paint_object(view, source, object, payload) ||
             !aes_classic_paint_object(painter, &object, x, y))
+            return false;
+        if (painter && (object.ob_type & 0xff) == G_USERDEF && !view.load(index, source))
             return false;
     }
     if (!depth || source.head.value() == NIL) return true;
@@ -549,7 +735,7 @@ bool walk_paint(const ClassicTree &view, ClassicObject &source, int16_t index, i
         ClassicObject entry;
         if (!view.load(child, entry) ||
             !walk_paint(view, entry, child, depth - 1, x + entry.x.value(),
-                        y + entry.y.value(), remaining, painter)) return false;
+                        y + entry.y.value(), remaining, painter, global)) return false;
         child = entry.next.value();
     }
     return true;
@@ -560,7 +746,7 @@ bool paint_tree(const ClassicDraw &draw, struct painter *painter)
     ClassicObject root;
     unsigned remaining = max_objects;
     return draw.view.load(draw.start, root)
-        && walk_paint(draw.view, root, draw.start, draw.depth, draw.x, draw.y, remaining, painter);
+        && walk_paint(draw.view, root, draw.start, draw.depth, draw.x, draw.y, remaining, painter, draw.global);
 }
 
 void paint_classic(struct painter *painter, void *argument)
@@ -714,11 +900,232 @@ extern "C" int16_t mt_objc_draw_68k(uint32_t tree, int16_t start, int16_t depth,
                                       libaes_classic_read read_span, void *context)
 {
     if (!tree || (tree & 1) || start < ROOT || depth < 0 || depth > MAX_DEPTH ||
-        !clip || !global || !read_span) return 0;
+        !clip || !global || global->ap_id <= 0 || !read_span) return 0;
+    auto *desktop = static_cast<ClassicSnapshot *>(aes_classic_trees(global)->desktop);
+    if (desktop && desktop->view.address == tree && uint32_t(start) < desktop->view.count) {
+        /* Keep the native desktop identity, which identifies the CUIS paint
+         * target. Geometry and states can be edited directly by GEM clients. */
+        const ClassicTree &view = desktop->view;
+        for (uint32_t i = 0; i < view.count; ++i) {
+            ClassicObject source;
+            if (!view.load(i, source)) return 0;
+            OBJECT &object = desktop->objects[i];
+            object.ob_x = source.x.value();
+            object.ob_y = source.y.value();
+            object.ob_width = source.width.value();
+            object.ob_height = source.height.value();
+            object.ob_state = source.state.value();
+        }
+        return mt_objc_draw(desktop->objects, start, depth,
+                            clip->g_x, clip->g_y, clip->g_w, clip->g_h, global);
+    }
     ClassicTree view{tree, read_span, context, 0, nullptr};
-    ClassicDraw draw{view, start, depth, 0, 0};
+    ClassicDraw draw{view, start, depth, 0, 0, global};
     if (!view.find_end() || !object_offset(view, start, &draw.x, &draw.y) ||
         !paint_tree(draw, nullptr)) return 0;
     return aes_render_classic(global, clip, paint_classic, &draw);
 }
+extern "C" int16_t mt_objc_form_68k(uint32_t tree, uint16_t opcode,
+                                     const int16_t *input, int16_t *output,
+                                     AESGLOBAL *global, libaes_classic_read read_span,
+                                     libaes_classic_write write_span, void *context)
+{
+    if (!tree || (tree & 1) || !input || !output || !global || global->ap_id <= 0 ||
+        !read_span || !write_span)
+        return 0;
+    ClassicSnapshot snapshot{{tree, read_span, context, 0, write_span}};
+    if (!snapshot.load(global, true) ||
+        !aes_validate_classic_tree(snapshot.objects, opcode, input, global))
+        return 0;
+    OBJECT *objects = snapshot.objects;
+    const ClassicTree &view = snapshot.view;
+    switch (opcode) {
+    case OBJC_EDIT:
+        output[1] = input[2];
+        output[0] = mt_objc_edit(objects, input[0], input[1], output + 1, input[3], global);
+        break;
+    case OBJC_CHANGE:
+        output[0] = mt_objc_change(objects, input[0], input[1], input[2], input[3],
+                                   input[4], input[5], input[6], input[7], global);
+        break;
+    case FORM_DO:
+        output[0] = mt_form_do(objects, input[0], global);
+        break;
+    case FORM_KEYBD:
+        output[0] = mt_form_keybd(objects, input[0], input[2], input[1], output + 1, output + 2, global);
+        break;
+    case FORM_BUTTON:
+        output[0] = mt_form_button(objects, input[0], input[1], output + 1, global);
+        break;
+    case GRAF_WATCHBOX:
+        output[0] = mt_graf_watchbox(objects, input[1], input[2], input[3], global);
+        break;
+    case GRAF_SLIDEBOX:
+        output[0] = mt_graf_slidebox(objects, input[0], input[1], input[2], global);
+        break;
+    default:
+        return 0;
+    }
+    for (uint32_t i = 0; i < view.count; ++i) {
+        const uint16_t changed = objects[i].ob_state ^ snapshot.payloads[i].original_state;
+        if (changed) {
+            ClassicObject current;
+            if (!view.load(i, current) ||
+                !view.write_state(i, (uint16_t(current.state.value()) & ~changed) |
+                                     (objects[i].ob_state & changed)))
+                return 0;
+        }
+    }
+    return 1;
+}
+extern "C" void mt_userdef_68k(libaes_classic_userdef routine, void *context, AESGLOBAL *global)
+{
+    if (!global || global->ap_id <= 0) return;
+    auto *trees = aes_classic_trees(global);
+    trees->userdef = routine;
+    trees->userdef_context = context;
+}
+
+extern "C" void aes_classic_trees_reset(AESGLOBAL *global)
+{
+    auto *trees = aes_classic_trees(global);
+    discard_snapshot(trees->menu);
+    discard_snapshot(trees->desktop);
+}
+
+extern "C" int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t value,
+                                       AESGLOBAL *global, libaes_classic_read read_span,
+                                       libaes_classic_write write_span, void *context)
+{
+    if (!global || global->ap_id <= 0 || !read_span || !write_span ||
+        (opcode != MENU_BAR && opcode != WIND_SET) ||
+        (opcode == MENU_BAR && (value < 0 || value > 1 || (value && !tree))))
+        return 0;
+    auto *trees = aes_classic_trees(global);
+    void *&slot = opcode == MENU_BAR ? trees->menu : trees->desktop;
+    void *pending = nullptr;
+    OBJECT *objects = nullptr;
+    if (tree && (opcode == WIND_SET || value)) {
+        pending = aes_temporary_alloc(sizeof(ClassicSnapshot), global);
+        if (!pending) return 0;
+        auto *snapshot = new (pending) ClassicSnapshot{{tree, read_span, context, 0, write_span}};
+        const int16_t input[] = {opcode == WIND_SET ? value : int16_t(ROOT)};
+        if (!snapshot->load(global, false) ||
+            !aes_validate_classic_tree(snapshot->objects, opcode, input, global)) {
+            discard_snapshot(pending);
+            return 0;
+        }
+        objects = snapshot->objects;
+    }
+    const int16_t result = opcode == MENU_BAR ? mt_menu_bar(objects, value, global) :
+                           mt_wind_set_ptr_int(0, WF_NEWDESK, objects, value, global);
+    if (result) {
+        discard_snapshot(slot);
+        slot = pending;
+        if (objects && opcode == MENU_BAR) {
+            BigWord width;
+            width.store(objects[1].ob_width);
+            auto &view = static_cast<ClassicSnapshot *>(slot)->view;
+            auto *data = static_cast<uint8_t *>(write_span(context, tree, view.count * sizeof(ClassicObject)));
+            if (data)
+                __builtin_memcpy(data + sizeof(ClassicObject) + offsetof(ClassicObject, width), &width, sizeof(width));
+        }
+    } else {
+        /* Native installation can succeed before a failure releasing the display lock.
+         * The active pointer is still owned by the caller in that case. */
+        const OBJECT *retained = aes_classic_retained_tree(global, opcode);
+        if (objects && retained == objects) {
+            discard_snapshot(slot);
+            slot = pending;
+        } else {
+            discard_snapshot(pending);
+        }
+    }
+    return result;
+}
+
+extern "C" int16_t mt_menu_popup_68k(uint32_t tree, const int16_t *menu, const int16_t *position,
+                                      int16_t *selection, AESGLOBAL *global,
+                                      libaes_classic_read read_span,
+                                      libaes_classic_write write_span, void *context)
+{
+    if (!tree || !menu || !position || !selection || !global || global->ap_id <= 0 ||
+        !read_span || !write_span || menu[1] < ROOT)
+        return 0;
+    ClassicSnapshot snapshot{{tree, read_span, context, 0, write_span}};
+    if (!snapshot.load(global, false) ||
+        !aes_validate_classic_tree(snapshot.objects, MENU_POPUP, menu, global))
+        return 0;
+    MENU input{snapshot.objects, menu[0], menu[1], menu[2], menu[3]};
+    MENU result{};
+    if (!mt_menu_popup(&input, position[0], position[1], &result, global) ||
+        result.mn_tree != snapshot.objects)
+        return 0;
+    selection[0] = result.mn_menu;
+    selection[1] = result.mn_item;
+    selection[2] = result.mn_scroll;
+    selection[3] = result.mn_keystate;
+    return 1;
+}
+
+extern "C" uint32_t mt_tree_address_68k(uint16_t opcode, const OBJECT *objects, AESGLOBAL *global)
+{
+    if (!global || global->ap_id <= 0 || !objects) return 0;
+    auto *trees = aes_classic_trees(global);
+    const auto *snapshot = static_cast<const ClassicSnapshot *>(
+        opcode == MENU_BAR ? trees->menu : trees->desktop);
+    return snapshot && snapshot->objects == objects ? snapshot->view.address : 0;
+}
+
+extern "C" int16_t mt_menu_item_68k(uint32_t tree, uint16_t opcode, int16_t item,
+                                     int16_t value, uint32_t text, AESGLOBAL *global,
+                                     libaes_classic_read read_span,
+                                     libaes_classic_write write_span, void *context)
+{
+    if (!global || global->ap_id <= 0 || !read_span || !write_span) return 0;
+    auto *snapshot = static_cast<ClassicSnapshot *>(aes_classic_trees(global)->menu);
+    ClassicTree view{tree, read_span, context, 0, write_span};
+    const int16_t index = opcode == MENU_IENABLE ? item & 0x7fff : item;
+    ClassicObject source;
+    if (index < ROOT || !view.find_end() || uint32_t(index) >= view.count || !view.load(index, source))
+        return 0;
+    if (opcode == MENU_TEXT) {
+        const uint16_t type = source.type.value() & 0xff;
+        if (type != G_STRING && type != G_TITLE && type != G_BUTTON) return 0;
+        BigLong spec = source.spec;
+        if ((uint16_t(source.flags.value()) & INDIRECT) && !view.load_at(spec.value(), spec))
+            return 0;
+        const char *from = view.string(text, 127);
+        if (!from) return 0;
+        uint32_t size = 1;
+        while (from[size - 1]) ++size;
+        auto *to = static_cast<char *>(write_span(context, spec.value(), size));
+        if (!to) return 0;
+        __builtin_memmove(to, from, size);
+        return 1;
+    }
+    if (snapshot && snapshot->view.address == tree && uint32_t(index) < snapshot->view.count) {
+        OBJECT *objects = snapshot->objects;
+        int16_t result;
+        switch (opcode) {
+        case MENU_ICHECK: result = mt_menu_icheck(objects, item, value, global); break;
+        case MENU_IENABLE: result = mt_menu_ienable(objects, item, value, global); break;
+        case MENU_TNORMAL: result = mt_menu_tnormal(objects, item, value, global); break;
+        default: return 0;
+        }
+        return result && view.write_state(index, objects[index].ob_state);
+    }
+    uint16_t state = source.state.value();
+    switch (opcode) {
+    case MENU_ICHECK: state = gem_menu_state(state, CHECKED, value != 0); break;
+    case MENU_IENABLE: state = gem_menu_state(state, DISABLED, value == 0); break;
+    case MENU_TNORMAL:
+        if (state & DISABLED) return 0;
+        state = gem_menu_state(state, SELECTED, value == 0);
+        break;
+    default: return 0;
+    }
+    return view.write_state(index, state);
+}
+
 #endif

@@ -1,5 +1,6 @@
 /* GEM application lifetime through the caller's explicit private context. */
 #include "libaes.h"
+#include "aesopcodes.h"
 #include "libaes_classic.h"
 #include "native_bindings.h"
 #include "gemerror.h"
@@ -171,8 +172,28 @@ int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
 {
     if (!launch || !launch->command || !launch->tail || !launch->environment)
         return -1;
-    return aes_appl_init(host_global, launch);
+    const int16_t result = aes_appl_init(host_global, launch);
+    if (result > 0) host_global->ap_4resv = CLASSIC_CONTEXT_TAG;
+    return result;
 }
+
+int16_t mt_evnt_prepare_68k(AESGLOBAL *global)
+{
+    return registered(global) && aes_end_legacy_redraw(global);
+}
+#endif
+
+#if !defined(__m68k__)
+AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global)
+{
+    return &aes_app_context(global)->classic_trees;
+}
+const OBJECT *aes_classic_retained_tree(AESGLOBAL *global, WORD opcode)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    return opcode == MENU_BAR ? app->menu.tree : app->desktop.tree;
+}
+
 #endif
 
 short mt_appl_exit(AESGLOBAL *global)
@@ -186,6 +207,9 @@ short mt_appl_exit(AESGLOBAL *global)
         if (aes_session_close(context->session) != E_OK) return 0;
         context->session = -1;
         aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
+#if !defined(__m68k__)
+        aes_classic_trees_reset(global);
+#endif
     }
     /* Deferred resource cleanup also keeps the context alive for retry. */
     if (!aes_resources_reset(global)) return 0;

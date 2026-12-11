@@ -403,6 +403,16 @@ done:
     return ok;
 }
 
+#if !defined(__m68k__)
+BOOL aes_validate_classic_tree(const OBJECT *tree, WORD opcode, const WORD *input, AESGLOBAL *global)
+{
+    WORD object = opcode == GRAF_WATCHBOX ? input[1] : input[0];
+    WORD other = (opcode == GRAF_SLIDEBOX || opcode == MENU_POPUP) ? input[1] : NIL;
+    return object_operands(tree,opcode,object,other,input,global);
+}
+#endif
+
+
 static BOOL shell_write_operands(WORD mode, WORD execution, const void *command,
                                  const char *tail)
 {

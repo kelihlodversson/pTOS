@@ -26,6 +26,14 @@ struct BigWord {
 struct BigLong {
     uint8_t bytes[4];
 
+    void store(uint32_t value)
+    {
+        bytes[0] = uint8_t(value >> 24);
+        bytes[1] = uint8_t(value >> 16);
+        bytes[2] = uint8_t(value >> 8);
+        bytes[3] = uint8_t(value);
+    }
+
     uint32_t value() const
     {
         return (uint32_t(bytes[0]) << 24) | (uint32_t(bytes[1]) << 16) |
