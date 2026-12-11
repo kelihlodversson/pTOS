@@ -29,6 +29,37 @@
 #define EIHNDL  (-37L)
 
 #if defined(TEST_WITH_USER_ASPACE) && defined(TEST_WITH_MULTITHREADING) && defined(TEST_WITH_XFS)
+static void native_file_owners(void)
+{
+    static const char path[] = "FOWNERS.TMP";
+    long fd = Fcreate(path, 0);
+    long handles[128];
+    unsigned count = 0, i;
+    char byte;
+
+    ptest_assert_msg(fd >= 0, "could not create the open-file owner fixture");
+    if (fd < 0)
+        return;
+    ptest_assert_msg(Fwrite((short)fd, 2, "XY") == 2, "could not fill the open-file owner fixture");
+    Fclose((short)fd);
+    while (count < sizeof(handles) / sizeof(*handles)) {
+        fd = count & 1 ? Fopen(path, 0) : trap_1_wlw(GEMDOS_FOPEN32, (long)path, 0);
+        if (fd < 0)
+            break;
+        handles[count++] = fd;
+    }
+    ptest_assert_msg(count == sizeof(handles) / sizeof(*handles),
+                     "128 independent opens must fit despite the former SFT limit");
+    for (i = 0; i < count; i++) {
+        byte = 0;
+        ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, handles[i], 1, (long)&byte) == 1 && byte == 'X',
+                         "independent open-file descriptions lost their separate offsets");
+        ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, handles[i]) == 0,
+                         "independent open-file owner did not close");
+    }
+    ptest_assert_msg(Fdelete(path) == 0, "could not delete the open-file owner fixture");
+}
+
 static void native_fd_calls(void)
 {
     static const char path[] = "FDABI.TMP";
@@ -136,6 +167,19 @@ static void native_high_fds(void)
     if (fd >= 0)
         ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, fd, 1, (long)&byte) == 1 && byte == 'H',
                          "native read of high file descriptor failed");
+#ifdef TEST_WITH_MMAP
+    if (fd >= (long)limit) {
+        long mapping = trap_1_wllllll(0x17e, 0, 4096, 1, 2, fd, 0);
+
+        ptest_assert_msg(mapping > 0, "could not map a high file descriptor");
+        if (mapping > 0) {
+            ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, fd) == 0, "native mapped file close failed");
+            fd = -1;
+            ptest_assert_msg(*(volatile char *)mapping == 'H', "mapping lost its provider after close");
+            ptest_assert_msg(trap_1_wll(0x17f, mapping, 4096) == 0, "could not release the high fd mapping");
+        }
+    }
+#endif
     if (trap_1_wl(GEMDOS_FPIPE32, (long)pair) == 0) {
         POLLFD ready = {0};
 
@@ -228,6 +272,7 @@ void test_gemdos_pointers(void)
 
 #if defined(TEST_WITH_USER_ASPACE) && defined(TEST_WITH_MULTITHREADING) && defined(TEST_WITH_XFS)
     native_fd_calls();
+    native_file_owners();
 #if defined(TEST_WITH_PROCESS_FILES) && defined(TEST_WITH_FPIPE)
     native_high_fds();
 #endif

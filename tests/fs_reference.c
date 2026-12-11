@@ -1,7 +1,9 @@
 /* Production checked reference + FAT/XFS close; PROCESS registry/disk modeled. */
 #define main close_backend_fixture_main
 #define USE_PRODUCTION_XFS_IO
+#define CLOSE_FIXTURE_CUSTOM_HEAP
 #include "fs_close.c"
+#undef CLOSE_FIXTURE_CUSTOM_HEAP
 #undef main
 #include "kproc.h"
 #include "kheap.h"
@@ -401,7 +403,7 @@ int main(void)
     CHECK(fs_reference_acquire((KPROC *)&owner,NUMSTD,incarnation,&a)==EAGAIN);
     sft[0].f_use=1;
     CHECK(fs_reference_acquire((KPROC *)&owner,NUMSTD,incarnation,&a)==E_OK);
-    CHECK(a.owned && a.handle==NUMSTD && a.incarnation==incarnation &&
+    CHECK(a.owned && a.owner==&sft[0] && a.incarnation==incarnation &&
           sft[0].f_use==2 && sft[0].f_staged_refs==1 && sft[0].f_ofd==&file);
     CHECK(fs_reference_acquire((KPROC *)&owner,NUMSTD,incarnation,&a)==EINVAL);
     CHECK(ixforce(0,NUMSTD,&owner)==E_OK);
@@ -452,7 +454,7 @@ int main(void)
     bind_xfs_file(0); sft[0].f_xfs->fp.pos=17;
     CHECK(fs_reference_acquire((KPROC *)&owner,NUMSTD,sft[0].f_incarnation,&a)==E_OK);
     sft[0].f_xfs->fp.pos++;
-    CHECK(sft[a.handle-NUMSTD].f_xfs->fp.pos==18);
+    CHECK(a.owner->f_xfs->fp.pos==18);
     CHECK(fs_close_bounded(NUMSTD,FALSE,&report)==E_OK && sft[0].f_use==1);
     xfs_error=EWRITF; release_error=EWRITF;
     a.closing=TRUE;

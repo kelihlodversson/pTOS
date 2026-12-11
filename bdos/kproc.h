@@ -163,8 +163,9 @@ LONG kproc_ref_name(const KPROC *process, char *name, ULONG capacity);
 #if CONF_WITH_USER_ASPACE
 /* Snapshot all live standard-handle aliases into OPNFILES counters. */
 void kproc_standard_file_refs(ULONG *references);
-/* Authoritative media retirement: unpublish all standard aliases before reuse. */
-void kproc_standard_file_invalidate(WORD handle);
+/* Unpublish the aliases of this exact file owner before retiring it. */
+struct file_owner;
+void kproc_file_owner_invalidate(struct file_owner *owner);
 /* Irreversible per-PROCESS file teardown admission; serialized by the
  * cooperative owner. Reject callback attachment before the first release. */
 BOOL kproc_begin_file_cleanup(PD *pd);

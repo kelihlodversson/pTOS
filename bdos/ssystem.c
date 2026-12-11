@@ -749,7 +749,11 @@ LONG xsysconf(WORD which)
     case SC_ARG_MAX:
         return 127;                     /* the command tail of the basepage, its length byte excluded */
     case SC_OPEN_MAX:
-        return OPNFILES;                /* the file table, shared by all processes */
+#if CONF_WITH_PROCESS_FILES
+        return INT16_MAX + 1L;           /* descriptor count in the classic ABI */
+#else
+        return OPNFILES;
+#endif
     case SC_NGROUPS_MAX:
         return 0;                       /* there are no users, so no groups */
     case SC_CHILD_MAX:

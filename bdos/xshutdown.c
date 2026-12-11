@@ -27,7 +27,7 @@
 #if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #endif
-#if CONF_WITH_MMAP
+#if CONF_WITH_MMAP || CONF_WITH_PROCESS_FILES
 #include "kproc.h"
 #endif
 
@@ -42,15 +42,59 @@ static BOOL shutting_down;
  * others are not.
  */
 
+#if CONF_WITH_PROCESS_FILES
+/* The list stays linked while the iterator holds each owner. A finalizer can
+ * retire other owners or open a replacement, so choose the next entry only
+ * after the close and stop at the shutdown admission's last incarnation. */
+static void close_native_owners(void)
+{
+    FTAB *owner = fs_owner_first();
+    UQUAD ceiling = fs_owner_latest_incarnation();
+
+    while (owner && owner->f_incarnation <= ceiling) {
+        FTAB *next;
+        LONG remaining = owner->f_use;
+
+        fs_owner_hold(owner);
+        for (; remaining > 0 && owner->f_own; remaining--) {
+            FS_CLOSE_REPORT report = {0};
+            LONG error;
+
+            if ((ULONG)owner->f_use <= owner->f_cleanup_refs + owner->f_staged_refs) {
+                FS_CLEANUP_TOKEN token;
+
+                if (!owner->f_cleanup_refs)
+                    break;
+                token.handle = 0;
+                token.incarnation = owner->f_incarnation;
+                token.reference = owner->f_cleanup_consumed + 1;
+                error = fs_cleanup_retry(&token, &report);
+            } else {
+                error = fs_owner_close_bounded(owner, &report);
+            }
+            if (error < 0)
+                kprintf("Shutdown: native file close error %ld (ownership %u)\n",
+                        (long)error, (unsigned)report.disposition);
+            if (report.disposition != FS_CLOSE_CONSUMED)
+                break;
+        }
+        next = fs_owner_next(owner);
+        fs_owner_put(owner);
+        owner = next;
+    }
+}
+#endif
+
 /* close every file that is open, whoever owns it */
 static void close_files(void)
 {
     volatile int i;
-    volatile int k;
+    volatile LONG k;
 
 #if CONF_WITH_USER_ASPACE
 #if CONF_WITH_PROCESS_FILES
     kproc_files_shutdown();
+    close_native_owners();
 #endif
     for (i=0;i<OPNFILES;i++) {
         UQUAD incarnation=sft[i].f_incarnation;

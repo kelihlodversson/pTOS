@@ -58,7 +58,7 @@ static LONG create_surface(ULONG buffer, ULONG bytes)
 static CDIS_IMAGE *lookup_surface(ULONG fd)
 {
     FS_HANDLE handle;
-    if (fd >= NUMHANDLES || fs_handle_lookup((WORD)fd, &handle) != E_OK ||
+    if (fd > INT32_MAX || fs_handle_lookup((PROCESS_FD)fd, &handle) != E_OK ||
         handle.bios || !ram_xfs_fixed_type(handle.slot->f_xfs, &surface_type))
         return NULL;
     return (CDIS_IMAGE *)handle.slot->f_xfs;

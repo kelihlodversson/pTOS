@@ -41,5 +41,19 @@ The PROCESS table holds standard streams directly and allocates pages
 of 32 descriptors through a sorted sparse index. Open uses the lowest
 free number at or above 6. Fork and exec visit allocated bindings and
 preserve their numeric identities under the existing inheritance rules.
-Native read, close and Fpoll_time64 resolve full descriptor numbers.
-The system-wide open-file table remains fixed during this migration.
+Native read, close, mmap and Fpoll_time64 resolve full descriptor numbers.
+
+Managed XFS opens allocate an owner per open-file description. Dup, fork
+and descriptor passing retain that owner, so aliases share provider
+position and status. Every alias retains its own right to close. The live
+owner list supports shutdown, residual cleanup and diagnostics. The
+classic slot table remains available to bootstrap and unmanaged callers.
+
+PROCESS bindings retain close rights through typed owner pointers. A
+staged reference also pins the owner's allocation across callbacks.
+Residual retry tickets identify the owner by incarnation and expire when
+the native owner is reclaimed. Legacy basepage UFT entries mirror classic
+slot numbers and BIOS devices. The PROCESS table routes native streams.
+
+FILEPTR.links is a signed 32-bit counter in the native XFS source
+interface. Provider binaries must be rebuilt for this layout.

@@ -3451,7 +3451,7 @@ LONG kproc_files_test_count(UWORD field)
             const PROCESS_FILE_BINDING *binding;
 
             while ((fd = process_files_next(&p->files, fd, &binding)) >= 0)
-                if (binding->handle >= NUMSTD)
+                if (binding->file)
                     count++;
         }
         if (field==1 && p->files.snapshot) count++;
@@ -3508,22 +3508,24 @@ LONG kproc_ref_file_cleanup(const KPROC *p, ULONG *transferred)
     if (transferred) *transferred=p->cleanup_transferred;
     return p->cleanup_error;
 }
-void kproc_standard_file_invalidate(WORD handle)
+void kproc_file_owner_invalidate(FTAB *owner)
 {
     KPROC *p;
+    WORD handle = fs_owner_legacy_handle(owner);
     WORD i;
-    for (p=kproc_list;p;p=p->next)
+
+    for (p = kproc_list; p; p = p->next)
 #if CONF_WITH_PROCESS_FILES
-        process_files_invalidate(&p->files,handle,sft[handle-NUMSTD].f_incarnation);
+        process_files_invalidate(&p->files, owner);
 #else
-        for (i=0;i<NUMSTD;i++)
-            if (p->uft[i]==handle) p->uft[i]=get_default_handle(i);
+        for (i = 0; i < NUMSTD; i++)
+            if (p->uft[i] == handle)
+                p->uft[i] = get_default_handle(i);
 #endif
-    /* The currently loaded boot/kernel PD can lack a KPROC record. All
-     * ordinary USER_ASPACE PROCESS tables above are authoritative. */
-    if (run && !kproc_find(run))
-        for (i=0;i<NUMSTD;i++)
-            if (run->p_uft[i]==handle) run->p_uft[i]=get_default_handle(i);
+    if (handle >= NUMSTD && run && !kproc_find(run))
+        for (i = 0; i < NUMSTD; i++)
+            if (run->p_uft[i] == handle)
+                run->p_uft[i] = get_default_handle(i);
 }
 void kproc_standard_file_refs(ULONG *references)
 {
@@ -3539,9 +3541,12 @@ void kproc_standard_file_refs(ULONG *references)
             PROCESS_FD fd = -1;
             const PROCESS_FILE_BINDING *binding;
 
-            while ((fd = process_files_next(&kproc->files, fd, &binding)) >= 0)
-                if (binding->handle >= NUMSTD && binding->handle < NUMHANDLES)
-                    references[binding->handle - NUMSTD]++;
+            while ((fd = process_files_next(&kproc->files, fd, &binding)) >= 0) {
+                WORD handle = binding->file ? fs_owner_legacy_handle(binding->file) : 0;
+
+                if (handle >= NUMSTD && handle < NUMHANDLES)
+                    references[handle - NUMSTD]++;
+            }
         }
 #else
         for (i = 0; i < NUMSTD; i++) {
@@ -5428,7 +5433,7 @@ static LONG do_mmap(PD *pd, UQUAD address, UQUAD length, UQUAD protection,
 #endif
     region->backing = NULL; region->offset = 0; region->image = FALSE;
     if (!(flags & MAP_ANONYMOUS)) {
-        if (fd >= NUMHANDLES) { kfree(region); return EIHNDL; }
+        if (fd > INT32_MAX) { kfree(region); return EIHNDL; }
         rc = shared ? fileback_get_shared((LONG)fd,(prot & ASPACE_PROT_WRITE) != 0,&region->backing) :
                       fileback_get((LONG)fd,&region->backing);
         if (rc) { kfree(region); return rc; }

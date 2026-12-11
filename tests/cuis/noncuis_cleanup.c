@@ -38,8 +38,9 @@ BOOL kproc_file_references_allowed(PD *pd) { return pd!=&child || !cleanup_start
 SBYTE get_default_handle(int i) { (void)i; return -1; }
 void kproc_note_file_cleanup(PD *pd,LONG error,BOOL transfer)
 { CHECK(pd==&child); if (transfer) { CHECK(error==EWRITF); transferred++; } }
-void kproc_standard_file_invalidate(WORD handle)
-{ unsigned i; for(i=0;i<NUMSTD;i++) if(child_files[i]==handle) child_files[i]=-1; }
+void kproc_file_owner_invalidate(FTAB *file_owner)
+{
+    WORD handle = fs_owner_legacy_handle(file_owner); unsigned i; for(i=0;i<NUMSTD;i++) if(child_files[i]==handle) child_files[i]=-1; }
 void kproc_standard_file_refs(ULONG *refs)
 { unsigned i; memset(refs,0,OPNFILES*sizeof(*refs));
   for (i=0;i<NUMSTD;i++) if (child_files[i]>=NUMSTD) refs[child_files[i]-NUMSTD]++; }
@@ -70,8 +71,9 @@ void xfs_proc_exit(PD *process)
         if (directories[drive]) decr_curdir_usage(directories[drive]);
 }
 void mark_bcbs_invalid(int drive) { CHECK(drive == 0); invalidations++; }
-long fs_close_backend(WORD handle,volatile BOOL *consumed)
+long fs_close_backend(FTAB *file_owner,volatile BOOL *consumed)
 {
+    WORD handle = fs_owner_legacy_handle(file_owner);
     if (handle==NUMSTD+2) {
         CHECK(sft[2].f_use>0); sft[2].f_use--; *consumed=TRUE;
         if (!sft[2].f_use) { sft[2].f_own=NULL; sft[2].f_ofd=NULL; }
@@ -184,7 +186,7 @@ int main(void)
     {
         FS_FILE_REFERENCE detached=FS_FILE_REFERENCE_INIT;
         FS_CLOSE_REPORT result;
-        detached.handle=NUMSTD; detached.incarnation=sft[0].f_incarnation; detached.owned=TRUE;
+        detached.owner=&sft[0]; detached.incarnation=sft[0].f_incarnation; detached.owned=TRUE;
         CHECK(fs_reference_close(&detached,TRUE,&result)==E_OK && !detached.owned &&
               !sft[0].f_use && !sft[0].f_staged_refs && !references);
     }

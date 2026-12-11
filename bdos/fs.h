@@ -56,7 +56,7 @@
  *  TOS 3.06            80                  75
  *  TOS 4.04            63                  19 [likely a per-process number]
  */
-#define OPNFILES    75              /* max open files in system */
+#define OPNFILES    75              /* classic and bootstrap file slots */
 #define NCURDIR     40              /* max current directories in use in system */
 #define NUMHANDLES  (NUMSTD+OPNFILES)
 
@@ -405,11 +405,11 @@ struct _bcb
 #define BIOS_HANDLE_MIN (-3L)
 #define IS_BIOS_HANDLE(v) ((long)(v) < 0L && (long)(v) >= BIOS_HANDLE_MIN)
 
-typedef struct
+typedef struct file_owner
 {
     OFD *f_ofd;
     PD  *f_own;         /* file owners */
-    int f_use;          /* live aliases plus kernel-owned residual references */
+    LONG f_use;         /* ordinary, staged and residual close rights */
     SBYTE f_bios;       /* negative device number, or zero for files */
 #if CONF_WITH_USER_ASPACE
     UQUAD f_incarnation; /* never reused, even if slot/OFD addresses are */
@@ -421,11 +421,14 @@ typedef struct
     BOOL f_close_busy, f_close_cleanup, f_close_staged;
 #if CONF_WITH_PROCESS_FILES
     BOOL f_process_private; /* Only the original PROCESS binding may expose this file. */
+    BOOL f_dynamic;
+    ULONG f_storage_pins;   /* keeps the allocation alive after revocation */
+    struct file_owner *f_prev, *f_next;
 #endif
     BOOL f_io_busy;
     UWORD f_open_mode;
 #endif
-    XFS_FILE *f_xfs;     /* Native XFS description owned by this SFT slot. */
+    XFS_FILE *f_xfs;     /* XFS description owned by this entry. */
 } FTAB;
 
 /* Borrowed lookup, valid only while the ordinary handle remains admitted.
@@ -453,11 +456,23 @@ typedef struct fs_handle {
 LONG fs_reference_pin(const FS_HANDLE *handle, FS_FILE_REFERENCE *out);
 #if CONF_WITH_FPOLL_TIME64
 /* A live managed alias may retain an SFT slot during another alias's close. */
-LONG fs_reference_pin_poll(WORD backend, UQUAD incarnation, FS_FILE_REFERENCE *out);
+LONG fs_reference_pin_poll(FTAB *owner, UQUAD incarnation, FS_FILE_REFERENCE *out);
 #endif
 LONG fs_reference_lookup(const FS_FILE_REFERENCE *reference, FS_HANDLE *out);
 LONG fs_reference_unpin(FS_FILE_REFERENCE *reference);
 
+WORD fs_owner_legacy_handle(const FTAB *owner); /* zero for a native owner */
+BOOL fs_owner_accessible(const FTAB *owner);
+#if CONF_WITH_PROCESS_FILES
+FTAB *fs_owner_create(void);
+void fs_owner_discard(FTAB *owner); /* failed publication, caller still owns provider */
+FTAB *fs_owner_first(void);
+FTAB *fs_owner_next(const FTAB *owner);
+UQUAD fs_owner_latest_incarnation(void);
+void fs_owner_hold(FTAB *owner);
+void fs_owner_put(FTAB *owner);
+LONG fs_owner_close_bounded(FTAB *owner, FS_CLOSE_REPORT *report);
+#endif
 #define GEMDOS_FCNTL  0x104
 #define GEMDOS_F_GETFD 1
 #define GEMDOS_F_SETFD 2

@@ -940,6 +940,11 @@ int main(void)
         XFS_FILE *image;
         UBYTE value;
         CHECK(xfs_open_description("C:\\A", RW_MODE, 0, FALSE, &image) == E_OK);
+        image->fp.links = INT16_MAX;
+        CHECK(xfs_hold_file(image) && image->fp.links == INT16_MAX + 1L);
+        image->fp.links = INT32_MAX;
+        CHECK(!xfs_hold_file(image) && image->fp.links == INT32_MAX);
+        image->fp.links = 1;
         CHECK(!sft[0].f_own && xfs_hold_file(image));
         CHECK(xfs_close_file(image) == E_OK && unpublished_closes == 2);
         CHECK(xfs_read(image, 1, &value) == 1 && value == 2);

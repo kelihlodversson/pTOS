@@ -11,12 +11,19 @@
 #define FS_CLEANUP_COMPLETE 2
 #define FS_CLEANUP_INVALIDATED 3
 
+/* Native cleanup tickets look up an incarnation in the live owner list.
+ * Nonzero handles identify classic slots, whose metadata survives a close. */
 typedef struct { UQUAD incarnation, reference; WORD handle; } FS_CLEANUP_TOKEN;
+struct file_owner;
 struct kproc;
 /* Trusted MOVE-ONLY live owner, not a user capability or residual ticket.
  * Initialize to zero. Never copy an owned record; storage must survive cleanup. */
-typedef struct { UQUAD incarnation; WORD handle; BOOL owned, closing; } FS_FILE_REFERENCE;
-#define FS_FILE_REFERENCE_INIT { 0, 0, FALSE, FALSE }
+typedef struct {
+    UQUAD incarnation;
+    struct file_owner *owner;
+    BOOL owned, closing;
+} FS_FILE_REFERENCE;
+#define FS_FILE_REFERENCE_INIT { 0, NULL, FALSE, FALSE }
 LONG fs_reference_acquire(struct kproc *source, LONG descriptor,
                           UQUAD expected_incarnation, FS_FILE_REFERENCE *out);
 #if CONF_WITH_PROCESS_FILES
@@ -26,7 +33,7 @@ LONG fs_reference_acquire_boot(struct _pd *,WORD,UQUAD,FS_FILE_REFERENCE *);
 LONG fs_reference_copy_staged(const FS_FILE_REFERENCE *, FS_FILE_REFERENCE *);
 BOOL fs_reference_publishable(const FS_FILE_REFERENCE *);
 void fs_reference_publish(FS_FILE_REFERENCE *);
-LONG fs_reference_unpublish(WORD backend,UQUAD incarnation,FS_FILE_REFERENCE *);
+LONG fs_reference_unpublish(struct file_owner *, UQUAD incarnation, FS_FILE_REFERENCE *);
 #endif
 
 typedef struct {
@@ -71,6 +78,6 @@ void fs_sft_invalidated(int slot);
 #if CONF_WITH_X86_64_MEMTEST
 void fs_close_test_exhaust(WORD handle);
 #endif
-long fs_close_backend(WORD handle, volatile BOOL *consumed);
+long fs_close_backend(struct file_owner *, volatile BOOL *consumed);
 #endif
 #endif

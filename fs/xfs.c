@@ -469,7 +469,7 @@ LONG xfs_clone_directory(const XFS_DIRREF *source, XFS_DIRREF *out)
 
 BOOL xfs_hold_file(XFS_FILE *description)
 {
-    if (description->fp.links <= 0 || description->fp.links == INT16_MAX)
+    if (description->fp.links <= 0 || description->fp.links == INT32_MAX)
         return FALSE;
     description->fp.links++;
     return TRUE;

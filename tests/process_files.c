@@ -1,11 +1,13 @@
 /* Production descriptor namespace + SFT close; disk/PROCESS execution modeled. */
 #define main legacy_close_fixture_main
 #define kproc_file_references_allowed legacy_reference_admission
-#define kproc_standard_file_invalidate legacy_invalidate
+#define kproc_file_owner_invalidate legacy_invalidate
 #define flush legacy_flush
+#define CLOSE_FIXTURE_CUSTOM_HEAP
 #include "fs_close.c"
+#undef CLOSE_FIXTURE_CUSTOM_HEAP
 #undef flush
-#undef kproc_standard_file_invalidate
+#undef kproc_file_owner_invalidate
 #undef kproc_file_references_allowed
 #undef main
 #include "process_files.h"
@@ -54,13 +56,16 @@ void kproc_standard_file_refs(ULONG *refs)
         const PROCESS_FILE_BINDING *binding;
 
         while ((fd = process_files_next(&processes[i].files, fd, &binding)) >= 0)
-            if (binding->handle >= NUMSTD)
-                refs[binding->handle - NUMSTD]++;
+            if (binding->file && fs_owner_legacy_handle(binding->file) >= NUMSTD)
+                refs[fs_owner_legacy_handle(binding->file) - NUMSTD]++;
     }
 }
-void kproc_standard_file_invalidate(WORD backend)
+void kproc_file_owner_invalidate(FTAB *file)
 {
-    int i;for(i=0;i<3;i++)process_files_invalidate(&processes[i].files,backend,sft[backend-NUMSTD].f_incarnation);
+    int i;
+
+    for (i = 0; i < 3; i++)
+        process_files_invalidate(&processes[i].files, file);
 }
 void flush(BCB *b)
 {
@@ -72,7 +77,7 @@ void flush(BCB *b)
         pin_during_flush = FALSE;
         CHECK(fs_sft_busy(0) && !fs_sft_accessible(0));
         CHECK(process_files_poll_pin(kproc_files(run), 0, 0, &poll_pin, &bios, &poll_generation) == E_OK);
-        CHECK(poll_pin.owned && poll_pin.handle == NUMSTD && !bios && poll_generation);
+        CHECK(poll_pin.owned && poll_pin.owner == &sft[0] && !bios && poll_generation);
         CHECK(fs_reference_ready(&poll_pin, FS_READY_READ) == EAGAIN);
     }
 #endif
@@ -89,9 +94,9 @@ static WORD open_bound(void)
 {
     LONG descriptor;
     open_file();
-    CHECK(process_files_open_begin(run,NUMSTD,NUMSTD-1)==ENHNDL);
-    descriptor=process_files_open_begin(run,NUMSTD,INT32_MAX);CHECK(descriptor>=NUMSTD);
-    CHECK(process_files_open_end(run,(WORD)descriptor,NUMSTD,FALSE)==E_OK);
+    CHECK(process_files_open_begin(run,&sft[0],NUMSTD-1)==ENHNDL);
+    descriptor=process_files_open_begin(run,&sft[0],INT32_MAX);CHECK(descriptor>=NUMSTD);
+    CHECK(process_files_open_end(run,descriptor,&sft[0],FALSE)==E_OK);
     return (WORD)descriptor;
 }
 static void inherit_files(UWORD policy)
@@ -112,8 +117,8 @@ static WORD xfs_second(void)
     LONG descriptor;
     CHECK(fs_sft_claim(1));sft[1].f_own=run;sft[1].f_use=1;sft[1].f_ofd=NULL;
     bind_xfs_file(1);sft[1].f_xfs->fp.pos=13;
-    descriptor=process_files_open_begin(run,NUMSTD+1,INT32_MAX);CHECK(descriptor>=NUMSTD);
-    CHECK(process_files_open_end(run,(WORD)descriptor,NUMSTD+1,FALSE)==E_OK);
+    descriptor=process_files_open_begin(run,&sft[1],INT32_MAX);CHECK(descriptor>=NUMSTD);
+    CHECK(process_files_open_end(run,descriptor,&sft[1],FALSE)==E_OK);
     return (WORD)descriptor;
 }
 #if CONF_WITH_FPIPE
@@ -127,7 +132,7 @@ BOOL kproc_user_copy_write(KPROC_USER_COPY *output, const void *value)
 
 static void pair_slot_exhaustion(void)
 {
-    WORD backends[] = { NUMSTD, NUMSTD + 1 };
+    FTAB *backends[] = { &sft[0], &sft[1] };
     KPROC_USER_COPY output = {0};
     unsigned active = allocations - frees;
 
@@ -217,10 +222,52 @@ static void sparse_bindings(void)
     puts("Sparse INT32_MAX aliases, retained generations, inheritance and bounded batch rollback: PASS");
 }
 
+static void native_owner_lifetime(void)
+{
+    FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
+    FS_CLOSE_REPORT report = {0};
+    FS_CLEANUP_TOKEN ticket;
+    FS_CLEANUP_STATUS status;
+    FS_HANDLE file;
+    FTAB *backend;
+    PROCESS_FD descriptor, alias;
+    unsigned before = allocations - frees, closed = closes, released = releases;
+
+    run = &owner;
+    backend = fs_owner_create();
+    CHECK(backend && backend == fs_owner_first());
+    bind_xfs_file(0);
+    backend->f_xfs = sft[0].f_xfs;
+    sft[0].f_xfs = NULL;
+    descriptor = process_files_open_begin(run, backend, INT32_MAX);
+    CHECK(descriptor == NUMSTD && process_files_open_end(run, descriptor, backend, 0) == E_OK);
+    alias = process_files_duplicate(run, descriptor, run, INT32_MAX, INT32_MAX);
+    CHECK(alias == INT32_MAX && fs_handle_lookup(alias, &file) == E_OK && file.slot == backend);
+    CHECK(ixforce(0, descriptor, &owner) == E_OK && PD_UFT(run)[0] == 0);
+    CHECK(fs_handle_lookup(0, &file) == E_OK && file.slot == backend);
+    CHECK(fs_reference_pin(&file, &pin) == E_OK);
+    CHECK(xclose(descriptor) == E_OK && xclose(0) == E_OK && xclose_fd(alias) == E_OK);
+    CHECK(closes == closed && backend->f_use == 1 && backend->f_staged_refs == 1);
+
+    report.error = report.last_error = EWRITF;
+    CHECK(fs_reference_dispose(&pin, &report) == E_OK && report.disposition == FS_CLOSE_TRANSFERRED);
+    ticket = report.token;
+    CHECK(!ticket.handle && ticket.incarnation == backend->f_incarnation);
+    CHECK(fs_cleanup_snapshot(&ticket, &status) == E_OK && status.state == FS_CLEANUP_PENDING);
+    fs_owner_hold(backend);
+    CHECK(fs_cleanup_retry(&ticket, &report) == E_OK && report.disposition == FS_CLOSE_CONSUMED);
+    CHECK(fs_cleanup_snapshot(&ticket, &status) == E_OK && status.state == FS_CLEANUP_COMPLETE);
+    CHECK(closes == closed + 1 && releases == released + 1 && fs_owner_first() == backend);
+    fs_owner_put(backend);
+    CHECK(!fs_owner_first() && fs_cleanup_retry(&ticket, &report) == EIHNDL);
+    CHECK(allocations - frees == before);
+    puts("Native open-file ownership, shared aliases and exact residual cleanup: PASS");
+}
+
 int main(void)
 {
-    WORD descriptor,backend,duplicate,second;
-    FS_HANDLE opened;
+    WORD descriptor,duplicate,second;
+    FS_HANDLE opened, resolved;
     UQUAD incarnation;
     FS_CLOSE_REPORT report;
     FS_CLEANUP_TOKEN residual;
@@ -231,12 +278,13 @@ int main(void)
     /* Initial KPROC precedes stdhdl_init in the real boot path. */
     memset(owner.p_uft,0,sizeof(owner.p_uft));
     CHECK(process_files_init(&processes[0].files,&processes[0],owner.p_uft));
-    CHECK(process_files_resolve(&owner,0,&backend,NULL)==EIHNDL);
+    CHECK(process_files_resolve(&owner,0,&resolved)==EIHNDL);
     for(order=0;order<NUMSTD;order++) CHECK(process_files_bind_bios(&owner,order,-1)==E_OK);
-    CHECK(process_files_resolve(&owner,0,&backend,NULL)==E_OK && backend==-1);
+    CHECK(process_files_resolve(&owner,0,&resolved)==E_OK && resolved.bios==-1);
     CHECK(xclose(NUMHANDLES)==EIHNDL && xclose(32767)==EIHNDL);
     puts("Empty initial UFT gains canonical BIOS bindings; invalid local Fclose retains EIHNDL: PASS");
     sparse_bindings();
+    native_owner_lifetime();
     for(order=0;order<2;order++) {
         run=&owner;descriptor=open_bound();CHECK(descriptor==NUMSTD);
         CHECK(ixforce(0,descriptor,&owner)==E_OK && sft[0].f_use==2);
@@ -258,14 +306,14 @@ int main(void)
     CHECK(process_files_fdflags(run, 0, FALSE, 0) == 0);
     inherit_files(PROCESS_FILES_EXEC);
     run = &child_pd;
-    CHECK(process_files_resolve(run, descriptor, &backend, NULL) == EIHNDL);
+    CHECK(process_files_resolve(run, descriptor, &resolved) == EIHNDL);
     CHECK(xclose(0) == E_OK);
     run = &owner;
     CHECK(process_files_fdflags(run, 0, TRUE, 1) == E_OK);
     inherit_files(PROCESS_FILES_STANDARD);
     run = &child_pd;
     CHECK(process_files_fdflags(run, 0, FALSE, 0) == 1);
-    CHECK(process_files_resolve(run, descriptor, &backend, NULL) == EIHNDL);
+    CHECK(process_files_resolve(run, descriptor, &resolved) == EIHNDL);
     CHECK(xclose(0) == E_OK);
     run = &owner;
     CHECK(process_files_fdflags(run, 0, TRUE, 0) == E_OK);
@@ -273,7 +321,7 @@ int main(void)
     run = &child_pd;
     CHECK(process_files_fdflags(run, descriptor, FALSE, 0) == 1);
     process_files_retire_image(run);
-    CHECK(process_files_resolve(run, descriptor, &backend, NULL) == EIHNDL);
+    CHECK(process_files_resolve(run, descriptor, &resolved) == EIHNDL);
     CHECK(xclose(0) == E_OK);
     run = &owner;
     CHECK(process_files_fdflags(run, descriptor, TRUE, GEMDOS_FD_CLOFORK) == E_OK);
@@ -288,18 +336,18 @@ int main(void)
     duplicate = (WORD)xdup(descriptor);
     CHECK(duplicate >= NUMSTD && duplicate != descriptor);
     inherit_files(PROCESS_FILES_LAUNCH);
-    CHECK(process_files_resolve(&child_pd, 0, &backend, NULL) == EIHNDL);
-    CHECK(process_files_resolve(&child_pd, descriptor, &backend, NULL) == EIHNDL);
+    CHECK(process_files_resolve(&child_pd, 0, &resolved) == EIHNDL);
+    CHECK(process_files_resolve(&child_pd, descriptor, &resolved) == EIHNDL);
     run = &child_pd;
     CHECK(process_files_fdflags(run, duplicate, FALSE, 0) == 0 && xclose(duplicate) == E_OK);
     run = &owner;
     CHECK(xclose(duplicate) == E_OK);
     CHECK(process_files_fdflags(run, 0, TRUE, GEMDOS_FD_CLOFORK | GEMDOS_FD_CLOEXEC) == E_OK);
     inherit_files(PROCESS_FILES_STANDARD);
-    CHECK(process_files_resolve(&child_pd, 0, &backend, NULL) == EIHNDL);
+    CHECK(process_files_resolve(&child_pd, 0, &resolved) == EIHNDL);
     inherit_files(PROCESS_FILES_ALL);
-    CHECK(process_files_resolve(&child_pd, descriptor, &backend, NULL) == EIHNDL);
-    CHECK(process_files_resolve(&child_pd, 0, &backend, NULL) == EIHNDL);
+    CHECK(process_files_resolve(&child_pd, descriptor, &resolved) == EIHNDL);
+    CHECK(process_files_resolve(&child_pd, 0, &resolved) == EIHNDL);
     CHECK(xclose(0) == E_OK && xclose(descriptor) == E_OK);
     CHECK(!sft[0].f_use && !sft[0].f_own);
     puts("Independent same-number parent/child bindings, both close orders, shared OFD cursor, exact refs: PASS");
@@ -316,14 +364,14 @@ int main(void)
     CHECK(fs_reference_unpin(&poll_pin) == E_OK && !poll_pin.owned);
     CHECK(xclose(0) == E_OK && !sft[0].f_use && !sft[0].f_staged_refs);
     descriptor = open_bound();
-    CHECK(fs_reference_pin_poll(descriptor, poll_pin.incarnation, &poll_pin) == EIHNDL);
+    CHECK(fs_reference_pin_poll(&sft[0], poll_pin.incarnation, &poll_pin) == EIHNDL);
     CHECK(!poll_pin.owned && xclose(descriptor) == E_OK);
     puts("Poll pins a live alias during close and rejects a stale SFT incarnation: PASS");
 #endif
     run=&owner;descriptor=open_bound();CHECK(ixforce(0,descriptor,&owner)==E_OK);
     duplicate=(WORD)xdup(0);CHECK(duplicate==NUMSTD+1);
     second=xfs_second();CHECK(second==NUMSTD+2);
-    CHECK(process_files_resolve(&owner,duplicate,&backend,NULL)==E_OK && backend==NUMSTD);
+    CHECK(process_files_resolve(&owner,duplicate,&resolved)==E_OK && resolved.slot==&sft[0]);
     CHECK(getofd(duplicate)==&file && !getofd(second));
     CHECK(fs_handle_lookup(second,&opened)==E_OK && opened.slot==&sft[1] && opened.slot->f_xfs);
     sft[1].f_xfs->fp.pos=29;inherit_files(PROCESS_FILES_ALL);
@@ -348,7 +396,7 @@ int main(void)
         {
             const PROCESS_FILE_BINDING *binding;
             CHECK(process_files_next(&imported, NUMSTD - 1, &binding) == NUMSTD);
-            CHECK(binding->handle == NUMSTD && binding->incarnation == sft[0].f_incarnation);
+            CHECK(binding->file == &sft[0] && binding->incarnation == sft[0].f_incarnation);
         }
         process_files_retire(&imported);CHECK(!sft[0].f_use);
     }
@@ -389,17 +437,17 @@ int main(void)
     CHECK(kproc_files_snapshot_prepare(snapshot,&processes[1],PROCESS_FILES_EXEC)==E_OK);
     incarnation=sft[0].f_incarnation;
     ofd_invalidate_drive(&media);CHECK(!kproc_files_snapshot_validate(snapshot));
-    CHECK(process_files_resolve(&owner,descriptor,&backend,NULL)==EIHNDL);
+    CHECK(process_files_resolve(&owner,descriptor,&resolved)==EIHNDL);
     kproc_files_snapshot_end(&snapshot);CHECK(!sft[0].f_use && !sft[0].f_staged_refs);
     CHECK(sft[0].f_incarnation==incarnation);
     puts("Authoritative media invalidation revokes exact source/target preparation without blocking teardown: PASS");
     /* Final XFS callback installs the same std number at a successor binding. */
     CHECK(fs_sft_claim(0));sft[0].f_own=run;sft[0].f_use=1;sft[0].f_ofd=NULL;
-    bind_xfs_file(0);descriptor=process_files_open_begin(run,NUMSTD,INT32_MAX);
-    CHECK(process_files_open_end(run,descriptor,NUMSTD,FALSE)==E_OK);
+    bind_xfs_file(0);descriptor=process_files_open_begin(run,&sft[0],INT32_MAX);
+    CHECK(process_files_open_end(run,descriptor,&sft[0],FALSE)==E_OK);
     xfs_second();CHECK(ixforce(0,descriptor,&owner)==E_OK);CHECK(xclose(descriptor)==E_OK);
     rebind_standard=TRUE;CHECK(xclose(0)==E_OK);rebind_standard=FALSE;
-    CHECK(process_files_resolve(&owner,0,&backend,NULL)==E_OK && backend==NUMSTD+1 && sft[1].f_use==2);
+    CHECK(process_files_resolve(&owner,0,&resolved)==E_OK && resolved.slot==&sft[1] && sft[1].f_use==2);
     CHECK(xclose(0)==E_OK && xclose(NUMSTD+1)==E_OK);
     puts("Consuming finalizer preserves a callback's successor descriptor generation: PASS");
     descriptor=open_bound();xfs_second();CHECK(ixforce(0,descriptor,&owner)==E_OK);CHECK(xclose(descriptor)==E_OK);
@@ -407,7 +455,7 @@ int main(void)
     CHECK(process_files_close(&owner,0,FALSE,&report)==EWRITF && report.disposition==FS_CLOSE_TRANSFERRED);
     CHECK(!rebind_retained && sft[0].f_cleanup_refs==1 && !sft[0].f_staged_refs);
     residual=report.token;fail_disk=FALSE;
-    CHECK(process_files_resolve(&owner,0,&backend,NULL)==E_OK && backend==NUMSTD+1);
+    CHECK(process_files_resolve(&owner,0,&resolved)==E_OK && resolved.slot==&sft[1]);
     CHECK(fs_cleanup_retry(&residual,&report)==E_OK && !sft[0].f_use);
     CHECK(xclose(0)==E_OK && xclose(NUMSTD+1)==E_OK);
     puts("Retained close with callback successor transfers the old exact owner to canonical recovery: PASS");

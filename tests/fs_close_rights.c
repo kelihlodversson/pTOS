@@ -1,7 +1,9 @@
 /* Compose production PROCESS CLOSE with the production consuming XFS backend.
  * Loader/CPU ownership is modeled; the driver close/finalizer is injected. */
 #define main close_backend_fixture_main
+#define CLOSE_FIXTURE_CUSTOM_HEAP
 #include "fs_close.c"
+#undef CLOSE_FIXTURE_CUSTOM_HEAP
 #undef main
 #include "../bdos/process_exec.c"
 static struct process_exec_handle *rights;

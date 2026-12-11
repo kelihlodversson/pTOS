@@ -10,9 +10,11 @@
 #define get_default_handle close_fixture_default
 #define kproc_uft close_fixture_uft
 #define kproc_file_references_allowed close_fixture_admission
-#define kproc_standard_file_invalidate close_fixture_invalidate
+#define kproc_file_owner_invalidate close_fixture_invalidate
+#define CLOSE_FIXTURE_CUSTOM_HEAP
 #include "fs_close.c"
-#undef kproc_standard_file_invalidate
+#undef CLOSE_FIXTURE_CUSTOM_HEAP
+#undef kproc_file_owner_invalidate
 #undef kproc_file_references_allowed
 #undef kproc_uft
 #undef get_default_handle
@@ -40,8 +42,8 @@ int main(void)
     CHECK(fs_sft_claim(0));sft[0].f_own=&child;sft[0].f_use=1;
     bind_xfs_file(0);
     driver_fs.release = retirement_release;
-    descriptor=(WORD)process_files_open_begin(&child,NUMSTD,INT32_MAX);
-    CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,NUMSTD,FALSE)==E_OK);
+    descriptor=(WORD)process_files_open_begin(&child,&sft[0],INT32_MAX);
+    CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,&sft[0],FALSE)==E_OK);
     kproc_destroy(&child);
     CHECK(retirement_callbacks==1 && !kproc_find(&child) && !kproc_find(&caller));
     CHECK(!kproc_list && !retired_processes && allocations==frees);

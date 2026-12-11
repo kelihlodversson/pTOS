@@ -9,7 +9,8 @@ typedef struct kproc_file_snapshot KPROC_FILE_SNAPSHOT;
 struct process_file_page;
 typedef struct {
     UQUAD generation, incarnation;
-    WORD handle;
+    FTAB *file;
+    WORD bios;
     UBYTE state, fd_flags;
 } PROCESS_FILE_BINDING;
 typedef struct {
@@ -61,7 +62,7 @@ PROCESS_FD process_files_next(const PROCESS_FILES *, PROCESS_FD previous,
                               const PROCESS_FILE_BINDING **);
 BOOL process_files_binding_matches(const PROCESS_FILES *, PROCESS_FD, UQUAD generation);
 LONG process_files_change_admission(PD *pd);
-LONG process_files_resolve(PD *,PROCESS_FD descriptor,WORD *backend,UQUAD *incarnation);
+LONG process_files_resolve(PD *, PROCESS_FD descriptor, FS_HANDLE *);
 #if CONF_WITH_FPOLL_TIME64
 UQUAD process_files_binding_generation(PD *, PROCESS_FD descriptor);
 /* Kernel-owned aliases can be retired after an admitted snapshot is done. */
@@ -71,12 +72,12 @@ LONG process_files_poll_pin(const PROCESS_FILES *, PROCESS_FD descriptor, UQUAD 
                             FS_FILE_REFERENCE *, WORD *bios, UQUAD *generation);
 #endif
 LONG process_files_open_bios(PD *, WORD bios, LONG max_fd);
-LONG process_files_open_begin(PD *,WORD backend,LONG max_fd);
-LONG process_files_open_end(PD *,PROCESS_FD descriptor,WORD backend,UBYTE fd_flags);
+LONG process_files_open_begin(PD *, FTAB *file, PROCESS_FD max_fd);
+LONG process_files_open_end(PD *, PROCESS_FD descriptor, FTAB *file, UBYTE fd_flags);
 #if CONF_WITH_FPIPE
 struct kproc_user_copy;
 /* Both new backends belong to the caller until the resident copy succeeds. */
-LONG process_files_open_pair(PD *, const WORD backend[2], struct kproc_user_copy *,
+LONG process_files_open_pair(PD *, FTAB *const files[2], struct kproc_user_copy *,
                             UBYTE, PROCESS_FD max_fd, BOOL wide);
 LONG process_files_receive(PD *, FS_FILE_REFERENCE *, unsigned,
                            struct kproc_user_copy *, UBYTE);
@@ -87,7 +88,7 @@ LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target, PROC
 LONG process_files_close_begin(PD *,PROCESS_FD descriptor,PROCESS_FILE_CLOSE *);
 LONG process_files_close_end(PROCESS_FILE_CLOSE *,FS_CLOSE_REPORT *);
 LONG process_files_close(PD *,PROCESS_FD descriptor,BOOL dispose,FS_CLOSE_REPORT *);
-void process_files_invalidate(PROCESS_FILES *,WORD backend,UQUAD incarnation);
+void process_files_invalidate(PROCESS_FILES *, FTAB *file);
 void process_files_retire(PROCESS_FILES *);
 void process_files_retire_image(PD *);
 LONG process_files_fdflags(PD *, PROCESS_FD descriptor, BOOL set, UQUAD flags);

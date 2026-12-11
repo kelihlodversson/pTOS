@@ -95,6 +95,17 @@ static LONG mapping_snapshot(VADDR output)
         if (j==i) v[MLT_OFD_REFS]+=sft[i].f_ofd->o_refs;
 #endif
     }
+#if CONF_WITH_PROCESS_FILES
+    {
+        const FTAB *owner;
+
+        for (owner = fs_owner_first(); owner; owner = fs_owner_next(owner))
+            if (owner->f_use) {
+                v[MLT_SFT_SLOTS]++;
+                v[MLT_SFT_REFS] += owner->f_use;
+            }
+    }
+#endif
     /* No fault, retain, reap or checkpoint: only resident checked copyout. */
     return aspace_copy_to_user(as,output,&snapshot,sizeof(snapshot))?E_OK:EIMBA;
 }
@@ -218,6 +229,17 @@ static long clone_request(uint64_t address, uint64_t size)
             out.count[SP_SFT_STAGED]+=sft[i].f_staged_refs;
             out.count[SP_SFT_CLEANUP]+=sft[i].f_cleanup_refs;
         }
+#if CONF_WITH_PROCESS_FILES
+        {
+            const FTAB *owner;
+
+            for (owner = fs_owner_first(); owner; owner = fs_owner_next(owner)) {
+                out.count[SP_SFT_USES] += owner->f_use;
+                out.count[SP_SFT_STAGED] += owner->f_staged_refs;
+                out.count[SP_SFT_CLEANUP] += owner->f_cleanup_refs;
+            }
+        }
+#endif
         for(i=0;i<NCURDIR;i++) out.count[SP_DIRECTORY_USES]+=dirtbl[i].use;
         return kproc_copy_to_user_resident((VADDR)address,&out,sizeof(out))?E_OK:EIMBA;
     }
@@ -356,11 +378,19 @@ static long clone_request(uint64_t address, uint64_t size)
     if ((size&0xffffffffffff0000ULL)==0xc9690000ULL) {
         if (!address && size>=0xc9690100ULL && size<=0xc9690107ULL) {
             ULONG count=0,i;
-            switch ((UWORD)(size&255)) {
+            const FTAB *owner;
+            UWORD field = (UWORD)(size & 255);
+
+            switch (field) {
             case 0: for (i=0;i<OPNFILES;i++) count+=sft[i].f_use;break;
             case 1: for (i=0;i<OPNFILES;i++) count+=sft[i].f_staged_refs;break;
             case 2: for (i=0;i<OPNFILES;i++) count+=sft[i].f_cleanup_refs;break;
-            default: return kproc_files_test_count((UWORD)((size&255)-3));
+            default: return kproc_files_test_count(field - 3);
+            }
+            for (owner = fs_owner_first(); owner; owner = fs_owner_next(owner)) {
+                if (field == 0) count += owner->f_use;
+                if (field == 1) count += owner->f_staged_refs;
+                if (field == 2) count += owner->f_cleanup_refs;
             }
             return (LONG)count;
         }

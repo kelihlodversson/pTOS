@@ -170,7 +170,7 @@ static LONG fileback_open(LONG handle, BOOL shared, BOOL write, FILE_BACKING **o
     FS_HANDLE opened;
     *out = NULL;
     fileback_reap();
-    if (handle < 0 || handle >= NUMHANDLES) return EIHNDL;
+    if (handle < 0) return EIHNDL;
     if (fs_handle_lookup(handle, &opened) != E_OK || opened.bios) return EIHNDL;
     if (opened.slot->f_xfs)
         return fileback_from_description(opened.slot->f_xfs, shared, write, FALSE, out);

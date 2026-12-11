@@ -439,13 +439,8 @@ LONG fs_handle_lookup(PROCESS_FD h, FS_HANDLE *handle)
         return EIHNDL;
 
 #if CONF_WITH_PROCESS_FILES
-    if (h >= 0 && process_files_managed(run)) {
-        WORD backend;
-        LONG error = process_files_resolve(run, h, &backend, NULL);
-        if (error != E_OK)
-            return error;
-        h = backend;
-    } else
+    if (h >= 0 && process_files_managed(run))
+        return process_files_resolve(run, h, handle);
 #endif
     if (h >= 0 && h < NUMSTD)
         h = PD_UFT(run)[h];

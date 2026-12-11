@@ -42,8 +42,21 @@ void panic(const char *format, ...) { fprintf(stderr,"panic: %s\n",format); abor
 BOOL kproc_file_references_allowed(PD *pd) { return pd!=&owner || !retiring; }
 SBYTE *kproc_uft(PD *pd) { return pd->p_uft; }
 SBYTE get_default_handle(int i) { (void)i; return -1; }
-void kproc_standard_file_invalidate(WORD handle)
-{ int i; for(i=0;i<NUMSTD;i++) if(owner.p_uft[i]==handle) owner.p_uft[i]=-1; }
+void kproc_file_owner_invalidate(FTAB *file_owner)
+{
+    WORD handle = fs_owner_legacy_handle(file_owner);
+    int i;
+
+    for (i = 0; i < NUMSTD; i++)
+        if (owner.p_uft[i] == handle)
+            owner.p_uft[i] = -1;
+}
+#if CONF_WITH_PROCESS_FILES && !defined(CLOSE_FIXTURE_CUSTOM_HEAP)
+extern void *calloc(size_t count, size_t size);
+extern void free(void *p);
+void *kalloc(ULONG bytes) { return calloc(1, bytes); }
+void kfree(void *p) { free(p); }
+#endif
 void mark_bcbs_invalid(int drive) {
 #ifdef PROCESS_SEARCH_FIXTURE
     CHECK(drive==0 || drive==2);
@@ -113,24 +126,26 @@ static FILESYS driver_fs = { .release = driver_release };
 static DEVDRV driver_device = { .close = driver_close };
 static struct ptos_xfs_extensions driver_extensions;
 
-static void bind_xfs_file(unsigned slot)
+static void attach_xfs_file(FTAB *file_owner, unsigned index)
 {
-    XFS_FILE *description = &descriptions[slot];
+    XFS_FILE *description = &descriptions[index];
 
     memset(description, 0, sizeof(*description));
     description->fp.links = 1;
     description->fp.dev = &driver_device;
     description->fp.fc.fs = &driver_fs;
     description->extensions = &driver_extensions;
-    sft[slot].f_xfs = description;
+    file_owner->f_xfs = description;
 }
+
+static void bind_xfs_file(unsigned slot) { attach_xfs_file(&sft[slot], slot); }
 
 #ifndef USE_PRODUCTION_XFS_IO
 /* The close-owner fixture supplies native descriptions in static storage.
  * The direct DEVDRV/FILESYS close is also tested in the standalone XFS test. */
 BOOL xfs_hold_file(XFS_FILE *description)
 {
-    CHECK(description->fp.links > 0 && description->fp.links < INT16_MAX);
+    CHECK(description->fp.links > 0 && description->fp.links < INT32_MAX);
     description->fp.links++;
     return TRUE;
 }
@@ -184,8 +199,8 @@ LONG __attribute__((weak)) process_files_duplicate(PD *source, PROCESS_FD handle
 { (void)source; (void)handle; (void)target; (void)destination; (void)max_fd; CHECK(0); return EINVFN; }
 LONG __attribute__((weak)) process_files_force_bios(PD *pd,PROCESS_FD descriptor,WORD bios)
 { (void)pd; (void)descriptor; (void)bios; CHECK(0); return EINVFN; }
-LONG __attribute__((weak)) process_files_resolve(PD *pd,PROCESS_FD descriptor,WORD *backend,UQUAD *incarnation)
-{ (void)pd; (void)descriptor; (void)backend; (void)incarnation; CHECK(0); return EINVFN; }
+LONG __attribute__((weak)) process_files_resolve(PD *pd, PROCESS_FD descriptor, FS_HANDLE *out)
+{ (void)pd; (void)descriptor; (void)out; CHECK(0); return EINVFN; }
 #endif
 
 int main(void)

@@ -79,8 +79,8 @@ BOOL aspace_release_lazy(ASPACE *as, VADDR address, VADDR bytes)
 { (void)as; (void)address; (void)bytes; abort(); }
 BOOL aspace_move_private(ASPACE *from, ASPACE *to, VADDR address, VADDR bytes, UWORD prot)
 { (void)from; (void)to; (void)address; (void)bytes; (void)prot; abort(); }
-#if CONF_WITH_MULTITHREADING
 FTAB sft[OPNFILES];
+#if CONF_WITH_MULTITHREADING
 static OFD callback_file;
 static unsigned child_finalizers;
 BOOL ksched_pid_reserved(WORD pid) { (void)pid; return FALSE; }
@@ -102,8 +102,8 @@ BOOL __attribute__((weak)) fs_sft_busy(int index) { assert(index>=0 && index<OPN
 #ifndef OBSERVER_WITH_CLOSE_FIXTURE
 static FS_ERROR_STATE observer_error;
 FS_ERROR_STATE *fs_error_current(void) { return &observer_error; }
-long fs_close_backend(WORD handle, volatile BOOL *consumed)
-{ (void)handle; (void)consumed; abort(); }
+long fs_close_backend(FTAB *owner, volatile BOOL *consumed)
+{ (void)owner; (void)consumed; abort(); }
 void mark_bcbs_invalid(int drive) { (void)drive; abort(); }
 #endif
 void proc_exec_owner_exit(KPROC *owner)
@@ -137,7 +137,7 @@ static void check_standard_invalidation(void)
     for (i=0; i<ARRAY_SIZE(bindings); i++) {
         original[i]=*bindings[i];
         /* Model existing aliases without opening or closing a file. */
-        bindings[i]->handle=i==2 ? NUMSTD+1 : NUMSTD;
+        bindings[i]->file = &sft[i == 2 ? 1 : 0];
         bindings[i]->incarnation=i==2 ? 2 : 1;
     }
     sft[0].f_incarnation=1;
@@ -145,14 +145,14 @@ static void check_standard_invalidation(void)
     parent->uft[0]=NUMSTD;
     process->uft[1]=NUMSTD;
     process->uft[2]=NUMSTD+1;
-    kproc_standard_file_invalidate(NUMSTD);
+    kproc_file_owner_invalidate(&sft[0]);
     assert(parent->uft[0]<0 && process->uft[1]<0 && process->uft[2]==NUMSTD+1);
 #if CONF_WITH_PROCESS_FILES
     for (i=0; i<ARRAY_SIZE(bindings); i++) *bindings[i]=original[i];
     sft[0].f_incarnation=0;
-    parent->uft[0]=original[0].handle;
-    process->uft[1]=original[1].handle;
-    process->uft[2]=original[2].handle;
+    parent->uft[0]=original[0].bios;
+    process->uft[1]=original[1].bios;
+    process->uft[2]=original[2].bios;
 #endif
 }
 

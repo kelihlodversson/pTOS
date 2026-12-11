@@ -36,6 +36,29 @@ LONG xfs_bio_sync_all(void)
 
 int kprintf(const char *format,...)
 { CHECK(!strncmp(format,"Shutdown:",9)); shutdown_errors++; return 0; }
+
+#if CONF_WITH_PROCESS_FILES
+static void native_owner_shutdown(void)
+{
+    FTAB *first = fs_owner_create();
+    FTAB *second = fs_owner_create();
+    FS_FILE_REFERENCE staged = FS_FILE_REFERENCE_INIT;
+
+    CHECK(first && second);
+    attach_xfs_file(first, 0);
+    attach_xfs_file(second, 1);
+    CHECK(fs_reference_unpublish(second, second->f_incarnation, &staged) == E_OK);
+
+    close_files();
+    CHECK(closes == 1 && releases == 1 && fs_owner_first() == second);
+    CHECK(second->f_use == 1 && second->f_staged_refs == 1);
+    CHECK(fs_reference_unpin(&staged) == E_OK && !fs_owner_first());
+    close_files();
+    CHECK(closes == 2 && releases == 2 && shutdown_errors == 2);
+    puts("Native owner shutdown reclaims ordinary references and preserves staged ownership: PASS (host)");
+}
+#endif
+
 int main(void)
 {
     FS_CLOSE_REPORT result;
@@ -80,7 +103,7 @@ int main(void)
     CHECK(fs_cleanup_retry(&ticket,&result)==EIHNDL);
     {
         FS_FILE_REFERENCE staged=FS_FILE_REFERENCE_INIT;
-        staged.handle=NUMSTD; staged.incarnation=sft[0].f_incarnation; staged.owned=TRUE;
+        staged.owner=&sft[0]; staged.incarnation=sft[0].f_incarnation; staged.owned=TRUE;
         CHECK(fs_reference_close(&staged,TRUE,&result)==E_OK && !staged.owned &&
               freed==3 && !sft[0].f_staged_refs);
     }
@@ -103,5 +126,8 @@ int main(void)
     puts("Global sync preserves live ownership and retries dirty data after failure: PASS");
     puts("Production shutdown recovers service reference without consuming staged owner: PASS (host)");
     puts("Production shutdown: bounded residual failure, unlinked FAT recovery, mixed live/service aliases and exactly once: PASS (host)");
+#if CONF_WITH_PROCESS_FILES
+    native_owner_shutdown();
+#endif
     return 0;
 }
