@@ -507,7 +507,7 @@ static void test_public_fork(void)
 #endif
 #if defined(TEST_WITH_FPOLL_TIME64)
 #if defined(TEST_WITH_FORK)
-static int inherits_process_fd(short fd, int expect, const PROCESS_COMPLETION *completion)
+static int inherits_process_fd(long fd, int expect, const PROCESS_COMPLETION *completion)
 {
     long child = Pfork();
     long waited;
@@ -524,7 +524,7 @@ static int inherits_process_fd(short fd, int expect, const PROCESS_COMPLETION *c
     return (waited >> 16) == child && !(waited & 65535);
 }
 #endif
-static long launch_to_descriptor(short fd, const char *path, char *argument)
+static long launch_to_descriptor(long fd, const char *path, char *argument)
 {
     char *argv[] = {(char *)path, argument, NULL};
     char *envp[] = {NULL};
@@ -542,9 +542,23 @@ static void test_process_fd(void)
     static const char child_path[] = "C:\\FORKPAR.TOS";
     PROCESS_COMPLETION first = {0}, second;
     PTOS_POLLFD readiness = {0};
-    long fd = trap_1_w(GEMDOS_PFDOPEN), pid, alias, status;
+    const unsigned long limit = 32768;
+    long *aliases = malloc(limit * sizeof(*aliases));
+    unsigned long count = 0;
+    long fd, pid, alias, status;
 
-    ptest_assert_msg(fd >= 0, "Pfdopen creates a process observation descriptor");
+    ptest_assert_msg(aliases != NULL, "allocate process descriptor pressure fixture");
+    if (!aliases) return;
+    while (count < limit) {
+        alias = Fdup(1);
+        if (alias < 0) break;
+        aliases[count++] = alias;
+        if (alias == (long)limit - 1) break;
+    }
+    fd = trap_1_w(GEMDOS_PFDOPEN);
+    while (count) ptest_assert_msg(Fclose(aliases[--count]) == 0, "release pressure fixture alias");
+    free(aliases);
+    ptest_assert_msg(fd >= (long)limit, "Pfdopen creates a process descriptor above the legacy range");
     if (fd < 0) return;
     readiness.fd = fd;
     readiness.events = PTOS_POLLIN;
@@ -575,9 +589,9 @@ static void test_process_fd(void)
                          (first.number_low || first.number_high) && (first.order_low || first.order_high),
                          "reaped process retains full immutable completion after copyout failure");
 #if defined(TEST_WITH_FORK)
-        ptest_assert_msg(inherits_process_fd((short)fd, 0, &first),
+        ptest_assert_msg(inherits_process_fd(fd, 0, &first),
                          "Pfork skips a bound process descriptor with FD_CLOFORK set");
-        ptest_assert_msg(Fcntl(fd, 0, F_SETFD) == 0 && inherits_process_fd((short)fd, 1, &first),
+        ptest_assert_msg(Fcntl(fd, 0, F_SETFD) == 0 && inherits_process_fd(fd, 1, &first),
                          "Pfork inherits an opted-in description and child's close leaves the parent's reference");
 #endif
         if (alias >= 0) {

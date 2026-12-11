@@ -542,13 +542,13 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
     if (result)
         goto done;
     if (request.reserved || (request.flags & ~PEXECVE_ACCESSORY) ||
-        request.process_fd < -1 || request.process_fd > 32767 ||
+        request.process_fd < -1 ||
         (deferred && request.process_fd != -1)) {
         result = EINVAL;
         goto done;
     }
     if (request.process_fd >= 0) {
-        result = process_fd_bind_begin((WORD)request.process_fd, &binding);
+        result = process_fd_bind_begin(request.process_fd, &binding);
         if (result)
             goto done;
     }

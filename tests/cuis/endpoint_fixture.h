@@ -24,7 +24,7 @@ LONG fs_handle_lookup(int fd, FS_HANDLE *handle)
     return E_OK;
 }
 
-static UQUAD fixture_process_binding(PD *owner, WORD fd);
+static UQUAD fixture_process_binding(PD *owner, PROCESS_FD fd);
 UQUAD process_files_binding_generation(PD *owner, PROCESS_FD fd)
 {
     return owner == endpoint_owner && fd == NUMSTD && endpoint_slot.f_xfs ?
@@ -68,7 +68,7 @@ static struct process_file {
 } fixture_process_files[CUIS_RECEIPT_SLOTS + 2];
 static UQUAD fixture_process_generation;
 
-static struct process_file *fixture_process_alias(WORD fd)
+static struct process_file *fixture_process_alias(PROCESS_FD fd)
 {
     ULONG i;
 
@@ -80,7 +80,7 @@ static struct process_file *fixture_process_alias(WORD fd)
     return NULL;
 }
 
-static UQUAD fixture_process_binding(PD *owner, WORD fd)
+static UQUAD fixture_process_binding(PD *owner, PROCESS_FD fd)
 {
     struct process_file *file = owner == run ? fixture_process_alias(fd) : NULL;
 
@@ -89,7 +89,7 @@ static UQUAD fixture_process_binding(PD *owner, WORD fd)
 
 LONG xpfdopen(void)
 {
-    WORD fd = NUMSTD + 1;
+    PROCESS_FD fd = 65536;
     ULONG i;
 
     while (fixture_process_alias(fd)) fd++;

@@ -88,13 +88,13 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
     }
     fd = xpfdopen();
     if (fd < 0) { result = fd; goto done; }
-    binding.descriptor = (WORD)fd;
-    binding.generation = process_files_binding_generation(run, (WORD)fd);
-    result = process_fd_pin((WORD)fd, &binding);
+    binding.descriptor = fd;
+    binding.generation = process_files_binding_generation(run, fd);
+    result = process_fd_pin(fd, &binding);
     if (result)
         goto done;
     if (policy & CUIS_RECEIPT_CONSOLE) {
-        result = process_fd_pin((WORD)fd, &console);
+        result = process_fd_pin(fd, &console);
         if (result)
             goto done;
     }
@@ -260,7 +260,7 @@ LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c,
     if (action == CUIS_RECEIPT_FINISH_LAUNCH) {
         ULONG launcher = kthread_tid(ksched_exit_thread(run));
         BOOL drop;
-        if (!launcher || a > 32767 || b || c || d) { result = EINVAL; goto done; }
+        if (!launcher || a > INT32_MAX || b || c || d) { result = EINVAL; goto done; }
         flags = cuis_input_lock();
         client = owned_client(session);
         result = client && take_launcher_receipt(client, launcher, (LONG)a, &binding, &drop) ? E_OK : EIHNDL;
