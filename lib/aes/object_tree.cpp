@@ -750,20 +750,13 @@ bool classic_object_call(const ClassicTree &view, uint16_t opcode, const int16_t
 
     ClassicOperand operand;
     if (!operand.decode(view, index, source, global, opcode == OBJC_EDIT)) return false;
-    OBJECT *tree = operand.tree;
-
     if (opcode == OBJC_EDIT) {
-        output[0] = mt_objc_edit(tree, 1, input[1], output + 1, input[3], global);
+        output[0] = aes_edit_classic(operand.tree, input[1], output + 1, input[3], view.address, index, global);
         return true;
     }
 
     const GRECT clip{input[2], input[3], input[4], input[5]};
-    AES_WINDOW_SCOPE scope{};
-    if (clip.g_w > 0 && clip.g_h > 0)
-        aes_classic_draw_begin(global, &clip, &scope);
-    output[0] = mt_objc_change(tree, 1, input[1], clip.g_x, clip.g_y,
-                               clip.g_w, clip.g_h, input[6], input[7], global);
-    if (scope.token && !mt_wind_draw_end(&scope, global)) output[0] = 0;
+    output[0] = aes_change_classic(operand.tree, &clip, input[6], view.address, index, global);
     return !output[0] || operand.publish(view, index, source.state.value());
 }
 
@@ -1159,6 +1152,8 @@ bool walk_paint(const ClassicTree &view, ClassicObject &source, int16_t index, i
         if (!view.load(child, entry) ||
             !walk_paint(view, entry, child, depth - 1, x + entry.x.value(),
                         y + entry.y.value(), remaining, painter, global)) return false;
+        /* Any USERDEF in the subtree may have changed this sibling link. */
+        if (painter && !view.load(child, entry)) return false;
         child = entry.next.value();
     }
     return true;

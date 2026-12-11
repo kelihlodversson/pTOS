@@ -51,6 +51,10 @@ LONG aes_paint_begin(AESGLOBAL *global, struct vdi_surface *surface, WORD x, WOR
 BOOL aes_paint_end(AESGLOBAL *global, LONG token);
 WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, uint32_t tree, WORD start,
                         aes_classic_paint paint, void *argument);
+WORD aes_edit_classic(OBJECT *operand, WORD key, WORD *cursor, WORD kind,
+                      uint32_t tree, WORD start, AESGLOBAL *global);
+WORD aes_change_classic(OBJECT *operand, const GRECT *clip, WORD state,
+                        uint32_t tree, WORD start, AESGLOBAL *global);
 BOOL aes_classic_paint_object(struct painter *painter, OBJECT *object, LONG x, LONG y);
 void *aes_render_alloc(struct painter *painter, LONG bytes);
 WORD aes_render_free(void *memory);
