@@ -661,11 +661,24 @@ BOOL kproc_create(PD *pd)
     if(exists)return TRUE;
     process=KPROC_ALLOC();if(!process)return FALSE;
     bzero(process,sizeof(*process));
+#if CONF_WITH_PROCESS_FILES
+    if (!process_files_prepare(&process->files, pd)) {
+        process_files_discard_unpublished(&process->files);
+        KPROC_FREE(process);
+        return FALSE;
+    }
+#endif
     kowner_enter(&guard,KOWNER_PROCESS);
     exists=kproc_find(pd)!=NULL;
     created=!exists && kproc_create_owned(process,pd);
     kowner_leave(&guard);
-    if(!created) { kowner_assert_unlocked();KPROC_FREE(process); }
+    if (!created) {
+        kowner_assert_unlocked();
+#if CONF_WITH_PROCESS_FILES
+        process_files_discard_unpublished(&process->files);
+#endif
+        KPROC_FREE(process);
+    }
     return exists || created;
 }
 

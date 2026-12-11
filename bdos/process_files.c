@@ -6,6 +6,7 @@
 #include "fpoll_kernel.h"
 #include "kproc.h"
 #include "kheap.h"
+#include "kowner.h"
 #include "gemerror.h"
 #include "console.h"
 #include "string.h"
@@ -325,25 +326,73 @@ static LONG mutate(PROCESS_FILES *table,UQUAD *generation)
     }
     return E_OK;
 }
+/* A legacy owner carries at most one explicit reference beyond the
+ * canonical bindings, its original UFT aliases and the internal holds. */
+static void classic_reference_counts(const SBYTE *standard, ULONG *references)
+{
+    WORD i;
+
+    kproc_standard_file_refs(references);
+    for (i = 0; i < NUMSTD; i++)
+        if (legacy_handle(standard[i]))
+            references[standard[i] - NUMSTD]++;
+}
+
+static BOOL classic_explicit(const FTAB *slot, const PD *pd, ULONG aliases)
+{
+    return slot->f_own == pd && slot->f_use > 0 &&
+           (ULONG)slot->f_use > aliases + slot->f_staged_refs + slot->f_cleanup_refs;
+}
+
+BOOL process_files_prepare(PROCESS_FILES *table, PD *pd)
+{
+    BOOL needed[(NUMHANDLES + FD_PAGE_MASK) / FD_PAGE_SIZE] = {0};
+    ULONG references[OPNFILES];
+    KOWNER_GUARD guard;
+    unsigned i;
+
+    memset(table, 0, sizeof(*table));
+    table->first_free = NUMSTD;
+    kowner_enter(&guard, KOWNER_PROCESS);
+    for (i = 0; i < OPNFILES && sft[i].f_own != pd; i++) { }
+    if (i < OPNFILES) {
+        classic_reference_counts(pd->p_uft, references);
+        for (; i < OPNFILES; i++)
+            if (classic_explicit(&sft[i], pd, references[i]))
+                needed[(i + NUMSTD) >> FD_PAGE_SHIFT] = TRUE;
+    }
+    kowner_leave(&guard);
+
+    for (i = 0; i < ARRAY_SIZE(needed); i++)
+        if (needed[i] && !allocate_page(table, (PROCESS_FD)i << FD_PAGE_SHIFT))
+            return FALSE;
+    return TRUE;
+}
+
+void process_files_discard_unpublished(PROCESS_FILES *table)
+{
+    discard_pages(table);
+}
+
 BOOL process_files_init(PROCESS_FILES *table,KPROC *owner,SBYTE *standard)
 {
     WORD i;
+    ULONG page;
     ULONG references[OPNFILES];
     PD *pd=kproc_live_pd(owner);
-    memset(table,0,sizeof(*table));table->owner=owner;
-    table->number=kproc_ref_number(owner);table->standard=standard;table->first_free=NUMSTD;
+    table->owner=owner;
+    table->number=kproc_ref_number(owner);table->standard=standard;
     if (!pd || !next_id(&table->epoch)) return FALSE;
     /* A retained PE_GO basepage can already own legacy explicit descriptors.
      * Existing canonical bindings and its own standard aliases explain all
      * other ordinary references; f_own alone is never an ownership proof. */
-    kproc_standard_file_refs(references);
+    classic_reference_counts(standard, references);
     for (i=0;i<NUMSTD;i++) {
         PROCESS_FILE_BINDING *binding=&table->standard_binding[i];
         WORD h=standard[i];
         if (!h) continue;
         if (h>=0) {
             if (!legacy_handle(h) || !sft[h-NUMSTD].f_incarnation || !fs_sft_accessible(h-NUMSTD)) return FALSE;
-            references[h-NUMSTD]++;
             binding->file = &sft[h - NUMSTD];
             binding->incarnation = binding->file->f_incarnation;
         } else {
@@ -358,25 +407,18 @@ BOOL process_files_init(PROCESS_FILES *table,KPROC *owner,SBYTE *standard)
     for (i=0;i<OPNFILES;i++) {
         FTAB *slot=&sft[i];
         PROCESS_FILE_BINDING *binding;
-        if (slot->f_own!=pd || slot->f_use<=0 ||
-            (ULONG)slot->f_use<=references[i]+slot->f_staged_refs+slot->f_cleanup_refs) continue;
-        if (!slot->f_incarnation || !fs_sft_accessible(i)) goto fail;
-        binding = pin_binding(table, i + NUMSTD, TRUE);
-        if (!binding) goto fail;
-        if (!next_id(&binding->generation)) {
-            unpin_binding(table, i + NUMSTD);
-            goto fail;
-        }
+        if (!classic_explicit(slot, pd, references[i])) continue;
+        if (!slot->f_incarnation || !fs_sft_accessible(i)) return FALSE;
+        binding = find_binding(table, i + NUMSTD);
+        if (!binding || !next_id(&binding->generation)) return FALSE;
         /* Legacy Fdup uses a separate SFT slot, so one residual ordinary
          * reference is the sole explicit binding for this legacy owner. */
         binding->file=slot;binding->incarnation=slot->f_incarnation;
         set_binding_state(table, i + NUMSTD, binding, FILE_LIVE);
-        unpin_binding(table, i + NUMSTD);
     }
+    for (page = 0; page < table->page_count; page++)
+        if (!table->pages[page]->used) return FALSE;
     return TRUE;
-fail:
-    discard_pages(table);
-    return FALSE;
 }
 BOOL process_files_managed(PD *pd) { return kproc_files(pd)!=NULL; }
 LONG process_files_change_admission(PD *pd)

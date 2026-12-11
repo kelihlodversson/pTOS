@@ -36,14 +36,17 @@ static long _cdecl retirement_release(fcookie *cookie)
 #endif
 int main(void)
 {
-    WORD descriptor;
-    /* The predecessor owns the live-list link used to locate child. */
-    CHECK(kproc_create(&child) && kproc_create(&caller));run=&child;
+    FS_HANDLE imported;
+
+    /* A retained classic basepage can have an explicit handle before its
+     * PROCESS is created. Creation imports that right under the owner lock. */
+    run=&child;
     CHECK(fs_sft_claim(0));sft[0].f_own=&child;sft[0].f_use=1;
     bind_xfs_file(0);
     driver_fs.release = retirement_release;
-    descriptor=(WORD)process_files_open_begin(&child,&sft[0],INT32_MAX);
-    CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,&sft[0],FALSE)==E_OK);
+    /* The predecessor owns the live-list link used to locate child. */
+    CHECK(kproc_create(&child) && kproc_create(&caller));
+    CHECK(fs_handle_lookup(NUMSTD,&imported)==E_OK && imported.slot==&sft[0]);
     kproc_destroy(&child);
     CHECK(retirement_callbacks==1 && !kproc_find(&child) && !kproc_find(&caller));
     CHECK(!kproc_list && !retired_processes && allocations==frees);

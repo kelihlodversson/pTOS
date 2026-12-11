@@ -10,8 +10,11 @@
 
 /* This fixture never requests descriptor inheritance. Separate hosted
  * descriptor fixtures exercise the real snapshot implementation. */
+BOOL process_files_prepare(PROCESS_FILES *files,PD *pd)
+{ (void)files; (void)pd; return TRUE; }
 BOOL process_files_init(PROCESS_FILES *files,KPROC *owner,SBYTE *standard)
 { (void)files; (void)owner; (void)standard; return TRUE; }
+void process_files_discard_unpublished(PROCESS_FILES *files) { (void)files; }
 void process_files_retire(PROCESS_FILES *files) { (void)files; }
 LONG kproc_files_snapshot_begin(KPROC *source,KPROC_FILE_SNAPSHOT **snapshot)
 { (void)source; (void)snapshot; CHECK(0); return EINVFN; }

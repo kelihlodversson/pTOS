@@ -52,7 +52,11 @@ void process_files_invalidate_epoch(PROCESS_FILES *);
 #define PROCESS_FILES_ALL         2U /* every inheritable descriptor, including close-on-exec (clone) */
 #define PROCESS_FILES_EXEC        3U /* descriptors surviving exec (Pexec) */
 #define PROCESS_FILES_LAUNCH      4U /* descriptors surviving both fork and exec (Pclone) */
+/* Prepare an unpublished table, then import live bindings under the owner
+ * lock. A discarded import owns storage only and must be freed unlocked. */
+BOOL process_files_prepare(PROCESS_FILES *, PD *);
 BOOL process_files_init(PROCESS_FILES *,struct kproc *,SBYTE *standard);
+void process_files_discard_unpublished(PROCESS_FILES *);
 /* KPROC-owned accessors: no numeric PID/PD reincarnation grants authority. */
 PROCESS_FILES *kproc_files(PD *pd);
 PROCESS_FILES *kproc_ref_files(struct kproc *owner);

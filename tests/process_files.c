@@ -88,6 +88,7 @@ static void init_process(int i,PD *pd)
     int j;CHECK(processes[i].refs<=1);
     memset(pd,0,sizeof(*pd));for(j=0;j<NUMSTD;j++)pd->p_uft[j]=-1;
     processes[i].pd=pd;processes[i].refs=1;processes[i].dead=FALSE;processes[i].number++;
+    CHECK(process_files_prepare(&processes[i].files,pd));
     CHECK(process_files_init(&processes[i].files,&processes[i],pd->p_uft));
 }
 static WORD open_bound(void)
@@ -277,6 +278,7 @@ int main(void)
     init_process(0,&owner);init_process(1,&child_pd);init_process(2,&other_pd);
     /* Initial KPROC precedes stdhdl_init in the real boot path. */
     memset(owner.p_uft,0,sizeof(owner.p_uft));
+    CHECK(process_files_prepare(&processes[0].files,&owner));
     CHECK(process_files_init(&processes[0].files,&processes[0],owner.p_uft));
     CHECK(process_files_resolve(&owner,0,&resolved)==EIHNDL);
     for(order=0;order<NUMSTD;order++) CHECK(process_files_bind_bios(&owner,order,-1)==E_OK);
@@ -383,16 +385,23 @@ int main(void)
     CHECK(!sft[0].f_use && !sft[1].f_use);run=&owner;
     puts("Displaced local/backend numbers and ALL snapshot retain exact OFD/XFS identities and shared cursors: PASS");
     {
-        PD boot;PROCESS_FILES imported;
+        PD boot;PROCESS_FILES imported;KOWNER_GUARD guard;
         memset(&boot,0,sizeof(boot));for(order=0;order<NUMSTD;order++)boot.p_uft[order]=-1;
         open_file();sft[0].f_own=&boot;run=&boot;boot.p_uft[0]=NUMSTD;sft[0].f_use++;
         CHECK(process_files_inherit(&child_pd,&boot,PROCESS_FILES_EXEC)==E_OK && sft[0].f_use==3);
         CHECK(xclose(0)==E_OK && xclose(NUMSTD)==E_OK && sft[0].f_use==1);
         run=&child_pd;CHECK(getofd(0)==&file && xclose(0)==E_OK && !sft[0].f_use);
         run=&owner;open_file();owner.p_uft[0]=owner.p_uft[1]=NUMSTD;
+        CHECK(process_files_prepare(&imported,&owner));
+        kowner_enter(&guard,KOWNER_PROCESS);
         CHECK(!process_files_init(&imported,&processes[0],owner.p_uft));
+        kowner_leave(&guard);
+        process_files_discard_unpublished(&imported);
         owner.p_uft[0]=owner.p_uft[1]=-1;
+        CHECK(process_files_prepare(&imported,&owner));
+        kowner_enter(&guard,KOWNER_PROCESS);
         CHECK(process_files_init(&imported,&processes[0],owner.p_uft));
+        kowner_leave(&guard);
         {
             const PROCESS_FILE_BINDING *binding;
             CHECK(process_files_next(&imported, NUMSTD - 1, &binding) == NUMSTD);
