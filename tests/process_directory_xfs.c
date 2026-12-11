@@ -10,12 +10,8 @@
 static PD parent, child, grandchild;
 static UBYTE parent_drive, child_drive, grandchild_drive;
 PD *run = &parent;
-#if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE test_disk_error;
 FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
-#else
-FS_ERROR_STATE fs_legacy_error;
-#endif
 LONG drvbits;
 static UBYTE parent_dirs[NUMCURDIR], child_dirs[NUMCURDIR], grandchild_dirs[NUMCURDIR];
 static unsigned char live[4096];
@@ -29,7 +25,44 @@ static BOOL reject_open;
 static long last_start;
 static WORD last_device;
 FTAB sft[OPNFILES];
-BOOL fs_sft_claim(int slot) { CHECK(slot == 0); return !reject_open; }
+static FTAB file_owner;
+static PROCESS_FILES descriptor_table = { .owner = (KPROC *)&parent };
+
+/* The resolver owns the provider file until descriptor publication. */
+FTAB *fs_owner_create(void)
+{
+    CHECK(!file_owner.f_dynamic);
+    file_owner.f_dynamic = TRUE;
+    file_owner.f_use = 1;
+    return &file_owner;
+}
+
+void fs_owner_discard(FTAB *owner)
+{
+    CHECK(owner == &file_owner && owner->f_dynamic);
+    memset(owner, 0, sizeof(*owner));
+}
+
+BOOL fs_sft_claim(int slot) { (void)slot; abort(); }
+PROCESS_FILES *kproc_files(PD *pd)
+{ return pd == &parent ? &descriptor_table : NULL; }
+PD *kproc_live_pd(const KPROC *owner)
+{ return owner == descriptor_table.owner ? &parent : NULL; }
+BOOL process_files_managed(PD *pd) { return kproc_files(pd) != NULL; }
+
+LONG process_files_open_begin(PD *pd, FTAB *owner, PROCESS_FD max_fd)
+{
+    CHECK(pd == &parent && owner == &file_owner && owner->f_dynamic);
+    return reject_open || max_fd < NUMSTD ? ENHNDL : NUMSTD;
+}
+
+LONG process_files_open_end(PD *pd, PROCESS_FD fd, FTAB *owner, UBYTE flags)
+{
+    CHECK(pd == &parent && fd == NUMSTD && owner == &file_owner && !flags);
+    return E_OK;
+}
+
+void panic(const char *format, ...) { fprintf(stderr, "panic: %s\n", format); abort(); }
 static void disk_fault(void)
 {
     errcode=fault_code; rwerr=0x4567; errdrv=2;
@@ -37,6 +70,20 @@ static void disk_fault(void)
 }
 static PD *retiring;
 BOOL kproc_file_references_allowed(PD *pd) { return pd != retiring; }
+LONG process_files_change_admission(PD *pd)
+{ return kproc_file_references_allowed(pd) ? E_OK : EACCDN; }
+
+void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
+{
+    CHECK(!scope->active);
+    scope->active = TRUE;
+}
+
+void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
+{
+    CHECK(scope->active);
+    scope->active = FALSE;
+}
 static FILESYS model_fs, second_fs;
 static struct ptos_xfs_mount model_mount, second_mount;
 static UWORD second_attr = FA_SUBDIR | FA_HIDDEN;
@@ -282,13 +329,13 @@ static struct ptos_xfs_extensions second_extensions = {
 static void check_mounted_open(const char *path, BOOL create, WORD device)
 {
     UBYTE value;
-    LONG fd = create ? xfs_do_create(path, 0) : xfs_do_open(path, RW_MODE);
+    LONG fd = create ? xfs_do_create(path, 0, INT16_MAX) : xfs_do_open(path, RW_MODE);
 
-    CHECK(fd == NUMSTD && sft[0].f_xfs);
-    CHECK(xfs_read(sft[0].f_xfs, 1, &value) == 1 && value == device);
-    CHECK(sft[0].f_xfs->extensions == (device == 3 ? &second_extensions : &model_extensions));
-    CHECK(xfs_close_file(sft[0].f_xfs) == E_OK);
-    memset(&sft[0], 0, sizeof(sft[0]));
+    CHECK(fd == NUMSTD && file_owner.f_xfs);
+    CHECK(xfs_read(file_owner.f_xfs, 1, &value) == 1 && value == device);
+    CHECK(file_owner.f_xfs->extensions == (device == 3 ? &second_extensions : &model_extensions));
+    CHECK(xfs_close_file(file_owner.f_xfs) == E_OK);
+    memset(&file_owner, 0, sizeof(file_owner));
 }
 
 static void test_link_path_capacity(void)
@@ -441,27 +488,27 @@ static void test_alias_paths(void)
     CHECK(xfs_set_process_directory("U:/CHILD", &child) == E_OK &&
           parent_dirs[20] != child_dirs[20] && child_drive == 20 && parent_drive == 2);
     fd = xfs_do_open("U:/ABS", RW_MODE);
-    CHECK(fd == NUMSTD && sft[0].f_xfs);
+    CHECK(fd == NUMSTD && file_owner.f_xfs);
     CHECK(xfs_do_chdir("U:REBIND") == E_CHNG);
     CHECK(xfs_do_getdir(name, 21) == E_OK && !*name &&
           xfs_do_getdir(name, 3) == E_OK && !strcmp(name, "\\TARGET\\CHILD"));
-    CHECK(xfs_read(sft[0].f_xfs, 1, &value) == 1 && value == 2);
+    CHECK(xfs_read(file_owner.f_xfs, 1, &value) == 1 && value == 2);
     CHECK(xfs_unbind_drive(20) == E_OK && !(drvbits & (1UL << 20)));
-    CHECK(xfs_close_file(sft[0].f_xfs) == E_OK);
-    memset(&sft[0], 0, sizeof(sft[0]));
+    CHECK(xfs_close_file(file_owner.f_xfs) == E_OK);
+    memset(&file_owner, 0, sizeof(file_owner));
     CHECK(xfs_alias_drive(20, 2) == E_OK && xfs_do_chdir("U:/MEDIA") == E_OK);
     xfs_invalidate_fat_drive(2);
     CHECK(xfs_do_getdir(name, 3) == E_OK && !*name &&
           xfs_do_getdir(name, 21) == E_OK && !*name);
     CHECK(xfs_unbind_drive(20) == E_OK);
     fd = xfs_do_open("D:/A", RW_MODE);
-    CHECK(fd == NUMSTD && sft[0].f_xfs);
+    CHECK(fd == NUMSTD && file_owner.f_xfs);
     CHECK(xfs_unbind_drive(3) == E_OK);
-    CHECK(xfs_write(sft[0].f_xfs, 1, &value) == 1 && secondary_dirty);
+    CHECK(xfs_write(file_owner.f_xfs, 1, &value) == 1 && secondary_dirty);
     fail_secondary_sync = TRUE;
     CHECK(xfs_sync_providers() == EWRITF && secondary_dirty && secondary_syncs == 3);
-    CHECK(xfs_close_file(sft[0].f_xfs) == E_OK);
-    memset(&sft[0], 0, sizeof(sft[0]));
+    CHECK(xfs_close_file(file_owner.f_xfs) == E_OK);
+    memset(&file_owner, 0, sizeof(file_owner));
     fail_secondary_sync = FALSE;
     CHECK(xfs_sync_providers() == E_OK && !secondary_dirty && secondary_syncs == 4);
     xfs_proc_exit(&child);
@@ -597,7 +644,7 @@ static void check_disk_cleanup(unsigned kind, LONG code)
     const LONG handle = kind == 14 ? xfs_do_open("C:\\", FO_DIRECTORY) : 0;
     if (kind == 14) {
         CHECK(handle == NUMSTD);
-        directory_handle.slot = &sft[handle - NUMSTD];
+        directory_handle.slot = &file_owner;
     }
     fs_error_scope_save(enclosing);
     memcpy(directories,parent_dirs,sizeof(directories));
@@ -607,7 +654,7 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 1: (void)xfs_do_chdir("C:\\FAULT"); break;
         case 2: case 11: (void)xfs_do_rename("C:\\FIRST\\A","C:\\SECOND\\B"); break;
         case 3: (void)xfs_do_open("C:\\A",0); break;
-        case 4: (void)xfs_do_create("C:\\A",0); break;
+        case 4: (void)xfs_do_create("C:\\A", 0, INT16_MAX); break;
         case 5: (void)xfs_do_mkdir("C:\\A"); break;
         case 6: (void)xfs_do_rmdir("C:\\A\\"); break;
         case 7: (void)xfs_do_unlink("C:\\A"); break;
@@ -730,8 +777,8 @@ static void check_batch_failures(void)
     CHECK(xfs_opendir(&stream.dir, 0) == E_OK);
     description.fp.dev = (DEVDRV *)&dirfd_device;
     description.fp.devinfo = (long)&stream;
-    directory_handle.slot = &sft[0];
-    sft[0].f_xfs = &description;
+    directory_handle.slot = &file_owner;
+    file_owner.f_xfs = &description;
     reenter_reader = TRUE;
     entry_error = EREADF;
     CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == 32);
@@ -754,7 +801,7 @@ static void check_batch_failures(void)
     change_media = TRUE;
     CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == 32 && media_changes == 1);
     CHECK(xfs_dreadents(NUMSTD, 8, 160, 0) == E_CHNG);
-    sft[0].f_xfs = NULL;
+    file_owner.f_xfs = NULL;
     directory_handle.slot = NULL;
     xfs_buffer_free(stream.pending);
     CHECK(xfs_close_directory(&stream.dir) == E_OK && acquired - released == baseline);
@@ -823,8 +870,6 @@ int main(void)
     second_fs.root = second_root;
     second_fs.chattr = second_chattr;
     CHECK(ptos_xfs_prepare_mount(&second_mount, &second_fs, &second_extensions) == E_OK);
-    CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_NOINHERIT) == EINVFN);
-    CHECK(xfs_do_open("C:/", FO_DIRECTORY | FO_CLOFORK) == EINVFN);
     check_batch_failures();
     drvbits = (1L << 2) | (1L << 3) | (1L << 4);
     CHECK(xfs_do_open("A:/MISSING.TOS", RO_MODE) == EDRIVE);
@@ -934,13 +979,18 @@ int main(void)
     reject_open = TRUE;
     fault_code = EWRITF;
     CHECK(xfs_do_open("C:\\A", RW_MODE) == ENHNDL && acquired == released);
-    CHECK(xfs_do_create("C:\\A", 0) == ENHNDL && acquired == released);
-    CHECK(unpublished_closes == 2 && unpublished_releases == 2 && !sft[0].f_own);
+    CHECK(xfs_do_create("C:\\A", 0, INT16_MAX) == ENHNDL && acquired == released);
+    CHECK(unpublished_closes == 2 && unpublished_releases == 2 && !file_owner.f_dynamic);
     {
         XFS_FILE *image;
         UBYTE value;
         CHECK(xfs_open_description("C:\\A", RW_MODE, 0, FALSE, &image) == E_OK);
-        CHECK(!sft[0].f_own && xfs_hold_file(image));
+        image->fp.links = INT16_MAX;
+        CHECK(xfs_hold_file(image) && image->fp.links == INT16_MAX + 1L);
+        image->fp.links = INT32_MAX;
+        CHECK(!xfs_hold_file(image) && image->fp.links == INT32_MAX);
+        image->fp.links = 1;
+        CHECK(!file_owner.f_dynamic && xfs_hold_file(image));
         CHECK(xfs_close_file(image) == E_OK && unpublished_closes == 2);
         CHECK(xfs_read(image, 1, &value) == 1 && value == 2);
         CHECK(xfs_close_file(image) == EWRITF && unpublished_closes == 3);

@@ -2,7 +2,7 @@
  * uspace.c - GEMDOS process switching of processes in address spaces of their
  *            own (68040, 68060)
  *
- * The m68k counterpart of bdos/arch/arm/uspace.c, for CONF_WITH_USER_ASPACE
+ * The m68k counterpart of bdos/arch/arm/uspace.c
  * (doc/mmu-address-space.txt).  Pexec() waits in gouser() on the kernel stack
  * of the launcher, with a jmp_buf of its own; the new process runs on a kernel
  * stack and in an address space of its own, and when it ends -- by Pterm() or
@@ -19,7 +19,6 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE
 
 #include "portab.h"
 #include "bdosdefs.h"
@@ -33,7 +32,6 @@
 #include "biosext.h"
 #include "procmem.h"
 #include "aspace32.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "native_sched_backend.h"
 #include "arch/m68k/irqframe.h"
@@ -44,7 +42,6 @@
 #endif
 #include "string.h"
 #include "fs.h"
-#endif
 #include "uaccess.h"
 #include "usertrap.h"
 #include "cdis.h"
@@ -54,6 +51,10 @@
 #include "../../../aes/cuis.h"
 #endif
 #include "psetunimpl.h"
+#include "native_fd_abi.h"
+#include "../../../lib/pt-libc/include/mint/dreadents.h"
+#include "fpoll_abi.h"
+#include "unix_socket_abi.h"
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
 #include "ksignal_return.h"
@@ -71,13 +72,6 @@ void termuser(void) NORETURN;
 
 /* the FPU state of a process (uspaceasm.S): the FSAVE frame (the longest, of
  * the 68881/2, is 216 bytes), fpcr/fpsr/fpiar, fp0-fp7 */
-#if !CONF_WITH_MULTITHREADING
-struct fpuctx {
-    UBYTE frame[216];
-    ULONG ctl[3];
-    UBYTE regs[96];
-};
-#endif
 extern void m68k_fpu_save(struct fpuctx *ctx);
 extern void m68k_fpu_restore(const struct fpuctx *ctx);
 extern LONG fputype;                            /* 0: no FPU (bios/bios.c) */
@@ -90,24 +84,22 @@ extern LONG fputype;                            /* 0: no FPU (bios/bios.c) */
  * Copies the words the caller put on its stack for a call into pw, as many
  * as are readable: what is not (a call with no arguments at the top of the
  * stack) reads as 0, so that the kernel never touches an unmapped address.
- * Returns FALSE if not even the function number is.
+ * Returns the number of readable words.
  */
-BOOL user_stack_words(ULONG usp, WORD *pw, int n)
+int user_stack_words(ULONG usp, WORD *pw, int n)
 {
     int k;
 
     for (k = 0; k < n; k++)
         pw[k] = 0;
     if (usp & 1)
-        return FALSE;
+        return 0;
     for (k = n; k > 0; k--)
         if (user_buf_check((long)usp, 2L * k, FALSE) == E_OK)
             break;
-    if (k == 0)
-        return FALSE;
     for (n = 0; n < k; n++)
         pw[n] = ((volatile WORD *)usp)[n];
-    return TRUE;
+    return k;
 }
 
 /*
@@ -119,15 +111,35 @@ BOOL user_stack_words(ULONG usp, WORD *pw, int n)
 static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
 {
     WORD pw[ARG_WORDS];
+    int words;
+    int required = 1;
 #if CONF_WITH_IRQ_RESTART
     /* This entry's real TRAP frame follows its saved USP/GPR prefix. This is
      * observation only, never an IRQ-frame or saved-return layout conversion. */
     if (!(f->sr & 0x2000)) interrupt_restart_user_entry();
 #endif
 
-    if (!user_stack_words(f->usp, pw, ARG_WORDS)) {
+    words = user_stack_words(f->usp, pw, ARG_WORDS);
+    if (!words) {
         f->d[0] = (ULONG)ERANGE;
         return 0;
+    }
+    switch (pw[0]) {
+#define FILE_WORDS(op, legacy, shape, words) case op: required = words; break;
+        GEMDOS_NATIVE_FILE_OPS(FILE_WORDS)
+#undef FILE_WORDS
+    case GEMDOS_FPIPE32: required = 3; break;
+    case GEMDOS_DREADENTS: required = 9; break;
+    case GEMDOS_FPOLL: required = 7; break;
+    case GEMDOS_FSELECT: required = 8; break;
+    }
+    if (pw[0] >= GEMDOS_FSOCKET32 && pw[0] <= GEMDOS_FSHUTDOWN32)
+        required = 1 + 2 * gemdos_socket_arg_count(pw[0] - GEMDOS_FSOCKET32 + GEMDOS_FSOCKET);
+    if (pw[0] >= GEMDOS_FSOCKET && pw[0] <= GEMDOS_FSHUTDOWN)
+        required = 1 + 2 * gemdos_socket_arg_count(pw[0]) - (pw[0] >= GEMDOS_FACCEPT);
+    if (words < required) {
+        f->d[0] = (ULONG)EIMBA;
+        return pw[0];
     }
 #if CONF_WITH_USER_CALLBACKS
     kproc_record_rsp(run,f->usp);
@@ -418,15 +430,8 @@ struct uspace_launch {
     volatile BOOL relaunch; /* Pexec(200): enter the committed image again */
 #endif
 };
-#if CONF_WITH_MULTITHREADING
 static struct uspace_launch *get_uspace_launch(void) { return ksched_loaded_launcher(); }
 static void set_uspace_launch(struct uspace_launch *launch) { ksched_set_loaded_launcher(launch); }
-#else
-static struct uspace_launch *legacy_launch;
-static struct uspace_launch *get_uspace_launch(void) { return legacy_launch; }
-static void set_uspace_launch(struct uspace_launch *launch) { legacy_launch=launch; }
-#endif
-#if CONF_WITH_MULTITHREADING
 BOOL m68k_process_irq_stack(PD *pd, uintptr_t *base, uintptr_t *top)
 {
     struct uspace_launch *launch=get_uspace_launch();
@@ -462,7 +467,6 @@ void native_sched_restore(const NATIVE_SCHED_CONTEXT *context)
     if (fputype) m68k_fpu_restore(&context->fpu);
     native_sched_irq_restore(context->flags);
 }
-#endif
 #if CONF_WITH_EXIT_HANDOFF_TEST
 static BOOL injected_exit_failure;
 #endif
@@ -521,9 +525,7 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
         return FALSE;
 #if CONF_WITH_EXIT_HANDOFF_TEST
     if (!injected_exit_failure
-#if CONF_WITH_MULTITHREADING
         && !ksched_exit_thread(pd)
-#endif
     ) {
         injected_exit_failure = TRUE;
         kproc_release(process);
@@ -531,9 +533,7 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
         return FALSE;
     }
 #endif
-#if CONF_WITH_MULTITHREADING
     thread = ksched_exit_thread(pd);
-#endif
     if (!kproc_prepare_thread_exit_handoff(process, thread, &final)) {
         kproc_release(process);
         return FALSE;
@@ -557,7 +557,6 @@ void gouser(void)
     ULONG launcher_status;
     uintptr_t kstack_top;
     PADDR kstack_phys;
-#if CONF_WITH_MULTITHREADING
     THREAD_STARTUP_DRAFT *startup = ksched_thread_startup(p);
     const THREAD_STARTUP32 *prepared = startup ? thread_startup_image(startup) : NULL;
 #if CONF_WITH_EXEC_REPLACE
@@ -568,20 +567,17 @@ void gouser(void)
         kstack_phys = syscall_owner.physical;
         kstack_top = syscall_owner.top;
     } else
-#endif
         kstack_phys = kproc_take_kernel_stack(p, &kstack_top);
 #if CONF_WITH_EXEC_REPLACE
     /* Pexec(200): fresh stacks from the draft, ordinary entry from the record */
     if (program) prepared = NULL;
 #endif
-#if CONF_WITH_MULTITHREADING
     /* A prepared THREAD starts at its validated entry, even 0: shared-VM
      * 4/104 (#1018) may start a null p_tbase, which faults in the child.
      * Never re-read p_tbase for it here: the basepage is in memory the
      * caller shares, so a new value would skip the checks, odd included. */
     if (prepared) { entry = prepared->entry; user_sp = prepared->sp; }
     else
-#endif
     if (!entry)                 /* no image: a basepage with its code in its TPA */
         entry = (ULONG)(uintptr_t)USERPTR_TO_PTR(p->p_tbase);
     if (!root || !kstack_phys || !user_sp)
@@ -625,9 +621,7 @@ relaunch:
          * Written through the kernel's copy, which backs the page of a lazy stack
          * (a store from here would be a fault of the kernel) */
         if (
-#if CONF_WITH_MULTITHREADING
             !prepared &&
-#endif
             !kproc_standard_entry(p)) {
             user_sp -= 8;
             initial[0] = 0;
@@ -639,15 +633,11 @@ relaunch:
         initial_entry.user_sp = user_sp;
         initial_entry.kstack_top = (ULONG)kstack_top;
         initial_entry.argument = 0;
-#if CONF_WITH_MULTITHREADING
         if (prepared && !(prepared->flags & THREAD_STARTUP_PRG_ENTRY))
             initial_entry.argument = prepared->argument;
-#endif
-#if CONF_WITH_MULTITHREADING
         if (prepared) thread_startup_entering(startup);
 #if CONF_WITH_SAVED_RETURN
         if (prepared && prepared->saved_return) m68k_enter_saved_user(prepared->saved_return, (ULONG)kstack_top);
-#endif
 #endif
 #if CONF_WITH_EXEC_REPLACE
         if (program) thread_startup_entering(startup);
@@ -711,9 +701,7 @@ relaunch:
     }
     if (launch.exit_process) {
         KPROC *process = launch.exit_process;
-#if CONF_WITH_MULTITHREADING
         ksched_finish_exit(process, launch.pd, launch.exit_status, launch.exit_final);
-#endif
         if (launch.exit_final)
             proc_finalize_exit(process, launch.exit_status,
                                launch.exit_resident, launch.exit_resident_len);
@@ -751,5 +739,3 @@ void termuser(void)
 
     panic("process terminated with no launch to resume, rc=%ld\n", (long)run->p_dreg[0]);
 }
-
-#endif /* CONF_WITH_USER_ASPACE */

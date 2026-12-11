@@ -42,7 +42,7 @@ config TARGET_1024
 	  rather than real ROM hardware.
 
 config TARGET_AMIGA_ROM
-	bool "Amiga ROM image"
+	bool "Amiga ROM image, 512 KB"
 	depends on MACHINE_AMIGA
 
 config TARGET_RPI_KERNEL

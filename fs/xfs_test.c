@@ -37,9 +37,7 @@ typedef struct {
 static const XFS_TEST_NODE nodes[] = {
     { "", 0040755 }, { "FIXTURE", 0040755 },
     { "DATA.TXT", 0100666 }, { "NULL.TXT", 0100666 },
-#if CONF_WITH_FPOLL_TIME64
     { "EVENT.BIN", 0100666 },
-#endif
 };
 static unsigned node_refs[ARRAY_SIZE(nodes)];
 static FILESYS test_driver;
@@ -49,12 +47,10 @@ static UWORD data_attr;
 static unsigned open_files, open_dirs;
 static LONG open_error, close_error;
 
-#if CONF_WITH_FPOLL_TIME64
 static FILEPTR *armed_event;
 static ULONG event_input, event_payload;
 static LONG unready_samples, event_closes;
 static BOOL event_pending;
-#endif
 
 static const XFS_TEST_NODE *test_node(const fcookie *cookie)
 {
@@ -204,7 +200,6 @@ static DEVDRV null_device = {
     .lseek = null_lseek, .close = null_close
 };
 
-#if CONF_WITH_FPOLL_TIME64
 static long _cdecl event_close(FILEPTR *file, int pid)
 {
     if (file == armed_event) {
@@ -310,15 +305,12 @@ static long _cdecl test_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG 
     *arg = XFS_TEST_REPLY;
     return E_OK;
 }
-#endif
 
 static DEVDRV * _cdecl test_getdev(fcookie *cookie, long *special)
 {
     *special = cookie->index;
-#if CONF_WITH_FPOLL_TIME64
     if (test_node(cookie) == &nodes[4])
         return &event_device;
-#endif
     return test_node(cookie) == &nodes[2] ? &data_device : &null_device;
 }
 
@@ -394,9 +386,7 @@ static FILESYS test_driver = {
 static const struct ptos_xfs_extensions test_extensions = {
     .version = PTOS_XFS_EXT_VERSION, .size = sizeof(test_extensions),
     .clone_dir = test_clone_dir,
-#if CONF_WITH_FPOLL_TIME64
     .ready = test_ready, .ioctl = test_ioctl, .ioctl_spec = test_ioctl_spec
-#endif
 };
 
 static FILESYS * _cdecl test_init(struct kerinfo *kernel)

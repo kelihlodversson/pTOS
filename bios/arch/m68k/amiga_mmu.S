@@ -23,7 +23,7 @@
  *   0x00c00000-0x00dbffff         the same        no     yes  (the slow RAM, or a mirror of the custom
  *                                                            chips: the ROM probes it and gives the RAM
  *                                                            to the programs)
- *   0x00f00000-0x00ffffff         the same        yes    yes  (the ROM at 0x00fc0000)
+ *   0x00f00000-0x00ffffff         the same        yes    yes  (the ROM at 0x00f80000)
  *   0x01000000-0x7fffffff         the same        no     yes  (the RAM and boards of a 32-bit Amiga)
  *   0xfe000000-0xffffffff         the same        no     no   (the Zorro III autoconfig space)
  *   0x80000000-0x80ffffff         0x00000000-     as the first ranges  (the window)

@@ -10,7 +10,7 @@ below as separate Drafts are merged into the epic: #969 descriptors (#975),
 immutable image policy #977. The KPROC committed-exec generation therefore
 has its producer: a successful Pexec(200), including one by a private-VM
 child, and a private clone inherits captured lazy reservation authority, so
-the lazy control (tools/test-phase6.py --require lazy) now passes. #984
+the lazy control (tools/test-phase6.py) now passes. #984
 trusted DTA/search snapshots (PR #1001) is merged too. A real Pvfork child's
 Pexec(200) through its saved-return continuation releasing the parent is now
 tested natively (FORKPAR, "native COW Pvfork parent released at committed
@@ -247,7 +247,7 @@ P6-FD / #969 (both calls; filesystem/PROCESS resource owner, #933/#943):
   Production path: proc_create_clone_process -> selected standard handles/CWD;
   getofd/getpfsslot -> raw global SFT number; xclose -> ordinary reference consume.
   fs_reference_acquire retains exact incarnation as STAGED, not child binding.
-  Control: python3 tools/test-phase6.py --require fs exits1. Child raw close=0,
+  Retired global-SFT control: child raw close=0,
   parent accessible=0 while staged owner=1. Canonical close of staging restores
   refs0. Actual disk and PROCESS lookup are modeled; resolver/close is production.
   Invariant: same-number independent PROCESS bindings, exact SFT incarnation,

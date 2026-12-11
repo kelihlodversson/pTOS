@@ -113,7 +113,7 @@ s64 x32_probe_call(u64 fn, s64 a, s64 b, s64 c)
 {
     return sys6(GEMDOS, fn, a, b, c, 0, 0, 0);
 }
-#if CONF_WITH_CUIS_RECEIPT_TEST && CONF_WITH_MULTITHREADING
+#if CONF_WITH_CUIS_RECEIPT_TEST
 extern int x32_receipt_fault_checks(void);
 #endif
 extern int x32_public_clone_checks(void);
@@ -384,10 +384,9 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
     }
 
     switch (tail[0]) {
-#if CONF_WITH_CUIS_RECEIPT_TEST && CONF_WITH_MULTITHREADING
+#if CONF_WITH_CUIS_RECEIPT_TEST
     case 2: pterm(x32_receipt_fault_checks()); break;
 #endif
-#if CONF_WITH_MULTITHREADING
     case '.': pterm(x32_same_threads(6)); break;
     case '>': pterm(x32_same_threads(7)); break;
     case ',': pterm(x32_same_threads(0)); break;
@@ -401,8 +400,6 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
     case '(': pterm(x32_public_clone_single(-39)); break;
     case ')': pterm(x32_public_clone_single(-326)); break;
     case '"': pterm(x32_public_clone_single(0)); break;
-#endif
-#if CONF_WITH_MULTITHREADING
     case '^': {
         static char child_stack[256] __attribute__((aligned(16)));
         static int32_t child_tid;
@@ -429,7 +426,6 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         pterm(bad);
         break;
     }
-#endif
 #if CONF_WITH_LIBAES
     case ':': {
         s64 child = run_elf("C:\\CUIS.TOS", 0);

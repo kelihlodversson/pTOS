@@ -2,7 +2,6 @@
 #include "pclone.h"
 #include "mman.h"
 #include "config.h"
-#if CONF_WITH_MULTITHREADING
 typedef long long S64;
 extern S64 x32_probe_call(unsigned long long, S64, S64, S64);
 extern S64 x32_probe_clone_stack(void);
@@ -197,4 +196,3 @@ int x32_public_clone_checks(void)
     if (CALL(0x49,stack,0,0)) return 12;
     return 0;
 }
-#endif

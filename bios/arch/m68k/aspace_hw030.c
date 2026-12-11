@@ -45,7 +45,7 @@
 #include "config.h"
 #include "m68k_lowmem.h"
 
-#if CONF_WITH_USER_ASPACE && CONF_M68K_ROM_WINDOW && !CONF_M68K_ROM_WINDOW_040
+#if CONF_M68K_ROM_WINDOW && !CONF_M68K_ROM_WINDOW_040
 
 #include "portab.h"
 #include "string.h"
@@ -448,4 +448,4 @@ void aspace_hw_code_changed(void)
     clear_caches();
 }
 
-#endif /* CONF_WITH_USER_ASPACE && CONF_M68K_ROM_WINDOW && !CONF_M68K_ROM_WINDOW_040 */
+#endif /* CONF_M68K_ROM_WINDOW && !CONF_M68K_ROM_WINDOW_040 */

@@ -1089,7 +1089,7 @@ static void save_to_disk(char *buf, WORD len)
         ret = dos_create(inf_file_name, 0);
         if (ret >= 0L)
         {
-            WORD fh = (WORD) ret;
+            LONG fh = ret;
             ret = dos_write(fh, len, buf);
             dos_close(fh);
             if (ret != len)             /* write error */

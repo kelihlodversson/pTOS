@@ -2,6 +2,7 @@
  * one complete generation. The older file is replaced under a MiNT share
  * lock so readers see one palette and a failed write preserves its fallback. */
 #include "window_settings.h"
+#include "native_fd_abi.h"
 #include "frame_colours.h"
 #include "gemerror.h"
 #include "runtime_state.h"
@@ -93,11 +94,11 @@ static LONG read_record(LONG drive, WORD slot, SETTINGS_RECORD *record)
 
     record->generation = 0;
     record_path(path, drive, slot);
-    fd = gemdos(0x3d, (uintptr_t)path, 0, 0);
+    fd = gemdos(GEMDOS_FOPEN32, (uintptr_t)path, 0, 0);
     if (fd == EFILNF) return E_OK;
     if (fd < 0) return fd;
-    result = gemdos(0x3f, fd, sizeof(data), (uintptr_t)data);
-    closed = gemdos(0x3e, fd, 0, 0);
+    result = gemdos(GEMDOS_FREAD32, fd, sizeof(data), (uintptr_t)data);
+    closed = gemdos(GEMDOS_FCLOSE32, fd, 0, 0);
     if (result < 0) return result;
     if (closed < 0) return closed;
     if (result != RECORD_BYTES || memcmp(data, "AES1", 4) ||
@@ -136,13 +137,13 @@ static LONG settings_lock(LONG drive, BOOL write)
 
     path[0] = 'A' + drive;
     for (tries = 0; tries < SETTINGS_TRIES; tries++) {
-        fd = gemdos(0x3d, (uintptr_t)path, mode, 0);
+        fd = gemdos(GEMDOS_FOPEN32, (uintptr_t)path, mode, 0);
         if (fd >= 0) {
-            LONG flags = gemdos(0x104, fd, 0, F_GETFD);
+            LONG flags = gemdos(GEMDOS_FCNTL32, fd, 0, F_GETFD);
             /* A provider can implement classic Fopen by ignoring its
              * high bits. A lock needs the native sharing/open policy. */
             if (flags == FD_PRIVATE) return fd;
-            (void)gemdos(0x3e, fd, 0, 0);
+            (void)gemdos(GEMDOS_FCLOSE32, fd, 0, 0);
             return flags < 0 ? flags : EINVFN;
         }
         if (fd != EACCDN || !write || aes_process_call(0xff) != E_OK) return fd;
@@ -162,12 +163,12 @@ static LONG write_record(LONG drive, WORD slot, const SETTINGS_RECORD *record, L
     encode_words(data + 8, record->colours.top);
     encode_words(data + 8 + 2 * NUM_ELEM, record->colours.bottom);
     put_ulong(data + RECORD_BYTES - 4, checksum(data));
-    fd = gemdos(0x3c, (uintptr_t)path, 0, 0);
+    fd = gemdos(GEMDOS_FCREATE32, (uintptr_t)path, 0, 0);
     if (fd < 0) return fd;
-    result = gemdos(0x40, fd, sizeof(data), (uintptr_t)data);
-    closed = gemdos(0x3e, fd, 0, 0);
+    result = gemdos(GEMDOS_FWRITE32, fd, sizeof(data), (uintptr_t)data);
+    closed = gemdos(GEMDOS_FCLOSE32, fd, 0, 0);
     if (result >= 0) result = result == sizeof(data) ? closed : EWRITF;
-    if (!result) result = gemdos(0x103, lock, 0, 0);
+    if (!result) result = gemdos(GEMDOS_FSYNC32, lock, 0, 0);
     if (result < 0) (void)gemdos(0x41, (uintptr_t)path, 0, 0);
     return result;
 }
@@ -233,7 +234,7 @@ LONG aes_window_defaults_load(AES_WINDOW_COLOURS *colours)
         result = lock >= 0 || lock == EFILNF || lock == EINVFN || lock == EACCDN ?
             newest_record(drive, &record, &slot) : lock;
         if (lock >= 0) {
-            closed = gemdos(0x3e, lock, 0, 0);
+            closed = gemdos(GEMDOS_FCLOSE32, lock, 0, 0);
             if (!result) result = closed;
         }
     }
@@ -269,7 +270,7 @@ LONG aes_window_defaults_set(WORD gadget, WORD top, WORD bottom)
                 record.generation++;
                 result = write_record(drive, slot ^ 1, &record, lock);
             }
-            closed = gemdos(0x3e, lock, 0, 0);
+            closed = gemdos(GEMDOS_FCLOSE32, lock, 0, 0);
             if (!result) result = closed;
         }
         if (!volatile_only(result)) return result;

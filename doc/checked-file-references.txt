@@ -94,7 +94,7 @@ fork policy. Published inventory7f7a6ff43 remains the consumer migration map.
 
 Evidence
 --------
-tests/fs_reference.c uses production service/FAT/XFS close/invalidation with
+The retired global-SFT hosted fixture used production service/FAT/XFS close/invalidation with
 modeled PROCESS registry and injected disk/finalizer failures. Tests cover
 binding authentication, unchanged failed output, standard+explicit acquisition,
 saturation/busy/retirement rejection, source-dead ownership, staged-only raw

@@ -272,7 +272,6 @@ char *strchr(const char *s, int c)
 
 #endif
 
-#if CONF_WITH_XFS
 char *strrchr(const char *s, int c)
 {
     const char *last = NULL;
@@ -287,4 +286,3 @@ char *strrchr(const char *s, int c)
 
     return (char *)last;
 }
-#endif

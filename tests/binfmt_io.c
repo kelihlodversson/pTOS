@@ -13,12 +13,8 @@
 #include <assert.h>
 
 /* The disk-error continuation is per-CPU state behind fs_error.h's macros. */
-#if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE fixture_error;
 FS_ERROR_STATE *fs_error_current(void) { return &fixture_error; }
-#else
-FS_ERROR_STATE fs_legacy_error;
-#endif
 WORD bootdev = 2;
 static PD parent;
 PD *run = &parent;
@@ -97,8 +93,9 @@ static long open_fixture(const char *path, WORD mode)
     return h;
 }
 
-long xopen(char *path, WORD mode)
+long xopen_bounded(const char *path, WORD mode, LONG max_fd)
 {
+    assert(max_fd == INT32_MAX);
     return open_fixture(path, mode);
 }
 
@@ -128,6 +125,11 @@ LONG xfs_read_at(const XFS_FILE *file, ULONG offset, void *buffer, LONG size)
 
 long xread(WORD handle, long size, void *buffer)
 {
+    return xread_fd(handle, size, buffer);
+}
+
+long xread_fd(PROCESS_FD handle, long size, void *buffer)
+{
     long n;
     assert(handle >= 6 && handle < 16 && files[handle].open);
     if (scenario == READ_THEN_CLOSE && files[handle].kind == 2 && !interrupted) {
@@ -141,9 +143,8 @@ long xread(WORD handle, long size, void *buffer)
     return n;
 }
 
-#if CONF_WITH_USER_ASPACE
-/* Model of the bounded close in bdos/fsclose.c, which tests/fs_close.c
- * exercises in production: up to BLKDEVNUM+1 attempts while a hard error
+/* Model of the bounded close in bdos/fsclose.c: up to BLKDEVNUM+1
+ * attempts while a hard error
  * interrupts the close before the handle is released. The first result and
  * the first hard error are reported, as kdos_fclose_error() relies on. */
 LONG fs_close_bounded(WORD handle, BOOL dispose, FS_CLOSE_REPORT *out)
@@ -175,7 +176,18 @@ LONG fs_close_bounded(WORD handle, BOOL dispose, FS_CLOSE_REPORT *out)
     out->error = first;
     return first;
 }
-#endif
+
+BOOL process_files_managed(PD *pd)
+{
+    return pd == &parent;
+}
+
+LONG process_files_close(PD *pd, PROCESS_FD descriptor, BOOL dispose,
+                         FS_CLOSE_REPORT *out)
+{
+    assert(pd == &parent && descriptor <= INT16_MAX);
+    return fs_close_bounded((WORD)descriptor, dispose, out);
+}
 
 long xclose(WORD handle)
 {

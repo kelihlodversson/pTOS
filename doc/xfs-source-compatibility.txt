@@ -3,8 +3,10 @@ FreeMiNT XFS source compatibility
 
 pTOS can link a FreeMiNT-shaped filesystem driver into the kernel when
 CONF_WITH_XFS is enabled. The GEMDOS namespace dispatches mounted drives
-directly through FILESYS. Open files use the existing SFT, including
-PROCESS descriptor bindings on managed profiles. FAT and 9p open descriptions each own a FILEPTR and an exact file cookie.
+directly through FILESYS. Open files in managed processes use dynamic
+owners. The classic table serves bootstrap and unmanaged callers. FAT
+and 9p open descriptions each own a FILEPTR and an exact file cookie.
+The signed 32-bit FILEPTR.links field requires rebuilding native drivers.
 Disabling XFS leaves the direct GEMDOS-to-FAT path for small ROM profiles.
 
 XFS is available on MMU and non-MMU builds. Open descriptions, directory

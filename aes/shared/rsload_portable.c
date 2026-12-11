@@ -888,7 +888,7 @@ fail:
  *  case of the GEM resource file this workstation will not have
  *  been loaded into memory yet.
  */
-WORD rs_readit(AES_RESOURCE_PARAM AESGLOBAL *pglobal,UWORD fd)
+WORD rs_readit(AES_RESOURCE_PARAM AESGLOBAL *pglobal,LONG fd)
 {
     UBYTE header[DISK_RSHDR_SIZE];
     struct disk_rsc disk;

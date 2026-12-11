@@ -14,12 +14,9 @@ static unsigned allocations;
 static BOOL fail_alloc;
 static unsigned created_mode;
 static long large_file_size;
-#if CONF_WITH_MULTITHREADING
+void fpoll_notify(void) { abort(); } /* This fixture opens regular files only. */
 static FS_ERROR_STATE test_disk_error;
 FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
-#else
-FS_ERROR_STATE fs_legacy_error;
-#endif
 
 void *kalloc(ULONG size)
 {
@@ -302,6 +299,9 @@ int main(void)
         CHECK(!strcmp(record + 5, "DATA.TXT"));
         CHECK(xfs_next_entry(&child, record, 32, &entry) == 13);
         xfs_drop_entry(&entry);
+        CHECK(xfs_next_entry(&child, record, 32, &entry) == 14);
+        CHECK(!strcmp(record + 4, "EVENT.BIN"));
+        xfs_drop_entry(&entry);
         CHECK(xfs_next_entry(&child, record, 32, &entry) == ENMFIL && !entry.fs);
         CHECK(xfs_rewinddir(&child) == E_OK);
         CHECK(xfs_next_entry(&child, record, 32, &entry) == 13);
@@ -319,6 +319,8 @@ int main(void)
     CHECK(open_dirs == 1 && xfs_directory_opened(&dir));
     CHECK(xfs_readdir(&dir, name, sizeof(name), &attrs) == E_OK);
     CHECK(!strcmp(name, "NULL.TXT"));
+    CHECK(xfs_readdir(&dir, name, sizeof(name), &attrs) == E_OK);
+    CHECK(!strcmp(name, "EVENT.BIN"));
     CHECK(xfs_readdir(&dir, name, sizeof(name), &attrs) == ENMFIL);
     CHECK(xfs_close_directory(&dir) == E_OK);
 

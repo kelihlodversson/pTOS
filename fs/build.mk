@@ -6,7 +6,7 @@
 obj-y += vfs_encoding.o
 obj-y += xfs_namespace.o xfs.o mint_fat.o vfat_name.o
 obj-$(CONF_WITH_XFS_BIO) += xfs_bio.o
-obj-$(CONF_WITH_FPIPE) += pipe_xfs.o unix_socket.o
+obj-y += pipe_xfs.o unix_socket.o
 obj-$(CONF_WITH_VOLUMEFS) += volumefs.o
 obj-$(CONF_WITH_RAMFS) += ram_xfs.o
 obj-$(CONF_WITH_MFASTCALL) += xfs_abi.o

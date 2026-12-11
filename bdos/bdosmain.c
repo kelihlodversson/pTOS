@@ -21,19 +21,15 @@
 /* #define ENABLE_KDEBUG */
 
 #include "emutos.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "ksched_lifetime.h"
-#endif
 #include "asm.h"
 #include "fs.h"
 #include "biosdefs.h"
 #include "mem.h"
 #include "proc.h"
 #include "kproc.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 #include "xfs_namespace.h"
 #include "mint_fat.h"
 #include "directory.h"
@@ -50,24 +46,17 @@
 #include "shutdown.h"
 #include "mintproc.h"
 #include "pexecve.h"
-#if CONF_WITH_USER_ASPACE
 #include "../lib/pt-libc/include/mint/pinfo.h"
-#endif
 #include "fpoll_kernel.h"
 #include "fpipe.h"
-#if CONF_WITH_FPIPE
 #include "unix_socket.h"
-#endif
 #include "process_fd.h"
 #include "process_fd_abi.h"
+#include "native_fd_abi.h"
 #include "uaccess.h"
 #include "bdosstub.h"
 #include "tosvars.h"
 
-#if !CONF_WITH_FPIPE && !CONF_WITH_MMAP
-#define xread_user xread
-#define xwrite_user xwrite
-#endif
 
 /*
 **  externals
@@ -96,6 +85,13 @@ static long xgetver(void);
  */
 #define GEMDOS_FCREATE  0x3c
 #define GEMDOS_FOPEN    0x3d
+#define GEMDOS_FCLOSE   0x3e
+#define GEMDOS_FREAD    0x3f
+#define GEMDOS_FWRITE   0x40
+#define GEMDOS_FSEEK    0x42
+#define GEMDOS_FDUP     0x45
+#define GEMDOS_FFORCE   0x46
+#define GEMDOS_FDATIME  0x57
 #define GEMDOS_SUPER    0x20
 #define GEMDOS_MXALLOC  0x44
 #define GEMDOS_MALLOC   0x48
@@ -183,18 +179,9 @@ static const SPECNAME specname_table[] =
  * arguments arrive as one uniform native `long` per parameter (pw[]
  * indexed by parameter number) or packed m68k-native-width on the trap's
  * own stack frame (mixed WORD/LONG, requiring per-call offset
- * arithmetic). x86-64 joins ARM on the long-array side of that split
- * (#349): its own trap entry (bios/arch/x86_64/trap.c) already marshals
- * arguments into a uniform `long` pw[] before calling osif(), the same
- * shape ARM's _enter (bdos/arch/arm/rwa.S) builds for the same reason --
- * neither CPU has m68k's stack-based calling convention to reuse the
- * trap frame's arguments from directly. Deliberately `long`, not
- * portab.h's always-32-bit LONG: osif() below reinterprets a slot's
- * address directly as a pointer of the real argument's width (e.g.
- * `*((char **)&pw[1])`), which is only correct if each slot is exactly
- * pointer-width -- true of LONG on ARM's ILP32, but not of x86-64's LP64,
- * where a LONG-sized slot would truncate every pointer argument to its
- * low 32 bits.
+ * arithmetic). The x86-64 and ARM trap entries marshal arguments into
+ * a uniform `long` array before calling osif(). On the x86-64 kernel,
+ * keep the full register slot until user addresses have been checked.
  */
 typedef struct
 {
@@ -451,11 +438,7 @@ static const FND funcs[] =
     { F(xmalloc),  0, W_N(1,RL) },     /* 0x48 */
     { F(xmfree),   0, W_N(1,P) },      /* 0x49 */
     { F(xsetblk),  0, W_N(3,WPL) },    /* 0x4A */
-#if CONF_WITH_USER_ASPACE || ARCH_ARM
     { NI,          0, W_N(0,V) },      /* 0x4B: historical Pexec */
-#else
-    { F(xexec),    0, W_N(4,WLLL) },   /* 0x4B */
-#endif
     { F(xterm),    0, W_N(1,W) },      /* 0x4C */
 
     { NI, 0, 0 },
@@ -559,12 +542,10 @@ void osinit_after_xmaddalt(void)
         halt();
     }
 
-#if CONF_WITH_MULTITHREADING
     {
         PD *controller=procmem_alloc(sizeof(PD),PROCMEM_ZERO);
         if (!controller || !ksched_controller_install(controller)) halt();
     }
-#endif
     time_init();
 
     KDEBUG(("BDOS: address of basepage = %p\n", run));
@@ -637,9 +618,7 @@ LONG fs_media_changed(WORD drive)
         return E_CHNG;
     media = drvtbl[drive];
     directory = media->m_dtl;
-#if CONF_WITH_PROCESS_FILES
     kproc_invalidate_file_snapshots();
-#endif
     offree(media);
     xmfreblk(media);
     drvtbl[drive] = NULL;
@@ -702,6 +681,9 @@ static long check_frame_args(const short *pw)
     /* the calls beyond the table that take pointers (see bdos_check_user_args()) */
     static const struct { WORD fn; const char *w; } extra[] =
     {
+#define FILE_FRAME(op, legacy, shape, words) { op, shape },
+        GEMDOS_NATIVE_FILE_OPS(FILE_FRAME)
+#undef FILE_FRAME
         { GEMDOS_SSYSTEM, "wll" },      /* mode, arg1, arg2 */
         { GEMDOS_MVALIDATE, "wlll" }    /* pid, addr, size, flags */
     };
@@ -741,7 +723,7 @@ typedef long OSARG;
 #else
 typedef short OSARG;
 #endif
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
 #include "arch/m68k/usertrap.h"
 #else
 long osif(OSARG *pw);
@@ -753,12 +735,11 @@ static long osif_impl(OSARG *pw, BOOL *missing)
 {
     char *pb2, *p, ctmp;
     int typ, h, i, fn;
-#if CONF_WITH_PROCESS_FILES
     BOOL redirected;
-#endif
     int max;
     long rc;
     const FND *f;
+    BOOL native_fd;
 
 #if CONF_WITH_USER_COPY
 #if CONF_WITH_NATIVE_ABI
@@ -772,28 +753,43 @@ static long osif_impl(OSARG *pw, BOOL *missing)
 
 restrt:
     fn = pw[0];
+    native_fd = TRUE;
+    switch (fn) {
+#define FILE_LEGACY(op, legacy, shape, words) case op: fn = legacy; break;
+        GEMDOS_NATIVE_FILE_OPS(FILE_LEGACY)
+#undef FILE_LEGACY
+    default: native_fd = FALSE; break;
+    }
+
+#if CONF_WITH_NATIVE_ABI
+    /* A wide register value must never alias a low legacy descriptor. */
+    if ((pw[0] == GEMDOS_FCLOSE || pw[0] == GEMDOS_FREAD || pw[0] == GEMDOS_FWRITE ||
+         pw[0] == GEMDOS_FDUP || pw[0] == GEMDOS_FCNTL || pw[0] == GEMDOS_FFORCE) &&
+        (LONG)pw[1] != (WORD)pw[1])
+        return EIHNDL;
+    if ((pw[0] == GEMDOS_FSEEK || pw[0] == GEMDOS_FDATIME || pw[0] == GEMDOS_FFORCE) &&
+        (LONG)pw[2] != (WORD)pw[2])
+        return EIHNDL;
+#endif
 
 #if CONF_WITH_GEMDOS_SYNC
     /* FreeMiNT Fsync takes a WORD but synchronizes all filesystems. */
     if (fn == GEMDOS_SYNC || fn == GEMDOS_FSYNC)
         return fs_sync();
 #endif
-#if CONF_WITH_USER_ASPACE
     if (fn == GEMDOS_DREADENTS) {
 #if CONF_WITH_NATIVE_ABI
         if ((unsigned long)pw[3] > UINT32_MAX || (unsigned long)pw[4] > UINT32_MAX)
             return EINVAL;
-        return xfs_dreadents((WORD)pw[1], (uintptr_t)pw[2], pw[3], pw[4]);
+        return xfs_dreadents((LONG)pw[1], (uintptr_t)pw[2], pw[3], pw[4]);
 #else
-        return xfs_dreadents(pw[1], (ULONG)pwlong(pw, 2),
-                             (ULONG)pwlong(pw, 4), (ULONG)pwlong(pw, 6));
+        return xfs_dreadents((LONG)pwlong(pw, 1), (ULONG)pwlong(pw, 3),
+                             (ULONG)pwlong(pw, 5), (ULONG)pwlong(pw, 7));
 #endif
     }
-#endif
     if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL || fn == GEMDOS_DCNTL)
         return directory_call(fn, pw);
 
-#if CONF_WITH_FPOLL_TIME64
     if (fn == GEMDOS_PFDOPEN)
         return xpfdopen();
 
@@ -807,37 +803,45 @@ restrt:
         QUAD timeout = (QUAD)(((UQUAD)(ULONG)POLL_ARG(3) << 32) | (ULONG)POLL_ARG(4));
         return xfpoll_time64(POLL_ARG(1), POLL_ARG(2), timeout);
     }
-#if CONF_WITH_FPIPE
-    if (fn == GEMDOS_FPIPE)
-        return xfpipe(POLL_ARG(1));
-    if (fn >= GEMDOS_FSOCKET && fn <= GEMDOS_FSHUTDOWN) {
+    if (fn == GEMDOS_FPOLL)
+        return xfpoll_legacy(POLL_ARG(1), POLL_ARG(2), (LONG)POLL_ARG(3));
+    if (fn == GEMDOS_FSELECT) {
+#if CONF_WITH_NATIVE_ABI
+        return xfselect_legacy((UWORD)pw[1], POLL_ARG(2), POLL_ARG(3), POLL_ARG(4));
+#else
+        return xfselect_legacy((UWORD)pw[1], (ULONG)pwlong(pw, 2),
+                               (ULONG)pwlong(pw, 4), (ULONG)pwlong(pw, 6));
+#endif
+    }
+    if (fn == GEMDOS_FPIPE || fn == GEMDOS_FPIPE32)
+        return xfpipe(POLL_ARG(1), fn == GEMDOS_FPIPE32);
+    if ((fn >= GEMDOS_FSOCKET && fn <= GEMDOS_FSHUTDOWN) ||
+        (fn >= GEMDOS_FSOCKET32 && fn <= GEMDOS_FSHUTDOWN32)) {
         ULONG args[6] = {0};
         unsigned n;
+        BOOL wide = fn >= GEMDOS_FSOCKET32;
+        unsigned count;
+
+        if (wide)
+            fn -= GEMDOS_FSOCKET32 - GEMDOS_FSOCKET;
+        count = gemdos_socket_arg_count(fn);
 #if !CONF_WITH_NATIVE_ABI
-        /* Fsocket and Fsocketpair take LONGs throughout. All other
-         * socket traps start with a WORD descriptor. */
-        const unsigned short_fd = fn >= GEMDOS_FACCEPT;
-        const unsigned count = fn == GEMDOS_FSOCKET ? 3 :
-            fn == GEMDOS_FSOCKETPAIR ? 4 :
-            fn == GEMDOS_FRECVFROM || fn == GEMDOS_FSENDTO ? 6 :
-            fn == GEMDOS_FSETSOCKOPT || fn == GEMDOS_FGETSOCKOPT ? 5 :
-            fn == GEMDOS_FLISTEN || fn == GEMDOS_FSHUTDOWN ? 2 : 3;
+        /* Only the legacy socket calls which consume a descriptor have a WORD. */
+        unsigned short_fd = !wide && fn >= GEMDOS_FACCEPT;
 
         if (short_fd)
             args[0] = (LONG)pw[1];
         for (n = short_fd; n < count; n++)
             args[n] = (ULONG)pwlong(pw, 1 + 2 * n - short_fd);
 #else
-        for (n = 0; n < ARRAY_SIZE(args); n++)
+        for (n = 0; n < count; n++)
             args[n] = (ULONG)pw[n + 1];
 #endif
-        return unix_socket_call(fn, args);
+        return unix_socket_call(fn, args, wide ? INT32_MAX : INT16_MAX);
     }
-#endif
 #undef POLL_ARG
-#endif
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_KPROC
+#if CONF_WITH_KPROC
     if (fn == GEMDOS_PINFO) {
 #if CONF_WITH_NATIVE_ABI
         return kproc_pinfo(pw[1], (VADDR)(unsigned long)pw[2], (unsigned long)pw[3]);
@@ -938,7 +942,6 @@ restrt:
     }
 #endif
 
-#if CONF_WITH_USER_ASPACE
     /*
      * Malloc(), Mxalloc(), Mfree() and Mshrink() of a process with an address
      * space of its own are served from private pages of that address space,
@@ -1053,9 +1056,7 @@ restrt:
             break;
         }
     }
-#endif
 
-#if CONF_WITH_USER_ASPACE
     /*
      * Super() (function 0x20): m68k/ARM intercept this directly in their
      * own assembly GEMDOS trap entry (bdos/arch/{m68k,arm}/rwa.S) before
@@ -1080,18 +1081,22 @@ restrt:
      */
     if (fn == GEMDOS_SUPER)
         return 0;
-#endif
 
-#if CONF_WITH_USER_ASPACE
-    if (fn == GEMDOS_FCNTL)
+    if (fn == GEMDOS_FCNTL) {
+        if (native_fd)
+#if CONF_WITH_NATIVE_ABI
+            return xfcntl((LONG)pw[1], (UQUAD)(unsigned long)pw[2], (UWORD)pw[3]);
+#else
+            return xfcntl((LONG)pwlong(pw, 1), (ULONG)pwlong(pw, 3), (UWORD)pw[5]);
+#endif
 #if CONF_WITH_NATIVE_ABI
         return xfcntl((WORD)pw[1], (UQUAD)(unsigned long)pw[2], (UWORD)pw[3]);
 #else
         return xfcntl(pw[1], (ULONG)pwlong((const WORD *)pw, 2), (UWORD)pw[4]);
 #endif
-#endif
+    }
     if (fn < 0 || fn > MAX_FNCALL
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
         || funcs[fn].fncall.v == ni
 #endif
         ) {
@@ -1141,7 +1146,6 @@ restrt:
     if (typ && fn && ((fn<12) || ((fn>=16) && (fn<=19)))) /* std funcs */
     {
         h = PD_UFT(run)[typ & 0x7f];
-#if CONF_WITH_PROCESS_FILES
         redirected=h>0;
         if (process_files_managed(run)) {
             FS_HANDLE handle;
@@ -1150,12 +1154,7 @@ restrt:
             redirected = !handle.bios;
             h = redirected ? (typ & 0x7f) : handle.bios;
         }
-#endif
-#if CONF_WITH_PROCESS_FILES
         if (redirected)
-#else
-        if (h > 0)
-#endif
         {   /* handle standard device functions redirected to a file */
             switch(fn)
             {
@@ -1198,11 +1197,9 @@ restrt:
             case 10:                /* Cconrs() */
                 pb2 = *((char **) &pw[1]);
                 max = (unsigned char)*pb2++;
-#if CONF_WITH_FPIPE
                 rc = xfs_read_console_line(h, (UBYTE *)pb2, max);
                 if (rc != EINVFN)
                     return rc;
-#endif
                 p = pb2 + 1;
                 for (i = 0; max--; i++, p++)
                 {
@@ -1242,25 +1239,71 @@ restrt:
     if ((fn == GEMDOS_FOPEN) || (fn == GEMDOS_FCREATE)) /* open, create */
     {
         const SPECNAME *entry;
-        p = *((char **) &pw[1]);
+#if CONF_WITH_NATIVE_ABI
+        WORD mode = (WORD)pw[2];
+#else
+        WORD mode = pw[3];
+#endif
+#if CONF_WITH_NATIVE_ABI
+        p = (char *)(uintptr_t)pw[1];
+#else
+        p = (char *)(uintptr_t)pwlong(pw, 1);
+#endif
         for (i = 0, entry = specname_table; i < SN_ENTRIES; i++, entry++)
         {
             if (strcmp(p,entry->name) == 0)
             {
-#if CONF_WITH_USER_ASPACE
-                if (fn == GEMDOS_FOPEN &&
-#if CONF_WITH_NATIVE_ABI
-                    (pw[2] & 0x70) == FO_DIRECTORY)
-#else
-                    (pw[3] & 0x70) == FO_DIRECTORY)
-#endif
+                if (fn == GEMDOS_FOPEN && (mode & 0x70) == FO_DIRECTORY)
                     rc = EPTHNF;
                 else
-#endif
                     rc = entry->handle;
                 break;
             }
         }
+        if (fn == GEMDOS_FOPEN) {
+            if (rc)
+                return native_fd && rc > 0
+                    ? process_files_open_bios(run, (WORD)rc, INT32_MAX) : rc;
+            return xopen_bounded(p, mode, native_fd ? INT32_MAX : INT16_MAX);
+        }
+        if (native_fd) {
+            if (rc)
+                return rc > 0 ? process_files_open_bios(run, (WORD)rc, INT32_MAX) : rc;
+            return xcreat_bounded(p, (UBYTE)mode, INT32_MAX);
+        }
+    }
+
+    if (native_fd) {
+#if CONF_WITH_NATIVE_ABI
+#define FD_LONG(reg, word) pw[reg]
+#define FD_WORD(reg, word) ((WORD)pw[reg])
+#else
+#define FD_LONG(reg, word) pwlong(pw, word)
+#define FD_WORD(reg, word) pw[word]
+#endif
+        LONG first = (LONG)FD_LONG(1, 1);
+
+        switch (fn) {
+        case GEMDOS_FCLOSE:
+            return first < BIOS_HANDLE_MIN ? EIHNDL : xclose_fd(first);
+        case GEMDOS_FREAD:
+            return xread_user_fd(first, (LONG)FD_LONG(2, 3), (void *)(uintptr_t)FD_LONG(3, 5));
+        case GEMDOS_FWRITE:
+            return xwrite_user_fd(first, (LONG)FD_LONG(2, 3), (void *)(uintptr_t)FD_LONG(3, 5));
+        case GEMDOS_FSEEK:
+            return xlseek_fd(first, (LONG)FD_LONG(2, 3), FD_WORD(3, 5));
+        case GEMDOS_FDUP:
+            return process_files_managed(run) ? process_files_duplicate(run, first, run, -1, INT32_MAX) :
+                first >= 0 && first < NUMSTD ? xdup(first) : EIHNDL;
+        case GEMDOS_FFORCE:
+            return xforce_fd(first, (LONG)FD_LONG(2, 3));
+        case GEMDOS_FDATIME:
+            return xgsdtof_fd((DOSTIME *)(uintptr_t)FD_LONG(1, 1), (LONG)FD_LONG(2, 3), FD_WORD(3, 5));
+        default:
+            return EINVFN;
+        }
+#undef FD_LONG
+#undef FD_WORD
     }
 
     if (!rc)
@@ -1388,16 +1431,15 @@ restrt:
     return rc;
 }
 
-#if ARCH_M68K && CONF_WITH_USER_ASPACE
+#if ARCH_M68K
 long m68k_osif(OSARG *pw, BOOL *missing)
 #else
 long osif(OSARG *pw)
 #endif
 {
-#if !(ARCH_M68K && CONF_WITH_USER_ASPACE)
+#if !ARCH_M68K
     BOOL *missing = NULL;
 #endif
-#if CONF_WITH_MULTITHREADING
     long result;
     FS_ERROR_STATE enclosing_error = *fs_error_current();
     ksched_cancel_point();
@@ -1406,7 +1448,4 @@ long osif(OSARG *pw)
     *fs_error_current() = enclosing_error;
     ksched_cancel_point();
     return result;
-#else
-    return osif_impl(pw, missing);
-#endif
 }

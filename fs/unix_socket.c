@@ -65,7 +65,7 @@ typedef struct {
     LOCAL_SOCKET *socket;
     unsigned minimum;
     PD *owner;
-    WORD fd;
+    PROCESS_FD fd;
     UQUAD generation;
     BOOL write, accept, connect;
 } SOCKET_WAIT;
@@ -378,7 +378,7 @@ static BOOL socket_copy_io(SOCKET_IO *io, void *kernel, UBYTE *data, unsigned le
     return length == 0;
 }
 
-static LONG socket_pin_rights(SOCKET_MESSAGE *msg, const WORD *descriptors, unsigned count)
+static LONG socket_pin_rights(SOCKET_MESSAGE *msg, const PROCESS_FD *descriptors, unsigned count)
 {
     FS_HANDLE handle;
     unsigned i;
@@ -404,7 +404,7 @@ static LONG socket_pin_rights(SOCKET_MESSAGE *msg, const WORD *descriptors, unsi
 }
 
 static LONG socket_send(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG flags,
-                         const WORD *descriptors, unsigned rights)
+                         const PROCESS_FD *descriptors, unsigned rights)
 {
     LOCAL_SOCKET *socket = wait->socket;
     LOCAL_SOCKET *peer;
@@ -456,11 +456,13 @@ static LONG socket_send(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG fl
 
 static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG flags,
                            KPROC_USER_COPY *rights, SOCKET_DELIVERY *delivery,
-                           const KPROC_USER_COPY *header, const SOCKET_ADDRESS_OUTPUT *address)
+                           const KPROC_USER_COPY *header, const SOCKET_ADDRESS_OUTPUT *address,
+                           PROCESS_FD max_fd)
 {
     LOCAL_SOCKET *socket = wait->socket;
     SOCKET_MESSAGE *msg;
     unsigned len, install;
+    unsigned fd_bytes = max_fd > INT16_MAX ? sizeof(PROCESS_FD) : sizeof(WORD);
     BOOL packet = socket->type == PTOS_SOCK_SEQPACKET;
     LONG rc;
 
@@ -481,7 +483,7 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
 
     len = minimum(io->length, msg->len - msg->offset);
     install = flags & PTOS_MSG_PEEK ? 0 :
-        minimum(msg->nr, rights->bytes / sizeof(WORD));
+        minimum(msg->nr, rights->bytes / fd_bytes);
     if (install < msg->nr)
         delivery->flags |= PTOS_MSG_CTRUNC;
     if (packet) {
@@ -495,10 +497,10 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
         return len;
     if (install) {
         rc = process_files_receive(run, msg->rights, install, rights,
-                  flags & PTOS_MSG_CMSG_CLOEXEC ? GEMDOS_FD_CLOEXEC : 0);
+                  flags & PTOS_MSG_CMSG_CLOEXEC ? GEMDOS_FD_CLOEXEC : 0, max_fd);
         if (rc < 0)
             return rc;
-        delivery->rights_bytes = install * sizeof(WORD);
+        delivery->rights_bytes = install * fd_bytes;
     }
     if (packet || len == msg->len - msg->offset) {
         socket->head = msg->next;
@@ -541,7 +543,7 @@ static LONG socket_transfer(FILEPTR *fp, BOOL write, void *buffer, ULONG address
     rc = buffer ? E_OK : socket_prepare_io(&io, !write);
     if (rc == E_OK)
         rc = write ? socket_send(&wait, &io, buffer, 0, NULL, 0) :
-            socket_receive(&wait, &io, buffer, 0, &rights, &delivery, NULL, NULL);
+            socket_receive(&wait, &io, buffer, 0, &rights, &delivery, NULL, NULL, INT32_MAX);
     socket_release_io(&io);
     socket_finish_delivery(&delivery);
     return rc;
@@ -655,11 +657,12 @@ static const struct ptos_xfs_extensions socket_extensions = {
     .user_transfer = socket_user_transfer
 };
 
-static LONG socket_create(WORD fn, const ULONG args[6])
+static LONG socket_create(WORD fn, const ULONG args[6], PROCESS_FD max_fd)
 {
     LOCAL_SOCKET *first, *second;
     KPROC_USER_COPY copy = {0};
     LONG rc;
+    BOOL wide = max_fd > INT16_MAX;
 
     /* Additional protocol families can use the same trap numbers. */
     if (args[0] != PTOS_AF_UNIX)
@@ -673,17 +676,17 @@ static LONG socket_create(WORD fn, const ULONG args[6])
     if (!first)
         return ENSMEM;
     if (fn == GEMDOS_FSOCKET) {
-        rc = xfs_publish_file(&first->file, FALSE, GEMDOS_FD_CLOEXEC);
+        rc = xfs_publish_file(&first->file, FALSE, GEMDOS_FD_CLOEXEC, max_fd);
         if (rc < 0)
             xfs_close_file(&first->file);
         return rc;
     }
-    rc = kproc_user_copy_begin(&copy, args[3], 2 * sizeof(WORD), TRUE);
+    rc = kproc_user_copy_begin(&copy, args[3], 2 * (wide ? sizeof(PROCESS_FD) : sizeof(WORD)), TRUE);
     if (rc == E_OK) {
         second = socket_alloc(args[1]);
         if (second) {
             socket_link(first, second);
-            rc = xfs_publish_device_pair(&first->file, &second->file, &copy, GEMDOS_FD_CLOEXEC);
+            rc = xfs_publish_device_pair(&first->file, &second->file, &copy, GEMDOS_FD_CLOEXEC, wide);
             first = NULL; /* xfs_publish_device_pair consumes both */
         } else {
             rc = ENSMEM;
@@ -862,7 +865,7 @@ static LONG socket_listen(LOCAL_SOCKET *socket, LONG backlog)
     return E_OK;
 }
 
-static LONG socket_accept(SOCKET_WAIT *wait, SOCKET_ADDRESS_OUTPUT *out)
+static LONG socket_accept(SOCKET_WAIT *wait, SOCKET_ADDRESS_OUTPUT *out, PROCESS_FD max_fd)
 {
     LOCAL_SOCKET *listener = wait->socket;
     LOCAL_SOCKET *child;
@@ -877,7 +880,7 @@ static LONG socket_accept(SOCKET_WAIT *wait, SOCKET_ADDRESS_OUTPUT *out)
     child = listener->pending_head;
     rc = socket_write_address(out, &child->remote);
     if (rc == E_OK)
-        rc = xfs_publish_file(&child->file, FALSE, GEMDOS_FD_CLOEXEC);
+        rc = xfs_publish_file(&child->file, FALSE, GEMDOS_FD_CLOEXEC, max_fd);
     if (rc < 0)
         return rc;
     socket_dequeue(child);
@@ -964,14 +967,18 @@ static LONG socket_option(LOCAL_SOCKET *socket, BOOL set, const ULONG args[6])
     return rc;
 }
 
-static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, const ULONG args[6])
+static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, const ULONG args[6],
+                                PROCESS_FD max_fd)
 {
     PTOS_SOCKET_MSG msg = {0};
     PTOS_SOCKET_IOV scalar, *vectors = NULL;
     SOCKET_ADDRESS_OUTPUT address = {0};
     SOCKET_IO io = {0};
     KPROC_USER_COPY header = {0}, control = {0};
-    WORD rights[PTOS_SOCKET_RIGHTS_MAX];
+    PROCESS_FD rights[PTOS_SOCKET_RIGHTS_MAX];
+    BOOL wide = max_fd > INT16_MAX;
+    unsigned fd_bytes = wide ? sizeof(PROCESS_FD) : sizeof(WORD);
+    unsigned rights_capacity = PTOS_SOCKET_RIGHTS_MAX * fd_bytes;
     SOCKET_DELIVERY delivery = {0};
     ULONG flags = args[vector ? 2 : 3];
     ULONG permitted = receive ? PTOS_MSG_PEEK | PTOS_MSG_CMSG_CLOEXEC | PTOS_MSG_RESULT :
@@ -990,10 +997,10 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
         if (!(flags & PTOS_MSG_RIGHTS))
             msg.rightslen = 0;
         if (msg.iovlen <= 0 || msg.iovlen > PTOS_SOCKET_IOV_MAX ||
-            msg.namelen < 0 || msg.rightslen < 0 || msg.rightslen % sizeof(WORD) ||
+            msg.namelen < 0 || msg.rightslen < 0 || msg.rightslen % fd_bytes ||
             (!msg.rights && msg.rightslen))
             return EINVAL;
-        if (!receive && msg.rightslen > sizeof(rights))
+        if (!receive && msg.rightslen > rights_capacity)
             return EMSGSIZE;
         if (!receive && msg.name)
             return EISCONN;
@@ -1011,12 +1018,21 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
             }
             if (msg.rightslen) {
                 rc = kproc_user_copy_begin(&control, msg.rights,
-                        minimum(msg.rightslen, sizeof(rights)), TRUE);
+                        minimum(msg.rightslen, rights_capacity), TRUE);
                 if (rc < 0)
                     goto done;
             }
         } else if (msg.rightslen) {
-            rc = socket_copy(msg.rights, rights, msg.rightslen, FALSE);
+            if (wide) {
+                rc = socket_copy(msg.rights, rights, msg.rightslen, FALSE);
+            } else {
+                WORD legacy[PTOS_SOCKET_RIGHTS_MAX];
+
+                rc = socket_copy(msg.rights, legacy, msg.rightslen, FALSE);
+                if (rc == E_OK)
+                    for (i = 0; i < (unsigned)msg.rightslen / fd_bytes; i++)
+                        rights[i] = legacy[i];
+            }
             if (rc < 0)
                 goto done;
         }
@@ -1067,7 +1083,7 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
                                     0;
         ULONG copied = minimum(size, msg.namelen);
 
-        rc = socket_receive(wait, &io, NULL, flags, &control, &delivery, &header, &address);
+        rc = socket_receive(wait, &io, NULL, flags, &control, &delivery, &header, &address, max_fd);
         if (rc < 0)
             goto done;
         if (vector) {
@@ -1084,7 +1100,7 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
             rc = EIMBA;
         }
     } else {
-        rc = socket_send(wait, &io, NULL, flags, rights, msg.rightslen / sizeof(WORD));
+        rc = socket_send(wait, &io, NULL, flags, rights, msg.rightslen / fd_bytes);
     }
 
 done:
@@ -1098,7 +1114,7 @@ done:
     return rc;
 }
 
-LONG unix_socket_call(WORD fn, const ULONG args[6])
+LONG unix_socket_call(WORD fn, const ULONG args[6], LONG max_fd)
 {
     FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
     SOCKET_ADDRESS_OUTPUT out = {0};
@@ -1112,10 +1128,10 @@ LONG unix_socket_call(WORD fn, const ULONG args[6])
     if (!process_files_managed(run))
         return EACCDN;
     if (fn == GEMDOS_FSOCKET || fn == GEMDOS_FSOCKETPAIR)
-        return socket_create(fn, args);
-    if ((LONG)args[0] != (WORD)args[0])
+        return socket_create(fn, args, max_fd);
+    if ((LONG)args[0] > max_fd)
         return EIHNDL;
-    rc = fs_handle_lookup((WORD)args[0], &handle);
+    rc = fs_handle_lookup((LONG)args[0], &handle);
     if (rc < 0)
         return rc;
     if (handle.bios || !handle.slot->f_xfs || handle.slot->f_xfs->fp.dev != &socket_device)
@@ -1126,7 +1142,7 @@ LONG unix_socket_call(WORD fn, const ULONG args[6])
     ksched_cleanup_begin(&cleanup);
     wait.socket = socket_of(&handle.slot->f_xfs->fp);
     wait.owner = run;
-    wait.fd = (WORD)args[0];
+    wait.fd = (LONG)args[0];
     wait.generation = process_files_binding_generation(run, wait.fd);
     switch (fn) {
     case GEMDOS_FBIND:
@@ -1145,7 +1161,7 @@ LONG unix_socket_call(WORD fn, const ULONG args[6])
         rc = socket_prepare_address(&out, args[1], args[2]);
         if (rc == E_OK) {
             if (fn == GEMDOS_FACCEPT)
-                rc = socket_accept(&wait, &out);
+            rc = socket_accept(&wait, &out, max_fd);
             else if (fn == GEMDOS_FGETPEERNAME &&
                      (!wait.socket->connected || wait.socket->connecting))
                 rc = ENOTCONN;
@@ -1160,7 +1176,7 @@ LONG unix_socket_call(WORD fn, const ULONG args[6])
     case GEMDOS_FSENDMSG:
     case GEMDOS_FSENDTO:
         rc = socket_message_call(&wait, fn == GEMDOS_FRECVMSG || fn == GEMDOS_FRECVFROM,
-                                 fn == GEMDOS_FRECVMSG || fn == GEMDOS_FSENDMSG, args);
+                                 fn == GEMDOS_FRECVMSG || fn == GEMDOS_FSENDMSG, args, max_fd);
         break;
     case GEMDOS_FGETSOCKOPT:
     case GEMDOS_FSETSOCKOPT:

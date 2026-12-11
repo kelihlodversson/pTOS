@@ -29,27 +29,18 @@
 #if CONF_WITH_VOLUMEFS
 #include "volumefs_internal.h"
 #endif
-#if CONF_WITH_USER_ASPACE
 #include "kheap.h"
-#endif
-#if CONF_WITH_PROCESS_FILES
 #include "../bdos/process_files.h"
 #include "biosext.h"
-#endif
 #include "tosvars.h"    /* for drvbits, same convention as
                                  * bdos/proc.c and bdos/umem.c */
 #include "../bdos/bdosstub.h"   /* for run, same convention as fs/fatfs.c */
 
-#if CONF_WITH_MULTITHREADING
 #include "ksched_cleanup.h"
 #define XFS_CLEANUP_BEGIN(scope) \
     KSCHED_CLEANUP_SCOPE scope = {0}; \
     ksched_cleanup_begin(&scope)
 #define XFS_CLEANUP_END(scope) ksched_cleanup_end(&scope)
-#else
-#define XFS_CLEANUP_BEGIN(scope) (void)0
-#define XFS_CLEANUP_END(scope) (void)0
-#endif
 
 #include "xfs_disk.h"
 #include "dent_record.h"
@@ -339,9 +330,7 @@ LONG xfs_cwd_inherit(PD *child, PD *parent)
 {
     UBYTE slots[NUMCURDIR];
     WORD drive, n;
-#if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(child)) return EACCDN;
-#endif
     /* Validate before any reference increment or child publication. */
     for (drive = 0; drive < NUMCURDIR; drive++)
     {
@@ -449,9 +438,7 @@ static LONG xfs_cwd_set(PD *process, WORD drive, ULONG generation,
     WORD old = PD_CURDIR(process)[drive];
     WORD i;
     XFS_DIRREF replaced = {0};
-#if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(process)) return EACCDN;
-#endif
     /* A stale/empty index owns nothing; never release a newly allocated slot
      * merely because it happens to reuse the same small number. */
     if (old <= 0 || old >= XFS_MAX_CWD || !xfs_dirtbl[old].use) old = 0;
@@ -515,7 +502,6 @@ typedef struct {
     char canonical[VFS_NAME_MAX];
 } XFS_RECORD;
 
-#if CONF_WITH_PROCESS_FILES
 static BOOL directory_owner_live(PROCESS_FILES *table,PD *pd)
 {
     /* Shutdown closes cleanup admission before retiring individual tables. */
@@ -548,7 +534,6 @@ static LONG clone_pending(XFS_RECORD *source, XFS_RECORD **out, XFS_DISK_FAILURE
     return E_OK;
 }
 
-#endif
 /* ------------------------------------------------------------------ */
 /* dir-cookie resolution for a path-based call                        */
 /* ------------------------------------------------------------------ */
@@ -1143,10 +1128,8 @@ static LONG xfs_chdir_at(PD *process, const char *path, BOOL select_drive)
     XFS_RESOLVED target = {0};
     LONG rc;
 
-#if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(process))
         return EACCDN;
-#endif
     rc = xfs_resolve_path(process, path, XFS_DIRECTORY_PATH, TRUE, &target);
     if (rc < 0)
         return rc;
@@ -1200,76 +1183,75 @@ LONG xfs_do_getdir(char *buf, WORD drv)
     return xfs_getcwd(buf, drv, LEN_ZPATH, TRUE);
 }
 
-static LONG xfs_claim_slot(XFS_FILE *file, UWORD mode, BOOL process_private)
+static LONG xfs_claim_owner(XFS_FILE *file, UWORD mode, BOOL process_private, FTAB **out)
 {
-    WORD i;
+    FTAB *owner;
 
-    for (i = 0; i < OPNFILES; i++)
-        if (!sft[i].f_own)
-            break;
-    if (i == OPNFILES)
-        return ENHNDL;
+    if (process_files_managed(run)) {
+        if (!kproc_file_references_allowed(run))
+            return EACCDN;
+        owner = fs_owner_create();
+        if (!owner)
+            return ENSMEM;
+    } else
+    {
+        WORD i;
 
-#if CONF_WITH_USER_ASPACE
-    if (!fs_sft_claim(i)) return ENHNDL;
-    sft[i].f_open_mode = mode & MODE_FAC;
-#else
-    (void)mode;
-#endif
-    sft[i].f_own = run;
-    sft[i].f_use = 1;
-    sft[i].f_ofd = NULL;
-    sft[i].f_bios = 0;
-    sft[i].f_xfs = file;
-#if CONF_WITH_PROCESS_FILES
-    sft[i].f_process_private = process_private;
-#else
-    (void)process_private;
-#endif
-    return i + NUMSTD;
+        for (i = 0; i < OPNFILES; i++)
+            if (!sft[i].f_own)
+                break;
+        if (i == OPNFILES)
+            return ENHNDL;
+        if (!fs_sft_claim(i))
+            return ENHNDL;
+        owner = &sft[i];
+        owner->f_own = run;
+        owner->f_use = 1;
+    }
+    owner->f_open_mode = mode & MODE_FAC;
+    owner->f_process_private = process_private;
+    owner->f_ofd = NULL;
+    owner->f_bios = 0;
+    owner->f_xfs = file;
+    *out = owner;
+    return E_OK;
 }
 
-#if CONF_WITH_PROCESS_FILES
-static void xfs_discard_slot(WORD backend)
+static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private,
+                             UBYTE fd_flags, PROCESS_FD max_fd)
 {
-    FTAB *slot = &sft[backend - NUMSTD];
+    FTAB *owner;
+    LONG result = xfs_claim_owner(file, mode, process_private, &owner);
 
-    slot->f_xfs = NULL;
-    slot->f_own = NULL;
-    slot->f_use = 0;
-}
-#endif
+    if (result)
+        return result;
+    if (owner->f_dynamic) {
+        PROCESS_FD descriptor = process_files_open_begin(run, owner, max_fd);
 
-static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private, UBYTE fd_flags)
-{
-    LONG backend = xfs_claim_slot(file, mode, process_private);
-
-#if CONF_WITH_PROCESS_FILES
-    if (backend >= 0 && process_files_managed(run)) {
-        LONG descriptor = process_files_open_begin(run, (WORD)backend);
-
-        if (descriptor<0) {
-            /* The caller still owns the file description on failure. */
-            xfs_discard_slot((WORD)backend);
+        if (descriptor < 0) {
+            /* The caller still owns the provider file on failure. */
+            fs_owner_discard(owner);
             return descriptor;
         }
-        if ((mode & 0x70) == FO_DIRECTORY) {
-            if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
-            if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
-        } else if (file->fp.flags & MODE_FSM) {
+        if ((mode & 0x70) == FO_DIRECTORY || (file->fp.flags & MODE_FSM)) {
             if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
             if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
         }
-        if (process_files_open_end(run, (WORD)descriptor, (WORD)backend, fd_flags) != E_OK)
+        if (process_files_open_end(run, descriptor, owner, fd_flags) != E_OK)
             panic("XFS descriptor publication revoked");
         return descriptor;
     }
-#endif
     (void)fd_flags;
-    return backend;
+    result = owner - sft + NUMSTD;
+    if (result > max_fd) {
+        owner->f_xfs = NULL;
+        owner->f_own = NULL;
+        owner->f_use = 0;
+        return ENHNDL;
+    }
+    return result;
 }
 
-#if CONF_WITH_PROCESS_FILES
 LONG xfs_publish_private_device(XFS_FILE *file)
 {
     return xfs_publish_private_device_flags(file, 0);
@@ -1277,44 +1259,37 @@ LONG xfs_publish_private_device(XFS_FILE *file)
 
 LONG xfs_publish_private_device_flags(XFS_FILE *file, UBYTE fd_flags)
 {
-    return xfs_publish_file(file, TRUE, fd_flags);
+    return xfs_publish_file(file, TRUE, fd_flags, INT32_MAX);
 }
 
-LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags)
+LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags, LONG max_fd)
 {
     if (!process_files_managed(run)) return EACCDN;
-    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags);
+    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags, max_fd);
 }
-#if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's
  * resident copyout cannot yield on the boot CPU. */
-LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *output, UBYTE fd_flags)
+LONG xfs_publish_device_pair(XFS_FILE *read, XFS_FILE *write, KPROC_USER_COPY *output,
+                             UBYTE fd_flags, BOOL wide)
 {
-    WORD backend[2];
-    LONG result;
+    FTAB *owners[2];
+    LONG result = xfs_claim_owner(read, read->fp.flags, FALSE, &owners[0]);
 
-    backend[0] = (WORD)xfs_claim_slot(read, read->fp.flags, FALSE);
-    if (backend[0] < 0) {
-        result = backend[0];
+    if (result)
         goto done;
-    }
-    backend[1] = (WORD)xfs_claim_slot(write, write->fp.flags, FALSE);
-    if (backend[1] >= 0) {
-        result = process_files_open_pair(run, backend, output, fd_flags);
+    result = xfs_claim_owner(write, write->fp.flags, FALSE, &owners[1]);
+    if (!result) {
+        result = process_files_open_pair(run, owners, output, fd_flags, wide ? INT32_MAX : INT16_MAX, wide);
         if (!result)
             return E_OK;
-        xfs_discard_slot(backend[1]);
-    } else {
-        result = backend[1];
+        fs_owner_discard(owners[1]);
     }
-    xfs_discard_slot(backend[0]);
+    fs_owner_discard(owners[0]);
 done:
     xfs_close_file(read);
     xfs_close_file(write);
     return result;
 }
-#endif
-#endif
 
 static LONG xfs_open_resolved(const char *path, UWORD mode, UWORD attr, BOOL create,
                               BOOL socket_name, XFS_FILE **out)
@@ -1331,15 +1306,11 @@ static LONG xfs_open_resolved(const char *path, UWORD mode, UWORD attr, BOOL cre
         xfs_release_path(&target);
         return EFILNF;
     }
-#if CONF_WITH_FPIPE
     if (socket_name && !xfs_mount_has_backing_key(target.next.directory ?
                               target.next.mount : target.directory.mount)) {
         xfs_release_path(&target);
         return EOPNOTSUPP;
     }
-#else
-    UNUSED(socket_name);
-#endif
     rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, &target.next, mode, attr, create,
                                 out, &_xfs_failure),
                    xfs_release_path(&target));
@@ -1352,7 +1323,6 @@ LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create,
     return xfs_open_resolved(path, mode, attr, create, FALSE, out);
 }
 
-#if CONF_WITH_FPIPE
 LONG xfs_open_socket_name(const char *path, BOOL bind, XFS_FILE **out)
 {
     UWORD mode = RW_MODE | XFS_DENY_NONE;
@@ -1361,22 +1331,19 @@ LONG xfs_open_socket_name(const char *path, BOOL bind, XFS_FILE **out)
         mode |= XFS_CREAT | XFS_EXCL;
     return xfs_open_resolved(path, mode, 0, FALSE, TRUE, out);
 }
-#endif
 
-static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
+static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create, LONG max_fd)
 {
     XFS_FILE *file;
     LONG rc;
 
-#if CONF_WITH_PROCESS_FILES
     rc = process_files_change_admission(run);
     if (rc < 0)
         return rc;
-#endif
     rc = xfs_open_description(path, mode, attr, create, &file);
     if (rc < 0)
         return rc;
-    rc = xfs_alloc_handle(file, mode, FALSE, 0);
+    rc = xfs_alloc_handle(file, mode, FALSE, 0, max_fd);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);
         xfs_close_file(file);
@@ -1385,22 +1352,23 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create)
     return rc;
 }
 
-#if CONF_WITH_USER_ASPACE
-static LONG open_dir_fd(const char *path, UWORD mode);
-#endif
+static LONG open_dir_fd(const char *path, UWORD mode, LONG max_fd);
 
 LONG xfs_do_open(const char *path, WORD mode)
 {
-#if CONF_WITH_USER_ASPACE
-    if ((mode & 0x70) == FO_DIRECTORY)
-        return open_dir_fd(path, mode);
-#endif
-    return xfs_open_path(path, mode, 0, FALSE);
+    return xfs_do_open_bounded(path, mode, INT32_MAX);
 }
 
-LONG xfs_do_create(const char *path, UWORD attr)
+LONG xfs_do_open_bounded(const char *path, WORD mode, LONG max_fd)
 {
-    return xfs_open_path(path, RW_MODE, attr, TRUE);
+    if ((mode & 0x70) == FO_DIRECTORY)
+        return open_dir_fd(path, mode, max_fd);
+    return xfs_open_path(path, mode, 0, FALSE, max_fd);
+}
+
+LONG xfs_do_create(const char *path, UWORD attr, PROCESS_FD max_fd)
+{
+    return xfs_open_path(path, RW_MODE, attr, TRUE, max_fd);
 }
 
 LONG xfs_do_unlink(const char *path)
@@ -1703,7 +1671,6 @@ static LONG xfs_file_datime(XFS_FILE *file, UWORD *time, UWORD *date, WORD wrt)
 /* Driver calls can reenter GEMDOS and close the last descriptor. Defer group
  * exit through cursor completion and final unpin, including on disk errors.
  * The enclosing GEMDOS boundary delivers cancellation after its own cleanup. */
-#if CONF_WITH_USER_ASPACE
 #define XFS_FILE_CALL(handle, call) \
 __extension__ ({ \
     const FS_HANDLE *_handle = (handle); \
@@ -1728,17 +1695,8 @@ __extension__ ({ \
     } \
     _status; \
 })
-#else
-#define XFS_FILE_CALL(handle, call) \
-__extension__ ({ \
-    XFS_FILE *_description = (handle)->slot->f_xfs; \
-    const long _position = _description->fp.pos; \
-    XFS_GUARD(XFS_TRY(call, &_xfs_failure), _description->fp.pos = _position); \
-})
-#endif
 
-#if CONF_WITH_USER_ASPACE
-/* A directory DEVDRV has an ordinary SFT lifetime and no byte I/O.
+/* A directory DEVDRV has an ordinary open-file lifetime and no byte I/O.
  * Its cookie, pending provider entry and cursor live until the last pin. */
 typedef struct {
     XFS_DIRREF dir;
@@ -1772,10 +1730,8 @@ static long _cdecl dirfd_seek(FILEPTR *fp, long offset, int whence)
     LONG rc;
     if (offset || whence)
         return EINVAL;
-#if CONF_WITH_PROCESS_FILES
     rc = process_files_change_admission(run);
     if (rc < 0) return rc;
-#endif
     rc = directory_media_status(&stream->dir);
     if (!rc) rc = xfs_rewinddir(&stream->dir);
     if (!rc) {
@@ -1807,7 +1763,6 @@ static XFS_FILE *dirfd_new(void)
     return file;
 }
 
-#if CONF_WITH_PROCESS_FILES
 /* The caller holds a staged reference to the source description. A regular
  * file is inherited normally. A directory gets a new staged SFT owner. */
 LONG xfs_fork_directory(const FS_HANDLE *handle, KPROC *target, FS_FILE_REFERENCE *out)
@@ -1816,7 +1771,7 @@ LONG xfs_fork_directory(const FS_HANDLE *handle, KPROC *target, FS_FILE_REFERENC
     DENT_STREAM *source, *copy;
     XFS_DISK_FAILURE failure;
     LONG rc;
-    PD *child;
+    FTAB *owner;
 
     if (!original || original->fp.dev != &dirfd_device) return E_OK;
     if (original->io_busy) return EACCDN;
@@ -1832,45 +1787,35 @@ LONG xfs_fork_directory(const FS_HANDLE *handle, KPROC *target, FS_FILE_REFERENC
     copy->deferred = source->deferred;
     if (!rc) rc = XFS_TRY(directory_media_status(&source->dir), &failure);
     original->io_busy = handle->slot->f_io_busy = FALSE;
-    child = kproc_live_pd(target);
-    if (!rc && !child) rc = EACCDN;
-    if (!rc) rc = xfs_claim_slot(file, FO_DIRECTORY, FALSE);
+    if (!rc && !kproc_live_pd(target))
+        rc = EACCDN;
+    if (!rc)
+        rc = xfs_claim_owner(file, FO_DIRECTORY, FALSE, &owner);
     if (rc < 0) {
         xfs_close_file(file);
         if (failure.raised && failure.code == E_CHNG) fs_media_changed(failure.drive);
         return rc;
     }
-    {
-        FTAB *slot = &sft[rc - NUMSTD];
-        slot->f_own = child;
-        if (fs_reference_unpublish((WORD)rc, slot->f_incarnation, out))
-            panic("cannot stage new directory descriptor");
-    }
+    if (fs_reference_unpublish(owner, owner->f_incarnation, out))
+        panic("cannot stage new directory description");
     return E_OK;
 }
-#endif
 
-static LONG open_dir_fd(const char *path, UWORD mode)
+static LONG open_dir_fd(const char *path, UWORD mode, LONG max_fd)
 {
     XFS_DIRREF owned = {0};
     DENT_STREAM *stream;
     XFS_FILE *file;
-#if CONF_WITH_PROCESS_FILES
     PD *pd = run;
     PROCESS_FILES *table = kproc_files(pd);
-#endif
     LONG rc;
-#if CONF_WITH_PROCESS_FILES
     rc = process_files_change_admission(pd);
     if (rc < 0)
         return rc;
-#endif
     if ((mode & ~(FO_NOINHERIT | FO_SHORTNAME | FO_CLOFORK)) != FO_DIRECTORY)
         return EACCDN;
     if (mode & (FO_NOINHERIT | FO_CLOFORK)) {
-#if CONF_WITH_PROCESS_FILES
         if (!process_files_managed(run))
-#endif
             return EINVFN;
     }
     rc = open_iterator(path, (mode & FO_SHORTNAME) ? TOS_SEARCH : 0, &owned);
@@ -1891,13 +1836,11 @@ static LONG open_dir_fd(const char *path, UWORD mode)
     }
     stream->indexed = !xfs_dir_short(&owned) && ((rc >= 0 && (rc & DP_INDEX)) ||
                       (xfs_flags(owned.mount) & PTOS_XFS_DIR_INDEX));
-#if CONF_WITH_PROCESS_FILES
     if (run != pd || kproc_files(pd) != table || !directory_owner_live(table, pd)) {
         xfs_close_file(file);
         return EACCDN;
     }
-#endif
-    rc = xfs_alloc_handle(file, mode, FALSE, 0);
+    rc = xfs_alloc_handle(file, mode, FALSE, 0, max_fd);
     if (rc < 0)
         xfs_close_file(file);
     return rc;
@@ -1953,7 +1896,7 @@ static LONG read_dir_fd(DENT_STREAM *stream, void *data, ULONG size, ULONG flags
     return done ? (LONG)done : rc;
 }
 
-static LONG read_directory(WORD fd, void *data, ULONG size, ULONG flags,
+static LONG read_directory(PROCESS_FD fd, void *data, ULONG size, ULONG flags,
                            DIR_EMIT_ENTRY emit, BOOL valid_buffer)
 {
     FS_HANDLE handle;
@@ -1963,10 +1906,8 @@ static LONG read_directory(WORD fd, void *data, ULONG size, ULONG flags,
     if (rc < 0) return rc;
     if (handle.bios || !(file = handle.slot->f_xfs) || file->fp.dev != &dirfd_device)
         return EPTHNF;
-#if CONF_WITH_PROCESS_FILES
     rc = process_files_change_admission(run);
     if (rc < 0) return rc;
-#endif
     if (flags & ~(DENT_SHORTNAME | DENT_STAT | DENT_SINGLE |
                   ((flags & DENT_SINGLE) ? DENT_NAME_LIMIT(INT16_MAX) : 0))) return EINVAL;
     if (!size || size > INT32_MAX) return ERANGE;
@@ -1989,20 +1930,19 @@ static LONG copy_dent_to_user(void *data, const UBYTE *record, LONG bytes)
     return rc;
 }
 
-LONG xfs_dreadents(WORD fd, uintptr_t address, ULONG size, ULONG flags)
+LONG xfs_dreadents(PROCESS_FD fd, uintptr_t address, ULONG size, ULONG flags)
 {
     BOOL valid = address && address <= UINT32_MAX && size - 1 <= UINT32_MAX - address;
     return read_directory(fd, &address, size, flags, copy_dent_to_user, valid);
 }
 
 /* Boot and VDI consume one record in kernel memory before returning to a visitor. */
-LONG xfs_read_kernel_entry(WORD fd, WORD capacity, DIR_EMIT_ENTRY emit, void *data)
+LONG xfs_read_kernel_entry(PROCESS_FD fd, WORD capacity, DIR_EMIT_ENTRY emit, void *data)
 {
     LONG rc = read_directory(fd, data, PTOS_DENT_MAX,
                              DENT_SINGLE | DENT_STAT | DENT_NAME_LIMIT(capacity), emit, TRUE);
     return rc > 0 ? E_OK : rc == 0 ? ENMFIL : rc;
 }
-#endif
 
 LONG xfs_handle_read(const FS_HANDLE *handle, LONG len, UBYTE *buf)
 {
@@ -2014,7 +1954,6 @@ LONG xfs_handle_write(const FS_HANDLE *handle, LONG len, const UBYTE *buf)
     return XFS_FILE_CALL(handle, xfs_write(handle->slot->f_xfs, len, buf));
 }
 
-#if CONF_WITH_FPIPE
 LONG xfs_handle_user_transfer(const FS_HANDLE *handle, BOOL write, LONG len, void *buf)
 {
     if (xfs_has_user_transfer(handle->slot->f_xfs))
@@ -2079,7 +2018,6 @@ UWORD xfs_handle_status_flags(const FS_HANDLE *handle)
 {
     return handle->slot->f_open_mode | (handle->slot->f_xfs->fp.flags & GEMDOS_O_NDELAY);
 }
-#endif
 
 LONG xfs_handle_seek(const FS_HANDLE *handle, LONG n, WORD flg)
 {
@@ -2088,13 +2026,11 @@ LONG xfs_handle_seek(const FS_HANDLE *handle, LONG n, WORD flg)
 
 LONG xfs_handle_eof(const FS_HANDLE *handle)
 {
-#if CONF_WITH_FPIPE
     XFS_FILE *file = handle->slot->f_xfs;
 
     if (xfs_has_user_transfer(file))
         return (file->fp.flags & MODE_FAC) == WO_MODE ||
                !(xfs_ready(file, FS_READY_READ) & FS_READY_READ);
-#endif
     return XFS_FILE_CALL(handle, xfs_file_eof(handle->slot->f_xfs));
 }
 
@@ -2103,7 +2039,6 @@ LONG xfs_handle_datime(const FS_HANDLE *handle, UWORD *time, UWORD *date, WORD w
     return XFS_FILE_CALL(handle, xfs_file_datime(handle->slot->f_xfs, time, date, wrt));
 }
 
-#if CONF_WITH_USER_ASPACE
 LONG xfs_handle_ioctl(const FS_HANDLE *handle, UWORD command, void *arg, ULONG size)
 {
     XFS_FILE *file = handle->slot->f_xfs;
@@ -2172,4 +2107,3 @@ LONG xfs_handle_user_ioctl(const FS_HANDLE *handle, UWORD command, UQUAD arg)
 
     return XFS_FILE_CALL(handle, xfs_user_ioctl(file, command, arg));
 }
-#endif

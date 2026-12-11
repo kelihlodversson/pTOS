@@ -5,6 +5,7 @@
 #include "cuis.h"
 #include "gemerror.h"
 #include "../elf_client.h"
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "gem_shell.h"
@@ -30,6 +31,7 @@ static LONG raw(ULONG cls, ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e
 #define PROC(fn,a,b,c,d) raw(1,fn,a,b,c,d,0,0)
 #include "cuis_poll.h"
 #include "fpoll_abi.h"
+#include "native_fd_abi.h"
 #include "pclone.h"
 #include "threadcalls.h"
 #include "wait_admission_test.h"
@@ -296,18 +298,30 @@ static int two_client_identity(short *idp, LONG pid)
     primary=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,0,0,0,0,0,0);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,4,0,0,0,0)==EIMBA);
     {
-        WORD descriptors[128];
-        unsigned count;
-        LONG fd = 0, rejected;
+        const ULONG limit = 65536;
+        LONG *descriptors = malloc(limit * sizeof(*descriptors));
+        ULONG count = 0, ticks;
+        LONG fd = 0, session;
 
-        for (count = 0; count < sizeof(descriptors) / sizeof(*descriptors); count++) {
-            fd = PROC(0x45,1,0,0,0);
-            if (fd < 0) break;
-            descriptors[count] = (WORD)fd;
+        GEM_TEST_CHECK(descriptors);
+        while (count < limit) {
+            fd = PROC(GEMDOS_FDUP32,1,0,0,0);
+            if (fd < 0)
+                break;
+            descriptors[count++] = fd;
+            if (fd == (LONG)limit - 1)
+                break;
         }
-        rejected = raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,(uintptr_t)&metadata,0,0,0,0);
-        while (count) GEM_TEST_CHECK(PROC(0x3e,descriptors[--count],0,0,0)==E_OK);
-        GEM_TEST_CHECK(fd==ENHNDL && rejected==ENHNDL && appl_find("SECOND")==-1);
+        GEM_TEST_CHECK(fd == (LONG)limit - 1 && PROC(0x45,1,0,0,0) == ENHNDL);
+        session = raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,(uintptr_t)&metadata,0,0,0,0);
+        GEM_TEST_CHECK(session >= 0);
+        fd = raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE,0,0,0,0);
+        GEM_TEST_CHECK(fd >= (LONG)limit && PROC(GEMDOS_FCNTL32,fd,(uintptr_t)&ticks,CUIS_FD_CLOCK,0) == E_OK);
+        GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,session,CUIS_FD_RELEASE,0,0,0,0) == E_OK);
+        GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_END,session,0,0,0,0,0) == E_OK);
+        while (count) GEM_TEST_CHECK(PROC(GEMDOS_FCLOSE32,descriptors[--count],0,0,0) == E_OK);
+        free(descriptors);
+        GEM_TEST_CHECK(appl_find("SECOND") == -1);
     }
     extra=raw(CUIS_SERVICE_CLASS,CUIS_SESSION_START,CUIS_SESSION_NEW,(uintptr_t)&metadata,0,0,0,0);
     GEM_TEST_CHECK(primary>=0 && extra>primary);

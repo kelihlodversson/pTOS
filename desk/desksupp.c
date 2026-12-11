@@ -616,7 +616,8 @@ BOOL print_file(char *name,LONG bufsize,char *iobuf)
 {
     OBJECT *tree;
     LONG rc, n;
-    WORD handle, device;
+    LONG handle;
+    WORD device;
 
     rc = dos_open(name,0);
     if (rc < 0L)
@@ -625,7 +626,7 @@ BOOL print_file(char *name,LONG bufsize,char *iobuf)
         return TRUE;
     }
 
-    handle = (WORD)rc;
+    handle = rc;
 
     /* open dialog, set busy cursor */
     tree = desk_rs_trees[ADPRINT];
@@ -769,7 +770,8 @@ static WORD show_buf(const char *s,LONG len)
 static void show_file(char *name,LONG bufsize,char *iobuf)
 {
     LONG rc, n;
-    WORD handle, scr_width, scr_height;
+    LONG handle;
+    WORD scr_width, scr_height;
     char *msg;
 
     rc = dos_open(name,0);
@@ -779,7 +781,7 @@ static void show_file(char *name,LONG bufsize,char *iobuf)
         return;
     }
 
-    handle = (WORD)rc;
+    handle = rc;
 
     scr_width = G.g_desk.g_w;
     scr_height = G.g_desk.g_y + G.g_desk.g_h;

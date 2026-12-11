@@ -13,9 +13,7 @@
 #include "kowner.h"
 #include "screen.h"
 #include "string.h"
-#if CONF_WITH_MULTITHREADING
 #include "../bdos/native_sched_backend.h"
-#endif
 #if ARCH_X86_64
 #include "pgtable.h"
 #include "pmem.h"
@@ -49,12 +47,10 @@ void cdis_slice_start(CDIS_SLICE *slice, BOOL scheduled)
 
 BOOL cdis_slice_continue(CDIS_SLICE *slice, ULONG bytes_written)
 {
-#if CONF_WITH_MULTITHREADING
     if (slice->scheduled) {
         native_sched_service_irq();
         return (ULONG)hz_200 == slice->tick;
     }
-#endif
     if (bytes_written >= slice->bytes_left) return FALSE;
     slice->bytes_left -= bytes_written;
     return TRUE;

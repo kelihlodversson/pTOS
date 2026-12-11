@@ -1407,13 +1407,6 @@ static LONG wrap_rsconf(WORD *pw)
 {
     return (LONG)rsconf(pw[0], pw[1], pw[2], pw[3], pw[4], pw[5]);
 }
-#if !CONF_WITH_USER_ASPACE      /* (Keytbl() is not offered then, below) */
-static LONG wrap_keytbl(WORD *pw)
-{
-    return keytbl((const UBYTE *)PWLONG(pw, 0), (const UBYTE *)PWLONG(pw, 2),
-                   (const UBYTE *)PWLONG(pw, 4));
-}
-#endif
 static LONG wrap_protobt(WORD *pw)
 {
     protobt((UBYTE *)PWLONG(pw, 0), PWLONG(pw, 2), pw[4], pw[5]);
@@ -1735,11 +1728,7 @@ const PFLONG xbios_vecs[] = {
 #else
     VEC(xbios_f, rsconf),
 #endif
-#if CONF_WITH_USER_ASPACE
     xbios_unimpl,   /* 10 keytbl -- needs a user-mapped 32-bit keytable */
-#else
-    VEC(xbios_10, keytbl),
-#endif
     VEC(xbios_11, random),
     VEC(xbios_12, protobt),
 #if CONF_WITH_NATIVE_ABI

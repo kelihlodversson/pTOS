@@ -25,8 +25,6 @@ with tempfile.TemporaryDirectory(prefix="ptos-borrow-") as directory:
         import kconfiglib
         k = kconfiglib.Kconfig(warn_to_stderr=False)
         k.load_config(f"configs/{preset}_defconfig")
-        if args.permissions or args.irq:
-            k.syms["CONF_WITH_MULTITHREADING"].set_value(2)
         k.syms["CONF_WITH_ELF_SHARED"].set_value(0)
         k.syms["CONF_WITH_PRIVATE_CLONE_TEST"].set_value(0)
         k.syms["CONF_WITH_MMAP"].set_value(0)
@@ -34,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-borrow-") as directory:
         assert k.syms["CONF_WITH_MMAP"].str_value == "n"
         assert k.syms["CONF_WITH_PRIVATE_CLONE"].str_value == "y"
         if args.irq:
-            for feature in ('MULTITHREADING', 'FORK_RETURN_TEST', 'PREEMPTION'):
+            for feature in ('FORK_RETURN_TEST', 'PREEMPTION'):
                 k.syms['CONF_WITH_'+feature].set_value(2)
             assert k.syms['CONF_WITH_PREEMPTION'].str_value == 'y'
         k.write_config(str(work / "config"))

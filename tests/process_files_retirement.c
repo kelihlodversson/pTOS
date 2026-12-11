@@ -4,21 +4,21 @@
 #define OBSERVER_WITH_CLOSE_FIXTURE
 #include "process_observer.c"
 #undef main
-#define main close_fixture_main
 #define run close_fixture_run
 #define panic close_fixture_panic
 #define get_default_handle close_fixture_default
 #define kproc_uft close_fixture_uft
 #define kproc_file_references_allowed close_fixture_admission
-#define kproc_standard_file_invalidate close_fixture_invalidate
+#define kproc_file_owner_invalidate close_fixture_invalidate
+#define CLOSE_FIXTURE_CUSTOM_HEAP
 #include "fs_close.c"
-#undef kproc_standard_file_invalidate
+#undef CLOSE_FIXTURE_CUSTOM_HEAP
+#undef kproc_file_owner_invalidate
 #undef kproc_file_references_allowed
 #undef kproc_uft
 #undef get_default_handle
 #undef panic
 #undef run
-#undef main
 static unsigned retirement_callbacks;
 static long _cdecl retirement_release(fcookie *cookie)
 {
@@ -34,14 +34,17 @@ static long _cdecl retirement_release(fcookie *cookie)
 #endif
 int main(void)
 {
-    WORD descriptor;
-    /* The predecessor owns the live-list link used to locate child. */
-    CHECK(kproc_create(&child) && kproc_create(&caller));run=&child;
+    FS_HANDLE imported;
+
+    /* A retained classic basepage can have an explicit handle before its
+     * PROCESS is created. Creation imports that right under the owner lock. */
+    run=&child;
     CHECK(fs_sft_claim(0));sft[0].f_own=&child;sft[0].f_use=1;
     bind_xfs_file(0);
     driver_fs.release = retirement_release;
-    descriptor=(WORD)process_files_open_begin(&child,NUMSTD);
-    CHECK(descriptor>=NUMSTD && process_files_open_end(&child,descriptor,NUMSTD,FALSE)==E_OK);
+    /* The predecessor owns the live-list link used to locate child. */
+    CHECK(kproc_create(&child) && kproc_create(&caller));
+    CHECK(fs_handle_lookup(NUMSTD,&imported)==E_OK && imported.slot==&sft[0]);
     kproc_destroy(&child);
     CHECK(retirement_callbacks==1 && !kproc_find(&child) && !kproc_find(&caller));
     CHECK(!kproc_list && !retired_processes && allocations==frees);

@@ -21,15 +21,16 @@ with tempfile.TemporaryDirectory(prefix="ptos-image-policy-") as directory:
     config = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     config.load_config("configs/pc-x86_64_defconfig")
     config.load_config("tools/hosted-legacy-profile.config", replace=False)
+    config.syms['CONF_WITH_EXEC_REPLACE'].set_value(2)
     assert config.syms["CONF_WITH_IMAGE_POLICY_TEST"].str_value == "n"
     for name in ("CONF_WITH_ELF_SHARED", "CONF_WITH_CUIS",
-                 "CONF_WITH_USER_CALLBACKS", "CONF_WITH_MULTITHREADING"):
+                 "CONF_WITH_USER_CALLBACKS"):
         config.syms[name].set_value(0)
     if args.shared:
         config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
         assert config.syms["CONF_WITH_ELF_SHARED"].str_value == "y"
     config.syms["CONF_WITH_FORK"].set_value(0)
-    for name in ("CONF_WITH_MMAP", "CONF_WITH_X86_64_MEMTEST", "CONF_WITH_MULTITHREADING", "CONF_WITH_IMAGE_POLICY_TEST"):
+    for name in ("CONF_WITH_MMAP", "CONF_WITH_X86_64_MEMTEST", "CONF_WITH_IMAGE_POLICY_TEST"):
         config.syms[name].set_value(2)
         assert config.syms[name].str_value == "y", name
     config.write_config(str(work / "config"))

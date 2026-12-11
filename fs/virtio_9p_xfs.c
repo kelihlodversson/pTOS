@@ -780,7 +780,7 @@ static long _cdecl v9p_xfs_pathconf(fcookie *cookie, int which)
 
     switch (which) {
     case DP_INQUIRE:    return DP_VOLNAMEMAX;
-    case DP_IOPEN:      return OPNFILES;
+    case DP_IOPEN:      return DP_UNLIMITED;
     case DP_MAXLINKS:   return 1;
     case DP_PATHMAX:    return VFS_PATH_MAX - 1;
     case DP_NAMEMAX:

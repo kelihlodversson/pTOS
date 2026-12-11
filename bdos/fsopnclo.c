@@ -50,10 +50,8 @@
 #include "portab.h"
 #include "endian.h"
 #include "fs.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #include "biosext.h"
-#endif
 #include "xfs_namespace.h"
 #include "gemerror.h"
 #include "string.h"
@@ -62,9 +60,7 @@
 #include "console.h"
 #include "kprint.h"
 #include "bdosstub.h"
-#if CONF_WITH_USER_ASPACE
 #include "kproc.h"
-#endif
 #include "xfs.h"
 
 /* the following characters are disallowed in the name when creating
@@ -94,18 +90,19 @@ static long sftdel(FTAB *sftp);
  */
 long xcreat(char *name, UBYTE attr)
 {
+    return xcreat_bounded(name, attr, INT16_MAX);
+}
+
+long xcreat_bounded(const char *name, UBYTE attr, PROCESS_FD max_fd)
+{
     int a = attr & ~FA_SUBDIR;
-#if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(run)) return EACCDN;
-#if CONF_WITH_PROCESS_FILES
     {
         LONG admission=process_files_change_admission(run);
         if (admission<0) return admission;
     }
-#endif
-#endif
     ofd_reap();
-    return xfs_do_create(name, (UWORD)a);
+    return xfs_do_create(name, (UWORD)a, max_fd);
 }
 
 
@@ -120,17 +117,18 @@ long xcreat(char *name, UBYTE attr)
  */
 long xopen(char *name, WORD mod)
 {
-#if CONF_WITH_USER_ASPACE
+    return xopen_bounded(name, mod, INT16_MAX);
+}
+
+long xopen_bounded(const char *name, WORD mod, LONG max_fd)
+{
     if (!kproc_file_references_allowed(run)) return EACCDN;
-#if CONF_WITH_PROCESS_FILES
     {
         LONG admission=process_files_change_admission(run);
         if (admission<0) return admission;
     }
-#endif
-#endif
     ofd_reap();
-    return xfs_do_open(name, mod);
+    return xfs_do_open_bounded(name, mod, max_fd);
 }
 
 
@@ -226,26 +224,22 @@ long opnfil(FCB *f, DND *dn, int mod)
     /* Reject reference overflow before allocating or publishing a slot. */
     shared = ofd_find(dn, dn->d_ofd->o_bytnum - 32);
     if (shared && shared->o_dfd->o_usecnt == 0x7fff) return ENSMEM;
-#if CONF_WITH_USER_ASPACE
     if (!fs_sft_claim(i)) return ENHNDL;
-#endif
     sft[i].f_own = run;
     sft[i].f_use = 1;
     h = i + NUMSTD;
-#if CONF_WITH_PROCESS_FILES
     if (process_files_managed(run)) {
-        LONG descriptor=process_files_open_begin(run,(WORD)h);
+        LONG descriptor=process_files_open_begin(run,&sft[i],INT16_MAX);
         if (descriptor<0) {
             FS_CLOSE_REPORT report;
             fs_close_bounded((WORD)h,TRUE,&report);
             return descriptor;
         }
         sft[i].f_ofd = makopn(f,dn,mod,shared);
-        if (process_files_open_end(run,(WORD)descriptor,(WORD)h,FALSE)!=E_OK)
+        if (process_files_open_end(run,descriptor,&sft[i],FALSE)!=E_OK)
             panic("descriptor open publication revoked");
         return descriptor;
     }
-#endif
 
     sft[i].f_ofd = makopn(f, dn, mod, shared);
     return h;
@@ -346,9 +340,7 @@ static long sftdel(FTAB *slot)
         rc = ofd_put(slot->f_ofd);
         if (rc < 0) return rc;
     }
-#if CONF_WITH_USER_ASPACE
-    kproc_standard_file_invalidate((WORD)((slot-sft)+NUMSTD));
-#endif
+    kproc_file_owner_invalidate(slot);
     slot->f_ofd = NULL; slot->f_own = NULL; slot->f_use = 0;
     slot->f_xfs = NULL;
     return E_OK;
@@ -364,9 +356,7 @@ static void invalidate_file(OFD *fd)
     fd->o_dmd = NULL; fd->o_dnode = NULL; fd->o_dirfil = NULL;
     for (i = 0; i < OPNFILES; i++)
         if (sft[i].f_ofd == fd) {
-#if CONF_WITH_USER_ASPACE
             fs_sft_invalidated(i);
-#endif
             sft[i].f_ofd = NULL; sft[i].f_own = NULL; sft[i].f_use = 0;
             handles = TRUE;
         }
@@ -421,109 +411,62 @@ void ofd_invalidate_drive(DMD *dm)
  *          operations inside the 'if' statement following the invocation
  *          of ixclose(), but I am leaving the flow of control intact.
  */
-#if CONF_WITH_USER_ASPACE
-long fs_close_backend(WORD h, volatile BOOL *consumed)
-#else
-long xclose(WORD h)
-#endif
+long fs_close_backend(FTAB *owner, volatile BOOL *consumed)
 {
-#if !CONF_WITH_USER_ASPACE
-    int h0;
-#endif
     OFD *fd;
     long rc;
 
     ofd_reap();
-    if (h < 0)
-        return E_OK;    /* always a good close on a character device */
-
-    if (h >= NUMHANDLES)            /* M01.01.1022.01 */
-        return EIHNDL;
-
-#if !CONF_WITH_USER_ASPACE
-    if ((h0 = h) < NUMSTD)
-    {
-        h = PD_UFT(run)[h];
-        PD_UFT(run)[h0] = get_default_handle(h0);    /* revert to default */
-        if (h < 0)                  /* M01.01.1023.01 */
-            return E_OK;
-        if (h < NUMSTD)             /* "can't happen" (bug in Fforce()?) */
-            return EIHNDL;
-    }
-    else
-#endif
-    if (sft[h-NUMSTD].f_bios)
-    {
-#if CONF_WITH_USER_ASPACE
-        if (sft[h-NUMSTD].f_use==1) kproc_standard_file_invalidate(h);
-#endif
-        if (!(--sft[h-NUMSTD].f_use))
-        {
-            sft[h-NUMSTD].f_bios = 0;
-            sft[h-NUMSTD].f_own = 0;
+    if (owner->f_bios) {
+        if (owner->f_use == 1)
+            kproc_file_owner_invalidate(owner);
+        if (!--owner->f_use) {
+            owner->f_bios = 0;
+            owner->f_own = NULL;
         }
-
-#if CONF_WITH_USER_ASPACE
-        *consumed=TRUE;
-#endif
+        *consumed = TRUE;
         return E_OK;
     }
 
-    if (sft[h-NUMSTD].f_xfs)
-    {
-        FTAB *slot = &sft[h-NUMSTD];
-        XFS_FILE *file = slot->f_xfs;
+    if (owner->f_xfs) {
+        XFS_FILE *file = owner->f_xfs;
 
-#if CONF_WITH_USER_ASPACE
         *consumed = TRUE;
-        /* Detach standard aliases before the final DEVDRV close can reenter. */
-        if (slot->f_use == 1)
-            kproc_standard_file_invalidate(h);
-#endif
-        if (--slot->f_use)
+        /* Detach aliases before the final DEVDRV close can reenter. */
+        if (owner->f_use == 1 && fs_owner_legacy_handle(owner))
+            kproc_file_owner_invalidate(owner);
+        if (--owner->f_use)
             return E_OK;
 
         rc = xfs_close_file(file);
-        slot->f_xfs = NULL;
-        slot->f_own = NULL;
+        owner->f_xfs = NULL;
+        owner->f_own = NULL;
         return rc;
     }
 
-#if CONF_WITH_USER_ASPACE
-    /* The close owner has already admitted this exact slot. Ordinary getofd
-     * deliberately rejects it while close is active. */
-    fd=sft[h-NUMSTD].f_ofd;
-#else
-    fd=getofd(h);
-#endif
+    /* This close admitted an exact classic FAT owner. */
+    fd = owner->f_ofd;
     if (!fd) {
-#if CONF_WITH_USER_ASPACE
-        /* opnfil reserves the SFT before MGET can terminate on exhaustion.
-         * No OFD/cookie was acquired: consume only that empty reservation,
-         * never quarantine or fabricate a file resource. */
-        if (sft[h-NUMSTD].f_use==1) kproc_standard_file_invalidate(h);
-        if (--sft[h-NUMSTD].f_use==0) sft[h-NUMSTD].f_own=NULL;
-        *consumed=TRUE;
-#endif
+        /* A classic OFD allocation can fail after reserving the entry. */
+        if (owner->f_use == 1)
+            kproc_file_owner_invalidate(owner);
+        if (!--owner->f_use)
+            owner->f_own = NULL;
+        *consumed = TRUE;
         return EIHNDL;
     }
-    rc = ixclose(fd,CL_KEEP);
-    if (sft[h-NUMSTD].f_use == 1) {
-#if CONF_WITH_USER_ASPACE
-        long released=sftdel(&sft[h-NUMSTD]);
-        if (released==E_OK) *consumed=TRUE;
-        return rc<0 ? rc : released;
-#else
-        return sftdel(&sft[h-NUMSTD]);
-#endif
+    rc = ixclose(fd, CL_KEEP);
+    if (owner->f_use == 1) {
+        long released = sftdel(owner);
+
+        if (released == E_OK)
+            *consumed = TRUE;
+        return rc < 0 ? rc : released;
     }
-    sft[h-NUMSTD].f_use--;
-#if CONF_WITH_USER_ASPACE
-    *consumed=TRUE;
-#endif
+    owner->f_use--;
+    *consumed = TRUE;
     return rc;
 }
-
 
 static void fs_update_dirent(OFD *fd, int part)
 {

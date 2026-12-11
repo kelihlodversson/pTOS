@@ -18,7 +18,6 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE
 
 #include "emutos.h"
 #include "gemerror.h"
@@ -175,5 +174,3 @@ void m68k_user_biosxbios(SYSCALL_M68K_FRAME *frame, UWORD trap)
     else
         frame->d[0] = result;
 }
-
-#endif /* CONF_WITH_USER_ASPACE */

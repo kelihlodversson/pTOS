@@ -24,11 +24,9 @@
 #include "biosbind.h"
 #include "bdosstub.h"
 #include "string.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #include "gemerror.h"
 #include "biosext.h"
-#endif
 
 /*
  * The following structure is used for the typeahead buffer
@@ -117,12 +115,10 @@ void stdhdl_init(void)
     bzero(sft, OPNFILES * sizeof(FTAB));
 
     for (i = 0; i < NUMSTD; i++) {
-#if CONF_WITH_PROCESS_FILES
         if (process_files_managed(run)) {
             if (process_files_bind_bios(run,i,default_handle[i])!=E_OK)
                 panic("initial descriptor binding failed");
         } else
-#endif
         PD_UFT(run)[i] = default_handle[i];
     }
 
@@ -167,12 +163,10 @@ static long constat(int h)
     return (bufptr->add > bufptr->remove) ? -1L : Bconstat(h);
 }
 
-#if CONF_WITH_FPOLL_TIME64
 long console_input_status(WORD device)
 {
     return constat(device);
 }
-#endif
 
 
 /*
@@ -462,15 +456,25 @@ long xauxin(void)
  */
 long xrawio(WORD parm)
 {
-    int i;
+    WORD standard = parm == 0xFF ? 0 : 1;
+    WORD bios;
+    int device;
 
-    if (parm == 0xFF)
+    if (process_files_managed(run)) {
+        FS_HANDLE handle;
+
+        if (fs_handle_lookup(standard, &handle) != E_OK || !handle.bios)
+            return 0;
+        bios = handle.bios;
+    } else
     {
-        i = HXFORM(PD_UFT(run)[0]);
-        return constat(i) ? getch(i) : 0L;
+        bios = PD_UFT(run)[standard];
     }
+    device = HXFORM(bios);
+    if (parm == 0xFF)
+        return constat(device) ? getch(device) : 0L;
 
-    Bconout(HXFORM(PD_UFT(run)[1]), parm);
+    Bconout(device, parm);
     return 0; /* dummy */
 }
 

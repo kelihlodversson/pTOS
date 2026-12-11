@@ -19,29 +19,13 @@ for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     config.load_config("configs/" + preset + "_defconfig")
     config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     config.syms["CONF_WITH_LIBAES"].set_value(2)
-    config.syms["CONF_WITH_XFS"].set_value(0)
-    assert config.syms["CONF_WITH_XFS"].str_value == "y"
     assert config.syms["CONF_WITH_LIBAES"].str_value == "y"
     assert config.syms["CONF_WITH_CUIS"].str_value == "y"
-    assert config.syms["CONF_WITH_FPOLL_TIME64"].str_value == "y"
-    assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
+
     config.syms["CONF_WITH_ELF_SHARED"].set_value(0)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
     assert config.syms["CONF_WITH_CUIS"].str_value == ("n" if preset == "pc-x86_64" else "y")
-    # The native process profile of the MMU presets does not depend on CUIS.
-    assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
 
-# Native scheduling is required independently of either AES.
-for preset in ("pc-x86_64", "pc-x86_64-eager", "virt-arm-aspace", "virt-m68k-aspace"):
-    config = kconfiglib.Kconfig(warn_to_stderr=False)
-    config.load_config("configs/" + preset + "_defconfig")
-    config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
-    assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
-    assert config.syms["CONF_WITH_CUIS"].str_value == ("y" if preset.startswith("virt-") else "n")
-    assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
-
-# The external GEM desktop/resources must survive removal of both kernel
-# AES implementations. Shared options retain their normal desktop defaults.
 config = kconfiglib.Kconfig(warn_to_stderr=False)
 config.load_config("configs/pc-x86_64-desktop-tests_defconfig")
 config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
@@ -84,7 +68,7 @@ for preset in ("virt-arm-aspace", "virt-m68k-aspace"):
 for preset in ("virt-arm-aspace", "virt-m68k-aspace", "falcon-aspace", "amiga-aspace"):
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config("configs/" + preset + "_defconfig")
-    for name in ("CONF_WITH_PROCESS_ASPACES", "CONF_WITH_USER_ASPACE", "CONF_WITH_CLI"):
+    for name in ("CONF_WITH_PROCESS_ASPACES", "CONF_WITH_CLI"):
         assert config.syms[name].str_value == "y", (preset, name)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n", preset
 
@@ -209,12 +193,11 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     # hosted setjmp ABI so an injected disk longjmp also works under ASan.
     rollback = work / "deferred-rollback"
     rollback.mkdir()
-    native = kconfiglib.Kconfig(warn_to_stderr=False)
+    native = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     native.load_config("configs/pc-x86_64_defconfig")
     native.load_config("tools/hosted-legacy-profile.config", replace=False)
     native.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     native.syms["CONF_WITH_LIBAES"].set_value(2)
-    native.syms["CONF_WITH_XFS"].set_value(2)
     assert native.syms["CONF_WITH_CUIS"].str_value == "y"
     # These fixtures mock physical stacks; real stack-address assertions run
     # in the QEMU memtest, not on the host process's stack.
@@ -225,7 +208,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     # Like binfmt, Pexec(200) is outside this launcher-rollback fixture.
     native.syms["CONF_WITH_EXEC_REPLACE"].set_value(0)
     native.write_config(str(rollback / "config"))
-    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
+    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "tools/hosted-Kconfig",
                     "--config", str(rollback / "config"), "--header",
                     str(rollback / "autoconf.h"), "--makefile", str(rollback / "auto.conf")],
                    check=True)
@@ -239,9 +222,8 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                 "-fno-pie", "-no-pie", "-ffunction-sections", "-fdata-sections",
                 "-Iinclude/arch/x86_64", "-iquote", str(rollback), "-iquote", "include", "-iquote", "include/arch/x86_64", "-iquote", "bdos", "-iquote", "fs",
                 "bdos/proc.c", "bdos/pgmfile.c", "bdos/kfile.c", "tests/cuis/close_model.c", "bdos/kowner.c", "tests/kowner_model.c", "-Wl,--gc-sections"]
-    for test in ("deferred_rollback", "deferred_exit"):
-        subprocess.run(command + ["tests/cuis/" + test + ".c", "-o", str(rollback / test)], check=True)
-        subprocess.run([str(rollback / test)], check=True)
+    subprocess.run(command + ["tests/cuis/deferred_rollback.c", "-o", str(rollback / "deferred_rollback")], check=True)
+    subprocess.run([str(rollback / "deferred_rollback")], check=True)
     subprocess.run([arg for arg in command if arg not in ("bdos/proc.c", "bdos/pgmfile.c", "bdos/kfile.c", "tests/cuis/close_model.c")] + ["tests/cuis/deferred_reference.c", "-o", str(rollback / "deferred_reference")], check=True)
     subprocess.run([str(rollback / "deferred_reference")], check=True)
     subprocess.run([arg for arg in command if arg not in ("bdos/proc.c", "bdos/pgmfile.c", "bdos/kfile.c", "tests/cuis/close_model.c")] + ["tests/cuis/deferred_spawn.c", "-o", str(rollback / "deferred_spawn")], check=True)
@@ -253,22 +235,6 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     subprocess.run([str(rollback / "exit-unwind")], check=True)
     subprocess.run(unwind_command + ["tests/cuis/startup_unwind.c", "-o", str(rollback / "startup-unwind")], check=True)
     subprocess.run([str(rollback / "startup-unwind")], check=True)
-    noncuis = work / "noncuis-cleanup"
-    noncuis.mkdir()
-    plain = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
-    plain.load_config("configs/pc-x86_64_defconfig")
-    plain.load_config("tools/hosted-legacy-profile.config", replace=False)
-    assert plain.syms["CONF_WITH_PROCMEM"].str_value == "y"
-    assert plain.syms["CONF_WITH_CUIS"].str_value == "n"
-    plain.write_config(str(noncuis / "config"))
-    subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "tools/hosted-Kconfig",
-                    "--config", str(noncuis / "config"), "--header", str(noncuis / "autoconf.h"),
-                    "--makefile", str(noncuis / "auto.conf")], check=True)
-    (noncuis / "setjmp.h").write_text("#include <setjmp.h>\n")
-    (noncuis / "i18nconf.h").write_text("/* Host fixture. */\n")
-    plain_command = [str(noncuis) if arg == str(rollback) else arg for arg in command]
-    subprocess.run([arg for arg in plain_command if arg != "tests/cuis/close_model.c"] + ["bdos/fsclose.c", "bdos/fshand.c", "bdos/fsmain.c", "tests/cuis/noncuis_cleanup.c", "-o", str(noncuis / "test")], check=True)
-    subprocess.run([str(noncuis / "test")], check=True)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Werror", "-fno-builtin",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",

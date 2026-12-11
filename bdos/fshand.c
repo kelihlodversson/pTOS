@@ -17,13 +17,9 @@
 #include "fs.h"
 #include "gemerror.h"
 #include "xfs.h"
-#if CONF_WITH_USER_ASPACE
 #include "kproc.h"
-#endif
 #include "bdosstub.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 
 /*
  * xforce - 0x46, force a std handle to a non-std handle
@@ -39,6 +35,29 @@
 long xforce(WORD std, WORD h)
 {
     return ixforce(std,h,run);
+}
+
+LONG xforce_fd(PROCESS_FD destination, PROCESS_FD source)
+{
+    LONG result;
+    FS_HANDLE file;
+
+    if (destination < 0)
+        return EIHNDL;
+    if (!process_files_managed(run)) {
+        if (destination >= NUMSTD || source < INT16_MIN || source > INT16_MAX)
+            return EIHNDL;
+        return xforce(destination, source);
+    }
+    if (source < 0) {
+        if (destination >= NUMSTD || source < BIOS_HANDLE_MIN)
+            return EIHNDL;
+        return process_files_force_bios(run, destination, source);
+    }
+    if (source == destination)
+        return fs_handle_lookup(source, &file);
+    result = process_files_duplicate(run, source, run, destination, INT32_MAX);
+    return result < 0 ? result : E_OK;
 }
 
 
@@ -57,25 +76,19 @@ long ixforce(int std, int h, PD *p)
 
     if ((std < 0) || (std >= NUMSTD))   /* validate standard handle */
         return EIHNDL;
-#if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(p)) return EACCDN;
-#endif
-#if CONF_WITH_PROCESS_FILES
     if (process_files_managed(p)) {
         LONG result;
         if (h<0) {
             return process_files_force_bios(p,(WORD)std,(WORD)h);
         }
         if (h<NUMSTD) return EIHNDL;
-        result=process_files_duplicate(run,(WORD)h,p,(WORD)std);
+        result=process_files_duplicate(run,h,p,std,INT16_MAX);
         return result<0?result:E_OK;
     }
-#endif
 
-#if CONF_WITH_USER_ASPACE
     if (PD_UFT(p)[std]>=NUMSTD && fs_sft_busy(PD_UFT(p)[std]-NUMSTD))
         return EACCDN;
-#endif
     if (h < 0)                  /* if the non-std handle is a BIOS handle, */
         PD_UFT(p)[std] = h;      /* just store it as-is in the PD table */
     else
@@ -130,14 +143,10 @@ long xdup(WORD h)
     int i;
     FS_HANDLE source;
 
-#if CONF_WITH_PROCESS_FILES
-    if (process_files_managed(run)) return process_files_duplicate(run,h,run,-1);
-#endif
+    if (process_files_managed(run)) return process_files_duplicate(run,h,run,-1,INT16_MAX);
     if ((h < 0) || (h >= NUMSTD))
         return EIHNDL;          /* legacy TOS only duplicates standard handles */
-#if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(run)) return EACCDN;
-#endif
 
     if (fs_handle_lookup(h, &source) != E_OK)
         return EIHNDL;
@@ -149,15 +158,11 @@ long xdup(WORD h)
     if (i == OPNFILES)
         return ENHNDL;          /* no free handles */
 
-#if CONF_WITH_USER_ASPACE
     if (!fs_sft_claim(i)) return ENHNDL;
-#endif
     if (source.slot && source.slot->f_xfs && !xfs_hold_file(source.slot->f_xfs))
         return ENHNDL;
     sft[i].f_xfs = source.slot ? source.slot->f_xfs : NULL;
-#if CONF_WITH_USER_ASPACE
     sft[i].f_open_mode = source.slot ? source.slot->f_open_mode : 0;
-#endif
     sft[i].f_own = run;
 
     sft[i].f_bios = source.bios;

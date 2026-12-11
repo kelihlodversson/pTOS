@@ -15,7 +15,6 @@ typedef struct page_reclaim_source {
  * The pass identifies retries of the same allocation. Shared translations
  * may only be removed when revoke_mapped is TRUE. */
 void page_reclaim_register(PAGE_RECLAIM_SOURCE *source);
-#if CONF_WITH_USER_ASPACE
 #include <aspace_types.h>
 #define BUFFER_PAGE_NONE ((PADDR)~(PADDR)0)
 /* Start each allocation with a pass of zero. Reuse it for each retry. */
@@ -50,8 +49,5 @@ PADDR buffer_zero_page(void);
 /* NULL before the immutable zero page has been allocated. */
 BUFFER_SHARED_PAGE *buffer_zero_record(void);
 BOOL buffer_is_zero_page(PADDR physical);
-#else
-static inline BOOL page_reclaim(ULONG *pass) { (void)pass; return FALSE; }
-#endif
 
 #endif

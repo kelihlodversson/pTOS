@@ -312,7 +312,7 @@ static XFS_FILE *pipe_endpoint(PIPE *pipe, UWORD mode)
     return file;
 }
 
-LONG xfpipe(UQUAD address)
+LONG xfpipe(UQUAD address, BOOL wide)
 {
     KPROC_USER_COPY output = {0};
     PIPE *pipe;
@@ -323,7 +323,7 @@ LONG xfpipe(UQUAD address)
         return EINVFN;
     if (!address || address > UINT32_MAX)
         return EIMBA;
-    result = kproc_user_copy_begin(&output, (VADDR)address, 2 * sizeof(WORD), TRUE);
+    result = kproc_user_copy_begin(&output, (VADDR)address, 2 * (wide ? sizeof(PROCESS_FD) : sizeof(WORD)), TRUE);
     if (result < 0)
         return result;
 
@@ -343,7 +343,7 @@ LONG xfpipe(UQUAD address)
         goto done;
     }
     pipe->reader = pipe->writer = TRUE;
-    result = xfs_publish_device_pair(read, write, &output, 0);
+    result = xfs_publish_device_pair(read, write, &output, 0, wide);
 
 done:
     kproc_user_copy_end(&output);

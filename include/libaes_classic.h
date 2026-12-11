@@ -59,7 +59,7 @@ int16_t mt_objc_form_68k(uint32_t tree, uint16_t opcode,
                          libaes_classic_read read_span,
                          libaes_classic_write write_span, void *context);
 
-/* Retain a decoded classic menu bar or desktop until it is replaced. */
+/* Register a caller-owned classic menu bar or desktop until it is replaced. */
 int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t value,
                              AESGLOBAL *global, libaes_classic_read read_span,
                              libaes_classic_write write_span, void *context);

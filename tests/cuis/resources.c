@@ -1,4 +1,5 @@
 /* Resource ownership, lookup, malformed-file and I/O failure contracts. */
+#include "native_fd_abi.h"
 #include "gem.h"
 #include "gemerror.h"
 #include "gem_resources.h"
@@ -16,6 +17,7 @@ static LONG disk_size, position;
 static int files, allocations, alloc_after = -1, reads, short_read, close_error, seek_error, graphics_error;
 static int close_keeps_handle, close_calls;
 static BOOL open_handles[16];
+#define FIRST_RESOURCE_FD 65536L
 static LONG stuck_handle = -1;
 static BOOL present = TRUE, registration_error, invalidate_on_close;
 static void *blocks[128];
@@ -64,32 +66,32 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
     switch (function) {
     case 0x19: return 2;
     case 0x47: strcpy((void *)(uintptr_t)a,"\\START"); return E_OK;
-    case 0x3d:
+    case GEMDOS_FOPEN32:
         if (attempts < 16) strcpy(tried[attempts],(void *)(uintptr_t)a);
         attempts++;
         if (!present || strcmp((void *)(uintptr_t)a,available)) return (UQUAD)(QUAD)EFILNF;
         for (handle = 0; handle < 16 && open_handles[handle]; handle++) ;
         if (handle == 16) return (QUAD)ENHNDL;
-        open_handles[handle] = TRUE; files++; reads = 0; position = 0; return handle+3;
-    case 0x3e:
+        open_handles[handle] = TRUE; files++; reads = 0; position = 0; return handle + FIRST_RESOURCE_FD;
+    case GEMDOS_FCLOSE32:
         close_calls++;
-        if (a < 3 || a >= 19 || !open_handles[a-3]) return (UQUAD)(QUAD)EIHNDL;
+        if (a < FIRST_RESOURCE_FD || a >= FIRST_RESOURCE_FD + 16 || !open_handles[a - FIRST_RESOURCE_FD]) return (UQUAD)(QUAD)EIHNDL;
         if (close_keeps_handle && (stuck_handle < 0 || a == (UQUAD)stuck_handle)) {
             if (close_keeps_handle > 0) close_keeps_handle--;
             return (UQUAD)(QUAD)EACCDN;
         }
-        open_handles[a-3] = FALSE; files--;
+        open_handles[a - FIRST_RESOURCE_FD] = FALSE; files--;
         if (invalidate_on_close) registration_error = TRUE;
         return close_error ? (UQUAD)(QUAD)EACCDN : E_OK;
-    case 0x3f:
-        if (a < 3 || a >= 19 || !open_handles[a-3]) return (UQUAD)(QUAD)EIHNDL;
+    case GEMDOS_FREAD32:
+        if (a < FIRST_RESOURCE_FD || a >= FIRST_RESOURCE_FD + 16 || !open_handles[a - FIRST_RESOURCE_FD]) return (UQUAD)(QUAD)EIHNDL;
         bytes = b;
         if (bytes > disk_size-position) bytes = disk_size-position;
         if (++reads == short_read && bytes) bytes--;
         memcpy((void *)(uintptr_t)c,disk+position,bytes); position += bytes;
         return bytes;
-    case 0x42:
-        if (b < 3 || b >= 19 || !open_handles[b-3]) return (QUAD)EIHNDL;
+    case GEMDOS_FSEEK32:
+        if (b < FIRST_RESOURCE_FD || b >= FIRST_RESOURCE_FD + 16 || !open_handles[b - FIRST_RESOURCE_FD]) return (QUAD)EIHNDL;
         if (seek_error) return (UQUAD)(QUAD)EACCDN;
         position = (c == 1 ? position : c == 2 ? disk_size : 0)+(LONG)a;
         return position;
@@ -140,7 +142,7 @@ static int context_checks(void)
     VERIFY(mt_rsrc_gaddr(R_TREE,0,&address,&second) == 1);
     VERIFY(aes_resources_reset(&second) && !allocations);
     /* A failed close in one context cannot block or be retried by another. */
-    close_keeps_handle = -1; stuck_handle = 3;
+    close_keeps_handle = -1; stuck_handle = FIRST_RESOURCE_FD;
     VERIFY(!mt_rsrc_load("GEMTEST.RSC",&first) && files == 1);
     calls = close_calls;
     VERIFY(aes_resources_reset(&second) && close_calls == calls && files == 1);

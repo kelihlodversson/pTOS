@@ -18,7 +18,7 @@
 /* initialize default exception vectors */
 
 void init_exc_vec(void);
-#if ARCH_M68K && CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+#if ARCH_M68K && !defined(__mcoldfire__)
 void m68k_user_exception_entry(void);
 #endif
 void init_user_vec(UWORD first_boot);

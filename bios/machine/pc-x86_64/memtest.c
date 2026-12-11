@@ -59,6 +59,7 @@
 #include "../../../bdos/proc_clone.h"
 #include "../../../bdos/process_observer.h"
 #include "../../../bdos/process_exec_internal.h"
+#include "../../../bdos/process_files.h"
 #if CONF_WITH_CUIS_OBSERVER_TEST
 #include "cuis_poll.h"
 #include "fpoll_kernel.h"
@@ -67,12 +68,10 @@
 #if CONF_WITH_SSYSTEM
 #include "../../../bdos/ssystem.h"
 #endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "../../../bdos/arch/x86_64/thread_startup_x32.h"
 #include "../../../bdos/arch/x86_64/thread_return_x32.h"
 #include "../../../bdos/thread_startup_backend.h"
-#endif
 #include "../../../bdos/proc.h"
 #if CONF_WITH_ELF_VECTOR_ENTRY_TEST
 #include "../../../bdos/region_selftest.h"
@@ -182,7 +181,6 @@ void x86_64_memtest_exit_handoff(KPROC *process, PD *pd, UQUAD stack_phys,
     exit_handoff_stages[stage]++;
 }
 
-#if CONF_WITH_MULTITHREADING
 static ULONG task_thread_stages[8];
 static ULONG live_process_thread_reaps;
 void x86_64_memtest_task_thread(KTHREAD *thread, UQUAD stack_phys, UWORD stage)
@@ -213,7 +211,6 @@ void x86_64_memtest_task_thread(KTHREAD *thread, UQUAD stack_phys, UWORD stage)
     }
     task_thread_stages[stage]++;
 }
-#endif
 
 /* Everything that must be exactly the same before and after a cycle. */
 typedef struct {
@@ -241,12 +238,10 @@ static ULONG dir_refs(void)
  * before asserting final resource baselines or releasing those contexts. */
 static void settle_scheduler(void)
 {
-#if CONF_WITH_MULTITHREADING
     ULONG start=(ULONG)hz_200;
     if(ksched_dispatching()) return;
     while(ksched_active() && (ULONG)((ULONG)hz_200-start)<1000) ksched_yield();
     CHECK(!ksched_active(),"independent scheduler work drains through explicit cooperative entries");
-#endif
 }
 
 static void snap(SNAP *s)
@@ -1458,7 +1453,6 @@ static void test_process_validation(void)
 static PD *disposal_test_pd;
 static KPROC *disposal_test_observer;
 static unsigned disposal_test_commits;
-#if CONF_WITH_MULTITHREADING
 struct test_thread_execution {
     KTHREAD_STACK stack;
     PADDR syscall_stack;
@@ -1475,9 +1469,7 @@ static void test_thread_reclaim(void *resource)
         execution->syscall_stack = 0;
     }
 }
-#endif
 
-#if CONF_WITH_MULTITHREADING
 static struct {
     BOOL enabled, seen;
     KPROC *owner;
@@ -1491,10 +1483,8 @@ static struct {
     LONG nested_enclosing_depth;
     PROCESS_OBSERVER *observer, *peer;
 } retiring_probe;
-#endif
 void x86_64_memtest_disposal_committed(PD *pd)
 {
-#if CONF_WITH_MULTITHREADING
     static char command[]={2,'O','n',0}, environment[]={0,0}, nested_command[]={2,'O','y',0};
     PROCESS_OBSERVER *late=NULL;
     PROCESS_COMPLETION completion;
@@ -1503,7 +1493,6 @@ void x86_64_memtest_disposal_committed(PD *pd)
         ULONG root_passes=ksched_test_retiring_root_passes();
         retiring_probe.enabled=FALSE;
         retiring_probe.seen=TRUE;
-#if CONF_WITH_MULTITHREADING
         if (retiring_probe.request_cancel) {
             KSCHED_CLEANUP_SCOPE nested_scope={0};
             UWORD group_status;
@@ -1517,7 +1506,6 @@ void x86_64_memtest_disposal_committed(PD *pd)
             CHECK(kproc_group_status(kthread_process(current),&group_status) && group_status==0x2468,
                   "nested guard release does not consume or deliver the admitted group exit");
         }
-#endif
         CHECK(ksched_wait(retiring_probe.pid,1,0)==EFILNF,
               "cleanup callback cannot observe an uncommitted or retiring public child");
         if (retiring_probe.expect_yield) {
@@ -1559,7 +1547,6 @@ void x86_64_memtest_disposal_committed(PD *pd)
         if (third>0) CHECK(proc_exec_handle_close(deferred_reentry.owner,third)==E_OK,
                            "rejected competing commit retains safely closable preparation");
     }
-#endif
     if (pd != disposal_test_pd)
         return;
     disposal_test_commits++;
@@ -1573,211 +1560,77 @@ void x86_64_memtest_disposal_committed(PD *pd)
  * Only the repeated I/O error is injected; recovery uses the actual backend. */
 static void test_checked_file_references(void)
 {
-    int initial_failures=failures;
     SNAP before;
     PD *saved=run,*pd;
     KPROC *identity;
+    FS_HANDLE file;
     FS_FILE_REFERENCE first=FS_FILE_REFERENCE_INIT,second=FS_FILE_REFERENCE_INIT,empty=FS_FILE_REFERENCE_INIT;
     FS_CLOSE_REPORT report;
-    FS_CLEANUP_TOKEN recovery;
+    FS_CLEANUP_TOKEN recovery={0}, staged={0};
     LONG handle;
     UQUAD incarnation;
-    snap(&before);
-    pd=new_basepage();
-    if (!pd) return;
-    set_owner(pd,pd); set_owner(USERPTR_TO_PTR(pd->p_env),pd);
-    identity=kproc_retain(pd);
-    run=pd;
-    handle=DISK_CALL(xopen("C:\\X32HELLO.TOS",0));
-    CHECK(handle>=NUMSTD && handle<NUMHANDLES,"checked reference real FAT open");
-    if (handle>=NUMSTD && handle<NUMHANDLES) {
-        incarnation=sft[handle-NUMSTD].f_incarnation;
-        CHECK(fs_reference_acquire(identity,(WORD)handle,incarnation+1,&first)==EIHNDL && !first.owned,
-              "stale binding cannot acquire replacement");
-        CHECK(fs_reference_acquire(identity,(WORD)handle,incarnation,&first)==E_OK && first.owned,
-              "authenticate explicit source reference");
-        CHECK(ixforce(0,(int)handle,pd)==E_OK &&
-              fs_reference_acquire(identity,0,incarnation,&second)==E_OK,
-              "acquire one exact reference per standard binding");
-        CHECK(fs_close_once((WORD)handle,FALSE,&report)==E_OK && PD_UFT(pd)[0]==handle,
-              "first numeric close preserves remaining real ordinary alias");
-        CHECK(fs_close_once((WORD)handle,FALSE,&report)==E_OK &&
-              PD_UFT(pd)[0]==get_default_handle(0) &&
-              fs_reference_acquire(identity,0,incarnation,&empty)==EIHNDL && !empty.owned,
-              "last ordinary numeric close unpublishes alias and rejects ghost acquisition");
-    }
-    run=saved;
-    proc_dispose_process(identity);
-    CHECK(!kproc_ref_has_basepage(identity),"staged references do not retain source PD");
-    if (first.owned && second.owned) {
-        CHECK(sft[handle-NUMSTD].f_use==2 && sft[handle-NUMSTD].f_staged_refs==2 &&
-              sft[handle-NUMSTD].f_own!=pd,"retirement closes only descriptor-owned refs");
-        CHECK(fs_close_once((WORD)handle,FALSE,&report)==EIHNDL &&
-              fs_reference_close(&first,FALSE,&report)==E_OK && !first.owned,
-              "raw numeric close cannot consume a staged owner");
-        fs_close_test_exhaust((WORD)handle);
-        CHECK(fs_reference_close(&second,TRUE,&report)==EWRITF && !second.owned &&
-              report.disposition==FS_CLOSE_TRANSFERRED,"bounded staged failure transfers original ownership");
-        recovery=report.token;
-        fs_close_test_exhaust(-1);
-        CHECK(fs_reference_close(&second,TRUE,&report)==EIHNDL &&
-              fs_cleanup_retry(&recovery,&report)==E_OK &&
-              fs_cleanup_retry(&recovery,&report)==EIHNDL,"exact staged transfer recovery is once-only");
-    }
-    kproc_release(identity);
-    same(&before,"checked reference retirement/rollback restores baseline");
-    if (failures==initial_failures) kprintf("native checked SFT references across PROCESS retirement: PASS\r\n");
-}
-
-static void test_residual_alias_retirement(void)
-{
     int initial_failures=failures;
-    SNAP before;
-    PD *pd,*saved=run;
-    KPROC *identity;
-    LONG handle;
-    FS_CLOSE_REPORT report;
-    FS_CLEANUP_TOKEN recovery;
-    snap(&before);
-    pd=new_basepage(); if (!pd) return;
-    set_owner(pd,pd); set_owner(USERPTR_TO_PTR(pd->p_env),pd);
-    identity=kproc_retain(pd); run=pd;
-    handle=DISK_CALL(xopen("C:\\X32HELLO.TOS",0));
-    CHECK(handle>=NUMSTD && handle<NUMHANDLES,"residual-alias real FAT file");
-    if (handle>=NUMSTD && handle<NUMHANDLES) {
-        CHECK(ixforce(0,(int)handle,pd)==E_OK,"residual-alias standard mapping");
-        fs_close_test_exhaust((WORD)handle);
-        CHECK(fs_close_bounded((WORD)handle,TRUE,&report)==EWRITF &&
-              report.disposition==FS_CLOSE_TRANSFERRED,"residual-alias transfer explicit owner");
-        recovery=report.token; fs_close_test_exhaust(-1);
-        { LONG closed=fs_close_once((WORD)handle,FALSE,&report);
-          kprintf("alias-close diag handle=%ld rc=%ld use=%d residual=%lu uft=%d default=%d disposition=%u\r\n",
-                  (long)handle,(long)closed,sft[handle-NUMSTD].f_use,
-                  (unsigned long)sft[handle-NUMSTD].f_cleanup_refs,
-                  (int)PD_UFT(pd)[0],(int)get_default_handle(0),(unsigned)report.disposition);
-        CHECK(closed==E_OK &&
-              PD_UFT(pd)[0]==get_default_handle(0) && sft[handle-NUMSTD].f_use==1 &&
-              sft[handle-NUMSTD].f_cleanup_refs==1,"last ordinary close unpublishes exhausted standard alias"); }
-    }
-    run=saved; proc_dispose_process(identity);
-    CHECK(!kproc_ref_has_basepage(identity),"residual-only PROCESS retires without duplicate close");
-    if (handle>=NUMSTD && handle<NUMHANDLES)
-        CHECK(fs_cleanup_retry(&recovery,&report)==E_OK &&
-              fs_cleanup_retry(&recovery,&report)==EIHNDL,"residual-alias exact final recovery");
-    kproc_release(identity);
-    same(&before,"residual alias retirement restores baseline");
-    if (failures==initial_failures) kprintf("native exhausted ordinary aliases with retained SFT owner: PASS\r\n");
-}
 
-/* Legacy (non-PROCESS-local) descriptor table contract: see
- * test_proc_clone_factory(). Not built with CONF_WITH_PROCESS_FILES. */
-#if !CONF_WITH_PROCESS_FILES
-static void test_residual_file_ownership(void)
-{
-    SNAP s;
-    PD *saved=run,*pd;
-    KPROC *identity;
-    FS_CLOSE_REPORT report;
-    FS_CLEANUP_TOKEN token,consumed;
-    FS_CLEANUP_STATUS status;
-    LONG handle;
-    ULONG transferred;
-    snap(&s);
+    snap(&before);
     pd=new_basepage();
     if (!pd) return;
     set_owner(pd,pd); set_owner(USERPTR_TO_PTR(pd->p_env),pd);
     identity=kproc_retain(pd);
-    CHECK(identity!=NULL,"retain cleanup diagnostic identity");
     run=pd;
     handle=DISK_CALL(xopen("C:\\X32HELLO.TOS",0));
+    if (handle>=NUMSTD && fs_handle_lookup(handle,&file)==E_OK && file.slot) {
+        incarnation=file.incarnation;
+        CHECK(!fs_owner_legacy_handle(file.slot),"real FAT file has a native file owner");
+        CHECK(fs_reference_acquire(identity,handle,incarnation+1,&first)==EIHNDL && !first.owned,
+              "stale incarnation cannot acquire current owner");
+        CHECK(fs_reference_acquire(identity,handle,incarnation,&first)==E_OK && first.owned,
+              "authenticate explicit source reference");
+        CHECK(ixforce(0,handle,pd)==E_OK && fs_reference_acquire(identity,0,incarnation,&second)==E_OK,
+              "retain an exact owner reference through each descriptor");
+        fs_close_test_exhaust_owner(file.slot);
+        CHECK(process_files_close(pd,handle,TRUE,&report)==EWRITF && report.disposition==FS_CLOSE_TRANSFERRED,
+              "transfer a failed close from the explicit descriptor");
+        if (report.disposition==FS_CLOSE_TRANSFERRED) recovery=report.token;
+        fs_close_test_exhaust_owner(NULL);
+        CHECK(fs_reference_acquire(identity,handle,incarnation,&empty)==EIHNDL && !empty.owned,
+              "closed descriptor cannot acquire a transferred right");
+        CHECK(process_files_close(pd,0,FALSE,&report)==E_OK &&
+              fs_reference_acquire(identity,0,incarnation,&empty)==EIHNDL && !empty.owned,
+              "close the independent standard alias and restore the BIOS binding");
+    } else {
+        CHECK(FALSE,"open and resolve a real FAT file for the managed PROCESS");
+    }
     run=saved;
-    CHECK(handle>=NUMSTD && handle<NUMHANDLES,"open real residual-cleanup FAT reference");
-    if (handle>=NUMSTD && handle<NUMHANDLES) {
-        CHECK(ixforce(0,(int)handle,pd)==E_OK,"retain a live standard alias during recovery");
-        fs_close_test_exhaust((WORD)handle);
-        CHECK(fs_close_bounded((WORD)handle,TRUE,&report)==EWRITF &&
-              report.disposition==FS_CLOSE_TRANSFERRED,"transfer first exact residual reference");
-        consumed=report.token;
-        fs_close_test_exhaust(-1);
-        CHECK(fs_cleanup_retry(&consumed,&report)==E_OK && sft[handle-NUMSTD].f_use==1,
-              "recover first ticket while inherited alias keeps its SFT incarnation alive");
-        token.handle=(WORD)handle; token.incarnation=sft[handle-NUMSTD].f_incarnation;
-        token.reference=sft[handle-NUMSTD].f_cleanup_issued+1;
-        fs_close_test_exhaust((WORD)handle);
-    }
     proc_dispose_process(identity);
-    fs_close_test_exhaust(-1);
-    CHECK(!kproc_ref_has_basepage(identity),"residual file does not retain PD or execution resources");
-    if (handle>=NUMSTD && handle<NUMHANDLES) {
-        CHECK(token.incarnation==consumed.incarnation && token.reference>consumed.reference &&
-              fs_cleanup_retry(&consumed,&report)==EIHNDL && sft[handle-NUMSTD].f_cleanup_refs==1,
-              "completed ticket never revives after another transfer in the same incarnation");
-        CHECK(kproc_ref_file_cleanup(identity,&transferred)==EWRITF && transferred==1,
-              "retained identity preserves first cleanup error and exact transfer count");
-        CHECK(fs_cleanup_snapshot(&token,&status)==E_OK && status.references==1 &&
-              status.state==FS_CLEANUP_PENDING,"retired PROCESS transfers one exact file incarnation");
-        CHECK(fs_close_once((WORD)handle,FALSE,&report)==EIHNDL,
-              "ordinary close cannot consume a kernel-owned residual reference");
-        CHECK(fs_cleanup_retry(&token,&report)==E_OK && report.disposition==FS_CLOSE_CONSUMED,
-              "explicit bounded recovery releases actual residual FAT reference");
-        CHECK(fs_cleanup_retry(&token,&report)==EIHNDL,
-              "repeated recovery cannot close or destroy twice");
+    CHECK(!kproc_ref_has_basepage(identity),"staged and residual rights do not retain the source PD");
+    if (first.owned && second.owned) {
+        CHECK(first.owner==second.owner && first.owner->f_use==3 && first.owner->f_staged_refs==2 &&
+              first.owner->f_cleanup_refs==1,"teardown leaves exactly two staged rights and one residual right");
+    }
+    if (first.owned)
+        CHECK(fs_reference_close(&first,FALSE,&report)==E_OK && !first.owned,"close the first staged right");
+    if (second.owned) {
+        fs_close_test_exhaust_owner(second.owner);
+        CHECK(fs_reference_close(&second,TRUE,&report)==EWRITF && report.disposition==FS_CLOSE_TRANSFERRED,
+              "bounded failure transfers the last staged right");
+        if (report.disposition==FS_CLOSE_TRANSFERRED) staged=report.token;
+        fs_close_test_exhaust_owner(NULL);
+        if (second.owned) fs_reference_close(&second,TRUE,&report);
+    }
+    if (recovery.incarnation && staged.incarnation)
+        CHECK(fs_cleanup_retry(&staged,&report)==EAGAIN,"a later ticket cannot consume the first residual right");
+    if (recovery.incarnation) {
+        CHECK(fs_cleanup_retry(&recovery,&report)==E_OK && fs_cleanup_retry(&recovery,&report)==EIHNDL,
+              "recover the original residual right exactly once");
+    }
+    if (staged.incarnation) {
+        CHECK(fs_cleanup_retry(&staged,&report)==E_OK && fs_cleanup_retry(&staged,&report)==EIHNDL,
+              "recover the staged right exactly once");
     }
     kproc_release(identity);
-    same(&s,"residual file recovery returns exact resource baseline");
+    same(&before,"checked native file reference retirement restores baseline");
+    if (failures==initial_failures) kprintf("native checked file owners across PROCESS retirement: PASS\r\n");
 }
-#endif
-
-/* Native production media invalidation/PD cleanup with a test-owned FAT OFD.
- * No mounted drive is changed; the synthetic medium owns only this OFD. */
-/* Legacy (non-PROCESS-local) descriptor table contract: see
- * test_proc_clone_factory(). Not built with CONF_WITH_PROCESS_FILES. */
-#if !CONF_WITH_PROCESS_FILES
-static void test_invalidated_standard_aliases(void)
-{
-    SNAP before;
-    PD *pd,*saved=run;
-    KPROC *identity;
-    OFD *file;
-    DMD media;
-    FS_CLOSE_REPORT report;
-    int slot,i;
-    UQUAD incarnation;
-    snap(&before);
-    pd=new_basepage();
-    if (!pd) return;
-    set_owner(pd,pd); set_owner(USERPTR_TO_PTR(pd->p_env),pd);
-    identity=kproc_retain(pd);
-    for(i=0;i<2;i++) if(PD_UFT(pd)[i]>=NUMSTD) {
-        run=pd;
-        fs_close_bounded((WORD)i,FALSE,&report);
-        run=saved;
-        CHECK(report.disposition==FS_CLOSE_CONSUMED,"settle inherited alias before media fixture");
-    }
-    for(slot=0;slot<OPNFILES && sft[slot].f_own;slot++) ;
-    CHECK(slot<OPNFILES && fs_sft_claim(slot),"reserve a media-invalidation fixture slot");
-    if(slot==OPNFILES) { proc_dispose_process(identity); kproc_release(identity); return; }
-    file=MGET(OFD);
-    bzero(&media,sizeof(media));
-    file->o_dfd=&file->o_disk; file->o_disk.o_usecnt=1; file->o_refs=1;
-    file->o_dmd=&media;
-    sft[slot].f_ofd=file; sft[slot].f_own=pd; sft[slot].f_use=2;
-    PD_UFT(pd)[0]=PD_UFT(pd)[1]=(SBYTE)(slot+NUMSTD);
-    incarnation=sft[slot].f_incarnation;
-    ofd_invalidate_drive(&media);
-    CHECK(PD_UFT(pd)[0]<0 && PD_UFT(pd)[1]<0 && !sft[slot].f_own && !sft[slot].f_use,
-          "authoritative invalidation retires aliases before making the numeric slot reusable");
-    CHECK(fs_sft_claim(slot) && sft[slot].f_incarnation!=incarnation,"reuse slot with a distinct incarnation");
-    sft[slot].f_bios=-1; sft[slot].f_own=saved; sft[slot].f_use=1;
-    proc_dispose_process(identity);
-    CHECK(!kproc_ref_has_basepage(identity) && sft[slot].f_own==saved && sft[slot].f_use==1,
-          "retired PROCESS cannot close a replacement through a stale standard alias");
-    CHECK(fs_close_once((WORD)(slot+NUMSTD),FALSE,&report)==E_OK &&
-          report.disposition==FS_CLOSE_CONSUMED,"release the replacement owner exactly once");
-    kproc_release(identity);
-    same(&before,"media invalidation, slot reuse and PD disposal return resource baseline");
-}
-#endif
 
 static void test_kthread_live_disposal(void)
 {
@@ -1786,15 +1639,16 @@ static void test_kthread_live_disposal(void)
     void *env;
     KTHREAD *a, *b;
     KPROC *observer;
+    FS_HANDLE file;
+    FS_FILE_REFERENCE retained=FS_FILE_REFERENCE_INIT;
+    FS_CLOSE_REPORT close_report;
     LONG handle, count;
     WORD pid;
     UWORD status;
     char bytes[4];
-#if CONF_WITH_MULTITHREADING
     struct test_thread_execution execution;
     BOOL attached;
     uintptr_t syscall_top;
-#endif
 
     snap(&s);
     pd = new_basepage();
@@ -1821,7 +1675,6 @@ static void test_kthread_live_disposal(void)
         same(&s, "failed deferred-disposal setup");
         return;
     }
-#if CONF_WITH_MULTITHREADING
     bzero(&execution, sizeof(execution));
     attached = kthread_stack_allocate(&execution.stack);
     CHECK(attached, "allocate execution stack for safe-context handoff");
@@ -1842,41 +1695,41 @@ static void test_kthread_live_disposal(void)
             kstack_free(execution.syscall_stack);
         }
     }
-#endif
     CHECK(!kthread_reap(a), "thread cannot be reclaimed before stop");
     run = pd;
     handle = DISK_CALL(xopen("C:\\X32HELLO.TOS", 0));
+    CHECK(handle >= NUMSTD && fs_handle_lookup(handle,&file)==E_OK && file.slot &&
+          fs_reference_acquire(observer,handle,file.incarnation,&retained)==E_OK,
+          "retain a process-owned file to inspect disposal");
     run = saved;
-    CHECK(handle >= NUMSTD && handle < NUMHANDLES, "open process-owned file");
     proc_dispose_retained(pd);
     proc_dispose_retained(pd); /* repeated cancellation must not double-clean */
     CHECK(kproc_ref_has_basepage(observer) && procmem_size(pd) &&
           !kthread_create(pd), "disposal retains PD and rejects new threads");
     CHECK(procmem_mfree(pd) == EACCDN,
           "retained process basepage cannot be freed and reused");
-    if (handle >= NUMSTD && handle < NUMHANDLES)
-        CHECK(sft[handle-NUMSTD].f_own == pd && sft[handle-NUMSTD].f_use,
+    if (handle >= NUMSTD) {
+        run = pd;
+        CHECK(fs_handle_lookup(handle,&file)==E_OK && file.slot,
               "process-owned file remains open while threads remain");
+        run = saved;
+    }
     CHECK(!kthread_start(a), "disposal-pending process cannot start a prepared execution");
     CHECK(kthread_stop(a) && !kthread_stop(a), "thread stop is once-only");
-#if CONF_WITH_MULTITHREADING
     if (attached)
         CHECK(execution.stack.physical && execution.syscall_stack && !execution.reclaims,
               "stopping thread retains scheduler and syscall stacks");
     CHECK(!kthread_set_execution(a, &execution, test_thread_reclaim),
           "stopped thread rejects new execution resources");
-#endif
     CHECK(kthread_reap(a), "reclaim stopped thread from safe context");
-#if CONF_WITH_MULTITHREADING
     if (attached)
         CHECK(!execution.stack.physical && !execution.syscall_stack && execution.reclaims == 1,
               "safe-context reap frees both stacks once");
-#endif
-    if (handle >= NUMSTD && handle < NUMHANDLES) {
-        CHECK(kproc_ref_has_basepage(observer) && sft[handle-NUMSTD].f_own == pd,
-              "first thread release preserves process resources");
+    if (handle >= NUMSTD) {
         run = pd;
-        count = DISK_CALL(xread((WORD)handle, sizeof(bytes), bytes));
+        CHECK(kproc_ref_has_basepage(observer) && fs_handle_lookup(handle,&file)==E_OK && file.slot,
+              "first thread release preserves process resources");
+        count = DISK_CALL(xread_fd(handle, sizeof(bytes), bytes));
         run = saved;
         CHECK(count == sizeof(bytes), "retained process can still read its file");
     }
@@ -1886,8 +1739,12 @@ static void test_kthread_live_disposal(void)
     CHECK(disposal_test_commits == 1, "reentrant disposal commits once");
     disposal_test_pd = NULL;
     disposal_test_observer = NULL;
-    if (handle >= NUMSTD && handle < NUMHANDLES)
-        CHECK(!sft[handle-NUMSTD].f_own, "last thread closes process-owned file");
+    if (retained.owned) {
+        CHECK(retained.owner->f_use==1 && retained.owner->f_staged_refs==1,
+              "last thread closes the descriptor-owned right");
+        CHECK(fs_reference_close(&retained,FALSE,&close_report)==E_OK,
+              "release the retained file after deferred disposal");
+    }
     CHECK(observer && !kproc_ref_has_basepage(observer),
           "identity survives final live-resource teardown");
     CHECK(kproc_ref_pid(observer) == pid && !kproc_ref_status(observer, &status),
@@ -1958,11 +1815,8 @@ static void test_kthread_completion(void)
     CHECK(kthread_stop(a), "stop first thread before completion preflight");
     CHECK(!kthread_complete(a, 37),
           "unstarted process cannot publish an exit status");
-#if CONF_WITH_MULTITHREADING
     CHECK(!kproc_request_group_exit(observer, 37), "unstarted group rejects exit request");
-#endif
     kproc_mark_started(pd); /* simulate a process that has executed */
-#if CONF_WITH_MULTITHREADING
     {
         PROC_CLONE_ARGS args;
         PROC_CLONE_TRANSACTION *tx = NULL, *saved;
@@ -1988,7 +1842,6 @@ static void test_kthread_completion(void)
         CHECK(proc_clone(&args, &tx) == EACCDN && !tx,
               "group exit rejects fresh clone before allocation");
     }
-#endif
     CHECK(!kthread_complete(a, 37),
           "live sibling prevents process completion");
     CHECK(kthread_reap(a), "reap first stopped thread");
@@ -2407,167 +2260,6 @@ static void test_proc_clone_invalidation(void)
     kcprintf("x86-64 clone invalidation: %s\n", failures == before ? "PASS" : "FAIL");
 }
 
-/* Real low-memory allocations, PID identity, standard-handle/CWD inheritance
- * and generic disposal. The factory does not build an execution context. */
-/* The legacy (non-PROCESS-local) descriptor contract of the resource
- * factory: it edits PD_UFT slots and counts SFT references directly. With
- * CONF_WITH_PROCESS_FILES a PROCESS owns a local descriptor namespace and
- * clones inherit it through the files snapshot instead; that path is tested
- * by tools/test-process-files.py and the native PROCESS descriptor runs. */
-#if !CONF_WITH_PROCESS_FILES
-static void test_proc_clone_factory(void)
-{
-    SNAP baseline, acquired;
-    PD *pd, *child_pd, *saved = run;
-    KPROC *source, *child;
-    PROC_CLONE_ARGS args;
-    PROC_CLONE_TRANSACTION *tx;
-    PROC_CLONE_RESULT result = PROC_CLONE_RESULT_INIT;
-    LONG handle, rc;
-    ULONG directories, child_ticks;
-    UWORD stage, policy, i, status;
-    int uses;
-    SBYTE saved_stderr;
-    char byte;
-    int before = failures;
-
-    snap(&baseline);
-    pd = new_basepage();
-    if (!pd) return;
-    set_owner(pd, pd); set_owner(USERPTR_TO_PTR(pd->p_env), pd);
-    CHECK(kproc_prepare_user(pd, run), "prepare resource-factory source");
-    source = kproc_retain(pd);
-    run = pd;
-    handle = DISK_CALL(xopen("C:\\X32HELLO.TOS", 0));
-    CHECK(handle >= NUMSTD && handle < NUMHANDLES, "open factory inheritance fixture");
-    if (handle < NUMSTD || handle >= NUMHANDLES) {
-        run = saved; proc_dispose_process(source); kproc_release(source); return;
-    }
-    CHECK(ixforce(1, handle, pd) == E_OK, "source owns stdout alias and explicit handle");
-    CHECK(kproc_psetlimit(pd, 3, 4 * PAGE) >= 0, "set source resource-limit policy");
-    kproc_set_prio(pd, -3);
-    uses = sft[handle-NUMSTD].f_use;
-    directories = dir_refs();
-    bzero(&args, sizeof(args));
-    args.source = source; args.process_policy = PROC_CLONE_NEW_PROCESS;
-    args.vm_policy = PROC_CLONE_SHARE_VM; args.resources = PROC_CLONE_RESOURCE_MASK;
-    snap(&acquired);
-    child = source;
-    CHECK(proc_create_clone_process(source, args.resources, PROC_CONTEXT_PRIVATE, &child) == EINVAL && child == source,
-          "factory cannot overwrite an existing resource-owner handle");
-    tx = NULL; run = saved;
-    CHECK(proc_clone(&args, &tx) == EINVFN && !tx && run == saved,
-          "foreign-source factory request cannot change execution identity");
-    run = pd;
-    same(&acquired, "factory handle/context admission has no side effects");
-    for (stage = 1; stage <= 5; stage++) {
-        snap(&acquired); tx = NULL;
-        proc_clone_factory_test_fail_after(stage);
-        rc = proc_clone(&args, &tx);
-        CHECK(rc == ENSMEM && !tx, "factory acquisition failure publishes no child or transaction");
-        CHECK(sft[handle-NUMSTD].f_use == uses && dir_refs() == directories,
-              "factory rollback closes only its own inherited resource references");
-        same(&acquired, "factory environment/PD/PID/handle/CWD rollback");
-    }
-    for (stage = 1; stage <= 4; stage++) {
-        snap(&acquired); tx = NULL;
-        proc_clone_test_fail_after(stage);
-        CHECK(proc_clone(&args, &tx) == ENSMEM && !tx,
-              "post-factory transaction failure disposes owned PROCESS exactly once");
-        same(&acquired, "transaction rollback includes factory-owned resources");
-    }
-    snap(&acquired); tx = NULL;
-    kproc_test_pid_search(kproc_ref_pid(source) - 1, 1);
-    CHECK(proc_clone(&args, &tx) == ENSMEM && !tx, "PID exhaustion releases raw factory allocations");
-    kproc_test_pid_search(kproc_ref_pid(source), 0);
-    same(&acquired, "factory PID-allocation failure rollback");
-    for (stage = 1; stage <= 12; stage++) {
-        snap(&acquired); tx = NULL;
-        x86_64_pmem_test_fail_after(stage);
-        rc = proc_clone(&args, &tx);
-        x86_64_pmem_test_fail_after(0);
-        CHECK(rc == E_OK || rc == ENSMEM, "physical allocation failure returns safely from factory");
-        proc_clone_abort(&tx);
-        same(&acquired, "factory physical-allocation failure and successful abort");
-    }
-    /* A checked inheritance failure cannot leave references from earlier slots. */
-    snap(&acquired); tx = NULL;
-    saved_stderr = kproc_uft(pd)[2];
-    kproc_uft(pd)[2] = NUMSTD - 1; /* stdout acquired successfully before this failure */
-    CHECK(proc_clone(&args, &tx) == EIHNDL && !tx, "partial standard-handle inheritance fails before commit");
-    kproc_uft(pd)[2] = saved_stderr;
-    CHECK(sft[handle-NUMSTD].f_use == uses, "earlier inherited stdout reference is unwound exactly once");
-    same(&acquired, "checked resource-inheritance failure cleanup");
-
-    for (policy = 0; policy <= PROC_CLONE_RESOURCE_MASK; policy++) {
-        snap(&acquired); tx = NULL;
-        args.resources = policy;
-        CHECK(proc_clone(&args, &tx) == E_OK && proc_clone_commit(&tx, &result) == E_OK && !tx,
-              "factory commits an explicitly selected resource policy");
-        child = result.owned_process;
-        if (policy == PROC_CLONE_RESOURCE_MASK) {
-            PROC_CLONE_RESULT held;
-            PROC_CLONE_TRANSACTION *other = NULL, *held_tx;
-            SNAP held_resources;
-            CHECK(proc_clone(&args, &other) == E_OK, "prepare while an owned factory result remains live");
-            held_tx = other; snap(&held_resources);
-            memcpy(&held, &result, sizeof(held));
-            CHECK(proc_clone_commit(&other, &result) == EINVAL && other == held_tx &&
-                  !memcmp(&held, &result, sizeof(result)), "factory result cannot lose THREAD/PROCESS ownership on overwrite");
-            same(&held_resources, "owned result overwrite changes no resources");
-            proc_clone_abort(&other);
-        }
-        child_pd = kproc_live_pd(child);
-        CHECK(child && child_pd && result.pid != kproc_ref_pid(source) &&
-              kthread_process(result.thread) == child && !kthread_start(result.thread),
-              "factory returns a distinct owned PROCESS/PID and non-runnable THREAD");
-        if (child_pd) {
-            CHECK(kproc_uft(child_pd)[1] == ((policy & PROC_CLONE_COPY_STANDARD_HANDLES) ? handle : 0),
-                  "standard-handle inheritance is independent of VM/CWD policy");
-            CHECK(sft[handle-NUMSTD].f_use == uses + !!(policy & PROC_CLONE_COPY_STANDARD_HANDLES),
-                  "factory standard alias owns exactly one added SFT reference");
-            for (i = 0; i < NUMCURDIR; i++)
-                CHECK(kproc_curdir(child_pd)[i] == ((policy & PROC_CLONE_COPY_CWD) ? kproc_curdir(pd)[i] : 0),
-                      "CWD inheritance is independent of VM/descriptor policy");
-            CHECK(kproc_parent_pid(child_pd) == kproc_ref_pid(source) &&
-                  kproc_get_prio(child_pd) == -3 && kproc_psetlimit(child_pd, 3, -1) == 4 * PAGE,
-                  "trusted parent identity, priority and process limits are inherited");
-        }
-        child_ticks = kproc_test_child_ticks(source);
-        kproc_test_age_unstarted(child, 37);
-        proc_clone_release(&result); proc_clone_release(&result);
-        CHECK(kproc_test_child_ticks(source) == child_ticks,
-              "unstarted constructed child cannot charge parent execution usage");
-        CHECK(!result.thread && !result.owned_process && !result.pid && !result.tid,
-              "non-runnable owned result release is idempotent");
-        same(&acquired, "committed factory result releases its PROCESS resources");
-    }
-
-    /* Child resources and mappings survive source retirement. */
-    tx = NULL; args.resources = PROC_CLONE_RESOURCE_MASK;
-    CHECK(proc_clone(&args, &tx) == E_OK && proc_clone_commit(&tx, &result) == E_OK,
-          "construct factory child to outlive resource source");
-    child = kproc_retain_live(result.owned_process);
-    child_pd = kproc_live_pd(child);
-    run = saved;
-    proc_dispose_process(source);
-    CHECK(!kproc_ref_has_basepage(source) && kproc_ref_has_basepage(child) &&
-          sft[handle-NUMSTD].f_use == 1, "source exit preserves child's inherited file reference");
-    CHECK(!kproc_notification_parent(child_pd) && !kproc_parent_pid(child_pd),
-          "factory child cannot notify a replacement through a retired parent PD");
-    run = child_pd;
-    CHECK(DISK_CALL(xread(1, 1, &byte)) == 1, "inherited standard handle remains usable after source retirement");
-    run = saved;
-    proc_clone_release(&result); proc_clone_release(&result);
-    CHECK(!kproc_ref_has_basepage(child) && !kproc_ref_status(child, &status),
-          "owned child cleanup retains identity without fabricating completion");
-    kproc_release(child); kproc_release(source);
-    same(&baseline, "factory source-first cleanup and final owned-result release");
-    kcprintf("x86-64 clone PROCESS factory: %s\n", failures == before ? "PASS" : "FAIL");
-}
-#endif
-
-#if CONF_WITH_MULTITHREADING
 /* These identity-only startup drafts never enter user code or backend stacks.
  * The bridge is exercised separately through the existing PROCESS launcher. */
 static void forbidden_startup_reclaim(void *resource)
@@ -2676,10 +2368,8 @@ static LONG active_clone_construct(UWORD index)
     bzero(&args,sizeof(args)); args.source = source;
     args.process_policy = PROC_CLONE_NEW_PROCESS; args.vm_policy = PROC_CLONE_SHARE_VM;
     args.resources = PROC_CLONE_COPY_STANDARD_HANDLES | PROC_CLONE_COPY_CWD;
-#if CONF_WITH_PROCESS_FILES
     /* Exercise the full snapshot policy, including DTA/search state. */
     args.resources |= PROC_CLONE_COPY_FILES;
-#endif
     startup.entry = 0x00600000; startup.argument = data; startup.stack_base = stack; startup.stack_size = 2*PAGE; startup.flags = 0;
     CHECK(proc_clone(&args,&tx) == E_OK && proc_clone_prepare_startup(tx,&startup) == E_OK &&
           proc_clone_retain_startup_stack(tx) == E_OK && proc_clone_prepare_outputs(tx,data+16,data+20) == E_OK,
@@ -2767,82 +2457,6 @@ static struct {
  * syscall is enabled. Loader/observer ownership is production, not a model. */
 /* Minimal #933 integration: ordinary loader/admission and actual FAT aliases.
  * Recovery owns only exact SFT transfer tickets, never launch rights or PDs. */
-/* Legacy (non-PROCESS-local) descriptor table contract: see
- * test_proc_clone_factory(). Not built with CONF_WITH_PROCESS_FILES. */
-#if !CONF_WITH_PROCESS_FILES
-static LONG test_restore_file_alias(WORD file, WORD saved)
-{
-    LONG error=kdos_fclose(file); /* Drop the extra alias, not the explicit file. */
-    PD_UFT(run)[4]=saved; /* Restore its already-owned original reference. */
-    return error;
-}
-static void test_exec_sft_failures(KPROC *owner)
-{
-    UWORD mode;
-    static char command[]={2,'O','n',0}, environment[]={0,0};
-    for (mode=0;mode<4;mode++) {
-        LONG file, handle, replacement=0, result;
-        WORD saved=PD_UFT(run)[4];
-        PROCESS_OBSERVER *observer=NULL, *next=NULL;
-        PROCESS_COMPLETION completion;
-        FS_CLEANUP_TOKEN first, second;
-        FS_CLOSE_REPORT report;
-        ULONG transferred;
-        file=Fopen("C:\\X32HELLO.TOS",0);
-        CHECK(file>=NUMSTD && ixforce(4,(int)file,run)==E_OK,"inherit a real FAT reference into transport preparation");
-        if (file<NUMSTD) return;
-        if (!mode) { fs_close_test_exhaust((WORD)file); ksched_test_fail_clone_slot(); }
-        handle=proc_exec_handle_prepare(owner,"C:\\X32HELLO.TOS",command,environment,NULL,
-                                       mode>=2 ? PROCESS_EXEC_DEFER_REPLACEMENT:PROCESS_EXEC_ASYNC);
-        fs_close_test_exhaust(-1);
-        CHECK(test_restore_file_alias((WORD)file,saved)==E_OK,"restore the parent alias independently of its child's resource owner");
-        if (!mode) CHECK(handle==ENSMEM,"failed PREPARE preserves the original admission error through retained-close rollback");
-        else {
-            CHECK(handle>0 && proc_exec_retain_observer(owner,handle,TRUE,&observer)==E_OK,
-                  "retain canonical prepared identity before a close error");
-            if (mode>=2) CHECK(proc_exec_handle_commit(owner,handle)>0,"commit the held successor before cancellation");
-            if (mode==3) {
-                CHECK(proc_exec_handle_prepare(owner,"C:\\MISSING.TOS",command,environment,NULL,
-                                               PROCESS_EXEC_DEFER_REPLACEMENT)==EFILNF &&
-                      process_observer_snapshot(observer,&completion) && completion.state==PROCESS_UNSTARTED,
-                      "failed replacement leaves the old selected successor unchanged");
-                CHECK(ixforce(4,(int)file,run)==E_OK,"inherit the same real file into a replacement");
-                replacement=proc_exec_handle_prepare(owner,"C:\\X32HELLO.TOS",command,environment,NULL,
-                                                     PROCESS_EXEC_DEFER_REPLACEMENT);
-                CHECK(test_restore_file_alias((WORD)file,saved)==E_OK && replacement>0 &&
-                      proc_exec_retain_observer(owner,replacement,TRUE,&next)==E_OK,
-                      "replacement owns all resources before irreversible old-successor teardown");
-            }
-            fs_close_test_exhaust((WORD)file);
-            if (mode==1) {
-                CHECK(proc_exec_handle_close(owner,handle)==EWRITF && proc_exec_handle_close(owner,handle)==EIHNDL,
-                      "CLOSE reports cleanup failure after consuming launch rights exactly once");
-            } else if (mode==2) CHECK(ksched_defer_cancel()==E_OK,"cancel held execution without reaping public completion");
-            else CHECK(proc_exec_handle_commit(owner,replacement)>0,"replacement publication completes after the old irreversible boundary");
-            CHECK(kproc_ref_file_cleanup(observer,&transferred)==EWRITF && transferred==1 &&
-                  process_observer_snapshot(observer,&completion) && completion.state==PROCESS_ABANDONED,
-                  "canonical diagnostic metadata survives failed resource cleanup and PD retirement");
-        }
-        first.handle=(WORD)file; first.incarnation=sft[file-NUMSTD].f_incarnation;
-        first.reference=sft[file-NUMSTD].f_cleanup_consumed+1;
-        if (mode==3) {
-            CHECK(ksched_defer_cancel()==E_OK && kproc_ref_file_cleanup(next,&transferred)==EWRITF && transferred==1,
-                  "a later successor cancellation creates a distinct retained file transfer");
-            second=first; second.reference++;
-        }
-        fs_close_test_exhaust(-1);
-        CHECK(fs_cleanup_retry(&first,&report)==E_OK && fs_cleanup_retry(&first,&report)==EIHNDL,
-              "exact transfer recovery is once-only and never closes a live parent alias");
-        if (mode==3) CHECK(fs_cleanup_retry(&second,&report)==E_OK && fs_cleanup_retry(&second,&report)==EIHNDL,
-                          "same-incarnation replacement cleanup tickets remain distinct");
-        if (mode>=2) CHECK(proc_exec_handle_close(owner,handle)==E_OK,"closing committed observation does not consume file recovery twice");
-        if (replacement) CHECK(proc_exec_handle_close(owner,replacement)==E_OK,"close independent replacement observation");
-        result=Fclose((WORD)file);
-        CHECK(result==E_OK,"parent's surviving file reference is still independently closeable");
-        process_observer_release(&observer); process_observer_release(&next);
-    }
-}
-#endif
 static void test_native_exec_request(KPROC *owner)
 {
     VADDR data, request_address, lazy_environment;
@@ -2850,9 +2464,6 @@ static void test_native_exec_request(KPROC *owner)
     PROCESS_EXEC_REQUEST request;
     PROCESS_COMPLETION completion;
     static const char path[]="C:\\X32HELLO.TOS", tail[]={2,'O','n',0}, environment[]={0,0};
-#if !CONF_WITH_PROCESS_FILES
-    test_exec_sft_failures(owner);
-#endif
     data=kproc_mmap(run,0,2*PAGE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if ((LONG)data>0) {
         UBYTE byte=1;
@@ -2937,12 +2548,8 @@ static void native_observer_wait_hook(void)
     CHECK(cuis_observer_test_leases()==1,"real CUIS ARM retains its PROCESS lease through scheduler handoff");
     native_observer_wait.seen=TRUE;
     if (native_observer_wait.action==3) {
-#if CONF_WITH_MULTITHREADING
         CHECK(kproc_request_group_exit(native_observer_wait.owner,0x2468),
               "group cancellation latches while observed wait owns protected cleanup");
-#else
-        CHECK(FALSE,"cancellation fixture requires group termination support");
-#endif
     } else if (native_observer_wait.action==1) {
         CHECK(cuis_service(CUIS_SESSION_END,native_observer_wait.session)==E_OK,
               "retire actual endpoint while canonical observed wait retains it");
@@ -3194,7 +2801,6 @@ static void ordinary_observation_yield(void)
               "prepared ordinary child remains non-runnable and not wait-visible across native yield");
         if (ordinary_observation.scenario==4 || ordinary_observation.scenario>=12) {
             retiring_probe.request_cancel=ordinary_observation.scenario>=12;
-#if CONF_WITH_MULTITHREADING
             if (retiring_probe.request_cancel) {
                 CHECK(proc_exec_observe("C:\\X32HELLO.TOS",command,environment,NULL,&retiring_probe.peer)>0,
                       "prepare an independent peer before group cancellation");
@@ -3202,7 +2808,6 @@ static void ordinary_observation_yield(void)
                     CHECK(kproc_request_group_exit(ordinary_observation.parent,0x2468),
                           "group cancellation may already be pending before cleanup guard entry");
             }
-#endif
             retiring_probe.enabled=TRUE; retiring_probe.seen=FALSE; retiring_probe.expect_yield=TRUE;
             retiring_probe.pid=(WORD)ordinary_observation.pid;
             retiring_probe.observer=ordinary_observation.observer;
@@ -3317,7 +2922,7 @@ static void test_ordinary_observation(void)
     int before=failures;
     static const char command[]={2,'O','p',0}, environment[]={0,0};
     test_discarded_observation();
-    for (mode=0;mode<(CONF_WITH_MULTITHREADING ? (CONF_WITH_CUIS_OBSERVER_TEST ? 15:14):12);mode++) {
+    for (mode=0;mode<(CONF_WITH_CUIS_OBSERVER_TEST ? 15 : 14);mode++) {
         SNAP baseline;
         LONG loaded, status;
         PD *program;
@@ -3987,7 +3592,6 @@ static void test_proc_clone_startup(void)
     same(&baseline, "startup planning, invalidation and complete rollback");
     kcprintf("x86-64 startup draft: %s\n", failures == before ? "PASS" : "FAIL");
 }
-#endif
 
 static void test_kproc_pending_ownership(void)
 {
@@ -4686,7 +4290,6 @@ static long run_probe(char mode)
         fault_observer = kproc_retain(pd);
         CHECK(fault_observer != NULL, "fault probe observer attaches before execution");
     }
-#if CONF_WITH_MULTITHREADING
     if (mode == '=' || mode == '<' || mode == '(' || mode == ')' || mode == '"' ||
         mode == '.' || mode == '>' || mode == ',' || mode == '_' || mode == ';' || mode == '/' || mode == '-' || mode == '*') {
         PD *programs[1]; LONG results[1];
@@ -4695,7 +4298,6 @@ static long run_probe(char mode)
         if (!rc) rc = ksched_run(programs, 1, results);
         if (!rc) return results[0];
     } else
-#endif
     rc = Pexec(PE_KERNEL|PE_GOTHENFREE, "", (char *)pd, NULL);
     if (rc < 0) {
         set_owner(pd, pd);
@@ -5598,7 +5200,6 @@ static void test_cuis_scheduler(void)
 }
 #endif
 
-#if CONF_WITH_MULTITHREADING
 /* These probes leave a named file for their observer to read. Include its
  * persistent directory identity in the inner launch baseline, then check
  * the complete create/launch/unlink lifetime against the outer baseline. */
@@ -5617,17 +5218,14 @@ static void retire_probe_file(const SNAP *before, const char *path)
     CHECK(Fdelete(path) == E_OK, "unlink shared THREAD probe file");
     same(before, "file identity and PROCESS resources released after unlink");
 }
-#endif
 
 static void test_ring3(void)
 {
     SNAP s;
     long rc;
     int k, refused = 0, ran = 0;
-#if CONF_WITH_MULTITHREADING
     int public_before = failures;
     ULONG live_reaps_before = live_process_thread_reaps;
-#endif
 
 #if CONF_WITH_CUIS
     {
@@ -5637,7 +5235,6 @@ static void test_ring3(void)
     }
 #endif
 
-#if CONF_WITH_MULTITHREADING
     probe_expect(',', 0, "public SAME_PROCESS dispatch, private stacks/registers, Pterm/fault isolation, TSR refusal and scheduler growth");
     prepare_probe_file(&s, "C:\\THRLEAD.TMP");
     probe_expect('_',0x66,"initial Pterm retains PROCESS files until final sibling exit");
@@ -5708,7 +5305,6 @@ static void test_ring3(void)
         same(&s,"public clone TSR transient execution resources reclaimed");
     }
     kcprintf("x86-64 public Pclone: %s\n", failures == public_before ? "PASS" : "FAIL");
-#endif
 
     /* entry through the process-entry contract, a GEMDOS call across the
      * syscall boundary, and the exit code coming back */
@@ -5822,7 +5418,7 @@ static void test_ring3(void)
         CHECK(aspace_file_cross_shares() != shares, "nested CUIS clients reuse DSO pages");
         kcprintf("x86-64 CUIS sessions: %s\n", failures == before ? "PASS" : "FAIL");
     }
-#if CONF_WITH_CUIS_RECEIPT_TEST && CONF_WITH_MULTITHREADING && CONF_WITH_MMAP
+#if CONF_WITH_CUIS_RECEIPT_TEST && CONF_WITH_MMAP
     {
         int receipt_before=failures;
         probe_expect(2, 0, "real THREAD faults before and after descriptor-backed CH_EXIT publication");
@@ -5934,29 +5530,16 @@ static void test_ring3(void)
     probe_expect('e', 0, "a process runs normally after the faults");
     snap(&s);
     x86_64_memtest_fail_next_exit_handoff();
-#if CONF_WITH_MULTITHREADING
     /* The refusal needs a child without a THREAD: keep this one nested
      * launch on the untracked carrier contract (#713). */
     (void)ksched_test_nested(0x20);
     CHECK(run_probe('n') == 0, "nested failed exit handoff preserves legacy termination");
-#else
-    CHECK(run_probe('e') == 0, "failed exit handoff preserves legacy termination");
-#endif
     same(&s, "failed exit handoff rollback");
     observe_probe_fault = TRUE;
-#if !CONF_WITH_MULTITHREADING
-    /* A managed THREAD must never fall back while still attached. The
-     * nested probe above covers its untracked child's refusal path. */
-    x86_64_memtest_fail_next_exit_handoff();
-#endif
     CHECK(run_probe('\001') == 0xffff, "fault exit preserves full result and independent observation");
     observe_probe_fault = FALSE;
     same(&s, "failed fault handoff observer rollback");
-#if CONF_WITH_MULTITHREADING
     CHECK(fallback_observer_stages == 2, "nested refused exit publishes observer after stack reclamation");
-#else
-    CHECK(fallback_observer_stages == 4, "refused normal/fault exits publish observers after stack reclamation");
-#endif
 
     /*
      * A ring-3 process runs another from inside its own system call
@@ -5999,9 +5582,7 @@ static void test_ring3(void)
         same(&s, "nested Pexec from ring 3");
     }
 
-#if CONF_WITH_MULTITHREADING
     probe_expect('^', 0, "Pclone validates ring-3 arguments before rejecting the unavailable backend");
-#endif
     /* BIOS and XBIOS pointer arguments are checked per call (#352) */
     probe_expect('A', 0, "bad BIOS/XBIOS pointers are refused, calls that would give the kernel a user address are refused, valid ones let through");
     {
@@ -6491,24 +6072,12 @@ void x86_64_memtest_run(void)
     test_kthread_relationships();
     test_proc_clone();
     test_proc_clone_invalidation();
-#if !CONF_WITH_PROCESS_FILES
-    test_proc_clone_factory();
-#endif
-#if CONF_WITH_MULTITHREADING
     test_proc_clone_startup();
     test_return_bridge();
 #if CONF_WITH_MMAP
     test_clone_execution();
 #endif
-#endif
-#if !CONF_WITH_PROCESS_FILES
-    test_residual_file_ownership();
-#endif
     test_checked_file_references();
-    test_residual_alias_retirement();
-#if !CONF_WITH_PROCESS_FILES
-    test_invalidated_standard_aliases();
-#endif
     test_kthread_live_disposal();
     test_kthread_completion();
     test_kproc_pending_ownership();
@@ -6520,16 +6089,12 @@ void x86_64_memtest_run(void)
     test_move_private();
     test_backing_media_change();
     test_unlinked_backing();
-#if CONF_WITH_MULTITHREADING
     /* The ring-3 probes test the nested carrier (#713) the kernel still uses
      * for its own launches: keep their own Pexec(0) children on it rather
      * than anchoring them (#1015, tested by the regression suite). */
     (void)ksched_test_nested(0x22);
-#endif
     test_ring3();
-#if CONF_WITH_MULTITHREADING
     (void)ksched_test_nested(0x23);
-#endif
 #if CONF_WITH_ELF_VECTOR_ENTRY_TEST
     kproc_static_elf_selftest();
 #endif

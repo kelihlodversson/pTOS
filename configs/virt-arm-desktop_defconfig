@@ -6,7 +6,6 @@ MACHINE_VIRT_ARM=y
 CPUFLAGS="-march=armv7-a -mtune=cortex-a7 -marm -mfpu=neon-vfpv4 -mfloat-abi=hard"
 CONF_WITH_IDE=n
 CONF_WITH_XHDI=n
-CONF_WITH_XFS=y
 CONF_WITH_PROCESS_ASPACES=y
 CONF_WITH_MMAP=y
 CONF_WITH_ELF_SHARED=y

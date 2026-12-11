@@ -1,6 +1,7 @@
 /* Private ELF mapping and protection. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "file_image.h"
 #include "../../include/mman.h"
+#include "../../include/native_fd_abi.h"
 
 #define FILE_LIMIT 0x00800000U
 #ifdef __m68k__
@@ -136,9 +137,9 @@ static int open_image(DL_FILE_IMAGE *o, const char *path, const char *name, int 
     uint32_t file = 0, size = 0, address, reserve;
     int64_t handle, length;
     int populated, rc = DL_BAD_ELF;
-    handle = dl_syscall(0x3d, (uintptr_t)path, 0, 0, 0, 0, 0);
+    handle = dl_syscall(GEMDOS_FOPEN32, (uintptr_t)path, 0, 0, 0, 0, 0);
     if (handle < 0) return DL_NOT_FOUND;
-    length = dl_syscall(0x42, 0, handle, 2, 0, 0, 0);
+    length = dl_syscall(GEMDOS_FSEEK32, 0, handle, 2, 0, 0, 0);
     if (length < 52 || length > FILE_LIMIT) goto done;
     size = length; file = map_file(0, size, PROT_READ, handle, 0);
     if (!file) { rc = DL_NO_SPACE; goto done; }
@@ -163,7 +164,7 @@ static int open_image(DL_FILE_IMAGE *o, const char *path, const char *name, int 
     rc = DL_OK;
 done:
     unmap(file, size);
-    if (dl_syscall(0x3e, handle, 0, 0, 0, 0, 0) < 0 && rc == DL_OK) {
+    if (dl_syscall(GEMDOS_FCLOSE32, handle, 0, 0, 0, 0, 0) < 0 && rc == DL_OK) {
         dl_file_close(o);
         return DL_BAD_ELF;
     }

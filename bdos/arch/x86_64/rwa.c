@@ -26,7 +26,6 @@
 #if CONF_WITH_X86_64_MEMTEST
 #include "../../../bios/machine/pc-x86_64/pc_x86_64_memtest.h"
 #endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "thread_startup.h"
 #include "thread_startup_x32.h"
@@ -46,7 +45,6 @@ static void clone_restore_base(ULONG msr, UQUAD value)
 }
 
 extern void x86_64_enter_prepared_user(const X32_THREAD_ENTRY_IMAGE *) NORETURN;
-#endif
 
 /* Loaded error state is declared by process.h. */
 
@@ -98,28 +96,19 @@ struct x86_64_process_launch {
     PD *pd;
     UQUAD stack_phys;
     WORD entry_type;
-#if CONF_WITH_USER_ASPACE
     KPROC * volatile exit_process;
     KPROC * volatile fallback_observer;
     volatile UWORD exit_status;
     volatile BOOL exit_resident;
     volatile ULONG exit_resident_len;
     volatile BOOL exit_final;
-#endif
 #if CONF_WITH_EXEC_REPLACE
     volatile BOOL relaunch; /* Pexec(200): enter the committed image again */
 #endif
 };
 
-#if CONF_WITH_MULTITHREADING
 static X86_64_PROCESS_LAUNCH *get_current_launch(void) { return ksched_loaded_launcher(); }
 static void set_current_launch(X86_64_PROCESS_LAUNCH *launch) { ksched_set_loaded_launcher(launch); }
-#else
-static X86_64_PROCESS_LAUNCH *legacy_launch;
-static X86_64_PROCESS_LAUNCH *get_current_launch(void) { return legacy_launch; }
-static void set_current_launch(X86_64_PROCESS_LAUNCH *launch) { legacy_launch=launch; }
-#endif
-#if CONF_WITH_USER_ASPACE
 #if CONF_WITH_X86_64_MEMTEST
 static BOOL fail_next_exit_handoff;
 void x86_64_memtest_fail_next_exit_handoff(void) { fail_next_exit_handoff = TRUE; }
@@ -157,9 +146,7 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
         return FALSE;
     }
 #endif
-#if CONF_WITH_MULTITHREADING
     thread = ksched_exit_thread(pd);
-#endif
     if (!kproc_prepare_thread_exit_handoff(process, thread, &final)) {
         kproc_release(process);
         return FALSE;
@@ -174,7 +161,6 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
 #endif
     return TRUE;
 }
-#endif
 extern UQUAD x86_64_get_irq_stack(void);
 extern void x86_64_set_irq_stack(UQUAD rsp);
 
@@ -204,9 +190,7 @@ void proc_exec_stack_take(void *owner, PADDR physical)
 void x86_64_process_save(X86_64_PROCESS_CONTEXT *context)
 {
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(context->flags) :: "memory");
-#if CONF_WITH_MULTITHREADING
     ksched_verify_switch_boundary();
-#endif
     __asm__ volatile ("fxsave %0" : "=m"(context->fpu));
     context->pd = run;
     context->cr3 = x86_64_read_cr3();
@@ -214,9 +198,7 @@ void x86_64_process_save(X86_64_PROCESS_CONTEXT *context)
     context->user_rsp = x86_64_get_saved_user_rsp();
     context->irq_rsp = x86_64_get_irq_stack();
     context->launch = get_current_launch();
-#if CONF_WITH_MULTITHREADING
     context->native_task = ksched_context_id();
-#endif
     context->disk_error = *fs_error_current();
     context->in_syscall = x86_64_gs_to_user();
     x86_64_write_cr3(x86_64_kernel_pml4_phys());
@@ -228,9 +210,7 @@ void x86_64_process_restore(const X86_64_PROCESS_CONTEXT *context)
     x86_64_syscall_abandoned();
     run = context->pd;
     set_current_launch(context->launch);
-#if CONF_WITH_MULTITHREADING
     ksched_context_restore(context->native_task);
-#endif
     *fs_error_current() = context->disk_error;
     x86_64_write_cr3(context->cr3);
     x86_64_set_kernel_stack(context->kernel_rsp);
@@ -259,19 +239,16 @@ BOOL x86_64_process_is_accessory(void)
 void x86_64_process_cancel(X86_64_PROCESS_CONTEXT *context, PD *root)
 {
     X86_64_PROCESS_LAUNCH *launch = context->launch;
-#if CONF_WITH_MULTITHREADING
     /* No caller currently cancels managed continuations through this legacy
      * API. Group cancellation needs #893's explicit stop/root-reap protocol. */
     if (context->native_task)
         panic("native context cancellation requires THREAD handoff");
-#endif
 
     while (launch) {
         X86_64_PROCESS_LAUNCH *previous = launch->previous;
         PD *pd = launch->pd;
         UQUAD stack_phys = launch->stack_phys;
 
-#if CONF_WITH_USER_ASPACE
         if (launch->fallback_observer) {
             KPROC *observer = launch->fallback_observer;
             launch->fallback_observer = NULL;
@@ -288,7 +265,6 @@ void x86_64_process_cancel(X86_64_PROCESS_CONTEXT *context, PD *root)
             proc_finalize_exit(process, status, resident, resident_len);
             kproc_release(process);
         } else
-#endif
         {
             proc_dispose_detached(pd);
             kstack_free(stack_phys);
@@ -332,7 +308,6 @@ void gouser_entry(WORD entry_type)
      * ring-3 process has, which this branch switches to and back, is a
      * kernel stack of its own (see this file's own top comment).
      */
-#if CONF_WITH_MULTITHREADING
     THREAD_STARTUP_DRAFT *startup = ksched_thread_startup(p);
     const X32_THREAD_STARTUP_DRAFT *prepared = startup ? thread_startup_image(startup) : NULL;
 #if CONF_WITH_EXEC_REPLACE
@@ -341,7 +316,6 @@ void gouser_entry(WORD entry_type)
     UWORD launcher_ds, launcher_es, launcher_fs, launcher_gs;
     UQUAD launcher_fsbase, launcher_gsbase;
     THREAD_STARTUP_STACK syscall_owner = { 0, 0 };
-#endif
     UQUAD pml4_phys = kproc_user_root(p);
     UQUAD entry_rip = kproc_user_entry(p);
     /* Every process has a private stack of its own, mapped when it was
@@ -359,14 +333,11 @@ void gouser_entry(WORD entry_type)
     UQUAD launcher_flags;
     int launcher_in_syscall;
 
-#if CONF_WITH_MULTITHREADING
     if (ksched_take_syscall_stack(p, &syscall_owner)) {
         kstack_phys = syscall_owner.physical;
         kstack_top = syscall_owner.top;
     } else
-#endif
         kstack_phys = kproc_take_kernel_stack(p, &kstack_top);
-#if CONF_WITH_MULTITHREADING
     __asm__ volatile ("movw %%ds,%0; movw %%es,%1; movw %%fs,%2; movw %%gs,%3"
                       : "=r"(launcher_ds), "=r"(launcher_es), "=r"(launcher_fs), "=r"(launcher_gs));
     launcher_fsbase = clone_read_base(0xc0000100UL);
@@ -377,7 +348,6 @@ void gouser_entry(WORD entry_type)
     if (prepared) {
         entry_rip = prepared->user.rip; user_rsp = prepared->user.rsp; standard_entry = FALSE;
     }
-#endif
     if (!entry_rip)         /* no image: a basepage with its code in its TPA */
         entry_rip = (UQUAD)(uintptr_t)USERPTR_TO_PTR(p->p_tbase);
     if (!pml4_phys || !kstack_phys || !user_rsp)
@@ -410,10 +380,8 @@ void gouser_entry(WORD entry_type)
     launch.pd = p;
     launch.stack_phys = kstack_phys;
     launch.entry_type = entry_type;
-#if CONF_WITH_USER_ASPACE
     launch.exit_process = NULL;
     launch.fallback_observer = NULL;
-#endif
 #if CONF_WITH_EXEC_REPLACE
     launch.relaunch = FALSE;
 #endif
@@ -422,19 +390,15 @@ void gouser_entry(WORD entry_type)
     x86_64_set_kernel_stack(kstack_top);
     x86_64_set_irq_stack(kstack_top + 8);
     launcher_in_syscall = x86_64_gs_to_user();
-#if CONF_WITH_MULTITHREADING
     launcher_gsbase = clone_read_base(0xc0000101UL);
-#endif
 #if CONF_WITH_EXEC_REPLACE
 relaunch:
 #endif
     if (setjmp(launch.resume) == 0) {
-#if CONF_WITH_MULTITHREADING
         if (prepared) {
             thread_startup_entering(startup);
             x86_64_enter_prepared_user(&prepared->user);
         }
-#endif
 #if CONF_WITH_EXEC_REPLACE
         if (program) thread_startup_entering(startup);
 #endif
@@ -489,18 +453,16 @@ relaunch:
      * kernel GS base swapped in: normalise that first, then restore the
      * launcher's own state.  Only now is the child's stack unused. */
     x86_64_syscall_abandoned();
-#if CONF_WITH_MULTITHREADING
     if (prepared) {
         __asm__ volatile ("movw %0,%%ds; movw %1,%%es; movw %2,%%fs; movw %3,%%gs"
                           :: "r"(launcher_ds), "r"(launcher_es), "r"(launcher_fs), "r"(launcher_gs) : "memory");
         clone_restore_base(0xc0000100UL, launcher_fsbase);
         clone_restore_base(0xc0000101UL, launcher_gsbase);
     }
-#endif
     x86_64_set_kernel_stack(launcher_stack);
     x86_64_set_saved_user_rsp(launcher_user_rsp);
     x86_64_set_irq_stack(launcher_irq_rsp);
-#if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_ASPACE
+#if CONF_WITH_X86_64_MEMTEST
     if (launch.exit_process)
         x86_64_memtest_exit_handoff(launch.exit_process, launch.pd, kstack_phys,
                                     launch.exit_status, 1);
@@ -511,7 +473,6 @@ relaunch:
 
         x86_64_write_cr3(launcher_pml4 ? launcher_pml4 : x86_64_kernel_pml4_phys());
     }
-#if CONF_WITH_USER_ASPACE
     if (launch.fallback_observer) {
         kproc_publish_observers(launch.fallback_observer);
 #if CONF_WITH_X86_64_MEMTEST
@@ -525,9 +486,7 @@ relaunch:
         x86_64_memtest_exit_handoff(process, launch.pd, kstack_phys,
                                     launch.exit_status, 2);
 #endif
-#if CONF_WITH_MULTITHREADING
         ksched_finish_exit(process, launch.pd, launch.exit_status, launch.exit_final);
-#endif
         if (launch.exit_final)
             proc_finalize_exit(process, launch.exit_status,
                                launch.exit_resident, launch.exit_resident_len);
@@ -540,7 +499,6 @@ relaunch:
 #endif
         kproc_release(process);
     }
-#endif
     if (launcher_in_syscall)
         x86_64_gs_back_to_syscall();
     /* longjmp does not restore RFLAGS. Put the launcher's IF back only

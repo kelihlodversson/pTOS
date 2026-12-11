@@ -41,7 +41,7 @@ static int process_receipt_checks(void)
     fail_allocation = FALSE;
     a = cuis_stream_receipt(session, CUIS_RECEIPT_RESERVE_FD, CUIS_RECEIPT_OBSERVE, 0, 0, 0);
     b = cuis_stream_receipt(session, CUIS_RECEIPT_RESERVE_FD, CUIS_RECEIPT_OBSERVE, 0, 0, 0);
-    CHECK(a >= 0 && b >= 0 && a != b);
+    CHECK(a >= 65536 && b >= 65536 && a != b);
     first_file = fixture_process_alias(a);
     second_file = fixture_process_alias(b);
     CHECK(first_file && second_file && first_file->pins == 1 && second_file->pins == 1);

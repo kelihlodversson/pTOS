@@ -21,12 +21,10 @@
 #include "fs.h"
 #include "gemerror.h"
 #include "string.h"
-#if CONF_WITH_FPOLL_TIME64
 #include "bdosstub.h"
 #include "console.h"
 #include "fpoll_kernel.h"
 #include "process_files.h"
-#endif
 
 #ifndef CONF_XFS_TEST_DRIVE
 #define CONF_XFS_TEST_DRIVE 15     /* P: */
@@ -36,19 +34,14 @@ static const char xfs_fixture_contents[] = "Hello from the pluggable filesystem 
 
 enum {
     XFS_TEST_ROOT, XFS_TEST_FILE,
-#if CONF_WITH_FPOLL_TIME64
     XFS_TEST_POLL_CHECK, XFS_TEST_POLL_WAIT, XFS_TEST_POLL_CHURN,
-#endif
     XFS_TEST_COUNT
 };
 static const char *const xfs_fixture_names[] = {
     "XFSTEST.TXT",
-#if CONF_WITH_FPOLL_TIME64
     "POLLCHK.TXT", "POLLWAIT.TXT", "POLLCHRN.TXT",
-#endif
 };
 
-#if CONF_WITH_FPOLL_TIME64
 /* The producers and observers share mock device state across open files. */
 static BOOL poll_check_ready, poll_wait_sampled, poll_wait_ready;
 static UBYTE poll_churn_samples;
@@ -79,7 +72,6 @@ static long _cdecl fixture_ready(const FILEPTR *file, UWORD events)
     }
     return events & FS_READY_READ;
 }
-#endif
 
 static FILESYS fixture_fs;
 
@@ -121,12 +113,10 @@ static long _cdecl fixture_open(FILEPTR *file)
 {
     if (file->flags & MODE_FAC)
         return EACCDN;
-#if CONF_WITH_FPOLL_TIME64
     if (file->fc.index == XFS_TEST_POLL_CHECK)
         poll_check_ready = FALSE;
     if (file->fc.index == XFS_TEST_POLL_CHURN)
         poll_churn_samples = 0;
-#endif
     return E_OK;
 }
 
@@ -146,7 +136,6 @@ static long _cdecl fixture_read(FILEPTR *file, char *buf, long len)
     if (fc->index < XFS_TEST_FILE || fc->index >= XFS_TEST_COUNT)
         return EIHNDL;
 
-#if CONF_WITH_FPOLL_TIME64
     if (fc->index == XFS_TEST_POLL_CHURN && len == 1) {
         *buf = poll_churn_samples;
         poll_churn_samples = 0;
@@ -164,7 +153,6 @@ static long _cdecl fixture_read(FILEPTR *file, char *buf, long len)
             fpoll_notify();
         }
     }
-#endif
 
     if (pos >= total)
         return 0;
@@ -257,9 +245,7 @@ static const struct ptos_xfs_extensions fixture_extensions = {
     .version = PTOS_XFS_EXT_VERSION,
     .size = sizeof(fixture_extensions),
     .flags = PTOS_XFS_LEGACY_OPEN | PTOS_XFS_NO_DOS_ATTRIB,
-#if CONF_WITH_FPOLL_TIME64
     .ready = fixture_ready,
-#endif
 };
 
 void xfs_fixture_init(void);

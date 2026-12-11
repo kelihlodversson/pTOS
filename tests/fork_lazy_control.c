@@ -24,6 +24,8 @@ BOOL aspace_release_lazy_retired(ASPACE *as,VADDR va,VADDR bytes) { (void)as;(vo
 void aspace_unborrow_retired(ASPACE *as,VADDR va,VADDR bytes) { (void)as;(void)va;(void)bytes; }
 BOOL aspace_defer_unborrow(ASPACE *as,VADDR va,VADDR bytes) { (void)as;(void)va;(void)bytes;return TRUE; }
 BOOL aspace_release_lazy_retired_allowed(const ASPACE *as,VADDR va,VADDR bytes) { (void)as;(void)va;(void)bytes;return TRUE; }
+BOOL aspace_retired_pin_next(const ASPACE *as,VADDR from,VADDR *address,VADDR *bytes)
+{ (void)as; (void)from; (void)address; (void)bytes; return FALSE; }
 int main(int argc,char **argv) {
     ASPACE source_backend={42};
     KASPACE *source=kaspace_adopt(&source_backend),*child=NULL;

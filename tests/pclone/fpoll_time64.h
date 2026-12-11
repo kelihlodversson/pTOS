@@ -280,16 +280,21 @@ static void test_fpoll_time64(void)
         ptest_assert_msg(Fselect(0, &read_mask, &write_mask, &except_mask) == 2 &&
                          read_mask == (1UL << first) && write_mask == read_mask && !except_mask,
                          "pt/libc legacy Fselect, zero timeout and bit counts");
+        except_mask = read_mask;
+        ptest_assert_msg(trap_1_wwlll(GEMDOS_FSELECT, 1, (long)&read_mask, (long)&write_mask,
+                                    (long)&except_mask) == 2 &&
+                         read_mask == (1UL << first) && write_mask == read_mask && !except_mask,
+                         "legacy Fselect updates all three masks");
+        ptest_assert_msg(trap_1_wwlll(GEMDOS_FSELECT, 1, (long)&read_mask, (long)&write_mask,
+                                    0x80001000UL) == -40L &&
+                         read_mask == (1UL << first) && write_mask == read_mask,
+                         "legacy Fselect releases prepared masks after a bad output address");
+        ptest_assert_msg(trap_1_wwlll(GEMDOS_FSELECT, 1, (long)&read_mask, (long)&read_mask, 0) == 2 &&
+                         read_mask == (1UL << first), "legacy Fselect retains aliased 32-bit masks");
     }
-#if defined(__mc68000__) && !defined(TEST_NATIVE_ELF_ENTRY)
     ptest_assert_msg(trap_1_wlll(GEMDOS_FPOLL, 0, 0, 0) == 0 &&
                      trap_1_wwlll(GEMDOS_FSELECT, 1, 0, 0, 0) == 0,
-                     "OrthoTOS dispatches the legacy PRG traps");
-#else
-    ptest_assert_msg(trap_1_wlll(GEMDOS_FPOLL, 0, 0, 0) == -32L &&
-                     trap_1_wwlll(GEMDOS_FSELECT, 1, 0, 0, 0) == -32L,
-                     "native kernel exposes only the canonical trap");
-#endif
+                     "the original poll and select traps remain callable");
 
 
     stack = Malloc(RUNNABLE_STACK_SIZE);

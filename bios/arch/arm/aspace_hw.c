@@ -24,7 +24,7 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE && defined(__arm__)
+#if defined(__arm__)
 
 #include "portab.h"
 #include "string.h"
@@ -318,4 +318,4 @@ void aspace_hw_code_changed(void)
     ISB();
 }
 
-#endif /* CONF_WITH_USER_ASPACE */
+#endif

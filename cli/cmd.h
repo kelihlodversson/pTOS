@@ -22,8 +22,7 @@
  #define BLKDEVNUM       26
  /* a native-ABI program cannot read the system variables or the cookie
     jar, or call Supexec(): it asks Ssystem() (x86-64 x32, ARM), and so does
-    an m68k program built for a kernel with CONF_WITH_USER_ASPACE
-    (CLI_FORCE_SSYSTEM, from the Makefile) */
+    an m68k program built for a pTOS kernel (CLI_FORCE_SSYSTEM, from the Makefile) */
  #if defined(__arm__) || defined(__x86_64__) || defined(CLI_FORCE_SSYSTEM)
   #define CLI_USE_SSYSTEM       1
   #include <mint/mintbind.h>    /* Ssystem() */

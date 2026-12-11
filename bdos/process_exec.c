@@ -9,7 +9,6 @@
 #include "launch_args.h"
 #include "../lib/ldso/startup.h"
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_MULTITHREADING
 struct process_exec_handle {
     struct process_exec_handle *next;
     ULONG number;
@@ -182,5 +181,3 @@ LONG proc_exec_handle_close(KPROC *owner, ULONG number)
     ksched_cleanup_end(&scope);
     return result;
 }
-
-#endif

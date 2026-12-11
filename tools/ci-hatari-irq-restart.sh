@@ -14,7 +14,7 @@ import kconfiglib
 k = kconfiglib.Kconfig()
 k.load_config()
 k.syms['CONF_WITH_PREEMPTION'].set_value(0)
-for name in ('OPTIMIZE_SIZE', 'CONF_WITH_MULTITHREADING', 'CONF_WITH_EXIT_HANDOFF_TEST',
+for name in ('OPTIMIZE_SIZE', 'CONF_WITH_EXIT_HANDOFF_TEST',
              'CONF_WITH_PRIVATE_CLONE_TEST',
              'CONF_WITH_IRQ_RESTART_TEST'):
     k.syms[name].set_value(2)

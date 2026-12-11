@@ -13,15 +13,9 @@
 #include "procmem.h"
 #include "process.h"
 
-#if CONF_WITH_MULTITHREADING
 PD *run; /* modeled CPU slot: this fixture does not link the dispatcher */
-#endif
-#if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE fixture_error;
 FS_ERROR_STATE *fs_error_current(void) { return &fixture_error; }
-#else
-FS_ERROR_STATE fs_legacy_error;
-#endif
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"deferred rollback:%d: %s\n",__LINE__,#c); abort(); } } while (0)
 
 /* Static, non-PIE blocks fit in the GEMDOS basepage's 32-bit pointers. */
@@ -31,13 +25,11 @@ static UBYTE image_area[sizeof(PD)+16] __attribute__((aligned(16)));
 static char environment[128];
 static const void *owners[2];
 static char cleanup_owner;
-#if CONF_WITH_MULTITHREADING
 static ULONG model_cleanup_depth;
 void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
 { CHECK(!scope->active);scope->active=TRUE;scope->depth=++model_cleanup_depth; }
 void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
 { CHECK(scope->active && scope->depth==model_cleanup_depth);model_cleanup_depth--;scope->active=FALSE; }
-#endif
 
 void panic(const char *format, ...) { fprintf(stderr,"panic: %s\n",format); abort(); }
 static SBYTE parent_files[NUMSTD], child_files[NUMSTD];
@@ -206,18 +198,11 @@ long xclose(WORD handle)
 }
 void mark_bcbs_invalid(int drive) { CHECK(drive == (int)invalidations); invalidations++; }
 long ixsfirst(char *path, WORD attr, DTAINFO *dta) { return E_OK; }
-#if CONF_WITH_XFS
 LONG xfs_close_file(struct xfs_file *reader)
 {
     CHECK((uintptr_t)reader == NUMSTD+2);
     return E_OK;
 }
-#elif CONF_WITH_MMAP
-void fileback_put(FILE_BACKING *reader)
-{
-    CHECK((uintptr_t)reader == NUMSTD+2);
-}
-#endif
 LONG kpgmhdrld(char *path, PGM_REQUIREMENTS *header, PGM_FILE *handle)
 {
     memset(header,0,sizeof(*header));
@@ -384,9 +369,7 @@ int main(void)
             CHECK(references[0]==2 && references[1]==1 && dirtbl[3].use==1 && dirtbl[4].use==1);
         }
     }
-#if CONF_WITH_MULTITHREADING
     CHECK(!model_cleanup_depth);
-#endif
     puts("Ordinary Pexec observer: prepared before publication, unchanged outputs, load/CWD/admission rollback: PASS");
     puts("Deferred rejection releases all references after interrupted close: PASS");
     return 0;

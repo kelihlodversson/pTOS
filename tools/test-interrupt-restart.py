@@ -23,12 +23,13 @@ with tempfile.TemporaryDirectory(prefix='ptos-irq-restart-') as directory:
     k = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     k.load_config('configs/pc-x86_64_defconfig')
     k.load_config('tools/hosted-legacy-profile.config', replace=False)
+    k.syms['CONF_WITH_EXEC_REPLACE'].set_value(2)
     assert k.syms['CONF_WITH_IRQ_RESTART_TEST'].str_value == 'n'
-    for name in ('MULTITHREADING', 'MMAP',
+    for name in ('MMAP',
                  'PRIVATE_CLONE_TEST', 'IRQ_RESTART_TEST'):
         k.syms['CONF_WITH_' + name].set_value(2)
     assert k.syms['CONF_WITH_IRQ_RESTART_TEST'].str_value == 'y'
-    for dependency in ('CONF_WITH_MMAP', 'CONF_WITH_MULTITHREADING'):
+    for dependency in ('CONF_WITH_MMAP',):
         k.syms[dependency].set_value(0)
         assert k.syms['CONF_WITH_IRQ_RESTART_TEST'].str_value == 'n'
         k.syms[dependency].set_value(2)

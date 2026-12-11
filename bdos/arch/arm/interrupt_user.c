@@ -1,6 +1,5 @@
 /* Diagnostic capture and the restricted default-off outer USER IRQ tail. */
 #include "emutos.h"
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
 #include "kthread_context.h"
 #include "ksched.h"
 #include "kaspace.h"
@@ -162,6 +161,4 @@ void arm_restart_user_irq(ARM_USER_IRQ_FRAME *frame)
     memcpy(frame,&c->image,sizeof(*frame));
     interrupt_restart_ack(execution);
 }
-#endif
-
 #endif

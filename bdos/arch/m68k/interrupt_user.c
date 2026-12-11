@@ -1,6 +1,5 @@
 /* Hardware format-0 user IRQ capture only. No saved-frame restore/dispatch. */
 #include "emutos.h"
-#if CONF_WITH_MULTITHREADING && CONF_WITH_USER_ASPACE
 #include "kthread_context.h"
 #include "ksched.h"
 #include "kaspace.h"
@@ -240,5 +239,4 @@ ULONG m68k_restart_user_irq(M68K_USER_IRQ_FRAME *frame)
     /* The outer assembly epilogue restores FPU after this final C return. */
     return fputype ? (ULONG)(uintptr_t)&c->fpu : 0;
 }
-#endif
 #endif

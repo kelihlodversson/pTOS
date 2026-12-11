@@ -25,14 +25,10 @@
 #include "xfs_namespace.h"
 #include "xfs_buffer.h"
 #include "vfs_path.h"
-#if CONF_WITH_MULTITHREADING
 #include "pclone.h"
 #include "clone.h"
-#endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "threadcalls.h"
-#endif
 
 /* what Dgetpath() may write (bdos/uaccess.c UA_PATHBUF) */
 #define DGETCWD_BUF     128
@@ -47,14 +43,7 @@
  * spaces, else (every caller is trusted) just copied, if it is a pointer at all */
 static BOOL to_user(UQUAD address, const void *src, ULONG n)
 {
-#if CONF_WITH_USER_ASPACE
     return kproc_copy_to_user(address, src, n);
-#else
-    if (!address || address > 0xffffffffULL || n > 0x100000000ULL - address)
-        return FALSE;                   /* no pointer, or a range that runs off the 4 GiB end */
-    memcpy((void *)(uintptr_t)address, src, n);
-    return TRUE;
-#endif
 }
 
 /* the process a pid names: only the caller (0 or its own pid) can be, as there is
@@ -197,7 +186,6 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
          * a call that reaches here is unsupported or its CPU state was not
          * admitted. Fail before constructing identities or suspending. */
         return EINVFN;
-#if CONF_WITH_MULTITHREADING
     case GEMDOS_PCLONE:
 #if CONF_WITH_NATIVE_ABI
         return xclone((UQUAD)(unsigned long)((const long *)pw)[1],
@@ -205,9 +193,6 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
 #else
         return xclone(ARG_P(1), ARG_P(3));
 #endif
-#endif
-#if CONF_WITH_MULTITHREADING
-#if CONF_WITH_MULTITHREADING
     case GEMDOS_PTHJOIN:
         return ksched_join((ULONG)ARG_P(1), ARG_P(
 #if CONF_WITH_NATIVE_ABI
@@ -216,15 +201,11 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
             3
 #endif
         ));
-#endif
-#if CONF_WITH_MULTITHREADING
     case GEMDOS_PTERMGRP: return ksched_termgrp((UWORD)ARG_W(1));
-#endif
     case GEMDOS_SYIELD: return ksched_yield();
     case GEMDOS_PWAIT: return ksched_wait(-1, 2, 0);
     case GEMDOS_PWAIT3: return ksched_wait(-1, ARG_W(1), ARG_P(2));
     case GEMDOS_PWAITPID: return ksched_wait(ARG_W(1), ARG_W(2), ARG_P(3));
-#endif
     case GEMDOS_PGETPID:
         return kproc_pid(run);
     case GEMDOS_PGETPPID:

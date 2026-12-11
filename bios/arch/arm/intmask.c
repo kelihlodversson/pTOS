@@ -23,44 +23,6 @@
 #include "portab.h"
 #include "asm.h"
 
-#if CONF_WITH_MULTITHREADING
 #include "ksched_legacy_irq.h"
 ULONG disable_interrupts(void) { return (ULONG)ksched_legacy_irq_disable(); }
 void enable_interrupts(void) { ksched_legacy_irq_enable(); }
-#else
-static ULONG save_cpsr;
-
-static inline ULONG read_cpsr(void)
-{
-    unsigned int res;
-    asm volatile (
-        "mrs     %0, cpsr"
-        : "=r"(res)
-    );
-    return res;
-}
-
-static inline void write_cpsr(ULONG cpsr)
-{
-    asm volatile (
-        "msr     cpsr_c, %0"
-        :
-        : "r"(cpsr)
-    );
-}
-
-/* disable interrupts */
-ULONG disable_interrupts(void)
-{
-    save_cpsr = read_cpsr();
-    asm volatile ("cpsid if");
-    return save_cpsr;
-}
-
-/* restore interrupt mask as it was before disable_interrupts() */
-void enable_interrupts(void)
-{
-    write_cpsr(save_cpsr);
-}
-
-#endif /* CONF_WITH_MULTITHREADING */

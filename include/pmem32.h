@@ -13,7 +13,7 @@
 #include "config.h"
 #include <aspace_types.h>
 
-#if CONF_WITH_USER_ASPACE && !ARCH_X86_64
+#if !ARCH_X86_64
 
 #define PMEM32_PAGE     4096UL
 #define PMEM32_FAULT_RESERVE (32 * PMEM32_PAGE)
@@ -93,6 +93,6 @@ static __inline__ BOOL pmem32_in_window(const void *va)
     return a >= PMEM32_WINDOW_BASE && a - PMEM32_WINDOW_BASE < 0x40000000UL;
 }
 
-#endif /* CONF_WITH_USER_ASPACE */
+#endif
 
 #endif /* PMEM32_H */

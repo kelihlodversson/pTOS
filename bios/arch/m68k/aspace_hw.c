@@ -28,7 +28,7 @@
 #include "config.h"
 #include "m68k_lowmem.h"
 
-#if CONF_WITH_USER_ASPACE && defined(__m68k__)
+#if defined(__m68k__)
 
 #include "portab.h"
 #include "string.h"
@@ -515,4 +515,4 @@ void aspace_hw_code_changed(void)
     pflusha();
 }
 
-#endif /* CONF_WITH_USER_ASPACE */
+#endif

@@ -8,8 +8,8 @@ import kconfiglib,sys
 k=kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
 k.load_config('configs/pc-x86_64_defconfig')
 k.load_config('tools/hosted-legacy-profile.config', replace=False)
+k.syms['CONF_WITH_EXEC_REPLACE'].set_value(2)
 k.syms['CONF_WITH_MMAP'].set_value(0)
-k.syms['CONF_WITH_MULTITHREADING'].set_value(2)
 k.syms['CONF_WITH_PRIVATE_CLONE_TEST'].set_value(2)
 assert k.syms['CONF_WITH_PRIVATE_CLONE'].str_value=='y'
 k.write_config(sys.argv[1])

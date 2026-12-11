@@ -7,9 +7,7 @@
 #include "string.h"
 #include "kaspace.h"
 #include "kowner.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
 #if CONF_WITH_PRIVATE_CLONE_TEST
 #include "mapping_lifetime_test.h"
 #endif
@@ -180,11 +178,7 @@ static BOOL scope_live(const KASPACE_SCOPE *scope)
 
 static UQUAD mapping_actor(void)
 {
-#if CONF_WITH_MULTITHREADING
     return ksched_context_id(); /* current continuation, no retain or checkpoint */
-#else
-    return 0;
-#endif
 }
 BOOL kaspace_mutation_busy(const KASPACE *space)
 { return !space || space->mutating || space->reaping; }
@@ -2596,9 +2590,7 @@ LONG kaspace_clone(const KASPACE *source,KASPACE **result)
 #endif
 }
 
-#if CONF_WITH_MULTITHREADING
 #include "kaspace_permission.h"
-#endif
 
 #if CONF_WITH_SHARED_VM_PEXEC && CONF_WITH_PRIVATE_CLONE_TEST
 #include "shared_pexec_test.h"

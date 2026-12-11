@@ -126,7 +126,6 @@ BOOL xfs_concurrent_io(const XFS_FILE *description)
            (PTOS_XFS_STREAM_IO | PTOS_XFS_CONCURRENT_IO);
 }
 
-#if CONF_WITH_FPIPE
 BOOL xfs_has_user_transfer(const XFS_FILE *description)
 {
     const struct ptos_xfs_extensions *ext = description->extensions;
@@ -150,7 +149,6 @@ LONG xfs_user_transfer(XFS_FILE *description, BOOL write, const void *buf, LONG 
     result = description->extensions->user_transfer(file, write, (ULONG)address, len);
     return result > len ? EGENRL : xfs_result(result);
 }
-#endif
 
 fcookie *ptos_xfs_dir_cookie(const XFS_DIRREF *ref)
 {
@@ -469,7 +467,7 @@ LONG xfs_clone_directory(const XFS_DIRREF *source, XFS_DIRREF *out)
 
 BOOL xfs_hold_file(XFS_FILE *description)
 {
-    if (description->fp.links <= 0 || description->fp.links == INT16_MAX)
+    if (description->fp.links <= 0 || description->fp.links == INT32_MAX)
         return FALSE;
     description->fp.links++;
     return TRUE;
@@ -624,14 +622,12 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
         mode &= MODE_FAC | MODE_FSM | XFS_APPEND | XFS_CREAT | XFS_TRUNC;
         if (!share) mode |= XFS_DENY_NONE;
     } else if (policy & (PTOS_XFS_LEGACY_OPEN | PTOS_XFS_DOS_OPEN_BITS)) {
-#if CONF_WITH_PROCESS_FILES
         /* Native FAT already checks MiNT deny-share modes and supports
          * creation without truncation. Preserve the explicit open flags. */
         UWORD share = mode & MODE_FSM;
         if ((policy & PTOS_XFS_MINT_SHARE) && share && share <= XFS_DENY_NONE)
             mode &= MODE_FAC | MODE_FSM | XFS_CREAT;
         else
-#endif
             mode &= VALID_FOPEN_BITS;
     } else if ((mode & ~(MODE_FAC | XFS_DENY_NONE)) || (mode & MODE_FAC) > RW_MODE)
         return EINVFN;
@@ -679,14 +675,12 @@ LONG xfs_read_at(const XFS_FILE *description, ULONG offset, void *buffer, LONG l
     return result > len ? EGENRL : xfs_result(result);
 }
 
-#if CONF_WITH_FPIPE
 BOOL xfs_mount_has_backing_key(const struct ptos_xfs_mount *mount)
 {
     const struct ptos_xfs_extensions *ext = mount ? mount->extensions : NULL;
 
     return XFS_HAS(ext, backing_key) && ext->backing_key;
 }
-#endif
 
 void xfs_backing_key(const XFS_FILE *description, const void **identity, UQUAD *generation)
 {
