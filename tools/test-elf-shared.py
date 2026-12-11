@@ -1457,7 +1457,7 @@ class Metadata(unittest.TestCase):
                     self.assertEqual(config.syms["CONF_WITH_MMAP"].tri_value, 2)
                     config.syms["CONF_WITH_DEMAND_PAGING"].set_value(0)
                     self.assertEqual(option.tri_value, 0)
-                    self.assertEqual(config.syms["CONF_WITH_ELF_LOADER"].tri_value, 2)
+
         finally:
             os.chdir(old_cwd)
             if old_prefix is None:

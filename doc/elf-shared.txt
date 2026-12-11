@@ -32,8 +32,7 @@ ownership; they also support native FAT file-backed COW mappings.
 
 CONF_WITH_ELF_SHARED is an experimental, off-by-default Kconfig option.  It
 builds this core into obj/ldso/libldso.a, separately from the kernel.  It
-requires CONF_WITH_ELF_LOADER, CONF_WITH_USER_ASPACE, demand paging, and
-x32 (ARCH_X86_64), ARM or the 68040 (see "ARM" and "m68k" below).  Both the architecture and
+requires demand paging and x32 (ARCH_X86_64), ARM or the 68040 (see "ARM" and "m68k" below).  Both the architecture and
 the address-space prerequisite are intentional: standard shared libraries must
 never fall back to a flat address space.
 

@@ -21,24 +21,11 @@ for preset in ("pc-x86_64", "virt-arm-aspace", "virt-m68k-aspace"):
     config.syms["CONF_WITH_LIBAES"].set_value(2)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "y"
     assert config.syms["CONF_WITH_CUIS"].str_value == "y"
-    assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
+
     config.syms["CONF_WITH_ELF_SHARED"].set_value(0)
     assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
     assert config.syms["CONF_WITH_CUIS"].str_value == ("n" if preset == "pc-x86_64" else "y")
-    # The native process profile of the MMU presets does not depend on CUIS.
-    assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
 
-# Native scheduling is required independently of either AES.
-for preset in ("pc-x86_64", "pc-x86_64-eager", "virt-arm-aspace", "virt-m68k-aspace"):
-    config = kconfiglib.Kconfig(warn_to_stderr=False)
-    config.load_config("configs/" + preset + "_defconfig")
-    config.syms["CONF_WITH_MULTITHREADING"].set_value(0)
-    assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
-    assert config.syms["CONF_WITH_CUIS"].str_value == ("y" if preset.startswith("virt-") else "n")
-    assert config.syms["CONF_WITH_LIBAES"].str_value == "n"
-
-# The external GEM desktop/resources must survive removal of both kernel
-# AES implementations. Shared options retain their normal desktop defaults.
 config = kconfiglib.Kconfig(warn_to_stderr=False)
 config.load_config("configs/pc-x86_64-desktop-tests_defconfig")
 config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
@@ -180,7 +167,6 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     native = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     native.load_config("configs/pc-x86_64_defconfig")
     native.load_config("tools/hosted-legacy-profile.config", replace=False)
-    native.syms["CONF_WITH_MULTITHREADING"].set_value(2)
     native.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     native.syms["CONF_WITH_LIBAES"].set_value(2)
     assert native.syms["CONF_WITH_CUIS"].str_value == "y"

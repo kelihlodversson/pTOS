@@ -61,7 +61,7 @@ case "$machine" in
 import kconfiglib
 config = kconfiglib.Kconfig()
 config.load_config()
-assert config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
+
 assert config.syms['CONF_WITH_PREEMPTION'].str_value == 'n'
 config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].set_value(2)
 assert config.syms['CONF_WITH_PRIVATE_CLONE_TEST'].str_value == 'y'
@@ -85,7 +85,7 @@ config = kconfiglib.Kconfig()
 config.load_config()
 config.syms['CONF_WITH_RAMFS'].set_value(2)
 assert config.syms['CONF_WITH_RAMFS'].str_value == 'y'
-for required in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_FORK', 'CONF_WITH_EXEC_REPLACE'):
+for required in ('CONF_WITH_FORK', 'CONF_WITH_EXEC_REPLACE'):
     assert config.syms[required].str_value == 'y', required
 for probe in ('CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_FORK_RETURN_TEST'):
     config.syms[probe].set_value(2)
@@ -105,7 +105,7 @@ else:
 if config.syms['ARCH_X86_64'].str_value != 'y':
     config.syms['CONF_WITH_EXIT_HANDOFF_TEST'].set_value(2)
     assert config.syms['CONF_WITH_EXIT_HANDOFF_TEST'].str_value == 'y'
-assert config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
+
 if os.environ.get('EXEC_REPLACEMENT_TEST') == '1':
     config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].set_value(2)
     assert config.syms['CONF_WITH_EXEC_REPLACEMENT_TEST'].str_value == 'y'
@@ -155,7 +155,7 @@ if [ "${IRQ_RESTART_TEST:-0}" = 1 ]; then
 fi
 if [ "${SHARED_VM_PEXEC:-0}" = 1 ]; then
     for symbol in CONF_WITH_BINFMT CONF_WITH_PRIVATE_CLONE CONF_WITH_ELF_SHARED CONF_WITH_MMAP \
-                  CONF_WITH_PRIVATE_CLONE_TEST CONF_WITH_MULTITHREADING; do
+                  CONF_WITH_PRIVATE_CLONE_TEST; do
         grep -q "^#define $symbol 1$" obj/autoconf.h || {
             echo "positive shared-Pexec configuration missing effective $symbol" >&2
             exit 2

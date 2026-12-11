@@ -71,13 +71,11 @@ typedef struct kernel_task {
     UWORD result_slot;          /* cell in that admission, never a task-table index */
     UQUAD cleanup_serial, cleanup_ticket; /* Reject stale scope copies at a reused depth. */
     ULONG cleanup_depth; /* Owned by this validated execution, never its carrier child. */
-#if CONF_WITH_MULTITHREADING
 #if CONF_WITH_SIGNALS
     KTHREAD *signal_waiter; /* borrowed only while the matching wait is armed */
 #endif
     BOOL cancel_boundary; /* only waits whose callers explicitly checkpoint */
     BOOL cancel_delivering; /* termination hooks must not recursively cancel */
-#endif
     KPROC *process;              /* observer identity, including after exit */
     KTHREAD *thread;            /* owns execution until root-safe reap */
 #if CONF_WITH_X86_64_MEMTEST
@@ -846,9 +844,7 @@ LONG ksched_exec_handoff_test(const THREAD_STARTUP_ARGS *args, UWORD failure)
 #if CONF_WITH_USER_CALLBACKS
     if (execution_cpu.callback.frame) return EACCDN;
 #endif
-#if CONF_WITH_MULTITHREADING
     if (task && task->cancel_delivering) return EACCDN;
-#endif
     if (!ksched_spawn_allowed() || task->nested || task->nested_prepared ||
         task->replacement || task->cleanup_depth || task->completion_owner || task->dependents ||
         execution_cpu.pending_exec || !kproc_exec_handoff_allowed(task->process, task->thread, FALSE) ||
@@ -963,9 +959,7 @@ LONG ksched_exec_replace(KPROC_EXEC_REPLACEMENT **receipt, KPROC_EXEC_IMAGE **bu
     /* A synchronous nested PROCESS has no continuation of its own: it is
      * relaunched through its launcher frame instead (exec_replace_nested). */
     if (task && task->nested && scheduler.active) return exec_replace_nested(task, receipt, bundle);
-#if CONF_WITH_MULTITHREADING
     if (task && task->cancel_delivering) return EACCDN;
-#endif
     if (!ksched_spawn_allowed() || task->nested || task->nested_prepared ||
         task->replacement || task->exec_retired || task->cleanup_depth != 1 ||
         task->completion_owner || task->dependents || execution_cpu.pending_exec ||
@@ -1475,12 +1469,10 @@ static UQUAD *owner_cleanup_ticket(KERNEL_TASK *task)
 {
     return task->nested ? &task->nested->cleanup_ticket : &task->cleanup_ticket;
 }
-#if CONF_WITH_MULTITHREADING
 static BOOL *owner_cancel_delivering(KERNEL_TASK *task)
 {
     return task->nested ? &task->nested->cancel_delivering : &task->cancel_delivering;
 }
-#endif
 
 BOOL ksched_cleanup_active(void)
 {
@@ -1527,7 +1519,6 @@ void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
     native_sched_irq_restore(flags);
 }
 
-#if CONF_WITH_MULTITHREADING
 /* This runs on a restored task/syscall stack, never on scheduler root. A
  * nested child owns a different launch chain and must return normally. */
 void ksched_cancel_point(void)
@@ -1560,7 +1551,6 @@ LONG ksched_termgrp(UWORD status)
     panic("group exit returned");
     return EINVFN;
 }
-#endif
 
 static void check_task_thread(KERNEL_TASK *task, UWORD stage)
 {
@@ -1690,7 +1680,7 @@ static void reclaim_nested_execution(void *resource)
         panic("scheduler: nested observer ready before THREAD reclamation");
     if (frame->tid && !frame->program) {
         if (!ksched_cleanup_active()) panic("scheduler: unprotected nested reclamation");
-#if CONF_WITH_MULTITHREADING && CONF_WITH_PRIVATE_CLONE_TEST
+#if CONF_WITH_PRIVATE_CLONE_TEST
         if (ksched_cancellation_pending()) {
             KTHREAD *enclosing = ksched_exit_thread(run);
             /* Exercise a real scheduler handoff in a destructor while the
@@ -2101,9 +2091,7 @@ void ksched_finish_exit(KPROC *process, PD *pd, UWORD status, BOOL final)
     /* Fault intent belongs to this execution, never to a surviving sibling.
      * Group exit preserves its first normal status instead of a later fault. */
     if (final && execution_cpu.current->signal
-#if CONF_WITH_MULTITHREADING
         && !kproc_group_status(process, NULL)
-#endif
        ) kproc_note_fault(pd, execution_cpu.current->signal);
     if (kthread_process(thread) != process || !kthread_finish_exit(thread, status))
         panic("scheduler: invalid launcher exit handoff");
@@ -2202,16 +2190,12 @@ BOOL ksched_test_fork_parent_blocked(const KPROC *child)
 }
 BOOL ksched_test_fork_cancel_parent(KPROC *child)
 {
-#if CONF_WITH_MULTITHREADING
     KERNEL_TASK *parent;
     KTHREAD *thread=ksched_exit_thread(run);
     if (!thread || kthread_process(thread)!=child || fork_cancel_child ||
         !(parent=fork_blocked_parent(child)) || !kproc_request_group_exit(parent->process,82)) return FALSE;
     fork_cancel_child=kproc_ref_number(child);
     ksched_irq_notify();return TRUE;
-#else
-    UNUSED(child);return FALSE;
-#endif
 }
 BOOL ksched_test_fork_cancel_survived(KPROC *child)
 {
@@ -2294,10 +2278,8 @@ void ksched_exiting(PD *pd, UWORD result)
             ULONG usage[8];
             if (task->process_completed) panic("duplicate PROCESS completion");
             task->process_completed = TRUE;
-#if CONF_WITH_MULTITHREADING
             if (kproc_group_status(exiting, NULL) && execution_cpu.current)
                 execution_cpu.current->signal = 0;
-#endif
             if (execution_cpu.current && execution_cpu.current->process == task->process)
                 task->signal = execution_cpu.current->signal;
 #if CONF_WITH_SIGNALS
@@ -2498,13 +2480,9 @@ BOOL ksched_block(BOOL (*ready)(void *), void *argument)
 
 BOOL ksched_cancellation_pending(void)
 {
-#if CONF_WITH_MULTITHREADING
     KTHREAD *thread = ksched_exit_thread(run);
     return !scheduler.stopping && thread && !*owner_cancel_delivering(execution_cpu.current) &&
         kproc_group_status(kthread_process(thread), NULL);
-#else
-    return FALSE;
-#endif
 }
 
 static KSCHED_WAIT_RESULT wait_observed(BOOL (*ready)(void *), void *argument,
@@ -2512,25 +2490,19 @@ static KSCHED_WAIT_RESULT wait_observed(BOOL (*ready)(void *), void *argument,
 {
     KERNEL_TASK *task = execution_cpu.current;
     if (!ksched_spawn_allowed()) return KSCHED_WAIT_UNMANAGED;
-#if CONF_WITH_MULTITHREADING
     if (ksched_cancellation_pending()) return KSCHED_WAIT_CANCELLED;
     {
         RUNQUEUE_GUARD guard; runqueue_enter(&guard);
         task->cancel_boundary = TRUE;
         runqueue_leave(&guard);
     }
-#endif
     block_observed(ready, argument, observation);
-#if CONF_WITH_MULTITHREADING
     {
         RUNQUEUE_GUARD guard; runqueue_enter(&guard);
         task->cancel_boundary = FALSE;
         runqueue_leave(&guard);
     }
     if (ksched_cancellation_pending()) return KSCHED_WAIT_CANCELLED;
-#else
-    UNUSED(task);
-#endif
     return KSCHED_WAIT_READY;
 }
 KSCHED_WAIT_RESULT ksched_wait_cancelable(BOOL (*ready)(void *), void *argument)
@@ -2621,9 +2593,7 @@ LONG ksched_result_wait(const KSCHED_ADMISSION *admission,LONG *results,UWORD co
     }
     ksched_waiter_detach(&waiter);
     native_sched_irq_restore(flags);
-#if CONF_WITH_MULTITHREADING
     if (cancelled) ksched_cancel_point();
-#endif
     return error;
 }
 
@@ -2666,13 +2636,10 @@ LONG ksched_yield(void)
     *fs_error_current()=saved_error;
 #endif
     native_sched_irq_restore(flags);
-#if CONF_WITH_MULTITHREADING
     ksched_cancel_point();
-#endif
     return E_OK;
 }
 
-#if CONF_WITH_MULTITHREADING
 LONG ksched_join(ULONG tid, UQUAD address)
 {
     KTHREAD *caller = ksched_exit_thread(run);
@@ -2696,9 +2663,7 @@ LONG ksched_join(ULONG tid, UQUAD address)
         if(kthread_join_ready(caller))break;
         waited=dependency_wait_observed(kthread_join_ready,caller,&observation);
         native_sched_irq_restore(flags);
-#if CONF_WITH_MULTITHREADING
         if(waited==KSCHED_WAIT_CANCELLED)ksched_cancel_point();
-#endif
         if(waited==KSCHED_WAIT_UNMANAGED) { kthread_join_cancel(caller);return EINVFN; }
         flags = native_sched_irq_save();
     }
@@ -2711,20 +2676,14 @@ LONG ksched_join(ULONG tid, UQUAD address)
      * memory fault stops the caller: root reap cancels its retained claim. */
     if(address) {
         KPROC_USER_COPY copy={0};
-#if CONF_WITH_MULTITHREADING
         BOOL cancelable=!ksched_cleanup_active();
-#endif
         error=kproc_user_copy_begin(&copy,(VADDR)address,sizeof(output),TRUE);
-#if CONF_WITH_MULTITHREADING
         if(!error && cancelable && ksched_cancellation_pending())error=EACCDN;
-#endif
         if(!error && !kproc_user_copy_write(&copy,&output))error=EIMBA;
         kproc_user_copy_end(&copy);
         if(error) {
             kthread_join_cancel(caller);
-#if CONF_WITH_MULTITHREADING
             if(cancelable && ksched_cancellation_pending())ksched_cancel_point();
-#endif
             return error;
         }
     }
@@ -2733,7 +2692,6 @@ LONG ksched_join(ULONG tid, UQUAD address)
     native_sched_irq_restore(flags);
     return E_OK;
 }
-#endif
 
 static void discard_process_task(KERNEL_TASK *task)
 {
@@ -3035,9 +2993,7 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
     if (!pid || pid < -1) return EINVFN;
     if (!scheduler.active) return EFILNF;
     if(exact && (!wait_number || pid<1)) return EINVFN;
-#if CONF_WITH_MULTITHREADING
     if(exact) ksched_cancel_point(); /* caller owns no uncommitted launch resources */
-#endif
     wait.parent = run; wait.pid = pid; wait.owner=wait_number;wait.tid=waiter;
     flags = native_sched_irq_save();
     for (;;) {
@@ -3062,14 +3018,10 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
             native_sched_irq_restore(flags);
             if (address) {
                 KPROC_USER_COPY copy={0};
-#if CONF_WITH_MULTITHREADING
                 BOOL cancelable=!ksched_cleanup_active();
-#endif
                 LONG copied=kproc_user_copy_begin(&copy,(VADDR)address,sizeof(task->usage),TRUE);
-#if CONF_WITH_MULTITHREADING
                 BOOL cancelled=cancelable && ksched_cancellation_pending();
                 if(!copied && cancelled)copied=EACCDN;
-#endif
                 if(!copied && !kproc_user_copy_write(&copy,task->usage))copied=EIMBA;
                 kproc_user_copy_end(&copy);
                 if(copied) {
@@ -3077,12 +3029,10 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
                     task->result_delivering=FALSE;
                     ksched_wake_sequence(&process_events);
                     runqueue_leave(&guard);
-#if CONF_WITH_MULTITHREADING
                     if(cancelled) {
                         if(exact)process_wait_release_claim(&wait);
                         ksched_cancel_point();
                     }
-#endif
                     return copied;
                 }
             }
@@ -3146,11 +3096,9 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
                 return EINVFN;
             }
         }
-#if CONF_WITH_MULTITHREADING
         if(exact && ksched_cancellation_pending() && !ksched_cleanup_active())
             process_wait_release_claim(&wait);
         ksched_cancel_point();
-#endif
         flags = native_sched_irq_save();
     }
 }
@@ -3303,17 +3251,12 @@ failed:
 
 static BOOL cancel_wait_ready(KERNEL_TASK *task)
 {
-#if CONF_WITH_MULTITHREADING
     KTHREAD *thread;
     if (!task->cancel_boundary || *owner_cancel_delivering(task)) return FALSE;
     /* A blocked continuation belongs to its innermost active owner.
      * Cancellation of an enclosing PROCESS stays latched for its own return. */
     thread = owner_thread(task, task->execution.cpu.pd);
     return thread && kproc_group_status(kthread_process(thread), NULL);
-#else
-    UNUSED(task);
-    return FALSE;
-#endif
 }
 
 /* One permanent root frame. All mutable locals are assigned after setjmp;
@@ -3580,9 +3523,7 @@ BOOL ksched_startup_reclaimable(const THREAD_STARTUP_DRAFT *startup)
 BOOL ksched_clone_context(KPROC *source, PD **controller)
 {
     if (scheduler.stopping) return FALSE;
-#if CONF_WITH_MULTITHREADING
     if (kproc_group_status(source, NULL)) return FALSE;
-#endif
     /* A nested execution has no anchor to own dependents (see ksched_nested_prepare). */
     if (!ksched_spawn_allowed() || execution_cpu.current->nested ||
         completion_task(execution_cpu.current)->dependents==~(ULONG)0 ||
@@ -3597,9 +3538,7 @@ BOOL ksched_exec_context(KPROC *source)
 {
     KERNEL_TASK *task = execution_cpu.current;
     if (!ksched_spawn_allowed() || !source || kproc_live_pd(source) != run) return FALSE;
-#if CONF_WITH_MULTITHREADING
     if (kproc_group_status(source, NULL)) return FALSE;
-#endif
     if (task->nested)
         return !task->nested_prepared && task->nested->process == source &&
             task->nested->program == run && task->nested->state == NESTED_ACTIVE;
@@ -3610,9 +3549,7 @@ BOOL ksched_loaded_clone_context(KPROC *source,PD **controller)
 {
     KTHREAD *owner;
     if(!source || !ksched_async_allowed() || kproc_live_pd(source)!=run ||
-#if CONF_WITH_MULTITHREADING
         kproc_group_status(source,NULL) ||
-#endif
         !kproc_active_space(source)) return FALSE;
     /* A nested source owns its logical THREAD; the carrier continues to own
      * its original anchor. THREAD-less legacy callers keep their old path. */

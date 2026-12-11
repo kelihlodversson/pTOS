@@ -24,9 +24,7 @@
 #include "fileback.h"
 #include "kproc.h"
 #include "xfs.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched_cleanup.h"
-#endif
 #endif
 
 
@@ -638,14 +636,10 @@ static long user_file_io(PROCESS_FD h, long len, void *buf, BOOL write)
         FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
         KPROC_USER_COPY copy = {0};
         DISK_ERROR disk = {0};
-#if CONF_WITH_MULTITHREADING
         KSCHED_CLEANUP_SCOPE cleanup = {0};
-#endif
 
         if ((unsigned long)len > INT32_MAX) return ERANGE;
-#if CONF_WITH_MULTITHREADING
         ksched_cleanup_begin(&cleanup);
-#endif
         /* Fault preparation can run provider callbacks. Keep the admitted
          * file and the raw user buffer alive through preparation and I/O. */
         if (!handle.bios)
@@ -666,9 +660,7 @@ static long user_file_io(PROCESS_FD h, long len, void *buf, BOOL write)
         (void)DISK_CALL_ERROR((kproc_user_copy_end(&copy), E_OK), &disk);
         if (pin.owned)
             (void)DISK_CALL_ERROR(fs_reference_unpin(&pin), &disk);
-#if CONF_WITH_MULTITHREADING
         ksched_cleanup_end(&cleanup);
-#endif
         DISK_RETHROW(disk);
         if (copy.backing_failed) kproc_user_backing_fault(rc);
         return rc;

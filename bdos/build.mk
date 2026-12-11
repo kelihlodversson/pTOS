@@ -6,7 +6,7 @@ obj-y += directory.o bdosmain.o console.o fcbname.o fsbuf.o fsdir.o fsdrive.o fs
 	 fshand.o fsio.o fsmain.o fsopnclo.o iumem.o pgmfile.o kpgmld.o kproc.o osmem.o \
 	 proc.o time.o umem.o
 obj-$(ARCH_X86_64) += rwa.o launch.o
-obj-$(CONF_WITH_ELF_LOADER) += elfld.o
+obj-y += elfld.o
 obj-$(CONF_WITH_EXEC_REPLACE) += exec_replace.o
 obj-$(CONF_WITH_BINFMT) += binfmt.o binfmt_rules.o
 ifneq ($(CONF_WITH_BINFMT)$(CONF_WITH_LIBAES),)
@@ -31,7 +31,7 @@ ifneq ($(CONF_WITH_KCALL)$(CONF_WITH_ELF_SHARED)$(CONF_WITH_BINFMT),)
 obj-y += kfile.o
 endif
 obj-$(CONF_WITH_KPROC) += mintproc.o
-obj-$(CONF_WITH_MULTITHREADING) += clone.o clone_args.o
+obj-y += clone.o clone_args.o
 obj-$(CONF_WITH_FORK_CORE) += fork_parent.o
 obj-y += cdis_service.o fsclose.o kaspace.o kthread.o proc_clone.o process_observer.o thread_startup.o process_files.o
 obj-$(CONF_WITH_GEMDOS_SHUTDOWN) += xshutdown.o
@@ -43,7 +43,7 @@ endif
 # ld.so, never its metadata resolver, relocation engine or dependency graph.
 obj-$(CONF_WITH_ELF_SHARED) += elfinterp.o elfimage.o elfimageabi.o
 obj-y += launch_args.o
-obj-$(CONF_WITH_ELF_LOADER) += elfstartup.o
+obj-y += elfstartup.o
 ifeq ($(CONF_WITH_LEGACY_ELF_ARGS),y)
 obj-y += argv_legacy.o
 endif
@@ -61,16 +61,14 @@ obj/elfstartup.o: lib/ldso/startup.c lib/ldso/startup.h $(AUTOCONF_H)
 obj-$(CONF_WITH_MMAP) += fileback.o
 
 # Native kernel tasks for external libaes, independent of kernel AES.
-obj-$(CONF_WITH_MULTITHREADING) += kowner.o process_exec.o native_sched.o sched_lifetime.o native_sched_entry.o kthread_context.o $(if $(ARCH_X86_64),thread_startup_x32.o interrupt_user.o,thread_startup32.o interrupt_user.o) thread_return.o
+obj-y += kowner.o process_exec.o native_sched.o sched_lifetime.o native_sched_entry.o kthread_context.o $(if $(ARCH_X86_64),thread_startup_x32.o interrupt_user.o,thread_startup32.o interrupt_user.o) thread_return.o
 obj-$(CONF_WITH_X86_64_MEMTEST) += process_exec_request.o
 obj-$(CONF_WITH_SHARED_VM_PEXEC) += shared_vm_exec.o
 obj-$(CONF_WITH_IRQ_RESTART) += interrupt_restart.o
 
 # Native ownership assertions, using only existing memory/rollback test gates.
-ifeq ($(CONF_WITH_MULTITHREADING),y)
 ifneq ($(filter y,$(CONF_WITH_EXIT_HANDOFF_TEST) $(CONF_WITH_X86_64_MEMTEST)),)
 obj-y += region_selftest.o
-endif
 endif
 
 ifeq ($(CONF_WITH_CUIS),y)

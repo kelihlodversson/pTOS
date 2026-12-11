@@ -1,11 +1,6 @@
-# Hosted fixtures compile selected kernel sources with modeled CPU services.
-# Tests that provide their own scheduler model can disable the production
-# scheduler. Kernel builds load the top-level Kconfig directly.
+# Hosted fixtures can omit the executable-replacement backend when they
+# compile only part of the production kernel to exercise another service.
 source "Kconfig"
-
-config CONF_WITH_MULTITHREADING
-    bool "Native scheduler in the hosted model"
 
 config CONF_WITH_EXEC_REPLACE
     bool "Executable replacement in the hosted model"
-    depends on CONF_WITH_MULTITHREADING && CONF_WITH_ELF_LOADER

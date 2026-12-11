@@ -191,10 +191,8 @@ long directory_call(WORD fn,const void *frame)
     DISK_ERROR disk={0};
     LONG rc=E_OK;
     PROCESS_FILE_OPERATION op=PROCESS_FILE_OPERATION_INIT;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE cleanup={0};
     ksched_cleanup_begin(&cleanup);
-#endif
     if (fn == GEMDOS_DCNTL && (UWORD)ARG_W(1,1) != GEMDOS_FS_INFO) rc = EINVFN;
     if (!rc && (fn==GEMDOS_DPATHCONF || fn==GEMDOS_DCNTL ||
                 fn==GEMDOS_DREADLABEL || fn==GEMDOS_DWRITELABEL)) {
@@ -208,9 +206,7 @@ long directory_call(WORD fn,const void *frame)
     process_files_operation_end(&op);
     rc = finish_disk_call(rc, &disk);
     if (path) dir_free(path);
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&cleanup);
-#endif
     return rc;
 }
 
@@ -221,18 +217,14 @@ LONG kdos_readlabel(const char *path, char *label, WORD size)
     DISK_ERROR disk = {0};
     LONG rc = E_OK;
     PROCESS_FILE_OPERATION op = PROCESS_FILE_OPERATION_INIT;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE cleanup = {0};
     ksched_cleanup_begin(&cleanup);
-#endif
     rc = process_files_search_begin(run, &op);
     if (!rc)
         rc = guarded_call(GEMDOS_DREADLABEL, 0, (char *)path, label, size, &disk);
     process_files_operation_end(&op);
     rc = finish_disk_call(rc, &disk);
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&cleanup);
-#endif
     return rc;
 }
 

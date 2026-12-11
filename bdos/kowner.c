@@ -3,7 +3,6 @@
  * bounded metadata only. Local IRQ exclusion is the single-CPU backend,
  * while explicit ownership/rank/LIFO checks enforce the owner contract. */
 #include "emutos.h"
-#if CONF_WITH_MULTITHREADING
 #include "kowner.h"
 #include "biosext.h"
 
@@ -48,4 +47,3 @@ BOOL kowner_holds(KOWNER_RANK rank)
 { DOMAIN_LOCK *lock=domain((UWORD)rank);return lock->depth && lock->cpu==kowner_cpu(); }
 void kowner_assert_unlocked(void)
 { if(kowner_locked())panic("owner: callback, destruction or handoff under owner lock"); }
-#endif

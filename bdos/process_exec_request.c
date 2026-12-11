@@ -8,7 +8,6 @@
 #include "launch_args.h"
 #include "process_exec_internal.h"
 extern PD *run;
-#if CONF_WITH_MULTITHREADING
 #define EXEC_PATH_MAX 1024UL
 #define EXEC_ENV_MAX 32766UL /* Existing loader envsize() counts in a WORD. */
 
@@ -149,4 +148,3 @@ LONG proc_exec_request(KPROC *owner, UQUAD address, UQUAD size)
     ksched_cleanup_end(&scope);
     return result;
 }
-#endif

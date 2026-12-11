@@ -18,7 +18,7 @@ VADDR kproc_private_environment(PD *pd)
     return (VADDR)(uintptr_t)USERPTR_TO_PTR(pd->p_env);
 }
 #endif
-#if CONF_WITH_MULTITHREADING && (CONF_WITH_PRIVATE_CLONE || CONF_WITH_SHARED_VM_PEXEC)
+#if CONF_WITH_PRIVATE_CLONE || CONF_WITH_SHARED_VM_PEXEC
 BOOL kproc_shared_exec_retire_source(void *base)
 {
     (void)base;

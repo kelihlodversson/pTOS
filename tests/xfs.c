@@ -15,12 +15,8 @@ static BOOL fail_alloc;
 static unsigned created_mode;
 static long large_file_size;
 void fpoll_notify(void) { abort(); } /* This fixture opens regular files only. */
-#if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE test_disk_error;
 FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
-#else
-FS_ERROR_STATE fs_legacy_error;
-#endif
 
 void *kalloc(ULONG size)
 {

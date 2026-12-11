@@ -115,7 +115,6 @@ C_SYM(arm_enter_user):
         mov     r7, #0                  // ordinary program has no return bridge
         mov     r9, #ARM_ENTRY_PROGRAM
         b       arm_user_entry_common
-#if CONF_WITH_MULTITHREADING
         .globl C_SYM(arm_enter_prepared_user)
 C_SYM(arm_enter_prepared_user):
         /* Immutable, kernel-owned THREAD_STARTUP32: entry, SP, argument, LR. */
@@ -126,7 +125,6 @@ C_SYM(arm_enter_prepared_user):
         ldr     r0, [r0]
         mov     r9, #ARM_ENTRY_PROGRAM
         b       arm_user_entry_common
-#endif
 #if CONF_WITH_USER_CALLBACKS
         .globl C_SYM(arm_callback_enter)
 C_SYM(arm_callback_enter):

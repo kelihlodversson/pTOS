@@ -79,11 +79,9 @@ typedef struct {
  * or user code. Teardown callbacks obey the existing no-unwind/bounded-close
  * contract. Commit revalidates live state. */
 LONG proc_clone(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **transaction);
-#if CONF_WITH_MULTITHREADING
 /* Authenticated loader target only: NEW_PROCESS+SHARE_VM without a duplicate
  * PID/basepage factory. Abort preserves caller's staged PROCESS; no user ABI. */
 LONG proc_clone_loaded_shared(struct kproc *,struct kproc *,PROC_CLONE_TRANSACTION **);
-#endif
 /* Existing loader initial THREAD, non-runnable. Uses the same transaction,
  * does not adopt/publish the PROCESS space or consume loader resources. */
 struct kthread *proc_clone_prepare_loaded_thread(struct _pd *pd, struct kaspace *space);
@@ -128,7 +126,6 @@ LONG proc_clone_tpa_startup_stack(PROC_CLONE_TRANSACTION *transaction);
  * this never adopts a live executable or conveys image ownership. */
 LONG proc_clone_prepare_image_policy(PROC_CLONE_TRANSACTION *,const struct kproc_image_policy *);
 #endif
-#if CONF_WITH_MULTITHREADING
 /* Kernel-only first execution: NEW_PROCESS/SHARE_VM, root group only. Failure
  * before publication preserves transaction and outputs; success consumes it
  * and waits using the existing cooperative scheduler, returning value ids. */
@@ -153,7 +150,6 @@ LONG proc_clone_start_scoped_test(const PROC_CLONE_ARGS *, const THREAD_STARTUP_
 LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_IDENTITIES *created);
 /* Private no-fail publication half, shared by root and active-group callers. */
 void proc_clone_commit_prepared(PROC_CLONE_TRANSACTION *, void *slot);
-#endif
 const THREAD_STARTUP_DRAFT *proc_clone_startup(const PROC_CLONE_TRANSACTION *transaction);
 /* Borrowed until transaction consumption. Observers must retain identity if
  * they need it across publication/completion; no public PD exposure. */

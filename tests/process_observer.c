@@ -78,7 +78,6 @@ BOOL aspace_release_lazy(ASPACE *as, VADDR address, VADDR bytes)
 BOOL aspace_move_private(ASPACE *from, ASPACE *to, VADDR address, VADDR bytes, UWORD prot)
 { (void)from; (void)to; (void)address; (void)bytes; (void)prot; abort(); }
 FTAB sft[OPNFILES];
-#if CONF_WITH_MULTITHREADING
 static unsigned child_finalizers;
 BOOL ksched_pid_reserved(WORD pid) { (void)pid; return FALSE; }
 void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
@@ -115,7 +114,6 @@ void proc_exec_owner_exit(KPROC *owner)
     child_finalizers++;
     post_unlink_checks++;
 }
-#endif
 static void check_standard_invalidation(void)
 {
     KPROC *parent=kproc_find(&caller),*process=kproc_find(&child);
@@ -174,10 +172,8 @@ int main(void)
     assert(kproc_begin_exit(&child)); kproc_destroy(&child); during_retirement=NULL;
     assert(!kproc_ref_has_basepage(p) && p->retired && p->references==3);
     assert(post_unlink_checks>=3 && !p->destroying_pd);
-#if CONF_WITH_MULTITHREADING
     assert(child_finalizers==1);
     puts("Post-unlink prepared-child finalizer rejects real ixforce into retiring parent: PASS (host CPU model)");
-#endif
     assert(kproc_ref_file_cleanup(p,&references)==EWRITF && references==1);
     assert(!process_observer_ready(a)); /* Scheduler has not published wait yet. */
     {

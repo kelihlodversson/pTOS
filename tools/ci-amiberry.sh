@@ -60,7 +60,7 @@ import kconfiglib, os
 k=kconfiglib.Kconfig()
 k.load_config()
 assert k.syms['TARGET_AMIGA_ROM'].str_value == 'y'
-for name in ('CONF_WITH_MULTITHREADING','CONF_WITH_EXIT_HANDOFF_TEST'):
+for name in ('CONF_WITH_EXIT_HANDOFF_TEST',):
     k.syms[name].set_value(2)
     assert k.syms[name].str_value == 'y', name
 if os.environ.get('IRQ_COPY_PROOF') == '1':
@@ -76,7 +76,7 @@ if os.environ.get('IRQ_COPY_PROOF') == '1':
         assert k.syms['CONF_WITH_FORK_RETURN_TEST'].str_value == 'y'
         assert k.syms['CONF_WITH_SAVED_RETURN'].str_value == 'y'
 if os.environ.get('NATIVE_PREEMPT') == '1':
-    for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_MMAP',
+    for name in ('CONF_WITH_MMAP',
                  'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_PROCESS_FILES_TEST'):
         k.syms[name].set_value(2)
         assert k.syms[name].str_value == 'y', name
@@ -91,7 +91,7 @@ if os.environ.get('IRQ_RESTART_TEST') == '1':
     fastcall = os.environ.get('IRQ_RESTART_FASTCALL') == '1'
     k.syms['CONF_WITH_MFASTCALL'].set_value(2 if fastcall else 0)
     assert k.syms['CONF_WITH_MFASTCALL'].str_value == ('y' if fastcall else 'n')
-    for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_MMAP', 'CONF_WITH_USER_CALLBACKS',
+    for name in ('CONF_WITH_MMAP', 'CONF_WITH_USER_CALLBACKS',
                  'CONF_WITH_CALLBACK_FPU_TEST', 'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_IRQ_RESTART_TEST'):
         k.syms[name].set_value(2)
         assert k.syms[name].str_value == 'y', name

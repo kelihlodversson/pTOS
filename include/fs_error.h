@@ -12,14 +12,7 @@ typedef struct {
     long code, rw;
     int drive;
 } FS_ERROR_STATE;
-#if CONF_WITH_MULTITHREADING
 FS_ERROR_STATE *fs_error_current(void);
-#else
-/* Classic kernels have no CPU selection. Keep every access a direct constant
- * address, rather than charging small ROMs for out-of-line accessors. */
-extern FS_ERROR_STATE fs_legacy_error;
-#define fs_error_current() (&fs_legacy_error)
-#endif
 /* Non-MMU classic kernels retain their historical jump-only nested scope;
  * MMU execution must preserve error metadata across retained continuations. */
 typedef FS_ERROR_STATE FS_ERROR_SCOPE;

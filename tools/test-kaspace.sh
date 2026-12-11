@@ -14,9 +14,9 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 cat configs/pc-x86_64_defconfig tools/hosted-legacy-profile.config > "$work/legacy.config"
 CONFIG_= python3 tools/genconfig.py --kconfig tools/hosted-Kconfig --config "$work/legacy.config" \
     --header "$work/autoconf.h" --makefile "$work/auto.conf"
-${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -iquote include -I"$work" \
+${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -iquote include -I"$work" \
     -Iinclude/arch/x86_64 -Iinclude/machine/pc-x86_64 -iquote bdos \
-    tests/kaspace_lifetime.c bdos/kaspace.c bdos/kowner.c tests/kowner_model.c -o "$work/test"
+    tests/kaspace_lifetime.c bdos/kaspace.c bdos/kowner.c tests/kowner_model.c -Wl,--gc-sections -o "$work/test"
 "$work/test"
 ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -iquote include -I"$work" \
     -Iinclude/arch/x86_64 -Iinclude/machine/pc-x86_64 -iquote bdos \
@@ -93,7 +93,7 @@ PYCONFIG
         --header "$work/autoconf.h" --makefile "$work/auto.conf"
     ${HOSTCC:-cc} -std=gnu90 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
         -iquote include -I"$work" -I"$arch_include" -idirafter include -iquote bdos \
-        -iquote fs tests/proc_clone.c bdos/proc_clone.c bdos/process_observer.c bdos/thread_startup.c bdos/kthread.c bdos/kaspace.c \
+        -iquote fs tests/proc_clone.c bdos/proc_clone.c bdos/process_observer.c bdos/kthread.c bdos/kaspace.c \
         -Wl,--gc-sections bdos/kowner.c tests/kowner_model.c -o "$work/proc-clone"
     "$work/proc-clone"
     echo "Trusted clone construction ($preset configuration, host execution): PASS"
@@ -120,10 +120,10 @@ k.load_config('tools/hosted-legacy-profile.config', replace=False)
 k.syms['CONF_WITH_ELF_SHARED'].set_value(2)
 k.syms['CONF_WITH_LIBAES'].set_value(2)
 k.syms['CONF_WITH_FORK'].set_value(0)
-for name in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_FORK_RETURN_TEST'):
+for name in ('CONF_WITH_FORK_RETURN_TEST',):
     k.syms[name].set_value(2)
 assert k.syms['CONF_WITH_FORK_RETURN_TEST'].str_value == 'y'
-assert k.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
+
 k.write_config(sys.argv[1])
 PY
 CONFIG_= python3 tools/genconfig.py --kconfig tools/hosted-Kconfig --config "$work/config" \

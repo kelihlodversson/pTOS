@@ -22,12 +22,10 @@
 #endif
 #define TRAP_CLASS_COUNT 48
 #endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "ksched_lifetime.h"
 #include "ksched_sequence.h"
 #include "process_exec_internal.h"
-#endif
 #if CONF_WITH_CUIS
 #include "../aes/cuis.h"
 #endif
@@ -60,10 +58,10 @@
 #include "process_files.h"
 #if CONF_WITH_LEGACY_ELF_ARGS
 #include "argv_legacy.h"
-#elif CONF_WITH_ELF_LOADER
+#else
 #include "../lib/ldso/startup.h"
 #endif
-#if CONF_WITH_ELF_LOADER && (CONF_WITH_BINFMT || CONF_WITH_LIBAES)
+#if CONF_WITH_BINFMT || CONF_WITH_LIBAES
 #include "exec_path.h"
 #include "pexecve.h"
 #endif
@@ -74,7 +72,6 @@ enum { PROCESS_LIVE, PROCESS_DISPOSAL_PENDING, PROCESS_EXIT_HANDOFF,
 
 #if CONF_WITH_KPROC
 
-#if CONF_WITH_MULTITHREADING
 /* Loader-owned shared-VM attachments. The existing allocator and KASPACE
  * ledgers own all ranges; this bounded PROCESS record owns their R1/R2 tokens.
  * All preparation is no-yield and covered by the caller's cleanup scope. */
@@ -93,7 +90,6 @@ struct shared_exec_regions {
     SBYTE inherited_priority;
 };
 static void shared_exec_commit(KPROC *target);
-#endif
 static BOOL owns_top_stack(const KPROC *kproc);
 
 /* PD is the public GEMDOS basepage and is writable by its process. Keep
@@ -167,7 +163,6 @@ struct kproc {
     KASPACE_SCOPE *scoped_mmap; /* separate lifetime for explicitly scoped Mmap calls */
     KTHREAD *threads;     /* non-owning execution membership */
     UBYTE disposal_state; /* identity survives the final live-resource cleanup */
-#if CONF_WITH_MULTITHREADING
     struct shared_exec_regions *shared_exec;
     /* Mutually exclusive with shared_exec: generic descendants retain the
      * same bounded special R1/R2 receipts without loaded-entry/stack policy. */
@@ -180,10 +175,8 @@ struct kproc {
     struct process_exec_handle *exec_handles; /* Owned launch/observation rights, no status copy. */
     KSCHED_WAIT_SEQUENCE exec_closes;
     BOOL clone_guarded;
-#if CONF_WITH_MULTITHREADING
     BOOL group_exiting;
     UWORD group_status;
-#endif
     BOOL threaded; /* trusted multi-THREAD publication, not a new PROCESS */
     BOOL child_usage_at_wait; /* accounting policy, independent of controller refs */
 #if CONF_WITH_X86_64_MEMTEST
@@ -198,15 +191,12 @@ struct kproc {
 #endif
     UQUAD clone_controller_gen;
     KPROC *clone_controller_identity; /* owning if the root is tracked */
-#endif
     BOOL clone_identity_only; /* no executable context/startup contract yet */
     BOOL clone_top_stack; /* private fork snapshot owns its inherited top stack */
     BOOL completion_pending;
     UWORD pending_status;
     PD *creator;                /* who made the basepage (Pexec() modes 3, 5, 7) */
-#if CONF_WITH_MULTITHREADING
     PD *async_parent;           /* stable controller for exit, not logical PPID */
-#endif
     PROG_LAYOUT layout;          /* the program to map private (built in, or loaded) */
     BOOL has_image;             /* ... if there is one */
 #if CONF_WITH_ELF_SHARED
@@ -228,10 +218,8 @@ struct kproc {
     PROG_LAYOUT interpreter_layout;
     UQUAD interp_entry, interp_bytes;
 #endif
-#if CONF_WITH_ELF_LOADER
     BOOL standard_entry;
     VADDR initial_rsp;
-#endif
     ASPACE *pending_as;  /* borrowed from pending_space */
     KASPACE *pending_space; /* owning reference while the image is loaded */
                                 /* at load time, with its image in it; the launch adopts it */
@@ -275,10 +263,8 @@ struct private_image_snapshot {
     UQUAD interp_entry,interp_bytes;
     BOOL image_backed;
 #endif
-#if CONF_WITH_ELF_LOADER
     BOOL standard_entry;
     VADDR initial_rsp;
-#endif
 };
 static void private_image_commit(KPROC *target);
 static LONG back_user_range(KPROC *,VADDR,ULONG,BOOL,BOOL *);
@@ -300,9 +286,7 @@ VADDR kproc_test_contended_allocation(void)
     return result;
 }
 #endif
-#if CONF_WITH_MULTITHREADING
 static BOOL mapping_idle(void *space) { return !kaspace_mutation_busy(space); }
-#endif
 static BOOL mapping_wait_idle(KASPACE *space)
 {
     KASPACE *retained;
@@ -312,15 +296,11 @@ static BOOL mapping_wait_idle(KASPACE *space)
     if (!retained) return FALSE;
     while (kaspace_mutation_busy(space)) {
         if (kaspace_mutation_reentrant(space)) { ready=FALSE;break; }
-#if CONF_WITH_MULTITHREADING
 #if CONF_WITH_PRIVATE_CLONE_TEST
         if (mapping_wait_count==0xffffffffUL) panic("mapping wait counter exhausted");
         mapping_wait_count++;
 #endif
         if (!ksched_wait_ready(mapping_idle,space)) { ready=FALSE;break; }
-#else
-        ready=FALSE;break;
-#endif
     }
     kaspace_put(retained);
     return ready;
@@ -480,9 +460,7 @@ static WORD new_pid(void)
                 if (k->pid == pid)
                     break;
         if (!k
-#if CONF_WITH_MULTITHREADING
             && !ksched_pid_reserved(pid)
-#endif
         ) return pid;
     }
     return 0;                    /* all candidates are reserved */
@@ -714,7 +692,6 @@ KPROC *kproc_retain_identity(KPROC *process)
     kowner_leave(&owner_guard);
     return result;
 }
-#if CONF_WITH_MULTITHREADING
 struct process_exec_handle **kproc_exec_handles(KPROC *owner)
 {
     return owner && !owner->retired ? &owner->exec_handles : NULL;
@@ -761,7 +738,6 @@ void kproc_exec_commit_end(KPROC *owner)
     kowner_leave(&owner_guard);
 }
 
-#endif
 
 static KPROC *kproc_retain_owned(PD *pd)
 {
@@ -1030,11 +1006,7 @@ LONG kproc_pinfo(long op, VADDR address, unsigned long size)
 
     if (op == PINFO_CURRENT_TID) {
         if (address || size) return EINVAL;
-#if CONF_WITH_MULTITHREADING
         return kthread_tid(ksched_exit_thread(run));
-#else
-        return 0;
-#endif
     }
     if (op != PINFO_RUNTIME_GET && op != PINFO_RUNTIME_REGISTER && op != PINFO_RUNTIME_BIND)
         return EINVFN;
@@ -1268,9 +1240,7 @@ LONG kproc_clone_prepare_private_image(KPROC *target, KPROC *source, const KTHRE
     snapshot->interp_entry=source->interp_entry;snapshot->interp_bytes=source->interp_bytes;
     snapshot->image_backed=source->image_backed;
 #endif
-#if CONF_WITH_ELF_LOADER
     snapshot->standard_entry=source->standard_entry;snapshot->initial_rsp=source->initial_rsp;
-#endif
     target->private_image=snapshot;
     return E_OK;
 }
@@ -1297,9 +1267,7 @@ static void private_image_commit(KPROC *target)
     target->interp_entry=snapshot->interp_entry;target->interp_bytes=snapshot->interp_bytes;
     target->image_backed=snapshot->image_backed;
 #endif
-#if CONF_WITH_ELF_LOADER
     target->standard_entry=snapshot->standard_entry;target->initial_rsp=snapshot->initial_rsp;
-#endif
     target->logical_context=TRUE;
     target->logical_basepage=snapshot->basepage;target->logical_environment=snapshot->environment;
     target->logical_bp_bytes=snapshot->basepage_bytes;target->logical_env_bytes=snapshot->environment_bytes;
@@ -1350,7 +1318,6 @@ BOOL kproc_file_buffer_overlaps(const void *identity, ULONG from, ULONG to,
 }
 #endif
 
-#if CONF_WITH_MULTITHREADING
 static BOOL kproc_group_status_owned(const KPROC *process, UWORD *status)
 {
     if (!process || !process->group_exiting) return FALSE;
@@ -1408,7 +1375,6 @@ BOOL kproc_request_group_exit(KPROC *process, UWORD status)
     kowner_leave(&owner_guard);
     return result;
 }
-#endif
 
 BOOL kproc_thread_start_allowed(const KPROC *process)
 {
@@ -1438,18 +1404,11 @@ static BOOL kproc_thread_attach_space_owned(KPROC *p, KASPACE *construction_spac
     KTHREAD *thread, KPROC **process, KASPACE **space, KTHREAD **next, BOOL identity_only)
 {
     KASPACE *as;
-#if !CONF_WITH_MULTITHREADING
-    UNUSED(identity_only);
-#endif
     if (!thread || !construction_space || !p ||
-#if CONF_WITH_MULTITHREADING
         p->group_exiting ||
-#endif
-#if CONF_WITH_MULTITHREADING
         (p->clone_guarded && !identity_only) ||
 #if CONF_WITH_EXEC_REPLACE
         p->exec_replacement_ticket ||
-#endif
 #endif
         (p->active_space && p->active_space != construction_space) ||
         !kproc_retain_live(p))
@@ -1490,9 +1449,7 @@ BOOL kproc_thread_attach(PD *pd, KTHREAD *thread, KPROC **process,
 BOOL kproc_clone_target_ready(const KPROC *p, KTHREAD *thread)
 {
     ULONG i;
-#if CONF_WITH_MULTITHREADING
     if (p && p->shared_exec) return kproc_shared_exec_ready(p,thread);
-#endif
     if (!p || !p->pd || p->started || p->completed ||
         p->disposal_state != PROCESS_LIVE || p->clone_identity_only ||
         p->active_space || p->pending_space || p->has_image || p->lost || p->kstack_phys ||
@@ -1514,18 +1471,14 @@ BOOL kproc_clone_adopt_space(KPROC *p, KTHREAD *thread, KASPACE *space)
     p->active_space = space; /* transfer the transaction's owning reference */
     p->aspace = kaspace_backend(space);
     p->clone_identity_only = TRUE; /* existing loaders/scheduler cannot start it */
-#if CONF_WITH_MULTITHREADING
     if(p->shared_inherited) p->shared_inherited->committed=TRUE;
-#endif
     return TRUE;
 }
 
 static BOOL mapping_owner_live(const KPROC *p)
 {
     return kproc_thread_start_allowed(p)
-#if CONF_WITH_MULTITHREADING
         && !kproc_group_status(p,NULL)
-#endif
         ;
 }
 
@@ -1576,17 +1529,13 @@ failed:
 LONG kproc_clone_prepare_mapping_owners(KPROC *p,KPROC *source,KASPACE *space,
                                       BOOL private_vm,KASPACE_MEMBER **result)
 { return prepare_mapping_owners(p,source,space,private_vm,result); }
-#if CONF_WITH_MULTITHREADING
 LONG kproc_prepare_loaded_mapping_owners(KPROC *p,KPROC *source,KASPACE *space,KASPACE_MEMBER **result)
 { return prepare_mapping_owners(p,source,space,FALSE,result); }
-#endif
 
 void kproc_abort_mapping_owners(KPROC *p,KASPACE *space,KASPACE_MEMBER **members)
 {
     KASPACE_MEMBER *owned,*token;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
-#endif
     if (!p || !members || !*members) return;
     token=*members;
     if (p->disposal_state<PROCESS_DISPOSING &&
@@ -1595,18 +1544,14 @@ void kproc_abort_mapping_owners(KPROC *p,KASPACE *space,KASPACE_MEMBER **members
         panic("mapping preparation abort owner changed");
     p->mapping_preparation=MAPPING_ABORTING;
     owned=*members;*members=NULL;
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_begin(&scope);
-#endif
     kaspace_attachment_release_owner(space,p->number,p);
     kaspace_member_release(&owned);
     if (p->mapping_preparation==MAPPING_ABORTING) {
         p->prepared_mapping_members=NULL;p->mapping_preparation=0;
         p->prepared_allocation_scope=NULL;
     }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
 }
 
 LONG kproc_prepare_scoped_mapping_owners(KPROC *p,KPROC *source,KASPACE *space,KASPACE_MEMBER **result)
@@ -1652,15 +1597,11 @@ LONG kproc_mapping_attach(KPROC *source,KPROC *target,UQUAD birth,VADDR address,
 {
     LONG error;
     KASPACE *space;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
-#endif
     if (!mapping_owner_live(source) || !mapping_owner_live(target) ||
         !source->active_space || source->active_space!=target->active_space ||
         !kaspace_member_matches(target->mapping_members,target->active_space,target->number,target)) return EACCDN;
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_begin(&scope);
-#endif
     space=kaspace_share(source->active_space);
     if (!space) error=ENSMEM;
     else if (!mapping_wait_idle(space) || !mapping_owner_live(source) || !mapping_owner_live(target) ||
@@ -1669,26 +1610,18 @@ LONG kproc_mapping_attach(KPROC *source,KPROC *target,UQUAD birth,VADDR address,
     else error=kaspace_attachment_acquire(space,birth,address,bytes,
                                          source->number,source,target->number,target,result);
     kaspace_put(space);
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return error;
 }
 
 BOOL kproc_mapping_detach(KPROC *owner,KASPACE_ATTACHMENT *claim)
 {
     BOOL released;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
-#endif
     if (!mapping_owner_live(owner)) return FALSE;
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_begin(&scope);
-#endif
     released=kaspace_attachment_release(claim,owner->number,owner);
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return released;
 }
 
@@ -1800,7 +1733,7 @@ static BOOL image_policy_valid(const KPROC_IMAGE_POLICY *policy)
     } else if (policy->program.nseg || policy->program.entry || policy->program.end) return FALSE;
     if (!policy->entry || policy->entry>=USER_VA_LIMIT) return FALSE;
     if (policy->standard_entry &&
-        (!CONF_WITH_ELF_LOADER || !policy->has_image || policy->legacy)) return FALSE;
+        (!policy->has_image || policy->legacy)) return FALSE;
     if (policy->interpreter.nseg) {
 #if CONF_WITH_ELF_SHARED
         if (!policy->standard_entry ||
@@ -1865,9 +1798,7 @@ LONG kproc_image_policy_capture(const KPROC *source,KPROC_IMAGE_POLICY *output)
 #if KPROC_LEGACY_PRG
     if (policy.legacy_text_recorded && !policy.has_image) policy.entry=source->legacy_text_entry;
 #endif
-#if CONF_WITH_ELF_LOADER
     policy.standard_entry=source->standard_entry;
-#endif
 #if CONF_WITH_ELF_SHARED
     if (source->interpreter_layout.nseg || source->interp_entry || source->interp_bytes) {
         ULONG i;
@@ -1908,9 +1839,7 @@ static BOOL image_preparation_ready(const KPROC_IMAGE_PREPARATION *prepared,BOOL
 #if CONF_WITH_ELF_SHARED
         target->interpreter_layout.nseg || target->interp_entry || target->interp_bytes ||
 #endif
-#if CONF_WITH_ELF_LOADER
         target->standard_entry || target->initial_rsp ||
-#endif
         !kthread_clone_run_ready(prepared->thread) ||
         kthread_tid(prepared->thread)!=prepared->tid ||
         kthread_process(prepared->thread)!=target || kthread_aspace(prepared->thread)!=prepared->space)
@@ -2004,9 +1933,7 @@ static void image_policy_commit(KPROC *target)
     image_layout_install(&target->interpreter_layout,&policy->interpreter);
     target->interp_entry=policy->interpreter.entry;target->interp_bytes=policy->interpreter_bytes;
 #endif
-#if CONF_WITH_ELF_LOADER
     target->standard_entry=policy->standard_entry;
-#endif
     target->image_policy_only=TRUE;
     target->image_preparation=NULL;prepared->state=IMAGE_COMMITTED;
 }
@@ -2037,7 +1964,6 @@ LONG kproc_image_policy_test_query(const KPROC *source,UWORD selector)
 #endif
 #endif
 
-#if CONF_WITH_MULTITHREADING
 #if CONF_WITH_X86_64_MEMTEST
 static UWORD fail_clone_compat;
 static BOOL fail_clone_controller;
@@ -2121,9 +2047,7 @@ BOOL kproc_clone_parent_ready(const KPROC *p)
     /* The caller's execution owner, rather than an identity-only observer,
      * must retain parent resources throughout this synchronous root call. */
     return kproc_active_space(p) && p->threads != NULL
-#if CONF_WITH_MULTITHREADING
         && !p->group_exiting
-#endif
         ;
 }
 BOOL kproc_clone_prepare_parent(KPROC *p, KPROC *parent)
@@ -2254,7 +2178,6 @@ void *kproc_clone_startup(PD *pd)
     KPROC *p = kproc_find(pd);
     return p ? p->clone_startup : NULL;
 }
-#endif
 
 static BOOL kproc_begin_disposal_owned(KPROC *process, PD **pd)
 {
@@ -2284,7 +2207,6 @@ BOOL kproc_thread_is_sole(KPROC *process, KTHREAD *thread)
         !*kthread_next_link(thread) && kthread_process(thread) == process;
 }
 
-#if CONF_WITH_ELF_LOADER
 static VADDR elf_user_entry(const KPROC *process)
 {
 #if CONF_WITH_ELF_SHARED
@@ -2312,7 +2234,6 @@ static BOOL elf_stack_limit(ASPACE *as, VADDR *low, VADDR size)
 #endif
     return TRUE;
 }
-#endif
 
 #if CONF_WITH_EXEC_REPLACE
 static UQUAD last_exec_replacement_ticket;
@@ -2329,9 +2250,7 @@ static BOOL exec_replacement_source(KPROC *process,KTHREAD *thread,KASPACE *sele
         kaspace_mutation_busy(original) || kaspace_mutation_busy(selected) ||
         !aspace_root(kaspace_backend(selected)) ||
         aspace_root(kaspace_backend(selected))==aspace_root(kaspace_backend(original))) return FALSE;
-#if CONF_WITH_MULTITHREADING
     if (process->group_exiting) return FALSE;
-#endif
     for (peer=kproc_list;peer;peer=peer->next) {
         /* Initial replacement policy excludes all source peers. A selected
          * image root is private staging, not another PROCESS's execution or
@@ -2505,12 +2424,10 @@ static BOOL exec_image_source_ok(const KPROC *source, const KPROC *image)
     if (!source || !source->pd || !source->started || !source->active_space || !source->aspace ||
         source->kstack_phys)
         return FALSE;
-#if CONF_WITH_MULTITHREADING
     if (source->shared_exec || source->shared_inherited ||
         (source->clone_guarded && !exec_private_clone(source)) ||
         (source->clone_compat && !exec_private_clone(source)) || source->clone_startup)
         return FALSE;
-#endif
 #if CONF_WITH_USER_CALLBACKS
     if (user_callback_owner_active(source->pd) || user_callback_owner_failed(source->pd))
         return FALSE;
@@ -2602,19 +2519,13 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
     if (exec_image_injected(4)) goto failed;
     /* 5: the PD exit status is written through, as for the original launch. */
     parent = source->parent;
-#if CONF_WITH_MULTITHREADING
     exit_parent = source->async_parent ? source->async_parent : parent;
-#else
-    exit_parent = parent;
-#endif
     if (!exit_parent ||
         !aspace_map_procmem(as, (VADDR)(uintptr_t)exit_parent, sizeof(PD), ASPACE_PROT_WRITE))
         goto failed;
-#if CONF_WITH_MULTITHREADING
     if (!source->async_parent && parent != ksched_controller_pd() &&
         !aspace_map_procmem(as, (VADDR)(uintptr_t)ksched_controller_pd(), sizeof(PD), ASPACE_PROT_WRITE))
         goto failed;
-#endif
     if (exec_image_injected(5)) goto failed;
     /* 6: ancestors and the per-root runtime pages. */
     {
@@ -2647,7 +2558,6 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
     if (source->stack_size && USER_STACK_TOP - source->stack_size - USER_PAGE_SIZE <
         ((image->layout.end + USER_PAGE_SIZE - 1) & ~(USER_PAGE_SIZE - 1)) + USER_IMAGE_SLACK)
         goto failed;
-#if CONF_WITH_ELF_LOADER
     if (image->standard_entry) {
         b->stack_low = image->stack_low;
         if (!elf_stack_limit(as, &b->stack_low, b->stack_size ? b->stack_size : USER_STACK_SIZE))
@@ -2655,7 +2565,6 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
         b->entry = elf_user_entry(image);
         b->stack_top = image->initial_rsp;
     } else
-#endif
     {
         VADDR bytes = b->stack_size ? b->stack_size : USER_STACK_SIZE;
 #if CONF_WITH_DEMAND_PAGING
@@ -2723,9 +2632,7 @@ static void exec_image_rekey(PD *old, PD *new)
     for (k = kproc_list; k; k = k->next) {
         if (k->parent == old) k->parent = new;
         if (k->creator == old) k->creator = new;
-#if CONF_WITH_MULTITHREADING
         if (k->async_parent == old) k->async_parent = new;
-#endif
     }
 }
 
@@ -2798,10 +2705,8 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
     i->interp_entry = i->interp_bytes = 0;
     memset(&i->interpreter_layout, 0, sizeof(i->interpreter_layout));
 #endif
-#if CONF_WITH_ELF_LOADER
     s->standard_entry = i->standard_entry; s->initial_rsp = i->initial_rsp;
     i->standard_entry = FALSE; i->initial_rsp = 0;
-#endif
     s->legacy = i->legacy; i->legacy = FALSE;
 #if KPROC_LEGACY_PRG
     s->legacy_text_bytes = i->legacy_text_bytes; s->legacy_text_recorded = i->legacy_text_recorded;
@@ -2921,9 +2826,7 @@ BOOL kproc_exec_handoff_allowed(KPROC *process, KTHREAD *thread, BOOL replacing)
 #if CONF_WITH_IMAGE_POLICY_TEST
     if (process->image_preparation) return FALSE;
 #endif
-#if CONF_WITH_MULTITHREADING
     if (process->group_exiting) return FALSE;
-#endif
     for (peer = kproc_list; peer; peer = peer->next)
         if (peer != process && exec_space_associated(peer, process->active_space)) return FALSE;
     return TRUE;
@@ -2943,11 +2846,9 @@ static BOOL kproc_prepare_thread_exit_handoff_owned(KPROC *process, KTHREAD *thr
         process->completed || !process->pd)
         return FALSE;
     if (thread && !sole_execution_thread(process, thread)) {
-#if CONF_WITH_MULTITHREADING
         if (process->threaded && kthread_is_executing(thread) &&
             kproc_clone_sibling_ready(process, thread, kthread_aspace(thread)))
             return TRUE; /* only this execution stops; PROCESS remains live */
-#endif
         return FALSE;
     }
     /* A copy owned by another execution retains PROCESS resources, not this
@@ -2978,13 +2879,11 @@ static BOOL kproc_finish_thread_handoff_owned(KPROC *process, KTHREAD *thread)
         process->threads = NULL;
         return TRUE;
     }
-#if CONF_WITH_MULTITHREADING
     if (process->threaded && process->disposal_state == PROCESS_LIVE &&
         kproc_clone_sibling_ready(process, thread, kthread_aspace(thread))) {
         kproc_thread_detach(process, thread, *kthread_next_link(thread));
         return TRUE;
     }
-#endif
     return FALSE;
 }
 BOOL kproc_finish_thread_handoff(KPROC *process, KTHREAD *thread)
@@ -3069,10 +2968,8 @@ void kproc_require_exit_thread(PD *pd, KTHREAD *thread)
 {
     KPROC *process = kproc_find(pd);
     if (process && process->threads && !sole_execution_thread(process, thread)) {
-#if CONF_WITH_MULTITHREADING
         if (process->threaded && kthread_is_executing(thread) &&
             kproc_clone_sibling_ready(process, thread, kthread_aspace(thread))) return;
-#endif
         panic("xterm: unsupported attached threads");
     }
 }
@@ -3157,9 +3054,7 @@ void kproc_destroy(PD *pd)
 #if CONF_WITH_USER_CALLBACKS
             user_callback_process_exit(pd);
 #endif
-#if CONF_WITH_MULTITHREADING
             kthread_forget_completions(kproc);
-#endif
             /* The live-registry cursor must be detached before child cleanup
              * can reenter. Preserve closed admission through that cleanup and
              * the later payload wipe; this address owns no PD resource. */
@@ -3181,31 +3076,25 @@ void kproc_destroy(PD *pd)
             /* A shared root may outlive this record. Root destruction cannot
              * stand in for disposing this PROCESS's construction pin rights. */
             retire_process_borrows(kproc);
-#if CONF_WITH_MULTITHREADING
             /* Registry cursor is detached; the lookup reference still owns
              * this identity. Child teardown cannot invalidate an outer link. */
             proc_exec_owner_exit(kproc);
-#endif
-#if CONF_WITH_MULTITHREADING && CONF_WITH_X86_64_MEMTEST
+#if CONF_WITH_X86_64_MEMTEST
             if (kproc->test_controller_first) clone_drop_controller(kproc);
 #endif
             /* Identity-only construction/cancellation consumed no child CPU
              * lifetime. Preserve classic accounting outside user-ASPACE. */
             if (launcher
                 && kproc->started
-#if CONF_WITH_MULTITHREADING
                 /* Active clones keep logical parent identity: their usage
                  * is credited by existing Pwait, never also at retirement. */
                 && !kproc->child_usage_at_wait
-#endif
             )
                 launcher->child_ticks += (ULONG)hz_200 - kproc->start_tick;
             kproc_load_leave();             /* (a disk error jumped out of a load) */
-#if CONF_WITH_MULTITHREADING
             kproc_clone_drop_compat(kproc);
 #if CONF_WITH_SHARED_VM_PEXEC || CONF_WITH_PRIVATE_CLONE
             kproc_shared_exec_abort(kproc);
-#endif
 #endif
             kaspace_member_release(&kproc->mapping_members);
             kproc->allocation_scope=NULL;
@@ -3693,7 +3582,6 @@ static BOOL prepare_failed(KPROC *kproc, KASPACE *owner)
     return FALSE;
 }
 
-#if CONF_WITH_MULTITHREADING
 void kproc_add_child_usage(PD *pd, ULONG milliseconds)
 {
     KPROC *kproc = kproc_find(pd);
@@ -3744,7 +3632,6 @@ BOOL kproc_prepare_async(PD *pd, PD *parent, PD *controller)
 {
     return kproc_prepare_async_thread(pd, parent, controller, NULL);
 }
-#endif
 
 #if CONF_WITH_SIGNALS
 static void inherit_launch_signals(KPROC *child, PD *parent, KTHREAD *thread)
@@ -3862,11 +3749,7 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
         !aspace_map_procmem(as, tpa, hitpa - tpa,
                                    tpa_prot) ||
         !aspace_map_procmem(as, (VADDR)(uintptr_t)
-#if CONF_WITH_MULTITHREADING
                                    (kproc->async_parent ? kproc->async_parent : parent),
-#else
-                                   parent,
-#endif
                                    sizeof(PD),
                                    ASPACE_PROT_WRITE)) {
         return prepare_failed(kproc, owner);
@@ -3879,13 +3762,11 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
         !aspace_mark_procmem_text(as, tpa + sizeof(PD), kproc->legacy_text_bytes))
         return prepare_failed(kproc, owner);
 #endif
-#if CONF_WITH_MULTITHREADING
     /* The kernel controller mapping belongs to the ASPACE, not whichever
      * PROCESS first launches through it. It survives all shared-VM peers. */
     if (!kproc->async_parent && parent!=ksched_controller_pd() &&
         !aspace_map_procmem(as,(VADDR)(uintptr_t)ksched_controller_pd(),sizeof(PD),ASPACE_PROT_WRITE))
         return prepare_failed(kproc,owner);
-#endif
     if (!build_ancestors(kproc, as, parent)) {
         return prepare_failed(kproc, owner);
     }
@@ -3919,12 +3800,10 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
             }
         }
     }
-#if CONF_WITH_ELF_LOADER
     if (kproc->standard_entry) {
         if (!elf_stack_limit(as, &kproc->stack_low, stack_bytes(kproc)))
             return prepare_failed(kproc, owner);
     } else
-#endif
     {
 #if !CONF_WITH_DEMAND_PAGING
     /* Without demand paging the stack is mapped now, all of it, and before the
@@ -3966,12 +3845,10 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
         kproc->stack_top = USER_STACK_TOP - 8;   /* RSP + 8 divisible by 16 */
     if (kproc->has_image)
         kproc->entry = kproc->layout.entry;
-#if CONF_WITH_ELF_LOADER
     if (kproc->standard_entry) {
         kproc->entry = elf_user_entry(kproc);
         kproc->stack_top = kproc->initial_rsp;
     }
-#endif
     kproc->active_space = owner;
     kproc->aspace = as;
     kproc->pending_as = NULL;               /* (the address space is the process's now) */
@@ -4141,16 +4018,10 @@ BOOL kproc_set_loaded_image(PD *pd, const PROG_LAYOUT *layout)
 
 BOOL kproc_standard_entry(PD *pd)
 {
-#if CONF_WITH_ELF_LOADER
     KPROC *kproc = kproc_find(pd);
     return kproc && kproc->standard_entry;
-#else
-    (void)pd;
-    return FALSE;
-#endif
 }
 
-#if CONF_WITH_ELF_LOADER
 #if CONF_WITH_LIBAES
 /* Provide a classic shell view when the vector arguments fit exactly. */
 static void shell_tail(UBYTE tail[128], const DL_START_VECTORS *vectors)
@@ -4310,7 +4181,6 @@ LONG kproc_set_static_elf_entry(PD *pd, const char *filename,
         return EPLFMT;
     return set_elf_stack(process, filename, vectors, *info);
 }
-#endif
 
 #if CONF_WITH_ELF_SHARED
 #define INTERPRETER_BASE  0x0f000000UL
@@ -4809,9 +4679,7 @@ PADDR kproc_take_kernel_stack(PD *pd, uintptr_t *top)
     phys = kproc->kstack_phys;
     *top = kproc->kstack_top;
     kproc->kstack_phys = 0;         /* the launcher frees it, after the exit */
-#if CONF_WITH_MULTITHREADING
     kproc->clone_startup = NULL; /* borrowed first-thread draft ends at launch */
-#endif
     return phys;
 }
 
@@ -4839,12 +4707,7 @@ static VADDR stack_bytes(const KPROC *kproc)
  * inherited limit is policy, never authority to invent a top-of-VA stack. */
 static BOOL owns_top_stack(const KPROC *kproc)
 {
-#if CONF_WITH_MULTITHREADING
     return !kproc->shared_exec && (!kproc->clone_guarded || kproc->clone_top_stack);
-#else
-    UNUSED(kproc);
-    return TRUE;
-#endif
 }
 
 #if CONF_WITH_USER_CALLBACKS
@@ -5315,16 +5178,12 @@ LONG kproc_mmap(PD *pd,UQUAD address,UQUAD length,UQUAD protection,UQUAD flags,U
 {
     MAPPING_MUTATION mutation;
     LONG result=EACCDN;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     if (mapping_open(pd,&mutation)) {
         result=do_mmap(pd,address,length,protection,flags,fd,offset);mapping_close(&mutation);
     }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return result;
 }
 
@@ -5452,14 +5311,10 @@ LONG kproc_munmap(PD *pd,UQUAD address,UQUAD length)
 {
     MAPPING_MUTATION mutation;
     LONG result=EACCDN;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     if (mapping_open(pd,&mutation)) { result=do_munmap(pd,address,length,0,0,FALSE);mapping_close(&mutation); }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return result;
 }
 
@@ -5541,11 +5396,7 @@ static LONG mapped_block(PD *pd, ULONG base, LONG size, ULONG related, BOOL resi
          * All other live leases protect the entire bound allocation. The
          * ordinary unmap below still checks every page actually released. */
         if (!kaspace_mapping_can_resize(mutation.process->aspace, start, end - start,
-#if CONF_WITH_MULTITHREADING
                 kthread_stack_hold(ksched_exit_thread(pd))
-#else
-                NULL
-#endif
                 )) goto out;
         cursor = size ? (base + size + USER_PAGE_SIZE - 1) & ~(ULONG)(USER_PAGE_SIZE - 1) : start;
         rc = cursor < end ? do_munmap(pd, cursor, end - cursor, base, 0, FALSE) : E_OK;
@@ -5580,14 +5431,10 @@ out:
 static LONG mapped_operation(PD *pd, ULONG base, LONG size, ULONG related, BOOL resize)
 {
     LONG rc;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope = {0};
     ksched_cleanup_begin(&scope);
-#endif
     rc = mapped_block(pd, base, size, related, resize);
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return rc;
 }
 LONG kproc_bind_alloc(PD *pd, ULONG base, LONG bytes, ULONG related)
@@ -5765,14 +5612,10 @@ LONG kproc_mprot(PD *pd,UQUAD address,UQUAD length,UQUAD protection)
 {
     MAPPING_MUTATION mutation;
     LONG result=EACCDN;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     if (mapping_open(pd,&mutation)) { result=do_mprot(pd,address,length,protection);mapping_close(&mutation); }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return result;
 }
 #endif
@@ -6007,9 +5850,7 @@ static void lazy_oom(void)
 #if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_CALLBACKS
     x86_64_memtest_callback_lazy_oom();
 #endif
-#if CONF_WITH_MULTITHREADING
     ksched_fault(run, 9); /* SIGKILL, as for a user-mode paging failure */
-#endif
 #if CONF_WITH_USER_CALLBACKS
     user_callback_fault();
 #endif
@@ -6087,9 +5928,7 @@ void kproc_user_backing_fault(LONG error)
 #if CONF_WITH_USER_PAGE_FAULTS
     if (error==EREADF) {
         kcprintf("process: file mapping I/O error\n");
-#if CONF_WITH_MULTITHREADING
         ksched_fault(run,10);
-#endif
         xterm((UWORD)-1);
     }
     lazy_oom();
@@ -6152,12 +5991,10 @@ LONG kproc_psetlimit(PD *pd, WORD mode, LONG value)
                 return ERANGE;
             size = ((VADDR)value + USER_PAGE_SIZE - 1) & ~(USER_PAGE_SIZE - 1);
         }
-#if CONF_WITH_MULTITHREADING
         /* This stack is resident and sealed in a shared root. A scalar limit
          * update cannot relocate it or manufacture an unrelated lazy stack. */
         if (kproc->shared_exec)
             return size == old ? (LONG)old : EACCDN;
-#endif
         if (size + USER_PAGE_SIZE > USER_STACK_TOP - USER_HEAP_BASE)
             return ENSMEM;
         highest = USER_HEAP_BASE;
@@ -6265,16 +6102,12 @@ VADDR kproc_uheap_alloc(PD *pd, ULONG bytes)
 {
     MAPPING_MUTATION mutation;
     VADDR result=0;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     if (mapping_open(pd,&mutation)) {
         result=heap_alloc(mutation.process,bytes);mapping_close(&mutation);
     }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return result;
 }
 
@@ -6307,14 +6140,10 @@ ULONG kproc_uheap_largest(PD *pd)
 {
     MAPPING_MUTATION mutation;
     ULONG result=0;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     if (mapping_open(pd,&mutation)) { result=do_heap_largest(pd);mapping_close(&mutation); }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return result;
 }
 
@@ -6395,14 +6224,10 @@ LONG kproc_uheap_free(PD *pd,VADDR va)
 {
     MAPPING_MUTATION mutation;
     LONG result=EIMBA;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     if (mapping_open(pd,&mutation)) { result=do_heap_free(pd,va);mapping_close(&mutation); }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return result;
 }
 
@@ -6446,14 +6271,10 @@ LONG kproc_uheap_shrink(PD *pd,VADDR va,long len)
 {
     MAPPING_MUTATION mutation;
     LONG result=EIMBA;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     if (mapping_open(pd,&mutation)) { result=do_heap_shrink(pd,va,len);mapping_close(&mutation); }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return result;
 }
 
@@ -6551,9 +6372,7 @@ LONG kproc_allocation_hold(PD *pd, const void *base, UQUAD generation,
     if (!owner || kproc_live_pd(owner) != pd || procmem_owner(base) != pd) {
         kproc_release(owner); return EACCDN;
     }
-#if CONF_WITH_MULTITHREADING
     if (kproc_group_status(owner,NULL)) { kproc_release(owner); return EACCDN; }
-#endif
     address += offset;
     if (!kproc_user_access(pd,address,(ULONG)bytes,(rights & ASPACE_PROT_WRITE) != 0)) {
         kproc_release(owner); return EACCDN;
@@ -6727,9 +6546,7 @@ LONG kproc_reservation_hold(PD *pd, VADDR address, VADDR bytes,
     if (!owner || kproc_live_pd(owner) != pd || !(space=kproc_active_space(owner))) {
         kproc_release(owner); return EACCDN;
     }
-#if CONF_WITH_MULTITHREADING
     if (kproc_group_status(owner,NULL)) { kproc_release(owner); return EACCDN; }
-#endif
     {
         KASPACE_RESERVATION_INFO info;
         error=kproc_reservation_info(pd,address,bytes,&info);
@@ -6765,15 +6582,11 @@ BOOL kproc_reservation_release(KASPACE_RESERVATION_HOLD *hold)
 {
     void *identity = NULL;
     BOOL released;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     released=kaspace_reservation_release(hold,&identity);
     if (released) kproc_release(identity);
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope); /* no checkpoint with a caller's batch still owned */
-#endif
     return released;
 }
 
@@ -6797,15 +6610,11 @@ BOOL kproc_allocation_release(KPROC_ALLOCATION_HOLD *hold)
 {
     void *identity = NULL;
     BOOL released;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     released=hold && procmem_hold_release(&hold->token,&identity);
     if (released) kproc_release(identity); /* already unpublished */
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
-#endif
     return released;
 }
 
@@ -6821,7 +6630,6 @@ BOOL kproc_user_buffer_allowed(VADDR address, ULONG size, BOOL write)
 }
 #endif
 
-#if CONF_WITH_MULTITHREADING || ARCH_M68K
 BOOL kproc_validate_user_exec(VADDR address)
 {
     KPROC *kproc = kproc_find(run);
@@ -6842,7 +6650,6 @@ BOOL kproc_validate_user_exec(VADDR address)
     return (prot & (ASPACE_PROT_USER | ASPACE_PROT_EXEC)) ==
            (ASPACE_PROT_USER | ASPACE_PROT_EXEC);
 }
-#endif
 
 BOOL kproc_validate_user_write(VADDR address, ULONG size)
 {
@@ -6858,9 +6665,7 @@ static LONG user_operation_begin(KPROC_USER_COPY *copy,PD *pd,VADDR address,ULON
     LONG error=E_OK;
     if(!copy || copy->active || copy->process || copy->space || copy->lease ||
        !bytes || address>=USER_VA_LIMIT || bytes>USER_VA_LIMIT-address)return EIMBA;
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_begin(&copy->cleanup);
-#endif
     copy->active=TRUE;copy->pd=pd;copy->address=address;copy->bytes=bytes;copy->write=write;
     copy->backing_failed=FALSE;
     kowner_enter(&guard,KOWNER_PROCESS);
@@ -6942,16 +6747,12 @@ void kproc_user_copy_end(KPROC_USER_COPY *copy)
     KPROC *process;
     KASPACE *space;
     KASPACE_LEASE *lease;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE retirement={0};
-#endif
     if(!copy || !copy->active)return;
-#if CONF_WITH_MULTITHREADING
     /* Validate/consume the original scope BEFORE dereferencing moved owners.
      * No callback/handoff/checkpoint lies between these two metadata calls. */
     ksched_cleanup_end(&copy->cleanup);
     ksched_cleanup_begin(&retirement);
-#endif
     process=copy->process;space=copy->space;lease=copy->lease;
     memset(copy,0,sizeof(*copy)); /* unpublish before any destructor can reenter */
     kaspace_lease_release(&lease);kaspace_put(space);
@@ -6962,9 +6763,7 @@ void kproc_user_copy_end(KPROC_USER_COPY *copy)
         kowner_leave(&guard);
         kproc_release(process);
     }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&retirement);
-#endif
 }
 static LONG copy_user_operation(VADDR address,void *destination,const void *source,ULONG bytes,BOOL write,BOOL fatal)
 {
@@ -6988,9 +6787,7 @@ static BOOL ordinary_copy_error(LONG error)
 #if CONF_WITH_USER_PAGE_FAULTS
     if(error==EREADF) {
         kcprintf("process: file mapping I/O error\n");
-#if CONF_WITH_MULTITHREADING
         ksched_fault(run,10);
-#endif
         xterm((UWORD)-1);
     }
     if(error==ENSMEM)lazy_oom();
@@ -7036,7 +6833,6 @@ BOOL kproc_copy_to_user_resident(VADDR address, const void *src, ULONG size)
     return kproc_copy_to_user(address, src, size);
 }
 
-#if CONF_WITH_MULTITHREADING
 #if CONF_WITH_SHARED_VM_PEXEC && CONF_WITH_PRIVATE_CLONE_TEST
 static UWORD shared_fail_after,shared_steps;
 static UWORD shared_dependency_after,shared_dependency_steps;
@@ -7062,7 +6858,6 @@ static BOOL shared_failure_point(void) {return FALSE;}
 #define shared_dependency_point() FALSE
 #endif
 #include "kproc_shared_exec.h"
-#endif
 
 
 #else /* CONF_WITH_KPROC */

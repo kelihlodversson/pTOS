@@ -570,8 +570,8 @@ kernel provenance. Public GEM messages remain libaes policy.
 
 Kernel-managed native task scheduling
 -------------------------------------
-Address-space kernels require CONF_WITH_MULTITHREADING for native process
-scheduling and MiNT process calls. CONF_WITH_CUIS controls the GUI services.
+The native kernel provides PROCESS scheduling and MiNT process calls.
+CONF_WITH_CUIS controls the GUI services.
 The native scheduler reuses the existing process-context save/restore
 implementation, without AESPD/EVB/UDA
 state or the legacy AES dispatcher. No userspace daemon or application-facing
@@ -626,7 +626,7 @@ there is no kernel bootstrap transport or additional application API.
 
 Standard asynchronous process calls in managed groups
 ---------------------------------------------------
-With CONF_WITH_MULTITHREADING, managed x32 clients use ordinary MiNT GEMDOS calls:
+Managed x32 clients use ordinary MiNT GEMDOS calls:
 
  Pexec(100, path, tail, env)  load and asynchronously launch; return child PID
  Pexec(106, name, bp, env)    asynchronously launch/free a caller-owned loaded
@@ -2970,9 +2970,8 @@ trailing incomplete console escape. Actual process teardown releases the lease,
 restores cursor policy, invalidates the active menu/background/windows and
 queues ordinary redraw work. Closing an AES session does not release it.
 
-BIOS console reads use the generic CONF_WITH_MULTITHREADING wait helper to let
-other managed tasks run while input is unavailable. Legacy configurations keep
-their previous input loop. This does not add preemption or Pfork (#713).
+BIOS console reads use the scheduler wait helper so other managed tasks can
+run while input is unavailable (#713).
 
 EmuDesk keeps its event loop and directory state while TOS/TTP children run.
 File/Show EmuCON (Ctrl-Z) launches EMUCON.TOS when external CLI support is

@@ -33,7 +33,6 @@ long xexec_selftest(WORD, char *, char *, char *);
 #if CONF_WITH_PEXECVE
 LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp);
 #endif
-#if CONF_WITH_MULTITHREADING
 struct kproc;
 /* Trusted Pexec(100) with an optional explicit CWD and mandatory observer.
  * Kernel-owned empty output handle; acquired before scheduler publication.
@@ -47,7 +46,6 @@ long proc_exec_observe(char *path, char *tail, char *environment, char *director
  * Failure leaves both outputs empty and reclaims the unstarted image. */
 long proc_exec_prepare(char *path, char *tail, char *environment, char *directory, ULONG policy,
                        struct kproc **observer, void **prepared, const struct dl_start_vectors *vectors);
-#endif
 void x0term(void);
 void xterm(UWORD rc)  NORETURN ;
 /* Request disposal of the currently live PD. Callers must not retain this
@@ -91,14 +89,12 @@ LONG binfmt_load_header(char *path, char *tail, char *environment,
 LONG kpgmld(PD *p, PGM_FILE h, const char *filename,
             const struct dl_start_vectors *vectors, BOOL legacy_elf_vectors);
 
-#if CONF_WITH_ELF_LOADER
 /*
  * in elfld.c
  */
 LONG elf_pgmhdrld(PGM_FILE h, PGM_REQUIREMENTS *hd, BOOL *foreign);
 LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const struct dl_start_vectors *vectors,
                BOOL legacy_elf_vectors);
-#endif
 
 /* termuser resumes the enclosing launch after the child exits. */
 void gouser(void);
@@ -122,7 +118,5 @@ void proc_align_stack(PD *p);
 #define PROG_IMAGE_ALIGN 1UL
 #endif
 
-#if CONF_WITH_MULTITHREADING
 LONG proc_shared_vm_exec(PD *staged,BOOL asynchronous);
-#endif
 #endif /* PROC_H */

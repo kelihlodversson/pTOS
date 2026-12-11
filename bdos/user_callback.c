@@ -15,11 +15,9 @@
 #include "native_sched_backend.h"
 #include "string.h"
 #include "user_callback_arch.h"
-#if CONF_WITH_MULTITHREADING
 #include "kaspace.h"
 #include "ksched.h"
 #include "kthread.h"
-#endif
 #include "setjmp.h"
 #include "threadcalls.h"
 #include "tosvars.h"
@@ -70,12 +68,7 @@ typedef struct callback_frame {
     USER_CALLBACK_ARCH arch;
 } CALLBACK_FRAME;
 
-#if CONF_WITH_MULTITHREADING
 static USER_CALLBACK_CPU *callback_cpu(void) { return ksched_callback_cpu(); }
-#else
-static USER_CALLBACK_CPU legacy_callback;
-static USER_CALLBACK_CPU *callback_cpu(void) { return &legacy_callback; }
-#endif
 static USER_CALLBACK *timer_callback;
 #if ARCH_ARM
 volatile ULONG arm_callback_active_flag;
@@ -442,7 +435,6 @@ static LONG invoke(USER_CALLBACK *cb, UWORD signature, LONG a, LONG b,
     top = kproc_resume_rsp(run);
     bottom = kproc_stack_bottom(run);
     limit = kproc_stack_top(run);
-#if CONF_WITH_MULTITHREADING
     if (frame->owner == frame->caller) {
         const KASPACE_LEASE *hold = kthread_stack_hold(ksched_exit_thread(run));
         VADDR held_bottom, held_top;
@@ -451,7 +443,6 @@ static LONG invoke(USER_CALLBACK *cb, UWORD signature, LONG a, LONG b,
             limit = held_top;
         }
     }
-#endif
     if (!(state->stack.ss_flags & USER_CALLBACK_SS_DISABLE)) {
         bottom = state->stack.ss_sp;
         limit = bottom + state->stack.ss_size;

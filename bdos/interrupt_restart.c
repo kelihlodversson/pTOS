@@ -312,7 +312,6 @@ BOOL interrupt_restart_suspend(KTHREAD_CONTEXT *c)
     if (!ksched_block(ready,NULL)) panic("IRQ restart: refused prepared departure");
     if (r->state!=IRQ_RESTART_SUSPENDED || !owner_valid(c) || ksched_cleanup_active())
         panic("IRQ restart: restored owner identity changed");
-#if CONF_WITH_MULTITHREADING
     if (ksched_cancellation_pending()) {
         /* The existing cancellation protocol owns status and stopping. We are
          * back on A's verified launcher stack after root acknowledged departure;
@@ -321,7 +320,6 @@ BOOL interrupt_restart_suspend(KTHREAD_CONTEXT *c)
         ksched_cancel_point();
         panic("IRQ restart: acknowledged cancellation returned");
     }
-#endif
     if (!holds_valid(r)) {
         /* Keep owners attached until existing launcher/root stop acknowledgment.
          * Never put resources or fabricate completion on this exception stack. */

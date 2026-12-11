@@ -337,9 +337,9 @@ jobs:
           config = kconfiglib.Kconfig()
           config.load_config()
           config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
-          config.syms["CONF_WITH_MULTITHREADING"].set_value(2)
+
           config.syms["CONF_WITH_ELF_VECTOR_ENTRY_TEST"].set_value(2)
-          assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
+
           assert config.syms["CONF_WITH_ELF_VECTOR_ENTRY_TEST"].str_value == "y"
           config.write_config()
           PY
@@ -383,7 +383,7 @@ jobs:
           import kconfiglib
           config = kconfiglib.Kconfig()
           config.load_config()
-          assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
+
           config.syms["CONF_WITH_CUIS_OBSERVER_TEST"].set_value(2)
           assert config.syms["CONF_WITH_CUIS_OBSERVER_TEST"].str_value == "y"
           config.write_config()

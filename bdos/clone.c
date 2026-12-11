@@ -13,7 +13,6 @@
 #include "exec_handoff_test.h"
 #include "kheap.h"
 #endif
-#if CONF_WITH_MULTITHREADING
 #include "proc_clone.h"
 #if CONF_WITH_PROCESS_FILES_TEST
 #include "process_files.h"
@@ -39,7 +38,6 @@
 #include "fileback.h"
 #include "private_snapshot_test.h"
 #endif
-#endif
 
 static int clone_copy(void *context, uint64_t address, void *dst, uint32_t size)
 {
@@ -55,7 +53,7 @@ static int clone_access(void *context, uintptr_t address, uint32_t size, int kin
     return kproc_user_access(run, (VADDR)address, size, TRUE);
 }
 
-#if CONF_WITH_MULTITHREADING && CONF_WITH_PRIVATE_CLONE_TEST
+#if CONF_WITH_PRIVATE_CLONE_TEST
 static LONG mapping_snapshot(VADDR output)
 {
     MAPPING_LIFETIME_SNAPSHOT snapshot={ {0} };
@@ -144,7 +142,7 @@ static long clone_request(uint64_t address, uint64_t size)
     LONG copy_error = E_OK;
     enum clone_copy_result copied;
     enum clone_validate_result valid;
-#if CONF_WITH_PROCESS_FILES_TEST && CONF_WITH_MULTITHREADING
+#if CONF_WITH_PROCESS_FILES_TEST
     BOOL files_test=FALSE;
 #endif
     static const CLONE_ABI abi = { CONF_PCLONE_STACK_ALIGNMENT,
@@ -360,7 +358,7 @@ static long clone_request(uint64_t address, uint64_t size)
         private_test = TRUE; size &= 0xffff;
     }
 #endif
-#if CONF_WITH_PROCESS_FILES_TEST && CONF_WITH_MULTITHREADING
+#if CONF_WITH_PROCESS_FILES_TEST
 #if CONF_WITH_PRIVATE_CLONE_TEST
     /* Real private search inheritance transport; public fork remains gated. */
     if ((size&0xffffffffffff0000ULL)==0xc9840000ULL) {
@@ -409,14 +407,13 @@ static long clone_request(uint64_t address, uint64_t size)
 #if CONF_WITH_IMAGE_POLICY_TEST
     if (image_policy_test && ((args.flags&CLONE_SAME_PROCESS) || args.child_pid || args.child_tid)) return EINVAL;
 #endif
-#if CONF_WITH_PROCESS_FILES_TEST && CONF_WITH_MULTITHREADING
+#if CONF_WITH_PROCESS_FILES_TEST
     if (files_test && (args.flags&CLONE_SAME_PROCESS)) return EINVAL;
 #endif
 #if CONF_WITH_PRIVATE_CLONE_TEST
     if ((private_test && ((args.flags & CLONE_SAME_PROCESS) || args.child_pid || args.child_tid)) ||
         (scoped_test && (args.flags&CLONE_SAME_PROCESS))) return EINVAL;
 #endif
-#if CONF_WITH_MULTITHREADING
     {
         PROC_CLONE_ARGS policy;
         THREAD_STARTUP_ARGS startup;
@@ -476,7 +473,6 @@ static long clone_request(uint64_t address, uint64_t size)
         kproc_release(policy.source);
         return result;
     }
-#endif
     /* Configurations without the native execution backend remain unsupported. */
     return EINVFN;
 }
@@ -519,7 +515,6 @@ long xclone(uint64_t address, uint64_t size)
         return ksched_exec_handoff_test(&startup, (UWORD)(size - EXEC_HANDOFF_RUN));
     }
 #endif
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope = { 0 };
     LONG result;
     /* Factory rollback may release files and yield. Keep local transactions
@@ -528,7 +523,4 @@ long xclone(uint64_t address, uint64_t size)
     result = clone_request(address, size);
     ksched_cleanup_end(&scope);
     return result;
-#else
-    return clone_request(address, size);
-#endif
 }

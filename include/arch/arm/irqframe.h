@@ -125,10 +125,8 @@ void arm_irq_capture_report(void);
     push {r4}
     add r4,sp,#4
     bic sp,sp,#7
-#if CONF_WITH_MULTITHREADING
     mov r0,r4
     bl C_SYM(arm_capture_user_irq)
-#endif
 .endm
 .macro ARM_IRQ_LEAVE_C
     sub sp,r4,#4

@@ -12,9 +12,7 @@
  */
 
 #include "asmdefs.h"
-#if CONF_WITH_MULTITHREADING
 #include "arch/m68k/irqframe.h"
-#endif
 
         .globl  C_SYM(goldfish_rtc_isr)
         .extern C_SYM(goldfish_rtc_service)
@@ -24,9 +22,7 @@
         .text
 
 C_SYM(goldfish_rtc_isr):
-#if CONF_WITH_MULTITHREADING
         M68K_IRQ_CAPTURE
-#endif
         movem.l d0-d2/a0-a1,-(sp)      // save the registers goldfish_rtc_service() clobbers (d2 too under -mfastcall)
         jsr     C_SYM(goldfish_rtc_service)  // ack + re-arm the device (bios/machine/virt-m68k/goldfish_rtc.c)
 

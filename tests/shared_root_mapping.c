@@ -42,6 +42,19 @@ BOOL process_files_init(PROCESS_FILES *table, KPROC *owner, SBYTE *standard)
 { table->owner=owner; table->standard=standard; return TRUE; }
 void process_files_discard_unpublished(PROCESS_FILES *table) { CHECK(!table->page_count); }
 void process_files_retire(PROCESS_FILES *table) { CHECK(!table->page_count); table->retiring=TRUE; }
+#ifndef main
+/* The standalone mapping fixture uses one modeled scheduler context. */
+void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
+{ CHECK(!scope->active); scope->active=TRUE; }
+void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
+{ CHECK(scope->active); scope->active=FALSE; }
+BOOL ksched_wait_ready(BOOL (*ready)(void *),void *argument)
+{ return ready(argument); }
+BOOL ksched_pid_reserved(WORD pid) { (void)pid; return FALSE; }
+void proc_exec_owner_exit(KPROC *process) { (void)process; }
+void procmem_pin(VADDR address,VADDR bytes,int delta)
+{ (void)address; (void)bytes; (void)delta; CHECK(0); }
+#endif
 void kstack_free(PADDR p) { CHECK(!p); }
 void aspace_leave(ASPACE_ROOT r) { CHECK(!r); }
 void aspace_destroy(ASPACE *as) { CHECK(!as->destroyed); as->destroyed++; }

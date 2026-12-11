@@ -32,7 +32,6 @@ BOOL aspace_copy_from_user(const ASPACE *as,void *destination,VADDR address,ULON
 }
 int kcprintf(const char *message,...) { (void)message;abort();return 0; }
 void xterm(UWORD status) { (void)status;abort(); }
-#if CONF_WITH_MULTITHREADING
 /* Only CPU/continuation endpoints are modeled, never PROCESS/mapping owners. */
 static UQUAD scope_clock,scope_top,actor=1;
 UQUAD ksched_context_id(void) { return actor; }
@@ -57,7 +56,6 @@ void proc_dispose_process(KPROC *p) { (void)p;abort(); }
 static unsigned executions_reaped;
 static void copy_execution_reap(void *resource)
 { CHECK(resource && !kowner_locked());executions_reaped++; }
-#endif
 int main(void)
 {
     ASPACE backend={0};
@@ -94,13 +92,11 @@ int main(void)
     CHECK(kproc_copy_to_user_checked(address,&input,sizeof(input))==EIMBA);
     fail_copy=FALSE;
     CHECK(!process->user_copies && allocations-frees==baseline);
-#if CONF_WITH_MULTITHREADING
     CHECK(kproc_user_copy_begin(&copy,address,sizeof(input),TRUE)==E_OK);
     actor=2;
     CHECK(!kaspace_copy_valid(copy.lease) && !kproc_user_copy_write(&copy,&input));
     CHECK(!kaspace_materialization_change(&backend,address,USER_PAGE_SIZE,ASPACE_PROT_USER|ASPACE_PROT_WRITE));
     actor=1;kproc_user_copy_end(&copy);CHECK(!scope_top);
-#endif
     fail_allocation=1;
     CHECK(kproc_copy_to_user_checked(address,&input,sizeof(input))==ENSMEM);
     CHECK(!process->user_copies && allocations-frees==baseline);
@@ -137,7 +133,6 @@ int main(void)
         CHECK(backend.releases==released+1 && !aspace_translate(&backend,address,NULL,NULL));
         CHECK(!kaspace_mmap(space)->regions && !process->user_copies);
     }
-#if CONF_WITH_MULTITHREADING
     {
         int execution[3];
         UWORD status;
@@ -172,7 +167,6 @@ int main(void)
         CHECK(!process->threads && !process->user_copies && executions_reaped==3);
         puts("Retained copy permits ordinary/cancelled sibling stop, preserves first group status, and excludes final PROCESS handoff: PASS (production owners; CPU modeled)");
     }
-#endif
     kproc_destroy(&child);kaspace_put(space);
     CHECK(allocations==frees);
     puts("PROCESS user-copy operations: independent rights, lazy backing, unmap/teardown exclusion, checked failures and exact conservation: PASS (MMU model)");

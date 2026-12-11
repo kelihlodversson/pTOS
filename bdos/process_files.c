@@ -12,9 +12,7 @@
 #include "string.h"
 #include "biosext.h"
 #include "bdosstub.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
 
 #define FILE_EMPTY 0
 #define FILE_LIVE 1
@@ -51,11 +49,7 @@ static BOOL next_id(UQUAD *out)
 }
 static UQUAD execution_id(void)
 {
-#if CONF_WITH_MULTITHREADING
     return ksched_context_id();
-#else
-    return 0;
-#endif
 }
 /* Each page covers 32 numbers. The sorted index contains only allocated
  * pages, and its entries can move without moving an admitted binding. */

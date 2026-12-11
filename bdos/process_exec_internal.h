@@ -3,7 +3,6 @@
 #define PROCESS_EXEC_INTERNAL_H
 #include "process_observer.h"
 #include "process_exec.h"
-#if CONF_WITH_MULTITHREADING
 struct process_exec_handle;
 /* Only the current live PROCESS may create/use rights. Owner retirement uses
  * its existing finalizer, never a GUI session, PID lookup, THREAD exit or reaper.
@@ -20,5 +19,4 @@ LONG proc_exec_handle_close(KPROC *owner, ULONG handle);
 LONG proc_exec_retain_observer(KPROC *owner, ULONG handle, BOOL require_prepared, PROCESS_OBSERVER **out);
 void proc_exec_owner_exit(KPROC *owner);
 LONG proc_exec_request(KPROC *owner, UQUAD address, UQUAD size);
-#endif
 #endif

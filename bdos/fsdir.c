@@ -139,9 +139,7 @@
 #include "vfs_path.h"
 #include "process_files.h"
 #include "kaspace.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
 #include "xfs_namespace.h"
 
 /*
@@ -456,12 +454,10 @@ long xrename(WORD n, char *p1, char *p2)
  *              EPTHNF
  *              ckdrv()
  */
-#if CONF_WITH_CUIS || CONF_WITH_MULTITHREADING
 LONG fs_set_process_directory(char *path, PD *process)
 {
     return DISK_CALL(xfs_set_process_directory(path, process));
 }
-#endif
 
 long xchdir(char *p)
 {

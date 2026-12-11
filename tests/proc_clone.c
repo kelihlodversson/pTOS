@@ -68,6 +68,27 @@ void kproc_files_snapshot_commit(KPROC_FILE_SNAPSHOT *snapshot, KPROC *target)
 { (void)snapshot; (void)target; abort(); }
 void kproc_files_snapshot_end(KPROC_FILE_SNAPSHOT **snapshot)
 { assert(snapshot && !*snapshot); }
+/* The fixture models identity and mapping handoffs without a CPU backend. */
+LONG thread_startup_prepare(KASPACE *space, const THREAD_STARTUP_ARGS *args,
+                            THREAD_STARTUP_DRAFT **draft)
+{ assert(space && args && draft && !*draft); return EINVFN; }
+LONG thread_startup_prepare_cloned(KASPACE *source, KASPACE *space,
+                                   const THREAD_STARTUP_ARGS *args, BOOL public_return,
+                                   THREAD_STARTUP_DRAFT **draft)
+{ (void)source; (void)space; (void)args; (void)public_return; (void)draft; abort(); }
+LONG thread_startup_publication_check(const THREAD_STARTUP_DRAFT *draft)
+{ (void)draft; abort(); }
+void thread_startup_abort(THREAD_STARTUP_DRAFT **draft)
+{ assert(draft && !*draft); }
+BOOL ksched_test_clone_masked(void) { return FALSE; }
+void kproc_clone_drop_compat(KPROC *process) { (void)process; abort(); }
+BOOL kproc_shared_exec_constructible(const KPROC *process)
+{ (void)process; return FALSE; }
+LONG kproc_shared_exec_take_mapping_owners(KPROC *process, KASPACE_MEMBER **members)
+{ (void)process; (void)members; abort(); }
+LONG kproc_shared_dependencies_prepare(KPROC *target, KPROC *source)
+{ (void)target; (void)source; abort(); }
+void kproc_shared_exec_abort(KPROC *process) { (void)process; abort(); }
 LONG aspace_clone(ASPACE *as, ASPACE **copy)
 { (void)as; (void)copy; abort(); }
 void aspace_cow_collapse(ASPACE *as)

@@ -1522,7 +1522,7 @@ EMUCON_MAKE = $(MAKE) -s -C cli CC=$(CC) ARCH=$(if $(ARCH_ARM),arm,m68k) \
     BUILD_M68K_LRA=$(if $(M68K_LRA_FLAGS),y,n) \
     CLI_SSYSTEM=1 \
     CLI_VECTOR_EXEC=$(if $(CONF_WITH_CLI_VECTOR_EXEC),1,0) \
-    M68K_ELF=$(and $(ARCH_M68K),$(CONF_WITH_ELF_LOADER)) \
+    M68K_ELF=$(ARCH_M68K) \
     M68K_PRG_FLAGS="$(if $(BUILD_TOOLCHAIN_PTOS),-mmintelf)" \
     CROSS_COMPILE=$(CROSS_COMPILE) LIBCMINI_BUILDDIR=$(LIBCMINI_BUILDDIR) \
     NLS=1 BUG=$(abspath bug)
@@ -1657,15 +1657,6 @@ ifndef CONF_WITH_CDIS_SURFACES
 TEST_SUITES := $(filter-out cdis,$(TEST_SUITES))
 endif
 
-# pie_load launches a separate PIE executable (pie_probe.c, built below)
-# via Pexec() to exercise the ELF loader's ET_DYN support, which only
-# exists when CONF_WITH_ELF_LOADER is enabled -- without it, Pexec()
-# can't recognize that executable's format at all, so the suite would
-# just fail on an unsupported configuration instead of testing anything.
-ifndef CONF_WITH_ELF_LOADER
-TEST_SUITES := $(filter-out pie_load load_fail broad_va,$(TEST_SUITES))
-endif
-
 # shared_vm tests shared-VM Pexec 4/104, which only m68k MMU kernels with the
 # native scheduler have (CONF_WITH_SHARED_VM_PEXEC). It stages its probe as a
 # PRG, which the legacy m68k-elf toolchain cannot link.
@@ -1679,7 +1670,7 @@ endif
 # below, linked twice with different flags -- see TEST_PTOS_RELOC_LDFLAGS/
 # TEST_PTOS_RELOC_LDFLAGS2 below) packed into the compact PT_PTOS_RELOC
 # format via Pexec(), to exercise bdos/elfld.c's elf_relocate_ptos() --
-# needs CONF_WITH_ELF_LOADER for the same reason pie_load does. The same
+# The same
 # object file links as either a fixed-base ET_EXEC with --emit-relocs
 # (REL-encoded on ARM, RELA-encoded on m68k and x32 -- they differ only in
 # relocation *encoding* here, all still name the DIR32 relocation type
@@ -1690,10 +1681,6 @@ endif
 # exercises every combination elf_relocate_ptos()/ptos-elf-pack support:
 # REL+DIR32, REL+RELATIVE, RELA+DIR32, and RELA+RELATIVE (including the
 # addend-materialisation ptos-elf-pack does at pack time for that last case).
-TEST_WITH_PTOS_RELOC := $(CONF_WITH_ELF_LOADER)
-ifndef TEST_WITH_PTOS_RELOC
-TEST_SUITES := $(filter-out ptos_reloc_load,$(TEST_SUITES))
-endif
 
 # isolation shows from user mode what the per-process address spaces keep out
 # (ISOPROBE.TOS, built below, makes the forbidden accesses). x32 has its own
@@ -1703,13 +1690,6 @@ TEST_SUITES := $(filter-out broad_va,$(TEST_SUITES))
 endif
 ifdef ARCH_X86_64
 TEST_SUITES := $(filter-out isolation,$(TEST_SUITES))
-endif
-
-# nested_exec launches chains of NESTCH.TOS (built below) by synchronous
-# Pexec from a managed THREAD (#713): without the native scheduler there is no
-# such THREAD, and nothing to associate a nested execution with.
-ifndef CONF_WITH_MULTITHREADING
-TEST_SUITES := $(filter-out nested_exec,$(TEST_SUITES))
 endif
 
 # Shutdown() is an option (the small ROMs have no room for it)
@@ -1739,7 +1719,7 @@ GEN_SRC += tests/run_tests.c
 
 # Also depends on $(AUTOCONF_H): TEST_SUITES (and therefore this file's
 # content, e.g. whether pie_load is registered) is filtered by
-# CONF_WITH_ELF_LOADER above, but none of that is expressed as a
+# the ELF loader, but none of that is expressed as a
 # dependency on the wildcarded sources alone -- switching config without
 # regenerating this file would leave it calling test_pie_load() on a
 # build where pie_load was just filtered out (or vice versa).
@@ -1800,9 +1780,9 @@ TEST_CFLAGS = $(TEST_CPUFLAGS) $(CSTANDARD) $(OPTFLAGS) $(DEBUGFLAGS) \
               $(if $(CONF_WITH_USER_COPY),-DTEST_WITH_USER_COPY) \
               -DTEST_WITH_USER_ASPACE \
               $(if $(ARCH_M68K),$(if $(MACHINE_VIRT_M68K),,-DTEST_WITH_M68K_LINE_F)) \
-              $(if $(CONF_WITH_MULTITHREADING),-DTEST_WITH_MULTITHREADING) \
+              -DTEST_WITH_MULTITHREADING \
               $(if $(CONF_WITH_MFASTCALL),-DTEST_WITH_KERNEL_MFASTCALL) \
-              $(if $(CONF_WITH_ELF_LOADER),-DTEST_WITH_ELF_LOADER) \
+              -DTEST_WITH_ELF_LOADER \
               -DTEST_WITH_XFS -DTEST_WITH_FAT_XFS \
               $(if $(CONF_WITH_GEMDOS_SYNC),-DTEST_WITH_GEMDOS_SYNC) \
               $(if $(filter y,$(CONF_WITH_SHARED_VM_PEXEC)),$(if $(BUILD_TOOLCHAIN_ELF),,-DTEST_WITH_SHARED_VM_PEXEC)) \
@@ -2004,15 +1984,11 @@ EXEC200P.TOS: $(LIBCMINI_CRT0) obj/exec200_prg.o $(TEST_EXEC200_IRQ) $(LIBCMINI_
 obj/exec200_prg.o: tests/pclone/exec200_image.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_PRG_CFLAGS) -DEXEC200_PRG -DEXEC200_IMAGE_NAME='"EXEC200P.TOS"' $(DEPFLAGS) -c $< -o $@
 endif
-ifdef CONF_WITH_ELF_LOADER
 TEST_EXEC200_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
 EXEC200B.TOS: $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
 	  $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) \
 	  -L$(TEST_EXEC200_LIBGCC_DIR) -lgcc -o $@
-else
-TEST_EXEC200_FILES := $(filter-out EXEC200B.TOS,$(TEST_EXEC200_FILES))
-endif
 else
 EXEC200B.TOS: $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB)
 	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/exec200_image.o $(TEST_EXEC200_IRQ) $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
@@ -2025,16 +2001,12 @@ TOCLEAN += EXEC200.TOS EXEC200B.TOS EXEC200P.TOS
 # with text. Setting only .text leaves the note at the default 4 MiB base
 # and makes the loader allocate the intervening span for every nested child.
 ifdef ARCH_M68K
-ifdef CONF_WITH_MULTITHREADING
-ifdef CONF_WITH_ELF_LOADER
 TEST_CLONE_ABI_FILES = CLNABI.TOS
 TEST_CLONE_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
 CLNABI.TOS: $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext-segment=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
 	  $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB) \
 	  -L$(TEST_CLONE_LIBGCC_DIR) -lgcc -o $@
-endif
-endif
 endif
 
 # poweroff.tos, reboot.tos, coldboot.tos and halt.tos: Shutdown() with each
@@ -2142,7 +2114,6 @@ pbench-hd.img: pbench.prg tools/pBench/emudesk.inf
 .PHONY: pbench
 pbench: pbench.prg
 
-ifdef CONF_WITH_ELF_LOADER
 # pieprobe.tos: the pie_load suite's payload (see tests/pie_load/pie_probe.c).
 # Linked -pie --no-dynamic-linker instead of runtests.tos's --emit-relocs,
 # so loading it exercises elf_pgmld()'s *other* relocation path (ET_DYN's
@@ -2182,10 +2153,6 @@ LOADFAIL.TOS: pieprobe.tos
 	dd if=$< of=$@ bs=512 count=1
 
 TEST_LOAD_FAIL_FILES = LOADFAIL.TOS
-else
-TEST_PIE_FILES =
-TEST_LOAD_FAIL_FILES =
-endif
 
 # SHVMPRB.TOS: the shared_vm suite's probe (tests/shared_vm/shared_vm_probe.c),
 # an ordinary PRG that the suite stages with Pexec(3) and starts with 4/104.
@@ -2202,7 +2169,6 @@ else
 TEST_SHARED_VM_FILES =
 endif
 
-ifdef TEST_WITH_PTOS_RELOC
 # PTRELOC.TOS / PTRELOC2.TOS: the ptos_reloc_load suite's two payloads
 # (see tests/ptos_reloc_load/reloc_probe.c), repacked into the compact
 # PT_PTOS_RELOC format, so loading them exercises elf_pgmld()'s *other*
@@ -2290,20 +2256,15 @@ PTRELOC2.TOS: relocprobe2-unpacked.tos ptos-elf-pack
 	./ptos-elf-pack --strip-shdr relocprobe2-unpacked.tos $@
 
 TEST_PTOS_RELOC_FILES = PTRELOC.TOS PTRELOC2.TOS
-else
-TEST_PTOS_RELOC_FILES =
-endif
 
 # Build the raw HD image: MBR + FAT16 partition, total size power of two.
 # tools/mkhdisk.sh writes the MBR (printf+dd, no sfdisk), creates the
 # FAT16 partition with mkfs.fat + mcopy, and embeds it in the image.
-ifdef CONF_WITH_MULTITHREADING
 obj/group_child.o: tests/pclone/group_child.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 GROUPCH.TOS: $(TEST_STARTUP) obj/group_child.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/group_child.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 TEST_GROUP_FILES = GROUPCH.TOS
-endif
 
 # NESTCH.TOS: one level of the nested_exec suite's Pexec chains
 # (tests/nested_exec/nested_child.c)
@@ -2315,7 +2276,6 @@ NESTCH.TOS: $(TEST_STARTUP) obj/nested_child.o $(LIBCMINI_LIB)
 TEST_NESTED_FILES = NESTCH.TOS
 endif
 
-ifdef CONF_WITH_MULTITHREADING
 define global-prog
 obj/global_$(1).o: tests/global_scheduler/boot.c $$(AUTOCONF_H) | obj
 	$$(TEST_CC) $$(TEST_CFLAGS) -DGLOBAL_ROLE=$(2) $$(DEPFLAGS) -c $$< -o $$@
@@ -2334,15 +2294,12 @@ obj/global-stage/.stamp: GLBSRC.TOS GLBCHK.TOS obj/global_async.tos
 	@touch $@
 TEST_GLOBAL_FILES = GLOBALCH.TOS GLBSRC.TOS GLBCHK.TOS
 TEST_GLOBAL_BUILD = GLOBALCH.TOS obj/global-stage/.stamp
-ifneq ($(filter y,$(CONF_WITH_MULTITHREADING) $(CONF_WITH_EXIT_HANDOFF_TEST)),)
 obj/first_anchor.o: tests/first_anchor/first.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
 FIRST.TOS: $(TEST_STARTUP) obj/first_anchor.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/first_anchor.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
 TEST_GLOBAL_FILES += FIRST.TOS
 TEST_GLOBAL_BUILD += FIRST.TOS
-endif
-endif
 
 obj/process_transport_child.o: tests/process_transport/child.c $(AUTOCONF_H) | obj
 	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@

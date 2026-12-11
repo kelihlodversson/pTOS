@@ -13,12 +13,8 @@
 #include <assert.h>
 
 /* The disk-error continuation is per-CPU state behind fs_error.h's macros. */
-#if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE fixture_error;
 FS_ERROR_STATE *fs_error_current(void) { return &fixture_error; }
-#else
-FS_ERROR_STATE fs_legacy_error;
-#endif
 WORD bootdev = 2;
 static PD parent;
 PD *run = &parent;

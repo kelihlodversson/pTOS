@@ -594,12 +594,7 @@ C_SYM(arm_dispatch_irq):
     sub    lr, lr, #4      /* lr: correct PC of aborted program */
     srsfd  sp!, #0x13      /* push lr and SPSR onto supervisor stack */
     cps    #0x13           /* switch to supervisor mode */
-#if CONF_WITH_MULTITHREADING
     ARM_IRQ_PUSH_CAPTURE
-#else
-    stmfd  sp!, {r0-r3, ip, lr} /* store registers not saved by the C handler (link register is important in case the interrupt interrupted while the processor was in SVC mode.)*/
-    FPU_PUSH_ALL r0        /* the interrupted code's FPU state */
-#endif
     ARM_IRQ_ENTER_C
     bl     C_SYM(raspi_int_handler)
 #if CONF_WITH_IRQ_RESTART
@@ -611,12 +606,7 @@ C_SYM(arm_dispatch_irq):
     bl     C_SYM(arm_callback_irq_return)
 #endif
     ARM_IRQ_LEAVE_C
-#if CONF_WITH_MULTITHREADING
     ARM_IRQ_POP_CAPTURE
-#else
-    FPU_POP_ALL r0
-    ldmfd  sp!, {r0-r3, ip, lr}
-#endif
     rfefd  sp!             /* load pc and CPSR from stack */
 
 

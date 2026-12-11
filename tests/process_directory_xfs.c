@@ -10,12 +10,8 @@
 static PD parent, child, grandchild;
 static UBYTE parent_drive, child_drive, grandchild_drive;
 PD *run = &parent;
-#if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE test_disk_error;
 FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
-#else
-FS_ERROR_STATE fs_legacy_error;
-#endif
 LONG drvbits;
 static UBYTE parent_dirs[NUMCURDIR], child_dirs[NUMCURDIR], grandchild_dirs[NUMCURDIR];
 static unsigned char live[4096];
@@ -76,6 +72,18 @@ static PD *retiring;
 BOOL kproc_file_references_allowed(PD *pd) { return pd != retiring; }
 LONG process_files_change_admission(PD *pd)
 { return kproc_file_references_allowed(pd) ? E_OK : EACCDN; }
+
+void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
+{
+    CHECK(!scope->active);
+    scope->active = TRUE;
+}
+
+void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
+{
+    CHECK(scope->active);
+    scope->active = FALSE;
+}
 static FILESYS model_fs, second_fs;
 static struct ptos_xfs_mount model_mount, second_mount;
 static UWORD second_attr = FA_SUBDIR | FA_HIDDEN;

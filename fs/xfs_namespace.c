@@ -36,16 +36,11 @@
                                  * bdos/proc.c and bdos/umem.c */
 #include "../bdos/bdosstub.h"   /* for run, same convention as fs/fatfs.c */
 
-#if CONF_WITH_MULTITHREADING
 #include "ksched_cleanup.h"
 #define XFS_CLEANUP_BEGIN(scope) \
     KSCHED_CLEANUP_SCOPE scope = {0}; \
     ksched_cleanup_begin(&scope)
 #define XFS_CLEANUP_END(scope) ksched_cleanup_end(&scope)
-#else
-#define XFS_CLEANUP_BEGIN(scope) (void)0
-#define XFS_CLEANUP_END(scope) (void)0
-#endif
 
 #include "xfs_disk.h"
 #include "dent_record.h"

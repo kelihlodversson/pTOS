@@ -21,10 +21,8 @@
 /* #define ENABLE_KDEBUG */
 
 #include "emutos.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "ksched_lifetime.h"
-#endif
 #include "asm.h"
 #include "fs.h"
 #include "biosdefs.h"
@@ -544,12 +542,10 @@ void osinit_after_xmaddalt(void)
         halt();
     }
 
-#if CONF_WITH_MULTITHREADING
     {
         PD *controller=procmem_alloc(sizeof(PD),PROCMEM_ZERO);
         if (!controller || !ksched_controller_install(controller)) halt();
     }
-#endif
     time_init();
 
     KDEBUG(("BDOS: address of basepage = %p\n", run));
@@ -1444,7 +1440,6 @@ long osif(OSARG *pw)
 #if !ARCH_M68K
     BOOL *missing = NULL;
 #endif
-#if CONF_WITH_MULTITHREADING
     long result;
     FS_ERROR_STATE enclosing_error = *fs_error_current();
     ksched_cancel_point();
@@ -1453,7 +1448,4 @@ long osif(OSARG *pw)
     *fs_error_current() = enclosing_error;
     ksched_cancel_point();
     return result;
-#else
-    return osif_impl(pw, missing);
-#endif
 }

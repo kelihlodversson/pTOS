@@ -32,7 +32,6 @@
 #include "biosext.h"
 #include "procmem.h"
 #include "aspace32.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "native_sched_backend.h"
 #include "arch/m68k/irqframe.h"
@@ -43,7 +42,6 @@
 #endif
 #include "string.h"
 #include "fs.h"
-#endif
 #include "uaccess.h"
 #include "usertrap.h"
 #include "cdis.h"
@@ -74,13 +72,6 @@ void termuser(void) NORETURN;
 
 /* the FPU state of a process (uspaceasm.S): the FSAVE frame (the longest, of
  * the 68881/2, is 216 bytes), fpcr/fpsr/fpiar, fp0-fp7 */
-#if !CONF_WITH_MULTITHREADING
-struct fpuctx {
-    UBYTE frame[216];
-    ULONG ctl[3];
-    UBYTE regs[96];
-};
-#endif
 extern void m68k_fpu_save(struct fpuctx *ctx);
 extern void m68k_fpu_restore(const struct fpuctx *ctx);
 extern LONG fputype;                            /* 0: no FPU (bios/bios.c) */
@@ -439,15 +430,8 @@ struct uspace_launch {
     volatile BOOL relaunch; /* Pexec(200): enter the committed image again */
 #endif
 };
-#if CONF_WITH_MULTITHREADING
 static struct uspace_launch *get_uspace_launch(void) { return ksched_loaded_launcher(); }
 static void set_uspace_launch(struct uspace_launch *launch) { ksched_set_loaded_launcher(launch); }
-#else
-static struct uspace_launch *legacy_launch;
-static struct uspace_launch *get_uspace_launch(void) { return legacy_launch; }
-static void set_uspace_launch(struct uspace_launch *launch) { legacy_launch=launch; }
-#endif
-#if CONF_WITH_MULTITHREADING
 BOOL m68k_process_irq_stack(PD *pd, uintptr_t *base, uintptr_t *top)
 {
     struct uspace_launch *launch=get_uspace_launch();
@@ -483,7 +467,6 @@ void native_sched_restore(const NATIVE_SCHED_CONTEXT *context)
     if (fputype) m68k_fpu_restore(&context->fpu);
     native_sched_irq_restore(context->flags);
 }
-#endif
 #if CONF_WITH_EXIT_HANDOFF_TEST
 static BOOL injected_exit_failure;
 #endif
@@ -542,9 +525,7 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
         return FALSE;
 #if CONF_WITH_EXIT_HANDOFF_TEST
     if (!injected_exit_failure
-#if CONF_WITH_MULTITHREADING
         && !ksched_exit_thread(pd)
-#endif
     ) {
         injected_exit_failure = TRUE;
         kproc_release(process);
@@ -552,9 +533,7 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
         return FALSE;
     }
 #endif
-#if CONF_WITH_MULTITHREADING
     thread = ksched_exit_thread(pd);
-#endif
     if (!kproc_prepare_thread_exit_handoff(process, thread, &final)) {
         kproc_release(process);
         return FALSE;
@@ -578,7 +557,6 @@ void gouser(void)
     ULONG launcher_status;
     uintptr_t kstack_top;
     PADDR kstack_phys;
-#if CONF_WITH_MULTITHREADING
     THREAD_STARTUP_DRAFT *startup = ksched_thread_startup(p);
     const THREAD_STARTUP32 *prepared = startup ? thread_startup_image(startup) : NULL;
 #if CONF_WITH_EXEC_REPLACE
@@ -589,20 +567,17 @@ void gouser(void)
         kstack_phys = syscall_owner.physical;
         kstack_top = syscall_owner.top;
     } else
-#endif
         kstack_phys = kproc_take_kernel_stack(p, &kstack_top);
 #if CONF_WITH_EXEC_REPLACE
     /* Pexec(200): fresh stacks from the draft, ordinary entry from the record */
     if (program) prepared = NULL;
 #endif
-#if CONF_WITH_MULTITHREADING
     /* A prepared THREAD starts at its validated entry, even 0: shared-VM
      * 4/104 (#1018) may start a null p_tbase, which faults in the child.
      * Never re-read p_tbase for it here: the basepage is in memory the
      * caller shares, so a new value would skip the checks, odd included. */
     if (prepared) { entry = prepared->entry; user_sp = prepared->sp; }
     else
-#endif
     if (!entry)                 /* no image: a basepage with its code in its TPA */
         entry = (ULONG)(uintptr_t)USERPTR_TO_PTR(p->p_tbase);
     if (!root || !kstack_phys || !user_sp)
@@ -646,9 +621,7 @@ relaunch:
          * Written through the kernel's copy, which backs the page of a lazy stack
          * (a store from here would be a fault of the kernel) */
         if (
-#if CONF_WITH_MULTITHREADING
             !prepared &&
-#endif
             !kproc_standard_entry(p)) {
             user_sp -= 8;
             initial[0] = 0;
@@ -660,15 +633,11 @@ relaunch:
         initial_entry.user_sp = user_sp;
         initial_entry.kstack_top = (ULONG)kstack_top;
         initial_entry.argument = 0;
-#if CONF_WITH_MULTITHREADING
         if (prepared && !(prepared->flags & THREAD_STARTUP_PRG_ENTRY))
             initial_entry.argument = prepared->argument;
-#endif
-#if CONF_WITH_MULTITHREADING
         if (prepared) thread_startup_entering(startup);
 #if CONF_WITH_SAVED_RETURN
         if (prepared && prepared->saved_return) m68k_enter_saved_user(prepared->saved_return, (ULONG)kstack_top);
-#endif
 #endif
 #if CONF_WITH_EXEC_REPLACE
         if (program) thread_startup_entering(startup);
@@ -732,9 +701,7 @@ relaunch:
     }
     if (launch.exit_process) {
         KPROC *process = launch.exit_process;
-#if CONF_WITH_MULTITHREADING
         ksched_finish_exit(process, launch.pd, launch.exit_status, launch.exit_final);
-#endif
         if (launch.exit_final)
             proc_finalize_exit(process, launch.exit_status,
                                launch.exit_resident, launch.exit_resident_len);

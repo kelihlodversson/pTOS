@@ -11,7 +11,6 @@ menu "GEMDOS (BDOS)"
 
 config CONF_WITH_IMAGE_POLICY_TEST
     bool "Immutable executable-policy preparation (test only)"
-    depends on CONF_WITH_MULTITHREADING
     default n
     help
       Verify immutable executable metadata capture and activation through
@@ -19,7 +18,7 @@ config CONF_WITH_IMAGE_POLICY_TEST
       clone lifetime diagnostics. This has no public executable ABI.
 
 config CONF_WITH_EXEC_REPLACE
-    def_bool CONF_WITH_MULTITHREADING && CONF_WITH_ELF_LOADER
+    def_bool y
     help
       Pexecve(200) replaces the calling program with a new executable while
       keeping its PROCESS, PID, THREAD, files, current directories, parent
@@ -55,7 +54,7 @@ config CONF_WITH_PROCESS_FILES_TEST
 
 config CONF_WITH_SIGNALS
     bool "MiNT process signals"
-    depends on CONF_WITH_MULTITHREADING && CONF_WITH_USER_COPY
+    depends on CONF_WITH_USER_COPY
     depends on ARCH_X86_64 || (ARCH_ARM && CPU_ARMV7) || (ARCH_M68K_CLASSIC && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
     default y
     help
@@ -76,7 +75,6 @@ config CONF_WITH_USER_PAGE_FAULTS
 
 config CONF_WITH_PRIVATE_CLONE_TEST
     bool "Native private-VM clone/COW tests (test transport only)"
-    depends on CONF_WITH_MULTITHREADING
     default n
     help
       Enable private Pclone test selectors for clone and mapping lifetimes.
@@ -108,17 +106,8 @@ config CONF_PCLONE_ENTRY_ALIGNMENT
     default 4 if ARCH_ARM
     default 2
 
-config CONF_WITH_MULTITHREADING
-    def_bool y
-    help
-      Native PROCESS and THREAD scheduling, asynchronous launch, yield,
-      child and thread waits, runnable Pclone and Ptermgrp. Managed
-      processes own their descriptors, current directories and DTA state.
-      Required on kernels with user address spaces, with or without a desktop.
-
 config CONF_WITH_PREEMPTION
     bool "Timer preemption of supported native USER continuations"
-    depends on CONF_WITH_MULTITHREADING
     depends on ARCH_X86_64 || (ARCH_ARM && CPU_ARMV7) || (ARCH_M68K_CLASSIC && !CONF_WITH_MFASTCALL && (MACHINE_VIRT_M68K || CONF_M68K_ROM_WINDOW_040))
     default y
     help
@@ -136,13 +125,13 @@ config CONF_WITH_IRQ_RESTART
 
 
 config CONF_WITH_LEGACY_ELF_ARGS
-    def_bool CONF_WITH_ELF_SHARED || (ARCH_M68K && CONF_WITH_ELF_LOADER)
+    def_bool CONF_WITH_ELF_SHARED || ARCH_M68K
     help
       Decode a GEMDOS tail and flat environment for the standard ELF stack.
       Static m68k ELF uses this even without the runtime linker.
 
 config CONF_WITH_PEXECVE
-    def_bool CONF_WITH_MULTITHREADING || CONF_WITH_NATIVE_ABI || (ARCH_M68K && CONF_WITH_ELF_LOADER)
+    def_bool y
 
 config CONF_WITH_SHARED_VM_PEXEC
     def_bool n
@@ -152,7 +141,6 @@ config CONF_WITH_SHARED_VM_PEXEC
 
 config CONF_WITH_FORK_RETURN_TEST
     bool "Native saved syscall-return probe (test only)"
-    depends on CONF_WITH_MULTITHREADING
     depends on !ARCH_M68K || !CONF_WITH_MFASTCALL
     depends on !ARCH_ARM || CPU_ARMV7
     default n
@@ -168,7 +156,7 @@ config CONF_WITH_FORK_RETURN_TEST
 
 config CONF_WITH_FORK_CORE
     bool
-    depends on CONF_WITH_MULTITHREADING && CONF_WITH_PRIVATE_CLONE
+    depends on CONF_WITH_PRIVATE_CLONE
     default y if CONF_WITH_FORK_RETURN_TEST && CONF_WITH_PRIVATE_CLONE_TEST
     default y if CONF_WITH_FORK
     help
@@ -177,7 +165,6 @@ config CONF_WITH_FORK_CORE
 
 config CONF_WITH_SAVED_RETURN
     bool
-    depends on CONF_WITH_MULTITHREADING
     depends on !ARCH_M68K || !CONF_WITH_MFASTCALL
     depends on !ARCH_ARM || CPU_ARMV7
     default y if CONF_WITH_FORK_RETURN_TEST || CONF_WITH_FORK || CONF_WITH_PREEMPTION || CONF_WITH_SIGNALS
@@ -235,15 +222,9 @@ config CONF_PREFER_STRAM_DISK_BUFFERS
 	  Say y when disk buffers are more efficient in ST-RAM, which is the
 	  case whenever floppy or ACSI DMA transfers are used.
 
-config CONF_WITH_ELF_LOADER
-	def_bool y
-	help
-	  ELF is the native process image format on every supported machine.
-	  Other executable formats may be registered through binfmt.
-
 config CONF_WITH_USER_CALLBACKS
 	bool "Typed callbacks on native user stacks"
-	depends on ARCH_X86_64 || ((ARCH_ARM || ARCH_M68K_CLASSIC) && CONF_WITH_MULTITHREADING)
+	depends on ARCH_X86_64 || ARCH_ARM || ARCH_M68K_CLASSIC
 	depends on CONF_WITH_KHEAP
 	default y if CONF_WITH_CUIS && (ARCH_ARM || ARCH_M68K_CLASSIC)
 	help
@@ -323,7 +304,6 @@ config CONF_WITH_MMAP
 
 config CONF_WITH_ELF_SHARED
 	bool "Experimental userspace ELF shared-library linker core"
-	depends on CONF_WITH_ELF_LOADER
 	depends on ARCH_X86_64 || ARCH_ARM || ARCH_M68K
 	depends on CONF_WITH_DEMAND_PAGING
 	select CONF_WITH_MMAP
@@ -344,7 +324,7 @@ config CONF_WITH_ELF_SHARED
 
 config CONF_WITH_ELF_VECTOR_ENTRY_TEST
 	bool "Native static ELF vector entry probe (test only)"
-	depends on CONF_WITH_ELF_SHARED && CONF_WITH_MULTITHREADING
+	depends on CONF_WITH_ELF_SHARED
 	depends on CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST
 	help
 	  Load and run STKVEC.ELF from the native regression disk with trusted

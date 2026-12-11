@@ -224,9 +224,7 @@ void virtio_gpu_update(void)
 {
     ULONG offset;
     BOOL tracked = FALSE;
-#if CONF_WITH_MULTITHREADING
     uintptr_t irq = kowner_irq_save();
-#endif
 
     if (!gpu_is_present || !gpu_command_complete()) goto done;
 #if CONF_WITH_CDIS_SURFACES && CONF_WITH_CUIS
@@ -270,10 +268,6 @@ void virtio_gpu_update(void)
     /* Leave completed scenes presentable until the VBL takes their damage. */
     gpu_frame_ready = FALSE;
 done:
-#if CONF_WITH_MULTITHREADING
     kowner_irq_restore(irq);
-#else
-    return;
-#endif
 }
 #endif

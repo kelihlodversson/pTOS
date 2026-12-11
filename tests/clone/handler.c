@@ -6,10 +6,8 @@
 #include "clone.h"
 #include "clone_args.h"
 #include "gemerror.h"
-#if CONF_WITH_MULTITHREADING
 #include "proc_clone.h"
 #include "ksched.h"
-#endif
 #include <assert.h>
 #include <string.h>
 
@@ -24,9 +22,7 @@ LONG kproc_copy_from_user_checked(void *dst, VADDR address, ULONG size)
 {
     uint64_t offset;
     copies++;
-#if CONF_WITH_MULTITHREADING
     assert(scope_depth == 1);
-#endif
     if (copy_error) return copy_error;
     if (address >= 0x80001000ULL) address -= 0x80000000ULL;
     if (address < 0x1000) return EIMBA;
@@ -100,7 +96,6 @@ int main(void)
     return 0;
 }
 
-#if CONF_WITH_MULTITHREADING
 void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
 { assert(!scope->active && !scope_depth); scope->active = TRUE; scope_depth++; }
 void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
@@ -112,4 +107,3 @@ LONG proc_clone_start_private(const PROC_CLONE_ARGS *a, const THREAD_STARTUP_ARG
 { (void)a; (void)s; (void)blocks; assert(0); return EINVFN; }
 LONG proc_clone_start_public(const PROC_CLONE_ARGS *a, const THREAD_STARTUP_ARGS *s, VADDR pid, VADDR tid)
 { (void)a; (void)s; (void)pid; (void)tid; assert(0); return EINVFN; }
-#endif

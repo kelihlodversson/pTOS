@@ -45,7 +45,6 @@
 #if ARCH_X86_64
 #include "process.h"
 #endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "ksched_lifetime.h"
 #include "kthread.h"
@@ -53,7 +52,6 @@
 #if CONF_WITH_CUIS
 #include "bdosbind.h"
 #include "../aes/cuis.h"
-#endif
 #endif
 #include "../bios/vectors.h"
 #if CONF_WITH_X86_64_MEMTEST
@@ -87,9 +85,6 @@ static void proc_go(PD *p, WORD entry_type);
  * global variables
  */
 
-#if !CONF_WITH_MULTITHREADING
-PD      *run;           /* classic single-execution ABI storage */
-#endif /* native kernels export the CPU-owned slot from native_sched.c */
 
 /* A process with an address space of its own owns what it creates, and
  * frees nothing else (see doc/x86_64-address-space.txt, "Basepages in
@@ -103,7 +98,6 @@ static BOOL caller_has_aspace(void)
 /* Prepare the user address space while Pexec can still report allocation failure. */
 static BOOL prepare_launch(PD *p)
 {
-#if CONF_WITH_MULTITHREADING
     {
         /* A managed THREAD's synchronous child gets its own initial THREAD
          * and a scheduler-owned association with this carrier. Every other
@@ -112,17 +106,14 @@ static BOOL prepare_launch(PD *p)
         if (nested != KSCHED_NESTED_UNMANAGED)
             return nested == E_OK;
     }
-#endif
     return kproc_prepare_user(p, run);
 }
 
-#if CONF_WITH_MULTITHREADING
 static LONG run_scheduled(PD *p, BOOL take_ownership)
 {
     LONG result, rc = ksched_exec(p, take_ownership, &result);
     return rc < 0 ? rc : result;
 }
-#endif
 
 #if CONF_WITH_PROCMEM
 static void release_pd_files(PD *r);
@@ -134,7 +125,7 @@ static void release_pd_files(PD *r);
  * exactly once -- the record is the proof it has not been done. */
 static void proc_release_block(void *base)
 {
-#if CONF_WITH_MULTITHREADING && (CONF_WITH_SHARED_VM_PEXEC || CONF_WITH_PRIVATE_CLONE)
+#if CONF_WITH_SHARED_VM_PEXEC || CONF_WITH_PRIVATE_CLONE
     if(kproc_shared_exec_retire_source(base)) return;
 #endif
     /* the tables are in the record: release through it, then drop it */
@@ -154,7 +145,7 @@ static void proc_release_block(void *base)
 static void proc_drop_child_record(void *base)
 {
     PD *child = (PD *)base;
-#if CONF_WITH_MULTITHREADING && (CONF_WITH_SHARED_VM_PEXEC || CONF_WITH_PRIVATE_CLONE)
+#if CONF_WITH_SHARED_VM_PEXEC || CONF_WITH_PRIVATE_CLONE
     if(kproc_shared_exec_retire_source(base)) return;
 #endif
     KPROC *observer = kproc_unlaunched(child) ? kproc_retain(child) : NULL;
@@ -460,7 +451,6 @@ long xexec(WORD flag, char *path, char *tail, char *env)
 #if CONF_WITH_EXEC_REPLACE
     if (flag == PE_EXEC_REPLACE) return proc_exec_replace(path, tail, env);
 #endif
-#if CONF_WITH_MULTITHREADING
     /* #1015: a managed caller's Pexec(0) child is an anchor, launched as by
      * Pexec(100) (it owns its basepage and environment, and can own
      * dependents), and the calling THREAD waits for exactly that child, as
@@ -473,7 +463,6 @@ long xexec(WORD flag, char *path, char *tail, char *env)
         error = ksched_wait_exact((WORD)pid, &result);
         return error < 0 ? error : result;
     }
-#endif
     /* exec_common() learns whether this is the kernel's own request. */
     return exec_common(flag|kernel,path,tail,env,FALSE,NULL,NULL,NULL,NULL,NULL);
 }
@@ -583,10 +572,8 @@ done:
 
 LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
 {
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE cleanup = {0};
     BOOL wait_for_child = FALSE;
-#endif
     PEXECVE_ARGS *args = NULL;
     WORD launch_mode = mode;
     LONG rc;
@@ -600,19 +587,15 @@ LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
             return EINVAL;
         return kproc_user_aspace(run) ? ksched_defer_cancel() : EACCDN;
     case PE_LOADGO:
-#if CONF_WITH_MULTITHREADING
         if (ksched_anchor_launch_allowed()) {
             wait_for_child = TRUE;
             launch_mode = PE_ASYNC_LOADGO;
         } /* Otherwise mode 0 uses the existing synchronous carrier. */
-#endif
         break;
-#if CONF_WITH_MULTITHREADING
     case PE_ASYNC_LOADGO:
         if (!ksched_async_allowed())
             return EACCDN;
         break;
-#endif
 #if CONF_WITH_EXEC_REPLACE
     case PE_EXEC_REPLACE:
         break;
@@ -623,9 +606,7 @@ LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
     if (!kproc_user_aspace(run))
         return EACCDN;
 
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_begin(&cleanup);
-#endif
     rc = pexecve_args_capture(mode, path, argv, envp, &args);
 #if CONF_WITH_EXEC_REPLACE
     if (rc == E_OK && mode == PE_EXEC_REPLACE) {
@@ -642,7 +623,6 @@ LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
                                     FALSE,NULL,NULL,NULL,NULL,&vectors));
     }
     pexecve_args_release(&args);
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&cleanup);
     if (wait_for_child && rc >= 0) {
         LONG status;
@@ -651,7 +631,6 @@ LONG xpexecve(WORD mode, UQUAD path, UQUAD argv, UQUAD envp)
         rc = ksched_wait_exact((WORD)rc, &status);
         return rc < 0 ? rc : status;
     }
-#endif
     return rc;
 }
 #endif
@@ -664,7 +643,6 @@ long xexec_selftest(WORD flag, char *path, char *tail, char *env)
     return exec_common(flag|PE_KERNEL,path,tail,env,FALSE,NULL,NULL,NULL,NULL,NULL);
 }
 #endif
-#if CONF_WITH_MULTITHREADING
 long proc_exec_observe(char *path, char *tail, char *env, char *directory,
                        PROCESS_OBSERVER **out)
 {
@@ -678,7 +656,6 @@ long proc_exec_prepare(char *path, char *tail, char *env, char *directory, ULONG
     return DISK_CALL(exec_common(PE_ASYNC_LOADGO,path,tail,env,
                      policy == PROCESS_EXEC_DEFER_REPLACEMENT,directory,out,prepared,NULL,vectors));
 }
-#endif
 #if CONF_WITH_EXEC_REPLACE
 LONG proc_exec_replacement_stage(KPROC_EXEC_REPLACEMENT *replacement,
                                 char *path, char *tail, char *env,
@@ -703,9 +680,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
     ULONG hdrflags;
     LONG rc;
     LONG max;
-#if CONF_WITH_MULTITHREADING
     LONG scheduled_result;
-#endif
     BOOL kernel = (flag & PE_KERNEL) != 0;
     const BOOL accessory = FALSE;
     long needed;
@@ -715,16 +690,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
 #endif
     PD *cur_p; /* assigned before setjmp, never changed across its return */
     FS_ERROR_SCOPE loader_error;
-#if CONF_WITH_MULTITHREADING
     PROCESS_OBSERVER *observed = NULL;
-#else
-    UNUSED(observe);
-    UNUSED(prepared);
-#endif
-#if !CONF_WITH_MULTITHREADING
-    UNUSED(deferred);
-    UNUSED(directory);
-#endif
 
     if (accessory) {
         flag = PE_LOAD;
@@ -802,20 +768,16 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         }
 
         return (long)p;
-#if CONF_WITH_MULTITHREADING
     case PE_ASYNC_LOADGO:
         if (!ksched_async_allowed()) return EINVFN;
         break;
-#endif
     case PE_GOTHENFREE:
         p = (PD *) tail;
         /* The allocation can fail; retain the parent's ownership until it
          * succeeds so an ENSMEM return leaves the retained basepage freeable. */
         if (!kproc_create(p))
             return ENSMEM;
-#if CONF_WITH_MULTITHREADING
         if (!ksched_dispatching()) return run_scheduled(p, TRUE);
-#endif
         if (!prepare_launch(p))
             return ENSMEM;
         /* set the owner of the memory to be this process */
@@ -826,9 +788,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         p = (PD *) tail;
         if (flag == PE_GO && !kproc_create(p))
             return ENSMEM;
-#if CONF_WITH_MULTITHREADING
         if (!ksched_dispatching()) return run_scheduled(p, FALSE);
-#endif
         if (flag == PE_GO && !prepare_launch(p))
             return ENSMEM;
         proc_go(p, 0);
@@ -941,9 +901,7 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
      * or the parent
      */
     owner = (replacement || flag == PE_LOADGO
-#if CONF_WITH_MULTITHREADING
              || flag == PE_ASYNC_LOADGO
-#endif
             ) ? p : run;
     set_owner(p, owner);
     set_owner(env_ptr, owner);
@@ -1035,53 +993,39 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
      * references. Managed launches allocate the group before preparation;
      * their later failure path disposes these references explicitly. */
     if (flag != PE_LOAD
-#if CONF_WITH_MULTITHREADING
         && flag != PE_ASYNC_LOADGO
         && ksched_dispatching()
-#endif
         && !prepare_launch(cur_p)) {
-#if CONF_WITH_MULTITHREADING
         KSCHED_CLEANUP_SCOPE scope = {0};
         ksched_cleanup_begin(&scope);
-#endif
         kproc_destroy(cur_p);
         xexec_free(USERPTR_TO_PTR(cur_p->p_env));
         xexec_free(cur_p);
-#if CONF_WITH_MULTITHREADING
         ksched_cleanup_end(&scope);
-#endif
         return ENSMEM;
     }
-#if CONF_WITH_MULTITHREADING
     {
     KSCHED_CLEANUP_SCOPE scope = {0};
     /* A prepared association stays private through inherited-resource
      * acquisition and its complete failure cleanup. */
     ksched_cleanup_begin(&scope);
-#endif
-#if CONF_WITH_MULTITHREADING && (CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST)
+#if CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST
     rc = replacement ? E_OK : (flag == PE_LOADGO && ksched_test_nested_injected(6) ? ENSMEM : init_pd_files(cur_p));
 #else
     rc = replacement ? E_OK : init_pd_files(cur_p);
 #endif
     if (rc != E_OK) {
-#if CONF_WITH_MULTITHREADING
         /* A prepared nested association is still private: retire its THREAD
          * before the PROCESS it is attached to. */
         ksched_nested_cancel(cur_p);
-#endif
         kproc_destroy(cur_p);
         xexec_free(USERPTR_TO_PTR(cur_p->p_env));
         xexec_free(cur_p);
-#if CONF_WITH_MULTITHREADING
         ksched_cleanup_end(&scope);
-#endif
         return rc;
     }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope);
     }
-#endif
 
     /* invalidate instruction cache for the TEXT segment only
      * programs that jump into their DATA, BSS or HEAP are kindly invited
@@ -1089,7 +1033,6 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
      */
     invalidate_instruction_cache(((UBYTE *)cur_p) + sizeof(PD), hdr.text_bytes);
 
-#if CONF_WITH_MULTITHREADING
     if (flag == PE_ASYNC_LOADGO) {
         rc = directory ? fs_set_process_directory(directory,cur_p) : E_OK;
         if (rc == E_OK && observe) {
@@ -1107,15 +1050,12 @@ static long exec_common(WORD flag, char *path, char *tail, char *env,
         else if (observe) *observe = observed; /* kernel output, no fallible work follows */
         return rc;
     }
-#endif
     if (flag != PE_LOAD) {
-#if CONF_WITH_MULTITHREADING
         if (!ksched_dispatching()) {
             rc = ksched_exec(cur_p, TRUE, &scheduled_result);
             if (rc < 0) proc_discard_scheduled(cur_p);
             return rc < 0 ? rc : scheduled_result;
         }
-#endif
         proc_go(cur_p, 0);
         /* Returns here once
          * the child has exited: its exit code is in the launcher's D0. */
@@ -1473,9 +1413,7 @@ static void proc_enter_user(WORD entry_type)
 
 static void proc_go(PD *p, WORD entry_type)
 {
-#if CONF_WITH_MULTITHREADING
     PD *controller=ksched_launch_controller(p);
-#endif
     KDEBUG(("BDOS xexec: trying to load (and execute) a process on %p ...\n",p->p_tbase));
     /* PTR_TO_USERPTR(), not the unchecked cast: `run` here is always
      * either a real, alloc_tpa()'d PD or the first process's parent,
@@ -1485,15 +1423,9 @@ static void proc_go(PD *p, WORD entry_type)
      * back and dereference it on every Pterm(), so a truncated value
      * here would fault there instead of trapping at the point of
      * corruption. */
-#if CONF_WITH_MULTITHREADING
     p->p_parent=PTR_TO_USERPTR(controller ? controller : run);
-#else
-    p->p_parent = PTR_TO_USERPTR(run);
-#endif
 #if CONF_WITH_KPROC
-#if CONF_WITH_MULTITHREADING
     if (!controller && !kproc_clone_startup(p))
-#endif
         kproc_set_parent(p, run);   /* clone parent retain was prepared before commit */
 #endif
     /* A ring-3 process cannot see its launcher's basepage, nor the
@@ -1502,11 +1434,9 @@ static void proc_go(PD *p, WORD entry_type)
         p->p_parent = PTR_TO_USERPTR_UNCHECKED((PD *)(uintptr_t)kproc_ancestors_va(p));
 
     /* the new process is the one to run */
-#if CONF_WITH_MULTITHREADING
     /* No-fail: a prepared nested execution becomes this carrier's innermost
      * owner, with the enclosing owner and launcher chain recorded. */
     ksched_nested_enter(p);
-#endif
 #if CONF_WITH_KPROC
     kproc_mark_started(p);
 #endif
@@ -1520,7 +1450,6 @@ static void proc_go(PD *p, WORD entry_type)
     proc_enter_user(entry_type);
 }
 
-#if CONF_WITH_MULTITHREADING
 LONG proc_prepare_scheduled(PD *p)
 {
     if (!kproc_unlaunched(p)) return EIMBA;
@@ -1547,7 +1476,6 @@ LONG proc_start_scheduled(PD *p, BOOL take_ownership)
     proc_go(p, 0);
     return run->p_dreg[0];
 }
-#endif
 
 #if ARCH_X86_64
 LONG proc_prepare_accessory(PD *p)
@@ -1569,25 +1497,19 @@ LONG proc_start_accessory(PD *p)
 
 #endif
 
-#if ARCH_X86_64 || CONF_WITH_MULTITHREADING
 void proc_discard_scheduled(PD *p)
 {
     KPROC *process;
-#if CONF_WITH_MULTITHREADING
     KSCHED_CLEANUP_SCOPE scope={0};
     ksched_cleanup_begin(&scope);
-#endif
     process=kproc_unlaunched(p)?kproc_retain(p):NULL;
     if (process) {
         if (!kproc_prepare_discard(process)) panic("unstarted allocation disposal authentication failed");
         proc_dispose_process(process);
         kproc_release(process);
     }
-#if CONF_WITH_MULTITHREADING
     ksched_cleanup_end(&scope); /* enclosing launch cleanup owns the checkpoint */
-#endif
 }
-#endif
 
 #if ARCH_X86_64
 void proc_discard_accessory(PD *p)
@@ -1623,16 +1545,12 @@ void proc_dispose_process(KPROC *process)
 #endif
     if (complete) {
         kproc_complete(p, status);
-#if CONF_WITH_MULTITHREADING
         ksched_exiting(p, status);
-#endif
     }
     proc_release_resources(p, FALSE);
     kproc_finish_discard_allocations(process);
-#if CONF_WITH_MULTITHREADING
     if (complete)
         ksched_exited_identity(process, p);
-#endif
     kproc_publish_observers(process);
 }
 
@@ -1642,9 +1560,7 @@ void proc_finalize_exit(KPROC *process, UWORD status, BOOL resident, ULONG resid
 {
     PD *p;
     FS_ERROR_STATE saved_error;
-#if CONF_WITH_MULTITHREADING
     BOOL managed, nested;
-#endif
 
     /* Only the disk-error unwinder is supported by cleanup callbacks.
      * kdos_fclose catches recoverable errors locally. An escaping disk error
@@ -1666,10 +1582,8 @@ void proc_finalize_exit(KPROC *process, UWORD status, BOOL resident, ULONG resid
     if (!kproc_commit_exit_handoff(process, &p))
         panic("invalid exit handoff");
     kproc_complete(p, status);
-#if CONF_WITH_MULTITHREADING
     managed = ksched_finalizing_process(process);
     ksched_exiting(p, status);
-#endif
 #if CONF_WITH_PROCMEM
     if (resident) {
         proc_resident_pd = p;
@@ -1680,34 +1594,26 @@ void proc_finalize_exit(KPROC *process, UWORD status, BOOL resident, ULONG resid
     UNUSED(resident_len);
 #endif
     proc_release_resources(p, TRUE);
-#if CONF_WITH_MULTITHREADING
     ksched_exited_identity(process, p);
     /* Nested THREAD ownership can be the final KASPACE/allocation pin.
      * Retire it after the launcher has stopped, before making completion
      * observable. The caller's handoff reference keeps PROCESS alive. */
     nested = ksched_nested_leave(process);
-#endif
-#if CONF_WITH_MULTITHREADING
     if (!managed)
-#endif
         kproc_publish_observers(process);
-#if CONF_WITH_MULTITHREADING && (CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST)
+#if CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST
     if (nested) ksched_test_nested_published(process);
 #endif
-#if CONF_WITH_MULTITHREADING
     UNUSED(nested);
-#endif
     *fs_error_current() = saved_error;
 }
 
 BOOL proc_prepare_completion(KPROC *process, struct kthread *thread, UWORD status)
 {
-#if CONF_WITH_MULTITHREADING
     /* Runnable scheduler integration must account for task completion,
      * orphaning and its separate stack handoff before using this path. */
     if (ksched_active())
         return FALSE;
-#endif
     if (!kproc_request_completion(process, thread, status))
         return FALSE;
     return TRUE;
@@ -1738,36 +1644,24 @@ void xterm(UWORD rc)
     PFVOID userterm;
     PD *p = run;
     KPROC *fallback_observer = NULL;
-#if CONF_WITH_MULTITHREADING
     KPROC *exit_identity;
-#endif
-#if CONF_WITH_MULTITHREADING
     KTHREAD *thread = ksched_exit_thread(p);
     if (ksched_cleanup_active()) panic("nonreturning termination inside protected cleanup");
-#if CONF_WITH_MULTITHREADING
     if (thread) {
         ksched_enter_exit(p);
         (void)kproc_group_status(kthread_process(thread), &rc);
     }
-#endif
-#endif
 
-#if CONF_WITH_MULTITHREADING
     kproc_require_exit_thread(p, thread);
-#else
-    kproc_require_no_threads(p);
-#endif
 #if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_CALLBACKS
     x86_64_memtest_callback_exit(p, rc);
 #endif
 
-#if CONF_WITH_MULTITHREADING
     if (!thread || (kproc_thread_is_sole(kthread_process(thread), thread)
 #if CONF_WITH_SIGNALS
                     && !kproc_signal_killed(kthread_process(thread))
 #endif
                    ))
-#endif
     {
         userterm = (PFVOID)Setexc(0x102, (long)-1L);
         protect_v((PFLONG)userterm); /* process-wide hook, preserving d2/a2 */
@@ -1797,16 +1691,12 @@ void xterm(UWORD rc)
         panic("xterm: process disposal already committed");
     fallback_observer = kproc_retain(p);
     if (!fallback_observer) panic("fallback observer retention failed");
-#if CONF_WITH_MULTITHREADING
     exit_identity = fallback_observer; /* Borrowed from local or launcher ownership. */
-#endif
     if (proc_defer_observer(p, fallback_observer)) fallback_observer = NULL;
 #if CONF_WITH_KPROC
     kproc_complete(p, rc);
 #endif
-#if CONF_WITH_MULTITHREADING
     ksched_exiting(p, rc);
-#endif
 #if CONF_WITH_KPROC
     /* not run->p_parent: that field is in the process's own writable
      * memory, and run->p_dreg[0] is written through the result below */
@@ -1815,11 +1705,9 @@ void xterm(UWORD rc)
     run = (PD *)USERPTR_TO_PTR(run->p_parent);
 #endif
     proc_release_resources(p, TRUE);
-#if CONF_WITH_MULTITHREADING
     /* All process resources are gone. No cleanup can return to the caller
      * through the disk-error handler after making its successor runnable. */
     ksched_exited_identity(exit_identity, p);
-#endif
     /* gouser() will store the current value of D0 in the active PD
      * so it cannot be used here. See proc_go() above.
      * termuser() will enter the gouser() code at the proper place.
@@ -1841,11 +1729,7 @@ void proc_fault(const char *cause, UQUAD code, UQUAD address, UQUAD pc, UQUAD sp
 
     kcprintf("process fault: %s code=0x%lx addr=0x%lx pc=0x%lx sp=0x%lx\n",
              cause, (long)code, (long)address, (long)pc, (long)sp);
-#if CONF_WITH_MULTITHREADING
     ksched_fault(run, 11); /* Keep a specific CPU/paging signal if already recorded. */
-#else
-    kproc_note_fault(run, 11);
-#endif
 #if CONF_WITH_USER_CALLBACKS
     user_callback_fault();
 #endif
@@ -1860,11 +1744,9 @@ void proc_fault(const char *cause, UQUAD code, UQUAD address, UQUAD pc, UQUAD sp
  */
 long xtermres(long blkln, WORD rc)
 {
-#if CONF_WITH_MULTITHREADING
     KTHREAD *thread = ksched_exit_thread(run);
     if (thread && !kproc_thread_is_sole(kthread_process(thread), thread))
         return EACCDN;
-#endif
 #if ARCH_X86_64
     /* An accessory is owned by the AES session and must drain on restart. */
     if (x86_64_process_is_accessory())

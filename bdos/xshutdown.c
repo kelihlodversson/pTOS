@@ -22,9 +22,7 @@
 #include "kprint.h"
 #include "shutdown.h"
 #include "string.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
 #include "kproc.h"
 
 /* set when a Shutdown() has started; a second one is refused */
@@ -116,9 +114,7 @@ long xshutdown(LONG mode)
     if (shutting_down)
         return EACCDN;       /* already on its way */
     shutting_down = TRUE;
-#if CONF_WITH_MULTITHREADING
     ksched_shutdown_begin();
-#endif
 
     /* every open file of every process, then the buffers */
     close_files();

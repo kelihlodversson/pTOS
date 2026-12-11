@@ -15,7 +15,7 @@ config CONF_WITH_CUIS
 
 config CONF_WITH_CUIS_OBSERVER_TEST
     bool "TEST ONLY: CUIS PROCESS observer diagnostics"
-    depends on CONF_WITH_CUIS && CONF_WITH_MULTITHREADING
+    depends on CONF_WITH_CUIS
     default n
     help
       Count operation-local observer references and enable the native

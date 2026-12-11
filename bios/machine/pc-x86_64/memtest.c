@@ -68,12 +68,10 @@
 #if CONF_WITH_SSYSTEM
 #include "../../../bdos/ssystem.h"
 #endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "../../../bdos/arch/x86_64/thread_startup_x32.h"
 #include "../../../bdos/arch/x86_64/thread_return_x32.h"
 #include "../../../bdos/thread_startup_backend.h"
-#endif
 #include "../../../bdos/proc.h"
 #if CONF_WITH_ELF_VECTOR_ENTRY_TEST
 #include "../../../bdos/region_selftest.h"
@@ -183,7 +181,6 @@ void x86_64_memtest_exit_handoff(KPROC *process, PD *pd, UQUAD stack_phys,
     exit_handoff_stages[stage]++;
 }
 
-#if CONF_WITH_MULTITHREADING
 static ULONG task_thread_stages[8];
 static ULONG live_process_thread_reaps;
 void x86_64_memtest_task_thread(KTHREAD *thread, UQUAD stack_phys, UWORD stage)
@@ -214,7 +211,6 @@ void x86_64_memtest_task_thread(KTHREAD *thread, UQUAD stack_phys, UWORD stage)
     }
     task_thread_stages[stage]++;
 }
-#endif
 
 /* Everything that must be exactly the same before and after a cycle. */
 typedef struct {
@@ -242,12 +238,10 @@ static ULONG dir_refs(void)
  * before asserting final resource baselines or releasing those contexts. */
 static void settle_scheduler(void)
 {
-#if CONF_WITH_MULTITHREADING
     ULONG start=(ULONG)hz_200;
     if(ksched_dispatching()) return;
     while(ksched_active() && (ULONG)((ULONG)hz_200-start)<1000) ksched_yield();
     CHECK(!ksched_active(),"independent scheduler work drains through explicit cooperative entries");
-#endif
 }
 
 static void snap(SNAP *s)
@@ -1459,7 +1453,6 @@ static void test_process_validation(void)
 static PD *disposal_test_pd;
 static KPROC *disposal_test_observer;
 static unsigned disposal_test_commits;
-#if CONF_WITH_MULTITHREADING
 struct test_thread_execution {
     KTHREAD_STACK stack;
     PADDR syscall_stack;
@@ -1476,9 +1469,7 @@ static void test_thread_reclaim(void *resource)
         execution->syscall_stack = 0;
     }
 }
-#endif
 
-#if CONF_WITH_MULTITHREADING
 static struct {
     BOOL enabled, seen;
     KPROC *owner;
@@ -1492,10 +1483,8 @@ static struct {
     LONG nested_enclosing_depth;
     PROCESS_OBSERVER *observer, *peer;
 } retiring_probe;
-#endif
 void x86_64_memtest_disposal_committed(PD *pd)
 {
-#if CONF_WITH_MULTITHREADING
     static char command[]={2,'O','n',0}, environment[]={0,0}, nested_command[]={2,'O','y',0};
     PROCESS_OBSERVER *late=NULL;
     PROCESS_COMPLETION completion;
@@ -1504,7 +1493,6 @@ void x86_64_memtest_disposal_committed(PD *pd)
         ULONG root_passes=ksched_test_retiring_root_passes();
         retiring_probe.enabled=FALSE;
         retiring_probe.seen=TRUE;
-#if CONF_WITH_MULTITHREADING
         if (retiring_probe.request_cancel) {
             KSCHED_CLEANUP_SCOPE nested_scope={0};
             UWORD group_status;
@@ -1518,7 +1506,6 @@ void x86_64_memtest_disposal_committed(PD *pd)
             CHECK(kproc_group_status(kthread_process(current),&group_status) && group_status==0x2468,
                   "nested guard release does not consume or deliver the admitted group exit");
         }
-#endif
         CHECK(ksched_wait(retiring_probe.pid,1,0)==EFILNF,
               "cleanup callback cannot observe an uncommitted or retiring public child");
         if (retiring_probe.expect_yield) {
@@ -1560,7 +1547,6 @@ void x86_64_memtest_disposal_committed(PD *pd)
         if (third>0) CHECK(proc_exec_handle_close(deferred_reentry.owner,third)==E_OK,
                            "rejected competing commit retains safely closable preparation");
     }
-#endif
     if (pd != disposal_test_pd)
         return;
     disposal_test_commits++;
@@ -1660,11 +1646,9 @@ static void test_kthread_live_disposal(void)
     WORD pid;
     UWORD status;
     char bytes[4];
-#if CONF_WITH_MULTITHREADING
     struct test_thread_execution execution;
     BOOL attached;
     uintptr_t syscall_top;
-#endif
 
     snap(&s);
     pd = new_basepage();
@@ -1691,7 +1675,6 @@ static void test_kthread_live_disposal(void)
         same(&s, "failed deferred-disposal setup");
         return;
     }
-#if CONF_WITH_MULTITHREADING
     bzero(&execution, sizeof(execution));
     attached = kthread_stack_allocate(&execution.stack);
     CHECK(attached, "allocate execution stack for safe-context handoff");
@@ -1712,7 +1695,6 @@ static void test_kthread_live_disposal(void)
             kstack_free(execution.syscall_stack);
         }
     }
-#endif
     CHECK(!kthread_reap(a), "thread cannot be reclaimed before stop");
     run = pd;
     handle = DISK_CALL(xopen("C:\\X32HELLO.TOS", 0));
@@ -1734,19 +1716,15 @@ static void test_kthread_live_disposal(void)
     }
     CHECK(!kthread_start(a), "disposal-pending process cannot start a prepared execution");
     CHECK(kthread_stop(a) && !kthread_stop(a), "thread stop is once-only");
-#if CONF_WITH_MULTITHREADING
     if (attached)
         CHECK(execution.stack.physical && execution.syscall_stack && !execution.reclaims,
               "stopping thread retains scheduler and syscall stacks");
     CHECK(!kthread_set_execution(a, &execution, test_thread_reclaim),
           "stopped thread rejects new execution resources");
-#endif
     CHECK(kthread_reap(a), "reclaim stopped thread from safe context");
-#if CONF_WITH_MULTITHREADING
     if (attached)
         CHECK(!execution.stack.physical && !execution.syscall_stack && execution.reclaims == 1,
               "safe-context reap frees both stacks once");
-#endif
     if (handle >= NUMSTD) {
         run = pd;
         CHECK(kproc_ref_has_basepage(observer) && fs_handle_lookup(handle,&file)==E_OK && file.slot,
@@ -1837,11 +1815,8 @@ static void test_kthread_completion(void)
     CHECK(kthread_stop(a), "stop first thread before completion preflight");
     CHECK(!kthread_complete(a, 37),
           "unstarted process cannot publish an exit status");
-#if CONF_WITH_MULTITHREADING
     CHECK(!kproc_request_group_exit(observer, 37), "unstarted group rejects exit request");
-#endif
     kproc_mark_started(pd); /* simulate a process that has executed */
-#if CONF_WITH_MULTITHREADING
     {
         PROC_CLONE_ARGS args;
         PROC_CLONE_TRANSACTION *tx = NULL, *saved;
@@ -1867,7 +1842,6 @@ static void test_kthread_completion(void)
         CHECK(proc_clone(&args, &tx) == EACCDN && !tx,
               "group exit rejects fresh clone before allocation");
     }
-#endif
     CHECK(!kthread_complete(a, 37),
           "live sibling prevents process completion");
     CHECK(kthread_reap(a), "reap first stopped thread");
@@ -2286,7 +2260,6 @@ static void test_proc_clone_invalidation(void)
     kcprintf("x86-64 clone invalidation: %s\n", failures == before ? "PASS" : "FAIL");
 }
 
-#if CONF_WITH_MULTITHREADING
 /* These identity-only startup drafts never enter user code or backend stacks.
  * The bridge is exercised separately through the existing PROCESS launcher. */
 static void forbidden_startup_reclaim(void *resource)
@@ -2575,12 +2548,8 @@ static void native_observer_wait_hook(void)
     CHECK(cuis_observer_test_leases()==1,"real CUIS ARM retains its PROCESS lease through scheduler handoff");
     native_observer_wait.seen=TRUE;
     if (native_observer_wait.action==3) {
-#if CONF_WITH_MULTITHREADING
         CHECK(kproc_request_group_exit(native_observer_wait.owner,0x2468),
               "group cancellation latches while observed wait owns protected cleanup");
-#else
-        CHECK(FALSE,"cancellation fixture requires group termination support");
-#endif
     } else if (native_observer_wait.action==1) {
         CHECK(cuis_service(CUIS_SESSION_END,native_observer_wait.session)==E_OK,
               "retire actual endpoint while canonical observed wait retains it");
@@ -2832,7 +2801,6 @@ static void ordinary_observation_yield(void)
               "prepared ordinary child remains non-runnable and not wait-visible across native yield");
         if (ordinary_observation.scenario==4 || ordinary_observation.scenario>=12) {
             retiring_probe.request_cancel=ordinary_observation.scenario>=12;
-#if CONF_WITH_MULTITHREADING
             if (retiring_probe.request_cancel) {
                 CHECK(proc_exec_observe("C:\\X32HELLO.TOS",command,environment,NULL,&retiring_probe.peer)>0,
                       "prepare an independent peer before group cancellation");
@@ -2840,7 +2808,6 @@ static void ordinary_observation_yield(void)
                     CHECK(kproc_request_group_exit(ordinary_observation.parent,0x2468),
                           "group cancellation may already be pending before cleanup guard entry");
             }
-#endif
             retiring_probe.enabled=TRUE; retiring_probe.seen=FALSE; retiring_probe.expect_yield=TRUE;
             retiring_probe.pid=(WORD)ordinary_observation.pid;
             retiring_probe.observer=ordinary_observation.observer;
@@ -2955,7 +2922,7 @@ static void test_ordinary_observation(void)
     int before=failures;
     static const char command[]={2,'O','p',0}, environment[]={0,0};
     test_discarded_observation();
-    for (mode=0;mode<(CONF_WITH_MULTITHREADING ? (CONF_WITH_CUIS_OBSERVER_TEST ? 15:14):12);mode++) {
+    for (mode=0;mode<(CONF_WITH_CUIS_OBSERVER_TEST ? 15 : 14);mode++) {
         SNAP baseline;
         LONG loaded, status;
         PD *program;
@@ -3625,7 +3592,6 @@ static void test_proc_clone_startup(void)
     same(&baseline, "startup planning, invalidation and complete rollback");
     kcprintf("x86-64 startup draft: %s\n", failures == before ? "PASS" : "FAIL");
 }
-#endif
 
 static void test_kproc_pending_ownership(void)
 {
@@ -4324,7 +4290,6 @@ static long run_probe(char mode)
         fault_observer = kproc_retain(pd);
         CHECK(fault_observer != NULL, "fault probe observer attaches before execution");
     }
-#if CONF_WITH_MULTITHREADING
     if (mode == '=' || mode == '<' || mode == '(' || mode == ')' || mode == '"' ||
         mode == '.' || mode == '>' || mode == ',' || mode == '_' || mode == ';' || mode == '/' || mode == '-' || mode == '*') {
         PD *programs[1]; LONG results[1];
@@ -4333,7 +4298,6 @@ static long run_probe(char mode)
         if (!rc) rc = ksched_run(programs, 1, results);
         if (!rc) return results[0];
     } else
-#endif
     rc = Pexec(PE_KERNEL|PE_GOTHENFREE, "", (char *)pd, NULL);
     if (rc < 0) {
         set_owner(pd, pd);
@@ -5236,7 +5200,6 @@ static void test_cuis_scheduler(void)
 }
 #endif
 
-#if CONF_WITH_MULTITHREADING
 /* These probes leave a named file for their observer to read. Include its
  * persistent directory identity in the inner launch baseline, then check
  * the complete create/launch/unlink lifetime against the outer baseline. */
@@ -5255,17 +5218,14 @@ static void retire_probe_file(const SNAP *before, const char *path)
     CHECK(Fdelete(path) == E_OK, "unlink shared THREAD probe file");
     same(before, "file identity and PROCESS resources released after unlink");
 }
-#endif
 
 static void test_ring3(void)
 {
     SNAP s;
     long rc;
     int k, refused = 0, ran = 0;
-#if CONF_WITH_MULTITHREADING
     int public_before = failures;
     ULONG live_reaps_before = live_process_thread_reaps;
-#endif
 
 #if CONF_WITH_CUIS
     {
@@ -5275,7 +5235,6 @@ static void test_ring3(void)
     }
 #endif
 
-#if CONF_WITH_MULTITHREADING
     probe_expect(',', 0, "public SAME_PROCESS dispatch, private stacks/registers, Pterm/fault isolation, TSR refusal and scheduler growth");
     prepare_probe_file(&s, "C:\\THRLEAD.TMP");
     probe_expect('_',0x66,"initial Pterm retains PROCESS files until final sibling exit");
@@ -5346,7 +5305,6 @@ static void test_ring3(void)
         same(&s,"public clone TSR transient execution resources reclaimed");
     }
     kcprintf("x86-64 public Pclone: %s\n", failures == public_before ? "PASS" : "FAIL");
-#endif
 
     /* entry through the process-entry contract, a GEMDOS call across the
      * syscall boundary, and the exit code coming back */
@@ -5460,7 +5418,7 @@ static void test_ring3(void)
         CHECK(aspace_file_cross_shares() != shares, "nested CUIS clients reuse DSO pages");
         kcprintf("x86-64 CUIS sessions: %s\n", failures == before ? "PASS" : "FAIL");
     }
-#if CONF_WITH_CUIS_RECEIPT_TEST && CONF_WITH_MULTITHREADING && CONF_WITH_MMAP
+#if CONF_WITH_CUIS_RECEIPT_TEST && CONF_WITH_MMAP
     {
         int receipt_before=failures;
         probe_expect(2, 0, "real THREAD faults before and after descriptor-backed CH_EXIT publication");
@@ -5572,29 +5530,16 @@ static void test_ring3(void)
     probe_expect('e', 0, "a process runs normally after the faults");
     snap(&s);
     x86_64_memtest_fail_next_exit_handoff();
-#if CONF_WITH_MULTITHREADING
     /* The refusal needs a child without a THREAD: keep this one nested
      * launch on the untracked carrier contract (#713). */
     (void)ksched_test_nested(0x20);
     CHECK(run_probe('n') == 0, "nested failed exit handoff preserves legacy termination");
-#else
-    CHECK(run_probe('e') == 0, "failed exit handoff preserves legacy termination");
-#endif
     same(&s, "failed exit handoff rollback");
     observe_probe_fault = TRUE;
-#if !CONF_WITH_MULTITHREADING
-    /* A managed THREAD must never fall back while still attached. The
-     * nested probe above covers its untracked child's refusal path. */
-    x86_64_memtest_fail_next_exit_handoff();
-#endif
     CHECK(run_probe('\001') == 0xffff, "fault exit preserves full result and independent observation");
     observe_probe_fault = FALSE;
     same(&s, "failed fault handoff observer rollback");
-#if CONF_WITH_MULTITHREADING
     CHECK(fallback_observer_stages == 2, "nested refused exit publishes observer after stack reclamation");
-#else
-    CHECK(fallback_observer_stages == 4, "refused normal/fault exits publish observers after stack reclamation");
-#endif
 
     /*
      * A ring-3 process runs another from inside its own system call
@@ -5637,9 +5582,7 @@ static void test_ring3(void)
         same(&s, "nested Pexec from ring 3");
     }
 
-#if CONF_WITH_MULTITHREADING
     probe_expect('^', 0, "Pclone validates ring-3 arguments before rejecting the unavailable backend");
-#endif
     /* BIOS and XBIOS pointer arguments are checked per call (#352) */
     probe_expect('A', 0, "bad BIOS/XBIOS pointers are refused, calls that would give the kernel a user address are refused, valid ones let through");
     {
@@ -6129,12 +6072,10 @@ void x86_64_memtest_run(void)
     test_kthread_relationships();
     test_proc_clone();
     test_proc_clone_invalidation();
-#if CONF_WITH_MULTITHREADING
     test_proc_clone_startup();
     test_return_bridge();
 #if CONF_WITH_MMAP
     test_clone_execution();
-#endif
 #endif
     test_checked_file_references();
     test_kthread_live_disposal();
@@ -6148,16 +6089,12 @@ void x86_64_memtest_run(void)
     test_move_private();
     test_backing_media_change();
     test_unlinked_backing();
-#if CONF_WITH_MULTITHREADING
     /* The ring-3 probes test the nested carrier (#713) the kernel still uses
      * for its own launches: keep their own Pexec(0) children on it rather
      * than anchoring them (#1015, tested by the regression suite). */
     (void)ksched_test_nested(0x22);
-#endif
     test_ring3();
-#if CONF_WITH_MULTITHREADING
     (void)ksched_test_nested(0x23);
-#endif
 #if CONF_WITH_ELF_VECTOR_ENTRY_TEST
     kproc_static_elf_selftest();
 #endif

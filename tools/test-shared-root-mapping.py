@@ -16,9 +16,10 @@ with tempfile.TemporaryDirectory(prefix='ptos-shared-root-') as directory:
     config = kconfiglib.Kconfig("tools/hosted-Kconfig", warn_to_stderr=False)
     config.load_config('configs/pc-x86_64_defconfig')
     config.load_config('tools/hosted-legacy-profile.config', replace=False)
-    for name in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_ELF_SHARED',
+    for name in ('CONF_WITH_ELF_SHARED',
                  'CONF_WITH_CUIS', 'CONF_WITH_USER_CALLBACKS'):
         config.syms[name].set_value(0)
+    config.syms['CONF_WITH_FORK'].set_value(0)
     config.syms['CONF_WITH_MMAP'].set_value(2)
     config.syms['CONF_WITH_X86_64_MEMTEST'].set_value(2)
     assert config.syms['CONF_WITH_MMAP'].str_value == 'y'
@@ -33,20 +34,6 @@ with tempfile.TemporaryDirectory(prefix='ptos-shared-root-') as directory:
         '-fno-pie', '-no-pie', '-ffunction-sections', '-fdata-sections',
         '-iquote', 'include', '-I' + str(work), '-Iinclude/arch/x86_64',
         '-idirafter', 'include', '-iquote', 'bdos', '-iquote', 'fs',
-        'tests/'+fixture+'.c', 'bdos/kthread.c',
+        'tests/'+fixture+'.c', 'bdos/kthread.c', 'bdos/kowner.c', 'tests/kowner_model.c',
         '-Wl,--gc-sections', '-o', str(work / fixture)], check=True)
         subprocess.run([str(work / fixture)], check=True)
-
-    config.syms['CONF_WITH_MULTITHREADING'].set_value(2)
-    config.syms['CONF_WITH_FORK'].set_value(0)
-    assert config.syms['CONF_WITH_MULTITHREADING'].str_value=='y'
-    config.write_config(str(work/'config'))
-    subprocess.run([sys.executable,'tools/genconfig.py','--kconfig','tools/hosted-Kconfig',
-        '--config',str(work/'config'),'--header',str(work/'autoconf.h'),
-        '--makefile',str(work/'auto.conf')],check=True)
-    subprocess.run(cc+['-fno-builtin','-std=gnu90','-O2','-Wall','-Wextra','-Werror',
-        '-fno-pie','-no-pie','-ffunction-sections','-fdata-sections',
-        '-iquote','include','-I'+str(work),'-Iinclude/arch/x86_64','-idirafter','include',
-        '-iquote','bdos','-iquote','fs','tests/user_copy_owner.c','bdos/kthread.c',
-        'bdos/kowner.c','tests/kowner_model.c','-Wl,--gc-sections','-o',str(work/'native-copy')],check=True)
-    subprocess.run([str(work/'native-copy')],check=True)

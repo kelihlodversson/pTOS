@@ -2,7 +2,6 @@
  * Timer policy and test-only preparation are separate admission gates. */
 #include "emutos.h"
 
-#if CONF_WITH_MULTITHREADING
 #include "kthread_context.h"
 #include "ksched.h"
 #include "kaspace.h"
@@ -156,5 +155,4 @@ void x86_64_restart_user_irq(X86_USER_IRQ_FRAME *frame)
     memcpy(frame,&c->image,sizeof(*frame));
     interrupt_restart_ack(execution);
 }
-#endif
 #endif

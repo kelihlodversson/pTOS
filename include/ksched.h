@@ -32,7 +32,6 @@ BOOL ksched_async_allowed(void);
  * destroyed here; callers must never resume dispatch after shutting files down. */
 void ksched_shutdown_begin(void);
 PD *ksched_launch_controller(PD *pd); /* current task only, never a nested execution */
-#if CONF_WITH_MULTITHREADING
 /* IRQ entry/owner publication only: no callback, allocation or dispatch.
  * The owner publishes durable readiness before ending its masked IRQ/owner
  * section. A registered wait retains the source; notification retains no
@@ -95,7 +94,6 @@ struct thread_startup_draft *ksched_thread_startup(PD *pd);
 BOOL ksched_sibling_launch(PD *pd);
 BOOL ksched_take_syscall_stack(PD *pd, struct thread_startup_stack *owner);
 LONG ksched_clone_dispatch(void **slot, struct proc_clone_transaction *, LONG *status);
-#endif
 struct kthread;
 struct kproc;
 /* The THREAD that authentically executes `pd` on this CPU: the current task's
@@ -104,7 +102,6 @@ struct kproc;
  * Finish is called off the child syscall stack, before the common PROCESS
  * finalizer; task-stack reclamation remains root-only. */
 struct kthread *ksched_exit_thread(PD *pd);
-#if CONF_WITH_MULTITHREADING
 /* Synchronous nested PROCESS execution on the calling THREAD's carrier
  * (doc/native-scheduler-plan.txt, "Nested continuation ownership").
  * prepare: fallible and private; constructs the nested PROCESS's address
@@ -126,13 +123,10 @@ LONG ksched_test_nested(UWORD selector); /* counters 0-13, arm stage 0x10+n, 0x2
 BOOL ksched_test_nested_injected(UWORD stage);
 void ksched_test_nested_published(struct kproc *process);
 #endif
-#endif
-#if CONF_WITH_MULTITHREADING
 /* Only terminates at an owned syscall continuation; nested children defer it. */
 void ksched_cancel_point(void);
 void ksched_enter_exit(PD *pd); /* suppress recursive delivery through termination hooks */
 LONG ksched_termgrp(UWORD status);
-#endif
 /* Finalizer ownership survives THREAD stop; nested foreign PROCESSes do not
  * use this task's public-wait publication boundary. No reference transfer. */
 BOOL ksched_finalizing_process(const struct kproc *process);
@@ -153,7 +147,6 @@ BOOL ksched_block(BOOL (*ready)(void *), void *argument);
 typedef enum { KSCHED_WAIT_UNMANAGED, KSCHED_WAIT_READY, KSCHED_WAIT_CANCELLED, KSCHED_WAIT_SIGNAL } KSCHED_WAIT_RESULT;
 BOOL ksched_cancellation_pending(void); /* query only; never exits or consumes events */
 KSCHED_WAIT_RESULT ksched_wait_cancelable(BOOL (*ready)(void *), void *argument);
-#if CONF_WITH_MULTITHREADING
 struct ksched_wait_observation;
 /* Owner exclusion must span observe/check/admit; retain source and argument
  * through return. A generation change is a wake hint even if a competing
@@ -161,7 +154,6 @@ struct ksched_wait_observation;
  * Current serialization is local IRQ exclusion, NOT an SMP owner lock. */
 KSCHED_WAIT_RESULT ksched_wait_cancelable_observed(BOOL (*ready)(void *), void *argument,
                                                  const struct ksched_wait_observation *observation);
-#endif
 #if CONF_WITH_SIGNALS
 KSCHED_WAIT_RESULT ksched_wait_signal_observed(BOOL (*ready)(void *), void *argument,
                                               const struct ksched_wait_observation *observation);
@@ -209,9 +201,7 @@ LONG ksched_defer_cancel(void);
 struct kproc;
 void proc_dispose_process(struct kproc *process);
 LONG ksched_yield(void);
-#if CONF_WITH_MULTITHREADING
 LONG ksched_join(ULONG tid, UQUAD status);
-#endif
 LONG ksched_wait(WORD pid, WORD options, UQUAD usage);
 /* Internal full-result projection of the SAME public PROCESS reap. Claims
  * only the requested PID for this TID; cancellation releases before checkpoint.

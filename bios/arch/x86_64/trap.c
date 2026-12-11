@@ -152,7 +152,6 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3);
  */
 /* The loaded swap state belongs to this CPU alongside its entry stack slots. */
 
-#if CONF_WITH_MULTITHREADING
 #include "arch/x86_64/irqframe.h"
 #include "../../../bdos/interrupt_restart.h"
 void x86_64_irq_read_controls(X86_IRQ_CONTROLS *c)
@@ -185,7 +184,6 @@ void x86_64_irq_restore_user_segments(const X86_IRQ_CONTROLS *c)
     x86_64_wrmsr(0xc0000100UL,0);
     x86_64_wrmsr(0xc0000101UL,0);
 }
-#endif
 #endif
 
 #if CONF_WITH_SAVED_RETURN

@@ -122,14 +122,12 @@ x86_64_irq_common:
                  * any C call boundary, and an IRQ can interrupt code
                  * that had set it */
 
-#if CONF_WITH_MULTITHREADING
         /* Capture BEFORE dispatch/callback code changes live scratch state.
          * The original frame remains authoritative. Test kernels may
          * round-trip a fresh owned image here, before callbacks/dispatch. */
         mov     %rsp, %rdi
         call    C_SYM(x86_64_capture_user_irq)
         mov     X86_IRQ_VECTOR(%rsp), %rdi
-#endif
         call    C_SYM(x86_64_pc_irq_dispatch)
 #if CONF_WITH_CUIS && CONF_WITH_CDIS_SURFACES
         testb   $3, X86_IRQ_CS(%rsp)
