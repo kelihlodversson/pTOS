@@ -172,16 +172,19 @@ static int composition_checks(void)
     pointer_control_drag = TRUE;
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, CUIS_REGION_BACKGROUND, CUIS_SURFACE_DETACH, 0, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
-    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, CUIS_REGION_BACKGROUND, 0, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, CUIS_REGION_BACKGROUND, 0, 0, 0, CUIS_SURFACE_DRAWN) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, front, 2, 0, 0, CUIS_SURFACE_DRAWN) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, CUIS_SURFACE_DRAWN) == E_OK);
     test_images[1].width = 4;
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
     test_images[1].width = 0;
-    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 1, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 1, 0, CUIS_SURFACE_DRAWN) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, CUIS_SURFACE_DETACH, 0, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
     CHECK(!move_preview && pointer_capture == window_front && pointer_control_drag);
-    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, CUIS_SURFACE_DRAWN) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == E_OK);
     input_ticks += 4; cuis_compose_tick();
     /* The preview's blue channel is 44 (300 & 255), over the rear's 218. */
@@ -191,7 +194,7 @@ static int composition_checks(void)
     spans = span_count;
     input_ticks += 4; cuis_compose_tick();
     CHECK(span_count == spans && test_scanout[11] == 352);
-    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 0, 0, CUIS_SURFACE_DRAWN) == E_OK);
 
     pointer_capture = NULL;
     pointer_control_drag = FALSE;

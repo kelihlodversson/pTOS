@@ -59,6 +59,9 @@ static __inline__ void aes_discard_redraws(AES_APP_CONTEXT *app)
     windows->legacy_redraw = FALSE;
     windows->frame_dialogs = windows->frame_overlays = 0;
     __builtin_memset(windows->redraw_tokens,0,sizeof(windows->redraw_tokens));
+#if CONF_WITH_AES_OPAQUE_MOVES
+    __builtin_memset(windows->full_redraws,0,sizeof(windows->full_redraws));
+#endif
     __builtin_memset(windows->dialogs,0,sizeof(windows->dialogs));
 }
 

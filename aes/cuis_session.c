@@ -74,6 +74,9 @@ typedef struct cuis_window {
     ULONG image_revision;
     LONG image_x, image_y;
     ULONG overlay_tid;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    BOOL image_drawn;
+#endif
 #endif
     ULONG references; /* Registry/list reference plus retained event waiters. */
     BOOL retired;
@@ -556,11 +559,11 @@ static BOOL can_repaint_move_preview(const SCREEN_MODE_DESC *mode)
 {
     const CUIS_WINDOW *window;
 
-    if (background_front && (!background_front->background ||
+    if (background_front && (!background_front->background || !background_front->background->image_drawn ||
         !cdis_image_covers(background_front->background->image, mode->width, mode->height)))
         return FALSE;
     for (window = window_front; window; window = window->znext)
-        if (window->image_x || window->image_y ||
+        if (!window->image_drawn || window->image_x || window->image_y ||
             !cdis_image_covers(window->image, window->width + window->outset_right,
                               window->height + window->outset_bottom))
             return FALSE;
@@ -925,14 +928,15 @@ BOOL cuis_scanout_tracks_damage(void)
     return cdis_console_ready() && !console_owner && !console_process.file.owned && mapped_display();
 }
 
-static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd, UQUAD x, UQUAD y)
+static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd,
+                         UQUAD x, UQUAD y, UQUAD options)
 {
     CDIS_IMAGE *image = NULL, *old;
     CUIS_WINDOW *window;
     UQUAD flags;
     LONG result;
 
-    if (fd > UINT32_MAX) return EINVAL;
+    if (fd > UINT32_MAX || options > CUIS_SURFACE_DRAWN) return EINVAL;
     if ((handle == CUIS_REGION_MENU_BAR || handle == CUIS_REGION_BACKGROUND ||
          fd == CUIS_SURFACE_DETACH) && (x || y)) return EINVAL;
     if (handle == CUIS_REGION_MENU_BAR) {
@@ -981,6 +985,16 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd, UQUAD x, U
     }
     flags = cuis_input_lock();
     old = window->image;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (options == CUIS_SURFACE_DRAWN && old == image && image &&
+        window->image_x == (LONG)x && window->image_y == (LONG)y) {
+        window->image_drawn = TRUE;
+        cuis_input_unlock(flags);
+        cdis_image_release(image);
+        return E_OK;
+    }
+    window->image_drawn = image && options == CUIS_SURFACE_DRAWN;
+#endif
     window->image = image;
     window->image_x = x;
     window->image_y = y;
@@ -3212,7 +3226,7 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
     client = *find_owner(run);
     if (!client) return EACCDN;
 #if CONF_WITH_CDIS_SURFACES
-    if (function == CUIS_WINDOW_SURFACE) return bind_surface(client, a, b, c, d);
+    if (function == CUIS_WINDOW_SURFACE) return bind_surface(client, a, b, c, d, e);
 #endif
     if (function == CUIS_WINDOW_CREATE) {
         CUIS_WINDOW_FRAME frame = {0};
@@ -3274,6 +3288,9 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         window->image_revision = 0;
         window->image_x = window->image_y = 0;
         window->overlay_tid = overlay_tid;
+#if CONF_WITH_AES_OPAQUE_MOVES
+        window->image_drawn = FALSE;
+#endif
 #endif
         window->references = 1; window->retired = FALSE;
         window->client = client;
@@ -3393,6 +3410,10 @@ create_done:
         retained_move = window->visible && window->image && window->width == (LONG)d && window->height == (LONG)e;
 #endif
         cancel_controls(window);
+#if CONF_WITH_AES_OPAQUE_MOVES
+        if (window->width != (LONG)d || window->height != (LONG)e)
+            window->image_drawn = FALSE;
+#endif
         window->x = (LONG)b; window->y = (LONG)c;
         window->width = (LONG)d; window->height = (LONG)e;
         route_pointer(0);

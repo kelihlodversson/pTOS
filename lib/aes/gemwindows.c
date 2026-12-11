@@ -52,6 +52,20 @@ static BOOL end_redraw(AES_APP_CONTEXT *app, unsigned int level)
     if (vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
     windows->redraw_tokens[level] = 0;
     windows->redraw_scopes--;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    {
+        struct gem_window *window = windows->full_redraws[level].window;
+        if (window && window->open && window->native == windows->full_redraws[level].native &&
+            window->backing.surface == windows->full_redraws[level].surface &&
+            window->current.g_w == windows->full_redraws[level].width &&
+            window->current.g_h == windows->full_redraws[level].height) {
+            if (cuis_call6(CUIS_WINDOW_SURFACE,window->native,window->backing.fd,
+                           window->backing.x,window->backing.y,CUIS_SURFACE_DRAWN,0) == E_OK)
+                window->full_redraw_requested = FALSE;
+        }
+        windows->full_redraws[level].window = NULL;
+    }
+#endif
     return TRUE;
 }
 
@@ -298,6 +312,15 @@ static BOOL begin_message_redraw(const WORD message[8], AESGLOBAL *global, LONG 
     app->windows.legacy_redraw = TRUE;
     window = lookup(message[3],global);
     damage = (CUIS_RECT){message[4],message[5],message[6],message[7]};
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (window && window->native == native) {
+        GRECT work;
+        window->full_redraw_requested = window_work(window,&work,global) &&
+            work.g_w > 0 && work.g_h > 0 && damage.x <= work.g_x && damage.y <= work.g_y &&
+            damage.x + damage.width >= (LONG)work.g_x + work.g_w &&
+            damage.y + damage.height >= (LONG)work.g_y + work.g_h;
+    }
+#endif
     select_message_redraw(window && window->native == native ? window : NULL,&damage,global);
     if (message[2] > 0 && app->windows.legacy_redraw)
         app->redraw_payload_native = native;
@@ -531,6 +554,10 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
     if (border->g_w <= 0 || border->g_h <= 0 ||
         !mt_wind_calc(WC_WORK,0,border->g_x,border->g_y,border->g_w,border->g_h,NULL,NULL,NULL,NULL,NULL) ||
         ((window->kind & FRAME_GADGETS) && !prepare_window(window,border,&state,global))) return FALSE;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (border->g_w != window->current.g_w || border->g_h != window->current.g_h)
+        window->full_redraw_requested = FALSE;
+#endif
     if (visible && mt_graf_surface_handle(global)) {
         LONG width = min((LONG)border->g_w+2, min(32767,(LONG)graphics->metrics.width*2));
         LONG height = min((LONG)border->g_h+2, min(32767,(LONG)graphics->metrics.height*2));
@@ -555,6 +582,9 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
         }
         *old_backing = window->backing;
         window->backing = replacement;
+#if CONF_WITH_AES_OPAQUE_MOVES
+        window->full_redraw_requested = FALSE;
+#endif
     }
     if (visible && window->open && (old_backing->surface || border->g_x != window->current.g_x ||
                                      border->g_y != window->current.g_y))
@@ -1086,6 +1116,27 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
             (void)aes_end_legacy_redraw(global);
             return 0;
         }
+#if CONF_WITH_AES_OPAQUE_MOVES
+        {
+            AES_WINDOW_STATE *windows = window_state(global);
+            GRECT work;
+            /* A client completing a full visible-work redraw under its
+             * update grant can attest to the backing. Clipped work cannot. */
+            if (window->full_redraw_requested && r.g_w && r.g_h &&
+                windows->update_depth && !windows->frame_dialogs &&
+                windows->redraw_tokens[windows->update_depth-1] &&
+                windows->redraw_owner_tid == aes_redraw_tid() &&
+                window_work(window,&work,global) && r.g_x == work.g_x && r.g_y == work.g_y &&
+                r.g_w == work.g_w && r.g_h == work.g_h) {
+                unsigned int level = windows->update_depth - 1;
+                windows->full_redraws[level].window = window;
+                windows->full_redraws[level].native = window->native;
+                windows->full_redraws[level].surface = window->backing.surface;
+                windows->full_redraws[level].width = window->current.g_w;
+                windows->full_redraws[level].height = window->current.g_h;
+            }
+        }
+#endif
         break;
     case WF_HSLIDE: r.g_x = window->hslide; r.g_y = r.g_w = r.g_h = 0; break;
     case WF_VSLIDE: r.g_x = window->vslide; r.g_y = r.g_w = r.g_h = 0; break;
