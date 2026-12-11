@@ -282,7 +282,7 @@ static struct ptos_xfs_extensions second_extensions = {
 static void check_mounted_open(const char *path, BOOL create, WORD device)
 {
     UBYTE value;
-    LONG fd = create ? xfs_do_create(path, 0) : xfs_do_open(path, RW_MODE);
+    LONG fd = create ? xfs_do_create(path, 0, INT16_MAX) : xfs_do_open(path, RW_MODE);
 
     CHECK(fd == NUMSTD && sft[0].f_xfs);
     CHECK(xfs_read(sft[0].f_xfs, 1, &value) == 1 && value == device);
@@ -607,7 +607,7 @@ static void check_disk_cleanup(unsigned kind, LONG code)
         case 1: (void)xfs_do_chdir("C:\\FAULT"); break;
         case 2: case 11: (void)xfs_do_rename("C:\\FIRST\\A","C:\\SECOND\\B"); break;
         case 3: (void)xfs_do_open("C:\\A",0); break;
-        case 4: (void)xfs_do_create("C:\\A",0); break;
+        case 4: (void)xfs_do_create("C:\\A", 0, INT16_MAX); break;
         case 5: (void)xfs_do_mkdir("C:\\A"); break;
         case 6: (void)xfs_do_rmdir("C:\\A\\"); break;
         case 7: (void)xfs_do_unlink("C:\\A"); break;
@@ -934,7 +934,7 @@ int main(void)
     reject_open = TRUE;
     fault_code = EWRITF;
     CHECK(xfs_do_open("C:\\A", RW_MODE) == ENHNDL && acquired == released);
-    CHECK(xfs_do_create("C:\\A", 0) == ENHNDL && acquired == released);
+    CHECK(xfs_do_create("C:\\A", 0, INT16_MAX) == ENHNDL && acquired == released);
     CHECK(unpublished_closes == 2 && unpublished_releases == 2 && !sft[0].f_own);
     {
         XFS_FILE *image;

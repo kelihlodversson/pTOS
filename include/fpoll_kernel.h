@@ -5,6 +5,8 @@
 #include "fpoll_abi.h"
 
 LONG xfpoll_time64(UQUAD address, UQUAD nfds, QUAD timeout);
+LONG xfpoll_legacy(UQUAD address, UQUAD nfds, LONG timeout);
+LONG xfselect_legacy(UWORD timeout, UQUAD read, UQUAD write, UQUAD except);
 
 /* Single boot CPU. Timer C publishes the monotonic tick in IRQ context.
  * A provider may notify after publishing a change to its readiness level.

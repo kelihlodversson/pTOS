@@ -145,7 +145,7 @@ LONG xfs_close_file(XFS_FILE *);
 #if CONF_WITH_PROCESS_FILES
 /* Publish an already opened device into the current PROCESS. On failure
  * the caller still owns the description. This does not mount a drive. */
-LONG xfs_publish_file(XFS_FILE *, BOOL process_private, UBYTE fd_flags);
+LONG xfs_publish_file(XFS_FILE *, BOOL process_private, UBYTE fd_flags, LONG max_fd);
 LONG xfs_publish_private_device(XFS_FILE *);
 LONG xfs_publish_private_device_flags(XFS_FILE *, UBYTE fd_flags);
 #if CONF_WITH_FPIPE

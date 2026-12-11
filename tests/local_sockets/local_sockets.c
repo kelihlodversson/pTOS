@@ -1,4 +1,5 @@
 /* Exercise the native socket ABI and its BSD pt/libc adapter. */
+#define PTLIBC_LEGACY_GEMDOS_FDS
 #include "test.h"
 #include "launch.h"
 #include <errno.h>

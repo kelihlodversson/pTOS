@@ -13,10 +13,14 @@
 #include "../../../../include/pexecve.h"
 #include "../../../../include/threadcalls.h"
 #include "../../../../include/fpoll_abi.h"
+#include "../../../../include/native_fd_abi.h"
 
 static const char *shape(uint32_t fn)
 {
     switch (fn) {
+#define FILE_SHAPE(op, legacy, frame, words) case op: return frame;
+    GEMDOS_NATIVE_FILE_OPS(FILE_SHAPE)
+#undef FILE_SHAPE
     case 0x09: return "l";              /* Cconws (string) */
     case 0x3d: return "lw";             /* Fopen (name, mode) */
     case 0x36:                         /* Dfree */

@@ -1,12 +1,14 @@
 # Local sockets
 
 pTOS implements local stream and sequenced-packet sockets on XFS open file
-descriptions. GEMDOS uses the FreeMiNT trap numbers 0x160 through 0x16e.
-The m68k stack uses WORD handles and LONG scalar arguments. ARM and x32
-carry equivalent arguments in registers. Socket addresses have a native
+descriptions. GEMDOS retains the FreeMiNT trap numbers 0x160 through 0x16e.
+The native entries occupy 0x1b0 through 0x1be. The legacy m68k stack uses
+WORD handles and LONG scalar arguments. The native stack uses LONGs for
+both. ARM and x32 carry equivalent arguments in registers. Socket addresses have a native
 16-bit family followed by up to 128 pathname bytes. All user pointers and
 lengths in the six-field FreeMiNT message header and its iovecs are 32-bit.
-Fsocketpair copies out two GEMDOS WORD handles.
+Legacy Fsocketpair copies out two GEMDOS WORD handles. Native Fsocketpair
+copies out two signed LONG descriptors.
 
 The implementation follows FreeMiNT's default close-on-exec policy for
 Fsocket, Fsocketpair and Faccept. Fcntl can change inheritance and
@@ -41,8 +43,9 @@ caller uses MSG_NOSIGNAL.
 The FreeMiNT kernel does not implement descriptor passing through its
 historical access-rights fields. For that ABI, pTOS retains the FreeMiNT
 behavior unless the caller sets bit 28 (MINT_MSG_RIGHTS). With that flag
-the fields describe an array of native-endian WORD descriptors and a
-byte count. Bit 29 (MINT_MSG_RESULT) on Frecvmsg enables a seventh output
+the fields describe a native-endian descriptor array and a byte count.
+The legacy traps use WORD elements and the native traps use LONG elements.
+Bit 29 (MINT_MSG_RESULT) on Frecvmsg enables a seventh output
 LONG for MSG_EOR, MSG_TRUNC and MSG_CTRUNC. Bit 30
 (MSG_CMSG_CLOEXEC) publishes received descriptors close-on-exec in the
 same transaction.

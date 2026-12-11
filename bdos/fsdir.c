@@ -381,6 +381,11 @@ FCB *ixsnext(DTAINFO *dt)
  */
 long xgsdtof(DOSTIME *buf, WORD h, WORD wrt)
 {
+    return xgsdtof_fd(buf, h, wrt);
+}
+
+long xgsdtof_fd(DOSTIME *buf, PROCESS_FD h, WORD wrt)
+{
     FS_HANDLE handle;
     DFD *dfd;
     LONG error = fs_handle_lookup(h, &handle);

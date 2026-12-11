@@ -87,7 +87,7 @@ void xfs_invalidate_fat_drive(WORD drive);
 
 /* GEMDOS entry points for configurations with XFS enabled. */
 #if CONF_WITH_USER_ASPACE
-LONG xfs_dreadents(WORD, uintptr_t, ULONG, ULONG);
+LONG xfs_dreadents(LONG, uintptr_t, ULONG, ULONG);
 LONG xfs_read_kernel_entry(WORD, WORD, DIR_EMIT_ENTRY, void *);
 #endif
 LONG xfs_do_label(const char *, char *, WORD, BOOL);
@@ -105,7 +105,7 @@ LONG xfs_getcwd(char *buf, WORD drive, WORD size, BOOL short_names);
 LONG xfs_do_getdir(char *buf, WORD drv);
 LONG xfs_do_open(const char *path, WORD mode);
 LONG xfs_do_open_bounded(const char *path, WORD mode, LONG max_fd);
-LONG xfs_do_create(const char *path, UWORD attr);
+LONG xfs_do_create(const char *path, UWORD attr, LONG max_fd);
 LONG xfs_do_unlink(const char *path);
 LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod);
 LONG xfs_do_rename(const char *p1, const char *p2);

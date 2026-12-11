@@ -479,7 +479,7 @@ LONG fs_owner_close_bounded(FTAB *owner, FS_CLOSE_REPORT *report);
 #define GEMDOS_F_GETFL 3
 #define GEMDOS_FD_CLOEXEC 1
 #define GEMDOS_FD_CLOFORK 2
-LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command);
+LONG xfcntl(PROCESS_FD descriptor, UQUAD arg, UWORD command);
 
 /* Provider control with a kernel-owned buffer and an installed disk-error
  * scope. A provider may return a status or raise a normal disk error. */
@@ -561,6 +561,9 @@ WORD log_media(BPB *b, int drv);
  */
 
 long xforce(WORD std, WORD h);
+#if CONF_WITH_PROCESS_FILES
+LONG xforce_fd(PROCESS_FD destination, PROCESS_FD source);
+#endif
 long ixforce(int std, int h, PD *p);
 
 /* duplicate a file handle. */
@@ -572,6 +575,7 @@ long xdup(WORD h);
 
 /* create file with specified name, attributes */
 long xcreat(char *name, UBYTE attr);
+long xcreat_bounded(const char *name, UBYTE attr, PROCESS_FD max_fd);
 long ixcreat(char *name, UBYTE attr);
 
 /* open a file (path name) */
@@ -653,6 +657,7 @@ long eof(int h);
 
 /* seek to byte position n on file with handle h */
 long xlseek(LONG n, WORD h, WORD flg);
+long xlseek_fd(LONG n, PROCESS_FD h, WORD flg);
 long ixlseek(OFD *p, long n);
 
 FCB *ixgetfcb(OFD *p);
@@ -662,10 +667,12 @@ long xread_fd(PROCESS_FD h, long len, void *ubufr);
 long ixread(OFD *p, long len, void *ubufr);
 
 long xwrite(WORD h, long len, void *ubufr);
+long xwrite_fd(PROCESS_FD h, long len, void *ubufr);
 #if CONF_WITH_FPIPE || CONF_WITH_MMAP
 long xread_user(WORD h, long len, void *buf);
 long xread_user_fd(PROCESS_FD h, long len, void *buf);
 long xwrite_user(WORD h, long len, void *buf);
+long xwrite_user_fd(PROCESS_FD h, long len, void *buf);
 #endif
 long ixwrite(OFD *p, long len, void *ubufr);
 
@@ -684,6 +691,7 @@ void fs_exec_rekey_owner(PD *old, PD *new);
 void mark_bcbs_invalid(int drv);    /* bdosmain.c: after a disk error */
 LONG fs_media_changed(WORD drive);
 long xgsdtof(DOSTIME *buf, WORD h, WORD wrt);
+long xgsdtof_fd(DOSTIME *buf, PROCESS_FD h, WORD wrt);
 void builds(const char *s1 , char *s2 );
 long xrename(WORD n, char *p1, char *p2);
 long xchdir(char *p);

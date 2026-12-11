@@ -3,12 +3,12 @@
 #include "../../include/mintsignal.h"
 
 static unsigned char pipe_fill[4096], pipe_drain[4096];
-static short pipe_fds[2];
-static short pipe_child_writer;
+static mint_socket_fd_t pipe_fds[2];
+static gemdos_fd_t pipe_child_writer;
 static volatile int pipe_peer_result;
 static struct {
     void *stack;
-    short fds[2];
+    mint_socket_fd_t fds[2];
     volatile int entered, returned;
 } pipe_cancel;
 

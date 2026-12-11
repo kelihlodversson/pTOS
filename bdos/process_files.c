@@ -687,6 +687,27 @@ static void publish_descriptor(PROCESS_FILES *table, const FD_RESERVATION *slot,
     set_binding_state(table, slot->descriptor, binding, FILE_LIVE);
 }
 
+static BOOL copy_descriptors(PD *pd, KPROC_USER_COPY *output, const FD_RESERVATION *slots,
+                             unsigned count, BOOL wide)
+{
+    union {
+        PROCESS_FD native[PTOS_SOCKET_RIGHTS_MAX];
+        WORD legacy[PTOS_SOCKET_RIGHTS_MAX];
+    } wire;
+    unsigned i;
+
+    if (!output || output->pd != pd)
+        return FALSE;
+    for (i = 0; i < count; i++) {
+        if (wide)
+            wire.native[i] = slots[i].descriptor;
+        else
+            wire.legacy[i] = (WORD)slots[i].descriptor;
+    }
+    return kproc_user_copy_range(output, 0, &wire,
+                    count * (wide ? sizeof(PROCESS_FD) : sizeof(WORD)));
+}
+
 LONG process_files_open_pair(PD *pd, FTAB *const files[2], KPROC_USER_COPY *output,
                             UBYTE fd_flags, PROCESS_FD max_fd, BOOL wide)
 {
@@ -704,18 +725,9 @@ LONG process_files_open_pair(PD *pd, FTAB *const files[2], KPROC_USER_COPY *outp
     if (!wide && max_fd > INT16_MAX)
         max_fd = INT16_MAX;
     error = reserve_descriptors(table, slots, 2, max_fd, &pinned, &epoch);
-    if (!error) {
-        PROCESS_FD native[2] = { slots[0].descriptor, slots[1].descriptor };
-        WORD legacy[2] = {0, 0};
-
-        if (!wide) {
-            legacy[0] = (WORD)native[0];
-            legacy[1] = (WORD)native[1];
-        }
-        if (!output || output->pd != pd || output->bytes != (wide ? sizeof(native) : sizeof(legacy)) ||
-            !kproc_user_copy_write(output, wide ? (const void *)native : (const void *)legacy))
-            error = EIMBA;
-    }
+    if (!error && (!output || output->bytes != 2 * (wide ? sizeof(PROCESS_FD) : sizeof(WORD)) ||
+                   !copy_descriptors(pd, output, slots, 2, wide)))
+        error = EIMBA;
     if (!error) {
         for (i = 0; i < 2; i++)
             publish_descriptor(table, &slots[i], files[i], files[i]->f_incarnation, fd_flags);
@@ -727,30 +739,25 @@ LONG process_files_open_pair(PD *pd, FTAB *const files[2], KPROC_USER_COPY *outp
 
 /* Each successfully published alias consumes one exact staged reference. */
 LONG process_files_receive(PD *pd, FS_FILE_REFERENCE *references, unsigned count,
-                           KPROC_USER_COPY *output, UBYTE fd_flags)
+                           KPROC_USER_COPY *output, UBYTE fd_flags, PROCESS_FD max_fd)
 {
     PROCESS_FILES *table = kproc_files(pd);
     FD_RESERVATION slots[PTOS_SOCKET_RIGHTS_MAX];
-    WORD descriptors[PTOS_SOCKET_RIGHTS_MAX];
+    BOOL wide = max_fd > INT16_MAX;
     UQUAD epoch;
     unsigned i, pinned = 0;
     LONG error = process_files_change_admission(pd);
 
     if (error < 0)
         return error;
-    if (!table || !count || count > ARRAY_SIZE(descriptors))
+    if (!table || !count || count > ARRAY_SIZE(slots))
         return EINVAL;
     for (i = 0; i < count; i++)
         if (!fs_reference_publishable(&references[i]))
             return EIHNDL;
-    error = reserve_descriptors(table, slots, count, INT16_MAX, &pinned, &epoch);
-    if (!error) {
-        for (i = 0; i < count; i++)
-            descriptors[i] = (WORD)slots[i].descriptor;
-        if (!output || output->pd != pd ||
-            !kproc_user_copy_range(output, 0, descriptors, count * sizeof(*descriptors)))
-            error = EIMBA;
-    }
+    error = reserve_descriptors(table, slots, count, max_fd, &pinned, &epoch);
+    if (!error && !copy_descriptors(pd, output, slots, count, wide))
+        error = EIMBA;
     if (!error) {
         for (i = 0; i < count; i++) {
             publish_descriptor(table, &slots[i], references[i].owner, references[i].incarnation, fd_flags);

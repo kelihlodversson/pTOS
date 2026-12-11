@@ -1291,13 +1291,13 @@ LONG xfs_publish_private_device(XFS_FILE *file)
 
 LONG xfs_publish_private_device_flags(XFS_FILE *file, UBYTE fd_flags)
 {
-    return xfs_publish_file(file, TRUE, fd_flags);
+    return xfs_publish_file(file, TRUE, fd_flags, INT32_MAX);
 }
 
-LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags)
+LONG xfs_publish_file(XFS_FILE *file, BOOL process_private, UBYTE fd_flags, LONG max_fd)
 {
     if (!process_files_managed(run)) return EACCDN;
-    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags, INT16_MAX);
+    return xfs_alloc_handle(file, file->fp.flags, process_private, fd_flags, max_fd);
 }
 #if CONF_WITH_FPIPE
 /* Consumes both descriptions on all paths. Publication and the caller's
@@ -1413,9 +1413,9 @@ LONG xfs_do_open_bounded(const char *path, WORD mode, LONG max_fd)
     return xfs_open_path(path, mode, 0, FALSE, max_fd);
 }
 
-LONG xfs_do_create(const char *path, UWORD attr)
+LONG xfs_do_create(const char *path, UWORD attr, PROCESS_FD max_fd)
 {
-    return xfs_open_path(path, RW_MODE, attr, TRUE, INT16_MAX);
+    return xfs_open_path(path, RW_MODE, attr, TRUE, max_fd);
 }
 
 LONG xfs_do_unlink(const char *path)
@@ -1965,7 +1965,7 @@ static LONG read_dir_fd(DENT_STREAM *stream, void *data, ULONG size, ULONG flags
     return done ? (LONG)done : rc;
 }
 
-static LONG read_directory(WORD fd, void *data, ULONG size, ULONG flags,
+static LONG read_directory(PROCESS_FD fd, void *data, ULONG size, ULONG flags,
                            DIR_EMIT_ENTRY emit, BOOL valid_buffer)
 {
     FS_HANDLE handle;
@@ -2001,7 +2001,7 @@ static LONG copy_dent_to_user(void *data, const UBYTE *record, LONG bytes)
     return rc;
 }
 
-LONG xfs_dreadents(WORD fd, uintptr_t address, ULONG size, ULONG flags)
+LONG xfs_dreadents(PROCESS_FD fd, uintptr_t address, ULONG size, ULONG flags)
 {
     BOOL valid = address && address <= UINT32_MAX && size - 1 <= UINT32_MAX - address;
     return read_directory(fd, &address, size, flags, copy_dent_to_user, valid);

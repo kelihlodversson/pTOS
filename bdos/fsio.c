@@ -337,6 +337,11 @@ long eof(int h)
 
 long xlseek(LONG n, WORD h, WORD flg)
 {
+    return xlseek_fd(n, h, flg);
+}
+
+long xlseek_fd(LONG n, PROCESS_FD h, WORD flg)
+{
     FS_HANDLE handle;
     OFD *f;
     LONG error = fs_handle_lookup(h, &handle);
@@ -615,6 +620,11 @@ static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL us
 
 long xwrite(WORD h, long len, void *ubufr)
 {
+    return xwrite_fd(h, len, ubufr);
+}
+
+long xwrite_fd(PROCESS_FD h, long len, void *ubufr)
+{
     FS_HANDLE handle;
     LONG rc = fs_handle_lookup(h, &handle);
 
@@ -685,6 +695,11 @@ long xread_user_fd(PROCESS_FD h, long len, void *buf)
 }
 
 long xwrite_user(WORD h, long len, void *buf)
+{
+    return xwrite_user_fd(h, len, buf);
+}
+
+long xwrite_user_fd(PROCESS_FD h, long len, void *buf)
 {
     return user_file_io(h,len,buf,TRUE);
 }

@@ -123,10 +123,10 @@ static WORD xfs_second(void)
 }
 #if CONF_WITH_FPIPE
 static PROCESS_FD pipe_result[2];
-BOOL kproc_user_copy_write(KPROC_USER_COPY *output, const void *value)
+BOOL kproc_user_copy_range(KPROC_USER_COPY *output, ULONG offset, void *value, ULONG size)
 {
-    CHECK(output->bytes == sizeof(pipe_result));
-    memcpy(pipe_result, value, sizeof(pipe_result));
+    CHECK(offset == 0 && size == sizeof(pipe_result) && output->bytes == size);
+    memcpy(pipe_result, value, size);
     return TRUE;
 }
 

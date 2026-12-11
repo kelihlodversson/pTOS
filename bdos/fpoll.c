@@ -176,7 +176,8 @@ static PTOS_POLLFD *poll_entry(void *entries, BOOL bound, ULONG i)
     return bound ? &((PTOS_BOUND_POLLFD *)entries)[i].pollfd : &((PTOS_POLLFD *)entries)[i];
 }
 
-static LONG poll_wait(void *entries, ULONG nfds, BOOL bound, QUAD timeout, UQUAD start)
+static LONG poll_wait(void *entries, ULONG nfds, BOOL bound, QUAD timeout, UQUAD start,
+                      PROCESS_FD max_fd)
 {
     PROCESS_FILE_OPERATION operation = PROCESS_FILE_OPERATION_INIT;
     KSCHED_CLEANUP_SCOPE cleanup = {0};
@@ -204,10 +205,13 @@ static LONG poll_wait(void *entries, ULONG nfds, BOOL bound, QUAD timeout, UQUAD
         }
         for (i = 0; i < nfds; i++) {
             UQUAD expected = bound ? ((PTOS_BOUND_POLLFD *)entries)[i].binding : 0;
+            PROCESS_FD fd = poll_entry(entries, bound, i)->fd;
 
-            result = poll_pin(wait.files, poll_entry(entries, bound, i)->fd, expected, &references[i]);
-            if (result)
-                goto done;
+            if (fd <= max_fd) {
+                result = poll_pin(wait.files, fd, expected, &references[i]);
+                if (result)
+                    goto done;
+            }
         }
         /* Snapshot admission ends with the non-yielding pins. The separate
          * identity reference owns the table until these pins are released. */
@@ -296,22 +300,19 @@ done:
     return result;
 }
 
-LONG xfpoll_time64(UQUAD address, UQUAD nfds, QUAD timeout)
+static LONG poll_user(UQUAD address, UQUAD nfds, QUAD timeout, BOOL bound, PROCESS_FD max_fd)
 {
     KPROC_USER_COPY output = {0};
     void *entries;
     ULONG bytes;
     LONG result;
     UQUAD start = fpoll_now();
-    BOOL bound = (nfds & PTOS_POLL_BINDINGS) != 0;
-
-    nfds &= ~(UQUAD)PTOS_POLL_BINDINGS;
     if (timeout < -1 || nfds > PTOS_POLL_MAX)
         return EINVAL;
     if (!poll_user_context_allowed())
         return EINVFN;
     if (!nfds)
-        return poll_wait(NULL, 0, bound, timeout, start);
+        return poll_wait(NULL, 0, bound, timeout, start, max_fd);
     if (!address || (VADDR)address != address)
         return EIMBA;
 
@@ -323,10 +324,95 @@ LONG xfpoll_time64(UQUAD address, UQUAD nfds, QUAD timeout)
     if (!result)
         result = kproc_copy_from_user_checked(entries, (VADDR)address, bytes);
     if (!result)
-        result = poll_wait(entries, (ULONG)nfds, bound, timeout, start);
+        result = poll_wait(entries, (ULONG)nfds, bound, timeout, start, max_fd);
     if (result >= 0 && !kproc_user_copy_write(&output, entries))
         result = EIMBA;
     kproc_user_copy_end(&output);
     kfree(entries);
+    return result;
+}
+
+LONG xfpoll_time64(UQUAD address, UQUAD nfds, QUAD timeout)
+{
+    return poll_user(address, nfds & ~(UQUAD)PTOS_POLL_BINDINGS, timeout,
+                     (nfds & PTOS_POLL_BINDINGS) != 0, INT32_MAX);
+}
+
+LONG xfpoll_legacy(UQUAD address, UQUAD nfds, LONG timeout)
+{
+    return poll_user(address, nfds, timeout < 0 ? -1 : timeout, FALSE, INT16_MAX);
+}
+
+LONG xfselect_legacy(UWORD timeout, UQUAD read, UQUAD write, UQUAD except)
+{
+    static const UWORD events[3] = { PTOS_POLLIN, PTOS_POLLOUT, PTOS_POLLPRI };
+    UQUAD addresses[3] = { read, write, except };
+    KPROC_USER_COPY masks[3] = {{0}};
+    ULONG wanted[3] = {0}, ready[3] = {0};
+    PTOS_POLLFD files[32];
+    ULONG requested, count = 0, i, j;
+    LONG result = E_OK;
+    UQUAD start = fpoll_now();
+
+    if (!poll_user_context_allowed())
+        return EINVFN;
+    for (i = 0; i < ARRAY_SIZE(addresses); i++) {
+        if (!addresses[i])
+            continue;
+        if ((VADDR)addresses[i] != addresses[i]) {
+            result = EIMBA;
+            goto done;
+        }
+        result = kproc_user_copy_begin(&masks[i], (VADDR)addresses[i], sizeof(wanted[i]), TRUE);
+        if (!result)
+            result = kproc_copy_from_user_checked(&wanted[i], (VADDR)addresses[i], sizeof(wanted[i]));
+        if (result)
+            goto done;
+    }
+
+    requested = wanted[0] | wanted[1] | wanted[2];
+    for (i = 0; i < 32; i++) {
+        ULONG bit = 1UL << i;
+
+        if (!(requested & bit))
+            continue;
+        files[count].fd = i;
+        files[count].events = 0;
+        for (j = 0; j < ARRAY_SIZE(events); j++)
+            if (wanted[j] & bit)
+                files[count].events |= events[j];
+        count++;
+    }
+    result = poll_wait(files, count, FALSE, timeout ? (QUAD)timeout : -1, start, INT16_MAX);
+    if (result < 0)
+        goto done;
+    result = 0;
+    for (i = 0; i < count; i++) {
+        if (files[i].revents & PTOS_POLLNVAL) {
+            ready[0] = ready[1] = ready[2] = 0;
+            result = EIHNDL;
+            break;
+        }
+        for (j = 0; j < ARRAY_SIZE(events); j++)
+            if ((files[i].events & events[j]) &&
+                (files[i].revents & (events[j] | PTOS_POLLERR | PTOS_POLLHUP))) {
+                ready[j] |= 1UL << files[i].fd;
+                result++;
+            }
+    }
+    for (i = 0; i < ARRAY_SIZE(addresses); i++) {
+        if (!addresses[i])
+            continue;
+        for (j = i + 1; j < ARRAY_SIZE(addresses); j++)
+            if (addresses[j] == addresses[i]) {
+                ready[i] |= ready[j];
+                addresses[j] = 0;
+            }
+        if (!kproc_user_copy_write(&masks[i], &ready[i]))
+            result = EIMBA;
+    }
+done:
+    for (i = 0; i < ARRAY_SIZE(masks); i++)
+        kproc_user_copy_end(&masks[i]);
     return result;
 }

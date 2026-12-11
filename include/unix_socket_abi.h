@@ -18,6 +18,18 @@
 #define GEMDOS_FGETSOCKNAME 0x16d
 #define GEMDOS_FSHUTDOWN    0x16e
 
+/* Call after normalizing to the original socket opcode. */
+static inline unsigned gemdos_socket_arg_count(unsigned fn)
+{
+    switch (fn) {
+    case GEMDOS_FSOCKETPAIR: return 4;
+    case GEMDOS_FRECVFROM: case GEMDOS_FSENDTO: return 6;
+    case GEMDOS_FSETSOCKOPT: case GEMDOS_FGETSOCKOPT: return 5;
+    case GEMDOS_FLISTEN: case GEMDOS_FSHUTDOWN: return 2;
+    default: return 3;
+    }
+}
+
 #define PTOS_AF_UNIX 1
 #define PTOS_SOCK_STREAM 1
 #define PTOS_SOCK_SEQPACKET 5

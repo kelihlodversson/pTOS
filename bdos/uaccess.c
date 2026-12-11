@@ -85,7 +85,9 @@ static const UARG uargs[] = {
     { 0x3F, 3, UA_BUF,    UD_W,  2, 0 },                 /* Fread */
 #if CONF_WITH_PROCESS_FILES && CONF_WITH_USER_ASPACE && CONF_WITH_XFS
     { GEMDOS_FOPEN32, 1, UA_STR, UD_R, 0, 0 },
+    { GEMDOS_FCREATE32, 1, UA_STR, UD_R, 0, 0 },
     { GEMDOS_FREAD32, 3, UA_BUF, UD_W, 2, 0 },
+    { GEMDOS_FWRITE32, 3, UA_BUF, UD_R, 2, 0 },
 #endif
     { 0x40, 3, UA_BUF,    UD_R,  2, 0 },                 /* Fwrite */
     { 0x41, 1, UA_STR,    UD_R,  0, 0 },                 /* Fdelete */
@@ -337,7 +339,7 @@ long bdos_check_user_args(const long *pw)
     if (fn == 0x4B)
         return pexec_ok(pw);
 #endif
-    if (fn == 0x57)
+    if (fn == 0x57 || fn == GEMDOS_FDATIME32)
         return fdatime_ok(pw);
     if (fn == GEMDOS_SSYSTEM)
         return ssystem_ok(pw);

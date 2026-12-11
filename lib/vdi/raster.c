@@ -83,7 +83,7 @@ int vdi_target_map(VDI_SURFACE *target, int fd, int16_t x, int16_t y,
     int64_t address;
     long err;
     long backing;
-    if (fd < 0 || fd > INT16_MAX) return EIHNDL;
+    if (fd < 0) return EIHNDL;
     backing = Fdup(fd);
     if (backing < 0) return backing;
     err = cdis_call(CDIS_SURFACE_INFO, &surface, sizeof(surface), backing);

@@ -449,7 +449,7 @@ static UWORD file_open_mode(const FS_HANDLE *handle)
     return handle->slot->f_ofd->o_mod & MODE_FAC;
 }
 
-LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command)
+LONG xfcntl(PROCESS_FD descriptor, UQUAD arg, UWORD command)
 {
     FS_HANDLE handle;
     LONG error = fs_handle_lookup(descriptor, &handle);

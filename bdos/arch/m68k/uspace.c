@@ -55,6 +55,11 @@
 #endif
 #include "psetunimpl.h"
 #include "native_fd_abi.h"
+#include "../../../lib/pt-libc/include/mint/dreadents.h"
+#include "fpoll_abi.h"
+#if CONF_WITH_FPIPE
+#include "unix_socket_abi.h"
+#endif
 #include "arch/m68k/userentry.h"
 #include "syscall_return.h"
 #include "ksignal_return.h"
@@ -119,6 +124,7 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
 {
     WORD pw[ARG_WORDS];
     int words;
+    int required = 1;
 #if CONF_WITH_IRQ_RESTART
     /* This entry's real TRAP frame follows its saved USP/GPR prefix. This is
      * observation only, never an IRQ-frame or saved-return layout conversion. */
@@ -131,15 +137,28 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
         return 0;
     }
 #if CONF_WITH_PROCESS_FILES && CONF_WITH_XFS
-    if (pw[0] >= GEMDOS_FOPEN32 && pw[0] <= (CONF_WITH_FPIPE ? GEMDOS_FPIPE32 : GEMDOS_FREAD32)) {
-        static const UBYTE frame_words[] = { 4, 3, 7, 3 };
-
-        if (words < frame_words[pw[0] - GEMDOS_FOPEN32]) {
-            f->d[0] = (ULONG)EIMBA;
-            return pw[0];
-        }
-    }
+    switch (pw[0]) {
+#define FILE_WORDS(op, legacy, shape, words) case op: required = words; break;
+        GEMDOS_NATIVE_FILE_OPS(FILE_WORDS)
+#undef FILE_WORDS
+#if CONF_WITH_FPIPE
+    case GEMDOS_FPIPE32: required = 3; break;
 #endif
+    case GEMDOS_DREADENTS: required = 9; break;
+    case GEMDOS_FPOLL: required = 7; break;
+    case GEMDOS_FSELECT: required = 8; break;
+    }
+#if CONF_WITH_FPIPE
+    if (pw[0] >= GEMDOS_FSOCKET32 && pw[0] <= GEMDOS_FSHUTDOWN32)
+        required = 1 + 2 * gemdos_socket_arg_count(pw[0] - GEMDOS_FSOCKET32 + GEMDOS_FSOCKET);
+    if (pw[0] >= GEMDOS_FSOCKET && pw[0] <= GEMDOS_FSHUTDOWN)
+        required = 1 + 2 * gemdos_socket_arg_count(pw[0]) - (pw[0] >= GEMDOS_FACCEPT);
+#endif
+#endif
+    if (words < required) {
+        f->d[0] = (ULONG)EIMBA;
+        return pw[0];
+    }
 #if CONF_WITH_USER_CALLBACKS
     kproc_record_rsp(run,f->usp);
     if (!user_callback_syscall_allowed((1ULL << 32) | (UWORD)pw[0],

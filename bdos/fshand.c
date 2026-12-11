@@ -41,6 +41,31 @@ long xforce(WORD std, WORD h)
     return ixforce(std,h,run);
 }
 
+#if CONF_WITH_PROCESS_FILES
+LONG xforce_fd(PROCESS_FD destination, PROCESS_FD source)
+{
+    LONG result;
+    FS_HANDLE file;
+
+    if (destination < 0)
+        return EIHNDL;
+    if (!process_files_managed(run)) {
+        if (destination >= NUMSTD || source < INT16_MIN || source > INT16_MAX)
+            return EIHNDL;
+        return xforce(destination, source);
+    }
+    if (source < 0) {
+        if (destination >= NUMSTD || source < BIOS_HANDLE_MIN)
+            return EIHNDL;
+        return process_files_force_bios(run, destination, source);
+    }
+    if (source == destination)
+        return fs_handle_lookup(source, &file);
+    result = process_files_duplicate(run, source, run, destination, INT32_MAX);
+    return result < 0 ? result : E_OK;
+}
+#endif
+
 
 /*
  * ixforce - force a std handle to a non-std handle

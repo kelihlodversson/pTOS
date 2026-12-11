@@ -3,6 +3,6 @@
 
 #include "unix_socket_abi.h"
 
-LONG unix_socket_call(WORD fn, const ULONG args[6]);
+LONG unix_socket_call(WORD fn, const ULONG args[6], LONG max_fd);
 
 #endif

@@ -80,7 +80,7 @@ struct kproc_user_copy;
 LONG process_files_open_pair(PD *, FTAB *const files[2], struct kproc_user_copy *,
                             UBYTE, PROCESS_FD max_fd, BOOL wide);
 LONG process_files_receive(PD *, FS_FILE_REFERENCE *, unsigned,
-                           struct kproc_user_copy *, UBYTE);
+                           struct kproc_user_copy *, UBYTE, PROCESS_FD max_fd);
 #endif
 LONG process_files_bind_bios(PD *,PROCESS_FD descriptor,WORD bios);
 LONG process_files_force_bios(PD *,PROCESS_FD descriptor,WORD bios);

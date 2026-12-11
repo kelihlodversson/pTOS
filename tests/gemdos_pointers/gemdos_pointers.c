@@ -14,12 +14,17 @@
  * option any later version.  See doc/license.txt for details.
  */
 
+#define PTLIBC_LEGACY_GEMDOS_FDS
 #include "test.h"
+#include <stdio.h>
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #if defined(TEST_WITH_PROCESS_FILES) && defined(TEST_WITH_FPIPE)
 #include <stdlib.h>
 #include <mint/poll.h>
+#include <sys/socket.h>
+#include <string.h>
+#include <unistd.h>
 #endif
 #include "../../include/native_fd_abi.h"
 
@@ -133,7 +138,76 @@ static void native_fd_calls(void)
 #endif
 }
 
+static void native_exact_fd(void)
+{
+    const long high = 0x7fffffffL;
+    static const char path[] = "FDEXACT.TMP";
+    unsigned short stamp[2];
+    long fd = trap_1_wlw(GEMDOS_FCREATE32, (long)path, 0);
+    char ch = 0;
+
+    ptest_assert_msg(fd >= 6, "native create failed");
+    if (fd < 0)
+        return;
+    ptest_assert_msg(trap_1_wll(GEMDOS_FFORCE32, high, fd) == 0, "could not force an exact high fd");
+    ptest_assert_msg(trap_1_wlll(GEMDOS_FWRITE32, high, 1, (long)"H") == 1, "high fd write failed");
+    ptest_assert_msg(trap_1_wllw(GEMDOS_FSEEK32, 0, high, 0) == 0, "high fd seek failed");
+    ptest_assert_msg(trap_1_wllw(GEMDOS_FCNTL32, high, 0, F_GETFD) == 0, "high fd control failed");
+    ptest_assert_msg(trap_1_wllw(GEMDOS_FDATIME32, (long)&stamp, high, 0) == 0, "high fd datime failed");
+    ptest_assert_msg(Fread((short)fd, 1, &ch) == 1 && ch == 'H', "forced fd did not share its offset");
+    ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, high) == 0 && Fclose((short)fd) == 0,
+                     "could not close the independent rights");
+    Fdelete(path);
+}
+
 #if defined(TEST_WITH_PROCESS_FILES) && defined(TEST_WITH_FPIPE)
+#ifdef TEST_WITH_LOCAL_SOCKET_SUITE
+static void native_high_socket_rights(long file)
+{
+    __ptos_fd_t sockets[2];
+    struct iovec vec;
+    struct msghdr msg = {0};
+    union {
+        struct cmsghdr align;
+        unsigned char bytes[CMSG_SPACE(sizeof(__ptos_fd_t))];
+    } control;
+    struct cmsghdr *cmsg;
+    __ptos_fd_t right = file, received = -1;
+    char byte = 'S';
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
+        ptest_assert_msg(0, "native socketpair could not allocate high descriptors");
+        return;
+    }
+    ptest_assert_msg(sockets[0] >= 65536 && sockets[1] > sockets[0], "native socketpair narrowed its results");
+    vec.iov_base = &byte;
+    vec.iov_len = 1;
+    msg.msg_iov = &vec;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.bytes;
+    msg.msg_controllen = sizeof(control.bytes);
+    cmsg = CMSG_FIRSTHDR(&msg);
+    cmsg->cmsg_len = CMSG_LEN(sizeof(right));
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    memcpy(CMSG_DATA(cmsg), &right, sizeof(right));
+    ptest_assert_msg(sendmsg(sockets[0], &msg, 0) == 1, "native SCM_RIGHTS send rejected a high fd");
+    byte = 0;
+    if (recvmsg(sockets[1], &msg, MSG_DONTWAIT) == 1 && byte == 'S') {
+        cmsg = CMSG_FIRSTHDR(&msg);
+        if (cmsg)
+            memcpy(&received, CMSG_DATA(cmsg), sizeof(received));
+    } else {
+        ptest_assert_msg(0, "native SCM_RIGHTS receive failed in a full legacy namespace");
+    }
+    ptest_assert_msg(received >= 65536, "native SCM_RIGHTS receive narrowed its descriptor");
+    if (received >= 0)
+        close(received);
+    close(sockets[0]);
+    close(sockets[1]);
+}
+#endif
+
 static void native_high_fds(void)
 {
     static const char path[] = "FDHIGH.TMP";
@@ -167,6 +241,19 @@ static void native_high_fds(void)
     if (fd >= 0)
         ptest_assert_msg(trap_1_wlll(GEMDOS_FREAD32, fd, 1, (long)&byte) == 1 && byte == 'H',
                          "native read of high file descriptor failed");
+    if (fd >= (long)limit) {
+        long duplicate = trap_1_wl(GEMDOS_FDUP32, fd);
+        POLLFD checked = {fd, POLLOUT, 0};
+
+        ptest_assert_msg(duplicate > fd, "native dup did not allocate a high descriptor");
+        ptest_assert_msg(trap_1_wlll(0x15a, (long)&checked, 1, 0) == 1 && checked.revents == POLLNVAL,
+                         "legacy poll accessed a high descriptor");
+        if (duplicate >= 0)
+            trap_1_wl(GEMDOS_FCLOSE32, duplicate);
+#ifdef TEST_WITH_LOCAL_SOCKET_SUITE
+        native_high_socket_rights(fd);
+#endif
+    }
 #ifdef TEST_WITH_MMAP
     if (fd >= (long)limit) {
         long mapping = trap_1_wllllll(0x17e, 0, 4096, 1, 2, fd, 0);
@@ -272,6 +359,7 @@ void test_gemdos_pointers(void)
 
 #if defined(TEST_WITH_USER_ASPACE) && defined(TEST_WITH_MULTITHREADING) && defined(TEST_WITH_XFS)
     native_fd_calls();
+    native_exact_fd();
     native_file_owners();
 #if defined(TEST_WITH_PROCESS_FILES) && defined(TEST_WITH_FPIPE)
     native_high_fds();

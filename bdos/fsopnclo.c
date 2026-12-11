@@ -94,6 +94,11 @@ static long sftdel(FTAB *sftp);
  */
 long xcreat(char *name, UBYTE attr)
 {
+    return xcreat_bounded(name, attr, INT16_MAX);
+}
+
+long xcreat_bounded(const char *name, UBYTE attr, PROCESS_FD max_fd)
+{
     int a = attr & ~FA_SUBDIR;
 #if CONF_WITH_USER_ASPACE
     if (!kproc_file_references_allowed(run)) return EACCDN;
@@ -105,7 +110,7 @@ long xcreat(char *name, UBYTE attr)
 #endif
 #endif
     ofd_reap();
-    return xfs_do_create(name, (UWORD)a);
+    return xfs_do_create(name, (UWORD)a, max_fd);
 }
 
 

@@ -10,7 +10,7 @@ static void catch_signal(long signal)
 
 #if defined(TEST_WITH_FPIPE)
 static volatile long signal_read_result;
-static short signal_pipe_fds[2];
+static mint_socket_fd_t signal_pipe_fds[2];
 static long signal_poll_target;
 
 static void signal_blocked_reader(void *argument)
@@ -64,7 +64,7 @@ static void test_signal_poll(void *stack, long pid)
 
 static void signal_broken_writer(void *argument)
 {
-    short fds[2];
+    mint_socket_fd_t fds[2];
     char byte = 's';
 
     (void)argument;
