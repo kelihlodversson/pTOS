@@ -9,6 +9,8 @@
 #include "gemobjbounds.h"
 #include "../../aes/gemobjop.h"
 #include "render_context.h"
+#include "classic_painter.h"
+#include "rectfunc.h"
 
 
 BOOL aes_form_grab(FORM_CONTEXT *aes_form_context)
@@ -74,6 +76,20 @@ void aes_form_change(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, 
     if (!redraw) { tree[object].ob_state = state; return; }
     if (!aes_form_grab(aes_form_context) || !metrics(aes_form_context)) return;
     top = c->full_screen ? 0 : c->metrics.hbox;
+#if !defined(__m68k__)
+    if (c->classic_tree) {
+        GRECT screen = {0,top,c->metrics.width,c->metrics.height-top}, clip;
+        if (!aes_form_bounds(tree,object,&clip)) {
+            c->ok = FALSE;
+            return;
+        }
+        /* Select the backing store using the object's coordinates and
+         * original tree. Each repaint releases the display before waiting. */
+        if (!rc_intersect(&screen,&clip)) clip.g_w = clip.g_h = 0;
+        c->ok = aes_change_classic(tree,&clip,state,c->classic_tree,c->classic_object,c->global) != 0;
+        return;
+    }
+#endif
     /* CUIS makes display acquisition fail fast while we retain mouse
      * control, while preserving own display nesting/per-window borrowing. */
     c->ok = mt_objc_change(tree,object,0,0,top,c->metrics.width,c->metrics.height-top,

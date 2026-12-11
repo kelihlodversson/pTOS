@@ -843,7 +843,10 @@ bool classic_watch(FORM_CONTEXT &form, const ClassicTree &view,
     if (index < ROOT || uint32_t(index) >= view.count || !view.load(index, source) ||
         !operand.decode(view, index, source, form.global, false))
         return false;
+    form.classic_tree = view.address;
+    form.classic_object = index;
     inside = aes_form_watch(&form, operand.tree, 1, in_state, out_state);
+    form.classic_tree = 0;
     return form.ok && operand.publish(view, index, source.state.value());
 }
 

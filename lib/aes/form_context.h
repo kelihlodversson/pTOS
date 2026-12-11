@@ -7,6 +7,10 @@ typedef struct aes_form_call {
     AESGLOBAL *global;
     LONG session;
     BOOL ok, grabbed, overlay, have_metrics, full_screen, have_release, released_inside;
+#if !defined(__m68k__)
+    uint32_t classic_tree;
+    WORD classic_object;
+#endif
     LAYOUT_METRICS metrics;
     GRECT screen;
 } FORM_CONTEXT;
