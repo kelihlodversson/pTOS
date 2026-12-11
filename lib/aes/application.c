@@ -194,6 +194,18 @@ const OBJECT *aes_classic_retained_tree(AESGLOBAL *global, WORD opcode)
     return opcode == MENU_BAR ? app->menu.tree : app->desktop.tree;
 }
 
+void aes_classic_bind_menu(AESGLOBAL *global, OBJECT *tree)
+{
+    aes_app_context(global)->menu.tree = tree;
+}
+
+void aes_classic_unbind_tree(AESGLOBAL *global, WORD opcode)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    if (opcode == MENU_BAR) app->menu.tree = NULL;
+    else app->desktop.tree = NULL;
+}
+
 #endif
 
 short mt_appl_exit(AESGLOBAL *global)

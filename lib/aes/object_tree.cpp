@@ -659,12 +659,16 @@ struct ClassicSnapshot {
     PaintPayload *payloads{};
     uint32_t decoded{};
 
-    ~ClassicSnapshot()
+    ~ClassicSnapshot() { unload(); }
+
+    void unload()
     {
         while (decoded)
             payloads[--decoded].~PaintPayload();
         if (payloads) aes_resource_discard(payloads);
         if (objects) aes_resource_discard(objects);
+        payloads = nullptr;
+        objects = nullptr;
     }
 
     bool load(AESGLOBAL *global, bool edit)
@@ -901,24 +905,6 @@ extern "C" int16_t mt_objc_draw_68k(uint32_t tree, int16_t start, int16_t depth,
 {
     if (!tree || (tree & 1) || start < ROOT || depth < 0 || depth > MAX_DEPTH ||
         !clip || !global || global->ap_id <= 0 || !read_span) return 0;
-    auto *desktop = static_cast<ClassicSnapshot *>(aes_classic_trees(global)->desktop);
-    if (desktop && desktop->view.address == tree && uint32_t(start) < desktop->view.count) {
-        /* Keep the native desktop identity, which identifies the CUIS paint
-         * target. Geometry and states can be edited directly by GEM clients. */
-        const ClassicTree &view = desktop->view;
-        for (uint32_t i = 0; i < view.count; ++i) {
-            ClassicObject source;
-            if (!view.load(i, source)) return 0;
-            OBJECT &object = desktop->objects[i];
-            object.ob_x = source.x.value();
-            object.ob_y = source.y.value();
-            object.ob_width = source.width.value();
-            object.ob_height = source.height.value();
-            object.ob_state = source.state.value();
-        }
-        return mt_objc_draw(desktop->objects, start, depth,
-                            clip->g_x, clip->g_y, clip->g_w, clip->g_h, global);
-    }
     ClassicTree view{tree, read_span, context, 0, nullptr};
     ClassicDraw draw{view, start, depth, 0, 0, global};
     if (!view.find_end() || !object_offset(view, start, &draw.x, &draw.y) ||
@@ -944,10 +930,15 @@ extern "C" int16_t mt_objc_form_68k(uint32_t tree, uint16_t opcode,
         output[1] = input[2];
         output[0] = mt_objc_edit(objects, input[0], input[1], output + 1, input[3], global);
         break;
-    case OBJC_CHANGE:
-        output[0] = mt_objc_change(objects, input[0], input[1], input[2], input[3],
-                                   input[4], input[5], input[6], input[7], global);
+    case OBJC_CHANGE: {
+        const GRECT clip{input[2], input[3], input[4], input[5]};
+        const BOOL acquired = input[7] && clip.g_w > 0 && clip.g_h > 0 &&
+                              aes_classic_draw_begin(global, &clip);
+        output[0] = mt_objc_change(objects, input[0], input[1], clip.g_x, clip.g_y,
+                                   clip.g_w, clip.g_h, input[6], input[7], global);
+        if (acquired && !aes_end_legacy_redraw(global)) output[0] = 0;
         break;
+    }
     case FORM_DO:
         output[0] = mt_form_do(objects, input[0], global);
         break;
@@ -984,6 +975,61 @@ extern "C" void mt_userdef_68k(libaes_classic_userdef routine, void *context, AE
     auto *trees = aes_classic_trees(global);
     trees->userdef = routine;
     trees->userdef_context = context;
+}
+
+extern "C" BOOL aes_classic_menu_registered(AESGLOBAL *global)
+{
+    return aes_classic_trees(global)->menu != nullptr;
+}
+
+extern "C" uint32_t aes_classic_menu_address(AESGLOBAL *global)
+{
+    const auto *menu = static_cast<const ClassicSnapshot *>(aes_classic_trees(global)->menu);
+    return menu ? menu->view.address : 0;
+}
+
+extern "C" uint32_t aes_classic_desktop_address(AESGLOBAL *global)
+{
+    const auto *desktop = static_cast<const ClassicSnapshot *>(aes_classic_trees(global)->desktop);
+    return desktop ? desktop->view.address : 0;
+}
+
+extern "C" OBJECT *aes_classic_menu_begin(AESGLOBAL *global)
+{
+    auto *snapshot = static_cast<ClassicSnapshot *>(aes_classic_trees(global)->menu);
+    if (!snapshot) return nullptr;
+    if (snapshot->objects) return snapshot->objects;
+    const uint32_t count = snapshot->view.count;
+    if (!snapshot->load(global, false) || snapshot->view.count != count) {
+        snapshot->view.count = count;
+        snapshot->unload();
+        return nullptr;
+    }
+    return snapshot->objects;
+}
+
+extern "C" void aes_classic_menu_end(AESGLOBAL *global)
+{
+    auto *snapshot = static_cast<ClassicSnapshot *>(aes_classic_trees(global)->menu);
+    if (!snapshot || !snapshot->objects) return;
+    for (uint32_t i = 0; i < snapshot->view.count; ++i)
+        if (snapshot->objects[i].ob_state != snapshot->payloads[i].original_state)
+            snapshot->view.write_state(i, snapshot->objects[i].ob_state);
+    aes_classic_unbind_tree(global, MENU_BAR);
+    snapshot->unload();
+}
+
+extern "C" WORD aes_classic_desktop_draw(AESGLOBAL *global, struct vdi_surface *target,
+                                          WORD root, const GRECT *clip)
+{
+    auto *snapshot = static_cast<ClassicSnapshot *>(aes_classic_trees(global)->desktop);
+    if (!snapshot) return 0;
+    const LONG token = aes_paint_begin(global, target, 0, 0);
+    if (token <= 0) return 0;
+    auto &view = snapshot->view;
+    const WORD result = mt_objc_draw_68k(view.address, root, MAX_DEPTH, clip, global,
+                                          view.read_span, view.context);
+    return aes_paint_end(global, token) && result;
 }
 
 extern "C" void aes_classic_trees_reset(AESGLOBAL *global)
@@ -1041,6 +1087,10 @@ extern "C" int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t v
             discard_snapshot(pending);
         }
     }
+    if (pending && slot == pending) {
+        aes_classic_unbind_tree(global, opcode);
+        static_cast<ClassicSnapshot *>(slot)->unload();
+    }
     return result;
 }
 
@@ -1074,7 +1124,7 @@ extern "C" uint32_t mt_tree_address_68k(uint16_t opcode, const OBJECT *objects, 
     auto *trees = aes_classic_trees(global);
     const auto *snapshot = static_cast<const ClassicSnapshot *>(
         opcode == MENU_BAR ? trees->menu : trees->desktop);
-    return snapshot && snapshot->objects == objects ? snapshot->view.address : 0;
+    return snapshot && snapshot->view.address == uintptr_t(objects) ? snapshot->view.address : 0;
 }
 
 extern "C" int16_t mt_menu_item_68k(uint32_t tree, uint16_t opcode, int16_t item,
@@ -1105,15 +1155,21 @@ extern "C" int16_t mt_menu_item_68k(uint32_t tree, uint16_t opcode, int16_t item
         return 1;
     }
     if (snapshot && snapshot->view.address == tree && uint32_t(index) < snapshot->view.count) {
-        OBJECT *objects = snapshot->objects;
-        int16_t result;
+        const bool borrowed = snapshot->objects != nullptr;
+        OBJECT *objects = aes_classic_menu_begin(global);
+        if (!objects) return 0;
+        if (!borrowed) aes_classic_bind_menu(global, objects);
+        int16_t result = 0;
         switch (opcode) {
         case MENU_ICHECK: result = mt_menu_icheck(objects, item, value, global); break;
         case MENU_IENABLE: result = mt_menu_ienable(objects, item, value, global); break;
         case MENU_TNORMAL: result = mt_menu_tnormal(objects, item, value, global); break;
-        default: return 0;
+        default: break;
         }
-        return result && view.write_state(index, objects[index].ob_state);
+        if (result && !view.write_state(index, objects[index].ob_state))
+            result = 0;
+        if (!borrowed) aes_classic_menu_end(global);
+        return result;
     }
     uint16_t state = source.state.value();
     switch (opcode) {

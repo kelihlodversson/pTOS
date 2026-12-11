@@ -69,6 +69,15 @@ void aes_desktop_reset(AESGLOBAL *global)
 }
 
 /* The compositor clips the opaque desktop against visible surfaces. */
+static WORD paint_desktop_tree(OBJECT *tree, WORD root, const GRECT *clip,
+                               AESGLOBAL *global, VDI_SURFACE *target)
+{
+#if !defined(__m68k__)
+    if (aes_classic_desktop_address(global)) return aes_classic_desktop_draw(global,target,root,clip);
+#endif
+    return aes_objc_draw_surface(tree,root,clip,global,target);
+}
+
 static LONG paint_desktop_surface(OBJECT *tree, WORD root, AESGLOBAL *global)
 {
     AES_DESKTOP_STATE *retained = desktop_state(global);
@@ -79,11 +88,11 @@ static LONG paint_desktop_surface(OBJECT *tree, WORD root, AESGLOBAL *global)
 
     if (!aes_desktop_geometry(&full,FALSE,global)) return EINVFN;
     if (retained->surface && retained->surface_width == full.g_w && retained->surface_height == full.g_h)
-        return aes_objc_draw_surface(tree,root,&full,global,retained->surface) ? E_OK : EACCDN;
+        return paint_desktop_tree(tree,root,&full,global,retained->surface) ? E_OK : EACCDN;
 
     result = aes_vdi_surface_create(full.g_w,full.g_h,CDIS_XRGB8888_LE,&fd,&target);
     if (result != E_OK) return result;
-    result = aes_objc_draw_surface(tree,root,&full,global,target) ?
+    result = paint_desktop_tree(tree,root,&full,global,target) ?
         cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,fd,0,0,CUIS_SURFACE_DRAWN,0) : EACCDN;
     aes_vdi_surface_close(fd);
     if (result != E_OK) {
@@ -183,14 +192,18 @@ LONG aes_desktop_dispatch(AESGLOBAL *global)
     status = cuis_call6(CUIS_BACKGROUND,session,2,0,0,0,0);
     if (status < 0) result = status;
     else if ((status & 3) == 3) {
-        if (!tree) {
+        if (!tree
+#if !defined(__m68k__)
+            && !aes_classic_desktop_address(global)
+#endif
+           ) {
             if (!aes_desktop_geometry(&full,FALSE,global)) result = EINVFN;
             else { fallback.ob_width = full.g_w; fallback.ob_height = full.g_h; tree = &fallback; }
         }
         /* Clear before callbacks can invalidate the background again. */
         if (result == E_OK) result = cuis_call6(CUIS_BACKGROUND,session,3,0,0,0,0);
         if (result == E_OK)
-            result = paint_desktop_surface(tree,retained->tree ? retained->root : ROOT,global);
+            result = paint_desktop_surface(tree,retained->root,global);
         if (result != E_OK) (void)cuis_call6(CUIS_BACKGROUND,session,4,0,0,0,0);
     }
     retained->painting = FALSE;
@@ -227,7 +240,12 @@ WORD aes_desktop_get(OBJECT **tree, WORD *root, AESGLOBAL *global)
         if (cuis_call6(CUIS_DISPLAY_INFO,(uintptr_t)&state,0,0,0,0,0) != E_OK ||
             !state.width || !state.height || state.background) return 0;
     }
-    if (tree) *tree = retained->tree;
+    if (tree) {
+        *tree = retained->tree;
+#if !defined(__m68k__)
+        if (!*tree) *tree = (OBJECT *)(uintptr_t)aes_classic_desktop_address(global);
+#endif
+    }
     if (root) *root = retained->root;
     return 1;
 }

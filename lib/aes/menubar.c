@@ -16,15 +16,25 @@
 #include "overlay.h"
 #include "string.h"
 
+static BOOL has_tree(AESGLOBAL *global)
+{
+    if (aes_app_context(global)->menu.tree) return TRUE;
+#if !defined(__m68k__)
+    return aes_classic_menu_registered(global);
+#else
+    return FALSE;
+#endif
+}
+
 BOOL aes_menu_registered(AESGLOBAL *global)
 {
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
-    return retained->tree && !retained->busy;
+    return has_tree(global) && !retained->busy;
 }
 BOOL aes_menu_listening(AESGLOBAL *global)
 {
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
-    return retained->tree && !retained->busy && !retained->pending;
+    return has_tree(global) && !retained->busy && !retained->pending;
 }
 static BOOL paint(AESGLOBAL *global)
 {
@@ -183,11 +193,9 @@ static BOOL refresh(AESGLOBAL *global)
 }
 LONG aes_menu_flush(AESGLOBAL *global)
 {
-    AES_MENU_STATE *retained;
     LONG session = aes_application_session(global);
     if (session < 0) return EACCDN;
-    retained = &aes_app_context(global)->menu;
-    return !retained->tree || flush(session,FALSE,global) ? E_OK : EACCDN;
+    return !has_tree(global) || flush(session,FALSE,global) ? E_OK : EACCDN;
 }
 void aes_menu_reset(AESGLOBAL *global)
 {
@@ -363,9 +371,12 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     AES_OVERLAY layer = {0};
     DESK_MENU desk = { 0 };
     OBJECT *original;
+#if !defined(__m68k__)
+    BOOL classic = FALSE;
+#endif
     if (session < 0) return E_OK;
     retained = &aes_app_context(global)->menu;
-    if (!retained->tree || retained->busy) return E_OK;
+    if (!has_tree(global) || retained->busy) return E_OK;
     if (!flush(session,FALSE,global)) return EACCDN;
     if (retained->pending) return E_OK;
     flags = cuis_call6(CUIS_SURFACE_STATUS,session,CUIS_SURFACE_PEEK,0,0,0,0);
@@ -373,7 +384,16 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     if (!(flags & CUIS_SURFACE_OWNED) || !(flags & (CUIS_SURFACE_DIRTY|CUIS_SURFACE_POINTER))) return E_OK;
     /* Recheck caller edits before any drawing can invoke an unsupported
      * payload or use stale title/dropdown correspondence. */
-    if (!refresh(global)) return EACCDN;
+#if !defined(__m68k__)
+    classic = !retained->tree;
+    if (classic && !(retained->tree = aes_classic_menu_begin(global))) return EACCDN;
+#endif
+    if (!refresh(global)) {
+#if !defined(__m68k__)
+        if (classic) aes_classic_menu_end(global);
+#endif
+        return EACCDN;
+    }
     original = retained->tree;
     retained->busy = TRUE;
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,1,1,0,0,0) != E_OK) { ok = FALSE; goto done; }
@@ -435,7 +455,14 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
                 title = retained->entries[current].title;
                 memset(retained->message,0,sizeof(retained->message));
                 retained->message[0] = MN_SELECTED; retained->message[3] = title; retained->message[4] = item;
-                retained->message[5] = (uintptr_t)original >> 16; retained->message[6] = (uintptr_t)original;
+                {
+                    uintptr_t tree_address = (uintptr_t)original;
+#if !defined(__m68k__)
+                    if (classic) tree_address = aes_classic_menu_address(global);
+#endif
+                    retained->message[5] = tree_address >> 16;
+                    retained->message[6] = tree_address;
+                }
                 retained->message[7] = retained->entries[current].menu;
                 if (current == 0 && desk.tree && item >= desk.first && item < desk.first+desk.count) {
                     retained->message[0] = AC_OPEN; retained->message[1] = global->ap_id;
@@ -464,9 +491,15 @@ done:
     if (!ok) {
         retained->pending = FALSE;
         if (current != NIL) retained->tree[retained->entries[current].title].ob_state &= ~SELECTED;
+#if !defined(__m68k__)
+        if (classic) aes_classic_menu_end(global);
+#endif
         return EACCDN;
     }
     if (current != NIL && retained->pending && retained->message[0] == MN_SELECTED)
         original[retained->entries[current].title].ob_state |= SELECTED;
+#if !defined(__m68k__)
+    if (classic) aes_classic_menu_end(global);
+#endif
     return flush(session,TRUE,global) ? E_OK : EACCDN;
 }
