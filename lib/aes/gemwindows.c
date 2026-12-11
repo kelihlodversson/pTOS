@@ -307,23 +307,42 @@ static void select_message_redraw(const struct gem_window *window, const CUIS_RE
 }
 
 #if !defined(__m68k__)
-BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip)
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCOPE *scope)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
-    LONG session = aes_application_session(global);
-    WORD id;
-    struct gem_window *window;
+    LONG session = aes_application_session(global), token;
+    struct gem_window *window, *candidate;
+    GRECT work, visible;
     CUIS_RECT damage;
-    if (session < 0 || app->windows.update_depth || app->windows.redraw_scopes ||
-        clip->g_x < 0 || clip->g_y < 0) return FALSE;
-    id = mt_wind_find(clip->g_x,clip->g_y,global);
-    window = lookup(id,global);
-    if (!window || !window->open || !window->backing.surface ||
-        acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW) != E_OK) return FALSE;
-    app->windows.legacy_redraw = TRUE;
+    unsigned int i;
+
+    if (session < 0 || app->windows.redraw_scopes ||
+        acquire_update(app,session,TRUE) != E_OK) return FALSE;
+    window = lookup(mt_wind_find(clip->g_x,clip->g_y,global),global);
+    if (!window || !window->open || !window->backing.surface) {
+        window = NULL;
+        /* An obscuring layer can own this screen point. The backing is
+         * still writable when the caller identifies its own work origin. */
+        for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
+            candidate = app->windows.entries+i;
+            if (!candidate->id || !candidate->open || !candidate->backing.surface ||
+                !window_work(candidate,&work,global) ||
+                work.g_x != clip->g_x || work.g_y != clip->g_y) continue;
+            if (window) goto failed;
+            window = candidate;
+        }
+    }
     damage = (CUIS_RECT){clip->g_x,clip->g_y,clip->g_w,clip->g_h};
-    select_message_redraw(window,&damage,global);
-    return app->windows.legacy_redraw;
+    if (!window || !window_work(window,&work,global) || !clip_to_work(&damage,&work,&visible))
+        goto failed;
+    token = begin_redraw(app,window->backing.surface,window->current.g_x+window->backing.x,
+                         window->current.g_y+window->backing.y,&visible);
+    if (token <= 0) goto failed;
+    *scope = (AES_WINDOW_SCOPE){token,app->windows.update_depth};
+    return TRUE;
+failed:
+    (void)release_update(app,session);
+    return FALSE;
 }
 #endif
 

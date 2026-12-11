@@ -903,10 +903,10 @@ extern "C" int16_t mt_objc_draw_68k(uint32_t tree, int16_t start, int16_t depth,
                                       const GRECT *clip, AESGLOBAL *global,
                                       libaes_classic_read read_span, void *context)
 {
-    if (!tree || (tree & 1) || start < ROOT || depth < 0 || depth > MAX_DEPTH ||
+    if (!tree || (tree & 1) || start < ROOT || depth < 0 ||
         !clip || !global || global->ap_id <= 0 || !read_span) return 0;
     ClassicTree view{tree, read_span, context, 0, nullptr};
-    ClassicDraw draw{view, start, depth, 0, 0, global};
+    ClassicDraw draw{view, start, depth > MAX_DEPTH ? int16_t(MAX_DEPTH) : depth, 0, 0, global};
     if (!view.find_end() || !object_offset(view, start, &draw.x, &draw.y) ||
         !paint_tree(draw, nullptr)) return 0;
     return aes_render_classic(global, clip, paint_classic, &draw);
@@ -932,11 +932,12 @@ extern "C" int16_t mt_objc_form_68k(uint32_t tree, uint16_t opcode,
         break;
     case OBJC_CHANGE: {
         const GRECT clip{input[2], input[3], input[4], input[5]};
-        const BOOL acquired = input[7] && clip.g_w > 0 && clip.g_h > 0 &&
-                              aes_classic_draw_begin(global, &clip);
+        AES_WINDOW_SCOPE scope{};
+        if (input[7] && clip.g_w > 0 && clip.g_h > 0)
+            aes_classic_draw_begin(global, &clip, &scope);
         output[0] = mt_objc_change(objects, input[0], input[1], clip.g_x, clip.g_y,
                                    clip.g_w, clip.g_h, input[6], input[7], global);
-        if (acquired && !aes_end_legacy_redraw(global)) output[0] = 0;
+        if (scope.token && !mt_wind_draw_end(&scope, global)) output[0] = 0;
         break;
     }
     case FORM_DO:

@@ -18,8 +18,7 @@ typedef struct {
 } AES_CLASSIC_TREES;
 AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global);
 const OBJECT *aes_classic_retained_tree(AESGLOBAL *global, WORD opcode);
-BOOL aes_end_legacy_redraw(AESGLOBAL *global);
-BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip);
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCOPE *scope);
 void aes_classic_trees_reset(AESGLOBAL *global);
 BOOL aes_classic_menu_registered(AESGLOBAL *global);
 OBJECT *aes_classic_menu_begin(AESGLOBAL *global);
