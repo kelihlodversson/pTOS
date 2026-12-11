@@ -12,6 +12,7 @@ inline void *operator new(size_t, void *address) noexcept { return address; }
 #include "classic_painter.h"
 #include "scancode.h"
 #include "../../aes/shared/gemformkey.h"
+#include "../../aes/shared/rsc_classic_cicons.h"
 
 extern "C" {
 #include "layout.h"
@@ -482,6 +483,7 @@ struct PaintPayload {
     TEDINFO ted{};
     BITBLK bitmap{};
     CICONBLK icon{};
+    char packed_label[DISK_CICON_TEXT_SIZE + 1]{};
     struct painter *painter;
     UWORD *planes[2]{};
     AESGLOBAL *global{};
@@ -659,7 +661,18 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         const uint32_t bytes = (uint32_t(icon.ib_wicon) / 8) * icon.ib_hicon;
         icon.ib_pmask = static_cast<WORD *>(const_cast<void *>(payload.bitmap_words(view, source.mask.address(), bytes, 0)));
         icon.ib_pdata = static_cast<WORD *>(const_cast<void *>(payload.bitmap_words(view, source.data.address(), bytes, 1)));
-        icon.ib_ptext = const_cast<char *>(view.string(source.text.address(), 127));
+        /* Classic packed colour icons store their label inline after the
+         * mono bitmap and mask, with no terminator required on disk. */
+        const uint64_t inline_data = uint64_t(value) + sizeof(ClassicCiconblk);
+        if (type == G_CICON && source.data.address() == inline_data &&
+            source.mask.address() == inline_data + bytes && source.text.address() == inline_data + 2 * bytes) {
+            const void *label = view.read_span(view.context, source.text.address(), DISK_CICON_TEXT_SIZE);
+            if (label) {
+                __builtin_memcpy(payload.packed_label, label, DISK_CICON_TEXT_SIZE);
+                icon.ib_ptext = payload.packed_label;
+            }
+        }
+        if (!icon.ib_ptext) icon.ib_ptext = const_cast<char *>(view.string(source.text.address(), 127));
         icon.ib_char = source.character.value();
         icon.ib_xchar = source.xchar.value();
         icon.ib_ychar = source.ychar.value();

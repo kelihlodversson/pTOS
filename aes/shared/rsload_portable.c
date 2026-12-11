@@ -18,6 +18,7 @@
 #include "string.h"
 
 #include "rsload.h"
+#include "rsc_classic_cicons.h"
 #include "rsc_disk_header.h"
 #include AES_RSC_BINDINGS
 
@@ -52,7 +53,6 @@
 #define D_CICON_SEL_DATA    10
 #define D_CICON_SEL_MASK    14
 #define D_CICON_NEXT_RES    18
-#define DISK_CICON_TEXT_SIZE 12
 
 #define D_USERBLK_CODE      0
 #define D_USERBLK_PARM      4
@@ -291,8 +291,6 @@ static BOOL scan_disk_cicons(const struct disk_rsc *disk, struct disk_cicon_info
 }
 
 #if defined(LIBAES_CONTEXTS) && !defined(__m68k__)
-#include "rsc_classic_cicons.h"
-
 static void classic_address(UBYTE *out, LONG at, ULONG address)
 {
     out[at] = address >> 24;
