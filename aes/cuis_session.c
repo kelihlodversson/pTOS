@@ -550,15 +550,21 @@ static ULONG move_preview_released_at;
 static BOOL move_preview_released;
 #define MOVE_PREVIEW_GRACE_TICKS 200 /* One second on the 200 Hz clock. */
 
-/* A drag can damage any part of the window scene, including the area
- * between consecutive positions. Legacy scanout drawing cannot be replayed. */
-static BOOL has_unbacked_windows(void)
+/* Damage can span any part of the scene. The console has its own retained
+ * backdrop, but a registered desktop may be drawing directly to scanout. */
+static BOOL can_repaint_move_preview(const SCREEN_MODE_DESC *mode)
 {
     const CUIS_WINDOW *window;
 
+    if (background_front && (!background_front->background ||
+        !cdis_image_covers(background_front->background->image, mode->width, mode->height)))
+        return FALSE;
     for (window = window_front; window; window = window->znext)
-        if (!has_window_layer(window)) return TRUE;
-    return FALSE;
+        if (window->image_x || window->image_y ||
+            !cdis_image_covers(window->image, window->width + window->outset_right,
+                              window->height + window->outset_bottom))
+            return FALSE;
+    return TRUE;
 }
 #endif
 
@@ -879,7 +885,7 @@ static void compose_scanout(BOOL scheduled)
     if (menu && surface_owner->menu_image) compose_menu_strip(surface_owner->menu_image,&mode,menu);
 #if CONF_WITH_AES_OPAQUE_MOVES
     /* A client can detach its surface while another client owns the display. */
-    if (display_owner && move_preview && !move_preview_released && has_unbacked_windows())
+    if (display_owner && move_preview && !move_preview_released && !can_repaint_move_preview(&mode))
         goto done;
 #endif
     if (display_owner && (!overlay_front || overlay_front->client != display_owner)
@@ -3335,15 +3341,23 @@ create_done:
         break;
 #if CONF_WITH_AES_OPAQUE_MOVES
     case CUIS_WINDOW_MOVE_PREVIEW:
+    {
+        SCREEN_MODE_DESC mode;
         if (d > CUIS_MOVE_RELEASE || e || (d && (!valid_geometry(b,c,window->width,window->height) ||
             (QUAD)b + window->width + window->outset_right > 0x7fffffffLL ||
             (QUAD)c + window->height + window->outset_bottom > 0x7fffffffLL))) return EINVAL;
         flags = cuis_input_lock();
+        if (d == CUIS_MOVE_DRAG && !move_preview) {
+            screen_get_current_mode_desc(&mode);
+            if (!can_repaint_move_preview(&mode)) {
+                cuis_input_unlock(flags);
+                return EACCDN;
+            }
+        }
         if (d && (!owns_display(client) || !window->visible || !window->image ||
             !cdis_console_ready() ||
             (d == CUIS_MOVE_DRAG && (pointer_capture != window || !pointer_control_drag ||
-                (move_preview && (move_preview != window || move_preview_released)) ||
-                (!move_preview && has_unbacked_windows()))) ||
+                (move_preview && (move_preview != window || move_preview_released)))) ||
             (d == CUIS_MOVE_RELEASE && (move_preview != window || move_preview_released)))) {
             cuis_input_unlock(flags);
             return EACCDN;
@@ -3351,6 +3365,7 @@ create_done:
         set_move_preview(window,(LONG)b,(LONG)c,(ULONG)d);
         cuis_input_unlock(flags);
         break;
+    }
 #endif
     case CUIS_WINDOW_CONFIGURE:
     {

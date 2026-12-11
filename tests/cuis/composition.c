@@ -1,7 +1,7 @@
 /* Included by the host CUIS fixture. Model RAMFS and scanout while running
  * the production window ownership, stacking, sampling and compositor. */
 struct cdis_image {
-    ULONG revision, refs, color;
+    ULONG revision, refs, color, width;
     BOOL invert, transparent_first_pixel;
 };
 static CDIS_IMAGE test_images[3];
@@ -25,6 +25,11 @@ BOOL cdis_slice_continue(CDIS_SLICE *slice, ULONG bytes_written)
 }
 
 void kaspace_sample_shared(ULONG budget) { (void)budget; }
+BOOL cdis_image_covers(const CDIS_IMAGE *image, ULONG width, ULONG height)
+{
+    (void)height;
+    return image && (!image->width || image->width >= width);
+}
 BOOL cdis_image_is_opaque(const CDIS_IMAGE *image) { return !image->invert && !image->transparent_first_pixel; }
 BOOL cdis_image_is_invert(const CDIS_IMAGE *image) { return image->invert; }
 
@@ -165,6 +170,14 @@ static int composition_checks(void)
     CHECK(cuis_display_lock(session, 1, 0) == E_OK);
     pointer_capture = window_front;
     pointer_control_drag = TRUE;
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, CUIS_REGION_BACKGROUND, CUIS_SURFACE_DETACH, 0, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, CUIS_REGION_BACKGROUND, 0, 0, 0, 0) == E_OK);
+    test_images[1].width = 4;
+    CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
+    test_images[1].width = 0;
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, 1, 1, 0, 0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
     CHECK(cuis_window_service(CUIS_WINDOW_SURFACE, rear, CUIS_SURFACE_DETACH, 0, 0, 0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_MOVE_PREVIEW, front, 1, 1, CUIS_MOVE_DRAG, 0) == EACCDN);
     CHECK(!move_preview && pointer_capture == window_front && pointer_control_drag);
