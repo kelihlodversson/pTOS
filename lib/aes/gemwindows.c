@@ -45,6 +45,14 @@ static void discard_backing(struct window_backing *backing)
 }
 
 #if CONF_WITH_AES_OPAQUE_MOVES
+static BOOL frame_fits_screen(const struct gem_window *window, const AES_APP_CONTEXT *app)
+{
+    /* The frame painter clips to the physical screen, including the shadow. */
+    return window->current.g_x >= 0 && window->current.g_y >= 0 &&
+           (LONG)window->current.g_x + window->current.g_w + 2 <= app->graphics.metrics.width &&
+           (LONG)window->current.g_y + window->current.g_h + 2 <= app->graphics.metrics.height;
+}
+
 static void remember_full_redraw(AES_WINDOW_STATE *windows, unsigned int level, struct gem_window *window)
 {
     windows->full_redraws[level].window = window;
@@ -54,14 +62,16 @@ static void remember_full_redraw(AES_WINDOW_STATE *windows, unsigned int level, 
     windows->full_redraws[level].height = window->current.g_h;
 }
 
-static void complete_full_redraw(AES_WINDOW_STATE *windows, unsigned int level)
+static void complete_full_redraw(AES_APP_CONTEXT *app, unsigned int level)
 {
+    AES_WINDOW_STATE *windows = &app->windows;
     struct gem_window *window = windows->full_redraws[level].window;
     windows->full_redraws[level].window = NULL;
     if (window && window->open && window->native == windows->full_redraws[level].native &&
         window->backing.surface == windows->full_redraws[level].surface &&
         window->current.g_w == windows->full_redraws[level].width &&
         window->current.g_h == windows->full_redraws[level].height &&
+        frame_fits_screen(window,app) &&
         cuis_call6(CUIS_WINDOW_SURFACE,window->native,window->backing.fd,
                    window->backing.x,window->backing.y,CUIS_SURFACE_DRAWN,0) == E_OK)
         window->full_redraw_requested = FALSE;
@@ -77,7 +87,7 @@ static BOOL end_redraw(AES_APP_CONTEXT *app, unsigned int level)
     windows->redraw_tokens[level] = 0;
     windows->redraw_scopes--;
 #if CONF_WITH_AES_OPAQUE_MOVES
-    complete_full_redraw(windows,level);
+    complete_full_redraw(app,level);
 #endif
     return TRUE;
 }
@@ -478,6 +488,11 @@ static BOOL paint_frame(const struct gem_window *window, const WM_FRAME_STATE *s
     const struct window_backing *backing = &window->backing;
     GRECT viewport = {window->current.g_x + backing->x, window->current.g_y + backing->y,
                       backing->width, backing->height};
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (!frame_fits_screen(window,aes_app_context(global)))
+        (void)cuis_call6(CUIS_WINDOW_SURFACE,window->native,backing->fd,
+                         backing->x,backing->y,CUIS_SURFACE_PARTIAL,0);
+#endif
     return aes_frame_paint_surface(window->native,state,window->control,window->control_selected,
                                   global,backing->surface,&viewport);
 }
@@ -1334,7 +1349,7 @@ short mt_wind_draw_end(AES_WINDOW_SCOPE *scope, AESGLOBAL *global)
     if (scope->depth != app->windows.update_depth || app->windows.redraw_owner_tid != aes_redraw_tid() ||
         !end_redraw(app,scope->depth-1) || !aes_paint_end(global,scope->token)) return 0;
 #if CONF_WITH_AES_OPAQUE_MOVES
-    complete_full_redraw(&app->windows,scope->depth-1);
+    complete_full_redraw(app,scope->depth-1);
 #endif
     scope->token = 0;
     return mt_wind_update(END_UPDATE,global);
