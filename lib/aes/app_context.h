@@ -13,6 +13,7 @@
 #include "shell_state.h"
 #include "threadcalls.h"
 #include "transport.h"
+#include "classic_painter.h"
 #define CLASSIC_CONTEXT_TAG 0x41455343L
 typedef struct {
     BOOL accessory, coordinator, reset_wait_display;
@@ -23,7 +24,7 @@ typedef struct {
 typedef struct aes_app_context {
     LONG session, search_after;
     LONG wait_fd, redraw_payload_native;
-    BOOL prg_message_redraw;
+    BOOL prg_message_redraw, classic_stream_be;
     WORD redraw_payload_bytes, redraw_payload_header[8];
     AES_LIFECYCLE_STATE lifecycle;
     AES_GRAPHICS_STATE graphics;
@@ -32,6 +33,9 @@ typedef struct aes_app_context {
     AES_RESOURCE_STATE resources;
     AES_MENU_STATE menu;
     AES_SHELL_STATE shell;
+#if !defined(__m68k__)
+    AES_CLASSIC_TREES classic_trees;
+#endif
 } AES_APP_CONTEXT;
 
 void aes_shell_init(AES_APP_CONTEXT *context);
@@ -43,6 +47,17 @@ AES_SHELL_STATE *aes_shell_state(AESGLOBAL *global);
 static __inline__ AES_APP_CONTEXT *aes_app_context(AESGLOBAL *global)
 {
     return (AES_APP_CONTEXT *)global->ap_3resv;
+}
+
+static __inline__ BOOL aes_event_interrupted(AESGLOBAL *global)
+{
+#if !defined(__m68k__)
+    return global && global->ap_4resv == CLASSIC_CONTEXT_TAG && aes_app_context(global) &&
+           aes_app_context(global)->classic_trees.interrupted;
+#else
+    (void)global;
+    return FALSE;
+#endif
 }
 
 static __inline__ ULONG aes_redraw_tid(void)

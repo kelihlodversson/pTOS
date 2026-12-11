@@ -9,9 +9,10 @@
 #include "gemobjbounds.h"
 #include "../../aes/gemobjop.h"
 #include "render_context.h"
+#include "classic_painter.h"
 
 
-static BOOL grab(FORM_CONTEXT *aes_form_context)
+BOOL aes_form_grab(FORM_CONTEXT *aes_form_context)
 {
     FORM_CONTEXT *c = aes_form_context;
     if (!c->ok) return FALSE;
@@ -72,8 +73,19 @@ void aes_form_change(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, 
     WORD top;
     if (!c->ok || tree[object].ob_state == state) return;
     if (!redraw) { tree[object].ob_state = state; return; }
-    if (!grab(aes_form_context) || !metrics(aes_form_context)) return;
+    if (!aes_form_grab(aes_form_context) || !metrics(aes_form_context)) return;
     top = c->full_screen ? 0 : c->metrics.hbox;
+#if !defined(__m68k__)
+    if (c->classic_tree) {
+        const GRECT screen = {0,top,c->metrics.width,c->metrics.height-top};
+        GRECT origin = {0};
+        ob_offset(tree,object,&origin.g_x,&origin.g_y);
+        /* Select the backing store at the object, while leaving its border
+         * and state decorations free to paint across the normal clip. */
+        c->ok = aes_change_classic(tree,&screen,&origin,state,c->classic_tree,c->classic_object,c->global) != 0;
+        return;
+    }
+#endif
     /* CUIS makes display acquisition fail fast while we retain mouse
      * control, while preserving own display nesting/per-window borrowing. */
     c->ok = mt_objc_change(tree,object,0,0,top,c->metrics.width,c->metrics.height-top,
@@ -99,7 +111,7 @@ WORD aes_form_release_wait(FORM_CONTEXT *aes_form_context, WORD clicks, UWORD ma
 {
     FORM_CONTEXT *c = aes_form_context;
     WORD count;
-    if (!grab(aes_form_context)) return 0;
+    if (!aes_form_grab(aes_form_context)) return 0;
     count = mt_evnt_button(clicks,mask,state,&results[0],&results[1],&results[2],&results[3],c->global);
     if (count <= 0) c->ok = FALSE;
     return count;
@@ -108,7 +120,7 @@ WORD aes_form_watch(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, W
 {
     FORM_CONTEXT *c = aes_form_context;
     WORD inside;
-    if (!grab(aes_form_context)) return 0;
+    if (!aes_form_grab(aes_form_context)) return 0;
     c->have_release = FALSE;
     inside = aes_form_watch_core(aes_form_context, tree,object,in_state,out_state);
     if (c->ok && c->have_release) {
@@ -119,7 +131,16 @@ WORD aes_form_watch(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, W
     }
     return inside;
 }
-static BOOL finish(FORM_CONTEXT *c)
+BOOL aes_form_prepare(FORM_CONTEXT *context, AESGLOBAL *global)
+{
+    context->session = aes_application_session(global);
+    if (context->session < 0) return FALSE;
+    context->global = global;
+    context->ok = TRUE;
+    return TRUE;
+}
+
+BOOL aes_form_finish(FORM_CONTEXT *c)
 {
     if (c->grabbed && cuis_call6(CUIS_MOUSE_LOCK,c->session,0,0,0,0,0) != E_OK) c->ok = FALSE;
     if (c->overlay) aes_frames_resume(c->global);
@@ -135,7 +156,7 @@ short mt_graf_watchbox(OBJECT *tree, short object, short in_state, short out_sta
     if (c.session < 0) return 0;
     c.global = global; c.ok = TRUE; c.full_screen = TRUE;
     inside = aes_form_watch(aes_form_context, tree,object,in_state,out_state);
-    return finish(&c) ? inside : 0;
+    return aes_form_finish(&c) ? inside : 0;
 }
 
 short aes_form_button_checked(OBJECT *tree, short object, short clicks, short *next, AESGLOBAL *global, BOOL *ok)
@@ -152,7 +173,7 @@ short aes_form_button_checked(OBJECT *tree, short object, short clicks, short *n
     if (c.session < 0) return 0;
     c.global = global; c.ok = TRUE;
     cont = aes_form_button_core(aes_form_context, tree,object,clicks,&target);
-    if (!finish(&c)) return 0;
+    if (!aes_form_finish(&c)) return 0;
     *next = target;
     *ok = TRUE;
     return cont;

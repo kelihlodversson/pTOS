@@ -1,6 +1,7 @@
 /* Standard standalone GEM popup menus using caller-local tracking.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "libaes.h"
+#include "classic_painter.h"
 #include "object_helpers.h"
 #include "gemerror.h"
 #include "application.h"
@@ -64,7 +65,20 @@ static BOOL string_item(OBJECT *object)
     for (n = 0; n <= 127; n++) if (!spec.free_string[n]) return TRUE;
     return FALSE;
 }
+static BOOL load_native_popup(void *context, WORD index, OBJECT *object)
+{
+    *object = ((const OBJECT *)context)[index];
+    return TRUE;
+}
+
 WORD mt_menu_popup(MENU *menu, WORD xpos, WORD ypos, MENU *result, AESGLOBAL *global)
+{
+    return aes_menu_popup_from(menu,xpos,ypos,result,global,load_native_popup,
+                               menu ? menu->mn_tree : NULL);
+}
+
+WORD aes_menu_popup_from(MENU *menu, WORD xpos, WORD ypos, MENU *result, AESGLOBAL *global,
+                         aes_popup_source load, void *context)
 {
     MENU input, output;
     POPUP_CONTEXT c;
@@ -72,7 +86,7 @@ WORD mt_menu_popup(MENU *menu, WORD xpos, WORD ypos, MENU *result, AESGLOBAL *gl
     LAYOUT_METRICS m;
     WORD mouse[4], count = 0, item, i, start = NIL;
     WORD selection = NIL, modifiers = 0, *map = NULL;
-    OBJECT *original, *tree = NULL, *box;
+    OBJECT root, child, *tree = NULL, *box = &root;
     LONG session = aes_application_session(global), x, y, pad, right, bottom, bytes;
     BOOL display = FALSE, grabbed = FALSE, overlay = FALSE, ok = FALSE;
     if (!result) return 0;
@@ -80,20 +94,18 @@ WORD mt_menu_popup(MENU *menu, WORD xpos, WORD ypos, MENU *result, AESGLOBAL *gl
     input = *menu; output = input;
     if (!input.mn_tree || input.mn_menu < 0 || input.mn_item < 0 || input.mn_scroll ||
         !aes_layout_metrics(&m,global)) goto done;
-    original = input.mn_tree; box = original+input.mn_menu;
+    if (!load(context,input.mn_menu,box)) goto done;
     if (((box->ob_type & 255) != G_BOX && (box->ob_type & 255) != G_IBOX) ||
         (box->ob_flags & HIDETREE) || box->ob_width <= 0 || box->ob_width > m.width ||
         box->ob_height <= 0 || box->ob_height > m.height-m.hbox) goto done;
     /* Classic popup menus contain one box and immediate string/title leaves.
      * Bound traversal even when a caller supplies a cyclic child list. */
-    for (item = box->ob_head; item != input.mn_menu; item = original[item].ob_next) {
-        OBJECT *child;
-        if (item < 0 || count == POPUP_ITEMS) goto done;
-        child = original+item;
-        if (child->ob_head != NIL || child->ob_tail != NIL || !string_item(child) ||
-            child->ob_x < 0 || child->ob_y < 0 || child->ob_width <= 0 || child->ob_height <= 0 ||
-            (LONG)child->ob_x+child->ob_width > box->ob_width ||
-            (LONG)child->ob_y+child->ob_height > box->ob_height) goto done;
+    for (item = box->ob_head; item != input.mn_menu; item = child.ob_next) {
+        if (item < 0 || count == POPUP_ITEMS || !load(context,item,&child)) goto done;
+        if (child.ob_head != NIL || child.ob_tail != NIL || !string_item(&child) ||
+            child.ob_x < 0 || child.ob_y < 0 || child.ob_width <= 0 || child.ob_height <= 0 ||
+            (LONG)child.ob_x+child.ob_width > box->ob_width ||
+            (LONG)child.ob_y+child.ob_height > box->ob_height) goto done;
         count++;
         if (item == input.mn_item) start = count;
     }
@@ -103,12 +115,14 @@ WORD mt_menu_popup(MENU *menu, WORD xpos, WORD ypos, MENU *result, AESGLOBAL *gl
     if (!tree) goto done;
     map = (WORD *)(tree+count+1);
     tree[0] = *box; tree[0].ob_next = NIL; tree[0].ob_head = 1; tree[0].ob_tail = count;
-    for (item = box->ob_head, i = 1; i <= count; i++, item = original[item].ob_next) {
-        tree[i] = original[item]; map[i] = item;
+    for (item = box->ob_head, i = 1; i <= count; i++, item = child.ob_next) {
+        if (item < 0 || item == input.mn_menu || !load(context,item,&child)) goto done;
+        tree[i] = child; map[i] = item;
         tree[i].ob_next = i == count ? 0 : i+1;
         if (tree[i].ob_flags & INDIRECT) tree[i].ob_spec = *tree[i].ob_spec.indirect;
         tree[i].ob_flags &= ~(INDIRECT|LASTOB);
     }
+    if (item != input.mn_menu) goto done;
     if (tree[0].ob_flags & INDIRECT) tree[0].ob_spec = *tree[0].ob_spec.indirect;
     tree[0].ob_flags &= ~(INDIRECT|LASTOB);
     /* xpos/ypos locate the starting item. Keep the native font-row vertical

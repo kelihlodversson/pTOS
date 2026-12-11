@@ -231,6 +231,7 @@ jobs:
       - name: Test AES context ownership and reentrancy with ASan and UBSan
         env:
           HOSTCC: cc -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie
+          HOSTCXX: c++ -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie
         run: /tmp/elf-shared-venv/bin/python tools/test-cuis.py
       - name: Test bounded CUIS observer wait ownership (default off and gated)
         run: /tmp/elf-shared-venv/bin/python tools/test-cuis-observers.py

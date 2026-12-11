@@ -27,7 +27,8 @@ def check(root=ROOT):
     private = {name for name in exports if not name.startswith("mt_")}
     assert not private, "non-mt libaes exports: " + ", ".join(sorted(private))
     functions = exports
-    declarations = c_code((root / "include/libaes.h").read_text())
+    declarations = c_code("\n".join((root / header).read_text() for header in
+                                    ("include/libaes.h", "include/libaes_classic.h")))
     binding_header = c_code((root / "lib/gemlib/ptos/gem.h").read_text())
     binding_code = c_code("\n".join(path.read_text() for path in sorted((root / "lib/gemlib/ptos").glob("*.c"))))
     helper_code = binding_code

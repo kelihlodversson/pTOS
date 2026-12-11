@@ -10,6 +10,8 @@ typedef struct aes_modal_call {
     LAYOUT_METRICS metrics;
 } MODAL_CONTEXT;
 WORD aes_form_do_core(MODAL_CONTEXT *aes_modal, OBJECT *tree, WORD start);
+BOOL aes_modal_prepare(MODAL_CONTEXT *context, AESGLOBAL *global);
+void aes_modal_complete(MODAL_CONTEXT *context);
 BOOL aes_modal_enter(MODAL_CONTEXT *aes_modal);
 void aes_modal_leave(MODAL_CONTEXT *aes_modal);
 WORD aes_modal_wait(MODAL_CONTEXT *aes_modal, WORD *results);

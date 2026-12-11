@@ -4,6 +4,7 @@
 #include "cuis_process_receipt.h"
 /* Exercise the public GEM bindings against a failing/private transport. */
 #include "gem.h"
+#include "libaes_classic.h"
 #include "process_identity.h"
 #include "../../lib/aes/native_bindings.h"
 #include "gemerror.h"
@@ -12,6 +13,7 @@
 #include "../../lib/aes/transport.h"
 #include "../../lib/aes/application.h"
 #include "../../lib/aes/app_context.h"
+#include "../../lib/aes/classic_painter.h"
 #include "../../lib/aes/frames.h"
 #include "../../lib/aes/graphics.h"
 #include "../../lib/aes/vdi_binding.h"
@@ -931,6 +933,14 @@ int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
     (void)context;
     return token == 1 ? E_OK : EINVAL;
 }
+BOOL aes_paint_end(AESGLOBAL *global, LONG token)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    if (!app->windows.redraw_scopes || vdi_context_end(app->graphics.render_context,token) != E_OK)
+        return FALSE;
+    app->windows.redraw_scopes--;
+    return TRUE;
+}
 /* Window lifecycle tests isolate the private paint adapter; pixel and native
  * frame construction contracts run against production code in other suites. */
 static BOOL frame_paint_failure;
@@ -1543,6 +1553,10 @@ static int display_api_checks(void)
     other = wind_create(0, 0, 0, 100, 100);
     CHECK(id > 0 && other > 0 && display_nesting == 2);
     CHECK(wind_open(id, 0, 0, 20, 20) == 1 && wind_open(other, 0, 0, 20, 20) == 1);
+    {
+        int32_t fd = mt_appl_private_fd_68k(&aes_global,-1);
+        CHECK(fd >= 0 && mt_appl_private_fd_68k(&aes_global,fd) > fd);
+    }
     CHECK(display_nesting == 2 && wind_update(END_UPDATE) == 1 && display_nesting == 1);
     region_values[0][0] = 0; region_values[0][1] = 0; region_values[0][2] = 1; region_values[0][3] = 20;
     region_values[1][0] = 0; region_values[1][1] = 0; region_values[1][2] = 10; region_values[1][3] = 10;
@@ -1614,11 +1628,14 @@ static int classic_message_redraw_checks(void)
     WORD id, other, message[8] = {WM_REDRAW,0,0,0,9,20,8,7};
     WORD received[8] = {0};
     VDI_SURFACE *other_surface;
+    GRECT work;
+    AES_WINDOW_SCOPE scope;
+    const LONG previous_at = window_at_result;
     ULONG blocks, waits;
 
     id = wind_create(0,0,0,100,100);
     other = wind_create(0,0,0,100,100);
-    CHECK(id > 0 && other > 0 && wind_open(id,10,20,30,40) && wind_open(other,10,20,30,40));
+    CHECK(id > 0 && other > 0 && wind_open(id,10,20,30,40) && wind_open(other,8,18,30,40));
     message[3] = id;
     aes_global.ap_4resv = CLASSIC_CONTEXT_TAG;
 
@@ -1632,6 +1649,15 @@ static int classic_message_redraw_checks(void)
           !app->windows.legacy_redraw && redraw_surface == other_surface);
     CHECK(wind_update(END_UPDATE) && !display_nesting);
     region_count = 0;
+
+    window_at_result = other;
+    CHECK(wind_get(id,WF_WORKXYWH,&work.g_x,&work.g_y,&work.g_w,&work.g_h));
+    const GRECT screen = {0,0,640,400};
+    CHECK(aes_classic_draw_begin(&aes_global,&screen,work.g_x,work.g_y,&scope) &&
+          redraw_surface != other_surface && redraw_clip[0] == work.g_x && redraw_clip[1] == work.g_y &&
+          redraw_clip[2] == work.g_x+work.g_w-1 && redraw_clip[3] == work.g_y+work.g_h-1);
+    CHECK(mt_wind_draw_end(&scope,&aes_global) && !display_nesting);
+    window_at_result = previous_at;
 
     CHECK(!app->graphics.mouse_depth);
     aes_begin_message_redraw(message,&aes_global);
@@ -2012,6 +2038,7 @@ int main(void)
     CHECK(mt_appl_init(&other) == 7 && other.ap_id == 7 && gl_apid == 7);
     CHECK(aes_global.ap_private == 0x12345678L && other.ap_private == 0x76543210L);
     CHECK(appl_init() == 7 && closes == 0); /* Repeated registration is idempotent. */
+    CHECK(mt_appl_private_fd_68k(&aes_global,-1) == MODEL_WAIT_FD);
     window_at_result = 0;
     CHECK(wind_find(-32768,32767) == 0 && window_at_calls == 1);
     CHECK(window_at_x == (UQUAD)(QUAD)-32768 && window_at_y == 32767);
@@ -2104,6 +2131,14 @@ int main(void)
         short type = -7, found = -7;
         CHECK(appl_search(APP_FIRST,name,&type,&found) == 0 && type == -7 && found == -7);
         label_result = 0; pid = 7; client_id = 7;
+        const AES_PRG_LAUNCH classic = {"GemTest.Prg", "", "", 1, FALSE};
+        CHECK(mt_appl_init_68k(&other,&classic) == 7);
+        aes_app_context(&other)->classic_trees.interrupted = TRUE;
+        CHECK(!mt_evnt_prepare_68k(&other) && !mt_evnt_mesag(result,&other) && !mt_evnt_timer(10,&other));
+        live = FALSE; /* The worker's kernel endpoint is already retired. */
+        close_result = EACCDN;
+        CHECK(mt_appl_abandon_68k(&other) == 1 && other.ap_id == -1 && closes == 3);
+        close_result = E_OK;
         CHECK(appl_init() == 7);
         CHECK(appl_control(7,APC_INFO,&type) == 1 && type == 0);
         CHECK(appl_control(7,APC_TOP,NULL) == 1);

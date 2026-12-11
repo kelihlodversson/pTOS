@@ -10,6 +10,16 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Disable the unused Microsoft APT feed
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        for source in /etc/apt/sources.list.d/microsoft-prod.{list,sources}; do
+          if [[ -f "$source" ]]; then
+            sudo mv "$source" "$source.disabled"
+          fi
+        done
+
     - name: Install Linux host build tools
       if: runner.os == 'Linux'
       uses: ./.github/actions/apt-install
@@ -80,6 +90,7 @@ runs:
         for target in "${targets[@]}"; do
           command -v "$target-gcc"
           "$target-gcc" --version
+          "$target-g++" --version
           "$target-ld" --version
           test "$("$target-gcc" -dumpmachine)" = "$target"
           case "$target" in

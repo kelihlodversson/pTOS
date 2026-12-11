@@ -18,6 +18,8 @@
 #include "string.h"
 
 #include "rsload.h"
+#include "rsc_classic_cicons.h"
+#include "rsc_disk_header.h"
 #include AES_RSC_BINDINGS
 
 /* RSC records on disk are always big-endian and have these fixed sizes. */
@@ -29,25 +31,6 @@
 #define DISK_CICONBLK_SIZE  38
 #define DISK_CICON_SIZE     22
 #define DISK_USERBLK_SIZE   8
-
-#define D_RSH_VRSN          0
-#define D_RSH_OBJECT        2
-#define D_RSH_TEDINFO       4
-#define D_RSH_ICONBLK       6
-#define D_RSH_BITBLK        8
-#define D_RSH_FRSTR         10
-#define D_RSH_STRING        12
-#define D_RSH_IMDATA        14
-#define D_RSH_FRIMG         16
-#define D_RSH_TRINDEX       18
-#define D_RSH_NOBS          20
-#define D_RSH_NTREE         22
-#define D_RSH_NTED          24
-#define D_RSH_NIB           26
-#define D_RSH_NBB           28
-#define D_RSH_NSTRING       30
-#define D_RSH_NIMAGES       32
-#define D_RSH_RSSIZE        34
 
 #define D_OBJ_NEXT          0
 #define D_OBJ_HEAD          2
@@ -70,7 +53,6 @@
 #define D_CICON_SEL_DATA    10
 #define D_CICON_SEL_MASK    14
 #define D_CICON_NEXT_RES    18
-#define DISK_CICON_TEXT_SIZE 12
 
 #define D_USERBLK_CODE      0
 #define D_USERBLK_PARM      4
@@ -122,30 +104,6 @@ static WORD disk_word(const struct disk_rsc *disk, LONG offset)
     return (WORD)disk_uword(disk, offset);
 }
 
-static void disk_decode_rshdr(struct disk_rsc *disk)
-{
-    RSHDR *hdr = &disk->hdr;
-
-    hdr->rsh_vrsn = disk_uword(disk, D_RSH_VRSN);
-    hdr->rsh_object = disk_uword(disk, D_RSH_OBJECT);
-    hdr->rsh_tedinfo = disk_uword(disk, D_RSH_TEDINFO);
-    hdr->rsh_iconblk = disk_uword(disk, D_RSH_ICONBLK);
-    hdr->rsh_bitblk = disk_uword(disk, D_RSH_BITBLK);
-    hdr->rsh_frstr = disk_uword(disk, D_RSH_FRSTR);
-    hdr->rsh_string = disk_uword(disk, D_RSH_STRING);
-    hdr->rsh_imdata = disk_uword(disk, D_RSH_IMDATA);
-    hdr->rsh_frimg = disk_uword(disk, D_RSH_FRIMG);
-    hdr->rsh_trindex = disk_uword(disk, D_RSH_TRINDEX);
-    hdr->rsh_nobs = disk_word(disk, D_RSH_NOBS);
-    hdr->rsh_ntree = disk_word(disk, D_RSH_NTREE);
-    hdr->rsh_nted = disk_word(disk, D_RSH_NTED);
-    hdr->rsh_nib = disk_word(disk, D_RSH_NIB);
-    hdr->rsh_nbb = disk_word(disk, D_RSH_NBB);
-    hdr->rsh_nstring = disk_word(disk, D_RSH_NSTRING);
-    hdr->rsh_nimages = disk_word(disk, D_RSH_NIMAGES);
-    hdr->rsh_rssize = disk_uword(disk, D_RSH_RSSIZE);
-}
-
 static BOOL disk_header(struct disk_rsc *disk, const void *base, LONG available)
 {
     LONG length;
@@ -154,7 +112,7 @@ static BOOL disk_header(struct disk_rsc *disk, const void *base, LONG available)
         return FALSE;
     disk->base = base;
     disk->size = available;
-    disk_decode_rshdr(disk);
+    rsc_disk_header(disk->base, &disk->hdr);
     length = disk->hdr.rsh_rssize;
     if (disk->hdr.rsh_vrsn & NEW_FORMAT_RSC)
     {
@@ -252,6 +210,8 @@ static BOOL scan_disk_ciconblk(const struct disk_rsc *disk, LONG offset,
     if ((disk_word(disk, offset+22L) < 0) || (disk_word(disk, offset+24L) < 0)
         || (words < 0L) || (words > (disk->size-DISK_CICONBLK_SIZE-DISK_CICON_TEXT_SIZE)/4L))
         return FALSE;
+    if (!disk_range(disk, offset, DISK_CICONBLK_SIZE + words*4L + DISK_CICON_TEXT_SIZE))
+        return FALSE;
     pos = offset + DISK_CICONBLK_SIZE + words*4L + DISK_CICON_TEXT_SIZE;
     count = disk_ulong(disk, offset+D_CICONBLK_MAINLIST);
     if (!disk_range(disk, pos, 0L) || (count > (ULONG)(0x7fffL-info->cicons))
@@ -329,6 +289,62 @@ static BOOL scan_disk_cicons(const struct disk_rsc *disk, struct disk_cicon_info
             return FALSE;
     return TRUE;
 }
+
+#if defined(LIBAES_CONTEXTS) && !defined(__m68k__)
+static void classic_address(UBYTE *out, LONG at, ULONG address)
+{
+    out[at] = address >> 24;
+    out[at+1] = address >> 16;
+    out[at+2] = address >> 8;
+    out[at+3] = address;
+}
+
+BOOL aes_classic_packed_cicons(const UBYTE *source, UBYTE *out, ULONG length,
+                              ULONG base, const UBYTE **table, LONG *count)
+{
+    struct disk_rsc disk;
+    struct disk_cicon_info info;
+    LONG i, j, at, words, variants, pos, header, planes, bytes;
+    BOOL selected;
+
+    if (length > INT32_MAX || !disk_header(&disk, source, (LONG)length) || disk.size != (LONG)length ||
+        (ULONG)length-1 > UINT32_MAX-base || !scan_disk_cicons(&disk, &info))
+        return FALSE;
+    *table = info.table ? out + info.table : NULL;
+    *count = info.ciconblks;
+    for (i = 0, at = info.blocks; i < info.ciconblks; ++i) {
+        classic_address(out, info.table+i*4L, base+at);
+        words = (((LONG)disk_word(&disk, at+22L)+15L)/16L) * disk_word(&disk, at+24L);
+        variants = (LONG)disk_ulong(&disk, at+D_CICONBLK_MAINLIST);
+        pos = at+DISK_CICONBLK_SIZE;
+        classic_address(out, at+4L, base+pos);
+        pos += words*2L;
+        classic_address(out, at, base+pos);
+        pos += words*2L;
+        classic_address(out, at+8L, base+pos);
+        pos += DISK_CICON_TEXT_SIZE;
+        classic_address(out, at+D_CICONBLK_MAINLIST, variants ? base+pos : 0L);
+        for (j = 0; j < variants; ++j) {
+            header = pos;
+            planes = disk_word(&disk, header+D_CICON_PLANES);
+            selected = disk_ulong(&disk, header+D_CICON_SEL_DATA) != 0;
+            bytes = words*2L;
+            pos += DISK_CICON_SIZE;
+            classic_address(out, header+D_CICON_COL_DATA, base+pos);
+            pos += bytes*planes;
+            classic_address(out, header+D_CICON_COL_MASK, base+pos);
+            pos += bytes;
+            classic_address(out, header+D_CICON_SEL_DATA, selected ? base+pos : 0L);
+            if (selected) pos += bytes*planes;
+            classic_address(out, header+D_CICON_SEL_MASK, selected ? base+pos : 0L);
+            if (selected) pos += bytes;
+            classic_address(out, header+D_CICON_NEXT_RES, j+1 < variants ? base+pos : 0L);
+        }
+        at = pos;
+    }
+    return TRUE;
+}
+#endif
 
 static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon_info *cicons,
                             struct native_rsc_layout *layout)
@@ -884,7 +900,7 @@ WORD rs_readit(AES_RESOURCE_PARAM AESGLOBAL *pglobal,LONG fd)
         return FALSE;           /* error or short read */
     disk.base = header;
     disk.size = DISK_RSHDR_SIZE;
-    disk_decode_rshdr(&disk);
+    rsc_disk_header(disk.base, &disk.hdr);
     rslsize = disk.hdr.rsh_rssize;
     if (disk.hdr.rsh_vrsn & NEW_FORMAT_RSC)
     {

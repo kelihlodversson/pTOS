@@ -19,7 +19,7 @@ class DeclarationGuard(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         for name in ("doc/libaes-compatibility.md", "lib/aes/exports.map",
-                     "include/libaes.h", "include/rectfunc.h", "include/aesopcodes.h",
+                     "include/libaes.h", "include/libaes_classic.h", "include/rectfunc.h", "include/aesopcodes.h",
                      "lib/gemlib/ptos/gem.h",
                      *[str(path.relative_to(ROOT)) for path in (ROOT / "lib/gemlib/ptos").glob("*.c")]):
             path = self.root / name

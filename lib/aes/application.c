@@ -1,5 +1,7 @@
 /* GEM application lifetime through the caller's explicit private context. */
 #include "libaes.h"
+#include "aesopcodes.h"
+#include "libaes_classic.h"
 #include "native_bindings.h"
 #include "gemerror.h"
 #include "transport.h"
@@ -49,7 +51,7 @@ static void application_label(const char *name, char label[8])
         label[i] = name[i] >= 'a' && name[i] <= 'z' ? name[i] - ('a' - 'A') : name[i];
 }
 
-static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg)
+static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg, ULONG mode)
 {
     CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL | CUIS_META_TAG, .label_length = 8 };
     char name[33];
@@ -68,7 +70,7 @@ static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg)
     }
     metadata.tag = *accessory ? APP_ACCESSORY : APP_APPLICATION;
     application_label(label,metadata.label);
-    return aes_session_open(&metadata);
+    return aes_session_open(&metadata,mode);
 }
 
 /* AES IDs route to client endpoints; PROCESS lookup is used only by the
@@ -116,7 +118,7 @@ static short client_from_pid(LONG session, short pid)
     }
 }
 
-short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
+static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classic_stream_be)
 {
     AES_APP_CONTEXT *context;
     CUIS_PEER_STATE identity;
@@ -136,9 +138,11 @@ short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
         memset(context,0,sizeof(*context));
         context->search_after = -1;
         context->prg_message_redraw = prg != NULL;
+        context->classic_stream_be = classic_stream_be;
         if (prg) aes_shell_init_prg(context,prg);
         else aes_shell_init(context);
-        handle = open_application(&context->lifecycle.accessory,prg);
+        handle = open_application(&context->lifecycle.accessory,prg,
+                                  classic_stream_be ? CUIS_SESSION_BE_WORDS : 0);
         context->wait_fd = handle < 0 ? handle : cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
         if (context->wait_fd < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
             identity.process_low != process.number_low || identity.process_high != process.number_high) {
@@ -160,10 +164,84 @@ short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
     return global->ap_id;
 }
 
+short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
+{
+    return appl_init(global,prg,FALSE);
+}
+
 short mt_appl_init(AESGLOBAL *global)
 {
     return aes_appl_init(global,NULL);
 }
+
+#if !defined(__m68k__)
+int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
+{
+    if (!launch || !launch->command || !launch->tail || !launch->environment)
+        return -1;
+    const int16_t result = appl_init(host_global,launch,TRUE);
+    if (result > 0) host_global->ap_4resv = CLASSIC_CONTEXT_TAG;
+    return result;
+}
+
+int16_t mt_evnt_prepare_68k(AESGLOBAL *global)
+{
+    return registered(global) && !aes_event_interrupted(global) && aes_end_legacy_redraw(global);
+}
+
+int32_t mt_appl_private_fd_68k(AESGLOBAL *global, int32_t after)
+{
+    AES_APP_CONTEXT *app;
+    int32_t next = EIHNDL, fd;
+    unsigned int i;
+    if (!registered(global)) return EIHNDL;
+    app = aes_app_context(global);
+    if (app->wait_fd >= 0 && app->wait_fd > after) next = app->wait_fd;
+    fd = app->desktop.paint_fd;
+    if (fd > 0 && fd > after && (next < 0 || fd < next)) next = fd;
+    for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
+        const struct window_backing *backing = &app->windows.entries[i].backing;
+        fd = backing->fd;
+        if (backing->surface && fd > after && (next < 0 || fd < next)) next = fd;
+    }
+    return next;
+}
+#endif
+
+#if !defined(__m68k__)
+AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global)
+{
+    return &aes_app_context(global)->classic_trees;
+}
+#endif
+
+static void reset_adapters(AESGLOBAL *global)
+{
+    aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
+#if !defined(__m68k__)
+    aes_classic_trees_reset(global);
+#endif
+}
+
+#if !defined(__m68k__)
+int16_t mt_appl_abandon_68k(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app;
+    unsigned int i;
+    if (!global || global->ap_id <= 0 || global->ap_4resv != CLASSIC_CONTEXT_TAG) return 0;
+    app = aes_app_context(global);
+    app->resources.close_pending = FALSE;
+    if (app->session >= 0) {
+        /* These descriptors belonged to the departed PROCESS. The same
+         * numbers can now refer to open files in the caller's table. */
+        app->session = app->wait_fd = -1;
+        for (i = 0; i < GEM_WINDOW_LIMIT; i++)
+            app->windows.entries[i].backing.fd = -1;
+        reset_adapters(global);
+    }
+    return mt_appl_exit(global);
+}
+#endif
 
 short mt_appl_exit(AESGLOBAL *global)
 {
@@ -173,9 +251,10 @@ short mt_appl_exit(AESGLOBAL *global)
     if (context->session >= 0) {
         LONG close = cuis_call6(CUIS_ENDPOINT_FD,context->session,CUIS_FD_RELEASE,0,0,0,0);
         if (close < 0 && close != EIHNDL) return 0;
+        context->wait_fd = -1;
         if (aes_session_close(context->session) != E_OK) return 0;
         context->session = -1;
-        aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
+        reset_adapters(global);
     }
     /* Deferred resource cleanup also keeps the context alive for retry. */
     if (!aes_resources_reset(global)) return 0;
@@ -197,7 +276,7 @@ short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
 {
     LONG session = aes_application_session(global);
 
-    if (session < 0 || interval > 0xffffffffUL) return 0;
+    if (session < 0 || interval > 0xffffffffUL || aes_event_interrupted(global)) return 0;
     if (!aes_menu_registered(global) && !aes_frames_registered(global) &&
         !aes_controls_listening(global) && !aes_frames_wait_display(global) && !aes_lifecycle_listening(global)) {
         CUIS_POLL_REQUEST request = {0};
@@ -362,6 +441,7 @@ LONG aes_read_event_message(WORD message[8], AESGLOBAL *global, BOOL polling)
     }
     result = aes_lifecycle_read(packet,sizeof(packet),global,polling,FALSE);
     if (result == sizeof(packet)) {
+        aes_message_copy(packet,packet,app->classic_stream_be);
         app->redraw_payload_native = -1;
         if (!aes_begin_message_redraw(packet,global)) return 0;
         memcpy(message,packet,sizeof(packet));
@@ -385,7 +465,7 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
     BOOL payload, restore_redraw = FALSE;
     LONG result;
 
-    if (!registered(global) || (id != APR_NOWAIT && id != global->ap_id) ||
+    if (!registered(global) || aes_event_interrupted(global) || (id != APR_NOWAIT && id != global->ap_id) ||
         length < 0 || (length && !buffer)) return 0;
     if (!length) return 1;
     app = aes_app_context(global);
@@ -409,13 +489,14 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
         if ((id == APR_NOWAIT ? aes_menu_flush(global) : aes_menu_dispatch(global)) < 0) return 0;
         if (!aes_lifecycle_wait_display(global) && (id == APR_NOWAIT ? aes_window_messages_poll(aes_app_context(global)->session,global) :
              aes_window_messages(aes_app_context(global)->session,global)) < 0) return 0;
+        if (aes_event_interrupted(global)) return 0;
         result = event ? aes_read_event_message(buffer,global,FALSE) :
                          aes_lifecycle_read(buffer,length,global,id == APR_NOWAIT,payload);
         if (result == length) {
 #if CONF_WITH_AES_OPAQUE_MOVES
             if (!event && !payload && length == 16) {
                 WORD message[8];
-                memcpy(message,buffer,sizeof(message));
+                aes_message_copy(message,buffer,app->classic_stream_be);
                 aes_note_window_redraw(message,global);
             }
 #endif
@@ -427,9 +508,12 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
         }
         if (!result) continue;
         if (result == EAGAIN && !event && !payload && length == 16 &&
-            !aes_lifecycle_wait_display(global) && aes_retry_message_redraw(buffer,global,FALSE))
+            !aes_lifecycle_wait_display(global) && aes_retry_message_redraw(buffer,global,FALSE)) {
+            aes_message_copy(buffer,buffer,app->classic_stream_be);
             return 1;
+        }
         if (result != EAGAIN || id == APR_NOWAIT) return 0;
+        if (aes_event_interrupted(global)) return 0;
         {
             ULONG mask = (aes_lifecycle_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_STREAM | CUIS_READY_CHILD) |
                 (aes_frames_suspended(global) ? 0 : aes_frames_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_NOTICE) |

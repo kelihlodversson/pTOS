@@ -4,6 +4,7 @@
 #include "aescontext.h"
 #include "emutos.h"
 #include "obdefs.h"
+#include "gemmenu_state.h"
 #include AES_MENU_BINDINGS
 
 /*
@@ -29,8 +30,7 @@ BOOL do_chg(AES_MENU_PARAM OBJECT *tree, WORD iitem, UWORD chgvalue,
     if (chkdisabled && (curr_state & DISABLED) )
         return FALSE;
 
-    curr_state |= chgvalue;
-    if (!dochg) curr_state &= ~chgvalue;
+    curr_state = gem_menu_state(curr_state, chgvalue, dochg);
 
     if (dodraw)
         gsx_sclip(&gl_rzero);

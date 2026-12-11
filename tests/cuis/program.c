@@ -225,9 +225,8 @@ int main(int argc, char **argv, char **envp)
         CHECK(probe_window_configure(parent_window, 0, 0, 1, 1) == EACCDN);
         CHECK((ULONG)handle != owner && probe_session_query(owner) == EACCDN);
         if (argv[1][0] == 'o') {
-            WORD x, y;
-            objc_offset((OBJECT *)0, 1, &x, &y);
-            return 0x3000;
+            WORD x = 12, y = 34;
+            CHECK(objc_offset(NULL, 1, &x, &y) == 0 && x == 12 && y == 34);
         }
         if (argv[1][0] == 'f') __asm__ volatile ("ud2");
         if (argv[1][0] == 'l') _Exit(77);
@@ -237,7 +236,7 @@ int main(int argc, char **argv, char **envp)
     for (i = 0; i < 8; i++) tail[10 + i] = digits[((ULONG)window >> ((7 - i) * 4)) & 15];
     for (i = 0; i < 4; i++) {
         tail[1] = i == 0 ? 'c' : i == 1 ? 'l' : i == 2 ? 'f' : 'o';
-        CHECK(x32_exec_argument(0, argv[0], tail + 1, 0) == (i >= 2 ? 0xffff : 77));
+        CHECK(x32_exec_argument(0, argv[0], tail + 1, 0) == (tail[1] == 'f' ? 0xffff : 77));
         {
             PROBE_PACKET packet;
             CHECK(probe_packet_read(handle,&packet) == sizeof(packet));

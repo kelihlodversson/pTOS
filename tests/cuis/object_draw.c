@@ -161,6 +161,23 @@ BOOL aes_frames_dialog(BOOL begin, AESGLOBAL *global)
     }
     return TRUE;
 }
+AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global)
+{
+    return &aes_app_context(global)->classic_trees;
+}
+
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, WORD x, WORD y, AES_WINDOW_SCOPE *scope)
+{
+    (void)global; (void)clip; (void)x; (void)y; (void)scope;
+    return FALSE;
+}
+
+short mt_wind_draw_end(AES_WINDOW_SCOPE *scope, AESGLOBAL *global)
+{
+    (void)scope; (void)global;
+    __builtin_trap();
+}
+
 LONG aes_application_session(AESGLOBAL *global) { return global && global->ap_id >= 0 && !session_error ? 7 : EACCDN; }
 LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record)
 {

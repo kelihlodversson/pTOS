@@ -17,46 +17,61 @@ static BOOL box(const OBJECT *object)
     WORD type = object->ob_type & 255;
     return type == G_BOX || type == G_IBOX;
 }
-static WORD pairs(const OBJECT *tree, WORD count)
+static BOOL read_node(MENU_BAR_READ read, void *context, WORD index, WORD count, OBJECT *object)
 {
-    WORD menus, title, menu, title_next, menu_next;
+    return node(index,count) && read(context,index,object);
+}
+
+static WORD pairs(MENU_BAR_READ read, void *context, WORD count, MENU_BAR_ENTRY *output, WORD capacity)
+{
+    OBJECT root, bar, active, container, t, m;
+    WORD menus, title, menu;
     LONG steps;
-    if (!tree || count <= MENU_ACTIVE || tree[0].ob_head != MENU_BAR ||
-        tree[MENU_BAR].ob_head != MENU_ACTIVE || tree[MENU_BAR].ob_tail != MENU_ACTIVE ||
-        tree[MENU_ACTIVE].ob_next != MENU_BAR) return 0;
-    menus = tree[0].ob_tail;
-    if (!node(menus,count) || menus <= MENU_ACTIVE || tree[MENU_BAR].ob_next != menus ||
-        tree[menus].ob_next != ROOT || !box(tree+menus)) return 0;
-    title = tree[MENU_ACTIVE].ob_head; menu = tree[menus].ob_head;
-    /* Every pair consumes distinct title/box nodes. The count bound also
-     * guarantees termination for malformed cyclic sibling chains. */
+    if (count <= MENU_ACTIVE || !read(context,ROOT,&root) ||
+        !read(context,MENU_BAR,&bar) || !read(context,MENU_ACTIVE,&active) ||
+        root.ob_head != MENU_BAR || bar.ob_head != MENU_ACTIVE || bar.ob_tail != MENU_ACTIVE ||
+        active.ob_next != MENU_BAR) return 0;
+    menus = root.ob_tail;
+    if (menus <= MENU_ACTIVE || !read_node(read,context,menus,count,&container) ||
+        bar.ob_next != menus || container.ob_next != ROOT || !box(&container)) return 0;
+    title = active.ob_head; menu = container.ob_head;
+    /* A count bound also guarantees termination for malformed sibling chains. */
     for (steps = 1; steps <= count; steps++) {
-        if (!node(title,count) || title <= MENU_ACTIVE || title == menus ||
-            !node(menu,count) || menu <= MENU_ACTIVE || menu == menus ||
-            (tree[title].ob_type & 255) != G_TITLE || !box(tree+menu) ||
-            tree[title].ob_head != NIL || tree[title].ob_tail != NIL) return 0;
-        title_next = tree[title].ob_next; menu_next = tree[menu].ob_next;
-        if (title_next == MENU_ACTIVE || menu_next == menus) {
-            if (title_next != MENU_ACTIVE || menu_next != menus ||
-                tree[MENU_ACTIVE].ob_tail != title || tree[menus].ob_tail != menu) return 0;
+        if (title <= MENU_ACTIVE || title == menus || menu <= MENU_ACTIVE || menu == menus ||
+            !read_node(read,context,title,count,&t) || !read_node(read,context,menu,count,&m) ||
+            (t.ob_type & 255) != G_TITLE || !box(&m) || t.ob_head != NIL || t.ob_tail != NIL) return 0;
+        if (output) {
+            if (steps > capacity) return 0;
+            output[steps-1].title = title;
+            output[steps-1].menu = menu;
+        }
+        if (t.ob_next == MENU_ACTIVE || m.ob_next == menus) {
+            if (t.ob_next != MENU_ACTIVE || m.ob_next != menus ||
+                active.ob_tail != title || container.ob_tail != menu) return 0;
             return steps;
         }
-        title = title_next; menu = menu_next;
+        title = t.ob_next; menu = m.ob_next;
     }
     return 0;
 }
+
+static BOOL read_native(void *context, WORD index, OBJECT *object)
+{
+    *object = ((const OBJECT *)context)[index];
+    return TRUE;
+}
+
+WORD mn_bar_index_from(MENU_BAR_READ read, void *context, WORD count,
+                       MENU_BAR_ENTRY *output, WORD capacity)
+{
+    WORD total = pairs(read,context,count,NULL,0);
+    if (!total || capacity < 0 || (output && capacity < total)) return 0;
+    return output ? pairs(read,context,count,output,capacity) : total;
+}
+
 WORD mn_bar_index(const OBJECT *tree, WORD count, MENU_BAR_ENTRY *output, WORD capacity)
 {
-    WORD total = pairs(tree,count), title, menu, i;
-    if (!total || capacity < 0 || (output && capacity < total)) return 0;
-    if (!output) return total;
-    title = tree[MENU_ACTIVE].ob_head;
-    menu = tree[tree[ROOT].ob_tail].ob_head;
-    for (i = 0; i < total; i++) {
-        output[i].title = title; output[i].menu = menu;
-        title = tree[title].ob_next; menu = tree[menu].ob_next;
-    }
-    return total;
+    return tree ? mn_bar_index_from(read_native,(void *)tree,count,output,capacity) : 0;
 }
 
 /* A bounded bitset makes each reachable node unique without rescanning
@@ -88,38 +103,49 @@ static BOOL box_spec(const OBJECT *object)
 {
     return (object->ob_flags & HIDETREE) || !(object->ob_flags & INDIRECT) || object->ob_spec.indirect;
 }
-WORD mn_bar_admit(const OBJECT *tree, WORD count, UBYTE *scratch, ULONG bytes)
+WORD mn_bar_admit_from(MENU_BAR_READ read, void *context, WORD count, UBYTE *scratch, ULONG bytes)
 {
     WORD total, title, menu, container, i, item, last, type;
+    OBJECT root, bar, active, boxes, node_data, drop;
     ULONG needed, n;
     if (!scratch || count <= MENU_ACTIVE) return 0;
     needed = ((ULONG)count+7)/8;
-    if (bytes < needed || !(total = pairs(tree,count)) ||
-        !box(tree) || !box(tree+MENU_BAR) || !box(tree+MENU_ACTIVE) ||
-        !box_spec(tree) || !box_spec(tree+MENU_BAR) || !box_spec(tree+MENU_ACTIVE) ||
-        !box_spec(tree+tree[ROOT].ob_tail)) return 0;
+    if (bytes < needed || !(total = pairs(read,context,count,NULL,0)) ||
+        !read(context,ROOT,&root) || !read(context,MENU_BAR,&bar) ||
+        !read(context,MENU_ACTIVE,&active) ||
+        !read_node(read,context,root.ob_tail,count,&boxes) ||
+        !box(&root) || !box(&bar) || !box(&active) ||
+        !box_spec(&root) || !box_spec(&bar) || !box_spec(&active) || !box_spec(&boxes)) return 0;
     for (n = 0; n < needed; n++) scratch[n] = 0;
-    container = tree[ROOT].ob_tail;
+    container = root.ob_tail;
     claim(scratch,ROOT,count); claim(scratch,MENU_BAR,count);
     claim(scratch,MENU_ACTIVE,count); claim(scratch,container,count);
-    title = tree[MENU_ACTIVE].ob_head; menu = tree[container].ob_head;
+    title = active.ob_head; menu = boxes.ob_head;
     for (i = 0; i < total; i++) {
-        if (!claim(scratch,title,count) || !claim(scratch,menu,count) || !box_spec(tree+menu) || !item_payload(tree+title) ||
-            (tree[title].ob_flags & SUBMENU)) return 0;
-        item = tree[menu].ob_head; last = NIL;
+        WORD next_title;
+        if (!claim(scratch,title,count) || !claim(scratch,menu,count) ||
+            !read(context,title,&node_data) || !item_payload(&node_data) ||
+            (node_data.ob_flags & SUBMENU)) return 0;
+        next_title = node_data.ob_next;
+        if (!read(context,menu,&drop) || !box_spec(&drop)) return 0;
+        item = drop.ob_head; last = NIL;
         while (item != menu && item != NIL) {
-            if (!claim(scratch,item,count)) return 0;
-            type = tree[item].ob_type & 255;
+            if (!claim(scratch,item,count) || !read(context,item,&node_data)) return 0;
+            type = node_data.ob_type & 255;
             /* Libraries such as CF-Lib draw separators with a USERBLK. */
-            if ((type != G_STRING && type != G_TITLE && type != G_USERDEF) || tree[item].ob_head != NIL ||
-                tree[item].ob_tail != NIL || (tree[item].ob_flags & SUBMENU) || !item_payload(tree+item)) return 0;
-            last = item; item = tree[item].ob_next;
+            if ((type != G_STRING && type != G_TITLE && type != G_USERDEF) ||
+                node_data.ob_head != NIL || node_data.ob_tail != NIL ||
+                (node_data.ob_flags & SUBMENU) || !item_payload(&node_data)) return 0;
+            last = item; item = node_data.ob_next;
         }
-        /* Empty boxes have NIL/NIL children. Nonempty lists must terminate
-         * at their parent and agree with its tail, exactly as GEM requires. */
-        if (tree[menu].ob_tail != last || (last != NIL && item != menu) ||
+        if (drop.ob_tail != last || (last != NIL && item != menu) ||
             (last == NIL && item != NIL)) return 0;
-        title = tree[title].ob_next; menu = tree[menu].ob_next;
+        title = next_title; menu = drop.ob_next;
     }
     return total;
+}
+
+WORD mn_bar_admit(const OBJECT *tree, WORD count, UBYTE *scratch, ULONG bytes)
+{
+    return tree ? mn_bar_admit_from(read_native,(void *)tree,count,scratch,bytes) : 0;
 }

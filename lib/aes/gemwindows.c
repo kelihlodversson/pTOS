@@ -40,7 +40,7 @@ static void discard_backing(struct window_backing *backing)
 {
     if (!backing->surface) return;
     aes_vdi_surface_unmap(backing->surface);
-    aes_vdi_surface_close(backing->fd);
+    if (backing->fd >= 0) aes_vdi_surface_close(backing->fd);
     backing->surface = NULL;
 }
 
@@ -305,6 +305,47 @@ static void select_message_redraw(const struct gem_window *window, const CUIS_RE
         return;
     (void)aes_end_legacy_redraw(global);
 }
+
+#if !defined(__m68k__)
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, WORD x, WORD y, AES_WINDOW_SCOPE *scope)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    LONG session = aes_application_session(global), token;
+    struct gem_window *window = NULL, *candidate;
+    GRECT work, visible;
+    CUIS_RECT damage;
+    unsigned int i;
+
+    if (session < 0 || app->windows.redraw_scopes ||
+        acquire_update(app,session,TRUE) != E_OK) return FALSE;
+    /* A point at a single work origin identifies its backing
+     * even if another window owned by the application covers that point. */
+    for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
+        candidate = app->windows.entries+i;
+        if (!candidate->id || !candidate->open || !candidate->backing.surface ||
+            !window_work(candidate,&work,global) ||
+            work.g_x != x || work.g_y != y) continue;
+        if (window) {
+            window = NULL;
+            break;
+        }
+        window = candidate;
+    }
+    if (!window) window = lookup(mt_wind_find(x,y,global),global);
+    damage = (CUIS_RECT){clip->g_x,clip->g_y,clip->g_w,clip->g_h};
+    if (!window || !window->open || !window->backing.surface ||
+        !window_work(window,&work,global) || !clip_to_work(&damage,&work,&visible))
+        goto failed;
+    token = begin_redraw(app,window->backing.surface,window->current.g_x+window->backing.x,
+                         window->current.g_y+window->backing.y,&visible);
+    if (token <= 0) goto failed;
+    *scope = (AES_WINDOW_SCOPE){token,app->windows.update_depth};
+    return TRUE;
+failed:
+    (void)release_update(app,session);
+    return FALSE;
+}
+#endif
 
 #if CONF_WITH_AES_OPAQUE_MOVES
 void aes_note_window_redraw(const WORD message[8], AESGLOBAL *global)

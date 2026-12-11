@@ -10,6 +10,6 @@ queries use the private context bindings in `lib/aes/`. The resource
 compiler generates the alert icons and strings from `aes/gem.rsc`.
 
 `rsload_portable.c` decodes big-endian RSC files into native objects.
-`gemrcfix.c` handles resources already in native layout. libaes owns
+`gemrcfix.cpp` handles resources already in native layout. libaes owns
 the transaction, metrics, registration and caller-storage lifetime.
 `gemcicon.c` selects colour-icon planes for resource preparation and drawing.

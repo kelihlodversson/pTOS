@@ -115,6 +115,7 @@ void aes_shell_init_prg(AES_APP_CONTEXT *context, const AES_PRG_LAUNCH *prg)
 void aes_windows_reset(AESGLOBAL *global) { (void)global; }
 void aes_desktop_reset(AESGLOBAL *global) { (void)global; }
 void aes_graphics_reset(AESGLOBAL *global) { (void)global; }
+void aes_classic_trees_reset(AESGLOBAL *global) { (void)global; }
 BOOL aes_resources_reset(AESGLOBAL *global)
 {
     (void)global; resource_cleanups++; return !fail_resource_cleanup;
