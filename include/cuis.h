@@ -78,9 +78,17 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_ENDPOINT_BARRIER 95UL
 #define CUIS_STREAM_BATCH 96UL
 #define CUIS_WINDOW_SURFACE 98UL /* Own window, surface fd, and backing x/y offsets. */
+/* The owner has completed a redraw of the entire retained drawable area. */
+#define CUIS_SURFACE_DRAWN 1UL
+/* A clipped redraw may leave occluded content stale. */
+#define CUIS_SURFACE_PARTIAL 2UL
 #define CUIS_SURFACE_DETACH 0xffffffffUL
 #define CUIS_ENDPOINT_FD 97UL /* Query or acquire the GEMDOS wait descriptor. */
 #define CUIS_POINTER_UPDATE 99UL /* Session, operation, optional form. */
+#define CUIS_WINDOW_MOVE_PREVIEW 100UL /* Own window, x, y, state. */
+#define CUIS_MOVE_CANCEL  0UL
+#define CUIS_MOVE_DRAG    1UL
+#define CUIS_MOVE_RELEASE 2UL
 #define CUIS_POINTER_FORM 0UL
 #define CUIS_POINTER_HIDE 1UL
 #define CUIS_POINTER_SHOW 2UL

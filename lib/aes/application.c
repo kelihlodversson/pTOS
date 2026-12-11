@@ -353,8 +353,13 @@ LONG aes_read_event_message(WORD message[8], AESGLOBAL *global, BOOL polling)
     AES_APP_CONTEXT *app = aes_app_context(global);
     WORD packet[8];
     LONG result;
-    if (!app->prg_message_redraw)
-        return aes_lifecycle_read(message,16,global,polling,FALSE);
+    if (!app->prg_message_redraw) {
+        result = aes_lifecycle_read(message,16,global,polling,FALSE);
+#if CONF_WITH_AES_OPAQUE_MOVES
+        if (result == 16) aes_note_window_redraw(message,global);
+#endif
+        return result;
+    }
     result = aes_lifecycle_read(packet,sizeof(packet),global,polling,FALSE);
     if (result == sizeof(packet)) {
         app->redraw_payload_native = -1;
@@ -407,6 +412,13 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
         result = event ? aes_read_event_message(buffer,global,FALSE) :
                          aes_lifecycle_read(buffer,length,global,id == APR_NOWAIT,payload);
         if (result == length) {
+#if CONF_WITH_AES_OPAQUE_MOVES
+            if (!event && !payload && length == 16) {
+                WORD message[8];
+                memcpy(message,buffer,sizeof(message));
+                aes_note_window_redraw(message,global);
+            }
+#endif
             if (payload) {
                 app->redraw_payload_bytes = max(0,app->redraw_payload_bytes-length);
                 if (restore_redraw) aes_resume_message_redraw(global);

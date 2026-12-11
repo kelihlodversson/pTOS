@@ -130,6 +130,12 @@ ULONG cdis_image_revision(CDIS_IMAGE *image)
     return ram_xfs_content_revision(&image->file);
 }
 
+BOOL cdis_image_covers(const CDIS_IMAGE *image, ULONG width, ULONG height)
+{
+    return image && image->surface.layout.width >= width &&
+           image->surface.layout.height >= height;
+}
+
 BOOL cdis_image_is_opaque(const CDIS_IMAGE *image)
 {
     return image->surface.layout.format == CDIS_XRGB8888_LE;

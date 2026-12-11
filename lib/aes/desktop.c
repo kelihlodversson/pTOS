@@ -84,7 +84,7 @@ static LONG paint_desktop_surface(OBJECT *tree, WORD root, AESGLOBAL *global)
     result = aes_vdi_surface_create(full.g_w,full.g_h,CDIS_XRGB8888_LE,&fd,&target);
     if (result != E_OK) return result;
     result = aes_objc_draw_surface(tree,root,&full,global,target) ?
-        cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,fd,0,0,0,0) : EACCDN;
+        cuis_call6(CUIS_WINDOW_SURFACE,CUIS_REGION_BACKGROUND,fd,0,0,CUIS_SURFACE_DRAWN,0) : EACCDN;
     aes_vdi_surface_close(fd);
     if (result != E_OK) {
         aes_vdi_surface_unmap(target);

@@ -18,6 +18,9 @@ struct gem_window {
     char *name, *info;
     LONG native, drag_x, drag_y, arrow_tick;
     BOOL open, control_selected;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    BOOL full_redraw_requested;
+#endif
     WORD control, control_message, control_action;
     WORD hslide, vslide, hslsiz, vslsiz;
     WM_SLIDER_GEOMETRY drag_slider;
@@ -35,6 +38,14 @@ typedef struct {
     BOOL legacy_redraw;
     ULONG redraw_owner_tid;
     LONG redraw_tokens[GEM_UPDATE_LIMIT];
+#if CONF_WITH_AES_OPAQUE_MOVES
+    struct {
+        struct gem_window *window;
+        LONG native;
+        VDI_SURFACE *surface;
+        WORD width, height;
+    } full_redraws[GEM_UPDATE_LIMIT];
+#endif
     struct {
         AES_OVERLAY layer;
         unsigned int update_depth;

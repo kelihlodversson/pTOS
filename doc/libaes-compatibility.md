@@ -68,6 +68,15 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `scrp_clear` | unavailable | PC-GEM scrap clearing is not exported. | `lib/aes/desktop.c`
 `inside`, `rc_constrain`, `rc_equal`, `rc_intersect`, `rc_union` | helper | Existing caller-local rectangle helpers, declared in rectfunc.h. | `tests/cuis/program.c`
 
+With `CONF_WITH_AES_OPAQUE_MOVES`, dragging a title bar previews the move using
+the retained CDIS window image at 70% opacity. The option defaults to enabled
+on ARM and x32 builds with CDIS surfaces and to disabled on m68k. Title-bar
+drags use the XOR outline until visible windows and the active desktop have
+complete, painted backing. On release the application receives the standard
+`WM_MOVED` message and can commit the new geometry with `wind_set(WF_CURRXYWH)`.
+CDIS holds the released preview at full opacity until the application responds,
+a new pointer press cancels it, or one second elapses.
+
 Native `aes_*` transport/session/window/message helpers are library-private
 and declared only in `lib/aes/native_bindings.h`. Applications use the standard
 GEM exports and `gem.h`/GEMlib; `aes_global`, `gl_apid` and `gl_ap_version` are

@@ -13,6 +13,7 @@ void cdis_image_unpin(CDIS_IMAGE *image);
 void cdis_reap_images(void);
 void cdis_image_release(CDIS_IMAGE *image);
 ULONG cdis_image_revision(CDIS_IMAGE *image);
+BOOL cdis_image_covers(const CDIS_IMAGE *image, ULONG width, ULONG height);
 BOOL cdis_image_is_opaque(const CDIS_IMAGE *image);
 BOOL cdis_image_is_invert(const CDIS_IMAGE *image);
 ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG count, BOOL *opaque);

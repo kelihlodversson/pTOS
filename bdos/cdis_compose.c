@@ -1,6 +1,54 @@
 /* Packed surface compositor. SPDX-License-Identifier: GPL-2.0-or-later */
 #include "emutos.h"
 #include "cdis_compose.h"
+#include "string.h"
+
+static void invert_span(UBYTE *pixels, ULONG count, ULONG unit)
+{
+    ULONG pixel, channel, channels = unit == 4 ? 3 : unit;
+
+    for (pixel = 0; pixel < count; pixel++, pixels += unit)
+        for (channel = 0; channel < channels; channel++)
+            pixels[channel] ^= 0xff;
+}
+
+static ULONG blend_channel(ULONG source, ULONG background)
+{
+    return (7 * source + 3 * background + 5) / 10;
+}
+
+static void blend_preview(const CDIS_LAYER *layer, LONG x, LONG y, ULONG count,
+                          UBYTE *pixels, UBYTE format, ULONG unit)
+{
+    UBYTE source[64 * 4];
+    ULONG lx = (ULONG)x - (ULONG)layer->x;
+    ULONG ly = (ULONG)y - (ULONG)layer->y;
+
+    while (count) {
+        ULONG i, n = count < 64 ? count : 64;
+
+        cdis_image_span(layer->image, lx, ly, n, source, format);
+        for (i = 0; i < n; i++, pixels += unit) {
+            UBYTE *src = source + i * unit;
+
+            if (format == SCREEN_PIXEL_XRGB8888) {
+                ULONG channel;
+                for (channel = 0; channel < 3; channel++)
+                    pixels[channel] = blend_channel(src[channel], pixels[channel]);
+            } else {
+                UWORD fg, bg, result;
+                memcpy(&fg, src, sizeof(fg));
+                memcpy(&bg, pixels, sizeof(bg));
+                result = (blend_channel(fg >> 11, bg >> 11) << 11) |
+                         (blend_channel((fg >> 5) & 63, (bg >> 5) & 63) << 5) |
+                         blend_channel(fg & 31, bg & 31);
+                memcpy(pixels, &result, sizeof(result));
+            }
+        }
+        count -= n;
+        lx += n;
+    }
+}
 
 void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
                        const CDIS_LAYER *layers, ULONG count, const CDIS_RECT *area)
@@ -22,7 +70,8 @@ void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
         UBYTE *row = base + (ULONG)y * mode->pitch;
         for (x = left; x < right; ) {
             LONG end = right;
-            BOOL invert = FALSE;
+            BOOL invert = FALSE, invert_above_preview = FALSE;
+            const CDIS_LAYER *preview = NULL;
             UBYTE *pixels = row + (ULONG)x*unit;
             for (i = 0; i < count; i++) {
                 const CDIS_LAYER *layer = &layers[i];
@@ -45,17 +94,21 @@ void cdis_compose_rows(const SCREEN_MODE_DESC *mode, UBYTE *base,
                         invert = !invert;
                         continue;
                     }
+                    if (layer->move_preview) {
+                        preview = layer;
+                        invert_above_preview = invert;
+                        invert = FALSE;
+                        continue;
+                    }
                     cdis_image_span(layer->image,lx,ly,span,pixels,mode->pixel_format);
                 }
                 break;
             }
             /* An exposed span still contains the retained console backdrop. */
-            if (invert) {
-                LONG pixel;
-                ULONG channel, channels = unit == 4 ? 3 : unit;
-                for (pixel = x; pixel < end; pixel++, pixels += unit)
-                    for (channel = 0; channel < channels; channel++)
-                        pixels[channel] ^= 0xff;
+            if (invert) invert_span(pixels, end - x, unit);
+            if (preview) {
+                blend_preview(preview, x, y, end - x, pixels, mode->pixel_format, unit);
+                if (invert_above_preview) invert_span(pixels, end - x, unit);
             }
             x = end;
         }

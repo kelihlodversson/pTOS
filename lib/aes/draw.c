@@ -880,8 +880,58 @@ static BOOL track_frame(WORD object, LONG native, const WM_FRAME_STATE *state, L
     return ok && drag.completed;
 }
 
-BOOL aes_frame_move(LONG native, const WM_FRAME_STATE *state, LONG press_x, LONG press_y, GRECT *result, AESGLOBAL *global)
+#if CONF_WITH_AES_OPAQUE_MOVES
+/* A negative result leaves the queued gesture available to the XOR
+ * fallback. After consuming control events, always finish this tracker. */
+static LONG track_opaque_move(LONG native, const WM_FRAME_STATE *state, LONG press_x,
+                              LONG press_y, GRECT *position, AESGLOBAL *global)
 {
+    LONG event[4], status;
+    WORD wbox, hbox, width, height;
+
+    if (!aes_frame_metrics(&wbox,&hbox,&width,&height,global)) return EINVFN;
+    status = cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,(QUAD)state->border.g_x,
+                        (QUAD)state->border.g_y,CUIS_MOVE_DRAG,0,0);
+    if (status != E_OK) return status;
+
+    for (;;) {
+        status = cuis_call6(CUIS_CONTROL_READ,native,(uintptr_t)&event[0],
+                            (uintptr_t)&event[1],(uintptr_t)&event[2],(uintptr_t)&event[3],0);
+        if (!status) {
+            if (aes_event_wait(native,CUIS_EVENT_CONTROL,-1,global) <= 0) break;
+            continue;
+        }
+        if (status < 0 || (event[2] & ~1L) ||
+            !wm_move_position(&state->border,state->kind,press_x,press_y,event[0],event[1],
+                              width,height,wbox,hbox,position)) break;
+        if (!(event[2] & 1)) {
+            if (!(event[3] & 1)) break;
+            (void)cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,(QUAD)position->g_x,
+                            (QUAD)position->g_y,CUIS_MOVE_RELEASE,0,0);
+            return TRUE;
+        }
+        status = cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,(QUAD)position->g_x,
+                            (QUAD)position->g_y,CUIS_MOVE_DRAG,0,0);
+        /* Release can race this update. Consume the queued release event
+         * so its final position still becomes WM_MOVED. */
+        if (status != E_OK && status != EACCDN) break;
+    }
+    (void)cuis_call6(CUIS_WINDOW_MOVE_PREVIEW,native,0,0,CUIS_MOVE_CANCEL,0,0);
+    return FALSE;
+}
+#endif
+
+BOOL aes_frame_move(LONG native, const WM_FRAME_STATE *state, LONG press_x, LONG press_y,
+                    GRECT *result, AESGLOBAL *global, BOOL backed)
+{
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (backed) {
+        LONG moved = track_opaque_move(native,state,press_x,press_y,result,global);
+        if (moved >= 0) return moved != 0;
+    }
+#else
+    (void)backed;
+#endif
     return track_frame(W_NAME,native,state,press_x,press_y,result,global);
 }
 BOOL aes_frame_size(LONG native, const WM_FRAME_STATE *state, LONG press_x, LONG press_y, GRECT *result, AESGLOBAL *global)

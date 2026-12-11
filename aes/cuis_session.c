@@ -74,6 +74,9 @@ typedef struct cuis_window {
     ULONG image_revision;
     LONG image_x, image_y;
     ULONG overlay_tid;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    BOOL image_drawn;
+#endif
 #endif
     ULONG references; /* Registry/list reference plus retained event waiters. */
     BOOL retired;
@@ -535,6 +538,39 @@ static void damage_layer(const CDIS_LAYER *layer, const SCREEN_MODE_DESC *mode, 
     if (bottom > pending_damage.bottom) pending_damage.bottom = bottom;
 }
 
+static BOOL has_window_layer(const CUIS_WINDOW *window)
+{
+    return window->image && window->image_x < window->width + window->outset_right &&
+           window->image_y < window->height + window->outset_bottom;
+}
+
+#if CONF_WITH_AES_OPAQUE_MOVES
+/* One title-bar gesture can own the pointer capture at a time. This
+ * geometry is only used by the compositor, never by hit testing. */
+static CUIS_WINDOW *move_preview;
+static LONG move_preview_x, move_preview_y;
+static ULONG move_preview_released_at;
+static BOOL move_preview_released;
+#define MOVE_PREVIEW_GRACE_TICKS 200 /* One second on the 200 Hz clock. */
+
+/* Damage can span any part of the scene. The console has its own retained
+ * backdrop, but a registered desktop may be drawing directly to scanout. */
+static BOOL can_repaint_move_preview(const SCREEN_MODE_DESC *mode)
+{
+    const CUIS_WINDOW *window;
+
+    if (background_front && (!background_front->background || !background_front->background->image_drawn ||
+        !cdis_image_covers(background_front->background->image, mode->width, mode->height)))
+        return FALSE;
+    for (window = window_front; window; window = window->znext)
+        if (!window->image_drawn || window->image_x || window->image_y ||
+            !cdis_image_covers(window->image, window->width + window->outset_right,
+                              window->height + window->outset_bottom))
+            return FALSE;
+    return TRUE;
+}
+#endif
+
 static void sample_layer(CUIS_WINDOW *window, const CDIS_LAYER *layer,
                          const SCREEN_MODE_DESC *mode, LONG menu)
 {
@@ -549,7 +585,7 @@ static void sample_layer(CUIS_WINDOW *window, const CDIS_LAYER *layer,
 static void damage_overlay(CUIS_WINDOW *window)
 {
     SCREEN_MODE_DESC mode;
-    CDIS_LAYER layer = {window->image, window->x, window->y, window->width, window->height};
+    CDIS_LAYER layer = {window->image, window->x, window->y, window->width, window->height, FALSE};
     screen_get_current_mode_desc(&mode);
     damage_layer(&layer,&mode,surface_owner ? surface_owner->surface_height : 0);
 }
@@ -561,7 +597,7 @@ static void damage_window_move(const CUIS_WINDOW *window, LONG old_x, LONG old_y
     SCREEN_MODE_DESC mode;
     LONG menu = surface_owner ? surface_owner->surface_height : 0;
     CDIS_LAYER layer = {window->image, window->x, window->y,
-                        window->width + window->outset_right, window->height + window->outset_bottom};
+                        window->width + window->outset_right, window->height + window->outset_bottom, FALSE};
     CUIS_WINDOW *other;
 
     screen_get_current_mode_desc(&mode);
@@ -589,7 +625,7 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
 {
     static ULONG presented_revision;
     ULONG revision = cdis_image_revision(image);
-    CDIS_LAYER layer = {image,0,0,mode->width,height};
+    CDIS_LAYER layer = {image,0,0,mode->width,height, FALSE};
     CDIS_RECT bounds = {0,0,mode->width,height};
     BOOL pointer_paused;
 
@@ -633,6 +669,41 @@ static void invalidate_frame(void)
     scene_changed = TRUE;
 }
 
+#if CONF_WITH_AES_OPAQUE_MOVES
+static void set_move_preview(CUIS_WINDOW *window, LONG x, LONG y, ULONG state)
+{
+    BOOL enabled = state != CUIS_MOVE_CANCEL;
+    BOOL released = state == CUIS_MOVE_RELEASE;
+    SCREEN_MODE_DESC mode;
+    LONG menu = surface_owner ? surface_owner->surface_height : 0;
+    CDIS_LAYER layer = {window->image, window->x, window->y,
+                        window->width + window->outset_right, window->height + window->outset_bottom, FALSE};
+
+    if (!enabled && move_preview != window) return;
+    if (enabled && move_preview == window && x == move_preview_x && y == move_preview_y &&
+        released == move_preview_released) return;
+    screen_get_current_mode_desc(&mode);
+    if (move_preview == window) {
+        layer.x = move_preview_x;
+        layer.y = move_preview_y;
+    }
+    damage_layer(&layer,&mode,menu);
+    layer.x = enabled ? x : window->x;
+    layer.y = enabled ? y : window->y;
+    damage_layer(&layer,&mode,menu);
+    /* Discard stale preview geometry without losing damage already captured
+     * by an unfinished frame. During a scanout IRQ checkpoint the painter
+     * still owns the frame; leave its snapshot intact and repaint afterward. */
+    if ((!enabled || released) && frame_active() && !cdis_scanout_running())
+        invalidate_frame();
+    move_preview = enabled ? window : NULL;
+    move_preview_released = released;
+    if (released) move_preview_released_at = cuis_input_ticks();
+    move_preview_x = x;
+    move_preview_y = y;
+}
+#endif
+
 static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *root, BOOL backdrop)
 {
     CUIS_WINDOW *window;
@@ -642,21 +713,27 @@ static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *
     if (scene_changed) pending_damage = (CDIS_RECT){0, menu, mode->width, mode->height};
     for (window = overlay_front; window; window = window->znext) {
         layer = &frame.layers[count++];
-        *layer = (CDIS_LAYER){window->image, window->x, window->y, window->width, window->height};
+        *layer = (CDIS_LAYER){window->image, window->x, window->y, window->width, window->height, FALSE};
         sample_layer(window, layer, mode, menu);
     }
     for (window = window_front; window; window = window->znext) {
-        if (!window->image || window->image_x >= window->width + window->outset_right ||
-            window->image_y >= window->height + window->outset_bottom) continue;
+        if (!has_window_layer(window)) continue;
         layer = &frame.layers[count++];
         *layer = (CDIS_LAYER){window->image, window->x + window->image_x, window->y + window->image_y,
                     window->width + window->outset_right - window->image_x,
-                    window->height + window->outset_bottom - window->image_y};
+                    window->height + window->outset_bottom - window->image_y, FALSE};
+#if CONF_WITH_AES_OPAQUE_MOVES
+        if (window == move_preview) {
+            layer->x = move_preview_x + window->image_x;
+            layer->y = move_preview_y + window->image_y;
+            layer->move_preview = !move_preview_released;
+        }
+#endif
         sample_layer(window, layer, mode, menu);
     }
     if (root && root->image) {
         layer = &frame.layers[count++];
-        *layer = (CDIS_LAYER){root->image, 0, 0, mode->width, mode->height};
+        *layer = (CDIS_LAYER){root->image, 0, 0, mode->width, mode->height, FALSE};
         sample_layer(root, layer, mode, menu);
     }
     if (pending_damage.top < menu) pending_damage.top = menu;
@@ -782,6 +859,11 @@ static void compose_scanout(BOOL scheduled)
     if (!virtio_gpu_can_compose()) goto done;
 #endif
     tick = cuis_input_ticks();
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (move_preview && move_preview_released &&
+        tick - move_preview_released_at >= MOVE_PREVIEW_GRACE_TICKS)
+        set_move_preview(move_preview,0,0,CUIS_MOVE_CANCEL);
+#endif
     if (tick != last_tick) {
         last_tick = tick;
         kaspace_sample_shared(128);
@@ -804,7 +886,16 @@ static void compose_scanout(BOOL scheduled)
     }
     if (need_backdrop) cdis_console_visible(FALSE);
     if (menu && surface_owner->menu_image) compose_menu_strip(surface_owner->menu_image,&mode,menu);
-    if (display_owner && (!overlay_front || overlay_front->client != display_owner)) goto done;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    /* A client can detach its surface while another client owns the display. */
+    if (display_owner && move_preview && !move_preview_released && !can_repaint_move_preview(&mode))
+        goto done;
+#endif
+    if (display_owner && (!overlay_front || overlay_front->client != display_owner)
+#if CONF_WITH_AES_OPAQUE_MOVES
+        && (!move_preview || move_preview_released || move_preview->client != display_owner)
+#endif
+       ) goto done;
     if (!frame_active()) {
         if (!scene_changed && pending_damage.top >= pending_damage.bottom && tick - last_sample < 4)
             goto done;
@@ -837,14 +928,15 @@ BOOL cuis_scanout_tracks_damage(void)
     return cdis_console_ready() && !console_owner && !console_process.file.owned && mapped_display();
 }
 
-static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd, UQUAD x, UQUAD y)
+static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd,
+                         UQUAD x, UQUAD y, UQUAD options)
 {
     CDIS_IMAGE *image = NULL, *old;
     CUIS_WINDOW *window;
     UQUAD flags;
     LONG result;
 
-    if (fd > UINT32_MAX) return EINVAL;
+    if (fd > UINT32_MAX || options > CUIS_SURFACE_PARTIAL) return EINVAL;
     if ((handle == CUIS_REGION_MENU_BAR || handle == CUIS_REGION_BACKGROUND ||
          fd == CUIS_SURFACE_DETACH) && (x || y)) return EINVAL;
     if (handle == CUIS_REGION_MENU_BAR) {
@@ -893,6 +985,16 @@ static LONG bind_surface(CUIS_CLIENT *client, UQUAD handle, UQUAD fd, UQUAD x, U
     }
     flags = cuis_input_lock();
     old = window->image;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (options && old == image && image &&
+        window->image_x == (LONG)x && window->image_y == (LONG)y) {
+        window->image_drawn = options == CUIS_SURFACE_DRAWN;
+        cuis_input_unlock(flags);
+        cdis_image_release(image);
+        return E_OK;
+    }
+    window->image_drawn = image && options == CUIS_SURFACE_DRAWN;
+#endif
     window->image = image;
     window->image_x = x;
     window->image_y = y;
@@ -937,6 +1039,9 @@ static void damage_windows(void) { repaint_windows(FALSE); }
 static void cancel_controls(CUIS_WINDOW *window)
 {
     if (!window) return;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (move_preview == window) set_move_preview(window,0,0,CUIS_MOVE_CANCEL);
+#endif
     if (window->control_count || (pointer_capture == window && pointer_control_drag))
         window->control_overflow = TRUE;
     window->control_head = window->control_count = 0;
@@ -1313,6 +1418,10 @@ static BOOL route_pointer_to(ULONG changed, CUIS_CLIENT **routed)
     BOOL consumed;
     if (console_owner) return TRUE;
     if (!pointer_initialized || pointer_suppressed || pointer_legacy_drag) return FALSE;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (move_preview && move_preview_released && (changed & pointer_buttons))
+        set_move_preview(move_preview,0,0,CUIS_MOVE_CANCEL);
+#endif
     hit = window_at(pointer_x, pointer_y);
     if (mouse_owner) {
         if (mouse_owner->isolated_mouse) {
@@ -2049,6 +2158,10 @@ static void discard_overlays(CUIS_CLIENT *client, ULONG tid)
 /* IRQs are masked. Release the redraw grant before waking contenders. */
 static void release_display(CUIS_CLIENT *client)
 {
+#if CONF_WITH_AES_OPAQUE_MOVES
+    if (move_preview && !move_preview_released && move_preview->client == client)
+        set_move_preview(move_preview,0,0,CUIS_MOVE_CANCEL);
+#endif
 #if CONF_WITH_CDIS_SURFACES
     discard_overlays(client,0);
 #endif
@@ -3101,6 +3214,9 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
 #if CONF_WITH_CDIS_SURFACES
           || function == CUIS_WINDOW_SURFACE
 #endif
+#if CONF_WITH_AES_OPAQUE_MOVES
+          || function == CUIS_WINDOW_MOVE_PREVIEW
+#endif
 #ifdef CUIS_HOST_FIXTURE
           ||
           function == CUIS_WINDOW_IDENTIFY || function == CUIS_WINDOW_OUTSET || function == CUIS_WINDOW_POLICY ||
@@ -3110,7 +3226,7 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
     client = *find_owner(run);
     if (!client) return EACCDN;
 #if CONF_WITH_CDIS_SURFACES
-    if (function == CUIS_WINDOW_SURFACE) return bind_surface(client, a, b, c, d);
+    if (function == CUIS_WINDOW_SURFACE) return bind_surface(client, a, b, c, d, e);
 #endif
     if (function == CUIS_WINDOW_CREATE) {
         CUIS_WINDOW_FRAME frame = {0};
@@ -3172,6 +3288,9 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         window->image_revision = 0;
         window->image_x = window->image_y = 0;
         window->overlay_tid = overlay_tid;
+#if CONF_WITH_AES_OPAQUE_MOVES
+        window->image_drawn = FALSE;
+#endif
 #endif
         window->references = 1; window->retired = FALSE;
         window->client = client;
@@ -3237,6 +3356,34 @@ create_done:
     case CUIS_WINDOW_DESTROY:
         destroy_window(client,link);
         break;
+#if CONF_WITH_AES_OPAQUE_MOVES
+    case CUIS_WINDOW_MOVE_PREVIEW:
+    {
+        SCREEN_MODE_DESC mode;
+        if (d > CUIS_MOVE_RELEASE || e || (d && (!valid_geometry(b,c,window->width,window->height) ||
+            (QUAD)b + window->width + window->outset_right > 0x7fffffffLL ||
+            (QUAD)c + window->height + window->outset_bottom > 0x7fffffffLL))) return EINVAL;
+        flags = cuis_input_lock();
+        if (d == CUIS_MOVE_DRAG && !move_preview) {
+            screen_get_current_mode_desc(&mode);
+            if (!can_repaint_move_preview(&mode)) {
+                cuis_input_unlock(flags);
+                return EACCDN;
+            }
+        }
+        if (d && (!owns_display(client) || !window->visible || !window->image ||
+            !cdis_console_ready() ||
+            (d == CUIS_MOVE_DRAG && (pointer_capture != window || !pointer_control_drag ||
+                (move_preview && (move_preview != window || move_preview_released)))) ||
+            (d == CUIS_MOVE_RELEASE && (move_preview != window || move_preview_released)))) {
+            cuis_input_unlock(flags);
+            return EACCDN;
+        }
+        set_move_preview(window,(LONG)b,(LONG)c,(ULONG)d);
+        cuis_input_unlock(flags);
+        break;
+    }
+#endif
     case CUIS_WINDOW_CONFIGURE:
     {
 #if CONF_WITH_CDIS_SURFACES
@@ -3247,15 +3394,26 @@ create_done:
             d + window->outset_right > 0x7fffffffULL || e + window->outset_bottom > 0x7fffffffULL ||
             (QUAD)b + (QUAD)d + window->outset_right > 0x7fffffffLL ||
             (QUAD)c + (QUAD)e + window->outset_bottom > 0x7fffffffLL) return EINVAL;
-        if (window->x == (LONG)b && window->y == (LONG)c &&
-            window->width == (LONG)d && window->height == (LONG)e) break;
         flags = cuis_input_lock();
+        if (window->x == (LONG)b && window->y == (LONG)c &&
+            window->width == (LONG)d && window->height == (LONG)e) {
+#if CONF_WITH_AES_OPAQUE_MOVES
+            if (move_preview == window && move_preview_released)
+                set_move_preview(window,0,0,CUIS_MOVE_CANCEL);
+#endif
+            cuis_input_unlock(flags);
+            break;
+        }
 #if CONF_WITH_CDIS_SURFACES
         old_x = window->x;
         old_y = window->y;
         retained_move = window->visible && window->image && window->width == (LONG)d && window->height == (LONG)e;
 #endif
         cancel_controls(window);
+#if CONF_WITH_AES_OPAQUE_MOVES
+        if (window->width != (LONG)d || window->height != (LONG)e)
+            window->image_drawn = FALSE;
+#endif
         window->x = (LONG)b; window->y = (LONG)c;
         window->width = (LONG)d; window->height = (LONG)e;
         route_pointer(0);
