@@ -8,15 +8,9 @@
 #include "mem.h"
 #include "procmem.h"
 #include "../../bdos/proc.c"
-#if CONF_WITH_MULTITHREADING
 PD *run; /* modeled CPU slot: this fixture does not link the dispatcher */
-#endif
-#if CONF_WITH_MULTITHREADING
 static FS_ERROR_STATE fixture_error;
 FS_ERROR_STATE *fs_error_current(void) { return &fixture_error; }
-#else
-FS_ERROR_STATE fs_legacy_error;
-#endif
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"exit unwind:%d: %s\n",__LINE__,#c); abort(); } } while (0)
 static PD child;
 static SBYTE files[NUMSTD];

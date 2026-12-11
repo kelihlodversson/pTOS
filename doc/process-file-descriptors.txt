@@ -1,5 +1,8 @@
 PROCESS-local descriptors and snapshot admission -- #969
 =======================================================
+This document records the prerequisite design. See native-fd-abi.txt for
+the current descriptor ranges, dynamic owner storage and syscall ABI.
+
 Base: accepted epic 00292ebe60ef3ff31f15d56659c5c85938b57a00.
 This is a separate prerequisite for #895/#972. Public Pfork/Pvfork still return
 EINVFN. Both Phase 6 calls will consume the same PRIVATE_VM/COW construction;

@@ -23,8 +23,7 @@ for preset, admitted in [('rpi1', False), ('rpi2-aspace', True),
     config = kconfiglib.Kconfig(warn_to_stderr=False)
     config.load_config(str(ROOT / 'configs' / (preset + '_defconfig')))
     config.syms['CONF_WITH_PROCESS_ASPACES'].set_value(2)
-    assert config.syms['CONF_WITH_USER_ASPACE'].str_value == 'y'
-    assert config.syms['CONF_WITH_MULTITHREADING'].str_value == 'y'
+
     config.syms['CONF_WITH_FORK_RETURN_TEST'].set_value(2)
     assert (config.syms['CONF_WITH_FORK_RETURN_TEST'].str_value == 'y') == admitted
     print(preset + ': saved-return admission ' + ('accepted' if admitted else 'rejected'))
@@ -44,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='ptos-svc-alignment-') as temporary:
             '#define ASM_SOURCE 1\n'
             f'#define CONF_WITH_USER_CALLBACKS {callbacks}\n'
             f'#define CONF_WITH_CUIS {callbacks}\n'
-            '#include "cuis.h"\n#include "arch/arm/entry.h"\n'
+            '#include "cdis.h"\n#include "cuis.h"\n#include "arch/arm/entry.h"\n'
             '.arm\n.text\n.global arm_dispatch_svc\n' + source[start:end])
         subprocess.run(cc + ['-march=armv7-a', '-marm', '-I', str(ROOT / 'include'),
                              '-c', str(work / 'route.S'),

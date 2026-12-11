@@ -107,7 +107,7 @@ LONG xpfdopen(void)
     return fd;
 }
 
-LONG process_fd_pin(WORD descriptor, PROCESS_FD_BINDING *binding)
+LONG process_fd_pin(LONG descriptor, PROCESS_FD_BINDING *binding)
 {
     FS_HANDLE handle;
     LONG result = fs_handle_lookup(descriptor, &handle);
@@ -148,7 +148,7 @@ void process_fd_close_exact(PD *pd, const PROCESS_FD_BINDING *binding)
         process_files_close_exact(pd, binding->descriptor, binding->generation);
 }
 
-LONG process_fd_bind_begin(WORD descriptor, PROCESS_FD_BINDING *binding)
+LONG process_fd_bind_begin(LONG descriptor, PROCESS_FD_BINDING *binding)
 {
     LONG result = process_fd_pin(descriptor, binding);
 

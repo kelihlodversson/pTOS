@@ -22,7 +22,7 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE && !defined(__x86_64__)
+#if !defined(__x86_64__)
 
 #include "portab.h"
 #include "string.h"
@@ -322,9 +322,6 @@ static BOOL borrow_owned(ASPACE *as,VADDR va)
 #define BORROW_HASH_PAGE(as,i) ((i)<(as)->root_pages ? (const UBYTE *)pmem32_virt((as)->root)+(i)*USER_PAGE_SIZE : (const UBYTE *)pmem32_virt((as)->pages[(i)-(as)->root_pages]))
 #include "aspace_procmem.h"
 
-#if defined(__m68k__) && CONF_WITH_LEGACY_PEXEC
-#include "aspace_procmem_text.h"
-#endif
 
 void aspace_shrink_procmem(ASPACE *as, VADDR va, VADDR bytes)
 {
@@ -1314,7 +1311,7 @@ LONG aspace_clone(ASPACE *source, ASPACE **out)
 }
 #endif
 
-#endif /* CONF_WITH_USER_ASPACE */
+#endif
 
 #if CONF_WITH_SHARED_VM_PEXEC && CONF_WITH_PRIVATE_CLONE_TEST
 #include "shared_pexec_test.h"

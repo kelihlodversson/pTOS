@@ -235,14 +235,31 @@ static __inline__ long trap1_wwllll(short fn, short size, long handle,
     return result;
 }
 
-static __inline__ long trap1_wllw(short fn, const char *path, char *label, short size)
+static __inline__ long trap1_llw(short fn, long first, long second, short last)
 {
     register long result __asm__("d0");
     __asm__ volatile ("move.w %4,-(sp)\n\tmove.l %3,-(sp)\n\t"
                       "move.l %2,-(sp)\n\tmove.w %1,-(sp)\n\t"
                       "trap #1\n\tlea 12(sp),sp"
                       : "=r"(result)
-                      : "r"(fn), "r"(path), "r"(label), "r"(size)
+                      : "r"(fn), "r"(first), "r"(second), "r"(last)
+                      : "d1", "d2", "a0", "a1", "a2", "memory", "cc");
+    return result;
+}
+
+static __inline__ long trap1_wllw(short fn, const char *path, char *label, short size)
+{
+    return trap1_llw(fn, (long)path, (long)label, size);
+}
+
+static __inline__ long trap1_lll(short fn, long first, long second, long third)
+{
+    register long result __asm__("d0");
+    __asm__ volatile ("move.l %4,-(sp)\n\tmove.l %3,-(sp)\n\t"
+                      "move.l %2,-(sp)\n\tmove.w %1,-(sp)\n\t"
+                      "trap #1\n\tlea 14(sp),sp"
+                      : "=r"(result)
+                      : "r"(fn), "r"(first), "r"(second), "r"(third)
                       : "d1", "d2", "a0", "a1", "a2", "memory", "cc");
     return result;
 }

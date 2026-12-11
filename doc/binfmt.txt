@@ -2,8 +2,7 @@ Executable interpreters and PTOS.INI (#944)
 ==========================================
 
 CONF_WITH_BINFMT enables a boot-configured executable-format registry and #!
-scripts. It defaults on except for the 192/256 KiB and cartridge images,
-including the 256 KiB Amiga ROMs.
+scripts. It defaults on for all supported kernel targets.
 Supported native executables retain precedence. Unsupported formats and ELF
 architectures may select a userspace interpreter; file/I/O failures and malformed
 native images do not select one. The final interpreter is an ordinary native

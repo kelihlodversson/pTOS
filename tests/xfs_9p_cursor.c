@@ -156,6 +156,20 @@ int main(void)
     QID9P qid = {0};
     char name[16] = "untouched";
     unsigned i;
+    UBYTE clunk[11] = {7, 0, 0, 0, 121, 0, 0, 0, 0, 0, 0};
+
+    CHECK(v9p_clunk_terminal(clunk, 7, 0));
+    CHECK(!v9p_clunk_terminal(clunk, EWRITF, 0));
+    CHECK(!v9p_clunk_terminal(clunk, 6, 0));
+    clunk[5] = 1;
+    CHECK(!v9p_clunk_terminal(clunk, 7, 0));
+    clunk[5] = 0;
+    clunk[4] = 7;
+    CHECK(!v9p_clunk_terminal(clunk, 7, 0));
+    clunk[0] = 11;
+    CHECK(v9p_clunk_terminal(clunk, 11, 0));
+    clunk[4] = 120;
+    CHECK(!v9p_clunk_terminal(clunk, 11, 0));
 
     v9p_msize = sizeof(v9p_rbuf);
     for (i = 0; i < ARRAY_SIZE(invalid); i++) {

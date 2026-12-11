@@ -912,7 +912,7 @@ static long _cdecl ram_pathconf(fcookie *dir, int which)
     (void)dir;
     switch (which) {
     case DP_INQUIRE: return DP_CASE;
-    case DP_IOPEN: return OPNFILES;
+    case DP_IOPEN: return DP_UNLIMITED;
     case DP_MAXLINKS: return 1;
     case DP_PATHMAX: return VFS_PATH_MAX - 1;
     case DP_NAMEMAX: return RAM_NAME_MAX;

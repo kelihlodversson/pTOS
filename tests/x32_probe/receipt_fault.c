@@ -3,7 +3,7 @@
 #include "config.h"
 #include "pclone.h"
 #include "threadcalls.h"
-#if CONF_WITH_CUIS_RECEIPT_TEST && CONF_WITH_MULTITHREADING
+#if CONF_WITH_CUIS_RECEIPT_TEST
 #include "../cuis/native_probe.h"
 #include "cuis_process_receipt.h"
 #include "pexecve.h"

@@ -18,9 +18,9 @@ for config in ${*:-pc-x86_64 pc-x86_64-eager virt-arm-aspace virt-m68k-aspace}; 
 import kconfiglib
 config = kconfiglib.Kconfig()
 config.load_config()
-for name in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_PRIVATE_CLONE',
+for name in ('CONF_WITH_PRIVATE_CLONE',
              'CONF_WITH_USER_PAGE_FAULTS', 'CONF_WITH_PREEMPTION',
-             'CONF_WITH_PROCESS_FILES', 'CONF_WITH_FORK',
+             'CONF_WITH_FORK',
              'CONF_WITH_SAVED_RETURN', 'CONF_WITH_FORK_CORE', 'CONF_WITH_EXEC_REPLACE'):
     assert config.syms[name].str_value == 'y', name
 for name in ('CONF_WITH_FORK_RETURN_TEST', 'CONF_WITH_PRIVATE_CLONE_TEST',

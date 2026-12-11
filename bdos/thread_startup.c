@@ -5,7 +5,6 @@
 #include "procmem.h"
 #include "thread_startup.h"
 #include "syscall_return.h"
-#if CONF_WITH_MULTITHREADING
 #include "thread_startup_backend.h"
 #include "ksched.h"
 #include "biosext.h"
@@ -28,14 +27,12 @@ struct thread_startup_draft {
     void *observer_context;
     void *frame_alias, *output_aliases[2], *output_tails[2];
 };
-#endif
 
 static LONG startup_prepare(KASPACE *space, const THREAD_STARTUP_ARGS *args,
                             THREAD_STARTUP_DRAFT **result, BOOL public_return, KASPACE *source, const void *saved)
 {
     (void)source;
     if (!result || *result || !space || !args) return EINVAL;
-#if CONF_WITH_MULTITHREADING
     {
         THREAD_STARTUP_DRAFT *draft;
         LONG error;
@@ -84,9 +81,6 @@ static LONG startup_prepare(KASPACE *space, const THREAD_STARTUP_ARGS *args,
         *result = draft;
         return E_OK;
     }
-#else
-    (void)public_return; (void)source; (void)saved; return EINVFN;
-#endif
 }
 LONG thread_startup_prepare(KASPACE *space, const THREAD_STARTUP_ARGS *args, THREAD_STARTUP_DRAFT **out)
 {
@@ -152,7 +146,6 @@ LONG thread_startup_prepare_cloned(KASPACE *source, KASPACE *space, const THREAD
 LONG thread_startup_validate(const THREAD_STARTUP_DRAFT *draft)
 {
     if (!draft) return EINVAL;
-#if CONF_WITH_MULTITHREADING
     {
         UWORD i;
         for (i = 0; i < 5; i++)
@@ -164,15 +157,11 @@ LONG thread_startup_validate(const THREAD_STARTUP_DRAFT *draft)
         if (!thread_startup_arch_bridge_valid(draft->bridge)) return EIMBA;
         return thread_startup_arch_validate(kaspace_backend(draft->space), &draft->args);
     }
-#else
-    return EINVFN;
-#endif
 }
 
 void thread_startup_abort(THREAD_STARTUP_DRAFT **result)
 {
     if (!result || !*result) return;
-#if CONF_WITH_MULTITHREADING
     {
         THREAD_STARTUP_DRAFT *draft = *result;
         UWORD i;
@@ -187,32 +176,21 @@ void thread_startup_abort(THREAD_STARTUP_DRAFT **result)
         kaspace_put(draft->space);
         kfree(draft);
     }
-#endif
 }
 
 const void *thread_startup_image(const THREAD_STARTUP_DRAFT *draft)
 {
-#if CONF_WITH_MULTITHREADING
     return draft ? draft->image : NULL;
-#else
-    (void)draft;
-    return NULL;
-#endif
 }
 
 THREAD_STARTUP_STATE thread_startup_state(const THREAD_STARTUP_DRAFT *draft)
 {
-#if CONF_WITH_MULTITHREADING
     return draft ? draft->state : THREAD_STARTUP_CONSTRUCTED;
-#else
-    (void)draft; return THREAD_STARTUP_CONSTRUCTED;
-#endif
 }
 
 LONG thread_startup_prepare_outputs(THREAD_STARTUP_DRAFT *draft, VADDR pid, VADDR tid)
 {
     if (!draft) return EINVAL;
-#if CONF_WITH_MULTITHREADING
     {
         VADDR addresses[2];
         KASPACE_LEASE *leases[2] = { NULL, NULL };
@@ -250,16 +228,12 @@ LONG thread_startup_prepare_outputs(THREAD_STARTUP_DRAFT *draft, VADDR pid, VADD
         draft->outputs_prepared = TRUE;
         return E_OK;
     }
-#else
-    (void)pid; (void)tid; return EINVFN;
-#endif
 }
 
 LONG thread_startup_observe(THREAD_STARTUP_DRAFT *draft,
                             const THREAD_STARTUP_OBSERVER *observer, void *context)
 {
     if (!draft || !observer || !observer->acquire || !observer->release) return EINVAL;
-#if CONF_WITH_MULTITHREADING
     {
         LONG error;
         if (draft->state != THREAD_STARTUP_PREPARED) return EINVAL;
@@ -274,15 +248,11 @@ LONG thread_startup_observe(THREAD_STARTUP_DRAFT *draft,
         draft->state = THREAD_STARTUP_OBSERVED;
         return E_OK;
     }
-#else
-    (void)context; return EINVFN;
-#endif
 }
 
 LONG thread_startup_seal(THREAD_STARTUP_DRAFT *draft)
 {
     if (!draft) return EINVAL;
-#if CONF_WITH_MULTITHREADING
     {
         KASPACE_LEASE *leases[5];
         UWORD i, count = 0;
@@ -295,9 +265,6 @@ LONG thread_startup_seal(THREAD_STARTUP_DRAFT *draft)
         draft->state = THREAD_STARTUP_SEALED;
         return E_OK;
     }
-#else
-    return EINVFN;
-#endif
 }
 
 LONG thread_startup_publication_check(const THREAD_STARTUP_DRAFT *draft)
@@ -309,7 +276,6 @@ LONG thread_startup_publication_check(const THREAD_STARTUP_DRAFT *draft)
 LONG thread_startup_retain_stack(THREAD_STARTUP_DRAFT *draft, KASPACE_LEASE **hold)
 {
     if (!draft || !hold || *hold) return EINVAL;
-#if CONF_WITH_MULTITHREADING
     {
         LONG error;
         if (draft->state != THREAD_STARTUP_PREPARED && draft->state != THREAD_STARTUP_OBSERVED) return EINVAL;
@@ -321,12 +287,8 @@ LONG thread_startup_retain_stack(THREAD_STARTUP_DRAFT *draft, KASPACE_LEASE **ho
 #endif
         return kaspace_stack_hold_acquire(draft->space, draft->args.stack_base, draft->args.stack_size, hold);
     }
-#else
-    return EINVFN;
-#endif
 }
 
-#if CONF_WITH_MULTITHREADING
 LONG thread_startup_run_preflight(THREAD_STARTUP_DRAFT *draft)
 {
     UWORD i;
@@ -384,9 +346,7 @@ BOOL thread_startup_take_stacks(THREAD_STARTUP_DRAFT *draft, THREAD_STARTUP_STAC
     return draft && draft->state == THREAD_STARTUP_SEALED &&
         thread_startup_arch_take_stacks(draft->image, owners);
 }
-#endif
 
-#if CONF_WITH_MULTITHREADING
 void thread_startup_reclaim(THREAD_STARTUP_DRAFT **handle)
 {
     FS_ERROR_STATE saved_error;
@@ -407,4 +367,3 @@ void thread_startup_reclaim(THREAD_STARTUP_DRAFT **handle)
     thread_startup_abort(handle);
     *fs_error_current() = saved_error;
 }
-#endif

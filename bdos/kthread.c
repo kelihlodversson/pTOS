@@ -22,7 +22,6 @@
 #include "exec_handoff.h"
 #endif
 
-#if CONF_WITH_MULTITHREADING
 struct thread_completion {
     struct thread_completion *next;
     KPROC *process; /* borrowed only while linked; retirement unlinks it */
@@ -43,7 +42,6 @@ static void completion_put(struct thread_completion *record)
     kowner_leave(&guard);
     if(retired) { kowner_assert_unlocked();kfree(record); }
 }
-#endif
 
 struct kthread {
     ULONG tid;
@@ -67,9 +65,7 @@ struct kthread {
 #if CONF_WITH_FORK_CORE
     FORK_PARENT_DEPENDENCY *fork_parent;
 #endif
-#if CONF_WITH_MULTITHREADING
     struct thread_completion *completion, *joining;
-#endif
 };
 enum { THREAD_NEW, THREAD_EXECUTING, THREAD_STOPPED, THREAD_REAPING };
 
@@ -105,12 +101,10 @@ static KTHREAD *create_thread(KPROC *process,KASPACE *space,BOOL identity_only)
     KOWNER_GUARD guard;
     thread=kalloc(sizeof(*thread));if(!thread)return NULL;
     memset(thread,0,sizeof(*thread));
-#if CONF_WITH_MULTITHREADING
     thread->completion=kalloc(sizeof(*thread->completion));
     if(!thread->completion) { kfree(thread);return NULL; }
     memset(thread->completion,0,sizeof(*thread->completion));
     thread->completion->refs=1;thread->completion->thread=thread;
-#endif
     thread->state=THREAD_NEW;thread->identity_only=identity_only;
     kowner_enter(&guard,KOWNER_PROCESS);
     if(last_tid!=~(ULONG)0) {
@@ -130,9 +124,7 @@ static KTHREAD *create_thread(KPROC *process,KASPACE *space,BOOL identity_only)
     kowner_leave(&guard);
     if(accepted)return thread;
     if(attached) { kaspace_put(thread->space);kproc_release(thread->process); }
-#if CONF_WITH_MULTITHREADING
     completion_put(thread->completion);
-#endif
     kfree(thread);return NULL;
 }
 
@@ -187,7 +179,6 @@ BOOL kthread_use_tpa_stack(KTHREAD *thread)
 }
 #endif
 
-#if CONF_WITH_MULTITHREADING
 BOOL kthread_clone_run_ready(const KTHREAD *thread)
 {
     return thread && thread->identity_only && thread->state == THREAD_NEW &&
@@ -206,7 +197,6 @@ void kthread_clone_commit(KTHREAD *thread, void *resource, void (*reclaim)(void 
     thread->execution = resource; thread->reclaim_execution = reclaim;
     thread->identity_only = FALSE;
 }
-#endif
 
 static BOOL kthread_start_owned(KTHREAD *thread)
 {
@@ -214,7 +204,6 @@ static BOOL kthread_start_owned(KTHREAD *thread)
         !thread->reclaim_execution || !kproc_thread_start_allowed(thread->process) ||
         kproc_active_space(thread->process) != thread->space)
         return FALSE;
-#if CONF_WITH_MULTITHREADING
     {
         struct thread_completion *record = thread->completion;
         record->tid = thread->tid;
@@ -222,7 +211,6 @@ static BOOL kthread_start_owned(KTHREAD *thread)
         record->next = completions; completions = record;
         record->linked = TRUE; record->refs++;
     }
-#endif
     thread->state = THREAD_EXECUTING;
     return TRUE;
 }
@@ -244,9 +232,7 @@ BOOL kthread_exec_handoff_ready(const KTHREAD *thread, const void *execution)
 {
     return thread && kthread_is_executing(thread) && thread->attached &&
         !thread->identity_only && thread->execution == execution && thread->reclaim_execution
-#if CONF_WITH_MULTITHREADING
         && !thread->joining
-#endif
         ;
 }
 void kthread_exec_handoff_stack(KTHREAD *thread, const KSCHED_EXEC_HANDOFF *handoff,
@@ -382,7 +368,6 @@ BOOL kthread_reap(KTHREAD *thread)
     dispose = thread->attached &&
         kproc_thread_detach(process, thread, thread->process_next);
     kaspace_put(thread->space);
-#if CONF_WITH_MULTITHREADING
     kthread_join_cancel(thread);
     kowner_enter(&guard,KOWNER_PROCESS);
     thread->completion->thread = NULL;
@@ -396,7 +381,6 @@ BOOL kthread_reap(KTHREAD *thread)
         panic("TID completion lost its execution reference");
     kowner_leave(&guard);
     completion_put(thread->completion);
-#endif
     kfree(thread);
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST
     live_threads--;
@@ -446,7 +430,6 @@ FORK_PARENT_DEPENDENCY *kthread_fork_dependency(const KTHREAD *thread)
 /* Used only to walk the process's non-owning membership list. */
 KTHREAD **kthread_next_link(KTHREAD *thread) { return &thread->process_next; }
 
-#if CONF_WITH_MULTITHREADING
 /* Serialized cooperative lifecycle operations. Registry membership owns only
  * small completion metadata, never PROCESS/ASPACE/resources or a user PD. */
 /* Called with PROCESS ownership. Detach only; caller frees after unlocking. */
@@ -562,4 +545,3 @@ void kthread_join_consume(KTHREAD *caller)
     kowner_leave(&guard);
     if(retired) { kowner_assert_unlocked();kfree(record); }
 }
-#endif

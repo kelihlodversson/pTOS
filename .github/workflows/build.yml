@@ -156,7 +156,7 @@ jobs:
           os.environ["CONFIG_"] = ""
           conf = kconfiglib.Kconfig()
           conf.load_config(".config")
-          options = ["CONF_WITH_XFS", "CONF_WITH_XFS_BIO", "CONF_WITH_XFS_TEST", "CONF_WITH_XFS_BIO_TEST"]
+          options = ["CONF_WITH_XFS_BIO", "CONF_WITH_XFS_TEST", "CONF_WITH_XFS_BIO_TEST"]
           if os.environ["FASTCALL"] == "y":
               options.append("CONF_WITH_MFASTCALL")
           for option in options:
@@ -241,9 +241,9 @@ jobs:
           ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 HOSTCC="gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer" /tmp/elf-shared-venv/bin/python tools/test-exec-replacement.py
       - name: Test retained PROCESS completion ownership
         run: /tmp/elf-shared-venv/bin/python tools/test-process-observer.py
-      - name: Test exact SFT close ownership and bounded recovery
+      - name: Test native file-owner shutdown and sync
         run: /tmp/elf-shared-venv/bin/python tools/test-fs-close.py
-      - name: Test coherent PROCESS descriptor snapshots and exact SFT ownership
+      - name: Test coherent PROCESS descriptor snapshots and file ownership
         run: |
           /tmp/elf-shared-venv/bin/python tools/test-process-files.py
           HOSTCC='gcc-13 -D_FORTIFY_SOURCE=3 -fstack-protector-strong' /tmp/elf-shared-venv/bin/python tools/test-process-files.py
@@ -324,13 +324,6 @@ jobs:
           PATH=/tmp/elf-shared-venv/bin:$PATH HOSTCC="gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer" sh tools/test-kaspace.sh
           HOSTCC="gcc-13 -O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong" /tmp/elf-shared-venv/bin/python tools/test-phase6.py
           HOSTCC="gcc-13 -fsanitize=address,undefined -fno-omit-frame-pointer" /tmp/elf-shared-venv/bin/python tools/test-phase6.py
-          for capability in fs; do
-            status=0
-            /tmp/elf-shared-venv/bin/python tools/test-phase6.py --require "$capability" || status=$?
-            test "$status" = 1 || { echo "expected verified prerequisite failure: $capability (got $status)"; exit 1; }
-          done
-          # Captured lazy authority in private clones is implemented (#971).
-          /tmp/elf-shared-venv/bin/python tools/test-phase6.py --require lazy
       - name: Test Atari higher-half DMA translation
         run: python3 tools/test-atari-window.py
       - name: Build public Pfork/Pvfork without test transports
@@ -344,9 +337,9 @@ jobs:
           config = kconfiglib.Kconfig()
           config.load_config()
           config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
-          config.syms["CONF_WITH_MULTITHREADING"].set_value(2)
+
           config.syms["CONF_WITH_ELF_VECTOR_ENTRY_TEST"].set_value(2)
-          assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
+
           assert config.syms["CONF_WITH_ELF_VECTOR_ENTRY_TEST"].str_value == "y"
           config.write_config()
           PY
@@ -369,7 +362,7 @@ jobs:
           import kconfiglib
           config = kconfiglib.Kconfig()
           config.load_config()
-          for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES", "CONF_WITH_XFS"):
+          for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES"):
               config.syms[name].set_value(2)
               assert config.syms[name].str_value == "y", name
           assert config.syms["CONF_WITH_CUIS"].str_value == "y"
@@ -390,7 +383,7 @@ jobs:
           import kconfiglib
           config = kconfiglib.Kconfig()
           config.load_config()
-          assert config.syms["CONF_WITH_MULTITHREADING"].str_value == "y"
+
           config.syms["CONF_WITH_CUIS_OBSERVER_TEST"].set_value(2)
           assert config.syms["CONF_WITH_CUIS_OBSERVER_TEST"].str_value == "y"
           config.write_config()

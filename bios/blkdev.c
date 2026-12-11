@@ -14,9 +14,7 @@
 /* #define ENABLE_KDEBUG */
 
 #include "emutos.h"
-#if CONF_WITH_USER_ASPACE
 #include <aspace_types.h>
-#endif
 #include "classicvec.h"
 #include "string.h"
 #include "endian.h"
@@ -491,7 +489,6 @@ int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, U
 
 #define CNTMAX  0x7FFF  /* 16-bit MAXINT */
 
-#if CONF_WITH_USER_ASPACE
 BOOL blkdev_rwabs_buffer_size(WORD rw, WORD cnt, WORD dev, ULONG *size)
 {
     ULONG record_size;
@@ -518,9 +515,8 @@ BOOL blkdev_rwabs_buffer_size(WORD rw, WORD cnt, WORD dev, ULONG *size)
     *size = (ULONG)cnt * record_size;
     return TRUE;
 }
-#endif
 
-#if CONF_WITH_USER_ASPACE && !defined(__x86_64__)
+#if !defined(__x86_64__)
 /*
  * A buffer of a process is not memory a device can be given: its address is a
  * virtual one of the process's own address space, and its pages need not be

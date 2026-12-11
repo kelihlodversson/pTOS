@@ -131,7 +131,6 @@ static void *sval_lookup(const SVAR *table, int count, ULONG addr)
 
 #define SVAL_LOOKUP(table, addr) sval_lookup(table, ARRAY_SIZE(table), (addr))
 
-#if CONF_WITH_USER_ASPACE
 /*
  * Whether the system variable at the TOS address `addr` holds an address a
  * user process must not be told (#563): all of them are the kernel's (vectors,
@@ -150,7 +149,6 @@ static BOOL sval_is_hidden(const SVAR *table, int count, ULONG addr)
 
     return FALSE;
 }
-#endif
 
 
 /*
@@ -177,7 +175,6 @@ static BOOL sval_is_hidden(const SVAR *table, int count, ULONG addr)
  * widening: every one of its uses (a tag, a 1-based slot number, or 0)
  * is a plain scalar this function never dereferences as a pointer.
  */
-#if CONF_WITH_USER_ASPACE
 /*
  * The cookies whose value is a pointer to kernel memory: a structure or a
  * routine of the kernel's own (#563).  A user process cannot use them, and a
@@ -190,7 +187,6 @@ static BOOL cookie_is_kernel_pointer(LONG tag)
     return tag == COOKIE_FRB || tag == COOKIE_MCF || tag == COOKIE_NATFEAT
         || tag == COOKIE_XHDI || tag == COOKIE_SCSIDRIV || tag == COOKIE__5MS;
 }
-#endif
 
 static LONG ssystem_getcookie(long arg1, long arg2)
 {
@@ -204,10 +200,8 @@ static LONG ssystem_getcookie(long arg1, long arg2)
         {
             if (jar->tag == arg1)
             {
-#if CONF_WITH_USER_ASPACE
                 if (cookie_is_kernel_pointer(jar->tag))
                     return ERR;
-#endif
                 /*
                  * with a destination pointer, the documented usage is
                  * Ssystem(S_GETCOOKIE, tag, &value) == E_OK --
@@ -334,11 +328,9 @@ static LONG ssystem_getlval(LONG addr)
     LONG value;
     if (!p)
         return EINVFN;
-#if CONF_WITH_USER_ASPACE
     /* (a caller in the kernel does not come this way, osif() is the user's) */
     if (sval_is_hidden(lval_table, ARRAY_SIZE(lval_table), addr))
         return 0;
-#endif
     /* Use a single native load so a timer interrupt cannot tear the tick. */
     if (p == &hz_200)
         return hz_200;
@@ -448,9 +440,7 @@ static LONG ssystem_osfeatures(void)
 {
     LONG features = 0;
 
-#if CONF_WITH_USER_ASPACE
     features |= 0x01;
-#endif
     return features;
 }
 
@@ -651,19 +641,10 @@ static LONG ssystem_procident(long address, long size)
     LONG result;
     if (size != (long)sizeof(info)) return EINVAL;
     if (!address || (uintptr_t)address > ~(uintptr_t)0 - sizeof(info)) return EIMBA;
-#if CONF_WITH_USER_ASPACE
     if (!kproc_copy_from_user(&info, (UQUAD)(uintptr_t)address, sizeof(info))) return EIMBA;
-#else
-    if (!address) return EIMBA;
-    memcpy(&info, (const void *)address, sizeof(info));
-#endif
     result = kproc_identity_info(run, &info);
     if (result != E_OK) return result;
-#if CONF_WITH_USER_ASPACE
     if (!kproc_copy_to_user((UQUAD)(uintptr_t)address, &info, sizeof(info))) return EIMBA;
-#else
-    memcpy((void *)address, &info, sizeof(info));
-#endif
     return E_OK;
 }
 
@@ -679,11 +660,7 @@ static LONG ssystem_procname(long address, long capacity)
     if (length < 0) return length;
     if (capacity <= length) return ERANGE;
     if (!address || (uintptr_t)address > ~(uintptr_t)0 - ((ULONG)length + 1)) return EIMBA;
-#if CONF_WITH_USER_ASPACE
     if (!kproc_copy_to_user((UQUAD)(uintptr_t)address, name, (ULONG)length + 1)) return EIMBA;
-#else
-    memcpy((void *)address, name, (ULONG)length + 1);
-#endif
     return length;
 }
 #endif
@@ -749,7 +726,7 @@ LONG xsysconf(WORD which)
     case SC_ARG_MAX:
         return 127;                     /* the command tail of the basepage, its length byte excluded */
     case SC_OPEN_MAX:
-        return OPNFILES;                /* the file table, shared by all processes */
+        return INT16_MAX + 1L;           /* descriptor count in the classic ABI */
     case SC_NGROUPS_MAX:
         return 0;                       /* there are no users, so no groups */
     case SC_CHILD_MAX:

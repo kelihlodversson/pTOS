@@ -11,7 +11,6 @@ menu "GEMDOS (BDOS)"
 
 config CONF_WITH_IMAGE_POLICY_TEST
     bool "Immutable executable-policy preparation (test only)"
-    depends on CONF_WITH_MULTITHREADING
     default n
     help
       Verify immutable executable metadata capture and activation through
@@ -19,13 +18,11 @@ config CONF_WITH_IMAGE_POLICY_TEST
       clone lifetime diagnostics. This has no public executable ABI.
 
 config CONF_WITH_EXEC_REPLACE
-    bool "Pexec(200): replace the program in the same process"
-    depends on CONF_WITH_MULTITHREADING
-    depends on CONF_WITH_ELF_LOADER
-    default y
+    def_bool y
     help
-      Replace the calling program with a new executable while keeping its
-      PROCESS, PID, THREAD, files, current directories, parent and children.
+      Pexecve(200) replaces the calling program with a new executable while
+      keeping its PROCESS, PID, THREAD, files, current directories, parent
+      and children.
       The replacement's format determines its startup ABI. On classic m68k
       this supports PRG and ELF independently of the caller's format.
       Successful replacement frees the old image after a safe handoff.
@@ -51,34 +48,13 @@ config CONF_WITH_EXEC_HANDOFF_TEST
       this is not executable replacement or a committed-exec producer.
       No shipped preset enables this experiment.
 
-config CONF_WITH_PROCESS_FILES
-    def_bool CONF_WITH_MULTITHREADING
-    help
-      Build process_files.o and the PROCESS descriptor, DTA and search
-      state used by managed processes. Legacy callers keep their own handles.
-
 config CONF_WITH_PROCESS_FILES_TEST
     bool "TEST ONLY: PROCESS file snapshot counters and fault injection"
-    depends on CONF_WITH_PROCESS_FILES
     default n
-
-config CONF_WITH_FPOLL_TIME64
-    def_bool CONF_WITH_PROCESS_FILES && CONF_WITH_USER_COPY
-    depends on !TARGET_AMIGA_ROM || CONF_AMIGA_ROM_512K
-    help
-      Provide GEMDOS descriptor polling and monotonic waits. On Amiga the
-      poll engine needs the 512 KB ROM format, also used by the full
-      native 68030 scheduler test profile.
-
-config CONF_WITH_FPIPE
-    def_bool CONF_WITH_XFS && CONF_WITH_FPOLL_TIME64
-    help
-      Enable FreeMiNT-compatible anonymous pipes on the XFS descriptor
-      and native scheduler infrastructure.
 
 config CONF_WITH_SIGNALS
     bool "MiNT process signals"
-    depends on CONF_WITH_MULTITHREADING && CONF_WITH_USER_COPY
+    depends on CONF_WITH_USER_COPY
     depends on ARCH_X86_64 || (ARCH_ARM && CPU_ARMV7) || (ARCH_M68K_CLASSIC && !CONF_M68K_ROM_WINDOW && !CONF_WITH_MFASTCALL)
     default y
     help
@@ -86,7 +62,7 @@ config CONF_WITH_SIGNALS
       pipe and descriptor-poll waits. Uses the existing PROCESS and THREAD.
 
 config CONF_WITH_PRIVATE_CLONE
-    def_bool CONF_WITH_USER_ASPACE
+    def_bool y
     help
       Clone user address spaces with private copy-on-write backing. An
       explicit-entry Pclone uses this independently of saved-return fork.
@@ -99,7 +75,6 @@ config CONF_WITH_USER_PAGE_FAULTS
 
 config CONF_WITH_PRIVATE_CLONE_TEST
     bool "Native private-VM clone/COW tests (test transport only)"
-    depends on CONF_WITH_MULTITHREADING
     default n
     help
       Enable private Pclone test selectors for clone and mapping lifetimes.
@@ -131,17 +106,8 @@ config CONF_PCLONE_ENTRY_ALIGNMENT
     default 4 if ARCH_ARM
     default 2
 
-config CONF_WITH_MULTITHREADING
-    def_bool CONF_WITH_USER_ASPACE
-    help
-      Native PROCESS and THREAD scheduling, asynchronous launch, yield,
-      child and thread waits, runnable Pclone and Ptermgrp. Managed
-      processes own their descriptors, current directories and DTA state.
-      Required on kernels with user address spaces, with or without a desktop.
-
 config CONF_WITH_PREEMPTION
     bool "Timer preemption of supported native USER continuations"
-    depends on CONF_WITH_MULTITHREADING
     depends on ARCH_X86_64 || (ARCH_ARM && CPU_ARMV7) || (ARCH_M68K_CLASSIC && !CONF_WITH_MFASTCALL && (MACHINE_VIRT_M68K || CONF_M68K_ROM_WINDOW_040))
     default y
     help
@@ -158,27 +124,14 @@ config CONF_WITH_IRQ_RESTART
     def_bool CONF_WITH_IRQ_RESTART_TEST || CONF_WITH_PREEMPTION
 
 
-config CONF_WITH_LEGACY_PEXEC
-    def_bool ARCH_M68K && !CONF_WITH_USER_ASPACE
-    help
-      Legacy kernel staging applies only to classic shared-address-space
-      builds. On MMU m68k, OrthoTOS implements GEMDOS Pexec in userspace.
-      See doc/pexec-legacy-modes.txt.
-
-config CONF_WITH_STAGED_PEXEC
-    def_bool CONF_WITH_LEGACY_PEXEC
-    help
-      Public staged GEMDOS Pexec modes. ARM keeps staged ROM and accessory
-      launches as internal calls only.
-
 config CONF_WITH_LEGACY_ELF_ARGS
-    def_bool CONF_WITH_ELF_SHARED || (ARCH_M68K && CONF_WITH_USER_ASPACE && CONF_WITH_ELF_LOADER)
+    def_bool CONF_WITH_ELF_SHARED || ARCH_M68K
     help
       Decode a GEMDOS tail and flat environment for the standard ELF stack.
       Static m68k ELF uses this even without the runtime linker.
 
 config CONF_WITH_PEXECVE
-    def_bool CONF_WITH_MULTITHREADING || CONF_WITH_NATIVE_ABI || (ARCH_M68K && CONF_WITH_USER_ASPACE && CONF_WITH_ELF_LOADER)
+    def_bool y
 
 config CONF_WITH_SHARED_VM_PEXEC
     def_bool n
@@ -188,7 +141,6 @@ config CONF_WITH_SHARED_VM_PEXEC
 
 config CONF_WITH_FORK_RETURN_TEST
     bool "Native saved syscall-return probe (test only)"
-    depends on CONF_WITH_MULTITHREADING
     depends on !ARCH_M68K || !CONF_WITH_MFASTCALL
     depends on !ARCH_ARM || CPU_ARMV7
     default n
@@ -204,7 +156,7 @@ config CONF_WITH_FORK_RETURN_TEST
 
 config CONF_WITH_FORK_CORE
     bool
-    depends on CONF_WITH_MULTITHREADING && CONF_WITH_PRIVATE_CLONE
+    depends on CONF_WITH_PRIVATE_CLONE
     default y if CONF_WITH_FORK_RETURN_TEST && CONF_WITH_PRIVATE_CLONE_TEST
     default y if CONF_WITH_FORK
     help
@@ -213,7 +165,6 @@ config CONF_WITH_FORK_CORE
 
 config CONF_WITH_SAVED_RETURN
     bool
-    depends on CONF_WITH_MULTITHREADING
     depends on !ARCH_M68K || !CONF_WITH_MFASTCALL
     depends on !ARCH_ARM || CPU_ARMV7
     default y if CONF_WITH_FORK_RETURN_TEST || CONF_WITH_FORK || CONF_WITH_PREEMPTION || CONF_WITH_SIGNALS
@@ -232,7 +183,7 @@ config CONF_WITH_FORK
       independent PROCESS with a private copy-on-write address space that
       resumes after the same trap, returning 0 there and the child's PID to
       the parent. The child inherits every descriptor, the current
-      directories and DTA/search state (CONF_WITH_PROCESS_FILES), the
+      directories and DTA/search state, the
       environment and limits. Pfork's parent continues at once; Pvfork's
       parent waits until the child's final completion or its committed
       Pexec(200). Unlike FreeMiNT's Pvfork, the child's private writes never
@@ -271,25 +222,17 @@ config CONF_PREFER_STRAM_DISK_BUFFERS
 	  Say y when disk buffers are more efficient in ST-RAM, which is the
 	  case whenever floppy or ACSI DMA transfers are used.
 
-config CONF_WITH_ELF_LOADER
-	def_bool y
-	help
-	  ELF is the native process image format on every supported machine.
-	  Other executable formats may be registered through binfmt.
-
 config CONF_WITH_USER_CALLBACKS
 	bool "Typed callbacks on native user stacks"
-	depends on ARCH_X86_64 || ((ARCH_ARM || ARCH_M68K_CLASSIC) && CONF_WITH_MULTITHREADING)
-	depends on CONF_WITH_USER_ASPACE && CONF_WITH_KHEAP
+	depends on ARCH_X86_64 || ARCH_ARM || ARCH_M68K_CLASSIC
+	depends on CONF_WITH_KHEAP
 	default y if CONF_WITH_CUIS && (ARCH_ARM || ARCH_M68K_CLASSIC)
 	help
 	  Process-owned callback registrations, authenticated return/chaining
 	  stubs, alternate stacks and bounded nested userspace delivery.
 
 config CONF_WITH_KPROC
-	bool "Kernel-private process records" if !ARCH_X86_64
-	default y if ARCH_X86_64
-	default n
+	def_bool y
 	help
 	  Keep a kernel-owned record per process (struct kproc, bdos/kproc.c)
 	  beside the public GEMDOS basepage, so state the kernel must be able
@@ -300,16 +243,9 @@ config CONF_WITH_KPROC
 	  from or written to the basepage's p_uft and p_curdir fields (as in
 	  FreeMiNT).
 
-	  Mandatory on x86-64, where ring-3 processes can write their whole
-	  basepage and the record is load-bearing.  On other architectures it
-	  is optional and off by default: nothing there protects the kernel
-	  from a program anyway, and programs that look at p_uft/p_curdir of
-	  their basepage see zeros when it is on.  Turn it on to exercise the
-	  same code the x86-64 port runs.
 
 config CONF_WITH_PROCMEM
-	bool
-	select CONF_WITH_KPROC
+	def_bool y
 	help
 	  The memory blocks of a process (its basepage with the TPA, and its
 	  environment) come from a window of kernel memory managed by
@@ -317,28 +253,10 @@ config CONF_WITH_PROCMEM
 	  every block has an owner, a generation and a pin count, so that a
 	  stale or foreign address is recognised, and the blocks are reachable
 	  by a 32-bit address (on x86-64, while the kernel itself is 64-bit).
-	  Not user-selectable: CONF_WITH_USER_ASPACE, which needs it, sets it.
-
-config CONF_WITH_USER_ASPACE
-	bool
-	default y if ARCH_HAS_USER_ASPACE
-	select CONF_WITH_PROCMEM
-	select CONF_WITH_KHEAP
-	select CONF_WITH_KPROC
-	select CONF_WITH_USER_COPY
-	help
-	  Processes run in user mode in per-process address spaces (ring 3
-	  on x86-64; doc/x86_64-address-space.txt, doc/mmu-address-space.txt):
-	  the record also carries the process's page tables, kernel stack,
-	  memory-block identities and loans, and its read-only copies of its
-	  ancestors' basepages, and the DTA pointer in it is the only one
-	  trusted.  Not user-selectable: it is on where the architecture has
-	  an address-space backend (ARCH_HAS_USER_ASPACE, include/procmem.h),
-	  and requires CONF_WITH_KPROC.
 
 config CONF_WITH_DEMAND_PAGING
 	bool "Back user memory when it is first touched"
-	depends on CONF_WITH_USER_ASPACE && ARCH_HAS_DEMAND_PAGING
+	depends on ARCH_HAS_DEMAND_PAGING
 	default y
 	help
 	  A process's stack and Malloc() blocks are address space until it
@@ -373,7 +291,7 @@ config CONF_WITH_FILE_PINS
 
 config CONF_WITH_MMAP
 	bool "Private and file-backed process mappings"
-	depends on CONF_WITH_USER_ASPACE && CONF_WITH_DEMAND_PAGING
+	depends on CONF_WITH_DEMAND_PAGING
 	select CONF_WITH_FILE_PINS
 	default n
 	help
@@ -386,7 +304,6 @@ config CONF_WITH_MMAP
 
 config CONF_WITH_ELF_SHARED
 	bool "Experimental userspace ELF shared-library linker core"
-	depends on CONF_WITH_ELF_LOADER && CONF_WITH_USER_ASPACE
 	depends on ARCH_X86_64 || ARCH_ARM || ARCH_M68K
 	depends on CONF_WITH_DEMAND_PAGING
 	select CONF_WITH_MMAP
@@ -407,7 +324,7 @@ config CONF_WITH_ELF_SHARED
 
 config CONF_WITH_ELF_VECTOR_ENTRY_TEST
 	bool "Native static ELF vector entry probe (test only)"
-	depends on CONF_WITH_ELF_SHARED && CONF_WITH_MULTITHREADING
+	depends on CONF_WITH_ELF_SHARED
 	depends on CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST
 	help
 	  Load and run STKVEC.ELF from the native regression disk with trusted
@@ -415,47 +332,32 @@ config CONF_WITH_ELF_VECTOR_ENTRY_TEST
 	  enters user mode through the standard ELF initial stack.
 
 config CONF_WITH_KHEAP
-	bool
+	def_bool y
 	help
 	  A growable heap for kernel-only objects (include/kheap.h):
 	  kernel-private process records (struct kproc) and address-space
 	  metadata come from it instead of the fixed GEMDOS memory descriptor
-	  pool, so their number is bounded by memory, not by that pool.  The
-	  machine provides it.  Not user-selectable: CONF_WITH_USER_ASPACE,
-	  which needs it, sets it.
+	  pool, so their number is bounded by available memory.
 
 config CONF_WITH_KCALL
-	bool
-	default y if ARCH_X86_64
-	default y if CONF_WITH_USER_ASPACE
+	def_bool y
 	help
 	  Kernel code calls GEMDOS functions as plain C calls to their
 	  implementations (bdos/kcall.c) instead of through a
 	  trap, because the trap path belongs to the processes.  Only the
-	  calls kernel code makes exist.  Not user-selectable: it follows
-	  the architecture.
+	  calls kernel code makes exist.
 
 config CONF_WITH_SSYSTEM
-	bool
-	default y if ARCH_ARM || ARCH_X86_64
-	default y if CONF_WITH_USER_ASPACE
+	def_bool y
 	help
 	  Ssystem() (GEMDOS 0x154, bdos/ssystem.c) is written in C and
-	  dispatched from osif(); on the other architectures it is handled by
-	  the assembly trap entry.  Not user-selectable: it follows the
-	  architecture, and the options that need it (the desktop as a
-	  program, CONF_EXTERNAL_DESK, which asks the kernel what it used to
-	  read from its variables) select it on m68k.
+	  dispatched from osif() on every architecture.
 
 config CONF_WITH_GEMDOS_SYNC
-	bool "Sync() and Fsync() GEMDOS calls" if !CONF_WITH_XFS
-	default y if CONF_WITH_XFS
-	default n if TARGET_192 || TARGET_256 || TARGET_CART
-	default y
+	def_bool y
 	help
 	  Write filesystem metadata and dirty buffers back to their devices.
 	  Like FreeMiNT, Fsync(handle) performs the same global sync as Sync().
-	  Enabled on every XFS build, including kernels without an MMU.
 
 config CONF_WITH_GEMDOS_SHUTDOWN
 	bool "Shutdown() GEMDOS call"
@@ -472,9 +374,7 @@ config CONF_WITH_GEMDOS_SHUTDOWN
 	  CONF_WITH_SHUTDOWN (bios/Kconfig) provides where that is set.
 
 config CONF_WITH_USER_COPY
-	bool "Validate the pointers passed to GEMDOS calls" if !ARCH_X86_64 && CONF_WITH_KPROC
-	default y if ARCH_X86_64
-	default n
+	def_bool y
 	help
 	  Check the pointer arguments of every GEMDOS (trap 1) call against the
 	  calling process before the call runs (bdos/uaccess.c): each pointer a
@@ -484,19 +384,9 @@ config CONF_WITH_USER_COPY
 	  (ERANGE for a bad length) instead of the kernel dereferencing it.
 	  Arguments a call does not use are never looked at.
 
-	  Mandatory on x86-64, where the kernel runs under the calling
-	  process's page tables and would otherwise touch the system variables
-	  or another block through a pointer it was handed.  Optional and off by
-	  default elsewhere (on m68k the packed argument frame of the trap is
-	  first unpacked into one value per argument, in bdos/bdosmain.c);
-	  without per-process address spaces the checks only look for null
-	  pointers and bad lengths.  Other call classes (BIOS,
-	  XBIOS, VDI, AES) are guarded by the same option as they are converted.
-
 config CONF_WITH_BINFMT
 	bool "Boot-configured executable interpreters and shebang scripts"
 	default n if TARGET_192 || TARGET_256 || TARGET_CART
-	default n if TARGET_AMIGA_ROM && !CONF_AMIGA_ROM_512K
 	default y
 	help
 	  Read PTOS.INI once from the boot drive before starting applications.

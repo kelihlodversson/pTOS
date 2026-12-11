@@ -11,7 +11,6 @@
 
 #include "asmdefs.h"
 
-#if CONF_WITH_USER_ASPACE
 
         .globl  C_SYM(m68k_fpu_save)
         .globl  C_SYM(m68k_fpu_restore)
@@ -80,9 +79,8 @@ C_SYM(m68k_fpu_init):
         fmovem.l (sp)+,%fpcr/%fpsr/%fpiar
         rts
 
-#endif /* CONF_WITH_USER_ASPACE */
 
-#if CONF_WITH_USER_ASPACE && (CONF_WITH_SAVED_RETURN || CONF_WITH_USER_CALLBACKS)
+#if CONF_WITH_SAVED_RETURN || CONF_WITH_USER_CALLBACKS
         /* Unlike launcher preservation, snapshot all user registers even for
          * a NULL FSAVE image. No old kernel/peer FP registers may leak. */
         .globl C_SYM(m68k_fpu_save_complete)

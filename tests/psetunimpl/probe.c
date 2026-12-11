@@ -6,10 +6,8 @@
 #include "../../include/mman.h"
 #include "../../include/gemerror.h"
 #include "../../include/psetunimpl.h"
-#if CONF_WITH_MULTITHREADING
 #include "../../include/pclone.h"
 #include "../../include/threadcalls.h"
-#endif
 #if CONF_WITH_CUIS_WAIT_TEST
 #include "../../include/fpoll_abi.h"
 #include "../../include/wait_admission_test.h"
@@ -132,7 +130,6 @@ static int check_overlap(void)
     return 0;
 }
 
-#if CONF_WITH_MULTITHREADING
 static volatile long sibling_previous;
 
 static void sibling(void *unused)
@@ -191,7 +188,6 @@ static int separate_registration(void)
     CHECK(Mfree(clone.stack_base) == 0);
     return 0;
 }
-#endif
 
 #if CONF_WITH_CUIS_WAIT_TEST
 static volatile int handler_waiting, handler_returned;
@@ -293,10 +289,8 @@ int test_psetunimpl(const char *self)
     CHECK(trap_14_wl(0x26, 0L) == EACCDN); /* Supexec is denied. */
     CHECK(exchange(13, NULL) == handler && probe_bios() == 0x7ffe);
     CHECK(exchange(14, NULL) == handler && trap_14_w(1) == 1);
-#if CONF_WITH_MULTITHREADING
     CHECK(shared_registration() == 0);
     CHECK(separate_registration() == 0);
-#endif
 
     page = trap_1_wllllll(GEMDOS_MMAP, 0L, 4096L, PROT_READ | PROT_WRITE,
                           MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0L);

@@ -8,8 +8,7 @@ current native launch ABI and cuis.txt for the descriptor receipt protocol.
 Discovery and activation
 ------------------------
 S_PROCEXEC is signed -9 (0xfff7). Ssystem(S_INQUIRE, S_PROCEXEC) returns E_OK
-when CONF_WITH_PROCESS_EXEC is enabled. The production gate requires
-CONF_WITH_USER_ASPACE, CONF_WITH_MULTITHREADING and CONF_WITH_SSYSTEM.
+when CONF_WITH_PROCESS_EXEC is enabled.
 PROCESS launch and observation require no GUI registration.
 
 CONF_WITH_PROCESS_EXEC_DISPATCH enables Ssystem(S_PROCEXEC, request, 72).

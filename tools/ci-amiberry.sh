@@ -59,18 +59,15 @@ for combo in $combos; do
 import kconfiglib, os
 k=kconfiglib.Kconfig()
 k.load_config()
-assert k.syms['CONF_WITH_USER_ASPACE'].str_value == 'y'
-assert k.syms['CONF_AMIGA_ROM_512K'].str_value == 'y'
-for name in ('CONF_WITH_MULTITHREADING','CONF_WITH_EXIT_HANDOFF_TEST'):
+assert k.syms['TARGET_AMIGA_ROM'].str_value == 'y'
+for name in ('CONF_WITH_EXIT_HANDOFF_TEST',):
     k.syms[name].set_value(2)
     assert k.syms[name].str_value == 'y', name
-assert k.syms['CONF_WITH_FPOLL_TIME64'].str_value == 'y'
 if os.environ.get('IRQ_COPY_PROOF') == '1':
     # Copied return is qualified only for the stack ABI on 040. Keep the
     # ordinary 030/060 fastcall lanes; this separate proof uses the existing
     # 512-KB 040 ROM profile and must actually include the complete FPU helpers.
-    for name in ('CONF_AMIGA_HIGHER_HALF_68040','CONF_AMIGA_ROM_512K'):
-        assert k.syms[name].str_value == 'y', name
+    assert k.syms['CONF_AMIGA_HIGHER_HALF_68040'].str_value == 'y'
     k.syms['CONF_WITH_MFASTCALL'].set_value(0)
     assert k.syms['CONF_WITH_MFASTCALL'].str_value == 'n'
     if os.environ.get('NATIVE_PREEMPT') != '1' and os.environ.get('IRQ_RESTART_TEST') != '1':
@@ -79,7 +76,7 @@ if os.environ.get('IRQ_COPY_PROOF') == '1':
         assert k.syms['CONF_WITH_FORK_RETURN_TEST'].str_value == 'y'
         assert k.syms['CONF_WITH_SAVED_RETURN'].str_value == 'y'
 if os.environ.get('NATIVE_PREEMPT') == '1':
-    for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_MMAP',
+    for name in ('CONF_WITH_MMAP',
                  'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_PROCESS_FILES_TEST'):
         k.syms[name].set_value(2)
         assert k.syms[name].str_value == 'y', name
@@ -94,7 +91,7 @@ if os.environ.get('IRQ_RESTART_TEST') == '1':
     fastcall = os.environ.get('IRQ_RESTART_FASTCALL') == '1'
     k.syms['CONF_WITH_MFASTCALL'].set_value(2 if fastcall else 0)
     assert k.syms['CONF_WITH_MFASTCALL'].str_value == ('y' if fastcall else 'n')
-    for name in ('CONF_WITH_ELF_LOADER', 'CONF_WITH_MMAP', 'CONF_WITH_USER_CALLBACKS',
+    for name in ('CONF_WITH_MMAP', 'CONF_WITH_USER_CALLBACKS',
                  'CONF_WITH_CALLBACK_FPU_TEST', 'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_IRQ_RESTART_TEST'):
         k.syms[name].set_value(2)
         assert k.syms[name].str_value == 'y', name

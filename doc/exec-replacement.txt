@@ -214,8 +214,7 @@ Acceptance to close issue970:
 Pexec(200) commit design (#970, PR #999)
 =======================================
 
-Status: implemented and on by default (CONF_WITH_EXEC_REPLACE, which needs
-CONF_WITH_MULTITHREADING and at least one supported loader). The
+Executable replacement is built into every native kernel. The
 regression kernel runs EXEC200.TOS on the native matrix as an anchor (Pexec
 100), as an anchored Pexec(0) child (#1015) and, through the regression
 kernels' nested-carrier switch, synchronously nested (Pexec 0). The anchor also forks a

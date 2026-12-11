@@ -33,7 +33,7 @@
 extern RSHDR   *rs_hdr;
 extern AESGLOBAL *rs_global;
 
-WORD rs_readit(AES_RESOURCE_PARAM AESGLOBAL *pglobal, UWORD fd);
+WORD rs_readit(AES_RESOURCE_PARAM AESGLOBAL *pglobal, LONG fd);
 void fix_objects(AES_RESOURCE_PARAM0);
 
 void *get_addr(AES_RESOURCE_PARAM UWORD rstype, UWORD rsindex);

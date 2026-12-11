@@ -216,8 +216,7 @@ Which program is the shell" below).
 The option is in "make menuconfig" under EmuCON.  It is off by default for
 the ROM images (Atari, Amiga), which keep EmuCON in the ROM; it can be turned
 on there too, and EmuCON is then loaded from the boot drive as well.  It needs
-the loader of the program's format (CONF_WITH_ELF_LOADER on ARM,
-CONF_WITH_PRG_LOADER on m68k).  ColdFire is not supported: the standalone
+the loader for the program's executable format.  ColdFire is not supported: the standalone
 build makes plain m68k code, whose Line-A calls (cmdasm.S) are not those of
 ColdFire, so the ColdFire images keep EmuCON in the ROM.
 On x86-64 the program is the x32 EmuCON (obj/x32/emucon.elf, see "PC (x86-64,
@@ -256,8 +255,7 @@ VDI workstation and bounded shell/settings calls. Raw GEM trap class 2 is
 still refused from ring 3. See doc/aes-x32.txt for the service contracts and
 the repeatable QEMU desktop/accessory/application integration test.
 
-The option needs the loader of the program's format (CONF_WITH_ELF_LOADER on
-ARM/x32, CONF_WITH_PRG_LOADER on m68k). It is not offered with ARM/m68k MMU
+The option needs the loader for the program's executable format. It is not offered with ARM/m68k MMU
 kernels (CONF_WITH_USER_ASPACE), whose processes still need a validated GEM
 entry (doc/mmu-address-space.txt).
 

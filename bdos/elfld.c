@@ -46,7 +46,6 @@
 
 #include "config.h"
 
-#if CONF_WITH_ELF_LOADER
 
 #include "portab.h"
 #include "endian.h"
@@ -1022,5 +1021,3 @@ LONG elf_pgmld(PGM_FILE h, PD *p, const char *filename, const DL_START_VECTORS *
     }
     return r;
 }
-
-#endif /* CONF_WITH_ELF_LOADER */

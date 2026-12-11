@@ -108,7 +108,6 @@ BOOL kaspace_mapping_can_change(const struct aspace *backend, VADDR address, VAD
 BOOL kaspace_next_held(const KASPACE *space,VADDR from,VADDR to,VADDR *first,VADDR *end);
 
 BOOL kaspace_mapping_change(struct aspace *backend, VADDR address, VADDR bytes);
-#if CONF_WITH_MULTITHREADING
 /* Loader-only, synchronous no-yield permission preparation. Abort only after
  * releasing all new startup/region holds. Existing lease pointers cannot be
  * released/reentered during the transaction. Never an IRQ/SMP primitive. */
@@ -124,7 +123,6 @@ struct procmem_hold;
 LONG kaspace_permission_prepare_procmem(KASPACE *,const struct procmem_hold *,
         const KASPACE_PROTECTION *,UWORD,KASPACE_PERMISSION_TRANSACTION **);
 void kaspace_permission_finish(KASPACE_PERMISSION_TRANSACTION **,BOOL commit);
-#endif
 
 /* Logical reservation-preserving lazy/file backing only. This cannot authorize
  * arbitrary remap, unmap or permission changes, nor bypass sealed aliases. */

@@ -56,9 +56,12 @@
  *  TOS 3.06            80                  75
  *  TOS 4.04            63                  19 [likely a per-process number]
  */
-#define OPNFILES    75              /* max open files in system */
+#define OPNFILES    75              /* classic and bootstrap file slots */
 #define NCURDIR     40              /* max current directories in use in system */
 #define NUMHANDLES  (NUMSTD+OPNFILES)
+
+/* A PROCESS-local descriptor, independent of the transitional SFT index. */
+typedef LONG PROCESS_FD;
 #define KBBUFSZ     64              /* size of typeahead buffer -- must be power of 2!! */
 #define KBBUFMASK   (KBBUFSZ-1)
 
@@ -402,13 +405,12 @@ struct _bcb
 #define BIOS_HANDLE_MIN (-3L)
 #define IS_BIOS_HANDLE(v) ((long)(v) < 0L && (long)(v) >= BIOS_HANDLE_MIN)
 
-typedef struct
+typedef struct file_owner
 {
     OFD *f_ofd;
     PD  *f_own;         /* file owners */
-    int f_use;          /* live aliases plus kernel-owned residual references */
+    LONG f_use;         /* ordinary, staged and residual close rights */
     SBYTE f_bios;       /* negative device number, or zero for files */
-#if CONF_WITH_USER_ASPACE
     UQUAD f_incarnation; /* never reused, even if slot/OFD addresses are */
     ULONG f_cleanup_refs;
     ULONG f_staged_refs; /* checked live refs not yet descriptor-bound */
@@ -416,13 +418,13 @@ typedef struct
     LONG f_cleanup_first_error, f_cleanup_last_error;
     UWORD f_cleanup_state;
     BOOL f_close_busy, f_close_cleanup, f_close_staged;
-#if CONF_WITH_PROCESS_FILES
     BOOL f_process_private; /* Only the original PROCESS binding may expose this file. */
-#endif
+    BOOL f_dynamic;
+    ULONG f_storage_pins;   /* keeps the allocation alive after revocation */
+    struct file_owner *f_prev, *f_next;
     BOOL f_io_busy;
     UWORD f_open_mode;
-#endif
-    XFS_FILE *f_xfs;     /* Native XFS description owned by this SFT slot. */
+    XFS_FILE *f_xfs;     /* XFS description owned by this entry. */
 } FTAB;
 
 /* Borrowed lookup, valid only while the ordinary handle remains admitted.
@@ -430,9 +432,7 @@ typedef struct
 typedef struct fs_handle {
     FTAB *slot;
     WORD bios;
-#if CONF_WITH_USER_ASPACE
     UQUAD incarnation;
-#endif
 } FS_HANDLE;
 
 #include "fs_close.h"
@@ -444,24 +444,31 @@ typedef struct fs_handle {
 #define FS_READY_HANGUP   0x10
 #define FS_READY_RESAMPLE 0x20 /* The provider supplied an absolute tick. */
 
-#if CONF_WITH_USER_ASPACE
 /* Retain an admitted file for I/O or readiness across callback boundaries.
  * Acquire before yielding, and revalidate before using a retained owner. */
 LONG fs_reference_pin(const FS_HANDLE *handle, FS_FILE_REFERENCE *out);
-#if CONF_WITH_FPOLL_TIME64
 /* A live managed alias may retain an SFT slot during another alias's close. */
-LONG fs_reference_pin_poll(WORD backend, UQUAD incarnation, FS_FILE_REFERENCE *out);
-#endif
+LONG fs_reference_pin_poll(FTAB *owner, UQUAD incarnation, FS_FILE_REFERENCE *out);
 LONG fs_reference_lookup(const FS_FILE_REFERENCE *reference, FS_HANDLE *out);
 LONG fs_reference_unpin(FS_FILE_REFERENCE *reference);
 
+WORD fs_owner_legacy_handle(const FTAB *owner); /* zero for a native owner */
+BOOL fs_owner_accessible(const FTAB *owner);
+FTAB *fs_owner_create(void);
+void fs_owner_discard(FTAB *owner); /* failed publication, caller still owns provider */
+FTAB *fs_owner_first(void);
+FTAB *fs_owner_next(const FTAB *owner);
+UQUAD fs_owner_latest_incarnation(void);
+void fs_owner_hold(FTAB *owner);
+void fs_owner_put(FTAB *owner);
+LONG fs_owner_close_bounded(FTAB *owner, FS_CLOSE_REPORT *report);
 #define GEMDOS_FCNTL  0x104
 #define GEMDOS_F_GETFD 1
 #define GEMDOS_F_SETFD 2
 #define GEMDOS_F_GETFL 3
 #define GEMDOS_FD_CLOEXEC 1
 #define GEMDOS_FD_CLOFORK 2
-LONG xfcntl(WORD descriptor, UQUAD arg, UWORD command);
+LONG xfcntl(PROCESS_FD descriptor, UQUAD arg, UWORD command);
 
 /* Provider control with a kernel-owned buffer and an installed disk-error
  * scope. A provider may return a status or raise a normal disk error. */
@@ -472,7 +479,6 @@ LONG fs_file_ioctl(WORD descriptor, UWORD command, void *arg, ULONG size);
  * in progress reports EAGAIN so the waiter can retry the level check. */
 LONG fs_reference_ready(const FS_FILE_REFERENCE *reference, UWORD events);
 LONG fs_reference_ready_at(const FS_FILE_REFERENCE *reference, UWORD events, UQUAD *next_tick);
-#endif
 
 
 
@@ -543,6 +549,7 @@ WORD log_media(BPB *b, int drv);
  */
 
 long xforce(WORD std, WORD h);
+LONG xforce_fd(PROCESS_FD destination, PROCESS_FD source);
 long ixforce(int std, int h, PD *p);
 
 /* duplicate a file handle. */
@@ -554,13 +561,16 @@ long xdup(WORD h);
 
 /* create file with specified name, attributes */
 long xcreat(char *name, UBYTE attr);
+long xcreat_bounded(const char *name, UBYTE attr, PROCESS_FD max_fd);
 long ixcreat(char *name, UBYTE attr);
 
 /* open a file (path name) */
 long xopen(char *name, WORD mod);
+long xopen_bounded(const char *name, WORD mod, LONG max_fd);
 
 /* Close a file */
 long xclose(WORD h);
+long xclose_fd(PROCESS_FD h);
 long ixclose(OFD *fd, int part);
 /* Native FAT backing references, independent of SFT handle lifetime.
  * ofd_put can perform disk I/O: wrap in DISK_CALL outside osif. A failed
@@ -631,18 +641,21 @@ long eof(int h);
 
 /* seek to byte position n on file with handle h */
 long xlseek(LONG n, WORD h, WORD flg);
+long xlseek_fd(LONG n, PROCESS_FD h, WORD flg);
 long ixlseek(OFD *p, long n);
 
 FCB *ixgetfcb(OFD *p);
 
 long xread(WORD h, long len, void *ubufr);
+long xread_fd(PROCESS_FD h, long len, void *ubufr);
 long ixread(OFD *p, long len, void *ubufr);
 
 long xwrite(WORD h, long len, void *ubufr);
-#if CONF_WITH_FPIPE || CONF_WITH_MMAP
+long xwrite_fd(PROCESS_FD h, long len, void *ubufr);
 long xread_user(WORD h, long len, void *buf);
+long xread_user_fd(PROCESS_FD h, long len, void *buf);
 long xwrite_user(WORD h, long len, void *buf);
-#endif
+long xwrite_user_fd(PROCESS_FD h, long len, void *buf);
 long ixwrite(OFD *p, long len, void *ubufr);
 
 /*
@@ -660,6 +673,7 @@ void fs_exec_rekey_owner(PD *old, PD *new);
 void mark_bcbs_invalid(int drv);    /* bdosmain.c: after a disk error */
 LONG fs_media_changed(WORD drive);
 long xgsdtof(DOSTIME *buf, WORD h, WORD wrt);
+long xgsdtof_fd(DOSTIME *buf, PROCESS_FD h, WORD wrt);
 void builds(const char *s1 , char *s2 );
 long xrename(WORD n, char *p1, char *p2);
 long xchdir(char *p);
@@ -706,7 +720,7 @@ char *packit(char *s, char *d);
  */
 long xsetdrv(WORD drv);
 long xgetdrv(void);
-LONG fs_handle_lookup(int h, FS_HANDLE *handle);
+LONG fs_handle_lookup(PROCESS_FD h, FS_HANDLE *handle);
 OFD  *getofd(int h);
 
 
@@ -724,8 +738,6 @@ OFD  *getofd(int h);
 #define CL_KEEP 0x0008      /* flush file metadata/data, keep its OFD linked */
 #define CL_FULL 0x0004      /* even though it's a directory, full close */
 
-#if CONF_WITH_CUIS || CONF_WITH_MULTITHREADING
 LONG fs_set_process_directory(char *path, PD *process);
-#endif
 
 #endif /* FS_H */

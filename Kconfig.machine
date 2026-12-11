@@ -115,15 +115,6 @@ config ARCH_X86_64
 	bool
 	default y if MACHINE_PC_X86_64
 
-# What the architecture's address-space backend (include/procmem.h) provides,
-# #562.  An architecture sets these once its backend exists; the options that
-# use them (CONF_WITH_USER_ASPACE, CONF_WITH_DEMAND_PAGING) never name an
-# architecture.
-config ARCH_HAS_USER_ASPACE
-	bool
-	default y if ARCH_X86_64
-	default y if CONF_WITH_PROCESS_ASPACES
-
 # Every process in an address space of its own, on a 32-bit MMU: the kernel
 # half is supervisor-only and a process sees only its own pages
 # (doc/mmu-address-space.txt, #568 ARM, #570 m68k).
@@ -136,7 +127,7 @@ config CONF_WITH_PROCESS_ASPACES
 config ARCH_HAS_DEMAND_PAGING
 	bool
 	default y if ARCH_X86_64
-	default y if CONF_WITH_USER_ASPACE
+	default y
 
 # The kernel is linked in the upper half of a 32-bit address space and the
 # MMU is switched on by a start that runs at the physical address
@@ -276,7 +267,7 @@ config CONF_AMIGA_HIGHER_HALF
 	def_bool MACHINE_AMIGA
 	help
 	  Link the ROM into the physical-memory window at 0x80000000 (the
-	  ROM is at 0x80fc0000, the RAM from 0x80000000) and run it with the
+	  ROM is at 0x80f80000, the RAM from 0x80000000) and run it with the
 	  MMU of a 68030 on from the first instruction.  The tree is static
 	  and lives in the ROM, so it is there before the RAM is configured:
 	  the window and the low addresses (where the TOS low memory, the
@@ -289,24 +280,12 @@ config CONF_AMIGA_HIGHER_HALF
 	  or 68060, which have a different MMU).  For an emulated Amiga with a
 	  68030 and its MMU (tools/run-amiberry.py).
 
-# The Amiga ROM with 512 KB: the tree of the 68040 and the 68060 does not fit
-# the 256 KB one (#737).
-config CONF_AMIGA_ROM_512K
-	bool "512 KB Amiga ROM image (at 0x00f80000, as the ROMs of the A3000 and A4000)"
-	depends on TARGET_AMIGA_ROM
-	default n
-	help
-	  Build the Amiga ROM image of 512 KB instead of 256 KB: it is at
-	  0x00f80000, and its first word is 0x1114.  The static tree of the
-	  68040 and 68060 (CONF_AMIGA_HIGHER_HALF_68040) needs the room.
-	  The 68030 release kernel with private cloning also needs this format.
-
 # The same for a 68040 or a 68060 (#737): their MMU is not the 68030's (see
 # CONF_ATARI_HIGHER_HALF_68040), so the static tree and the start of it are
 # other ones.
 config CONF_AMIGA_HIGHER_HALF_68040
 	bool "... for a 68040 or a 68060, experimental"
-	depends on CONF_AMIGA_HIGHER_HALF && CONF_AMIGA_ROM_512K
+	depends on CONF_AMIGA_HIGHER_HALF && TARGET_AMIGA_ROM
 	default n
 	help
 	  Build the higher-half Amiga ROM for the MMU of a 68040 or a 68060
@@ -486,7 +465,6 @@ config BUILD_LTO
 	bool "Link-time optimization (-flto)"
 	depends on (BUILD_TOOLCHAIN_PTOS || BUILD_TOOLCHAIN_MINTELF) && ARCH_M68K_CLASSIC
 	default y if TARGET_CART || TARGET_192 || TARGET_256 || TARGET_AMIGA_KICKDISK
-	default y if TARGET_AMIGA_ROM && !CONF_AMIGA_ROM_512K
 	help
 	  Build the kernel with GCC's link-time optimization, which lets the
 	  compiler inline and discard code across source files.  This makes

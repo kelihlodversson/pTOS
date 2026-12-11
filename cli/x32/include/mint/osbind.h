@@ -25,6 +25,7 @@
 #ifndef X32_OSBIND_H
 #define X32_OSBIND_H
 
+#include "native_fd_abi.h"
 #include "x32rt.h"        /* Malloc()/Mfree(): a static arena, not system calls */
 
 #define X32_TRAP_GEMDOS 1
@@ -75,15 +76,15 @@ struct _dta *Fgetdta(void);
 #define Dcreate(path)           GEMDOS1(0x39, path)
 #define Ddelete(path)           GEMDOS1(0x3a, path)
 #define Dsetpath(path)          GEMDOS1(0x3b, path)
-#define Fcreate(name,attr)      GEMDOS2(0x3c, name, attr)
-#define Fopen(name,mode)        GEMDOS2(0x3d, name, mode)
-#define Fclose(h)               GEMDOS1(0x3e, h)
-#define Fread(h,n,buf)          GEMDOS3(0x3f, h, n, buf)
-#define Fwrite(h,n,buf)         GEMDOS3(0x40, h, n, buf)
+#define Fcreate(name,attr)      GEMDOS2(GEMDOS_FCREATE32, name, attr)
+#define Fopen(name,mode)        GEMDOS2(GEMDOS_FOPEN32, name, mode)
+#define Fclose(h)               GEMDOS1(GEMDOS_FCLOSE32, h)
+#define Fread(h,n,buf)          GEMDOS3(GEMDOS_FREAD32, h, n, buf)
+#define Fwrite(h,n,buf)         GEMDOS3(GEMDOS_FWRITE32, h, n, buf)
 #define Fdelete(name)           GEMDOS1(0x41, name)
 #define Fattrib(name,w,attr)    GEMDOS3(0x43, name, w, attr)
-#define Fdup(h)                 GEMDOS1(0x45, h)
-#define Fforce(std,h)           GEMDOS2(0x46, std, h)
+#define Fdup(h)                 GEMDOS1(GEMDOS_FDUP32, h)
+#define Fforce(std,h)           GEMDOS2(GEMDOS_FFORCE32, std, h)
 #define Dgetpath(buf,drv)       GEMDOS2(0x47, buf, drv)
 #include "pexecve.h"
 #define Pexecve(mode,path,argv,envp) GEMDOS4(GEMDOS_PEXECVE, mode, path, argv, envp)

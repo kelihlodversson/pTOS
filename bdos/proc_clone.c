@@ -16,14 +16,10 @@
 #include "fork_parent.h"
 #endif
 #include "kproc_image_policy.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
 #include "ksched_lifetime.h"
 extern PD *run;
-#endif
 
 struct proc_clone_observer {
     ULONG references;
@@ -59,9 +55,7 @@ struct proc_clone_transaction {
 #if CONF_WITH_IMAGE_POLICY_TEST
     KPROC_IMAGE_PREPARATION *image_policy;
 #endif
-#if CONF_WITH_PROCESS_FILES
     KPROC_FILE_SNAPSHOT *files; /* admitted source plus reversible exact owners */
-#endif
 };
 
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_PRIVATE_CLONE_TEST || CONF_WITH_PROCESS_FILES_TEST
@@ -84,23 +78,19 @@ static void release_transaction(PROC_CLONE_TRANSACTION *tx)
 #if CONF_WITH_FORK_CORE
     if (tx->parent_dependency) fork_parent_cancel(tx->parent_dependency,FORK_PARENT_ABORT);
 #endif
-#if CONF_WITH_MULTITHREADING && CONF_WITH_X86_64_MEMTEST
+#if CONF_WITH_X86_64_MEMTEST
     if (ksched_test_clone_masked()) panic("clone teardown in publication exclusion");
 #endif
 #if CONF_WITH_IMAGE_POLICY_TEST
     kproc_image_policy_release(&tx->image_policy);
 #endif
-#if CONF_WITH_PROCESS_FILES
     kproc_files_snapshot_end(&tx->files);
-#endif
     thread_startup_abort(&tx->startup);
-#if CONF_WITH_MULTITHREADING
     if (tx->owns_compat) kproc_clone_drop_compat(tx->process);
     if(tx->owns_shared_exec) {
         kthread_destroy(tx->thread);tx->thread=NULL;
         if(tx->process) kproc_shared_exec_abort(tx->process);
     }
-#endif
     /* Special execution holds and the permission journal are gone before
      * canonical claim release may retire mappings or call file cleanup. */
     kproc_abort_mapping_owners(tx->process,tx->space,&tx->mapping_members);
@@ -152,20 +142,14 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         target = args->source;
     } else if (args->process_policy == PROC_CLONE_NEW_PROCESS) {
         if ((args->prepared_process && !loaded_shared) || (args->resources & ~PROC_CLONE_RESOURCE_MASK)) return EINVAL;
-#if CONF_WITH_PROCESS_FILES
         if ((args->resources & PROC_CLONE_CLOSE_ON_EXEC) &&
             !(args->resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS)))
             return EINVAL;
         if ((args->resources & PROC_CLONE_COPY_DESCRIPTORS) &&
             ((args->resources & PROC_CLONE_COPY_FILES) || args->vm_policy != PROC_CLONE_SHARE_VM))
             return EINVAL;
-#endif
         target = loaded_shared ? args->prepared_process : NULL;
-#if CONF_WITH_MULTITHREADING
         if(loaded_shared && (!target || !kproc_shared_exec_constructible(target))) return EACCDN;
-#else
-        if(loaded_shared) return EINVFN;
-#endif
     } else {
         target = args->prepared_process;
         if (!target || target == args->source) return EINVAL;
@@ -179,9 +163,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         return EINVFN;
 #endif
     }
-#if CONF_WITH_MULTITHREADING
     if (kproc_group_status(args->source, NULL)) return EACCDN;
-#endif
     space = args->process_policy == PROC_CLONE_LOADED_PROCESS ? args->prepared_space :
         kproc_active_space(args->source);
     if (args->process_policy == PROC_CLONE_LOADED_PROCESS &&
@@ -205,9 +187,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
     tx->owns_process = FALSE;
     tx->loaded_shared=loaded_shared;
     tx->owns_shared_exec=FALSE;
-#if CONF_WITH_PROCESS_FILES
     tx->files=NULL;
-#endif
     tx->owns_compat = FALSE;
 #if CONF_WITH_FORK_CORE
     tx->parent_dependency=NULL;
@@ -220,7 +200,6 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
     if (tx->policy == PROC_CLONE_NEW_PROCESS && !loaded_shared) {
         UWORD resources=args->resources;
         UWORD context = args->vm_policy == PROC_CLONE_PRIVATE_VM ? PROC_CONTEXT_PRIVATE : PROC_CONTEXT_SHARED;
-#if CONF_WITH_PROCESS_FILES
         if (resources & (PROC_CLONE_COPY_FILES | PROC_CLONE_COPY_DESCRIPTORS)) {
             error=kproc_files_snapshot_begin(tx->source,&tx->files);
             if (error) goto failed;
@@ -229,17 +208,14 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         }
         if (args->resources & PROC_CLONE_COPY_DESCRIPTORS)
             context = PROC_CONTEXT_EMPTY;
-#endif
         error = proc_create_clone_process(tx->source, resources, context, &tx->process);
         if (error != E_OK) goto failed;
         tx->owns_process = TRUE;
-#if CONF_WITH_PROCESS_FILES
         if (tx->files) {
             UWORD policy = (args->resources & PROC_CLONE_CLOSE_ON_EXEC) ? PROCESS_FILES_LAUNCH : PROCESS_FILES_ALL;
             error = kproc_files_snapshot_prepare(tx->files, tx->process, policy);
             if (error) goto failed;
         }
-#endif
         error = ENSMEM;
     } else {
         tx->process = kproc_retain_live(target);
@@ -258,10 +234,8 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
 #endif
     if (!tx->space || (args->process_policy != PROC_CLONE_LOADED_PROCESS && injected(3))) goto failed;
     if (args->process_policy!=PROC_CLONE_SAME_PROCESS && args->process_policy!=PROC_CLONE_LOADED_PROCESS) {
-#if CONF_WITH_MULTITHREADING
         if(loaded_shared) error=kproc_shared_exec_take_mapping_owners(tx->process,&tx->mapping_members);
         else
-#endif
         error=
               args->vm_policy==PROC_CLONE_SCOPED_VM ?
               kproc_prepare_scoped_mapping_owners(tx->process,tx->source,tx->space,&tx->mapping_members) :
@@ -271,7 +245,7 @@ static LONG clone_prepare(const PROC_CLONE_ARGS *args, PROC_CLONE_TRANSACTION **
         if(loaded_shared) tx->owns_shared_exec=TRUE;
         error=ENSMEM;
     }
-#if CONF_WITH_MULTITHREADING && (CONF_WITH_SHARED_VM_PEXEC || CONF_WITH_PRIVATE_CLONE)
+#if CONF_WITH_SHARED_VM_PEXEC || CONF_WITH_PRIVATE_CLONE
     if(!loaded_shared && args->process_policy==PROC_CLONE_NEW_PROCESS &&
         args->vm_policy!=PROC_CLONE_PRIVATE_VM) {
         error=kproc_shared_dependencies_prepare(tx->process,tx->source);
@@ -302,7 +276,6 @@ failed:
 
 LONG proc_clone(const PROC_CLONE_ARGS *args,PROC_CLONE_TRANSACTION **transaction)
 { return clone_prepare(args,transaction,FALSE,NULL); }
-#if CONF_WITH_MULTITHREADING
 LONG proc_clone_loaded_shared(KPROC *source,KPROC *target,PROC_CLONE_TRANSACTION **transaction)
 {
     PROC_CLONE_ARGS args={0};
@@ -310,7 +283,6 @@ LONG proc_clone_loaded_shared(KPROC *source,KPROC *target,PROC_CLONE_TRANSACTION
     args.process_policy=PROC_CLONE_NEW_PROCESS;args.vm_policy=PROC_CLONE_SHARE_VM;
     return clone_prepare(&args,transaction,TRUE,NULL);
 }
-#endif
 
 LONG proc_clone_commit(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_RESULT *result)
 {
@@ -319,10 +291,8 @@ LONG proc_clone_commit(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_RESULT *
     if (!transaction || !*transaction || !result || result->thread ||
         result->owned_process || result->pid || result->tid) return EINVAL;
     tx = *transaction;
-#if CONF_WITH_MULTITHREADING
     if (kproc_group_status(tx->source, NULL) || kproc_group_status(tx->process, NULL))
         return EACCDN;
-#endif
     if (tx->policy == PROC_CLONE_LOADED_PROCESS) {
         KASPACE *active = kproc_active_space(tx->process);
         if (!kproc_thread_start_allowed(tx->process) ||
@@ -337,9 +307,7 @@ LONG proc_clone_commit(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_RESULT *
     /* Identity-only commit cannot publish a startup image. The controlled
      * root runner is a separate NEW_PROCESS-only transaction boundary. */
     if (tx->startup) return thread_startup_publication_check(tx->startup);
-#if CONF_WITH_PROCESS_FILES
     if (tx->files && kproc_files_snapshot_seal(tx->files)) return EACCDN;
-#endif
 
     if (tx->policy != PROC_CLONE_SAME_PROCESS && tx->policy != PROC_CLONE_LOADED_PROCESS) {
         if (!kproc_clone_adopt_space(tx->process, tx->thread, tx->space))
@@ -347,9 +315,7 @@ LONG proc_clone_commit(PROC_CLONE_TRANSACTION **transaction, PROC_CLONE_RESULT *
         kproc_clone_commit_mapping_owners(tx->process,tx->space,&tx->mapping_members);
         tx->space = NULL; /* moved, not another reference */
     }
-#if CONF_WITH_PROCESS_FILES
     if (tx->files) kproc_files_snapshot_commit(tx->files,tx->process);
-#endif
     ready.thread = tx->thread;
     ready.pid = kproc_ref_pid(tx->process);
     ready.tid = kthread_tid(tx->thread);
@@ -471,9 +437,7 @@ LONG proc_clone_prepare_startup(PROC_CLONE_TRANSACTION *tx, const THREAD_STARTUP
 {
     if (!tx || !args || tx->startup) return EINVAL;
     if (
-#if CONF_WITH_MULTITHREADING
         kproc_group_status(tx->source, NULL) || kproc_group_status(tx->process, NULL) ||
-#endif
         kproc_active_space(tx->source) != tx->source_space ||
         (tx->policy != PROC_CLONE_SAME_PROCESS && !kproc_clone_target_ready(tx->process, tx->thread)))
         return EACCDN;
@@ -491,12 +455,8 @@ static BOOL startup_target_live(const PROC_CLONE_TRANSACTION *tx)
 #if CONF_WITH_IMAGE_POLICY_TEST
         (!tx->image_policy || kproc_image_policy_validate(tx->image_policy)==E_OK) &&
 #endif
-#if CONF_WITH_PROCESS_FILES
         (!tx->files || kproc_files_snapshot_validate(tx->files)) &&
-#endif
-#if CONF_WITH_MULTITHREADING
         !kproc_group_status(tx->source, NULL) && !kproc_group_status(tx->process, NULL) &&
-#endif
 #if CONF_WITH_PRIVATE_CLONE
         (tx->space == tx->source_space || kproc_clone_private_runtime(tx->source,tx->fork_caller)) &&
 #endif
@@ -585,7 +545,6 @@ void proc_clone_release(PROC_CLONE_RESULT *result)
     kproc_release(process);
 }
 
-#if CONF_WITH_MULTITHREADING
 /* Public ABI wrapper receives normalized kernel arguments, never the user
  * structure. The observer caller reference is dropped before returning; the
  * startup registration owns the asynchronous lifetime through root reclaim. */
@@ -773,9 +732,7 @@ done:
     kproc_release(source);
 #if CONF_WITH_FORK_CORE
     ksched_cleanup_end(&scope);
-#if CONF_WITH_MULTITHREADING
     if (cancelled || ksched_cancellation_pending()) ksched_cancel_point();
-#endif
 #endif
     return error;
 }
@@ -921,9 +878,7 @@ LONG proc_clone_spawn(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_IDENTITIES *cr
         if (confirmed != controller) { ksched_clone_end(&guard); error = EACCDN; goto failed; }
     }
     error = thread_startup_seal(tx->startup);
-#if CONF_WITH_PROCESS_FILES
     if (!error && tx->files) error=kproc_files_snapshot_seal(tx->files);
-#endif
     if (error) { ksched_clone_end(&guard); goto failed; }
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_PRIVATE_CLONE_TEST || CONF_WITH_PROCESS_FILES_TEST
     if (cancel_publication) {
@@ -984,9 +939,7 @@ LONG proc_clone_exec(PROC_CLONE_TRANSACTION **handle, PROC_CLONE_COMPLETION *com
           kproc_clone_run_ready(tx->process, tx->thread, tx->space)) ||
         !startup_target_live(tx)) { error = EACCDN; goto failed; }
     error = thread_startup_seal(startup);
-#if CONF_WITH_PROCESS_FILES
     if (!error && tx->files) error=kproc_files_snapshot_seal(tx->files);
-#endif
     if (error) goto failed;
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_PRIVATE_CLONE_TEST || CONF_WITH_PROCESS_FILES_TEST
     if (cancel_publication) {
@@ -1009,9 +962,7 @@ failed:
     ksched_task_cancel(&slot);
     return error;
 }
-#endif
 
-#if CONF_WITH_MULTITHREADING
 /* Invoked by scheduler root or the serialized active creator, never an observer
  * or user callback. All fallible preparation precedes this no-fail transfer. */
 void proc_clone_commit_prepared(PROC_CLONE_TRANSACTION *tx, void *slot)
@@ -1021,9 +972,7 @@ void proc_clone_commit_prepared(PROC_CLONE_TRANSACTION *tx, void *slot)
     ULONG tid = kthread_tid(tx->thread);
     THREAD_STARTUP_DRAFT *startup = tx->startup;
     if (!thread_startup_take_stacks(startup, &owners)) panic("clone publication: missing prepared stacks");
-#if CONF_WITH_PROCESS_FILES
     if (tx->files) kproc_files_snapshot_commit(tx->files,tx->process);
-#endif
 #if CONF_WITH_FORK_CORE
     if (tx->parent_dependency) {
         fork_parent_publish(tx->parent_dependency);
@@ -1050,7 +999,6 @@ void proc_clone_commit_prepared(PROC_CLONE_TRANSACTION *tx, void *slot)
     thread_startup_publish(startup);
     ksched_task_publish(&slot);
 }
-#endif
 
 KPROC *proc_clone_process(const PROC_CLONE_TRANSACTION *tx)
 {

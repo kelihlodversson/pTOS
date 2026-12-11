@@ -16,7 +16,7 @@
 
 WORD pgmld(WORD handle, char *pname, LONG **ldaddr);
 LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *segenv); /* see: gemstart.S */
-WORD dos_setdt(UWORD h, UWORD time, UWORD date);
+WORD dos_setdt(LONG h, UWORD time, UWORD date);
 LONG dos_read_alias(LONG handle, char *name);
 WORD dos_label(char drive, char *plabel);
 void dos_space(WORD drv, LONG *ptotal, LONG *pavail);
@@ -101,22 +101,22 @@ static __inline__ LONG dos_open(char *pname, WORD access)
     return Fopen(pname,access);
 }
 
-static __inline__ WORD dos_close(WORD handle)
+static __inline__ WORD dos_close(LONG handle)
 {
     return Fclose(handle);
 }
 
-static __inline__ LONG dos_read(WORD handle, LONG cnt, void *pbuffer)
+static __inline__ LONG dos_read(LONG handle, LONG cnt, void *pbuffer)
 {
     return Fread(handle,cnt,pbuffer);
 }
 
-static __inline__ LONG dos_write(WORD handle, LONG cnt, void *pbuffer)
+static __inline__ LONG dos_write(LONG handle, LONG cnt, void *pbuffer)
 {
     return Fwrite(handle,cnt,pbuffer);
 }
 
-static __inline__ LONG dos_lseek(WORD handle, WORD smode, LONG sofst)
+static __inline__ LONG dos_lseek(LONG handle, WORD smode, LONG sofst)
 {
     return Fseek(sofst, handle, smode);
 }

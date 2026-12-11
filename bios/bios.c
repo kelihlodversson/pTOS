@@ -38,10 +38,8 @@
 #if CONF_WITH_VOLUMEFS
 #include "volumefs.h"
 #endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
-#if CONF_WITH_MULTITHREADING && CONF_WITH_REGRESSION_TESTS
+#if CONF_WITH_REGRESSION_TESTS
 #include "../tests/first_anchor/contract.h"
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST
 #include "../bdos/kaspace.h"
@@ -244,7 +242,7 @@ static void vecs_init(void)
     init_exc_vec();
     init_user_vec(FIRST_BOOT);
 
-#if ARCH_M68K && CONF_WITH_USER_ASPACE && !defined(__mcoldfire__)
+#if ARCH_M68K && !defined(__mcoldfire__)
     {
         unsigned trap;
         /* GEMDOS, GEM, BIOS and XBIOS install their own dispatchers below
@@ -896,7 +894,7 @@ static void run_reset_resident(void)
 #include "procmem.h"
 #endif
 
-#if CONF_WITH_MULTITHREADING && CONF_WITH_REGRESSION_TESTS
+#if CONF_WITH_REGRESSION_TESTS
 static void fail_first_anchor(const char *launch, LONG status)
 {
     kcprintf("native first managed launch: %s failed with status %ld\n", launch, (long)status);
@@ -923,16 +921,13 @@ static void first_anchor_counts(ULONG counts[8])
 static void test_first_anchor(void)
 {
     LONG status;
-#if CONF_WITH_MULTITHREADING
     LONG pid;
-#endif
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST
     ULONG before[8], after[8];
 
     first_anchor_counts(before);
 #endif
 
-#if CONF_WITH_MULTITHREADING
     /* The first disk executable on the regression image starts with the
      * ordinary mode 0 call from AUTO's still-unmanaged boot controller. */
     status = boot_exec(PE_LOADGO, FIRST_ANCHOR_PATH, 0);
@@ -948,7 +943,6 @@ static void test_first_anchor(void)
     if ((ULONG)status != ((ULONG)pid << 16 | (FIRST_ANCHOR_STATUS & 255)) ||
         ksched_wait((WORD)pid, 1, 0) != EFILNF || ksched_active())
         fail_first_anchor("boot Pexec(100) wait", status);
-#endif
 #if CONF_WITH_EXIT_HANDOFF_TEST
     {
         LONG untracked = ksched_test_nested(7);
@@ -966,7 +960,6 @@ static void test_first_anchor(void)
     first_anchor_counts(after);
     if (memcmp(before, after, sizeof(before)))
         fail_first_anchor("launch ownership accounting", 0);
-#if CONF_WITH_MULTITHREADING
     kproc_test_fail_kernel_stack(TRUE);
     status = boot_exec(PE_LOADGO, FIRST_ANCHOR_PATH, 0);
     kproc_test_fail_kernel_stack(FALSE);
@@ -986,10 +979,7 @@ static void test_first_anchor(void)
         fail_first_anchor("Pexec(0) after rollback", status);
     kcprintf("native first managed launch ownership and rollback: PASS\n");
 #endif
-#endif
-#if CONF_WITH_MULTITHREADING
     kcprintf("native first managed launch and both Pexec controls: PASS\n");
-#endif
 }
 #endif
 
@@ -1004,12 +994,10 @@ static void run_auto_program(const char *path, const char *filename)
         return;
 #endif
     KDEBUG(("Loading %s ...\n", path));
-#if CONF_WITH_MULTITHREADING && CONF_WITH_REGRESSION_TESTS
+#if CONF_WITH_REGRESSION_TESTS
     if(!strcmp(filename,"GLBTEST.PRG")) {
         LONG pid, result;
-#if (CONF_WITH_MULTITHREADING) || CONF_WITH_EXIT_HANDOFF_TEST
         test_first_anchor();
-#endif
         pid=boot_exec(PE_ASYNC_LOADGO, path, 0);
         if(pid<=0) panic("native global async admission failed");
         result=ksched_wait((WORD)pid,0,0);
@@ -1025,11 +1013,9 @@ static void run_auto_program(const char *path, const char *filename)
     } else
 #endif
     boot_exec(PE_LOADGO, path, 0);
-#if CONF_WITH_MULTITHREADING
     /* AUTO launches are synchronous, but independently admitted children are
      * not their lifetime dependents. One bounded cooperative opportunity. */
     ksched_yield();
-#endif
     KDEBUG(("[OK]\n"));
 }
 

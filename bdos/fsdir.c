@@ -137,13 +137,9 @@
 #include "kproc.h"
 #include "bdosstub.h"
 #include "vfs_path.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
 #include "kaspace.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
-#endif
 #include "xfs_namespace.h"
 
 /*
@@ -381,6 +377,11 @@ FCB *ixsnext(DTAINFO *dt)
  */
 long xgsdtof(DOSTIME *buf, WORD h, WORD wrt)
 {
+    return xgsdtof_fd(buf, h, wrt);
+}
+
+long xgsdtof_fd(DOSTIME *buf, PROCESS_FD h, WORD wrt)
+{
     FS_HANDLE handle;
     DFD *dfd;
     LONG error = fs_handle_lookup(h, &handle);
@@ -453,12 +454,10 @@ long xrename(WORD n, char *p1, char *p2)
  *              EPTHNF
  *              ckdrv()
  */
-#if CONF_WITH_CUIS || CONF_WITH_MULTITHREADING
 LONG fs_set_process_directory(char *path, PD *process)
 {
     return DISK_CALL(xfs_set_process_directory(path, process));
 }
-#endif
 
 long xchdir(char *p)
 {

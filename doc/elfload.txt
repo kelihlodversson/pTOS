@@ -4,8 +4,7 @@ pTOS - ELF executable loader
 pTOS can load programs in two formats.  The classic Atari GEMDOS PRG format
 (bdos/kpgmld.c) is m68k specific: its relocation table is a byte stream of
 m68k address fixups that ARM cannot produce at all.  Alongside it sits a
-second, ELF based loader (bdos/elfld.c), enabled by the CONF_WITH_ELF_LOADER
-option (on by default on ARM, available on m68k as an alternative to PRG).
+second loader for ELF executables (bdos/elfld.c), built into every native kernel.
 
 Pexec() chooses between the two by inspecting the file's magic number, so
 both formats coexist: a file starting with 0x7f 'E' 'L' 'F' is loaded by the

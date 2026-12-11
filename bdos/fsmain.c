@@ -17,9 +17,7 @@
 #include "gemerror.h"
 #include "biosbind.h"
 #include "bdosstub.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 
 /*
 **
@@ -431,41 +429,30 @@ long xgetdrv(void)
  * Resolve the descriptor once. BIOS values are numbers at the GEMDOS
  * boundary and never part of the FAT pointer representation.
  */
-LONG fs_handle_lookup(int h, FS_HANDLE *handle)
+LONG fs_handle_lookup(PROCESS_FD h, FS_HANDLE *handle)
 {
     FTAB *slot;
 
-    if (h >= NUMHANDLES || h < BIOS_HANDLE_MIN)
+    if (h < BIOS_HANDLE_MIN)
         return EIHNDL;
 
-#if CONF_WITH_PROCESS_FILES
-    if (h >= 0 && process_files_managed(run)) {
-        WORD backend;
-        LONG error = process_files_resolve(run, (WORD)h, &backend, NULL);
-        if (error != E_OK)
-            return error;
-        h = backend;
-    } else
-#endif
+    if (h >= 0 && process_files_managed(run))
+        return process_files_resolve(run, h, handle);
     if (h >= 0 && h < NUMSTD)
         h = PD_UFT(run)[h];
 
     if (IS_BIOS_HANDLE(h)) {
         handle->slot = NULL;
         handle->bios = h;
-#if CONF_WITH_USER_ASPACE
         handle->incarnation = 0;
-#endif
         return E_OK;
     }
 
     if (h < NUMSTD || h >= NUMHANDLES)
         return EIHNDL;
     h -= NUMSTD;
-#if CONF_WITH_USER_ASPACE
     if (!fs_sft_accessible(h))
         return EIHNDL;
-#endif
     slot = &sft[h];
     if (!slot->f_bios && !slot->f_ofd
         && !slot->f_xfs
@@ -474,9 +461,7 @@ LONG fs_handle_lookup(int h, FS_HANDLE *handle)
 
     handle->slot = slot;
     handle->bios = slot->f_bios;
-#if CONF_WITH_USER_ASPACE
     handle->incarnation = slot->f_incarnation;
-#endif
     return E_OK;
 }
 

@@ -601,9 +601,8 @@ emulated RAM is 2 MB).
 
 The 68040 and the 68060 (amiga-mmu040_defconfig, CONF_AMIGA_HIGHER_HALF_68040) have
 the tree of atari_mmu040.S for the Amiga (bios/arch/m68k/amiga_mmu040.S): no early
-termination, so 16 MiB of 4 KiB pages, 17.9 KB, which the 256 KB ROM has no room for:
-the ROM is 512 KB, at 0x00f80000 (CONF_AMIGA_ROM_512K; first word 0x1114; mkrom
-amiga-512), as the Kickstarts of the A3000 and the A4000.  The Zorro III autoconfig
+termination, so 16 MiB of 4 KiB pages take 17.9 KB. The 512 KB ROM is at
+0x00f80000 and starts with 0x1114, as on the A3000 and A4000. The Zorro III autoconfig
 space at 0xff000000 is a transparent window (DTT0), as the Atari I/O is.  What a
 32-bit Amiga has above the 24 bits (the motherboard and processor slot RAM, probed by
 the 68030 image) is not mapped, and the ROM does not probe it.  The pages are

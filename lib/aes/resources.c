@@ -98,13 +98,13 @@ static void dispose_resource(RESOURCE_CONTEXT *resource)
     if (!release_resource(resource)) retire_resource(resource);
 }
 
-LONG aes_resource_read_file(WORD handle, LONG bytes, void *memory)
+LONG aes_resource_read_file(LONG handle, LONG bytes, void *memory)
 {
-    return (LONG)aes_gemdos_call(0x3f,(UWORD)handle,(ULONG)bytes,(uintptr_t)memory);
+    return (LONG)aes_gemdos_call(GEMDOS_FREAD32,(ULONG)handle,(ULONG)bytes,(uintptr_t)memory);
 }
-LONG aes_resource_seek(WORD handle, WORD mode, LONG offset)
+LONG aes_resource_seek(LONG handle, WORD mode, LONG offset)
 {
-    return (LONG)aes_gemdos_call(0x42,(QUAD)offset,(UWORD)handle,(UWORD)mode);
+    return (LONG)aes_gemdos_call(GEMDOS_FSEEK32,(QUAD)offset,(ULONG)handle,(UWORD)mode);
 }
 /* A failed Fclose may leave its handle live, or may already have released
  * it. Retry immediately and accept EIHNDL as closed. The owning context must
@@ -114,19 +114,19 @@ static BOOL retry_resource_close(AES_RESOURCE_STATE *owner)
 {
     LONG result;
     if (!owner->close_pending) return TRUE;
-    result = (LONG)aes_gemdos_call(0x3e,(UWORD)owner->pending_close,0,0);
+    result = (LONG)aes_gemdos_call(GEMDOS_FCLOSE32,(ULONG)owner->pending_close,0,0);
     if (result != E_OK && result != EIHNDL) {
         /* A close can release the descriptor and still report a flush error.
          * Probe before returning control to a caller that could reopen it.
          * Only EIHNDL proves release; other seek errors retain ownership. */
-        if (aes_resource_seek((WORD)owner->pending_close,1,0) != EIHNDL) return FALSE;
+        if (aes_resource_seek(owner->pending_close,1,0) != EIHNDL) return FALSE;
     }
     owner->close_pending = FALSE;
     return TRUE;
 }
 static BOOL close_resource_file(AES_RESOURCE_STATE *owner)
 {
-    LONG result = (LONG)aes_gemdos_call(0x3e,(UWORD)owner->pending_close,0,0);
+    LONG result = (LONG)aes_gemdos_call(GEMDOS_FCLOSE32,(ULONG)owner->pending_close,0,0);
     if (result == E_OK || result == EIHNDL) owner->close_pending = FALSE;
     else retry_resource_close(owner);
     /* Recovery must not turn an unsuccessful load into a successful one. */
@@ -150,7 +150,7 @@ static LONG open_joined(const char *directory, size_t length, const char *name)
     for (i = 0; i < length; i++) path[i] = directory[i] == '/' ? '\\' : directory[i];
     if (separator) path[length++] = '\\';
     memcpy(path+length,name,n+1);
-    return (LONG)aes_gemdos_call(0x3d,(uintptr_t)path,0,0);
+    return (LONG)aes_gemdos_call(GEMDOS_FOPEN32,(uintptr_t)path,0,0);
 }
 static LONG open_resource(const char *name, AESGLOBAL *global)
 {
@@ -270,7 +270,7 @@ WORD mt_rsrc_load(const char *name, AESGLOBAL *global)
     if (handle < 0) { dispose_resource(resource); return 0; }
     owner->pending_close = handle; owner->close_pending = TRUE;
     aes_resource = resource;
-    ok = aes_resource_read(aes_resource, &loaded,(UWORD)handle) != 0;
+    ok = aes_resource_read(aes_resource, &loaded,handle) != 0;
     resource->image = loaded.ap_rscmem;
     resource->trees = loaded.ap_ptree;
     resource->length = loaded.ap_rsclen;

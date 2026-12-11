@@ -26,14 +26,13 @@
 #include "emutos.h"
 #include "string.h"
 #include "fs.h"
-#if CONF_WITH_PROCESS_FILES
+#include "gemerror.h"
 #include "process_files.h"
-#endif
 #include "bdosstub.h"
 
 long kdos_fopen(long name, long mode)
 {
-    return DISK_CALL(xopen((char *)name, (WORD)mode));
+    return DISK_CALL(xopen_bounded((const char *)name, (WORD)mode, INT32_MAX));
 }
 
 /*
@@ -55,16 +54,19 @@ long kdos_fopen(long name, long mode)
  */
 long kdos_fclose_error(long h, DISK_ERROR *error)
 {
-#if CONF_WITH_USER_ASPACE
     FS_CLOSE_REPORT report;
     long result;
 
+    if (h < INT32_MIN || h > INT32_MAX)
+        return EIHNDL;
     memset(&report, 0, sizeof(report));
-#if CONF_WITH_PROCESS_FILES
-    if (h>=0 && process_files_managed(run)) result=process_files_close(run,(WORD)h,FALSE,&report);
+    if (h>=0 && process_files_managed(run)) result=process_files_close(run,(PROCESS_FD)h,FALSE,&report);
     else
-#endif
-    result=fs_close_bounded((WORD)h,FALSE,&report);
+    {
+        if (h < INT16_MIN || h > INT16_MAX)
+            return EIHNDL;
+        result=fs_close_bounded((WORD)h,FALSE,&report);
+    }
     if (error && !error->code && report.first_disk_error)
     {
         error->code = report.error;
@@ -72,27 +74,6 @@ long kdos_fclose_error(long h, DISK_ERROR *error)
         error->rw = report.first_rw;
     }
     return result;
-#else
-    long rc = 0, r;
-    volatile BOOL returned;
-    int tries;
-
-    for (tries = 0; tries <= BLKDEVNUM; tries++)
-    {
-        returned = FALSE;
-        r = DISK_CALL_ERROR(__extension__ ({
-            long closed = xclose((WORD)h);
-            returned = TRUE;
-            closed;
-        }), error);
-        if (!tries)
-            rc = r;
-        if (returned)
-            break;
-    }
-
-    return rc;
-#endif
 }
 
 long kdos_fclose(long h)
@@ -102,10 +83,14 @@ long kdos_fclose(long h)
 
 long kdos_fread(long h, long count, long buf)
 {
-    return DISK_CALL(xread((WORD)h, count, (void *)buf));
+    if (h < INT32_MIN || h > INT32_MAX)
+        return EIHNDL;
+    return DISK_CALL(xread_fd((PROCESS_FD)h, count, (void *)buf));
 }
 
 long kdos_fseek(long offset, long h, long mode)
 {
-    return DISK_CALL(xlseek(offset, (WORD)h, (WORD)mode));
+    if (h < INT32_MIN || h > INT32_MAX)
+        return EIHNDL;
+    return DISK_CALL(xlseek_fd((LONG)offset, (PROCESS_FD)h, (WORD)mode));
 }

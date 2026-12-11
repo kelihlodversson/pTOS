@@ -29,9 +29,7 @@
 #include "../aes/cuis.h"
 #include "gemerror.h"
 #endif
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
 #include "country.h"
 #include "acia.h"
 #include "tosvars.h"
@@ -141,22 +139,9 @@ LONG keyboard_map_lookup(UQUAD scancode, UQUAD table)
 
 LONG keytbl(const UBYTE* norm, const UBYTE* shft, const UBYTE* caps)
 {
-#if CONF_WITH_USER_ASPACE
     /* XBIOS Keytbl() returns a 32-bit pointer. current_keytbl is kernel
      * memory, so it cannot be exposed to a caller in its own address space. */
     return -1;
-#else
-    if (norm != (UBYTE*)-1) {
-        current_keytbl.norm = norm;
-    }
-    if (shft != (UBYTE*)-1) {
-        current_keytbl.shft = shft;
-    }
-    if (caps != (UBYTE*)-1) {
-        current_keytbl.caps = caps;
-    }
-    return (LONG) & current_keytbl;
-#endif
 }
 
 void bioskeys(void)
@@ -276,7 +261,7 @@ LONG bconstat2(void)
     }
 }
 
-#if CONF_WITH_MULTITHREADING && !CONF_SERIAL_CONSOLE_POLLING_MODE
+#if !CONF_SERIAL_CONSOLE_POLLING_MODE
 static BOOL console_key_ready(void *unused)
 {
     (void)unused;
@@ -294,11 +279,9 @@ LONG bconin2(void)
 #else
     /* Check the IKBD IOREC */
     while (!bconstat2()) {
-#if CONF_WITH_MULTITHREADING
         if (ksched_wait_ready(console_key_ready,NULL)) {
             continue;
         }
-#endif
 #if USE_STOP_INSN_TO_FREE_HOST_CPU
         stop_until_interrupt();
 #endif

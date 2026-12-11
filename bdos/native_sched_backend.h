@@ -128,9 +128,7 @@ static inline void native_sched_root_context(NATIVE_SCHED_CONTEXT *c,PD *pd,uint
 {
     UWORD i;
     c->pd=pd; c->launch=NULL;
-#if CONF_WITH_MULTITHREADING
     c->native_task=0;
-#endif
     c->flags=native_sched_masked(c->flags);
     for (i=0;i<sizeof(c->disk_error);i++) ((UBYTE *)&c->disk_error)[i]=0;
 #if ARCH_X86_64

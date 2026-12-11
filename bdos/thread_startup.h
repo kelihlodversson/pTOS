@@ -82,7 +82,6 @@ THREAD_STARTUP_STATE thread_startup_state(const THREAD_STARTUP_DRAFT *draft);
  * sole-THREAD PROCESS exit only. This identity-only check cannot authorize the
  * private NEW_PROCESS runner; no arbitrary return PC input. */
 LONG thread_startup_publication_check(const THREAD_STARTUP_DRAFT *draft);
-#if CONF_WITH_MULTITHREADING
 /* Internal NEW_PROCESS runner only. Preflight caches sealed-write aliases;
  * commit/publish have no allocations, callbacks, yields or failure return. */
 LONG thread_startup_run_preflight(THREAD_STARTUP_DRAFT *draft);
@@ -91,7 +90,6 @@ void thread_startup_publish(THREAD_STARTUP_DRAFT *);
 void thread_startup_entering(THREAD_STARTUP_DRAFT *);
 void thread_startup_reclaim(THREAD_STARTUP_DRAFT **);
 BOOL thread_startup_take_stacks(THREAD_STARTUP_DRAFT *, THREAD_STARTUP_STACK_OWNERS *);
-#endif
 /* Unpublished cancellation only; published objects reject abort. Final
  * execution cleanup uses root-verified reclaim. Cleared handles are idempotent. */
 void thread_startup_abort(THREAD_STARTUP_DRAFT **draft);

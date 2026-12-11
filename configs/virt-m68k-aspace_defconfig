@@ -40,12 +40,10 @@ CONF_WITH_IDE=n
 # CONF_WITH_VIRTIO_9P) - lets CI build and boot-test a QEMU
 # virtio-9p-device host directory as drive Q: (see #157). No effect
 # without a matching -fsdev/-device on the QEMU command line.
-CONF_WITH_XFS=y
 
 # The ELF loader, as virt-m68k-cli-elf_defconfig has it, so that the regression
 # suite of CI (tools/run-regression-tests.sh virt-m68k-mmu) has the same
 # suites as the one of virt-m68k.
-CONF_WITH_ELF_LOADER=y
 
 # The point of this defconfig: refuse to start without a PMMU (#564).  It
 # makes the kernel a higher-half one too (CONF_WITH_HIGHER_HALF, #569): it is

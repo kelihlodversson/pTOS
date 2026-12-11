@@ -10,6 +10,8 @@
 #ifndef PTOS_XFS_H
 #define PTOS_XFS_H
 
+#include <stdint.h>
+
 /* On classic m68k FreeMiNT callbacks use the stack even in a fastcall
  * kernel. On other CPUs use the compiler's native C calling convention. */
 #ifndef _cdecl
@@ -132,7 +134,7 @@ struct devdrv
 
 struct file
 {
-    short   links;      /* number of copies of this descriptor */
+    int32_t links;      /* references to this native open-file description */
     ushort  flags;      /* file open mode and other file flags */
     long    pos;        /* position in file */
     long    devinfo;    /* device driver specific info */

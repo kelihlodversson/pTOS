@@ -49,20 +49,19 @@ with tempfile.TemporaryDirectory(prefix='ptos-deferred-guards-') as directory:
         ('native retained IRQ fault retirement', 'native retained IRQ armed and acknowledged user faults: PASS'),
         ('native retained IRQ orphan continuation', 'native retained IRQ exact-wait cancellation and orphan continuation: PASS'),
     )
-    for enabled, cancellation in product((False, True), repeat=2):
+    for enabled in (False, True):
         (top / 'obj/autoconf.h').write_text(
-            ('#define CONF_WITH_IRQ_RESTART_TEST 1\n' if enabled else '') +
-            ('#define CONF_WITH_MULTITHREADING 1\n' if cancellation else ''))
+            '#define CONF_WITH_IRQ_RESTART_TEST 1\n' if enabled else '')
         for present in product((False, True), repeat=len(verdicts)):
             log.write_text('native ARM fresh owned IRQ image round trip: PASS\n' +
                            ''.join(marker + '\n' for (_, marker), seen in zip(verdicts, present) if seen))
             shell = 'top=$1; suite_log=$2\nrecord() { echo "$1"; }\n' + block
             result = subprocess.run(['sh', '-c', shell, 'probe', str(top), str(log)],
                                     check=True, text=True, capture_output=True)
-            required = [enabled]*3 + [enabled and cancellation]*3
+            required = [enabled]*len(verdicts)
             missing = [label for (label, _), seen, needed in zip(verdicts, present, required) if needed and not seen]
-            assert result.stdout.splitlines() == missing, (enabled, cancellation, present, result.stdout)
-print('Native delayed IRQ guards: 256 feature/verdict cases, immediate copy-back evidence refused: PASS (host shell)')
+            assert result.stdout.splitlines() == missing, (enabled, present, result.stdout)
+print('Native delayed IRQ guards: 128 feature/verdict cases, immediate copy-back evidence refused: PASS (host shell)')
 for profile, markers in (('deferred', DEFERRED), ('refused', (REFUSED,))):
     assert not missing_irq_evidence('\r\n'.join(markers), profile)
     assert missing_irq_evidence('\n'.join(DEFERRED + (REFUSED,)), profile)
@@ -85,42 +84,32 @@ with tempfile.TemporaryDirectory(prefix='ptos-scheduler-probes-') as directory:
         end = script.index('\nfi', script.index('record "' + label + '"')) + 3
         start = script.rfind('\nif ', 0, end) + 1
         block = script[start:end]
-        for sched in (False, True):
-            for handoff in (False, True):
-                for memtest in (False, True):
-                    for present in (False, True):
-                        enabled = {'CONF_WITH_MULTITHREADING': sched,
-                                   'CONF_WITH_EXIT_HANDOFF_TEST': handoff, 'CONF_WITH_X86_64_MEMTEST': memtest}
-                        (top / 'obj/autoconf.h').write_text(''.join('#define ' + k + ' 1\n' for k,v in enabled.items() if v))
-                        log.write_text(marker + '\n' if present else '')
-                        shell = 'top=$1; suite_log=$2; machine=pc-x86_64\nrecord() { printf "%s" "$1"; }\n' + block
-                        result = subprocess.run(['sh', '-c', shell, 'probe', str(top), str(log)], check=True, text=True, capture_output=True)
-                        required = sched and ((handoff or memtest) if label == 'native user IRQ capture' else handoff)
-                        assert result.stdout == (label if required and not present else ''), (label, enabled, present, result.stdout)
-print('Production regression guards: 48 feature/marker cases, required missing evidence still fails: PASS (host shell)')
+        for handoff in (False, True):
+            for memtest in (False, True):
+                for present in (False, True):
+                    enabled = {'CONF_WITH_EXIT_HANDOFF_TEST': handoff, 'CONF_WITH_X86_64_MEMTEST': memtest}
+                    (top / 'obj/autoconf.h').write_text(''.join('#define ' + k + ' 1\n' for k,v in enabled.items() if v))
+                    log.write_text(marker + '\n' if present else '')
+                    shell = 'top=$1; suite_log=$2; machine=pc-x86_64\nrecord() { printf "%s" "$1"; }\n' + block
+                    result = subprocess.run(['sh', '-c', shell, 'probe', str(top), str(log)], check=True, text=True, capture_output=True)
+                    required = (handoff or memtest) if label == 'native user IRQ capture' else handoff
+                    assert result.stdout == (label if required and not present else ''), (label, enabled, present, result.stdout)
+print('Production regression guards: 24 feature/marker cases, required missing evidence still fails: PASS (host shell)')
 
-# The disabled/eager MEMTEST baseline can enable the scheduler without any
-# executable asynchronous fixture. Run the actual six-marker shell block.
+# Exercise the always-present scheduler evidence in the actual MEMTEST script.
 mmap_script = (root / 'tools/test-mmap-boot.sh').read_text()
-start = mmap_script.index("if grep -q '^CONF_WITH_MULTITHREADING *= *y'")
-end = mmap_script.index('\nfi', start) + 3
+start = mmap_script.index('# Runnable Pclone provides')
+end = mmap_script.index("grep -q 'x86-64 memtest: PASS'", start)
 block = mmap_script[start:end]
 required_markers = re.findall(r"grep -q '([^']+: PASS)'", block)
 assert len(required_markers) == 6
 with tempfile.TemporaryDirectory(prefix='ptos-memtest-probes-') as directory:
-    top = Path(directory)
-    (top / 'obj').mkdir()
-    log = top / 'boot.log'
-    for mask in range(8):
-        enabled = {name: bool(mask & (1 << i)) for i, name in enumerate(
-            ['MULTITHREADING', 'MMAP', 'LIBAES'])}
-        (top / 'obj/auto.conf').write_text(''.join('CONF_WITH_' + k + '=y\n' for k,v in enabled.items() if v))
-        required = enabled['MULTITHREADING']
-        for missing in [None] + required_markers:
-            log.write_text('\n'.join(m for m in required_markers if m != missing) + '\n')
-            result = subprocess.run(['sh', '-ec', 'log=$1\n' + block, 'probe', str(log)], cwd=top)
-            assert (result.returncode != 0) == bool(required and missing), (enabled, missing, result.returncode)
-print('Production MEMTEST guards: 56 fixture/marker cases, enabled missing evidence still fails: PASS (host shell)')
+    log = Path(directory) / 'boot.log'
+    for missing in [None] + required_markers:
+        log.write_text('\n'.join(m for m in required_markers if m != missing) + '\n')
+        result = subprocess.run(['sh', '-ec', 'log=$1\n' + block, 'probe', str(log)], cwd=directory)
+        assert (result.returncode != 0) == bool(missing), missing
+print('Production MEMTEST guards: each required scheduler marker is checked: PASS (host shell)')
 
 # Compile the real AUTO user program with bounded hosted endpoints. The
 # previous OS-version selector never advances and trips the yield limit.
@@ -151,15 +140,13 @@ with tempfile.TemporaryDirectory(prefix='ptos-initial-probe-') as directory:
     (top / 'obj').mkdir()
     log = top / 'suite.log'
     for machine in ('virt-arm', 'virt-m68k-aspace', 'raspi2b-aspace', 'pc-x86_64'):
-        for sched in (0, 1):
-            for present in (False, True):
-                (top / 'obj/autoconf.h').write_text('#define CONF_WITH_MULTITHREADING %d\n' % sched)
-                log.write_text('native clone first-instruction state: PASS\n' if present else '')
-                shell = 'machine=$1; top=$2; suite_log=$3\nrecord() { printf "%s" "$1"; }\n' + block
-                r = subprocess.run(['sh', '-c', shell, 'probe', machine, str(top), str(log)], text=True, capture_output=True, check=True)
-                required = machine != 'pc-x86_64' and sched and not present
-                assert r.stdout == ('native clone initial register state' if required else ''), (machine, sched, present, r.stdout)
-print('Native initial-entry production guards: all machine alternatives and disabled gates: PASS (host shell)')
+        for present in (False, True):
+            log.write_text('native clone first-instruction state: PASS\n' if present else '')
+            shell = 'machine=$1; top=$2; suite_log=$3\nrecord() { printf "%s" "$1"; }\n' + block
+            r = subprocess.run(['sh', '-c', shell, 'probe', machine, str(top), str(log)], text=True, capture_output=True, check=True)
+            required = machine != 'pc-x86_64' and not present
+            assert r.stdout == ('native clone initial register state' if required else ''), (machine, present, r.stdout)
+print('Native initial-entry production guards: all machine alternatives: PASS (host shell)')
 
 # Nested ownership always requires its three native verdicts. Reclamation
 # cancellation additionally requires the optional group-termination feature.
@@ -176,8 +163,8 @@ with tempfile.TemporaryDirectory(prefix='ptos-nested-probes-') as directory:
     top = Path(directory)
     (top / 'obj').mkdir()
     log = top / 'suite.log'
-    for mask in range(4):
-        names = ['CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_MULTITHREADING']
+    for mask in range(2):
+        names = ['CONF_WITH_PRIVATE_CLONE_TEST']
         (top / 'obj/autoconf.h').write_text(''.join(
             '#define ' + name + ' 1\n' for i, name in enumerate(names) if mask & (1 << i)))
         for missing in [None] + nested_markers:
@@ -185,11 +172,11 @@ with tempfile.TemporaryDirectory(prefix='ptos-nested-probes-') as directory:
             shell = 'top=$1; suite_log=$2\nrecord() { printf "%s" "$1"; }\n' + block
             result = subprocess.run(['sh', '-c', shell, 'probe', str(top), str(log)],
                                     check=True, text=True, capture_output=True)
-            required = (mask & 3) == 3 and missing is not None
+            required = bool(mask & 1) and missing is not None
             expected = ('native nested continuation cancellation' if missing == nested_markers[-1]
                         else 'native nested continuation ownership') if required else ''
             assert result.stdout == expected, (mask, missing, result.stdout)
-print('Native nested ownership guards: 20 feature/marker cases, cancellation and missing evidence: PASS (host shell)')
+print('Native nested ownership guards: 10 feature/marker cases, cancellation and missing evidence: PASS (host shell)')
 
 start = script.index('# Configured shared-root lifetime probes')
 end = script.index('# The experimental VM test', start)
@@ -205,8 +192,8 @@ with tempfile.TemporaryDirectory(prefix='ptos-mapping-probes-') as directory:
     top = Path(directory)
     (top / 'obj').mkdir()
     log = top / 'suite.log'
-    for mask in range(8):
-        names = ['CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_MULTITHREADING', 'CONF_WITH_MMAP']
+    for mask in range(4):
+        names = ['CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_MMAP']
         (top / 'obj/autoconf.h').write_text(''.join(
             '#define ' + name + ' 1\n' for i, name in enumerate(names) if mask & (1 << i)))
         for missing in [None] + mapping_markers:
@@ -214,11 +201,11 @@ with tempfile.TemporaryDirectory(prefix='ptos-mapping-probes-') as directory:
             shell = 'top=$1; suite_log=$2\nrecord() { printf "%s" "$1"; }\n' + block
             result = subprocess.run(['sh', '-c', shell, 'probe', str(top), str(log)],
                                     check=True, text=True, capture_output=True)
-            required = (mask & 7) == 7 and missing is not None
+            required = (mask & 3) == 3 and missing is not None
             expected = ('native shared-root waiter cancellation' if missing == mapping_markers[-1]
                         else 'native shared-root mapping ownership') if required else ''
             assert result.stdout == expected, (mask, missing, result.stdout)
-print('Native shared-root mapping guards: 48 feature/marker cases, missing execution evidence fails: PASS (host shell)')
+print('Native shared-root mapping guards: 24 feature/marker cases, missing execution evidence fails: PASS (host shell)')
 
 # Execute the final production guard against every collected console/QEMU
 # log. A resumed guest panic must still fail after later successful runs.
@@ -277,8 +264,8 @@ with tempfile.TemporaryDirectory(prefix='ptos-timer-guards-') as directory:
     (top / 'obj').mkdir()
     log = top / 'suite.log'
     names = ['CONF_WITH_PREEMPTION', 'CONF_WITH_MMAP',
-             'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_FORK', 'CONF_WITH_MULTITHREADING']
-    for mask in range(32):
+             'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_FORK']
+    for mask in range(16):
         (top / 'obj/autoconf.h').write_text(''.join(
             '#define ' + name + ' 1\n' for i, name in enumerate(names) if mask & (1 << i)))
         for missing in [None] + list(range(len(timer_markers))):
@@ -293,10 +280,8 @@ with tempfile.TemporaryDirectory(prefix='ptos-timer-guards-') as directory:
                 required = required and bool(mask & 4)
                 if missing in (3, 4):
                     required = required and bool(mask & 8)
-                elif missing == 5:
-                    required = required and bool(mask & 16)
             assert bool(result.stdout) == required, (mask, missing, result.stdout)
-print('Production timer guards: 288 feature/marker cases, missing native proof fails: PASS (host shell)')
+print('Production timer guards: 144 feature/marker cases, missing native proof fails: PASS (host shell)')
 
 with tempfile.TemporaryDirectory(prefix='ptos-arm-exclusive-guards-') as directory:
     top = Path(directory)

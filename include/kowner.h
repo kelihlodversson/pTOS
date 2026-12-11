@@ -17,7 +17,6 @@ typedef struct {
     UWORD depth,rank,previous;
 } KOWNER_GUARD;
 
-#if CONF_WITH_MULTITHREADING
 /* CPU selection and local IRQ mechanics remain in the existing backend. */
 KOWNER_CPU *kowner_cpu(void);
 uintptr_t kowner_irq_save(void);
@@ -27,12 +26,4 @@ void kowner_leave(const KOWNER_GUARD *guard);
 BOOL kowner_locked(void);
 BOOL kowner_holds(KOWNER_RANK rank);
 void kowner_assert_unlocked(void);
-#else
-static inline void kowner_enter(KOWNER_GUARD *guard,KOWNER_RANK rank)
-{ (void)guard;(void)rank; }
-static inline void kowner_leave(const KOWNER_GUARD *guard) { (void)guard; }
-static inline BOOL kowner_locked(void) { return FALSE; }
-static inline BOOL kowner_holds(KOWNER_RANK rank) { (void)rank;return FALSE; }
-static inline void kowner_assert_unlocked(void) { }
-#endif
 #endif

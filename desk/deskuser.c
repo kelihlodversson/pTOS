@@ -61,11 +61,14 @@ long trap1(WORD function, ...)
         n = 0; break;
     case 0x06: case 0x09: case 0x0e: case 0x39: case 0x3a:
     case 0x3b: case 0x3e: case 0x41: case 0x48: case 0x49: case 0x4c:
+    case GEMDOS_FCLOSE32: case GEMDOS_FSYNC32:
         n = 1; break;
     case 0x36: case 0x3c: case 0x3d: case 0x44: case 0x47:
+    case GEMDOS_FCREATE32: case GEMDOS_FOPEN32:
         n = 2; break;
     case 0x3f: case 0x40: case 0x42: case 0x43: case 0x4a: case 0x56:
     case 0x57: case GEMDOS_DREADLABEL: case 0x154:
+    case GEMDOS_FREAD32: case GEMDOS_FWRITE32: case GEMDOS_FSEEK32: case GEMDOS_FDATIME32:
         n = 3; break;
     default:
         return -32;

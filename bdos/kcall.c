@@ -29,6 +29,7 @@
 #include "string.h"
 #include "setjmp.h"
 #include "fs.h"
+#include "gemerror.h"
 #include "mem.h"
 #include "proc.h"
 #include "console.h"
@@ -112,11 +113,13 @@ long kdos_dgetdrv(void)
 }
 long kdos_fcreate(long name, long attr)
 {
-    return DISK_CALL(xcreat((char *)name, (UBYTE)attr));
+    return DISK_CALL(xcreat_bounded((const char *)name, (UBYTE)attr, INT32_MAX));
 }
 long kdos_fwrite(long handle, long count, long buffer)
 {
-    return DISK_CALL(xwrite((WORD)handle, count, (void *)buffer));
+    if (handle < INT32_MIN || handle > INT32_MAX)
+        return EIHNDL;
+    return DISK_CALL(xwrite_fd((PROCESS_FD)handle, count, (void *)buffer));
 }
 long kdos_fdelete(long name)
 {
@@ -132,7 +135,9 @@ long kdos_fattrib(long name, long flag, long attr)
 }
 long kdos_fdatime(long buffer, long handle, long flag)
 {
-    return DISK_CALL(xgsdtof((DOSTIME *)buffer, (WORD)handle, (WORD)flag));
+    if (handle < INT32_MIN || handle > INT32_MAX)
+        return EIHNDL;
+    return DISK_CALL(xgsdtof_fd((DOSTIME *)buffer, (PROCESS_FD)handle, (WORD)flag));
 }
 long kdos_dcreate(long name)
 {

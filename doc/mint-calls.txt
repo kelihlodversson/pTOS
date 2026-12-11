@@ -208,8 +208,7 @@ Groups and their PRs
 
 Native PROCESS waits (#711, #909)
 ---------------------------------
-CONF_WITH_MULTITHREADING uses the same PROCESS wait implementation on x32,
-ARM MMU and m68k MMU. CUIS and external libaes are optional. Pwait (0x109)
+The scheduler uses the same PROCESS wait implementation on x32, ARM and m68k. CUIS and external libaes are optional. Pwait (0x109)
 uses Pwaitpid(-1, 2, NULL) and Pwait3 (0x11c) uses Pwaitpid(-1, flags, usage).
 Pwaitpid (0x13a) accepts a positive direct-child PID or -1 for any direct
 child. Process-group selectors return EINVFN. Flag bit 0 is WNOHANG and

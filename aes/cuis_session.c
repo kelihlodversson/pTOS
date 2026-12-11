@@ -184,7 +184,7 @@ typedef struct cuis_client {
     UWORD surface_height, surface_events;
     struct cuis_client *surface_next;
     XFS_FILE *poll_file; /* Borrowed while the SFT owns this description. */
-    WORD poll_fd;
+    PROCESS_FD poll_fd;
     struct cuis_session_wait *poll_wait; /* Owns the published interest. */
     ULONG poll_tid;
 } CUIS_CLIENT;
@@ -2084,7 +2084,7 @@ static LONG open_endpoint(CUIS_CLIENT *client)
     result = xfs_publish_private_device(description);
     if (result >= 0) {
         client->poll_file = description;
-        client->poll_fd = (WORD)result;
+        client->poll_fd = result;
     } else {
         client_put(client);
         ptos_xfs_free(description);
@@ -2107,7 +2107,7 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
     else if (!client->poll_file) result = E_OK;
     else if (!endpoint_binding_live(client,&client->poll_file->fp)) result = EIHNDL;
     else {
-        WORD fd = client->poll_fd;
+        PROCESS_FD fd = client->poll_fd;
 
         cuis_input_unlock(flags);
         return process_files_close(run,fd,TRUE,&close);
@@ -2184,9 +2184,7 @@ static BOOL cancelable_wait(BOOL (*ready)(void *), void *argument)
 static LONG cancel_after_unlock(UQUAD flags)
 {
     cuis_input_unlock(flags);
-#if CONF_WITH_MULTITHREADING
     ksched_cancel_point();
-#endif
     return EACCDN; /* defensive fallback; managed cancellation does not return */
 }
 

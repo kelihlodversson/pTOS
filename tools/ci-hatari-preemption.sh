@@ -11,7 +11,7 @@ k.load_config()
 # existing size profile; retain stack ABI, MMU/FPU and every required probe.
 k.syms['OPTIMIZE_SIZE'].set_value(2)
 assert k.syms['OPTIMIZE_SIZE'].str_value == 'y'
-for name in ('CONF_WITH_MULTITHREADING', 'CONF_WITH_EXIT_HANDOFF_TEST',
+for name in ('CONF_WITH_EXIT_HANDOFF_TEST',
              'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_PROCESS_FILES_TEST'):
     k.syms[name].set_value(2)
     assert k.syms[name].str_value == 'y', name

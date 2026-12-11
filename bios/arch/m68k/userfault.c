@@ -13,7 +13,6 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE
 
 #include "emutos.h"
 #include "tosvars.h"
@@ -27,19 +26,13 @@
 
 extern void proc_fault(const char *cause, UQUAD code, UQUAD address, UQUAD pc, UQUAD sp) NORETURN;
 #include "../../../bdos/kproc.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched.h"
-#endif
 extern PD *run;
 /* Preserve architecture fault kind before proc_fault's generic fallback.
  * Native scheduling owns per-THREAD intent until final PROCESS completion. */
 static void note_process_fault(WORD signal)
 {
-#if CONF_WITH_MULTITHREADING
     ksched_fault(run, signal);
-#else
-    kproc_note_fault(run, signal);
-#endif
 }
 
 
@@ -317,5 +310,3 @@ int m68k_user_busfault(const UBYTE *f)
     return 1;
 }
 #endif /* CONF_WITH_USER_PAGE_FAULTS */
-
-#endif /* CONF_WITH_USER_ASPACE */

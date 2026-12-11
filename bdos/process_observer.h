@@ -2,7 +2,6 @@
 #ifndef PROCESS_OBSERVER_H
 #define PROCESS_OBSERVER_H
 #include "kproc.h"
-#if CONF_WITH_USER_ASPACE
 typedef KPROC PROCESS_OBSERVER;
 /* The caller retains target while attaching; *out must be NULL. A live target
  * is retained before publication. Completed/retired targets cannot attach.
@@ -17,5 +16,4 @@ BOOL process_observer_snapshot(const PROCESS_OBSERVER *observer, PROCESS_COMPLET
 BOOL process_observer_ready(void *observer);
 /* Consume this handle once, outside CUIS exclusion or the runqueue leaf. */
 void process_observer_release(PROCESS_OBSERVER **observer);
-#endif
 #endif

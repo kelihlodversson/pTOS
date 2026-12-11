@@ -1,6 +1,7 @@
 /* Native CUIS input registration, wait and commit used by GEM libraries. */
 #ifndef PTOS_CUIS_WAIT_H
 #define PTOS_CUIS_WAIT_H
+#include "native_fd_abi.h"
 #include "cuis_poll.h"
 #include "fpoll_abi.h"
 #include "gemerror.h"
@@ -20,7 +21,7 @@ static __inline__ LONG cuis_wait(cuis_gemdos_call gemdos, LONG fd, LONG session,
     if (session < 0) return EACCDN;
     request->size = sizeof(*request);
     request->session = (ULONG)session + 1;
-    result = (LONG)gemdos(0x104,fd,(uintptr_t)request,CUIS_FD_ARM,0);
+    result = (LONG)gemdos(GEMDOS_FCNTL32,fd,(uintptr_t)request,CUIS_FD_ARM,0);
     if (result < 0) return result;
     descriptor.binding = request->binding;
     commit.generation = request->generation;
@@ -42,7 +43,7 @@ static __inline__ LONG cuis_wait(cuis_gemdos_call gemdos, LONG fd, LONG session,
             break;
         }
         if (descriptor.pollfd.revents & PTOS_POLLIN) {
-            result = (LONG)gemdos(0x104,fd,(uintptr_t)&commit,CUIS_FD_COMMIT,0);
+            result = (LONG)gemdos(GEMDOS_FCNTL32,fd,(uintptr_t)&commit,CUIS_FD_COMMIT,0);
             if (result == sizeof(*record))
                 return record->generation == commit.generation ? (LONG)record->events : EACCDN;
             if (result != EAGAIN) break;
@@ -53,7 +54,7 @@ static __inline__ LONG cuis_wait(cuis_gemdos_call gemdos, LONG fd, LONG session,
         }
     }
 disarm:
-    (void)gemdos(0x104,fd,(uintptr_t)&commit.generation,CUIS_FD_DISARM,0);
+    (void)gemdos(GEMDOS_FCNTL32,fd,(uintptr_t)&commit.generation,CUIS_FD_DISARM,0);
     return result <= 0 ? result : EACCDN;
 }
 #endif

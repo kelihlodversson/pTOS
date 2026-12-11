@@ -18,7 +18,7 @@
 
 #include "config.h"
 
-#if CONF_WITH_USER_ASPACE && !defined(__x86_64__)
+#if !defined(__x86_64__)
 
 #include "portab.h"
 #include "string.h"
@@ -227,4 +227,4 @@ PADDR pmem32_highest_addr(void)
     return first_phys + (PADDR)npages * PMEM32_PAGE;
 }
 
-#endif /* CONF_WITH_USER_ASPACE */
+#endif

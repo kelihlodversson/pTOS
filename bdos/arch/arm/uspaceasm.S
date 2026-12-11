@@ -2,7 +2,7 @@
  * uspaceasm.S - GEMDOS entry and user-mode entry of a process in an address
  *               space of its own (ARM)
  *
- * With CONF_WITH_USER_ASPACE (doc/mmu-address-space.txt) a GEMDOS call from a
+ * With per-process address spaces (doc/mmu-address-space.txt), a GEMDOS call from a
  * process is made on the kernel stack of that process (the SVC stack, which
  * gouser() in uspace.c points at the stack of the process it enters), and
  * what a call returns to is only ever the registers of its caller, restored
@@ -22,7 +22,6 @@
 #include "arch/arm/entry.h"
 #include "user_callback.h"
 
-#if CONF_WITH_USER_ASPACE
 
         .globl  C_SYM(enter)
         .globl  C_SYM(bdos_trap2)
@@ -116,7 +115,6 @@ C_SYM(arm_enter_user):
         mov     r7, #0                  // ordinary program has no return bridge
         mov     r9, #ARM_ENTRY_PROGRAM
         b       arm_user_entry_common
-#if CONF_WITH_MULTITHREADING
         .globl C_SYM(arm_enter_prepared_user)
 C_SYM(arm_enter_prepared_user):
         /* Immutable, kernel-owned THREAD_STARTUP32: entry, SP, argument, LR. */
@@ -127,7 +125,6 @@ C_SYM(arm_enter_prepared_user):
         ldr     r0, [r0]
         mov     r9, #ARM_ENTRY_PROGRAM
         b       arm_user_entry_common
-#endif
 #if CONF_WITH_USER_CALLBACKS
         .globl C_SYM(arm_callback_enter)
 C_SYM(arm_callback_enter):
@@ -176,9 +173,8 @@ arm_user_entry_common:
         mov     r12, #0
         rfefd   sp!
 
-#endif /* CONF_WITH_USER_ASPACE */
 
-#if CONF_WITH_USER_ASPACE && CONF_WITH_SAVED_RETURN
+#if CONF_WITH_SAVED_RETURN
         .text
         .globl C_SYM(arm_enter_saved_user)
 C_SYM(arm_enter_saved_user):

@@ -11,7 +11,7 @@ Design for [#198](https://github.com/kelihlodversson/pTOS/issues/198), part of [
 
 ## What changes
 
-All native programs get directory handles. A reader can enumerate long names, rewind and close a directory without touching the PROCESS DTA. On m68k, existing binaries can continue a GEMDOS search with the same DTA and see a usable short name. Native applications use the pt/libc source bindings. OrthoTOS decodes the historical m68k PRG traps and calls libcmpt.so. The selection and filters live in userspace. See [PROCESS directory snapshots](process-search-snapshot.md). Both XFS and the four directory calls work without an MMU. Completing #198 on this branch requires porting FreeMiNT’s read/write FAT12/16/32 driver as the sole FAT provider in XFS builds. Direct-FAT builds keep the pTOS driver.
+All native programs get directory handles. A reader can enumerate long names, rewind and close a directory without touching the PROCESS DTA. On m68k, existing binaries can continue a GEMDOS search with the same DTA and see a usable short name. Native applications use the pt/libc source bindings. OrthoTOS decodes the historical m68k PRG traps and calls libcmpt.so. The selection and filters live in userspace. See [PROCESS directory snapshots](process-search-snapshot.md). XFS provides the directory calls on every supported kernel.
 
 | Existing implementation on master | Change in #198 |
 | --- | --- |
@@ -130,10 +130,7 @@ Preserve the established 8.3 wildcard rules from `builds()`, DOS attribute filte
 
 ## Replace the FAT provider on XFS builds
 
-| Configuration | FAT implementation shipped by #1096 |
-| --- | --- |
-| `CONF_WITH_XFS=y`, with or without an MMU | Statically link the port of FreeMiNT’s `sys/fatfs.c` and its required support files. It owns FAT12, FAT16 and FAT32 volumes, including ordinary opens, directory operations and writes. Remove the old XFS-to-native-FAT adapter from this build. Explicit mounts for other providers, including 9p, keep their dispatch. |
-| `CONF_WITH_XFS=n` | Keep pTOS’s direct GEMDOS-to-FAT12/16 implementation. Provide the common directory calls over its cursor with the existing small-ROM constraints. These images do not link FreeMiNT FAT or XFS BIO. |
+Every supported kernel ships the FreeMiNT FAT12/16/32 provider through XFS. Explicit mounts for other providers, including 9p, keep their dispatch.
 
 Start from the upstream revision used for this design. Preserve the GPL notices and record the full import SHA, imported support files and pTOS adaptations. Keep the upstream FAT allocation, directory and VFAT algorithms recognizable so fixes can be compared with upstream. Implement the necessary platform services at the pTOS boundary. [FreeMiNT driver](https://github.com/freemint/freemint/blob/6f27d043a6940e0cc5d830a74856bb51c2c373f1/sys/fatfs.c) · [Driver header](https://github.com/freemint/freemint/blob/6f27d043a6940e0cc5d830a74856bb51c2c373f1/sys/fatfs.h)
 
@@ -147,7 +144,7 @@ Start from the upstream revision used for this design. Preserve the GPL notices 
 
 `Sync()` (GEMDOS 0x150) and `Fsync(WORD fd)` (0x103) request the same global writeback. FreeMiNT ignores the descriptor, including a negative one. Both calls leave file offsets and ownership intact. pTOS writes pending open-file metadata, calls each participating XFS provider once, and drains dirty BIO units. Orderly shutdown uses the same path. A zero result means the block driver accepted the writes. Power-loss durability also depends on the device and its own write cache.
 
-FreeMiNT returns zero unconditionally. pTOS returns the first writeback error and still attempts the other providers. A later sync can retry a failed write on the same medium. Media replacement invalidates the old cache. Every XFS configuration includes the traps. Direct-FAT builds can select them, with the size-constrained 192 KiB, 256 KiB and cartridge profiles defaulting them off. [FreeMiNT sync implementation](https://github.com/freemint/freemint/blob/6f27d043a6940e0cc5d830a74856bb51c2c373f1/sys/filesys.c#L286-L311)
+FreeMiNT returns zero unconditionally. pTOS returns the first writeback error and still attempts the other providers. A later sync can retry a failed write on the same medium. Media replacement invalidates the old cache. Every supported kernel includes the traps. [FreeMiNT sync implementation](https://github.com/freemint/freemint/blob/6f27d043a6940e0cc5d830a74856bb51c2c373f1/sys/filesys.c#L286-L311)
 
 ### Filesystem-neutral executable and mmap backing
 

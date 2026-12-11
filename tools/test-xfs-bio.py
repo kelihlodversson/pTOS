@@ -56,7 +56,6 @@ with tempfile.TemporaryDirectory(prefix="ptos-bio-") as directory:
     shutil.copyfile(source, writable)
     conf = kconfiglib.Kconfig(warn_to_stderr=False)
     conf.load_config("configs/pc-x86_64_defconfig")
-    conf.syms["CONF_WITH_XFS"].set_value(2)
     conf.write_config(str(work / "config"))
     subprocess.run([sys.executable, "tools/genconfig.py", "--kconfig", "Kconfig",
                     "--config", str(work / "config"), "--header", str(work / "autoconf.h"),

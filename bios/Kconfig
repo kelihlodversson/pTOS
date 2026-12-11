@@ -285,7 +285,7 @@ config CONF_WITH_VIRTIO_INPUT
 
 config CONF_WITH_VIRTIO_9P
 	bool "virtio-9p (9P2000.L) GEMDOS host directory driver"
-	depends on CONF_WITH_VIRTIO && CONF_WITH_XFS
+	depends on CONF_WITH_VIRTIO
 	default y
 	help
 	  Exposes a QEMU virtio-9p-device host directory ("-fsdev local ...
@@ -792,7 +792,7 @@ endmenu
 
 config CONF_WITH_CDIS_SURFACES
     bool "CDIS shared truecolor surfaces"
-    depends on CONF_WITH_MMAP && CONF_WITH_PROCESS_FILES
+    depends on CONF_WITH_MMAP
     default y if ARCH_X86_64 || ARCH_ARM || MACHINE_VIRT_M68K
     select CONF_WITH_RAMFS
     help

@@ -4,9 +4,7 @@
 #include "bdosstub.h"
 #include "gemerror.h"
 #include "xfs.h"
-#if CONF_WITH_PROCESS_FILES
 #include "process_files.h"
-#endif
 
 LONG pgm_file_open(char *path, PGM_FILE *out)
 {

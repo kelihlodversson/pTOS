@@ -21,7 +21,7 @@ LONG aes_session_close(LONG handle)
 LONG aes_poll_clock(LONG fd)
 {
     ULONG ticks;
-    LONG result = (LONG)aes_gemdos_call(0x104,fd,(uintptr_t)&ticks,CUIS_FD_CLOCK);
+    LONG result = (LONG)aes_gemdos_call(GEMDOS_FCNTL32,fd,(uintptr_t)&ticks,CUIS_FD_CLOCK);
     return result < 0 ? result : (LONG)ticks;
 }
 

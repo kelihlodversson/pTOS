@@ -39,10 +39,7 @@ if sys.argv[1] == "m68k-fastcall":
 c.write_config()
 PY
 make CROSS_COMPILE="$prefix" -j4
-process_directory=
-if grep -qx '#define CONF_WITH_FPOLL_TIME64 1' obj/autoconf.h; then
-    process_directory=-DPROCESS_DIRECTORY_TEST
-fi
+process_directory=-DPROCESS_DIRECTORY_TEST
 build=$PWD/obj/binfmt/$arch
 libc=$build/pt-libc
 mkdir -p "$build"

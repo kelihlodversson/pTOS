@@ -3,7 +3,6 @@
 #include "pclone.h"
 #include "threadcalls.h"
 #include "exec.h"
-#if CONF_WITH_MULTITHREADING
 typedef long long S64;
 extern S64 x32_probe_call(unsigned long long,S64,S64,S64);
 extern unsigned x32_thread_registers(unsigned seed);
@@ -252,4 +251,3 @@ int x32_same_threads(int test)
     for(i=0;i<12;i++) if(CALL(0x49,workers[i].stack,0,0)) { return fail(16); }
     return errors ? fail(17) : 0;
 }
-#endif

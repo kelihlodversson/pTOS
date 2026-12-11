@@ -24,9 +24,7 @@
 #include "fileback.h"
 #include "kproc.h"
 #include "xfs.h"
-#if CONF_WITH_MULTITHREADING
 #include "ksched_cleanup.h"
-#endif
 #endif
 
 
@@ -337,6 +335,11 @@ long eof(int h)
 
 long xlseek(LONG n, WORD h, WORD flg)
 {
+    return xlseek_fd(n, h, flg);
+}
+
+long xlseek_fd(LONG n, PROCESS_FD h, WORD flg)
+{
     FS_HANDLE handle;
     OFD *f;
     LONG error = fs_handle_lookup(h, &handle);
@@ -477,10 +480,8 @@ static long read_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL use
         return cgets(dev, (int)len, ubufr);
     }
     if (handle->slot->f_xfs) {
-#if CONF_WITH_FPIPE
         if (user)
             return xfs_handle_user_transfer(handle, FALSE, len, ubufr);
-#endif
         return xfs_handle_read(handle, len, ubufr);
     }
     UNUSED(user);
@@ -488,6 +489,11 @@ static long read_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL use
 }
 
 long xread(WORD h, long len, void *ubufr)
+{
+    return xread_fd(h, len, ubufr);
+}
+
+long xread_fd(PROCESS_FD h, long len, void *ubufr)
 {
     FS_HANDLE handle;
     LONG rc = fs_handle_lookup(h, &handle);
@@ -597,10 +603,8 @@ static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL us
         return n < len ? n : len;
     }
     if (handle->slot->f_xfs) {
-#if CONF_WITH_FPIPE
         if (user)
             return xfs_handle_user_transfer(handle, TRUE, len, ubufr);
-#endif
         return xfs_handle_write(handle, len, ubufr);
     }
     UNUSED(user);
@@ -610,14 +614,18 @@ static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL us
 
 long xwrite(WORD h, long len, void *ubufr)
 {
+    return xwrite_fd(h, len, ubufr);
+}
+
+long xwrite_fd(PROCESS_FD h, long len, void *ubufr)
+{
     FS_HANDLE handle;
     LONG rc = fs_handle_lookup(h, &handle);
 
     return rc ? rc : write_handle(&handle, len, ubufr, FALSE);
 }
 
-#if CONF_WITH_FPIPE || CONF_WITH_MMAP
-static long user_file_io(WORD h, long len, void *buf, BOOL write)
+static long user_file_io(PROCESS_FD h, long len, void *buf, BOOL write)
 {
     FS_HANDLE handle;
     long rc = fs_handle_lookup(h, &handle);
@@ -628,14 +636,10 @@ static long user_file_io(WORD h, long len, void *buf, BOOL write)
         FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
         KPROC_USER_COPY copy = {0};
         DISK_ERROR disk = {0};
-#if CONF_WITH_MULTITHREADING
         KSCHED_CLEANUP_SCOPE cleanup = {0};
-#endif
 
         if ((unsigned long)len > INT32_MAX) return ERANGE;
-#if CONF_WITH_MULTITHREADING
         ksched_cleanup_begin(&cleanup);
-#endif
         /* Fault preparation can run provider callbacks. Keep the admitted
          * file and the raw user buffer alive through preparation and I/O. */
         if (!handle.bios)
@@ -644,23 +648,19 @@ static long user_file_io(WORD h, long len, void *buf, BOOL write)
             rc = DISK_CALL_ERROR(kproc_user_copy_begin(&copy, (VADDR)(uintptr_t)buf, (ULONG)len, !write), &disk);
         if (!rc && pin.owned)
             rc = fs_reference_lookup(&pin, &handle);
-#if CONF_WITH_FPIPE
         /* Sleeping streams take their own checked copies for each delivery.
          * The lease above validates their entire buffer before they start. */
         if (!rc && !handle.bios && handle.slot->f_xfs && xfs_has_user_transfer(handle.slot->f_xfs)) {
             rc = DISK_CALL_ERROR((kproc_user_copy_end(&copy), E_OK), &disk);
             if (!rc) rc = fs_reference_lookup(&pin, &handle);
         }
-#endif
         if (!rc)
             rc = DISK_CALL_ERROR(write ? write_handle(&handle, len, buf, TRUE)
                                        : read_handle(&handle, len, buf, TRUE), &disk);
         (void)DISK_CALL_ERROR((kproc_user_copy_end(&copy), E_OK), &disk);
         if (pin.owned)
             (void)DISK_CALL_ERROR(fs_reference_unpin(&pin), &disk);
-#if CONF_WITH_MULTITHREADING
         ksched_cleanup_end(&cleanup);
-#endif
         DISK_RETHROW(disk);
         if (copy.backing_failed) kproc_user_backing_fault(rc);
         return rc;
@@ -671,14 +671,23 @@ static long user_file_io(WORD h, long len, void *buf, BOOL write)
 
 long xread_user(WORD h, long len, void *buf)
 {
-    return user_file_io(h,len,buf,FALSE);
+    return xread_user_fd(h, len, buf);
+}
+
+long xread_user_fd(PROCESS_FD h, long len, void *buf)
+{
+    return user_file_io(h, len, buf, FALSE);
 }
 
 long xwrite_user(WORD h, long len, void *buf)
 {
+    return xwrite_user_fd(h, len, buf);
+}
+
+long xwrite_user_fd(PROCESS_FD h, long len, void *buf)
+{
     return user_file_io(h,len,buf,TRUE);
 }
-#endif
 /*
  *  ixwrite -
  */
