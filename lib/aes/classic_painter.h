@@ -17,6 +17,7 @@ typedef struct {
 } AES_CLASSIC_TREES;
 AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global);
 const OBJECT *aes_classic_retained_tree(AESGLOBAL *global, WORD opcode);
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip);
 void aes_classic_trees_reset(AESGLOBAL *global);
 void *aes_temporary_alloc(LONG bytes, AESGLOBAL *global);
 WORD aes_resource_discard(void *memory);

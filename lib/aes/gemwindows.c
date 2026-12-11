@@ -306,6 +306,27 @@ static void select_message_redraw(const struct gem_window *window, const CUIS_RE
     (void)aes_end_legacy_redraw(global);
 }
 
+#if !defined(__m68k__)
+BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    LONG session = aes_application_session(global);
+    WORD id;
+    struct gem_window *window;
+    CUIS_RECT damage;
+    if (session < 0 || app->windows.update_depth || app->windows.redraw_scopes ||
+        clip->g_x < 0 || clip->g_y < 0) return FALSE;
+    id = mt_wind_find(clip->g_x,clip->g_y,global);
+    window = lookup(id,global);
+    if (!window || !window->open || !window->backing.surface ||
+        acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW) != E_OK) return FALSE;
+    app->windows.legacy_redraw = TRUE;
+    damage = (CUIS_RECT){clip->g_x,clip->g_y,clip->g_w,clip->g_h};
+    select_message_redraw(window,&damage,global);
+    return app->windows.legacy_redraw;
+}
+#endif
+
 #if CONF_WITH_AES_OPAQUE_MOVES
 void aes_note_window_redraw(const WORD message[8], AESGLOBAL *global)
 {
