@@ -1,9 +1,18 @@
 /* Shared hosted fixtures for libaes paths without a native display. */
 #include "desktop.h"
+#include "classic_painter.h"
 #include "gemerror.h"
 #include "overlay.h"
 
 #ifndef TEST_WITH_AES_DRAW
+void aes_classic_trees_reset(AESGLOBAL *global) { (void)global; }
+uint32_t aes_classic_desktop_address(AESGLOBAL *global) { (void)global; return 0; }
+WORD aes_classic_desktop_draw(AESGLOBAL *global, VDI_SURFACE *target, WORD root, const GRECT *clip)
+{
+    (void)global; (void)target; (void)root; (void)clip;
+    __builtin_trap();
+}
+
 #ifndef TEST_WITH_WINDOW_BACKING
 int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format, int *fd, VDI_SURFACE **surface)
 {

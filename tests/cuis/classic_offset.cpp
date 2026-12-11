@@ -42,6 +42,23 @@ static int16_t get_word(unsigned index, unsigned offset)
 struct painter { bool failed; };
 static unsigned objects_drawn;
 
+extern "C" AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *)
+{
+    static AES_CLASSIC_TREES trees{};
+    return &trees;
+}
+
+extern "C" void *aes_temporary_alloc(LONG bytes, AESGLOBAL *)
+{
+    return malloc(bytes);
+}
+
+extern "C" WORD aes_resource_discard(void *memory)
+{
+    free(memory);
+    return 0;
+}
+
 extern "C" WORD aes_render_classic(AESGLOBAL *, const GRECT *, aes_classic_paint paint, void *argument)
 {
     painter p{};
@@ -186,6 +203,7 @@ int main()
     assert(layout[3] == 114 && layout[4] == 114);
 
     AESGLOBAL global{};
+    global.ap_id = 1;
     const GRECT clip{0, 0, 320, 200};
     put_word(0, 6, G_BOX);
     put_word(0, 8, 0);

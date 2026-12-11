@@ -269,7 +269,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     subprocess.run([str(work / "objects")], check=True)
     subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
                    ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-Iinclude",
-                    object_tree, "tests/cuis/classic_offset.cpp",
+                    object_tree, "tests/cuis/classic_offset.cpp", "-Wl,--gc-sections",
                     "-o", str(work / "classic-offset")], check=True)
     subprocess.run([str(work / "classic-offset")], check=True)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
