@@ -6,6 +6,9 @@
 BOOL aes_desktop_registered(AESGLOBAL *global);
 void aes_desktop_reset(AESGLOBAL *global);
 WORD aes_desktop_set(OBJECT *tree, WORD root, AESGLOBAL *global);
+#if !defined(__m68k__)
+WORD aes_desktop_set_classic(void *classic, WORD root, AESGLOBAL *global);
+#endif
 WORD aes_desktop_get(OBJECT **tree, WORD *root, AESGLOBAL *global);
 BOOL aes_desktop_geometry(GRECT *rect, BOOL work, AESGLOBAL *global);
 WORD aes_desktop_region(BOOL first, GRECT *rect, AESGLOBAL *global);

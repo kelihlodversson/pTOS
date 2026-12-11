@@ -17,7 +17,6 @@ typedef struct {
     void *userdef_context;
 } AES_CLASSIC_TREES;
 AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global);
-const OBJECT *aes_classic_retained_tree(AESGLOBAL *global, WORD opcode);
 BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, AES_WINDOW_SCOPE *scope);
 void aes_classic_trees_reset(AESGLOBAL *global);
 BOOL aes_classic_menu_registered(AESGLOBAL *global);
@@ -40,10 +39,8 @@ uint32_t aes_classic_menu_address(AESGLOBAL *global);
 uint32_t aes_classic_desktop_address(AESGLOBAL *global);
 WORD aes_classic_desktop_draw(AESGLOBAL *global, struct vdi_surface *target,
                               WORD root, const GRECT *clip);
-void aes_classic_unbind_tree(AESGLOBAL *global, WORD opcode);
 void *aes_temporary_alloc(LONG bytes, AESGLOBAL *global);
 WORD aes_resource_discard(void *memory);
-BOOL aes_validate_classic_tree(const OBJECT *tree, WORD opcode, const WORD *input, AESGLOBAL *global);
 #endif
 typedef BOOL (*aes_popup_source)(void *context, WORD index, OBJECT *object);
 WORD aes_menu_popup_from(MENU *menu, WORD x, WORD y, MENU *result, AESGLOBAL *global,

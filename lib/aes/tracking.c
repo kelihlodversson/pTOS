@@ -35,10 +35,33 @@ WORD mt_graf_dragbox(WORD w, WORD h, WORD x, WORD y, WORD bx, WORD by, WORD bw, 
 }
 
 
-WORD mt_graf_slidebox(OBJECT *tree, WORD parent, WORD object, WORD vertical, AESGLOBAL *global)
+WORD aes_slidebox_at(const OBJECT *parent, const OBJECT *object, LONG x, LONG y,
+                      WORD border, WORD vertical, AESGLOBAL *global)
 {
     AES_TRACK t = { 0 };
-    LONG x = 0, y = 0, width, height;
+    LONG width, height;
+    ob_3d_bounds(parent,border,FALSE,&x,&y,&width,&height);
+    if (x < -32768L || x > 32767L || y < -32768L || y > 32767L || width <= 0 || width > 32767L ||
+        height <= 0 || height > 32767L || !rectangle(x,y,width,height) || (object->ob_flags & HIDETREE)) return 0;
+    t.bounds.g_x = x; t.bounds.g_y = y; t.bounds.g_w = width; t.bounds.g_h = height;
+    t.tree[0] = *parent; t.tree[1] = *object;
+    t.kind = AES_TRACK_SLIDE; t.vertical = vertical; t.global = global;
+    width = object->ob_width; height = object->ob_height;
+    x += object->ob_x; y += object->ob_y;
+    if (object->ob_flags & FL3DOBJ) {
+        width += 2L*ADJ3DSTD; height += 2L*ADJ3DSTD;
+        if (!(parent->ob_flags & FL3DOBJ)) { x -= ADJ3DSTD; y -= ADJ3DSTD; }
+    }
+    if (width <= 0 || width > 32767L || height <= 0 || height > 32767L ||
+        (vertical ? height > t.bounds.g_h : width > t.bounds.g_w) ||
+        x < -32768L || x > 32767L || y < -32768L || y > 32767L || !rectangle(x,y,width,height)) return 0;
+    t.box.g_x = x; t.box.g_y = y; t.box.g_w = width; t.box.g_h = height;
+    return aes_graphics_track(&t) ? t.result1 : 0;
+}
+
+WORD mt_graf_slidebox(OBJECT *tree, WORD parent, WORD object, WORD vertical, AESGLOBAL *global)
+{
+    LONG x = 0, y = 0;
     WORD count, current, steps, border, dummy;
     WORD *parents;
     OBSPEC spec;
@@ -61,24 +84,8 @@ WORD mt_graf_slidebox(OBJECT *tree, WORD parent, WORD object, WORD vertical, AES
         current = parents[current];
     }
     ob_sst(tree,parent,&spec,&dummy,&dummy,&dummy,&rect,&border);
-    ob_3d_bounds(tree+parent,border,FALSE,&x,&y,&width,&height);
-    if (x < -32768L || x > 32767L || y < -32768L || y > 32767L || width <= 0 || width > 32767L ||
-        height <= 0 || height > 32767L || !rectangle(x,y,width,height) || (tree[object].ob_flags & HIDETREE)) goto done;
-    t.bounds.g_x = x; t.bounds.g_y = y; t.bounds.g_w = width; t.bounds.g_h = height;
-    t.tree[0] = tree[parent]; t.tree[1] = tree[object];
-    t.kind = AES_TRACK_SLIDE; t.vertical = vertical; t.global = global;
-    width = tree[object].ob_width; height = tree[object].ob_height;
-    x += tree[object].ob_x; y += tree[object].ob_y;
-    if (tree[object].ob_flags & FL3DOBJ) {
-        width += 2L*ADJ3DSTD; height += 2L*ADJ3DSTD;
-        if (!(tree[parent].ob_flags & FL3DOBJ)) { x -= ADJ3DSTD; y -= ADJ3DSTD; }
-    }
-    if (width <= 0 || width > 32767L || height <= 0 || height > 32767L ||
-        (vertical ? height > t.bounds.g_h : width > t.bounds.g_w) ||
-        x < -32768L || x > 32767L || y < -32768L || y > 32767L || !rectangle(x,y,width,height)) goto done;
-    t.box.g_x = x; t.box.g_y = y; t.box.g_w = width; t.box.g_h = height;
     valid = TRUE;
 done:
-    if (aes_resource_discard(parents) != E_OK) valid = FALSE;
-    return valid && aes_graphics_track(&t) ? t.result1 : 0;
+    if (aes_resource_discard(parents) != E_OK || !valid) return 0;
+    return aes_slidebox_at(tree+parent,tree+object,x,y,border,vertical,global);
 }

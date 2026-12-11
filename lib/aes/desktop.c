@@ -210,23 +210,50 @@ LONG aes_desktop_dispatch(AESGLOBAL *global)
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) result = EACCDN;
     return result;
 }
-WORD aes_desktop_set(OBJECT *tree, WORD root, AESGLOBAL *global)
+/* Consume the prepared classic descriptor even when installation fails. */
+static WORD set_desktop(OBJECT *tree, void *classic, WORD root, AESGLOBAL *global)
 {
     AES_DESKTOP_STATE *retained;
-    LONG session = aes_application_session(global), result;
-    if (session < 0) return 0;
-    retained = desktop_state(global);
-    if (retained->painting || (tree && root < 0) ||
-        (tree && !mt_objc_draw(tree,root,8,0,0,0,0,global)) ||
-        !mt_wind_update(BEG_UPDATE,global)) return 0;
-    result = cuis_call6(CUIS_BACKGROUND,session,1,0,0,0,0);
-    if (result == E_OK) {
-        retained->tree = tree; retained->root = tree ? root : ROOT; retained->installed = TRUE;
-        free_regions(&retained->regions);
+    LONG session = aes_application_session(global), result = EACCDN;
+    if (session >= 0) {
+        retained = desktop_state(global);
+        if (!retained->painting && mt_wind_update(BEG_UPDATE,global)) {
+            result = cuis_call6(CUIS_BACKGROUND,session,1,0,0,0,0);
+            if (result == E_OK) {
+                retained->tree = tree;
+                retained->root = tree || classic ? root : ROOT;
+                retained->installed = TRUE;
+                free_regions(&retained->regions);
+#if !defined(__m68k__)
+                {
+                    AES_CLASSIC_TREES *trees = aes_classic_trees(global);
+                    void *previous = trees->desktop;
+                    trees->desktop = classic;
+                    classic = previous;
+                }
+#endif
+            }
+            if (!mt_wind_update(END_UPDATE,global)) result = EACCDN;
+        }
     }
-    if (!mt_wind_update(END_UPDATE,global)) result = EACCDN;
+    if (classic) (void)aes_resource_discard(classic);
     return result == E_OK;
 }
+
+WORD aes_desktop_set(OBJECT *tree, WORD root, AESGLOBAL *global)
+{
+    if (aes_application_session(global) < 0 || desktop_state(global)->painting ||
+        (tree && (root < 0 || !mt_objc_draw(tree,root,8,0,0,0,0,global)))) return 0;
+    return set_desktop(tree,NULL,root,global);
+}
+
+#if !defined(__m68k__)
+WORD aes_desktop_set_classic(void *classic, WORD root, AESGLOBAL *global)
+{
+    return set_desktop(NULL,classic,root,global);
+}
+#endif
+
 WORD aes_desktop_get(OBJECT **tree, WORD *root, AESGLOBAL *global)
 {
     AES_DESKTOP_STATE *retained;

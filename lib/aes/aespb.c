@@ -268,37 +268,6 @@ static BOOL object_payload(const OBJECT *object, BOOL edit)
     }
 }
 
-/* A tree may contain detached objects, which a later objc_add can attach.
- * Mark connected object indices and reject cycles in any detached subtree. */
-static BOOL object_roots(const WORD *parents, UBYTE *state, unsigned int count)
-{
-    enum { VISITING = 1, CONNECTED, DETACHED };
-    unsigned int i;
-    WORD node;
-    UBYTE result;
-
-    memset(state,0,count);
-    state[ROOT] = CONNECTED;
-    for (i = 1; i < count; i++) {
-        node = (WORD)i;
-        while (node != NIL && !state[node]) {
-            state[node] = VISITING;
-            node = parents[node];
-        }
-        if (node != NIL && state[node] == VISITING) return FALSE;
-        result = node != NIL && state[node] == CONNECTED ? CONNECTED : DETACHED;
-        node = (WORD)i;
-        while (node != NIL && state[node] == VISITING) {
-            state[node] = result;
-            node = parents[node];
-        }
-    }
-    /* Normalize to booleans for operation-specific index checks. */
-    for (i = 1; i < count; i++) state[i] = state[i] == CONNECTED;
-    state[ROOT] = TRUE;
-    return TRUE;
-}
-
 static void check_draw_payload(void *context, OBJECT *tree, WORD index, LONG x, LONG y)
 {
     BOOL *ok = context;
@@ -362,7 +331,7 @@ static BOOL object_operands(const OBJECT *tree, WORD opcode, WORD index, WORD ot
     parents = aes_temporary_alloc(count*(sizeof(*parents)+sizeof(*connected)),global);
     if (!parents) return FALSE;
     connected = (UBYTE *)(parents+count);
-    if (!aes_object_map_parents(tree,count,parents) || !object_roots(parents,connected,count)) goto done;
+    if (!aes_object_map_parents(tree,count,parents) || !aes_object_roots(parents,connected,count)) goto done;
 
     if (opcode == OBJC_ADD) {
         if (other <= ROOT || parents[other] != NIL) goto done;
@@ -402,16 +371,6 @@ done:
     if (aes_resource_discard(parents) != E_OK) ok = FALSE;
     return ok;
 }
-
-#if !defined(__m68k__)
-BOOL aes_validate_classic_tree(const OBJECT *tree, WORD opcode, const WORD *input, AESGLOBAL *global)
-{
-    WORD object = opcode == GRAF_WATCHBOX ? input[1] : input[0];
-    WORD other = (opcode == GRAF_SLIDEBOX || opcode == MENU_POPUP) ? input[1] : NIL;
-    return object_operands(tree,opcode,object,other,input,global);
-}
-#endif
-
 
 static BOOL shell_write_operands(WORD mode, WORD execution, const void *command,
                                  const char *tail)

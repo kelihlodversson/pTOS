@@ -188,19 +188,6 @@ AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global)
 {
     return &aes_app_context(global)->classic_trees;
 }
-const OBJECT *aes_classic_retained_tree(AESGLOBAL *global, WORD opcode)
-{
-    AES_APP_CONTEXT *app = aes_app_context(global);
-    return opcode == MENU_BAR ? app->menu.tree : app->desktop.tree;
-}
-
-void aes_classic_unbind_tree(AESGLOBAL *global, WORD opcode)
-{
-    AES_APP_CONTEXT *app = aes_app_context(global);
-    if (opcode == MENU_BAR) app->menu.tree = NULL;
-    else app->desktop.tree = NULL;
-}
-
 #endif
 
 short mt_appl_exit(AESGLOBAL *global)
