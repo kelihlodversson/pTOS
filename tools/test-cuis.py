@@ -107,7 +107,27 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                     "PTOS_INCLUDE=" + str(ROOT / "include"), "PTOS_BUILD=" + str(bindings.parent),
                     "CC=" + os.environ.get("HOSTCC", "cc")], check=True)
 
+    object_tree = str(work / "object-tree.o")
+    subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
+                   ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-fno-exceptions",
+                    "-fno-rtti", "-Iinclude", "-c", "lib/aes/object_tree.cpp",
+                    "-o", object_tree], check=True)
+
+    resource_fix = str(work / "resource-fix.o")
+    subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
+                   ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-fno-exceptions",
+                    "-fno-rtti", "-Iinclude", "-c", "aes/shared/gemrcfix.cpp",
+                    "-o", resource_fix], check=True)
+
+    subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
+                   ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-Iinclude",
+                    resource_fix, "tests/cuis/classic_rcfix.cpp",
+                    "-o", str(work / "classic-rcfix")], check=True)
+    subprocess.run([str(work / "classic-rcfix")], check=True)
+
     def compile_native(command):
+        if "lib/aes/objects.c" in command:
+            command.append(object_tree)
         if any("_BINDINGS=" in str(arg) for arg in command) or any(str(arg).startswith("lib/aes/") and str(arg).endswith(".c") for arg in command):
             command += ["-DLIBAES_CONTEXTS"]
         if any(str(arg).startswith("lib/aes/") and str(arg).endswith(".c") for arg in command):
@@ -273,6 +293,11 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                 "lib/aes/objects.c", "aes/shared/gemobjtree.c", "aes/shared/gemobjbounds.c", "-o", str(work / "objects")]
     compile_native(command)
     subprocess.run([str(work / "objects")], check=True)
+    subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
+                   ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-Iinclude",
+                    object_tree, "tests/cuis/classic_offset.cpp",
+                    "-o", str(work / "classic-offset")], check=True)
+    subprocess.run([str(work / "classic-offset")], check=True)
     command = shlex.split(os.environ.get("HOSTCC", "cc"))
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
@@ -345,7 +370,7 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                 "-ffunction-sections", "-fdata-sections", "-I" + temp, "-Iinclude", "-Iaes", "-Iaes/shared", "-Ilib/aes", "-Ilib/ldso",
                 '-DAES_RSC_BINDINGS="resource_bindings.h"', "-Dgetauxval=aes_test_getauxval", "-Dgetenv=aes_test_getenv", "-Dsprintf=aes_resource_test_sprintf",
                 "tests/cuis/resources.c", "tests/cuis/gem_resources.c", "lib/aes/resources.c", "lib/aes/startup.c", "aes/shared/rsload_portable.c",
-                "aes/shared/gemrsaddr.c", "aes/shared/gemrcfix.c", "aes/shared/gemlayout.c", "util/string.c", "-Wl,--gc-sections", "-o", str(work / "resources")]
+                "aes/shared/gemrsaddr.c", resource_fix, "aes/shared/gemlayout.c", "util/string.c", "-Wl,--gc-sections", "-o", str(work / "resources")]
     compile_native(command)
     subprocess.run([str(work / "resources"), str(fixture), "aes/gem.rsc"], check=True)
     # These resource IDs/data are generated, and a clean checkout has neither

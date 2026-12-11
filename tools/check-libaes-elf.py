@@ -24,6 +24,7 @@ def require_dependencies(path, expected):
     dynamic = subprocess.check_output(["readelf", "--wide", "--dynamic", str(path)], text=True)
     needed = set(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]$", dynamic, re.MULTILINE))
     assert expected <= needed, (path, "missing DT_NEEDED libraries", expected - needed)
+    assert not any(name.startswith(("libstdc++", "libsupc++", "libc++")) for name in needed), (path, needed)
 
 
 def check_mutable_state(library):
@@ -54,6 +55,7 @@ def check(library, archive, clients):
     require_dependencies(library, {"libvdi.so"})
     expected = set(re.findall(r"\bmt_\w+\b", (ROOT / "lib/aes/exports.map").read_text()))
     dynamic = symbols(library, True)
+    assert not any(name.startswith(("__cxa_", "__gxx_", "_Unwind_")) for name in dynamic), dynamic
     public = {name for name, value in dynamic.items()
               if value["section"] != "UND" and value["bind"] in {"GLOBAL", "WEAK"}}
     public_entries = expected | {"aes", "aes_prg"}
@@ -66,7 +68,7 @@ def check(library, archive, clients):
         if len(fields) == 3:
             definitions.add(fields[2])
     native_only = {"mt_graf_surface_handle", "mt_graf_xor_begin", "mt_graf_xor_end",
-                   "mt_wind_draw_begin", "mt_wind_draw_end"}
+                   "mt_wind_draw_begin", "mt_wind_draw_end", "mt_objc_offset_68k", "mt_objc_tree_68k", "mt_objc_layout_68k"}
     assert native_only <= expected, ("missing native-only exports", native_only - expected)
     bindings = {name[3:] for name in expected - native_only} | state | {"inside", "rc_constrain", "rc_equal", "rc_intersect", "rc_union"}
     assert definitions == bindings, ("GEMlib archive ownership", definitions - bindings, bindings - definitions)

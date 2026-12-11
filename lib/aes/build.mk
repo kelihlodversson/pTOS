@@ -89,6 +89,14 @@ $(LIBAES_OBJDIR)/objtree.o: aes/shared/gemobjtree.c aes/shared/gemobjtree.h incl
 $(LIBAES_OBJDIR)/objects.o: lib/aes/objects.c aes/shared/gemobjbounds.h aes/shared/gemobjtree.h lib/aes/native_bindings.h include/obdefs.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -c $< -o $@
+LIBAES_CXX ?= $(patsubst %gcc,%g++,$(LDSO_CC))
+ifeq ($(LIBAES_CXX),cc)
+LIBAES_CXX := c++
+endif
+$(LIBAES_OBJDIR)/object_tree.o: lib/aes/object_tree.cpp aes/shared/gemobjbounds.h include/libaes_classic.h include/libaes.h include/obdefs.h $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LIBAES_CXX) $(filter-out -std=%,$(LIBAES_CFLAGS)) -std=gnu++17 \
+	    -fno-exceptions -fno-rtti -fno-threadsafe-statics -c $< -o $@
 $(LIBAES_OBJDIR)/gemlayout.o: aes/shared/gemlayout.c aes/shared/gemlayout.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
@@ -134,16 +142,17 @@ $(LIBAES_OBJDIR)/alerts.o: lib/aes/alerts.c lib/aes/alert_context.h include/aesg
 $(LIBAES_OBJDIR)/form_resources.o: aes/shared/gem_rsc.c aes/shared/gem_rsc.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -DAES_RESOURCE_FSEL -DAES_RESOURCE_STRINGS_LOCAL -ffunction-sections -fdata-sections -c $< -o $@
-LIBAES_RESOURCE_OBJECTS = $(LIBAES_OBJDIR)/gemrcfix.o $(LIBAES_OBJDIR)/resource_loader.o $(LIBAES_OBJDIR)/gemrsaddr.o $(LIBAES_OBJDIR)/resources.o
+LIBAES_RESOURCE_OBJECTS = $(LIBAES_OBJDIR)/resource_reloc.o $(LIBAES_OBJDIR)/resource_loader.o $(LIBAES_OBJDIR)/gemrsaddr.o $(LIBAES_OBJDIR)/resources.o
 $(LIBAES_OBJDIR)/resource_loader.o: aes/shared/rsload_portable.c lib/aes/resource_bindings.h lib/aes/resource_context.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Ilib/aes -Iaes -Iaes/shared -DAES_RSC_BINDINGS='"resource_bindings.h"' -ffunction-sections -fdata-sections -c $< -o $@
 $(LIBAES_OBJDIR)/gemrsaddr.o: aes/shared/gemrsaddr.c lib/aes/resource_bindings.h lib/aes/resource_context.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Ilib/aes -Iaes -Iaes/shared -DAES_RSC_BINDINGS='"resource_bindings.h"' -ffunction-sections -fdata-sections -c $< -o $@
-$(LIBAES_OBJDIR)/gemrcfix.o: aes/shared/gemrcfix.c aes/shared/gemrcfix.h include/aesglobal.h $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/resource_reloc.o: aes/shared/gemrcfix.cpp lib/aes/classic_gem.hpp aes/shared/gemrcfix.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
-	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
+	$(LIBAES_CXX) $(filter-out -std=%,$(LIBAES_CFLAGS)) -std=gnu++17 \
+	    -fno-exceptions -fno-rtti -fno-threadsafe-statics -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
 $(LIBAES_OBJDIR)/resources.o: lib/aes/resources.c lib/ldso/launch.h aes/shared/gemrcfix.h lib/aes/resource_context.h lib/aes/application.h lib/aes/layout.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Ilib/ldso/client -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
@@ -177,7 +186,7 @@ $(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h aes/gemobjop.h aes/shar
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 
-LIBAES_OBJECTS = $(LIBAES_OBJDIR)/aespb.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
+LIBAES_OBJECTS = $(LIBAES_OBJDIR)/object_tree.o $(LIBAES_OBJDIR)/aespb.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
     $(LIBAES_OBJDIR)/directory_alias.o $(LIBAES_OBJDIR)/formatter.o $(LIBAES_OBJDIR)/startup.o \
     $(LIBAES_OBJDIR)/lifecycle.o $(LIBAES_OBJDIR)/shell_arguments.o $(LIBAES_OBJDIR)/children.o \
     $(LIBAES_OBJDIR)/shell_metadata.o $(LIBAES_OBJDIR)/shell_buffer.o $(LIBAES_OBJDIR)/shell.o \

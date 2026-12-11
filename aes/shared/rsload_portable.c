@@ -18,6 +18,7 @@
 #include "string.h"
 
 #include "rsload.h"
+#include "rsc_disk_header.h"
 #include AES_RSC_BINDINGS
 
 /* RSC records on disk are always big-endian and have these fixed sizes. */
@@ -29,25 +30,6 @@
 #define DISK_CICONBLK_SIZE  38
 #define DISK_CICON_SIZE     22
 #define DISK_USERBLK_SIZE   8
-
-#define D_RSH_VRSN          0
-#define D_RSH_OBJECT        2
-#define D_RSH_TEDINFO       4
-#define D_RSH_ICONBLK       6
-#define D_RSH_BITBLK        8
-#define D_RSH_FRSTR         10
-#define D_RSH_STRING        12
-#define D_RSH_IMDATA        14
-#define D_RSH_FRIMG         16
-#define D_RSH_TRINDEX       18
-#define D_RSH_NOBS          20
-#define D_RSH_NTREE         22
-#define D_RSH_NTED          24
-#define D_RSH_NIB           26
-#define D_RSH_NBB           28
-#define D_RSH_NSTRING       30
-#define D_RSH_NIMAGES       32
-#define D_RSH_RSSIZE        34
 
 #define D_OBJ_NEXT          0
 #define D_OBJ_HEAD          2
@@ -122,30 +104,6 @@ static WORD disk_word(const struct disk_rsc *disk, LONG offset)
     return (WORD)disk_uword(disk, offset);
 }
 
-static void disk_decode_rshdr(struct disk_rsc *disk)
-{
-    RSHDR *hdr = &disk->hdr;
-
-    hdr->rsh_vrsn = disk_uword(disk, D_RSH_VRSN);
-    hdr->rsh_object = disk_uword(disk, D_RSH_OBJECT);
-    hdr->rsh_tedinfo = disk_uword(disk, D_RSH_TEDINFO);
-    hdr->rsh_iconblk = disk_uword(disk, D_RSH_ICONBLK);
-    hdr->rsh_bitblk = disk_uword(disk, D_RSH_BITBLK);
-    hdr->rsh_frstr = disk_uword(disk, D_RSH_FRSTR);
-    hdr->rsh_string = disk_uword(disk, D_RSH_STRING);
-    hdr->rsh_imdata = disk_uword(disk, D_RSH_IMDATA);
-    hdr->rsh_frimg = disk_uword(disk, D_RSH_FRIMG);
-    hdr->rsh_trindex = disk_uword(disk, D_RSH_TRINDEX);
-    hdr->rsh_nobs = disk_word(disk, D_RSH_NOBS);
-    hdr->rsh_ntree = disk_word(disk, D_RSH_NTREE);
-    hdr->rsh_nted = disk_word(disk, D_RSH_NTED);
-    hdr->rsh_nib = disk_word(disk, D_RSH_NIB);
-    hdr->rsh_nbb = disk_word(disk, D_RSH_NBB);
-    hdr->rsh_nstring = disk_word(disk, D_RSH_NSTRING);
-    hdr->rsh_nimages = disk_word(disk, D_RSH_NIMAGES);
-    hdr->rsh_rssize = disk_uword(disk, D_RSH_RSSIZE);
-}
-
 static BOOL disk_header(struct disk_rsc *disk, const void *base, LONG available)
 {
     LONG length;
@@ -154,7 +112,7 @@ static BOOL disk_header(struct disk_rsc *disk, const void *base, LONG available)
         return FALSE;
     disk->base = base;
     disk->size = available;
-    disk_decode_rshdr(disk);
+    rsc_disk_header(disk->base, &disk->hdr);
     length = disk->hdr.rsh_rssize;
     if (disk->hdr.rsh_vrsn & NEW_FORMAT_RSC)
     {
@@ -884,7 +842,7 @@ WORD rs_readit(AES_RESOURCE_PARAM AESGLOBAL *pglobal,UWORD fd)
         return FALSE;           /* error or short read */
     disk.base = header;
     disk.size = DISK_RSHDR_SIZE;
-    disk_decode_rshdr(&disk);
+    rsc_disk_header(disk.base, &disk.hdr);
     rslsize = disk.hdr.rsh_rssize;
     if (disk.hdr.rsh_vrsn & NEW_FORMAT_RSC)
     {

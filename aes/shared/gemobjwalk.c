@@ -9,6 +9,7 @@
 #include "funcdef.h"
 #include "gemgsxif.h"
 #include "gemobjop.h"
+#include "gemobjbounds.h"
 #include "gemgraf.h"
 #include "optimopt.h"
 #include "rectfunc.h"
@@ -36,9 +37,6 @@ BYTE ob_sst(OBJECT *tree, WORD obj, OBSPEC *pspec, WORD *pstate, WORD *ptype,
     th = 0;
     switch(*ptype)
     {
-    case G_TITLE:
-        th = 1;
-        break;
     case G_TEXT:
     case G_BOXTEXT:
     case G_FTEXT:
@@ -52,18 +50,8 @@ BYTE ob_sst(OBJECT *tree, WORD obj, OBSPEC *pspec, WORD *pstate, WORD *ptype,
     case G_IBOX:
         th = pspec->obspec.framesize;
         break;
-    case G_BUTTON:
-        th--;
-        if (objptr->ob_flags & EXIT)
-            th--;
-        if (objptr->ob_flags & DEFAULT)
-            th--;
-        break;
     }
-
-    if (th > 128)
-        th -= 256;
-    *pth = th;
+    *pth = ob_box_thickness(*ptype, objptr->ob_flags, th);
 
     return pspec->obspec.character;  /* only useful for G_BOXCHAR */
 }

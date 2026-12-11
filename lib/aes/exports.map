@@ -57,6 +57,9 @@
         mt_objc_edit;
         mt_objc_find;
         mt_objc_offset;
+        mt_objc_offset_68k;
+        mt_objc_tree_68k;
+        mt_objc_layout_68k;
         mt_objc_order;
         mt_objc_sysvar;
         mt_rsrc_free;
