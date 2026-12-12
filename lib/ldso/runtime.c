@@ -33,7 +33,8 @@ int dl_boot_drive(void) { return bootdrive; }
 
 /* LD.SO itself can be in the scope. Keep the relocation plan outside all
  * ELF images, including the interpreter's own data and BSS. */
-int dl_bind_file(DL_FILE_IMAGE *f, const DL_OBJECT *const *scope, unsigned count)
+static int bind_file(DL_FILE_IMAGE *f, const DL_OBJECT *const *scope, unsigned count,
+                     const DL_IMAGE *const *copy_images)
 {
     const DL_OBJECT *o = &f->object;
     uint32_t planned, capacity = o->relasz / 12 + o->relsz / 8 + o->pltrelsz / 8;
@@ -46,9 +47,14 @@ int dl_bind_file(DL_FILE_IMAGE *f, const DL_OBJECT *const *scope, unsigned count
         scratch = (DL_RELOC_WRITE *)(uintptr_t)storage;
     }
     rc = dl_relocate(o, (unsigned char *)o->image, scope, count, f->writable, f->nwritable,
-                     scratch, capacity, &planned, &dl_reloc_backend);
+                     scratch, capacity, &planned, &dl_reloc_backend, copy_images);
     if (scratch) dl_syscall(0x49, (uintptr_t)scratch, 0, 0, 0, 0, 0);
     return rc == DL_OK;
+}
+
+int dl_bind_file(DL_FILE_IMAGE *f, const DL_OBJECT *const *scope, unsigned count)
+{
+    return bind_file(f, scope, count, 0);
 }
 
 static uint32_t word(const unsigned char *p)
@@ -256,6 +262,7 @@ uint32_t dl_runtime(const uint32_t *stack)
     const uint32_t *aux, *v;
     uint32_t i, phdr = 0, phnum = 0, entry = 0, base = 0, bias = UINT32_MAX;
     const unsigned char *header;
+    const DL_IMAGE *copy_images[DL_MAX_OBJECTS];
     DL_MAPPING root;
     DL_LAUNCH *launch = 0;
     const DL_LAUNCH_VECTORS *launch_vectors = 0;
@@ -291,12 +298,18 @@ uint32_t dl_runtime(const uint32_t *stack)
     root.object = objects[0].file.object; root.identity = 1; root.cookie = &objects[0];
     used_objects = 1;
     if (dl_graph_open(&graph, &root, &operations, 0)) return fail();
-    for (i = 0; i < graph.count; i++) {
+    /* Relocate library data before copying its initial value into the
+     * executable. Symbol resolution still uses the executable-first scope. */
+    copy_images[0] = &objects[0].file.plan;
+    for (i = 1; i < graph.count; i++) {
         OBJECT *o = graph.nodes[i].mapping.cookie;
+        copy_images[i] = &o->file.plan;
         if (o == &self) continue;
-        error_name = i ? dl_string(&o->file.object, o->file.object.soname) : "main executable";
+        error_name = dl_string(&o->file.object, o->file.object.soname);
         if (!dl_bind_file(&o->file, graph.scope, graph.count)) goto error;
     }
+    error_name = "main executable";
+    if (!bind_file(&objects[0].file, graph.scope, graph.count, copy_images)) goto error;
     for (i = 0; i < graph.count; i++) {
         OBJECT *o = graph.nodes[i].mapping.cookie;
         if (o == &self) continue;

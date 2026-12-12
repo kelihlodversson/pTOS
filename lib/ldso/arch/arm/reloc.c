@@ -9,6 +9,7 @@
 #define R_ARM_NONE       0
 #define R_ARM_ABS32      2
 #define R_ARM_REL32      3
+#define R_ARM_COPY      20
 #define R_ARM_GLOB_DAT  21
 #define R_ARM_JUMP_SLOT 22
 #define R_ARM_RELATIVE  23
@@ -20,9 +21,10 @@ static int arm_kind(uint32_t type, DL_RELOC_KIND *out)
     switch (type) {
     case R_ARM_NONE: k.width = 0; k.flags = 0; break;
     case R_ARM_ABS32: case R_ARM_REL32: case R_ARM_GLOB_DAT: break;
+    case R_ARM_COPY: k.width = 0; k.flags = DL_RELOC_COPY; break;
     case R_ARM_JUMP_SLOT: k.flags |= DL_RELOC_PLT; break;
     case R_ARM_RELATIVE: k.flags = DL_RELOC_RELATIVE; break;
-    default: return DL_UNSUPPORTED;     /* COPY, TLS, Thumb and the like */
+    default: return DL_UNSUPPORTED;     /* TLS, Thumb and the like */
     }
     *out = k;
     return DL_OK;

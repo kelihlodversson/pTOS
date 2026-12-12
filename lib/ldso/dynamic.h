@@ -75,6 +75,9 @@ int dl_read_dynamic(DL_OBJECT *out, const unsigned char *image,
 /* A validated, terminated string within DT_STRTAB, or NULL. */
 const char *dl_string(const DL_OBJECT *object, uint32_t offset);
 
+/* Read an entry from the validated dynamic symbol table. */
+int dl_read_symbol(const DL_OBJECT *object, uint32_t index, DL_SYMBOL *symbol);
+
 /* One object's exported symbol, not a global resolution policy.  Hidden,
  * internal, local and undefined symbols are excluded.  Weak and protected
  * definitions are eligible; caller order determines interposition.  A found

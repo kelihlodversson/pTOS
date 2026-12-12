@@ -114,12 +114,10 @@ startup or the runtime linker's constructor execution. The graph discovers lible
 from libtest.so's actual DT_NEEDED rather than preloading it.
 
 The x32 backend supports NONE, RELATIVE, RELATIVE64, GLOB_DAT, JUMP_SLOT,
-32, 32S, PC32 and 64 RELA relocations.  x32 pointers are 32 bits, but some
+32, 32S, PC32, 64 and COPY RELA relocations.  x32 pointers are 32 bits, but some
 relocation slots are 64 bits; relocation width is a property of the type,
 not sizeof(void *).  Check signed/unsigned overflow as specified for each
 type.  Reject unsupported relocation types before starting the application.
-Initial applications should use PIC accesses to data even in ET_EXEC,
-avoiding COPY relocations until copy-relocation semantics are implemented.
 
 GNU-hash-only objects, TLS, symbol versioning, IFUNC, STB_GNU_UNIQUE,
 SHN_COMMON, lazy binding, auditing and Linux libc
@@ -416,6 +414,13 @@ must be disjoint from all image views. Bounds are 4096 relocation records,
 RELR, versioning, symbolic binding and path tags are rejected by this initial
 relocation path. Final RELRO permissions and architecture cache synchronization
 remain mapper responsibilities.
+
+COPY relocations (#1162) in the startup executable copy the bytes of a
+same-sized, exported data object from a readable segment of a dependency
+into the executable's writable storage. LD.SO applies the dependencies'
+relocations first so pointers in the copied data are ready before preinit
+and constructors. Ordinary references still use the executable-first lookup
+scope, so libraries and the executable share the executable's copy.
 
 Start with eager binding for every object, regardless of a lazy-binding flag.
 Handle cyclic dependency graphs without repeated loads or unbounded recursion.
@@ -724,11 +729,12 @@ The tables are DT_REL: the addend of a relocation is the word at the place
 
     R_ARM_ABS32      S + A
     R_ARM_REL32      S + A - P
+    R_ARM_COPY       Copy the imported data object's bytes
     R_ARM_GLOB_DAT   S
     R_ARM_JUMP_SLOT  S   (the slot holds the address of the stub until then)
     R_ARM_RELATIVE   B + A
 
-Everything else (COPY, TLS, the Thumb ones) is refused before the program
+Everything else (such as TLS and the Thumb types) is refused before the program
 starts, as are DT_TEXTREL, GNU-hash-only objects and the like.  Binding is
 eager.  The system call is svc 1 (r0 the function, r1-r6 the arguments),
 including the six of Mmap().
@@ -778,6 +784,7 @@ d1 holds the finalizer (0 from the kernel; LD.SO passes its own on).  The
 tables are DT_RELA.  Supported types:
 
     R_68K_32         S + A, modulo 2**32
+    R_68K_COPY       Copy the imported data object's bytes
     R_68K_GLOB_DAT   S + A, modulo 2**32 (the linkers write 0 as the addend)
     R_68K_JMP_SLOT   S + A, likewise
     R_68K_RELATIVE   B + A
