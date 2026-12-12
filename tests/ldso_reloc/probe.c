@@ -184,12 +184,12 @@ int x32_ldso_probe(void)
         }
         if (dl_relocate(&leaf.object, (unsigned char *)(uintptr_t)leaf.address,
                          graph.scope, graph.count, leaf.writable, leaf.nwritable, work, 32, &written,
-                         &dl_reloc_backend)) {
+                         &dl_reloc_backend, 0)) {
             rc = 3; goto done;
         }
         if (dl_relocate(&library.object, (unsigned char *)(uintptr_t)library.address,
                          graph.scope, graph.count, library.writable, library.nwritable, work, 32, &written,
-                         &dl_reloc_backend)) {
+                         &dl_reloc_backend, 0)) {
             rc = 4; goto done;
         }
         if (!seal(&leaf) || !seal(&library)) {

@@ -46,14 +46,14 @@ obj/ldso/dynamic.o: lib/ldso/dynamic.c lib/ldso/dynamic.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_CFLAGS) -c $< -o $@
 
-obj/ldso/relocate.o: lib/ldso/relocate.c lib/ldso/relocate.h lib/ldso/dynamic.h $(AUTOCONF_H)
+obj/ldso/relocate.o: lib/ldso/relocate.c lib/ldso/relocate.h lib/ldso/image.h lib/ldso/dynamic.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_CFLAGS) -c $< -o $@
 
 LDSO_BACKEND-$(ARCH_X86_64) = lib/ldso/arch/x32/reloc.c
 LDSO_BACKEND-$(ARCH_ARM) = lib/ldso/arch/arm/reloc.c
 LDSO_BACKEND-$(ARCH_M68K) = lib/ldso/arch/m68k/reloc.c
-obj/ldso/backend.o: $(LDSO_BACKEND-y) lib/ldso/relocate.h lib/ldso/dynamic.h $(AUTOCONF_H)
+obj/ldso/backend.o: $(LDSO_BACKEND-y) lib/ldso/relocate.h lib/ldso/image.h lib/ldso/dynamic.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_CFLAGS) -c $< -o $@
 
@@ -188,7 +188,8 @@ LDSO_STATIC_TEST_APP += $(LDSO_VECTOR_TEST_PRG)
 endif
 endif
 endif
-obj/ldso/test/soapp.elf: LDSO_RUNTIME_APP_LINK = -no-pie $(LDSO_APP_BASE)
+# Direct data references in ET_EXEC exercise COPY; the PIE uses the GOT.
+obj/ldso/test/soapp.elf: LDSO_RUNTIME_APP_LINK = -fno-pic -fno-pie -no-pie $(LDSO_APP_BASE)
 obj/ldso/test/soapp-pie.elf: LDSO_RUNTIME_APP_LINK = -pie -Wl,-z,noexecstack
 obj/ldso/test/soapp.elf obj/ldso/test/soapp-pie.elf: $(LDSO_TEST_START-y) tests/ldso_runtime/program.c $(LDSO_SYSCALL-y) $(LDSO_TEST_SUPPORT-y) obj/ldso/test/libdyn.so $(AUTOCONF_H)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LDSO_CFLAGS) $(LDSO_TEST_DEFS-y) -nostdlib $(LDSO_RUNTIME_APP_LINK) \
