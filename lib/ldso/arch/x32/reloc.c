@@ -8,6 +8,7 @@
 #define R_NONE        0
 #define R_64          1
 #define R_PC32        2
+#define R_COPY        5
 #define R_GLOB_DAT    6
 #define R_JUMP_SLOT   7
 #define R_RELATIVE    8
@@ -23,6 +24,7 @@ static int x32_kind(uint32_t type, DL_RELOC_KIND *out)
     case R_NONE: k.width = 0; k.flags = 0; break;
     case R_64: k.width = 8; break;
     case R_PC32: case R_32: case R_32S: case R_GLOB_DAT: break;
+    case R_COPY: k.width = 0; k.flags = DL_RELOC_COPY; break;
     case R_JUMP_SLOT: k.flags |= DL_RELOC_PLT; break;
     case R_RELATIVE: k.flags = DL_RELOC_RELATIVE; break;
     case R_RELATIVE64: k.width = 8; k.flags = DL_RELOC_RELATIVE; break;

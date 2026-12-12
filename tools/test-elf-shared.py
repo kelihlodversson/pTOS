@@ -76,7 +76,8 @@ class WriteRange(C.Structure):
 
 
 class Write(C.Structure):
-    _fields_ = [("offset", C.c_uint32), ("width", C.c_uint32), ("value", C.c_uint64)]
+    _fields_ = [("offset", C.c_uint32), ("width", C.c_uint32), ("value", C.c_uint64),
+                ("source", C.c_void_p)]
 
 
 class Backend(C.Structure):
@@ -232,7 +233,8 @@ class Metadata(unittest.TestCase):
                                        C.POINTER(C.POINTER(Object)), C.c_uint32,
                                        C.POINTER(WriteRange), C.c_uint32,
                                        C.POINTER(Write), C.c_uint32,
-                                       C.POINTER(C.c_uint32), C.POINTER(Backend)]
+                                       C.POINTER(C.c_uint32), C.POINTER(Backend),
+                                       C.POINTER(C.POINTER(Image))]
         cls.lib.dl_relocate.restype = C.c_int
         cls.lib.dl_graph_open.argtypes = [C.POINTER(Graph), C.POINTER(Mapping),
                                           C.POINTER(GraphOps), C.c_void_p]
@@ -339,16 +341,19 @@ class Metadata(unittest.TestCase):
             self.assertEqual(address.value, 0xDEADBEEF)
         return rc, address.value
 
-    def relocate(self, obj, memory, objects=None, ranges=((2048, 256),), capacity=64, backend=None):
+    def relocate(self, obj, memory, objects=None, ranges=((2048, 256),), capacity=64,
+                 backend=None, copy_images=None):
         objects = [obj] if objects is None else objects
         scope = (C.POINTER(Object) * len(objects))(*(C.pointer(o) for o in objects))
         writable = (WriteRange * len(ranges))(*(WriteRange(*r) for r in ranges))
         work = (Write * max(1, capacity))()
         written = C.c_uint32(123)
+        if copy_images is not None:
+            copy_images = (C.POINTER(Image) * len(objects))(*(C.pointer(plan) for plan in copy_images))
         before = bytes(memory)
         rc = self.lib.dl_relocate(C.byref(obj), memory, scope, len(objects), writable,
                                   len(ranges), work, capacity, C.byref(written),
-                                  C.byref(self.backend if backend is None else backend))
+                                  C.byref(self.backend if backend is None else backend), copy_images)
         if rc:
             self.assertEqual(written.value, 0)
             self.assertEqual(bytes(memory), before, "failed relocation mutated the object")
@@ -361,6 +366,43 @@ class Metadata(unittest.TestCase):
         rc, obj, memory = self.parse(data, bias=bias, dynamic=dynamic, size=size)
         self.assertEqual(rc, 0)
         return obj, memory
+
+    def test_copy_relocation_uses_dependency_definition(self):
+        target, source = 2080, 512
+        payload = b"\x00\x01\x80\xff\x02\x03\x04"
+        size = len(payload)
+
+        def set_destination(data):
+            struct.pack_into("=II", data, 212, target, size)
+
+        main, memory = self.parse_relocations(
+            entries=[(2048, 8, 0, 24), (target, 5, 1, 0)], mutate=set_destination)
+        data = fixture()
+        struct.pack_into("=I", data, 216, size)
+        data[source:source + size] = payload
+        rc, library, library_memory = self.parse(data, bias=0x3000000)
+        self.assertEqual(rc, 0)
+        mapping = Image(nload=1)
+        mapping.loads[0] = Load(0, source, size, size, 4, 1)
+        scope, images = [main, library], [Image(), mapping]
+        self.assertEqual(self.resolve(library, 1, scope), (0, main.bias + target))
+
+        self.assertEqual(self.relocate(main, memory, objects=scope)[0], -2)
+        self.assertEqual(self.relocate(main, memory, copy_images=[Image()])[0], -3)
+        self.assertEqual(self.relocate(main, memory, objects=scope, copy_images=images,
+                                       ranges=[(2048, target - 2048 + size - 1)])[0], -1)
+        mapping.loads[0].memsz = size - 1
+        self.assertEqual(self.relocate(main, memory, objects=scope, copy_images=images)[0], -1)
+        mapping.loads[0].memsz = size
+        struct.pack_into("=I", library_memory, 216, size - 1)
+        self.assertEqual(self.relocate(main, memory, objects=scope, copy_images=images)[0], -2)
+        struct.pack_into("=I", library_memory, 216, size)
+
+        rc, writes = self.relocate(main, memory, objects=scope, copy_images=images)
+        self.assertEqual(rc, 0)
+        self.assertEqual([write.width for write in writes], [4, size])
+        self.assertEqual(memory[target - 1:target + size + 1], b"\xa5" + payload + b"\xa5")
+        self.assertEqual(library_memory[source:source + size], payload)
 
     def test_zero_sized_symbols_at_image_boundary(self):
         for info, visibility in [(0x10, 0), (0x11, 0), (0x01, 0), (0x11, 1), (0x11, 2), (0x11, 3)]:
@@ -1273,12 +1315,13 @@ class Metadata(unittest.TestCase):
         self.assertEqual(compute(RELATIVE, 0x70000000, 0, -4), (0, 0x6ffffffc))   # a negative addend
         self.assertEqual(compute(RELATIVE, 0xffffff00, 0, 0x1000), (0, 0xf00))   # modulo 2**32
         self.assertEqual(compute(RELATIVE, 0, 0, -4), (0, 0xfffffffc))
-        self.assertEqual(compute(20, 0, 0, 0)[0], -2)                        # R_ARM_COPY
         self.assertEqual(compute(0, 0, 0, 0), (0, 0))                        # NONE
         info = (C.c_uint32 * 2)()
         for kind_type, width in ((ABS32, 4), (RELATIVE, 4), (JUMP_SLOT, 4)):
             self.assertEqual(kind(kind_type, C.byref(info)), 0)
             self.assertEqual(info[0], width)
+        self.assertEqual(kind(20, C.byref(info)), 0)                         # R_ARM_COPY
+        self.assertEqual(tuple(info), (0, 8))
         self.assertEqual(kind(38, C.byref(info)), -2)                        # an x32 type
 
     def test_m68k_relocation_formulas(self):
@@ -1316,6 +1359,8 @@ class Metadata(unittest.TestCase):
         info = (C.c_uint32 * 2)()
         self.assertEqual(kind(R32, C.byref(info)), 0)
         self.assertEqual(info[0], 4)
+        self.assertEqual(kind(19, C.byref(info)), 0)                         # R_68K_COPY
+        self.assertEqual(tuple(info), (0, 8))
         self.assertEqual(kind(8, C.byref(info)), -2)
 
     @unittest.skipUnless(shutil.which("m68k-unknown-ptos-prgelf-gcc"), "needs the pTOS m68k SDK")

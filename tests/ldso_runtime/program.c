@@ -3,9 +3,14 @@
 #include "../../include/mman.h"
 #include "../../include/pexecve.h"
 extern int answer(void), dynvalue, dynbss;
+extern int *dynpointer;
 int startup_log;
 int leaf(void) { return 11; }             /* executable interposes library leaf */
-static void preinit(void) { startup_log = 9; }
+static void preinit(void)
+{
+    /* Check the COPY contents before the library constructors change them. */
+    startup_log = dynvalue == 5 && !dynbss && dynpointer && *dynpointer == 17 ? 9 : -1;
+}
 __attribute__((used, section(".preinit_array"))) static void (*const pre)(void) = preinit;
 __attribute__((constructor)) static void init(void)
 {
