@@ -12,13 +12,20 @@ struct BigWord {
 
     void store(int16_t value)
     {
-        bytes[0] = uint16_t(value) >> 8;
-        bytes[1] = uint8_t(value);
+        uint16_t word = uint16_t(value);
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        word = __builtin_bswap16(word);
+#endif
+        __builtin_memcpy(bytes, &word, sizeof(word));
     }
 
     int16_t value() const
     {
-        const unsigned word = (unsigned(bytes[0]) << 8) | bytes[1];
+        uint16_t word;
+        __builtin_memcpy(&word, bytes, sizeof(word));
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        word = __builtin_bswap16(word);
+#endif
         return word <= INT16_MAX ? int16_t(word) : int16_t(int(word) - 65536);
     }
 };
@@ -28,16 +35,20 @@ struct BigLong {
 
     void store(uint32_t value)
     {
-        bytes[0] = uint8_t(value >> 24);
-        bytes[1] = uint8_t(value >> 16);
-        bytes[2] = uint8_t(value >> 8);
-        bytes[3] = uint8_t(value);
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        value = __builtin_bswap32(value);
+#endif
+        __builtin_memcpy(bytes, &value, sizeof(value));
     }
 
     uint32_t value() const
     {
-        return (uint32_t(bytes[0]) << 24) | (uint32_t(bytes[1]) << 16) |
-               (uint32_t(bytes[2]) << 8) | bytes[3];
+        uint32_t value;
+        __builtin_memcpy(&value, bytes, sizeof(value));
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        value = __builtin_bswap32(value);
+#endif
+        return value;
     }
 };
 

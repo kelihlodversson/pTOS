@@ -29,6 +29,16 @@ are scoped in #884 (events, replay and application control), #885 (menus,
 objects and windowed forms), and #886 (window and clipboard extensions).
 Extended resource formats remain tracked in #836 and #849.
 
+On ARM and x32, the classic emulator integration uses the
+`mt_*_68k_direct` entry points from `include/libaes_classic.h`. The caller
+supplies the half-open ranges of identity-mapped guest RAM. libaes reads and
+writes classic data in place and handles its big-endian layout. Retained
+menu and desktop trees use the permanent ranges. The emulator supplies the
+USERDEF trampoline to execute guest code.
+
+The direct entry points replace the classic memory-callback ABI. Rebuild the
+emulator against the matching libaes when updating this integration.
+
 ## Source API and extension matrix
 
 Entry points | Status | Semantics and outstanding extensions | Evidence
@@ -47,15 +57,15 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `menu_register` | available | Six session-owned Desk entries, standard AC_OPEN menu IDs and REG_NEWNAME lookup labels. Accessories remain resident across ordinary application exits. Shutdown sends one AC_CLOSE per Desk entry after resetting accessory windows; complete shutdown also sends AP_TERM. | `lib/aes/application.c`, `lib/aes/menubar.c`, `tests/cuis/application.c`, `tests/cuis/session.c`
 `menu_attach`, `menu_istart`, `menu_settings` | unavailable | AES 3.30 attached-submenu/start-item/settings extensions. Extended menu capabilities are not advertised. | `lib/aes/popup.c`
 `objc_add`, `objc_delete`, `objc_order`, `objc_find`, `objc_offset` | available | Caller-local tree editing/traversal assumes valid indices and acyclic parent/sibling links; malformed links can loop or fault. Offset accumulation and find origins use WORD coordinates and can wrap outside their range. These calls do not inherit the drawing preflight's topology or LONG geometry checks. | `tests/cuis/objects.c`
-`mt_objc_offset_68k` | available | On ARM and x32, reads a classic big-endian OBJECT tree through the host integration interface. Returns native WORD coordinates after validating the tree extent and traversal. | `tests/cuis/classic_offset.cpp`
-`mt_objc_tree_68k` | available | On ARM and x32, dispatches validated classic OBJECT coordinate lookup, hit tests, link mutations, and state changes without redraw. | `tests/cuis/classic_offset.cpp`
-`mt_objc_layout_68k` | available | Uses workstation metrics to scale or center classic OBJECTs and validates shaded text and indirect specs. | `tests/cuis/classic_offset.cpp`
+`mt_objc_offset_68k_direct` | available | On ARM and x32, reads a classic big-endian OBJECT tree through the host integration interface. Returns native WORD coordinates after validating the tree extent and traversal. | `tests/cuis/classic_offset.cpp`
+`mt_objc_tree_68k_direct` | available | On ARM and x32, dispatches validated classic OBJECT coordinate lookup, hit tests, link mutations, and state changes without redraw. | `tests/cuis/classic_offset.cpp`
+`mt_objc_layout_68k_direct` | available | Uses workstation metrics to scale or center classic OBJECTs and validates shaded text and indirect specs. | `tests/cuis/classic_offset.cpp`
 `objc_draw`, `objc_change` | partial | Shared native painter, classic text/boxes/images/icons, USERDEF, colour icons and 3D flags. Extended object types/GDOS object fonts need separate coverage. | `tests/cuis/object_draw.c`, `tests/cuis/colour_objects.c`, `tests/cuis/three_d.c`
-`mt_objc_draw_68k`, `mt_userdef_68k` | partial | Walks classic trees on ARM and x32 using the native painter, including colour icons and guest USERDEF callbacks. The emulator supplies the callback trampoline and retains ownership of the tree. Extended object types remain unsupported. | `tests/cuis/classic_offset.cpp`, `tests/cuis/object_draw.c`, `tests/cuis/colour_objects.c`
-`mt_objc_form_68k` | available | Classic object edit and state changes, modal forms, keyboard and button handling, and watchbox/slidebox tracking on ARM and x32. | `tests/cuis/gem_forms.c`, `tests/cuis/gem_tracking.c`
-`mt_tree_install_68k`, `mt_tree_address_68k` | available | Register a caller-owned classic menu or desktop and recover its original guest address on ARM and x32. | `tests/cuis/menu_bar.c`, `tests/cuis/window_desktop_api.c`
-`mt_menu_item_68k` | available | Updates classic menu text, checkmarks, disabled state and title selection on ARM and x32. | `tests/cuis/menu_items.c`
-`mt_menu_popup_68k` | partial | Runs a classic popup on ARM and x32 and returns the original guest object indices. Covers standalone popup tracking without scrolling or nested submenus. | `tests/cuis/popup_track.c`, `tests/cuis/popup_menu.c`
+`mt_objc_draw_68k_direct`, `mt_userdef_68k` | partial | Walks classic trees on ARM and x32 using the native painter, including colour icons and guest USERDEF callbacks. The emulator supplies the callback trampoline and retains ownership of the tree. Extended object types remain unsupported. | `tests/cuis/classic_offset.cpp`, `tests/cuis/object_draw.c`, `tests/cuis/colour_objects.c`
+`mt_objc_form_68k_direct` | available | Classic object edit and state changes, modal forms, keyboard and button handling, and watchbox/slidebox tracking on ARM and x32. | `tests/cuis/gem_forms.c`, `tests/cuis/gem_tracking.c`
+`mt_tree_install_68k_direct`, `mt_tree_address_68k` | available | Register a caller-owned classic menu or desktop and recover its original guest address on ARM and x32. | `tests/cuis/menu_bar.c`, `tests/cuis/window_desktop_api.c`
+`mt_menu_item_68k_direct` | available | Updates classic menu text, checkmarks, disabled state and title selection on ARM and x32. | `tests/cuis/menu_items.c`
+`mt_menu_popup_68k_direct` | partial | Runs a classic popup on ARM and x32 and returns the original guest object indices. Covers standalone popup tracking without scrolling or nested submenus. | `tests/cuis/popup_track.c`, `tests/cuis/popup_menu.c`
 `mt_evnt_prepare_68k` | available | Ends a classic client's pending redraw scope before entering a native event wait on ARM and x32. | `tests/cdis/aes_redraw.c`, `tests/cuis/gem_events.c`
 `mt_appl_private_fd_68k` | available | Enumerates the native AES wait and backing-store descriptors so the host can keep them private from classic file operations on ARM and x32. | `tests/cuis/application.c`
 `mt_appl_abandon_68k` | available | Releases shared AES state after the guest's native process exits and the kernel closes its descriptors and endpoint. | `tests/cuis/application.c`
