@@ -81,43 +81,53 @@ static_assert(offsetof(OBJECT, ob_y) == offsetof(ClassicObject, y));
 #else
 struct ClassicTree {
     uint32_t address;
-    libaes_classic_read read_span;
-    void *context;
+    libaes_classic_memory memory;
+    uint32_t count{};
 
-    uint32_t count;
-    libaes_classic_write write_span;
+    uint32_t bytes_at(uint32_t at) const
+    {
+        for (const auto &span : memory.ram)
+            if (at >= span.start && at < span.end) return span.end - at;
+        for (const auto &span : memory.transient)
+            if (at >= span.start && at < span.end) return span.end - at;
+        return 0;
+    }
+
+    void *span(uint32_t at, uint32_t length) const
+    {
+        const uint32_t available = bytes_at(at);
+        return available && length <= available ? reinterpret_cast<void *>(uintptr_t(at)) : nullptr;
+    }
+
+    uint8_t *object_at(uint32_t index) const
+    {
+        return reinterpret_cast<uint8_t *>(uintptr_t(address) + index * sizeof(ClassicObject));
+    }
 
     bool load(uint32_t index, ClassicObject &object) const
     {
-        const uint32_t offset = index * sizeof(ClassicObject);
-        if (offset > UINT32_MAX - address ||
-            sizeof(ClassicObject) - 1 > UINT32_MAX - address - offset)
-            return false;
-        const void *span = read_span(context, address + offset, sizeof(ClassicObject));
-        if (!span) return false;
-        __builtin_memcpy(&object, span, sizeof(object));
+        if (index >= count) return false;
+        __builtin_memcpy(&object, object_at(index), sizeof(object));
         return true;
     }
 
     template<class Payload>
     bool load_at(uint32_t address, Payload &payload) const
     {
-        if (!address || (address & 1) || sizeof(payload) - 1 > UINT32_MAX - address)
-            return false;
-        const void *span = read_span(context, address, sizeof(payload));
-        if (!span) return false;
-        __builtin_memcpy(&payload, span, sizeof(payload));
+        if (!address || (address & 1)) return false;
+        const void *source = span(address, sizeof(payload));
+        if (!source) return false;
+        __builtin_memcpy(&payload, source, sizeof(payload));
         return true;
     }
 
     const char *string(uint32_t address, unsigned limit) const
     {
-        if (!address || limit > UINT32_MAX - address) return nullptr;
-        for (unsigned i = 0; i <= limit; ++i) {
-            const auto *byte = static_cast<const char *>(read_span(context, address + i, 1));
-            if (!byte) return nullptr;
-            if (!*byte) return static_cast<const char *>(read_span(context, address, i + 1));
-        }
+        if (!address) return nullptr;
+        const uint32_t available = bytes_at(address);
+        const auto *text = reinterpret_cast<const char *>(uintptr_t(address));
+        for (unsigned i = 0; i < available && i <= limit; ++i)
+            if (!text[i]) return text;
         return nullptr;
     }
 
@@ -147,32 +157,27 @@ struct ClassicTree {
 
     bool write_state(int16_t index, uint16_t value) const
     {
-        if (!write_span || index < ROOT || uint32_t(index) >= count) return false;
-        const uint32_t at = address + uint32_t(index) * sizeof(ClassicObject);
-        auto *span = static_cast<uint8_t *>(write_span(context, at, sizeof(ClassicObject)));
-        if (!span) return false;
+        if (index < ROOT || uint32_t(index) >= count) return false;
         BigWord state;
         state.store(int16_t(value));
-        __builtin_memcpy(span + offsetof(ClassicObject, state), &state, sizeof(state));
+        __builtin_memcpy(object_at(index) + offsetof(ClassicObject, state), &state, sizeof(state));
         return true;
     }
 
     bool write_geometry(uint32_t index, const BigWord *words, unsigned count) const
     {
-        if (!write_span || index >= this->count) return false;
-        const uint32_t object_address = address + index * sizeof(ClassicObject);
-        auto *span = static_cast<uint8_t *>(write_span(context, object_address, sizeof(ClassicObject)));
-        if (!span) return false;
-        __builtin_memcpy(span + offsetof(ClassicObject, x), words, count * sizeof(*words));
+        if (index >= this->count) return false;
+        __builtin_memcpy(object_at(index) + offsetof(ClassicObject, x), words, count * sizeof(*words));
         return true;
     }
 
     bool find_end()
     {
-        for (uint32_t index = 0; index <= INT16_MAX; ++index) {
-            ClassicObject object;
-            if (!load(index, object)) return false;
-            if (object.flags.value() & LASTOB) {
+        const uint32_t available = bytes_at(address) / sizeof(ClassicObject);
+        for (uint32_t index = 0; index < available && index <= INT16_MAX; ++index) {
+            BigWord flags;
+            __builtin_memcpy(&flags, object_at(index) + offsetof(ClassicObject, flags), sizeof(flags));
+            if (flags.value() & LASTOB) {
                 count = index + 1;
                 return true;
             }
@@ -195,17 +200,14 @@ struct ClassicTree {
     bool apply(const LinkChange *changes, unsigned count) const
     {
         void *fields[5];
-        if (!write_span || count > sizeof(fields) / sizeof(fields[0])) return false;
+        if (count > sizeof(fields) / sizeof(fields[0])) return false;
         for (unsigned i = 0; i < count; ++i) {
             const LinkChange &change = changes[i];
             if (change.object < ROOT || uint32_t(change.object) >= this->count) return false;
             const size_t field = change.link == Link::next ? offsetof(ClassicObject, next) :
                                  change.link == Link::head ? offsetof(ClassicObject, head) :
                                                             offsetof(ClassicObject, tail);
-            const uint32_t object_address = address + uint32_t(change.object) * sizeof(ClassicObject);
-            auto *span = static_cast<uint8_t *>(write_span(context, object_address, sizeof(ClassicObject)));
-            if (!span) return false;
-            fields[i] = span + field;
+            fields[i] = object_at(change.object) + field;
         }
         for (unsigned i = 0; i < count; ++i) {
             BigWord word;
@@ -514,7 +516,7 @@ struct PaintPayload {
     {
         if (!address || (address & 1) || !bytes || (bytes & 1) ||
             bytes > 1024UL * 1024UL || bytes - 1 > UINT32_MAX - address) return nullptr;
-        const auto *source = static_cast<const uint8_t *>(view.read_span(view.context, address, bytes));
+        const auto *source = static_cast<const uint8_t *>(view.span(address, bytes));
         if (!source || (!painter && !global)) return source;
         planes[slot] = static_cast<UWORD *>(painter ? aes_render_alloc(painter, bytes)
                                                    : aes_temporary_alloc(bytes, global));
@@ -545,7 +547,7 @@ struct PaintPayload {
             for (unsigned i = 0; i < fields; ++i) {
                 if (!addresses[i] || (addresses[i] & 1) || lengths[i] - 1 > UINT32_MAX - addresses[i])
                     return false;
-                input[i] = static_cast<const uint8_t *>(view.read_span(view.context, addresses[i], lengths[i]));
+                input[i] = static_cast<const uint8_t *>(view.span(addresses[i], lengths[i]));
                 if (!input[i]) return false;
                 total += lengths[i];
             }
@@ -617,8 +619,8 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
                 ted.te_tmplen < 1 || ted.te_tmplen > MAX_LEN || !ted.te_pvalid ||
                 !view.string(source.text.address(), ted.te_txtlen - 1) ||
                 !view.string(source.template_text.address(), ted.te_tmplen - 1) ||
-                !(ted.te_ptext = static_cast<char *>(view.write_span(
-                    view.context, source.text.address(), ted.te_txtlen))))
+                !(ted.te_ptext = static_cast<char *>(view.span(
+                    source.text.address(), ted.te_txtlen))))
                 return false;
         }
         object.ob_spec.tedinfo = &ted;
@@ -629,7 +631,7 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         if (!payload.user_global || !view.load_at(value, source)) return false;
         auto *trees = aes_classic_trees(payload.user_global);
         const uint32_t code = source.code.encoded.value();
-        if (trees->interrupted || !trees->userdef || !code || (code & 1) || !view.read_span(view.context, code, 2))
+        if (trees->interrupted || !trees->userdef || !code || (code & 1) || !view.span(code, 2))
             return false;
         payload.user_call = {trees, code, view.address,
                              source.parameter.value(), payload.index};
@@ -670,7 +672,7 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         const uint64_t inline_data = uint64_t(value) + sizeof(ClassicCiconblk);
         if (type == G_CICON && source.data.address() == inline_data &&
             source.mask.address() == inline_data + bytes && source.text.address() == inline_data + 2 * bytes) {
-            const void *label = view.read_span(view.context, source.text.address(), DISK_CICON_TEXT_SIZE);
+            const void *label = view.span(source.text.address(), DISK_CICON_TEXT_SIZE);
             if (label) {
                 __builtin_memcpy(payload.packed_label, label, DISK_CICON_TEXT_SIZE);
                 icon.ib_ptext = payload.packed_label;
@@ -1235,21 +1237,20 @@ extern "C" WORD mt_objc_find(OBJECT *tree, WORD start, WORD depth, WORD mx, WORD
 }
 
 #if !defined(__m68k__)
-extern "C" int16_t mt_objc_offset_68k(uint32_t tree, int16_t object,
+extern "C" int16_t mt_objc_offset_68k_direct(uint32_t tree, int16_t object,
                                      int16_t *x, int16_t *y,
-                                     libaes_classic_read read_span, void *context)
+                                     const libaes_classic_memory *memory)
 {
-    if (!tree || (tree & 1) || !read_span || !x || !y) return 0;
-    ClassicTree view{tree, read_span, context, 0, nullptr};
+    if (!tree || (tree & 1) || !memory || !x || !y) return 0;
+    ClassicTree view{tree, *memory};
     return object >= ROOT && view.find_end() && object_offset(view, object, x, y);
 }
-extern "C" int16_t mt_objc_tree_68k(uint32_t tree, uint16_t opcode,
+extern "C" int16_t mt_objc_tree_68k_direct(uint32_t tree, uint16_t opcode,
                                        const int16_t *input, int16_t *output,
-                                       libaes_classic_read read_span,
-                                       libaes_classic_write write_span, void *context)
+                                       const libaes_classic_memory *memory)
 {
-    if (!tree || (tree & 1) || !read_span || !input || !output) return 0;
-    ClassicTree view{tree, read_span, context, 0, write_span};
+    if (!tree || (tree & 1) || !memory || !input || !output) return 0;
+    ClassicTree view{tree, *memory};
     if (!view.find_end()) return 0;
     switch (opcode) {
     case OBJC_OFFSET:
@@ -1289,17 +1290,16 @@ extern "C" int16_t mt_objc_tree_68k(uint32_t tree, uint16_t opcode,
     }
     return 1;
 }
-extern "C" int16_t mt_objc_layout_68k(uint32_t tree, uint16_t opcode, int16_t index,
+extern "C" int16_t mt_objc_layout_68k_direct(uint32_t tree, uint16_t opcode, int16_t index,
                                          int16_t *output, const libaes_classic_metrics *metrics,
-                                         libaes_classic_read read_span,
-                                         libaes_classic_write write_span, void *context)
+                                         const libaes_classic_memory *memory)
 {
     if (!tree || (tree & 1) || index < ROOT || !output || !metrics ||
-        !read_span || !write_span || metrics->width <= 0 || metrics->height <= 0 ||
+        !memory || metrics->width <= 0 || metrics->height <= 0 ||
         metrics->cell_width <= 0 || metrics->cell_height <= 0 || metrics->cell_height > 32764)
         return 0;
 
-    ClassicTree view{tree, read_span, context, 0, write_span};
+    ClassicTree view{tree, *memory};
     ClassicObject object;
     if (!view.find_end() || uint16_t(index) >= view.count || !view.load(index, object)) return 0;
     BigWord geometry[] = {object.x, object.y, object.width, object.height};
@@ -1338,27 +1338,26 @@ extern "C" int16_t mt_objc_layout_68k(uint32_t tree, uint16_t opcode, int16_t in
     output[0] = 1;
     return 1;
 }
-extern "C" int16_t mt_objc_draw_68k(uint32_t tree, int16_t start, int16_t depth,
+extern "C" int16_t mt_objc_draw_68k_direct(uint32_t tree, int16_t start, int16_t depth,
                                       const GRECT *clip, AESGLOBAL *global,
-                                      libaes_classic_read read_span, void *context)
+                                      const libaes_classic_memory *memory)
 {
     if (!tree || (tree & 1) || start < ROOT || depth < 0 ||
-        !clip || !global || global->ap_id <= 0 || !read_span) return 0;
-    ClassicTree view{tree, read_span, context, 0, nullptr};
+        !clip || !global || global->ap_id <= 0 || !memory) return 0;
+    ClassicTree view{tree, *memory};
     ClassicDraw draw{view, start, depth > MAX_DEPTH ? int16_t(MAX_DEPTH) : depth, 0, 0, global};
     if (!view.find_end() || !object_offset(view, start, &draw.x, &draw.y) ||
         !paint_tree(draw, nullptr)) return 0;
     return aes_render_classic(global, clip, tree, start, paint_classic, &draw);
 }
-extern "C" int16_t mt_objc_form_68k(uint32_t tree, uint16_t opcode,
+extern "C" int16_t mt_objc_form_68k_direct(uint32_t tree, uint16_t opcode,
                                      const int16_t *input, int16_t *output,
-                                     AESGLOBAL *global, libaes_classic_read read_span,
-                                     libaes_classic_write write_span, void *context)
+                                     AESGLOBAL *global, const libaes_classic_memory *memory)
 {
     if (!tree || (tree & 1) || !input || !output || !global || global->ap_id <= 0 ||
-        !read_span || !write_span)
+        !memory)
         return 0;
-    ClassicTree classic{tree, read_span, context, 0, write_span};
+    ClassicTree classic{tree, *memory};
     if (!classic.find_end()) return 0;
     switch (opcode) {
     case OBJC_EDIT:
@@ -1481,7 +1480,7 @@ extern "C" WORD aes_classic_menu_draw(AESGLOBAL *global, WORD start, WORD depth,
     const auto *menu = static_cast<const ClassicTree *>(aes_classic_trees(global)->menu);
     if (!menu) return 0;
     const ClassicTree &view = *menu;
-    return mt_objc_draw_68k(view.address, start, depth, clip, global, view.read_span, view.context);
+    return mt_objc_draw_68k_direct(view.address, start, depth, clip, global, &view.memory);
 }
 
 extern "C" BOOL aes_classic_menu_width(AESGLOBAL *global, WORD width)
@@ -1523,8 +1522,8 @@ extern "C" WORD aes_classic_desktop_draw(AESGLOBAL *global, struct vdi_surface *
     if (!view) return 0;
     const LONG token = aes_paint_begin(global, target, 0, 0);
     if (token <= 0) return 0;
-    const WORD result = mt_objc_draw_68k(view->address, root, MAX_DEPTH, clip, global,
-                                          view->read_span, view->context);
+    const WORD result = mt_objc_draw_68k_direct(view->address, root, MAX_DEPTH, clip, global,
+                                          &view->memory);
     return aes_paint_end(global, token) && result;
 }
 
@@ -1537,14 +1536,14 @@ extern "C" void aes_classic_trees_reset(AESGLOBAL *global)
     trees->desktop = nullptr;
 }
 
-extern "C" int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t value,
-                                       AESGLOBAL *global, libaes_classic_read read_span,
-                                       libaes_classic_write write_span, void *context)
+extern "C" int16_t mt_tree_install_68k_direct(uint32_t tree, uint16_t opcode, int16_t value,
+                                       AESGLOBAL *global, const libaes_classic_memory *memory)
 {
-    if (!global || global->ap_id <= 0 || !read_span || !write_span ||
+    if (!global || global->ap_id <= 0 || !memory ||
         (opcode != MENU_BAR && opcode != WIND_SET) ||
         (opcode == MENU_BAR && (value < 0 || value > 1 || (value && !tree))))
         return 0;
+    const libaes_classic_memory persistent{{memory->ram[0], memory->ram[1]}, {}};
     auto *trees = aes_classic_trees(global);
     if (opcode == MENU_BAR) {
         BOOL installed = false;
@@ -1557,7 +1556,7 @@ extern "C" int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t v
             }
             return result;
         }
-        ClassicTree view{tree, read_span, context, 0, write_span};
+        ClassicTree view{tree, persistent};
         if ((tree & 1) || !view.find_end() || view.count > INT16_MAX) return 0;
         void *pending = aes_temporary_alloc(sizeof(ClassicTree), global);
         if (!pending) return 0;
@@ -1574,7 +1573,7 @@ extern "C" int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t v
     }
     if (!tree) return aes_desktop_set_classic(nullptr, ROOT, global);
 
-    ClassicTree view{tree, read_span, context, 0, write_span};
+    ClassicTree view{tree, persistent};
     Node root;
     if ((tree & 1) || !view.find_end() || !view.read(ROOT, root) || root.next != NIL ||
         value < ROOT || uint32_t(value) >= view.count) return 0;
@@ -1592,15 +1591,14 @@ extern "C" int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t v
     return aes_desktop_set_classic(new (descriptor) ClassicTree{view}, value, global);
 }
 
-extern "C" int16_t mt_menu_popup_68k(uint32_t tree, const int16_t *menu, const int16_t *position,
+extern "C" int16_t mt_menu_popup_68k_direct(uint32_t tree, const int16_t *menu, const int16_t *position,
                                       int16_t *selection, AESGLOBAL *global,
-                                      libaes_classic_read read_span,
-                                      libaes_classic_write write_span, void *context)
+                                      const libaes_classic_memory *memory)
 {
     if (!tree || !menu || !position || !selection || !global || global->ap_id <= 0 ||
-        !read_span || !write_span || menu[1] < ROOT)
+        !memory || menu[1] < ROOT)
         return 0;
-    ClassicTree view{tree, read_span, context, 0, write_span};
+    ClassicTree view{tree, *memory};
     if ((tree & 1) || !view.find_end()) return 0;
     auto *identity = reinterpret_cast<OBJECT *>(uintptr_t(tree));
     MENU input{identity, menu[0], menu[1], menu[2], menu[3]};
@@ -1627,14 +1625,13 @@ extern "C" uint32_t mt_tree_address_68k(uint16_t opcode, const OBJECT *objects, 
     return desktop && desktop->address == uintptr_t(objects) ? desktop->address : 0;
 }
 
-extern "C" int16_t mt_menu_item_68k(uint32_t tree, uint16_t opcode, int16_t item,
+extern "C" int16_t mt_menu_item_68k_direct(uint32_t tree, uint16_t opcode, int16_t item,
                                      int16_t value, uint32_t text, AESGLOBAL *global,
-                                     libaes_classic_read read_span,
-                                     libaes_classic_write write_span, void *context)
+                                     const libaes_classic_memory *memory)
 {
-    if (!global || global->ap_id <= 0 || !read_span || !write_span) return 0;
+    if (!global || global->ap_id <= 0 || !memory) return 0;
     const auto *registered_menu = static_cast<const ClassicTree *>(aes_classic_trees(global)->menu);
-    ClassicTree view{tree, read_span, context, 0, write_span};
+    ClassicTree view{tree, *memory};
     const int16_t index = opcode == MENU_IENABLE ? item & 0x7fff : item;
     ClassicObject source;
     if (index < ROOT || !view.find_end() || uint32_t(index) >= view.count || !view.load(index, source))
@@ -1649,7 +1646,7 @@ extern "C" int16_t mt_menu_item_68k(uint32_t tree, uint16_t opcode, int16_t item
         if (!from) return 0;
         uint32_t size = 1;
         while (from[size - 1]) ++size;
-        auto *to = static_cast<char *>(write_span(context, spec.value(), size));
+        auto *to = static_cast<char *>(view.span(spec.value(), size));
         if (!to) return 0;
         __builtin_memmove(to, from, size);
         return 1;
