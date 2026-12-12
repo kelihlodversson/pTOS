@@ -228,23 +228,32 @@ int dl_find_symbol(const DL_OBJECT *o, const char *name,
     return index ? DL_BAD_ELF : DL_NOT_FOUND;
 }
 
+int dl_read_symbol(const DL_OBJECT *o, uint32_t index, DL_SYMBOL *symbol)
+{
+    const unsigned char *table;
+
+    if (index >= o->nchain || o->nchain > UINT32_MAX / sizeof(*symbol))
+        return DL_BAD_ELF;
+    table = image_at(o, o->symtab, o->nchain * sizeof(*symbol));
+    if (!table)
+        return DL_BAD_ELF;
+    copy_bytes(symbol, table + index * sizeof(*symbol), sizeof(*symbol));
+    return DL_OK;
+}
+
 int dl_resolve_symbol(const DL_OBJECT *o, uint32_t index,
                         const DL_OBJECT *const *scope, uint32_t count,
                         uint32_t *address)
 {
-    const unsigned char *table;
     const char *name;
     DL_SYMBOL sym, found;
     uint32_t i, value;
     unsigned int bind, visibility;
     int rc;
 
-    if (count > DL_MAX_OBJECTS || (count && !scope) || index >= o->nchain)
+    if (count > DL_MAX_OBJECTS || (count && !scope) ||
+        dl_read_symbol(o, index, &sym) != DL_OK)
         return DL_BAD_ELF;
-    table = image_at(o, o->symtab, o->nchain * sizeof(sym));
-    if (!table)
-        return DL_BAD_ELF;
-    copy_bytes(&sym, table + index * sizeof(sym), sizeof(sym));
     if (!index) {
         if (sym.name || sym.value || sym.size || sym.info || sym.other || sym.shndx)
             return DL_BAD_ELF;

@@ -46,23 +46,70 @@ static int metadata(const DL_OBJECT *o, uint32_t va, uint32_t size)
            overlap(va, size, o->jmprel, o->pltrelsz);
 }
 
-static int host_overlap(const unsigned char *image, uint32_t size,
-                         const DL_RELOC_WRITE *work, uint32_t bytes)
+static int host_overlap(const void *image, uint32_t size,
+                         const void *other, uint32_t bytes)
 {
-    uintptr_t a = (uintptr_t)image, b = (uintptr_t)work;
+    uintptr_t a = (uintptr_t)image, b = (uintptr_t)other;
 
     return size && bytes && (a <= b ? b - a < size : a - b < bytes);
+}
+
+static int plan_copy(const DL_OBJECT *o, const DL_RELA *rel,
+                     const DL_OBJECT *const *scope, uint32_t count,
+                     const DL_IMAGE *const *images, uint32_t *width,
+                     const unsigned char **source)
+{
+    DL_SYMBOL target, definition;
+    const char *name;
+    uint32_t i, address;
+    unsigned int bind;
+    int rc;
+
+    if (!images || !count || scope[0]->image != o->image)
+        return DL_UNSUPPORTED;
+    if (!(rel->info >> 8) || dl_read_symbol(o, rel->info >> 8, &target))
+        return DL_BAD_ELF;
+    name = dl_string(o, target.name);
+    bind = target.info >> 4;
+    if (!name || !*name || target.value != rel->offset || !target.size ||
+        !target.shndx || target.shndx >= 0xff00 || (target.other & 3) ||
+        (target.info & 15) != 1 || (bind != 1 && bind != 2))
+        return DL_BAD_ELF;
+
+    /* Skip the executable's copy. Ordinary references from dependencies
+     * still resolve against that destination through the normal scope. */
+    for (i = 1; i < count; i++) {
+        rc = dl_find_symbol(scope[i], name, &definition, &address);
+        if (rc == DL_NOT_FOUND)
+            continue;
+        if (rc)
+            return rc;
+        if ((definition.info & 15) != 1 || definition.shndx >= 0xff00 ||
+            (definition.other & 3) || definition.size != target.size)
+            return DL_UNSUPPORTED;
+        if (!images[i] ||
+            !dl_image_range(images[i], definition.value, definition.size, DL_PF_R))
+            return DL_BAD_ELF;
+        *source = at(scope[i], definition.value, definition.size);
+        if (!*source || host_overlap(o->image, o->image_size, *source, definition.size))
+            return DL_BAD_ELF;
+        *width = target.size;
+        return DL_OK;
+    }
+    return DL_UNRESOLVED;
 }
 
 int dl_relocate(const DL_OBJECT *o, unsigned char *image,
                 const DL_OBJECT *const *scope, uint32_t scope_count,
                 const DL_WRITE_RANGE *ranges, uint32_t range_count,
                 DL_RELOC_WRITE *work, uint32_t capacity, uint32_t *written,
-                const DL_RELOC_BACKEND *backend)
+                const DL_RELOC_BACKEND *backend,
+                const DL_IMAGE *const *copy_images)
 {
     uint32_t i, j, table, start, size, pos, used = 0, symbol, place;
     uint32_t total, entry, main_va, main_size, main_ent, seen, other, pltrel;
     uint64_t value;
+    const unsigned char *source;
     DL_RELA rel;
     DL_RELOC_KIND kind;
     int rc, writable;
@@ -132,10 +179,17 @@ int dl_relocate(const DL_OBJECT *o, unsigned char *image,
             rc = backend->kind(rel.info & 255, &kind);
             if (rc)
                 return rc;
-            if (!kind.width)
-                continue;              /* R_*_NONE */
-            if (kind.width != 4 && kind.width != 8)
-                return DL_UNSUPPORTED;
+            source = 0;
+            if (kind.flags & DL_RELOC_COPY) {
+                if (table) return DL_UNSUPPORTED;
+                rc = plan_copy(o, &rel, scope, scope_count, copy_images, &kind.width, &source);
+                if (rc) return rc;
+            } else {
+                if (!kind.width)
+                    continue;          /* R_*_NONE */
+                if (kind.width != 4 && kind.width != 8)
+                    return DL_UNSUPPORTED;
+            }
             if (table && !(kind.flags & DL_RELOC_PLT))
                 return DL_UNSUPPORTED;
             if (!at(o, rel.offset, kind.width) ||
@@ -150,21 +204,24 @@ int dl_relocate(const DL_OBJECT *o, unsigned char *image,
                     writable = 1;
             if (!writable)
                 return DL_BAD_ELF;
-            if ((kind.flags & DL_RELOC_RELATIVE) && (rel.info >> 8))
-                return DL_BAD_ELF;
-            if (backend->rel)           /* the addend is what the place holds */
-                copy_bytes(&rel.addend, at(o, rel.offset, 4), 4);
-            symbol = 0;
-            if (kind.flags & DL_RELOC_SYMBOL) {
-                rc = dl_resolve_symbol(o, rel.info >> 8, scope, scope_count, &symbol);
+            value = 0;
+            if (!source) {
+                if ((kind.flags & DL_RELOC_RELATIVE) && (rel.info >> 8))
+                    return DL_BAD_ELF;
+                if (backend->rel)       /* the addend is what the place holds */
+                    copy_bytes(&rel.addend, at(o, rel.offset, 4), 4);
+                symbol = 0;
+                if (kind.flags & DL_RELOC_SYMBOL) {
+                    rc = dl_resolve_symbol(o, rel.info >> 8, scope, scope_count, &symbol);
+                    if (rc)
+                        return rc;
+                }
+                place = rel.offset + o->bias;
+                rc = backend->value(rel.info & 255, o->bias, symbol,
+                                     rel.addend, place, &value);
                 if (rc)
                     return rc;
             }
-            place = rel.offset + o->bias;
-            rc = backend->value(rel.info & 255, o->bias, symbol,
-                                 rel.addend, place, &value);
-            if (rc)
-                return rc;
             if (used == capacity)
                 return DL_NO_SPACE;
             for (j = 0; j < used; j++)
@@ -173,13 +230,16 @@ int dl_relocate(const DL_OBJECT *o, unsigned char *image,
                     return DL_BAD_ELF;
             work[used].offset = rel.offset - o->link_base;
             work[used].width = kind.width;
+            work[used].source = source;
             work[used++].value = value;
         }
     }
     /* No operation above has written an object byte. Source tables and all
      * destinations are validated, and the plan is separate from the images. */
     for (i = 0; i < used; i++) {
-        if (work[i].width == 4) {
+        if (work[i].source) {
+            copy_bytes(image + work[i].offset, work[i].source, work[i].width);
+        } else if (work[i].width == 4) {
             uint32_t word = (uint32_t)work[i].value;
 
             copy_bytes(image + work[i].offset, &word, 4);
