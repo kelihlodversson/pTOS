@@ -145,7 +145,7 @@ static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classi
         handle = open_application(&context->lifecycle.accessory,prg,
                                   classic_stream_be ? CUIS_SESSION_BE_WORDS : 0);
         context->wait_fd = handle < 0 ? handle : cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
-        context->message_fd = context->wait_fd < 0 ? context->wait_fd : aes_message_socket(handle,FALSE);
+        context->message_fd = context->wait_fd < 0 ? context->wait_fd : aes_message_socket(handle,TRUE);
         if (context->message_fd < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
             identity.process_low != process.number_low || identity.process_high != process.number_high) {
             if (handle >= 0) {
@@ -262,6 +262,10 @@ short mt_appl_exit(AESGLOBAL *global)
     }
     /* Deferred resource cleanup also keeps the context alive for retry. */
     if (!aes_resources_reset(global)) return 0;
+    if (context->legacy_messages) {
+        if ((LONG)aes_memory_call(0x49,(uintptr_t)context->legacy_messages) != E_OK) return 0;
+        context->legacy_messages = NULL;
+    }
     /* Retain ownership if Mfree fails, so exit can retry without closing the
      * session or resetting the adapters twice. Clear the supplied slot only. */
     if ((LONG)aes_memory_call(0x49,(uintptr_t)context) != E_OK) return 0;
@@ -433,7 +437,7 @@ LONG aes_message_socket(LONG session, BOOL receive)
 }
 
 static LONG send_message(LONG fd, LONG peer, const UBYTE header[PTOS_AES_HEADER_SIZE],
-                         const UBYTE *data, size_t size)
+                         const UBYTE *data, size_t size, ULONG flags)
 {
     PTOS_SOCKADDR_UN destination;
     PTOS_SOCKET_IOV iov[2] = {
@@ -446,7 +450,7 @@ static LONG send_message(LONG fd, LONG peer, const UBYTE header[PTOS_AES_HEADER_
     LONG result;
 
     ptos_aes_socket_name(&destination,peer);
-    result = (LONG)aes_gemdos_call(GEMDOS_FSENDMSG32,fd,(uintptr_t)&message,PTOS_MSG_DONTWAIT);
+    result = (LONG)aes_gemdos_call(GEMDOS_FSENDMSG32,fd,(uintptr_t)&message,flags);
     return result < 0 ? result : (size_t)result == size + PTOS_AES_HEADER_SIZE ? E_OK : EINTRN;
 }
 
@@ -463,7 +467,41 @@ int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t siz
     fd = aes_message_socket(session,FALSE);
     if (fd < 0) return fd;
     ptos_aes_message_header(header,name);
-    return send_message(fd,peer,header,data,size);
+    return send_message(fd,peer,header,data,size,PTOS_MSG_DONTWAIT);
+}
+
+static LONG send_classic(LONG session, LONG fd, const CUIS_PEER_STATE *peer,
+                         const UBYTE *data, size_t size, BOOL block)
+{
+    UBYTE header[PTOS_AES_HEADER_SIZE];
+    LONG result;
+
+    if (!size) return E_OK;
+    if (!(peer->state & CUIS_PEER_MESSAGE_SOCKET)) {
+        result = cuis_call6(CUIS_STREAM_WRITE,peer->endpoint,(uintptr_t)data,size,block,(UQUAD)session+1,0);
+        return result < 0 ? result : result == (LONG)size ? E_OK : EINTRN;
+    }
+    ptos_aes_message_header(header,AES_LEGACY_BYTES);
+    header[1] = PTOS_AES_FRAME_LEGACY;
+    return send_message(fd,peer->endpoint,header,data,size,block ? 0 : PTOS_MSG_DONTWAIT);
+}
+
+LONG aes_post_words(LONG session, LONG endpoint, const WORD message[8], BOOL block)
+{
+    UBYTE frame[PTOS_AES_HEADER_SIZE + PTOS_AES_WORD_MESSAGE_SIZE];
+    CUIS_PEER_STATE peer;
+    LONG result = client_query(session,endpoint,CUIS_PEER_BY_ENDPOINT,&peer);
+    if (result != E_OK) return result == EFILNF ? EACCDN : result;
+    if (!(peer.state & CUIS_PEER_MESSAGE_SOCKET))
+        return cuis_call6(CUIS_STREAM_WRITE,endpoint,(uintptr_t)message,CUIS_STREAM_WORDS | sizeof(WORD)*8,
+                         block,(UQUAD)session+1,0);
+    result = aes_message_socket(session,FALSE);
+    if (result < 0) return result;
+    ptos_aes_words_frame(frame,message);
+    result = send_message(result,endpoint,frame,frame+PTOS_AES_HEADER_SIZE,PTOS_AES_WORD_MESSAGE_SIZE,
+                          block ? 0 : PTOS_MSG_DONTWAIT);
+    if (result == ECONNREFUSED) return EACCDN;
+    return result < 0 ? result : (LONG)PTOS_AES_WORD_MESSAGE_SIZE;
 }
 
 static LONG broadcast_message(uint32_t name, const UBYTE *data, size_t size, BOOL classic, AESGLOBAL *global)
@@ -476,7 +514,7 @@ static LONG broadcast_message(uint32_t name, const UBYTE *data, size_t size, BOO
     if (size > PTOS_AES_PACKET_MAX - PTOS_AES_HEADER_SIZE) return EMSGSIZE;
     if (size && !data) return EINVAL;
     if (session < 0) return session;
-    fd = classic ? 0 : aes_message_socket(session,FALSE);
+    fd = aes_message_socket(session,FALSE);
     if (fd < 0) return fd;
     result = client_query(session,0,CUIS_PEER_LATEST,&peer);
     if (result < 0) return result;
@@ -486,12 +524,8 @@ static LONG broadcast_message(uint32_t name, const UBYTE *data, size_t size, BOO
         after = (LONG)peer.endpoint;
         if (after == session || !(peer.tag & (APP_APPLICATION | APP_ACCESSORY)) ||
             (classic && (peer.tag & APP_SYSTEM))) continue;
-        if (classic) {
-            result = cuis_call6(CUIS_STREAM_WRITE,after,(uintptr_t)data,size,0,(UQUAD)session+1,0);
-            if (result == (LONG)size) result = E_OK;
-        } else {
-            result = send_message(fd,after,header,data,size);
-        }
+        result = classic ? send_classic(session,fd,&peer,data,size,FALSE) :
+            send_message(fd,after,header,data,size,PTOS_MSG_DONTWAIT);
         if (result == E_OK) delivered++;
         else if (result != ECONNREFUSED && !failed) failed = result;
     }
@@ -509,7 +543,7 @@ short mt_appl_broadcast_16(const void *message, AESGLOBAL *global)
     return message && broadcast_message(0,message,16,TRUE,global) >= 0;
 }
 
-static LONG peek_message(LONG fd, struct AES_MESSAGE_INFO *message, PTOS_SOCKET_RECORD *record)
+static LONG peek_message(LONG fd, struct AES_MESSAGE_INFO *message, PTOS_SOCKET_RECORD *record, UBYTE *kind)
 {
     UBYTE header[PTOS_AES_HEADER_SIZE];
     PTOS_SOCKET_IOV iov = {(uintptr_t)header,sizeof(header)};
@@ -526,46 +560,120 @@ static LONG peek_message(LONG fd, struct AES_MESSAGE_INFO *message, PTOS_SOCKET_
     message->name = ((ULONG)header[4] << 24) | ((ULONG)header[5] << 16) | ((ULONG)header[6] << 8) | header[7];
     message->sender = record->sender;
     message->size = result - sizeof(header);
+    if (kind) *kind = header[1];
     return E_OK;
 }
 
 LONG aes_message_peek(LONG fd, struct AES_MESSAGE_INFO *message)
 {
     PTOS_SOCKET_RECORD record;
-    return peek_message(fd,message,&record);
+    return peek_message(fd,message,&record,NULL);
 }
 
-int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
+static LONG receive_message(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE *data, size_t size)
 {
     UBYTE header[PTOS_AES_HEADER_SIZE];
-    PTOS_SOCKET_RECORD record;
-    PTOS_SOCKET_IOV iov[2];
-    struct AES_MESSAGE_INFO info;
-    LONG fd = aes_message_socket(aes_application_session(global),TRUE);
+    PTOS_SOCKET_IOV iov[2] = {{(uintptr_t)header,sizeof(header)},{(uintptr_t)data,size}};
     LONG result;
 
-    if (fd < 0) return fd;
-    result = peek_message(fd,&info,&record);
-    if (result < 0) return result;
-    if (info.size > capacity) return EMSGSIZE;
-    if (info.size && !data) return EINVAL;
-    iov[0] = (PTOS_SOCKET_IOV){(uintptr_t)header,sizeof(header)};
-    iov[1] = (PTOS_SOCKET_IOV){(uintptr_t)data,info.size};
-    record.message.iov = (uintptr_t)iov;
-    record.message.iovlen = 2;
-    result = (LONG)aes_gemdos_call(GEMDOS_FRECVMSG32,fd,(uintptr_t)&record,
+    record->message.iov = (uintptr_t)iov;
+    record->message.iovlen = 2;
+    result = (LONG)aes_gemdos_call(GEMDOS_FRECVMSG32,fd,(uintptr_t)record,
         PTOS_MSG_NODISCARD | PTOS_MSG_DONTWAIT | PTOS_MSG_RECORD | PTOS_MSG_RESULT);
     return result < 0 ? result : (size_t)result >= sizeof(header) ? result - (LONG)sizeof(header) : EACCDN;
 }
 
+int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
+{
+    PTOS_SOCKET_RECORD record;
+    struct AES_MESSAGE_INFO info;
+    LONG fd = aes_message_socket(aes_application_session(global),TRUE), result;
+
+    if (fd < 0) return fd;
+    if (aes_app_context(global)->legacy_bytes) return EACCDN;
+    result = peek_message(fd,&info,&record,NULL);
+    if (result < 0) return result;
+    if (info.size > capacity) return EMSGSIZE;
+    if (info.size && !data) return EINVAL;
+    return receive_message(fd,&record,data,info.size);
+}
+
 short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
 {
-    LONG peer;
-    if (!registered(global) || id <= 0 || length < 0 || (length && !buffer)) return 0;
-    peer = client_by_id(aes_app_context(global)->session,id);
-    if (peer < 0) return 0;
-    return cuis_call6(CUIS_STREAM_WRITE, peer, (uintptr_t)buffer, length, 1,
-                      (UQUAD)aes_app_context(global)->session+1, 0) == length ? 1 : 0;
+    CUIS_PEER_STATE peer;
+    LONG session = aes_application_session(global), fd;
+
+    if (session < 0 || id <= 0 || length < 0 || (length && !buffer) ||
+        client_query(session,id,CUIS_PEER_BY_ID,&peer) != E_OK) return 0;
+    fd = aes_message_socket(session,FALSE);
+    return fd >= 0 && send_classic(session,fd,&peer,buffer,length,TRUE) == E_OK;
+}
+
+/* Materialize only enough complete records to satisfy the classic stream
+ * read. An incomplete read retains its bytes for the next classic call. */
+static LONG read_socket_bytes(void *data, LONG length, AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    PTOS_SOCKET_RECORD record;
+    struct AES_MESSAGE_INFO info;
+    UBYTE kind, *tail;
+    LONG result;
+    unsigned i;
+
+    for (i = 0; app->legacy_bytes < (ULONG)length && i < 16; i++) {
+        WORD classic[8], code;
+        result = peek_message(app->message_fd,&info,&record,&kind);
+        if (result < 0) return result;
+        if (!app->legacy_messages) {
+            UQUAD address = aes_memory_call(0x48,CUIS_STREAM_MAX + PTOS_AES_PACKET_MAX);
+            if ((QUAD)address <= 0) return ENSMEM;
+            app->legacy_messages = (UBYTE *)(uintptr_t)address;
+        }
+        tail = app->legacy_messages + app->legacy_bytes;
+        result = receive_message(app->message_fd,&record,tail,info.size);
+        if (result < 0) return result;
+        if (kind == PTOS_AES_FRAME_NATIVE) {
+            unsigned word;
+            if (info.name > UINT16_MAX || result != 12 ||
+                (info.name == CH_EXIT && record.provenance != PTOS_RECORD_CHILD_EXIT)) continue;
+            classic[0] = info.name;
+            classic[1] = info.sender;
+            for (word = 0; word < 6; word++)
+                classic[word+2] = ((UWORD)tail[2*word] << 8) | tail[2*word+1];
+            aes_message_copy(tail,classic,app->classic_stream_be);
+            result = sizeof(classic);
+        } else if (kind == PTOS_AES_FRAME_WORDS) {
+            unsigned word;
+            if (result != 16) continue;
+            for (word = 0; word < 8; word++)
+                classic[word] = ((UWORD)tail[2*word] << 8) | tail[2*word+1];
+            aes_message_copy(tail,classic,app->classic_stream_be);
+        }
+        if (result == 16 && !app->legacy_bytes && record.provenance != PTOS_RECORD_CHILD_EXIT) {
+            /* The classic lifecycle opcodes are honored only through their
+             * authenticated kernel providers. Other bytes remain opaque. */
+            aes_message_copy(classic,tail,app->classic_stream_be);
+            code = classic[0];
+            if (code == CH_EXIT || code == AP_TERM || code == AC_CLOSE ||
+                code == AP_TFAIL || code == SHUT_COMPLETED) continue;
+        }
+        app->legacy_bytes += result;
+    }
+    if (app->legacy_bytes < (ULONG)length) return EAGAIN;
+    memcpy(data,app->legacy_messages,length);
+    app->legacy_bytes -= length;
+    memmove(app->legacy_messages,app->legacy_messages+length,app->legacy_bytes);
+    return length;
+}
+
+static LONG read_classic(void *buffer, LONG length, AESGLOBAL *global, BOOL polling, BOOL payload)
+{
+    LONG result = aes_lifecycle_read(buffer,length,global,polling,payload);
+    if (result == EAGAIN && !aes_lifecycle_wait_display(global)) {
+        result = read_socket_bytes(buffer,length,global);
+        if (result == EINVFN) result = EAGAIN;
+    }
+    return result;
 }
 
 
@@ -576,13 +684,13 @@ LONG aes_read_event_message(WORD message[8], AESGLOBAL *global, BOOL polling)
     WORD packet[8];
     LONG result;
     if (!app->prg_message_redraw) {
-        result = aes_lifecycle_read(message,16,global,polling,FALSE);
+        result = read_classic(message,16,global,polling,FALSE);
 #if CONF_WITH_AES_OPAQUE_MOVES
         if (result == 16) aes_note_window_redraw(message,global);
 #endif
         return result;
     }
-    result = aes_lifecycle_read(packet,sizeof(packet),global,polling,FALSE);
+    result = read_classic(packet,sizeof(packet),global,polling,FALSE);
     if (result == sizeof(packet)) {
         aes_message_copy(packet,packet,app->classic_stream_be);
         app->redraw_payload_native = -1;
@@ -616,7 +724,7 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
     if (payload && length <= app->redraw_payload_bytes) {
         /* Payload is opaque even when its size equals a GEM header. Try it
          * before running event services or releasing the selected surface. */
-        result = aes_lifecycle_read(buffer,length,global,TRUE,TRUE);
+        result = read_classic(buffer,length,global,TRUE,TRUE);
         if (result == length) {
             app->redraw_payload_bytes = max(0,app->redraw_payload_bytes-length);
             return 1;
@@ -634,7 +742,7 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
              aes_window_messages(aes_app_context(global)->session,global)) < 0) return 0;
         if (aes_event_interrupted(global)) return 0;
         result = event ? aes_read_event_message(buffer,global,FALSE) :
-                         aes_lifecycle_read(buffer,length,global,id == APR_NOWAIT,payload);
+                         read_classic(buffer,length,global,id == APR_NOWAIT,payload);
         if (result == length) {
 #if CONF_WITH_AES_OPAQUE_MOVES
             if (!event && !payload && length == 16) {

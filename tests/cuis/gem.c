@@ -441,6 +441,18 @@ static int context_checks(void)
     GEM_TEST_CHECK(mt_appl_init(&second) > 0 && second.ap_id != id && second.ap_3resv && second.ap_3resv != context);
     GEM_TEST_CHECK(((AES_APP_CONTEXT *)second.ap_3resv)->session != session);
     for (i = 0; i < sizeof(bytes); i++) bytes[i] = i % 251;
+    GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,7,bytes,&first));
+    GEM_TEST_CHECK(!mt_appl_read_16(APR_NOWAIT,16,received,&second));
+    GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,22,bytes+7,&first));
+    GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,16,received,&second));
+    GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,13,received+16,&second));
+    GEM_TEST_CHECK(!memcmp(bytes,received,29));
+    GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,7,bytes,&first));
+    GEM_TEST_CHECK(!mt_appl_read_16(APR_NOWAIT,16,received,&second));
+    GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,22,bytes+7,&first));
+    GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,16,received,&second));
+    GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,13,received+16,&second));
+    GEM_TEST_CHECK(!memcmp(bytes,received,29));
     GEM_TEST_CHECK(mt_appl_read(NULL,0,&second) == EAGAIN);
     GEM_TEST_CHECK(mt_appl_write(second.ap_id,0x10654321,bytes,sizeof(bytes),&first) == E_OK);
     GEM_TEST_CHECK(mt_evnt_multi(MU_TIMER | MU_MESAG,&options,&output,&second) == (MU_TIMER | MU_MESAG));

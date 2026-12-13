@@ -18,6 +18,7 @@ LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULON
 }
 void unix_socket_mailbox_retire(ULONG endpoint) { (void)endpoint; }
 void unix_socket_mailbox_thread_exit(ULONG tid) { (void)tid; }
+BOOL unix_socket_mailbox_ready(ULONG endpoint) { (void)endpoint; return FALSE; }
 LONG unix_socket_mailbox_publish(ULONG endpoint, UWORD sender, UWORD provenance,
                                  const void *data, unsigned length)
 {

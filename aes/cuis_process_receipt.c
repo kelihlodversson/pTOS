@@ -75,7 +75,7 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
         return EACCDN;
     }
     need_table = !client->process_receipts;
-    need_stream = (policy & CUIS_RECEIPT_OBSERVE) && !client->stream_data;
+    need_stream = (policy & CUIS_RECEIPT_OBSERVE) && !client->message_native && !client->stream_data;
     cuis_input_unlock(flags);
     if (need_table) {
         table = kalloc(sizeof(*table));

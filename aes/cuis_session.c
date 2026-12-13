@@ -3213,7 +3213,8 @@ LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD handle, UQUAD key, U
     state.tag = selected->tag;
     state.state = (selected->surface_height ? CUIS_PEER_HAS_SURFACE : 0) |
                   (selected->background_registered ? CUIS_PEER_HAS_BACKGROUND : 0) |
-                  (selected == background_front ? CUIS_PEER_BACKGROUND_FRONT : 0);
+                  (selected == background_front ? CUIS_PEER_BACKGROUND_FRONT : 0) |
+                  (selected->message_socket ? CUIS_PEER_MESSAGE_SOCKET : 0);
     state.label_length = selected->label_length;
     memcpy(state.label,selected->label,state.label_length);
     cuis_input_unlock(flags);
@@ -3852,7 +3853,9 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
               (windowless_focus ? windowless_focus : background_front ? background_front : surface_owner) == wait->client && wait->client->key_count)))
             result |= CUIS_READY_KEY;
     }
-    if ((wait->events & CUIS_READY_STREAM) && wait->client->stream_bytes >= wait->minimum)
+    if ((wait->events & CUIS_READY_STREAM) &&
+        (wait->client->stream_bytes >= wait->minimum ||
+         (wait->client->message_socket && unix_socket_mailbox_ready(wait->client->handle))))
         result |= CUIS_READY_STREAM;
     if ((wait->events & CUIS_READY_NOTICE) && notices_ready(wait->client)) result |= CUIS_READY_NOTICE;
     if (wait->events & CUIS_READY_CHILD) {
@@ -4787,8 +4790,8 @@ LONG cuis_control_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD c
     return 1;
 }
 
-/* Generic notices are converted by libaes, then atomically appended as opaque
- * bytes to the caller's own application pipe. Kernel code never builds GEM. */
+/* libaes supplies the WORD payload for a retained window notice. The
+ * provider acknowledges that exact notice only after queue publication. */
 static CUIS_WINDOW *find_notice(CUIS_CLIENT *client, ULONG handle, ULONG kind, UQUAD sequence)
 {
     CUIS_WINDOW *window;
@@ -4822,7 +4825,7 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
     CUIS_CLIENT *client;
     CUIS_WINDOW *window;
     UBYTE data[32], *storage = NULL;
-    BOOL need_storage;
+    BOOL need_storage, socket;
     BOOL words = function == CUIS_NOTICE_PUBLISH && (e & CUIS_STREAM_WORDS);
     LONG result;
     UQUAD flags;
@@ -4841,11 +4844,16 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
         return EINVAL;
     }
     if (!find_notice(client,(ULONG)a,(ULONG)b,c)) { cuis_input_unlock(flags); return E_CHNG; }
-    need_storage = client->stream_data == NULL;
+    socket = client->message_socket && words && e == PTOS_AES_WORD_MESSAGE_SIZE;
+    need_storage = !socket && client->stream_data == NULL;
     cuis_input_unlock(flags);
 
     result = kproc_copy_from_user_checked(data,d,(ULONG)e);
     if (result != E_OK) return result;
+    if (socket) {
+        result = prepare_message_socket((ULONG)session);
+        if (result < 0) return result;
+    }
     if (need_storage) {
         storage = kalloc(CUIS_STREAM_BYTES * (1 + sizeof(UWORD)));
         if (!storage) return ENSMEM;
@@ -4858,12 +4866,21 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
     }
     window = find_notice(client,(ULONG)a,(ULONG)b,c);
     if (!window) { result = E_CHNG; goto publish_done; }
-    if (CUIS_STREAM_BYTES - client->stream_bytes < e) { result = EAGAIN; goto publish_done; }
-    if (!client->stream_data) {
-        if (!storage) { result = EACCDN; goto publish_done; }
-        client->stream_data = storage; storage = NULL;
+    if (socket) {
+        WORD words_message[PTOS_AES_WORD_MESSAGE_SIZE / 2];
+        UBYTE frame[PTOS_AES_HEADER_SIZE + PTOS_AES_WORD_MESSAGE_SIZE];
+        memcpy(words_message,data,sizeof(words_message));
+        ptos_aes_words_frame(frame,words_message);
+        result = unix_socket_mailbox_publish(client->handle,client->aes_id,PTOS_RECORD_APPLICATION,frame,sizeof(frame));
+        if (result < 0) goto publish_done;
+    } else {
+        if (CUIS_STREAM_BYTES - client->stream_bytes < e) { result = EAGAIN; goto publish_done; }
+        if (!client->stream_data) {
+            if (!storage) { result = EACCDN; goto publish_done; }
+            client->stream_data = storage; storage = NULL;
+        }
+        stream_append(client,data,(ULONG)e,client->aes_id,FALSE,words);
     }
-    stream_append(client,data,(ULONG)e,client->aes_id,FALSE,words);
     window->notices &= ~(ULONG)b;
     if (b == CUIS_NOTICE_REDRAW) window->redraw = FALSE;
     result = E_OK;

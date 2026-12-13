@@ -87,6 +87,8 @@ extern "C" {
 #define MU_MESAG 0x0010
 #define MU_TIMER 0x0020
 #define MU_IO 0x10000UL
+#define AES_LEGACY_BYTES 0x10000UL /* Name of an opaque legacy stream fragment. */
+#define AES_LEGACY_BYTES 0x10000UL /* Name of an opaque legacy stream fragment. */
 
 struct AES_MESSAGE_INFO {
     uint32_t name;

@@ -147,6 +147,7 @@ typedef char CUIS_PEER_STATE_LAYOUT[sizeof(CUIS_PEER_STATE) == 60 &&
 #define CUIS_PEER_HAS_SURFACE 1UL
 #define CUIS_PEER_HAS_BACKGROUND 2UL
 #define CUIS_PEER_BACKGROUND_FRONT 4UL
+#define CUIS_PEER_MESSAGE_SOCKET 8UL
 /* Session-owned opaque directory entries, independent of GEM policy. */
 #define CUIS_ENTRY_LIMIT 64UL
 #define CUIS_ENTRY_BYTES 128UL
