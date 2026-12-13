@@ -58,6 +58,7 @@ int test_psetunimpl_reset(void)
     for (block = 0; block < sizeof(class_blocks) / sizeof(*class_blocks); block++)
         for (index = 0; index < 16; index++)
             CHECK(exchange(class_blocks[block] + index, NULL) == 0);
+    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, NULL) == 0);
     return 0;
 }
 
@@ -70,6 +71,7 @@ int test_psetunimpl_exec(const char *self)
     for (block = 0; block < sizeof(class_blocks) / sizeof(*class_blocks); block++)
         for (index = 0; index < 16; index++)
             CHECK(exchange(class_blocks[block] + index, probe_constant_handler) == 0);
+    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, probe_constant_handler) == 0);
     (void)Pexecve(200, self, args, env);
     return 1;
 }
@@ -77,13 +79,16 @@ int test_psetunimpl_exec(const char *self)
 static int new_classes(void)
 {
     static const unsigned long reserved[] = {
-        0x10, 0x20, 0x9f, 0xb0, 0xef, 0x100, 0x10001, 0x100a0, 0xfffffffe
+        0x10, 0x20, 0x9f, 0xb0, 0xef, 0x101, 0x10001, 0x100a0, 0xfffffffe
     };
     unsigned int block, index;
     long parameter_block[6] = {0};
 
     for (index = 0; index < sizeof(reserved) / sizeof(*reserved); index++)
         CHECK(exchange(reserved[index], probe_handler) == EINVAL);
+    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, probe_handler) == 0);
+    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, probe_register_handler) == (long)probe_handler);
+    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, NULL) == (long)probe_register_handler);
     for (block = 0; block < sizeof(class_blocks) / sizeof(*class_blocks); block++) {
         for (index = 0; index < 16; index++) {
             unsigned long trap_class = class_blocks[block] + index;
