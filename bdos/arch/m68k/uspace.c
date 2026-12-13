@@ -24,6 +24,7 @@
 #include "bdosdefs.h"
 #include "tosvars.h"
 #include "gemerror.h"
+#include "ssystem.h"
 #include "bdosstub.h"
 #include "setjmp.h"
 #include "fs_error.h"
@@ -213,7 +214,18 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
             f->d[0] = (ULONG)(arg == 1 ? 0L : EACCDN);
     } else {
         BOOL missing = FALSE;
-        LONG result = m68k_osif(pw, &missing);
+        LONG result;
+
+        if (pw[0] == GEMDOS_SSYSTEM) {
+            ULONG mode = (UWORD)pw[1];
+
+            if (mode == (UWORD)S_INQUIRE)
+                mode = ((ULONG)(UWORD)pw[2] << 16) | (UWORD)pw[3];
+            if ((mode == S_GETCOOKIE || mode == S_SETCOOKIE || mode == S_DELCOOKIE) &&
+                m68k_virtual_super_trap(f, 1))
+                return pw[0];
+        }
+        result = m68k_osif(pw, &missing);
         if (missing)
             m68k_trap_miss(f, 1, result);
         else

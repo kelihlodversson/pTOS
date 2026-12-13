@@ -83,12 +83,18 @@ static int new_classes(void)
     };
     unsigned int block, index;
     long parameter_block[6] = {0};
+    long kernel_name = Ssystem(S_OSNAME, 0L, 0L);
+    long cpu_cookie = Ssystem(S_GETCOOKIE, 0x5f435055L, 0L);
 
     for (index = 0; index < sizeof(reserved) / sizeof(*reserved); index++)
         CHECK(exchange(reserved[index], probe_handler) == EINVAL);
     CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, probe_handler) == 0);
-    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, probe_register_handler) == (long)probe_handler);
-    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, NULL) == (long)probe_register_handler);
+    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, probe_constant_handler) == (long)probe_handler);
+    CHECK(Ssystem(S_GETCOOKIE, 0x5f435055L, 0L) == 42);
+    CHECK(Ssystem(S_INQUIRE, S_GETCOOKIE, 0L) == 42);
+    CHECK(Ssystem(S_OSNAME, 0L, 0L) == kernel_name);
+    CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, NULL) == (long)probe_constant_handler);
+    CHECK(Ssystem(S_GETCOOKIE, 0x5f435055L, 0L) == cpu_cookie);
     for (block = 0; block < sizeof(class_blocks) / sizeof(*class_blocks); block++) {
         for (index = 0; index < 16; index++) {
             unsigned long trap_class = class_blocks[block] + index;
