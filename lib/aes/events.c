@@ -36,40 +36,32 @@ short mt_graf_mkstate(short *mx, short *my, short *buttons, short *modifiers, AE
 }
 
 
-static short event_once(short events, short clicks, short button_mask, short button_state,
-                    short m1_leave, short m1_x, short m1_y, short m1_w, short m1_h,
-                    short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
-                    short message[], unsigned long interval, short *mx, short *my,
-                    short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global,
-                    BOOL clocked, LONG start)
+static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD message[8],
+                       AESGLOBAL *global, PTOS_BOUND_POLLFD *fds, ULONG count, BOOL clocked, LONG start)
 {
     LONG session, ready, result = 0, state[4], input[5];
-    ULONG mask = 0, wait_mask;
+    ULONG mask = 0, wait_mask, i;
+    ULONG events = opts->flags, interval = opts->interval;
     BOOL frame_work, child_failed = FALSE, retry_display = FALSE, retry_redraw = FALSE;
     CUIS_POLL_REQUEST request = {0};
-    CUIS_POLL_RESULT record;
+    CUIS_POLL_RESULT record = {0};
     LONG (*messages)(LONG,AESGLOBAL *) = ((events & MU_TIMER) && !interval) ?
         aes_window_messages_poll : aes_window_messages;
-    if (!events || (events & ~(MU_KEYBD | MU_BUTTON | MU_M1 | MU_M2 | MU_MESAG | MU_TIMER)) ||
-        ((events & MU_MESAG) && !message) || ((events & MU_TIMER) && interval > 0xffffffffUL) ||
-        ((events & MU_BUTTON) && ((UWORD)clicks & 0xfe00)) ||
-        ((events & MU_M1) && (m1_leave < 0 || m1_leave > 1)) ||
-        ((events & MU_M2) && (m2_leave < 0 || m2_leave > 1))) return 0;
     session = aes_application_session(global);
     if (session < 0) return 0;
     frame_work = aes_frames_registered(global);
     if (events & MU_KEYBD) mask |= CUIS_READY_KEY;
     if (events & MU_BUTTON) {
-        request.button_mask = (UWORD)button_mask; request.button_state = (UWORD)button_state;
-        request.clicks = clicks & 255; request.invert = ((UWORD)clicks >> 8) & 1;
+        request.button_mask = opts->button_mask; request.button_state = opts->button_state;
+        request.clicks = opts->clicks & 255; request.invert = (opts->clicks >> 8) & 1;
         mask |= CUIS_READY_BUTTON;
     }
     if (events & MU_M1) {
-        request.rect[0] = (CUIS_POLL_RECT){m1_x,m1_y,m1_w,m1_h,m1_leave};
+        request.rect[0] = opts->rect[0];
         mask |= CUIS_READY_RECT1;
     }
     if (events & MU_M2) {
-        request.rect[1] = (CUIS_POLL_RECT){m2_x,m2_y,m2_w,m2_h,m2_leave};
+        request.rect[1] = opts->rect[1];
         mask |= CUIS_READY_RECT2;
     }
     if (!aes_lifecycle_wait_display(global) && ((events & MU_MESAG) || frame_work) && messages(session, global) < 0) return 0;
@@ -83,7 +75,7 @@ static short event_once(short events, short clicks, short button_mask, short but
     if (aes_lifecycle_listening(global) && !aes_frames_wait_display(global) && !aes_lifecycle_wait_display(global)) wait_mask |= CUIS_READY_BATCH;
     /* A multi-click owns per-call accumulation until completion. Service
      * frame work afterward rather than interrupting that unfinished count. */
-    if (aes_frames_listening(global) && (!(events & MU_BUTTON) || (clicks & 255) <= 1))
+    if (aes_frames_listening(global) && (!(events & MU_BUTTON) || request.clicks <= 1))
         wait_mask |= CUIS_READY_NOTICE;
     if (aes_controls_listening(global)) wait_mask |= CUIS_READY_CONTROL;
     if (aes_frames_suspended(global)) wait_mask &= ~CUIS_READY_NOTICE;
@@ -107,12 +99,15 @@ static short event_once(short events, short clicks, short button_mask, short but
         request.flags |= CUIS_POLL_ABSOLUTE_TIMER;
         request.timer_start = start;
     }
-    ready = aes_poll_wait(aes_app_context(global)->wait_fd,session,&request,&record);
-    if (ready <= 0 || ((ULONG)ready & ~wait_mask)) return 0;
+    ready = aes_poll_wait_fds(aes_app_context(global)->wait_fd,session,&request,&record,fds,count);
+    if (ready < 0 || ((ULONG)ready & ~wait_mask)) return 0;
+    for (i = 1; i < count; i++)
+        if (fds[i].pollfd.revents) result |= AES_WAIT_IO;
+    if (!ready && !result) return 0;
     if (ready & CUIS_READY_BATCH) {
         if (aes_lifecycle_messages(global) < 0) return 0;
         ready &= ~CUIS_READY_BATCH;
-        if (!ready) return -1;
+        if (!ready && !result) return -1;
     }
     if (!aes_lifecycle_wait_display(global) && (ready & (CUIS_READY_NOTICE|CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE)) && messages(session, global) < 0) return 0;
     input[0] = record.key; input[1] = record.clicks;
@@ -127,22 +122,22 @@ static short event_once(short events, short clicks, short button_mask, short but
     if (!aes_lifecycle_wait_display(global) && frame_work && !(ready & CUIS_READY_NOTICE) && messages(session,global) < 0) return 0;
     if ((ready & CUIS_READY_NOTICE) && aes_frames_wait_display(global)) {
         ready &= ~CUIS_READY_NOTICE;
-        if (!ready) return -1;
+        if (!ready && !result) return -1;
     }
     retry_display = (ready & CUIS_READY_DISPLAY) && aes_lifecycle_wait_display(global) && (events & MU_MESAG);
     retry_redraw = (ready & CUIS_READY_DISPLAY) && (events & MU_MESAG) && aes_message_redraw_pending(global);
     if (ready & (CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE)) {
         ready &= ~(CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE);
-        if (!ready && !retry_display && !retry_redraw) return -1;
+        if (!ready && !result && !retry_display && !retry_redraw) return -1;
     }
     if ((ready & CUIS_READY_NOTICE) && !(mask & CUIS_READY_NOTICE)) {
         ready &= ~CUIS_READY_NOTICE;
-        if (!ready) return -1;
+        if (!ready && !result) return -1;
     }
     if (ready & CUIS_READY_SURFACE) {
         if (aes_menu_dispatch(global) < 0) return 0;
         ready &= ~CUIS_READY_SURFACE;
-        if (!ready) return -1; /* Re-arm user predicates after internal tracking. */
+        if (!ready && !result) return -1; /* Re-arm user predicates after internal tracking. */
     }
     if ((ready & (CUIS_READY_STREAM | CUIS_READY_NOTICE | CUIS_READY_CHILD)) || retry_display || retry_redraw) {
         LONG count = aes_read_event_message(message,global,TRUE);
@@ -157,25 +152,28 @@ static short event_once(short events, short clicks, short button_mask, short but
     if (ready & CUIS_READY_RECT1) result |= MU_M1;
     if (ready & CUIS_READY_RECT2) result |= MU_M2;
     if (!result) return child_failed ? 0 : -1;
-    output_state(state, mx, my, buttons, modifiers);
-    if (key) *key = ready & CUIS_READY_KEY ? (short)(((ULONG)input[0] >> 8 & 0xff00) | (input[0] & 255)) : 0;
-    if (click_count) *click_count = ready & CUIS_READY_BUTTON ? (short)input[1] : 0;
-    return (short)result;
+    output_state(state,&out->x,&out->y,&out->buttons,&out->modifiers);
+    out->key = ready & CUIS_READY_KEY ? (WORD)(((ULONG)input[0] >> 8 & 0xff00) | (input[0] & 255)) : 0;
+    out->clicks = ready & CUIS_READY_BUTTON ? (WORD)input[1] : 0;
+    return result;
 }
-short mt_evnt_multi(short events, short clicks, short button_mask, short button_state,
-                    short m1_leave, short m1_x, short m1_y, short m1_w, short m1_h,
-                    short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
-                    short message[], unsigned long interval, short *mx, short *my,
-                    short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global)
+
+LONG aes_wait_events(const AES_WAIT_OPTIONS *options, AES_WAIT_OUTPUT *output,
+                     WORD message[8], AESGLOBAL *global, PTOS_BOUND_POLLFD *fds, ULONG count)
 {
-    LONG start = 0;
-    short result;
+    LONG start = 0, result;
+    ULONG events = options->flags;
     BOOL clocked;
+
+    if (!events || (events & ~(MU_KEYBD | MU_BUTTON | MU_M1 | MU_M2 | MU_MESAG | MU_TIMER | AES_WAIT_IO)) ||
+        ((events & MU_MESAG) && !message) || ((events & MU_BUTTON) && (options->clicks & 0xfe00)) ||
+        ((events & MU_M1) && options->rect[0].leave > 1) ||
+        ((events & MU_M2) && options->rect[1].leave > 1) ||
+        !count || count > PTOS_POLL_MAX || ((events & AES_WAIT_IO) != 0) != (count > 1)) return 0;
     if (aes_application_session(global) < 0 || aes_event_interrupted(global)) return 0;
     clocked = (events & MU_TIMER) &&
         ((events & MU_MESAG) || aes_menu_registered(global) || aes_frames_registered(global) ||
          aes_controls_listening(global) || aes_frames_wait_display(global) || aes_lifecycle_listening(global));
-    if ((events & MU_TIMER) && interval > 0xffffffffUL) return 0;
     if (clocked) {
         start = aes_poll_clock(aes_app_context(global)->wait_fd);
         if (start < 0) return 0;
@@ -183,10 +181,34 @@ short mt_evnt_multi(short events, short clicks, short button_mask, short button_
     for (;;) {
         if (aes_lifecycle_messages(global) < 0) return 0;
         if (aes_menu_dispatch(global) < 0) return 0;
-        result = event_once(events,clicks,button_mask,button_state,m1_leave,m1_x,m1_y,m1_w,m1_h,
-                            m2_leave,m2_x,m2_y,m2_w,m2_h,message,interval,mx,my,buttons,modifiers,key,click_count,global,clocked,start);
+        result = event_once(options,output,message,global,fds,count,clocked,start);
         if (result >= 0) return result;
     }
+}
+
+short mt_evnt_multi(short events, short clicks, short button_mask, short button_state,
+                    short m1_leave, short m1_x, short m1_y, short m1_w, short m1_h,
+                    short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
+                    short message[], unsigned long interval, short *mx, short *my,
+                    short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global)
+{
+    AES_WAIT_OPTIONS options = {(UWORD)events,interval,clicks,button_mask,button_state,
+        {{m1_x,m1_y,m1_w,m1_h,m1_leave}, {m2_x,m2_y,m2_w,m2_h,m2_leave}}};
+    AES_WAIT_OUTPUT output;
+    PTOS_BOUND_POLLFD descriptor;
+    LONG result;
+
+    if ((events & MU_TIMER) && interval > 0xffffffffUL) return 0;
+    result = aes_wait_events(&options,&output,message,global,&descriptor,1);
+    if (result > 0) {
+        if (mx) *mx = output.x;
+        if (my) *my = output.y;
+        if (buttons) *buttons = output.buttons;
+        if (modifiers) *modifiers = output.modifiers;
+        if (key) *key = output.key;
+        if (click_count) *click_count = output.clicks;
+    }
+    return (WORD)result;
 }
 
 

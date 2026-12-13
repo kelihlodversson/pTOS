@@ -90,6 +90,7 @@ static BOOL reuse_before_poll, reuse_after_poll;
 static ULONG reused_polls, reused_blocking_polls, reused_reads, rejected_commits;
 #define MODEL_WAIT_FD 42
 #define MODEL_BINDING 17ULL
+static BOOL model_application_fd;
 static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds);
 
 static UQUAD waited_interval, waited_mask;
@@ -360,7 +361,14 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     ULONG remaining = pending_wait.milliseconds;
     ULONG timeout = (pending_wait.events & CUIS_READY_TIMER) && !remaining ? 0 : 0xffffffffUL;
     if (fn != GEMDOS_FPOLL_TIME64) return (UQUAD)(QUAD)EINVFN;
-    if (b != (PTOS_POLL_BINDINGS | 1U) || descriptor->pollfd.fd != MODEL_WAIT_FD ||
+    if (b != (PTOS_POLL_BINDINGS | (model_application_fd ? 2U : 1U))) return (QUAD)EINVAL;
+    if (model_application_fd) {
+        if (descriptor[1].pollfd.fd != 123 || descriptor[1].pollfd.events != PTOS_POLLIN)
+            return (QUAD)EINVAL;
+        descriptor[1].pollfd.revents = PTOS_POLLIN;
+        if (descriptor->pollfd.fd == -1) return 1;
+    }
+    if (descriptor->pollfd.fd != MODEL_WAIT_FD ||
         descriptor->pollfd.events != PTOS_POLLIN || descriptor->binding != MODEL_BINDING ||
         c != timeout || d != timeout)
         return (QUAD)EINVAL;
@@ -385,13 +393,13 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     }
     pending_events = poll_ready(pending_wait.minimum,pending_wait.events,remaining);
     if (pending_events < 0) return (UQUAD)(QUAD)pending_events;
-    if (!pending_events) return (UQUAD)(QUAD)EACCDN;
+    if (!pending_events) return model_application_fd ? 1 : (UQUAD)(QUAD)EACCDN;
     descriptor->pollfd.revents = PTOS_POLLIN;
     if (reuse_after_poll) {
         reused_descriptor = REUSE_READABLE;
         pending_wait.generation = 2;  /* A different live registration in the same slot. */
     }
-    return 1;
+    return model_application_fd ? 2 : 1;
 }
 LONG aes_process_call(ULONG fn)
 {
@@ -819,6 +827,23 @@ static int event_checks(void)
     CHECK(mt_evnt_multi(MU_MESAG, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                         output, ~0UL, NULL, NULL, NULL, NULL, NULL, NULL, &global) == MU_MESAG);
     CHECK(!pipe_count && waited_mask == (CUIS_READY_STREAM | CUIS_READY_NOTICE | CUIS_READY_CHILD));
+    {
+        AES_WAIT_OPTIONS options = {0};
+        AES_WAIT_OUTPUT ready;
+        PTOS_BOUND_POLLFD fds[2] = {{{0,0,0},0},{{123,PTOS_POLLIN,0},0}};
+
+        model_application_fd = TRUE;
+        input_ready = CUIS_READY_KEY;
+        options.flags = AES_WAIT_IO | MU_KEYBD | MU_TIMER;
+        before = wait_calls;
+        CHECK(aes_wait_events(&options,&ready,NULL,&global,fds,2) == (LONG)options.flags);
+        CHECK(wait_calls == before + 1 && ready.key == 0x1e61 && fds[1].pollfd.revents == PTOS_POLLIN);
+        options.flags = AES_WAIT_IO;
+        CHECK(aes_wait_events(&options,&ready,NULL,&global,fds,2) == AES_WAIT_IO);
+        CHECK(wait_calls == before + 1 && fds[1].pollfd.revents == PTOS_POLLIN);
+        input_ready = 0;
+        model_application_fd = FALSE;
+    }
     return 0;
 }
 static int input_api_checks(void)

@@ -36,3 +36,9 @@ LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_
 {
     return cuis_wait(poll_call,fd,session,request,record,FALSE);
 }
+
+LONG aes_poll_wait_fds(LONG fd, LONG session, CUIS_POLL_REQUEST *request,
+                       CUIS_POLL_RESULT *record, PTOS_BOUND_POLLFD *fds, ULONG count)
+{
+    return cuis_wait_merged(poll_call,fd,session,request,record,fds,count,-1);
+}
