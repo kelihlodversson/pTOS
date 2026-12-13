@@ -83,6 +83,7 @@ static LONG input_ready, input_key = 0x001e0061, input_count = 2;
 static UQUAD input_arguments[5];
 static ULONG input_configuration, click_interval = 450;
 static CUIS_POLL_REQUEST pending_wait;
+static UQUAD extended_interval;
 static LONG pending_events;
 enum { REUSE_NONE, REUSE_UNREADY, REUSE_READABLE };
 static int reuse_on_yield, reused_descriptor;
@@ -299,10 +300,12 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
             }
             return length;
         }
-        if (c == CUIS_FD_ARM) {
+        if (c == CUIS_FD_ARM || c == CUIS_FD_ARM64) {
             CUIS_POLL_REQUEST *request = (CUIS_POLL_REQUEST *)(uintptr_t)b;
+            const CUIS_POLL_REQUEST64 *extended = c == CUIS_FD_ARM64 ? (const void *)request : NULL;
             if (failure) return (UQUAD)(QUAD)failure;
-            if (request->size != sizeof(*request) || request->generation || pending_wait.generation)
+            if (request->size != (extended ? sizeof(*extended) : sizeof(*request)) ||
+                request->generation || pending_wait.generation)
                 return (UQUAD)(QUAD)EINVAL;
             if (request->session != (ULONG)handle + 1) return (QUAD)EIHNDL;
             if (request->events & CUIS_READY_BUTTON) {
@@ -322,10 +325,15 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
             if ((request->events & CUIS_READY_STREAM) && pipe_count >= request->minimum)
                 request->initial_events |= CUIS_READY_STREAM;
             pending_wait = *request;
+            extended_interval = extended ? extended->milliseconds : 0;
             return E_OK;
         }
         if (c == CUIS_FD_CLOCK) {
             *(ULONG *)(uintptr_t)b = menu_ticks & 0x7fffffffUL;
+            return E_OK;
+        }
+        if (c == CUIS_FD_CLOCK64) {
+            *(UQUAD *)(uintptr_t)b = menu_ticks;
             return E_OK;
         }
         if (c == CUIS_FD_DISARM && *(UQUAD *)(uintptr_t)b == pending_wait.generation) {
@@ -358,7 +366,7 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
     PTOS_BOUND_POLLFD *descriptor = (PTOS_BOUND_POLLFD *)(uintptr_t)a;
-    ULONG remaining = pending_wait.milliseconds;
+    ULONG remaining = extended_interval ? 1 : pending_wait.milliseconds;
     ULONG timeout = (pending_wait.events & CUIS_READY_TIMER) && !remaining ? 0 : 0xffffffffUL;
     if (fn != GEMDOS_FPOLL_TIME64) return (UQUAD)(QUAD)EINVFN;
     if (b != (PTOS_POLL_BINDINGS | (model_application_fd ? 2U : 1U))) return (QUAD)EINVAL;
@@ -838,9 +846,13 @@ static int event_checks(void)
         before = wait_calls;
         CHECK(aes_wait_events(&options,&ready,NULL,&global,fds,2) == (LONG)options.flags);
         CHECK(wait_calls == before + 1 && ready.key == 0x1e61 && fds[1].pollfd.revents == PTOS_POLLIN);
-        options.flags = AES_WAIT_IO;
+        options.interval = 0x100000005LL;
+        CHECK(aes_wait_events(&options,&ready,NULL,&global,fds,2) == (LONG)options.flags);
+        CHECK(wait_calls == before + 2 && extended_interval == (UQUAD)options.interval);
+        options.flags = AES_WAIT_IO | MU_TIMER;
+        options.interval = -1;
         CHECK(aes_wait_events(&options,&ready,NULL,&global,fds,2) == AES_WAIT_IO);
-        CHECK(wait_calls == before + 1 && fds[1].pollfd.revents == PTOS_POLLIN);
+        CHECK(wait_calls == before + 2 && fds[1].pollfd.revents == PTOS_POLLIN);
         input_ready = 0;
         model_application_fd = FALSE;
     }

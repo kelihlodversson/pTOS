@@ -12,12 +12,14 @@ typedef UQUAD (*cuis_gemdos_call)(ULONG function, UQUAD, UQUAD, UQUAD, UQUAD);
  * the other slots, which retain their Fpoll_time64 revents. If a finite
  * wait races with CUIS readiness, EAGAIN allows its caller to re-arm using
  * the original deadline. */
-static __inline__ LONG cuis_wait_merged(cuis_gemdos_call gemdos, LONG fd, LONG session,
-                                       CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record,
-                                       PTOS_BOUND_POLLFD *descriptors, ULONG count, QUAD timeout)
+static __inline__ LONG cuis_wait_sources(cuis_gemdos_call gemdos, LONG fd, LONG session,
+                                        CUIS_POLL_REQUEST *request, const CUIS_POLL_REQUEST64 *extended,
+                                        CUIS_POLL_RESULT *record, PTOS_BOUND_POLLFD *descriptors,
+                                        ULONG count, QUAD timeout)
 {
     CUIS_POLL_COMMIT commit = {0,(uintptr_t)record};
-    BOOL immediate = (request->events & CUIS_READY_TIMER) && !request->milliseconds;
+    BOOL immediate = (request->events & CUIS_READY_TIMER) &&
+        !(extended ? extended->milliseconds : request->milliseconds);
     BOOL sample = timeout == 0;
     BOOL external;
     LONG result;
@@ -27,9 +29,9 @@ static __inline__ LONG cuis_wait_merged(cuis_gemdos_call gemdos, LONG fd, LONG s
     if (request->events) {
         if (fd < 0) return fd;
         if (session < 0) return EACCDN;
-        request->size = sizeof(*request);
+        request->size = extended ? sizeof(*extended) : sizeof(*request);
         request->session = (ULONG)session + 1;
-        result = (LONG)gemdos(GEMDOS_FCNTL32,fd,(uintptr_t)request,CUIS_FD_ARM,0);
+        result = (LONG)gemdos(GEMDOS_FCNTL32,fd,(uintptr_t)request,extended ? CUIS_FD_ARM64 : CUIS_FD_ARM,0);
         if (result < 0) return result;
         descriptors[0].pollfd.fd = fd;
         descriptors[0].binding = request->binding;
@@ -72,6 +74,13 @@ disarm:
     if (request->events)
         (void)gemdos(GEMDOS_FCNTL32,fd,(uintptr_t)&commit.generation,CUIS_FD_DISARM,0);
     return result <= 0 ? result : EACCDN;
+}
+
+static __inline__ LONG cuis_wait_merged(cuis_gemdos_call gemdos, LONG fd, LONG session,
+                                       CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record,
+                                       PTOS_BOUND_POLLFD *descriptors, ULONG count, QUAD timeout)
+{
+    return cuis_wait_sources(gemdos,fd,session,request,NULL,record,descriptors,count,timeout);
 }
 
 static __inline__ LONG cuis_wait(cuis_gemdos_call gemdos, LONG fd, LONG session, CUIS_POLL_REQUEST *request,

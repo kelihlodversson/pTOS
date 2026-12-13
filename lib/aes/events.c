@@ -37,11 +37,12 @@ short mt_graf_mkstate(short *mx, short *my, short *buttons, short *modifiers, AE
 
 
 static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD message[8],
-                       AESGLOBAL *global, PTOS_BOUND_POLLFD *fds, ULONG count, BOOL clocked, LONG start)
+                       AESGLOBAL *global, PTOS_BOUND_POLLFD *fds, ULONG count, BOOL clocked, UQUAD start)
 {
     LONG session, ready, result = 0, state[4], input[5];
     ULONG mask = 0, wait_mask, i;
-    ULONG events = opts->flags, interval = opts->interval;
+    ULONG events = opts->flags;
+    QUAD interval = opts->interval;
     BOOL frame_work, child_failed = FALSE, retry_display = FALSE, retry_redraw = FALSE;
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record = {0};
@@ -70,7 +71,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
         child_failed = aes_child_messages(session) < 0;
         mask |= CUIS_READY_STREAM | CUIS_READY_NOTICE | CUIS_READY_CHILD;
     }
-    if (events & MU_TIMER) mask |= CUIS_READY_TIMER;
+    if ((events & MU_TIMER) && interval >= 0) mask |= CUIS_READY_TIMER;
     wait_mask = mask | (aes_menu_listening(global) ? CUIS_READY_SURFACE : 0);
     if (aes_lifecycle_listening(global) && !aes_frames_wait_display(global) && !aes_lifecycle_wait_display(global)) wait_mask |= CUIS_READY_BATCH;
     /* A multi-click owns per-call accumulation until completion. Service
@@ -94,12 +95,10 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
      * CUIS defers them while a real multi-click is accumulating, without
      * replacing the application's independent timer deadline. */
     if (aes_controls_repeating(global)) wait_mask |= CUIS_READY_SERVICE;
-    request.events = wait_mask; request.milliseconds = interval; request.minimum = 16;
-    if (clocked) {
-        request.flags |= CUIS_POLL_ABSOLUTE_TIMER;
-        request.timer_start = start;
-    }
-    ready = aes_poll_wait_fds(aes_app_context(global)->wait_fd,session,&request,&record,fds,count);
+    request.events = wait_mask; request.minimum = 16;
+    if (clocked) request.flags |= CUIS_POLL_ABSOLUTE_TIMER;
+    ready = aes_poll_wait_fds(aes_app_context(global)->wait_fd,session,&request,&record,fds,count,
+                             mask & CUIS_READY_TIMER ? (UQUAD)interval : 0,start);
     if (ready < 0 || ((ULONG)ready & ~wait_mask)) return 0;
     for (i = 1; i < count; i++)
         if (fds[i].pollfd.revents) result |= AES_WAIT_IO;
@@ -161,7 +160,8 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
 LONG aes_wait_events(const AES_WAIT_OPTIONS *options, AES_WAIT_OUTPUT *output,
                      WORD message[8], AESGLOBAL *global, PTOS_BOUND_POLLFD *fds, ULONG count)
 {
-    LONG start = 0, result;
+    LONG result, fd;
+    UQUAD start = 0;
     ULONG events = options->flags;
     BOOL clocked;
 
@@ -169,14 +169,21 @@ LONG aes_wait_events(const AES_WAIT_OPTIONS *options, AES_WAIT_OUTPUT *output,
         ((events & MU_MESAG) && !message) || ((events & MU_BUTTON) && (options->clicks & 0xfe00)) ||
         ((events & MU_M1) && options->rect[0].leave > 1) ||
         ((events & MU_M2) && options->rect[1].leave > 1) ||
+        ((events & MU_TIMER) && options->interval < -1) ||
         !count || count > PTOS_POLL_MAX || ((events & AES_WAIT_IO) != 0) != (count > 1)) return 0;
     if (aes_application_session(global) < 0 || aes_event_interrupted(global)) return 0;
-    clocked = (events & MU_TIMER) &&
+    clocked = (events & MU_TIMER) && options->interval >= 0 &&
         ((events & MU_MESAG) || aes_menu_registered(global) || aes_frames_registered(global) ||
          aes_controls_listening(global) || aes_frames_wait_display(global) || aes_lifecycle_listening(global));
     if (clocked) {
-        start = aes_poll_clock(aes_app_context(global)->wait_fd);
-        if (start < 0) return 0;
+        fd = aes_app_context(global)->wait_fd;
+        if (options->interval > UINT32_MAX) {
+            if ((LONG)aes_gemdos_call(GEMDOS_FCNTL32,fd,(uintptr_t)&start,CUIS_FD_CLOCK64) < 0) return 0;
+        } else {
+            LONG ticks = aes_poll_clock(fd);
+            if (ticks < 0) return 0;
+            start = (ULONG)ticks;
+        }
     }
     for (;;) {
         if (aes_lifecycle_messages(global) < 0) return 0;
@@ -192,13 +199,14 @@ short mt_evnt_multi_16(short events, short clicks, short button_mask, short butt
                     short message[], unsigned long interval, short *mx, short *my,
                     short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global)
 {
-    AES_WAIT_OPTIONS options = {(UWORD)events,interval,clicks,button_mask,button_state,
+    AES_WAIT_OPTIONS options = {(UWORD)events,0,clicks,button_mask,button_state,
         {{m1_x,m1_y,m1_w,m1_h,m1_leave}, {m2_x,m2_y,m2_w,m2_h,m2_leave}}};
     AES_WAIT_OUTPUT output;
     PTOS_BOUND_POLLFD descriptor;
     LONG result;
 
     if ((events & MU_TIMER) && interval > 0xffffffffUL) return 0;
+    if (events & MU_TIMER) options.interval = (QUAD)interval;
     result = aes_wait_events(&options,&output,message,global,&descriptor,1);
     if (result > 0) {
         if (mx) *mx = output.x;

@@ -10,7 +10,7 @@
 #define AES_WAIT_IO 0x10000UL
 typedef struct {
     ULONG flags;
-    ULONG interval;
+    QUAD interval;
     UWORD clicks, button_mask, button_state;
     CUIS_POLL_RECT rect[2];
 } AES_WAIT_OPTIONS;
@@ -25,7 +25,8 @@ LONG aes_wait_events(const AES_WAIT_OPTIONS *options, AES_WAIT_OUTPUT *output,
 LONG aes_poll_clock(LONG fd);
 LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record);
 LONG aes_poll_wait_fds(LONG fd, LONG session, CUIS_POLL_REQUEST *request,
-                       CUIS_POLL_RESULT *record, PTOS_BOUND_POLLFD *fds, ULONG count);
+                       CUIS_POLL_RESULT *record, PTOS_BOUND_POLLFD *fds, ULONG count,
+                       UQUAD interval, UQUAD start);
 LONG aes_session_open(const CUIS_ENDPOINT_METADATA *metadata, ULONG mode);
 LONG aes_session_query(LONG handle);
 LONG aes_session_close(LONG handle);

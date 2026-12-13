@@ -10,6 +10,8 @@
 #define CUIS_FD_CLOCK     0x4352
 #define CUIS_FD_COMMIT    0x4353
 #define CUIS_FD_STREAM    0x4354
+#define CUIS_FD_ARM64     0x4355
+#define CUIS_FD_CLOCK64   0x4356
 #define CUIS_FD_ACQUIRE   0UL
 #define CUIS_FD_RELEASE   1UL
 
@@ -41,6 +43,12 @@ typedef struct {
     ULONG session;             /* Expected session token plus one, or zero. */
     ULONG reserved;
 } CUIS_POLL_REQUEST;
+
+typedef struct {
+    CUIS_POLL_REQUEST request; /* The two legacy timer fields must be zero. */
+    UQUAD milliseconds;       /* Finite interval, at most INT64_MAX. */
+    UQUAD timer_start;        /* Full clock value when using ABSOLUTE_TIMER. */
+} CUIS_POLL_REQUEST64;
 
 typedef struct {
     UQUAD generation;
@@ -81,6 +89,7 @@ typedef struct {
 } CUIS_STREAM_STATE;
 
 typedef char CUIS_POLL_REQUEST_SIZE[(sizeof(CUIS_POLL_REQUEST) == 184) ? 1 : -1];
+typedef char CUIS_POLL_REQUEST64_SIZE[(sizeof(CUIS_POLL_REQUEST64) == 200) ? 1 : -1];
 typedef char CUIS_POLL_RESULT_SIZE[(sizeof(CUIS_POLL_RESULT) == 40) ? 1 : -1];
 typedef char CUIS_POLL_COMMIT_SIZE[(sizeof(CUIS_POLL_COMMIT) == 16) ? 1 : -1];
 typedef char CUIS_STREAM_REQUEST_SIZE[(sizeof(CUIS_STREAM_REQUEST) == 40) ? 1 : -1];

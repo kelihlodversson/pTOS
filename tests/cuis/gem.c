@@ -220,6 +220,25 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,1,0,0) == 0);
     GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request.generation,CUIS_FD_DISARM,0) == 0);
 
+    {
+        CUIS_POLL_REQUEST64 wide = {0};
+        wide.request.size = sizeof(wide);
+        wide.request.events = CUIS_READY_TIMER;
+        wide.request.flags = CUIS_POLL_ABSOLUTE_TIMER;
+        wide.milliseconds = 0x100000005ULL;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&wide.timer_start,CUIS_FD_CLOCK64,0) == 0);
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&wide,CUIS_FD_ARM64,0) == 0 && !wide.request.initial_events);
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,1,0,0) == 0);
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&wide.request.generation,CUIS_FD_DISARM,0) == 0);
+        wide.request.generation = 0;
+        wide.timer_start -= wide.milliseconds / 5 + 2;
+        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&wide,CUIS_FD_ARM64,0) == 0 &&
+                       wide.request.initial_events == CUIS_READY_TIMER);
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,1,0,0) == 1);
+        GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record) &&
+                       record.generation == wide.request.generation && record.events == CUIS_READY_TIMER);
+    }
+
     request.generation = request.initial_events = 0;
     request.events = CUIS_READY_TIMER;
     request.milliseconds = 15;

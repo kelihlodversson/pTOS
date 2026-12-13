@@ -2036,12 +2036,18 @@ static long _cdecl endpoint_ioctl_spec(const FILEPTR *file, UWORD command, XFS_I
     if (command == CUIS_FD_ARM) {
         spec->kind = XFS_IOCTL_INOUT;
         spec->size = sizeof(CUIS_POLL_REQUEST);
+    } else if (command == CUIS_FD_ARM64) {
+        spec->kind = XFS_IOCTL_INOUT;
+        spec->size = sizeof(CUIS_POLL_REQUEST64);
     } else if (command == CUIS_FD_DISARM) {
         spec->kind = XFS_IOCTL_IN;
         spec->size = sizeof(UQUAD);
     } else if (command == CUIS_FD_CLOCK) {
         spec->kind = XFS_IOCTL_OUT;
         spec->size = sizeof(ULONG);
+    } else if (command == CUIS_FD_CLOCK64) {
+        spec->kind = XFS_IOCTL_OUT;
+        spec->size = sizeof(UQUAD);
     } else if (command == CUIS_FD_COMMIT) {
         spec->kind = XFS_IOCTL_IN;
         spec->size = sizeof(CUIS_POLL_COMMIT);
@@ -3649,7 +3655,8 @@ ULONG cuis_observer_test_leases(void) { return observer_wait_leases; }
 
 typedef struct cuis_session_wait {
     CUIS_CLIENT *client;
-    ULONG events, minimum, start, timer_start, duration;
+    ULONG events, minimum, start;
+    UQUAD timer_deadline;
     BOOL redraw_display;
     CUIS_WINDOW *window;
     ULONG window_events;
@@ -3786,7 +3793,7 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
     LONG result = 0;
     CUIS_WINDOW *window = focus_window;
     if (wait->client->retired) return 0;
-    if ((wait->events & CUIS_READY_TIMER) && (ULONG)(cuis_input_ticks() - wait->timer_start) >= wait->duration)
+    if ((wait->events & CUIS_READY_TIMER) && fpoll_now() - wait->timer_deadline < (1ULL << 63))
         result |= CUIS_READY_TIMER;
     if (wait->window) {
         control = wait->window;
@@ -3941,7 +3948,7 @@ static LONG commit_session_input(CUIS_SESSION_WAIT_STATE *wait, LONG ready)
 /* Import exact PROCESS observations before publishing the input sampler.
  * Restore IRQ exclusion before validating the retained endpoint again. */
 static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, ULONG events,
-                                 ULONG milliseconds, ULONG *handles, ULONG observer_count,
+                                 ULONG *handles, ULONG observer_count,
                                  UQUAD *flags)
 {
     CUIS_CLIENT *client = wait->client;
@@ -3949,9 +3956,7 @@ static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, U
     LONG ready;
 
     wait->events=(ULONG)events; wait->minimum=(ULONG)minimum;
-    wait->start=wait->timer_start=cuis_input_ticks();
-    wait->duration=(events & CUIS_READY_TIMER) && milliseconds ?
-        (ULONG)(milliseconds / 5 + (milliseconds % 5 != 0) + 1) : 0;
+    wait->start=cuis_input_ticks();
     if (observer_count) {
         cuis_input_unlock(*flags);
         ready=E_OK;
@@ -4100,13 +4105,18 @@ void cuis_thread_exit(ULONG tid)
     }
 }
 
-static void endpoint_check_at(UQUAD *next_tick, LONG *level, ULONG start, ULONG duration)
+static void endpoint_check_at(UQUAD *next_tick, LONG *level, UQUAD now, UQUAD tick)
 {
-    ULONG elapsed = cuis_input_ticks() - start;
-    UQUAD now = fpoll_now(), tick = now + (elapsed < duration ? duration-elapsed : 0);
     if (!(*level & FS_READY_RESAMPLE) || tick-now < *next_tick-now)
         *next_tick = tick;
     *level |= FS_READY_RESAMPLE;
+}
+
+static void endpoint_check_input(UQUAD *next_tick, LONG *level, ULONG start, ULONG duration)
+{
+    ULONG elapsed = cuis_input_ticks() - start;
+    UQUAD now = fpoll_now();
+    endpoint_check_at(next_tick,level,now,now + (elapsed < duration ? duration-elapsed : 0));
 }
 
 static long _cdecl endpoint_level(const FILEPTR *file, UWORD events, UQUAD *next_tick)
@@ -4127,11 +4137,11 @@ static long _cdecl endpoint_level(const FILEPTR *file, UWORD events, UQUAD *next
             else if (ready) result = FS_READY_READ;
             else {
                 if (wait->events & CUIS_READY_TIMER)
-                    endpoint_check_at(next_tick,&result,wait->timer_start,wait->duration);
+                    endpoint_check_at(next_tick,&result,fpoll_now(),wait->timer_deadline);
                 if (wait->input->tracking)
-                    endpoint_check_at(next_tick,&result,wait->input->start,wait->input->duration);
+                    endpoint_check_input(next_tick,&result,wait->input->start,wait->input->duration);
                 else if (wait->events & CUIS_READY_SERVICE)
-                    endpoint_check_at(next_tick,&result,wait->start,2);
+                    endpoint_check_input(next_tick,&result,wait->start,2);
             }
         }
     }
@@ -4220,11 +4230,11 @@ static long _cdecl endpoint_read(FILEPTR *file, char *buffer, long bytes)
     return endpoint_commit(file,(uintptr_t)buffer,0);
 }
 
-static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request)
+static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request, ULONG bytes)
 {
     ULONG i;
 
-    if (request->size != sizeof(*request) || request->generation || request->initial_events || request->reserved ||
+    if (request->size != bytes || request->generation || request->initial_events || request->reserved ||
         (request->flags & ~(CUIS_POLL_ABSOLUTE_TIMER|CUIS_POLL_REDRAW_DISPLAY)) || request->timer_start > 0x7fffffffUL ||
         ((request->flags & CUIS_POLL_ABSOLUTE_TIMER) && !(request->events & CUIS_READY_TIMER)) ||
         (!(request->flags & CUIS_POLL_ABSOLUTE_TIMER) && request->timer_start) ||
@@ -4252,7 +4262,9 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
     CUIS_SESSION_WAIT_STATE *wait = NULL;
     ULONG tid = kthread_tid(ksched_exit_thread(run));
     CUIS_POLL_REQUEST *request = buffer;
+    const CUIS_POLL_REQUEST64 *extended = command == CUIS_FD_ARM64 ? buffer : NULL;
     UQUAD flags, binding = 0;
+    UQUAD milliseconds, timer_clock;
     ULONG handles[CUIS_PROCESS_WAIT_MAX], i;
     LONG result = E_OK;
 
@@ -4269,6 +4281,10 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
         *(ULONG *)buffer = (ULONG)fpoll_now() & 0x7fffffffUL;
         return E_OK;
     }
+    if (command == CUIS_FD_CLOCK64 && bytes == sizeof(UQUAD)) {
+        *(UQUAD *)buffer = fpoll_now();
+        return E_OK;
+    }
     if (command == CUIS_FD_DISARM && bytes == sizeof(UQUAD)) {
         flags = cuis_input_lock();
         if (client->poll_wait && client->poll_wait->operation == *(UQUAD *)buffer) {
@@ -4279,9 +4295,14 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
         release_endpoint_wait(wait);
         return result;
     }
-    if (command != CUIS_FD_ARM || bytes != sizeof(*request)) return EINVAL;
-    result = validate_endpoint_request(request);
+    if ((!extended && command != CUIS_FD_ARM) || bytes != (extended ? sizeof(*extended) : sizeof(*request)))
+        return EINVAL;
+    result = validate_endpoint_request(request,bytes);
     if (result) return result;
+    if (extended && (request->milliseconds || request->timer_start || extended->milliseconds > INT64_MAX ||
+        (!(request->flags & CUIS_POLL_ABSOLUTE_TIMER) && extended->timer_start))) return EINVAL;
+    milliseconds = extended ? extended->milliseconds : request->milliseconds;
+    timer_clock = fpoll_now();
     if (request->session && request->session != client->handle + 1) return EIHNDL;
     wait = kalloc(sizeof(*wait));
     if (!wait) return ENSMEM;
@@ -4294,7 +4315,7 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
         wait->client = client;
         if ((request->events & CUIS_READY_CHILD) && (!wait->owner || wait->owner != client->process))
             result = EACCDN;
-        else result = prepare_session_wait(wait,request->minimum,request->events,request->milliseconds,
+        else result = prepare_session_wait(wait,request->minimum,request->events,
                                            handles,request->observer_count,&flags);
     }
     if (!result) {
@@ -4314,9 +4335,14 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
     }
     if (!result) {
         wait->redraw_display = (request->flags & CUIS_POLL_REDRAW_DISPLAY) != 0;
-        if (request->flags & CUIS_POLL_ABSOLUTE_TIMER) {
-            ULONG elapsed = (wait->timer_start - request->timer_start) & 0x7fffffffUL;
-            wait->duration = elapsed < wait->duration ? wait->duration - elapsed : 0;
+        if (request->events & CUIS_READY_TIMER) {
+            UQUAD duration = milliseconds ? milliseconds / 5 + (milliseconds % 5 != 0) + 1 : 0;
+            if (request->flags & CUIS_POLL_ABSOLUTE_TIMER) {
+                UQUAD elapsed = extended ? timer_clock - extended->timer_start :
+                                           (timer_clock - request->timer_start) & 0x7fffffffUL;
+                duration = elapsed < duration ? duration - elapsed : 0;
+            }
+            wait->timer_deadline = timer_clock + duration;
         }
         for (i = 0; i < 2; i++) {
             const CUIS_POLL_RECT *requested = &request->rect[i];
