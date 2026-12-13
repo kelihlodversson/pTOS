@@ -11,14 +11,26 @@
 
 /* Socket delivery and descriptor retirement are exercised by the native
  * GEM boot tests. These fixtures run the independent CUIS provider. */
-LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULONG))
+LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULONG),
+                              UNIX_MAILBOX_CONSUMED consumed)
 {
-    (void)endpoint; (void)sender; (void)prepare;
+    (void)endpoint; (void)sender; (void)prepare; (void)consumed;
     return EINVFN;
 }
 void unix_socket_mailbox_retire(ULONG endpoint) { (void)endpoint; }
 void unix_socket_mailbox_thread_exit(ULONG tid) { (void)tid; }
 BOOL unix_socket_mailbox_ready(ULONG endpoint) { (void)endpoint; return FALSE; }
+BOOL unix_socket_mailbox_head(ULONG endpoint, UQUAD serial, UWORD provenance)
+{ (void)endpoint; (void)serial; (void)provenance; return FALSE; }
+BOOL unix_socket_mailbox_space(ULONG endpoint, unsigned bytes, unsigned count)
+{ (void)endpoint; (void)bytes; (void)count; return FALSE; }
+LONG unix_socket_mailbox_batch(ULONG endpoint, UWORD sender, UWORD provenance, ULONG tag,
+                               const UBYTE *frames, unsigned length, unsigned count)
+{
+    (void)endpoint; (void)sender; (void)provenance; (void)tag;
+    (void)frames; (void)length; (void)count;
+    return EINVFN;
+}
 LONG unix_socket_mailbox_publish(ULONG endpoint, UWORD sender, UWORD provenance,
                                  const void *data, unsigned length)
 {

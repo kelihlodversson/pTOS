@@ -18,6 +18,7 @@
 typedef struct {
     BOOL accessory, coordinator, reset_wait_display;
     ULONG stale_window_bytes;
+    UQUAD stale_window_serial;
     WORD capabilities;
     LONG reset_token, request_token, owner_token;
 } AES_LIFECYCLE_STATE;

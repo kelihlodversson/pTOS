@@ -30,6 +30,7 @@ typedef struct socket_message {
     unsigned len, offset, nr;
     UQUAD serial;
     UWORD sender, provenance;
+    ULONG tag, part;
     FS_FILE_REFERENCE rights[PTOS_SOCKET_RIGHTS_MAX];
     UBYTE data[];
 } SOCKET_MESSAGE;
@@ -55,6 +56,7 @@ typedef struct local_socket {
     ULONG mailbox_endpoint;
     ULONG mailbox_reader;
     LONG (*mailbox_prepare)(ULONG endpoint);
+    UNIX_MAILBOX_CONSUMED mailbox_consumed;
     BOOL mailbox_writer;
     LONG connect_error;
     BOOL connected, connecting, read_closed, write_closed, listening, abstract_bound;
@@ -548,6 +550,10 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
         record->serial_high = msg->serial >> 32;
         record->sender = msg->sender;
         record->provenance = msg->provenance;
+        record->tag = msg->tag;
+        record->part = msg->part;
+        record->tail_low = (ULONG)socket->last_serial;
+        record->tail_high = socket->last_serial >> 32;
     }
 
     len = minimum(io->length, msg->len - msg->offset);
@@ -580,6 +586,9 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
         socket->bytes -= msg->len - msg->offset - (socket->mailbox_id ? PTOS_AES_HEADER_SIZE : 0);
         socket->queued--;
         delivery->consumed = msg;
+        if (msg->tag && socket->mailbox_consumed)
+            socket->mailbox_consumed(socket->mailbox_endpoint,msg->provenance,msg->tag,msg->part,
+                                     msg->len - PTOS_AES_HEADER_SIZE);
     } else {
         delivery->nr = msg->nr;
         memcpy(delivery->discarded, msg->rights, msg->nr * sizeof(*delivery->discarded));
@@ -857,7 +866,8 @@ static LOCAL_ADDRESS mailbox_address(ULONG endpoint)
     return address;
 }
 
-LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULONG endpoint))
+LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULONG endpoint),
+                              UNIX_MAILBOX_CONSUMED consumed)
 {
     LOCAL_ADDRESS address = mailbox_address(endpoint);
     LOCAL_SOCKET *socket;
@@ -872,6 +882,7 @@ LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULON
     socket->mailbox_id = sender;
     socket->mailbox_endpoint = endpoint;
     socket->mailbox_prepare = prepare;
+    socket->mailbox_consumed = consumed;
     socket->receive_capacity = socket->send_capacity = SOCKET_MAILBOX_CAPACITY;
     fd = xfs_publish_file(&socket->file,TRUE,GEMDOS_FD_CLOEXEC,INT32_MAX);
     if (fd < 0) {
@@ -911,6 +922,25 @@ BOOL unix_socket_mailbox_ready(ULONG endpoint)
     LOCAL_ADDRESS address = mailbox_address(endpoint);
     LOCAL_SOCKET *socket = socket_bound_name(&address,NULL);
     return socket && socket->mailbox_id && socket->head;
+}
+
+BOOL unix_socket_mailbox_head(ULONG endpoint, UQUAD serial, UWORD provenance)
+{
+    LOCAL_ADDRESS address = mailbox_address(endpoint);
+    const LOCAL_SOCKET *socket = socket_bound_name(&address,NULL);
+    return socket && socket->head && socket->head->serial == serial && socket->head->provenance == provenance;
+}
+
+static BOOL mailbox_space(const LOCAL_SOCKET *socket, unsigned bytes, unsigned count)
+{
+    return socket && socket->mailbox_id && !socket->read_closed &&
+        count <= SOCKET_QUEUE_LIMIT - socket->queued && bytes <= socket->receive_capacity - socket->bytes;
+}
+
+BOOL unix_socket_mailbox_space(ULONG endpoint, unsigned bytes, unsigned count)
+{
+    LOCAL_ADDRESS address = mailbox_address(endpoint);
+    return mailbox_space(socket_bound_name(&address,NULL),bytes,count);
 }
 
 /* Destination lookup and append run together after all potentially blocking
@@ -954,6 +984,55 @@ LONG unix_socket_mailbox_publish(ULONG endpoint, UWORD sender, UWORD provenance,
     if (result < 0)
         socket_dispose_message(msg);
     return result;
+}
+
+/* Trusted cohorts publish all constituent records or none. No user copy
+ * or wait occurs between checking capacity and linking the batch. */
+LONG unix_socket_mailbox_batch(ULONG endpoint, UWORD sender, UWORD provenance, ULONG tag,
+                               const UBYTE *frames, unsigned length, unsigned count)
+{
+    LOCAL_ADDRESS address = mailbox_address(endpoint);
+    LOCAL_SOCKET *socket = socket_bound_name(&address,NULL);
+    SOCKET_MESSAGE *head = NULL, **tail = &head, *msg;
+    unsigned charge, i;
+
+    if (!socket || !socket->mailbox_id || socket->read_closed)
+        return ECONNREFUSED;
+    if (length < PTOS_AES_HEADER_SIZE || length > PTOS_AES_PACKET_MAX || !count || count > SOCKET_QUEUE_LIMIT)
+        return EINVAL;
+    charge = length - PTOS_AES_HEADER_SIZE;
+    if (!mailbox_space(socket,charge * count,count))
+        return EAGAIN;
+    if (count > ~(UQUAD)0 - socket->last_serial)
+        return ERANGE;
+    for (i = 0; i < count; i++) {
+        msg = kalloc(sizeof(*msg) + length);
+        if (!msg) {
+            while (head) {
+                msg = head;
+                head = head->next;
+                kfree(msg);
+            }
+            return ENSMEM;
+        }
+        memset(msg,0,sizeof(*msg));
+        msg->len = length;
+        msg->sender = sender;
+        msg->provenance = provenance;
+        msg->tag = tag;
+        msg->part = i * charge;
+        memcpy(msg->data,frames + i * length,length);
+        *tail = msg;
+        tail = &msg->next;
+    }
+    while (head) {
+        msg = head;
+        head = head->next;
+        msg->next = NULL;
+        msg->serial = ++socket->last_serial;
+        socket_append(socket,msg);
+    }
+    return E_OK;
 }
 
 typedef struct {
@@ -1338,6 +1417,7 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
                 if (rc < 0)
                     return rc;
                 record.sender = record.provenance = 0;
+                record.tag = record.part = record.tail_low = record.tail_high = 0;
                 delivery.record = &record;
             }
             rc = kproc_user_copy_begin(&header, args[1], bytes, TRUE);

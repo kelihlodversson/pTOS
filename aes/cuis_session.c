@@ -2072,6 +2072,7 @@ static const struct ptos_xfs_extensions endpoint_extensions = {
 };
 
 static LONG prepare_message_socket(ULONG endpoint);
+static void consume_batch_record(ULONG endpoint, UWORD provenance, ULONG tag, ULONG part, ULONG bytes);
 
 /* Caller holds the input lock across descriptor and registry publication. */
 static LONG open_endpoint(CUIS_CLIENT *client)
@@ -2121,7 +2122,7 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
             result = process_files_binding_generation(run,client->message_fd) == client->message_binding ?
                 client->message_fd : EIHNDL;
         } else if (client->explicit_client || client->library_context) {
-            result = unix_socket_mailbox_open(client->handle,client->aes_id,prepare_message_socket);
+            result = unix_socket_mailbox_open(client->handle,client->aes_id,prepare_message_socket,consume_batch_record);
         } else {
             result = EACCDN;
         }
@@ -2775,21 +2776,44 @@ static void cohort_leave(CUIS_CLIENT *client)
         client->cohort_id = 0;
     }
 }
+
+static void consume_batch_record(ULONG endpoint, UWORD provenance, ULONG tag, ULONG part, ULONG bytes)
+{
+    UQUAD flags = cuis_input_lock();
+    CUIS_CLIENT *client = find_handle(endpoint);
+    if (client) {
+        BOOL result = provenance != PTOS_RECORD_BATCH_REQUEST;
+        ULONG *unread = result ? &client->cohort_result_unread : &client->cohort_unread;
+        ULONG token = result ? client->cohort_result_token : client->cohort_id;
+        if (token == tag && bytes <= *unread) *unread -= bytes;
+        client->cohort_read_token = tag;
+        client->cohort_read_result = result;
+        client->cohort_read_offset = part;
+        client->cohort_read_bytes = bytes;
+    }
+    cuis_input_unlock(flags);
+}
+
+static BOOL cohort_space(CUIS_CLIENT *client, ULONG bytes)
+{
+    if (!client->message_socket) return CUIS_STREAM_BYTES - client->stream_bytes >= bytes;
+    /* A pending child completion is published before this control record. */
+    return !process_receipt_ready(client) &&
+        unix_socket_mailbox_space(client->handle,bytes,cohort.words && !(bytes % 16) ? bytes / 16 : 1);
+}
+
 static ULONG cohort_work(CUIS_CLIENT *client)
 {
-    BOOL prior_messages;
     if (!cohort.owner) return 0;
-    prior_messages = client->message_socket && unix_socket_mailbox_ready(client->handle);
     if (client == cohort.owner) {
-        ULONG space=CUIS_STREAM_BYTES-client->stream_bytes;
         if (cohort.phase == BATCH_REPLIED) {
             ULONG bytes=cohort.reply_publish_bytes ? cohort.reply_publish_bytes:cohort.bytes;
-            if (!prior_messages && space >= bytes) return CUIS_BATCH_REPLY;
-        } else if (cohort.phase == BATCH_SEALED && !prior_messages && !cohort.remaining && space >= cohort.bytes)
+            if (cohort_space(client,bytes)) return CUIS_BATCH_REPLY;
+        } else if (cohort.phase == BATCH_SEALED && !cohort.remaining && cohort_space(client,cohort.bytes))
             return CUIS_BATCH_DRAINED;
     } else if (cohort.phase == BATCH_SEALED && client->cohort_id == cohort.token) {
-        if (!client->cohort_delivered && !prior_messages && client->cohort_bytes &&
-            CUIS_STREAM_BYTES-client->stream_bytes >= client->cohort_bytes) return CUIS_BATCH_REQUEST;
+        if (!client->cohort_delivered && client->cohort_bytes && cohort_space(client,client->cohort_bytes))
+            return CUIS_BATCH_REQUEST;
         if (client->cohort_delivered && !client->cohort_exit && !client->cohort_accepted &&
             !client->cohort_unread) return CUIS_BATCH_ACCEPT;
     }
@@ -2825,6 +2849,32 @@ static void stream_append(CUIS_CLIENT *client, const UBYTE *data, ULONG bytes, U
     if (own_receipt) senders[at] = STREAM_RECEIPT_START | (UWORD)bytes;
     client->stream_bytes += bytes;
 }
+
+static LONG publish_cohort(CUIS_CLIENT *client, const UBYTE *data, ULONG bytes,
+                           UWORD sender, UWORD provenance, BOOL words)
+{
+    UBYTE frames[CUIS_BATCH_BYTES + (CUIS_BATCH_BYTES / 16) * PTOS_AES_HEADER_SIZE];
+    unsigned i;
+
+    if (!client->message_socket) {
+        stream_append(client,data,bytes,sender,FALSE,words);
+        return E_OK;
+    }
+    if (!words || bytes % 16) {
+        ptos_aes_message_header(frames,0x10000UL);
+        frames[1] = PTOS_AES_FRAME_LEGACY;
+        memcpy(frames + PTOS_AES_HEADER_SIZE,data,bytes);
+        return unix_socket_mailbox_batch(client->handle,sender,provenance,cohort.token,
+                                         frames,bytes + PTOS_AES_HEADER_SIZE,1);
+    }
+    for (i = 0; i < bytes / 16; i++) {
+        WORD message[8];
+        memcpy(message,data + 16 * i,sizeof(message));
+        ptos_aes_words_frame(frames + i * (PTOS_AES_HEADER_SIZE + 16),message);
+    }
+    return unix_socket_mailbox_batch(client->handle,sender,provenance,cohort.token,
+                                     frames,PTOS_AES_HEADER_SIZE + 16,bytes / 16);
+}
 LONG cuis_endpoint_barrier(UQUAD session, UQUAD action, UQUAD token)
 {
     CUIS_CLIENT *client, *peer;
@@ -2844,8 +2894,10 @@ LONG cuis_endpoint_barrier(UQUAD session, UQUAD action, UQUAD token)
     if (cohort.owner || console_owner || mouse_owner || keyboard_owner || pointer_capture ||
         background_capture || surface_capture || display_owner) { result=EAGAIN; goto out; }
     if (next_cohort==0x7fffffffUL) { result=ENSMEM; goto out; }
-    if (!client->stream_data) client->stream_data=kalloc(CUIS_STREAM_BYTES*(1+sizeof(UWORD)));
-    if (!client->stream_data) { result=ENSMEM; goto out; }
+    if (!client->message_socket && !client->stream_data) {
+        client->stream_data=kalloc(CUIS_STREAM_BYTES*(1+sizeof(UWORD)));
+        if (!client->stream_data) { result=ENSMEM; goto out; }
+    }
     cohort.owner=client;
     cohort.token=++next_cohort;
     cohort.phase=BATCH_STAGING;
@@ -2938,8 +2990,10 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         if (!owner) {
             if (a || b || c || d) { result=EINVAL; goto out; }
             if (work!=CUIS_BATCH_REQUEST) { result=EAGAIN; goto out; }
-            client->cohort_unread=client->stream_bytes+client->cohort_bytes;
-            stream_append(client,client->cohort_data,client->cohort_bytes,cohort.owner->aes_id,FALSE,cohort.words);
+            result=publish_cohort(client,client->cohort_data,client->cohort_bytes,cohort.owner->aes_id,
+                                  PTOS_RECORD_BATCH_REQUEST,cohort.words);
+            if (result < 0) goto out;
+            client->cohort_unread=client->message_socket ? client->cohort_bytes : client->stream_bytes;
             client->cohort_delivered=TRUE;
             goto out;
         }
@@ -2967,13 +3021,16 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
             }
             if (cohort_work(client)!=d) { result=EAGAIN; goto out; }
         } else length=cohort.bytes;
-        if (CUIS_STREAM_BYTES-client->stream_bytes<length) { result=EAGAIN; goto out; }
+        if (!cohort_space(client,length)) { result=EAGAIN; goto out; }
         sender=cohort.sender;
+        /* An unmodified participant refusal is an opaque byte payload. */
+        result=publish_cohort(client,a ? data:cohort.data,length,sender,
+                              work==CUIS_BATCH_DRAINED ? PTOS_RECORD_BATCH_COMPLETE : PTOS_RECORD_BATCH_REFUSAL,
+                              cohort.words && a);
+        if (result < 0) goto out;
         client->cohort_result_token=cohort.token;
         client->cohort_result_bytes=length;
-        client->cohort_result_unread=client->stream_bytes+length;
-        /* An unmodified participant refusal is an opaque byte payload. */
-        stream_append(client,a ? data:cohort.data,length,sender,FALSE,cohort.words && a);
+        client->cohort_result_unread=client->message_socket ? length : client->stream_bytes;
         if (c) cohort_clear(); /* Generic barrier disposition selected by the owner. */
         else cohort.phase=CUIS_BATCH_FINISHED;
         goto out;
@@ -3017,8 +3074,9 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         if (cohort.owner != client || cohort.phase != BATCH_STAGING) result = EACCDN;
         else if (!peer || peer->cohort_id != token) result = EFILNF;
         else {
-            if (!peer->stream_data) peer->stream_data = kalloc(CUIS_STREAM_BYTES*(1+sizeof(UWORD)));
-            if (!peer->stream_data) result = ENSMEM;
+            if (!peer->message_socket && !peer->stream_data)
+                peer->stream_data = kalloc(CUIS_STREAM_BYTES*(1+sizeof(UWORD)));
+            if (!peer->message_socket && !peer->stream_data) result = ENSMEM;
             else {
                 memcpy(peer->cohort_data,data,length); peer->cohort_bytes = length;
                 peer->cohort_exit = (BOOL)d;
@@ -3570,7 +3628,8 @@ LONG cuis_windows_reset(UQUAD handle, UQUAD head)
     flags = cuis_input_lock();
     client = *find_owner(run);
     if (!client || client->handle != handle) { cuis_input_unlock(flags); return EACCDN; }
-    if (head && (head != client->stream_head_token || client->stream_read)) {
+    if (head && (client->message_socket ? !unix_socket_mailbox_head(client->handle,head,PTOS_RECORD_BATCH_REQUEST) :
+                 (head != client->stream_head_token || client->stream_read))) {
         cuis_input_unlock(flags);
         return EAGAIN;
     }

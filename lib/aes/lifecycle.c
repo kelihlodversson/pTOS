@@ -16,6 +16,7 @@ void aes_lifecycle_reset(BOOL acc, AESGLOBAL *global)
     state->accessory = acc;
     state->coordinator = state->reset_wait_display = FALSE;
     state->stale_window_bytes = 0;
+    state->stale_window_serial = 0;
     state->capabilities = 0;
     state->reset_token = state->request_token = state->owner_token = 0;
 }
@@ -114,6 +115,56 @@ static BOOL request_message(const AES_LIFECYCLE_STATE *state, const CUIS_STREAM_
 {
     return head->batch && head->batch == (ULONG)state->request_token && !(head->batch_offset % 16) &&
         !(head->flags & CUIS_STREAM_BATCH_RESULT);
+}
+
+BOOL aes_lifecycle_record_visible(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name)
+{
+    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    UQUAD serial = ((UQUAD)record->serial_high << 32) | record->serial_low;
+
+    switch (record->provenance) {
+    case PTOS_RECORD_BATCH_REQUEST:
+        return record->tag == (ULONG)state->request_token && (name == AC_CLOSE || name == AP_TERM);
+    case PTOS_RECORD_BATCH_REFUSAL:
+        return record->tag == (ULONG)state->owner_token && !record->part &&
+            (name == AP_TFAIL || name == SHUT_COMPLETED);
+    case PTOS_RECORD_BATCH_COMPLETE:
+        return record->tag == (ULONG)state->owner_token && !record->part && name == SHUT_COMPLETED;
+    default:
+        return serial > state->stale_window_serial || name < WM_REDRAW || name > WM_MOVED;
+    }
+}
+
+LONG aes_lifecycle_record_prepare(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name, BOOL polling)
+{
+    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    LONG result;
+    state->reset_wait_display = FALSE;
+    if (!aes_lifecycle_record_visible(global,record,name)) return 0;
+    if (record->provenance != PTOS_RECORD_BATCH_REQUEST || name != AC_CLOSE ||
+        state->reset_token == (LONG)record->tag) return 1;
+    result = aes_windows_reset_policy(global,polling,record->tag,
+                                      ((UQUAD)record->serial_high << 32) | record->serial_low);
+    if (result == EAGAIN) {
+        state->reset_wait_display = TRUE;
+        return result;
+    }
+    if (result != E_OK) {
+        (void)reject(aes_app_context(global)->session,record->tag);
+        return 0;
+    }
+    state->reset_token = record->tag;
+    state->stale_window_serial = ((UQUAD)record->tail_high << 32) | record->tail_low;
+    return 1;
+}
+
+void aes_lifecycle_record_finish(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name)
+{
+    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    if (record->provenance == PTOS_RECORD_BATCH_REFUSAL && name == AP_TFAIL) {
+        state->coordinator = FALSE;
+        state->owner_token = 0;
+    }
 }
 
 /* Translate a complete AES header at the point where native code interprets

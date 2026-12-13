@@ -558,12 +558,6 @@ static LONG peek_message(LONG fd, struct AES_MESSAGE_INFO *message, PTOS_SOCKET_
     return E_OK;
 }
 
-LONG aes_message_peek(LONG fd, struct AES_MESSAGE_INFO *message)
-{
-    PTOS_SOCKET_RECORD record;
-    return peek_message(fd,message,&record,NULL);
-}
-
 static LONG receive_message(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE *data, size_t size)
 {
     UBYTE header[PTOS_AES_HEADER_SIZE];
@@ -579,19 +573,61 @@ static LONG receive_message(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE *data, si
     return result < 0 ? result : (size_t)result >= sizeof(header) ? result - (LONG)sizeof(header) : EACCDN;
 }
 
+static LONG peek_visible_message(LONG fd, struct AES_MESSAGE_INFO *message,
+                                 PTOS_SOCKET_RECORD *record, AESGLOBAL *global)
+{
+    unsigned i;
+    for (i = 0; i < 16; i++) {
+        LONG result = peek_message(fd,message,record,NULL);
+        if (result < 0) return result;
+        if (aes_lifecycle_record_visible(global,record,message->name)) return E_OK;
+        result = receive_message(fd,record,NULL,0); /* Discard an obsolete record by exact serial. */
+        if (result < 0) return result;
+    }
+    return EAGAIN;
+}
+
+LONG aes_message_peek(LONG fd, struct AES_MESSAGE_INFO *message, AESGLOBAL *global)
+{
+    PTOS_SOCKET_RECORD record;
+    LONG result = peek_visible_message(fd,message,&record,global);
+    if (result == E_OK && record.provenance == PTOS_RECORD_BATCH_REFUSAL &&
+        message->name == SHUT_COMPLETED) message->name = AP_TFAIL;
+    return result;
+}
+
 int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
 {
     PTOS_SOCKET_RECORD record;
     struct AES_MESSAGE_INFO info;
     LONG fd = aes_message_socket(aes_application_session(global)), result;
+    BOOL rewrite;
 
     if (fd < 0) return fd;
     if (aes_app_context(global)->legacy_bytes) return EACCDN;
-    result = peek_message(fd,&info,&record,NULL);
+    result = peek_visible_message(fd,&info,&record,global);
     if (result < 0) return result;
     if (info.size > capacity) return EMSGSIZE;
     if (info.size && !data) return EINVAL;
-    return receive_message(fd,&record,data,info.size);
+    rewrite = record.provenance == PTOS_RECORD_BATCH_REFUSAL && info.name == SHUT_COMPLETED;
+    if ((rewrite || record.provenance == PTOS_RECORD_BATCH_REQUEST) &&
+        (LONG)aes_gemdos_call(0x17d,(uintptr_t)data,info.size,0) != E_OK) return EIMBA;
+    result = aes_lifecycle_record_prepare(global,&record,info.name,TRUE);
+    if (result < 0) return result;
+    if (!result) {
+        result = receive_message(fd,&record,NULL,0);
+        return result < 0 ? result : EAGAIN;
+    }
+    result = receive_message(fd,&record,data,info.size);
+    if (result < 0) return result;
+    if (rewrite) {
+        memset(data,0,info.size);
+        data[1] = AP_TFAIL;
+        data[3] = 1;
+        info.name = AP_TFAIL;
+    }
+    aes_lifecycle_record_finish(global,&record,info.name);
+    return result;
 }
 
 short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
@@ -607,7 +643,7 @@ short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
 
 /* Materialize only enough complete records to satisfy the classic stream
  * read. An incomplete read retains its bytes for the next classic call. */
-static LONG read_socket_bytes(void *data, LONG length, AESGLOBAL *global)
+static LONG read_socket_bytes(void *data, LONG length, AESGLOBAL *global, BOOL polling)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
     PTOS_SOCKET_RECORD record;
@@ -620,6 +656,14 @@ static LONG read_socket_bytes(void *data, LONG length, AESGLOBAL *global)
         WORD classic[8], code;
         result = peek_message(app->message_fd,&info,&record,&kind);
         if (result < 0) return result;
+        if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)data,length,0) != E_OK) return EIMBA;
+        result = aes_lifecycle_record_prepare(global,&record,info.name,polling);
+        if (result < 0) return result;
+        if (!result) {
+            result = receive_message(app->message_fd,&record,NULL,0);
+            if (result < 0) return result;
+            continue;
+        }
         if (!app->legacy_messages) {
             UQUAD address = aes_memory_call(0x48,CUIS_STREAM_MAX + PTOS_AES_PACKET_MAX);
             if ((QUAD)address <= 0) return ENSMEM;
@@ -643,9 +687,15 @@ static LONG read_socket_bytes(void *data, LONG length, AESGLOBAL *global)
             if (result != 16) continue;
             for (word = 0; word < 8; word++)
                 classic[word] = ((UWORD)tail[2*word] << 8) | tail[2*word+1];
+            if (record.provenance == PTOS_RECORD_BATCH_REFUSAL && classic[0] == SHUT_COMPLETED) {
+                memset(classic,0,sizeof(classic));
+                classic[0] = AP_TFAIL;
+                classic[1] = 1;
+                info.name = AP_TFAIL;
+            }
             aes_message_copy(tail,classic,app->classic_stream_be);
         }
-        if (result == 16 && !app->legacy_bytes && record.provenance != PTOS_RECORD_CHILD_EXIT) {
+        if (result == 16 && !app->legacy_bytes && record.provenance == PTOS_RECORD_APPLICATION) {
             /* The classic lifecycle opcodes are honored only through their
              * authenticated kernel providers. Other bytes remain opaque. */
             aes_message_copy(classic,tail,app->classic_stream_be);
@@ -653,6 +703,7 @@ static LONG read_socket_bytes(void *data, LONG length, AESGLOBAL *global)
             if (code == CH_EXIT || code == AP_TERM || code == AC_CLOSE ||
                 code == AP_TFAIL || code == SHUT_COMPLETED) continue;
         }
+        aes_lifecycle_record_finish(global,&record,info.name);
         app->legacy_bytes += result;
     }
     if (app->legacy_bytes < (ULONG)length) return EAGAIN;
@@ -667,7 +718,7 @@ static LONG read_classic(void *buffer, LONG length, AESGLOBAL *global, BOOL poll
 {
     LONG result = aes_lifecycle_read(buffer,length,global,polling,payload);
     if (result == EAGAIN && !aes_lifecycle_wait_display(global)) {
-        result = read_socket_bytes(buffer,length,global);
+        result = read_socket_bytes(buffer,length,global,polling);
         if (result == EINVFN) result = EAGAIN;
     }
     return result;

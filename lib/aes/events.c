@@ -111,7 +111,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     for (i = head ? 2 : 1; i < count; i++)
         if (fds[i].pollfd.revents) result |= AES_WAIT_IO;
     if (head && ((ready & CUIS_READY_CHILD) || fds[1].pollfd.revents)) {
-        socket_error = aes_message_peek(fds[1].pollfd.fd,head);
+        socket_error = aes_message_peek(fds[1].pollfd.fd,head,global);
         if (socket_error == E_OK) result |= MU_MESAG;
         else if (!ready && !result) return socket_error == EAGAIN ? EVENT_REARM : socket_error;
     }

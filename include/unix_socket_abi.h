@@ -93,10 +93,15 @@ typedef struct {
     LONG result_flags;
     ULONG serial_low, serial_high;
     UWORD sender, provenance;
+    ULONG tag, part;
+    ULONG tail_low, tail_high;
 } PTOS_SOCKET_RECORD;
 
 #define PTOS_RECORD_APPLICATION 0U
 #define PTOS_RECORD_CHILD_EXIT  1U
+#define PTOS_RECORD_BATCH_REQUEST 2U
+#define PTOS_RECORD_BATCH_REFUSAL 3U
+#define PTOS_RECORD_BATCH_COMPLETE 4U
 
 typedef struct {
     LONG pid, uid, gid;
