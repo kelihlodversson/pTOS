@@ -578,8 +578,10 @@ static LONG receive_message(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE *data, si
 
     record->message.iov = (uintptr_t)iov;
     record->message.iovlen = 2;
+    /* A serial-checked peek sized both vectors. The byte API owns no
+     * descriptor output, so a successful read disposes attached rights. */
     result = (LONG)aes_gemdos_call(GEMDOS_FRECVMSG32,fd,(uintptr_t)record,
-        PTOS_MSG_NODISCARD | PTOS_MSG_DONTWAIT | PTOS_MSG_RECORD | PTOS_MSG_RESULT);
+        PTOS_MSG_DONTWAIT | PTOS_MSG_RECORD | PTOS_MSG_RESULT);
     return result < 0 ? result : (size_t)result >= sizeof(header) ? result - (LONG)sizeof(header) : EACCDN;
 }
 
@@ -660,6 +662,7 @@ static LONG read_socket_bytes(void *data, LONG length, AESGLOBAL *global)
         app->legacy_bytes += result;
     }
     if (app->legacy_bytes < (ULONG)length) return EAGAIN;
+    if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)data,length,0) != E_OK) return EIMBA;
     memcpy(data,app->legacy_messages,length);
     app->legacy_bytes -= length;
     memmove(app->legacy_messages,app->legacy_messages+length,app->legacy_bytes);

@@ -2780,16 +2780,18 @@ static void cohort_leave(CUIS_CLIENT *client)
 }
 static ULONG cohort_work(CUIS_CLIENT *client)
 {
+    BOOL prior_messages;
     if (!cohort.owner) return 0;
+    prior_messages = client->message_socket && unix_socket_mailbox_ready(client->handle);
     if (client == cohort.owner) {
         ULONG space=CUIS_STREAM_BYTES-client->stream_bytes;
         if (cohort.phase == BATCH_REPLIED) {
             ULONG bytes=cohort.reply_publish_bytes ? cohort.reply_publish_bytes:cohort.bytes;
-            if (space >= bytes) return CUIS_BATCH_REPLY;
-        } else if (cohort.phase == BATCH_SEALED && !cohort.remaining && space >= cohort.bytes)
+            if (!prior_messages && space >= bytes) return CUIS_BATCH_REPLY;
+        } else if (cohort.phase == BATCH_SEALED && !prior_messages && !cohort.remaining && space >= cohort.bytes)
             return CUIS_BATCH_DRAINED;
     } else if (cohort.phase == BATCH_SEALED && client->cohort_id == cohort.token) {
-        if (!client->cohort_delivered && client->cohort_bytes &&
+        if (!client->cohort_delivered && !prior_messages && client->cohort_bytes &&
             CUIS_STREAM_BYTES-client->stream_bytes >= client->cohort_bytes) return CUIS_BATCH_REQUEST;
         if (client->cohort_delivered && !client->cohort_exit && !client->cohort_accepted &&
             !client->cohort_unread) return CUIS_BATCH_ACCEPT;

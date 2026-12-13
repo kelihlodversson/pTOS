@@ -23,7 +23,7 @@
 #define SOCKET_CAPACITY (4U * SOCKET_CHUNK)
 #define SOCKET_QUEUE_LIMIT 16U
 #define SOCKET_BACKLOG 16U
-#define SOCKET_MAILBOX_CAPACITY (2U * PTOS_AES_PACKET_MAX)
+#define SOCKET_MAILBOX_CAPACITY 65536U
 
 typedef struct socket_message {
     struct socket_message *next;
@@ -451,7 +451,7 @@ static void socket_append(LOCAL_SOCKET *receiver, SOCKET_MESSAGE *msg)
         receiver->head = msg;
     receiver->tail = msg;
     receiver->queued++;
-    receiver->bytes += msg->len;
+    receiver->bytes += msg->len - (receiver->mailbox_id ? PTOS_AES_HEADER_SIZE : 0);
     socket_changed();
 }
 
@@ -577,7 +577,7 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
         socket->head = msg->next;
         if (!socket->head)
             socket->tail = NULL;
-        socket->bytes -= msg->len - msg->offset;
+        socket->bytes -= msg->len - msg->offset - (socket->mailbox_id ? PTOS_AES_HEADER_SIZE : 0);
         socket->queued--;
         delivery->consumed = msg;
     } else {
@@ -918,12 +918,13 @@ BOOL unix_socket_mailbox_ready(ULONG endpoint)
 static LONG mailbox_append(const LOCAL_ADDRESS *address, SOCKET_MESSAGE *msg)
 {
     LOCAL_SOCKET *socket = socket_bound_name(address,NULL);
+    unsigned charge = msg->len - PTOS_AES_HEADER_SIZE;
 
     if (!socket || !socket->mailbox_id || socket->read_closed)
         return ECONNREFUSED;
-    if (msg->len > socket->receive_capacity)
+    if (charge > socket->receive_capacity)
         return EMSGSIZE;
-    if (socket->queued == SOCKET_QUEUE_LIMIT || msg->len > socket->receive_capacity - socket->bytes)
+    if (socket->queued == SOCKET_QUEUE_LIMIT || charge > socket->receive_capacity - socket->bytes)
         return EAGAIN;
     if (socket->last_serial == ~(UQUAD)0)
         return ERANGE;
@@ -939,7 +940,7 @@ LONG unix_socket_mailbox_publish(ULONG endpoint, UWORD sender, UWORD provenance,
     SOCKET_MESSAGE *msg;
     LONG result;
 
-    if (length > PTOS_AES_PACKET_MAX)
+    if (length < PTOS_AES_HEADER_SIZE || length > PTOS_AES_PACKET_MAX)
         return EMSGSIZE;
     msg = kalloc(sizeof(*msg) + length);
     if (!msg)
@@ -972,7 +973,7 @@ static BOOL mailbox_write_ready(void *argument)
 static LONG mailbox_send(SOCKET_WAIT *wait, const LOCAL_ADDRESS *address, SOCKET_IO *io,
                          const PROCESS_FD *rights, unsigned count, ULONG flags)
 {
-    MAILBOX_WAIT pending = {wait,address,io->length < 20 ? 20 : io->length};
+    MAILBOX_WAIT pending = {wait,address,0};
     SOCKET_MESSAGE *msg;
     BOOL block = !(flags & PTOS_MSG_DONTWAIT);
     LONG result;
@@ -1000,6 +1001,9 @@ static LONG mailbox_send(SOCKET_WAIT *wait, const LOCAL_ADDRESS *address, SOCKET
 
         if (target && target->mailbox_prepare)
             result = target->mailbox_prepare(target->mailbox_endpoint);
+        pending.need = msg->len - PTOS_AES_HEADER_SIZE;
+        if (result == EAGAIN && pending.need < 12)
+            pending.need = 12; /* A verified child completion precedes this write. */
         if (wait->socket->read_closed || socket_wait_invalid(wait) || ksched_cancellation_pending())
             result = EACCDN;
         if (result == E_OK)

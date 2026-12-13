@@ -209,6 +209,12 @@ LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_
     return record->events;
 }
 
+LONG aes_post_words(LONG session, LONG endpoint, const WORD message[8], BOOL block)
+{
+    return cuis_call6(CUIS_STREAM_WRITE,endpoint,(uintptr_t)message,CUIS_STREAM_WORDS | 16,
+                     block,(UQUAD)session+1,0);
+}
+
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     (void)c; (void)d; (void)e; (void)f;
