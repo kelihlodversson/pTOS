@@ -18,7 +18,7 @@ static int native_messages(short sender)
 
     if (mt_appl_init(&receiver) <= 0 || receiver.ap_id == sender)
         return 0;
-    for (i = 0; i < sizeof(bytes); i++) bytes[i] = i % 251;
+    for (i = 0; i < sizeof(bytes); i++) bytes[i] = (uint8_t)i;
     ok = appl_write(receiver.ap_id,0x11234567,bytes,sizeof(bytes)) == 0 &&
         mt_evnt_mesag(&message,&receiver) == MU_MESAG &&
         message.name == 0x11234567 && message.sender == sender && message.size == sizeof(bytes) &&
