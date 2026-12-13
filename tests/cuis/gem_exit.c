@@ -172,6 +172,5 @@ int gem_exit_checks(AESGLOBAL *global)
     VERIFY(mt_appl_read(-1,sizeof(message),message,global) == 1 && exit_message(message,pid,0x1234));
     VERIFY(receive(message,0,global) == MU_TIMER);
     VERIFY(ordered_exit_checks(global) == 0);
-    VERIFY(socket_exit_checks(global) == 0);
-    return 0;
+    return socket_exit_checks(global);
 }

@@ -90,6 +90,7 @@ static int reuse_on_yield, reused_descriptor;
 static BOOL reuse_before_poll, reuse_after_poll;
 static ULONG reused_polls, reused_blocking_polls, reused_reads, rejected_commits;
 #define MODEL_WAIT_FD 42
+#define MODEL_MESSAGE_FD 43
 #define MODEL_BINDING 17ULL
 static BOOL model_application_fd;
 static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds);
@@ -578,7 +579,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         return window_at_result;
     }
     if (fn == CUIS_ENDPOINT_FD && a == (UQUAD)handle)
-        return b == CUIS_FD_ACQUIRE ? MODEL_WAIT_FD : E_OK;
+        return b == CUIS_FD_ACQUIRE ? MODEL_WAIT_FD : b == CUIS_FD_MESSAGE ? MODEL_MESSAGE_FD : E_OK;
     if (fn == CUIS_INPUT_INTERVAL) {
         if (c) click_interval = (ULONG)b;
         return (LONG)click_interval;

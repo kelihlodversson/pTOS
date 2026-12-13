@@ -536,7 +536,10 @@ int main(int argc, char **argv, char **envp)
     if (argc == 1) GEM_TEST_CHECK(gem_launch_checks(&globals,envp) == 0);
     if (argc == 1) GEM_TEST_CHECK(gem_explicit_checks(&globals) == 0);
     if (argc == 1) GEM_TEST_CHECK(gem_lifecycle_checks() == 0);
-    if (argc == 1) GEM_TEST_CHECK(gem_exit_checks(&globals) == 0);
+    if (argc == 1) {
+        int exit_test = gem_exit_checks(&globals);
+        if (exit_test) return exit_test;
+    }
     if (argc == 1) GEM_TEST_CHECK(gem_argv_checks(&globals,envp) == 0);
     if (argc == 1) GEM_TEST_CHECK(gem_chain_checks(&globals) == 0);
     if (argc > 1) {
