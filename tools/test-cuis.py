@@ -138,6 +138,10 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                 "-o", str(work / "format-context")]
     compile_native(command)
     subprocess.run([str(work / "format-context")], check=True)
+    subprocess.run(shlex.split(os.environ.get("HOSTCC", "cc")) +
+                   ["-std=gnu90", "-Wall", "-Wextra", "-Werror", "-Iinclude",
+                    "tests/cuis/poll_wait.c", "-o", str(work / "poll-wait")], check=True)
+    subprocess.run([str(work / "poll-wait")], check=True)
     subprocess.run([sys.executable, "tools/test-libaes-state.py"], check=True)
 
     geometry = shlex.split(os.environ.get("HOSTCC", "cc"))
