@@ -21,6 +21,11 @@ returns ETIMEDOUT. The backlog is limited to 16. SO_PEERCRED reports the
 PID of the PROCESS that called connect or listen, or created a socketpair,
 and pTOS's current root-only UID and GID.
 
+The pTOS `PTOS_SO_PEERIDENTITY` option returns the peer's `PROCESS_IDENTITY`
+captured at the same point. Its non-recycled process number distinguishes
+connections across PID reuse. The snapshot remains available after the
+peer closes and does not retain the peer's PROCESS or any wait rights.
+
 Bind creates an exclusive XFS pathname marker. Its open filesystem object
 identifies the endpoint, so neither a copied marker nor the replacement
 of an unlinked pathname can grant access to the old endpoint. Closing a
@@ -29,6 +34,12 @@ Existing connections survive unlink. Bind and connect use normal XFS path,
 share, and access checks. RAMFS and FAT supply the object identities for
 pathname binding. The marker appears as a regular directory entry, as on
 FreeMiNT.
+
+A local address whose first pathname byte is zero selects the abstract
+namespace. Supply the actual address length, including the family and leading
+zero. The remaining bytes form a non-empty name and can contain zero bytes.
+Names compare by exact bytes and length. They have no filesystem entry and are
+released when the last descriptor for the bound socket closes.
 
 Each endpoint accepts up to 16 queued chunks and 16 KiB of payload.
 SO_SNDBUF and SO_RCVBUF accept a LONG and clamp the requested size to
@@ -77,6 +88,6 @@ ParaTOS translates the guest m68k trap layout to the native pTOS ABI,
 including nested iovecs, address fields, descriptor words and option
 scalars. OrthoTOS's native PRGs use the kernel's m68k traps directly.
 
-AF_UNIX SOCK_DGRAM, abstract addresses and networking families are
+AF_UNIX SOCK_DGRAM and networking families are
 outside this implementation. Unsupported socket types return
 ESOCKTNOSUPPORT and unsupported families return EAFNOSUPPORT.

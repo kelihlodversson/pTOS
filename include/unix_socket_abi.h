@@ -56,6 +56,8 @@ static inline unsigned gemdos_socket_arg_count(unsigned fn)
 #define PTOS_SO_RCVBUF        8
 #define PTOS_SO_ACCEPTCONN   30
 #define PTOS_SO_PEERCRED     17
+/* pTOS extension. Returns PROCESS_IDENTITY from the connection handshake. */
+#define PTOS_SO_PEERIDENTITY 0x5054
 
 /* The user ABIs are ILP32, in the caller's byte order. The x86 kernel
  * itself is LP64, so it uses 32-bit addresses even for pointer fields. */

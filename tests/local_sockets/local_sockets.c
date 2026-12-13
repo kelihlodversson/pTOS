@@ -13,6 +13,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include "../../include/process_identity.h"
+#include "../../include/unix_socket_abi.h"
 
 void test_local_sockets(void);
 void local_sockets_run(void);
@@ -112,24 +114,30 @@ static void pathname(void)
 static void queued_packets(void)
 {
     static char sent[PAGE + 17], received[sizeof(sent)];
-    struct sockaddr_un path = { AF_UNIX, "C:\\REGPACK.TMP" };
+    struct sockaddr_un path = { AF_UNIX, "\0REG\0PACK" }, reported = {0};
     const struct sockaddr *address = (const struct sockaddr *)&path;
+    const socklen_t address_size = sizeof(path.sun_family) + sizeof("\0REG\0PACK") - 1;
+    socklen_t reported_size = sizeof(reported);
     struct iovec vec[2] = {{sent, PAGE}, {sent + PAGE, sizeof(sent) - PAGE}};
     struct msghdr message = {0};
     long capacity = PAGE;
-    int listener, sender, receiver;
+    int listener, sender, receiver, other;
     unsigned i;
 
     for (i = 0; i < sizeof(sent); i++) sent[i] = (char)(i % 251);
     message.msg_iov = vec;
     message.msg_iovlen = 2;
-    (void)Fdelete(path.sun_path);
     listener = socket(AF_UNIX, SOCK_SEQPACKET, 0);
     sender = socket(AF_UNIX, SOCK_SEQPACKET, 0);
-    CHECK(listener >= 0 && sender >= 0);
-    CHECK(bind(listener, address, sizeof(path)) == 0 && listen(listener, 1) == 0);
+    other = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    CHECK(listener >= 0 && sender >= 0 && other >= 0);
+    CHECK(bind(listener, address, address_size) == 0 && listen(listener, 1) == 0);
+    CHECK(bind(other, address, address_size) == -1 && errno == EADDRINUSE);
+    CHECK(bind(other, address, address_size + 1) == 0);
     CHECK(Fcntl(sender, 0x100, F_SETFL) == 0);
-    CHECK(connect(sender, address, sizeof(path)) == 0);
+    CHECK(connect(sender, address, address_size) == 0);
+    CHECK(getpeername(sender, (struct sockaddr *)&reported, &reported_size) == 0);
+    CHECK(reported_size == address_size && !memcmp(&reported,&path,address_size));
     CHECK(setsockopt(sender, SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) == 0);
     CHECK(sendmsg(sender, &message, 0) == -1 && errno == EMSGSIZE);
     capacity = sizeof(sent);
@@ -143,8 +151,9 @@ static void queued_packets(void)
     CHECK(Fread(receiver, sizeof(received), received) == sizeof(received));
     CHECK(memcmp(sent, received, sizeof(sent)) == 0);
     CHECK(recv(receiver, received, 1, 0) == 0);
-    CHECK(close(receiver) == 0 && close(listener) == 0);
-    CHECK(Fdelete(path.sun_path) == 0);
+    CHECK(close(receiver) == 0 && close(listener) == 0 && close(other) == 0);
+    listener = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    CHECK(listener >= 0 && bind(listener, address, address_size) == 0 && close(listener) == 0);
 }
 
 static void publication_failures(void)
@@ -225,6 +234,7 @@ static void blocking_connect(int child_listens)
     const struct sockaddr *name = (const struct sockaddr *)&path;
     struct ucred peer;
     socklen_t len = sizeof(peer);
+    PROCESS_IDENTITY expected = {0}, identity;
     int listener, client, connection;
     short ready[2];
     long child;
@@ -261,8 +271,14 @@ static void blocking_connect(int child_listens)
         CHECK(connection >= 0);
     }
     CHECK(getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.pid == child);
+    expected.selector = PROCESS_IDENTITY_PID;
+    expected.pid = child;
+    CHECK(Ssystem(-8,&expected,sizeof(expected)) == 0);
     CHECK(read(connection, &value, 1) == 1 && value == 'B');
     CHECK((Pwaitpid(child, 0, 0) & 0xffffL) == 0);
+    len = sizeof(identity);
+    CHECK(getsockopt(connection, SOL_SOCKET, PTOS_SO_PEERIDENTITY, &identity, &len) == 0);
+    CHECK(len == sizeof(identity) && !memcmp(&identity,&expected,sizeof(identity)));
     if (!child_listens)
         CHECK(close(connection) == 0);
     CHECK(close(client) == 0 && close(listener) == 0 && close(ready[0]) == 0 && Fdelete(path.sun_path) == 0);

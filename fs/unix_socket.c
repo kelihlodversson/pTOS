@@ -29,6 +29,11 @@ typedef struct socket_message {
     UBYTE data[];
 } SOCKET_MESSAGE;
 
+typedef struct {
+    PTOS_SOCKADDR_UN value;
+    ULONG length;
+} LOCAL_ADDRESS;
+
 typedef struct local_socket {
     XFS_FILE file;
     struct local_socket *peer, *bound_next, *pending_next;
@@ -36,11 +41,12 @@ typedef struct local_socket {
     SOCKET_MESSAGE *head, *tail;
     XFS_FILE *name_file;
     const void *name_key;
-    PTOS_SOCKADDR_UN local, remote;
+    LOCAL_ADDRESS local, remote;
     PTOS_SOCKET_CREDENTIALS credentials, peer_credentials;
+    PROCESS_IDENTITY identity, peer_identity;
     unsigned type, queued, bytes, pending, backlog, receive_capacity, send_capacity;
     LONG connect_error;
-    BOOL connected, connecting, read_closed, write_closed, listening;
+    BOOL connected, connecting, read_closed, write_closed, listening, abstract_bound;
 } LOCAL_SOCKET;
 
 typedef struct {
@@ -95,6 +101,13 @@ static void socket_changed(void)
     fpoll_notify();
 }
 
+static void socket_set_identity(LOCAL_SOCKET *socket)
+{
+    socket->identity = (PROCESS_IDENTITY){0};
+    (void)kproc_identity_info(run,&socket->identity);
+    socket->credentials.pid = kproc_pid(run);
+}
+
 static LOCAL_SOCKET *socket_alloc(unsigned type)
 {
     LOCAL_SOCKET *socket = ptos_xfs_alloc(sizeof(*socket));
@@ -108,8 +121,8 @@ static LOCAL_SOCKET *socket_alloc(unsigned type)
     socket->file.extensions = &socket_extensions;
     socket->type = type;
     socket->receive_capacity = socket->send_capacity = SOCKET_CAPACITY;
-    socket->local.family = socket->remote.family = PTOS_AF_UNIX;
-    socket->credentials.pid = kproc_pid(run);
+    socket->local.value.family = socket->remote.value.family = PTOS_AF_UNIX;
+    socket_set_identity(socket);
     /* pTOS currently has one uid/gid, root. */
     return socket;
 }
@@ -128,6 +141,8 @@ static void socket_link(LOCAL_SOCKET *a, LOCAL_SOCKET *b)
     b->remote = a->local;
     a->peer_credentials = b->credentials;
     b->peer_credentials = a->credentials;
+    a->peer_identity = b->identity;
+    b->peer_identity = a->identity;
 }
 
 static void socket_dispose_message(SOCKET_MESSAGE *msg)
@@ -219,7 +234,7 @@ static long _cdecl socket_close(FILEPTR *fp, int pid)
     if (socket->connecting)
         socket_abort_connect(socket);
     socket_unlink_peer(socket);
-    if (socket->name_file) {
+    if (socket->name_file || socket->abstract_bound) {
         while (*bound && *bound != socket)
             bound = &(*bound)->bound_next;
         if (*bound)
@@ -707,21 +722,26 @@ static LONG socket_create(WORD fn, const ULONG args[6], PROCESS_FD max_fd)
     return rc;
 }
 
-static LONG socket_read_address(ULONG address, ULONG bytes, PTOS_SOCKADDR_UN *name)
+static LONG socket_read_address(ULONG address, ULONG bytes, LOCAL_ADDRESS *name)
 {
     LONG rc;
 
-    if (bytes <= sizeof(name->family) || bytes > sizeof(*name))
+    if (bytes <= sizeof(name->value.family) || bytes > sizeof(name->value))
         return EINVAL;
     memset(name, 0, sizeof(*name));
-    rc = socket_copy(address, name, bytes, FALSE);
+    rc = socket_copy(address, &name->value, bytes, FALSE);
     if (rc < 0)
         return rc;
-    if (name->family != PTOS_AF_UNIX)
+    if (name->value.family != PTOS_AF_UNIX)
         return EAFNOSUPPORT;
-    name->path[sizeof(name->path) - 1] = 0;
-    if (!name->path[0])
-        return EINVAL;
+    if (name->value.path[0]) {
+        name->value.path[PTOS_UN_PATH - 1] = 0;
+        name->length = sizeof(name->value.family) + strlen(name->value.path) + 1;
+    } else {
+        if (bytes == sizeof(name->value.family) + 1)
+            return EINVAL;
+        name->length = bytes;
+    }
     return E_OK;
 }
 
@@ -742,17 +762,15 @@ static LONG socket_prepare_address(SOCKET_ADDRESS_OUTPUT *out, ULONG address, UL
     return rc;
 }
 
-static LONG socket_write_address(SOCKET_ADDRESS_OUTPUT *out, const PTOS_SOCKADDR_UN *name)
+static LONG socket_write_address(SOCKET_ADDRESS_OUTPUT *out, const LOCAL_ADDRESS *name)
 {
-    LONG size = 0;
+    LONG size = name->length;
     ULONG copied;
 
     if (!out->size.active)
         return E_OK;
-    if (name->path[0])
-        size = sizeof(name->family) + strlen(name->path) + 1;
     copied = minimum(size, out->capacity);
-    if (copied && !kproc_user_copy_range(&out->name, 0, (void *)name, copied))
+    if (copied && !kproc_user_copy_range(&out->name, 0, (void *)&name->value, copied))
         return EIMBA;
     return kproc_user_copy_write(&out->size, &size) ? E_OK : EIMBA;
 }
@@ -763,39 +781,65 @@ static void socket_release_address(SOCKET_ADDRESS_OUTPUT *out)
     kproc_user_copy_end(&out->size);
 }
 
-static LONG socket_bind(LOCAL_SOCKET *socket, const PTOS_SOCKADDR_UN *name)
+static LOCAL_SOCKET *socket_bound_name(const LOCAL_ADDRESS *name, const void *key)
+{
+    LOCAL_SOCKET *socket;
+
+    for (socket = bound_sockets; socket; socket = socket->bound_next) {
+        if (name->value.path[0]) {
+            if (key && socket->name_key == key)
+                return socket;
+        } else if (socket->abstract_bound && socket->local.length == name->length &&
+                   !memcmp(&socket->local.value,&name->value,name->length)) {
+            return socket;
+        }
+    }
+    return NULL;
+}
+
+static BOOL socket_bound(const LOCAL_SOCKET *socket)
+{
+    return socket->name_file || socket->abstract_bound;
+}
+
+static LONG socket_bind(LOCAL_SOCKET *socket, const LOCAL_ADDRESS *name)
 {
     const void *key;
     XFS_FILE *file;
     UQUAD generation;
     LONG rc;
 
-    if (socket->connected || socket->name_file)
+    if (socket->connected || socket_bound(socket))
         return EINVAL;
-    /* Let XFS enforce path resolution, exclusivity, sharing and access.
-     * Hold the object identity so unlink/recreate cannot alias an endpoint. */
-    rc = xfs_open_socket_name(name->path, TRUE, &file);
-    if (rc < 0)
-        return rc == EEXIST ? EADDRINUSE : rc;
-    xfs_backing_key(file, &key, &generation);
-    if (!key || socket->connected || socket->name_file) {
-        xfs_close_file(file);
-        return !key ? EOPNOTSUPP : EINVAL;
+    if (!name->value.path[0]) {
+        if (socket_bound_name(name,NULL))
+            return EADDRINUSE;
+        socket->abstract_bound = TRUE;
+    } else {
+        /* Hold the XFS object identity so unlink/recreate cannot alias it. */
+        rc = xfs_open_socket_name(name->value.path, TRUE, &file);
+        if (rc < 0)
+            return rc == EEXIST ? EADDRINUSE : rc;
+        xfs_backing_key(file, &key, &generation);
+        if (!key || socket->connected || socket_bound(socket)) {
+            xfs_close_file(file);
+            return !key ? EOPNOTSUPP : EINVAL;
+        }
+        socket->name_file = file;
+        socket->name_key = key;
     }
     socket->local = *name;
-    socket->name_file = file;
-    socket->name_key = key;
     socket->bound_next = bound_sockets;
     bound_sockets = socket;
     return E_OK;
 }
 
-static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
+static LONG socket_connect(SOCKET_WAIT *wait, const LOCAL_ADDRESS *name)
 {
     LOCAL_SOCKET *socket = wait->socket;
     LOCAL_SOCKET *listener, *child;
-    XFS_FILE *file;
-    const void *key;
+    XFS_FILE *file = NULL;
+    const void *key = NULL;
     UQUAD generation;
     LONG rc;
 
@@ -805,13 +849,14 @@ static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
         return EISCONN;
     if (socket->listening)
         return EINVAL;
-    rc = xfs_open_socket_name(name->path, FALSE, &file);
-    if (rc < 0)
-        return rc;
-    xfs_backing_key(file, &key, &generation);
-    for (listener = bound_sockets; listener; listener = listener->bound_next)
-        if (listener->name_key == key)
-            break;
+    if (name->value.path[0]) {
+        rc = xfs_open_socket_name(name->value.path, FALSE, &file);
+        if (rc < 0)
+            return rc;
+        xfs_backing_key(file, &key, &generation);
+    }
+    listener = socket_bound_name(name,key);
+    rc = E_OK;
     if (socket_wait_invalid(wait))
         rc = EIHNDL;
     else if (socket->connecting)
@@ -830,10 +875,11 @@ static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
             rc = ENSMEM;
         else {
             child->credentials = listener->credentials;
+            child->identity = listener->identity;
             child->local = listener->local;
             child->receive_capacity = listener->receive_capacity;
             child->send_capacity = listener->send_capacity;
-            socket->credentials.pid = kproc_pid(run);
+            socket_set_identity(socket);
             socket_link(socket, child);
             socket->connect_error = 0;
             /* An admitted record connection can send to the retained child
@@ -849,7 +895,7 @@ static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
             socket_changed();
         }
     }
-    xfs_close_file(file);
+    if (file) xfs_close_file(file);
     if (rc < 0)
         return rc;
     wait->connect = TRUE;
@@ -866,12 +912,12 @@ static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
 
 static LONG socket_listen(LOCAL_SOCKET *socket, LONG backlog)
 {
-    if (!socket->name_file || socket->connected)
+    if (!socket_bound(socket) || socket->connected)
         return EINVAL;
     if (backlog < 0)
         return EINVAL;
     socket->backlog = minimum(backlog ? (ULONG)backlog : 1, SOCKET_BACKLOG);
-    socket->credentials.pid = kproc_pid(run);
+    socket_set_identity(socket);
     socket->listening = TRUE;
     return E_OK;
 }
@@ -957,6 +1003,14 @@ static LONG socket_option(LOCAL_SOCKET *socket, BOOL set, const ULONG args[6])
             return ENOTCONN;
         data = &socket->peer_credentials;
         length = sizeof(socket->peer_credentials);
+        break;
+    case PTOS_SO_PEERIDENTITY:
+        if (!socket->connected)
+            return ENOTCONN;
+        if (!(socket->peer_identity.number_low || socket->peer_identity.number_high))
+            return ESRCH;
+        data = &socket->peer_identity;
+        length = sizeof(socket->peer_identity);
         break;
     default: return ENOPROTOOPT;
     }
@@ -1091,16 +1145,15 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
         goto done;
 
     if (receive) {
-        const PTOS_SOCKADDR_UN *remote = &wait->socket->remote;
-        LONG size = remote->path[0] ? sizeof(remote->family) + strlen(remote->path) + 1 :
-                                    0;
+        const LOCAL_ADDRESS *remote = &wait->socket->remote;
+        LONG size = remote->length;
         ULONG copied = minimum(size, msg.namelen);
 
         rc = socket_receive(wait, &io, NULL, flags, &control, &delivery, &header, &address, max_fd);
         if (rc < 0)
             goto done;
         if (vector) {
-            if (msg.name && copied && !kproc_user_copy_range(&address.name, 0, (void *)remote, copied))
+            if (msg.name && copied && !kproc_user_copy_range(&address.name, 0, (void *)&remote->value, copied))
                 rc = EIMBA;
             if (!msg.name)
                 size = 0;
@@ -1132,7 +1185,7 @@ LONG unix_socket_call(WORD fn, const ULONG args[6], LONG max_fd)
     FS_FILE_REFERENCE pin = FS_FILE_REFERENCE_INIT;
     SOCKET_ADDRESS_OUTPUT out = {0};
     SOCKET_WAIT wait = {0};
-    PTOS_SOCKADDR_UN name;
+    LOCAL_ADDRESS name;
     FS_HANDLE handle;
     LONG rc;
     KSCHED_CLEANUP_SCOPE cleanup = {0};
