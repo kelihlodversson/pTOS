@@ -43,7 +43,7 @@ def boot(arch, work, screenshot, legacy):
     shutil.copy("cli/emucon.tos", root / "EMUCON.TOS")
     if legacy:
         (root / "BIN").mkdir()
-        shutil.copy("obj/binfmt-root/BIN/ortho.tos", root / "BIN/ortho.tos")
+        shutil.copy("obj/binfmt-root/BIN/para.tos", root / "BIN/para.tos")
         shutil.copy("configs/m68k/PTOS.INI", root / "PTOS.INI")
         shutil.copy("obj/desk/CLASSIC.ACC", root / "CLASSIC.ACC")
     else:

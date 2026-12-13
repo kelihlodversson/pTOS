@@ -17,5 +17,6 @@ typedef char m68k_trap_layout[(sizeof(SYSCALL_M68K_FRAME) == 72 &&
 long m68k_osif(short *pw, BOOL *missing);
 BOOL m68k_user_trap(SYSCALL_M68K_FRAME *frame);
 void m68k_trap_miss(SYSCALL_M68K_FRAME *frame, UWORD trap, LONG ordinary);
+BOOL m68k_virtual_super_trap(SYSCALL_M68K_FRAME *frame, UWORD trap);
 void m68k_user_biosxbios(SYSCALL_M68K_FRAME *frame, UWORD trap);
 #endif

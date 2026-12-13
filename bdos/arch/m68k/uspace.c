@@ -125,6 +125,7 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
         return 0;
     }
     switch (pw[0]) {
+    case SUPER: required = 3; break;
 #define FILE_WORDS(op, legacy, shape, words) case op: required = words; break;
         GEMDOS_NATIVE_FILE_OPS(FILE_WORDS)
 #undef FILE_WORDS
@@ -208,7 +209,8 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
     } else if (pw[0] == SUPER) {
         LONG arg = ((LONG)(UWORD)pw[1] << 16) | (UWORD)pw[2];
 
-        f->d[0] = (ULONG)(arg == 1 ? 0L : EACCDN);
+        if (!m68k_virtual_super_trap(f, 1))
+            f->d[0] = (ULONG)(arg == 1 ? 0L : EACCDN);
     } else {
         BOOL missing = FALSE;
         LONG result = m68k_osif(pw, &missing);
@@ -275,7 +277,8 @@ static LONG deliver_unimpl(SYSCALL_M68K_FRAME *f, UWORD trap_class, ULONG contin
         continuation < 2 || continuation >= USER_VA_LIMIT)
         return EIMBA;
     stack = f->usp - sizeof(continuation);
-    reserved_end = continuation + (trap_class >= PTOS_LINE_F_FIRST ? M68K_MAX_INSN_BYTES : 2);
+    reserved_end = continuation +
+        (trap_class >= PTOS_LINE_F_FIRST && trap_class <= PTOS_LINE_F_LAST ? M68K_MAX_INSN_BYTES : 2);
     /* A legacy writable code page can coincide with the proposed stack.
      * Leave room for all native extension words and the next instruction
      * word for Line-F, whose length is intentionally decoded in userspace. */
@@ -311,6 +314,16 @@ void m68k_trap_miss(SYSCALL_M68K_FRAME *f, UWORD trap, LONG ordinary)
 
     if (error)
         f->d[0] = error == EINVFN ? ordinary : error;
+}
+
+BOOL m68k_virtual_super_trap(SYSCALL_M68K_FRAME *f, UWORD trap)
+{
+    LONG error = deliver_unimpl(f, PTOS_TRAP_VIRTUAL_SUPER, f->pc, 0x4e40 + trap);
+    if (error == EINVFN)
+        return FALSE;
+    if (error)
+        f->d[0] = error;
+    return TRUE;
 }
 
 static BOOL user_instruction_word(ULONG pc, UWORD *instruction)

@@ -98,8 +98,8 @@ trap cleanup EXIT
 
 [ -d "$top/test-dir" ] || { echo "$0: no test-dir/: run 'make test-dir' first" >&2; exit 2; }
 if [ "${SHARED_VM_PEXEC:-0}" = 1 ] &&
-   [ ! -s "$top/obj/binfmt-root/BIN/ortho.tos" ]; then
-    echo "$0: requested shared-VM Pexec requires the packaged OrthoTOS interpreter" >&2
+   [ ! -s "$top/obj/binfmt-root/BIN/para.tos" ]; then
+    echo "$0: requested shared-VM Pexec requires the packaged ParaTOS interpreter" >&2
     exit 2
 fi
 
