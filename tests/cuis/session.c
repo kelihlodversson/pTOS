@@ -9,6 +9,26 @@
 #define CUIS_WINDOW_CORNER 57UL
 #include "../../aes/cuis_session.c"
 
+/* Socket delivery and descriptor retirement are exercised by the native
+ * GEM boot tests. These fixtures run the independent CUIS provider. */
+LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULONG))
+{
+    (void)endpoint; (void)sender; (void)prepare;
+    return EINVFN;
+}
+void unix_socket_mailbox_retire(ULONG endpoint) { (void)endpoint; }
+void unix_socket_mailbox_thread_exit(ULONG tid) { (void)tid; }
+LONG unix_socket_mailbox_publish(ULONG endpoint, UWORD sender, UWORD provenance,
+                                 const void *data, unsigned length)
+{
+    (void)endpoint; (void)sender; (void)provenance; (void)data; (void)length;
+    return EINVFN;
+}
+void process_files_close_exact(PD *owner, PROCESS_FD descriptor, UQUAD generation)
+{
+    (void)owner; (void)descriptor; (void)generation;
+}
+
 static WORD displayed_pen(void)
 {
     BOOL hidden;

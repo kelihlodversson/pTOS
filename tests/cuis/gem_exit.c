@@ -79,6 +79,36 @@ static int ordered_exit_checks(AESGLOBAL *global)
     return 0;
 }
 
+static int socket_exit_checks(AESGLOBAL *sender)
+{
+    AESGLOBAL receiver = {0};
+    struct AES_MESSAGE_INFO message;
+    struct EVNT_MULTI_OPTS options = {.milliseconds = 2000};
+    struct EVNT_MULTI_OUTPUT output;
+    char tail[3] = {1,'e',0};
+    uint8_t bytes[12];
+    short pid;
+
+    VERIFY(mt_appl_init(&receiver) > 0 && receiver.ap_id != sender->ap_id);
+    VERIFY(mt_appl_read_native(NULL,0,&receiver) < 0);
+    VERIFY(mt_appl_write_native(receiver.ap_id,0x10000,NULL,0,sender) == 0);
+    pid = mt_shel_write(SWM_LAUNCH,GEMAPP,CL_NORMAL,"APPS\\GEMCHILD.PRG",tail,&receiver);
+    VERIFY(pid > 0 && process(0x13a,pid,0,0,0) == (int32_t)(((uint32_t)pid << 16) | 0x78));
+    VERIFY(mt_appl_write_native(receiver.ap_id,0x10001,NULL,0,sender) == 0);
+    VERIFY(mt_evnt_multi_native(MU_MESAG | MU_TIMER,&options,&output,&receiver) & MU_MESAG);
+    VERIFY(output.message.name == 0x10000 && output.message.sender == sender->ap_id);
+    VERIFY(mt_appl_read_native(NULL,0,&receiver) == 0);
+    VERIFY(mt_evnt_mesag_native(&message,&receiver) == MU_MESAG && message.name == CH_EXIT &&
+           message.sender == 0 && message.size == sizeof(bytes));
+    VERIFY(mt_appl_read_native(bytes,sizeof(bytes),&receiver) == sizeof(bytes));
+    VERIFY(((bytes[2] << 8) | bytes[3]) == pid && bytes[4] == 0x56 && bytes[5] == 0x78);
+    VERIFY(mt_evnt_mesag_native(&message,&receiver) == MU_MESAG && message.name == 0x10001 &&
+           message.sender == sender->ap_id);
+    VERIFY(mt_appl_read_native(NULL,0,&receiver) == 0 && mt_appl_read_native(NULL,0,&receiver) < 0);
+    VERIFY(process(0x13a,pid,1,0,0) == -33 && mt_appl_exit(&receiver));
+    return 0;
+}
+
 int gem_exit_checks(AESGLOBAL *global)
 {
     char tail[3] = { 1,'n',0 };
@@ -142,5 +172,6 @@ int gem_exit_checks(AESGLOBAL *global)
     VERIFY(mt_appl_read(-1,sizeof(message),message,global) == 1 && exit_message(message,pid,0x1234));
     VERIFY(receive(message,0,global) == MU_TIMER);
     VERIFY(ordered_exit_checks(global) == 0);
+    VERIFY(socket_exit_checks(global) == 0);
     return 0;
 }

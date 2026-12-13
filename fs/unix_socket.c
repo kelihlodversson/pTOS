@@ -1,6 +1,7 @@
 /* Local sockets on XFS descriptions and the PROCESS descriptor table.
  * GPL version 2 or later. See doc/license.txt. */
 #include "emutos.h"
+#include "aes_message_abi.h"
 #include "bdosstub.h"
 #include "fpipe.h"
 #include "fpoll_kernel.h"
@@ -8,6 +9,7 @@
 #include "gemerror.h"
 #include "kheap.h"
 #include "kproc.h"
+#include "kthread.h"
 #include "ksched.h"
 #include "ksched_sequence.h"
 #include "ksignal.h"
@@ -25,6 +27,8 @@
 typedef struct socket_message {
     struct socket_message *next;
     unsigned len, offset, nr;
+    UQUAD serial;
+    UWORD sender, provenance;
     FS_FILE_REFERENCE rights[PTOS_SOCKET_RIGHTS_MAX];
     UBYTE data[];
 } SOCKET_MESSAGE;
@@ -45,6 +49,11 @@ typedef struct local_socket {
     PTOS_SOCKET_CREDENTIALS credentials, peer_credentials;
     PROCESS_IDENTITY identity, peer_identity;
     unsigned type, queued, bytes, pending, backlog, receive_capacity, send_capacity;
+    UQUAD last_serial;
+    UWORD mailbox_id;
+    ULONG mailbox_endpoint;
+    ULONG mailbox_reader;
+    LONG (*mailbox_prepare)(ULONG endpoint);
     LONG connect_error;
     BOOL connected, connecting, read_closed, write_closed, listening, abstract_bound;
 } LOCAL_SOCKET;
@@ -65,6 +74,7 @@ typedef struct {
     FS_FILE_REFERENCE discarded[PTOS_SOCKET_RIGHTS_MAX];
     unsigned nr;
     LONG rights_bytes, flags;
+    PTOS_SOCKET_RECORD *record;
 } SOCKET_DELIVERY;
 
 typedef struct {
@@ -79,6 +89,7 @@ typedef struct {
 static const DEVDRV socket_device;
 static const struct ptos_xfs_extensions socket_extensions;
 static LOCAL_SOCKET *bound_sockets;
+static LOCAL_SOCKET *socket_bound_name(const LOCAL_ADDRESS *name, const void *key);
 
 static unsigned minimum(unsigned a, unsigned b)
 {
@@ -224,22 +235,28 @@ static void socket_unlink_peer(LOCAL_SOCKET *socket)
     }
 }
 
+static void socket_unbind(LOCAL_SOCKET *socket)
+{
+    LOCAL_SOCKET **bound = &bound_sockets;
+    while (*bound && *bound != socket)
+        bound = &(*bound)->bound_next;
+    if (*bound) {
+        *bound = socket->bound_next;
+        socket->bound_next = NULL;
+    }
+}
+
 static long _cdecl socket_close(FILEPTR *fp, int pid)
 {
     LOCAL_SOCKET *socket = socket_of(fp);
-    LOCAL_SOCKET **bound = &bound_sockets;
     LOCAL_SOCKET *pending = socket->pending_head, *entry;
 
     UNUSED(pid);
     if (socket->connecting)
         socket_abort_connect(socket);
     socket_unlink_peer(socket);
-    if (socket->name_file || socket->abstract_bound) {
-        while (*bound && *bound != socket)
-            bound = &(*bound)->bound_next;
-        if (*bound)
-            *bound = socket->bound_next;
-    }
+    if (socket->name_file || socket->abstract_bound)
+        socket_unbind(socket);
     /* Reject the entire queue before entering any close callback. A woken
      * connector can no longer dequeue an entry from this dying listener. */
     socket->pending_head = socket->pending_tail = NULL;
@@ -264,7 +281,7 @@ static long _cdecl socket_close(FILEPTR *fp, int pid)
 
 static BOOL socket_eof(const LOCAL_SOCKET *socket)
 {
-    return socket->read_closed || !socket->peer || socket->peer->write_closed;
+    return socket->read_closed || (!socket->mailbox_id && (!socket->peer || socket->peer->write_closed));
 }
 
 static BOOL socket_broken(const LOCAL_SOCKET *socket)
@@ -424,6 +441,18 @@ static LONG socket_pin_rights(SOCKET_MESSAGE *msg, const PROCESS_FD *descriptors
     return E_OK;
 }
 
+static void socket_append(LOCAL_SOCKET *receiver, SOCKET_MESSAGE *msg)
+{
+    if (receiver->tail)
+        receiver->tail->next = msg;
+    else
+        receiver->head = msg;
+    receiver->tail = msg;
+    receiver->queued++;
+    receiver->bytes += msg->len;
+    socket_changed();
+}
+
 static LONG socket_send(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG flags,
                          const PROCESS_FD *descriptors, unsigned rights)
 {
@@ -466,14 +495,7 @@ static LONG socket_send(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG fl
 
     peer = socket->peer;
     msg->len = minimum(io->length, socket_space(socket));
-    if (peer->tail)
-        peer->tail->next = msg;
-    else
-        peer->head = msg;
-    peer->tail = msg;
-    peer->queued++;
-    peer->bytes += msg->len;
-    socket_changed();
+    socket_append(peer,msg);
     return msg->len;
 }
 
@@ -489,10 +511,21 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
     BOOL packet = socket->type == PTOS_SOCK_SEQPACKET;
     LONG rc;
 
-    if (!socket->connected || socket->connecting)
+    if ((!socket->connected && !socket->mailbox_id) || socket->connecting)
         return ENOTCONN;
+    if (socket->mailbox_id) {
+        ULONG tid = kthread_tid(ksched_exit_thread(run));
+        if (!tid || (socket->mailbox_reader && socket->mailbox_reader != tid))
+            return EACCDN;
+        socket->mailbox_reader = tid;
+    }
     if (!io->length && !packet)
         return E_OK;
+    if (socket->mailbox_prepare && !socket->read_closed) {
+        rc = socket->mailbox_prepare(socket->mailbox_endpoint);
+        if (rc < 0 && !socket->head)
+            return rc;
+    }
     rc = socket_wait(wait, flags);
     if (rc < 0)
         return rc;
@@ -503,6 +536,17 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
     msg = socket->head;
     if (!msg)
         return E_OK;
+    if (delivery->record) {
+        PTOS_SOCKET_RECORD *record = delivery->record;
+        UQUAD expected = ((UQUAD)record->serial_high << 32) | record->serial_low;
+
+        if (expected && expected != msg->serial)
+            return EAGAIN;
+        record->serial_low = (ULONG)msg->serial;
+        record->serial_high = msg->serial >> 32;
+        record->sender = msg->sender;
+        record->provenance = msg->provenance;
+    }
 
     len = minimum(io->length, msg->len - msg->offset);
     install = flags & PTOS_MSG_PEEK ? 0 :
@@ -558,6 +602,8 @@ static LONG socket_transfer(FILEPTR *fp, BOOL write, void *buffer, ULONG address
 
     if (len < 0)
         return EINVAL;
+    if (socket->mailbox_id)
+        return EOPNOTSUPP;
     if (!len && !write)
         return E_OK;
     if (write && socket->type == PTOS_SOCK_SEQPACKET && len > limit)
@@ -605,6 +651,8 @@ static long _cdecl socket_ready(const FILEPTR *fp, UWORD events)
 
     if (socket->listening)
         return socket->pending_head ? events & FS_READY_READ : 0;
+    if (socket->mailbox_id)
+        return socket->read_closed ? FS_READY_HANGUP : socket->head ? events & FS_READY_READ : 0;
     if (socket->connecting)
         return 0;
     if (!socket->connected)
@@ -799,6 +847,137 @@ static LOCAL_SOCKET *socket_bound_name(const LOCAL_ADDRESS *name, const void *ke
     return NULL;
 }
 
+static LOCAL_ADDRESS mailbox_address(ULONG endpoint)
+{
+    LOCAL_ADDRESS address = {0};
+    ptos_aes_socket_name(&address.value,endpoint);
+    address.length = PTOS_AES_SOCKET_ADDR_SIZE;
+    return address;
+}
+
+LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULONG endpoint))
+{
+    LOCAL_ADDRESS address = mailbox_address(endpoint);
+    LOCAL_SOCKET *socket;
+    LONG fd;
+
+    if (!sender || socket_bound_name(&address,NULL))
+        return EACCDN;
+    socket = socket_alloc(PTOS_SOCK_SEQPACKET);
+    if (!socket)
+        return ENSMEM;
+    socket->local = address;
+    socket->mailbox_id = sender;
+    socket->mailbox_endpoint = endpoint;
+    socket->mailbox_prepare = prepare;
+    fd = xfs_publish_file(&socket->file,TRUE,GEMDOS_FD_CLOEXEC,INT32_MAX);
+    if (fd < 0) {
+        xfs_close_file(&socket->file);
+        return fd;
+    }
+    socket->abstract_bound = TRUE;
+    socket->bound_next = bound_sockets;
+    bound_sockets = socket;
+    return fd;
+}
+
+void unix_socket_mailbox_retire(ULONG endpoint)
+{
+    LOCAL_ADDRESS address = mailbox_address(endpoint);
+    LOCAL_SOCKET *socket = socket_bound_name(&address,NULL);
+
+    if (!socket)
+        return;
+    socket_unbind(socket);
+    socket->read_closed = TRUE;
+    socket_changed();
+    socket_discard_queue(socket);
+}
+
+void unix_socket_mailbox_thread_exit(ULONG tid)
+{
+    LOCAL_SOCKET *socket;
+
+    for (socket = bound_sockets; socket; socket = socket->bound_next)
+        if (socket->mailbox_reader == tid)
+            socket->mailbox_reader = 0;
+}
+
+/* Destination lookup and append run together after all potentially blocking
+ * user copies. The trusted kernel producer uses the very same queue. */
+static LONG mailbox_append(const LOCAL_ADDRESS *address, SOCKET_MESSAGE *msg)
+{
+    LOCAL_SOCKET *socket = socket_bound_name(address,NULL);
+
+    if (!socket || !socket->mailbox_id || socket->read_closed)
+        return ECONNREFUSED;
+    if (msg->len > socket->receive_capacity)
+        return EMSGSIZE;
+    if (socket->queued == SOCKET_QUEUE_LIMIT || msg->len > socket->receive_capacity - socket->bytes)
+        return EAGAIN;
+    if (socket->last_serial == ~(UQUAD)0)
+        return ERANGE;
+    msg->serial = ++socket->last_serial;
+    socket_append(socket,msg);
+    return msg->len;
+}
+
+LONG unix_socket_mailbox_publish(ULONG endpoint, UWORD sender, UWORD provenance,
+                                 const void *data, unsigned length)
+{
+    LOCAL_ADDRESS address = mailbox_address(endpoint);
+    SOCKET_MESSAGE *msg;
+    LONG result;
+
+    if (length > PTOS_AES_PACKET_MAX)
+        return EMSGSIZE;
+    msg = kalloc(sizeof(*msg) + length);
+    if (!msg)
+        return ENSMEM;
+    memset(msg,0,sizeof(*msg));
+    msg->len = length;
+    msg->sender = sender;
+    msg->provenance = provenance;
+    memcpy(msg->data,data,length);
+    result = mailbox_append(&address,msg);
+    if (result < 0)
+        socket_dispose_message(msg);
+    return result;
+}
+
+static LONG mailbox_send(SOCKET_WAIT *wait, const LOCAL_ADDRESS *address, SOCKET_IO *io,
+                         const PROCESS_FD *rights, unsigned count)
+{
+    SOCKET_MESSAGE *msg = kalloc(sizeof(*msg) + io->length);
+    LONG result;
+
+    if (!msg)
+        return ENSMEM;
+    memset(msg,0,sizeof(*msg));
+    msg->sender = wait->socket->mailbox_id;
+    msg->len = io->length;
+    result = socket_pin_rights(msg,rights,count);
+    if (result == E_OK && !socket_copy_io(io,NULL,msg->data,io->length,FALSE))
+        result = EIMBA;
+    if (result == E_OK && (msg->len < PTOS_AES_HEADER_SIZE || msg->data[0] != PTOS_AES_FRAME_VERSION ||
+        msg->data[1] != PTOS_AES_FRAME_NATIVE || msg->data[2] || msg->data[3]))
+        result = EINVAL;
+    if (result == E_OK) {
+        LOCAL_SOCKET *target = socket_bound_name(address,NULL);
+        if (target && target->mailbox_prepare)
+            result = target->mailbox_prepare(target->mailbox_endpoint);
+    }
+    if (result == E_OK) {
+        if (wait->socket->read_closed || socket_wait_invalid(wait) || ksched_cancellation_pending())
+            result = EACCDN;
+        else
+            result = mailbox_append(address,msg);
+    }
+    if (result < 0)
+        socket_dispose_message(msg);
+    return result;
+}
+
 static BOOL socket_bound(const LOCAL_SOCKET *socket)
 {
     return socket->name_file || socket->abstract_bound;
@@ -814,6 +993,9 @@ static LONG socket_bind(LOCAL_SOCKET *socket, const LOCAL_ADDRESS *name)
     if (socket->connected || socket_bound(socket))
         return EINVAL;
     if (!name->value.path[0]) {
+        if (name->length >= sizeof(UWORD) + PTOS_AES_SOCKET_PREFIX &&
+            !memcmp(name->value.path,PTOS_AES_SOCKET_NAME,PTOS_AES_SOCKET_PREFIX))
+            return EACCDN;
         if (socket_bound_name(name,NULL))
             return EADDRINUSE;
         socket->abstract_bound = TRUE;
@@ -845,6 +1027,8 @@ static LONG socket_connect(SOCKET_WAIT *wait, const LOCAL_ADDRESS *name)
     UQUAD generation;
     LONG rc;
 
+    if (socket->mailbox_id)
+        return EOPNOTSUPP;
     if (socket->connecting)
         return EALREADY;
     if (socket->connected)
@@ -1038,6 +1222,8 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
                                 PROCESS_FD max_fd)
 {
     PTOS_SOCKET_MSG msg = {0};
+    PTOS_SOCKET_RECORD record;
+    LOCAL_ADDRESS destination;
     PTOS_SOCKET_IOV scalar, *vectors = NULL;
     SOCKET_ADDRESS_OUTPUT address = {0};
     SOCKET_IO io = {0};
@@ -1047,9 +1233,11 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
     unsigned fd_bytes = wide ? sizeof(PROCESS_FD) : sizeof(WORD);
     unsigned rights_capacity = PTOS_SOCKET_RIGHTS_MAX * fd_bytes;
     BOOL packet = wait->socket->type == PTOS_SOCK_SEQPACKET;
+    BOOL mailbox = wait->socket->mailbox_id != 0;
     unsigned limit = packet ? SOCKET_CAPACITY : SOCKET_CHUNK;
     SOCKET_DELIVERY delivery = {0};
     ULONG flags = args[vector ? 2 : 3];
+    BOOL record_info = (flags & PTOS_MSG_RECORD) != 0;
     ULONG permitted = receive ? PTOS_MSG_PEEK | PTOS_MSG_CMSG_CLOEXEC | PTOS_MSG_RESULT :
                                  PTOS_MSG_NOSIGNAL;
     LONG rc;
@@ -1059,6 +1247,12 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
         permitted |= PTOS_MSG_RIGHTS;
     if (receive && packet)
         permitted |= flags & PTOS_MSG_PEEK ? PTOS_MSG_FULLLEN : PTOS_MSG_NODISCARD;
+    if (mailbox) {
+        if (!vector || (receive && (!record_info || !(flags & PTOS_MSG_RESULT))))
+            return EOPNOTSUPP;
+        if (receive)
+            permitted |= PTOS_MSG_RECORD;
+    }
     if (flags & ~(permitted | PTOS_MSG_DONTWAIT))
         return EOPNOTSUPP;
     if (vector) {
@@ -1073,11 +1267,29 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
             return EINVAL;
         if (!receive && msg.rightslen > rights_capacity)
             return EMSGSIZE;
-        if (!receive && msg.name)
+        if (mailbox) {
+            if (receive && msg.name)
+                return EINVAL;
+            if (!receive) {
+                rc = socket_read_address(msg.name,msg.namelen,&destination);
+                if (rc < 0)
+                    return rc;
+            }
+        } else if (!receive && msg.name) {
             return EISCONN;
+        }
 
         if (receive) {
-            unsigned bytes = sizeof(msg) + (flags & PTOS_MSG_RESULT ? sizeof(LONG) : 0);
+            unsigned bytes = record_info ? sizeof(record) :
+                sizeof(msg) + (flags & PTOS_MSG_RESULT ? sizeof(LONG) : 0);
+
+            if (record_info) {
+                rc = socket_copy(args[1], &record, sizeof(record), FALSE);
+                if (rc < 0)
+                    return rc;
+                record.sender = record.provenance = 0;
+                delivery.record = &record;
+            }
             rc = kproc_user_copy_begin(&header, args[1], bytes, TRUE);
             if (rc < 0)
                 goto done;
@@ -1166,9 +1378,15 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
                 ((flags & PTOS_MSG_RESULT) &&
                  !kproc_user_copy_range(&header, sizeof(msg), &delivery.flags, sizeof(LONG))))
                 rc = EIMBA;
+            if (record_info &&
+                !kproc_user_copy_range(&header, offsetof(PTOS_SOCKET_RECORD, serial_low), &record.serial_low,
+                                      sizeof(record) - offsetof(PTOS_SOCKET_RECORD, serial_low)))
+                rc = EIMBA;
         } else if (socket_write_address(&address, remote) < 0) {
             rc = EIMBA;
         }
+    } else if (mailbox) {
+        rc = mailbox_send(wait,&destination,&io,rights,msg.rightslen / fd_bytes);
     } else {
         rc = socket_send(wait, &io, NULL, flags, rights, msg.rightslen / fd_bytes);
     }
@@ -1223,7 +1441,7 @@ LONG unix_socket_call(WORD fn, const ULONG args[6], LONG max_fd)
                                  socket_connect(&wait, &name), &disk);
         break;
     case GEMDOS_FLISTEN:
-        rc = socket_listen(wait.socket, args[1]);
+        rc = wait.socket->mailbox_id ? EOPNOTSUPP : socket_listen(wait.socket, args[1]);
         break;
     case GEMDOS_FACCEPT:
     case GEMDOS_FGETPEERNAME:
@@ -1253,7 +1471,7 @@ LONG unix_socket_call(WORD fn, const ULONG args[6], LONG max_fd)
         rc = socket_option(wait.socket, fn == GEMDOS_FSETSOCKOPT, args);
         break;
     case GEMDOS_FSHUTDOWN:
-        rc = socket_shutdown(wait.socket, args[1]);
+        rc = wait.socket->mailbox_id ? EOPNOTSUPP : socket_shutdown(wait.socket, args[1]);
         break;
     default:
         rc = EINVFN;

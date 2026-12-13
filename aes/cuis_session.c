@@ -33,6 +33,8 @@
 #include "../bdos/process_files.h"
 #include "../bdos/kthread.h"
 #include "../fs/xfs.h"
+#include "../fs/unix_socket.h"
+#include "aes_message_abi.h"
 
 extern PD *run;
 
@@ -146,7 +148,9 @@ typedef struct cuis_client {
     BOOL cohort_exit, cohort_delivered, cohort_accepted;
     UBYTE cohort_data[CUIS_BATCH_BYTES];
     UWORD aes_id;
-    BOOL explicit_client, stream_be_words;
+    BOOL explicit_client, library_context, stream_be_words, message_socket, message_native;
+    LONG message_fd;
+    UQUAD message_binding;
     KPROC *process;
     CUIS_STREAM_OPERATION *stream_read, *stream_write;
     UQUAD stream_sequence;
@@ -2067,6 +2071,8 @@ static const struct ptos_xfs_extensions endpoint_extensions = {
     .flags = PTOS_XFS_STREAM_IO
 };
 
+static LONG prepare_message_socket(ULONG endpoint);
+
 /* Caller holds the input lock across descriptor and registry publication. */
 static LONG open_endpoint(CUIS_CLIENT *client)
 {
@@ -2105,11 +2111,29 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
     UQUAD flags;
     LONG result;
 
-    if (session > 0x7fffffffULL || action > CUIS_FD_RELEASE) return EINVAL;
+    if (session > 0x7fffffffULL || action > CUIS_FD_MESSAGE_NATIVE) return EINVAL;
     flags = cuis_input_lock();
     client = owned_client(session);
     if (!client) result = EACCDN;
     else if (action == CUIS_FD_ACQUIRE) result = open_endpoint(client);
+    else if (action == CUIS_FD_MESSAGE) {
+        if (client->message_socket) {
+            result = process_files_binding_generation(run,client->message_fd) == client->message_binding ?
+                client->message_fd : EIHNDL;
+        } else if (client->explicit_client || client->library_context) {
+            result = unix_socket_mailbox_open(client->handle,client->aes_id,prepare_message_socket);
+        } else {
+            result = EACCDN;
+        }
+        if (result >= 0 && !client->message_socket) {
+            client->message_socket = TRUE;
+            client->message_fd = result;
+            client->message_binding = process_files_binding_generation(run,result);
+        }
+    } else if (action == CUIS_FD_MESSAGE_NATIVE) {
+        result = client->message_socket ? E_OK : EACCDN;
+        if (result == E_OK) client->message_native = TRUE;
+    }
     else if (!client->poll_file) result = E_OK;
     else if (!endpoint_binding_live(client,&client->poll_file->fp)) result = EIHNDL;
     else {
@@ -2421,6 +2445,10 @@ static void session_exit_client(CUIS_CLIENT *client)
         if (mouse_owner == client) end_mouse();
         if (display_owner == client) release_display(client);
         cuis_input_unlock(flags);
+        if (client->message_socket) {
+            unix_socket_mailbox_retire(client->handle);
+            process_files_close_exact(owner,client->message_fd,client->message_binding);
+        }
         while ((window = client->windows) != NULL) {
             client->windows = window->next;
             hide_window(window);
@@ -2591,7 +2619,8 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     UQUAD flags;
     LONG result;
 
-    if (mode & ~(UQUAD)(CUIS_SESSION_NEW | CUIS_SESSION_BE_WORDS)) return EINVAL;
+    if ((mode & ~(UQUAD)(CUIS_SESSION_NEW | CUIS_SESSION_BE_WORDS | CUIS_SESSION_CONTEXT)) ||
+        ((mode & CUIS_SESSION_CONTEXT) && !address)) return EINVAL;
     if (address) {
         result = copy_endpoint_metadata(address,&metadata);
         if (result != E_OK) return result;
@@ -2605,6 +2634,10 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
         return EACCDN;
     }
     client = mode & CUIS_SESSION_NEW ? NULL : *find_owner(run);
+    if (client && client->library_context && (mode & CUIS_SESSION_CONTEXT)) {
+        client = NULL;
+        mode |= CUIS_SESSION_NEW;
+    }
     if (client) {
         if ((address || mode) && client->stream_be_words != !!(mode & CUIS_SESSION_BE_WORDS)) {
             cuis_input_unlock(flags);
@@ -2613,6 +2646,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
         result = address ? open_endpoint(client) : E_OK;
         if (result >= 0) {
             if (address) publish_endpoint_metadata(client,&metadata);
+            if (mode & CUIS_SESSION_CONTEXT) client->library_context = TRUE;
             result = (LONG)client->handle;
         }
         cuis_input_unlock(flags);
@@ -2640,6 +2674,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->process = process;
     client->references = 1; client->retired = FALSE;
     client->explicit_client = (mode & CUIS_SESSION_NEW) != 0;
+    client->library_context = (mode & CUIS_SESSION_CONTEXT) != 0;
     client->stream_be_words = (mode & CUIS_SESSION_BE_WORDS) != 0;
     client->windows = client->background = NULL;
 #if CONF_WITH_CDIS_SURFACES
@@ -2657,6 +2692,9 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->cohort_exit = client->cohort_delivered = client->cohort_accepted = FALSE;
     client->stream_read = client->stream_write = NULL; client->stream_sequence = 0;
     client->stream_data = NULL;
+    client->message_socket = client->message_native = FALSE;
+    client->message_fd = -1;
+    client->message_binding = 0;
     client->process_receipts = NULL;
     client->process_receipt_generation = 0;
     client->stream_head = client->stream_bytes = 0;
@@ -3115,6 +3153,10 @@ static CUIS_CLIENT *peer_lookup(UQUAD key, UQUAD handle, const char *label, ULON
             if (peer->aes_id == handle) return peer;
             continue;
         }
+        if (key == CUIS_PEER_LATEST) {
+            if (!selected || peer->handle > selected->handle) selected = peer;
+            continue;
+        }
         if (key == CUIS_PEER_BY_LABEL) {
             if (peer->label_length != length || memcmp(peer->label,label,length)) continue;
         } else if (handle != ~0ULL && peer->handle <= handle) continue;
@@ -3143,7 +3185,7 @@ LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD handle, UQUAD key, U
         return result;
     }
     if (function != CUIS_PEER_QUERY) return EINVFN;
-    if (key > CUIS_PEER_AFTER || !address || (address & 3) ||
+    if (key > CUIS_PEER_LATEST || !address || (address & 3) ||
         address > 0x100000000ULL - sizeof(state)) return EINVAL;
     if (!owned_client(session)) return EACCDN;
     if (key == CUIS_PEER_BY_LABEL) {
@@ -3152,7 +3194,7 @@ LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD handle, UQUAD key, U
         if (result != E_OK) return result;
     } else if (length || (handle > 0x7fffffffULL && !(key == CUIS_PEER_AFTER && handle == ~0ULL)) ||
                (key == CUIS_PEER_BY_ID && (!handle || handle > 32767)) ||
-               ((key == CUIS_PEER_BACKGROUND || key == CUIS_PEER_ACTIVE) && handle)) return EINVAL;
+               ((key == CUIS_PEER_BACKGROUND || key == CUIS_PEER_ACTIVE || key == CUIS_PEER_LATEST) && handle)) return EINVAL;
     flags = cuis_input_lock();
     if (!owned_client(session) || ksched_cancellation_pending()) {
         cuis_input_unlock(flags);
@@ -4083,6 +4125,7 @@ void cuis_thread_exit(ULONG tid)
     /* THREAD teardown runs outside the scheduler leaf on the stopped
      * execution's behalf. Each operation is unpublished before final puts. */
     if (!tid) return;
+    unix_socket_mailbox_thread_exit(tid);
     retire_process_receipts_for_thread(tid);
     flags = cuis_input_lock();
     if (display_owner && display_tid == tid) {

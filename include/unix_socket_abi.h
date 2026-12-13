@@ -40,6 +40,8 @@ static inline unsigned gemdos_socket_arg_count(unsigned fn)
 #define PTOS_MSG_PEEK          0x0002
 #define PTOS_MSG_DONTWAIT      0x0080
 #define PTOS_MSG_NOSIGNAL      0x4000
+/* Optional sequenced AES mailbox metadata after the result flags. */
+#define PTOS_MSG_RECORD        0x02000000L
 /* On SOCK_SEQPACKET, a peek can return the full length of the head record. */
 #define PTOS_MSG_FULLLEN       0x04000000L
 /* On a consuming SOCK_SEQPACKET receive, require room for all bytes and rights. */
@@ -83,6 +85,18 @@ typedef struct {
     ULONG rights;
     LONG rightslen;
 } PTOS_SOCKET_MSG;
+
+/* Frecvmsg with PTOS_MSG_RECORD | PTOS_MSG_RESULT. A nonzero input serial
+ * requires that exact head. The kernel supplies the sender and provenance. */
+typedef struct {
+    PTOS_SOCKET_MSG message;
+    LONG result_flags;
+    ULONG serial_low, serial_high;
+    UWORD sender, provenance;
+} PTOS_SOCKET_RECORD;
+
+#define PTOS_RECORD_APPLICATION 0U
+#define PTOS_RECORD_CHILD_EXIT  1U
 
 typedef struct {
     LONG pid, uid, gid;

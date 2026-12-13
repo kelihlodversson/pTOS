@@ -11,6 +11,7 @@
 #define CUIS_SESSION_START 0UL
 #define CUIS_SESSION_NEW 1UL /* START argument: fresh endpoint, same owning PROCESS. */
 #define CUIS_SESSION_BE_WORDS 2UL /* Encode typed stream payloads as big-endian words. */
+#define CUIS_SESSION_CONTEXT 4UL /* Claim the primary endpoint once, then create distinct contexts. */
 #define CUIS_SESSION_QUERY 1UL
 #define CUIS_SESSION_END 2UL
 #define CUIS_WINDOW_CREATE 3UL
@@ -124,6 +125,7 @@ typedef char CUIS_BATCH_STATUS_LAYOUT[sizeof(CUIS_BATCH_STATUS) == 32 ? 1 : -1];
 #define CUIS_PEER_ACTIVE 3UL
 #define CUIS_PEER_BY_LABEL 4UL
 #define CUIS_PEER_AFTER 5UL
+#define CUIS_PEER_LATEST 6UL /* Upper endpoint bound for an ordered enumeration. */
 #define CUIS_LABEL_MAX 32UL
 /* START can install initial metadata and a wait descriptor together.
  * PUBLISH updates the selected fields of an existing endpoint. */

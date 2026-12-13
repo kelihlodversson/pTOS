@@ -412,12 +412,16 @@ static int two_client_identity(short *idp, LONG pid)
     return 0;
 }
 
-/* Integration coverage of the current kernel boundary, not a claim of
- * independent AES identities. Host fixtures separately inject distinct
- * sessions to exercise independent private-state cleanup. */
+/* Explicit aliases share a context. A separate initialization owns a new
+ * AES identity and receive queue even in the same PROCESS. */
 static int context_checks(void)
 {
     AESGLOBAL first = { 0 }, alias = { 0 }, second = { 0 };
+    struct EVNT_MULTI_OPTS options = {0};
+    struct EVNT_MULTI_OUTPUT output;
+    struct AES_MESSAGE_INFO message;
+    static UBYTE bytes[4353], received[4353];
+    ULONG i;
     OBJECT *trees[1] = { NULL };
     void *context;
     LONG session;
@@ -434,15 +438,28 @@ static int context_checks(void)
     GEM_TEST_CHECK(mt_appl_init(&alias) == id && alias.ap_3resv == context);
     GEM_TEST_CHECK(alias.ap_private == 456 && alias.ap_ptree == trees && alias.ap_rsclen == 17);
     GEM_TEST_CHECK(!first.ap_ptree && !first.ap_rsclen);
-    GEM_TEST_CHECK(mt_appl_init(&second) == id && second.ap_3resv && second.ap_3resv != context);
-    GEM_TEST_CHECK(((AES_APP_CONTEXT *)second.ap_3resv)->session == session);
+    GEM_TEST_CHECK(mt_appl_init(&second) > 0 && second.ap_id != id && second.ap_3resv && second.ap_3resv != context);
+    GEM_TEST_CHECK(((AES_APP_CONTEXT *)second.ap_3resv)->session != session);
+    for (i = 0; i < sizeof(bytes); i++) bytes[i] = i % 251;
+    GEM_TEST_CHECK(mt_appl_read_native(NULL,0,&second) == EAGAIN);
+    GEM_TEST_CHECK(mt_appl_write_native(second.ap_id,0x10654321,bytes,sizeof(bytes),&first) == E_OK);
+    GEM_TEST_CHECK(mt_evnt_multi_native(MU_TIMER | MU_MESAG,&options,&output,&second) == (MU_TIMER | MU_MESAG));
+    GEM_TEST_CHECK(output.message.name == 0x10654321 && output.message.size == sizeof(bytes) && output.message.sender == id);
+    GEM_TEST_CHECK(mt_appl_read_native(received,sizeof(received)-1,&second) == EMSGSIZE);
+    GEM_TEST_CHECK(mt_evnt_mesag_native(&message,&second) == MU_MESAG);
+    GEM_TEST_CHECK(message.name == output.message.name && message.size == sizeof(bytes) && message.sender == id);
+    GEM_TEST_CHECK(mt_appl_read_native(received,sizeof(received),&second) == (LONG)sizeof(bytes));
+    GEM_TEST_CHECK(!memcmp(bytes,received,sizeof(bytes)));
+    GEM_TEST_CHECK(mt_appl_broadcast(0x10654322,NULL,0,&first) > 0);
+    GEM_TEST_CHECK(mt_appl_read_native(NULL,0,&first) == EAGAIN);
     GEM_TEST_CHECK(mt_appl_yield(&first) && mt_appl_yield(&alias) && mt_appl_yield(&second));
     GEM_TEST_CHECK(gl_apid == -1 && aes_global.ap_id == -1 && !aes_global.ap_3resv);
     GEM_TEST_CHECK(mt_appl_exit(&alias) && !alias.ap_3resv && alias.ap_private == 456);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,session,0,0,0,0,0) == EACCDN);
-    /* first is a dangling alias; second's kernel session has ended. Neither
-     * may be passed to AES again. Process exit reclaims second's allocation;
-     * there is deliberately no public orphan-context cleanup API. */
+    GEM_TEST_CHECK(mt_evnt_mesag_native(&message,&second) == MU_MESAG &&
+        message.name == 0x10654322 && message.sender == id && message.size == 0);
+    GEM_TEST_CHECK(mt_appl_read_native(NULL,0,&second) == 0 && mt_appl_read_native(NULL,0,&second) == EAGAIN);
+    GEM_TEST_CHECK(mt_appl_yield(&second) && mt_appl_exit(&second));
     return 0;
 }
 

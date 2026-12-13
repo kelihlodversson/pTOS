@@ -7,6 +7,7 @@
 #include "aesglobal.h"
 #include "rsdefs.h"
 #include "gemmenu.h"
+#include "fpoll_abi.h"
 #define AES_GEM_TYPES
 #include "mform.h"
 #undef AES_GEM_TYPES
@@ -84,6 +85,31 @@ extern "C" {
 #define MU_M2 0x0008
 #define MU_MESAG 0x0010
 #define MU_TIMER 0x0020
+#define MU_IO 0x10000UL
+
+struct AES_MESSAGE_INFO {
+    uint32_t name;
+    int16_t sender;
+    size_t size;
+};
+
+struct EVNT_MULTI_RECT {
+    int16_t x, y, width, height;
+    uint16_t leave;
+};
+
+struct EVNT_MULTI_OPTS {
+    int64_t milliseconds;
+    uint16_t clicks, button_mask, button_state;
+    struct EVNT_MULTI_RECT rect[2];
+    PTOS_POLLFD *fds;
+    size_t fd_count;
+};
+
+struct EVNT_MULTI_OUTPUT {
+    int16_t x, y, buttons, modifiers, key, clicks;
+    struct AES_MESSAGE_INFO message;
+};
 #ifndef MO_ENTER
 #define MO_ENTER 0
 #define MO_LEAVE 1
@@ -137,6 +163,12 @@ short mt_appl_find(const char *name, AESGLOBAL *global_aes);
 short mt_appl_write(short id, short length, void *buffer, AESGLOBAL *global_aes);
 short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global_aes);
 short mt_evnt_mesag(short message[8], AESGLOBAL *global_aes);
+int32_t mt_appl_write_native(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global);
+int32_t mt_appl_read_native(uint8_t *data, size_t capacity, AESGLOBAL *global);
+int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global);
+int32_t mt_evnt_mesag_native(struct AES_MESSAGE_INFO *message, AESGLOBAL *global);
+int32_t mt_evnt_multi_native(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
+                            struct EVNT_MULTI_OUTPUT *out, AESGLOBAL *global);
 /* Classic trap adapters call these entry points independently of the
  * signatures selected for native GEM source. */
 short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global_aes);

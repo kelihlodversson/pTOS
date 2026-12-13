@@ -14,6 +14,7 @@
 #include "string.h"
 #include "intmath.h"
 #include "process_identity.h"
+#include "aes_message_abi.h"
 #include "../entry_role.h"
 
 static void clear_global(AESGLOBAL *global)
@@ -70,7 +71,7 @@ static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg, ULONG m
     }
     metadata.tag = *accessory ? APP_ACCESSORY : APP_APPLICATION;
     application_label(label,metadata.label);
-    return aes_session_open(&metadata,mode);
+    return aes_session_open(&metadata,mode | CUIS_SESSION_CONTEXT);
 }
 
 /* AES IDs route to client endpoints; PROCESS lookup is used only by the
@@ -144,7 +145,8 @@ static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classi
         handle = open_application(&context->lifecycle.accessory,prg,
                                   classic_stream_be ? CUIS_SESSION_BE_WORDS : 0);
         context->wait_fd = handle < 0 ? handle : cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
-        if (context->wait_fd < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
+        context->message_fd = context->wait_fd < 0 ? context->wait_fd : aes_message_socket(handle,FALSE);
+        if (context->message_fd < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
             identity.process_low != process.number_low || identity.process_high != process.number_high) {
             if (handle >= 0) {
                 (void)cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_RELEASE,0,0,0,0);
@@ -197,6 +199,8 @@ int32_t mt_appl_private_fd_68k(AESGLOBAL *global, int32_t after)
     if (!registered(global)) return EIHNDL;
     app = aes_app_context(global);
     if (app->wait_fd >= 0 && app->wait_fd > after) next = app->wait_fd;
+    fd = app->message_fd;
+    if (fd >= 0 && fd > after && (next < 0 || fd < next)) next = fd;
     fd = app->desktop.paint_fd;
     if (fd > 0 && fd > after && (next < 0 || fd < next)) next = fd;
     for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
@@ -415,6 +419,128 @@ short mt_menu_register(short id, const char *text, AESGLOBAL *global)
     return result < 0 ? -1 : (short)result;
 }
 
+
+LONG aes_message_socket(LONG session, BOOL receive)
+{
+    LONG fd;
+    if (session < 0) return session;
+    fd = cuis_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_MESSAGE,0,0,0,0);
+    if (receive && fd >= 0) {
+        LONG result = cuis_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_MESSAGE_NATIVE,0,0,0,0);
+        if (result < 0) return result;
+    }
+    return fd;
+}
+
+static LONG send_message(LONG fd, LONG peer, const UBYTE header[PTOS_AES_HEADER_SIZE],
+                         const UBYTE *data, size_t size)
+{
+    PTOS_SOCKADDR_UN destination;
+    PTOS_SOCKET_IOV iov[2] = {
+        {(uintptr_t)header,PTOS_AES_HEADER_SIZE},
+        {(uintptr_t)data,size}
+    };
+    PTOS_SOCKET_MSG message = {
+        (uintptr_t)&destination, PTOS_AES_SOCKET_ADDR_SIZE, (uintptr_t)iov, 2, 0, 0
+    };
+    LONG result;
+
+    ptos_aes_socket_name(&destination,peer);
+    result = (LONG)aes_gemdos_call(GEMDOS_FSENDMSG32,fd,(uintptr_t)&message,PTOS_MSG_DONTWAIT);
+    return result < 0 ? result : (size_t)result == size + PTOS_AES_HEADER_SIZE ? E_OK : EINTRN;
+}
+
+int32_t mt_appl_write_native(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
+{
+    UBYTE header[PTOS_AES_HEADER_SIZE];
+    LONG session = aes_application_session(global), peer, fd;
+
+    if (size > PTOS_AES_PACKET_MAX - PTOS_AES_HEADER_SIZE) return EMSGSIZE;
+    if (size && !data) return EINVAL;
+    if (session < 0) return session;
+    peer = client_by_id(session,id);
+    if (peer < 0) return peer;
+    fd = aes_message_socket(session,FALSE);
+    if (fd < 0) return fd;
+    ptos_aes_message_header(header,name);
+    return send_message(fd,peer,header,data,size);
+}
+
+int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
+{
+    UBYTE header[PTOS_AES_HEADER_SIZE];
+    CUIS_PEER_STATE peer;
+    LONG session = aes_application_session(global), fd, after = -1, result, failed = E_OK, delivered = 0;
+    ULONG last;
+
+    if (size > PTOS_AES_PACKET_MAX - PTOS_AES_HEADER_SIZE) return EMSGSIZE;
+    if (size && !data) return EINVAL;
+    if (session < 0) return session;
+    fd = aes_message_socket(session,FALSE);
+    if (fd < 0) return fd;
+    result = client_query(session,0,CUIS_PEER_LATEST,&peer);
+    if (result < 0) return result;
+    last = peer.endpoint;
+    ptos_aes_message_header(header,name);
+    while ((result = client_query(session,(QUAD)after,CUIS_PEER_AFTER,&peer)) == E_OK && peer.endpoint <= last) {
+        after = (LONG)peer.endpoint;
+        if (after == session || !(peer.tag & (APP_APPLICATION | APP_ACCESSORY))) continue;
+        result = send_message(fd,after,header,data,size);
+        if (result == E_OK) delivered++;
+        else if (result != ECONNREFUSED && !failed) failed = result;
+    }
+    if (result < 0 && result != EFILNF && !failed) failed = result;
+    return failed ? failed : delivered;
+}
+
+static LONG peek_message(LONG fd, struct AES_MESSAGE_INFO *message, PTOS_SOCKET_RECORD *record)
+{
+    UBYTE header[PTOS_AES_HEADER_SIZE];
+    PTOS_SOCKET_IOV iov = {(uintptr_t)header,sizeof(header)};
+    LONG result;
+
+    *record = (PTOS_SOCKET_RECORD){0};
+    record->message.iov = (uintptr_t)&iov;
+    record->message.iovlen = 1;
+    result = (LONG)aes_gemdos_call(GEMDOS_FRECVMSG32,fd,(uintptr_t)record,
+        PTOS_MSG_PEEK | PTOS_MSG_FULLLEN | PTOS_MSG_DONTWAIT | PTOS_MSG_RECORD | PTOS_MSG_RESULT);
+    if (result < 0) return result;
+    if (!(record->result_flags & PTOS_MSG_EOR)) return EACCDN;
+    if ((size_t)result < sizeof(header)) return EINVAL;
+    message->name = ((ULONG)header[4] << 24) | ((ULONG)header[5] << 16) | ((ULONG)header[6] << 8) | header[7];
+    message->sender = record->sender;
+    message->size = result - sizeof(header);
+    return E_OK;
+}
+
+LONG aes_message_peek(LONG fd, struct AES_MESSAGE_INFO *message)
+{
+    PTOS_SOCKET_RECORD record;
+    return peek_message(fd,message,&record);
+}
+
+int32_t mt_appl_read_native(uint8_t *data, size_t capacity, AESGLOBAL *global)
+{
+    UBYTE header[PTOS_AES_HEADER_SIZE];
+    PTOS_SOCKET_RECORD record;
+    PTOS_SOCKET_IOV iov[2];
+    struct AES_MESSAGE_INFO info;
+    LONG fd = aes_message_socket(aes_application_session(global),TRUE);
+    LONG result;
+
+    if (fd < 0) return fd;
+    result = peek_message(fd,&info,&record);
+    if (result < 0) return result;
+    if (info.size > capacity) return EMSGSIZE;
+    if (info.size && !data) return EINVAL;
+    iov[0] = (PTOS_SOCKET_IOV){(uintptr_t)header,sizeof(header)};
+    iov[1] = (PTOS_SOCKET_IOV){(uintptr_t)data,info.size};
+    record.message.iov = (uintptr_t)iov;
+    record.message.iovlen = 2;
+    result = (LONG)aes_gemdos_call(GEMDOS_FRECVMSG32,fd,(uintptr_t)&record,
+        PTOS_MSG_NODISCARD | PTOS_MSG_DONTWAIT | PTOS_MSG_RECORD | PTOS_MSG_RESULT);
+    return result < 0 ? result : (size_t)result >= sizeof(header) ? result - (LONG)sizeof(header) : EACCDN;
+}
 
 short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
 {
