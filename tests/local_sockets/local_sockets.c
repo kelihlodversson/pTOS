@@ -79,6 +79,58 @@ static void packets(void)
     CHECK(close(pair[0]) == 0 && recv(pair[1], &byte, 1, 0) == 0 && close(pair[1]) == 0);
 }
 
+static void complete_packets(void)
+{
+    const long guarded = PTOS_MSG_NODISCARD | MSG_DONTWAIT;
+    const long inspect = MSG_PEEK | PTOS_MSG_FULLLEN | MSG_DONTWAIT;
+    short pair[2], file, received_fd = -1;
+    char source[] = "xyz", data[3] = {0};
+    struct iovec send_vec = { source, sizeof(data) }, recv_vec = { data, 1 };
+    struct mint_msghdr sendbuf = {0}, recvbuf = {0};
+    struct msghdr metadata = {0};
+
+    CHECK(Fsocketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0);
+    file = Fcreate("C:\\PKTSAFE.TMP", 0);
+    CHECK(file >= 0);
+    CHECK(Fwrite(file, 1, "Q") == 1 && Fseek(0, file, 0) == 0);
+    sendbuf.msg_iov = &send_vec;
+    sendbuf.msg_iovlen = 1;
+    sendbuf.msg_accrights = &file;
+    sendbuf.msg_accrightslen = sizeof(file);
+    CHECK(Fsendmsg(pair[0], &sendbuf, MINT_MSG_RIGHTS) == sizeof(data));
+    CHECK(Fclose(file) == 0);
+    CHECK(Fsendto(pair[0], NULL, 0, 0, NULL, 0) == 0);
+    metadata.msg_iov = &recv_vec;
+    metadata.msg_iovlen = 1;
+    CHECK(recvmsg(pair[1], &metadata, inspect) == sizeof(data) && data[0] == 'x');
+    recv_vec.iov_len = 0;
+    CHECK(recvmsg(pair[1], &metadata, inspect) == sizeof(data) &&
+          metadata.msg_flags == (MSG_EOR | MSG_TRUNC | MSG_CTRUNC));
+
+    data[0] = 0;
+    recv_vec.iov_len = 1;
+    recvbuf.msg_iov = &recv_vec;
+    recvbuf.msg_iovlen = 1;
+    recvbuf.msg_accrights = &received_fd;
+    recvbuf.msg_accrightslen = sizeof(received_fd);
+    CHECK(Frecvmsg(pair[1], &recvbuf, guarded | MINT_MSG_RIGHTS) == -EMSGSIZE);
+    CHECK(data[0] == 0 && received_fd == -1);
+    recv_vec.iov_len = sizeof(data);
+    CHECK(Frecvmsg(pair[1], &recvbuf, guarded) == -EMSGSIZE && data[0] == 0);
+    CHECK(Frecvmsg(pair[1], &recvbuf, guarded | MINT_MSG_RIGHTS) == sizeof(data));
+    CHECK(memcmp(data, source, sizeof(data)) == 0);
+    CHECK(received_fd >= 0 && Fread(received_fd, 1, data) == 1 && data[0] == 'Q');
+    CHECK(Fclose(received_fd) == 0);
+
+    recv_vec.iov_len = 0;
+    CHECK(recvmsg(pair[1], &metadata, inspect) == 0 && metadata.msg_flags == MSG_EOR);
+    CHECK(recvmsg(pair[1], &metadata, guarded) == 0 && metadata.msg_flags == MSG_EOR);
+    CHECK(recvmsg(pair[1], &metadata, inspect) == -1 && errno == EAGAIN);
+    CHECK(Fclose(pair[0]) == 0);
+    CHECK(recvmsg(pair[1], &metadata, inspect) == 0 && !metadata.msg_flags);
+    CHECK(Fclose(pair[1]) == 0 && Fdelete("C:\\PKTSAFE.TMP") == 0);
+}
+
 static void pathname(void)
 {
     struct sockaddr_un path = { AF_UNIX, "C:\\REGSOCK.TMP" };
@@ -382,6 +434,7 @@ void local_sockets_run(void)
     ptest_begin("FreeMiNT local sockets");
     stream();
     packets();
+    complete_packets();
     pathname();
     queued_packets();
     publication_failures();

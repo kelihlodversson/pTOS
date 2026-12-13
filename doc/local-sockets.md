@@ -46,6 +46,13 @@ SO_SNDBUF and SO_RCVBUF accept a LONG and clamp the requested size to
 4–16 KiB. SOCK_SEQPACKET preserves message boundaries, supports records up to
 16 KiB and discards an unread suffix on a consuming short receive. A record
 larger than the configured capacity of either peer returns EMSGSIZE.
+For a sequenced-packet peek, `PTOS_MSG_FULLLEN` returns the complete head
+record length, even when copying only a prefix. A zero-capacity peek
+copies no record bytes. With `PTOS_MSG_RESULT` on Frecvmsg, MSG_EOR
+distinguishes a zero-length packet from end of file.
+On a consuming sequenced-packet receive, `PTOS_MSG_NODISCARD` returns
+EMSGSIZE if either buffer is too small. It leaves the entire packet
+and its descriptors queued and copies no payload bytes.
 SOCK_STREAM permits partial transfers. Poll and nonblocking operations
 report backpressure. A write-half shutdown preserves queued data for the
 reader. A read-half shutdown discards its receive queue. Broken writes

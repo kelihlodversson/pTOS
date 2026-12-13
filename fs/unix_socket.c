@@ -507,6 +507,8 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
     len = minimum(io->length, msg->len - msg->offset);
     install = flags & PTOS_MSG_PEEK ? 0 :
         minimum(msg->nr, rights->bytes / fd_bytes);
+    if ((flags & PTOS_MSG_NODISCARD) && (len < msg->len || install < msg->nr))
+        return EMSGSIZE;
     if (install < msg->nr)
         delivery->flags |= PTOS_MSG_CTRUNC;
     if (packet) {
@@ -517,7 +519,7 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
     if (!socket_copy_io(io, kernel, msg->data + msg->offset, len, TRUE))
         return EIMBA;
     if (flags & PTOS_MSG_PEEK)
-        return len;
+        return flags & PTOS_MSG_FULLLEN ? msg->len : len;
     if (install) {
         rc = process_files_receive(run, msg->rights, install, rights,
                   flags & PTOS_MSG_CMSG_CLOEXEC ? GEMDOS_FD_CLOEXEC : 0, max_fd);
@@ -1055,6 +1057,8 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
 
     if (vector)
         permitted |= PTOS_MSG_RIGHTS;
+    if (receive && packet)
+        permitted |= flags & PTOS_MSG_PEEK ? PTOS_MSG_FULLLEN : PTOS_MSG_NODISCARD;
     if (flags & ~(permitted | PTOS_MSG_DONTWAIT))
         return EOPNOTSUPP;
     if (vector) {
