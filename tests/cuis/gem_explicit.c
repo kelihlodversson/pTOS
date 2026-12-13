@@ -1,4 +1,5 @@
 /* Standard GEM modes, console restoration and observed/unobserved lifetimes. */
+#define AES_LEGACY_API
 #include <gem.h>
 #include "../elf_client.h"
 #include <unistd.h>

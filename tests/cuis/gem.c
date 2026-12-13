@@ -378,7 +378,7 @@ static int two_client_identity(short *idp, LONG pid)
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_ENTRY_INFO,primary,0,0,(uintptr_t)&entry,0,0)==E_OK &&
                    entry.owner==(ULONG)extra && entry.bytes==sizeof(desk_entry) &&
                    !memcmp(entry.data,desk_entry,sizeof(desk_entry)));
-    GEM_TEST_CHECK(appl_write((short)b.client_id,16,data)==1 && data[1]==32766);
+    GEM_TEST_CHECK(appl_write_16((short)b.client_id,16,data)==1 && data[1]==32766);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)out,16,0,(uintptr_t)&sender,0)==16 &&
                    sender==id && out[1]==32766 && out[3]==123 && out[4]==456);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,primary,(uintptr_t)data,16,0,(UQUAD)extra+1,0)==16);
@@ -441,24 +441,24 @@ static int context_checks(void)
     GEM_TEST_CHECK(mt_appl_init(&second) > 0 && second.ap_id != id && second.ap_3resv && second.ap_3resv != context);
     GEM_TEST_CHECK(((AES_APP_CONTEXT *)second.ap_3resv)->session != session);
     for (i = 0; i < sizeof(bytes); i++) bytes[i] = i % 251;
-    GEM_TEST_CHECK(mt_appl_read_native(NULL,0,&second) == EAGAIN);
-    GEM_TEST_CHECK(mt_appl_write_native(second.ap_id,0x10654321,bytes,sizeof(bytes),&first) == E_OK);
-    GEM_TEST_CHECK(mt_evnt_multi_native(MU_TIMER | MU_MESAG,&options,&output,&second) == (MU_TIMER | MU_MESAG));
+    GEM_TEST_CHECK(mt_appl_read(NULL,0,&second) == EAGAIN);
+    GEM_TEST_CHECK(mt_appl_write(second.ap_id,0x10654321,bytes,sizeof(bytes),&first) == E_OK);
+    GEM_TEST_CHECK(mt_evnt_multi(MU_TIMER | MU_MESAG,&options,&output,&second) == (MU_TIMER | MU_MESAG));
     GEM_TEST_CHECK(output.message.name == 0x10654321 && output.message.size == sizeof(bytes) && output.message.sender == id);
-    GEM_TEST_CHECK(mt_appl_read_native(received,sizeof(received)-1,&second) == EMSGSIZE);
-    GEM_TEST_CHECK(mt_evnt_mesag_native(&message,&second) == MU_MESAG);
+    GEM_TEST_CHECK(mt_appl_read(received,sizeof(received)-1,&second) == EMSGSIZE);
+    GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG);
     GEM_TEST_CHECK(message.name == output.message.name && message.size == sizeof(bytes) && message.sender == id);
-    GEM_TEST_CHECK(mt_appl_read_native(received,sizeof(received),&second) == (LONG)sizeof(bytes));
+    GEM_TEST_CHECK(mt_appl_read(received,sizeof(received),&second) == (LONG)sizeof(bytes));
     GEM_TEST_CHECK(!memcmp(bytes,received,sizeof(bytes)));
     GEM_TEST_CHECK(mt_appl_broadcast(0x10654322,NULL,0,&first) > 0);
-    GEM_TEST_CHECK(mt_appl_read_native(NULL,0,&first) == EAGAIN);
+    GEM_TEST_CHECK(mt_appl_read(NULL,0,&first) == EAGAIN);
     GEM_TEST_CHECK(mt_appl_yield(&first) && mt_appl_yield(&alias) && mt_appl_yield(&second));
     GEM_TEST_CHECK(gl_apid == -1 && aes_global.ap_id == -1 && !aes_global.ap_3resv);
     GEM_TEST_CHECK(mt_appl_exit(&alias) && !alias.ap_3resv && alias.ap_private == 456);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_SESSION_QUERY,session,0,0,0,0,0) == EACCDN);
-    GEM_TEST_CHECK(mt_evnt_mesag_native(&message,&second) == MU_MESAG &&
+    GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG &&
         message.name == 0x10654322 && message.sender == id && message.size == 0);
-    GEM_TEST_CHECK(mt_appl_read_native(NULL,0,&second) == 0 && mt_appl_read_native(NULL,0,&second) == EAGAIN);
+    GEM_TEST_CHECK(mt_appl_read(NULL,0,&second) == 0 && mt_appl_read(NULL,0,&second) == EAGAIN);
     GEM_TEST_CHECK(mt_appl_yield(&second) && mt_appl_exit(&second));
     return 0;
 }

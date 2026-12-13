@@ -69,7 +69,6 @@ def check(library, archive, clients):
             definitions.add(fields[2])
     native_only = {
         "mt_appl_abandon_68k", "mt_appl_init_68k", "mt_appl_private_fd_68k",
-        "mt_appl_read_16", "mt_appl_write_16", "mt_evnt_mesag_16", "mt_evnt_multi_16",
         "mt_evnt_prepare_68k", "mt_graf_surface_handle", "mt_graf_xor_begin", "mt_graf_xor_end",
         "mt_menu_item_68k_direct", "mt_menu_popup_68k_direct",
         "mt_objc_draw_68k_direct", "mt_objc_form_68k_direct", "mt_objc_layout_68k_direct",

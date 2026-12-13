@@ -1,3 +1,4 @@
+#define AES_LEGACY_API
 #include "native_fd_abi.h"
 #include "../../lib/aes/window_settings.h"
 #include "runtime_files_fixture.h"

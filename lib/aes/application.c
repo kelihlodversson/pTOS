@@ -293,7 +293,7 @@ short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
         request.milliseconds = interval;
         return aes_poll_wait(aes_app_context(global)->wait_fd,session,&request,&record) == CUIS_READY_TIMER;
     }
-    return mt_evnt_multi(MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,NULL,interval,
+    return mt_evnt_multi_16(MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,NULL,interval,
                          NULL,NULL,NULL,NULL,NULL,NULL,global) == MU_TIMER;
 }
 
@@ -450,7 +450,7 @@ static LONG send_message(LONG fd, LONG peer, const UBYTE header[PTOS_AES_HEADER_
     return result < 0 ? result : (size_t)result == size + PTOS_AES_HEADER_SIZE ? E_OK : EINTRN;
 }
 
-int32_t mt_appl_write_native(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
+int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
 {
     UBYTE header[PTOS_AES_HEADER_SIZE];
     LONG session = aes_application_session(global), peer, fd;
@@ -466,7 +466,7 @@ int32_t mt_appl_write_native(int16_t id, uint32_t name, const uint8_t *data, siz
     return send_message(fd,peer,header,data,size);
 }
 
-int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
+static LONG broadcast_message(uint32_t name, const UBYTE *data, size_t size, BOOL classic, AESGLOBAL *global)
 {
     UBYTE header[PTOS_AES_HEADER_SIZE];
     CUIS_PEER_STATE peer;
@@ -476,7 +476,7 @@ int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGL
     if (size > PTOS_AES_PACKET_MAX - PTOS_AES_HEADER_SIZE) return EMSGSIZE;
     if (size && !data) return EINVAL;
     if (session < 0) return session;
-    fd = aes_message_socket(session,FALSE);
+    fd = classic ? 0 : aes_message_socket(session,FALSE);
     if (fd < 0) return fd;
     result = client_query(session,0,CUIS_PEER_LATEST,&peer);
     if (result < 0) return result;
@@ -484,13 +484,29 @@ int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGL
     ptos_aes_message_header(header,name);
     while ((result = client_query(session,(QUAD)after,CUIS_PEER_AFTER,&peer)) == E_OK && peer.endpoint <= last) {
         after = (LONG)peer.endpoint;
-        if (after == session || !(peer.tag & (APP_APPLICATION | APP_ACCESSORY))) continue;
-        result = send_message(fd,after,header,data,size);
+        if (after == session || !(peer.tag & (APP_APPLICATION | APP_ACCESSORY)) ||
+            (classic && (peer.tag & APP_SYSTEM))) continue;
+        if (classic) {
+            result = cuis_call6(CUIS_STREAM_WRITE,after,(uintptr_t)data,size,0,(UQUAD)session+1,0);
+            if (result == (LONG)size) result = E_OK;
+        } else {
+            result = send_message(fd,after,header,data,size);
+        }
         if (result == E_OK) delivered++;
         else if (result != ECONNREFUSED && !failed) failed = result;
     }
     if (result < 0 && result != EFILNF && !failed) failed = result;
     return failed ? failed : delivered;
+}
+
+int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
+{
+    return broadcast_message(name,data,size,FALSE,global);
+}
+
+short mt_appl_broadcast_16(const void *message, AESGLOBAL *global)
+{
+    return message && broadcast_message(0,message,16,TRUE,global) >= 0;
 }
 
 static LONG peek_message(LONG fd, struct AES_MESSAGE_INFO *message, PTOS_SOCKET_RECORD *record)
@@ -519,7 +535,7 @@ LONG aes_message_peek(LONG fd, struct AES_MESSAGE_INFO *message)
     return peek_message(fd,message,&record);
 }
 
-int32_t mt_appl_read_native(uint8_t *data, size_t capacity, AESGLOBAL *global)
+int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
 {
     UBYTE header[PTOS_AES_HEADER_SIZE];
     PTOS_SOCKET_RECORD record;
@@ -552,10 +568,6 @@ short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
                       (UQUAD)aes_app_context(global)->session+1, 0) == length ? 1 : 0;
 }
 
-short mt_appl_write(short id, short length, void *buffer, AESGLOBAL *global)
-{
-    return mt_appl_write_16(id,length,buffer,global);
-}
 
 
 LONG aes_read_event_message(WORD message[8], AESGLOBAL *global, BOOL polling)
@@ -673,14 +685,4 @@ short mt_appl_read_16(short id, short length, void *buffer, AESGLOBAL *global)
 short mt_evnt_mesag_16(short message[8], AESGLOBAL *global)
 {
     return global ? read_application(global->ap_id,16,message,global,TRUE) : 0;
-}
-
-short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global)
-{
-    return mt_appl_read_16(id,length,buffer,global);
-}
-
-short mt_evnt_mesag(short message[8], AESGLOBAL *global)
-{
-    return mt_evnt_mesag_16(message,global);
 }

@@ -1,4 +1,5 @@
 /* Public object-drawing contracts against a small independent pixel oracle. */
+#define AES_LEGACY_API
 #include "gem.h"
 #include "desktop.h"
 #include "app_context.h"

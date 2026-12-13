@@ -1,3 +1,4 @@
+#define AES_LEGACY_API
 #include "../x32_probe/exec.h"
 /* Normal GEM source interfaces across isolated, dynamically linked clients. */
 #include <gem.h>

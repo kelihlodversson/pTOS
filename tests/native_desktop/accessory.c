@@ -1,4 +1,5 @@
 /* Native GEM accessory for the console-first virtual machine desktop builds. */
+#define AES_LEGACY_API
 #include <gem.h>
 #include <unistd.h>
 #include "../x32_desktop/window_paint.h"

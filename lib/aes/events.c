@@ -222,7 +222,7 @@ LONG aes_wait_events(const AES_WAIT_OPTIONS *options, AES_WAIT_OUTPUT *output,
     return result < 0 ? 0 : result;
 }
 
-int32_t mt_evnt_multi_native(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
+int32_t mt_evnt_multi(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
                             struct EVNT_MULTI_OUTPUT *out, AESGLOBAL *global)
 {
     AES_WAIT_OPTIONS options = {0};
@@ -279,13 +279,13 @@ done:
     return result;
 }
 
-int32_t mt_evnt_mesag_native(struct AES_MESSAGE_INFO *message, AESGLOBAL *global)
+int32_t mt_evnt_mesag(struct AES_MESSAGE_INFO *message, AESGLOBAL *global)
 {
     struct EVNT_MULTI_OUTPUT output;
     LONG result;
 
     if (!message) return EINVAL;
-    result = mt_evnt_multi_native(MU_MESAG,NULL,&output,global);
+    result = mt_evnt_multi(MU_MESAG,NULL,&output,global);
     if (result > 0) *message = output.message;
     return result;
 }
@@ -316,21 +316,11 @@ short mt_evnt_multi_16(short events, short clicks, short button_mask, short butt
     return (WORD)result;
 }
 
-short mt_evnt_multi(short events, short clicks, short button_mask, short button_state,
-                    short m1_leave, short m1_x, short m1_y, short m1_w, short m1_h,
-                    short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
-                    short message[], unsigned long interval, short *mx, short *my,
-                    short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global)
-{
-    return mt_evnt_multi_16(events,clicks,button_mask,button_state,m1_leave,m1_x,m1_y,m1_w,m1_h,
-                           m2_leave,m2_x,m2_y,m2_w,m2_h,message,interval,mx,my,buttons,modifiers,
-                           key,click_count,global);
-}
 
 short mt_evnt_keybd(AESGLOBAL *global)
 {
     short key = 0;
-    mt_evnt_multi(MU_KEYBD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    mt_evnt_multi_16(MU_KEYBD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                   NULL, 0, NULL, NULL, NULL, NULL, &key, NULL, global);
     return key;
 }
@@ -340,7 +330,7 @@ short mt_evnt_button(short clicks, short mask, short state, short *mx, short *my
                      short *buttons, short *modifiers, AESGLOBAL *global)
 {
     short count = 0;
-    mt_evnt_multi(MU_BUTTON, clicks, mask, state, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    mt_evnt_multi_16(MU_BUTTON, clicks, mask, state, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                   NULL, 0, mx, my, buttons, modifiers, NULL, &count, global);
     return count;
 }
@@ -348,7 +338,7 @@ short mt_evnt_button(short clicks, short mask, short state, short *mx, short *my
 short mt_evnt_mouse(short leave, short x, short y, short width, short height,
                     short *mx, short *my, short *buttons, short *modifiers, AESGLOBAL *global)
 {
-    return mt_evnt_multi(MU_M1, 0, 0, 0, leave, x, y, width, height, 0, 0, 0, 0, 0,
+    return mt_evnt_multi_16(MU_M1, 0, 0, 0, leave, x, y, width, height, 0, 0, 0, 0, 0,
                          NULL, 0, mx, my, buttons, modifiers, NULL, NULL, global) == MU_M1;
 }
 

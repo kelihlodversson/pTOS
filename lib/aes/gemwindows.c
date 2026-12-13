@@ -382,7 +382,7 @@ static BOOL begin_message_redraw(const WORD message[8], AESGLOBAL *global, LONG 
     if (!app->graphics.surface_handle || owns_redraw_scope(&app->windows)) return TRUE;
     session = aes_application_session(global);
     result = acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW);
-    /* Leave extended messages intact so appl_read() can consume their payload. */
+    /* Leave extended messages intact so appl_read_16() can consume their payload. */
     if (result == EAGAIN && message[2] <= 0) {
         /* Drain this packet now. A grant holder may need several packets
          * removed before its write can finish and it can release the display. */

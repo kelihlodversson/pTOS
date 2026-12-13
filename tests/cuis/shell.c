@@ -109,6 +109,8 @@ BOOL aes_frames_wait_display(AESGLOBAL *global) { (void)global; return FALSE; }
 BOOL aes_windows_pending(AESGLOBAL *global) { (void)global; return FALSE; }
 LONG aes_application_session(AESGLOBAL *global)
 { return global && global->ap_id == 7 && !registration_error ? 9 : EACCDN; }
+short mt_appl_broadcast_16(const void *message, AESGLOBAL *global)
+{ return message && aes_application_session(global) >= 0; }
 unsigned long getauxval(unsigned long type)
 { return !aux_ready ? 0 : type == 6 ? 4096 : type == DL_AT_PTOS_LAUNCH ? (uintptr_t)active_launch : type == 0x5000 ? (uintptr_t)&basepage : type == 31 ? (uintptr_t)executable : 0; }
 static unsigned alias_position;

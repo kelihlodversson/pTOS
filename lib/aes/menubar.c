@@ -668,7 +668,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
                 active = candidate;
             }
         }
-        events = mt_evnt_multi(MU_M1|MU_BUTTON,1,255,pressed ? 0 : 1,1,mx,my,1,1,
+        events = mt_evnt_multi_16(MU_M1|MU_BUTTON,1,255,pressed ? 0 : 1,1,mx,my,1,1,
                                0,0,0,0,0,NULL,0,mouse,mouse+1,mouse+2,mouse+3,NULL,NULL,global);
         if (!events) { ok = FALSE; break; }
         mx = mouse[0]; my = mouse[1]; modifiers = mouse[3];
