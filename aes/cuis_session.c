@@ -148,7 +148,7 @@ typedef struct cuis_client {
     BOOL cohort_exit, cohort_delivered, cohort_accepted;
     UBYTE cohort_data[CUIS_BATCH_BYTES];
     UWORD aes_id;
-    BOOL explicit_client, library_context, stream_be_words, message_socket, message_native;
+    BOOL explicit_client, library_context, stream_be_words, message_socket;
     LONG message_fd;
     UQUAD message_binding;
     KPROC *process;
@@ -2111,7 +2111,7 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
     UQUAD flags;
     LONG result;
 
-    if (session > 0x7fffffffULL || action > CUIS_FD_MESSAGE_NATIVE) return EINVAL;
+    if (session > 0x7fffffffULL || action > CUIS_FD_MESSAGE) return EINVAL;
     flags = cuis_input_lock();
     client = owned_client(session);
     if (!client) result = EACCDN;
@@ -2130,9 +2130,6 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
             client->message_fd = result;
             client->message_binding = process_files_binding_generation(run,result);
         }
-    } else if (action == CUIS_FD_MESSAGE_NATIVE) {
-        result = client->message_socket ? E_OK : EACCDN;
-        if (result == E_OK) client->message_native = TRUE;
     }
     else if (!client->poll_file) result = E_OK;
     else if (!endpoint_binding_live(client,&client->poll_file->fp)) result = EIHNDL;
@@ -2692,7 +2689,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->cohort_exit = client->cohort_delivered = client->cohort_accepted = FALSE;
     client->stream_read = client->stream_write = NULL; client->stream_sequence = 0;
     client->stream_data = NULL;
-    client->message_socket = client->message_native = FALSE;
+    client->message_socket = FALSE;
     client->message_fd = -1;
     client->message_binding = 0;
     client->process_receipts = NULL;

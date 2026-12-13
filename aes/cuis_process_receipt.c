@@ -75,7 +75,7 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
         return EACCDN;
     }
     need_table = !client->process_receipts;
-    need_stream = (policy & CUIS_RECEIPT_OBSERVE) && !client->message_native && !client->stream_data;
+    need_stream = (policy & CUIS_RECEIPT_OBSERVE) && !client->message_socket && !client->stream_data;
     cuis_input_unlock(flags);
     if (need_table) {
         table = kalloc(sizeof(*table));
@@ -251,7 +251,7 @@ static LONG prepare_message_socket(ULONG endpoint)
         UWORD status;
         LONG result = E_OK;
 
-        if (!client || !client->message_native) {
+        if (!client || !client->message_socket) {
             cuis_input_unlock(flags);
             return client ? E_OK : EACCDN;
         }
@@ -337,7 +337,7 @@ LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c,
     client = owned_client(session);
     if (!client || ksched_cancellation_pending()) {
         result = EACCDN;
-    } else if (client->message_native) {
+    } else if (client->message_socket) {
         cuis_input_unlock(flags);
         result = action == CUIS_RECEIPT_NEXT_COMPLETION ?
             prepare_message_socket((ULONG)session) : EACCDN;

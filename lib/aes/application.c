@@ -145,7 +145,7 @@ static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classi
         handle = open_application(&context->lifecycle.accessory,prg,
                                   classic_stream_be ? CUIS_SESSION_BE_WORDS : 0);
         context->wait_fd = handle < 0 ? handle : cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
-        context->message_fd = context->wait_fd < 0 ? context->wait_fd : aes_message_socket(handle,TRUE);
+        context->message_fd = context->wait_fd < 0 ? context->wait_fd : aes_message_socket(handle);
         if (context->message_fd < 0 || client_query(handle,handle,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
             identity.process_low != process.number_low || identity.process_high != process.number_high) {
             if (handle >= 0) {
@@ -424,16 +424,10 @@ short mt_menu_register(short id, const char *text, AESGLOBAL *global)
 }
 
 
-LONG aes_message_socket(LONG session, BOOL receive)
+LONG aes_message_socket(LONG session)
 {
-    LONG fd;
     if (session < 0) return session;
-    fd = cuis_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_MESSAGE,0,0,0,0);
-    if (receive && fd >= 0) {
-        LONG result = cuis_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_MESSAGE_NATIVE,0,0,0,0);
-        if (result < 0) return result;
-    }
-    return fd;
+    return cuis_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_MESSAGE,0,0,0,0);
 }
 
 static LONG send_message(LONG fd, LONG peer, const UBYTE header[PTOS_AES_HEADER_SIZE],
@@ -464,7 +458,7 @@ int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t siz
     if (session < 0) return session;
     peer = client_by_id(session,id);
     if (peer < 0) return peer;
-    fd = aes_message_socket(session,FALSE);
+    fd = aes_message_socket(session);
     if (fd < 0) return fd;
     ptos_aes_message_header(header,name);
     return send_message(fd,peer,header,data,size,PTOS_MSG_DONTWAIT);
@@ -495,7 +489,7 @@ LONG aes_post_words(LONG session, LONG endpoint, const WORD message[8], BOOL blo
     if (!(peer.state & CUIS_PEER_MESSAGE_SOCKET))
         return cuis_call6(CUIS_STREAM_WRITE,endpoint,(uintptr_t)message,CUIS_STREAM_WORDS | sizeof(WORD)*8,
                          block,(UQUAD)session+1,0);
-    result = aes_message_socket(session,FALSE);
+    result = aes_message_socket(session);
     if (result < 0) return result;
     ptos_aes_words_frame(frame,message);
     result = send_message(result,endpoint,frame,frame+PTOS_AES_HEADER_SIZE,PTOS_AES_WORD_MESSAGE_SIZE,
@@ -514,7 +508,7 @@ static LONG broadcast_message(uint32_t name, const UBYTE *data, size_t size, BOO
     if (size > PTOS_AES_PACKET_MAX - PTOS_AES_HEADER_SIZE) return EMSGSIZE;
     if (size && !data) return EINVAL;
     if (session < 0) return session;
-    fd = aes_message_socket(session,FALSE);
+    fd = aes_message_socket(session);
     if (fd < 0) return fd;
     result = client_query(session,0,CUIS_PEER_LATEST,&peer);
     if (result < 0) return result;
@@ -589,7 +583,7 @@ int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
 {
     PTOS_SOCKET_RECORD record;
     struct AES_MESSAGE_INFO info;
-    LONG fd = aes_message_socket(aes_application_session(global),TRUE), result;
+    LONG fd = aes_message_socket(aes_application_session(global)), result;
 
     if (fd < 0) return fd;
     if (aes_app_context(global)->legacy_bytes) return EACCDN;
@@ -607,7 +601,7 @@ short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
 
     if (session < 0 || id <= 0 || length < 0 || (length && !buffer) ||
         client_query(session,id,CUIS_PEER_BY_ID,&peer) != E_OK) return 0;
-    fd = aes_message_socket(session,FALSE);
+    fd = aes_message_socket(session);
     return fd >= 0 && send_classic(session,fd,&peer,buffer,length,TRUE) == E_OK;
 }
 

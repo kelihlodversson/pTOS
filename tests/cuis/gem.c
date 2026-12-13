@@ -420,6 +420,8 @@ static int context_checks(void)
     struct EVNT_MULTI_OPTS options = {0};
     struct EVNT_MULTI_OUTPUT output;
     struct AES_MESSAGE_INFO message;
+    PTOS_POLLFD pipe_ready;
+    LONG pipe_fd[2];
     static UBYTE bytes[4353], received[4353];
     ULONG i;
     OBJECT *trees[1] = { NULL };
@@ -455,7 +457,15 @@ static int context_checks(void)
     GEM_TEST_CHECK(!memcmp(bytes,received,29));
     GEM_TEST_CHECK(mt_appl_read(NULL,0,&second) == EAGAIN);
     GEM_TEST_CHECK(mt_appl_write(second.ap_id,0x10654321,bytes,sizeof(bytes),&first) == E_OK);
-    GEM_TEST_CHECK(mt_evnt_multi(MU_TIMER | MU_MESAG,&options,&output,&second) == (MU_TIMER | MU_MESAG));
+    GEM_TEST_CHECK(PROC(GEMDOS_FPIPE32,(uintptr_t)pipe_fd,0,0,0) == E_OK);
+    GEM_TEST_CHECK(PROC(GEMDOS_FWRITE32,pipe_fd[1],1,(uintptr_t)bytes,0) == 1);
+    pipe_ready = (PTOS_POLLFD){pipe_fd[0],PTOS_POLLIN,0};
+    options.fds = &pipe_ready;
+    options.fd_count = 1;
+    GEM_TEST_CHECK(mt_evnt_multi(MU_TIMER | MU_MESAG | MU_IO,&options,&output,&second) ==
+        (MU_TIMER | MU_MESAG | MU_IO) && pipe_ready.revents == PTOS_POLLIN);
+    GEM_TEST_CHECK(PROC(GEMDOS_FCLOSE32,pipe_fd[0],0,0,0) == E_OK &&
+        PROC(GEMDOS_FCLOSE32,pipe_fd[1],0,0,0) == E_OK);
     GEM_TEST_CHECK(output.message.name == 0x10654321 && output.message.size == sizeof(bytes) && output.message.sender == id);
     GEM_TEST_CHECK(mt_appl_read(received,sizeof(received)-1,&second) == EMSGSIZE);
     GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG);

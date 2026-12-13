@@ -265,12 +265,21 @@ int32_t mt_evnt_multi(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
         address = aes_memory_call(0x48,count * sizeof(*fds));
         if ((QUAD)address <= 0) return (LONG)address;
         fds = (PTOS_BOUND_POLLFD *)(uintptr_t)address;
-        for (i = base; i < count; i++)
+        for (i = base; i < count; i++) {
             fds[i] = (PTOS_BOUND_POLLFD){opts->fds[i-base],0};
+            opts->fds[i-base].revents = 0;
+        }
     }
     head = NULL;
     if (flags & MU_MESAG) {
-        result = aes_message_socket(aes_application_session(global),TRUE);
+        LONG session = aes_application_session(global);
+        result = session;
+        if (result < 0) goto done;
+        if (aes_app_context(global)->legacy_bytes) {
+            result = EACCDN;
+            goto done;
+        }
+        result = aes_message_socket(session);
         if (result < 0) goto done;
         fds[1] = (PTOS_BOUND_POLLFD){{result,PTOS_POLLIN,0},0};
         head = &out->message;
