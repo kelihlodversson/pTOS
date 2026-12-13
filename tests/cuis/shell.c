@@ -254,10 +254,13 @@ static int unsupported_checks(void)
     ULONG before_allocation = allocation_attempts;
     for (mode = 0; mode < 256; mode++) {
         if (mode == SWM_LAUNCH || mode == SWM_LAUNCHNOW || mode == SWM_LAUNCHACC || mode == SWM_SHUTDOWN ||
-            mode == SWM_REZCHANGE || mode == SWM_NEWMSG || mode == SWM_AESMSG) continue;
+            mode == SWM_REZCHANGE || mode == SWM_NEWMSG || mode == SWM_AESMSG || mode == SWM_BROADCAST) continue;
         VERIFY(!shel_write(mode,0,0,(void *)1,(char *)1));
         VERIFY(!mt_shel_write(mode|SW_DEFDIR,GEMAPP,0,(void *)1,(char *)1,&aes_global));
     }
+    VERIFY(shel_write(SWM_BROADCAST,0,0,message,NULL));
+    VERIFY(!shel_write(SWM_BROADCAST,0,0,NULL,NULL));
+    VERIFY(!shel_write(SWM_BROADCAST | SW_DEFDIR,0,0,message,NULL));
     for (i = 0; i < sizeof(flags)/sizeof(flags[0]); i++) {
         for (mode = SWM_LAUNCH; mode <= SWM_LAUNCHNOW; mode++) {
             VERIFY(!shel_write(flags[i]|mode,GEMAPP,0,(void *)1,(char *)1));

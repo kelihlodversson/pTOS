@@ -4829,8 +4829,8 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
 
     if (session > 0x7fffffffULL) return EINVAL;
     flags = cuis_input_lock();
-    client = *find_owner(run);
-    if (!client || client->handle != session) { cuis_input_unlock(flags); return EACCDN; }
+    client = owned_client(session);
+    if (!client) { cuis_input_unlock(flags); return EACCDN; }
     if (function == CUIS_NOTICE_PEEK && !(b || c || d || e))
         return peek_notice(client,a,flags);
     if (words) e &= ~(UQUAD)CUIS_STREAM_WORDS;
@@ -4851,8 +4851,8 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
         if (!storage) return ENSMEM;
     }
     flags = cuis_input_lock();
-    client = *find_owner(run);
-    if (!client || client->handle != session || ksched_cancellation_pending()) {
+    client = owned_client(session);
+    if (!client || ksched_cancellation_pending()) {
         result = EACCDN;
         goto publish_done;
     }

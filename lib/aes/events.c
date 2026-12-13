@@ -42,7 +42,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
                        struct AES_MESSAGE_INFO *head, AESGLOBAL *global, PTOS_BOUND_POLLFD *fds,
                        ULONG count, BOOL clocked, UQUAD start)
 {
-    LONG session, ready, result = 0, state[4], input[5], socket_error = E_OK;
+    LONG session, ready, result = 0, state[4], input[5], socket_error = E_OK, service;
     ULONG mask = 0, wait_mask, i;
     ULONG events = opts->flags;
     QUAD interval = opts->interval;
@@ -68,7 +68,10 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
         request.rect[1] = opts->rect[1];
         mask |= CUIS_READY_RECT2;
     }
-    if (!aes_lifecycle_wait_display(global) && ((events & MU_MESAG) || frame_work) && messages(session, global) < 0) return 0;
+    if (!aes_lifecycle_wait_display(global) && ((events & MU_MESAG) || frame_work)) {
+        service = messages(session,global);
+        if (service < 0) return service;
+    }
     if (aes_event_interrupted(global)) return EINTR;
     if (events & MU_MESAG) {
         if (!head) child_failed = aes_child_messages(session) < 0;
@@ -114,11 +117,17 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     }
     if (!ready && !result) return 0;
     if (ready & CUIS_READY_BATCH) {
-        if (aes_lifecycle_messages(global) < 0) return 0;
+        service = aes_lifecycle_messages(global);
+        if (service < 0) return service;
         ready &= ~CUIS_READY_BATCH;
         if (!ready && !result) return EVENT_REARM;
     }
-    if (!aes_lifecycle_wait_display(global) && (ready & (CUIS_READY_NOTICE|CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE)) && messages(session, global) < 0) return 0;
+    if (!aes_lifecycle_wait_display(global) &&
+        ((ready & (CUIS_READY_NOTICE|CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE)) ||
+         (frame_work && !(ready & CUIS_READY_NOTICE)))) {
+        service = messages(session,global);
+        if (service < 0) return service;
+    }
     input[0] = record.key; input[1] = record.clicks;
     state[0] = record.x; state[1] = record.y;
     state[2] = record.buttons; state[3] = record.modifiers;
@@ -128,7 +137,6 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
         ready &= ~CUIS_READY_CHILD;
         child_failed = TRUE;
     }
-    if (!aes_lifecycle_wait_display(global) && frame_work && !(ready & CUIS_READY_NOTICE) && messages(session,global) < 0) return 0;
     if ((ready & CUIS_READY_NOTICE) && aes_frames_wait_display(global)) {
         ready &= ~CUIS_READY_NOTICE;
         if (!ready && !result) return EVENT_REARM;
@@ -144,7 +152,8 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
         if (!ready && !result) return EVENT_REARM;
     }
     if (ready & CUIS_READY_SURFACE) {
-        if (aes_menu_dispatch(global) < 0) return 0;
+        service = aes_menu_dispatch(global);
+        if (service < 0) return service;
         ready &= ~CUIS_READY_SURFACE;
         if (!ready && !result) return EVENT_REARM;
     }
@@ -153,7 +162,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
         /* A background notice may only repaint, without publishing a GEM
          * message. Keep simultaneous public events and otherwise re-arm. */
         if (count == 16) result |= MU_MESAG;
-        else if (count != EAGAIN && count != 0) return 0;
+        else if (count != EAGAIN && count != 0) return count < 0 ? count : EINTRN;
     }
     if (ready & CUIS_READY_TIMER) result |= MU_TIMER;
     if (ready & CUIS_READY_KEY) result |= MU_KEYBD;
