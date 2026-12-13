@@ -216,16 +216,3 @@ static LONG read_ready_events(LONG session, ULONG events, ULONG minimum)
     request.minimum = minimum;
     return read_cuis_event(session,&request,&record);
 }
-
-static LONG snapshot_stream(LONG session, ULONG length, CUIS_STREAM_STATE *state)
-{
-    CUIS_STREAM_REQUEST request = { 0,length ? (uintptr_t)stream_output : 0,(uintptr_t)state,
-                                    length,(ULONG)session+1,CUIS_STREAM_SNAPSHOT,0 };
-    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
-    XFS_FILE *file = endpoint_slot.f_xfs;
-
-    if (fd < 0) return fd;
-    result = file->extensions->ioctl(&file->fp,CUIS_FD_STREAM,&request,sizeof(request));
-    if (cuis_endpoint_fd(session,CUIS_FD_RELEASE)) __builtin_abort();
-    return result;
-}

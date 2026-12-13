@@ -68,8 +68,9 @@ static ULONG graphics_resets;
 void aes_graphics_reset(AESGLOBAL *global) { (void)global; graphics_resets++; }
 void aes_graphics_wind_new(AESGLOBAL *global) { (void)global; }
 static UQUAD interval;
+#define MODEL_MESSAGE_FD 43
 static UBYTE pipe_data[64];
-static UBYTE pipe_receipt_start[sizeof(pipe_data)];
+static UBYTE pipe_record[sizeof(pipe_data)], pipe_receipt_start[sizeof(pipe_data)];
 static ULONG pipe_count, pipe_block;
 static UQUAD pipe_head = 1;
 static BOOL lifecycle_test;
@@ -79,6 +80,78 @@ static const WORD *redraw_payload_on_wait;
 static ULONG redraw_display_on_wait;
 static LONG state_values[4] = { 17, 23, 2, 5 };
 static ULONG wait_calls, menu_ticks, menu_dispatch_ticks, menu_wakes;
+/* Keep the fixture byte count visible to the event tests, while passing
+ * each record and its authenticated metadata through the socket seam. */
+LONG aes_socket_send(LONG fd, LONG peer, const UBYTE header[PTOS_AES_HEADER_SIZE],
+                     const UBYTE *data, size_t size, ULONG flags)
+{
+    size_t i;
+    if (failure) return failure;
+    if (fd != MODEL_MESSAGE_FD) return EIHNDL;
+    pipe_block = !(flags & PTOS_MSG_DONTWAIT);
+    if (shared_process_peer && peer == SIBLING_HANDLE) {
+        last_message_peer = peer;
+        return E_OK;
+    }
+    if (peer != handle) return ECONNREFUSED;
+    if (size > sizeof(pipe_data) - pipe_count) return EAGAIN;
+    if (header[1] == PTOS_AES_FRAME_WORDS) {
+        for (i = 0; i < size; i += 2) {
+            UWORD word = ((UWORD)data[i] << 8) | data[i+1];
+            __builtin_memcpy(pipe_data + pipe_count + i,&word,2);
+        }
+    } else if (size) __builtin_memcpy(pipe_data + pipe_count,data,size);
+    __builtin_memset(pipe_record + pipe_count,0,size);
+    __builtin_memset(pipe_receipt_start + pipe_count,0,size);
+    if (size) pipe_record[pipe_count] = size;
+    pipe_count += size;
+    return E_OK;
+}
+
+LONG aes_socket_receive(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE header[PTOS_AES_HEADER_SIZE],
+                        UBYTE *data, size_t size, ULONG flags)
+{
+    ULONG length = pipe_record[0] ? pipe_record[0] : pipe_count < 16 ? pipe_count : 16;
+    ULONG copy;
+    WORD words[8];
+    UBYTE frame[PTOS_AES_HEADER_SIZE + 16];
+    BOOL trusted = (lifecycle_test && lifecycle_unread >= 16) || pipe_receipt_start[0];
+    if (fd != MODEL_MESSAGE_FD) return EIHNDL;
+    pipe_block = 0;
+    if (failure || read_error) return failure ? failure : read_error;
+    if (!pipe_count || (record->serial_low && record->serial_low != pipe_head)) return EAGAIN;
+    record->serial_low = pipe_head;
+    record->tail_low = pipe_head + (pipe_count - 1) / 16;
+    record->result_flags = PTOS_MSG_EOR;
+    record->sender = client_id;
+    record->provenance = PTOS_RECORD_APPLICATION;
+    ptos_aes_message_header(header,0x10000UL);
+    header[1] = PTOS_AES_FRAME_LEGACY;
+    if (trusted && length == 16) {
+        __builtin_memcpy(words,pipe_data,16);
+        ptos_aes_words_frame(frame,words);
+        __builtin_memcpy(header,frame,PTOS_AES_HEADER_SIZE);
+        if (pipe_receipt_start[0]) record->provenance = PTOS_RECORD_CHILD_EXIT;
+        else {
+            record->provenance = PTOS_RECORD_BATCH_REQUEST;
+            record->tag = 900;
+            record->part = 32 - lifecycle_unread;
+        }
+    }
+    copy = size < length ? size : length;
+    if (copy) __builtin_memcpy(data,trusted ? frame + PTOS_AES_HEADER_SIZE : pipe_data,copy);
+    if (!(flags & PTOS_MSG_PEEK)) {
+        if (lifecycle_test) lifecycle_unread = length >= lifecycle_unread ? 0 : lifecycle_unread - length;
+        pipe_count -= length;
+        pipe_head++;
+        __builtin_memmove(pipe_data,pipe_data + length,pipe_count);
+        __builtin_memmove(pipe_record,pipe_record + length,pipe_count);
+        __builtin_memmove(pipe_receipt_start,pipe_receipt_start + length,pipe_count);
+        __builtin_memset(pipe_record + pipe_count,0,length);
+        __builtin_memset(pipe_receipt_start + pipe_count,0,length);
+    }
+    return PTOS_AES_HEADER_SIZE + (flags & PTOS_MSG_FULLLEN ? length : copy);
+}
 static BOOL menu_test;
 static LONG input_ready, input_key = 0x001e0061, input_count = 2;
 static UQUAD input_arguments[5];
@@ -91,7 +164,6 @@ static int reuse_on_yield, reused_descriptor;
 static BOOL reuse_before_poll, reuse_after_poll;
 static ULONG reused_polls, reused_blocking_polls, reused_reads, rejected_commits;
 #define MODEL_WAIT_FD 42
-#define MODEL_MESSAGE_FD 43
 #define MODEL_BINDING 17ULL
 static BOOL model_application_fd;
 static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds);
@@ -264,6 +336,7 @@ static LONG complete_poll(CUIS_POLL_RESULT *record)
 UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
 {
     if (fn == GEMDOS_PINFO && a == PINFO_CURRENT_TID) return current_tid;
+    if (fn == 0x17d) return a ? E_OK : (QUAD)EIMBA;
     if (a == MODEL_WAIT_FD && fn == GEMDOS_FCNTL32) {
         if (c == CUIS_FD_COMMIT) {
             const CUIS_POLL_COMMIT *commit = (const CUIS_POLL_COMMIT *)(uintptr_t)b;
@@ -274,34 +347,6 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
             return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)commit->output);
         }
         if (reused_descriptor && c != CUIS_FD_DISARM) return (QUAD)EINVFN;
-        if (c == CUIS_FD_STREAM) {
-            const CUIS_STREAM_REQUEST *request = (const CUIS_STREAM_REQUEST *)(uintptr_t)b;
-            CUIS_STREAM_STATE *state = (CUIS_STREAM_STATE *)(uintptr_t)request->output;
-            ULONG length = request->length;
-
-            if (request->session != (ULONG)handle + 1) return (QUAD)EIHNDL;
-            pipe_block = 0;
-            if (failure || read_error) return (QUAD)(failure ? failure : read_error);
-            if (pipe_count < length || (request->expected_head && request->expected_head != pipe_head))
-                return (QUAD)EAGAIN;
-            *state = (CUIS_STREAM_STATE){0};
-            state->head = pipe_head;
-            state->queued = pipe_count;
-            if (length && length == pipe_receipt_start[0]) state->flags = CUIS_STREAM_OWN_RECEIPT;
-            if (lifecycle_test && lifecycle_unread <= 32 && lifecycle_unread >= length) {
-                state->batch = 900;
-                state->batch_offset = 32 - lifecycle_unread;
-            }
-            if (length) __builtin_memcpy((void *)(uintptr_t)request->buffer,pipe_data,length);
-            if (length && !request->flags) {
-                if (lifecycle_test) lifecycle_unread = length >= lifecycle_unread ? 0 : lifecycle_unread - length;
-                pipe_count -= length;
-                pipe_head++;
-                __builtin_memmove(pipe_data,pipe_data + length,pipe_count);
-                __builtin_memmove(pipe_receipt_start,pipe_receipt_start + length,pipe_count);
-            }
-            return length;
-        }
         if (c == CUIS_FD_ARM || c == CUIS_FD_ARM64) {
             CUIS_POLL_REQUEST *request = (CUIS_POLL_REQUEST *)(uintptr_t)b;
             const CUIS_POLL_REQUEST64 *extended = c == CUIS_FD_ARM64 ? (const void *)request : NULL;
@@ -324,8 +369,8 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
             request->generation = 1;
             request->binding = MODEL_BINDING;
             request->initial_events = input_ready & request->events;
-            if ((request->events & CUIS_READY_STREAM) && pipe_count >= request->minimum)
-                request->initial_events |= CUIS_READY_STREAM;
+            if ((request->events & CUIS_READY_MESSAGE) && pipe_count >= request->minimum)
+                request->initial_events |= CUIS_READY_MESSAGE;
             pending_wait = *request;
             extended_interval = extended ? extended->milliseconds : 0;
             return E_OK;
@@ -450,7 +495,7 @@ static short lifecycle_packet[16] = { AC_CLOSE,0,0,0,0,0,0,0, AC_CLOSE,0,0,1,0,0
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     ULONG batch=~(ULONG)0;
-    if (fn==CUIS_STREAM_BATCH) {
+    if (fn==CUIS_SHUTDOWN_BATCH) {
         batch=(ULONG)(b>>32);
         b=(ULONG)b;
     }
@@ -464,6 +509,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     }
     if (lifecycle_test && batch == CUIS_BATCH_PUBLISH) {
         __builtin_memcpy(pipe_data+pipe_count,lifecycle_packet,32);
+        __builtin_memset(pipe_record+pipe_count,0,32);
         __builtin_memset(pipe_receipt_start+pipe_count,0,32);
         pipe_count += 32; lifecycle_unread = pipe_count; lifecycle_work = 0; return E_OK;
     }
@@ -523,25 +569,15 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         __builtin_memcpy(registered_text,(void *)(uintptr_t)d,e);
         return (LONG)slot;
     }
-    if (fn == CUIS_STREAM_RECEIPT) {
-        CUIS_PROCESS_RECEIPT *receipt = (CUIS_PROCESS_RECEIPT *)(uintptr_t)c;
-        if (d != sizeof(*receipt)) return EINVAL;
-        if (b == CUIS_RECEIPT_NEXT_COMPLETION) {
-            if (!child_status) return 0;
-            __builtin_memset(receipt, 0, sizeof(*receipt));
-            receipt->generation_low = 17;
-            receipt->completion.pid = (ULONG)child_status >> 16;
-            receipt->completion.kind = PROCESS_COMPLETION_NORMAL;
-            receipt->completion.status = (UWORD)child_status;
-            receipt->completion.order_low = 1;
-            return 1;
-        }
-        if (b != CUIS_RECEIPT_PUBLISH_COMPLETION || f != (CUIS_STREAM_WORDS | 16) || receipt->generation_low != 17)
-            return EINVAL;
+    if (fn == CUIS_CHILD_RECEIPT && b == CUIS_RECEIPT_FLUSH) {
+        WORD message[8] = { CH_EXIT,0,0,(ULONG)child_status >> 16,(WORD)child_status };
+        if (c || d || e || f) return EINVAL;
+        if (!child_status) return E_OK;
         if (child_publish_error) return child_publish_error;
-        if (pipe_count + 16 > sizeof(pipe_data)) return EAGAIN;
-        __builtin_memcpy(pipe_data + pipe_count, (void *)(uintptr_t)e, 16);
-        __builtin_memset(pipe_receipt_start + pipe_count, 0, 16);
+        if (pipe_count + 16 > sizeof(pipe_data)) return E_OK;
+        __builtin_memcpy(pipe_data + pipe_count,message,sizeof(message));
+        __builtin_memset(pipe_record + pipe_count,0,16);
+        __builtin_memset(pipe_receipt_start + pipe_count,0,16);
         pipe_receipt_start[pipe_count] = 16;
         pipe_count += 16;
         child_status = 0;
@@ -599,10 +635,10 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     if (fn == CUIS_NOTICE_PUBLISH) {
         if (publish_failure) return publish_failure;
         if (b != (UQUAD)notice_native || c != (UQUAD)notice_kind || d != 1) return E_CHNG;
-        if (f != (CUIS_STREAM_WORDS | 16)) return EINVAL;
-        f &= ~(UQUAD)CUIS_STREAM_WORDS;
+        if (f != 16) return EINVAL;
         if (pipe_count + f > sizeof(pipe_data)) return EAGAIN;
         __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)e, f);
+        __builtin_memset(pipe_record+pipe_count,0,f);
         __builtin_memset(pipe_receipt_start+pipe_count,0,f);
         pipe_count += f; notice_kind = 0; return E_OK;
     }
@@ -656,20 +692,6 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         *(LONG *)(uintptr_t)d = state_values[2]; *(LONG *)(uintptr_t)e = state_values[3];
         return E_OK;
     }
-    if (fn == CUIS_STREAM_WRITE) {
-        if (failure) return failure;
-        c &= ~(UQUAD)CUIS_STREAM_WORDS;
-        pipe_block = d == 1;
-        if (shared_process_peer && a == SIBLING_HANDLE) {
-            last_message_peer = (LONG)a; return (LONG)c;
-        }
-        if (a != (UQUAD)handle) return EACCDN;
-        if (pipe_count + c > sizeof(pipe_data)) return EAGAIN;
-        if (c) __builtin_memcpy(pipe_data + pipe_count, (const void *)(uintptr_t)b, (ULONG)c);
-        __builtin_memset(pipe_receipt_start+pipe_count,0,c);
-        pipe_count += (ULONG)c;
-        return (LONG)c;
-    }
     return EINVFN;
 }
 
@@ -710,15 +732,15 @@ static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds)
         ready |= CUIS_READY_NOTICE;
         if (notice_only_wakes) { notice_only_wakes--; menu_ticks += 3; return ready; }
     }
-    if (redraw_payload_on_wait && (events & CUIS_READY_STREAM)) {
+    if (redraw_payload_on_wait && (events & CUIS_READY_MESSAGE)) {
         redraw_display_on_wait = display_nesting;
         __builtin_memcpy(pipe_data+pipe_count,redraw_payload_on_wait,16);
         pipe_count += 16;
         redraw_payload_on_wait = NULL;
     }
     if (wait_error) return wait_error;
-    if ((events & CUIS_READY_STREAM) && pipe_count >= minimum) ready |= CUIS_READY_STREAM;
-    if ((ready & CUIS_READY_STREAM) && stream_only_wakes) {
+    if ((events & CUIS_READY_MESSAGE) && pipe_count >= minimum) ready |= CUIS_READY_MESSAGE;
+    if ((ready & CUIS_READY_MESSAGE) && stream_only_wakes) {
         stream_only_wakes--; menu_ticks += 3; return ready;
     }
     if ((events & CUIS_READY_SERVICE) && !ready) {
@@ -770,7 +792,7 @@ static int child_message_checks(void)
     __builtin_memset(full,0x55,sizeof(full));
     CHECK(appl_write(7,sizeof(full),full) == 1);
     child_status = (11L << 16) | 0x1234;
-    CHECK(appl_read(APR_NOWAIT,16,message) == 1 && child_status && message[0] == 0x5555);
+    CHECK(appl_read(APR_NOWAIT,16,message) == 1 && message[0] == 0x5555);
     for (i = 0; i < 3; i++) CHECK(appl_read(APR_NOWAIT,16,message) == 1 && message[0] == 0x5555);
     CHECK(appl_read(APR_NOWAIT,16,message) == 1 && !__builtin_memcmp(message,expected,16) && !pipe_count);
     child_on_wait = (11L << 16) | 0x1234;
@@ -836,7 +858,7 @@ static int event_checks(void)
     CHECK(appl_write(7, 16, message) == 1);
     CHECK(mt_evnt_multi(MU_MESAG, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                         output, ~0UL, NULL, NULL, NULL, NULL, NULL, NULL, &global) == MU_MESAG);
-    CHECK(!pipe_count && waited_mask == (CUIS_READY_STREAM | CUIS_READY_NOTICE | CUIS_READY_CHILD));
+    CHECK(!pipe_count && waited_mask == (CUIS_READY_MESSAGE | CUIS_READY_NOTICE | CUIS_READY_CHILD));
     {
         AES_WAIT_OPTIONS options = {0};
         AES_WAIT_OUTPUT ready;

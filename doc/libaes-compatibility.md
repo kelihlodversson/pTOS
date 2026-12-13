@@ -45,7 +45,7 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 --- | --- | --- | ---
 `appl_init`, `appl_exit`, `appl_yield` | available | Per-process globals and lifecycle; cooperative execution. Preemption/Pfork are #713. | `tests/cuis/application.c`, `tests/cuis/gem.c`
 `appl_find` | available | GEM IDs and names, including MiNT ID conversion. | `tests/cuis/application.c`
-`appl_read_16`, `appl_write_16`, `appl_broadcast_16` | available | Classic adapters provide variable-length streams, APR_NOWAIT and 16-byte broadcast. | `tests/cuis/application.c`, `tests/cuis/streams.c`
+`appl_read_16`, `appl_write_16`, `appl_broadcast_16` | available | Classic adapters provide variable-length streams, APR_NOWAIT and 16-byte broadcast. | `tests/cuis/application.c`, `tests/cuis/gem.c`
 `appl_read`, `appl_write`, `appl_broadcast` | partial | Sequenced byte payloads with authenticated AES sender IDs and nonblocking userspace fanout. Protected shutdown control still uses CUIS. | `tests/cuis/gem.c`
 `appl_getinfo` | partial | AES_PROCESS ID conversion/appl_search/rsrc_rcfix, AES_OBJECT 3D/objc_sysvar, AES_PCGEM shell defaults, AES_MESSAGE AP_TERM/CH_EXIT and AES_INQUIRE APR_NOWAIT/shell buffers. Other queries return zero with zero outputs; AES_SHELL remains unadvertised. | `lib/aes/application.c`, `tests/cuis/gem_launch.c`
 `mt_appl_init_68k` | available | Initializes the emulator-owned native AES context using the classic image launch record. | `tests/cuis/app_context.c`

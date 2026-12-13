@@ -17,7 +17,6 @@
 #define CLASSIC_CONTEXT_TAG 0x41455343L
 typedef struct {
     BOOL accessory, coordinator, reset_wait_display;
-    ULONG stale_window_bytes;
     UQUAD stale_window_serial;
     WORD capabilities;
     LONG reset_token, request_token, owner_token;
@@ -27,7 +26,7 @@ typedef struct aes_app_context {
     LONG wait_fd, message_fd, redraw_payload_native;
     UBYTE *legacy_messages;
     ULONG legacy_bytes;
-    BOOL prg_message_redraw, classic_stream_be;
+    BOOL prg_message_redraw, classic_be_words;
     WORD redraw_payload_bytes, redraw_payload_header[8];
     AES_LIFECYCLE_STATE lifecycle;
     AES_GRAPHICS_STATE graphics;

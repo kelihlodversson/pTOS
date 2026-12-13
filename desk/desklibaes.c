@@ -36,7 +36,7 @@ static LONG desk_batch_status(CUIS_BATCH_STATUS *status)
 {
     LONG session = cuis_native_call(CUIS_SESSION_START,0,0,0,0,0,0);
 
-    return session < 0 ? session : cuis_native_call(CUIS_STREAM_BATCH,
+    return session < 0 ? session : cuis_native_call(CUIS_SHUTDOWN_BATCH,
         session,CUIS_BATCH_COMMAND(CUIS_BATCH_QUERY,0),(uintptr_t)status,0,0,0);
 }
 

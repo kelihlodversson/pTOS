@@ -196,8 +196,8 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     native_calls++;
     if (a != 9) return EACCDN;
-    if (fn != CUIS_STREAM_RECEIPT) return EINVFN;
-    if (b == CUIS_RECEIPT_NEXT_COMPLETION) return completion_error;
+    if (fn != CUIS_CHILD_RECEIPT) return EINVFN;
+    if (b == CUIS_RECEIPT_FLUSH) return completion_error;
     if (d || e || f) return EINVAL;
     if (b == CUIS_RECEIPT_RESERVE_FD) {
         if (c & CUIS_RECEIPT_OBSERVE) {

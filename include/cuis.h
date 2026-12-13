@@ -23,15 +23,7 @@
 #define CUIS_WINDOW_LOWER 9UL
 #define CUIS_FOCUS_QUERY 15UL
 #define CUIS_ENDPOINT_PUBLISH 26UL
-#define CUIS_STREAM_WRITE 30UL
-#define CUIS_STREAM_READ 31UL
-/* STREAM_READ mode 2 polls and copies a LONG indicating whether the exact
- * transfer came from a receipt committed to its own endpoint. */
-#define CUIS_STREAM_READ_ORIGIN 2UL
-/* Length flag for STREAM_WRITE, NOTICE_PUBLISH and receipt publication.
- * The supplied bytes represent native-order 16-bit words. CUIS converts
- * them once for the destination endpoint. Unmarked data stays opaque. */
-#define CUIS_STREAM_WORDS 0x80000000UL
+/* Selectors 30 and 31 were the retired CUIS byte transport. */
 #define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
 #define CUIS_DISPLAY_LOCK 35UL
@@ -70,14 +62,14 @@ typedef struct {
 } __attribute__((aligned(4))) CUIS_WINDOW_STATE;
 typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_WINDOWS_RESET 63UL
-#define CUIS_STREAM_RECEIPT 94UL
+#define CUIS_CHILD_RECEIPT 94UL
 #define CUIS_KEYMAP_LOOKUP 71UL
 #define CUIS_ENTRY_PUBLISH 72UL
 #define CUIS_ENTRY_INFO 74UL
 #define CUIS_PEER_QUERY 76UL
 #define CUIS_PEER_RAISE 78UL
 #define CUIS_ENDPOINT_BARRIER 95UL
-#define CUIS_STREAM_BATCH 96UL
+#define CUIS_SHUTDOWN_BATCH 96UL
 #define CUIS_WINDOW_SURFACE 98UL /* Own window, surface fd, and backing x/y offsets. */
 /* The owner has completed a redraw of the entire retained drawable area. */
 #define CUIS_SURFACE_DRAWN 1UL
@@ -176,7 +168,7 @@ typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_READY_RECT1 32UL
 #define CUIS_READY_RECT2 64UL
 #define CUIS_READY_INPUT (CUIS_READY_KEY | CUIS_READY_BUTTON | CUIS_READY_RECT1 | CUIS_READY_RECT2)
-#define CUIS_READY_ALL (CUIS_READY_INPUT | CUIS_READY_NOTICE | CUIS_READY_STREAM | CUIS_READY_TIMER | CUIS_READY_SURFACE | CUIS_READY_DISPLAY | CUIS_READY_CONTROL | CUIS_READY_SERVICE | CUIS_READY_CHILD | CUIS_READY_BATCH)
+#define CUIS_READY_ALL (CUIS_READY_INPUT | CUIS_READY_NOTICE | CUIS_READY_MESSAGE | CUIS_READY_TIMER | CUIS_READY_SURFACE | CUIS_READY_DISPLAY | CUIS_READY_CONTROL | CUIS_READY_SERVICE | CUIS_READY_CHILD | CUIS_READY_BATCH)
 #define CUIS_READY_NOTICE 4UL
 #define CUIS_NOTICE_REDRAW 1UL
 #define CUIS_NOTICE_ACTIVATE 2UL
@@ -185,9 +177,8 @@ typedef struct {
     UQUAD sequence;
 } __attribute__((aligned(4))) CUIS_NOTICE_STATE;
 typedef char CUIS_NOTICE_STATE_LAYOUT[sizeof(CUIS_NOTICE_STATE) == 16 ? 1 : -1];
-#define CUIS_READY_STREAM 1UL
+#define CUIS_READY_MESSAGE 1UL
 #define CUIS_READY_TIMER 2UL
-#define CUIS_STREAM_MAX 32767UL
 #define CUIS_EVENT_CONTROL 16UL
 #define CUIS_EVENT_KEY 1UL
 #define CUIS_EVENT_POINTER 2UL

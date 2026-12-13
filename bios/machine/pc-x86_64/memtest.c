@@ -78,6 +78,8 @@
 #endif
 #if CONF_WITH_CUIS
 #include "../../../aes/cuis.h"
+#include "../../../fs/unix_socket.h"
+#include "aes_message_abi.h"
 #include "process.h"
 #include "ikbd.h"
 #include "iorec.h"
@@ -2558,9 +2560,11 @@ static void native_observer_wait_hook(void)
               cuis_observer_test_leases()==1,
               "CLOSE consumes preparation without revoking the actual retained GUI wait lease");
         native_observer_wait.handle=0;
-        CHECK(cuis_stream_service(CUIS_STREAM_WRITE,native_observer_wait.session,
-                                  native_observer_wait.data+64,16,0,0)==16,
-              "publish stream packet while real child observation becomes ready");
+        UBYTE frame[PTOS_AES_HEADER_SIZE + 16] = {0};
+        ptos_aes_message_header(frame,0x10000UL);
+        CHECK(unix_socket_mailbox_publish(native_observer_wait.session,0,PTOS_RECORD_APPLICATION,
+                                          frame,sizeof(frame))==(LONG)sizeof(frame),
+              "publish AES packet while real child observation becomes ready");
     }
     native_observer_wait.in_hook=FALSE;
 }
@@ -2632,16 +2636,18 @@ static void test_native_observer_wait(KPROC *owner,BOOL cancel)
               "construct actual native endpoint, prepared PROCESS and user request page");
         if ((LONG)native_observer_wait.data<=0 || native_observer_wait.session<0 || native_observer_wait.handle<=0) return;
         handle=(ULONG)native_observer_wait.handle;
+        CHECK(cuis_endpoint_fd(native_observer_wait.session,CUIS_FD_MESSAGE)>=0,
+              "open AES mailbox for native observation");
         CHECK(proc_exec_retain_observer(owner,handle,FALSE,&native_observer_wait.observer)==E_OK &&
               process_observer_attach(native_observer_wait.observer,&native_observer_wait.alias)==E_OK  ,
               "retain two independent native observer aliases");
         native_observer_wait.inside=TRUE; native_observer_wait.active=TRUE;
-        ready=wait_native_observation(native_observer_wait.session,16,CUIS_READY_CHILD|CUIS_READY_STREAM|CUIS_READY_TIMER,
+        ready=wait_native_observation(native_observer_wait.session,16,CUIS_READY_CHILD|CUIS_READY_MESSAGE|CUIS_READY_TIMER,
                                       handle,native_observer_wait.data);
         native_observer_wait.inside=FALSE;
         CHECK(!cancel && native_observer_wait.seen && !cuis_observer_test_leases(),
               "real wait detaches and releases observers before returning/checkpoint");
-        CHECK(ready==(action==1 ? EACCDN:(LONG)(CUIS_READY_CHILD|CUIS_READY_STREAM|CUIS_READY_TIMER)),
+        CHECK(ready==(action==1 ? EACCDN:(LONG)(CUIS_READY_CHILD|CUIS_READY_MESSAGE|CUIS_READY_TIMER)),
               "real child/stream/timer readiness combines, or exact endpoint retirement rejects the wait");
         if (native_observer_wait.handle)
             CHECK(proc_exec_handle_close(owner,native_observer_wait.handle)==E_OK,"close remaining retired-endpoint preparation");

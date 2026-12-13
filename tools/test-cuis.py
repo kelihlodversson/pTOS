@@ -414,4 +414,4 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                 "-Wl,--gc-sections,--wrap=ob_offset", "-o", str(work / "draw")]
     compile_native(command)
     subprocess.run([str(work / "draw")], check=True)
-print("CUIS sessions/streams/events, GEM API/object contracts and Kconfig tests passed.")
+print("CUIS sessions, AES messages and events, GEM API/object contracts and Kconfig tests passed.")

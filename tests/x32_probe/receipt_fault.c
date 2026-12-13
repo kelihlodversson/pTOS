@@ -12,16 +12,11 @@
 typedef struct {
     LONG session, pid, fd;
     BOOL publish;
-    CUIS_PROCESS_RECEIPT receipt;
 } PUBLISHER;
 
-static LONG receipt_call(LONG session, ULONG action, CUIS_PROCESS_RECEIPT *receipt)
+static LONG flush_receipts(LONG session)
 {
-    WORD message[8] = {CH_EXIT, 0, 0, (WORD)receipt->completion.pid, (WORD)receipt->completion.status};
-    BOOL publish = action == CUIS_RECEIPT_PUBLISH_COMPLETION;
-
-    return probe_call6(CUIS_STREAM_RECEIPT, session, action, (uintptr_t)receipt, sizeof(*receipt),
-                       publish ? (uintptr_t)message : 0, publish ? sizeof(message) : 0);
+    return probe_call6(CUIS_CHILD_RECEIPT,session,CUIS_RECEIPT_FLUSH,0,0,0,0);
 }
 
 static LONG observed_child(LONG session, LONG *fd)
@@ -30,7 +25,7 @@ static LONG observed_child(LONG session, LONG *fd)
     const char *argv[] = {path, "On", NULL}, *envp[] = {NULL};
     PEXECVE_LAUNCH launch = {0};
 
-    *fd = probe_call6(CUIS_STREAM_RECEIPT, session, CUIS_RECEIPT_RESERVE_FD, CUIS_RECEIPT_OBSERVE, 0, 0, 0);
+    *fd = probe_call6(CUIS_CHILD_RECEIPT, session, CUIS_RECEIPT_RESERVE_FD, CUIS_RECEIPT_OBSERVE, 0, 0, 0);
     if (*fd < 0) return *fd;
     launch.path = (uintptr_t)path;
     launch.argv = (uintptr_t)argv;
@@ -45,36 +40,35 @@ static void receipt_publisher(void *argument)
 
     publisher->pid = observed_child(publisher->session, &publisher->fd);
     if (publisher->pid <= 0 ||
-        probe_gemdos(0x13a, publisher->pid, 0, 0, 0) != ((publisher->pid << 16) | 0xff) ||
-        receipt_call(publisher->session, CUIS_RECEIPT_NEXT_COMPLETION, &publisher->receipt) != 1 ||
-        publisher->receipt.completion.pid != publisher->pid || publisher->receipt.completion.status != 0xffff)
+        probe_gemdos(0x13a, publisher->pid, 0, 0, 0) != ((publisher->pid << 16) | 0xff))
         return;
     if (publisher->publish &&
-        receipt_call(publisher->session, CUIS_RECEIPT_PUBLISH_COMPLETION, &publisher->receipt) != E_OK)
+        flush_receipts(publisher->session) != E_OK)
         return;
     __asm__ volatile ("ud2");
 }
 
 static BOOL read_receipt(LONG session, LONG pid)
 {
-    WORD message[8];
+    UBYTE payload[12];
+    PTOS_SOCKET_RECORD record = {0};
 
-    return probe_call5(CUIS_STREAM_READ, session, (uintptr_t)message, sizeof(message), 0, 0) == sizeof(message) &&
-        message[0] == CH_EXIT && message[3] == pid && (UWORD)message[4] == 0xffff;
+    return probe_message_read(session,payload,sizeof(payload),&record,0) == sizeof(payload) &&
+        record.provenance == PTOS_RECORD_CHILD_EXIT && !record.sender &&
+        (((UWORD)payload[2] << 8) | payload[3]) == pid && payload[4] == 255 && payload[5] == 255;
 }
 
 static int receipt_fault_case(BOOL publish)
 {
     struct ptos_clone_args args = {0};
     PUBLISHER publisher = {0};
-    CUIS_PROCESS_RECEIPT next = {0};
     PROCESS_COMPLETION completion;
     LONG stack, second, fd;
     ULONG status = 0;
     int32_t pid, tid;
 
     publisher.publish = publish;
-    publisher.session = probe_session_open();
+    publisher.session = probe_message_session_open();
     stack = probe_gemdos(0x48, 8192, 0, 0, 0);
     if (publisher.session < 0 || stack <= 0) return 51;
     args.flags = CLONE_VM | CLONE_SAME_PROCESS;
@@ -99,18 +93,11 @@ static int receipt_fault_case(BOOL publish)
             pfd.revents != PTOS_POLLIN)
             return 55;
     }
-    if (!publish &&
-        (receipt_call(publisher.session, CUIS_RECEIPT_NEXT_COMPLETION, &next) != 1 ||
-         next.completion.pid != publisher.pid ||
-         receipt_call(publisher.session, CUIS_RECEIPT_PUBLISH_COMPLETION, &next) != E_OK))
+    if (!publish && flush_receipts(publisher.session) != E_OK)
         return 56;
-    if (!read_receipt(publisher.session, publisher.pid) ||
-        receipt_call(publisher.session, CUIS_RECEIPT_PUBLISH_COMPLETION, &publisher.receipt) != EAGAIN ||
-        receipt_call(publisher.session, CUIS_RECEIPT_NEXT_COMPLETION, &next) != 1 ||
-        next.completion.pid != second ||
-        receipt_call(publisher.session, CUIS_RECEIPT_PUBLISH_COMPLETION, &next) != E_OK ||
-        !read_receipt(publisher.session, second) ||
-        receipt_call(publisher.session, CUIS_RECEIPT_NEXT_COMPLETION, &next) != 0)
+    if (!read_receipt(publisher.session,publisher.pid) ||
+        !read_receipt(publisher.session,second) ||
+        probe_message_read(publisher.session,NULL,0,&(PTOS_SOCKET_RECORD){0},0) != EAGAIN)
         return 57;
     if (probe_gemdos(0x13a, second, 0, 0, 0) != ((second << 16) | 0xff) ||
         probe_session_close(publisher.session) || probe_gemdos(0x49, stack, 0, 0, 0))

@@ -93,6 +93,6 @@ static int observer_wait_checks(void)
     CHECK(process_files_close(run,fd,TRUE,&report) == E_OK);
     CHECK(process_references==references && wait_imports==wait_releases && !clients &&
           allocations==frees && !cleanup_depth && input_irqs);
-    next_handle=0; allocations=frees=stream_ring_count=0;
+    next_handle=0; allocations=frees=0;
     return 0;
 }

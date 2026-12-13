@@ -41,12 +41,7 @@ extern PD *run;
 #define CUIS_KEY_CAPACITY 16U
 #define CUIS_POINTER_CAPACITY 16U
 #define CUIS_WINDOW_LIMIT 256UL
-#define CUIS_STREAM_BYTES 65536UL
 #define CUIS_BUTTON_HISTORY_CAPACITY (4U * CUIS_POINTER_CAPACITY)
-typedef struct {
-    LONG sender_id;
-    UBYTE data[1];
-} CUIS_PACKET;
 typedef struct {
     LONG x, y;
     ULONG buttons, state;
@@ -65,7 +60,6 @@ typedef enum {
     BUTTON_HISTORY_EVENT, BUTTON_HISTORY_EMPTY, BUTTON_HISTORY_GAP,
     BUTTON_HISTORY_POLICY, BUTTON_HISTORY_EXHAUSTED, BUTTON_HISTORY_RETIRED
 } CUIS_BUTTON_READ;
-typedef struct cuis_stream_operation CUIS_STREAM_OPERATION;
 typedef struct cuis_window {
     struct cuis_client *client;
     struct cuis_window *next;
@@ -148,17 +142,12 @@ typedef struct cuis_client {
     BOOL cohort_exit, cohort_delivered, cohort_accepted;
     UBYTE cohort_data[CUIS_BATCH_BYTES];
     UWORD aes_id;
-    BOOL explicit_client, library_context, stream_be_words, message_socket;
+    BOOL explicit_client, library_context, classic_be_words, message_socket;
     LONG message_fd;
     UQUAD message_binding;
     KPROC *process;
-    CUIS_STREAM_OPERATION *stream_read, *stream_write;
-    UQUAD stream_sequence;
-    UQUAD stream_head_token;
     struct cuis_process_receipts *process_receipts;
     UQUAD process_receipt_generation;
-    UBYTE *stream_data; /* Byte ring followed by a WORD origin ring. */
-    ULONG stream_head, stream_bytes;
     CUIS_BUTTON_EDGE button_history[CUIS_BUTTON_HISTORY_CAPACITY];
     UQUAD button_sequence, button_policy;
     UWORD history_head, history_count;
@@ -192,14 +181,6 @@ typedef struct cuis_client {
     struct cuis_session_wait *poll_wait; /* Owns the published interest. */
     ULONG poll_tid;
 } CUIS_CLIENT;
-typedef enum { STREAM_ADMITTED, STREAM_PENDING, STREAM_COPYING, STREAM_COMMITTED, STREAM_RETIRED } CUIS_STREAM_OPERATION_STATE;
-struct cuis_stream_operation {
-    CUIS_CLIENT *source, *receiver; /* Source retained; extra receiver ref for WRITE. */
-    UQUAD token;
-    ULONG session, destination, kind, length, head;
-    CUIS_STREAM_OPERATION_STATE state;
-    CUIS_PACKET *packet; /* Sole owner until this operation is reclaimed. */
-};
 static CUIS_CLIENT *clients;
 static BOOL cohort_ready(CUIS_CLIENT *client);
 static void cohort_leave(CUIS_CLIENT *client);
@@ -1994,7 +1975,6 @@ static BOOL client_get(CUIS_CLIENT *client)
 static void client_put(CUIS_CLIENT *client)
 {
     if (!--client->references) {
-        if (client->stream_data) kfree(client->stream_data);
         kproc_release(client->process);
         kfree(client);
     }
@@ -2055,9 +2035,6 @@ static long _cdecl endpoint_ioctl_spec(const FILEPTR *file, UWORD command, XFS_I
     } else if (command == CUIS_FD_COMMIT) {
         spec->kind = XFS_IOCTL_IN;
         spec->size = sizeof(CUIS_POLL_COMMIT);
-    } else if (command == CUIS_FD_STREAM) {
-        spec->kind = XFS_IOCTL_IN;
-        spec->size = sizeof(CUIS_STREAM_REQUEST);
     } else return EINVFN;
     return E_OK;
 }
@@ -2121,10 +2098,8 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
         if (client->message_socket) {
             result = process_files_binding_generation(run,client->message_fd) == client->message_binding ?
                 client->message_fd : EIHNDL;
-        } else if (client->explicit_client || client->library_context) {
-            result = unix_socket_mailbox_open(client->handle,client->aes_id,prepare_message_socket,consume_batch_record);
         } else {
-            result = EACCDN;
+            result = unix_socket_mailbox_open(client->handle,client->aes_id,prepare_message_socket,consume_batch_record);
         }
         if (result >= 0 && !client->message_socket) {
             client->message_socket = TRUE;
@@ -2422,8 +2397,6 @@ static void session_exit_client(CUIS_CLIENT *client)
         if (client->poll_file) fpoll_notify();
         process_receipts = client->process_receipts;
         client->process_receipts = NULL;
-        if (client->stream_read) client->stream_read->state = STREAM_RETIRED;
-        if (client->stream_write) client->stream_write->state = STREAM_RETIRED;
         cohort_leave(client);
         for (i = 0; i < CUIS_ENTRY_LIMIT; i++)
             if (directory_entries[i].owner == client) directory_entries[i].owner = NULL;
@@ -2637,7 +2610,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
         mode |= CUIS_SESSION_NEW;
     }
     if (client) {
-        if ((address || mode) && client->stream_be_words != !!(mode & CUIS_SESSION_BE_WORDS)) {
+        if ((address || mode) && client->classic_be_words != !!(mode & CUIS_SESSION_BE_WORDS)) {
             cuis_input_unlock(flags);
             return EINVAL;
         }
@@ -2673,7 +2646,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->references = 1; client->retired = FALSE;
     client->explicit_client = (mode & CUIS_SESSION_NEW) != 0;
     client->library_context = (mode & CUIS_SESSION_CONTEXT) != 0;
-    client->stream_be_words = (mode & CUIS_SESSION_BE_WORDS) != 0;
+    client->classic_be_words = (mode & CUIS_SESSION_BE_WORDS) != 0;
     client->windows = client->background = NULL;
 #if CONF_WITH_CDIS_SURFACES
     client->menu_image = NULL;
@@ -2688,15 +2661,11 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->cohort_result_token = client->cohort_result_bytes = client->cohort_result_unread = 0;
     client->cohort_read_result = FALSE;
     client->cohort_exit = client->cohort_delivered = client->cohort_accepted = FALSE;
-    client->stream_read = client->stream_write = NULL; client->stream_sequence = 0;
-    client->stream_data = NULL;
     client->message_socket = FALSE;
     client->message_fd = -1;
     client->message_binding = 0;
     client->process_receipts = NULL;
     client->process_receipt_generation = 0;
-    client->stream_head = client->stream_bytes = 0;
-    client->stream_head_token = 1;
     client->button_sequence = 0; client->button_policy = 1;
     client->history_head = client->history_count = 0; client->history_exhausted = FALSE;
     client->edge_head = client->edge_count = client->recent_count = client->recent_buttons = 0;
@@ -2796,7 +2765,6 @@ static void consume_batch_record(ULONG endpoint, UWORD provenance, ULONG tag, UL
 
 static BOOL cohort_space(CUIS_CLIENT *client, ULONG bytes)
 {
-    if (!client->message_socket) return CUIS_STREAM_BYTES - client->stream_bytes >= bytes;
     /* A pending child completion is published before this control record. */
     return !process_receipt_ready(client) &&
         unix_socket_mailbox_space(client->handle,bytes,cohort.words && !(bytes % 16) ? bytes / 16 : 1);
@@ -2821,45 +2789,12 @@ static ULONG cohort_work(CUIS_CLIENT *client)
 }
 static BOOL cohort_ready(CUIS_CLIENT *client) { return cohort_work(client) != 0; }
 
-/* AES IDs occupy only the low 15 bits. For a receipt delivered to its own
- * endpoint, the first entry records the packet length. Its sender is the
- * receiving endpoint itself, and the rest of the entries still carry its ID. */
-#define STREAM_RECEIPT_START 0x8000U
-
-/* The caller holds input exclusion and has reserved ring capacity. */
-static void stream_append(CUIS_CLIENT *client, const UBYTE *data, ULONG bytes, UWORD sender,
-                          BOOL own_receipt, BOOL words)
-{
-    ULONG at = (client->stream_head+client->stream_bytes)%CUIS_STREAM_BYTES;
-    ULONG first = CUIS_STREAM_BYTES-at, i;
-    UWORD *senders = (UWORD *)(client->stream_data+CUIS_STREAM_BYTES);
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if (client->stream_be_words && words) {
-        for (i = 0; i < bytes; i++)
-            client->stream_data[(at+i)%CUIS_STREAM_BYTES] = data[i^1];
-    } else
-#endif
-    {
-        (void)words;
-        if (first > bytes) first = bytes;
-        memcpy(client->stream_data+at,data,first);
-        if (first < bytes) memcpy(client->stream_data,data+first,bytes-first);
-    }
-    for (i = 0; i < bytes; i++) senders[(at+i)%CUIS_STREAM_BYTES] = (UWORD)sender;
-    if (own_receipt) senders[at] = STREAM_RECEIPT_START | (UWORD)bytes;
-    client->stream_bytes += bytes;
-}
-
 static LONG publish_cohort(CUIS_CLIENT *client, const UBYTE *data, ULONG bytes,
                            UWORD sender, UWORD provenance, BOOL words)
 {
     UBYTE frames[CUIS_BATCH_BYTES + (CUIS_BATCH_BYTES / 16) * PTOS_AES_HEADER_SIZE];
     unsigned i;
 
-    if (!client->message_socket) {
-        stream_append(client,data,bytes,sender,FALSE,words);
-        return E_OK;
-    }
     if (!words || bytes % 16) {
         ptos_aes_message_header(frames,0x10000UL);
         frames[1] = PTOS_AES_FRAME_LEGACY;
@@ -2894,16 +2829,13 @@ LONG cuis_endpoint_barrier(UQUAD session, UQUAD action, UQUAD token)
     if (cohort.owner || console_owner || mouse_owner || keyboard_owner || pointer_capture ||
         background_capture || surface_capture || display_owner) { result=EAGAIN; goto out; }
     if (next_cohort==0x7fffffffUL) { result=ENSMEM; goto out; }
-    if (!client->message_socket && !client->stream_data) {
-        client->stream_data=kalloc(CUIS_STREAM_BYTES*(1+sizeof(UWORD)));
-        if (!client->stream_data) { result=ENSMEM; goto out; }
-    }
+    if (!client->message_socket) { result=EACCDN; goto out; }
     cohort.owner=client;
     cohort.token=++next_cohort;
     cohort.phase=BATCH_STAGING;
     cohort.sender=client->aes_id;
     cohort.words=action == CUIS_BARRIER_ACQUIRE_WORDS;
-    for (peer=clients;peer;peer=peer->next) if (peer!=client) {
+    for (peer=clients;peer;peer=peer->next) if (peer!=client && peer->message_socket) {
         peer->cohort_id=cohort.token;
         peer->cohort_bytes=peer->cohort_unread=0;
         peer->cohort_delivered=peer->cohort_accepted=peer->cohort_exit=FALSE;
@@ -2940,7 +2872,7 @@ static LONG snapshot_batch(CUIS_CLIENT *client, UQUAD address, UQUAD flags)
     return kproc_copy_to_user_checked(address,&status,sizeof(status));
 }
 
-LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+LONG cuis_shutdown_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
     ULONG function=(ULONG)(command>>32), token=(ULONG)command;
     CUIS_CLIENT *client, *peer;
@@ -2993,7 +2925,7 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
             result=publish_cohort(client,client->cohort_data,client->cohort_bytes,cohort.owner->aes_id,
                                   PTOS_RECORD_BATCH_REQUEST,cohort.words);
             if (result < 0) goto out;
-            client->cohort_unread=client->message_socket ? client->cohort_bytes : client->stream_bytes;
+            client->cohort_unread=client->cohort_bytes;
             client->cohort_delivered=TRUE;
             goto out;
         }
@@ -3030,7 +2962,7 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         if (result < 0) goto out;
         client->cohort_result_token=cohort.token;
         client->cohort_result_bytes=length;
-        client->cohort_result_unread=client->message_socket ? length : client->stream_bytes;
+        client->cohort_result_unread=length;
         if (c) cohort_clear(); /* Generic barrier disposition selected by the owner. */
         else cohort.phase=CUIS_BATCH_FINISHED;
         goto out;
@@ -3074,13 +3006,9 @@ LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, 
         if (cohort.owner != client || cohort.phase != BATCH_STAGING) result = EACCDN;
         else if (!peer || peer->cohort_id != token) result = EFILNF;
         else {
-            if (!peer->message_socket && !peer->stream_data)
-                peer->stream_data = kalloc(CUIS_STREAM_BYTES*(1+sizeof(UWORD)));
-            if (!peer->message_socket && !peer->stream_data) result = ENSMEM;
-            else {
-                memcpy(peer->cohort_data,data,length); peer->cohort_bytes = length;
-                peer->cohort_exit = (BOOL)d;
-            }
+            memcpy(peer->cohort_data,data,length);
+            peer->cohort_bytes = length;
+            peer->cohort_exit = (BOOL)d;
         }
     } else if (client->cohort_id != token || cohort.phase != BATCH_SEALED || !client->cohort_bytes ||
         c > client->cohort_bytes || (c && (!client->cohort_delivered ||
@@ -3626,10 +3554,9 @@ LONG cuis_windows_reset(UQUAD handle, UQUAD head)
     UQUAD flags;
     if (handle > 0x7fffffffULL) return EINVAL;
     flags = cuis_input_lock();
-    client = *find_owner(run);
-    if (!client || client->handle != handle) { cuis_input_unlock(flags); return EACCDN; }
-    if (head && (client->message_socket ? !unix_socket_mailbox_head(client->handle,head,PTOS_RECORD_BATCH_REQUEST) :
-                 (head != client->stream_head_token || client->stream_read))) {
+    client = owned_client(handle);
+    if (!client) { cuis_input_unlock(flags); return EACCDN; }
+    if (head && !unix_socket_mailbox_head(client->handle,head,PTOS_RECORD_BATCH_REQUEST)) {
         cuis_input_unlock(flags);
         return EAGAIN;
     }
@@ -3756,7 +3683,7 @@ ULONG cuis_observer_test_leases(void) { return observer_wait_leases; }
 
 typedef struct cuis_session_wait {
     CUIS_CLIENT *client;
-    ULONG events, minimum, start;
+    ULONG events, start;
     UQUAD timer_deadline;
     BOOL redraw_display;
     CUIS_WINDOW *window;
@@ -3911,10 +3838,9 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
               (windowless_focus ? windowless_focus : background_front ? background_front : surface_owner) == wait->client && wait->client->key_count)))
             result |= CUIS_READY_KEY;
     }
-    if ((wait->events & CUIS_READY_STREAM) &&
-        (wait->client->stream_bytes >= wait->minimum ||
-         (wait->client->message_socket && unix_socket_mailbox_ready(wait->client->handle))))
-        result |= CUIS_READY_STREAM;
+    if ((wait->events & CUIS_READY_MESSAGE) &&
+        wait->client->message_socket && unix_socket_mailbox_ready(wait->client->handle))
+        result |= CUIS_READY_MESSAGE;
     if ((wait->events & CUIS_READY_NOTICE) && notices_ready(wait->client)) result |= CUIS_READY_NOTICE;
     if (wait->events & CUIS_READY_CHILD) {
         ULONG i;
@@ -4050,7 +3976,7 @@ static LONG commit_session_input(CUIS_SESSION_WAIT_STATE *wait, LONG ready)
 
 /* Import exact PROCESS observations before publishing the input sampler.
  * Restore IRQ exclusion before validating the retained endpoint again. */
-static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, ULONG events,
+static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG events,
                                  ULONG *handles, ULONG observer_count,
                                  UQUAD *flags)
 {
@@ -4058,7 +3984,7 @@ static LONG prepare_session_wait(CUIS_SESSION_WAIT_STATE *wait, ULONG minimum, U
     ULONG i, j;
     LONG ready;
 
-    wait->events=(ULONG)events; wait->minimum=(ULONG)minimum;
+    wait->events=events;
     wait->start=cuis_input_ticks();
     if (observer_count) {
         cuis_input_unlock(*flags);
@@ -4344,7 +4270,7 @@ static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request, ULONG by
         (!(request->flags & CUIS_POLL_ABSOLUTE_TIMER) && request->timer_start) ||
         ((request->flags & CUIS_POLL_REDRAW_DISPLAY) && !(request->events & CUIS_READY_DISPLAY)) ||
         !request->events || (request->events & ~CUIS_READY_ALL) ||
-        ((request->events & CUIS_READY_STREAM) && (!request->minimum || request->minimum > CUIS_STREAM_MAX)) ||
+        ((request->events & CUIS_READY_MESSAGE) && (!request->minimum || request->minimum > INT16_MAX)) ||
         request->observer_count > CUIS_PROCESS_WAIT_MAX ||
         (request->observer_count && !(request->events & CUIS_READY_CHILD)) ||
         request->button_mask > 0xffff || request->button_state > 0xffff ||
@@ -4358,7 +4284,6 @@ static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request, ULONG by
     return E_OK;
 }
 
-static LONG endpoint_stream(FILEPTR *file, const CUIS_STREAM_REQUEST *request);
 
 static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG bytes)
 {
@@ -4374,8 +4299,6 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
 
     if (!tid || client->retired || client->owner != run || ksched_cancellation_pending()) return EACCDN;
     if (!endpoint_binding_live(client,file)) return EIHNDL;
-    if (command == CUIS_FD_STREAM && bytes == sizeof(CUIS_STREAM_REQUEST))
-        return endpoint_stream(file,buffer);
     if (command == CUIS_FD_COMMIT && bytes == sizeof(CUIS_POLL_COMMIT)) {
         const CUIS_POLL_COMMIT *commit = buffer;
         if (!commit->generation || commit->output != (VADDR)commit->output) return EINVAL;
@@ -4419,7 +4342,7 @@ static long _cdecl endpoint_ioctl(FILEPTR *file, UWORD command, void *buffer, UL
         wait->client = client;
         if ((request->events & CUIS_READY_CHILD) && (!wait->owner || wait->owner != client->process))
             result = EACCDN;
-        else result = prepare_session_wait(wait,request->minimum,request->events,
+        else result = prepare_session_wait(wait,request->events,
                                            handles,request->observer_count,&flags);
     }
     if (!result) {
@@ -4520,280 +4443,6 @@ LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD mod
     return copied ? E_OK : EIMBA;
 }
 
-static CUIS_STREAM_OPERATION **stream_slot(CUIS_STREAM_OPERATION *operation)
-{
-    return operation->kind == CUIS_STREAM_WRITE ?
-        &operation->source->stream_write : &operation->source->stream_read;
-}
-static BOOL stream_owned(CUIS_STREAM_OPERATION *operation)
-{
-    return operation->state != STREAM_RETIRED && operation->state != STREAM_COMMITTED &&
-        operation->token && operation->token <= operation->source->stream_sequence &&
-        !operation->source->retired && !operation->receiver->retired &&
-        operation->source->handle == operation->session &&
-        operation->receiver->handle == operation->destination &&
-        *stream_slot(operation) == operation;
-}
-static BOOL stream_ready(void *argument)
-{
-    CUIS_STREAM_OPERATION *operation = argument;
-    if (!stream_owned(operation)) return TRUE;
-    return operation->kind == CUIS_STREAM_WRITE ?
-        CUIS_STREAM_BYTES-operation->receiver->stream_bytes >= operation->length :
-        operation->source->stream_bytes >= operation->length;
-}
-/* Consumes the owning handle. Teardown can retire, but never free this scope. */
-static LONG stream_finish(CUIS_STREAM_OPERATION **handle, UQUAD flags, LONG result)
-{
-    CUIS_STREAM_OPERATION *operation = *handle;
-    *handle = NULL;
-    if (operation) {
-        if (*stream_slot(operation) == operation) *stream_slot(operation) = NULL;
-        if (operation->packet) kfree(operation->packet);
-        if (operation->kind == CUIS_STREAM_WRITE) client_put(operation->receiver);
-        client_put(operation->source);
-        kfree(operation);
-    }
-    cuis_input_unlock(flags);
-    return result;
-}
-
-static void stream_head_state(const CUIS_CLIENT *client, ULONG length, CUIS_STREAM_STATE *state)
-{
-    state->head = client->stream_head_token;
-    state->queued = client->stream_bytes;
-    if (length) {
-        const UWORD *senders = (const UWORD *)(client->stream_data + CUIS_STREAM_BYTES);
-        UWORD origin = senders[client->stream_head];
-
-        state->sender = (origin & STREAM_RECEIPT_START) ? client->aes_id : origin;
-        if (origin == (STREAM_RECEIPT_START | (UWORD)length))
-            state->flags |= CUIS_STREAM_OWN_RECEIPT;
-        /* Prefix messages and partial overlaps are ordinary stream bytes. */
-        if (cohort.owner && cohort.phase == BATCH_SEALED && client->cohort_id == cohort.token &&
-            client->cohort_delivered && client->cohort_unread <= client->cohort_bytes &&
-            client->cohort_unread >= length) {
-            state->batch = cohort.token;
-            state->batch_offset = client->cohort_bytes - client->cohort_unread;
-        }
-        if (client->cohort_result_token && client->cohort_result_unread <= client->cohort_result_bytes &&
-            client->cohort_result_unread >= length) {
-            state->batch = client->cohort_result_token;
-            state->batch_offset = client->cohort_result_bytes - client->cohort_result_unread;
-            state->flags |= CUIS_STREAM_BATCH_RESULT;
-            if (cohort.owner == client && cohort.token == state->batch && cohort.phase == CUIS_BATCH_FINISHED)
-                state->flags |= CUIS_STREAM_BATCH_COMPLETE;
-        }
-    }
-}
-
-static void stream_record_read(CUIS_CLIENT *client, const CUIS_STREAM_STATE *state, ULONG length)
-{
-    client->cohort_read_token = state->batch;
-    client->cohort_read_result = (state->flags & CUIS_STREAM_BATCH_RESULT) != 0;
-    client->cohort_read_offset = state->batch_offset;
-    client->cohort_read_bytes = length;
-}
-
-static void stream_advance(CUIS_CLIENT *client, ULONG length)
-{
-    client->stream_head_token++;
-    client->stream_head = (client->stream_head + length) % CUIS_STREAM_BYTES;
-    client->stream_bytes -= length;
-    client->cohort_result_unread = length >= client->cohort_result_unread ?
-        0 : client->cohort_result_unread - length;
-    if (client->cohort_id && client->cohort_delivered)
-        client->cohort_unread = length >= client->cohort_unread ? 0 : client->cohort_unread - length;
-}
-
-static LONG endpoint_stream_status(CUIS_CLIENT *client, FILEPTR *file, const CUIS_STREAM_REQUEST *request)
-{
-    if (client->retired || client->owner != run || ksched_cancellation_pending()) return EACCDN;
-    if (!endpoint_binding_live(client,file) || request->session != client->handle + 1) return EIHNDL;
-    if (request->length && client->stream_read) return EACCDN;
-    if ((request->expected_head && request->expected_head != client->stream_head_token) ||
-        request->length > client->stream_bytes) return EAGAIN;
-    if (request->length && !request->flags && client->stream_head_token == ~0ULL) return ERANGE;
-    return E_OK;
-}
-
-static LONG endpoint_stream(FILEPTR *file, const CUIS_STREAM_REQUEST *request)
-{
-    CUIS_CLIENT *client = endpoint_client(file);
-    CUIS_STREAM_STATE state = {0};
-    KPROC_USER_COPY data = {0}, output = {0};
-    ULONG length = request->length, first;
-    UQUAD flags;
-    LONG result;
-
-    if (length > CUIS_STREAM_MAX || request->reserved || (request->flags & ~CUIS_STREAM_SNAPSHOT) ||
-        (!length && (request->buffer || request->expected_head)) ||
-        request->buffer != (VADDR)request->buffer || request->output != (VADDR)request->output)
-        return EINVAL;
-    if (length && (request->buffer <= request->output ?
-        request->output - request->buffer < length :
-        request->buffer - request->output < sizeof(state))) return EINVAL;
-    flags = cuis_input_lock();
-    result = endpoint_stream_status(client,file,request);
-    cuis_input_unlock(flags);
-    if (result) return result;
-
-    result = kproc_user_copy_begin(&output,request->output,sizeof(state),TRUE);
-    if (!result && length) result = kproc_user_copy_begin(&data,request->buffer,length,TRUE);
-    if (!result) {
-        flags = cuis_input_lock();
-        result = endpoint_stream_status(client,file,request);
-        if (!result) {
-            stream_head_state(client,length,&state);
-            first = CUIS_STREAM_BYTES - client->stream_head;
-            if (first > length) first = length;
-            /* Both leases are resident. Publish bytes and origin before
-             * changing the head, under the same queue exclusion. */
-            if ((first && !kproc_user_copy_range(&data,0,client->stream_data + client->stream_head,first)) ||
-                (first < length && !kproc_user_copy_range(&data,first,client->stream_data,length - first)) ||
-                !kproc_user_copy_write(&output,&state)) result = EIMBA;
-            else {
-                if (length && !request->flags) {
-                    stream_record_read(client,&state,length);
-                    stream_advance(client,length);
-                }
-                result = length;
-            }
-        }
-        cuis_input_unlock(flags);
-    }
-    kproc_user_copy_end(&data);
-    kproc_user_copy_end(&output);
-    if (result > 0 && !request->flags) fpoll_notify();
-    return result;
-}
-
-/* Exact transfers. Faulting preflight precedes resource admission; subsequent
- * copies are resident-only, so they cannot xterm an owning continuation. */
-LONG cuis_stream_service(ULONG function, UQUAD handle, UQUAD buffer, UQUAD length,
-                         UQUAD block, UQUAD sender)
-{
-    CUIS_CLIENT *client, *peer;
-    CUIS_STREAM_OPERATION *operation;
-    CUIS_STREAM_OPERATION **slot;
-    UQUAD flags;
-    ULONG session, bytes;
-    CUIS_STREAM_STATE state = {0};
-    LONG source_info;
-    BOOL write, copied;
-    BOOL receipt_origin = function == CUIS_STREAM_READ && block == CUIS_STREAM_READ_ORIGIN;
-    BOOL words = function == CUIS_STREAM_WRITE && (length & CUIS_STREAM_WORDS);
-    UBYTE *storage;
-    if (function != CUIS_STREAM_READ && function != CUIS_STREAM_WRITE) return EINVFN;
-    if (words) length &= ~(UQUAD)CUIS_STREAM_WORDS;
-    if (handle > 0x7fffffffULL || length > CUIS_STREAM_MAX ||
-        (block > 1 && !receipt_origin) || (receipt_origin && !sender) ||
-        (words && (length & 1))) return EINVAL;
-    block = block == 1;
-    if (function==CUIS_STREAM_WRITE && sender>0x80000000ULL) return EINVAL;
-    flags=cuis_input_lock();
-    client=function==CUIS_STREAM_WRITE ? (sender ? owned_client(sender-1) : *find_owner(run)) : owned_client(handle);
-    if (!client || client->retired) { cuis_input_unlock(flags); return EACCDN; }
-    if (client->explicit_client && block) { cuis_input_unlock(flags); return EINVFN; }
-
-    peer = find_handle(handle);
-    if (!peer || peer->retired) { cuis_input_unlock(flags); return EACCDN; }
-    if (!length) { cuis_input_unlock(flags); return 0; }
-    write = function == CUIS_STREAM_WRITE;
-    slot = write ? &client->stream_write : &client->stream_read;
-    if (*slot) { cuis_input_unlock(flags); return EACCDN; }
-    if (!write && !block && client->stream_bytes < length) { cuis_input_unlock(flags); return EAGAIN; }
-    session = client->handle; /* No borrowed pointer survives faulting preflight. */
-    cuis_input_unlock(flags);
-    if (write ? !kproc_validate_user_range(buffer,(ULONG)length) :
-        (!kproc_validate_user_write(buffer,(ULONG)length) ||
-         (sender && !kproc_validate_user_write(sender,sizeof(LONG))))) return EIMBA;
-    flags = cuis_input_lock();
-    client = owned_client(session); peer = find_handle(handle);
-    if (!client || client->retired || client->handle != session || !peer || peer->retired) { cuis_input_unlock(flags); return EACCDN; }
-    slot = write ? &client->stream_write : &client->stream_read;
-    if (*slot) { cuis_input_unlock(flags); return EACCDN; }
-    if (client->stream_sequence == ~0ULL) { cuis_input_unlock(flags); return ERANGE; }
-    operation = kalloc(sizeof(*operation));
-    if (!operation) { cuis_input_unlock(flags); return ENSMEM; }
-    if (!client_get(client)) { kfree(operation); cuis_input_unlock(flags); return EACCDN; }
-    if (write && !client_get(peer)) {
-        client_put(client); kfree(operation); cuis_input_unlock(flags); return EACCDN;
-    }
-    operation->source = client; operation->receiver = peer;
-    operation->session = session; operation->destination = (ULONG)handle;
-    operation->token = ++client->stream_sequence;
-    operation->kind = function; operation->length = (ULONG)length; operation->head = 0;
-    operation->packet = NULL; operation->state = STREAM_ADMITTED;
-    *slot = operation;
-    if (write) {
-        cuis_input_unlock(flags);
-        operation->packet = kalloc(sizeof(*operation->packet)+(ULONG)length-1);
-        flags = cuis_input_lock();
-        if (!stream_owned(operation)) return stream_finish(&operation,flags,EACCDN);
-        if (!operation->packet) return stream_finish(&operation,flags,ENSMEM);
-        operation->packet->sender_id = client->aes_id;
-        cuis_input_unlock(flags);
-        copied = kproc_copy_from_user_resident(operation->packet->data,buffer,(ULONG)length);
-        flags = cuis_input_lock();
-        if (!stream_owned(operation)) return stream_finish(&operation,flags,EACCDN);
-        if (!copied) return stream_finish(&operation,flags,EIMBA);
-        if (!peer->stream_data) {
-            cuis_input_unlock(flags);
-            storage = kalloc(CUIS_STREAM_BYTES*(1+sizeof(UWORD)));
-            flags = cuis_input_lock();
-            if (!stream_owned(operation)) {
-                if (storage) kfree(storage);
-                return stream_finish(&operation,flags,EACCDN);
-            }
-            if (peer->stream_data) {
-                if (storage) kfree(storage); /* Another appender installed storage. */
-            } else {
-                if (!storage) return stream_finish(&operation,flags,ENSMEM);
-                peer->stream_data = storage;
-            }
-        }
-    }
-    operation->state = STREAM_PENDING;
-    for (;;) {
-        if (!stream_owned(operation)) return stream_finish(&operation,flags,EACCDN);
-        if (stream_ready(operation)) {
-            if (write) {
-                stream_append(peer,operation->packet->data,(ULONG)length,(UWORD)operation->packet->sender_id,FALSE,words);
-                operation->state = STREAM_COMMITTED;
-                return stream_finish(&operation,flags,(LONG)length);
-            }
-            /* The exclusive reader owns the selected head. Appenders cannot
-             * overwrite unread bytes; client retention owns the ring lifetime. */
-            operation->head = client->stream_head; operation->state = STREAM_COPYING;
-            if (client->stream_head_token == ~0ULL)
-                return stream_finish(&operation,flags,ERANGE);
-            stream_head_state(client,(ULONG)length,&state);
-            source_info = receipt_origin ? (state.flags & CUIS_STREAM_OWN_RECEIPT) != 0 : (LONG)state.sender;
-            bytes = CUIS_STREAM_BYTES-operation->head;
-            if (bytes > length) bytes = (ULONG)length;
-            cuis_input_unlock(flags);
-            copied = kproc_copy_to_user_resident(buffer,client->stream_data+operation->head,bytes) &&
-                (bytes == length || kproc_copy_to_user_resident(buffer+bytes,client->stream_data,(ULONG)length-bytes)) &&
-                (!sender || kproc_copy_to_user_resident(sender,&source_info,sizeof(source_info)));
-            flags = cuis_input_lock();
-            if (!stream_owned(operation)) return stream_finish(&operation,flags,EACCDN);
-            if (!copied) return stream_finish(&operation,flags,EIMBA);
-            if (client->stream_head != operation->head || client->stream_bytes < length)
-                return stream_finish(&operation,flags,EAGAIN);
-            state.flags = state.batch = state.batch_offset = 0;
-            stream_head_state(client,(ULONG)length,&state);
-            stream_record_read(client,&state,(ULONG)length);
-            stream_advance(client,(ULONG)length);
-            operation->state = STREAM_COMMITTED;
-            return stream_finish(&operation,flags,(LONG)length);
-        }
-        if (!block) return stream_finish(&operation,flags,EAGAIN);
-        /* Ownership-only increment: no cancellation boundary in this frame. */
-        if (!ksched_block(stream_ready,operation)) cuis_input_idle();
-    }
-}
-
 static CUIS_WINDOW *input_window(UQUAD handle)
 {
     CUIS_CLIENT *client = *find_owner(run);
@@ -4882,9 +4531,8 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
 {
     CUIS_CLIENT *client;
     CUIS_WINDOW *window;
-    UBYTE data[32], *storage = NULL;
-    BOOL need_storage, socket;
-    BOOL words = function == CUIS_NOTICE_PUBLISH && (e & CUIS_STREAM_WORDS);
+    WORD message[PTOS_AES_WORD_MESSAGE_SIZE / 2];
+    UBYTE frame[PTOS_AES_HEADER_SIZE + PTOS_AES_WORD_MESSAGE_SIZE];
     LONG result;
     UQUAD flags;
 
@@ -4894,28 +4542,20 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
     if (!client) { cuis_input_unlock(flags); return EACCDN; }
     if (function == CUIS_NOTICE_PEEK && !(b || c || d || e))
         return peek_notice(client,a,flags);
-    if (words) e &= ~(UQUAD)CUIS_STREAM_WORDS;
     if (function != CUIS_NOTICE_PUBLISH || a > 0x7fffffffULL ||
-        (b != CUIS_NOTICE_REDRAW && b != CUIS_NOTICE_ACTIVATE) || !c || !e || e > sizeof(data) ||
-        (words && (e & 1))) {
+        (b != CUIS_NOTICE_REDRAW && b != CUIS_NOTICE_ACTIVATE) || !c || e != sizeof(message)) {
         cuis_input_unlock(flags);
         return EINVAL;
     }
+    if (!client->message_socket) { cuis_input_unlock(flags); return EACCDN; }
     if (!find_notice(client,(ULONG)a,(ULONG)b,c)) { cuis_input_unlock(flags); return E_CHNG; }
-    socket = client->message_socket && words && e == PTOS_AES_WORD_MESSAGE_SIZE;
-    need_storage = !socket && client->stream_data == NULL;
     cuis_input_unlock(flags);
 
-    result = kproc_copy_from_user_checked(data,d,(ULONG)e);
+    result = kproc_copy_from_user_checked(message,d,sizeof(message));
     if (result != E_OK) return result;
-    if (socket) {
-        result = prepare_message_socket((ULONG)session);
-        if (result < 0) return result;
-    }
-    if (need_storage) {
-        storage = kalloc(CUIS_STREAM_BYTES * (1 + sizeof(UWORD)));
-        if (!storage) return ENSMEM;
-    }
+    result = prepare_message_socket((ULONG)session);
+    if (result < 0) return result;
+
     flags = cuis_input_lock();
     client = owned_client(session);
     if (!client || ksched_cancellation_pending()) {
@@ -4924,27 +4564,14 @@ LONG cuis_notice_service(ULONG function, UQUAD session, UQUAD a, UQUAD b, UQUAD 
     }
     window = find_notice(client,(ULONG)a,(ULONG)b,c);
     if (!window) { result = E_CHNG; goto publish_done; }
-    if (socket) {
-        WORD words_message[PTOS_AES_WORD_MESSAGE_SIZE / 2];
-        UBYTE frame[PTOS_AES_HEADER_SIZE + PTOS_AES_WORD_MESSAGE_SIZE];
-        memcpy(words_message,data,sizeof(words_message));
-        ptos_aes_words_frame(frame,words_message);
-        result = unix_socket_mailbox_publish(client->handle,client->aes_id,PTOS_RECORD_APPLICATION,frame,sizeof(frame));
-        if (result < 0) goto publish_done;
-    } else {
-        if (CUIS_STREAM_BYTES - client->stream_bytes < e) { result = EAGAIN; goto publish_done; }
-        if (!client->stream_data) {
-            if (!storage) { result = EACCDN; goto publish_done; }
-            client->stream_data = storage; storage = NULL;
-        }
-        stream_append(client,data,(ULONG)e,client->aes_id,FALSE,words);
-    }
+    ptos_aes_words_frame(frame,message);
+    result = unix_socket_mailbox_publish(client->handle,client->aes_id,PTOS_RECORD_APPLICATION,frame,sizeof(frame));
+    if (result < 0) goto publish_done;
     window->notices &= ~(ULONG)b;
     if (b == CUIS_NOTICE_REDRAW) window->redraw = FALSE;
     result = E_OK;
 publish_done:
     cuis_input_unlock(flags);
-    if (storage) kfree(storage);
     return result;
 }
 

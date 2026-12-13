@@ -46,7 +46,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     ULONG mask = 0, wait_mask, i;
     ULONG events = opts->flags;
     QUAD interval = opts->interval;
-    BOOL frame_work, child_failed = FALSE, retry_display = FALSE, retry_redraw = FALSE;
+    BOOL frame_work, staged, child_failed = FALSE, retry_display = FALSE, retry_redraw = FALSE;
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record = {0};
     LONG (*messages)(LONG,AESGLOBAL *) = ((events & MU_TIMER) && !interval) ?
@@ -76,7 +76,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     if (events & MU_MESAG) {
         if (!head) child_failed = aes_child_messages(session) < 0;
         mask |= CUIS_READY_NOTICE | CUIS_READY_CHILD;
-        if (!head) mask |= CUIS_READY_STREAM;
+        if (!head) mask |= CUIS_READY_MESSAGE;
     }
     if ((events & MU_TIMER) && interval >= 0) mask |= CUIS_READY_TIMER;
     wait_mask = mask | (aes_menu_listening(global) ? CUIS_READY_SURFACE : 0);
@@ -91,7 +91,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
         wait_mask &= ~(CUIS_READY_NOTICE|CUIS_READY_CONTROL); wait_mask |= CUIS_READY_DISPLAY;
     }
     if (aes_lifecycle_wait_display(global)) {
-        wait_mask &= ~(CUIS_READY_STREAM|CUIS_READY_NOTICE|CUIS_READY_CHILD|CUIS_READY_BATCH|
+        wait_mask &= ~(CUIS_READY_MESSAGE|CUIS_READY_NOTICE|CUIS_READY_CHILD|CUIS_READY_BATCH|
                        CUIS_READY_CONTROL|CUIS_READY_SURFACE|CUIS_READY_SERVICE);
         if (events & MU_MESAG) wait_mask |= CUIS_READY_DISPLAY;
     } else if ((events & MU_MESAG) && aes_message_redraw_pending(global)) {
@@ -104,10 +104,12 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     if (aes_controls_repeating(global)) wait_mask |= CUIS_READY_SERVICE;
     request.events = wait_mask; request.minimum = 16;
     if (clocked) request.flags |= CUIS_POLL_ABSOLUTE_TIMER;
+    staged = !head && (wait_mask & CUIS_READY_MESSAGE) && aes_app_context(global)->legacy_bytes >= 16;
     ready = aes_poll_wait_fds(aes_app_context(global)->wait_fd,session,&request,&record,fds,count,
-                             mask & CUIS_READY_TIMER ? (UQUAD)interval : 0,start);
+                             mask & CUIS_READY_TIMER ? (UQUAD)interval : 0,start,staged);
     if (ready < 0) return ready;
     if ((ULONG)ready & ~wait_mask) return EINTRN;
+    if (staged) ready |= CUIS_READY_MESSAGE;
     for (i = head ? 2 : 1; i < count; i++)
         if (fds[i].pollfd.revents) result |= AES_WAIT_IO;
     if (head && ((ready & CUIS_READY_CHILD) || fds[1].pollfd.revents)) {
@@ -157,7 +159,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
         ready &= ~CUIS_READY_SURFACE;
         if (!ready && !result) return EVENT_REARM;
     }
-    if (!head && ((ready & (CUIS_READY_STREAM | CUIS_READY_NOTICE | CUIS_READY_CHILD)) || retry_display || retry_redraw)) {
+    if (!head && ((ready & (CUIS_READY_MESSAGE | CUIS_READY_NOTICE | CUIS_READY_CHILD)) || retry_display || retry_redraw)) {
         LONG count = aes_read_event_message(message,global,TRUE);
         /* A background notice may only repaint, without publishing a GEM
          * message. Keep simultaneous public events and otherwise re-arm. */
@@ -171,7 +173,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     if (ready & CUIS_READY_RECT2) result |= MU_M2;
     if (!result) return child_failed ? EACCDN :
         socket_error < 0 && socket_error != EAGAIN ? socket_error : EVENT_REARM;
-    if (!ready && result && snapshot(session,state) < 0) {
+    if (!record.generation && result && snapshot(session,state) < 0) {
         /* Socket-only and descriptor-only readiness remains valid if the
          * independent mouse-state snapshot cannot be obtained. */
         state[0] = state[1] = state[2] = state[3] = 0;

@@ -29,6 +29,7 @@ static LONG raw(ULONG cls, ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e
     return (LONG)ax;
 }
 #define PROC(fn,a,b,c,d) raw(1,fn,a,b,c,d,0,0)
+#include "native_probe.h"
 #include "cuis_poll.h"
 #include "fpoll_abi.h"
 #include "native_fd_abi.h"
@@ -72,7 +73,7 @@ static void endpoint_peer(void *arg)
     if (peer->action == PEER_ARM) {
         CUIS_POLL_REQUEST request = {0};
         request.size = sizeof(request);
-        request.events = CUIS_READY_STREAM;
+        request.events = CUIS_READY_MESSAGE;
         request.minimum = 1;
         status = PROC(0x104,peer->fd,(uintptr_t)&request,CUIS_FD_ARM,0);
         peer->generation = request.generation;
@@ -143,13 +144,16 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     static const char replaced[] = "native x32 CUIS admitted poll rejects replaced descriptor: PASS\r\n";
 #endif
 
-    GEM_TEST_CHECK(fd >= 0 && other >= 0 && fd != other);
+    GEM_TEST_CHECK(fd >= 0 && other >= 0 && fd != other && probe_message_fd(extra) >= 0);
+    /* The former byte transfers are reserved in the CUIS dispatch and ioctl tables. */
+    GEM_TEST_CHECK(probe_call(30,extra) == EINVFN && probe_call(31,extra) == EINVFN &&
+                   PROC(GEMDOS_FCNTL32,other,0,0x4354,0) == EINVFN);
     GEM_TEST_CHECK(PROC(0x57,(uintptr_t)datime,other,0,0) == EINVFN &&
                    datime[0] == 0x1234 && datime[1] == 0x5678);
     GEM_TEST_CHECK(PROC(0x45,other,0,0,0) < 0 && PROC(0x46,0,other,0,0) < 0);
 
     request.size = sizeof(request);
-    request.events = CUIS_READY_STREAM | CUIS_READY_TIMER;
+    request.events = CUIS_READY_MESSAGE | CUIS_READY_TIMER;
     request.minimum = sizeof(input);
     request.milliseconds = 1000;
     request.session = (ULONG)primary + 1;
@@ -165,12 +169,11 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     stale = request.generation + 1;
     GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&stale,CUIS_FD_DISARM,0) == 0);
 
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)input,1,0,(UQUAD)primary+1,0) == 1);
     pollfds[0] = (PTOS_POLLFD){other,PTOS_POLLIN,0};
     pollfds[1] = pollfds[0];
     pollfds[2] = (PTOS_POLLFD){fd,PTOS_POLLIN,0};
     GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 0);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)&input[1],2,0,(UQUAD)primary+1,0) == 2);
+    GEM_TEST_CHECK(probe_message_write(primary,extra,input,sizeof(input)) == sizeof(input));
     GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 2);
     GEM_TEST_CHECK(pollfds[0].revents == PTOS_POLLIN && pollfds[1].revents == PTOS_POLLIN && !pollfds[2].revents);
     {
@@ -184,27 +187,21 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),1,0) < 0);
     GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 2);
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record));
-    GEM_TEST_CHECK(record.generation == request.generation && (record.events & CUIS_READY_STREAM) && !record.key && !record.clicks);
+    GEM_TEST_CHECK(record.generation == request.generation && (record.events & CUIS_READY_MESSAGE) && !record.key && !record.clicks);
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == EAGAIN);
     {
-        CUIS_STREAM_STATE head;
-        CUIS_STREAM_REQUEST transfer = { 0,(uintptr_t)output,(uintptr_t)&head,sizeof(output),
-                                         (ULONG)extra+1,CUIS_STREAM_SNAPSHOT,0 };
-        GEM_TEST_CHECK(PROC(0x104,fd,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EIHNDL);
-        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
-                       head.head && head.queued == sizeof(output) && output[0] == 1 && output[2] == 3);
-        transfer.expected_head = head.head;
-        transfer.flags = 0;
-        transfer.output = 1;
-        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EIMBA);
-        transfer.output = (uintptr_t)&head;
-        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
-                       head.head == transfer.expected_head && output[0] == 1 && output[1] == 2 && output[2] == 3);
-        GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)input,sizeof(input),0,(UQUAD)primary+1,0) == sizeof(input));
-        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == EAGAIN);
-        transfer.expected_head = 0;
-        GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&transfer,CUIS_FD_STREAM,0) == sizeof(output) &&
-                       output[0] == 1 && output[1] == 2 && output[2] == 3);
+        PTOS_SOCKET_RECORD head = {0};
+
+        GEM_TEST_CHECK(probe_message_read(extra,output,sizeof(output),&head,PTOS_MSG_PEEK) == sizeof(output) &&
+                       (head.serial_low || head.serial_high) && !memcmp(input,output,sizeof(input)));
+        GEM_TEST_CHECK(probe_message_read(extra,(void *)1,sizeof(output),&head,0) == EIMBA);
+        GEM_TEST_CHECK(probe_message_read(extra,output,sizeof(output),&head,0) == sizeof(output) &&
+                       !memcmp(input,output,sizeof(input)));
+        GEM_TEST_CHECK(probe_message_write(primary,extra,input,sizeof(input)) == sizeof(input));
+        GEM_TEST_CHECK(probe_message_read(extra,output,sizeof(output),&head,0) == EAGAIN);
+        head = (PTOS_SOCKET_RECORD){0};
+        GEM_TEST_CHECK(probe_message_read(extra,output,sizeof(output),&head,0) == sizeof(output) &&
+                       !memcmp(input,output,sizeof(input)));
     }
 
     /* A stopped THREAD's uncommitted interest cannot stick to its PROCESS. */
@@ -251,7 +248,7 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     /* A sibling invalidates this pinned binding and reuses its number while
      * the registering THREAD is blocked in Fpoll_time64. */
     request.generation = request.initial_events = 0;
-    request.events = CUIS_READY_STREAM;
+    request.events = CUIS_READY_MESSAGE;
     GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&request,CUIS_FD_ARM,0) == 0);
     {
         int error = endpoint_peer_checks(other,request.generation,PEER_REPLACE);
@@ -270,9 +267,9 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     other = raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_ACQUIRE,0,0,0,0);
     GEM_TEST_CHECK(other >= 0);
     request.generation = request.initial_events = 0;
-    request.events = CUIS_READY_STREAM | CUIS_READY_TIMER;
+    request.events = CUIS_READY_MESSAGE | CUIS_READY_TIMER;
     request.milliseconds = 0;
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,extra,(uintptr_t)input,sizeof(input),0,(UQUAD)primary+1,0) == sizeof(input));
+    GEM_TEST_CHECK(probe_message_write(primary,extra,input,sizeof(input)) == sizeof(input));
     {
         CUIS_POLL_REQUEST primary_timer = {0};
         CUIS_POLL_COMMIT commit;
@@ -295,7 +292,7 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
         GEM_TEST_CHECK(PROC(0x104,other,(uintptr_t)&commit,CUIS_FD_COMMIT,0) == sizeof(record) &&
                        record.events == request.events && record.generation == request.generation);
     }
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)output,sizeof(output),0,0,0) == sizeof(output));
+    GEM_TEST_CHECK(probe_message_read(extra,output,sizeof(output),&(PTOS_SOCKET_RECORD){0},0) == sizeof(output));
     write(1,marker,sizeof(marker)-1);
     return 0;
 }
@@ -303,7 +300,8 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
 static int two_client_identity(short *idp, LONG pid)
 {
     short id=*idp;
-    LONG primary, extra, peer, after, sender, seen=0;
+    LONG primary, extra, peer, after, seen=0;
+    PTOS_SOCKET_RECORD message = {0};
     PROCESS_IDENTITY process={0,0,0,0}, again={0,0,0,0};
     CUIS_PEER_STATE a,b;
     CUIS_ENTRY_STATE entry;
@@ -379,11 +377,14 @@ static int two_client_identity(short *idp, LONG pid)
                    entry.owner==(ULONG)extra && entry.bytes==sizeof(desk_entry) &&
                    !memcmp(entry.data,desk_entry,sizeof(desk_entry)));
     GEM_TEST_CHECK(appl_write_16((short)b.client_id,16,data)==1 && data[1]==32766);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,extra,(uintptr_t)out,16,0,(uintptr_t)&sender,0)==16 &&
-                   sender==id && out[1]==32766 && out[3]==123 && out[4]==456);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_WRITE,primary,(uintptr_t)data,16,0,(UQUAD)extra+1,0)==16);
-    GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_STREAM_READ,primary,(uintptr_t)out,16,0,(uintptr_t)&sender,0)==16 &&
-                   sender==(LONG)b.client_id && out[3]==123);
+    GEM_TEST_CHECK(probe_message_read(extra,out,16,&message,0)==16 &&
+                   message.sender==id && out[1]==32766 && out[3]==123 && out[4]==456);
+    GEM_TEST_CHECK(probe_message_write(extra,primary,data,16)==16);
+    message = (PTOS_SOCKET_RECORD){0};
+    GEM_TEST_CHECK(probe_message_read(primary,out,16,&message,0)==16 &&
+                   message.sender==(LONG)b.client_id && out[3]==123);
+    /* Queue another record before sender retirement. It keeps its identity. */
+    GEM_TEST_CHECK(probe_message_write(extra,primary,data,16)==16);
     {
         LONG fd = raw(CUIS_SERVICE_CLASS,CUIS_ENDPOINT_FD,extra,CUIS_FD_ACQUIRE,0,0,0,0);
         PTOS_POLLFD pollfd = {fd,PTOS_POLLIN,0};
@@ -394,6 +395,9 @@ static int two_client_identity(short *idp, LONG pid)
         GEM_TEST_CHECK(appl_find("SECOND")==-1 &&
                        raw(CUIS_SERVICE_CLASS,CUIS_ENTRY_INFO,primary,0,0,(uintptr_t)&entry,0,0)==EFILNF);
     }
+    message = (PTOS_SOCKET_RECORD){0};
+    GEM_TEST_CHECK(probe_message_read(primary,out,16,&message,0)==16 &&
+                   message.sender==(LONG)b.client_id && out[3]==123);
     GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS,CUIS_PEER_QUERY,primary,extra,CUIS_PEER_BY_ENDPOINT,(uintptr_t)&b,0,0)==EFILNF);
     GEM_TEST_CHECK(appl_find("SECOND")==-1);
     GEM_TEST_CHECK(PROC(0x154,(WORD)-8,(uintptr_t)&again,sizeof(again),0)==0 &&
@@ -481,6 +485,16 @@ static int context_checks(void)
     GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG &&
         message.name == 0x10654322 && message.sender == id && message.size == 0);
     GEM_TEST_CHECK(mt_appl_read(NULL,0,&second) == 0 && mt_appl_read(NULL,0,&second) == EAGAIN);
+    {
+        WORD pair[16] = {1234,0,0,0,0,0,0,0,4321};
+        WORD message_words[8];
+
+        GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,sizeof(pair),pair,&second) == 1);
+        GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,16,message_words,&second) == 1 && message_words[0] == 1234);
+        GEM_TEST_CHECK(mt_evnt_multi_16(MU_MESAG | MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,
+                                       message_words,200,NULL,NULL,NULL,NULL,NULL,NULL,&second) == MU_MESAG &&
+                       message_words[0] == 4321);
+    }
     GEM_TEST_CHECK(mt_appl_yield(&second) && mt_appl_exit(&second));
     return 0;
 }
@@ -489,7 +503,7 @@ int main(int argc, char **argv, char **envp)
 {
     short id, a = 1, b = 2, c = 3, d = 4;
     AESGLOBAL globals = { 0 };
-    LONG pid, handle, child, status, sender;
+    LONG pid, handle, child, status;
     ULONG w[4], i;
     const char *const environment[] = { "SHELLTEST=value", "PATH=C:\\BAD;C:\\RPATH,C:\\LOOKUP", 0 };
     const char *const no_path[] = { "SHELLTEST=value", 0 };
@@ -572,7 +586,7 @@ int main(int argc, char **argv, char **envp)
     GEM_TEST_CHECK(handle >= 0);
     for (i = 0; i < 3; i++) {
         w[0]=11; w[1]=22; w[2]=33; w[3]=44;
-        GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS, CUIS_STREAM_WRITE, handle, (uintptr_t)w, sizeof(w), 0, 0, 0) == sizeof(w));
+        GEM_TEST_CHECK(probe_message_write(handle,handle,w,sizeof(w)) == sizeof(w));
         {
             const char *const arguments[] = { i == 2 ? "fake-name" : "GEMSHELL.TOS",
                                               i == 1 ? "x" : "c",
@@ -586,9 +600,9 @@ int main(int argc, char **argv, char **envp)
         GEM_TEST_CHECK(status == (LONG)(((ULONG)child << 16) | (i == 1 ? 41 : 37)));
         GEM_TEST_CHECK(gem_buffer_after_child(&globals) == 0);
         GEM_TEST_CHECK(gem_metadata_after_child(&globals) == 0);
-        GEM_TEST_CHECK(raw(CUIS_SERVICE_CLASS, CUIS_STREAM_READ, handle, (uintptr_t)w,
-                           sizeof(w), 0, (uintptr_t)&sender, 0) == sizeof(w));
-        GEM_TEST_CHECK(sender == id && w[0] == 11 && w[1] == 22 && w[2] == 33 && w[3] == 44);
+        PTOS_SOCKET_RECORD message = {0};
+        GEM_TEST_CHECK(probe_message_read(handle,w,sizeof(w),&message,0) == sizeof(w));
+        GEM_TEST_CHECK(message.sender == id && w[0] == 11 && w[1] == 22 && w[2] == 33 && w[3] == 44);
         GEM_TEST_CHECK(aes_global.ap_private == 1234 && gl_apid == id && globals.ap_id == id);
     }
     GEM_TEST_CHECK(evnt_timer(0) == 1 && mt_appl_exit(&globals) == 1);

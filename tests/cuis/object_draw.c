@@ -211,8 +211,16 @@ LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_
 
 LONG aes_post_words(LONG session, LONG endpoint, const WORD message[8], BOOL block)
 {
-    return cuis_call6(CUIS_STREAM_WRITE,endpoint,(uintptr_t)message,CUIS_STREAM_WORDS | 16,
-                     block,(UQUAD)session+1,0);
+    (void)session;
+    if (bar_mode) {
+        bar_recipient = endpoint;
+        if (endpoint == 7 && bar_write_block && block) { self_blocked = TRUE; return EACCDN; }
+        if (endpoint == 99 && accessory_gone) return EACCDN;
+        if (bar_write_block) return EAGAIN;
+        bar_writes++;
+        __builtin_memcpy(bar_message,message,16); bar_stream = TRUE; return 16;
+    }
+    return EINVFN;
 }
 
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
@@ -315,14 +323,6 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
             return E_OK;
         }
         return value;
-    }
-    if (fn == CUIS_STREAM_WRITE && bar_mode && c == (CUIS_STREAM_WORDS | 16)) {
-        bar_recipient = (LONG)a;
-        if (a == 7 && bar_write_block && d) { self_blocked = TRUE; return EACCDN; }
-        if (a == 99 && accessory_gone) return EACCDN;
-        if (bar_write_block) return EAGAIN;
-        bar_writes++;
-        __builtin_memcpy(bar_message,(void *)(uintptr_t)b,16); bar_stream = TRUE; return 16;
     }
     if (fn == CUIS_KEYBOARD_LOCK && a == 7) {
         if (keyboard_error || !nesting || !mouse_nesting || (!b && !keyboard_nesting)) return EACCDN;

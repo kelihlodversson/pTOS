@@ -40,9 +40,7 @@ LONG cuis_endpoint_publish(UQUAD session, UQUAD address);
 LONG cuis_entry_service(ULONG function, UQUAD session, UQUAD slot, UQUAD reserved, UQUAD address, UQUAD bytes);
 LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD peer, UQUAD key, UQUAD address, UQUAD reserved);
 LONG cuis_endpoint_barrier(UQUAD session, UQUAD action, UQUAD token);
-LONG cuis_stream_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
-LONG cuis_stream_service(ULONG function, UQUAD handle, UQUAD buffer, UQUAD length,
-                         UQUAD block, UQUAD sender);
+LONG cuis_shutdown_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c, UQUAD d);
 #if CONF_WITH_CUIS_OBSERVER_TEST
 ULONG cuis_observer_test_leases(void); /* Prototype ownership diagnostics only. */
 #endif
@@ -54,7 +52,7 @@ void cuis_thread_exit(ULONG tid);
 #if CONF_WITH_EXEC_REPLACE
 void cuis_exec_rekey(PD *old, PD *new); /* Pexec(200) commit */
 #endif
-LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD address, UQUAD bytes, UQUAD packet, UQUAD packet_bytes);
+LONG cuis_child_receipt(UQUAD session, UQUAD action, UQUAD address, UQUAD bytes, UQUAD packet, UQUAD packet_bytes);
 #if CONF_WITH_X86_64_MEMTEST
 ULONG cuis_session_count(void);
 BOOL cuis_update_active(void);

@@ -26,7 +26,7 @@ LONG aes_poll_clock(LONG fd);
 LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record);
 LONG aes_poll_wait_fds(LONG fd, LONG session, CUIS_POLL_REQUEST *request,
                        CUIS_POLL_RESULT *record, PTOS_BOUND_POLLFD *fds, ULONG count,
-                       UQUAD interval, UQUAD start);
+                       UQUAD interval, UQUAD start, BOOL sample);
 LONG aes_session_open(const CUIS_ENDPOINT_METADATA *metadata, ULONG mode);
 LONG aes_session_query(LONG handle);
 LONG aes_session_close(LONG handle);

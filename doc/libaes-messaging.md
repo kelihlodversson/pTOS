@@ -90,5 +90,8 @@ kernel builds the `CH_EXIT` payload from the retained process completion
 with six big-endian classic WORDs starting at the third WORD. Consuming
 that record has no effect on the independent `Pwait` result.
 
-Protected shutdown cohorts and raw CUIS stream clients still use the
-CUIS stream during the migration.
+Protected shutdown records and window notifications use each AES context's
+socket. The kernel authenticates shutdown requests, refusals and completion
+records and checks the exact queue head before acknowledging consumption.
+The CUIS stream calls and the wait descriptor's stream ioctl are retired. The
+wait descriptor reports message readiness from the same socket queue.
