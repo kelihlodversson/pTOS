@@ -217,10 +217,10 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
         LONG result;
 
         if (pw[0] == GEMDOS_SSYSTEM) {
-            ULONG mode = (UWORD)pw[1];
+            UWORD mode = (UWORD)pw[1];
 
             if (mode == (UWORD)S_INQUIRE)
-                mode = ((ULONG)(UWORD)pw[2] << 16) | (UWORD)pw[3];
+                mode = (UWORD)pw[3];
             if ((mode == S_GETCOOKIE || mode == S_SETCOOKIE || mode == S_DELCOOKIE) &&
                 m68k_virtual_super_trap(f, 1))
                 return pw[0];

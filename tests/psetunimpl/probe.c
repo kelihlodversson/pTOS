@@ -92,6 +92,7 @@ static int new_classes(void)
     CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, probe_constant_handler) == (long)probe_handler);
     CHECK(Ssystem(S_GETCOOKIE, 0x5f435055L, 0L) == 42);
     CHECK(Ssystem(S_INQUIRE, S_GETCOOKIE, 0L) == 42);
+    CHECK(Ssystem(S_INQUIRE, 0x10000L | S_GETCOOKIE, 0L) == 42);
     CHECK(Ssystem(S_OSNAME, 0L, 0L) == kernel_name);
     CHECK(exchange(PTOS_TRAP_VIRTUAL_SUPER, NULL) == (long)probe_constant_handler);
     CHECK(Ssystem(S_GETCOOKIE, 0x5f435055L, 0L) == cpu_cookie);
