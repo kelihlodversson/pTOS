@@ -45,6 +45,7 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 --- | --- | --- | ---
 `appl_init`, `appl_exit`, `appl_yield` | available | Per-process globals and lifecycle; cooperative execution. Preemption/Pfork are #713. | `tests/cuis/application.c`, `tests/cuis/gem.c`
 `appl_find`, `appl_read`, `appl_write` | available | GEM IDs/names, MiNT ID conversion, variable-length bounded streams, blocking reads and APR_NOWAIT. | `tests/cuis/application.c`, `tests/cuis/streams.c`
+`mt_appl_read_16`, `mt_appl_write_16` | available | Explicit classic trap adapters for variable-length streams and APR_NOWAIT. | `tests/cuis/application.c`, `tests/cuis/streams.c`
 `appl_getinfo` | partial | AES_PROCESS ID conversion/appl_search/rsrc_rcfix, AES_OBJECT 3D/objc_sysvar, AES_PCGEM shell defaults, AES_MESSAGE AP_TERM/CH_EXIT and AES_INQUIRE APR_NOWAIT/shell buffers. Other queries return zero with zero outputs; AES_SHELL remains unadvertised. | `lib/aes/application.c`, `tests/cuis/gem_launch.c`
 `mt_appl_init_68k` | available | Initializes the emulator-owned native AES context using the classic image launch record. | `tests/cuis/app_context.c`
 `appl_tplay`, `appl_trecord` | unavailable | Trusted input recording/replay needs an explicit ownership and injection policy. | `include/cuis.h`
@@ -52,6 +53,7 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `appl_control` | partial | APC_TOP raises a client preserving per-client window order; APC_INFO reports its menu/background. Visibility hiding, foreign menu pointers and other extended control modes return GEM failure. | `lib/aes/application.c`, `tests/cuis/application.c`
 `evnt_keybd`, `evnt_button`, `evnt_mouse`, `evnt_mesag`, `evnt_timer`, `evnt_dclick` | available | Classic input/message/time waits, click intervals and captured releases. | `tests/cuis/input.c`, `tests/cuis/gem_events.c`
 `evnt_multi` | partial | Six classic GEM masks, simultaneous results and one timer deadline. Extended wheel/rectangle masks are not implemented. | `tests/cuis/gem_events.c`, `tests/cuis/application.c`
+`mt_evnt_mesag_16`, `mt_evnt_multi_16` | available | Classic trap adapters consume the eight-WORD message header and preserve simultaneous legacy event results. | `tests/cuis/gem_events.c`, `tests/cuis/application.c`
 `menu_bar`, `menu_icheck`, `menu_ienable`, `menu_tnormal`, `menu_text` | available | Owned standard menu bars, native painting, title tracking and MN_SELECTED. | `tests/cuis/menu_bar.c`, `tests/cuis/menu_items.c`
 `menu_popup` | partial | Standalone classic popup tracking and cancellation. No scrolling or attached/nested submenus. | `tests/cuis/popup_track.c`, `tests/cuis/popup_menu.c`
 `menu_register` | available | Six session-owned Desk entries, standard AC_OPEN menu IDs and REG_NEWNAME lookup labels. Accessories remain resident across ordinary application exits. Shutdown sends one AC_CLOSE per Desk entry after resetting accessory windows; complete shutdown also sends AP_TERM. | `lib/aes/application.c`, `lib/aes/menubar.c`, `tests/cuis/application.c`, `tests/cuis/session.c`

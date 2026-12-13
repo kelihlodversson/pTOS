@@ -2119,8 +2119,8 @@ int main(void)
     CHECK(appl_read(8, 16, result) == 0 && appl_write(8, 16, message) == 0);
     CHECK(appl_write(7, -1, message) == 0 && appl_read(7, -1, result) == 0);
     CHECK(appl_write(7, 0, NULL) == 1 && appl_read(7, 0, NULL) == 1);
-    CHECK(mt_appl_write(7, 16, message, &other) == 1 && pipe_block == 1);
-    CHECK(mt_evnt_mesag(result, &other) == 1 && pipe_block == 0);
+    CHECK(mt_appl_write_16(7, 16, message, &other) == 1 && pipe_block == 1);
+    CHECK(mt_evnt_mesag_16(result, &other) == 1 && pipe_block == 0);
     CHECK(!__builtin_memcmp(result, message, sizeof(message)));
     CHECK(appl_write(7, 16, message) == 1 && appl_read(APR_NOWAIT, 16, result) == 1 && pipe_block == 0);
     failure = EACCDN;

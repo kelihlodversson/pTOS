@@ -137,6 +137,11 @@ short mt_appl_find(const char *name, AESGLOBAL *global_aes);
 short mt_appl_write(short id, short length, void *buffer, AESGLOBAL *global_aes);
 short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global_aes);
 short mt_evnt_mesag(short message[8], AESGLOBAL *global_aes);
+/* Classic trap adapters call these entry points independently of the
+ * signatures selected for native GEM source. */
+short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global_aes);
+short mt_appl_read_16(short id, short length, void *buffer, AESGLOBAL *global_aes);
+short mt_evnt_mesag_16(short message[8], AESGLOBAL *global_aes);
 short mt_evnt_keybd(AESGLOBAL *global_aes);
 short mt_evnt_button(short clicks, short mask, short state, short *mx, short *my, short *buttons, short *modifiers, AESGLOBAL *global_aes);
 short mt_evnt_mouse(short leave, short x, short y, short width, short height, short *mx, short *my, short *buttons, short *modifiers, AESGLOBAL *global_aes);
@@ -146,6 +151,11 @@ short mt_evnt_multi(short events, short clicks, short button_mask, short button_
                     short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
                     short message[], unsigned long interval, short *mx, short *my,
                     short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global_aes);
+short mt_evnt_multi_16(short events, short clicks, short button_mask, short button_state,
+                       short m1_leave, short m1_x, short m1_y, short m1_w, short m1_h,
+                       short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
+                       short message[], unsigned long interval, short *mx, short *my,
+                       short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global_aes);
 short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGLOBAL *global);
 /* Native VDI clients select surface-backed redraws before opening windows. */
 short mt_graf_surface_handle(AESGLOBAL *global);

@@ -416,7 +416,7 @@ short mt_menu_register(short id, const char *text, AESGLOBAL *global)
 }
 
 
-short mt_appl_write(short id, short length, void *buffer, AESGLOBAL *global)
+short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
 {
     LONG peer;
     if (!registered(global) || id <= 0 || length < 0 || (length && !buffer)) return 0;
@@ -424,6 +424,11 @@ short mt_appl_write(short id, short length, void *buffer, AESGLOBAL *global)
     if (peer < 0) return 0;
     return cuis_call6(CUIS_STREAM_WRITE, peer, (uintptr_t)buffer, length, 1,
                       (UQUAD)aes_app_context(global)->session+1, 0) == length ? 1 : 0;
+}
+
+short mt_appl_write(short id, short length, void *buffer, AESGLOBAL *global)
+{
+    return mt_appl_write_16(id,length,buffer,global);
 }
 
 
@@ -534,12 +539,22 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
     }
 }
 
-short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global)
+short mt_appl_read_16(short id, short length, void *buffer, AESGLOBAL *global)
 {
     return read_application(id,length,buffer,global,FALSE);
 }
 
-short mt_evnt_mesag(short message[8], AESGLOBAL *global)
+short mt_evnt_mesag_16(short message[8], AESGLOBAL *global)
 {
     return global ? read_application(global->ap_id,16,message,global,TRUE) : 0;
+}
+
+short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global)
+{
+    return mt_appl_read_16(id,length,buffer,global);
+}
+
+short mt_evnt_mesag(short message[8], AESGLOBAL *global)
+{
+    return mt_evnt_mesag_16(message,global);
 }
