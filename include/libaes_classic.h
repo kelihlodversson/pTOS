@@ -22,11 +22,18 @@ int16_t mt_appl_abandon_68k(AESGLOBAL *host_global);
 int32_t mt_appl_private_fd_68k(AESGLOBAL *host_global, int32_t after);
 int16_t mt_evnt_prepare_68k(AESGLOBAL *host_global);
 
-/* Validate a readable guest span and return its identity-mapped address.
- * Returning NULL rejects the access. The caller keeps the mapping alive
- * until the operation returns. */
-typedef const void *(*libaes_classic_read)(void *context, uint32_t address,
-                                          uint32_t length);
+/* Half-open ranges of identity-mapped, readable and writable guest RAM.
+ * The caller keeps RAM mapped for the lifetime of the operation, or until a
+ * retained tree is removed. Transient ranges are for synchronous operations
+ * such as AES calls made from USERDEF, and are not retained with trees. */
+typedef struct {
+    uint32_t start, end;
+} libaes_classic_span;
+
+typedef struct {
+    libaes_classic_span ram[2];
+    libaes_classic_span transient[4];
+} libaes_classic_memory;
 
 /* Invoke the emulated routine with an encoded 30-byte classic PARMBLK.
  * Set interrupted when the guest has exited or faulted during the callback. */
@@ -36,50 +43,42 @@ typedef int16_t (*libaes_classic_userdef)(void *context, uint32_t routine,
 void mt_userdef_68k(libaes_classic_userdef routine, void *context, AESGLOBAL *global);
 
 /* Coordinates are host-endian. Failure leaves both outputs untouched. */
-int16_t mt_objc_offset_68k(uint32_t tree, int16_t object, int16_t *x, int16_t *y,
-                          libaes_classic_read read_span, void *context);
-typedef void *(*libaes_classic_write)(void *context, uint32_t address,
-                                      uint32_t length);
+int16_t mt_objc_offset_68k_direct(uint32_t tree, int16_t object, int16_t *x, int16_t *y,
+                                 const libaes_classic_memory *memory);
 
 /* The caller supplies the input and output words for the AES opcode.
  * Return 1 when a GEM result was written, or 0 on invalid input. */
-int16_t mt_objc_tree_68k(uint32_t tree, uint16_t opcode, const int16_t *input,
-                         int16_t *output, libaes_classic_read read_span,
-                         libaes_classic_write write_span, void *context);
+int16_t mt_objc_tree_68k_direct(uint32_t tree, uint16_t opcode, const int16_t *input,
+                               int16_t *output, const libaes_classic_memory *memory);
 typedef struct {
     int16_t width, height, cell_width, cell_height;
 } libaes_classic_metrics;
 
 /* index is zero for FORM_CENTER; output has five words for FORM_CENTER
  * and one word for RSRC_OBFIX. */
-int16_t mt_objc_layout_68k(uint32_t tree, uint16_t opcode, int16_t index,
-                           int16_t *output, const libaes_classic_metrics *metrics,
-                           libaes_classic_read read_span,
-                           libaes_classic_write write_span, void *context);
-int16_t mt_objc_draw_68k(uint32_t tree, int16_t start, int16_t depth,
-                          const GRECT *clip, AESGLOBAL *global,
-                          libaes_classic_read read_span, void *context);
+int16_t mt_objc_layout_68k_direct(uint32_t tree, uint16_t opcode, int16_t index,
+                                 int16_t *output, const libaes_classic_metrics *metrics,
+                                 const libaes_classic_memory *memory);
+int16_t mt_objc_draw_68k_direct(uint32_t tree, int16_t start, int16_t depth,
+                               const GRECT *clip, AESGLOBAL *global,
+                               const libaes_classic_memory *memory);
 
 /* Run a native modal form, edit, or form input operation on a classic tree. */
-int16_t mt_objc_form_68k(uint32_t tree, uint16_t opcode,
-                         const int16_t *input, int16_t *output, AESGLOBAL *global,
-                         libaes_classic_read read_span,
-                         libaes_classic_write write_span, void *context);
+int16_t mt_objc_form_68k_direct(uint32_t tree, uint16_t opcode,
+                               const int16_t *input, int16_t *output, AESGLOBAL *global,
+                               const libaes_classic_memory *memory);
 
 /* Register a caller-owned classic menu bar or desktop until it is replaced. */
-int16_t mt_tree_install_68k(uint32_t tree, uint16_t opcode, int16_t value,
-                             AESGLOBAL *global, libaes_classic_read read_span,
-                             libaes_classic_write write_span, void *context);
+int16_t mt_tree_install_68k_direct(uint32_t tree, uint16_t opcode, int16_t value,
+                                  AESGLOBAL *global, const libaes_classic_memory *memory);
 uint32_t mt_tree_address_68k(uint16_t opcode, const OBJECT *objects, AESGLOBAL *global);
-int16_t mt_menu_item_68k(uint32_t tree, uint16_t opcode, int16_t item,
-                           int16_t value, uint32_t text, AESGLOBAL *global,
-                           libaes_classic_read read_span,
-                           libaes_classic_write write_span, void *context);
+int16_t mt_menu_item_68k_direct(uint32_t tree, uint16_t opcode, int16_t item,
+                               int16_t value, uint32_t text, AESGLOBAL *global,
+                               const libaes_classic_memory *memory);
 
-int16_t mt_menu_popup_68k(uint32_t tree, const int16_t *menu, const int16_t *position,
-                            int16_t *selection, AESGLOBAL *global,
-                            libaes_classic_read read_span,
-                            libaes_classic_write write_span, void *context);
+int16_t mt_menu_popup_68k_direct(uint32_t tree, const int16_t *menu, const int16_t *position,
+                                int16_t *selection, AESGLOBAL *global,
+                                const libaes_classic_memory *memory);
 
 /* Prepare a classic resource in staging storage. Original,
  * staging and the byte-per-byte roles buffer must be disjoint. */
