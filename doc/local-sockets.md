@@ -12,9 +12,11 @@ copies out two signed LONG descriptors.
 
 The implementation follows FreeMiNT's default close-on-exec policy for
 Fsocket, Fsocketpair and Faccept. Fcntl can change inheritance and
-O_NDELAY. Blocking connect waits for accept. A nonblocking connect returns
-EINPROGRESS after entering the queue. Poll for write readiness and read
-SO_ERROR to distinguish acceptance from rejection. A full listen queue
+O_NDELAY. A stream blocking connect waits for accept. A nonblocking stream
+connect returns EINPROGRESS after entering the queue. Poll for write readiness
+and read SO_ERROR to distinguish acceptance from rejection. A sequenced-packet
+connect completes on admission to the listen queue. Its peer can accept later
+and read any packets that were sent before the connector closed. A full listen queue
 returns ETIMEDOUT. The backlog is limited to 16. SO_PEERCRED reports the
 PID of the PROCESS that called connect or listen, or created a socketpair,
 and pTOS's current root-only UID and GID.
@@ -30,8 +32,9 @@ FreeMiNT.
 
 Each endpoint accepts up to 16 queued chunks and 16 KiB of payload.
 SO_SNDBUF and SO_RCVBUF accept a LONG and clamp the requested size to
-4–16 KiB. SOCK_SEQPACKET preserves message boundaries, limits a record to
-4 KiB and discards an unread suffix on a consuming short receive.
+4–16 KiB. SOCK_SEQPACKET preserves message boundaries, supports records up to
+16 KiB and discards an unread suffix on a consuming short receive. A record
+larger than the configured capacity of either peer returns EMSGSIZE.
 SOCK_STREAM permits partial transfers. Poll and nonblocking operations
 report backpressure. A write-half shutdown preserves queued data for the
 reader. A read-half shutdown discards its receive queue. Broken writes

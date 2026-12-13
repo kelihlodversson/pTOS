@@ -257,10 +257,15 @@ static BOOL socket_broken(const LOCAL_SOCKET *socket)
     return socket->write_closed || !socket->peer || socket->peer->read_closed;
 }
 
+static unsigned socket_capacity(const LOCAL_SOCKET *socket)
+{
+    return minimum(socket->send_capacity, socket->peer->receive_capacity);
+}
+
 static unsigned socket_space(const LOCAL_SOCKET *socket)
 {
     const LOCAL_SOCKET *peer = socket->peer;
-    unsigned capacity = minimum(socket->send_capacity, peer->receive_capacity);
+    unsigned capacity = socket_capacity(socket);
 
     if (peer->queued == SOCKET_QUEUE_LIMIT || peer->bytes >= capacity)
         return 0;
@@ -276,7 +281,8 @@ static BOOL socket_wait_condition(const SOCKET_WAIT *wait)
     if (wait->accept)
         return socket->pending_head != NULL;
     if (wait->write)
-        return socket_broken(socket) || socket_space(socket) >= wait->minimum;
+        return socket_broken(socket) || wait->minimum > socket_capacity(socket) ||
+            socket_space(socket) >= wait->minimum;
     return socket->head != NULL || socket_eof(socket);
 }
 
@@ -432,6 +438,8 @@ static LONG socket_send(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG fl
         rc = socket_wait(wait, flags);
     if (rc == E_OK && socket_broken(socket))
         rc = EPIPE;
+    if (rc == E_OK && wait->minimum > socket_capacity(socket))
+        rc = EMSGSIZE;
     if (rc < 0) {
         socket_dispose_message(msg);
 #if CONF_WITH_SIGNALS
@@ -528,17 +536,18 @@ static LONG socket_transfer(FILEPTR *fp, BOOL write, void *buffer, ULONG address
     SOCKET_WAIT wait = {0};
     KPROC_USER_COPY rights = {0};
     SOCKET_DELIVERY delivery = {0};
+    unsigned limit = socket->type == PTOS_SOCK_SEQPACKET ? SOCKET_CAPACITY : SOCKET_CHUNK;
     LONG rc;
 
     if (len < 0)
         return EINVAL;
     if (!len && !write)
         return E_OK;
-    if (write && socket->type == PTOS_SOCK_SEQPACKET && len > SOCKET_CHUNK)
+    if (write && socket->type == PTOS_SOCK_SEQPACKET && len > limit)
         return EMSGSIZE;
     io.iov = &iov;
     io.count = 1;
-    io.length = minimum(len, SOCKET_CHUNK);
+    io.length = minimum(len, limit);
     wait.socket = socket;
     rc = buffer ? E_OK : socket_prepare_io(&io, !write);
     if (rc == E_OK)
@@ -827,7 +836,9 @@ static LONG socket_connect(SOCKET_WAIT *wait, const PTOS_SOCKADDR_UN *name)
             socket->credentials.pid = kproc_pid(run);
             socket_link(socket, child);
             socket->connect_error = 0;
-            socket->connecting = TRUE;
+            /* An admitted record connection can send to the retained child
+             * before accept. The listener already owns the child's queue. */
+            socket->connecting = socket->type == PTOS_SOCK_STREAM;
             child->listener = listener;
             if (listener->pending_tail)
                 listener->pending_tail->pending_next = child;
@@ -979,6 +990,8 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
     BOOL wide = max_fd > INT16_MAX;
     unsigned fd_bytes = wide ? sizeof(PROCESS_FD) : sizeof(WORD);
     unsigned rights_capacity = PTOS_SOCKET_RIGHTS_MAX * fd_bytes;
+    BOOL packet = wait->socket->type == PTOS_SOCK_SEQPACKET;
+    unsigned limit = packet ? SOCKET_CAPACITY : SOCKET_CHUNK;
     SOCKET_DELIVERY delivery = {0};
     ULONG flags = args[vector ? 2 : 3];
     ULONG permitted = receive ? PTOS_MSG_PEEK | PTOS_MSG_CMSG_CLOEXEC | PTOS_MSG_RESULT :
@@ -1067,11 +1080,11 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
             rc = EINVAL;
             goto done;
         }
-        if (!receive && wait->socket->type == PTOS_SOCK_SEQPACKET && len > SOCKET_CHUNK - io.length) {
+        if (!receive && packet && len > limit - io.length) {
             rc = EMSGSIZE;
             goto done;
         }
-        io.length += minimum(len, SOCKET_CHUNK - io.length);
+        io.length += minimum(len, limit - io.length);
     }
     rc = socket_prepare_io(&io, receive);
     if (rc < 0)

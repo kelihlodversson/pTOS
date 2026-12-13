@@ -109,6 +109,44 @@ static void pathname(void)
     CHECK(close(server) == 0 && close(client) == 0 && close(a) == 0 && close(b) == 0);
 }
 
+static void queued_packets(void)
+{
+    static char sent[PAGE + 17], received[sizeof(sent)];
+    struct sockaddr_un path = { AF_UNIX, "C:\\REGPACK.TMP" };
+    const struct sockaddr *address = (const struct sockaddr *)&path;
+    struct iovec vec[2] = {{sent, PAGE}, {sent + PAGE, sizeof(sent) - PAGE}};
+    struct msghdr message = {0};
+    long capacity = PAGE;
+    int listener, sender, receiver;
+    unsigned i;
+
+    for (i = 0; i < sizeof(sent); i++) sent[i] = (char)(i % 251);
+    message.msg_iov = vec;
+    message.msg_iovlen = 2;
+    (void)Fdelete(path.sun_path);
+    listener = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    sender = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    CHECK(listener >= 0 && sender >= 0);
+    CHECK(bind(listener, address, sizeof(path)) == 0 && listen(listener, 1) == 0);
+    CHECK(Fcntl(sender, 0x100, F_SETFL) == 0);
+    CHECK(connect(sender, address, sizeof(path)) == 0);
+    CHECK(setsockopt(sender, SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) == 0);
+    CHECK(sendmsg(sender, &message, 0) == -1 && errno == EMSGSIZE);
+    capacity = sizeof(sent);
+    CHECK(setsockopt(sender, SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) == 0);
+    CHECK(sendmsg(sender, &message, 0) == sizeof(sent));
+    CHECK(close(sender) == 0);
+
+    receiver = accept(listener, NULL, NULL);
+    CHECK(receiver >= 0);
+    CHECK(recv(receiver, received, 1, MSG_PEEK) == 1 && received[0] == sent[0]);
+    CHECK(Fread(receiver, sizeof(received), received) == sizeof(received));
+    CHECK(memcmp(sent, received, sizeof(sent)) == 0);
+    CHECK(recv(receiver, received, 1, 0) == 0);
+    CHECK(close(receiver) == 0 && close(listener) == 0);
+    CHECK(Fdelete(path.sun_path) == 0);
+}
+
 static void publication_failures(void)
 {
     const unsigned limit = 0x8000UL;
@@ -329,6 +367,7 @@ void local_sockets_run(void)
     stream();
     packets();
     pathname();
+    queued_packets();
     publication_failures();
 #ifdef TEST_WITH_FORK
     blocking_connect(0);
