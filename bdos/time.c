@@ -50,7 +50,6 @@ NAMES
 #include "hosted_runtime.h"
 #include "kowner.h"
 #include "kproc.h"
-#include "mintproc.h"
 #include "../fs/xfs_time.h"
 
 /*
@@ -183,7 +182,7 @@ LONG gemdos_settimeofday(uintptr_t address, uintptr_t tz_address)
     LONG rc;
     uintptr_t irq;
 
-    if (mint_effective_uid())
+    if (kproc_effective_uid(run))
         return -38; /* FreeMiNT EPERM */
     if (address) {
         UWORD date, packed_time;

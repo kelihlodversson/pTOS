@@ -434,6 +434,7 @@ static void test_public_fork(void)
 {
     long fd,pid,status,go,parent=Pgetpid();
     char buffer[4];
+    unsigned short group = 260, inherited = 0;
     volatile unsigned long local=0x5a5a1234UL;
     void *dta=(void *)Fgetdta();
     (void)Fdelete("FORKPUB.TMP");
@@ -443,6 +444,8 @@ static void test_public_fork(void)
     ptest_assert_msg(Fwrite((short)fd,1,"A")==1,"parent writes before Pfork");
     /* An open directory search on the inherited DTA (#984). */
     ptest_assert_msg(gemdos_fsfirst("*.TOS",0)==0,"parent starts a directory search before Pfork");
+    ptest_assert_msg(Psetgroups(1, &group) == 1 && Psetegid(261) == 261 && Pseteuid(262) == 262,
+                     "prepare distinct effective IDs and groups before Pfork");
     pid=Pfork();
     if(pid==0) {
         int bad=Pgetppid()!=parent || Pgetpid()==parent || (void *)Fgetdta()!=dta ||
@@ -450,6 +453,11 @@ static void test_public_fork(void)
         local=0;
         if(Fwrite((short)fd,1,"B")!=1 || Fclose((short)fd)) bad=1;
         if(gemdos_fsnext()!=0) bad=1; /* continues the inherited search */
+        if (Pgetuid() != 0 || Pgeteuid() != 262 || Pgetgid() != 0 || Pgetegid() != 261 ||
+            Pgetgroups(1, &inherited) != 1 || inherited != group || Pseteuid(0) ||
+            Psetgroups(0, 0) || Psetgid(40001) != 40001 || Psetuid(40000) != 40000 ||
+            Pgetuid() != 40000 || Pgeteuid() != 40000 || Pgetgid() != 40001 || Pgetegid() != 40001 ||
+            Pseteuid(0) != -36L || Psetegid(0) != -36L) bad=1;
         Pterm(bad?74:73);
         for(;;) { }
     }
@@ -457,11 +465,15 @@ static void test_public_fork(void)
     if(pid>0) {
         status=Pwaitpid(pid,0,0);
         ptest_assert_msg((status>>16)==pid && (status&65535)==73,
-                         "Pfork child inherits the descriptor, directory, DTA, search and parent");
+                         "Pfork child inherits credentials, descriptor, directory, DTA, search and parent");
         ptest_assert_msg(Pwaitpid(pid,1,0)<0,"Pfork child reaped once");
         ptest_assert_msg(local==0x5a5a1234UL,"Pfork child's private writes do not reach the parent");
         ptest_assert_msg(gemdos_fsnext()==0,"parent's own search continues independently of the child's");
     }
+    ptest_assert_msg(Pgeteuid() == 262 && Pgetegid() == 261 && Pgetgroups(1, &inherited) == 1 &&
+                     inherited == group, "child credential changes stay in its PROCESS");
+    ptest_assert_msg(Pseteuid(0) == 0 && Psetegid(0) == 0 && Psetgroups(0, 0) == 0,
+                     "restore parent credentials");
     ptest_assert_msg(Fwrite((short)fd,1,"C")==1,"parent descriptor survives the child's close");
     ptest_assert_msg(Fclose((short)fd)==0,"parent closes its own binding");
     fd=Fopen("FORKPUB.TMP",0);

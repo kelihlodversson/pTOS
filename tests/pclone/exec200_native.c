@@ -151,6 +151,15 @@ static void replace(int nested, const char *target)
 {
     EXEC200_TAIL t;
     long result;
+    unsigned short group = 704;
+
+    if (Psetgroups(1, &group) != 1 || Psetregid(702, 0) || Psetegid(703) != 703 ||
+        Psetreuid(701, 0) || Pseteuid(701) != 701)
+        fail("prepare active and saved identities before replacement", Pgeteuid());
+    result = exec200_call("NO970.TOS", "\0", environment);
+    if (result != -33L || Psetegid(0) != 0 || Psetegid(703) != -36L ||
+        Pseteuid(0) || Psetegid(703) != 703 || Pseteuid(701) != 701)
+        fail("failed replacement preserves saved IDs", result);
     /* The genuine commit: same PROCESS, different executable, basepage and
      * root. The tail starts the chain at generation 1. */
     memset(&t, 0, sizeof(t));

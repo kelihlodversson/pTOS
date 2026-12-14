@@ -69,6 +69,11 @@ static __attribute__((unused)) void exec200_verify(const char *who, const char *
     unsigned length;
     const char *value = getenv("EXEC");
     EXEC_REPLACE_TEST_STATE state;
+    unsigned short group = 0;
+
+    if (Pgetuid() != 701 || Pgeteuid() != 701 || Pgetgid() != 702 || Pgetegid() != 703 ||
+        Pgetgroups(1, &group) != 1 || group != 704 || Pseteuid(0) != -36L || Psetegid(0) != -36L)
+        exec200_fail(who, "active credentials and reset saved IDs", Pgeteuid());
     exec200_verify_startup(who);
     length = strlen(argument);
     if (!length || length > 125) exec200_fail(who, "command tail length", (long)length);

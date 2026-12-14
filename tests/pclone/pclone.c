@@ -1013,6 +1013,50 @@ static void join_revoke_output(void *argument)
     if (Mfree(joins.output)) joins.error = 1;
     Pterm(41);
 }
+
+static void credential_clone(void *argument)
+{
+    unsigned short group;
+
+    (void)argument;
+    if (Pgetuid() || Pgeteuid() != 480 || Pgetgid() || Pgetegid() != 481 ||
+        Pgetgroups(1, &group) != 1 || group != 482 || Pseteuid(0) || Psetgroups(0, 0) ||
+        Psetuid(483) != 483)
+        Pterm(84);
+    Pterm(83);
+}
+
+static void credential_sibling(void *argument)
+{
+    unsigned short group = 484;
+
+    (void)argument;
+    if (Pgeteuid() != 480 || Pgetegid() != 481 || Pseteuid(0) || Psetgroups(1, &group) != 1 ||
+        Psetegid(485) != 485 || Pseteuid(486) != 486)
+        Pterm(84);
+    Pterm(83);
+}
+
+static void test_clone_credentials(void)
+{
+    int32_t pid, tid, status;
+    long result;
+    unsigned short group = 482, actual = 0;
+
+    ptest_assert_msg(Psetgroups(1, &group) == 1 && Psetegid(481) == 481 && Pseteuid(480) == 480,
+                     "prepare credentials before creating another execution");
+    result = launch_entry(credential_clone, CLONE_VM, runnable_stacks[0], &pid, &tid);
+    ptest_assert_msg(result > 0 && (Pwaitpid(pid, 0, 0) & 65535) == 83 &&
+                     Pgeteuid() == 480 && Pgetegid() == 481 && Pgetgroups(1, &actual) == 1 && actual == group,
+                     "a new Pclone PROCESS inherits independent credentials even with CLONE_VM");
+    result = launch_entry(credential_sibling, CLONE_VM | CLONE_SAME_PROCESS, runnable_stacks[0], &pid, &tid);
+    ptest_assert_msg(result > 0 && join_tid(tid, &status) == 0 && status == 83 &&
+                     Pgeteuid() == 486 && Pgetegid() == 485 && Pgetgroups(1, &actual) == 1 && actual == 484,
+                     "all THREADs in one PROCESS observe the same credential updates");
+    ptest_assert_msg(Pseteuid(0) == 0 && Psetegid(0) == 0 && Psetgroups(0, 0) == 0,
+                     "restore credentials after Pclone tests");
+}
+
 static void test_joins(void)
 {
     int32_t pid, tid, status;
@@ -1027,6 +1071,7 @@ static void test_joins(void)
     ptest_assert_msg(clone_test_sys6(GEMDOS_MPROT,readonly_output,4096,PROT_READ,0,0,0) == 0,
                      "join output fixture explicitly made read-only");
 #endif
+    test_clone_credentials();
     ptest_assert_msg(join_tid(0,0) == -20L && join_tid(-1,0) == -20L &&
                      join_tid(0x7fffffffL,0) == -20L,"invalid/dead TIDs return ESRCH");
     for (cycle = 0; cycle < 3; cycle++) for (mode = 0; mode < 4; mode++) {
