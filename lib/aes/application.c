@@ -431,6 +431,12 @@ LONG aes_message_socket(LONG session)
     return cuis_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_MESSAGE,0,0,0,0);
 }
 
+LONG aes_message_receiver(LONG session)
+{
+    if (session < 0) return session;
+    return cuis_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_RECEIVER,0,0,0,0);
+}
+
 
 int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
 {
@@ -573,7 +579,7 @@ int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
 {
     PTOS_SOCKET_RECORD record;
     struct AES_MESSAGE_INFO info;
-    LONG fd = aes_message_socket(aes_application_session(global)), result;
+    LONG fd = aes_message_receiver(aes_application_session(global)), result;
     BOOL rewrite;
 
     if (fd < 0) return fd;
@@ -766,6 +772,7 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
         length < 0 || (length && !buffer)) return 0;
     if (!length) return 1;
     app = aes_app_context(global);
+    if (aes_message_receiver(app->session) < 0) return 0;
     payload = !event && app->redraw_payload_bytes > 0;
     if (payload && length <= app->redraw_payload_bytes) {
         /* Payload is opaque even when its size equals a GEM header. Try it

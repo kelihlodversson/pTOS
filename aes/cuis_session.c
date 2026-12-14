@@ -2089,7 +2089,7 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action, UQUAD output)
     UQUAD flags, binding = 0;
     LONG result;
 
-    if (session > 0x7fffffffULL || action > CUIS_FD_MESSAGE ||
+    if (session > 0x7fffffffULL || action > CUIS_FD_RECEIVER ||
         (output && (action != CUIS_FD_MESSAGE || output != (VADDR)output))) return EINVAL;
     flags = cuis_input_lock();
     client = owned_client(session);
@@ -2108,6 +2108,11 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action, UQUAD output)
             client->message_binding = process_files_binding_generation(run,result);
         }
         if (result >= 0) binding = client->message_binding;
+    } else if (action == CUIS_FD_RECEIVER) {
+        result = client->message_socket && client->message_binding &&
+            process_files_binding_generation(run,client->message_fd) == client->message_binding ?
+            unix_socket_mailbox_claim_reader(client->handle) : EIHNDL;
+        if (result == E_OK) result = client->message_fd;
     } else if (!client->poll_file) result = E_OK;
     else if (!endpoint_binding_live(client,&client->poll_file->fp)) result = EIHNDL;
     else {
@@ -3561,7 +3566,8 @@ LONG cuis_windows_reset(UQUAD handle, UQUAD head)
     flags = cuis_input_lock();
     client = owned_client(handle);
     if (!client) { cuis_input_unlock(flags); return EACCDN; }
-    if (head && !unix_socket_mailbox_head(client->handle,head,PTOS_RECORD_BATCH_REQUEST)) {
+    if (head && (!cohort.owner || client->cohort_id != cohort.token ||
+        !unix_socket_mailbox_head(client->handle,head,PTOS_RECORD_BATCH_REQUEST,cohort.token))) {
         cuis_input_unlock(flags);
         return EAGAIN;
     }

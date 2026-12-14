@@ -204,6 +204,14 @@ static LONG wait_events(const AES_WAIT_OPTIONS *options, AES_WAIT_OUTPUT *output
     result = aes_application_session(global);
     if (result < 0) return result;
     if (aes_event_interrupted(global)) return EINTR;
+    if (events & MU_MESAG) {
+        result = aes_message_receiver(result);
+        if (result < 0) return result;
+        if (head) {
+            if (aes_app_context(global)->legacy_bytes) return EACCDN;
+            fds[1] = (PTOS_BOUND_POLLFD){{result,PTOS_POLLIN,0},aes_app_context(global)->message_binding};
+        }
+    }
     clocked = (events & MU_TIMER) && options->interval >= 0 &&
         ((events & MU_MESAG) || aes_menu_registered(global) || aes_frames_registered(global) ||
          aes_controls_listening(global) || aes_frames_wait_display(global) || aes_lifecycle_listening(global));
@@ -272,23 +280,11 @@ int32_t mt_evnt_multi(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
         fds = (PTOS_BOUND_POLLFD *)(uintptr_t)address;
         for (i = base; i < count; i++) {
             fds[i] = (PTOS_BOUND_POLLFD){opts->fds[i-base],0};
+            fds[i].pollfd.events |= PTOS_POLL_CAPTURE_BINDING;
             opts->fds[i-base].revents = 0;
         }
     }
-    head = NULL;
-    if (flags & MU_MESAG) {
-        LONG session = aes_application_session(global);
-        result = session;
-        if (result < 0) goto done;
-        if (aes_app_context(global)->legacy_bytes) {
-            result = EACCDN;
-            goto done;
-        }
-        result = aes_message_socket(session);
-        if (result < 0) goto done;
-        fds[1] = (PTOS_BOUND_POLLFD){{result,PTOS_POLLIN,0},aes_app_context(global)->message_binding};
-        head = &out->message;
-    }
+    head = flags & MU_MESAG ? &out->message : NULL;
     result = wait_events(&options,&output,NULL,head,global,fds,count);
     if (result > 0) {
         out->x = output.x; out->y = output.y;
@@ -297,7 +293,6 @@ int32_t mt_evnt_multi(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
     }
     for (i = base; i < count; i++)
         opts->fds[i-base].revents = result > 0 ? fds[i].pollfd.revents : 0;
-done:
     if (address) (void)aes_memory_call(0x49,address);
     return result;
 }

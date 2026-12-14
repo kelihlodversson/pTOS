@@ -503,6 +503,16 @@ static LONG socket_send(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG fl
     return msg->len;
 }
 
+static LONG mailbox_claim_reader(LOCAL_SOCKET *socket)
+{
+    ULONG tid = kthread_tid(ksched_exit_thread(run));
+
+    if (!tid || (socket->mailbox_reader && socket->mailbox_reader != tid))
+        return EACCDN;
+    socket->mailbox_reader = tid;
+    return E_OK;
+}
+
 static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG flags,
                            KPROC_USER_COPY *rights, SOCKET_DELIVERY *delivery,
                            const KPROC_USER_COPY *header, const SOCKET_ADDRESS_OUTPUT *address,
@@ -518,10 +528,9 @@ static LONG socket_receive(SOCKET_WAIT *wait, SOCKET_IO *io, void *kernel, ULONG
     if ((!socket->connected && !socket->mailbox_id) || socket->connecting)
         return ENOTCONN;
     if (socket->mailbox_id) {
-        ULONG tid = kthread_tid(ksched_exit_thread(run));
-        if (!tid || (socket->mailbox_reader && socket->mailbox_reader != tid))
-            return EACCDN;
-        socket->mailbox_reader = tid;
+        rc = mailbox_claim_reader(socket);
+        if (rc < 0)
+            return rc;
     }
     if (!io->length && !packet)
         return E_OK;
@@ -917,6 +926,14 @@ void unix_socket_mailbox_thread_exit(ULONG tid)
             socket->mailbox_reader = 0;
 }
 
+LONG unix_socket_mailbox_claim_reader(ULONG endpoint)
+{
+    LOCAL_ADDRESS address = mailbox_address(endpoint);
+    LOCAL_SOCKET *socket = socket_bound_name(&address,NULL);
+
+    return socket && socket->mailbox_id ? mailbox_claim_reader(socket) : EIHNDL;
+}
+
 BOOL unix_socket_mailbox_ready(ULONG endpoint)
 {
     LOCAL_ADDRESS address = mailbox_address(endpoint);
@@ -924,11 +941,12 @@ BOOL unix_socket_mailbox_ready(ULONG endpoint)
     return socket && socket->mailbox_id && socket->head;
 }
 
-BOOL unix_socket_mailbox_head(ULONG endpoint, UQUAD serial, UWORD provenance)
+BOOL unix_socket_mailbox_head(ULONG endpoint, UQUAD serial, UWORD provenance, ULONG tag)
 {
     LOCAL_ADDRESS address = mailbox_address(endpoint);
     const LOCAL_SOCKET *socket = socket_bound_name(&address,NULL);
-    return socket && socket->head && socket->head->serial == serial && socket->head->provenance == provenance;
+    return socket && socket->head && socket->head->serial == serial &&
+        socket->head->provenance == provenance && socket->head->tag == tag;
 }
 
 static BOOL mailbox_space(const LOCAL_SOCKET *socket, unsigned bytes, unsigned count)

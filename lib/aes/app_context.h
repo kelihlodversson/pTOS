@@ -17,7 +17,7 @@
 #define CLASSIC_CONTEXT_TAG 0x41455343L
 typedef struct {
     BOOL accessory, coordinator, reset_wait_display;
-    UQUAD stale_window_serial;
+    UQUAD stale_window_serial, reset_head;
     WORD capabilities;
     LONG reset_token, request_token, owner_token;
 } AES_LIFECYCLE_STATE;

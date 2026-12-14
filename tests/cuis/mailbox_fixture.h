@@ -49,10 +49,15 @@ BOOL unix_socket_mailbox_ready(ULONG endpoint)
     FIXTURE_MAILBOX *box = fixture_mailbox(endpoint);
     return box && box->count;
 }
-BOOL unix_socket_mailbox_head(ULONG endpoint, UQUAD serial, UWORD provenance)
+LONG unix_socket_mailbox_claim_reader(ULONG endpoint)
+{
+    return fixture_mailbox(endpoint) ? E_OK : EIHNDL;
+}
+BOOL unix_socket_mailbox_head(ULONG endpoint, UQUAD serial, UWORD provenance, ULONG tag)
 {
     FIXTURE_MAILBOX *box = fixture_mailbox(endpoint);
-    return box && box->count && box->message[0].serial == serial && box->message[0].provenance == provenance;
+    return box && box->count && box->message[0].serial == serial &&
+        box->message[0].provenance == provenance && box->message[0].tag == tag;
 }
 BOOL unix_socket_mailbox_space(ULONG endpoint, unsigned bytes, unsigned count)
 {

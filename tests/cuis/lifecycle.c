@@ -14,8 +14,8 @@ static WORD packet[CUIS_BATCH_BYTES/2], stream[256];
 static LONG token, work, tag;
 static LONG result_id = EFILNF, result_offset, result_bytes;
 static ULONG bytes, queued, consumed, request_start, published, rejected, resets, windows;
-static BOOL reset_fails, reset_busy, last_poll, pending_notice, notice_blocked;
-static LONG phase, published_result_token;
+static BOOL reset_fails, reset_busy, reset_appends, last_poll, pending_notice, notice_blocked;
+static LONG phase, published_token;
 static BOOL published_result, late_refusal, self_receipt;
 static BOOL override_head;
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global)
@@ -38,6 +38,13 @@ LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD
     if (reset_busy) return EAGAIN;
     resets++;
     if (reset_fails) return EACCDN;
+    if (reset_appends) {
+        memset((UBYTE *)stream + queued,0,16);
+        stream[queued/2] = WM_REDRAW;
+        stream[queued/2+3] = 7;
+        queued += 16;
+        reset_appends = FALSE;
+    }
     windows = 0; return E_OK;
 }
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
@@ -87,7 +94,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (f != (work==CUIS_BATCH_REPLY || work==CUIS_BATCH_DRAINED ? (UQUAD)work:0)) return EAGAIN;
         if (c || d) { bytes = d; memcpy(packet,(void *)(uintptr_t)c,bytes); }
         published_result = work==CUIS_BATCH_REPLY || work==CUIS_BATCH_DRAINED;
-        published_result_token = token;
+        published_token = token;
         request_start = queued; memcpy((UBYTE *)stream+queued,packet,bytes);
         queued += bytes; published++; work = 0;
         if (published_result && e) token=0;
@@ -101,7 +108,8 @@ static void begin(BOOL acc, WORD consent, const WORD *request, ULONG size)
     token++; work = CUIS_BATCH_REQUEST; tag = acc ? APP_ACCESSORY : APP_APPLICATION;
     bytes = size; memcpy(packet,request,size);
     queued = consumed = published = rejected = resets = 0;
-    reset_fails = reset_busy = pending_notice = notice_blocked = published_result = FALSE; phase = 2; windows = 2;
+    reset_fails = reset_busy = reset_appends = pending_notice = notice_blocked = published_result = FALSE;
+    phase = 2; windows = 2;
     aes_lifecycle_write(SWM_NEWMSG,consent,0,NULL,&aes_global);
 }
 static LONG test_receive(WORD message[8], BOOL polling)
@@ -124,7 +132,7 @@ static LONG test_receive(WORD message[8], BOOL polling)
             record.provenance = CUIS_BATCH_FINISHED == phase ? PTOS_RECORD_BATCH_COMPLETE : PTOS_RECORD_BATCH_REFUSAL;
         }
     } else if (offset >= 0) {
-        record.tag = published_result ? published_result_token : token;
+        record.tag = published_token;
         record.part = offset;
         record.provenance = published_result ? PTOS_RECORD_BATCH_REFUSAL : PTOS_RECORD_BATCH_REQUEST;
     }
@@ -133,6 +141,7 @@ static LONG test_receive(WORD message[8], BOOL polling)
                                           name >= WM_REDRAW && name <= WM_MOVED && message[3] > 0,polling);
     if (result < 0) return result;
     consumed += 16;
+    record.tail_low = queued;
     if (!result) return 0;
     if (record.provenance == PTOS_RECORD_APPLICATION &&
         (name == CH_EXIT || name == AP_TERM || name == AC_CLOSE || name == AP_TFAIL || name == SHUT_COMPLETED))
@@ -219,13 +228,14 @@ int main(void)
     VERIFY(test_receive(message,TRUE) == EAGAIN && last_poll);
     VERIFY(consumed == 16 && !resets && aes_lifecycle_wait_display(&aes_global) && !rejected);
     VERIFY(test_receive(message,TRUE) == EAGAIN && consumed == 16);
-    reset_busy = FALSE;
-    VERIFY(test_receive(message,TRUE) == 16 && message[0] == AC_CLOSE && resets == 1);
+    reset_busy = FALSE; reset_appends = TRUE;
+    VERIFY(test_receive(message,FALSE) == 16 && message[0] == AC_CLOSE && resets == 1 && !last_poll);
     VERIFY(!aes_lifecycle_wait_display(&aes_global)); windows = 1; /* A new window reused ID 7. */
     VERIFY(test_receive(message,TRUE) == 16 && message[0] == AC_CLOSE);
     VERIFY(test_receive(message,TRUE) == 0 && windows == 1);
     VERIFY(test_receive(message,TRUE) == 16 && message[0] == WM_REDRAW && !message[3]);
     VERIFY(test_receive(message,TRUE) == 16 && message[0] == 1234);
+    VERIFY(test_receive(message,TRUE) == 0 && consumed == queued);
     begin(TRUE,0,request,32);
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK);
     reset_busy = TRUE;
@@ -233,6 +243,10 @@ int main(void)
     token = 0;
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && !aes_lifecycle_wait_display(&aes_global));
     VERIFY(test_receive(message,TRUE) == 0 && !resets);
+    begin(FALSE,NM_APTERM,term,16);
+    VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && published == 1);
+    token = 0;
+    VERIFY(test_receive(message,TRUE) == 0 && consumed == queued);
     aes_lifecycle_reset(FALSE,&aes_global);
     VERIFY(aes_lifecycle_write(SWM_SHUTDOWN,0,SD_COMPLETE,NULL,&aes_global) == 1);
     old_token = token;

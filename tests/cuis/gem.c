@@ -477,8 +477,21 @@ static int context_checks(void)
     options.fd_count = 1;
     GEM_TEST_CHECK(mt_evnt_multi(MU_TIMER | MU_MESAG | MU_IO,&options,&output,&second) ==
         (MU_TIMER | MU_MESAG | MU_IO) && pipe_ready.revents == PTOS_POLLIN);
-    GEM_TEST_CHECK(PROC(GEMDOS_FCLOSE32,pipe_fd[0],0,0,0) == E_OK &&
-        PROC(GEMDOS_FCLOSE32,pipe_fd[1],0,0,0) == E_OK);
+    {
+        PTOS_BOUND_POLLFD pinned = {{pipe_fd[0],PTOS_POLLIN | PTOS_POLL_CAPTURE_BINDING,0},0};
+
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&pinned,PTOS_POLL_BINDINGS | 1U,0,0) == 1 &&
+            pinned.binding && pinned.pollfd.events == (PTOS_POLLIN | PTOS_POLL_EXACT_BINDING) &&
+            pinned.pollfd.revents == PTOS_POLLIN);
+        GEM_TEST_CHECK(PROC(GEMDOS_FCLOSE32,pipe_fd[0],0,0,0) == E_OK &&
+            PROC(GEMDOS_FCLOSE32,pipe_fd[1],0,0,0) == E_OK);
+        GEM_TEST_CHECK(PROC(GEMDOS_FPIPE32,(uintptr_t)pipe_fd,0,0,0) == E_OK && pipe_fd[0] == pinned.pollfd.fd);
+        GEM_TEST_CHECK(PROC(GEMDOS_FWRITE32,pipe_fd[1],1,(uintptr_t)bytes,0) == 1);
+        GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)&pinned,PTOS_POLL_BINDINGS | 1U,0,0) == 1 &&
+            pinned.pollfd.revents == PTOS_POLLNVAL);
+        GEM_TEST_CHECK(PROC(GEMDOS_FCLOSE32,pipe_fd[0],0,0,0) == E_OK &&
+            PROC(GEMDOS_FCLOSE32,pipe_fd[1],0,0,0) == E_OK);
+    }
     GEM_TEST_CHECK(output.message.name == 0x10654321 && output.message.size == sizeof(bytes) && output.message.sender == id);
     {
         PTOS_SOCKET_RECORD wrong = {0};

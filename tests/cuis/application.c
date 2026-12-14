@@ -185,6 +185,8 @@ static ULONG window_error_fn;
 static LONG window_error;
 static ULONG window_calls, display_nesting;
 static ULONG current_tid = 1;
+static ULONG model_reader_tid;
+static BOOL model_reader_admission;
 static LONG display_error, region_error, mouse_error;
 static ULONG display_block_requests;
 static BOOL release_display_on_block;
@@ -633,7 +635,13 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
     }
     if (fn == CUIS_ENDPOINT_FD && a == (UQUAD)handle) {
         if (b == CUIS_FD_MESSAGE && c) *(UQUAD *)(uintptr_t)c = MODEL_MESSAGE_BINDING;
-        return b == CUIS_FD_ACQUIRE ? MODEL_WAIT_FD : b == CUIS_FD_MESSAGE ? MODEL_MESSAGE_FD : E_OK;
+        if (b == CUIS_FD_RECEIVER && model_reader_admission) {
+            if (model_reader_tid && model_reader_tid != current_tid) return EACCDN;
+            model_reader_tid = current_tid;
+        }
+        if (b == CUIS_FD_ACQUIRE) return MODEL_WAIT_FD;
+        if (b == CUIS_FD_MESSAGE || b == CUIS_FD_RECEIVER) return MODEL_MESSAGE_FD;
+        return E_OK;
     }
     if (fn == CUIS_INPUT_INTERVAL) {
         if (c) click_interval = (ULONG)b;
@@ -2054,6 +2062,25 @@ static int buffered_classic_retry(void)
     CHECK(appl_exit());
     return 0;
 }
+static int buffered_reader_owner(void)
+{
+    WORD packet[16] = {123,0,0,0,0,0,0,0,124}, message[8];
+
+    model_reader_admission = TRUE;
+    CHECK(appl_init() == 7 && appl_write(7,sizeof(packet),packet));
+    CHECK(appl_read(APR_NOWAIT,sizeof(message),message) && message[0] == 123 && !pipe_count);
+    current_tid = 2;
+    CHECK(!appl_read(APR_NOWAIT,sizeof(message),message));
+    CHECK(!evnt_mesag(message));
+    CHECK(!evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,message,0,
+                      NULL,NULL,NULL,NULL,NULL,NULL));
+    model_reader_tid = 0; /* The original kernel receiver has exited. */
+    CHECK(appl_read(APR_NOWAIT,sizeof(message),message) && message[0] == 124);
+    CHECK(appl_exit());
+    model_reader_admission = FALSE;
+    current_tid = 1;
+    return 0;
+}
 /* Distinct user contexts do not share retained window metadata, even when
  * the mocked kernel session is shared as on the current CUIS backend. */
 static int window_context_checks(void)
@@ -2335,6 +2362,7 @@ int main(void)
     }
     CHECK(lifecycle_poll_case(FALSE) == 0 && lifecycle_poll_case(TRUE) == 0);
     CHECK(buffered_classic_retry() == 0);
+    CHECK(buffered_reader_owner() == 0);
     /* Two GUI clients share one PROCESS/PID; normal routes use AES IDs. */
     {
         char name[9];

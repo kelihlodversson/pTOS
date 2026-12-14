@@ -17,6 +17,7 @@ static inline uintptr_t aes_appl_find_selector(const char *name)
 LONG aes_window_messages(LONG session, AESGLOBAL *global);
 struct AES_MESSAGE_INFO;
 LONG aes_message_socket(LONG session);
+LONG aes_message_receiver(LONG session);
 LONG aes_message_peek(struct AES_MESSAGE_INFO *message, AESGLOBAL *global);
 LONG aes_post_words(LONG session, LONG endpoint, const WORD message[8], BOOL block);
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global);

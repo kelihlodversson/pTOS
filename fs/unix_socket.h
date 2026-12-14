@@ -10,8 +10,9 @@ LONG unix_socket_mailbox_open(ULONG endpoint, UWORD sender, LONG (*prepare)(ULON
                               UNIX_MAILBOX_CONSUMED consumed);
 void unix_socket_mailbox_retire(ULONG endpoint);
 void unix_socket_mailbox_thread_exit(ULONG tid);
+LONG unix_socket_mailbox_claim_reader(ULONG endpoint);
 BOOL unix_socket_mailbox_ready(ULONG endpoint);
-BOOL unix_socket_mailbox_head(ULONG endpoint, UQUAD serial, UWORD provenance);
+BOOL unix_socket_mailbox_head(ULONG endpoint, UQUAD serial, UWORD provenance, ULONG tag);
 BOOL unix_socket_mailbox_space(ULONG endpoint, unsigned bytes, unsigned count);
 LONG unix_socket_mailbox_publish(ULONG endpoint, UWORD sender, UWORD provenance,
                                  const void *data, unsigned length);

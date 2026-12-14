@@ -18,7 +18,7 @@ void aes_lifecycle_reset(BOOL acc, AESGLOBAL *global)
     app->legacy_stale_bytes = 0;
     state->accessory = acc;
     state->coordinator = state->reset_wait_display = FALSE;
-    state->stale_window_serial = 0;
+    state->stale_window_serial = state->reset_head = 0;
     state->capabilities = 0;
     state->reset_token = state->request_token = state->owner_token = 0;
 }
@@ -121,12 +121,15 @@ BOOL aes_lifecycle_control(ULONG name)
 
 BOOL aes_lifecycle_record_visible(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name, BOOL window_message)
 {
-    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_LIFECYCLE_STATE *state = &app->lifecycle;
+    CUIS_BATCH_STATUS batch;
     UQUAD serial = ((UQUAD)record->serial_high << 32) | record->serial_low;
 
     switch (record->provenance) {
     case PTOS_RECORD_BATCH_REQUEST:
-        return record->tag == (ULONG)state->request_token && (name == AC_CLOSE || name == AP_TERM);
+        return record->tag && record->tag == (ULONG)state->request_token && (name == AC_CLOSE || name == AP_TERM) &&
+            aes_batch_status(app->session,&batch) == E_OK && batch.token == record->tag;
     case PTOS_RECORD_BATCH_REFUSAL:
         return record->tag == (ULONG)state->owner_token && !record->part &&
             (name == AP_TFAIL || name == SHUT_COMPLETED);
@@ -161,7 +164,7 @@ LONG aes_lifecycle_record_prepare(AESGLOBAL *global, const PTOS_SOCKET_RECORD *r
         return 0;
     }
     state->reset_token = record->tag;
-    state->stale_window_serial = ((UQUAD)record->tail_high << 32) | record->tail_low;
+    state->reset_head = ((UQUAD)record->serial_high << 32) | record->serial_low;
     app->legacy_stale_bytes = app->legacy_bytes;
     return 1;
 }
@@ -169,6 +172,14 @@ LONG aes_lifecycle_record_prepare(AESGLOBAL *global, const PTOS_SOCKET_RECORD *r
 void aes_lifecycle_record_finish(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name)
 {
     AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    UQUAD serial = ((UQUAD)record->serial_high << 32) | record->serial_low;
+
+    /* A peer can append messages for the old windows while reset is
+     * waiting for the display. Use the tail from the consuming receive. */
+    if (state->reset_head && serial == state->reset_head) {
+        state->stale_window_serial = ((UQUAD)record->tail_high << 32) | record->tail_low;
+        state->reset_head = 0;
+    }
     if (record->provenance == PTOS_RECORD_BATCH_REFUSAL && name == AP_TFAIL) {
         state->coordinator = FALSE;
         state->owner_token = 0;
