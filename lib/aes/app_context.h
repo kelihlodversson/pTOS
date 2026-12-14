@@ -24,7 +24,7 @@ typedef struct {
 typedef struct aes_app_context {
     LONG session, search_after;
     LONG wait_fd, message_fd, redraw_payload_native;
-    UQUAD message_binding;
+    UQUAD message_binding, announced_message;
     UBYTE *legacy_messages;
     ULONG legacy_offset, legacy_bytes, legacy_control_first, legacy_controls, legacy_stale_bytes;
     BOOL prg_message_redraw, classic_be_words;

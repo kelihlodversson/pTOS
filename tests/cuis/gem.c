@@ -536,6 +536,16 @@ static int context_checks(void)
     GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG && message.name == 0x10654323);
     GEM_TEST_CHECK(mt_appl_read(NULL,0,&second) == 0);
 
+    GEM_TEST_CHECK(mt_shel_write(SWM_NEWMSG,NM_APTERM,0,NULL,NULL,&second));
+    GEM_TEST_CHECK(mt_shel_write(SWM_SHUTDOWN,0,SD_COMPLETE,NULL,NULL,&first));
+    GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG && message.name == AP_TERM && message.size == 16);
+    GEM_TEST_CHECK(mt_appl_write(second.ap_id,0x10654324,bytes,3,&first) == E_OK);
+    GEM_TEST_CHECK(mt_shel_write(SWM_SHUTDOWN,0,SD_ABORT,NULL,NULL,&first));
+    received[0] = 255;
+    GEM_TEST_CHECK(mt_appl_read(received,sizeof(received),&second) == EAGAIN && received[0] == 255);
+    GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG && message.name == 0x10654324 && message.size == 3);
+    GEM_TEST_CHECK(mt_appl_read(received,sizeof(received),&second) == 3 && !memcmp(received,bytes,3));
+
     GEM_TEST_CHECK(mt_appl_broadcast(0x10654322,NULL,0,&first) > 0);
     GEM_TEST_CHECK(mt_appl_read(NULL,0,&first) == EAGAIN);
     GEM_TEST_CHECK(mt_appl_yield(&first) && mt_appl_yield(&alias) && mt_appl_yield(&second));
@@ -669,7 +679,8 @@ int main(int argc, char **argv, char **envp)
     GEM_TEST_CHECK(gl_apid == id && aes_global.ap_id == id && globals.ap_id == -1);
     aes_global.ap_3resv = NULL; /* The alias was freed by mt_appl_exit. */
     id = appl_init(); GEM_TEST_CHECK(id > 0 && appl_exit() == 1);
-    GEM_TEST_CHECK(context_checks() == 0);
+    status = context_checks();
+    if (status) return status;
     {
         static const char *const files[] = {
             "V:\\ram\\AESBUF.DAT", "V:\\ram\\AESDEF.DAT", "V:\\ram\\AESSCRP.DAT"

@@ -17,6 +17,8 @@ queue returns `EAGAIN`. A short buffer returns `EMSGSIZE` and leaves the
 record queued. A null destination is valid for an empty record. A failed
 copy leaves the record queued. The byte API has no descriptor output.
 Descriptors attached to a consumed record are released by the kernel.
+If the record last announced by `evnt_mesag` or `evnt_multi` becomes
+unavailable, `appl_read` returns `EAGAIN` and leaves the next record queued.
 
 The `mt_` forms take an explicit `AESGLOBAL *`. Two independent
 initializations in a PROCESS get distinct IDs and endpoints. An explicit

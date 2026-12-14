@@ -519,12 +519,13 @@ short mt_appl_broadcast_16(const void *message, AESGLOBAL *global)
 }
 
 static LONG peek_message(const AES_APP_CONTEXT *app, struct AES_MESSAGE_INFO *message, PTOS_SOCKET_RECORD *record,
-                         UBYTE *kind, BOOL *window_message)
+                         UQUAD expected, UBYTE *kind, BOOL *window_message)
 {
     UBYTE header[PTOS_AES_HEADER_SIZE], prefix[8];
     LONG result;
 
-    *record = (PTOS_SOCKET_RECORD){ .binding_low = (ULONG)app->message_binding,
+    *record = (PTOS_SOCKET_RECORD){ .serial_low = (ULONG)expected, .serial_high = expected >> 32,
+                                   .binding_low = (ULONG)app->message_binding,
                                    .binding_high = app->message_binding >> 32 };
     result = aes_socket_receive(app->message_fd,record,header,prefix,window_message ? sizeof(prefix) : 0,
                                 PTOS_MSG_PEEK | PTOS_MSG_FULLLEN);
@@ -550,18 +551,19 @@ static LONG receive_message(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE *data, si
 }
 
 static LONG peek_visible_message(struct AES_MESSAGE_INFO *message,
-                                 PTOS_SOCKET_RECORD *record, AESGLOBAL *global)
+                                 PTOS_SOCKET_RECORD *record, UQUAD expected, AESGLOBAL *global)
 {
     const AES_APP_CONTEXT *app = aes_app_context(global);
     unsigned i;
 
     for (i = 0; i < 16; i++) {
         BOOL window_message;
-        LONG result = peek_message(app,message,record,NULL,&window_message);
+        LONG result = peek_message(app,message,record,expected,NULL,&window_message);
         if (result < 0) return result;
         if (aes_lifecycle_record_visible(global,record,message->name,window_message)) return E_OK;
         result = receive_message(app->message_fd,record,NULL,0); /* Discard by exact serial. */
         if (result < 0) return result;
+        if (expected) return EAGAIN;
     }
     return EAGAIN;
 }
@@ -569,9 +571,12 @@ static LONG peek_visible_message(struct AES_MESSAGE_INFO *message,
 LONG aes_message_peek(struct AES_MESSAGE_INFO *message, AESGLOBAL *global)
 {
     PTOS_SOCKET_RECORD record;
-    LONG result = peek_visible_message(message,&record,global);
-    if (result == E_OK && record.provenance == PTOS_RECORD_BATCH_REFUSAL &&
-        message->name == SHUT_COMPLETED) message->name = AP_TFAIL;
+    LONG result = peek_visible_message(message,&record,0,global);
+    if (result == E_OK) {
+        aes_app_context(global)->announced_message = ((UQUAD)record.serial_high << 32) | record.serial_low;
+        if (record.provenance == PTOS_RECORD_BATCH_REFUSAL && message->name == SHUT_COMPLETED)
+            message->name = AP_TFAIL;
+    }
     return result;
 }
 
@@ -579,12 +584,15 @@ int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
 {
     PTOS_SOCKET_RECORD record;
     struct AES_MESSAGE_INFO info;
+    AES_APP_CONTEXT *app;
     LONG fd = aes_message_receiver(aes_application_session(global)), result;
     BOOL rewrite;
 
     if (fd < 0) return fd;
-    if (aes_app_context(global)->legacy_bytes) return EACCDN;
-    result = peek_visible_message(&info,&record,global);
+    app = aes_app_context(global);
+    if (app->legacy_bytes) return EACCDN;
+    result = peek_visible_message(&info,&record,app->announced_message,global);
+    if (result == EAGAIN) app->announced_message = 0;
     if (result < 0) return result;
     if (info.size > capacity) return EMSGSIZE;
     if (info.size && !data) return EINVAL;
@@ -595,9 +603,11 @@ int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
     if (result < 0) return result;
     if (!result) {
         result = receive_message(fd,&record,NULL,0);
+        if (result == EAGAIN || result >= 0) app->announced_message = 0;
         return result < 0 ? result : EAGAIN;
     }
     result = receive_message(fd,&record,data,info.size);
+    if (result == EAGAIN || result >= 0) app->announced_message = 0;
     if (result < 0) return result;
     if (rewrite) {
         memset(data,0,info.size);
@@ -690,7 +700,7 @@ static LONG read_classic(void *data, LONG length, AESGLOBAL *global, BOOL pollin
             return length;
         }
         if (i == 16) break;
-        result = peek_message(app,&info,&record,&kind,NULL);
+        result = peek_message(app,&info,&record,0,&kind,NULL);
         if (result < 0) return result;
         if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)data,length,0) != E_OK) return EIMBA;
         result = aes_lifecycle_record_prepare(global,&record,info.name,FALSE,polling);
