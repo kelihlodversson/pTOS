@@ -35,6 +35,7 @@
 #include "aspace32.h"
 #include "ksched.h"
 #include "native_sched_backend.h"
+#include "arch/arm/asm.h"
 #include "arch/arm/irqframe.h"
 #include "interrupt_restart.h"
 #include "thread_startup32.h"
@@ -273,7 +274,8 @@ BOOL arm_process_irq_stack(PD *pd, uintptr_t *base, uintptr_t *top)
  * Never publish another task until its continuation and resource owners exist. */
 void arch_set_user_thread_pointer(ULONG pointer)
 {
-    __asm__ volatile ("mcr p15,0,%0,c13,c0,3; isb" :: "r"(pointer) : "memory");
+    __asm__ volatile ("mcr p15,0,%0,c13,c0,3" :: "r"(pointer) : "memory");
+    instruction_sync_barrier();
 }
 
 void native_sched_save(NATIVE_SCHED_CONTEXT *context)
