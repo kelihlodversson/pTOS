@@ -91,17 +91,22 @@ static void test_ram_permissions(void)
                      "private directory denies absolute and cached-CWD paths, creation and enumeration");
     if (opened >= 0) (void)Dclosedir(opened);
     ptest_assert_msg(Pseteuid(0) == 0 && Dsetpath("V:/") == 0 && Fchmod(directory, 01777) == 0 &&
+                     Fchmod(path, 0666) == 0 &&
                      Dcreate(destination) == 0 && Pseteuid(1201) == 1201,
                      "enable sticky directory protection and create a private destination");
     ptest_assert_msg(Fdelete(path) == -36L && Frename(0, path, renamed) == -36L,
-                     "sticky directory blocks another user's unlink and rename");
+                     "sticky directory protects another user's entry even when the file is writable");
     ptest_assert_msg(Pseteuid(0) == 0 && Fchmod(path, 0100) == 0 && Pseteuid(1200) == 1200 &&
                      Fopen(path, 0) == -36L && test_launch(0, path, "") == -66L,
                      "execute-only file reaches the loader without granting ordinary reads");
     ptest_assert_msg(Frename(0, path, "V:/ram/PDEST/OWNER") == -36L,
                      "an authorized source rename still requires access to the destination parent");
+    ptest_assert_msg(Pseteuid(0) == 0 && Fchmod(directory, 01555) == 0 && Pseteuid(1200) == 1200 &&
+                     Fdelete(path) == -36L, "the file owner still needs write access to the sticky parent");
+    ptest_assert_msg(Pseteuid(0) == 0 && Fchmod(directory, 01777) == 0 && Pseteuid(1200) == 1200 &&
+                     Fdelete(path) == 0, "the file owner can unlink an unwritable file in a writable sticky parent");
     ptest_assert_msg(Pseteuid(0) == 0 && Psetegid(0) == 0 && Psetgroups(0, 0) == 0 &&
-                     Pumask(oldmask) == 027 && Fdelete(path) == 0 && Ddelete(directory) == 0 &&
+                     Pumask(oldmask) == 027 && Ddelete(directory) == 0 &&
                      Ddelete(destination) == 0,
                      "restore credentials and remove the permission fixtures");
 }

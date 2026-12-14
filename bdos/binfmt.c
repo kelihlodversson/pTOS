@@ -97,9 +97,15 @@ done:
     if (rc >= 0 && closed < 0) rc = closed;
     if (rc < 0) {
         registry.count = 0;
+        registry.fat = registry.ramfs = (PTOS_FS_DEFAULTS){0};
         kcprintf("PTOS.INI: configuration discarded (%ld)\n", (long)rc);
     }
     release(work);
+}
+
+const PTOS_FS_DEFAULTS *binfmt_fs_defaults(BOOL ramfs)
+{
+    return ramfs ? &registry.ramfs : &registry.fat;
 }
 
 static LONG read_header(const char *path, UBYTE *header, DISK_ERROR *error)

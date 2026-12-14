@@ -2,9 +2,11 @@
 #ifndef MINT_FAT_H
 #define MINT_FAT_H
 #include "ptos_xfs.h"
+#include "fs_defaults.h"
 
 struct ptos_xfs_mount;
 const struct ptos_xfs_mount *mint_fat_mount(void);
+void mint_fat_configure(const PTOS_FS_DEFAULTS *defaults);
 LONG mint_fat_check(const fcookie *cookie);
 void mint_fat_retire(WORD drive);
 void mint_fat_reclaim(void);

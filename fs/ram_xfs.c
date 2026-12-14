@@ -58,6 +58,7 @@ static FILESYS ram_filesys;
 static struct ptos_xfs_mount ram_mount;
 static VOLUMEFS_REGISTRATION ram_volume;
 static RAM_NODE ram_root_node;
+static PTOS_FS_DEFAULTS ram_defaults;
 static ULONG next_id;
 static RAM_NODE *oldest_cache, *newest_cache;
 static ULONG reclaim_pass;
@@ -228,7 +229,7 @@ static long _cdecl ram_create(fcookie *dir, const char *name, unsigned mode, int
 
 static long _cdecl ram_mkdir(fcookie *dir, const char *name, unsigned mode)
 {
-    return create_node(dir,name,XFS_IFDIR | (mode & 0777),FA_SUBDIR,NULL);
+    return create_node(dir,name,XFS_IFDIR | (mode & 03777),FA_SUBDIR,NULL);
 }
 
 static void unlink_node(RAM_NODE **slot)
@@ -978,15 +979,32 @@ static const FILESYS ram_filesys_template = {
     .release = ram_release, .dupcookie = ram_duplicate
 };
 
+static UWORD _cdecl ram_creation_mode(BOOL directory)
+{
+    if (directory)
+        return (ram_defaults.present & FS_DEFAULT_DIR_MODE) ? ram_defaults.dir_mode : 0777;
+    return (ram_defaults.present & FS_DEFAULT_FILE_MODE) ? ram_defaults.file_mode : 0666;
+}
+
 static const struct ptos_xfs_extensions ram_extensions = {
     .version = PTOS_XFS_EXT_VERSION, .size = sizeof(ram_extensions),
     .flags = PTOS_XFS_NATIVE_OPEN | PTOS_XFS_DIR_INDEX | PTOS_XFS_MODE_PERMISSIONS,
     .clone_dir = ram_clone_dir, .ioctl_spec = ram_ioctl_spec, .ioctl = ram_ioctl,
     .backing_size = ram_backing_size, .read_at = ram_read_at, .backing_key = ram_backing_key,
+    .creation_mode = ram_creation_mode,
 #if CONF_WITH_MMAP
     .shared_hold = ram_shared_hold, .shared_page = ram_shared_page, .backing_hole = ram_backing_hole
 #endif
 };
+
+void ram_xfs_configure(const PTOS_FS_DEFAULTS *defaults)
+{
+    ram_defaults = *defaults;
+    ram_root_node.uid = defaults->uid;
+    ram_root_node.gid = defaults->gid;
+    ram_root_node.mode = XFS_IFDIR | ((defaults->present & FS_DEFAULT_ROOT_MODE) ?
+                                    defaults->root_mode : ram_creation_mode(TRUE));
+}
 
 void ram_xfs_init(void)
 {

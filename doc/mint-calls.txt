@@ -235,7 +235,8 @@ Filesystem permissions (#1180)
 
   RAMFS records the creator's effective UID and GID. A setgid directory
   supplies its group and passes setgid to new subdirectories. Creation
-  applies Pumask to the initial 0666 file or 0777 directory mode. Each
+  applies Pumask to the configured mode, initially 0666 for files and 0777
+  for directories. Each
   PROCESS begins with a zero mask at boot and carries the mask across
   forks, clones and exec, sharing it between its own threads.
 
@@ -243,8 +244,10 @@ Filesystem permissions (#1180)
   bits. Directory modes support sticky and setgid. Fchown (0x131) acts on
   the named entry, with 0xffff leaving the corresponding ID unchanged.
   Owners can select their effective or supplementary group. UID 0 can
-  transfer ownership. Denied operations return EACCDN. FAT continues to
-  expose DOS attributes, while remote mounts retain provider authorization.
+  transfer ownership. Denied operations return EACCDN. PTOS.INI can enable
+  FAT permission checks with mount-wide ownership and mode defaults and can
+  configure RAMFS creation and root modes. See doc/binfmt.txt for the keys.
+  Remote mounts retain provider authorization.
 
 Private mapping extensions (#660)
 ---------------------------------

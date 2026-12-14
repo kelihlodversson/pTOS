@@ -48,7 +48,8 @@ static inline UWORD xfs_mint_mode(UWORD mode)
 #define PTOS_XFS_NATIVE_OPEN           0x0200 /* Native creat/excl/trunc/append and share modes. */
 #define PTOS_XFS_POSIX_XATTR_MODE      0x0400 /* getxattr returns POSIX file types. */
 #define PTOS_XFS_MODE_PERMISSIONS     0x0800 /* Provider reports authoritative Unix ownership and modes. */
-#define PTOS_XFS_EXT_FLAGS            0x0fff
+#define PTOS_XFS_FIXED_MODE           0x1000 /* Ownership and mode come from mount-wide defaults. */
+#define PTOS_XFS_EXT_FLAGS            0x1fff
 
 #define XFS_ACCESS_EXEC    1
 #define XFS_ACCESS_WRITE   2
@@ -106,6 +107,8 @@ struct ptos_xfs_extensions {
 #endif
     /* FreeMiNT mode for an open device that has no filesystem cookie. */
     UWORD device_mode;
+    /* Initial permission bits before applying the PROCESS creation mask. */
+    UWORD _cdecl (*creation_mode)(BOOL directory);
 };
 
 /* Provider-owned metadata outlives every alias and open cookie. */

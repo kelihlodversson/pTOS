@@ -29,6 +29,7 @@
 #endif
 #if CONF_WITH_BINFMT
 #include "../bdos/binfmt.h"
+#include "../fs/mint_fat.h"
 #endif
 #include "bdosbind.h"
 #include "directory.h"
@@ -1134,6 +1135,10 @@ void biosmain(void)
     init_default_environment(); /* Build default environment string */
 #if CONF_WITH_BINFMT
     binfmt_boot_init();         /* before early CLI, AUTO or any user program */
+    mint_fat_configure(binfmt_fs_defaults(FALSE));
+#if CONF_WITH_RAMFS
+    ram_xfs_configure(binfmt_fs_defaults(TRUE));
+#endif
 #endif
 
 
