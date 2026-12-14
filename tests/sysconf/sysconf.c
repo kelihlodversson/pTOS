@@ -52,7 +52,7 @@ void test_sysconf(void)
     ptest_assert_msg(Sysconf(1) == 127, "Sysconf(_SC_ARG_MAX) is not 127");
     n = Sysconf(2);
     ptest_assert_msg(n >= 20 && n < 0x10000L, "Sysconf(_SC_OPEN_MAX) is not plausible");
-    ptest_assert_msg(Sysconf(3) == 0, "Sysconf(_SC_NGROUPS_MAX) is not 0");
+    ptest_assert_msg(Sysconf(3) == 8, "Sysconf(_SC_NGROUPS_MAX) is not 8");
     ptest_assert_msg(Sysconf(4) == 0x7fffffffL, "Sysconf(_SC_CHILD_MAX) is not unlimited");
     ptest_assert_msg(Sysconf(5) == 200, "Sysconf(_SC_CLK_TCK) is not 200");
     ptest_assert_msg(Sysconf(6) == 4096, "Sysconf(_SC_PAGE_SIZE) is not 4096");

@@ -81,7 +81,7 @@ Information
                                                                                               0 _SC_MEMR_MAX         unlimited (0x7fffffff)
                                                                                               1 _SC_ARG_MAX          127, the command tail
                                                                                               2 _SC_OPEN_MAX         75, the file table
-                                                                                              3 _SC_NGROUPS_MAX      0, there are no users
+                                                                                              3 _SC_NGROUPS_MAX      8 supplementary groups
                                                                                               4 _SC_CHILD_MAX        unlimited
                                                                                               5 _SC_CLK_TCK          200, the system tick
                                                                                               6 _SC_PAGE_SIZE        4096
