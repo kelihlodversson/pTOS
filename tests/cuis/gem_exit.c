@@ -19,7 +19,7 @@ static int32_t process(uint32_t function, uint64_t a, uint64_t b, uint64_t c, ui
 }
 static short receive(short *message, unsigned long timeout, AESGLOBAL *global)
 {
-    return mt_evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    return mt_evnt_multi_16(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,
                          message,timeout,NULL,NULL,NULL,NULL,NULL,NULL,global);
 }
 static int exit_message(short *message, short pid, short code)
@@ -41,8 +41,8 @@ int gem_exit_order_child(int argc, char **argv)
     VERIFY(number && number <= 32767); parent = (short)number;
     id = appl_init(); VERIFY(id > 0);
     message[1] = message[3] = id;
-    VERIFY(appl_write(parent,sizeof(message),message));
-    VERIFY(evnt_mesag(message) && message[0] == ORDER_GO && message[1] == parent);
+    VERIFY(appl_write_16(parent,sizeof(message),message));
+    VERIFY(evnt_mesag_16(message) && message[0] == ORDER_GO && message[1] == parent);
     VERIFY(appl_exit());
     return 0x3456;
 }
@@ -65,17 +65,50 @@ static int ordered_exit_checks(AESGLOBAL *global)
      * or scheduler ordering assumption decides which PROCESS exits first. */
     VERIFY(process(0x13a,second,0,0,0) == (int32_t)(((uint32_t)second << 16) | 0x78));
     go[1] = global->ap_id;
-    VERIFY(mt_appl_write(peer,sizeof(go),go,global));
+    VERIFY(mt_appl_write_16(peer,sizeof(go),go,global));
     VERIFY(process(0x13a,first,0,0,0) == (int32_t)(((uint32_t)first << 16) | 0x56));
     /* Both public completions are consumed before either notification read. */
-    VERIFY(mt_appl_read(APR_NOWAIT,sizeof(message),message,global) && exit_message(message,second,0x5678));
-    VERIFY(mt_appl_read(APR_NOWAIT,sizeof(message),message,global) && exit_message(message,first,0x3456));
+    VERIFY(mt_appl_read_16(APR_NOWAIT,sizeof(message),message,global) && exit_message(message,second,0x5678));
+    VERIFY(mt_appl_read_16(APR_NOWAIT,sizeof(message),message,global) && exit_message(message,first,0x3456));
     VERIFY(receive(message,0,global) == MU_TIMER);
     VERIFY(process(0x13a,first,1,0,0) == -33 && process(0x13a,second,1,0,0) == -33);
     {
         static const char marker[] = "x32 GEM reverse completion order and independent reaping: PASS\r\n";
         (void)write(1,marker,sizeof(marker)-1);
     }
+    return 0;
+}
+
+static int socket_exit_checks(AESGLOBAL *sender)
+{
+    AESGLOBAL receiver = {0};
+    struct AES_MESSAGE_INFO message;
+    struct EVNT_MULTI_OPTS options = {.milliseconds = 2000};
+    struct EVNT_MULTI_OUTPUT output;
+    char tail[3] = {1,'e',0};
+    uint8_t bytes[12];
+    int32_t events;
+    short pid;
+
+    VERIFY(mt_appl_init(&receiver) > 0 && receiver.ap_id != sender->ap_id);
+    VERIFY(mt_appl_read(NULL,0,&receiver) < 0);
+    VERIFY(mt_appl_write(receiver.ap_id,0x10000,NULL,0,sender) == 0);
+    pid = mt_shel_write(SWM_LAUNCH,GEMAPP,CL_NORMAL,"APPS\\GEMCHILD.PRG",tail,&receiver);
+    VERIFY(pid > 0 && process(0x13a,pid,0,0,0) == (int32_t)(((uint32_t)pid << 16) | 0x78));
+    VERIFY(mt_appl_write(receiver.ap_id,0x10001,NULL,0,sender) == 0);
+    events = mt_evnt_multi(MU_MESAG | MU_TIMER,&options,&output,&receiver);
+    if (events < 0) return 0x8c00 | (-events & 255);
+    if (!(events & MU_MESAG)) return 0x8d00 | events;
+    VERIFY(output.message.name == 0x10000 && output.message.sender == sender->ap_id);
+    VERIFY(mt_appl_read(NULL,0,&receiver) == 0);
+    VERIFY(mt_evnt_mesag(&message,&receiver) == MU_MESAG && message.name == CH_EXIT &&
+           message.sender == 0 && message.size == sizeof(bytes));
+    VERIFY(mt_appl_read(bytes,sizeof(bytes),&receiver) == sizeof(bytes));
+    VERIFY(((bytes[2] << 8) | bytes[3]) == pid && bytes[4] == 0x56 && bytes[5] == 0x78);
+    VERIFY(mt_evnt_mesag(&message,&receiver) == MU_MESAG && message.name == 0x10001 &&
+           message.sender == sender->ap_id);
+    VERIFY(mt_appl_read(NULL,0,&receiver) == 0 && mt_appl_read(NULL,0,&receiver) < 0);
+    VERIFY(process(0x13a,pid,1,0,0) == -33 && mt_appl_exit(&receiver));
     return 0;
 }
 
@@ -119,7 +152,7 @@ int gem_exit_checks(AESGLOBAL *global)
         pid = shel_write(SWM_LAUNCH,0,CL_NORMAL,"APPS\\GEMCHILD.PRG",tail);
         VERIFY(pid > 0 && process(0x13a,pid,0,0,0) == (int32_t)(((uint32_t)pid << 16) | waited[i]));
         VERIFY(process(0x13a,pid,1,0,0) == -33);
-        VERIFY(mt_appl_read(-1,sizeof(message),message,global) == 1 && exit_message(message,pid,results[i]));
+        VERIFY(mt_appl_read_16(-1,sizeof(message),message,global) == 1 && exit_message(message,pid,results[i]));
         VERIFY(receive(message,0,global) == MU_TIMER);
     }
     tail[1] = 'n';
@@ -138,9 +171,9 @@ int gem_exit_checks(AESGLOBAL *global)
     tail[1] = 'n';
     pid = shel_write(SWM_LAUNCH,0,CL_NORMAL,"APPS\\GEMCHILD.PRG",tail);
     VERIFY(pid > 0 && process(0x13a,pid,0,0,0) == (int32_t)(((uint32_t)pid << 16) | 0x34));
-    VERIFY(mt_appl_read(-1,sizeof(message),message,global) == 1 && exit_message(message,earlier,0x5678));
-    VERIFY(mt_appl_read(-1,sizeof(message),message,global) == 1 && exit_message(message,pid,0x1234));
+    VERIFY(mt_appl_read_16(-1,sizeof(message),message,global) == 1 && exit_message(message,earlier,0x5678));
+    VERIFY(mt_appl_read_16(-1,sizeof(message),message,global) == 1 && exit_message(message,pid,0x1234));
     VERIFY(receive(message,0,global) == MU_TIMER);
     VERIFY(ordered_exit_checks(global) == 0);
-    return 0;
+    return socket_exit_checks(global);
 }

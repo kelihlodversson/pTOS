@@ -4,7 +4,7 @@
 static short control_message(short message[8])
 {
     short result;
-    do { result = evnt_mesag(message); } while (result && message[0] == WM_REDRAW);
+    do { result = evnt_mesag_16(message); } while (result && message[0] == WM_REDRAW);
     return result;
 }
 #endif

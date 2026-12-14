@@ -1,3 +1,4 @@
+#define AES_LEGACY_API
 #include "../x32_probe/exec.h"
 /* Standard GEM messages and globally visible stack metadata in isolated apps. */
 #include <gem.h>

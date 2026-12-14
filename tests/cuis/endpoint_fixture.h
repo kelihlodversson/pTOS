@@ -197,7 +197,7 @@ static LONG read_endpoint(CUIS_POLL_RESULT *record)
 
 static LONG read_cuis_event(LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record)
 {
-    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
+    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE,0), result;
     FS_CLOSE_REPORT report;
 
     if (fd < 0) return fd;
@@ -215,17 +215,4 @@ static LONG read_ready_events(LONG session, ULONG events, ULONG minimum)
     request.events = events;
     request.minimum = minimum;
     return read_cuis_event(session,&request,&record);
-}
-
-static LONG snapshot_stream(LONG session, ULONG length, CUIS_STREAM_STATE *state)
-{
-    CUIS_STREAM_REQUEST request = { 0,length ? (uintptr_t)stream_output : 0,(uintptr_t)state,
-                                    length,(ULONG)session+1,CUIS_STREAM_SNAPSHOT,0 };
-    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
-    XFS_FILE *file = endpoint_slot.f_xfs;
-
-    if (fd < 0) return fd;
-    result = file->extensions->ioctl(&file->fp,CUIS_FD_STREAM,&request,sizeof(request));
-    if (cuis_endpoint_fd(session,CUIS_FD_RELEASE)) __builtin_abort();
-    return result;
 }

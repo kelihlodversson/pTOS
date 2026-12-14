@@ -17,14 +17,17 @@
 #define CLASSIC_CONTEXT_TAG 0x41455343L
 typedef struct {
     BOOL accessory, coordinator, reset_wait_display;
-    ULONG stale_window_bytes;
+    UQUAD stale_window_serial, reset_head;
     WORD capabilities;
     LONG reset_token, request_token, owner_token;
 } AES_LIFECYCLE_STATE;
 typedef struct aes_app_context {
     LONG session, search_after;
-    LONG wait_fd, redraw_payload_native;
-    BOOL prg_message_redraw, classic_stream_be;
+    LONG wait_fd, message_fd, redraw_payload_native;
+    UQUAD message_binding, announced_message;
+    UBYTE *legacy_messages;
+    ULONG legacy_offset, legacy_bytes, legacy_control_first, legacy_controls, legacy_stale_bytes;
+    BOOL prg_message_redraw, classic_be_words;
     WORD redraw_payload_bytes, redraw_payload_header[8];
     AES_LIFECYCLE_STATE lifecycle;
     AES_GRAPHICS_STATE graphics;

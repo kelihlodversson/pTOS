@@ -40,6 +40,12 @@ static inline unsigned gemdos_socket_arg_count(unsigned fn)
 #define PTOS_MSG_PEEK          0x0002
 #define PTOS_MSG_DONTWAIT      0x0080
 #define PTOS_MSG_NOSIGNAL      0x4000
+/* Optional sequenced AES mailbox metadata after the result flags. */
+#define PTOS_MSG_RECORD        0x02000000L
+/* On SOCK_SEQPACKET, a peek can return the full length of the head record. */
+#define PTOS_MSG_FULLLEN       0x04000000L
+/* On a consuming SOCK_SEQPACKET receive, require room for all bytes and rights. */
+#define PTOS_MSG_NODISCARD     0x08000000L
 #define PTOS_MSG_CMSG_CLOEXEC  0x40000000L
 /* Explicit opt-in because FreeMiNT ignores the legacy rights fields. */
 #define PTOS_MSG_RIGHTS        0x10000000L
@@ -56,6 +62,8 @@ static inline unsigned gemdos_socket_arg_count(unsigned fn)
 #define PTOS_SO_RCVBUF        8
 #define PTOS_SO_ACCEPTCONN   30
 #define PTOS_SO_PEERCRED     17
+/* pTOS extension. Returns PROCESS_IDENTITY from the connection handshake. */
+#define PTOS_SO_PEERIDENTITY 0x5054
 
 /* The user ABIs are ILP32, in the caller's byte order. The x86 kernel
  * itself is LP64, so it uses 32-bit addresses even for pointer fields. */
@@ -77,6 +85,25 @@ typedef struct {
     ULONG rights;
     LONG rightslen;
 } PTOS_SOCKET_MSG;
+
+/* Frecvmsg with PTOS_MSG_RECORD | PTOS_MSG_RESULT. A nonzero input binding
+ * requires the exact descriptor incarnation and a nonzero serial requires
+ * the exact queue head. The kernel supplies the sender and provenance. */
+typedef struct {
+    PTOS_SOCKET_MSG message;
+    LONG result_flags;
+    ULONG serial_low, serial_high;
+    UWORD sender, provenance;
+    ULONG tag, part;
+    ULONG tail_low, tail_high;
+    ULONG binding_low, binding_high;
+} PTOS_SOCKET_RECORD;
+
+#define PTOS_RECORD_APPLICATION 0U
+#define PTOS_RECORD_CHILD_EXIT  1U
+#define PTOS_RECORD_BATCH_REQUEST 2U
+#define PTOS_RECORD_BATCH_REFUSAL 3U
+#define PTOS_RECORD_BATCH_COMPLETE 4U
 
 typedef struct {
     LONG pid, uid, gid;

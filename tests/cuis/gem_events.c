@@ -1,3 +1,4 @@
+#define AES_LEGACY_API
 #include "../x32_probe/exec.h"
 /* Standard GEM combined waits across ordinary isolated dynamic processes. */
 #include <gem.h>

@@ -32,6 +32,6 @@ int gem_lifecycle_false_success(char mode)
     if (mode == 'o') bytes = 17;
     if (mode == 'l') bytes = sizeof(result);
     if (mode == 'e') { result[0] = 51; result[2] = 1; }
-    if (session < 0 || native(CUIS_STREAM_BATCH,session,CUIS_BATCH_COMMAND(CUIS_BATCH_QUERY,0),(uintptr_t)&state,0)) return 0;
-    return state.token && native(CUIS_STREAM_BATCH,session,CUIS_BATCH_COMMAND(CUIS_BATCH_SETTLE,state.token),(uintptr_t)result,bytes) == 0;
+    if (session < 0 || native(CUIS_SHUTDOWN_BATCH,session,CUIS_BATCH_COMMAND(CUIS_BATCH_QUERY,0),(uintptr_t)&state,0)) return 0;
+    return state.token && native(CUIS_SHUTDOWN_BATCH,session,CUIS_BATCH_COMMAND(CUIS_BATCH_SETTLE,state.token),(uintptr_t)result,bytes) == 0;
 }

@@ -1,7 +1,7 @@
 #include "../x32_probe/exec.h"
 /* Exercise standard MiNT process calls; no custom scheduling syscall. */
 #include "config.h"
-#include "stream_probe.h"
+#include "message_probe.h"
 #include "gemerror.h"
 #include "sysconf.h"
 #include "bdosdefs.h"
@@ -65,7 +65,7 @@ int main(int argc, char **argv, char **envp)
     char command[20];
     (void)envp;
     CHECK(argc == 2);
-    session = probe_session_open(); me = call(0x10b, 0, 0, 0, 0);
+    session = probe_message_session_open(); me = call(0x10b, 0, 0, 0, 0);
     CHECK(session >= 0 && me > 0);
 #if CONF_WITH_USER_CALLBACKS
     if (argv[1][0] == 'b') {

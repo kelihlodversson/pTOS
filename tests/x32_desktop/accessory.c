@@ -1,4 +1,5 @@
 /* An ordinary GEM application alongside the resident libaes EmuDesk. */
+#define AES_LEGACY_API
 #include <stddef.h>
 #include <gem.h>
 #include "../elf_client.h"

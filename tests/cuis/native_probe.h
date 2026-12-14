@@ -7,6 +7,7 @@
 #include "gemerror.h"
 #include "rectfunc.h"
 #include "cuis.h"
+#include "native_fd_abi.h"
 static inline LONG probe_call6(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     register UQUAD ax __asm__("rax") = ((UQUAD)CUIS_SERVICE_CLASS << 32) | function;
@@ -25,6 +26,7 @@ static inline LONG probe_call5(ULONG function, LONG a, LONG b, LONG c, LONG d, L
 }
 #include "cuis_poll.h"
 #include "fpoll_abi.h"
+#include "aes_message_abi.h"
 
 static inline LONG probe_gemdos(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
@@ -59,6 +61,41 @@ static inline LONG probe_poll(LONG fd, UQUAD generation, CUIS_POLL_RESULT *event
     return result > 0 ? probe_commit(fd,generation,&pollfd,event) : result;
 }
 static inline LONG probe_session_open(void) { return probe_call(CUIS_SESSION_START,0); }
+static inline LONG probe_message_fd(LONG session)
+{
+    return probe_call6(CUIS_ENDPOINT_FD,session,CUIS_FD_MESSAGE,0,0,0,0);
+}
+static inline LONG probe_message_session_open(void)
+{
+    LONG session = probe_session_open();
+    LONG fd = session < 0 ? session : probe_message_fd(session);
+    return fd < 0 ? fd : session;
+}
+static inline LONG probe_message_write(LONG source, LONG destination, const void *payload, ULONG bytes)
+{
+    PTOS_SOCKADDR_UN address;
+    UBYTE header[PTOS_AES_HEADER_SIZE];
+    PTOS_SOCKET_IOV iov[] = {{(uintptr_t)header,sizeof(header)},{(uintptr_t)payload,bytes}};
+    PTOS_SOCKET_MSG message = {(uintptr_t)&address,PTOS_AES_SOCKET_ADDR_SIZE,(uintptr_t)iov,2,0,0};
+    LONG fd = probe_message_fd(source), result;
+    if (fd < 0) return fd;
+    ptos_aes_socket_name(&address,destination);
+    ptos_aes_message_header(header,0x1e000);
+    result = probe_gemdos(GEMDOS_FSENDMSG32,fd,(uintptr_t)&message,PTOS_MSG_DONTWAIT,0);
+    return result == ECONNREFUSED ? EACCDN : result < 0 ? result : result - (LONG)sizeof(header);
+}
+static inline LONG probe_message_read(LONG session, void *payload, ULONG bytes,
+                                      PTOS_SOCKET_RECORD *record, ULONG flags)
+{
+    UBYTE header[PTOS_AES_HEADER_SIZE];
+    PTOS_SOCKET_IOV iov[] = {{(uintptr_t)header,sizeof(header)},{(uintptr_t)payload,bytes}};
+    LONG fd = probe_message_fd(session), result;
+    if (fd < 0) return fd;
+    record->message = (PTOS_SOCKET_MSG){0,0,(uintptr_t)iov,2,0,0};
+    result = probe_gemdos(GEMDOS_FRECVMSG32,fd,(uintptr_t)record,
+        PTOS_MSG_DONTWAIT | PTOS_MSG_RESULT | PTOS_MSG_RECORD | flags,0);
+    return result < 0 ? result : result - (LONG)sizeof(header);
+}
 static inline LONG probe_session_query(LONG session) { return probe_call(CUIS_SESSION_QUERY,session); }
 static inline LONG probe_session_close(LONG session)
 {

@@ -138,6 +138,8 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
     if (argv && ((extensions & SW_ENVIRON) || (classify && execution != CL_NORMAL))) return 0;
     if (mode == SWM_SHUTDOWN || mode == SWM_REZCHANGE || mode == SWM_NEWMSG || mode == SWM_AESMSG)
         return extensions || argv ? 0 : aes_lifecycle_write(mode,graphical,execution,command,global);
+    if (mode == SWM_BROADCAST)
+        return extensions || argv ? 0 : mt_appl_broadcast_16(command,global);
     if (!classify && mode != SWM_LAUNCHNOW) return 0;
     if (classify ? (execution != CL_NORMAL && execution != CL_PARSE) :
         (graphical != GEMAPP && graphical != TOSAPP) ||

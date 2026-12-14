@@ -1,4 +1,5 @@
 /* Standard GEM menu bar source, with real mouse interaction in QEMU. */
+#define AES_LEGACY_API
 #include <gem.h>
 #include "gem_draw_probe.h"
 #include "gem_menubar.h"

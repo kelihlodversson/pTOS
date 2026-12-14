@@ -50,7 +50,7 @@ static BOOL popup_rect(void *context, OBJECT *tree, WORD item, GRECT *rect)
 static WORD popup_wait(void *context, BOOL outside, const GRECT *rect, WORD *mouse)
 {
     POPUP_CONTEXT *c = context;
-    return mt_evnt_multi(MU_M1|MU_BUTTON,1,255,1,outside,rect->g_x,rect->g_y,rect->g_w,rect->g_h,
+    return mt_evnt_multi_16(MU_M1|MU_BUTTON,1,255,1,outside,rect->g_x,rect->g_y,rect->g_w,rect->g_h,
                         0,0,0,0,0,NULL,0,mouse,mouse+1,mouse+2,mouse+3,NULL,NULL,c->global);
 }
 static const POPUP_TRACK_OPS popup_ops = {

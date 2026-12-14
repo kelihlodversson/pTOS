@@ -1,3 +1,4 @@
+#define AES_LEGACY_API
 #include "../x32_probe/exec.h"
 /* Classic GEM handoff over isolated native processes and standard GEM calls. */
 #include <stddef.h>

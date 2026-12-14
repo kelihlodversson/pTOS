@@ -269,12 +269,17 @@ int main(int argc, char **argv)
     for (step = 0; step < 300; step++) {
         REQUIRE(Fpoll(NULL,0,20) == 0);
         REQUIRE(vdi_call(&pb) == 0);
-        if (coords[0] > x + 24) break;
+        if (coords[0] <= x + 24) continue;
+#ifdef TEST_WITH_TYPED_CALLBACKS
+        /* CUIS updates the pointer before dispatching its user callbacks. */
+        if (!motion_calls || !cursor_calls) continue;
+#endif
+        break;
     }
-    REQUIRE(step < 300);
 #ifdef TEST_WITH_TYPED_CALLBACKS
     REQUIRE(motion_calls && cursor_calls);
 #endif
+    REQUIRE(step < 300);
     puts("CDIS native motion ready");
     fflush(stdout);
     for (step = 0; step < 300; step++) {

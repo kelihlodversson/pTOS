@@ -1,6 +1,8 @@
 /* Exercise CUIS input, ownership and allocation failures. */
 #include "emutos.h"
 #include "bdosdefs.h"
+extern void *malloc(__SIZE_TYPE__ bytes);
+extern void free(void *memory);
 #define CUIS_HOST_FIXTURE 1
 #define CUIS_WINDOW_IDENTIFY 34UL
 #define CUIS_WINDOW_OUTSET 37UL
@@ -8,6 +10,11 @@
 #define CUIS_WINDOW_CONTENT 55UL
 #define CUIS_WINDOW_CORNER 57UL
 #include "../../aes/cuis_session.c"
+
+void process_files_close_exact(PD *owner, PROCESS_FD descriptor, UQUAD generation)
+{
+    (void)owner; (void)descriptor; (void)generation;
+}
 
 static WORD displayed_pen(void)
 {
@@ -49,24 +56,7 @@ static union {
     CUIS_CLIENT client;
     CUIS_WINDOW window;
     CUIS_RECT clips[CUIS_CLIP_LIMIT];
-    UBYTE packet[sizeof(CUIS_PACKET) + CUIS_STREAM_MAX];
 } pool[1024];
-static UBYTE stream_rings[8][CUIS_STREAM_BYTES * (1 + sizeof(UWORD))] __attribute__((aligned(16)));
-static ULONG stream_ring_count;
-/* Stream lifetime cases use real allocation/free so ASan observes retirement
- * UAFs, while the older broad fixtures retain their deterministic pool. */
-extern void *malloc(__SIZE_TYPE__ size);
-extern void free(void *memory);
-static BOOL stream_heap_mode, stream_heap_bad, stream_resident_copy;
-static struct { void *address; BOOL live; } stream_heap[1024];
-static ULONG stream_heap_count;
-static void (*stream_operation_hook)(int phase); /* 0 preflight, 1 copyin, 2 copyout */
-static void stream_hook(int phase)
-{
-    if (stream_operation_hook) {
-        void (*hook)(int)=stream_operation_hook; stream_operation_hook=NULL; hook(phase);
-    }
-}
 static ULONG allocations, frees;
 static void *reuse_allocation;
 static BOOL fail_allocation;
@@ -77,10 +67,6 @@ static UQUAD fail_copy_address;
 static BOOL input_irqs = TRUE, input_bad_idle;
 static ULONG input_ticks, input_sleeps, poll_notifications;
 static UBYTE stream_input[32768], stream_output[32768];
-static BOOL stream_kill_peer, stream_drain_peer, stream_send_peer;
-static ULONG stream_change_after;
-static PD *stream_peer;
-static LONG stream_peer_handle;
 static BOOL release_held_pointer;
 static BOOL region_exit_on_output, notice_withdraw_on_copy;
 static void (*copy_from_user_hook)(void);
@@ -114,18 +100,12 @@ void cuis_input_pointer_callback(PD *owner, UWORD channel, LONG a, LONG b, UQUAD
 #endif
 
 void cuis_input_test_wait(ULONG events) { (void)events; }
-static void (*stream_wait_hook)(void);
 BOOL ksched_block(BOOL (*ready)(void *), void *argument)
 {
-    void (*hook)(void) = stream_wait_hook;
-
     (void)ready;
     (void)argument;
     if (input_irqs) input_bad_idle = TRUE;
-    if (!hook) return FALSE;
-    stream_wait_hook = NULL;
-    hook();
-    return TRUE;
+    return FALSE;
 }
 
 static ULONG cleanup_depth;
@@ -164,22 +144,6 @@ void cuis_input_idle(void)
     input_irqs = TRUE;
     input_ticks++;
     input_sleeps++;
-    if (stream_change_after && input_sleeps == stream_change_after) {
-        PD *saved = run;
-        if (stream_kill_peer) cuis_process_exit(stream_peer);
-        if (stream_drain_peer) {
-            stream_input[0] = 99; /* Modify the sender's input while its write is blocked. */
-            run = stream_peer;
-            cuis_stream_service(CUIS_STREAM_READ, stream_peer_handle, 0x20000, 16, 0, 0);
-            run = saved;
-        }
-        if (stream_send_peer) {
-            run = stream_peer;
-            cuis_stream_service(CUIS_STREAM_WRITE, stream_peer_handle, 0x10000, 16, 0, 0);
-            run = saved;
-        }
-        stream_change_after = 0;
-    }
     if (release_held_pointer) {
         release_held_pointer = FALSE;
         cuis_pointer_packet((WORD)(210-pointer_x),(WORD)(210-pointer_y),0,NULL,NULL);
@@ -217,7 +181,6 @@ void screen_get_current_mode_desc(SCREEN_MODE_DESC *mode)
 }
 BOOL kproc_validate_user_write(UQUAD address, ULONG size)
 {
-    if (!stream_resident_copy) stream_hook(0);
     if (region_exit_on_output) {
         region_exit_on_output = FALSE;
         cuis_process_exit(run);
@@ -266,40 +229,19 @@ LONG kproc_copy_to_user_checked(VADDR address, const void *source, ULONG size)
 }
 BOOL kproc_validate_user_range(UQUAD address, ULONG size)
 {
-    stream_hook(0);
     return !fail_copy && address >= 0x10000 && address <= 0x18000 && size <= 0x18000-address;
 }
 BOOL kproc_copy_from_user_resident(void *destination, UQUAD address, ULONG size)
 {
-    BOOL result;
-    stream_hook(1); stream_resident_copy=TRUE;
-    result=kproc_copy_from_user(destination,address,size);
-    stream_resident_copy=FALSE; return result;
+    return kproc_copy_from_user(destination,address,size);
 }
 BOOL kproc_copy_to_user_resident(UQUAD address, const void *source, ULONG size)
 {
-    BOOL result;
-    stream_hook(2); stream_resident_copy=TRUE;
-    result=kproc_copy_to_user(address,source,size);
-    stream_resident_copy=FALSE; return result;
+    return kproc_copy_to_user(address,source,size);
 }
 
 void *kalloc(ULONG bytes)
 {
-    if (stream_heap_mode) {
-        void *p;
-        if (!bytes || fail_allocation || (fail_at_allocation && allocations==fail_at_allocation) ||
-            stream_heap_count==1024) return NULL;
-        p=malloc(bytes);
-        if (!p) return NULL;
-        memset(p,0xa5,bytes);
-        stream_heap[stream_heap_count].address=p; stream_heap[stream_heap_count++].live=TRUE;
-        allocations++; return p;
-    }
-    if (bytes == sizeof(stream_rings[0])) {
-        if (fail_allocation || (fail_at_allocation && allocations == fail_at_allocation) || stream_ring_count == 8) return NULL;
-        allocations++; return stream_rings[stream_ring_count++];
-    }
     if (!bytes || bytes > sizeof(pool[0]) ||
         fail_allocation || (fail_at_allocation && allocations == fail_at_allocation) ||
         allocations == 1024)
@@ -313,13 +255,6 @@ void *kalloc(ULONG bytes)
 }
 void kfree(void *memory)
 {
-    if (stream_heap_mode) {
-        ULONG i=stream_heap_count;
-        while (i) if (stream_heap[--i].address==memory && stream_heap[i].live) {
-            stream_heap[i].live=FALSE; free(memory); frees++; return;
-        }
-        stream_heap_bad=TRUE; return;
-    }
     (void)memory; frees++;
 }
 static ULONG process_references;
@@ -391,8 +326,7 @@ static LONG test_surface_work(LONG session, BOOL success)
     return result == E_OK ? flags : result;
 }
 
-#include "streams.c"
-#include "stream_lifetime.c"
+#include "mailbox_fixture.h"
 #include "input_state.c"
 #include "display.c"
 #include "notices.c"
@@ -438,8 +372,6 @@ int main(void)
     LONG owner, other, reopened;
     int rc;
     rc=observer_wait_checks();
-    if (rc) return rc;
-    rc=stream_lifetime_checks();
     if (rc) return rc;
     CHECK(!cancellation_bad);
     rc=input_history_checks();
@@ -505,8 +437,6 @@ int main(void)
     rc = pointer_checks();
     if (rc) return rc;
     rc = window_limit_checks();
-    if (rc) return rc;
-    rc = stream_checks();
     if (rc) return rc;
     rc = input_state_checks();
     if (rc) return rc;

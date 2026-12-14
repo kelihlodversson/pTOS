@@ -11,6 +11,7 @@
 #define CUIS_SESSION_START 0UL
 #define CUIS_SESSION_NEW 1UL /* START argument: fresh endpoint, same owning PROCESS. */
 #define CUIS_SESSION_BE_WORDS 2UL /* Encode typed stream payloads as big-endian words. */
+#define CUIS_SESSION_CONTEXT 4UL /* Claim the primary endpoint once, then create distinct contexts. */
 #define CUIS_SESSION_QUERY 1UL
 #define CUIS_SESSION_END 2UL
 #define CUIS_WINDOW_CREATE 3UL
@@ -22,15 +23,7 @@
 #define CUIS_WINDOW_LOWER 9UL
 #define CUIS_FOCUS_QUERY 15UL
 #define CUIS_ENDPOINT_PUBLISH 26UL
-#define CUIS_STREAM_WRITE 30UL
-#define CUIS_STREAM_READ 31UL
-/* STREAM_READ mode 2 polls and copies a LONG indicating whether the exact
- * transfer came from a receipt committed to its own endpoint. */
-#define CUIS_STREAM_READ_ORIGIN 2UL
-/* Length flag for STREAM_WRITE, NOTICE_PUBLISH and receipt publication.
- * The supplied bytes represent native-order 16-bit words. CUIS converts
- * them once for the destination endpoint. Unmarked data stays opaque. */
-#define CUIS_STREAM_WORDS 0x80000000UL
+/* Selectors 30 and 31 were the retired CUIS byte transport. */
 #define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
 #define CUIS_DISPLAY_LOCK 35UL
@@ -69,14 +62,14 @@ typedef struct {
 } __attribute__((aligned(4))) CUIS_WINDOW_STATE;
 typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_WINDOWS_RESET 63UL
-#define CUIS_STREAM_RECEIPT 94UL
+#define CUIS_CHILD_RECEIPT 94UL
 #define CUIS_KEYMAP_LOOKUP 71UL
 #define CUIS_ENTRY_PUBLISH 72UL
 #define CUIS_ENTRY_INFO 74UL
 #define CUIS_PEER_QUERY 76UL
 #define CUIS_PEER_RAISE 78UL
 #define CUIS_ENDPOINT_BARRIER 95UL
-#define CUIS_STREAM_BATCH 96UL
+#define CUIS_SHUTDOWN_BATCH 96UL
 #define CUIS_WINDOW_SURFACE 98UL /* Own window, surface fd, and backing x/y offsets. */
 /* The owner has completed a redraw of the entire retained drawable area. */
 #define CUIS_SURFACE_DRAWN 1UL
@@ -124,6 +117,7 @@ typedef char CUIS_BATCH_STATUS_LAYOUT[sizeof(CUIS_BATCH_STATUS) == 32 ? 1 : -1];
 #define CUIS_PEER_ACTIVE 3UL
 #define CUIS_PEER_BY_LABEL 4UL
 #define CUIS_PEER_AFTER 5UL
+#define CUIS_PEER_LATEST 6UL /* Upper endpoint bound for an ordered enumeration. */
 #define CUIS_LABEL_MAX 32UL
 /* START can install initial metadata and a wait descriptor together.
  * PUBLISH updates the selected fields of an existing endpoint. */
@@ -145,6 +139,7 @@ typedef char CUIS_PEER_STATE_LAYOUT[sizeof(CUIS_PEER_STATE) == 60 &&
 #define CUIS_PEER_HAS_SURFACE 1UL
 #define CUIS_PEER_HAS_BACKGROUND 2UL
 #define CUIS_PEER_BACKGROUND_FRONT 4UL
+#define CUIS_PEER_MESSAGE_SOCKET 8UL
 /* Session-owned opaque directory entries, independent of GEM policy. */
 #define CUIS_ENTRY_LIMIT 64UL
 #define CUIS_ENTRY_BYTES 128UL
@@ -173,7 +168,7 @@ typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_READY_RECT1 32UL
 #define CUIS_READY_RECT2 64UL
 #define CUIS_READY_INPUT (CUIS_READY_KEY | CUIS_READY_BUTTON | CUIS_READY_RECT1 | CUIS_READY_RECT2)
-#define CUIS_READY_ALL (CUIS_READY_INPUT | CUIS_READY_NOTICE | CUIS_READY_STREAM | CUIS_READY_TIMER | CUIS_READY_SURFACE | CUIS_READY_DISPLAY | CUIS_READY_CONTROL | CUIS_READY_SERVICE | CUIS_READY_CHILD | CUIS_READY_BATCH)
+#define CUIS_READY_ALL (CUIS_READY_INPUT | CUIS_READY_NOTICE | CUIS_READY_MESSAGE | CUIS_READY_TIMER | CUIS_READY_SURFACE | CUIS_READY_DISPLAY | CUIS_READY_CONTROL | CUIS_READY_SERVICE | CUIS_READY_CHILD | CUIS_READY_BATCH)
 #define CUIS_READY_NOTICE 4UL
 #define CUIS_NOTICE_REDRAW 1UL
 #define CUIS_NOTICE_ACTIVATE 2UL
@@ -182,9 +177,8 @@ typedef struct {
     UQUAD sequence;
 } __attribute__((aligned(4))) CUIS_NOTICE_STATE;
 typedef char CUIS_NOTICE_STATE_LAYOUT[sizeof(CUIS_NOTICE_STATE) == 16 ? 1 : -1];
-#define CUIS_READY_STREAM 1UL
+#define CUIS_READY_MESSAGE 1UL
 #define CUIS_READY_TIMER 2UL
-#define CUIS_STREAM_MAX 32767UL
 #define CUIS_EVENT_CONTROL 16UL
 #define CUIS_EVENT_KEY 1UL
 #define CUIS_EVENT_POINTER 2UL

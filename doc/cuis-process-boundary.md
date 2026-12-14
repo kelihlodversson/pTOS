@@ -58,13 +58,11 @@ or enumeration cursor. The separate label lookup, enumeration and tag
 selectors are removed. ENTRY_PUBLISH assigns the first free slot within a
 caller-supplied limit, so libaes can enforce the GEM Desk limit in one call.
 
-The existing CUIS endpoint file descriptor now also handles exact message
-queue reads. One typed operation provides the queue depth, bytes, sender,
-and provenance. A read can require the queue head returned by a prior
-snapshot. The queue stays in CUIS and uses the existing stream readiness
-interest with Fpoll_time64. The STREAM_PEEK and STREAM_PENDING traps are
-removed. Native blocking transfers and cross-endpoint writes still use their
-existing CUIS transfer calls.
+AES contexts use a separate AF_UNIX mailbox with kernel-authenticated
+senders. Receive supports a record peek and an exact serial check. The CUIS
+endpoint descriptor reports message readiness for classic combined waits.
+The former byte queue, stream ioctl and read/write selectors are retired.
+See [libaes messaging](libaes-messaging.md).
 
 Pfork snapshots the active address space from any eligible native user THREAD.
 Pexecve owns immediate and deferred launch. A vacant Pfdopen descriptor binds
@@ -124,11 +122,10 @@ numeric production selectors.
 
 The selector count understates the interface. Examples of independently
 selectable actions are CONTEXT read/write/size, five BACKGROUND actions,
-seven PEER_QUERY views, two ENDPOINT_BARRIER actions and five STREAM_RECEIPT
-actions. STREAM_BATCH has six primary actions, including QUERY with eight
+seven PEER_QUERY views, two ENDPOINT_BARRIER actions and four CHILD_RECEIPT
+actions. SHUTDOWN_BATCH has six primary actions, including QUERY with eight
 scalar fields. Count the fields separately from the publication transitions.
-STREAM_READ includes a provenance-aware consume path as well as ordinary
-consumption. LAUNCH_ATTACH accepts legacy scalar or native vector inputs and
+LAUNCH_ATTACH accepts legacy scalar or native vector inputs and
 independently requests observation and console assignment. These dimensions
 must appear in the final semantic accounting. Counting every flag value as
 a distinct operation would also count such choices as rectangle extents and
@@ -147,7 +144,7 @@ fixture names existing regression evidence to carry forward.
 | --- | --- | --- | --- | --- |
 | 0 SESSION_START | session.c, desk/desklibaes.c | Registers the current PROCESS by default or allocates another client for that PROCESS. Returns an opaque handle | Retain endpoint creation with explicit endpoint identity | session.c, client_identity.c, app_context.c |
 | 1 SESSION_QUERY | session.c | Tests ownership and liveness of a handle without copying data | Consolidate validity into endpoint authentication or a typed endpoint snapshot | session.c, app_context.c |
-| 2 SESSION_END | session.c | Retires the caller's endpoint and detaches shared resources. PROCESS exit also retires clients | Retain authoritative retirement and wakeup | session.c, exit_unwind.c, stream_lifetime.c |
+| 2 SESSION_END | session.c | Retires the caller's endpoint and detaches shared resources. PROCESS exit also retires clients | Retain authoritative retirement and wakeup | session.c, exit_unwind.c, gem.c |
 | 26 SESSION_LABEL | application.c | Copies bounded opaque label bytes for an owned endpoint | Consolidate into endpoint metadata publication. GEM label normalization stays in libaes | application.c, peers.c |
 | 27 LABEL_FIND | application.c | Copies a bounded lookup key. Returns the oldest matching live endpoint | Consolidate into registry lookup using an indexed key | application.c, peers.c |
 | 75 PEER_NEXT | application.c, lifecycle.c | Enumerates live endpoints after a monotonic handle. No borrowed pointer | Consolidate with a record-producing registry walk | client_identity.c, peers.c, lifecycle.c |
@@ -208,10 +205,6 @@ fixture names existing regression evidence to carry forward.
 
 | Selector | Production consumer | Current authority and data boundary | Proposed destination and reason | Regression fixtures |
 | --- | --- | --- | --- | --- |
-| 30 STREAM_WRITE | application.c, menubar.c, gemwindows.c | Checks live destination and sender authority. Copies a bounded packet before appending with provenance | Generic endpoint transport candidate. Retain kernel-derived sender identity and atomic append | streams.c, stream_lifetime.c, gem_messages.c |
-| 31 STREAM_READ | lifecycle.c | Owner copies bytes and optional origin before consuming | Consolidate read paths around one checked transfer with origin and an exact head token | streams.c, receipt_runtime.c |
-| 88 STREAM_PEEK | lifecycle.c | Copies head content without consuming, allowing AES lifecycle interception | Consolidate with conditional consume of the exact snapshot. Keep AP_TERM/AC_CLOSE decoding in libaes | lifecycle.c, stream_lifetime.c |
-| 89 STREAM_PENDING | lifecycle.c | Scalar queued-byte observation for lifecycle ordering | Consolidate into queue head snapshot. Preserve receipt and lifecycle ordering | lifecycle.c, stream_lifetime.c |
 | 39 NOTICE_PEEK | gemwindows.c | Copies next native notice identity without clearing it | Consolidate with event snapshot and exact acknowledgement | notices.c, gem_messages.c |
 | 40 NOTICE_PUBLISH | gemwindows.c | Owner converts exact pending notice to queued payload. Backpressure leaves the notice pending | Retain atomic queue commit with an exact token. Encode WM_* in libaes | notices.c, gem_messages.c |
 
@@ -230,10 +223,10 @@ fixture names existing regression evidence to carry forward.
 | Selector | Production path | Scope |
 | --- | --- | --- |
 | 93 LAUNCH_ATTACH | children.c observed/console launch | #1118 removes loader invocation from GUI authority. Terminal association is coordinated with #1110 |
-| 94 STREAM_RECEIPT | children.c CH_EXIT publication | #1118 changes binding from private observer tags to retained process descriptor descriptions. GEM encoding stays in libaes |
+| 94 CHILD_RECEIPT | children.c | Retains a process descriptor and publishes kernel-generated CH_EXIT records to the AES socket |
 | 95 ENDPOINT_BARRIER | lifecycle.c | Retains acquire/release for the existing shutdown enrollment barrier |
-| 96 STREAM_BATCH | lifecycle.c via transport.h, desk/desklibaes.c | Adds one coherent status record for staged work, drain and reply provenance |
-| 97 ENDPOINT_FD | application.c | Preserve #930's pollable endpoint contract. Two actions acquire/release the descriptor |
+| 96 SHUTDOWN_BATCH | lifecycle.c via transport.h, desk/desklibaes.c | Adds one coherent status record for staged work, drain and reply provenance |
+| 97 ENDPOINT_FD | application.c | Preserve #930's pollable endpoint contract. Separate actions acquire the wait descriptor or mailbox, or release the wait descriptor |
 
 Libaes uses a boot-volume file lock and two checked generations for writable
 WF_DCOLOR storage. Existing GEMDOS Fopen, Fread, Fwrite, Fclose and Fsync supply
@@ -299,7 +292,7 @@ the ParaTOS adapter are tracked in #898.
   delivery, no duplicate message, and independent public wait rights.
 - The host CUIS suite checks malformed requests, checked copyout,
   reservation limits, distinct file-description ownership, launch THREAD
-  cleanup, endpoint retirement, and input, stream and surface transitions.
+  cleanup, endpoint retirement, and input, socket and surface transitions.
   CI repeats the suite with ASan and UBSan.
 - The native generic process suite covers x32, ARM MMU and m68k MMU fork,
   typed launch and descriptor semantics. CI also builds headless and legacy

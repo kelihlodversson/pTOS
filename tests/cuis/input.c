@@ -46,7 +46,7 @@ static int input_checks(void)
     b = cuis_service(CUIS_SESSION_START,0);
     CHECK(cuis_input_interval(b,0,0,0,0,0) == 165);
     CHECK(cuis_input_interval(b,450,1,0,0,0) == 450);
-    CHECK(cuis_endpoint_fd(session,CUIS_FD_ACQUIRE) == EACCDN);
+    CHECK(cuis_endpoint_fd(session,CUIS_FD_ACQUIRE,0) == EACCDN);
     a = cuis_window_service(CUIS_WINDOW_CREATE,0,0,10,10,0);
     CHECK(a >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,a,1,0,0,0) == E_OK);
     CHECK(cuis_window_service(CUIS_WINDOW_SHOW,a,0,0,0,0) == E_OK);

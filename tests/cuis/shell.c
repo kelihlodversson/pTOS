@@ -109,6 +109,8 @@ BOOL aes_frames_wait_display(AESGLOBAL *global) { (void)global; return FALSE; }
 BOOL aes_windows_pending(AESGLOBAL *global) { (void)global; return FALSE; }
 LONG aes_application_session(AESGLOBAL *global)
 { return global && global->ap_id == 7 && !registration_error ? 9 : EACCDN; }
+short mt_appl_broadcast_16(const void *message, AESGLOBAL *global)
+{ return message && aes_application_session(global) >= 0; }
 unsigned long getauxval(unsigned long type)
 { return !aux_ready ? 0 : type == 6 ? 4096 : type == DL_AT_PTOS_LAUNCH ? (uintptr_t)active_launch : type == 0x5000 ? (uintptr_t)&basepage : type == 31 ? (uintptr_t)executable : 0; }
 static unsigned alias_position;
@@ -194,8 +196,8 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     native_calls++;
     if (a != 9) return EACCDN;
-    if (fn != CUIS_STREAM_RECEIPT) return EINVFN;
-    if (b == CUIS_RECEIPT_NEXT_COMPLETION) return completion_error;
+    if (fn != CUIS_CHILD_RECEIPT) return EINVFN;
+    if (b == CUIS_RECEIPT_FLUSH) return completion_error;
     if (d || e || f) return EINVAL;
     if (b == CUIS_RECEIPT_RESERVE_FD) {
         if (c & CUIS_RECEIPT_OBSERVE) {
@@ -252,10 +254,13 @@ static int unsupported_checks(void)
     ULONG before_allocation = allocation_attempts;
     for (mode = 0; mode < 256; mode++) {
         if (mode == SWM_LAUNCH || mode == SWM_LAUNCHNOW || mode == SWM_LAUNCHACC || mode == SWM_SHUTDOWN ||
-            mode == SWM_REZCHANGE || mode == SWM_NEWMSG || mode == SWM_AESMSG) continue;
+            mode == SWM_REZCHANGE || mode == SWM_NEWMSG || mode == SWM_AESMSG || mode == SWM_BROADCAST) continue;
         VERIFY(!shel_write(mode,0,0,(void *)1,(char *)1));
         VERIFY(!mt_shel_write(mode|SW_DEFDIR,GEMAPP,0,(void *)1,(char *)1,&aes_global));
     }
+    VERIFY(shel_write(SWM_BROADCAST,0,0,message,NULL));
+    VERIFY(!shel_write(SWM_BROADCAST,0,0,NULL,NULL));
+    VERIFY(!shel_write(SWM_BROADCAST | SW_DEFDIR,0,0,message,NULL));
     for (i = 0; i < sizeof(flags)/sizeof(flags[0]); i++) {
         for (mode = SWM_LAUNCH; mode <= SWM_LAUNCHNOW; mode++) {
             VERIFY(!shel_write(flags[i]|mode,GEMAPP,0,(void *)1,(char *)1));
