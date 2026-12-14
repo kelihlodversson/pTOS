@@ -305,7 +305,7 @@ static long _cdecl proc_closedir(DIR *dir)
     return E_OK;
 }
 
-static LONG proc_next(DIR *dir, PROC_CURSOR *cursor, char name[13], UWORD *kind, PROCFS_ID *id)
+static LONG proc_next(DIR *dir, PROC_CURSOR *cursor, char *name, UWORD *kind, PROCFS_ID *id)
 {
     LONG rc;
 
@@ -365,7 +365,7 @@ static long _cdecl proc_readdir(DIR *dir, char *out, int size, fcookie *child)
     PROC_NODE *parent = proc_node(&dir->fc);
     PROCFS_ID id = parent ? parent->id : (PROCFS_ID){0};
     PROC_CURSOR cursor;
-    char name[13];
+    char name[21];
     UWORD kind;
     ULONG index = 0;
     int prefix = dir->flags & TOS_SEARCH ? 0 : sizeof(index);

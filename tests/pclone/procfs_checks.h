@@ -113,8 +113,8 @@ static void procfs_clone_case(unsigned flags)
         if (flags & CLONE_SAME_PROCESS)
             ptest_assert_msg(join_tid(id,&exit_status) == 0 && !exit_status,"join procfs sibling");
         else {
-            status = Pwaitpid(id,0,0);
-            ptest_assert_msg(status >= 0 && !(status & 0xffffL),"reap procfs child");
+            status = Pwaitpid(pid,0,0);
+            ptest_assert_msg((status >> 16) == pid && !(status & 0xffffL),"reap procfs child by PID");
         }
         if (fd >= 0) {
             ptest_assert_msg(Fseek(0,fd,0) == 0 && procfs_read_text(fd,after) > 0 &&

@@ -56,6 +56,8 @@ static ULONG peer_queries, peer_enumerations;
 #define SIBLING_HANDLE 2147483601L
 static char published_label[8];
 static const char *executable_name = "GemTest.Prg";
+static const char *proc_status_text;
+static unsigned proc_status_closes;
 static uint32_t entry_type;
 uint32_t __ptos_entry_type(void) { return entry_type; }
 static LONG active_peer = EFILNF;
@@ -403,6 +405,19 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
     if (a == MODEL_WAIT_FD && fn == GEMDOS_FREAD32 && b == sizeof(CUIS_POLL_RESULT)) {
         if (reused_descriptor) { reused_reads++; return (QUAD)EACCDN; }
         return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)c);
+    }
+    if (fn == GEMDOS_FOPEN32 && !__builtin_strcmp((const char *)(uintptr_t)a,"V:/proc/self/status"))
+        return proc_status_text ? 87 : (QUAD)EFILNF;
+    if (fn == GEMDOS_FREAD32 && a == 87 && proc_status_text) {
+        ULONG length = __builtin_strlen(proc_status_text);
+
+        if (b < length) return (QUAD)ERANGE;
+        __builtin_memcpy((void *)(uintptr_t)c,proc_status_text,length);
+        return length;
+    }
+    if (fn == GEMDOS_FCLOSE32 && a == 87 && proc_status_text) {
+        proc_status_closes++;
+        return E_OK;
     }
     if (fn == 0x154 && a == 0xfff8) {
         PROCESS_IDENTITY *identity = (PROCESS_IDENTITY *)(uintptr_t)b;
@@ -2438,5 +2453,10 @@ int main(void)
         shared_process_peer = FALSE; client_id = 7;
     }
     CHECK(window_context_checks() == 0);
+    proc_status_text = "Name:\tFromProc.PRG\nPid:\t7\nIdentity:\t000000050000007b\n";
+    CHECK(appl_init() == 7 && appl_find("FROMPROC") == 7 && appl_exit() == 1);
+    proc_status_text = "Name:\tIncomplete";
+    CHECK(appl_init() == 7 && appl_find("GEMTEST ") == 7 && appl_exit() == 1 && proc_status_closes == 2);
+    proc_status_text = NULL;
     return 0;
 }
