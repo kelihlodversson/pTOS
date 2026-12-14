@@ -196,11 +196,16 @@ static void pty_test_echo_and_flush(long master, long slave, struct ptos_termios
                      Fwrite(master, 1, "\n") == 1 && Fread(slave, 1, data) == 1 &&
                      data[0] == '\n' && Fread(master, 1, data) == -326,
                      "ECHONL leaves noncanonical input unechoed when ECHO is off");
+    ptest_assert_msg(Fwrite(master, 1, "r") == 1 && Fwrite(slave, 1, "m") == 1,
+                     "queue raw input and unread output before a master-side mode change");
     term->lflag |= PTOS_PTY_ICANON;
-    ptest_assert_msg(Fcntl(slave, (long)(uintptr_t)term, PTOS_TCSETS) == 0 &&
-                     Fwrite(master, 1, "\n") == 1 && Fread(slave, 1, data) == 1 &&
+    ptest_assert_msg(Fcntl(master, (long)(uintptr_t)term, PTOS_TCSETSW) == 0 &&
+                     Fread(master, 1, data) == 1 && data[0] == 'm',
+                     "master termios drain leaves unread terminal output available");
+    ptest_assert_msg(Fwrite(master, 1, "\n") == 1 && Fread(slave, 2, data) == 1 && data[0] == 'r' &&
+                     Fread(slave, 1, data) == 1 &&
                      data[0] == '\n' && Fread(master, 2, data) == 2 && !memcmp(data, "\r\n", 2),
-                     "ECHONL echoes a canonical newline with ECHO off");
+                     "preserve prior raw input as a record and echo the next canonical newline");
 
     ptest_assert_msg(Fwrite(master, 2, "i\n") == 2 && Fwrite(slave, 1, "o") == 1 &&
                      Fcntl(master, PTOS_TCIFLUSH, PTOS_TCFLSH) == 0 && Fread(master, 1, data) == -326 &&
@@ -211,6 +216,22 @@ static void pty_test_echo_and_flush(long master, long slave, struct ptos_termios
                      Fread(master, 2, data) == 2 && !memcmp(data, "\r\n", 2) &&
                      Fread(slave, 2, data) == 2 && !memcmp(data, "j\n", 2),
                      "flushing master output preserves delivered input and pending echo");
+}
+
+static void pty_test_write_ready(long master, long slave)
+{
+    char data[128];
+    unsigned i;
+
+    memset(data, 'x', sizeof(data));
+    for (i = 0; i < 32; i++)
+        if (Fwrite(slave, sizeof(data), data) != sizeof(data)) break;
+    ptest_assert_msg(i == 32 && Fread(master, 1, data) == 1 &&
+                     pty_poll(slave, PTOS_POLLOUT, 0) && Fwrite(slave, 1, "\n") == -326 &&
+                     Fread(master, 1, data) == 1 && pty_poll(slave, PTOS_POLLOUT, PTOS_POLLOUT) &&
+                     Fwrite(slave, 1, "\n") == 1,
+                     "write readiness accounts for space needed by newline expansion");
+    (void)Fcntl(slave, PTOS_TCOFLUSH, PTOS_TCFLSH);
 }
 
 static void test_unix98_pty(void)
@@ -304,6 +325,7 @@ static void test_unix98_pty(void)
         pty_test_blocking(master, slave);
         (void)Fcntl(slave, GEMDOS_O_NDELAY, GEMDOS_F_SETFL);
         pty_test_echo_and_flush(master, slave, &term);
+        pty_test_write_ready(master, slave);
     } else ptest_fail("read terminal settings");
     (void)Fclose(slave);
     slave = -1;

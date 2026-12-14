@@ -44,7 +44,8 @@ CR/LF conversion. The window-size commands share one value across the pair.
 `PTOS_TCGETS` can identify a PTY by descriptor. Its stream rejects seeks.
 `PTOS_TIOCGPTINFO` returns the number and endpoint flags of a live PTY.
 `PTOS_TCSBRK` drains pending writes. The virtual link has no serial break
-signal.
+signal. A master-side termios change can complete while the master still
+has unread terminal output.
 For `PTOS_TCFLSH` on the master, an input flush clears unread terminal
 output. Bytes already accepted by the slave are available to the slave
 after a master-side flush.

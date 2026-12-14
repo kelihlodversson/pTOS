@@ -204,12 +204,17 @@ static BOOL output_crlf(const PTY_PAIR *pair, UBYTE byte)
                            (PTOS_PTY_OPOST | PTOS_PTY_ONLCR);
 }
 
+static BOOL output_room(const PTY_PAIR *pair, BOOL expand_newline)
+{
+    return pair->output.used + 1U + expand_newline <= PTY_CAPACITY;
+}
+
 static BOOL output_put(PTY_PAIR *pair, UBYTE byte)
 {
     PTY_QUEUE *queue = &pair->output;
     BOOL crlf = output_crlf(pair, byte);
 
-    if (queue->used + 1U + crlf > PTY_CAPACITY) return FALSE;
+    if (!output_room(pair, crlf)) return FALSE;
     if (crlf) queue_put(queue, '\r');
     queue_put(queue, byte);
     queue->ready = queue->used;
@@ -294,7 +299,7 @@ static BOOL write_ready(void *argument)
 
         return input_room(pair, action);
     }
-    return pair->output.used + 1U + output_crlf(pair, byte) <= PTY_CAPACITY;
+    return output_room(pair, output_crlf(pair, byte));
 }
 
 static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG len)
@@ -492,7 +497,7 @@ long pty_ready(const FILEPTR *file, UWORD events)
         ready |= events & FS_READY_READ;
     if (pty_hung_up(file))
         ready |= FS_READY_HANGUP;
-    else if (master ? input_room(pair, INPUT_CHAR) : pair->output.used < PTY_CAPACITY)
+    else if (master ? input_room(pair, INPUT_CHAR) : output_room(pair, output_crlf(pair, '\n')))
         ready |= events & FS_READY_WRITE;
     return ready;
 }
@@ -577,9 +582,11 @@ static void input_make_raw(PTY_QUEUE *queue)
 static LONG pty_set_term(FILEPTR *file, UWORD command, const struct ptos_termios *term)
 {
     PTY_PAIR *pair = pty_pair(file);
-    BOOL was_canonical;
+    BOOL was_canonical, canonical;
 
-    if (command != PTOS_TCSETS) {
+    /* A master-side request sets the slave's termios. Master writes have
+     * already reached the slave and there is no master output to drain. */
+    if (command != PTOS_TCSETS && !is_master(file)) {
         LONG rc = pty_drain(file, pty_nonblocking(file));
 
         if (rc < 0) return rc;
@@ -588,8 +595,15 @@ static LONG pty_set_term(FILEPTR *file, UWORD command, const struct ptos_termios
         pair->input.used = pair->input.ready = 0;
     was_canonical = pty_canonical(pair);
     pair->term = *term;
-    if (was_canonical && !pty_canonical(pair))
+    canonical = pty_canonical(pair);
+    if (was_canonical && !canonical)
         input_make_raw(&pair->input);
+    else if (!was_canonical && canonical && pair->input.ready) {
+        /* Input already readable in raw mode remains a separate record. */
+        unsigned last = queue_slot(&pair->input, pair->input.ready - 1);
+
+        pair->input.bytes[last] |= INPUT_EOL;
+    }
     return E_OK;
 }
 
