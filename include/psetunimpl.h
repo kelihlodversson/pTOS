@@ -8,6 +8,7 @@
 #define PTOS_LINE_A_LAST  0xaf
 #define PTOS_LINE_F_FIRST 0xf0
 #define PTOS_LINE_F_LAST  0xff
+#define PTOS_TRAP_VIRTUAL_SUPER 0x100
 #if defined(__m68k__) && !defined(__ASSEMBLER__)
 typedef void (*ptos_trap_handler)(void);
 

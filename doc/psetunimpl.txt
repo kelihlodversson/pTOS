@@ -14,6 +14,7 @@ address for itself returns the current address.
     0x00-0x0f        Software TRAP #0-15 (PTOS_TRAP_FIRST/LAST)
     0xa0-0xaf        Line-A instruction >> 8 (PTOS_LINE_A_FIRST/LAST)
     0xf0-0xff        Eligible Line-F instruction >> 8 (PTOS_LINE_F_FIRST/LAST)
+    0x100            Virtual supervisor and its cookie jar (PTOS_TRAP_VIRTUAL_SUPER)
 
 All other class values return EINVAL, including values with nonzero upper
 bits. Class 0 is TRAP #0 (CPU vector 32). A9AB selects class 0xa9,
@@ -31,6 +32,15 @@ or any other error is its final result. Without a handler, GEMDOS returns
 its ordinary miss result and BIOS/XBIOS return the opcode. A stale handler
 or invalid synthetic stack returns a normal GEMDOS error in D0 for these
 classes.
+
+The virtual supervisor class is an opt-in userspace override for GEMDOS
+Super(), XBIOS Supexec(), BIOS Setexc() and the GEMDOS Ssystem() cookie
+modes. Ssystem() routes S_GETCOOKIE, S_SETCOOKIE, S_DELCOOKIE and inquiries
+about those modes to the same handler. Its handler gets the normal synthetic
+user return slot and packed arguments. The word before the continuation
+identifies which TRAP invoked it. The kernel leaves the caller in user mode
+throughout. Without a binding these calls retain their ordinary protected-user
+behavior.
 
 On current native m68k, the supervisor uses the kernel GEM/VDI path of
 TRAP #2. The protected user path admits register-based handlers and

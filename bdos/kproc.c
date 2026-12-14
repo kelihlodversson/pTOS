@@ -20,7 +20,7 @@
 #if CONF_WITH_ELF_SHARED
 #include "../bios/processor.h"
 #endif
-#define TRAP_CLASS_COUNT 48
+#define TRAP_CLASS_COUNT 49
 #endif
 #include "ksched.h"
 #include "ksched_lifetime.h"
@@ -97,7 +97,7 @@ static BOOL owns_top_stack(const KPROC *kproc);
 struct kproc {
     ULONG references;            /* live lookup plus explicit retained references */
 #if ARCH_M68K
-    VADDR trap_handlers[TRAP_CLASS_COUNT]; /* Three consecutive blocks of 16 classes. */
+    VADDR trap_handlers[TRAP_CLASS_COUNT];
 #endif
     VADDR runtime_source;  /* user address registered by the runtime */
     UWORD runtime_prefix;  /* byte count to inherit for a new shared-VM PROCESS */
@@ -485,6 +485,8 @@ static int trap_handler_slot(ULONG trap)
         return 16 + (trap - PTOS_LINE_A_FIRST);
     if (trap >= PTOS_LINE_F_FIRST && trap <= PTOS_LINE_F_LAST)
         return 32 + (trap - PTOS_LINE_F_FIRST);
+    if (trap == PTOS_TRAP_VIRTUAL_SUPER)
+        return 48;
     return -1;
 }
 

@@ -17,7 +17,7 @@ and working directory are not searched. A missing file is normal. An unreadable
 or oversized file produces a diagnostic and installs no configured handlers.
 Shebangs remain available without a configuration file.
 
-The native m68k regression disks and MMU ROM archives include BIN/ortho.tos
+The native m68k regression disks and MMU ROM archives include BIN/para.tos
 and a root PTOS.INI. Install these on the boot drive. If PTOS.INI already
 exists, add the supplied [binfmt.tos68k] section to that configuration. The interpreter is built from the pinned ParaTOS
 checkout and executes 601A programs in userspace.
@@ -69,7 +69,7 @@ A root-relative m68k example is:
 
     [binfmt.tos68k]
     magic=601a
-    interpreter=/BIN/ortho.tos
+    interpreter=/BIN/para.tos
 
 After native-format recognition, shebangs take precedence over configured rules.
 Enabled rules are tried in file order, selecting the first complete match:

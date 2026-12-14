@@ -1603,7 +1603,7 @@ endif
 
 ifeq ($(ARCH_M68K)$(CONF_WITH_BINFMT)$(CONF_WITH_ELF_SHARED),yyy)
 ORTHOTOS_SOURCE = external/paratos
-ORTHOTOS_IMAGE = $(ORTHOTOS_BINDIR)/ortho.tos
+ORTHOTOS_IMAGE = $(ORTHOTOS_BINDIR)/para.tos
 ifeq ($(ORTHOTOS_FASTCALL),ON)
 ORTHOTOS_CRT = $(PTLIBC_FAST_CRT)
 ORTHOTOS_LIBC = $(PTLIBC_FAST_SHARED)
@@ -1628,7 +1628,7 @@ $(ORTHOTOS_IMAGE): obj/ldso/ld.so lib/gemlib/mt_gem.h $(ORTHOTOS_LIBC) $(ORTHOTO
 	  -DPTOS_KERNEL_DIR=$(CURDIR) -DPTOS_LIBC_BUILD_DIR=$(LIBCMINI_BUILDDIR) \
 	  -DORTHOTOS_FASTCALL=$(ORTHOTOS_FASTCALL) \
 	  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$(abspath $(ORTHOTOS_BINDIR))
-	+cmake --build obj/orthotos-build --target orthotos
+	+cmake --build obj/orthotos-build --target paratos
 
 .PHONY: orthotos-boot-files orthotos-boot-test
 ORTHOTOS_TEST_AES = $(if $(CONF_WITH_LIBAES),$(ORTHOTOS_LIBDIR)/$(ORTHOTOS_AES_FILE))

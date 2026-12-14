@@ -109,8 +109,9 @@ static void decode(const char *w, const WORD *pw, long *a, long *rest)
     }
 }
 
-static LONG bios_call(ULONG usp, BOOL xbios, BOOL *missing)
+static LONG bios_call(SYSCALL_M68K_FRAME *frame, UWORD trap, BOOL *missing, BOOL *redirected)
 {
+    BOOL xbios = trap == 14;
     const PFLONG *vecs = xbios ? xbios_vecs : bios_vecs;
     UWORD count_vecs = xbios ? xbios_ent : bios_ent;
     WORD pw[ARG_WORDS];
@@ -122,12 +123,19 @@ static LONG bios_call(ULONG usp, BOOL xbios, BOOL *missing)
     WORD fn;
     PFLONG vector;
     long rc;
-    int i;
+    int i, words;
     LONG r;
 
-    if (!user_stack_words(usp, pw, ARG_WORDS))
+    words = user_stack_words(frame->usp, pw, ARG_WORDS);
+    if (!words)
         return ERANGE;
     fn = pw[0];
+    if (((xbios && fn == XB_SUPEXEC && words >= 3) ||
+         (!xbios && fn == 5 && words >= 4)) &&
+        m68k_virtual_super_trap(frame, trap)) {
+        *redirected = TRUE;
+        return E_OK;
+    }
     if (fn < 0 || (UWORD)fn >= count_vecs) {
         *missing = TRUE;
         return (LONG)(UWORD)fn;         /* TOS returns the number. */
@@ -167,8 +175,11 @@ static LONG bios_call(ULONG usp, BOOL xbios, BOOL *missing)
 
 void m68k_user_biosxbios(SYSCALL_M68K_FRAME *frame, UWORD trap)
 {
-    BOOL missing = FALSE;
-    LONG result = bios_call(frame->usp, trap == 14, &missing);
+    BOOL missing = FALSE, redirected = FALSE;
+    LONG result = bios_call(frame, trap, &missing, &redirected);
+
+    if (redirected)
+        return;
     if (missing)
         m68k_trap_miss(frame, trap, result);
     else
