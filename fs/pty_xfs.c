@@ -519,6 +519,10 @@ long _cdecl pty_ioctl_spec(const FILEPTR *file, UWORD command, XFS_IOCTL_SPEC *s
         spec->kind = command == PTOS_TIOCGWINSZ ? XFS_IOCTL_OUT : XFS_IOCTL_IN;
         spec->size = sizeof(struct ptos_winsize);
         return E_OK;
+    case PTOS_TIOCGPTINFO:
+        spec->kind = XFS_IOCTL_OUT;
+        spec->size = sizeof(struct ptos_pty_info);
+        return E_OK;
     case GEMDOS_FIONREAD:
     case GEMDOS_FIONWRITE:
     case GEMDOS_FIOEXCEPT:
@@ -526,6 +530,7 @@ long _cdecl pty_ioctl_spec(const FILEPTR *file, UWORD command, XFS_IOCTL_SPEC *s
         spec->size = sizeof(LONG);
         return E_OK;
     case GEMDOS_F_SETFL:
+    case PTOS_TCSBRK:
     case PTOS_TCFLSH:
         *spec = (XFS_IOCTL_SPEC){ .kind = XFS_IOCTL_SCALAR };
         return E_OK;
@@ -538,6 +543,20 @@ static BOOL output_drained(void *arg)
     const FILEPTR *file = arg;
 
     return !pty_pair(file)->output.used || pty_hung_up(file);
+}
+
+static LONG pty_drain(FILEPTR *file, BOOL nonblocking)
+{
+    for (;;) {
+        KSCHED_WAIT_OBSERVATION observation;
+        LONG rc;
+
+        fpoll_observe(&observation);
+        if (output_drained(file)) return E_OK;
+        if (nonblocking) return EAGAIN;
+        rc = pty_wait(output_drained, file, &observation);
+        if (rc < 0) return rc;
+    }
 }
 
 static void input_make_raw(PTY_QUEUE *queue)
@@ -561,16 +580,9 @@ static LONG pty_set_term(FILEPTR *file, UWORD command, const struct ptos_termios
     BOOL was_canonical;
 
     if (command != PTOS_TCSETS) {
-        for (;;) {
-            KSCHED_WAIT_OBSERVATION observation;
-            LONG rc;
+        LONG rc = pty_drain(file, pty_nonblocking(file));
 
-            fpoll_observe(&observation);
-            if (output_drained(file)) break;
-            if (pty_nonblocking(file)) return EAGAIN;
-            rc = pty_wait(output_drained, file, &observation);
-            if (rc < 0) return rc;
-        }
+        if (rc < 0) return rc;
     }
     if (command == PTOS_TCSETSF)
         pair->input.used = pair->input.ready = 0;
@@ -608,6 +620,10 @@ long _cdecl pty_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
     case PTOS_TIOCGPTLCK:
         *value = pair->locked;
         return E_OK;
+    case PTOS_TIOCGPTINFO:
+        if (!pair->master) return EFILNF;
+        *(struct ptos_pty_info *)buffer = (struct ptos_pty_info){ pair->number, master ? PTOS_PTY_MASTER : 0 };
+        return E_OK;
     case PTOS_TIOCSPTLCK:
         pair->locked = *value != 0;
         break;
@@ -625,6 +641,10 @@ long _cdecl pty_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
     case PTOS_TIOCSWINSZ:
         pair->winsize = *(struct ptos_winsize *)buffer;
         break;
+    case PTOS_TCSBRK:
+        /* There is no physical break signal. Master writes are delivered
+         * directly to the slave, while slave output can still be queued. */
+        return master ? E_OK : pty_drain(file, FALSE);
     case PTOS_TCFLSH:
         if (*value < PTOS_TCIFLUSH || *value > PTOS_TCIOFLUSH) return EINVAL;
         if (master) {

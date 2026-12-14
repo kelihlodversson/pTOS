@@ -102,11 +102,18 @@ int main(void)
 #if CONF_WITH_VOLUMEFS
     canonical_bios = 0;
     devfs_bios = H_Console;
+    opened_console.f_open_mode = RW_MODE;
     input = 0x1261;
     assert(xrawcin() == 0x1261 && outputs == 1);
     assert(xrawio(0xff) == 0 && outputs == 1);
     assert(xrawio('A') == 0 && outputs == 2 && output_device == 2);
     assert(xconws("A") == 0 && outputs == 3 && output_device == 2);
+    opened_console.f_open_mode = RO_MODE;
+    assert(xrawio('A') == EACCDN && outputs == 3);
+    opened_console.f_open_mode = WO_MODE;
+    input = 0x1261;
+    assert(xrawio(0xff) == EACCDN && input == 0x1261);
+    input = -1;
     devfs_bios = 0;
 #endif
 

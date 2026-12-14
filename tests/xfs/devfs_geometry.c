@@ -18,6 +18,7 @@ PTY_PAIR *pty_next(unsigned start) { (void)start; abort(); }
 LONG pty_hold(PTY_PAIR *pair) { (void)pair; abort(); }
 void pty_release(PTY_PAIR *pair) { (void)pair; abort(); }
 long console_input_status(WORD device) { (void)device; abort(); }
+long console_try_input(WORD device) { (void)device; abort(); }
 long xread_fd(PROCESS_FD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
 long xwrite_fd(PROCESS_FD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
 long pty_ready(const FILEPTR *file, UWORD events) { (void)file; (void)events; abort(); }

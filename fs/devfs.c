@@ -329,8 +329,11 @@ static long _cdecl character_read(FILEPTR *file, char *buffer, long len)
 
     if (!device || !len) return 0;
     if (file->flags & GEMDOS_O_NDELAY) {
-        if (!console_input_status(HXFORM(device))) return EAGAIN;
-        len = 1;
+        LONG byte = console_try_input(HXFORM(device));
+
+        if (byte == EAGAIN) return byte;
+        *buffer = (char)byte;
+        return 1;
     }
     return xread_fd(device, len, buffer);
 }

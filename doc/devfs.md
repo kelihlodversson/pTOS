@@ -42,11 +42,16 @@ erase and line-kill processing, and CR/NL conversion. The termios commands
 support canonical and raw input, noncanonical `VMIN`/`VTIME`, and output
 CR/LF conversion. The window-size commands share one value across the pair.
 `PTOS_TCGETS` can identify a PTY by descriptor. Its stream rejects seeks.
+`PTOS_TIOCGPTINFO` returns the number and endpoint flags of a live PTY.
+`PTOS_TCSBRK` drains pending writes. The virtual link has no serial break
+signal.
 For `PTOS_TCFLSH` on the master, an input flush clears unread terminal
 output. Bytes already accepted by the slave are available to the slave
 after a master-side flush.
 `F_SETFL` with `O_NDELAY`, the status queries and `Fpoll_time64` work
-on both endpoints. Process-group job control and terminal-generated signals
+on both endpoints. On BIOS console nodes, nonblocking input reads queued
+characters without invoking the blocking line editor.
+Process-group job control and terminal-generated signals
 depend on a kernel session and process-group model.
 
 The master sees hangup when the last slave descriptor closes. The slave can

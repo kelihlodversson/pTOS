@@ -63,6 +63,7 @@ void panic(const char *fmt, ...)
     }
     abort();
 }
+void xterm(UWORD status) { (void)status; abort(); }
 void kproc_usage(PD *p, ULONG usage[8]) { (void)p; memset(usage,0,8*sizeof(*usage)); }
 PD *kproc_notification_parent(PD *p) { (void)p; return NULL; }
 KPROC *kproc_retain(PD *p) { return (KPROC *)p; }

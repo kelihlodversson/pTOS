@@ -147,13 +147,23 @@ SBYTE get_default_handle(int stdh)
     return default_handle[stdh];
 }
 
-WORD console_bios_handle(const struct fs_handle *handle)
+static WORD console_bios_handle(const struct fs_handle *handle)
 {
     if (handle->bios) return handle->bios;
 #if CONF_WITH_VOLUMEFS
     if (handle->slot) return devfs_bios_handle(handle->slot->f_xfs);
 #endif
     return 0;
+}
+
+WORD console_bios_access(const struct fs_handle *handle, BOOL write)
+{
+    WORD bios = console_bios_handle(handle);
+
+    if (bios && !handle->bios &&
+        (handle->slot->f_open_mode & MODE_FAC) == (write ? RO_MODE : WO_MODE))
+        return EACCDN;
+    return bios;
 }
 
 static WORD standard_bios(WORD standard)
@@ -412,6 +422,11 @@ static long getch(int h)
     return Bconin(h);
 }
 
+long console_try_input(WORD device)
+{
+    return constat(device) ? getch(device) : EAGAIN;
+}
+
 
 /*
  * xrawcin - Function 0x07 - Raw console input with no special key handling
@@ -488,11 +503,14 @@ long xauxin(void)
  */
 long xrawio(WORD parm)
 {
-    WORD standard = parm == 0xFF ? 0 : 1;
-    WORD bios = standard_bios(standard);
+    BOOL write = parm != 0xFF;
+    FS_HANDLE handle;
+    WORD bios;
     int device;
 
-    if (!bios) return 0;
+    if (fs_handle_lookup(write ? 1 : 0, &handle) != E_OK) return 0;
+    bios = console_bios_access(&handle, write);
+    if (!bios || bios == EACCDN) return bios;
     device = HXFORM(bios);
     if (parm == 0xFF)
         return constat(device) ? getch(device) : 0L;

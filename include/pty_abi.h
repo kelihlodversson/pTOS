@@ -8,12 +8,16 @@
 #define PTOS_TCSETS     0x5402
 #define PTOS_TCSETSW    0x5403
 #define PTOS_TCSETSF    0x5404
+#define PTOS_TCSBRK     0x5409
 #define PTOS_TCFLSH     0x540b
 #define PTOS_TIOCGWINSZ 0x5413
 #define PTOS_TIOCSWINSZ 0x5414
 #define PTOS_TIOCGPTN   0x5430
 #define PTOS_TIOCSPTLCK 0x5431
 #define PTOS_TIOCGPTLCK 0x5439
+#define PTOS_TIOCGPTINFO 0x5470
+
+#define PTOS_PTY_MASTER 1u
 
 #define PTOS_TCIFLUSH  0
 #define PTOS_TCOFLUSH  1
@@ -48,6 +52,11 @@ struct ptos_termios {
 
 struct ptos_winsize {
     uint16_t rows, cols, xpixel, ypixel;
+};
+
+struct ptos_pty_info {
+    uint32_t number;
+    uint32_t flags;
 };
 
 #endif

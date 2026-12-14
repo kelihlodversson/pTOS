@@ -41,8 +41,9 @@ void stdhdl_init(void);
 SBYTE get_default_handle(int stdh);
 
 long console_input_status(WORD device);
+long console_try_input(WORD device);
 struct fs_handle;
-WORD console_bios_handle(const struct fs_handle *handle);
+WORD console_bios_access(const struct fs_handle *handle, BOOL write);
 
 long xconstat(void);
 long xconostat(void);

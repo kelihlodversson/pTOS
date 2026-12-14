@@ -4,6 +4,40 @@
 #include "../../include/fpipe.h"
 #include "../../include/pty_abi.h"
 
+static void test_console_access(void)
+{
+    long read_only = Fopen("V:/dev/con", 0), write_only = Fopen("V:/dev/con", 1);
+    long input = Fdup(0), output = Fdup(1);
+    int input_denied = 0, output_denied = 0;
+
+    if (read_only >= 0 && output >= 0 && Fforce(1, read_only) == 0) {
+        output_denied = trap_1_ww(0x02, 'x') == -36 && Cconws("x") == -36 && Crawio('x') == -36;
+        (void)Fforce(1, output);
+    }
+    if (write_only >= 0 && input >= 0 && Fforce(0, write_only) == 0) {
+        input_denied = Cconis() == -36 && Crawio(0xff) == -36 && Crawcin() == -36;
+        (void)Fforce(0, input);
+    }
+    if (read_only >= 0 && input >= 0 && Fforce(0, read_only) == 0) {
+        char line[] = {2, 99, '?', '?'};
+        int nonblocking = Fcntl(read_only, GEMDOS_O_NDELAY, GEMDOS_F_SETFL) == 0 &&
+                          Fread(read_only, 1, line + 2) == -326 && Cconis() == 0;
+
+        if (nonblocking) {
+            Cconrs(line);
+            nonblocking = line[1] == 0 && line[2] == '?';
+        }
+        (void)Fforce(0, input);
+        ptest_assert_msg(nonblocking, "nonblocking console input and line read return with no key queued");
+    }
+    if (read_only >= 0) (void)Fclose(read_only);
+    if (write_only >= 0) (void)Fclose(write_only);
+    if (input >= 0) (void)Fclose(input);
+    if (output >= 0) (void)Fclose(output);
+    ptest_assert_msg(input_denied && output_denied,
+                     "GEMDOS console calls obey access after Fforce of a device node");
+}
+
 static void test_device_nodes(void)
 {
     char buffer[128], path[40] = "";
@@ -33,6 +67,7 @@ static void test_device_nodes(void)
     ptest_assert_msg(fd >= 0 && Fwrite(fd, 0, buffer) == -36,
                      "direct console node respects read-only access");
     if (fd >= 0) (void)Fclose(fd);
+    test_console_access();
     ptest_assert_msg(Fcreate("V:/dev/stray", 0) < 0 && Fdelete("V:/dev/null") < 0,
                      "only the kernel manages devfs nodes");
 
@@ -182,6 +217,7 @@ static void test_unix98_pty(void)
 {
     static const char echo[] = "ab\b \bc\r\n";
     struct ptos_termios term;
+    struct ptos_pty_info info;
     struct ptos_winsize winsize = { 44, 132, 0, 0 }, sample = {0};
     char path[40], other_path[40], buffer[32];
     int32_t lock = 1;
@@ -218,6 +254,13 @@ static void test_unix98_pty(void)
     slave = Fopen(path, 2 | GEMDOS_O_NDELAY);
     ptest_assert_msg(slave >= 0, "open unlocked slave");
     if (slave < 0) goto done;
+    ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&info, PTOS_TIOCGPTINFO) == 0 &&
+                     info.number == number && info.flags == PTOS_PTY_MASTER &&
+                     Fcntl(slave, (long)(uintptr_t)&info, PTOS_TIOCGPTINFO) == 0 &&
+                     info.number == number && !info.flags,
+                     "master and slave report the same PTY number and their endpoints");
+    ptest_assert_msg(Fcntl(master, 1, PTOS_TCSBRK) == 0 && Fcntl(slave, 1, PTOS_TCSBRK) == 0,
+                     "drain succeeds when both PTY endpoints have no queued writes");
     ptest_assert_msg(Fcntl(slave, (long)(uintptr_t)&winsize, PTOS_TIOCSWINSZ) == 0 &&
                      Fcntl(master, (long)(uintptr_t)&sample, PTOS_TIOCGWINSZ) == 0 &&
                      sample.rows == 44 && sample.cols == 132, "master and slave share terminal size");
@@ -276,6 +319,7 @@ static void test_unix98_pty(void)
     if (fd >= 0) (void)Fclose(fd);
     replacement = Fopen("V:/dev/ptmx", 2 | GEMDOS_O_NDELAY);
     ptest_assert_msg(ptmx_number(replacement, other_path) == number && reopened >= 0 &&
+                     Fcntl(reopened, (long)(uintptr_t)&info, PTOS_TIOCGPTINFO) == -33 &&
                      Fread(reopened, 1, buffer) == 0 && pty_poll(reopened, PTOS_POLLIN, PTOS_POLLIN | PTOS_POLLHUP),
                      "reusing a PTY number leaves the old slave disconnected");
 done:
