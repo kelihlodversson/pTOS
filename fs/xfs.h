@@ -11,7 +11,9 @@
 #define PTOS_XFS_EXT_VERSION 1
 
 #define XFS_IFMT      0170000
+#define XFS_IFCHR     0020000
 #define XFS_IFDIR     0040000
+#define XFS_IFBLK     0060000
 #define XFS_IFREG     0100000
 #define XFS_IFLNK     0120000
 #define XFS_APPEND    0x0008
@@ -95,6 +97,7 @@ struct ptos_xfs_mount {
 struct xfs_file {
     FILEPTR fp;
     BOOL io_busy;
+    BOOL block_device;
     const struct ptos_xfs_extensions *extensions;
 };
 

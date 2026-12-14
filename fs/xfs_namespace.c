@@ -27,6 +27,7 @@
 #include "xfs_buffer.h"
 #include "pathconf.h"
 #if CONF_WITH_VOLUMEFS
+#include "devfs.h"
 #include "volumefs_internal.h"
 #endif
 #include "kheap.h"
@@ -918,6 +919,13 @@ static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
 
     if (rc < 0)
         return rc;
+#if CONF_WITH_VOLUMEFS
+    {
+        const char *device = devfs_legacy_path(path);
+
+        if (device) path = device;
+    }
+#endif
     if (!vfs_valid_utf8((const UBYTE *)path,strlen(path))) {
         result->decoded=xfs_path_alloc(VFS_PATH_MAX);
         if (!result->decoded)

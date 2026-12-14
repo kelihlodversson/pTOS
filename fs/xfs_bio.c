@@ -292,6 +292,19 @@ BOOL xfs_bio_owns_drive(WORD drive)
     return FALSE;
 }
 
+BOOL xfs_bio_owns_unit(UWORD unit)
+{
+    WORD i;
+
+    for (i = 0; i < XFS_BIO_DEVICE_COUNT; i++) {
+        const BIO_DEVICE *dev = &devices[i];
+
+        if (dev->acquired && !dev->reserved && dev->di.valid && dev->volume.unit == unit)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /* Raw readers see flushed data. Raw writers cannot alter mounted sectors
  * under a filesystem which may retain metadata outside the block cache. */
 LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD sectors, BOOL write)

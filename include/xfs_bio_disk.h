@@ -34,6 +34,7 @@ LONG xfs_bio_check_media(WORD drive);
 void xfs_bio_accept_media(WORD drive);
 void xfs_bio_disk_lost(UWORD unit);
 BOOL xfs_bio_owns_drive(WORD drive);
+BOOL xfs_bio_owns_unit(UWORD unit);
 LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD sectors, BOOL write);
 LONG xfs_bio_flush(WORD drive);
 LONG xfs_bio_sync_all(void);

@@ -138,6 +138,7 @@ static const char double_nul[2] __attribute__ ((aligned (2))) = { 0, 0 };
 #endif
 
 
+#if !CONF_WITH_VOLUMEFS
 /*
  * SPECNAME - special name descriptor
  *
@@ -165,6 +166,7 @@ static const SPECNAME specname_table[] =
     { "prn:", 0x0000fffdL },
 };
 #define SN_ENTRIES  ARRAY_SIZE(specname_table)
+#endif
 
 
 /*
@@ -1232,13 +1234,12 @@ restrt:
 
     }
 
-    /*
-     * for Fopen(), Fcreate() we check for special names
-     */
     rc = 0;
     if ((fn == GEMDOS_FOPEN) || (fn == GEMDOS_FCREATE)) /* open, create */
     {
+#if !CONF_WITH_VOLUMEFS
         const SPECNAME *entry;
+#endif
 #if CONF_WITH_NATIVE_ABI
         WORD mode = (WORD)pw[2];
 #else
@@ -1249,6 +1250,7 @@ restrt:
 #else
         p = (char *)(uintptr_t)pwlong(pw, 1);
 #endif
+#if !CONF_WITH_VOLUMEFS
         for (i = 0, entry = specname_table; i < SN_ENTRIES; i++, entry++)
         {
             if (strcmp(p,entry->name) == 0)
@@ -1260,6 +1262,7 @@ restrt:
                 break;
             }
         }
+#endif
         if (fn == GEMDOS_FOPEN) {
             if (rc)
                 return native_fd && rc > 0
