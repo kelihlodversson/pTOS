@@ -97,6 +97,7 @@ static BOOL owns_top_stack(const KPROC *kproc);
  * native pointers and the user-range snapshot in this kernel-only record. */
 struct kproc {
     ULONG references;            /* live lookup plus explicit retained references */
+    KSCHED_CLEANUP_STATE legacy_cleanup;
 #if ARCH_M68K
     VADDR trap_handlers[TRAP_CLASS_COUNT];
 #endif
@@ -475,6 +476,14 @@ static KPROC *kproc_find(PD *pd)
         if (kproc->pd == pd)
             return kproc;
     return NULL;
+}
+
+KSCHED_CLEANUP_STATE *kproc_legacy_cleanup(PD *pd, UQUAD *identity)
+{
+    KPROC *process = pd ? kproc_find(pd) : NULL;
+
+    if (identity) *identity = process ? process->number : 0;
+    return process ? &process->legacy_cleanup : NULL;
 }
 
 #if ARCH_M68K

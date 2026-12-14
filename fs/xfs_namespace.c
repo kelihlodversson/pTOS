@@ -27,6 +27,7 @@
 #include "xfs_buffer.h"
 #include "pathconf.h"
 #if CONF_WITH_VOLUMEFS
+#include "devfs.h"
 #include "volumefs_internal.h"
 #endif
 #include "kheap.h"
@@ -551,6 +552,7 @@ typedef struct {
     XFS_VOLUME_ROUTE volume;
     WORD drive;
     BOOL cached;
+    BOOL device_alias;
     const char *name;
     char short_name[LEN_ZFNAME];
     char *long_name;
@@ -929,6 +931,7 @@ static LONG xfs_expand_device_alias(XFS_RESOLVED *result, const char **path)
         *out++ = *name >= 'A' && *name <= 'Z' ? *name + ('a' - 'A') : *name;
     *out = 0;
     if (!strcmp(component, "nul")) strcpy(component, "null");
+    result->device_alias = TRUE;
     *path = result->expanded;
     return E_OK;
 }
@@ -1341,6 +1344,12 @@ static LONG xfs_open_resolved(const char *path, UWORD mode, UWORD attr, BOOL cre
         xfs_release_path(&target);
         return EOPNOTSUPP;
     }
+#if CONF_WITH_VOLUMEFS
+    /* A classic BIOS name always opened a bidirectional device. */
+    if (target.device_alias && target.next.directory &&
+        devfs_is_legacy_character(ptos_xfs_dir_cookie(&target.next)))
+        mode = (mode & ~MODE_FAC) | RW_MODE;
+#endif
     rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, &target.next, mode, attr, create,
                                 out, &_xfs_failure),
                    xfs_release_path(&target));
@@ -1373,6 +1382,10 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create,
     rc = xfs_open_description(path, mode, attr, create, &file);
     if (rc < 0)
         return rc;
+#if CONF_WITH_VOLUMEFS
+    if (devfs_is_legacy_character(&file->fp.fc))
+        mode = (mode & ~MODE_FAC) | (file->fp.flags & MODE_FAC);
+#endif
     rc = xfs_alloc_handle(file, mode, FALSE, 0, max_fd);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);

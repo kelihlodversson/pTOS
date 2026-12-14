@@ -106,8 +106,12 @@ static LONG block_geometry(unsigned unit, BOOL probe, XFS_BIO_VOLUME *volume)
 
     if (!block_unit(unit))
         return EUNDEV;
-    if (probe && unit < NUMFLOPPIES)
-        return xfs_bio_volume(unit, TRUE, volume);
+    if (probe && unit < NUMFLOPPIES) {
+        /* Getbpb cannot reprobe a floppy while BIO owns its media. */
+        BOOL reprobe = !xfs_bio_owns_drive(unit);
+
+        return xfs_bio_volume(unit, reprobe, volume);
+    }
     disk = &units[unit];
     /* Getbpb caches the inserted floppy's capacity in the logical drive.
      * A floppy node is also visible before its first open probes media. */
@@ -354,6 +358,11 @@ static const DEVDRV character_device = {
 WORD devfs_bios_handle(const struct xfs_file *file)
 {
     return file && file->fp.dev == &character_device ? character_handle(&file->fp) : 0;
+}
+
+BOOL devfs_is_legacy_character(const struct fcookie *cookie)
+{
+    return cookie->fs == &devfs_driver && cookie->aux >= DEV_CON && cookie->aux <= DEV_NULL;
 }
 
 static DEVDRV * _cdecl device_getdev(fcookie *cookie, long *error)

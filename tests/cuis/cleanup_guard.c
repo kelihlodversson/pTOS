@@ -39,14 +39,14 @@ int main(void)
     tasks[0].execution.identity=11; tasks[1].execution.identity=12;
     pending=TRUE; /* Guard entry does not clear or consume an existing request. */
     ksched_cleanup_begin(&outer); ksched_cleanup_begin(&inner);
-    CHECK(ksched_cleanup_active() && ksched_cancellation_pending() && tasks[0].cleanup_depth==2);
+    CHECK(ksched_cleanup_active() && ksched_cancellation_pending() && tasks[0].cleanup.depth==2);
     ksched_cancel_point(); CHECK(!deliveries && ksched_termgrp(7)==EACCDN);
-    BAD(ksched_cleanup_end(&outer)); CHECK(tasks[0].cleanup_depth==2);
+    BAD(ksched_cleanup_end(&outer)); CHECK(tasks[0].cleanup.depth==2);
     BAD(ksched_cleanup_begin(&outer));
     run=&nested; CHECK(!ksched_cleanup_active() && !ksched_cancellation_pending());
     ksched_cleanup_begin(&child); CHECK(!child.thread && child.active);
     ksched_cleanup_end(&child); run=&parent;
-    CHECK(ksched_cleanup_active() && tasks[0].cleanup_depth==2);
+    CHECK(ksched_cleanup_active() && tasks[0].cleanup.depth==2);
     /* A real associated child owns its own ticket chain. Parent tickets and
      * pending cancellation survive nested guards and a rejected cross-owner
      * release, then authenticate again after restoration. */
@@ -55,15 +55,15 @@ int main(void)
     tasks[0].nested=&associated; run=&nested;
     CHECK(!ksched_cleanup_active() && !ksched_cancellation_pending());
     ksched_cleanup_begin(&child);
-    CHECK(child.thread==identity(2) && associated.cleanup_depth==1 && tasks[0].cleanup_depth==2);
+    CHECK(child.thread==identity(2) && associated.cleanup.depth==1 && tasks[0].cleanup.depth==2);
     CHECK(ksched_cleanup_active() && ksched_termgrp(7)==EINVFN);
     ksched_cancel_point(); CHECK(!deliveries);
     BAD(ksched_cleanup_end(&inner));
-    ksched_cleanup_end(&child); CHECK(!associated.cleanup_depth);
+    ksched_cleanup_end(&child); CHECK(!associated.cleanup.depth);
     tasks[0].nested=NULL; run=&parent;
-    CHECK(ksched_cleanup_active() && ksched_cancellation_pending() && tasks[0].cleanup_depth==2);
+    CHECK(ksched_cleanup_active() && ksched_cancellation_pending() && tasks[0].cleanup.depth==2);
     execution_cpu.current=&tasks[1]; CHECK(!ksched_cleanup_active() && ksched_cancellation_pending());
-    BAD(ksched_cleanup_end(&inner)); CHECK(!tasks[1].cleanup_depth);
+    BAD(ksched_cleanup_end(&inner)); CHECK(!tasks[1].cleanup.depth);
     execution_cpu.current=&tasks[0];
     tasks[0].execution.identity++; BAD(ksched_cleanup_end(&inner)); tasks[0].execution.identity--;
     tids[0]++; BAD(ksched_cleanup_end(&inner)); tids[0]--;
@@ -95,9 +95,29 @@ int main(void)
     ksched_cleanup_end(&outer);
     if (!setjmp(delivered)) { ksched_cancel_point(); abort(); }
     CHECK(deliveries==3 && delivered_status==(UWORD)-32 && !ksched_console_break_pending());
+
+    /* A classic child can use a managed parent's carrier without a THREAD. */
+    legacy_cleanup_process=&nested;
+    run=&nested;
+    ksched_cleanup_begin(&outer); ksched_cleanup_begin(&inner);
+    CHECK(!inner.thread && legacy_cleanup_state.depth==2 && ksched_cleanup_active());
+    ksched_console_break();
+    ksched_cancel_point(); CHECK(deliveries==3 && ksched_console_break_pending());
+    BAD(ksched_cleanup_end(&outer));
+    ksched_cleanup_end(&inner);
+    run=&parent;
+    CHECK(!ksched_cleanup_active() && !ksched_console_break_pending());
+    ksched_cancel_point(); CHECK(deliveries==3);
+    run=&nested;
+    ksched_cleanup_end(&outer);
+    CHECK(!ksched_cleanup_active() && ksched_console_break_pending());
+    if (!setjmp(delivered)) { ksched_cancel_point(); abort(); }
+    CHECK(deliveries==4 && delivered_status==(UWORD)-32 && !ksched_console_break_pending());
+
+    run=&parent;
     execution_cpu.current=NULL; ksched_cleanup_begin(&child); ksched_cleanup_end(&child);
-    CHECK(!tasks[0].cleanup_depth && !tasks[1].cleanup_depth && scheduler_model_flags==0x200);
-    puts("Production cleanup guard: pending latch, nested PROCESS, sibling THREAD, identity/LIFO rejection and explicit checkpoint: PASS");
+    CHECK(!tasks[0].cleanup.depth && !tasks[1].cleanup.depth && scheduler_model_flags==0x200);
+    puts("Production cleanup guard: pending latch, managed and classic owners, identity/LIFO rejection and explicit checkpoint: PASS");
     return 0;
 }
 

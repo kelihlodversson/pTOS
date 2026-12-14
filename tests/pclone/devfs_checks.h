@@ -11,7 +11,7 @@ static void test_device_nodes(void)
     unsigned chars = 0, directories = 0;
 
     ptest_begin("character and block device nodes");
-    fd = Fopen("NuL:", 2);
+    fd = Fopen("NuL:", 0);
     ptest_assert_msg(fd >= 0, "legacy mixed-case NUL: reaches devfs");
     if (fd >= 0) {
         ptest_assert_msg(Fwrite(fd, 3, "abc") == 3 && Fread(fd, 1, buffer) == 0,
@@ -22,7 +22,16 @@ static void test_device_nodes(void)
     ptest_assert_msg(fd >= 0, "existing device opens via Fcreate");
     if (fd >= 0) (void)Fclose(fd);
     fd = Fopen("CON:", 0);
-    ptest_assert_msg(fd >= 0 && Fseek(1, fd, 0) == 0, "legacy console retains GEMDOS terminal seek");
+    ptest_assert_msg(fd >= 0 && Fseek(1, fd, 0) == 0 && Fwrite(fd, 0, buffer) == 0,
+                     "legacy console retains terminal seek and permits writes in read-only mode");
+    if (fd >= 0) (void)Fclose(fd);
+    fd = Fopen("AUX:", 1);
+    ptest_assert_msg(fd >= 0 && Fread(fd, 0, buffer) == 0,
+                     "legacy AUX permits reads in write-only mode");
+    if (fd >= 0) (void)Fclose(fd);
+    fd = Fopen("V:/dev/con", 0);
+    ptest_assert_msg(fd >= 0 && Fwrite(fd, 0, buffer) == -36,
+                     "direct console node respects read-only access");
     if (fd >= 0) (void)Fclose(fd);
     ptest_assert_msg(Fcreate("V:/dev/stray", 0) < 0 && Fdelete("V:/dev/null") < 0,
                      "only the kernel manages devfs nodes");
@@ -63,6 +72,7 @@ static void test_device_nodes(void)
             ptest_assert_msg(Fread(fd, sizeof(bytes), bytes) == sizeof(bytes) &&
                              Fseek(1, fd, 0) == 1 && Fread(fd, sizeof(tail), tail) == sizeof(tail) &&
                              !memcmp(bytes + 1, tail, sizeof(tail)), "read and seek at byte offsets on a block node");
+            ptest_assert_msg(Fwrite(fd, 0, bytes) == -36, "block node respects read-only access");
             (void)Fclose(fd);
         }
     }
@@ -150,6 +160,9 @@ static void test_unix98_pty(void)
     long number, other, fd, dir;
 
     ptest_begin("Unix98 PTY pairs, terminal I/O and hangup");
+    fd = Fopen("PTMX:", 0);
+    ptest_assert_msg(fd >= 0 && Fwrite(fd, 0, buffer) == -36, "PTY alias respects read-only access");
+    if (fd >= 0) (void)Fclose(fd);
     master = Fopen("V:/dev/ptmx", 2 | GEMDOS_O_NDELAY);
     peer = Fopen("PTMX:", 2 | GEMDOS_O_NDELAY);
     number = ptmx_number(master, path);

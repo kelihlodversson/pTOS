@@ -8,6 +8,8 @@
 UNIT units[UNITSNUM];
 BLKDEV blkdev[BLKDEVNUM];
 DMD *drvtbl[BLKDEVNUM];
+static BOOL bio_mounted;
+static unsigned floppy_probes;
 
 /* Other endpoints share the provider's table but cannot take part in this test. */
 const DEVDRV pty_master_device = {0}, pty_slave_device = {0};
@@ -39,9 +41,14 @@ long kernel_trap(long call, long a, long b, long c, long d)
 
 LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 {
-    assert(drive == 0 && probe);
-    blkdev[drive].size = 2880;
-    *out = (XFS_BIO_VOLUME){ .unit = drive, .sectors = 2880, .sector_size = 512,
+    assert(drive == 0);
+    if (probe) {
+        floppy_probes++;
+        if (bio_mounted) return ESECNF; /* Getbpb refuses to disturb mounted media. */
+        blkdev[drive].size = 2880;
+    }
+    if (!blkdev[drive].size) return ESECNF;
+    *out = (XFS_BIO_VOLUME){ .unit = drive, .sectors = blkdev[drive].size, .sector_size = 512,
                             .removable = TRUE };
     return E_OK;
 }
@@ -53,6 +60,7 @@ LONG xfs_bio_media(WORD drive)
 }
 
 LONG disk_mediach(UWORD unit) { (void)unit; abort(); }
+BOOL xfs_bio_owns_drive(WORD drive) { assert(drive == 0); return bio_mounted; }
 BOOL xfs_bio_owns_unit(UWORD unit) { (void)unit; abort(); }
 LONG fs_sync(void) { abort(); }
 BOOL pty_live(const PTY_PAIR *pair) { (void)pair; abort(); }
@@ -92,6 +100,9 @@ int main(void)
     file.fc.aux = DEV_BLOCK;
     assert(device_stat(&file.fc, &attr) == E_OK && attr.size == 0);
     assert(block_open(&file) == E_OK && units[0].size == 0);
+    assert(floppy_probes == 1);
+    bio_mounted = TRUE;
+    assert(block_open(&file) == E_OK && floppy_probes == 1);
     assert(device_stat(&file.fc, &attr) == E_OK && attr.size == 2880L * 512L);
     file.pos = block_seek(&file, -32, 2);
     assert(file.pos == 2880L * 512L - 32L);

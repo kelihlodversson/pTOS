@@ -69,14 +69,12 @@ typedef struct kernel_task {
     BOOL process_completed, result_published;
     KSCHED_ADMISSION completion; /* producer ownership, independent of arena position */
     UWORD result_slot;          /* cell in that admission, never a task-table index */
-    UQUAD cleanup_serial, cleanup_ticket; /* Reject stale scope copies at a reused depth. */
-    ULONG cleanup_depth; /* Owned by this validated execution, never its carrier child. */
+    KSCHED_CLEANUP_STATE cleanup;
 #if CONF_WITH_SIGNALS
     KTHREAD *signal_waiter; /* borrowed only while the matching wait is armed */
 #endif
     BOOL cancel_boundary; /* only waits whose callers explicitly checkpoint */
     BOOL cancel_delivering; /* termination hooks must not recursively cancel */
-    BOOL console_break;
     KPROC *process;              /* observer identity, including after exit */
     KTHREAD *thread;            /* owns execution until root-safe reap */
 #if CONF_WITH_X86_64_MEMTEST
@@ -134,9 +132,7 @@ typedef struct ksched_nested {
     void *enclosing_launcher;     /* CPU-loaded launcher chain head at entry */
     ULONG tid;
     BOOL cancel_delivering;       /* this owner's termination hooks, never the carrier's */
-    BOOL console_break;
-    UQUAD cleanup_serial, cleanup_ticket;
-    ULONG cleanup_depth;          /* enclosing cleanup scopes stay with their owner */
+    KSCHED_CLEANUP_STATE cleanup; /* Enclosing scopes stay with their owner. */
     NESTED_STATE state;
 #if CONF_WITH_EXEC_REPLACE
     struct nested_exec *exec_preparing; /* this frame's Pexec(200), until its boundary */
@@ -748,12 +744,12 @@ static BOOL exec_handoff_matches(const KSCHED_EXEC_HANDOFF *tx)
         tx->root == kproc_user_root(run) &&
         kproc_exec_handoff_allowed(tx->process, tx->thread, tx->receipt != NULL) &&
         !ksched_cancellation_pending() && tx->cleanup.active &&
-        task->cleanup_depth == (tx->receipt ? 2UL : 1UL) &&
+        task->cleanup.depth == (tx->receipt ? 2UL : 1UL) &&
         tx->cleanup.depth == (tx->receipt ? 2UL : 1UL) &&
         (!tx->receipt || (!kproc_exec_replacement_validate(tx->receipt) &&
                           kproc_exec_image_sealable(tx->bundle) &&
                           kproc_exec_replacement_selected(tx->receipt) == tx->target)) &&
-        task->cleanup_ticket == tx->cleanup.ticket &&
+        task->cleanup.ticket == tx->cleanup.ticket &&
         proc_exec_stack_snapshot(&launcher, &syscall) &&
         launcher == tx->launcher && syscall == tx->old_syscall;
 }
@@ -848,7 +844,7 @@ LONG ksched_exec_handoff_test(const THREAD_STARTUP_ARGS *args, UWORD failure)
 #endif
     if (task && task->cancel_delivering) return EACCDN;
     if (!ksched_spawn_allowed() || task->nested || task->nested_prepared ||
-        task->replacement || task->cleanup_depth || task->completion_owner || task->dependents ||
+        task->replacement || task->cleanup.depth || task->completion_owner || task->dependents ||
         execution_cpu.pending_exec || !kproc_exec_handoff_allowed(task->process, task->thread, FALSE) ||
         !proc_exec_stack_snapshot(&launcher, &syscall)) return EACCDN;
     if (next_identity == ~(UQUAD)0 || task->test_handoffs == ~(ULONG)0) return EAGAIN;
@@ -963,7 +959,7 @@ LONG ksched_exec_replace(KPROC_EXEC_REPLACEMENT **receipt, KPROC_EXEC_IMAGE **bu
     if (task && task->nested && scheduler.active) return exec_replace_nested(task, receipt, bundle);
     if (task && task->cancel_delivering) return EACCDN;
     if (!ksched_spawn_allowed() || task->nested || task->nested_prepared ||
-        task->replacement || task->exec_retired || task->cleanup_depth != 1 ||
+        task->replacement || task->exec_retired || task->cleanup.depth != 1 ||
         task->completion_owner || task->dependents || execution_cpu.pending_exec ||
         !kproc_exec_handoff_allowed(task->process, task->thread, TRUE) ||
         kproc_exec_replacement_validate(*receipt) || !kproc_exec_image_sealable(*bundle) ||
@@ -1086,7 +1082,7 @@ static void exec_handoff_on_root(void)
     task = tx->task;
     if (tx->state != HANDOFF_TRANSFERRED || execution_cpu.current || execution_cpu.inflight ||
         task->execution.on_cpu || task->replacement != tx || task->state != TASK_REPLACING ||
-        task->cleanup_depth || task->cleanup_ticket || execution_cpu.loaded_launcher)
+        task->cleanup.depth || task->cleanup.ticket || execution_cpu.loaded_launcher)
         panic("exec handoff: missing root acknowledgment");
     tx->state = HANDOFF_QUIESCENT;
     if (!thread_startup_take_stacks(tx->startup, &stacks) ||
@@ -1485,32 +1481,26 @@ static KPROC *owner_process(const KERNEL_TASK *task)
 {
     return task->nested ? task->nested->process : task->process;
 }
-static ULONG *owner_cleanup_depth(KERNEL_TASK *task)
+static KSCHED_CLEANUP_STATE *owner_cleanup(KERNEL_TASK *task)
 {
-    return task->nested ? &task->nested->cleanup_depth : &task->cleanup_depth;
-}
-static UQUAD *owner_cleanup_serial(KERNEL_TASK *task)
-{
-    return task->nested ? &task->nested->cleanup_serial : &task->cleanup_serial;
-}
-static UQUAD *owner_cleanup_ticket(KERNEL_TASK *task)
-{
-    return task->nested ? &task->nested->cleanup_ticket : &task->cleanup_ticket;
+    return task->nested ? &task->nested->cleanup : &task->cleanup;
 }
 static BOOL *owner_cancel_delivering(KERNEL_TASK *task)
 {
     return task->nested ? &task->nested->cancel_delivering : &task->cancel_delivering;
 }
 
-static BOOL *owner_console_break(KERNEL_TASK *task)
+static KSCHED_CLEANUP_STATE *current_cleanup(const KTHREAD *thread)
 {
-    return task->nested ? &task->nested->console_break : &task->console_break;
+    return thread ? owner_cleanup(execution_cpu.current) : kproc_legacy_cleanup(run, NULL);
 }
 
 void ksched_console_break(void)
 {
-    if (ksched_cleanup_active()) {
-        *owner_console_break(execution_cpu.current) = TRUE;
+    KSCHED_CLEANUP_STATE *state = current_cleanup(ksched_exit_thread(run));
+
+    if (state && state->depth) {
+        state->console_break = TRUE;
         return;
     }
     xterm(-32);
@@ -1518,16 +1508,21 @@ void ksched_console_break(void)
 
 BOOL ksched_console_break_pending(void)
 {
-    return ksched_exit_thread(run) && *owner_console_break(execution_cpu.current);
+    const KSCHED_CLEANUP_STATE *state = current_cleanup(ksched_exit_thread(run));
+
+    return state && state->console_break;
 }
 
 BOOL ksched_cleanup_active(void)
 {
-    return ksched_exit_thread(run) && *owner_cleanup_depth(execution_cpu.current) != 0;
+    const KSCHED_CLEANUP_STATE *state = current_cleanup(ksched_exit_thread(run));
+
+    return state && state->depth != 0;
 }
 void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
 {
     KTHREAD *thread;
+    KSCHED_CLEANUP_STATE *state;
     uintptr_t flags = native_sched_irq_save();
     if (!scope || scope->active) panic("cleanup scope entered twice");
     memset(scope,0,sizeof(*scope));
@@ -1535,20 +1530,29 @@ void ksched_cleanup_begin(KSCHED_CLEANUP_SCOPE *scope)
     thread=ksched_exit_thread(run);
     if (thread) {
         KERNEL_TASK *task=execution_cpu.current;
-        if (!task->execution.identity || !owner_process(task) || owner_process(task)!=kthread_process(thread) ||
-            *owner_cleanup_depth(task)==0xffffffffUL || *owner_cleanup_serial(task)==~(UQUAD)0) panic("cleanup execution ownership invalid");
+        if (!task->execution.identity || !owner_process(task) || owner_process(task)!=kthread_process(thread))
+            panic("cleanup execution ownership invalid");
         scope->thread=thread; scope->process=owner_process(task);
         scope->execution=task->execution.identity; scope->tid=kthread_tid(thread);
-        scope->depth=++*owner_cleanup_depth(task);
-        scope->parent_ticket=*owner_cleanup_ticket(task);
-        scope->ticket=++*owner_cleanup_serial(task);
-        *owner_cleanup_ticket(task)=scope->ticket;
+        state = owner_cleanup(task);
+    } else {
+        state = kproc_legacy_cleanup(run, &scope->execution);
+    }
+    if (state) {
+        if (state->depth == UINT32_MAX || state->serial == ~(UQUAD)0)
+            panic("cleanup scope counter exhausted");
+        scope->depth = ++state->depth;
+        scope->parent_ticket = state->ticket;
+        scope->ticket = ++state->serial;
+        state->ticket = scope->ticket;
     }
     native_sched_irq_restore(flags);
 }
 void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
 {
     KTHREAD *thread;
+    KSCHED_CLEANUP_STATE *state;
+    UQUAD execution;
     uintptr_t flags = native_sched_irq_save();
     if (!scope || !scope->active || scope->caller!=run) panic("cleanup scope release ownership invalid");
     thread=ksched_exit_thread(run);
@@ -1556,12 +1560,19 @@ void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
         KERNEL_TASK *task=execution_cpu.current;
         if (thread!=scope->thread || !task || owner_process(task)!=scope->process ||
             kthread_process(thread)!=scope->process || kthread_tid(thread)!=scope->tid ||
-            task->execution.identity!=scope->execution || *owner_cleanup_depth(task)!=scope->depth ||
-            *owner_cleanup_ticket(task)!=scope->ticket || !scope->ticket || !scope->depth) panic("cleanup scope release is not nested in its execution");
-        --*owner_cleanup_depth(task);
-        *owner_cleanup_ticket(task)=scope->parent_ticket;
-    } else if (thread || scope->process || scope->tid || scope->depth || scope->execution ||
-               scope->ticket || scope->parent_ticket) panic("unmanaged cleanup changed execution");
+            task->execution.identity!=scope->execution) panic("cleanup scope release changed execution");
+        state = owner_cleanup(task);
+    } else {
+        state = kproc_legacy_cleanup(run, &execution);
+        if (thread || scope->process || scope->tid || execution != scope->execution)
+            panic("unmanaged cleanup changed execution");
+    }
+    if (state) {
+        if (state->depth != scope->depth || state->ticket != scope->ticket || !scope->ticket || !scope->depth)
+            panic("cleanup scope release is not nested in its execution");
+        --state->depth;
+        state->ticket = scope->parent_ticket;
+    }
     memset(scope,0,sizeof(*scope));
     native_sched_irq_restore(flags);
 }
@@ -1571,12 +1582,15 @@ void ksched_cleanup_end(KSCHED_CLEANUP_SCOPE *scope)
 void ksched_cancel_point(void)
 {
     KTHREAD *thread = ksched_exit_thread(run);
+    KSCHED_CLEANUP_STATE *state = current_cleanup(thread);
     UWORD status;
-    if (scheduler.stopping || !thread || ksched_cleanup_active() ||
-        *owner_cancel_delivering(execution_cpu.current)) return;
-    if (kproc_group_status(kthread_process(thread), &status)) xterm(status);
-    if (*owner_console_break(execution_cpu.current)) {
-        *owner_console_break(execution_cpu.current) = FALSE;
+    if (!state || state->depth) return;
+    if (thread) {
+        if (scheduler.stopping || *owner_cancel_delivering(execution_cpu.current)) return;
+        if (kproc_group_status(kthread_process(thread), &status)) xterm(status);
+    }
+    if (state->console_break) {
+        state->console_break = FALSE;
         xterm(-32);
     }
 }
@@ -1926,7 +1940,7 @@ BOOL ksched_nested_leave(KPROC *process)
     if (task->state != TASK_RUNNING || frame->carrier != task ||
         frame->carrier_execution != task->execution.identity ||
         frame->state != NESTED_STOPPED || !kthread_is_stopped(frame->thread) ||
-        task->nested_prepared || *owner_cleanup_depth(task) ||
+        task->nested_prepared || owner_cleanup(task)->depth ||
         run != frame->enclosing || kproc_live_pd(frame->enclosing_process) != run ||
         execution_cpu.loaded_launcher != frame->enclosing_launcher)
         panic("scheduler: nested exit restored the wrong enclosing execution");
@@ -1985,7 +1999,7 @@ static BOOL nested_exec_matches(KERNEL_TASK *task, const NESTED_EXEC *nx,
         frame->program == run && kproc_live_pd(frame->process) == run &&
         ksched_exit_thread(run) == frame->thread && kthread_process(frame->thread) == frame->process &&
         kthread_is_executing(frame->thread) && !frame->cancel_delivering &&
-        frame->cleanup_depth == 1 && !ksched_cancellation_pending() &&
+        frame->cleanup.depth == 1 && !ksched_cancellation_pending() &&
         !kproc_exec_replacement_validate(receipt) && kproc_exec_image_sealable(bundle) &&
         kproc_exec_replacement_selected(receipt) == nx->target &&
         kproc_exec_handoff_allowed(frame->process, frame->thread, TRUE) &&
