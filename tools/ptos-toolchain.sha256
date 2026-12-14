@@ -1,6 +1,6 @@
-# release: 1.0.4
-# homebrew-tap: b2e02a8da8120e1ea94261441dfdadd0909c400b
+# release: 1.0.5
+# homebrew-tap: dd78b4ebbd1efe482a92ef2df7363cb289fd4c8f
 # Official pTOS-toolchain release; update version, tap commit and hashes together.
-96b80ca147cad7507a0d0efc7b784ec6da877fb9620fbf872301d4a01117adbd  ptos-sdk-m68k_1.0.4_amd64.deb
-d9ea66ffcd60a62a8475f946ff7857184c1bd1c2564c44ea29eb8f8f3d066caa  ptos-sdk-arm_1.0.4_amd64.deb
-dd4b1e724ce8afe02764f831f6421557ff88c90853d247b1eb9485ab64736113  ptos-sdk-x86-64_1.0.4_amd64.deb
+bc6b2dc1ab1e06acb5c889e82422e33ffde24aae9c52e5ffb00a355bb18c9f63  ptos-sdk-m68k_1.0.5_amd64.deb
+8fb097563b7a1b2adc588cc7b3b486a18134d11a584d7f2d49d9e8d2c5b79d67  ptos-sdk-arm_1.0.5_amd64.deb
+73ba82a922f5b1c4dde169066cbd801fc4fd7151a213d95d71e0c5ba32b00504  ptos-sdk-x86-64_1.0.5_amd64.deb
