@@ -1451,6 +1451,32 @@ KTHREAD *ksched_exit_thread(PD *pd)
         return NULL;
     return owner_thread(task, pd);
 }
+
+#if CONF_WITH_VOLUMEFS
+/* The caller holds PROCESS membership during this nonblocking sample. */
+const char *ksched_thread_state(const KTHREAD *thread)
+{
+    KERNEL_TASK *task;
+    RUNQUEUE_GUARD guard;
+    const char *state = "unmanaged";
+
+    runqueue_enter(&guard);
+    for (task = scheduler.tasks; task; task = task->next_task) {
+        KSCHED_NESTED *frame;
+
+        for (frame = task->nested; frame; frame = frame->outer)
+            if (frame->thread == thread) break;
+        if (!frame && task->thread != thread) continue;
+        if (task->nested && frame != task->nested) state = "suspended";
+        else if (task->state == TASK_BLOCKED) state = "blocked";
+        else if (task == execution_cpu.current && task->state == TASK_RUNNING) state = "running";
+        else state = "runnable";
+        break;
+    }
+    runqueue_leave(&guard);
+    return state;
+}
+#endif
 /* Identity and termination-hook state of the validated logical owner. The
  * carrier's own PROCESS fields are never used on behalf of a nested child. */
 static KPROC *owner_process(const KERNEL_TASK *task)

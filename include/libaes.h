@@ -3,10 +3,12 @@
  * Current operation/extension support is listed in doc/libaes-compatibility.md. */
 #ifndef PTOS_LIBAES_H
 #define PTOS_LIBAES_H
+#define PTOS_AES_NATIVE_MESSAGES 1
 #include "obdefs.h"
 #include "aesglobal.h"
 #include "rsdefs.h"
 #include "gemmenu.h"
+#include "fpoll_abi.h"
 #define AES_GEM_TYPES
 #include "mform.h"
 #undef AES_GEM_TYPES
@@ -84,6 +86,33 @@ extern "C" {
 #define MU_M2 0x0008
 #define MU_MESAG 0x0010
 #define MU_TIMER 0x0020
+#define MU_IO 0x10000UL
+#define AES_LEGACY_BYTES 0x10000UL /* Name of an opaque legacy stream fragment. */
+#define AES_LEGACY_BYTES 0x10000UL /* Name of an opaque legacy stream fragment. */
+
+struct AES_MESSAGE_INFO {
+    uint32_t name;
+    int16_t sender;
+    size_t size;
+};
+
+struct EVNT_MULTI_RECT {
+    int16_t x, y, width, height;
+    uint16_t leave;
+};
+
+struct EVNT_MULTI_OPTS {
+    int64_t milliseconds;
+    uint16_t clicks, button_mask, button_state;
+    struct EVNT_MULTI_RECT rect[2];
+    PTOS_POLLFD *fds;
+    size_t fd_count;
+};
+
+struct EVNT_MULTI_OUTPUT {
+    int16_t x, y, buttons, modifiers, key, clicks;
+    struct AES_MESSAGE_INFO message;
+};
 #ifndef MO_ENTER
 #define MO_ENTER 0
 #define MO_LEAVE 1
@@ -134,18 +163,34 @@ short mt_appl_yield(AESGLOBAL *global_aes);
 short mt_evnt_timer(unsigned long interval, AESGLOBAL *global_aes);
 short mt_appl_getinfo(short type, short *out1, short *out2, short *out3, short *out4, AESGLOBAL *global_aes);
 short mt_appl_find(const char *name, AESGLOBAL *global_aes);
-short mt_appl_write(short id, short length, void *buffer, AESGLOBAL *global_aes);
-short mt_appl_read(short id, short length, void *buffer, AESGLOBAL *global_aes);
-short mt_evnt_mesag(short message[8], AESGLOBAL *global_aes);
+int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global);
+int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global);
+int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global);
+int32_t mt_evnt_mesag(struct AES_MESSAGE_INFO *message, AESGLOBAL *global);
+int32_t mt_evnt_multi(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
+                     struct EVNT_MULTI_OUTPUT *out, AESGLOBAL *global);
+/* Classic trap adapters call these entry points independently of the
+ * signatures selected for native GEM source. */
+short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global_aes);
+short mt_appl_read_16(short id, short length, void *buffer, AESGLOBAL *global_aes);
+short mt_appl_broadcast_16(const void *message, AESGLOBAL *global);
+short mt_evnt_mesag_16(short message[8], AESGLOBAL *global_aes);
 short mt_evnt_keybd(AESGLOBAL *global_aes);
 short mt_evnt_button(short clicks, short mask, short state, short *mx, short *my, short *buttons, short *modifiers, AESGLOBAL *global_aes);
 short mt_evnt_mouse(short leave, short x, short y, short width, short height, short *mx, short *my, short *buttons, short *modifiers, AESGLOBAL *global_aes);
 short mt_evnt_dclick(short rate, short set, AESGLOBAL *global_aes);
-short mt_evnt_multi(short events, short clicks, short button_mask, short button_state,
-                    short m1_leave, short m1_x, short m1_y, short m1_w, short m1_h,
-                    short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
-                    short message[], unsigned long interval, short *mx, short *my,
-                    short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global_aes);
+short mt_evnt_multi_16(short events, short clicks, short button_mask, short button_state,
+                       short m1_leave, short m1_x, short m1_y, short m1_w, short m1_h,
+                       short m2_leave, short m2_x, short m2_y, short m2_w, short m2_h,
+                       short message[], unsigned long interval, short *mx, short *my,
+                       short *buttons, short *modifiers, short *key, short *click_count, AESGLOBAL *global_aes);
+#if defined(AES_LEGACY_API) && !defined(GEMLIB_BUILDING_BINDINGS)
+#define mt_appl_write mt_appl_write_16
+#define mt_appl_read mt_appl_read_16
+#define mt_appl_broadcast mt_appl_broadcast_16
+#define mt_evnt_mesag mt_evnt_mesag_16
+#define mt_evnt_multi mt_evnt_multi_16
+#endif
 short mt_graf_handle(short *wchar, short *hchar, short *wbox, short *hbox, AESGLOBAL *global);
 /* Native VDI clients select surface-backed redraws before opening windows. */
 short mt_graf_surface_handle(AESGLOBAL *global);

@@ -45,14 +45,14 @@ static int display_checks(void)
     CHECK(!(*find_owner(run))->windows->next->display_regions && (*find_owner(run))->windows->next->display_regions_valid);
     CHECK(cuis_window_service(CUIS_WINDOW_DESTROY, cover, 0, 0, 0, 0) == E_OK);
     run = &second;
-    second_session = cuis_service(CUIS_SESSION_START, 0);
+    second_session = fixture_message_session();
     CHECK(read_ready_events(second_session,CUIS_READY_DISPLAY|CUIS_READY_TIMER,0) == CUIS_READY_TIMER);
     run = &first;
-    CHECK(cuis_stream_service(CUIS_STREAM_WRITE,second_session,0x10000,16,0,0) == 16);
+    CHECK(fixture_message_write(second_session,16) == 16);
     run = &second;
-    CHECK(read_ready_events(second_session,CUIS_READY_STREAM|CUIS_READY_DISPLAY|CUIS_READY_TIMER,16) ==
-          (CUIS_READY_STREAM|CUIS_READY_TIMER));
-    CHECK(cuis_stream_service(CUIS_STREAM_READ,second_session,0x20000,16,0,0) == 16);
+    CHECK(read_ready_events(second_session,CUIS_READY_MESSAGE|CUIS_READY_DISPLAY|CUIS_READY_TIMER,16) ==
+          (CUIS_READY_MESSAGE|CUIS_READY_TIMER));
+    CHECK(fixture_message_read(second_session,16) == 16);
     CHECK(cuis_display_lock(first_session, 1, 0) == EACCDN);
     CHECK(cuis_display_lock(second_session, 1, 0) == EAGAIN);
     CHECK(cuis_display_lock(second_session, 0, 0) == EACCDN);
@@ -103,7 +103,7 @@ static int display_checks(void)
     CHECK(REGION(a, 1) == 0);
     CHECK(cuis_display_lock(first_session, 0, 0) == E_OK);
     run = &second;
-    second_session = cuis_service(CUIS_SESSION_START, 0);
+    second_session = fixture_message_session();
     b = cuis_window_service(CUIS_WINDOW_CREATE, 5, 5, 10, 10, 0);
     CHECK(b >= 0 && cuis_window_service(CUIS_WINDOW_SHOW, b, 0, 0, 0, 0) == E_OK);
     run = &first;

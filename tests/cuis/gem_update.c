@@ -1,3 +1,4 @@
+#define AES_LEGACY_API
 #include "../x32_probe/exec.h"
 /* GEM update semantics and rectangle coverage across isolated processes. */
 #include <gem.h>

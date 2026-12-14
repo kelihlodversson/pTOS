@@ -13,7 +13,7 @@ static inline int scene_launch_console(LONG session, const char *path, const cha
     const char *args[] = {path, role, 0};
     PEXECVE_LAUNCH launch = {0};
     LONG pid, status;
-    LONG fd = cuis_native_call(CUIS_STREAM_RECEIPT,session,CUIS_RECEIPT_RESERVE_FD,
+    LONG fd = cuis_native_call(CUIS_CHILD_RECEIPT,session,CUIS_RECEIPT_RESERVE_FD,
                                CUIS_RECEIPT_CONSOLE,0,0,0);
 
     if (fd < 0) return 0;
@@ -22,7 +22,7 @@ static inline int scene_launch_console(LONG session, const char *path, const cha
     launch.envp = (uintptr_t)(args + 2);
     launch.process_fd = fd;
     pid = trap_1_wwlll(GEMDOS_PEXECVE,PEXECVE_START_ATTRS,(long)&launch,sizeof(launch),0);
-    if (cuis_native_call(CUIS_STREAM_RECEIPT,session,CUIS_RECEIPT_FINISH_LAUNCH,fd,0,0,0) < 0 ||
+    if (cuis_native_call(CUIS_CHILD_RECEIPT,session,CUIS_RECEIPT_FINISH_LAUNCH,fd,0,0,0) < 0 ||
         pid <= 0) return 0;
     status = Pwaitpid(pid,0,0);
     return status >= 0 && ((status & 0xffff) != 0) == fault;

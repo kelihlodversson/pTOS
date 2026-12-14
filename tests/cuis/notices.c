@@ -17,7 +17,7 @@ static int notice_checks(void)
     CUIS_DISPLAY_STATE display;
     CUIS_WINDOW_STATE window;
     next_handle = next_window_handle = 0;
-    run = &first; sa = cuis_service(CUIS_SESSION_START, 0);
+    run = &first; sa = fixture_message_session();
     a = cuis_window_service(CUIS_WINDOW_CREATE, 0, 0, 100, 100, 0);
     CHECK(a >= 0 && cuis_window_service(CUIS_WINDOW_POLICY, a, 2, 0, 0, 0) == EINVAL);
     CHECK(cuis_window_service(CUIS_WINDOW_POLICY, a, 1, 0, 0, 0) == E_OK);
@@ -52,7 +52,7 @@ static int notice_checks(void)
     CHECK(allocations == before);
     stream_input[0] = 77;
     CHECK(PUB(sa, a, CUIS_NOTICE_REDRAW) == E_OK && !wa->notices);
-    CHECK(cuis_stream_service(CUIS_STREAM_READ, sa, 0x20000, 16, 0, 0) == 16 && stream_output[0] == 77);
+    CHECK(fixture_message_read(sa,16) == 16 && stream_output[0] == 77);
     CHECK(cuis_notice_service(CUIS_NOTICE_PEEK,sa,0,0,0,0,0) == 0);
     damage_windows();
     CHECK(NP(sa) == CUIS_NOTICE_REDRAW);
@@ -61,7 +61,7 @@ static int notice_checks(void)
     CHECK(NP(sa) == CUIS_NOTICE_REDRAW);
     notice_withdraw_on_copy = TRUE;
     CHECK(PUB(sa,a,CUIS_NOTICE_REDRAW) == E_CHNG && !input_bad_idle);
-    CHECK(!(*find_owner(run))->stream_bytes && !wa->notices);
+    CHECK(!unix_socket_mailbox_ready(sa) && !wa->notices);
     /* Clicking a visible part of the background requests topping, not focus. */
     wa->pointer_head = wa->pointer_count = 0;
     pointer_initialized = TRUE; pointer_width = pointer_height = 200;
@@ -73,9 +73,9 @@ static int notice_checks(void)
     CHECK(cuis_keyboard_event(0x1234) && wb->key_count == 1 && !wa->key_count);
     damage_windows();
     CHECK(wa->notices == (CUIS_NOTICE_ACTIVATE | CUIS_NOTICE_REDRAW) && NP(sa) == CUIS_NOTICE_ACTIVATE);
-    (*find_owner(run))->stream_bytes = CUIS_STREAM_BYTES;
+    fixture_mailbox(sa)->full = TRUE;
     CHECK(PUB(sa, a, CUIS_NOTICE_ACTIVATE) == EAGAIN && wa->notices == (CUIS_NOTICE_ACTIVATE | CUIS_NOTICE_REDRAW));
-    (*find_owner(run))->stream_bytes = 0;
+    fixture_mailbox(sa)->full = FALSE;
     CHECK(PUB(sa, a, CUIS_NOTICE_ACTIVATE) == E_OK && wa->notices == CUIS_NOTICE_REDRAW);
     CHECK(NP(sa) == CUIS_NOTICE_REDRAW);
     CHECK(PUB(sa, a, CUIS_NOTICE_REDRAW) == E_OK && !wa->notices);

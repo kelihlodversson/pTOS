@@ -33,7 +33,7 @@ WORD aes_modal_wait(MODAL_CONTEXT *aes_modal, WORD *results)
 {
     WORD ready;
     if (!aes_modal->ok) return 0;
-    ready = mt_evnt_multi(MU_KEYBD|MU_BUTTON,2,255,1,0,0,0,0,0,0,0,0,0,0,NULL,0,
+    ready = mt_evnt_multi_16(MU_KEYBD|MU_BUTTON,2,255,1,0,0,0,0,0,0,0,0,0,0,NULL,0,
                           &results[0],&results[1],&results[2],&results[3],&results[4],&results[5],aes_modal->global);
     if (!ready) aes_modal->ok = FALSE;
     return ready;

@@ -7,6 +7,7 @@
 #include "../../lib/aes/transport.h"
 #include "../../lib/aes/lifecycle.h"
 #include "process_identity.h"
+#include "cuis_poll.h"
 #include "../../lib/entry_role.h"
 
 #undef CHECK
@@ -75,8 +76,10 @@ LONG cuis_call6(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQU
 {
     LONG peer;
     (void)a; (void)e; (void)f;
-    if (function == CUIS_ENDPOINT_FD)
-        return b == 0 ? (LONG)a : E_OK;
+    if (function == CUIS_ENDPOINT_FD) {
+        if (b == CUIS_FD_MESSAGE && c) *(UQUAD *)(uintptr_t)c = a;
+        return b == CUIS_FD_RELEASE ? E_OK : (LONG)a;
+    }
     if (function == CUIS_SESSION_START)
         return fail_registration ? EACCDN : cuis_call(function,(LONG)a);
     if (function == CUIS_ENDPOINT_PUBLISH) return E_OK;

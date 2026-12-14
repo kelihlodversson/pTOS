@@ -204,13 +204,20 @@ static LONG poll_wait(void *entries, ULONG nfds, BOOL bound, QUAD timeout, UQUAD
             goto done;
         }
         for (i = 0; i < nfds; i++) {
-            UQUAD expected = bound ? ((PTOS_BOUND_POLLFD *)entries)[i].binding : 0;
-            PROCESS_FD fd = poll_entry(entries, bound, i)->fd;
+            PTOS_BOUND_POLLFD *entry = bound ? &((PTOS_BOUND_POLLFD *)entries)[i] : NULL;
+            PTOS_POLLFD *pollfd = poll_entry(entries, bound, i);
+            BOOL capture = entry && (pollfd->events & PTOS_POLL_CAPTURE_BINDING);
+            UQUAD expected = entry && !capture ? entry->binding : 0;
+            BOOL absent = entry && !capture && !expected && (pollfd->events & PTOS_POLL_EXACT_BINDING);
 
-            if (fd <= max_fd) {
-                result = poll_pin(wait.files, fd, expected, &references[i]);
+            if (!absent && pollfd->fd <= max_fd) {
+                result = poll_pin(wait.files, pollfd->fd, expected, &references[i]);
                 if (result)
                     goto done;
+            }
+            if (capture) {
+                entry->binding = references[i].generation;
+                pollfd->events = (pollfd->events & ~PTOS_POLL_CAPTURE_BINDING) | PTOS_POLL_EXACT_BINDING;
             }
         }
         /* Snapshot admission ends with the non-yielding pins. The separate

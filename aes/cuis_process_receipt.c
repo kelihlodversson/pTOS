@@ -62,11 +62,10 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
     PROCESS_FD_BINDING binding = {0};
     PROCESS_FD_BINDING console = {0};
     struct cuis_process_receipts *table = NULL;
-    UBYTE *stream = NULL;
     CUIS_CLIENT *client;
     ULONG i, launcher = kthread_tid(ksched_exit_thread(run));
     LONG fd = -1, result = EACCDN;
-    BOOL need_table, need_stream;
+    BOOL need_table;
     UQUAD flags = cuis_input_lock();
 
     client = owned_client(session);
@@ -75,16 +74,11 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
         return EACCDN;
     }
     need_table = !client->process_receipts;
-    need_stream = (policy & CUIS_RECEIPT_OBSERVE) && !client->stream_data;
     cuis_input_unlock(flags);
     if (need_table) {
         table = kalloc(sizeof(*table));
         if (!table) { result = ENSMEM; goto done; }
         memset(table, 0, sizeof(*table));
-    }
-    if (need_stream) {
-        stream = kalloc(CUIS_STREAM_BYTES * (1 + sizeof(UWORD)));
-        if (!stream) { result = ENSMEM; goto done; }
     }
     fd = xpfdopen();
     if (fd < 0) { result = fd; goto done; }
@@ -117,10 +111,6 @@ static LONG reserve_process_receipt(UQUAD session, UQUAD policy)
                 client->process_receipts = table;
                 table = NULL;
             }
-            if (!client->stream_data && stream) {
-                client->stream_data = stream;
-                stream = NULL;
-            }
             store->slot[i].fd = binding;
             store->slot[i].generation = ++client->process_receipt_generation;
             store->slot[i].launcher = launcher;
@@ -140,7 +130,6 @@ done:
         process_fd_close_exact(run, &binding);
     process_fd_unpin(&binding);
     process_fd_unpin(&console);
-    if (stream) kfree(stream);
     if (table) kfree(table);
     client_put(client);
     return result;
@@ -235,19 +224,63 @@ static CUIS_PROCESS_SLOT *next_process_receipt(CUIS_CLIENT *client, CUIS_PROCESS
     return selected;
 }
 
-LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+static LONG prepare_message_socket(ULONG endpoint)
+{
+    unsigned i;
+
+    for (i = 0; i < CUIS_RECEIPT_SLOTS; i++) {
+        PROCESS_FD_BINDING binding = {0};
+        CUIS_PROCESS_RECEIPT receipt;
+        UBYTE frame[PTOS_AES_HEADER_SIZE + 12] = {0};
+        UBYTE *payload = frame + PTOS_AES_HEADER_SIZE;
+        UQUAD flags = cuis_input_lock();
+        CUIS_CLIENT *client = find_handle(endpoint);
+        PD *owner = client ? client->owner : NULL;
+        CUIS_PROCESS_SLOT *slot;
+        UWORD status;
+        LONG result = E_OK;
+
+        if (!client || !client->message_socket) {
+            cuis_input_unlock(flags);
+            return client ? E_OK : EACCDN;
+        }
+        slot = next_process_receipt(client,&receipt,&binding);
+        if (slot && !binding.file.owned) {
+            /* CH_EXIT's payload is the six trailing GEM WORDs in network
+             * order. PID and status come from the retained PROCESS record. */
+            ptos_aes_message_header(frame,90);
+            status = receipt.completion.kind == PROCESS_COMPLETION_SIGNAL ?
+                (UWORD)receipt.completion.signal << 8 : receipt.completion.status;
+            payload[2] = (UWORD)receipt.completion.pid >> 8;
+            payload[3] = (UBYTE)receipt.completion.pid;
+            payload[4] = status >> 8;
+            payload[5] = (UBYTE)status;
+            result = unix_socket_mailbox_publish(endpoint,0,PTOS_RECORD_CHILD_EXIT,frame,sizeof(frame));
+            if (result >= 0) {
+                binding = slot->fd;
+                memset(slot,0,sizeof(*slot));
+            }
+        }
+        cuis_input_unlock(flags);
+        if (result < 0 || !binding.file.owned)
+            return result;
+        process_fd_close_exact(owner,&binding);
+        process_fd_unpin(&binding);
+    }
+    return E_OK;
+}
+
+LONG cuis_child_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
     KSCHED_CLEANUP_SCOPE scope = {0};
-    CUIS_PROCESS_RECEIPT requested, ready = {0};
+    CUIS_PROCESS_RECEIPT ready = {0};
     PROCESS_FD_BINDING binding = {0};
-    UBYTE packet[32];
     CUIS_PROCESS_SLOT *slot;
     CUIS_CLIENT *client;
     UQUAD flags;
     LONG result;
-    BOOL words = action == CUIS_RECEIPT_PUBLISH_COMPLETION && (d & CUIS_STREAM_WORDS);
 
-    if (action < CUIS_RECEIPT_RESERVE_FD || action > CUIS_RECEIPT_PUBLISH_COMPLETION)
+    if (action < CUIS_RECEIPT_RESERVE_FD || action > CUIS_RECEIPT_FLUSH || action == 8 /* Retired userspace publication. */)
         return EINVFN;
     if (session > 0x7fffffffULL)
         return EINVAL;
@@ -269,21 +302,19 @@ LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c,
             finish_process_receipt(run, &binding, drop);
         goto done;
     }
-    if (b != sizeof(requested) || !a || a > 0x100000000ULL - b || (a & 3)) {
-        result = EINVAL;
+    if (action == CUIS_RECEIPT_FLUSH) {
+        if (a || b || c || d) { result = EINVAL; goto done; }
+        flags = cuis_input_lock();
+        client = owned_client(session);
+        result = client && client->message_socket && !ksched_cancellation_pending() ? E_OK : EACCDN;
+        cuis_input_unlock(flags);
+        if (result == E_OK) {
+            result = prepare_message_socket((ULONG)session);
+            if (result == EAGAIN) result = E_OK; /* The full socket already wakes the receiver. */
+        }
         goto done;
     }
-    if (action == CUIS_RECEIPT_PUBLISH_COMPLETION) {
-        if (words) d &= ~(UQUAD)CUIS_STREAM_WORDS;
-        if (!c || !d || d > sizeof(packet) || c > 0x100000000ULL - d || (words && (d & 1))) {
-            result = EINVAL; goto done;
-        }
-        result = kproc_copy_from_user_checked(&requested, a, sizeof(requested));
-        if (!result)
-            result = kproc_copy_from_user_checked(packet, c, (ULONG)d);
-        if (result)
-            goto done;
-    } else if (action != CUIS_RECEIPT_NEXT_COMPLETION || c || d) {
+    if (b != sizeof(ready) || !a || a > 0x100000000ULL - b || (a & 3) || c || d) {
         result = EINVAL;
         goto done;
     }
@@ -292,19 +323,8 @@ LONG cuis_stream_receipt(UQUAD session, UQUAD action, UQUAD a, UQUAD b, UQUAD c,
     if (!client || ksched_cancellation_pending()) {
         result = EACCDN;
     } else {
-        slot = next_process_receipt(client, &ready, action == CUIS_RECEIPT_NEXT_COMPLETION ? &binding : NULL);
-        if (action == CUIS_RECEIPT_NEXT_COMPLETION)
-            result = slot ? 1 : 0;
-        else if (!slot || requested.slot != ready.slot || requested.generation_low != ready.generation_low ||
-                 requested.generation_high != ready.generation_high || requested.reserved ||
-                 CUIS_STREAM_BYTES - client->stream_bytes < d)
-            result = EAGAIN;
-        else {
-            stream_append(client, packet, (ULONG)d, client->aes_id, TRUE, words);
-            binding = slot->fd;
-            memset(slot, 0, sizeof(*slot));
-            result = E_OK;
-        }
+        slot = next_process_receipt(client, &ready, &binding);
+        result = slot ? 1 : 0;
     }
     cuis_input_unlock(flags);
     if (result == 1 && action == CUIS_RECEIPT_NEXT_COMPLETION) {

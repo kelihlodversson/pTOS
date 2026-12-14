@@ -1,4 +1,5 @@
 /* Normal GEM source: exercise all input masks through the shared DSO. */
+#define AES_LEGACY_API
 #include <gem.h>
 #include "../elf_client.h"
 #include <unistd.h>

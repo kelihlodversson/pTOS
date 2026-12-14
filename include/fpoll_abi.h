@@ -22,6 +22,11 @@
 /* Fpoll_time64 count flag. With this bit set, the array uses PTOS_BOUND_POLLFD. */
 #define PTOS_POLL_BINDINGS 0x80000000UL
 
+/* Bound-entry events. Capture is replaced by Exact on return. A captured
+ * zero means the nonnegative fd was absent at admission. */
+#define PTOS_POLL_CAPTURE_BINDING 0x8000
+#define PTOS_POLL_EXACT_BINDING   0x4000
+
 #ifndef __ASSEMBLER__
 #include "portab.h"
 
@@ -34,7 +39,7 @@ typedef char PTOS_POLLFD_ABI_SIZE[sizeof(PTOS_POLLFD) == 8 ? 1 : -1];
 
 typedef struct {
     PTOS_POLLFD pollfd;
-    UQUAD binding;             /* Zero accepts the current binding. */
+    UQUAD binding;             /* Without Exact, zero accepts the current binding. */
 } PTOS_BOUND_POLLFD;
 typedef char PTOS_BOUND_POLLFD_ABI_SIZE[sizeof(PTOS_BOUND_POLLFD) == 16 ? 1 : -1];
 #endif

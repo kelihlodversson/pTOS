@@ -11,11 +11,11 @@
 #include "string.h"
 #define VERIFY(c) do { if (!(c)) { fprintf(stderr,"lifecycle:%d\n",__LINE__); return 1; } } while (0)
 static WORD packet[CUIS_BATCH_BYTES/2], stream[256];
-static LONG token, work, tag, read_offset, read_bytes;
+static LONG token, work, tag;
 static LONG result_id = EFILNF, result_offset, result_bytes;
 static ULONG bytes, queued, consumed, request_start, published, rejected, resets, windows;
-static BOOL reset_fails, reset_busy, last_poll, pending_notice, notice_blocked;
-static LONG phase, published_result_token;
+static BOOL reset_fails, reset_busy, reset_appends, last_poll, pending_notice, notice_blocked;
+static LONG phase, published_token;
 static BOOL published_result, late_refusal, self_receipt;
 static BOOL override_head;
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global)
@@ -38,52 +38,19 @@ LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD
     if (reset_busy) return EAGAIN;
     resets++;
     if (reset_fails) return EACCDN;
+    if (reset_appends) {
+        memset((UBYTE *)stream + queued,0,16);
+        stream[queued/2] = WM_REDRAW;
+        stream[queued/2+3] = 7;
+        queued += 16;
+        reset_appends = FALSE;
+    }
     windows = 0; return E_OK;
 }
-UQUAD aes_gemdos_call(ULONG fn, UQUAD fd, UQUAD arg, UQUAD command)
-{
-    const CUIS_STREAM_REQUEST *request = (const CUIS_STREAM_REQUEST *)(uintptr_t)arg;
-    CUIS_STREAM_STATE *head;
-    ULONG length;
-    LONG offset;
-
-    (void)fd;
-    if (fn != GEMDOS_FCNTL32 || command != CUIS_FD_STREAM) return (QUAD)EINVFN;
-    length = request->length;
-    if (request->session != 43 || queued - consumed < length ||
-        (request->expected_head && request->expected_head != consumed + 1)) return (QUAD)EAGAIN;
-    head = (CUIS_STREAM_STATE *)(uintptr_t)request->output;
-    *head = (CUIS_STREAM_STATE){0};
-    head->head = consumed + 1;
-    head->queued = queued - consumed;
-    offset = consumed >= request_start && consumed + length <= request_start + bytes ?
-        (LONG)(consumed - request_start) : EFILNF;
-    if (override_head) {
-        if (result_id > 0 && result_bytes == (LONG)length) {
-            head->batch = result_id;
-            head->batch_offset = result_offset;
-            head->flags = CUIS_STREAM_BATCH_RESULT;
-        } else if (result_id == EFILNF && token && read_offset >= 0 && read_bytes == (LONG)length) {
-            head->batch = token;
-            head->batch_offset = read_offset;
-        }
-    } else if (offset >= 0) {
-        head->batch = published_result ? published_result_token : token;
-        head->batch_offset = offset;
-        if (published_result) head->flags = CUIS_STREAM_BATCH_RESULT;
-    }
-    if ((head->flags & CUIS_STREAM_BATCH_RESULT) && token == (LONG)head->batch && phase == CUIS_BATCH_FINISHED)
-        head->flags |= CUIS_STREAM_BATCH_COMPLETE;
-    if (self_receipt) head->flags |= CUIS_STREAM_OWN_RECEIPT;
-    memcpy((void *)(uintptr_t)request->buffer,(UBYTE *)stream + consumed,length);
-    if (!request->flags) consumed += length;
-    return length;
-}
-
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
     ULONG batch=~(ULONG)0;
-    if (fn==CUIS_STREAM_BATCH) {
+    if (fn==CUIS_SHUTDOWN_BATCH) {
         batch=(ULONG)(b>>32);
         b=(ULONG)b;
     }
@@ -127,7 +94,7 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         if (f != (work==CUIS_BATCH_REPLY || work==CUIS_BATCH_DRAINED ? (UQUAD)work:0)) return EAGAIN;
         if (c || d) { bytes = d; memcpy(packet,(void *)(uintptr_t)c,bytes); }
         published_result = work==CUIS_BATCH_REPLY || work==CUIS_BATCH_DRAINED;
-        published_result_token = token;
+        published_token = token;
         request_start = queued; memcpy((UBYTE *)stream+queued,packet,bytes);
         queued += bytes; published++; work = 0;
         if (published_result && e) token=0;
@@ -141,12 +108,56 @@ static void begin(BOOL acc, WORD consent, const WORD *request, ULONG size)
     token++; work = CUIS_BATCH_REQUEST; tag = acc ? APP_ACCESSORY : APP_APPLICATION;
     bytes = size; memcpy(packet,request,size);
     queued = consumed = published = rejected = resets = 0;
-    read_offset = EFILNF; read_bytes = 0; reset_fails = reset_busy = pending_notice = notice_blocked = published_result = FALSE; phase = 2; windows = 2;
+    reset_fails = reset_busy = reset_appends = pending_notice = notice_blocked = published_result = FALSE;
+    phase = 2; windows = 2;
     aes_lifecycle_write(SWM_NEWMSG,consent,0,NULL,&aes_global);
 }
+static LONG test_receive(WORD message[8], BOOL polling)
+{
+    PTOS_SOCKET_RECORD record = {0};
+    LONG offset, result;
+    WORD name;
+
+    if (queued - consumed < 16) return EAGAIN;
+    memcpy(message,(UBYTE *)stream + consumed,16);
+    name = message[0];
+    record.serial_low = consumed + 1;
+    record.tail_low = queued;
+    offset = consumed >= request_start && consumed + 16 <= request_start + bytes ?
+        (LONG)(consumed - request_start) : EFILNF;
+    if (override_head) {
+        if (result_id > 0 && result_bytes == 16) {
+            record.tag = result_id;
+            record.part = result_offset;
+            record.provenance = CUIS_BATCH_FINISHED == phase ? PTOS_RECORD_BATCH_COMPLETE : PTOS_RECORD_BATCH_REFUSAL;
+        }
+    } else if (offset >= 0) {
+        record.tag = published_token;
+        record.part = offset;
+        record.provenance = published_result ? PTOS_RECORD_BATCH_REFUSAL : PTOS_RECORD_BATCH_REQUEST;
+    }
+    if (name == CH_EXIT && self_receipt) record.provenance = PTOS_RECORD_CHILD_EXIT;
+    result = aes_lifecycle_record_prepare(&aes_global,&record,name,
+                                          name >= WM_REDRAW && name <= WM_MOVED && message[3] > 0,polling);
+    if (result < 0) return result;
+    consumed += 16;
+    record.tail_low = queued;
+    if (!result) return 0;
+    if (record.provenance == PTOS_RECORD_APPLICATION &&
+        (name == CH_EXIT || name == AP_TERM || name == AC_CLOSE || name == AP_TFAIL || name == SHUT_COMPLETED))
+        return 0;
+    if (record.provenance == PTOS_RECORD_BATCH_REFUSAL && name == SHUT_COMPLETED) {
+        memset(message,0,16);
+        message[0] = AP_TFAIL;
+        message[1] = 1;
+    }
+    aes_lifecycle_record_finish(&aes_global,&record,message[0]);
+    return 16;
+}
+
 static LONG next(WORD message[8])
 {
-    LONG result = aes_lifecycle_read(message,16,&aes_global,FALSE,FALSE);
+    LONG result = test_receive(message,FALSE);
     return result == 16 ? E_OK : result == 0 ? EAGAIN : result;
 }
 static LONG deliver(WORD message[8])
@@ -172,6 +183,7 @@ int main(void)
     WORD refusal[8] = { AP_TFAIL,23,0,0,0,0,0,0 };
     WORD message[8], term[8] = { AP_TERM,-1,0,0,0,AP_TERM,0,0 };
     aes_global.ap_3resv = &context;
+    context.session = 42;
     begin(FALSE,NM_APTERM,request,16); /* AC_CLOSE cannot reset an application. */
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && rejected == 1 && !published && !resets && windows == 2);
     request[8] = 1234;
@@ -194,13 +206,6 @@ int main(void)
     VERIFY(next(message) == E_OK && message[0] == AC_CLOSE && resets == 1);
     VERIFY(next(message) == E_OK && message[0] == AP_TERM && resets == 1);
     /* Identical payloads without authenticated stream provenance are ignored. */
-    read_offset = EFILNF;
-    VERIFY(deliver(term) == EAGAIN);
-    read_offset = 0; read_bytes = 8;
-    VERIFY(deliver(term) == EAGAIN);
-    read_bytes = 16; read_offset = 1;
-    VERIFY(deliver(term) == EAGAIN);
-    token = 0;
     VERIFY(deliver(term) == EAGAIN);
     begin(FALSE,NM_APTERM,term,16);
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && published == 1 && next(message) == E_OK && !resets);
@@ -213,27 +218,35 @@ int main(void)
     notice_blocked = FALSE;
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && published == 1);
     VERIFY(next(message) == E_OK && message[0] == WM_REDRAW && !resets);
-    /* A late notice behind the request is obsolete even if its ID is reused. */
-    memset((UBYTE *)stream+queued,0,32);
+    /* A late window notice is obsolete even if its ID is reused.
+     * A desktop redraw behind the same request remains deliverable. */
+    memset((UBYTE *)stream+queued,0,48);
     stream[queued/2] = WM_REDRAW; stream[queued/2+3] = 7;
-    stream[queued/2+8] = 1234; queued += 32;
+    stream[queued/2+8] = WM_REDRAW;
+    stream[queued/2+16] = 1234; queued += 48;
     reset_busy = TRUE;
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == EAGAIN && last_poll);
+    VERIFY(test_receive(message,TRUE) == EAGAIN && last_poll);
     VERIFY(consumed == 16 && !resets && aes_lifecycle_wait_display(&aes_global) && !rejected);
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == EAGAIN && consumed == 16);
-    reset_busy = FALSE;
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 16 && message[0] == AC_CLOSE && resets == 1);
+    VERIFY(test_receive(message,TRUE) == EAGAIN && consumed == 16);
+    reset_busy = FALSE; reset_appends = TRUE;
+    VERIFY(test_receive(message,FALSE) == 16 && message[0] == AC_CLOSE && resets == 1 && !last_poll);
     VERIFY(!aes_lifecycle_wait_display(&aes_global)); windows = 1; /* A new window reused ID 7. */
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 16 && message[0] == AC_CLOSE);
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 0 && windows == 1);
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 16 && message[0] == 1234);
+    VERIFY(test_receive(message,TRUE) == 16 && message[0] == AC_CLOSE);
+    VERIFY(test_receive(message,TRUE) == 0 && windows == 1);
+    VERIFY(test_receive(message,TRUE) == 16 && message[0] == WM_REDRAW && !message[3]);
+    VERIFY(test_receive(message,TRUE) == 16 && message[0] == 1234);
+    VERIFY(test_receive(message,TRUE) == 0 && consumed == queued);
     begin(TRUE,0,request,32);
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK);
     reset_busy = TRUE;
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == EAGAIN && aes_lifecycle_wait_display(&aes_global));
+    VERIFY(test_receive(message,TRUE) == EAGAIN && aes_lifecycle_wait_display(&aes_global));
     token = 0;
     VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && !aes_lifecycle_wait_display(&aes_global));
-    VERIFY(aes_lifecycle_read(message,16,&aes_global,TRUE,FALSE) == 0 && !resets);
+    VERIFY(test_receive(message,TRUE) == 0 && !resets);
+    begin(FALSE,NM_APTERM,term,16);
+    VERIFY(aes_lifecycle_messages(&aes_global) == E_OK && published == 1);
+    token = 0;
+    VERIFY(test_receive(message,TRUE) == 0 && consumed == queued);
     aes_lifecycle_reset(FALSE,&aes_global);
     VERIFY(aes_lifecycle_write(SWM_SHUTDOWN,0,SD_COMPLETE,NULL,&aes_global) == 1);
     old_token = token;

@@ -36,7 +36,7 @@ static LONG desk_batch_status(CUIS_BATCH_STATUS *status)
 {
     LONG session = cuis_native_call(CUIS_SESSION_START,0,0,0,0,0,0);
 
-    return session < 0 ? session : cuis_native_call(CUIS_STREAM_BATCH,
+    return session < 0 ? session : cuis_native_call(CUIS_SHUTDOWN_BATCH,
         session,CUIS_BATCH_COMMAND(CUIS_BATCH_QUERY,0),(uintptr_t)status,0,0,0);
 }
 
@@ -113,7 +113,7 @@ WORD desk_aes_dispatch(UWORD opcode, AESGLOBAL *global, UWORD *input, UWORD *out
 #endif
         break;
     case APPL_EXIT: r[0] = mt_appl_exit(g); break;
-    case APPL_WRITE: r[0] = mt_appl_write(in[0],in[1],(void *)a[0],g); break;
+    case APPL_WRITE: r[0] = mt_appl_write_16(in[0],in[1],(void *)a[0],g); break;
     case APPL_FIND: r[0] = mt_appl_find((char *)a[0],g); break;
     case EVNT_MULTI:
 #if CONF_WITH_X32_DESKTOP_TEST
@@ -127,7 +127,7 @@ WORD desk_aes_dispatch(UWORD opcode, AESGLOBAL *global, UWORD *input, UWORD *out
             }
         }
 #endif
-        r[0] = mt_evnt_multi(in[0],in[1],in[2],in[3],in[4],in[5],in[6],in[7],in[8],
+        r[0] = mt_evnt_multi_16(in[0],in[1],in[2],in[3],in[4],in[5],in[6],in[7],in[8],
                             in[9],in[10],in[11],in[12],in[13],(WORD *)a[0],
                             (ULONG)(UWORD)in[14] | ((ULONG)(UWORD)in[15] << 16),
                             r+1,r+2,r+3,r+4,r+5,r+6,g);

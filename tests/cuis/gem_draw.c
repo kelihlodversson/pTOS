@@ -1,3 +1,4 @@
+#define AES_LEGACY_API
 #include "../x32_probe/exec.h"
 #include "box_animations.h"
 #include "gem_tracking.h"

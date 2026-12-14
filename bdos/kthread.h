@@ -82,6 +82,9 @@ void arch_set_user_thread_pointer(ULONG);
 #endif
 
 ULONG kthread_tid(const KTHREAD *thread);
+#if CONF_WITH_VOLUMEFS
+UQUAD kthread_procfs_identity(const KTHREAD *thread);
+#endif
 struct kproc *kthread_process(const KTHREAD *thread); /* borrowed */
 struct kaspace *kthread_aspace(const KTHREAD *thread); /* borrowed */
 

@@ -18,29 +18,19 @@ static int client_identity_checks(void)
           one.process_high==two.process_high && two.endpoint==(ULONG)b);
     CHECK(test_peer(a,(UQUAD)-1,CUIS_PEER_AFTER,0)==a &&
           test_peer(b,a,CUIS_PEER_AFTER,0)==b);
-    CHECK(cuis_stream_service(CUIS_STREAM_WRITE,a,0x10000,16,1,(ULONG)b+1)==EINVFN);
-    CHECK(cuis_stream_service(CUIS_STREAM_WRITE,a,0x10000,16,0,(ULONG)b+1)==16);
-    CHECK(cuis_stream_service(CUIS_STREAM_READ,a,0x20000,16,0,0x1000)==16 && copied[0]==(LONG)two.client_id);
-    CHECK(cuis_stream_service(CUIS_STREAM_WRITE,b,0x10000,16,0,(ULONG)a+1)==16);
-    CHECK(cuis_stream_service(CUIS_STREAM_READ,b,0x20000,16,0,0x1000)==16 && copied[0]==(LONG)one.client_id);
     /* Sender retirement cannot lend its historical identity to a replacement. */
-    CHECK(cuis_stream_service(CUIS_STREAM_WRITE,a,0x10000,16,0,(ULONG)b+1)==16);
     old_sender=two.client_id;
     CHECK(cuis_service(CUIS_SESSION_END,b)==0 && cuis_service(CUIS_SESSION_QUERY,a)==0);
     CHECK(cuis_peer_service(CUIS_PEER_QUERY,a,b,CUIS_PEER_BY_ENDPOINT,0x20000,0)==EFILNF);
     replacement=cuis_service(CUIS_SESSION_START,CUIS_SESSION_NEW);
     CHECK(replacement>b && cuis_peer_service(CUIS_PEER_QUERY,a,replacement,CUIS_PEER_BY_ENDPOINT,0x20000,0)==E_OK);
     memcpy(&next,stream_output,sizeof(next)); CHECK((LONG)next.client_id!=old_sender);
-    CHECK(cuis_stream_service(CUIS_STREAM_READ,a,0x20000,16,0,0x1000)==16 && copied[0]==old_sender);
     run=&second;
-    CHECK(cuis_stream_service(CUIS_STREAM_WRITE,a,0x10000,16,0,(ULONG)replacement+1)==EACCDN);
     CHECK(cuis_service(CUIS_SESSION_END,replacement)==EACCDN);
     run=&first; fail_allocation=TRUE;
     CHECK(cuis_service(CUIS_SESSION_START,CUIS_SESSION_NEW)==ENSMEM && process_references==references+2);
     fail_allocation=FALSE;
     CHECK(cuis_service(CUIS_SESSION_END,a)==0 && cuis_service(CUIS_SESSION_QUERY,replacement)==0);
-    CHECK(cuis_stream_service(CUIS_STREAM_WRITE,replacement,0x10000,16,0,(ULONG)replacement+1)==16 &&
-          cuis_stream_service(CUIS_STREAM_READ,replacement,0x20000,16,0,0x1000)==16 && copied[0]==(LONG)next.client_id);
     /* A surviving explicit endpoint does not become the implicit default. */
     CHECK(!*find_owner(run) && *find_any_owner(run)==find_handle(replacement));
     a=cuis_service(CUIS_SESSION_START,0);

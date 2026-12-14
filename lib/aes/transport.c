@@ -1,5 +1,6 @@
 /* Native transport shared by the external AES libraries. */
 #include "emutos.h"
+#include "gemerror.h"
 #include "transport.h"
 #include "cuisbind.h"
 #include "../ldso/runtime.h"
@@ -39,6 +40,35 @@ UQUAD aes_gemdos_call4(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
     return aes_gemdos_call4(function,a,b,c,0);
+}
+
+LONG aes_socket_send(LONG fd, LONG peer, const UBYTE header[PTOS_AES_HEADER_SIZE],
+                         const UBYTE *data, size_t size, ULONG flags)
+{
+    PTOS_SOCKADDR_UN destination;
+    PTOS_SOCKET_IOV iov[2] = {
+        {(uintptr_t)header,PTOS_AES_HEADER_SIZE},
+        {(uintptr_t)data,size}
+    };
+    PTOS_SOCKET_MSG message = {
+        (uintptr_t)&destination, PTOS_AES_SOCKET_ADDR_SIZE, (uintptr_t)iov, 2, 0, 0
+    };
+    LONG result;
+
+    ptos_aes_socket_name(&destination,peer);
+    result = (LONG)aes_gemdos_call(GEMDOS_FSENDMSG32,fd,(uintptr_t)&message,flags);
+    return result < 0 ? result : (size_t)result == size + PTOS_AES_HEADER_SIZE ? E_OK : EINTRN;
+}
+
+LONG aes_socket_receive(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE header[PTOS_AES_HEADER_SIZE],
+                        UBYTE *data, size_t size, ULONG flags)
+{
+    PTOS_SOCKET_IOV iov[2] = {{(uintptr_t)header,PTOS_AES_HEADER_SIZE},{(uintptr_t)data,size}};
+
+    record->message.iov = (uintptr_t)iov;
+    record->message.iovlen = size ? 2 : 1;
+    return (LONG)aes_gemdos_call(GEMDOS_FRECVMSG32,fd,(uintptr_t)record,
+        PTOS_MSG_DONTWAIT | PTOS_MSG_RECORD | PTOS_MSG_RESULT | flags);
 }
 
 LONG aes_process_call(ULONG function)

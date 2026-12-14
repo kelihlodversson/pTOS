@@ -1,5 +1,6 @@
 /* Ordinary GEM participants: consenting, refusing and unaware applications,
  * plus an accessory with multiple registered Desk entries. */
+#define AES_LEGACY_API
 #include <gem.h>
 #include "gem_lifecycle.h"
 #define VERIFY(c) do { if (!(c)) return 0x6900 | __LINE__; } while (0)

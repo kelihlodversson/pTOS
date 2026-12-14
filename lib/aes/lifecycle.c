@@ -12,10 +12,13 @@
 
 void aes_lifecycle_reset(BOOL acc, AESGLOBAL *global)
 {
-    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_LIFECYCLE_STATE *state = &app->lifecycle;
+
+    app->legacy_stale_bytes = 0;
     state->accessory = acc;
     state->coordinator = state->reset_wait_display = FALSE;
-    state->stale_window_bytes = 0;
+    state->stale_window_serial = state->reset_head = 0;
     state->capabilities = 0;
     state->reset_token = state->request_token = state->owner_token = 0;
 }
@@ -110,18 +113,85 @@ LONG aes_lifecycle_messages(AESGLOBAL *global)
     return result == EAGAIN || result == EACCDN ? E_OK : result;
 }
 
-static BOOL request_message(const AES_LIFECYCLE_STATE *state, const CUIS_STREAM_STATE *head)
+BOOL aes_lifecycle_control(ULONG name)
 {
-    return head->batch && head->batch == (ULONG)state->request_token && !(head->batch_offset % 16) &&
-        !(head->flags & CUIS_STREAM_BATCH_RESULT);
+    return name == AP_TERM || name == AC_CLOSE || name == CH_EXIT ||
+        name == AP_TFAIL || name == SHUT_COMPLETED;
+}
+
+BOOL aes_lifecycle_record_visible(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name, BOOL window_message)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_LIFECYCLE_STATE *state = &app->lifecycle;
+    CUIS_BATCH_STATUS batch;
+    UQUAD serial = ((UQUAD)record->serial_high << 32) | record->serial_low;
+
+    switch (record->provenance) {
+    case PTOS_RECORD_BATCH_REQUEST:
+        return record->tag && record->tag == (ULONG)state->request_token && (name == AC_CLOSE || name == AP_TERM) &&
+            aes_batch_status(app->session,&batch) == E_OK && batch.token == record->tag;
+    case PTOS_RECORD_BATCH_REFUSAL:
+        return record->tag == (ULONG)state->owner_token && !record->part &&
+            (name == AP_TFAIL || name == SHUT_COMPLETED);
+    case PTOS_RECORD_BATCH_COMPLETE:
+        return record->tag == (ULONG)state->owner_token && !record->part && name == SHUT_COMPLETED;
+    case PTOS_RECORD_CHILD_EXIT:
+        return name == CH_EXIT;
+    case PTOS_RECORD_APPLICATION:
+        return !aes_lifecycle_control(name) && (!window_message || serial > state->stale_window_serial);
+    default:
+        return FALSE;
+    }
+}
+
+LONG aes_lifecycle_record_prepare(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name, BOOL window_message, BOOL polling)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_LIFECYCLE_STATE *state = &app->lifecycle;
+    LONG result;
+    state->reset_wait_display = FALSE;
+    if (!aes_lifecycle_record_visible(global,record,name,window_message)) return 0;
+    if (record->provenance != PTOS_RECORD_BATCH_REQUEST || name != AC_CLOSE ||
+        state->reset_token == (LONG)record->tag) return 1;
+    result = aes_windows_reset_policy(global,polling,record->tag,
+                                      ((UQUAD)record->serial_high << 32) | record->serial_low);
+    if (result == EAGAIN) {
+        state->reset_wait_display = TRUE;
+        return result;
+    }
+    if (result != E_OK) {
+        (void)reject(app->session,record->tag);
+        return 0;
+    }
+    state->reset_token = record->tag;
+    state->reset_head = ((UQUAD)record->serial_high << 32) | record->serial_low;
+    app->legacy_stale_bytes = app->legacy_bytes;
+    return 1;
+}
+
+void aes_lifecycle_record_finish(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name)
+{
+    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    UQUAD serial = ((UQUAD)record->serial_high << 32) | record->serial_low;
+
+    /* A peer can append messages for the old windows while reset is
+     * waiting for the display. Use the tail from the consuming receive. */
+    if (state->reset_head && serial == state->reset_head) {
+        state->stale_window_serial = ((UQUAD)record->tail_high << 32) | record->tail_low;
+        state->reset_head = 0;
+    }
+    if (record->provenance == PTOS_RECORD_BATCH_REFUSAL && name == AP_TFAIL) {
+        state->coordinator = FALSE;
+        state->owner_token = 0;
+    }
 }
 
 /* Translate a complete AES header at the point where native code interprets
  * it. Byte-stream reads retain the byte order chosen by the destination. */
-void aes_message_copy(void *destination, const void *source, BOOL classic_stream_be)
+void aes_message_copy(void *destination, const void *source, BOOL classic_be_words)
 {
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if (classic_stream_be) {
+    if (classic_be_words) {
         UBYTE *out = destination;
         const UBYTE *in = source;
         unsigned int i;
@@ -133,76 +203,9 @@ void aes_message_copy(void *destination, const void *source, BOOL classic_stream
         return;
     }
 #else
-    (void)classic_stream_be;
+    (void)classic_be_words;
 #endif
     if (destination != source) memcpy(destination,source,16);
-}
-
-/* Standard GEM messages use the origin of the successful dequeue. Arbitrary
- * byte transfers keep the appl_read stream contract. */
-LONG aes_lifecycle_read(void *buffer, LONG bytes, AESGLOBAL *global, BOOL polling, BOOL payload)
-{
-    AES_APP_CONTEXT *context = aes_app_context(global);
-    AES_LIFECYCLE_STATE *state = &context->lifecycle;
-    CUIS_STREAM_REQUEST request = {0};
-    CUIS_STREAM_STATE head;
-    WORD message[8];
-    LONG session = aes_application_session(global), result;
-    BOOL reset = FALSE, discard_close = FALSE, obsolete;
-    if (session < 0) return session;
-    state->reset_wait_display = FALSE;
-    request.buffer = (uintptr_t)buffer;
-    request.output = (uintptr_t)&head;
-    request.length = bytes;
-    request.session = (ULONG)session + 1;
-    if (bytes == 16 && !payload) {
-        /* Preflight the caller's full buffer before applying close policy.
-         * A close awaiting display ownership leaves the exact head queued. */
-        request.flags = CUIS_STREAM_SNAPSHOT;
-        result = (LONG)aes_gemdos_call(GEMDOS_FCNTL32,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
-        if (result != 16) return result;
-        aes_message_copy(message,buffer,context->classic_stream_be);
-        if (message[0] == AC_CLOSE && request_message(state,&head) && state->reset_token != (LONG)head.batch) {
-            result = aes_windows_reset_policy(global,polling,head.batch,head.head);
-            if (result == EAGAIN) { state->reset_wait_display = TRUE; return EAGAIN; }
-            if (result != E_OK) {
-                (void)reject(session,head.batch);
-                discard_close = TRUE;
-            } else {
-                state->reset_token = head.batch;
-                state->stale_window_bytes = head.queued;
-                reset = TRUE;
-            }
-        }
-        request.expected_head = head.head;
-        request.flags = 0;
-    }
-    result = (LONG)aes_gemdos_call(GEMDOS_FCNTL32,context->wait_fd,(uintptr_t)&request,CUIS_FD_STREAM);
-    if (result <= 0) return result;
-    if (reset) state->stale_window_bytes = head.queued;
-    obsolete = state->stale_window_bytes != 0;
-    state->stale_window_bytes = (ULONG)result >= state->stale_window_bytes ?
-        0 : state->stale_window_bytes - (ULONG)result;
-    if (result == 16 && bytes == 16 && !payload) {
-        aes_message_copy(message,buffer,context->classic_stream_be);
-        if (message[0] == CH_EXIT)
-            return (head.flags & CUIS_STREAM_OWN_RECEIPT) ? result : 0;
-        if (obsolete && message[0] >= WM_REDRAW && message[0] <= WM_MOVED && message[3] > 0) return 0;
-        if (message[0] == AC_CLOSE || message[0] == AP_TERM)
-            return !discard_close && request_message(state,&head) ? result : 0;
-        if (message[0] == AP_TFAIL || message[0] == SHUT_COMPLETED) {
-            if (!(head.flags & CUIS_STREAM_BATCH_RESULT) || !head.batch ||
-                head.batch != (ULONG)state->owner_token || head.batch_offset) return 0;
-            if (message[0] == SHUT_COMPLETED && !(head.flags & CUIS_STREAM_BATCH_COMPLETE)) {
-                /* An opaque native refusal cannot claim successful completion. */
-                memset(message,0,sizeof(message));
-                message[0] = AP_TFAIL; message[1] = 1;
-            }
-            if (message[0] == AP_TFAIL) { state->coordinator = FALSE; state->owner_token = 0; }
-            aes_message_copy(buffer,message,context->classic_stream_be);
-        }
-    }
-    return result;
 }
 
 WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command, AESGLOBAL *global)
@@ -245,7 +248,7 @@ WORD aes_lifecycle_write(WORD mode, WORD flags, WORD action, const void *command
         if (result == EFILNF) break;
         if (result != E_OK) goto failed;
         after = peer = (LONG)target.endpoint;
-        if (peer == session) continue;
+        if (peer == session || !(target.state & CUIS_PEER_MESSAGE_SOCKET)) continue;
         tag = target.tag;
         if ((tag & 255) != APP_APPLICATION && (tag & 255) != APP_ACCESSORY) goto failed;
         acc = (tag & 255) == APP_ACCESSORY;

@@ -1,4 +1,5 @@
 /* Parallel GEM launches through standard headers and ordinary event messages. */
+#define AES_LEGACY_API
 #include <stddef.h>
 #include <gem.h>
 #include "../elf_client.h"

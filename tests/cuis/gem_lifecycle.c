@@ -1,4 +1,5 @@
 /* Standard GEM-only discovery, activation, prepare/abort/refusal/completion. */
+#define AES_LEGACY_API
 #include <gem.h>
 #include "../elf_client.h"
 #include <unistd.h>

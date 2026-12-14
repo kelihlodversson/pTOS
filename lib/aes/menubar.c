@@ -259,9 +259,8 @@ static BOOL flush(LONG session, BOOL block, AESGLOBAL *global)
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
     LONG result;
     if (!retained->pending) return TRUE;
-    result = cuis_call6(CUIS_STREAM_WRITE,retained->message[0] == AC_OPEN ? retained->recipient : session,
-                        (uintptr_t)retained->message,CUIS_STREAM_WORDS | sizeof(retained->message),
-                        retained->message[0] == AC_OPEN && retained->recipient != session && block,(UQUAD)session+1,0);
+    result = aes_post_words(session,retained->message[0] == AC_OPEN ? retained->recipient : session,
+                           retained->message,retained->message[0] == AC_OPEN && retained->recipient != session && block);
     if (result == 16) { retained->pending = FALSE; return TRUE; }
     /* A selected accessory may exit while its queue is full. Its session
      * handle is never recycled; discard instead of opening a replacement. */
@@ -668,7 +667,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
                 active = candidate;
             }
         }
-        events = mt_evnt_multi(MU_M1|MU_BUTTON,1,255,pressed ? 0 : 1,1,mx,my,1,1,
+        events = mt_evnt_multi_16(MU_M1|MU_BUTTON,1,255,pressed ? 0 : 1,1,mx,my,1,1,
                                0,0,0,0,0,NULL,0,mouse,mouse+1,mouse+2,mouse+3,NULL,NULL,global);
         if (!events) { ok = FALSE; break; }
         mx = mouse[0]; my = mouse[1]; modifiers = mouse[3];

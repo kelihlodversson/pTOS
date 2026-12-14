@@ -364,7 +364,7 @@ removes all its visible windows and marks surviving windows for redraw.
 
 Damage is observed through window readiness or managed NOTICE_PEEK and delivered
 through NOTICE_PUBLISH. Libaes constructs the GEM redraw bytes. Publication
-clears the matching notice only after successful stream admission; failed
+clears the matching notice only after successful socket enqueue; failed
 copyout or queue pressure leaves it pending. DISPLAY_LOCK controls drawing.
 
 Visible-region snapshots and display ownership
@@ -561,12 +561,12 @@ queued legacy motion/cursor notifications and advance a generation checked
 before applying an in-flight native motion callback's result. IRQ fixtures
 cover guarded motion and reject an older callback completion after CUIS input.
 
-Peer messages use STREAM_WRITE and reads on the CUIS endpoint descriptor.
-Message readiness uses CUIS_READY_STREAM and a byte minimum in the poll
-request. The queue holds application bytes.
-Native process/scheduler fixtures exchange explicit application packets over
-these active streams; a packet's reply endpoint is payload, not authenticated
-kernel provenance. Public GEM messages remain libaes policy.
+Peer messages use the AF_UNIX mailbox owned by each AES context.
+CUIS_READY_MESSAGE reports record availability for classic combined waits.
+Native process and scheduler fixtures send complete socket records. A reply
+endpoint supplied in the payload is independent of the authenticated sender.
+See libaes-messaging.md for the public AES interfaces.
+
 
 Kernel-managed native task scheduling
 -------------------------------------
@@ -621,7 +621,7 @@ exchanges, with private data/library state and SSE checks. They also exercise
 focus-loss wakeup, all-blocked timeouts, a nested child's timed wait, normal
 exit, _Exit, faults, group bounds/duplicate rejection, allocation failure
 before launch and exact allocator/resource reclamation. Clients discover
-fixture labels through the existing directory and exchange stream packets;
+fixture labels through the existing directory and exchange AES socket records;
 there is no kernel bootstrap transport or additional application API.
 
 Standard asynchronous process calls in managed groups
@@ -790,60 +790,13 @@ bytes are preserved, including caller-defined header words; the kernel
 neither interprets GEM message types nor rewrites opaque byte streams.
 Boolean APIs return 1 on success and 0 on error, not native negative errors.
 
-Each receiver has a lazy 65536-byte payload ring and a parallel 16-bit sender
-AES-client-ID ring (192 KiB total), independent of message/write boundaries. Partial
-reads immediately free capacity. A transfer's 32767-byte maximum is below
-half the byte capacity, avoiding metadata/packet fragmentation deadlocks
-between exact reads and atomic writes. One pending write snapshot per
-sender is bounded by the same transfer limit and is attached to its session
-before user copying can fault. There are no unbounded packet lists. Native
-sender metadata comes from the kernel and survives sender exit; it describes
-the first byte read and is separate from peer-supplied GEM header contents.
-Historical sender client IDs are not authentication of a currently live process.
-Peer bytes do not manufacture trusted keyboard/pointer/redraw events.
-
-All queued storage and pending snapshots are released on session/process
-exit, including faults and _Exit. Failed input copies do not publish data;
-failed read validation/copyout, including wrapped reads, consumes nothing.
-Writer wait predicates retain only the non-reused receiver handle and
-re-resolve it after every switch. Receiver close/exit wakes blocked writers
-with an error; reopening, even under the same PID, cannot receive the old
-pending write. Blocking operations which would sleep while owning a display
-update fail with EACCDN. Ready/zero/poll operations retain their normal behavior.
-
-Native CUIS calls use flat registers and scalar lengths/handles/errors:
-
- 30 STREAM_WRITE(peer, buffer, length, block) -> exact byte count
- 31 STREAM_READ(own, buffer, length, block, optional_sender_id) -> exact count
-
-Invalid arguments/ownership and missing peers return ordinary negative
-errors. block is 0 (EAGAIN when not ready) or 1 (wait). STREAM_READ also
-accepts CUIS_STREAM_READ_ORIGIN (2), which polls and writes a LONG to the
-required output pointer in place of the sender ID. The value is 1 only if
-the exact bytes consumed are one receipt packet committed to its own
-endpoint. The byte ring retains this provenance independently of receipt
-reclamation. These GUI services compile only with CONF_WITH_CUIS;
-PROCESS basename and identity snapshots are generic Ssystem services. Message/timer combined waits are described below; input/window integration
-remains subsequent work.
-
-A session started with CUIS_SESSION_BE_WORDS receives explicitly typed
-16-bit words in big-endian order. STREAM_WRITE, notice publication, and
-receipt publication mark word payloads with CUIS_STREAM_WORDS in the length.
-CUIS_BARRIER_ACQUIRE_WORDS selects word payloads for a lifecycle batch's
-staged requests and coordinator-supplied results. A participant can still
-submit an opaque refusal of any length up to the batch limit.
-The producer supplies native-order words. CUIS converts at enqueue, so reads
-and snapshots can split words or cross writes without consulting message
-headers or tracking formats on the read side. Unmarked transfers, including
-appl_write payloads, keep their exact bytes.
-
-Host tests cover lookup/ownership, capacity and allocation failures,
-wrapped reads and copy failures, partial/cross-writer reads, captured input
-mutation, historical sender metadata, update ownership and receiver exit.
-Real dynamic GEM clients cover named and PID discovery, full-range and
-split transfers, blocking backpressure, registration close/reopen, sender
-exit and a receiver reopening while a pending write still targets its old
-handle. Allocator/session/process snapshots verify complete reclamation.
+Each context owns a record queue. Authentication comes from the source
+mailbox, and existing records retain their sender ID after sender exit.
+A failed copy leaves the exact record queued. Retirement closes admission
+and removes the socket's abstract name before a new context can register.
+The classic libaes adapter preserves byte-oriented appl_read_16 behavior
+across records and converts typed GEM WORDs for the receiving context.
+CUIS selectors 30 and 31 formerly served byte transfers and are reserved.
 
 GEM combined message/timer waits and state reads (#722)
 -------------------------------------------------------
@@ -905,7 +858,7 @@ whose endpoint has retired reports POLLHUP until closed.
 
 The device uses the common XFS DEVDRV and typed GEMDOS file references.
 Fcntl CUIS_FD_ARM accepts a bounded, fixed-width CUIS_POLL_REQUEST. It
-checks its size, interest, optional exact window, stream byte threshold,
+checks its size, interest, optional exact window, message interest,
 rectangle and button filters, and any explicit PROCESS rights. The
 returned generation and initial level identify one interest owned by the
 registering THREAD. ARM validates the session token supplied by libaes and
@@ -1146,7 +1099,7 @@ conservatively cover the current work area (nonnegative extents); applications
 still use wind_update and FIRST/NEXT to paint only visible rectangles. Topping
 requests leave words 4-7 zero. Repeated notices for the same window/kind can
 coalesce. Ordinary application pipe bytes keep their FIFO order and original
-contents; converted system messages append to that same byte stream and can
+contents; converted system messages append to that same socket queue and can
 be read in parts just like other GEM messages.
 
 Opening a standard window makes it frontmost and gives it keyboard focus.
@@ -1216,7 +1169,7 @@ The native pipe append/ack keeps failed public copyout recoverable: converted
 bytes remain queued until a successful read. A full pipe is already large
 enough to satisfy every supported appl_read length, so callers can drain bytes
 without dropping the pending notice. Blocking reads wait for either sufficient
-stream bytes or notices; nonblocking reads pump once then return normally.
+socket records or notices; nonblocking reads pump once then return normally.
 Timer-only waits never pump notices. Combined message/timer waits use one
 native deadline and retain simultaneous readiness; an already pending notice
 also prevents the unnecessary zero-timer yield.
@@ -1932,9 +1885,9 @@ and mouse locks protect exact background snapshots, including borders and 3D
 margins. Highlight sampling uses one-pixel motion predicates. Successful
 selection queues a standard eight-WORD MN_SELECTED: sender 0, title/item in
 words 3/4, tree pointer in words 5/6, and dropdown root in word 7. The selected
-title stays highlighted until menu_tnormal. A full stream retains one pending
+title stays highlighted until menu_tnormal. A full socket queue retains one pending
 selection and defers further menu handling or replacement until it can be
-published; it never blocks writing to its own full stream. APR_NOWAIT reads
+published; it never blocks writing to its own full queue. APR_NOWAIT reads
 flush pending messages without entering a blocking menu interaction.
 
 An unfinished multi-click wait retains its count, snapshot and original click
@@ -1970,7 +1923,7 @@ display scope). It does not acquire ownership. Frame notice pumps try the
 display lock nonblockingly and wait for display availability alongside queued
 messages, so a lock holder blocked writing to the receiver can still progress. CUIS does not interpret GEM object
 pointers, AES opcodes or message formats. It has no feature/version negotiation
-or drawing commands; ordinary streams carry opaque application message bytes.
+or drawing commands; ordinary records carry opaque application message bytes.
 
 Validation covers host sanitizer ownership/clipping/exit/input tests, source
 admission and caller mutations, paint-failure restoration, timer wakes/wrap,
@@ -2023,7 +1976,7 @@ for the work area and repaint owned frames under the same display lock. The
 notice is acknowledged before drawing, so focus/damage during painting stays
 pending for the next pass. Event waits and
 timers service internal frame notices while preserving user timer deadlines,
-queued messages and unfinished multi-click waits. A full message stream
+queued messages and unfinished multi-click waits. A full message queue
 suppresses repeated internal wakes until capacity can be freed. APR_NOWAIT
 uses a nonblocking display acquisition and leaves repaint work pending if a
 peer owns the display. Topping/bottoming
@@ -2056,7 +2009,7 @@ Frame painting is suspended throughout caller-local overlay scopes: alerts,
 form_do and watch-box input, FMD_START through matching FMD_FINISH, popup menus
 and menu-bar tracking. Nested scopes resume only after the outer overlay is
 removed or its saved pixels are restored. Redraw notices stay pending and do
-not wake internal waits during suspension. Ordinary stream messages remain
+not wake internal waits during suspension. Ordinary socket messages remain
 readable. The event timer's remaining interval is computed immediately before
 the kernel wait, after pre-wait frame painting has consumed its share of the
 original deadline.
@@ -2098,7 +2051,7 @@ history, even when it crosses the content area. Earlier work-area clicks are
 preserved. As with READY_SURFACE, internal readiness does not interrupt an
 unfinished multi-click accumulation. Modal scopes defer control servicing and
 mouse grabs invalidate pending border gestures. Nonblocking display acquisition
-and a retained completed message prevent drawing or full-stream backpressure
+and a retained completed message prevent drawing or socket backpressure
 from blocking ordinary message reads. All public calls remain standard GEM;
 there is no new exported libaes API or feature negotiation.
 
@@ -2110,7 +2063,7 @@ remain active. Changing the selected top-strip surface or its height invalidates
 queued and captured border gestures even if window focus and stacking stay the
 same. Completed requests retain a release-time rectangle separately from the
 watch box; a later geometry change, close or release-feedback drawing failure
-cannot retract that request while its message waits for stream capacity.
+cannot retract that request while its message waits for socket capacity.
 
 Plain and hidden live windows also participate in control servicing. Nonzero
 GEM timers retain their original deadline across control-only and display-ready
@@ -2147,7 +2100,7 @@ cancellation or drawing/input failure abort without WM_MOVED. Successful and
 cancelled outlines are erased before leaving the display scope. A rendering
 failure invalidates the display for application redraw. Completed move requests
 retain proposed geometry independently of later application geometry changes
-and full-stream retries. Modal scopes defer servicing before a drag starts.
+and socket enqueue retries. Modal scopes defer servicing before a drag starts.
 
 CUIS_EVENT_CONTROL (16) selects the owned window's border queue or
 cancellation. CUIS_FD_ARM takes the exact window and mask. The separate
@@ -2201,7 +2154,7 @@ other buttons, invalidated ownership or overflow cancel the gesture. Outlines
 erase on completion/cancellation; drawing failures request display redraw.
 APR_NOWAIT and explicit zero-time polls retain held sizing presses without
 waiting, and can complete released sizing requests entirely through polling.
-Completed requests retain their proposed dimensions under stream backpressure
+Completed requests retain their proposed dimensions under socket backpressure
 and later application geometry changes. Slider/page interactions and
 HOTCLOSE remain subsequent work.
 
@@ -2242,14 +2195,14 @@ lock is released before waiting. Internal service wakes never return MU_TIMER un
 the application's own original timer deadline has expired. Unfinished
 multi-click accumulation is not interrupted by repeat timers. APR_NOWAIT and
 zero-time timer polls never wait for input. Stream writes remain nonblocking;
-a full stream retains one pending action and lets the application drain data,
+a full socket queue retains one pending action and lets the application drain data,
 rather than waiting while holding display ownership or growing a repeat list.
 Release/cancellation records are processed before generating another repeat.
 
 GEMDRAW.TOS and the QEMU input driver exercise all four actions, multiple held
 repeats, dragging outside, release suppression, polling-only completion, normal
 button-history isolation and unchanged window geometry. The source builds
-against unmodified GEMlib headers. Host sanitizer tests also cover full-stream
+against unmodified GEMlib headers. Host sanitizer tests also cover full-queue
 progress, batched reads, clock wrap, original timer deadlines, rendering and
 cancellation/failure cleanup, every arrow combination, low-resolution modes,
 minimum geometry and the production painter's positive WORD endpoints.
@@ -2298,7 +2251,7 @@ APR_NOWAIT/zero-time polls retain the original geometry and remain nonblocking.
 Polling-only clients can complete released drags without drawing an outline.
 Replacing slider geometry during a deferred thumb drag cancels that local
 proposal; an already accepted pending message retains its original value
-under stream backpressure or later field updates.
+under socket backpressure or later field updates.
 
 Admission reserves enough track space for the native default thumb and
 bounds full-sized selected elevators against the production painter's padded
@@ -2774,26 +2727,23 @@ AES_SHELL remains unadvertised until its ordinary mode-1/chain semantics are
 implemented. No console, accessory, ARGV, chain/default-shell, shutdown or
 resolution-change support is implied by this slice.
 
-Before loading a child, libaes authorizes the endpoint and reserves stream
-capacity and a vacant process descriptor. Pexecve(101) binds the descriptor
-to the canonical PROCESS before runnable publication. The endpoint holds a
-pin on the description through launcher THREAD cancellation and child reaping.
-libaes reads the earliest completed PROCESS and builds CH_EXIT. Normal exit
-retains its full status word. A crash uses signal << 8. The consuming 16-byte
-GEM stream read authenticates the self-publication. Raw native stream bytes
-remain opaque. The launching parent independently owns public wait and reaping.
+Before loading a child, libaes reserves a vacant process descriptor.
+Pexecve(101) binds it to the canonical PROCESS before runnable publication.
+The endpoint holds a pin through launcher THREAD cancellation and child
+reaping. The kernel enqueues CH_EXIT in the AES mailbox in completion order
+with authenticated provenance. Normal exit retains the full status word,
+and a crash uses signal << 8. Pwaitpid independently owns public wait and
+reaping rights.
 
-CUIS_STREAM_RECEIPT (94) uses the source endpoint and an operation.
+CUIS_CHILD_RECEIPT (94) uses the source endpoint and an operation.
 RESERVE_FD takes observe and console policy bits and returns the vacant fd.
-FINISH_LAUNCH closes the original descriptor alias, leaving a successful
-observation pinned by the endpoint. Thread cleanup performs the same finish
-for a launcher that cannot return to userspace. NEXT_COMPLETION snapshots the
-earliest canonical completion into a 48-byte CUIS_PROCESS_RECEIPT with native
-byte order and four-byte alignment. PUBLISH_COMPLETION checks the exact slot
-and generation against the earliest completion, appends the libaes bytes and
-sender provenance, and consumes the receipt in one critical section. A stale
-generation, rejected copy or full stream leaves publication retryable. The
-record and operations are defined in include/cuis_process_receipt.h.
+FINISH_LAUNCH closes the original descriptor alias while a successful
+observation remains pinned. Thread cleanup also finishes reservations.
+NEXT_COMPLETION snapshots the earliest completion for diagnostics.
+FLUSH publishes pending kernel-generated CH_EXIT records and consumes
+their observer slots on successful enqueue. A full socket leaves pending
+completions available for retry. The record and operations are defined in
+include/cuis_process_receipt.h.
 
 CUIS_READY_CHILD reports terminal descriptions pinned by the endpoint. It
 also has a diagnostic explicit-observer path for native wait tests. Endpoint
@@ -2801,19 +2751,19 @@ retirement releases pinned descriptions. PROCESS completion still remains
 independently available to Pwaitpid.
 
 CUIS_READY_CHILD is an endpoint readiness source alongside
-stream/notice/input/timer readiness. It wakes MU_MESAG immediately, including
+message/notice/input/timer readiness. It wakes MU_MESAG immediately, including
 during unfinished multi-click accumulation. The interrupted button predicate
 retains its original count/deadline in session-owned state and continues
 sampling trusted pointer edges while the message is handled; a compatible
 subsequent button wait resumes it. Changing the button filter starts a new
 predicate. Intervening pointer edges are retained in a bounded private
-history: compatible resumption consumes them once; abandonment restores them
-ahead of later normal history for the new filter. Stream, key and timer
+history. Compatible resumption consumes them once and abandonment restores them
+ahead of later normal history for the new filter. Message, key and timer
 wakeups preserve a resumed predicate too. A child-publication failure, before
 or after the native wait, does not mask ready keys, buttons or timer events. There is no maintenance polling
 and no replacement of the application's independent timer. Libaes converts
-notices before/after waits and in blocking/nonblocking appl_read; pipe
-backpressure preserves existing queued bytes ahead of the new message.
+notices before/after waits and in blocking/nonblocking appl_read; socket
+backpressure preserves existing queued records ahead of the new message.
 
 Tests cover bounded reservations/tokens, ownership, completion order, early
 completion, copy/allocation/backpressure failures, explicit native waits,
@@ -3050,7 +3000,7 @@ word 1 is the sender's AES ID, word 2 is zero and word 4 is the menu ID.
 They do not generate MN_SELECTED for the application displaying the menu.
 The library deselects the Desk title itself. Message delivery happens after
 releasing display/mouse ownership and may wait for a different recipient's
-stream space. Self-directed AC_OPEN stays nonblocking: the event loop drains
+socket capacity. Self-directed AC_OPEN stays nonblocking: the event loop drains
 earlier messages before retrying the pending write, just as for MN_SELECTED.
 A vanished recipient is discarded without selecting a replacement process
 that subsequently occupies the same menu slot. APR_NOWAIT flushes do not block.
@@ -3198,7 +3148,7 @@ Registration and packet delivery use two native transport calls.
     It requires no other barrier, GUI grab or display lock.
     RELEASE(session, 1, token) requires the matching owner and generation.
     Endpoint retirement releases its barrier automatically.
-  CUIS_STREAM_BATCH (96)
+  CUIS_SHUTDOWN_BATCH (96)
     (session, command, a, b, c, d). The high 32 bits of command select an
     operation. The low 32 bits carry the generation and are zero for QUERY.
     STAGE (peer, address, bytes, wait_for_retirement) snapshots an opaque
@@ -3214,8 +3164,8 @@ Registration and packet delivery use two native transport calls.
       there is no active batch. Request and result byte counts are zero when
       the corresponding read has no provenance.
     READ (address, capacity, 0, 0) reads a staged request or opaque reply.
-    PUBLISH (address, bytes, release_barrier, expected_work) appends bytes
-      in stream order. A receiver publishes its staged request with zero
+    PUBLISH (address, bytes, release_barrier, expected_work) appends records
+      in socket order. A receiver publishes its staged request with zero
       arguments. The owner supplies DRAINED or REPLY as expected_work.
       If the batch no longer reports that work, PUBLISH returns EAGAIN
       without appending bytes or changing barrier ownership. A refusal
@@ -3264,31 +3214,21 @@ accounting and existing message/event/window regressions.
 Lifecycle delivery ordering and polls
 ------------------------------------
 
-Fcntl(fd, &request, CUIS_FD_STREAM) operates on the process-private CUIS
-endpoint descriptor. CUIS_STREAM_REQUEST supplies the endpoint token plus
-one, the exact byte count and two user output addresses. CUIS_STREAM_STATE
-reports the head token, total queued bytes before the read, the first byte's
-sender and any authenticated receipt or lifecycle batch provenance for the
-requested range. A zero-length query reports only the head and queue depth.
-CUIS_STREAM_SNAPSHOT leaves the bytes queued. A nonzero expected_head
-requires the exact previously observed head. Appends leave its token intact
-and a dequeue changes it. An insufficient byte count or changed head returns
-EAGAIN. Both outputs are validated before consumption. Inspecting the head
-does not change the recorded provenance of the last successful read.
-Fpoll_time64 uses the usual CUIS_READY_STREAM interest and minimum byte count
-for waiting. libaes handles GEM message policy in user space.
+The AES socket supports a record peek and a conditional read by serial.
+A peek neither advances the queue nor acknowledges a batch record.
+Successful consumption reports the authenticated batch token and offset
+to CUIS. The former CUIS stream ioctl at 0x4354 is reserved.
 
-libaes flushes pending window notices before appending a lifecycle request.
-At the first AC_CLOSE it resets the accessory immediately before delivery and
-records the already-queued byte range. Window messages for positive handles
-inside that old range are discarded after reset, even if a new window reuses
-an old GEM ID. Other messages, window-zero redraws and subsequent notices keep
-their normal order.
+libaes publishes pending window notices before the lifecycle request.
+At the first AC_CLOSE it resets the accessory just before delivery and
+remembers the last queued serial. Obsolete window messages are discarded
+through that serial, even if a new window reuses an old GEM ID. Subsequent
+messages keep their order.
 
 Nonblocking appl_read and evnt_multi polls do not consume AC_CLOSE when its
 reset cannot acquire the display lock. Combined event waits also use a
 nonblocking reset, preserving independent input and timer deadlines. Internal
-waiting switches from the queued stream head to display availability until
+waiting switches from the queued record to display availability until
 reset can proceed; cancellation clears that deferred state. The generation is
 checked again after acquiring a contended lock. Raw transfers of lengths other
 than 16 retain their byte-stream contract.
@@ -3305,8 +3245,8 @@ Malformed rejection adaptation and pending menus
 An initiating adapter may pass replacement opaque rejection bytes to PUBLISH
 while it owns a refused cohort. Native code bounds/copies those bytes,
 rechecks the owner/token after the user copy, and uses the replacement length
-for stream backpressure and provenance. A failed copy preserves the original;
-insufficient stream space retains the replacement for a later publication.
+for socket backpressure and provenance. A failed copy preserves the original;
+insufficient socket capacity retains the replacement for a later publication.
 Participants cannot replace their requests or another owner's result. No GEM
 message is interpreted in the kernel.
 
@@ -3509,36 +3449,26 @@ CUIS_SESSION_NEW, creates a fresh endpoint with the same authenticated caller
 PROCESS. Other START arguments are EINVAL. Default window/input binding is not
 changed. Retiring the default does not promote an explicit survivor: START(0)
 then creates a new default, while PROCESS cleanup still visits all endpoints.
-QUERY/END, peer enumeration/descriptors and bounded nonblocking stream
+QUERY/END, peer enumeration/descriptors and bounded nonblocking socket
 operations accept an explicitly owned endpoint handle. PROCESS cleanup retires
 all endpoints, whereas END retires only its named endpoint. No THREAD scheduler
 binding or separate C-runtime instance is implied. libaes's current shared
 runtime globals still select one application context; full MagiC multi-context
 window/input bindings and cancellable secondary waits remain #896/dependency work.
-Blocking stream operations on an additional endpoint return EINVFN. Such
-nonblocking operations prepare lazy/COW user buffers before reacquiring endpoint
-identity; no yield or mapping mutation may intervene under the cooperative
-copy contract. Future preemption needs mapping/operation lifetime synchronization.
-
-WRITE's sender argument is zero for the default source, or source endpoint
-handle + 1 for an explicit source. This is an owned endpoint selector, never a
-PID, PROCESS number, AES ID or user-supplied authenticated sender. The native
-STREAM_READ call uses that argument as an output pointer. libaes passes its source
-endpoint explicitly. appl_write preserves every caller payload byte, including
-16-byte application protocols. In-tree GEM message producers use AES client IDs
-in sender fields; payload fields are never authentication. The kernel's sender
-ring and cohort read-token checks
-remain authoritative (a first-byte sender is not whole-message authentication).
+Each initialized context owns an independent message socket. The kernel
+authenticates the sending AES ID using that socket. appl_write_16 preserves
+all caller payload bytes, including ordinary 16-byte application protocols.
+Payload sender fields remain application data.
 
 AES client IDs now advance from 1 through 32767 without recycling during a boot.
 Exhaustion returns ENSMEM before publishing a handle or consuming references.
-Existing endpoints remain usable. This deliberate bound prevents unread stream,
+Existing endpoints remain usable. This deliberate bound prevents unread messages,
 cohort or application messages from attributing an old sender to a replacement
 client. An AES ID is a short routing name, not an enduring capability; only the
 non-recycled opaque endpoint handle plus PROCESS ownership authorizes operations.
 
 Native GEM regression creates two endpoints in one real PROCESS/ASPACE, checks
 both descriptor PROCESS numbers against S_PROCIDENT/PID, routes ordinary GEM and
-explicit opaque stream messages, verifies deterministic lowest-ID PID conversion,
+explicit opaque messages, verifies deterministic lowest-ID PID conversion,
 and retires one client without completing PROCESS. Host production-code tests
 cover both endpoint release orders, stale handles, failure and ID exhaustion.

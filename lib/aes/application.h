@@ -15,6 +15,11 @@ static inline uintptr_t aes_appl_find_selector(const char *name)
     return (uintptr_t)name >> 16;
 }
 LONG aes_window_messages(LONG session, AESGLOBAL *global);
+struct AES_MESSAGE_INFO;
+LONG aes_message_socket(LONG session);
+LONG aes_message_receiver(LONG session);
+LONG aes_message_peek(struct AES_MESSAGE_INFO *message, AESGLOBAL *global);
+LONG aes_post_words(LONG session, LONG endpoint, const WORD message[8], BOOL block);
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global);
 BOOL aes_resources_reset(AESGLOBAL *global);
 void aes_windows_reset(AESGLOBAL *global);

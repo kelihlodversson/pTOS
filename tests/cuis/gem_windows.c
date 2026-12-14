@@ -1,3 +1,4 @@
+#define AES_LEGACY_API
 #include "../x32_probe/exec.h"
 /* Standard window metadata calls in isolated clients, using GEM headers. */
 #include <gem.h>

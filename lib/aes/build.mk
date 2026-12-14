@@ -230,7 +230,7 @@ all: $(LIBAES_RUNTIME_FILES)
 endif
 
 $(LIBAES_OBJDIR)/CUIS.TOS: $(PTLIBC_CRT) tests/cuis/program.c tests/cuis/objects.c tests/x32_probe/exec.h \
-                     $(LIBAES_OBJDIR)/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/cuis.h
+                     $(LIBAES_OBJDIR)/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/message_probe.h include/libaes.h include/aesglobal.h include/cuis.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -o $@ $(filter %.c %.S %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
@@ -238,14 +238,14 @@ all: $(LIBAES_OBJDIR)/CUIS.TOS
 endif
 
 $(LIBAES_OBJDIR)/CUISCHED.TOS: $(PTLIBC_CRT) tests/cuis/scheduled.c tests/x32_probe/exec.h \
-                         $(LIBAES_OBJDIR)/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h include/cuis.h
+                         $(LIBAES_OBJDIR)/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/message_probe.h include/libaes.h include/aesglobal.h include/cuis.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -o $@ $(filter %.c %.S %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: $(LIBAES_OBJDIR)/CUISCHED.TOS
 endif
 
-$(LIBAES_OBJDIR)/ASYNC.TOS: $(PTLIBC_CRT) tests/cuis/async.c $(LIBAES_OBJDIR)/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+$(LIBAES_OBJDIR)/ASYNC.TOS: $(PTLIBC_CRT) tests/cuis/async.c $(LIBAES_OBJDIR)/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/message_probe.h include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
@@ -327,7 +327,7 @@ ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: $(LIBAES_OBJDIR)/GEMMCTL.TOS
 endif
 
-$(LIBAES_OBJDIR)/gem_draw_probe.o: tests/cuis/gem_draw_probe.c tests/cuis/gem_draw_probe.h tests/cuis/native_probe.h tests/cuis/stream_probe.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/gem_draw_probe.o: tests/cuis/gem_draw_probe.c tests/cuis/gem_draw_probe.h tests/cuis/native_probe.h tests/cuis/message_probe.h include/libaes.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -c $< -o $@
 $(LIBAES_OBJDIR)/gem_probe_native.o: tests/cuis/gem_probe_native.c include/libvdi_driver.h lib/gemlib/mt_gem.h $(AUTOCONF_H)

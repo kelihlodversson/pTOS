@@ -21,26 +21,24 @@ LONG cuis_dispatch(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD 
         fn == CUIS_BACKGROUND ? cuis_background(a, b) :
         fn == CUIS_DISPLAY_INFO ? cuis_display_info(a) :
         fn == CUIS_KEYMAP_LOOKUP ? keyboard_map_lookup(a,b) :
-        fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(a, b) :
+        fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(a, b, c) :
         fn == CUIS_ENDPOINT_BARRIER ?
             cuis_endpoint_barrier(a,b,c) :
-        fn == CUIS_STREAM_BATCH ?
-            cuis_stream_batch(a,b,c,d,e,f) :
+        fn == CUIS_SHUTDOWN_BATCH ?
+            cuis_shutdown_batch(a,b,c,d,e,f) :
         (fn == CUIS_PEER_QUERY || fn == CUIS_PEER_RAISE) ?
             cuis_peer_service(fn,a,b,c,d,e) :
         (fn == CUIS_ENTRY_PUBLISH || fn == CUIS_ENTRY_INFO) ?
             cuis_entry_service(fn,a,b,c,d,e) :
         fn == CUIS_WINDOWS_RESET ? cuis_windows_reset(a,b) :
-        fn == CUIS_STREAM_RECEIPT ?
-            cuis_stream_receipt(a,b,c,d,e,f) :
+        fn == CUIS_CHILD_RECEIPT ?
+            cuis_child_receipt(a,b,c,d,e,f) :
         fn == CUIS_KEYBOARD_LOCK ? cuis_keyboard_lock(a, b) :
         fn == CUIS_DISPLAY_REDRAW ? cuis_display_redraw(a, b, c, d, e) :
         fn == CUIS_MOUSE_LOCK ? cuis_mouse_lock(a, b, c) :
         fn == CUIS_DISPLAY_LOCK ? cuis_display_lock(a, b, c) :
         fn == CUIS_REGION_INFO ? cuis_region_info(a, b, c) :
         fn == CUIS_INPUT_STATE ? cuis_state_service(a, b, c, d, e) :
-        (fn == CUIS_STREAM_WRITE || fn == CUIS_STREAM_READ) ?
-            cuis_stream_service(fn, a, b, c, d, e) :
         fn == CUIS_ENDPOINT_PUBLISH ? cuis_endpoint_publish(a, b) :
         fn == CUIS_POINTER_STYLE ? cuis_pointer_style(a, b, c) :
         fn == CUIS_POINTER_UPDATE ? cuis_pointer_update(a, b, c) :

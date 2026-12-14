@@ -96,7 +96,7 @@ BOOL aes_form_stilldn(FORM_CONTEXT *aes_form_context, BOOL outside, WORD x, WORD
     FORM_CONTEXT *c = aes_form_context;
     WORD ready, mx, my, buttons, modifiers;
     if (!c->ok) return FALSE;
-    ready = mt_evnt_multi(MU_BUTTON | MU_M1,1,255,0,outside,x,y,width,height,
+    ready = mt_evnt_multi_16(MU_BUTTON | MU_M1,1,255,0,outside,x,y,width,height,
                           0,0,0,0,0,NULL,0,&mx,&my,&buttons,&modifiers,NULL,NULL,c->global);
     if (!(ready & (MU_BUTTON | MU_M1))) { c->ok = FALSE; return FALSE; }
     if (ready & MU_BUTTON) {

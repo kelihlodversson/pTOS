@@ -592,7 +592,7 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
         r[0] = aes_appl_init(g,prg);
         if (r[0] > 0) g->ap_4resv = CLASSIC_CONTEXT_TAG;
         break;
-    case APPL_READ: r[0] = mt_appl_read(in[0],in[1],(void *)a[0],g); break;
+    case APPL_READ: r[0] = mt_appl_read_16(in[0],in[1],(void *)a[0],g); break;
     case APPL_YIELD: r[0] = mt_appl_yield(g); break;
     case APPL_GETINFO: r[0] = mt_appl_getinfo(in[0],r+1,r+2,r+3,r+4,g); break;
     case 18: /* appl_search */
@@ -602,16 +602,16 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
         r[0] = mt_appl_control(in[0],in[1],(void *)a[0],g);
         break;
     case APPL_EXIT: r[0] = mt_appl_exit(g); break;
-    case APPL_WRITE: r[0] = mt_appl_write(in[0],in[1],(void *)a[0],g); break;
+    case APPL_WRITE: r[0] = mt_appl_write_16(in[0],in[1],(void *)a[0],g); break;
     case APPL_FIND: r[0] = mt_appl_find((char *)a[0],g); break;
     case EVNT_MULTI:
-        r[0] = mt_evnt_multi(in[0],in[1],in[2],in[3],in[4],in[5],in[6],in[7],in[8],
+        r[0] = mt_evnt_multi_16(in[0],in[1],in[2],in[3],in[4],in[5],in[6],in[7],in[8],
                             in[9],in[10],in[11],in[12],in[13],(WORD *)a[0],
                             (ULONG)(UWORD)in[14] | ((ULONG)(UWORD)in[15] << 16),
                             r+1,r+2,r+3,r+4,r+5,r+6,g);
         break;
     case EVNT_KEYBD: r[0] = mt_evnt_keybd(g); break;
-    case EVNT_MESAG: r[0] = mt_evnt_mesag((WORD *)a[0],g); break;
+    case EVNT_MESAG: r[0] = mt_evnt_mesag_16((WORD *)a[0],g); break;
     case EVNT_MOUSE: r[0] = mt_evnt_mouse(in[0],in[1],in[2],in[3],in[4],r+1,r+2,r+3,r+4,g); break;
     case EVNT_BUTTON: r[0] = mt_evnt_button(in[0],in[1],in[2],r+1,r+2,r+3,r+4,g); break;
     case EVNT_TIMER: r[0] = mt_evnt_timer((ULONG)(UWORD)in[0] | ((ULONG)(UWORD)in[1] << 16),g); break;
