@@ -109,7 +109,10 @@ static LONG block_geometry(unsigned unit, BOOL probe, XFS_BIO_VOLUME *volume)
     if (probe && unit < NUMFLOPPIES)
         return xfs_bio_volume(unit, TRUE, volume);
     disk = &units[unit];
-    *volume = (XFS_BIO_VOLUME){ .unit = unit, .sectors = disk->size,
+    /* Getbpb caches the inserted floppy's capacity in the logical drive.
+     * A floppy node is also visible before its first open probes media. */
+    *volume = (XFS_BIO_VOLUME){ .unit = unit,
+                                .sectors = unit < NUMFLOPPIES ? blkdev[unit].size : disk->size,
                                 .sector_size = 1UL << disk->psshift,
                                 .removable = (disk->features & UNIT_REMOVABLE) != 0 };
     return E_OK;
@@ -348,6 +351,11 @@ static const DEVDRV character_device = {
     .read = character_read, .write = character_write, .lseek = character_seek
 };
 
+WORD devfs_bios_handle(const struct xfs_file *file)
+{
+    return file && file->fp.dev == &character_device ? character_handle(&file->fp) : 0;
+}
+
 static DEVDRV * _cdecl device_getdev(fcookie *cookie, long *error)
 {
     *error = E_OK;
@@ -408,7 +416,7 @@ static long _cdecl device_ready(const FILEPTR *file, UWORD events, UQUAD *next_t
     WORD device;
     LONG ready = 0;
 
-    if (device_pty(file)) return pty_ready(file, events, next_tick);
+    if (device_pty(file)) return pty_ready(file, events);
     if (file->fc.aux == DEV_NULL || file->fc.aux == DEV_BLOCK)
         return events & (FS_READY_READ | FS_READY_WRITE);
     device = HXFORM(character_handle(file));
@@ -416,11 +424,16 @@ static long _cdecl device_ready(const FILEPTR *file, UWORD events, UQUAD *next_t
         ready |= FS_READY_READ;
     if ((events & FS_READY_WRITE) && Bcostat(device))
         ready |= FS_READY_WRITE;
-    if ((events & (FS_READY_READ | FS_READY_WRITE)) != ready) {
+    if (next_tick && (events & (FS_READY_READ | FS_READY_WRITE)) != ready) {
         *next_tick = fpoll_now() + 1;
         ready |= FS_READY_RESAMPLE;
     }
     return ready;
+}
+
+static long _cdecl device_ready_now(const FILEPTR *file, UWORD events)
+{
+    return device_ready(file, events, NULL);
 }
 
 static long _cdecl device_ioctl_spec(const FILEPTR *file, UWORD command, XFS_IOCTL_SPEC *spec)
@@ -516,7 +529,7 @@ static long _cdecl device_readdir(DIR *dir, char *out, int size, fcookie *cookie
         index = 0x200 + cursor;
     } else {
         device_cookie(cookie, kind, unit);
-        index = kind == DEV_BLOCK ? 0x100 + unit : kind + 1;
+        index = kind == DEV_BLOCK ? 0x100U + unit : kind + 1U;
     }
     if (prefix) memcpy(out, &index, sizeof(index));
     strcpy(out + prefix, name);
@@ -534,7 +547,7 @@ static const struct ptos_xfs_extensions devfs_extensions = {
     .version = PTOS_XFS_EXT_VERSION, .size = sizeof(devfs_extensions),
     .flags = PTOS_XFS_NATIVE_OPEN | PTOS_XFS_STREAM_IO |
              PTOS_XFS_CONCURRENT_IO | PTOS_XFS_DIR_INDEX,
-    .clone_dir = device_clone, .ready_at = device_ready,
+    .clone_dir = device_clone, .ready = device_ready_now, .ready_at = device_ready,
     .ioctl_spec = device_ioctl_spec, .ioctl = device_ioctl,
     .user_transfer = device_user_transfer
 };

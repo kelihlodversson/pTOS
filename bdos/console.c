@@ -27,6 +27,10 @@
 #include "process_files.h"
 #include "gemerror.h"
 #include "biosext.h"
+#include "ksched.h"
+#if CONF_WITH_VOLUMEFS
+#include "devfs.h"
+#endif
 
 /*
  * The following structure is used for the typeahead buffer
@@ -77,8 +81,8 @@ static const SBYTE default_handle[NUMSTD] =
  */
 static void buflush(TYPEAHEAD *bufptr);
 static long constat(int h);
-static void conbrk(int h);
-static void conout(int h, int ch);
+static BOOL conbrk(int h);
+static BOOL conout(int h, int ch);
 static void cookdout(int h, int ch);
 static long getch(int h);
 static void prt_line(int h, char *p);
@@ -101,8 +105,6 @@ static int backsp(int h, char *cbuf, int retlen, int col);
 #define tab     0x09
 #define rub     0x7f
 #define bs      0x08
-
-#define terminate() xterm(-32)
 
 
 /*
@@ -145,6 +147,29 @@ SBYTE get_default_handle(int stdh)
     return default_handle[stdh];
 }
 
+WORD console_bios_handle(const struct fs_handle *handle)
+{
+    if (handle->bios) return handle->bios;
+#if CONF_WITH_VOLUMEFS
+    if (handle->slot) return devfs_bios_handle(handle->slot->f_xfs);
+#endif
+    return 0;
+}
+
+static WORD standard_bios(WORD standard)
+{
+    FS_HANDLE handle;
+
+    return fs_handle_lookup(standard, &handle) == E_OK ? console_bios_handle(&handle) : 0;
+}
+
+static int standard_device(WORD standard)
+{
+    WORD bios = standard_bios(standard);
+
+    return HXFORM(bios ? bios : get_default_handle(standard));
+}
+
 
 /*
  * constat - console status
@@ -174,7 +199,7 @@ long console_input_status(WORD device)
  */
 long xconstat(void)
 {
-    return constat(HXFORM(PD_UFT(run)[0]));
+    return constat(standard_device(0));
 }
 
 
@@ -183,7 +208,7 @@ long xconstat(void)
  */
 long xconostat(void)
 {
-    return Bcostat(HXFORM(PD_UFT(run)[1]));
+    return Bcostat(standard_device(1));
 }
 
 
@@ -192,7 +217,7 @@ long xconostat(void)
  */
 long xprtostat(void)
 {
-    return Bcostat(HXFORM(PD_UFT(run)[3]));
+    return Bcostat(standard_device(3));
 }
 
 
@@ -201,7 +226,7 @@ long xprtostat(void)
  */
 long xauxistat(void)
 {
-    return constat(HXFORM(PD_UFT(run)[2]));
+    return constat(standard_device(2));
 }
 
 
@@ -210,7 +235,7 @@ long xauxistat(void)
  */
 long xauxostat(void)
 {
-    return Bcostat(HXFORM(PD_UFT(run)[2]));
+    return Bcostat(standard_device(2));
 }
 
 
@@ -219,12 +244,13 @@ long xauxostat(void)
  *
  * @h - device handle
  */
-static void conbrk(int h)
+static BOOL conbrk(int h)
 {
     TYPEAHEAD *bufptr;
     long ch;
     int stop, c;
 
+    if (ksched_console_break_pending()) return FALSE;
     stop = 0;
     if (Bconstat(h))
     {
@@ -237,8 +263,8 @@ static void conbrk(int h)
                 /* comments for the following used to say: "flush BDOS
                  * & BIOS buffers", but that wasn't (& isn't) true */
                 buflush(bufptr);    /* flush BDOS buffer */
-                terminate();
-                break;
+                ksched_console_break();
+                return FALSE;
             case ctrls:
                 stop = 1;
                 break;
@@ -257,6 +283,7 @@ static void conbrk(int h)
             }
         } while (stop);
     }
+    return TRUE;
 }
 
 
@@ -276,9 +303,9 @@ static void buflush(TYPEAHEAD *bufptr)
  *
  * @h - device handle
  */
-static void conout(int h, int ch)
+static BOOL conout(int h, int ch)
 {
-    conbrk(h);                  /* check for control-s break */
+    if (!conbrk(h)) return FALSE;
     Bconout(h,ch);              /* output character to console */
     if ((unsigned char)ch >= ' ')
         glbcolumn[h]++;         /* keep track of screen column */
@@ -286,6 +313,7 @@ static void conout(int h, int ch)
         glbcolumn[h] = 0;
     else if (ch == bs)
         glbcolumn[h]--;
+    return TRUE;
 }
 
 
@@ -294,8 +322,7 @@ static void conout(int h, int ch)
  */
 long xconout(WORD ch)
 {
-    tabout(HXFORM(PD_UFT(run)[1]),ch);
-    return 1;
+    return tabout(standard_device(1),ch) ? 1 : EINTR;
 }
 
 
@@ -305,17 +332,18 @@ long xconout(WORD ch)
  * @h - device handle
  * @ch - character to output to console
  */
-void tabout(int h, int ch)
+BOOL tabout(int h, int ch)
 {
     if (ch == tab)
     {
         do
         {
-            conout(h,' ');
+            if (!conout(h,' ')) return FALSE;
         } while (glbcolumn[h] & 7);
     }
     else
-        conout(h,ch);
+        return conout(h,ch);
+    return TRUE;
 }
 
 
@@ -346,7 +374,7 @@ static void cookdout(int h, int ch)
  */
 long xauxout(WORD ch)
 {
-    return Bconout(HXFORM(PD_UFT(run)[2]), ch);
+    return Bconout(standard_device(2), ch);
 }
 
 
@@ -355,7 +383,7 @@ long xauxout(WORD ch)
  */
 long xprtout(WORD ch)
 {
-    return Bconout(HXFORM(PD_UFT(run)[3]), ch);
+    return Bconout(standard_device(3), ch);
 }
 
 
@@ -390,7 +418,7 @@ static long getch(int h)
  */
 long xrawcin(void)
 {
-    return getch(HXFORM(PD_UFT(run)[0]));
+    return getch(standard_device(0));
 }
 
 
@@ -401,8 +429,8 @@ long conin(int h)
 {
     long ch;
 
-    conout(h,(unsigned char)(ch = getch(h)));
-    return ch;
+    ch = getch(h);
+    return conout(h,(unsigned char)ch) ? ch : EINTR;
 }
 
 
@@ -414,11 +442,13 @@ long xconin(void)
     int h;
     long ch;
 
-    h = HXFORM(PD_UFT(run)[0]);
-    conbrk(h);
+    h = standard_device(0);
+    if (!conbrk(h)) return EINTR;
     ch = conin(h);
-    if (LOBYTE(ch) == ctrlc)
-        terminate();
+    if (LOBYTE(ch) == ctrlc) {
+        ksched_console_break();
+        return EINTR;
+    }
 
     return ch;
 }
@@ -432,11 +462,13 @@ long xnecin(void)
     int h;
     long ch;
 
-    h = HXFORM(PD_UFT(run)[0]);
-    conbrk(h);
+    h = standard_device(0);
+    if (!conbrk(h)) return EINTR;
     ch = getch(h);
-    if (LOBYTE(ch) == ctrlc)
-        terminate();
+    if (LOBYTE(ch) == ctrlc) {
+        ksched_console_break();
+        return EINTR;
+    }
 
     return ch;
 }
@@ -447,7 +479,7 @@ long xnecin(void)
  */
 long xauxin(void)
 {
-    return Bconin(HXFORM(PD_UFT(run)[2]));
+    return Bconin(standard_device(2));
 }
 
 
@@ -457,19 +489,10 @@ long xauxin(void)
 long xrawio(WORD parm)
 {
     WORD standard = parm == 0xFF ? 0 : 1;
-    WORD bios;
+    WORD bios = standard_bios(standard);
     int device;
 
-    if (process_files_managed(run)) {
-        FS_HANDLE handle;
-
-        if (fs_handle_lookup(standard, &handle) != E_OK || !handle.bios)
-            return 0;
-        bios = handle.bios;
-    } else
-    {
-        bios = PD_UFT(run)[standard];
-    }
+    if (!bios) return 0;
     device = HXFORM(bios);
     if (parm == 0xFF)
         return constat(device) ? getch(device) : 0L;
@@ -484,7 +507,7 @@ long xrawio(WORD parm)
  */
 long xconws(char *p)
 {
-    prt_line(HXFORM(PD_UFT(run)[1]),p);
+    prt_line(standard_device(1),p);
     return 0;
 }
 
@@ -494,8 +517,7 @@ long xconws(char *p)
  */
 static void prt_line(int h, char *p)
 {
-    while(*p)
-        tabout(h, (unsigned char)*p++);
+    while (*p && tabout(h, (unsigned char)*p)) p++;
 }
 
 
@@ -506,13 +528,8 @@ static void prt_line(int h, char *p)
 /* Two subroutines first */
 static void newline(int h, int startcol)
 {
-    conout(h,cr);                       /* go to new line */
-    conout(h,lf);
-    while(startcol)
-    {
-        conout(h,' ');
-        startcol -= 1;          /* start output at starting column */
-    }
+    if (!conout(h,cr) || !conout(h,lf)) return;
+    while (startcol > 0 && conout(h,' ')) startcol--;
 }
 
 
@@ -543,9 +560,7 @@ static int backsp(int h, char *cbuf, int retlen, int col)
     }
     while (glbcolumn[h] > col)
     {
-        conout(h,bs);           /* backspace until we get to proper column */
-        conout(h,' ');
-        conout(h,bs);
+        if (!conout(h,bs) || !conout(h,' ') || !conout(h,bs)) break;
     }
 
     return retlen;
@@ -559,7 +574,10 @@ static int backsp(int h, char *cbuf, int retlen, int col)
  */
 long xconrs(char *p)
 {
-    p[1] = cgets(HXFORM(PD_UFT(run)[0]),(unsigned char)p[0],&p[2]);
+    int count = cgets(standard_device(0),(unsigned char)p[0],&p[2]);
+
+    if (count < 0) return count;
+    p[1] = count;
     return 0;
 }
 
@@ -571,25 +589,25 @@ int cgets(int h, int maxlen, char *buf)
     int i, stcol, retlen;
 
     stcol = glbcolumn[h];       /* set up starting column */
-    for (retlen = 0; retlen < maxlen; )
+    for (retlen = 0; retlen < maxlen && !ksched_console_break_pending(); )
     {
         switch(ch = getch(h))
         {
         case cr:
         case lf:
-            conout(h,cr);
-            return retlen;
+            return conout(h,cr) ? retlen : EINTR;
         case bs:
         case rub:
             retlen = backsp(h,buf,retlen,stcol);
             break;
         case ctrlc:
-            terminate();
+            ksched_console_break();
+            return EINTR;
         case ctrlx:
             do
             {
                 retlen = backsp(h,buf,retlen,stcol);
-            } while(retlen);
+            } while (retlen && !ksched_console_break_pending());
             break;
         case ctrlu:
             conout(h,'#');
@@ -606,5 +624,5 @@ int cgets(int h, int maxlen, char *buf)
             cookdout(h,(unsigned char)(buf[retlen++] = ch));
         }
     }
-    return retlen;
+    return ksched_console_break_pending() ? EINTR : retlen;
 }

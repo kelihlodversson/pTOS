@@ -97,7 +97,7 @@ struct ptos_xfs_mount {
 struct xfs_file {
     FILEPTR fp;
     BOOL io_busy;
-    BOOL block_device;
+    UWORD type;
     const struct ptos_xfs_extensions *extensions;
 };
 

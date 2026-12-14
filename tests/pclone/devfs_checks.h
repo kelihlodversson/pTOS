@@ -85,6 +85,28 @@ static int pty_poll(long fd, unsigned mask, unsigned expected)
     return Fpoll_time64(&ready, 1, 0) == (expected ? 1 : 0) && ready.revents == expected;
 }
 
+static void pty_test_console(long master, long slave)
+{
+    static const char input[] = "ab\nx\n";
+    char line[] = {4, 99, '?', '?', '?', '?'}, echo[12], next;
+    long saved = Fdup(0);
+
+    if (saved < 0) { ptest_fail("save standard console input"); return; }
+    if (Fforce(0, slave) == 0) {
+        ptest_assert_msg(Cconis() == 0, "empty redirected PTY reports no console input");
+        ptest_assert_msg(Fwrite(master, sizeof(input) - 1, input) == sizeof(input) - 1 &&
+                         Cconis() != 0, "complete PTY line reports console input");
+        Cconrs(line);
+        ptest_assert_msg(line[1] == 2 && !memcmp(line + 2, "ab\r?", 4) &&
+                         Fread(slave, 1, &next) == 1 && next == 'x' &&
+                         Fread(slave, 1, &next) == 1 && next == '\n' && Cconis() == 0,
+                         "redirected PTY Cconrs stores CR and keeps the following line");
+        ptest_assert_msg(Fread(master, sizeof(echo), echo) == 7, "drain PTY console echo");
+        ptest_assert_msg(Fforce(0, saved) == 0, "restore standard console input");
+    } else ptest_fail("redirect standard input to a PTY");
+    (void)Fclose(saved);
+}
+
 static void pty_test_writer(void *argument)
 {
     long master = *(long *)argument;
@@ -173,11 +195,19 @@ static void test_unix98_pty(void)
     ptest_assert_msg(Fwrite(slave, 2, "z\n") == 2 &&
                      Fread(master, sizeof(buffer), buffer) == 3 && !memcmp(buffer, "z\r\n", 3),
                      "slave output reaches the master with NL-to-CRLF");
+    pty_test_console(master, slave);
     if (Fcntl(master, (long)(uintptr_t)&term, PTOS_TCGETS) == 0) {
+        ptest_assert_msg(Fwrite(master, 7, "a\nb\nc\n\004") == 7 &&
+                         Fread(master, sizeof(buffer), buffer) == 9,
+                         "queue three canonical lines and an EOF before switching modes");
         term.iflag = term.oflag = term.lflag = 0;
-        term.cc[PTOS_PTY_VMIN] = 1;
-        ptest_assert_msg(Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS) == 0,
-                         "configure raw terminal mode through the slave");
+        term.cc[PTOS_PTY_VMIN] = 6;
+        ptest_assert_msg(Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS) == 0 &&
+                         Fcntl(slave, 0, GEMDOS_F_SETFL) == 0 &&
+                         Fread(slave, 6, buffer) == 6 && !memcmp(buffer, "a\nb\nc\n", 6) &&
+                         Fcntl(slave, GEMDOS_O_NDELAY, GEMDOS_F_SETFL) == 0 &&
+                         Fread(slave, 1, buffer) == -326,
+                         "raw VMIN spans queued canonical lines and discards the old EOF marker");
         ptest_assert_msg(Fwrite(master, 2, "\r\004") == 2 && Fread(slave, 2, buffer) == 2 &&
                          !memcmp(buffer, "\r\004", 2) && Fread(master, 1, buffer) == -326,
                          "raw transfer preserves bytes and suppresses echo");

@@ -122,7 +122,7 @@ UWORD xfs_flags(const struct ptos_xfs_mount *mount)
 
 static BOOL xfs_stream_io(const XFS_FILE *description)
 {
-    return !description->block_device &&
+    return description->type != XFS_IFBLK &&
            (xfs_extension_flags(description->extensions) & PTOS_XFS_STREAM_IO);
 }
 
@@ -136,7 +136,7 @@ BOOL xfs_has_user_transfer(const XFS_FILE *description)
 {
     const struct ptos_xfs_extensions *ext = description->extensions;
 
-    return !description->block_device && XFS_HAS(ext, user_transfer) && ext->user_transfer;
+    return description->type != XFS_IFBLK && XFS_HAS(ext, user_transfer) && ext->user_transfer;
 }
 
 LONG xfs_user_transfer(XFS_FILE *description, BOOL write, const void *buf, LONG len)
@@ -578,7 +578,7 @@ static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
             rc = EACCDN;
             goto release;
         }
-        description->block_device = type == XFS_IFBLK;
+        description->type = type;
         change_attr = type == XFS_IFREG && !created && set_attributes && (UWORD)attr.attr != dos_attr;
         if (change_attr && !driver->chattr) {
             rc = EACCDN;

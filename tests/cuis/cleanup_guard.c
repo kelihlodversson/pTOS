@@ -12,6 +12,7 @@ static char nested_thread;
 static ULONG tids[3]={17,18,19};
 static BOOL pending, expect_panic;
 static unsigned deliveries;
+static UWORD delivered_status;
 static jmp_buf fatal, delivered;
 static KTHREAD *identity(unsigned i) { return i==2 ? (KTHREAD *)&nested_thread : (KTHREAD *)&tasks[i]; }
 BOOL kthread_is_executing(const KTHREAD *t) { return t==identity(0) || t==identity(1) || t==identity(2); }
@@ -22,7 +23,7 @@ BOOL kproc_group_status(const KPROC *p,UWORD *status)
 { CHECK(p==(KPROC *)&parent || p==(KPROC *)&nested); if(status)*status=0x2468; return p==(KPROC *)&parent && pending; }
 BOOL kproc_request_group_exit(KPROC *p,UWORD status)
 { (void)p; (void)status; abort(); } /* Protected Ptermgrp must reject before admission. */
-void xterm(UWORD status) { CHECK(status==0x2468); deliveries++; longjmp(delivered,1); }
+void xterm(UWORD status) { delivered_status=status; deliveries++; longjmp(delivered,1); }
 void panic(const char *format,...)
 { (void)format; if(expect_panic)longjmp(fatal,1); abort(); }
 #define BAD(operation) do { expect_panic=TRUE; if(!setjmp(fatal)) { operation; abort(); } expect_panic=FALSE; scheduler_model_flags=0x200; } while(0)
@@ -73,7 +74,27 @@ int main(void)
     ksched_cleanup_begin(&inner); BAD(ksched_cleanup_end(&stale)); ksched_cleanup_end(&inner);
     BAD(ksched_cleanup_end(&outer)); BAD(ksched_cleanup_end(&empty));
     if (!setjmp(delivered)) { ksched_cancel_point(); abort(); }
-    CHECK(deliveries==1 && pending);
+    CHECK(deliveries==1 && delivered_status==0x2468 && pending);
+
+    pending=FALSE;
+    ksched_cleanup_begin(&outer);
+    ksched_console_break();
+    CHECK(ksched_console_break_pending());
+    ksched_cancel_point(); CHECK(deliveries==1);
+    execution_cpu.current=&tasks[1]; CHECK(!ksched_console_break_pending());
+    execution_cpu.current=&tasks[0]; tasks[0].nested=&associated; run=&nested;
+    CHECK(!ksched_console_break_pending());
+    ksched_cleanup_begin(&child);
+    ksched_console_break();
+    ksched_cleanup_end(&child);
+    CHECK(ksched_console_break_pending() && deliveries==1);
+    if (!setjmp(delivered)) { ksched_cancel_point(); abort(); }
+    CHECK(deliveries==2 && delivered_status==(UWORD)-32 && !ksched_console_break_pending());
+    tasks[0].nested=NULL; run=&parent;
+    CHECK(ksched_console_break_pending() && ksched_cleanup_active());
+    ksched_cleanup_end(&outer);
+    if (!setjmp(delivered)) { ksched_cancel_point(); abort(); }
+    CHECK(deliveries==3 && delivered_status==(UWORD)-32 && !ksched_console_break_pending());
     execution_cpu.current=NULL; ksched_cleanup_begin(&child); ksched_cleanup_end(&child);
     CHECK(!tasks[0].cleanup_depth && !tasks[1].cleanup_depth && scheduler_model_flags==0x200);
     puts("Production cleanup guard: pending latch, nested PROCESS, sibling THREAD, identity/LIFO rejection and explicit checkpoint: PASS");

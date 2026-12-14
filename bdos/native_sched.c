@@ -76,6 +76,7 @@ typedef struct kernel_task {
 #endif
     BOOL cancel_boundary; /* only waits whose callers explicitly checkpoint */
     BOOL cancel_delivering; /* termination hooks must not recursively cancel */
+    BOOL console_break;
     KPROC *process;              /* observer identity, including after exit */
     KTHREAD *thread;            /* owns execution until root-safe reap */
 #if CONF_WITH_X86_64_MEMTEST
@@ -133,6 +134,7 @@ typedef struct ksched_nested {
     void *enclosing_launcher;     /* CPU-loaded launcher chain head at entry */
     ULONG tid;
     BOOL cancel_delivering;       /* this owner's termination hooks, never the carrier's */
+    BOOL console_break;
     UQUAD cleanup_serial, cleanup_ticket;
     ULONG cleanup_depth;          /* enclosing cleanup scopes stay with their owner */
     NESTED_STATE state;
@@ -1500,6 +1502,25 @@ static BOOL *owner_cancel_delivering(KERNEL_TASK *task)
     return task->nested ? &task->nested->cancel_delivering : &task->cancel_delivering;
 }
 
+static BOOL *owner_console_break(KERNEL_TASK *task)
+{
+    return task->nested ? &task->nested->console_break : &task->console_break;
+}
+
+void ksched_console_break(void)
+{
+    if (ksched_cleanup_active()) {
+        *owner_console_break(execution_cpu.current) = TRUE;
+        return;
+    }
+    xterm(-32);
+}
+
+BOOL ksched_console_break_pending(void)
+{
+    return ksched_exit_thread(run) && *owner_console_break(execution_cpu.current);
+}
+
 BOOL ksched_cleanup_active(void)
 {
     return ksched_exit_thread(run) && *owner_cleanup_depth(execution_cpu.current) != 0;
@@ -1551,9 +1572,13 @@ void ksched_cancel_point(void)
 {
     KTHREAD *thread = ksched_exit_thread(run);
     UWORD status;
-    if (scheduler.stopping) return;
-    if (thread && !ksched_cleanup_active() && !*owner_cancel_delivering(execution_cpu.current) &&
-        kproc_group_status(kthread_process(thread), &status)) xterm(status);
+    if (scheduler.stopping || !thread || ksched_cleanup_active() ||
+        *owner_cancel_delivering(execution_cpu.current)) return;
+    if (kproc_group_status(kthread_process(thread), &status)) xterm(status);
+    if (*owner_console_break(execution_cpu.current)) {
+        *owner_console_break(execution_cpu.current) = FALSE;
+        xterm(-32);
+    }
 }
 void ksched_enter_exit(PD *pd)
 {

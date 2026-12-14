@@ -33,7 +33,7 @@
 *****************************************
 */
 
-#define HXFORM(h)       (3+h)
+#define HXFORM(h)       (3+(h))
 
 
 
@@ -41,6 +41,8 @@ void stdhdl_init(void);
 SBYTE get_default_handle(int stdh);
 
 long console_input_status(WORD device);
+struct fs_handle;
+WORD console_bios_handle(const struct fs_handle *handle);
 
 long xconstat(void);
 long xconostat(void);
@@ -59,7 +61,7 @@ long xconws(char *p);
 long xconrs(char *p);
 int cgets(int h, int maxlen, char *buf);
 long conin(int h);
-void tabout(int h, int ch);
+BOOL tabout(int h, int ch);
 
 
 

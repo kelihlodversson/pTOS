@@ -478,14 +478,13 @@ long _cdecl pty_user_transfer(FILEPTR *file, BOOL write, ULONG address, LONG len
                    pty_read_data(file, NULL, address, len);
 }
 
-long _cdecl pty_ready(const FILEPTR *file, UWORD events, UQUAD *next_tick)
+long pty_ready(const FILEPTR *file, UWORD events)
 {
     const PTY_PAIR *pair = pty_pair(file);
     BOOL master = is_master(file);
     unsigned threshold = 1;
     LONG ready = 0;
 
-    (void)next_tick;
     if (!master && !pty_canonical(pair) && !pair->term.cc[PTOS_PTY_VTIME] &&
         pair->term.cc[PTOS_PTY_VMIN])
         threshold = pair->term.cc[PTOS_PTY_VMIN];
@@ -541,6 +540,21 @@ static BOOL output_drained(void *arg)
     return !pty_pair(file)->output.used || pty_hung_up(file);
 }
 
+static void input_make_raw(PTY_QUEUE *queue)
+{
+    unsigned read, kept = 0;
+
+    /* Compact in logical queue order, including when its head has wrapped.
+     * EOF markers have no byte representation in a raw terminal stream. */
+    for (read = 0; read < queue->used; read++) {
+        UWORD entry = queue->bytes[queue_slot(queue, read)];
+
+        if (!(entry & INPUT_EOF))
+            queue->bytes[queue_slot(queue, kept++)] = (UBYTE)entry;
+    }
+    queue->ready = queue->used = kept;
+}
+
 static LONG pty_set_term(FILEPTR *file, UWORD command, const struct ptos_termios *term)
 {
     PTY_PAIR *pair = pty_pair(file);
@@ -562,8 +576,8 @@ static LONG pty_set_term(FILEPTR *file, UWORD command, const struct ptos_termios
         pair->input.used = pair->input.ready = 0;
     was_canonical = pty_canonical(pair);
     pair->term = *term;
-    if (!pty_canonical(pair) || !was_canonical)
-        pair->input.ready = pair->input.used;
+    if (was_canonical && !pty_canonical(pair))
+        input_make_raw(&pair->input);
     return E_OK;
 }
 

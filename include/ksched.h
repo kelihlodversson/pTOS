@@ -128,6 +128,9 @@ void ksched_test_nested_published(struct kproc *process);
 #endif
 /* Only terminates at an owned syscall continuation; nested children defer it. */
 void ksched_cancel_point(void);
+/* Preserve the legacy console exit code after the current I/O unwinds. */
+void ksched_console_break(void);
+BOOL ksched_console_break_pending(void);
 void ksched_enter_exit(PD *pd); /* suppress recursive delivery through termination hooks */
 LONG ksched_termgrp(UWORD status);
 /* Finalizer ownership survives THREAD stop; nested foreign PROCESSes do not

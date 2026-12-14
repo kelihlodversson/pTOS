@@ -1994,14 +1994,20 @@ LONG xfs_handle_user_transfer(const FS_HANDLE *handle, BOOL write, LONG len, voi
 static LONG xfs_stream_read_line(XFS_FILE *file, UBYTE *line, unsigned limit)
 {
     unsigned count = 0;
+    BOOL terminal = file->type == XFS_IFCHR;
 
     while (count < limit && xfs_read(file, 1, &line[count + 1]) == 1) {
-        if (line[count + 1] == '\r') {
-            UBYTE discard;
+        UBYTE ch = line[count + 1];
 
-            /* Match redirected Cconrs: store the CR after the text, and
-             * discard the following byte without including either in count. */
-            xfs_read(file, 1, &discard);
+        if (ch == '\r' || (terminal && ch == '\n')) {
+            /* A terminal delivers one Enter byte. Redirected DOS files
+             * and pipes continue consuming both bytes of CRLF. */
+            if (!terminal) {
+                UBYTE discard;
+
+                xfs_read(file, 1, &discard);
+            }
+            line[count + 1] = '\r';
             line[0] = count;
             return count + 2;
         }

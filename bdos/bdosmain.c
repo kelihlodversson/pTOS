@@ -1149,12 +1149,11 @@ restrt:
     {
         h = PD_UFT(run)[typ & 0x7f];
         redirected=h>0;
-        if (process_files_managed(run)) {
+        if (process_files_managed(run) || redirected) {
             FS_HANDLE handle;
             if (fs_handle_lookup(typ & 0x7f,&handle) != E_OK) return EIHNDL;
-            /* The file operations take the local number, not an SFT index. */
-            redirected = !handle.bios;
-            h = redirected ? (typ & 0x7f) : handle.bios;
+            redirected = !console_bios_handle(&handle);
+            if (process_files_managed(run)) h = typ & 0x7f;
         }
         if (redirected)
         {   /* handle standard device functions redirected to a file */
