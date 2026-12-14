@@ -1414,11 +1414,11 @@ LONG xfs_do_stat64(const char *path, BOOL nofollow, GEMDOS_STAT64 *out)
                           FALSE, &target);
     if (rc < 0)
         return rc;
-    if (target.next.directory || !target.name[0]) {
-        const XFS_DIRREF *node = target.next.directory ? &target.next : &target.directory;
-        rc = XFS_GUARD(XFS_TRY(xfs_stat_node(node, out), &_xfs_failure),
+    if (target.next.directory || !target.name[0])
+        rc = XFS_GUARD(XFS_TRY(xfs_stat_node(target.next.directory ? &target.next : &target.directory,
+                                            out), &_xfs_failure),
                        xfs_release_path(&target));
-    } else
+    else
         rc = EFILNF;
     xfs_release_path(&target);
     return rc;
