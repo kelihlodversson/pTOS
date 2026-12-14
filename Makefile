@@ -2002,11 +2002,11 @@ TOCLEAN += EXEC200.TOS EXEC200B.TOS EXEC200P.TOS
 # and makes the loader allocate the intervening span for every nested child.
 ifdef ARCH_M68K
 TEST_CLONE_ABI_FILES = CLNABI.TOS
-TEST_CLONE_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
+TEST_M68K_LIBGCC_DIR = $(shell dirname $$($(TEST_CC) $(TEST_CPUFLAGS) -print-libgcc-file-name))
 CLNABI.TOS: $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld --oformat=elf32-m68k -z noexecstack -q -Ttext-segment=0x10000 -Tdata=0x100000 -Tbss=0x200000 -e _start \
 	  $(TEST_STARTUP) $(TEST_OBJ) $(TEST_SUITE_OBJ) $(LIBCMINI_LIB) \
-	  -L$(TEST_CLONE_LIBGCC_DIR) -lgcc -o $@
+	  -L$(TEST_M68K_LIBGCC_DIR) -lgcc -o $@
 endif
 
 # poweroff.tos, reboot.tos, coldboot.tos and halt.tos: Shutdown() with each
@@ -2082,7 +2082,7 @@ obj/high_probe.o: tests/broad_va/high_probe.c $(AUTOCONF_H) | obj
 ifdef ARCH_M68K
 HIIMAGE.TOS: $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld -m m68kelf -Ttext-segment=0x41000000 -e _start \
-	  $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB) -o $@
+	  $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB) -L$(TEST_M68K_LIBGCC_DIR) -lgcc -o $@
 else
 HIIMAGE.TOS: $(TEST_STARTUP) obj/high_probe.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(if $(ARCH_X86_64),$(X32_LDFLAGS_NOQ)) -Wl,-Ttext-segment=0x41000000,-e_start \
@@ -2134,11 +2134,10 @@ endif
 
 ifdef ARCH_M68K
 # The compiler driver's default m68k link is a PRG ("-pie not supported"):
-# ask the linker for its ELF emulation directly.  libgcc is not needed by the
-# probe.
+# ask the linker for its ELF emulation directly and link the matching libgcc.
 pieprobe.tos: $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB)
 	$(CROSS_COMPILE)ld -m m68kelf -pie --no-dynamic-linker -e _start \
-	  $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB) -o $@
+	  $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB) -L$(TEST_M68K_LIBGCC_DIR) -lgcc -o $@
 else
 pieprobe.tos: $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB)
 	$(TEST_LD) $(TEST_PIE_LDFLAGS) $(TEST_STARTUP) obj/pie_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@

@@ -23,6 +23,9 @@ directly. DOS-only timestamps are interpreted as UTC at their original
 two-second resolution. Reserved fields are zero. STAT mode bits follow
 FreeMiNT. Link support depends on the XFS provider. Freadlink returns a NUL
 terminated buffer or a range error. Enumeration still uses Dreadents.
+Frename preserves the provider's mutation rules. Cross-volume moves return
+ENSAME (EXDEV in libc). The FAT provider refuses to replace a different
+existing entry and leaves both files intact.
 
 ## Clock and wait calls
 
@@ -40,7 +43,9 @@ can be NULL. The time64 layout is an eight-byte signed seconds field and
 two four-byte fields for nanoseconds and zero padding. Realtime uses the
 Unix epoch and the GEMDOS date/time clock. Monotonic time uses the scheduler
 and Fpoll's 200 Hz tick count from boot. Setting the wall clock only changes
-realtime.
+realtime. Tsettimeofday requires effective UID zero and a date from 1980
+onward. Its fractional field is stored at millisecond precision and the
+realtime clock advances on the GEMDOS timer cadence.
 
 Pwaitword parks a managed caller if the aligned word still equals expected.
 Pwakeword releases up to count waiters on the same address in the calling

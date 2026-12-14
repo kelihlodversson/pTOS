@@ -161,7 +161,7 @@ LONG gemdos_gettimeofday(uintptr_t address, uintptr_t tz_address)
 
     if (address) {
         GEMDOS_TIMESPEC64 now = gemdos_realtime();
-        if (now.seconds >= INT32_MAX || now.seconds < INT32_MIN)
+        if (now.seconds > INT32_MAX || now.seconds < INT32_MIN)
             return EOVERFLOW;
         result.seconds = now.seconds;
         result.microseconds = now.nanoseconds / 1000;
@@ -190,7 +190,7 @@ LONG gemdos_settimeofday(uintptr_t address, uintptr_t tz_address)
         rc = kproc_copy_from_user_checked(&time, address, sizeof(time));
         if (rc < 0)
             return rc;
-        if (time.seconds < 315619200 || time.microseconds < 0 || time.microseconds >= 1000000)
+        if (time.seconds < 315532800L || time.microseconds < 0 || time.microseconds >= 1000000)
             return EINVAL;
         xfs_dos_time(time.seconds, 0, &date, &packed_time);
         if (tz_address) {
