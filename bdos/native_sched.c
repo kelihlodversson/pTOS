@@ -3631,6 +3631,7 @@ void ksched_clone_commit(void *slot, KPROC *process, KTHREAD *thread, THREAD_STA
 #if CONF_WITH_X86_64_MEMTEST
     task->prepared_tid = kthread_tid(thread);
 #endif
+    kthread_set_user_pointer(thread, thread_startup_thread_pointer(startup));
     kthread_clone_commit(thread, &task->execution, reclaim_task_execution);
     if (!kthread_start(thread)) panic("clone activation invariant");
     /* Still TASK_RESERVED: no dispatcher can observe the bound context. */

@@ -63,6 +63,7 @@
 #define EINVAL       -25L  /* Invalid argument */
 #define EDEADLK    -22L  /* Resource deadlock would occur (FreeMiNT) */
 #define ESRCH      -20L  /* No such process (FreeMiNT's number) */
+#define EOVERFLOW -122L  /* Value too large for the ABI */
 #define EINTR     -128L  /* Interrupted function call */
 #define EPIPE      -81L  /* Broken pipe */
 #define ELOOP      -80L  /* Too many symbolic links */

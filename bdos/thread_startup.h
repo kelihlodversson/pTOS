@@ -12,6 +12,7 @@ typedef struct {
     VADDR entry, argument, stack_base;
     ULONG stack_size;
     UWORD flags;
+    VADDR thread_pointer;
 } THREAD_STARTUP_ARGS;
 /* The entry need not be executable: like FreeMiNT's Pexec(4/104), a bad
  * entry faults in the started THREAD instead of failing the start. */
@@ -88,6 +89,7 @@ LONG thread_startup_run_preflight(THREAD_STARTUP_DRAFT *draft);
 void thread_startup_commit_stores(THREAD_STARTUP_DRAFT *, WORD pid, ULONG tid);
 void thread_startup_publish(THREAD_STARTUP_DRAFT *);
 void thread_startup_entering(THREAD_STARTUP_DRAFT *);
+VADDR thread_startup_thread_pointer(const THREAD_STARTUP_DRAFT *);
 void thread_startup_reclaim(THREAD_STARTUP_DRAFT **);
 BOOL thread_startup_take_stacks(THREAD_STARTUP_DRAFT *, THREAD_STARTUP_STACK_OWNERS *);
 /* Unpublished cancellation only; published objects reject abort. Final

@@ -85,7 +85,8 @@ LONG thread_startup_arch_prepare(ASPACE *space, const THREAD_STARTUP_ARGS *args,
     draft->user.cr3 = aspace_root(space);
     draft->user.cs = X86_64_USER_CODE_SEL;
     draft->user.ss = draft->user.ds = draft->user.es = X86_64_USER_DATA_SEL;
-    /* All GPRs except RDI and all FS/GS selectors/bases are zero. FXSAVE image:
+    draft->user.fs_base = args->thread_pointer;
+    /* The other GPRs and selectors start at their default values. FXSAVE image:
      * default FCW, empty x87 tags, zero ST/XMM registers and default MXCSR.
      * MXCSR_MASK is the architectural fallback (FXRSTOR ignores that field). */
     draft->user.fpu[0] = 0x7f; draft->user.fpu[1] = 0x03;
@@ -162,12 +163,11 @@ LONG thread_startup_arch_saved_return(void *image, const SYSCALL_RETURN *saved)
         saved->user.rsp < saved->mappings.stack_base + 128 ||
         saved->user.rsp > saved->mappings.stack_base + saved->mappings.stack_size ||
         (saved->user.rflags & 0x27000)) return EINVFN;
-    /* The integrated cooperative context has no general segment/TLS switch
-     * contract. Capture all fields, but do not admit nondefault state until
-     * its scheduler/launcher nesting restoration has native evidence. */
+    /* Only the runtime-managed FS base is part of the native TLS ABI. */
     if ((saved->user.ds && saved->user.ds != X86_64_USER_DATA_SEL) ||
         (saved->user.es && saved->user.es != X86_64_USER_DATA_SEL) ||
-        saved->user.fs || saved->user.gs || saved->user.fs_base || saved->user.gs_base)
+        saved->user.fs || saved->user.gs || saved->user.gs_base ||
+        saved->user.fs_base != saved->mappings.thread_pointer)
         return EINVFN;
     if (draft->syscall_physical == draft->scheduler_stack.physical ||
         kstack_contains(draft->syscall_physical, (uintptr_t)saved) ||

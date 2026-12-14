@@ -46,6 +46,12 @@ NAMES
 #include "xbiosbind.h"
 #include "bdosstub.h"
 #include "tosvars.h"
+#include "fpoll_kernel.h"
+#include "hosted_runtime.h"
+#include "kowner.h"
+#include "kproc.h"
+#include "mintproc.h"
+#include "../fs/xfs_time.h"
 
 /*
  * globals: current time and date
@@ -103,6 +109,112 @@ static const UBYTE nday_leap[] = {0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30,
 /* static long uptime; */
 
 static int msec;
+static GEMDOS_TIMEZONE32 timezone;
+
+void bdos_set_datetime(ULONG datetime)
+{
+    uintptr_t irq = kowner_irq_save();
+    current_date = HIWORD(datetime);
+    current_time = LOWORD(datetime);
+    msec = 0;
+    kowner_irq_restore(irq);
+}
+
+GEMDOS_TIMESPEC64 gemdos_realtime(void)
+{
+    GEMDOS_TIMESPEC64 result = {0};
+    uintptr_t irq = kowner_irq_save();
+    UWORD date = current_date, time = current_time;
+    int elapsed = msec;
+
+    kowner_irq_restore(irq);
+    result.seconds = xfs_unix_time(date, time, 0) + elapsed / 1000;
+    result.nanoseconds = (ULONG)(elapsed % 1000) * 1000000UL;
+    return result;
+}
+
+LONG gemdos_clock_gettime(WORD clock, uintptr_t address)
+{
+    GEMDOS_TIMESPEC64 result = {0};
+
+    switch (clock) {
+    case PTOS_CLOCK_REALTIME:
+        result = gemdos_realtime();
+        break;
+    case PTOS_CLOCK_MONOTONIC: {
+        UQUAD ticks = fpoll_now();
+        result.seconds = ticks / 200;
+        result.nanoseconds = (ULONG)(ticks % 200) * 5000000UL;
+        break;
+    }
+    default:
+        return EINVAL;
+    }
+    return kproc_copy_to_user_checked(address, &result, sizeof(result));
+}
+
+LONG gemdos_gettimeofday(uintptr_t address, uintptr_t tz_address)
+{
+    GEMDOS_TIMEVAL32 result;
+    GEMDOS_TIMEZONE32 tz;
+    LONG rc = E_OK;
+
+    if (address) {
+        GEMDOS_TIMESPEC64 now = gemdos_realtime();
+        if (now.seconds >= INT32_MAX || now.seconds < INT32_MIN)
+            return EOVERFLOW;
+        result.seconds = now.seconds;
+        result.microseconds = now.nanoseconds / 1000;
+        rc = kproc_copy_to_user_checked(address, &result, sizeof(result));
+    }
+    if (!rc && tz_address) {
+        uintptr_t irq = kowner_irq_save();
+        tz = timezone;
+        kowner_irq_restore(irq);
+        rc = kproc_copy_to_user_checked(tz_address, &tz, sizeof(tz));
+    }
+    return rc;
+}
+
+LONG gemdos_settimeofday(uintptr_t address, uintptr_t tz_address)
+{
+    GEMDOS_TIMEVAL32 time;
+    GEMDOS_TIMEZONE32 tz;
+    LONG rc;
+    uintptr_t irq;
+
+    if (mint_effective_uid())
+        return -38; /* FreeMiNT EPERM */
+    if (address) {
+        UWORD date, packed_time;
+        rc = kproc_copy_from_user_checked(&time, address, sizeof(time));
+        if (rc < 0)
+            return rc;
+        if (time.seconds < 315619200 || time.microseconds < 0 || time.microseconds >= 1000000)
+            return EINVAL;
+        xfs_dos_time(time.seconds, 0, &date, &packed_time);
+        if (tz_address) {
+            rc = kproc_copy_from_user_checked(&tz, tz_address, sizeof(tz));
+            if (rc < 0)
+                return rc;
+        }
+        Settime(MAKE_ULONG(date, packed_time));
+        irq = kowner_irq_save();
+        msec = (time.seconds & 1) * 1000 + time.microseconds / 1000;
+        if (tz_address)
+            timezone = tz;
+        kowner_irq_restore(irq);
+    } else if (tz_address) {
+        rc = kproc_copy_from_user_checked(&tz, tz_address, sizeof(tz));
+        if (rc < 0)
+            return rc;
+        irq = kowner_irq_save();
+        timezone = tz;
+        kowner_irq_restore(irq);
+    }
+    return E_OK;
+}
+
 
 
 
@@ -174,8 +286,7 @@ void time_init(void)
 {
     ULONG dt = Gettime();
 
-    current_date = HIWORD(dt);
-    current_time = LOWORD(dt);
+    bdos_set_datetime(dt);
 
 #if CONF_WITH_NATIVE_ABI
     etv_timer = tikfrk;

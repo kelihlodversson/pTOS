@@ -404,6 +404,9 @@ static long _cdecl v9p_entry_stat(fcookie *cookie, XATTR *out, STAT *wide)
         wide->atime.time64 = attr.atime_sec;
         wide->mtime.time64 = attr.mtime_sec;
         wide->ctime.time64 = attr.ctime_sec;
+        wide->atime.nanoseconds = attr.atime_nsec;
+        wide->mtime.nanoseconds = attr.mtime_nsec;
+        wide->ctime.nanoseconds = attr.ctime_nsec;
     }
     xfs_dos_time((QUAD)attr.mtime_sec, 0, &out->mdate, &out->mtime);
     xfs_dos_time((QUAD)attr.atime_sec, 0, &out->adate, &out->atime);

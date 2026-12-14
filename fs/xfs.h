@@ -4,6 +4,7 @@
 
 #include "xfs_namespace.h"
 #include "ptos_xfs.h"
+#include "hosted_runtime.h"
 #if CONF_WITH_MMAP
 #include <aspace_types.h>
 #endif
@@ -115,6 +116,11 @@ LONG xfs_close_directory(XFS_DIRREF *);
 LONG xfs_opendir(XFS_DIRREF *, WORD);
 LONG xfs_next_entry(XFS_DIRREF *, char *, int, fcookie *);
 LONG xfs_entry_attributes(fcookie *, XATTR *);
+LONG xfs_do_stat64(const char *, BOOL, GEMDOS_STAT64 *);
+LONG xfs_do_symlink(const char *, const char *);
+LONG xfs_do_readlink(const char *, char *, WORD);
+LONG xfs_fd_stat64(LONG, GEMDOS_STAT64 *);
+LONG xfs_stat64(fcookie *, const struct ptos_xfs_extensions *, GEMDOS_STAT64 *);
 LONG xfs_dup_entry(fcookie *, fcookie *);
 void xfs_drop_entry(fcookie *);
 LONG xfs_rewinddir(XFS_DIRREF *);

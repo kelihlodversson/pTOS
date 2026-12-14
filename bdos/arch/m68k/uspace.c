@@ -29,6 +29,7 @@
 #include "setjmp.h"
 #include "fs_error.h"
 #include "kproc.h"
+#include "kthread.h"
 #include "kprint.h"
 #include "biosext.h"
 #include "procmem.h"
@@ -53,6 +54,7 @@
 #endif
 #include "psetunimpl.h"
 #include "native_fd_abi.h"
+#include "hosted_runtime.h"
 #include "../../../lib/pt-libc/include/mint/dreadents.h"
 #include "fpoll_abi.h"
 #include "unix_socket_abi.h"
@@ -130,7 +132,19 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
 #define FILE_WORDS(op, legacy, shape, words) case op: required = words; break;
         GEMDOS_NATIVE_FILE_OPS(FILE_WORDS)
 #undef FILE_WORDS
-    case GEMDOS_FPIPE32: required = 3; break;
+    case GEMDOS_FPIPE32:
+    case GEMDOS_PSETTHREADPTR:
+    case GEMDOS_PGETTHREADPTR: required = 3; break;
+    case GEMDOS_FREADLINK:
+    case GEMDOS_FSTAT64: required = 6; break;
+    case GEMDOS_FFSTAT64:
+    case GEMDOS_TCLOCK_GETTIME64: required = 4; break;
+    case GEMDOS_FSYMLINK:
+    case GEMDOS_FFSTAT64_32:
+    case GEMDOS_TGETTIMEOFDAY:
+    case GEMDOS_TSETTIMEOFDAY:
+    case GEMDOS_PWAKEWORD: required = 5; break;
+    case GEMDOS_PWAITWORD: required = 8; break;
     case GEMDOS_DREADENTS: required = 9; break;
     case GEMDOS_FPOLL: required = 7; break;
     case GEMDOS_FSELECT: required = 8; break;
@@ -179,6 +193,7 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
                 saved.user.fpu[1]) { f->d[0] = EINVFN; return pw[0]; }
         }
         saved.mappings.entry = saved.user.frame.pc;
+        saved.mappings.thread_pointer = kthread_user_pointer(ksched_exit_thread(run));
         /* The checked resident window is the least the continuation needs:
          * the 16 bytes ending exactly after the trap's argument words (the
          * function word for Pfork/Pvfork, five words for the Pclone probe),

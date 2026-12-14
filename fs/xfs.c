@@ -13,6 +13,7 @@
 #include "mem.h"
 #include "string.h"
 #include "xfs_disk.h"
+#include "xfs_time.h"
 #include "xfs_buffer.h"
 
 /* One independently owned cookie per directory owner. The search's cookie
@@ -318,6 +319,86 @@ static LONG xfs_stat(fcookie *fc, const struct ptos_xfs_extensions *ext, XFS_DOS
     out->dos_attr = attr.attr;
     out->date = attr.mdate;
     out->time = attr.mtime;
+    return E_OK;
+}
+
+/* Convert the provider's source ABI to FreeMiNT's fixed-width wire ABI.
+ * Built-in providers use the POSIX type values for links, FIFOs and sockets. */
+LONG xfs_stat64(fcookie *cookie, const struct ptos_xfs_extensions *ext,
+                GEMDOS_STAT64 *out)
+{
+    XATTR attr = {0};
+    STAT wide = {0};
+    LONG rc;
+    BOOL has_wide;
+
+    if (!cookie->fs || !cookie->fs->getxattr)
+        return EINVFN;
+
+    if ((cookie->fs->fsflags & FS_EXT_3) && cookie->fs->stat64) {
+        rc = xfs_result(cookie->fs->stat64(cookie, &wide));
+        if (rc < 0)
+            return rc;
+        out->device = wide.dev;
+        out->inode = wide.ino;
+        out->mode = wide.mode;
+        out->links = wide.nlink;
+        out->uid = wide.uid;
+        out->gid = wide.gid;
+        out->special_device = wide.rdev;
+        out->flags = wide.flags;
+        out->generation = wide.gen;
+        has_wide = TRUE;
+    } else {
+        has_wide = ext && ext->size >= offsetof(struct ptos_xfs_extensions, entry_stat) +
+                   sizeof(ext->entry_stat) && ext->entry_stat;
+        rc = xfs_result(has_wide ? ext->entry_stat(cookie, &attr, &wide) :
+                                  cookie->fs->getxattr(cookie, &attr));
+        if (rc < 0)
+            return rc;
+
+        out->device = attr.dev;
+        if ((ulong)attr.index <= UINT32_MAX)
+            out->inode = (ULONG)attr.index;
+        out->mode = attr.mode;
+        out->links = attr.nlink;
+        out->uid = attr.uid;
+        out->gid = attr.gid;
+        out->special_device = attr.rdev;
+        switch (attr.mode & XFS_IFMT) {
+        case XFS_IFLNK: out->mode = (attr.mode & ~XFS_IFMT) | 0160000; break;
+        case 0010000: out->mode = (attr.mode & ~XFS_IFMT) | 0120000; break;
+        case 0140000: out->mode = (attr.mode & ~XFS_IFMT) | 0010000; break;
+        }
+    }
+
+    if (has_wide) {
+        if (wide.size < 0 || wide.blocks < 0 || wide.blksize > UINT32_MAX)
+            return EOVERFLOW;
+        out->size = wide.size;
+        out->blocks = wide.blocks;
+        out->block_size = wide.blksize;
+        out->access = (GEMDOS_STAT_TIME){wide.atime.time64, wide.atime.nanoseconds};
+        out->modification = (GEMDOS_STAT_TIME){wide.mtime.time64, wide.mtime.nanoseconds};
+        out->change = (GEMDOS_STAT_TIME){wide.ctime.time64, wide.ctime.nanoseconds};
+    } else {
+        BOOL unsigned_fields = xfs_extension_flags(ext) & PTOS_XFS_UNSIGNED_DOS_FIELDS;
+        if (sizeof(long) == sizeof(ULONG) && unsigned_fields) {
+            out->size = (ULONG)attr.size;
+            out->blocks = (ULONG)attr.nblocks;
+        } else {
+            if (attr.size < 0 || attr.nblocks < 0)
+                return EOVERFLOW;
+            out->size = attr.size;
+            out->blocks = attr.nblocks;
+        }
+        if (attr.blksize < 0 || (ulong)attr.blksize > UINT32_MAX)
+            return EOVERFLOW;
+        out->block_size = attr.blksize;
+        out->access.seconds = xfs_unix_time(attr.adate, attr.atime, 0);
+        out->modification.seconds = xfs_unix_time(attr.mdate, attr.mtime, 0);
+        out->change.seconds = xfs_unix_time(attr.cdate, attr.ctime, 0);
+    }
     return E_OK;
 }
 

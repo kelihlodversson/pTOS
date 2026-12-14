@@ -49,7 +49,8 @@ enum clone_validate_result clone_validate_v1(const CLONE_ARGS *args,
         ((args->flags & CLONE_PRIVATE_PID) && ((args->flags & (CLONE_VM | CLONE_SAME_PROCESS)) ||
           pid || tid)) ||
         ((args->flags & CLONE_COPY_ALL_HANDLES) && !(args->flags & (CLONE_VM | CLONE_PRIVATE_PID))) ||
-        tls || args->stack_size < abi->minimum_stack) return CLONE_INVALID;
+        (tls && (!(args->flags & CLONE_SAME_PROCESS) || (tls & 3))) ||
+        args->stack_size < abi->minimum_stack) return CLONE_INVALID;
     if (!entry || !stack || stack > UINT32_MAX ||
         (uint64_t)stack + args->stack_size > UINT64_C(0x100000000) ||
         entry > UINT32_MAX || tls > UINT32_MAX || tid > UINT32_MAX || pid > UINT32_MAX)
@@ -61,6 +62,7 @@ enum clone_validate_result clone_validate_v1(const CLONE_ARGS *args,
         (entry & (abi->entry_alignment - 1))) return CLONE_INVALID;
     if (!access(context, entry, 1, CLONE_ACCESS_EXEC) ||
         !access(context, stack, args->stack_size, CLONE_ACCESS_WRITE) ||
+        (tls && !access(context, tls, sizeof(uint32_t), CLONE_ACCESS_WRITE)) ||
         (tid && !access(context, tid, sizeof(int32_t), CLONE_ACCESS_WRITE)) ||
         (pid && !access(context, pid, sizeof(int32_t), CLONE_ACCESS_WRITE)))
         return CLONE_BAD_MEMORY;

@@ -416,7 +416,7 @@ static long clone_request(uint64_t address, uint64_t size)
 #endif
     {
         PROC_CLONE_ARGS policy;
-        THREAD_STARTUP_ARGS startup;
+        THREAD_STARTUP_ARGS startup = {0};
         LONG result;
 #if CONF_WITH_PRIVATE_CLONE
         struct ptos_clone_blocks blocks = {0, 0};
@@ -454,7 +454,7 @@ static long clone_request(uint64_t address, uint64_t size)
         startup.argument = (VADDR)(uintptr_t)args.argument;
         startup.stack_base = (VADDR)(uintptr_t)args.stack_base;
         startup.stack_size = args.stack_size;
-        startup.flags = 0;
+        startup.thread_pointer = (VADDR)(uintptr_t)args.tls;
         result =
 #if CONF_WITH_IMAGE_POLICY_TEST
             image_policy_test ? proc_clone_start_image_policy_test(&policy,&startup) :
@@ -497,7 +497,7 @@ long xclone(uint64_t address, uint64_t size)
 #endif
     if (size >= EXEC_HANDOFF_RUN && size <= EXEC_HANDOFF_RUN + EXEC_HANDOFF_FAILURES) {
         CLONE_ARGS args;
-        THREAD_STARTUP_ARGS startup;
+        THREAD_STARTUP_ARGS startup = {0};
         LONG error = E_OK;
         static const CLONE_ABI abi = { CONF_PCLONE_STACK_ALIGNMENT,
             CONF_PCLONE_MIN_STACK, CONF_PCLONE_ENTRY_ALIGNMENT };

@@ -5,12 +5,15 @@
 #include "kproc.h"
 #include "kaspace.h"
 #include "kthread.h"
+#include "ksched.h"
 #include "kowner.h"
 #include "ksched_sequence.h"
 #include "ksignal.h"
 #include "fs.h"
 #include "proc.h"
 #include "gemerror.h"
+#include "hosted_runtime.h"
+#include "bdosstub.h"
 #include "string.h"
 #if CONF_WITH_CUIS
 #include "../aes/cuis.h"
@@ -45,6 +48,7 @@ static void completion_put(struct thread_completion *record)
 
 struct kthread {
     ULONG tid;
+    VADDR thread_pointer;
     KPROC *process;             /* owning identity reference */
     KASPACE *space;             /* owning mapping reference */
     KTHREAD *process_next;      /* borrowed process membership */
@@ -260,6 +264,7 @@ void kthread_exec_rebind_nested(KTHREAD *thread, KASPACE **space)
         panic("exec relaunch: unauthenticated THREAD rebind");
     old = thread->space;
     thread->space = *space;
+    thread->thread_pointer = 0;
     *space = old;
 }
 /* Pexec(200) only: the same executing THREAD adopts the committed root. The
@@ -273,6 +278,7 @@ void kthread_exec_rebind(KTHREAD *thread, const KSCHED_EXEC_HANDOFF *handoff, KA
         panic("exec handoff: unauthenticated THREAD rebind");
     old = thread->space;
     thread->space = *space;
+    thread->thread_pointer = 0;
     *space = old;
 }
 #endif
@@ -407,6 +413,60 @@ void kthread_destroy(KTHREAD *thread)
         panic("kthread_destroy: execution has not stopped");
     kthread_stop(thread);
     kthread_reap(thread);
+}
+
+VADDR kthread_user_pointer(const KTHREAD *thread)
+{
+    return thread ? thread->thread_pointer : 0;
+}
+
+void kthread_set_user_pointer(KTHREAD *thread, VADDR pointer)
+{
+    thread->thread_pointer = pointer;
+}
+
+void kthread_load_user_pointer(const KTHREAD *thread)
+{
+    ULONG pointer = kthread_user_pointer(thread);
+#if ARCH_X86_64
+    __asm__ volatile ("wrmsr" :: "c"(0xc0000100UL), "a"(pointer), "d"(0) : "memory");
+#elif ARCH_ARM && CONF_WITH_PROCESS_ASPACES
+    __asm__ volatile ("mcr p15,0,%0,c13,c0,3; isb" :: "r"(pointer) : "memory");
+#else
+    (void)pointer;
+#endif
+}
+
+LONG gemdos_set_thread_pointer(uintptr_t address)
+{
+    KTHREAD *thread = ksched_exit_thread(run);
+    KPROC_USER_COPY pointer = {0};
+    LONG error;
+
+    if (!thread || !kthread_aspace(thread))
+        return EINVFN;
+    if (address > UINT32_MAX || (address & 3))
+        return EINVAL;
+    if (address) {
+        error = kproc_user_copy_begin(&pointer, address, sizeof(ULONG), TRUE);
+        if (error < 0)
+            return error;
+    }
+    kthread_set_user_pointer(thread, address);
+    kthread_load_user_pointer(thread);
+    kproc_user_copy_end(&pointer);
+    return E_OK;
+}
+
+LONG gemdos_get_thread_pointer(uintptr_t address)
+{
+    KTHREAD *thread = ksched_exit_thread(run);
+    ULONG pointer;
+
+    if (!thread || !kthread_aspace(thread))
+        return EINVFN;
+    pointer = kthread_user_pointer(thread);
+    return kproc_copy_to_user_checked(address, &pointer, sizeof(pointer));
 }
 
 ULONG kthread_tid(const KTHREAD *thread) { return thread ? thread->tid : 0; }

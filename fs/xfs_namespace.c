@@ -541,7 +541,8 @@ static LONG clone_pending(XFS_RECORD *source, XFS_RECORD **out, XFS_DISK_FAILURE
 /* A path operation retains its starting directory until the next cookie is
  * acquired. The outer disk guard owns both references during a FAT unwind. */
 typedef enum {
-    XFS_PARENT_PATH, XFS_DIRECTORY_PATH, XFS_OPEN_PATH, XFS_ATTR_PATH, XFS_RMDIR_PATH, XFS_VOLUME_PATH
+    XFS_PARENT_PATH, XFS_DIRECTORY_PATH, XFS_OPEN_PATH, XFS_ATTR_PATH, XFS_RMDIR_PATH,
+    XFS_VOLUME_PATH, XFS_STAT_PATH, XFS_NOFOLLOW_PATH
 } XFS_PATH_KIND;
 
 typedef struct {
@@ -841,9 +842,10 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         if (rc == EFILNF && leaf)
             return E_OK;  /* Let the operation report a missing leaf or create it. */
         if (rc < 0)
-            return rc == EFILNF ? EPTHNF : rc;
+            return rc == EFILNF && kind != XFS_STAT_PATH && kind != XFS_NOFOLLOW_PATH ?
+                   EPTHNF : rc;
 
-        if (type == XFS_IFLNK && !(leaf && kind == XFS_VOLUME_PATH)) {
+        if (type == XFS_IFLNK && !(leaf && (kind == XFS_VOLUME_PATH || kind == XFS_NOFOLLOW_PATH))) {
             WORD link_drive = -1;
 
             if (++links > XFS_LINK_LIMIT)
@@ -1396,6 +1398,72 @@ LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod)
     return rc < 0 ? rc : attr;
 }
 
+static LONG xfs_stat_node(const XFS_DIRREF *node, GEMDOS_STAT64 *out)
+{
+    return xfs_stat64(ptos_xfs_dir_cookie(node), node->mount->extensions, out);
+}
+
+LONG xfs_do_stat64(const char *path, BOOL nofollow, GEMDOS_STAT64 *out)
+{
+    XFS_RESOLVED target = {0};
+    LONG rc;
+
+    if (!*path)
+        return EFILNF;
+    rc = xfs_resolve_path(run, path, nofollow ? XFS_NOFOLLOW_PATH : XFS_STAT_PATH,
+                          FALSE, &target);
+    if (rc < 0)
+        return rc;
+    if (target.next.directory || !target.name[0]) {
+        const XFS_DIRREF *node = target.next.directory ? &target.next : &target.directory;
+        rc = XFS_GUARD(XFS_TRY(xfs_stat_node(node, out), &_xfs_failure),
+                       xfs_release_path(&target));
+    } else
+        rc = EFILNF;
+    xfs_release_path(&target);
+    return rc;
+}
+
+static LONG symlink_node(XFS_DIRREF *node, const char *name, const char *target)
+{
+    fcookie *cookie = ptos_xfs_dir_cookie(node);
+    long result;
+
+    if (!cookie->fs->symlink)
+        return EINVFN;
+    result = cookie->fs->symlink(cookie, name, target);
+    return result < INT32_MIN || result > INT32_MAX ? EOVERFLOW : (LONG)result;
+}
+
+LONG xfs_do_symlink(const char *target, const char *path)
+{
+    XFS_RESOLVED link = {0};
+    LONG rc = xfs_resolve_path(run, path, XFS_PARENT_PATH, FALSE, &link);
+
+    if (rc < 0)
+        return rc;
+    rc = XFS_GUARD(XFS_TRY(symlink_node(&link.directory, link.name, target), &_xfs_failure),
+                   xfs_release_path(&link));
+    xfs_release_path(&link);
+    return rc;
+}
+
+LONG xfs_do_readlink(const char *path, char *out, WORD capacity)
+{
+    XFS_RESOLVED link = {0};
+    LONG rc = xfs_resolve_path(run, path, XFS_NOFOLLOW_PATH, FALSE, &link);
+
+    if (rc < 0)
+        return rc;
+    if (link.next.directory)
+        rc = XFS_GUARD(XFS_TRY(xfs_readlink(&link.next, out, capacity), &_xfs_failure),
+                       xfs_release_path(&link));
+    else
+        rc = link.name[0] ? EFILNF : EACCDN;
+    xfs_release_path(&link);
+    return rc;
+}
+
 static LONG xfs_try_rename_target(const char *path, XFS_RESOLVED *target,
                                   XFS_DISK_FAILURE *failure)
 {
@@ -1942,6 +2010,32 @@ LONG xfs_read_kernel_entry(PROCESS_FD fd, WORD capacity, DIR_EMIT_ENTRY emit, vo
     LONG rc = read_directory(fd, data, PTOS_DENT_MAX,
                              DENT_SINGLE | DENT_STAT | DENT_NAME_LIMIT(capacity), emit, TRUE);
     return rc > 0 ? E_OK : rc == 0 ? ENMFIL : rc;
+}
+
+static LONG stat_description(XFS_FILE *file, GEMDOS_STAT64 *out)
+{
+    if (file->fp.dev == &dirfd_device) {
+        DENT_STREAM *stream = (DENT_STREAM *)file->fp.devinfo;
+        LONG rc = directory_media_status(&stream->dir);
+        return rc < 0 ? rc : xfs_stat_node(&stream->dir, out);
+    }
+    return xfs_stat64(&file->fp.fc, file->extensions, out);
+}
+
+LONG xfs_fd_stat64(PROCESS_FD fd, GEMDOS_STAT64 *out)
+{
+    FS_HANDLE handle;
+    LONG rc = fs_handle_lookup(fd, &handle);
+    if (rc < 0)
+        return rc;
+    if (handle.bios) {
+        out->mode = 0020666; /* character device */
+        out->links = 1;
+        return E_OK;
+    }
+    if (!handle.slot->f_xfs)
+        return EINVFN;
+    return XFS_FILE_CALL(&handle, stat_description(handle.slot->f_xfs, out));
 }
 
 LONG xfs_handle_read(const FS_HANDLE *handle, LONG len, UBYTE *buf)

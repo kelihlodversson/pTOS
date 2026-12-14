@@ -257,6 +257,26 @@ void dl_runtime_fini(void)
         if (o->hooks.fini) ((void (*)(void))(uintptr_t)(o->file.object.bias + o->hooks.fini))();
     }
 }
+/* Executable TLS must exist before a preinit or library constructor runs.
+ * With no TLS segment, an older libc remains usable. */
+static int start_tls(const uint32_t *phdr, uint32_t count, uint32_t bias)
+{
+    uint32_t i, address;
+    DL_SYMBOL symbol;
+
+    for (i = 0; i < count; i++)
+        if (phdr[i * 8] == 7)
+            break;
+    if (i == count)
+        return 1;
+    for (i = 0; i < graph.count; i++) {
+        if (dl_find_symbol(graph.scope[i], "__ptos_tls_start", &symbol, &address) == DL_OK &&
+            (symbol.info & 15) == 2 && executable(address))
+            return ((int (*)(const uint32_t *, uint32_t, uint32_t))(uintptr_t)address)(phdr, count, bias) == 0;
+    }
+    return 0;
+}
+
 uint32_t dl_runtime(const uint32_t *stack)
 {
     const uint32_t *aux, *v;
@@ -317,6 +337,8 @@ uint32_t dl_runtime(const uint32_t *stack)
         if (!hooks(o, i == 0) || !dl_file_seal(&o->file)) goto error;
     }
     if (!dl_file_seal(&self.file) || !executable(entry)) goto error;
+    error_name = "main executable TLS";
+    if (!start_tls((const uint32_t *)(uintptr_t)phdr, phnum, bias)) goto error;
     dl_capture_launch(launch,launch_vectors,execfn);
     init_array(&objects[0], objects[0].hooks.pre_array, objects[0].hooks.pre_size);
     for (i = 0; i < graph.order_count; i++) {

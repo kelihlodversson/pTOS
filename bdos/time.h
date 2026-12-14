@@ -10,6 +10,7 @@
 #ifndef TIME_H
 #define TIME_H
 
+void bdos_set_datetime(ULONG datetime);
 long xgetdate(void);
 long xsetdate(UWORD d);
 long xgettime(void);

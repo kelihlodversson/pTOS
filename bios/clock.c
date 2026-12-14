@@ -17,6 +17,7 @@
 
 #include "emutos.h"
 #include "clock.h"
+#include "../bdos/time.h"
 #include "ikbd.h"
 #include "mfp.h"
 #include "tosvars.h"
@@ -1219,8 +1220,7 @@ void clock_init(void)
 void settime(LONG time)
 {
     /* Update GEMDOS time and date */
-    current_time = LOWORD(time);
-    current_date = HIWORD(time);
+    bdos_set_datetime(time);
 
     if (FALSE)
     {

@@ -16,7 +16,7 @@ struct thread_startup_draft {
     THREAD_STARTUP_ARGS args;
     void *image;
     void *bridge;
-    KASPACE_LEASE *leases[5]; /* entry, bridge, stack, PID output, TID output */
+    KASPACE_LEASE *leases[6]; /* entry, bridge, stack, PID output, TID output, thread pointer */
     THREAD_STARTUP_STATE state;
     BOOL outputs_prepared;
     BOOL saved_return;
@@ -43,7 +43,7 @@ static LONG startup_prepare(KASPACE *space, const THREAD_STARTUP_ARGS *args,
         if (!draft) return ENSMEM;
         draft->space = kaspace_share(space);
         if (!draft->space) { kfree(draft); return ENSMEM; }
-        for (i = 0; i < 5; i++) draft->leases[i] = NULL;
+        for (i = 0; i < 6; i++) draft->leases[i] = NULL;
         draft->state = THREAD_STARTUP_PREPARED;
         draft->outputs_prepared = FALSE;
         draft->saved_return = saved != NULL;
@@ -77,6 +77,9 @@ static LONG startup_prepare(KASPACE *space, const THREAD_STARTUP_ARGS *args,
          * This intentionally protects more than just the minimal 136 bytes. */
         if (!error) error = kaspace_lease_acquire(space, args->stack_base, args->stack_size,
             ASPACE_PROT_USER | ASPACE_PROT_WRITE, &draft->leases[2]);
+        if (!error && args->thread_pointer)
+            error = kaspace_lease_acquire(space, args->thread_pointer, sizeof(ULONG),
+                ASPACE_PROT_USER | ASPACE_PROT_WRITE, &draft->leases[5]);
         if (error) { thread_startup_abort(&draft); return error; }
         *result = draft;
         return E_OK;
@@ -148,7 +151,7 @@ LONG thread_startup_validate(const THREAD_STARTUP_DRAFT *draft)
     if (!draft) return EINVAL;
     {
         UWORD i;
-        for (i = 0; i < 5; i++)
+        for (i = 0; i < 6; i++)
             if (((i < 3 && (i || !(draft->args.flags & THREAD_STARTUP_ENTRY_UNCHECKED))) || draft->leases[i]) &&
                 !kaspace_lease_valid(draft->leases[i])) return EIMBA;
         for (i = 0; i < 2; i++)
@@ -169,7 +172,7 @@ void thread_startup_abort(THREAD_STARTUP_DRAFT **result)
             panic("startup abort after publication");
         *result = NULL;
         /* Leave the sealed window before any resource/observer callbacks. */
-        for (i = 0; i < 5; i++) kaspace_lease_release(&draft->leases[i]);
+        for (i = 0; i < 6; i++) kaspace_lease_release(&draft->leases[i]);
         if (draft->observer.release) draft->observer.release(draft->observer_context);
         thread_startup_arch_abort(draft->image);
         thread_startup_arch_bridge_release(&draft->bridge);
@@ -254,13 +257,13 @@ LONG thread_startup_seal(THREAD_STARTUP_DRAFT *draft)
 {
     if (!draft) return EINVAL;
     {
-        KASPACE_LEASE *leases[5];
+        KASPACE_LEASE *leases[6];
         UWORD i, count = 0;
         LONG error;
         if (draft->state != THREAD_STARTUP_OBSERVED) return EINVAL;
         error = thread_startup_validate(draft);
         if (error) return error;
-        for (i = 0; i < 5; i++) if (draft->leases[i]) leases[count++] = draft->leases[i];
+        for (i = 0; i < 6; i++) if (draft->leases[i]) leases[count++] = draft->leases[i];
         if (!kaspace_lease_seal(leases, count)) return EIMBA;
         draft->state = THREAD_STARTUP_SEALED;
         return E_OK;
@@ -336,10 +339,14 @@ void thread_startup_publish(THREAD_STARTUP_DRAFT *draft)
     __asm__ volatile ("" ::: "memory");
     draft->state = THREAD_STARTUP_RUNNABLE;
 }
+VADDR thread_startup_thread_pointer(const THREAD_STARTUP_DRAFT *draft)
+{
+    return draft ? draft->args.thread_pointer : 0;
+}
 void thread_startup_entering(THREAD_STARTUP_DRAFT *draft)
 {
     UWORD i;
-    for (i = 0; i < 5; i++) kaspace_lease_release(&draft->leases[i]);
+    for (i = 0; i < 6; i++) kaspace_lease_release(&draft->leases[i]);
 }
 BOOL thread_startup_take_stacks(THREAD_STARTUP_DRAFT *draft, THREAD_STARTUP_STACK_OWNERS *owners)
 {

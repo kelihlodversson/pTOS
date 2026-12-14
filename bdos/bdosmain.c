@@ -53,6 +53,7 @@
 #include "process_fd.h"
 #include "process_fd_abi.h"
 #include "native_fd_abi.h"
+#include "hosted_runtime.h"
 #include "uaccess.h"
 #include "bdosstub.h"
 #include "tosvars.h"
@@ -789,6 +790,37 @@ restrt:
     }
     if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL || fn == GEMDOS_DCNTL)
         return directory_call(fn, pw);
+
+    if (fn == GEMDOS_FSTAT64 || fn == GEMDOS_FFSTAT64 || fn == GEMDOS_FFSTAT64_32)
+        return gemdos_stat64(fn, pw);
+    if (fn == GEMDOS_FSYMLINK || fn == GEMDOS_FREADLINK)
+        return gemdos_symlink_call(fn, pw);
+
+#if CONF_WITH_NATIVE_ABI
+#define HOSTED_LONG(slot, word) ((uintptr_t)pw[slot])
+#else
+#define HOSTED_LONG(slot, word) ((ULONG)pwlong((const WORD *)pw, word))
+#endif
+    if (fn == GEMDOS_TGETTIMEOFDAY)
+        return gemdos_gettimeofday(HOSTED_LONG(1,1), HOSTED_LONG(2,3));
+    if (fn == GEMDOS_TSETTIMEOFDAY)
+        return gemdos_settimeofday(HOSTED_LONG(1,1), HOSTED_LONG(2,3));
+    if (fn == GEMDOS_TCLOCK_GETTIME64)
+        return gemdos_clock_gettime((WORD)pw[1], HOSTED_LONG(2,2));
+    if (fn == GEMDOS_PWAITWORD)
+        return gemdos_wait_word(HOSTED_LONG(1,1), (ULONG)HOSTED_LONG(2,3), HOSTED_LONG(3,5),
+#if CONF_WITH_NATIVE_ABI
+                                (WORD)pw[4]);
+#else
+                                pw[7]);
+#endif
+    if (fn == GEMDOS_PWAKEWORD)
+        return gemdos_wake_word(HOSTED_LONG(1,1), (ULONG)HOSTED_LONG(2,3));
+    if (fn == GEMDOS_PSETTHREADPTR)
+        return gemdos_set_thread_pointer(HOSTED_LONG(1,1));
+    if (fn == GEMDOS_PGETTHREADPTR)
+        return gemdos_get_thread_pointer(HOSTED_LONG(1,1));
+#undef HOSTED_LONG
 
     if (fn == GEMDOS_PFDOPEN)
         return xpfdopen();

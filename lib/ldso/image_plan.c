@@ -98,7 +98,8 @@ int dl_image_read_source(DL_IMAGE *out, const DL_IMAGE_SOURCE *source,
     unsigned char head[52], ph[32], interp[DL_MAX_INTERP];
     uint32_t endian, page, phoff, phnum, i, j, end = 0, dynoff = 0;
     uint32_t relro_va = 0, relro_size = 0, relro_off = 0, relro_fs = 0, phdr_va = 0;
-    int have_dynamic = 0, have_interp = 0, have_relro = 0, have_phdr = 0;
+    uint32_t tls_va = 0, tls_off = 0, tls_fs = 0;
+    int have_dynamic = 0, have_interp = 0, have_relro = 0, have_phdr = 0, have_tls = 0;
 
     if (!out)
         return DL_BAD_ELF;
@@ -144,9 +145,19 @@ int dl_image_read_source(DL_IMAGE *out, const DL_IMAGE_SOURCE *source,
         flags = number(ph + 24, 4, endian);
         align = number(ph + 28, 4, endian);
 
-        if (type == PT_TLS || type == PT_PTOS_RELOC || type == PT_PTOS_IMPORTS ||
+        if (type == PT_PTOS_RELOC || type == PT_PTOS_IMPORTS ||
             (type == PT_GNU_STACK && (flags & DL_PF_X)))
             return DL_UNSUPPORTED;
+        if (type == PT_TLS) {
+            if (role != DL_IMAGE_EXECUTABLE)
+                return DL_UNSUPPORTED; /* DSO TLS requires a module-ID/DTV ABI. */
+            if (have_tls++ || fs > ms || !extent(off, fs, length) ||
+                !extent(va, ms, UINT32_MAX) || (align && (align & (align - 1))))
+                return DL_BAD_ELF;
+            tls_va = va;
+            tls_off = off;
+            tls_fs = fs;
+        }
         if (type == PT_INTERP) {
             if (have_interp++ || role != DL_IMAGE_EXECUTABLE || fs < 2 || fs != ms ||
                 fs > DL_MAX_INTERP || !extent(off, fs, length) ||
@@ -232,6 +243,22 @@ int dl_image_read_source(DL_IMAGE *out, const DL_IMAGE_SOURCE *source,
         }
         if (contains(a->offset, a->filesz, phoff, phnum * 32))
             p.phdr = a->address + phoff - a->offset;
+    }
+    if (tls_fs) {
+        int tls_covered = 0;
+
+        for (i = 0; i < p.nload; i++) {
+            const DL_LOAD *load = &p.loads[i];
+
+            if ((load->flags & DL_PF_R) &&
+                contains(load->address, load->filesz, tls_va, tls_fs) &&
+                tls_off >= load->offset && tls_off - load->offset == tls_va - load->address) {
+                tls_covered = 1;
+                break;
+            }
+        }
+        if (!tls_covered)
+            return DL_BAD_ELF;
     }
     if ((have_phdr && (!p.phdr || p.phdr != phdr_va)) ||
         (role == DL_IMAGE_EXECUTABLE && !p.phdr) ||
