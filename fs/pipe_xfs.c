@@ -293,7 +293,8 @@ static const struct ptos_xfs_extensions pipe_extensions = {
     .ioctl = pipe_ioctl,
     .ioctl_spec = pipe_ioctl_spec,
     .flags = PTOS_XFS_STREAM_IO | PTOS_XFS_CONCURRENT_IO,
-    .user_transfer = pipe_user_transfer
+    .user_transfer = pipe_user_transfer,
+    .device_mode = XFS_IFIFO | 0600
 };
 
 static XFS_FILE *pipe_endpoint(PIPE *pipe, UWORD mode)

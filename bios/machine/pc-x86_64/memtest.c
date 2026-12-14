@@ -2338,7 +2338,7 @@ static LONG active_clone_construct(UWORD index)
 {
     PROC_CLONE_TRANSACTION *tx = NULL;
     PROC_CLONE_ARGS args;
-    THREAD_STARTUP_ARGS startup;
+    THREAD_STARTUP_ARGS startup = {0};
     KTHREAD *current = ksched_exit_thread(run);
     KPROC *source = kthread_process(current);
     ASPACE *as = kaspace_backend(kproc_active_space(source));
@@ -3075,7 +3075,7 @@ static void test_clone_execution(void)
         VADDR stack, data, collision = 0;
         ULONG input[4] = { 0, 0, 0, 0 }, outputs[2] = { 0x11112222, 0x33334444 }, readback[2];
         PROC_CLONE_ARGS args;
-        THREAD_STARTUP_ARGS startup;
+        THREAD_STARTUP_ARGS startup = {0};
         PROC_CLONE_TRANSACTION *tx = NULL;
         PROC_CLONE_COMPLETION done = { 0, 0, 0 };
         CLONE_RUN_OBSERVER watched = { NULL, 0, 0, 0, 0, FALSE };
@@ -3342,7 +3342,7 @@ static void test_proc_clone_startup(void)
     ASPACE *backend;
     KTHREAD *identity;
     PROC_CLONE_ARGS args;
-    THREAD_STARTUP_ARGS startup, bad;
+    THREAD_STARTUP_ARGS startup = {0}, bad;
     PROC_CLONE_TRANSACTION *tx = NULL, *held;
     PROC_CLONE_RESULT result = PROC_CLONE_RESULT_INIT;
     const THREAD_STARTUP_DRAFT *draft;
@@ -3407,6 +3407,13 @@ static void test_proc_clone_startup(void)
               "each startup mapping lease failure rolls back both stacks");
         same(&prepared, "failed lease acquisition preserves PROCESS and transaction baseline");
     }
+    bad = startup;
+    bad.thread_pointer = stack;
+    kaspace_test_fail_lease_after(5);
+    CHECK(proc_clone_prepare_startup(tx, &bad) == ENSMEM && !proc_clone_startup(tx),
+          "thread-pointer lease failure rolls back the startup draft");
+    kaspace_test_fail_lease_after(0);
+    same(&prepared, "thread-pointer lease rollback preserves resource ownership");
     kthread_stack_test_fail_after(1);
     CHECK(proc_clone_prepare_startup(tx, &startup) == ENSMEM && !proc_clone_startup(tx),
           "existing scheduler-stack allocation failure is recoverable");

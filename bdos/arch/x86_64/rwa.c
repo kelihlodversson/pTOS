@@ -20,6 +20,7 @@
 #include "bdosstub.h"
 #include "setjmp.h"
 #include "kproc.h"
+#include "kthread.h"
 #include "kprint.h"
 #include "process.h"
 #include "string.h"
@@ -187,6 +188,11 @@ void proc_exec_stack_take(void *owner, PADDR physical)
 }
 #endif
 
+void arch_set_user_thread_pointer(ULONG pointer)
+{
+    clone_restore_base(0xc0000100UL, pointer);
+}
+
 void x86_64_process_save(X86_64_PROCESS_CONTEXT *context)
 {
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(context->flags) :: "memory");
@@ -213,6 +219,7 @@ void x86_64_process_restore(const X86_64_PROCESS_CONTEXT *context)
     ksched_context_restore(context->native_task);
     *fs_error_current() = context->disk_error;
     x86_64_write_cr3(context->cr3);
+    kthread_load_user_pointer(ksched_exit_thread(run));
     x86_64_set_kernel_stack(context->kernel_rsp);
     x86_64_set_saved_user_rsp(context->user_rsp);
     x86_64_set_irq_stack(context->irq_rsp);
@@ -402,6 +409,7 @@ relaunch:
 #if CONF_WITH_EXEC_REPLACE
         if (program) thread_startup_entering(startup);
 #endif
+        kthread_load_user_pointer(ksched_exit_thread(p));
         x86_64_enter_user(pml4_phys, entry_rip, user_rsp,
                           standard_entry ? 0 : (UQUAD)(uintptr_t)p, entry_type);
     }
@@ -456,9 +464,9 @@ relaunch:
     if (prepared) {
         __asm__ volatile ("movw %0,%%ds; movw %1,%%es; movw %2,%%fs; movw %3,%%gs"
                           :: "r"(launcher_ds), "r"(launcher_es), "r"(launcher_fs), "r"(launcher_gs) : "memory");
-        clone_restore_base(0xc0000100UL, launcher_fsbase);
         clone_restore_base(0xc0000101UL, launcher_gsbase);
     }
+    clone_restore_base(0xc0000100UL, launcher_fsbase);
     x86_64_set_kernel_stack(launcher_stack);
     x86_64_set_saved_user_rsp(launcher_user_rsp);
     x86_64_set_irq_stack(launcher_irq_rsp);

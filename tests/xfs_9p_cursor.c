@@ -33,6 +33,7 @@ static ULONG reply_size;
 static const char *invalid_name;
 static BOOL getattr_failed;
 static UQUAD mtime_nsec = 7;
+static UQUAD link_count = 65539;
 
 /* File seeking is outside this directory-only transport fixture. */
 LONG xfs_bounded_seek(LONG position, ULONG size, LONG offset, WORD whence)
@@ -87,6 +88,10 @@ void virtio_notify(VIRTIO_DEV *dev)
         v9p_put64(p, P9_GETATTR_BASIC);
         v9p_put64(p + 13, identities[fid == 2]);
         v9p_put32(p + 21, XFS_IFREG | 0644);
+        v9p_put32(p + 25, 65537);
+        v9p_put32(p + 29, 65538);
+        v9p_put64(p + 33, link_count);
+        v9p_put64(p + 41, 0x100000123ULL);
         v9p_put64(p + 49, 8192);
         v9p_put64(p + 89, 42);
         v9p_put64(p + 97, mtime_nsec);
@@ -148,6 +153,30 @@ static void check_backing_keys(void)
     CHECK(!other);
 }
 
+static void check_wide_stat(const ULONG indexes[2])
+{
+    fcookie cookie = {0};
+    STAT first = {0}, alias = {0}, second = {0};
+
+    CHECK(v9p_xfs_stat64(&cookie, &first) == E_OK && first.ino == indexes[0]);
+    cookie.index = 1;
+    CHECK(v9p_xfs_stat64(&cookie, &alias) == E_OK && alias.ino == first.ino);
+    cookie.index = 2;
+    CHECK(v9p_xfs_stat64(&cookie, &second) == E_OK && second.ino == indexes[1]);
+    CHECK(first.ino != second.ino && first.uid == 65537 && first.gid == 65538);
+    CHECK(first.nlink == 65539 && first.rdev == 0x100000123LL);
+    link_count = 0x100000000ULL;
+    CHECK(v9p_xfs_stat64(&cookie, &second) == EOVERFLOW);
+    link_count = 65539;
+    mtime_nsec = 999999999ULL;
+    CHECK(v9p_xfs_stat64(&cookie, &second) == E_OK && second.mtime.nanoseconds == mtime_nsec);
+    mtime_nsec = 1000000000ULL;
+    CHECK(v9p_xfs_stat64(&cookie, &second) == EINTRN);
+    mtime_nsec = 0x100000007ULL;
+    CHECK(v9p_xfs_stat64(&cookie, &second) == EINTRN);
+    mtime_nsec = 7;
+}
+
 int main(void)
 {
     static const char *const invalid[] = {"\200", "\303", "\300\257", "\355\240\200", "\364\220\200\200"};
@@ -202,6 +231,7 @@ int main(void)
         CHECK(!v9p_xfs_release(&fc) && !v9p_xfs_release(&dup));
         CHECK(!v9p_fid_pool[0].used);
     }
+    check_wide_stat(indexes);
     check_backing_keys();
     puts("9p full-width directory offsets, colliding QIDs and UTF-8 records: PASS");
     puts("9p backing keys: independent opens, full QIDs, same-second mutation and failed getattr: PASS");

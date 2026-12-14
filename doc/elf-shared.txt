@@ -119,7 +119,7 @@ relocation slots are 64 bits; relocation width is a property of the type,
 not sizeof(void *).  Check signed/unsigned overflow as specified for each
 type.  Reject unsupported relocation types before starting the application.
 
-GNU-hash-only objects, TLS, symbol versioning, IFUNC, STB_GNU_UNIQUE,
+GNU-hash-only objects, DSO TLS, symbol versioning, IFUNC, STB_GNU_UNIQUE,
 SHN_COMMON, lazy binding, auditing and Linux libc
 compatibility are not in the initial subset.  Future load admission must
 reject unsupported required facilities explicitly.  The current metadata
@@ -332,7 +332,8 @@ The initial format policy is ELF32 EM_X86_64, little endian, zero e_flags,
 4096-byte pages and a maximum image span of 224 MiB. Plans are bounded to
 128 program headers and 32 load segments. Overlapping memory extents,
 conflicting permissions on a shared page, W+X, non-readable loads, executable
-stacks, PT_TLS and pTOS-private relocation/import headers are refused.
+stacks and pTOS-private relocation/import headers are refused. Executable
+PT_TLS is supported for link-time-resolved offsets. See hosted-runtime.md.
 PT_DYNAMIC must be uniquely file-backed, with matching file/virtual offsets
 and equal file/memory sizes. Dynamic lookup and relocation tables must lie
 entirely in readable file-backed segments; zero-filled holes/BSS are not

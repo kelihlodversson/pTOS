@@ -940,11 +940,17 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
     rp = v9p_get64(rp, &out->blksize);
     rp = v9p_get64(rp, &out->blocks);
     rp = v9p_get64(rp, &out->atime_sec);
-    rp = v9p_get64(rp + 8, &out->mtime_sec);
+    rp = v9p_get64(rp, &out->atime_nsec);
+    rp = v9p_get64(rp, &out->mtime_sec);
     rp = v9p_get64(rp, &out->mtime_nsec);
     rp = v9p_get64(rp, &out->ctime_sec);
     v9p_get64(rp, &out->ctime_nsec);
 
+    /* Reject malformed fractions before XFS narrows the wire fields. */
+    if (((out->valid & V9P_ATTR_ATIME) && out->atime_nsec >= 1000000000ULL) ||
+        ((out->valid & V9P_ATTR_MTIME) && out->mtime_nsec >= 1000000000ULL) ||
+        ((out->valid & V9P_ATTR_CTIME) && out->ctime_nsec >= 1000000000ULL))
+        return EINTRN;
     return E_OK;
 }
 

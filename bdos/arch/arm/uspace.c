@@ -28,12 +28,14 @@
 #include "setjmp.h"
 #include "fs_error.h"
 #include "kproc.h"
+#include "kthread.h"
 #include "kprint.h"
 #include "biosext.h"
 #include "procmem.h"
 #include "aspace32.h"
 #include "ksched.h"
 #include "native_sched_backend.h"
+#include "arch/arm/asm.h"
 #include "arch/arm/irqframe.h"
 #include "interrupt_restart.h"
 #include "thread_startup32.h"
@@ -130,6 +132,7 @@ static void gemdos_call(struct uframe *f)
         memset(&saved, 0, sizeof(saved));
         memcpy(&saved.user, f, sizeof(*f));
         saved.mappings.entry = f->lr;
+        saved.mappings.thread_pointer = kthread_user_pointer(ksched_exit_thread(run));
         /* SVC takes its arguments in registers and needs no user-stack
          * bytes above SP, and A32 has no red zone: the checked window is
          * the 16 bytes ending at SP rounded up to 16, so callers at the
@@ -269,6 +272,12 @@ BOOL arm_process_irq_stack(PD *pd, uintptr_t *base, uintptr_t *top)
 /* IRQ exclusion covers the serialized cooperative handoff, not execution.
  * User registers stay in the suspended trap frame on this context's stack.
  * Never publish another task until its continuation and resource owners exist. */
+void arch_set_user_thread_pointer(ULONG pointer)
+{
+    __asm__ volatile ("mcr p15,0,%0,c13,c0,3" :: "r"(pointer) : "memory");
+    instruction_sync_barrier();
+}
+
 void native_sched_save(NATIVE_SCHED_CONTEXT *context)
 {
     context->flags = native_sched_irq_save();
@@ -295,6 +304,7 @@ void native_sched_restore(const NATIVE_SCHED_CONTEXT *context)
     ksched_context_restore(context->native_task);
     *fs_error_current() = context->disk_error;
     aspace_hw_switch(context->root);
+    kthread_load_user_pointer(ksched_exit_thread(run));
     __asm__ volatile ("ldmia %0,{sp,lr}^; nop" :: "r"(&context->user_sp) : "memory");
 #ifdef __ARM_PCS_VFP
     __asm__ volatile ("vmsr fpscr,%0" :: "r"(context->fpscr));
@@ -389,7 +399,7 @@ void gouser(void)
     ULONG entry = (ULONG)kproc_user_entry(p);
     ULONG user_sp = (ULONG)kproc_user_stack(p);
     struct uspace_launch launch;
-    ULONG launcher_status;
+    ULONG launcher_status, launcher_pointer;
     uintptr_t kstack_top;
     PADDR kstack_phys;
     THREAD_STARTUP_DRAFT *startup = ksched_thread_startup(p);
@@ -432,12 +442,14 @@ void gouser(void)
     launch.relaunch = FALSE;
 #endif
     set_uspace_launch(&launch);
-    __asm__ volatile ("mrs %0, cpsr" : "=r" (launcher_status));
+    __asm__ volatile ("mrs %0,cpsr; mrc p15,0,%1,c13,c0,3"
+                     : "=r"(launcher_status), "=r"(launcher_pointer));
 #if CONF_WITH_EXEC_REPLACE
 relaunch:
 #endif
     if (setjmp(launch.resume) == 0) {
         aspace_hw_switch(root);
+        kthread_load_user_pointer(ksched_exit_thread(p));
         /* the code of an ELF image was written through the data side (the loader reads the
          * file into the pages of the new space): publish it before the first fetch */
         aspace_hw_code_changed();
@@ -485,6 +497,7 @@ relaunch:
     }
 #endif
     set_uspace_launch(launch.previous);
+    arch_set_user_thread_pointer(launcher_pointer);
     *fs_error_current() = launch.error;
     {
         ASPACE_ROOT launcher = kproc_user_root(run);

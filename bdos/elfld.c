@@ -90,6 +90,7 @@
 #define ET_EXEC     2
 #define ET_DYN      3       /* position independent executable (PIE) */
 #define PT_LOAD     1
+#define PT_TLS      7
 #define PT_NOTE     4
 #define SHT_RELA    4
 #define SHT_REL     9
@@ -293,14 +294,14 @@ static LONG elf_check_ehdr(const Elf32_Ehdr *e)
  */
 static LONG elf_scan(PGM_FILE h, const Elf32_Ehdr *e, ELFINFO *info)
 {
-    Elf32_Phdr ph;
+    Elf32_Phdr ph, tls;
     ULONG phoff;
     ULONG ph_table_size;
     ULONG seg_end;
     ULONG span;
     LONG r;
     UWORD i;
-    BOOL seen = FALSE;
+    BOOL seen = FALSE, have_tls = FALSE;
 
     info->link_base = 0;
     info->file_end = 0;
@@ -326,6 +327,15 @@ static LONG elf_scan(PGM_FILE h, const Elf32_Ehdr *e, ELFINFO *info)
         if (ph.p_type == 3)             /* PT_INTERP is never a static fallback */
             return EPLFMT;
 #endif
+        if (ph.p_type == PT_TLS) {
+            /* The CRT walks AT_PHDR using the native Elf32_Phdr stride. */
+            if (e->e_phentsize != sizeof(ph) || have_tls || ph.p_filesz > ph.p_memsz ||
+                ph.p_vaddr + ph.p_memsz < ph.p_vaddr ||
+                (ph.p_align && (ph.p_align & (ph.p_align - 1))))
+                return EPLFMT;
+            tls = ph;
+            have_tls = TRUE;
+        }
         if (ph.p_type != PT_LOAD)
             continue;
 
@@ -353,6 +363,31 @@ static LONG elf_scan(PGM_FILE h, const Elf32_Ehdr *e, ELFINFO *info)
 
     if (!seen)
         return EPLFMT;
+
+    /* The CRT consumes the template from the mapped PT_LOAD image using
+     * the existing program-header vector. Its uninitialized tail is private
+     * to each thread and need not be present in a load segment. */
+    if (have_tls && tls.p_filesz) {
+        BOOL covered = FALSE;
+
+        for (i = 0; i < e->e_phnum; i++) {
+            ULONG offset;
+            phoff = e->e_phoff + (ULONG)i * e->e_phentsize;
+            r = read_at(h, phoff, &ph, sizeof(ph));
+            if (r < 0)
+                return r;
+            if (ph.p_type != PT_LOAD || !(ph.p_flags & 4) || tls.p_vaddr < ph.p_vaddr)
+                continue;
+            offset = tls.p_vaddr - ph.p_vaddr;
+            if (offset <= ph.p_filesz && tls.p_filesz <= ph.p_filesz - offset &&
+                tls.p_offset >= ph.p_offset && tls.p_offset - ph.p_offset == offset) {
+                covered = TRUE;
+                break;
+            }
+        }
+        if (!covered)
+            return EPLFMT;
+    }
 
     span = info->file_end - info->link_base;
     if (span > ELF_LONG_MAX)

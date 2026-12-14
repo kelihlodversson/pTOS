@@ -515,6 +515,24 @@ BOOL kaspace_copy_valid(const KASPACE_LEASE *lease)
     return valid;
 }
 
+BOOL kaspace_copy_hold_mapping(KASPACE_LEASE *lease)
+{
+    KOWNER_GUARD guard;
+    BOOL held;
+
+    kowner_enter(&guard,KOWNER_MAPPING);
+    held=lease && lease->copying && !lease->revoked &&
+         lease->copy_actor==mapping_actor() && lease->access==ASPACE_PROT_USER &&
+         !lease->space->mutating && !lease->space->reaping;
+    if (held) {
+        lease->copying=FALSE;
+        lease->copy_actor=0;
+        lease->held=TRUE;
+    }
+    kowner_leave(&guard);
+    return held;
+}
+
 #if CONF_WITH_PREEMPTION
 LONG kaspace_irq_reserve(KASPACE_LEASE **out)
 {

@@ -2592,7 +2592,7 @@ LONG kproc_exec_image_prepare(KPROC *source, KPROC *image, KASPACE *selected, KP
     if (error) goto failed;
     error = ENSMEM;
     {
-        THREAD_STARTUP_ARGS args;
+        THREAD_STARTUP_ARGS args = {0};
         args.entry = b->entry; args.argument = 0; args.flags = 0;
         if (b->stack_low) {
             args.stack_base = b->stack_low; args.stack_size = (ULONG)(USER_STACK_TOP - b->stack_low);

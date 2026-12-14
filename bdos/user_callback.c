@@ -11,6 +11,7 @@
 #include "kproc.h"
 #include "proc.h"
 #include "gemerror.h"
+#include "hosted_runtime.h"
 #include "kheap.h"
 #include "native_sched_backend.h"
 #include "string.h"
@@ -463,6 +464,8 @@ static LONG invoke(USER_CALLBACK *cb, UWORD signature, LONG a, LONG b,
     frame->stack_top = limit;
     frame->failed |= sp < bottom + 4096;
     user_callback_arch_select(&frame->arch);
+    /* A foreign callback has an address space but no executing THREAD. */
+    kthread_load_user_pointer(ksched_exit_thread(run));
     callback_cpu()->frame = frame;
     callback_cpu()->depth++;
     if (!setjmp(frame->resume)) {
@@ -492,6 +495,7 @@ static LONG invoke(USER_CALLBACK *cb, UWORD signature, LONG a, LONG b,
     aspace_leave(frame->root);
     kproc_record_rsp(frame->owner, frame->resume_rsp);
     user_callback_arch_restore(&frame->arch);
+    kthread_load_user_pointer(ksched_exit_thread(run));
     *result = signature == USER_CALLBACK_I16_I16_U32 ? frame->result :
               signature == USER_CALLBACK_DATA_U16 ? (UWORD)frame->result : 0;
     failed = frame->failed;
@@ -722,6 +726,8 @@ BOOL user_callback_syscall_allowed(UQUAD call, UQUAD first)
     /* AES and VDI use this scalar identity to find their THREAD's scope. */
     if (fn == GEMDOS_PINFO)
         return first == PINFO_CURRENT_TID;
+    if (fn == GEMDOS_PGETTHREADPTR)
+        return ksched_exit_thread(run) != NULL;
     /* Other Mfree targets can tear down child records and close inherited
      * files. Only ordinary private heap blocks have a bounded release path. */
     if (fn == 0x49)

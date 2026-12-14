@@ -43,7 +43,8 @@ struct ptos_clone_blocks {
 /* By default success returns a positive int32_t TID. child_pid is an independent PID,
  * optional even for NEW_PROCESS. Sizes 28..31 omit child_pid; >=32 includes it.
  * Unknown tail bytes are ignored after range arithmetic validation. No version
- * field. Unknown flags/non-NULL TLS fail EINVAL; unmanaged/unavailable
+ * field. Non-NULL TLS is a native thread pointer for CLONE_SAME_PROCESS.
+ * Unknown flags fail EINVAL; unmanaged/unavailable
  * policies fail EINVFN after argument validation, without output/publication.
  * Outputs are native-aligned writable words, disjoint from each other and the
  * startup stack, entry page and trusted return-bridge page. These are initial
@@ -68,7 +69,7 @@ struct ptos_clone_args {
     void *argument;
     void *stack_base;
     uint32_t stack_size;
-    void *tls;                 /* reserved: must be NULL; TLS is independent follow-up #908 */
+    void *tls;                  /* nullable architecture thread pointer */
     int32_t *child_tid;
     int32_t *child_pid;         /* optional append-only output, present at size >= 32 */
 };

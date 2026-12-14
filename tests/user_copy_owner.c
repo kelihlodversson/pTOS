@@ -97,6 +97,22 @@ int main(void)
     CHECK(!kaspace_copy_valid(copy.lease) && !kproc_user_copy_write(&copy,&input));
     CHECK(!kaspace_materialization_change(&backend,address,USER_PAGE_SIZE,ASPACE_PROT_USER|ASPACE_PROT_WRITE));
     actor=1;kproc_user_copy_end(&copy);CHECK(!scope_top);
+#if CONF_WITH_PRIVATE_CLONE
+    CHECK(kproc_user_copy_begin(&copy,address,sizeof(output),FALSE)==E_OK);
+    CHECK(kproc_user_copy_read(&copy,&output) && output==input);
+    actor=2;
+    CHECK(!kaspace_cow_change(&backend,address,USER_PAGE_SIZE));
+    CHECK(!kaspace_copy_hold_mapping(copy.lease));
+    actor=1;
+    CHECK(kaspace_copy_hold_mapping(copy.lease));
+    CHECK(!kproc_user_copy_read(&copy,&output));
+    actor=2;
+    CHECK(kaspace_cow_change(&backend,address,USER_PAGE_SIZE));
+    CHECK(kproc_munmap(&child,address,USER_PAGE_SIZE)==EACCDN);
+    actor=1;
+    kproc_user_copy_end(&copy);
+    CHECK(!scope_top && !process->user_copies && allocations-frees==baseline);
+#endif
     fail_allocation=1;
     CHECK(kproc_copy_to_user_checked(address,&input,sizeof(input))==ENSMEM);
     CHECK(!process->user_copies && allocations-frees==baseline);

@@ -14,6 +14,7 @@ static unsigned allocations;
 static BOOL fail_alloc;
 static unsigned created_mode;
 static long large_file_size;
+static ulong wide_mtime_ns = 999999999UL;
 void fpoll_notify(void) { abort(); } /* This fixture opens regular files only. */
 static FS_ERROR_STATE test_disk_error;
 FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
@@ -70,6 +71,19 @@ LONG xfs_register_drive(WORD drive, const struct ptos_xfs_mount *mount)
     return E_OK;
 }
 
+static long _cdecl wide_fixture(fcookie *cookie, STAT *out)
+{
+    (void)cookie;
+    out->ino = 19;
+    out->mode = XFS_IFREG | 0644;
+    out->uid = 65537;
+    out->rdev = 0x100000123LL;
+    out->size = 0x100000000LL;
+    out->blocks = 8;
+    out->mtime.nanoseconds = wide_mtime_ns;
+    return E_OK;
+}
+
 static void test_mount_admission(void)
 {
     struct ptos_xfs_mount mount = {0};
@@ -86,9 +100,64 @@ static void test_mount_admission(void)
     CHECK(ptos_xfs_mount_drive(17, &mount, &test_driver, &unsupported) == EINVFN);
     test_driver.fsflags = FS_NO_C_CACHE;
     CHECK(ptos_xfs_mount_drive(17, &mount, &test_driver, NULL) == EINVFN);
+    test_driver.fsflags = FS_EXT_3;
+    CHECK(ptos_xfs_prepare_mount(&mount, &test_driver, NULL) == EINVFN);
+    test_driver.stat64 = wide_fixture;
+    CHECK(ptos_xfs_prepare_mount(&mount, &test_driver, NULL) == E_OK);
     test_driver.fsflags = 0;
+    test_driver.stat64 = NULL;
     CHECK(xfs_test_init() == E_OK && registered && !allocations);
     CHECK(xfs_test_init() == EACCDN && !allocations);
+}
+
+static long _cdecl cluster_fixture(fcookie *cookie, XATTR *out)
+{
+    (void)cookie;
+    out->mode = XFS_IFIFO | 0600;
+    out->blksize = 4096;
+    out->nblocks = 3;
+    return E_OK;
+}
+
+static long _cdecl oversized_inode(fcookie *cookie, XATTR *out)
+{
+    (void)cookie;
+    out->index = (long)0x100000000ULL;
+    return E_OK;
+}
+
+static void test_stat64(void)
+{
+    static const struct ptos_xfs_extensions socket_ext = {
+        .size = sizeof(socket_ext), .device_mode = XFS_IFSOCK | 0600
+    };
+    GEMDOS_STAT64 out = {0};
+    FILESYS provider = test_driver;
+    fcookie cookie = {0};
+    XFS_FILE device = {0};
+
+    cookie.fs = &provider;
+    provider.getxattr = cluster_fixture;
+    CHECK(xfs_stat64(&cookie, NULL, &out) == E_OK);
+    CHECK(out.mode == (XFS_IFIFO | 0600) && out.block_size == 4096 && out.blocks == 24);
+    if (sizeof(long) > sizeof(ULONG)) {
+        provider.getxattr = oversized_inode;
+        CHECK(xfs_stat64(&cookie, NULL, &out) == EOVERFLOW);
+    }
+    provider.fsflags = FS_EXT_3;
+    provider.stat64 = wide_fixture;
+    CHECK(xfs_stat64(&cookie, NULL, &out) == E_OK);
+    CHECK(out.inode == 19 && out.uid == 65537 && out.special_device == 0x100000123LL);
+    CHECK(out.size == 0x100000000LL && out.blocks == 8);
+    CHECK(out.modification.nanoseconds == 999999999UL);
+    wide_mtime_ns = 1000000000UL;
+    CHECK(xfs_stat64(&cookie, NULL, &out) == EINVAL);
+    CHECK(out.modification.nanoseconds == 999999999UL);
+
+    memset(&out, 0, sizeof(out));
+    device.extensions = &socket_ext;
+    CHECK(xfs_file_stat64(&device, &out) == E_OK);
+    CHECK(out.mode == (XFS_IFSOCK | 0600) && out.links == 1);
 }
 
 static long _cdecl create_regular(fcookie *dir, const char *name, unsigned mode,
@@ -238,6 +307,7 @@ int main(void)
     UWORD type;
 
     test_mount_admission();
+    test_stat64();
     CHECK(xfs_root(registered, 17, &root) == E_OK);
     test_lookup_unwind(&root);
     CHECK(xfs_lookup_node(&root, "FIXTURE", &dir, &type) == E_OK && type == XFS_IFDIR);

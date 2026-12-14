@@ -606,6 +606,9 @@ static LONG return_back_continuation(KASPACE *space, const SYSCALL_RETURN *saved
 {
     LONG error = proc_clone_back_range(space, saved->mappings.entry, 1,
                                    ASPACE_PROT_USER | ASPACE_PROT_EXEC);
+    if (!error && saved->mappings.thread_pointer)
+        error = proc_clone_back_range(space, saved->mappings.thread_pointer, sizeof(ULONG),
+                                      ASPACE_PROT_USER | ASPACE_PROT_WRITE);
     if (error) return error;
     return proc_clone_back_range(space, saved->mappings.stack_base,
                              saved->mappings.stack_size, ASPACE_PROT_USER | ASPACE_PROT_WRITE);
@@ -777,6 +780,9 @@ static LONG clone_start_entry(const PROC_CLONE_ARGS *args, const THREAD_STARTUP_
     if (!identity || identity > 0x7fffffffUL) { error = EAGAIN; goto done; }
     error = proc_clone_back_range(tx->space,startup->entry,1,ASPACE_PROT_USER | ASPACE_PROT_EXEC);
     if (!error) error = proc_clone_back_range(tx->space,startup->stack_base,startup->stack_size,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
+    if (!error && startup->thread_pointer)
+        error = proc_clone_back_range(tx->space, startup->thread_pointer, sizeof(ULONG),
+                                      ASPACE_PROT_USER | ASPACE_PROT_WRITE);
     if (!error && pid) error = proc_clone_back_range(tx->space,pid,4,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
     if (!error && tid) error = proc_clone_back_range(tx->space,tid,4,ASPACE_PROT_USER | ASPACE_PROT_WRITE);
     if (!error) error =

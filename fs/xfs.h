@@ -4,6 +4,7 @@
 
 #include "xfs_namespace.h"
 #include "ptos_xfs.h"
+#include "hosted_runtime.h"
 #if CONF_WITH_MMAP
 #include <aspace_types.h>
 #endif
@@ -13,12 +14,24 @@
 #define XFS_IFMT      0170000
 #define XFS_IFDIR     0040000
 #define XFS_IFREG     0100000
-#define XFS_IFLNK     0120000
+#define XFS_IFLNK     0160000
+#define XFS_IFIFO     0120000
+#define XFS_IFSOCK    0010000
 #define XFS_APPEND    0x0008
 #define XFS_DENY_NONE 0x0040
 #define XFS_CREAT     0x0200
 #define XFS_TRUNC     0x0400
 #define XFS_EXCL      0x0800
+
+static inline UWORD xfs_mint_mode(UWORD mode)
+{
+    switch (mode & XFS_IFMT) {
+    case 0120000: return (mode & ~XFS_IFMT) | XFS_IFLNK;
+    case 0010000: return (mode & ~XFS_IFMT) | XFS_IFIFO;
+    case 0140000: return (mode & ~XFS_IFMT) | XFS_IFSOCK;
+    default: return mode;
+    }
+}
 
 /* Optional GEMDOS compatibility policies for built-in drivers. */
 #define PTOS_XFS_LEGACY_OPEN          0x0001
@@ -31,7 +44,8 @@
 #define PTOS_XFS_DIR_INDEX             0x0080 /* mode-0 readdir supplies a stable object ID */
 #define PTOS_XFS_MINT_SHARE            0x0100 /* Enforce MiNT deny-share modes for regular files. */
 #define PTOS_XFS_NATIVE_OPEN           0x0200 /* Native creat/excl/trunc/append and share modes. */
-#define PTOS_XFS_EXT_FLAGS            0x03ff
+#define PTOS_XFS_POSIX_XATTR_MODE      0x0400 /* getxattr returns POSIX file types. */
+#define PTOS_XFS_EXT_FLAGS            0x07ff
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no
@@ -83,7 +97,8 @@ struct ptos_xfs_extensions {
     long _cdecl (*shared_page)(const FILEPTR *, ULONG offset, BOOL write, PADDR *);
     BOOL _cdecl (*backing_hole)(const FILEPTR *, ULONG offset, ULONG length);
 #endif
-
+    /* FreeMiNT mode for an open device that has no filesystem cookie. */
+    UWORD device_mode;
 };
 
 /* Provider-owned metadata outlives every alias and open cookie. */
@@ -115,6 +130,12 @@ LONG xfs_close_directory(XFS_DIRREF *);
 LONG xfs_opendir(XFS_DIRREF *, WORD);
 LONG xfs_next_entry(XFS_DIRREF *, char *, int, fcookie *);
 LONG xfs_entry_attributes(fcookie *, XATTR *);
+LONG xfs_do_stat64(const char *, BOOL, GEMDOS_STAT64 *);
+LONG xfs_do_symlink(const char *, const char *);
+LONG xfs_do_readlink(const char *, char *, WORD);
+LONG xfs_fd_stat64(LONG, GEMDOS_STAT64 *);
+LONG xfs_stat64(fcookie *, const struct ptos_xfs_extensions *, GEMDOS_STAT64 *);
+LONG xfs_file_stat64(XFS_FILE *, GEMDOS_STAT64 *);
 LONG xfs_dup_entry(fcookie *, fcookie *);
 void xfs_drop_entry(fcookie *);
 LONG xfs_rewinddir(XFS_DIRREF *);

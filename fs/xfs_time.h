@@ -4,6 +4,26 @@
 
 #include "portab.h"
 
+/* Packed GEMDOS dates use a two-second local time field. A zero date
+ * denotes an unavailable timestamp. */
+static inline QUAD xfs_unix_time(UWORD date, UWORD time, LONG seconds_west)
+{
+    static const UWORD month_days[] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    unsigned year = 1980 + (date >> 9);
+    unsigned month = (date >> 5) & 15;
+    unsigned day = date & 31;
+    ULONG days;
+
+    if (!month || month > 12 || !day)
+        return 0;
+    days = 365 * (year - 1970) + (year - 1969) / 4 - (year > 2100);
+    days += month_days[month - 1] + day - 1;
+    if (month > 2 && !(year % 4) && year != 2100)
+        days++;
+    return (QUAD)days * 86400 + (time >> 11) * 3600 +
+           ((time >> 5) & 63) * 60 + (time & 31) * 2 + seconds_west;
+}
+
 /* Subtract the DOS epoch before narrowing, keeping all dates through
  * 2107 representable without a freestanding 64-bit division helper.
  * Gregorian calendar calculation from Howard Hinnant's civil_from_days. */

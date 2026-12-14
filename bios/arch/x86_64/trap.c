@@ -179,15 +179,15 @@ void x86_64_irq_restore_user_segments(const X86_IRQ_CONTROLS *c)
         panic("IRQ restart: x32 CPU/GS return authority changed");
     __asm__ volatile ("movw %0,%%ds; movw %1,%%es; movw %2,%%fs; movw %3,%%gs"
         :: "rm"(c->ds), "rm"(c->es), "rm"(c->fs), "rm"(c->gs) : "memory");
-    /* The only supported user bases are zero. Selectors precede bases; no
-     * extra SWAPGS and no TLS/XSAVE capability is introduced. */
-    x86_64_wrmsr(0xc0000100UL,0);
+    /* The copied hardware image belongs to this validated execution. */
+    x86_64_wrmsr(0xc0000100UL,c->fs_base);
     x86_64_wrmsr(0xc0000101UL,0);
 }
 #endif
 
 #if CONF_WITH_SAVED_RETURN
 #include "../../../bdos/syscall_return.h"
+#include "../../../bdos/kthread.h"
 #include "../../../bdos/ksignal_return.h"
 #include "ksched.h"
 #include "../../../bdos/kproc.h"
@@ -222,6 +222,7 @@ static LONG return_probe(x86_64_trap_frame_t *f)
     bzero(&saved, sizeof(saved));
     capture_syscall_user(u, f);
     saved.mappings.entry=u->rip;
+    saved.mappings.thread_pointer=kthread_user_pointer(ksched_exit_thread(run));
     /* The checked resident window is the least the continuation needs:
      * SYSCALL needs no user-stack bytes above RSP, so it ends at RSP
      * rounded up to 16 (RSP itself at the exclusive stack top), and it

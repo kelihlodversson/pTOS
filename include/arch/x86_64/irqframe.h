@@ -66,13 +66,13 @@ typedef struct {
     X86_IRQ_CONTROLS controls;
 } X86_IRQ_BINDING;
 /* This is only the supported hardware profile. It grants no mapping/stack
- * lifetime or scheduler resume authority. No FS/GS TLS or XSAVE/AVX support. */
+ * lifetime or scheduler resume authority. FS carries the native x32 TLS base. */
 static inline BOOL x86_irq_return_controls_valid(const X86_IRQ_CONTROLS *c)
 {
     return (c->cr0 & ((1ULL<<31)|1|12)) == ((1ULL<<31)|1) &&
         (c->cr4 & ((1ULL<<9)|(1ULL<<18)|(1ULL<<16))) == (1ULL<<9) &&
         (c->efer & ((1ULL<<10)|(1ULL<<11)|1)) == ((1ULL<<10)|(1ULL<<11)|1) &&
-        !c->fs_base && !c->gs_base && !c->fs && !c->gs && !c->in_syscall &&
+        c->fs_base <= UINT32_MAX && !(c->fs_base & 3) && !c->gs_base && !c->fs && !c->gs && !c->in_syscall &&
         c->entry_record && c->kernel_gs_base==c->entry_record &&
         (!c->ds || c->ds==X86_64_USER_DATA_SEL) && (!c->es || c->es==X86_64_USER_DATA_SEL);
 }

@@ -4099,10 +4099,13 @@ fatfs_getxattr (fcookie *fc, XATTR *xattr)
     }
     else
     {
+        ulong cluster_bytes = xattr->blksize;
+
         xattr->mode = S_IFREG;
 
         xattr->size = c->flen;
-        xattr->nblocks  = (xattr->size + xattr->blksize - 1) / xattr->blksize;
+        /* Round up without crossing the signed-long or FAT file-size limit. */
+        xattr->nblocks = c->flen / cluster_bytes + (c->flen % cluster_bytes != 0);
     }
 
     xattr->mode |= (ROOT_MODE (c->dev) & DEFAULT_DIRMODE);
