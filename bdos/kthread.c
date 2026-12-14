@@ -427,13 +427,10 @@ void kthread_set_user_pointer(KTHREAD *thread, ULONG pointer)
 
 void kthread_load_user_pointer(const KTHREAD *thread)
 {
-    ULONG pointer = kthread_user_pointer(thread);
-#if ARCH_X86_64
-    __asm__ volatile ("wrmsr" :: "c"(0xc0000100UL), "a"(pointer), "d"(0) : "memory");
-#elif ARCH_ARM && CONF_WITH_PROCESS_ASPACES
-    __asm__ volatile ("mcr p15,0,%0,c13,c0,3; isb" :: "r"(pointer) : "memory");
+#if ARCH_X86_64 || (ARCH_ARM && CONF_WITH_PROCESS_ASPACES)
+    arch_set_user_thread_pointer(kthread_user_pointer(thread));
 #else
-    (void)pointer;
+    (void)thread;
 #endif
 }
 

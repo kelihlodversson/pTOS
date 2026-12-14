@@ -77,6 +77,9 @@ void kthread_destroy(KTHREAD *thread);
 ULONG kthread_user_pointer(const KTHREAD *);
 void kthread_set_user_pointer(KTHREAD *, ULONG);
 void kthread_load_user_pointer(const KTHREAD *);
+#if ARCH_X86_64 || (ARCH_ARM && CONF_WITH_PROCESS_ASPACES)
+void arch_set_user_thread_pointer(ULONG);
+#endif
 
 ULONG kthread_tid(const KTHREAD *thread);
 struct kproc *kthread_process(const KTHREAD *thread); /* borrowed */

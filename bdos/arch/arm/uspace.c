@@ -271,6 +271,11 @@ BOOL arm_process_irq_stack(PD *pd, uintptr_t *base, uintptr_t *top)
 /* IRQ exclusion covers the serialized cooperative handoff, not execution.
  * User registers stay in the suspended trap frame on this context's stack.
  * Never publish another task until its continuation and resource owners exist. */
+void arch_set_user_thread_pointer(ULONG pointer)
+{
+    __asm__ volatile ("mcr p15,0,%0,c13,c0,3; isb" :: "r"(pointer) : "memory");
+}
+
 void native_sched_save(NATIVE_SCHED_CONTEXT *context)
 {
     context->flags = native_sched_irq_save();
@@ -490,7 +495,7 @@ relaunch:
     }
 #endif
     set_uspace_launch(launch.previous);
-    __asm__ volatile ("mcr p15,0,%0,c13,c0,3; isb" :: "r"(launcher_pointer) : "memory");
+    arch_set_user_thread_pointer(launcher_pointer);
     *fs_error_current() = launch.error;
     {
         ASPACE_ROOT launcher = kproc_user_root(run);

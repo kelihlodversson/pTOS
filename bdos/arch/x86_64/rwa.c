@@ -188,6 +188,11 @@ void proc_exec_stack_take(void *owner, PADDR physical)
 }
 #endif
 
+void arch_set_user_thread_pointer(ULONG pointer)
+{
+    clone_restore_base(0xc0000100UL, pointer);
+}
+
 void x86_64_process_save(X86_64_PROCESS_CONTEXT *context)
 {
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(context->flags) :: "memory");
