@@ -40,6 +40,23 @@ static void exec200_fail(const char *who, const char *reason, long value)
     Pterm(85);
 }
 
+static __attribute__((unused)) void exec200_set_credentials(const char *who)
+{
+    unsigned short group = 704;
+
+    if (Psetgroups(1, &group) != 1 || Psetregid(702, 0) || Psetegid(703) != 703 ||
+        Psetreuid(701, 0) || Pseteuid(701) != 701)
+        exec200_fail(who, "prepare active and saved identities before replacement", Pgeteuid());
+}
+
+static __attribute__((unused)) void exec200_saved_credentials(const char *who)
+{
+    if (Pgetuid() != 701 || Pgeteuid() != 701 || Pgetgid() != 702 || Pgetegid() != 703 ||
+        Psetegid(0) != 0 || Psetegid(703) != -36L ||
+        Pseteuid(0) || Psetegid(703) != 703 || Pseteuid(701) != 701)
+        exec200_fail(who, "saved IDs before successful replacement", Pgeteuid());
+}
+
 static void exec200_verify_startup(const char *who)
 {
 #if defined(__mc68000__)
