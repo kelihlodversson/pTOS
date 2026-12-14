@@ -269,14 +269,14 @@ static long _cdecl proc_seek(FILEPTR *file, long offset, int whence)
     return position >= 0 && position <= INT32_MAX ? (long)position : ERANGE;
 }
 
-static DEVDRV proc_device = {
+static const DEVDRV proc_device = {
     .open = proc_open, .close = proc_close, .read = proc_read, .lseek = proc_seek
 };
 
 static DEVDRV * _cdecl proc_getdev(fcookie *cookie, long *error)
 {
     *error = proc_is_directory(cookie->aux) ? EACCDN : E_OK;
-    return *error ? NULL : &proc_device;
+    return *error ? NULL : (DEVDRV *)&proc_device;
 }
 
 static long _cdecl proc_rewind(DIR *dir)
