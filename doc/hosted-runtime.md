@@ -52,7 +52,8 @@ realtime clock advances on the GEMDOS timer cadence.
 
 Pwaitword parks a managed caller if the aligned word still equals expected.
 Pwakeword releases up to count waiters on the same address in the calling
-process. A retained mapping lease protects the waiter's address from reuse.
+process. A retained mapping lease protects the waiter's address from reuse
+and lets a sibling write split its copy-on-write backing.
 A mismatch returns EAGAIN, expiry ETIMEDOUT, and interruption EINTR.
 Deadline is absolute in the given clock domain (0 realtime, 1 monotonic).
 NULL waits indefinitely. Finite monotonic deadlines round up to a tick.
@@ -78,3 +79,5 @@ to the CRT. The runtime allocates and initializes TLS before constructors.
 For a dynamic executable, ld.so calls the runtime's `__ptos_tls_start`
 before preinit and init arrays. The DSO loader rejects module TLS and TLS
 dynamic relocations. Executable-local TLS uses offsets resolved at link time.
+Typed callbacks entered on a managed THREAD can read that THREAD's TLS.
+A callback entered for another process runs with a cleared thread pointer.

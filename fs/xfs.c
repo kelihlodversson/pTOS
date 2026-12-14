@@ -365,9 +365,10 @@ LONG xfs_stat64(fcookie *cookie, const struct ptos_xfs_extensions *ext,
     rc = xfs_result(cookie->fs->getxattr(cookie, &attr));
     if (rc < 0)
         return rc;
+    if (sizeof(long) > sizeof(ULONG) && (ulong)attr.index > UINT32_MAX)
+        return EOVERFLOW;
     out->device = attr.dev;
-    if (sizeof(long) == sizeof(ULONG) || (ulong)attr.index <= UINT32_MAX)
-        out->inode = (ULONG)attr.index;
+    out->inode = (ULONG)attr.index;
     out->mode = flags & PTOS_XFS_POSIX_XATTR_MODE ? xfs_mint_mode(attr.mode) : attr.mode;
     out->links = attr.nlink;
     out->uid = attr.uid;

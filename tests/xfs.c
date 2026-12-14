@@ -117,6 +117,13 @@ static long _cdecl cluster_fixture(fcookie *cookie, XATTR *out)
     return E_OK;
 }
 
+static long _cdecl oversized_inode(fcookie *cookie, XATTR *out)
+{
+    (void)cookie;
+    out->index = (long)0x100000000ULL;
+    return E_OK;
+}
+
 static void test_stat64(void)
 {
     static const struct ptos_xfs_extensions socket_ext = {
@@ -131,6 +138,10 @@ static void test_stat64(void)
     provider.getxattr = cluster_fixture;
     CHECK(xfs_stat64(&cookie, NULL, &out) == E_OK);
     CHECK(out.mode == (XFS_IFIFO | 0600) && out.block_size == 4096 && out.blocks == 24);
+    if (sizeof(long) > sizeof(ULONG)) {
+        provider.getxattr = oversized_inode;
+        CHECK(xfs_stat64(&cookie, NULL, &out) == EOVERFLOW);
+    }
     provider.fsflags = FS_EXT_3;
     provider.stat64 = wide_fixture;
     CHECK(xfs_stat64(&cookie, NULL, &out) == E_OK);

@@ -97,6 +97,8 @@ LONG gemdos_wait_word(uintptr_t address, ULONG expected, uintptr_t deadline, WOR
         rc = EIMBA;
     else if (value != expected)
         rc = EAGAIN;
+    else if (word.lease && !kaspace_copy_hold_mapping(word.lease))
+        rc = EACCDN;
     else {
         WORD_WAIT **link;
 
