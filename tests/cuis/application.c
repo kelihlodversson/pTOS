@@ -109,11 +109,18 @@ LONG aes_socket_send(LONG fd, LONG peer, const UBYTE header[PTOS_AES_HEADER_SIZE
     return E_OK;
 }
 
+static ULONG fixture_record_size(ULONG offset)
+{
+    ULONG remaining = pipe_count - offset;
+
+    return pipe_record[offset] ? pipe_record[offset] : remaining < 16 ? remaining : 16;
+}
+
 LONG aes_socket_receive(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE header[PTOS_AES_HEADER_SIZE],
                         UBYTE *data, size_t size, ULONG flags)
 {
-    ULONG length = pipe_record[0] ? pipe_record[0] : pipe_count < 16 ? pipe_count : 16;
-    ULONG copy;
+    ULONG length = fixture_record_size(0);
+    ULONG at, copy;
     WORD words[8];
     UBYTE frame[PTOS_AES_HEADER_SIZE + 16];
     BOOL trusted = length == 16 && ((lifecycle_test && lifecycle_unread >= 16) || pipe_receipt_start[0]);
@@ -123,7 +130,8 @@ LONG aes_socket_receive(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE header[PTOS_A
     if (failure || read_error) return failure ? failure : read_error;
     if (!pipe_count || (record->serial_low && record->serial_low != pipe_head)) return EAGAIN;
     record->serial_low = pipe_head;
-    record->tail_low = pipe_head + (pipe_count - 1) / 16;
+    record->tail_low = pipe_head;
+    for (at = length; at < pipe_count; at += fixture_record_size(at)) record->tail_low++;
     record->result_flags = PTOS_MSG_EOR;
     record->sender = client_id;
     record->provenance = PTOS_RECORD_APPLICATION;
@@ -1985,9 +1993,11 @@ static int metadata_checks(void)
     return 0;
 }
 #include "window_desktop_api.c"
-static int lifecycle_poll_checks(void)
+static int lifecycle_poll_case(BOOL split)
 {
     short window, message[8], kind;
+    short redraws[16] = {WM_REDRAW,0,0,0,1,2,3,4,WM_REDRAW,0,0,0,5,6,7,8};
+    short fresh[8] = {WM_REDRAW,0,0,0,9,10,11,12};
     executable_name = "Poll.PRG"; entry_type = PTOS_ENTRY_ACCESSORY; registered_items = 0;
     CHECK(appl_init() == 7 && menu_register(7,"One") == 0 && menu_register(7,"Two") == 1);
     window = wind_create(0,10,10,100,100);
@@ -1999,13 +2009,24 @@ static int lifecycle_poll_checks(void)
     CHECK(aes_lifecycle_wait_display(&aes_global) && wind_get(window,WF_KIND,&kind,NULL,NULL,NULL));
     CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,message,0,
                      NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER && pipe_count == 32);
+    redraws[3] = window;
+    if (split) {
+        CHECK(appl_write(7,8,redraws) == 1 && appl_write(7,8,redraws + 4) == 1);
+        CHECK(appl_write(7,16,redraws + 8) == 1);
+    } else CHECK(appl_write(7,sizeof(redraws),redraws) == 1);
     display_error = 0;
     CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,message,0,
                      NULL,NULL,NULL,NULL,NULL,NULL) == (MU_MESAG|MU_TIMER));
-    CHECK(message[0] == AC_CLOSE && !aes_lifecycle_wait_display(&aes_global) && pipe_count == 16);
+    CHECK(message[0] == AC_CLOSE && !aes_lifecycle_wait_display(&aes_global) && pipe_count == 48);
     CHECK(!wind_get(window,WF_KIND,&kind,NULL,NULL,NULL));
-    CHECK(appl_read(APR_NOWAIT,16,message) == 1 && message[0] == AC_CLOSE && !pipe_count);
+    CHECK(appl_read(APR_NOWAIT,16,message) == 1 && message[0] == AC_CLOSE && pipe_count == 32);
     lifecycle_test = FALSE;
+    CHECK(wind_create(0,10,10,100,100) == window);
+    fresh[3] = window;
+    CHECK(appl_write(7,sizeof(fresh),fresh) == 1);
+    CHECK(appl_read(APR_NOWAIT,16,message) == 1 && !__builtin_memcmp(message,redraws + 8,16));
+    CHECK(appl_read(APR_NOWAIT,16,message) == 1 && !__builtin_memcmp(message,fresh,16) && !pipe_count);
+    CHECK(wind_delete(window));
     CHECK(appl_exit()); executable_name = "GemTest.Prg"; entry_type = PTOS_ENTRY_PROGRAM;
     return 0;
 }
@@ -2288,7 +2309,7 @@ int main(void)
         entry_type = PTOS_ENTRY_PROGRAM;
         executable_name = "GemTest.Prg";
     }
-    CHECK(lifecycle_poll_checks() == 0);
+    CHECK(lifecycle_poll_case(FALSE) == 0 && lifecycle_poll_case(TRUE) == 0);
     /* Two GUI clients share one PROCESS/PID; normal routes use AES IDs. */
     {
         char name[9];

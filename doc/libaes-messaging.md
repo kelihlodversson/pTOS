@@ -76,6 +76,9 @@ switching that context to native reads.
 Lifecycle controls such as `CH_EXIT` and `AP_TERM` require authenticated
 records. The classic adapter checks each assembled message header, even
 when it spans writes. Reads of an event's extended payload remain opaque.
+After an accessory resets its windows, the adapter drops queued messages
+for those windows through the reset's socket serial. Desktop redraws
+with window ID zero retain their place in the queue.
 
 `shel_write(7, ...)` calls `appl_broadcast_16` with a 16-byte message.
 The classic broadcast excludes the sender and system clients.

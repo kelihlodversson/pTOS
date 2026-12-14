@@ -12,7 +12,10 @@
 
 void aes_lifecycle_reset(BOOL acc, AESGLOBAL *global)
 {
-    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_LIFECYCLE_STATE *state = &app->lifecycle;
+
+    app->legacy_stale_bytes = 0;
     state->accessory = acc;
     state->coordinator = state->reset_wait_display = FALSE;
     state->stale_window_serial = 0;
@@ -140,7 +143,8 @@ BOOL aes_lifecycle_record_visible(AESGLOBAL *global, const PTOS_SOCKET_RECORD *r
 
 LONG aes_lifecycle_record_prepare(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name, BOOL window_message, BOOL polling)
 {
-    AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_LIFECYCLE_STATE *state = &app->lifecycle;
     LONG result;
     state->reset_wait_display = FALSE;
     if (!aes_lifecycle_record_visible(global,record,name,window_message)) return 0;
@@ -153,11 +157,12 @@ LONG aes_lifecycle_record_prepare(AESGLOBAL *global, const PTOS_SOCKET_RECORD *r
         return result;
     }
     if (result != E_OK) {
-        (void)reject(aes_app_context(global)->session,record->tag);
+        (void)reject(app->session,record->tag);
         return 0;
     }
     state->reset_token = record->tag;
     state->stale_window_serial = ((UQUAD)record->tail_high << 32) | record->tail_low;
+    app->legacy_stale_bytes = app->legacy_bytes;
     return 1;
 }
 

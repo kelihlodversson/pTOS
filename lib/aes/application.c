@@ -520,7 +520,8 @@ static LONG peek_message(const AES_APP_CONTEXT *app, struct AES_MESSAGE_INFO *me
 
     *record = (PTOS_SOCKET_RECORD){ .binding_low = (ULONG)app->message_binding,
                                    .binding_high = app->message_binding >> 32 };
-    result = aes_socket_receive(app->message_fd,record,header,prefix,sizeof(prefix),PTOS_MSG_PEEK | PTOS_MSG_FULLLEN);
+    result = aes_socket_receive(app->message_fd,record,header,prefix,window_message ? sizeof(prefix) : 0,
+                                PTOS_MSG_PEEK | PTOS_MSG_FULLLEN);
     if (result < 0) return result;
     if (!(record->result_flags & PTOS_MSG_EOR)) return EACCDN;
     if ((size_t)result < sizeof(header)) return EINVAL;
@@ -528,9 +529,10 @@ static LONG peek_message(const AES_APP_CONTEXT *app, struct AES_MESSAGE_INFO *me
     message->sender = record->sender;
     message->size = result - sizeof(header);
     if (kind) *kind = header[1];
-    *window_message = header[1] == PTOS_AES_FRAME_WORDS && message->size == 16 &&
-        message->name >= WM_REDRAW && message->name <= WM_MOVED &&
-        (WORD)(((UWORD)prefix[6] << 8) | prefix[7]) > 0;
+    if (window_message)
+        *window_message = header[1] == PTOS_AES_FRAME_WORDS && message->size == 16 &&
+            message->name >= WM_REDRAW && message->name <= WM_MOVED &&
+            (WORD)(((UWORD)prefix[6] << 8) | prefix[7]) > 0;
     return E_OK;
 }
 
@@ -626,6 +628,7 @@ static void discard_classic(AES_APP_CONTEXT *app, UWORD *controls, ULONG length)
         if (controls[i] >= length)
             controls[kept++] = controls[i] - length;
     app->legacy_controls = kept;
+    app->legacy_stale_bytes -= min(app->legacy_stale_bytes,length);
     app->legacy_bytes -= length;
     memmove(app->legacy_messages,app->legacy_messages + length,app->legacy_bytes);
 }
@@ -643,16 +646,20 @@ static LONG read_classic(void *data, LONG length, AESGLOBAL *global, BOOL pollin
     unsigned i;
 
     for (i = 0; i <= 16; i++) {
-        WORD classic[8], code;
-        BOOL window_message;
+        WORD classic[8];
 
         if (app->legacy_bytes >= (ULONG)length) {
             if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)data,length,0) != E_OK) return EIMBA;
             controls = (UWORD *)(app->legacy_messages + AES_LEGACY_CAPACITY);
-            if (!payload && length == PTOS_AES_WORD_MESSAGE_SIZE &&
-                (!app->legacy_controls || controls[0] != 0)) {
+            if (!payload && length == PTOS_AES_WORD_MESSAGE_SIZE) {
+                BOOL stale_window, untrusted_control;
+
                 aes_message_copy(classic,app->legacy_messages,app->classic_be_words);
-                if (aes_lifecycle_control((UWORD)classic[0])) {
+                stale_window = app->legacy_stale_bytes && classic[0] >= WM_REDRAW &&
+                    classic[0] <= WM_MOVED && classic[3] > 0;
+                untrusted_control = aes_lifecycle_control((UWORD)classic[0]) &&
+                    (!app->legacy_controls || controls[0] != 0);
+                if (stale_window || untrusted_control) {
                     discard_classic(app,controls,length);
                     continue;
                 }
@@ -662,10 +669,10 @@ static LONG read_classic(void *data, LONG length, AESGLOBAL *global, BOOL pollin
             return length;
         }
         if (i == 16) break;
-        result = peek_message(app,&info,&record,&kind,&window_message);
+        result = peek_message(app,&info,&record,&kind,NULL);
         if (result < 0) return result;
         if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)data,length,0) != E_OK) return EIMBA;
-        result = aes_lifecycle_record_prepare(global,&record,info.name,window_message,polling);
+        result = aes_lifecycle_record_prepare(global,&record,info.name,FALSE,polling);
         if (result < 0) return result;
         if (!result) {
             result = receive_message(app->message_fd,&record,NULL,0);
@@ -706,15 +713,13 @@ static LONG read_classic(void *data, LONG length, AESGLOBAL *global, BOOL pollin
         if (result == PTOS_AES_WORD_MESSAGE_SIZE && record.provenance != PTOS_RECORD_APPLICATION) {
             controls = (UWORD *)(app->legacy_messages + AES_LEGACY_CAPACITY);
             controls[app->legacy_controls++] = app->legacy_bytes;
-        } else if (result == PTOS_AES_WORD_MESSAGE_SIZE && !payload && !app->legacy_bytes &&
-                   kind != PTOS_AES_FRAME_WORDS) {
-            aes_message_copy(classic,tail,app->classic_be_words);
-            code = classic[0];
-            if (code >= WM_REDRAW && code <= WM_MOVED && classic[3] > 0 &&
-                !aes_lifecycle_record_visible(global,&record,info.name,TRUE)) continue;
         }
         aes_lifecycle_record_finish(global,&record,info.name);
         app->legacy_bytes += result;
+        /* Records are staged in serial order. Those queued at window reset
+         * occupy a prefix even when classic headers span several records. */
+        if ((((UQUAD)record.serial_high << 32) | record.serial_low) <= app->lifecycle.stale_window_serial)
+            app->legacy_stale_bytes = app->legacy_bytes;
     }
     return EAGAIN;
 }
