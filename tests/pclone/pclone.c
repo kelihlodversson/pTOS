@@ -2246,9 +2246,15 @@ void pclone_run_unmanaged_tests(void)
 #if defined(TEST_WITH_XFS_TEST)
 #include "xfs_bridge.h"
 #endif
+#if defined(TEST_WITH_VOLUMEFS)
+#include "procfs_checks.h"
+#endif
 void pclone_run_managed_tests(void);
 void pclone_run_managed_tests(void)
 {
+#if defined(TEST_WITH_VOLUMEFS)
+    test_procfs();
+#endif
 #if defined(TEST_WITH_FPOLL_TIME64)
     test_fpoll_time64();
 #endif

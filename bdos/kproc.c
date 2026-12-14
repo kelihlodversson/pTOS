@@ -54,6 +54,7 @@
 #include "userlayout.h"
 #include "../lib/pt-libc/include/mint/pinfo.h"
 #include "progimage.h"
+#include "procfs.h"
 #include "kproc_image_policy.h"
 #include "process_files.h"
 #if CONF_WITH_LEGACY_ELF_ARGS
@@ -3176,6 +3177,84 @@ LONG kproc_ref_name(const KPROC *process, char *name, ULONG capacity)
     memcpy(name, process->executable_name, length + 1);
     return (LONG)length;
 }
+
+#if CONF_WITH_VOLUMEFS
+/* All current users have UID 0. Only published, live user processes expose
+ * proc metadata. Retired identity lookups still use the existing ABI. */
+static BOOL procfs_visible(const KPROC *process)
+{
+    return process && process->pid > 0 && process->started && kproc_live_pd(process);
+}
+
+static KPROC *procfs_find_process(const PROCFS_ID *id, BOOL next)
+{
+    KPROC *process, *selected = NULL;
+
+    if (!next && !id->pid) {
+        process = kproc_find(run);
+        return procfs_visible(process) ? process : NULL;
+    }
+    for (process = kproc_list; process; process = process->next) {
+        if (!procfs_visible(process)) continue;
+        if (!next) {
+            if ((ULONG)process->pid == id->pid && (!id->process || process->number == id->process))
+                return process;
+        } else if (process->number > id->process && (!selected || process->number < selected->number))
+            selected = process;
+    }
+    return selected;
+}
+
+LONG kproc_procfs_process(PROCFS_ID *id, BOOL next, char name[33])
+{
+    KOWNER_GUARD guard;
+    KPROC *process;
+
+    kowner_enter(&guard,KOWNER_PROCESS);
+    process = procfs_find_process(id,next);
+    if (process) {
+        id->pid = process->pid;
+        id->process = process->number;
+        if (name) (void)kproc_ref_name(process,name,33);
+    }
+    kowner_leave(&guard);
+    return process ? E_OK : next ? ENMFIL : EFILNF;
+}
+
+LONG kproc_procfs_thread(PROCFS_ID *id, BOOL next, const char **state)
+{
+    KOWNER_GUARD guard;
+    KPROC *process;
+    KTHREAD *thread, *selected = NULL;
+
+    kowner_enter(&guard,KOWNER_PROCESS);
+    process = procfs_find_process(id,FALSE);
+    if (process && !next && !id->tid) {
+        thread = ksched_exit_thread(run);
+        if (thread && kthread_process(thread) == process) selected = thread;
+    } else if (process) {
+        for (thread = process->threads; thread; thread = *kthread_next_link(thread)) {
+            UQUAD number = kthread_procfs_identity(thread);
+
+            if (!kthread_is_executing(thread)) continue;
+            if (!next) {
+                if (kthread_tid(thread) == id->tid && (!id->thread || number == id->thread)) {
+                    selected = thread;
+                    break;
+                }
+            } else if (number > id->thread && (!selected || number < kthread_procfs_identity(selected)))
+                selected = thread;
+        }
+    }
+    if (selected) {
+        id->tid = kthread_tid(selected);
+        id->thread = kthread_procfs_identity(selected);
+        if (state) *state = ksched_thread_state(selected);
+    }
+    kowner_leave(&guard);
+    return selected ? E_OK : next && process ? ENMFIL : EFILNF;
+}
+#endif
 
 WORD kproc_parent_pid(PD *pd)
 {

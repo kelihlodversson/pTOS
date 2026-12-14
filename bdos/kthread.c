@@ -45,6 +45,9 @@ static void completion_put(struct thread_completion *record)
 
 struct kthread {
     ULONG tid;
+#if CONF_WITH_VOLUMEFS
+    UQUAD procfs_identity;
+#endif
     KPROC *process;             /* owning identity reference */
     KASPACE *space;             /* owning mapping reference */
     KTHREAD *process_next;      /* borrowed process membership */
@@ -78,6 +81,9 @@ KSIGNAL_THREAD *kthread_signals(KTHREAD *thread)
 
 /* Never reuse a TID during a boot. Exhaustion fails closed. */
 static ULONG last_tid;
+#if CONF_WITH_VOLUMEFS
+static UQUAD last_procfs_identity;
+#endif
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST
 static UWORD fail_attach_after;
 static ULONG live_threads;
@@ -107,7 +113,11 @@ static KTHREAD *create_thread(KPROC *process,KASPACE *space,BOOL identity_only)
     thread->completion->refs=1;thread->completion->thread=thread;
     thread->state=THREAD_NEW;thread->identity_only=identity_only;
     kowner_enter(&guard,KOWNER_PROCESS);
-    if(last_tid!=~(ULONG)0) {
+    if (last_tid != ~(ULONG)0
+#if CONF_WITH_VOLUMEFS
+        && last_procfs_identity != ~(UQUAD)0
+#endif
+        ) {
         attached=kproc_thread_attach_space(process,space,thread,&thread->process,
                                            &thread->space,&thread->process_next,identity_only);
         accepted=attached;
@@ -116,6 +126,9 @@ static KTHREAD *create_thread(KPROC *process,KASPACE *space,BOOL identity_only)
 #endif
         if(accepted) {
             thread->attached=TRUE;thread->tid=++last_tid;
+#if CONF_WITH_VOLUMEFS
+            thread->procfs_identity = ++last_procfs_identity;
+#endif
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST
             live_threads++;
 #endif
@@ -410,6 +423,9 @@ void kthread_destroy(KTHREAD *thread)
 }
 
 ULONG kthread_tid(const KTHREAD *thread) { return thread ? thread->tid : 0; }
+#if CONF_WITH_VOLUMEFS
+UQUAD kthread_procfs_identity(const KTHREAD *thread) { return thread->procfs_identity; }
+#endif
 KPROC *kthread_process(const KTHREAD *thread) { return thread ? thread->process : NULL; }
 KASPACE *kthread_aspace(const KTHREAD *thread) { return thread ? thread->space : NULL; }
 #if CONF_WITH_FORK_CORE
