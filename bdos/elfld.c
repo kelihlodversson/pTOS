@@ -328,7 +328,8 @@ static LONG elf_scan(PGM_FILE h, const Elf32_Ehdr *e, ELFINFO *info)
             return EPLFMT;
 #endif
         if (ph.p_type == PT_TLS) {
-            if (have_tls || ph.p_filesz > ph.p_memsz ||
+            /* The CRT walks AT_PHDR using the native Elf32_Phdr stride. */
+            if (e->e_phentsize != sizeof(ph) || have_tls || ph.p_filesz > ph.p_memsz ||
                 ph.p_vaddr + ph.p_memsz < ph.p_vaddr ||
                 (ph.p_align && (ph.p_align & (ph.p_align - 1))))
                 return EPLFMT;

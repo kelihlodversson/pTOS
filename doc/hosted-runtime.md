@@ -74,8 +74,9 @@ Pgetthreadptr (0x1c4, pointer result) returns the binding, including zero.
 The x32 FS base and ARM TPIDRURO hold the pointer during user execution.
 On m68k the compiler helper reads it through Pgetthreadptr. The native
 loader checks an executable's PT_TLS template against its readable
-PT_LOAD mappings. It supplies the existing program headers and load bias
-to the CRT. The runtime allocates and initializes TLS before constructors.
+PT_LOAD mappings and requires 32-byte program headers for TLS. It supplies
+the program headers and load bias to the CRT. The runtime allocates and
+initializes TLS before constructors.
 For a dynamic executable, ld.so calls the runtime's `__ptos_tls_start`
 before preinit and init arrays. The DSO loader rejects module TLS and TLS
 dynamic relocations. Executable-local TLS uses offsets resolved at link time.
