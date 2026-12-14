@@ -40,6 +40,12 @@ PD *run;
 KPROC *kthread_process(const KTHREAD *t) { return t->process; }
 ULONG kthread_tid(const KTHREAD *t) { return t->tid; }
 BOOL kthread_is_executing(const KTHREAD *t) { return t==&thread; }
+KSCHED_CLEANUP_STATE *kproc_legacy_cleanup(PD *pd, UQUAD *identity)
+{
+    (void)pd;
+    if (identity) *identity = 0;
+    return NULL;
+}
 BOOL kproc_group_status(const KPROC *p,UWORD *status) { assert(p==&process); if(status)*status=61; return pending; }
 KPROC *kproc_retain_live(KPROC *p) { assert(p==&process); p->refs++; return p; }
 void kproc_release(KPROC *p) { assert(p==&process && p->refs>1); p->refs--; }

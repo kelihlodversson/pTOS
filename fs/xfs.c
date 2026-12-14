@@ -6,6 +6,7 @@
 #include "xfs_bio_disk.h"
 #endif
 #include "bdosstub.h"
+#include "fpipe.h"
 #include "fs.h"
 #include "gemerror.h"
 #include "kheap.h"
@@ -120,18 +121,23 @@ UWORD xfs_flags(const struct ptos_xfs_mount *mount)
     return xfs_extension_flags(mount->extensions);
 }
 
+static BOOL xfs_stream_io(const XFS_FILE *description)
+{
+    return description->type != XFS_IFBLK &&
+           (xfs_extension_flags(description->extensions) & PTOS_XFS_STREAM_IO);
+}
+
 BOOL xfs_concurrent_io(const XFS_FILE *description)
 {
-    return (xfs_extension_flags(description->extensions) &
-            (PTOS_XFS_STREAM_IO | PTOS_XFS_CONCURRENT_IO)) ==
-           (PTOS_XFS_STREAM_IO | PTOS_XFS_CONCURRENT_IO);
+    return xfs_stream_io(description) &&
+           (xfs_extension_flags(description->extensions) & PTOS_XFS_CONCURRENT_IO);
 }
 
 BOOL xfs_has_user_transfer(const XFS_FILE *description)
 {
     const struct ptos_xfs_extensions *ext = description->extensions;
 
-    return XFS_HAS(ext, user_transfer) && ext->user_transfer;
+    return description->type != XFS_IFBLK && XFS_HAS(ext, user_transfer) && ext->user_transfer;
 }
 
 LONG xfs_user_transfer(XFS_FILE *description, BOOL write, const void *buf, LONG len)
@@ -654,16 +660,20 @@ static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
     }
 
     if (!(xfs_flags(mount) & PTOS_XFS_LEGACY_OPEN)) {
+        UWORD type;
+
         rc = XFS_GUARD(xfs_try_getxattr(&file->fc, &attr, &_xfs_failure),
                        xfs_release(&file->fc); ptos_xfs_free(description));
         if (rc < 0)
             goto release;
-        if ((attr.mode & XFS_IFMT) != XFS_IFREG ||
+        type = attr.mode & XFS_IFMT;
+        if ((type != XFS_IFREG && type != XFS_IFCHR && type != XFS_IFBLK) ||
             (!created && (flags & MODE_FAC) != RO_MODE && (attr.attr & FA_RO))) {
             rc = EACCDN;
             goto release;
         }
-        change_attr = !created && set_attributes && (UWORD)attr.attr != dos_attr;
+        description->type = type;
+        change_attr = type == XFS_IFREG && !created && set_attributes && (UWORD)attr.attr != dos_attr;
         if (change_attr && !driver->chattr) {
             rc = EACCDN;
             goto release;
@@ -713,7 +723,8 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
         UWORD share = mode & MODE_FSM;
         if ((mode & MODE_FAC) > RW_MODE || share > XFS_DENY_NONE) return EINVFN;
         if ((mode & XFS_TRUNC) && (mode & MODE_FAC) == RO_MODE) return EACCDN;
-        mode &= MODE_FAC | MODE_FSM | XFS_APPEND | XFS_CREAT | XFS_TRUNC;
+        mode &= MODE_FAC | MODE_FSM | XFS_APPEND | XFS_CREAT | XFS_TRUNC |
+                ((policy & PTOS_XFS_STREAM_IO) ? GEMDOS_O_NDELAY : 0);
         if (!share) mode |= XFS_DENY_NONE;
     } else if (policy & (PTOS_XFS_LEGACY_OPEN | PTOS_XFS_DOS_OPEN_BITS)) {
         /* Native FAT already checks MiNT deny-share modes and supports
@@ -829,7 +840,7 @@ LONG xfs_read(XFS_FILE *description, LONG len, UBYTE *buf)
         return EACCDN;
     if (len < 0 || pos < 0)
         return ERANGE;
-    if (xfs_extension_flags(description->extensions) & PTOS_XFS_STREAM_IO)
+    if (xfs_stream_io(description))
     {
         result = file->dev->read(file,(char *)buf,len);
         file->pos = pos;
@@ -862,7 +873,7 @@ LONG xfs_write(XFS_FILE *description, LONG len, const UBYTE *buf)
         return EACCDN;
     if (len < 0 || pos < 0)
         return ERANGE;
-    if (xfs_extension_flags(description->extensions) & PTOS_XFS_STREAM_IO)
+    if (xfs_stream_io(description))
     {
         result = file->dev->write(file,(const char *)buf,len);
         file->pos = pos;

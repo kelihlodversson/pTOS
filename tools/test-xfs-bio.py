@@ -68,6 +68,10 @@ with tempfile.TemporaryDirectory(prefix="ptos-bio-") as directory:
     subprocess.run(flags + ["fs/xfs_bio.c", "tests/xfs_bio.c", "-o", str(work / "probe")],
                    check=True)
     subprocess.run([str(work / "probe"), str(source), str(writable)], check=True)
+    subprocess.run(flags + ["-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                            "tests/xfs/devfs_geometry.c", "fs/vfat_name.c",
+                            "-o", str(work / "devfs")], check=True)
+    subprocess.run([str(work / "devfs")], check=True)
     if hashlib.sha256(source.read_bytes()).digest() != checksum:
         raise SystemExit("read-only ext2 image changed")
 

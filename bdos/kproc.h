@@ -484,6 +484,8 @@ LONG kproc_allocation_duplicate(const KPROC_ALLOCATION_HOLD *source,
 BOOL kproc_validate_user_write(VADDR address, ULONG size);
 BOOL kproc_copy_from_user(void *dst, VADDR address, ULONG size);
 #include "ksched_cleanup.h"
+/* Borrowed while the unmanaged process is current. */
+KSCHED_CLEANUP_STATE *kproc_legacy_cleanup(PD *pd, UQUAD *identity);
 /* Move-only, zero-initialized kernel operation. Prepare may fault/allocate;
  * copy uses retained, resident rights outside all metadata locks. End settles
  * every owner before a caller may deliver cancellation or terminate. */

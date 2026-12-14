@@ -474,7 +474,10 @@ static long read_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL use
         if (len <= 0 || len > 0x7fffL)
             return 0;
         if (len == 1) {
-            *(char *)ubufr = conin(dev);
+            long ch = conin(dev);
+
+            if (ch < 0) return ch;
+            *(char *)ubufr = ch;
             return 1;
         }
         return cgets(dev, (int)len, ubufr);
@@ -594,9 +597,9 @@ static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL us
         long n;
 
         for (n = 0; n < len; n++) {
-            if (handle->bios == H_Console)
-                tabout(dev, bytes[n]);
-            else if (!Bconout(dev, bytes[n]))
+            if (handle->bios == H_Console) {
+                if (!tabout(dev, bytes[n])) return n ? n : EINTR;
+            } else if (!Bconout(dev, bytes[n]))
                 break;
         }
         /* Preserve the legacy return for a negative count. */

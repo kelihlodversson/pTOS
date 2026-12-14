@@ -36,6 +36,7 @@
 #include "ram_xfs.h"
 #endif
 #if CONF_WITH_VOLUMEFS
+#include "devfs.h"
 #include "procfs.h"
 #include "volumefs.h"
 #endif
@@ -775,6 +776,7 @@ static void bios_init(void)
 #endif
 #if CONF_WITH_VOLUMEFS
     procfs_init();
+    devfs_init();
     volumefs_init();
 #if CONF_WITH_XFS_BIO_TEST
     xfs_volume_test_init();

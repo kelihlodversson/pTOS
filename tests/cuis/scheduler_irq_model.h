@@ -13,6 +13,17 @@ static inline uintptr_t native_sched_irq_save(void)
 static inline void native_sched_irq_restore(uintptr_t flags) { scheduler_model_flags=flags; }
 static inline void native_sched_irq_disable(void) { scheduler_model_flags=0; }
 
+#include "ksched_cleanup.h"
+static PD *legacy_cleanup_process;
+static KSCHED_CLEANUP_STATE legacy_cleanup_state;
+KSCHED_CLEANUP_STATE *kproc_legacy_cleanup(PD *pd, UQUAD *identity)
+{
+    BOOL tracked = pd && pd == legacy_cleanup_process;
+
+    if (identity) *identity = tracked ? 101 : 0;
+    return tracked ? &legacy_cleanup_state : NULL;
+}
+
 #if CONF_WITH_CDIS_SURFACES
 #include "cdis_console.h"
 void cdis_scanout_run(void) { }

@@ -27,6 +27,7 @@
 #include "xfs_buffer.h"
 #include "pathconf.h"
 #if CONF_WITH_VOLUMEFS
+#include "devfs.h"
 #include "volumefs_internal.h"
 #endif
 #include "kheap.h"
@@ -552,6 +553,7 @@ typedef struct {
     XFS_VOLUME_ROUTE volume;
     WORD drive;
     BOOL cached;
+    BOOL device_alias;
     const char *name;
     char short_name[LEN_ZFNAME];
     char *long_name;
@@ -915,6 +917,30 @@ static void xfs_release_path(XFS_RESOLVED *result)
     result->long_name = result->expanded = NULL;
 }
 
+#if CONF_WITH_VOLUMEFS
+static LONG xfs_expand_device_alias(XFS_RESOLVED *result, const char **path)
+{
+    static const char prefix[] = "V:/dev/";
+    const char *name = *path, *colon = strchr(name, ':');
+    char *out, *component;
+
+    if (!colon || colon - name < 2 || colon[1] || vfs_component_end(name) != colon + 1)
+        return E_OK;
+    if (colon - name >= VFS_NAME_MAX) return ERANGE;
+    result->expanded = xfs_path_alloc(VFS_PATH_MAX + 1);
+    if (!result->expanded) return ENSMEM;
+    memcpy(result->expanded, prefix, sizeof(prefix) - 1);
+    component = out = result->expanded + sizeof(prefix) - 1;
+    for (; name < colon; name++)
+        *out++ = *name >= 'A' && *name <= 'Z' ? *name + ('a' - 'A') : *name;
+    *out = 0;
+    if (!strcmp(component, "nul")) strcpy(component, "null");
+    result->device_alias = TRUE;
+    *path = result->expanded;
+    return E_OK;
+}
+#endif
+
 static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
                              BOOL display, XFS_RESOLVED *result)
 {
@@ -933,6 +959,13 @@ static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
         }
         path=result->decoded;
     }
+#if CONF_WITH_VOLUMEFS
+    rc = xfs_expand_device_alias(result, &path);
+    if (rc < 0) {
+        xfs_release_path(result);
+        return rc;
+    }
+#endif
     result->drive = vfs_path_drive(PD_CURDRV(process), &path);
     if (result->drive < 0) {
         xfs_release_path(result);
@@ -1315,6 +1348,12 @@ static LONG xfs_open_resolved(const char *path, UWORD mode, UWORD attr, BOOL cre
         xfs_release_path(&target);
         return EOPNOTSUPP;
     }
+#if CONF_WITH_VOLUMEFS
+    /* A classic BIOS name always opened a bidirectional device. */
+    if (target.device_alias && target.next.directory &&
+        devfs_is_legacy_character(ptos_xfs_dir_cookie(&target.next)))
+        mode = (mode & ~MODE_FAC) | RW_MODE;
+#endif
     rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, &target.next, mode, attr, create,
                                 out, &_xfs_failure),
                    xfs_release_path(&target));
@@ -1347,6 +1386,10 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create,
     rc = xfs_open_description(path, mode, attr, create, &file);
     if (rc < 0)
         return rc;
+#if CONF_WITH_VOLUMEFS
+    if (devfs_is_legacy_character(&file->fp.fc))
+        mode = (mode & ~MODE_FAC) | (file->fp.flags & MODE_FAC);
+#endif
     rc = xfs_alloc_handle(file, mode, FALSE, 0, max_fd);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);
@@ -2060,14 +2103,20 @@ LONG xfs_handle_user_transfer(const FS_HANDLE *handle, BOOL write, LONG len, voi
 static LONG xfs_stream_read_line(XFS_FILE *file, UBYTE *line, unsigned limit)
 {
     unsigned count = 0;
+    BOOL terminal = file->type == XFS_IFCHR;
 
     while (count < limit && xfs_read(file, 1, &line[count + 1]) == 1) {
-        if (line[count + 1] == '\r') {
-            UBYTE discard;
+        UBYTE ch = line[count + 1];
 
-            /* Match redirected Cconrs: store the CR after the text, and
-             * discard the following byte without including either in count. */
-            xfs_read(file, 1, &discard);
+        if (ch == '\r' || (terminal && ch == '\n')) {
+            /* A terminal delivers one Enter byte. Redirected DOS files
+             * and pipes continue consuming both bytes of CRLF. */
+            if (!terminal) {
+                UBYTE discard;
+
+                xfs_read(file, 1, &discard);
+            }
+            line[count + 1] = '\r';
             line[0] = count;
             return count + 2;
         }

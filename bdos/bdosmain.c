@@ -139,6 +139,7 @@ static const char double_nul[2] __attribute__ ((aligned (2))) = { 0, 0 };
 #endif
 
 
+#if !CONF_WITH_VOLUMEFS
 /*
  * SPECNAME - special name descriptor
  *
@@ -166,6 +167,7 @@ static const SPECNAME specname_table[] =
     { "prn:", 0x0000fffdL },
 };
 #define SN_ENTRIES  ARRAY_SIZE(specname_table)
+#endif
 
 
 /*
@@ -307,6 +309,8 @@ enum {
  * as the address for functions not implemented.
  */
 
+#define STDIO_WRITE 0x40
+
 static const FND funcs[] =
 {
 #define F(x) { (long (*)(void))(x) }    /* the first fncall member */
@@ -323,18 +327,19 @@ static const FND funcs[] =
      * console functions
      *
      * on these functions, the 0x80 flag indicates std file used
-     * 0x80 is std in, 0x81 is stdout, 0x82 is stdaux, 0x83 stdprn
+     * 0x80 is std in, 0x81 is stdout, 0x82 is stdaux, 0x83 stdprn.
+     * STDIO_WRITE also marks calls that need output access.
      */
 
     { F(xconin),   0x80, W_N(0,V) },   /* 0x01 */
-    { F(xconout),  0x81, W_N(1,W) },   /* 0x02 */
+    { F(xconout),  0x81 | STDIO_WRITE, W_N(1,W) },   /* 0x02 */
     { F(xauxin),   0x82, W_N(0,V) },   /* 0x03 */
-    { F(xauxout),  0x82, W_N(1,W) },   /* 0x04 */
-    { F(xprtout),  0x83, W_N(1,W) },   /* 0x05 */
+    { F(xauxout),  0x82 | STDIO_WRITE, W_N(1,W) },   /* 0x04 */
+    { F(xprtout),  0x83 | STDIO_WRITE, W_N(1,W) },   /* 0x05 */
     { F(xrawio),   0,    W_N(1,W) },   /* 0x06 */
     { F(xrawcin),  0x80, W_N(0,V) },   /* 0x07 */
     { F(xnecin),   0x80, W_N(0,V) },   /* 0x08 */
-    { F(xconws),   0x81, W_N(1,P) },   /* 0x09 */
+    { F(xconws),   0x81 | STDIO_WRITE, W_N(1,P) },   /* 0x09 */
     { F(xconrs),   0x80, W_N(1,P) },   /* 0x0A */
     { F(xconstat), 0x80, W_N(0,V) },   /* 0x0B */
 
@@ -357,10 +362,10 @@ static const FND funcs[] =
      * Here the 0x80 flag indicates std file used, as above
      */
 
-    { F(xconostat), 0x81, W_N(0,V) },  /* 0x10 */
-    { F(xprtostat), 0x83, W_N(0,V) },  /* 0x11 */
+    { F(xconostat), 0x81 | STDIO_WRITE, W_N(0,V) },  /* 0x10 */
+    { F(xprtostat), 0x83 | STDIO_WRITE, W_N(0,V) },  /* 0x11 */
     { F(xauxistat), 0x82, W_N(0,V) },  /* 0x12 */
-    { F(xauxostat), 0x82, W_N(0,V) },  /* 0x13 */
+    { F(xauxostat), 0x82 | STDIO_WRITE, W_N(0,V) },  /* 0x13 */
 
 #if CONF_WITH_ALT_RAM
     { F(xmaddalt),  0, W_N(2,PL) },    /* 0x14 */
@@ -1177,14 +1182,22 @@ restrt:
 
     if (typ && fn && ((fn<12) || ((fn>=16) && (fn<=19)))) /* std funcs */
     {
-        h = PD_UFT(run)[typ & 0x7f];
+        WORD standard = typ & 0x3f;
+
+        h = PD_UFT(run)[standard];
         redirected=h>0;
-        if (process_files_managed(run)) {
+        if (process_files_managed(run) || redirected) {
             FS_HANDLE handle;
-            if (fs_handle_lookup(typ & 0x7f,&handle) != E_OK) return EIHNDL;
-            /* The file operations take the local number, not an SFT index. */
-            redirected = !handle.bios;
-            h = redirected ? (typ & 0x7f) : handle.bios;
+            WORD bios;
+
+            if (fs_handle_lookup(standard, &handle) != E_OK) return EIHNDL;
+            bios = console_bios_access(&handle, (typ & STDIO_WRITE) != 0);
+            if (bios == EACCDN) return EACCDN;
+            /* The device driver reads available bytes without entering the
+             * classic blocking console or line editor. */
+            redirected = !bios || (!handle.bios && !(typ & STDIO_WRITE) &&
+                         (xfs_handle_status_flags(&handle) & GEMDOS_O_NDELAY));
+            if (process_files_managed(run)) h = standard;
         }
         if (redirected)
         {   /* handle standard device functions redirected to a file */
@@ -1264,13 +1277,12 @@ restrt:
 
     }
 
-    /*
-     * for Fopen(), Fcreate() we check for special names
-     */
     rc = 0;
     if ((fn == GEMDOS_FOPEN) || (fn == GEMDOS_FCREATE)) /* open, create */
     {
+#if !CONF_WITH_VOLUMEFS
         const SPECNAME *entry;
+#endif
 #if CONF_WITH_NATIVE_ABI
         WORD mode = (WORD)pw[2];
 #else
@@ -1281,6 +1293,7 @@ restrt:
 #else
         p = (char *)(uintptr_t)pwlong(pw, 1);
 #endif
+#if !CONF_WITH_VOLUMEFS
         for (i = 0, entry = specname_table; i < SN_ENTRIES; i++, entry++)
         {
             if (strcmp(p,entry->name) == 0)
@@ -1292,6 +1305,7 @@ restrt:
                 break;
             }
         }
+#endif
         if (fn == GEMDOS_FOPEN) {
             if (rc)
                 return native_fd && rc > 0

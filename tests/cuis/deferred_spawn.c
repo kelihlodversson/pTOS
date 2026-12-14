@@ -113,7 +113,7 @@ static LONG prepare_successor(void)
         if (slot) ksched_process_cancel(&slot);
     }
     ksched_cleanup_end(&scope);
-    CHECK(!ksched_cleanup_active() && !tasks[0].cleanup_depth);
+    CHECK(!ksched_cleanup_active() && !tasks[0].cleanup.depth);
     return result;
 }
 int main(void)
