@@ -14,8 +14,9 @@ reports their types in directory records. The kernel manages the entries.
 | `ptmx` | Character | Unix98 pseudoterminal master allocator |
 | `pts/<N>` | Character | Slave endpoint of allocated PTY number `N` |
 
-The GEMDOS aliases `CON:`, `AUX:`, `PRN:` and `NUL:` resolve
-case-insensitively to `con`, `aux`, `prn` and `null`. Single-letter
+A bare name of at least two characters followed by `:` resolves to its
+lowercase name in devfs. For example, `CON:`, `AUX:`, and `PRN:` resolve
+to `con`, `aux`, and `prn`. `NUL:` resolves to `null`. Single-letter
 drive paths retain their existing meaning. Each block node exposes the
 contents of one physical unit, including its partition table. Byte access
 uses the device's sector size and the GEMDOS byte-offset range. Raw readers

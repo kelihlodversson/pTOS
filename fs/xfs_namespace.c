@@ -27,7 +27,6 @@
 #include "xfs_buffer.h"
 #include "pathconf.h"
 #if CONF_WITH_VOLUMEFS
-#include "devfs.h"
 #include "volumefs_internal.h"
 #endif
 #include "kheap.h"
@@ -912,6 +911,29 @@ static void xfs_release_path(XFS_RESOLVED *result)
     result->long_name = result->expanded = NULL;
 }
 
+#if CONF_WITH_VOLUMEFS
+static LONG xfs_expand_device_alias(XFS_RESOLVED *result, const char **path)
+{
+    static const char prefix[] = "V:/dev/";
+    const char *name = *path, *colon = strchr(name, ':');
+    char *out, *component;
+
+    if (!colon || colon - name < 2 || colon[1] || vfs_component_end(name) != colon + 1)
+        return E_OK;
+    if (colon - name >= VFS_NAME_MAX) return ERANGE;
+    result->expanded = xfs_path_alloc(VFS_PATH_MAX + 1);
+    if (!result->expanded) return ENSMEM;
+    memcpy(result->expanded, prefix, sizeof(prefix) - 1);
+    component = out = result->expanded + sizeof(prefix) - 1;
+    for (; name < colon; name++)
+        *out++ = *name >= 'A' && *name <= 'Z' ? *name + ('a' - 'A') : *name;
+    *out = 0;
+    if (!strcmp(component, "nul")) strcpy(component, "null");
+    *path = result->expanded;
+    return E_OK;
+}
+#endif
+
 static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
                              BOOL display, XFS_RESOLVED *result)
 {
@@ -931,10 +953,10 @@ static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
         path=result->decoded;
     }
 #if CONF_WITH_VOLUMEFS
-    {
-        const char *device = devfs_legacy_path(path);
-
-        if (device) path = device;
+    rc = xfs_expand_device_alias(result, &path);
+    if (rc < 0) {
+        xfs_release_path(result);
+        return rc;
     }
 #endif
     result->drive = vfs_path_drive(PD_CURDRV(process), &path);

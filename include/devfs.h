@@ -3,6 +3,5 @@
 #define PTOS_DEVFS_H
 
 void devfs_init(void);
-const char *devfs_legacy_path(const char *path);
 
 #endif

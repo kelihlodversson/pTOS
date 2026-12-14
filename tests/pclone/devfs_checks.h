@@ -129,10 +129,11 @@ static void test_unix98_pty(void)
 
     ptest_begin("Unix98 PTY pairs, terminal I/O and hangup");
     master = Fopen("V:/dev/ptmx", 2 | GEMDOS_O_NDELAY);
-    peer = Fopen("V:/dev/ptmx", 2 | GEMDOS_O_NDELAY);
+    peer = Fopen("PTMX:", 2 | GEMDOS_O_NDELAY);
     number = ptmx_number(master, path);
     other = ptmx_number(peer, other_path);
-    ptest_assert_msg(number >= 0 && other >= 0 && number != other, "ptmx allocates independent pairs");
+    ptest_assert_msg(number >= 0 && other >= 0 && number != other,
+                     "ptmx and a multi-character alias allocate independent pairs");
     if (number < 0 || other < 0) goto done;
     ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&lock, PTOS_TIOCGPTLCK) == 0 && lock == 1,
                      "new slave starts locked");

@@ -22,35 +22,19 @@
 
 enum device_kind { DEV_ROOT, DEV_CON, DEV_AUX, DEV_PRN, DEV_NULL, DEV_PTMX, DEV_PTS, DEV_PTY, DEV_BLOCK };
 
-#define DEVICE_PATH "V:/dev/"
-
 static const struct {
-    const char *legacy;
-    const char *path;
+    const char *name;
     WORD handle;
 } characters[] = {
-    { "con:", DEVICE_PATH "con", H_Console },
-    { "aux:", DEVICE_PATH "aux", H_Aux },
-    { "prn:", DEVICE_PATH "prn", H_Print },
-    { "nul:", DEVICE_PATH "null", 0 }
+    { "con", H_Console },
+    { "aux", H_Aux },
+    { "prn", H_Print },
+    { "null", 0 }
 };
 
 static FILESYS devfs_driver;
 static struct ptos_xfs_mount devfs_mount;
 static VOLUMEFS_REGISTRATION devfs_volume;
-
-const char *devfs_legacy_path(const char *path)
-{
-    const char *colon = strchr(path, ':');
-    unsigned i;
-
-    if (!colon || colon - path < 2 || colon[1])
-        return NULL;
-    for (i = 0; i < ARRAY_SIZE(characters); i++)
-        if (vfat_equal(path, characters[i].legacy))
-            return characters[i].path;
-    return NULL;
-}
 
 static void device_cookie(fcookie *cookie, UWORD kind, unsigned unit)
 {
@@ -264,7 +248,7 @@ static long _cdecl device_lookup(fcookie *dir, const char *name, fcookie *cookie
         return E_OK;
     }
     for (i = 0; i < ARRAY_SIZE(characters); i++)
-        if (vfat_equal(name, characters[i].path + sizeof(DEVICE_PATH) - 1)) {
+        if (vfat_equal(name, characters[i].name)) {
             device_cookie(cookie, DEV_CON + i, 0);
             return E_OK;
         }
@@ -502,7 +486,7 @@ static long _cdecl device_readdir(DIR *dir, char *out, int size, fcookie *cookie
         name = number_name;
         kind = DEV_PTY;
     } else if (cursor < ARRAY_SIZE(characters)) {
-        name = characters[cursor].path + sizeof(DEVICE_PATH) - 1;
+        name = characters[cursor].name;
         kind = DEV_CON + cursor;
     } else if (cursor == ARRAY_SIZE(characters)) {
         name = "ptmx";
