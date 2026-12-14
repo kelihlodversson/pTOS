@@ -919,13 +919,6 @@ static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
 
     if (rc < 0)
         return rc;
-#if CONF_WITH_VOLUMEFS
-    {
-        const char *device = devfs_legacy_path(path);
-
-        if (device) path = device;
-    }
-#endif
     if (!vfs_valid_utf8((const UBYTE *)path,strlen(path))) {
         result->decoded=xfs_path_alloc(VFS_PATH_MAX);
         if (!result->decoded)
@@ -937,6 +930,13 @@ static LONG xfs_resolve_path(PD *process, const char *path, XFS_PATH_KIND kind,
         }
         path=result->decoded;
     }
+#if CONF_WITH_VOLUMEFS
+    {
+        const char *device = devfs_legacy_path(path);
+
+        if (device) path = device;
+    }
+#endif
     result->drive = vfs_path_drive(PD_CURDRV(process), &path);
     if (result->drive < 0) {
         xfs_release_path(result);

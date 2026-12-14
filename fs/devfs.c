@@ -10,6 +10,7 @@
 #include "intmath.h"
 #include "kheap.h"
 #include "kproc.h"
+#include "pty_xfs.h"
 #include "shutdown.h"
 #include "string.h"
 #include "vfat_name.h"
@@ -19,7 +20,7 @@
 #include "../bios/blkdev.h"
 #include "../bios/disk.h"
 
-enum device_kind { DEV_ROOT, DEV_CON, DEV_AUX, DEV_PRN, DEV_NULL, DEV_BLOCK };
+enum device_kind { DEV_ROOT, DEV_CON, DEV_AUX, DEV_PRN, DEV_NULL, DEV_PTMX, DEV_PTS, DEV_PTY, DEV_BLOCK };
 
 #define DEVICE_PATH "V:/dev/"
 
@@ -56,11 +57,55 @@ static void device_cookie(fcookie *cookie, UWORD kind, unsigned unit)
     *cookie = (fcookie){ &devfs_driver, VOLUMEFS_DRIVE, kind, unit };
 }
 
+static PTY_PAIR *device_pair(const fcookie *cookie)
+{
+    return (PTY_PAIR *)(uintptr_t)cookie->index;
+}
+
+static LONG slave_cookie(fcookie *cookie, PTY_PAIR *pair)
+{
+    LONG rc = pty_hold(pair);
+
+    if (rc < 0) return rc;
+    *cookie = (fcookie){ &devfs_driver, VOLUMEFS_DRIVE, DEV_PTY, (long)(uintptr_t)pair };
+    return E_OK;
+}
+
+static long _cdecl device_release(fcookie *cookie)
+{
+    if (cookie->aux == DEV_PTY) pty_release(device_pair(cookie));
+    return E_OK;
+}
+
+static long _cdecl device_duplicate(fcookie *out, fcookie *cookie)
+{
+    if (cookie->aux == DEV_PTY) return slave_cookie(out, device_pair(cookie));
+    *out = *cookie;
+    return E_OK;
+}
+
+static BOOL device_directory(const fcookie *cookie)
+{
+    return cookie->aux == DEV_ROOT || cookie->aux == DEV_PTS;
+}
+
+static BOOL device_pty(const FILEPTR *file)
+{
+    return file->fc.aux == DEV_PTY || file->fc.aux == DEV_PTMX;
+}
+
 static long _cdecl device_root(int drive, fcookie *cookie)
 {
     if (drive != VOLUMEFS_DRIVE)
         return EDRIVE;
     device_cookie(cookie, DEV_ROOT, 0);
+    return E_OK;
+}
+
+static long _cdecl device_close(FILEPTR *file, int pid)
+{
+    (void)file;
+    (void)pid;
     return E_OK;
 }
 
@@ -177,18 +222,45 @@ static long _cdecl block_write(FILEPTR *file, const char *buffer, long len)
 }
 
 static const DEVDRV block_device = {
-    .open = block_open, .read = block_read, .write = block_write, .lseek = block_seek
+    .open = block_open, .close = device_close,
+    .read = block_read, .write = block_write, .lseek = block_seek
 };
 #endif
+
+static LONG lookup_slave(const char *name, fcookie *cookie)
+{
+    unsigned number = 0;
+    PTY_PAIR *pair;
+
+    if (!*name) return EFILNF;
+    while (*name >= '0' && *name <= '9') {
+        unsigned digit = *name++ - '0';
+
+        if (number > (UINT32_MAX - digit) / 10) return EFILNF;
+        number = number * 10 + digit;
+    }
+    if (*name) return EFILNF;
+    pair = pty_lookup(number);
+    return pair ? slave_cookie(cookie, pair) : EFILNF;
+}
 
 static long _cdecl device_lookup(fcookie *dir, const char *name, fcookie *cookie)
 {
     unsigned i;
 
-    if (dir->aux != DEV_ROOT)
+    if (!device_directory(dir))
         return EPTHNF;
-    if (!strcmp(name, ".") || !strcmp(name, "..")) {
+    if (!strcmp(name, ".")) {
         *cookie = *dir;
+        return E_OK;
+    }
+    if (!strcmp(name, "..")) {
+        device_cookie(cookie, DEV_ROOT, 0);
+        return E_OK;
+    }
+    if (dir->aux == DEV_PTS) return lookup_slave(name, cookie);
+    if (vfat_equal(name, "ptmx") || vfat_equal(name, "pts")) {
+        device_cookie(cookie, vfat_equal(name, "pts") ? DEV_PTS : DEV_PTMX, 0);
         return E_OK;
     }
     for (i = 0; i < ARRAY_SIZE(characters); i++)
@@ -217,7 +289,7 @@ static long _cdecl device_stat(fcookie *cookie, XATTR *attr)
     attr->dev = cookie->dev;
     attr->index = cookie->aux + 1;
     attr->nlink = 1;
-    if (cookie->aux == DEV_ROOT) {
+    if (device_directory(cookie)) {
         attr->mode = XFS_IFDIR | 0555;
         attr->attr = FA_SUBDIR;
     } else if (cookie->aux == DEV_BLOCK) {
@@ -235,6 +307,13 @@ static long _cdecl device_stat(fcookie *cookie, XATTR *attr)
 #else
         return EUNDEV;
 #endif
+    } else if (cookie->aux == DEV_PTY) {
+        PTY_PAIR *pair = device_pair(cookie);
+
+        if (!pty_live(pair)) return EFILNF;
+        attr->mode = XFS_IFCHR | 0620;
+        attr->rdev = 0x200 + pty_number(pair);
+        attr->index = attr->rdev;
     } else {
         attr->mode = XFS_IFCHR | 0666;
         attr->rdev = cookie->aux;
@@ -247,13 +326,21 @@ static WORD character_handle(const FILEPTR *file)
     return characters[file->fc.aux - DEV_CON].handle;
 }
 
+static long _cdecl character_open(FILEPTR *file)
+{
+    (void)file;
+    return E_OK;
+}
+
 static long _cdecl character_read(FILEPTR *file, char *buffer, long len)
 {
     WORD device = character_handle(file);
 
     if (!device || !len) return 0;
-    if ((file->flags & GEMDOS_O_NDELAY) && !console_input_status(HXFORM(device)))
-        return EAGAIN;
+    if (file->flags & GEMDOS_O_NDELAY) {
+        if (!console_input_status(HXFORM(device))) return EAGAIN;
+        len = 1;
+    }
     return xread_fd(device, len, buffer);
 }
 
@@ -273,17 +360,20 @@ static long _cdecl character_seek(FILEPTR *file, long offset, int whence)
 }
 
 static const DEVDRV character_device = {
+    .open = character_open, .close = device_close,
     .read = character_read, .write = character_write, .lseek = character_seek
 };
 
 static DEVDRV * _cdecl device_getdev(fcookie *cookie, long *error)
 {
     *error = E_OK;
+    if (cookie->aux == DEV_PTMX) return (DEVDRV *)&pty_master_device;
+    if (cookie->aux == DEV_PTY) return (DEVDRV *)&pty_slave_device;
 #if CONF_WITH_XFS_BIO
     if (cookie->aux == DEV_BLOCK)
         return (DEVDRV *)&block_device;
 #endif
-    if (cookie->aux != DEV_ROOT)
+    if (!device_directory(cookie))
         return (DEVDRV *)&character_device;
     *error = EACCDN;
     return NULL;
@@ -295,6 +385,7 @@ static long _cdecl device_user_transfer(FILEPTR *file, BOOL write, ULONG address
     char *buffer;
     LONG rc;
 
+    if (device_pty(file)) return pty_user_transfer(file, write, address, len);
     if (!len || file->fc.aux == DEV_NULL)
         return write ? len : 0;
     if (!write && len > INT16_MAX)
@@ -333,6 +424,7 @@ static long _cdecl device_ready(const FILEPTR *file, UWORD events, UQUAD *next_t
     WORD device;
     LONG ready = 0;
 
+    if (device_pty(file)) return pty_ready(file, events, next_tick);
     if (file->fc.aux == DEV_NULL || file->fc.aux == DEV_BLOCK)
         return events & (FS_READY_READ | FS_READY_WRITE);
     device = HXFORM(character_handle(file));
@@ -349,6 +441,7 @@ static long _cdecl device_ready(const FILEPTR *file, UWORD events, UQUAD *next_t
 
 static long _cdecl device_ioctl_spec(const FILEPTR *file, UWORD command, XFS_IOCTL_SPEC *spec)
 {
+    if (device_pty(file)) return pty_ioctl_spec(file, command, spec);
     if (file->fc.aux == DEV_BLOCK || command != GEMDOS_F_SETFL)
         return EINVFN;
     *spec = (XFS_IOCTL_SPEC){ .kind = XFS_IOCTL_SCALAR };
@@ -357,6 +450,7 @@ static long _cdecl device_ioctl_spec(const FILEPTR *file, UWORD command, XFS_IOC
 
 static long _cdecl device_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
 {
+    if (device_pty(file)) return pty_ioctl(file, command, buffer, size);
     if (command != GEMDOS_F_SETFL || size != sizeof(ULONG))
         return EINVFN;
     file->flags = (file->flags & ~GEMDOS_O_NDELAY) | (*(const ULONG *)buffer & GEMDOS_O_NDELAY);
@@ -367,7 +461,7 @@ static long _cdecl device_ioctl(FILEPTR *file, UWORD command, void *buffer, ULON
 static long _cdecl device_opendir(DIR *dir, int flags)
 {
     (void)flags;
-    if (dir->fc.aux != DEV_ROOT) return EPTHNF;
+    if (!device_directory(&dir->fc)) return EPTHNF;
     dir->index = 0;
     return E_OK;
 }
@@ -394,34 +488,54 @@ static long _cdecl device_readdir(DIR *dir, char *out, int size, fcookie *cookie
 {
     unsigned cursor = dir->index, unit = 0;
     UWORD kind;
-    char disk_name[16];
+    char number_name[16];
     const char *name;
+    PTY_PAIR *pair = NULL;
     ULONG index;
     int prefix = dir->flags & TOS_SEARCH ? 0 : sizeof(index);
 
-    if (cursor < ARRAY_SIZE(characters)) {
+    if (dir->fc.aux == DEV_PTS) {
+        pair = pty_next(cursor);
+        if (!pair) return ENMFIL;
+        cursor = pty_number(pair);
+        sprintf(number_name, "%u", cursor);
+        name = number_name;
+        kind = DEV_PTY;
+    } else if (cursor < ARRAY_SIZE(characters)) {
         name = characters[cursor].path + sizeof(DEVICE_PATH) - 1;
         kind = DEV_CON + cursor;
+    } else if (cursor == ARRAY_SIZE(characters)) {
+        name = "ptmx";
+        kind = DEV_PTMX;
+    } else if (cursor == ARRAY_SIZE(characters) + 1) {
+        name = "pts";
+        kind = DEV_PTS;
     } else {
 #if CONF_WITH_XFS_BIO
-        unit = cursor - ARRAY_SIZE(characters);
+        unit = cursor - (ARRAY_SIZE(characters) + 2);
         while (unit < UNITSNUM && !block_unit(unit))
             unit++;
         if (unit == UNITSNUM) return ENMFIL;
-        cursor = ARRAY_SIZE(characters) + unit;
-        sprintf(disk_name, "disk%u", unit);
-        name = disk_name;
+        cursor = ARRAY_SIZE(characters) + 2 + unit;
+        sprintf(number_name, "disk%u", unit);
+        name = number_name;
         kind = DEV_BLOCK;
 #else
-        (void)disk_name;
         return ENMFIL;
 #endif
     }
     if (size <= prefix || strlen(name) >= (size_t)(size - prefix)) return ERANGE;
-    index = kind == DEV_BLOCK ? 0x100 + unit : kind + 1;
+    if (pair) {
+        LONG rc = slave_cookie(cookie, pair);
+
+        if (rc < 0) return rc;
+        index = 0x200 + cursor;
+    } else {
+        device_cookie(cookie, kind, unit);
+        index = kind == DEV_BLOCK ? 0x100 + unit : kind + 1;
+    }
     if (prefix) memcpy(out, &index, sizeof(index));
     strcpy(out + prefix, name);
-    device_cookie(cookie, kind, unit);
     dir->index = cursor + 1;
     return E_OK;
 }
@@ -447,7 +561,8 @@ void devfs_init(void)
     devfs_driver = (FILESYS){
         .root = device_root, .lookup = device_lookup, .getdev = device_getdev,
         .getxattr = device_stat, .opendir = device_opendir, .readdir = device_readdir,
-        .rewinddir = device_rewind, .closedir = device_closedir, .readlabel = device_label
+        .rewinddir = device_rewind, .closedir = device_closedir, .readlabel = device_label,
+        .release = device_release, .dupcookie = device_duplicate
     };
     if (ptos_xfs_prepare_mount(&devfs_mount, &devfs_driver, &devfs_extensions) == E_OK)
         (void)volumefs_register_mount(&devfs_volume, &devfs_mount, VOLUMEFS_DRIVE);

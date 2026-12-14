@@ -2248,12 +2248,15 @@ void pclone_run_unmanaged_tests(void)
 #endif
 #if defined(TEST_WITH_VOLUMEFS)
 #include "procfs_checks.h"
+#include "devfs_checks.h"
 #endif
 void pclone_run_managed_tests(void);
 void pclone_run_managed_tests(void)
 {
 #if defined(TEST_WITH_VOLUMEFS)
     test_procfs();
+    test_device_nodes();
+    test_unix98_pty();
 #endif
 #if defined(TEST_WITH_FPOLL_TIME64)
     test_fpoll_time64();

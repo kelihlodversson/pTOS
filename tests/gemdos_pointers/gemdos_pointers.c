@@ -214,7 +214,7 @@ static void native_high_fds(void)
     const unsigned limit = 0x10000UL;
     long *aliases = malloc(limit * sizeof(*aliases));
     unsigned count = 0;
-    long fd = Fcreate(path, 0), pair[2] = {-1, -1};
+    long fd = Fcreate(path, 0), console = -1, pair[2] = {-1, -1};
     short legacy_pair[2] = {-1, -1};
     char byte = 0;
 
@@ -224,8 +224,15 @@ static void native_high_fds(void)
     ptest_assert_msg(Fwrite((short)fd, 1, "H") == 1, "could not fill high descriptor fixture");
     Fclose((short)fd);
     fd = -1;
+    /* Fill descriptor slots without allocating a separate devfs file for
+     * each slot. This fixture measures the descriptor namespace boundary. */
+    console = trap_1_wlw(GEMDOS_FOPEN32, (long)"CON:", 0);
+    if (console < 0) {
+        ptest_fail("could not open a console descriptor to duplicate");
+        goto done;
+    }
     while (count < limit) {
-        long alias = trap_1_wlw(GEMDOS_FOPEN32, (long)"CON:", 0);
+        long alias = trap_1_wl(GEMDOS_FDUP32, console);
 
         if (alias < 0)
             break;
@@ -297,6 +304,8 @@ done:
         ptest_assert_msg(trap_1_wl(GEMDOS_FCLOSE32, fd) == 0, "native high file close failed");
     while (count)
         trap_1_wl(GEMDOS_FCLOSE32, aliases[--count]);
+    if (console >= 0)
+        trap_1_wl(GEMDOS_FCLOSE32, console);
     free(aliases);
     Fdelete(path);
 }
