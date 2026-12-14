@@ -41,6 +41,10 @@ and fixed-width payloads. The slave starts in canonical mode with echo,
 erase and line-kill processing, and CR/NL conversion. The termios commands
 support canonical and raw input, noncanonical `VMIN`/`VTIME`, and output
 CR/LF conversion. The window-size commands share one value across the pair.
+`PTOS_TCGETS` can identify a PTY by descriptor. Its stream rejects seeks.
+For `PTOS_TCFLSH` on the master, an input flush clears unread terminal
+output. Bytes already accepted by the slave are available to the slave
+after a master-side flush.
 `F_SETFL` with `O_NDELAY`, the status queries and `Fpoll_time64` work
 on both endpoints. Process-group job control and terminal-generated signals
 depend on a kernel session and process-group model.

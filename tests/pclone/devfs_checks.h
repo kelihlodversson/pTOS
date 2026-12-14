@@ -149,6 +149,35 @@ static void pty_test_blocking(long master, long slave)
     (void)Mfree((void *)stack);
 }
 
+static void pty_test_echo_and_flush(long master, long slave, struct ptos_termios *term)
+{
+    char data[2];
+
+    term->oflag = PTOS_PTY_OPOST | PTOS_PTY_ONLCR;
+    term->lflag = PTOS_PTY_ECHONL;
+    term->cc[PTOS_PTY_VMIN] = 1;
+    term->cc[PTOS_PTY_VTIME] = 0;
+    ptest_assert_msg(Fcntl(slave, (long)(uintptr_t)term, PTOS_TCSETS) == 0 &&
+                     Fwrite(master, 1, "\n") == 1 && Fread(slave, 1, data) == 1 &&
+                     data[0] == '\n' && Fread(master, 1, data) == -326,
+                     "ECHONL leaves noncanonical input unechoed when ECHO is off");
+    term->lflag |= PTOS_PTY_ICANON;
+    ptest_assert_msg(Fcntl(slave, (long)(uintptr_t)term, PTOS_TCSETS) == 0 &&
+                     Fwrite(master, 1, "\n") == 1 && Fread(slave, 1, data) == 1 &&
+                     data[0] == '\n' && Fread(master, 2, data) == 2 && !memcmp(data, "\r\n", 2),
+                     "ECHONL echoes a canonical newline with ECHO off");
+
+    ptest_assert_msg(Fwrite(master, 2, "i\n") == 2 && Fwrite(slave, 1, "o") == 1 &&
+                     Fcntl(master, PTOS_TCIFLUSH, PTOS_TCFLSH) == 0 && Fread(master, 1, data) == -326 &&
+                     Fread(slave, 2, data) == 2 && !memcmp(data, "i\n", 2),
+                     "flushing master input preserves bytes received by the slave");
+    ptest_assert_msg(Fwrite(master, 2, "j\n") == 2 &&
+                     Fcntl(master, PTOS_TCOFLUSH, PTOS_TCFLSH) == 0 &&
+                     Fread(master, 2, data) == 2 && !memcmp(data, "\r\n", 2) &&
+                     Fread(slave, 2, data) == 2 && !memcmp(data, "j\n", 2),
+                     "flushing master output preserves delivered input and pending echo");
+}
+
 static void test_unix98_pty(void)
 {
     static const char echo[] = "ab\b \bc\r\n";
@@ -231,6 +260,7 @@ static void test_unix98_pty(void)
                          "raw VTIME expires on an empty blocking slave");
         pty_test_blocking(master, slave);
         (void)Fcntl(slave, GEMDOS_O_NDELAY, GEMDOS_F_SETFL);
+        pty_test_echo_and_flush(master, slave, &term);
     } else ptest_fail("read terminal settings");
     (void)Fclose(slave);
     slave = -1;

@@ -272,7 +272,7 @@ static void input_put(PTY_PAIR *pair, enum input_action action, UBYTE byte)
         if (!pty_canonical(pair)) queue->ready = queue->used;
         break;
     }
-    if (echo || (byte == '\n' && (flags & PTOS_PTY_ECHONL)))
+    if (echo || (action == INPUT_LINE && byte == '\n' && (flags & PTOS_PTY_ECHONL)))
         (void)output_put(pair, byte);
 }
 
@@ -626,9 +626,15 @@ long _cdecl pty_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
         pair->winsize = *(struct ptos_winsize *)buffer;
         break;
     case PTOS_TCFLSH:
-        if (*value < 0 || *value > 2) return EINVAL;
-        if (*value != 1) pair->input.used = pair->input.ready = 0;
-        if (*value != 0) pair->output.used = pair->output.ready = 0;
+        if (*value < PTOS_TCIFLUSH || *value > PTOS_TCIOFLUSH) return EINVAL;
+        if (master) {
+            /* Master writes go straight to the slave's line discipline.
+             * Its receive queue already owns those bytes. */
+            if (*value != PTOS_TCOFLUSH) pair->output.used = pair->output.ready = 0;
+        } else {
+            if (*value != PTOS_TCOFLUSH) pair->input.used = pair->input.ready = 0;
+            if (*value != PTOS_TCIFLUSH) pair->output.used = pair->output.ready = 0;
+        }
         break;
     case GEMDOS_F_SETFL:
         file->flags = (file->flags & ~GEMDOS_O_NDELAY) | (*value & GEMDOS_O_NDELAY);
