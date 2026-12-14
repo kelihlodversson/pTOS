@@ -20,6 +20,13 @@ static unsigned post_unlink_checks;
 static PROCESS_OBSERVER *during_retirement;
 static unsigned poll_notifications;
 void fpoll_notify(void) { poll_notifications++; }
+#if CONF_WITH_SIGNALS
+void ksignal_cancel_timers(KSIGNAL_PROCESS *state)
+{
+    /* Registry-only processes in this fixture never arm a timer. */
+    assert(!state->alarm.process && !state->itimer.process);
+}
+#endif
 static void (*allocation_finished)(void *);
 static void *allocation_token;
 BOOL procmem_on_free(void *base, void (*notify)(void *), void *token)
