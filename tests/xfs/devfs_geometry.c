@@ -9,7 +9,7 @@ UNIT units[UNITSNUM];
 BLKDEV blkdev[BLKDEVNUM];
 DMD *drvtbl[BLKDEVNUM];
 static BOOL bio_mounted;
-static unsigned floppy_probes;
+static unsigned floppy_probes, sync_calls;
 
 /* Other endpoints share the provider's table but cannot take part in this test. */
 const DEVDRV pty_master_device = {0}, pty_slave_device = {0};
@@ -46,6 +46,7 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
         floppy_probes++;
         if (bio_mounted) return ESECNF; /* Getbpb refuses to disturb mounted media. */
         blkdev[drive].size = 2880;
+        blkdev[drive].mediachange = MEDIANOCHANGE;
     }
     if (!blkdev[drive].size) return ESECNF;
     *out = (XFS_BIO_VOLUME){ .unit = drive, .sectors = blkdev[drive].size, .sector_size = 512,
@@ -56,13 +57,13 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 LONG xfs_bio_media(WORD drive)
 {
     assert(drive == 0);
-    return MEDIANOCHANGE;
+    return blkdev[drive].mediachange;
 }
 
 LONG disk_mediach(UWORD unit) { (void)unit; abort(); }
 BOOL xfs_bio_owns_drive(WORD drive) { assert(drive == 0); return bio_mounted; }
 BOOL xfs_bio_owns_unit(UWORD unit) { (void)unit; abort(); }
-LONG fs_sync(void) { abort(); }
+LONG fs_sync(void) { sync_calls++; return E_OK; }
 BOOL pty_live(const PTY_PAIR *pair) { (void)pair; abort(); }
 unsigned pty_number(const PTY_PAIR *pair) { (void)pair; abort(); }
 
@@ -90,6 +91,7 @@ void kfree(void *buffer) { free(buffer); }
 int main(void)
 {
     FILEPTR file = {0};
+    DMD classic_media = {0};
     XATTR attr;
     char data[64];
     unsigned i;
@@ -108,6 +110,16 @@ int main(void)
     assert(file.pos == 2880L * 512L - 32L);
     assert(block_read(&file, data, sizeof(data)) == 32);
     for (i = 0; i < 32; i++) assert((UBYTE)data[i] == (UBYTE)(2879 + 480 + i));
-    puts("Devfs uses probed floppy capacity for stat, seek and data transfer: PASS");
+
+    bio_mounted = FALSE;
+    units[0].drivemap = 1;
+    drvtbl[0] = &classic_media;
+    blkdev[0].mediachange = MEDIACHANGE;
+    assert(block_open(&file) == E_OK && floppy_probes == 1);
+    assert(block_read(&file, data, sizeof(data)) == E_CHNG && sync_calls == 0);
+    /* Once the filesystem has accepted the current disk, a raw read syncs it. */
+    blkdev[0].mediachange = MEDIANOCHANGE;
+    assert(block_read(&file, data, sizeof(data)) == 32 && sync_calls == 1);
+    puts("Devfs floppy geometry, mounted media changes and raw reads: PASS");
     return 0;
 }

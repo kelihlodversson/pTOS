@@ -100,6 +100,16 @@ static BOOL block_unit(unsigned unit)
            units[unit].psshift >= 9 && units[unit].psshift <= 16;
 }
 
+static BOOL classic_mount(unsigned unit)
+{
+    unsigned drive;
+
+    for (drive = 0; drive < BLKDEVNUM; drive++)
+        if ((units[unit].drivemap & (1UL << drive)) && drvtbl[drive])
+            return TRUE;
+    return FALSE;
+}
+
 static LONG block_geometry(unsigned unit, BOOL probe, XFS_BIO_VOLUME *volume)
 {
     const UNIT *disk;
@@ -107,8 +117,8 @@ static LONG block_geometry(unsigned unit, BOOL probe, XFS_BIO_VOLUME *volume)
     if (!block_unit(unit))
         return EUNDEV;
     if (probe && unit < NUMFLOPPIES) {
-        /* Getbpb cannot reprobe a floppy while BIO owns its media. */
-        BOOL reprobe = !xfs_bio_owns_drive(unit);
+        /* The mounted filesystem owns acknowledgement of media changes. */
+        BOOL reprobe = !classic_mount(unit) && !xfs_bio_owns_drive(unit);
 
         return xfs_bio_volume(unit, reprobe, volume);
     }
@@ -120,16 +130,6 @@ static LONG block_geometry(unsigned unit, BOOL probe, XFS_BIO_VOLUME *volume)
                                 .sector_size = 1UL << disk->psshift,
                                 .removable = (disk->features & UNIT_REMOVABLE) != 0 };
     return E_OK;
-}
-
-static BOOL classic_mount(unsigned unit)
-{
-    unsigned drive;
-
-    for (drive = 0; drive < BLKDEVNUM; drive++)
-        if ((units[unit].drivemap & (1UL << drive)) && drvtbl[drive])
-            return TRUE;
-    return FALSE;
 }
 
 static long _cdecl block_open(FILEPTR *file)
