@@ -74,8 +74,8 @@ BOOL kthread_reap(KTHREAD *thread);
 BOOL kthread_complete(KTHREAD *thread, UWORD status);
 /* Convenience for a non-runnable thread, from a safe execution stack. */
 void kthread_destroy(KTHREAD *thread);
-VADDR kthread_user_pointer(const KTHREAD *);
-void kthread_set_user_pointer(KTHREAD *, VADDR);
+ULONG kthread_user_pointer(const KTHREAD *);
+void kthread_set_user_pointer(KTHREAD *, ULONG);
 void kthread_load_user_pointer(const KTHREAD *);
 
 ULONG kthread_tid(const KTHREAD *thread);

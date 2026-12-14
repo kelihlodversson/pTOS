@@ -48,7 +48,7 @@ static void completion_put(struct thread_completion *record)
 
 struct kthread {
     ULONG tid;
-    VADDR thread_pointer;
+    ULONG thread_pointer;
     KPROC *process;             /* owning identity reference */
     KASPACE *space;             /* owning mapping reference */
     KTHREAD *process_next;      /* borrowed process membership */
@@ -415,12 +415,12 @@ void kthread_destroy(KTHREAD *thread)
     kthread_reap(thread);
 }
 
-VADDR kthread_user_pointer(const KTHREAD *thread)
+ULONG kthread_user_pointer(const KTHREAD *thread)
 {
     return thread ? thread->thread_pointer : 0;
 }
 
-void kthread_set_user_pointer(KTHREAD *thread, VADDR pointer)
+void kthread_set_user_pointer(KTHREAD *thread, ULONG pointer)
 {
     thread->thread_pointer = pointer;
 }
