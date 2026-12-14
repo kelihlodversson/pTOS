@@ -102,6 +102,9 @@ struct kproc;
  * Finish is called off the child syscall stack, before the common PROCESS
  * finalizer; task-stack reclamation remains root-only. */
 struct kthread *ksched_exit_thread(PD *pd);
+#if CONF_WITH_VOLUMEFS
+const char *ksched_thread_state(const struct kthread *thread);
+#endif
 /* Synchronous nested PROCESS execution on the calling THREAD's carrier
  * (doc/native-scheduler-plan.txt, "Nested continuation ownership").
  * prepare: fallible and private; constructs the nested PROCESS's address

@@ -14,6 +14,7 @@
 #include "string.h"
 #include "intmath.h"
 #include "process_identity.h"
+#include "native_fd_abi.h"
 #include "aes_message_abi.h"
 #include "../entry_role.h"
 
@@ -52,6 +53,33 @@ static void application_label(const char *name, char label[8])
         label[i] = name[i] >= 'a' && name[i] <= 'z' ? name[i] - ('a' - 'A') : name[i];
 }
 
+static LONG application_basename(char name[33])
+{
+    static const char path[] = "V:/proc/self/status";
+    static const char prefix[] = "Name:\t";
+    char status[96];
+    LONG fd, bytes;
+
+    fd = aes_gemdos_call(GEMDOS_FOPEN32,(uintptr_t)path,0,0);
+    if (fd >= 0) {
+        const char *entry = status + sizeof(prefix) - 1;
+        const char *end;
+
+        bytes = aes_gemdos_call(GEMDOS_FREAD32,fd,sizeof(status),(uintptr_t)status);
+        (void)aes_gemdos_call(GEMDOS_FCLOSE32,fd,0,0);
+        if (bytes >= (LONG)sizeof(prefix) && bytes <= (LONG)sizeof(status) &&
+            !memcmp(status,prefix,sizeof(prefix)-1)) {
+            end = memchr(entry,'\n',bytes - (sizeof(prefix)-1));
+            if (end && end - entry <= 32 && status + bytes - end >= 6 && !memcmp(end,"\nPid:\t",6)) {
+                memcpy(name,entry,end-entry);
+                name[end-entry] = 0;
+                return end-entry;
+            }
+        }
+    }
+    return (LONG)aes_gemdos_call(0x154,0xfff9,(uintptr_t)name,33);
+}
+
 static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg, ULONG mode)
 {
     CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL | CUIS_META_TAG, .label_length = 8 };
@@ -64,7 +92,7 @@ static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg, ULONG m
         for (p = label; *p; p++)
             if (*p == '\\' || *p == '/' || *p == ':') label = p+1;
     } else {
-        LONG result = (LONG)aes_gemdos_call(0x154,0xfff9,(uintptr_t)name,sizeof(name));
+        LONG result = application_basename(name);
         if (result < 0) return result;
         *accessory = __ptos_entry_type() == PTOS_ENTRY_ACCESSORY;
         label = name;
