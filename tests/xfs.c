@@ -14,6 +14,7 @@ static unsigned allocations;
 static BOOL fail_alloc;
 static unsigned created_mode;
 static long large_file_size;
+static ulong wide_mtime_ns = 999999999UL;
 void fpoll_notify(void) { abort(); } /* This fixture opens regular files only. */
 static FS_ERROR_STATE test_disk_error;
 FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
@@ -79,6 +80,7 @@ static long _cdecl wide_fixture(fcookie *cookie, STAT *out)
     out->rdev = 0x100000123LL;
     out->size = 0x100000000LL;
     out->blocks = 8;
+    out->mtime.nanoseconds = wide_mtime_ns;
     return E_OK;
 }
 
@@ -147,6 +149,10 @@ static void test_stat64(void)
     CHECK(xfs_stat64(&cookie, NULL, &out) == E_OK);
     CHECK(out.inode == 19 && out.uid == 65537 && out.special_device == 0x100000123LL);
     CHECK(out.size == 0x100000000LL && out.blocks == 8);
+    CHECK(out.modification.nanoseconds == 999999999UL);
+    wide_mtime_ns = 1000000000UL;
+    CHECK(xfs_stat64(&cookie, NULL, &out) == EINVAL);
+    CHECK(out.modification.nanoseconds == 999999999UL);
 
     memset(&out, 0, sizeof(out));
     device.extensions = &socket_ext;

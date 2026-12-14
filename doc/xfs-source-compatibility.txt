@@ -278,7 +278,8 @@ and metadata can remain dirty even after their last close. Provider errors
 are returned to the caller and the next sync retries them. BIO then drains
 remaining dirty units.
 
-FS_EXT_3 requires a FILESYS.stat64 callback returning UTC timestamps,
+FS_EXT_3 requires a FILESYS.stat64 callback returning UTC timestamps with
+fractional nanoseconds in the range [0, 1000000000),
 FreeMiNT mode bits and 512-byte block counts. A provider whose getxattr
 uses POSIX file types sets PTOS_XFS_POSIX_XATTR_MODE so the namespace
 interprets those types consistently during traversal.

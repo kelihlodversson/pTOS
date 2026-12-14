@@ -168,6 +168,13 @@ static void check_wide_stat(const ULONG indexes[2])
     link_count = 0x100000000ULL;
     CHECK(v9p_xfs_stat64(&cookie, &second) == EOVERFLOW);
     link_count = 65539;
+    mtime_nsec = 999999999ULL;
+    CHECK(v9p_xfs_stat64(&cookie, &second) == E_OK && second.mtime.nanoseconds == mtime_nsec);
+    mtime_nsec = 1000000000ULL;
+    CHECK(v9p_xfs_stat64(&cookie, &second) == EINTRN);
+    mtime_nsec = 0x100000007ULL;
+    CHECK(v9p_xfs_stat64(&cookie, &second) == EINTRN);
+    mtime_nsec = 7;
 }
 
 int main(void)

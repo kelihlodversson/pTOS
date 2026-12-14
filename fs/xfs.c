@@ -344,6 +344,10 @@ LONG xfs_stat64(fcookie *cookie, const struct ptos_xfs_extensions *ext,
             wide.uid > UINT32_MAX || wide.gid > UINT32_MAX ||
             wide.flags > UINT32_MAX || wide.gen > UINT32_MAX)
             return EOVERFLOW;
+        if (wide.atime.nanoseconds >= 1000000000UL ||
+            wide.mtime.nanoseconds >= 1000000000UL ||
+            wide.ctime.nanoseconds >= 1000000000UL)
+            return EINVAL;
         out->device = wide.dev;
         out->inode = wide.ino;
         out->mode = wide.mode;
