@@ -102,5 +102,6 @@ LONG xfs_do_open_bounded(const char *path, WORD mode, LONG max_fd);
 LONG xfs_do_create(const char *path, UWORD attr, LONG max_fd);
 LONG xfs_do_unlink(const char *path);
 LONG xfs_do_chmod(const char *path, WORD wrt, WORD mod);
+LONG xfs_do_permissions(const char *, BOOL change_owner, UWORD mode_or_uid, UWORD gid);
 LONG xfs_do_rename(const char *p1, const char *p2);
 #endif /* XFS_NAMESPACE_H */

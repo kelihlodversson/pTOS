@@ -47,7 +47,12 @@ static inline UWORD xfs_mint_mode(UWORD mode)
 #define PTOS_XFS_MINT_SHARE            0x0100 /* Enforce MiNT deny-share modes for regular files. */
 #define PTOS_XFS_NATIVE_OPEN           0x0200 /* Native creat/excl/trunc/append and share modes. */
 #define PTOS_XFS_POSIX_XATTR_MODE      0x0400 /* getxattr returns POSIX file types. */
-#define PTOS_XFS_EXT_FLAGS            0x07ff
+#define PTOS_XFS_MODE_PERMISSIONS     0x0800 /* Provider reports authoritative Unix ownership and modes. */
+#define PTOS_XFS_EXT_FLAGS            0x0fff
+
+#define XFS_ACCESS_EXEC    1
+#define XFS_ACCESS_WRITE   2
+#define XFS_ACCESS_READ    4
 
 /* Optional pTOS services outside the upstream vtables. A provider's
  * clone_dir gets a fresh owned fc in dst. On failure it must leave no
@@ -127,6 +132,9 @@ LONG xfs_root(const struct ptos_xfs_mount *, WORD, XFS_DIRREF *);
 LONG xfs_retain_directory(const XFS_DIRREF *, XFS_DIRREF *);
 LONG xfs_duplicate_directory(const XFS_DIRREF *, XFS_DIRREF *);
 LONG xfs_lookup_node(const XFS_DIRREF *, const char *, XFS_DIRREF *, UWORD *);
+LONG xfs_access(const XFS_DIRREF *, UWORD access);
+LONG xfs_chmode(const XFS_DIRREF *, UWORD mode);
+LONG xfs_chown(const XFS_DIRREF *, UWORD uid, UWORD gid);
 LONG xfs_readlink(const XFS_DIRREF *, char *, int);
 void xfs_release_directory(XFS_DIRREF *);
 LONG xfs_close_directory(XFS_DIRREF *);
@@ -158,6 +166,8 @@ LONG xfs_dfree(const struct ptos_xfs_mount *, WORD, ULONG [4]);
  * entry. On success out owns one file description. */
 LONG xfs_open(XFS_DIRREF *, const char *, XFS_DIRREF *, UWORD, UWORD, BOOL, XFS_FILE **);
 LONG xfs_open_description(const char *, UWORD, UWORD, BOOL, XFS_FILE **);
+LONG xfs_open_program(const char *, XFS_FILE **);
+LONG xfs_open_executable(XFS_DIRREF *, const char *, XFS_DIRREF *, XFS_FILE **);
 LONG xfs_open_socket_name(const char *, BOOL, XFS_FILE **);
 BOOL xfs_mount_has_backing_key(const struct ptos_xfs_mount *);
 BOOL xfs_hold_file(XFS_FILE *);

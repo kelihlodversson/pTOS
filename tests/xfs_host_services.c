@@ -1,10 +1,24 @@
 /* Hosted namespace fixtures inject a FILESYS and have no disk service. */
 #include "emutos.h"
 #include "devfs.h"
+#include "kproc.h"
 #include "ptos_xfs_bio.h"
 #include "xfs_bio_disk.h"
 
 const BIO ptos_bio;
+
+BOOL kproc_credentials(PD *pd, KPROC_CREDENTIALS *out)
+{
+    (void)pd;
+    *out = (KPROC_CREDENTIALS){0};
+    return TRUE;
+}
+
+UWORD kproc_effective_uid(PD *pd)
+{
+    (void)pd;
+    return 0;
+}
 
 BOOL devfs_is_legacy_character(const struct fcookie *cookie)
 {

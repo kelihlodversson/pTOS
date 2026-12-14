@@ -8,7 +8,7 @@
 
 LONG pgm_file_open(char *path, PGM_FILE *out)
 {
-    return xfs_open_description(path, RO_MODE, 0, FALSE, out);
+    return xfs_open_program(path, out);
 }
 
 LONG pgm_file_read(PGM_FILE file, ULONG offset, void *buffer, LONG len)

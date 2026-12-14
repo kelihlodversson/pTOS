@@ -1,10 +1,12 @@
 /* Volatile regular files and directories for the volume directory.
  * Copyright (C) 2026 The pTOS development team. GPL-2.0-or-later. */
 #include "emutos.h"
+#include "bdosstub.h"
 #include "ram_xfs.h"
 #include "fpipe.h"
 #include "fs.h"
 #include "gemerror.h"
+#include "kproc.h"
 #include "pathconf.h"
 #include "page_reclaim.h"
 #include "procmem.h"
@@ -18,7 +20,6 @@
 #include "xfs_buffer.h"
 #if CONF_WITH_MMAP
 #include "kaspace.h"
-#include "kproc.h"
 #endif
 
 #define RAM_NAME_MAX 255
@@ -43,7 +44,7 @@ typedef struct ram_node {
     struct ram_node *older, *newer;
     UQUAD generation;
     ULONG id, refs, length, resident, shared_maps;
-    UWORD mode, attr, time, date;
+    UWORD mode, uid, gid, attr, time, date;
     BOOL linked, cache, writing;
 #if CONF_WITH_CDIS_SURFACES
     const void *fixed_type;
@@ -196,6 +197,7 @@ static long create_node(fcookie *cookie, const char *name, UWORD mode, UWORD att
 {
     RAM_NODE *dir = ram_node(cookie), *node;
     long result = valid_name(name);
+    KPROC_CREDENTIALS credentials = {0};
 
     if (result) return result;
     if (!dir->linked || !is_directory(dir)) return EPTHNF;
@@ -205,8 +207,13 @@ static long create_node(fcookie *cookie, const char *name, UWORD mode, UWORD att
     if (dir->refs == UINT32_MAX) return ENSMEM;
     node = xfs_buffer_alloc(sizeof(*node));
     if (!node) return ENSMEM;
+    (void)kproc_credentials(run, &credentials);
+    if ((dir->mode & 02000) && (mode & XFS_IFMT) == XFS_IFDIR)
+        mode |= 02000;
     *node = (RAM_NODE){ .parent = dir, .next = dir->children, .id = next_id++,
-                        .refs = 1, .mode = mode, .attr = attr, .linked = TRUE };
+                        .refs = 1, .mode = mode, .attr = attr, .linked = TRUE,
+                        .uid = credentials.user.effective,
+                        .gid = (dir->mode & 02000) ? dir->gid : credentials.group.effective };
     strcpy(node->name,name);
     ram_timestamp(node);
     dir->refs++;
@@ -327,6 +334,8 @@ static long _cdecl ram_stat(fcookie *file, XATTR *attr)
     memset(attr,0,sizeof(*attr));
     attr->index = node->id;
     attr->mode = node->attr & FA_RO ? node->mode & ~0222 : node->mode;
+    attr->uid = node->uid;
+    attr->gid = node->gid;
     attr->dev = VOLUMEFS_DRIVE;
     attr->nlink = node->linked ? 1 : 0;
     attr->size = node->length;
@@ -344,6 +353,25 @@ static long _cdecl ram_chattr(fcookie *file, int attr)
 
     if (node == &ram_root_node) return EACCDN;
     node->attr = (node->attr & FA_SUBDIR) | (attr & FA_NORM);
+    return E_OK;
+}
+
+static long _cdecl ram_chmode(fcookie *file, unsigned mode)
+{
+    RAM_NODE *node = ram_node(file);
+
+    node->mode = (node->mode & XFS_IFMT) | (mode & 03777);
+    return E_OK;
+}
+
+static long _cdecl ram_chown(fcookie *file, int uid, int gid)
+{
+    RAM_NODE *node = ram_node(file);
+
+    if (node->gid != gid)
+        node->mode &= ~02000;
+    node->uid = uid;
+    node->gid = gid;
     return E_OK;
 }
 
@@ -942,7 +970,8 @@ static long _cdecl ram_readlabel(fcookie *cookie, char *name, int size)
 
 static const FILESYS ram_filesys_template = {
     .root = ram_root, .lookup = ram_lookup, .creat = ram_create, .getdev = ram_getdev,
-    .getxattr = ram_stat, .chattr = ram_chattr, .mkdir = ram_mkdir, .rmdir = ram_rmdir,
+    .getxattr = ram_stat, .chattr = ram_chattr, .chmode = ram_chmode, .chown = ram_chown,
+    .mkdir = ram_mkdir, .rmdir = ram_rmdir,
     .remove = ram_remove, .rename = ram_rename, .opendir = ram_opendir, .readdir = ram_readdir,
     .rewinddir = ram_rewind, .closedir = ram_closedir, .pathconf = ram_pathconf,
     .dfree = ram_dfree, .readlabel = ram_readlabel, .fscntl = ram_fscntl,
@@ -951,7 +980,7 @@ static const FILESYS ram_filesys_template = {
 
 static const struct ptos_xfs_extensions ram_extensions = {
     .version = PTOS_XFS_EXT_VERSION, .size = sizeof(ram_extensions),
-    .flags = PTOS_XFS_NATIVE_OPEN | PTOS_XFS_DIR_INDEX,
+    .flags = PTOS_XFS_NATIVE_OPEN | PTOS_XFS_DIR_INDEX | PTOS_XFS_MODE_PERMISSIONS,
     .clone_dir = ram_clone_dir, .ioctl_spec = ram_ioctl_spec, .ioctl = ram_ioctl,
     .backing_size = ram_backing_size, .read_at = ram_read_at, .backing_key = ram_backing_key,
 #if CONF_WITH_MMAP

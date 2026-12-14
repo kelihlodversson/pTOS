@@ -5,8 +5,7 @@
  * and the current directory as a string. A kernel PROCESS owns its identity
  * and credentials. pTOS keeps a priority value for MiNT callers. What it
  * cannot honour is left to osif()'s EINVFN (Dlock: volume locking is not
- * implemented; Pnice, Pumask: there is no priority scheduling or permission
- * mask).  See doc/mint-calls.txt.
+ * implemented; Pnice has no scheduling effect). See doc/mint-calls.txt.
  *
  * This file is distributed under the GPL, version 2 or at your
  * option any later version.  See doc/license.txt for details.
@@ -269,6 +268,8 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
         return kproc_set_ids(run, fn == GEMDOS_PSETREGID, (UWORD)ARG_W(1), (UWORD)ARG_W(2));
     case GEMDOS_PGETGROUPS:
         return pgetgroups(ARG_W(1), ARG_P(2));
+    case GEMDOS_PUMASK:
+        return kproc_set_umask(run, (UWORD)ARG_W(1));
     case GEMDOS_PSETGROUPS:
         return psetgroups(ARG_W(1), ARG_P(2));
     case GEMDOS_PGETAUID:

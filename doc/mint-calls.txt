@@ -166,8 +166,8 @@ Process calls
                                        of its private pages ([4]); the system times and [5..7] are 0
   Dgetcwd                    0x13b     DONE: Dgetpath's string with a size (ERANGE when it does not fit)
                                        Drive 0 uses the active alias. See xfs-source-compatibility.txt.
-  Pnice, Pumask              0x10a     EINVFN: there is no scheduler to nice, and no permission bits to mask
-                             0x133
+  Pnice                      0x10a     EINVFN
+  Pumask                     0x133     DONE: replace the PROCESS creation mask and return the previous mask
   Dlock                      0x135     EINVFN: there is no other process to lock out
   Mvalidate(pid...)          0x141     the own pid is accepted now, as 0 is
   Dpathconf, Fcntl           0x124     OUT: file systems and devices (Dcntl, XFS)
@@ -214,6 +214,37 @@ PROCESS credentials (#1028)
 
   Reference: FreeMiNT sys/syscalls.master, sys/k_prot.c, sys/k_fork.c and
   sys/k_exec.c at 154de4db8361027b9861fc51aecfdfa5740b4488.
+
+Filesystem permissions (#1180)
+------------------------------
+
+  XFS checks ownership and mode bits on mounts that declare authoritative
+  Unix attributes. The effective UID selects the owner bits first, then the
+  effective or supplementary GID selects the group bits, otherwise the
+  other bits apply. Effective UID 0 bypasses these checks as in FreeMiNT.
+  The provider continues to enforce its own read-only and sharing rules.
+
+  Path components require directory search access, including a cached CWD
+  and paths expanded through symbolic links. Opening a directory for
+  GEMDOS enumeration requires read and search access. File opens check the
+  requested access, and program opens check execution access. An open file
+  description retains its access across later mode or identity changes.
+  Namespace mutations require write and search access on each parent.
+  Removing or replacing an entry in a sticky directory also requires
+  authority over the entry or its parent.
+
+  RAMFS records the creator's effective UID and GID. A setgid directory
+  supplies its group and passes setgid to new subdirectories. Creation
+  applies Pumask to the initial 0666 file or 0777 directory mode. Each
+  PROCESS begins with a zero mask at boot and carries the mask across
+  forks, clones and exec, sharing it between its own threads.
+
+  Fchmod (0x132) follows links and allows the owner or UID 0 to set mode
+  bits. Directory modes support sticky and setgid. Fchown (0x131) acts on
+  the named entry, with 0xffff leaving the corresponding ID unchanged.
+  Owners can select their effective or supplementary group. UID 0 can
+  transfer ownership. Denied operations return EACCDN. FAT continues to
+  expose DOS attributes, while remote mounts retain provider authorization.
 
 Private mapping extensions (#660)
 ---------------------------------

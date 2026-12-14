@@ -23,6 +23,7 @@
 #define GEMDOS_PGETGID      0x114
 #define GEMDOS_PSETGID      0x115
 #define GEMDOS_PRUSAGE      0x11e
+#define GEMDOS_PUMASK       0x133
 #define GEMDOS_PGETEUID     0x138
 #define GEMDOS_PGETEGID     0x139
 #define GEMDOS_DGETCWD      0x13b

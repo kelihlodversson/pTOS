@@ -231,6 +231,90 @@ static LONG xfs_try_getxattr(fcookie *cookie, XATTR *attr, XFS_DISK_FAILURE *fai
     return XFS_TRY(xfs_result(cookie->fs->getxattr(cookie, attr)), failure);
 }
 
+static LONG xfs_mode_access(const XATTR *attr, const KPROC_CREDENTIALS *credentials, UWORD access)
+{
+    if (!credentials->user.effective)
+        return E_OK;
+    if (credentials->user.effective == attr->uid)
+        access <<= 6;
+    else if (kproc_group_member(credentials, attr->gid))
+        access <<= 3;
+    return (attr->mode & access) == access ? E_OK : EACCDN;
+}
+
+static LONG xfs_cookie_access(const struct ptos_xfs_mount *mount, fcookie *cookie, UWORD access)
+{
+    KPROC_CREDENTIALS credentials;
+    XATTR attr;
+    LONG rc;
+
+    if (!(xfs_flags(mount) & PTOS_XFS_MODE_PERMISSIONS) ||
+        !kproc_credentials(run, &credentials) || !credentials.user.effective)
+        return E_OK;
+    rc = xfs_result(cookie->fs->getxattr(cookie, &attr));
+    return rc < 0 ? rc : xfs_mode_access(&attr, &credentials, access);
+}
+
+LONG xfs_access(const XFS_DIRREF *node, UWORD access)
+{
+    return xfs_cookie_access(node->mount, ptos_xfs_dir_cookie(node), access);
+}
+
+static UWORD xfs_creation_mode(const struct ptos_xfs_mount *mount, UWORD mode)
+{
+    KPROC_CREDENTIALS credentials;
+
+    if ((xfs_flags(mount) & PTOS_XFS_MODE_PERMISSIONS) && kproc_credentials(run, &credentials))
+        mode &= ~credentials.umask;
+    return mode;
+}
+
+LONG xfs_chmode(const XFS_DIRREF *node, UWORD mode)
+{
+    fcookie *cookie = ptos_xfs_dir_cookie(node);
+    KPROC_CREDENTIALS credentials = {0};
+    XATTR attr;
+    LONG rc;
+
+    if (!(xfs_flags(node->mount) & PTOS_XFS_MODE_PERMISSIONS) || !cookie->fs->chmode)
+        return EINVFN;
+    rc = xfs_result(cookie->fs->getxattr(cookie, &attr));
+    if (rc < 0)
+        return rc;
+    (void)kproc_credentials(run, &credentials);
+    if (credentials.user.effective && credentials.user.effective != attr.uid)
+        return EACCDN;
+    /* Directory setgid and sticky bits affect namespace operations only. */
+    mode &= (xfs_mint_mode(attr.mode) & XFS_IFMT) == XFS_IFDIR ? 03777 : 0777;
+    if (credentials.user.effective && !kproc_group_member(&credentials, attr.gid))
+        mode &= ~02000;
+    return xfs_result(cookie->fs->chmode(cookie, mode));
+}
+
+LONG xfs_chown(const XFS_DIRREF *node, UWORD uid, UWORD gid)
+{
+    fcookie *cookie = ptos_xfs_dir_cookie(node);
+    KPROC_CREDENTIALS credentials = {0};
+    XATTR attr;
+    LONG rc;
+
+    if (!(xfs_flags(node->mount) & PTOS_XFS_MODE_PERMISSIONS) || !cookie->fs->chown)
+        return EINVFN;
+    rc = xfs_result(cookie->fs->getxattr(cookie, &attr));
+    if (rc < 0)
+        return rc;
+    (void)kproc_credentials(run, &credentials);
+    if (uid == KPROC_ID_UNCHANGED)
+        uid = attr.uid;
+    if (gid == KPROC_ID_UNCHANGED)
+        gid = attr.gid;
+    if (credentials.user.effective &&
+        (credentials.user.effective != attr.uid || uid != attr.uid ||
+         (gid != attr.gid && !kproc_group_member(&credentials, gid))))
+        return EACCDN;
+    return xfs_result(cookie->fs->chown(cookie, uid, gid));
+}
+
 LONG xfs_retain_directory(const XFS_DIRREF *source, XFS_DIRREF *out)
 {
     if (source->directory->references == 0xffff)
@@ -441,6 +525,9 @@ LONG xfs_opendir(XFS_DIRREF *ref, WORD flags)
         return EACCDN;
     if (!driver->opendir || !driver->readdir || !driver->closedir)
         return EINVFN;
+    rc = xfs_access(ref, XFS_ACCESS_READ | XFS_ACCESS_EXEC);
+    if (rc < 0)
+        return rc;
     directory->dir.flags = flags;
     directory->dir.fd = -1;
     rc = xfs_result(driver->opendir(&directory->dir, flags));
@@ -593,10 +680,10 @@ LONG xfs_close_file(XFS_FILE *description)
     return rc < 0 ? rc : released;
 }
 
-static LONG xfs_try_creat(fcookie *parent, const char *name, UWORD attr,
+static LONG xfs_try_creat(fcookie *parent, const char *name, UWORD mode, UWORD attr,
                           fcookie *out, XFS_DISK_FAILURE *failure)
 {
-    return XFS_TRY(xfs_result(parent->fs->creat(parent, name, XFS_IFREG | 0666, attr, out)),
+    return XFS_TRY(xfs_result(parent->fs->creat(parent, name, mode, attr, out)),
                    failure);
 }
 
@@ -628,7 +715,7 @@ static LONG xfs_try_set_attr(fcookie *cookie, UWORD attr, XFS_DISK_FAILURE *fail
 
 static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
                           const char *name, fcookie *existing, UWORD flags,
-                          UWORD dos_attr, BOOL set_attributes, XFS_FILE **out)
+                          UWORD dos_attr, BOOL set_attributes, UWORD access, XFS_FILE **out)
 {
     FILESYS *driver = mount->driver;
     XFS_FILE *description;
@@ -640,6 +727,11 @@ static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
 
     if (created && (!(flags & XFS_CREAT) || !driver->creat))
         return EFILNF;
+    if (created) {
+        rc = xfs_cookie_access(mount, parent, XFS_ACCESS_WRITE | XFS_ACCESS_EXEC);
+        if (rc < 0)
+            return rc;
+    }
     description = ptos_xfs_alloc(sizeof(*description));
     if (!description)
         return ENSMEM;
@@ -647,7 +739,9 @@ static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
     description->extensions = mount->extensions;
     file = &description->fp;
     if (created) {
-        rc = XFS_GUARD(xfs_try_creat(parent, name, dos_attr, &file->fc, &_xfs_failure),
+        UWORD mode = xfs_creation_mode(mount, XFS_IFREG | 0666);
+
+        rc = XFS_GUARD(xfs_try_creat(parent, name, mode, dos_attr, &file->fc, &_xfs_failure),
                        ptos_xfs_free(description));
         if (rc >= 0)
             rc = xfs_validate(driver, &file->fc);
@@ -674,6 +768,21 @@ static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
         }
         description->type = type;
         change_attr = type == XFS_IFREG && !created && set_attributes && (UWORD)attr.attr != dos_attr;
+        if (!created && (xfs_flags(mount) & PTOS_XFS_MODE_PERMISSIONS)) {
+            KPROC_CREDENTIALS credentials = {0};
+
+            (void)kproc_credentials(run, &credentials);
+            if (!access) {
+                if ((flags & MODE_FAC) != WO_MODE) access |= XFS_ACCESS_READ;
+                if ((flags & MODE_FAC) != RO_MODE) access |= XFS_ACCESS_WRITE;
+            }
+            rc = xfs_mode_access(&attr, &credentials, access);
+            if (rc < 0 || (change_attr && credentials.user.effective &&
+                           credentials.user.effective != attr.uid)) {
+                rc = EACCDN;
+                goto release;
+            }
+        }
         if (change_attr && !driver->chattr) {
             rc = EACCDN;
             goto release;
@@ -706,8 +815,8 @@ failed:
     return rc;
 }
 
-LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
-              UWORD attr, BOOL create, XFS_FILE **out)
+static LONG xfs_open_for(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
+                         UWORD attr, BOOL create, UWORD access, XFS_FILE **out)
 {
     const struct ptos_xfs_mount *mount = leaf->directory ? leaf->mount : dir->mount;
     fcookie *parent = ptos_xfs_dir_cookie(dir);
@@ -738,7 +847,18 @@ LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
         return EINVFN;
     if (create)
         mode |= XFS_CREAT | XFS_TRUNC;
-    return xfs_open_file(mount, parent, name, existing, mode, attr, create, out);
+    return xfs_open_file(mount, parent, name, existing, mode, attr, create, access, out);
+}
+
+LONG xfs_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, UWORD mode,
+              UWORD attr, BOOL create, XFS_FILE **out)
+{
+    return xfs_open_for(dir, name, leaf, mode, attr, create, 0, out);
+}
+
+LONG xfs_open_executable(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, XFS_FILE **out)
+{
+    return xfs_open_for(dir, name, leaf, RO_MODE, 0, FALSE, XFS_ACCESS_EXEC, out);
 }
 
 static LONG xfs_transfer_result(FILEPTR *file, long result, LONG position, LONG len)
@@ -967,21 +1087,58 @@ LONG xfs_ioctl_spec(const XFS_FILE *description, UWORD command, XFS_IOCTL_SPEC *
 LONG xfs_mkdir(XFS_DIRREF *dir, const char *name)
 {
     fcookie *fc = ptos_xfs_dir_cookie(dir);
+    LONG rc = xfs_access(dir, XFS_ACCESS_WRITE | XFS_ACCESS_EXEC);
 
-    return fc->fs->mkdir ? xfs_result(fc->fs->mkdir(fc, name, 0777)) : EACCDN;
+    if (rc < 0)
+        return rc;
+    return fc->fs->mkdir ? xfs_result(fc->fs->mkdir(fc, name, xfs_creation_mode(dir->mount, 0777))) : EACCDN;
+}
+
+/* A sticky directory permits removal by its owner or the entry's owner.
+ * Check the entry itself, even when it names a symbolic link. */
+static LONG xfs_change_entry(XFS_DIRREF *dir, const char *name, BOOL destination)
+{
+    fcookie *parent = ptos_xfs_dir_cookie(dir), entry = {0};
+    KPROC_CREDENTIALS credentials;
+    XATTR attr;
+    LONG rc;
+
+    if (!(xfs_flags(dir->mount) & PTOS_XFS_MODE_PERMISSIONS) ||
+        !kproc_credentials(run, &credentials) || !credentials.user.effective)
+        return E_OK;
+    rc = xfs_result(parent->fs->getxattr(parent, &attr));
+    if (rc < 0)
+        return rc;
+    rc = xfs_mode_access(&attr, &credentials, XFS_ACCESS_WRITE | XFS_ACCESS_EXEC);
+    if (rc < 0 || !(attr.mode & 01000) || credentials.user.effective == attr.uid)
+        return rc;
+    rc = xfs_lookup_component(parent, name, &entry);
+    if (rc < 0)
+        return rc == EFILNF && destination ? E_OK : rc;
+    rc = XFS_GUARD(xfs_try_getxattr(&entry, &attr, &_xfs_failure), xfs_release(&entry));
+    xfs_release(&entry);
+    if (rc < 0)
+        return rc;
+    return credentials.user.effective == attr.uid ? E_OK : EACCDN;
 }
 
 LONG xfs_rmdir(XFS_DIRREF *dir, const char *name)
 {
     fcookie *fc = ptos_xfs_dir_cookie(dir);
+    LONG rc = xfs_change_entry(dir, name, FALSE);
 
+    if (rc < 0)
+        return rc;
     return fc->fs->rmdir ? xfs_result(fc->fs->rmdir(fc, name)) : EACCDN;
 }
 
 LONG xfs_remove(XFS_DIRREF *dir, const char *name)
 {
     fcookie *fc = ptos_xfs_dir_cookie(dir);
+    LONG rc = xfs_change_entry(dir, name, FALSE);
 
+    if (rc < 0)
+        return rc;
     return fc->fs->remove ? xfs_result(fc->fs->remove(fc, name)) : EACCDN;
 }
 
@@ -990,10 +1147,16 @@ LONG xfs_rename(XFS_DIRREF *from, char *oldname,
 {
     fcookie *old_dir = ptos_xfs_dir_cookie(from);
     fcookie *new_dir = ptos_xfs_dir_cookie(to);
+    LONG rc;
     if (from->mount != to->mount || old_dir->dev != new_dir->dev)
         return ENSAME;
     if (!old_dir->fs->rename)
         return EACCDN;
+    rc = xfs_change_entry(from, oldname, FALSE);
+    if (rc >= 0)
+        rc = xfs_change_entry(to, newname, TRUE);
+    if (rc < 0)
+        return rc;
     return xfs_result(old_dir->fs->rename(old_dir, oldname, new_dir, newname));
 }
 
@@ -1010,13 +1173,26 @@ LONG xfs_chattr(XFS_DIRREF *dir, const char *name, const XFS_DIRREF *leaf,
 
     if (xfs_extension_flags(ext) & PTOS_XFS_NO_DOS_ATTRIB)
         return set ? EACCDN : EINVFN;
-    if (*name && XFS_HAS(ext, attrib_by_name) && ext->attrib_by_name &&
+    if (!(set && (xfs_flags(mount) & PTOS_XFS_MODE_PERMISSIONS)) &&
+        *name && XFS_HAS(ext, attrib_by_name) && ext->attrib_by_name &&
         (!leaf || (mount == dir->mount && fc->dev == parent->dev)))
         return xfs_result(ext->attrib_by_name(parent, name, set, flags));
     if (!leaf) {
         rc = xfs_lookup_component(parent, name, fc);
         if (rc < 0)
             return rc;
+    }
+    if (set && (xfs_flags(mount) & PTOS_XFS_MODE_PERMISSIONS)) {
+        UWORD uid = kproc_effective_uid(run);
+        XATTR owner;
+
+        if (uid) {
+            rc = XFS_GUARD(xfs_try_getxattr(fc, &owner, &_xfs_failure), xfs_release(&owned));
+            if (rc < 0 || uid != owner.uid) {
+                xfs_release(&owned);
+                return rc < 0 ? rc : EACCDN;
+            }
+        }
     }
     if (set)
         rc = fc->fs->chattr ? XFS_GUARD(xfs_try_set_attr(fc, *flags, &_xfs_failure),

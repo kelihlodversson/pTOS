@@ -26,6 +26,8 @@
 #include "../../include/volumefs.h"
 #endif
 #if defined(TEST_WITH_RAMFS)
+#include <sys/stat.h>
+#include "../launch.h"
 #include "../../include/directory.h"
 #include "../../include/ram_xfs.h"
 #include "ram_pages.h"
@@ -38,6 +40,72 @@
 #define GEMDOS_ERANGE (-64L)      /* gemerror.h ERANGE */
 
 void test_xfs_seek(void);
+
+#if defined(TEST_WITH_RAMFS)
+static void test_ram_permissions(void)
+{
+    static const char directory[] = "V:/ram/PERM";
+    static const char path[] = "V:/ram/PERM/OWNER";
+    static const char renamed[] = "V:/ram/PERM/RENAMED";
+    static const char write_denied[] = "V:/ram/PERM/OTHER";
+    static const char destination[] = "V:/ram/PDEST";
+    struct stat attr;
+    unsigned short shared_group = 1202;
+    long fd, opened, oldmask;
+    char byte;
+
+    oldmask = Pumask(0);
+    ptest_assert_msg(Dcreate(directory) == 0 && Fchown(directory, 0, shared_group) == 0 &&
+                     Fchmod(directory, 02777) == 0, "create a shared setgid directory");
+    ptest_assert_msg(Psetegid(1203) == 1203 && Pseteuid(1200) == 1200 && Pumask(027) == 0,
+                     "select the creator and its creation mask");
+    fd = Fcreate(path, 0);
+    ptest_assert_msg(fd >= 0 && Fwrite(fd, 1, "A") == 1 && stat(path, &attr) == 0 &&
+                     attr.st_uid == 1200 && attr.st_gid == shared_group && (attr.st_mode & 0777) == 0640,
+                     "new file takes the effective owner, directory group and masked mode");
+    ptest_assert_msg(Fchmod(path, 0640) == 0 && Fchown(path, 1201, -1) == -36L,
+                     "owner may change mode and cannot transfer ownership");
+    ptest_assert_msg(Pseteuid(0) == 0 && Psetgroups(1, &shared_group) == 1 &&
+                     Psetegid(1204) == 1204 && Pseteuid(1201) == 1201,
+                     "use a different owner with the matching supplementary group");
+    opened = Fopen(path, 0);
+    ptest_assert_msg(opened >= 0 && Fread(opened, 1, &byte) == 1 && byte == 'A',
+                     "the supplementary group grants read access");
+    if (opened >= 0) (void)Fclose(opened);
+    ptest_assert_msg(Fopen(path, 1) == -36L && Fcreate(path, 0) == -36L &&
+                     Fchmod(path, 0777) == -36L && Fchown(path, -1, 1204) == -36L,
+                     "nonowner cannot write, truncate, chmod or chown through the read grant");
+    ptest_assert_msg(test_launch(0, path, "") == -36L,
+                     "read access alone does not grant executable access");
+    if (fd >= 0) {
+        ptest_assert_msg(Fwrite(fd, 1, "B") == 1, "an open description retains its access after an ID change");
+        (void)Fclose(fd);
+    }
+
+    ptest_assert_msg(Pseteuid(0) == 0 && Fchmod(directory, 0700) == 0 &&
+                     Dsetpath(directory) == 0 && Pseteuid(1201) == 1201,
+                     "keep a CWD across an effective identity change");
+    opened = Dopendir(directory, 0);
+    ptest_assert_msg(Fopen(path, 0) == -36L && Fopen("V:OWNER", 0) == -36L &&
+                     stat(path, &attr) < 0 && Fcreate(write_denied, 0) == -36L && opened == -36L,
+                     "private directory denies absolute and cached-CWD paths, creation and enumeration");
+    if (opened >= 0) (void)Dclosedir(opened);
+    ptest_assert_msg(Pseteuid(0) == 0 && Dsetpath("V:/") == 0 && Fchmod(directory, 01777) == 0 &&
+                     Dcreate(destination) == 0 && Pseteuid(1201) == 1201,
+                     "enable sticky directory protection and create a private destination");
+    ptest_assert_msg(Fdelete(path) == -36L && Frename(0, path, renamed) == -36L,
+                     "sticky directory blocks another user's unlink and rename");
+    ptest_assert_msg(Pseteuid(0) == 0 && Fchmod(path, 0100) == 0 && Pseteuid(1200) == 1200 &&
+                     Fopen(path, 0) == -36L && test_launch(0, path, "") == -66L,
+                     "execute-only file reaches the loader without granting ordinary reads");
+    ptest_assert_msg(Frename(0, path, "V:/ram/PDEST/OWNER") == -36L,
+                     "an authorized source rename still requires access to the destination parent");
+    ptest_assert_msg(Pseteuid(0) == 0 && Psetegid(0) == 0 && Psetgroups(0, 0) == 0 &&
+                     Pumask(oldmask) == 027 && Fdelete(path) == 0 && Ddelete(directory) == 0 &&
+                     Ddelete(destination) == 0,
+                     "restore credentials and remove the permission fixtures");
+}
+#endif
 
 #if defined(TEST_WITH_VOLUMEFS)
 static void test_volumefs(void)
@@ -412,6 +480,7 @@ void test_xfs_seek(void)
 #endif
 #if defined(TEST_WITH_RAMFS)
     test_ram_files();
+    test_ram_permissions();
     test_ram_sparse();
 #if defined(TEST_WITH_MMAP)
     test_ram_maps();
