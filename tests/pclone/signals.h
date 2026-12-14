@@ -8,6 +8,64 @@ static void catch_signal(long signal)
     caught_signals++;
 }
 
+#if defined(TEST_WITH_FPOLL_TIME64)
+static void test_signal_alarm(void)
+{
+    const unsigned long alarm = 1UL << MINT_SIGALRM;
+    long interval = 0, value = 0, old_interval, old_value;
+    unsigned attempt;
+
+    caught_signals = last_signal = 0;
+    ptest_assert_msg(Psignal(MINT_SIGALRM, (long)catch_signal) == MINT_SIG_DFL,
+                     "install the alarm handler");
+    ptest_assert_msg(Talarm(20) == 0 && Tmalarm(-1) > 0 && Talarm(0) > 0 &&
+                     Tmalarm(-1) == 0, "second and millisecond calls share a cancellable alarm");
+
+    Psigblock(alarm);
+    ptest_assert_msg(Tmalarm(25) == 0 && poll64(NULL, 0, 100) == 0 &&
+                     Tmalarm(-1) == 0 && (Psigpending() & alarm) && !caught_signals,
+                     "one-shot expiry remains pending while SIGALRM is masked");
+    Psigsetmask(0);
+    ptest_assert_msg(caught_signals == 1 && last_signal == MINT_SIGALRM,
+                     "unmasking delivers the queued alarm once");
+
+    caught_signals = 0;
+    value = 35;
+    ptest_assert_msg(Tsetitimer(MINT_ITIMER_REAL, &interval, &value, NULL, NULL) == 0 &&
+                     poll64(NULL, 0, 500) == -128 && caught_signals == 1,
+                     "an interval timer with zero reload interrupts a blocked poll once");
+    ptest_assert_msg(poll64(NULL, 0, 100) == 0 && caught_signals == 1,
+                     "the one-shot interval timer remains disarmed");
+
+    interval = 40;
+    value = 25;
+    caught_signals = 0;
+    ptest_assert_msg(Tsetitimer(MINT_ITIMER_REAL, &interval, &value, NULL, NULL) == 0,
+                     "arm a periodic real-time timer");
+    for (attempt = 0; attempt < 8 && caught_signals < 3; attempt++)
+        (void)poll64(NULL, 0, 80);
+    ptest_assert_msg(caught_signals >= 3 && last_signal == MINT_SIGALRM,
+                     "periodic expiry rearms and delivers SIGALRM");
+    value = 0;
+    ptest_assert_msg(Tsetitimer(MINT_ITIMER_REAL, NULL, &value, &old_interval, &old_value) == 0 &&
+                     old_interval == interval && old_value >= 0,
+                     "disarm the periodic timer and return its prior settings");
+    ptest_assert_msg(Tsetitimer(MINT_ITIMER_REAL, NULL, NULL, NULL, &old_value) == 0 &&
+                     old_value == 0 && poll64(NULL, 0, 100) == 0,
+                     "query a disarmed timer without rearming it");
+
+    value = 20000;
+    ptest_assert_msg(Tsetitimer(MINT_ITIMER_REAL, NULL, &value, NULL, NULL) == 0 &&
+                     Tsetitimer(MINT_ITIMER_REAL, NULL, NULL, NULL, (long *)1) == -40 &&
+                     Tsetitimer(MINT_ITIMER_REAL, NULL, NULL, NULL, &old_value) == 0 &&
+                     old_value > 0, "an invalid output pointer preserves the active timer");
+    value = 0;
+    Tsetitimer(MINT_ITIMER_REAL, &value, &value, NULL, NULL);
+    Tmalarm(0);
+    Psignal(MINT_SIGALRM, MINT_SIG_DFL);
+}
+#endif
+
 #if defined(TEST_WITH_FPIPE)
 static volatile long signal_read_result;
 static mint_socket_fd_t signal_pipe_fds[2];
@@ -196,6 +254,9 @@ static void test_signals(void)
                      previous.flags == MINT_SA_NODEFER,
                      "one-shot disposition resets the handler and preserves the other action fields");
 
+#if defined(TEST_WITH_FPOLL_TIME64)
+    test_signal_alarm();
+#endif
 #if defined(TEST_WITH_FPIPE)
     {
         long stack = Malloc(RUNNABLE_STACK_SIZE);

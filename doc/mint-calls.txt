@@ -235,6 +235,28 @@ own retained completion record, so an earlier public wait preserves the
 GUI notification. FreeMiNT references are sys/k_exit.c and
 doc/programmer/man/man2/Pwait3.2.
 
+Real-time alarms (#1182)
+------------------------------
+CONF_WITH_SIGNALS enables Talarm (0x120) and Tmalarm (0x13d). They share a
+PROCESS one-shot timer and take seconds and milliseconds respectively.
+Each call returns the previous remaining time rounded up in its own unit.
+A negative argument queries the timer. Zero disarms it.
+
+Tsetitimer (0x149) supports ITIMER_REAL (0) with a separate PROCESS timer.
+Its four pointer arguments refer to signed 32-bit millisecond values:
+reload interval, initial delay, previous reload interval and previous
+remaining delay. Null pointers skip the corresponding update or readback.
+A zero initial delay disarms the timer. A zero interval makes it one-shot.
+Negative durations are invalid. An unsupported selector returns EINVFN.
+
+Both timers use the monotonic 200 Hz tick. The first deadline includes the
+partial tick at arming, and reloads round up to a multiple of 5 ms. Expiry
+posts SIGALRM through the existing process signal path. Masked expiries
+coalesce. An unmasked caught signal can interrupt supported blocking calls
+and runs at the next eligible return from a system call. Timers survive
+executable replacement, are not inherited by a new PROCESS and are removed
+on process completion.
+
 Ssystem(S_PROCNAME = -7, buffer, capacity)
   Generic current PROCESS loaded-image basename, available with KPROC. Returns
   its byte length excluding NUL (at most 32); copies the complete terminated

@@ -10,6 +10,7 @@
 #include "kproc.h"
 #include "ksched.h"
 #include "ksched_sequence.h"
+#include "ksignal.h"
 #include "process_files.h"
 #include "user_callback.h"
 
@@ -37,6 +38,9 @@ static KSCHED_WAIT_SEQUENCE readiness_changes;
 void fpoll_tick(void)
 {
     ticks++;
+#if CONF_WITH_SIGNALS
+    ksignal_timer_tick(ticks);
+#endif
 }
 
 void fpoll_notify(void)

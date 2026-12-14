@@ -6,10 +6,15 @@
 #define GEMDOS_PSIGBLOCK    0x116
 #define GEMDOS_PSIGSETMASK  0x117
 #define GEMDOS_PSIGRETURN   0x11a
+#define GEMDOS_TALARM       0x120
 #define GEMDOS_PAUSE        0x121
 #define GEMDOS_PSIGPENDING  0x123
 #define GEMDOS_PSIGPAUSE    0x136
 #define GEMDOS_PSIGACTION   0x137
+#define GEMDOS_TMALARM      0x13d
+#define GEMDOS_TSETITIMER   0x149
+
+#define MINT_ITIMER_REAL    0
 
 #define MINT_NSIG       32
 #define MINT_SIGNULL     0

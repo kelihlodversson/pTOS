@@ -973,6 +973,9 @@ static void kproc_complete_owned(PD *pd, UWORD status)
 {
     KPROC *process = kproc_find(pd);
     if (process && !process->completed) {
+#if CONF_WITH_SIGNALS
+        ksignal_cancel_timers(&process->signals);
+#endif
         process->exit_status = status;
         __asm__ volatile ("" : : : "memory"); /* Publish payload before the IRQ-visible flag. */
         process->completed = TRUE;
@@ -3041,6 +3044,9 @@ static KPROC *kproc_claim_destroy(PD *pd)
         process->disposal_state=PROCESS_DISPOSING;
         process->destroying_pd=pd;
         process->file_cleanup_started=TRUE;
+#if CONF_WITH_SIGNALS
+        ksignal_cancel_timers(&process->signals);
+#endif
     }
     kowner_leave(&guard);
     return process;
