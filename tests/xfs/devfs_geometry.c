@@ -18,6 +18,24 @@ void pty_release(PTY_PAIR *pair) { (void)pair; abort(); }
 long console_input_status(WORD device) { (void)device; abort(); }
 long xread_fd(PROCESS_FD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
 long xwrite_fd(PROCESS_FD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
+long pty_ready(const FILEPTR *file, UWORD events) { (void)file; (void)events; abort(); }
+long _cdecl pty_ioctl_spec(const FILEPTR *file, UWORD cmd, XFS_IOCTL_SPEC *spec)
+{ (void)file; (void)cmd; (void)spec; abort(); }
+long _cdecl pty_ioctl(FILEPTR *file, UWORD cmd, void *data, ULONG size)
+{ (void)file; (void)cmd; (void)data; (void)size; abort(); }
+long _cdecl pty_user_transfer(FILEPTR *file, BOOL write, ULONG address, LONG len)
+{ (void)file; (void)write; (void)address; (void)len; abort(); }
+UQUAD fpoll_now(void) { abort(); }
+void fpoll_notify(void) { abort(); }
+LONG kproc_user_copy_begin(KPROC_USER_COPY *copy, VADDR address, ULONG len, BOOL write)
+{ (void)copy; (void)address; (void)len; (void)write; abort(); }
+BOOL kproc_user_copy_range(KPROC_USER_COPY *copy, ULONG offset, void *data, ULONG size)
+{ (void)copy; (void)offset; (void)data; (void)size; abort(); }
+void kproc_user_copy_end(KPROC_USER_COPY *copy) { (void)copy; abort(); }
+LONG kproc_copy_from_user_checked(void *data, VADDR address, ULONG size)
+{ (void)data; (void)address; (void)size; abort(); }
+long kernel_trap(long call, long a, long b, long c, long d)
+{ (void)call; (void)a; (void)b; (void)c; (void)d; abort(); }
 
 LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 {
