@@ -654,7 +654,8 @@ static const struct ptos_xfs_extensions socket_extensions = {
     .ioctl_spec = socket_ioctl_spec,
     .ioctl = socket_ioctl,
     .flags = PTOS_XFS_STREAM_IO | PTOS_XFS_CONCURRENT_IO,
-    .user_transfer = socket_user_transfer
+    .user_transfer = socket_user_transfer,
+    .device_mode = XFS_IFSOCK | 0600
 };
 
 static LONG socket_create(WORD fn, const ULONG args[6], PROCESS_FD max_fd)

@@ -837,6 +837,8 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
             if (!rc) {
                 result->next.mount = xfs_node_mount(&result->directory, &result->next);
                 if (!result->next.mount) return ENSAME;
+                if (xfs_flags(result->next.mount) & PTOS_XFS_POSIX_XATTR_MODE)
+                    type = xfs_mint_mode(type);
             }
         }
         if (rc == EFILNF && leaf)
@@ -2019,7 +2021,7 @@ static LONG stat_description(XFS_FILE *file, GEMDOS_STAT64 *out)
         LONG rc = directory_media_status(&stream->dir);
         return rc < 0 ? rc : xfs_stat_node(&stream->dir, out);
     }
-    return xfs_stat64(&file->fp.fc, file->extensions, out);
+    return xfs_file_stat64(file, out);
 }
 
 LONG xfs_fd_stat64(PROCESS_FD fd, GEMDOS_STAT64 *out)

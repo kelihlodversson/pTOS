@@ -378,7 +378,7 @@ static long _cdecl v9p_entry_stat(fcookie *cookie, XATTR *out, STAT *wide)
     memset(out, 0, sizeof(*out));
     out->dev = cookie->dev;
     out->attr = (cookie->aux & V9P_COOKIE_DIR) ? FA_SUBDIR : 0;
-    if (cookie->aux & V9P_COOKIE_INDEXED) {
+    if (wide || (cookie->aux & V9P_COOKIE_INDEXED)) {
         ULONG number;
         rc = v9p_file_index(attr.qid.path, &number);
         if (rc < 0)
@@ -390,9 +390,20 @@ static long _cdecl v9p_entry_stat(fcookie *cookie, XATTR *out, STAT *wide)
         out->attr |= FA_RO;
     out->size = (long)v9p_dos_count(attr.size);
     if (wide) {
+        if (attr.size > INT64_MAX || attr.blksize > UINT32_MAX ||
+            ((attr.valid & V9P_ATTR_BLOCKS) && attr.blocks > INT64_MAX) ||
+            ((attr.valid & V9P_ATTR_NLINK) && attr.nlink > UINT32_MAX))
+            return EOVERFLOW;
+        wide->dev = cookie->dev;
+        wide->ino = (ULONG)out->index;
+        wide->mode = xfs_mint_mode(out->mode);
+        wide->uid = (attr.valid & V9P_ATTR_UID) ? attr.uid : 0;
+        wide->gid = (attr.valid & V9P_ATTR_GID) ? attr.gid : 0;
+        wide->nlink = (attr.valid & V9P_ATTR_NLINK) ? attr.nlink : 0;
+        wide->rdev = (attr.valid & V9P_ATTR_RDEV) ? (QUAD)attr.rdev : 0;
         wide->size = attr.size;
         wide->blocks = (attr.valid & V9P_ATTR_BLOCKS) ? attr.blocks : 0;
-        wide->blksize = v9p_dos_count(attr.blksize);
+        wide->blksize = attr.blksize;
         if ((attr.valid & V9P_ATTR_UID) && attr.uid <= UINT16_MAX)
             out->uid = attr.uid;
         if ((attr.valid & V9P_ATTR_GID) && attr.gid <= UINT16_MAX)
@@ -417,6 +428,13 @@ static long _cdecl v9p_entry_stat(fcookie *cookie, XATTR *out, STAT *wide)
 static long _cdecl v9p_xfs_getxattr(fcookie *cookie, XATTR *out)
 {
     return v9p_entry_stat(cookie, out, NULL);
+}
+
+static long _cdecl v9p_xfs_stat64(fcookie *cookie, STAT *out)
+{
+    XATTR attr;
+
+    return v9p_entry_stat(cookie, &attr, out);
 }
 
 static long _cdecl v9p_xfs_creat(fcookie *dir, const char *name, unsigned mode,
@@ -837,7 +855,8 @@ static FILESYS v9p_filesys = {
     .closedir = v9p_xfs_closedir,
     .dfree = v9p_xfs_dfree,
     .pathconf = v9p_xfs_pathconf,
-    .fsflags = FS_CASESENSITIVE,
+    .fsflags = FS_CASESENSITIVE | FS_EXT_3,
+    .stat64 = v9p_xfs_stat64,
     .release = v9p_xfs_release,
     .dupcookie = v9p_xfs_dup
 };
@@ -856,7 +875,7 @@ void v9p_xfs_init(void)
         .read_at = v9p_read_at,
         .ready = v9p_xfs_ready,
         .flags = PTOS_XFS_LEGACY_OPEN | PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_NO_DOS_ATTRIB |
-                 PTOS_XFS_DIR_INDEX
+                 PTOS_XFS_DIR_INDEX | PTOS_XFS_POSIX_XATTR_MODE
     };
     LONG rc;
 

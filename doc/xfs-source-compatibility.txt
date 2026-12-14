@@ -278,13 +278,16 @@ and metadata can remain dirty even after their last close. Provider errors
 are returned to the caller and the next sync retries them. BIO then drains
 remaining dirty units.
 
-FS_KNOPARSE, FS_NO_C_CACHE, FS_OWN_MEDIACHANGE and FS_EXT_3
-require behavior supplied by FreeMiNT which this bridge does not offer.
-Mount requests for those flags fail with EINVFN. Dynamic driver loading,
-mount teardown, redirects to another filesystem, link resolution,
-FreeMiNT stat64 dispatch, and its asynchronous device protocols are
-outside this initial contract. Guest-visible filenames still use the
-established GEMDOS path and search contracts.
+FS_EXT_3 requires a FILESYS.stat64 callback returning UTC timestamps,
+FreeMiNT mode bits and 512-byte block counts. A provider whose getxattr
+uses POSIX file types sets PTOS_XFS_POSIX_XATTR_MODE so the namespace
+interprets those types consistently during traversal.
+
+Mount requests for FS_KNOPARSE, FS_NO_C_CACHE and FS_OWN_MEDIACHANGE fail
+with EINVFN. Dynamic driver loading, mount teardown, redirects to another
+filesystem and FreeMiNT asynchronous device protocols are outside this
+contract. Guest-visible filenames use the established GEMDOS path and
+search contracts.
 
 Validation
 ----------

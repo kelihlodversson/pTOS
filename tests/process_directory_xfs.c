@@ -341,6 +341,7 @@ static void check_mounted_open(const char *path, BOOL create, WORD device)
 static void test_link_path_capacity(void)
 {
     const char *previous_target = absolute_target;
+    GEMDOS_STAT64 stat;
     char target[VFS_PATH_MAX];
     char path[LEN_ZPATH];
 
@@ -348,6 +349,10 @@ static void test_link_path_capacity(void)
     target[VFS_PATH_MAX - 2] = 'B';
     target[VFS_PATH_MAX - 1] = 0;
     absolute_target = target;
+    CHECK(xfs_do_stat64("C:/ABS", TRUE, &stat) == E_OK &&
+          (stat.mode & XFS_IFMT) == XFS_IFLNK);
+    CHECK(xfs_do_stat64("C:/ABS", FALSE, &stat) == E_OK &&
+          (stat.mode & XFS_IFMT) == XFS_IFDIR);
     CHECK(xfs_do_chdir("C:/ABS") == E_OK);
     CHECK(xfs_do_chdir("C:/ABS/X") == ERANGE);
     CHECK(xfs_do_getdir(path, 3) == E_OK && !strcmp(path, "\\B"));

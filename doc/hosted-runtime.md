@@ -15,13 +15,16 @@ order. Errors are negative GEMDOS values.
 | 0x12f Freadlink | WORD capacity, char *out, const char *link |
 
 Fstat64 follows the final link when flag is zero. A nonzero flag inspects the
-link itself. Both descriptor forms query the held open file or directory.
+link itself. Both descriptor forms query the held open description, including
+directories, anonymous pipes and local sockets.
 Neither modifies its contents or offset. The result uses the 128-byte FreeMiNT
 STAT layout in `include/hosted_runtime.h`. Timestamp fields are signed UTC
 seconds and unsigned nanoseconds. Providers can supply UTC and 64-bit sizes
 directly. DOS-only timestamps are interpreted as UTC at their original
-two-second resolution. Reserved fields are zero. STAT mode bits follow
-FreeMiNT. Link support depends on the XFS provider. Freadlink returns a NUL
+two-second resolution. STAT block counts are expressed in 512-byte sectors.
+Virtio-9P reports a stable inode index for each server QID, shared by path,
+descriptor and indexed directory queries. Reserved fields are zero. STAT
+mode bits follow FreeMiNT. Link support depends on the XFS provider. Freadlink returns a NUL
 terminated buffer or a range error. Enumeration still uses Dreadents.
 Frename preserves the provider's mutation rules. Cross-volume moves return
 ENSAME (EXDEV in libc). The FAT provider refuses to replace a different

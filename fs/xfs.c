@@ -322,23 +322,28 @@ static LONG xfs_stat(fcookie *fc, const struct ptos_xfs_extensions *ext, XFS_DOS
     return E_OK;
 }
 
-/* Convert the provider's source ABI to FreeMiNT's fixed-width wire ABI.
- * Built-in providers use the POSIX type values for links, FIFOs and sockets. */
+/* Convert the provider's source ABI to FreeMiNT's fixed-width wire ABI. */
 LONG xfs_stat64(fcookie *cookie, const struct ptos_xfs_extensions *ext,
                 GEMDOS_STAT64 *out)
 {
     XATTR attr = {0};
     STAT wide = {0};
+    UWORD flags = xfs_extension_flags(ext);
+    UQUAD sectors_per_unit;
     LONG rc;
-    BOOL has_wide;
 
     if (!cookie->fs || !cookie->fs->getxattr)
         return EINVFN;
 
-    if ((cookie->fs->fsflags & FS_EXT_3) && cookie->fs->stat64) {
+    if (cookie->fs->fsflags & FS_EXT_3) {
         rc = xfs_result(cookie->fs->stat64(cookie, &wide));
         if (rc < 0)
             return rc;
+        if (wide.size < 0 || wide.blocks < 0 || wide.blksize > UINT32_MAX ||
+            wide.ino > UINT32_MAX || wide.mode > UINT32_MAX || wide.nlink > UINT32_MAX ||
+            wide.uid > UINT32_MAX || wide.gid > UINT32_MAX ||
+            wide.flags > UINT32_MAX || wide.gen > UINT32_MAX)
+            return EOVERFLOW;
         out->device = wide.dev;
         out->inode = wide.ino;
         out->mode = wide.mode;
@@ -348,57 +353,60 @@ LONG xfs_stat64(fcookie *cookie, const struct ptos_xfs_extensions *ext,
         out->special_device = wide.rdev;
         out->flags = wide.flags;
         out->generation = wide.gen;
-        has_wide = TRUE;
-    } else {
-        has_wide = ext && ext->size >= offsetof(struct ptos_xfs_extensions, entry_stat) +
-                   sizeof(ext->entry_stat) && ext->entry_stat;
-        rc = xfs_result(has_wide ? ext->entry_stat(cookie, &attr, &wide) :
-                                  cookie->fs->getxattr(cookie, &attr));
-        if (rc < 0)
-            return rc;
-
-        out->device = attr.dev;
-        if ((ulong)attr.index <= UINT32_MAX)
-            out->inode = (ULONG)attr.index;
-        out->mode = attr.mode;
-        out->links = attr.nlink;
-        out->uid = attr.uid;
-        out->gid = attr.gid;
-        out->special_device = attr.rdev;
-        switch (attr.mode & XFS_IFMT) {
-        case XFS_IFLNK: out->mode = (attr.mode & ~XFS_IFMT) | 0160000; break;
-        case 0010000: out->mode = (attr.mode & ~XFS_IFMT) | 0120000; break;
-        case 0140000: out->mode = (attr.mode & ~XFS_IFMT) | 0010000; break;
-        }
-    }
-
-    if (has_wide) {
-        if (wide.size < 0 || wide.blocks < 0 || wide.blksize > UINT32_MAX)
-            return EOVERFLOW;
         out->size = wide.size;
         out->blocks = wide.blocks;
         out->block_size = wide.blksize;
         out->access = (GEMDOS_STAT_TIME){wide.atime.time64, wide.atime.nanoseconds};
         out->modification = (GEMDOS_STAT_TIME){wide.mtime.time64, wide.mtime.nanoseconds};
         out->change = (GEMDOS_STAT_TIME){wide.ctime.time64, wide.ctime.nanoseconds};
-    } else {
-        BOOL unsigned_fields = xfs_extension_flags(ext) & PTOS_XFS_UNSIGNED_DOS_FIELDS;
-        if (sizeof(long) == sizeof(ULONG) && unsigned_fields) {
-            out->size = (ULONG)attr.size;
-            out->blocks = (ULONG)attr.nblocks;
-        } else {
-            if (attr.size < 0 || attr.nblocks < 0)
-                return EOVERFLOW;
-            out->size = attr.size;
-            out->blocks = attr.nblocks;
-        }
-        if (attr.blksize < 0 || (ulong)attr.blksize > UINT32_MAX)
-            return EOVERFLOW;
-        out->block_size = attr.blksize;
-        out->access.seconds = xfs_unix_time(attr.adate, attr.atime, 0);
-        out->modification.seconds = xfs_unix_time(attr.mdate, attr.mtime, 0);
-        out->change.seconds = xfs_unix_time(attr.cdate, attr.ctime, 0);
+        return E_OK;
     }
+
+    rc = xfs_result(cookie->fs->getxattr(cookie, &attr));
+    if (rc < 0)
+        return rc;
+    out->device = attr.dev;
+    if (sizeof(long) == sizeof(ULONG) || (ulong)attr.index <= UINT32_MAX)
+        out->inode = (ULONG)attr.index;
+    out->mode = flags & PTOS_XFS_POSIX_XATTR_MODE ? xfs_mint_mode(attr.mode) : attr.mode;
+    out->links = attr.nlink;
+    out->uid = attr.uid;
+    out->gid = attr.gid;
+    out->special_device = attr.rdev;
+    if (sizeof(long) == sizeof(ULONG) && (flags & PTOS_XFS_UNSIGNED_DOS_FIELDS)) {
+        out->size = (ULONG)attr.size;
+        out->blocks = (ULONG)attr.nblocks;
+    } else {
+        if (attr.size < 0 || attr.nblocks < 0)
+            return EOVERFLOW;
+        out->size = attr.size;
+        out->blocks = attr.nblocks;
+    }
+    if (attr.blksize < 0 || (ulong)attr.blksize > UINT32_MAX)
+        return EOVERFLOW;
+    out->block_size = attr.blksize;
+    sectors_per_unit = out->block_size >> 9;
+    if (sectors_per_unit > 1) {
+        if ((UQUAD)out->blocks > INT64_MAX / sectors_per_unit)
+            return EOVERFLOW;
+        out->blocks *= sectors_per_unit;
+    }
+    out->access.seconds = xfs_unix_time(attr.adate, attr.atime, 0);
+    out->modification.seconds = xfs_unix_time(attr.mdate, attr.mtime, 0);
+    out->change.seconds = xfs_unix_time(attr.cdate, attr.ctime, 0);
+    return E_OK;
+}
+
+LONG xfs_file_stat64(XFS_FILE *file, GEMDOS_STAT64 *out)
+{
+    const struct ptos_xfs_extensions *ext = file->extensions;
+
+    if (file->fp.fc.fs)
+        return xfs_stat64(&file->fp.fc, ext, out);
+    if (!XFS_HAS(ext, device_mode) || !ext->device_mode)
+        return EINVFN;
+    out->mode = ext->device_mode;
+    out->links = 1;
     return E_OK;
 }
 
@@ -1053,7 +1061,7 @@ LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *mount, FILESYS *driver,
                             const struct ptos_xfs_extensions *ext)
 {
     const long supported = FS_CASESENSITIVE | FS_NOXBIT | FS_LONGPATH | FS_DO_SYNC |
-                           FS_REENTRANT_L1 | FS_REENTRANT_L2 | FS_EXT_1 | FS_EXT_2;
+                           FS_REENTRANT_L1 | FS_REENTRANT_L2 | FS_EXT_1 | FS_EXT_2 | FS_EXT_3;
     UWORD flags;
 
     if (!mount || !driver)
@@ -1062,6 +1070,7 @@ LONG ptos_xfs_prepare_mount(struct ptos_xfs_mount *mount, FILESYS *driver,
         return EACCDN;
     if (!driver->root || !driver->lookup || !driver->getxattr ||
         !driver->getdev ||
+        ((driver->fsflags & FS_EXT_3) && !driver->stat64) ||
         ((driver->fsflags & FS_DO_SYNC) && !driver->sync) ||
         (driver->release && !driver->dupcookie) || (driver->fsflags & ~supported))
         return EINVFN;
