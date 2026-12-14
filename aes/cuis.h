@@ -47,7 +47,7 @@ ULONG cuis_observer_test_leases(void); /* Prototype ownership diagnostics only. 
 LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD modifiers);
 void cuis_process_exit(PD *owner);
 void cuis_process_started(PD *owner);
-LONG cuis_endpoint_fd(UQUAD session, UQUAD action);
+LONG cuis_endpoint_fd(UQUAD session, UQUAD action, UQUAD output);
 void cuis_thread_exit(ULONG tid);
 #if CONF_WITH_EXEC_REPLACE
 void cuis_exec_rekey(PD *old, PD *new); /* Pexec(200) commit */

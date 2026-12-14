@@ -112,17 +112,14 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     if (staged) ready |= CUIS_READY_MESSAGE;
     for (i = head ? 2 : 1; i < count; i++)
         if (fds[i].pollfd.revents) result |= AES_WAIT_IO;
-    if (head && ((ready & CUIS_READY_CHILD) || fds[1].pollfd.revents)) {
-        socket_error = aes_message_peek(fds[1].pollfd.fd,head,global);
-        if (socket_error == E_OK) result |= MU_MESAG;
-        else if (!ready && !result) return socket_error == EAGAIN ? EVENT_REARM : socket_error;
-    }
-    if (!ready && !result) return 0;
+    if (head && (fds[1].pollfd.revents & (PTOS_POLLERR | PTOS_POLLHUP | PTOS_POLLNVAL)))
+        return EIHNDL;
+    if (!ready && !result && !(head && (fds[1].pollfd.revents & PTOS_POLLIN))) return 0;
     if (ready & CUIS_READY_BATCH) {
         service = aes_lifecycle_messages(global);
         if (service < 0) return service;
         ready &= ~CUIS_READY_BATCH;
-        if (!ready && !result) return EVENT_REARM;
+        if (!head && !ready && !result) return EVENT_REARM;
     }
     if (!aes_lifecycle_wait_display(global) &&
         ((ready & (CUIS_READY_NOTICE|CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE)) ||
@@ -141,23 +138,28 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     }
     if ((ready & CUIS_READY_NOTICE) && aes_frames_wait_display(global)) {
         ready &= ~CUIS_READY_NOTICE;
-        if (!ready && !result) return EVENT_REARM;
+        if (!head && !ready && !result) return EVENT_REARM;
     }
     retry_display = (ready & CUIS_READY_DISPLAY) && aes_lifecycle_wait_display(global) && (events & MU_MESAG);
     retry_redraw = (ready & CUIS_READY_DISPLAY) && (events & MU_MESAG) && aes_message_redraw_pending(global);
     if (ready & (CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE)) {
         ready &= ~(CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE);
-        if (!ready && !result && !retry_display && !retry_redraw) return EVENT_REARM;
+        if (!head && !ready && !result && !retry_display && !retry_redraw) return EVENT_REARM;
     }
     if ((ready & CUIS_READY_NOTICE) && !(mask & CUIS_READY_NOTICE)) {
         ready &= ~CUIS_READY_NOTICE;
-        if (!ready && !result) return EVENT_REARM;
+        if (!head && !ready && !result) return EVENT_REARM;
     }
     if (ready & CUIS_READY_SURFACE) {
         service = aes_menu_dispatch(global);
         if (service < 0) return service;
         ready &= ~CUIS_READY_SURFACE;
-        if (!ready && !result) return EVENT_REARM;
+        if (!head && !ready && !result) return EVENT_REARM;
+    }
+    /* Batch, notice and menu service can publish a message after the poll. */
+    if (head) {
+        socket_error = aes_message_peek(head,global);
+        if (socket_error == E_OK) result |= MU_MESAG;
     }
     if (!head && ((ready & (CUIS_READY_MESSAGE | CUIS_READY_NOTICE | CUIS_READY_CHILD)) || retry_display || retry_redraw)) {
         LONG count = aes_read_event_message(message,global,TRUE);
@@ -265,7 +267,8 @@ int32_t mt_evnt_multi(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
         if (!opts->fds || !opts->fd_count || opts->fd_count > PTOS_POLL_MAX - base) return EINVAL;
         count += opts->fd_count;
         address = aes_memory_call(0x48,count * sizeof(*fds));
-        if ((QUAD)address <= 0) return (LONG)address;
+        if (!address) return ENSMEM;
+        if ((QUAD)address < 0) return (LONG)address;
         fds = (PTOS_BOUND_POLLFD *)(uintptr_t)address;
         for (i = base; i < count; i++) {
             fds[i] = (PTOS_BOUND_POLLFD){opts->fds[i-base],0};
@@ -283,7 +286,7 @@ int32_t mt_evnt_multi(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
         }
         result = aes_message_socket(session);
         if (result < 0) goto done;
-        fds[1] = (PTOS_BOUND_POLLFD){{result,PTOS_POLLIN,0},0};
+        fds[1] = (PTOS_BOUND_POLLFD){{result,PTOS_POLLIN,0},aes_app_context(global)->message_binding};
         head = &out->message;
     }
     result = wait_events(&options,&output,NULL,head,global,fds,count);

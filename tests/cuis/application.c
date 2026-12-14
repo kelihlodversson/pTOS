@@ -31,11 +31,11 @@
 #define CHECK(c) do { if (!(c)) { __builtin_printf("GEM API failure: %d\n", __LINE__); return __LINE__; } } while (0)
 extern void *malloc(__SIZE_TYPE__ bytes);
 extern void free(void *memory);
-static BOOL region_alloc_failure;
+static BOOL region_alloc_failure, fail_memory;
 static ULONG region_allocations, region_releases;
 UQUAD aes_memory_call(ULONG function, UQUAD argument)
 {
-    if (function == 0x48) return (uintptr_t)malloc(argument);
+    if (function == 0x48) return fail_memory ? 0 : (uintptr_t)malloc(argument);
     if (function == 0x49) { free((void *)(uintptr_t)argument); return E_OK; }
     return (QUAD)EINVFN;
 }
@@ -68,6 +68,7 @@ static ULONG graphics_resets;
 void aes_graphics_reset(AESGLOBAL *global) { (void)global; graphics_resets++; }
 void aes_graphics_wind_new(AESGLOBAL *global) { (void)global; }
 static UQUAD interval;
+#define MODEL_MESSAGE_BINDING 19ULL
 #define MODEL_MESSAGE_FD 43
 static UBYTE pipe_data[64];
 static UBYTE pipe_record[sizeof(pipe_data)], pipe_receipt_start[sizeof(pipe_data)];
@@ -115,8 +116,9 @@ LONG aes_socket_receive(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE header[PTOS_A
     ULONG copy;
     WORD words[8];
     UBYTE frame[PTOS_AES_HEADER_SIZE + 16];
-    BOOL trusted = (lifecycle_test && lifecycle_unread >= 16) || pipe_receipt_start[0];
-    if (fd != MODEL_MESSAGE_FD) return EIHNDL;
+    BOOL trusted = length == 16 && ((lifecycle_test && lifecycle_unread >= 16) || pipe_receipt_start[0]);
+    if (fd != MODEL_MESSAGE_FD || record->binding_high || record->binding_low != MODEL_MESSAGE_BINDING)
+        return EIHNDL;
     pipe_block = 0;
     if (failure || read_error) return failure ? failure : read_error;
     if (!pipe_count || (record->serial_low && record->serial_low != pipe_head)) return EAGAIN;
@@ -165,7 +167,7 @@ static BOOL reuse_before_poll, reuse_after_poll;
 static ULONG reused_polls, reused_blocking_polls, reused_reads, rejected_commits;
 #define MODEL_WAIT_FD 42
 #define MODEL_BINDING 17ULL
-static BOOL model_application_fd;
+static BOOL model_application_fd, model_native_mailbox;
 static LONG poll_ready(ULONG minimum, ULONG events, ULONG milliseconds);
 
 static UQUAD waited_interval, waited_mask;
@@ -416,7 +418,13 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     ULONG remaining = extended_interval ? 1 : pending_wait.milliseconds;
     ULONG timeout = (pending_wait.events & CUIS_READY_TIMER) && !remaining ? 0 : 0xffffffffUL;
     if (fn != GEMDOS_FPOLL_TIME64) return (UQUAD)(QUAD)EINVFN;
-    if (b != (PTOS_POLL_BINDINGS | (model_application_fd ? 2U : 1U))) return (QUAD)EINVAL;
+    if (b != (PTOS_POLL_BINDINGS | ((model_application_fd || model_native_mailbox) ? 2U : 1U)))
+        return (QUAD)EINVAL;
+    if (model_native_mailbox) {
+        if (descriptor[1].pollfd.fd != MODEL_MESSAGE_FD || descriptor[1].binding != MODEL_MESSAGE_BINDING)
+            return (QUAD)EINVAL;
+        descriptor[1].pollfd.revents = pipe_count ? PTOS_POLLIN : 0;
+    }
     if (model_application_fd) {
         if (descriptor[1].pollfd.fd != 123 || descriptor[1].pollfd.events != PTOS_POLLIN)
             return (QUAD)EINVAL;
@@ -615,8 +623,10 @@ LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
         window_at_calls++; window_at_x = a; window_at_y = b;
         return window_at_result;
     }
-    if (fn == CUIS_ENDPOINT_FD && a == (UQUAD)handle)
+    if (fn == CUIS_ENDPOINT_FD && a == (UQUAD)handle) {
+        if (b == CUIS_FD_MESSAGE && c) *(UQUAD *)(uintptr_t)c = MODEL_MESSAGE_BINDING;
         return b == CUIS_FD_ACQUIRE ? MODEL_WAIT_FD : b == CUIS_FD_MESSAGE ? MODEL_MESSAGE_FD : E_OK;
+    }
     if (fn == CUIS_INPUT_INTERVAL) {
         if (c) click_interval = (ULONG)b;
         return (LONG)click_interval;
@@ -772,8 +782,22 @@ static int child_message_checks(void)
         CHECK(appl_read(APR_NOWAIT,16,message) == 0 && !pipe_count);
         CHECK(appl_write(7,16,forged) == 1);
         CHECK(appl_read(APR_NOWAIT,16,message) == 0 && !pipe_count);
+        /* Classic header checks apply after fragments have been assembled. */
+        CHECK(appl_write(7,8,forged) == 1 && appl_write(7,8,forged + 4) == 1);
+        CHECK(appl_read(APR_NOWAIT,16,message) == 0 && !pipe_count);
+        {
+            short pair[16];
+            __builtin_memcpy(pair,forged,16);
+            __builtin_memcpy(pair + 8,ordinary,16);
+            CHECK(appl_write(7,sizeof(pair),pair) == 1);
+            CHECK(appl_read(APR_NOWAIT,16,message) == 1 && !__builtin_memcmp(message,ordinary,16));
+        }
         CHECK(appl_write(7,16,forged) == 1 && appl_write(7,16,ordinary) == 1);
         CHECK(evnt_mesag(message) == 1 && !__builtin_memcmp(message,ordinary,16) && !pipe_count);
+        CHECK(appl_write(7,16,forged) == 1 && appl_write(7,16,ordinary) == 1);
+        CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,message,0,
+                        NULL,NULL,NULL,NULL,NULL,NULL) == (MU_MESAG|MU_TIMER));
+        CHECK(!__builtin_memcmp(message,ordinary,16) && !pipe_count);
         CHECK(appl_write(7,16,forged) == 1);
         stream_only_wakes = 1;
         /* Filtering an internal message must preserve the original timer. */
@@ -1181,6 +1205,38 @@ static int frame_failures(void)
     CHECK(wind_close(id) == 1 && wind_delete(id) == 1);
     return 0;
 }
+#pragma push_macro("mt_evnt_multi")
+#undef mt_evnt_multi
+static int native_wait_checks(void)
+{
+    struct EVNT_MULTI_OPTS options = {0};
+    struct EVNT_MULTI_OUTPUT output;
+    PTOS_POLLFD descriptor = {123,PTOS_POLLIN,0};
+    short id, message[8];
+    LONG result;
+
+    options.fds = &descriptor;
+    options.fd_count = 1;
+    fail_memory = TRUE;
+    result = mt_evnt_multi(MU_IO,&options,&output,&aes_global);
+    fail_memory = FALSE;
+    CHECK(result == ENSMEM);
+
+    id = wind_create(NAME|INFO,0,0,200,120);
+    CHECK(id > 0 && wind_open(id,10,20,100,80) == 1);
+    notice_native = native_windows[id-1];
+    notice_id = id;
+    notice_on_wait = CUIS_NOTICE_REDRAW;
+    model_native_mailbox = TRUE;
+    result = mt_evnt_multi(MU_MESAG|MU_TIMER,&options,&output,&aes_global);
+    model_native_mailbox = FALSE;
+    CHECK(result == (MU_MESAG|MU_TIMER) && output.message.size == 16 && pipe_count == 16);
+    CHECK(appl_read(APR_NOWAIT,16,message) == 1 && message[0] == WM_REDRAW && message[3] == id);
+    CHECK(wind_close(id) == 1 && wind_delete(id) == 1);
+    return 0;
+}
+#pragma pop_macro("mt_evnt_multi")
+
 static int frame_event_checks(void)
 {
     short id, message[8], clicks;
@@ -2163,6 +2219,7 @@ int main(void)
     CHECK(appl_write(7, 16, message) == 0 && evnt_mesag(result) == 0);
     failure = 0;
     CHECK(child_message_checks() == 0 && event_checks() == 0 && input_api_checks() == 0);
+    CHECK(native_wait_checks() == 0);
     CHECK(gem_window_checks(&other) == 0 && window_failures() == 0 && frame_failures() == 0 && frame_event_checks() == 0 && control_api_checks() == 0 && control_timer_checks() == 0 && move_api_checks() == 0 && arrow_api_checks() == 0 && slider_api_checks() == 0 && size_api_checks() == 0 && display_api_checks() == 0 && window_message_checks() == 0 && metadata_checks() == 0);
     CHECK(classic_message_redraw_checks() == 0);
     CHECK(window_desktop_api_checks(&other) == 0);

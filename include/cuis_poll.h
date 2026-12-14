@@ -14,7 +14,7 @@
 #define CUIS_FD_CLOCK64   0x4356
 #define CUIS_FD_ACQUIRE   0UL
 #define CUIS_FD_RELEASE   1UL
-#define CUIS_FD_MESSAGE   2UL /* Acquire the private AF_UNIX AES endpoint once. */
+#define CUIS_FD_MESSAGE   2UL /* Acquire the AES endpoint, optionally returning its UQUAD binding. */
 
 #define CUIS_POLL_ABSOLUTE_TIMER 1UL
 /* Also wake a display waiter when mouse ownership makes waiting unsafe. */

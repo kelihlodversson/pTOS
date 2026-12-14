@@ -2082,14 +2082,15 @@ static LONG open_endpoint(CUIS_CLIENT *client)
     return result;
 }
 
-LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
+LONG cuis_endpoint_fd(UQUAD session, UQUAD action, UQUAD output)
 {
     CUIS_CLIENT *client;
     FS_CLOSE_REPORT close;
-    UQUAD flags;
+    UQUAD flags, binding = 0;
     LONG result;
 
-    if (session > 0x7fffffffULL || action > CUIS_FD_MESSAGE) return EINVAL;
+    if (session > 0x7fffffffULL || action > CUIS_FD_MESSAGE ||
+        (output && (action != CUIS_FD_MESSAGE || output != (VADDR)output))) return EINVAL;
     flags = cuis_input_lock();
     client = owned_client(session);
     if (!client) result = EACCDN;
@@ -2106,8 +2107,8 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
             client->message_fd = result;
             client->message_binding = process_files_binding_generation(run,result);
         }
-    }
-    else if (!client->poll_file) result = E_OK;
+        if (result >= 0) binding = client->message_binding;
+    } else if (!client->poll_file) result = E_OK;
     else if (!endpoint_binding_live(client,&client->poll_file->fp)) result = EIHNDL;
     else {
         PROCESS_FD fd = client->poll_fd;
@@ -2116,6 +2117,10 @@ LONG cuis_endpoint_fd(UQUAD session, UQUAD action)
         return process_files_close(run,fd,TRUE,&close);
     }
     cuis_input_unlock(flags);
+    if (result >= 0 && output) {
+        LONG copied = kproc_copy_to_user_checked((VADDR)output,&binding,sizeof(binding));
+        if (copied < 0) return copied;
+    }
     return result;
 }
 static void window_put(CUIS_WINDOW *window)

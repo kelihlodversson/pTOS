@@ -1413,9 +1413,14 @@ static LONG socket_message_call(SOCKET_WAIT *wait, BOOL receive, BOOL vector, co
                 sizeof(msg) + (flags & PTOS_MSG_RESULT ? sizeof(LONG) : 0);
 
             if (record_info) {
+                UQUAD binding;
+
                 rc = socket_copy(args[1], &record, sizeof(record), FALSE);
                 if (rc < 0)
                     return rc;
+                binding = ((UQUAD)record.binding_high << 32) | record.binding_low;
+                if ((binding && binding != wait->generation) || socket_wait_invalid(wait))
+                    return EIHNDL;
                 record.sender = record.provenance = 0;
                 record.tag = record.part = record.tail_low = record.tail_high = 0;
                 delivery.record = &record;

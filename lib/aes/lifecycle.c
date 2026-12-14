@@ -110,6 +110,12 @@ LONG aes_lifecycle_messages(AESGLOBAL *global)
     return result == EAGAIN || result == EACCDN ? E_OK : result;
 }
 
+BOOL aes_lifecycle_control(ULONG name)
+{
+    return name == AP_TERM || name == AC_CLOSE || name == CH_EXIT ||
+        name == AP_TFAIL || name == SHUT_COMPLETED;
+}
+
 BOOL aes_lifecycle_record_visible(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name, BOOL window_message)
 {
     AES_LIFECYCLE_STATE *state = &aes_app_context(global)->lifecycle;
@@ -123,8 +129,12 @@ BOOL aes_lifecycle_record_visible(AESGLOBAL *global, const PTOS_SOCKET_RECORD *r
             (name == AP_TFAIL || name == SHUT_COMPLETED);
     case PTOS_RECORD_BATCH_COMPLETE:
         return record->tag == (ULONG)state->owner_token && !record->part && name == SHUT_COMPLETED;
+    case PTOS_RECORD_CHILD_EXIT:
+        return name == CH_EXIT;
+    case PTOS_RECORD_APPLICATION:
+        return !aes_lifecycle_control(name) && (!window_message || serial > state->stale_window_serial);
     default:
-        return !window_message || serial > state->stale_window_serial;
+        return FALSE;
     }
 }
 

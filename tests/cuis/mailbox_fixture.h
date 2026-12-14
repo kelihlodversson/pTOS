@@ -122,6 +122,6 @@ static LONG fixture_message_write(LONG endpoint, ULONG bytes)
 static LONG fixture_message_session(void)
 {
     LONG session = cuis_service(CUIS_SESSION_START,0);
-    LONG fd = session < 0 ? session : cuis_endpoint_fd(session,CUIS_FD_MESSAGE);
+    LONG fd = session < 0 ? session : cuis_endpoint_fd(session,CUIS_FD_MESSAGE,0);
     return fd < 0 ? fd : session;
 }

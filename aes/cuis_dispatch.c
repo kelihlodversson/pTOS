@@ -21,7 +21,7 @@ LONG cuis_dispatch(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD 
         fn == CUIS_BACKGROUND ? cuis_background(a, b) :
         fn == CUIS_DISPLAY_INFO ? cuis_display_info(a) :
         fn == CUIS_KEYMAP_LOOKUP ? keyboard_map_lookup(a,b) :
-        fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(a, b) :
+        fn == CUIS_ENDPOINT_FD ? cuis_endpoint_fd(a, b, c) :
         fn == CUIS_ENDPOINT_BARRIER ?
             cuis_endpoint_barrier(a,b,c) :
         fn == CUIS_SHUTDOWN_BATCH ?

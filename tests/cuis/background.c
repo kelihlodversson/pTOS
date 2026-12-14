@@ -196,14 +196,14 @@ static int background_release_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_RAISE,window,0,0,0,0) == E_OK);
     CHECK(focus_window == peer->windows && !content_contains(focus_window));
     run = &first;
-    CHECK(cuis_endpoint_fd(a,CUIS_FD_ACQUIRE) >= 0);
+    CHECK(cuis_endpoint_fd(a,CUIS_FD_ACQUIRE,0) >= 0);
     request.events = CUIS_READY_BUTTON;
     request.button_mask = request.clicks = 1;
     CHECK(arm_endpoint(&request) == E_OK && !request.initial_events);
     CHECK(point_at(210,210,0) && !background_capture && !pointer_buttons);
     CHECK(read_endpoint(&record) == CUIS_READY_BUTTON &&
           record.x == 210 && record.y == 210 && !record.buttons && record.clicks == 1);
-    CHECK(cuis_endpoint_fd(a,CUIS_FD_RELEASE) == E_OK && !desktop->edge_count && !peer->edge_count);
+    CHECK(cuis_endpoint_fd(a,CUIS_FD_RELEASE,0) == E_OK && !desktop->edge_count && !peer->edge_count);
     cuis_process_exit(&first); cuis_process_exit(&second);
     CHECK(allocations == frees && input_irqs && !input_bad_idle);
     return 0;

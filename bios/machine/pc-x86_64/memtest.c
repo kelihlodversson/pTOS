@@ -2579,7 +2579,7 @@ static LONG wait_native_observation(LONG session, ULONG minimum, ULONG events, U
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record;
     PTOS_POLLFD pfd;
-    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
+    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE,0), result;
 
     if (fd < 0) return fd;
     request.size = sizeof(request);
@@ -2636,7 +2636,7 @@ static void test_native_observer_wait(KPROC *owner,BOOL cancel)
               "construct actual native endpoint, prepared PROCESS and user request page");
         if ((LONG)native_observer_wait.data<=0 || native_observer_wait.session<0 || native_observer_wait.handle<=0) return;
         handle=(ULONG)native_observer_wait.handle;
-        CHECK(cuis_endpoint_fd(native_observer_wait.session,CUIS_FD_MESSAGE)>=0,
+        CHECK(cuis_endpoint_fd(native_observer_wait.session,CUIS_FD_MESSAGE,0)>=0,
               "open AES mailbox for native observation");
         CHECK(proc_exec_retain_observer(owner,handle,FALSE,&native_observer_wait.observer)==E_OK &&
               process_observer_attach(native_observer_wait.observer,&native_observer_wait.alias)==E_OK  ,

@@ -49,7 +49,7 @@ static int observer_wait_checks(void)
     run = &first;
     session = cuis_service(CUIS_SESSION_START,0);
     CHECK(session >= 0);
-    fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE);
+    fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE,0);
     CHECK(fd >= 0);
     request.events = CUIS_READY_CHILD;
     request.observer_count = CUIS_PROCESS_WAIT_MAX+1;

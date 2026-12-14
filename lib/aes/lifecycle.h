@@ -9,6 +9,7 @@ LONG aes_lifecycle_messages(AESGLOBAL *global);
 BOOL aes_lifecycle_wait_display(AESGLOBAL *global);
 void aes_message_copy(void *destination, const void *source, BOOL classic_be_words);
 #include "unix_socket_abi.h"
+BOOL aes_lifecycle_control(ULONG name);
 BOOL aes_lifecycle_record_visible(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name, BOOL window_message);
 LONG aes_lifecycle_record_prepare(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name, BOOL window_message, BOOL polling);
 void aes_lifecycle_record_finish(AESGLOBAL *global, const PTOS_SOCKET_RECORD *record, ULONG name);

@@ -471,11 +471,25 @@ static int context_checks(void)
     GEM_TEST_CHECK(PROC(GEMDOS_FCLOSE32,pipe_fd[0],0,0,0) == E_OK &&
         PROC(GEMDOS_FCLOSE32,pipe_fd[1],0,0,0) == E_OK);
     GEM_TEST_CHECK(output.message.name == 0x10654321 && output.message.size == sizeof(bytes) && output.message.sender == id);
+    {
+        PTOS_SOCKET_RECORD wrong = {0};
+        AES_APP_CONTEXT *source = first.ap_3resv;
+
+        wrong.binding_low = (ULONG)source->message_binding;
+        wrong.binding_high = source->message_binding >> 32;
+        GEM_TEST_CHECK(probe_message_read(((AES_APP_CONTEXT *)second.ap_3resv)->session,
+                                          received,sizeof(received),&wrong,PTOS_MSG_PEEK) == EIHNDL);
+    }
     GEM_TEST_CHECK(mt_appl_read(received,sizeof(received)-1,&second) == EMSGSIZE);
     GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG);
     GEM_TEST_CHECK(message.name == output.message.name && message.size == sizeof(bytes) && message.sender == id);
     GEM_TEST_CHECK(mt_appl_read(received,sizeof(received),&second) == (LONG)sizeof(bytes));
     GEM_TEST_CHECK(!memcmp(bytes,received,sizeof(bytes)));
+    GEM_TEST_CHECK(mt_appl_write(second.ap_id,CH_EXIT,NULL,0,&first) == E_OK);
+    GEM_TEST_CHECK(mt_appl_write(second.ap_id,0x10654323,NULL,0,&first) == E_OK);
+    GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG && message.name == 0x10654323);
+    GEM_TEST_CHECK(mt_appl_read(NULL,0,&second) == 0);
+
     GEM_TEST_CHECK(mt_appl_broadcast(0x10654322,NULL,0,&first) > 0);
     GEM_TEST_CHECK(mt_appl_read(NULL,0,&first) == EAGAIN);
     GEM_TEST_CHECK(mt_appl_yield(&first) && mt_appl_yield(&alias) && mt_appl_yield(&second));

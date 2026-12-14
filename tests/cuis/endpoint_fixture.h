@@ -197,7 +197,7 @@ static LONG read_endpoint(CUIS_POLL_RESULT *record)
 
 static LONG read_cuis_event(LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_RESULT *record)
 {
-    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE), result;
+    LONG fd = cuis_endpoint_fd(session,CUIS_FD_ACQUIRE,0), result;
     FS_CLOSE_REPORT report;
 
     if (fd < 0) return fd;

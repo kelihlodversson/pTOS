@@ -26,6 +26,8 @@ receive an access error while that owner is live. When the receiving
 THREAD exits, another THREAD can take ownership of the same queued head.
 Retiring the AES context closes the endpoint and releases all queued
 records. The socket is private to the PROCESS and closes on exec.
+Polling, peeking and reading check the original mailbox binding, including
+when the descriptor number has since been reused.
 
 ## Combined waits
 
@@ -70,6 +72,10 @@ by the window and menu providers. Classic programs receive only the
 16-bit message namespace. When a classic call has buffered a partial
 stream, finish reading those bytes through the classic interface before
 switching that context to native reads.
+
+Lifecycle controls such as `CH_EXIT` and `AP_TERM` require authenticated
+records. The classic adapter checks each assembled message header, even
+when it spans writes. Reads of an event's extended payload remain opaque.
 
 `shel_write(7, ...)` calls `appl_broadcast_16` with a 16-byte message.
 The classic broadcast excludes the sender and system clients.

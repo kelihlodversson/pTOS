@@ -86,8 +86,9 @@ typedef struct {
     LONG rightslen;
 } PTOS_SOCKET_MSG;
 
-/* Frecvmsg with PTOS_MSG_RECORD | PTOS_MSG_RESULT. A nonzero input serial
- * requires that exact head. The kernel supplies the sender and provenance. */
+/* Frecvmsg with PTOS_MSG_RECORD | PTOS_MSG_RESULT. A nonzero input binding
+ * requires the exact descriptor incarnation and a nonzero serial requires
+ * the exact queue head. The kernel supplies the sender and provenance. */
 typedef struct {
     PTOS_SOCKET_MSG message;
     LONG result_flags;
@@ -95,6 +96,7 @@ typedef struct {
     UWORD sender, provenance;
     ULONG tag, part;
     ULONG tail_low, tail_high;
+    ULONG binding_low, binding_high;
 } PTOS_SOCKET_RECORD;
 
 #define PTOS_RECORD_APPLICATION 0U
