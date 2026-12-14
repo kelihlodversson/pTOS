@@ -3768,6 +3768,92 @@ static void test_kproc_pending_ownership(void)
 
 #define FAKE_PDS 1000
 
+#if CONF_WITH_VOLUMEFS
+static void test_procfs_reuse(void)
+{
+    XFS_FILE *process_file = NULL, *thread_file = NULL, *fresh = NULL;
+    XFS_DOS_ATTR attributes;
+    struct test_thread_execution execution = {0};
+    PD *pd, *replacement;
+    KTHREAD *thread;
+    ULONG tid, saved_tid;
+    WORD pid;
+    char process_path[48], thread_path[64], text[192];
+    LONG bytes;
+    SNAP before;
+
+    snap(&before);
+    pd = new_basepage();
+    if (!pd) return;
+    set_owner(pd,pd);
+    set_owner(USERPTR_TO_PTR(pd->p_env),pd);
+    if (!kproc_prepare_user(pd,run)) {
+        CHECK(FALSE,"prepare process for procfs reuse");
+        proc_free_owned(pd);
+        return;
+    }
+    kproc_mark_started(pd);
+    kproc_set_executable_name(pd,"V:/Original.prg");
+    pid = kproc_pid(pd);
+    sprintf(process_path,"V:/proc/%d/status",(int)pid);
+    CHECK(DISK_CALL(xfs_open_description(process_path,0,0,FALSE,&process_file)) == E_OK,
+          "open procfs status before PID reuse");
+
+    thread = kthread_create(pd);
+    if (thread && kthread_set_execution(thread,&execution,test_thread_reclaim) && kthread_start(thread)) {
+        tid = kthread_tid(thread);
+        sprintf(thread_path,"V:/proc/%d/threads/%lu/status",(int)pid,(unsigned long)tid);
+        CHECK(DISK_CALL(xfs_open_description(thread_path,0,0,FALSE,&thread_file)) == E_OK,
+              "open procfs thread status before TID reuse");
+        kthread_stop(thread);
+        kthread_destroy(thread);
+        saved_tid = kthread_test_set_last_tid(tid-1);
+        thread = kthread_create(pd);
+        kthread_test_set_last_tid(saved_tid);
+        CHECK(thread && kthread_tid(thread) == tid &&
+              kthread_set_execution(thread,&execution,test_thread_reclaim) && kthread_start(thread),
+              "reuse TID in the same live process");
+        CHECK(DISK_CALL(xfs_open_description(thread_path,0,0,FALSE,&fresh)) == E_OK,
+              "numeric TID path now opens the replacement");
+        if (fresh) DISK_CALL(xfs_close_file(fresh));
+        fresh = NULL;
+        if (thread_file) {
+            CHECK(DISK_CALL(xfs_fstat(thread_file,&attributes)) == EFILNF &&
+                  DISK_CALL(xfs_read(thread_file,sizeof(text)-1,(UBYTE *)text)) > 0,
+                  "old thread status keeps its snapshot and never resolves the replacement");
+            DISK_CALL(xfs_close_file(thread_file));
+        }
+    } else CHECK(FALSE,"start a thread for procfs reuse");
+    if (thread && kthread_is_executing(thread)) kthread_stop(thread);
+    kthread_destroy(thread);
+    proc_free_owned(pd);
+
+    kproc_test_pid_search(pid-1,1);
+    replacement = new_basepage();
+    kproc_test_pid_search(0,0);
+    CHECK(replacement && kproc_pid(replacement) == pid,"reuse the old procfs PID");
+    if (replacement) {
+        set_owner(replacement,replacement);
+        set_owner(USERPTR_TO_PTR(replacement->p_env),replacement);
+        kproc_mark_started(replacement);
+        kproc_set_executable_name(replacement,"Replacement.prg");
+        CHECK(DISK_CALL(xfs_open_description(process_path,0,0,FALSE,&fresh)) == E_OK,
+              "numeric PID path now opens the replacement");
+        if (fresh) DISK_CALL(xfs_close_file(fresh));
+    }
+    if (process_file) {
+        CHECK(DISK_CALL(xfs_fstat(process_file,&attributes)) == EFILNF,
+              "old process status never resolves the replacement");
+        bytes = DISK_CALL(xfs_read(process_file,sizeof(text)-1,(UBYTE *)text));
+        CHECK(bytes > 0 && !strncmp(text,"Name:\tOriginal.prg\n",19),
+              "old process status retains the original basename after PID reuse");
+        DISK_CALL(xfs_close_file(process_file));
+    }
+    if (replacement) proc_free_owned(replacement);
+    same(&before,"procfs snapshots across PID and TID reuse");
+}
+#endif
+
 static void test_parent_identity_reuse(void)
 {
     SNAP s;
@@ -6087,6 +6173,9 @@ void x86_64_memtest_run(void)
     test_kthread_live_disposal();
     test_kthread_completion();
     test_kproc_pending_ownership();
+#if CONF_WITH_VOLUMEFS
+    test_procfs_reuse();
+#endif
     test_parent_identity_reuse();
     test_kproc();
     test_kproc_ranges();
