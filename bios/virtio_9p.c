@@ -940,7 +940,8 @@ LONG v9p_getattr(ULONG fid, P9GETATTR *out)
     rp = v9p_get64(rp, &out->blksize);
     rp = v9p_get64(rp, &out->blocks);
     rp = v9p_get64(rp, &out->atime_sec);
-    rp = v9p_get64(rp + 8, &out->mtime_sec);
+    rp = v9p_get64(rp, &out->atime_nsec);
+    rp = v9p_get64(rp, &out->mtime_sec);
     rp = v9p_get64(rp, &out->mtime_nsec);
     rp = v9p_get64(rp, &out->ctime_sec);
     v9p_get64(rp, &out->ctime_nsec);
