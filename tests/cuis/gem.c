@@ -32,6 +32,7 @@ static LONG raw(ULONG cls, ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e
 #include "native_probe.h"
 #include "cuis_poll.h"
 #include "fpoll_abi.h"
+#include "fpipe.h"
 #include "native_fd_abi.h"
 #include "pclone.h"
 #include "threadcalls.h"
@@ -545,6 +546,23 @@ static int context_checks(void)
     GEM_TEST_CHECK(mt_appl_read(received,sizeof(received),&second) == EAGAIN && received[0] == 255);
     GEM_TEST_CHECK(mt_evnt_mesag(&message,&second) == MU_MESAG && message.name == 0x10654324 && message.size == 3);
     GEM_TEST_CHECK(mt_appl_read(received,sizeof(received),&second) == 3 && !memcmp(received,bytes,3));
+
+    {
+        PTOS_SOCKADDR_UN address;
+        UBYTE header[PTOS_AES_HEADER_SIZE];
+        PTOS_SOCKET_IOV iov = {(uintptr_t)header,sizeof(header)};
+        PTOS_SOCKET_MSG packet = {(uintptr_t)&address,PTOS_AES_SOCKET_ADDR_SIZE,(uintptr_t)&iov,1,0,0};
+        LONG fd = ((AES_APP_CONTEXT *)first.ap_3resv)->message_fd;
+
+        ptos_aes_socket_name(&address,((AES_APP_CONTEXT *)second.ap_3resv)->session);
+        ptos_aes_message_header(header,0x10654325);
+        for (i = 0; i < 16; i++)
+            GEM_TEST_CHECK(mt_appl_write(second.ap_id,0x10654325,NULL,0,&first) == E_OK);
+        GEM_TEST_CHECK(PROC(GEMDOS_FCNTL32,fd,GEMDOS_O_NDELAY,GEMDOS_F_SETFL,0) == E_OK);
+        GEM_TEST_CHECK(PROC(GEMDOS_FSENDMSG32,fd,(uintptr_t)&packet,0,0) == EAGAIN);
+        GEM_TEST_CHECK(PROC(GEMDOS_FCNTL32,fd,0,GEMDOS_F_SETFL,0) == E_OK);
+        for (i = 0; i < 16; i++) GEM_TEST_CHECK(mt_appl_read(NULL,0,&second) == 0);
+    }
 
     GEM_TEST_CHECK(mt_appl_broadcast(0x10654322,NULL,0,&first) > 0);
     GEM_TEST_CHECK(mt_appl_read(NULL,0,&first) == EAGAIN);

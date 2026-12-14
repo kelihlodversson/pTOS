@@ -47,6 +47,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     ULONG events = opts->flags;
     QUAD interval = opts->interval;
     BOOL frame_work, staged, child_failed = FALSE, retry_display = FALSE, retry_redraw = FALSE;
+    BOOL wait_for_display;
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record = {0};
     LONG (*messages)(LONG,AESGLOBAL *) = ((events & MU_TIMER) && !interval) ?
@@ -90,7 +91,8 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     else if (aes_frames_wait_display(global)) {
         wait_mask &= ~(CUIS_READY_NOTICE|CUIS_READY_CONTROL); wait_mask |= CUIS_READY_DISPLAY;
     }
-    if (aes_lifecycle_wait_display(global)) {
+    wait_for_display = aes_lifecycle_wait_display(global);
+    if (wait_for_display) {
         wait_mask &= ~(CUIS_READY_MESSAGE|CUIS_READY_NOTICE|CUIS_READY_CHILD|CUIS_READY_BATCH|
                        CUIS_READY_CONTROL|CUIS_READY_SURFACE|CUIS_READY_SERVICE);
         if (events & MU_MESAG) wait_mask |= CUIS_READY_DISPLAY;
@@ -105,8 +107,12 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     request.events = wait_mask; request.minimum = 16;
     if (clocked) request.flags |= CUIS_POLL_ABSOLUTE_TIMER;
     staged = !head && (wait_mask & CUIS_READY_MESSAGE) && aes_app_context(global)->legacy_bytes >= 16;
+    /* A readable mailbox head cannot make progress until display reset.
+     * Keep polling for descriptor errors while waiting for the grant. */
+    if (head && wait_for_display) fds[1].pollfd.events = 0;
     ready = aes_poll_wait_fds(aes_app_context(global)->wait_fd,session,&request,&record,fds,count,
                              mask & CUIS_READY_TIMER ? (UQUAD)interval : 0,start,staged);
+    if (head && wait_for_display) fds[1].pollfd.events = PTOS_POLLIN;
     if (ready < 0) return ready;
     if ((ULONG)ready & ~wait_mask) return EINTRN;
     if (staged) ready |= CUIS_READY_MESSAGE;
@@ -157,7 +163,7 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
         if (!head && !ready && !result) return EVENT_REARM;
     }
     /* Batch, notice and menu service can publish a message after the poll. */
-    if (head) {
+    if (head && (!aes_lifecycle_wait_display(global) || retry_display)) {
         socket_error = aes_message_peek(head,global);
         if (socket_error == E_OK) result |= MU_MESAG;
     }

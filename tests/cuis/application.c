@@ -433,7 +433,7 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     if (model_native_mailbox) {
         if (descriptor[1].pollfd.fd != MODEL_MESSAGE_FD || descriptor[1].binding != MODEL_MESSAGE_BINDING)
             return (QUAD)EINVAL;
-        descriptor[1].pollfd.revents = pipe_count ? PTOS_POLLIN : 0;
+        descriptor[1].pollfd.revents = pipe_count ? descriptor[1].pollfd.events & PTOS_POLLIN : 0;
     }
     if (model_application_fd) {
         if (descriptor[1].pollfd.fd != 123 || descriptor[1].pollfd.events != PTOS_POLLIN)
@@ -1222,7 +1222,9 @@ static int frame_failures(void)
     return 0;
 }
 #pragma push_macro("mt_evnt_multi")
+#pragma push_macro("mt_appl_read")
 #undef mt_evnt_multi
+#undef mt_appl_read
 static int native_wait_checks(void)
 {
     struct EVNT_MULTI_OPTS options = {0};
@@ -1251,6 +1253,34 @@ static int native_wait_checks(void)
     CHECK(wind_close(id) == 1 && wind_delete(id) == 1);
     return 0;
 }
+static int native_lifecycle_display_wait(void)
+{
+    struct EVNT_MULTI_OPTS options = {0};
+    struct EVNT_MULTI_OUTPUT output;
+    UBYTE packet[16];
+
+    entry_type = PTOS_ENTRY_ACCESSORY;
+    registered_items = 0;
+    CHECK(appl_init() == 7 && menu_register(7,"One") == 0 && menu_register(7,"Two") == 1);
+    lifecycle_test = model_native_mailbox = TRUE;
+    lifecycle_work = CUIS_BATCH_REQUEST;
+    display_error = EAGAIN;
+    CHECK(mt_evnt_multi(MU_MESAG|MU_TIMER,&options,&output,&aes_global) == (MU_MESAG|MU_TIMER) &&
+          output.message.name == AC_CLOSE);
+    CHECK(mt_appl_read(packet,sizeof(packet),&aes_global) == EAGAIN && pipe_count == 32);
+    CHECK(mt_evnt_multi(MU_MESAG|MU_TIMER,&options,&output,&aes_global) == MU_TIMER && pipe_count == 32);
+    release_display_on_wait = TRUE;
+    CHECK(mt_evnt_multi(MU_MESAG|MU_TIMER,&options,&output,&aes_global) == (MU_MESAG|MU_TIMER) &&
+          !release_display_on_wait && output.message.name == AC_CLOSE);
+    CHECK(mt_appl_read(packet,sizeof(packet),&aes_global) == sizeof(packet) && pipe_count == 16);
+    CHECK(mt_appl_read(packet,sizeof(packet),&aes_global) == sizeof(packet) && !pipe_count);
+    lifecycle_test = model_native_mailbox = FALSE;
+    CHECK(appl_exit());
+    registered_items = 0;
+    entry_type = PTOS_ENTRY_PROGRAM;
+    return 0;
+}
+#pragma pop_macro("mt_appl_read")
 #pragma pop_macro("mt_evnt_multi")
 
 static int frame_event_checks(void)
@@ -2378,6 +2408,7 @@ int main(void)
         executable_name = "GemTest.Prg";
     }
     CHECK(lifecycle_poll_case(FALSE) == 0 && lifecycle_poll_case(TRUE) == 0);
+    CHECK(native_lifecycle_display_wait() == 0);
     CHECK(buffered_classic_retry() == 0);
     CHECK(buffered_reader_owner() == 0);
     CHECK(partial_classic_reads() == 0);

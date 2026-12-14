@@ -1064,6 +1064,7 @@ static BOOL mailbox_write_ready(void *argument)
     const MAILBOX_WAIT *wait = argument;
     const LOCAL_SOCKET *target = socket_bound_name(wait->address,NULL);
     return socket_wait_invalid(wait->source) || wait->source->socket->read_closed || !target ||
+        (wait->source->socket->file.fp.flags & GEMDOS_O_NDELAY) ||
         (target->queued < SOCKET_QUEUE_LIMIT && wait->need <= target->receive_capacity - target->bytes);
 }
 
@@ -1072,7 +1073,7 @@ static LONG mailbox_send(SOCKET_WAIT *wait, const LOCAL_ADDRESS *address, SOCKET
 {
     MAILBOX_WAIT pending = {wait,address,0};
     SOCKET_MESSAGE *msg;
-    BOOL block = !(flags & PTOS_MSG_DONTWAIT);
+    BOOL block = !(flags & PTOS_MSG_DONTWAIT) && !(wait->socket->file.fp.flags & GEMDOS_O_NDELAY);
     LONG result;
 
     if (block && wait->socket->mailbox_writer)
@@ -1105,7 +1106,8 @@ static LONG mailbox_send(SOCKET_WAIT *wait, const LOCAL_ADDRESS *address, SOCKET
             result = EACCDN;
         if (result == E_OK)
             result = mailbox_append(address,msg);
-        if (result != EAGAIN || !block || !ksched_spawn_allowed() || !ksched_exit_thread(run))
+        if (result != EAGAIN || !block || (wait->socket->file.fp.flags & GEMDOS_O_NDELAY) ||
+            !ksched_spawn_allowed() || !ksched_exit_thread(run))
             break;
 #if CONF_WITH_USER_CALLBACKS
         if (user_callback_active())
