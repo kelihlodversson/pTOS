@@ -447,6 +447,30 @@ static int context_checks(void)
     GEM_TEST_CHECK(mt_appl_init(&second) > 0 && second.ap_id != id && second.ap_3resv && second.ap_3resv != context);
     GEM_TEST_CHECK(((AES_APP_CONTEXT *)second.ap_3resv)->session != session);
     {
+        const ULONG capacity = PTOS_AES_PACKET_MAX - PTOS_AES_HEADER_SIZE, extent = INT16_MAX;
+        UBYTE *large = malloc(capacity + extent), *slice;
+
+        GEM_TEST_CHECK(large);
+        slice = large + capacity;
+        for (i = 0; i < capacity; i++) large[i] = i % 251;
+        GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,7,large,&first));
+        GEM_TEST_CHECK(!mt_appl_read_16(APR_NOWAIT,16,slice,&second));
+        GEM_TEST_CHECK(mt_appl_write(second.ap_id,123,large,capacity,&first) == E_OK);
+        GEM_TEST_CHECK(!mt_appl_read_16(APR_NOWAIT,16,slice,&second));
+        GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,9,large + 7,&first));
+        GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,16,slice,&second) && !memcmp(slice,large,16));
+
+        GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,extent,large,&first));
+        GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,1,slice,&second) && slice[0] == large[0]);
+        for (i = 0; i < 2; i++) {
+            GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,extent,large,&first));
+            GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,extent,slice,&second) &&
+                !memcmp(slice,large + 1,extent - 1) && slice[extent - 1] == large[0]);
+        }
+        GEM_TEST_CHECK(mt_appl_read_16(APR_NOWAIT,extent - 1,slice,&second) && !memcmp(slice,large + 1,extent - 1));
+        free(large);
+    }
+    {
         LONG fd = ((AES_APP_CONTEXT *)second.ap_3resv)->message_fd;
         LONG capacity = 4096, length = sizeof(capacity);
 

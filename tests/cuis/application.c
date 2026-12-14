@@ -2081,6 +2081,23 @@ static int buffered_reader_owner(void)
     current_tid = 1;
     return 0;
 }
+static int partial_classic_reads(void)
+{
+    AES_APP_CONTEXT *app;
+    UBYTE packet[64], byte;
+    unsigned i;
+
+    for (i = 0; i < sizeof(packet); i++) packet[i] = i;
+    CHECK(appl_init() == 7 && appl_write(7,sizeof(packet),packet));
+    app = aes_app_context(&aes_global);
+    for (i = 0; i < sizeof(packet); i++) {
+        CHECK(appl_read(APR_NOWAIT,1,&byte) && byte == i);
+        CHECK(app->legacy_bytes == sizeof(packet) - i - 1);
+        CHECK(app->legacy_offset == (app->legacy_bytes ? i + 1 : 0));
+    }
+    CHECK(!pipe_count && appl_exit());
+    return 0;
+}
 /* Distinct user contexts do not share retained window metadata, even when
  * the mocked kernel session is shared as on the current CUIS backend. */
 static int window_context_checks(void)
@@ -2363,6 +2380,7 @@ int main(void)
     CHECK(lifecycle_poll_case(FALSE) == 0 && lifecycle_poll_case(TRUE) == 0);
     CHECK(buffered_classic_retry() == 0);
     CHECK(buffered_reader_owner() == 0);
+    CHECK(partial_classic_reads() == 0);
     /* Two GUI clients share one PROCESS/PID; normal routes use AES IDs. */
     {
         char name[9];

@@ -621,22 +621,36 @@ short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
 }
 
 /* A staged read may include one whole record beyond the WORD-sized request.
- * Protected headers occupy complete, disjoint 16-byte ranges. Their start
- * offsets fit in a WORD since records are staged only below the read target. */
+ * Offsets fit in a WORD within the byte buffer. Protected headers occupy
+ * disjoint 16-byte ranges and are staged only below the read target. */
 #define AES_LEGACY_CAPACITY (2U * (INT16_MAX + 1U))
 #define AES_LEGACY_CONTROL_LIMIT (INT16_MAX / PTOS_AES_WORD_MESSAGE_SIZE + 1U)
 
-static void discard_classic(AES_APP_CONTEXT *app, UWORD *controls, ULONG length)
+static void discard_classic(AES_APP_CONTEXT *app, const UWORD *controls, ULONG length)
 {
-    ULONG i, kept = 0;
-
-    for (i = 0; i < app->legacy_controls; i++)
-        if (controls[i] >= length)
-            controls[kept++] = controls[i] - length;
-    app->legacy_controls = kept;
+    app->legacy_offset += length;
+    while (app->legacy_controls && controls[app->legacy_control_first] < app->legacy_offset) {
+        app->legacy_control_first = (app->legacy_control_first + 1) % AES_LEGACY_CONTROL_LIMIT;
+        app->legacy_controls--;
+    }
     app->legacy_stale_bytes -= min(app->legacy_stale_bytes,length);
     app->legacy_bytes -= length;
-    memmove(app->legacy_messages,app->legacy_messages + length,app->legacy_bytes);
+    if (!app->legacy_bytes) app->legacy_offset = 0;
+}
+
+static UBYTE *classic_tail(AES_APP_CONTEXT *app, UWORD *controls, ULONG size)
+{
+    ULONG i;
+
+    if (app->legacy_offset + app->legacy_bytes + size > AES_LEGACY_CAPACITY) {
+        memmove(app->legacy_messages,app->legacy_messages + app->legacy_offset,app->legacy_bytes);
+        for (i = 0; i < app->legacy_controls; i++) {
+            ULONG index = (app->legacy_control_first + i) % AES_LEGACY_CONTROL_LIMIT;
+            controls[index] -= app->legacy_offset;
+        }
+        app->legacy_offset = 0;
+    }
+    return app->legacy_messages + app->legacy_offset + app->legacy_bytes;
 }
 
 /* Materialize only enough complete records to satisfy the classic stream
@@ -655,22 +669,23 @@ static LONG read_classic(void *data, LONG length, AESGLOBAL *global, BOOL pollin
         WORD classic[8];
 
         if (app->legacy_bytes >= (ULONG)length) {
+            const UBYTE *head = app->legacy_messages + app->legacy_offset;
             if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)data,length,0) != E_OK) return EIMBA;
             controls = (UWORD *)(app->legacy_messages + AES_LEGACY_CAPACITY);
             if (!payload && length == PTOS_AES_WORD_MESSAGE_SIZE) {
                 BOOL stale_window, untrusted_control;
 
-                aes_message_copy(classic,app->legacy_messages,app->classic_be_words);
+                aes_message_copy(classic,head,app->classic_be_words);
                 stale_window = app->legacy_stale_bytes && classic[0] >= WM_REDRAW &&
                     classic[0] <= WM_MOVED && classic[3] > 0;
                 untrusted_control = aes_lifecycle_control((UWORD)classic[0]) &&
-                    (!app->legacy_controls || controls[0] != 0);
+                    (!app->legacy_controls || controls[app->legacy_control_first] != app->legacy_offset);
                 if (stale_window || untrusted_control) {
                     discard_classic(app,controls,length);
                     continue;
                 }
             }
-            memcpy(data,app->legacy_messages,length);
+            memcpy(data,head,length);
             discard_classic(app,controls,length);
             return length;
         }
@@ -680,7 +695,7 @@ static LONG read_classic(void *data, LONG length, AESGLOBAL *global, BOOL pollin
         if ((LONG)aes_gemdos_call(0x17d,(uintptr_t)data,length,0) != E_OK) return EIMBA;
         result = aes_lifecycle_record_prepare(global,&record,info.name,FALSE,polling);
         if (result < 0) return result;
-        if (!result) {
+        if (!result || (kind == PTOS_AES_FRAME_NATIVE && (info.name > UINT16_MAX || info.size != 12))) {
             result = receive_message(app->message_fd,&record,NULL,0);
             if (result < 0) return result;
             continue;
@@ -690,13 +705,13 @@ static LONG read_classic(void *data, LONG length, AESGLOBAL *global, BOOL pollin
             if ((QUAD)address <= 0) return ENSMEM;
             app->legacy_messages = (UBYTE *)(uintptr_t)address;
         }
-        tail = app->legacy_messages + app->legacy_bytes;
+        controls = (UWORD *)(app->legacy_messages + AES_LEGACY_CAPACITY);
+        tail = classic_tail(app,controls,kind == PTOS_AES_FRAME_NATIVE ? sizeof(classic) : info.size);
         result = receive_message(app->message_fd,&record,tail,info.size);
         if (result < 0) return result;
         if (kind == PTOS_AES_FRAME_NATIVE) {
             unsigned word;
-            if (info.name > UINT16_MAX || result != 12 ||
-                (info.name == CH_EXIT && record.provenance != PTOS_RECORD_CHILD_EXIT)) continue;
+            if (result != 12) continue;
             classic[0] = info.name;
             classic[1] = info.sender;
             for (word = 0; word < 6; word++)
@@ -717,8 +732,9 @@ static LONG read_classic(void *data, LONG length, AESGLOBAL *global, BOOL pollin
             aes_message_copy(tail,classic,app->classic_be_words);
         }
         if (result == PTOS_AES_WORD_MESSAGE_SIZE && record.provenance != PTOS_RECORD_APPLICATION) {
-            controls = (UWORD *)(app->legacy_messages + AES_LEGACY_CAPACITY);
-            controls[app->legacy_controls++] = app->legacy_bytes;
+            ULONG index = (app->legacy_control_first + app->legacy_controls) % AES_LEGACY_CONTROL_LIMIT;
+            controls[index] = app->legacy_offset + app->legacy_bytes;
+            app->legacy_controls++;
         }
         aes_lifecycle_record_finish(global,&record,info.name);
         app->legacy_bytes += result;
