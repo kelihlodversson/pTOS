@@ -446,6 +446,15 @@ static int context_checks(void)
     GEM_TEST_CHECK(!first.ap_ptree && !first.ap_rsclen);
     GEM_TEST_CHECK(mt_appl_init(&second) > 0 && second.ap_id != id && second.ap_3resv && second.ap_3resv != context);
     GEM_TEST_CHECK(((AES_APP_CONTEXT *)second.ap_3resv)->session != session);
+    {
+        LONG fd = ((AES_APP_CONTEXT *)second.ap_3resv)->message_fd;
+        LONG capacity = 4096, length = sizeof(capacity);
+
+        GEM_TEST_CHECK(raw(1,GEMDOS_FSETSOCKOPT32,fd,PTOS_SOL_SOCKET,PTOS_SO_RCVBUF,
+                           (uintptr_t)&capacity,sizeof(capacity),0) == EOPNOTSUPP);
+        GEM_TEST_CHECK(raw(1,GEMDOS_FGETSOCKOPT32,fd,PTOS_SOL_SOCKET,PTOS_SO_RCVBUF,
+                           (uintptr_t)&capacity,(uintptr_t)&length,0) == E_OK && capacity == 65536);
+    }
     for (i = 0; i < sizeof(bytes); i++) bytes[i] = i % 251;
     GEM_TEST_CHECK(mt_appl_write_16(second.ap_id,7,bytes,&first));
     GEM_TEST_CHECK(!mt_appl_read_16(APR_NOWAIT,16,received,&second));

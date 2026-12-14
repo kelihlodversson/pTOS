@@ -1294,6 +1294,8 @@ static LONG socket_option(LOCAL_SOCKET *socket, BOOL set, const ULONG args[6])
             limit = &socket->receive_capacity;
         else
             return ENOPROTOOPT;
+        if (socket->mailbox_id)
+            return EOPNOTSUPP;
         if (args[4] != sizeof(value))
             return EINVAL;
         rc = socket_copy(args[3], &value, sizeof(value), FALSE);

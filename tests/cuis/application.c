@@ -2030,6 +2030,30 @@ static int lifecycle_poll_case(BOOL split)
     CHECK(appl_exit()); executable_name = "GemTest.Prg"; entry_type = PTOS_ENTRY_PROGRAM;
     return 0;
 }
+static int buffered_classic_retry(void)
+{
+    AES_APP_CONTEXT *app;
+    WORD first[8] = {123}, filtered[8] = {WM_REDRAW,0,0,1}, last[8] = {124}, message[8];
+    ULONG i, waits;
+
+    CHECK(appl_init() == 7);
+    CHECK(appl_write(7,sizeof(first),first) && appl_read(APR_NOWAIT,sizeof(message),message));
+    app = aes_app_context(&aes_global);
+    for (i = 0; i < 2; i++) {
+        ULONG offset;
+
+        for (offset = 0; offset < 20 * sizeof(filtered); offset += sizeof(filtered))
+            __builtin_memcpy(app->legacy_messages + offset,filtered,sizeof(filtered));
+        __builtin_memcpy(app->legacy_messages + offset,last,sizeof(last));
+        app->legacy_stale_bytes = offset;
+        app->legacy_bytes = offset + sizeof(last);
+        waits = wait_calls;
+        CHECK(i ? evnt_mesag(message) : appl_read(7,sizeof(message),message));
+        CHECK(!__builtin_memcmp(message,last,sizeof(message)) && !app->legacy_bytes && !pipe_count && wait_calls == waits);
+    }
+    CHECK(appl_exit());
+    return 0;
+}
 /* Distinct user contexts do not share retained window metadata, even when
  * the mocked kernel session is shared as on the current CUIS backend. */
 static int window_context_checks(void)
@@ -2310,6 +2334,7 @@ int main(void)
         executable_name = "GemTest.Prg";
     }
     CHECK(lifecycle_poll_case(FALSE) == 0 && lifecycle_poll_case(TRUE) == 0);
+    CHECK(buffered_classic_retry() == 0);
     /* Two GUI clients share one PROCESS/PID; normal routes use AES IDs. */
     {
         char name[9];

@@ -811,6 +811,9 @@ static short read_application(short id, short length, void *buffer, AESGLOBAL *g
         }
         if (result != EAGAIN || id == APR_NOWAIT) return 0;
         if (aes_event_interrupted(global)) return 0;
+        /* Filtering may exhaust the per-pass budget with complete messages
+         * still buffered locally. The socket cannot wake us for those bytes. */
+        if (app->legacy_bytes >= (ULONG)length && !aes_lifecycle_wait_display(global)) continue;
         {
             ULONG mask = (aes_lifecycle_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_MESSAGE | CUIS_READY_CHILD) |
                 (aes_frames_suspended(global) ? 0 : aes_frames_wait_display(global) ? CUIS_READY_DISPLAY : CUIS_READY_NOTICE) |
