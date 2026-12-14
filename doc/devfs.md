@@ -21,7 +21,8 @@ drive paths retain their existing meaning. Each block node exposes the
 contents of one physical unit, including its partition table. Byte access
 uses the device's sector size and the GEMDOS byte-offset range. Raw readers
 coordinate with filesystem writeback and raw writes require an unmounted
-unit.
+unit. A readable floppy without a usable geometry exposes its boot sector
+for inspection and repair.
 
 ## Pseudoterminals
 

@@ -1296,8 +1296,11 @@ LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG first,
         return ESECNF;
     if (volume->unit < NUMFLOPPIES) {
         const GEOMETRY *geo = &blkdev[volume->unit].geometry;
-        rc = floppy_rw(write ? RW_WRITE : RW_READ, data, sectors, first, geo->spt,
-                       geo->sides, volume->unit);
+        BOOL boot_only = volume->sectors == 1;
+
+        /* The proven boot sector does not need a BPB geometry. */
+        rc = floppy_rw(write ? RW_WRITE : RW_READ, data, sectors, first,
+                       boot_only ? 1 : geo->spt, boot_only ? 1 : geo->sides, volume->unit);
         if (rc == E_CHNG)
             xfs_bio_disk_lost(volume->unit);
         return rc;

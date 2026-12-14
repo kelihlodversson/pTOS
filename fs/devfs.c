@@ -94,6 +94,8 @@ static long _cdecl device_close(FILEPTR *file, int pid)
 }
 
 #if CONF_WITH_XFS_BIO
+static BOOL floppy_boot_only[NUMFLOPPIES];
+
 static BOOL block_unit(unsigned unit)
 {
     return unit < UNITSNUM && units[unit].valid &&
@@ -113,20 +115,32 @@ static BOOL classic_mount(unsigned unit)
 static LONG block_geometry(unsigned unit, BOOL probe, XFS_BIO_VOLUME *volume)
 {
     const UNIT *disk;
+    ULONG sectors;
 
     if (!block_unit(unit))
         return EUNDEV;
-    if (probe && unit < NUMFLOPPIES) {
+    if (unit < NUMFLOPPIES) {
         /* The mounted filesystem owns acknowledgement of media changes. */
-        BOOL reprobe = !classic_mount(unit) && !xfs_bio_owns_drive(unit);
+        BOOL mounted = classic_mount(unit) || xfs_bio_owns_drive(unit);
 
-        return xfs_bio_volume(unit, reprobe, volume);
+        if (probe && !mounted) {
+            LONG rc;
+
+            rc = xfs_bio_raw_floppy_volume(unit, volume);
+            if (rc == E_OK) floppy_boot_only[unit] = volume->sectors == 1;
+            return rc;
+        }
+        if (probe)
+            return xfs_bio_volume(unit, FALSE, volume);
+        sectors = floppy_boot_only[unit] && !mounted ? 1 : blkdev[unit].size;
+    } else {
+        sectors = units[unit].size;
     }
     disk = &units[unit];
     /* Getbpb caches the inserted floppy's capacity in the logical drive.
      * A floppy node is also visible before its first open probes media. */
     *volume = (XFS_BIO_VOLUME){ .unit = unit,
-                                .sectors = unit < NUMFLOPPIES ? blkdev[unit].size : disk->size,
+                                .sectors = sectors,
                                 .sector_size = 1UL << disk->psshift,
                                 .removable = (disk->features & UNIT_REMOVABLE) != 0 };
     return E_OK;

@@ -22,6 +22,7 @@ typedef struct {
 } XFS_BIO_VOLUME;
 
 LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *volume);
+LONG xfs_bio_raw_floppy_volume(WORD unit, XFS_BIO_VOLUME *volume);
 #if XFS_BIO_PARTITION_SLOTS
 WORD xfs_bio_device_limit(void);
 ULONG xfs_bio_partition_generation(WORD device);

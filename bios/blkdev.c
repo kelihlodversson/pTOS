@@ -734,7 +734,7 @@ WORD get_shift(ULONG blocksize)
  * implement the Mediach flush as documented in Compendium
  */
 
-LONG blkdev_getbpb(WORD dev)
+static LONG getbpb(WORD dev, BOOL *floppy_readable)
 {
     BLKDEV *bdev = blkdev + dev;
     struct bs *b;
@@ -793,12 +793,17 @@ LONG blkdev_getbpb(WORD dev)
      * checksums later on
      */
     n = (unit < NUMFLOPPIES) ? CHKSUM_SECTORS : 1;
-    do {
-        ret = blkdev_rwabs(RW_READ | RW_NOMEDIACH | RW_NOTRANSLATE,
-                           dskbufp, n, -1, unit, bdev->start);
-        if (ret < 0L)
-            ret = call_etv_critic((WORD)ret,dev);
-    } while(ret == CRITIC_RETRY_REQUEST);
+    if (floppy_readable) {
+        /* Read the start of track zero without relying on a previous BPB. */
+        ret = floppy_rw(RW_READ, dskbufp, n, 0, n, 1, unit);
+    } else {
+        do {
+            ret = blkdev_rwabs(RW_READ | RW_NOMEDIACH | RW_NOTRANSLATE,
+                               dskbufp, n, -1, unit, bdev->start);
+            if (ret < 0L)
+                ret = call_etv_critic((WORD)ret,dev);
+        } while(ret == CRITIC_RETRY_REQUEST);
+    }
 
     if (ret < 0L)
     {
@@ -808,6 +813,13 @@ LONG blkdev_getbpb(WORD dev)
 
     b = (struct bs *)dskbufp;
     b16 = (struct fat16_bs *)dskbufp;
+    if (floppy_readable) {
+        /* Identify the media independently of whether it has a FAT BPB. */
+        memcpy(bdev->serial, b->serial, 3);
+        memcpy(bdev->serial2, b16->serial2, 4);
+        flop_checksum(unit, dskbufp);
+        *floppy_readable = TRUE;
+    }
 
     /* don't login a disk if the logical sector size is too large */
     recsiz = getiword(b->bps);
@@ -934,12 +946,12 @@ LONG blkdev_getbpb(WORD dev)
     /* additional geometry info */
     bdev->geometry.sides = getiword(b->sides);
     bdev->geometry.spt = getiword(b->spt);
-    memcpy(bdev->serial,b->serial,3);
-    memcpy(bdev->serial2,b16->serial2,4);
-
-    /* store checksums iff floppy drive */
-    if (unit < NUMFLOPPIES)
-        flop_checksum(unit, dskbufp);
+    if (!floppy_readable) {
+        memcpy(bdev->serial,b->serial,3);
+        memcpy(bdev->serial2,b16->serial2,4);
+        if (unit < NUMFLOPPIES)
+            flop_checksum(unit, dskbufp);
+    }
 
     KDEBUG(("bpb[dev=%d] = {\n  recsiz = %u;\n  clsiz  = %d;\n",
             dev,bdev->bpb.recsiz,bdev->bpb.clsiz));
@@ -951,6 +963,11 @@ LONG blkdev_getbpb(WORD dev)
 
     /* truncated on x86-64; refused to a user process (doc/kernel-pointers.txt) */
     return (LONG)(uintptr_t)&bdev->bpb;
+}
+
+LONG blkdev_getbpb(WORD dev)
+{
+    return getbpb(dev, NULL);
 }
 
 /*
@@ -1073,6 +1090,28 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
     out->sector_size = 1UL << disk->psshift;
     out->removable = (disk->features & UNIT_REMOVABLE) != 0;
     memcpy(out->id, partition->id, sizeof(out->id));
+    return E_OK;
+}
+
+LONG xfs_bio_raw_floppy_volume(WORD unit, XFS_BIO_VOLUME *out)
+{
+    BOOL readable = FALSE;
+
+    if (unit < 0 || unit >= NUMFLOPPIES || !units[unit].valid)
+        return EUNDEV;
+    if (xfs_bio_owns_unit(unit))
+        return EACCDN;
+    if (getbpb(unit, &readable) && xfs_bio_volume(unit, FALSE, out) == E_OK)
+        return E_OK;
+    if (!readable) {
+        blkdev[unit].mediachange = MEDIACHANGE;
+        return ESECNF;
+    }
+
+    /* Sector zero is physically track 0, side 0, sector 1. Without
+     * trustworthy geometry the other linear offsets cannot be mapped. */
+    *out = (XFS_BIO_VOLUME){ .unit = unit, .sectors = 1,
+                            .sector_size = SECTOR_SIZE, .removable = TRUE };
     return E_OK;
 }
 

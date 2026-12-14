@@ -8,8 +8,8 @@
 UNIT units[UNITSNUM];
 BLKDEV blkdev[BLKDEVNUM];
 DMD *drvtbl[BLKDEVNUM];
-static BOOL bio_mounted;
-static unsigned floppy_probes, sync_calls;
+static BOOL bio_mounted, invalid_bpb;
+static unsigned floppy_probes, sync_calls, boot_writes;
 
 /* Other endpoints share the provider's table but cannot take part in this test. */
 const DEVDRV pty_master_device = {0}, pty_slave_device = {0};
@@ -42,17 +42,25 @@ long kernel_trap(long call, long a, long b, long c, long d)
 
 LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 {
-    assert(drive == 0);
-    if (probe) {
-        floppy_probes++;
-        if (bio_mounted) return ESECNF; /* Getbpb refuses to disturb mounted media. */
-        blkdev[drive].size = 2880;
-        blkdev[drive].mediachange = MEDIANOCHANGE;
-    }
+    assert(drive == 0 && !probe);
     if (!blkdev[drive].size) return ESECNF;
     *out = (XFS_BIO_VOLUME){ .unit = drive, .sectors = blkdev[drive].size, .sector_size = 512,
                             .removable = TRUE };
     return E_OK;
+}
+
+LONG xfs_bio_raw_floppy_volume(WORD unit, XFS_BIO_VOLUME *out)
+{
+    assert(unit == 0 && !bio_mounted);
+    floppy_probes++;
+    blkdev[unit].mediachange = MEDIANOCHANGE;
+    if (invalid_bpb) {
+        *out = (XFS_BIO_VOLUME){ .unit = unit, .sectors = 1,
+                                .sector_size = 512, .removable = TRUE };
+        return E_OK;
+    }
+    blkdev[unit].size = 2880;
+    return xfs_bio_volume(unit, FALSE, out);
 }
 
 LONG xfs_bio_media(WORD drive)
@@ -63,14 +71,15 @@ LONG xfs_bio_media(WORD drive)
 
 LONG disk_mediach(UWORD unit) { (void)unit; abort(); }
 BOOL xfs_bio_owns_drive(WORD drive) { assert(drive == 0); return bio_mounted; }
-BOOL xfs_bio_owns_unit(UWORD unit) { (void)unit; abort(); }
+BOOL xfs_bio_owns_unit(UWORD unit) { assert(unit == 0); return bio_mounted; }
 LONG fs_sync(void) { sync_calls++; return E_OK; }
 BOOL pty_live(const PTY_PAIR *pair) { (void)pair; abort(); }
 unsigned pty_number(const PTY_PAIR *pair) { (void)pair; abort(); }
 
 LONG xfs_bio_raw_access(UWORD unit, ULONG sector, UWORD count, BOOL write)
 {
-    assert(unit == 0 && sector < 2880 && count == 1 && !write);
+    assert(unit == 0 && sector < 2880 && count == 1);
+    if (write) assert(invalid_bpb && sector == 0);
     return E_OK;
 }
 
@@ -80,8 +89,13 @@ LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG sector,
     UBYTE *bytes = data;
     ULONG i;
 
-    assert(volume->unit == 0 && volume->sectors == 2880 && volume->sector_size == 512);
-    assert(!write && count == 1);
+    assert(volume->unit == 0 && volume->sectors == (invalid_bpb ? 1 : 2880) && volume->sector_size == 512);
+    assert(count == 1);
+    if (write) {
+        assert(invalid_bpb && sector == 0 && bytes[0] == 0 && bytes[511] == 0x55);
+        boot_writes++;
+        return E_OK;
+    }
     for (i = 0; i < volume->sector_size; i++) bytes[i] = (UBYTE)(sector + i);
     return E_OK;
 }
@@ -121,6 +135,20 @@ int main(void)
     /* Once the filesystem has accepted the current disk, a raw read syncs it. */
     blkdev[0].mediachange = MEDIANOCHANGE;
     assert(block_read(&file, data, sizeof(data)) == 32 && sync_calls == 1);
+
+    drvtbl[0] = NULL;
+    invalid_bpb = TRUE;
+    assert(block_open(&file) == E_OK && floppy_probes == 2);
+    assert(device_stat(&file.fc, &attr) == E_OK && attr.size == 512);
+    file.pos = block_seek(&file, -32, 2);
+    assert(file.pos == 512 - 32);
+    assert(block_read(&file, data, sizeof(data)) == 32);
+    for (i = 0; i < 32; i++) assert((UBYTE)data[i] == (UBYTE)(480 + i));
+    file.pos = 511;
+    data[0] = 0x55;
+    assert(block_write(&file, data, 2) == 1 && boot_writes == 1);
+    file.pos = 512;
+    assert(block_write(&file, data, 1) == ENOSPC && boot_writes == 1);
     puts("Devfs floppy geometry, mounted media changes and raw reads: PASS");
     return 0;
 }
