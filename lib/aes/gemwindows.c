@@ -674,6 +674,29 @@ static WORD backing_offset(LONG origin, LONG extent, LONG display, LONG span, LO
     return max(0,min(extent-span,first-(span-display)/2));
 }
 
+/* Intersect both backings with the old work area in window coordinates.
+ * The old frame and shadow may now be inside the enlarged work area. */
+static BOOL retained_work(const struct gem_window *window, const struct window_backing *next,
+                          WORD keep[4], AESGLOBAL *global)
+{
+    const struct window_backing *old = &window->backing;
+    GRECT work;
+    LONG left, top, right, bottom;
+    if (!mt_wind_calc(WC_WORK,window->kind,0,0,window->current.g_w,window->current.g_h,
+                      &work.g_x,&work.g_y,&work.g_w,&work.g_h,global)) return FALSE;
+    left = max(work.g_x,max(old->x,next->x));
+    top = max(work.g_y,max(old->y,next->y));
+    right = min((LONG)work.g_x+work.g_w,min((LONG)old->x+old->width,(LONG)next->x+next->width));
+    bottom = min((LONG)work.g_y+work.g_h,min((LONG)old->y+old->height,(LONG)next->y+next->height));
+    if (right > left && bottom > top) {
+        keep[0] = left-next->x;
+        keep[1] = top-next->y;
+        keep[2] = right-next->x;
+        keep[3] = bottom-next->y;
+    }
+    return TRUE;
+}
+
 static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visible,
                        AESGLOBAL *global, struct window_backing *old_backing)
 {
@@ -693,10 +716,24 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
         replacement.height = height;
         if (!backing->surface || width != backing->width || height != backing->height ||
             replacement.x != backing->x || replacement.y != backing->y) {
+            /* Opening raises the window. A hollow W_WORK uses the background
+             * pen even when its unused fill colour is black (0x1101). */
+            const WORD *colours = window->open && (window->kind & FRAME_GADGETS) ?
+                                  state.colours : window->top_colours;
+            WORD work = colours[W_WORK];
+            WORD pen = (work & 0x70) ? work & 15 : WHITE;
+            WORD keep[4] = {0};
+            if (window->open && backing->surface &&
+                !retained_work(window,&replacement,keep,global)) return FALSE;
             if (aes_vdi_surface_create(width,height,CDIS_XRGB8888_LE,&replacement.fd,&replacement.surface) != E_OK)
                 return FALSE;
             vdi_surface_copy_overlap(replacement.surface,backing->surface,
                                      replacement.x-backing->x,replacement.y-backing->y);
+            if (aes_vdi_prefill(graphics->surface_handle,graphics->render_context,
+                                replacement.surface,width,height,pen,keep) != E_OK) {
+                discard_backing(&replacement);
+                return FALSE;
+            }
         }
     }
     if (!configure_native(window,border)) { discard_backing(&replacement); return FALSE; }

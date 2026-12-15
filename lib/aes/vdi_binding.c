@@ -7,10 +7,10 @@
 #include <mint/osbind.h>
 
 static short open_workstation(VDI_RENDER_CONTEXT *context,
-                              short parent, short device[45], short sizes[12])
+                              short parent, short device[45], short sizes[12], short fill_pen)
 {
     short control[15] = {parent ? 100 : 1, 0, 0, 11, 0, 0, parent};
-    short input[11] = {1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 2};
+    short input[11] = {1, 1, 1, 1, 1, 1, 1, fill_pen >= 0, 1, fill_pen >= 0 ? fill_pen : 1, 2};
     VDIPB pb = {control, input, 0, device, sizes};
     if (context) vdi_open_context(&pb, context);
     else vdi_dispatch(&pb);
@@ -19,12 +19,12 @@ static short open_workstation(VDI_RENDER_CONTEXT *context,
 
 short aes_vdi_open_context(VDI_RENDER_CONTEXT *context, short device[45], short sizes[12])
 {
-    return open_workstation(context, 0, device, sizes);
+    return open_workstation(context, 0, device, sizes, -1);
 }
 
 short aes_vdi_open_child(short parent, short device[45], short sizes[12])
 {
-    return open_workstation(0, parent, device, sizes);
+    return open_workstation(0, parent, device, sizes, -1);
 }
 
 int32_t aes_vdi_command(short handle, short opcode, short point_count, short int_count,
@@ -64,6 +64,40 @@ int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format, i
     result = vdi_surface_map(backing, 0, 0, surface);
     if (result) Fclose(backing);
     else *fd = backing;
+    return result;
+}
+
+int32_t aes_vdi_prefill(short parent, VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
+                        short width, short height, short pen, const short keep[4])
+{
+    /* Half-open strips around the retained work area, in backing coordinates. */
+    const short strips[4][4] = {
+        {0,0,width,keep[1]}, {0,keep[3],width,height},
+        {0,keep[1],keep[0],keep[3]}, {keep[2],keep[1],width,keep[3]}
+    };
+    short device[45], sizes[12];
+    short handle = open_workstation(0,parent,device,sizes,pen);
+    int32_t x, y, result = E_OK;
+    int i;
+    if (!handle) return ENSMEM;
+
+    /* The private workstation clips to the display. Tile larger backings
+     * by placing each strip's next tile at the workstation origin. */
+    for (i = 0; i < 4; i++) {
+        const short *r = strips[i];
+        for (y = r[1]; y < r[3]; y += device[1]+1L) {
+            for (x = r[0]; x < r[2]; x += device[0]+1L) {
+                short bounds[4] = {0,0,r[2]-x-1,r[3]-y-1};
+                int32_t token = vdi_context_begin(context,surface,-x,-y,0);
+                if (token < 0) { result = token; goto done; }
+                result = aes_vdi_command(handle,114,2,0,bounds,0,0,0);
+                if (vdi_context_end(context,token) != E_OK) result = EINVAL;
+                if (result != E_OK) goto done;
+            }
+        }
+    }
+done:
+    aes_vdi_command(handle,101,0,0,0,0,0,0);
     return result;
 }
 

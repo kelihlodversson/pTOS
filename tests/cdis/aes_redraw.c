@@ -145,6 +145,7 @@ int test_aes_redraw(void)
     VERIFY(scene_workstation_pixel(userdef_handle,front_region.g_x,front_region.g_y) == -1);
     VERIFY(mt_wind_update(BEG_UPDATE,&aes));
     VERIFY(mt_wind_get_grect(rear,WF_FIRSTXYWH,&rear_region,&aes) && rear_region.g_w > 2);
+    VERIFY(scene_workstation_pixel(userdef_handle,rear_region.g_x+1,rear_region.g_y+1) == WHITE);
     VERIFY(paint_colour(&aes,&rear_region,RED));
     VERIFY(scene_workstation_pixel(userdef_handle,rear_region.g_x+1,rear_region.g_y+1) == RED);
     VERIFY(mt_wind_get_grect(front,WF_CURRXYWH,&ignored,&aes));
@@ -172,9 +173,13 @@ int test_aes_redraw(void)
     VERIFY(mt_wind_update(BEG_UPDATE,&aes));
     VERIFY(mt_wind_get_grect(front,WF_FIRSTXYWH,&front_region,&aes));
     VERIFY(scene_workstation_pixel(userdef_handle,front_region.g_x+1,front_region.g_y+1) == BLUE);
+    VERIFY(mt_wind_set(front,WF_COLOR,W_WORK,0x1172,0x1172,0,&aes));
     VERIFY(mt_wind_set(front,WF_CURRXYWH,400,110,200,170,&aes));
     VERIFY(scene_workstation_pixel(userdef_handle,front_region.g_x+1,front_region.g_y+1) == -1);
     VERIFY(mt_wind_get_grect(front,WF_FIRSTXYWH,&front_region,&aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,front_region.g_x+1,front_region.g_y+1) == BLUE);
+    VERIFY(scene_workstation_pixel(userdef_handle,579,160) == RED); /* old frame */
+    VERIFY(scene_workstation_pixel(userdef_handle,590,160) == RED);
     VERIFY(paint_colour(&aes,&front_region,BLUE));
     VERIFY(scene_workstation_pixel(userdef_handle,front_region.g_x+1,front_region.g_y+1) == BLUE);
     VERIFY(mt_wind_close(front,&aes));

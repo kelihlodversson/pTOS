@@ -1023,6 +1023,19 @@ int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format,
 }
 void aes_vdi_surface_close(int fd) { if (fd < 6) __builtin_trap(); }
 void aes_vdi_surface_unmap(VDI_SURFACE *surface) { free(surface); }
+static short prefill_pen;
+static BOOL prefill_failure;
+static short retained_area[4];
+int32_t aes_vdi_prefill(short parent, VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
+                        short width, short height, short pen, const short keep[4])
+{
+    (void)context;
+    if (!parent || !surface || width <= 0 || height <= 0) __builtin_trap();
+    if (prefill_failure) return ENSMEM;
+    prefill_pen = pen;
+    __builtin_memcpy(retained_area,keep,sizeof(retained_area));
+    return E_OK;
+}
 void vdi_surface_copy_overlap(VDI_SURFACE *dst, const VDI_SURFACE *src, int16_t dx, int16_t dy)
 {
     (void)dst; (void)src; (void)dx; (void)dy;
@@ -1205,12 +1218,19 @@ static int window_failures(void)
     CHECK(wind_create(0, 0, 0, 10, 10) == -1 && native_windows[0] == 0);
     window_override_identifier = 0;
     id = wind_create(0, 0, 0, 10, 10); CHECK(id > 0);
+    prefill_failure = TRUE;
+    CHECK(!wind_open(id,1,2,10,20));
+    prefill_failure = FALSE;
     window_error_fn = CUIS_WINDOW_SHOW; window_error = EAGAIN;
     CHECK(wind_open(id, 1, 2, 10, 20) == 0);
     CHECK(wind_get(id, WF_CURRXYWH, &x, &y, &w, &h) == 1 && !(x | y | w | h));
     window_error_fn = 0; CHECK(wind_open(id, 1, 2, 10, 20) == 1);
+    CHECK(prefill_pen == WHITE && !retained_area[2] && !retained_area[3]);
+    CHECK(wind_set(id,WF_COLOR,W_WORK,0x1172,0x1172,0));
     window_error_fn = CUIS_WINDOW_CONFIGURE; window_error = EAGAIN;
     CHECK(wind_set(id, WF_CURRXYWH, 5, 6, 30, 40) == 0);
+    CHECK(prefill_pen == RED && retained_area[0] == 1 && retained_area[1] == 1 &&
+          retained_area[2] == 9 && retained_area[3] == 19);
     CHECK(wind_get(id, WF_CURRXYWH, &x, &y, &w, &h) == 1 && x == 1 && y == 2 && w == 10 && h == 20);
     window_error_fn = CUIS_WINDOW_HIDE;
     CHECK(wind_close(id) == 0);
