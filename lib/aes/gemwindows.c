@@ -83,7 +83,10 @@ static BOOL end_redraw(AES_APP_CONTEXT *app, unsigned int level)
     AES_WINDOW_STATE *windows = &app->windows;
     LONG token = windows->redraw_tokens[level];
     if (!token) return TRUE;
-    if (vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
+    /* The outer classic selection outlives END_UPDATE and an empty
+     * WF_NEXTXYWH. Nested scopes still pop back to their previous target. */
+    if (token != windows->classic_target &&
+        vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
     windows->redraw_tokens[level] = 0;
     windows->redraw_scopes--;
 #if CONF_WITH_AES_OPAQUE_MOVES
@@ -143,13 +146,19 @@ static BOOL begin_legacy_redraw(AESGLOBAL *global)
     return TRUE;
 }
 
-static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
+static LONG bind_target(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
                          const GRECT *rect)
 {
     LONG right = min((LONG)rect->g_x + rect->g_w,(LONG)32768);
     LONG bottom = min((LONG)rect->g_y + rect->g_h,(LONG)32768);
     WORD clip[4] = { rect->g_x, rect->g_y, right-1, bottom-1 };
-    LONG token = vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
+    return vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
+}
+
+static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
+                         const GRECT *rect)
+{
+    LONG token = bind_target(app,surface,x,y,rect);
     if (token > 0) app->windows.redraw_scopes++;
     return token;
 }
@@ -157,22 +166,48 @@ static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WOR
 static BOOL select_redraw(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD y, const GRECT *rect)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
-    unsigned int level;
-    ULONG dialogs = app->windows.frame_dialogs;
+    AES_WINDOW_STATE *windows = &app->windows;
+    unsigned int level = windows->update_depth ? windows->update_depth-1 : 0;
+    ULONG dialogs = windows->frame_dialogs;
+    BOOL retain;
     LONG token;
-    if (!app->graphics.surface_handle || !app->windows.update_depth) return TRUE;
-    if (app->windows.redraw_owner_tid != aes_redraw_tid()) return TRUE;
-    if (dialogs && dialogs <= GEM_UPDATE_LIMIT && app->windows.dialogs[dialogs-1].layer.token &&
-        app->windows.update_depth <= app->windows.dialogs[dialogs-1].update_depth) return TRUE;
-    level = app->windows.update_depth-1;
-    if (!end_redraw(app,level)) return FALSE;
+
+    if (!app->graphics.surface_handle) return TRUE;
+    if (windows->update_depth) {
+        if (windows->redraw_owner_tid != aes_redraw_tid()) return TRUE;
+        if (dialogs && dialogs <= GEM_UPDATE_LIMIT && windows->dialogs[dialogs-1].layer.token &&
+            windows->update_depth <= windows->dialogs[dialogs-1].update_depth) return TRUE;
+        if (!end_redraw(app,level)) return FALSE;
+    }
     if (!surface || !rect->g_w || !rect->g_h) return aes_end_legacy_redraw(global);
-    token = begin_redraw(app,surface,x,y,rect);
-    if (token < 0) {
+
+    /* A classic client may blit between region enumeration and BEG_UPDATE.
+     * Keep one clipped, thread-owned VDI binding without holding CUIS. The
+     * existing move/close paths revoke its surface just like a scoped one. */
+    retain = global->ap_4resv == CLASSIC_CONTEXT_TAG && !level &&
+             !windows->redraw_scopes && !dialogs && !windows->frame_overlays;
+    if (!windows->update_depth) {
+        ULONG tid;
+        if (!retain) return TRUE;
+        tid = aes_redraw_tid();
+        if (windows->classic_target && windows->redraw_owner_tid != tid) return TRUE;
+        windows->redraw_owner_tid = tid;
+    }
+    if (retain && windows->classic_target) {
+        if (vdi_context_end(app->graphics.render_context,windows->classic_target) != E_OK)
+            return FALSE;
+        windows->classic_target = 0;
+    }
+    token = bind_target(app,surface,x,y,rect);
+    if (token <= 0) {
         (void)aes_end_legacy_redraw(global);
         return FALSE;
     }
-    app->windows.redraw_tokens[level] = token;
+    if (retain) windows->classic_target = token;
+    if (windows->update_depth) {
+        windows->redraw_scopes++;
+        windows->redraw_tokens[level] = token;
+    }
     return TRUE;
 }
 
@@ -403,6 +438,19 @@ static BOOL begin_message_redraw(const WORD message[8], AESGLOBAL *global, LONG 
 
 BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
 {
+    if (message[0] == WM_ARROWED || message[0] == WM_HSLID || message[0] == WM_VSLID) {
+        AES_APP_CONTEXT *app = aes_app_context(global);
+        struct gem_window *window;
+        GRECT work;
+        /* Scroll messages carry an action or slider value, not damage. */
+        if (global->ap_4resv == CLASSIC_CONTEXT_TAG && !owns_redraw_scope(&app->windows)) {
+            window = lookup(message[3],global);
+            if (window && window->open && window->backing.surface && window_work(window,&work,global))
+                (void)select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
+                                    window->current.g_y+window->backing.y,&work);
+        }
+        return TRUE;
+    }
     return begin_message_redraw(message,global,-1);
 }
 

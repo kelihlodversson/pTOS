@@ -1034,6 +1034,7 @@ void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surfac
 static VDI_SURFACE *redraw_surface;
 static WORD redraw_clip[4];
 static BOOL redraw_begin_failure;
+static unsigned int redraw_ends;
 int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
                           int16_t x, int16_t y, const int16_t clip[4])
 {
@@ -1047,6 +1048,7 @@ int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
 int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
 {
     (void)context;
+    redraw_ends++;
     return token == 1 ? E_OK : EINVAL;
 }
 BOOL aes_paint_end(AESGLOBAL *global, LONG token)
@@ -1810,6 +1812,8 @@ static int classic_message_redraw_checks(void)
     AES_WINDOW_SCOPE scope;
     const LONG previous_at = window_at_result;
     ULONG blocks, waits;
+    unsigned int ends;
+    WORD scroll[8] = {WM_VSLID,0,0,0,500};
 
     id = wind_create(0,0,0,100,100);
     other = wind_create(0,0,0,100,100);
@@ -1822,10 +1826,28 @@ static int classic_message_redraw_checks(void)
     region_count = 1;
     CHECK(wind_update(BEG_UPDATE) && wind_get(other,WF_FIRSTXYWH,NULL,NULL,NULL,NULL));
     other_surface = redraw_surface;
+    ends = redraw_ends;
+    scroll[3] = id;
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && redraw_surface == other_surface);
     aes_begin_message_redraw(message,&aes_global);
     CHECK(display_nesting == 1 && app->windows.redraw_scopes == 1 &&
           !app->windows.legacy_redraw && redraw_surface == other_surface);
-    CHECK(wind_update(END_UPDATE) && !display_nesting);
+    CHECK(wind_update(END_UPDATE) && !display_nesting && redraw_ends == ends);
+
+    /* QED scrolls the work area before BEG_UPDATE, then redraws the strip.
+     * Message selection must also work without a subsequent region query. */
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && redraw_surface != other_surface &&
+          redraw_clip[0] == 11 && redraw_clip[1] == 21 && redraw_clip[2] == 38 && redraw_clip[3] == 58);
+    scroll[0] = WM_HSLID;
+    scroll[3] = other;
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && redraw_surface == other_surface);
+    scroll[0] = WM_ARROWED;
+    scroll[3] = id;
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && redraw_surface != other_surface);
+    CHECK(!display_nesting && !app->windows.redraw_scopes && redraw_ends == ends+3);
+    CHECK(wind_get(other,WF_FIRSTXYWH,NULL,NULL,NULL,NULL) && redraw_surface == other_surface);
+    CHECK(wind_get(other,WF_NEXTXYWH,NULL,NULL,NULL,NULL) && redraw_ends == ends+4);
+    CHECK(!display_nesting && !app->windows.redraw_scopes && app->windows.classic_target);
     region_count = 0;
 
     window_at_result = other;
