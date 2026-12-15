@@ -1,7 +1,7 @@
 pt/OS
 bringing the past into the present
 
-The pt in pt/OS stands for "present time".
+The pt in pt/OS stands for "present tense".
 
 This archive contains a pt/OS build.  pt/OS is an experimental, portable,
 TOS-compatible operating system derived from EmuTOS.

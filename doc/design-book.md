@@ -1,6 +1,6 @@
 # pt/OS design book
 
-**pt** stands for **present time**. The project name is **pt/OS** and the tagline is **bringing the past into the present**. Keep the capitalization of each name, including **pt/Term** and **pt/libc**. Use regular text for a name in prose and the wordmark in a header, project card, or other branding placement.
+**pt** stands for **present tense**. The project name is **pt/OS** and the tagline is **bringing the past into the present**. Keep the capitalization of each name, including **pt/Term** and **pt/libc**. Use regular text for a name in prose and the wordmark in a header, project card, or other branding placement.
 
 ## Wordmark
 

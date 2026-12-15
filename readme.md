@@ -6,7 +6,7 @@ pt/OS is a portable, open-source TOS-compatible operating system derived from [E
 
 The project preserves the familiar GEMDOS, BIOS/XBIOS, VDI and AES environment while extending it beyond the original Atari hardware platform. pt/OS targets classic Atari-compatible machines, other m68k systems, ARM boards and virtual hardware platforms.
 
-The **pt** in **pt/OS** stands for “present time.” The project was previously known as pTOS. See the [design book](doc/design-book.md) for the wordmark and website palette.
+The **pt** in **pt/OS** stands for “present tense.” The project was previously known as pTOS. See the [design book](doc/design-book.md) for the wordmark and website palette.
 
 Raspberry Pi was the first non-m68k target, but pt/OS is no longer intended to be a Raspberry Pi-specific port. The long-term direction is a shared operating-system architecture in which machine-specific code discovers and exposes hardware while common GEMDOS, VDI and AES components provide the higher-level environment.
 
