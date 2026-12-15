@@ -124,6 +124,7 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
 {
     char path[AES_SHELL_PATH], absolute[AES_SHELL_PATH], directory[AES_SHELL_PATH];
     const char *requested_directory = NULL;
+    char *tosrun = NULL;
     BOOL set_directory;
     SHELL_ARGUMENTS arguments = {0};
     PEXECVE_LAUNCH request = {0};
@@ -156,20 +157,31 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
     }
     if (!aes_shell_copy(path,command,sizeof(path)) || !*path) return 0;
     if (!mt_shel_find(path,global)) return 0;
+    kind = mode == SWM_LAUNCHACC ? SHELL_ACCESSORY :
+           mode == SWM_LAUNCH ? application_kind(path) : graphical;
+    if (kind < 0) return 0;
+    if (!argv && kind == TOSAPP &&
+        (!mt_shel_envrn(&tosrun,"TOSRUN=",global) || (tosrun && !*tosrun)))
+        tosrun = NULL;
     set_directory = (extensions & SW_DEFDIR) || classify || execution == SHW_IMMED;
-    if (set_directory) {
-        ULONG end;
+    if (set_directory || tosrun) {
         if (!shell_absolute(absolute,path)) return 0;
         strcpy(path,absolute);
+    }
+    if (set_directory) {
         if (requested_directory) {
             if (!shell_absolute(directory,requested_directory)) return 0;
         } else {
+            ULONG end;
             strcpy(directory,path);
             end = strlen(directory);
             while (end > 3 && directory[end-1] != '\\') end--;
             directory[end] = 0;
         }
     }
+    /* Resolve the launcher in the caller's directory. The child retains the
+     * working directory chosen for the original console program. */
+    if (tosrun && !shell_absolute(absolute,tosrun)) return 0;
     if (!argv && !environment) {
         const AES_SHELL_STATE *state = aes_shell_state(global);
         if (state->classic_prg) {
@@ -177,22 +189,20 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
             environment = state->environment;
         }
     }
-    if (!argv && !aes_shell_arguments(path,tail,parse,environment,&arguments,global)) return 0;
-    request.path = (ULONG)(uintptr_t)path;
+    if (!argv && !aes_shell_arguments(path,tosrun ? absolute : NULL,tail,parse,
+                                      environment,&arguments,global)) return 0;
+    request.path = (ULONG)(uintptr_t)(tosrun ? absolute : path);
     request.argv = (ULONG)(uintptr_t)(argv ? argv : arguments.argv);
     request.envp = (ULONG)(uintptr_t)(argv ? (envp ? envp : aes_shell_environ()) : arguments.envp);
     if (set_directory) request.directory = (ULONG)(uintptr_t)directory;
-    if (!argv && !parse) request.classic_tail = (ULONG)(uintptr_t)arguments.classic_tail;
+    if (!argv && !parse && !tosrun) request.classic_tail = (ULONG)(uintptr_t)arguments.classic_tail;
     if (mode == SWM_LAUNCHNOW && execution == SHW_CHAIN) {
         pid = aes_child_defer(&request) == E_OK ? 1 : 0;
         goto finished;
     }
-    kind = mode == SWM_LAUNCHACC ? SHELL_ACCESSORY :
-           mode == SWM_LAUNCH ? application_kind(path) : graphical;
-    if (kind < 0) goto finished;
     if (kind == SHELL_ACCESSORY)
         request.flags |= PEXECVE_ACCESSORY;
-    pid = aes_child_launch(session,&request,kind == TOSAPP,
+    pid = aes_child_launch(session,&request,kind == TOSAPP && !tosrun,
                            classify || execution == SHW_IMMED);
 finished:
     if (arguments.storage) (void)aes_resource_discard(arguments.storage);

@@ -405,6 +405,50 @@ static int directory_checks(void)
     VERIFY(drive == 3 && !strcmp(cwd,"\\CHANGED"));
     return 0;
 }
+static int tosrun_checks(AESGLOBAL *global)
+{
+    static const char initial[] = "KEEP=parent\0TOSRUN=C:\\TERMINAL\\TW CALL.APP\0";
+    static const char routed[] = "C:\\TERMINAL\\TW CALL.APP\0C:\\DOS TOOLS\\DEMO.TTP\0two words\0\0";
+    char child[] = "TOSRUN=OTHER.APP\0KEEP=child\0";
+    char tail[160] = "\016'two words' ''";
+    SHELW extended = { "C:\\DOS TOOLS\\DEMO.TTP",0,0,"C:\\WORK",child,0,0 };
+    int before = observed_launches;
+
+    memcpy(environment,initial,sizeof(initial));
+    found = extended.newcmd;
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,tail) == 42);
+    VERIFY(!strcmp(launched_path,"C:\\TERMINAL\\TW CALL.APP") && !launched_console);
+    VERIFY(!strcmp(launched_directory,"C:\\DOS TOOLS\\"));
+    VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)) && !launched_tail[0]);
+    VERIFY(observed_launches == before+1);
+
+    VERIFY(mt_shel_write(SWM_LAUNCHNOW|SW_DEFDIR|SW_ENVIRON,TOSAPP,SHW_PARALLEL,
+                         &extended,tail,global) == 42);
+    VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)) && !launched_console);
+    VERIFY(!memcmp(launched_environment,child,sizeof(child)) && !strcmp(launched_directory,"C:\\WORK"));
+    VERIFY(observed_launches == before+1);
+
+    VERIFY(shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_IMMED,extended.newcmd,tail) == 42);
+    VERIFY(!strcmp(launched_path,extended.newcmd) && launched_tail[0] == tail[0]);
+
+    tail[0] = 127;
+    memset(tail+1,'x',150);
+    tail[151] = 0;
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);
+    VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)-sizeof("two words\0\0")));
+    VERIFY(!strcmp(launched_arguments+sizeof(routed)-sizeof("two words\0\0"),tail+1));
+
+    launch_result = EFILNF;
+    before = launches;
+    VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before+1);
+    launch_result = 42;
+
+    memcpy(environment,"TOSRUN=\0",9);
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);
+    VERIFY(!strcmp(launched_path,extended.newcmd) && launched_console);
+    VERIFY(!allocation_balance);
+    return 0;
+}
 static int argument_checks(void)
 {
     char name[] = "NEXT.PRG", tail[512] = { 0 };
@@ -572,6 +616,8 @@ int main(void)
     VERIFY(!launch_checks(&global));
     VERIFY(!argument_checks());
     VERIFY(!directory_checks());
+    VERIFY(!tosrun_checks(&global));
+    memcpy(environment,env,sizeof(env));
     VERIFY(!search("DATA.TXT","C:\\START\\APP\\DATA.TXT","C:\\START\\APP\\DATA.TXT",1));
     VERIFY(!search("DIR\\DATA.TXT","DIR\\DATA.TXT","DIR\\DATA.TXT",2));
     VERIFY(!search("DIR\\DATA.TXT","\\DATA.TXT","\\DATA.TXT",3));
