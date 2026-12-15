@@ -20,6 +20,7 @@
 #define PEXECVE_CANCEL_DEFERRED 301
 #define PEXECVE_ACCESSORY 1UL
 #define PEXECVE_STDIO     2UL /* Duplicate stdio_fd onto child descriptors 0 through 2. */
+#define PEXECVE_DETACHED  4UL /* Auto-reap on exit without a parent wait or SIGCHLD. */
 
 #ifndef __ASSEMBLER__
 #include <stddef.h>

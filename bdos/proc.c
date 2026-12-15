@@ -518,10 +518,10 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
     result = kproc_copy_from_user_checked(&request, address, sizeof(request));
     if (result)
         goto done;
-    if ((request.flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO)) ||
+    if ((request.flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO|PEXECVE_DETACHED)) ||
         (!(request.flags & PEXECVE_STDIO) && request.reserved) ||
         request.process_fd < -1 ||
-        (deferred && (request.process_fd != -1 || (request.flags & PEXECVE_STDIO)))) {
+        (deferred && (request.process_fd != -1 || (request.flags & (PEXECVE_STDIO|PEXECVE_DETACHED))))) {
         result = EINVAL;
         goto done;
     }
@@ -584,6 +584,7 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
         result = EACCDN;
         goto done;
     }
+    if (request.flags & PEXECVE_DETACHED) ksched_process_detach(task);
     result = binding.file.owned ? process_fd_publish(&binding, &observer, &task) : ksched_process_commit(&task);
     if (deferred && result > 0)
         result = E_OK;

@@ -135,6 +135,7 @@ static WORD start_terminal(const char *path, AESGLOBAL *global)
     request.path = (ULONG)(uintptr_t)path;
     request.argv = (ULONG)(uintptr_t)argv;
     request.envp = (ULONG)(uintptr_t)aes_shell_environ();
+    request.flags = PEXECVE_DETACHED;
     pid = aes_child_launch(aes_application_session(global),&request,FALSE,FALSE);
     if (pid <= 0 || pid > 32767) return -1;
 
@@ -150,42 +151,64 @@ static WORD start_terminal(const char *path, AESGLOBAL *global)
 static LONG open_terminal_slave(WORD id, ULONG name, const UBYTE *message, size_t bytes, AESGLOBAL *global)
 {
     static const char prefix[] = "V:/dev/pts/";
-    char path[sizeof("V:/dev/pts/4294967295")];
-    struct EVNT_MULTI_OPTS pause = { .milliseconds = TERMINAL_WAIT };
+    UBYTE reply[PTOS_TOSRUN_PREFIX_BYTES+sizeof("V:/dev/pts/4294967295")];
+    char *path = (char *)reply+PTOS_TOSRUN_PREFIX_BYTES;
+    struct EVNT_MULTI_OPTS pause = { 0 };
     struct EVNT_MULTI_OUTPUT output = { 0 };
     size_t i, size;
     LONG result;
+    QUAD start = aes_exchange_clock(global), now;
 
+    if (start < 0) return (LONG)start;
     result = mt_appl_write(id,name,message,bytes,global);
     if (result < 0) return result;
-    result = mt_evnt_multi(MU_MESAG|MU_TIMER,&pause,&output,global);
-    size = output.message.size;
-    if (result >= 0 && (result & MU_MESAG) &&
-        output.message.name == PTOS_AV_STARTED && output.message.sender == id &&
-        size <= sizeof(path) && mt_appl_read((UBYTE *)path,size,global) == (LONG)size) {
-        if (!size) return EAGAIN; /* The terminal could not allocate a session. */
-        if (size > sizeof(prefix) && !memcmp(path,prefix,sizeof(prefix)-1)) {
-            for (i = sizeof(prefix)-1; i < size-1 && path[i] >= '0' && path[i] <= '9'; i++) ;
-            if (i == size-1 && !path[i]) {
-                result = (LONG)aes_gemdos_call(GEMDOS_FOPEN32,(uintptr_t)path,TERMINAL_OPEN_MODE,0);
-                if (result >= 0) return result;
-            }
+    for (now = aes_exchange_clock(global); now >= start && now-start < TERMINAL_WAIT;
+         now = aes_exchange_clock(global)) {
+        pause.milliseconds = TERMINAL_WAIT-(now-start);
+        result = mt_evnt_multi(MU_MESAG|MU_TIMER,&pause,&output,global);
+        if (result < 0 || !(result & MU_MESAG)) break;
+        size = output.message.size;
+        if (output.message.name != PTOS_AV_STARTED || output.message.sender != id ||
+            size < PTOS_TOSRUN_PREFIX_BYTES || size > sizeof(reply)) {
+            result = aes_message_discard(global);
+            if (result < 0 && result != EAGAIN) break;
+            continue;
         }
+        result = mt_appl_read(reply,size,global);
+        if (result == EAGAIN) continue;
+        if (result != (LONG)size) break;
+        if (memcmp(reply,message,PTOS_TOSRUN_PREFIX_BYTES)) continue;
+        size -= PTOS_TOSRUN_PREFIX_BYTES;
+        if (!size) return EAGAIN; /* The terminal could not allocate a session. */
+        if (size <= sizeof(prefix) || memcmp(path,prefix,sizeof(prefix)-1)) break;
+        for (i = sizeof(prefix)-1; i < size-1 && path[i] >= '0' && path[i] <= '9'; i++) ;
+        if (i == size-1 && !path[i]) {
+            result = (LONG)aes_gemdos_call(GEMDOS_FOPEN32,(uintptr_t)path,TERMINAL_OPEN_MODE,0);
+            if (result >= 0) return result;
+        }
+        break;
     }
-    (void)mt_appl_write(id,PTOS_VA_START,NULL,0,global);
+    (void)mt_appl_write(id,PTOS_VA_START,message,PTOS_TOSRUN_PREFIX_BYTES,global);
     return EACCDN;
 }
 
-static LONG acquire_terminal(const char *terminal, ULONG message_name, const UBYTE *message,
+static LONG acquire_terminal(const char *terminal, ULONG message_name, UBYTE *message,
                              size_t bytes, AESGLOBAL *caller)
 {
     AESGLOBAL exchange = { 0 };
     const char *name = terminal, *p;
     LONG slave = EFILNF;
+    LONG token;
     WORD id;
 
     /* A private reply queue leaves the caller's AES messages pending. */
-    if (mt_appl_init(&exchange) <= 0) return EACCDN;
+    if (aes_exchange_open(&exchange) <= 0) return EACCDN;
+    token = aes_application_session(&exchange);
+    if (token < 0) {
+        (void)mt_appl_exit(&exchange);
+        return token;
+    }
+    ptos_tosrun_prefix(message,token);
     for (p = terminal; *p; p++)
         if (*p == '\\' || *p == ':') name = p+1;
     id = mt_appl_find(name,&exchange);
@@ -285,9 +308,14 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
     if (kind == SHELL_ACCESSORY)
         request.flags |= PEXECVE_ACCESSORY;
     if (tosrun) {
-        slave = arguments.va_startve ?
-            acquire_terminal(absolute,PTOS_VA_STARTVE,arguments.va_startve,arguments.va_startve_size,global) :
-            acquire_terminal(absolute,PTOS_VA_START,(const UBYTE *)path,strlen(path)+1,global);
+        if (arguments.va_startve) {
+            slave = acquire_terminal(absolute,PTOS_VA_STARTVE,arguments.va_startve,arguments.va_startve_size,global);
+        } else {
+            UBYTE message[PTOS_TOSRUN_PREFIX_BYTES+AES_SHELL_PATH];
+            size_t bytes = strlen(path)+1;
+            memcpy(message+PTOS_TOSRUN_PREFIX_BYTES,path,bytes);
+            slave = acquire_terminal(absolute,PTOS_VA_START,message,PTOS_TOSRUN_PREFIX_BYTES+bytes,global);
+        }
         if (slave < 0) goto finished;
         request.flags |= PEXECVE_STDIO;
         request.stdio_fd = slave;

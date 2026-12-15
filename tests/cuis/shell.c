@@ -49,6 +49,9 @@ static const char terminal_slave[] = "V:/dev/pts/8";
 static BOOL terminal_running, terminal_timeout, terminal_bad_reply, terminal_refused;
 static BOOL terminal_request, terminal_fd_open;
 static unsigned terminal_starts, terminal_requests, terminal_cancels;
+static unsigned terminal_noise, terminal_stale, terminal_discarded;
+static LONG exchange_token = 90;
+static QUAD terminal_now, terminal_started;
 static UBYTE terminal_tail[160];
 static size_t terminal_tail_size;
 static UBYTE terminal_argv[256];
@@ -102,7 +105,7 @@ static void save_vector(char *buffer, size_t size, const char *const *vector)
 
 static void save_request(const PEXECVE_LAUNCH *request)
 {
-    if (request->flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO)) __builtin_abort();
+    if (request->flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO|PEXECVE_DETACHED)) __builtin_abort();
     if ((request->flags & PEXECVE_STDIO) && (!terminal_fd_open || request->stdio_fd != TERMINAL_FD))
         __builtin_abort();
     launched_flags = request->flags;
@@ -123,11 +126,20 @@ LONG aes_window_messages_poll(LONG session, AESGLOBAL *global) { (void)session; 
 BOOL aes_frames_wait_display(AESGLOBAL *global) { (void)global; return FALSE; }
 BOOL aes_windows_pending(AESGLOBAL *global) { (void)global; return FALSE; }
 LONG aes_application_session(AESGLOBAL *global)
-{ return global && (global->ap_id == 7 || global->ap_id == EXCHANGE_ID) && !registration_error ? 9 : EACCDN; }
-short mt_appl_init(AESGLOBAL *global)
+{
+    if (!global || registration_error) return EACCDN;
+    return global->ap_id == EXCHANGE_ID ? exchange_token : global->ap_id == 7 ? 9 : EACCDN;
+}
+short aes_exchange_open(AESGLOBAL *global)
 {
     global->ap_id = EXCHANGE_ID;
+    exchange_token++;
     return EXCHANGE_ID;
+}
+QUAD aes_exchange_clock(AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID) __builtin_abort();
+    return terminal_now;
 }
 short mt_appl_exit(AESGLOBAL *global)
 {
@@ -150,6 +162,10 @@ short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
 int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
 {
     if (global->ap_id != EXCHANGE_ID || id != TERMINAL_ID) __builtin_abort();
+    if (size < PTOS_TOSRUN_PREFIX_BYTES || data[0] || ptos_tosrun_token(data) != (ULONG)exchange_token)
+        __builtin_abort();
+    data += PTOS_TOSRUN_PREFIX_BYTES;
+    size -= PTOS_TOSRUN_PREFIX_BYTES;
     if (size) {
         static const char program[] = "C:\\DOS TOOLS\\DEMO.TTP";
         if (terminal_request || size < sizeof(program) || memcmp(data,program,sizeof(program))) __builtin_abort();
@@ -178,6 +194,7 @@ int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t siz
         }
         terminal_request = TRUE;
         terminal_requests++;
+        terminal_started = terminal_now;
     } else {
         if (name != PTOS_VA_START) __builtin_abort();
         terminal_request = FALSE;
@@ -188,22 +205,43 @@ int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t siz
 int32_t mt_evnt_multi(uint32_t events, const struct EVNT_MULTI_OPTS *opts,
                      struct EVNT_MULTI_OUTPUT *out, AESGLOBAL *global)
 {
-    (void)opts;
     if (global->ap_id != EXCHANGE_ID || events != (MU_TIMER|MU_MESAG) || !terminal_request) __builtin_abort();
+    if (opts->milliseconds != 5000-(terminal_now-terminal_started) || opts->milliseconds <= 0)
+        __builtin_abort();
+    if (terminal_noise) {
+        out->message = (struct AES_MESSAGE_INFO){ 0x1234, 17, 100000 };
+        terminal_now += 1000;
+        return MU_MESAG;
+    }
     if (terminal_timeout) return MU_TIMER;
-    out->message = (struct AES_MESSAGE_INFO){ 0x4738, TERMINAL_ID,
-        terminal_refused ? 0 : sizeof(terminal_slave) };
+    out->message = (struct AES_MESSAGE_INFO){ PTOS_AV_STARTED, TERMINAL_ID,
+        PTOS_TOSRUN_PREFIX_BYTES+(terminal_refused ? 0 : sizeof(terminal_slave)) };
     return MU_MESAG;
 }
 int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
 {
     if (global->ap_id != EXCHANGE_ID || !terminal_request) __builtin_abort();
+    if (terminal_stale) {
+        if (capacity != PTOS_TOSRUN_PREFIX_BYTES+sizeof(terminal_slave)) __builtin_abort();
+        terminal_stale--;
+        ptos_tosrun_prefix(data,exchange_token-1);
+        memcpy(data+PTOS_TOSRUN_PREFIX_BYTES,terminal_slave,sizeof(terminal_slave));
+        return capacity;
+    }
     terminal_request = FALSE;
-    if (terminal_refused && !capacity) return 0;
-    if (capacity != sizeof(terminal_slave)) __builtin_abort();
-    memcpy(data,terminal_slave,sizeof(terminal_slave));
-    if (terminal_bad_reply) data[sizeof(terminal_slave)-2] = '/';
-    return sizeof(terminal_slave);
+    ptos_tosrun_prefix(data,exchange_token);
+    if (terminal_refused && capacity == PTOS_TOSRUN_PREFIX_BYTES) return capacity;
+    if (capacity != PTOS_TOSRUN_PREFIX_BYTES+sizeof(terminal_slave)) __builtin_abort();
+    memcpy(data+PTOS_TOSRUN_PREFIX_BYTES,terminal_slave,sizeof(terminal_slave));
+    if (terminal_bad_reply) data[capacity-2] = '/';
+    return capacity;
+}
+LONG aes_message_discard(AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID || !terminal_request || !terminal_noise) __builtin_abort();
+    terminal_noise--;
+    terminal_discarded++;
+    return 100000;
 }
 short mt_appl_broadcast_16(const void *message, AESGLOBAL *global)
 { return message && aes_application_session(global) >= 0; }
@@ -290,7 +328,7 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD mode, UQUAD address, UQUAD bytes, UQUAD z
     if (current_dta != &caller_dta) return (QUAD)EIMBA;
     if (mode == PEXECVE_START_ATTRS) {
         if (launch_result > 0 && !strcmp(launched_path,terminal_path)) {
-            if (request->flags || request->process_fd != -1) __builtin_abort();
+            if (request->flags != PEXECVE_DETACHED || request->process_fd != -1) __builtin_abort();
             terminal_running = TRUE;
             terminal_starts++;
         }
@@ -594,6 +632,16 @@ static int tosrun_checks(AESGLOBAL *global)
     VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before);
     VERIFY(terminal_starts == 1 && terminal_cancels == 2 && !terminal_fd_open);
     terminal_refused = FALSE;
+
+    terminal_noise = 2;
+    terminal_stale = 1;
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);
+    VERIFY(!terminal_noise && !terminal_stale && terminal_discarded == 2 && terminal_cancels == 2);
+    terminal_noise = 8;
+    before = launches;
+    VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before);
+    VERIFY(terminal_noise == 3 && terminal_discarded == 7 && terminal_cancels == 3);
+    terminal_noise = 0;
 
     memcpy(environment,"TOSRUN=\0",9);
     VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);

@@ -103,7 +103,7 @@ BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse, BOOL te
         tail_bytes = length+1+((UBYTE)tail[0] == 127);
         /* A long tail can exceed the native AES record limit. Keep using
          * the full argument vector for the launch in that case. */
-        message_bytes = path_bytes+PTOS_VA_STARTVE_COUNTS+tail_bytes+path_bytes+measured.bytes;
+        message_bytes = PTOS_TOSRUN_PREFIX_BYTES+path_bytes+PTOS_VA_STARTVE_COUNTS+tail_bytes+path_bytes+measured.bytes;
         if (message_bytes > VA_STARTVE_MAX)
             message_bytes = 0;
     }
@@ -132,16 +132,16 @@ BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse, BOOL te
         out->envp = aes_shell_environ();
     }
     if (message_bytes) {
-        char *message = strings+measured.bytes;
-        UBYTE *counts = (UBYTE *)message+path_bytes;
+        UBYTE *message = (UBYTE *)strings+measured.bytes;
+        UBYTE *counts = message+PTOS_TOSRUN_PREFIX_BYTES+path_bytes;
         ULONG argc = measured.count+1;
 
-        memcpy(message,path,path_bytes);
+        memcpy(message+PTOS_TOSRUN_PREFIX_BYTES,path,path_bytes);
         write_counts(counts,tail_bytes,argc);
         memcpy(counts+PTOS_VA_STARTVE_COUNTS,tail,tail_bytes);
         memcpy(counts+PTOS_VA_STARTVE_COUNTS+tail_bytes,path,path_bytes);
         memcpy(counts+PTOS_VA_STARTVE_COUNTS+tail_bytes+path_bytes,strings,measured.bytes);
-        out->va_startve = (const UBYTE *)message;
+        out->va_startve = message;
         out->va_startve_size = message_bytes;
     }
     if (!parse) memcpy(out->classic_tail,tail,length+1);
@@ -181,12 +181,12 @@ BOOL aes_shell_vector_message(const char *path, const char *const *argv,
         const char *argv[PEXECVE_MAX_ENTRIES+1];
         char message[VA_STARTVE_MAX];
     } *storage = aes_temporary_alloc(sizeof(*storage),global);
-    size_t path_bytes = strlen(path)+1, used = path_bytes+PTOS_VA_STARTVE_COUNTS;
+    size_t path_bytes = strlen(path)+1, used = PTOS_TOSRUN_PREFIX_BYTES+path_bytes+PTOS_VA_STARTVE_COUNTS;
     ULONG argc;
     LONG status = EMSGSIZE;
 
     if (!storage) return TRUE;
-    memcpy(storage->message,path,path_bytes);
+    memcpy(storage->message+PTOS_TOSRUN_PREFIX_BYTES,path,path_bytes);
     for (argc = 0; argc <= PEXECVE_MAX_ENTRIES; argc++) {
         uintptr_t slot = (uintptr_t)argv+argc*sizeof(*argv);
         const char *source;
@@ -198,11 +198,11 @@ BOOL aes_shell_vector_message(const char *path, const char *const *argv,
         memcpy(&source,(const void *)slot,sizeof(source));
         if (!source) {
             if (!argc) break;
-            write_counts((UBYTE *)storage->message+path_bytes,0,argc);
+            write_counts((UBYTE *)storage->message+PTOS_TOSRUN_PREFIX_BYTES+path_bytes,0,argc);
             storage->argv[argc] = NULL;
             out->storage = storage;
             out->argv = storage->argv;
-            out->va_startve = (const UBYTE *)storage->message;
+            out->va_startve = (UBYTE *)storage->message;
             out->va_startve_size = used;
             return TRUE;
         }

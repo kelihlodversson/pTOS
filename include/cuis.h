@@ -12,6 +12,7 @@
 #define CUIS_SESSION_NEW 1UL /* START argument: fresh endpoint, same owning PROCESS. */
 #define CUIS_SESSION_BE_WORDS 2UL /* Encode typed stream payloads as big-endian words. */
 #define CUIS_SESSION_CONTEXT 4UL /* Claim the primary endpoint once, then create distinct contexts. */
+#define CUIS_SESSION_EXCHANGE 8UL /* Private, directly addressed reply endpoint with a reusable AES ID. */
 #define CUIS_SESSION_QUERY 1UL
 #define CUIS_SESSION_END 2UL
 #define CUIS_WINDOW_CREATE 3UL

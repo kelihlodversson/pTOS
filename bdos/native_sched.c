@@ -2872,6 +2872,15 @@ LONG ksched_process_prepare(PD *pd, BOOL deferred, void **slot)
     if (owner) kproc_release(owner);
     return result;
 }
+void ksched_process_detach(void *reservation)
+{
+    KERNEL_TASK *task = reservation;
+    if (!task || task->state != TASK_RESERVED || !task->process || task->deferred_owner_identity)
+        panic("detach without a prepared asynchronous child");
+    task->parent = NULL;
+    kproc_suppress_child_exit(task->process);
+}
+
 LONG ksched_process_publish(void **slot)
 {
     KERNEL_TASK *task;

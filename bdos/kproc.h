@@ -381,6 +381,7 @@ ULONG kproc_test_identities(BOOL references); /* live and retained retired */
 #endif
 void kproc_add_child_usage(PD *pd, ULONG milliseconds);
 void kproc_commit_async(PD *pd);
+void kproc_suppress_child_exit(KPROC *process);
 BOOL kproc_prepare_async(PD *pd, PD *parent, PD *controller);
 BOOL kproc_prepare_async_thread(PD *pd, PD *parent, PD *controller, struct kthread **thread);
 /*

@@ -44,6 +44,29 @@ static int client_identity_checks(void)
     CHECK(cuis_peer_service(CUIS_PEER_QUERY,a,next.client_id,CUIS_PEER_BY_ID,0x20001,0)==EINVAL);
     cuis_process_exit(&first); cuis_process_exit(&first);
     CHECK(!cuis_session_count() && process_references==references && allocations==frees);
+    {
+        const CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL | CUIS_META_TAG };
+        UQUAD mode = CUIS_SESSION_NEW | CUIS_SESSION_CONTEXT | CUIS_SESSION_EXCHANGE;
+        UWORD ordinary = last_aes_id, exchange_floor = first_exchange_id;
+        memcpy(stream_input,&metadata,sizeof(metadata));
+        a = cuis_endpoint_start(mode,0x10000);
+        /* The host fixture models a single wait descriptor. Retire that
+         * descriptor while leaving each endpoint registered. */
+        CHECK(a > 0 && cuis_endpoint_fd(a,CUIS_FD_RELEASE,0)==E_OK);
+        b = cuis_endpoint_start(mode,0x10000);
+        CHECK(b > a && cuis_endpoint_fd(b,CUIS_FD_RELEASE,0)==E_OK);
+        CHECK(find_handle(a)->aes_id != find_handle(b)->aes_id);
+        CHECK(last_aes_id == ordinary && test_peer(a,(UQUAD)-1,CUIS_PEER_AFTER,0)==EFILNF);
+        sender = find_handle(a)->aes_id;
+        CHECK(cuis_service(CUIS_SESSION_END,a)==E_OK);
+        replacement = cuis_endpoint_start(mode,0x10000);
+        CHECK(replacement > b && cuis_endpoint_fd(replacement,CUIS_FD_RELEASE,0)==E_OK);
+        CHECK(find_handle(replacement)->aes_id == sender);
+        CHECK(test_peer(b,sender,CUIS_PEER_BY_ID,0)==replacement && last_aes_id == ordinary);
+        cuis_process_exit(&first);
+        CHECK(!cuis_session_count() && process_references==references && allocations==frees);
+        first_exchange_id = exchange_floor;
+    }
     /* Exhaustion is fail-closed, with no handle, reference or allocation change. */
     last_aes_id=32766;
     a=cuis_service(CUIS_SESSION_START,0); CHECK(a>=0 && find_handle(a)->aes_id==32767);

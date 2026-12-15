@@ -5,7 +5,7 @@
 typedef struct {
     const char *const *argv, *const *envp;
     void *storage;
-    const UBYTE *va_startve;
+    UBYTE *va_startve;
     size_t va_startve_size;
     char classic_tail[128];
 } SHELL_ARGUMENTS;
