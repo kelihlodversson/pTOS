@@ -3,6 +3,7 @@
 #define BINFMT_H
 
 #include "portab.h"
+#include "fs_defaults.h"
 #include "../lib/ldso/startup.h"
 
 #define BINFMT_RULES 8
@@ -32,6 +33,7 @@ typedef struct {
 typedef struct {
     WORD bootdrive;
     UWORD count;
+    PTOS_FS_DEFAULTS fat, ramfs;
     BINFMT_RULE rules[BINFMT_RULES];
 } BINFMT_REGISTRY;
 
@@ -81,6 +83,7 @@ typedef struct {
 } BINFMT_LAUNCH;
 
 void binfmt_boot_init(void);
+const PTOS_FS_DEFAULTS *binfmt_fs_defaults(BOOL ramfs);
 void binfmt_release_environment(BINFMT_LAUNCH *launch);
 void binfmt_release(BINFMT_LAUNCH *launch);
 

@@ -31,6 +31,17 @@ def stage_disk(arch, output, root):
     (root / "PTOS.INI").write_text("""; Registry ordering and invalid/disabled definitions
 [future]
 reserved = ignored
+[fat]
+uid=1201
+gid=1202
+file_mode=0750
+dir_mode=1771
+[ramfs]
+uid=1230
+gid=1231
+file_mode=0754
+dir_mode=0750
+root_mode=1777
 [binfmt.disabled]
 enabled=false
 offset=2

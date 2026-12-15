@@ -99,10 +99,9 @@ long xopen_bounded(const char *path, WORD mode, LONG max_fd)
     return open_fixture(path, mode);
 }
 
-LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create, XFS_FILE **out)
+LONG xfs_open_program(const char *path, XFS_FILE **out)
 {
-    long h = open_fixture(path, mode);
-    assert(!attr && !create);
+    long h = open_fixture(path, RO_MODE);
     if (h < 0) return h;
     *out = &files[h].description;
     return E_OK;

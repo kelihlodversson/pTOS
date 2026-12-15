@@ -2,6 +2,8 @@
 #ifndef PTOS_RAM_XFS_H
 #define PTOS_RAM_XFS_H
 
+#include "fs_defaults.h"
+
 #define GEMDOS_FTRUNCATE        0x4604
 #define GEMDOS_FRAMFS_GETCACHE  0x46a0
 #define GEMDOS_FRAMFS_SETCACHE  0x46a1
@@ -11,6 +13,7 @@
  * zero or GEMDOS_RAMFS_CACHE. SETCACHE accepts the same values. */
 
 void ram_xfs_init(void);
+void ram_xfs_configure(const PTOS_FS_DEFAULTS *defaults);
 
 #if CONF_WITH_CDIS_SURFACES
 struct xfs_file;

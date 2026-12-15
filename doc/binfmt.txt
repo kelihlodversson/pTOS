@@ -80,6 +80,42 @@ A short header does not match. A selected interpreter's load failure is returned
 it does not select a later rule. Validated definitions live in kernel storage
 after the configuration file has been closed.
 
+Filesystem defaults
+-------------------
+
+Use the [fat] and [ramfs] sections in the boot drive's PTOS.INI. IDs are
+decimal from 0 to 65535. Modes are octal, with an optional leading zero.
+Each setting can appear once. Invalid settings produce a diagnostic and
+leave the corresponding default in effect.
+
+    [fat]
+    uid = 1000
+    gid = 100
+    file_mode = 0640
+    dir_mode = 0750
+
+FAT presents this ownership and these modes for every local FAT volume.
+A valid setting enables mode checks on FAT. Omitted values retain the
+original attributes, including the executable-extension rule when
+file_mode is omitted. An explicit file_mode applies regardless of name.
+The DOS read-only attribute still clears write bits, and mount-wide defaults
+leave the on-disk FAT format intact.
+
+    [ramfs]
+    uid = 0
+    gid = 0
+    file_mode = 0666
+    dir_mode = 0777
+    root_mode = 01777
+
+RAMFS uid and gid set the owner of V:/ram. New files and directories use
+the creating PROCESS's effective IDs, the configured modes and its creation
+mask. A setgid parent supplies the group. root_mode overrides the root's
+directory mode. With the example above, V:/ram allows shared temporary
+files. The sticky bit (01000) still requires write and search access on the
+directory. A process must also own the entry or its parent, or have
+effective UID 0, to remove or rename the entry.
+
 Shebangs
 --------
 The first two bytes must be #!, without whitespace or a BOM before them:

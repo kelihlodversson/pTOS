@@ -50,8 +50,12 @@ static LONG xfs_try_directory(LONG (*op)(XFS_DIRREF *, const char *),
                               XFS_DIRREF *dir, const char *name, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(op(dir, name), failure); }
 static LONG xfs_try_open(XFS_DIRREF *dir, const char *name, XFS_DIRREF *leaf, WORD mode,
-                         UWORD attr, BOOL create, XFS_FILE **out, XFS_DISK_FAILURE *failure)
-{ return XFS_TRY(xfs_open(dir, name, leaf, mode, attr, create, out), failure); }
+                         UWORD attr, BOOL create, BOOL executable, XFS_FILE **out,
+                         XFS_DISK_FAILURE *failure)
+{
+    return XFS_TRY(executable ? xfs_open_executable(dir, name, leaf, out) :
+                               xfs_open(dir, name, leaf, mode, attr, create, out), failure);
+}
 static LONG xfs_try_chattr(XFS_DIRREF *dir, const char *name, const XFS_DIRREF *leaf,
                            BOOL set, UWORD *attr, XFS_DISK_FAILURE *failure)
 { return XFS_TRY(xfs_chattr(dir, name, leaf, set, attr), failure); }
@@ -804,6 +808,9 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
 
         if (length >= VFS_NAME_MAX)
             return ERANGE;
+        rc = xfs_access(&result->directory, XFS_ACCESS_EXEC);
+        if (rc < 0)
+            return rc;
         result->name = *end ? xfs_copy_component(result, path, length) : path;
         if (!result->name)
             return ENSMEM;
@@ -891,6 +898,11 @@ static LONG xfs_walk_path(PD *process, const char *path, XFS_PATH_KIND kind,
         result->cached = FALSE;
     }
     result->name = "";
+    if (kind == XFS_DIRECTORY_PATH) {
+        rc = xfs_access(&result->directory, XFS_ACCESS_EXEC);
+        if (rc < 0)
+            return rc;
+    }
     return display ? cwd_render(result->spelling, FALSE, NULL, VFS_PATH_MAX) : E_OK;
 }
 
@@ -1329,7 +1341,7 @@ done:
 }
 
 static LONG xfs_open_resolved(const char *path, UWORD mode, UWORD attr, BOOL create,
-                              BOOL socket_name, XFS_FILE **out)
+                              BOOL socket_name, BOOL executable, XFS_FILE **out)
 {
     XFS_RESOLVED target = {0};
     LONG rc;
@@ -1355,7 +1367,7 @@ static LONG xfs_open_resolved(const char *path, UWORD mode, UWORD attr, BOOL cre
         mode = (mode & ~MODE_FAC) | RW_MODE;
 #endif
     rc = XFS_GUARD(xfs_try_open(&target.directory, target.name, &target.next, mode, attr, create,
-                                out, &_xfs_failure),
+                                executable, out, &_xfs_failure),
                    xfs_release_path(&target));
     xfs_release_path(&target);
     return rc;
@@ -1363,7 +1375,12 @@ static LONG xfs_open_resolved(const char *path, UWORD mode, UWORD attr, BOOL cre
 
 LONG xfs_open_description(const char *path, UWORD mode, UWORD attr, BOOL create, XFS_FILE **out)
 {
-    return xfs_open_resolved(path, mode, attr, create, FALSE, out);
+    return xfs_open_resolved(path, mode, attr, create, FALSE, FALSE, out);
+}
+
+LONG xfs_open_program(const char *path, XFS_FILE **out)
+{
+    return xfs_open_resolved(path, RO_MODE, 0, FALSE, FALSE, TRUE, out);
 }
 
 LONG xfs_open_socket_name(const char *path, BOOL bind, XFS_FILE **out)
@@ -1372,7 +1389,7 @@ LONG xfs_open_socket_name(const char *path, BOOL bind, XFS_FILE **out)
 
     if (bind)
         mode |= XFS_CREAT | XFS_EXCL;
-    return xfs_open_resolved(path, mode, 0, FALSE, TRUE, out);
+    return xfs_open_resolved(path, mode, 0, FALSE, TRUE, FALSE, out);
 }
 
 static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create, LONG max_fd)
@@ -1469,6 +1486,28 @@ LONG xfs_do_stat64(const char *path, BOOL nofollow, GEMDOS_STAT64 *out)
     return rc;
 }
 
+LONG xfs_do_permissions(const char *path, BOOL change_owner, UWORD mode_or_uid, UWORD gid)
+{
+    XFS_RESOLVED target = {0};
+    const XFS_DIRREF *node;
+    LONG rc;
+
+    if (!*path)
+        return EFILNF;
+    rc = xfs_resolve_path(run, path, change_owner ? XFS_NOFOLLOW_PATH : XFS_STAT_PATH, FALSE, &target);
+    if (rc < 0)
+        return rc;
+    node = target.next.directory ? &target.next : &target.directory;
+    if (target.next.directory || !target.name[0])
+        rc = XFS_GUARD(XFS_TRY(change_owner ? xfs_chown(node, mode_or_uid, gid) :
+                                             xfs_chmode(node, mode_or_uid), &_xfs_failure),
+                       xfs_release_path(&target));
+    else
+        rc = EFILNF;
+    xfs_release_path(&target);
+    return rc;
+}
+
 static LONG symlink_node(XFS_DIRREF *node, const char *name, const char *target)
 {
     fcookie *cookie = ptos_xfs_dir_cookie(node);
@@ -1476,6 +1515,9 @@ static LONG symlink_node(XFS_DIRREF *node, const char *name, const char *target)
 
     if (!cookie->fs->symlink)
         return EINVFN;
+    result = xfs_access(node, XFS_ACCESS_WRITE | XFS_ACCESS_EXEC);
+    if (result < 0)
+        return result;
     result = cookie->fs->symlink(cookie, name, target);
     return result < INT32_MIN || result > INT32_MAX ? EOVERFLOW : (LONG)result;
 }

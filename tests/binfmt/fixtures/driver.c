@@ -2,11 +2,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <mint/mintbind.h>
 #include <mint/osbind.h>
 #include <mint/basepage.h>
-#if defined(NATIVE_VECTOR_FIXTURE) || defined(PROCESS_DIRECTORY_TEST)
-#include <mint/mintbind.h>
-#endif
 #ifdef PROCESS_DIRECTORY_TEST
 #include "../../../include/pexecve.h"
 #include "../../../include/process_fd_abi.h"
@@ -16,6 +15,36 @@ long _stksize = 16384;
 static char large[1001];
 static int boot;
 static long shared;
+
+static int configured_permissions(void)
+{
+    struct stat64 attr;
+    char file[] = "A:/PTOS.INI", dir[] = "A:/SUB";
+    const char ramfile[] = "V:/ram/CONFIG", ramdir[] = "V:/ram/CFGDIR";
+    long fd;
+
+    file[0] += boot;
+    dir[0] += boot;
+    if (stat64(file, &attr) || attr.st_uid != 1201 || attr.st_gid != 1202 || (attr.st_mode & 0777) != 0750 ||
+        stat64(dir, &attr) || (attr.st_mode & 07777) != 01771)
+        return 1;
+    if (Pseteuid(1203) != 1203 || Fopen(file, 0) != -36L || Pseteuid(0) ||
+        Psetegid(1202) != 1202 || Pseteuid(1203) != 1203)
+        return 2;
+    fd = Fopen(file, 0);
+    if (fd < 0 || Fclose(fd) || Fopen(file, 1) != -36L || Pseteuid(0) || Psetegid(0))
+        return 3;
+    if (stat64("V:/ram", &attr) || attr.st_uid != 1230 || attr.st_gid != 1231 ||
+        (attr.st_mode & 07777) != 01777 || Psetegid(1233) != 1233 || Pseteuid(1232) != 1232 || Pumask(026))
+        return 4;
+    fd = Fcreate(ramfile, 0);
+    if (fd < 0 || Fclose(fd) || stat64(ramfile, &attr) || attr.st_uid != 1232 || attr.st_gid != 1233 ||
+        (attr.st_mode & 0777) != 0750 || Dcreate(ramdir) || stat64(ramdir, &attr) || (attr.st_mode & 0777) != 0750)
+        return 5;
+    if (Fdelete(ramfile) || Ddelete(ramdir) || Pumask(0) != 026 || Pseteuid(0) || Psetegid(0))
+        return 6;
+    return 0;
+}
 #ifndef NATIVE_VECTOR_FIXTURE
 static char environment[32768];
 
@@ -175,6 +204,14 @@ int main(int argc, char **argv)
 #endif
     boot = Dgetdrv();
     if (boot < 0 || boot >= 26) goto failed;
+    {
+        int permission_error = configured_permissions();
+        if (permission_error) {
+            printf("PTOS.INI filesystem defaults failed at step %d\r\n", permission_error);
+            goto failed;
+        }
+    }
+    puts("PTOS.INI filesystem defaults: PASS");
 #ifdef __m68k__
     sprintf(path, "%c:\\EMUCON.TOS", 'A' + boot);
     if (test_psetunimpl(path)) goto failed;

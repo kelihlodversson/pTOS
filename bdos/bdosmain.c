@@ -793,7 +793,8 @@ restrt:
                              (ULONG)pwlong(pw, 5), (ULONG)pwlong(pw, 7));
 #endif
     }
-    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL || fn == GEMDOS_DCNTL)
+    if (fn == GEMDOS_DPATHCONF || fn == GEMDOS_DREADLABEL || fn == GEMDOS_DWRITELABEL ||
+        fn == GEMDOS_DCNTL || fn == GEMDOS_FCHOWN || fn == GEMDOS_FCHMOD)
         return directory_call(fn, pw);
 
     if (fn == GEMDOS_FSTAT64 || fn == GEMDOS_FFSTAT64 || fn == GEMDOS_FFSTAT64_32)

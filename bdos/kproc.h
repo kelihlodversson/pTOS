@@ -74,7 +74,20 @@ typedef struct {
     KPROC_IDS user, group;
     UWORD group_count;
     UWORD groups[KPROC_GROUPS_MAX];
+    UWORD umask;
 } KPROC_CREDENTIALS;
+
+static inline BOOL kproc_group_member(const KPROC_CREDENTIALS *credentials, UWORD gid)
+{
+    unsigned i;
+
+    if (credentials->group.effective == gid)
+        return TRUE;
+    for (i = 0; i < credentials->group_count; i++)
+        if (credentials->groups[i] == gid)
+            return TRUE;
+    return FALSE;
+}
 
 BOOL kproc_create(PD *pd);
 void kproc_destroy(PD *pd);
@@ -86,6 +99,7 @@ BOOL kproc_credentials(PD *pd, KPROC_CREDENTIALS *out);
 LONG kproc_set_id(PD *pd, BOOL group, UWORD id);
 LONG kproc_set_ids(PD *pd, BOOL group, UWORD real, UWORD effective);
 LONG kproc_set_groups(PD *pd, UWORD count, const UWORD *groups);
+LONG kproc_set_umask(PD *pd, UWORD mask);
 struct _dnd;
 struct dta_info;
 void kproc_invalidate_file_snapshots(void);

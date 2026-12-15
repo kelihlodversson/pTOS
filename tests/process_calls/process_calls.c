@@ -244,11 +244,13 @@ void test_process_calls(void)
         }
     }
 #endif
-    /* what cannot be honoured is refused: nothing to lock out, no scheduler to nice,
-     * no permission bits to mask */
+    /* Unsupported locking and nice requests still report EINVFN. */
     ptest_assert_msg(Dlock(1, 2) == EINVFN, "Dlock() was not refused");
     ptest_assert_msg(Pnice(1) == EINVFN, "Pnice() was not refused");
-    ptest_assert_msg(Pumask(022) == EINVFN, "Pumask() was not refused");
+    {
+        long mask = Pumask(027);
+        ptest_assert_msg(mask >= 0 && Pumask(mask) == 027, "Pumask returns the previous creation mask");
+    }
 
 #ifdef TEST_WITH_USER_ASPACE
     /* Mvalidate() takes the own pid now (it is there with address spaces) */

@@ -567,6 +567,22 @@ LONG kproc_set_groups(PD *pd, UWORD count, const UWORD *groups)
     return result;
 }
 
+LONG kproc_set_umask(PD *pd, UWORD mask)
+{
+    KOWNER_GUARD guard;
+    KPROC *process;
+    LONG previous = EACCDN;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    process = kproc_find(pd);
+    if (kproc_live_pd(process)) {
+        previous = process->credentials.umask;
+        process->credentials.umask = mask & 0777;
+    }
+    kowner_leave(&guard);
+    return previous;
+}
+
 static void save_effective_ids(KPROC *process)
 {
     process->credentials.user.saved = process->credentials.user.effective;

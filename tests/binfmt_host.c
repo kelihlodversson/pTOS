@@ -243,9 +243,25 @@ static void chained_arguments(void)
     assert(binfmt_arguments(env, input_tail, redirects, BINFMT_DEPTH + 1, storage, tail) == EINVAL);
 }
 
+static void filesystem_defaults(void)
+{
+    parse("[fat]\nUID=1201\ngid=1202\nfile_mode=0750\ndir_mode=1771\nuid=1\n"
+          "[ramfs]\nuid=1230\ngid=1231\nfile_mode=0754\ndir_mode=0750\nroot_mode=1777\n"
+          "[fat]\nroot_mode=777\n[ramfs]\nfile_mode=0890\n");
+    assert(registry.fat.present == (FS_DEFAULT_UID | FS_DEFAULT_GID | FS_DEFAULT_FILE_MODE | FS_DEFAULT_DIR_MODE));
+    assert(registry.fat.uid == 1201 && registry.fat.gid == 1202 &&
+           registry.fat.file_mode == 0750 && registry.fat.dir_mode == 01771);
+    assert(registry.ramfs.present == (registry.fat.present | FS_DEFAULT_ROOT_MODE));
+    assert(registry.ramfs.uid == 1230 && registry.ramfs.gid == 1231 &&
+           registry.ramfs.file_mode == 0754 && registry.ramfs.dir_mode == 0750 && registry.ramfs.root_mode == 01777);
+    assert(!registry.count && reports == 3);
+    parse("[fat]\nuid=65536\nfile_mode=1780\ndir_mode=2777\n[ramfs]\nroot_mode=4777\n");
+    assert(!registry.fat.present && !registry.ramfs.present && reports == 4);
+}
+
 int main(void)
 {
-    rules(); shebangs(); arguments(); chained_arguments();
-    puts("binfmt parser and arguments: PASS");
+    rules(); shebangs(); arguments(); chained_arguments(); filesystem_defaults();
+    puts("PTOS.INI parser, filesystem defaults and interpreter arguments: PASS");
     return 0;
 }

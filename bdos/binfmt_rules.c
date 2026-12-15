@@ -122,10 +122,9 @@ static BOOL bytes(const char *s, UBYTE *out, UWORD *count)
     return TRUE;
 }
 
-static BOOL number(const char *s, ULONG *out)
+static BOOL number_base(const char *s, ULONG base, ULONG *out)
 {
-    ULONG value = 0, base = 10;
-    if (s[0] == '0' && lower((UBYTE)s[1]) == 'x') { base = 16; s += 2; }
+    ULONG value = 0;
     if (!*s) return FALSE;
     while (*s) {
         int digit = hex((UBYTE)*s++);
@@ -134,6 +133,53 @@ static BOOL number(const char *s, ULONG *out)
     }
     *out = value;
     return TRUE;
+}
+
+static BOOL number(const char *s, ULONG *out)
+{
+    if (s[0] == '0' && lower((UBYTE)s[1]) == 'x')
+        return number_base(s + 2, 16, out);
+    return number_base(s, 10, out);
+}
+
+enum { INI_OTHER = 1, INI_BINFMT, INI_FAT, INI_RAMFS };
+
+static void filesystem_setting(BINFMT_PARSER *p, char *line, ULONG lineno)
+{
+    BOOL ramfs = p->section == INI_RAMFS;
+    PTOS_FS_DEFAULTS *defaults = ramfs ? &p->registry->ramfs : &p->registry->fat;
+    char *value = strchr(line, '='), *key;
+    UWORD *field, bit, limit;
+    ULONG result, base = 8;
+
+    if (!value) { diagnostic(p, lineno, "expected key = value"); return; }
+    *value++ = 0;
+    key = trim(line);
+    value = trim(value);
+    if (equal(key, "uid")) {
+        field = &defaults->uid; bit = FS_DEFAULT_UID; limit = 0xffff; base = 10;
+    } else if (equal(key, "gid")) {
+        field = &defaults->gid; bit = FS_DEFAULT_GID; limit = 0xffff; base = 10;
+    } else if (equal(key, "file_mode")) {
+        field = &defaults->file_mode; bit = FS_DEFAULT_FILE_MODE; limit = 0777;
+    } else if (equal(key, "dir_mode")) {
+        field = &defaults->dir_mode; bit = FS_DEFAULT_DIR_MODE; limit = ramfs ? 03777 : 01777;
+    } else if (ramfs && equal(key, "root_mode")) {
+        field = &defaults->root_mode; bit = FS_DEFAULT_ROOT_MODE; limit = 03777;
+    } else {
+        diagnostic(p, lineno, "unknown filesystem setting");
+        return;
+    }
+    if (defaults->present & bit) {
+        diagnostic(p, lineno, "duplicate filesystem setting");
+        return;
+    }
+    if (!number_base(value, base, &result) || result > limit) {
+        diagnostic(p, lineno, "invalid filesystem ID or mode");
+        return;
+    }
+    *field = result;
+    defaults->present |= bit;
 }
 
 static void section(BINFMT_PARSER *p, char *s, ULONG line)
@@ -150,9 +196,13 @@ static void section(BINFMT_PARSER *p, char *s, ULONG line)
     name = trim(s + 1);
     n = strlen(name);
     if (!n) { diagnostic(p, line, "empty section name"); return; }
+    if (equal(name, "fat") || equal(name, "ramfs")) {
+        p->section = equal(name, "fat") ? INI_FAT : INI_RAMFS;
+        return;
+    }
     if (n < 7 || lower(name[0]) != 'b' || lower(name[1]) != 'i' || lower(name[2]) != 'n' ||
         lower(name[3]) != 'f' || lower(name[4]) != 'm' || lower(name[5]) != 't' || name[6] != '.') {
-        p->section = 1;   /* reserved, unknown namespace */
+        p->section = INI_OTHER;
         return;
     }
     name += 7;
@@ -173,7 +223,7 @@ static void section(BINFMT_PARSER *p, char *s, ULONG line)
     strcpy(r->name, name);
     r->enabled = r->valid = TRUE;
     p->current = r;
-    p->section = 2;
+    p->section = INI_BINFMT;
     p->section_line = line;
 }
 
@@ -194,8 +244,12 @@ void binfmt_config_line(BINFMT_PARSER *p, char *line, ULONG length, BOOL overlon
     s = trim(s);
     if (!*s || *s == ';' || *s == '#') return;
     if (*s == '[') { section(p, s, lineno); return; }
-    if (p->section == 1) return;
-    if (p->section != 2 || !p->current) { diagnostic(p, lineno, "setting outside a section"); return; }
+    if (p->section == INI_OTHER) return;
+    if (p->section == INI_FAT || p->section == INI_RAMFS) {
+        filesystem_setting(p, s, lineno);
+        return;
+    }
+    if (p->section != INI_BINFMT || !p->current) { diagnostic(p, lineno, "setting outside a section"); return; }
     r = p->current;
     value = strchr(s, '=');
     if (!value) { invalid(p, lineno, "expected key = value"); return; }
