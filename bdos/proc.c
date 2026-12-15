@@ -479,6 +479,21 @@ long proc_exec_kernel_vectors(WORD mode, const char *path,
 
 
 #if CONF_WITH_PEXECVE
+static LONG launch_stdio(PD *child, PROCESS_FD source, UQUAD generation)
+{
+    PROCESS_FILES *files = kproc_files(run);
+    PROCESS_FD fd;
+
+    if (!child) return EACCDN;
+    for (fd = 0; fd < 3; fd++) {
+        LONG result;
+        if (!process_files_binding_matches(files,source,generation)) return EIHNDL;
+        result = process_files_duplicate(run,source,child,fd,INT32_MAX);
+        if (result < 0) return result;
+    }
+    return process_files_binding_matches(files,source,generation) ? E_OK : EIHNDL;
+}
+
 static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
 {
     KSCHED_CLEANUP_SCOPE cleanup = {0};
@@ -489,6 +504,7 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
     void *task = NULL;
     char *directory = NULL;
     UBYTE tail[PDCLSIZE];
+    UQUAD stdio_generation = 0;
     BOOL deferred = mode == PEXECVE_DEFER_ATTRS;
     LONG result;
 
@@ -502,11 +518,19 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
     result = kproc_copy_from_user_checked(&request, address, sizeof(request));
     if (result)
         goto done;
-    if (request.reserved || (request.flags & ~PEXECVE_ACCESSORY) ||
+    if ((request.flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO)) ||
+        (!(request.flags & PEXECVE_STDIO) && request.reserved) ||
         request.process_fd < -1 ||
-        (deferred && request.process_fd != -1)) {
+        (deferred && (request.process_fd != -1 || (request.flags & PEXECVE_STDIO)))) {
         result = EINVAL;
         goto done;
+    }
+    if (request.flags & PEXECVE_STDIO) {
+        stdio_generation = process_files_binding_generation(run,request.stdio_fd);
+        if (!stdio_generation) {
+            result = EIHNDL;
+            goto done;
+        }
     }
     if (request.process_fd >= 0) {
         result = process_fd_bind_begin(request.process_fd, &binding);
@@ -551,6 +575,11 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
     }
     if (result)
         goto done;
+    if (stdio_generation) {
+        result = launch_stdio(kproc_live_pd(observer),request.stdio_fd,stdio_generation);
+        if (result)
+            goto done;
+    }
     if (ksched_cancellation_pending()) {
         result = EACCDN;
         goto done;

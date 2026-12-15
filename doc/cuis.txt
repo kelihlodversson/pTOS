@@ -2952,14 +2952,21 @@ takes a standard SHELW with a bounded double-NUL environment. A NULL env
 inherits the live environ and an empty block selects no variables. Entries
 at or after a legacy ARGV marker are excluded from the launch environment.
 
-For a console launch through shel_write, a nonempty TOSRUN in the caller's
-environment selects a terminal launcher executable, for example
-TOSRUN=C:\\GEMSYS\\TERMINAL.APP. Its first argument is the absolute path of the
-console program, followed by the program's arguments. The launcher inherits
-the requested child environment and working directory and supplies the
-terminal. An unset or empty TOSRUN selects the regular full-screen console.
-On a routed launch, the returned PID and any CH_EXIT message refer to the
-launcher. If the launcher fails to start, shel_write returns 0.
+For a console launch through shel_write or shel_writeve, a nonempty TOSRUN
+in the caller's environment names the terminal program, for example
+TOSRUN=C:\\PTTERM\\PTTERM.PRG. libaes tries a running AES application with
+that basename and can start the configured path when it needs a window.
+It sends native VA_START (0x4711) with the absolute console path as a
+NUL-terminated message body. The terminal replies on the sender's private
+AES endpoint with AV_STARTED (0x4738) and a NUL-terminated V:/dev/pts/ path.
+An empty reply reports a busy window. An empty VA_START from the original
+sender cancels its request.
+
+libaes attaches the slave to the console program's standard input, output
+and error. It preserves the original working directory, arguments and
+environment. The PID and any CH_EXIT refer to the console program. An
+unset or empty TOSRUN selects the full-screen console. Failure to acquire
+a PTY or start the program returns 0.
 
 mt_shel_writeve accepts already separated argv and envp. argv must contain
 argv[0], which may be empty. NULL envp inherits the live environment and a
@@ -2973,6 +2980,10 @@ kernel. Systems without the launch snapshot return 0 from mt_shel_readve.
 Pexecve copies bounded 32-bit vectors before loading the child. Libaes
 reserves console authority and endpoint notification storage before an
 observed launch. The generic descriptor binds at runnable admission.
+PEXECVE_START_ATTRS accepts PEXECVE_STDIO with stdio_fd in the formerly
+reserved field. It duplicates that caller descriptor onto the prepared
+child's standard handles before admission and preserves the caller's
+descriptor table.
 Deferred replacement keeps the prepared image independent of the caller's
 later argument, environment or CWD changes. Both shell APIs use the same
 failure and retirement contract.

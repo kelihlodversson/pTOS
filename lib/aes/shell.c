@@ -13,6 +13,7 @@
 #include "string.h"
 #include "optimize.h"
 #include "directory.h"
+#include "native_fd_abi.h"
 
 static ULONG bounded_length(const char *text, ULONG limit)
 {
@@ -118,6 +119,84 @@ static BOOL shell_absolute(char *result, const char *source)
     for (i = 2; result[i]; i++) if (result[i] == '/') result[i] = '\\';
     return TRUE;
 }
+
+enum { VA_START = 0x4711, AV_STARTED = 0x4738, TERMINAL_WAIT = 5000,
+       TERMINAL_OPEN_MODE = 0x2082 }; /* Read/write, close on exec and fork. */
+
+static WORD start_terminal(const char *path, AESGLOBAL *global)
+{
+    const char *argv[] = { path, NULL };
+    PEXECVE_LAUNCH request = { 0 };
+    const char *selector;
+    LONG pid;
+    WORD id, elapsed;
+
+    request.path = (ULONG)(uintptr_t)path;
+    request.argv = (ULONG)(uintptr_t)argv;
+    request.envp = (ULONG)(uintptr_t)aes_shell_environ();
+    pid = aes_child_launch(aes_application_session(global),&request,FALSE,FALSE);
+    if (pid <= 0 || pid > 32767) return -1;
+
+    selector = (const char *)(uintptr_t)(((ULONG)AES_FIND_PID_TO_ID << 16) | (UWORD)pid);
+    for (elapsed = 0; elapsed < TERMINAL_WAIT; elapsed += 50) {
+        id = mt_appl_find(selector,global);
+        if (id > 0) return id;
+        mt_evnt_timer(50,global);
+    }
+    return -1;
+}
+
+static LONG open_terminal_slave(WORD id, const char *program, AESGLOBAL *global)
+{
+    static const char prefix[] = "V:/dev/pts/";
+    char path[sizeof("V:/dev/pts/4294967295")];
+    struct EVNT_MULTI_OPTS pause = { .milliseconds = TERMINAL_WAIT };
+    struct EVNT_MULTI_OUTPUT output = { 0 };
+    size_t i, size;
+    LONG result;
+
+    result = mt_appl_write(id,VA_START,(const UBYTE *)program,strlen(program)+1,global);
+    if (result < 0) return result;
+    result = mt_evnt_multi(MU_MESAG|MU_TIMER,&pause,&output,global);
+    size = output.message.size;
+    if (result >= 0 && (result & MU_MESAG) &&
+        output.message.name == AV_STARTED && output.message.sender == id &&
+        size <= sizeof(path) && mt_appl_read((UBYTE *)path,size,global) == (LONG)size) {
+        if (!size) return EAGAIN; /* The terminal already has a launch. */
+        if (size > sizeof(prefix) && !memcmp(path,prefix,sizeof(prefix)-1)) {
+            for (i = sizeof(prefix)-1; i < size-1 && path[i] >= '0' && path[i] <= '9'; i++) ;
+            if (i == size-1 && !path[i]) {
+                result = (LONG)aes_gemdos_call(GEMDOS_FOPEN32,(uintptr_t)path,TERMINAL_OPEN_MODE,0);
+                if (result >= 0) return result;
+            }
+        }
+    }
+    (void)mt_appl_write(id,VA_START,NULL,0,global);
+    return EACCDN;
+}
+
+static LONG acquire_terminal(const char *terminal, const char *program, AESGLOBAL *caller)
+{
+    AESGLOBAL exchange = { 0 };
+    const char *name = terminal, *p;
+    LONG slave = EFILNF;
+    WORD id;
+
+    /* A private reply queue leaves the caller's AES messages pending. */
+    if (mt_appl_init(&exchange) <= 0) return EACCDN;
+    for (p = terminal; *p; p++)
+        if (*p == '\\' || *p == ':') name = p+1;
+    id = mt_appl_find(name,&exchange);
+    if (id > 0 && id != caller->ap_id && id != exchange.ap_id)
+        slave = open_terminal_slave(id,program,&exchange);
+    if (slave == EFILNF || slave == EAGAIN) {
+        id = start_terminal(terminal,&exchange);
+        if (id > 0) slave = open_terminal_slave(id,program,&exchange);
+    }
+    (void)mt_appl_exit(&exchange);
+    return slave;
+}
+
 static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *command,
                         const char *tail, const char *const *argv,
                         const char *const *envp, AESGLOBAL *global)
@@ -129,7 +208,7 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
     SHELL_ARGUMENTS arguments = {0};
     PEXECVE_LAUNCH request = {0};
     const char *environment = NULL;
-    LONG pid = 0, session;
+    LONG pid = 0, session, slave = -1;
     UWORD extensions = (UWORD)mode & 0xff00;
     BOOL classify, parse;
     WORD kind = GEMAPP;
@@ -160,7 +239,7 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
     kind = mode == SWM_LAUNCHACC ? SHELL_ACCESSORY :
            mode == SWM_LAUNCH ? application_kind(path) : graphical;
     if (kind < 0) return 0;
-    if (!argv && kind == TOSAPP &&
+    if (kind == TOSAPP &&
         (!mt_shel_envrn(&tosrun,"TOSRUN=",global) || (tosrun && !*tosrun)))
         tosrun = NULL;
     set_directory = (extensions & SW_DEFDIR) || classify || execution == SHW_IMMED;
@@ -179,8 +258,7 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
             directory[end] = 0;
         }
     }
-    /* Resolve the launcher in the caller's directory. The child retains the
-     * working directory chosen for the original console program. */
+    /* Resolve the terminal path against the caller's directory. */
     if (tosrun && !shell_absolute(absolute,tosrun)) return 0;
     if (!argv && !environment) {
         const AES_SHELL_STATE *state = aes_shell_state(global);
@@ -189,22 +267,28 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
             environment = state->environment;
         }
     }
-    if (!argv && !aes_shell_arguments(path,tosrun ? absolute : NULL,tail,parse,
-                                      environment,&arguments,global)) return 0;
-    request.path = (ULONG)(uintptr_t)(tosrun ? absolute : path);
+    if (!argv && !aes_shell_arguments(path,tail,parse,environment,&arguments,global)) return 0;
+    request.path = (ULONG)(uintptr_t)path;
     request.argv = (ULONG)(uintptr_t)(argv ? argv : arguments.argv);
     request.envp = (ULONG)(uintptr_t)(argv ? (envp ? envp : aes_shell_environ()) : arguments.envp);
     if (set_directory) request.directory = (ULONG)(uintptr_t)directory;
-    if (!argv && !parse && !tosrun) request.classic_tail = (ULONG)(uintptr_t)arguments.classic_tail;
+    if (!argv && !parse) request.classic_tail = (ULONG)(uintptr_t)arguments.classic_tail;
     if (mode == SWM_LAUNCHNOW && execution == SHW_CHAIN) {
         pid = aes_child_defer(&request) == E_OK ? 1 : 0;
         goto finished;
     }
     if (kind == SHELL_ACCESSORY)
         request.flags |= PEXECVE_ACCESSORY;
+    if (tosrun) {
+        slave = acquire_terminal(absolute,path,global);
+        if (slave < 0) goto finished;
+        request.flags |= PEXECVE_STDIO;
+        request.stdio_fd = slave;
+    }
     pid = aes_child_launch(session,&request,kind == TOSAPP && !tosrun,
                            classify || execution == SHW_IMMED);
 finished:
+    if (slave >= 0) (void)aes_gemdos_call(GEMDOS_FCLOSE32,slave,0,0);
     if (arguments.storage) (void)aes_resource_discard(arguments.storage);
     return pid > 0 && pid <= 32767 ? (WORD)pid : 0;
 }

@@ -70,12 +70,12 @@ const char *const *aes_shell_environ(void)
     return environ ? (const char *const *)environ : empty;
 }
 
-BOOL aes_shell_arguments(const char *path, const char *launcher, const char *tail, BOOL parse,
+BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse,
                          const char *environment, SHELL_ARGUMENTS *out, AESGLOBAL *global)
 {
     SPLIT measured, written;
-    ULONG length = (UBYTE)tail[0], envc, i, prefix = launcher ? 2 : 1;
-    const char **slots, **parsed;
+    ULONG length = (UBYTE)tail[0], envc, i;
+    const char **slots;
     char *strings;
 
     if (length > 127 || (length == 127 && !parse)) return FALSE;
@@ -85,23 +85,21 @@ BOOL aes_shell_arguments(const char *path, const char *launcher, const char *tai
     }
     if (!split(tail+1,length,NULL,NULL,NULL,&measured) ||
         !flat_environment(environment,&envc) ||
-        measured.count+prefix+envc > PEXECVE_MAX_ENTRIES) return FALSE;
-    slots = aes_temporary_alloc((measured.count+prefix+envc+2)*sizeof(*slots)+measured.bytes,global);
+        measured.count+1+envc > PEXECVE_MAX_ENTRIES) return FALSE;
+    slots = aes_temporary_alloc((measured.count+2+envc+1)*sizeof(*slots)+measured.bytes,global);
     if (!slots) return FALSE;
     out->storage = slots;
-    strings = (char *)(slots+measured.count+prefix+envc+2);
-    parsed = slots;
-    if (launcher) *parsed++ = launcher;
-    *parsed++ = path;
-    if (!split(tail+1,length,strings,parsed,&measured,&written) ||
+    strings = (char *)(slots+measured.count+2+envc+1);
+    slots[0] = path;
+    if (!split(tail+1,length,strings,slots+1,&measured,&written) ||
         written.count != measured.count || written.bytes != measured.bytes) {
         (void)aes_resource_discard(slots);
         out->storage = NULL;
         return FALSE;
     }
-    parsed[measured.count] = NULL;
+    slots[measured.count+1] = NULL;
     out->argv = slots;
-    slots = parsed+measured.count+1;
+    slots += measured.count+2;
     if (environment) {
         for (i = 0; i < envc; i++) {
             slots[i] = environment;
@@ -112,6 +110,6 @@ BOOL aes_shell_arguments(const char *path, const char *launcher, const char *tai
     } else {
         out->envp = aes_shell_environ();
     }
-    if (!parse && !launcher) memcpy(out->classic_tail,tail,length+1);
+    if (!parse) memcpy(out->classic_tail,tail,length+1);
     return TRUE;
 }

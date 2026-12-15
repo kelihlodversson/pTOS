@@ -19,6 +19,7 @@
 #define PEXECVE_DEFER_ATTRS 300
 #define PEXECVE_CANCEL_DEFERRED 301
 #define PEXECVE_ACCESSORY 1UL
+#define PEXECVE_STDIO     2UL /* Duplicate stdio_fd onto child descriptors 0 through 2. */
 
 #ifndef __ASSEMBLER__
 #include <stddef.h>
@@ -29,7 +30,10 @@ typedef struct {
     uint32_t classic_tail; /* Optional address of the original 128-byte tail. */
     uint32_t flags;
     int32_t process_fd;   /* Pfdopen descriptor, or -1. Deferred mode requires -1. */
-    uint32_t reserved;
+    union {
+        uint32_t reserved;
+        int32_t stdio_fd; /* Caller descriptor, valid with PEXECVE_STDIO on start. */
+    };
 } __attribute__((aligned(4))) PEXECVE_LAUNCH;
 typedef char PEXECVE_LAUNCH_LAYOUT[sizeof(PEXECVE_LAUNCH) == 32 &&
     __alignof__(PEXECVE_LAUNCH) == 4 && offsetof(PEXECVE_LAUNCH,process_fd) == 24 ? 1 : -1];
