@@ -1,6 +1,6 @@
 # Local sockets
 
-pTOS implements local stream and sequenced-packet sockets on XFS open file
+pt/OS implements local stream and sequenced-packet sockets on XFS open file
 descriptions. GEMDOS retains the FreeMiNT trap numbers 0x160 through 0x16e.
 The native entries occupy 0x1b0 through 0x1be. The legacy m68k stack uses
 WORD handles and LONG scalar arguments. The native stack uses LONGs for
@@ -21,7 +21,7 @@ returns ETIMEDOUT. The backlog is limited to 16. SO_PEERCRED reports the
 PID and effective UID and GID of the PROCESS that called connect or listen,
 or created a socketpair. The connection retains that credential snapshot.
 
-The pTOS `PTOS_SO_PEERIDENTITY` option returns the peer's `PROCESS_IDENTITY`
+The pt/OS `PTOS_SO_PEERIDENTITY` option returns the peer's `PROCESS_IDENTITY`
 captured at the same point. Its non-recycled process number distinguishes
 connections across PID reuse. The snapshot remains available after the
 peer closes and does not retain the peer's PROCESS or any wait rights.
@@ -62,7 +62,7 @@ caller uses MSG_NOSIGNAL.
 ## Descriptor passing
 
 The FreeMiNT kernel does not implement descriptor passing through its
-historical access-rights fields. For that ABI, pTOS retains the FreeMiNT
+historical access-rights fields. For that ABI, pt/OS retains the FreeMiNT
 behavior unless the caller sets bit 28 (MINT_MSG_RIGHTS). With that flag
 the fields describe a native-endian descriptor array and a byte count.
 The legacy traps use WORD elements and the native traps use LONG elements.
@@ -91,7 +91,7 @@ after the last descriptor closes.
 
 ## Compatibility and scope
 
-ParaTOS translates the guest m68k trap layout to the native pTOS ABI,
+ParaTOS translates the guest m68k trap layout to the native pt/OS ABI,
 including nested iovecs, address fields, descriptor words and option
 scalars. OrthoTOS's native PRGs use the kernel's m68k traps directly.
 

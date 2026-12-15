@@ -1,23 +1,27 @@
-pTOS - Portable TOS
-===================
+pt/OS
+=====
 
-pTOS is a portable, open-source TOS-compatible operating system derived from
+bringing the past into the present
+
+The pt in pt/OS stands for "present time".
+
+pt/OS is a portable, open-source TOS-compatible operating system derived from
 EmuTOS: https://github.com/emutos/emutos
 
 EmuTOS concentrates on compatibility with existing Atari hardware, compatible
-machines, and software.  pTOS uses that foundation to experiment with new
+machines, and software.  pt/OS uses that foundation to experiment with new
 features and architectures while retaining the familiar GEMDOS, BIOS/XBIOS,
 VDI, AES, and desktop environment.
 
 The work that brought EmuTOS to Amiga hardware and, especially, ColdFire-based
 boards demonstrated that TOS could be useful beyond its original hardware.
-That experience led to pTOS's goal of making the operating system portable to
+That experience led to pt/OS's goal of making the operating system portable to
 further architectures and machines.
 
-pTOS would not be possible without the substantial work of the EmuTOS
+pt/OS would not be possible without the substantial work of the EmuTOS
 contributors.  Their copyright notices and the project's history are retained
-in this source tree.  pTOS is independently maintained, however: bugs in pTOS
-are the responsibility of the pTOS team, not the EmuTOS development team.
+in this source tree.  pt/OS is independently maintained, however: bugs in pt/OS
+are the responsibility of the pt/OS team, not the EmuTOS development team.
 
 For the source, build instructions, supported configurations, and issue
 tracker, visit:

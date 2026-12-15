@@ -31,7 +31,7 @@ Opcodes and native calling convention
 
 FreeMiNT's sys/syscalls.master reserves 0x17e for mmap and 0x17f for munmap,
 without implementing or specifying their arguments. 0x17c is currently
-unassigned there: Mprot at that number is a pTOS extension, not a claim of
+unassigned there: Mprot at that number is a pt/OS extension, not a claim of
 an existing FreeMiNT ABI. Maccess retains its existing read/write-access
 query semantics; it never changes permissions.
 

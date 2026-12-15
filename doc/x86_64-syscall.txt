@@ -1,4 +1,4 @@
-pTOS - x86-64 syscall entry and trap-class dispatch convention
+pt/OS - x86-64 syscall entry and trap-class dispatch convention
 ================================================================
 
 This documents how a GEMDOS/BIOS/XBIOS call reaches the kernel on the

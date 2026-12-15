@@ -4,7 +4,7 @@ Anonymous GEMDOS pipes
 Fpipe (trap #1 function 0x100) takes a pointer to two writable WORDs.
 It returns zero and stores the read descriptor first and the write
 descriptor second. An unsuccessful creation leaves both words and the
-descriptor table unchanged. The existing libcmini Fpipe binding works for
+descriptor table unchanged. The existing pt/libc Fpipe binding works for
 both packed m68k frames and native ARM and x32 calls.
 
 The endpoints are PROCESS-local descriptors in the existing XFS and SFT

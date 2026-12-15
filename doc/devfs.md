@@ -1,6 +1,6 @@
 # Device filesystem
 
-When the volume directory is enabled, pTOS mounts its device filesystem at
+When the volume directory is enabled, pt/OS mounts its device filesystem at
 `V:/dev`. GEMDOS opens these devices with ordinary file descriptors and
 reports their types in directory records. The kernel manages the entries.
 
@@ -37,7 +37,7 @@ for inspection and repair.
    A program can use the slave as its standard input and output via
    GEMDOS descriptor redirection.
 
-The definitions in `include/pty_abi.h` specify the pTOS Fcntl commands
+The definitions in `include/pty_abi.h` specify the pt/OS Fcntl commands
 and fixed-width payloads. The slave starts in canonical mode with echo,
 erase and line-kill processing, and CR/NL conversion. The termios commands
 support canonical and raw input, noncanonical `VMIN`/`VTIME`, and output

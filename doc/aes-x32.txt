@@ -414,7 +414,7 @@ registers again; in-flight window records retire only after the call unwinds.
 Building native clients
 -----------------------
 
-Link native AES clients against libaes.so with the standard pTOS ELF
+Link native AES clients against libaes.so with the standard pt/OS ELF
 interpreter. The historic private ELF import ABI is retired.
 
 Legacy operation inventory

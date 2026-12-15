@@ -18,7 +18,7 @@ Mode       OrthoTOS operation                           Result
 6 / 106    Start with a private snapshot, consume TPA   Exit word / child PID
 
 Pathname calls use the native Pexecve modes. OrthoTOS and the ParaTOS
-pTOS backend share the guest tail/environment codec and PRG recognition
+pt/OS backend share the guest tail/environment codec and PRG recognition
 policy. For a PRG they invoke their own ELF with the guest operands. ELF
 targets receive the native argument and environment vectors directly.
 After a mode 200 replacement commits, an OrthoTOS startup failure ends

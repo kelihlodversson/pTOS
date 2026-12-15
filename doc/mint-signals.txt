@@ -5,13 +5,13 @@ CONF_WITH_SIGNALS enables the MiNT GEMDOS signal calls on supported native
 MMU and scheduler configurations. The interface uses MiNT function numbers
 and WORD/PID arguments. Psigaction reads and writes a packed 10-byte record
 with a 32-bit handler address, a 32-bit mask, and WORD flags. The shared
-declarations are in include/mintsignal.h. The libcmini GEMDOS bindings use
+declarations are in include/mintsignal.h. The pt/libc GEMDOS bindings use
 the same calls on m68k, ARM and x32.
 
 Pkill issues a PROCESS-directed signal. A zero signal checks existence.
-The existing pTOS credential domain contains UID 0 only. Kernel records,
+The existing pt/OS credential domain contains UID 0 only. Kernel records,
 unstarted images and retired processes cannot be signaled. Process groups
-are singletons as in the other pTOS MiNT process calls.
+are singletons as in the other pt/OS MiNT process calls.
 
 Dispositions are shared by all THREADs of a PROCESS. Each THREAD has its
 own mask. Ordinary pending signals coalesce per recipient, and SIGKILL

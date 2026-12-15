@@ -1,6 +1,6 @@
 # Directory file descriptors
 
-Include `<mint/mintbind.h>` from the pTOS SDK. All supported kernels use XFS.
+Include `<mint/mintbind.h>` from the pt/OS SDK. All supported kernels use XFS.
 `Fopen(path, FO_DIRECTORY)` opens a directory for reading. C callers can use
 `open(path, O_RDONLY | O_DIRECTORY)`. pt/libc translates the 32-bit open
 flags to the 16-bit GEMDOS mode. The last symlink

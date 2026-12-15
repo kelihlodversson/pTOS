@@ -239,7 +239,7 @@ process continues with that basepage, and the old program's basepage, TPA,
 environment and memory are freed. The new basepage's p_parent is the old
 one's. As in FreeMiNT, the PID, parent, open files and current directories
 are kept; the DTA becomes the new basepage's command line, and the user
-registers start clear. Not carried over from FreeMiNT, because pTOS has no
+registers start clear. Not carried over from FreeMiNT, because pt/OS has no
 equivalent yet: FD_CLOEXEC, signal dispositions, MiNT domain and process
 name tables.
 

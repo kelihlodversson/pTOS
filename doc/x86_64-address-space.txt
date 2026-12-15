@@ -1,4 +1,4 @@
-pTOS - x86-64 per-process address spaces
+pt/OS - x86-64 per-process address spaces
 =========================================
 
 How a ring-3 x32 process sees memory on the x86-64 port (#329, #401, #398).  The
@@ -217,7 +217,7 @@ private:
                     first push faults the first one in, and so on down.
 
   startup area      what the C startup code of the TOS tradition builds argv
-                    and environ in, right after the bss (libcmini's
+                    and environ in, right after the bss (pt/libc's
                     parseargs()): 128 KiB (USER_IMAGE_SLACK) of zeroed
                     read/write memory after the last page of a program
                     loaded from a file.  Taking it from the kernel, not from
@@ -273,13 +273,13 @@ an ELF program:
     Malloc() hands out address space of its own (the p_hitpa of its basepage is
     not a limit it has to respect or shrink);
   - the stack is 16 MiB of address space unless the process changes that with
-    Psetlimit() (below): libcmini's _stksize, if the program sets it to more
+    Psetlimit() (below): pt/libc's _stksize, if the program sets it to more
     than 0, is passed on that way, and 0 or less keeps the default;
   - the program header flags (PF_*: TT-RAM, memory protection, TPA size) are
     part of the TOS executable format and do not exist in an ELF file, so there
     is nothing to read them from.
 
-libcmini's startup for x32 (sources/arch/x86_64, _crtinit() in main.c) therefore
+pt/libc's startup for x32 (sources/arch/x86_64, _crtinit() in main.c) therefore
 only parses argv and environ into the startup area after the bss, calls
 Psetlimit() for _stksize, runs the constructors and calls main().
 

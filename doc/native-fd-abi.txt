@@ -3,7 +3,7 @@ Native GEMDOS file descriptors (#1151)
 
 The range 0x1a0 through 0x1df is reserved for native GEMDOS entries whose
 legacy TOS or FreeMiNT ABI has a different descriptor argument, result or
-memory layout. pTOS-exclusive calls keep their existing opcodes. Entries
+memory layout. pt/OS-exclusive calls keep their existing opcodes. Entries
 with an already suitable ABI, such as Fpoll_time64 (0x194), keep their
 existing layout and opcode.
 
@@ -79,7 +79,7 @@ Fpoll_time64 uses the full signed 32-bit descriptor range at 0x194.
 Dreadents (0x198) takes fd:L, buffer:L, size:L and flags:L at its
 original opcode. Pfdopen, CDIS surface descriptors and mmap retain their
 existing opcodes and use the native range. There is one layout for each
-pTOS-only call. FreeMiNT operations without kernel implementations,
+pt/OS-only call. FreeMiNT operations without kernel implementations,
 including Flock, retain their existing unsupported-call behavior.
 
 The PROCESS table holds standard streams directly and allocates pages
@@ -104,7 +104,7 @@ slot numbers and BIOS devices. The PROCESS table routes native streams.
 FILEPTR.links is a signed 32-bit counter in the native XFS source
 interface. Provider binaries must be rebuilt for this layout.
 
-The pTOS SDK uses the native entries under the usual GEMDOS function
+The pt/OS SDK uses the native entries under the usual GEMDOS function
 names. Native Fpipe and Fsocketpair take arrays of two gemdos_fd_t values.
 Native raw SCM_RIGHTS arrays use the same type. The SDK and native
 applications must be rebuilt together. OrthoTOS lets the kernel service

@@ -25,7 +25,7 @@ accepted deliberate FreeMiNT memory-sharing deviation: ordinary private child
 writes do not change parent memory; the child has its own logical user stack.
 No shared parent/child KASPACE, shared writable stack or parent-root detach
 requirement applies. Explicitly shared mappings retain their semantics, but
-pTOS public MAP_SHARED remains unsupported. Non-MMU fork stays outside Phase6.
+pt/OS public MAP_SHARED remains unsupported. Non-MMU fork stays outside Phase6.
 
 Accepted prior checkpoint: PR9722042d866802bfb0cea6e23fb148d0c53eca9d088,
 with the reported25/28/29/27/28 native suites and5shutdown each, four CI SUCCESS

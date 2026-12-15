@@ -259,7 +259,7 @@ The LANG variable and the standalone EmuCON
 
 The kernel's default environment, the one the first program gets, has a
 LANG variable: the language of the system, as its ISO 639 code ("en", "de",
-"fr", ... -- pTOS's own names for English, "us", and Greek, "gr", are "en" and
+"fr", ... -- pt/OS's own names for English, "us", and Greek, "gr", are "en" and
 "el" there).  A single-country image has the language of its country; a
 multi-language image has the one it picked at boot, from the NVRAM or from
 "ptos.lang=xx" on the boot loader's command line.  The variable is first in

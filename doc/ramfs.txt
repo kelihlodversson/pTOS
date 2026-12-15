@@ -1,4 +1,4 @@
-pTOS volatile GEMDOS files
+pt/OS volatile GEMDOS files
 ==========================
 
 CONF_WITH_RAMFS provides case-insensitive, case-preserving regular files and

@@ -38,7 +38,7 @@ when that kernel identity contract changes.
 
 ## Reproducing validation
 
-Use `.claude/skills/toolchain-install/SKILL.md` and the configured pTOS SDK
+Use `.claude/skills/toolchain-install/SKILL.md` and the configured pt/OS SDK
 compiler prefixes. Initialize the submodules first.
 
 ```sh

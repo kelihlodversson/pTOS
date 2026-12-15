@@ -132,7 +132,7 @@ Its share_mem() returns the same p_mem; future Malloc/Mxalloc records attach to
 that shared memspace, which is released only at its last link. A surviving
 sharer can access allocations created after sharing even after their creator
 exits. Pexec4/104 therefore inherits GENERAL lifetime membership, including
-future ordinary Malloc and pTOS Mmap allocations. The staged image, basepage
+future ordinary Malloc and pt/OS Mmap allocations. The staged image, basepage
 and environment retain their R1-R4 claims; the child's startup stack is in its
 TPA and is held by nobody (#1018).
 
@@ -140,7 +140,7 @@ Primary reference: FreeMiNT68be4e529ad82ea9ec2b1c215b53303f91e78d52:
   doc/programmer/mint.txt1115-1118,1295-1297 (all memory, basepage/environment)
   sys/k_fork.c143-146; sys/proc_help.h43-47 (shared p_mem)
   sys/memory.c524-552; sys/proc_help.c224-261 (late allocation, final link)
-These are not evidence that FreeMiNT implements pTOS's mmap API: its
+These are not evidence that FreeMiNT implements pt/OS's mmap API: its
 sys/syscalls.master514-515 lists mmap/munmap as undefined.
 
 #1018 removed the loader-owned runtime annotation (MAP_PTOS_RUNTIME), ld.so's
@@ -231,7 +231,7 @@ checks the real initial registers before bootstrap overwrites them (all15 x32
 GPRs, ARM r0), so successful interpreted launches also prove the kernel handoff.
 
 Presentation compatibility boundary: the optional FreeMiNT mode104 name hint
-is currently ignored; pTOS retains the authenticated PE_LOAD basename. This
+is currently ignored; pt/OS retains the authenticated PE_LOAD basename. This
 is unchanged by Phase5 and is separate from its VM/PROCESS/result contract.
 Resolve that presentation extension before public ABI activation. No claim of
 unqualified FreeMiNT API parity or public activation follows from this candidate.

@@ -1,12 +1,12 @@
 # Process information filesystem
 
-pTOS exposes a read-only filesystem at `V:/proc` when the `V:` volume
+pt/OS exposes a read-only filesystem at `V:/proc` when the `V:` volume
 directory is enabled. Its layout follows FreeMiNT's kernel information
 filesystem, including numeric PID directories and the `self` alias.
 
 | Path relative to `V:/proc` | Contents |
 | --- | --- |
-| `version` | The pTOS version string followed by a newline. |
+| `version` | The pt/OS version string followed by a newline. |
 | `uptime` | Seconds since boot with two fractional digits. |
 | `meminfo` | `MemTotal` and `MemFree` for the kernel's managed physical memory, in KiB. |
 | `<pid>/status` | `Name`, `Pid` and `Identity`. The name is the loaded-image basename. The identity is a 16-digit hexadecimal process number. |

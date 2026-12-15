@@ -1,4 +1,4 @@
-pTOS - address spaces on 32-bit ARM and m68k with an MMU
+pt/OS - address spaces on 32-bit ARM and m68k with an MMU
 ==================================================
 
 
@@ -282,7 +282,7 @@ review):
     it the way bios/pmmu030.c does today (its tables for 0xfff00000 and up),
     supervisor-only and cache inhibited, outside the TT ranges that
     bios/arch/m68k/processor.S sets up.  A user-mode access finds the S bit
-    and faults.  The tree itself replaces the PMMU tree pTOS builds today for
+    and faults.  The tree itself replaces the PMMU tree pt/OS builds today for
     the caches (CONF_WITH_68030_PMMU), which is not per process.
   - TT0 and TT1 are disabled in the MMU configuration.  Today
     processor_init() (bios/arch/m68k/processor.S, init_ttr0/init_ttr1) turns
