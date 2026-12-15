@@ -207,7 +207,7 @@ static void sample_input_waits(void);
 static ULONG next_handle;
 static UQUAD poll_generation;   /* Unique across endpoints and descriptor reuse. */
 static UWORD last_aes_id; /* Ordinary IDs are never recycled. */
-static UWORD first_exchange_id = 32768; /* Reusable exchange IDs grow down from 32767. */
+static UWORD first_exchange_id; /* Zero until the first exchange. IDs grow down from 32767. */
 static ULONG next_window_handle;
 /* Front to back, containing only visible windows from all sessions. */
 static CUIS_WINDOW *window_front;
@@ -2597,7 +2597,10 @@ static UWORD available_aes_id(BOOL exchange)
 {
     unsigned id;
 
-    if (!exchange) return last_aes_id+1 < first_exchange_id ? last_aes_id+1 : 0;
+    if (!exchange) {
+        unsigned limit = first_exchange_id ? first_exchange_id : 32768;
+        return last_aes_id+1U < limit ? last_aes_id+1U : 0;
+    }
     for (id = 32767; id > last_aes_id; id--) {
         const CUIS_CLIENT *client;
         for (client = clients; client; client = client->next)
@@ -2727,7 +2730,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     }
     client->aes_id = id;
     if (!exchange) last_aes_id = id;
-    else if (id < first_exchange_id) first_exchange_id = id;
+    else if (!first_exchange_id || id < first_exchange_id) first_exchange_id = id;
     client->handle = next_handle++;
     if (client->explicit_client) {
         CUIS_CLIENT **tail = &clients;

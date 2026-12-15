@@ -65,6 +65,10 @@ static int client_identity_checks(void)
         CHECK(test_peer(b,sender,CUIS_PEER_BY_ID,0)==replacement && last_aes_id == ordinary);
         cuis_process_exit(&first);
         CHECK(!cuis_session_count() && process_references==references && allocations==frees);
+        /* Ordinary registrations cannot reuse a former exchange sender ID. */
+        last_aes_id = first_exchange_id-1;
+        CHECK(cuis_service(CUIS_SESSION_START,0)==ENSMEM);
+        last_aes_id = ordinary;
         first_exchange_id = exchange_floor;
     }
     /* Exhaustion is fail-closed, with no handle, reference or allocation change. */
