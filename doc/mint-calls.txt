@@ -93,7 +93,7 @@ Information
                                                                                                                      the allocator manages)
                                                                                            any other number: EINVFN
   Ssystem(mode...)  0x154   S_INQUIRE(-1)            S_INQUIRE said E_OK for any mode     DONE: exact, per mode
-                            S_OSNAME (0)              'pt/OS'                               DONE earlier
+                            S_OSNAME (0)              'pTOS'                               DONE earlier
                             S_OSXNAME (1)             not there                            DONE: 'EmuT'
                             S_OSVERSION (2)           0.0.0-alpha                          DONE earlier
                             S_OSHEADER (3)            not there                            EINVFN: the header's pointers
@@ -109,7 +109,7 @@ Information
                             S_LOADKBD, S_SETEXC       keyboard table, Setexc policy        EINVFN
                             S_GETBOOTLOG (29)         path of the boot log                 EINVFN: there is none
                             S_CLOCKUTC (100)          RTC in UTC                           PLAN, needs the RTC drivers' view
-                            S_KNAME (900)             kernel name into a buffer            DONE, differs: 'pt/OS' only (MiNT: name
+                            S_KNAME (900)             kernel name into a buffer            DONE, differs: 'pTOS' only (MiNT: name
                                                                                            and version, cut to the buffer); a
                                                                                            short buffer is ERANGE, nothing written
                             S_CNAME (910)             compiler name                        DONE (group 4): 'gcc' or 'clang'; like
