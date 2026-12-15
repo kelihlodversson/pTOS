@@ -19,19 +19,26 @@
 #define GEMDOS_PGETPID      0x10b
 #define GEMDOS_PGETPPID     0x10c
 #define GEMDOS_PGETUID      0x10f
+#define GEMDOS_PSETUID      0x110
 #define GEMDOS_PGETGID      0x114
+#define GEMDOS_PSETGID      0x115
 #define GEMDOS_PRUSAGE      0x11e
 #define GEMDOS_PGETEUID     0x138
 #define GEMDOS_PGETEGID     0x139
 #define GEMDOS_DGETCWD      0x13b
+#define GEMDOS_PSETEUID     0x143
+#define GEMDOS_PSETEGID     0x144
 #define GEMDOS_PGETAUID     0x145
 #define GEMDOS_PSETAUID     0x146
+#define GEMDOS_PGETGROUPS   0x147
+#define GEMDOS_PSETGROUPS   0x148
+#define GEMDOS_PSETREUID    0x14e
+#define GEMDOS_PSETREGID    0x14f
 #define GEMDOS_PGETPRIORITY 0x158
 #define GEMDOS_PSETPRIORITY 0x159
 
-/* The single-user kernel has no configurable MiNT secure level. */
+/* pTOS has no configurable MiNT secure level. */
 #define MINT_SECURE_MODE FALSE
-static inline UWORD mint_effective_uid(void) { return 0; }
 
 /* the call fn (pw the arguments after its number, in the layout of the ABI), if it is one of these: *handled is
  * TRUE and the result returned; else *handled is FALSE */

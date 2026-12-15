@@ -2,9 +2,8 @@
  * mintproc.c - the MiNT process calls pTOS can give
  *
  * Process ids, the user and group ids, the audit id, the priority, resource usage
- * and the current directory as a string.  Only a process with a kernel record
- * (CONF_WITH_KPROC) has a pid; pTOS has no users (every id is 0, the one user is
- * root), no groups and a cooperative scheduler, which the answers say.  What it
+ * and the current directory as a string. A kernel PROCESS owns its identity
+ * and credentials. pTOS keeps a priority value for MiNT callers. What it
  * cannot honour is left to osif()'s EINVFN (Dlock: volume locking is not
  * implemented; Pnice, Pumask: there is no priority scheduling or permission
  * mask).  See doc/mint-calls.txt.
@@ -55,9 +54,8 @@ static BOOL pid_is_caller(WORD pid)
 
 /*
  * Pgetpriority(which, who): FreeMiNT's answer is PRIO_MAX minus the priority, 0
- * to 40, so that an error stays negative.  The process, its group (it is alone in
- * it) and its user (root, 0, the only one) can be asked about, by 0 or by their
- * own number.
+ * to 40, so that an error stays negative. The caller's process, group or
+ * effective user can be selected by 0 or by its own number.
  */
 static long pgetpriority(WORD which, WORD who)
 {
@@ -70,8 +68,8 @@ static long pgetpriority(WORD which, WORD who)
         if (!pid_is_caller(who))
             return ESRCH;
         break;
-    case PRIO_USER:             /* the user is root, 0 */
-        if (who != 0)
+    case PRIO_USER:
+        if (who != 0 && who != kproc_effective_uid(run))
             return ESRCH;
         break;
     default:
@@ -92,6 +90,52 @@ static long psetpriority(WORD which, WORD who, WORD pri)
         pri = PRIO_MAX;
     kproc_set_prio(run, (SBYTE)pri);
     return E_OK;
+}
+
+static long get_credential_id(long fn)
+{
+    KPROC_CREDENTIALS credentials;
+
+    if (!kproc_credentials(run, &credentials))
+        return EACCDN;
+    switch (fn) {
+    case GEMDOS_PGETUID:  return credentials.user.real;
+    case GEMDOS_PGETEUID: return credentials.user.effective;
+    case GEMDOS_PGETGID:  return credentials.group.real;
+    default:             return credentials.group.effective;
+    }
+}
+
+static long pgetgroups(WORD capacity, VADDR address)
+{
+    KPROC_CREDENTIALS credentials;
+    LONG rc;
+
+    if (!kproc_credentials(run, &credentials))
+        return EACCDN;
+    if (capacity == 0)
+        return credentials.group_count;
+    if (capacity < (WORD)credentials.group_count)
+        return ERANGE; /* FreeMiNT EBADARG */
+    rc = kproc_copy_to_user_checked(address, credentials.groups,
+                                    credentials.group_count * sizeof(UWORD));
+    return rc < 0 ? rc : credentials.group_count;
+}
+
+static long psetgroups(WORD count, VADDR address)
+{
+    UWORD groups[KPROC_GROUPS_MAX];
+    LONG rc;
+
+    if (kproc_effective_uid(run))
+        return EACCDN;
+    if (count < 0 || count > KPROC_GROUPS_MAX)
+        return ERANGE; /* FreeMiNT EBADARG */
+    rc = kproc_copy_from_user_checked(groups, address, count * sizeof(*groups));
+    if (rc < 0)
+        return rc;
+    /* A user copy can back pages. Check privileges again at the commit. */
+    return kproc_set_groups(run, count, groups);
 }
 
 static LONG read_cwd(char *buf, WORD drv, WORD size)
@@ -210,15 +254,26 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
         return kproc_pid(run);
     case GEMDOS_PGETPPID:
         return kproc_parent_pid(run);
-    case GEMDOS_PGETEUID:
-        return mint_effective_uid();
-    case GEMDOS_PGETUID:
-    case GEMDOS_PGETGID:
-    case GEMDOS_PGETEGID:
+    case GEMDOS_PGETUID: case GEMDOS_PGETEUID:
+    case GEMDOS_PGETGID: case GEMDOS_PGETEGID:
+        return get_credential_id(fn);
+    case GEMDOS_PSETUID: case GEMDOS_PSETGID:
+        return kproc_set_id(run, fn == GEMDOS_PSETGID, (UWORD)ARG_W(1));
+    case GEMDOS_PSETEUID: case GEMDOS_PSETEGID:
+    {
+        UWORD id = (UWORD)ARG_W(1);
+        LONG rc = kproc_set_ids(run, fn == GEMDOS_PSETEGID, KPROC_ID_UNCHANGED, id);
+        return rc < 0 ? rc : id;
+    }
+    case GEMDOS_PSETREUID: case GEMDOS_PSETREGID:
+        return kproc_set_ids(run, fn == GEMDOS_PSETREGID, (UWORD)ARG_W(1), (UWORD)ARG_W(2));
+    case GEMDOS_PGETGROUPS:
+        return pgetgroups(ARG_W(1), ARG_P(2));
+    case GEMDOS_PSETGROUPS:
+        return psetgroups(ARG_W(1), ARG_P(2));
     case GEMDOS_PGETAUID:
-        return 0;                       /* there are no users: all of it is root */
+        return 0;                       /* audit identity is a separate ABI */
     case GEMDOS_PSETAUID:
-        /* FreeMiNT lets it be set once and never changed; there is only 0 */
         return ARG_W(1) == 0 ? E_OK : EINVAL;
     case GEMDOS_PGETPRIORITY:
         return pgetpriority(ARG_W(1), ARG_W(2));

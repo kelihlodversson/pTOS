@@ -728,7 +728,7 @@ LONG xsysconf(WORD which)
     case SC_OPEN_MAX:
         return INT16_MAX + 1L;           /* descriptor count in the classic ABI */
     case SC_NGROUPS_MAX:
-        return 0;                       /* there are no users, so no groups */
+        return CONF_WITH_KPROC ? KPROC_GROUPS_MAX : 0;
     case SC_CHILD_MAX:
         return SYSCONF_UNLIMITED;       /* only memory limits the processes */
     case SC_CLK_TCK:

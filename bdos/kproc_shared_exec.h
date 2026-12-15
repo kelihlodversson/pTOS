@@ -450,6 +450,8 @@ static void shared_exec_commit(KPROC *target)
     target->stack_size=set->inherited_stack;
     target->lim_core=set->inherited_core;target->lim_data=set->inherited_data;
     target->prio=set->inherited_priority;
+    target->credentials = source->credentials;
+    save_effective_ids(target);
     target->parent_identity=set->parent;set->parent=NULL;
     set->committed=TRUE;
 }

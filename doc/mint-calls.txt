@@ -81,7 +81,7 @@ Information
                                                                                               0 _SC_MEMR_MAX         unlimited (0x7fffffff)
                                                                                               1 _SC_ARG_MAX          127, the command tail
                                                                                               2 _SC_OPEN_MAX         75, the file table
-                                                                                              3 _SC_NGROUPS_MAX      0, there are no users
+                                                                                              3 _SC_NGROUPS_MAX      8 supplementary groups
                                                                                               4 _SC_CHILD_MAX        unlimited
                                                                                               5 _SC_CLK_TCK          200, the system tick
                                                                                               6 _SC_PAGE_SIZE        4096
@@ -150,14 +150,16 @@ Process calls
   Pgetpid                    0x10b     DONE (group 5): the pid of the process record, 1..32767, never reused
                                        while it lives (or an unread managed-child status remains); 0 for the kernel
   Pgetppid                   0x10c     DONE: the logical parent pid, 0 for a kernel controller; see managed groups below
-  Pgetuid, Pgeteuid,         0x10f     DONE: 0, there are no users (every process is root's)
-  Pgetgid, Pgetegid          0x114
-                             0x138/9
-  Pgetauid, Psetauid         0x145/6   DONE: 0; Psetauid(0) is accepted, any other id is EINVAL (there is no
-                                       other user; MiNT lets it be set once)
+  Pgetuid, Pgetgid           0x10f/114   DONE: real IDs of the caller's PROCESS
+  Pgeteuid, Pgetegid         0x138/9     DONE: effective IDs of the caller's PROCESS
+  Psetuid, Psetgid           0x110/115   DONE: set real, effective and saved ID and return that ID
+  Pseteuid, Psetegid         0x143/4     DONE: set effective ID and return that ID
+  Pgetgroups, Psetgroups     0x147/8     DONE: get or replace the supplementary group list
+  Psetreuid, Psetregid       0x14e/f     DONE: set real/effective IDs together and return E_OK
+  Pgetauid, Psetauid         0x145/6     DONE: audit compatibility stub, 0 with EINVAL for nonzero setters
   Pgetpriority,              0x158/9   DONE, kept and without effect (scheduling is cooperative): FreeMiNT's
   Psetpriority                         values (20 minus the priority, clamped to -20..20); the process, its
-                                       group (itself alone) and the user (root) can be named, by 0 or by
+                                       group (itself alone) and its effective user can be named by 0 or by
                                        their own number, any other is ESRCH
   Prusage                    0x11e     DONE: milliseconds since the record was made less what its children
                                        used, as user time ([1]); the children's ([3]); the memory in bytes
@@ -174,6 +176,44 @@ Process calls
   The calls are there with CONF_WITH_KPROC (the x86-64 port, and the kproc
   configurations of ARM and m68k); without a record a process has no pid, and the
   calls are EINVFN like any other call beyond the table.
+
+PROCESS credentials (#1028)
+---------------------------
+
+  IDs are unsigned 16-bit values returned in a long. The m68k trap uses the
+  original MiNT word arguments and packed pointers. ARM and x32 use native
+  syscall slots with the same function numbers and group-array element size.
+
+  Effective UID 0 authorizes arbitrary ID changes and replacement of the
+  supplementary group list. Otherwise Psetuid and Psetgid can set the ID to
+  the corresponding current real ID. Psetreuid and Psetregid can change the
+  real ID to the old real or effective ID and the effective ID to the old
+  real, effective or saved ID. An explicit real-ID argument updates the saved
+  ID to the resulting effective ID. Both arguments are checked before either
+  change is applied. 0xffff leaves the respective field untouched in a paired
+  call, and leaves the effective ID untouched in Pseteuid/Psetegid. A denied
+  transition returns EACCDN.
+
+  Sysconf(3) reports eight supplementary groups. Pgetgroups with a capacity
+  of zero returns the count. With sufficient capacity it copies the list as
+  unsigned words and returns the count.
+  Psetgroups replaces the list and returns its new count, including zero to
+  clear it. A negative count, insufficient capacity or a set count above
+  eight returns -64 (FreeMiNT EBADARG). The kernel validates user buffers
+  before copying and commits new groups only after the full input is read.
+
+  The boot PROCESS starts at UID/GID 0 with an empty supplementary group
+  list. Threads in the same PROCESS share credentials. Fork, vfork and a
+  new-PROCESS clone copy them, including the saved IDs. A freshly launched
+  executable inherits the launcher's real and effective IDs and groups.
+  Starting an executable, including successful Pexec(200) image replacement,
+  copies effective IDs to the saved IDs. A failed replacement leaves the
+  credentials intact. This is the ordinary exec policy from FreeMiNT. Set-ID
+  executable bits, filesystem and signal authorization, and desktop login
+  identity belong to their respective policies.
+
+  Reference: FreeMiNT sys/syscalls.master, sys/k_prot.c, sys/k_fork.c and
+  sys/k_exec.c at 154de4db8361027b9861fc51aecfdfa5740b4488.
 
 Private mapping extensions (#660)
 ---------------------------------

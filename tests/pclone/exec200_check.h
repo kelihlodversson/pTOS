@@ -40,6 +40,23 @@ static void exec200_fail(const char *who, const char *reason, long value)
     Pterm(85);
 }
 
+static __attribute__((unused)) void exec200_set_credentials(const char *who)
+{
+    unsigned short group = 704;
+
+    if (Psetgroups(1, &group) != 1 || Psetregid(702, 0) || Psetegid(703) != 703 ||
+        Psetreuid(701, 0) || Pseteuid(701) != 701)
+        exec200_fail(who, "prepare active and saved identities before replacement", Pgeteuid());
+}
+
+static __attribute__((unused)) void exec200_saved_credentials(const char *who)
+{
+    if (Pgetuid() != 701 || Pgeteuid() != 701 || Pgetgid() != 702 || Pgetegid() != 703 ||
+        Psetegid(0) != 0 || Psetegid(703) != -36L ||
+        Pseteuid(0) || Psetegid(703) != 703 || Pseteuid(701) != 701)
+        exec200_fail(who, "saved IDs before successful replacement", Pgeteuid());
+}
+
 static void exec200_verify_startup(const char *who)
 {
 #if defined(__mc68000__)
@@ -69,6 +86,11 @@ static __attribute__((unused)) void exec200_verify(const char *who, const char *
     unsigned length;
     const char *value = getenv("EXEC");
     EXEC_REPLACE_TEST_STATE state;
+    unsigned short group = 0;
+
+    if (Pgetuid() != 701 || Pgeteuid() != 701 || Pgetgid() != 702 || Pgetegid() != 703 ||
+        Pgetgroups(1, &group) != 1 || group != 704 || Pseteuid(0) != -36L || Psetegid(0) != -36L)
+        exec200_fail(who, "active credentials and reset saved IDs", Pgeteuid());
     exec200_verify_startup(who);
     length = strlen(argument);
     if (!length || length > 125) exec200_fail(who, "command tail length", (long)length);

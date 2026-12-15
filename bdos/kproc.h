@@ -63,10 +63,29 @@ BOOL kproc_callback_mfree_allowed(PD *pd, UQUAD address);
 
 typedef struct dta_info DTAINFO;
 
+#define KPROC_GROUPS_MAX 8
+#define KPROC_ID_UNCHANGED ((UWORD)0xffff)
+
+typedef struct {
+    UWORD real, effective, saved;
+} KPROC_IDS;
+
+typedef struct {
+    KPROC_IDS user, group;
+    UWORD group_count;
+    UWORD groups[KPROC_GROUPS_MAX];
+} KPROC_CREDENTIALS;
+
 BOOL kproc_create(PD *pd);
 void kproc_destroy(PD *pd);
+UWORD kproc_effective_uid(PD *pd);
 #if CONF_WITH_KPROC
 typedef struct kproc KPROC;
+/* A snapshot of a live PROCESS, keyed by its trusted basepage identity. */
+BOOL kproc_credentials(PD *pd, KPROC_CREDENTIALS *out);
+LONG kproc_set_id(PD *pd, BOOL group, UWORD id);
+LONG kproc_set_ids(PD *pd, BOOL group, UWORD real, UWORD effective);
+LONG kproc_set_groups(PD *pd, UWORD count, const UWORD *groups);
 struct _dnd;
 struct dta_info;
 void kproc_invalidate_file_snapshots(void);

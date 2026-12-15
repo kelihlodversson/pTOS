@@ -112,7 +112,7 @@ static LONG provider_call(WORD fn, LONG arg, char *path, void *data, WORD len)
     case GEMDOS_DREADLABEL:
     case GEMDOS_DWRITELABEL:
         return directory_volume_label(path, data, len, fn == GEMDOS_DWRITELABEL,
-                                      MINT_SECURE_MODE, mint_effective_uid());
+                                      MINT_SECURE_MODE, kproc_effective_uid(run));
     default:
         return EINVFN;
     }

@@ -18,8 +18,8 @@ and read SO_ERROR to distinguish acceptance from rejection. A sequenced-packet
 connect completes on admission to the listen queue. Its peer can accept later
 and read any packets that were sent before the connector closed. A full listen queue
 returns ETIMEDOUT. The backlog is limited to 16. SO_PEERCRED reports the
-PID of the PROCESS that called connect or listen, or created a socketpair,
-and pTOS's current root-only UID and GID.
+PID and effective UID and GID of the PROCESS that called connect or listen,
+or created a socketpair. The connection retains that credential snapshot.
 
 The pTOS `PTOS_SO_PEERIDENTITY` option returns the peer's `PROCESS_IDENTITY`
 captured at the same point. Its non-recycled process number distinguishes

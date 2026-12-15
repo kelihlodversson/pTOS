@@ -24,6 +24,7 @@
 #define ESRCH   (-20L)
 #define EIMBA   (-40L)
 #define ERANGE  (-64L)
+#define EACCDN  (-36L)
 
 void test_process_calls(void);
 
@@ -117,6 +118,44 @@ static void test_paths(void)
     Dsetdrv(drive);
 }
 
+static void test_credentials(void)
+{
+    unsigned short groups[8] = { 41, 52, 0x8001, 0xffff, 63, 74, 85, 96 };
+    unsigned short result[9] = { 0 };
+
+    ptest_assert_msg(Pgetuid() == 0 && Pgeteuid() == 0 && Pgetgid() == 0 && Pgetegid() == 0,
+                     "boot credentials are root");
+    ptest_assert_msg(Pgetgroups(0, 0) == 0 && Pgetgroups(1, 0) == 0,
+                     "an empty supplementary group list needs no destination");
+    if (Sysconf(0) != EINVFN)
+        ptest_assert_msg(Sysconf(3) == 8, "Sysconf advertises eight supplementary groups");
+    ptest_assert_msg(Psetgroups(8, groups) == 8 && Pgetgroups(0, 0) == 8 &&
+                     Pgetgroups(9, result) == 8 && !memcmp(groups, result, sizeof(groups)) && !result[8],
+                     "round trip eight group IDs including the high bit and write only the actual count");
+    ptest_assert_msg(Pgetgroups(-1, result) == ERANGE && Pgetgroups(7, result) == ERANGE &&
+                     Psetgroups(-1, groups) == ERANGE && Psetgroups(9, groups) == ERANGE &&
+                     !memcmp(groups, result, sizeof(groups)), "FreeMiNT EBADARG for invalid group counts");
+    ptest_assert_msg(Pgetgroups(8, (void *)0x100) == EIMBA && Psetgroups(8, (void *)0x100) == EIMBA &&
+                     Pgetgroups(8, result) == 8 && !memcmp(groups, result, sizeof(groups)),
+                     "bad group buffers fail without changing credentials");
+
+    ptest_assert_msg(Psetregid(70, 71) == 0 && Pgetgid() == 70 && Pgetegid() == 71 &&
+                     Psetreuid(0, 0x8123) == 0 && Pgetuid() == 0 && Pgeteuid() == 0x8123,
+                     "paired setters install real and zero-extended effective IDs");
+    ptest_assert_msg(Psetuid(123) == EACCDN && Psetgid(71) == EACCDN &&
+                     Pseteuid(123) == EACCDN && Psetgroups(0, 0) == EACCDN,
+                     "only effective UID 0 authorizes arbitrary IDs or supplementary groups");
+    ptest_assert_msg(Psetregid(71, 72) == EACCDN && Pgetgid() == 70 && Pgetegid() == 71 &&
+                     Psetreuid(0x8123, 123) == EACCDN && Pgetuid() == 0 && Pgeteuid() == 0x8123,
+                     "a denied second ID leaves both IDs intact");
+    ptest_assert_msg(Psetreuid(-1, -1) == 0 && Psetregid(-1, -1) == 0 && Pgeteuid() == 0x8123 &&
+                     Psetegid(70) == 70 && Psetegid(71) == 71 && Pgetgid() == 70,
+                     "an effective ID can return to the real ID and then the saved ID");
+    ptest_assert_msg(Pseteuid(0) == 0 && Psetuid(0) == 0 && Psetgid(0) == 0 &&
+                     Psetgroups(0, 0) == 0 && Pgetgroups(0, 0) == 0,
+                     "restore and clear the credentials used by later tests");
+}
+
 void test_process_calls(void)
 {
     long pid, ppid;
@@ -143,9 +182,7 @@ void test_process_calls(void)
     ptest_assert_msg(ppid >= 0 && ppid <= 32767 && ppid != pid, "Pgetppid() is not another process");
     ptest_assert_msg(Pgetpid() == pid, "Pgetpid() changed");
 
-    /* there are no users: every id is root's 0 */
-    ptest_assert_msg(Pgetuid() == 0 && Pgeteuid() == 0, "the user id is not 0");
-    ptest_assert_msg(Pgetgid() == 0 && Pgetegid() == 0, "the group id is not 0");
+    test_credentials();
     ptest_assert_msg(Pgetauid() == 0, "the audit id is not 0");
     ptest_assert_msg(Psetauid(0) == 0, "Psetauid(0) failed");
     ptest_assert_msg(Psetauid(5) == EINVAL, "Psetauid(5) was not refused");

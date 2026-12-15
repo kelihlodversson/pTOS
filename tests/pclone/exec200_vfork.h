@@ -26,6 +26,7 @@ static __attribute__((unused)) void exec200_vfork_source(const char *target)
     fd=Fcreate(data,0);
     if (fd<0 || Fwrite((short)fd,1,"a")!=1)
         exec200_fail(who,"create inherited descriptor",fd);
+    exec200_set_credentials(who);
     child=Pvfork();
     if (child==0) {
         EXEC_REPLACE_TEST_STATE original;
@@ -36,6 +37,7 @@ static __attribute__((unused)) void exec200_vfork_source(const char *target)
         long failed=Pexec(200,"NOVF200.TOS","",0);
 #endif
         if (failed!=-33L) exec200_fail(who,"failed replacement",failed);
+        exec200_saved_credentials(who);
         (void)Syield();
         if (!gemdos_fsfirst(EXEC200_VFORK_GATE,0))
             exec200_fail(who,"parent ran before commit",0);
@@ -59,6 +61,7 @@ static __attribute__((unused)) void exec200_vfork_source(const char *target)
         exec200_fail(who,"successful child exec returned",failed);
     }
     if (child<=0 || child==Pgetpid()) exec200_fail(who,"distinct child PID",child);
+    exec200_saved_credentials(who);
     /* A blocking observer could let an early wake reach the commit here. */
     event=exec200_probe((const void *)child,EXEC_REPLACE_PEEK);
     if (event!=1) exec200_fail(who,"committed generation at parent wake",event);

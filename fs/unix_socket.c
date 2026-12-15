@@ -118,9 +118,14 @@ static void socket_changed(void)
 
 static void socket_set_identity(LOCAL_SOCKET *socket)
 {
+    KPROC_CREDENTIALS credentials = { 0 };
+
     socket->identity = (PROCESS_IDENTITY){0};
     (void)kproc_identity_info(run,&socket->identity);
     socket->credentials.pid = kproc_pid(run);
+    (void)kproc_credentials(run, &credentials);
+    socket->credentials.uid = credentials.user.effective;
+    socket->credentials.gid = credentials.group.effective;
 }
 
 static LOCAL_SOCKET *socket_alloc(unsigned type)
@@ -138,7 +143,6 @@ static LOCAL_SOCKET *socket_alloc(unsigned type)
     socket->receive_capacity = socket->send_capacity = SOCKET_CAPACITY;
     socket->local.value.family = socket->remote.value.family = PTOS_AF_UNIX;
     socket_set_identity(socket);
-    /* pTOS currently has one uid/gid, root. */
     return socket;
 }
 

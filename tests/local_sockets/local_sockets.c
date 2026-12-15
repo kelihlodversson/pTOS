@@ -302,13 +302,16 @@ static void blocking_connect(int child_listens)
     child = Pfork();
     CHECK(child >= 0);
     if (!child) {
+        if (Psetegid(921) != 921 || Pseteuid(920) != 920)
+            Pterm(1);
         if (child_listens) {
-            if (listen(listener, 1) || write(ready[1], "L", 1) != 1)
+            if (listen(listener, 1) || Pseteuid(0) || Psetegid(0) || write(ready[1], "L", 1) != 1)
                 Pterm(1);
             connection = accept(listener, NULL, NULL);
             if (connection < 0 || write(connection, "B", 1) != 1)
                 Pterm(1);
-        } else if (connect(client, name, sizeof(path)) || write(client, "B", 1) != 1) {
+        } else if (connect(client, name, sizeof(path)) || Pseteuid(0) || Psetegid(0) ||
+                   write(client, "B", 1) != 1) {
             Pterm(1);
         }
         Pterm(0);
@@ -322,12 +325,16 @@ static void blocking_connect(int child_listens)
         connection = accept(listener, NULL, NULL);
         CHECK(connection >= 0);
     }
-    CHECK(getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.pid == child);
+    CHECK(getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 &&
+          peer.pid == child && peer.uid == 920 && peer.gid == 921);
     expected.selector = PROCESS_IDENTITY_PID;
     expected.pid = child;
     CHECK(Ssystem(-8,&expected,sizeof(expected)) == 0);
     CHECK(read(connection, &value, 1) == 1 && value == 'B');
     CHECK((Pwaitpid(child, 0, 0) & 0xffffL) == 0);
+    len = sizeof(peer);
+    CHECK(getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 &&
+          peer.pid == child && peer.uid == 920 && peer.gid == 921);
     len = sizeof(identity);
     CHECK(getsockopt(connection, SOL_SOCKET, PTOS_SO_PEERIDENTITY, &identity, &len) == 0);
     CHECK(len == sizeof(identity) && !memcmp(&identity,&expected,sizeof(identity)));

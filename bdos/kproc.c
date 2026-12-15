@@ -134,6 +134,7 @@ struct kproc {
     KPROC *parent_identity;     /* owning identity, never live parent resources */
     BOOL parent_untracked;      /* legacy kernel parent without a KPROC */
     UQUAD parent_gen;            /* generation if that parent has an allocation */
+    KPROC_CREDENTIALS credentials;
     SBYTE prio;                 /* Psetpriority(): kept, and with no effect (scheduling is cooperative) */
     ULONG start_tick;           /* hz_200 when the record was made, for Prusage() */
     ULONG child_ticks;          /* the ticks the processes it launched have used up */
@@ -476,6 +477,114 @@ static KPROC *kproc_find(PD *pd)
         if (kproc->pd == pd)
             return kproc;
     return NULL;
+}
+
+BOOL kproc_credentials(PD *pd, KPROC_CREDENTIALS *out)
+{
+    KOWNER_GUARD guard;
+    KPROC *process;
+    BOOL live;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    process = kproc_find(pd);
+    live = kproc_live_pd(process) != NULL;
+    if (live)
+        *out = process->credentials;
+    kowner_leave(&guard);
+    return live;
+}
+
+UWORD kproc_effective_uid(PD *pd)
+{
+    KPROC_CREDENTIALS credentials;
+
+    return kproc_credentials(pd, &credentials) ? credentials.user.effective : 0;
+}
+
+/* Authorize both changes against the old credentials before committing any
+ * of them. The real and saved IDs can restore the effective identity, but
+ * only effective UID 0 authorizes arbitrary UID and GID changes. */
+static LONG set_process_ids(PD *pd, BOOL group, UWORD real, UWORD effective, BOOL replace_all)
+{
+    KOWNER_GUARD guard;
+    KPROC *process;
+    LONG result = EACCDN;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    process = kproc_find(pd);
+    if (kproc_live_pd(process)) {
+        KPROC_IDS *ids = group ? &process->credentials.group : &process->credentials.user;
+        BOOL root = process->credentials.user.effective == 0;
+
+        if (replace_all) {
+            if (root || real == ids->real) {
+                *ids = (KPROC_IDS){ real, real, real };
+                result = real;
+            }
+        } else if ((real == KPROC_ID_UNCHANGED || root ||
+                    real == ids->real || real == ids->effective) &&
+                   (effective == KPROC_ID_UNCHANGED || root || effective == ids->real ||
+                    effective == ids->effective || effective == ids->saved)) {
+            if (effective != KPROC_ID_UNCHANGED)
+                ids->effective = effective;
+            if (real != KPROC_ID_UNCHANGED) {
+                ids->real = real;
+                ids->saved = ids->effective;
+            }
+            result = E_OK;
+        }
+    }
+    kowner_leave(&guard);
+    return result;
+}
+
+LONG kproc_set_id(PD *pd, BOOL group, UWORD id)
+{
+    return set_process_ids(pd, group, id, id, TRUE);
+}
+
+LONG kproc_set_ids(PD *pd, BOOL group, UWORD real, UWORD effective)
+{
+    return set_process_ids(pd, group, real, effective, FALSE);
+}
+
+LONG kproc_set_groups(PD *pd, UWORD count, const UWORD *groups)
+{
+    KOWNER_GUARD guard;
+    KPROC *process;
+    LONG result = EACCDN;
+
+    if (count > KPROC_GROUPS_MAX)
+        return ERANGE;
+    kowner_enter(&guard, KOWNER_PROCESS);
+    process = kproc_find(pd);
+    if (kproc_live_pd(process) && !process->credentials.user.effective) {
+        memcpy(process->credentials.groups, groups, count * sizeof(*groups));
+        process->credentials.group_count = count;
+        result = count;
+    }
+    kowner_leave(&guard);
+    return result;
+}
+
+static void save_effective_ids(KPROC *process)
+{
+    process->credentials.user.saved = process->credentials.user.effective;
+    process->credentials.group.saved = process->credentials.group.effective;
+}
+
+static void inherit_launch_credentials(KPROC *child, PD *parent)
+{
+    KOWNER_GUARD guard;
+    KPROC *source;
+
+    kowner_enter(&guard, KOWNER_PROCESS);
+    source = kproc_find(parent);
+    if (!child->started && source != child) {
+        child->credentials = kproc_live_pd(source) ? source->credentials : (KPROC_CREDENTIALS){ 0 };
+        save_effective_ids(child);
+    }
+    kowner_leave(&guard);
 }
 
 KSCHED_CLEANUP_STATE *kproc_legacy_cleanup(PD *pd, UQUAD *identity)
@@ -1116,14 +1225,15 @@ LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
     target->logical_env_bytes=source->logical_context?source->logical_env_bytes:
         (VADDR)(uintptr_t)source->env_end-(VADDR)(uintptr_t)source->env_start;
 #endif
-#if ARCH_M68K
     {
         KOWNER_GUARD guard;
         kowner_enter(&guard, KOWNER_PROCESS);
+        target->credentials = source->credentials;
+#if ARCH_M68K
         memcpy(target->trap_handlers, source->trap_handlers, sizeof(target->trap_handlers));
+#endif
         kowner_leave(&guard);
     }
-#endif
     target->parent_identity = parent;
     target->parent = parent->pd; /* borrowed only while identity remains live */
     target->prio = source->prio;
@@ -2681,6 +2791,9 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
 #if CONF_WITH_SIGNALS
     ksignal_exec(&s->signals);
 #endif
+    /* The image has no set-ID authority. Preserve the active identity and
+     * groups, and give the new image the usual exec saved-ID baseline. */
+    save_effective_ids(s);
     /* The basepage identity: PD, TPA and environment change places. */
     s->pd = new; i->pd = old;
     s->runtime_source = 0; s->runtime_prefix = 0; s->runtime_page = FALSE;
@@ -3188,8 +3301,7 @@ LONG kproc_ref_name(const KPROC *process, char *name, ULONG capacity)
 }
 
 #if CONF_WITH_VOLUMEFS
-/* All current users have UID 0. Only published, live user processes expose
- * proc metadata. Retired identity lookups still use the existing ABI. */
+/* Only published, live processes expose proc metadata. */
 static BOOL procfs_visible(const KPROC *process)
 {
     return process && process->pid > 0 && process->started && kproc_live_pd(process);
@@ -3759,12 +3871,13 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
         if (!kproc->kstack_phys) return FALSE;
         if (thread_result) {
             *thread_result = proc_clone_prepare_loaded_thread(pd, kproc->active_space);
+            if (!*thread_result)
+                return FALSE;
 #if CONF_WITH_SIGNALS
-            if (*thread_result)
-                inherit_launch_signals(kproc, parent, *thread_result);
+            inherit_launch_signals(kproc, parent, *thread_result);
 #endif
-            return *thread_result != NULL;
         }
+        inherit_launch_credentials(kproc, parent);
         return TRUE;
     }
     /* Isolated launch may transfer/revoke both compatibility allocations.
@@ -3943,6 +4056,7 @@ BOOL kproc_prepare_user_thread(PD *pd, PD *parent, KTHREAD **thread_result)
     kproc->aspace = as;
     kproc->pending_as = NULL;               /* (the address space is the process's now) */
     kproc->pending_space = NULL;            /* transfer, not an additional reference */
+    inherit_launch_credentials(kproc, parent);
 #if CONF_WITH_SIGNALS
     inherit_launch_signals(kproc, parent, thread);
 #endif
@@ -6951,6 +7065,12 @@ static BOOL shared_failure_point(void) {return FALSE;}
 
 
 #else /* CONF_WITH_KPROC */
+
+UWORD kproc_effective_uid(PD *pd)
+{
+    UNUSED(pd);
+    return 0;
+}
 
 BOOL kproc_create(PD *pd)
 {

@@ -151,6 +151,11 @@ static void replace(int nested, const char *target)
 {
     EXEC200_TAIL t;
     long result;
+
+    exec200_set_credentials("subject");
+    result = exec200_call("NO970.TOS", "\0", environment);
+    if (result != -33L) fail("missing target after changing credentials", result);
+    exec200_saved_credentials("subject");
     /* The genuine commit: same PROCESS, different executable, basepage and
      * root. The tail starts the chain at generation 1. */
     memset(&t, 0, sizeof(t));
