@@ -5800,12 +5800,12 @@ static long _cdecl fatfs_component_names(fcookie *parent, fcookie *child, const 
     return E_OK;
 }
 
-/* Keep the mutable descriptor in BSS on ROM targets. */
-static struct ptos_xfs_extensions fat_extensions;
-static const struct ptos_xfs_extensions fat_default_extensions = {
+#define FAT_XFS_FLAGS (PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DOS_OPEN_BITS | PTOS_XFS_MINT_SHARE)
+
+static struct ptos_xfs_extensions fat_extensions = {
     .version = PTOS_XFS_EXT_VERSION,
     .size = sizeof(fat_extensions),
-    .flags = PTOS_XFS_UNSIGNED_DOS_FIELDS | PTOS_XFS_DOS_OPEN_BITS | PTOS_XFS_MINT_SHARE,
+    .flags = FAT_XFS_FLAGS,
     .clone_dir = fatfs_clone_dir,
     .component_names = fatfs_component_names,
     .backing_size = fatfs_backing_size,
@@ -5816,7 +5816,7 @@ static const struct ptos_xfs_extensions fat_default_extensions = {
 void mint_fat_configure(const PTOS_FS_DEFAULTS *defaults)
 {
     fat_defaults = *defaults;
-    fat_extensions = fat_default_extensions;
+    fat_extensions.flags = FAT_XFS_FLAGS;
     if (defaults->present)
         fat_extensions.flags |= PTOS_XFS_MODE_PERMISSIONS | PTOS_XFS_FIXED_MODE;
 }
@@ -5826,8 +5826,6 @@ const struct ptos_xfs_mount *mint_fat_mount(void)
     static const struct ptos_xfs_mount mount = { &fatfs_filesys, &fat_extensions };
 
     fatfs_init();
-    if (!fat_extensions.version)
-        fat_extensions = fat_default_extensions;
     return &mount;
 }
 

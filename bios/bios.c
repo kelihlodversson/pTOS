@@ -1075,6 +1075,24 @@ BOOL can_shutdown(void)
 
 #endif /* CONF_WITH_SHUTDOWN */
 
+#if CONF_WITH_ROM_DATA_TEST
+static volatile ULONG rom_data_probe = 0x1820a55aUL;
+
+static void rom_data_test(void)
+{
+    if (rom_data_probe != 0x1820a55aUL)
+        panic("ROM data initializer missing");
+    if (FIRST_BOOT) {
+        rom_data_probe = ~0x1820a55aUL;
+        if (rom_data_probe != (ULONG)~0x1820a55aUL)
+            panic("ROM data is not writable");
+        kcprintf("ROM data cold boot: PASS, restarting\n");
+        warm_reset();
+    }
+    kcprintf("ROM data warm reset: PASS\n");
+}
+#endif
+
 /*
  * biosmain - c part of the bios init code
  *
@@ -1102,6 +1120,10 @@ void biosmain(void)
     default_bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
     if (FIRST_BOOT)
         bootdev = default_bootdev;
+
+#if CONF_WITH_ROM_DATA_TEST
+    rom_data_test();
+#endif
 
 #if INITINFO_DURATION == 0
     show_initinfo = FALSE;

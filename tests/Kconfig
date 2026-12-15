@@ -28,6 +28,14 @@ config CONF_WITH_X86_64_MEMTEST
       one line on the console, "x86-64 memtest: PASS" or "FAIL (n)", which
       the CI boot test looks for.  It takes a fraction of a second.
 
+config CONF_WITH_ROM_DATA_TEST
+    bool "Verify ROM data across a warm reset"
+    depends on CONF_WITH_REGRESSION_TESTS && ARCH_M68K && !EMUTOS_LIVES_IN_RAM
+    help
+      Check a writable nonzero initializer, mutate it at cold boot and
+      restart the kernel. The warm boot must see the original value before
+      it can proceed to the test shell.
+
 config CONF_WITH_X32_DESKTOP_TEST
     bool "Report external x32 desktop integration checkpoints"
     depends on ARCH_X86_64 && CONF_EXTERNAL_DESK && CONF_WITH_USER_CALLBACKS
