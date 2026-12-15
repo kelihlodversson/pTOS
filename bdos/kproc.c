@@ -363,12 +363,39 @@ void kproc_signal_clear(KPROC *process, WORD signal)
     kowner_leave(&guard);
 }
 
+LONG kproc_signal_process_owned(KPROC *target, WORD signal)
+{
+    KTHREAD *member;
+    BOOL eligible = FALSE;
+
+    if (!target->started || !target->aspace || !target->pd ||
+        target->completed || target->disposal_state != PROCESS_LIVE)
+        return EFILNF;
+    for (member = target->threads; member; member = *kthread_next_link(member)) {
+        if (!kthread_is_executing(member))
+            continue;
+        eligible = TRUE;
+        /* Stop/continue need the scheduler's job-control states. */
+        if (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
+            signal == MINT_SIGTTIN || signal == MINT_SIGTTOU || signal == MINT_SIGCONT)
+            return EINVFN;
+        if (signal && ksignal_fatal_unmasked(member, signal)) {
+            if (!request_signal_exit(target, signal))
+                return EFILNF;
+            ksched_irq_notify();
+            return E_OK;
+        }
+    }
+    if (!eligible)
+        return EFILNF;
+    ksignal_post_process(target, signal);
+    return E_OK;
+}
+
 LONG kproc_signal_pid(WORD pid, WORD signal)
 {
     KPROC *target;
-    KTHREAD *member;
     KOWNER_GUARD guard;
-    BOOL eligible, fatal;
     LONG result = EFILNF;
 
     if (signal < 0 || signal >= MINT_NSIG)
@@ -381,35 +408,7 @@ LONG kproc_signal_pid(WORD pid, WORD signal)
     for (target = kproc_list; target; target = target->next) {
         if (target->pid != (LONG)(pid < 0 ? -(LONG)pid : pid))
             continue;
-        if (target->started && target->aspace && target->pd &&
-            !target->completed && target->disposal_state == PROCESS_LIVE) {
-            eligible = fatal = FALSE;
-            for (member = target->threads; member; member = *kthread_next_link(member)) {
-                if (!kthread_is_executing(member))
-                    continue;
-                eligible = TRUE;
-                if (signal && ksignal_fatal_unmasked(member, signal)) {
-                    fatal = TRUE;
-                    break;
-                }
-            }
-            if (eligible) {
-                /* Stop/continue need the scheduler's job-control states. */
-                if (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
-                    signal == MINT_SIGTTIN || signal == MINT_SIGTTOU ||
-                    signal == MINT_SIGCONT)
-                    result = EINVFN;
-                else if (fatal) {
-                    if (request_signal_exit(target, signal)) {
-                        ksched_irq_notify();
-                        result = E_OK;
-                    }
-                } else {
-                    ksignal_post_process(target, signal);
-                    result = E_OK;
-                }
-            }
-        }
+        result = kproc_signal_process_owned(target, signal);
         break;
     }
     kowner_leave(&guard);

@@ -159,24 +159,66 @@ static void alarm_arm(KSIGNAL_TIMER *timer, KPROC *process, UQUAD now, UQUAD ms)
     }
 }
 
+static KSIGNAL_TIMER *alarm_merge(KSIGNAL_TIMER *left, KSIGNAL_TIMER *right)
+{
+    KSIGNAL_TIMER *head, **tail = &head;
+
+    while (left && right) {
+        KSIGNAL_TIMER **first = left->deadline <= right->deadline ? &left : &right;
+        *tail = *first;
+        *first = (*first)->next;
+        tail = &(*tail)->next;
+    }
+    *tail = left ? left : right;
+    return head;
+}
+
+/* Sort only the rearmed timers using adjacent runs of doubling length. */
+static KSIGNAL_TIMER *alarm_sort(KSIGNAL_TIMER *batch)
+{
+    KSIGNAL_TIMER *runs[sizeof(ULONG) * 8] = {0};
+    unsigned slot;
+
+    while (batch) {
+        KSIGNAL_TIMER *run = batch;
+
+        batch = batch->next;
+        run->next = NULL;
+        for (slot = 0; runs[slot]; slot++) {
+            run = alarm_merge(runs[slot], run);
+            runs[slot] = NULL;
+        }
+        runs[slot] = run;
+    }
+    for (slot = 0; slot < ARRAY_SIZE(runs); slot++)
+        batch = alarm_merge(runs[slot], batch);
+    return batch;
+}
+
 void ksignal_timer_tick(UQUAD now)
 {
     if (alarm_queue && alarm_queue->deadline <= now) {
         KOWNER_GUARD guard;
+        KSIGNAL_TIMER *rearm = NULL;
 
         kowner_enter(&guard, KOWNER_PROCESS);
         while (alarm_queue && alarm_queue->deadline <= now) {
             KSIGNAL_TIMER *timer = alarm_queue;
             KPROC *process = timer->process;
 
-            alarm_remove(timer);
+            alarm_queue = timer->next;
             if (timer->interval_ms) {
-                timer->process = process;
                 timer->deadline = now + alarm_ticks(timer->interval_ms);
-                alarm_insert(timer);
+                timer->next = rearm;
+                rearm = timer;
+            } else {
+                timer->next = NULL;
+                timer->process = NULL;
             }
-            ksignal_post_process(process, MINT_SIGALRM);
+            kproc_signal_process_owned(process, MINT_SIGALRM);
         }
+        if (rearm)
+            alarm_queue = alarm_merge(alarm_queue, alarm_sort(rearm));
         kowner_leave(&guard);
     }
 }

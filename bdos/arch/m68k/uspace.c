@@ -148,6 +148,11 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
     case GEMDOS_DREADENTS: required = 9; break;
     case GEMDOS_FPOLL: required = 7; break;
     case GEMDOS_FSELECT: required = 8; break;
+#if CONF_WITH_SIGNALS
+    case GEMDOS_TALARM:
+    case GEMDOS_TMALARM: required = 3; break;
+    case GEMDOS_TSETITIMER: required = 10; break;
+#endif
     }
     if (pw[0] >= GEMDOS_FSOCKET32 && pw[0] <= GEMDOS_FSHUTDOWN32)
         required = 1 + 2 * gemdos_socket_arg_count(pw[0] - GEMDOS_FSOCKET32 + GEMDOS_FSOCKET);
