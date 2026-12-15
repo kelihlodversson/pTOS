@@ -2956,12 +2956,13 @@ For a console launch through shel_write or shel_writeve, a nonempty TOSRUN
 in the caller's environment names the terminal program, for example
 TOSRUN=C:\\PTTERM\\PTTERM.PRG. libaes uses a running AES application with
 that basename and starts the configured path if it cannot find one.
-For shel_write, libaes sends the native VA_STARTVE message described in
-include/aes_tosrun_abi.h. It carries the absolute console path, the original
-GEMDOS tail, and the parsed argument vector. The tail includes the length
-byte and every counted byte. A long CL_PARSE tail carries its 127 marker
-and NUL-terminated text. A vector launch or a request that exceeds the AES
-message limit uses VA_START (0x4711) with only the NUL-terminated path. The
+libaes sends the native VA_STARTVE message described in
+include/aes_tosrun_abi.h. It carries the absolute console path and each
+argument as a separate NUL-terminated string. shel_writeve copies argv
+directly. shel_write sends the parsed vector and the original GEMDOS tail,
+including the length byte and every counted byte. A long CL_PARSE tail
+carries its 127 marker and NUL-terminated text. If the request exceeds the
+AES message limit, VA_START (0x4711) carries the NUL-terminated path. The
 terminal replies on the sender's private AES endpoint with AV_STARTED (0x4738) and a
 NUL-terminated V:/dev/pts/ path.
 An empty reply reports that the terminal could not supply a session. An

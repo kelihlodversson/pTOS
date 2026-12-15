@@ -51,6 +51,8 @@ static BOOL terminal_request, terminal_fd_open;
 static unsigned terminal_starts, terminal_requests, terminal_cancels;
 static UBYTE terminal_tail[160];
 static size_t terminal_tail_size;
+static UBYTE terminal_argv[256];
+static size_t terminal_argv_size;
 static unsigned terminal_argc;
 enum { TERMINAL_ID = 24, EXCHANGE_ID = 25, TERMINAL_FD = 40000 };
 static char *mock_environment[] = {NULL};
@@ -151,7 +153,7 @@ int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t siz
     if (size) {
         static const char program[] = "C:\\DOS TOOLS\\DEMO.TTP";
         if (terminal_request || size < sizeof(program) || memcmp(data,program,sizeof(program))) __builtin_abort();
-        terminal_tail_size = terminal_argc = 0;
+        terminal_tail_size = terminal_argv_size = terminal_argc = 0;
         if (name == PTOS_VA_STARTVE) {
             const UBYTE *counts = data+sizeof(program), *argument;
             unsigned i;
@@ -162,7 +164,9 @@ int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t siz
                 terminal_tail_size > size-sizeof(program)-PTOS_VA_STARTVE_COUNTS) __builtin_abort();
             memcpy(terminal_tail,counts+PTOS_VA_STARTVE_COUNTS,terminal_tail_size);
             argument = counts+PTOS_VA_STARTVE_COUNTS+terminal_tail_size;
-            if (size-(argument-data) < sizeof(program) || memcmp(argument,program,sizeof(program))) __builtin_abort();
+            terminal_argv_size = size-(argument-data);
+            if (terminal_argv_size > sizeof(terminal_argv)) __builtin_abort();
+            memcpy(terminal_argv,argument,terminal_argv_size);
             for (i = 0; i < terminal_argc; ++i) {
                 const UBYTE *end = memchr(argument,0,size-(argument-data));
                 if (!end) __builtin_abort();
@@ -226,6 +230,7 @@ long Dxreaddir(short size, long handle, void *buffer, void *attributes, long *re
 }
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
+    if (function == 0x17d) return a >= 4096 && b && c == 1 ? E_OK : (QUAD)EIMBA;
     (void)c;
     if (function == GEMDOS_FOPEN32) {
         if (b != 0x2082 || terminal_fd_open || strcmp((const char *)(uintptr_t)a,terminal_slave)) __builtin_abort();
@@ -519,7 +524,8 @@ static int tosrun_checks(AESGLOBAL *global)
     char child[] = "TOSRUN=OTHER.APP\0KEEP=child\0";
     char tail[160] = "\017\"two words\"  ''";
     SHELW extended = { "C:\\DOS TOOLS\\DEMO.TTP",0,0,"C:\\WORK",child,0,0 };
-    char *args[] = { extended.newcmd, "two words", "", NULL };
+    static const char vector[] = "argv zero\0two \"words\"\0";
+    char *args[] = { "argv zero", "two \"words\"", "", NULL };
     static char oversized[32769];
     int before = observed_launches;
 
@@ -553,7 +559,14 @@ static int tosrun_checks(AESGLOBAL *global)
     VERIFY(terminal_argc == 2 && terminal_tail_size == 152 && !memcmp(terminal_tail,tail,152));
 
     VERIFY(mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,args,NULL,global) == 42);
-    VERIFY(!terminal_tail_size && !memcmp(launched_arguments,routed,sizeof(routed)));
+    VERIFY(!terminal_tail_size && terminal_argc == 3 && terminal_argv_size == sizeof(vector));
+    VERIFY(!memcmp(terminal_argv,vector,sizeof(vector)) && !memcmp(launched_arguments,vector,sizeof(vector)));
+
+    before = launches;
+    VERIFY(!mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,(char *const *)1,NULL,global));
+    args[1] = (char *)1;
+    VERIFY(!mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,args,NULL,global));
+    VERIFY(launches == before && !allocation_balance);
 
     oversized[0] = 127;
     memset(oversized+1,' ',sizeof(oversized)-2);

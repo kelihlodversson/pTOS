@@ -7,8 +7,9 @@
 #define PTOS_VA_STARTVE 0x50545645U /* Native message ID (PTVE). */
 
 /* VA_STARTVE body: NUL-terminated executable path, a big-endian uint16
- * tail size and argc, the original tail bytes, then argc NUL-terminated
- * argument strings (including argv[0]). Empty VA_START cancels a claim. */
+ * tail size and argc, the original tail bytes (zero for a vector launch),
+ * then argc NUL-terminated argument strings (including argv[0]). Empty
+ * VA_START cancels a claim. */
 #define PTOS_VA_STARTVE_COUNTS 4U
 
 #endif

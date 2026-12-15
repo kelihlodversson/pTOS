@@ -272,8 +272,9 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
         }
     }
     if (!argv && !aes_shell_arguments(path,tail,parse,tosrun != NULL,environment,&arguments,global)) return 0;
+    if (argv && tosrun && !aes_shell_vector_message(path,argv,&arguments,global)) return 0;
     request.path = (ULONG)(uintptr_t)path;
-    request.argv = (ULONG)(uintptr_t)(argv ? argv : arguments.argv);
+    request.argv = (ULONG)(uintptr_t)(arguments.argv ? arguments.argv : argv);
     request.envp = (ULONG)(uintptr_t)(argv ? (envp ? envp : aes_shell_environ()) : arguments.envp);
     if (set_directory) request.directory = (ULONG)(uintptr_t)directory;
     if (!argv && !parse) request.classic_tail = (ULONG)(uintptr_t)arguments.classic_tail;

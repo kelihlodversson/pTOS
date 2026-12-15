@@ -4,10 +4,13 @@
 #include "aes_tosrun_abi.h"
 #include "resource_context.h"
 #include "pexecve.h"
+#include "gemerror.h"
+#include "transport.h"
 extern char **environ;
 #include "string.h"
 
 #define FLAT_ENV_LIMIT 32766UL
+#define VA_STARTVE_MAX (PTOS_AES_PACKET_MAX-PTOS_AES_HEADER_SIZE)
 
 typedef struct {
     ULONG bytes, count;
@@ -72,6 +75,12 @@ const char *const *aes_shell_environ(void)
     return environ ? (const char *const *)environ : empty;
 }
 
+static void write_counts(UBYTE *counts, size_t tail_bytes, ULONG argc)
+{
+    counts[0] = tail_bytes >> 8; counts[1] = tail_bytes;
+    counts[2] = argc >> 8; counts[3] = argc;
+}
+
 BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse, BOOL terminal,
                          const char *environment, SHELL_ARGUMENTS *out, AESGLOBAL *global)
 {
@@ -95,7 +104,7 @@ BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse, BOOL te
         /* A long tail can exceed the native AES record limit. Keep using
          * the full argument vector for the launch in that case. */
         message_bytes = path_bytes+PTOS_VA_STARTVE_COUNTS+tail_bytes+path_bytes+measured.bytes;
-        if (message_bytes > PTOS_AES_PACKET_MAX-PTOS_AES_HEADER_SIZE)
+        if (message_bytes > VA_STARTVE_MAX)
             message_bytes = 0;
     }
     slots = aes_temporary_alloc((measured.count+2+envc+1)*sizeof(*slots)+measured.bytes+message_bytes,global);
@@ -128,8 +137,7 @@ BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse, BOOL te
         ULONG argc = measured.count+1;
 
         memcpy(message,path,path_bytes);
-        counts[0] = tail_bytes >> 8; counts[1] = tail_bytes;
-        counts[2] = argc >> 8; counts[3] = argc;
+        write_counts(counts,tail_bytes,argc);
         memcpy(counts+PTOS_VA_STARTVE_COUNTS,tail,tail_bytes);
         memcpy(counts+PTOS_VA_STARTVE_COUNTS+tail_bytes,path,path_bytes);
         memcpy(counts+PTOS_VA_STARTVE_COUNTS+tail_bytes+path_bytes,strings,measured.bytes);
@@ -138,4 +146,77 @@ BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse, BOOL te
     }
     if (!parse) memcpy(out->classic_tail,tail,length+1);
     return TRUE;
+}
+
+/* Maccess checks each readable range in the application before copying it.
+ * A string can end before the end of a readable range. Retry a narrow read
+ * there, and keep the original argument bytes in a single launch snapshot. */
+static LONG copy_argument(char *dest, const char *source, size_t capacity)
+{
+    size_t copied = 0;
+
+    while (copied < capacity) {
+        uintptr_t address = (uintptr_t)source+copied;
+        size_t bytes = 4096-(address & 4095);
+        const char *end;
+
+        if (bytes > capacity-copied) bytes = capacity-copied;
+        if ((LONG)aes_gemdos_call(0x17d,address,bytes,1) != E_OK) {
+            bytes = 1;
+            if ((LONG)aes_gemdos_call(0x17d,address,bytes,1) != E_OK) return EIMBA;
+        }
+        end = memchr((const void *)address,0,bytes);
+        if (end) bytes = (uintptr_t)end-address+1;
+        memcpy(dest+copied,(const void *)address,bytes);
+        copied += bytes;
+        if (end) return copied;
+    }
+    return EMSGSIZE;
+}
+
+BOOL aes_shell_vector_message(const char *path, const char *const *argv,
+                              SHELL_ARGUMENTS *out, AESGLOBAL *global)
+{
+    struct {
+        const char *argv[PEXECVE_MAX_ENTRIES+1];
+        char message[VA_STARTVE_MAX];
+    } *storage = aes_temporary_alloc(sizeof(*storage),global);
+    size_t path_bytes = strlen(path)+1, used = path_bytes+PTOS_VA_STARTVE_COUNTS;
+    ULONG argc;
+    LONG status = EMSGSIZE;
+
+    if (!storage) return TRUE;
+    memcpy(storage->message,path,path_bytes);
+    for (argc = 0; argc <= PEXECVE_MAX_ENTRIES; argc++) {
+        uintptr_t slot = (uintptr_t)argv+argc*sizeof(*argv);
+        const char *source;
+
+        if ((LONG)aes_gemdos_call(0x17d,slot,sizeof(source),1) != E_OK) {
+            status = EIMBA;
+            break;
+        }
+        memcpy(&source,(const void *)slot,sizeof(source));
+        if (!source) {
+            if (!argc) break;
+            write_counts((UBYTE *)storage->message+path_bytes,0,argc);
+            storage->argv[argc] = NULL;
+            out->storage = storage;
+            out->argv = storage->argv;
+            out->va_startve = (const UBYTE *)storage->message;
+            out->va_startve_size = used;
+            return TRUE;
+        }
+        if (argc == PEXECVE_MAX_ENTRIES) {
+            status = ERANGE;
+            break;
+        }
+        storage->argv[argc] = storage->message+used;
+        status = copy_argument(storage->message+used,source,VA_STARTVE_MAX-used);
+        if (status < 0) break;
+        used += status;
+    }
+    (void)aes_resource_discard(storage);
+    /* A vector can fit Pexecve's larger limit even if it cannot fit an AES
+     * record. Keep the original launch request for that case. */
+    return status == EMSGSIZE;
 }
