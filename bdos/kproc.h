@@ -287,7 +287,7 @@ BOOL kproc_begin_disposal(KPROC *process, PD **pd);
 /* Reserve a single-thread launcher handoff; only its owner can commit it. */
 /* Architecture launcher: FALSE leaves legacy single-thread teardown safe.
  * Success retains identity and commits to its safe continuation. */
-BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len);
+BOOL proc_defer_exit(PD *pd, UWORD *status, BOOL resident, ULONG resident_len);
 /* On TRUE the existing launcher consumes this reference, publishing only
  * after its child syscall stack is reclaimed. FALSE transfers nothing. */
 BOOL proc_defer_observer(PD *pd, KPROC *observer);
@@ -297,9 +297,10 @@ void proc_finalize_exit(KPROC *process, UWORD status, BOOL resident, ULONG resid
 /* Backend-owned executing threads use the launcher handoff. A non-final
  * thread leaves PROCESS live; only the final association reserves disposal.
  * Detachment is deferred until the caller has left its syscall stack. */
-/* final is required and is written only on success. It reports whether
- * this exit also retires the PROCESS. Failure leaves the PROCESS unchanged. */
-BOOL kproc_prepare_thread_exit_handoff(KPROC *process, struct kthread *thread, BOOL *final);
+/* On success, final reports whether this exit retires the PROCESS and
+ * status receives the group exit status when one has been requested. */
+BOOL kproc_prepare_thread_exit_handoff(KPROC *process, struct kthread *thread,
+                                      BOOL *final, UWORD *status);
 BOOL kproc_finish_thread_handoff(KPROC *process, struct kthread *thread);
 void kproc_require_exit_thread(PD *pd, struct kthread *thread);
 BOOL kproc_exit_handoff_pending(const KPROC *process);

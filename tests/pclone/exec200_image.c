@@ -7,6 +7,7 @@
  * completes the PROCESS. */
 #include "exec200_check.h"
 #include "exec200_vfork.h"
+#include "../../include/mintsignal.h"
 #include <mint/mintbind.h>
 #if defined(__mc68000__) && defined(TEST_WITH_SHARED_VM_PEXEC) && !defined(EXEC200_PRG)
 #include "../shared_vm/loaded_prg.h"
@@ -106,6 +107,21 @@ int main(int argc, char **argv)
     const char *argument = test_entry_argument(argc, argv);
     EXEC200_TAIL t;
     long result;
+#if defined(TEST_WITH_SIGNALS)
+    if (!strcmp(argument, "S")) {
+        const unsigned long alarm = 1UL << MINT_SIGALRM;
+        unsigned long start = (unsigned long)Ssystem(S_GETLVAL, 0x4baL, 0L);
+
+        if (!(Psigblock(0) & alarm)) exec200_fail("alarm image", "inherited mask", 0);
+        while (!(Psigpending() & alarm)) {
+            if ((unsigned long)Ssystem(S_GETLVAL, 0x4baL, 0L) - start >= 400UL)
+                exec200_fail("alarm image", "alarm across exec", 0);
+            (void)Syield();
+        }
+        if (Tmalarm(75) != 0) exec200_fail("alarm image", "arm alarm before exit", 0);
+        Pterm(72);
+    }
+#endif
 #if defined(__mc68000__) && defined(TEST_WITH_SHARED_VM_PEXEC) && !defined(EXEC200_PRG)
     if (!strcmp(argument, "L")) {
         exec200_elf_legacy();

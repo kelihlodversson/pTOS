@@ -2869,19 +2869,26 @@ static BOOL kproc_prepare_thread_exit_handoff_owned(KPROC *process, KTHREAD *thr
      * sibling's continuation. Only the final PROCESS handoff must wait. */
     if (process->user_copies || (!thread && process->threads)) return FALSE;
     process->disposal_state = PROCESS_EXIT_HANDOFF;
+#if CONF_WITH_SIGNALS
+    ksignal_cancel_timers(&process->signals);
+#endif
     return TRUE;
 }
-BOOL kproc_prepare_thread_exit_handoff(KPROC *process, KTHREAD *thread, BOOL *final)
+BOOL kproc_prepare_thread_exit_handoff(KPROC *process, KTHREAD *thread, BOOL *final, UWORD *status)
 {
     KOWNER_GUARD owner_guard;
     BOOL result;
 
-    if (!final)
+    if (!final || !status)
         return FALSE;
     kowner_enter(&owner_guard, KOWNER_PROCESS);
     result = kproc_prepare_thread_exit_handoff_owned(process, thread);
-    if (result)
+    if (result) {
         *final = process->disposal_state == PROCESS_EXIT_HANDOFF;
+        /* Commit the status with the handoff so an IRQ cannot change the
+         * final PROCESS's exit reason after the caller snapshots it. */
+        (void)kproc_group_status_owned(process, status);
+    }
     kowner_leave(&owner_guard);
     return result;
 }
