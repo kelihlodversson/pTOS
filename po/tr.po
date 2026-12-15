@@ -1668,8 +1668,8 @@ msgid "error code %ld"
 msgstr "hata kodu %ld"
 
 #: bios/initinfo.c
-msgid "pTOS Version"
-msgstr "pTOS Sürümü"
+msgid "pt/OS Version"
+msgstr "pt/OS Sürümü"
 
 #: cli/cmdint.c
 msgid "delay/rate for the keyboard;"

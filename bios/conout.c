@@ -44,7 +44,7 @@ static const UWORD falcon_default_palette[16] = {
  */
 static void neg_cell(UBYTE *cell);
 static UBYTE *cell_addr(UWORD x, UWORD y);
-static void cell_xfer(UBYTE *src, UBYTE *dst);
+static void cell_xfer(const UBYTE *src, UBYTE *dst, int rows, int stride);
 static BOOL next_cell(void);
 
 /* VT52 colours are four-bit ST hardware palette indices. The console
@@ -84,10 +84,10 @@ static void blank_out32(int topx, int topy, int botx, int boty)
     }
 }
 
-static void cell_xfer32(UBYTE *src, UBYTE *dst)
+static void cell_xfer32(const UBYTE *src, UBYTE *dst, int rows, int stride)
 {
     ULONG fg, bg;
-    WORD fnt_wr, i, mask;
+    WORD i, mask;
     ULONG line_wr;
 
     if (bios_console.status & M_REVID) {
@@ -98,15 +98,14 @@ static void cell_xfer32(UBYTE *src, UBYTE *dst)
         bg = console_pixel(bios_console.background);
     }
 
-    fnt_wr = bios_console.font_stride;
     line_wr = bios_console.mode.pitch;
-    for (i = bios_console.cell_height; i--; ) {
+    for (i = rows; i--; ) {
         ULONG *p;
 
         for (mask = 0x80, p = (ULONG *)dst; mask; mask >>= 1)
             *p++ = (*src & mask) ? fg : bg;
         dst += line_wr;
-        src += fnt_wr;
+        src += stride;
     }
 }
 #endif
@@ -174,7 +173,7 @@ ascii_out (int ch)
     }
 
     /* put the cell out (this covers the cursor) */
-    cell_xfer(src, dst);
+    cell_xfer(src, dst, bios_console.cell_height, bios_console.font_stride);
     cdis_console_written();
 
     /* advance the cursor and update cursor address and coordinates */
@@ -430,15 +429,14 @@ static UBYTE *cell_addr(UWORD x, UWORD y)
  *
  * see the comments in cell_xfer() for more details
  */
-static void cell_xfer16(UBYTE *src, UBYTE *dst)
+static void cell_xfer16(const UBYTE *src, UBYTE *dst, int rows, int stride)
 {
     UWORD *p;
     UWORD fg, fgcol;
     UWORD bg, bgcol;
-    WORD fnt_wr, i, mask;
+    WORD i, mask;
     ULONG line_wr;
 
-    fnt_wr = bios_console.font_stride;
     line_wr = bios_console.mode.pitch;
 
     if (bios_console.status & M_REVID) {   /* handle reversed foreground and background colours */
@@ -452,12 +450,12 @@ static void cell_xfer16(UBYTE *src, UBYTE *dst)
     fgcol = falcon_default_palette[fg & 0xf];
     bgcol = falcon_default_palette[bg & 0xf];
 
-    for (i = bios_console.cell_height; i--; ) {
+    for (i = rows; i--; ) {
         for (mask = 0x80, p = (UWORD *)dst; mask; mask >>= 1) {
             *p++ = (*src & mask) ? fgcol : bgcol;
         }
         dst += line_wr;
-        src += fnt_wr;
+        src += stride;
     }
 }
 #endif
@@ -481,32 +479,32 @@ static void cell_xfer16(UBYTE *src, UBYTE *dst)
  * a4      points to byte below this cell's bottom
  */
 
-static void cell_xfer(UBYTE *src, UBYTE *dst)
+static void cell_xfer(const UBYTE *src, UBYTE *dst, int rows, int stride)
 {
 #ifdef MACHINE_RPI
-    raspi_cell_xfer(src, dst);
+    raspi_cell_xfer(src, dst, rows, stride);
 #else
-    UBYTE * src_sav, * dst_sav;
+    const UBYTE *src_sav;
+    UBYTE *dst_sav;
     UWORD fg;
     UWORD bg;
-    int fnt_wr, line_wr;
+    int line_wr;
     int plane;
 
 #if CONF_WITH_VIRTIO_GPU || defined(MACHINE_PC_X86_64)
     if (TRUECOLOR32_MODE) {
-        cell_xfer32(src, dst);
+        cell_xfer32(src, dst, rows, stride);
         return;
     }
 #endif
 
 #if CONF_WITH_VIDEL
     if (TRUECOLOR16_MODE) {
-        cell_xfer16(src, dst);
+        cell_xfer16(src, dst, rows, stride);
         return;
     }
 #endif
 
-    fnt_wr = bios_console.font_stride;
     line_wr = bios_console.mode.pitch;
 
     /* check for reversed foreground and background colors */
@@ -532,33 +530,33 @@ static void cell_xfer(UBYTE *src, UBYTE *dst)
         if (bg & 0x0001) {
             if (fg & 0x0001) {
                 /* back:1  fore:1  =>  all ones */
-                for (i = bios_console.cell_height; i--; ) {
+                for (i = rows; i--; ) {
                     *dst = 0xff;                /* inject a block */
                     dst += line_wr;
                 }
             }
             else {
                 /* back:1  fore:0  =>  invert block */
-                for (i = bios_console.cell_height; i--; ) {
+                for (i = rows; i--; ) {
                     /* inject the inverted source block */
                     *dst = ~*src;
                     dst += line_wr;
-                    src += fnt_wr;
+                    src += stride;
                 }
             }
         }
         else {
             if (fg & 0x0001) {
                 /* back:0  fore:1  =>  direct substitution */
-                for (i = bios_console.cell_height; i--; ) {
+                for (i = rows; i--; ) {
                     *dst = *src;
                     dst += line_wr;
-                    src += fnt_wr;
+                    src += stride;
                 }
             }
             else {
                 /* back:0  fore:0  =>  all zeros */
-                for (i = bios_console.cell_height; i--; ) {
+                for (i = rows; i--; ) {
                     *dst = 0x00;                /* inject a block */
                     dst += line_wr;
                 }
@@ -572,6 +570,32 @@ static void cell_xfer(UBYTE *src, UBYTE *dst)
 #endif
 }
 
+
+
+#if FULL_INITINFO
+/* Centre an MSB-first bitmap in a block of console rows above the cursor. */
+void console_draw_bitmap(const UBYTE *bits, UWORD width_bytes, UWORD height,
+                         UWORD top_row, UWORD cell_rows)
+{
+    const SCREEN_MODE_DESC *mode = &bios_console.mode;
+    UWORD columns = mode->width / 8;
+    ULONG block_height = (ULONG)cell_rows * bios_console.cell_height;
+    ULONG y = (ULONG)top_row * bios_console.cell_height;
+    ULONG offset;
+    UWORD left, x;
+
+    if (!cdis_console_target() || !mode->pitch || width_bytes > columns ||
+        height > block_height || y + block_height > mode->height)
+        return;
+
+    left = (columns - width_bytes) / 2;
+    offset = ((block_height - height) / 2) * mode->pitch;
+    for (x = 0; x < width_bytes; x++)
+        cell_xfer(bits + x, cell_addr(left + x, top_row) + offset,
+                  height, width_bytes);
+    cdis_console_written();
+}
+#endif
 
 
 /*

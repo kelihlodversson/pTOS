@@ -32,6 +32,8 @@
 /* Prototypes */
 
 void ascii_out(int);
+void console_draw_bitmap(const UBYTE *bits, UWORD width_bytes, UWORD height,
+                         UWORD top_row, UWORD cell_rows);
 void move_cursor(int, int);
 void blank_out (int, int, int, int);
 void invert_cell(int, int);
