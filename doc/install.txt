@@ -365,6 +365,12 @@ Use qemu-system-m68k -M virt -cpu m68040. The kernel refuses incompatible
 CPUs before enabling its MMU. For Falcon, TT and Amiga ROM combinations
 and the external boot-drive shell see doc/native-targets.txt.
 
+On the Atari and Amiga ROM images, initialized writable kernel data lives
+in RAM. Its initial bytes occupy space in the ROM after the boot MMU
+tables. The kernel copies them into RAM on cold boot and warm reset.
+EmuCON starts as a separate program from the boot drive and initializes its
+own data on each launch.
+
 PC (x86-64, UEFI boot)
 ----------------------
 

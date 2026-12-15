@@ -54,6 +54,11 @@
         .extern C_SYM(sysvars_end)   // end of system variables
         .extern __bss         // start of BSS segment
         .extern __ebss        // end of BSS segment
+#if !EMUTOS_LIVES_IN_RAM
+        .extern __rom_data
+        .extern __data
+        .extern __edata
+#endif
 
 // ===========================================================================
 // ==== meminit - Reuse or detect RAM settings, then initialize RAM areas ====
@@ -631,6 +636,18 @@ any_boot:
         move.l  #__low_stram_end, a1
         jbsr    call_bzero_a0_a1
 
+#if !EMUTOS_LIVES_IN_RAM
+        // Restore the writable data on both cold boot and warm reset.
+        lea     __rom_data, a0
+        lea     __data, a1
+        lea     __edata, a2
+copy_data:
+        cmpa.l  a2, a1
+        jhs     data_ready
+        move.b  (a0)+, (a1)+
+        jra     copy_data
+data_ready:
+#endif
         // Save the meminit_flags into BSS
         move.b  d7, C_SYM(meminit_flags)
 

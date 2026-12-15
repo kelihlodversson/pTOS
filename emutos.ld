@@ -309,36 +309,49 @@ SECTIONS
          C_SYM(_etext) = __etext;
     } >REGION_READ_ONLY =0x4afc
 
-    /* FIXME: Our DATA segment is currently read-only.
-     * It currently lives in the ROM, just after the TEXT segment.
-     * This means that initialized global variables can't be modified.
-     * Since a read-only DATA segment is useless, we try to keep it empty by
-     * making all initialized variables const, so they go to the TEXT segment.
-     */
-    .data : LMA_AT(.data) MIN_SUBALIGN
-    {
-        __data = .;
-        C_SYM(_data) = __data;
-        *(.data)
-        __edata = .;
-        C_SYM(_edata) = __edata;
-    } >REGION_READ_ONLY
-
 #if CONF_M68K_ROM_WINDOW
-    /* The static MMU tree of the ROM (bios/arch/m68k/atari_mmu.S).  Its own
-     * section, because the tables must be on 16-byte boundaries. */
+    /* The static MMU tree is needed before RAM initialization. Keep it
+     * in ROM, with the alignment required by the 68030 and 68040 tables. */
     .mmutree : LMA_AT(.mmutree) ALIGN(16)
     {
         *(.mmutree)
     } >REGION_READ_ONLY
 #endif
 
+#if EMUTOS_LIVES_IN_RAM
+    .data : LMA_AT(.data) MIN_SUBALIGN
+#elif CONF_M68K_ROM_WINDOW
+    .data (ORIGIN(window) + ALIGN(__low_stram_end, 4)) :
+        AT(ALIGN(LOADADDR(.mmutree) + SIZEOF(.mmutree), 4)) MIN_SUBALIGN
+#else
+    .data : AT(ALIGN(LOADADDR(.text) + SIZEOF(.text), 4)) MIN_SUBALIGN
+#endif
+    {
+        __data = .;
+        C_SYM(_data) = __data;
+        *(.data .data.*)
+        __edata = .;
+        C_SYM(_edata) = __edata;
+    } >REGION_READ_WRITE
+
+#if !EMUTOS_LIVES_IN_RAM
+    /* The image uses physical load addresses. meminit reads through the
+     * same ROM mapping as .text, which can be in the higher half. */
+    __rom_data = ADDR(.text) + (LOADADDR(.data) - LOADADDR(.text));
+    ASSERT(__rom_data >= __etext && __rom_data + SIZEOF(.data) <= ORIGIN(rom) + LENGTH(rom),
+           "initialized data exceeds ROM")
+    ASSERT(__data >= ORIGIN(REGION_READ_WRITE) &&
+           __edata <= ORIGIN(REGION_READ_WRITE) + LENGTH(REGION_READ_WRITE),
+           "initialized data exceeds RAM")
+#endif
+
     /* The BSS segment contains uninitialized global variables.
      * It will be cleared by the startup code.
      */
 #if CONF_M68K_ROM_WINDOW
-    /* in the window, right after the low memory: the same physical bytes */
-    .bss (0x80000000 + ALIGN(__low_stram_end, 4)) : LMA_AT(.bss) MIN_SUBALIGN
+    .bss ALIGN(__edata, 4) : LMA_AT(.bss) MIN_SUBALIGN
+#elif !EMUTOS_LIVES_IN_RAM
+    .bss : AT(ADDR(.bss)) MIN_SUBALIGN
 #else
     .bss : LMA_AT(.bss) MIN_SUBALIGN
 #endif
