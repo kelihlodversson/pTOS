@@ -179,6 +179,8 @@ static KSIGNAL_TIMER *alarm_sort(KSIGNAL_TIMER *batch)
     KSIGNAL_TIMER *runs[sizeof(ULONG) * 8] = {0};
     unsigned slot;
 
+    if (!batch->next)
+        return batch;
     while (batch) {
         KSIGNAL_TIMER *run = batch;
 
@@ -388,6 +390,10 @@ static LONG set_action(KTHREAD *thread, WORD signal, const MINT_SIGACTION *actio
     if (old_address && !kproc_user_copy_write(&copy, &old))
         error = EIMBA;
     if (!error && action) {
+        KOWNER_GUARD guard;
+
+        /* Timer expiry can select a fatal disposition in IRQ context. */
+        kowner_enter(&guard, KOWNER_PROCESS);
         if (allocated) {
             signals->actions = allocated;
             allocated = NULL;
@@ -404,6 +410,7 @@ static LONG set_action(KTHREAD *thread, WORD signal, const MINT_SIGACTION *actio
             signals->actions[signal] = next;
         /* MiNT unblocks this signal in the installing execution. */
         state->mask &= ~SIG_BIT(signal);
+        kowner_leave(&guard);
     }
     kfree(allocated);
     kproc_user_copy_end(&copy);
