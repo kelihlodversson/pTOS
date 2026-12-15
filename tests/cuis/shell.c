@@ -526,6 +526,7 @@ static int tosrun_checks(AESGLOBAL *global)
     SHELW extended = { "C:\\DOS TOOLS\\DEMO.TTP",0,0,"C:\\WORK",child,0,0 };
     static const char vector[] = "argv zero\0two \"words\"\0";
     char *args[] = { "argv zero", "two \"words\"", "", NULL };
+    volatile uintptr_t invalid_vector = 1;
     static char oversized[32769];
     int before = observed_launches;
 
@@ -563,7 +564,7 @@ static int tosrun_checks(AESGLOBAL *global)
     VERIFY(!memcmp(terminal_argv,vector,sizeof(vector)) && !memcmp(launched_arguments,vector,sizeof(vector)));
 
     before = launches;
-    VERIFY(!mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,(char *const *)1,NULL,global));
+    VERIFY(!mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,(char *const *)invalid_vector,NULL,global));
     args[1] = (char *)1;
     VERIFY(!mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,args,NULL,global));
     VERIFY(launches == before && !allocation_balance);
