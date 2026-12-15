@@ -103,11 +103,15 @@ C_SYM(kill_program):
  * Restart this OS
  */
 C_SYM(warm_reset):
+#ifdef MACHINE_AMIGA
+        jra     amiga_reset
+#else
         jsr     C_SYM(flush_data_cache)
 #if CONF_WITH_PROCESS_ASPACES
         jsr     C_SYM(machine_reset_prepare)    // the tree that maps the low alias of the start
 #endif
         jmp     C_SYM(main)
+#endif
 
 /* void cold_reset(void)
  * Invalidate the RAM configuration and reset the computer to the ROM OS.
@@ -122,6 +126,9 @@ C_SYM(cold_reset):
 #endif
 #ifdef MACHINE_AMIGA
         clr.l   C_SYM(memvalid).w      // Invalidate memvalid
+amiga_reset:
+        // Reset the Zorro bus so startup can enumerate expansion RAM again.
+        move.w  #0x2700,sr
         jsr     C_SYM(flush_data_cache)
 #if CONF_WITH_PROCESS_ASPACES
         jsr     C_SYM(machine_reset_prepare)    // the tree that maps the low alias of the ROM
