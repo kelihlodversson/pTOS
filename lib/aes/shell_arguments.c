@@ -1,5 +1,7 @@
 /* Standard GEM command syntax is parsed once, at the libaes boundary. */
 #include "shell_arguments.h"
+#include "aes_message_abi.h"
+#include "aes_tosrun_abi.h"
 #include "resource_context.h"
 #include "pexecve.h"
 extern char **environ;
@@ -70,11 +72,12 @@ const char *const *aes_shell_environ(void)
     return environ ? (const char *const *)environ : empty;
 }
 
-BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse,
+BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse, BOOL terminal,
                          const char *environment, SHELL_ARGUMENTS *out, AESGLOBAL *global)
 {
     SPLIT measured, written;
     ULONG length = (UBYTE)tail[0], envc, i;
+    size_t path_bytes = 0, tail_bytes = 0, message_bytes = 0;
     const char **slots;
     char *strings;
 
@@ -86,7 +89,16 @@ BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse,
     if (!split(tail+1,length,NULL,NULL,NULL,&measured) ||
         !flat_environment(environment,&envc) ||
         measured.count+1+envc > PEXECVE_MAX_ENTRIES) return FALSE;
-    slots = aes_temporary_alloc((measured.count+2+envc+1)*sizeof(*slots)+measured.bytes,global);
+    if (terminal) {
+        path_bytes = strlen(path)+1;
+        tail_bytes = length+1+((UBYTE)tail[0] == 127);
+        /* A long tail can exceed the native AES record limit. Keep using
+         * the full argument vector for the launch in that case. */
+        message_bytes = path_bytes+PTOS_VA_STARTVE_COUNTS+tail_bytes+path_bytes+measured.bytes;
+        if (message_bytes > PTOS_AES_PACKET_MAX-PTOS_AES_HEADER_SIZE)
+            message_bytes = 0;
+    }
+    slots = aes_temporary_alloc((measured.count+2+envc+1)*sizeof(*slots)+measured.bytes+message_bytes,global);
     if (!slots) return FALSE;
     out->storage = slots;
     strings = (char *)(slots+measured.count+2+envc+1);
@@ -109,6 +121,20 @@ BOOL aes_shell_arguments(const char *path, const char *tail, BOOL parse,
         out->envp = slots;
     } else {
         out->envp = aes_shell_environ();
+    }
+    if (message_bytes) {
+        char *message = strings+measured.bytes;
+        UBYTE *counts = (UBYTE *)message+path_bytes;
+        ULONG argc = measured.count+1;
+
+        memcpy(message,path,path_bytes);
+        counts[0] = tail_bytes >> 8; counts[1] = tail_bytes;
+        counts[2] = argc >> 8; counts[3] = argc;
+        memcpy(counts+PTOS_VA_STARTVE_COUNTS,tail,tail_bytes);
+        memcpy(counts+PTOS_VA_STARTVE_COUNTS+tail_bytes,path,path_bytes);
+        memcpy(counts+PTOS_VA_STARTVE_COUNTS+tail_bytes+path_bytes,strings,measured.bytes);
+        out->va_startve = (const UBYTE *)message;
+        out->va_startve_size = message_bytes;
     }
     if (!parse) memcpy(out->classic_tail,tail,length+1);
     return TRUE;

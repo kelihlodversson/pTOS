@@ -10,6 +10,7 @@
 #include "string.h"
 #include "runtime.h"
 #include "pexecve.h"
+#include "aes_tosrun_abi.h"
 #include "native_fd_abi.h"
 #include "cuis_process_receipt.h"
 #include "../elf_client.h"
@@ -48,6 +49,9 @@ static const char terminal_slave[] = "V:/dev/pts/8";
 static BOOL terminal_running, terminal_timeout, terminal_bad_reply, terminal_refused;
 static BOOL terminal_request, terminal_fd_open;
 static unsigned terminal_starts, terminal_requests, terminal_cancels;
+static UBYTE terminal_tail[160];
+static size_t terminal_tail_size;
+static unsigned terminal_argc;
 enum { TERMINAL_ID = 24, EXCHANGE_ID = 25, TERMINAL_FD = 40000 };
 static char *mock_environment[] = {NULL};
 static void *last_allocation;
@@ -143,12 +147,35 @@ short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
 }
 int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
 {
-    if (global->ap_id != EXCHANGE_ID || id != TERMINAL_ID || name != 0x4711) __builtin_abort();
+    if (global->ap_id != EXCHANGE_ID || id != TERMINAL_ID) __builtin_abort();
     if (size) {
-        if (terminal_request || strcmp((const char *)data,"C:\\DOS TOOLS\\DEMO.TTP")) __builtin_abort();
+        static const char program[] = "C:\\DOS TOOLS\\DEMO.TTP";
+        if (terminal_request || size < sizeof(program) || memcmp(data,program,sizeof(program))) __builtin_abort();
+        terminal_tail_size = terminal_argc = 0;
+        if (name == PTOS_VA_STARTVE) {
+            const UBYTE *counts = data+sizeof(program), *argument;
+            unsigned i;
+            if (size < sizeof(program)+PTOS_VA_STARTVE_COUNTS) __builtin_abort();
+            terminal_tail_size = (counts[0] << 8) | counts[1];
+            terminal_argc = (counts[2] << 8) | counts[3];
+            if (terminal_tail_size > sizeof(terminal_tail) ||
+                terminal_tail_size > size-sizeof(program)-PTOS_VA_STARTVE_COUNTS) __builtin_abort();
+            memcpy(terminal_tail,counts+PTOS_VA_STARTVE_COUNTS,terminal_tail_size);
+            argument = counts+PTOS_VA_STARTVE_COUNTS+terminal_tail_size;
+            if (size-(argument-data) < sizeof(program) || memcmp(argument,program,sizeof(program))) __builtin_abort();
+            for (i = 0; i < terminal_argc; ++i) {
+                const UBYTE *end = memchr(argument,0,size-(argument-data));
+                if (!end) __builtin_abort();
+                argument = end+1;
+            }
+            if (argument != data+size) __builtin_abort();
+        } else if (name != PTOS_VA_START || size != sizeof(program)) {
+            __builtin_abort();
+        }
         terminal_request = TRUE;
         terminal_requests++;
     } else {
+        if (name != PTOS_VA_START) __builtin_abort();
         terminal_request = FALSE;
         terminal_cancels++;
     }
@@ -490,8 +517,10 @@ static int tosrun_checks(AESGLOBAL *global)
     static const char initial[] = "KEEP=parent\0TOSRUN=C:\\TERMINAL\\TERMINAL.APP\0";
     static const char routed[] = "C:\\DOS TOOLS\\DEMO.TTP\0two words\0\0";
     char child[] = "TOSRUN=OTHER.APP\0KEEP=child\0";
-    char tail[160] = "\016'two words' ''";
+    char tail[160] = "\017\"two words\"  ''";
     SHELW extended = { "C:\\DOS TOOLS\\DEMO.TTP",0,0,"C:\\WORK",child,0,0 };
+    char *args[] = { extended.newcmd, "two words", "", NULL };
+    static char oversized[32769];
     int before = observed_launches;
 
     memcpy(environment,initial,sizeof(initial));
@@ -502,6 +531,7 @@ static int tosrun_checks(AESGLOBAL *global)
     VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)) && launched_tail[0] == tail[0]);
     VERIFY(observed_launches == before+1);
     VERIFY(terminal_starts == 1 && terminal_requests == 1 && !terminal_fd_open);
+    VERIFY(terminal_argc == 3 && terminal_tail_size == 16 && !memcmp(terminal_tail,tail,16));
 
     VERIFY(mt_shel_write(SWM_LAUNCHNOW|SW_DEFDIR|SW_ENVIRON,TOSAPP,SHW_PARALLEL,
                          &extended,tail,global) == 42);
@@ -509,6 +539,7 @@ static int tosrun_checks(AESGLOBAL *global)
     VERIFY(!memcmp(launched_environment,child,sizeof(child)) && !strcmp(launched_directory,"C:\\WORK"));
     VERIFY(observed_launches == before+1);
     VERIFY(terminal_starts == 1 && terminal_requests == 2 && !terminal_fd_open);
+    VERIFY(terminal_tail_size == 16 && !memcmp(terminal_tail,tail,16));
 
     VERIFY(shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_IMMED,extended.newcmd,tail) == 42);
     VERIFY(!strcmp(launched_path,extended.newcmd) && launched_tail[0] == tail[0]);
@@ -519,6 +550,16 @@ static int tosrun_checks(AESGLOBAL *global)
     VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);
     VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)-sizeof("two words\0\0")));
     VERIFY(!strcmp(launched_arguments+sizeof(routed)-sizeof("two words\0\0"),tail+1));
+    VERIFY(terminal_argc == 2 && terminal_tail_size == 152 && !memcmp(terminal_tail,tail,152));
+
+    VERIFY(mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,args,NULL,global) == 42);
+    VERIFY(!terminal_tail_size && !memcmp(launched_arguments,routed,sizeof(routed)));
+
+    oversized[0] = 127;
+    memset(oversized+1,' ',sizeof(oversized)-2);
+    memcpy(oversized+sizeof(oversized)-16,"\"two words\"  ''",16);
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,oversized) == 42);
+    VERIFY(!terminal_tail_size && !memcmp(launched_arguments,routed,sizeof(routed)));
 
     launch_result = EFILNF;
     before = launches;

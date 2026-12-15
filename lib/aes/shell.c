@@ -14,6 +14,7 @@
 #include "optimize.h"
 #include "directory.h"
 #include "native_fd_abi.h"
+#include "aes_tosrun_abi.h"
 
 static ULONG bounded_length(const char *text, ULONG limit)
 {
@@ -120,7 +121,7 @@ static BOOL shell_absolute(char *result, const char *source)
     return TRUE;
 }
 
-enum { VA_START = 0x4711, AV_STARTED = 0x4738, TERMINAL_WAIT = 5000,
+enum { TERMINAL_WAIT = 5000,
        TERMINAL_OPEN_MODE = 0x2082 }; /* Read/write, close on exec and fork. */
 
 static WORD start_terminal(const char *path, AESGLOBAL *global)
@@ -146,7 +147,7 @@ static WORD start_terminal(const char *path, AESGLOBAL *global)
     return -1;
 }
 
-static LONG open_terminal_slave(WORD id, const char *program, AESGLOBAL *global)
+static LONG open_terminal_slave(WORD id, ULONG name, const UBYTE *message, size_t bytes, AESGLOBAL *global)
 {
     static const char prefix[] = "V:/dev/pts/";
     char path[sizeof("V:/dev/pts/4294967295")];
@@ -155,12 +156,12 @@ static LONG open_terminal_slave(WORD id, const char *program, AESGLOBAL *global)
     size_t i, size;
     LONG result;
 
-    result = mt_appl_write(id,VA_START,(const UBYTE *)program,strlen(program)+1,global);
+    result = mt_appl_write(id,name,message,bytes,global);
     if (result < 0) return result;
     result = mt_evnt_multi(MU_MESAG|MU_TIMER,&pause,&output,global);
     size = output.message.size;
     if (result >= 0 && (result & MU_MESAG) &&
-        output.message.name == AV_STARTED && output.message.sender == id &&
+        output.message.name == PTOS_AV_STARTED && output.message.sender == id &&
         size <= sizeof(path) && mt_appl_read((UBYTE *)path,size,global) == (LONG)size) {
         if (!size) return EAGAIN; /* The terminal could not allocate a session. */
         if (size > sizeof(prefix) && !memcmp(path,prefix,sizeof(prefix)-1)) {
@@ -171,11 +172,12 @@ static LONG open_terminal_slave(WORD id, const char *program, AESGLOBAL *global)
             }
         }
     }
-    (void)mt_appl_write(id,VA_START,NULL,0,global);
+    (void)mt_appl_write(id,PTOS_VA_START,NULL,0,global);
     return EACCDN;
 }
 
-static LONG acquire_terminal(const char *terminal, const char *program, AESGLOBAL *caller)
+static LONG acquire_terminal(const char *terminal, ULONG message_name, const UBYTE *message,
+                             size_t bytes, AESGLOBAL *caller)
 {
     AESGLOBAL exchange = { 0 };
     const char *name = terminal, *p;
@@ -189,11 +191,11 @@ static LONG acquire_terminal(const char *terminal, const char *program, AESGLOBA
     id = mt_appl_find(name,&exchange);
     if (id > 0) {
         slave = id == caller->ap_id || id == exchange.ap_id ? EACCDN :
-            open_terminal_slave(id,program,&exchange);
+            open_terminal_slave(id,message_name,message,bytes,&exchange);
     }
     if (slave == EFILNF) {
         id = start_terminal(terminal,&exchange);
-        if (id > 0) slave = open_terminal_slave(id,program,&exchange);
+        if (id > 0) slave = open_terminal_slave(id,message_name,message,bytes,&exchange);
     }
     (void)mt_appl_exit(&exchange);
     return slave;
@@ -269,7 +271,7 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
             environment = state->environment;
         }
     }
-    if (!argv && !aes_shell_arguments(path,tail,parse,environment,&arguments,global)) return 0;
+    if (!argv && !aes_shell_arguments(path,tail,parse,tosrun != NULL,environment,&arguments,global)) return 0;
     request.path = (ULONG)(uintptr_t)path;
     request.argv = (ULONG)(uintptr_t)(argv ? argv : arguments.argv);
     request.envp = (ULONG)(uintptr_t)(argv ? (envp ? envp : aes_shell_environ()) : arguments.envp);
@@ -282,7 +284,9 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
     if (kind == SHELL_ACCESSORY)
         request.flags |= PEXECVE_ACCESSORY;
     if (tosrun) {
-        slave = acquire_terminal(absolute,path,global);
+        slave = arguments.va_startve ?
+            acquire_terminal(absolute,PTOS_VA_STARTVE,arguments.va_startve,arguments.va_startve_size,global) :
+            acquire_terminal(absolute,PTOS_VA_START,(const UBYTE *)path,strlen(path)+1,global);
         if (slave < 0) goto finished;
         request.flags |= PEXECVE_STDIO;
         request.stdio_fd = slave;
