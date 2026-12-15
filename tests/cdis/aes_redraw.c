@@ -103,6 +103,20 @@ static int oversized_window(AESGLOBAL *aes)
     GRECT desktop, region, mark;
     short dx, window;
     VERIFY(mt_wind_get_grect(0,WF_WORKXYWH,&desktop,aes) && desktop.g_w >= 100);
+    /* The backing stays two screens wide. The last two columns become
+     * work pixels on growth and must use the newly selected fill pen. */
+    dx = desktop.g_w;
+    window = mt_wind_create(0,-dx,100,2*dx-1,140,aes);
+    VERIFY(window > 0 && mt_wind_open(window,-dx,100,2*dx-1,140,aes));
+    VERIFY(mt_wind_set(window,WF_COLOR,W_WORK,0x1172,0x1172,0,aes));
+    VERIFY(mt_wind_set(window,WF_CURRXYWH,-dx,100,2*dx+1,140,aes));
+    VERIFY(mt_wind_update(BEG_UPDATE,aes));
+    VERIFY(mt_wind_get_grect(window,WF_FIRSTXYWH,&region,aes));
+    VERIFY(scene_workstation_pixel(userdef_handle,dx-3,110) == WHITE);
+    VERIFY(scene_workstation_pixel(userdef_handle,dx-2,110) == RED);
+    VERIFY(scene_workstation_pixel(userdef_handle,dx-1,110) == RED);
+    VERIFY(mt_wind_update(END_UPDATE,aes) && mt_wind_delete(window,aes));
+
     dx = desktop.g_w * 3 / 4;
     VERIFY(dx + 12 < desktop.g_w);
     window = mt_wind_create(0,-30000,100,32767,140,aes);
@@ -208,7 +222,7 @@ int test_independent_aes(int child)
     VERIFY(mt_wind_update(BEG_UPDATE,&aes));
     VERIFY(mt_wind_get_grect(window,WF_FIRSTXYWH,&region,&aes) && region.g_w > 2);
     initial = scene_workstation_pixel(workstation,region.g_x+3,region.g_y+3);
-    VERIFY(initial == BLACK || initial == 255);
+    VERIFY(initial == WHITE);
     VERIFY(paint_colour(&aes,&region,child ? BLUE : RED));
     VERIFY(scene_workstation_pixel(workstation,region.g_x+3,region.g_y+3) == (child ? BLUE : RED));
     VERIFY(mt_wind_update(END_UPDATE,&aes));

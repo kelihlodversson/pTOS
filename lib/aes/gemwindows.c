@@ -715,7 +715,9 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
         replacement.y = backing_offset(border->g_y,border->g_h+2,graphics->metrics.height,height,backing->y);
         replacement.width = width;
         replacement.height = height;
-        if (!backing->surface || width != backing->width || height != backing->height ||
+        /* A capped viewport can stay the same size while the work area grows. */
+        if (!backing->surface || border->g_w != window->current.g_w || border->g_h != window->current.g_h ||
+            width != backing->width || height != backing->height ||
             replacement.x != backing->x || replacement.y != backing->y) {
             /* Opening raises the window. A hollow W_WORK uses the background
              * pen even when its unused fill colour is black (0x1101). */
