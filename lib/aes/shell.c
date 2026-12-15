@@ -162,7 +162,7 @@ static LONG open_terminal_slave(WORD id, const char *program, AESGLOBAL *global)
     if (result >= 0 && (result & MU_MESAG) &&
         output.message.name == AV_STARTED && output.message.sender == id &&
         size <= sizeof(path) && mt_appl_read((UBYTE *)path,size,global) == (LONG)size) {
-        if (!size) return EAGAIN; /* The terminal already has a launch. */
+        if (!size) return EAGAIN; /* The terminal could not allocate a session. */
         if (size > sizeof(prefix) && !memcmp(path,prefix,sizeof(prefix)-1)) {
             for (i = sizeof(prefix)-1; i < size-1 && path[i] >= '0' && path[i] <= '9'; i++) ;
             if (i == size-1 && !path[i]) {
@@ -187,9 +187,11 @@ static LONG acquire_terminal(const char *terminal, const char *program, AESGLOBA
     for (p = terminal; *p; p++)
         if (*p == '\\' || *p == ':') name = p+1;
     id = mt_appl_find(name,&exchange);
-    if (id > 0 && id != caller->ap_id && id != exchange.ap_id)
-        slave = open_terminal_slave(id,program,&exchange);
-    if (slave == EFILNF || slave == EAGAIN) {
+    if (id > 0) {
+        slave = id == caller->ap_id || id == exchange.ap_id ? EACCDN :
+            open_terminal_slave(id,program,&exchange);
+    }
+    if (slave == EFILNF) {
         id = start_terminal(terminal,&exchange);
         if (id > 0) slave = open_terminal_slave(id,program,&exchange);
     }

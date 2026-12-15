@@ -45,7 +45,7 @@ static char launched_environment[AES_SHELL_ENV], launched_arguments[2048];
 static ULONG launched_flags;
 static const char terminal_path[] = "C:\\TERMINAL\\TERMINAL.APP";
 static const char terminal_slave[] = "V:/dev/pts/8";
-static BOOL terminal_running, terminal_timeout, terminal_bad_reply;
+static BOOL terminal_running, terminal_timeout, terminal_bad_reply, terminal_refused;
 static BOOL terminal_request, terminal_fd_open;
 static unsigned terminal_starts, terminal_requests, terminal_cancels;
 enum { TERMINAL_ID = 24, EXCHANGE_ID = 25, TERMINAL_FD = 40000 };
@@ -160,15 +160,18 @@ int32_t mt_evnt_multi(uint32_t events, const struct EVNT_MULTI_OPTS *opts,
     (void)opts;
     if (global->ap_id != EXCHANGE_ID || events != (MU_TIMER|MU_MESAG) || !terminal_request) __builtin_abort();
     if (terminal_timeout) return MU_TIMER;
-    out->message = (struct AES_MESSAGE_INFO){ 0x4738, TERMINAL_ID, sizeof(terminal_slave) };
+    out->message = (struct AES_MESSAGE_INFO){ 0x4738, TERMINAL_ID,
+        terminal_refused ? 0 : sizeof(terminal_slave) };
     return MU_MESAG;
 }
 int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
 {
-    if (global->ap_id != EXCHANGE_ID || !terminal_request || capacity != sizeof(terminal_slave)) __builtin_abort();
+    if (global->ap_id != EXCHANGE_ID || !terminal_request) __builtin_abort();
+    terminal_request = FALSE;
+    if (terminal_refused && !capacity) return 0;
+    if (capacity != sizeof(terminal_slave)) __builtin_abort();
     memcpy(data,terminal_slave,sizeof(terminal_slave));
     if (terminal_bad_reply) data[sizeof(terminal_slave)-2] = '/';
-    terminal_request = FALSE;
     return sizeof(terminal_slave);
 }
 short mt_appl_broadcast_16(const void *message, AESGLOBAL *global)
@@ -532,6 +535,10 @@ static int tosrun_checks(AESGLOBAL *global)
     VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before);
     VERIFY(terminal_cancels == 2 && !terminal_fd_open);
     terminal_timeout = FALSE;
+    terminal_refused = TRUE;
+    VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before);
+    VERIFY(terminal_starts == 1 && terminal_cancels == 2 && !terminal_fd_open);
+    terminal_refused = FALSE;
 
     memcpy(environment,"TOSRUN=\0",9);
     VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);

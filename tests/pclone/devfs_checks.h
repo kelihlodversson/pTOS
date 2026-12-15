@@ -258,6 +258,9 @@ static void test_unix98_pty(void)
     if (number < 0 || other < 0) goto done;
     ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&lock, PTOS_TIOCGPTLCK) == 0 && lock == 1,
                      "new slave starts locked");
+    ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&info, PTOS_TIOCGPTINFO) == 0 &&
+                     info.number == number && info.flags == PTOS_PTY_MASTER,
+                     "new master reports that its slave has never been opened");
     fd = Fopen(path, 2);
     ptest_assert_msg(fd < 0, "locked slave denies open");
     if (fd >= 0) (void)Fclose(fd);
@@ -276,7 +279,7 @@ static void test_unix98_pty(void)
     ptest_assert_msg(slave >= 0, "open unlocked slave");
     if (slave < 0) goto done;
     ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&info, PTOS_TIOCGPTINFO) == 0 &&
-                     info.number == number && info.flags == PTOS_PTY_MASTER &&
+                     info.number == number && info.flags == (PTOS_PTY_MASTER | PTOS_PTY_SLAVE_OPENED) &&
                      Fcntl(slave, (long)(uintptr_t)&info, PTOS_TIOCGPTINFO) == 0 &&
                      info.number == number && !info.flags,
                      "master and slave report the same PTY number and their endpoints");

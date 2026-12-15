@@ -636,7 +636,8 @@ long _cdecl pty_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
         return E_OK;
     case PTOS_TIOCGPTINFO:
         if (!pair->master) return EFILNF;
-        *(struct ptos_pty_info *)buffer = (struct ptos_pty_info){ pair->number, master ? PTOS_PTY_MASTER : 0 };
+        *(struct ptos_pty_info *)buffer = (struct ptos_pty_info){ pair->number,
+            master ? PTOS_PTY_MASTER | (pair->had_slave ? PTOS_PTY_SLAVE_OPENED : 0) : 0 };
         return E_OK;
     case PTOS_TIOCSPTLCK:
         pair->locked = *value != 0;

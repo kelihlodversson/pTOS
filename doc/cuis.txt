@@ -2954,13 +2954,13 @@ at or after a legacy ARGV marker are excluded from the launch environment.
 
 For a console launch through shel_write or shel_writeve, a nonempty TOSRUN
 in the caller's environment names the terminal program, for example
-TOSRUN=C:\\PTTERM\\PTTERM.PRG. libaes tries a running AES application with
-that basename and can start the configured path when it needs a window.
+TOSRUN=C:\\PTTERM\\PTTERM.PRG. libaes uses a running AES application with
+that basename and starts the configured path if it cannot find one.
 It sends native VA_START (0x4711) with the absolute console path as a
 NUL-terminated message body. The terminal replies on the sender's private
 AES endpoint with AV_STARTED (0x4738) and a NUL-terminated V:/dev/pts/ path.
-An empty reply reports a busy window. An empty VA_START from the original
-sender cancels its request.
+An empty reply reports that the terminal could not supply a session. An
+empty VA_START from the original sender cancels its request.
 
 libaes attaches the slave to the console program's standard input, output
 and error. It preserves the original working directory, arguments and
