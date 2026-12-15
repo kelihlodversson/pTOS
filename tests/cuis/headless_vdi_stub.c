@@ -40,8 +40,8 @@ int32_t aes_vdi_copy_region(short handle, const short points[8], const short cli
     __builtin_trap();
 }
 void vdi_context_release(VDI_RENDER_CONTEXT *context) { if (context) __builtin_trap(); }
-void vdi_context_reset(VDI_RENDER_CONTEXT *context) { if (context) __builtin_trap(); }
 #ifndef TEST_WITH_WINDOW_BACKING
+void vdi_context_reset(VDI_RENDER_CONTEXT *context) { if (context) __builtin_trap(); }
 void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
 {
     if (context || surface) __builtin_trap();

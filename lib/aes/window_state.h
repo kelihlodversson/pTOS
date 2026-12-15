@@ -37,6 +37,7 @@ typedef struct {
     unsigned int update_depth, redraw_scopes, native_overlays;
     BOOL legacy_redraw;
     ULONG redraw_owner_tid;
+    LONG classic_target;              /* Base VDI token, independent of the display grant. */
     LONG redraw_tokens[GEM_UPDATE_LIMIT];
 #if CONF_WITH_AES_OPAQUE_MOVES
     struct {

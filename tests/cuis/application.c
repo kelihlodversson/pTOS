@@ -1023,31 +1023,69 @@ int32_t aes_vdi_surface_create(int16_t width, int16_t height, uint32_t format,
 }
 void aes_vdi_surface_close(int fd) { if (fd < 6) __builtin_trap(); }
 void aes_vdi_surface_unmap(VDI_SURFACE *surface) { free(surface); }
+static short prefill_pen;
+static BOOL prefill_failure;
+static short retained_area[4];
+int32_t aes_vdi_prefill(short parent, VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
+                        short width, short height, short pen, const short keep[4])
+{
+    (void)context;
+    if (!parent || !surface || width <= 0 || height <= 0) __builtin_trap();
+    if (prefill_failure) return ENSMEM;
+    prefill_pen = pen;
+    __builtin_memcpy(retained_area,keep,sizeof(retained_area));
+    return E_OK;
+}
 void vdi_surface_copy_overlap(VDI_SURFACE *dst, const VDI_SURFACE *src, int16_t dx, int16_t dy)
 {
     (void)dst; (void)src; (void)dx; (void)dy;
 }
+/* Slot zero represents the unbound workstation. */
+static struct {
+    VDI_SURFACE *surface;
+    WORD clip[4];
+    int32_t token;
+    ULONG owner;
+} redraw_stack[17];
+static unsigned int redraw_depth;
+static int32_t next_token;
+static BOOL redraw_begin_failure;
+#define redraw_surface (redraw_stack[redraw_depth].surface)
+#define redraw_clip (redraw_stack[redraw_depth].clip)
+
+void vdi_context_reset(VDI_RENDER_CONTEXT *context)
+{
+    (void)context;
+    redraw_depth = 0;
+}
 void vdi_context_revoke_surface(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface)
 {
-    (void)context; (void)surface;
+    unsigned int i;
+    (void)context;
+    for (i = 1; i <= redraw_depth; i++)
+        if (redraw_stack[i].surface == surface) redraw_stack[i].surface = NULL;
 }
-static VDI_SURFACE *redraw_surface;
-static WORD redraw_clip[4];
-static BOOL redraw_begin_failure;
 int32_t vdi_context_begin(VDI_RENDER_CONTEXT *context, VDI_SURFACE *surface,
                           int16_t x, int16_t y, const int16_t clip[4])
 {
     (void)context; (void)x; (void)y;
+    if (!display_nesting) __builtin_trap();
     if (redraw_begin_failure || !surface || !clip || clip[0] > clip[2] || clip[1] > clip[3])
         return EINVAL;
+    if (redraw_depth == 16) return ERANGE;
+    redraw_depth++;
     redraw_surface = surface;
     __builtin_memcpy(redraw_clip,clip,sizeof(redraw_clip));
-    return 1;
+    redraw_stack[redraw_depth].owner = current_tid;
+    return redraw_stack[redraw_depth].token = ++next_token;
 }
 int32_t vdi_context_end(VDI_RENDER_CONTEXT *context, int32_t token)
 {
     (void)context;
-    return token == 1 ? E_OK : EINVAL;
+    if (!redraw_depth || redraw_stack[redraw_depth].token != token ||
+        redraw_stack[redraw_depth].owner != current_tid) return EINVAL;
+    redraw_depth--;
+    return E_OK;
 }
 BOOL aes_paint_end(AESGLOBAL *global, LONG token)
 {
@@ -1203,12 +1241,19 @@ static int window_failures(void)
     CHECK(wind_create(0, 0, 0, 10, 10) == -1 && native_windows[0] == 0);
     window_override_identifier = 0;
     id = wind_create(0, 0, 0, 10, 10); CHECK(id > 0);
+    prefill_failure = TRUE;
+    CHECK(!wind_open(id,1,2,10,20));
+    prefill_failure = FALSE;
     window_error_fn = CUIS_WINDOW_SHOW; window_error = EAGAIN;
     CHECK(wind_open(id, 1, 2, 10, 20) == 0);
     CHECK(wind_get(id, WF_CURRXYWH, &x, &y, &w, &h) == 1 && !(x | y | w | h));
     window_error_fn = 0; CHECK(wind_open(id, 1, 2, 10, 20) == 1);
+    CHECK(prefill_pen == WHITE && !retained_area[2] && !retained_area[3]);
+    CHECK(wind_set(id,WF_COLOR,W_WORK,0x1172,0x1172,0));
     window_error_fn = CUIS_WINDOW_CONFIGURE; window_error = EAGAIN;
     CHECK(wind_set(id, WF_CURRXYWH, 5, 6, 30, 40) == 0);
+    CHECK(prefill_pen == RED && retained_area[0] == 1 && retained_area[1] == 1 &&
+          retained_area[2] == 9 && retained_area[3] == 19);
     CHECK(wind_get(id, WF_CURRXYWH, &x, &y, &w, &h) == 1 && x == 1 && y == 2 && w == 10 && h == 20);
     window_error_fn = CUIS_WINDOW_HIDE;
     CHECK(wind_close(id) == 0);
@@ -1810,6 +1855,9 @@ static int classic_message_redraw_checks(void)
     AES_WINDOW_SCOPE scope;
     const LONG previous_at = window_at_result;
     ULONG blocks, waits;
+    LONG retained;
+    WORD saved_clip[4];
+    WORD scroll[8] = {WM_VSLID,0,0,0,500};
 
     id = wind_create(0,0,0,100,100);
     other = wind_create(0,0,0,100,100);
@@ -1822,10 +1870,57 @@ static int classic_message_redraw_checks(void)
     region_count = 1;
     CHECK(wind_update(BEG_UPDATE) && wind_get(other,WF_FIRSTXYWH,NULL,NULL,NULL,NULL));
     other_surface = redraw_surface;
+    retained = app->windows.classic_target;
+    __builtin_memcpy(saved_clip,redraw_clip,sizeof(saved_clip));
+    CHECK(retained && redraw_depth == 1);
+    CHECK(wind_update(BEG_UPDATE) && wind_get(id,WF_FIRSTXYWH,NULL,NULL,NULL,NULL));
+    CHECK(redraw_depth == 2 && redraw_surface != other_surface &&
+          redraw_stack[redraw_depth].token != retained &&
+          __builtin_memcmp(saved_clip,redraw_clip,sizeof(saved_clip)));
+    CHECK(wind_update(END_UPDATE) && redraw_depth == 1 && redraw_surface == other_surface &&
+          redraw_stack[redraw_depth].token == retained &&
+          !__builtin_memcmp(saved_clip,redraw_clip,sizeof(saved_clip)));
+    scroll[3] = id;
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && redraw_surface == other_surface);
     aes_begin_message_redraw(message,&aes_global);
     CHECK(display_nesting == 1 && app->windows.redraw_scopes == 1 &&
           !app->windows.legacy_redraw && redraw_surface == other_surface);
-    CHECK(wind_update(END_UPDATE) && !display_nesting);
+    CHECK(wind_update(END_UPDATE) && !display_nesting && redraw_depth == 1 && redraw_surface == other_surface);
+
+    /* QED scrolls the work area before BEG_UPDATE, then redraws the strip.
+     * Message selection must also work without a subsequent region query. */
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && redraw_surface != other_surface &&
+          redraw_clip[0] == 11 && redraw_clip[1] == 21 && redraw_clip[2] == 38 && redraw_clip[3] == 58);
+    scroll[0] = WM_HSLID;
+    scroll[3] = other;
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && redraw_surface == other_surface);
+    scroll[0] = WM_ARROWED;
+    scroll[3] = id;
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && redraw_surface != other_surface);
+    CHECK(!display_nesting && !app->windows.redraw_scopes && redraw_depth == 1);
+    CHECK(wind_get(other,WF_FIRSTXYWH,NULL,NULL,NULL,NULL) && redraw_surface == other_surface);
+    CHECK(wind_get(other,WF_NEXTXYWH,NULL,NULL,NULL,NULL) && redraw_depth == 1 && redraw_surface == other_surface);
+    CHECK(!display_nesting && !app->windows.redraw_scopes && app->windows.classic_target);
+    /* An unbound redraw for id must never reach the overlapping other window. */
+    display_error = EACCDN;
+    CHECK(aes_begin_message_redraw(message,&aes_global));
+    CHECK(!redraw_surface && !redraw_depth && !app->windows.classic_target && !display_nesting);
+    display_error = 0;
+    CHECK(wind_get(other,WF_FIRSTXYWH,NULL,NULL,NULL,NULL) && redraw_surface == other_surface);
+    app->prg_message_redraw = TRUE;
+    display_error = EAGAIN;
+    CHECK(!aes_begin_message_redraw(message,&aes_global) && aes_message_redraw_pending(&aes_global));
+    CHECK(redraw_surface == other_surface);
+    display_error = EACCDN;
+    CHECK(aes_retry_message_redraw(received,&aes_global,TRUE) && received[3] == id);
+    CHECK(!redraw_surface && !redraw_depth && !app->windows.classic_target && !display_nesting);
+    app->prg_message_redraw = FALSE;
+    display_error = 0;
+    CHECK(wind_get(other,WF_FIRSTXYWH,NULL,NULL,NULL,NULL) && redraw_surface == other_surface);
+    display_error = EAGAIN;
+    CHECK(aes_begin_message_redraw(scroll,&aes_global) && !redraw_depth);
+    CHECK(!wind_get(id,WF_FIRSTXYWH,NULL,NULL,NULL,NULL) && !display_nesting);
+    display_error = 0;
     region_count = 0;
 
     window_at_result = other;

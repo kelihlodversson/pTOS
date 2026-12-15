@@ -83,7 +83,10 @@ static BOOL end_redraw(AES_APP_CONTEXT *app, unsigned int level)
     AES_WINDOW_STATE *windows = &app->windows;
     LONG token = windows->redraw_tokens[level];
     if (!token) return TRUE;
-    if (vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
+    /* The outer classic selection outlives END_UPDATE and an empty
+     * WF_NEXTXYWH. Nested scopes still pop back to their previous target. */
+    if (token != __atomic_load_n(&windows->classic_target,__ATOMIC_ACQUIRE) &&
+        vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
     windows->redraw_tokens[level] = 0;
     windows->redraw_scopes--;
 #if CONF_WITH_AES_OPAQUE_MOVES
@@ -130,26 +133,32 @@ static BOOL owns_redraw_scope(const AES_WINDOW_STATE *windows)
         (windows->update_depth || windows->frame_overlays || windows->redraw_scopes);
 }
 
-static BOOL begin_legacy_redraw(AESGLOBAL *global)
+/* Denied redraws must be deliverable even while another thread holds the
+ * display. VDI only pops the caller's top token. If ownership transferred
+ * during the pop, leave the new owner's selection intact. */
+static BOOL drop_classic_target(AES_APP_CONTEXT *app)
 {
-    AES_APP_CONTEXT *app = aes_app_context(global);
-    /* A classic hidden-mouse region query can start drawing without an
-     * explicit wind_update(). */
-    if (global->ap_4resv != CLASSIC_CONTEXT_TAG ||
-        !app->graphics.surface_handle || !app->graphics.mouse_depth ||
-        owns_redraw_scope(&app->windows)) return TRUE;
-    if (!mt_wind_update(BEG_UPDATE,global)) return FALSE;
-    app->windows.legacy_redraw = TRUE;
+    LONG token = __atomic_load_n(&app->windows.classic_target,__ATOMIC_ACQUIRE);
+    if (!token) return TRUE;
+    if (vdi_context_end(app->graphics.render_context,token) != E_OK) return FALSE;
+    __atomic_compare_exchange_n(&app->windows.classic_target,&token,0,FALSE,
+                                __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
     return TRUE;
 }
 
-static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
+static LONG bind_target(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
                          const GRECT *rect)
 {
     LONG right = min((LONG)rect->g_x + rect->g_w,(LONG)32768);
     LONG bottom = min((LONG)rect->g_y + rect->g_h,(LONG)32768);
     WORD clip[4] = { rect->g_x, rect->g_y, right-1, bottom-1 };
-    LONG token = vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
+    return vdi_context_begin(app->graphics.render_context,surface,x,y,clip);
+}
+
+static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WORD y,
+                         const GRECT *rect)
+{
+    LONG token = bind_target(app,surface,x,y,rect);
     if (token > 0) app->windows.redraw_scopes++;
     return token;
 }
@@ -157,22 +166,33 @@ static LONG begin_redraw(AES_APP_CONTEXT *app, VDI_SURFACE *surface, WORD x, WOR
 static BOOL select_redraw(AESGLOBAL *global, VDI_SURFACE *surface, WORD x, WORD y, const GRECT *rect)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
+    AES_WINDOW_STATE *windows = &app->windows;
     unsigned int level;
-    ULONG dialogs = app->windows.frame_dialogs;
+    ULONG dialogs = windows->frame_dialogs;
+    BOOL retain;
     LONG token;
-    if (!app->graphics.surface_handle || !app->windows.update_depth) return TRUE;
-    if (app->windows.redraw_owner_tid != aes_redraw_tid()) return TRUE;
-    if (dialogs && dialogs <= GEM_UPDATE_LIMIT && app->windows.dialogs[dialogs-1].layer.token &&
-        app->windows.update_depth <= app->windows.dialogs[dialogs-1].update_depth) return TRUE;
-    level = app->windows.update_depth-1;
+
+    if (!app->graphics.surface_handle || !windows->update_depth ||
+        windows->redraw_owner_tid != aes_redraw_tid()) return TRUE;
+    if (dialogs && dialogs <= GEM_UPDATE_LIMIT && windows->dialogs[dialogs-1].layer.token &&
+        windows->update_depth <= windows->dialogs[dialogs-1].update_depth) return TRUE;
+    level = windows->update_depth-1;
     if (!end_redraw(app,level)) return FALSE;
     if (!surface || !rect->g_w || !rect->g_h) return aes_end_legacy_redraw(global);
-    token = begin_redraw(app,surface,x,y,rect);
-    if (token < 0) {
+
+    /* Bind under the display grant, but retain the outer classic selection
+     * so a client can blit after the grant is released. */
+    retain = global->ap_4resv == CLASSIC_CONTEXT_TAG && !level &&
+             !windows->redraw_scopes && !dialogs && !windows->frame_overlays;
+    if (retain && !drop_classic_target(app)) return FALSE;
+    token = bind_target(app,surface,x,y,rect);
+    if (token <= 0) {
         (void)aes_end_legacy_redraw(global);
         return FALSE;
     }
-    app->windows.redraw_tokens[level] = token;
+    if (retain) __atomic_store_n(&windows->classic_target,token,__ATOMIC_RELEASE);
+    windows->redraw_scopes++;
+    windows->redraw_tokens[level] = token;
     return TRUE;
 }
 
@@ -303,6 +323,7 @@ static void select_message_redraw(const struct gem_window *window, const CUIS_RE
         select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
                       window->current.g_y+window->backing.y,&clip))
         return;
+    (void)drop_classic_target(aes_app_context(global));
     (void)aes_end_legacy_redraw(global);
 }
 
@@ -391,7 +412,10 @@ static BOOL begin_message_redraw(const WORD message[8], AESGLOBAL *global, LONG 
     }
     /* A mouse owner must receive the message without an implicit grant
      * when waiting would invert the display/mouse lock order. */
-    if (result != E_OK) return TRUE;
+    if (result != E_OK) {
+        (void)drop_classic_target(app);
+        return TRUE;
+    }
     app->windows.legacy_redraw = TRUE;
     window = lookup(message[3],global);
     damage = (CUIS_RECT){message[4],message[5],message[6],message[7]};
@@ -403,6 +427,29 @@ static BOOL begin_message_redraw(const WORD message[8], AESGLOBAL *global, LONG 
 
 BOOL aes_begin_message_redraw(const WORD message[8], AESGLOBAL *global)
 {
+    if (message[0] == WM_ARROWED || message[0] == WM_HSLID || message[0] == WM_VSLID) {
+        AES_APP_CONTEXT *app = aes_app_context(global);
+        struct gem_window *window;
+        GRECT work;
+        /* Scroll messages carry an action or slider value, not damage. */
+        LONG session;
+        if (global->ap_4resv != CLASSIC_CONTEXT_TAG || !app->graphics.surface_handle ||
+            owns_redraw_scope(&app->windows)) return TRUE;
+        session = aes_application_session(global);
+        if (acquire_update(app,session,CUIS_DISPLAY_TRY_REDRAW) != E_OK) {
+            (void)drop_classic_target(app);
+            return TRUE;
+        }
+        window = lookup(message[3],global);
+        if (window && window->open && window->backing.surface && window_work(window,&work,global) &&
+            work.g_w > 0 && work.g_h > 0)
+            (void)select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
+                                window->current.g_y+window->backing.y,&work);
+        else
+            (void)drop_classic_target(app);
+        (void)release_update(app,session);
+        return TRUE;
+    }
     return begin_message_redraw(message,global,-1);
 }
 
@@ -464,6 +511,8 @@ BOOL aes_retry_message_redraw(WORD message[8], AESGLOBAL *global, BOOL bind)
         if (acquired) {
             damage = (CUIS_RECT){work.g_x,work.g_y,work.g_w,work.g_h};
             select_message_redraw(window,&damage,global);
+        } else if (!scoped) {
+            (void)drop_classic_target(app);
         }
         return TRUE;
     }
@@ -626,6 +675,29 @@ static WORD backing_offset(LONG origin, LONG extent, LONG display, LONG span, LO
     return max(0,min(extent-span,first-(span-display)/2));
 }
 
+/* Intersect both backings with the old work area in window coordinates.
+ * The old frame and shadow may now be inside the enlarged work area. */
+static BOOL retained_work(const struct gem_window *window, const struct window_backing *next,
+                          WORD keep[4], AESGLOBAL *global)
+{
+    const struct window_backing *old = &window->backing;
+    GRECT work;
+    LONG left, top, right, bottom;
+    if (!mt_wind_calc(WC_WORK,window->kind,0,0,window->current.g_w,window->current.g_h,
+                      &work.g_x,&work.g_y,&work.g_w,&work.g_h,global)) return FALSE;
+    left = max(work.g_x,max(old->x,next->x));
+    top = max(work.g_y,max(old->y,next->y));
+    right = min((LONG)work.g_x+work.g_w,min((LONG)old->x+old->width,(LONG)next->x+next->width));
+    bottom = min((LONG)work.g_y+work.g_h,min((LONG)old->y+old->height,(LONG)next->y+next->height));
+    if (right > left && bottom > top) {
+        keep[0] = left-next->x;
+        keep[1] = top-next->y;
+        keep[2] = right-next->x;
+        keep[3] = bottom-next->y;
+    }
+    return TRUE;
+}
+
 static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visible,
                        AESGLOBAL *global, struct window_backing *old_backing)
 {
@@ -643,12 +715,28 @@ static BOOL configure(struct gem_window *window, const GRECT *border, BOOL visib
         replacement.y = backing_offset(border->g_y,border->g_h+2,graphics->metrics.height,height,backing->y);
         replacement.width = width;
         replacement.height = height;
-        if (!backing->surface || width != backing->width || height != backing->height ||
+        /* A capped viewport can stay the same size while the work area grows. */
+        if (!backing->surface || border->g_w != window->current.g_w || border->g_h != window->current.g_h ||
+            width != backing->width || height != backing->height ||
             replacement.x != backing->x || replacement.y != backing->y) {
+            /* Opening raises the window. A hollow W_WORK uses the background
+             * pen even when its unused fill colour is black (0x1101). */
+            const WORD *colours = window->open && (window->kind & FRAME_GADGETS) ?
+                                  state.colours : window->top_colours;
+            WORD work = colours[W_WORK];
+            WORD pen = (work & 0x70) ? work & 15 : WHITE;
+            WORD keep[4] = {0};
+            if (window->open && backing->surface &&
+                !retained_work(window,&replacement,keep,global)) return FALSE;
             if (aes_vdi_surface_create(width,height,CDIS_XRGB8888_LE,&replacement.fd,&replacement.surface) != E_OK)
                 return FALSE;
             vdi_surface_copy_overlap(replacement.surface,backing->surface,
                                      replacement.x-backing->x,replacement.y-backing->y);
+            if (aes_vdi_prefill(graphics->surface_handle,graphics->render_context,
+                                replacement.surface,width,height,pen,keep) != E_OK) {
+                discard_backing(&replacement);
+                return FALSE;
+            }
         }
     }
     if (!configure_native(window,border)) { discard_backing(&replacement); return FALSE; }
@@ -1091,12 +1179,14 @@ LONG aes_window_messages_poll(LONG session, AESGLOBAL *global)
     return result;
 }
 
-short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d, AESGLOBAL *global)
+static short local_wind_get(short id, short field, short *a, short *b, short *c, short *d,
+                            AESGLOBAL *global, BOOL temporary)
 {
     struct gem_window *window;
     GRECT r;
     LONG values[4] = {0, 0, 0, 0};
     short i;
+    (void)temporary;
     if (field == WF_TOP || field == WF_BOTTOM || field == WF_OWNER) {
         if (aes_application_session(global) < 0) return 0;
         if (field == WF_OWNER && id) {
@@ -1194,7 +1284,6 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
     switch (field) {
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
-        if (!begin_legacy_redraw(global)) return 0;
         if (window->id != id || !visible_work(window, field == WF_FIRSTXYWH, &r, global) ||
             !select_redraw(global,window->backing.surface,window->current.g_x+window->backing.x,
                            window->current.g_y+window->backing.y,&r)) {
@@ -1207,7 +1296,7 @@ short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d,
             GRECT work;
             /* A client completing a full visible-work redraw under its
              * update grant can attest to the backing. Clipped work cannot. */
-            if (r.g_w && r.g_h && window->backing.surface &&
+            if (!temporary && r.g_w && r.g_h && window->backing.surface &&
                 windows->update_depth && !windows->frame_dialogs &&
                 windows->redraw_tokens[windows->update_depth-1] &&
                 windows->redraw_owner_tid == aes_redraw_tid() && window_work(window,&work,global)) {
@@ -1254,6 +1343,37 @@ static WORD *slider_field(struct gem_window *window, WORD field)
     }
     return NULL;
 }
+short mt_wind_get(short id, short field, short *a, short *b, short *c, short *d, AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app;
+    LONG session;
+    BOOL temporary;
+    short result;
+
+    if ((field != WF_FIRSTXYWH && field != WF_NEXTXYWH) ||
+        !global || global->ap_4resv != CLASSIC_CONTEXT_TAG ||
+        !(app = aes_app_context(global)) || !app->graphics.surface_handle ||
+        owns_redraw_scope(&app->windows))
+        return local_wind_get(id,field,a,b,c,d,global,FALSE);
+
+    /* Serialize lookup, region enumeration and VDI retention with window
+     * replacement. Only hidden-mouse drawing keeps the implicit grant. */
+    session = aes_application_session(global);
+    temporary = !id || !app->graphics.mouse_depth;
+    if (acquire_update(app,session,temporary ? CUIS_DISPLAY_TRY_REDRAW : TRUE) != E_OK) {
+        (void)drop_classic_target(app);
+        return 0;
+    }
+    if (!temporary) app->windows.legacy_redraw = TRUE;
+    result = local_wind_get(id,field,a,b,c,d,global,temporary);
+    if (temporary) {
+        if (!release_update(app,session)) return 0;
+    } else if (!result) {
+        (void)aes_end_legacy_redraw(global);
+    }
+    return result;
+}
+
 static short local_wind_set(short id, short field, short a, short b, short c, short d, AESGLOBAL *global)
 {
     struct gem_window *window = lookup(id, global);

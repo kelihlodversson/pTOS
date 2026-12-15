@@ -74,6 +74,7 @@ static __inline__ void aes_discard_redraws(AES_APP_CONTEXT *app)
     AES_WINDOW_STATE *windows = &app->windows;
     vdi_context_reset(app->graphics.render_context);
     windows->redraw_owner_tid = windows->update_depth = windows->redraw_scopes = windows->native_overlays = 0;
+    __atomic_store_n(&windows->classic_target,0,__ATOMIC_RELEASE);
     windows->legacy_redraw = FALSE;
     windows->frame_dialogs = windows->frame_overlays = 0;
     __builtin_memset(windows->redraw_tokens,0,sizeof(windows->redraw_tokens));
@@ -90,7 +91,8 @@ static __inline__ void aes_claim_redraws(AES_APP_CONTEXT *app)
     ULONG tid;
     tid = aes_redraw_tid();
     if (app->windows.redraw_owner_tid != tid &&
-        (app->windows.redraw_scopes || app->windows.update_depth || app->windows.frame_dialogs))
+        (__atomic_load_n(&app->windows.classic_target,__ATOMIC_ACQUIRE) || app->windows.redraw_scopes ||
+         app->windows.update_depth || app->windows.frame_dialogs))
         aes_discard_redraws(app);
     app->windows.redraw_owner_tid = tid;
 }
