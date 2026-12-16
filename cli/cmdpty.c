@@ -6,6 +6,7 @@
 
 static struct ptos_termios cooked;
 static WORD pty_console, editor_active;
+static LONG pending_key = -1;
 
 static void command_interrupt(long signal)
 {
@@ -46,6 +47,64 @@ LONG emucon_command_mode(void)
     if (!rc)
         editor_active = FALSE;
     return rc;
+}
+
+LONG emucon_console_status(void)
+{
+    return pending_key >= 0 ? -1 : Bconstat(2);
+}
+
+static LONG reject_console_key(void)
+{
+    /* Do not substitute a different character into a command or filename. */
+    (void)Bconout(2, '\a');
+    return CTL_C;
+}
+
+LONG emucon_console_in(void)
+{
+    LONG key;
+    ULONG scalar, minimum;
+    WORD remaining, index;
+
+    key = pending_key >= 0 ? pending_key : Bconin(2);
+    pending_key = -1;
+    /* Physical consoles return Atari bytes and BIOS scan codes directly. */
+    if (!pty_console || key < 0x80 || key > 0xff)
+        return key;
+    if (key < 0xc2 || key > 0xf4)
+        return reject_console_key();
+
+    if (key < 0xe0) {
+        remaining = 1;
+        scalar = key & 0x1f;
+        minimum = 0x80;
+    } else if (key < 0xf0) {
+        remaining = 2;
+        scalar = key & 0x0f;
+        minimum = 0x800;
+    } else {
+        remaining = 3;
+        scalar = key & 0x07;
+        minimum = 0x10000;
+    }
+
+    while (remaining--) {
+        key = Bconin(2);
+        if (key < 0x80 || key > 0xbf) {
+            /* Preserve a key that interrupted an incomplete UTF-8 sequence. */
+            pending_key = key;
+            return reject_console_key();
+        }
+        scalar = (scalar << 6) | (key & 0x3f);
+    }
+
+    /* The editor stores Atari bytes in its text and history buffers. */
+    if (scalar >= minimum)
+        for (index = 0; index < 128; ++index)
+            if (ptos_atari_high[index] == scalar)
+                return index + 0x80;
+    return reject_console_key();
 }
 
 void emucon_console_out(UBYTE byte)

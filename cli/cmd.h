@@ -222,14 +222,18 @@ typedef LONG FUNC(WORD argc,char **argv);
 #define cursor_left()   escape('D')
 #define cursor_right()  escape('C')
 #define enable_cursor() escape('e')
-#define conin()         Bconin(2)
-#define constat()       Bconstat(2)
 #ifdef CLI_USE_SSYSTEM
 LONG emucon_editor_mode(void);
 LONG emucon_command_mode(void);
+LONG emucon_console_in(void);
+LONG emucon_console_status(void);
 void emucon_console_out(UBYTE byte);
+#define conin()         emucon_console_in()
+#define constat()       emucon_console_status()
 #define conout(c)       emucon_console_out((UBYTE)(c))
 #else
+#define conin()         Bconin(2)
+#define constat()       Bconstat(2)
 #define emucon_editor_mode() 0L
 #define emucon_command_mode() 0L
 #define conout(c)       Bconout(2,(unsigned char)(c))
