@@ -1,4 +1,4 @@
-pTOS - x86-64 process memory, kernel heap and address spaces
+pt/OS - x86-64 process memory, kernel heap and address spaces
 =============================================================
 
 This documents who owns what, and what frees it, for the memory an x32

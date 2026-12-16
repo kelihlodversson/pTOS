@@ -1693,8 +1693,8 @@ msgid "error code %ld"
 msgstr "error code %ld"
 
 #: bios/initinfo.c
-msgid "pTOS Version"
-msgstr "ë¡›¦©ž pTOS"
+msgid "pt/OS Version"
+msgstr "ë¡›¦©ž pt/OS"
 
 #: cli/cmdint.c
 msgid "delay/rate for the keyboard;"

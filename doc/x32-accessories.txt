@@ -24,9 +24,9 @@ The AESPD/PD association and launch state live only in kernel metadata.
 
 gotopgm enters through the ordinary process launcher with RDI=basepage,
 RSI=ENTRY_ACCESSORY (1), and RSP+8 divisible by 16. Ordinary Pexec still uses
-ENTRY_PROGRAM (0). Both libcmini startup objects dispatch accessory entry to
+ENTRY_PROGRAM (0). Both pt/libc startup objects dispatch accessory entry to
 _acc_main, set _app=0, retain the kernel-provided stack and apply a positive
-_stksize through Psetlimit. The submodule pins libcmini's published fix.
+_stksize through Psetlimit. The pinned pt/libc revision includes this fix.
 
 Scheduling and lifetime
 -------------------------
@@ -76,7 +76,7 @@ Regression
 
 Build the configuration and run make x32-accessory-test x32test. The QEMU/OVMF job in build.yml installs
 ACCONE.ACC, ACCTWO.ACC, ACCFAULT.ACC, ACCWAIT.ACC and an invalid BADACC.ACC
-on the boot drive beside the existing x32 process fixtures. Both libcmini
+on the boot drive beside the existing x32 process fixtures. Both pt/libc
 startup variants are used.
 A negative control bypassing the accessory startup dispatch is rejected.
 

@@ -118,7 +118,7 @@ which is illegal on real 68000 silicon and is the *only* signal
 apart from a 68010+. Confirmed by injecting the raw opcode into guest
 RAM and single-stepping over it under `-cpu m68000`: it executes as a
 normal instruction (PC advances by 2, D0 gets the CCR value) instead
-of trapping. Under `-cpu m68000`, pTOS's own detection therefore
+of trapping. Under `-cpu m68000`, pt/OS's own detection therefore
 wrongly concludes 68010+, sets `longframe`, and every BIOS/XBIOS/
 GEMDOS trap misparses its argument frame from that point on.
 
@@ -163,7 +163,7 @@ Use it only on a throwaway virt-m68k debug build:
     lines within seconds of boot) -- redirect to a scratch file and
     delete it immediately after grepping out what's needed, or it can
     exhaust the session's disk quota.
-  - A raw opcode can be tested in isolation without booting pTOS at
+  - A raw opcode can be tested in isolation without booting pt/OS at
     all: connect to a freshly `-S`-paused QEMU (before any guest code
     has run), then in gdb:
     `set *(unsigned short*)0x2000 = 0xNNNN`,
@@ -179,7 +179,7 @@ Amiberry: the WinUAE core on Linux, for the Amiga port (#737)
 The address spaces of the m68k backends are to be validated against a recent
 68030/68040/68060 and MMU implementation, not only against the older
 WinUAE-derived core in Hatari 2.5 and 2.6.  Amiberry is the Linux port of
-WinUAE and merges its core; it runs the pTOS Amiga ROM (the "amiga"
+WinUAE and merges its core; it runs the pt/OS Amiga ROM (the "amiga"
 configuration).  The baseline is pinned:
 
   - Amiberry v8.5.0, commit 2a622d2674c4114d3600c4cda004c857d4878bdf

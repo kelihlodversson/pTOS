@@ -357,11 +357,11 @@ void raspi_blank_out (int topx, int topy, int botx, int boty)
     }
 }
 
-void raspi_cell_xfer(UBYTE * src, UBYTE * dst)
+void raspi_cell_xfer(const UBYTE *src, UBYTE *dst, int rows, int stride)
 {
     UWORD fg;
     UWORD bg;
-    int fnt_wr, line_wr, y;
+    int line_wr, y;
 
     fg = raspi_console_color(bios_console.foreground);
     bg = raspi_console_color(bios_console.background);
@@ -373,10 +373,9 @@ void raspi_cell_xfer(UBYTE * src, UBYTE * dst)
         bg = tmp;
     }
 
-    fnt_wr = bios_console.font_stride;
     line_wr = bios_console.mode.pitch / sizeof(UWORD);
 
-    for(y = 0; y < bios_console.cell_height; y++)
+    for(y = 0; y < rows; y++)
     {
         UBYTE cel = *src;
         UWORD * drow = (UWORD *) dst + line_wr*y;
@@ -384,7 +383,7 @@ void raspi_cell_xfer(UBYTE * src, UBYTE * dst)
         for(pixel = 0; pixel < 8; pixel++) {
             drow[pixel] = (cel & (0x80>>pixel))?fg:bg;
         }
-        src+=fnt_wr;
+        src += stride;
     }
 
 }

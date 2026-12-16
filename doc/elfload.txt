@@ -1,7 +1,7 @@
-pTOS - ELF executable loader
+pt/OS - ELF executable loader
 ============================
 
-pTOS can load programs in two formats.  The classic Atari GEMDOS PRG format
+pt/OS can load programs in two formats.  The classic Atari GEMDOS PRG format
 (bdos/kpgmld.c) is m68k specific: its relocation table is a byte stream of
 m68k address fixups that ARM cannot produce at all.  Alongside it sits a
 second loader for ELF executables (bdos/elfld.c), built into every native kernel.
@@ -16,7 +16,7 @@ ELF shared libraries are loaded by the userspace interpreter.
 Why relocation is needed
 ------------------------
 
-pTOS has no MMU and a single physical address space, so a program is loaded
+pt/OS has no MMU and a single physical address space, so a program is loaded
 wherever there happens to be free memory, not at a fixed virtual address.
 The loader must therefore fix up every absolute address in the program once
 it knows the real load address -- exactly what the GEMDOS relocation table
@@ -110,7 +110,7 @@ Building a compatible program (m68k)
 The same two recipes work with m68k ELF toolchains.  Besides a bare-metal
 m68k-elf- toolchain, Vincent Riviere's mintelf toolchain
 (m68k-atari-mintelf-) can produce ELF executables for the loader as well.
-The default pTOS m68k SDK (m68k-unknown-ptos-prgelf-) produces ordinary
+The default pt/OS m68k SDK (m68k-unknown-ptos-prgelf-) produces ordinary
 ELF directly; the MiNT recipes below are retained for legacy toolchains.
 The m68k psABI uses RELA relocations, so the retained entries are
 R_68K_32 / R_68K_RELATIVE in SHT_RELA sections; the loader handles those:
@@ -149,11 +149,11 @@ far more than a load-time fixup needs (symbol/section tables meant only for
 linking, entries for sections that are never loaded, ...), and the binary
 can never be stripped of its section headers.
 
-pTOS also accepts a third, preferred form: a post-link tool (tools/
+pt/OS also accepts a third, preferred form: a post-link tool (tools/
 ptos-elf-pack.c) reads either of the two forms above and rewrites it into an
 architecture-neutral, compact relocation stream, addressed through a
-pTOS-private program header instead of the section header table. This is
-the first piece of the larger native pTOS ABI work tracked by issue #308;
+pt/OS-private program header instead of the section header table. This is
+the first piece of the larger native pt/OS ABI work tracked by issue #308;
 this document covers only the relocation format, which stands on its own.
 
 Nothing already in the file moves or resizes -- the rewrite is two additions

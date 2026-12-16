@@ -11,7 +11,7 @@ naturally aligned 32-bit word containing the zero-extended raw 16-bit THREAD
 status (including 0xffff for a fault). NULL discards the status.
 
 Opcode audit: FreeMiNT sys/syscalls.master at
-68be4e529ad82ea9ec2b1c215b53303f91e78d52 ends at 0x190; pTOS already assigns
+68be4e529ad82ea9ec2b1c215b53303f91e78d52 ends at 0x190; pt/OS already assigns
 0x190 to Pclone. The local TOS.HYP GEMDOS extension catalogue and libcmini
 mintbind declarations have no 0x191 assignment. ARM/x32 use native argument
 slots, m68k uses packed GEMDOS LONG arguments. This is not a POSIX pthread ABI.

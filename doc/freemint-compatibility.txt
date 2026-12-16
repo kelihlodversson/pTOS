@@ -1,7 +1,7 @@
-pTOS MMU fork compatibility
+pt/OS MMU fork compatibility
 ===========================
 
-The planned Pfork and Pvfork APIs use private copy-on-write memory on MMU pTOS.
+The planned Pfork and Pvfork APIs use private copy-on-write memory on MMU pt/OS.
 After either call, parent and child have separate process identities and logically
 independent address spaces and user stacks. Each initially observes the memory
 contents at the call; later writes to ordinary private memory are isolated.
@@ -13,8 +13,8 @@ parent receives the child PID. Pfork lets the parent continue immediately.
 
 This is a deliberate difference from FreeMiNT Pvfork, where child memory writes
 are shared with the parent. Programs relying on that sharing are not compatible
-with pTOS's MMU Pvfork policy. Explicitly shared mappings retain their own
-semantics; pTOS's public MAP_SHARED is currently unsupported. Non-MMU fork is
+with pt/OS's MMU Pvfork policy. Explicitly shared mappings retain their own
+semantics; pt/OS's public MAP_SHARED is currently unsupported. Non-MMU fork is
 outside this initial implementation.
 
 Public Pfork/Pvfork are available with CONF_WITH_FORK. It defaults on in

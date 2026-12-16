@@ -22,7 +22,7 @@ WORD raspi_vgetmode(void);
 
 UBYTE * raspi_cell_addr(int x, int y);
 void raspi_blank_out (int topx, int topy, int botx, int boty);
-void raspi_cell_xfer(UBYTE * src, UBYTE * dst);
+void raspi_cell_xfer(const UBYTE *src, UBYTE *dst, int rows, int stride);
 void raspi_neg_cell(UBYTE * cell);
 
 void initialise_raspi_palette(WORD mode);

@@ -1,7 +1,7 @@
-MiNT / MagiC system calls in pTOS (the audit of #454)
+MiNT / MagiC system calls in pt/OS (the audit of #454)
 =====================================================
 
-What pTOS has now that it had no way to give before: per-process address
+What pt/OS has now that it had no way to give before: per-process address
 spaces with page-level permissions (include/procmem.h, ASPACE_PROT_*), lazy
 memory, per-process limits (Psetlimit), checked user pointers
 (bdos/uaccess.c), a kernel-side process record (bdos/kproc.c). Reference:
@@ -17,7 +17,7 @@ names.
 Memory
 ------
 
-  call              no.     MiNT                      pTOS today                          decision
+  call              no.     MiNT                      pt/OS today                          decision
   Mxalloc(amt,mode) 0x44    mode word: bits 0-2 RAM   generic path (m68k, and ARM and    DONE (group 2): on the private heap
                             kind (ST/TT), bit 3       x86-64 for the kernel and for a      the RAM kind and 0x2000 (zeroed) are
                             "change the protection    process without its own space):      accepted; private (0x10) is the
@@ -53,7 +53,7 @@ Memory
                                                                                            private would have to be EINVFN, so
                                                                                            there is nothing to read them for
   Sconfig(mode,f)   0x33    MagiC: read or set        not there                           EINVFN: nothing to configure
-                            kernel configuration                                         (pTOS has no such flags)
+                            kernel configuration                                         (pt/OS has no such flags)
 
 File-sharing flags on native FAT
 --------------------------------
@@ -117,12 +117,12 @@ Information
                                                                                            (MiNT cuts); __VERSION__
                             S_CDEFINES, S_COPTIM      compiler definitions, flags          EINVFN: the build does not record them
                             S_DEBUG*                  MiNT's debug settings                EINVFN
-                            S_CONSOLE_DIM (0xfffe)    pTOS only                            DONE earlier
-                            S_MEMINFO (0xfffd)        pTOS only: page size, physical      DONE (group 4): same protocol as
+                            S_CONSOLE_DIM (0xfffe)    pt/OS only                            DONE earlier
+                            S_MEMINFO (0xfffd)        pt/OS only: page size, physical      DONE (group 4): same protocol as
                                                       and free pages, process records     S_CONSOLE_DIM (size, struct grows)
-                            S_DESKINFO (0xfffc)       pTOS only: what EmuDesk read      DONE (#643): same protocol; the boot flags,
+                            S_DESKINFO (0xfffc)       pt/OS only: what EmuDesk read      DONE (#643): same protocol; the boot flags,
                                                       from kernel variables             caches, VIDEL, TT shifter, ... of CONF_EXTERNAL_DESK
-                            S_DESKSET (0xfffb)        pTOS only: critical error alert,  DONE (#643): arg1 the item, arg2 the value
+                            S_DESKSET (0xfffb)        pt/OS only: critical error alert,  DONE (#643): arg1 the item, arg2 the value
                                                       AES background, CPU caches
 
 Cookies (readable with Ssystem(S_GETCOOKIE))
@@ -254,7 +254,7 @@ Private mapping extensions (#660)
 
   CONF_WITH_MMAP initially exposes Mmap (0x17e) and Munmap (0x17f), slots
   reserved but undefined by FreeMiNT, plus Mprot at the currently unassigned
-  0x17c as a pTOS extension. Maccess (0x17d) remains an access query.
+  0x17c as a pt/OS extension. Maccess (0x17d) remains an access query.
   Initially available only on x32 with isolated MMU-backed address spaces,
   these support lazy private anonymous pages (MAP_PRIVATE | MAP_ANONYMOUS)
   and readable native FAT file-backed mappings (MAP_PRIVATE), with shared
@@ -287,7 +287,7 @@ uses Pwaitpid(-1, 2, NULL) and Pwait3 (0x11c) uses Pwaitpid(-1, flags, usage).
 Pwaitpid (0x13a) accepts a positive direct-child PID or -1 for any direct
 child. Process-group selectors return EINVFN. Flag bit 0 is WNOHANG and
 returns zero when an eligible child is still running. Bit 1 is accepted
-for ABI compatibility with stopped-child reporting. pTOS has no stopped
+for ABI compatibility with stopped-child reporting. pt/OS has no stopped
 child states. Other flag bits return EINVAL. No matching unreaped child
 returns EFILNF. An exact wait on a child claimed by another waiter returns
 EACCDN. A wait for any child can still deliver an unclaimed child.
@@ -361,7 +361,7 @@ commits same-PROCESS/PID Pexec(200) executable replacement (on ARM/x32, after
 #1008, the equivalent Pexecve(200) commit). Failed exec, another
 PROCESS's completion/launch or a THREAD-only exit cannot release that parent.
 
-Unlike FreeMiNT Pvfork, pTOS MMU Pvfork does NOT share ordinary private memory:
+Unlike FreeMiNT Pvfork, pt/OS MMU Pvfork does NOT share ordinary private memory:
 child writes to private/anonymous memory and its private user stack are not
 visible in parent private memory. Explicitly shared mappings retain their
 semantics; public MAP_SHARED currently remains unsupported. This difference is

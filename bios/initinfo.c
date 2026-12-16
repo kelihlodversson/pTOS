@@ -50,11 +50,13 @@
 
 #if FULL_INITINFO
 
+#include "boot_logo.h"
+
 #define ESC_ASCII   0x1b
 #define DEL_ASCII   0x7f
 
 #define INFO_LENGTH 40      /* width of info lines (must fit in low-rez) */
-#define LOGO_LENGTH 23      /* must equal length of strings in pTOS logo */
+#define COMPACT_LOGO_ROWS 6 /* console rows reserved for the compact logo */
 
 /*
  * number of lines printed by initinfo() apart from the logo, used to centre
@@ -72,15 +74,6 @@
 #if CONF_WITH_ALT_RAM
 extern LONG total_alt_ram(void); /* in bdos/umem.c */
 #endif
-
-#define LOGO_HEIGHT 6
-static char const logo[LOGO_HEIGHT][LOGO_LENGTH+1] =
-    { "77777777777  777   7777",
-      "        7   7   7 7    ",
-      "1111    7   7   7  777 ",
-      "1   1   7   7   7     7",
-      "1111    7    777  7777 ",
-      "1                      " };
 
 /* Print n spaces */
 static void print_spaces(WORD n)
@@ -102,28 +95,6 @@ static void set_margin(void)
     cprintf("\r");              /* goto left side */
     print_spaces(left_margin);
 }
-
-/* print a line in which each char stands for the background color */
-static void print_art(const char *s)
-{
-    int old = -1;
-    int color;
-
-    set_margin();
-    while(*s) {
-        color = (*s++) & 15;
-        if(color != old) {
-            cprintf("\033c%c", color + 32);
-            old = color;
-        }
-        cprintf(" ");
-    }
-    if(old != 0) {
-        cprintf("\033c ");
-    }
-    cprintf("\r\n");
-}
-
 
 /*
  * display a separator line
@@ -297,8 +268,13 @@ WORD initinfo(ULONG *pshiftbits)
      * lines each, six 'pair' lines, two messages, a blank line, and the
      * final inverse line.  Define ENABLE_KDEBUG to check the total.
      */
-    int initinfo_height = LOGO_HEIGHT + INITINFO_BASE_HEIGHT;
+    int initinfo_height = INITINFO_BASE_HEIGHT;
+    int logo_rows = COMPACT_LOGO_ROWS;
+    const UBYTE *logo = compact_boot_logo;
+    UWORD logo_width = COMPACT_BOOT_LOGO_WIDTH_BYTES;
+    UWORD logo_height = COMPACT_BOOT_LOGO_HEIGHT;
     int top_margin;
+    UWORD logo_row;
 #ifdef ENABLE_KDEBUG
     int actual_initinfo_height;
 #endif
@@ -330,6 +306,20 @@ WORD initinfo(ULONG *pshiftbits)
     if (hdd_available)
         initinfo_height += 1;
 
+    /* Keep the proportional logo full-size when the boot text also fits. */
+    if (v_bas_ad && bios_console.cell_height && SCREEN_WIDTH >= BOOT_LOGO_WIDTH_BYTES) {
+        int full_logo_rows = (BOOT_LOGO_HEIGHT + bios_console.cell_height - 1) /
+                            bios_console.cell_height;
+
+        if (full_logo_rows + initinfo_height <= screen_height) {
+            logo = boot_logo;
+            logo_width = BOOT_LOGO_WIDTH_BYTES;
+            logo_height = BOOT_LOGO_HEIGHT;
+            logo_rows = full_logo_rows;
+        }
+    }
+    initinfo_height += logo_rows;
+
     /* Center the initinfo screen vertically */
     top_margin = (screen_height - initinfo_height) / 2;
     KDEBUG(("screen_height = %d, initinfo_height = %d, top_margin = %d\n",
@@ -337,12 +327,12 @@ WORD initinfo(ULONG *pshiftbits)
     for (i = 0; i < top_margin; i++)
         cprintf("\r\n");
 
-    /* Centre the logo horizontally */
-    left_margin = (SCREEN_WIDTH-LOGO_LENGTH) / 2;
-
-    /* Now print the pTOS Logo */
-    for (i = 0; i < ARRAY_SIZE(logo); i++)
-        print_art(logo[i]);
+    /* Advance both consoles with blank lines, then paint only the screen. */
+    logo_row = bios_console.row;
+    for (i = 0; i < logo_rows; i++)
+        cprintf("\n");
+    if (bios_console.row == logo_row + logo_rows)
+        console_draw_bitmap(logo, logo_width, logo_height, logo_row, logo_rows);
 
     /* adjust margins for remaining messages to allow more space for translations */
     left_margin = (SCREEN_WIDTH-INFO_LENGTH) / 2;
@@ -350,7 +340,7 @@ WORD initinfo(ULONG *pshiftbits)
     /* Print separator followed by blank line */
     set_line();
 
-    pair_start(_("pTOS Version")); cprintf("%s", version); pair_end();
+    pair_start(_("pt/OS Version")); cprintf("%s", version); pair_end();
 
     pair_start(_("CPU type"));
 #ifdef __mcoldfire__
@@ -517,5 +507,5 @@ WORD initinfo(ULONG *pshiftbits)
 
 void display_startup_msg(void)
 {
-    cprintf("pTOS Version %s\r\n", version);
+    cprintf("pt/OS Version %s\r\n", version);
 }

@@ -1,7 +1,7 @@
-pTOS status
+pt/OS status
 ===========
 
-pTOS is an experimental portable TOS-compatible operating system.  A
+pt/OS is an experimental portable TOS-compatible operating system.  A
 configuration being present means it is supported by the build system; it does
 not by itself promise the same hardware coverage or software compatibility as
 EmuTOS.  This file records platforms that have been boot-tested.
@@ -11,7 +11,7 @@ Current target and qualification matrix
 
 See doc/native-targets.txt for the CPU and MMU combinations, images,
 emulator lanes and boot media of the supported kernels. Earlier physical
-boards boot-tested with pTOS include Raspberry Pi 2B, Pi 3 (32-bit mode)
+boards boot-tested with pt/OS include Raspberry Pi 2B, Pi 3 (32-bit mode)
 and Pi 400. These measurements predate the MMU-only release cutover.
 
 Testing
@@ -29,6 +29,6 @@ The emulator commands and test-harness details are in tests/readme.md in the
 source tree (https://github.com/kelihlodversson/pTOS).
 
 The current runtime status is intentionally narrower than EmuTOS's historical
-compatibility matrix.  pTOS's purpose is to develop and validate portable
+compatibility matrix.  pt/OS's purpose is to develop and validate portable
 hardware support; the upstream EmuTOS project remains the reference for broad
 compatibility with established Atari hardware and software.

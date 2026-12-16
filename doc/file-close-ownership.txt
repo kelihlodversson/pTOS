@@ -178,7 +178,7 @@ host unwind passes are not valid hosted-ABI evidence. The corrected runner uses
 quote-only repository lookup and system angle lookup, with an explicit error
 if the kernel SETJMP_H guard is selected. Normal, ASan/UBSan and fortified GCC13
 suites are rerun with the actual hosted buffer. Native tests still use the
-pTOS register-array ABI; their evidence is separate and unchanged by this
+pt/OS register-array ABI; their evidence is separate and unchanged by this
 host-runner correction.
 
 Unlinking a retiring KPROC does not turn it into the trusted boot exception.

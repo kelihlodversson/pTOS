@@ -1,7 +1,7 @@
 FreeMiNT XFS source compatibility
 =================================
 
-pTOS can link a FreeMiNT-shaped filesystem driver into the kernel when
+pt/OS can link a FreeMiNT-shaped filesystem driver into the kernel when
 CONF_WITH_XFS is enabled. The GEMDOS namespace dispatches mounted drives
 directly through FILESYS. Open files in managed processes use dynamic
 owners. The classic table serves bootstrap and unmanaged callers. FAT
@@ -28,14 +28,14 @@ utility constants. The driver must build with the target kernel compiler
 and flags.
 
   Target              int / long / pointer     Byte order   Callback ABI
-  pTOS m68k kernel    32 / 32 / 32             big          GCC stack
-  pTOS ARMv7 kernel   32 / 32 / 32             little       AAPCS
-  pTOS x86-64 kernel  32 / 64 / 64             little       SysV AMD64
+  pt/OS m68k kernel    32 / 32 / 32             big          GCC stack
+  pt/OS ARMv7 kernel   32 / 32 / 32             little       AAPCS
+  pt/OS x86-64 kernel  32 / 64 / 64             little       SysV AMD64
   x32 applications    32 / 32 / 32             little       x32 SysV
 
 Drivers serving x32 applications run in the 64-bit kernel. Traditional
 FreeMiNT builds may also use 16-bit int. Neither their binary layouts nor
-foreign target layouts can be linked into pTOS. In a classic m68k
+foreign target layouts can be linked into pt/OS. In a classic m68k
 fastcall kernel, _cdecl selects the stack convention for driver and
 kernel service calls. fcookie.index and FILEPTR.devinfo use native long
 and can carry a native pointer on the supported data models. DOS
@@ -83,7 +83,7 @@ so access embedded pointers with memcpy or independently allocated state.
                                and the result of lseek. Final close
                                consumes the description with links=0.
   DEVDRV.ioctl/select          Present for source layout. Sized ioctl and
-  DEVDRV.unselect              nonblocking ready use pTOS extensions.
+  DEVDRV.unselect              nonblocking ready use pt/OS extensions.
                                Regular files have synchronous readiness.
   FILESYS.fscntl               Present for source layout. Path-based
                                GEMDOS Dcntl dispatch belongs to #981.
@@ -296,7 +296,7 @@ Validation
 tests/xfs/freemint-null.inc preserves the null_open, null_read,
 null_write, null_lseek and null_close implementations from FreeMiNT
 sys/dev-null.c at the reference commit. The fixture supplies UNUSED and
-maps EBADARG to the equivalent pTOS ERANGE (-64). The same callbacks run
+maps EBADARG to the equivalent pt/OS ERANGE (-64). The same callbacks run
 as a real DEVDRV on a test mount. The other fixture file checks shared
 cursor and close rights with real GEMDOS Fdup and PROCESS inheritance.
 The tests also exercise Fsfirst/Fsnext and run alongside FAT, and
