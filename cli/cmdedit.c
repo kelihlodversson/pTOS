@@ -103,6 +103,8 @@ WORD width, first = 0, column = 0;
 #endif
     while(1) {
         charcode = conin();
+        if (charcode == EMUCON_CONSOLE_CLOSED)
+            return LINE_INPUT_CLOSED;
 #if CLI_VECTOR_ARGUMENTS
         {
             UWORD previous_cols = screen_cols;

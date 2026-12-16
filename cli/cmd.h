@@ -216,6 +216,9 @@ typedef LONG FUNC(WORD argc,char **argv);
 #define CTL_C           ('C'-0x40)
 #define CTL_Q           ('Q'-0x40)
 #define CTL_S           ('S'-0x40)
+/* Paged commands that inspect only the low byte treat console EOF as cancel. */
+#define EMUCON_CONSOLE_CLOSED (0x100L | CTL_C)
+#define LINE_INPUT_CLOSED (-2)
 
 #define blank_line()    escape('l')
 #define clear_screen()  escape('E')

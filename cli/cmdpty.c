@@ -1,4 +1,6 @@
 /* Native EmuCON terminal mode and character encoding. GPL-2.0-or-later. */
+#include <errno.h>
+
 #include "cmd.h"
 #include "../include/mintsignal.h"
 #include "../include/pty_abi.h"
@@ -61,16 +63,29 @@ static LONG reject_console_key(void)
     return CTL_C;
 }
 
+static LONG read_pty_key(void)
+{
+    const LONG bios_eof = 0x0000ff1aL;
+    LONG key;
+
+    do {
+        key = Bconin(2);
+    } while (key == -EINTR);
+    return key < 0 || key == bios_eof ? EMUCON_CONSOLE_CLOSED : key;
+}
+
 LONG emucon_console_in(void)
 {
     LONG key;
     ULONG scalar, minimum;
     WORD remaining, index;
 
-    key = pending_key >= 0 ? pending_key : Bconin(2);
-    pending_key = -1;
     /* Physical consoles return Atari bytes and BIOS scan codes directly. */
-    if (!pty_console || key < 0x80 || key > 0xff)
+    if (!pty_console)
+        return Bconin(2);
+    key = pending_key >= 0 ? pending_key : read_pty_key();
+    pending_key = -1;
+    if (key < 0x80 || key > 0xff)
         return key;
     if (key < 0xc2 || key > 0xf4)
         return reject_console_key();
@@ -90,7 +105,9 @@ LONG emucon_console_in(void)
     }
 
     while (remaining--) {
-        key = Bconin(2);
+        key = read_pty_key();
+        if (key == EMUCON_CONSOLE_CLOSED)
+            return key;
         if (key < 0x80 || key > 0xbf) {
             /* Preserve a key that interrupted an incomplete UTF-8 sequence. */
             pending_key = key;
