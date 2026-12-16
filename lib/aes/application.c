@@ -80,12 +80,16 @@ static LONG application_basename(char name[33])
     return (LONG)aes_gemdos_call(0x154,0xfff9,(uintptr_t)name,33);
 }
 
-static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg, ULONG mode)
+static LONG open_application(BOOL *accessory, const AES_PRG_LAUNCH *prg, ULONG mode, BOOL private)
 {
     CUIS_ENDPOINT_METADATA metadata = { .fields = CUIS_META_LABEL | CUIS_META_TAG, .label_length = 8 };
     char name[33];
     const char *label, *p;
 
+    if (private) {
+        metadata.label_length = 0;
+        return aes_session_open(&metadata,CUIS_SESSION_NEW | CUIS_SESSION_CONTEXT | CUIS_SESSION_EXCHANGE);
+    }
     if (prg) {
         *accessory = prg->accessory != 0;
         label = prg->command;
@@ -147,7 +151,7 @@ static short client_from_pid(LONG session, short pid)
     }
 }
 
-static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classic_be_words)
+static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classic_be_words, BOOL private)
 {
     AES_APP_CONTEXT *context;
     CUIS_PEER_STATE identity;
@@ -169,9 +173,9 @@ static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classi
         context->prg_message_redraw = prg != NULL;
         context->classic_be_words = classic_be_words;
         if (prg) aes_shell_init_prg(context,prg);
-        else aes_shell_init(context);
+        else if (!private) aes_shell_init(context);
         handle = open_application(&context->lifecycle.accessory,prg,
-                                  classic_be_words ? CUIS_SESSION_BE_WORDS : 0);
+                                  classic_be_words ? CUIS_SESSION_BE_WORDS : 0,private);
         context->wait_fd = handle < 0 ? handle : cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_ACQUIRE,0,0,0,0);
         context->message_fd = context->wait_fd < 0 ? context->wait_fd :
             cuis_call6(CUIS_ENDPOINT_FD,handle,CUIS_FD_MESSAGE,(uintptr_t)&context->message_binding,0,0,0);
@@ -197,7 +201,7 @@ static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classi
 
 short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
 {
-    return appl_init(global,prg,FALSE);
+    return appl_init(global,prg,FALSE,FALSE);
 }
 
 short mt_appl_init(AESGLOBAL *global)
@@ -205,12 +209,25 @@ short mt_appl_init(AESGLOBAL *global)
     return aes_appl_init(global,NULL);
 }
 
+short aes_exchange_open(AESGLOBAL *exchange)
+{
+    return appl_init(exchange,NULL,FALSE,TRUE);
+}
+
+QUAD aes_exchange_clock(AESGLOBAL *exchange)
+{
+    UQUAD milliseconds;
+    LONG status = (LONG)aes_gemdos_call(GEMDOS_FCNTL32,aes_app_context(exchange)->wait_fd,
+                                      (uintptr_t)&milliseconds,CUIS_FD_CLOCK64);
+    return status < 0 ? status : (QUAD)milliseconds;
+}
+
 #if !defined(__m68k__)
 int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
 {
     if (!launch || !launch->command || !launch->tail || !launch->environment)
         return -1;
-    const int16_t result = appl_init(host_global,launch,TRUE);
+    const int16_t result = appl_init(host_global,launch,TRUE,FALSE);
     if (result > 0) host_global->ap_4resv = CLASSIC_CONTEXT_TAG;
     return result;
 }
@@ -389,6 +406,12 @@ short mt_appl_find(const char *name, AESGLOBAL *global)
         (short)identity.client_id : -1;
 }
 
+
+int32_t mt_appl_peer_endpoint(int16_t id, AESGLOBAL *global)
+{
+    LONG session = aes_application_session(global);
+    return session < 0 ? session : client_by_id(session,id);
+}
 
 short mt_appl_search(short mode, char *name, short *type, short *id, AESGLOBAL *global)
 {
@@ -647,6 +670,21 @@ int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
     return result;
 }
 
+LONG aes_message_discard(AESGLOBAL *global)
+{
+    AES_APP_CONTEXT *app = aes_app_context(global);
+    UQUAD serial = app->announced_message;
+    PTOS_SOCKET_RECORD record = {
+        .serial_low = (ULONG)serial, .serial_high = serial >> 32,
+        .binding_low = (ULONG)app->message_binding, .binding_high = app->message_binding >> 32
+    };
+    LONG result;
+
+    if (!serial) return EAGAIN;
+    result = receive_message(app->message_fd,&record,NULL,0);
+    if (result == EAGAIN || result >= 0) app->announced_message = 0;
+    return result;
+}
 short mt_appl_write_16(short id, short length, void *buffer, AESGLOBAL *global)
 {
     CUIS_PEER_STATE peer;

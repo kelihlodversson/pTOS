@@ -163,6 +163,8 @@ short mt_appl_yield(AESGLOBAL *global_aes);
 short mt_evnt_timer(unsigned long interval, AESGLOBAL *global_aes);
 short mt_appl_getinfo(short type, short *out1, short *out2, short *out3, short *out4, AESGLOBAL *global_aes);
 short mt_appl_find(const char *name, AESGLOBAL *global_aes);
+/* Resolve a live AES ID to its non-recycled endpoint, or a negative GEMDOS error. */
+int32_t mt_appl_peer_endpoint(int16_t id, AESGLOBAL *global);
 int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global);
 int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global);
 int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global);

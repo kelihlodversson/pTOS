@@ -142,7 +142,7 @@ typedef struct cuis_client {
     BOOL cohort_exit, cohort_delivered, cohort_accepted;
     UBYTE cohort_data[CUIS_BATCH_BYTES];
     UWORD aes_id;
-    BOOL explicit_client, library_context, classic_be_words, message_socket;
+    BOOL explicit_client, library_context, classic_be_words, message_socket, exchange;
     LONG message_fd;
     UQUAD message_binding;
     KPROC *process;
@@ -206,7 +206,8 @@ static ULONG input_interval = 450;
 static void sample_input_waits(void);
 static ULONG next_handle;
 static UQUAD poll_generation;   /* Unique across endpoints and descriptor reuse. */
-static UWORD last_aes_id; /* Never recycled: unread sender metadata must not alias a new client. */
+static UWORD last_aes_id; /* Ordinary IDs are never recycled. */
+static UWORD first_exchange_id; /* Zero until the first exchange. IDs grow down from 32767. */
 static ULONG next_window_handle;
 /* Front to back, containing only visible windows from all sessions. */
 static CUIS_WINDOW *window_front;
@@ -2592,6 +2593,23 @@ static void publish_endpoint_metadata(CUIS_CLIENT *client, const CUIS_ENDPOINT_M
     if (metadata->fields & CUIS_META_TAG) client->tag = metadata->tag;
 }
 
+static UWORD available_aes_id(BOOL exchange)
+{
+    unsigned id;
+
+    if (!exchange) {
+        unsigned limit = first_exchange_id ? first_exchange_id : 32768;
+        return last_aes_id+1U < limit ? last_aes_id+1U : 0;
+    }
+    for (id = 32767; id > last_aes_id; id--) {
+        const CUIS_CLIENT *client;
+        for (client = clients; client; client = client->next)
+            if (!client->retired && client->aes_id == id) break;
+        if (!client) return id;
+    }
+    return 0;
+}
+
 LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
 {
     CUIS_ENDPOINT_METADATA metadata;
@@ -2599,13 +2617,18 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     KPROC *process;
     UQUAD flags;
     LONG result;
+    UWORD id;
+    BOOL exchange = (mode & CUIS_SESSION_EXCHANGE) != 0;
 
-    if ((mode & ~(UQUAD)(CUIS_SESSION_NEW | CUIS_SESSION_BE_WORDS | CUIS_SESSION_CONTEXT)) ||
-        ((mode & CUIS_SESSION_CONTEXT) && !address)) return EINVAL;
+    if ((mode & ~(UQUAD)(CUIS_SESSION_NEW | CUIS_SESSION_BE_WORDS | CUIS_SESSION_CONTEXT | CUIS_SESSION_EXCHANGE)) ||
+        ((mode & CUIS_SESSION_CONTEXT) && !address) ||
+        (exchange && mode != (CUIS_SESSION_NEW | CUIS_SESSION_CONTEXT | CUIS_SESSION_EXCHANGE)))
+        return EINVAL;
     if (address) {
         result = copy_endpoint_metadata(address,&metadata);
         if (result != E_OK) return result;
-        if (metadata.fields != (CUIS_META_LABEL | CUIS_META_TAG)) return EINVAL;
+        if (metadata.fields != (CUIS_META_LABEL | CUIS_META_TAG) ||
+            (exchange && (metadata.label_length || metadata.tag))) return EINVAL;
     }
 
     refresh_pointer_bounds();
@@ -2637,7 +2660,8 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
         cuis_input_unlock(flags);
         return EAGAIN;
     }
-    if (next_handle > 0x7fffffffUL || last_aes_id == 32767) {
+    id = available_aes_id(exchange);
+    if (next_handle > 0x7fffffffUL || !id) {
         cuis_input_unlock(flags);
         return ENSMEM;
     }
@@ -2657,6 +2681,7 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->explicit_client = (mode & CUIS_SESSION_NEW) != 0;
     client->library_context = (mode & CUIS_SESSION_CONTEXT) != 0;
     client->classic_be_words = (mode & CUIS_SESSION_BE_WORDS) != 0;
+    client->exchange = exchange;
     client->windows = client->background = NULL;
 #if CONF_WITH_CDIS_SURFACES
     client->menu_image = NULL;
@@ -2703,7 +2728,9 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
         }
         publish_endpoint_metadata(client,&metadata);
     }
-    client->aes_id = ++last_aes_id;
+    client->aes_id = id;
+    if (!exchange) last_aes_id = id;
+    else if (!first_exchange_id || id < first_exchange_id) first_exchange_id = id;
     client->handle = next_handle++;
     if (client->explicit_client) {
         CUIS_CLIENT **tail = &clients;
@@ -2845,7 +2872,7 @@ LONG cuis_endpoint_barrier(UQUAD session, UQUAD action, UQUAD token)
     cohort.phase=BATCH_STAGING;
     cohort.sender=client->aes_id;
     cohort.words=action == CUIS_BARRIER_ACQUIRE_WORDS;
-    for (peer=clients;peer;peer=peer->next) if (peer!=client && peer->message_socket) {
+    for (peer=clients;peer;peer=peer->next) if (peer!=client && peer->message_socket && !peer->exchange) {
         peer->cohort_id=cohort.token;
         peer->cohort_bytes=peer->cohort_unread=0;
         peer->cohort_delivered=peer->cohort_accepted=peer->cohort_exit=FALSE;
@@ -3148,6 +3175,7 @@ static CUIS_CLIENT *peer_lookup(UQUAD key, UQUAD handle, const char *label, ULON
             if (peer->aes_id == handle) return peer;
             continue;
         }
+        if (peer->exchange) continue;
         if (key == CUIS_PEER_LATEST) {
             if (!selected || peer->handle > selected->handle) selected = peer;
             continue;

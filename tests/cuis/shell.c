@@ -10,6 +10,8 @@
 #include "string.h"
 #include "runtime.h"
 #include "pexecve.h"
+#include "aes_tosrun_abi.h"
+#include "native_fd_abi.h"
 #include "cuis_process_receipt.h"
 #include "../elf_client.h"
 #include <unistd.h>
@@ -42,6 +44,20 @@ static int launches, native_calls;
 static char launched_path[AES_SHELL_PATH], launched_tail[128], launched_directory[AES_SHELL_PATH];
 static char launched_environment[AES_SHELL_ENV], launched_arguments[2048];
 static ULONG launched_flags;
+static const char terminal_path[] = "C:\\TERMINAL\\TERMINAL.APP";
+static const char terminal_slave[] = "V:/dev/pts/8";
+static BOOL terminal_running, terminal_timeout, terminal_bad_reply, terminal_refused;
+static BOOL terminal_request, terminal_fd_open;
+static unsigned terminal_starts, terminal_requests, terminal_cancels;
+static unsigned terminal_noise, terminal_stale, terminal_discarded;
+static LONG exchange_token = 90;
+static QUAD terminal_now, terminal_started;
+static UBYTE terminal_tail[160];
+static size_t terminal_tail_size;
+static UBYTE terminal_argv[256];
+static size_t terminal_argv_size;
+static unsigned terminal_argc;
+enum { TERMINAL_ID = 24, EXCHANGE_ID = 25, TERMINAL_FD = 40000 };
 static char *mock_environment[] = {NULL};
 static void *last_allocation;
 static size_t last_allocation_size;
@@ -89,7 +105,9 @@ static void save_vector(char *buffer, size_t size, const char *const *vector)
 
 static void save_request(const PEXECVE_LAUNCH *request)
 {
-    if (request->flags & ~PEXECVE_ACCESSORY) __builtin_abort();
+    if (request->flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO|PEXECVE_DETACHED)) __builtin_abort();
+    if ((request->flags & PEXECVE_STDIO) && (!terminal_fd_open || request->stdio_fd != TERMINAL_FD))
+        __builtin_abort();
     launched_flags = request->flags;
     if (request->directory) strcpy(launched_directory,(const char *)wire_pointer(request,request->directory));
     else launched_directory[0] = 0;
@@ -108,7 +126,123 @@ LONG aes_window_messages_poll(LONG session, AESGLOBAL *global) { (void)session; 
 BOOL aes_frames_wait_display(AESGLOBAL *global) { (void)global; return FALSE; }
 BOOL aes_windows_pending(AESGLOBAL *global) { (void)global; return FALSE; }
 LONG aes_application_session(AESGLOBAL *global)
-{ return global && global->ap_id == 7 && !registration_error ? 9 : EACCDN; }
+{
+    if (!global || registration_error) return EACCDN;
+    return global->ap_id == EXCHANGE_ID ? exchange_token : global->ap_id == 7 ? 9 : EACCDN;
+}
+short aes_exchange_open(AESGLOBAL *global)
+{
+    global->ap_id = EXCHANGE_ID;
+    exchange_token++;
+    return EXCHANGE_ID;
+}
+QUAD aes_exchange_clock(AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID) __builtin_abort();
+    return terminal_now;
+}
+short mt_appl_exit(AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID || terminal_request) __builtin_abort();
+    global->ap_id = 0;
+    return 1;
+}
+short mt_appl_find(const char *name, AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID) __builtin_abort();
+    if ((uintptr_t)name != 0xffff002aUL && strcmp(name,"TERMINAL.APP")) __builtin_abort();
+    return terminal_running ? TERMINAL_ID : -1;
+}
+short mt_evnt_timer(unsigned long interval, AESGLOBAL *global)
+{
+    (void)interval;
+    if (global->ap_id != EXCHANGE_ID) __builtin_abort();
+    return MU_TIMER;
+}
+int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID || id != TERMINAL_ID) __builtin_abort();
+    if (size < PTOS_TOSRUN_PREFIX_BYTES || data[0] || ptos_tosrun_token(data) != (ULONG)exchange_token)
+        __builtin_abort();
+    data += PTOS_TOSRUN_PREFIX_BYTES;
+    size -= PTOS_TOSRUN_PREFIX_BYTES;
+    if (size) {
+        static const char program[] = "C:\\DOS TOOLS\\DEMO.TTP";
+        if (terminal_request || size < sizeof(program) || memcmp(data,program,sizeof(program))) __builtin_abort();
+        terminal_tail_size = terminal_argv_size = terminal_argc = 0;
+        if (name == PTOS_VA_STARTVE) {
+            const UBYTE *counts = data+sizeof(program), *argument;
+            unsigned i;
+            if (size < sizeof(program)+PTOS_VA_STARTVE_COUNTS) __builtin_abort();
+            terminal_tail_size = (counts[0] << 8) | counts[1];
+            terminal_argc = (counts[2] << 8) | counts[3];
+            if (terminal_tail_size > sizeof(terminal_tail) ||
+                terminal_tail_size > size-sizeof(program)-PTOS_VA_STARTVE_COUNTS) __builtin_abort();
+            memcpy(terminal_tail,counts+PTOS_VA_STARTVE_COUNTS,terminal_tail_size);
+            argument = counts+PTOS_VA_STARTVE_COUNTS+terminal_tail_size;
+            terminal_argv_size = size-(argument-data);
+            if (terminal_argv_size > sizeof(terminal_argv)) __builtin_abort();
+            memcpy(terminal_argv,argument,terminal_argv_size);
+            for (i = 0; i < terminal_argc; ++i) {
+                const UBYTE *end = memchr(argument,0,size-(argument-data));
+                if (!end) __builtin_abort();
+                argument = end+1;
+            }
+            if (argument != data+size) __builtin_abort();
+        } else if (name != PTOS_VA_START || size != sizeof(program)) {
+            __builtin_abort();
+        }
+        terminal_request = TRUE;
+        terminal_requests++;
+        terminal_started = terminal_now;
+    } else {
+        if (name != PTOS_VA_START) __builtin_abort();
+        terminal_request = FALSE;
+        terminal_cancels++;
+    }
+    return E_OK;
+}
+int32_t mt_evnt_multi(uint32_t events, const struct EVNT_MULTI_OPTS *opts,
+                     struct EVNT_MULTI_OUTPUT *out, AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID || events != (MU_TIMER|MU_MESAG) || !terminal_request) __builtin_abort();
+    if (opts->milliseconds != 5000-(terminal_now-terminal_started) || opts->milliseconds <= 0)
+        __builtin_abort();
+    if (terminal_noise) {
+        out->message = (struct AES_MESSAGE_INFO){ 0x1234, 17, 100000 };
+        terminal_now += 1000;
+        return MU_MESAG;
+    }
+    if (terminal_timeout) return MU_TIMER;
+    out->message = (struct AES_MESSAGE_INFO){ PTOS_AV_STARTED, TERMINAL_ID,
+        PTOS_TOSRUN_PREFIX_BYTES+(terminal_refused ? 0 : sizeof(terminal_slave)) };
+    return MU_MESAG;
+}
+int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID || !terminal_request) __builtin_abort();
+    if (terminal_stale) {
+        if (capacity != PTOS_TOSRUN_PREFIX_BYTES+sizeof(terminal_slave)) __builtin_abort();
+        terminal_stale--;
+        ptos_tosrun_prefix(data,exchange_token-1);
+        memcpy(data+PTOS_TOSRUN_PREFIX_BYTES,terminal_slave,sizeof(terminal_slave));
+        return capacity;
+    }
+    terminal_request = FALSE;
+    ptos_tosrun_prefix(data,exchange_token);
+    if (terminal_refused && capacity == PTOS_TOSRUN_PREFIX_BYTES) return capacity;
+    if (capacity != PTOS_TOSRUN_PREFIX_BYTES+sizeof(terminal_slave)) __builtin_abort();
+    memcpy(data+PTOS_TOSRUN_PREFIX_BYTES,terminal_slave,sizeof(terminal_slave));
+    if (terminal_bad_reply) data[capacity-2] = '/';
+    return capacity;
+}
+LONG aes_message_discard(AESGLOBAL *global)
+{
+    if (global->ap_id != EXCHANGE_ID || !terminal_request || !terminal_noise) __builtin_abort();
+    terminal_noise--;
+    terminal_discarded++;
+    return 100000;
+}
 short mt_appl_broadcast_16(const void *message, AESGLOBAL *global)
 { return message && aes_application_session(global) >= 0; }
 unsigned long getauxval(unsigned long type)
@@ -134,7 +268,18 @@ long Dxreaddir(short size, long handle, void *buffer, void *attributes, long *re
 }
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
+    if (function == 0x17d) return a >= 4096 && b && c == 1 ? E_OK : (QUAD)EIMBA;
     (void)c;
+    if (function == GEMDOS_FOPEN32) {
+        if (b != 0x2082 || terminal_fd_open || strcmp((const char *)(uintptr_t)a,terminal_slave)) __builtin_abort();
+        terminal_fd_open = TRUE;
+        return TERMINAL_FD;
+    }
+    if (function == GEMDOS_FCLOSE32 && a == TERMINAL_FD) {
+        if (!terminal_fd_open) __builtin_abort();
+        terminal_fd_open = FALSE;
+        return E_OK;
+    }
     if (function == 0x19) { cwd_calls++; return drive; }
     if (function == 0x47) { cwd_calls++; strcpy((char *)(uintptr_t)a,cwd); return E_OK; }
     if (function == 0x2f || function == 0x1a || function == 0x4e || function == 0x4f) {
@@ -182,6 +327,11 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD mode, UQUAD address, UQUAD bytes, UQUAD z
     save_request(request);
     if (current_dta != &caller_dta) return (QUAD)EIMBA;
     if (mode == PEXECVE_START_ATTRS) {
+        if (launch_result > 0 && !strcmp(launched_path,terminal_path)) {
+            if (request->flags != PEXECVE_DETACHED || request->process_fd != -1) __builtin_abort();
+            terminal_running = TRUE;
+            terminal_starts++;
+        }
         launched_console = (reserved_policy & CUIS_RECEIPT_CONSOLE) != 0;
         if (request->process_fd >= 0) observed_launches++;
         else launched_console = FALSE;
@@ -405,6 +555,100 @@ static int directory_checks(void)
     VERIFY(drive == 3 && !strcmp(cwd,"\\CHANGED"));
     return 0;
 }
+static int tosrun_checks(AESGLOBAL *global)
+{
+    static const char initial[] = "KEEP=parent\0TOSRUN=C:\\TERMINAL\\TERMINAL.APP\0";
+    static const char routed[] = "C:\\DOS TOOLS\\DEMO.TTP\0two words\0\0";
+    char child[] = "TOSRUN=OTHER.APP\0KEEP=child\0";
+    char tail[160] = "\017\"two words\"  ''";
+    SHELW extended = { "C:\\DOS TOOLS\\DEMO.TTP",0,0,"C:\\WORK",child,0,0 };
+    static const char vector[] = "argv zero\0two \"words\"\0";
+    char *args[] = { "argv zero", "two \"words\"", "", NULL };
+    volatile uintptr_t invalid_vector = 1;
+    static char oversized[32769];
+    int before = observed_launches;
+
+    memcpy(environment,initial,sizeof(initial));
+    found = extended.newcmd;
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,tail) == 42);
+    VERIFY(!strcmp(launched_path,extended.newcmd) && !launched_console && launched_flags == PEXECVE_STDIO);
+    VERIFY(!strcmp(launched_directory,"C:\\DOS TOOLS\\"));
+    VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)) && launched_tail[0] == tail[0]);
+    VERIFY(observed_launches == before+1);
+    VERIFY(terminal_starts == 1 && terminal_requests == 1 && !terminal_fd_open);
+    VERIFY(terminal_argc == 3 && terminal_tail_size == 16 && !memcmp(terminal_tail,tail,16));
+
+    VERIFY(mt_shel_write(SWM_LAUNCHNOW|SW_DEFDIR|SW_ENVIRON,TOSAPP,SHW_PARALLEL,
+                         &extended,tail,global) == 42);
+    VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)) && !launched_console);
+    VERIFY(!memcmp(launched_environment,child,sizeof(child)) && !strcmp(launched_directory,"C:\\WORK"));
+    VERIFY(observed_launches == before+1);
+    VERIFY(terminal_starts == 1 && terminal_requests == 2 && !terminal_fd_open);
+    VERIFY(terminal_tail_size == 16 && !memcmp(terminal_tail,tail,16));
+
+    VERIFY(shel_write(SWM_LAUNCHNOW,GEMAPP,SHW_IMMED,extended.newcmd,tail) == 42);
+    VERIFY(!strcmp(launched_path,extended.newcmd) && launched_tail[0] == tail[0]);
+
+    tail[0] = 127;
+    memset(tail+1,'x',150);
+    tail[151] = 0;
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);
+    VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)-sizeof("two words\0\0")));
+    VERIFY(!strcmp(launched_arguments+sizeof(routed)-sizeof("two words\0\0"),tail+1));
+    VERIFY(terminal_argc == 2 && terminal_tail_size == 152 && !memcmp(terminal_tail,tail,152));
+
+    VERIFY(mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,args,NULL,global) == 42);
+    VERIFY(!terminal_tail_size && terminal_argc == 3 && terminal_argv_size == sizeof(vector));
+    VERIFY(!memcmp(terminal_argv,vector,sizeof(vector)) && !memcmp(launched_arguments,vector,sizeof(vector)));
+
+    before = launches;
+    VERIFY(!mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,(char *const *)invalid_vector,NULL,global));
+    args[1] = (char *)1;
+    VERIFY(!mt_shel_writeve(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,args,NULL,global));
+    VERIFY(launches == before && !allocation_balance);
+
+    oversized[0] = 127;
+    memset(oversized+1,' ',sizeof(oversized)-2);
+    memcpy(oversized+sizeof(oversized)-16,"\"two words\"  ''",16);
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,oversized) == 42);
+    VERIFY(!terminal_tail_size && !memcmp(launched_arguments,routed,sizeof(routed)));
+
+    launch_result = EFILNF;
+    before = launches;
+    VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before+1);
+    launch_result = 42;
+    VERIFY(!terminal_fd_open);
+
+    terminal_bad_reply = TRUE;
+    before = launches;
+    VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before);
+    VERIFY(terminal_cancels == 1 && !terminal_fd_open);
+    terminal_bad_reply = FALSE;
+    terminal_timeout = TRUE;
+    VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before);
+    VERIFY(terminal_cancels == 2 && !terminal_fd_open);
+    terminal_timeout = FALSE;
+    terminal_refused = TRUE;
+    VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before);
+    VERIFY(terminal_starts == 1 && terminal_cancels == 2 && !terminal_fd_open);
+    terminal_refused = FALSE;
+
+    terminal_noise = 2;
+    terminal_stale = 1;
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);
+    VERIFY(!terminal_noise && !terminal_stale && terminal_discarded == 2 && terminal_cancels == 2);
+    terminal_noise = 8;
+    before = launches;
+    VERIFY(!shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) && launches == before);
+    VERIFY(terminal_noise == 3 && terminal_discarded == 7 && terminal_cancels == 3);
+    terminal_noise = 0;
+
+    memcpy(environment,"TOSRUN=\0",9);
+    VERIFY(shel_write(SWM_LAUNCH,0,CL_PARSE,extended.newcmd,tail) == 42);
+    VERIFY(!strcmp(launched_path,extended.newcmd) && launched_console);
+    VERIFY(!allocation_balance);
+    return 0;
+}
 static int argument_checks(void)
 {
     char name[] = "NEXT.PRG", tail[512] = { 0 };
@@ -572,6 +816,8 @@ int main(void)
     VERIFY(!launch_checks(&global));
     VERIFY(!argument_checks());
     VERIFY(!directory_checks());
+    VERIFY(!tosrun_checks(&global));
+    memcpy(environment,env,sizeof(env));
     VERIFY(!search("DATA.TXT","C:\\START\\APP\\DATA.TXT","C:\\START\\APP\\DATA.TXT",1));
     VERIFY(!search("DIR\\DATA.TXT","DIR\\DATA.TXT","DIR\\DATA.TXT",2));
     VERIFY(!search("DIR\\DATA.TXT","\\DATA.TXT","\\DATA.TXT",3));

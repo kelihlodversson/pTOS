@@ -761,8 +761,9 @@ opaque label bytes; GEM normalization remains in userspace. Anonymous
 basepage-only programs need not have a name. Duplicate labels resolve to
 the oldest still-registered session. Exit removes the label; reopening the
 same PROCESS uses a fresh private handle and may receive a different AES ID.
-A closed client ID can eventually be reused; private endpoint handles never
-recycle and continue to protect blocked operations against replacement.
+Ordinary AES IDs are never recycled. Private exchange IDs can be reused
+after close. CUIS endpoint handles never recycle and continue to protect
+blocked operations against replacement.
 
 appl_find accepts normal eight-character names (short NUL-terminated names
 are padded), NULL/upper-word-zero self lookup, and the MultiTOS 0xffff/PID
@@ -2952,6 +2953,36 @@ takes a standard SHELW with a bounded double-NUL environment. A NULL env
 inherits the live environ and an empty block selects no variables. Entries
 at or after a legacy ARGV marker are excluded from the launch environment.
 
+For a console launch through shel_write or shel_writeve, a nonempty TOSRUN
+in the caller's environment names the terminal program, for example
+TOSRUN=C:\\PTTERM\\PTTERM.PRG. libaes uses a running AES application with
+that basename and starts the configured path if it cannot find one.
+libaes sends the native VA_STARTVE message described in
+include/aes_tosrun_abi.h. It carries the absolute console path and each
+argument as a separate NUL-terminated string. shel_writeve copies argv
+directly. shel_write sends the parsed vector and the original GEMDOS tail,
+including the length byte and every counted byte. A long CL_PARSE tail
+carries its 127 marker and NUL-terminated text. If the request exceeds the
+AES message limit, VA_START (0x4711) carries the NUL-terminated path. The
+terminal replies on the sender's private AES endpoint with AV_STARTED (0x4738)
+and a NUL-terminated V:/dev/pts/ path. The sender and terminal prefix the
+message body with the private endpoint's incarnation. A reply with only
+the prefix reports that the terminal could not supply a session. VA_START
+with only the prefix cancels the matching claim. Each overlapping launch
+has its own private AES ID. After an exchange closes, its AES ID can serve
+another launch with a new incarnation. libaes checks both the sender and
+incarnation and drains unrelated messages within the original timeout.
+The terminal can resolve an AES ID with mt_appl_peer_endpoint and compare
+the result to the incarnation. Once they no longer match, the terminal
+can release the offer if its PTY slave has never been opened.
+
+libaes attaches the slave to the console program's standard input, output
+and error. It preserves the original working directory, arguments and
+environment. The PID and any CH_EXIT refer to the console program. The
+kernel automatically reaps a terminal auto-started by libaes. An
+unset or empty TOSRUN selects the full-screen console. Failure to acquire
+a PTY or start the program returns 0.
+
 mt_shel_writeve accepts already separated argv and envp. argv must contain
 argv[0], which may be empty. NULL envp inherits the live environment and a
 vector containing just NULL selects an empty environment. The vector API
@@ -2964,6 +2995,13 @@ kernel. Systems without the launch snapshot return 0 from mt_shel_readve.
 Pexecve copies bounded 32-bit vectors before loading the child. Libaes
 reserves console authority and endpoint notification storage before an
 observed launch. The generic descriptor binds at runnable admission.
+PEXECVE_START_ATTRS accepts PEXECVE_STDIO with stdio_fd in the formerly
+reserved field. It duplicates that caller descriptor onto the prepared
+child's standard handles before admission and preserves the caller's
+descriptor table.
+PEXECVE_START_ATTRS also accepts PEXECVE_DETACHED for a child whose exit
+requires no parent wait and generates no SIGCHLD. A PROCESS descriptor
+can still observe its completion.
 Deferred replacement keeps the prepared image independent of the caller's
 later argument, environment or CWD changes. Both shell APIs use the same
 failure and retirement contract.

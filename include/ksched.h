@@ -196,6 +196,7 @@ LONG ksched_spawn(PD *pd);
  * These are serialized owner operations, not a new scheduler or runqueue. */
 /* deferred retains the canonical predecessor before image transfer. */
 LONG ksched_process_prepare(PD *pd, BOOL deferred, void **slot);
+void ksched_process_detach(void *reservation);
 LONG ksched_process_publish(void **slot);
 /* Commit preflight can reject reentrant selection without consuming the slot.
  * Deferred cleanup precedes no-fail publication; no callback runs in publish. */

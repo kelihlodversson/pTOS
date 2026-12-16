@@ -132,6 +132,7 @@ struct kproc {
     PD *pd;
     PD *parent;                 /* who launched it: the trusted copy of p_parent */
     KPROC *parent_identity;     /* owning identity, never live parent resources */
+    BOOL suppress_child_exit;
     BOOL parent_untracked;      /* legacy kernel parent without a KPROC */
     UQUAD parent_gen;            /* generation if that parent has an allocation */
     KPROC_CREDENTIALS credentials;
@@ -3265,7 +3266,7 @@ void kproc_destroy(PD *pd)
                 next=kproc->next;
                 parent_identity=kproc->parent_identity;
 #if CONF_WITH_SIGNALS
-                if (kproc->completed && parent_identity)
+                if (kproc->completed && parent_identity && !kproc->suppress_child_exit)
                     kproc->signal_parent = parent_identity->number;
 #endif
                 /* IRQ readiness can inspect a retained identity during cleanup.
@@ -3804,6 +3805,11 @@ void kproc_add_child_usage(PD *pd, ULONG milliseconds)
 {
     KPROC *kproc = kproc_find(pd);
     if (kproc) kproc->child_ticks += milliseconds / (1000UL / CLOCKS_PER_SEC);
+}
+
+void kproc_suppress_child_exit(KPROC *process)
+{
+    process->suppress_child_exit = TRUE;
 }
 
 void kproc_commit_async(PD *pd)

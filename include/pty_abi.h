@@ -18,6 +18,7 @@
 #define PTOS_TIOCGPTINFO 0x5470
 
 #define PTOS_PTY_MASTER 1u
+#define PTOS_PTY_SLAVE_OPENED 2u /* Master only, sticky until the PTY is closed. */
 
 #define PTOS_TCIFLUSH  0
 #define PTOS_TCOFLUSH  1

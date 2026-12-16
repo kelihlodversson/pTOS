@@ -44,6 +44,8 @@ support canonical and raw input, noncanonical `VMIN`/`VTIME`, and output
 CR/LF conversion. The window-size commands share one value across the pair.
 `PTOS_TCGETS` can identify a PTY by descriptor. Its stream rejects seeks.
 `PTOS_TIOCGPTINFO` returns the number and endpoint flags of a live PTY.
+On the master, `PTOS_PTY_SLAVE_OPENED` records that the slave has been opened
+at least once, including while the master still has output to drain.
 `PTOS_TCSBRK` drains pending writes. The virtual link has no serial break
 signal. A master-side termios change can complete while the master still
 has unread terminal output.

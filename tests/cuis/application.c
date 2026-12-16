@@ -2433,6 +2433,8 @@ int main(void)
     CHECK(appl_getinfo(AES_PCGEM, &a, &b, &c, &d) == 1 && a == 0 && b == 0 && c == 0 && d == 1);
     CHECK(appl_getinfo(AES_INQUIRE, &a, &b, &c, &d) == 1 && a == 1 && b == 1 && c == 0 && d == 0);
     CHECK(appl_find(NULL) == 7 && appl_find("gemtest") == 7 && mt_appl_find("GEMTEST ", &other) == 7);
+    CHECK(mt_appl_peer_endpoint(7,&other) == handle && mt_appl_peer_endpoint(8,&other) == EFILNF);
+    CHECK(mt_appl_peer_endpoint(7,NULL) == EACCDN);
     CHECK(appl_find("missing") == -1 && appl_find((const char *)(uintptr_t)0xffff0007UL) == 7);
     CHECK(appl_find((const char *)(uintptr_t)0xfffe0007UL) == 7);
     CHECK(appl_find((const char *)(uintptr_t)0xffff0008UL) == -1);
