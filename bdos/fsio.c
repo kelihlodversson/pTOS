@@ -677,7 +677,10 @@ static LONG bios_pty_key(UBYTE byte)
 BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD data, LONG *result)
 {
     const LONG mint_eof = 0x0000ff1aL;
+    BOOL status = operation == BIOS_CON_INPUT_STATUS || operation == BIOS_CON_OUTPUT_STATUS;
+    BOOL write = operation == BIOS_CON_OUTPUT || operation == BIOS_CON_OUTPUT_STATUS;
     FS_HANDLE handle;
+    WORD physical;
     UBYTE byte = data;
     LONG rc;
     BOOL pty_slave;
@@ -686,11 +689,17 @@ BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD da
         return FALSE;
     rc = fs_handle_lookup(PROCESS_CONSOLE_FD, &handle);
     if (rc < 0) {
-        *result = operation == BIOS_CON_INPUT_STATUS || operation == BIOS_CON_OUTPUT_STATUS ? 0 : rc;
+        *result = status ? 0 : rc;
         return TRUE;
     }
-    if (handle.bios) {
-        *device = HXFORM(handle.bios);
+    physical = console_bios_access(&handle, write);
+    if (physical == EACCDN) {
+        *result = status ? 0 : EACCDN;
+        return TRUE;
+    }
+    if (physical) {
+        /* Physical devfs endpoints also use the unfiltered BIOS vectors. */
+        *device = HXFORM(physical);
         return FALSE;
     }
 
@@ -704,9 +713,7 @@ BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD da
             *result = bios_pty_key(byte);
         break;
     case BIOS_CON_OUTPUT:
-    case BIOS_CON_OUTPUT_STATUS: {
-        BOOL status = operation == BIOS_CON_OUTPUT_STATUS;
-
+    case BIOS_CON_OUTPUT_STATUS:
         if (pty_slave) {
             rc = DISK_CALL(xfs_handle_pty_bios_output(&handle, byte, status));
             *result = status ? (rc > 0 ? -1 : 0) : rc;
@@ -715,7 +722,6 @@ BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD da
         *result = status ? bios_file_ready(&handle, FS_READY_WRITE) :
                            bios_file_transfer(&handle, &byte, TRUE);
         break;
-    }
     case BIOS_CON_INPUT_STATUS:
         *result = pty_slave ? xfs_handle_pty_bios_input_status(&handle) :
                               bios_file_ready(&handle, FS_READY_READ);
