@@ -562,6 +562,13 @@ void screen_init_mode(void)
             boot_resolution = FALCON_DEFAULT_BOOT;  /* so pick one that is */
         }
 
+#if CONF_WITH_CDIS_SURFACES && CONF_EXTERNAL_DESK
+        /* The native desktop requires packed scanout. Use the Videl's
+         * 40-column RGB565 mode on colour monitors. */
+        if (vmontype() != MON_MONO)
+            boot_resolution = vfixmode(VIDEL_VGA | VIDEL_TRUECOLOR);
+        else
+#endif
         if ((boot_resolution & VIDEL_BPPMASK) > VIDEL_8BPP) {
             KDEBUG(("The boot console uses indexed video modes. Mode 0x%04x, changed to 0x%04x\n",
                     boot_resolution,FALCON_DEFAULT_BOOT));
@@ -870,8 +877,8 @@ static void atari_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_
     }
 }
 
-/* A hardware mode with interleaved bitplanes. */
-static void planar_mode_desc(SCREEN_MODE_DESC *desc, UWORD planes, UWORD hz_rez, UWORD vt_rez)
+/* Atari Videl supports a packed mode in addition to indexed bitplanes. */
+static void hardware_mode_desc(SCREEN_MODE_DESC *desc, UWORD planes, UWORD hz_rez, UWORD vt_rez)
 {
     desc->width = hz_rez;
     desc->height = vt_rez;
@@ -881,6 +888,14 @@ static void planar_mode_desc(SCREEN_MODE_DESC *desc, UWORD planes, UWORD hz_rez,
     desc->pixel_format = SCREEN_PIXEL_NONE;
     desc->pitch = (ULONG)hz_rez / 8 * planes;
 
+    if (HAS_VIDEL && planes == 16) {
+        desc->layout = SCREEN_LAYOUT_PACKED;
+        desc->color_model = SCREEN_COLOR_TRUECOLOR;
+        desc->pixel_format = SCREEN_PIXEL_RGB565;
+        desc->pitch = (ULONG)hz_rez * 2;
+        desc->shifter = SCREEN_SHIFTER_NONE;
+        return;
+    }
     if (HAS_VIDEL)
         desc->shifter = SCREEN_SHIFTER_VIDEL;
     else if (HAS_TT_SHIFTER)
@@ -894,7 +909,7 @@ static void planar_mode_desc(SCREEN_MODE_DESC *desc, UWORD planes, UWORD hz_rez,
 #if CONF_WITH_NOVA
 void screen_set_fixed_planar_mode(UWORD planes, UWORD width, UWORD height)
 {
-    planar_mode_desc(&fixed_planar_mode, planes, width, height);
+    hardware_mode_desc(&fixed_planar_mode, planes, width, height);
 }
 #endif
 
@@ -906,7 +921,7 @@ void screen_get_current_mode_desc(SCREEN_MODE_DESC *desc)
     MAYBE_UNUSED(planes);
     MAYBE_UNUSED(hz_rez);
     MAYBE_UNUSED(vt_rez);
-    MAYBE_UNUSED(planar_mode_desc);
+    MAYBE_UNUSED(hardware_mode_desc);
 
 #if CONF_WITH_NOVA
     if (fixed_planar_mode.width) {
@@ -921,7 +936,7 @@ void screen_get_current_mode_desc(SCREEN_MODE_DESC *desc)
     else
     {
         atari_get_current_mode_info(&planes, &hz_rez, &vt_rez);
-        planar_mode_desc(desc, planes, hz_rez, vt_rez);
+        hardware_mode_desc(desc, planes, hz_rez, vt_rez);
     }
 #elif defined(MACHINE_RPI)
     raspi_get_current_mode_desc(desc);
@@ -931,14 +946,14 @@ void screen_get_current_mode_desc(SCREEN_MODE_DESC *desc)
     else
     {
         atari_get_current_mode_info(&planes, &hz_rez, &vt_rez);
-        planar_mode_desc(desc, planes, hz_rez, vt_rez);
+        hardware_mode_desc(desc, planes, hz_rez, vt_rez);
     }
 #elif defined(MACHINE_AMIGA)
     amiga_get_current_mode_info(&planes, &hz_rez, &vt_rez);
-    planar_mode_desc(desc, planes, hz_rez, vt_rez);
+    hardware_mode_desc(desc, planes, hz_rez, vt_rez);
 #else
     atari_get_current_mode_info(&planes, &hz_rez, &vt_rez);
-    planar_mode_desc(desc, planes, hz_rez, vt_rez);
+    hardware_mode_desc(desc, planes, hz_rez, vt_rez);
 #endif
 }
 
@@ -1088,6 +1103,14 @@ const UBYTE *physbase(void)
     return logbase();
 #endif
 }
+
+#if CONF_ATARI_HIGHER_HALF && CONF_WITH_CDIS_SURFACES
+const UBYTE *screen_scanout_base(void)
+{
+    const UBYTE *base = physbase();
+    return base ? (const UBYTE *)((uintptr_t)base + ATARI_WINDOW_VBASE) : NULL;
+}
+#endif
 
 /* Set physical screen address */
 

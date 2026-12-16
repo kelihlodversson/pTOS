@@ -114,6 +114,13 @@ void virtio_gpu_update(void);
 
 /* hardware-independent xbios routines */
 const UBYTE *physbase(void);
+
+/* The kernel mapping of the active framebuffer, for CPU scanout writes. */
+#if CONF_ATARI_HIGHER_HALF && CONF_WITH_CDIS_SURFACES
+const UBYTE *screen_scanout_base(void);
+#else
+#define screen_scanout_base physbase
+#endif
 UBYTE *logbase(void);
 WORD getrez(void);
 WORD setscreen(UBYTE *logLoc, const UBYTE *physLoc, WORD rez, WORD videlmode);

@@ -198,7 +198,7 @@ static void console_copyout(BOOL scheduled)
         terminal.copying = TRUE;
         terminal.row = 0;
     }
-    screen = CONST_CAST(UBYTE *, physbase());
+    screen = CONST_CAST(UBYTE *, screen_scanout_base());
     if (!screen) goto done;
 #if CONF_WITH_VIRTIO_GPU && CONF_WITH_CUIS
     /* Hiding the desktop cursor can defer restoring its saved pixels
@@ -213,7 +213,7 @@ static void console_copyout(BOOL scheduled)
             break;
         }
         if (!cdis_slice_continue(&slice, terminal.pitch) || !terminal.copying ||
-            terminal.emergency || screen != physbase()) break;
+            terminal.emergency || screen != screen_scanout_base()) break;
 #if CONF_WITH_VIRTIO_GPU
         if (!virtio_gpu_transfer_idle()) break;
 #endif

@@ -200,6 +200,7 @@ LONG xfs_read(XFS_FILE *, LONG, UBYTE *);
 LONG xfs_write(XFS_FILE *, LONG, const UBYTE *);
 LONG xfs_seek(XFS_FILE *, LONG, WORD);
 LONG xfs_fstat(XFS_FILE *, XFS_DOS_ATTR *);
+LONG xfs_file_datime(XFS_FILE *, UWORD *, UWORD *, WORD);
 LONG xfs_ready(const XFS_FILE *, UWORD);
 LONG xfs_ready_at(const XFS_FILE *, UWORD, UQUAD *);
 LONG xfs_ioctl(XFS_FILE *, UWORD, void *, ULONG);

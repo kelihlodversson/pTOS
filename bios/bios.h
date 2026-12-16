@@ -20,6 +20,9 @@ LONG bconstat(WORD handle);
 LONG bconin(WORD handle);
 LONG bconout(WORD handle, WORD what);
 LONG lrwabs(WORD r_w, UBYTE *adr, WORD numb, WORD first, WORD drive, LONG lfirst);
+#if CONF_WITH_PT_LOGIN
+BOOL bios_raw_disk_allowed(void);
+#endif
 long setexc(WORD num, long vector); /* long, not LONG: see setexc()'s own comment */
 LONG tickcal(void);
 LONG getbpb(WORD drive);

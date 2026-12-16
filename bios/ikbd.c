@@ -27,7 +27,11 @@
 #include "emutos.h"
 #if CONF_WITH_CUIS
 #include "../aes/cuis.h"
+#endif
 #include "gemerror.h"
+#if CONF_WITH_PT_LOGIN && CONF_WITH_IKBD_CLOCK
+#include "../bdos/bdosstub.h"
+#include "../bdos/kproc.h"
 #endif
 #include "ksched.h"
 #include "country.h"
@@ -968,6 +972,10 @@ LONG bcostat4(void)
 /* send a byte to the IKBD */
 LONG bconout4(WORD dev, WORD c)
 {
+#if CONF_WITH_PT_LOGIN && CONF_WITH_IKBD_CLOCK
+    if (kproc_effective_uid(run))
+        return EACCDN;
+#endif
     ikbd_writeb((UBYTE)c);
     return 1L;
 }
@@ -987,6 +995,17 @@ void ikbdws(WORD cnt, const UBYTE *ptr)
     {
         ikbd_writeb(*ptr++);
     } while (cnt--);
+}
+
+LONG ikbdws_user(WORD cnt, const UBYTE *ptr)
+{
+#if CONF_WITH_PT_LOGIN && CONF_WITH_IKBD_CLOCK
+    /* A raw IKBD command can set the clock used for account expiry. */
+    if (kproc_effective_uid(run))
+        return EACCDN;
+#endif
+    ikbdws(cnt, ptr);
+    return E_OK;
 }
 
 /* send a byte to the IKBD - for general use */

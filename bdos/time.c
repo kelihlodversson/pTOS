@@ -234,6 +234,10 @@ long xsetdate(UWORD d)
     UWORD curmo, day;
     const UBYTE *nday = IS_A_LEAP_YEAR(d) ? nday_leap : nday_norm;
 
+#if CONF_WITH_PT_LOGIN
+    if (kproc_effective_uid(run))
+        return EACCDN;
+#endif
     curmo = (d & MTH_BM) >> MTH_SHIFT;
     day = d & DAY_BM;
 
@@ -265,6 +269,10 @@ long xgettime(void)
  */
 long xsettime(UWORD t)
 {
+#if CONF_WITH_PT_LOGIN
+    if (kproc_effective_uid(run))
+        return EACCDN;
+#endif
     if (((t & SEC_BM) >= 30)                /* 30 "double-seconds" per minute */
      || ((t & MIN_BM) >= (60U << MIN_SHIFT))    /* 60 minutes per hour */
      || ((t & HRS_BM) >= (24U << HRS_SHIFT)))   /* 24 hours per day */

@@ -35,6 +35,10 @@ for product in *.efi emutos.map cli/emucon.tos emudesk.prg; do
     fi
 done
 
+if grep -qx 'CONF_WITH_PT_LOGIN=y' .config; then
+    cp pt/login.app "products/$config/LOGIN.APP"
+fi
+
 # Shared desktop and console executables need the loader and libraries on
 # their boot drive.  Keep the GEMSYS layout relative to the artifact root.
 if grep -q '^CONF_WITH_ELF_SHARED=y$' .config; then

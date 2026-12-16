@@ -587,10 +587,10 @@ static WORD xbios_15(WORD function, WORD operand)
  */
 
 #if DBG_XBIOS
-static void xbios_16(ULONG datetime)
+static LONG xbios_16(ULONG datetime)
 {
     kprintf("XBIOS: Settime()\n");
-    settime(datetime);
+    return settime(datetime);
 }
 #endif
 
@@ -634,10 +634,10 @@ static void xbios_18(void)
  */
 
 #if DBG_XBIOS
-static void xbios_19(WORD cnt, const UBYTE *ptr)
+static LONG xbios_19(WORD cnt, const UBYTE *ptr)
 {
     kprintf("XBIOS: Ikbdws(0x%04x, %p)\n", cnt, (UBYTE *)ptr);
-    ikbdws(cnt, ptr);
+    return ikbdws_user(cnt, ptr);
 }
 #endif
 
@@ -1420,13 +1420,11 @@ static LONG wrap_flopver(WORD *pw)
 static LONG wrap_cursconf(WORD *pw) { return cursconf(pw[0], pw[1]); }
 static LONG wrap_settime(WORD *pw)
 {
-    settime(PWLONG(pw, 0));
-    return 0;
+    return settime(PWLONG(pw, 0));
 }
-static LONG wrap_ikbdws(WORD *pw)
+static LONG wrap_ikbdws_user(WORD *pw)
 {
-    ikbdws(pw[0], (const UBYTE *)PWLONG(pw, 1));
-    return 0;
+    return ikbdws_user(pw[0], (const UBYTE *)PWLONG(pw, 1));
 }
 static LONG wrap_giaccess(WORD *pw) { return giaccess(pw[0], pw[1]); }
 static LONG wrap_offgibit(WORD *pw)
@@ -1741,7 +1739,7 @@ const PFLONG xbios_vecs[] = {
     VEC(xbios_16, settime),
     VEC(xbios_17, gettime),
     VEC(xbios_18, bioskeys),
-    VEC(xbios_19, ikbdws),
+    VEC(xbios_19, ikbdws_user),
 #if CONF_WITH_MFP
     VEC(xbios_1a, jdisint),
     VEC(xbios_1b, jenabint),

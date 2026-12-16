@@ -37,7 +37,7 @@ void clock_init(void);
 
 /* xbios functions */
 
-void settime(LONG time);
+LONG settime(LONG time);
 LONG gettime(void);
 
 #endif /* CLOCK_H */
