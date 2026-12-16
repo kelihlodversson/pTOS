@@ -39,6 +39,7 @@ typedef struct aes_app_context {
     struct _fslx_dialog *selectors;
     ULONG selector_serial;
     WORD selector_busy;
+    BOOL classic_fslx;
 #if !defined(__m68k__)
     AES_CLASSIC_TREES classic_trees;
 #endif

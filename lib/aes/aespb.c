@@ -615,7 +615,10 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     switch (opcode) {
     case APPL_INIT:
         r[0] = aes_appl_init(g,prg);
-        if (r[0] > 0) g->ap_4resv = CLASSIC_CONTEXT_TAG;
+        if (r[0] > 0) {
+            g->ap_4resv = CLASSIC_CONTEXT_TAG;
+            aes_app_context(g)->classic_fslx = TRUE;
+        }
         break;
     case APPL_READ: r[0] = mt_appl_read_16(in[0],in[1],(void *)a[0],g); break;
     case APPL_YIELD: r[0] = mt_appl_yield(g); break;

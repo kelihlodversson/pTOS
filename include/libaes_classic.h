@@ -35,6 +35,9 @@ typedef struct {
     libaes_classic_span transient[4];
 } libaes_classic_memory;
 
+/* Called by adapters providing the full FSLX envelope and callback ABI. */
+void mt_fslx_enable_68k(AESGLOBAL *host_global);
+
 /* Reserve a distinct, even-addressed scratch span in guest memory for
  * each active dispatch with a filter. libaes writes the classic payloads.
  * The synchronous executor only calls routine(path,name,xattr) and sets

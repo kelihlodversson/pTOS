@@ -46,6 +46,7 @@
         mt_fslx_do;
         mt_fslx_set_flags;
         mt_fslx_68k_direct;
+        mt_fslx_enable_68k;
         mt_graf_dragbox;
         mt_graf_growbox;
         mt_graf_growbox_grect;

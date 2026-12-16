@@ -2574,9 +2574,10 @@ guest scratch span of LIBAES_FSLX_SCRATCH bytes for each active filter call,
 including nested calls. libaes encodes the 52-byte XATTR and strings there.
 The executor calls the guest routine with three guest addresses and reports
 interruption. It must keep all spans mapped until the dispatch returns.
-Re-entry cannot close the active selector or exit its application. The
-ParaTOS adapter still needs the trap envelope and callback executor from
-ParaTOS #68. Emulated applications therefore do not see the feature bit.
+Re-entry cannot close the active selector or exit its application. An
+adapter supporting all six calls and synchronous guest filters must call
+mt_fslx_enable_68k after client initialization. Older adapters continue
+to see the classic selector only.
 
 Shell startup, environment and file queries (#826)
 ------------------------------------------------

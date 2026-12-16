@@ -651,7 +651,7 @@ other:
     return TRUE;
 }
 
-XFSL_DIALOG *aes_fslx_lookup(XFSL_DIALOG *dialog, ULONG token, AESGLOBAL *g)
+XFSL_DIALOG *aes_fslx_lookup(XFSL_DIALOG *dialog, uint32_t token, AESGLOBAL *g)
 {
     XFSL_DIALOG *d;
     if (aes_application_session(g) < 0) return NULL;
@@ -660,7 +660,7 @@ XFSL_DIALOG *aes_fslx_lookup(XFSL_DIALOG *dialog, ULONG token, AESGLOBAL *g)
     return NULL;
 }
 
-ULONG aes_fslx_token(XFSL_DIALOG *d) { return d ? d->token : 0; }
+uint32_t aes_fslx_token(XFSL_DIALOG *d) { return d ? d->token : 0; }
 WORD aes_fslx_capacity(XFSL_DIALOG *d, WORD path) { return path ? d->pathlen : d->namelen; }
 
 static void destroy(XFSL_DIALOG *d)

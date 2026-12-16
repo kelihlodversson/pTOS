@@ -232,6 +232,12 @@ int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
     return result;
 }
 
+void mt_fslx_enable_68k(AESGLOBAL *global)
+{
+    if (global && global->ap_4resv == CLASSIC_CONTEXT_TAG && aes_app_context(global))
+        aes_app_context(global)->classic_fslx = TRUE;
+}
+
 int16_t mt_evnt_prepare_68k(AESGLOBAL *global)
 {
     return registered(global) && !aes_event_interrupted(global) && aes_end_legacy_redraw(global);
@@ -358,8 +364,9 @@ short mt_appl_getinfo(short type, short *a, short *b, short *c, short *d, AESGLO
     if (b) *b = 0;
     if (c) *c = 0;
     if (d) *d = 0;
-    if (type == AES_WDIALOG && registered(global) && global->ap_4resv != CLASSIC_CONTEXT_TAG) {
-        if (a) *a = 8; /* Extended file selector, native bindings only. */
+    if (type == AES_WDIALOG && registered(global) &&
+        (global->ap_4resv != CLASSIC_CONTEXT_TAG || aes_app_context(global)->classic_fslx)) {
+        if (a) *a = 8; /* Extended file selector. */
         return 1;
     }
     if (type == AES_PROCESS && registered(global)) {

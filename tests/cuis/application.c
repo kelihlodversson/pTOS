@@ -2484,6 +2484,8 @@ int main(void)
         const AES_PRG_LAUNCH classic = {"GemTest.Prg", "", "", 1, FALSE};
         CHECK(mt_appl_init_68k(&other,&classic) == 7);
         CHECK(!mt_appl_getinfo(AES_WDIALOG,&a,&b,&c,&d,&other) && !(a|b|c|d));
+        mt_fslx_enable_68k(&other);
+        CHECK(mt_appl_getinfo(AES_WDIALOG,&a,&b,&c,&d,&other) && a == 8 && !(b|c|d));
         aes_app_context(&other)->classic_trees.interrupted = TRUE;
         CHECK(!mt_evnt_prepare_68k(&other) && !mt_evnt_mesag(result,&other) && !mt_evnt_timer(10,&other));
         live = FALSE; /* The worker's kernel endpoint is already retired. */

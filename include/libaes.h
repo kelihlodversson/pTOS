@@ -515,7 +515,12 @@ typedef struct {
     int16_t attr, reserved2;
     int32_t reserved3[2];
 } XFSL_XATTR;
+/* Classic PRG filters always receive three stack arguments. */
+#if defined(__m68k__) && defined(__FASTCALL__)
+typedef short (__attribute__((__cdecl__)) *XFSL_FILTER)(char *path, char *name, XFSL_XATTR *attr);
+#else
 typedef short (*XFSL_FILTER)(char *path, char *name, XFSL_XATTR *attr);
+#endif
 #define SORTDEFAULT (-1)
 #define SORTBYNAME 0
 #define SORTBYDATE 1
