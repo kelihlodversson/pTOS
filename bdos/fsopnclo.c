@@ -53,7 +53,6 @@
 #include "process_files.h"
 #include "biosext.h"
 #include "xfs_namespace.h"
-#include "../lib/pt-libc/include/mint/fopen.h"
 #include "gemerror.h"
 #include "string.h"
 #include "mem.h"
@@ -127,18 +126,6 @@ long xopen_bounded(const char *name, WORD mod, LONG max_fd)
     {
         LONG admission=process_files_change_admission(run);
         if (admission<0) return admission;
-    }
-    if (!strncasecmp(name, "CON:", sizeof("CON:")) &&
-        process_files_binding_generation(run, PROCESS_CONSOLE_FD)) {
-        UBYTE fd_flags = 0;
-
-        if ((mod & MODE_FSM) == FO_DIRECTORY)
-            return EPTHNF;
-        if (mod & MODE_FSM) {
-            if (mod & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
-            if (mod & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
-        }
-        return process_files_open_console(max_fd, fd_flags);
     }
     ofd_reap();
     return xfs_do_open_bounded(name, mod, max_fd);

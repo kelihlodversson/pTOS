@@ -18,6 +18,7 @@ long _cdecl pty_user_transfer(FILEPTR *, BOOL write, ULONG address, LONG len);
 long pty_ready(const FILEPTR *, UWORD events);
 LONG pty_bios_output(FILEPTR *, UBYTE byte, BOOL status);
 LONG pty_bios_input_status(const FILEPTR *);
+LONG pty_bios_read(FILEPTR *, UBYTE *);
 struct ptos_winsize;
 BOOL pty_console_winsize(struct ptos_winsize *);
 long _cdecl pty_ioctl_spec(const FILEPTR *, UWORD command, XFS_IOCTL_SPEC *);

@@ -319,19 +319,29 @@ static void test_bios_console(void)
                      Fwrite(alias, 1, "a") == 1 && pty_wait_byte(master, 'a'),
                      "CON: duplicates the process console with its requested descriptor flags");
     if (alias >= 0) (void)Fclose(alias);
+    alias = trap_1_wlw(0x3d, (long)"Con:", 2);
+    ptest_assert_msg(alias >= 0 && Fwrite(alias, 1, "o") == 1 &&
+                     pty_wait_byte(master, 'o'), "classic Fopen also duplicates the bound console");
+    if (alias >= 0) (void)Fclose(alias);
 
 #if defined(TEST_WITH_SIGNALS)
-    if (Psignal(MINT_SIGALRM, (long)bios_alarm_handler) >= 0 && Tmalarm(30) == 0) {
+    term.cc[PTOS_PTY_VMIN] = 0;
+    term.cc[PTOS_PTY_VTIME] = 1;
+    if (Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS) == 0 &&
+        Psignal(MINT_SIGALRM, (long)bios_alarm_handler) >= 0 && Tmalarm(200) == 0) {
         long read_result = Bconin(2);
         long delivered = bios_alarm;
 
         ptest_assert_msg(read_result == -128 && delivered == MINT_SIGALRM,
-                         "the signal handler runs before returning to the interrupted BIOS reader");
+                         "the signal handler interrupts BIOS input after the stream read timeout");
         (void)Tmalarm(0);
     } else {
         ptest_assert_msg(0, "arm a signal to interrupt the BIOS console read");
     }
     (void)Psignal(MINT_SIGALRM, MINT_SIG_DFL);
+    term.cc[PTOS_PTY_VMIN] = 1;
+    term.cc[PTOS_PTY_VTIME] = 0;
+    (void)Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS);
 #endif
 
     stdout_saved = Fdup(1);

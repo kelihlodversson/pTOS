@@ -697,7 +697,8 @@ BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD da
     pty_slave = xfs_handle_is_pty_slave(&handle);
     switch (operation) {
     case BIOS_CON_INPUT:
-        rc = bios_file_transfer(&handle, &byte, FALSE);
+        rc = pty_slave ? DISK_CALL(xfs_handle_pty_bios_read(&handle, &byte)) :
+                         bios_file_transfer(&handle, &byte, FALSE);
         *result = rc > 0 ? byte : rc == 0 ? mint_eof : rc;
         if (rc > 0 && pty_slave)
             *result = bios_pty_key(byte);
