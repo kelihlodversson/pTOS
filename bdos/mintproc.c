@@ -209,7 +209,7 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
     case GEMDOS_PGETPGRP:
         return kproc_job_control(PTOS_JOB_GETPGID,0,0,TRUE);
     case GEMDOS_PSETPGRP:
-        return kproc_job_control(ARG_W(2) == -1 ? PTOS_JOB_GETPGID : PTOS_JOB_SETPGID,
+        return kproc_job_control(ARG_W(2) < 0 ? PTOS_JOB_GETPGID : PTOS_JOB_SETPGID,
                                  ARG_W(1),ARG_W(2),TRUE);
     case GEMDOS_PJOBCONTROL:
         return kproc_job_control(ARG_W(1),ARG_W(2),ARG_W(3),FALSE);

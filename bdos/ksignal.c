@@ -444,6 +444,20 @@ static BOOL signal_ready(void *arg)
     return ksignal_pending(arg);
 }
 
+static BOOL wait_suspended_signal(KTHREAD *thread)
+{
+    KSIGNAL_THREAD *state = kthread_signals(thread);
+
+    while (!ksignal_pending(thread)) {
+        if (ksched_wait_cancelable(signal_ready, thread) != KSCHED_WAIT_READY) {
+            state->mask = state->suspend_mask;
+            state->suspended = FALSE;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static LONG signal_pause(KTHREAD *thread, ULONG mask, BOOL replace)
 {
     KSIGNAL_THREAD *state = kthread_signals(thread);
@@ -454,16 +468,9 @@ static LONG signal_pause(KTHREAD *thread, ULONG mask, BOOL replace)
     if (replace)
         state->mask = mask & ~SIG_UNMASKABLE;
     state->suspended = TRUE;
-    while (!ksignal_pending(thread)) {
-        if (ksched_wait_cancelable(signal_ready, thread) != KSCHED_WAIT_READY) {
-            state->mask = state->suspend_mask;
-            state->suspended = FALSE;
-            return EACCDN;
-        }
-    }
     /* The return checkpoint selects the signal using the temporary mask.
      * Handler return restores the mask that preceded this invocation. */
-    return E_OK;
+    return wait_suspended_signal(thread) ? E_OK : EACCDN;
 }
 
 LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3)
@@ -689,6 +696,17 @@ select_pending:
         if (!ignored(&action, signal))
             break;
     }
+    if (action.handler == MINT_SIG_DFL &&
+        (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
+         signal == MINT_SIGTTIN || signal == MINT_SIGTTOU)) {
+        kowner_leave(&guard);
+        if (kproc_job_default_stop(process,signal)) ksched_job_checkpoint();
+        if (state->suspended && !wait_suspended_signal(thread)) {
+            ksched_cancel_point();
+            return FALSE;
+        }
+        goto select_pending;
+    }
     if (signals->actions && (action.flags & MINT_SA_RESETHAND)) {
         signals->actions[signal].handler = MINT_SIG_DFL;
         signals->actions[signal].flags &= ~MINT_SA_RESETHAND;
@@ -700,13 +718,6 @@ select_pending:
     }
     kowner_leave(&guard);
 
-    if (action.handler == MINT_SIG_DFL &&
-        (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
-         signal == MINT_SIGTTIN || signal == MINT_SIGTTOU)) {
-        if (kproc_job_default_stop(process,signal)) ksched_job_checkpoint();
-        state->mask = restore;
-        goto select_pending;
-    }
     if (action.handler == MINT_SIG_DFL)
         fatal_signal(process, signal);
     if (state->depth == SIG_MAX_DEPTH || !executable_handler(action.handler))

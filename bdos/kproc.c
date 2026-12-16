@@ -364,13 +364,12 @@ KSIGNAL_PROCESS *kproc_signals(KPROC *process)
 
 static BOOL job_owns_group(const KPROC *process)
 {
-    return process && process->pd && !process->completed &&
-           process->aspace && process->disposal_state == PROCESS_LIVE;
+    return process && process->pd && !process->completed && process->disposal_state == PROCESS_LIVE;
 }
 
 static BOOL job_live(const KPROC *process)
 {
-    return job_owns_group(process) && (process->started || process->job_published);
+    return job_owns_group(process) && process->aspace && (process->started || process->job_published);
 }
 
 void kproc_job_publish(KPROC *process)
@@ -609,7 +608,7 @@ LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy)
     LONG result = legacy ? EFILNF : ESRCH;
     KPROC_JOB old;
 
-    if (pid < 0 || (op == PTOS_JOB_SETPGID && pgid < 0)) return EINVAL;
+    if ((!legacy && pid < 0) || (op == PTOS_JOB_SETPGID && pgid < 0)) return EINVAL;
     kowner_enter(&guard,KOWNER_PROCESS);
     caller = kproc_find(run);
     if (!job_live(caller)) { result = EACCDN; goto done; }
@@ -620,7 +619,8 @@ LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy)
         if (!target) goto done;
     }
     if (legacy && target != caller && target->parent_identity != caller &&
-        caller->credentials.user.effective != target->credentials.user.effective) {
+        caller->credentials.user.effective &&
+        caller->credentials.user.real != target->credentials.user.real) {
         result = EACCDN;
         goto done;
     }

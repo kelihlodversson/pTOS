@@ -19,9 +19,9 @@ Sessions and process groups
 ---------------------------
 Pgetpgrp (0x10d) returns the caller's group. Psetpgrp (0x10e) uses two WORD
 arguments. PID zero selects the caller. Group zero uses the selected process's
-PID, and group -1 queries its current group. The classic call permits the
-caller, its child, or a process with the same effective UID. Group changes
-stay within one session and preserve the session leader's group.
+PID, and a negative group queries its current group. The classic call permits
+root, the caller, its child, or a process with the same real UID. Group
+changes stay within one session and preserve the session leader's group.
 
 Pjobcontrol (0x1c5) takes three WORDs: operation, PID and group. The public
 SDK header ptos_job.h provides setsid, getsid, getpgid, setpgid, tcgetpgrp,
@@ -61,7 +61,7 @@ own mask. Ordinary pending signals coalesce per recipient, and SIGKILL
 cannot be replaced or masked. Psignal and Psigaction unblock the signal
 being installed in the calling THREAD, as FreeMiNT does. Psigaction
 supports SA_NODEFER and SA_RESETHAND and accepts SA_NOCLDSTOP. Psigpause
-uses the temporary signal mask until a signal is selected and restores
+keeps the temporary signal mask through job stops and resumes and restores
 the preceding mask on return. Psigpending reports locally blocked signals.
 
 Pexec replacement resets caught dispositions and preserves ignored
