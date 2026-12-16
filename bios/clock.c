@@ -37,6 +37,10 @@
 #include "disk.h"
 #include "acsi.h"
 #include "intmath.h"
+#if CONF_WITH_PT_LOGIN
+#include "gemerror.h"
+#include "../bdos/kproc.h"
+#endif
 
 #if (CONF_WITH_MONSTER || CONF_WITH_IKBD_CLOCK)
 static UBYTE int2bcd(UWORD a)
@@ -1217,8 +1221,12 @@ void clock_init(void)
 
 /* xbios functions */
 
-void settime(LONG time)
+LONG settime(LONG time)
 {
+#if CONF_WITH_PT_LOGIN
+    if (kproc_effective_uid(run))
+        return EACCDN;
+#endif
     /* Update GEMDOS time and date */
     bdos_set_datetime(time);
 
@@ -1262,6 +1270,7 @@ void settime(LONG time)
         isetdt(time);
 #endif /* CONF_WITH_IKBD_CLOCK */
     }
+    return 0;
 }
 
 LONG gettime(void)

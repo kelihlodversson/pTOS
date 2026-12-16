@@ -122,6 +122,7 @@ WORD kbrate(WORD initial, WORD repeat);
 void bioskeys(void);
 
 void ikbdws(WORD cnt, const UBYTE *ptr);
+LONG ikbdws_user(WORD cnt, const UBYTE *ptr);
 void ikbd_writeb(UBYTE b);
 void ikbd_writew(WORD w);
 
