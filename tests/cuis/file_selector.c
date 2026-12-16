@@ -133,7 +133,7 @@ BOOL aes_overlay_close(AESGLOBAL *global, AES_OVERLAY *overlay)
     restores++;
     return !fail_restore;
 }
-static WORD hit, seen;
+static WORD hit, seen, releases;
 WORD mt_objc_draw(OBJECT *tree, WORD object, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
     (void)object; (void)depth; (void)x; (void)y; (void)w; (void)h; (void)global;
@@ -168,7 +168,7 @@ WORD mt_wind_draw_begin(WORD id, AES_WINDOW_SCOPE *s, AESGLOBAL *g)
 { (void)id; (void)s; (void)g; return 1; }
 WORD mt_wind_draw_end(AES_WINDOW_SCOPE *s, AESGLOBAL *g) { (void)s; (void)g; return 1; }
 WORD mt_evnt_button(WORD clicks, WORD mask, WORD state, WORD *x, WORD *y, WORD *b, WORD *k, AESGLOBAL *g)
-{ (void)clicks; (void)mask; (void)state; (void)x; (void)y; (void)b; (void)k; (void)g; return 1; }
+{ (void)clicks; (void)mask; (void)state; (void)x; (void)y; (void)b; (void)k; (void)g; releases++; return 1; }
 WORD mt_evnt_multi_16(WORD flags, WORD clicks, WORD mask, WORD state, WORD a, WORD b, WORD c,
     WORD d, WORD e, WORD f, WORD h, WORD i, WORD j, WORD k, WORD *msg, unsigned long interval,
     WORD *x, WORD *y, WORD *buttons, WORD *mods, WORD *key, WORD *count, AESGLOBAL *g)
@@ -274,11 +274,15 @@ static int extended(void)
     }
     d = mt_fslx_open(NULL,0,0,NULL,path,4,name,sizeof(name),masks,NULL,NULL,0,0,g);
     CHECK(d);
-    ev.mwhich = MU_BUTTON; ev.mx = 100; hit = FTITLE;
+    releases = 0;
+    ev.mwhich = MU_BUTTON; hit = FS_SORT;
+    CHECK(mt_fslx_evnt(d,&ev,path,name,NULL,NULL,NULL,NULL,g) && !ev.mwhich);
+    CHECK(releases == 1);
+    ev.mwhich = MU_BUTTON; hit = FTITLE;
     CHECK(mt_fslx_evnt(d,&ev,path,name,NULL,NULL,NULL,NULL,g));
     hit = F2NAME; ev.mwhich = MU_BUTTON; ev.kstate = 0;
     CHECK(!mt_fslx_evnt(d,&ev,path,name,&button,&more,&sort,&pattern,g));
-    CHECK(button && !strcmp(name,"Other.dat") && pattern == masks+strlen(masks)+1);
+    CHECK(button && sort == SORTBYDATE && !strcmp(name,"Other.dat") && pattern == masks+strlen(masks)+1);
     CHECK(mt_fslx_close(d,g));
     CHECK(mt_fslx_open(NULL,-1,-1,NULL,path,155,name,64,masks,NULL,NULL,0,0,g));
     aes_fslx_reset(g);

@@ -40,7 +40,7 @@ struct _fslx_dialog {
     LONG count, first, focus;
     char input[VFS_PATH_MAX+MAXPATHLEN], custom[MAXPATHLEN+1];
     char shortpath[MAXPATHLEN], path[VFS_PATH_MAX], name[VFS_NAME_MAX], title[128];
-    char rows[ROWS][64], dir[64], edit[64], heading[64], label[64];
+    char rows[ROWS][64], dir[64], edit[64], heading[64], order[12], label[64];
 };
 
 static LONG length(const char *s, LONG max, BOOL list)
@@ -411,7 +411,7 @@ static void field(OBJECT *o, char *s, BOOL box)
 
 static BOOL paint(XFSL_DIALOG *d)
 {
-    static const char *const modes[] = {"Name","Date","Size","Type","Disk"};
+    static const char *const modes[] = {"By name","By date","By size","By type","Unsorted"};
     FSEL_CONTEXT *c = &d->ui;
     OBJECT *t = c->objects;
     AESGLOBAL *g = c->global;
@@ -436,9 +436,13 @@ static BOOL paint(XFSL_DIALOG *d)
     if (!d->editing && strlen(d->edit) < sizeof(d->edit)-1) strcat(d->edit,"_");
     field(t+FSDIRECT,d->dir,TRUE);
     field(t+FSSELECT,d->edit,TRUE);
-    strcpy(d->heading,modes[d->sort]); strcat(d->heading," | ");
-    display_text(d->heading+strlen(d->heading),d->mask, t[FTITLE].ob_width/cell-9,FALSE);
+    strcpy(d->order,modes[d->sort]);
+    field(t+FS_SORT,d->order,TRUE);
+    c->sort_text.te_just = TE_CNTR;
+    display_text(d->heading,!strcmp(d->mask,"*") || !strcmp(d->mask,"*.*") ?
+                 "All files" : d->mask,t[FTITLE].ob_width/cell-1,FALSE);
     field(t+FTITLE,d->heading,TRUE);
+    t[FTITLE].ob_spec.tedinfo->te_just = TE_CNTR;
     for (i = 0; i < ROWS; i++) {
         OBJECT *row = t+F1NAME+i;
         char *s = d->rows[i];
@@ -547,13 +551,13 @@ static void click(XFSL_DIALOG *d, WORD obj, EVNT *ev, FSLX_CALLBACK *bridge)
             d->first = pos*(d->count-ROWS)/t[FSVSLID].ob_height;
         }
         break;
+    case FS_SORT:
+        d->sort = (d->sort+1)%5;
+        d->items = sorted(d->items,d->count,d->sort);
+        d->focus = -1; d->first = 0;
+        break;
     case FTITLE:
-        if (!mt_objc_offset(t,FTITLE,&x,&y,d->ui.global)) break;
-        if (ev->mx-x < 7*d->ui.metrics.wchar) {
-            d->sort = (d->sort+1)%5;
-            d->items = sorted(d->items,d->count,d->sort);
-            d->focus = -1; d->first = 0;
-        } else {
+        if (d->mask[strlen(d->mask)+1] || d->mask != d->patterns) {
             const char *old = d->mask;
             d->mask += strlen(d->mask)+1;
             if (!*d->mask) d->mask = d->patterns;
@@ -639,7 +643,12 @@ other:
     if (!d->done && (bits & MU_KEYBD) &&
         (d->modal || (mt_wind_get_int(0,WF_TOP,&top,g) && top == d->handle)) &&
         keyboard(d,ev,bridge)) ev->mwhich &= ~MU_KEYBD;
-    return d->done || bits == ev->mwhich || paint(d);
+    if (!d->done && bits != ev->mwhich && !paint(d)) return FALSE;
+    /* A caller waiting for button-down can immediately receive the same
+     * press again. Complete each handled click before returning to it. */
+    if ((bits & MU_BUTTON) && !(ev->mwhich & MU_BUTTON))
+        return mt_evnt_button(1,1,0,NULL,NULL,NULL,NULL,g) > 0;
+    return TRUE;
 }
 
 XFSL_DIALOG *aes_fslx_lookup(XFSL_DIALOG *dialog, ULONG token, AESGLOBAL *g)
@@ -752,8 +761,6 @@ static BOOL run_modal(XFSL_DIALOG *d, FSLX_CALLBACK *bridge)
             ev.msg,0,&ev.mx,&ev.my,&ev.mbutton,&ev.kstate,&ev.key,&ev.mclicks,g);
         if (ev.mwhich <= 0) { ok = FALSE; break; }
         ok = service(d,&ev,bridge);
-        if ((ev.mbutton & 1) && mt_evnt_button(1,1,0,NULL,NULL,NULL,NULL,g) <= 0)
-            ok = FALSE;
     }
     aes_fsel_end(&d->ui);
     return ok && d->ui.ok && !d->interrupted;

@@ -53,6 +53,23 @@ BOOL aes_fsel_prepare(FSEL_CONTEXT *c, AESGLOBAL *global)
             ob_center_metrics(t,&c->bounds,c->metrics.width,c->metrics.height,c->metrics.hbox);
         }
     }
+    /* Give sorting its own GEM object and hit area. The remaining objects
+     * in the resource copy belong to other trees and are unused here. */
+    {
+        OBJECT *t = c->objects, *sort = t+FS_SORT, *mask = t+FTITLE;
+        if (count != FS_SORT || count >= RS_NOBS) return FALSE;
+        t[FSCANCEL].ob_flags &= ~LASTOB;
+        *sort = *mask;
+        sort->ob_flags |= LASTOB;
+        sort->ob_next = FTITLE;
+        t[FCLSBOX].ob_next = FS_SORT;
+        sort->ob_width = 10*c->metrics.wchar;
+        mask->ob_x += sort->ob_width;
+        mask->ob_width -= sort->ob_width;
+        c->sort_text = *mask->ob_spec.tedinfo;
+        sort->ob_spec.tedinfo = &c->sort_text;
+        c->sort_text.te_color = (c->sort_text.te_color & 0xff00) | (IP_SOLID<<4) | LWHITE;
+    }
     if (c->bounds.g_x < 0 || c->bounds.g_y < 0 || c->bounds.g_w <= 0 || c->bounds.g_h <= 0 ||
         (LONG)c->bounds.g_x+c->bounds.g_w > c->metrics.width || (LONG)c->bounds.g_y+c->bounds.g_h > c->metrics.height) return FALSE;
     c->drives = aes_drive_map();

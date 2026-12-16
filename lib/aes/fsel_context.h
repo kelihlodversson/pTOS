@@ -7,13 +7,15 @@
 #include "layout.h"
 #include "overlay.h"
 #include "gem_rsc.h"
+/* The private selector tree ends at FSCANCEL in the resource. */
+#define FS_SORT (FSCANCEL+1)
 typedef struct aes_fsel_call {
     AESGLOBAL *global;
     AES_OVERLAY layer;
     LONG session;
     BOOL ok, display, mouse, keyboard, overlay;
     OBJECT objects[RS_NOBS], *trees[1];
-    TEDINFO teds[RS_NTED];
+    TEDINFO teds[RS_NTED], sort_text;
     char text[RS_TEXT_BYTES];
     GRECT bounds;
     LAYOUT_METRICS metrics;
