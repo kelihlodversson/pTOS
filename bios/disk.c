@@ -17,6 +17,7 @@
 #include "xfs_bio_disk.h"
 #endif
 #include "gemerror.h"
+#include "bios.h"
 #include "disk.h"
 #include "endian.h"
 #include "blkdev.h"
@@ -1396,6 +1397,10 @@ LONG DMAread(LONG sector, WORD count, UBYTE *buf, WORD major)
     UWORD unit = NUMFLOPPIES + major;
     LONG rc;
 
+#if CONF_WITH_PT_LOGIN
+    if (!bios_raw_disk_allowed())
+        return EACCDN;
+#endif
     rc = disk_rw(unit, RW_READ, sector, count, buf);
 
     /* TOS invalidates the i-cache here, so be compatible */
@@ -1408,5 +1413,9 @@ LONG DMAwrite(LONG sector, WORD count, const UBYTE *buf, WORD major)
 {
     UWORD unit = NUMFLOPPIES + major;
 
+#if CONF_WITH_PT_LOGIN
+    if (!bios_raw_disk_allowed())
+        return EACCDN;
+#endif
     return disk_rw(unit, RW_WRITE, sector, count, CONST_CAST(UBYTE *, buf));
 }

@@ -42,6 +42,9 @@
 #include "volumefs.h"
 #endif
 #include "ksched.h"
+#if CONF_WITH_PT_LOGIN
+#include "../bdos/kproc.h"
+#endif
 #if CONF_WITH_REGRESSION_TESTS
 #include "../tests/first_anchor/contract.h"
 #if CONF_WITH_X86_64_MEMTEST || CONF_WITH_EXIT_HANDOFF_TEST || CONF_WITH_PRIVATE_CLONE_TEST
@@ -788,16 +791,18 @@ static void bios_init(void)
     swv_vec = os_header.reseth; /* reset system on monitor change & jump to _main */
     vblsem = 1;
 
-#if CONF_WITH_CARTRIDGE
+#if CONF_WITH_CARTRIDGE && !CONF_WITH_PT_LOGIN
     /* Type 3 cartridge applications run before the boot disk. */
     KDEBUG(("run_cartridge_applications(3)\n"));
     run_cartridge_applications(3);
     KDEBUG(("after run_cartridge_applications()\n"));
 #endif
 
+#if !CONF_WITH_PT_LOGIN
     /* Boot hard disks */
     KDEBUG(("disk_try_dmaboot()\n"));
     disk_try_dmaboot();
+#endif
 
     KDEBUG(("bios_init() end\n"));
 }
@@ -1112,6 +1117,10 @@ void biosmain(void)
      * File steem/code/emulator.cpp, function intercept_bios(). */
     Drvmap();
 
+#if CONF_WITH_PT_LOGIN
+    /* Boot the administrator's system disk on both cold and warm starts. */
+    bootdev = default_bootdev = DEFAULT_BOOTDEV;
+#else
     /*
      * if it's not the first boot, we use the existing bootdev.
      * this allows a boot device that was selected via the welcome
@@ -1120,6 +1129,7 @@ void biosmain(void)
     default_bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
     if (FIRST_BOOT)
         bootdev = default_bootdev;
+#endif
 
 #if CONF_WITH_ROM_DATA_TEST
     rom_data_test();
@@ -1148,7 +1158,7 @@ void biosmain(void)
 
     KDEBUG(("bootflags = 0x%02x\n", bootflags));
 
-#if CONF_WITH_BOOT_SECTOR
+#if CONF_WITH_BOOT_SECTOR && !CONF_WITH_PT_LOGIN
     /* boot eventually from a block device (floppy or harddisk) */
     blkdev_boot();
 #endif
@@ -1174,6 +1184,20 @@ void biosmain(void)
 
 #if ENABLE_RESET_RESIDENT
     run_reset_resident();       /* see comments above */
+#endif
+
+#if CONF_WITH_PT_LOGIN
+    {
+        char path[] = "A:\\LOGIN.APP";
+        LONG result = EDRIVE;
+
+        if (bootdev >= 0 && bootdev < 26) {
+            path[0] += bootdev;
+            result = boot_exec_vectors(PE_LOADGO, path, 0, TRUE);
+        }
+        kcprintf("pt/login: session ended (%ld)\n", (long)result);
+    }
+    goto halt_system;
 #endif
 
 #if CONF_WITH_CLI
@@ -1208,6 +1232,9 @@ void biosmain(void)
     }
 #endif
 
+#if CONF_WITH_PT_LOGIN
+halt_system:
+#endif
 #if CONF_WITH_SHUTDOWN
     /* try to shutdown the machine / close the emulator */
     shutdown();
@@ -1400,8 +1427,19 @@ void bconout_str(WORD handle, const char* str)
  * drive = drive #: 0 = A:, 1 = B:, etc
  */
 
+#if CONF_WITH_PT_LOGIN
+BOOL bios_raw_disk_allowed(void)
+{
+    return kproc_effective_uid(run) == 0;
+}
+#endif
+
 LONG lrwabs(WORD r_w, UBYTE *adr, WORD numb, WORD first, WORD drive, LONG lfirst)
 {
+#if CONF_WITH_PT_LOGIN
+    if (!bios_raw_disk_allowed())
+        return EACCDN;
+#endif
 #if CONF_WITH_NATIVE_ABI
     /*
      * (long)adr, not (LONG)adr: on ARM/x86-64, protect_wlwwwl()'s matching

@@ -1788,42 +1788,6 @@ static LONG xfs_file_eof(XFS_FILE *file)
     return ((ULONG)file->fp.pos >= attr.size) ? 1 : 0;
 }
 
-static LONG xfs_file_datime(XFS_FILE *file, UWORD *time, UWORD *date, WORD wrt)
-{
-    XFS_DOS_ATTR attr;
-    LONG rc;
-
-    if (file->fp.dev->datime) {
-        UWORD stamp[2];
-        long result;
-
-        if (wrt) {
-            stamp[0] = *time;
-            stamp[1] = *date;
-        }
-        result = file->fp.dev->datime(&file->fp, stamp, wrt);
-        if (result < INT32_MIN || result > INT32_MAX)
-            return ERANGE;
-        if (result == E_OK && !wrt) {
-            *time = stamp[0];
-            *date = stamp[1];
-        }
-        return (LONG)result;
-    }
-    if (wrt)
-        return EACCDN;
-
-    rc = xfs_fstat(file, &attr);
-    if (rc < 0)
-        return rc;
-
-    *time = attr.time;
-    *date = attr.date;
-
-    return E_OK;
-}
-
-
 /* Driver calls can reenter GEMDOS and close the last descriptor. Defer group
  * exit through cursor completion and final unpin, including on disk errors.
  * The enclosing GEMDOS boundary delivers cancellation after its own cleanup. */

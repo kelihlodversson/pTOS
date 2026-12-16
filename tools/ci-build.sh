@@ -30,5 +30,10 @@ for product in *.img *.prg *.st *.s19 *.stc *.rom *.adf *.sym \
     fi
 done
 
+if grep -qx 'CONF_WITH_PT_LOGIN=y' .config; then
+    cp pt/login.app "products/$config/LOGIN.APP"
+    cp -R obj/ldso/runtime/GEMSYS "products/$config/"
+fi
+
 # Prepare the system and test disk for the Hatari MMU jobs.
 tools/ci-hatari.sh --prepare "$config"

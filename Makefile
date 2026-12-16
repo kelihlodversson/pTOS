@@ -548,6 +548,11 @@ else
 EMUDESK_PRG =
 endif
 
+ifeq ($(CONF_WITH_PT_LOGIN),y)
+image-extra += pt/login.app
+endif
+TOCLEAN += pt/login.app
+
 TOCLEAN += *.img *.map *.elf *.prg *.st *.s19 *.stc *.rom *.adf *.sym *.efi
 
 #
@@ -1535,6 +1540,10 @@ endif
 #
 ifeq ($(CONF_EXTERNAL_DESK),y)
 include desk/program.mk
+endif
+
+ifeq ($(CONF_WITH_PT_LOGIN),y)
+include pt/program.mk
 endif
 
 # Stage the native SDK runtime beside the ELF interpreter.

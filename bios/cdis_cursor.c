@@ -37,7 +37,7 @@ static void restore(void)
     if (!cursor.base) return;
     screen_get_current_mode_desc(&mode);
     bytes = (cursor.right-cursor.left)*cursor.bytes;
-    if (cursor.base == physbase() && cursor.pitch == mode.pitch &&
+    if (cursor.base == screen_scanout_base() && cursor.pitch == mode.pitch &&
         cursor.width == mode.width && cursor.height == mode.height && cursor.bytes == pixel_bytes(&mode)) {
         for (y = cursor.top; y < cursor.bottom; y++)
             memcpy(cursor.base + (ULONG)y*cursor.pitch + cursor.left*cursor.bytes,
@@ -68,7 +68,7 @@ static void present(void)
     if (!cursor.visible || cursor.paused) return;
     screen_get_current_mode_desc(&mode);
     bytes = pixel_bytes(&mode);
-    if (!bytes || !physbase()) return;
+    if (!bytes || !screen_scanout_base()) return;
     left = cursor.x - (cursor.form.mf_xhot & 15);
     top = cursor.y - (cursor.form.mf_yhot & 15);
     right = left+16; bottom = top+16;
@@ -78,7 +78,7 @@ static void present(void)
     cursor.left = left < 0 ? 0 : left;
     cursor.top = top < 0 ? 0 : top;
     cursor.right = right; cursor.bottom = bottom;
-    cursor.base = (UBYTE *)physbase();
+    cursor.base = (UBYTE *)screen_scanout_base();
     cursor.width = mode.width; cursor.height = mode.height;
     cursor.pitch = mode.pitch; cursor.bytes = bytes;
     fg = cursor_colour(cursor.form.mf_fg,bytes);
@@ -105,7 +105,7 @@ static void present(void)
 
 BOOL cdis_cursor_intersects(LONG left, LONG top, LONG right, LONG bottom)
 {
-    return cursor.base && cursor.base == physbase() && cursor.left < right &&
+    return cursor.base && cursor.base == screen_scanout_base() && cursor.left < right &&
            cursor.right > left && cursor.top < bottom && cursor.bottom > top;
 }
 

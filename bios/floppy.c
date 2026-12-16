@@ -17,6 +17,7 @@
 #include "xfs_bio_disk.h"
 #endif
 #include "gemerror.h"
+#include "bios.h"
 #include "floppy.h"
 #include "disk.h"
 #include "dma.h"
@@ -784,6 +785,12 @@ LONG floprd(UBYTE *buf, LONG filler, WORD dev,
 {
 #if CONF_WITH_XFS_BIO
     LONG rc;
+#endif
+#if CONF_WITH_PT_LOGIN
+    if (!bios_raw_disk_allowed())
+        return EACCDN;
+#endif
+#if CONF_WITH_XFS_BIO
     if (!IS_VALID_FLOPPY_DEVICE(dev))
         return EUNDEV;
     rc = xfs_bio_raw_access(dev, 0, 1, FALSE);
@@ -797,6 +804,10 @@ LONG floprd(UBYTE *buf, LONG filler, WORD dev,
 LONG flopwr(const UBYTE *buf, LONG filler, WORD dev,
             WORD sect, WORD track, WORD side, WORD count)
 {
+#if CONF_WITH_PT_LOGIN
+    if (!bios_raw_disk_allowed())
+        return EACCDN;
+#endif
 #if CONF_WITH_XFS_BIO
     if (!IS_VALID_FLOPPY_DEVICE(dev))
         return EUNDEV;
@@ -848,8 +859,7 @@ LONG flopwr(const UBYTE *buf, LONG filler, WORD dev,
  * at least 1KB in length (actually 2*SECTOR_SIZE in this implementation).
  */
 
-LONG flopver(WORD *buf, LONG filler, WORD dev,
-             WORD sect, WORD track, WORD side, WORD count)
+static LONG floppy_verify(WORD *buf, WORD dev, WORD sect, WORD track, WORD side, WORD count)
 {
     LONG rc = 0L;
     WORD *bad = buf;
@@ -947,6 +957,16 @@ LONG flopver(WORD *buf, LONG filler, WORD dev,
     return rc;
 }
 
+LONG flopver(WORD *buf, LONG filler, WORD dev,
+             WORD sect, WORD track, WORD side, WORD count)
+{
+#if CONF_WITH_PT_LOGIN
+    if (!bios_raw_disk_allowed())
+        return EACCDN;
+#endif
+    return floppy_verify(buf, dev, sect, track, side, count);
+}
+
 /*==== xbios flopfmt ======================================================*/
 
 LONG flopfmt(UBYTE *buf, WORD *skew, WORD dev, WORD spt,
@@ -961,6 +981,10 @@ LONG flopfmt(UBYTE *buf, WORD *skew, WORD dev, WORD spt,
 
 #define APPEND(b, count) do { memset(s, b, count); s += count; } while(0)
 
+#if CONF_WITH_PT_LOGIN
+    if (!bios_raw_disk_allowed())
+        return EACCDN;
+#endif
     if (!IS_VALID_FLOPPY_DEVICE(dev))
         return EUNDEV;          /* unknown disk */
 
@@ -1065,7 +1089,7 @@ LONG flopfmt(UBYTE *buf, WORD *skew, WORD dev, WORD spt,
         return err;
 
     /* verify sectors and store bad sector numbers in buf */
-    err = flopver((WORD *)buf, 0L, dev, 1, track, side, spt);
+    err = floppy_verify((WORD *)buf, dev, 1, track, side, spt);
     if (err)
         return err;
     if (*(WORD *)buf != 0)
@@ -1257,7 +1281,7 @@ static WORD flopio_ver(UBYTE *buf, WORD rw, WORD dev, WORD sect, WORD track, WOR
 
     if ((rw & RW_WRITE) && (err == 0) && fverify)
     {
-        err = flopver((WORD *)dskbufp, 0L, dev, sect, track, side, count);
+        err = floppy_verify((WORD *)dskbufp, dev, sect, track, side, count);
         /*
          * flopver() returns 0 if it only encounters EREADF/ESECNF, but
          * the buffer will contain one or more non-zero sector numbers.
