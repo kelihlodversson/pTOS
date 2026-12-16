@@ -1,7 +1,7 @@
 /* GEMDOS descriptor readiness and scheduler-backed monotonic waits. */
 #include "emutos.h"
 #include "bdosstub.h"
-#include "biosbind.h"
+#include "../bios/bios.h"
 #include "console.h"
 #include "fpoll_kernel.h"
 #include "fs.h"
@@ -93,7 +93,7 @@ static LONG bios_status(WORD handle, UWORD events)
 
     if ((events & FS_READY_READ) && console_input_status(HXFORM(handle)))
         ready |= FS_READY_READ;
-    if ((events & FS_READY_WRITE) && Bcostat(HXFORM(handle)))
+    if ((events & FS_READY_WRITE) && bcostat(HXFORM(handle)))
         ready |= FS_READY_WRITE;
     return ready;
 }

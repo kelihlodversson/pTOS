@@ -14,6 +14,7 @@
 #include "fs.h"
 #include "bdosstub.h"
 #include "gemerror.h"
+#include "../bios/bios.h"
 #include "biosbind.h"
 #include "console.h"
 #include "string.h"
@@ -601,7 +602,7 @@ static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL us
         for (n = 0; n < len; n++) {
             if (handle->bios == H_Console) {
                 if (!tabout(dev, bytes[n])) return n ? n : EINTR;
-            } else if (!Bconout(dev, bytes[n]))
+            } else if (!bconout(dev, bytes[n]))
                 break;
         }
         /* Preserve the legacy return for a negative count. */

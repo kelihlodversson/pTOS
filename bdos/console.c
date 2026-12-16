@@ -21,7 +21,7 @@
 #include "fs.h"
 #include "proc.h"
 #include "console.h"
-#include "biosbind.h"
+#include "../bios/bios.h"
 #include "bdosstub.h"
 #include "string.h"
 #include "process_files.h"
@@ -195,7 +195,7 @@ static long constat(int h)
 
     bufptr = buffer[h];
 
-    return (bufptr->add > bufptr->remove) ? -1L : Bconstat(h);
+    return (bufptr->add > bufptr->remove) ? -1L : bconstat(h);
 }
 
 long console_input_status(WORD device)
@@ -218,7 +218,7 @@ long xconstat(void)
  */
 long xconostat(void)
 {
-    return Bcostat(standard_device(1));
+    return bcostat(standard_device(1));
 }
 
 
@@ -227,7 +227,7 @@ long xconostat(void)
  */
 long xprtostat(void)
 {
-    return Bcostat(standard_device(3));
+    return bcostat(standard_device(3));
 }
 
 
@@ -245,7 +245,7 @@ long xauxistat(void)
  */
 long xauxostat(void)
 {
-    return Bcostat(standard_device(2));
+    return bcostat(standard_device(2));
 }
 
 
@@ -262,12 +262,12 @@ static BOOL conbrk(int h)
 
     if (ksched_console_break_pending()) return FALSE;
     stop = 0;
-    if (Bconstat(h))
+    if (bconstat(h))
     {
         bufptr = buffer[h];
         do
         {
-            c = LOBYTE(ch = Bconin(h));
+            c = LOBYTE(ch = bconin(h));
             switch(c) {
             case ctrlc:
                 /* comments for the following used to say: "flush BDOS
@@ -288,7 +288,7 @@ static BOOL conbrk(int h)
                 if (bufptr->add < bufptr->remove + KBBUFSZ)
                     bufptr->glbkbchar[bufptr->add++ & KBBUFMASK] = ch;
                 else
-                    Bconout(h, 7);
+                    bconout(h, 7);
                 break;
             }
         } while (stop);
@@ -316,7 +316,7 @@ static void buflush(TYPEAHEAD *bufptr)
 static BOOL conout(int h, int ch)
 {
     if (!conbrk(h)) return FALSE;
-    Bconout(h,ch);              /* output character to console */
+    bconout(h,ch);              /* output character to console */
     if ((unsigned char)ch >= ' ')
         glbcolumn[h]++;         /* keep track of screen column */
     else if (ch == cr)
@@ -384,7 +384,7 @@ static void cookdout(int h, int ch)
  */
 long xauxout(WORD ch)
 {
-    return Bconout(standard_device(2), ch);
+    return bconout(standard_device(2), ch);
 }
 
 
@@ -393,7 +393,7 @@ long xauxout(WORD ch)
  */
 long xprtout(WORD ch)
 {
-    return Bconout(standard_device(3), ch);
+    return bconout(standard_device(3), ch);
 }
 
 
@@ -419,7 +419,7 @@ static long getch(int h)
         }
     }
 
-    return Bconin(h);
+    return bconin(h);
 }
 
 long console_try_input(WORD device)
@@ -494,7 +494,7 @@ long xnecin(void)
  */
 long xauxin(void)
 {
-    return Bconin(standard_device(2));
+    return bconin(standard_device(2));
 }
 
 
@@ -515,7 +515,7 @@ long xrawio(WORD parm)
     if (parm == 0xFF)
         return constat(device) ? getch(device) : 0L;
 
-    Bconout(device, parm);
+    bconout(device, parm);
     return 0; /* dummy */
 }
 

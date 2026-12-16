@@ -1,6 +1,6 @@
 /* Device nodes on V:/dev. GPL-2.0-or-later. */
 #include "emutos.h"
-#include "biosbind.h"
+#include "../bios/bios.h"
 #include "console.h"
 #include "devfs.h"
 #include "fpipe.h"
@@ -448,7 +448,7 @@ static long _cdecl device_ready(const FILEPTR *file, UWORD events, UQUAD *next_t
     device = HXFORM(character_handle(file));
     if ((events & FS_READY_READ) && console_input_status(device))
         ready |= FS_READY_READ;
-    if ((events & FS_READY_WRITE) && Bcostat(device))
+    if ((events & FS_READY_WRITE) && bcostat(device))
         ready |= FS_READY_WRITE;
     if (next_tick && (events & (FS_READY_READ | FS_READY_WRITE)) != ready) {
         *next_tick = fpoll_now() + 1;
