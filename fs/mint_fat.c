@@ -33,7 +33,7 @@
  * 6f27d043a6940e0cc5d830a74856bb51c2c373f1. */
 #include "mint_fat_port.h"
 #if CONF_WITH_PT_LOGIN
-#include "tosvars.h"
+#include "blkdev.h"
 #endif
 
 static PTOS_FS_DEFAULTS fat_defaults;
@@ -4129,7 +4129,7 @@ fatfs_getxattr (fcookie *fc, XATTR *xattr)
 #if CONF_WITH_PT_LOGIN
     /* The boot volume holds the login binary, its libraries and credentials.
      * Authorize by the directory entry, so case and FAT aliases agree. */
-    if (c->dev == bootdev) {
+    if (c->dev == DEFAULT_BOOTDEV) {
         xattr->uid = xattr->gid = 0;
         if (c->info.attr & FA_DIR) {
             BOOL etc = c->dir == RCOOKIE(c->dev)->stcl &&

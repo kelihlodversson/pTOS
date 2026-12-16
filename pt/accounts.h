@@ -18,6 +18,7 @@ struct login_paths {
     char passwd[16];
     char shadow[16];
     char pending[18];
+    char transaction[18];
     char backup[18];
 };
 

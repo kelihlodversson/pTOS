@@ -73,10 +73,12 @@ any FAT permissions configured in PTOS.INI. An appropriately provisioned RAM
 filesystem can also hold writable data. The boot medium and any maintenance
 access to it must be trusted.
 
-The password update stages and flushes shadow.new, retains the previous file
-as shadow.old, installs the replacement and flushes the filesystem. The
-greeter checks these reserved filenames on the next attempt to recover an
-interrupted update. Manage passwd and shadow offline.
+The password update stages and flushes shadow.new, then writes and flushes
+an empty shadow.txn marker before replacing shadow with a separate copy.
+The next login can finish an interrupted update while both reserved files
+are present. Manage passwd and shadow offline. If shadow.old exists from a
+previous greeter build, check the FAT volume and restore a valid shadow file
+offline before removing the old transaction files.
 
 The greeter opens a native AES session through libaes (CUIS input and CDIS
 rendering). Use Tab or click to move between the user name and masked password

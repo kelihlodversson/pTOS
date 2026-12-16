@@ -41,36 +41,67 @@ void login_paths_init(struct login_paths *paths, char drive)
     snprintf(paths->passwd, sizeof paths->passwd, "%c:\\etc\\passwd", drive);
     snprintf(paths->shadow, sizeof paths->shadow, "%c:\\etc\\shadow", drive);
     snprintf(paths->pending, sizeof paths->pending, "%c:\\etc\\shadow.new", drive);
+    snprintf(paths->transaction, sizeof paths->transaction, "%c:\\etc\\shadow.txn", drive);
     snprintf(paths->backup, sizeof paths->backup, "%c:\\etc\\shadow.old", drive);
 }
 
 /* Check names without following links. The kernel protects the whole directory,
  * including temporary copies of shadow on filesystems with fixed file modes. */
-static int account_file(const char *path)
+static int account_file(const char *path, long maximum)
 {
     struct stat64 info;
 
     if (lstat64(path, &info) < 0)
         return errno == ENOENT ? 0 : -1;
     return S_ISREG(info.st_mode) && info.st_uid == 0 &&
-           !(info.st_mode & 0022) && info.st_size <= DATABASE_SIZE ? 1 : -1;
+           !(info.st_mode & 0022) && info.st_size <= maximum ? 1 : -1;
+}
+
+/* Keep the synced staged file intact until the replacement and removal of
+ * the transaction marker are durable. A retry can rewrite a partial shadow. */
+static int install_shadow(const struct login_paths *paths)
+{
+    unsigned char bytes[4096];
+    FILE *input = fopen(paths->pending, "rb");
+    FILE *output = NULL;
+    size_t count;
+    int ok = 0;
+
+    if (!input)
+        return 0;
+    count = fread(bytes, 1, sizeof bytes, input);
+    if (count && !ferror(input))
+        output = fopen(paths->shadow, "wb");
+    if (output) {
+        while (count && fwrite(bytes, 1, count, output) == count)
+            count = fread(bytes, 1, sizeof bytes, input);
+        ok = !count && !ferror(input) && fflush(output) == 0 && Fsync(fileno(output)) >= 0;
+        if (fclose(output) != 0)
+            ok = 0;
+    }
+    if (fclose(input) != 0)
+        ok = 0;
+    if (!ok || Sync() < 0 || unlink(paths->transaction) < 0 || Sync() < 0)
+        return 0;
+
+    if (unlink(paths->pending) == 0)
+        Sync();
+    return 1;
 }
 
 static int recover_shadow(const struct login_paths *paths)
 {
-    int current = account_file(paths->shadow);
-    int backup = account_file(paths->backup);
-    int pending = account_file(paths->pending);
+    int current = account_file(paths->shadow, DATABASE_SIZE);
+    int pending = account_file(paths->pending, DATABASE_SIZE);
+    int transaction = account_file(paths->transaction, 0);
 
-    if (current < 0 || backup < 0 || pending < 0 || (!current && !backup))
+    /* A backup from an older greeter may share FAT clusters with shadow.
+     * Leave the volume intact for offline recovery of such an update. */
+    if (current < 0 || pending < 0 || transaction < 0 || account_file(paths->backup, DATABASE_SIZE) != 0)
         return 0;
-    if (!current && (rename(paths->backup, paths->shadow) < 0 || Sync() < 0))
-        return 0;
-    if (current && backup && unlink(paths->backup) < 0)
-        return 0;
-    if (pending && unlink(paths->pending) < 0)
-        return 0;
-    return (!backup && !pending) || Sync() >= 0;
+    if (transaction)
+        return pending && Sync() >= 0 && install_shadow(paths);
+    return current && (!pending || (unlink(paths->pending) == 0 && Sync() >= 0));
 }
 
 static int read_line(struct account_reader *reader, char line[LINE_SIZE])
@@ -248,7 +279,7 @@ enum login_result login_authenticate(const struct login_paths *paths, const char
     etc[0] = paths->passwd[0];
     if (today <= 0 || lstat64(etc, &directory) < 0 || !S_ISDIR(directory.st_mode) ||
         directory.st_uid != 0 || (directory.st_mode & 0077) ||
-        account_file(paths->passwd) != 1 || !recover_shadow(paths))
+        account_file(paths->passwd, DATABASE_SIZE) != 1 || !recover_shadow(paths))
         return LOGIN_DATABASE_ERROR;
     if (!*name || strpbrk(name, ":\r\n"))
         return LOGIN_DENIED;
@@ -281,7 +312,7 @@ static int new_hash(const struct login_paths *paths, const char *name, const cha
     FILE *file;
     int valid;
 
-    if (lookup_shadow(paths, name, &entry) != 1 || account_file(paths->key) != 1)
+    if (lookup_shadow(paths, name, &entry) != 1 || account_file(paths->key, LOGIN_SALT_KEY_SIZE) != 1)
         return 0;
     file = fopen(paths->key, "rb");
     if (!file)
@@ -352,6 +383,7 @@ int login_change_password(const struct login_paths *paths, const char *name,
 {
     char hash[HASH_SIZE];
     struct login_account account;
+    FILE *transaction;
     int staged;
 
     if (strlen(password) < 15 || !strcmp(password, old_password) ||
@@ -360,14 +392,10 @@ int login_change_password(const struct login_paths *paths, const char *name,
         return 0;
     staged = stage_shadow(paths, name, hash, today);
     login_clear(hash, sizeof hash);
-    if (!staged)
+    if (!staged || Sync() < 0)
         return 0;
-    /* FAT Frename requires a vacant destination. Keep the flushed original
-     * until the replacement is visible and synced. Startup recovers either
-     * side of the two renames, including after a writeback failure. */
-    if (rename(paths->shadow, paths->backup) < 0 || Sync() < 0 ||
-        rename(paths->pending, paths->shadow) < 0 || Sync() < 0)
+    transaction = fopen(paths->transaction, "wb");
+    if (!transaction || fclose(transaction) != 0 || Sync() < 0)
         return 0;
-    unlink(paths->backup);
-    return 1;
+    return install_shadow(paths);
 }
