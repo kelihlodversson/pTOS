@@ -217,6 +217,7 @@ typedef LONG FUNC(WORD argc,char **argv);
 #define cursor_left()   escape('D')
 #define cursor_right()  escape('C')
 #define enable_cursor() escape('e')
+LONG emucon_bios_key(void);
 #ifdef CLI_USE_SSYSTEM
 LONG emucon_editor_mode(void);
 LONG emucon_command_mode(void);
@@ -227,7 +228,7 @@ void emucon_console_out(UBYTE byte);
 #define constat()       emucon_console_status()
 #define conout(c)       emucon_console_out((UBYTE)(c))
 #else
-#define conin()         Bconin(2)
+#define conin()         emucon_bios_key()
 #define constat()       Bconstat(2)
 #define emucon_editor_mode() 0L
 #define emucon_command_mode() 0L

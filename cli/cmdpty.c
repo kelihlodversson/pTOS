@@ -64,17 +64,6 @@ static LONG reject_console_key(void)
     return CTL_C;
 }
 
-static LONG read_pty_key(void)
-{
-    const LONG bios_eof = 0x0000ff1aL;
-    LONG key;
-
-    do {
-        key = Bconin(2);
-    } while (key == EINTR);
-    return key < 0 || key == bios_eof ? EMUCON_CONSOLE_CLOSED : key;
-}
-
 LONG emucon_console_in(void)
 {
     LONG key;
@@ -83,8 +72,8 @@ LONG emucon_console_in(void)
 
     /* Physical consoles return Atari bytes and BIOS scan codes directly. */
     if (!pty_console)
-        return Bconin(2);
-    key = pending_key >= 0 ? pending_key : read_pty_key();
+        return emucon_bios_key();
+    key = pending_key >= 0 ? pending_key : emucon_bios_key();
     pending_key = -1;
     /* Many PTY clients send DEL for Backspace. Honor the configured erase
      * byte while keeping DEL as a distinct Atari Delete for BS terminals. */
@@ -110,7 +99,7 @@ LONG emucon_console_in(void)
     }
 
     while (remaining--) {
-        key = read_pty_key();
+        key = emucon_bios_key();
         if (key == EMUCON_CONSOLE_CLOSED)
             return key;
         if (key < 0x80 || key > 0xbf) {
