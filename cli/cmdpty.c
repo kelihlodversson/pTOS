@@ -25,8 +25,10 @@ LONG emucon_editor_mode(void)
     rc = Fcntl(-1, (long)&cooked, PTOS_TCGETS);
     if (rc)
         return pty_console ? rc : 0;
-    if (!pty_console)
+    if (!pty_console) {
         (void)Psignal(MINT_SIGINT, (long)command_interrupt);
+        (void)Psignal(MINT_SIGQUIT, (long)command_interrupt);
+    }
     pty_console = TRUE;
     raw = cooked;
     raw.iflag = raw.oflag = raw.lflag = 0;
