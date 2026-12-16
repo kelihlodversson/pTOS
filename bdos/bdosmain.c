@@ -1301,10 +1301,8 @@ restrt:
 
             if ((mode & MODE_FSM) == FO_DIRECTORY)
                 return EPTHNF;
-            if (mode & MODE_FSM) {
-                if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
-                if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
-            }
+            if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
+            if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
             return process_files_open_console(native_fd ? INT32_MAX : INT16_MAX, fd_flags);
         }
 #if !CONF_WITH_VOLUMEFS

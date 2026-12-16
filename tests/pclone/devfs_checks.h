@@ -314,14 +314,15 @@ static void test_bios_console(void)
                      Ssystem((short)0xfffe, (long)dimensions, sizeof(dimensions)) == sizeof(dimensions) &&
                      dimensions[0] == 40, "BIOS console dimensions reflect subsequent PTY resizes");
 
-    alias = Fopen("con:", 0x40 | 2 | FO_NOINHERIT | FO_CLOFORK);
+    alias = Fopen("con:", 2 | FO_NOINHERIT | FO_CLOFORK);
     ptest_assert_msg(alias >= 0 && Fcntl(alias, 0, F_GETFD) == (FD_CLOEXEC | FD_CLOFORK) &&
                      Fwrite(alias, 1, "a") == 1 && pty_wait_byte(master, 'a'),
-                     "CON: duplicates the process console with its requested descriptor flags");
+                     "CON: keeps requested descriptor flags with default sharing");
     if (alias >= 0) (void)Fclose(alias);
-    alias = trap_1_wlw(0x3d, (long)"Con:", 2);
-    ptest_assert_msg(alias >= 0 && Fwrite(alias, 1, "o") == 1 &&
-                     pty_wait_byte(master, 'o'), "classic Fopen also duplicates the bound console");
+    alias = trap_1_wlw(0x3d, (long)"Con:", 2 | FO_NOINHERIT | FO_CLOFORK);
+    ptest_assert_msg(alias >= 0 && Fcntl(alias, 0, F_GETFD) == (FD_CLOEXEC | FD_CLOFORK) &&
+                     Fwrite(alias, 1, "o") == 1 && pty_wait_byte(master, 'o'),
+                     "classic Fopen keeps console descriptor flags with default sharing");
     if (alias >= 0) (void)Fclose(alias);
 
 #if defined(TEST_WITH_SIGNALS)

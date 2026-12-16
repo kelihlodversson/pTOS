@@ -78,8 +78,9 @@ its BIOS console and standard streams.
 Save the current console with `Fdup(-1)` and restore it with
 `Fforce(-1, saved)`. `Fclose(-1)` releases a redirect and restores the
 physical console. Opening `CON:` while redirected duplicates the console's
-open file description. The explicit device path `V:/dev/con` opens the
-physical console.
+open file description. The new descriptor honors `FO_NOINHERIT` and
+`FO_CLOFORK` independently of the sharing flags. The device path
+`V:/dev/con` opens the physical console.
 
 BIOS output to a PTY writes one byte without newline conversion and returns
 a byte count or a GEMDOS error. The PTY's termios settings govern incoming
