@@ -2972,6 +2972,9 @@ with only the prefix cancels the matching claim. Each overlapping launch
 has its own private AES ID. After an exchange closes, its AES ID can serve
 another launch with a new incarnation. libaes checks both the sender and
 incarnation and drains unrelated messages within the original timeout.
+The terminal can resolve an AES ID with mt_appl_peer_endpoint and compare
+the result to the incarnation. Once they no longer match, the terminal
+can release the offer if its PTY slave has never been opened.
 
 libaes attaches the slave to the console program's standard input, output
 and error. It preserves the original working directory, arguments and

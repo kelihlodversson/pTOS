@@ -407,6 +407,12 @@ short mt_appl_find(const char *name, AESGLOBAL *global)
 }
 
 
+int32_t mt_appl_peer_endpoint(int16_t id, AESGLOBAL *global)
+{
+    LONG session = aes_application_session(global);
+    return session < 0 ? session : client_by_id(session,id);
+}
+
 short mt_appl_search(short mode, char *name, short *type, short *id, AESGLOBAL *global)
 {
     LONG session = aes_application_session(global), after, result;
