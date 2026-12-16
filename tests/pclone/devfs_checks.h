@@ -1,7 +1,9 @@
 /* Exercise devfs and Unix98 PTYs through the public GEMDOS interfaces. */
 #include <mint/dreadents.h>
+#include <mint/fopen.h>
 #include <mint/poll.h>
 #include "../../include/fpipe.h"
+#include "../../include/mintsignal.h"
 #include "../../include/ptos_process.h"
 #include "../../include/pty_abi.h"
 
@@ -236,6 +238,15 @@ static void pty_test_write_ready(long master, long slave)
 }
 
 #if defined(TEST_WITH_FORK)
+#if defined(TEST_WITH_SIGNALS)
+static volatile long bios_alarm;
+
+static void bios_alarm_handler(long signal)
+{
+    bios_alarm = signal;
+}
+#endif
+
 static int pty_wait_byte(long master, unsigned char expected)
 {
     POLLFD ready = {master, PTOS_POLLIN, 0};
@@ -251,9 +262,11 @@ static void test_bios_console(void)
     char *args[] = {image, role, NULL}, *env[] = {NULL};
     PEXECVE_LAUNCH launch = { .process_fd = -1 };
     struct ptos_termios term;
+    struct ptos_winsize window = { 12, 24, 192, 192 };
+    uint16_t dimensions[4];
     char first_path[40], second_path[40];
     int32_t unlocked = 0;
-    long master, peer, slave = -1, other = -1, saved = -1, child, alias, stdout_saved;
+    long master, peer, slave = -1, other = -1, saved = -1, child, alias, stdout_saved, physical;
     long physical_ready = Bcostat(2);
     unsigned char byte;
 
@@ -283,10 +296,43 @@ static void test_bios_console(void)
                      Fwrite(master, 1, "\r") == 1 && Bconstat(2) == -1 &&
                      Bconin(2) == '\r' && Bconstat(2) == 0,
                      "BIOS readiness and input follow the slave");
-    alias = Fopen("con:", 2);
-    ptest_assert_msg(alias >= 0 && Fwrite(alias, 1, "a") == 1 &&
-                     pty_wait_byte(master, 'a'), "CON: opens the process console");
+    term.cc[PTOS_PTY_VMIN] = 6;
+    ptest_assert_msg(Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS) == 0 &&
+                     Fwrite(master, 1, "v") == 1 && Bconstat(2) == -1 &&
+                     Bconin(2) == 'v' && Bconstat(2) == 0,
+                     "BIOS polls for a single byte even when the stream VMIN is larger");
+    term.cc[PTOS_PTY_VMIN] = 1;
+    (void)Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS);
+
+    ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&window, PTOS_TIOCSWINSZ) == 0 &&
+                     Ssystem((short)0xfffe, (long)dimensions, sizeof(dimensions)) == sizeof(dimensions) &&
+                     dimensions[0] == 24 && dimensions[1] == 12 && dimensions[2] == 8,
+                     "BIOS console dimensions follow the PTY");
+    window.cols = 40;
+    window.xpixel = 320;
+    ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&window, PTOS_TIOCSWINSZ) == 0 &&
+                     Ssystem((short)0xfffe, (long)dimensions, sizeof(dimensions)) == sizeof(dimensions) &&
+                     dimensions[0] == 40, "BIOS console dimensions reflect subsequent PTY resizes");
+
+    alias = Fopen("con:", 0x40 | 2 | FO_NOINHERIT | FO_CLOFORK);
+    ptest_assert_msg(alias >= 0 && Fcntl(alias, 0, F_GETFD) == (FD_CLOEXEC | FD_CLOFORK) &&
+                     Fwrite(alias, 1, "a") == 1 && pty_wait_byte(master, 'a'),
+                     "CON: duplicates the process console with its requested descriptor flags");
     if (alias >= 0) (void)Fclose(alias);
+
+#if defined(TEST_WITH_SIGNALS)
+    if (Psignal(MINT_SIGALRM, (long)bios_alarm_handler) >= 0 && Tmalarm(30) == 0) {
+        long read_result = Bconin(2);
+        long delivered = bios_alarm;
+
+        ptest_assert_msg(read_result == -128 && delivered == MINT_SIGALRM,
+                         "the signal handler runs before returning to the interrupted BIOS reader");
+        (void)Tmalarm(0);
+    } else {
+        ptest_assert_msg(0, "arm a signal to interrupt the BIOS console read");
+    }
+    (void)Psignal(MINT_SIGALRM, MINT_SIG_DFL);
+#endif
 
     stdout_saved = Fdup(1);
     ptest_assert_msg(stdout_saved >= 0 && Fforce(1, other) == 0 &&
@@ -338,6 +384,11 @@ static void test_bios_console(void)
                      "master hangup reaches BIOS input and output");
     ptest_assert_msg(Fforce(-1, saved) == 0 && Bcostat(2) == physical_ready,
                      "restore the saved physical console after hangup");
+    physical = Fopen("V:/dev/con", 2);
+    ptest_assert_msg(physical >= 0 && Fforce(-1, physical) == 0 &&
+                     Fwrite(physical, 0, "") == 0,
+                     "a devfs console descriptor remains physical when bound to BIOS");
+    if (physical >= 0) (void)Fclose(physical);
 done:
     if (master >= 0) (void)Fclose(master);
     if (peer >= 0) (void)Fclose(peer);

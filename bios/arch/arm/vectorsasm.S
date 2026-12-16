@@ -137,6 +137,24 @@ C_SYM(arm_svc_unhandled):
 // ==== Trap 13 - BIOS entry point ==========================================
 
 C_SYM(biostrap):
+#if CONF_WITH_PROCESS_ASPACES && CONF_WITH_SIGNALS
+        // Console calls can block on a PTY. Keep a full user return frame
+        // for its signal handler, just as on the GEMDOS entry.
+        uxth    ip, r1
+        cmp     ip, #2
+        bne     4f
+        cmp     r0, #1
+        blo     4f
+        cmp     r0, #3
+        bls     5f
+        cmp     r0, #8
+        bne     4f
+5:      mrs     ip, spsr
+        and     ip, ip, #0x1f
+        cmp     ip, #0x10
+        beq     C_SYM(arm_bios_console_svc)
+4:
+#endif
         // funcion number is in r0 and arguments in r1-rN
         // For normal eabi C functions, only ther first 4 args are in registers,
         // so we push r4-r11 to the stack.  r1-r3 are saved too: the C handler

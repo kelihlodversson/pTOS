@@ -722,6 +722,8 @@ char *packit(char *s, char *d);
 long xsetdrv(WORD drv);
 long xgetdrv(void);
 LONG fs_handle_lookup(PROCESS_FD h, FS_HANDLE *handle);
+long fs_read_physical_bios(WORD bios, long len, void *buffer);
+long fs_write_physical_bios(WORD bios, long len, const void *buffer);
 OFD  *getofd(int h);
 
 

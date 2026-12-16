@@ -349,14 +349,14 @@ static long _cdecl character_read(FILEPTR *file, char *buffer, long len)
         *buffer = (char)byte;
         return 1;
     }
-    return xread_fd(device, len, buffer);
+    return fs_read_physical_bios(device, len, buffer);
 }
 
 static long _cdecl character_write(FILEPTR *file, const char *buffer, long len)
 {
     WORD device = character_handle(file);
 
-    return device ? xwrite_fd(device, len, (void *)buffer) : len;
+    return device ? fs_write_physical_bios(device, len, buffer) : len;
 }
 
 static long _cdecl character_seek(FILEPTR *file, long offset, int whence)

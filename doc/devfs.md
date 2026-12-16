@@ -89,6 +89,10 @@ Backspace, Tab and Delete, and returns `0x0000ff1a` at EOF. BIOS readiness
 returns `-1` when ready and zero otherwise. The foreground process group
 and hangup use the same PTY state as ordinary I/O.
 
+`Ssystem(S_CONSOLE_DIM, ...)` reports the bound PTY's configured rows and
+columns. A launcher can update them with `PTOS_TIOCSWINSZ` as its terminal
+window changes size.
+
 BIOS device 5 continues to address the physical raw screen. FreeMiNT can
 redirect device 5 through its controlling terminal with VT52 quoting. The
 process console redirect in pt/OS applies to device 2.

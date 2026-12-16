@@ -185,6 +185,28 @@ static void signal_syscall_return(struct uframe *f, BOOL returning)
         f->lr = handler;
     }
 }
+
+void arm_bios_console_dispatch(struct uframe *f);
+
+void arm_bios_console_dispatch(struct uframe *f)
+{
+    const WORD fn = f->r[0], device = f->r[1];
+    extern const PFLONG bios_vecs[];
+
+#if CONF_WITH_USER_CALLBACKS
+    kproc_record_rsp(run, f->usp);
+    if (!user_callback_syscall_allowed((13ULL << 32) | f->r[0], f->r[1])) {
+        f->r[0] = EACCDN;
+        return;
+    }
+#endif
+    /* Entry admits only BIOS functions 1, 2, 3 and 8 for device 2. */
+    if (fn == 3)
+        f->r[0] = ((LONG (*)(WORD, WORD))bios_vecs[fn])(device, (WORD)f->r[2]);
+    else
+        f->r[0] = ((LONG (*)(WORD))bios_vecs[fn])(device);
+    signal_syscall_return(f, FALSE);
+}
 #endif
 
 void arm_gemdos_dispatch(struct uframe *f)

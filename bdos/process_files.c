@@ -842,7 +842,7 @@ LONG process_files_bind_bios(PD *pd, PROCESS_FD descriptor, WORD bios)
     return error;
 }
 static LONG duplicate_binding(PD *source, PROCESS_FD descriptor, PD *target,
-                              PROCESS_FD destination, PROCESS_FD max_fd)
+                              PROCESS_FD destination, PROCESS_FD max_fd, UBYTE fd_flags)
 {
     PROCESS_FILES *table=kproc_files(target);
     FS_FILE_REFERENCE reference=FS_FILE_REFERENCE_INIT;
@@ -888,7 +888,7 @@ static LONG duplicate_binding(PD *source, PROCESS_FD descriptor, PD *target,
     if (table->retiring || table->snapshot || binding->generation!=empty ||
         (binding->state!=FILE_EMPTY && binding->file) ||
         (reference.owned && !fs_reference_publishable(&reference))) { error=EACCDN;goto done; }
-    binding->fd_flags=0;
+    binding->fd_flags=fd_flags;
     binding->generation=generation;
     binding->incarnation=incarnation;
     binding->file=file.slot;
@@ -910,8 +910,8 @@ done:
     kproc_release(target_owner);kproc_release(owner);return error;
 }
 
-LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target,
-                             PROCESS_FD destination, PROCESS_FD max_fd)
+static LONG duplicate_with_flags(PD *source, PROCESS_FD descriptor, PD *target,
+                                 PROCESS_FD destination, PROCESS_FD max_fd, UBYTE fd_flags)
 {
     if (destination == -1) {
         PROCESS_FILES *table = kproc_files(target);
@@ -922,7 +922,18 @@ LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target,
         if (destination < 0)
             return destination;
     }
-    return duplicate_binding(source, descriptor, target, destination, max_fd);
+    return duplicate_binding(source, descriptor, target, destination, max_fd, fd_flags);
+}
+
+LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target,
+                             PROCESS_FD destination, PROCESS_FD max_fd)
+{
+    return duplicate_with_flags(source, descriptor, target, destination, max_fd, 0);
+}
+
+LONG process_files_open_console(PROCESS_FD max_fd, UBYTE fd_flags)
+{
+    return duplicate_with_flags(run, PROCESS_CONSOLE_FD, run, -1, max_fd, fd_flags);
 }
 
 LONG process_files_force_console(PD *target, PROCESS_FD source)
@@ -932,7 +943,7 @@ LONG process_files_force_console(PD *target, PROCESS_FD source)
 
         return fs_handle_lookup(source, &file);
     }
-    return duplicate_binding(run, source, target, PROCESS_CONSOLE_FD, INT32_MAX);
+    return duplicate_binding(run, source, target, PROCESS_CONSOLE_FD, INT32_MAX, 0);
 }
 
 LONG process_files_force_bios(PD *pd,PROCESS_FD descriptor,WORD bios)

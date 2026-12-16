@@ -2148,6 +2148,16 @@ BOOL xfs_handle_is_pty_slave(const FS_HANDLE *handle)
 #endif
 }
 
+LONG xfs_handle_pty_bios_input_status(const FS_HANDLE *handle)
+{
+#if CONF_WITH_VOLUMEFS
+    return pty_bios_input_status(&handle->slot->f_xfs->fp);
+#else
+    UNUSED(handle);
+    return 0;
+#endif
+}
+
 LONG xfs_handle_pty_bios_output(const FS_HANDLE *handle, UBYTE byte, BOOL status)
 {
 #if CONF_WITH_VOLUMEFS

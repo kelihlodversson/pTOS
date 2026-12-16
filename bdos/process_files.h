@@ -84,6 +84,7 @@ LONG process_files_receive(PD *, FS_FILE_REFERENCE *, unsigned,
                            struct kproc_user_copy *, UBYTE, PROCESS_FD max_fd);
 LONG process_files_bind_bios(PD *,PROCESS_FD descriptor,WORD bios);
 LONG process_files_force_bios(PD *,PROCESS_FD descriptor,WORD bios);
+LONG process_files_open_console(PROCESS_FD max_fd, UBYTE fd_flags);
 LONG process_files_force_console(PD *target, PROCESS_FD source);
 LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target, PROCESS_FD destination, PROCESS_FD max_fd);
 LONG process_files_close_begin(PD *,PROCESS_FD descriptor,PROCESS_FILE_CLOSE *);

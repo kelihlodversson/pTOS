@@ -83,8 +83,8 @@ LONG xsysconf(WORD which);
  * range (a negative WORD, the same idiom S_INQUIRE already uses) so it
  * can never collide with a real MiNT mode.
  *
- * Returns the BIOS console dimensions to native applications on all
- * supported architectures.
+ * Returns the dimensions of the process's BIOS console. A bound PTY with
+ * a configured window size supplies its current dimensions.
  *
  * arg1 is a struct console_dim*, arg2 is sizeof(*arg1) as the caller
  * knows it -- not a fixed size, so the struct can grow in a later pTOS

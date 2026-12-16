@@ -468,23 +468,27 @@ long ixlseek(OFD *p,long n)
  *   bios()
  */
 
+long fs_read_physical_bios(WORD bios, long len, void *buffer)
+{
+    int dev = HXFORM(bios);
+
+    /* GEMDOS console input takes a positive 15-bit count. */
+    if (len <= 0 || len > 0x7fffL)
+        return 0;
+    if (len == 1) {
+        long ch = conin(dev);
+
+        if (ch < 0) return ch;
+        *(char *)buffer = ch;
+        return 1;
+    }
+    return cgets(dev, (int)len, buffer);
+}
+
 static long read_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL user)
 {
-    if (handle->bios) {
-        int dev = HXFORM(handle->bios);
-
-        /* GEMDOS console input takes a positive 15-bit count. */
-        if (len <= 0 || len > 0x7fffL)
-            return 0;
-        if (len == 1) {
-            long ch = conin(dev);
-
-            if (ch < 0) return ch;
-            *(char *)ubufr = ch;
-            return 1;
-        }
-        return cgets(dev, (int)len, ubufr);
-    }
+    if (handle->bios)
+        return fs_read_physical_bios(handle->bios, len, ubufr);
     if (handle->slot->f_xfs) {
         if (user)
             return xfs_handle_user_transfer(handle, FALSE, len, ubufr);
@@ -592,22 +596,26 @@ long ixread(OFD *p, long len, void *ubufr)
  *   bios()
  */
 
+long fs_write_physical_bios(WORD bios, long len, const void *buffer)
+{
+    const UBYTE *bytes = buffer;
+    int dev = HXFORM(bios);
+    long n;
+
+    for (n = 0; n < len; n++) {
+        if (bios == H_Console) {
+            if (!tabout(dev, bytes[n])) return n ? n : EINTR;
+        } else if (!bconout(dev, bytes[n]))
+            break;
+    }
+    /* Preserve the legacy return for a negative count. */
+    return n < len ? n : len;
+}
+
 static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL user)
 {
-    if (handle->bios) {
-        const UBYTE *bytes = ubufr;
-        int dev = HXFORM(handle->bios);
-        long n;
-
-        for (n = 0; n < len; n++) {
-            if (handle->bios == H_Console) {
-                if (!tabout(dev, bytes[n])) return n ? n : EINTR;
-            } else if (!bconout(dev, bytes[n]))
-                break;
-        }
-        /* Preserve the legacy return for a negative count. */
-        return n < len ? n : len;
-    }
+    if (handle->bios)
+        return fs_write_physical_bios(handle->bios, len, ubufr);
     if (handle->slot->f_xfs) {
         if (user)
             return xfs_handle_user_transfer(handle, TRUE, len, ubufr);
@@ -708,7 +716,8 @@ BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD da
         break;
     }
     case BIOS_CON_INPUT_STATUS:
-        *result = bios_file_ready(&handle, FS_READY_READ);
+        *result = pty_slave ? xfs_handle_pty_bios_input_status(&handle) :
+                              bios_file_ready(&handle, FS_READY_READ);
         break;
     }
     return TRUE;

@@ -130,9 +130,15 @@ long xopen_bounded(const char *name, WORD mod, LONG max_fd)
     }
     if (!strncasecmp(name, "CON:", sizeof("CON:")) &&
         process_files_binding_generation(run, PROCESS_CONSOLE_FD)) {
-        if ((mod & 0x70) == FO_DIRECTORY)
+        UBYTE fd_flags = 0;
+
+        if ((mod & MODE_FSM) == FO_DIRECTORY)
             return EPTHNF;
-        return process_files_duplicate(run, PROCESS_CONSOLE_FD, run, -1, max_fd);
+        if (mod & MODE_FSM) {
+            if (mod & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
+            if (mod & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
+        }
+        return process_files_open_console(max_fd, fd_flags);
     }
     ofd_reap();
     return xfs_do_open_bounded(name, mod, max_fd);

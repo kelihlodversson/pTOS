@@ -85,6 +85,17 @@ static PTY_PAIR *pty_pair(const FILEPTR *file)
     return (PTY_PAIR *)(uintptr_t)file->devinfo;
 }
 
+BOOL pty_console_winsize(struct ptos_winsize *window)
+{
+    FS_HANDLE console;
+
+    if (fs_handle_lookup(PROCESS_CONSOLE_FD, &console) != E_OK || console.bios ||
+        !xfs_handle_is_pty_slave(&console))
+        return FALSE;
+    *window = pty_pair(&console.slot->f_xfs->fp)->winsize;
+    return window->cols && window->rows;
+}
+
 #if CONF_WITH_SIGNALS
 static PTY_PAIR *session_pty(UQUAD session)
 {
@@ -577,6 +588,13 @@ LONG pty_bios_output(FILEPTR *file, UBYTE byte, BOOL status)
     if (status)
         return !pty_hung_up(file) && output_room(pty_pair(file), FALSE);
     return pty_write_data(file, (const char *)&byte, 0, 1, TRUE);
+}
+
+LONG pty_bios_input_status(const FILEPTR *file)
+{
+    /* A BIOS read requests one byte, even when the stream VMIN is larger. */
+    return (file->flags & MODE_FAC) != WO_MODE &&
+           (pty_pair(file)->input.ready || pty_hung_up(file)) ? -1 : 0;
 }
 
 static long _cdecl pty_seek(FILEPTR *file, long offset, int whence)

@@ -1276,11 +1276,20 @@ LONG bconstat(WORD handle)        /* GEMBIOS character_input_status */
     return 0L;
 }
 
+static BOOL redirected_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD data, LONG *result)
+{
+    if (!gemdos_bios_console(operation, device, data, result))
+        return FALSE;
+    /* The transfer has released its pins and restored the disk-error target. */
+    ksched_cancel_point();
+    return TRUE;
+}
+
 static LONG bios_1(WORD handle)
 {
     LONG result;
 
-    if (gemdos_bios_console(BIOS_CON_INPUT_STATUS, &handle, 0, &result))
+    if (redirected_console(BIOS_CON_INPUT_STATUS, &handle, 0, &result))
         return result;
     return bconstat(handle);
 }
@@ -1326,7 +1335,7 @@ static LONG bios_2(WORD handle)
 {
     LONG result;
 
-    if (gemdos_bios_console(BIOS_CON_INPUT, &handle, 0, &result))
+    if (redirected_console(BIOS_CON_INPUT, &handle, 0, &result))
         return result;
     return bconin(handle);
 }
@@ -1361,7 +1370,7 @@ static LONG bios_3(WORD handle, WORD what)
 {
     LONG result;
 
-    if (gemdos_bios_console(BIOS_CON_OUTPUT, &handle, what, &result))
+    if (redirected_console(BIOS_CON_OUTPUT, &handle, what, &result))
         return result;
     return bconout(handle, what);
 }
@@ -1604,7 +1613,7 @@ static LONG bios_8(WORD handle)
 {
     LONG result;
 
-    if (gemdos_bios_console(BIOS_CON_OUTPUT_STATUS, &handle, 0, &result))
+    if (redirected_console(BIOS_CON_OUTPUT_STATUS, &handle, 0, &result))
         return result;
     return bcostat(handle);
 }

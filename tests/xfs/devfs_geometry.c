@@ -19,8 +19,8 @@ LONG pty_hold(PTY_PAIR *pair) { (void)pair; abort(); }
 void pty_release(PTY_PAIR *pair) { (void)pair; abort(); }
 long console_input_status(WORD device) { (void)device; abort(); }
 long console_try_input(WORD device) { (void)device; abort(); }
-long xread_fd(PROCESS_FD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
-long xwrite_fd(PROCESS_FD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
+long fs_read_physical_bios(WORD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
+long fs_write_physical_bios(WORD fd, long len, const void *data) { (void)fd; (void)len; (void)data; abort(); }
 long pty_ready(const FILEPTR *file, UWORD events) { (void)file; (void)events; abort(); }
 long _cdecl pty_ioctl_spec(const FILEPTR *file, UWORD cmd, XFS_IOCTL_SPEC *spec)
 { (void)file; (void)cmd; (void)spec; abort(); }

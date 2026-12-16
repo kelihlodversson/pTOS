@@ -270,7 +270,8 @@ static void signal_syscall_return(SYSCALL_M68K_FRAME *frame, BOOL returning)
     VADDR handler, stack, bridge;
     ULONG signal;
 
-    if (!ksignal_backend_ready() || frame->format != 0x84 || (frame->sr & 0x2000))
+    if (!ksignal_backend_ready() || (frame->format != 0x84 && frame->format != 0xb4) ||
+        (frame->sr & 0x2000))
         return;
     if (returning && frame->d[0] == E_OK && ksignal_restore(frame->pc, &image)) {
         memcpy(frame, &image.frame, sizeof(*frame));
@@ -419,6 +420,10 @@ BOOL m68k_user_trap(SYSCALL_M68K_FRAME *f)
     trap = vector / 4 - 32;
     if (trap == 13 || trap == 14) {
         m68k_user_biosxbios(f, trap);
+#if CONF_WITH_SIGNALS
+        if (trap == 13)
+            signal_syscall_return(f, FALSE);
+#endif
     } else if (trap == 1) {
         WORD fn = gemdos_call(f);
 #if CONF_WITH_USER_CALLBACKS

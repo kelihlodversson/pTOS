@@ -75,6 +75,10 @@
         .endm
 
         native_full_svc C_SYM(enter), C_SYM(arm_gemdos_dispatch)
+#if CONF_WITH_SIGNALS
+        .globl C_SYM(arm_bios_console_svc)
+        native_full_svc C_SYM(arm_bios_console_svc), C_SYM(arm_bios_console_dispatch)
+#endif
 #if CONF_WITH_USER_CALLBACKS
         .globl C_SYM(arm_callback_svc)
         native_full_svc C_SYM(arm_callback_svc), C_SYM(arm_user_callback_service)
