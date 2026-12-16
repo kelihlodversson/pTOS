@@ -6,8 +6,8 @@
 #include <errno.h>
 #include <mint/mintbind.h>
 #include <sys/types.h>
+#include <stdint.h>
 #include "job_control.h"
-#include "pty_abi.h"
 
 /* The 1.0.6 libc headers omit these MiNT errno values. */
 #ifndef EPERM
@@ -29,7 +29,7 @@ static __inline__ long __ptos_job_result(long result)
 static __inline__ long __ptos_job_call(short operation, pid_t pid, pid_t group)
 {
     if (pid < 0 || pid > 32767 || group < 0 || group > 32767) {
-        errno = EINVAL;
+        errno = (operation == PTOS_JOB_GETSID || operation == PTOS_JOB_GETPGID) ? ESRCH : EINVAL;
         return -1;
     }
     return __ptos_job_result(trap_1_wwww(GEMDOS_PJOBCONTROL, operation, (short)pid, (short)group));

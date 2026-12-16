@@ -12,6 +12,11 @@
 #define PTOS_JOB_GETPGID 2
 #define PTOS_JOB_SETPGID 3
 
+/* Terminal job-control requests carried by GEMDOS Fcntl. */
+#define PTOS_TIOCGPGRP 0x540f
+#define PTOS_TIOCSPGRP 0x5410
+#define PTOS_TIOCGSID  0x5429
+
 #define PTOS_WAIT_NOHANG    1
 #define PTOS_WAIT_UNTRACED  2
 #define PTOS_WAIT_CONTINUED 4
