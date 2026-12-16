@@ -221,6 +221,14 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
         return ksignal_call(fn, ARG_P(1), 0, 0);
     case GEMDOS_PSIGRETURN: case GEMDOS_PSIGPENDING: case GEMDOS_PAUSE:
         return ksignal_call(fn, 0, 0, 0);
+    case GEMDOS_TALARM: case GEMDOS_TMALARM:
+        return ksignal_call(fn, ARG_P(1), 0, 0);
+    case GEMDOS_TSETITIMER:
+#if CONF_WITH_NATIVE_ABI
+        return ksignal_setitimer(ARG_W(1), ARG_P(2), ARG_P(3), ARG_P(4), ARG_P(5));
+#else
+        return ksignal_setitimer(ARG_W(1), ARG_P(2), ARG_P(4), ARG_P(6), ARG_P(8));
+#endif
 #endif
     case GEMDOS_PFORK:
     case GEMDOS_PVFORK:

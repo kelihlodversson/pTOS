@@ -8,6 +8,7 @@
 #include "kheap.h"
 #include "kowner.h"
 #include "ksched.h"
+#include "fpoll_kernel.h"
 #include "procmem.h"
 #include "fs.h"
 #include "proc.h"
@@ -21,6 +22,7 @@ extern PD *run;
 #define SIG_UNMASKABLE (1UL | SIG_BIT(MINT_SIGKILL) | SIG_BIT(MINT_SIGSTOP) | SIG_BIT(MINT_SIGCONT))
 #define SIG_FLAGS (MINT_SA_NOCLDSTOP | MINT_SA_NODEFER | MINT_SA_RESETHAND)
 #define SIG_MAX_DEPTH 8
+#define ALARM_TICK_MS 5
 
 struct ksignal_frame {
     struct ksignal_frame *previous;
@@ -114,6 +116,199 @@ void ksignal_post_process(KPROC *process, WORD signal)
     }
 }
 
+/* The monotonic tick and timer queue have one CPU owner. Mutations exclude
+ * local IRQs. The queue borrows the PROCESS records until their teardown. */
+static KSIGNAL_TIMER *alarm_queue;
+
+static UQUAD alarm_ticks(UQUAD ms)
+{
+    return (ms + ALARM_TICK_MS - 1) / ALARM_TICK_MS;
+}
+
+static void alarm_insert(KSIGNAL_TIMER *timer)
+{
+    KSIGNAL_TIMER **link = &alarm_queue;
+
+    while (*link && (*link)->deadline <= timer->deadline)
+        link = &(*link)->next;
+    timer->next = *link;
+    *link = timer;
+}
+
+static void alarm_remove(KSIGNAL_TIMER *timer)
+{
+    KSIGNAL_TIMER **link = &alarm_queue;
+
+    if (!timer->process)
+        return;
+    while (*link != timer)
+        link = &(*link)->next;
+    *link = timer->next;
+    timer->next = NULL;
+    timer->process = NULL;
+}
+
+static void alarm_arm(KSIGNAL_TIMER *timer, KPROC *process, UQUAD now, UQUAD ms)
+{
+    alarm_remove(timer);
+    if (ms) {
+        timer->process = process;
+        /* Discard the partial tick during which the timer was armed. */
+        timer->deadline = now + 1 + alarm_ticks(ms);
+        alarm_insert(timer);
+    }
+}
+
+static KSIGNAL_TIMER *alarm_merge(KSIGNAL_TIMER *left, KSIGNAL_TIMER *right)
+{
+    KSIGNAL_TIMER *head, **tail = &head;
+
+    while (left && right) {
+        KSIGNAL_TIMER **first = left->deadline <= right->deadline ? &left : &right;
+        *tail = *first;
+        *first = (*first)->next;
+        tail = &(*tail)->next;
+    }
+    *tail = left ? left : right;
+    return head;
+}
+
+/* Sort only the rearmed timers using adjacent runs of doubling length. */
+static KSIGNAL_TIMER *alarm_sort(KSIGNAL_TIMER *batch)
+{
+    KSIGNAL_TIMER *runs[sizeof(ULONG) * 8] = {0};
+    unsigned slot;
+
+    if (!batch->next)
+        return batch;
+    while (batch) {
+        KSIGNAL_TIMER *run = batch;
+
+        batch = batch->next;
+        run->next = NULL;
+        for (slot = 0; runs[slot]; slot++) {
+            run = alarm_merge(runs[slot], run);
+            runs[slot] = NULL;
+        }
+        runs[slot] = run;
+    }
+    for (slot = 0; slot < ARRAY_SIZE(runs); slot++)
+        batch = alarm_merge(runs[slot], batch);
+    return batch;
+}
+
+void ksignal_timer_tick(UQUAD now)
+{
+    if (alarm_queue && alarm_queue->deadline <= now) {
+        KOWNER_GUARD guard;
+        KSIGNAL_TIMER *rearm = NULL;
+
+        kowner_enter(&guard, KOWNER_PROCESS);
+        while (alarm_queue && alarm_queue->deadline <= now) {
+            KSIGNAL_TIMER *timer = alarm_queue;
+            KPROC *process = timer->process;
+
+            alarm_queue = timer->next;
+            if (timer->interval_ms) {
+                timer->deadline = now + alarm_ticks(timer->interval_ms);
+                timer->next = rearm;
+                rearm = timer;
+            } else {
+                timer->next = NULL;
+                timer->process = NULL;
+            }
+            kproc_signal_process_owned(process, MINT_SIGALRM);
+        }
+        if (rearm)
+            alarm_queue = alarm_merge(alarm_queue, alarm_sort(rearm));
+        kowner_leave(&guard);
+    }
+}
+
+void ksignal_cancel_timers(KSIGNAL_PROCESS *state)
+{
+    uintptr_t irq = kowner_irq_save();
+    alarm_remove(&state->alarm);
+    alarm_remove(&state->itimer);
+    kowner_irq_restore(irq);
+}
+
+static LONG alarm_remaining(const KSIGNAL_TIMER *timer, UQUAD now, ULONG unit_ms)
+{
+    UQUAD remaining;
+
+    if (!timer->process || timer->deadline <= now)
+        return 0;
+    remaining = ((timer->deadline - now) * ALARM_TICK_MS + unit_ms - 1) / unit_ms;
+    return remaining > INT32_MAX ? INT32_MAX : (LONG)remaining;
+}
+
+static LONG signal_alarm(KPROC *process, LONG duration, ULONG unit_ms)
+{
+    KSIGNAL_TIMER *timer = &kproc_signals(process)->alarm;
+    uintptr_t irq = kowner_irq_save();
+    UQUAD now = fpoll_now();
+    LONG previous = alarm_remaining(timer, now, unit_ms);
+
+    if (duration >= 0)
+        alarm_arm(timer, process, now, (UQUAD)duration * unit_ms);
+    kowner_irq_restore(irq);
+    return previous;
+}
+
+LONG ksignal_setitimer(WORD which, UQUAD interval, UQUAD value,
+                       UQUAD old_interval, UQUAD old_value)
+{
+    KTHREAD *thread = signal_current();
+    KPROC *process;
+    KSIGNAL_TIMER *timer;
+    KPROC_USER_COPY out_interval = {0}, out_value = {0};
+    LONG interval_ms = 0, value_ms = 0, previous;
+    LONG error = E_OK;
+
+    if (!thread || which != MINT_ITIMER_REAL)
+        return EINVFN;
+    if (interval >= USER_VA_LIMIT || value >= USER_VA_LIMIT ||
+        old_interval >= USER_VA_LIMIT || old_value >= USER_VA_LIMIT)
+        return EIMBA;
+    if (interval)
+        error = kproc_copy_from_user_checked(&interval_ms, (VADDR)interval, sizeof(interval_ms));
+    if (!error && value)
+        error = kproc_copy_from_user_checked(&value_ms, (VADDR)value, sizeof(value_ms));
+    if (error)
+        return error;
+    if (interval_ms < 0 || value_ms < 0)
+        return EINVAL;
+
+    /* Fault in both output ranges before taking the snapshot. A failed
+     * request leaves the timer unchanged. The resident copies cannot yield. */
+    if (old_interval)
+        error = kproc_user_copy_begin(&out_interval, (VADDR)old_interval, sizeof(LONG), TRUE);
+    if (!error && old_value)
+        error = kproc_user_copy_begin(&out_value, (VADDR)old_value, sizeof(LONG), TRUE);
+    if (!error) {
+        uintptr_t irq = kowner_irq_save();
+        UQUAD now = fpoll_now();
+
+        process = kthread_process(thread);
+        timer = &kproc_signals(process)->itimer;
+        previous = alarm_remaining(timer, now, 1);
+        if ((old_interval && !kproc_user_copy_write(&out_interval, &timer->interval_ms)) ||
+            (old_value && !kproc_user_copy_write(&out_value, &previous))) {
+            error = EIMBA;
+        } else {
+            if (interval)
+                timer->interval_ms = interval_ms;
+            if (value)
+                alarm_arm(timer, process, now, value_ms);
+        }
+        kowner_irq_restore(irq);
+    }
+    kproc_user_copy_end(&out_value);
+    kproc_user_copy_end(&out_interval);
+    return error;
+}
+
 void ksignal_pipe(void)
 {
     KTHREAD *thread = signal_current();
@@ -195,6 +390,10 @@ static LONG set_action(KTHREAD *thread, WORD signal, const MINT_SIGACTION *actio
     if (old_address && !kproc_user_copy_write(&copy, &old))
         error = EIMBA;
     if (!error && action) {
+        KOWNER_GUARD guard;
+
+        /* Timer expiry can select a fatal disposition in IRQ context. */
+        kowner_enter(&guard, KOWNER_PROCESS);
         if (allocated) {
             signals->actions = allocated;
             allocated = NULL;
@@ -211,6 +410,7 @@ static LONG set_action(KTHREAD *thread, WORD signal, const MINT_SIGACTION *actio
             signals->actions[signal] = next;
         /* MiNT unblocks this signal in the installing execution. */
         state->mask &= ~SIG_BIT(signal);
+        kowner_leave(&guard);
     }
     kfree(allocated);
     kproc_user_copy_end(&copy);
@@ -293,6 +493,10 @@ LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3)
         return signal_pause(thread, (ULONG)arg1, fn == GEMDOS_PSIGPAUSE);
     case GEMDOS_PSIGRETURN:             /* native entry authenticates Psigreturn */
         return state->frame ? E_OK : EACCDN;
+    case GEMDOS_TALARM:
+        return signal_alarm(kthread_process(thread), (LONG)arg1, 1000);
+    case GEMDOS_TMALARM:
+        return signal_alarm(kthread_process(thread), (LONG)arg1, 1);
     default:
         return EINVFN;
     }

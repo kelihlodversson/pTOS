@@ -2604,6 +2604,10 @@ void test_pclone(void)
                          "anchored Pexec(0) child's Pexec(200) chain completes once");
         ptest_assert_msg(Pwaitpid(-1,1,0) == -33L,"anchored Pexec(200) subject reaped by Pexec(0) only");
         ptest_assert_msg(Fdelete("EXEC200.TMP") == 0,"anchored Pexec(200) test file");
+#if defined(TEST_WITH_SIGNALS)
+        ptest_assert_msg(test_launch(0, "EXEC200.TOS", "S") == 72,
+                         "masked alarm survives anchored exec and armed timer retires on exit");
+#endif
 #if PCLONE_NESTED_CARRIER
         /* And as a synchronously nested child: replaced through its
          * launcher frame, and this Pexec(0) returns its final status. */
@@ -2611,6 +2615,10 @@ void test_pclone(void)
         pclone_nest_synchronous(1);
         ptest_assert_msg(test_launch(0, "EXEC200.TOS", "N") == 70,
                          "nested Pexec(200) relaunch completes once through the launcher");
+#if defined(TEST_WITH_SIGNALS)
+        ptest_assert_msg(test_launch(0, "EXEC200.TOS", "S") == 72,
+                         "masked alarm survives nested exec and armed timer retires on exit");
+#endif
         pclone_nest_synchronous(0);
         ptest_assert_msg(Fdelete("EXEC200.TMP") == 0,"nested Pexec(200) test file");
 #endif

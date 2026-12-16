@@ -1705,7 +1705,7 @@ void xterm(UWORD rc)
             resident_len = proc_resident_len;
         }
 #endif
-        if (proc_defer_exit(p, rc, resident, resident_len)) {
+        if (proc_defer_exit(p, &rc, resident, resident_len)) {
 #if CONF_WITH_PROCMEM
             if (resident) proc_resident_pd = NULL;
 #endif

@@ -365,12 +365,39 @@ void kproc_signal_clear(KPROC *process, WORD signal)
     kowner_leave(&guard);
 }
 
+LONG kproc_signal_process_owned(KPROC *target, WORD signal)
+{
+    KTHREAD *member;
+    BOOL eligible = FALSE;
+
+    if (!target->started || !target->aspace || !target->pd ||
+        target->completed || target->disposal_state != PROCESS_LIVE)
+        return EFILNF;
+    for (member = target->threads; member; member = *kthread_next_link(member)) {
+        if (!kthread_is_executing(member))
+            continue;
+        eligible = TRUE;
+        /* Stop/continue need the scheduler's job-control states. */
+        if (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
+            signal == MINT_SIGTTIN || signal == MINT_SIGTTOU || signal == MINT_SIGCONT)
+            return EINVFN;
+        if (signal && ksignal_fatal_unmasked(member, signal)) {
+            if (!request_signal_exit(target, signal))
+                return EFILNF;
+            ksched_irq_notify();
+            return E_OK;
+        }
+    }
+    if (!eligible)
+        return EFILNF;
+    ksignal_post_process(target, signal);
+    return E_OK;
+}
+
 LONG kproc_signal_pid(WORD pid, WORD signal)
 {
     KPROC *target;
-    KTHREAD *member;
     KOWNER_GUARD guard;
-    BOOL eligible, fatal;
     LONG result = EFILNF;
 
     if (signal < 0 || signal >= MINT_NSIG)
@@ -383,35 +410,7 @@ LONG kproc_signal_pid(WORD pid, WORD signal)
     for (target = kproc_list; target; target = target->next) {
         if (target->pid != (LONG)(pid < 0 ? -(LONG)pid : pid))
             continue;
-        if (target->started && target->aspace && target->pd &&
-            !target->completed && target->disposal_state == PROCESS_LIVE) {
-            eligible = fatal = FALSE;
-            for (member = target->threads; member; member = *kthread_next_link(member)) {
-                if (!kthread_is_executing(member))
-                    continue;
-                eligible = TRUE;
-                if (signal && ksignal_fatal_unmasked(member, signal)) {
-                    fatal = TRUE;
-                    break;
-                }
-            }
-            if (eligible) {
-                /* Stop/continue need the scheduler's job-control states. */
-                if (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
-                    signal == MINT_SIGTTIN || signal == MINT_SIGTTOU ||
-                    signal == MINT_SIGCONT)
-                    result = EINVFN;
-                else if (fatal) {
-                    if (request_signal_exit(target, signal)) {
-                        ksched_irq_notify();
-                        result = E_OK;
-                    }
-                } else {
-                    ksignal_post_process(target, signal);
-                    result = E_OK;
-                }
-            }
-        }
+        result = kproc_signal_process_owned(target, signal);
         break;
     }
     kowner_leave(&guard);
@@ -1099,6 +1098,9 @@ static void kproc_complete_owned(PD *pd, UWORD status)
 {
     KPROC *process = kproc_find(pd);
     if (process && !process->completed) {
+#if CONF_WITH_SIGNALS
+        ksignal_cancel_timers(&process->signals);
+#endif
         process->exit_status = status;
         __asm__ volatile ("" : : : "memory"); /* Publish payload before the IRQ-visible flag. */
         process->completed = TRUE;
@@ -2997,19 +2999,26 @@ static BOOL kproc_prepare_thread_exit_handoff_owned(KPROC *process, KTHREAD *thr
      * sibling's continuation. Only the final PROCESS handoff must wait. */
     if (process->user_copies || (!thread && process->threads)) return FALSE;
     process->disposal_state = PROCESS_EXIT_HANDOFF;
+#if CONF_WITH_SIGNALS
+    ksignal_cancel_timers(&process->signals);
+#endif
     return TRUE;
 }
-BOOL kproc_prepare_thread_exit_handoff(KPROC *process, KTHREAD *thread, BOOL *final)
+BOOL kproc_prepare_thread_exit_handoff(KPROC *process, KTHREAD *thread, BOOL *final, UWORD *status)
 {
     KOWNER_GUARD owner_guard;
     BOOL result;
 
-    if (!final)
+    if (!final || !status)
         return FALSE;
     kowner_enter(&owner_guard, KOWNER_PROCESS);
     result = kproc_prepare_thread_exit_handoff_owned(process, thread);
-    if (result)
+    if (result) {
         *final = process->disposal_state == PROCESS_EXIT_HANDOFF;
+        /* Commit the status with the handoff so an IRQ cannot change the
+         * final PROCESS's exit reason after the caller snapshots it. */
+        (void)kproc_group_status_owned(process, status);
+    }
     kowner_leave(&owner_guard);
     return result;
 }
@@ -3171,6 +3180,9 @@ static KPROC *kproc_claim_destroy(PD *pd)
         process->disposal_state=PROCESS_DISPOSING;
         process->destroying_pd=pd;
         process->file_cleanup_started=TRUE;
+#if CONF_WITH_SIGNALS
+        ksignal_cancel_timers(&process->signals);
+#endif
     }
     kowner_leave(&guard);
     return process;

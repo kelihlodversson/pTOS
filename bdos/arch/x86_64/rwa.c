@@ -129,7 +129,7 @@ BOOL proc_defer_observer(PD *pd, KPROC *observer)
     return TRUE;
 }
 
-BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
+BOOL proc_defer_exit(PD *pd, UWORD *status, BOOL resident, ULONG resident_len)
 {
     KPROC *process;
     struct kthread *thread = NULL;
@@ -148,17 +148,17 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
     }
 #endif
     thread = ksched_exit_thread(pd);
-    if (!kproc_prepare_thread_exit_handoff(process, thread, &final)) {
+    if (!kproc_prepare_thread_exit_handoff(process, thread, &final, status)) {
         kproc_release(process);
         return FALSE;
     }
     launch->exit_process = process;
     launch->exit_final = final;
-    launch->exit_status = status;
+    launch->exit_status = *status;
     launch->exit_resident = resident;
     launch->exit_resident_len = resident_len;
 #if CONF_WITH_X86_64_MEMTEST
-    x86_64_memtest_exit_handoff(process, pd, launch->stack_phys, status, 0);
+    x86_64_memtest_exit_handoff(process, pd, launch->stack_phys, *status, 0);
 #endif
     return TRUE;
 }

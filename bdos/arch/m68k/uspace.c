@@ -148,6 +148,11 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
     case GEMDOS_DREADENTS: required = 9; break;
     case GEMDOS_FPOLL: required = 7; break;
     case GEMDOS_FSELECT: required = 8; break;
+#if CONF_WITH_SIGNALS
+    case GEMDOS_TALARM:
+    case GEMDOS_TMALARM: required = 3; break;
+    case GEMDOS_TSETITIMER: required = 10; break;
+#endif
     }
     if (pw[0] >= GEMDOS_FSOCKET32 && pw[0] <= GEMDOS_FSHUTDOWN32)
         required = 1 + 2 * gemdos_socket_arg_count(pw[0] - GEMDOS_FSOCKET32 + GEMDOS_FSOCKET);
@@ -549,7 +554,7 @@ BOOL proc_defer_observer(PD *pd, KPROC *observer)
     return TRUE;
 }
 
-BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
+BOOL proc_defer_exit(PD *pd, UWORD *status, BOOL resident, ULONG resident_len)
 {
     struct uspace_launch *launch = get_uspace_launch();
     KPROC *process;
@@ -574,12 +579,12 @@ BOOL proc_defer_exit(PD *pd, UWORD status, BOOL resident, ULONG resident_len)
     }
 #endif
     thread = ksched_exit_thread(pd);
-    if (!kproc_prepare_thread_exit_handoff(process, thread, &final)) {
+    if (!kproc_prepare_thread_exit_handoff(process, thread, &final, status)) {
         kproc_release(process);
         return FALSE;
     }
     launch->exit_final = final;
-    launch->exit_status = status;
+    launch->exit_status = *status;
     launch->exit_resident = resident;
     launch->exit_resident_len = resident_len;
     launch->exit_process = process;
