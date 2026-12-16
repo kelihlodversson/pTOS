@@ -245,7 +245,7 @@ ifeq ($(CONF_WITH_X86_64_MEMTEST),y)
 all: $(LIBAES_OBJDIR)/CUISCHED.TOS
 endif
 
-$(LIBAES_OBJDIR)/ASYNC.TOS: $(PTLIBC_CRT) tests/cuis/async.c $(LIBAES_OBJDIR)/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/message_probe.h include/libaes.h include/aesglobal.h tests/x32_probe/exec.h
+$(LIBAES_OBJDIR)/ASYNC.TOS: $(PTLIBC_CRT) tests/cuis/async.c $(LIBAES_OBJDIR)/libaes.so $(LIBAES_BINDINGS) $(PTLIBC_SHARED_DIR)/libc.so tests/cuis/native_probe.h tests/cuis/message_probe.h include/libaes.h include/aesglobal.h include/job_control.h tests/x32_probe/exec.h
 	$(CC) $(LDSO_APP_LDFLAGS) $(LDSO_CLIENT_CFLAGS) -Iinclude -Iobj \
 	  -o $@ $(filter %.c %.o,$^) $(LIBAES_BINDINGS) -Lobj/libaes -laes $(PTLIBC_LINK)
 ifeq ($(CONF_WITH_X86_64_MEMTEST),y)

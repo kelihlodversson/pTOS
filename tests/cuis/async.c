@@ -3,6 +3,7 @@
 #include "config.h"
 #include "message_probe.h"
 #include "gemerror.h"
+#include "job_control.h"
 #include "sysconf.h"
 #include "bdosdefs.h"
 #include "../elf_client.h"
@@ -109,8 +110,14 @@ int main(int argc, char **argv, char **envp)
         return 0; /* Orphan a new child or an unreaped zombie. */
     }
     CHECK(waitpid(-1, 1, ~0ULL) == EFILNF);
-    CHECK(waitpid(-1, 4, 0) == EINVAL);
-    CHECK(waitpid(0, 0, 0) == EINVFN); /* process groups are not implemented */
+    CHECK(waitpid(-1, 8, 0) == EINVAL);
+#if CONF_WITH_SIGNALS
+    CHECK(waitpid(-1, PTOS_WAIT_CONTINUED, 0) == EFILNF);
+    CHECK(waitpid(0, 0, 0) == EFILNF);
+#else
+    CHECK(waitpid(-1, PTOS_WAIT_CONTINUED, 0) == EINVAL);
+    CHECK(waitpid(0, 0, 0) == EINVFN);
+#endif
     /* #1018: x32 has no staged Pexec modes */
     CHECK(call(0x4b, 104, 0, 0, 0) == EINVFN);
     CHECK(call(0x4b, 106, 0, 0, 0) == EINVFN);
