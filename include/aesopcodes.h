@@ -83,6 +83,12 @@
 #define SCRP_CLEAR      82      /* PC-GEM function */
 
 /* File Selector Manager */
+#define FSLX_OPEN          190
+#define FSLX_CLOSE         191
+#define FSLX_GETNXTFILE    192
+#define FSLX_EVNT          193
+#define FSLX_DO            194
+#define FSLX_SET_FLAGS     195
 #define FSEL_INPUT      90
 #define FSEL_EXINPUT    91
 

@@ -2505,37 +2505,77 @@ is "x32 GEM window/desktop APIs: PASS". Iconification, shading, toolbars and
 other extended-window compatibility remain separate work; no additional
 appl_getinfo capability bits are advertised by this slice.
 
-Classic file selectors (#822)
-----------------------------
+File selectors (#822 and #1185)
+-------------------------------
 
-External libaes implements fsel_input and fsel_exinput, including the standard
-mt_ variants. The public signatures match GEMlib: a writable path/mask buffer
-(at least 128 bytes), a writable 8.3 selection buffer (at least 13 bytes), and
-an output button word. fsel_exinput additionally accepts an optional title.
-Success returns 1, with button 1 for OK or 0 for Cancel; failure returns 0.
-Caller buffers are committed only after successful dialog cleanup.
+libaes uses one selector for fsel_input, fsel_exinput and the six MagiC
+operations. Each dialog owns a copy of the AES objects, text and directory
+entries. The modal form nests CUIS display, mouse and keyboard locks and uses
+a CDIS overlay. The windowed form paints through a normal GEM window scope.
+Neither changes the current drive, current directory or DTA.
 
-The implementation shares aes/shared/gemfslib.c and the generated native AES
-file-selector resource. It retains the native layout, drawing, directory and
-drive navigation, wildcard filtering, directory-first ordering, editable
-selection, double-click acceptance and scrolling. The native listing limit
-remains 1600 entries; a full listing is truncated without an error alert.
-Each invocation owns its writable object/TEDINFO/text tables and search DTA.
-It restores the caller's DTA pointer and leaves the current drive/directory
-unchanged. No additional kernel service or syscall is introduced.
+Classic calls require a writable 128-byte path including the mask and a
+13-byte selection. fsel_exinput also accepts a title of up to 127 bytes.
+The list shows long names. Dreadents supplies the long name and the 8.3
+alias in the same record. Navigation tracks both spellings and returns the
+short directory plus mask and the short file name in separate buffers.
+Entries without an alias cannot be selected in classic mode. A newly typed
+classic name must fit 8.3. Success returns 1 with button 1 for OK or 0
+for Cancel. Cancel can report the last directory. Failure returns 0 and
+leaves the buffers and button alone.
 
-The modal selector nests display, mouse and keyboard ownership, suspends frame
-painting and snapshots its complete outlined rectangle before drawing. Cleanup
-restores the pixels, closes its private workstation, releases only its own
-ownership depths and frees temporary storage on success, cancellation or an
-error. Directory and allocation errors use the standard GEM form alerts.
+Native applications include libaes.h or mt_gem.h. Query AES_WDIALOG (7)
+with mt_appl_getinfo and check bit 3 of the first feature word. The native
+AESPB shapes below give the numbers of input words, output words, input
+addresses and output addresses, in that order.
 
-Host tests exercise navigation, filtering/sorting, acceptance/cancellation,
-scrolling, the listing cap and allocation, drawing and transport failures with
-nested ownership. The interactive x32 GEM client also accepts, cancels and
-reopens selectors through normal GEM headers, checking the DTA, current path,
-saved pixels and subsequent wind_update ownership. Its completion marker is
-"x32 GEM file selectors: PASS". Extended fslx_* selectors remain separate work.
+  190  mt_fslx_open        6 1 6 1    open a GEM window, -1/-1 to centre
+  191  mt_fslx_close       0 1 1 0    dispose of one descriptor
+  192  mt_fslx_getnxtfile  0 1 2 0    copy the next file or return 0
+  193  mt_fslx_evnt        0 4 4 1    process an EVNT supplied by the caller
+  194  mt_fslx_do          4 4 6 2    run a modal dialog
+  195  mt_fslx_set_flags   2 2 0 0    subfunction zero, return previous flags
+
+Pass an absolute drive path ending in a backslash and a separate filename.
+Both capacities are byte counts including NUL. Each later destination must
+have at least the corresponding original capacity. OK validates the entire
+selection before copying anything. An oversized result keeps the dialog
+open for correction. Cancel leaves both FSLX buffers untouched. Use button
+to distinguish OK (1) from Cancel (0). nfiles counts additional names.
+getnxtfile returns 1 per name and leaves the buffer alone at exhaustion.
+
+Both open and do return NULL on failure. Close every non-NULL descriptor,
+including after Cancel. For a window, call evnt until it returns 0. Only
+serviced bits are removed from mwhich. A descriptor belongs to one application
+context. Closing it or exiting that application releases its storage.
+Keep the AESGLOBAL, filter and pattern list alive through close. The returned
+pattern points into the caller's original list and has that list's lifetime.
+It is NULL for the implicit wildcard. Patterns and path history are optional
+double-NUL lists, at most 32767 bytes each. A mask can contain comma-separated
+alternatives. A synchronous filter sees the directory, entry and XFSL_XATTR
+before mask matching. Treat these arguments as read-only and borrowed for
+the call. Return 1 to keep the entry or 0 to hide it.
+
+Click the left side of the list heading to cycle name, date, size, type and
+physical order. SORTDEFAULT starts with name order. Click the mask to cycle
+patterns. Click the directory to cycle history, or use Tab to edit the path
+(and classic mask). Return applies an edit or accepts the selection. Escape
+abandons a path edit or cancels. Use Shift or Control with clicks for
+GETMULTI. DOSMODE requests the short-name namespace. NFOLLOWSLKS keeps
+link metadata. SHOW8P3 changes display spacing for DOS names and is shared
+between applications through the boot-scoped AESFSLX.DAT RAM file.
+
+On non-m68k hosts mt_fslx_68k_direct takes decoded scalar arrays and guest
+addresses. Its return value reports dispatch success. Guest descriptors are
+opaque per-application tokens. EVNT is 64 bytes, word aligned, with messages
+at byte 32. Only mwhich is written back. Provide a disjoint, even-aligned
+guest scratch span of LIBAES_FSLX_SCRATCH bytes for each active filter call,
+including nested calls. libaes encodes the 52-byte XATTR and strings there.
+The executor calls the guest routine with three guest addresses and reports
+interruption. It must keep all spans mapped until the dispatch returns.
+Re-entry cannot close the active selector or exit its application. The
+ParaTOS adapter still needs the trap envelope and callback executor from
+ParaTOS #68. Emulated applications therefore do not see the feature bit.
 
 Shell startup, environment and file queries (#826)
 ------------------------------------------------

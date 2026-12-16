@@ -79,6 +79,8 @@ def check(root=ROOT):
     opcode_header = c_code((root / "include/aesopcodes.h").read_text())
     operations = set(re.findall(r"^\s*#\s*define\s+(\w+)\s+\d+\s*$", opcode_header, re.M))
     aliases = {"GRAF_RUBBOX": "graf_rubberbox"}
+    # FSLX has native mt_* entry points and AESPB bindings in libaes.
+    aliases.update({op: "mt_" + op.lower() for op in operations if op.startswith("FSLX_")})
     missing = {opcode for opcode in operations if aliases.get(opcode, opcode.lower()) not in rows}
     assert not missing, "unclassified legacy operations: " + ", ".join(sorted(missing))
     print("libaes compatibility: %d mt_* exports and %d legacy operations classified" %

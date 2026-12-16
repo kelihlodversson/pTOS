@@ -39,6 +39,13 @@
         mt_form_keybd;
         mt_fsel_exinput;
         mt_fsel_input;
+        mt_fslx_open;
+        mt_fslx_close;
+        mt_fslx_getnxtfile;
+        mt_fslx_evnt;
+        mt_fslx_do;
+        mt_fslx_set_flags;
+        mt_fslx_68k_direct;
         mt_graf_dragbox;
         mt_graf_growbox;
         mt_graf_growbox_grect;

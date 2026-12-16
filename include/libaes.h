@@ -73,6 +73,7 @@ extern "C" {
 #define AES_PROCESS 4
 #define AES_PCGEM 5
 #define AES_INQUIRE 6
+#define AES_WDIALOG 7
 #define AES_SHELL 10
 #define AES_MESSAGE 12
 #define AES_OBJECT 13
@@ -500,6 +501,43 @@ short mt_shel_writeve(short mode, short graphical, short execution, const void *
                       char *const argv[], char *const envp[], AESGLOBAL *global);
 short mt_shel_find(char *path, AESGLOBAL *global);
 short mt_shel_envrn(char **result, const char *prefix, AESGLOBAL *global);
+/* MagiC extended file selector. Capacities include the terminating NUL. */
+typedef struct _fslx_dialog XFSL_DIALOG;
+typedef struct {
+    short mwhich, mx, my, mbutton, kstate, key, mclicks, reserved[9], msg[16];
+} EVNT;
+typedef struct {
+    uint16_t mode;
+    int32_t index;
+    uint16_t dev, rdev, nlink, uid, gid;
+    int32_t size, blksize, nblocks;
+    uint16_t mtime, mdate, atime, adate, ctime, cdate;
+    int16_t attr, reserved2;
+    int32_t reserved3[2];
+} XFSL_XATTR;
+typedef short (*XFSL_FILTER)(char *path, char *name, XFSL_XATTR *attr);
+#define SORTDEFAULT (-1)
+#define SORTBYNAME 0
+#define SORTBYDATE 1
+#define SORTBYSIZE 2
+#define SORTBYTYPE 3
+#define SORTBYNONE 4
+#define DOSMODE 1
+#define NFOLLOWSLKS 2
+#define GETMULTI 8
+#define SHOW8P3 1
+XFSL_DIALOG *mt_fslx_open(const char *title, short x, short y, short *handle,
+    char *path, short pathlen, char *name, short namelen, const char *patterns,
+    XFSL_FILTER filter, char *paths, short sort, short flags, AESGLOBAL *global);
+short mt_fslx_close(XFSL_DIALOG *dialog, AESGLOBAL *global);
+short mt_fslx_getnxtfile(XFSL_DIALOG *dialog, char *name, AESGLOBAL *global);
+short mt_fslx_evnt(XFSL_DIALOG *dialog, EVNT *event, char *path, char *name,
+    short *button, short *nfiles, short *sort, char **pattern, AESGLOBAL *global);
+XFSL_DIALOG *mt_fslx_do(const char *title, char *path, short pathlen, char *name,
+    short namelen, const char *patterns, XFSL_FILTER filter, char *paths, short *sort,
+    short flags, short *button, short *nfiles, char **pattern, AESGLOBAL *global);
+short mt_fslx_set_flags(short flags, short *old, AESGLOBAL *global);
+
 short mt_fsel_input(char *path, char *selection, short *button, AESGLOBAL *global);
 short mt_fsel_exinput(char *path, char *selection, short *button, const char *title, AESGLOBAL *global);
 short mt_wind_create(short kind, short x, short y, short w, short h, AESGLOBAL *global);

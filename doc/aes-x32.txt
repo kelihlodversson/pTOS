@@ -594,7 +594,7 @@ animation routines.
 USERDEF receives values on the owner's
 user stack and reconstructs a caller-local PARMBLK before invoking dr_code.
 
-The x32 desktop links the existing gemfslib.c selector and gem_rsc.c resources.
+The x32 desktop uses the shared libaes selector and gem_rsc.c resources.
 Its transport adapters call typed AES forms/drawing and user-mode GEMDOS;
 path/mask editing, drive buttons, sorted listings, scrolling and 8.3 filename
 formatting use the same implementation as the native desktop. Alert parsing,

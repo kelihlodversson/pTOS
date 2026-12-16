@@ -98,6 +98,12 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
                     "-c", "lib/aes/object_tree.cpp",
                     "-o", object_tree], check=True)
 
+    fslx_classic = str(work / "fslx-classic.o")
+    subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
+                   ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-fno-exceptions",
+                    "-fno-rtti", "-Iinclude", "-c", "lib/aes/fslx_classic.cpp",
+                    "-o", fslx_classic], check=True)
+
     resource_fix = str(work / "resource-fix.o")
     subprocess.run(shlex.split(os.environ.get("HOSTCXX", "c++")) +
                    ["-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-fno-exceptions",
@@ -382,7 +388,8 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     command += ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
                 "-I" + temp, "-Iinclude", "-Iinclude/arch/x86_64", "-Iaes", "-Iaes/shared", "-Ilib/aes",
                 "-DAES_RESOURCE_FSEL", "-DAES_RESOURCE_STRINGS_LOCAL", '-DAES_FSEL_BINDINGS="fsel_bindings.h"',
-                '-DAES_EDIT_BINDINGS="edit_bindings.h"', "tests/cuis/file_selector.c", "lib/aes/directory_alias.c", "lib/aes/fsel.c",
+                '-DAES_EDIT_BINDINGS="edit_bindings.h"', "tests/cuis/file_selector.c", "lib/aes/fsel.c",
+                "lib/aes/fslx.c", "fs/vfs_encoding.c", fslx_classic, "-no-pie",
                 "aes/shared/gemfslib.c", str(work / "gem_rsc.c"), "aes/shared/gemlayout.c",
                 "aes/shared/gemobjtree.c", "aes/shared/gemobjbounds.c", "aes/shared/gemobjwalk.c", "aes/shared/gemedit.c",
                 "util/rectfunc.c", "util/doprintf.c", "util/optimize.c", "util/miscutil.c", "util/string.c", "-ffunction-sections", "-fdata-sections",

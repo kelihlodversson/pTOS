@@ -84,19 +84,10 @@ struct ClassicTree {
     libaes_classic_memory memory;
     uint32_t count{};
 
-    uint32_t bytes_at(uint32_t at) const
-    {
-        for (const auto &span : memory.ram)
-            if (at >= span.start && at < span.end) return span.end - at;
-        for (const auto &span : memory.transient)
-            if (at >= span.start && at < span.end) return span.end - at;
-        return 0;
-    }
-
+    uint32_t bytes_at(uint32_t at) const { return classic_gem::MemoryView{memory}.bytes_at(at); }
     void *span(uint32_t at, uint32_t length) const
     {
-        const uint32_t available = bytes_at(at);
-        return available && length <= available ? reinterpret_cast<void *>(uintptr_t(at)) : nullptr;
+        return classic_gem::MemoryView{memory}.span(at,length);
     }
 
     uint8_t *object_at(uint32_t index) const

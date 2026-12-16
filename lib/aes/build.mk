@@ -93,7 +93,11 @@ LIBAES_CXX ?= $(patsubst %gcc,%g++,$(LDSO_CC))
 ifeq ($(LIBAES_CXX),cc)
 LIBAES_CXX := c++
 endif
-$(LIBAES_OBJDIR)/object_tree.o: lib/aes/object_tree.cpp aes/shared/gemobjbounds.h include/libaes_classic.h include/libaes.h include/obdefs.h $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/fslx_classic.o: lib/aes/fslx_classic.cpp include/aesopcodes.h include/libaes_classic.h include/libaes.h include/obdefs.h lib/aes/fslx.h lib/aes/classic_gem.hpp $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LIBAES_CXX) $(filter-out -std=%,$(LIBAES_CFLAGS)) -std=gnu++17 \
+	    -fno-exceptions -fno-rtti -fno-threadsafe-statics -c $< -o $@
+$(LIBAES_OBJDIR)/object_tree.o: lib/aes/object_tree.cpp lib/aes/classic_gem.hpp aes/shared/gemobjbounds.h include/libaes_classic.h include/libaes.h include/obdefs.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LIBAES_CXX) $(filter-out -std=%,$(LIBAES_CFLAGS)) -std=gnu++17 \
 	    -fno-exceptions -fno-rtti -fno-threadsafe-statics -c $< -o $@
@@ -182,11 +186,11 @@ $(LIBAES_OBJDIR)/directory_alias.o: lib/aes/directory_alias.c lib/aes/directory_
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_ABI) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
 
-$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c aes/gemsuper.h aes/gemobjop.h aes/shared/gemformkey.h lib/aes/object_helpers.h lib/aes/resource_context.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c lib/aes/fslx.h aes/gemsuper.h aes/gemobjop.h aes/shared/gemformkey.h lib/aes/object_helpers.h lib/aes/resource_context.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 
-LIBAES_OBJECTS = $(LIBAES_OBJDIR)/object_tree.o $(LIBAES_OBJDIR)/aespb.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
+LIBAES_OBJECTS = $(LIBAES_OBJDIR)/fslx_encoding.o $(LIBAES_OBJDIR)/fslx.o $(LIBAES_OBJDIR)/fslx_classic.o $(LIBAES_OBJDIR)/object_tree.o $(LIBAES_OBJDIR)/aespb.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
     $(LIBAES_OBJDIR)/directory_alias.o $(LIBAES_OBJDIR)/formatter.o $(LIBAES_OBJDIR)/startup.o \
     $(LIBAES_OBJDIR)/lifecycle.o $(LIBAES_OBJDIR)/shell_arguments.o $(LIBAES_OBJDIR)/children.o \
     $(LIBAES_OBJDIR)/shell_metadata.o $(LIBAES_OBJDIR)/shell_buffer.o $(LIBAES_OBJDIR)/shell.o \
@@ -394,10 +398,16 @@ $(LIBAES_OBJDIR)/desktop.o: lib/aes/desktop.c lib/aes/desktop.h lib/aes/applicat
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
 
-$(LIBAES_OBJDIR)/fsel.o: lib/aes/fsel.c lib/aes/fsel_context.h lib/aes/transport.h aes/shared/gem_rsc.h include/aesglobal.h $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/fslx_encoding.o: fs/vfs_encoding.c include/vfs_encoding.h $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LIBAES_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+$(LIBAES_OBJDIR)/fslx.o: lib/aes/fslx.c include/libaes.h lib/aes/fsel_context.h lib/aes/transport.h aes/shared/gem_rsc.h include/aesglobal.h lib/aes/fslx.h lib/aes/runtime_state.h lib/pt-libc/include/mint/dreadents.h fs/xfs_time.h include/vfs_path.h include/vfs_encoding.h $(LIBAES_CALL_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -DAES_RESOURCE_FSEL -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
-$(LIBAES_OBJDIR)/gemfslib.o: aes/shared/gemfslib.c lib/aes/fsel_bindings.h lib/aes/directory_alias.h lib/aes/fsel_context.h aes/shared/gem_rsc.h include/aesglobal.h $(AUTOCONF_H)
+$(LIBAES_OBJDIR)/fsel.o: lib/aes/fsel.c lib/aes/fslx.h lib/aes/fsel_context.h lib/aes/transport.h aes/shared/gem_rsc.h include/aesglobal.h $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LIBAES_CFLAGS) -DAES_RESOURCE_FSEL -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@
+$(LIBAES_OBJDIR)/gemfslib.o: aes/shared/gemfslib.c lib/aes/fsel_bindings.h lib/aes/fsel_context.h aes/shared/gem_rsc.h include/aesglobal.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) $(LIBAES_ARCH_HEADERS-y) -DAES_RESOURCE_FSEL -Ilib/aes -Iaes -Iaes/shared -DAES_FSEL_BINDINGS='"fsel_bindings.h"' -ffunction-sections -fdata-sections -c $< -o $@
 $(LIBAES_OBJDIR)/selector_optimize.o: util/optimize.c include/aesglobal.h $(AUTOCONF_H)
@@ -469,4 +479,4 @@ $(LIBAES_OBJDIR)/formatter.o: util/doprintf.c include/doprintf.h $(AUTOCONF_H)
 
 # Conditional helper signatures and private call records must rebuild together.
 LIBAES_CALL_HEADERS = include/aescontext.h include/doprintf.h $(wildcard lib/aes/*_context.h) lib/aes/tracking.h lib/aes/animation.h
-$(LIBAES_OBJDIR)/alerts.o $(LIBAES_OBJDIR)/animations.o $(LIBAES_OBJDIR)/application.o $(LIBAES_OBJDIR)/children.o $(LIBAES_OBJDIR)/desktop.o $(LIBAES_OBJDIR)/draw.o $(LIBAES_OBJDIR)/draw_memory.o $(LIBAES_OBJDIR)/draw_string.o $(LIBAES_OBJDIR)/events.o $(LIBAES_OBJDIR)/form_resources.o $(LIBAES_OBJDIR)/formatter.o $(LIBAES_OBJDIR)/formbutton.o $(LIBAES_OBJDIR)/formkeys.o $(LIBAES_OBJDIR)/forms.o $(LIBAES_OBJDIR)/frames.o $(LIBAES_OBJDIR)/fsel.o $(LIBAES_OBJDIR)/gemalert.o $(LIBAES_OBJDIR)/gemedit.o $(LIBAES_OBJDIR)/gemformanim.o $(LIBAES_OBJDIR)/gemformdo.o $(LIBAES_OBJDIR)/gemformerror.o $(LIBAES_OBJDIR)/gemformkey.o $(LIBAES_OBJDIR)/gemframe.o $(LIBAES_OBJDIR)/gemframegeom.o $(LIBAES_OBJDIR)/gemfslib.o $(LIBAES_OBJDIR)/gemgrtrack.o $(LIBAES_OBJDIR)/gemlayout.o $(LIBAES_OBJDIR)/gemmenubar.o $(LIBAES_OBJDIR)/gemmenuchange.o $(LIBAES_OBJDIR)/gemmenupopup.o $(LIBAES_OBJDIR)/gemmovegeom.o $(LIBAES_OBJDIR)/gemobjwalk.o $(LIBAES_OBJDIR)/gemshquery.o $(LIBAES_OBJDIR)/gemsizegeom.o $(LIBAES_OBJDIR)/gemslidegeom.o $(LIBAES_OBJDIR)/gemwindows.o $(LIBAES_OBJDIR)/graphics.o $(LIBAES_OBJDIR)/layout.o $(LIBAES_OBJDIR)/lifecycle.o $(LIBAES_OBJDIR)/menubar.o $(LIBAES_OBJDIR)/menus.o $(LIBAES_OBJDIR)/mforms.o $(LIBAES_OBJDIR)/objects.o $(LIBAES_OBJDIR)/objtree.o $(LIBAES_OBJDIR)/popup.o $(LIBAES_OBJDIR)/rectfunc.o $(LIBAES_OBJDIR)/selector_miscutil.o $(LIBAES_OBJDIR)/selector_optimize.o $(LIBAES_OBJDIR)/session.o $(LIBAES_OBJDIR)/shell.o $(LIBAES_OBJDIR)/shell_arguments.o $(LIBAES_OBJDIR)/shell_buffer.o $(LIBAES_OBJDIR)/shell_metadata.o $(LIBAES_OBJDIR)/startup.o $(LIBAES_OBJDIR)/tracking.o $(LIBAES_OBJDIR)/transport.o $(LIBAES_OBJDIR)/windows.o $(LIBAES_RENDER_OBJECTS) $(LIBAES_FORM_OBJECTS) $(LIBAES_RESOURCE_OBJECTS): $(LIBAES_CALL_HEADERS)
+$(LIBAES_OBJDIR)/alerts.o $(LIBAES_OBJDIR)/animations.o $(LIBAES_OBJDIR)/application.o $(LIBAES_OBJDIR)/children.o $(LIBAES_OBJDIR)/desktop.o $(LIBAES_OBJDIR)/draw.o $(LIBAES_OBJDIR)/draw_memory.o $(LIBAES_OBJDIR)/draw_string.o $(LIBAES_OBJDIR)/events.o $(LIBAES_OBJDIR)/form_resources.o $(LIBAES_OBJDIR)/formatter.o $(LIBAES_OBJDIR)/formbutton.o $(LIBAES_OBJDIR)/formkeys.o $(LIBAES_OBJDIR)/forms.o $(LIBAES_OBJDIR)/frames.o $(LIBAES_OBJDIR)/fsel.o $(LIBAES_OBJDIR)/fslx.o $(LIBAES_OBJDIR)/gemalert.o $(LIBAES_OBJDIR)/gemedit.o $(LIBAES_OBJDIR)/gemformanim.o $(LIBAES_OBJDIR)/gemformdo.o $(LIBAES_OBJDIR)/gemformerror.o $(LIBAES_OBJDIR)/gemformkey.o $(LIBAES_OBJDIR)/gemframe.o $(LIBAES_OBJDIR)/gemframegeom.o $(LIBAES_OBJDIR)/gemfslib.o $(LIBAES_OBJDIR)/gemgrtrack.o $(LIBAES_OBJDIR)/gemlayout.o $(LIBAES_OBJDIR)/gemmenubar.o $(LIBAES_OBJDIR)/gemmenuchange.o $(LIBAES_OBJDIR)/gemmenupopup.o $(LIBAES_OBJDIR)/gemmovegeom.o $(LIBAES_OBJDIR)/gemobjwalk.o $(LIBAES_OBJDIR)/gemshquery.o $(LIBAES_OBJDIR)/gemsizegeom.o $(LIBAES_OBJDIR)/gemslidegeom.o $(LIBAES_OBJDIR)/gemwindows.o $(LIBAES_OBJDIR)/graphics.o $(LIBAES_OBJDIR)/layout.o $(LIBAES_OBJDIR)/lifecycle.o $(LIBAES_OBJDIR)/menubar.o $(LIBAES_OBJDIR)/menus.o $(LIBAES_OBJDIR)/mforms.o $(LIBAES_OBJDIR)/objects.o $(LIBAES_OBJDIR)/objtree.o $(LIBAES_OBJDIR)/popup.o $(LIBAES_OBJDIR)/rectfunc.o $(LIBAES_OBJDIR)/selector_miscutil.o $(LIBAES_OBJDIR)/selector_optimize.o $(LIBAES_OBJDIR)/session.o $(LIBAES_OBJDIR)/shell.o $(LIBAES_OBJDIR)/shell_arguments.o $(LIBAES_OBJDIR)/shell_buffer.o $(LIBAES_OBJDIR)/shell_metadata.o $(LIBAES_OBJDIR)/startup.o $(LIBAES_OBJDIR)/tracking.o $(LIBAES_OBJDIR)/transport.o $(LIBAES_OBJDIR)/windows.o $(LIBAES_RENDER_OBJECTS) $(LIBAES_FORM_OBJECTS) $(LIBAES_RESOURCE_OBJECTS): $(LIBAES_CALL_HEADERS)

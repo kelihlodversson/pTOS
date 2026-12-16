@@ -36,6 +36,9 @@ typedef struct aes_app_context {
     AES_RESOURCE_STATE resources;
     AES_MENU_STATE menu;
     AES_SHELL_STATE shell;
+    struct _fslx_dialog *selectors;
+    ULONG selector_serial;
+    WORD selector_busy;
 #if !defined(__m68k__)
     AES_CLASSIC_TREES classic_trees;
 #endif

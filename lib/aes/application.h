@@ -25,6 +25,7 @@ QUAD aes_exchange_clock(AESGLOBAL *exchange);
 LONG aes_post_words(LONG session, LONG endpoint, const WORD message[8], BOOL block);
 LONG aes_window_messages_poll(LONG session, AESGLOBAL *global);
 BOOL aes_resources_reset(AESGLOBAL *global);
+void aes_fslx_reset(AESGLOBAL *global);
 void aes_windows_reset(AESGLOBAL *global);
 #if CONF_WITH_AES_OPAQUE_MOVES
 void aes_note_window_redraw(const WORD message[8], AESGLOBAL *global);
