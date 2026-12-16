@@ -618,8 +618,8 @@ static void compose_menu_strip(CDIS_IMAGE *image, const SCREEN_MODE_DESC *mode, 
     if (!menu_damage && revision == presented_revision) return;
     pointer_paused = pause_pointer_in_area(&bounds);
     if (!cdis_image_is_opaque(image))
-        cdis_console_copy_area((UBYTE *)physbase(),0,0,mode->width,height);
-    cdis_compose_rows(mode,(UBYTE *)physbase(),&layer,1,&bounds);
+        cdis_console_copy_area((UBYTE *)screen_scanout_base(),0,0,mode->width,height);
+    cdis_compose_rows(mode,(UBYTE *)screen_scanout_base(),&layer,1,&bounds);
     if (pointer_paused) cdis_cursor_pause(FALSE);
 #if CONF_WITH_VIRTIO_GPU
     virtio_gpu_damage(0, 0, mode->width, height);
@@ -734,7 +734,7 @@ static BOOL capture_frame(const SCREEN_MODE_DESC *mode, LONG menu, CUIS_WINDOW *
         cdis_image_pin(frame.layers[frame.count].image);
     frame.area = pending_damage;
     frame.mode = *mode;
-    frame.base = physbase();
+    frame.base = screen_scanout_base();
     frame.target = (UBYTE *)frame.base;
     if (mode->height <= composition_bytes / mode->pitch)
         frame.target = composition_buffer;
@@ -796,7 +796,7 @@ static BOOL paint_frame(CDIS_SLICE *slice)
 #endif
         if ((frame.row < frame.area.bottom || frame.target != frame.base) &&
             !cdis_slice_continue(slice, bytes)) return FALSE;
-        if (frame.base != physbase()) return FALSE;
+        if (frame.base != screen_scanout_base()) return FALSE;
 #if CONF_WITH_VIRTIO_GPU
         if (frame.target == frame.base && !virtio_gpu_transfer_idle()) return FALSE;
 #endif
@@ -817,7 +817,7 @@ static BOOL paint_frame(CDIS_SLICE *slice)
         memcpy((UBYTE *)frame.base + offset, frame.target + offset, bytes);
         if (paused) cdis_cursor_pause(FALSE);
         if (++frame.copy_row == frame.area.bottom) return TRUE;
-    } while (cdis_slice_continue(slice, bytes) && frame.base == physbase());
+    } while (cdis_slice_continue(slice, bytes) && frame.base == screen_scanout_base());
     return FALSE;
 }
 
@@ -857,7 +857,7 @@ static void compose_scanout(BOOL scheduled)
     screen_get_current_mode_desc(&mode);
     if (!screen_mode_desc_valid(&mode) || mode.color_model != SCREEN_COLOR_TRUECOLOR) goto inactive;
     menu = surface_owner ? surface_owner->surface_height : 0;
-    if (frame.base && (frame.base != physbase() || frame.mode.width != mode.width ||
+    if (frame.base && (frame.base != screen_scanout_base() || frame.mode.width != mode.width ||
         frame.mode.height != mode.height || frame.mode.pitch != mode.pitch ||
         frame.mode.pixel_format != mode.pixel_format || frame.menu != menu)) {
         release_frame(FALSE);

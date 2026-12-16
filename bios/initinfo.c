@@ -113,6 +113,7 @@ static void set_line(void)
 }
 
 
+#if !CONF_WITH_PT_LOGIN
 /*
  * display a message followed by cr/lf
  */
@@ -122,6 +123,7 @@ static void display_message(const char *s)
     cprintf("%s", s);
     cprintf("\r\n");
 }
+#endif
 
 
 /*
@@ -286,7 +288,9 @@ WORD initinfo(ULONG *pshiftbits)
 #if CONF_WITH_ALT_RAM
     long altramsize = total_alt_ram();
 #endif
+#if !CONF_WITH_PT_LOGIN
     LONG hdd_available = blkdev_avail(HARDDISK_BOOTDEV);
+#endif
     ULONG shiftbits;
 
     /* clear startup message */
@@ -296,15 +300,19 @@ WORD initinfo(ULONG *pshiftbits)
      * If additional info lines are going to be printed in specific cases,
      * then initinfo_height must be adjusted in the same way here.
      */
-#if CONF_WITH_CLI
+#if CONF_WITH_CLI && !CONF_WITH_PT_LOGIN
     initinfo_height += 1;
 #endif
 #if CONF_WITH_ALT_RAM
     if (altramsize > 0)
         initinfo_height += 1;
 #endif
+#if CONF_WITH_PT_LOGIN
+    initinfo_height -= 2;
+#else
     if (hdd_available)
         initinfo_height += 1;
+#endif
 
     /* Keep the proportional logo full-size when the boot text also fits. */
     if (v_bas_ad && bios_console.cell_height && SCREEN_WIDTH >= BOOT_LOGO_WIDTH_BYTES) {
@@ -386,13 +394,15 @@ WORD initinfo(ULONG *pshiftbits)
     /* Print separator followed by blank line */
     set_line();
 
+#if !CONF_WITH_PT_LOGIN
     display_message(_("Hold <Control> to skip AUTO/ACC"));
     if (hdd_available) {
         display_message(_("Hold <Alternate> to skip HDD boot"));
     }
     display_message(_("Press key 'X' to boot from X:"));
-#if CONF_WITH_CLI && !CONF_WITH_PT_LOGIN
+#if CONF_WITH_CLI
     display_message(_("Press <Esc> to run an early console"));
+#endif
 #endif
     cprintf("\r\n");
 
@@ -451,6 +461,9 @@ WORD initinfo(ULONG *pshiftbits)
 
         /* if a non-modifier key was pressed, examine it */
         if (bconstat2()) {
+#if CONF_WITH_PT_LOGIN
+            (void)bconin2();
+#else
             int c = LOBYTE(bconin2());
 
             c = toupper(c);
@@ -465,6 +478,7 @@ WORD initinfo(ULONG *pshiftbits)
                     if (blkdev_avail(c))
                         dev = c;
             }
+#endif
         }
         if (dev == olddev)
             break;

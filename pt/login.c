@@ -119,14 +119,21 @@ static int open_greeter(struct greeter *ui)
            wind_open_grect(ui->window, &border) && wind_get_grect(ui->window, WF_WORKXYWH, &ui->work);
 }
 
-static int paint_form(const struct greeter *ui, OBJECT *tree)
+/* A zero mask paints the full tree. Editing only damages the changed fields. */
+static int paint_form(const struct greeter *ui, OBJECT *tree, unsigned fields)
 {
     AES_WINDOW_SCOPE scope = {0};
-    int drawn;
+    const GRECT *work = &ui->work;
+    int drawn = 1;
 
     if (!mt_wind_draw_begin(ui->window, &scope, &aes_global))
         return 0;
-    drawn = objc_draw(tree, FORM_ROOT, 1, ui->work.g_x, ui->work.g_y, ui->work.g_w, ui->work.g_h);
+    if (!fields)
+        drawn = objc_draw(tree, FORM_ROOT, 1, work->g_x, work->g_y, work->g_w, work->g_h);
+    if (fields & 1)
+        drawn &= objc_draw(tree, FORM_FIELD1, 0, work->g_x, work->g_y, work->g_w, work->g_h);
+    if (fields & 2)
+        drawn &= objc_draw(tree, FORM_FIELD2, 0, work->g_x, work->g_y, work->g_w, work->g_h);
     return mt_wind_draw_end(&scope, &aes_global) && drawn;
 }
 
@@ -163,6 +170,8 @@ static int login_form(struct greeter *ui, const char *label1, const char *label2
     short submit_x = ui->show_logo ? left : ui->work.g_w - 23 * cw;
     short cancel_x = ui->show_logo ? left + 21 * cw : ui->work.g_w - 9 * cw;
     short cancel_width = (ui->show_logo ? 11 : 8) * cw;
+    int repaint_all = 1;
+    unsigned repaint_fields = 0;
     OBJECT tree[] = {
         {-1, 1, 8, G_BOX, FL3DBAK, 0, {.index = 0x1100}, ui->work.g_x, ui->work.g_y, ui->work.g_w, ui->work.g_h},
         { 2,-1,-1, G_IMAGE, 0, 0, {.bitblk = &logo}, cw, FORM_TOP_PADDING,
@@ -187,17 +196,24 @@ static int login_form(struct greeter *ui, const char *label1, const char *label2
     fields[0].value[0] = fields[1].value[0] = 0;
     for (;;) {
         short message[8], mx, my, key, event;
-        size_t length;
+        short previous = active;
+        int edited = 0;
 
-        field_display(&fields[0], display[0], active == 0);
-        field_display(&fields[1], display[1], active == 1);
-        if (!paint_form(ui, tree))
-            return 0;
+        if (repaint_all || repaint_fields) {
+            field_display(&fields[0], display[0], active == 0);
+            field_display(&fields[1], display[1], active == 1);
+            if (!paint_form(ui, tree, repaint_all ? 0 : repaint_fields))
+                return 0;
+        }
+        repaint_all = 0;
+        repaint_fields = 0;
         event = evnt_multi(MU_MESAG | MU_KEYBD | MU_BUTTON, 1, 1, 1,
                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, message, 0,
                            &mx, &my, NULL, NULL, &key, NULL);
         if (event <= 0)
             return 0;
+        if ((event & MU_MESAG) && message[0] == WM_REDRAW && message[3] == ui->window)
+            repaint_all = 1;
         if ((event & MU_MESAG) && message[0] == MN_SELECTED) {
             menu_tnormal(ui->menu, message[3], 1);
             if (message[4] == MENU_REBOOT || message[4] == MENU_SHUTDOWN) {
@@ -214,25 +230,29 @@ static int login_form(struct greeter *ui, const char *label1, const char *label2
             if (item == FORM_FIELD1 || item == FORM_FIELD2)
                 active = item == FORM_FIELD2;
         }
-        if (!(event & MU_KEYBD))
-            continue;
+        if (event & MU_KEYBD) {
+            size_t length = strlen(fields[active].value);
 
-        key &= 255;
-        if (key == '\r')
-            return 1;
-        if (key == 27)
-            return 0;
-        if (key == '\t') {
-            active ^= 1;
-            continue;
+            key &= 255;
+            if (key == '\r')
+                return 1;
+            if (key == 27)
+                return 0;
+            if (key == '\t') {
+                active ^= 1;
+            } else if (key == '\b' && length) {
+                fields[active].value[length - 1] = 0;
+                edited = 1;
+            } else if (key >= 32 && key != 127 && length < fields[active].capacity - 1) {
+                fields[active].value[length] = (char)key;
+                fields[active].value[length + 1] = 0;
+                edited = 1;
+            }
         }
-        length = strlen(fields[active].value);
-        if (key == '\b' && length)
-            fields[active].value[length - 1] = 0;
-        else if (key >= 32 && key != 127 && length < fields[active].capacity - 1) {
-            fields[active].value[length] = (char)key;
-            fields[active].value[length + 1] = 0;
-        }
+        if (active != previous)
+            repaint_fields = 3;
+        else if (edited)
+            repaint_fields = 1U << active;
     }
 }
 
@@ -251,7 +271,7 @@ static int update_password(struct greeter *ui, const struct login_paths *paths, 
         } else {
             success = login_change_password(paths, name, old_password, password, today);
             if (!success)
-                form_alert(1, "[3][Could not update etc/shadow.][OK]");
+                form_alert(1, "[3][Could not update etc/shadow.|Check etc/login.key and disk access.][OK]");
             break;
         }
         login_clear(password, sizeof password);

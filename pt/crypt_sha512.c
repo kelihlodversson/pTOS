@@ -8,6 +8,8 @@
  * in the salt and rounds= setting must contain a valid iteration count,
  * on error "*" is returned.
  */
+#include "accounts.h"
+
 #include <ctype.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -185,6 +187,40 @@ static char *to64(char *s, unsigned int u, int n)
 		u /= 64;
 	}
 	return s;
+}
+
+/* Use the first 96 bits of HMAC-SHA-512 to derive a new crypt salt.
+ * The previous hash makes successive password changes use different salts. */
+void login_salt(const unsigned char key[LOGIN_SALT_KEY_SIZE], const char *name,
+                const char *previous, char salt[LOGIN_SALT_SIZE])
+{
+	struct sha512 ctx;
+	unsigned char block[128], digest[64];
+	static const char domain[] = "pt/login shadow salt";
+	unsigned int i;
+
+	memset(block, 0x36, sizeof block);
+	for (i = 0; i < LOGIN_SALT_KEY_SIZE; i++)
+		block[i] ^= key[i];
+	sha512_init(&ctx);
+	sha512_update(&ctx, block, sizeof block);
+	sha512_update(&ctx, domain, sizeof domain);
+	sha512_update(&ctx, name, strlen(name) + 1);
+	sha512_update(&ctx, previous, strlen(previous));
+	sha512_sum(&ctx, digest);
+
+	for (i = 0; i < sizeof block; i++)
+		block[i] ^= 0x36 ^ 0x5c;
+	sha512_init(&ctx);
+	sha512_update(&ctx, block, sizeof block);
+	sha512_update(&ctx, digest, sizeof digest);
+	sha512_sum(&ctx, digest);
+	for (i = 0; i < LOGIN_SALT_SIZE / 4; i++)
+		salt = to64(salt, (digest[3*i] << 16) | (digest[3*i+1] << 8) | digest[3*i+2], 4);
+
+	login_clear(&ctx, sizeof ctx);
+	login_clear(block, sizeof block);
+	login_clear(digest, sizeof digest);
 }
 
 /* key limit is not part of the original design, added for DoS protection.

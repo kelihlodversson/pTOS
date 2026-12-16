@@ -1,18 +1,30 @@
-pt/login on x86-64
-==================
+pt/login
+========
 
-Build with the pt/OS SDK and the usual submodules:
+Build with the target's pt/OS SDK and the usual submodules. Select
+pc-x86_64-login_defconfig, virt-arm-login_defconfig,
+virt-m68k-login_defconfig or falcon-login_defconfig, then run make. The
+same application source and account format are used on all targets. The
+greeter requires a display supported by native AES, CUIS and CDIS. For
+Hatari use the Falcon machine with its MMU and a VGA monitor. The Falcon
+profile uses the Videl's packed truecolor mode.
 
-    make pc-x86_64-login_defconfig
-    make
-
-Install pc-x86_64.efi as EFI/BOOT/BOOTX64.EFI on the boot FAT volume.
+Boot the corresponding kernel as for the normal external desktop. Install
+the system on the trusted FAT volume assigned to C: at startup.
 Copy pt/login.app to the root as LOGIN.APP, emudesk.prg as EMUDESK.PRG,
 and obj/ldso/runtime/GEMSYS to GEMSYS as for the normal external desktop.
 Place the account files in an ETC directory in the root of that same volume.
+Generate a fresh 32-byte binary etc/login.key on the system preparing the
+boot disk. For example, on a POSIX host:
 
-This profile starts LOGIN.APP directly. It skips AUTO, command boot and the
-early/recovery CLI so those paths cannot grant a session before login.
+    dd if=/dev/urandom of=ETC/LOGIN.KEY bs=32 count=1
+
+The greeter uses this key with the account name and previous hash to derive
+a fresh salt for password changes. Keep it on the protected boot volume.
+
+This profile starts LOGIN.APP directly from C: on every boot. It disables
+boot-drive selection and skips cartridge programs, boot sectors, AUTO,
+command boot and the early/recovery CLI.
 Leaving the desktop, cancelling login or encountering a boot/launch
 failure ends the boot session. Reboot for another login. The usual desktop
 profile can be used as administrator-controlled recovery media.
@@ -22,7 +34,7 @@ Example account files
 
 etc/passwd:
 
-    alice:x:1000:100:Alice:C:/USERS/ALICE:
+    alice:x:1000:100:Alice:/USERS/ALICE:
 
 etc/shadow:
 
@@ -32,8 +44,9 @@ Use the standard seven passwd and nine shadow fields. The passwd password
 field is x. UID and GID are decimal MiNT IDs from 0 to 65534. Root login is
 reserved for offline administration. The home field must be an absolute
 path, accessible after the identity change. A drive prefix selects a
-GEMDOS volume. A leading slash without a drive selects the boot volume. The passwd shell field is informational
-for this graphical login. Start EmuDesk from the boot drive.
+GEMDOS volume. A leading slash without a drive selects the boot volume.
+The passwd shell field is informational for this graphical login. Start
+EmuDesk from the boot drive.
 
 A last-change value of zero requires a password change. In the example the
 empty shadow hash allows whoever is at the console to claim that account:
@@ -41,8 +54,8 @@ leave the initial password blank and enter and confirm a new one. To assign
 an initial password to a specific user, provision a temporary SHA-512 crypt
 ($6$) hash in that field and keep the last-change value at zero. Values
 starting with ! or * lock the account. New passwords require 15 to 128
-characters. Password creation requires x86 RDRAND and saves a freshly salted
-SHA-512 crypt hash with 100,000 rounds.
+characters. The greeter saves a freshly salted SHA-512 crypt hash with
+100,000 rounds.
 
 Age and account expiration use days since 1970-01-01. A blank or -1 maximum
 age disables password expiration. On expiration, the user must authenticate

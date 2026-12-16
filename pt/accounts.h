@@ -10,8 +10,11 @@
 #define LOGIN_NAME_SIZE 33
 #define LOGIN_PASSWORD_SIZE 129
 #define LOGIN_HOME_SIZE 260
+#define LOGIN_SALT_KEY_SIZE 32
+#define LOGIN_SALT_SIZE 16
 
 struct login_paths {
+    char key[17];
     char passwd[16];
     char shadow[16];
     char pending[18];
@@ -34,6 +37,8 @@ enum login_result login_authenticate(const struct login_paths *paths, const char
 int login_change_password(const struct login_paths *paths, const char *name,
                           const char *old_password, const char *password, long today);
 void login_clear(void *data, size_t size);
+void login_salt(const unsigned char key[LOGIN_SALT_KEY_SIZE], const char *name,
+                const char *previous, char salt[LOGIN_SALT_SIZE]);
 char *login_sha512_crypt(const char *key, const char *setting, char *output);
 
 #endif

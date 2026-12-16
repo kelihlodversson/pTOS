@@ -22,6 +22,12 @@ struct shadow_entry {
     long last_change, maximum, inactive, expires;
 };
 
+struct account_reader {
+    FILE *file;
+    size_t next, available;
+    unsigned char bytes[4096];
+};
+
 void login_clear(void *data, size_t size)
 {
     volatile unsigned char *p = data;
@@ -31,6 +37,7 @@ void login_clear(void *data, size_t size)
 
 void login_paths_init(struct login_paths *paths, char drive)
 {
+    snprintf(paths->key, sizeof paths->key, "%c:\\etc\\login.key", drive);
     snprintf(paths->passwd, sizeof paths->passwd, "%c:\\etc\\passwd", drive);
     snprintf(paths->shadow, sizeof paths->shadow, "%c:\\etc\\shadow", drive);
     snprintf(paths->pending, sizeof paths->pending, "%c:\\etc\\shadow.new", drive);
@@ -66,12 +73,20 @@ static int recover_shadow(const struct login_paths *paths)
     return (!backup && !pending) || Sync() >= 0;
 }
 
-static int read_line(FILE *file, char line[LINE_SIZE])
+static int read_line(struct account_reader *reader, char line[LINE_SIZE])
 {
-    int c;
     size_t used = 0;
 
-    while ((c = fgetc(file)) != EOF) {
+    for (;;) {
+        unsigned char c;
+
+        if (reader->next == reader->available) {
+            reader->next = 0;
+            reader->available = fread(reader->bytes, 1, sizeof reader->bytes, reader->file);
+            if (!reader->available)
+                break;
+        }
+        c = reader->bytes[reader->next++];
         if (!c || used == LINE_SIZE - 1)
             return -1;
         line[used++] = (char)c;
@@ -79,7 +94,7 @@ static int read_line(FILE *file, char line[LINE_SIZE])
             break;
     }
     line[used] = 0;
-    return ferror(file) ? -1 : used != 0;
+    return ferror(reader->file) ? -1 : used != 0;
 }
 
 static int for_user(const char *line, const char *name)
@@ -109,10 +124,11 @@ static int find_record(const char *path, const char *name, char record[LINE_SIZE
     char line[LINE_SIZE];
     int result = 0, rc;
     FILE *file = fopen(path, "rb");
+    struct account_reader reader = { file, 0, 0, { 0 } };
 
     if (!file)
         return -1;
-    while ((rc = read_line(file, line)) > 0) {
+    while ((rc = read_line(&reader, line)) > 0) {
         if (for_user(line, name)) {
             if (result) {
                 rc = -1;
@@ -255,39 +271,38 @@ enum login_result login_authenticate(const struct login_paths *paths, const char
     return LOGIN_OK;
 }
 
-/* x32 currently has no kernel random-byte service. Use the CPU generator
- * for new salts and propagate missing hardware or exhausted retries. */
-static int new_hash(const char *password, char hash[HASH_SIZE])
+static int new_hash(const struct login_paths *paths, const char *name, const char *password,
+                    char hash[HASH_SIZE])
 {
-    static const char alphabet[] = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    unsigned char key[LOGIN_SALT_KEY_SIZE];
+    const char prefix[] = "$6$rounds=100000$";
     char setting[] = "$6$rounds=100000$................$";
-    unsigned eax = 1, ebx, ecx, edx;
-    unsigned i;
+    struct shadow_entry entry;
+    FILE *file;
+    int valid;
 
-    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
-    if (!(ecx & (1U << 30)))
+    if (lookup_shadow(paths, name, &entry) != 1 || account_file(paths->key) != 1)
         return 0;
-    for (i = 0; i < 16; i += 4) {
-        unsigned word, retry, j;
-        unsigned char ready;
-        for (retry = 0; retry < 10; ++retry) {
-            __asm__ volatile ("rdrand %0; setc %1" : "=r"(word), "=qm"(ready) : : "cc");
-            if (ready)
-                break;
-        }
-        if (retry == 10)
-            return 0;
-        for (j = 0; j < 4; ++j)
-            setting[sizeof "$6$rounds=100000$" - 1 + i + j] = alphabet[(word >> (j * 6)) & 63];
-    }
-    return login_sha512_crypt(password, setting, hash) == hash;
+    file = fopen(paths->key, "rb");
+    if (!file)
+        return 0;
+    valid = fread(key, 1, sizeof key, file) == sizeof key && fgetc(file) == EOF && !ferror(file);
+    if (fclose(file) != 0)
+        valid = 0;
+    if (valid)
+        login_salt(key, name, entry.hash, setting + sizeof prefix - 1);
+    login_clear(key, sizeof key);
+    return valid && login_sha512_crypt(password, setting, hash) == hash;
 }
 
 static int stage_shadow(const struct login_paths *paths, const char *name, const char *hash, long today)
 {
     char line[LINE_SIZE];
+    char replacement[LINE_SIZE];
+    size_t written = 0;
     int matches = 0, rc, ok = 0;
     FILE *input = fopen(paths->shadow, "rb");
+    struct account_reader reader = { input, 0, 0, { 0 } };
     FILE *output;
 
     if (!input)
@@ -297,16 +312,27 @@ static int stage_shadow(const struct login_paths *paths, const char *name, const
         fclose(input);
         return 0;
     }
-    while ((rc = read_line(input, line)) > 0) {
+    while ((rc = read_line(&reader, line)) > 0) {
+        const char *record = line;
+        size_t length = strlen(line);
+
         if (for_user(line, name)) {
             char *old_hash = strchr(line, ':') + 1;
             char *old_date = strchr(old_hash, ':');
             char *rest = old_date ? strchr(old_date + 1, ':') : NULL;
-            if (++matches != 1 || !rest || fprintf(output, "%s:%s:%ld%s", name, hash, today, rest) < 0)
+            int result;
+
+            if (++matches != 1 || !rest)
                 break;
-        } else if (fputs(line, output) < 0) {
-            break;
+            result = snprintf(replacement, sizeof replacement, "%s:%s:%ld%s", name, hash, today, rest);
+            if (result < 0 || (size_t)result >= sizeof replacement)
+                break;
+            record = replacement;
+            length = result;
         }
+        if (length > DATABASE_SIZE - written || fwrite(record, 1, length, output) != length)
+            break;
+        written += length;
     }
     if (rc == 0 && matches == 1 && fflush(output) == 0 && Fsync(fileno(output)) >= 0)
         ok = 1;
@@ -314,8 +340,10 @@ static int stage_shadow(const struct login_paths *paths, const char *name, const
         ok = 0;
     if (fclose(input) != 0)
         ok = 0;
-    if (!ok)
-        unlink(paths->pending);
+    if (!ok && unlink(paths->pending) == 0) {
+        /* Discard the partial replacement before returning to the form. */
+        Sync();
+    }
     return ok;
 }
 
@@ -328,7 +356,7 @@ int login_change_password(const struct login_paths *paths, const char *name,
 
     if (strlen(password) < 15 || !strcmp(password, old_password) ||
         login_authenticate(paths, name, old_password, today, &account) != LOGIN_OK ||
-        !account.change_required || !new_hash(password, hash))
+        !account.change_required || !new_hash(paths, name, password, hash))
         return 0;
     staged = stage_shadow(paths, name, hash, today);
     login_clear(hash, sizeof hash);
