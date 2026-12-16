@@ -55,6 +55,7 @@
 #include "psetunimpl.h"
 #include "native_fd_abi.h"
 #include "hosted_runtime.h"
+#include "job_control.h"
 #include "../../../lib/pt-libc/include/mint/dreadents.h"
 #include "fpoll_abi.h"
 #include "unix_socket_abi.h"
@@ -138,7 +139,9 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
     case GEMDOS_FREADLINK:
     case GEMDOS_FSTAT64: required = 6; break;
     case GEMDOS_FFSTAT64:
+    case GEMDOS_PJOBCONTROL:
     case GEMDOS_TCLOCK_GETTIME64: required = 4; break;
+    case GEMDOS_PSETPGRP: required = 3; break;
     case GEMDOS_FSYMLINK:
     case GEMDOS_FFSTAT64_32:
     case GEMDOS_TGETTIMEOFDAY:
@@ -274,6 +277,7 @@ static void signal_syscall_return(SYSCALL_M68K_FRAME *frame, BOOL returning)
         if (fputype)
             m68k_fpu_restore_complete(image.fpu);
     }
+    ksched_job_checkpoint();
     if (!ksignal_pending(ksched_exit_thread(run)))
         return;
     memcpy(&image.frame, frame, sizeof(*frame));

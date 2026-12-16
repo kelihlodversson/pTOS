@@ -19,6 +19,7 @@
 #include "bdosstub.h"
 #include "mintproc.h"
 #include "ksignal.h"
+#include "job_control.h"
 #include "vfs_encoding.h"
 #include "xfs_namespace.h"
 #include "xfs_buffer.h"
@@ -205,6 +206,13 @@ long mintproc_call(long fn, const void *pw, BOOL *handled)
     switch (fn)
     {
 #if CONF_WITH_SIGNALS
+    case GEMDOS_PGETPGRP:
+        return kproc_job_control(PTOS_JOB_GETPGID,0,0,TRUE);
+    case GEMDOS_PSETPGRP:
+        return kproc_job_control(ARG_W(2) < 0 ? PTOS_JOB_GETPGID : PTOS_JOB_SETPGID,
+                                 ARG_W(1),ARG_W(2),TRUE);
+    case GEMDOS_PJOBCONTROL:
+        return kproc_job_control(ARG_W(1),ARG_W(2),ARG_W(3),FALSE);
     case GEMDOS_PKILL:
         return ksignal_call(fn, ARG_W(1), ARG_W(2), 0);
     case GEMDOS_PSIGNAL:

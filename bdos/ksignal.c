@@ -19,7 +19,7 @@
 extern PD *run;
 
 #define SIG_BIT(n) (1UL << (n))
-#define SIG_UNMASKABLE (1UL | SIG_BIT(MINT_SIGKILL) | SIG_BIT(MINT_SIGSTOP) | SIG_BIT(MINT_SIGCONT))
+#define SIG_UNMASKABLE (1UL | SIG_BIT(MINT_SIGKILL) | SIG_BIT(MINT_SIGSTOP))
 #define SIG_FLAGS (MINT_SA_NOCLDSTOP | MINT_SA_NODEFER | MINT_SA_RESETHAND)
 #define SIG_MAX_DEPTH 8
 #define ALARM_TICK_MS 5
@@ -309,6 +309,28 @@ LONG ksignal_setitimer(WORD which, UQUAD interval, UQUAD value,
     return error;
 }
 
+void ksignal_child_change(KPROC *process)
+{
+    KSIGNAL_ACTION action = get_action(kproc_signals(process),MINT_SIGCHLD);
+    if (!(action.flags & MINT_SA_NOCLDSTOP)) ksignal_post_process(process,MINT_SIGCHLD);
+}
+
+void ksignal_clear_job_stops(KPROC *process)
+{
+    kproc_signal_clear(process,MINT_SIGSTOP);
+    kproc_signal_clear(process,MINT_SIGTSTP);
+    kproc_signal_clear(process,MINT_SIGTTIN);
+    kproc_signal_clear(process,MINT_SIGTTOU);
+}
+
+BOOL ksignal_background_allowed(KTHREAD *thread, WORD signal)
+{
+    KSIGNAL_ACTION action;
+    if (!thread) return FALSE;
+    action = get_action(kproc_signals(kthread_process(thread)),signal);
+    return ignored(&action,signal) || (kthread_signals(thread)->mask & SIG_BIT(signal));
+}
+
 void ksignal_pipe(void)
 {
     KTHREAD *thread = signal_current();
@@ -422,6 +444,20 @@ static BOOL signal_ready(void *arg)
     return ksignal_pending(arg);
 }
 
+static BOOL wait_suspended_signal(KTHREAD *thread)
+{
+    KSIGNAL_THREAD *state = kthread_signals(thread);
+
+    while (!ksignal_pending(thread)) {
+        if (ksched_wait_cancelable(signal_ready, thread) != KSCHED_WAIT_READY) {
+            state->mask = state->suspend_mask;
+            state->suspended = FALSE;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static LONG signal_pause(KTHREAD *thread, ULONG mask, BOOL replace)
 {
     KSIGNAL_THREAD *state = kthread_signals(thread);
@@ -432,16 +468,9 @@ static LONG signal_pause(KTHREAD *thread, ULONG mask, BOOL replace)
     if (replace)
         state->mask = mask & ~SIG_UNMASKABLE;
     state->suspended = TRUE;
-    while (!ksignal_pending(thread)) {
-        if (ksched_wait_cancelable(signal_ready, thread) != KSCHED_WAIT_READY) {
-            state->mask = state->suspend_mask;
-            state->suspended = FALSE;
-            return EACCDN;
-        }
-    }
     /* The return checkpoint selects the signal using the temporary mask.
      * Handler return restores the mask that preceded this invocation. */
-    return E_OK;
+    return wait_suspended_signal(thread) ? E_OK : EACCDN;
 }
 
 LONG ksignal_call(WORD fn, UQUAD arg1, UQUAD arg2, UQUAD arg3)
@@ -646,6 +675,7 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
     signals = kproc_signals(process);
     state = kthread_signals(thread);
     restore = state->suspended ? state->suspend_mask : state->mask;
+select_pending:
     kowner_enter(&guard, KOWNER_PROCESS);
     for (;;) {
         available = (state->pending | signals->pending) & ~state->mask;
@@ -665,6 +695,17 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
         action = get_action(signals, signal);
         if (!ignored(&action, signal))
             break;
+    }
+    if (action.handler == MINT_SIG_DFL &&
+        (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
+         signal == MINT_SIGTTIN || signal == MINT_SIGTTOU)) {
+        kowner_leave(&guard);
+        if (kproc_job_default_stop(process,signal)) ksched_job_checkpoint();
+        if (state->suspended && !wait_suspended_signal(thread)) {
+            ksched_cancel_point();
+            return FALSE;
+        }
+        goto select_pending;
     }
     if (signals->actions && (action.flags & MINT_SA_RESETHAND)) {
         signals->actions[signal].handler = MINT_SIG_DFL;

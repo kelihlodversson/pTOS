@@ -174,6 +174,7 @@ static void signal_syscall_return(struct uframe *f, BOOL returning)
         return; /* Native pTOS applications and their handlers use A32. */
     if (returning && f->r[0] == E_OK && ksignal_restore(f->lr, &image))
         memcpy(f, &image, sizeof(*f));
+    ksched_job_checkpoint();
     if (!ksignal_pending(ksched_exit_thread(run)))
         return;
     memcpy(&image, f, sizeof(image));

@@ -31,6 +31,7 @@
 #include "kheap.h"
 #include "kprint.h"
 #include "gemerror.h"
+#include "job_control.h"
 #include "string.h"
 #if CONF_WITH_EXEC_REPLACE
 #include "exec_handoff.h"
@@ -2386,6 +2387,9 @@ void ksched_exited_identity(KPROC *process, PD *pd)
                 owned=task->deferred_owner_identity;
                 task->deferred_owner_identity=NULL;
                 check_task_thread(task,5);
+#if CONF_WITH_SIGNALS
+                kproc_job_publish(task->process);
+#endif
                 task->state=TASK_NEW;
                 break;
             }
@@ -2542,6 +2546,27 @@ static BOOL block_observed(BOOL (*ready)(void *), void *argument,
 }
 BOOL ksched_block(BOOL (*ready)(void *), void *argument)
 { return block_observed(ready,argument,NULL); }
+
+#if CONF_WITH_SIGNALS
+void ksched_job_changed(void)
+{
+    ksched_wake_sequence(&process_events);
+}
+
+static BOOL job_can_run(void *process)
+{
+    return !kproc_job_stopped(process);
+}
+
+void ksched_job_checkpoint(void)
+{
+    KTHREAD *thread = ksched_exit_thread(run);
+    KPROC *process = thread ? kthread_process(thread) : NULL;
+    while (kproc_job_stopped(process) && !ksched_cleanup_active() &&
+           ksched_block(job_can_run,process))
+        ksched_cancel_point();
+}
+#endif
 
 BOOL ksched_cancellation_pending(void)
 {
@@ -2942,12 +2967,24 @@ LONG ksched_spawn(PD *pd)
     return result;
 }
 
-typedef struct { PD *parent; WORD pid; UQUAD owner; ULONG tid; } CHILD_WAIT;
+typedef struct {
+    PD *parent;
+    WORD pid, options;
+    UQUAD owner, group;
+    ULONG tid;
+} CHILD_WAIT;
 static BOOL process_wait_target(const KERNEL_TASK *task,const CHILD_WAIT *wait)
 {
-    return task->asynchronous && !task->completion_owner &&
-        task->state!=TASK_UNUSED && task->state!=TASK_RESERVED && task->state!=TASK_RETIRING &&
-        task->parent==wait->parent && (wait->pid<0 || task->pid==wait->pid);
+    if (!task->asynchronous || task->completion_owner || task->parent!=wait->parent ||
+        task->state==TASK_UNUSED || task->state==TASK_RESERVED || task->state==TASK_RETIRING)
+        return FALSE;
+#if CONF_WITH_SIGNALS
+    if (!wait->pid || wait->pid < -1) {
+        KPROC_JOB job = kproc_job(task->process);
+        return wait->group ? job.group == wait->group : job.pgid == -(LONG)wait->pid;
+    }
+#endif
+    return wait->pid<0 || task->pid==wait->pid;
 }
 static BOOL process_wait_claim_available(const KERNEL_TASK *task,const CHILD_WAIT *wait)
 {
@@ -2995,6 +3032,9 @@ static BOOL child_ready_owned(void *argument)
         if(!process_wait_target(task,wait) || !process_wait_claim_available(task,wait)) continue;
         found=TRUE;
         if(child_deliverable(task)) return TRUE;
+#if CONF_WITH_SIGNALS
+        if (task->state != TASK_ZOMBIE && kproc_job_wait_status(task->process,wait->options,NULL)) return TRUE;
+#endif
     }
     return !found;
 }
@@ -3033,7 +3073,7 @@ LONG ksched_test_process_waiters(WORD pid)
 
 LONG ksched_test_process_zombie(WORD pid)
 {
-    CHILD_WAIT wait={run,pid,0,0};
+    CHILD_WAIT wait={ .parent = run, .pid = pid };
     KERNEL_TASK *task;
     BOOL zombie=FALSE;
     RUNQUEUE_GUARD guard;
@@ -3053,22 +3093,29 @@ LONG ksched_test_process_zombie(WORD pid)
 
 static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETION *completion,LONG *raw)
 {
-    CHILD_WAIT wait;
+    CHILD_WAIT wait = {0};
     uintptr_t flags;
     KERNEL_TASK *task;
     ULONG waiter=kthread_tid(ksched_exit_thread(run));
     KPROC *wait_owner=kproc_retain(run);
     UQUAD wait_number=kproc_ref_number(wait_owner);
+#if CONF_WITH_SIGNALS
+    static const ULONG job_usage[2];
+    if (!pid) wait.group = kproc_job(wait_owner).group;
+#endif
     kproc_release(wait_owner);
     BOOL exact=completion || raw;
     if (scheduler.stopping) return EACCDN;
+#if CONF_WITH_SIGNALS
+    if (options & ~(PTOS_WAIT_NOHANG | PTOS_WAIT_UNTRACED | PTOS_WAIT_CONTINUED)) return EINVAL;
+#else
     if (options & ~3) return EINVAL;
-    /* No process-group or stopped-process model is implemented yet. */
     if (!pid || pid < -1) return EINVFN;
+#endif
     if (!scheduler.active) return EFILNF;
     if(exact && (!wait_number || pid<1)) return EINVFN;
     if(exact) ksched_cancel_point(); /* caller owns no uncommitted launch resources */
-    wait.parent = run; wait.pid = pid; wait.owner=wait_number;wait.tid=waiter;
+    wait.parent = run; wait.pid = pid; wait.options = options; wait.owner=wait_number;wait.tid=waiter;
     flags = native_sched_irq_save();
     for (;;) {
         BOOL found = FALSE,contended=FALSE;
@@ -3077,6 +3124,10 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
         ksched_sequence_observe(&process_events,&observation);
         for (task = async_tasks(); task; task = task->next_task) {
             ULONG status;
+#if CONF_WITH_SIGNALS
+            UWORD job_status = 0;
+            UQUAD job_change = 0;
+#endif
             if(!process_wait_target(task,&wait)) continue;
             if(!process_wait_claim_available(task,&wait)) {
                 contended=TRUE;
@@ -3085,6 +3136,13 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
             }
             found=TRUE;
             if(exact) { task->synchronous_wait_process=wait_number;task->synchronous_waiter=waiter; }
+#if CONF_WITH_SIGNALS
+            if (pid < -1 && !wait.group) wait.group = kproc_job(task->process).group;
+            if (!exact && task->state != TASK_ZOMBIE)
+                job_status = kproc_job_wait_status(task->process,options,&job_change);
+            if (job_status) task->result_delivering = TRUE;
+            else
+#endif
             if(!process_wait_pin(task,&wait))continue;
             kowner_leave(&scan);
             /* Pin the canonical zombie/slot before fallible copy. Recursive
@@ -3096,7 +3154,11 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
                 LONG copied=kproc_user_copy_begin(&copy,(VADDR)address,sizeof(task->usage),TRUE);
                 BOOL cancelled=cancelable && ksched_cancellation_pending();
                 if(!copied && cancelled)copied=EACCDN;
-                if(!copied && !kproc_user_copy_write(&copy,task->usage))copied=EIMBA;
+                if (!copied && !kproc_user_copy_write(&copy,
+#if CONF_WITH_SIGNALS
+                    job_status ? job_usage :
+#endif
+                    task->usage)) copied=EIMBA;
                 kproc_user_copy_end(&copy);
                 if(copied) {
                     RUNQUEUE_GUARD guard; runqueue_enter(&guard);
@@ -3111,6 +3173,19 @@ static LONG wait_process(WORD pid, WORD options, UQUAD address,PROCESS_COMPLETIO
                 }
             }
             native_sched_irq_disable();
+#if CONF_WITH_SIGNALS
+            if (job_status) {
+                RUNQUEUE_GUARD guard; runqueue_enter(&guard);
+                status = task->parent == wait.parent ?
+                    ((ULONG)(UWORD)task->pid << 16) | job_status : (ULONG)EACCDN;
+                if (task->parent == wait.parent) kproc_job_wait_consume(task->process,job_change);
+                task->result_delivering = FALSE;
+                ksched_wake_sequence(&process_events);
+                runqueue_leave(&guard);
+                native_sched_irq_restore(flags);
+                return (LONG)status;
+            }
+#endif
             if(task->parent!=wait.parent || task->state!=TASK_ZOMBIE) {
                 RUNQUEUE_GUARD guard; runqueue_enter(&guard);
                 task->result_delivering=FALSE;
@@ -3309,7 +3384,10 @@ static LONG run_group(PD * const *programs,UWORD count,LONG *results,BOOL take_o
         if(prepare) adopt_task_execution(slots[i]);
         else if(!attach_task_thread(slots[i])) goto failed;
     }
-    for(i=0;i<count;i++) slots[i]->state=TASK_NEW; /* no-fail serialized publication */
+    for(i=0;i<count;i++) {
+        void *slot = slots[i];
+        ksched_task_publish(&slot); /* no-fail serialized publication */
+    }
     return dispatch_group(count,results);
 failed:
     for(i=0;i<count;i++) {
@@ -3417,6 +3495,9 @@ static void scheduler_root_entry(void)
             if (task->state == TASK_DRAINING) { pending = TRUE; continue; }
             pending = TRUE;
             if (task->state == TASK_DEFERRED) continue;
+#if CONF_WITH_SIGNALS
+            if (kproc_job_stopped(task->nested ? task->nested->process : task->process)) continue;
+#endif
             if (task->state == TASK_BLOCKED &&
                 !(task->observation.source && ksched_sequence_changed(&task->observation)) &&
 #if CONF_WITH_SIGNALS
@@ -3573,14 +3654,21 @@ void ksched_task_cancel(void **slot)
 }
 static void publish_task(void **slot, TASK_STATE state)
 {
-    RUNQUEUE_GUARD guard; runqueue_enter(&guard);
     KERNEL_TASK *task = *slot;
+#if CONF_WITH_SIGNALS
+    uintptr_t flags = native_sched_irq_save();
+    if (state == TASK_NEW) kproc_job_publish(task->process);
+#endif
+    RUNQUEUE_GUARD guard; runqueue_enter(&guard);
     if(scheduler.stopping) panic("scheduler: publication after shutdown");
     *slot = NULL;
     __asm__ volatile ("" ::: "memory");
     task->state = state;
     ksched_wake_sequence(&process_events);
     runqueue_leave(&guard);
+#if CONF_WITH_SIGNALS
+    native_sched_irq_restore(flags);
+#endif
 }
 void ksched_task_publish(void **slot) { publish_task(slot, TASK_NEW); }
 BOOL ksched_startup_reclaimable(const THREAD_STARTUP_DRAFT *startup)

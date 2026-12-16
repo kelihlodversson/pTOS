@@ -5,7 +5,8 @@
 int main(void)
 {
     KERNEL_TASK first,second;
-    CHILD_WAIT own={&process_pd,41,9,17},foreign={&process_pd,-1,9,18};
+    CHILD_WAIT own = { .parent = &process_pd, .pid = 41, .owner = 9, .tid = 17 };
+    CHILD_WAIT foreign = { .parent = &process_pd, .pid = -1, .owner = 9, .tid = 18 };
     memset(&first,0,sizeof(first));memset(&second,0,sizeof(second));
     scheduler.tasks=&first;first.next_task=&second;
     first.parent=second.parent=&process_pd;first.pid=41;second.pid=42;

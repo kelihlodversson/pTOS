@@ -1,6 +1,7 @@
 /* Native GEMDOS launch and process observation on managed kernels. */
 #include "test.h"
 #include <mint/mintbind.h>
+#include "../../include/ptos_job.h"
 #include "../../include/ptos_process.h"
 #include "../../include/fpoll_abi.h"
 
@@ -55,6 +56,11 @@ void test_process_transport(void);
 void test_process_transport(void)
 {
     ptest_begin("process_transport");
+    ptest_assert_msg(getpgid((pid_t)40000) == -1 && errno == ESRCH &&
+                     getsid(-1) == -1 && errno == ESRCH,
+                     "POSIX group and session queries report ESRCH for out-of-range PIDs");
+    ptest_assert_msg(setpgid(0, -1) == -1 && errno == EINVAL,
+                     "POSIX process group changes report EINVAL for invalid arguments");
     ptest_assert_msg(Ssystem(S_INQUIRE, -9L, 0L) == -32L && Ssystem(-9, 0L, 72L) == -32L,
                      "retired Ssystem process selector is neither discoverable nor callable");
 #if defined(TEST_WITH_FPOLL_TIME64)

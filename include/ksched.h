@@ -210,6 +210,10 @@ void proc_dispose_process(struct kproc *process);
 LONG ksched_yield(void);
 LONG ksched_join(ULONG tid, UQUAD status);
 LONG ksched_wait(WORD pid, WORD options, UQUAD usage);
+#if CONF_WITH_SIGNALS
+void ksched_job_changed(void);
+void ksched_job_checkpoint(void);
+#endif
 /* Internal full-result projection of the SAME public PROCESS reap. Claims
  * only the requested PID for this TID; cancellation releases before checkpoint.
  * No observer, registry, output pointer retained beyond the call. */

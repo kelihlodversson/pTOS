@@ -43,6 +43,7 @@
 #define ENHNDL  -35L    /* too many open files (no handles left)         4 */
 #define EACCDN  -36L    /* access denied                                 5 */
 #define EIHNDL  -37L    /* invalid handle                                6 */
+#define EPERM   -38L    /* operation not permitted (FreeMiNT) */
 
 #define ENSMEM  -39L    /* insufficient memory                           8 */
 #define EIMBA   -40L    /* invalid memory block address                  9 */

@@ -5,7 +5,8 @@
 #ifndef PTOS_PROCESS_H
 #define PTOS_PROCESS_H
 
-#include <mint/osbind.h>
+#include <mint/mintbind.h>
+#include "job_control.h"
 #include "pexecve.h"
 #include "process_fd_abi.h"
 
@@ -27,6 +28,11 @@ static __inline__ long PexecveDefer(const PEXECVE_LAUNCH *launch)
 static __inline__ long PexecveCancelDeferred(void)
 {
     return trap_1_wwlll(GEMDOS_PEXECVE, PEXECVE_CANCEL_DEFERRED, 0, 0, 0);
+}
+
+static __inline__ long Pjobcontrol(short operation, short pid, short pgid)
+{
+    return trap_1_wwww(GEMDOS_PJOBCONTROL, operation, pid, pgid);
 }
 
 #endif

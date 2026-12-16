@@ -50,6 +50,10 @@
 #include "kthread.h"
 #include "threadcalls.h"
 #include "ksignal.h"
+#include "job_control.h"
+#if CONF_WITH_SIGNALS && CONF_WITH_VOLUMEFS
+#include "../fs/pty_xfs.h"
+#endif
 #include "proc_clone.h"
 #include "userlayout.h"
 #include "../lib/pt-libc/include/mint/pinfo.h"
@@ -121,6 +125,10 @@ struct kproc {
 #if CONF_WITH_SIGNALS
     KSIGNAL_PROCESS signals;
     UQUAD signal_parent; /* non-recycled identity survives until completion publication */
+    KPROC_JOB job;              /* Also retained for group-selective waits on zombies. */
+    UQUAD job_change;
+    UWORD job_wait;
+    BOOL job_stopped, job_published;
 #endif
     WORD pid; /* Identity prefix is never cleared during retirement. */
     UWORD exit_status;
@@ -344,12 +352,332 @@ static UQUAD last_completion_order; /* Serialized terminal publication, not IRQ 
 static KPROC *retired_processes; /* identities retained after removal from lookup */
 #if CONF_WITH_SIGNALS
 static BOOL request_signal_exit(KPROC *process, WORD signal);
+static UQUAD last_job_group;
+static KPROC *kproc_find(PD *pd);
 #endif
 
 #if CONF_WITH_SIGNALS
 KSIGNAL_PROCESS *kproc_signals(KPROC *process)
 {
     return &process->signals;
+}
+
+static BOOL job_owns_group(const KPROC *process)
+{
+    return process && process->pd && !process->completed && process->disposal_state == PROCESS_LIVE;
+}
+
+static BOOL job_live(const KPROC *process)
+{
+    return job_owns_group(process) && process->aspace && (process->started || process->job_published);
+}
+
+void kproc_job_publish(KPROC *process)
+{
+    KOWNER_GUARD guard;
+    kowner_enter(&guard,KOWNER_PROCESS);
+    if (process) process->job_published = TRUE;
+    kowner_leave(&guard);
+}
+
+KPROC_JOB kproc_job(const KPROC *process)
+{
+    return process ? process->job : (KPROC_JOB){0};
+}
+
+KPROC_JOB kproc_current_job(void)
+{
+    return kproc_job(kproc_find(run));
+}
+
+BOOL kproc_job_stopped(const KPROC *process)
+{
+    return job_live(process) && process->job_stopped && !kproc_group_status(process,NULL);
+}
+
+static void job_change_state(KPROC *process, WORD signal)
+{
+    BOOL stopped = signal != MINT_SIGCONT;
+    KPROC *parent = process->parent_identity;
+
+    if (stopped == process->job_stopped) return;
+    process->job_stopped = stopped;
+    process->job_wait = stopped ? PTOS_WAIT_STOPPED(signal) : PTOS_WAIT_RESUMED;
+    process->job_change++;
+    ksched_job_changed();
+    if (job_live(parent) && !process->suppress_child_exit)
+        ksignal_child_change(parent);
+}
+
+void kproc_job_transition(KPROC *process, WORD signal)
+{
+    KOWNER_GUARD guard;
+    kowner_enter(&guard,KOWNER_PROCESS);
+    if (job_live(process)) job_change_state(process,signal);
+    kowner_leave(&guard);
+}
+
+UWORD kproc_job_wait_status(const KPROC *process, WORD options, UQUAD *change)
+{
+    UWORD status = job_live(process) ? process->job_wait : 0;
+    if (change) *change = process ? process->job_change : 0;
+    if (status == PTOS_WAIT_RESUMED) return options & PTOS_WAIT_CONTINUED ? status : 0;
+    return options & PTOS_WAIT_UNTRACED ? status : 0;
+}
+
+void kproc_job_wait_consume(KPROC *process, UQUAD change)
+{
+    if (process->job_change == change) process->job_wait = 0;
+}
+
+/* A group is orphaned if it has no parent outside the group in its session.
+ * The optional old membership reconstructs the state before one mutation. */
+static BOOL job_orphaned(UQUAD group, const KPROC *changed, const KPROC_JOB *old)
+{
+    const KPROC *member;
+    for (member = kproc_list; member; member = member->next) {
+        const KPROC_JOB *m = member == changed ? old : &member->job;
+        const KPROC *parent = member->parent_identity;
+        const KPROC_JOB *p;
+        if (!(job_live(member) || member == changed) || m->group != group ||
+            !(job_live(parent) || (parent && parent == changed))) continue;
+        p = parent == changed ? old : &parent->job;
+        if (p->session == m->session && p->group != group) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL job_stop_signal(WORD signal)
+{
+    return signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
+           signal == MINT_SIGTTIN || signal == MINT_SIGTTOU;
+}
+
+static void job_resume_pending(KPROC *target)
+{
+    ULONG pending = target->signals.pending;
+    WORD signal;
+    KTHREAD *member;
+
+    for (signal = 1; pending && signal < MINT_NSIG; signal++) {
+        ULONG bit = 1UL << signal;
+        if (!(pending & bit)) continue;
+        pending &= ~bit;
+        for (member = target->threads; member; member = *kthread_next_link(member))
+            if ((!target->started || kthread_is_executing(member)) &&
+                ksignal_fatal_unmasked(member,signal) &&
+                request_signal_exit(target,signal)) {
+                ksched_irq_notify();
+                return;
+            }
+    }
+}
+
+LONG kproc_signal_process_owned(KPROC *target, WORD signal)
+{
+    KTHREAD *member;
+    BOOL eligible = FALSE, unmasked_default = FALSE;
+    if (!job_live(target)) return EFILNF;
+    for (member = target->threads; member; member = *kthread_next_link(member))
+        if (!target->started || kthread_is_executing(member)) {
+            eligible = TRUE;
+            if (signal && ksignal_fatal_unmasked(member,signal)) {
+                unmasked_default = TRUE;
+                break;
+            }
+        }
+    if (!eligible) return EFILNF;
+    if (!signal || target->group_exiting) return E_OK;
+    if (signal == MINT_SIGCONT) {
+        BOOL stopped = target->job_stopped;
+        ksignal_clear_job_stops(target);
+        if (stopped) {
+            job_change_state(target,signal);
+            job_resume_pending(target);
+        }
+    }
+    if (job_stop_signal(signal)) kproc_signal_clear(target,MINT_SIGCONT);
+    if (job_stop_signal(signal) && (signal == MINT_SIGSTOP || unmasked_default)) {
+        if (signal == MINT_SIGSTOP || !job_orphaned(target->job.group,NULL,NULL))
+            job_change_state(target,signal);
+        return E_OK;
+    }
+    if (unmasked_default && (!target->job_stopped || signal == MINT_SIGKILL)) {
+        if (!request_signal_exit(target,signal)) return EFILNF;
+        ksched_irq_notify();
+    } else {
+        ksignal_post_process(target,signal);
+    }
+    return E_OK;
+}
+
+static void job_signal_group(UQUAD group, WORD signal)
+{
+    KPROC *target;
+    if (group)
+        for (target = kproc_list; target; target = target->next)
+            if (target->job.group == group) (void)kproc_signal_process_owned(target,signal);
+}
+
+void kproc_job_signal_group(UQUAD group, WORD signal)
+{
+    KOWNER_GUARD guard;
+    kowner_enter(&guard,KOWNER_PROCESS);
+    job_signal_group(group,signal);
+    kowner_leave(&guard);
+}
+
+static void job_check_orphan(UQUAD group, const KPROC *changed, const KPROC_JOB *old)
+{
+    KPROC *member;
+    for (member = kproc_list; member; member = member->next)
+        if (job_live(member) && member->job.group == group && member->job_stopped) {
+            if (job_orphaned(group,NULL,NULL) && !job_orphaned(group,changed,old)) {
+                job_signal_group(group,MINT_SIGHUP);
+                job_signal_group(group,MINT_SIGCONT);
+            }
+            return;
+        }
+}
+
+static void job_membership_changed(KPROC *process, const KPROC_JOB *old)
+{
+    KPROC *child;
+    job_check_orphan(old->group,process,old);
+    for (child = kproc_list; child; child = child->next)
+        if (job_live(child) && child->parent_identity == process)
+            job_check_orphan(child->job.group,process,old);
+    ksched_job_changed();
+}
+
+BOOL kproc_job_default_stop(KPROC *process, WORD signal)
+{
+    BOOL stopped;
+    KOWNER_GUARD guard;
+    kowner_enter(&guard,KOWNER_PROCESS);
+    stopped = job_live(process) && (signal == MINT_SIGSTOP || !job_orphaned(process->job.group,NULL,NULL));
+    if (stopped) job_change_state(process,signal);
+    kowner_leave(&guard);
+    return stopped;
+}
+
+static BOOL job_can_signal(const KPROC *sender, const KPROC *target, WORD signal)
+{
+    KPROC_IDS a = sender->credentials.user, b = target->credentials.user;
+    return !a.effective || a.real == b.real || a.real == b.saved ||
+           a.effective == b.real || a.effective == b.saved ||
+           (signal == MINT_SIGCONT && sender->job.session == target->job.session);
+}
+
+static KPROC *job_group_member(WORD pgid, BOOL include_unpublished)
+{
+    KPROC *member;
+    for (member = kproc_list; member; member = member->next)
+        if (member->job.pgid == pgid &&
+            (include_unpublished ? job_owns_group(member) : job_live(member))) return member;
+    return NULL;
+}
+
+UQUAD kproc_job_group(UQUAD session, WORD pgid)
+{
+    KPROC *member = job_group_member(pgid,FALSE);
+    return member && member->job.session == session ? member->job.group : 0;
+}
+
+static BOOL job_new_session(KPROC *process)
+{
+    if (last_job_group == ~(UQUAD)0) return FALSE;
+    process->job = (KPROC_JOB){process->number,++last_job_group,process->pid,process->pid};
+    return TRUE;
+}
+
+BOOL kproc_job_new_session(KPROC *process)
+{
+    KOWNER_GUARD guard;
+    BOOL done;
+    kowner_enter(&guard,KOWNER_PROCESS);
+    done = process && !process->started && job_new_session(process);
+    kowner_leave(&guard);
+    return done;
+}
+
+LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy)
+{
+    KOWNER_GUARD guard;
+    KPROC *caller, *target, *member;
+    LONG result = legacy ? EFILNF : ESRCH;
+    KPROC_JOB old;
+
+    if ((!legacy && pid < 0) || (op == PTOS_JOB_SETPGID && pgid < 0)) return EINVAL;
+    kowner_enter(&guard,KOWNER_PROCESS);
+    caller = kproc_find(run);
+    if (!job_live(caller)) { result = EACCDN; goto done; }
+    target = caller;
+    if (pid) {
+        for (target = kproc_list; target; target = target->next)
+            if (target->pid == pid && job_live(target)) break;
+        if (!target) goto done;
+    }
+    if (legacy && target != caller && target->parent_identity != caller &&
+        caller->credentials.user.effective &&
+        caller->credentials.user.real != target->credentials.user.real) {
+        result = EACCDN;
+        goto done;
+    }
+    if (op == PTOS_JOB_GETSID || op == PTOS_JOB_GETPGID) {
+        result = op == PTOS_JOB_GETSID ? target->job.sid : target->job.pgid;
+        goto done;
+    }
+    result = legacy ? EACCDN : EPERM;
+    old = target->job;
+    if (op == PTOS_JOB_SETSID) {
+        if (target != caller || job_group_member(caller->pid,TRUE)) goto done;
+        if (!job_new_session(caller)) { result = EAGAIN; goto done; }
+        result = caller->job.sid;
+    } else if (op == PTOS_JOB_SETPGID) {
+        if (!legacy && target != caller) {
+            if (target->parent_identity != caller) { result = ESRCH; goto done; }
+            if (target->exec_generation) { result = EACCDN; goto done; }
+        }
+        if (target->job.session != caller->job.session) goto done;
+        if (!pgid) pgid = target->pid;
+        if (target->job.sid == target->pid && (!legacy || pgid != old.pgid)) goto done;
+        if (pgid == old.pgid) { result = pgid; goto done; }
+        /* Prepared launches reserve their inherited group until published or discarded. */
+        member = job_group_member(pgid,TRUE);
+        if (member) {
+            if (member->job.session != old.session) goto done;
+            target->job.group = member->job.group;
+        } else {
+            if (!legacy && pgid != target->pid) goto done;
+            if (last_job_group == ~(UQUAD)0) { result = EAGAIN; goto done; }
+            target->job.group = ++last_job_group;
+        }
+        result = target->job.pgid = pgid;
+    } else {
+        result = EINVAL;
+        goto done;
+    }
+    job_membership_changed(target,&old);
+done:
+    kowner_leave(&guard);
+    return result;
+}
+
+LONG kproc_job_background(WORD signal)
+{
+    KOWNER_GUARD guard;
+    KPROC *process = kproc_find(run);
+    LONG result = EGENRL;
+    kowner_enter(&guard,KOWNER_PROCESS);
+    if (job_live(process) && ksignal_background_allowed(ksched_exit_thread(run),signal))
+        result = signal == MINT_SIGTTOU ? E_OK : EGENRL;
+    else if (job_live(process) && !job_orphaned(process->job.group,NULL,NULL)) {
+        job_signal_group(process->job.group,signal);
+        result = EINTR;
+    }
+    kowner_leave(&guard);
+    return result;
 }
 
 void kproc_signal_clear(KPROC *process, WORD signal)
@@ -365,54 +693,28 @@ void kproc_signal_clear(KPROC *process, WORD signal)
     kowner_leave(&guard);
 }
 
-LONG kproc_signal_process_owned(KPROC *target, WORD signal)
-{
-    KTHREAD *member;
-    BOOL eligible = FALSE;
-
-    if (!target->started || !target->aspace || !target->pd ||
-        target->completed || target->disposal_state != PROCESS_LIVE)
-        return EFILNF;
-    for (member = target->threads; member; member = *kthread_next_link(member)) {
-        if (!kthread_is_executing(member))
-            continue;
-        eligible = TRUE;
-        /* Stop/continue need the scheduler's job-control states. */
-        if (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
-            signal == MINT_SIGTTIN || signal == MINT_SIGTTOU || signal == MINT_SIGCONT)
-            return EINVFN;
-        if (signal && ksignal_fatal_unmasked(member, signal)) {
-            if (!request_signal_exit(target, signal))
-                return EFILNF;
-            ksched_irq_notify();
-            return E_OK;
-        }
-    }
-    if (!eligible)
-        return EFILNF;
-    ksignal_post_process(target, signal);
-    return E_OK;
-}
-
 LONG kproc_signal_pid(WORD pid, WORD signal)
 {
-    KPROC *target;
+    KPROC *caller, *target;
     KOWNER_GUARD guard;
     LONG result = EFILNF;
 
     if (signal < 0 || signal >= MINT_NSIG)
         return ERANGE;
-    /* This kernel's PROCESS groups are singletons and its credential
-     * domain has only UID 0. Kernel and unlaunched records are excluded. */
-    if (!pid)
-        pid = kproc_pid(run);
     kowner_enter(&guard, KOWNER_PROCESS);
+    caller = kproc_find(run);
+    if (!job_live(caller)) { result = EACCDN; goto done; }
     for (target = kproc_list; target; target = target->next) {
-        if (target->pid != (LONG)(pid < 0 ? -(LONG)pid : pid))
+        LONG status;
+        if (!job_live(target) ||
+            (pid > 0 && target->pid != pid) ||
+            (!pid && target->job.group != caller->job.group) ||
+            (pid < 0 && target->job.pgid != -(LONG)pid))
             continue;
-        result = kproc_signal_process_owned(target, signal);
-        break;
+        status = job_can_signal(caller,target,signal) ? kproc_signal_process_owned(target,signal) : EACCDN;
+        if (status == E_OK || result == EFILNF) result = status;
     }
+done:
     kowner_leave(&guard);
     return result;
 }
@@ -456,11 +758,19 @@ static WORD new_pid(void)
         last_pid = (last_pid >= KPROC_PID_MAX) ? 1 : last_pid + 1;
         pid = last_pid;
         for (k = kproc_list; k; k = k->next)
-            if (k->pid == pid)
+            if (k->pid == pid
+#if CONF_WITH_SIGNALS
+                || k->job.sid == pid || k->job.pgid == pid
+#endif
+            )
                 break;
         if (!k)
             for (k = retired_processes; k; k = k->next)
-                if (k->pid == pid)
+                if (k->pid == pid
+#if CONF_WITH_SIGNALS
+                    || k->job.pgid == pid
+#endif
+                )
                     break;
         if (!k
             && !ksched_pid_reserved(pid)
@@ -598,6 +908,9 @@ static void inherit_launch_credentials(KPROC *child, PD *parent)
     source = kproc_find(parent);
     if (!child->started && source != child) {
         child->credentials = kproc_live_pd(source) ? source->credentials : (KPROC_CREDENTIALS){ 0 };
+#if CONF_WITH_SIGNALS
+        if (source && source->job.session) child->job = source->job;
+#endif
         save_effective_ids(child);
     }
     kowner_leave(&guard);
@@ -705,6 +1018,9 @@ static BOOL kproc_create_owned(KPROC *kproc,PD *pd)
     if (!process_number_next(&last_process_number, &kproc->number)) {
         return FALSE;
     }
+#if CONF_WITH_SIGNALS
+    if (!job_new_session(kproc)) return FALSE;
+#endif
     kproc->start_tick = (ULONG)hz_200;
     /* Take over the tables the basepage may already hold; from now on the
      * basepage's own copies are unused, and cleared so no stale value is
@@ -1248,6 +1564,9 @@ LONG kproc_clone_inherit_identity(KPROC *target, KPROC *source)
         KOWNER_GUARD guard;
         kowner_enter(&guard, KOWNER_PROCESS);
         target->credentials = source->credentials;
+#if CONF_WITH_SIGNALS
+        target->job = source->job;
+#endif
 #if ARCH_M68K
         memcpy(target->trap_handlers, source->trap_handlers, sizeof(target->trap_handlers));
 #endif
@@ -1474,7 +1793,7 @@ BOOL kproc_group_status(const KPROC *process, UWORD *status)
 }
 static BOOL kproc_request_group_exit_owned(KPROC *process, UWORD status)
 {
-    if (!kproc_thread_start_allowed(process) || !process->started) return FALSE;
+    if (!kproc_thread_start_allowed(process)) return FALSE;
     if (!process->group_exiting) {
         process->group_status = status;
         process->group_exiting = TRUE;
@@ -1484,6 +1803,7 @@ static BOOL kproc_request_group_exit_owned(KPROC *process, UWORD status)
 #if CONF_WITH_SIGNALS
 static BOOL request_signal_exit(KPROC *process, WORD signal)
 {
+    if (!job_live(process)) return FALSE;
     if (!process->group_exiting) {
         if (!kproc_request_group_exit_owned(process, (UWORD)-1))
             return FALSE;
@@ -1512,7 +1832,7 @@ BOOL kproc_signal_exit(KPROC *process, WORD signal)
 BOOL kproc_request_group_exit(KPROC *process, UWORD status)
 {
     KOWNER_GUARD owner_guard; kowner_enter(&owner_guard,KOWNER_PROCESS);
-    BOOL result=kproc_request_group_exit_owned(process,status);
+    BOOL result=process && process->started && kproc_request_group_exit_owned(process,status);
     kowner_leave(&owner_guard);
     return result;
 }
@@ -3182,6 +3502,7 @@ static KPROC *kproc_claim_destroy(PD *pd)
         process->file_cleanup_started=TRUE;
 #if CONF_WITH_SIGNALS
         ksignal_cancel_timers(&process->signals);
+        if (process->started || process->job_published) job_membership_changed(process,&process->job);
 #endif
     }
     kowner_leave(&guard);
@@ -3198,6 +3519,10 @@ void kproc_destroy(PD *pd)
             if (kproc->threads)
                 panic("kproc_destroy: attached non-runnable threads");
             kproc->file_cleanup_started=TRUE;
+#if CONF_WITH_SIGNALS && CONF_WITH_VOLUMEFS
+            if (kproc->job.session == kproc->number)
+                pty_session_hangup(kproc->job.session);
+#endif
 #if CONF_WITH_IMAGE_POLICY_TEST
             image_policy_cancel(kproc);
 #endif
