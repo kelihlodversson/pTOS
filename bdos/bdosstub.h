@@ -44,6 +44,15 @@ long kdos_fclose_error(long h, struct disk_error *error);
 long kdos_fread(long h, long count, long buf);
 long kdos_fseek(long offset, long h, long mode);
 
+typedef enum {
+    BIOS_CON_INPUT_STATUS,
+    BIOS_CON_INPUT,
+    BIOS_CON_OUTPUT,
+    BIOS_CON_OUTPUT_STATUS
+} BIOS_CONSOLE_OPERATION;
+
+/* Handle a trap to device 2, or supply its physical device if unredirected. */
+BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION, WORD *device, WORD data, LONG *result);
 
 struct dl_start_vectors;
 /* Trusted kernel launch. The loader consumes the vectors before entry. */

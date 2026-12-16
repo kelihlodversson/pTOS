@@ -1303,12 +1303,23 @@ LONG bconstat(WORD handle)        /* GEMBIOS character_input_status */
     return 0L;
 }
 
-#if DBGBIOS
+static BOOL redirected_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD data, LONG *result)
+{
+    if (!gemdos_bios_console(operation, device, data, result))
+        return FALSE;
+    /* The transfer has released its pins and restored the disk-error target. */
+    ksched_cancel_point();
+    return TRUE;
+}
+
 static LONG bios_1(WORD handle)
 {
+    LONG result;
+
+    if (redirected_console(BIOS_CON_INPUT_STATUS, &handle, 0, &result))
+        return result;
     return bconstat(handle);
 }
-#endif
 
 /**
  * bconin  - Get character from device
@@ -1347,12 +1358,14 @@ LONG bconin(WORD handle)
     return 0L;
 }
 
-#if DBGBIOS
 static LONG bios_2(WORD handle)
 {
+    LONG result;
+
+    if (redirected_console(BIOS_CON_INPUT, &handle, 0, &result))
+        return result;
     return bconin(handle);
 }
-#endif
 
 /**
  * bconout  - Print character to output device
@@ -1380,12 +1393,14 @@ LONG bconout(WORD handle, WORD what)
     return 0L;
 }
 
-#if DBGBIOS
 static LONG bios_3(WORD handle, WORD what)
 {
+    LONG result;
+
+    if (redirected_console(BIOS_CON_OUTPUT, &handle, what, &result))
+        return result;
     return bconout(handle, what);
 }
-#endif
 
 #if CONF_SERIAL_CONSOLE_ANSI
 /* Output a string via bconout() */
@@ -1632,12 +1647,14 @@ LONG bcostat(WORD handle)       /* GEMBIOS character_output_status */
     return 0L;
 }
 
-#if DBGBIOS
 static LONG bios_8(WORD handle)
 {
+    LONG result;
+
+    if (redirected_console(BIOS_CON_OUTPUT_STATUS, &handle, 0, &result))
+        return result;
     return bcostat(handle);
 }
-#endif
 
 
 
@@ -1731,9 +1748,9 @@ static LONG wrap_getmpb(WORD *pw)
     getmpb((MPB *)PWLONG(pw, 0));
     return 0;
 }
-static LONG wrap_bconstat(WORD *pw) { return bconstat(pw[0]); }
-static LONG wrap_bconin(WORD *pw) { return bconin(pw[0]); }
-static LONG wrap_bconout(WORD *pw) { return bconout(pw[0], pw[1]); }
+static LONG wrap_bios_1(WORD *pw) { return bios_1(pw[0]); }
+static LONG wrap_bios_2(WORD *pw) { return bios_2(pw[0]); }
+static LONG wrap_bios_3(WORD *pw) { return bios_3(pw[0], pw[1]); }
 static LONG wrap_lrwabs(WORD *pw)
 {
     return lrwabs(pw[0], (UBYTE *)PWLONG(pw, 1), pw[3], pw[4], pw[5],
@@ -1741,7 +1758,7 @@ static LONG wrap_lrwabs(WORD *pw)
 }
 static LONG wrap_setexc(WORD *pw) { return setexc(pw[0], PWLONG(pw, 1)); }
 static LONG wrap_getbpb(WORD *pw) { return getbpb(pw[0]); }
-static LONG wrap_bcostat(WORD *pw) { return bcostat(pw[0]); }
+static LONG wrap_bios_8(WORD *pw) { return bios_8(pw[0]); }
 static LONG wrap_mediach(WORD *pw) { return mediach(pw[0]); }
 static LONG wrap_kbshift(WORD *pw) { return kbshift(pw[0]); }
 /* tickcal() and drvmap() take no arguments, so need no shim, but are
@@ -1762,9 +1779,6 @@ static LONG wrap_drvmap(WORD *pw) { UNUSED(pw); return drvmap(); }
  * expect -- so give them the same pw[]-decoding treatment here.
  */
 static LONG wrap_bios_0(WORD *pw) { bios_0((MPB *)PWLONG(pw, 0)); return 0; }
-static LONG wrap_bios_1(WORD *pw) { return bios_1(pw[0]); }
-static LONG wrap_bios_2(WORD *pw) { return bios_2(pw[0]); }
-static LONG wrap_bios_3(WORD *pw) { return bios_3(pw[0], pw[1]); }
 static LONG wrap_bios_4(WORD *pw)
 {
     return bios_4(pw[0], (UBYTE *)PWLONG(pw, 1), pw[3], pw[4], pw[5],
@@ -1773,7 +1787,6 @@ static LONG wrap_bios_4(WORD *pw)
 static LONG wrap_bios_5(WORD *pw) { return bios_5(pw[0], PWLONG(pw, 1)); }
 static LONG wrap_bios_6(WORD *pw) { UNUSED(pw); return bios_6(); }
 static LONG wrap_bios_7(WORD *pw) { return bios_7(pw[0]); }
-static LONG wrap_bios_8(WORD *pw) { return bios_8(pw[0]); }
 static LONG wrap_bios_9(WORD *pw) { return bios_9(pw[0]); }
 static LONG wrap_bios_a(WORD *pw) { UNUSED(pw); return bios_a(); }
 static LONG wrap_bios_b(WORD *pw) { return bios_b(pw[0]); }
@@ -1796,9 +1809,9 @@ static LONG wrap_bios_b(WORD *pw) { return bios_b(pw[0]); }
 
 const PFLONG bios_vecs[] = {
     VEC(bios_0, getmpb),
-    VEC(bios_1, bconstat),
-    VEC(bios_2, bconin),
-    VEC(bios_3, bconout),
+    VEC(bios_1, bios_1),
+    VEC(bios_2, bios_2),
+    VEC(bios_3, bios_3),
 #if CONF_WITH_NATIVE_ABI
     (PFLONG) bios_4_arm,
 #else
@@ -1807,7 +1820,7 @@ const PFLONG bios_vecs[] = {
     VEC(bios_5, setexc),
     VEC(bios_6, tickcal),
     VEC(bios_7, getbpb),
-    VEC(bios_8, bcostat),
+    VEC(bios_8, bios_8),
     VEC(bios_9, mediach),
     VEC(bios_a, drvmap),
     VEC(bios_b, kbshift),

@@ -1,5 +1,6 @@
 /* Device nodes on V:/dev. GPL-2.0-or-later. */
 #include "emutos.h"
+#include "../bios/bios.h"
 #include "bdosstub.h"
 #include "biosbind.h"
 #include "console.h"
@@ -354,14 +355,14 @@ static long _cdecl character_read(FILEPTR *file, char *buffer, long len)
         *buffer = (char)byte;
         return 1;
     }
-    return xread_fd(device, len, buffer);
+    return fs_read_physical_bios(device, len, buffer);
 }
 
 static long _cdecl character_write(FILEPTR *file, const char *buffer, long len)
 {
     WORD device = character_handle(file);
 
-    return device ? xwrite_fd(device, len, (void *)buffer) : len;
+    return device ? fs_write_physical_bios(device, len, buffer) : len;
 }
 
 static long _cdecl character_seek(FILEPTR *file, long offset, int whence)
@@ -453,7 +454,7 @@ static long _cdecl device_ready(const FILEPTR *file, UWORD events, UQUAD *next_t
     device = HXFORM(character_handle(file));
     if ((events & FS_READY_READ) && console_input_status(device))
         ready |= FS_READY_READ;
-    if ((events & FS_READY_WRITE) && Bcostat(device))
+    if ((events & FS_READY_WRITE) && bcostat(device))
         ready |= FS_READY_WRITE;
     if (next_tick && (events & (FS_READY_READ | FS_READY_WRITE)) != ready) {
         *next_tick = fpoll_now() + 1;

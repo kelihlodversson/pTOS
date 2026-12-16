@@ -436,7 +436,7 @@ LONG fs_handle_lookup(PROCESS_FD h, FS_HANDLE *handle)
     if (h < BIOS_HANDLE_MIN)
         return EIHNDL;
 
-    if (h >= 0 && process_files_managed(run))
+    if (h >= PROCESS_CONSOLE_FD && process_files_managed(run))
         return process_files_resolve(run, h, handle);
     if (h >= 0 && h < NUMSTD)
         h = PD_UFT(run)[h];

@@ -19,8 +19,8 @@ LONG pty_hold(PTY_PAIR *pair) { (void)pair; abort(); }
 void pty_release(PTY_PAIR *pair) { (void)pair; abort(); }
 long console_input_status(WORD device) { (void)device; abort(); }
 long console_try_input(WORD device) { (void)device; abort(); }
-long xread_fd(PROCESS_FD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
-long xwrite_fd(PROCESS_FD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
+long fs_read_physical_bios(WORD fd, long len, void *data) { (void)fd; (void)len; (void)data; abort(); }
+long fs_write_physical_bios(WORD fd, long len, const void *data) { (void)fd; (void)len; (void)data; abort(); }
 long pty_ready(const FILEPTR *file, UWORD events) { (void)file; (void)events; abort(); }
 long _cdecl pty_ioctl_spec(const FILEPTR *file, UWORD cmd, XFS_IOCTL_SPEC *spec)
 { (void)file; (void)cmd; (void)spec; abort(); }
@@ -39,6 +39,7 @@ LONG kproc_copy_from_user_checked(void *data, VADDR address, ULONG size)
 { (void)data; (void)address; (void)size; abort(); }
 long kernel_trap(long call, long a, long b, long c, long d)
 { (void)call; (void)a; (void)b; (void)c; (void)d; abort(); }
+LONG bcostat(WORD device) { (void)device; abort(); }
 
 LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 {

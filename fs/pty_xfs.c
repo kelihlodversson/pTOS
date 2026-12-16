@@ -85,6 +85,17 @@ static PTY_PAIR *pty_pair(const FILEPTR *file)
     return (PTY_PAIR *)(uintptr_t)file->devinfo;
 }
 
+BOOL pty_console_winsize(struct ptos_winsize *window)
+{
+    FS_HANDLE console;
+
+    if (fs_handle_lookup(PROCESS_CONSOLE_FD, &console) != E_OK || console.bios ||
+        !xfs_handle_is_pty_slave(&console))
+        return FALSE;
+    *window = pty_pair(&console.slot->f_xfs->fp)->winsize;
+    return window->cols && window->rows;
+}
+
 #if CONF_WITH_SIGNALS
 static PTY_PAIR *session_pty(UQUAD session)
 {
@@ -288,10 +299,10 @@ static BOOL output_room(const PTY_PAIR *pair, BOOL expand_newline)
     return pair->output.used + 1U + expand_newline <= PTY_CAPACITY;
 }
 
-static BOOL output_put(PTY_PAIR *pair, UBYTE byte)
+static BOOL output_put(PTY_PAIR *pair, UBYTE byte, BOOL raw)
 {
     PTY_QUEUE *queue = &pair->output;
-    BOOL crlf = output_crlf(pair, byte);
+    BOOL crlf = !raw && output_crlf(pair, byte);
 
     if (!output_room(pair, crlf)) return FALSE;
     if (crlf) queue_put(queue, '\r');
@@ -328,9 +339,9 @@ static void input_put(PTY_PAIR *pair, enum input_action action, UBYTE byte)
         queue->used--;
         if (echo && (flags & PTOS_PTY_ECHOE)) {
             if (pair->output.used <= PTY_CAPACITY - 3) {
-                output_put(pair, '\b');
-                output_put(pair, ' ');
-                output_put(pair, '\b');
+                output_put(pair, '\b', FALSE);
+                output_put(pair, ' ', FALSE);
+                output_put(pair, '\b', FALSE);
             }
             return;
         }
@@ -357,12 +368,13 @@ static void input_put(PTY_PAIR *pair, enum input_action action, UBYTE byte)
         break;
     }
     if (echo || (action == INPUT_LINE && byte == '\n' && (flags & PTOS_PTY_ECHONL)))
-        (void)output_put(pair, byte);
+        (void)output_put(pair, byte, FALSE);
 }
 
 typedef struct {
     FILEPTR *file;
     UBYTE byte;
+    BOOL raw;
 } PTY_WRITE_WAIT;
 
 static BOOL write_ready(void *argument)
@@ -381,13 +393,13 @@ static BOOL write_ready(void *argument)
 
         return input_room(pair, action);
     }
-    return output_room(pair, output_crlf(pair, byte));
+    return output_room(pair, !wait->raw && output_crlf(pair, byte));
 }
 
-static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG len)
+static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG len, BOOL raw)
 {
     PTY_PAIR *pair = pty_pair(file);
-    PTY_WRITE_WAIT wait = { .file = file };
+    PTY_WRITE_WAIT wait = { .file = file, .raw = raw };
     LONG done = 0, rc = E_OK;
 
     while (done < len) {
@@ -429,7 +441,7 @@ static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG l
 
                     if (!input_room(pair, action)) break;
                     input_put(pair, action, byte);
-                } else if (!output_put(pair, byte))
+                } else if (!output_put(pair, byte, raw))
                     break;
             }
             if (n != moved) fpoll_notify();
@@ -450,7 +462,7 @@ typedef struct {
     PTY_QUEUE *queue;
     unsigned count, sampled;
     UQUAD deadline;
-    BOOL timed;
+    BOOL timed, bios;
 } PTY_READ_WAIT;
 
 static unsigned read_minimum(const PTY_READ_WAIT *wait)
@@ -458,7 +470,7 @@ static unsigned read_minimum(const PTY_READ_WAIT *wait)
     const PTY_PAIR *pair = pty_pair(wait->file);
     unsigned minimum;
 
-    if (is_master(wait->file) || pty_canonical(pair)) return 1;
+    if (wait->bios || is_master(wait->file) || pty_canonical(pair)) return 1;
     minimum = pair->term.cc[PTOS_PTY_VMIN];
     if (!minimum && pair->term.cc[PTOS_PTY_VTIME]) return 1;
     return min(wait->count, minimum);
@@ -498,7 +510,7 @@ static LONG pty_wait_for_input(PTY_READ_WAIT *wait)
         if (pty_hung_up(file)) return available ? E_OK : is_master(file) ? EGENRL : E_OK;
         if (available && pty_nonblocking(file)) return E_OK;
         if (!available && pty_nonblocking(file)) return EAGAIN;
-        if (!is_master(file) && !pty_canonical(pair)) {
+        if (!wait->bios && !is_master(file) && !pty_canonical(pair)) {
             minimum = pair->term.cc[PTOS_PTY_VMIN] != 0;
             timeout = pair->term.cc[PTOS_PTY_VTIME];
         }
@@ -516,11 +528,13 @@ static LONG pty_wait_for_input(PTY_READ_WAIT *wait)
     }
 }
 
-static LONG pty_read_data(FILEPTR *file, char *kernel, ULONG user, LONG len)
+static LONG pty_read_data(FILEPTR *file, char *kernel, ULONG user, LONG len, BOOL bios)
 {
     PTY_PAIR *pair = pty_pair(file);
     PTY_QUEUE *queue = is_master(file) ? &pair->output : &pair->input;
-    PTY_READ_WAIT wait = { .file = file, .queue = queue, .count = min((ULONG)len, PTY_CAPACITY) };
+    PTY_READ_WAIT wait = {
+        .file = file, .queue = queue, .count = min((ULONG)len, PTY_CAPACITY), .bios = bios
+    };
     KPROC_USER_COPY output = {0};
     LONG done = 0, rc;
 
@@ -561,12 +575,37 @@ static LONG pty_read_data(FILEPTR *file, char *kernel, ULONG user, LONG len)
 
 static long _cdecl pty_read(FILEPTR *file, char *buffer, long len)
 {
-    return pty_read_data(file, buffer, 0, len);
+    return pty_read_data(file, buffer, 0, len, FALSE);
+}
+
+LONG pty_bios_read(FILEPTR *file, UBYTE *byte)
+{
+    if ((file->flags & MODE_FAC) == WO_MODE)
+        return EACCDN;
+    /* BIOS character reads block for a byte or EOF on a blocking handle.
+     * The PTY's stream-read timer cannot produce a BIOS EOF indication. */
+    return pty_read_data(file, (char *)byte, 0, 1, TRUE);
 }
 
 static long _cdecl pty_write(FILEPTR *file, const char *buffer, long len)
 {
-    return pty_write_data(file, buffer, 0, len);
+    return pty_write_data(file, buffer, 0, len, FALSE);
+}
+
+LONG pty_bios_output(FILEPTR *file, UBYTE byte, BOOL status)
+{
+    if ((file->flags & MODE_FAC) == RO_MODE)
+        return status ? 0 : EACCDN;
+    if (status)
+        return !pty_hung_up(file) && output_room(pty_pair(file), FALSE);
+    return pty_write_data(file, (const char *)&byte, 0, 1, TRUE);
+}
+
+LONG pty_bios_input_status(const FILEPTR *file)
+{
+    /* A BIOS read requests one byte, even when the stream VMIN is larger. */
+    return (file->flags & MODE_FAC) != WO_MODE &&
+           (pty_pair(file)->input.ready || pty_hung_up(file)) ? -1 : 0;
 }
 
 static long _cdecl pty_seek(FILEPTR *file, long offset, int whence)
@@ -579,8 +618,8 @@ static long _cdecl pty_seek(FILEPTR *file, long offset, int whence)
 
 long _cdecl pty_user_transfer(FILEPTR *file, BOOL write, ULONG address, LONG len)
 {
-    return write ? pty_write_data(file, NULL, address, len) :
-                   pty_read_data(file, NULL, address, len);
+    return write ? pty_write_data(file, NULL, address, len, FALSE) :
+                   pty_read_data(file, NULL, address, len, FALSE);
 }
 
 long pty_ready(const FILEPTR *file, UWORD events)

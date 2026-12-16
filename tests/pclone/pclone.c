@@ -2302,6 +2302,9 @@ void pclone_run_managed_tests(void)
     test_procfs();
     test_device_nodes();
     test_unix98_pty();
+#if defined(TEST_WITH_FORK)
+    test_bios_console();
+#endif
 #endif
 #if defined(TEST_WITH_FPOLL_TIME64)
     test_fpoll_time64();

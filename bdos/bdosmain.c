@@ -30,6 +30,7 @@
 #include "proc.h"
 #include "kproc.h"
 #include "process_files.h"
+#include "../lib/pt-libc/include/mint/fopen.h"
 #include "xfs_namespace.h"
 #include "mint_fat.h"
 #include "directory.h"
@@ -1294,6 +1295,16 @@ restrt:
 #else
         p = (char *)(uintptr_t)pwlong(pw, 1);
 #endif
+        if (fn == GEMDOS_FOPEN && !strncasecmp(p, "CON:", sizeof("CON:")) &&
+            process_files_binding_generation(run, PROCESS_CONSOLE_FD)) {
+            UBYTE fd_flags = 0;
+
+            if ((mode & MODE_FSM) == FO_DIRECTORY)
+                return EPTHNF;
+            if (mode & FO_NOINHERIT) fd_flags |= GEMDOS_FD_CLOEXEC;
+            if (mode & FO_CLOFORK) fd_flags |= GEMDOS_FD_CLOFORK;
+            return process_files_open_console(native_fd ? INT32_MAX : INT16_MAX, fd_flags);
+        }
 #if !CONF_WITH_VOLUMEFS
         for (i = 0, entry = specname_table; i < SN_ENTRIES; i++, entry++)
         {

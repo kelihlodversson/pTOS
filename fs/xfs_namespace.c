@@ -28,6 +28,7 @@
 #include "pathconf.h"
 #if CONF_WITH_VOLUMEFS
 #include "devfs.h"
+#include "pty_xfs.h"
 #include "volumefs_internal.h"
 #endif
 #include "kheap.h"
@@ -2097,6 +2098,51 @@ LONG xfs_handle_read(const FS_HANDLE *handle, LONG len, UBYTE *buf)
 LONG xfs_handle_write(const FS_HANDLE *handle, LONG len, const UBYTE *buf)
 {
     return XFS_FILE_CALL(handle, xfs_write(handle->slot->f_xfs, len, buf));
+}
+
+BOOL xfs_handle_is_pty_slave(const FS_HANDLE *handle)
+{
+#if CONF_WITH_VOLUMEFS
+    XFS_FILE *file = handle->slot->f_xfs;
+
+    return file && file->fp.dev == &pty_slave_device;
+#else
+    UNUSED(handle);
+    return FALSE;
+#endif
+}
+
+LONG xfs_handle_pty_bios_input_status(const FS_HANDLE *handle)
+{
+#if CONF_WITH_VOLUMEFS
+    return pty_bios_input_status(&handle->slot->f_xfs->fp);
+#else
+    UNUSED(handle);
+    return 0;
+#endif
+}
+
+LONG xfs_handle_pty_bios_read(const FS_HANDLE *handle, UBYTE *byte)
+{
+#if CONF_WITH_VOLUMEFS
+    return XFS_FILE_CALL(handle, pty_bios_read(&handle->slot->f_xfs->fp, byte));
+#else
+    UNUSED(handle);
+    UNUSED(byte);
+    return EINVFN;
+#endif
+}
+
+LONG xfs_handle_pty_bios_output(const FS_HANDLE *handle, UBYTE byte, BOOL status)
+{
+#if CONF_WITH_VOLUMEFS
+    return XFS_FILE_CALL(handle, pty_bios_output(&handle->slot->f_xfs->fp, byte, status));
+#else
+    UNUSED(handle);
+    UNUSED(byte);
+    UNUSED(status);
+    return EINVFN;
+#endif
 }
 
 LONG xfs_handle_user_transfer(const FS_HANDLE *handle, BOOL write, LONG len, void *buf)

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include "emutos.h"
 #include "asm.h"
+#include "../bios/bios.h"
 #include "console.h"
 #include "devfs.h"
 #include "fs.h"
@@ -68,21 +69,24 @@ WORD devfs_bios_handle(const struct xfs_file *file)
 void ksched_console_break(void) { break_pending = TRUE; }
 BOOL ksched_console_break_pending(void) { return break_pending; }
 
-long kernel_trap(long call, long device, long byte, long fourth, long fifth)
+LONG bconstat(WORD device)
 {
-    assert((call >> 32) == 13L);
-    if ((UWORD)call == 1) {
-        assert(device == 2);
-        return input >= 0 ? -1 : 0;
-    }
-    if ((UWORD)call == 2) {
-        int key = input;
+    assert(device == 2);
+    return input >= 0 ? -1 : 0;
+}
 
-        assert(device == 2 && key >= 0);
-        input = -1;
-        return key;
-    }
-    assert(call == ((13L << 32) | 3) && byte == 'A' && fourth == 0 && fifth == 0);
+LONG bconin(WORD device)
+{
+    int key = input;
+
+    assert(device == 2 && key >= 0);
+    input = -1;
+    return key;
+}
+
+LONG bconout(WORD device, WORD byte)
+{
+    assert(byte == 'A');
     outputs++;
     output_device = device;
     return 0;

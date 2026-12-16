@@ -23,6 +23,17 @@ typedef struct {
 } COOKIE;
 
 
+LONG emucon_bios_key(void)
+{
+    const LONG bios_eof = 0x0000ff1aL;
+    LONG key;
+
+    do {
+        key = Bconin(2);
+    } while (key == EINTR);
+    return key < 0 || key == bios_eof ? EMUCON_CONSOLE_CLOSED : key;
+}
+
 /*
  *  output a 2-byte escape sequence to console
  */

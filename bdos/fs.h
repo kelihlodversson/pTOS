@@ -403,6 +403,7 @@ struct _bcb
  * allocate a numbered SFT alias for one, stored separately from FAT.
  */
 #define BIOS_HANDLE_MIN (-3L)
+#define PROCESS_CONSOLE_FD (-1L)
 #define IS_BIOS_HANDLE(v) ((long)(v) < 0L && (long)(v) >= BIOS_HANDLE_MIN)
 
 typedef struct file_owner
@@ -721,6 +722,8 @@ char *packit(char *s, char *d);
 long xsetdrv(WORD drv);
 long xgetdrv(void);
 LONG fs_handle_lookup(PROCESS_FD h, FS_HANDLE *handle);
+long fs_read_physical_bios(WORD bios, long len, void *buffer);
+long fs_write_physical_bios(WORD bios, long len, const void *buffer);
 OFD  *getofd(int h);
 
 

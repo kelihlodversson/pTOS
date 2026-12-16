@@ -482,7 +482,7 @@ long proc_exec_kernel_vectors(WORD mode, const char *path,
 
 
 #if CONF_WITH_PEXECVE
-static LONG launch_stdio(PD *child, PROCESS_FD source, UQUAD generation)
+static LONG launch_stdio(PD *child, PROCESS_FD source, UQUAD generation, BOOL controlling_tty)
 {
     PROCESS_FILES *files = kproc_files(run);
     PROCESS_FD fd;
@@ -492,6 +492,13 @@ static LONG launch_stdio(PD *child, PROCESS_FD source, UQUAD generation)
         LONG result;
         if (!process_files_binding_matches(files,source,generation)) return EIHNDL;
         result = process_files_duplicate(run,source,child,fd,INT32_MAX);
+        if (result < 0) return result;
+    }
+    if (controlling_tty) {
+        LONG result;
+
+        if (!process_files_binding_matches(files, source, generation)) return EIHNDL;
+        result = process_files_force_console(child, source);
         if (result < 0) return result;
     }
     return process_files_binding_matches(files,source,generation) ? E_OK : EIHNDL;
@@ -580,7 +587,8 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
     if (result)
         goto done;
     if (stdio_generation) {
-        result = launch_stdio(kproc_live_pd(observer),request.stdio_fd,stdio_generation);
+        result = launch_stdio(kproc_live_pd(observer), request.stdio_fd, stdio_generation,
+                              request.flags & PEXECVE_CTTY);
         if (result)
             goto done;
     }

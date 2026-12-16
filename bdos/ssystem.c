@@ -43,6 +43,10 @@
 #endif
 #include "string.h"
 #include "has.h"           /* has_alt_ram */
+#if CONF_WITH_VOLUMEFS
+#include "pty_abi.h"
+#include "../fs/pty_xfs.h"
+#endif
 
 /* not in tosvars.h -- only bios/arch/arm/vectors.c otherwise uses it */
 extern volatile LONG vbclock;
@@ -495,6 +499,9 @@ static LONG ssystem_console_dim(long arg1, LONG arg2)
 {
     struct console_dim dim;
     LONG n;
+#if CONF_WITH_VOLUMEFS
+    struct ptos_winsize window;
+#endif
 
     if (arg2 == -1)
         return (LONG)sizeof(dim);
@@ -506,6 +513,16 @@ static LONG ssystem_console_dim(long arg1, LONG arg2)
     dim.height = bios_console.last_row + 1;
     dim.cell_width = 8;
     dim.cell_height = bios_console.cell_height;
+#if CONF_WITH_VOLUMEFS
+    if (pty_console_winsize(&window)) {
+        dim.width = window.cols;
+        dim.height = window.rows;
+        if (window.xpixel >= window.cols)
+            dim.cell_width = window.xpixel / window.cols;
+        if (window.ypixel >= window.rows)
+            dim.cell_height = window.ypixel / window.rows;
+    }
+#endif
 
     n = arg2 < (LONG)sizeof(dim) ? arg2 : (LONG)sizeof(dim);
     svar_copy((void *)arg1, &dim, n);

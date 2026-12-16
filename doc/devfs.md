@@ -15,8 +15,9 @@ reports their types in directory records. The kernel manages the entries.
 | `pts/<N>` | Character | Slave endpoint of allocated PTY number `N` |
 
 A bare name of at least two characters followed by `:` resolves to its
-lowercase name in devfs. For example, `CON:`, `AUX:`, and `PRN:` resolve
-to `con`, `aux`, and `prn`. `NUL:` resolves to `null`. Single-letter
+lowercase name in devfs. For example, `AUX:` and `PRN:` resolve to `aux`
+and `prn`. `CON:` opens the process console when redirected and defaults
+to the physical console. `NUL:` resolves to `null`. Single-letter
 drive paths retain their existing meaning. Each block node exposes the
 contents of one physical unit, including its partition table. Byte access
 uses the device's sector size and the GEMDOS byte-offset range. Raw readers
@@ -63,3 +64,38 @@ reopen while the master is live and the node is unlocked. Closing the final
 master descriptor removes the slave node and hangs up existing slave
 descriptors. Open descriptors retain their original pair if a subsequent
 allocation reuses the number.
+
+### BIOS console redirection
+
+`Fforce(-1, slave)` assigns the process console used by `Bconin(2)`,
+`Bconstat(2)`, `Bconout(2, byte)` and `Bcostat(2)`. Classic GEMDOS and the
+32-bit descriptor ABI both accept this destination. The console owns a
+reference to the open file and is inherited across fork and exec under the
+normal descriptor flags. Standard descriptors 0 through 2 have independent
+bindings. A launcher using `PEXECVE_CTTY` gives the child the slave as both
+its BIOS console and standard streams.
+
+Save the current console with `Fdup(-1)` and restore it with
+`Fforce(-1, saved)`. `Fclose(-1)` releases a redirect and restores the
+physical console. Opening `CON:` while redirected duplicates the console's
+open file description. The new descriptor honors `FO_NOINHERIT` and
+`FO_CLOFORK` independently of the sharing flags. The device path
+`V:/dev/con` opens the physical console.
+
+BIOS output to a PTY writes one byte without newline conversion and returns
+a byte count or a GEMDOS error. The PTY's termios settings govern incoming
+bytes. Set raw mode on the master for programs that do their own echo and
+line editing. BIOS input returns one byte, with Atari scan codes for
+Backspace, Tab and Delete, and returns `0x0000ff1a` at EOF. BIOS readiness
+returns `-1` when ready and zero otherwise. BIOS reads on a blocking
+handle wait for a byte, EOF or an interruption regardless of the stream
+read timer. The foreground process group and hangup use the same PTY
+state as ordinary I/O.
+
+`Ssystem(S_CONSOLE_DIM, ...)` reports the bound PTY's configured rows and
+columns. A launcher can update them with `PTOS_TIOCSWINSZ` as its terminal
+window changes size.
+
+BIOS device 5 continues to address the physical raw screen. FreeMiNT can
+redirect device 5 through its controlling terminal with VT52 quoting. The
+process console redirect in pt/OS applies to device 2.

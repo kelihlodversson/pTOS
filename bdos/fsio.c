@@ -12,7 +12,9 @@
 
 #include "emutos.h"
 #include "fs.h"
+#include "bdosstub.h"
 #include "gemerror.h"
+#include "../bios/bios.h"
 #include "biosbind.h"
 #include "console.h"
 #include "string.h"
@@ -20,11 +22,12 @@
 #include "xfs_namespace.h"
 #include "tosvars.h"
 #include "intmath.h"
+#include "ksched_cleanup.h"
+#include "scancode.h"
 #if CONF_WITH_MMAP
 #include "fileback.h"
 #include "kproc.h"
 #include "xfs.h"
-#include "ksched_cleanup.h"
 #endif
 
 
@@ -465,23 +468,27 @@ long ixlseek(OFD *p,long n)
  *   bios()
  */
 
+long fs_read_physical_bios(WORD bios, long len, void *buffer)
+{
+    int dev = HXFORM(bios);
+
+    /* GEMDOS console input takes a positive 15-bit count. */
+    if (len <= 0 || len > 0x7fffL)
+        return 0;
+    if (len == 1) {
+        long ch = conin(dev);
+
+        if (ch < 0) return ch;
+        *(char *)buffer = ch;
+        return 1;
+    }
+    return cgets(dev, (int)len, buffer);
+}
+
 static long read_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL user)
 {
-    if (handle->bios) {
-        int dev = HXFORM(handle->bios);
-
-        /* GEMDOS console input takes a positive 15-bit count. */
-        if (len <= 0 || len > 0x7fffL)
-            return 0;
-        if (len == 1) {
-            long ch = conin(dev);
-
-            if (ch < 0) return ch;
-            *(char *)ubufr = ch;
-            return 1;
-        }
-        return cgets(dev, (int)len, ubufr);
-    }
+    if (handle->bios)
+        return fs_read_physical_bios(handle->bios, len, ubufr);
     if (handle->slot->f_xfs) {
         if (user)
             return xfs_handle_user_transfer(handle, FALSE, len, ubufr);
@@ -589,22 +596,26 @@ long ixread(OFD *p, long len, void *ubufr)
  *   bios()
  */
 
+long fs_write_physical_bios(WORD bios, long len, const void *buffer)
+{
+    const UBYTE *bytes = buffer;
+    int dev = HXFORM(bios);
+    long n;
+
+    for (n = 0; n < len; n++) {
+        if (bios == H_Console) {
+            if (!tabout(dev, bytes[n])) return n ? n : EINTR;
+        } else if (!bconout(dev, bytes[n]))
+            break;
+    }
+    /* Preserve the legacy return for a negative count. */
+    return n < len ? n : len;
+}
+
 static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL user)
 {
-    if (handle->bios) {
-        const UBYTE *bytes = ubufr;
-        int dev = HXFORM(handle->bios);
-        long n;
-
-        for (n = 0; n < len; n++) {
-            if (handle->bios == H_Console) {
-                if (!tabout(dev, bytes[n])) return n ? n : EINTR;
-            } else if (!Bconout(dev, bytes[n]))
-                break;
-        }
-        /* Preserve the legacy return for a negative count. */
-        return n < len ? n : len;
-    }
+    if (handle->bios)
+        return fs_write_physical_bios(handle->bios, len, ubufr);
     if (handle->slot->f_xfs) {
         if (user)
             return xfs_handle_user_transfer(handle, TRUE, len, ubufr);
@@ -613,6 +624,110 @@ static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL us
     UNUSED(user);
     /* A FAT write to an existing file opened read-only is TOS compatible. */
     return ixwrite(handle->slot->f_ofd, len, ubufr);
+}
+
+static LONG bios_file_ready(const FS_HANDLE *handle, UWORD event)
+{
+    FS_FILE_REFERENCE reference = FS_FILE_REFERENCE_INIT;
+    KSCHED_CLEANUP_SCOPE cleanup = {0};
+    LONG ready;
+
+    if (fs_reference_pin(handle, &reference))
+        return 0;
+    ksched_cleanup_begin(&cleanup);
+    ready = DISK_CALL(fs_reference_ready(&reference, event));
+    (void)DISK_CALL(fs_reference_unpin(&reference));
+    ksched_cleanup_end(&cleanup);
+    return ready > 0 && (ready & event) ? -1 : 0;
+}
+
+static LONG bios_file_transfer(const FS_HANDLE *handle, UBYTE *byte, BOOL write)
+{
+    FS_FILE_REFERENCE reference = FS_FILE_REFERENCE_INIT;
+    KSCHED_CLEANUP_SCOPE cleanup = {0};
+    LONG rc;
+
+    /* XFS already pins its provider. Keep a legacy FAT OFD alive too. */
+    if (handle->slot->f_xfs)
+        return DISK_CALL(write ? write_handle(handle, 1, byte, FALSE) :
+                                 read_handle(handle, 1, byte, FALSE));
+    rc = fs_reference_pin(handle, &reference);
+    if (rc < 0)
+        return rc;
+    ksched_cleanup_begin(&cleanup);
+    rc = DISK_CALL(write ? write_handle(handle, 1, byte, FALSE) :
+                          read_handle(handle, 1, byte, FALSE));
+    (void)DISK_CALL(fs_reference_unpin(&reference));
+    ksched_cleanup_end(&cleanup);
+    return rc;
+}
+
+static LONG bios_pty_key(UBYTE byte)
+{
+    /* A PTY carries bytes. Supply the Atari scan code for unambiguous
+     * editing keys while keeping the original ASCII byte in the low bits. */
+    switch (byte) {
+    case '\b': return ((LONG)(BACKSPACE & 0xff00) << 8) | byte;
+    case '\t': return ((LONG)(TAB & 0xff00) << 8) | byte;
+    case 0x7f: return ((LONG)(DELETE & 0xff00) << 8) | byte;
+    default: return byte;
+    }
+}
+
+BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD data, LONG *result)
+{
+    const LONG mint_eof = 0x0000ff1aL;
+    BOOL status = operation == BIOS_CON_INPUT_STATUS || operation == BIOS_CON_OUTPUT_STATUS;
+    BOOL write = operation == BIOS_CON_OUTPUT || operation == BIOS_CON_OUTPUT_STATUS;
+    FS_HANDLE handle;
+    WORD physical;
+    UBYTE byte = data;
+    LONG rc;
+    BOOL pty_slave;
+
+    if (*device != 2 || !run)
+        return FALSE;
+    rc = fs_handle_lookup(PROCESS_CONSOLE_FD, &handle);
+    if (rc < 0) {
+        *result = status ? 0 : rc;
+        return TRUE;
+    }
+    physical = console_bios_access(&handle, write);
+    if (physical == EACCDN) {
+        *result = status ? 0 : EACCDN;
+        return TRUE;
+    }
+    if (physical) {
+        /* Physical devfs endpoints also use the unfiltered BIOS vectors. */
+        *device = HXFORM(physical);
+        return FALSE;
+    }
+
+    pty_slave = xfs_handle_is_pty_slave(&handle);
+    switch (operation) {
+    case BIOS_CON_INPUT:
+        rc = pty_slave ? DISK_CALL(xfs_handle_pty_bios_read(&handle, &byte)) :
+                         bios_file_transfer(&handle, &byte, FALSE);
+        *result = rc > 0 ? byte : rc == 0 ? mint_eof : rc;
+        if (rc > 0 && pty_slave)
+            *result = bios_pty_key(byte);
+        break;
+    case BIOS_CON_OUTPUT:
+    case BIOS_CON_OUTPUT_STATUS:
+        if (pty_slave) {
+            rc = DISK_CALL(xfs_handle_pty_bios_output(&handle, byte, status));
+            *result = status ? (rc > 0 ? -1 : 0) : rc;
+            break;
+        }
+        *result = status ? bios_file_ready(&handle, FS_READY_WRITE) :
+                           bios_file_transfer(&handle, &byte, TRUE);
+        break;
+    case BIOS_CON_INPUT_STATUS:
+        *result = pty_slave ? xfs_handle_pty_bios_input_status(&handle) :
+                              bios_file_ready(&handle, FS_READY_READ);
+        break;
+    }
+    return TRUE;
 }
 
 long xwrite(WORD h, long len, void *ubufr)

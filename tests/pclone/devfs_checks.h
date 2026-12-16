@@ -1,7 +1,10 @@
 /* Exercise devfs and Unix98 PTYs through the public GEMDOS interfaces. */
 #include <mint/dreadents.h>
+#include <mint/fopen.h>
 #include <mint/poll.h>
 #include "../../include/fpipe.h"
+#include "../../include/mintsignal.h"
+#include "../../include/ptos_process.h"
 #include "../../include/pty_abi.h"
 
 static void test_console_access(void)
@@ -233,6 +236,182 @@ static void pty_test_write_ready(long master, long slave)
                      "write readiness accounts for space needed by newline expansion");
     (void)Fcntl(slave, PTOS_TCOFLUSH, PTOS_TCFLSH);
 }
+
+#if defined(TEST_WITH_FORK)
+#if defined(TEST_WITH_SIGNALS)
+static volatile long bios_alarm;
+
+static void bios_alarm_handler(long signal)
+{
+    bios_alarm = signal;
+}
+#endif
+
+static int pty_wait_byte(long master, unsigned char expected)
+{
+    POLLFD ready = {master, PTOS_POLLIN, 0};
+    unsigned char byte;
+
+    return Fpoll_time64(&ready, 1, 2000) == 1 &&
+           Fread(master, 1, &byte) == 1 && byte == expected;
+}
+
+static void test_bios_console(void)
+{
+    char image[] = "C:\\PROCXIT.TOS", role[] = "B";
+    char *args[] = {image, role, NULL}, *env[] = {NULL};
+    PEXECVE_LAUNCH launch = { .process_fd = -1 };
+    struct ptos_termios term;
+    struct ptos_winsize window = { 12, 24, 192, 192 };
+    uint16_t dimensions[4];
+    char first_path[40], second_path[40];
+    int32_t unlocked = 0;
+    long master, peer, slave = -1, other = -1, saved = -1, child, alias, stdout_saved, physical;
+    long physical_ready = Bcostat(2);
+    unsigned char byte;
+
+    ptest_begin("process BIOS console redirection");
+    master = Fopen("PTMX:", 2 | GEMDOS_O_NDELAY);
+    peer = Fopen("PTMX:", 2 | GEMDOS_O_NDELAY);
+    if (ptmx_number(master, first_path) < 0 || ptmx_number(peer, second_path) < 0 ||
+        Fcntl(master, (long)(uintptr_t)&unlocked, PTOS_TIOCSPTLCK) != 0 ||
+        Fcntl(peer, (long)(uintptr_t)&unlocked, PTOS_TIOCSPTLCK) != 0 ||
+        (slave = Fopen(first_path, 2)) < 0 || (other = Fopen(second_path, 2)) < 0 ||
+        Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCGETS) != 0) {
+        ptest_assert_msg(0, "prepare two BIOS terminals");
+        goto done;
+    }
+    term.iflag = term.lflag = 0;
+    term.oflag = PTOS_PTY_OPOST | PTOS_PTY_ONLCR;
+    term.cc[PTOS_PTY_VMIN] = 1;
+    term.cc[PTOS_PTY_VTIME] = 0;
+    saved = trap_1_ww(0x45, -1);
+    if (saved < 0 || Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS) != 0 ||
+        Fcntl(other, (long)(uintptr_t)&term, PTOS_TCSETS) != 0 ||
+        trap_1_www(0x46, -1, (short)slave) != 0) {
+        ptest_assert_msg(0, "bind the BIOS console through classic Fforce");
+        goto done;
+    }
+    ptest_assert_msg(Bconstat(2) == 0 && Bcostat(2) == -1 &&
+                     Fwrite(master, 1, "\r") == 1 && Bconstat(2) == -1 &&
+                     Bconin(2) == '\r' && Bconstat(2) == 0,
+                     "BIOS readiness and input follow the slave");
+    term.cc[PTOS_PTY_VMIN] = 6;
+    ptest_assert_msg(Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS) == 0 &&
+                     Fwrite(master, 1, "v") == 1 && Bconstat(2) == -1 &&
+                     Bconin(2) == 'v' && Bconstat(2) == 0,
+                     "BIOS polls for a single byte even when the stream VMIN is larger");
+    term.cc[PTOS_PTY_VMIN] = 1;
+    (void)Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS);
+
+    ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&window, PTOS_TIOCSWINSZ) == 0 &&
+                     Ssystem((short)0xfffe, (long)dimensions, sizeof(dimensions)) == sizeof(dimensions) &&
+                     dimensions[0] == 24 && dimensions[1] == 12 && dimensions[2] == 8,
+                     "BIOS console dimensions follow the PTY");
+    window.cols = 40;
+    window.xpixel = 320;
+    ptest_assert_msg(Fcntl(master, (long)(uintptr_t)&window, PTOS_TIOCSWINSZ) == 0 &&
+                     Ssystem((short)0xfffe, (long)dimensions, sizeof(dimensions)) == sizeof(dimensions) &&
+                     dimensions[0] == 40, "BIOS console dimensions reflect subsequent PTY resizes");
+
+    alias = Fopen("con:", 2 | FO_NOINHERIT | FO_CLOFORK);
+    ptest_assert_msg(alias >= 0 && Fcntl(alias, 0, F_GETFD) == (FD_CLOEXEC | FD_CLOFORK) &&
+                     Fwrite(alias, 1, "a") == 1 && pty_wait_byte(master, 'a'),
+                     "CON: keeps requested descriptor flags with default sharing");
+    if (alias >= 0) (void)Fclose(alias);
+    alias = trap_1_wlw(0x3d, (long)"Con:", 2 | FO_NOINHERIT | FO_CLOFORK);
+    ptest_assert_msg(alias >= 0 && Fcntl(alias, 0, F_GETFD) == (FD_CLOEXEC | FD_CLOFORK) &&
+                     Fwrite(alias, 1, "o") == 1 && pty_wait_byte(master, 'o'),
+                     "classic Fopen keeps console descriptor flags with default sharing");
+    if (alias >= 0) (void)Fclose(alias);
+
+#if defined(TEST_WITH_SIGNALS)
+    term.cc[PTOS_PTY_VMIN] = 0;
+    term.cc[PTOS_PTY_VTIME] = 1;
+    if (Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS) == 0 &&
+        Psignal(MINT_SIGALRM, (long)bios_alarm_handler) >= 0 && Tmalarm(200) == 0) {
+        long read_result = Bconin(2);
+        long delivered = bios_alarm;
+
+        ptest_assert_msg(read_result == -128 && delivered == MINT_SIGALRM,
+                         "the signal handler interrupts BIOS input after the stream read timeout");
+        (void)Tmalarm(0);
+    } else {
+        ptest_assert_msg(0, "arm a signal to interrupt the BIOS console read");
+    }
+    (void)Psignal(MINT_SIGALRM, MINT_SIG_DFL);
+    term.cc[PTOS_PTY_VMIN] = 1;
+    term.cc[PTOS_PTY_VTIME] = 0;
+    (void)Fcntl(slave, (long)(uintptr_t)&term, PTOS_TCSETS);
+#endif
+
+    stdout_saved = Fdup(1);
+    ptest_assert_msg(stdout_saved >= 0 && Fforce(1, other) == 0 &&
+                     Fwrite(1, 1, "s") == 1 && Bconout(2, 'b') == 1 &&
+                     pty_wait_byte(peer, 's') && pty_wait_byte(master, 'b'),
+                     "standard output and BIOS output can use different terminals");
+    if (stdout_saved >= 0) {
+        (void)Fforce(1, stdout_saved);
+        (void)Fclose(stdout_saved);
+    }
+
+    launch.path = (uint32_t)(uintptr_t)image;
+    launch.argv = (uint32_t)(uintptr_t)args;
+    launch.envp = (uint32_t)(uintptr_t)env;
+    child = PexecveStart(&launch);
+    ptest_assert_msg(child > 0 && Pwaitpid(child, 0, 0) == (child << 16) &&
+                     pty_wait_byte(master, 'e'), "exec inherits the BIOS console without a stdio override");
+
+    child = Pfork();
+    if (child == 0) {
+        if (Bconout(2, 'i') != 1) Pterm(1);
+        if (trap_1_wll(GEMDOS_FFORCE32, -1L, other) != 0 || Fclose(other) != 0 ||
+            Bconstat(2) != 0 || Bconout(2, '\n') != 1) Pterm(2);
+        if (Bconin(2) != 0x91 || Bconout(2, 'c') != 1) Pterm(3);
+        Pterm(0);
+    }
+    ptest_assert_msg(child > 0, "fork a separate BIOS console user");
+    (void)Fclose(other);
+    other = -1;
+    if (child > 0) {
+        int inherited = pty_wait_byte(master, 'i');
+        int isolated = pty_wait_byte(peer, '\n') && Bconout(2, 'p') == 1 &&
+                       pty_wait_byte(master, 'p');
+        /* Supply the byte even when the earlier checks failed. */
+        int woke = Fwrite(peer, 1, "\221") == 1 && pty_wait_byte(peer, 'c');
+        long status = Pwaitpid(child, 0, 0);
+
+        ptest_assert_msg(inherited && isolated && woke && status == (child << 16),
+                         "fork inherits the console and can block on a separate PTY");
+        ptest_assert_msg(pty_poll(peer, PTOS_POLLIN, PTOS_POLLIN | PTOS_POLLHUP),
+                         "exiting releases the child console's last slave reference");
+    }
+
+    ptest_assert_msg(Fwrite(master, 1, "r") == 1 && Fread(slave, 1, &byte) == 1 && byte == 'r',
+                     "GEMDOS and BIOS read from the same slave queue");
+    (void)Fclose(master);
+    master = -1;
+    ptest_assert_msg(Bconin(2) == 0x0000ff1aL && Bcostat(2) == 0 && Bconout(2, 'x') < 0,
+                     "master hangup reaches BIOS input and output");
+    ptest_assert_msg(Fforce(-1, saved) == 0 && Bcostat(2) == physical_ready,
+                     "restore the saved physical console after hangup");
+    physical = Fopen("V:/dev/con", 2);
+    ptest_assert_msg(physical >= 0 && Fforce(-1, physical) == 0 &&
+                     Fwrite(physical, 0, "") == 0,
+                     "a devfs console descriptor remains physical when bound to BIOS");
+    if (physical >= 0) (void)Fclose(physical);
+done:
+    if (master >= 0) (void)Fclose(master);
+    if (peer >= 0) (void)Fclose(peer);
+    if (slave >= 0) (void)Fclose(slave);
+    if (other >= 0) (void)Fclose(other);
+    if (saved >= 0) {
+        (void)Fforce(-1, saved);
+        (void)Fclose(saved);
+    }
+    ptest_pass();
+}
+#endif
 
 static void test_unix98_pty(void)
 {

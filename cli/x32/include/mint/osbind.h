@@ -85,6 +85,7 @@ struct _dta *Fgetdta(void);
 #define Fattrib(name,w,attr)    GEMDOS3(0x43, name, w, attr)
 #define Fdup(h)                 GEMDOS1(GEMDOS_FDUP32, h)
 #define Fforce(std,h)           GEMDOS2(GEMDOS_FFORCE32, std, h)
+#define Fcntl(h,arg,cmd)        GEMDOS3(GEMDOS_FCNTL32, h, arg, cmd)
 #define Dgetpath(buf,drv)       GEMDOS2(0x47, buf, drv)
 #include "pexecve.h"
 #define Pexecve(mode,path,argv,envp) GEMDOS4(GEMDOS_PEXECVE, mode, path, argv, envp)
@@ -93,6 +94,7 @@ long Fsfirst(const char *path, short attributes);
 long Fsnext(void);
 #define Frename(zero,old,new)   GEMDOS3(0x56, zero, old, new)
 #define Ssystem(mode,a,b)       GEMDOS3(0x154, mode, a, b)
+#define Psignal(sig,handler)    GEMDOS2(0x112, sig, handler)
 
 /* BIOS */
 #define Bconstat(dev)           BIOS1(1, dev)

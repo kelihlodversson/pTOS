@@ -189,16 +189,8 @@ typedef LONG FUNC(WORD argc,char **argv);
 #define NO_MORE_ARGS    0
 #define QUOTING_ERROR   -1
 
-/*
- *  manifest constants
- */
-#define EFILNF          -33
-#define EPTHNF          -34
-#define ENHNDL          -35
-#define EACCDN          -36
-#define ENSMEM          -39
-#define EDRIVE          -46
-#define ENMFIL          -49
+#include "../include/gemerror.h"
+
                                 /* additional emucon-only error codes */
 #define USER_BREAK      -100        /* user interrupted long output */
 #define NOT_DIRECTORY   -101        /* path points to a file */
@@ -216,15 +208,32 @@ typedef LONG FUNC(WORD argc,char **argv);
 #define CTL_C           ('C'-0x40)
 #define CTL_Q           ('Q'-0x40)
 #define CTL_S           ('S'-0x40)
+/* Paged commands that inspect only the low byte treat console EOF as cancel. */
+#define EMUCON_CONSOLE_CLOSED (0x100L | CTL_C)
+#define LINE_INPUT_CLOSED (-2)
 
 #define blank_line()    escape('l')
 #define clear_screen()  escape('E')
 #define cursor_left()   escape('D')
 #define cursor_right()  escape('C')
 #define enable_cursor() escape('e')
-#define conin()         Bconin(2)
+LONG emucon_bios_key(void);
+#ifdef CLI_USE_SSYSTEM
+LONG emucon_editor_mode(void);
+LONG emucon_command_mode(void);
+LONG emucon_console_in(void);
+LONG emucon_console_status(void);
+void emucon_console_out(UBYTE byte);
+#define conin()         emucon_console_in()
+#define constat()       emucon_console_status()
+#define conout(c)       emucon_console_out((UBYTE)(c))
+#else
+#define conin()         emucon_bios_key()
 #define constat()       Bconstat(2)
+#define emucon_editor_mode() 0L
+#define emucon_command_mode() 0L
 #define conout(c)       Bconout(2,(unsigned char)(c))
+#endif
 
 #define LOOKUP_EXIT     (FUNC *)-1L     /* special return values from lookup_builtin() */
 #define LOOKUP_ARGS     (FUNC *)-2L

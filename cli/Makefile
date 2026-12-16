@@ -65,7 +65,7 @@ LDFLAGS = -Wl,-q -Wl,-Ttext=0 -Wl,-e_start
 # cmdasm.S is m68k assembly (the Line-A trap, which doesn't exist on
 # ARM at all). cmdgetwh.c provides
 # getwh()/getht() instead, via Ssystem(S_CONSOLE_DIM, ...).
-OBJECTS = cmdmain.o cmdedit.o cmdexec.o cmdint.o cmdparse.o cmdutil.o cmdgetwh.o version.o
+OBJECTS = cmdmain.o cmdedit.o cmdexec.o cmdint.o cmdparse.o cmdutil.o cmdgetwh.o cmdpty.o version.o
 ifeq ($(CLI_VECTOR_EXEC),1)
 CLI_STARTUP = armcrt.o
 endif
@@ -102,6 +102,9 @@ endif
 CLI_DEFS = -DCLI_FORCE_SSYSTEM
 endif
 OBJECTS = cmdmain.o cmdedit.o cmdexec.o cmdint.o cmdparse.o cmdutil.o version.o
+ifeq ($(CLI_SSYSTEM),1)
+OBJECTS += cmdpty.o
+endif
 # Native pTOS ELF uses the console query even in a flat address space.
 ifneq ($(filter 1,$(CLI_SSYSTEM))$(filter y,$(M68K_ELF)),)
 OBJECTS += cmdgetwh.o
@@ -157,7 +160,9 @@ endif
 default: $(TARGET)
 all: default
 
-HEADERS = cmd.h
+HEADERS = cmd.h ../include/gemerror.h
+cmdpty.o: ../include/pty_abi.h ../include/mintsignal.h ../include/scancode.h \
+          ../lib/pt-libc/include/mint/atari_charset.h
 
 # The objects live in this directory whatever the ARCH, NLS and executable
 # format (M68K_ELF): a stamp per combination throws away the ones of the other

@@ -40,6 +40,21 @@ PRIVATE char *start_of_current_word(char *line,WORD pos);
 
 #if CLI_VECTOR_ARGUMENTS
 /* Keep the cursor and the visible portion of the command on the prompt row. */
+PRIVATE WORD editor_prompt(const char *prompt)
+{
+    unsigned width = screen_cols > 1 ? screen_cols - 1 : 1;
+    size_t prompt_width = strlen(prompt) + 1;
+
+    message(prompt);
+    message(">");
+    /* Leave a cell before the right margin for the cursor. */
+    if (prompt_width + 1 >= width)
+        messagenl("");
+    else
+        width -= prompt_width;
+    return width < MAX_LINE_SIZE ? width : MAX_LINE_SIZE;
+}
+
 PRIVATE void redraw_input(const char *line,WORD pos,WORD len,WORD width,
                           WORD *start,WORD *column)
 {
@@ -80,19 +95,31 @@ WORD width, first = 0, column = 0;
     line[0] = '\0';
 
     get_path(prompt,0);
+#if CLI_VECTOR_ARGUMENTS
+    width = editor_prompt(prompt);
+#else
     message(prompt);
     message(">");
-#if CLI_VECTOR_ARGUMENTS
-    width = screen_cols > 1 ? screen_cols-1 : 1;
-    /* VT52 may discard characters at the right edge. Start fresh when
-     * the prompt leaves insufficient space, regardless of the wrap mode. */
-    if (strlen(prompt)+2 >= (size_t)width)
-        messagenl("");
-    else
-        width -= strlen(prompt)+1;
 #endif
     while(1) {
         charcode = conin();
+        if (charcode == EMUCON_CONSOLE_CLOSED)
+            return LINE_INPUT_CLOSED;
+#if CLI_VECTOR_ARGUMENTS
+        {
+            UWORD previous_cols = screen_cols;
+
+            /* An interactive PTY can resize while Bconin() is blocked. */
+            init_screen();
+            if (screen_cols != previous_cols) {
+                conout('\r');
+                escape('K');
+                width = editor_prompt(prompt);
+                first = column = 0;
+                redraw_input(line, pos, len, width, &first, &column);
+            }
+        }
+#endif
         scancode = ((charcode >> 8) | charcode) & 0xffff;
 
         /* check for line-editing key & handle if so */

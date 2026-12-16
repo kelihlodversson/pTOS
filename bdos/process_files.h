@@ -19,6 +19,7 @@ typedef struct {
     ULONG operations;
     BOOL retiring, exhausted, search_busy;
     SBYTE *standard; /* this KPROC's own UFT mirror, cleared at retirement */
+    PROCESS_FILE_BINDING console_binding;
     PROCESS_FILE_BINDING standard_binding[NUMSTD];
     struct process_file_page **pages;
     ULONG page_count, page_capacity;
@@ -60,9 +61,9 @@ void process_files_discard_unpublished(PROCESS_FILES *);
 PROCESS_FILES *kproc_files(PD *pd);
 PROCESS_FILES *kproc_ref_files(struct kproc *owner);
 BOOL process_files_managed(PD *pd);
-/* Borrow the next occupied binding until the next table mutation. */
-PROCESS_FD process_files_next(const PROCESS_FILES *, PROCESS_FD previous,
-                              const PROCESS_FILE_BINDING **);
+/* Start before the BIOS console. Each successful step borrows one binding. */
+#define PROCESS_FILES_BEFORE_FIRST (PROCESS_CONSOLE_FD - 1)
+BOOL process_files_next(const PROCESS_FILES *, PROCESS_FD *, const PROCESS_FILE_BINDING **);
 BOOL process_files_binding_matches(const PROCESS_FILES *, PROCESS_FD, UQUAD generation);
 LONG process_files_change_admission(PD *pd);
 LONG process_files_resolve(PD *, PROCESS_FD descriptor, FS_HANDLE *);
@@ -83,6 +84,8 @@ LONG process_files_receive(PD *, FS_FILE_REFERENCE *, unsigned,
                            struct kproc_user_copy *, UBYTE, PROCESS_FD max_fd);
 LONG process_files_bind_bios(PD *,PROCESS_FD descriptor,WORD bios);
 LONG process_files_force_bios(PD *,PROCESS_FD descriptor,WORD bios);
+LONG process_files_open_console(PROCESS_FD max_fd, UBYTE fd_flags);
+LONG process_files_force_console(PD *target, PROCESS_FD source);
 LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target, PROCESS_FD destination, PROCESS_FD max_fd);
 LONG process_files_close_begin(PD *,PROCESS_FD descriptor,PROCESS_FILE_CLOSE *);
 LONG process_files_close_end(PROCESS_FILE_CLOSE *,FS_CLOSE_REPORT *);

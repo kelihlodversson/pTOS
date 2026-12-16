@@ -154,6 +154,8 @@ static PROCESS_FILE_BINDING *find_binding(const PROCESS_FILES *table, PROCESS_FD
 {
     PROCESS_FILE_PAGE *page;
 
+    if (fd == PROCESS_CONSOLE_FD)
+        return (PROCESS_FILE_BINDING *)&table->console_binding;
     if (fd < 0)
         return NULL;
     if (fd < NUMSTD)
@@ -222,20 +224,26 @@ static unsigned first_set(ULONG bits)
     return offset;
 }
 
-PROCESS_FD process_files_next(const PROCESS_FILES *table, PROCESS_FD previous,
-                              const PROCESS_FILE_BINDING **out)
+BOOL process_files_next(const PROCESS_FILES *table, PROCESS_FD *previous,
+                        const PROCESS_FILE_BINDING **out)
 {
     ULONG fd, number, i;
 
-    if (previous == INT32_MAX)
-        return -1;
-    fd = (ULONG)(previous + 1);
+    if (*previous == INT32_MAX)
+        return FALSE;
+    if (*previous == PROCESS_FILES_BEFORE_FIRST && table->console_binding.state != FILE_EMPTY) {
+        *previous = PROCESS_CONSOLE_FD;
+        *out = &table->console_binding;
+        return TRUE;
+    }
+    fd = *previous < 0 ? 0 : (ULONG)(*previous + 1);
     for (; fd < NUMSTD; fd++) {
         const PROCESS_FILE_BINDING *binding = &table->standard_binding[fd];
 
         if (binding->state != FILE_EMPTY) {
             *out = binding;
-            return (PROCESS_FD)fd;
+            *previous = (PROCESS_FD)fd;
+            return TRUE;
         }
     }
     number = fd >> FD_PAGE_SHIFT;
@@ -249,10 +257,11 @@ PROCESS_FD process_files_next(const PROCESS_FILES *table, PROCESS_FD previous,
             unsigned offset = first_set(bits);
 
             *out = &page->binding[offset];
-            return (PROCESS_FD)((page->number << FD_PAGE_SHIFT) + offset);
+            *previous = (PROCESS_FD)((page->number << FD_PAGE_SHIFT) + offset);
+            return TRUE;
         }
     }
-    return -1;
+    return FALSE;
 }
 
 /* Allocation searches only allocated pages up to the first gap. The hint
@@ -295,7 +304,7 @@ static BOOL legacy_handle(WORD handle)
 
 static void write_standard(PROCESS_FILES *table, PROCESS_FD descriptor, WORD handle)
 {
-    if (descriptor < NUMSTD && table->standard)
+    if (descriptor >= 0 && descriptor < NUMSTD && table->standard)
         table->standard[descriptor] = (SBYTE)handle;
 }
 
@@ -303,7 +312,7 @@ static void mirror(PROCESS_FILES *table, PROCESS_FD descriptor, const PROCESS_FI
 {
     WORD handle = 0;
 
-    if (descriptor >= NUMSTD)
+    if (descriptor < 0 || descriptor >= NUMSTD)
         return;
     if (binding->state != FILE_EMPTY)
         handle = binding->file ? fs_owner_legacy_handle(binding->file) : binding->bios;
@@ -473,7 +482,7 @@ static LONG live_binding(const PROCESS_FILES *table, PROCESS_FD descriptor,
                          const PROCESS_FILE_BINDING **out)
 {
     const PROCESS_FILE_BINDING *binding;
-    if (!table || descriptor < 0) return EIHNDL;
+    if (!table || descriptor < PROCESS_CONSOLE_FD) return EIHNDL;
     if (table->retiring) return EACCDN;
     binding=find_binding(table,descriptor);
     if (!binding) return EIHNDL;
@@ -499,13 +508,18 @@ LONG process_files_fdflags(PD *pd, PROCESS_FD descriptor, BOOL set, UQUAD flags)
 
 LONG process_files_resolve(PD *pd, PROCESS_FD descriptor, FS_HANDLE *out)
 {
+    PROCESS_FILES *table = kproc_files(pd);
     const PROCESS_FILE_BINDING *binding;
     FTAB *file;
     LONG error;
 
     if (!out)
         return EIHNDL;
-    error = live_binding(kproc_files(pd), descriptor, &binding);
+    error = live_binding(table, descriptor, &binding);
+    if (error == EIHNDL && table && descriptor == PROCESS_CONSOLE_FD) {
+        *out = (FS_HANDLE){ .bios = PROCESS_CONSOLE_FD };
+        return E_OK;
+    }
     if (error)
         return error;
     file = binding->file;
@@ -827,8 +841,8 @@ LONG process_files_bind_bios(PD *pd, PROCESS_FD descriptor, WORD bios)
     unpin_binding(table, descriptor);
     return error;
 }
-LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target,
-                             PROCESS_FD destination, PROCESS_FD max_fd)
+static LONG duplicate_binding(PD *source, PROCESS_FD descriptor, PD *target,
+                              PROCESS_FD destination, PROCESS_FD max_fd, UBYTE fd_flags)
 {
     PROCESS_FILES *table=kproc_files(target);
     FS_FILE_REFERENCE reference=FS_FILE_REFERENCE_INIT;
@@ -840,12 +854,7 @@ LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target,
     UQUAD incarnation,generation,empty;
     LONG error;
     if (!table || !source || source!=run || !kproc_file_references_allowed(source)) return EACCDN;
-    if (destination == -1) {
-        destination = lowest_free(table, NUMSTD, max_fd);
-        if (destination < 0)
-            return destination;
-    }
-    if (descriptor < 0 || destination < 0 || destination > max_fd)
+    if (descriptor < PROCESS_CONSOLE_FD || destination < PROCESS_CONSOLE_FD || destination > max_fd)
         return EIHNDL;
     error = fs_handle_lookup(descriptor, &file);
     if (error)
@@ -879,14 +888,18 @@ LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target,
     if (table->retiring || table->snapshot || binding->generation!=empty ||
         (binding->state!=FILE_EMPTY && binding->file) ||
         (reference.owned && !fs_reference_publishable(&reference))) { error=EACCDN;goto done; }
-    binding->fd_flags=0;
+    binding->fd_flags=fd_flags;
     binding->generation=generation;
     binding->incarnation=incarnation;
     binding->file=file.slot;
     binding->bios=file.bios;
-    set_binding_state(table, destination, binding, FILE_LIVE);
+    /* A saved physical console restores the implicit default binding. */
+    set_binding_state(table, destination, binding,
+                      destination == PROCESS_CONSOLE_FD && !file.slot && file.bios == PROCESS_CONSOLE_FD
+                      ? FILE_EMPTY : FILE_LIVE);
     if (reference.owned) fs_reference_publish(&reference);
-    mirror(table,destination,binding);error=destination;
+    mirror(table,destination,binding);
+    error = destination == PROCESS_CONSOLE_FD ? E_OK : destination;
 done:
     if (binding)
         unpin_binding(table, destination);
@@ -896,6 +909,43 @@ done:
     }
     kproc_release(target_owner);kproc_release(owner);return error;
 }
+
+static LONG duplicate_with_flags(PD *source, PROCESS_FD descriptor, PD *target,
+                                 PROCESS_FD destination, PROCESS_FD max_fd, UBYTE fd_flags)
+{
+    if (destination == -1) {
+        PROCESS_FILES *table = kproc_files(target);
+
+        if (!table || !source || source != run || !kproc_file_references_allowed(source))
+            return EACCDN;
+        destination = lowest_free(table, NUMSTD, max_fd);
+        if (destination < 0)
+            return destination;
+    }
+    return duplicate_binding(source, descriptor, target, destination, max_fd, fd_flags);
+}
+
+LONG process_files_duplicate(PD *source, PROCESS_FD descriptor, PD *target,
+                             PROCESS_FD destination, PROCESS_FD max_fd)
+{
+    return duplicate_with_flags(source, descriptor, target, destination, max_fd, 0);
+}
+
+LONG process_files_open_console(PROCESS_FD max_fd, UBYTE fd_flags)
+{
+    return duplicate_with_flags(run, PROCESS_CONSOLE_FD, run, -1, max_fd, fd_flags);
+}
+
+LONG process_files_force_console(PD *target, PROCESS_FD source)
+{
+    if (target == run && source == PROCESS_CONSOLE_FD) {
+        FS_HANDLE file;
+
+        return fs_handle_lookup(source, &file);
+    }
+    return duplicate_binding(run, source, target, PROCESS_CONSOLE_FD, INT32_MAX, 0);
+}
+
 LONG process_files_force_bios(PD *pd,PROCESS_FD descriptor,WORD bios)
 {
     PROCESS_FILES *table=kproc_files(pd);
@@ -905,7 +955,7 @@ LONG process_files_force_bios(PD *pd,PROCESS_FD descriptor,WORD bios)
     UQUAD generation,empty;
     KPROC *owner;
     LONG error;
-    if (!table || descriptor < 0 || !IS_BIOS_HANDLE(bios)) return EIHNDL;
+    if (!table || descriptor < PROCESS_CONSOLE_FD || !IS_BIOS_HANDLE(bios)) return EIHNDL;
     error=mutate(table,&generation);if (error) return error;
     owner=kproc_retain_live(table->owner);if (!owner) return EACCDN;
     binding = pin_binding(table, descriptor, TRUE);
@@ -938,7 +988,7 @@ LONG process_files_close_begin(PD *pd,PROCESS_FD descriptor,PROCESS_FILE_CLOSE *
     UQUAD generation;
     LONG error;
     if (!operation || operation->active || operation->reference.owned) return EINVAL;
-    if (descriptor < 0) return EIHNDL;
+    if (descriptor < PROCESS_CONSOLE_FD) return EIHNDL;
     if (!table) return EACCDN;
     binding = pin_binding(table, descriptor, FALSE);
     if (!binding) return EIHNDL;
@@ -958,7 +1008,7 @@ LONG process_files_close_begin(PD *pd,PROCESS_FD descriptor,PROCESS_FILE_CLOSE *
     set_binding_state(table, descriptor, binding, FILE_EMPTY);
     binding->file=NULL;binding->bios=0;
     binding->generation=generation;table->operations++;
-    if (descriptor < NUMSTD)
+    if (descriptor >= 0 && descriptor < NUMSTD)
         write_standard(table, descriptor, get_default_handle(descriptor));
     fpoll_notify();
     return E_OK;
@@ -991,7 +1041,7 @@ LONG process_files_close_end(PROCESS_FILE_CLOSE *operation,FS_CLOSE_REPORT *repo
             error=fs_reference_dispose(&operation->reference,report);
             if (error) panic("descriptor retained close lost disposal owner");
         }
-    } else if (!table->retiring && operation->descriptor<NUMSTD &&
+    } else if (!table->retiring && operation->descriptor >= 0 && operation->descriptor<NUMSTD &&
                binding->state==FILE_EMPTY && binding->generation==operation->empty_generation) {
         binding->fd_flags=0;
         binding->file=NULL;
@@ -1016,14 +1066,14 @@ LONG process_files_close(PD *pd,PROCESS_FD descriptor,BOOL dispose,FS_CLOSE_REPO
 }
 void process_files_invalidate(PROCESS_FILES *table, FTAB *file)
 {
-    PROCESS_FD descriptor = -1;
+    PROCESS_FD descriptor = PROCESS_FILES_BEFORE_FIRST;
     const PROCESS_FILE_BINDING *entry;
     UQUAD generation;
     BOOL changed = FALSE;
 
     if (!table || table->retiring)
         return;
-    while ((descriptor = process_files_next(table, descriptor, &entry)) >= 0) {
+    while (process_files_next(table, &descriptor, &entry)) {
         PROCESS_FILE_BINDING *binding;
 
         if (entry->file != file || entry->incarnation != file->f_incarnation)
@@ -1039,13 +1089,13 @@ void process_files_invalidate(PROCESS_FILES *table, FTAB *file)
         binding->bios = 0;
         set_binding_state(table, descriptor, binding, FILE_EMPTY);
         changed = TRUE;
-        if (descriptor < NUMSTD) {
+        if (descriptor >= 0 && descriptor < NUMSTD) {
             binding->fd_flags = 0;
             binding->bios = get_default_handle(descriptor);
             binding->incarnation = 0;
             binding->state = generation ? FILE_LIVE : FILE_EMPTY;
             mirror(table, descriptor, binding);
-        } else {
+        } else if (descriptor >= NUMSTD) {
             prune_page(table, file_page(table, descriptor));
         }
     }
@@ -1055,7 +1105,7 @@ void process_files_invalidate(PROCESS_FILES *table, FTAB *file)
 
 void process_files_retire(PROCESS_FILES *table)
 {
-    PROCESS_FD descriptor = -1;
+    PROCESS_FD descriptor = PROCESS_FILES_BEFORE_FIRST;
     const PROCESS_FILE_BINDING *entry;
     KPROC *owner;
 
@@ -1066,7 +1116,7 @@ void process_files_retire(PROCESS_FILES *table)
         panic("retiring descriptor identity saturation");
     table->retiring = TRUE;
     table->epoch = 0;
-    while ((descriptor = process_files_next(table, descriptor, &entry)) >= 0) {
+    while (process_files_next(table, &descriptor, &entry)) {
         PROCESS_FILE_BINDING *binding = find_binding(table, descriptor);
         FTAB *file = entry->file;
         UQUAD incarnation = entry->incarnation;
@@ -1082,7 +1132,8 @@ void process_files_retire(PROCESS_FILES *table)
         binding->file = NULL;
         binding->bios = 0;
         set_binding_state(table, descriptor, binding, FILE_EMPTY);
-        prune_page(table, file_page(table, descriptor));
+        if (descriptor >= NUMSTD)
+            prune_page(table, file_page(table, descriptor));
         if (!file)
             continue;
         error = fs_reference_unpublish(file, incarnation, &reference);
@@ -1103,12 +1154,12 @@ void process_files_retire_image(PD *pd)
     /* A provider close may publish a successor in a later descriptor. */
     UQUAD last_generation = file_id;
     PROCESS_FILES *table = kproc_files(pd);
-    PROCESS_FD descriptor = -1;
+    PROCESS_FD descriptor = PROCESS_FILES_BEFORE_FIRST;
     const PROCESS_FILE_BINDING *entry;
 
     if (!table)
         return;
-    while (kproc_files(pd) == table && (descriptor = process_files_next(table, descriptor, &entry)) >= 0) {
+    while (kproc_files(pd) == table && process_files_next(table, &descriptor, &entry)) {
         FS_HANDLE file;
         FS_CLOSE_REPORT close;
 
@@ -1134,9 +1185,9 @@ static BOOL snapshot_capture(KPROC_FILE_SNAPSHOT *snapshot)
     SNAPSHOT_BLOCK **link = &snapshot->bindings;
     SNAPSHOT_BLOCK *block = NULL;
     const PROCESS_FILE_BINDING *binding;
-    PROCESS_FD fd = -1;
+    PROCESS_FD fd = PROCESS_FILES_BEFORE_FIRST;
 
-    while ((fd = process_files_next(snapshot->table, fd, &binding)) >= 0) {
+    while (process_files_next(snapshot->table, &fd, &binding)) {
         SNAPSHOT_BINDING *entry;
 
         if (!block || block->count == SNAPSHOT_BLOCK_SIZE) {
@@ -1270,10 +1321,10 @@ static LONG inherit_file_binding(KPROC_FILE_SNAPSHOT *snapshot, SNAPSHOT_BINDING
 
 static BOOL target_has_files(const PROCESS_FILES *table)
 {
-    PROCESS_FD fd = -1;
+    PROCESS_FD fd = PROCESS_FILES_BEFORE_FIRST;
     const PROCESS_FILE_BINDING *binding;
 
-    while ((fd = process_files_next(table, fd, &binding)) >= 0)
+    while (process_files_next(table, &fd, &binding))
         if (binding->file)
             return TRUE;
     return FALSE;
@@ -1409,6 +1460,7 @@ void kproc_files_snapshot_commit(KPROC_FILE_SNAPSHOT *snapshot, KPROC *target)
         snapshot->staged.page_count = count;
         snapshot->staged.page_capacity = capacity;
     }
+    table->console_binding = snapshot->staged.console_binding;
     for (i = 0; i < NUMSTD; i++) {
         PROCESS_FILE_BINDING *binding = &table->standard_binding[i];
 

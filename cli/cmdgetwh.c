@@ -6,7 +6,7 @@
  */
 
 /*
- * Native pTOS EmuCON queries the BIOS console through
+ * Native pTOS EmuCON queries its current console through
  * Ssystem(S_CONSOLE_DIM, ...). The standalone TOS-compatible m68k PRG
  * gets its console dimensions through the Line-A helper in cmdasm.S.
  */
@@ -33,29 +33,9 @@ struct console_dim {
     UWORD cell_height;  /* font cell height, in pixels */
 };
 
-/*
- * Console dimensions can't change for the lifetime of this process (there
- * is no resize event on a TOS console), so getwh() and getht() share one
- * Ssystem(S_CONSOLE_DIM) round trip instead of each making their own.
- * dim_cached is filled in by the first call to either function;
- * rc_cached caches Ssystem()'s return value alongside it, since both
- * functions need to know how many bytes actually came back, not just
- * the struct contents -- see getwh()'s "needed" comment below. -1 marks
- * "not fetched yet"; checked with an exact match, not "< 0", so a real
- * error is cached too (and stops retrying) instead of only a successful
- * fetch being remembered. Ssystem() itself never returns exactly -1 for
- * this mode (ssystem_console_dim() only ever returns a byte count >= 0
- * or EINVFN = -32), so there's no ambiguity with "not fetched yet".
- */
-static struct console_dim dim_cached;
-static LONG rc_cached = -1;
-
-static LONG get_console_dim(void)
+static LONG get_console_dim(struct console_dim *dim)
 {
-    if (rc_cached == -1)
-        rc_cached = Ssystem(S_CONSOLE_DIM,(long)&dim_cached,(long)sizeof(dim_cached));
-
-    return rc_cached;
+    return Ssystem(S_CONSOLE_DIM, (long)dim, (long)sizeof(*dim));
 }
 
 /*
@@ -84,34 +64,21 @@ static LONG get_console_dim(void)
  */
 ULONG getwh(void)
 {
-    LONG needed = offsetof(struct console_dim,height) + sizeof(dim_cached.height);
+    struct console_dim dim;
+    LONG needed = offsetof(struct console_dim, height) + sizeof(dim.height);
 
-    if (get_console_dim() < needed)
-        return 0;
-    if (!dim_cached.width || !dim_cached.height)
+    if (get_console_dim(&dim) < needed || !dim.width || !dim.height)
         return 0;
 
-    return ((ULONG)(UWORD)(dim_cached.width-1) << 16) | (UWORD)(dim_cached.height-1);
+    return ((ULONG)(UWORD)(dim.width - 1) << 16) | (UWORD)(dim.height - 1);
 }
 
-/*
- * getht - return the cell height in pixels
- *
- * Same cached Ssystem() result as getwh(), just reading a different
- * field -- see bdos/ssystem.h's struct console_dim. Unlike getwh(),
- * needs the full current struct (cell_height is its last field), so
- * this still checks for an exact sizeof() match rather than getwh()'s
- * looser threshold. Falls back to 8 (pTOS's default font height, see
- * bios/font.c's 8x8/8x16 choices) on the same "genuinely wrong" failure
- * case getwh() guards against, since the only caller (cmdint.c's "MODE
- * CON" status display) just reports this value rather than computing
- * with it -- a plausible fallback is fine where getwh()'s 0 fallback
- * wouldn't be.
- */
+/* MODE CON displays the pixel height when the kernel supplies that field. */
 WORD getht(void)
 {
-    if (get_console_dim() != (long)sizeof(dim_cached))
-        return 8;
+    struct console_dim dim;
 
-    return (WORD)dim_cached.cell_height;
+    if (get_console_dim(&dim) != (long)sizeof(dim))
+        return 8;
+    return (WORD)dim.cell_height;
 }
