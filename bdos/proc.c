@@ -1497,8 +1497,35 @@ LONG proc_prepare_scheduled(PD *p)
     if (!kproc_unlaunched(p)) return EIMBA;
     return kproc_prepare_async(p,run,ksched_controller_pd()) ? E_OK : ENSMEM;
 }
+
+#if CONF_WITH_SIGNALS
+static BOOL proc_exit_before_entry(PD *pd, UWORD *status)
+{
+    KTHREAD *thread = ksched_exit_thread(pd);
+    KPROC *process;
+    BOOL final;
+
+    if (!thread || !kproc_group_status(kthread_process(thread), status))
+        return FALSE;
+
+    /* A signal can terminate a published child before its first dispatch.
+     * The launcher already runs outside the child's user and syscall stacks. */
+    process = kproc_retain(pd);
+    ksched_enter_exit(pd);
+    if (!process || !kproc_prepare_thread_exit_handoff(process, thread, &final, status) || !final)
+        panic("invalid exit before first user entry");
+    ksched_finish_exit(process, pd, *status, final);
+    proc_finalize_exit(process, *status, FALSE, 0);
+    kproc_release(process);
+    return TRUE;
+}
+#endif
+
 LONG proc_start_scheduled(PD *p, BOOL take_ownership)
 {
+#if CONF_WITH_SIGNALS
+    UWORD status;
+#endif
     if (ksched_sibling_launch(p)
 #if CONF_WITH_EXEC_REPLACE
         || ksched_exec_handoff_launch(p)
@@ -1515,6 +1542,10 @@ LONG proc_start_scheduled(PD *p, BOOL take_ownership)
         set_owner(p, p);
         set_owner(USERPTR_TO_PTR(p->p_env), p);
     }
+#if CONF_WITH_SIGNALS
+    if (proc_exit_before_entry(p, &status))
+        return status;
+#endif
     proc_go(p, 0);
     return run->p_dreg[0];
 }

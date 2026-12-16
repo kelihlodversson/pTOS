@@ -5,7 +5,7 @@
 #ifndef PTOS_PROCESS_H
 #define PTOS_PROCESS_H
 
-#include <mint/osbind.h>
+#include <mint/mintbind.h>
 #include "job_control.h"
 #include "pexecve.h"
 #include "process_fd_abi.h"

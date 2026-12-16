@@ -460,7 +460,8 @@ static void job_resume_pending(KPROC *target)
         if (!(pending & bit)) continue;
         pending &= ~bit;
         for (member = target->threads; member; member = *kthread_next_link(member))
-            if (kthread_is_executing(member) && ksignal_fatal_unmasked(member,signal) &&
+            if ((!target->started || kthread_is_executing(member)) &&
+                ksignal_fatal_unmasked(member,signal) &&
                 request_signal_exit(target,signal)) {
                 ksched_irq_notify();
                 return;
@@ -474,7 +475,7 @@ LONG kproc_signal_process_owned(KPROC *target, WORD signal)
     BOOL eligible = FALSE, unmasked_default = FALSE;
     if (!job_live(target)) return EFILNF;
     for (member = target->threads; member; member = *kthread_next_link(member))
-        if (kthread_is_executing(member)) {
+        if (!target->started || kthread_is_executing(member)) {
             eligible = TRUE;
             if (signal && ksignal_fatal_unmasked(member,signal)) {
                 unmasked_default = TRUE;
@@ -482,6 +483,7 @@ LONG kproc_signal_process_owned(KPROC *target, WORD signal)
             }
         }
     if (!eligible) return EFILNF;
+    if (!signal || target->group_exiting) return E_OK;
     if (signal == MINT_SIGCONT) {
         BOOL stopped = target->job_stopped;
         ksignal_clear_job_stops(target);
@@ -598,7 +600,7 @@ LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy)
 {
     KOWNER_GUARD guard;
     KPROC *caller, *target, *member;
-    LONG result = EFILNF;
+    LONG result = legacy ? EFILNF : ESRCH;
     KPROC_JOB old;
 
     if (pid < 0 || (op == PTOS_JOB_SETPGID && pgid < 0)) return EINVAL;
@@ -631,8 +633,8 @@ LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy)
             (!legacy && target != caller && target->parent_identity != caller) ||
             (!legacy && target != caller && target->exec_generation)) goto done;
         if (!pgid) pgid = target->pid;
+        if (target->job.sid == target->pid && (!legacy || pgid != old.pgid)) goto done;
         if (pgid == old.pgid) { result = pgid; goto done; }
-        if (target->job.sid == target->pid) goto done;
         member = job_group_member(pgid);
         if (member) {
             if (member->job.session != old.session) goto done;
@@ -1782,7 +1784,7 @@ BOOL kproc_group_status(const KPROC *process, UWORD *status)
 }
 static BOOL kproc_request_group_exit_owned(KPROC *process, UWORD status)
 {
-    if (!kproc_thread_start_allowed(process) || !process->started) return FALSE;
+    if (!kproc_thread_start_allowed(process)) return FALSE;
     if (!process->group_exiting) {
         process->group_status = status;
         process->group_exiting = TRUE;
@@ -1792,6 +1794,7 @@ static BOOL kproc_request_group_exit_owned(KPROC *process, UWORD status)
 #if CONF_WITH_SIGNALS
 static BOOL request_signal_exit(KPROC *process, WORD signal)
 {
+    if (!job_live(process)) return FALSE;
     if (!process->group_exiting) {
         if (!kproc_request_group_exit_owned(process, (UWORD)-1))
             return FALSE;
@@ -1820,7 +1823,7 @@ BOOL kproc_signal_exit(KPROC *process, WORD signal)
 BOOL kproc_request_group_exit(KPROC *process, UWORD status)
 {
     KOWNER_GUARD owner_guard; kowner_enter(&owner_guard,KOWNER_PROCESS);
-    BOOL result=kproc_request_group_exit_owned(process,status);
+    BOOL result=process && process->started && kproc_request_group_exit_owned(process,status);
     kowner_leave(&owner_guard);
     return result;
 }
