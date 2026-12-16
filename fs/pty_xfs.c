@@ -135,12 +135,11 @@ LONG pty_launch_session(KPROC *process)
     return E_OK;
 }
 
-static BOOL pty_background(const FILEPTR *file, WORD signal)
+static BOOL pty_background(const FILEPTR *file)
 {
     const PTY_PAIR *pair = pty_pair(file);
     KPROC_JOB job;
-    if (is_master(file) || !pair->session ||
-        (signal == MINT_SIGTTOU && !(pair->term.lflag & PTOS_PTY_TOSTOP))) return FALSE;
+    if (is_master(file) || !pair->session) return FALSE;
     job = kproc_current_job();
     return job.session == pair->session && job.group != pair->foreground;
 }
@@ -408,7 +407,8 @@ static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG l
             if (ksched_cancellation_pending()) { rc = EACCDN; break; }
             if (pty_hung_up(file)) { rc = EGENRL; break; }
 #if CONF_WITH_SIGNALS
-            if (pty_background(file,MINT_SIGTTOU) && (rc = kproc_job_background(MINT_SIGTTOU)) < 0) break;
+            if ((pair->term.lflag & PTOS_PTY_TOSTOP) && pty_background(file) &&
+                (rc = kproc_job_background(MINT_SIGTTOU)) < 0) break;
 #endif
             for (; n < count; n++) {
                 UBYTE byte = bytes[n];
@@ -493,7 +493,7 @@ static LONG pty_wait_for_input(PTY_READ_WAIT *wait)
         fpoll_observe(&observation);
         if (ksched_cancellation_pending()) return EACCDN;
 #if CONF_WITH_SIGNALS
-        if (pty_background(file,MINT_SIGTTIN)) return kproc_job_background(MINT_SIGTTIN);
+        if (pty_background(file)) return kproc_job_background(MINT_SIGTTIN);
 #endif
         if (pty_hung_up(file)) return available ? E_OK : is_master(file) ? EGENRL : E_OK;
         if (available && pty_nonblocking(file)) return E_OK;
@@ -697,12 +697,9 @@ static LONG pty_set_term(FILEPTR *file, UWORD command, const struct ptos_termios
     BOOL was_canonical, canonical;
 
 #if CONF_WITH_SIGNALS
-    if (!is_master(file) && pair->session) {
-        KPROC_JOB job = kproc_current_job();
-        if (job.session == pair->session && job.group != pair->foreground) {
-            LONG rc = kproc_job_background(MINT_SIGTTOU);
-            if (rc < 0) return rc;
-        }
+    if (pty_background(file)) {
+        LONG rc = kproc_job_background(MINT_SIGTTOU);
+        if (rc < 0) return rc;
     }
 #endif
     /* A master-side request sets the slave's termios. Master writes have
@@ -779,7 +776,7 @@ long _cdecl pty_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
         if (*value <= 0 || *value > 32767) return EINVAL;
         {
             UQUAD group = kproc_job_group(job.session,(WORD)*value);
-            if (!group) return EFILNF;
+            if (!group) return EPERM;
             pair->foreground = group;
             pair->pgid = (WORD)*value;
         }
@@ -827,6 +824,10 @@ long _cdecl pty_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
         return master ? E_OK : pty_drain(file, FALSE);
     case PTOS_TCFLSH:
         if (*value < PTOS_TCIFLUSH || *value > PTOS_TCIOFLUSH) return EINVAL;
+#if CONF_WITH_SIGNALS
+        if (pty_background(file) && (rc = kproc_job_background(MINT_SIGTTOU)) < 0)
+            return rc;
+#endif
         if (master) {
             /* Master writes go straight to the slave's line discipline.
              * Its receive queue already owns those bytes. */
