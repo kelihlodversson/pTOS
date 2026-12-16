@@ -12,8 +12,10 @@
 #include "ksched_sequence.h"
 #include "pty_abi.h"
 #include "pty_xfs.h"
+#include "../bdos/process_files.h"
 #include "string.h"
 #include "user_callback.h"
+#include "../bdos/ksignal.h"
 
 #define PTY_SLOTS 256
 #define PTY_CAPACITY 4096U
@@ -28,6 +30,10 @@ typedef struct {
 struct pty_pair {
     unsigned number, refs, slaves;
     BOOL master, locked, had_slave;
+#if CONF_WITH_SIGNALS
+    UQUAD session, foreground;
+    WORD sid, pgid;
+#endif
     struct ptos_termios term;
     struct ptos_winsize winsize;
     PTY_QUEUE input, output;
@@ -79,6 +85,76 @@ static PTY_PAIR *pty_pair(const FILEPTR *file)
     return (PTY_PAIR *)(uintptr_t)file->devinfo;
 }
 
+#if CONF_WITH_SIGNALS
+static PTY_PAIR *session_pty(UQUAD session)
+{
+    unsigned n;
+    if (session)
+        for (n = 0; n < PTY_SLOTS; n++)
+            if (pairs[n] && pairs[n]->session == session) return pairs[n];
+    return NULL;
+}
+
+static void pty_detach(PTY_PAIR *pair)
+{
+    UQUAD foreground = pair->foreground;
+    pair->session = pair->foreground = 0;
+    pair->sid = pair->pgid = 0;
+    kproc_job_signal_group(foreground,MINT_SIGHUP);
+    kproc_job_signal_group(foreground,MINT_SIGCONT);
+    fpoll_notify();
+}
+
+void pty_session_hangup(UQUAD session)
+{
+    PTY_PAIR *pair = session_pty(session);
+    if (pair) pty_detach(pair);
+}
+
+static void pty_assign(PTY_PAIR *pair, KPROC_JOB leader)
+{
+    pair->session = leader.session;
+    pair->sid = leader.sid;
+    pair->foreground = leader.group;
+    pair->pgid = leader.pgid;
+    fpoll_notify();
+}
+
+LONG pty_launch_session(KPROC *process)
+{
+    FS_HANDLE handle;
+    PTY_PAIR *pair;
+    LONG result = process_files_resolve(kproc_live_pd(process),0,&handle);
+    if (result < 0) return result;
+    if (!handle.slot || !handle.slot->f_xfs || handle.slot->f_xfs->fp.dev != &pty_slave_device)
+        return EINVFN;
+    pair = pty_pair(&handle.slot->f_xfs->fp);
+    if (!pair->master || pair->session) return EACCDN;
+    if (!kproc_job_new_session(process)) return EAGAIN;
+    pty_assign(pair,kproc_job(process));
+    return E_OK;
+}
+
+static BOOL pty_background(const FILEPTR *file, WORD signal)
+{
+    const PTY_PAIR *pair = pty_pair(file);
+    KPROC_JOB job;
+    if (is_master(file) || !pair->session ||
+        (signal == MINT_SIGTTOU && !(pair->term.lflag & PTOS_PTY_TOSTOP))) return FALSE;
+    job = kproc_current_job();
+    return job.session == pair->session && job.group != pair->foreground;
+}
+
+static WORD input_signal(const PTY_PAIR *pair, UBYTE byte)
+{
+    if (!pair->foreground || !byte || !(pair->term.lflag & PTOS_PTY_ISIG)) return 0;
+    if (byte == pair->term.cc[PTOS_PTY_VINTR]) return MINT_SIGINT;
+    if (byte == pair->term.cc[PTOS_PTY_VQUIT]) return MINT_SIGQUIT;
+    if (byte == pair->term.cc[PTOS_PTY_VSUSP]) return MINT_SIGTSTP;
+    return 0;
+}
+#endif
+
 static BOOL pty_hung_up(const FILEPTR *file)
 {
     const PTY_PAIR *pair = pty_pair(file);
@@ -124,8 +200,9 @@ static long _cdecl pty_master_open(FILEPTR *file)
         .iflag = PTOS_PTY_ICRNL,
         .oflag = PTOS_PTY_OPOST | PTOS_PTY_ONLCR,
         .cflag = 0xbf, /* B38400 | CS8 | CREAD */
-        .lflag = PTOS_PTY_ICANON | PTOS_PTY_ECHO | PTOS_PTY_ECHOE | PTOS_PTY_ECHOK,
-        .cc = { [PTOS_PTY_VERASE] = 127, [PTOS_PTY_VKILL] = 21,
+        .lflag = PTOS_PTY_ISIG | PTOS_PTY_ICANON | PTOS_PTY_ECHO | PTOS_PTY_ECHOE | PTOS_PTY_ECHOK,
+        .cc = { [PTOS_PTY_VINTR] = 3, [PTOS_PTY_VQUIT] = 28, [PTOS_PTY_VSUSP] = 26,
+                [PTOS_PTY_VERASE] = 127, [PTOS_PTY_VKILL] = 21,
                 [PTOS_PTY_VEOF] = 4, [PTOS_PTY_VMIN] = 1 }
     };
     pair->winsize = (struct ptos_winsize){ .rows = 24, .cols = 80 };
@@ -156,6 +233,9 @@ static long _cdecl pty_close(FILEPTR *file, int pid)
     if (is_master(file)) {
         pairs[pair->number] = NULL;
         pair->master = FALSE;
+#if CONF_WITH_SIGNALS
+        if (pair->session) pty_detach(pair);
+#endif
         pair->input.used = pair->input.ready;
         pty_release(pair);
     } else if (!--pair->slaves)
@@ -294,6 +374,9 @@ static BOOL write_ready(void *argument)
     UBYTE byte = wait->byte;
 
     if (pty_nonblocking(file) || pty_hung_up(file)) return TRUE;
+#if CONF_WITH_SIGNALS
+    if (is_master(file) && input_signal(pair,byte)) return TRUE;
+#endif
     if (is_master(file)) {
         enum input_action action = input_action(pair, &byte);
 
@@ -324,10 +407,24 @@ static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG l
             fpoll_observe(&observation);
             if (ksched_cancellation_pending()) { rc = EACCDN; break; }
             if (pty_hung_up(file)) { rc = EGENRL; break; }
+#if CONF_WITH_SIGNALS
+            if (pty_background(file,MINT_SIGTTOU) && (rc = kproc_job_background(MINT_SIGTTOU)) < 0) break;
+#endif
             for (; n < count; n++) {
                 UBYTE byte = bytes[n];
 
                 if (is_master(file)) {
+#if CONF_WITH_SIGNALS
+                    WORD signal = input_signal(pair,byte);
+                    if (signal) {
+                        if (!(pair->term.lflag & PTOS_PTY_NOFLSH)) {
+                            pair->input.used = pair->input.ready = 0;
+                            pair->output.used = pair->output.ready = 0;
+                        }
+                        kproc_job_signal_group(pair->foreground,signal);
+                        continue;
+                    }
+#endif
                     enum input_action action = input_action(pair, &byte);
 
                     if (!input_room(pair, action)) break;
@@ -395,6 +492,9 @@ static LONG pty_wait_for_input(PTY_READ_WAIT *wait)
 
         fpoll_observe(&observation);
         if (ksched_cancellation_pending()) return EACCDN;
+#if CONF_WITH_SIGNALS
+        if (pty_background(file,MINT_SIGTTIN)) return kproc_job_background(MINT_SIGTTIN);
+#endif
         if (pty_hung_up(file)) return available ? E_OK : is_master(file) ? EGENRL : E_OK;
         if (available && pty_nonblocking(file)) return E_OK;
         if (!available && pty_nonblocking(file)) return EAGAIN;
@@ -505,6 +605,18 @@ long pty_ready(const FILEPTR *file, UWORD events)
 long _cdecl pty_ioctl_spec(const FILEPTR *file, UWORD command, XFS_IOCTL_SPEC *spec)
 {
     switch (command) {
+#if CONF_WITH_SIGNALS
+    case PTOS_TIOCGPGRP:
+    case PTOS_TIOCGSID:
+    case PTOS_TIOCSPGRP:
+        spec->kind = command == PTOS_TIOCSPGRP ? XFS_IOCTL_IN : XFS_IOCTL_OUT;
+        spec->size = sizeof(LONG);
+        return E_OK;
+    case PTOS_TIOCSCTTY:
+    case PTOS_TIOCNOTTY:
+        *spec = (XFS_IOCTL_SPEC){ .kind = XFS_IOCTL_SCALAR };
+        return E_OK;
+#endif
     case PTOS_TIOCSPTLCK:
     case PTOS_TIOCGPTLCK:
     case PTOS_TIOCGPTN:
@@ -584,6 +696,15 @@ static LONG pty_set_term(FILEPTR *file, UWORD command, const struct ptos_termios
     PTY_PAIR *pair = pty_pair(file);
     BOOL was_canonical, canonical;
 
+#if CONF_WITH_SIGNALS
+    if (!is_master(file) && pair->session) {
+        KPROC_JOB job = kproc_current_job();
+        if (job.session == pair->session && job.group != pair->foreground) {
+            LONG rc = kproc_job_background(MINT_SIGTTOU);
+            if (rc < 0) return rc;
+        }
+    }
+#endif
     /* A master-side request sets the slave's termios. Master writes have
      * already reached the slave and there is no master output to drain. */
     if (command != PTOS_TCSETS && !is_master(file)) {
@@ -628,6 +749,43 @@ long _cdecl pty_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
     if (!buffer || size != (spec.kind == XFS_IOCTL_SCALAR ? sizeof(ULONG) : spec.size))
         return EINVAL;
     switch (command) {
+#if CONF_WITH_SIGNALS
+    case PTOS_TIOCSCTTY:
+    case PTOS_TIOCNOTTY:
+    case PTOS_TIOCGPGRP:
+    case PTOS_TIOCSPGRP:
+    case PTOS_TIOCGSID: {
+        KPROC_JOB job = kproc_current_job();
+        if (command == PTOS_TIOCSCTTY) {
+            if (master || !pair->master || job.sid != kproc_pid(run) ||
+                (pair->session && pair->session != job.session) ||
+                (session_pty(job.session) && session_pty(job.session) != pair)) return EACCDN;
+            if (!pair->session) pty_assign(pair,job);
+            return E_OK;
+        }
+        if (!pair->session || (!master && job.session != pair->session)) return EACCDN;
+        if (command == PTOS_TIOCGPGRP || command == PTOS_TIOCGSID) {
+            *value = command == PTOS_TIOCGSID ? pair->sid :
+                kproc_job_group(pair->session,pair->pgid) == pair->foreground ? pair->pgid : 0;
+            return E_OK;
+        }
+        if (master) return EACCDN;
+        if (command == PTOS_TIOCNOTTY) {
+            if (job.sid != kproc_pid(run)) return EACCDN;
+            pty_detach(pair);
+            return E_OK;
+        }
+        if (job.group != pair->foreground && (rc = kproc_job_background(MINT_SIGTTOU)) < 0) return rc;
+        if (*value <= 0 || *value > 32767) return EINVAL;
+        {
+            UQUAD group = kproc_job_group(job.session,(WORD)*value);
+            if (!group) return EFILNF;
+            pair->foreground = group;
+            pair->pgid = (WORD)*value;
+        }
+        break;
+    }
+#endif
     case PTOS_TIOCGPTN:
         *value = pair->number;
         return E_OK;
@@ -654,8 +812,15 @@ long _cdecl pty_ioctl(FILEPTR *file, UWORD command, void *buffer, ULONG size)
         *(struct ptos_winsize *)buffer = pair->winsize;
         return E_OK;
     case PTOS_TIOCSWINSZ:
-        pair->winsize = *(struct ptos_winsize *)buffer;
+    {
+        const struct ptos_winsize *window = buffer;
+#if CONF_WITH_SIGNALS
+        if (memcmp(&pair->winsize,window,sizeof(*window)))
+            kproc_job_signal_group(pair->foreground,MINT_SIGWINCH);
+#endif
+        pair->winsize = *window;
         break;
+    }
     case PTOS_TCSBRK:
         /* There is no physical break signal. Master writes are delivered
          * directly to the slave, while slave output can still be queued. */

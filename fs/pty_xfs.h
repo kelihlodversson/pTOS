@@ -18,5 +18,10 @@ long _cdecl pty_user_transfer(FILEPTR *, BOOL write, ULONG address, LONG len);
 long pty_ready(const FILEPTR *, UWORD events);
 long _cdecl pty_ioctl_spec(const FILEPTR *, UWORD command, XFS_IOCTL_SPEC *);
 long _cdecl pty_ioctl(FILEPTR *, UWORD command, void *buffer, ULONG size);
+#if CONF_WITH_SIGNALS
+struct kproc;
+LONG pty_launch_session(struct kproc *process);
+void pty_session_hangup(UQUAD session);
+#endif
 
 #endif

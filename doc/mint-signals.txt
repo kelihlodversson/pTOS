@@ -8,10 +8,53 @@ with a 32-bit handler address, a 32-bit mask, and WORD flags. The shared
 declarations are in include/mintsignal.h. The pt/libc GEMDOS bindings use
 the same calls on m68k, ARM and x32.
 
-Pkill issues a PROCESS-directed signal. A zero signal checks existence.
-The existing pt/OS credential domain contains UID 0 only. Kernel records,
-unstarted images and retired processes cannot be signaled. Process groups
-are singletons as in the other pt/OS MiNT process calls.
+Pkill selects a PROCESS by positive PID, the caller's process group by zero,
+or the group numbered by the absolute value of a negative PID. A zero signal
+checks existence and permission. The sender needs effective UID zero, a real
+or effective UID matching the target's real or saved UID, or a shared session
+for SIGCONT. Retired processes and unpublished images are outside the target
+set.
+
+Sessions and process groups
+---------------------------
+Pgetpgrp (0x10d) returns the caller's group. Psetpgrp (0x10e) uses two WORD
+arguments. PID zero selects the caller. Group zero uses the selected process's
+PID, and group -1 queries its current group. The classic call permits the
+caller, its child, or a process with the same effective UID. Group changes
+stay within one session and preserve the session leader's group.
+
+Pjobcontrol (0x1c5) takes three WORDs: operation, PID and group. The public
+SDK header ptos_job.h provides setsid, getsid, getpgid, setpgid, tcgetpgrp,
+tcsetpgrp and tcgetsid. Native setpgid operates on the caller or a direct
+child before that child replaces its image. A new group takes the target PID.
+An initial executable launched without a tracked parent starts its own
+session and process group, both numbered by its PID. Pfork, Pvfork, Pclone
+and ordinary launches from a tracked parent inherit session and group.
+Exec and same-PROCESS threads preserve membership. A group's remaining
+members retain its identity after the leader exits. Reparenting does not
+change membership. Group identities remain distinct when their numeric
+identifiers are reused.
+
+SIGSTOP stops all THREADs of the target PROCESS. Default SIGTSTP, SIGTTIN and
+SIGTTOU stop a non-orphan process group member. SIGCONT resumes a stopped
+PROCESS even if blocked or ignored. A stopped group that becomes orphaned
+receives SIGHUP and SIGCONT. Stop and continue post SIGCHLD to the parent
+unless its disposition uses SA_NOCLDSTOP. Pwaitpid can consume stop and
+continue status separately from final completion. Alarms continue counting
+while a process is stopped. An expired SIGALRM remains pending until resume.
+
+Controlling PTYs
+----------------
+PEXECVE_CTTY, combined with PEXECVE_STDIO and a PTY slave, starts the child
+in a fresh session with the slave as its controlling terminal. Native libaes
+uses this for console programs routed through TOSRUN. A session leader can
+also acquire a slave with TIOCSCTTY. The controlling session uses TIOCSPGRP
+to select its foreground group and TIOCGPGRP or TIOCGSID to query the terminal.
+Background reads signal SIGTTIN. TOSTOP enables SIGTTOU for background
+writes. Terminal control characters send SIGINT, SIGQUIT and SIGTSTP to
+the foreground group when ISIG is active. Resize sends SIGWINCH. Master
+close and session-leader exit detach the terminal and send SIGHUP followed
+by SIGCONT to the foreground group.
 
 Dispositions are shared by all THREADs of a PROCESS. Each THREAD has its
 own mask. Ordinary pending signals coalesce per recipient, and SIGKILL
@@ -54,10 +97,9 @@ Psigreturn from a handler unwinds its saved signal activations, as used
 before a MiNT signal-handler longjmp.
 
 Caught signals pending during compute-only user execution are delivered
-at the next eligible syscall return. IRQ-return dispatch, CPU fault to
-handler conversion, stop/continue and job control, alarms, alternate
-signal stacks and automatic syscall restart are outside this first
-implementation. Unsupported job-control Pkill requests return EINVFN.
+at the next eligible syscall return. IRQ-return handler entry, CPU fault
+conversion to handlers, alternate signal stacks and automatic syscall
+restart remain outside this interface.
 Legacy non-MMU builds, unsupported m68k CPU/FPU combinations and m68k
 fastcall builds do not offer signal-frame delivery.
 

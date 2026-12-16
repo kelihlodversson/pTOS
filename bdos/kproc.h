@@ -94,6 +94,27 @@ void kproc_destroy(PD *pd);
 UWORD kproc_effective_uid(PD *pd);
 #if CONF_WITH_KPROC
 typedef struct kproc KPROC;
+
+#if CONF_WITH_SIGNALS
+typedef struct {
+    UQUAD session, group;
+    WORD sid, pgid;
+} KPROC_JOB;
+
+KPROC_JOB kproc_job(const KPROC *process);
+KPROC_JOB kproc_current_job(void);
+LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy);
+BOOL kproc_job_new_session(KPROC *process);
+void kproc_job_publish(KPROC *process);
+BOOL kproc_job_stopped(const KPROC *process);
+void kproc_job_transition(KPROC *process, WORD signal);
+BOOL kproc_job_default_stop(KPROC *process, WORD signal);
+UWORD kproc_job_wait_status(const KPROC *process, WORD options, UQUAD *change);
+void kproc_job_wait_consume(KPROC *process, UQUAD change);
+UQUAD kproc_job_group(UQUAD session, WORD pgid);
+void kproc_job_signal_group(UQUAD group, WORD signal);
+LONG kproc_job_background(WORD signal);
+#endif
 /* A snapshot of a live PROCESS, keyed by its trusted basepage identity. */
 BOOL kproc_credentials(PD *pd, KPROC_CREDENTIALS *out);
 LONG kproc_set_id(PD *pd, BOOL group, UWORD id);

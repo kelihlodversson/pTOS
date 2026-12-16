@@ -669,10 +669,10 @@ blocks remain freeable. A successful launch revokes the loader's mappings
 of the child's basepage/environment before returning, so it cannot rewrite
 those blocks or free them while the child runs.
 
-Pwaitpid currently accepts a positive child PID or -1 for any direct child.
-Process-group selectors (0 and values below -1) return EINVFN until process
-groups exist. Flag bit 0 is WNOHANG: return 0 when matching children exist but
-none has exited. Bit 1 is accepted; there are no stopped children to report.
+Pwaitpid accepts a positive child PID or -1 for any direct child. With
+CONF_WITH_SIGNALS, 0 selects the caller's process group and values below -1
+select the group numbered by their absolute value. Flag bit 0 is WNOHANG.
+Bit 1 includes stopped children, and bit 2 includes continued children.
 Unknown flag bits return EINVAL. With no matching unreaped child, return
 EFILNF, as documented for MiNT. A blocking wait suspends only this task.
 

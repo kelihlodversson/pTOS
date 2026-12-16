@@ -19,7 +19,7 @@
 extern PD *run;
 
 #define SIG_BIT(n) (1UL << (n))
-#define SIG_UNMASKABLE (1UL | SIG_BIT(MINT_SIGKILL) | SIG_BIT(MINT_SIGSTOP) | SIG_BIT(MINT_SIGCONT))
+#define SIG_UNMASKABLE (1UL | SIG_BIT(MINT_SIGKILL) | SIG_BIT(MINT_SIGSTOP))
 #define SIG_FLAGS (MINT_SA_NOCLDSTOP | MINT_SA_NODEFER | MINT_SA_RESETHAND)
 #define SIG_MAX_DEPTH 8
 #define ALARM_TICK_MS 5
@@ -307,6 +307,28 @@ LONG ksignal_setitimer(WORD which, UQUAD interval, UQUAD value,
     kproc_user_copy_end(&out_value);
     kproc_user_copy_end(&out_interval);
     return error;
+}
+
+void ksignal_child_change(KPROC *process)
+{
+    KSIGNAL_ACTION action = get_action(kproc_signals(process),MINT_SIGCHLD);
+    if (!(action.flags & MINT_SA_NOCLDSTOP)) ksignal_post_process(process,MINT_SIGCHLD);
+}
+
+void ksignal_clear_job_stops(KPROC *process)
+{
+    kproc_signal_clear(process,MINT_SIGSTOP);
+    kproc_signal_clear(process,MINT_SIGTSTP);
+    kproc_signal_clear(process,MINT_SIGTTIN);
+    kproc_signal_clear(process,MINT_SIGTTOU);
+}
+
+BOOL ksignal_background_allowed(KTHREAD *thread, WORD signal)
+{
+    KSIGNAL_ACTION action;
+    if (!thread) return FALSE;
+    action = get_action(kproc_signals(kthread_process(thread)),signal);
+    return ignored(&action,signal) || (kthread_signals(thread)->mask & SIG_BIT(signal));
 }
 
 void ksignal_pipe(void)
@@ -646,6 +668,7 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
     signals = kproc_signals(process);
     state = kthread_signals(thread);
     restore = state->suspended ? state->suspend_mask : state->mask;
+select_pending:
     kowner_enter(&guard, KOWNER_PROCESS);
     for (;;) {
         available = (state->pending | signals->pending) & ~state->mask;
@@ -677,6 +700,13 @@ BOOL ksignal_deliver(const SYSCALL_USER_IMAGE *image,
     }
     kowner_leave(&guard);
 
+    if (action.handler == MINT_SIG_DFL &&
+        (signal == MINT_SIGSTOP || signal == MINT_SIGTSTP ||
+         signal == MINT_SIGTTIN || signal == MINT_SIGTTOU)) {
+        if (kproc_job_default_stop(process,signal)) ksched_job_checkpoint();
+        state->mask = restore;
+        goto select_pending;
+    }
     if (action.handler == MINT_SIG_DFL)
         fatal_signal(process, signal);
     if (state->depth == SIG_MAX_DEPTH || !executable_handler(action.handler))

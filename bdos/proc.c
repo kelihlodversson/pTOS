@@ -23,6 +23,9 @@
 #include "proc.h"
 #include "kproc.h"
 #include "ksignal.h"
+#if CONF_WITH_SIGNALS && CONF_WITH_VOLUMEFS
+#include "../fs/pty_xfs.h"
+#endif
 #include "process_files.h"
 #include "proc_clone.h"
 #include "process_fd.h"
@@ -518,7 +521,8 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
     result = kproc_copy_from_user_checked(&request, address, sizeof(request));
     if (result)
         goto done;
-    if ((request.flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO|PEXECVE_DETACHED)) ||
+    if ((request.flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO|PEXECVE_DETACHED|PEXECVE_CTTY)) ||
+        ((request.flags & PEXECVE_CTTY) && !(request.flags & PEXECVE_STDIO)) ||
         (!(request.flags & PEXECVE_STDIO) && request.reserved) ||
         request.process_fd < -1 ||
         (deferred && (request.process_fd != -1 || (request.flags & (PEXECVE_STDIO|PEXECVE_DETACHED))))) {
@@ -583,6 +587,14 @@ static LONG xpexecve_launch(WORD mode, UQUAD address, UQUAD bytes)
     if (ksched_cancellation_pending()) {
         result = EACCDN;
         goto done;
+    }
+    if (request.flags & PEXECVE_CTTY) {
+#if CONF_WITH_SIGNALS && CONF_WITH_VOLUMEFS
+        result = pty_launch_session(observer);
+#else
+        result = EINVFN;
+#endif
+        if (result) goto done;
     }
     if (request.flags & PEXECVE_DETACHED) ksched_process_detach(task);
     result = binding.file.owned ? process_fd_publish(&binding, &observer, &task) : ksched_process_commit(&task);

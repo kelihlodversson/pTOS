@@ -196,8 +196,14 @@ static void test_process_wait(void)
     }
     ptest_assert_msg(Pwait3(1,usage+1)==0 && Pwaitpid(child,1,WAIT_BAD_USAGE)==0 &&
                      usage[1]==-102 && usage[2]==-103,"WNOHANG leaves usage alone while the child is live");
-    ptest_assert_msg(Pwaitpid(child,4,0)==-25L && Pwaitpid(0,0,0)==-32L &&
-                     Pwaitpid(-2,0,0)==-32L,"validate wait options and reject unsupported group selectors");
+    ptest_assert_msg(Pwaitpid(child,8,0)==-25L,"reject unknown PROCESS wait options");
+#if defined(TEST_WITH_SIGNALS)
+    ptest_assert_msg(Pwaitpid(0,1,0)==0 && Pwaitpid(-32768,1,0)==-33L,
+                     "wait by inherited process group and reject a group with no eligible child");
+#else
+    ptest_assert_msg(Pwaitpid(0,0,0)==-32L && Pwaitpid(-2,0,0)==-32L,
+                     "reject group selectors in builds without job control");
+#endif
     /* Accounting starts when the PROCESS is created. Keep it alive for two
      * 200 Hz ticks so missing or double usage credit is observable. */
     start=process_wait_ticks();

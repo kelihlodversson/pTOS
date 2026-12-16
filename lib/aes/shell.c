@@ -15,6 +15,7 @@
 #include "directory.h"
 #include "native_fd_abi.h"
 #include "aes_tosrun_abi.h"
+#include "job_control.h"
 
 static ULONG bounded_length(const char *text, ULONG limit)
 {
@@ -318,6 +319,8 @@ static WORD shell_write(WORD mode, WORD graphical, WORD execution, const void *c
         }
         if (slave < 0) goto finished;
         request.flags |= PEXECVE_STDIO;
+        if ((LONG)aes_gemdos_call(GEMDOS_PGETPGRP,0,0,0) > 0)
+            request.flags |= PEXECVE_CTTY;
         request.stdio_fd = slave;
     }
     pid = aes_child_launch(session,&request,kind == TOSAPP && !tosrun,

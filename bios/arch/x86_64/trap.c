@@ -265,6 +265,7 @@ static void signal_syscall_return(x86_64_trap_frame_t *f, BOOL returning)
         x86_64_set_saved_user_rsp(image.rsp);
         memcpy((UBYTE *)f - 512, image.fpu, 512);
     }
+    ksched_job_checkpoint();
     if (!ksignal_pending(ksched_exit_thread(run)))
         return;
     capture_syscall_user(&image, f);

@@ -1,5 +1,6 @@
 /* Exercise the published MiNT trap numbers on a real user return. */
 #include "../../include/mintsignal.h"
+#include "../../include/job_control.h"
 
 static volatile unsigned caught_signals, last_signal;
 static void catch_signal(long signal)
@@ -183,19 +184,22 @@ static void signal_broken_writer(void *argument)
 #if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_FPOLL_TIME64)
 static volatile int signal_spinner_started, signal_spinner_release;
 static int signal_spinner_alarm;
+static volatile unsigned long signal_spinner_ticks;
 
 static void signal_spin(void *argument)
 {
     (void)argument;
     if (signal_spinner_alarm) {
-        if (Psignal(MINT_SIGALRM, MINT_SIG_DFL) < 0 || Tmalarm(200) < 0)
+        if (Psignal(MINT_SIGALRM, MINT_SIG_DFL) < 0 ||
+            Tmalarm(signal_spinner_alarm == 2 ? 750 : 200) < 0)
             Pterm(91);
     } else {
+        if (Psetuid(1234) != 1234) Pterm(91);
         Psigblock(1UL << MINT_SIGKILL);
     }
     signal_spinner_started = 1;
     while (!signal_spinner_release)
-        ;
+        signal_spinner_ticks++;
     Pterm(92);
 }
 
@@ -204,6 +208,7 @@ static void test_signal_spinner(int alarm)
     long stack = Malloc(RUNNABLE_STACK_SIZE);
     int32_t child = 0;
     long status, expected;
+    unsigned long ticks;
     unsigned turn;
 
     ptest_assert_msg(stack > 0, "allocate a stack for the preempted process");
@@ -211,12 +216,38 @@ static void test_signal_spinner(int alarm)
         return;
     signal_spinner_started = signal_spinner_release = 0;
     signal_spinner_alarm = alarm;
+    signal_spinner_ticks = 0;
     if (launch_entry(signal_spin, CLONE_VM, (void *)stack, &child, NULL) > 0) {
         expected = ((long)child << 16) | ((alarm ? MINT_SIGALRM : MINT_SIGKILL) << 8);
         for (turn = 0; turn < 40 && !signal_spinner_started; turn++)
             if (poll64(NULL, 0, 50)) break;
         ptest_assert_msg(signal_spinner_started,
                          "observe a preempted compute-only PROCESS");
+        if (!alarm) {
+            long denied, euid = Pseteuid(2345);
+            denied = Pkill(child, 0);
+            ptest_assert_msg(Pseteuid(0) == 0 && euid == 2345 && denied == -36,
+                             "reject signaling a PROCESS with unrelated credentials");
+            ptest_assert_msg(Psetpgrp(child, 0) == child && Psetpgrp(child, -1) == child,
+                             "the classic WORD ABI moves a live child to its own process group");
+        }
+        if (alarm != 1) {
+            long selector = alarm ? child : -child;
+            ptest_assert_msg(Pkill(selector, MINT_SIGSTOP) == 0 &&
+                             Pwaitpid(selector, PTOS_WAIT_UNTRACED, 0) ==
+                                 (((long)child << 16) | PTOS_WAIT_STOPPED(MINT_SIGSTOP)),
+                             "stop a compute-only job and wait for its stop status");
+            ticks = signal_spinner_ticks;
+            ptest_assert_msg(poll64(NULL, 0, alarm ? 950 : 60) == 0 && ticks == signal_spinner_ticks &&
+                             Pwaitpid(selector, PTOS_WAIT_UNTRACED | PTOS_WAIT_NOHANG, 0) == 0,
+                             "the stopped child cannot run and its status is consumed once");
+            ptest_assert_msg(Pkill(selector, MINT_SIGCONT) == 0,
+                             "resume a compute-only job");
+            if (!alarm)
+                ptest_assert_msg(Pwaitpid(selector, PTOS_WAIT_CONTINUED, 0) ==
+                                     (((long)child << 16) | PTOS_WAIT_RESUMED),
+                                 "wait by process group for the continue transition");
+        }
         if (!alarm) {
             ptest_assert_msg(Psignal(MINT_SIGKILL, MINT_SIG_IGN) == -36,
                              "SIGKILL cannot be ignored");
@@ -373,6 +404,7 @@ static void test_signals(void)
 #if defined(TEST_WITH_PREEMPTION) && defined(TEST_WITH_FPOLL_TIME64)
     test_signal_spinner(0);
     test_signal_spinner(1);
+    test_signal_spinner(2);
 #endif
     ptest_pass();
     if (ptest_failures() == failures)

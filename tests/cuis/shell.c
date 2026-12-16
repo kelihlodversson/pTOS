@@ -10,6 +10,7 @@
 #include "string.h"
 #include "runtime.h"
 #include "pexecve.h"
+#include "job_control.h"
 #include "aes_tosrun_abi.h"
 #include "native_fd_abi.h"
 #include "cuis_process_receipt.h"
@@ -44,6 +45,7 @@ static int launches, native_calls;
 static char launched_path[AES_SHELL_PATH], launched_tail[128], launched_directory[AES_SHELL_PATH];
 static char launched_environment[AES_SHELL_ENV], launched_arguments[2048];
 static ULONG launched_flags;
+static BOOL terminal_job_control = TRUE;
 static const char terminal_path[] = "C:\\TERMINAL\\TERMINAL.APP";
 static const char terminal_slave[] = "V:/dev/pts/8";
 static BOOL terminal_running, terminal_timeout, terminal_bad_reply, terminal_refused;
@@ -105,7 +107,7 @@ static void save_vector(char *buffer, size_t size, const char *const *vector)
 
 static void save_request(const PEXECVE_LAUNCH *request)
 {
-    if (request->flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO|PEXECVE_DETACHED)) __builtin_abort();
+    if (request->flags & ~(PEXECVE_ACCESSORY|PEXECVE_STDIO|PEXECVE_DETACHED|PEXECVE_CTTY)) __builtin_abort();
     if ((request->flags & PEXECVE_STDIO) && (!terminal_fd_open || request->stdio_fd != TERMINAL_FD))
         __builtin_abort();
     launched_flags = request->flags;
@@ -268,6 +270,7 @@ long Dxreaddir(short size, long handle, void *buffer, void *attributes, long *re
 }
 UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
 {
+    if (function == GEMDOS_PGETPGRP) return terminal_job_control ? 7 : (QUAD)EINVFN;
     if (function == 0x17d) return a >= 4096 && b && c == 1 ? E_OK : (QUAD)EIMBA;
     (void)c;
     if (function == GEMDOS_FOPEN32) {
@@ -571,15 +574,19 @@ static int tosrun_checks(AESGLOBAL *global)
     memcpy(environment,initial,sizeof(initial));
     found = extended.newcmd;
     VERIFY(shel_write(SWM_LAUNCH,0,CL_NORMAL,extended.newcmd,tail) == 42);
-    VERIFY(!strcmp(launched_path,extended.newcmd) && !launched_console && launched_flags == PEXECVE_STDIO);
+    VERIFY(!strcmp(launched_path,extended.newcmd) && !launched_console &&
+           launched_flags == (PEXECVE_STDIO|PEXECVE_CTTY));
     VERIFY(!strcmp(launched_directory,"C:\\DOS TOOLS\\"));
     VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)) && launched_tail[0] == tail[0]);
     VERIFY(observed_launches == before+1);
     VERIFY(terminal_starts == 1 && terminal_requests == 1 && !terminal_fd_open);
     VERIFY(terminal_argc == 3 && terminal_tail_size == 16 && !memcmp(terminal_tail,tail,16));
 
+    terminal_job_control = FALSE;
     VERIFY(mt_shel_write(SWM_LAUNCHNOW|SW_DEFDIR|SW_ENVIRON,TOSAPP,SHW_PARALLEL,
                          &extended,tail,global) == 42);
+    VERIFY(launched_flags == PEXECVE_STDIO);
+    terminal_job_control = TRUE;
     VERIFY(!memcmp(launched_arguments,routed,sizeof(routed)) && !launched_console);
     VERIFY(!memcmp(launched_environment,child,sizeof(child)) && !strcmp(launched_directory,"C:\\WORK"));
     VERIFY(observed_launches == before+1);
