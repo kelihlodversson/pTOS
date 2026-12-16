@@ -622,16 +622,18 @@ LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy)
         result = op == PTOS_JOB_GETSID ? target->job.sid : target->job.pgid;
         goto done;
     }
-    result = EACCDN;
+    result = legacy ? EACCDN : EPERM;
     old = target->job;
     if (op == PTOS_JOB_SETSID) {
         if (target != caller || job_group_member(caller->pid)) goto done;
         if (!job_new_session(caller)) { result = EAGAIN; goto done; }
         result = caller->job.sid;
     } else if (op == PTOS_JOB_SETPGID) {
-        if (target->job.session != caller->job.session ||
-            (!legacy && target != caller && target->parent_identity != caller) ||
-            (!legacy && target != caller && target->exec_generation)) goto done;
+        if (!legacy && target != caller) {
+            if (target->parent_identity != caller) { result = ESRCH; goto done; }
+            if (target->exec_generation) { result = EACCDN; goto done; }
+        }
+        if (target->job.session != caller->job.session) goto done;
         if (!pgid) pgid = target->pid;
         if (target->job.sid == target->pid && (!legacy || pgid != old.pgid)) goto done;
         if (pgid == old.pgid) { result = pgid; goto done; }

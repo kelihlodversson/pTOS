@@ -9,6 +9,14 @@
 #include "job_control.h"
 #include "pty_abi.h"
 
+/* The 1.0.6 libc headers omit these MiNT errno values. */
+#ifndef EPERM
+#define EPERM 38
+#endif
+#ifndef ESRCH
+#define ESRCH 20
+#endif
+
 static __inline__ long __ptos_job_result(long result)
 {
     if (result < 0) {
