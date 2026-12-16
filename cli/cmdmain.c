@@ -108,6 +108,7 @@ WORD argc, rc;
     if (current_res == ST_LOW)
         change_res(ST_MEDIUM);
 
+    (void)emucon_editor_mode();
     clear_screen();
     enable_cursor();
     message(_("Welcome to EmuCON2 version ")); messagenl(version);
@@ -164,6 +165,7 @@ WORD argc, rc;
             if (rc < 0) {       /* exit EmuCON */
                 term_cmdedit();
                 change_res(original_res);
+                (void)emucon_command_mode();
                 return 0;
             }
         } while (rc <= 0);      /* until resolution change requested */

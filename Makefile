@@ -850,7 +850,7 @@ obj/x32:
 
 ifeq ($(CONF_WITH_CLI),y)
 X32_CLI_OBJ = $(addprefix obj/x32/, cmdmain.o cmdedit.o cmdexec.o cmdint.o \
-              cmdparse.o cmdutil.o cmdgetwh.o x32rt.o x32crt.o \
+              cmdparse.o cmdutil.o cmdgetwh.o cmdpty.o x32rt.o x32crt.o \
               doprintf.o string.o version.o)
 ifeq ($(CONF_WITH_DYNAMIC_CLI),y)
 X32_CLI_OBJ := $(filter-out obj/x32/x32crt.o obj/x32/doprintf.o obj/x32/string.o,$(X32_CLI_OBJ))

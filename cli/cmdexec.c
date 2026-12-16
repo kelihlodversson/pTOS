@@ -99,6 +99,12 @@ LONG rc;
     if (rc < 0L)
         return rc;
 
+    rc = emucon_command_mode();
+    if (rc < 0) {
+        restore_stdout(redir);
+        return rc;
+    }
+
     if (is_graphical(path))
         (void)Cursconf(0,0);
 #if CLI_VECTOR_EXEC
@@ -111,6 +117,7 @@ LONG rc;
     (void)Cursconf(1,0);
 
     restore_stdout(redir);
+    (void)emucon_editor_mode();
 
     return rc;
 }
