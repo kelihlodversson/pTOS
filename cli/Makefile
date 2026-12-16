@@ -160,7 +160,7 @@ endif
 default: $(TARGET)
 all: default
 
-HEADERS = cmd.h
+HEADERS = cmd.h ../include/gemerror.h
 cmdpty.o: ../include/pty_abi.h ../include/mintsignal.h ../lib/pt-libc/include/mint/atari_charset.h
 
 # The objects live in this directory whatever the ARCH, NLS and executable

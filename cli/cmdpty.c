@@ -1,6 +1,4 @@
 /* Native EmuCON terminal mode and character encoding. GPL-2.0-or-later. */
-#include <errno.h>
-
 #include "cmd.h"
 #include "../include/mintsignal.h"
 #include "../include/pty_abi.h"
@@ -70,7 +68,7 @@ static LONG read_pty_key(void)
 
     do {
         key = Bconin(2);
-    } while (key == -EINTR);
+    } while (key == EINTR);
     return key < 0 || key == bios_eof ? EMUCON_CONSOLE_CLOSED : key;
 }
 

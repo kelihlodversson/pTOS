@@ -189,16 +189,8 @@ typedef LONG FUNC(WORD argc,char **argv);
 #define NO_MORE_ARGS    0
 #define QUOTING_ERROR   -1
 
-/*
- *  manifest constants
- */
-#define EFILNF          -33
-#define EPTHNF          -34
-#define ENHNDL          -35
-#define EACCDN          -36
-#define ENSMEM          -39
-#define EDRIVE          -46
-#define ENMFIL          -49
+#include "../include/gemerror.h"
+
                                 /* additional emucon-only error codes */
 #define USER_BREAK      -100        /* user interrupted long output */
 #define NOT_DIRECTORY   -101        /* path points to a file */
