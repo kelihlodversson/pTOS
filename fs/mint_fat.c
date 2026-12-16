@@ -32,6 +32,9 @@
 /* pTOS port of sys/fatfs.c at FreeMiNT
  * 6f27d043a6940e0cc5d830a74856bb51c2c373f1. */
 #include "mint_fat_port.h"
+#if CONF_WITH_PT_LOGIN
+#include "tosvars.h"
+#endif
 
 static PTOS_FS_DEFAULTS fat_defaults;
 
@@ -4123,6 +4126,23 @@ fatfs_getxattr (fcookie *fc, XATTR *xattr)
         }
     }
 
+#if CONF_WITH_PT_LOGIN
+    /* The boot volume holds the login binary, its libraries and credentials.
+     * Authorize by the directory entry, so case and FAT aliases agree. */
+    if (c->dev == bootdev) {
+        xattr->uid = xattr->gid = 0;
+        if (c->info.attr & FA_DIR) {
+            BOOL etc = c->dir == RCOOKIE(c->dev)->stcl &&
+                       !memcmp(c->info.name, "ETC        ", 11);
+            xattr->mode = S_IFDIR | (etc ? 0700 : 0755);
+        } else {
+            /* The kernel opens the ELF interpreter with execute access. */
+            BOOL executable = is_exec(c->info.name + 8) ||
+                              !memcmp(c->info.name, "LD      SO ", 11);
+            xattr->mode = S_IFREG | (executable ? 0755 : 0644);
+        }
+    }
+#endif
     if (c->info.attr & FA_RDONLY)
     {
         xattr->mode &= ~(S_IWUSR | S_IWGRP | S_IWOTH);
@@ -5817,7 +5837,7 @@ void mint_fat_configure(const PTOS_FS_DEFAULTS *defaults)
 {
     fat_defaults = *defaults;
     fat_extensions.flags = FAT_XFS_FLAGS;
-    if (defaults->present)
+    if (defaults->present || CONF_WITH_PT_LOGIN)
         fat_extensions.flags |= PTOS_XFS_MODE_PERMISSIONS | PTOS_XFS_FIXED_MODE;
 }
 

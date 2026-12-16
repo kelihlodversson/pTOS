@@ -391,7 +391,7 @@ WORD initinfo(ULONG *pshiftbits)
         display_message(_("Hold <Alternate> to skip HDD boot"));
     }
     display_message(_("Press key 'X' to boot from X:"));
-#if CONF_WITH_CLI
+#if CONF_WITH_CLI && !CONF_WITH_PT_LOGIN
     display_message(_("Press <Esc> to run an early console"));
 #endif
     cprintf("\r\n");

@@ -1,5 +1,6 @@
 /* Device nodes on V:/dev. GPL-2.0-or-later. */
 #include "emutos.h"
+#include "bdosstub.h"
 #include "biosbind.h"
 #include "console.h"
 #include "devfs.h"
@@ -150,6 +151,10 @@ static long _cdecl block_open(FILEPTR *file)
 {
     XFS_BIO_VOLUME volume;
 
+#if CONF_WITH_PT_LOGIN
+    if (kproc_effective_uid(run))
+        return EACCDN;
+#endif
     return block_geometry(file->fc.index, TRUE, &volume);
 }
 

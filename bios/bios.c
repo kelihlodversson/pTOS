@@ -1176,6 +1176,20 @@ void biosmain(void)
     run_reset_resident();       /* see comments above */
 #endif
 
+#if CONF_WITH_PT_LOGIN
+    {
+        char path[] = "A:\\LOGIN.APP";
+        LONG result = EDRIVE;
+
+        if (bootdev >= 0 && bootdev < 26) {
+            path[0] += bootdev;
+            result = boot_exec_vectors(PE_LOADGO, path, 0, TRUE);
+        }
+        kcprintf("pt/login: session ended (%ld)\n", (long)result);
+    }
+    goto halt_system;
+#endif
+
 #if CONF_WITH_CLI
     if (bootflags & BOOTFLAG_EARLY_CLI) {   /* run an early console */
         start_external_cli(default_env);
@@ -1208,6 +1222,9 @@ void biosmain(void)
     }
 #endif
 
+#if CONF_WITH_PT_LOGIN
+halt_system:
+#endif
 #if CONF_WITH_SHUTDOWN
     /* try to shutdown the machine / close the emulator */
     shutdown();

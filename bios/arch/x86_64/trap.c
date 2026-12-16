@@ -519,6 +519,12 @@ static void trap_dispatch(x86_64_trap_frame_t *frame, int from_ring3)
             ULONG bytes;
             LONG result;
 
+#if CONF_WITH_PT_LOGIN
+            if (kproc_effective_uid(run)) {
+                frame->rax = (UQUAD)(QUAD)EACCDN;
+                break;
+            }
+#endif
             if (!kproc_copy_from_user(&wire, frame->rdi, sizeof(wire))) {
                 frame->rax = (UQUAD)-1L;
                 break;

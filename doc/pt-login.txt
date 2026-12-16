@@ -1,0 +1,71 @@
+pt/login on x86-64
+==================
+
+Build with the pt/OS SDK and the usual submodules:
+
+    make pc-x86_64-login_defconfig
+    make
+
+Install pc-x86_64.efi as EFI/BOOT/BOOTX64.EFI on the boot FAT volume.
+Copy pt/login.app to the root as LOGIN.APP, emudesk.prg as EMUDESK.PRG,
+and obj/ldso/runtime/GEMSYS to GEMSYS as for the normal external desktop.
+Place the account files in an ETC directory in the root of that same volume.
+
+This profile starts LOGIN.APP directly. It skips AUTO, command boot and the
+early/recovery CLI so those paths cannot grant a session before login.
+Leaving the desktop, cancelling login or encountering a boot/launch
+failure ends the boot session. Reboot for another login. The usual desktop
+profile can be used as administrator-controlled recovery media.
+
+Example account files
+---------------------
+
+etc/passwd:
+
+    alice:x:1000:100:Alice:C:/USERS/ALICE:
+
+etc/shadow:
+
+    alice::0:0:90:7:::
+
+Use the standard seven passwd and nine shadow fields. The passwd password
+field is x. UID and GID are decimal MiNT IDs from 0 to 65534. Root login is
+reserved for offline administration. The home field must be an absolute
+path, accessible after the identity change. A drive prefix selects a
+GEMDOS volume. A leading slash without a drive selects the boot volume. The passwd shell field is informational
+for this graphical login. Start EmuDesk from the boot drive.
+
+A last-change value of zero requires a password change. In the example the
+empty shadow hash allows whoever is at the console to claim that account:
+leave the initial password blank and enter and confirm a new one. To assign
+an initial password to a specific user, provision a temporary SHA-512 crypt
+($6$) hash in that field and keep the last-change value at zero. Values
+starting with ! or * lock the account. New passwords require 15 to 128
+characters. Password creation requires x86 RDRAND and saves a freshly salted
+SHA-512 crypt hash with 100,000 rounds.
+
+Age and account expiration use days since 1970-01-01. A blank or -1 maximum
+age disables password expiration. On expiration, the user must authenticate
+with the old password before updating it. The inactivity and account-expiry
+fields can prevent login entirely. Minimum age and warning days are
+preserved for other account tools. They are unused by the greeter.
+
+The login profile presents the boot FAT volume as root-owned, writable by
+root, with a root-only ETC directory. Name it ETC on disk (the FAT short
+name is used for the permission rule). The same profile restricts raw block
+access to UID 0. Put writable user data on a separate writable volume or an
+appropriately provisioned RAM filesystem. The boot medium and any maintenance
+access to it must be trusted.
+
+The password update stages and flushes shadow.new, retains the previous file
+as shadow.old, installs the replacement and flushes the filesystem. The
+greeter checks these reserved filenames on the next attempt to recover an
+interrupted update. Manage passwd and shadow offline.
+
+The greeter opens a native AES session through libaes (CUIS input and CDIS
+rendering). Use Tab or click to move between the user name and masked password
+fields. The System menu provides Reboot and Shutdown before login. The greeter
+closes its AES session before launching EmuDesk. The new image
+starts with the real, effective and saved IDs from passwd, an empty
+supplementary group list, and HOME, USER and LOGNAME for the authenticated
+user. Applications started by EmuDesk inherit the same credentials.
