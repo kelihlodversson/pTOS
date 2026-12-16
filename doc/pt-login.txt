@@ -6,8 +6,9 @@ pc-x86_64-login_defconfig, virt-arm-login_defconfig,
 virt-m68k-login_defconfig or falcon-login_defconfig, then run make. The
 same application source and account format are used on all targets. The
 greeter requires a display supported by native AES, CUIS and CDIS. For
-Hatari use the Falcon machine with its MMU and a VGA monitor. The Falcon
-profile uses the Videl's packed truecolor mode.
+Hatari boot ptos1024k.img with --machine falcon --cpulevel 4 --mmu on
+--monitor vga. This profile uses the Videl's packed truecolor mode and
+the 68040 backend for the executable handoff to EmuDesk.
 
 Boot the corresponding kernel as for the normal external desktop. Install
 the system on the trusted FAT volume assigned to C: at startup.

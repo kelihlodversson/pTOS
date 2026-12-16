@@ -1,7 +1,8 @@
-# Native graphical login on a Falcon with a colour monitor and 68030 MMU.
-TARGET_512=y
+# Native graphical login on an emulated Falcon with a colour monitor and 68040 MMU.
+TARGET_1024=y
 BUILD_UNIQUE_COUNTRY=y
 CONF_ATARI_HIGHER_HALF=y
+CONF_ATARI_HIGHER_HALF_68040=y
 CONF_WITH_PROCESS_ASPACES=y
 CONF_WITH_MMAP=y
 CONF_WITH_ELF_SHARED=y
