@@ -42,6 +42,11 @@ LONG xforce_fd(PROCESS_FD destination, PROCESS_FD source)
     LONG result;
     FS_HANDLE file;
 
+    if (destination == PROCESS_CONSOLE_FD && process_files_managed(run)) {
+        if (source < PROCESS_CONSOLE_FD)
+            return source < BIOS_HANDLE_MIN ? EIHNDL : process_files_force_bios(run, destination, source);
+        return process_files_force_console(run, source);
+    }
     if (destination < 0)
         return EIHNDL;
     if (!process_files_managed(run)) {
@@ -49,7 +54,7 @@ LONG xforce_fd(PROCESS_FD destination, PROCESS_FD source)
             return EIHNDL;
         return xforce(destination, source);
     }
-    if (source < 0) {
+    if (source < PROCESS_CONSOLE_FD) {
         if (destination >= NUMSTD || source < BIOS_HANDLE_MIN)
             return EIHNDL;
         return process_files_force_bios(run, destination, source);
@@ -74,15 +79,20 @@ long ixforce(int std, int h, PD *p)
     FTAB *file;
     FS_HANDLE handle;
 
+    if (std == PROCESS_CONSOLE_FD && process_files_managed(p)) {
+        if (h < PROCESS_CONSOLE_FD)
+            return process_files_force_bios(p, std, h);
+        return process_files_force_console(p, h);
+    }
     if ((std < 0) || (std >= NUMSTD))   /* validate standard handle */
         return EIHNDL;
     if (!kproc_file_references_allowed(p)) return EACCDN;
     if (process_files_managed(p)) {
         LONG result;
-        if (h<0) {
+        if (h < PROCESS_CONSOLE_FD) {
             return process_files_force_bios(p,(WORD)std,(WORD)h);
         }
-        if (h<NUMSTD) return EIHNDL;
+        if (h >= 0 && h < NUMSTD) return EIHNDL;
         result=process_files_duplicate(run,h,p,std,INT16_MAX);
         return result<0?result:E_OK;
     }

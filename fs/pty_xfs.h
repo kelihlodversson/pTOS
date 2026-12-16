@@ -16,6 +16,7 @@ void pty_release(PTY_PAIR *pair);
 extern const DEVDRV pty_master_device, pty_slave_device;
 long _cdecl pty_user_transfer(FILEPTR *, BOOL write, ULONG address, LONG len);
 long pty_ready(const FILEPTR *, UWORD events);
+LONG pty_bios_output(FILEPTR *, UBYTE byte, BOOL status);
 long _cdecl pty_ioctl_spec(const FILEPTR *, UWORD command, XFS_IOCTL_SPEC *);
 long _cdecl pty_ioctl(FILEPTR *, UWORD command, void *buffer, ULONG size);
 #if CONF_WITH_SIGNALS

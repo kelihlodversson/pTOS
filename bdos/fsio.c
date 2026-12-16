@@ -12,6 +12,7 @@
 
 #include "emutos.h"
 #include "fs.h"
+#include "bdosstub.h"
 #include "gemerror.h"
 #include "biosbind.h"
 #include "console.h"
@@ -20,11 +21,12 @@
 #include "xfs_namespace.h"
 #include "tosvars.h"
 #include "intmath.h"
+#include "ksched_cleanup.h"
+#include "scancode.h"
 #if CONF_WITH_MMAP
 #include "fileback.h"
 #include "kproc.h"
 #include "xfs.h"
-#include "ksched_cleanup.h"
 #endif
 
 
@@ -613,6 +615,102 @@ static long write_handle(const FS_HANDLE *handle, long len, void *ubufr, BOOL us
     UNUSED(user);
     /* A FAT write to an existing file opened read-only is TOS compatible. */
     return ixwrite(handle->slot->f_ofd, len, ubufr);
+}
+
+static LONG bios_file_ready(const FS_HANDLE *handle, UWORD event)
+{
+    FS_FILE_REFERENCE reference = FS_FILE_REFERENCE_INIT;
+    KSCHED_CLEANUP_SCOPE cleanup = {0};
+    LONG ready;
+
+    if (fs_reference_pin(handle, &reference))
+        return 0;
+    ksched_cleanup_begin(&cleanup);
+    ready = DISK_CALL(fs_reference_ready(&reference, event));
+    (void)DISK_CALL(fs_reference_unpin(&reference));
+    ksched_cleanup_end(&cleanup);
+    return ready > 0 && (ready & event) ? -1 : 0;
+}
+
+static LONG bios_file_transfer(const FS_HANDLE *handle, UBYTE *byte, BOOL write)
+{
+    FS_FILE_REFERENCE reference = FS_FILE_REFERENCE_INIT;
+    KSCHED_CLEANUP_SCOPE cleanup = {0};
+    LONG rc;
+
+    /* XFS already pins its provider. Keep a legacy FAT OFD alive too. */
+    if (handle->slot->f_xfs)
+        return DISK_CALL(write ? write_handle(handle, 1, byte, FALSE) :
+                                 read_handle(handle, 1, byte, FALSE));
+    rc = fs_reference_pin(handle, &reference);
+    if (rc < 0)
+        return rc;
+    ksched_cleanup_begin(&cleanup);
+    rc = DISK_CALL(write ? write_handle(handle, 1, byte, FALSE) :
+                          read_handle(handle, 1, byte, FALSE));
+    (void)DISK_CALL(fs_reference_unpin(&reference));
+    ksched_cleanup_end(&cleanup);
+    return rc;
+}
+
+static LONG bios_pty_key(UBYTE byte)
+{
+    /* A PTY carries bytes. Supply the Atari scan code for unambiguous
+     * editing keys while keeping the original ASCII byte in the low bits. */
+    switch (byte) {
+    case '\b': return ((LONG)(BACKSPACE & 0xff00) << 8) | byte;
+    case '\t': return ((LONG)(TAB & 0xff00) << 8) | byte;
+    case 0x7f: return ((LONG)(DELETE & 0xff00) << 8) | byte;
+    default: return byte;
+    }
+}
+
+BOOL gemdos_bios_console(BIOS_CONSOLE_OPERATION operation, WORD *device, WORD data, LONG *result)
+{
+    const LONG mint_eof = 0x0000ff1aL;
+    FS_HANDLE handle;
+    UBYTE byte = data;
+    LONG rc;
+    BOOL pty_slave;
+
+    if (*device != 2 || !run)
+        return FALSE;
+    rc = fs_handle_lookup(PROCESS_CONSOLE_FD, &handle);
+    if (rc < 0) {
+        *result = operation == BIOS_CON_INPUT_STATUS || operation == BIOS_CON_OUTPUT_STATUS ? 0 : rc;
+        return TRUE;
+    }
+    if (handle.bios) {
+        *device = HXFORM(handle.bios);
+        return FALSE;
+    }
+
+    pty_slave = xfs_handle_is_pty_slave(&handle);
+    switch (operation) {
+    case BIOS_CON_INPUT:
+        rc = bios_file_transfer(&handle, &byte, FALSE);
+        *result = rc > 0 ? byte : rc == 0 ? mint_eof : rc;
+        if (rc > 0 && pty_slave)
+            *result = bios_pty_key(byte);
+        break;
+    case BIOS_CON_OUTPUT:
+    case BIOS_CON_OUTPUT_STATUS: {
+        BOOL status = operation == BIOS_CON_OUTPUT_STATUS;
+
+        if (pty_slave) {
+            rc = DISK_CALL(xfs_handle_pty_bios_output(&handle, byte, status));
+            *result = status ? (rc > 0 ? -1 : 0) : rc;
+            break;
+        }
+        *result = status ? bios_file_ready(&handle, FS_READY_WRITE) :
+                           bios_file_transfer(&handle, &byte, TRUE);
+        break;
+    }
+    case BIOS_CON_INPUT_STATUS:
+        *result = bios_file_ready(&handle, FS_READY_READ);
+        break;
+    }
+    return TRUE;
 }
 
 long xwrite(WORD h, long len, void *ubufr)

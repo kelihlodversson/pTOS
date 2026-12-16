@@ -522,7 +522,7 @@ static LONG reference_acquire(PD *pd, PROCESS_FD descriptor, UQUAD expected, FS_
         return EINVAL;
     if (!pd || pd != run || !kproc_file_references_allowed(pd))
         return EACCDN;
-    if (descriptor < 0)
+    if (descriptor < PROCESS_CONSOLE_FD)
         return EIHNDL;
     if (process_files_managed(pd)) {
         FS_HANDLE file;
@@ -533,7 +533,7 @@ static LONG reference_acquire(PD *pd, PROCESS_FD descriptor, UQUAD expected, FS_
         owner = file.slot;
     } else
     {
-        if (descriptor >= NUMHANDLES)
+        if (descriptor < 0 || descriptor >= NUMHANDLES)
             return EIHNDL;
         handle = descriptor < NUMSTD ? PD_UFT(pd)[descriptor] : (WORD)descriptor;
         owner = legacy_owner(handle);
@@ -735,7 +735,8 @@ long xclose_fd(PROCESS_FD h)
     FS_CLOSE_REPORT result;
     LONG error;
 
-    if (h >= 0 && process_files_managed(run))
+    if (process_files_managed(run) &&
+        (h >= 0 || (h == PROCESS_CONSOLE_FD && process_files_binding_generation(run, h))))
         error = process_files_close(run, h, FALSE, &result);
     else
     {

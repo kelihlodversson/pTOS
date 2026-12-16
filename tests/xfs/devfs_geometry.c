@@ -39,6 +39,7 @@ LONG kproc_copy_from_user_checked(void *data, VADDR address, ULONG size)
 { (void)data; (void)address; (void)size; abort(); }
 long kernel_trap(long call, long a, long b, long c, long d)
 { (void)call; (void)a; (void)b; (void)c; (void)d; abort(); }
+LONG bcostat(WORD device) { (void)device; abort(); }
 
 LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 {

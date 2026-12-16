@@ -41,6 +41,8 @@ typedef struct {
 
 LONG xfs_handle_read(const struct fs_handle *handle, LONG len, UBYTE *buf);
 LONG xfs_handle_write(const struct fs_handle *handle, LONG len, const UBYTE *buf);
+BOOL xfs_handle_is_pty_slave(const struct fs_handle *);
+LONG xfs_handle_pty_bios_output(const struct fs_handle *, UBYTE, BOOL);
 LONG xfs_handle_user_transfer(const struct fs_handle *, BOOL write, LONG len, void *buf);
 LONG xfs_read_console_line(WORD descriptor, UBYTE *output, unsigned limit);
 UWORD xfs_handle_status_flags(const struct fs_handle *);

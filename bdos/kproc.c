@@ -3827,10 +3827,10 @@ LONG kproc_files_test_count(UWORD field)
         if (field==3) count+=p->references;
         if (field==4) count++;
         if (field == 0) {
-            PROCESS_FD fd = -1;
+            PROCESS_FD fd = PROCESS_FILES_BEFORE_FIRST;
             const PROCESS_FILE_BINDING *binding;
 
-            while ((fd = process_files_next(&p->files, fd, &binding)) >= 0)
+            while (process_files_next(&p->files, &fd, &binding))
                 if (binding->file)
                     count++;
         }
@@ -3905,10 +3905,10 @@ void kproc_standard_file_refs(ULONG *references)
     bzero(references,OPNFILES*sizeof(*references));
     for (kproc = kproc_list; kproc; kproc = kproc->next)
         {
-            PROCESS_FD fd = -1;
+            PROCESS_FD fd = PROCESS_FILES_BEFORE_FIRST;
             const PROCESS_FILE_BINDING *binding;
 
-            while ((fd = process_files_next(&kproc->files, fd, &binding)) >= 0) {
+            while (process_files_next(&kproc->files, &fd, &binding)) {
                 WORD handle = binding->file ? fs_owner_legacy_handle(binding->file) : 0;
 
                 if (handle >= NUMSTD && handle < NUMHANDLES)

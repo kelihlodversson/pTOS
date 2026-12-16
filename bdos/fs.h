@@ -403,6 +403,7 @@ struct _bcb
  * allocate a numbered SFT alias for one, stored separately from FAT.
  */
 #define BIOS_HANDLE_MIN (-3L)
+#define PROCESS_CONSOLE_FD (-1L)
 #define IS_BIOS_HANDLE(v) ((long)(v) < 0L && (long)(v) >= BIOS_HANDLE_MIN)
 
 typedef struct file_owner

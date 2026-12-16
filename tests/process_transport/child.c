@@ -11,6 +11,8 @@ int main(int argc, char **argv)
                Fseek(0, 1, 1) == 1 && Fwrite(1, 1, "o") == 1 &&
                Fseek(0, 2, 1) == 2 && Fwrite(2, 1, "e") == 1 ? 0 : 1;
     }
+    if (*role == 'B')
+        return Bconout(2, 'e') == 1 ? 0 : 1;
     if (*role == 'F')
         *(volatile unsigned long *)0x100UL=0x1234UL;
     Pterm((short)0xffff);

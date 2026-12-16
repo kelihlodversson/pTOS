@@ -288,10 +288,10 @@ static BOOL output_room(const PTY_PAIR *pair, BOOL expand_newline)
     return pair->output.used + 1U + expand_newline <= PTY_CAPACITY;
 }
 
-static BOOL output_put(PTY_PAIR *pair, UBYTE byte)
+static BOOL output_put(PTY_PAIR *pair, UBYTE byte, BOOL raw)
 {
     PTY_QUEUE *queue = &pair->output;
-    BOOL crlf = output_crlf(pair, byte);
+    BOOL crlf = !raw && output_crlf(pair, byte);
 
     if (!output_room(pair, crlf)) return FALSE;
     if (crlf) queue_put(queue, '\r');
@@ -328,9 +328,9 @@ static void input_put(PTY_PAIR *pair, enum input_action action, UBYTE byte)
         queue->used--;
         if (echo && (flags & PTOS_PTY_ECHOE)) {
             if (pair->output.used <= PTY_CAPACITY - 3) {
-                output_put(pair, '\b');
-                output_put(pair, ' ');
-                output_put(pair, '\b');
+                output_put(pair, '\b', FALSE);
+                output_put(pair, ' ', FALSE);
+                output_put(pair, '\b', FALSE);
             }
             return;
         }
@@ -357,12 +357,13 @@ static void input_put(PTY_PAIR *pair, enum input_action action, UBYTE byte)
         break;
     }
     if (echo || (action == INPUT_LINE && byte == '\n' && (flags & PTOS_PTY_ECHONL)))
-        (void)output_put(pair, byte);
+        (void)output_put(pair, byte, FALSE);
 }
 
 typedef struct {
     FILEPTR *file;
     UBYTE byte;
+    BOOL raw;
 } PTY_WRITE_WAIT;
 
 static BOOL write_ready(void *argument)
@@ -381,13 +382,13 @@ static BOOL write_ready(void *argument)
 
         return input_room(pair, action);
     }
-    return output_room(pair, output_crlf(pair, byte));
+    return output_room(pair, !wait->raw && output_crlf(pair, byte));
 }
 
-static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG len)
+static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG len, BOOL raw)
 {
     PTY_PAIR *pair = pty_pair(file);
-    PTY_WRITE_WAIT wait = { .file = file };
+    PTY_WRITE_WAIT wait = { .file = file, .raw = raw };
     LONG done = 0, rc = E_OK;
 
     while (done < len) {
@@ -429,7 +430,7 @@ static LONG pty_write_data(FILEPTR *file, const char *kernel, ULONG user, LONG l
 
                     if (!input_room(pair, action)) break;
                     input_put(pair, action, byte);
-                } else if (!output_put(pair, byte))
+                } else if (!output_put(pair, byte, raw))
                     break;
             }
             if (n != moved) fpoll_notify();
@@ -566,7 +567,16 @@ static long _cdecl pty_read(FILEPTR *file, char *buffer, long len)
 
 static long _cdecl pty_write(FILEPTR *file, const char *buffer, long len)
 {
-    return pty_write_data(file, buffer, 0, len);
+    return pty_write_data(file, buffer, 0, len, FALSE);
+}
+
+LONG pty_bios_output(FILEPTR *file, UBYTE byte, BOOL status)
+{
+    if ((file->flags & MODE_FAC) == RO_MODE)
+        return status ? 0 : EACCDN;
+    if (status)
+        return !pty_hung_up(file) && output_room(pty_pair(file), FALSE);
+    return pty_write_data(file, (const char *)&byte, 0, 1, TRUE);
 }
 
 static long _cdecl pty_seek(FILEPTR *file, long offset, int whence)
@@ -579,7 +589,7 @@ static long _cdecl pty_seek(FILEPTR *file, long offset, int whence)
 
 long _cdecl pty_user_transfer(FILEPTR *file, BOOL write, ULONG address, LONG len)
 {
-    return write ? pty_write_data(file, NULL, address, len) :
+    return write ? pty_write_data(file, NULL, address, len, FALSE) :
                    pty_read_data(file, NULL, address, len);
 }
 

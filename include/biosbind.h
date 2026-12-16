@@ -17,6 +17,7 @@
 #define BIOSBIND_H
 
 #include "config.h"
+#include "../bios/bios.h"
 
 #if CONF_WITH_NATIVE_ABI
 #include "biosargs.h"
@@ -26,14 +27,16 @@
 #endif
 
 #define Getmpb(a) bios_v_l(0x0,a)
-#define Bconstat(a) bios_w_w(0x1,a)
-#define Bconin(a) bios_l_w(0x2,a)
-#define Bconout(a,b) bios_l_ww(0x3,a,b)
+/* Kernel callers use physical devices, including the GEMDOS BIOS aliases.
+ * The application-facing BIOS trap dispatch handles PROCESS redirection. */
+#define Bconstat(a) bconstat(a)
+#define Bconin(a) bconin(a)
+#define Bconout(a,b) bconout(a,b)
 #define Rwabs(a,b,c,d,e,lrec) bios_l_wlwwwl(0x4,a,b,c,d,e,lrec)
 #define Setexc(a,b) bios_l_wl(0x5,a,b)
 #define Tickcal() bios_l_v(0x6)
 #define Getbpb(a) bios_l_w(0x7,a)
-#define Bcostat(a) bios_l_w(0x8,a)
+#define Bcostat(a) bcostat(a)
 #define Mediach(a) bios_l_w(0x9,a)
 #define Drvmap() bios_l_v(0xa)
 #define Kbshift(a) bios_l_w(0xb,a)

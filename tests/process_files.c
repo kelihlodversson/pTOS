@@ -48,10 +48,10 @@ void kproc_standard_file_refs(ULONG *refs)
     int i;
     memset(refs, 0, OPNFILES * sizeof(*refs));
     for (i = 0; i < 3; i++) {
-        PROCESS_FD fd = -1;
+        PROCESS_FD fd = PROCESS_FILES_BEFORE_FIRST;
         const PROCESS_FILE_BINDING *binding;
 
-        while ((fd = process_files_next(&processes[i].files, fd, &binding)) >= 0)
+        while (process_files_next(&processes[i].files, &fd, &binding))
             if (binding->file && fs_owner_legacy_handle(binding->file) >= NUMSTD)
                 refs[fs_owner_legacy_handle(binding->file) - NUMSTD]++;
     }
@@ -165,8 +165,11 @@ static void sparse_bindings(void)
     CHECK(process_files_duplicate(run, descriptor, run, above_word, INT32_MAX) == above_word);
     CHECK(process_files_duplicate(run, descriptor, run, INT32_MAX, INT32_MAX) == INT32_MAX);
     CHECK(getofd(INT32_MAX) == &file && table->page_count == 3);
-    CHECK(process_files_next(table, above_word, &binding) == INT32_MAX);
-    CHECK(process_files_next(table, INT32_MAX, &binding) == -1);
+    {
+        PROCESS_FD fd = above_word;
+        CHECK(process_files_next(table, &fd, &binding) && fd == INT32_MAX);
+        CHECK(!process_files_next(table, &fd, &binding));
+    }
     CHECK(process_files_fdflags(run, above_word, TRUE, GEMDOS_FD_CLOEXEC) == E_OK);
 
     CHECK(process_files_close_begin(run, INT32_MAX, &pending) == E_OK);
@@ -392,7 +395,8 @@ int main(void)
         kowner_leave(&guard);
         {
             const PROCESS_FILE_BINDING *binding;
-            CHECK(process_files_next(&imported, NUMSTD - 1, &binding) == NUMSTD);
+            PROCESS_FD fd = NUMSTD - 1;
+            CHECK(process_files_next(&imported, &fd, &binding) && fd == NUMSTD);
             CHECK(binding->file == &sft[0] && binding->incarnation == sft[0].f_incarnation);
         }
         process_files_retire(&imported);CHECK(!sft[0].f_use);
