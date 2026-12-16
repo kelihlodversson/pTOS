@@ -362,10 +362,15 @@ KSIGNAL_PROCESS *kproc_signals(KPROC *process)
     return &process->signals;
 }
 
+static BOOL job_owns_group(const KPROC *process)
+{
+    return process && process->pd && !process->completed &&
+           process->aspace && process->disposal_state == PROCESS_LIVE;
+}
+
 static BOOL job_live(const KPROC *process)
 {
-    return process && process->pd && (process->started || process->job_published) && !process->completed &&
-           process->aspace && process->disposal_state == PROCESS_LIVE;
+    return job_owns_group(process) && (process->started || process->job_published);
 }
 
 void kproc_job_publish(KPROC *process)
@@ -565,17 +570,18 @@ static BOOL job_can_signal(const KPROC *sender, const KPROC *target, WORD signal
            (signal == MINT_SIGCONT && sender->job.session == target->job.session);
 }
 
-static KPROC *job_group_member(WORD pgid)
+static KPROC *job_group_member(WORD pgid, BOOL include_unpublished)
 {
     KPROC *member;
     for (member = kproc_list; member; member = member->next)
-        if (job_live(member) && member->job.pgid == pgid) return member;
+        if (member->job.pgid == pgid &&
+            (include_unpublished ? job_owns_group(member) : job_live(member))) return member;
     return NULL;
 }
 
 UQUAD kproc_job_group(UQUAD session, WORD pgid)
 {
-    KPROC *member = job_group_member(pgid);
+    KPROC *member = job_group_member(pgid,FALSE);
     return member && member->job.session == session ? member->job.group : 0;
 }
 
@@ -625,7 +631,7 @@ LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy)
     result = legacy ? EACCDN : EPERM;
     old = target->job;
     if (op == PTOS_JOB_SETSID) {
-        if (target != caller || job_group_member(caller->pid)) goto done;
+        if (target != caller || job_group_member(caller->pid,TRUE)) goto done;
         if (!job_new_session(caller)) { result = EAGAIN; goto done; }
         result = caller->job.sid;
     } else if (op == PTOS_JOB_SETPGID) {
@@ -637,7 +643,8 @@ LONG kproc_job_control(WORD op, WORD pid, WORD pgid, BOOL legacy)
         if (!pgid) pgid = target->pid;
         if (target->job.sid == target->pid && (!legacy || pgid != old.pgid)) goto done;
         if (pgid == old.pgid) { result = pgid; goto done; }
-        member = job_group_member(pgid);
+        /* Prepared launches reserve their inherited group until published or discarded. */
+        member = job_group_member(pgid,TRUE);
         if (member) {
             if (member->job.session != old.session) goto done;
             target->job.group = member->job.group;
