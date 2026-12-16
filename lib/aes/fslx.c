@@ -450,7 +450,7 @@ static BOOL paint(XFSL_DIALOG *d)
         row->ob_state = NORMAL;
         if (e) {
             *s++ = e->directory ? 7 : ' ';
-            if (d->display && ((d->flags & DOSMODE) || (*e->alias && !strcmp(e->name,e->alias)))) {
+            if (d->display) {
                 const char *p = e->name;
                 int j = 0;
                 while (*p && *p != '.' && j < 8) s[j++] = *p++;
@@ -819,7 +819,7 @@ XFSL_DIALOG *aes_fslx_start(const char *title, WORD x, WORD y, WORD *handle,
     d->flags = flags; d->filter = filter; d->routine = bridge ? bridge->routine : 0;
     d->pathlen = pathlen; d->namelen = namelen;
     d->sort = sort && *sort != SORTDEFAULT ? *sort : SORTBYNAME;
-    if (aes_state_read(SETTINGS,&setting,sizeof(setting)) == sizeof(setting))
+    if ((flags & DOSMODE) && aes_state_read(SETTINGS,&setting,sizeof(setting)) == sizeof(setting))
         d->display = setting & SHOW8P3;
     strcpy(d->title,title ? title : rs_fstr[ITEMSLCT]);
     strcpy(d->name,name);

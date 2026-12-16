@@ -60,7 +60,7 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD fd, UQUAD data, UQUAD bytes, UQUAD flags)
     } else if (!strncmp(searched,"C:\\Beta folder",14)) {
         name = "Inside long filename.txt"; alias = "INSIDE.TXT";
     } else {
-        static const char *names[] = { "Zeta text.txt","Beta folder","Alpha long filename.txt","Other.dat" };
+        static const char *names[] = { "Zeta text.txt","Beta folder","Alpha long filename.txt","OTHER.DAT" };
         static const char *aliases[] = { "ZETA.TXT","BETA","ALPHA.TXT","OTHER.DAT" };
         name = names[item]; alias = aliases[item];
         if (item == 1) st.attr = FA_SUBDIR;
@@ -133,11 +133,14 @@ BOOL aes_overlay_close(AESGLOBAL *global, AES_OVERLAY *overlay)
     restores++;
     return !fail_restore;
 }
-static WORD hit, seen, releases;
+static WORD hit, seen, releases, mixed_names, dos_columns;
 WORD mt_objc_draw(OBJECT *tree, WORD object, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
     (void)object; (void)depth; (void)x; (void)y; (void)w; (void)h; (void)global;
     if (!strcmp(tree[F2NAME].ob_spec.tedinfo->te_ptext+1,"Alpha long filename.txt")) seen++;
+    mixed_names = !strcmp(tree[F2NAME].ob_spec.tedinfo->te_ptext," Alpha long filename.txt") &&
+                  !strcmp(tree[F3NAME].ob_spec.tedinfo->te_ptext," OTHER.DAT");
+    dos_columns = !strcmp(tree[F3NAME].ob_spec.tedinfo->te_ptext," OTHER    DAT");
     return draw_error ? 0 : 1;
 }
 WORD mt_objc_find(OBJECT *t, WORD start, WORD depth, WORD x, WORD y, AESGLOBAL *g)
@@ -225,6 +228,10 @@ static int extended(void)
     EVNT ev = {0};
     mode = 1; step = 0; files = 4;
     CHECK(mt_fslx_set_flags(SHOW8P3,&old,g) && !old);
+    d = mt_fslx_open(NULL,-1,-1,NULL,path,4,name,sizeof(name),NULL,NULL,NULL,0,0,g);
+    CHECK(d && mixed_names && mt_fslx_close(d,g));
+    d = mt_fslx_open(NULL,-1,-1,NULL,path,4,name,sizeof(name),NULL,NULL,NULL,0,DOSMODE,g);
+    CHECK(d && dos_columns && mt_fslx_close(d,g));
     CHECK(mt_fslx_set_flags(0,&old,g) && old == SHOW8P3);
     CHECK(!mt_fslx_set_flags(2,&old,g));
     memset(name+4,0x55,sizeof(name)-4); path[4] = '!';
@@ -282,7 +289,7 @@ static int extended(void)
     CHECK(mt_fslx_evnt(d,&ev,path,name,NULL,NULL,NULL,NULL,g));
     hit = F2NAME; ev.mwhich = MU_BUTTON; ev.kstate = 0;
     CHECK(!mt_fslx_evnt(d,&ev,path,name,&button,&more,&sort,&pattern,g));
-    CHECK(button && sort == SORTBYDATE && !strcmp(name,"Other.dat") && pattern == masks+strlen(masks)+1);
+    CHECK(button && sort == SORTBYDATE && !strcmp(name,"OTHER.DAT") && pattern == masks+strlen(masks)+1);
     CHECK(mt_fslx_close(d,g));
     CHECK(mt_fslx_open(NULL,-1,-1,NULL,path,155,name,64,masks,NULL,NULL,0,0,g));
     aes_fslx_reset(g);

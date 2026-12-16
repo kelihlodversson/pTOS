@@ -2562,8 +2562,9 @@ patterns. Click the directory to cycle history, or use Tab to edit the path
 (and classic mask). Return applies an edit or accepts the selection. Escape
 abandons a path edit or cancels. Use Shift or Control with clicks for
 GETMULTI. DOSMODE requests the short-name namespace. NFOLLOWSLKS keeps
-link metadata. SHOW8P3 changes display spacing for DOS names and is shared
-between applications through the boot-scoped AESFSLX.DAT RAM file.
+link metadata. SHOW8P3 uses separate name and extension columns only in
+DOSMODE. Classic and long-name lists retain dots in every filename. The
+setting is shared through the boot-scoped AESFSLX.DAT RAM file.
 
 On non-m68k hosts mt_fslx_68k_direct takes decoded scalar arrays and guest
 addresses. Its return value reports dispatch success. Guest descriptors are
