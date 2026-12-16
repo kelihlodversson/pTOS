@@ -161,7 +161,8 @@ default: $(TARGET)
 all: default
 
 HEADERS = cmd.h ../include/gemerror.h
-cmdpty.o: ../include/pty_abi.h ../include/mintsignal.h ../lib/pt-libc/include/mint/atari_charset.h
+cmdpty.o: ../include/pty_abi.h ../include/mintsignal.h ../include/scancode.h \
+          ../lib/pt-libc/include/mint/atari_charset.h
 
 # The objects live in this directory whatever the ARCH, NLS and executable
 # format (M68K_ELF): a stamp per combination throws away the ones of the other

@@ -2,6 +2,7 @@
 #include "cmd.h"
 #include "../include/mintsignal.h"
 #include "../include/pty_abi.h"
+#include "../include/scancode.h"
 #include "../lib/pt-libc/include/mint/atari_charset.h"
 
 static struct ptos_termios cooked;
@@ -83,6 +84,10 @@ LONG emucon_console_in(void)
         return Bconin(2);
     key = pending_key >= 0 ? pending_key : read_pty_key();
     pending_key = -1;
+    /* Many PTY clients send DEL for Backspace. Honor the configured erase
+     * byte while keeping DEL as a distinct Atari Delete for BS terminals. */
+    if (LOBYTE(key) == 0x7f && cooked.cc[PTOS_PTY_VERASE] == 0x7f)
+        return ((LONG)(BACKSPACE & 0xff00) << 8) | LOBYTE(BACKSPACE);
     if (key < 0x80 || key > 0xff)
         return key;
     if (key < 0xc2 || key > 0xf4)
