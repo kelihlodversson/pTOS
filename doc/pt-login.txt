@@ -24,8 +24,8 @@ The greeter uses this key with the account name and previous hash to derive
 a fresh salt for password changes. Keep it on the protected boot volume.
 
 This profile starts LOGIN.APP directly from C: on every boot. It disables
-boot-drive selection and skips cartridge programs, boot sectors, AUTO,
-command boot and the early/recovery CLI.
+boot-drive selection and skips cartridge programs, DMA boot, boot sectors,
+AUTO, command boot and the early/recovery CLI.
 Leaving the desktop, cancelling login or encountering a boot/launch
 failure ends the boot session. Reboot for another login. The usual desktop
 profile can be used as administrator-controlled recovery media.
@@ -67,8 +67,9 @@ preserved for other account tools. They are unused by the greeter.
 The login profile presents the boot FAT volume as root-owned, writable by
 root, with a root-only ETC directory. Name it ETC on disk (the FAT short
 name is used for the permission rule). The same profile restricts raw block
-access to UID 0. Put writable user data on a separate writable volume or an
-appropriately provisioned RAM filesystem. The boot medium and any maintenance
+access to UID 0. Separate FAT data volumes are writable by default and honor
+any FAT permissions configured in PTOS.INI. An appropriately provisioned RAM
+filesystem can also hold writable data. The boot medium and any maintenance
 access to it must be trusted.
 
 The password update stages and flushes shadow.new, retains the previous file

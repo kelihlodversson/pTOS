@@ -1928,12 +1928,12 @@ is_exec (register const char *src)
 
     /* 0x544f5300L = TOS, 0x54545000L = TTP, 0x50524700L = PRG
      * 0x41505000L = APP, 0x47545000L = GTP, 0x41434300L = ACC
-     * 0x534c4200L = SLB
+     * 0x534c4200L = SLB, 0x454c4600L = ELF
      */
 
     return (i == 0x544f5300L || i == 0x54545000L || i == 0x50524700L ||
         i == 0x41505000L || i == 0x47545000L || i == 0x41434300L ||
-        i == 0x534c4200L);
+        i == 0x534c4200L || i == 0x454c4600L);
 }
 
 /*
@@ -4141,6 +4141,10 @@ fatfs_getxattr (fcookie *fc, XATTR *xattr)
                               !memcmp(c->info.name, "LD      SO ", 11);
             xattr->mode = S_IFREG | (executable ? 0755 : 0644);
         }
+    } else if (!fat_defaults.present) {
+        /* The login profile enables mode checks for FAT. Unconfigured data
+         * volumes keep the shared access of ordinary GEMDOS FAT mounts. */
+        xattr->mode |= S_IWGRP | S_IWOTH;
     }
 #endif
     if (c->info.attr & FA_RDONLY)

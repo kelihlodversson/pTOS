@@ -242,13 +242,13 @@ static LONG xfs_mode_access(const XATTR *attr, const KPROC_CREDENTIALS *credenti
     return (attr->mode & access) == access ? E_OK : EACCDN;
 }
 
-static LONG xfs_cookie_access(const struct ptos_xfs_mount *mount, fcookie *cookie, UWORD access)
+static LONG xfs_cookie_access(const struct ptos_xfs_extensions *ext, fcookie *cookie, UWORD access)
 {
     KPROC_CREDENTIALS credentials;
     XATTR attr;
     LONG rc;
 
-    if (!(xfs_flags(mount) & PTOS_XFS_MODE_PERMISSIONS) ||
+    if (!(xfs_extension_flags(ext) & PTOS_XFS_MODE_PERMISSIONS) ||
         !kproc_credentials(run, &credentials) || !credentials.user.effective)
         return E_OK;
     rc = xfs_result(cookie->fs->getxattr(cookie, &attr));
@@ -257,7 +257,7 @@ static LONG xfs_cookie_access(const struct ptos_xfs_mount *mount, fcookie *cooki
 
 LONG xfs_access(const XFS_DIRREF *node, UWORD access)
 {
-    return xfs_cookie_access(node->mount, ptos_xfs_dir_cookie(node), access);
+    return xfs_cookie_access(node->mount->extensions, ptos_xfs_dir_cookie(node), access);
 }
 
 static UWORD xfs_creation_mode(const struct ptos_xfs_mount *mount, BOOL directory)
@@ -734,7 +734,7 @@ static LONG xfs_open_file(const struct ptos_xfs_mount *mount, fcookie *parent,
     if (created && (!(flags & XFS_CREAT) || !driver->creat))
         return EFILNF;
     if (created) {
-        rc = xfs_cookie_access(mount, parent, XFS_ACCESS_WRITE | XFS_ACCESS_EXEC);
+        rc = xfs_cookie_access(mount->extensions, parent, XFS_ACCESS_WRITE | XFS_ACCESS_EXEC);
         if (rc < 0)
             return rc;
     }
@@ -1040,6 +1040,40 @@ LONG xfs_seek(XFS_FILE *description, LONG offset, WORD whence)
 LONG xfs_fstat(XFS_FILE *description, XFS_DOS_ATTR *out)
 {
     return xfs_stat(&description->fp.fc, description->extensions, out);
+}
+
+LONG xfs_file_datime(XFS_FILE *file, UWORD *time, UWORD *date, WORD wrt)
+{
+    XFS_DOS_ATTR attr;
+    LONG rc;
+
+    if (file->fp.dev->datime) {
+        UWORD stamp[2];
+
+        if (wrt) {
+            rc = xfs_cookie_access(file->extensions, &file->fp.fc, XFS_ACCESS_WRITE);
+            if (rc < 0)
+                return rc;
+            stamp[0] = *time;
+            stamp[1] = *date;
+        }
+        rc = xfs_result(file->fp.dev->datime(&file->fp, stamp, wrt));
+        if (rc == E_OK && !wrt) {
+            *time = stamp[0];
+            *date = stamp[1];
+        }
+        return rc;
+    }
+    if (wrt)
+        return EACCDN;
+
+    rc = xfs_fstat(file, &attr);
+    if (rc < 0)
+        return rc;
+
+    *time = attr.time;
+    *date = attr.date;
+    return E_OK;
 }
 
 LONG xfs_ready(const XFS_FILE *description, UWORD events)

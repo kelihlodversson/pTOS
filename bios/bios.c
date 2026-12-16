@@ -798,9 +798,11 @@ static void bios_init(void)
     KDEBUG(("after run_cartridge_applications()\n"));
 #endif
 
+#if !CONF_WITH_PT_LOGIN
     /* Boot hard disks */
     KDEBUG(("disk_try_dmaboot()\n"));
     disk_try_dmaboot();
+#endif
 
     KDEBUG(("bios_init() end\n"));
 }
