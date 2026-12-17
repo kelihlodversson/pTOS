@@ -41,7 +41,6 @@
 #include "iorec.h"
 #include "asm.h"
 #include "ikbd.h"
-#include "ptos_keycodes.h"
 #include "sound.h"              /* for keyclick */
 #include "delay.h"
 #include "bios.h"
@@ -64,7 +63,6 @@ static WORD convert_scancode(UBYTE *scancodeptr);
 #define KEY_ESCAPE  0x01        /* invariant keys, unaffected by modifiers */
 #define KEY_BACKSPACE 0x0e
 #define KEY_TAB     0x0f
-#define KEY_UNDO    0x61
 
 #define KEY_RETURN  0x1c        /* semi-invariant, ctrl changes ascii to newline */
 #define KEY_ENTER   0x72
@@ -90,7 +88,6 @@ static WORD convert_scancode(UBYTE *scancodeptr);
  *  alt-insert, alt-home => mouse buttons (standard, but Amiga differs, see below)
  *  alt-arrowkeys: mouse movement
  */
-#define KEY_HELP    0x62
 #define KEY_DELETE  0x53
 #define KEY_INSERT  0X52
 #define KEY_HOME    0X47
@@ -100,7 +97,7 @@ static WORD convert_scancode(UBYTE *scancodeptr);
 #define KEY_DNARROW 0x50
 #ifdef MACHINE_AMIGA
 #define KEY_EMULATE_LEFT_BUTTON     KEY_DELETE
-#define KEY_EMULATE_RIGHT_BUTTON    KEY_HELP
+#define KEY_EMULATE_RIGHT_BUTTON    IKBD_KEY_HELP
 #else
 #define KEY_EMULATE_LEFT_BUTTON     KEY_INSERT
 #define KEY_EMULATE_RIGHT_BUTTON    KEY_HOME
@@ -609,11 +606,6 @@ static WORD convert_scancode(UBYTE *scancodeptr)
      * (b) return/enter (unaffected except that ctrl causes LF to be returned)
      */
     switch(scancode) {
-#ifdef MACHINE_PC_X86_64
-    case PTOS_KEY_PC_F11:
-    case PTOS_KEY_PC_F12:
-        return 0;    /* PC function keys do not use the Atari text tables. */
-#endif
     case KEY_RETURN:
     case KEY_ENTER:
         if (shifty & MODE_CTRL)
@@ -622,7 +614,7 @@ static WORD convert_scancode(UBYTE *scancodeptr)
     case KEY_ESCAPE:
     case KEY_BACKSPACE:
     case KEY_TAB:
-    case KEY_UNDO:
+    case IKBD_KEY_UNDO:
         return current_keytbl.norm[scancode];
     }
 
@@ -638,7 +630,7 @@ static WORD convert_scancode(UBYTE *scancodeptr)
         if (handle_mouse_mode(scancode))    /* we sent a packet, */
             return 0;                       /* so we're done     */
 
-        if (scancode == KEY_HELP) {
+        if (scancode == IKBD_KEY_HELP) {
             dumpflg++;      /* tell VBL to call scrdmp() function */
             return 0;
         }

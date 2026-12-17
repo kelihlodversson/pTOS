@@ -29,6 +29,10 @@
 
 #define HOTSWITCH_MODE (MODE_LSHIFT|MODE_ALT)
 
+/* Atari IKBD scan codes used by host keyboard adapters. */
+#define IKBD_KEY_UNDO 0x61
+#define IKBD_KEY_HELP 0x62
+
 extern UBYTE shifty;
 
 /*

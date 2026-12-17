@@ -16,7 +16,6 @@
 #include "io.h"
 #include "ps2.h"
 #include "ikbd.h"
-#include "ptos_keycodes.h"
 #include "bios.h"  /* kbdvecs -- ikbd.h's call_mousevec() macro reads it */
 #if CONF_WITH_CUIS
 #include "../../../aes/cuis.h"
@@ -234,22 +233,17 @@ static void ps2_keyboard_data(UBYTE sc)
         return;
     }
 
-    /* Set 1 F11/F12 overlap the BIOS event codes for Shift+F4/F5.
-     * Remap make and break alike so IKBD also tracks repeat and release
-     * against the same key identity. The destination codes are reserved
-     * for this translation. */
-    switch (sc & 0x7f) {
-    case PTOS_KEY_PC_F11:
-    case PTOS_KEY_PC_F12:
-        return;
-    case 0x57:
-        if (!extended)
-            sc = (sc & 0x80) | PTOS_KEY_PC_F11;
-        break;
-    case 0x58:
-        if (!extended)
-            sc = (sc & 0x80) | PTOS_KEY_PC_F12;
-        break;
+    /* Match FreeMiNT's USB driver and Eiffel's default mapping.
+     * Translate both make and break to the same Atari key. */
+    if (!extended) {
+        switch (sc & 0x7f) {
+        case 0x57:  /* F11 */
+            sc = (sc & 0x80) | IKBD_KEY_HELP;
+            break;
+        case 0x58:  /* F12 */
+            sc = (sc & 0x80) | IKBD_KEY_UNDO;
+            break;
+        }
     }
     kbd_int(sc);
 }
