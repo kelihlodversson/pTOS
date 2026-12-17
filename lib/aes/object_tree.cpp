@@ -438,7 +438,13 @@ bool publish_classic_state(const ClassicTree &view, int16_t index, uint16_t prev
         view.write_state(index, (uint16_t(current.state.value()) & ~changed) | (state & changed)));
 }
 
-extern "C" WORD paint_userdef(PARMBLK *native)
+/* The GEM renderer uses the classic stack convention on m68k, even
+ * when libaes itself uses the register ABI. */
+extern "C"
+#if defined(__m68k__) && defined(__FASTCALL__)
+__attribute__((__cdecl__))
+#endif
+WORD paint_userdef(PARMBLK *native)
 {
     auto &user = *reinterpret_cast<ClassicUserDraw *>(uintptr_t(native->pb_parm));
     if (user.trees->interrupted) return native->pb_currstate;
@@ -620,7 +626,12 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
             return false;
         payload.user_call = {trees, code, view.address,
                              source.parameter.value(), payload.index};
+#if defined(__m68k__) && defined(__FASTCALL__)
+        const auto trampoline = &paint_userdef;
+        __builtin_memcpy(&payload.user.ub_code, &trampoline, sizeof(trampoline));
+#else
         payload.user.ub_code = paint_userdef;
+#endif
         payload.user.ub_parm = reinterpret_cast<intptr_t>(&payload.user_call);
         object.ob_spec.userblk = &payload.user;
         return true;
