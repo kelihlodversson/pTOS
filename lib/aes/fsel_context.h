@@ -21,6 +21,20 @@ typedef struct aes_fsel_call {
     LAYOUT_METRICS metrics;
     LONG drives;
 } FSEL_CONTEXT;
+/* Footer positions are in character cells. Leave space for up to three
+ * optional buttons on the left of the font selector. */
+static inline WORD aes_selector_button_width(WORD columns)
+{
+    WORD width = (columns-10)/5;
+    return width < 6 ? 6 : width;
+}
+
+static inline WORD aes_selector_button_gap(WORD columns, WORD width)
+{
+    WORD gap = columns-7-5*width;
+    return gap > 3 ? 3 : gap;
+}
+
 BOOL aes_fsel_prepare(FSEL_CONTEXT *c, AESGLOBAL *global);
 BOOL aes_fsel_begin(FSEL_CONTEXT *c);
 void aes_fsel_end(FSEL_CONTEXT *c);

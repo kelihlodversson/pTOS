@@ -195,7 +195,7 @@ for stage in range(3):
         # The shared native 3D selector is centred on the default 1280x800 GOP mode.
         for _ in range(16):
             control_move(-127, -127)
-        control_move(648, 560)
+        control_move(855, 560)
         button(True)
         button(False)
     else:

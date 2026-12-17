@@ -58,7 +58,7 @@ def check(library, archive, clients):
     assert not any(name.startswith(("__cxa_", "__gxx_", "_Unwind_")) for name in dynamic), dynamic
     public = {name for name, value in dynamic.items()
               if value["section"] != "UND" and value["bind"] in {"GLOBAL", "WEAK"}}
-    public_entries = expected | {"aes", "aes_prg"}
+    public_entries = expected | {"aes_prg"}
     assert public == public_entries, ("libaes export ownership", public - public_entries, public_entries - public)
     state = {"aes_global", "gl_apid", "gl_ap_version"}
     assert not state & dynamic.keys(), "libaes must neither define nor import binding data"
@@ -70,7 +70,11 @@ def check(library, archive, clients):
     native_only = {
         "mt_appl_abandon_68k", "mt_appl_init_68k", "mt_appl_peer_endpoint", "mt_appl_private_fd_68k",
         "mt_evnt_prepare_68k", "mt_graf_surface_handle", "mt_graf_xor_begin", "mt_graf_xor_end",
-        "mt_fslx_68k_direct", "mt_fslx_enable_68k",
+        "mt_fslx_68k_direct", "mt_fslx_enable_68k", "mt_fnts_68k_direct", "mt_fnts_enable_68k",
+        "mt_fnts_create", "mt_fnts_delete", "mt_fnts_open", "mt_fnts_close",
+        "mt_fnts_get_no_styles", "mt_fnts_get_style", "mt_fnts_get_name", "mt_fnts_get_info",
+        "mt_fnts_add", "mt_fnts_remove", "mt_fnts_update", "mt_fnts_evnt",
+        "mt_fnts_do",
         "mt_menu_item_68k_direct", "mt_menu_popup_68k_direct",
         "mt_objc_draw_68k_direct", "mt_objc_form_68k_direct", "mt_objc_layout_68k_direct",
         "mt_objc_offset_68k_direct", "mt_objc_tree_68k_direct",

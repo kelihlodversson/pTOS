@@ -3,6 +3,7 @@
 #include "gemerror.h"
 #include "graphics.h"
 #include "app_context.h"
+#include "fnts.h"
 #include "cuis.h"
 #include "mforms.h"
 #include "transport.h"
@@ -207,3 +208,9 @@ int main(void)
     CHECK(!contexts && opens == closes && queries > 0);
     return 0;
 }
+
+FNT_DIALOG *aes_fnts_window(short id, AESGLOBAL *global) { (void)id; (void)global; return NULL; }
+BOOL aes_fnts_window_busy(FNT_DIALOG *selector) { (void)selector; return FALSE; }
+void aes_fnts_window_changed(FNT_DIALOG *selector, BOOL open, BOOL deleted)
+{ (void)selector; (void)open; (void)deleted; }
+void aes_fnts_reset_windows(AESGLOBAL *global) { (void)global; }

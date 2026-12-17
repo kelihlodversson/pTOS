@@ -5,6 +5,7 @@
 #include "intmath.h"
 #include "transport.h"
 #include "application.h"
+#include "fnts.h"
 #include "app_context.h"
 #include "layout.h"
 #include "gemframegeom.h"
@@ -277,6 +278,7 @@ void aes_windows_reset(AESGLOBAL *global)
     AES_WINDOW_STATE *retained = &app->windows;
     short i;
     aes_discard_redraws(app);
+    aes_fnts_reset_windows(global);
     for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
         discard_regions(&retained->entries[i].regions);
         discard_backing(&retained->entries[i].backing);
@@ -639,6 +641,7 @@ static short local_wind_create(short kind, short x, short y, short w, short h, A
     window->hslide = window->vslide = 0; window->hslsiz = window->vslsiz = -1;
     window->control_action = -1;
     window->control_message = 0;
+    window->redraw_queued = FALSE;
     __atomic_store_n(&window->pending_redraw,0,__ATOMIC_RELAXED);
     window->open = FALSE;
     window->control = 0; window->control_selected = FALSE;
@@ -786,6 +789,7 @@ static short local_wind_open(short id, short x, short y, short w, short h, AESGL
         goto failed;
     }
     discard_backing(&old_backing);
+    aes_fnts_window_changed(aes_fnts_window(id,global),TRUE,FALSE);
     return 1;
 failed:
     if (!window->open && window->backing.surface && bind_backing(window,&old_backing)) {
@@ -799,12 +803,15 @@ static short local_wind_close(short id, AESGLOBAL *global)
 {
     struct gem_window *window = lookup(id, global);
     const struct window_backing detached = {0};
-    if (!window || !window->open ||
+    FNT_DIALOG *selector = window ? aes_fnts_window(id,global) : NULL;
+    if (!window || !window->open || aes_fnts_window_busy(selector) ||
         cuis_call6(CUIS_WINDOW_HIDE, window->native, 0, 0, 0, 0, 0) != E_OK) return 0;
     window->previous = window->current;
     window->current.g_x = window->current.g_y = 0;
     window->current.g_w = window->current.g_h = 0;
     window->open = FALSE;
+    window->redraw_queued = FALSE;
+    aes_fnts_window_changed(selector,FALSE,FALSE);
     window->control = 0; window->control_selected = FALSE;
     __atomic_store_n(&window->pending_redraw,0,__ATOMIC_RELAXED);
     discard_regions(&window->regions);
@@ -816,11 +823,13 @@ static short local_wind_close(short id, AESGLOBAL *global)
 static short local_wind_delete(short id, AESGLOBAL *global)
 {
     struct gem_window *window = lookup(id, global);
+    FNT_DIALOG *selector = window ? aes_fnts_window(id,global) : NULL;
     /* Native destruction hides an open window and reclaims its input queues. */
-    if (!window || cuis_call6(CUIS_WINDOW_DESTROY, window->native, 0, 0, 0, 0, 0) != E_OK) return 0;
+    if (!window || aes_fnts_window_busy(selector) || cuis_call6(CUIS_WINDOW_DESTROY, window->native, 0, 0, 0, 0, 0) != E_OK) return 0;
     discard_regions(&window->regions);
     vdi_context_revoke_surface(aes_app_context(global)->graphics.render_context,window->backing.surface);
     discard_backing(&window->backing);
+    aes_fnts_window_changed(selector,FALSE,TRUE);
     window->id = 0;
     return 1;
 }
@@ -895,6 +904,34 @@ done:
 /* Border input is serviced without grabbing the ordinary button history.
  * CUIS keeps capture and cancels stale topology/ownership; this private
  * watch-box state uses the native frame's objects and SELECTED appearance. */
+static LONG flush_window_redraw(struct gem_window *window, LONG session, AESGLOBAL *global)
+{
+    GRECT work;
+    WORD message[8] = {WM_REDRAW,global->ap_id,0,window->id};
+    LONG result;
+    if (!window->redraw_queued) return E_OK;
+    if (!window_work(window,&work,global)) return EIMBA;
+    message[4] = work.g_x; message[5] = work.g_y;
+    message[6] = work.g_w; message[7] = work.g_h;
+    result = aes_post_words(session,session,message,FALSE);
+    if (result == EAGAIN) {
+        window_state(global)->control_pipe_blocked = TRUE;
+        return E_OK;
+    }
+    if (result != 16) return result < 0 ? result : EACCDN;
+    window->redraw_queued = FALSE;
+    return E_OK;
+}
+
+void aes_request_window_redraw(short id, AESGLOBAL *global)
+{
+    struct gem_window *window = lookup(id,global);
+    LONG session = aes_application_session(global);
+    if (!window || !window->open || session < 0) return;
+    window->redraw_queued = TRUE;
+    (void)flush_window_redraw(window,session,global);
+}
+
 static LONG flush_control(struct gem_window *window, LONG session, AESGLOBAL *global)
 {
     AES_WINDOW_STATE *retained = window_state(global);
@@ -992,6 +1029,8 @@ static LONG service_controls(LONG session, AESGLOBAL *global, BOOL polling)
         window = &retained->entries[i];
         if (!window->id) continue;
         result = flush_control(window,session,global);
+        if (result < 0) return result;
+        result = flush_window_redraw(window,session,global);
         if (result < 0) return result;
     }
     if (retained->control_pipe_blocked) return E_OK;
@@ -1604,6 +1643,7 @@ LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD
 }
 short mt_wind_new(AESGLOBAL *global)
 {
+    if (aes_application_session(global) < 0 || aes_app_context(global)->selector_busy) return 0;
     return aes_windows_reset_policy(global,FALSE,0,0) == E_OK;
 }
 

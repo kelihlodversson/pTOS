@@ -1,6 +1,5 @@
 {
     global:
-        aes;
         aes_prg;
         mt_appl_control;
         mt_appl_exit;
@@ -39,6 +38,21 @@
         mt_form_keybd;
         mt_fsel_exinput;
         mt_fsel_input;
+        mt_fnts_create;
+        mt_fnts_delete;
+        mt_fnts_open;
+        mt_fnts_close;
+        mt_fnts_get_no_styles;
+        mt_fnts_get_style;
+        mt_fnts_get_name;
+        mt_fnts_get_info;
+        mt_fnts_add;
+        mt_fnts_remove;
+        mt_fnts_update;
+        mt_fnts_evnt;
+        mt_fnts_do;
+        mt_fnts_68k_direct;
+        mt_fnts_enable_68k;
         mt_fslx_open;
         mt_fslx_close;
         mt_fslx_getnxtfile;

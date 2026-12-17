@@ -21,8 +21,7 @@ typedef struct aespb {
     intptr_t *addrout;
 } AESPB;
 
-/* Native userspace parameter-block entry. */
-LONG aes(AESPB *pb);
+/* Classic PRG parameter-block entry used by the loader. */
 LONG aes_prg(AESPB *pb, const AES_PRG_LAUNCH *prg);
 
 #endif

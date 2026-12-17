@@ -31,8 +31,7 @@ BOOL aes_fsel_prepare(FSEL_CONTEXT *c, AESGLOBAL *global)
         rs_obfix_metrics(c->objects,i,c->metrics.wchar,c->metrics.hchar,c->metrics.width);
     if (c->metrics.wchar <= 0) return FALSE;
     aes_fsel_start(c);
-    /* Preserve the original button positions on screen while giving long
-     * names the available space between the list and the drive buttons. */
+    /* Give long names the available space between the list and the drives. */
     {
         OBJECT *t = c->objects;
         WORD cell = c->metrics.wchar;
@@ -50,10 +49,35 @@ BOOL aes_fsel_prepare(FSEL_CONTEXT *c, AESGLOBAL *global)
             t[SCRLBAR].ob_x += extra;
             t[FILEBOX].ob_width += extra;
             for (i = F1NAME; i <= F9NAME; i++) t[i].ob_width += extra;
-            t[FSOK].ob_x += extra/2;
-            t[FSCANCEL].ob_x += extra/2;
-            ob_center_metrics(t,&c->bounds,c->metrics.width,c->metrics.height,c->metrics.hbox);
         }
+    }
+    /* Match the font selector's footer, below the file list and drive grid. */
+    {
+        OBJECT *t = c->objects, *ok = t+FSOK, *cancel = t+FSCANCEL;
+        WORD cell = c->metrics.wchar, columns = t->ob_width/cell;
+        WORD button = aes_selector_button_width(columns);
+        WORD gap = aes_selector_button_gap(columns,button)*cell;
+        WORD y = ok->ob_y, width = button*cell;
+        if (width < cancel->ob_width) width = cancel->ob_width;
+        for (i = FS1STDRV; i < FS1STDRV+26; ++i) {
+            WORD bottom = t[FSDRIVES].ob_y + t[i].ob_y + t[i].ob_height + 4;
+            if (y < bottom) y = bottom;
+        }
+        /* Leave the compact footer under the file list when extending the
+         * dialog would put its outline beyond the desktop. */
+        if ((LONG)t->ob_height+y-ok->ob_y+c->metrics.hbox+6 > c->metrics.height) {
+            WORD end = t[FILEAREA].ob_x+t[FILEAREA].ob_width;
+            y = ok->ob_y;
+            cancel->ob_x = end-width;
+            ok->ob_x = cancel->ob_x-gap-width;
+        } else {
+            cancel->ob_x = t->ob_width-2*cell-width;
+            ok->ob_x = cancel->ob_x-gap-width;
+        }
+        t->ob_height += y-ok->ob_y;
+        ok->ob_y = cancel->ob_y = y;
+        ok->ob_width = cancel->ob_width = width;
+        ob_center_metrics(t,&c->bounds,c->metrics.width,c->metrics.height,c->metrics.hbox);
     }
     /* Give sorting its own GEM object and hit area. The remaining objects
      * in the resource copy belong to other trees and are unused here. */

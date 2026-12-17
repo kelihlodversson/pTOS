@@ -6,9 +6,6 @@
 namespace {
 using namespace classic_gem;
 
-struct alignas(2) Event {
-    BigWord which, x, y, button, state, key, clicks, reserved[9], message[16];
-};
 struct alignas(2) Attr {
     BigWord mode;
     BigLong index;
@@ -17,7 +14,6 @@ struct alignas(2) Attr {
     BigWord mtime, mdate, atime, adate, ctime, cdate, attr, reserved;
     BigLong unused[2];
 };
-static_assert(sizeof(Event) == 64 && offsetof(Event,message) == 32);
 static_assert(sizeof(Attr) == 52 && offsetof(Attr,size) == 16 && offsetof(Attr,attr) == 40);
 
 struct Callback {
@@ -119,14 +115,11 @@ extern "C" int16_t mt_fslx_68k_direct(uint16_t op, const int16_t *in, int16_t *o
         out[0] = mt_fslx_getnxtfile(d,name,g);
         return 1;
     }
-    auto *event = static_cast<Event *>(cb.view.span(a[1],sizeof(Event)));
+    auto *event = static_cast<ClassicEvent *>(cb.view.span(a[1],sizeof(ClassicEvent)));
     char *path = buffer(a[2],aes_fslx_capacity(d,1)), *name = buffer(a[3],aes_fslx_capacity(d,0));
     if (!results || !a[1] || (a[1]&1) || !event || !path || !name) return 0;
     EVNT ev{};
-    ev.mwhich = event->which.value(); ev.mx = event->x.value(); ev.my = event->y.value();
-    ev.mbutton = event->button.value(); ev.key = event->key.value();
-    ev.kstate = event->state.value(); ev.mclicks = event->clicks.value();
-    for (int i = 0; i < 8; ++i) ev.msg[i] = event->message[i].value();
+    event->read(ev);
     out[1] = out[2] = out[3] = 0;
     out[0] = aes_fslx_event(d,&ev,path,name,out+1,out+2,out+3,&mask,g,&bridge);
     if (cb.interrupted) return 0;

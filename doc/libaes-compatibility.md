@@ -13,9 +13,8 @@ documented resource/queue limits. `partial` identifies selectors or extensions
 that are still missing. `unavailable` means there is no library entry point:
 an application using it cannot currently link; this is **not** a runtime stub
 returning GEM failure. Every available/partial operation below has an `mt_*` export in libaes
-and a classic binding in GEMlib. The public source bindings use the `mt_*`
-exports. The `aes()` and `aes_prg()` parameter-block entries serve runtime
-dispatch. `helper` rows have no `mt_*` form.
+and a classic binding in GEMlib. Native applications use GEMlib or the typed `mt_*` exports.
+OrthoTOS calls `aes_prg()` to dispatch a classic PRG’s parameter block. `helper` rows have no `mt_*` form.
 
 The check in `tools/check-libaes-compatibility.py` compares this inventory with
 the export map, public declarations and legacy AES opcode inventory. It also
@@ -48,7 +47,7 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `mt_appl_peer_endpoint` | available | Resolves a live AES ID to its non-recycled endpoint incarnation or a GEMDOS error. | `tests/cuis/application.c`
 `appl_read_16`, `appl_write_16`, `appl_broadcast_16` | available | Classic adapters provide variable-length streams, APR_NOWAIT and 16-byte broadcast. | `tests/cuis/application.c`, `tests/cuis/gem.c`
 `appl_read`, `appl_write`, `appl_broadcast` | partial | Sequenced byte payloads with authenticated AES sender IDs and nonblocking userspace fanout. Protected shutdown control still uses CUIS. | `tests/cuis/gem.c`
-`appl_getinfo` | partial | Native query 7 bit 3 for FSLX, AES_PROCESS ID conversion/appl_search/rsrc_rcfix, AES_OBJECT 3D/objc_sysvar, AES_PCGEM shell defaults, AES_MESSAGE AP_TERM/CH_EXIT and AES_INQUIRE APR_NOWAIT/shell buffers. Other queries return zero with zero outputs; AES_SHELL remains unadvertised. | `lib/aes/application.c`, `tests/cuis/gem_launch.c`
+`appl_getinfo` | partial | Native query 7 bits 2 and 3 for FNTS and FSLX, AES_PROCESS ID conversion/appl_search/rsrc_rcfix, AES_OBJECT 3D/objc_sysvar, AES_PCGEM shell defaults, AES_MESSAGE AP_TERM/CH_EXIT and AES_INQUIRE APR_NOWAIT/shell buffers. Other queries return zero with zero outputs; AES_SHELL remains unadvertised. | `lib/aes/application.c`, `tests/cuis/gem_launch.c`
 `mt_appl_init_68k` | available | Initializes the emulator-owned native AES context using the classic image launch record. | `tests/cuis/app_context.c`
 `appl_tplay`, `appl_trecord` | unavailable | Trusted input recording/replay needs an explicit ownership and injection policy. | `include/cuis.h`
 `appl_search` | available | Standard APP_FIRST/NEXT/DESK enumeration with eight-character names, GEM IDs and application/accessory/current-desktop types; negative-mode extended descriptions are not advertised. | `lib/aes/application.c`, `tests/cuis/application.c`
@@ -87,6 +86,9 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `wind_create_grect`, `wind_open_grect`, `wind_calc_grect` | available | GRECT convenience forms use the corresponding bounded classic operations. | `tests/cuis/window_api.c`
 `mt_rsrc_fix_68k`, `mt_rsrc_addr_68k` | available | Validate and stage classic resource relocation and coordinate fixup, including packed colour icons with a 32-bit total length. Look up relocated guest pointers and assignable slots. | `tests/cuis/classic_rcfix.cpp`
 `rsrc_load`, `rsrc_free`, `rsrc_gaddr`, `rsrc_saddr`, `rsrc_obfix`, `rsrc_rcfix` | partial | Classic resources and version 4 files with packed colour icons. `rsrc_rcfix` fixes native classic images in caller storage. For serialized version 4 images, m68k fixes caller objects in place and retains decoded colour icons until `rsrc_free`. Other architectures publish an AES-owned native image. RSX and embedded palette extensions remain separate work. | `tests/cuis/resources.c`, `tests/cuis/gem_resources.c`
+`mt_fnts_create`, `mt_fnts_delete`, `mt_fnts_open`, `mt_fnts_close`, `mt_fnts_do`, `mt_fnts_evnt`, `mt_fnts_update` | available | MagiC font selector lifecycle, modal and windowed, AESPB 180–187. | `tests/cuis/file_selector.c`
+`mt_fnts_get_no_styles`, `mt_fnts_get_style`, `mt_fnts_get_name`, `mt_fnts_get_info`, `mt_fnts_add`, `mt_fnts_remove` | available | VDI catalog and application fonts with 32-bit IDs. | `tests/cuis/file_selector.c`
+`mt_fnts_68k_direct`, `mt_fnts_enable_68k` | available | Classic EVNT and FNTS_ITEM views and display callbacks with per-client opt-in. | `tests/cuis/file_selector.c`, `tests/cuis/application.c`
 `mt_fslx_open`, `mt_fslx_close`, `mt_fslx_getnxtfile`, `mt_fslx_evnt`, `mt_fslx_do`, `mt_fslx_set_flags` | available | Native XFS selector, modal and windowed, AESPB 190–195. | `tests/cuis/file_selector.c`
 `mt_fslx_68k_direct`, `mt_fslx_enable_68k` | available | Live classic events and filter payloads with per-client adapter opt-in. | `tests/cuis/file_selector.c`, `tests/cuis/application.c`
 `fsel_input`, `fsel_exinput` | available | Shared native file selector, caller DTA restoration, wildcard/path handling and extended title. Long names are displayed and XFS aliases returned. | `tests/cuis/gem_selector.c`
