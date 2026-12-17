@@ -207,6 +207,8 @@ WORD mt_objc_find(OBJECT *t, WORD start, WORD depth, WORD x, WORD y, AESGLOBAL *
 { (void)t; (void)start; (void)depth; (void)x; (void)y; (void)g; return hit; }
 WORD mt_objc_offset(OBJECT *t, WORD obj, WORD *x, WORD *y, AESGLOBAL *g)
 { (void)t; (void)obj; (void)g; *x = *y = 0; return 1; }
+WORD mt_graf_slidebox(OBJECT *tree, WORD parent, WORD thumb, WORD vertical, AESGLOBAL *g)
+{ (void)tree; (void)parent; (void)thumb; (void)vertical; (void)g; return 1000; }
 WORD mt_wind_find(WORD x, WORD y, AESGLOBAL *g)
 { (void)x; (void)y; (void)g; return 11; }
 WORD mt_wind_calc_grect(WORD type, WORD kind, const GRECT *r, GRECT *o, AESGLOBAL *g)
@@ -537,7 +539,7 @@ static int fonts(void)
     CHECK(FONT(FNTS_OPEN) && out[0] == 11 && previews == 1);
     memset(ram+512,0,64);
     a[1] = base+512;
-    ram[513] = MU_KEYBD|MU_TIMER; ram[523] = 13; ram[575] = 0x7f; out[9] = 0x7fff;
+    ram[513] = MU_KEYBD|MU_TIMER; ram[523] = 10; ram[575] = 0x7f; out[9] = 0x7fff;
     CHECK(FONT(FNTS_EVNT) && out[0] == 0 && out[1] == FNTS_OK);
     CHECK(out[3] == 0x1234 && out[4] == 0x5678 && out[5] == 12 &&
         (UWORD)out[6] == 0x8000 && out[7] == 1 && out[8] == 0x2000 && out[9] == 0x7fff);

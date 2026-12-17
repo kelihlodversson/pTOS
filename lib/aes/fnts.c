@@ -14,7 +14,9 @@
 #define KIND (NAME|MOVER|CLOSER)
 
 enum {
-    TITLE = 1, FAMILY, STYLE, FAMILY_UP, FAMILY_DOWN, STYLE_UP, STYLE_DOWN,
+    TITLE = 1, FAMILY, STYLE,
+    FAMILY_UP, FAMILY_DOWN, FAMILY_TRACK, FAMILY_THUMB,
+    STYLE_UP, STYLE_DOWN, STYLE_TRACK, STYLE_THUMB,
     FAMILY_BOX, STYLE_BOX, FAMILIES, STYLES = FAMILIES+6,
     POINT_TITLE = STYLES+6, RATIO_TITLE, POINT, RATIO, SMALLER, LARGER,
     SAMPLE_TITLE, PREVIEW, CHECKS, CANCEL = CHECKS+4, OK, SET, MARK, OPTION, OBJECT_COUNT
@@ -35,7 +37,7 @@ struct _fnt_dialog {
     FACE *faces, *selected;
     uint32_t token;
     short vdi, loaded, filters, appearance, handle, flags, checks, button;
-    short family_top, style_top, edit;
+    short family_top, style_top, family_scroll, style_scroll, edit;
     BOOL modal, busy, window_open;
     int32_t point, ratio;
     AESGLOBAL *global;
@@ -347,6 +349,7 @@ void mt_fnts_remove(FNT_DIALOG *dialog, AESGLOBAL *g)
             aes_resource_discard(f);
         }
     }
+    d->family_top = d->style_top = 0;
     memset(d->rows,0,sizeof(d->rows));
 }
 
@@ -363,6 +366,28 @@ static void object(FNT_DIALOG *d, short n, short type, short x, short y,
     if (type == G_BUTTON && (d->appearance & FNTS_3D)) o->ob_flags |= FL3DACT;
 }
 
+static void scrollbar(FNT_DIALOG *d, short up, short x)
+{
+    short down = up+1, track = up+2, thumb = up+3;
+    OBJECT *tree = d->tree;
+    object(d,up,G_BOXCHAR,x,2,2,1,NULL);
+    object(d,down,G_BOXCHAR,x,7,2,1,NULL);
+    object(d,track,G_BOX,x,3,2,4,NULL);
+    object(d,thumb,G_BOX,0,0,2,4,NULL);
+    tree[up].ob_spec.index = 0x01ff1100L;
+    tree[down].ob_spec.index = 0x02ff1100L;
+    tree[track].ob_spec.index = 0x00ff1141L;
+    tree[thumb].ob_spec.index = 0x00ff1178L;
+    if (d->appearance & FNTS_3D) {
+        tree[up].ob_flags |= FL3DACT;
+        tree[down].ob_flags |= FL3DACT;
+        tree[thumb].ob_flags |= FL3DACT;
+    }
+    tree[track].ob_head = tree[track].ob_tail = thumb;
+    tree[track].ob_next = thumb+1;
+    tree[thumb].ob_next = track;
+}
+
 static BOOL layout(FNT_DIALOG *d)
 {
     if (!aes_layout_metrics(&d->metrics,d->global)) return FALSE;
@@ -372,7 +397,8 @@ static BOOL layout(FNT_DIALOG *d)
     if (width > 64) width = 64;
     width &= ~1;
     short body = width/2-3, right = width/2+1;
-    short button = (width-6)/5;
+    short button = aes_selector_button_width(width);
+    short button_gap = aes_selector_button_gap(width,button);
     short footer = 15;
     short height = footer+3; /* Reserve a full text row below the buttons. */
     if (width < 38 || height*line+d->metrics.hbox > d->metrics.height) return FALSE;
@@ -387,16 +413,14 @@ static BOOL layout(FNT_DIALOG *d)
     object(d,TITLE,G_STRING,2,0,width-4,1,"Select font");
     object(d,FAMILY,G_STRING,2,1,body-5,1,"Family");
     object(d,STYLE,G_STRING,right,1,body-5,1,"Style");
-    object(d,FAMILY_UP,G_BUTTON,width/2-6,1,2,1,"^");
-    object(d,FAMILY_DOWN,G_BUTTON,width/2-3,1,2,1,"v");
-    object(d,STYLE_UP,G_BUTTON,width-7,1,2,1,"^");
-    object(d,STYLE_DOWN,G_BUTTON,width-4,1,2,1,"v");
-    object(d,FAMILY_BOX,G_BOX,2,2,body,6,NULL);
-    object(d,STYLE_BOX,G_BOX,right,2,body,6,NULL);
+    scrollbar(d,FAMILY_UP,2+body-2);
+    scrollbar(d,STYLE_UP,right+body-2);
+    object(d,FAMILY_BOX,G_BOX,2,2,body-2,6,NULL);
+    object(d,STYLE_BOX,G_BOX,right,2,body-2,6,NULL);
     d->tree[FAMILY_BOX].ob_spec.index = d->tree[STYLE_BOX].ob_spec.index = 0x00011170L;
     for (short n = 0; n < 6; ++n) {
-        object(d,FAMILIES+n,G_STRING,3,2+n,body-2,1,d->labels[n]);
-        object(d,STYLES+n,G_STRING,right+1,2+n,body-2,1,d->labels[6+n]);
+        object(d,FAMILIES+n,G_STRING,3,2+n,body-4,1,d->labels[n]);
+        object(d,STYLES+n,G_STRING,right+1,2+n,body-4,1,d->labels[6+n]);
     }
     object(d,POINT_TITLE,G_STRING,2,8,body,1,"Size (pt)");
     object(d,RATIO_TITLE,G_STRING,right,8,body,1,"Width / height");
@@ -416,7 +440,7 @@ static BOOL layout(FNT_DIALOG *d)
     object(d,MARK,G_BUTTON,3+button,footer+1,button,1,"Mark");
     copy_text(d->option_label,d->option,button);
     object(d,OPTION,G_BUTTON,4+2*button,footer+1,button,1,d->option_label);
-    object(d,OK,G_BUTTON,width-3-2*button,footer+1,button,1,"OK");
+    object(d,OK,G_BUTTON,width-2-2*button-button_gap,footer+1,button,1,"OK");
     object(d,CANCEL,G_BUTTON,width-2-button,footer+1,button,1,"Cancel");
     d->tree[OK].ob_flags |= DEFAULT;
     return TRUE;
@@ -430,6 +454,7 @@ static void hide(OBJECT *o, BOOL hidden)
 
 static void select_face(FNT_DIALOG *d, FACE *face)
 {
+    if (face && d->selected && !same_family(face,d->selected)) d->style_top = 0;
     d->selected = face;
     if (!face) return;
     short family = 0, style = 0;
@@ -441,8 +466,10 @@ static void select_face(FNT_DIALOG *d, FACE *face)
         previous = f;
     }
     if (style) --family;
-    if (family < d->family_top || family >= d->family_top+6) d->family_top = family;
-    if (style < d->style_top || style >= d->style_top+6) d->style_top = style;
+    if (family < d->family_top) d->family_top = family;
+    if (family >= d->family_top+6) d->family_top = family-5;
+    if (style < d->style_top) d->style_top = style;
+    if (style >= d->style_top+6) d->style_top = style-5;
 }
 
 static void initial(FNT_DIALOG *d, short flags, int32_t id, int32_t pt, int32_t ratio)
@@ -477,6 +504,21 @@ static void number(char *out, int32_t value)
     *out = 0;
 }
 
+static short update_scrollbar(FNT_DIALOG *d, short up, short count, short first)
+{
+    OBJECT *bar = d->tree+up;
+    short height = bar[2].ob_height;
+    short max = count > 6 ? count-6 : 0;
+    short size = max ? (LONG)height*6/count : height;
+    if (size < d->metrics.hchar) size = d->metrics.hchar;
+    bar[0].ob_state = first > 0 ? NORMAL : DISABLED;
+    bar[1].ob_state = first < max ? NORMAL : DISABLED;
+    bar[2].ob_state = bar[3].ob_state = max ? NORMAL : DISABLED;
+    bar[3].ob_height = size;
+    bar[3].ob_y = max ? (LONG)(height-size)*first/max : 0;
+    return max;
+}
+
 static void rows(FNT_DIALOG *d)
 {
     short family = 0, style = 0;
@@ -494,10 +536,8 @@ static void rows(FNT_DIALOG *d)
         }
         previous = f;
     }
-    d->tree[FAMILY_UP].ob_state = d->family_top ? NORMAL : DISABLED;
-    d->tree[FAMILY_DOWN].ob_state = family > d->family_top+6 ? NORMAL : DISABLED;
-    d->tree[STYLE_UP].ob_state = d->style_top ? NORMAL : DISABLED;
-    d->tree[STYLE_DOWN].ob_state = style > d->style_top+6 ? NORMAL : DISABLED;
+    d->family_scroll = update_scrollbar(d,FAMILY_UP,family,d->family_top);
+    d->style_scroll = update_scrollbar(d,STYLE_UP,style,d->style_top);
     for (short n = 0; n < 12; ++n) {
         OBJECT *o = d->tree+(n < 6 ? FAMILIES+n : STYLES+n-6);
         FACE *f = d->rows[n];
@@ -589,7 +629,7 @@ static BOOL paint(FNT_DIALOG *d, const FNTS_BRIDGE *bridge)
     d->tree[0].ob_x = rect.g_x;
     d->tree[0].ob_y = rect.g_y;
     rows(d);
-    BOOL ok = mt_objc_draw(d->tree,0,1,rect.g_x,rect.g_y,rect.g_w,rect.g_h,g);
+    BOOL ok = mt_objc_draw(d->tree,0,2,rect.g_x,rect.g_y,rect.g_w,rect.g_h,g);
     if (ok) ok = preview(d,bridge);
     if (!d->modal && !mt_wind_draw_end(&scope,g)) ok = FALSE;
     return ok;
@@ -632,20 +672,39 @@ static void step_point(FNT_DIALOG *d, BOOL larger)
     }
 }
 
-static void click(FNT_DIALOG *d, short obj, BOOL twice)
+static void scroll(FNT_DIALOG *d, short obj, short my)
+{
+    BOOL family = obj < STYLE_UP;
+    short up = family ? FAMILY_UP : STYLE_UP;
+    short *first = family ? &d->family_top : &d->style_top;
+    short max = family ? d->family_scroll : d->style_scroll;
+    short track = up+2, thumb = up+3;
+    if (obj == up) --*first;
+    else if (obj == up+1) ++*first;
+    else if (obj == thumb) {
+        WORD pos = mt_graf_slidebox(d->tree,track,thumb,TRUE,d->global);
+        *first = ((LONG)pos*max+500)/1000;
+    } else {
+        WORD x, y;
+        if (mt_objc_offset(d->tree,track,&x,&y,d->global)) {
+            short pos = my-y, height = d->tree[track].ob_height;
+            if (pos < 0) pos = 0;
+            if (pos > height) pos = height;
+            *first = (LONG)pos*max/height;
+        }
+    }
+}
+
+static void click(FNT_DIALOG *d, short obj, const EVNT *event)
 {
     if (d->edit) end_edit(d);
     if (obj >= FAMILIES && obj < POINT_TITLE) {
         FACE *f = d->rows[obj-FAMILIES];
         if (f) {
-            if (obj < STYLES && (!d->selected || !same_family(f,d->selected))) d->style_top = 0;
             select_face(d,f);
-            if (twice) d->button = FNTS_OK;
+            if (event->mclicks > 1) d->button = FNTS_OK;
         }
-    } else if (obj == FAMILY_UP) --d->family_top;
-    else if (obj == FAMILY_DOWN) ++d->family_top;
-    else if (obj == STYLE_UP) --d->style_top;
-    else if (obj == STYLE_DOWN) ++d->style_top;
+    } else if (obj >= FAMILY_UP && obj <= STYLE_THUMB) scroll(d,obj,event->my);
     else if (obj >= CHECKS && obj < CANCEL) d->checks ^= 1 << (obj-CHECKS);
     else if (obj >= CANCEL && obj <= OPTION) d->button = obj-CANCEL+FNTS_CANCEL;
     else if (obj == SMALLER || obj == LARGER) step_point(d,obj == LARGER);
@@ -663,7 +722,7 @@ static BOOL keyboard(FNT_DIALOG *d, short key)
         else d->button = FNTS_CANCEL;
         return TRUE;
     }
-    if (ch == 13) {
+    if (ch == 13 || ch == 10) {
         if (d->edit) end_edit(d);
         else if (d->selected) d->button = FNTS_OK;
         return TRUE;
@@ -716,9 +775,9 @@ static BOOL service(FNT_DIALOG *d, EVNT *event, const FNTS_BRIDGE *bridge)
 unrelated:
     if (!d->button && (bits & MU_BUTTON) && (event->mbutton & 1) &&
         (d->modal || mt_wind_find(event->mx,event->my,g) == d->handle)) {
-        short obj = mt_objc_find(d->tree,0,1,event->mx,event->my,g);
+        short obj = mt_objc_find(d->tree,0,2,event->mx,event->my,g);
         if (obj > 0 && !(d->tree[obj].ob_state & DISABLED)) {
-            click(d,obj,event->mclicks > 1);
+            click(d,obj,event);
             event->mwhich &= ~MU_BUTTON;
         }
     }
