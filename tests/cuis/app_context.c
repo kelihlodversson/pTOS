@@ -266,3 +266,5 @@ int main(void)
     __builtin_printf("AES explicit context allocation, sharing, rollback and exit: PASS\n");
     return 0;
 }
+
+void aes_fslx_reset(AESGLOBAL *global) { (void)global; }

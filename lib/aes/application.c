@@ -232,6 +232,12 @@ int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
     return result;
 }
 
+void mt_fslx_enable_68k(AESGLOBAL *global)
+{
+    if (global && global->ap_4resv == CLASSIC_CONTEXT_TAG && aes_app_context(global))
+        aes_app_context(global)->classic_fslx = TRUE;
+}
+
 int16_t mt_evnt_prepare_68k(AESGLOBAL *global)
 {
     return registered(global) && !aes_event_interrupted(global) && aes_end_legacy_redraw(global);
@@ -267,6 +273,7 @@ AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global)
 
 static void reset_adapters(AESGLOBAL *global)
 {
+    aes_fslx_reset(global);
     aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
 #if !defined(__m68k__)
     aes_classic_trees_reset(global);
@@ -280,6 +287,7 @@ int16_t mt_appl_abandon_68k(AESGLOBAL *global)
     unsigned int i;
     if (!global || global->ap_id <= 0 || global->ap_4resv != CLASSIC_CONTEXT_TAG) return 0;
     app = aes_app_context(global);
+    if (app->selector_busy) return 0;
     app->resources.close_pending = FALSE;
     if (app->session >= 0) {
         /* These descriptors belonged to the departed PROCESS. The same
@@ -298,6 +306,7 @@ short mt_appl_exit(AESGLOBAL *global)
     AES_APP_CONTEXT *context;
     if (!global || global->ap_id <= 0) return 0;
     context = aes_app_context(global);
+    if (context->selector_busy) return 0;
     if (context->session >= 0) {
         LONG close = cuis_call6(CUIS_ENDPOINT_FD,context->session,CUIS_FD_RELEASE,0,0,0,0);
         if (close < 0 && close != EIHNDL) return 0;
@@ -355,6 +364,11 @@ short mt_appl_getinfo(short type, short *a, short *b, short *c, short *d, AESGLO
     if (b) *b = 0;
     if (c) *c = 0;
     if (d) *d = 0;
+    if (type == AES_WDIALOG && registered(global) &&
+        (global->ap_4resv != CLASSIC_CONTEXT_TAG || aes_app_context(global)->classic_fslx)) {
+        if (a) *a = 8; /* Extended file selector. */
+        return 1;
+    }
     if (type == AES_PROCESS && registered(global)) {
         if (b) *b = 1; /* MiNT/AES ID conversion; scheduling remains cooperative. */
         if (c) *c = 1; /* Standard APP_FIRST/NEXT/DESK enumeration. */

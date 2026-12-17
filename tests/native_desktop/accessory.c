@@ -1,5 +1,7 @@
 /* Native GEM accessory for the console-first virtual machine desktop builds. */
 #include <gem.h>
+#include "aesopcodes.h"
+#include "../../aes/gemsuper.h"
 #include <string.h>
 #include <unistd.h>
 #include "../x32_desktop/window_paint.h"
@@ -28,6 +30,35 @@ static int native_messages(short sender)
     return mt_appl_exit(&receiver) && ok;
 }
 
+/* Exercise the native AESPB envelope and the initial CDIS window paint
+ * without requiring another round of input from the desktop driver. */
+static int native_selector(void)
+{
+    short control[] = {FSLX_OPEN,6,1,6,1}, out[4], features;
+    char path[128] = "C:\\", name[64] = "New long document.txt";
+    char masks[] = "*.TXT\0*\0";
+    short in[] = {-1,-1,sizeof(path),sizeof(name),SORTBYNAME,GETMULTI};
+    intptr_t args[] = {0,(intptr_t)path,(intptr_t)name,(intptr_t)masks,0,0};
+    intptr_t result[2] = {0,0};
+    AESPB pb = {control,&aes_global,in,out,args,result};
+    EVNT ev = {0};
+    XFSL_DIALOG *dialog;
+    if (!appl_getinfo(AES_WDIALOG,&features,NULL,NULL,NULL) || !(features & 8)) return 0;
+    control[3] = 5;
+    if (!aes(&pb)) return 0;
+    control[3] = 6;
+    if (aes(&pb) || !result[0] || out[0] <= 0) return 0;
+    dialog = (XFSL_DIALOG *)result[0];
+    ev.mwhich = MU_MESAG|MU_TIMER;
+    ev.msg[0] = WM_CLOSED; ev.msg[3] = out[0];
+    control[0] = FSLX_EVNT; control[1] = 0; control[2] = control[3] = 4;
+    args[0] = result[0]; args[1] = (intptr_t)&ev;
+    args[2] = (intptr_t)path; args[3] = (intptr_t)name;
+    if (aes(&pb) || out[0] || out[1] || ev.mwhich != MU_TIMER ||
+        strcmp(name,"New long document.txt") || strcmp(path,"C:\\")) return 0;
+    return mt_fslx_close(dialog,&aes_global);
+}
+
 int main(void)
 {
     short id, events, message[8], key = 0;
@@ -48,6 +79,10 @@ int main(void)
         return 1;
     }
 
+    if (!native_selector()) {
+        RECORD("Native desktop accessory: FAIL (file selector)\r\n");
+        return 1;
+    }
     window = wind_create(NAME | CLOSER | MOVER,48,64,200,124);
     if (window <= 0) { RECORD("Native desktop accessory: FAIL (create)\r\n"); return 1; }
     if (!wind_set_str(window,WF_NAME,"Native desktop probe")) { RECORD("Native desktop accessory: FAIL (name)\r\n"); return 1; }

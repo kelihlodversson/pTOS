@@ -1,15 +1,14 @@
 /* Standard GEM file selection over the original AES selector and resources.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later. */
 #include "fsel_context.h"
-#include "directory.h"
+#include "fslx.h"
 #include "application.h"
 #include "transport.h"
 #include "resource_context.h"
 #include "gemlayout.h"
-#include "gemobjbounds.h"
-#include "gemobjtree.h"
-#include "app_context.h"
 #include "gemerror.h"
+#include "directory.h"
+#include "vfs_path.h"
 #include "string.h"
 
 static BOOL checked_string(const char *text, ULONG size)
@@ -19,145 +18,155 @@ static BOOL checked_string(const char *text, ULONG size)
     for (i = 0; i < size; i++) if (!text[i]) return TRUE;
     return FALSE;
 }
-void aes_fsel_draw(FSEL_CONTEXT *aes_fsel, OBJECT *tree, WORD object, WORD depth)
+BOOL aes_fsel_prepare(FSEL_CONTEXT *c, AESGLOBAL *global)
 {
-    FSEL_CONTEXT *c = aes_fsel;
-    if (c->ok && !mt_objc_draw(tree,object,depth,c->clip.g_x,c->clip.g_y,c->clip.g_w,c->clip.g_h,c->global)) c->ok = FALSE;
-}
-void aes_fsel_change(FSEL_CONTEXT *aes_fsel, OBJECT *tree, WORD object, UWORD state, WORD redraw)
-{
-    FSEL_CONTEXT *c = aes_fsel;
-    if (c->ok && !mt_objc_change(tree,object,0,c->clip.g_x,c->clip.g_y,c->clip.g_w,c->clip.g_h,state,redraw,c->global)) c->ok = FALSE;
-}
-void aes_fsel_rect(FSEL_CONTEXT *aes_fsel, OBJECT *tree, WORD object, GRECT *rect)
-{
-    LONG x, y, width, height;
-    ob_offset(tree,object,&rect->g_x,&rect->g_y);
-    x = rect->g_x; y = rect->g_y;
-    ob_3d_bounds(tree+object,0,FALSE,&x,&y,&width,&height);
-    if (x < -32768 || x > 32767 || y < -32768 || y > 32767 ||
-        width <= 0 || width > 32767 || height <= 0 || height > 32767) {
-        aes_fsel->ok = FALSE; rect->g_w = rect->g_h = 0; return;
+    WORD count, i;
+    c->session = aes_application_session(global);
+    c->global = global;
+    c->ok = TRUE;
+    if (c->session < 0 || !aes_layout_metrics(&c->metrics,global)) return FALSE;
+    count = gem_fsel_copy(c->objects,c->teds,c->text);
+    c->trees[FSELECTR] = c->objects;
+    for (i = 0; i < count; i++)
+        rs_obfix_metrics(c->objects,i,c->metrics.wchar,c->metrics.hchar,c->metrics.width);
+    if (c->metrics.wchar <= 0) return FALSE;
+    aes_fsel_start(c);
+    /* Preserve the original button positions on screen while giving long
+     * names the available space between the list and the drive buttons. */
+    {
+        OBJECT *t = c->objects;
+        WORD cell = c->metrics.wchar;
+        WORD extra = (c->metrics.width-c->bounds.g_w-2*cell)/(2*cell);
+        if (extra > 15) extra = 15;
+        if (extra > 0) {
+            extra *= 2*cell;
+            t->ob_width += extra;
+            t[FSDIRECT].ob_width += extra;
+            t[FSSELECT].ob_width += extra;
+            t[FSDRVTXT].ob_x += extra;
+            t[FSDRIVES].ob_x += extra;
+            t[FILEAREA].ob_width += extra;
+            t[FTITLE].ob_width += extra;
+            t[SCRLBAR].ob_x += extra;
+            t[FILEBOX].ob_width += extra;
+            for (i = F1NAME; i <= F9NAME; i++) t[i].ob_width += extra;
+            t[FSOK].ob_x += extra/2;
+            t[FSCANCEL].ob_x += extra/2;
+            ob_center_metrics(t,&c->bounds,c->metrics.width,c->metrics.height,c->metrics.hbox);
+        }
     }
-    rect->g_x = x; rect->g_y = y; rect->g_w = width; rect->g_h = height;
-}
-void aes_fsel_clip(FSEL_CONTEXT *aes_fsel, const GRECT *rect) { aes_fsel->clip = *rect; }
-void aes_fsel_get_clip(FSEL_CONTEXT *aes_fsel, GRECT *rect) { *rect = aes_fsel->clip; }
-void aes_fsel_pointer(FSEL_CONTEXT *aes_fsel, WORD *x, WORD *y)
-{
-    if (aes_fsel->ok && !mt_graf_mkstate(x,y,NULL,NULL,aes_fsel->global)) aes_fsel->ok = FALSE;
-}
-void aes_fsel_cursor(FSEL_CONTEXT *aes_fsel, WORD mode)
-{
-    if (aes_fsel->ok && !mt_graf_mouse(mode,NULL,aes_fsel->global)) aes_fsel->ok = FALSE;
-}
-WORD aes_fsel_form(FSEL_CONTEXT *aes_fsel, OBJECT *tree, WORD start)
-{
-    WORD object = aes_fsel->ok ? mt_form_do(tree,start,aes_fsel->global) : 0;
-    if (!object) aes_fsel->ok = FALSE;
-    return object ? object : FSCANCEL;
-}
-WORD aes_fsel_dial(FSEL_CONTEXT *aes_fsel, WORD kind, GRECT *small, GRECT *large)
-{
-    WORD result;
-    if (aes_fsel->layer.token && (kind == FMD_START || kind == FMD_FINISH)) return 1;
-    if (kind == FMD_FINISH && !aes_fsel->dial) return 1;
-    if (kind != FMD_FINISH && !aes_fsel->ok) return 0;
-    result = mt_form_dial(kind,small->g_x,small->g_y,small->g_w,small->g_h,
-                         large->g_x,large->g_y,large->g_w,large->g_h,aes_fsel->global);
-    if (!result) aes_fsel->ok = FALSE;
-    if (result && kind == FMD_START) aes_fsel->dial = TRUE;
-    if (kind == FMD_FINISH) {
-        if (!result) (void)aes_frames_dialog(FALSE,aes_fsel->global);
-        aes_fsel->dial = FALSE;
+    /* Give sorting its own GEM object and hit area. The remaining objects
+     * in the resource copy belong to other trees and are unused here. */
+    {
+        OBJECT *t = c->objects, *sort = t+FS_SORT, *mask = t+FTITLE;
+        if (count != FS_SORT || count >= RS_NOBS) return FALSE;
+        t[FSCANCEL].ob_flags &= ~LASTOB;
+        *sort = *mask;
+        sort->ob_flags |= LASTOB;
+        sort->ob_next = FTITLE;
+        t[FCLSBOX].ob_next = FS_SORT;
+        sort->ob_width = 10*c->metrics.wchar;
+        mask->ob_x += sort->ob_width;
+        mask->ob_width -= sort->ob_width;
+        c->sort_text = *mask->ob_spec.tedinfo;
+        sort->ob_spec.tedinfo = &c->sort_text;
+        c->sort_text.te_color = (c->sort_text.te_color & 0xff00) | (IP_SOLID<<4) | LWHITE;
     }
-    return result;
+    if (c->bounds.g_x < 0 || c->bounds.g_y < 0 || c->bounds.g_w <= 0 || c->bounds.g_h <= 0 ||
+        (LONG)c->bounds.g_x+c->bounds.g_w > c->metrics.width || (LONG)c->bounds.g_y+c->bounds.g_h > c->metrics.height) return FALSE;
+    c->drives = aes_drive_map();
+    if (!c->ok || c->drives < 0) return FALSE;
+    return TRUE;
 }
-WORD aes_fsel_slide(FSEL_CONTEXT *aes_fsel, OBJECT *tree, WORD parent, WORD child, WORD vertical)
+
+BOOL aes_fsel_begin(FSEL_CONTEXT *c)
 {
-    WORD value = aes_fsel->ok ? mt_graf_slidebox(tree,parent,child,vertical,aes_fsel->global) : -1;
-    if (value < 0) { aes_fsel->ok = FALSE; return 0; }
-    return value;
+    AESGLOBAL *global = c->global;
+    if (cuis_call6(CUIS_DISPLAY_LOCK,c->session,1,1,0,0,0) != E_OK) return FALSE;
+    c->display = TRUE;
+    if (cuis_call6(CUIS_MOUSE_LOCK,c->session,1,1,0,0,0) != E_OK) return FALSE;
+    c->mouse = TRUE;
+    if (cuis_call6(CUIS_KEYBOARD_LOCK,c->session,1,0,0,0,0) != E_OK) return FALSE;
+    c->keyboard = TRUE;
+    if (!aes_frames_suspend(global)) return FALSE;
+    c->overlay = TRUE;
+    if (!aes_overlay_open(global,&c->bounds,&c->layer) || !aes_overlay_show(&c->layer)) return FALSE;
+    return TRUE;
 }
-WORD aes_fsel_error(FSEL_CONTEXT *aes_fsel, WORD error)
+
+void aes_fsel_end(FSEL_CONTEXT *c)
 {
-    WORD result = aes_fsel->ok ? mt_form_error(error,aes_fsel->global) : 0;
-    if (!result) aes_fsel->ok = FALSE;
-    return result;
+    AESGLOBAL *global = c->global;
+    if (!aes_overlay_close(global,&c->layer)) c->ok = FALSE;
+    if (c->keyboard && cuis_call6(CUIS_KEYBOARD_LOCK,c->session,0,0,0,0,0) != E_OK) c->ok = FALSE;
+    if (c->mouse && cuis_call6(CUIS_MOUSE_LOCK,c->session,0,0,0,0,0) != E_OK) c->ok = FALSE;
+    if (c->display && cuis_call6(CUIS_DISPLAY_LOCK,c->session,0,0,0,0,0) != E_OK) c->ok = FALSE;
+    if (c->overlay) aes_frames_resume(global);
 }
-WORD aes_fsel_show(FSEL_CONTEXT *aes_fsel, WORD string, WORD *number, WORD button)
+
+/* Dgetpath uses one-based drives. Resolve relative masks without changing
+ * the caller's current drive or its per-drive working directories. */
+static BOOL classic_path(const char *source, char *directory, char *masks)
 {
-    WORD result;
-    (void)number;
-    if (!aes_fsel->ok || string != ALFSMEM) return 0;
-    result = mt_form_alert(button,rs_fstr[string],aes_fsel->global);
-    if (!result) aes_fsel->ok = FALSE;
-    return result;
-}
-WORD aes_fsel_drive(FSEL_CONTEXT *aes_fsel)
-{
-    LONG result = (LONG)aes_gemdos_call(0x19,0,0,0);
-    if (result < 0 || result > 25) { aes_fsel->ok = FALSE; return 0; }
-    return result;
-}
-void aes_fsel_copy_screen(FSEL_CONTEXT *aes_fsel, WORD sx, WORD sy, WORD dx, WORD dy, WORD width, WORD height)
-{
-    FSEL_CONTEXT *c = aes_fsel;
-    WORD points[8], clip[4];
-    WORD handle = aes_app_context(c->global)->graphics.surface_handle;
-    if (!c->ok || width <= 0 || height <= 0) return;
-    points[0] = sx; points[1] = sy;
-    points[2] = sx+width-1; points[3] = sy+height-1;
-    points[4] = dx; points[5] = dy;
-    points[6] = dx+width-1; points[7] = dy+height-1;
-    clip[0] = c->clip.g_x; clip[1] = c->clip.g_y;
-    clip[2] = clip[0]+c->clip.g_w-1; clip[3] = clip[1]+c->clip.g_h-1;
-    if (aes_vdi_copy_region(handle,points,clip) != E_OK) c->ok = FALSE;
+    char cwd[GEMDOS_DGETPATH_CAPACITY];
+    LONG active = vfs_has_drive(source) ? 0 : (LONG)aes_gemdos_call(0x19,0,0,0);
+    WORD drive = vfs_path_drive(active,&source);
+    ULONG used = 3;
+    if (drive < 0) return FALSE;
+    strcpy(directory,"A:\\");
+    directory[0] += drive;
+    if (!vfs_separator(*source)) {
+        const char *part;
+        LONG rc = (LONG)aes_gemdos_call(GEMDOS_DGETPATH,(uintptr_t)cwd,drive+1,0);
+        if (rc == ENSMEM) return FALSE;
+        if (rc == E_OK) {
+            part = vfs_skip_separators(cwd);
+            if (used+strlen(part)+1 >= MAXPATHLEN) return FALSE;
+            strcpy(directory+used,part);
+            used += strlen(part);
+            if (!vfs_separator(directory[used-1])) directory[used++] = '\\';
+        }
+    }
+    source = vfs_skip_separators(source);
+    for (;;) {
+        const char *end = vfs_component_end(source);
+        ULONG n = end-source;
+        if (!*end) break;
+        if (n == 2 && !strncmp(source,"..",2)) {
+            if (used > 3) {
+                used--;
+                while (used > 3 && !vfs_separator(directory[used-1])) used--;
+            }
+        } else if (n != 1 || *source != '.') {
+            if (used+n+1 >= MAXPATHLEN) return FALSE;
+            memcpy(directory+used,source,n);
+            used += n;
+            directory[used++] = '\\';
+        }
+        source = vfs_skip_separators(end);
+    }
+    directory[used] = 0;
+    if (!*source) source = "*.*";
+    if (used+strlen(source) >= MAXPATHLEN) return FALSE;
+    strcpy(masks,source);
+    masks[strlen(source)+1] = 0;
+    return TRUE;
 }
 
 WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *title, AESGLOBAL *global)
 {
-    FSEL_CONTEXT c = { 0 };
-    FSEL_CONTEXT *aes_fsel = &c;
-    WORD count, i, result = 0, pressed = 0;
-    char staged_path[MAXPATHLEN], staged_selection[LEN_ZFNAME];
-    BOOL display = FALSE, mouse = FALSE, keyboard = FALSE, overlay = FALSE;
-    c.session = aes_application_session(global); c.global = global; c.ok = TRUE;
-    if (c.session < 0 || !button || !checked_string(path,sizeof(staged_path)) ||
-        !checked_string(selection,sizeof(staged_selection)) || (title && !checked_string(title,128)) ||
-        !aes_layout_metrics(&c.metrics,global)) return 0;
-    strcpy(staged_path,path); strcpy(staged_selection,selection);
-    count = gem_fsel_copy(c.objects,c.teds,c.text);
-    c.trees[FSELECTR] = c.objects;
-    for (i = 0; i < count; i++)
-        rs_obfix_metrics(c.objects,i,c.metrics.wchar,c.metrics.hchar,c.metrics.width);
-    c.screen.g_w = c.metrics.width; c.screen.g_h = c.metrics.height;
-    c.center.g_x = c.metrics.width/2; c.center.g_y = c.metrics.height/2;
-    aes_fsel_start(aes_fsel);
-    if (c.bounds.g_x < 0 || c.bounds.g_y < 0 || c.bounds.g_w <= 0 || c.bounds.g_h <= 0 ||
-        (LONG)c.bounds.g_x+c.bounds.g_w > c.metrics.width || (LONG)c.bounds.g_y+c.bounds.g_h > c.metrics.height) goto done;
-    c.drives = aes_drive_map();
-    if (!c.ok || c.drives < 0) goto done;
-    if (cuis_call6(CUIS_DISPLAY_LOCK,c.session,1,1,0,0,0) != E_OK) goto done;
-    display = TRUE;
-    if (cuis_call6(CUIS_MOUSE_LOCK,c.session,1,1,0,0,0) != E_OK) goto done;
-    mouse = TRUE;
-    if (cuis_call6(CUIS_KEYBOARD_LOCK,c.session,1,0,0,0,0) != E_OK) goto done;
-    keyboard = TRUE;
-    if (!aes_frames_suspend(global)) goto done;
-    overlay = TRUE;
-    if (!aes_overlay_open(global,&c.bounds,&c.layer) || !aes_overlay_show(&c.layer)) goto done;
-    result = aes_fsel_core(aes_fsel, staged_path,staged_selection,&pressed,(char *)title);
-    if (!c.ok) result = 0;
-done:
-    if (c.dial) (void)aes_fsel_dial(aes_fsel, FMD_FINISH,&c.center,&c.bounds);
-    if (!aes_overlay_close(global,&c.layer)) c.ok = FALSE;
-    if (keyboard && cuis_call6(CUIS_KEYBOARD_LOCK,c.session,0,0,0,0,0) != E_OK) c.ok = FALSE;
-    if (mouse && cuis_call6(CUIS_MOUSE_LOCK,c.session,0,0,0,0,0) != E_OK) c.ok = FALSE;
-    if (display && cuis_call6(CUIS_DISPLAY_LOCK,c.session,0,0,0,0,0) != E_OK) c.ok = FALSE;
-    if (overlay) aes_frames_resume(global);
-    if (!result || !c.ok || (pressed != 0 && pressed != 1)) return 0;
-    strcpy(path,staged_path); strcpy(selection,staged_selection); *button = pressed;
+    char directory[MAXPATHLEN], masks[MAXPATHLEN+1], name[LEN_ZFNAME];
+    WORD pressed, sort = SORTBYNAME;
+    XFSL_DIALOG *d;
+    if (!button || !checked_string(path,sizeof(directory)) ||
+        !checked_string(selection,sizeof(name))) return 0;
+    if (!classic_path(path,directory,masks)) return 0;
+    strcpy(name,selection);
+    d = aes_fslx_start(title,-1,-1,NULL,directory,sizeof(directory),name,sizeof(name),
+                       masks,NULL,NULL,&sort,0,&pressed,NULL,NULL,global,NULL,FSLX_CLASSIC);
+    if (!d) return 0;
+    if (!mt_fslx_close(d,global)) return 0;
+    strcpy(path,directory); strcpy(selection,name); *button = pressed;
     return 1;
 }
 

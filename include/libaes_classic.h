@@ -35,6 +35,21 @@ typedef struct {
     libaes_classic_span transient[4];
 } libaes_classic_memory;
 
+/* Called by adapters providing the full FSLX envelope and callback ABI. */
+void mt_fslx_enable_68k(AESGLOBAL *host_global);
+
+/* Reserve a distinct, even-addressed scratch span in guest memory for
+ * each active dispatch with a filter. libaes writes the classic payloads.
+ * The synchronous executor only calls routine(path,name,xattr) and sets
+ * interrupted on guest exit or fault. No argument survives that call. */
+#define LIBAES_FSLX_SCRATCH 1842u
+typedef int16_t (*libaes_classic_filter)(void *context, uint32_t routine,
+    uint32_t path, uint32_t name, uint32_t xattr, int16_t *interrupted);
+int16_t mt_fslx_68k_direct(uint16_t opcode, const int16_t *in, int16_t *out,
+    const uint32_t *addresses, uint32_t *results, AESGLOBAL *global,
+    const libaes_classic_memory *memory, libaes_classic_span scratch,
+    libaes_classic_filter filter, void *context);
+
 /* Invoke the emulated routine with an encoded 30-byte classic PARMBLK.
  * Set interrupted when the guest has exited or faulted during the callback. */
 typedef int16_t (*libaes_classic_userdef)(void *context, uint32_t routine,

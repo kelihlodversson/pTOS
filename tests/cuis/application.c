@@ -2427,6 +2427,7 @@ int main(void)
     if (sizeof(unsigned long) > 4) CHECK(evnt_timer((unsigned long)(1ULL << 32)) == 0 && delays == count);
     failure = EACCDN; CHECK(evnt_timer(1) == 0); failure = 0;
     CHECK(appl_getinfo(32767, &a, &b, &c, &d) == 0 && !(a | b | c | d));
+    CHECK(appl_getinfo(AES_WDIALOG,&a,&b,&c,&d) && a == 8 && !b && !c && !d);
     CHECK(appl_getinfo(AES_PROCESS, &a, &b, &c, &d) == 1 && a == 0 && b == 1 && c == 1 && d == 1);
     CHECK(appl_getinfo(AES_OBJECT, &a, &b, &c, &d) == 1 && a == 1 && b == 1 && c == 0 && d == 0);
     CHECK(appl_getinfo(AES_MESSAGE, &a, &b, &c, &d) == 1 && a == 0x28 && !b && !c && !d);
@@ -2482,6 +2483,9 @@ int main(void)
         label_result = 0; pid = 7; client_id = 7;
         const AES_PRG_LAUNCH classic = {"GemTest.Prg", "", "", 1, FALSE};
         CHECK(mt_appl_init_68k(&other,&classic) == 7);
+        CHECK(!mt_appl_getinfo(AES_WDIALOG,&a,&b,&c,&d,&other) && !(a|b|c|d));
+        mt_fslx_enable_68k(&other);
+        CHECK(mt_appl_getinfo(AES_WDIALOG,&a,&b,&c,&d,&other) && a == 8 && !(b|c|d));
         aes_app_context(&other)->classic_trees.interrupted = TRUE;
         CHECK(!mt_evnt_prepare_68k(&other) && !mt_evnt_mesag(result,&other) && !mt_evnt_timer(10,&other));
         live = FALSE; /* The worker's kernel endpoint is already retired. */
@@ -2557,3 +2561,5 @@ int main(void)
     proc_status_text = NULL;
     return 0;
 }
+
+void aes_fslx_reset(AESGLOBAL *global) { (void)global; }

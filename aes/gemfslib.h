@@ -10,7 +10,6 @@
 #ifndef GEMFSLIB_H
 #define GEMFSLIB_H
 
-WORD fs_input(AES_FSEL_PARAM char *pipath, char *pisel, WORD *pbutton, char *pilabel);
 void fs_start(AES_FSEL_PARAM0);
 
 #endif

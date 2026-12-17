@@ -1,6 +1,7 @@
 /* Classic GEM parameter-block entry for in-process userspace dispatch. */
 #include "emutos.h"
 #include "aesdefs.h"
+#include "fslx.h"
 #include "gemsuper.h"
 #include "libaes.h"
 #include "gemobjop.h"
@@ -70,6 +71,12 @@ static const struct aes_shape shapes[] = {
     [GRAF_MKSTATE] = { 0, 5, 0, 0, TRUE },
     [SCRP_READ] = { 0, 1, 1, 0, TRUE },
     [SCRP_WRITE] = { 0, 1, 1, 0, TRUE },
+    [FSLX_OPEN] = { 6, 1, 6, 1, TRUE },
+    [FSLX_CLOSE] = { 0, 1, 1, 0, TRUE },
+    [FSLX_GETNXTFILE] = { 0, 1, 2, 0, TRUE },
+    [FSLX_EVNT] = { 0, 4, 4, 1, TRUE },
+    [FSLX_DO] = { 4, 4, 6, 2, TRUE },
+    [FSLX_SET_FLAGS] = { 2, 2, 0, 0, TRUE },
     [FSEL_INPUT] = { 0, 2, 2, 0, TRUE },
     [FSEL_EXINPUT] = { 0, 2, 3, 0, TRUE },
     [WIND_CREATE] = { 5, 1, 0, 0, TRUE },
@@ -463,6 +470,23 @@ static BOOL valid_operands(WORD opcode, const WORD *in, const intptr_t *a,
     }
     case GRAF_MOUSE:
         return in[0] != USER_DEF || accessible(first,sizeof(MFORM),FALSE);
+    case FSLX_OPEN: case FSLX_DO: {
+        const WORD *v = in + (opcode == FSLX_OPEN ? 2 : 0);
+        return v[0] > 0 && v[1] > 0 && (!first || readable_string(first,128)) &&
+            accessible(second,v[0],TRUE) && accessible((void *)a[2],v[1],TRUE) &&
+            (!a[3] || readable_terminator((char *)a[3],32767,TRUE)) &&
+            (!a[4] || accessible((void *)(a[4] & ~(intptr_t)1),2,FALSE)) &&
+            (!a[5] || readable_terminator((char *)a[5],32767,TRUE));
+    }
+    case FSLX_CLOSE: case FSLX_GETNXTFILE: case FSLX_EVNT: {
+        XFSL_DIALOG *d = aes_fslx_lookup((XFSL_DIALOG *)first,0,global);
+        if (!d || opcode == FSLX_CLOSE) return TRUE;
+        if (opcode == FSLX_GETNXTFILE) return accessible(second,aes_fslx_capacity(d,0),TRUE);
+        return aligned_access(second,sizeof(EVNT),TRUE) &&
+            accessible((void *)a[2],aes_fslx_capacity(d,1),TRUE) &&
+            accessible((void *)a[3],aes_fslx_capacity(d,0),TRUE);
+    }
+    case FSLX_SET_FLAGS: return TRUE;
     case FSEL_INPUT: case FSEL_EXINPUT:
         return accessible(first,MAXPATHLEN,TRUE) && accessible(second,LEN_ZFNAME,TRUE) &&
                (opcode != FSEL_EXINPUT || !a[2] || readable_string((const char *)a[2],128));
@@ -529,7 +553,8 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
 {
     AESPB block;
     WORD control[5], in[16] = { 0 }, r[7] = { 0 };
-    intptr_t a[3] = { 0 }, address = 0;
+    intptr_t a[6] = { 0 }, addresses[2] = { 0 };
+    char *pattern = NULL;
     WORD opcode;
     AESGLOBAL *g;
     OBJECT *tree;
@@ -554,7 +579,7 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
         control[4] = shape->addrout;
     if (control[1] < shape->intin || control[1] > 16 ||
         control[2] < shape->intout || control[2] > 7 ||
-        control[3] < shape->addrin || control[3] > 3 ||
+        control[3] < shape->addrin || control[3] > (opcode >= FSLX_OPEN ? shape->addrin : 3) ||
         control[4] != shape->addrout)
         return EINVFN;
     g = block.global;
@@ -590,7 +615,10 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     switch (opcode) {
     case APPL_INIT:
         r[0] = aes_appl_init(g,prg);
-        if (r[0] > 0) g->ap_4resv = CLASSIC_CONTEXT_TAG;
+        if (r[0] > 0) {
+            g->ap_4resv = CLASSIC_CONTEXT_TAG;
+            aes_app_context(g)->classic_fslx = TRUE;
+        }
         break;
     case APPL_READ: r[0] = mt_appl_read_16(in[0],in[1],(void *)a[0],g); break;
     case APPL_YIELD: r[0] = mt_appl_yield(g); break;
@@ -653,6 +681,24 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     case GRAF_SHRINKBOX: r[0] = mt_graf_shrinkbox_grect((GRECT *)in,(GRECT *)(in+4),g); break;
     case SCRP_READ: r[0] = mt_scrp_read((char *)a[0],g); break;
     case SCRP_WRITE: r[0] = mt_scrp_write((char *)a[0],g); break;
+    case FSLX_OPEN:
+        addresses[0] = (intptr_t)mt_fslx_open((char *)a[0],in[0],in[1],r,(char *)a[1],in[2],
+            (char *)a[2],in[3],(char *)a[3],(XFSL_FILTER)a[4],(char *)a[5],in[4],in[5],g);
+        break;
+    case FSLX_CLOSE: r[0] = mt_fslx_close((XFSL_DIALOG *)a[0],g); break;
+    case FSLX_GETNXTFILE: r[0] = mt_fslx_getnxtfile((XFSL_DIALOG *)a[0],(char *)a[1],g); break;
+    case FSLX_EVNT:
+        r[0] = mt_fslx_evnt((XFSL_DIALOG *)a[0],(EVNT *)a[1],(char *)a[2],(char *)a[3],
+                            r+1,r+2,r+3,&pattern,g);
+        addresses[0] = (intptr_t)pattern;
+        break;
+    case FSLX_DO:
+        r[3] = in[2];
+        addresses[0] = (intptr_t)mt_fslx_do((char *)a[0],(char *)a[1],in[0],(char *)a[2],in[1],
+            (char *)a[3],(XFSL_FILTER)a[4],(char *)a[5],r+3,in[3],r+1,r+2,&pattern,g);
+        addresses[1] = (intptr_t)pattern;
+        break;
+    case FSLX_SET_FLAGS: r[0] = !in[0] && mt_fslx_set_flags(in[1],r+1,g); break;
     case FSEL_EXINPUT: r[0] = mt_fsel_exinput((char *)a[0],(char *)a[1],r+1,(char *)a[2],g); break;
     case FSEL_INPUT: r[0] = mt_fsel_input((char *)a[0],(char *)a[1],r+1,g); break;
     case WIND_CREATE: r[0] = mt_wind_create_grect(in[0],(GRECT *)(in+1),g); break;
@@ -675,7 +721,7 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     case WIND_NEW: r[0] = mt_wind_new(g); break;
     case RSRC_LOAD: r[0] = mt_rsrc_load((char *)a[0],g); break;
     case RSRC_FREE: r[0] = mt_rsrc_free(g); break;
-    case RSRC_GADDR: r[0] = mt_rsrc_gaddr(in[0],in[1],&address,g); break;
+    case RSRC_GADDR: r[0] = mt_rsrc_gaddr(in[0],in[1],addresses,g); break;
     case RSRC_SADDR: r[0] = mt_rsrc_saddr(in[0],in[1],(void *)a[0],g); break;
     case 115: /* rsrc_rcfix */
         r[0] = mt_rsrc_rcfix((void *)a[0],g);
@@ -693,7 +739,7 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     }
 
     if (control[2]) memcpy(block.intout,r,control[2]*sizeof(WORD));
-    if (control[4]) memcpy(block.addrout,&address,sizeof(address));
+    if (control[4]) memcpy(block.addrout,addresses,control[4]*sizeof(*addresses));
     return E_OK;
 }
 
