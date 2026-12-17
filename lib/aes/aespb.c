@@ -139,16 +139,16 @@ static BOOL readable_string(const char *text, unsigned int maximum)
     return readable_terminator(text,maximum,FALSE);
 }
 
-static short read_font_item(void *unused, uintptr_t address, FNTS_RECORD *record)
+static short read_font_item(void *context, uintptr_t address, FNTS_RECORD *record)
 {
     const FNTS_ITEM *item = (const FNTS_ITEM *)address;
-    (void)unused;
+    (void)context;
     if ((address & 1) || !accessible(item,sizeof(*item),FALSE)) return 0;
     memcpy(&record->item,item,sizeof(*item));
     item = &record->item;
     record->next = (uintptr_t)item->next;
 #if defined(__m68k__)
-    record->classic_display = 1;
+    record->classic_display = *(const BOOL *)context;
 #endif
     return item->npts >= 0 && item->npts <= 64 &&
            accessible(item->pts,item->npts,FALSE) &&
@@ -643,7 +643,9 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     if (opcode == WIND_SET && (in[1] == WF_NAME || in[1] == WF_INFO || in[1] == WF_NEWDESK))
         memcpy(&pointer,in+2,sizeof(pointer));
     if (font) {
-        const FNTS_BRIDGE bridge = {NULL,read_font_item,NULL};
+        /* Only the classic PRG entry uses the packed MagiC callback frame. */
+        BOOL classic = prg != NULL;
+        const FNTS_BRIDGE bridge = {&classic,read_font_item,NULL};
         if (opcode == FNTS_CREATE &&
             ((a[0] && !readable_string((const char *)a[0],128)) ||
              (a[1] && !readable_string((const char *)a[1],32)))) return EIMBA;

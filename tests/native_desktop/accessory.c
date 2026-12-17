@@ -60,11 +60,25 @@ static int native_selector(void)
     return mt_fslx_close(dialog,&aes_global);
 }
 
+static short native_font_previews;
+
+static void native_font_preview(short x, short y, short *clip, int32_t id,
+                                int32_t pt, int32_t ratio, char *sample)
+{
+    if (id == 0x12345 && pt == 0x000c8000 && ratio == 0x00018000 &&
+        clip && x >= clip[0] && x <= clip[2] && y >= clip[1] && y <= clip[3] &&
+        !strcmp(sample,"Native preview"))
+        ++native_font_previews;
+}
+
 static int native_font_selector(void)
 {
     short control[] = {FNTS_CREATE,4,0,2,1};
     short in[9] = {0,1,FNTS_BTMP|FNTS_MONO,0}, out[10] = {0};
-    intptr_t args[4] = {0}, descriptor = 0;
+    intptr_t args[4] = {(intptr_t)"Native preview"}, descriptor = 0;
+    FNTS_ITEM font = {.display = native_font_preview, .id = 0x12345, .mono = 1,
+                      .full_name = "Custom Regular", .family_name = "Custom",
+                      .style_name = "Regular"};
     char full[FNTS_NAME_BYTES+1], family[FNTS_NAME_BYTES+1], style[FNTS_NAME_BYTES+1];
     AESPB pb = {control,&aes_global,in,out,args,&descriptor};
     EVNT ev = {0};
@@ -102,6 +116,14 @@ static int native_font_selector(void)
     control[2] = 9;
     if (aes(&pb) || out[0] || out[1] != FNTS_CANCEL || out[4] != 1 ||
         out[6] || out[7] != 1 || out[8] || out[9] != 12345 || ev.mwhich != MU_TIMER) return 0;
+
+    control[0] = FNTS_SET_OP; control[1] = 1; control[2] = 1; control[3] = 2;
+    in[0] = 0; args[1] = (intptr_t)&font;
+    if (aes(&pb) || out[0] != 1) return 0;
+    control[1] = 8; control[3] = 1;
+    in[0] = 2; in[1] = FNTS_RATIO; in[2] = 1; in[3] = 0x2345;
+    in[4] = 12; in[5] = 0x8000; in[6] = 1; in[7] = 0x8000;
+    if (aes(&pb) || out[0] != 1 || native_font_previews != 1) return 0;
 
     control[0] = FNTS_SET_OP; control[1] = 1; control[2] = 0; control[3] = 1;
     in[0] = 1; out[0] = 12345;
