@@ -298,6 +298,17 @@ static short read_native(void *unused, uintptr_t address, FNTS_RECORD *record)
     return 1;
 }
 
+static void refresh_open_selector(FNT_DIALOG *d, AESGLOBAL *g)
+{
+    GRECT area;
+    if (!d->window_open) return;
+    rows(d);
+    if (mt_wind_get_grect(d->handle,WF_WORKXYWH,&area,g)) {
+        WORD msg[8] = {WM_REDRAW,g->ap_id,0,d->handle,area.g_x,area.g_y,area.g_w,area.g_h};
+        mt_appl_write_16(g->ap_id,sizeof(msg),msg,g);
+    }
+}
+
 short aes_fnts_add(FNT_DIALOG *dialog, uintptr_t address, AESGLOBAL *g, const FNTS_BRIDGE *bridge)
 {
     FNT_DIALOG *d = aes_fnts_lookup(dialog,0,g);
@@ -312,6 +323,9 @@ short aes_fnts_add(FNT_DIALOG *dialog, uintptr_t address, AESGLOBAL *g, const FN
         if (i->id < 65536 || i->index || (!i->display && !record.guest_code) ||
             i->npts < 0 || i->npts > SIZE_LIMIT || (i->npts && !i->pts) ||
             !i->full_name || !i->family_name || !i->style_name || by_id(d,i->id)) goto invalid;
+#if defined(__m68k__)
+        if (i->display && ((uintptr_t)i->display & 1)) goto invalid;
+#endif
         for (FACE *f = pending; f; f = f->next) if (f->id == i->id) goto invalid;
         for (short n = 0; n < 4; ++n) if (i->reserved[n]) goto invalid;
         if (!memchr(i->full_name,0,FNTS_NAME_BYTES) || !memchr(i->family_name,0,FNTS_NAME_BYTES) ||
@@ -341,6 +355,7 @@ short aes_fnts_add(FNT_DIALOG *dialog, uintptr_t address, AESGLOBAL *g, const FN
         pending = f->next;
         insert(&d->faces,f);
     }
+    refresh_open_selector(d,g);
     return 1;
 invalid:
     free_faces(pending);
@@ -373,14 +388,7 @@ void mt_fnts_remove(FNT_DIALOG *dialog, AESGLOBAL *g)
         for (f = d->faces; f && !visible(d,f); f = f->next) {}
         select_face(d,f);
     }
-    if (d->window_open) {
-        GRECT area;
-        rows(d);
-        if (mt_wind_get_grect(d->handle,WF_WORKXYWH,&area,g)) {
-            WORD msg[8] = {WM_REDRAW,g->ap_id,0,d->handle,area.g_x,area.g_y,area.g_w,area.g_h};
-            mt_appl_write_16(g->ap_id,sizeof(msg),msg,g);
-        }
-    }
+    refresh_open_selector(d,g);
 }
 
 static void object(FNT_DIALOG *d, short n, short type, short x, short y,

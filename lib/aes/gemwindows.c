@@ -1606,6 +1606,7 @@ LONG aes_windows_reset_policy(AESGLOBAL *global, BOOL polling, LONG token, UQUAD
 }
 short mt_wind_new(AESGLOBAL *global)
 {
+    if (aes_application_session(global) < 0 || aes_app_context(global)->selector_busy) return 0;
     return aes_windows_reset_policy(global,FALSE,0,0) == E_OK;
 }
 
