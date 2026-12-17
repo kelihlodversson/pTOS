@@ -4,6 +4,7 @@
 #include "transport.h"
 #include "gemerror.h"
 #include "directory.h"
+#include "hosted_runtime.h"
 #include "app_context.h"
 #include "gemobjtree.h"
 #include "../../lib/pt-libc/include/mint/dreadents.h"
@@ -19,7 +20,13 @@ static LONG next_error, first_error, graphics_error, input_error, draw_error;
 static BOOL fail_alloc, fail_listing, fail_restore;
 static int mode, step, searches, item, files, alerts, saves, restores, opens, closes;
 static int dir_live, dta_calls;
-static BOOL unreadable_alpha;
+static BOOL unreadable_alpha, deny_beta;
+static const UBYTE *keys;
+static const char *cwd = "";
+static int cwd_drive, links_followed;
+enum { NORMAL_LIST, ACCENTS, LINKS, LARGE_FILES };
+static int listing;
+static char first_row[64], second_row[64];
 static char searched[1024];
 LONG aes_application_session(AESGLOBAL *global) { return global && global->ap_id == 7 ? 9 : EACCDN; }
 BOOL aes_layout_metrics(LAYOUT_METRICS *m, AESGLOBAL *global)
@@ -54,7 +61,13 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD fd, UQUAD data, UQUAD bytes, UQUAD flags)
         return (QUAD)EIHNDL;
     if (next_error) return (QUAD)next_error;
     if (item == files) return 0;
-    if (files >= 12) {
+    if (listing == ACCENTS) {
+        name = alias = "\xc3\xa9.TXT";
+    } else if (listing == LINKS || listing == LARGE_FILES) {
+        static const char *names[] = {"A.LNK","B.LNK","C.TXT","D.TXT"};
+        name = alias = names[item];
+        if (item < 2) st.mode = item ? 0120000 : 0160000;
+    } else if (files >= 12) {
         __builtin_snprintf(generated,sizeof(generated),"FILE%04d.TXT",item);
         name = alias = generated;
     } else if (!strncmp(searched,"C:\\Beta folder",14)) {
@@ -69,6 +82,7 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD fd, UQUAD data, UQUAD bytes, UQUAD flags)
     if (!(flags & DENT_SHORTNAME)) name = alias;
     st.status = unreadable_alpha && !strcmp(alias,"ALPHA.TXT") ? EACCDN : E_OK;
     st.index = 0x12345678; st.size = 0x10203040;
+    if (listing == LARGE_FILES) st.size = (UQUAD)(item == 2 ? 3 : 1) << 30;
     h.namelen = strlen(name); h.shortlen = strlen(alias);
     h.stat_offset = 96; h.reclen = h.stat_offset+sizeof(st);
     memcpy(record,&h,sizeof(h)); strcpy(record+sizeof(h),name);
@@ -86,11 +100,25 @@ UQUAD aes_gemdos_call(ULONG function, UQUAD a, UQUAD b, UQUAD c)
     if (function == 0x3f) { memcpy((void *)(uintptr_t)c,&setting,2); return 2; }
     if (function == 0x40) { memcpy(&setting,(void *)(uintptr_t)c,2); return 2; }
     if (function == 0x3e && a == 4) return 0;
+    if (function == GEMDOS_DGETPATH) {
+        cwd_drive = b;
+        strcpy((char *)(uintptr_t)a,cwd);
+        return E_OK;
+    }
+    if (function == GEMDOS_FSTAT64) {
+        GEMDOS_STAT64 *st = (GEMDOS_STAT64 *)(uintptr_t)c;
+        links_followed++;
+        memset(st,0,sizeof(*st));
+        st->mode = listing == LINKS ? 0040000 : 0100000;
+        st->size = (QUAD)(strrchr((char *)(uintptr_t)b,'\\')[1] == 'A' ? 4 : 2) << 30;
+        return E_OK;
+    }
     if (function == 0x19) return 2;
     if (function == 0x2f || function == 0x1a || function == 0x4e || function == 0x4f)
         dta_calls++;
     if (function == 0x3d && (b & FO_DIRECTORY) == FO_DIRECTORY && !dir_live) {
         searches++; strcpy(searched,(char *)(uintptr_t)a); item = 0;
+        if (deny_beta && !strcmp(searched,"C:\\Beta folder\\")) return (QUAD)EACCDN;
         if (first_error) return (QUAD)first_error;
         if (mode == 3 || mode == 4) files = !strncmp(searched,"C:\\BETA",7) ? 1 : 4;
         dir_live = 1;
@@ -137,6 +165,8 @@ static WORD hit, seen, releases, mixed_names, dos_columns;
 WORD mt_objc_draw(OBJECT *tree, WORD object, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
     (void)object; (void)depth; (void)x; (void)y; (void)w; (void)h; (void)global;
+    strcpy(first_row,tree[F1NAME].ob_spec.tedinfo->te_ptext);
+    strcpy(second_row,tree[F2NAME].ob_spec.tedinfo->te_ptext);
     if (!strcmp(tree[F2NAME].ob_spec.tedinfo->te_ptext+1,"Alpha long filename.txt")) seen++;
     mixed_names = !strcmp(tree[F2NAME].ob_spec.tedinfo->te_ptext," Alpha long filename.txt") &&
                   !strcmp(tree[F3NAME].ob_spec.tedinfo->te_ptext," OTHER.DAT");
@@ -179,6 +209,7 @@ WORD mt_evnt_multi_16(WORD flags, WORD clicks, WORD mask, WORD state, WORD a, WO
     (void)flags; (void)clicks; (void)mask; (void)state; (void)a; (void)b; (void)c; (void)d;
     (void)e; (void)f; (void)h; (void)i; (void)j; (void)k; (void)msg; (void)interval;
     (void)x; (void)y; (void)mods; (void)key; (void)g;
+    if (keys && *keys) { *key = *keys++; return MU_KEYBD; }
     if (dir_live || dta_calls || step > 8) return 0;
     hit = FSCANCEL; *buttons = 1; *count = 1;
     if (mode == 1) hit = step == 0 ? F2NAME : FSOK;
@@ -211,6 +242,69 @@ static int call_selector(BOOL success, WORD expected, const char *initial, const
     } else CHECK(button == 99 && !strcmp(path,initial) && !strcmp(selection,"OLD.TXT"));
     return 0;
 }
+static int classic_paths(void)
+{
+    char path[128], name[14] = "";
+    WORD button;
+    mode = step = 0;
+    files = 4;
+    cwd = "\\BETA";
+    strcpy(path,"*.TXT");
+    CHECK(fsel_input(path,name,&button) && !button && cwd_drive == 3 && !strcmp(path,"C:\\BETA\\*.TXT"));
+    strcpy(path,"d:*.TXT");
+    CHECK(fsel_input(path,name,&button) && cwd_drive == 4 && !strcmp(path,"D:\\BETA\\*.TXT"));
+    strcpy(path,"\\*.TXT");
+    CHECK(fsel_input(path,name,&button) && !strcmp(path,"C:\\*.TXT"));
+    strcpy(path,"..\\BETA\\*.TXT");
+    CHECK(fsel_input(path,name,&button) && !strcmp(path,"C:\\BETA\\*.TXT"));
+    cwd = "";
+    strcpy(path,"BETA\\*.TXT");
+    CHECK(fsel_input(path,name,&button) && !strcmp(path,"C:\\BETA\\*.TXT"));
+    strcpy(path,"C:\\OLD\\*.TXT");
+    CHECK(fsel_input(path,name,&button) && !strcmp(path,"C:\\*.TXT"));
+    deny_beta = TRUE;
+    strcpy(path,"C:\\BETA\\*.TXT");
+    CHECK(fsel_input(path,name,&button) && !strcmp(path,"C:\\*.TXT"));
+    deny_beta = FALSE;
+    first_error = ENSMEM;
+    CHECK(!fsel_input(path,name,&button));
+    first_error = 0;
+    name[13] = '!';
+    keys = (const UBYTE *)"\202AAAAAAA.TXT\r";
+    CHECK(fsel_input(path,name,&button) && button && !strcmp(name,"\202AAAAAAA.TXT") && name[13] == '!');
+    keys = (const UBYTE *)"\b\b\bDAT\033";
+    CHECK(fsel_input(path,name,&button) && !button && !strcmp(name,"\202AAAAAAA.DAT") && name[13] == '!');
+    keys = (const UBYTE *)"\177\202\033";
+    CHECK(fsel_input(path,name,&button) && !button && !strcmp(name,"\202"));
+    keys = NULL;
+    return 0;
+}
+
+static int directory_metadata(void)
+{
+    char path[128] = "C:\\", name[64] = "";
+    XFSL_DIALOG *d;
+    AESGLOBAL *g = &aes_global;
+    files = 1;
+    listing = ACCENTS;
+    d = mt_fslx_open(NULL,0,0,NULL,path,128,name,64,"?.TXT\0",NULL,NULL,0,0,g);
+    CHECK(d && !strcmp(first_row," \202.TXT") && mt_fslx_close(d,g));
+    d = mt_fslx_open(NULL,0,0,NULL,path,128,name,64,"??.TXT\0",NULL,NULL,0,0,g);
+    CHECK(d && !*first_row && mt_fslx_close(d,g));
+    d = mt_fslx_open(NULL,0,0,NULL,path,128,name,64,"*??.TXT\0",NULL,NULL,0,DOSMODE,g);
+    CHECK(d && !*first_row && mt_fslx_close(d,g));
+    listing = LINKS; files = 2;
+    d = mt_fslx_open(NULL,0,0,NULL,path,128,name,64,"*.TXT\0",NULL,NULL,0,0,g);
+    CHECK(d && links_followed == 2 && first_row[0] == 7 && second_row[0] == 7 && mt_fslx_close(d,g));
+    d = mt_fslx_open(NULL,0,0,NULL,path,128,name,64,"*.TXT\0",NULL,NULL,0,NFOLLOWSLKS,g);
+    CHECK(d && links_followed == 2 && !*first_row && mt_fslx_close(d,g));
+    listing = LARGE_FILES; files = 4;
+    d = mt_fslx_open(NULL,0,0,NULL,path,128,name,64,NULL,NULL,NULL,SORTBYSIZE,0,g);
+    CHECK(d && !strcmp(first_row," A.LNK") && !strcmp(second_row," C.TXT") && mt_fslx_close(d,g));
+    listing = NORMAL_LIST;
+    return 0;
+}
+
 static int calls;
 static WORD check_filter(char *path, char *name, XFSL_XATTR *a)
 {
@@ -372,6 +466,8 @@ int main(void)
     first_error = EPTHNF; CHECK(!call_selector(TRUE,0,path,"OLD.TXT")); first_error = 0;
     mode = 8; CHECK(!call_selector(TRUE,0,path,"OLD.TXT"));
     mode = 0; CHECK(!call_selector(TRUE,0,"","OLD.TXT"));
+    CHECK(!classic_paths());
+    CHECK(!directory_metadata());
     CHECK(!extended());
     CHECK(!classic_guest());
     CHECK(!allocations && !dir_live);

@@ -7,6 +7,8 @@
 #include "resource_context.h"
 #include "gemlayout.h"
 #include "gemerror.h"
+#include "directory.h"
+#include "vfs_path.h"
 #include "string.h"
 
 static BOOL checked_string(const char *text, ULONG size)
@@ -102,26 +104,64 @@ void aes_fsel_end(FSEL_CONTEXT *c)
     if (c->overlay) aes_frames_resume(global);
 }
 
+/* Dgetpath uses one-based drives. Resolve relative masks without changing
+ * the caller's current drive or its per-drive working directories. */
+static BOOL classic_path(const char *source, char *directory, char *masks)
+{
+    char cwd[GEMDOS_DGETPATH_CAPACITY];
+    LONG active = vfs_has_drive(source) ? 0 : (LONG)aes_gemdos_call(0x19,0,0,0);
+    WORD drive = vfs_path_drive(active,&source);
+    ULONG used = 3;
+    if (drive < 0) return FALSE;
+    strcpy(directory,"A:\\");
+    directory[0] += drive;
+    if (!vfs_separator(*source)) {
+        const char *part;
+        LONG rc = (LONG)aes_gemdos_call(GEMDOS_DGETPATH,(uintptr_t)cwd,drive+1,0);
+        if (rc == ENSMEM) return FALSE;
+        if (rc == E_OK) {
+            part = vfs_skip_separators(cwd);
+            if (used+strlen(part)+1 >= MAXPATHLEN) return FALSE;
+            strcpy(directory+used,part);
+            used += strlen(part);
+            if (!vfs_separator(directory[used-1])) directory[used++] = '\\';
+        }
+    }
+    source = vfs_skip_separators(source);
+    for (;;) {
+        const char *end = vfs_component_end(source);
+        ULONG n = end-source;
+        if (!*end) break;
+        if (n == 2 && !strncmp(source,"..",2)) {
+            if (used > 3) {
+                used--;
+                while (used > 3 && !vfs_separator(directory[used-1])) used--;
+            }
+        } else if (n != 1 || *source != '.') {
+            if (used+n+1 >= MAXPATHLEN) return FALSE;
+            memcpy(directory+used,source,n);
+            used += n;
+            directory[used++] = '\\';
+        }
+        source = vfs_skip_separators(end);
+    }
+    directory[used] = 0;
+    if (!*source) source = "*.*";
+    if (used+strlen(source) >= MAXPATHLEN) return FALSE;
+    strcpy(masks,source);
+    masks[strlen(source)+1] = 0;
+    return TRUE;
+}
+
 WORD mt_fsel_exinput(char *path, char *selection, WORD *button, const char *title, AESGLOBAL *global)
 {
-    char directory[MAXPATHLEN], masks[MAXPATHLEN+1], name[LEN_ZFNAME], *mask;
+    char directory[MAXPATHLEN], masks[MAXPATHLEN+1], name[LEN_ZFNAME];
     WORD pressed, sort = SORTBYNAME;
     XFSL_DIALOG *d;
     if (!button || !checked_string(path,sizeof(directory)) ||
         !checked_string(selection,sizeof(name))) return 0;
-    strcpy(directory,path); strcpy(name,selection);
-    if (!*directory) {
-        LONG drive = (LONG)aes_gemdos_call(0x19,0,0,0);
-        if (drive < 0 || drive > 25) return 0;
-        strcpy(directory,"A:\\*.*");
-        directory[0] += drive;
-    }
-    mask = strrchr(directory,'\\');
-    if (!mask) return 0;
-    mask++;
-    strcpy(masks,*mask ? mask : "*.*");
-    masks[strlen(masks)+1] = 0;
-    *mask = 0;
+    if (!classic_path(path,directory,masks)) return 0;
+    strcpy(name,selection);
     d = aes_fslx_start(title,-1,-1,NULL,directory,sizeof(directory),name,sizeof(name),
                        masks,NULL,NULL,&sort,0,&pressed,NULL,NULL,global,NULL,FSLX_CLASSIC);
     if (!d) return 0;

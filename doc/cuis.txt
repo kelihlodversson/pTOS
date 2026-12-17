@@ -2516,11 +2516,17 @@ Neither changes the current drive, current directory or DTA.
 
 Classic calls require a writable 128-byte path including the mask and a
 13-byte selection. fsel_exinput also accepts a title of up to 127 bytes.
+A relative path or mask uses the specified drive's current directory, or
+the current drive's directory if no drive was supplied. A leading backslash
+starts at the drive root. If the starting folder no longer exists or cannot
+be read, the selector tries the same drive's root and keeps the mask.
 The list shows long names. Dreadents supplies the long name and the 8.3
 alias in the same record. Navigation tracks both spellings and returns the
 short directory plus mask and the short file name in separate buffers.
 Entries without an alias cannot be selected in classic mode. A newly typed
-classic name must fit 8.3. Success returns 1 with button 1 for OK or 0
+classic name must fit 8.3 after conversion to Atari bytes. The same encoding
+is used for the initial name and for edits returned on Cancel.
+Success returns 1 with button 1 for OK or 0
 for Cancel. Cancel can report the last directory. Failure returns 0 and
 leaves the buffers and button alone.
 
@@ -2552,7 +2558,10 @@ Keep the AESGLOBAL, filter and pattern list alive through close. The returned
 pattern points into the caller's original list and has that list's lifetime.
 It is NULL for the implicit wildcard. Patterns and path history are optional
 double-NUL lists, at most 32767 bytes each. A mask can contain comma-separated
-alternatives. A synchronous filter sees the directory, entry and XFSL_XATTR
+alternatives. A question mark matches one UTF-8 character in long names or
+one Atari byte in DOS aliases. Size sorting uses the full 64-bit file size,
+while the classic XFSL_XATTR retains its 32-bit size field.
+A synchronous filter sees the directory, entry and XFSL_XATTR
 before mask matching. Treat these arguments as read-only and borrowed for
 the call. Return 1 to keep the entry or 0 to hide it.
 

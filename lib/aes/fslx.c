@@ -19,7 +19,7 @@
 
 typedef struct entry {
     struct entry *next;
-    LONG size;
+    UQUAD size;
     ULONG date, order;
     BOOL directory, selected;
     char alias[LEN_ZFNAME], name[];
@@ -62,8 +62,15 @@ static int compare(const char *a, const char *b)
     return fold(*a)-fold(*b);
 }
 
+static const char *next_character(const char *s, BOOL utf8)
+{
+    s++;
+    if (utf8) while (((UBYTE)*s & 0xc0) == 0x80) s++;
+    return s;
+}
+
 /* Backtrack only to the last star, including for comma-separated masks. */
-static BOOL matches(const char *mask, const char *name)
+static BOOL matches(const char *mask, const char *name, BOOL utf8)
 {
     const char *end, *star, *retry, *p, *s;
     do {
@@ -73,8 +80,9 @@ static BOOL matches(const char *mask, const char *name)
         p = mask; s = name; star = retry = NULL;
         while (*s) {
             if (p < end && *p == '*') { star = ++p; retry = s; }
-            else if (p < end && (*p == '?' || fold(*p) == fold(*s))) { p++; s++; }
-            else if (star) { p = star; s = ++retry; }
+            else if (p < end && *p == '?') { p++; s = next_character(s,utf8); }
+            else if (p < end && fold(*p) == fold(*s)) { p++; s++; }
+            else if (star) { p = star; s = retry = next_character(retry,utf8); }
             else break;
         }
         while (p < end && *p == '*') p++;
@@ -130,13 +138,14 @@ static void release(ENTRY *item)
     }
 }
 
-static BOOL follow(const char *path, const char *name, XFSL_XATTR *a)
+static BOOL follow(const char *path, const char *name, XFSL_XATTR *a, UQUAD *size)
 {
     char full[VFS_PATH_MAX];
     GEMDOS_STAT64 st;
     if (strlen(path)+strlen(name) >= sizeof(full)) return FALSE;
     strcpy(full,path); strcat(full,name);
     if ((LONG)aes_gemdos_call(GEMDOS_FSTAT64,0,(uintptr_t)full,(uintptr_t)&st) < 0) return FALSE;
+    *size = st.size;
     a->mode = st.mode; a->index = st.inode; a->dev = st.device;
     a->rdev = st.special_device; a->nlink = st.links; a->uid = st.uid; a->gid = st.gid;
     a->size = st.size; a->blksize = st.block_size;
@@ -150,7 +159,7 @@ static BOOL follow(const char *path, const char *name, XFSL_XATTR *a)
 
 /* A single XFS record supplies both spellings of the same entry. Never
  * correlate two directory walks by position or synthesize a DOS alias. */
-static LONG read_entry(LONG fd, char *name, char *alias, XFSL_XATTR *a, BOOL dos)
+static LONG read_entry(LONG fd, char *name, char *alias, XFSL_XATTR *a, BOOL dos, UQUAD *size)
 {
     UBYTE data[PTOS_DENT_MAX];
     struct ptos_dirent h;
@@ -178,6 +187,7 @@ static LONG read_entry(LONG fd, char *name, char *alias, XFSL_XATTR *a, BOOL dos
             return ERANGE;
     }
     strcpy(name,dos ? alias : text);
+    if (size) *size = st.size;
     *a = (XFSL_XATTR){st.mode,st.index,st.dev,st.rdev,st.nlink,st.uid,st.gid,
         st.size,st.blksize,st.blksize < 512 ? st.blocks : st.blocks/(st.blksize>>9),
         st.mtime,st.mtime>>16,st.atime,st.atime>>16,st.ctime,st.ctime>>16,st.attr,0,{0,0}};
@@ -197,31 +207,38 @@ static BOOL browse(XFSL_DIALOG *d, char *path, FSLX_CALLBACK *bridge)
     ENTRY *items = NULL, *e;
     char name[VFS_NAME_MAX], alias[LEN_ZFNAME];
     XFSL_XATTR attr;
+    UQUAD size;
+    char pattern[3*MAXPATHLEN];
     WORD keep;
+    if (d->classic && vfs_atari_to_utf8(d->mask,pattern,sizeof(pattern)) < 0) return FALSE;
     fd = open_dir(path,d->flags & DOSMODE);
+    if (fd == ENSMEM) return FALSE;
     if (fd < 0) goto directory_error;
-    while (!(rc = read_entry(fd,name,alias,&attr,d->flags & DOSMODE))) {
+    while (!(rc = read_entry(fd,name,alias,&attr,d->flags & DOSMODE,&size))) {
         if (!strcmp(name,".") || !strcmp(name,"..")) continue;
-        if ((attr.mode & 0170000) == 0120000 && !(d->flags & NFOLLOWSLKS) &&
-            !follow(path,name,&attr)) continue;
+        /* MiNT FAT and POSIX providers use different link type bits. */
+        if (!(d->flags & NFOLLOWSLKS) &&
+            ((attr.mode & 0170000) == 0160000 || (attr.mode & 0170000) == 0120000) &&
+            !follow(path,name,&attr,&size)) continue;
         keep = 1;
         if (d->routine) {
             keep = bridge && bridge->invoke ?
                 bridge->invoke(bridge->context,d->routine,path,name,&attr) : -1;
             if (keep < 0) { d->interrupted = TRUE; break; }
         } else if (d->filter) keep = d->filter(path,name,&attr);
-        if (!keep || (!(attr.attr & FA_SUBDIR) && !matches(d->mask,name) &&
-            !(d->classic && *alias && matches(d->mask,alias)))) continue;
+        if (!keep || (!(attr.attr & FA_SUBDIR) &&
+            !matches(d->classic ? pattern : d->mask,name,!(d->flags & DOSMODE)) &&
+            !(d->classic && *alias && matches(d->mask,alias,FALSE)))) continue;
         e = aes_temporary_alloc(sizeof(*e)+strlen(name)+1,d->ui.global);
         if (!e) break;
         e->directory = !!(attr.attr & FA_SUBDIR);
-        e->size = attr.size; e->date = ((ULONG)attr.mdate<<16)|attr.mtime;
+        e->size = size; e->date = ((ULONG)attr.mdate<<16)|attr.mtime;
         e->selected = FALSE; e->order = count++;
         strcpy(e->alias,alias); strcpy(e->name,name); e->next = items; items = e;
     }
     if ((LONG)aes_gemdos_call(0x3e,fd,0,0) < 0 || rc != ENMFIL) {
         release(items);
-        if (!rc) return FALSE; /* Allocation failure or interrupted filter. */
+        if (!rc || rc == ENSMEM) return FALSE; /* Allocation failure or interrupted filter. */
         goto directory_error;
     }
     d->unavailable = FALSE;
@@ -272,6 +289,7 @@ static BOOL alias_path(XFSL_DIALOG *d, const char *input, FSLX_CALLBACK *bridge)
 {
     char full[VFS_PATH_MAX], dos[VFS_PATH_MAX], name[VFS_NAME_MAX], alias[LEN_ZFNAME];
     const char *p = input+3;
+    BOOL initial = d->classic && !*d->path;
     XFSL_XATTR attr;
     LONG fd, rc;
     memcpy(full,input,3); full[3] = 0; strcpy(dos,full);
@@ -280,16 +298,18 @@ static BOOL alias_path(XFSL_DIALOG *d, const char *input, FSLX_CALLBACK *bridge)
         LONG len = end-p;
         if (!*end || !len) return FALSE;
         fd = open_dir(full,FALSE);
-        if (fd < 0) return FALSE;
-        while (!(rc = read_entry(fd,name,alias,&attr,FALSE))) {
+        if (fd == ENSMEM) return FALSE;
+        if (fd < 0) goto missing;
+        while (!(rc = read_entry(fd,name,alias,&attr,FALSE,NULL))) {
             LONG i;
             if (!*alias) continue;
             for (i = 0; i < len && alias[i] && fold(alias[i]) == fold(p[i]); i++) {}
             if ((i == len && !alias[i]) ||
                 (strlen(name) == (ULONG)len && !strncmp(p,name,len))) break;
         }
-        if ((LONG)aes_gemdos_call(0x3e,fd,0,0) < 0 || rc ||
-            strlen(full)+strlen(name)+1 >= sizeof(full) ||
+        if ((LONG)aes_gemdos_call(0x3e,fd,0,0) < 0 || rc == ENSMEM) return FALSE;
+        if (rc) goto missing;
+        if (strlen(full)+strlen(name)+1 >= sizeof(full) ||
             strlen(dos)+strlen(alias)+1 >= sizeof(dos)) return FALSE;
         strcat(full,name); strcat(full,"\\");
         strcat(dos,alias); strcat(dos,"\\");
@@ -298,7 +318,17 @@ static BOOL alias_path(XFSL_DIALOG *d, const char *input, FSLX_CALLBACK *bridge)
     if (!d->classic) return browse(d,dos,bridge);
     if (strlen(dos) >= LEN_ZPATH || strlen(dos)+strlen(d->mask) >= sizeof(d->shortpath) ||
         !browse(d,full,bridge)) return FALSE;
+    if (d->unavailable && dos[3]) goto missing;
     strcpy(d->shortpath,dos);
+    return TRUE;
+missing:
+    /* Only the initial classic lookup can recover by browsing the root.
+     * Navigation failures leave the existing listing untouched. */
+    if (!initial || 3+strlen(d->mask) >= sizeof(d->shortpath)) return FALSE;
+    full[3] = 0;
+    d->path[0] = 0;
+    if (!browse(d,full,bridge)) return FALSE;
+    strcpy(d->shortpath,full);
     return TRUE;
 }
 
@@ -351,7 +381,13 @@ fail:
 static void edit_path(XFSL_DIALOG *d)
 {
     strcpy(d->input,d->path);
-    if (d->classic) strcat(d->input,d->mask);
+    if (d->classic) {
+        ULONG n = strlen(d->input);
+        if (vfs_atari_to_utf8(d->mask,d->input+n,sizeof(d->input)-n) < 0) {
+            d->error = TRUE;
+            return;
+        }
+    }
     d->editing = TRUE;
 }
 
@@ -359,19 +395,23 @@ static void apply_path(XFSL_DIALOG *d, FSLX_CALLBACK *bridge)
 {
     const char *old = d->mask;
     char *mask = strrchr(d->input,'\\');
-    char saved[MAXPATHLEN];
+    char saved[MAXPATHLEN], first = 0;
     if (!mask || (!d->classic && mask[1])) { d->error = TRUE; return; }
     if (d->classic) {
         mask++;
-        if (mask-d->input >= VFS_PATH_MAX || strlen(mask) >= sizeof(saved)) { d->error = TRUE; return; }
-        strcpy(saved,*mask ? mask : "*.*");
+        if (mask-d->input >= VFS_PATH_MAX || !vfs_valid_utf8((const UBYTE *)mask,strlen(mask)) ||
+            vfs_utf8_to_atari(*mask ? mask : "*.*",saved,sizeof(saved)) < 0) {
+            d->error = TRUE;
+            return;
+        }
+        first = *mask;
         *mask = 0;
         d->mask = saved;
     }
     navigate(d,NULL,d->input,bridge);
     d->mask = old;
     if (d->classic) {
-        if (d->error) strcpy(mask,saved);
+        if (d->error) *mask = first;
         else {
             strcpy(d->custom,saved);
             d->custom[strlen(saved)+1] = 0;
@@ -490,10 +530,20 @@ static const char *result_name(XFSL_DIALOG *d, ENTRY *e)
     return d->classic ? e->alias : e->name;
 }
 
+/* The shared editor uses UTF-8. Classic validation and write-back use the
+ * same lossless Atari conversion, including on cancellation. */
+static BOOL classic_name(XFSL_DIALOG *d, char *name)
+{
+    return vfs_valid_utf8((const UBYTE *)d->name,strlen(d->name)) &&
+           vfs_utf8_to_atari(d->name,name,LEN_ZFNAME) >= 0 &&
+           strlen(name) < (ULONG)d->namelen && valid_dos(name);
+}
+
 static void accept(XFSL_DIALOG *d)
 {
     ENTRY *e;
     LONG count = 0;
+    char name[LEN_ZFNAME];
     const char *path = d->classic ? d->shortpath : d->path;
     if (d->unavailable) return;
     if (strlen(path)+(d->classic ? strlen(d->mask) : 0) >= (ULONG)d->pathlen) goto invalid;
@@ -502,8 +552,9 @@ static void accept(XFSL_DIALOG *d)
         if (!*result_name(d,e) || strlen(result_name(d,e)) >= (ULONG)d->namelen || ++count > 32768)
             goto invalid;
     }
-    if (!count && (strlen(d->name) >= (ULONG)d->namelen ||
-        ((d->classic || (d->flags & DOSMODE)) && !valid_dos(d->name)) ||
+    if (!count && d->classic && !classic_name(d,name)) goto invalid;
+    if (!count && !d->classic && (strlen(d->name) >= (ULONG)d->namelen ||
+        ((d->flags & DOSMODE) && !valid_dos(d->name)) ||
         strrchr(d->name,'\\') || strrchr(d->name,'/') || strrchr(d->name,':'))) goto invalid;
     d->accepted = d->done = TRUE;
     return;
@@ -707,6 +758,7 @@ static void publish(XFSL_DIALOG *d, char *path, char *name, WORD *button,
                     WORD *nfiles, WORD *sort, char **pattern)
 {
     WORD more = 0;
+    char converted[LEN_ZFNAME];
     ENTRY *e;
     if (d->accepted || d->classic) {
         strcpy(path,d->classic ? d->shortpath : d->path);
@@ -714,8 +766,9 @@ static void publish(XFSL_DIALOG *d, char *path, char *name, WORD *button,
         for (e = d->items; e && !e->selected; e = e->next) {}
         /* Classic cancellation may publish a changed folder. An unfinished
          * edit must never exceed the legacy 13-byte selection field. */
-        if (d->accepted || e || (valid_dos(d->name) && strlen(d->name) < (ULONG)d->namelen))
-            strcpy(name,e ? result_name(d,e) : d->name);
+        if (e) strcpy(name,result_name(d,e));
+        else if (!d->classic) strcpy(name,d->name);
+        else if (classic_name(d,converted)) strcpy(name,converted);
         if (e && d->accepted) {
             for (e = e->next; e; e = e->next) if (e->selected) {
                 if (!more) d->cursor = e;
@@ -822,7 +875,9 @@ XFSL_DIALOG *aes_fslx_start(const char *title, WORD x, WORD y, WORD *handle,
     if ((flags & DOSMODE) && aes_state_read(SETTINGS,&setting,sizeof(setting)) == sizeof(setting))
         d->display = setting & SHOW8P3;
     strcpy(d->title,title ? title : rs_fstr[ITEMSLCT]);
-    strcpy(d->name,name);
+    if (d->classic) {
+        if (vfs_atari_to_utf8(name,d->name,sizeof(d->name)) < 0) goto fail;
+    } else strcpy(d->name,name);
     if (d->classic || (d->flags & DOSMODE)) {
         ENTRY *e;
         if (!alias_path(d,path,bridge)) goto fail;
