@@ -372,7 +372,8 @@ static void scrollbar(FNT_DIALOG *d, short up, const OBJECT *list)
     short edge = d->appearance & FNTS_3D ? ADJ3DSTD : 0;
     short width = 2*d->metrics.wchar;
     short arrow = d->metrics.hchar+2;
-    short x = list->ob_x+list->ob_width+2, y = list->ob_y;
+    /* The list is drawn after the scrollbar and supplies their shared border. */
+    short x = list->ob_x+list->ob_width-1, y = list->ob_y;
     short track_height = list->ob_height-2*arrow;
     OBJECT *tree = d->tree;
     object(d,up,G_BOXCHAR,0,0,0,0,NULL);
@@ -433,8 +434,6 @@ static BOOL layout(FNT_DIALOG *d)
     object(d,STYLE,G_STRING,right,1,body-5,1,"Style");
     object(d,FAMILY_BOX,G_BOX,2,2,body-2,6,NULL);
     object(d,STYLE_BOX,G_BOX,right,2,body-2,6,NULL);
-    d->tree[FAMILY_BOX].ob_width -= 2;
-    d->tree[STYLE_BOX].ob_width -= 2;
     scrollbar(d,FAMILY_UP,d->tree+FAMILY_BOX);
     scrollbar(d,STYLE_UP,d->tree+STYLE_BOX);
     d->tree[FAMILY_BOX].ob_spec.index = d->tree[STYLE_BOX].ob_spec.index = 0x00011170L;
@@ -531,8 +530,6 @@ static short update_scrollbar(FNT_DIALOG *d, short up, short count, short first)
     short max = count > 6 ? count-6 : 0;
     short size = max ? (LONG)height*6/count : height;
     if (size < d->metrics.hchar) size = d->metrics.hchar;
-    bar[0].ob_state = first > 0 ? NORMAL : DISABLED;
-    bar[1].ob_state = first < max ? NORMAL : DISABLED;
     bar[2].ob_state = bar[3].ob_state = max ? NORMAL : DISABLED;
     short edge = bar[3].ob_flags & FL3DOBJ ? ADJ3DSTD : 0;
     bar[3].ob_height = size-2*edge;
@@ -700,9 +697,11 @@ static void scroll(FNT_DIALOG *d, short obj, short my)
     short *first = family ? &d->family_top : &d->style_top;
     short max = family ? d->family_scroll : d->style_scroll;
     short track = up+2, thumb = up+3;
-    if (obj == up) --*first;
-    else if (obj == up+1) ++*first;
-    else if (obj == thumb) {
+    if (obj == up) {
+        if (*first > 0) --*first;
+    } else if (obj == up+1) {
+        if (*first < max) ++*first;
+    } else if (obj == thumb) {
         WORD pos = mt_graf_slidebox(d->tree,track,thumb,TRUE,d->global);
         *first = ((LONG)pos*max+500)/1000;
     } else {
