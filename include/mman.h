@@ -18,6 +18,10 @@
 #define GEMDOS_MBINDALLOC 0x196
 #define MBLOCK_SIZE          0 /* logical bytes */
 #define MBLOCK_IDLE_SIZE    -1 /* also require that no lease pins the range */
+/* Query a writable range within one allocation. The third argument points
+ * to an ULONG[3]: byte count in, followed by the birth identity (high, low)
+ * out. A mapping recreated at the same address has a new identity. */
+#define MBLOCK_IDENTITY     -2
 #define GEMDOS_MPROT  0x17c
 #define GEMDOS_MMAP   0x17e
 #define GEMDOS_MUNMAP 0x17f

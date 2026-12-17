@@ -159,10 +159,10 @@ struct ClassicTree {
         return true;
     }
 
-    bool find_end()
+    bool find_end(bool write = true)
     {
         constexpr uint32_t max_bytes = (uint32_t(INT16_MAX) + 1) * sizeof(ClassicObject);
-        const uint32_t available = MemoryView{memory}.bytes_at(address, max_bytes, true) / sizeof(ClassicObject);
+        const uint32_t available = MemoryView{memory}.bytes_at(address, max_bytes, write) / sizeof(ClassicObject);
         for (uint32_t index = 0; index < available && index <= INT16_MAX; ++index) {
             BigWord flags;
             __builtin_memcpy(&flags, object_at(index) + offsetof(ClassicObject, flags), sizeof(flags));
@@ -1237,7 +1237,7 @@ extern "C" int16_t mt_objc_offset_68k_direct(uint32_t tree, int16_t object,
 {
     if (!tree || (tree & 1) || !memory || !x || !y) return 0;
     ClassicTree view{tree, *memory};
-    return object >= ROOT && view.find_end() && object_offset(view, object, x, y);
+    return object >= ROOT && view.find_end(false) && object_offset(view, object, x, y);
 }
 extern "C" int16_t mt_objc_tree_68k_direct(uint32_t tree, uint16_t opcode,
                                        const int16_t *input, int16_t *output,
@@ -1245,7 +1245,8 @@ extern "C" int16_t mt_objc_tree_68k_direct(uint32_t tree, uint16_t opcode,
 {
     if (!tree || (tree & 1) || !memory || !input || !output) return 0;
     ClassicTree view{tree, *memory};
-    if (!view.find_end()) return 0;
+    const bool write = opcode != OBJC_OFFSET && opcode != OBJC_FIND;
+    if (!view.find_end(write)) return 0;
     switch (opcode) {
     case OBJC_OFFSET:
         if (!object_offset(view, input[0], output + 1, output + 2)) return 0;
@@ -1340,7 +1341,7 @@ extern "C" int16_t mt_objc_draw_68k_direct(uint32_t tree, int16_t start, int16_t
         !clip || !global || global->ap_id <= 0 || !memory) return 0;
     ClassicTree view{tree, *memory};
     ClassicDraw draw{view, start, depth > MAX_DEPTH ? int16_t(MAX_DEPTH) : depth, 0, 0, global};
-    if (!view.find_end() || !object_offset(view, start, &draw.x, &draw.y) ||
+    if (!view.find_end(false) || !object_offset(view, start, &draw.x, &draw.y) ||
         !paint_tree(draw, nullptr)) return 0;
     return aes_render_classic(global, clip, tree, start, paint_classic, &draw);
 }
