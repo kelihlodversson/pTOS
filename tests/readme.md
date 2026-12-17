@@ -21,7 +21,7 @@ make test-hd
 `make test-hd` produces two things:
 
 - `runtests.tos` — a standalone program linked against
-  [ptLibc](https://github.com/kelihlodversson/pt-libc) (the `lib/pt-libc`
+  [ptLibc](https://github.com/kelihlodversson/ptLibc) (the `lib/pt-libc`
   submodule), containing every enabled test suite.
 - `test-hd.img` — a raw disk image (MBR + FAT16, built by `tools/mkhdisk.sh`)
   carrying `runtests.tos`, `tests/emudesk.inf`, and `tests/destdata/TESTS/`

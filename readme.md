@@ -10,7 +10,7 @@ The **pt** in **ptOS** stands for “present tense.” The project was previousl
 
 Raspberry Pi was the first non-m68k target, but ptOS is no longer intended to be a Raspberry Pi-specific port. The long-term direction is a shared operating-system architecture in which machine-specific code discovers and exposes hardware while common GEMDOS, VDI and AES components provide the higher-level environment.
 
-Native applications use [ptLibc](https://github.com/kelihlodversson/pt-libc), the project’s C library previously published as libcmini.
+Native applications use [ptLibc](https://github.com/kelihlodversson/ptLibc), the project’s C library previously published as libcmini.
 
 Parts of the Raspberry Pi support are derived from the [Circle bare-metal framework](https://github.com/rsta2/circle).
 

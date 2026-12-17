@@ -7,7 +7,7 @@ documented in [Directory file descriptors](dreadents.md).
 
 Design for [#198](https://github.com/kelihlodversson/pTOS/issues/198), part of [#976](https://github.com/kelihlodversson/pTOS/issues/976).
 
-**Resolver baseline.** The directory-API branch includes the per-alias path resolver from ptOS master (`cd8c192c2`). Its `lib/libcmini` pin is the reviewed `getcwd()` commit (`982435c`), which also landed on libcmini master. [ptOS #1095](https://github.com/kelihlodversson/pTOS/pull/1095) · [Merge into the directory-API branch](https://github.com/kelihlodversson/pTOS/commit/d2b0588e81a410d8a42fbcb582aca6206e01ceee) · [libcmini #31](https://github.com/kelihlodversson/libcmini/pull/31)
+**Resolver baseline.** The directory-API branch includes the per-alias path resolver from ptOS master (`cd8c192c2`). Its `lib/libcmini` pin is the reviewed `getcwd()` commit (`982435c`), which also landed on libcmini master. [ptOS #1095](https://github.com/kelihlodversson/pTOS/pull/1095) · [Merge into the directory-API branch](https://github.com/kelihlodversson/pTOS/commit/d2b0588e81a410d8a42fbcb582aca6206e01ceee) · [libcmini #31](https://github.com/kelihlodversson/ptLibc/pull/31)
 
 ## What changes
 
