@@ -1,5 +1,5 @@
 /*
- * Native AES console login for pt/OS.
+ * Native AES console login for ptOS.
  * Copyright (C) 2026 The pTOS development team. GPL version 2 or later.
  */
 #define AES_LEGACY_API
@@ -188,7 +188,7 @@ static int login_form(struct greeter *ui, const char *label1, const char *label2
     if (!ui->show_logo)
         tree[FORM_LOGO].ob_flags = HIDETREE;
     edit2.te_ptext = display[1];
-    snprintf(build, sizeof build, "pt/OS %s", version);
+    snprintf(build, sizeof build, "ptOS %s", version);
     /* The SMALL icon font uses six-pixel cells. Keep long build IDs
      * within the window when the logo column is omitted. */
     if ((size_t)(tree[FORM_VERSION].ob_width / 6) < strlen(build))

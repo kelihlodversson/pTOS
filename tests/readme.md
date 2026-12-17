@@ -1,8 +1,8 @@
 # pTOS regression tests
 
 A small, platform-independent regression test harness. Test suites are
-plain C, run inside a real (emulated) pTOS boot, and are cross-compiled
-for every architecture pTOS targets — the same test source runs unmodified
+plain C, run inside a real (emulated) ptOS boot, and are cross-compiled
+for every architecture ptOS targets — the same test source runs unmodified
 on m68k, ARM and x86-64 (as x32 programs).
 
 ## Building
@@ -21,7 +21,7 @@ make test-hd
 `make test-hd` produces two things:
 
 - `runtests.tos` — a standalone program linked against
-  [pt/libc](https://github.com/kelihlodversson/pt-libc) (the `lib/pt-libc`
+  [ptLibc](https://github.com/kelihlodversson/ptLibc) (the `lib/pt-libc`
   submodule), containing every enabled test suite.
 - `test-hd.img` — a raw disk image (MBR + FAT16, built by `tools/mkhdisk.sh`)
   carrying `runtests.tos`, `tests/emudesk.inf`, and `tests/destdata/TESTS/`
@@ -35,7 +35,7 @@ probe programs and `TESTS/`) into a plain `test-dir/` directory instead of
 an image. That needs neither `mkfs.fat` nor mtools, and lets QEMU's virtual
 FAT driver present the directory as the disk (see [Running](#running)).
 
-On x86-64 the programs are built as x32 programs (pt/libc's
+On x86-64 the programs are built as x32 programs (ptLibc's
 `ptos_x86_64_defconfig`, with the compiler and flags of the other x32
 programs). There is no disk image target for x86-64: use `make test-dir`.
 
@@ -219,9 +219,9 @@ The full API is documented in `tests/test.h`. A suite should follow the
 above; `ptest_pass()` must always be reached exactly once per test (calling
 it is what finalizes and counts the result).
 
-Test code is userland, built against pt/libc rather than the kernel's own
+Test code is userland, built against ptLibc rather than the kernel's own
 `portab.h` types (`ULONG`, `BOOL`, etc.) or `-mshort` conventions — use plain
-C types and pt/libc's headers (`<mint/osbind.h>`
+C types and ptLibc's headers (`<mint/osbind.h>`
 for GEMDOS calls). It's cross-compiled for whichever architecture is
 currently configured (`ARCH_ARM`/`ARCH_M68K`/`ARCH_X86_64`), so avoid anything
 architecture-specific unless the test is deliberately targeted at one (see
@@ -321,7 +321,7 @@ blitter's.
 
 Both suites run on a Falcon in Hatari, where the CPU can have a data cache
 (`--machine falcon --cpulevel 3` or `4`, `--memsize 14`, `--dsp none`, the
-test disk as `--ide-master`), in the screen mode pTOS starts in (640x480 with
+test disk as `--ide-master`), in the screen mode ptOS starts in (640x480 with
 16 colours), and pass with the 68030 and with the 68040. As a control, with
 the blitter code's cache calls (`BLITTER_CACHE_OPS` in `vdi/vdi_raster.c`)
 turned off, `text_blit` fails with the 68040 (1552 of the 7488 justified text
@@ -336,7 +336,7 @@ groups, `tools/run-hatari-tests.py` runs one machine): the ROM image of `atari51
 built with `-mfastcall`, so that the code is run under that calling convention
 too) on an emulated STE in ST-LOW, ST-MEDIUM and ST-HIGH, and on a Falcon with
 a 68030 and with a 68040, both with the MMU emulated (`--mmu on`: the page
-tables pTOS builds for the caches are walked, not only written; the 68030 and
+tables ptOS builds for the caches are walked, not only written; the 68030 and
 68040 address-space work of #571 is tested the same way). It fails if a test
 fails, and also if `text_blit` or
 `raster_copy` skip themselves, as they have to run on every one of these.

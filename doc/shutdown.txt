@@ -17,7 +17,7 @@ while the first is running gets EACCDN. Otherwise the call does not return.
 
 The sequence (bdos/xshutdown.c) is the same on every machine: close every open
 file, write out the dirty disk buffers, let the floppy drives go, then ask the
-machine for what was wanted. pt/OS is single-tasking, nothing runs afterwards,
+machine for what was wanted. ptOS is single-tasking, nothing runs afterwards,
 so there is no process to unwind. A machine that cannot do what was asked ends
 in the same place as SHUT_HALT: the screen cleared, "It is now safe to turn off
 your computer.", and halt().

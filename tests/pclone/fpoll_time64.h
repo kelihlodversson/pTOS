@@ -276,10 +276,10 @@ static void test_fpoll_time64(void)
         uint32_t read_mask = 1UL << first, write_mask = read_mask, except_mask = read_mask;
 
         ptest_assert_msg(Fpoll(fds, 4, 0) == 3,
-                         "pt/libc legacy Fpoll adapter");
+                         "ptLibc legacy Fpoll adapter");
         ptest_assert_msg(Fselect(0, &read_mask, &write_mask, &except_mask) == 2 &&
                          read_mask == (1UL << first) && write_mask == read_mask && !except_mask,
-                         "pt/libc legacy Fselect, zero timeout and bit counts");
+                         "ptLibc legacy Fselect, zero timeout and bit counts");
         except_mask = read_mask;
         ptest_assert_msg(trap_1_wwlll(GEMDOS_FSELECT, 1, (long)&read_mask, (long)&write_mask,
                                     (long)&except_mask) == 2 &&

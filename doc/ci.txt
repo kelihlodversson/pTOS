@@ -7,7 +7,7 @@ The ARM and m68k regression jobs boot external programs. Hatari covers
 the Falcon and TT ROMs, and Amiberry covers the 030 and 040/060 Amiga ROMs.
 The x32 jobs exercise UEFI boot and the userspace desktop. In the FAT
 interoperability job only, FreeMiNT boots with an older ST ROM built from
-pinned source. The pt/OS peer uses the MMU kernel built from the change.
+pinned source. The ptOS peer uses the MMU kernel built from the change.
 On pull requests and manual runs, Hatari's 68030 and 68040 Falcon profiles
 run pBench's native libvdi drawing workloads and publish their timings.
 
@@ -242,7 +242,7 @@ What is changed
       contract, the boot under QEMU/OVMF or the desktop tests), the last one
       also running the regression suite of pc-x86_64
     build.yml, Homebrew SDKs and builds: 1 Apple Silicon macOS 26 job,
-      installing and testing all three pt/OS SDK formulae together, then
+      installing and testing all three ptOS SDK formulae together, then
       building m68k/ARM address-space and PC UEFI configurations with
       their default cross compiler prefixes
     build.yml, regression suites: 2 jobs, "regression arm" (virt-arm, its
@@ -435,7 +435,7 @@ are recorded in the job logs. SDK 1.0.0 fixes the m68k address-dependency
 miscompilation; the global auto-inc-dec workaround is removed.
 SDK 1.0.1, the pinned release, also fixes reload sharing one register between
 an asm's long and short inputs of the same constant (pTOS-toolchain #18).
-The kernel and userspace use pt/OS compiler prefixes on both platforms;
+The kernel and userspace use ptOS compiler prefixes on both platforms;
 CI does not silently fall back to a distro or native target compiler.
 The native host compiler remains responsible for build tools and host tests.
 

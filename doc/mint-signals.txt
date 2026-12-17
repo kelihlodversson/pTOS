@@ -5,7 +5,7 @@ CONF_WITH_SIGNALS enables the MiNT GEMDOS signal calls on supported native
 MMU and scheduler configurations. The interface uses MiNT function numbers
 and WORD/PID arguments. Psigaction reads and writes a packed 10-byte record
 with a 32-bit handler address, a 32-bit mask, and WORD flags. The shared
-declarations are in include/mintsignal.h. The pt/libc GEMDOS bindings use
+declarations are in include/mintsignal.h. The ptLibc GEMDOS bindings use
 the same calls on m68k, ARM and x32.
 
 Pkill selects a PROCESS by positive PID, the caller's process group by zero,

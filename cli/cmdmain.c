@@ -184,12 +184,12 @@ WORD argc, rc;
 #include <mint/basepage.h>
 
 char *environment;      /* cmdasm.S's removed _coma_start used to set
-                            this from the basepage directly; pt/libc's
+                            this from the basepage directly; ptLibc's
                             _base gives us the same basepage here */
 #endif
 
 /*
- * pt/libc's own crt0/minicrt0 provides _start and expects a normal
+ * ptLibc's own crt0/minicrt0 provides _start and expects a normal
  * main(); this replaces cmdasm.S's removed _coma_start, which did the
  * same "run cmdmain(), then Pterm(0) regardless of its return value"
  * unconditionally.

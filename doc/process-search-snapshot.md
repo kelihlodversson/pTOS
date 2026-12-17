@@ -18,7 +18,7 @@ on m68k, ARM and x32 use the same userspace implementation.
 
 ## Shared address spaces
 
-The pt/OS GEMDOS call `Pinfo(op, buf, size)` (0x197) operates on the
+The ptOS GEMDOS call `Pinfo(op, buf, size)` (0x197) operates on the
 calling PROCESS. m68k passes the function WORD, operation WORD, buffer LONG
 and size LONG. ARM and x32 use the same three arguments in native syscall
 slots. All three operations take a 12-byte native-endian `struct pinfo_runtime`

@@ -1,6 +1,6 @@
 # Shared open-file descriptions (#1002)
 
-This audit starts from pt/OS `20db343d71d1b9bae51947f921ca70154407ddce`. The
+This audit starts from ptOS `20db343d71d1b9bae51947f921ca70154407ddce`. The
 existing PROCESS descriptor namespace is the starting point for the work.
 A binding grants one close right and identifies an SFT slot and incarnation.
 Bindings that share that SFT owner also share the backend's open position.
@@ -156,7 +156,7 @@ for each admitted close. Driver callbacks can use the remaining link count.
 The cookie and FILEPTR are released at the final link boundary. Upstream
 also handles per-process unselect and TTY hangup state in this path. The
 adapter needs to distinguish a link-release notification from final resource
-disposal and keep any driver-retained operation accounted for in the pt/OS
+disposal and keep any driver-retained operation accounted for in the ptOS
 owner. A driver's FILEPTR link field must have defined synchronization and
 overflow rules with that owner. Each #978 operation needs verified layout,
 width and `_cdecl` conventions on x32, ARM and m68k. DEVDRV's optional tail

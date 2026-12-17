@@ -69,7 +69,7 @@ make                     # build the image named in the "is ready" line
 ```
 
 Requirements are GNU Make 4.3+, Python with kconfiglib, a native C compiler,
-and the packaged pTOS SDK for the target. Install the SDKs with
+and the packaged ptOS SDK for the target. Install the SDKs with
 `bash tools/install-ptos-toolchain.sh all`: it uses the signed
 `https://apt.ptos.dev` APT repository on Debian/Ubuntu and the
 `kelihlodversson/ptos-toolchain` Homebrew tap on macOS.
@@ -86,7 +86,7 @@ macOS use Homebrew's `gmake`, not Apple's old system Make.
 **A missing or unsuitable toolchain is never a reason to skip a
 configuration.** Follow the toolchain-install skill
 (`.claude/skills/toolchain-install/SKILL.md`) before reporting a compiler
-or configuration as unavailable. Use the pTOS SDK for migration validation;
+or configuration as unavailable. Use the ptOS SDK for migration validation;
 legacy Kconfig toolchain choices and explicit compiler overrides remain
 available for deliberate compatibility builds.
 
@@ -204,8 +204,8 @@ same object.
 - `doc/coding.txt` — coding style
 - `doc/ci.txt` — what each check of a pull request covers, and which run on master and nightly instead
 - `doc/country.txt`, `doc/nls.txt` — countries, keyboard layouts, translations
-- `doc/ptos.txt` — pTOS's purpose and relationship to EmuTOS
-- `doc/status.txt` — tested pTOS hardware and emulator targets
+- `doc/ptos.txt` — ptOS's purpose and relationship to EmuTOS
+- `doc/status.txt` — tested ptOS hardware and emulator targets
 - `doc/debugging.txt` — interactive debugging under an emulator: hrdb (a
   remote-debuggable Hatari fork) and QEMU+GDB for m68k, and when to reach for
   each; see also the `ptos-smoketest` skill and `tools/rdb.py`

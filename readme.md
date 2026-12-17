@@ -2,21 +2,21 @@
 
 **bringing the past into the present**
 
-pt/OS is a portable, open-source TOS-compatible operating system derived from [EmuTOS](https://github.com/emutos/emutos).
+ptOS is a portable, open-source TOS-compatible operating system derived from [EmuTOS](https://github.com/emutos/emutos).
 
-The project preserves the familiar GEMDOS, BIOS/XBIOS, VDI and AES environment while extending it beyond the original Atari hardware platform. pt/OS targets classic Atari-compatible machines, other m68k systems, ARM boards and virtual hardware platforms.
+The project preserves the familiar GEMDOS, BIOS/XBIOS, VDI and AES environment while extending it beyond the original Atari hardware platform. ptOS targets classic Atari-compatible machines, other m68k systems, ARM boards and virtual hardware platforms.
 
-The **pt** in **pt/OS** stands for “present tense.” The project was previously known as pTOS. See the [design book](doc/design-book.md) for the wordmark and website palette.
+The **pt** in **ptOS** stands for “present tense.” The project was previously known as pTOS. See the [design book](doc/design-book.md) for the naming conventions, wordmark and website palette.
 
-Raspberry Pi was the first non-m68k target, but pt/OS is no longer intended to be a Raspberry Pi-specific port. The long-term direction is a shared operating-system architecture in which machine-specific code discovers and exposes hardware while common GEMDOS, VDI and AES components provide the higher-level environment.
+Raspberry Pi was the first non-m68k target, but ptOS is no longer intended to be a Raspberry Pi-specific port. The long-term direction is a shared operating-system architecture in which machine-specific code discovers and exposes hardware while common GEMDOS, VDI and AES components provide the higher-level environment.
 
-Native applications use [pt/libc](https://github.com/kelihlodversson/pt-libc), the project’s C library previously published as libcmini.
+Native applications use [ptLibc](https://github.com/kelihlodversson/ptLibc), the project’s C library previously published as libcmini.
 
 Parts of the Raspberry Pi support are derived from the [Circle bare-metal framework](https://github.com/rsta2/circle).
 
 ## Current status
 
-pt/OS is under active development. It is usable as a systems-development platform, but several ports and subsystems remain incomplete.
+ptOS is under active development. It is usable as a systems-development platform, but several ports and subsystems remain incomplete.
 
 Every supported native kernel requires an MMU and gives each process its own address space. The ARM and m68k releases start an external EmuCON shell. The x32 desktop configuration runs the external desktop with userspace libaes. See the [native target matrix and boot media requirements](doc/native-targets.txt) for the exact CPU, ROM and emulator combinations.
 
@@ -34,7 +34,7 @@ Current work includes:
 
 ## Portable architecture
 
-pt/OS is moving away from machine-specific forks of common operating-system subsystems.
+ptOS is moving away from machine-specific forks of common operating-system subsystems.
 
 The intended structure is:
 
@@ -101,7 +101,7 @@ Completion of the shared truecolor rendering architecture is tracked in [issue #
 
 Classic m68k builds continue to support the traditional TOS program environment.
 
-pt/OS also includes a native ELF32 executable loader for supported targets. It can load:
+ptOS also includes a native ELF32 executable loader for supported targets. It can load:
 
 - statically linked `ET_EXEC` files that retain relocation records;
 - PIE-style `ET_DYN` executables without a dynamic linker;
@@ -327,7 +327,7 @@ The planned implementation will:
 - configure the `etc/ramfb` framebuffer;
 - expose a packed truecolor screen mode;
 - use the shared VDI backend rather than machine-specific drawing primitives;
-- display the pt/OS desktop in a QEMU graphical window.
+- display the ptOS desktop in a QEMU graphical window.
 
 QEMU `ramfb` normally uses XRGB8888, so this work also depends on generic XRGB8888 support in the shared truecolor backend.
 
@@ -393,7 +393,7 @@ Please review the open issues before starting substantial work. Several areas no
 
 ## Origins and licence
 
-pt/OS is derived from [EmuTOS](https://github.com/emutos/emutos).
+ptOS is derived from [EmuTOS](https://github.com/emutos/emutos).
 
 Parts of the Raspberry Pi implementation are derived from the [Circle bare-metal framework](https://github.com/rsta2/circle).
 

@@ -9,7 +9,7 @@ result slots, including when they refer to the same open file.
 ABI
 ---
 
-pt/libc declares Fpoll_time64(POLLFD *, uint32_t, int64_t) in
+ptLibc declares Fpoll_time64(POLLFD *, uint32_t, int64_t) in
 <mint/poll.h>. A POLLFD is 8 bytes in the guest's native byte order:
 signed 32-bit fd at offset 0, unsigned 16-bit events at offset 4 and
 unsigned 16-bit revents at offset 6. A request can contain up to 1024
@@ -26,7 +26,7 @@ Fpoll and Fselect retain their existing layouts.
 
 The four ABI LONG arguments are the address, count, timeout bits 63..32
 and timeout bits 31..0. The split is explicit even on big-endian m68k.
-FreeMiNT's published dispatch table ends at 0x18f. pt/OS previously used
+FreeMiNT's published dispatch table ends at 0x18f. ptOS previously used
 0x190 through 0x193.
 
   x32:    GEMDOS class and 0x194 in RAX, arguments in RDI/RSI/RDX/R10.
@@ -37,7 +37,7 @@ FreeMiNT's published dispatch table ends at 0x18f. pt/OS previously used
 The canonical entry is built into every supported kernel. Unmanaged callers
 and callback continuations return EINVFN. The kernel decodes the legacy
 Fpoll (0x15a) and Fselect (0x11d) entries on m68k, ARM and x32. Legacy Fpoll
-reports POLLNVAL for descriptors above 32767. The native pt/libc source
+reports POLLNVAL for descriptors above 32767. The native ptLibc source
 bindings use userspace adapters over Fpoll_time64 (0x194).
 
 Timeout is signed milliseconds. Zero takes a snapshot, -1 waits

@@ -37,13 +37,13 @@ to use for your own files right away.
 
 The kernel starts `EMUCON.TOS` from the root of the boot drive. Keep this
 file alongside the kernel images. The shell and the programs it starts run
-in their own address spaces. The ARM desktop port is tracked in pt/OS #898.
+in their own address spaces. The ARM desktop port is tracked in ptOS #898.
 
 ## Fonts
 
 The card comes with DejaVu Sans, Serif and Sans Mono (regular and bold) in
 the GEMSYS\FONTS folder. Applications that use outline fonts (they look
-for a GDOS, which pt/OS provides) find them without any setting. To add
+for a GDOS, which ptOS provides) find them without any setting. To add
 more, copy TrueType (.TTF), OpenType (.OTF) or TrueType collection (.TTC)
 files with 8.3 names to that folder and restart. Their licence is in
 GEMSYS\FONTS\LICENSE.TXT. Without the folder, only the bitmap fonts are
@@ -55,12 +55,12 @@ make rpi1_defconfig && make
 
 ## Real vsync-driven VBL (Pi 1, 2 and 3 only)
 
-By default, pt/OS's VBL (vertical blank) interrupt on the Raspberry Pi is
+By default, ptOS's VBL (vertical blank) interrupt on the Raspberry Pi is
 faked at a fixed 50 Hz off the 200 Hz system timer, unrelated to whatever
 the display is actually doing.
 
 The shipped Pi 1/2/3 kernels are built with `CONF_WITH_RASPI_VSYNC_IRQ`
-(on by default; see `make menuconfig`'s Video menu), which lets pt/OS
+(on by default; see `make menuconfig`'s Video menu), which lets ptOS
 instead drive VBL from a real vsync interrupt when the firmware provides
 one. This is a runtime-detected capability: building it in changes nothing
 by itself. To actually get real-vsync-driven VBL, `config.txt` needs:
@@ -80,11 +80,11 @@ used by RISC OS on the BCM2835/36/37, and may not work, or may need pairing
 with other options, on all firmware versions; it has not yet been verified
 against current firmware on real hardware. It is entirely optional and
 harmless either way: without it (including with no `config.txt` at all),
-pt/OS keeps faking VBL at 50 Hz exactly as before. pt/OS only switches to
+ptOS keeps faking VBL at 50 Hz exactly as before. ptOS only switches to
 real vsync once it has actually seen and validated a firmware-generated
 vblank interrupt; a firmware build that doesn't raise one, or a stray,
 unrelated SMI interrupt, is never mistaken for real vsync. If validated
-real vsync stops arriving after having worked, pt/OS falls back to the
+real vsync stops arriving after having worked, ptOS falls back to the
 50 Hz fake automatically, and re-locks onto real vsync if it resumes.
 
 Not applicable to the Pi 4: see issue #206 for its Pixel Valve-based vsync
@@ -95,7 +95,7 @@ instead.
 This image supports every country in the list below at run time; US
 English is what's baked in at build time and used unless overridden. The
 override isn't set in `config.txt` (that file only configures the GPU
-firmware, not pt/OS itself) -- instead, put a single line in `cmdline.txt`
+firmware, not ptOS itself) -- instead, put a single line in `cmdline.txt`
 on this card:
 
 ```

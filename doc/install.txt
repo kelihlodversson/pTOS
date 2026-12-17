@@ -1,6 +1,6 @@
 Installing:
 
-Install the packaged pt/OS SDKs used by local builds and CI:
+Install the packaged ptOS SDKs used by local builds and CI:
 
     bash tools/install-ptos-toolchain.sh all
 
@@ -38,9 +38,9 @@ compiler or MiNT headers package is needed. MiNT ELF and bare
 m68k-elf toolchain choices remain available in the Toolchain menu.
 
 The same menu has a separate BUILD_M68K_LRA option for GCC's -mlra allocator.
-It defaults on with an installed standard pt/OS m68k GCC 16 or newer that
+It defaults on with an installed standard ptOS m68k GCC 16 or newer that
 accepts the flag, and off otherwise. Nonstandard prefix overrides can opt
-in manually. The flag applies to m68k kernel, pt/libc, programs and LTO
+in manually. The flag applies to m68k kernel, ptLibc, programs and LTO
 links; prebuilt SDK libraries retain their original allocator. Clean before
 rebuilding after changing it.
 
@@ -56,7 +56,7 @@ and host tests; do not clear CROSS_COMPILE for ordinary PC builds.
 
 The address-space configurations with CONF_WITH_ELF_SHARED also build
 LD.SO, shared libraries and test programs under obj/ldso/. They use the
-corresponding pt/OS SDK. doc/elf-shared.txt describes their paths and ABI.
+corresponding ptOS SDK. doc/elf-shared.txt describes their paths and ABI.
 
 CROSS_COMPILE renames the selected compiler/binutils; X32_CROSS_COMPILE
 can select a separate x32 compiler, and LDSO_M68K_PREFIX can select a
@@ -112,9 +112,9 @@ configs/<name>_defconfig.
 Graphics builds stage libvdi.so and libft2.so in GEMSYS/LIB/<arch>.
 m68k also stages libvdif.so and libft2f.so for fastcall userspace.
 FreeType builds from the lib/freetype submodule with the target compiler
-and pt/libc. The kernel console continues to use its built-in bitmap fonts.
+and ptLibc. The kernel console continues to use its built-in bitmap fonts.
 FreeType is used under its GPL licence option (version 2 or any later
-version, the same terms as pt/OS; see lib/freetype/LICENSE.TXT).
+version, the same terms as ptOS; see lib/freetype/LICENSE.TXT).
 
 The GDOS in libvdi answers '_FSM' from vq_gdos(). OrthoTOS forwards the
 legacy query to this library. vst_load_fonts() lists TrueType (*.TTF),
@@ -177,7 +177,7 @@ report remaining cache capacity.
 
 vst_map_mode() (and vst_charmap()) chooses what the WORDs of text are:
 BICS (only its ASCII part is known), the Atari character set (the
-default), Unicode's first plane (UCS-2, mode 2) or, as pt/OS's own mode 3,
+default), Unicode's first plane (UCS-2, mode 2) or, as ptOS's own mode 3,
 all of Unicode in UTF-16, a surrogate pair being one character.  An
 application finds mode 3 by setting it and checking that vst_map_mode()
 returns 3.  In Unicode, a scalable font is drawn in runs: ASCII from the
@@ -193,7 +193,7 @@ SpeedoGDOS has it, and not a font's own glyph index, so that what it
 answers is drawn in mode 0 as the character asked about. Native VDI
 offers both the Atari character set and Unicode to its clients.
 tests/include/vdi_speedo.h has bindings for these calls, with gemlib's
-names, for programs built against pt/libc.
+names, for programs built against ptLibc.
 
 
 Available configurations
@@ -299,7 +299,7 @@ This combination -- the four kernel images, the matching boot firmware
 fetched by tools/fetch-raspi-firmware.sh from a pinned, checksum-verified
 commit of https://github.com/raspberrypi/firmware and redistributed under
 its LICENCE.broadcom, and the external EMUCON.TOS, doc/
-subset and readme.txt every other pt/OS release archive carries (see
+subset and readme.txt every other ptOS release archive carries (see
 "release-raspi-resources" in release.mk) -- ships as two files:
 
     ptos-raspi-<version>.zip       the loose files, to drop onto an SD
@@ -379,7 +379,7 @@ pc-x86_64-eager     the same without demand paging (CONF_WITH_DEMAND_PAGING
                     off): a process's memory is backed when it is handed
                     out, as with the 32-bit MMU backends of #549 (#562)
 
-Unlike every other pt/OS image, this is not loaded directly by an
+Unlike every other ptOS image, this is not loaded directly by an
 emulator's -kernel/-bios flag: it is booted the way real UEFI firmware
 boots anything, by placing it at \EFI\BOOT\BOOTX64.EFI on a FAT-formatted
 EFI System Partition and letting firmware find it there. QEMU's "fat:"

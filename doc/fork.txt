@@ -38,7 +38,7 @@ CPU or device mappings can still prevent a fork.
 This deliberately differs from FreeMiNT Pvfork's shared memory: ordinary private
 child writes are NOT visible in the parent's private memory. Explicitly shared
 mappings keep their mapping semantics; public MAP_SHARED is currently unsupported
-by pt/OS and is not enabled here. No special shared user stack, shared parent-root
+by ptOS and is not enabled here. No special shared user stack, shared parent-root
 attachment or VM detachment is required for COW Pvfork. Public Pexec(200)
 (#970, #999) replaces a private-VM child in its own PROCESS (#1003, #1007) and
 publishes the committed-exec generation the Pvfork release reads.

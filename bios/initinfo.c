@@ -348,7 +348,7 @@ WORD initinfo(ULONG *pshiftbits)
     /* Print separator followed by blank line */
     set_line();
 
-    pair_start(_("pt/OS Version")); cprintf("%s", version); pair_end();
+    pair_start(_("ptOS Version")); cprintf("%s", version); pair_end();
 
     pair_start(_("CPU type"));
 #ifdef __mcoldfire__
@@ -521,5 +521,5 @@ WORD initinfo(ULONG *pshiftbits)
 
 void display_startup_msg(void)
 {
-    cprintf("pt/OS Version %s\r\n", version);
+    cprintf("ptOS Version %s\r\n", version);
 }

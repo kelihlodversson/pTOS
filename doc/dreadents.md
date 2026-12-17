@@ -1,8 +1,8 @@
 # Directory file descriptors
 
-Include `<mint/mintbind.h>` from the pt/OS SDK. All supported kernels use XFS.
+Include `<mint/mintbind.h>` from the ptOS SDK. All supported kernels use XFS.
 `Fopen(path, FO_DIRECTORY)` opens a directory for reading. C callers can use
-`open(path, O_RDONLY | O_DIRECTORY)`. pt/libc translates the 32-bit open
+`open(path, O_RDONLY | O_DIRECTORY)`. ptLibc translates the 32-bit open
 flags to the 16-bit GEMDOS mode. The last symlink
 is resolved using the ordinary drive and current-directory rules. The provider
 opens the directory for enumeration and can refuse access. The GEMDOS open
@@ -156,7 +156,7 @@ entry. Reading B, rewinding or closing a handle in the child leaves the
 parent at B. This applies to both the historical handles and native directory
 descriptors.
 
-Native programs obtain the MiNT source bindings from pt/libc. On m68k,
+Native programs obtain the MiNT source bindings from ptLibc. On m68k,
 OrthoTOS handles the five historical PRG traps through its ordinary
 missing-call handler and forwards them to libcmpt. In-kernel boot and font
 scans consume the same XFS records as Dreadents.

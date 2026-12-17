@@ -1,6 +1,6 @@
 # Packaged toolchain migration validation (#963)
 
-pt/OS defaults to the m68k, ARM and x32 SDKs. SDK 1.0.0 contains GCC 16.2.0,
+ptOS defaults to the m68k, ARM and x32 SDKs. SDK 1.0.0 contains GCC 16.2.0,
 Binutils 2.45 and the fix for the m68k MOVE address-dependency bug reported in
 [pTOS-toolchain#15](https://github.com/kelihlodversson/pTOS-toolchain/issues/15).
 The integration includes the completed explicit AES context refactor on master.
@@ -108,7 +108,7 @@ commit in `tools/ptos-toolchain.sha256`. The installer requires SDK 1.0.3
 or newer, including the m68k LRA address-displacement compiler fix.
 
 The Toolchain menu exposes `BUILD_M68K_LRA` separately from the CPU flags.
-It defaults to `y` for the standard pt/OS m68k toolchain when the installed
+It defaults to `y` for the standard ptOS m68k toolchain when the installed
 compiler reports GCC 16 or newer and compiles a small `-mlra` probe. It
 defaults to `n` with a missing/older compiler, another selected toolchain
 or a nonstandard prefix. Such installations can opt in manually. The

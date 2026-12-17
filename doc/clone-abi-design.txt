@@ -154,7 +154,7 @@ by this new test.
 
 GEMDOS opcode
 -------------
-Reserve 0x190 for pt/OS Pclone (include/pclone.h).  It is a pt/OS extension,
+Reserve 0x190 for ptOS Pclone (include/pclone.h).  It is a ptOS extension,
 not a FreeMiNT assignment. Creation is unavailable in this phase.
 
 The following sources were checked on 2026-11-04:
@@ -163,7 +163,7 @@ The following sources were checked on 2026-11-04:
   ends at 0x18f; 0x184-0x18f are reserved.  MiNTLib syscalls.master at
   d8da2d89bce35a12986eb9256ecf210f3493c808 identifies 0x190 as its table
   limit, not a syscall.  FreeMiNT assigns 0x17d to Maccess and reserves
-  0x17e/0x17f for mmap/munmap; pt/OS uses 0x17c for Mprot.
+  0x17e/0x17f for mmap/munmap; ptOS uses 0x17c for Mprot.
   https://github.com/freemint/freemint/blob/70e23ede3d8bc306105ca14c765679ca6191d9be/sys/syscall_vectors.c
   https://github.com/freemint/mintlib/blob/d8da2d89bce35a12986eb9256ecf210f3493c808/syscall/syscalls.master
 * tos.hyp gemdos/gemdos_f.u at 03a0abd16b8a1619918c70ae97f0ccf3da07a57a

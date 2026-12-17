@@ -1,6 +1,18 @@
 # pt/OS design book
 
-**pt** stands for **present tense**. The project name is **pt/OS** and the tagline is **bringing the past into the present**. Keep the capitalization of each name, including **pt/Term** and **pt/libc**. Use regular text for a name in prose and the wordmark in a header, project card, or other branding placement.
+**pt** stands for **present tense**. The tagline is **bringing the past into the present**.
+
+## Project names
+
+Use the slash form in logos, titles and headings. Use the joined form in running text, including captions, help text and diagnostics. The lowercase `pt` prefix stays fixed. Capitalize the first letter of the suffix in the joined form and retain acronyms such as `OS`.
+
+| Logo or title | Running text |
+| --- | --- |
+| pt/OS | ptOS |
+| pt/libc | ptLibc |
+| pt/Term | ptTerm |
+
+Use the joined form for new brand-derived identifiers and filenames when the surrounding conventions allow it. Follow the language or tool's casing conventions, such as `PTOS_*` macros, `ptos_*` C functions and the GEM filename `PTTERM.PRG`. Spell existing identifiers, filenames, package names, commands and URLs exactly as defined when referring to them.
 
 ## Wordmark
 
