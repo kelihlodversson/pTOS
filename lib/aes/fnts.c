@@ -366,19 +366,37 @@ static void object(FNT_DIALOG *d, short n, short type, short x, short y,
     if (type == G_BUTTON && (d->appearance & FNTS_3D)) o->ob_flags |= FL3DACT;
 }
 
-static void scrollbar(FNT_DIALOG *d, short up, short x)
+static void scrollbar(FNT_DIALOG *d, short up, const OBJECT *list)
 {
     short down = up+1, track = up+2, thumb = up+3;
+    short edge = d->appearance & FNTS_3D ? ADJ3DSTD : 0;
+    short width = 2*d->metrics.wchar;
+    short arrow = d->metrics.hchar+2;
+    short x = list->ob_x+list->ob_width+2, y = list->ob_y;
+    short track_height = list->ob_height-2*arrow;
     OBJECT *tree = d->tree;
-    object(d,up,G_BOXCHAR,x,2,2,1,NULL);
-    object(d,down,G_BOXCHAR,x,7,2,1,NULL);
-    object(d,track,G_BOX,x,3,2,4,NULL);
-    object(d,thumb,G_BOX,0,0,2,4,NULL);
-    tree[up].ob_spec.index = 0x01ff1100L;
-    tree[down].ob_spec.index = 0x02ff1100L;
-    tree[track].ob_spec.index = 0x00ff1141L;
-    tree[thumb].ob_spec.index = 0x00ff1178L;
-    if (d->appearance & FNTS_3D) {
+    object(d,up,G_BOXCHAR,0,0,0,0,NULL);
+    object(d,down,G_BOXCHAR,0,0,0,0,NULL);
+    object(d,track,G_BOX,0,0,0,0,NULL);
+    object(d,thumb,G_BOX,0,0,0,0,NULL);
+    /* GEM adds the bevel outside a 3D object's coordinates. Keep it
+     * within the scrollbar's width and the vertical extent of the list. */
+    tree[up].ob_x = tree[down].ob_x = x+edge;
+    tree[up].ob_y = y+edge;
+    tree[down].ob_y = y+list->ob_height-arrow+edge;
+    tree[up].ob_width = tree[down].ob_width = width-2*edge;
+    tree[up].ob_height = tree[down].ob_height = arrow-2*edge;
+    tree[track].ob_x = x;
+    tree[track].ob_y = y+arrow;
+    tree[track].ob_width = width;
+    tree[track].ob_height = track_height;
+    tree[thumb].ob_x = edge;
+    tree[thumb].ob_width = width-2*edge;
+    tree[up].ob_spec.index = 0x01011100L;
+    tree[down].ob_spec.index = 0x02011100L;
+    tree[track].ob_spec.index = 0x00001141L;
+    tree[thumb].ob_spec.index = 0x00011178L;
+    if (edge) {
         tree[up].ob_flags |= FL3DACT;
         tree[down].ob_flags |= FL3DACT;
         tree[thumb].ob_flags |= FL3DACT;
@@ -413,10 +431,12 @@ static BOOL layout(FNT_DIALOG *d)
     object(d,TITLE,G_STRING,2,0,width-4,1,"Select font");
     object(d,FAMILY,G_STRING,2,1,body-5,1,"Family");
     object(d,STYLE,G_STRING,right,1,body-5,1,"Style");
-    scrollbar(d,FAMILY_UP,2+body-2);
-    scrollbar(d,STYLE_UP,right+body-2);
     object(d,FAMILY_BOX,G_BOX,2,2,body-2,6,NULL);
     object(d,STYLE_BOX,G_BOX,right,2,body-2,6,NULL);
+    d->tree[FAMILY_BOX].ob_width -= 2;
+    d->tree[STYLE_BOX].ob_width -= 2;
+    scrollbar(d,FAMILY_UP,d->tree+FAMILY_BOX);
+    scrollbar(d,STYLE_UP,d->tree+STYLE_BOX);
     d->tree[FAMILY_BOX].ob_spec.index = d->tree[STYLE_BOX].ob_spec.index = 0x00011170L;
     for (short n = 0; n < 6; ++n) {
         object(d,FAMILIES+n,G_STRING,3,2+n,body-4,1,d->labels[n]);
@@ -514,8 +534,9 @@ static short update_scrollbar(FNT_DIALOG *d, short up, short count, short first)
     bar[0].ob_state = first > 0 ? NORMAL : DISABLED;
     bar[1].ob_state = first < max ? NORMAL : DISABLED;
     bar[2].ob_state = bar[3].ob_state = max ? NORMAL : DISABLED;
-    bar[3].ob_height = size;
-    bar[3].ob_y = max ? (LONG)(height-size)*first/max : 0;
+    short edge = bar[3].ob_flags & FL3DOBJ ? ADJ3DSTD : 0;
+    bar[3].ob_height = size-2*edge;
+    bar[3].ob_y = edge+(max ? (LONG)(height-size)*first/max : 0);
     return max;
 }
 
