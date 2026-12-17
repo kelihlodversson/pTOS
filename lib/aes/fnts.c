@@ -374,8 +374,9 @@ static BOOL layout(FNT_DIALOG *d)
     short body = width/2-3, right = width/2+1;
     short button = (width-6)/5;
     short footer = 15;
-    if (width < 38 || (footer+2)*line+d->metrics.hbox > d->metrics.height) return FALSE;
-    object(d,0,G_BOX,0,0,width,footer+2,NULL);
+    short height = footer+3; /* Reserve a full text row below the buttons. */
+    if (width < 38 || height*line+d->metrics.hbox > d->metrics.height) return FALSE;
+    object(d,0,G_BOX,0,0,width,height,NULL);
     d->tree[0].ob_next = -1;
     d->tree[0].ob_head = 1;
     d->tree[0].ob_tail = OBJECT_COUNT-1;
