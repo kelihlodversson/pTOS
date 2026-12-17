@@ -342,7 +342,7 @@ Public License instead of this License.
 			Bundled fonts
 
 The release images of the targets with scalable fonts (see doc/install.txt)
-carry the DejaVu fonts, which are not part of pt/OS and not under the GPL:
+carry the DejaVu fonts, which are not part of ptOS and not under the GPL:
 
   DejaVu Sans, Sans Bold, Serif, Serif Bold, Sans Mono and Sans Mono Bold,
   version 2.37, unmodified (tools/fetch-fonts.sh), in \GEMSYS\FONTS.
@@ -350,7 +350,7 @@ carry the DejaVu fonts, which are not part of pt/OS and not under the GPL:
 Fonts are (c) Bitstream (Bitstream Vera Fonts Copyright), with glyphs
 imported from the Arev fonts (c) Tavmjong Bah; DejaVu's own changes are in
 the public domain.  The licence permits using, copying and redistributing
-the fonts, with or without pt/OS, provided that its notice travels with
+the fonts, with or without ptOS, provided that its notice travels with
 them, and forbids modified fonts to keep the names "Bitstream" or "Vera".
 Its full text is in fonts/dejavu/LICENSE, and is put next to the fonts as
 LICENSE.TXT on the images.

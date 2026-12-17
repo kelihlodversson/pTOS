@@ -65,7 +65,7 @@ endpoint that exits before its enqueue is skipped. A negative result
 means at least one enqueue failed and delivery to other endpoints may
 already have occurred. A nonnegative result counts recipients.
 
-The pt/OS GEMlib header defaults to the native interface. Define
+The ptOS GEMlib header defaults to the native interface. Define
 `AES_LEGACY_API` before including the headers to select the traditional
 signatures. The corresponding `_16` functions can also be named directly.
 Classic writes retain arbitrary signed-WORD byte lengths. Partial reads

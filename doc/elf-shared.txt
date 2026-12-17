@@ -21,9 +21,9 @@ arch/<arch>/image_abi.c.
 bdos/elfinterp.c opens the named interpreter, and lib/ldso/startup.c constructs
 the private initial stack. lib/ldso/runtime.c loads dependencies, binds all
 objects eagerly, seals permissions and runs constructors/finalizers.
-A separate dynamic CRT and shared client helper reuse pt/libc environment
-handling and pt/OS string/memory/formatting utilities. File-backed MAP_PRIVATE shares clean DSO pages and makes relocation/data
-writes private through COW. A complete shared pt/libc remains to be implemented.
+A separate dynamic CRT and shared client helper reuse ptLibc environment
+handling and ptOS string/memory/formatting utilities. File-backed MAP_PRIVATE shares clean DSO pages and makes relocation/data
+writes private through COW. A complete shared ptLibc remains to be implemented.
 
 Lazy private anonymous mapping services are implemented separately as Mmap,
 Munmap and Mprot, under CONF_WITH_MMAP (see doc/mmap.txt). The linker feature
@@ -59,7 +59,7 @@ are in the sections named; everything not in the table is the same.
                                            rpi2-aspace
     CPU             x86-64, ILP32 user     ARMv6K up, ARM state,  68020 and up
                                            hard-float EABI5       (the 68040 MMU)
-    compiler        pt/OS x32 SDK           pt/OS ARM SDK          pt/OS m68k SDK
+    compiler        ptOS x32 SDK           ptOS ARM SDK          ptOS m68k SDK
     object          ELF32 EM_X86_64        ELF32 EM_ARM           ELF32 EM_68K
                     little endian          little endian          big endian
     e_flags         0                      0x05000400             classic family and fastcall
@@ -145,7 +145,7 @@ The kernel validates the executable and interpreter headers and PT_LOAD
 segments, maps both into the child's own address space and enters the
 interpreter at its own entry point.  Preserve the executable entry separately.
 Interpreter admission requires ET_DYN, the matching machine/class/endian,
-no nested PT_INTERP and no pt/OS-private imports or compact relocations.
+no nested PT_INTERP and no ptOS-private imports or compact relocations.
 The kernel neither resolves DT_NEEDED nor performs their symbol binding.
 The interpreter must bootstrap its own relocations before calling C that
 relies on relocated addresses; the kernel does not relocate it. The current
@@ -160,7 +160,7 @@ Colon, backslash and control bytes are refused. Failure to open it is a load
 failure; the main program is never entered in its place. Disabled shared
 support rejects PT_INTERP instead of falling through to static relocation.
 
-The standard x32 initial stack is distinct from the existing pt/OS
+The standard x32 initial stack is distinct from the existing ptOS
 function-call entry contract in doc/process-entry.txt:
 
     RSP -> uint32_t argc
@@ -267,7 +267,7 @@ file pages map the retained backing at the segment's page-aligned offset and
 share clean physical pages across launches of the same file version until
 a private write faults, a partial final file page is a private page holding
 those bytes with zeros past them, and BSS pages stay anonymous and zero-fill
-on demand. Gaps between segments stay unmapped. pt/OS accepts PT_LOAD headers
+on demand. Gaps between segments stay unmapped. ptOS accepts PT_LOAD headers
 out of virtual-address order if they pass the same range and permission
 checks. The loader derives permissions from the PT_LOAD flags and rejects
 writable executable segments with EPLFMT. Interpreter bytes count with the
@@ -332,7 +332,7 @@ The initial format policy is ELF32 EM_X86_64, little endian, zero e_flags,
 4096-byte pages and a maximum image span of 224 MiB. Plans are bounded to
 128 program headers and 32 load segments. Overlapping memory extents,
 conflicting permissions on a shared page, W+X, non-readable loads, executable
-stacks and pt/OS-private relocation/import headers are refused. Executable
+stacks and ptOS-private relocation/import headers are refused. Executable
 PT_TLS is supported for link-time-resolved offsets. See hosted-runtime.md.
 PT_DYNAMIC must be uniquely file-backed, with matching file/virtual offsets
 and equal file/memory sizes. Dynamic lookup and relocation tables must lie
@@ -439,7 +439,7 @@ Installation layout, one directory per architecture (ARM and M68K the same):
     /GEMSYS/LIB/ARM/...        the ARM ones
     /GEMSYS/LIB/M68K/...       the m68k ones
 
-These are paths rooted on the pt/OS boot filesystem, translated by the file
+These are paths rooted on the ptOS boot filesystem, translated by the file
 interface; they do not presume a Linux root filesystem.  DT_NEEDED and
 DT_SONAME are case-sensitive ELF names even where the filesystem folds case;
 define identity checks before caching.  Initially allow bare dependency
@@ -635,8 +635,8 @@ Implementation and validation milestones
    under QEMU, including executable symbol interposition.
 5. Preinitializers, constructors, finalizers and the RDX callback are tested.
    A separate reusable dynamic CRT and shared client-helper component run
-   ET_EXEC/PIE C programs using pt/libc string/environment functions.
-   Remaining: complete shared pt/libc and its broader runtime services.
+   ET_EXEC/PIE C programs using ptLibc string/environment functions.
+   Remaining: complete shared ptLibc and its broader runtime services.
 6. Reference-counted clean file-page sharing, COW, two-process isolation, W^X
    and permission-fault probes are implemented, plus corrupted ELF, missing libraries/symbols,
    cycles, invalid relocations, rollback and repeated-load leak tests in CI.
@@ -665,13 +665,13 @@ On ARM and m68k the option is already on in the address-space configurations
 (virt-arm-aspace, rpi2-aspace, virt-m68k-aspace): "make <config>_defconfig",
 "make", "make test-dir", then tools/run-regression-tests.sh virt-arm,
 raspi2b-aspace or virt-m68k-aspace, whose suite includes ldso_dynamic.  The
-m68k build uses the pt/OS m68k SDK for both kernel and PIC (see "m68k"); the host checks of
+m68k build uses the ptOS m68k SDK for both kernel and PIC (see "m68k"); the host checks of
 tools/test-elf-shared.py cover the ARM and m68k formulas without any cross
 compiler, and real ARM objects when arm-unknown-ptos-elf-gcc is there.  Objects of
 one architecture are rebuilt when the configuration changes.
 
 To build the x32 userspace core, select pc-x86_64_defconfig, enable
-CONF_WITH_ELF_SHARED in menuconfig, then make with the packaged pt/OS SDK.
+CONF_WITH_ELF_SHARED in menuconfig, then make with the packaged ptOS SDK.
 Disabling the option leaves ordinary static builds unchanged.  An archive
 build alone is not proof of runtime behavior. With shared support enabled,
 tools/test-mmap-boot.sh also requires the ring-3 relocation PASS marker.
@@ -762,7 +762,7 @@ m68k (#694)
 The m68k backend is lib/ldso/arch/m68k, for the address-space configurations
 (virt-m68k-aspace, 68040).
 
-The pt/OS m68k SDK (m68k-unknown-ptos-prgelf-) supports ordinary GOT/PLT
+The ptOS m68k SDK (m68k-unknown-ptos-prgelf-) supports ordinary GOT/PLT
 PIC as well as MiNT PRG output and fastcall. The kernel, runtime linker and
 libraries use the same SDK. LDSO_M68K_PREFIX remains an explicit override
 for another compiler. Userspace is freestanding: -ffreestanding -nostdlib,

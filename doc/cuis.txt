@@ -5,7 +5,7 @@ with the canonical AESGLOBAL from include/aesglobal.h. OrthoTOS calls
 aes_prg() with the classic 68k parameter block and per-image startup record.
 Classic wrappers,
 aes_global, gl_apid/gl_ap_version and public rectangle helpers are supplied by
-GEMlib's pt/OS backend, linked into each caller from obj/gemlib/<arch>/libgem.a before
+GEMlib's ptOS backend, linked into each caller from obj/gemlib/<arch>/libgem.a before
 -laes. include/gem.h forwards to that backend. Initialize the GEMlib submodule
 before building, and rebuild native clients against this private ABI change.
 GEMlib's appl_init and successful appl_exit update its binding id/version;
@@ -58,7 +58,7 @@ shel_* and scrp_*). The aes_session_*, aes_window_* and similar
 CUIS wrappers currently exported for migration tests are transitional
 implementation helpers, not a replacement application API. Move these behind
 the library boundary as the standard adapters migrate; applications must not
-need CUIS handles, sender grants or other pt/OS-specific setup calls.
+need CUIS handles, sender grants or other ptOS-specific setup calls.
 
 Preserve GEM behavior as well as syntax: application IDs and discovery,
 message layouts/lengths/ordering, blocking and nonblocking reads, event masks
@@ -2350,7 +2350,7 @@ relationships are indexed in one bounded pass, with cycle and duplicate-parent
 rejection. Failures leave rubber/drag output pointers unchanged and release
 acquired ownership; a failed XOR operation requests redraw. As in GEM, zero is
 both a valid slider position and its failure return. No new kernel operation
-or public pt/OS-specific tracking API is required.
+or public ptOS-specific tracking API is required.
 
 Box animations
 --------------
@@ -3040,7 +3040,7 @@ vector containing just NULL selects an empty environment. The vector API
 requires CL_NORMAL for mode 0 and refuses SW_ENVIRON. SW_DEFDIR retains the
 SHELW.newcmd and defdir fields. Mode 1 keeps SHW_IMMED, SHW_PARALLEL and GEM
 SHW_CHAIN. Native libaes exports the mt_* symbols and GEMlib provides
-shel_writeve and shel_readve. Build with the matching pt/OS SDK, libaes and
+shel_writeve and shel_readve. Build with the matching ptOS SDK, libaes and
 kernel. Systems without the launch snapshot return 0 from mt_shel_readve.
 
 Pexecve copies bounded 32-bit vectors before loading the child. Libaes
@@ -3065,7 +3065,7 @@ role with SWM_LAUNCHACC, preserves the parent's DTA and honours the boot
 skip flag. It starts accessories once per desktop session. These
 are native x32 ELF programs linked with libaes and the shared runtime, not
 legacy kernel-AES accessory images. The shell includes PEXECVE_ACCESSORY
-in the typed ELF launch record. The pt/libc elfcrt0.o reads AT_PTOS_ENTRY_TYPE in
+in the typed ELF launch record. The ptLibc elfcrt0.o reads AT_PTOS_ENTRY_TYPE in
 its preinitializer and sets _app before application initialization.
 Link elfcrt0.o first for both application and accessory entry.
 libaes derives APP_ACCESSORY from the same launch role when registering

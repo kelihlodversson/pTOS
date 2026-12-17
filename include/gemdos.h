@@ -31,7 +31,7 @@ WORD dos_free(void *maddr);
 WORD dos_shrink(void *maddr, LONG length);
 
 #if defined(X32_USERLAND) || defined(DESK_USERLAND)
-/* The external desktop shares the pt/libc directory bindings with EmuCON. */
+/* The external desktop shares the ptLibc directory bindings with EmuCON. */
 struct _dta;
 struct _dta *Fgetdta(void);
 void Fsetdta(void *dta);

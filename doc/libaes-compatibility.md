@@ -1,12 +1,12 @@
 # External libaes compatibility and cutover
 
 This is the native libaes source API inventory for #661 and the classic m68k entry added in #898.
-Native applications use GEMlib's pt/OS `gem.h` backend and `libaes.so`, without
+Native applications use GEMlib's ptOS `gem.h` backend and `libaes.so`, without
 CUIS setup or a userspace AES server. The native `mt_*` interface takes
-`AESGLOBAL *`. Initialize submodules before building; pt/OS builds the static
+`AESGLOBAL *`. Initialize submodules before building; ptOS builds the static
 `obj/gemlib/<arch>/libgem.a` bindings automatically. External clients link that archive
 before `-laes`. `include/gem.h` forwards to GEMlib; `include/libaes.h` declares
-only the implementation API. On pt/OS, GEMlib calls userspace libaes over CUIS.
+only the implementation API. On ptOS, GEMlib calls userspace libaes over CUIS.
 
 `available` means the named classic operation is implemented, within the
 documented resource/queue limits. `partial` identifies selectors or extensions

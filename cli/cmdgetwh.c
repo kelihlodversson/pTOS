@@ -18,7 +18,7 @@
 #include <mint/mintbind.h>     /* Ssystem() */
 
 /*
- * Not in pt/libc's <mint/mintbind.h>: it only lists the modes that are
+ * Not in ptLibc's <mint/mintbind.h>: it only lists the modes that are
  * part of MiNT's documented Ssystem() protocol, and this one
  * deliberately isn't (see bdos/ssystem.h). Mirrors bdos/ssystem.h's
  * struct console_dim -- not shared via a header since this is

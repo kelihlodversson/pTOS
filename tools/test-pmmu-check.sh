@@ -10,7 +10,7 @@
 #
 # A CPU without a PMMU must print the startup check's message on the
 # serial console, and nothing of the boot after it; the 68040 must boot as
-# usual (the "pt/OS Version" banner) without the message.  -cpu m68020 and
+# usual (the "ptOS Version" banner) without the message.  -cpu m68020 and
 # m68040 are always tested.  m68000, m68010 and m68030 are tested as well
 # where this QEMU can run them on the virt machine; QEMU emulates no 68030
 # PMMU, so its m68030 counts as a CPU without one.  The 68060 is left out:
@@ -26,7 +26,7 @@ if [ ! -r "$image" ]; then
 fi
 
 message='needs a 68.* with an MMU'
-banner='pt/OS Version'
+banner='ptOS Version'
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 failed=0

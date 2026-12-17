@@ -1387,7 +1387,7 @@ TEST_FONT_STAGE = obj/test-fonts/GEMSYS
 TEST_FONT_FILES = $(TEST_FONT_STAGE)/FONTS/PTOSTEST.TTF $(TEST_FONT_STAGE)/FONTS/PTOSTES2.TMP $(TEST_FONT_STAGE)/FONTS/LICENSE.TXT
 TEST_HD_SIZE = 4194304            # 4 MiB, must be power of two for QEMU
 
-# pt/libc provides the C library, OS bindings (Fsfirst, Pterm, …) and
+# ptLibc provides the C library, OS bindings (Fsfirst, Pterm, …) and
 # startup code for the standalone test harness.
 #
 # Its own Makefile defaults BUILDDIR to "build" inside itself, which would
@@ -1403,14 +1403,14 @@ LIBCMINI_INC  = $(LIBCMINI_DIR)/include
 LIBCMINI_MAKE = $(MAKE) -C $(LIBCMINI_DIR) BUILDDIR=$(LIBCMINI_BUILDDIR) \
     CROSSPREFIX=$(if $(ARCH_X86_64),$(X32_CROSS_COMPILE),$(CROSS_COMPILE))
 ifdef ARCH_M68K
-# Pass only the allocator: pt/libc supplies its own CPU and ABI flags.
+# Pass only the allocator: ptLibc supplies its own CPU and ABI flags.
 LIBCMINI_MAKE += ARCH_CFLAGS="$(M68K_LRA_FLAGS)"
 endif
 ifdef ARCH_X86_64
-# pt/libc's x86-64 port is the x32 userland: built with the same compiler and
+# ptLibc's x86-64 port is the x32 userland: built with the same compiler and
 # flags as the other x32 programs (X32_CROSS_COMPILE/X32_CFLAGS), not the
 # x86_64-linux-gnux32- prefix its own Makefile assumes.  -ffreestanding is
-# left out: pt/libc's abort() must stay noreturn for -Werror.
+# left out: ptLibc's abort() must stay noreturn for -Werror.
 LIBCMINI_MAKE += ARCH_CFLAGS="-fno-pie -fcf-protection=none -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector"
 endif
 LIBCMINI_CRT0 = $(LIBCMINI_OBJDIR)/minicrt0.o
@@ -1418,10 +1418,10 @@ LIBCMINI_LIB  = $(LIBCMINI_BUILDDIR)/./libc.a
 LIBCMINI_STAMP = $(LIBCMINI_BUILDDIR)/.ptos-config-stamp
 LIBCMINI_BUILD_ID = $(LIBCMINI_DEFCONFIG):$(if $(ARCH_X86_64),$(X32_CROSS_COMPILE),$(CROSS_COMPILE)):$(M68K_LRA_FLAGS)
 
-# Build pt/libc from the submodule.  The defconfig is arch-specific; for
+# Build ptLibc from the submodule.  The defconfig is arch-specific; for
 # m68k we use mintelf_defconfig, which produces ELF-compatible objects
 # that also work as a.out with --emit-relocs.  ABI details that are
-# specific to pTOS (e.g. the ARM float ABI) live in pt/libc's own
+# specific to pTOS (e.g. the ARM float ABI) live in ptLibc's own
 # defconfig/build, not here: this Makefile only picks which defconfig to
 # load.
 ifdef ARCH_ARM
@@ -1432,7 +1432,7 @@ else
 LIBCMINI_DEFCONFIG = mintelf_defconfig
 endif
 
-# pt/libc's build/ directory is a single flat path (build/./libc.a)
+# ptLibc's build/ directory is a single flat path (build/./libc.a)
 # that isn't parameterized by architecture or defconfig, so switching
 # between e.g. ptos_arm_defconfig and mintelf_defconfig across two builds
 # would otherwise leave a stale libc.a from the *previous* arch sitting
@@ -1483,7 +1483,7 @@ $(LIBCMINI_STAMP): FORCE | obj $(LIBCMINI_DIR)/Makefile
 	fi
 
 # Only the one library and the one startup object the test programs link are
-# requested, not pt/libc's "libs startups": those build every multilib
+# requested, not ptLibc's "libs startups": those build every multilib
 # variant the toolchain offers (68020-60, ColdFire, -mshort, ... on m68k), none
 # of which the test programs use.
 $(LIBCMINI_LIB): $(LIBCMINI_STAMP) $(wildcard $(LIBCMINI_DIR)/sources/*.c $(LIBCMINI_DIR)/sources/arch/$(ARCH)/*.S) | obj $(LIBCMINI_DIR)/Makefile
@@ -1504,7 +1504,7 @@ endif
 
 #
 # EmuCON as a program (CONF_WITH_CLI): cli/Makefile builds the standalone
-# EmuCON, against the pt/libc that is built here, and the file goes on the
+# EmuCON, against the ptLibc that is built here, and the file goes on the
 # boot drive next to the image (see the top of this file).
 #
 ifeq ($(CONF_WITH_CLI),y)
@@ -1739,10 +1739,10 @@ tests/run_tests.c: Makefile $(wildcard tests/*/*.c) $(AUTOCONF_H) | obj
 	done
 	@echo '}' >> $@
 
-# The test harness is userland code linked against pt/libc, not the
+# The test harness is userland code linked against ptLibc, not the
 # kernel: it must NOT inherit CFILE_FLAGS, since that carries kernel-only
 # conventions (-fleading-underscore, -DELF_TOOLCHAIN, ARM's -fsigned-char)
-# that are irrelevant -- or outright ABI-incompatible with pt/libc's own
+# that are irrelevant -- or outright ABI-incompatible with ptLibc's own
 # build -- for a normal ARM/m68k userland binary.  $(CPUFLAGS) is kept so
 # generated code targets the selected machine's CPU/FPU, matching what the
 # kernel itself is built for.
@@ -1893,7 +1893,7 @@ endif
 # $(MULTILIBFLAGS) $(TOOLCHAIN_CFLAGS) ...): those carry kernel-only
 # conventions (-fleading-underscore, -DELF_TOOLCHAIN, ARM's -fsigned-char)
 # that are irrelevant -- or outright ABI-incompatible -- for linking a
-# normal ARM/m68k userland binary against pt/libc.
+# normal ARM/m68k userland binary against ptLibc.
 TEST_LD = $(TEST_CC) $(TEST_CPUFLAGS) -nostartfiles -nostdlib
 
 # Link the harness and ordinary helpers as native ELF, retaining relocations
@@ -2094,7 +2094,7 @@ TEST_BROAD_VA_FILES = HIIMAGE.TOS
 endif
 
 # pBench, the graphics benchmark in tools/pBench (see doc/pbench.txt): a GEM
-# program built exactly like the test harness above (pt/libc, userland
+# program built exactly like the test harness above (ptLibc, userland
 # flags), but not part of it and not run by it.
 PBENCH_CFLAGS = $(TEST_CFLAGS) -Itools/pBench
 
@@ -2126,7 +2126,7 @@ obj/pie_probe.o: tests/pie_load/pie_probe.c $(AUTOCONF_H) | obj
 
 ifdef ARCH_X86_64
 # x32: the same ELF shape as the other x32 programs, but ET_DYN.  Absolute
-# 32-bit references (pt/libc is built -fno-pie) become text relocations.
+# 32-bit references (ptLibc is built -fno-pie) become text relocations.
 TEST_PIE_LDFLAGS = -Wl,-pie -Wl,--no-dynamic-linker -Wl,-z,notext \
                    -Wl,--build-id=none -Wl,-m,elf32_x86_64 \
                    -Wl,-z,max-page-size=0x1000 -Wl,-z,noseparate-code -Wl,-e_start

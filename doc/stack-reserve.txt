@@ -15,7 +15,7 @@ Coverage
 --------
 
 Each job builds one instrumented ROM and its own pBench with the pinned
-pt/OS SDK and runs the pinned Hatari. Profiles are:
+ptOS SDK and runs the pinned Hatari. Profiles are:
 
     stack-o2           atari512, stack ABI, -O2, no LTO
     fastcall-o2        atari512-fastcall, -O2, no LTO

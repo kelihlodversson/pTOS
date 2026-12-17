@@ -103,7 +103,7 @@ To set it:
     ptos.lang=de
 
 - under QEMU: as of this writing, there is no known invocation that
-  both boots pt/OS successfully AND delivers -append to it. This was
+  both boots ptOS successfully AND delivers -append to it. This was
   checked empirically, not assumed; do not follow older advice to use
   "-kernel kernel.img" (the raw Raspberry Pi image) -- it does not work:
 
@@ -126,7 +126,7 @@ To set it:
       kernel7.img is not (it follows the real Raspberry Pi GPU
       firmware's loading convention instead, which -bios matches).
       QEMU computes a bogus load address from it and jumps into
-      unmapped memory before any pt/OS code runs at all. This is a gap
+      unmapped memory before any ptOS code runs at all. This is a gap
       in QEMU's raw-image loading heuristics, not a bug introduced by
       CONF_WITH_BOOTARGS_LANG, and it reproduces with -append entirely
       absent from the command line.

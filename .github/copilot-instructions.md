@@ -1,6 +1,6 @@
 # Copilot instructions for pTOS
 
-pTOS is portable EmuTOS: the "p" stands for portable, and for the Raspberry
+ptOS is portable EmuTOS: the "p" stands for portable, and for the Raspberry
 Pi, the first machine this port of [EmuTOS](https://github.com/emutos/emutos)
 (a free implementation of the Atari TOS) targets, with the ambition of
 supporting further hardware later on.
@@ -28,10 +28,10 @@ make                     # build
 
 There are no per-target make goals such as `make rpi2` or `make 512`; each is a
 defconfig in `configs/`. Requirements are GNU Make 4.3+, `kconfiglib`, a
-native C compiler and the pTOS SDK: `m68k-unknown-ptos-prgelf-`,
+native C compiler and the ptOS SDK: `m68k-unknown-ptos-prgelf-`,
 `arm-unknown-ptos-elf-`, or `x86_64-unknown-ptos-elfx32-`. Install with
 `bash tools/install-ptos-toolchain.sh all` (signed apt.ptos.dev packages on
-Debian/Ubuntu; the pTOS Homebrew tap on macOS). Use `gmake` on macOS.
+Debian/Ubuntu; the ptOS Homebrew tap on macOS). Use `gmake` on macOS.
 SDK 1.0.3 or newer is required. Linux CI adds `--release` to use the
 GitHub Release version and package hashes in `tools/ptos-toolchain.sha256`.
 PC builds use the SDK normally; do not clear `CROSS_COMPILE`. Legacy m68k

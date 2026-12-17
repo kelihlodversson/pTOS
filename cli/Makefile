@@ -28,7 +28,7 @@ ARCH ?= m68k
 CLI_VECTOR_EXEC ?= $(if $(or $(filter arm,$(ARCH)),$(filter m68k-y,$(ARCH)-$(M68K_ELF))),1,0)
 M68K_LRA_FLAGS = $(if $(filter m68k-y,$(ARCH)-$(BUILD_M68K_LRA)),-mlra)
 
-# pt/libc provides the C library, GEMDOS/BIOS/XBIOS bindings, and startup
+# ptLibc provides the C library, GEMDOS/BIOS/XBIOS bindings, and startup
 # code (crt0) for this standalone program, replacing the private trap
 # wrappers and _start it used to carry in cmdasm.S -- see cmd.h and the
 # regression test harness's identical pattern in the top-level Makefile.
@@ -51,11 +51,11 @@ ifeq ($(ARCH),arm)
 CROSS_COMPILE ?= arm-unknown-ptos-elf-
 CC = $(CROSS_COMPILE)gcc
 LIBCMINI_DEFCONFIG = ptos_arm_defconfig
-# Matches pt/libc's own ARM_ABI_CFLAGS (lib/pt-libc/Makefile): the
+# Matches ptLibc's own ARM_ABI_CFLAGS (lib/pt-libc/Makefile): the
 # baseline FPU every Raspberry Pi target's own (vfp/neon-vfpv4/
 # neon-fp-armv8) is call-ABI-compatible with, so the two link correctly
 # regardless of which Pi this eventually runs on. No -march override,
-# for the same reason: the toolchain's own default is what pt/libc
+# for the same reason: the toolchain's own default is what ptLibc
 # itself was built with.
 ARCH_CFLAGS = -mfloat-abi=hard -mfpu=vfp
 # ARM programs run under pTOS's own ELF loader (bios/elfld.c), which
@@ -74,12 +74,12 @@ CROSS_COMPILE ?= m68k-unknown-ptos-prgelf-
 CC = $(CROSS_COMPILE)gcc
 M68K_PRG_FLAGS ?= -mmintelf
 LIBCMINI_DEFCONFIG = mintelf_defconfig
-# Must not add -mshort: pt/libc's own mintelf_defconfig build uses the
+# Must not add -mshort: ptLibc's own mintelf_defconfig build uses the
 # toolchain's default (non -mshort) multilib, so this program has to
-# match it or every call across the boundary into pt/libc (strlen(),
+# match it or every call across the boundary into ptLibc (strlen(),
 # Bconin(), ...) would use a mismatched calling convention for plain int.
 # BUILD_M68K_LRA=y is passed by the top-level build, or selected explicitly
-# for a standalone build. Keep pt/libc's ABI and this program's flags.
+# for a standalone build. Keep ptLibc's ABI and this program's flags.
 ARCH_CFLAGS = -Wa,--register-prefix-optional $(M68K_LRA_FLAGS)
 LIBCMINI_MAKE += ARCH_CFLAGS="$(M68K_LRA_FLAGS)"
 # The SDK and bare ELF toolchain can build a native ELF shell.
@@ -120,8 +120,8 @@ $(error ARCH must be 'arm' or 'm68k', not '$(ARCH)')
 endif
 
 # LIBCMINI_INC first: ../include carries pTOS's own string.h (needed only
-# for the couple of headers pt/libc doesn't have, e.g. version.h,
-# scancode.h), which would otherwise shadow pt/libc's <string.h> since
+# for the couple of headers ptLibc doesn't have, e.g. version.h,
+# scancode.h), which would otherwise shadow ptLibc's <string.h> since
 # both provide one.
 CPPFLAGS = -I$(LIBCMINI_INC) -I../include -DUSE_STATIC_INLINES=0 \
            -DCLI_VECTOR_EXEC=$(CLI_VECTOR_EXEC) $(CLI_DEFS)
@@ -130,7 +130,7 @@ CPPFLAGS = -I$(LIBCMINI_INC) -I../include -DUSE_STATIC_INLINES=0 \
 # ordinary loop (e.g. cmdutil.c's convulong()) into a call to memset()/
 # memcpy()/memmove() the source never actually wrote. Found the hard way
 # on ARM (undefined references at link time for exactly those functions,
-# from code with no explicit call to any of them) before pt/libc grew
+# from code with no explicit call to any of them) before ptLibc grew
 # ARM implementations of them; kept here even now that it has, so this
 # doesn't silently start depending on the optimizer's whims again the
 # next time a loop shape changes.
@@ -206,10 +206,10 @@ ml/cli-langs.o: ml/cli-langs.c | $(LIBCMINI_DIR)/Makefile
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Order-only on $(LIBCMINI_DIR)/Makefile: the .c/.S sources #include
-# pt/libc headers (via cmd.h), so without this, an uninitialized submodule
+# ptLibc headers (via cmd.h), so without this, an uninitialized submodule
 # fails compilation with a raw "No such file" from the compiler instead of
 # the friendly message below -- e.g. under "make -j", where object
-# compilation can otherwise race ahead of the pt/libc bootstrap chain.
+# compilation can otherwise race ahead of the ptLibc bootstrap chain.
 %.o: %.c $(HEADERS) | $(LIBCMINI_DIR)/Makefile
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -231,7 +231,7 @@ $(LIBCMINI_DIR)/Makefile:
 # bump that changes configs/$(LIBCMINI_DEFCONFIG)'s content -- without
 # touching any source file -- would leave an already-built .config/
 # libc.a looking up to date to Make, silently linking emucon.tos
-# against a stale pt/libc configuration.
+# against a stale ptLibc configuration.
 $(LIBCMINI_BUILDDIR)/.config: $(LIBCMINI_DIR)/configs/$(LIBCMINI_DEFCONFIG) | $(LIBCMINI_DIR)/Makefile
 	@$(LIBCMINI_MAKE) $(LIBCMINI_DEFCONFIG)
 

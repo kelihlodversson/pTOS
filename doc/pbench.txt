@@ -6,9 +6,9 @@ their time on.  Its tests model the graphics tests of GEM Bench 6, but pBench
 only talks to the OS through trap #2 (m68k) or svc 2 (ARM) and a few GEMDOS
 calls: it never touches hardware.  GEM Bench itself polls the keyboard ACIA
 at 0xFFFFFC00 when a test starts, so it hangs on any machine that does not
-have one (virt-m68k, for instance); pBench runs wherever pt/OS runs GEM.
+have one (virt-m68k, for instance); pBench runs wherever ptOS runs GEM.
 
-Typical uses are comparing builds of pt/OS (the VDI/AES changes in #300 and
+Typical uses are comparing builds of ptOS (the VDI/AES changes in #300 and
 #492 were measured with the same workloads) and comparing emulators or
 hardware with each other.
 
@@ -85,12 +85,12 @@ tools/pBench/baselines holds pBench's results under Hatari 2.5 for
   tos206      TOS 2.06 US (md5 c9093f27159e7d13ac0d1501a95e53d4)
   emutos256   EmuTOS 1.4, 256k image, US (etos256us.img, md5
               c99f94cf706047e3e4966aad3fa0f434)
-  ptos-a06e0df6   pt/OS at commit a06e0df6, atari512 configuration (the last
+  ptos-a06e0df6   ptOS at commit a06e0df6, atari512 configuration (the last
               commit before the kernel stopped being built with -mshort)
   tos404-falcon-truecolor   TOS 4.04 on a Falcon (16 MHz 68030, 14 MB), 640x480
               at 16 bits on a VGA monitor (md5
               e5ea0f216fb446f1c4a4f476bc5f03d4)
-  ptos-master     pt/OS at commit c26b030e (without -mshort), atari512
+  ptos-master     ptOS at commit c26b030e (without -mshort), atari512
   ptos-master-fastcall   the same built with CONF_WITH_MFASTCALL
 
 in the screen modes low, med and high, with and without the blitter, as
@@ -111,7 +111,7 @@ TOS 2.06 (what GEM Bench calls the Display score):
     ST-HIGH     no blitter    102%       100%       94%        96%
 
 (TOS 2.06 is 100% in every row.)  Without the blitter, dropping -mshort cost
-pt/OS four to six points, and -mfastcall gets one or two of them back.
+ptOS four to six points, and -mfastcall gets one or two of them back.
 
 TOS 2.06 draws text with the blitter and the others do not, which is where
 nearly all of the difference with the blitter comes from.  Results of runs
@@ -124,7 +124,7 @@ from the tos206 files and the Falcon true colour baseline:
     tools/pBench/mkrefs.py tools/pBench/baselines/tos206-*.txt \
         tools/pBench/baselines/tos404-falcon-truecolor.txt > tools/pBench/refs.h
 
-ptos-master-virt-m68k.txt and ptos-master-rpi2.txt are pBench on pt/OS master
+ptos-master-virt-m68k.txt and ptos-master-rpi2.txt are pBench on ptOS master
 under QEMU (virt-m68k, 1280x800 at 32 bits; raspi2b, 1280x720 at 16 bits),
 made with tools/pBench/run-qemu.py.  Their reference is the Falcon baseline,
 which is also what pBench compares any screen with more than 8 bits per pixel
@@ -134,7 +134,7 @@ against:
     virt-m68k   ~47 times as fast
     rpi2        ~54 times as fast
 
-That says more about QEMU's CPUs than about pt/OS.  QEMU's clock is the host's,
+That says more about QEMU's CPUs than about ptOS.  QEMU's clock is the host's,
 so these vary with the machine they were made on (10% between runs is
 normal), and are only good for rough comparisons.
 
@@ -236,7 +236,7 @@ How the tests were derived
 --------------------------
 
 The workload of each test was not taken from GEM Bench's code but from what
-it does: GEM Bench was run under Hatari on a pt/OS kernel patched to log every
+it does: GEM Bench was run under Hatari on a ptOS kernel patched to log every
 VDI and AES call (opcode, handle, counts and the first parameters, with
 runs of identical calls folded together).  tools/pBench/trace.patch is that
 patch (it prints through the native features interface, so Hatari needs
@@ -249,7 +249,7 @@ own.  Iteration counts were then adjusted until the times on Hatari matched
 GEM Bench's.
 
 Since the AES and VDI are only called, not reimplemented, results depend on
-the pt/OS build being measured exactly as they should: a change that makes
+the ptOS build being measured exactly as they should: a change that makes
 v_gtext() slower makes pBench's "VDI Text" slower.
 
 
@@ -260,7 +260,7 @@ The pbench job of .github/workflows/build.yml runs pBench under Hatari on
 every pull request to master or to an epic branch (with the systems and
 pbench.prg the "build m68k-atari" job made), in the three ST screen modes with
 and without the blitter, and, for atari512, on an emulated Falcon with a 68030
-and with a 68040, and compares the times with pt/OS's own baselines in
+and with a 68040, and compares the times with ptOS's own baselines in
 tools/pBench/ci-baselines (KEY-MODE-blitter.txt and KEY-MODE-noblitter.txt,
 the key being the configuration: atari512, atari256, which is built with
 -mfastcall, and atari512-fastcall, the Falcon image built with it; the mode
@@ -273,7 +273,7 @@ made (those of the emulated 68040 vary by a few milliseconds, up to 1% of a
 short test, still far below the limits below).  QEMU's clock is the host's,
 so its numbers cannot decide anything.
 
-The Falcon is started in the screen mode pt/OS gives it in Hatari, 640x480 with
+The Falcon is started in the screen mode ptOS gives it in Hatari, 640x480 with
 16 colours, by Hatari's --auto like the ST.  It has a blitter that Hatari has
 no option to leave out (--blitter is for the ST only), so for the runs without
 the blitter pBench is told to turn it off with its -n, from PBENCH.CFG.  The
@@ -306,7 +306,7 @@ have, and is how a change is tried before it is pushed:
 
     make atari512_defconfig && make && make pbench.prg
     tools/pBench/run-baselines.py --pbench pbench.prg --out /tmp/pbench \
-        --system atari512=ptos512k.img="pt/OS atari512 (COMMIT)"
+        --system atari512=ptos512k.img="ptOS atari512 (COMMIT)"
     tools/pBench/check-baseline.py tools/pBench/ci-baselines /tmp/pbench atari512
 
 To add another configuration to the check, add it to the lists in the build

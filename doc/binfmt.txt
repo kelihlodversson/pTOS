@@ -33,7 +33,7 @@ Example:
     interpreter = \BIN\para.tos
 
 PTOS.INI is a section-based format, leaving other namespaces available for
-future pt/OS settings. Accept LF and CRLF, blank lines and whole-line comments
+future ptOS settings. Accept LF and CRLF, blank lines and whole-line comments
 whose first non-space/tab byte is ; or #. Settings are key = value, split at
 the first equals sign. Trim spaces/tabs around sections, keys and values.
 Names and keys are ASCII case-insensitive; preserve value/path bytes. Values

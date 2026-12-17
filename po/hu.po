@@ -1666,8 +1666,8 @@ msgid "error code %ld"
 msgstr "%ld hibakód"
 
 #: bios/initinfo.c
-msgid "pt/OS Version"
-msgstr "pt/OS verzió"
+msgid "ptOS Version"
+msgstr "ptOS verzió"
 
 #: cli/cmdint.c
 msgid "delay/rate for the keyboard;"
