@@ -14,6 +14,7 @@
 #include "../../lib/aes/transport.h"
 #include "../../lib/aes/application.h"
 #include "../../lib/aes/app_context.h"
+#include "fnts.h"
 #include "../../lib/aes/classic_painter.h"
 #include "../../lib/aes/frames.h"
 #include "../../lib/aes/graphics.h"
@@ -1465,6 +1466,14 @@ static int control_api_checks(void)
     CHECK(message[0] == WM_FULLED && !pipe_count && message[4] == 20 && message[5] == 30 &&
           message[6] == 200 && message[7] == 140);
     CHECK(wind_set(id,WF_CURRXYWH,20,30,200,140) == 1);
+    /* A selector refresh queues a framed redraw even when its own pipe is full. */
+    WORD redraw_backlog[16];
+    pipe_count = sizeof(pipe_data);
+    aes_request_window_redraw(id,&aes_global);
+    CHECK(pipe_count == sizeof(pipe_data) && !pipe_block);
+    CHECK(appl_read(pid,32,redraw_backlog) == 1 && appl_read(pid,32,redraw_backlog) == 1);
+    CHECK(evnt_mesag(message) == 1 && message[0] == WM_REDRAW && message[1] == pid &&
+          message[3] == id && message[6] > 0 && message[7] > 0 && !pipe_count);
     /* Queue scope includes title-only, kind-zero and hidden live handles. */
     other = wind_create(NAME,0,0,200,140);
     CHECK(other > 0 && wind_open(other,20,30,200,140) == 1);
@@ -2567,4 +2576,8 @@ int main(void)
 void aes_fslx_reset(AESGLOBAL *global) { (void)global; }
 void aes_fnts_reset(AESGLOBAL *global) { (void)global; }
 
+FNT_DIALOG *aes_fnts_window(short id, AESGLOBAL *global) { (void)id; (void)global; return NULL; }
+BOOL aes_fnts_window_busy(FNT_DIALOG *selector) { (void)selector; return FALSE; }
+void aes_fnts_window_changed(FNT_DIALOG *selector, BOOL open, BOOL deleted)
+{ (void)selector; (void)open; (void)deleted; }
 void aes_fnts_reset_windows(AESGLOBAL *global) { (void)global; }
