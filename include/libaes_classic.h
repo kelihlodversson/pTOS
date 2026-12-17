@@ -50,6 +50,16 @@ int16_t mt_fslx_68k_direct(uint16_t opcode, const int16_t *in, int16_t *out,
     const libaes_classic_memory *memory, libaes_classic_span scratch,
     libaes_classic_filter filter, void *context);
 
+/* FNTS display receives the 24 encoded argument bytes on the guest stack. */
+#define LIBAES_FNTS_ARGS 24u
+#define LIBAES_FNTS_SCRATCH 160u
+typedef int16_t (*libaes_classic_font_display)(void *context, uint32_t routine, uint32_t args);
+void mt_fnts_enable_68k(AESGLOBAL *host_global);
+int16_t mt_fnts_68k_direct(uint16_t opcode, const int16_t *in, int16_t *out,
+    const uint32_t *addresses, uint32_t *results, AESGLOBAL *global,
+    const libaes_classic_memory *memory, libaes_classic_span scratch,
+    libaes_classic_font_display display, void *context);
+
 /* Invoke the emulated routine with an encoded 30-byte classic PARMBLK.
  * Set interrupted when the guest has exited or faulted during the callback. */
 typedef int16_t (*libaes_classic_userdef)(void *context, uint32_t routine,

@@ -83,6 +83,15 @@
 #define SCRP_CLEAR      82      /* PC-GEM function */
 
 /* File Selector Manager */
+#define FNTS_CREATE        180
+#define FNTS_DELETE        181
+#define FNTS_OPEN          182
+#define FNTS_CLOSE         183
+#define FNTS_GET           184
+#define FNTS_SET_OP        185
+#define FNTS_EVNT          186
+#define FNTS_DO            187
+
 #define FSLX_OPEN          190
 #define FSLX_CLOSE         191
 #define FSLX_GETNXTFILE    192

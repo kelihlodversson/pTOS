@@ -28,7 +28,7 @@ def check(root=ROOT):
     assert not private, "non-mt libaes exports: " + ", ".join(sorted(private))
     functions = exports
     declarations = c_code("\n".join((root / header).read_text() for header in
-                                    ("include/libaes.h", "include/libaes_classic.h")))
+                                    ("include/libaes.h", "include/libaes_classic.h", "include/libaes_fnts.h")))
     binding_header = c_code((root / "lib/gemlib/ptos/gem.h").read_text())
     binding_code = c_code("\n".join(path.read_text() for path in sorted((root / "lib/gemlib/ptos").glob("*.c"))))
     helper_code = binding_code
@@ -81,6 +81,8 @@ def check(root=ROOT):
     aliases = {"GRAF_RUBBOX": "graf_rubberbox"}
     # FSLX has native mt_* entry points and AESPB bindings in libaes.
     aliases.update({op: "mt_" + op.lower() for op in operations if op.startswith("FSLX_")})
+    aliases.update({op: "mt_" + op.lower() for op in operations if op.startswith("FNTS_")})
+    aliases.update(FNTS_GET="mt_fnts_get_name", FNTS_SET_OP="mt_fnts_update")
     missing = {opcode for opcode in operations if aliases.get(opcode, opcode.lower()) not in rows}
     assert not missing, "unclassified legacy operations: " + ", ".join(sorted(missing))
     print("libaes compatibility: %d mt_* exports and %d legacy operations classified" %

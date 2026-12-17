@@ -3561,3 +3561,42 @@ both descriptor PROCESS numbers against S_PROCIDENT/PID, routes ordinary GEM and
 explicit opaque messages, verifies deterministic lowest-ID PID conversion,
 and retires one client without completing PROCESS. Host production-code tests
 cover both endpoint release orders, stale handles, failure and ID exhaustion.
+
+MagiC-compatible font selector
+-------------------------------
+
+Query AES_WDIALOG (7), bit 2 of the first feature word, independently of
+FSLX bit 3. Native libaes bindings are declared in include/libaes_fnts.h.
+Use the caller's VDI handle and pass the combined system and loaded font
+count, or zero to let FNTS call vst_load_fonts. Pass the same VDI handle
+to fnts_delete to request vst_unload_fonts, or zero to leave fonts loaded.
+FNTS changes text attributes on this workstation. It never closes it.
+
+fnts_do returns the selected exit button. In a windowed dialog, pass each
+EVNT to fnts_evnt. It clears consumed bits and returns zero on an exit
+button, leaving window closure to the caller. fnts_close returns the last
+window position and keeps the descriptor available for reuse. Point size
+and width-to-height ratio are signed 16.16 values. Non-null fnts_get_name
+destinations must each have space for FNTS_NAME_BYTES bytes.
+
+fnts_add copies the registered font descriptions and point-size arrays.
+Keep their display routines valid until fnts_remove or fnts_delete.
+Display callbacks can query dialog state. The active dialog rejects
+mutations while painting or waiting for input. The classic adapter
+receives an opaque token and provides a per-dispatch callback frame.
+libaes validates the guest records and writes the display arguments,
+including the sample and clipping rectangle, in big-endian order.
+
+AES parameter counts (intin, intout, addrin, addrout)
+
+  180 create         4 0 2 1     181 delete         1 1 1 0
+  182 open           9 1 1 0     183 close          0 3 1 0
+  184/0 style count  3 1 1 0     184/1 style ID     4 2 1 0
+  184/2 names        3 1 4 0     184/3 info         3 3 1 0
+  185/0 add          1 1 2 0     185/1 remove       1 0 1 0
+  185/2 update       8 1 1 0     186 event          0 9 2 0
+  187 modal          7 8 1 0
+
+Each 32-bit scalar uses its high word followed by its low word. Use
+mt_fnts_enable_68k only in adapters implementing the FNTS envelope and
+the guest code execution callback in include/libaes_classic.h.

@@ -93,6 +93,10 @@ LIBAES_CXX ?= $(patsubst %gcc,%g++,$(LDSO_CC))
 ifeq ($(LIBAES_CXX),cc)
 LIBAES_CXX := c++
 endif
+$(LIBAES_OBJDIR)/fnts_classic.o: lib/aes/fnts_classic.cpp $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LIBAES_CXX) $(filter-out -std=%,$(LIBAES_CFLAGS)) -std=gnu++17 \
+	    -fno-exceptions -fno-rtti -fno-threadsafe-statics -c $< -o $@
 $(LIBAES_OBJDIR)/fslx_classic.o: lib/aes/fslx_classic.cpp include/aesopcodes.h include/libaes_classic.h include/libaes.h include/obdefs.h lib/aes/fslx.h lib/aes/classic_gem.hpp $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LIBAES_CXX) $(filter-out -std=%,$(LIBAES_CFLAGS)) -std=gnu++17 \
@@ -190,7 +194,7 @@ $(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c lib/aes/fslx.h aes/gemsuper.h aes/gemo
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
 
-LIBAES_OBJECTS = $(LIBAES_OBJDIR)/fslx_encoding.o $(LIBAES_OBJDIR)/fslx.o $(LIBAES_OBJDIR)/fslx_classic.o $(LIBAES_OBJDIR)/object_tree.o $(LIBAES_OBJDIR)/aespb.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
+LIBAES_OBJECTS = $(LIBAES_OBJDIR)/fnts.o $(LIBAES_OBJDIR)/fnts_classic.o $(LIBAES_OBJDIR)/fslx_encoding.o $(LIBAES_OBJDIR)/fslx.o $(LIBAES_OBJDIR)/fslx_classic.o $(LIBAES_OBJDIR)/object_tree.o $(LIBAES_OBJDIR)/aespb.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
     $(LIBAES_OBJDIR)/directory_alias.o $(LIBAES_OBJDIR)/formatter.o $(LIBAES_OBJDIR)/startup.o \
     $(LIBAES_OBJDIR)/lifecycle.o $(LIBAES_OBJDIR)/shell_arguments.o $(LIBAES_OBJDIR)/children.o \
     $(LIBAES_OBJDIR)/shell_metadata.o $(LIBAES_OBJDIR)/shell_buffer.o $(LIBAES_OBJDIR)/shell.o \
@@ -401,6 +405,9 @@ $(LIBAES_OBJDIR)/desktop.o: lib/aes/desktop.c lib/aes/desktop.h lib/aes/applicat
 $(LIBAES_OBJDIR)/fslx_encoding.o: fs/vfs_encoding.c include/vfs_encoding.h $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+$(LIBAES_OBJDIR)/fnts.o: lib/aes/fnts.c aes/shared/gem_rsc.h $(LIBAES_CALL_HEADERS) $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LIBAES_CFLAGS) -std=gnu99 -DAES_RESOURCE_FSEL -Iaes -Iaes/shared -c $< -o $@
 $(LIBAES_OBJDIR)/fslx.o: lib/aes/fslx.c include/libaes.h lib/aes/fsel_context.h lib/aes/transport.h aes/shared/gem_rsc.h include/aesglobal.h lib/aes/fslx.h lib/aes/runtime_state.h lib/pt-libc/include/mint/dreadents.h fs/xfs_time.h include/vfs_path.h include/vfs_encoding.h $(LIBAES_CALL_HEADERS) $(AUTOCONF_H)
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_CFLAGS) -DAES_RESOURCE_FSEL -Iaes -Iaes/shared -ffunction-sections -fdata-sections -c $< -o $@

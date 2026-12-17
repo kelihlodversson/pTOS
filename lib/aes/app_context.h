@@ -37,6 +37,8 @@ typedef struct aes_app_context {
     AES_MENU_STATE menu;
     AES_SHELL_STATE shell;
     struct _fslx_dialog *selectors;
+    struct _fnt_dialog *font_selectors;
+    BOOL classic_fnts;
     ULONG selector_serial;
     WORD selector_busy;
     BOOL classic_fslx;

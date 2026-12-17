@@ -27,12 +27,19 @@ short aes_vdi_open_child(short parent, short device[45], short sizes[12])
     return open_workstation(0, parent, device, sizes, -1);
 }
 
+int32_t aes_vdi_command_sub(short handle, short opcode, short sub, short point_count,
+                            short int_count, const short *points, const short *input,
+                            short *out, short *outpoints)
+{
+    short control[15] = {opcode, point_count, 0, int_count, 0, sub, handle};
+    VDIPB pb = {control, input, points, out, outpoints};
+    return vdi_call(&pb);
+}
+
 int32_t aes_vdi_command(short handle, short opcode, short point_count, short int_count,
                         const short *points, const short *input, short *out, short *outpoints)
 {
-    short control[15] = {opcode, point_count, 0, int_count, 0, 0, handle};
-    VDIPB pb = {control, input, points, out, outpoints};
-    return vdi_call(&pb);
+    return aes_vdi_command_sub(handle,opcode,0,point_count,int_count,points,input,out,outpoints);
 }
 
 int32_t aes_vdi_copy_region(short parent, const short points[8], const short clip[4])

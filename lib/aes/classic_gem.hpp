@@ -85,6 +85,21 @@ struct GuestCode {
     BigLong encoded;
 };
 
+struct alignas(2) ClassicEvent {
+    BigWord which, x, y, button, state, key, clicks, reserved[9], message[16];
+
+    template<class Event>
+    void read(Event &event) const
+    {
+        event.mwhich = which.value();
+        event.mx = x.value(); event.my = y.value();
+        event.mbutton = button.value(); event.kstate = state.value();
+        event.key = key.value(); event.mclicks = clicks.value();
+        for (int i = 0; i < 8; ++i) event.msg[i] = message[i].value();
+    }
+};
+static_assert(sizeof(ClassicEvent) == 64 && offsetof(ClassicEvent,message) == 32);
+
 struct alignas(2) ClassicObject {
     BigWord next, head, tail, type, flags, state;
     BigLong spec;

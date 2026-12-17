@@ -2,6 +2,7 @@
 #include "emutos.h"
 #include "aesdefs.h"
 #include "fslx.h"
+#include "fnts.h"
 #include "gemsuper.h"
 #include "libaes.h"
 #include "gemobjop.h"
@@ -136,6 +137,22 @@ static BOOL readable_terminator(const char *text, unsigned int maximum, BOOL env
 static BOOL readable_string(const char *text, unsigned int maximum)
 {
     return readable_terminator(text,maximum,FALSE);
+}
+
+static short read_font_item(void *unused, uintptr_t address, FNTS_RECORD *record)
+{
+    const FNTS_ITEM *item = (const FNTS_ITEM *)address;
+    (void)unused;
+    if ((address & 1) || !accessible(item,sizeof(*item),FALSE)) return 0;
+    memcpy(&record->item,item,sizeof(*item));
+    item = &record->item;
+    record->next = (uintptr_t)item->next;
+    return item->npts >= 0 && item->npts <= 64 &&
+           accessible(item->pts,item->npts,FALSE) &&
+           readable_string(item->full_name,FNTS_NAME_BYTES) &&
+           readable_string(item->family_name,FNTS_NAME_BYTES) &&
+           readable_string(item->style_name,FNTS_NAME_BYTES) &&
+           accessible((const void *)item->display,2,FALSE);
 }
 
 static BOOL appl_find_operand(const char *name)
@@ -552,7 +569,7 @@ static WORD classic_shel_find(char *path, AESGLOBAL *global)
 static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
 {
     AESPB block;
-    WORD control[5], in[16] = { 0 }, r[7] = { 0 };
+    WORD control[5], in[16] = { 0 }, r[9] = { 0 };
     intptr_t a[6] = { 0 }, addresses[2] = { 0 };
     char *pattern = NULL;
     WORD opcode;
@@ -560,26 +577,41 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     OBJECT *tree;
     void *pointer = NULL;
     const struct aes_shape *shape;
+    struct aes_shape font_shape;
+    BOOL font;
 
     if (((uintptr_t)pb & 1) || !accessible(pb,sizeof(block),FALSE)) return EIMBA;
     memcpy(&block,pb,sizeof(block));
     if (((uintptr_t)block.control & 1) || !accessible(block.control,sizeof(control),FALSE)) return EIMBA;
     memcpy(control,block.control,sizeof(control));
     opcode = control[0];
-    if (opcode < 0 || (unsigned int)opcode >= ARRAY_SIZE(shapes) || !shapes[opcode].supported) {
+    font = opcode >= FNTS_CREATE && opcode <= FNTS_DO;
+    if (!font && (opcode < 0 || (unsigned int)opcode >= ARRAY_SIZE(shapes) || !shapes[opcode].supported)) {
         if (control[2] > 0 && !((uintptr_t)block.intout & 1) &&
             accessible(block.intout,sizeof(WORD),TRUE))
             block.intout[0] = 0;
         return EINVFN;
     }
     shape = shapes + opcode;
+    if (font) {
+        short sub = 0;
+        unsigned char counts[4];
+        if (opcode == FNTS_GET || opcode == FNTS_SET_OP) {
+            if (control[1] < 1 || ((uintptr_t)block.intin & 1) ||
+                !accessible(block.intin,sizeof(sub),FALSE)) return EIMBA;
+            memcpy(&sub,block.intin,sizeof(sub));
+        }
+        if (!aes_fnts_shape(opcode,sub,counts)) return EINVFN;
+        font_shape = (struct aes_shape){counts[0],counts[1],counts[2],counts[3],TRUE};
+        shape = &font_shape;
+    }
     /* Legacy AES fills addrout[0] for rsrc_gaddr even when the caller
      * declares zero address outputs. Normalize before checking the buffer. */
     if (opcode == RSRC_GADDR && control[4] == 0)
         control[4] = shape->addrout;
     if (control[1] < shape->intin || control[1] > 16 ||
-        control[2] < shape->intout || control[2] > 7 ||
-        control[3] < shape->addrin || control[3] > (opcode >= FSLX_OPEN ? shape->addrin : 3) ||
+        control[2] < shape->intout || control[2] > (font ? shape->intout : 7) ||
+        control[3] < shape->addrin || control[3] > ((font || opcode >= FSLX_OPEN) ? shape->addrin : 3) ||
         control[4] != shape->addrout)
         return EINVFN;
     g = block.global;
@@ -607,6 +639,23 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     }
     if (opcode == WIND_SET && (in[1] == WF_NAME || in[1] == WF_INFO || in[1] == WF_NEWDESK))
         memcpy(&pointer,in+2,sizeof(pointer));
+    if (font) {
+        const FNTS_BRIDGE bridge = {NULL,read_font_item,NULL};
+        if (opcode == FNTS_CREATE &&
+            ((a[0] && !readable_string((const char *)a[0],128)) ||
+             (a[1] && !readable_string((const char *)a[1],32)))) return EIMBA;
+        if (opcode == FNTS_GET && in[0] == 2) {
+            WORD i;
+            for (i = 1; i <= 3; ++i)
+                if (a[i] && !accessible((void *)a[i],FNTS_NAME_BYTES,TRUE)) return EIMBA;
+        }
+        if (opcode == FNTS_EVNT &&
+            ((a[1] & 1) || !accessible((void *)a[1],sizeof(EVNT),TRUE))) return EIMBA;
+        FNT_DIALOG *dialog = opcode == FNTS_CREATE ? NULL : aes_fnts_lookup((FNT_DIALOG *)a[0],0,g);
+        if (!aes_fnts_dispatch(opcode,dialog,in,r,a,addresses,
+                               opcode == FNTS_EVNT ? (EVNT *)a[1] : NULL,g,&bridge)) return EIMBA;
+        goto publish;
+    }
     if (!valid_operands(opcode,in,a,pointer,g)) return EIMBA;
     if (opcode >= EVNT_KEYBD && opcode <= EVNT_MULTI &&
         !aes_end_legacy_redraw(g)) return EACCDN;
@@ -618,6 +667,7 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
         if (r[0] > 0) {
             g->ap_4resv = CLASSIC_CONTEXT_TAG;
             aes_app_context(g)->classic_fslx = TRUE;
+            aes_app_context(g)->classic_fnts = TRUE;
         }
         break;
     case APPL_READ: r[0] = mt_appl_read_16(in[0],in[1],(void *)a[0],g); break;
@@ -738,6 +788,7 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     default: return EINVFN;
     }
 
+publish:
     if (control[2]) memcpy(block.intout,r,control[2]*sizeof(WORD));
     if (control[4]) memcpy(block.addrout,addresses,control[4]*sizeof(*addresses));
     return E_OK;

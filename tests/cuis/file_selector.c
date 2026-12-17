@@ -1,6 +1,7 @@
 #include "gem.h"
 /* Standard file-selector contracts through the production selector/adapter. */
 #include "fsel_context.h"
+#include "fnts.h"
 #include "transport.h"
 #include "gemerror.h"
 #include "directory.h"
@@ -162,9 +163,38 @@ BOOL aes_overlay_close(AESGLOBAL *global, AES_OVERLAY *overlay)
     return !fail_restore;
 }
 static WORD hit, seen, releases, mixed_names, dos_columns;
+static BOOL font_test;
+static short font_loads, font_unloads, previews;
+int32_t aes_vdi_command_sub(short handle, short op, short sub, short points,
+    short count, const short *xy, const short *in, short *out, short *outpoints)
+{
+    (void)sub; (void)points; (void)count; (void)xy; (void)outpoints;
+    if (handle != 3) return EIHNDL;
+    if (op == 119) { ++font_loads; *out = 1; }
+    if (op == 120) ++font_unloads;
+    if (op == 130) { out[33] = *in == 2; out[34] = *in == 1 ? 0x100 : 0; }
+    if (op == 229 && in[2] <= 2) {
+        char *info;
+        short index = in[2], values[] = {index, index == 2 ? 10000 : 1, index};
+        memcpy(&info,in+3,sizeof(info));
+        memcpy(info+4,values,sizeof(values));
+        strcpy(info+10,index == 2 ? "Test Bold" : "Test Regular");
+        strcpy(info+60,"Test");
+        strcpy(info+110,index == 2 ? "Bold" : "Regular");
+    }
+    if (op == 8) ++previews;
+    return E_OK;
+}
+int32_t aes_vdi_command(short handle, short op, short points, short count,
+    const short *xy, const short *in, short *out, short *outpoints)
+{
+    return aes_vdi_command_sub(handle,op,0,points,count,xy,in,out,outpoints);
+}
+
 WORD mt_objc_draw(OBJECT *tree, WORD object, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
     (void)object; (void)depth; (void)x; (void)y; (void)w; (void)h; (void)global;
+    if (font_test) return !draw_error;
     strcpy(first_row,tree[F1NAME].ob_spec.tedinfo->te_ptext);
     strcpy(second_row,tree[F2NAME].ob_spec.tedinfo->te_ptext);
     if (!strcmp(tree[F2NAME].ob_spec.tedinfo->te_ptext+1,"Alpha long filename.txt")) seen++;
@@ -436,6 +466,92 @@ static int classic_guest(void)
     return 0;
 }
 
+static short guest_preview(void *context, uint32_t routine, uint32_t args)
+{
+    const UBYTE *p = (const UBYTE *)(uintptr_t)args;
+    if (context == ram && routine == (uintptr_t)ram &&
+        p[8] == 0x12 && p[9] == 0x34 && p[10] == 0x56 && p[11] == 0x78 &&
+        p[12] == 0 && p[13] == 12 && p[14] == 0x80 && p[15] == 0) ++previews;
+    return 1;
+}
+
+static void big_long(UBYTE *out, uint32_t value)
+{
+    for (short n = 0; n < 4; ++n) out[n] = value >> (24-8*n);
+}
+
+static int fonts(void)
+{
+    AESGLOBAL *g = &aes_global;
+    const short flags = FNTS_BTMP|FNTS_OUTL|FNTS_MONO|FNTS_PROP;
+    int32_t id, point, ratio;
+    short button, boxes;
+    char name[FNTS_NAME_BYTES];
+    FNT_DIALOG *dialog;
+    font_test = TRUE;
+    CHECK(!(dialog = mt_fnts_create(0,0,flags,0,NULL,NULL,g)));
+    CHECK((dialog = mt_fnts_create(3,0,flags,0,NULL,NULL,g)) && font_loads == 1);
+    CHECK(mt_fnts_get_no_styles(dialog,1,g) == 2);
+    CHECK(mt_fnts_get_style(dialog,1,1,g) == 10000);
+    CHECK(mt_fnts_get_name(dialog,10000,name,NULL,NULL,g) && !strcmp(name,"Test Bold"));
+    CHECK(mt_fnts_get_info(dialog,1,&boxes,&button,g) == 1 && boxes && !button);
+    CHECK(mt_fnts_open(dialog,FNTS_SSIZE,-1,-1,10000,0x000c8000,0x00018000,g) == 11);
+    EVNT ev = {.mwhich = MU_KEYBD|MU_TIMER, .key = 13};
+    CHECK(!mt_fnts_evnt(dialog,&ev,&button,&boxes,&id,&point,&ratio,g));
+    CHECK(button == FNTS_OK && boxes == FNTS_SSIZE && id == 10000 &&
+        point == 0x000c8000 && ratio == 0x00018000 && ev.mwhich == MU_TIMER && previews);
+    CHECK(mt_fnts_close(dialog,NULL,NULL,g));
+    keys = (const UBYTE *)"\033";
+    CHECK(mt_fnts_do(dialog,0,1,10L<<16,1L<<16,NULL,NULL,NULL,NULL,g) == FNTS_CANCEL);
+    keys = NULL;
+    CHECK(mt_fnts_delete(dialog,3,g) && font_unloads == 1 && !allocations);
+
+    uint32_t base = (uintptr_t)ram, a[4] = {0}, results[1];
+    libaes_classic_memory view = {.ram = {{base,base+sizeof(ram)}}};
+    libaes_classic_span scratch = {base+1024,base+1024+LIBAES_FNTS_SCRATCH};
+    short in[9] = {3,2,flags,0}, out[10] = {0};
+#define FONT(op) mt_fnts_68k_direct(op,in,out,a,results,g,&view,scratch,guest_preview,ram)
+    CHECK(FONT(FNTS_CREATE) && results[0]);
+    a[0] = results[0];
+    memset(ram+256,0,50);
+    big_long(ram+260,base);
+    big_long(ram+264,0x12345678);
+    ram[271] = 1;
+    strcpy((char *)ram+400,"Custom");
+    strcpy((char *)ram+420,"Custom");
+    strcpy((char *)ram+440,"Regular");
+    big_long(ram+274,base+400); big_long(ram+278,base+420); big_long(ram+282,base+440);
+    in[0] = 0; a[1] = base+256;
+    big_long(ram+256,a[1]);  /* A cyclic list must leave no registered font. */
+    CHECK(FONT(FNTS_SET_OP) && !out[0]);
+    big_long(ram+256,0);
+    CHECK(FONT(FNTS_SET_OP) && out[0]);
+    in[0] = 2; in[1] = 0x1234; in[2] = 0x5678;
+    a[1] = base+300; a[2] = a[3] = 0;
+    CHECK(FONT(FNTS_GET) && out[0] && !strcmp((char *)ram+300,"Custom"));
+    a[1] = base+sizeof(ram)-4;
+    CHECK(!FONT(FNTS_GET));
+    in[0] = 0; in[1] = in[2] = -1; in[3] = 0x1234; in[4] = 0x5678;
+    in[5] = 12; in[6] = 0x8000; in[7] = 1; in[8] = 0x2000;
+    previews = 0;
+    CHECK(FONT(FNTS_OPEN) && out[0] == 11 && previews == 1);
+    memset(ram+512,0,64);
+    a[1] = base+512;
+    ram[513] = MU_KEYBD|MU_TIMER; ram[523] = 13; ram[575] = 0x7f; out[9] = 0x7fff;
+    CHECK(FONT(FNTS_EVNT) && out[0] == 0 && out[1] == FNTS_OK);
+    CHECK(out[3] == 0x1234 && out[4] == 0x5678 && out[5] == 12 &&
+        (UWORD)out[6] == 0x8000 && out[7] == 1 && out[8] == 0x2000 && out[9] == 0x7fff);
+    CHECK(ram[513] == MU_TIMER && ram[575] == 0x7f);
+    CHECK(FONT(FNTS_CLOSE) && out[0]);
+    in[0] = 1;
+    CHECK(FONT(FNTS_SET_OP));
+    in[0] = 0;
+    CHECK(FONT(FNTS_DELETE) && out[0] && !FONT(FNTS_DELETE));
+#undef FONT
+    CHECK(font_unloads == 1 && !allocations && !overlays);
+    return 0;
+}
+
 int main(void)
 {
     AES_APP_CONTEXT context = {0};
@@ -470,6 +586,7 @@ int main(void)
     CHECK(!directory_metadata());
     CHECK(!extended());
     CHECK(!classic_guest());
+    CHECK(!fonts());
     CHECK(!allocations && !dir_live);
     return 0;
 }
