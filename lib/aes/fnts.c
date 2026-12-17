@@ -420,7 +420,7 @@ static BOOL layout(FNT_DIALOG *d)
     short button_gap = aes_selector_button_gap(width,button);
     short footer = 15;
     short height = footer+3; /* Reserve a full text row below the buttons. */
-    short field_gap = 1;
+    short field_gap = 2;
     if (width < 38 || height*line+field_gap+d->metrics.hbox > d->metrics.height) return FALSE;
     object(d,0,G_BOX,0,0,width,height,NULL);
     d->tree[0].ob_height += field_gap;
