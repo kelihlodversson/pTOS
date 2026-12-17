@@ -30,10 +30,12 @@ static int listing;
 static char first_row[64], second_row[64];
 static char searched[1024];
 LONG aes_application_session(AESGLOBAL *global) { return global && global->ap_id == 7 ? 9 : EACCDN; }
+static BOOL compact_display;
 BOOL aes_layout_metrics(LAYOUT_METRICS *m, AESGLOBAL *global)
 {
     if (aes_application_session(global) < 0) return FALSE;
-    m->width = 640; m->height = 480; m->wchar = 8; m->hchar = 16; m->hbox = 19;
+    m->width = 640; m->height = compact_display ? 200 : 480;
+    m->wchar = 8; m->hchar = compact_display ? 8 : 16; m->hbox = m->hchar+3;
     return TRUE;
 }
 BOOL aes_frames_dialog(BOOL begin, AESGLOBAL *global) { (void)global; dialogs += begin ? 1 : -1; return TRUE; }
@@ -181,8 +183,12 @@ int32_t aes_vdi_command_sub(short handle, short op, short sub, short points,
         strcpy(info+10,index == 2 ? "Test Bold" : "Test Regular");
         strcpy(info+60,"Test");
         strcpy(info+110,index == 2 ? "Bold" : "Regular");
+        if (index == 1) {
+            short sizes[] = {2,8,16};
+            memcpy(info+760,sizes,sizeof(sizes));
+        }
     }
-    if (op == 8) ++previews;
+    if (op == 21) *out = *in;
     return E_OK;
 }
 int32_t aes_vdi_command(short handle, short op, short points, short count,
@@ -190,6 +196,17 @@ int32_t aes_vdi_command(short handle, short op, short points, short count,
 {
     return aes_vdi_command_sub(handle,op,0,points,count,xy,in,out,outpoints);
 }
+
+int32_t aes_vdi_draw_text(VDI_RENDER_CONTEXT *context, short handle, short x, short y,
+                         const short *text, short count, const short clip[4])
+{
+    (void)context; (void)handle; (void)x; (void)y; (void)text; (void)count; (void)clip;
+    ++previews;
+    return E_OK;
+}
+short mt_graf_surface_handle(AESGLOBAL *g) { (void)g; return 3; }
+short mt_appl_write_16(short id, short length, void *msg, AESGLOBAL *g)
+{ (void)id; (void)length; (void)msg; (void)g; return 1; }
 
 WORD mt_objc_draw(OBJECT *tree, WORD object, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
@@ -503,6 +520,11 @@ static int fonts(void)
     CHECK(button == FNTS_OK && boxes == FNTS_SSIZE && id == 10000 &&
         point == 0x000c8000 && ratio == 0x00018000 && ev.mwhich == MU_TIMER && previews);
     CHECK(mt_fnts_close(dialog,NULL,NULL,g));
+    CHECK(mt_fnts_open(dialog,FNTS_RATIO,-1,-1,1,0x000d8000,0x00018000,g) == 11);
+    ev.mwhich = MU_KEYBD;
+    CHECK(!mt_fnts_evnt(dialog,&ev,&button,NULL,&id,&point,&ratio,g) &&
+          button == FNTS_OK && id == 1 && point == 8L*65536 && ratio == 65536);
+    CHECK(mt_fnts_close(dialog,NULL,NULL,g));
     keys = (const UBYTE *)"\033";
     CHECK(mt_fnts_do(dialog,0,1,10L<<16,1L<<16,NULL,NULL,NULL,NULL,g) == FNTS_CANCEL);
     keys = NULL;
@@ -589,6 +611,14 @@ int main(void)
     CHECK(!extended());
     CHECK(!classic_guest());
     CHECK(!fonts());
+    {
+        FSEL_CONTEXT compact = {0};
+        compact_display = TRUE;
+        CHECK(aes_fsel_prepare(&compact,&aes_global));
+        CHECK(compact.bounds.g_y+compact.bounds.g_h <= 200);
+        CHECK(compact.objects[FSCANCEL].ob_x+compact.objects[FSCANCEL].ob_width <=
+              compact.objects[FSDRIVES].ob_x);
+    }
     CHECK(!allocations && !dir_live);
     return 0;
 }

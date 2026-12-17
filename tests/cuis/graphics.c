@@ -207,3 +207,5 @@ int main(void)
     CHECK(!contexts && opens == closes && queries > 0);
     return 0;
 }
+
+void aes_fnts_reset_windows(AESGLOBAL *global) { (void)global; }

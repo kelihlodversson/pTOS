@@ -9,13 +9,11 @@ extern "C" {
 
 typedef struct _fnt_dialog FNT_DIALOG;
 typedef struct _fnts_item FNTS_ITEM;
-struct UTXT_FN_args {
-    short x, y;
-    short *clip_rect;
-    int32_t id, pt, ratio;
-    char *string;
-};
-typedef void (*UTXT_FN)(struct UTXT_FN_args);
+#if defined(__m68k__) && defined(__FASTCALL__)
+typedef void (__attribute__((__cdecl__)) *UTXT_FN)(short, short, short *, int32_t, int32_t, int32_t, char *);
+#else
+typedef void (*UTXT_FN)(short, short, short *, int32_t, int32_t, int32_t, char *);
+#endif
 struct _fnts_item {
     FNTS_ITEM *next;
     UTXT_FN display;

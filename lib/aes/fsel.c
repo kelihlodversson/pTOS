@@ -63,11 +63,20 @@ BOOL aes_fsel_prepare(FSEL_CONTEXT *c, AESGLOBAL *global)
             WORD bottom = t[FSDRIVES].ob_y + t[i].ob_y + t[i].ob_height + 4;
             if (y < bottom) y = bottom;
         }
+        /* Leave the compact footer under the file list when extending the
+         * dialog would put its outline beyond the desktop. */
+        if ((LONG)t->ob_height+y-ok->ob_y+c->metrics.hbox+6 > c->metrics.height) {
+            WORD end = t[FILEAREA].ob_x+t[FILEAREA].ob_width;
+            y = ok->ob_y;
+            cancel->ob_x = end-width;
+            ok->ob_x = cancel->ob_x-gap-width;
+        } else {
+            cancel->ob_x = t->ob_width-2*cell-width;
+            ok->ob_x = cancel->ob_x-gap-width;
+        }
         t->ob_height += y-ok->ob_y;
         ok->ob_y = cancel->ob_y = y;
         ok->ob_width = cancel->ob_width = width;
-        cancel->ob_x = t->ob_width-2*cell-width;
-        ok->ob_x = cancel->ob_x-gap-width;
         ob_center_metrics(t,&c->bounds,c->metrics.width,c->metrics.height,c->metrics.hbox);
     }
     /* Give sorting its own GEM object and hit area. The remaining objects

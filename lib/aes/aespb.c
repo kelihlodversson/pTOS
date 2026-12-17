@@ -147,6 +147,9 @@ static short read_font_item(void *unused, uintptr_t address, FNTS_RECORD *record
     memcpy(&record->item,item,sizeof(*item));
     item = &record->item;
     record->next = (uintptr_t)item->next;
+#if defined(__m68k__)
+    record->classic_display = 1;
+#endif
     return item->npts >= 0 && item->npts <= 64 &&
            accessible(item->pts,item->npts,FALSE) &&
            readable_string(item->full_name,FNTS_NAME_BYTES) &&

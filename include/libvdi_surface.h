@@ -55,6 +55,8 @@ void vdi_dispatch(VDIPB *pb);
  * surface through the call. The target does not become workstation state. */
 int32_t vdi_draw_surface(VDIPB *pb, const VDI_SURFACE *surface,
                          const int16_t clip[4]);
+/* Draw with the supplied workstation into the current context scope. */
+int32_t vdi_draw_context(VDIPB *pb, VDI_RENDER_CONTEXT *context, const int16_t bounds[4]);
 #ifdef __cplusplus
 }
 #endif

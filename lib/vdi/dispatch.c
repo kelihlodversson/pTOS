@@ -288,3 +288,22 @@ int32_t vdi_draw_surface(VDIPB *pb, const VDI_SURFACE *surface,
     release(w);
     return result;
 }
+
+int32_t vdi_draw_context(VDIPB *pb, VDI_RENDER_CONTEXT *context, const int16_t bounds[4])
+{
+    VDI_SURFACE view, *surface;
+    int16_t clip[4];
+    int32_t result;
+    if (!context) return EINVAL;
+    surface = vdi_context_snapshot(context,&view,clip);
+    if (!surface) return EACCDN;
+    if (bounds) {
+        if (clip[0] < bounds[0]) clip[0] = bounds[0];
+        if (clip[1] < bounds[1]) clip[1] = bounds[1];
+        if (clip[2] > bounds[2]) clip[2] = bounds[2];
+        if (clip[3] > bounds[3]) clip[3] = bounds[3];
+    }
+    result = vdi_draw_surface(pb,&view,clip);
+    vdi_surface_unmap(surface);
+    return result;
+}

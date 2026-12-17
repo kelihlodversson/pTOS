@@ -42,6 +42,15 @@ int32_t aes_vdi_command(short handle, short opcode, short point_count, short int
     return aes_vdi_command_sub(handle,opcode,0,point_count,int_count,points,input,out,outpoints);
 }
 
+int32_t aes_vdi_draw_text(VDI_RENDER_CONTEXT *context, short handle, short x, short y,
+                         const short *text, short count, const short clip[4])
+{
+    short control[15] = {8,1,0,count,0,0,handle};
+    short position[2] = {x,y};
+    VDIPB pb = {control,text,position,0,0};
+    return vdi_draw_context(&pb,context,clip);
+}
+
 int32_t aes_vdi_copy_region(short parent, const short points[8], const short clip[4])
 {
     MFDB screen = {0}, *form = &screen;

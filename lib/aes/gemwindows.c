@@ -5,6 +5,7 @@
 #include "intmath.h"
 #include "transport.h"
 #include "application.h"
+#include "fnts.h"
 #include "app_context.h"
 #include "layout.h"
 #include "gemframegeom.h"
@@ -277,6 +278,7 @@ void aes_windows_reset(AESGLOBAL *global)
     AES_WINDOW_STATE *retained = &app->windows;
     short i;
     aes_discard_redraws(app);
+    aes_fnts_reset_windows(global);
     for (i = 0; i < GEM_WINDOW_LIMIT; i++) {
         discard_regions(&retained->entries[i].regions);
         discard_backing(&retained->entries[i].backing);

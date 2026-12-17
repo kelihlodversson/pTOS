@@ -10,14 +10,18 @@ extern "C" {
 typedef struct {
     FNTS_ITEM item;
     uintptr_t next, guest_code;
+#if defined(__m68k__)
+    short classic_display;
+#endif
 } FNTS_RECORD;
 
 typedef struct {
     void *context;
     short (*read)(void *, uintptr_t, FNTS_RECORD *);
-    short (*display)(void *, uintptr_t, const struct UTXT_FN_args *);
+    short (*display)(void *, uintptr_t, short, short, const short *, int32_t, int32_t, int32_t, const char *);
 } FNTS_BRIDGE;
 
+void aes_fnts_reset_windows(AESGLOBAL *);
 void aes_fnts_reset(AESGLOBAL *);
 FNT_DIALOG *aes_fnts_lookup(FNT_DIALOG *, uint32_t, AESGLOBAL *);
 uint32_t aes_fnts_token(FNT_DIALOG *);

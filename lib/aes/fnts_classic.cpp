@@ -65,10 +65,11 @@ short read(void *opaque, uintptr_t address, FNTS_RECORD *record)
     return 1;
 }
 
-short display(void *opaque, uintptr_t code, const UTXT_FN_args *args)
+short display(void *opaque, uintptr_t code, short x, short y, const short *bounds,
+              int32_t id, int32_t point, int32_t ratio, const char *sample)
 {
     auto &ctx = *static_cast<Context *>(opaque);
-    const uint32_t address = ctx.scratch.start, size = __builtin_strlen(args->string)+1;
+    const uint32_t address = ctx.scratch.start, size = __builtin_strlen(sample)+1;
     const uint32_t total = sizeof(Preview)+8+size;
     if (!ctx.invoke || !ctx.persistent.span(code,2) || !address || (address & 1) ||
         ctx.scratch.end <= address || total > ctx.scratch.end-address ||
@@ -76,11 +77,11 @@ short display(void *opaque, uintptr_t code, const UTXT_FN_args *args)
     auto *p = static_cast<Preview *>(ctx.memory.span(address,sizeof(Preview)));
     uint32_t clip_at = address+sizeof(Preview), text_at = clip_at+8;
     auto *clip = static_cast<BigWord *>(ctx.memory.span(clip_at,8));
-    for (int i = 0; i < 4; ++i) clip[i].store(args->clip_rect[i]);
-    __builtin_memcpy(ctx.memory.span(text_at,size),args->string,size);
-    p->x.store(args->x); p->y.store(args->y);
+    for (int i = 0; i < 4; ++i) clip[i].store(bounds[i]);
+    __builtin_memcpy(ctx.memory.span(text_at,size),sample,size);
+    p->x.store(x); p->y.store(y);
     p->clip.encoded.store(clip_at); p->sample.encoded.store(text_at);
-    p->id.store(args->id); p->point.store(args->pt); p->ratio.store(args->ratio);
+    p->id.store(id); p->point.store(point); p->ratio.store(ratio);
     ctx.interrupted = !ctx.invoke(ctx.user,code,address);
     return !ctx.interrupted;
 }
@@ -127,10 +128,11 @@ extern "C" int16_t mt_fnts_68k_direct(uint16_t op, const int16_t *in, int16_t *o
             guest->read(ev);
         }
     }
+    const auto original = ev.mwhich;
     if (!aes_fnts_dispatch(op,dialog,in,out,a,&result,guest ? &ev : nullptr,g,&bridge) ||
         ctx.interrupted) return 0;
     if (op == FNTS_CREATE) results[0] = aes_fnts_token(reinterpret_cast<FNT_DIALOG *>(result));
-    if (guest) guest->which.store(ev.mwhich);
+    if (guest) guest->which.store(guest->which.value() & ~(original & ~ev.mwhich));
     return 1;
 }
 #endif

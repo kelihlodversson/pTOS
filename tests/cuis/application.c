@@ -2566,3 +2566,5 @@ int main(void)
 
 void aes_fslx_reset(AESGLOBAL *global) { (void)global; }
 void aes_fnts_reset(AESGLOBAL *global) { (void)global; }
+
+void aes_fnts_reset_windows(AESGLOBAL *global) { (void)global; }

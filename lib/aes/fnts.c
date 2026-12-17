@@ -29,6 +29,9 @@ typedef struct font_face {
     unsigned char sizes[SIZE_LIMIT];
     char names[3][FNTS_NAME_BYTES];
     UTXT_FN display;
+#if defined(__m68k__)
+    short classic_display;
+#endif
     uintptr_t guest_code;
 } FACE;
 
@@ -48,6 +51,9 @@ struct _fnt_dialog {
     char labels[12][FNTS_NAME_BYTES], point_label[24], ratio_label[24];
     char input[12], sample[128], option[32], option_label[32];
 };
+
+static void select_face(FNT_DIALOG *d, FACE *face);
+static void rows(FNT_DIALOG *d);
 
 static void copy_text(char *dst, const char *src, size_t limit)
 {
@@ -223,6 +229,15 @@ short mt_fnts_delete(FNT_DIALOG *dialog, short handle, AESGLOBAL *g)
     return 1;
 }
 
+void aes_fnts_reset_windows(AESGLOBAL *g)
+{
+    FNT_DIALOG *d;
+    for (d = aes_app_context(g)->font_selectors; d; d = d->next) {
+        d->handle = 0;
+        d->window_open = FALSE;
+    }
+}
+
 void aes_fnts_reset(AESGLOBAL *g)
 {
     FNT_DIALOG **link = &aes_app_context(g)->font_selectors;
@@ -299,8 +314,8 @@ short aes_fnts_add(FNT_DIALOG *dialog, uintptr_t address, AESGLOBAL *g, const FN
             !i->full_name || !i->family_name || !i->style_name || by_id(d,i->id)) goto invalid;
         for (FACE *f = pending; f; f = f->next) if (f->id == i->id) goto invalid;
         for (short n = 0; n < 4; ++n) if (i->reserved[n]) goto invalid;
-        if (strlen(i->full_name) >= FNTS_NAME_BYTES || strlen(i->family_name) >= FNTS_NAME_BYTES ||
-            strlen(i->style_name) >= FNTS_NAME_BYTES) goto invalid;
+        if (!memchr(i->full_name,0,FNTS_NAME_BYTES) || !memchr(i->family_name,0,FNTS_NAME_BYTES) ||
+            !memchr(i->style_name,0,FNTS_NAME_BYTES)) goto invalid;
         FACE *f = aes_temporary_alloc(sizeof(*f),d->global);
         if (!f) goto invalid;
         memset(f,0,sizeof(*f));
@@ -308,6 +323,9 @@ short aes_fnts_add(FNT_DIALOG *dialog, uintptr_t address, AESGLOBAL *g, const FN
         f->mono = !!i->mono;
         f->outline = !!i->outline;
         f->display = i->display;
+#if defined(__m68k__)
+        f->classic_display = record.classic_display;
+#endif
         f->guest_code = record.guest_code;
         f->count = i->npts;
         if (i->npts) memcpy(f->sizes,i->pts,i->npts);
@@ -350,7 +368,19 @@ void mt_fnts_remove(FNT_DIALOG *dialog, AESGLOBAL *g)
         }
     }
     d->family_top = d->style_top = 0;
-    memset(d->rows,0,sizeof(d->rows));
+    if (!d->selected) {
+        FACE *f;
+        for (f = d->faces; f && !visible(d,f); f = f->next) {}
+        select_face(d,f);
+    }
+    if (d->window_open) {
+        GRECT area;
+        rows(d);
+        if (mt_wind_get_grect(d->handle,WF_WORKXYWH,&area,g)) {
+            WORD msg[8] = {WM_REDRAW,g->ap_id,0,d->handle,area.g_x,area.g_y,area.g_w,area.g_h};
+            mt_appl_write_16(g->ap_id,sizeof(msg),msg,g);
+        }
+    }
 }
 
 static void object(FNT_DIALOG *d, short n, short type, short x, short y,
@@ -481,11 +511,35 @@ static void hide(OBJECT *o, BOOL hidden)
     else o->ob_flags &= ~HIDETREE;
 }
 
+static BOOL adjustable_ratio(const FNT_DIALOG *d)
+{
+    return d->selected && (d->selected->outline || !d->selected->index);
+}
+
+static void normalize_size(FNT_DIALOG *d)
+{
+    FACE *f = d->selected;
+    if (!f || !f->index || f->outline) return;
+    d->ratio = FIXED_ONE;
+    if (f->count) {
+        int32_t requested = (d->point / FIXED_ONE) +
+                            (d->point % FIXED_ONE >= FIXED_ONE/2);
+        unsigned char smallest = 255, best = 0;
+        for (short n = 0; n < f->count; ++n) {
+            unsigned char size = f->sizes[n];
+            if (size && size < smallest) smallest = size;
+            if (size <= requested && size > best) best = size;
+        }
+        d->point = (best ? best : smallest)*FIXED_ONE;
+    }
+}
+
 static void select_face(FNT_DIALOG *d, FACE *face)
 {
     if (face && d->selected && !same_family(face,d->selected)) d->style_top = 0;
     d->selected = face;
     if (!face) return;
+    normalize_size(d);
     short family = 0, style = 0;
     FACE *previous = NULL;
     for (FACE *f = d->faces; f != face; f = f->next) {
@@ -586,7 +640,7 @@ static void rows(FNT_DIALOG *d)
         strcat(label,"_");
     }
     d->tree[POINT].ob_state = d->edit == POINT ? SELECTED : NORMAL;
-    d->tree[RATIO].ob_state = !(d->flags & FNTS_RATIO) ? DISABLED :
+    d->tree[RATIO].ob_state = (!(d->flags & FNTS_RATIO) || !adjustable_ratio(d)) ? DISABLED :
         d->edit == RATIO ? SELECTED : NORMAL;
     for (short n = 0; n < 4; ++n) {
         hide(d->tree+CHECKS+n,!(d->flags & (0x100 << n)));
@@ -601,6 +655,25 @@ static void rows(FNT_DIALOG *d)
     d->tree[LARGER].ob_state = d->tree[SMALLER].ob_state;
 }
 
+#if defined(__m68k__)
+static void classic_font_display(UTXT_FN display, short x, short y, short *clip,
+                                 int32_t id, int32_t pt, int32_t ratio, char *sample)
+{
+    /* Classic MagiC uses two word-sized coordinates on the stack. The
+     * native compiler gives scalar short arguments long-sized slots. */
+    struct frame {
+        short x, y;
+        short *clip;
+        int32_t id, pt, ratio;
+        char *sample;
+    };
+    void (__attribute__((__cdecl__)) *invoke)(struct frame);
+    struct frame args = {x,y,clip,id,pt,ratio,sample};
+    memcpy(&invoke,&display,sizeof(invoke));
+    invoke(args);
+}
+#endif
+
 static BOOL preview(FNT_DIALOG *d, const FNTS_BRIDGE *bridge)
 {
     FACE *f = d->selected;
@@ -613,37 +686,48 @@ static BOOL preview(FNT_DIALOG *d, const FNTS_BRIDGE *bridge)
         /* The callback may alter its sample or clip. Keep dialog state private. */
         char sample[sizeof(d->sample)];
         strcpy(sample,d->sample);
-        struct UTXT_FN_args args = {x+3,baseline,clip,f->id,d->point,d->ratio,sample};
         if (f->display) {
-            f->display(args);
+#if defined(__m68k__)
+            if (f->classic_display)
+                classic_font_display(f->display,x+3,baseline,clip,f->id,d->point,d->ratio,sample);
+            else
+#endif
+                f->display(x+3,baseline,clip,f->id,d->point,d->ratio,sample);
             return TRUE;
         }
-        return !bridge || !bridge->display || bridge->display(bridge->context,f->guest_code,&args);
+        return !bridge || !bridge->display ||
+            bridge->display(bridge->context,f->guest_code,x+3,baseline,clip,
+                            f->id,d->point,d->ratio,sample);
     }
-    short out[8], points[12], height[2], text[128];
+    short out[8] = {0}, points[12], height[2], text[128];
     short one = 1, zero = 0, font = f->id;
     int32_t pt = d->point, ratio = d->ratio;
     int64_t scaled = (int64_t)pt*ratio/FIXED_ONE;
     int32_t width = scaled > INT32_MAX ? INT32_MAX : scaled;
     short count = strlen(d->sample);
     for (short n = 0; n < count; ++n) text[n] = (unsigned char)d->sample[n];
-    aes_vdi_command(d->vdi,21,0,1,NULL,&font,out,points);
-    aes_vdi_command(d->vdi,32,0,1,NULL,&one,out,points);
-    aes_vdi_command(d->vdi,22,0,1,NULL,&one,out,points);
-    aes_vdi_command(d->vdi,39,0,2,NULL,(short[2]){0,0},out,points);
-    aes_vdi_command(d->vdi,106,0,1,NULL,&zero,out,points);
-    aes_vdi_command(d->vdi,13,0,1,NULL,&zero,out,points);
-    aes_vdi_command(d->vdi,236,0,1,NULL,&one,out,points);
-    memcpy(height,&pt,sizeof(pt));
-    aes_vdi_command(d->vdi,246,0,2,NULL,height,out,points);
-    if (f->outline && ratio != FIXED_ONE) {
-        memcpy(height,&width,sizeof(width));
-        aes_vdi_command(d->vdi,252,0,2,NULL,height,out,points);
+    if (!count) return TRUE;
+    if (aes_vdi_command(d->vdi,21,0,1,NULL,&font,out,points) != E_OK || out[0] != font ||
+        aes_vdi_command(d->vdi,32,0,1,NULL,&one,out,points) != E_OK ||
+        aes_vdi_command(d->vdi,22,0,1,NULL,&one,out,points) != E_OK ||
+        aes_vdi_command(d->vdi,39,0,2,NULL,(short[2]){0,0},out,points) != E_OK ||
+        aes_vdi_command(d->vdi,106,0,1,NULL,&zero,out,points) != E_OK ||
+        aes_vdi_command(d->vdi,13,0,1,NULL,&zero,out,points) != E_OK ||
+        aes_vdi_command(d->vdi,236,0,1,NULL,&one,out,points) != E_OK) return FALSE;
+    if (f->outline) {
+        memcpy(height,&pt,sizeof(pt));
+        if (aes_vdi_command(d->vdi,246,0,2,NULL,height,out,points) != E_OK) return FALSE;
+        if (ratio != FIXED_ONE) {
+            memcpy(height,&width,sizeof(width));
+            if (aes_vdi_command(d->vdi,252,0,2,NULL,height,out,points) != E_OK) return FALSE;
+        }
+    } else {
+        short strike = (pt + FIXED_ONE/2LL)/FIXED_ONE;
+        if (aes_vdi_command(d->vdi,107,0,1,NULL,&strike,out,points) != E_OK) return FALSE;
     }
-    aes_vdi_command(d->vdi,129,2,1,clip,&one,out,points);
-    aes_vdi_command(d->vdi,8,1,count,(short[2]){x+3,baseline},text,out,points);
-    aes_vdi_command(d->vdi,129,2,1,clip,&zero,out,points);
-    return TRUE;
+    if (aes_vdi_command(d->vdi,129,0,1,NULL,&zero,out,points) != E_OK) return FALSE;
+    return aes_vdi_draw_text(aes_app_context(d->global)->graphics.render_context,
+                             d->vdi,x+3,baseline,text,count,clip) == E_OK;
 }
 
 static BOOL paint(FNT_DIALOG *d, const FNTS_BRIDGE *bridge)
@@ -680,6 +764,7 @@ static void end_edit(FNT_DIALOG *d)
             else d->ratio = val;
         }
     }
+    normalize_size(d);
     d->edit = 0;
 }
 
@@ -918,7 +1003,7 @@ static short modal(FNT_DIALOG *d, short flags, int32_t id_in, int32_t pt_in,
     FSEL_CONTEXT overlay = {0};
     overlay.global = g;
     overlay.session = aes_application_session(g);
-    if (overlay.session < 0) return 0;
+    if (overlay.session < 0 || !mt_graf_surface_handle(g)) return 0;
     short w = d->tree[0].ob_width, h = d->tree[0].ob_height;
     overlay.bounds = (GRECT){(d->metrics.width-w)/2,(d->metrics.height-h)/2,w,h};
     overlay.ok = TRUE;
