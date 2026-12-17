@@ -14,7 +14,7 @@ that are still missing. `unavailable` means there is no library entry point:
 an application using it cannot currently link; this is **not** a runtime stub
 returning GEM failure. Every available/partial operation below has an `mt_*` export in libaes
 and a classic binding in GEMlib. Native applications use GEMlib or the typed `mt_*` exports.
-OrthoTOS calls `aes_prg()` to dispatch a classic PRG’s parameter block. `helper` rows have no `mt_*` form.
+ParaTOS dispatches classic PRG parameter blocks through the typed libaes interfaces. `helper` rows have no `mt_*` form.
 
 The check in `tools/check-libaes-compatibility.py` compares this inventory with
 the export map, public declarations and legacy AES opcode inventory. It also
@@ -270,14 +270,15 @@ and put zero in unused slots. R0 and D0 return a signed LONG.
 Native ELF clients use the mt_* library exports. A classic PRG
 running in OrthoTOS selects TRAP #2 opcode 200 with an AESPB in D1.
 OrthoTOS registers the process-local handler through Psetunimpl.
-It resolves aes_prg() from libaes.so or libaesf.so for its own C ABI.
+It uses the same classic AES dispatcher as ParaTOS on ARM and x32,
+and resolves the typed entry points from libaes.so or libaesf.so for its C ABI.
 The same handler routes opcode 115 to the matching libvdi. The
 AESPB and GEM structures have their classic 68k layout, including
 the 30-byte AES global array and C stack convention for USERDEF.
 Classic accessories receive their basepage in A0. They retain the
 accessory role in the native ELF interpreter and in the CUIS endpoint.
 The per-image trap binding supplies the PRG's command, tail, environment and
-entry role to aes_prg(). AES captures them at appl_init, including for a
+entry role to mt_appl_init_68k(). AES captures them at appl_init, including for a
 staged PRG sharing its parent's address space. The dispatcher checks the
 parameter arrays and executes the operation in the process. GEM function
 results are returned in intout/addrout and the trap returns status in D0.

@@ -2,7 +2,6 @@
 #include "fnts.h"
 #include "classic_gem.hpp"
 
-#if !defined(__m68k__)
 namespace {
 using namespace classic_gem;
 
@@ -37,7 +36,7 @@ const char *string(MemoryView view, uint32_t addr, uint32_t limit)
 {
     const char *s = static_cast<const char *>(view.span(addr,1));
     if (!s) return nullptr;
-    uint32_t bytes = view.bytes_at(addr);
+    uint32_t bytes = view.bytes_at(addr,limit);
     for (uint32_t i = 0; i < bytes && i < limit; ++i)
         if (!s[i]) return s;
     return nullptr;
@@ -95,7 +94,8 @@ extern "C" int16_t mt_fnts_68k_direct(uint16_t op, const int16_t *in, int16_t *o
     unsigned char shape[4];
     if (!aes_fnts_shape(op,(op == FNTS_GET || op == FNTS_SET_OP) ? in[0] : 0,shape) ||
         (shape[0] && !in) || (shape[1] && !out) || (shape[3] && !results)) return 0;
-    const libaes_classic_memory persistent{{memory->ram[0],memory->ram[1]},{}};
+    libaes_classic_memory persistent = *memory;
+    for (auto &span : persistent.transient) span = {};
     Context ctx{{*memory},{persistent},scratch,callback,user,false};
     const FNTS_BRIDGE bridge{&ctx,read,display};
     FNT_DIALOG *dialog = nullptr;
@@ -135,4 +135,3 @@ extern "C" int16_t mt_fnts_68k_direct(uint16_t op, const int16_t *in, int16_t *o
     if (guest) guest->which.store(guest->which.value() & ~(original & ~ev.mwhich));
     return 1;
 }
-#endif

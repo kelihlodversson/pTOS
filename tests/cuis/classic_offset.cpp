@@ -171,20 +171,23 @@ int main()
 
     int16_t layout[5];
     const libaes_classic_metrics metrics{320, 200, 8, 16};
+    put_word(0, 8, LASTOB);
     put_word(1, 16, 0xff03);
     put_word(1, 18, 0x0202);
     put_word(1, 20, 80);
     put_word(1, 22, 1);
+    assert(!mt_objc_layout_68k_direct(tree_address, RSRC_OBFIX, 1, layout, &metrics, &split));
     assert(mt_objc_layout_68k_direct(tree_address, RSRC_OBFIX, 1, layout, &metrics,
                              &memory));
     assert(layout[0] == 1 && get_word(1, 16) == 23 && get_word(1, 18) == 34);
     assert(get_word(1, 20) == 320 && get_word(1, 22) == 16);
 
     put_word(0, 6, G_BOX);
+    put_word(0, 8, 0);
     put_word(0, 10, OUTLINED | SHADOWED);
     put_word(0, 12, 0x00fe);
     assert(mt_objc_layout_68k_direct(tree_address, FORM_CENTER, 0, layout, &metrics,
-                             &memory));
+                             &split));
     assert(get_word(0, 16) == 110 && get_word(0, 18) == 59);
     assert(layout[1] == 107 && layout[2] == 56 && layout[3] == 110 && layout[4] == 110);
 

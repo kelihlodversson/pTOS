@@ -2134,6 +2134,24 @@ BOOL kaspace_mmap_protection(KASPACE *space, UQUAD address, UWORD *protection)
     return TRUE;
 }
 
+#if ARCH_M68K
+UQUAD kaspace_unbound_mmap_identity(KASPACE *space, const MMAP_REGION *region, VADDR end)
+{
+    UQUAD identity = region->reservation;
+    VADDR cursor = region->address;
+
+    if (!identity) return 0;
+    /* Mprot may split a reservation without changing its allocation identity. */
+    for (; region && region->address == cursor; region = region->next) {
+        if (region->reservation != identity || region->block_base ||
+            !mapping_live(space,region->scope,identity,region->address,region->length)) return 0;
+        cursor += region->length;
+        if (cursor >= end) return identity;
+    }
+    return 0;
+}
+#endif
+
 BOOL kaspace_file_overlaps(const KASPACE *space, const void *identity, ULONG from, ULONG to,
                           VADDR address, ULONG bytes)
 {

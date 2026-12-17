@@ -1,4 +1,4 @@
-/* OrthoTOS to libaes startup contract for native classic PRGs.
+/* ParaTOS to libaes startup contract for classic PRGs.
  * The interpreter keeps the image and its environment mapped while AES
  * uses the record. The command and 128-byte tail are copied at appl_init. */
 #ifndef PTOS_AES_PRG_H

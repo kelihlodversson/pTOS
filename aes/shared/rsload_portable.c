@@ -290,7 +290,7 @@ static BOOL scan_disk_cicons(const struct disk_rsc *disk, struct disk_cicon_info
     return TRUE;
 }
 
-#if defined(LIBAES_CONTEXTS) && !defined(__m68k__)
+#ifdef LIBAES_CONTEXTS
 static void classic_address(UBYTE *out, LONG at, ULONG address)
 {
     out[at] = address >> 24;

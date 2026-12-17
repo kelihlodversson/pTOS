@@ -11,9 +11,8 @@
 extern "C" {
 #endif
 
-#if !defined(__m68k__)
-/* The emulator owns a zero-initialized, native AESGLOBAL for each guest
- * image. Only the public scalar fields are copied into classic AESGLOBAL. */
+/* The classic dispatcher owns a zero-initialized, native AESGLOBAL for each
+ * PRG image. Only the public scalar fields are copied into classic AESGLOBAL. */
 int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch);
 /* Release shared userspace state after the owning native PROCESS has exited.
  * The kernel has already released its endpoint and descriptors. */
@@ -22,10 +21,10 @@ int16_t mt_appl_abandon_68k(AESGLOBAL *host_global);
 int32_t mt_appl_private_fd_68k(AESGLOBAL *host_global, int32_t after);
 int16_t mt_evnt_prepare_68k(AESGLOBAL *host_global);
 
-/* Half-open ranges of identity-mapped, readable and writable guest RAM.
- * The caller keeps RAM mapped for the lifetime of the operation, or until a
- * retained tree is removed. Transient ranges are for synchronous operations
- * such as AES calls made from USERDEF, and are not retained with trees. */
+/* Half-open address ranges for classic data. Emulators pass their guest RAM;
+ * native callers pass the user address range and rely on process protection.
+ * The caller keeps referenced data mapped while AES uses it. Transient ranges
+ * are for synchronous operations and are not retained with trees. */
 typedef struct {
     uint32_t start, end;
 } libaes_classic_span;
@@ -114,7 +113,6 @@ int16_t mt_rsrc_fix_68k(const void *source, void *staged, uint8_t *roles,
  * return only an address of an assignable pointer slot. */
 int16_t mt_rsrc_addr_68k(const void *source, uint32_t length, uint32_t base,
                          int16_t type, int16_t index, uint32_t *value, int16_t slot_only);
-#endif
 
 #ifdef __cplusplus
 }

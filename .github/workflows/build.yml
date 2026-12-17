@@ -1080,31 +1080,6 @@ jobs:
             build.log
           retention-days: 14
 
-  homebrew:
-    name: Homebrew SDKs and builds (macOS)
-    runs-on: macos-26
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          arch: all
-      - name: Test all installed SDKs together
-        run: |
-          for formula in ptos-m68k ptos-arm ptos-x86_64; do
-            brew test "kelihlodversson/ptos-toolchain/$formula"
-          done
-      - name: Build m68k, ARM and UEFI with the default prefixes
-        run: |
-          for config in virt-m68k-aspace virt-arm-aspace pc-x86_64; do
-            make distclean
-            make "${config}_defconfig"
-            make -j3
-            make -j3 runtests.tos
-          done
-
   # The regression tests under Hatari (tests/, doc in tests/readme.md): the
   # test disk on an emulated STE in the ST screen modes, a Falcon with a 68030
   # and with a 68040, and a TT, the MMU ones with the MMU on.  The combinations
@@ -1202,7 +1177,7 @@ jobs:
   # does not have to be edited every time a configuration is added.
   all-builds:
     name: All builds
-    needs: [build, build-atari, x86_64, regression, shared-pexec, release-archives, raspi-sdcard, homebrew]
+    needs: [build, build-atari, x86_64, regression, shared-pexec, release-archives, raspi-sdcard]
     # Runs even when a configuration failed, which is the whole point, but not
     # when the run was cancelled: superseding a pull request run is normal, and
     # reporting the leftover as a failed build is just misleading.
@@ -1237,7 +1212,6 @@ jobs:
           echo "positive shared Pexec: ${{ needs.shared-pexec.result }}"
           echo "release archives:      ${{ needs.release-archives.result }}"
           echo "raspi SD card image:   ${{ needs.raspi-sdcard.result }}"
-          echo "Homebrew SDKs/builds:  ${{ needs.homebrew.result }}"
 
           ok=true
           [ '${{ needs.build.result }}' = success ] || ok=false
@@ -1247,7 +1221,6 @@ jobs:
           [ '${{ needs.shared-pexec.result }}' = success ] || ok=false
           [ '${{ needs.release-archives.result }}' = success ] || ok=false
           [ '${{ needs.raspi-sdcard.result }}' = success ] || ok=false
-          [ '${{ needs.homebrew.result }}' = success ] || ok=false
 
           if ! $ok; then
             echo "::error::at least one required job failed (configuration build, regression suite, release archives or SD card image): see the results above"

@@ -104,6 +104,7 @@ struct kproc {
     KSCHED_CLEANUP_STATE legacy_cleanup;
 #if ARCH_M68K
     VADDR trap_handlers[TRAP_CLASS_COUNT];
+    VADDR aes_context;    /* process-local trap-2 dispatcher state */
 #endif
     VADDR runtime_source;  /* user address registered by the runtime */
     UWORD runtime_prefix;  /* byte count to inherit for a new shared-VM PROCESS */
@@ -1464,6 +1465,22 @@ LONG kproc_pinfo(long op, VADDR address, unsigned long size)
         if (address || size) return EINVAL;
         return kthread_tid(ksched_exit_thread(run));
     }
+#if ARCH_M68K
+    if (op == PINFO_AES_CONTEXT_GET || op == PINFO_AES_CONTEXT_SET) {
+        if (size || address >= USER_VA_LIMIT || (op == PINFO_AES_CONTEXT_GET && address))
+            return EINVAL;
+        p = kproc_retain(run);
+        if (!p) return EACCDN;
+        if (op == PINFO_AES_CONTEXT_SET) {
+            p->aes_context = address;
+            rc = E_OK;
+        } else {
+            rc = (LONG)p->aes_context;
+        }
+        kproc_release(p);
+        return rc;
+    }
+#endif
     if (op != PINFO_RUNTIME_GET && op != PINFO_RUNTIME_REGISTER && op != PINFO_RUNTIME_BIND)
         return EINVFN;
     if (size != sizeof(info))
@@ -3126,6 +3143,7 @@ void kproc_exec_image_commit(KPROC_EXEC_IMAGE *b)
 #endif
 #if ARCH_M68K
     memset(s->trap_handlers, 0, sizeof(s->trap_handlers));
+    s->aes_context = 0;
 #endif
 #if CONF_WITH_SIGNALS
     ksignal_exec(&s->signals);
@@ -5991,12 +6009,49 @@ out:
     mapping_close(&mutation);
     return rc;
 }
+static LONG mapped_identity(PD *pd, ULONG address, ULONG request_address)
+{
+    ULONG request[3];
+    KASPACE_RESERVATION_INFO info;
+    MAPPING_MUTATION mutation = {0};
+    LONG rc = kproc_copy_from_user_checked(request, request_address, sizeof(request));
+    UQUAD identity = 0;
+    if (rc) return rc;
+    if (!request[0]) return EINVAL;
+    if (!mapping_open(pd, &mutation)) return EACCDN;
+    if (kproc_user_access(pd, address, request[0], TRUE)) {
+        MMAP_REGION *region;
+        for (region = mapping_first(mutation.process); region && region->address <= address;
+             region = region->next)
+            if (address - region->address < region->length) break;
+        if (region && region->address <= address) {
+            if (region->block_base) {
+                MMAP_REGION *first = first_fragment(mutation.process, region->block_base);
+                if (first && first->block_id == region->block_id && address >= first->block_base &&
+                    address < first->block_end && request[0] <= first->block_end - address)
+                    identity = first->block_id;
+            } else {
+                identity = kaspace_unbound_mmap_identity(mutation.space,region,address+request[0]);
+            }
+        } else if ((!region || region->address >= address + request[0]) &&
+                   (kaspace_reservation_info(mutation.space, address, request[0], &info) ||
+                    kproc_reservation_info(pd, address, request[0], &info) == E_OK)) {
+            identity = info.identity;
+        }
+    }
+    mapping_close(&mutation);
+    if (!identity) return EIMBA;
+    request[1] = (ULONG)(identity >> 32);
+    request[2] = (ULONG)identity;
+    return kproc_copy_to_user_checked(request_address, request, sizeof(request));
+}
 static LONG mapped_operation(PD *pd, ULONG base, LONG size, ULONG related, BOOL resize)
 {
     LONG rc;
     KSCHED_CLEANUP_SCOPE scope = {0};
     ksched_cleanup_begin(&scope);
-    rc = mapped_block(pd, base, size, related, resize);
+    if (!resize && size == MBLOCK_IDENTITY) rc = mapped_identity(pd, base, related);
+    else rc = mapped_block(pd, base, size, related, resize);
     ksched_cleanup_end(&scope);
     return rc;
 }

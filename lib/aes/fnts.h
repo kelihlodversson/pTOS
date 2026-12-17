@@ -10,9 +10,6 @@ extern "C" {
 typedef struct {
     FNTS_ITEM item;
     uintptr_t next, guest_code;
-#if defined(__m68k__)
-    short classic_display;
-#endif
 } FNTS_RECORD;
 
 typedef struct {

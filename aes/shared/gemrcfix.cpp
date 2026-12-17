@@ -63,7 +63,6 @@ struct NativeAbi {
     }
 };
 
-#if !defined(__m68k__)
 struct ClassicAbi {
     using Address = uint32_t;
     static constexpr TableFormat tables[table_count] = {
@@ -106,7 +105,6 @@ struct ClassicAbi {
         return pointer(list + index * sizeof(Address));
     }
 };
-#endif
 
 template<class Abi>
 struct Relocation {
@@ -320,7 +318,6 @@ extern "C" BOOL rs_rcfix_native(const RSHDR *source, RSHDR *staged, UBYTE *roles
                                         reinterpret_cast<uintptr_t>(source), *source, colours, ncolours);
 }
 
-#if !defined(__m68k__)
 extern "C" BOOL rs_rcfix_classic(const UBYTE *source, UBYTE *staged, UBYTE *roles, size_t capacity,
                                  uint32_t address, const UBYTE *colours, LONG ncolours)
 {
@@ -422,4 +419,3 @@ extern "C" int16_t mt_rsrc_addr_68k(const void *source, uint32_t length, uint32_
     *value = indirect ? ClassicAbi::pointer(image + offset) : base + offset;
     return *value != UINT32_MAX;
 }
-#endif
