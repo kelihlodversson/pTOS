@@ -517,6 +517,18 @@ def libaes_desktop(guest):
         return registered_client(text)
 
     first = launch(1)
+    # Exercise physical PS/2 keys through the application's AES event wait.
+    for chord, scan, shifted in (("shift-f4", 0x57, True), ("shift-f5", 0x58, True),
+                                 ("shift-f11", 0x75, True), ("shift-f12", 0x76, True),
+                                 ("f11", 0x75, False), ("f12", 0x76, False)):
+        before = len(guest.text())
+        guest.key(chord)
+        pattern = r"x32 desktop client FUNCTION KEY (\d+) (\d+)\r?\n"
+        text = guest.wait(pattern, after=before, regex=True)
+        key, modifiers = map(int, re.search(pattern, text[before:]).groups())
+        assert key == scan << 8 and bool(modifiers & 3) == shifted, (chord, hex(key), modifiers)
+    print("x32 PS/2 function-key identities through AES: PASS", flush=True)
+
     # Launch another process while the first remains blocked for GEM input.
     second = launch(2)
     assert first[0] != second[0] and first[1] != second[1] and first[2] != second[2]

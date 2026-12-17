@@ -26,7 +26,7 @@ static void record(const char *event, unsigned number, unsigned window)
 
 int main(int argc, char **argv)
 {
-    short me, window, message[8], events, key;
+    short me, window, message[8], events, key, modifiers;
     VERIFY(_app == 1);
     VERIFY((me = appl_init()) > 0 && appl_find("EMUDESK") > 0);
     VERIFY(shel_write(SWM_NEWMSG,NM_APTERM,0,NULL,NULL) == 1);
@@ -44,13 +44,15 @@ int main(int argc, char **argv)
     record("READY",me,window);
     for (;;) {
         events = evnt_multi(MU_KEYBD|MU_MESAG,0,0,0,0,0,0,0,0,0,0,0,0,0,
-                            message,0,NULL,NULL,NULL,NULL,&key,NULL);
+                            message,0,NULL,NULL,NULL,&modifiers,&key,NULL);
         VERIFY(events);
         if ((events & MU_MESAG) && message[0] == WM_REDRAW) VERIFY(draw(window));
         if ((events & MU_MESAG) && message[0] == WM_TOPPED) VERIFY(wind_set(window,WF_TOP,0,0,0,0));
         if ((events & MU_MESAG) && message[0] == WM_CLOSED) break;
         if ((events & MU_MESAG) && message[0] == AP_TERM) break;
         if (events & MU_KEYBD) {
+            if (!(key & 255))
+                record("FUNCTION KEY",(unsigned short)key,(unsigned short)modifiers);
             if ((key & 255) == 'q') break;
             if ((key & 255) == 'f') {
                 record("fault READY",me,window);

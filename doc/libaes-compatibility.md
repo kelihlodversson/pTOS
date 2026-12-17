@@ -95,6 +95,12 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `scrp_clear` | unavailable | PC-GEM scrap clearing is not exported. | `lib/aes/desktop.c`
 `inside`, `rc_constrain`, `rc_equal`, `rc_intersect`, `rc_union` | helper | Existing caller-local rectangle helpers, declared in rectfunc.h. | `tests/cuis/program.c`
 
+The high byte of the AES keyboard word is the scan code. On x32,
+`ptos_keycodes.h` defines `PTOS_KEY_PC_F11` (0x75) and
+`PTOS_KEY_PC_F12` (0x76) for physical PC F11 and F12 with any
+modifier state. Shift+F4 and Shift+F5 keep the Atari codes 0x57 and
+0x58. All four have a zero text byte.
+
 With `CONF_WITH_AES_OPAQUE_MOVES`, dragging a title bar previews the move using
 the retained CDIS window image at 70% opacity. The option defaults to enabled
 on ARM and x32 builds with CDIS surfaces and to disabled on m68k. Title-bar

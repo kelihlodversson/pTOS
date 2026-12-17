@@ -41,6 +41,7 @@
 #include "iorec.h"
 #include "asm.h"
 #include "ikbd.h"
+#include "ptos_keycodes.h"
 #include "sound.h"              /* for keyclick */
 #include "delay.h"
 #include "bios.h"
@@ -608,6 +609,11 @@ static WORD convert_scancode(UBYTE *scancodeptr)
      * (b) return/enter (unaffected except that ctrl causes LF to be returned)
      */
     switch(scancode) {
+#ifdef MACHINE_PC_X86_64
+    case PTOS_KEY_PC_F11:
+    case PTOS_KEY_PC_F12:
+        return 0;    /* PC function keys do not use the Atari text tables. */
+#endif
     case KEY_RETURN:
     case KEY_ENTER:
         if (shifty & MODE_CTRL)
