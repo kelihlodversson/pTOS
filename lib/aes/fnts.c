@@ -502,7 +502,11 @@ static void rows(FNT_DIALOG *d)
         OBJECT *o = d->tree+(n < 6 ? FAMILIES+n : STYLES+n-6);
         FACE *f = d->rows[n];
         short limit = o->ob_width/d->metrics.wchar;
-        copy_text(d->labels[n],f ? f->names[n < 6 ? 1 : 2] : "",limit);
+        const char *label = f ? f->names[n < 6 ? 1 : 2] : "";
+        /* The system font has several strikes behind one VDI font ID. */
+        if (n < 6 && f && f->id == 1 && !strcmp(label,"6x6 system font"))
+            label = "System font";
+        copy_text(d->labels[n],label,limit);
         o->ob_state = f && d->selected &&
             (n < 6 ? same_family(f,d->selected) : f == d->selected) ? SELECTED : NORMAL;
     }
