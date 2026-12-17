@@ -28,7 +28,7 @@ short invoke(void *opaque, uint32_t routine, const char *path, const char *name,
     auto &cb = *static_cast<Callback *>(opaque);
     GuestCode code;
     code.encoded.store(routine);
-    if (!cb.call || (routine & 1) || !cb.view.span(routine,2,false)) return -1;
+    if (!cb.call || (routine & 1) || !cb.view.span(routine,2)) return -1;
     uint32_t base = cb.scratch.start;
     if (!base || (base & 1) || cb.scratch.end <= base) return -1;
     auto plen = __builtin_strlen(path)+1, nlen = __builtin_strlen(name)+1;
@@ -92,7 +92,7 @@ extern "C" int16_t mt_fslx_68k_direct(uint16_t op, const int16_t *in, int16_t *o
         for (auto &span : persistent.transient) span = {};
         MemoryView retained{modal ? *memory : persistent};
         if (!path || !name || !text(cb.view,a[0],false) || !text(retained,a[3],true) ||
-            !text(cb.view,a[5],true) || (a[4] && (!filter || (a[4]&1) || !retained.span(a[4],2,false)))) return 0;
+            !text(cb.view,a[5],true) || (a[4] && (!filter || (a[4]&1) || !retained.span(a[4],2)))) return 0;
         bridge.routine = a[4];
         int16_t sort = v[2], handle = 0, button = 0, more = 0;
         auto *d = aes_fslx_start(reinterpret_cast<char *>(uintptr_t(a[0])),in[0],in[1],&handle,

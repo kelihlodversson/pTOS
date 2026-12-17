@@ -10,21 +10,8 @@ namespace classic_gem {
 
 struct MemoryView {
     const libaes_classic_memory &memory;
-    uint32_t bytes_at(uint32_t at, uint32_t limit, bool write = false) const
+    uint32_t bytes_at(uint32_t at, uint32_t limit) const
     {
-#if defined(__m68k__)
-        if (memory.access) {
-            uint32_t low = 0, high = limit;
-            while (low < high) {
-                const uint32_t mid = low + (high - low + 1) / 2;
-                if (memory.access(at, mid, write)) low = mid;
-                else high = mid - 1;
-            }
-            return low;
-        }
-#else
-        (void)write;
-#endif
         for (const auto &span : memory.ram)
             if (at >= span.start && at < span.end)
                 return limit < span.end - at ? limit : span.end - at;
@@ -34,13 +21,9 @@ struct MemoryView {
         return 0;
     }
 
-    void *span(uint32_t at, uint32_t length, bool write = true) const
+    void *span(uint32_t at, uint32_t length) const
     {
-#if defined(__m68k__)
-        if (memory.access)
-            return memory.access(at, length, write) ? reinterpret_cast<void *>(uintptr_t(at)) : nullptr;
-#endif
-        const uint32_t available = bytes_at(at, length ? length : 1, write);
+        const uint32_t available = bytes_at(at, length ? length : 1);
         return available && length <= available ? reinterpret_cast<void *>(uintptr_t(at)) : nullptr;
     }
 

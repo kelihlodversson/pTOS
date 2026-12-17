@@ -82,9 +82,9 @@ struct ClassicTree {
     libaes_classic_memory memory;
     uint32_t count{};
 
-    void *span(uint32_t at, uint32_t length, bool write = true) const
+    void *span(uint32_t at, uint32_t length) const
     {
-        return classic_gem::MemoryView{memory}.span(at,length,write);
+        return classic_gem::MemoryView{memory}.span(at,length);
     }
 
     uint8_t *object_at(uint32_t index) const
@@ -103,7 +103,7 @@ struct ClassicTree {
     bool load_at(uint32_t address, Payload &payload) const
     {
         if (!address || (address & 1)) return false;
-        const void *source = span(address, sizeof(payload), false);
+        const void *source = span(address, sizeof(payload));
         if (!source) return false;
         __builtin_memcpy(&payload, source, sizeof(payload));
         return true;
@@ -159,10 +159,10 @@ struct ClassicTree {
         return true;
     }
 
-    bool find_end(bool write = true)
+    bool find_end()
     {
         constexpr uint32_t max_bytes = (uint32_t(INT16_MAX) + 1) * sizeof(ClassicObject);
-        const uint32_t available = MemoryView{memory}.bytes_at(address, max_bytes, write) / sizeof(ClassicObject);
+        const uint32_t available = MemoryView{memory}.bytes_at(address, max_bytes) / sizeof(ClassicObject);
         for (uint32_t index = 0; index < available && index <= INT16_MAX; ++index) {
             BigWord flags;
             __builtin_memcpy(&flags, object_at(index) + offsetof(ClassicObject, flags), sizeof(flags));
@@ -507,7 +507,7 @@ struct PaintPayload {
     {
         if (!address || (address & 1) || !bytes || (bytes & 1) ||
             bytes > 1024UL * 1024UL || bytes - 1 > UINT32_MAX - address) return nullptr;
-        const auto *source = static_cast<const uint8_t *>(view.span(address, bytes, false));
+        const auto *source = static_cast<const uint8_t *>(view.span(address, bytes));
         if (!source || (!painter && !global)) return source;
         planes[slot] = static_cast<UWORD *>(painter ? aes_render_alloc(painter, bytes)
                                                    : aes_temporary_alloc(bytes, global));
@@ -538,7 +538,7 @@ struct PaintPayload {
             for (unsigned i = 0; i < fields; ++i) {
                 if (!addresses[i] || (addresses[i] & 1) || lengths[i] - 1 > UINT32_MAX - addresses[i])
                     return false;
-                input[i] = static_cast<const uint8_t *>(view.span(addresses[i], lengths[i], false));
+                input[i] = static_cast<const uint8_t *>(view.span(addresses[i], lengths[i]));
                 if (!input[i]) return false;
                 total += lengths[i];
             }
@@ -622,7 +622,7 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         if (!payload.user_global || !view.load_at(value, source)) return false;
         auto *trees = aes_classic_trees(payload.user_global);
         const uint32_t code = source.code.encoded.value();
-        if (trees->interrupted || !trees->userdef || !code || (code & 1) || !view.span(code, 2, false))
+        if (trees->interrupted || !trees->userdef || !code || (code & 1) || !view.span(code, 2))
             return false;
         payload.user_call = {trees, code, view.address,
                              source.parameter.value(), payload.index};
@@ -668,7 +668,7 @@ bool decode_paint_object(const ClassicTree &view, const ClassicObject &source,
         const uint64_t inline_data = uint64_t(value) + sizeof(ClassicCiconblk);
         if (type == G_CICON && source.data.address() == inline_data &&
             source.mask.address() == inline_data + bytes && source.text.address() == inline_data + 2 * bytes) {
-            const void *label = view.span(source.text.address(), DISK_CICON_TEXT_SIZE, false);
+            const void *label = view.span(source.text.address(), DISK_CICON_TEXT_SIZE);
             if (label) {
                 __builtin_memcpy(payload.packed_label, label, DISK_CICON_TEXT_SIZE);
                 icon.ib_ptext = payload.packed_label;
@@ -1237,7 +1237,7 @@ extern "C" int16_t mt_objc_offset_68k_direct(uint32_t tree, int16_t object,
 {
     if (!tree || (tree & 1) || !memory || !x || !y) return 0;
     ClassicTree view{tree, *memory};
-    return object >= ROOT && view.find_end(false) && object_offset(view, object, x, y);
+    return object >= ROOT && view.find_end() && object_offset(view, object, x, y);
 }
 extern "C" int16_t mt_objc_tree_68k_direct(uint32_t tree, uint16_t opcode,
                                        const int16_t *input, int16_t *output,
@@ -1245,8 +1245,7 @@ extern "C" int16_t mt_objc_tree_68k_direct(uint32_t tree, uint16_t opcode,
 {
     if (!tree || (tree & 1) || !memory || !input || !output) return 0;
     ClassicTree view{tree, *memory};
-    const bool write = opcode != OBJC_OFFSET && opcode != OBJC_FIND;
-    if (!view.find_end(write)) return 0;
+    if (!view.find_end()) return 0;
     switch (opcode) {
     case OBJC_OFFSET:
         if (!object_offset(view, input[0], output + 1, output + 2)) return 0;
@@ -1341,7 +1340,7 @@ extern "C" int16_t mt_objc_draw_68k_direct(uint32_t tree, int16_t start, int16_t
         !clip || !global || global->ap_id <= 0 || !memory) return 0;
     ClassicTree view{tree, *memory};
     ClassicDraw draw{view, start, depth > MAX_DEPTH ? int16_t(MAX_DEPTH) : depth, 0, 0, global};
-    if (!view.find_end(false) || !object_offset(view, start, &draw.x, &draw.y) ||
+    if (!view.find_end() || !object_offset(view, start, &draw.x, &draw.y) ||
         !paint_tree(draw, nullptr)) return 0;
     return aes_render_classic(global, clip, tree, start, paint_classic, &draw);
 }

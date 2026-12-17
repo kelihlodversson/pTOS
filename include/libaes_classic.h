@@ -21,10 +21,10 @@ int16_t mt_appl_abandon_68k(AESGLOBAL *host_global);
 int32_t mt_appl_private_fd_68k(AESGLOBAL *host_global, int32_t after);
 int16_t mt_evnt_prepare_68k(AESGLOBAL *host_global);
 
-/* Half-open ranges of identity-mapped, readable and writable guest RAM.
- * The caller keeps RAM mapped for the lifetime of the operation, or until a
- * retained tree is removed. Transient ranges are for synchronous operations
- * such as AES calls made from USERDEF, and are not retained with trees. */
+/* Half-open address ranges for classic data. Emulators pass their guest RAM;
+ * native callers pass the user address range and rely on process protection.
+ * The caller keeps referenced data mapped while AES uses it. Transient ranges
+ * are for synchronous operations and are not retained with trees. */
 typedef struct {
     uint32_t start, end;
 } libaes_classic_span;
@@ -32,10 +32,6 @@ typedef struct {
 typedef struct {
     libaes_classic_span ram[2];
     libaes_classic_span transient[4];
-#if defined(__m68k__)
-    /* Native PRGs use process mappings instead of a fixed guest arena. */
-    int (*access)(uint32_t address, uint32_t length, int write);
-#endif
 } libaes_classic_memory;
 
 /* Called by adapters providing the full FSLX envelope and callback ABI. */

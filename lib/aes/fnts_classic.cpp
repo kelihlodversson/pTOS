@@ -34,7 +34,7 @@ struct Context {
 
 const char *string(MemoryView view, uint32_t addr, uint32_t limit)
 {
-    const char *s = static_cast<const char *>(view.span(addr,1,false));
+    const char *s = static_cast<const char *>(view.span(addr,1));
     if (!s) return nullptr;
     uint32_t bytes = view.bytes_at(addr,limit);
     for (uint32_t i = 0; i < bytes && i < limit; ++i)
@@ -46,13 +46,13 @@ short read(void *opaque, uintptr_t address, FNTS_RECORD *record)
 {
     auto &ctx = *static_cast<Context *>(opaque);
     if (!address || (address & 1)) return 0;
-    auto *item = static_cast<const Item *>(ctx.memory.span(address,sizeof(Item),false));
+    auto *item = static_cast<const Item *>(ctx.memory.span(address,sizeof(Item)));
     if (!item) return 0;
     auto &f = record->item;
     record->next = item->next.address();
     record->guest_code = item->display.encoded.value();
     if (!ctx.invoke || !record->guest_code || (record->guest_code & 1) ||
-        !ctx.persistent.span(record->guest_code,2,false)) return 0;
+        !ctx.persistent.span(record->guest_code,2)) return 0;
     for (const auto &field : item->reserved) if (field.value()) return 0;
     f.id = item->id.value();
     f.index = item->index.value();
@@ -60,7 +60,7 @@ short read(void *opaque, uintptr_t address, FNTS_RECORD *record)
     f.full_name = const_cast<char *>(string(ctx.memory,item->full.address(),FNTS_NAME_BYTES));
     f.family_name = const_cast<char *>(string(ctx.memory,item->family.address(),FNTS_NAME_BYTES));
     f.style_name = const_cast<char *>(string(ctx.memory,item->style.address(),FNTS_NAME_BYTES));
-    if (f.npts > 0) f.pts = static_cast<char *>(ctx.memory.span(item->sizes.address(),f.npts,false));
+    if (f.npts > 0) f.pts = static_cast<char *>(ctx.memory.span(item->sizes.address(),f.npts));
     return 1;
 }
 
@@ -70,7 +70,7 @@ short display(void *opaque, uintptr_t code, short x, short y, const short *bound
     auto &ctx = *static_cast<Context *>(opaque);
     const uint32_t address = ctx.scratch.start, size = __builtin_strlen(sample)+1;
     const uint32_t total = sizeof(Preview)+8+size;
-    if (!ctx.invoke || !ctx.persistent.span(code,2,false) || !address || (address & 1) ||
+    if (!ctx.invoke || !ctx.persistent.span(code,2) || !address || (address & 1) ||
         ctx.scratch.end <= address || total > ctx.scratch.end-address ||
         !ctx.memory.span(address,total)) return 0;
     auto *p = static_cast<Preview *>(ctx.memory.span(address,sizeof(Preview)));
