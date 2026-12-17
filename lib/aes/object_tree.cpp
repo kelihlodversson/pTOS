@@ -1293,9 +1293,12 @@ extern "C" int16_t mt_objc_layout_68k_direct(uint32_t tree, uint16_t opcode, int
         metrics->cell_width <= 0 || metrics->cell_height <= 0 || metrics->cell_height > 32764)
         return 0;
 
-    ClassicTree view{tree, *memory};
+    /* Both operations address a single object. RSRC_OBFIX takes a flat
+     * resource array, where LASTOB may end an earlier tree. */
+    const uint32_t count = uint32_t(index) + 1;
+    ClassicTree view{tree, *memory, count};
     ClassicObject object;
-    if (!view.find_end() || uint16_t(index) >= view.count || !view.load(index, object)) return 0;
+    if (!view.span(tree, count * sizeof(object)) || !view.load(index, object)) return 0;
     BigWord geometry[] = {object.x, object.y, object.width, object.height};
     switch (opcode) {
     case RSRC_OBFIX:
