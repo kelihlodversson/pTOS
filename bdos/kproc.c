@@ -6009,15 +6009,6 @@ out:
     mapping_close(&mutation);
     return rc;
 }
-static LONG mapped_operation(PD *pd, ULONG base, LONG size, ULONG related, BOOL resize)
-{
-    LONG rc;
-    KSCHED_CLEANUP_SCOPE scope = {0};
-    ksched_cleanup_begin(&scope);
-    rc = mapped_block(pd, base, size, related, resize);
-    ksched_cleanup_end(&scope);
-    return rc;
-}
 static LONG mapped_identity(PD *pd, ULONG address, ULONG request_address)
 {
     ULONG request[3];
@@ -6031,15 +6022,16 @@ static LONG mapped_identity(PD *pd, ULONG address, ULONG request_address)
     if (kproc_user_access(pd, address, request[0], TRUE)) {
         MMAP_REGION *region;
         for (region = mapping_first(mutation.process); region && region->address <= address;
-             region = region->next) {
-            if (region->block_base && address >= region->block_base &&
-                address < region->block_end && request[0] <= region->block_end - address) {
-                identity = region->block_id;
-                break;
-            }
-        }
-        if (!identity && kaspace_reservation_info(mutation.space, address, request[0], &info))
+             region = region->next)
+            if (address - region->address < region->length) break;
+        if (region && region->address <= address && region->block_base) {
+            MMAP_REGION *first = first_fragment(mutation.process, region->block_base);
+            if (first && first->block_id == region->block_id && address >= first->block_base &&
+                address < first->block_end && request[0] <= first->block_end - address)
+                identity = first->block_id;
+        } else if (kproc_reservation_info(pd, address, request[0], &info) == E_OK) {
             identity = info.identity;
+        }
     }
     mapping_close(&mutation);
     if (!identity) return EIMBA;
@@ -6047,9 +6039,18 @@ static LONG mapped_identity(PD *pd, ULONG address, ULONG request_address)
     request[2] = (ULONG)identity;
     return kproc_copy_to_user_checked(request_address, request, sizeof(request));
 }
+static LONG mapped_operation(PD *pd, ULONG base, LONG size, ULONG related, BOOL resize)
+{
+    LONG rc;
+    KSCHED_CLEANUP_SCOPE scope = {0};
+    ksched_cleanup_begin(&scope);
+    if (!resize && size == MBLOCK_IDENTITY) rc = mapped_identity(pd, base, related);
+    else rc = mapped_block(pd, base, size, related, resize);
+    ksched_cleanup_end(&scope);
+    return rc;
+}
 LONG kproc_bind_alloc(PD *pd, ULONG base, LONG bytes, ULONG related)
 {
-    if (bytes == MBLOCK_IDENTITY) return mapped_identity(pd, base, related);
     return mapped_operation(pd, base, bytes, related, FALSE);
 }
 LONG kproc_resize_bound(PD *pd, ULONG base, LONG size)
