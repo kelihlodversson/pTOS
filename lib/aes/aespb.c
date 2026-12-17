@@ -139,16 +139,16 @@ static BOOL readable_string(const char *text, unsigned int maximum)
     return readable_terminator(text,maximum,FALSE);
 }
 
-static short read_font_item(void *context, uintptr_t address, FNTS_RECORD *record)
+static short read_font_item(void *unused, uintptr_t address, FNTS_RECORD *record)
 {
     const FNTS_ITEM *item = (const FNTS_ITEM *)address;
-    (void)context;
+    (void)unused;
     if ((address & 1) || !accessible(item,sizeof(*item),FALSE)) return 0;
     memcpy(&record->item,item,sizeof(*item));
     item = &record->item;
     record->next = (uintptr_t)item->next;
 #if defined(__m68k__)
-    record->classic_display = *(const BOOL *)context;
+    record->classic_display = 1;
 #endif
     return item->npts >= 0 && item->npts <= 64 &&
            accessible(item->pts,item->npts,FALSE) &&
@@ -569,7 +569,7 @@ static WORD classic_shel_find(char *path, AESGLOBAL *global)
     return 1;
 }
 
-static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
+LONG aes_prg(AESPB *pb, const AES_PRG_LAUNCH *prg)
 {
     AESPB block;
     WORD control[5], in[16] = { 0 }, r[9] = { 0 };
@@ -582,6 +582,8 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     const struct aes_shape *shape;
     struct aes_shape font_shape;
     BOOL font;
+
+    if (!prg || !prg->command || !prg->tail || !prg->environment) return EIMBA;
 
     if (((uintptr_t)pb & 1) || !accessible(pb,sizeof(block),FALSE)) return EIMBA;
     memcpy(&block,pb,sizeof(block));
@@ -643,9 +645,8 @@ static LONG dispatch(AESPB *pb, const AES_PRG_LAUNCH *prg)
     if (opcode == WIND_SET && (in[1] == WF_NAME || in[1] == WF_INFO || in[1] == WF_NEWDESK))
         memcpy(&pointer,in+2,sizeof(pointer));
     if (font) {
-        /* Only the classic PRG entry uses the packed MagiC callback frame. */
-        BOOL classic = prg != NULL;
-        const FNTS_BRIDGE bridge = {&classic,read_font_item,NULL};
+        /* Classic PRGs use the packed MagiC callback frame. */
+        const FNTS_BRIDGE bridge = {NULL,read_font_item,NULL};
         if (opcode == FNTS_CREATE &&
             ((a[0] && !readable_string((const char *)a[0],128)) ||
              (a[1] && !readable_string((const char *)a[1],32)))) return EIMBA;
@@ -797,15 +798,4 @@ publish:
     if (control[2]) memcpy(block.intout,r,control[2]*sizeof(WORD));
     if (control[4]) memcpy(block.addrout,addresses,control[4]*sizeof(*addresses));
     return E_OK;
-}
-
-LONG aes(AESPB *pb)
-{
-    return dispatch(pb,NULL);
-}
-
-LONG aes_prg(AESPB *pb, const AES_PRG_LAUNCH *prg)
-{
-    if (!prg || !prg->command || !prg->tail || !prg->environment) return EIMBA;
-    return dispatch(pb,prg);
 }

@@ -1,6 +1,5 @@
 {
     global:
-        aes;
         aes_prg;
         mt_appl_control;
         mt_appl_exit;

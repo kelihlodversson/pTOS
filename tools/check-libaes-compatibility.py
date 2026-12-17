@@ -20,9 +20,8 @@ def check(root=ROOT):
     matrix = (root / "doc/libaes-compatibility.md").read_text()
     export_map = c_code((root / "lib/aes/exports.map").read_text())
     exports = set(re.findall(r"\b\w+\b", export_map.split("global:")[1].split("local:")[0]))
-    # Classic AESPB entries are separate from the mt_* API.
-    for entry in ("aes", "aes_prg"):
-        exports.remove(entry)
+    # The classic PRG entry is separate from the mt_* API.
+    exports.remove("aes_prg")
     state = {"aes_global", "gl_apid", "gl_ap_version"}
     private = {name for name in exports if not name.startswith("mt_")}
     assert not private, "non-mt libaes exports: " + ", ".join(sorted(private))

@@ -14,8 +14,7 @@ that are still missing. `unavailable` means there is no library entry point:
 an application using it cannot currently link; this is **not** a runtime stub
 returning GEM failure. Every available/partial operation below has an `mt_*` export in libaes
 and a classic binding in GEMlib. Native applications use GEMlib or the typed `mt_*` exports.
-The `aes()` and `aes_prg()` parameter-block entries are for compatibility
-runtime dispatch. `helper` rows have no `mt_*` form.
+OrthoTOS calls `aes_prg()` to dispatch a classic PRG’s parameter block. `helper` rows have no `mt_*` form.
 
 The check in `tools/check-libaes-compatibility.py` compares this inventory with
 the export map, public declarations and legacy AES opcode inventory. It also

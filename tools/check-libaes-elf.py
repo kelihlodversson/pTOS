@@ -58,7 +58,7 @@ def check(library, archive, clients):
     assert not any(name.startswith(("__cxa_", "__gxx_", "_Unwind_")) for name in dynamic), dynamic
     public = {name for name, value in dynamic.items()
               if value["section"] != "UND" and value["bind"] in {"GLOBAL", "WEAK"}}
-    public_entries = expected | {"aes", "aes_prg"}
+    public_entries = expected | {"aes_prg"}
     assert public == public_entries, ("libaes export ownership", public - public_entries, public_entries - public)
     state = {"aes_global", "gl_apid", "gl_ap_version"}
     assert not state & dynamic.keys(), "libaes must neither define nor import binding data"
