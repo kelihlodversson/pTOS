@@ -6024,20 +6024,19 @@ static LONG mapped_identity(PD *pd, ULONG address, ULONG request_address)
         for (region = mapping_first(mutation.process); region && region->address <= address;
              region = region->next)
             if (address - region->address < region->length) break;
-        if (region && region->address <= address && region->block_base) {
-            MMAP_REGION *first = first_fragment(mutation.process, region->block_base);
-            if (first && first->block_id == region->block_id && address >= first->block_base &&
-                address < first->block_end && request[0] <= first->block_end - address)
-                identity = first->block_id;
-        } else {
-            ULONG end = address + request[0];
-            /* Pieces of one mmap reservation may have been bound separately. */
-            for (; region && region->address < end; region = region->next)
-                if (region->block_base) break;
-            if ((!region || region->address >= end) &&
-                (kaspace_reservation_info(mutation.space, address, request[0], &info) ||
-                 kproc_reservation_info(pd, address, request[0], &info) == E_OK))
-                identity = info.identity;
+        if (region && region->address <= address) {
+            if (region->block_base) {
+                MMAP_REGION *first = first_fragment(mutation.process, region->block_base);
+                if (first && first->block_id == region->block_id && address >= first->block_base &&
+                    address < first->block_end && request[0] <= first->block_end - address)
+                    identity = first->block_id;
+            } else {
+                identity = kaspace_unbound_mmap_identity(mutation.space,region,address+request[0]);
+            }
+        } else if ((!region || region->address >= address + request[0]) &&
+                   (kaspace_reservation_info(mutation.space, address, request[0], &info) ||
+                    kproc_reservation_info(pd, address, request[0], &info) == E_OK)) {
+            identity = info.identity;
         }
     }
     mapping_close(&mutation);

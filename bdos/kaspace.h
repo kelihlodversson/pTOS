@@ -213,6 +213,10 @@ LONG kaspace_mmap_insert_image(KASPACE *space, VADDR address, VADDR bytes,
                                UWORD prot, FILE_BACKING *backing, ULONG offset);
 /* Return the logical protection of a reservation without faulting it in. */
 BOOL kaspace_mmap_protection(KASPACE *space, UQUAD address, UWORD *protection);
+#if ARCH_M68K
+/* Identify an unbound mmap range starting in region, with the space held. */
+UQUAD kaspace_unbound_mmap_identity(KASPACE *space, const MMAP_REGION *region, VADDR end);
+#endif
 /* Shutdown drops file mappings from every live space, including spaces with
  * no remaining process. The registry itself holds no ownership references. */
 void kaspace_shutdown_file_mappings(void);
