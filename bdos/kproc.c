@@ -6029,8 +6029,15 @@ static LONG mapped_identity(PD *pd, ULONG address, ULONG request_address)
             if (first && first->block_id == region->block_id && address >= first->block_base &&
                 address < first->block_end && request[0] <= first->block_end - address)
                 identity = first->block_id;
-        } else if (kproc_reservation_info(pd, address, request[0], &info) == E_OK) {
-            identity = info.identity;
+        } else {
+            ULONG end = address + request[0];
+            /* Pieces of one mmap reservation may have been bound separately. */
+            for (; region && region->address < end; region = region->next)
+                if (region->block_base) break;
+            if ((!region || region->address >= end) &&
+                (kaspace_reservation_info(mutation.space, address, request[0], &info) ||
+                 kproc_reservation_info(pd, address, request[0], &info) == E_OK))
+                identity = info.identity;
         }
     }
     mapping_close(&mutation);
