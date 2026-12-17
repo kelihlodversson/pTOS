@@ -81,8 +81,8 @@ static const UBYTE usb_keytbl[USB_KEYTBL_SIZE] =
     58,
     /* 0x3a-0x43: F1-F10 */
     59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
-    /* 0x44-0x45: F11, F12 -- no Atari scancode, unmapped */
-    0, 0,
+    /* 0x44-0x45: F11 -> Atari Help, F12 -> Atari Undo */
+    IKBD_KEY_HELP, IKBD_KEY_UNDO,
     /* 0x46-0x48: PrintScreen, ScrollLock, Pause -- unmapped */
     0, 0, 0,
     /* 0x49-0x52: Insert, Home, PageUp, Delete, End, PageDown,

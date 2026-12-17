@@ -95,10 +95,10 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 `scrp_clear` | unavailable | PC-GEM scrap clearing is not exported. | `lib/aes/desktop.c`
 `inside`, `rc_constrain`, `rc_equal`, `rc_intersect`, `rc_union` | helper | Existing caller-local rectangle helpers, declared in rectfunc.h. | `tests/cuis/program.c`
 
-The high byte of the AES keyboard word is the scan code. On x32, the PS/2
-driver follows FreeMiNT and Eiffel by mapping PC F11 to Atari Help (0x62)
-and PC F12 to Atari Undo (0x61). Shift+F4 and Shift+F5 keep the Atari codes
-0x57 and 0x58. AES reports the Shift state separately.
+The high byte of the AES keyboard word is the scan code. The x32 PS/2 and
+USB HID keyboard drivers follow FreeMiNT and Eiffel by mapping PC F11 to
+Atari Help (0x62) and PC F12 to Atari Undo (0x61). Shift+F4 and Shift+F5
+keep the Atari codes 0x57 and 0x58. AES reports the Shift state separately.
 
 With `CONF_WITH_AES_OPAQUE_MOVES`, dragging a title bar previews the move using
 the retained CDIS window image at 70% opacity. The option defaults to enabled
