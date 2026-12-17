@@ -191,10 +191,7 @@ static short close_window(FNT_DIALOG *d)
     short handle = d->handle;
     AESGLOBAL *g = d->global;
     if (d->window_open && !mt_wind_close(handle,g)) return 0;
-    d->window_open = FALSE;
-    if (!mt_wind_delete(handle,g)) return 0;
-    d->handle = 0;
-    return 1;
+    return mt_wind_delete(handle,g);
 }
 
 short mt_fnts_close(FNT_DIALOG *dialog, short *x, short *y, AESGLOBAL *g)
@@ -204,7 +201,7 @@ short mt_fnts_close(FNT_DIALOG *dialog, short *x, short *y, AESGLOBAL *g)
     if (x) *x = -1;
     if (y) *y = -1;
     if (!d || d->busy || d->modal) return 0;
-    if (d->handle && mt_wind_get_grect(d->handle,WF_CURRXYWH,&rect,g)) {
+    if (d->handle && mt_wind_get_grect(d->handle,d->window_open ? WF_CURRXYWH : WF_PREVXYWH,&rect,g)) {
         if (x) *x = rect.g_x;
         if (y) *y = rect.g_y;
     }
@@ -227,6 +224,25 @@ short mt_fnts_delete(FNT_DIALOG *dialog, short handle, AESGLOBAL *g)
     *link = d->next;
     destroy(d,handle);
     return 1;
+}
+
+FNT_DIALOG *aes_fnts_window(short handle, AESGLOBAL *g)
+{
+    for (FNT_DIALOG *d = aes_app_context(g)->font_selectors; d; d = d->next)
+        if (d->handle == handle) return d;
+    return NULL;
+}
+
+BOOL aes_fnts_window_busy(FNT_DIALOG *d)
+{
+    return d && d->busy;
+}
+
+void aes_fnts_window_changed(FNT_DIALOG *d, BOOL open, BOOL deleted)
+{
+    if (!d) return;
+    d->window_open = open;
+    if (deleted) d->handle = 0;
 }
 
 void aes_fnts_reset_windows(AESGLOBAL *g)
@@ -298,15 +314,11 @@ static short read_native(void *unused, uintptr_t address, FNTS_RECORD *record)
     return 1;
 }
 
-static void refresh_open_selector(FNT_DIALOG *d, AESGLOBAL *g)
+static void refresh_open_selector(FNT_DIALOG *d)
 {
-    GRECT area;
     if (!d->window_open) return;
     rows(d);
-    if (mt_wind_get_grect(d->handle,WF_WORKXYWH,&area,g)) {
-        WORD msg[8] = {WM_REDRAW,g->ap_id,0,d->handle,area.g_x,area.g_y,area.g_w,area.g_h};
-        mt_appl_write_16(g->ap_id,sizeof(msg),msg,g);
-    }
+    aes_request_window_redraw(d->handle,d->global);
 }
 
 short aes_fnts_add(FNT_DIALOG *dialog, uintptr_t address, AESGLOBAL *g, const FNTS_BRIDGE *bridge)
@@ -355,7 +367,7 @@ short aes_fnts_add(FNT_DIALOG *dialog, uintptr_t address, AESGLOBAL *g, const FN
         pending = f->next;
         insert(&d->faces,f);
     }
-    refresh_open_selector(d,g);
+    refresh_open_selector(d);
     return 1;
 invalid:
     free_faces(pending);
@@ -388,7 +400,7 @@ void mt_fnts_remove(FNT_DIALOG *dialog, AESGLOBAL *g)
         for (f = d->faces; f && !visible(d,f); f = f->next) {}
         select_face(d,f);
     }
-    refresh_open_selector(d,g);
+    refresh_open_selector(d);
 }
 
 static void object(FNT_DIALOG *d, short n, short type, short x, short y,
@@ -931,23 +943,25 @@ static short open_dialog(FNT_DIALOG *d, short flags, short x, short y, int32_t i
     rect.g_x = x == -1 ? (d->metrics.width-rect.g_w)/2 : x;
     rect.g_y = y == -1 ? (d->metrics.height-rect.g_h)/2 : y;
     initial(d,flags,id,pt,ratio);
+    BOOL painted = FALSE;
     busy(d,TRUE);
     short handle = mt_wind_create_grect(KIND,&rect,g);
     if (handle > 0) {
         if (mt_wind_set_str(handle,WF_NAME,"Select font",g) && mt_wind_open_grect(handle,&rect,g)) {
             d->handle = handle;
             d->window_open = TRUE;
-            if (!paint(d,bridge)) {
-                close_window(d);
-                handle = 0;
-            }
+            painted = paint(d,bridge);
         } else {
             mt_wind_delete(handle,g);
             handle = 0;
         }
     }
     busy(d,FALSE);
-    return handle > 0 ? handle : 0;
+    if (!painted) {
+        close_window(d);
+        return 0;
+    }
+    return handle;
 }
 
 short mt_fnts_open(FNT_DIALOG *dialog, short flags, short x, short y, int32_t id,

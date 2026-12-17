@@ -204,6 +204,12 @@ int32_t aes_vdi_draw_text(VDI_RENDER_CONTEXT *context, short handle, short x, sh
     ++previews;
     return E_OK;
 }
+static unsigned redraw_requests;
+
+void aes_request_window_redraw(short id, AESGLOBAL *g)
+{
+    if (id == 11 && g == &aes_global) ++redraw_requests;
+}
 short mt_graf_surface_handle(AESGLOBAL *g) { (void)g; return 3; }
 short mt_appl_write_16(short id, short length, void *msg, AESGLOBAL *g)
 { (void)id; (void)length; (void)msg; (void)g; return 1; }
@@ -234,8 +240,20 @@ WORD mt_wind_create_grect(WORD kind, const GRECT *r, AESGLOBAL *g)
 { (void)kind; (void)r; (void)g; return 11; }
 WORD mt_wind_open_grect(WORD id, const GRECT *r, AESGLOBAL *g)
 { (void)id; (void)r; (void)g; return 1; }
-WORD mt_wind_close(WORD id, AESGLOBAL *g) { (void)g; return id == 11; }
-WORD mt_wind_delete(WORD id, AESGLOBAL *g) { (void)g; return id == 11; }
+WORD mt_wind_close(WORD id, AESGLOBAL *g)
+{
+    FNT_DIALOG *selector = aes_fnts_window(id,g);
+    if (id != 11 || aes_fnts_window_busy(selector)) return 0;
+    aes_fnts_window_changed(selector,FALSE,FALSE);
+    return 1;
+}
+WORD mt_wind_delete(WORD id, AESGLOBAL *g)
+{
+    FNT_DIALOG *selector = aes_fnts_window(id,g);
+    if (id != 11 || aes_fnts_window_busy(selector)) return 0;
+    aes_fnts_window_changed(selector,FALSE,TRUE);
+    return 1;
+}
 WORD mt_wind_set_str(WORD id, WORD field, const char *s, AESGLOBAL *g)
 { (void)id; (void)field; (void)s; (void)g; return 1; }
 WORD mt_wind_get_grect(WORD id, WORD field, GRECT *r, AESGLOBAL *g)
@@ -519,11 +537,15 @@ static int fonts(void)
     CHECK(!mt_fnts_evnt(dialog,&ev,&button,&boxes,&id,&point,&ratio,g));
     CHECK(button == FNTS_OK && boxes == FNTS_SSIZE && id == 10000 &&
         point == 0x000c8000 && ratio == 0x00018000 && ev.mwhich == MU_TIMER && previews);
-    CHECK(mt_fnts_close(dialog,NULL,NULL,g));
+    CHECK(mt_wind_close(11,g));
+    CHECK(!mt_fnts_update(dialog,0,1,10L<<16,1L<<16,g));
+    CHECK(mt_fnts_close(dialog,NULL,NULL,g) && !aes_fnts_window(11,g));
     CHECK(mt_fnts_open(dialog,FNTS_RATIO,-1,-1,1,0x000d8000,0x00018000,g) == 11);
     ev.mwhich = MU_KEYBD;
     CHECK(!mt_fnts_evnt(dialog,&ev,&button,NULL,&id,&point,&ratio,g) &&
           button == FNTS_OK && id == 1 && point == 8L*65536 && ratio == 65536);
+    CHECK(mt_wind_delete(11,g) && !aes_fnts_window(11,g));
+    CHECK(mt_fnts_open(dialog,FNTS_RATIO,-1,-1,1,0x000d8000,0x00018000,g) == 11);
     CHECK(mt_fnts_close(dialog,NULL,NULL,g));
     keys = (const UBYTE *)"\033";
     CHECK(mt_fnts_do(dialog,0,1,10L<<16,1L<<16,NULL,NULL,NULL,NULL,g) == FNTS_CANCEL);
@@ -566,9 +588,9 @@ static int fonts(void)
     CHECK(out[3] == 0x1234 && out[4] == 0x5678 && out[5] == 12 &&
         (UWORD)out[6] == 0x8000 && out[7] == 1 && out[8] == 0x2000 && out[9] == 0x7fff);
     CHECK(ram[513] == MU_TIMER && ram[575] == 0x7f);
-    CHECK(FONT(FNTS_CLOSE) && out[0]);
     in[0] = 1;
-    CHECK(FONT(FNTS_SET_OP));
+    CHECK(FONT(FNTS_SET_OP) && redraw_requests == 1);
+    CHECK(FONT(FNTS_CLOSE) && out[0]);
     in[0] = 0;
     CHECK(FONT(FNTS_DELETE) && out[0] && !FONT(FNTS_DELETE));
 #undef FONT

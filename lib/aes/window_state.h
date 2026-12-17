@@ -17,7 +17,7 @@ struct gem_window {
     UWORD kind;
     char *name, *info;
     LONG native, drag_x, drag_y, arrow_tick;
-    BOOL open, control_selected;
+    BOOL open, control_selected, redraw_queued;
 #if CONF_WITH_AES_OPAQUE_MOVES
     BOOL full_redraw_requested;
 #endif

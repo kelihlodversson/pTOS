@@ -21,6 +21,9 @@ typedef struct {
     short (*display)(void *, uintptr_t, short, short, const short *, int32_t, int32_t, int32_t, const char *);
 } FNTS_BRIDGE;
 
+FNT_DIALOG *aes_fnts_window(short handle, AESGLOBAL *);
+BOOL aes_fnts_window_busy(FNT_DIALOG *);
+void aes_fnts_window_changed(FNT_DIALOG *, BOOL open, BOOL deleted);
 void aes_fnts_reset_windows(AESGLOBAL *);
 void aes_fnts_reset(AESGLOBAL *);
 FNT_DIALOG *aes_fnts_lookup(FNT_DIALOG *, uint32_t, AESGLOBAL *);
