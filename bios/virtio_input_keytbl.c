@@ -10,6 +10,7 @@
 
 #include "portab.h"
 #include "string.h"
+#include "ikbd.h"
 #include "virtio_input_keytbl.h"
 
 UBYTE virtio_input_keytbl[VIRTIO_INPUT_KEYTBL_SIZE];
@@ -41,6 +42,10 @@ void virtio_input_keytbl_init(void)
      * letting it fire a phantom middle-click. */
     virtio_input_keytbl[55] = 0;
 
+    /* Match the PS/2 and USB mappings for PC function keys. */
+    virtio_input_keytbl[87] = IKBD_KEY_HELP;  /* KEY_F11 -> Help */
+    virtio_input_keytbl[88] = IKBD_KEY_UNDO;  /* KEY_F12 -> Undo */
+
     /* Navigation cluster: evdev numbers these from the AT "E0-prefixed"
      * extended set, which doesn't line up with the identity block above.
      * Atari's IKBD has its own fixed codes for the same keys (see
@@ -49,9 +54,11 @@ void virtio_input_keytbl_init(void)
      * literals since those macros aren't exported via ikbd.h). */
     virtio_input_keytbl[102] = 0x47;   /* KEY_HOME   -> KEY_HOME    */
     virtio_input_keytbl[103] = 0x48;   /* KEY_UP     -> KEY_UPARROW */
+    virtio_input_keytbl[104] = IKBD_KEY_KP_LPAREN;  /* KEY_PAGEUP */
     virtio_input_keytbl[105] = 0x4b;   /* KEY_LEFT   -> KEY_LTARROW */
     virtio_input_keytbl[106] = 0x4d;   /* KEY_RIGHT  -> KEY_RTARROW */
     virtio_input_keytbl[108] = 0x50;   /* KEY_DOWN   -> KEY_DNARROW */
+    virtio_input_keytbl[109] = IKBD_KEY_KP_RPAREN;  /* KEY_PAGEDOWN */
     virtio_input_keytbl[110] = 0x52;   /* KEY_INSERT -> KEY_INSERT  */
     virtio_input_keytbl[111] = 0x53;   /* KEY_DELETE -> KEY_DELETE  */
 
@@ -62,7 +69,7 @@ void virtio_input_keytbl_init(void)
     virtio_input_keytbl[100] = 0x38;   /* KEY_RIGHTALT  -> KEY_ALT  */
 
     /* Out of scope for this driver (see design doc): numeric keypad,
-     * F11+, multimedia keys, Meta/Super. Left at 0 (unmapped, i.e.
+     * F13 and above, multimedia keys, Meta/Super. Left at 0 (unmapped, i.e.
      * KDEBUG-logged and dropped by virtio_input.c, not "scancode 0"). */
 }
 

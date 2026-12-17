@@ -180,9 +180,9 @@ void x86_64_ps2_init(void)
  * cluster as for the numpad-area/left-side key it sits next to (0xe0 0x48
  * for the physical Up arrow is the same 0x48 as numpad-8/KEY_UPARROW;
  * likewise 0x52/KEY_INSERT, 0x53/KEY_DELETE, 0x47/KEY_HOME, and so on),
- * so dropping just the prefix and forwarding the next byte as-is gives
- * kbd_int() a code it already understands -- no separate extended-key
- * mapping needed.
+ * so most extended keys can pass their low byte through to kbd_int().
+ * Dedicated Page Up/Down follow Hatari's mapping to the Atari keypad
+ * parentheses, while keypad 9/3 still use their unprefixed scan codes.
  *
  * 0xe1 has no such follow-on key: it only ever starts Pause/Break's own
  * fixed six-byte sequence (E1 1D 45 E1 9D C5), which this driver has no
@@ -190,8 +190,7 @@ void x86_64_ps2_init(void)
  * (the five bytes after the 0xe1 itself) is swallowed instead of being
  * forwarded piecemeal as unrelated keys.
  *
- * Print Screen is the one exception to "the byte after 0xe0 stands on
- * its own": it's actually two back-to-back extended pairs, E0 2A E0 37
+ * Print Screen uses two back-to-back extended pairs, E0 2A E0 37
  * on make and E0 B7 E0 AA on break -- not a single E0<byte> pair like
  * every other extended key. Forwarding 0x2a/0xb7 the way an ordinary
  * extended byte is forwarded would misread it as Left Shift (KEY_LSHIFT
@@ -233,6 +232,27 @@ static void ps2_keyboard_data(UBYTE sc)
         return;
     }
 
+    /* Translate make and break to the same Atari key. */
+    if (extended) {
+        switch (sc & 0x7f) {
+        case 0x49:  /* Page Up */
+            sc = (sc & 0x80) | IKBD_KEY_KP_LPAREN;
+            break;
+        case 0x51:  /* Page Down */
+            sc = (sc & 0x80) | IKBD_KEY_KP_RPAREN;
+            break;
+        }
+    } else {
+        /* Match FreeMiNT's USB driver and Eiffel's default mapping. */
+        switch (sc & 0x7f) {
+        case 0x57:  /* F11 */
+            sc = (sc & 0x80) | IKBD_KEY_HELP;
+            break;
+        case 0x58:  /* F12 */
+            sc = (sc & 0x80) | IKBD_KEY_UNDO;
+            break;
+        }
+    }
     kbd_int(sc);
 }
 
