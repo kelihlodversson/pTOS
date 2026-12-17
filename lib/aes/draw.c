@@ -565,19 +565,14 @@ static VDI_SURFACE *classic_draw_target(AESGLOBAL *global, const GRECT *clip,
                                         const GRECT *origin, uint32_t tree, WORD start, AES_WINDOW_SCOPE *scope)
 {
     VDI_SURFACE *desktop = NULL;
-#if !defined(__m68k__)
     if (tree && aes_application_session(global) >= 0 &&
         !aes_app_context(global)->windows.redraw_scopes && clip->g_w > 0 && clip->g_h > 0) {
         desktop = aes_desktop_classic_target(global,tree,start);
         if (!desktop) (void)aes_classic_draw_begin(global,clip,origin->g_x,origin->g_y,scope);
     }
-#else
-    (void)global; (void)clip; (void)origin; (void)tree; (void)start; (void)scope;
-#endif
     return desktop;
 }
 
-#if !defined(__m68k__)
 WORD aes_render_classic(AESGLOBAL *global, const GRECT *clip, uint32_t tree, WORD start,
                         aes_classic_paint paint, void *argument)
 {
@@ -601,7 +596,6 @@ void aes_classic_paint_fail(PAINTER *painter)
 {
     painter->ok = FALSE;
 }
-#endif
 
 WORD mt_objc_draw(OBJECT *tree, WORD start, WORD depth, WORD x, WORD y, WORD w, WORD h, AESGLOBAL *global)
 {
@@ -717,13 +711,11 @@ WORD mt_objc_change(OBJECT *tree, WORD object, WORD reserved, WORD x, WORD y, WO
     return change_object(tree,object,&clip,&clip,state,redraw,0,0,global);
 }
 
-#if !defined(__m68k__)
 WORD aes_change_classic(OBJECT *operand, const GRECT *clip, const GRECT *origin, WORD state,
                         uint32_t tree, WORD start, AESGLOBAL *global)
 {
     return change_object(operand,1,clip,origin,state,TRUE,tree,start,global);
 }
-#endif
 
 void aes_edit_rect(PAINTER *aes_painter, OBJECT *tree, WORD object, GRECT *rect)
 {
@@ -781,13 +773,11 @@ WORD mt_objc_edit(OBJECT *tree, WORD object, WORD key, WORD *index, WORD kind, A
     return edit_object(tree,object,key,index,kind,0,0,global);
 }
 
-#if !defined(__m68k__)
 WORD aes_edit_classic(OBJECT *operand, WORD key, WORD *cursor, WORD kind,
                       uint32_t tree, WORD start, AESGLOBAL *global)
 {
     return edit_object(operand,1,key,cursor,kind,tree,start,global);
 }
-#endif
 
 typedef struct { WORD kind; GRECT small, large; } FORM_ANIMATION;
 /* A native trajectory is linear in position/size. Validate its endpoints

@@ -75,7 +75,6 @@ void aes_form_change(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, 
     if (!redraw) { tree[object].ob_state = state; return; }
     if (!aes_form_grab(aes_form_context) || !metrics(aes_form_context)) return;
     top = c->full_screen ? 0 : c->metrics.hbox;
-#if !defined(__m68k__)
     if (c->classic_tree) {
         const GRECT screen = {0,top,c->metrics.width,c->metrics.height-top};
         GRECT origin = {0};
@@ -85,7 +84,6 @@ void aes_form_change(FORM_CONTEXT *aes_form_context, OBJECT *tree, WORD object, 
         c->ok = aes_change_classic(tree,&screen,&origin,state,c->classic_tree,c->classic_object,c->global) != 0;
         return;
     }
-#endif
     /* CUIS makes display acquisition fail fast while we retain mouse
      * control, while preserving own display nesting/per-window borrowing. */
     c->ok = mt_objc_change(tree,object,0,0,top,c->metrics.width,c->metrics.height-top,

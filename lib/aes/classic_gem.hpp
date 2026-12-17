@@ -8,26 +8,43 @@
 
 namespace classic_gem {
 
-#if !defined(__m68k__)
 struct MemoryView {
     const libaes_classic_memory &memory;
-    uint32_t bytes_at(uint32_t at) const
+    uint32_t bytes_at(uint32_t at, uint32_t limit, bool write = false) const
     {
+#if defined(__m68k__)
+        if (memory.access) {
+            uint32_t low = 0, high = limit;
+            while (low < high) {
+                const uint32_t mid = low + (high - low + 1) / 2;
+                if (memory.access(at, mid, write)) low = mid;
+                else high = mid - 1;
+            }
+            return low;
+        }
+#else
+        (void)write;
+#endif
         for (const auto &span : memory.ram)
-            if (at >= span.start && at < span.end) return span.end - at;
+            if (at >= span.start && at < span.end)
+                return limit < span.end - at ? limit : span.end - at;
         for (const auto &span : memory.transient)
-            if (at >= span.start && at < span.end) return span.end - at;
+            if (at >= span.start && at < span.end)
+                return limit < span.end - at ? limit : span.end - at;
         return 0;
     }
 
-    void *span(uint32_t at, uint32_t length) const
+    void *span(uint32_t at, uint32_t length, bool write = true) const
     {
-        const uint32_t available = bytes_at(at);
+#if defined(__m68k__)
+        if (memory.access)
+            return memory.access(at, length, write) ? reinterpret_cast<void *>(uintptr_t(at)) : nullptr;
+#endif
+        const uint32_t available = bytes_at(at, length ? length : 1, write);
         return available && length <= available ? reinterpret_cast<void *>(uintptr_t(at)) : nullptr;
     }
 
 };
-#endif
 
 struct BigWord {
     uint8_t bytes[2];

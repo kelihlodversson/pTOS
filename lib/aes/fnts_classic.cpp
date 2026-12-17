@@ -2,7 +2,6 @@
 #include "fnts.h"
 #include "classic_gem.hpp"
 
-#if !defined(__m68k__)
 namespace {
 using namespace classic_gem;
 
@@ -35,9 +34,9 @@ struct Context {
 
 const char *string(MemoryView view, uint32_t addr, uint32_t limit)
 {
-    const char *s = static_cast<const char *>(view.span(addr,1));
+    const char *s = static_cast<const char *>(view.span(addr,1,false));
     if (!s) return nullptr;
-    uint32_t bytes = view.bytes_at(addr);
+    uint32_t bytes = view.bytes_at(addr,limit);
     for (uint32_t i = 0; i < bytes && i < limit; ++i)
         if (!s[i]) return s;
     return nullptr;
@@ -47,13 +46,13 @@ short read(void *opaque, uintptr_t address, FNTS_RECORD *record)
 {
     auto &ctx = *static_cast<Context *>(opaque);
     if (!address || (address & 1)) return 0;
-    auto *item = static_cast<const Item *>(ctx.memory.span(address,sizeof(Item)));
+    auto *item = static_cast<const Item *>(ctx.memory.span(address,sizeof(Item),false));
     if (!item) return 0;
     auto &f = record->item;
     record->next = item->next.address();
     record->guest_code = item->display.encoded.value();
     if (!ctx.invoke || !record->guest_code || (record->guest_code & 1) ||
-        !ctx.persistent.span(record->guest_code,2)) return 0;
+        !ctx.persistent.span(record->guest_code,2,false)) return 0;
     for (const auto &field : item->reserved) if (field.value()) return 0;
     f.id = item->id.value();
     f.index = item->index.value();
@@ -61,7 +60,7 @@ short read(void *opaque, uintptr_t address, FNTS_RECORD *record)
     f.full_name = const_cast<char *>(string(ctx.memory,item->full.address(),FNTS_NAME_BYTES));
     f.family_name = const_cast<char *>(string(ctx.memory,item->family.address(),FNTS_NAME_BYTES));
     f.style_name = const_cast<char *>(string(ctx.memory,item->style.address(),FNTS_NAME_BYTES));
-    if (f.npts > 0) f.pts = static_cast<char *>(ctx.memory.span(item->sizes.address(),f.npts));
+    if (f.npts > 0) f.pts = static_cast<char *>(ctx.memory.span(item->sizes.address(),f.npts,false));
     return 1;
 }
 
@@ -71,7 +70,7 @@ short display(void *opaque, uintptr_t code, short x, short y, const short *bound
     auto &ctx = *static_cast<Context *>(opaque);
     const uint32_t address = ctx.scratch.start, size = __builtin_strlen(sample)+1;
     const uint32_t total = sizeof(Preview)+8+size;
-    if (!ctx.invoke || !ctx.persistent.span(code,2) || !address || (address & 1) ||
+    if (!ctx.invoke || !ctx.persistent.span(code,2,false) || !address || (address & 1) ||
         ctx.scratch.end <= address || total > ctx.scratch.end-address ||
         !ctx.memory.span(address,total)) return 0;
     auto *p = static_cast<Preview *>(ctx.memory.span(address,sizeof(Preview)));
@@ -95,7 +94,8 @@ extern "C" int16_t mt_fnts_68k_direct(uint16_t op, const int16_t *in, int16_t *o
     unsigned char shape[4];
     if (!aes_fnts_shape(op,(op == FNTS_GET || op == FNTS_SET_OP) ? in[0] : 0,shape) ||
         (shape[0] && !in) || (shape[1] && !out) || (shape[3] && !results)) return 0;
-    const libaes_classic_memory persistent{{memory->ram[0],memory->ram[1]},{}};
+    libaes_classic_memory persistent = *memory;
+    for (auto &span : persistent.transient) span = {};
     Context ctx{{*memory},{persistent},scratch,callback,user,false};
     const FNTS_BRIDGE bridge{&ctx,read,display};
     FNT_DIALOG *dialog = nullptr;
@@ -135,4 +135,3 @@ extern "C" int16_t mt_fnts_68k_direct(uint16_t op, const int16_t *in, int16_t *o
     if (guest) guest->which.store(guest->which.value() & ~(original & ~ev.mwhich));
     return 1;
 }
-#endif

@@ -21,11 +21,7 @@ static BOOL has_tree(AESGLOBAL *global)
     const AES_MENU_STATE *menu = &aes_app_context(global)->menu;
     if (!menu->entries) return FALSE;
     if (menu->tree) return TRUE;
-#if !defined(__m68k__)
     return aes_classic_menu_registered(global);
-#else
-    return FALSE;
-#endif
 }
 
 BOOL aes_menu_registered(AESGLOBAL *global)
@@ -40,9 +36,7 @@ BOOL aes_menu_listening(AESGLOBAL *global)
 }
 static WORD draw_menu(OBJECT *tree, WORD start, WORD depth, const GRECT *clip, AESGLOBAL *global)
 {
-#if !defined(__m68k__)
     if (!tree) return aes_classic_menu_draw(global,start,depth,clip);
-#endif
     return mt_objc_draw(tree,start,depth,clip->g_x,clip->g_y,clip->g_w,clip->g_h,global);
 }
 
@@ -66,9 +60,7 @@ static BOOL menu_read(AESGLOBAL *global, WORD index, OBJECT *object)
 {
     AES_MENU_STATE *menu = &aes_app_context(global)->menu;
     if (index < 0 || index >= (LONG)menu->count+(menu->tracking_source ? 8 : 0)) return FALSE;
-#if !defined(__m68k__)
     if (!menu->tree) return aes_classic_menu_read(global,index,object);
-#endif
     *object = menu->tree[index];
     return TRUE;
 }
@@ -76,9 +68,7 @@ static BOOL menu_read(AESGLOBAL *global, WORD index, OBJECT *object)
 static WORD menu_find(AESGLOBAL *global, WORD root, WORD depth, WORD x, WORD y)
 {
     OBJECT *tree = aes_app_context(global)->menu.tree;
-#if !defined(__m68k__)
     if (!tree) return aes_classic_menu_find(global,root,depth,x,y);
-#endif
     return aes_object_find(tree,root,depth,x,y);
 }
 
@@ -92,9 +82,7 @@ static BOOL menu_enabled(AESGLOBAL *global, WORD index)
 static BOOL menu_set_state(AESGLOBAL *global, WORD index, UWORD state, const GRECT *clip)
 {
     OBJECT *tree = aes_app_context(global)->menu.tree;
-#if !defined(__m68k__)
     if (!tree) return aes_classic_menu_state(global,index,state,clip);
-#endif
     if (!clip) {
         tree[index].ob_state = state;
         return TRUE;
@@ -136,11 +124,9 @@ static BOOL dropdown_bounds(WORD object, GRECT *rect, AESGLOBAL *global)
     OBJECT item;
     WORD x, y;
     if (!menu_read(global,object,&item)) return FALSE;
-#if !defined(__m68k__)
     if (!retained->tree) {
         if (!aes_classic_menu_offset(global,object,&x,&y)) return FALSE;
     } else
-#endif
     ob_offset(retained->tree,object,&x,&y);
     return dropdown_rectangle(global,&item,x,y,rect);
 }
@@ -185,7 +171,6 @@ static BOOL is_active_dropdown_object(const AES_MENU_STATE *menu, WORD item, AES
     return FALSE;
 }
 
-#if !defined(__m68k__)
 BOOL aes_classic_menu_repaint(AESGLOBAL *global, WORD item, aes_classic_menu_change change, void *context)
 {
     AES_MENU_STATE *menu = &aes_app_context(global)->menu;
@@ -210,7 +195,6 @@ BOOL aes_classic_menu_repaint(AESGLOBAL *global, WORD item, aes_classic_menu_cha
     if (cuis_call6(CUIS_DISPLAY_LOCK,session,0,0,0,0,0) != E_OK) ok = FALSE;
     return ok;
 }
-#endif
 
 WORD aes_menu_apply(OBJECT *tree, WORD item, UWORD state, WORD draw, AESGLOBAL *global)
 {
@@ -277,10 +261,8 @@ static BOOL refresh(AESGLOBAL *global)
 {
     AES_MENU_STATE *retained = &aes_app_context(global)->menu;
     WORD pairs;
-#if !defined(__m68k__)
     if (!retained->tree) pairs = aes_classic_menu_index(global,NULL,0);
     else
-#endif
     pairs = mn_bar_index(retained->tree,retained->count,NULL,0);
     MENU_BAR_ENTRY *entries = retained->entries;
     UBYTE *seen;
@@ -291,12 +273,10 @@ static BOOL refresh(AESGLOBAL *global)
         if (!entries) return FALSE;
     }
     seen = (UBYTE *)(entries+pairs);
-#if !defined(__m68k__)
     if (!retained->tree)
         valid = aes_classic_menu_admit(global,seen,(retained->count+7L)/8) &&
                 aes_classic_menu_index(global,entries,pairs) == pairs;
     else
-#endif
     valid = mn_bar_admit(retained->tree,retained->count,seen,(retained->count+7L)/8) &&
             mn_bar_index(retained->tree,retained->count,entries,pairs) == pairs;
     if (!valid) {
@@ -329,11 +309,7 @@ static BOOL native_menu_read(void *context, WORD index, OBJECT *object)
 
 static BOOL menu_width(OBJECT *tree, WORD width, AESGLOBAL *global)
 {
-#if !defined(__m68k__)
     if (!tree) return aes_classic_menu_width(global,width);
-#else
-    (void)global;
-#endif
     tree[1].ob_width = width;
     return TRUE;
 }
@@ -441,20 +417,16 @@ WORD mt_menu_bar(OBJECT *tree, WORD show, AESGLOBAL *global)
     return menu_bar(tree,show,global,0,native_menu_read,tree,&changed);
 }
 
-#if !defined(__m68k__)
 WORD aes_menu_bar_from(WORD count, AESGLOBAL *global, aes_menu_source read, void *context, BOOL *installed)
 {
     return menu_bar(NULL,count != 0,global,count,read,context,installed);
 }
-#endif
 
 typedef struct {
     OBJECT *tree;
-#if !defined(__m68k__)
     void *classic_payload;
     OBJECT compact[9];
     WORD original_about;
-#endif
     LONG owners[6];
     WORD slots[6], count, first;
     char labels[6][CUIS_ENTRY_BYTES];
@@ -462,14 +434,12 @@ typedef struct {
 
 static void release_desk(DESK_MENU *desk)
 {
-#if !defined(__m68k__)
     if (desk->classic_payload) aes_classic_desk_release(desk->classic_payload);
     if (desk->tree == desk->compact) {
         desk->classic_payload = NULL;
         desk->tree = NULL;
         return;
     }
-#endif
     if (desk->tree) (void)aes_resource_discard(desk->tree);
     desk->tree = NULL;
 }
@@ -500,7 +470,6 @@ static BOOL desk_menu(LONG session, DESK_MENU *desk, AESGLOBAL *global)
         desk->owners[desk->count] = entry.owner; desk->slots[desk->count++] = i;
     }
     if (retained->metrics.hchar <= 0 || retained->metrics.hchar > 4095) return FALSE;
-#if !defined(__m68k__)
     if (!retained->tree) {
         if (!aes_classic_menu_offset(global,box,&x,&y)) return FALSE;
         desk->classic_payload = aes_classic_desk_item(global,about,&desk->compact[1]);
@@ -514,7 +483,6 @@ static BOOL desk_menu(LONG session, DESK_MENU *desk, AESGLOBAL *global)
         tree[1].ob_flags &= ~LASTOB;
         box = 0; about = 1; separator = 2;
     } else
-#endif
     {
         if (retained->count > 32759) return FALSE;
         tree = aes_temporary_alloc(((LONG)retained->count+8)*sizeof(*tree),global);
@@ -589,9 +557,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     AES_OVERLAY layer = {0};
     DESK_MENU desk = { 0 };
     OBJECT *original, *compact = NULL;
-#if !defined(__m68k__)
     BOOL classic = FALSE;
-#endif
     if (session < 0) return E_OK;
     retained = &aes_app_context(global)->menu;
     if (!has_tree(global) || retained->busy) return E_OK;
@@ -602,9 +568,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     if (!(flags & CUIS_SURFACE_OWNED) || !(flags & (CUIS_SURFACE_DIRTY|CUIS_SURFACE_POINTER))) return E_OK;
     /* Recheck caller edits before any drawing can invoke an unsupported
      * payload or use stale title/dropdown correspondence. */
-#if !defined(__m68k__)
     classic = !retained->tree;
-#endif
     if (!refresh(global)) return EACCDN;
     original = retained->tree;
     retained->busy = TRUE;
@@ -618,9 +582,7 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
     if (!claimed) goto done;
     if ((flags & CUIS_SURFACE_DIRTY) && !paint(global)) { ok = FALSE; goto done; }
     if (!(flags & CUIS_SURFACE_POINTER)) goto done;
-#if !defined(__m68k__)
     if (!classic)
-#endif
     if (!desk_menu(session,&desk,global)) { ok = FALSE; goto done; }
     if (desk.tree) {
         retained->tracking_source = original;
@@ -637,7 +599,6 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
             if (!aes_overlay_close(global,&layer)) { ok = FALSE; break; }
             if (active != NIL) { (void)dropdown_change(global,compact,active,FALSE,NULL); active = NIL; }
             if (current != NIL && !change(retained->entries[current].title,FALSE,global,NULL)) { ok = FALSE; break; }
-#if !defined(__m68k__)
             if (classic) {
                 release_desk(&desk);
                 compact = NULL;
@@ -646,7 +607,6 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
                     compact = desk.tree;
                 }
             }
-#endif
             current = pair;
             if (!change(retained->entries[current].title,TRUE,global,NULL) ||
                 !(compact ? dropdown_rectangle(global,compact,compact->ob_x,compact->ob_y,&rect)
@@ -683,15 +643,11 @@ LONG aes_menu_dispatch(AESGLOBAL *global)
                 retained->message[0] = MN_SELECTED; retained->message[3] = title; retained->message[4] = item;
                 {
                     uintptr_t tree_address = (uintptr_t)original;
-#if !defined(__m68k__)
                     if (classic) tree_address = aes_classic_menu_address(global);
-#endif
                     retained->message[5] = tree_address >> 16;
                     retained->message[6] = tree_address;
                 }
-#if !defined(__m68k__)
                 if (compact && item == 1) retained->message[4] = desk.original_about;
-#endif
                 retained->message[7] = retained->entries[current].menu;
                 if (current == 0 && desk.tree && item >= desk.first && item < desk.first+desk.count) {
                     retained->message[0] = AC_OPEN; retained->message[1] = global->ap_id;

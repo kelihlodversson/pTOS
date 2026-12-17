@@ -2,7 +2,6 @@
 #include "fslx.h"
 #include "classic_gem.hpp"
 
-#if !defined(__m68k__)
 namespace {
 using namespace classic_gem;
 
@@ -29,7 +28,7 @@ short invoke(void *opaque, uint32_t routine, const char *path, const char *name,
     auto &cb = *static_cast<Callback *>(opaque);
     GuestCode code;
     code.encoded.store(routine);
-    if (!cb.call || (routine & 1) || !cb.view.span(routine,2)) return -1;
+    if (!cb.call || (routine & 1) || !cb.view.span(routine,2,false)) return -1;
     uint32_t base = cb.scratch.start;
     if (!base || (base & 1) || cb.scratch.end <= base) return -1;
     auto plen = __builtin_strlen(path)+1, nlen = __builtin_strlen(name)+1;
@@ -57,7 +56,7 @@ bool text(MemoryView view, uint32_t at, bool list)
 {
     if (!at) return true;
     const auto *s = reinterpret_cast<const char *>(uintptr_t(at));
-    uint32_t n = view.bytes_at(at);
+    uint32_t n = view.bytes_at(at, list ? 32767u : 128u);
     for (uint32_t i = 0; i < n && i < (list ? 32767u : 128u); ++i)
         if (!s[i] && (!list || (i && !s[i-1]))) return true;
     return false;
@@ -89,14 +88,16 @@ extern "C" int16_t mt_fslx_68k_direct(uint16_t op, const int16_t *in, int16_t *o
         char *path = buffer(a[1],v[0]), *name = buffer(a[2],v[1]);
         /* A modeless mask result and filter code must outlive the dispatch.
          * Transient callback frames are only valid for a synchronous call. */
-        const libaes_classic_memory persistent{{memory->ram[0],memory->ram[1]},{}};
+        libaes_classic_memory persistent = *memory;
+        for (auto &span : persistent.transient) span = {};
         MemoryView retained{modal ? *memory : persistent};
         if (!path || !name || !text(cb.view,a[0],false) || !text(retained,a[3],true) ||
-            !text(cb.view,a[5],true) || (a[4] && (!filter || (a[4]&1) || !retained.span(a[4],2)))) return 0;
+            !text(cb.view,a[5],true) || (a[4] && (!filter || (a[4]&1) || !retained.span(a[4],2,false)))) return 0;
         bridge.routine = a[4];
         int16_t sort = v[2], handle = 0, button = 0, more = 0;
-        auto *d = aes_fslx_start(buffer(a[0],1),in[0],in[1],&handle,path,v[0],name,v[1],
-            buffer(a[3],1),nullptr,buffer(a[5],1),&sort,v[3],&button,&more,&mask,g,&bridge,modal);
+        auto *d = aes_fslx_start(reinterpret_cast<char *>(uintptr_t(a[0])),in[0],in[1],&handle,
+            path,v[0],name,v[1],reinterpret_cast<char *>(uintptr_t(a[3])),nullptr,
+            reinterpret_cast<char *>(uintptr_t(a[5])),&sort,v[3],&button,&more,&mask,g,&bridge,modal);
         if (cb.interrupted) return 0;
         results[0] = aes_fslx_token(d);
         out[0] = handle;
@@ -127,4 +128,3 @@ extern "C" int16_t mt_fslx_68k_direct(uint16_t op, const int16_t *in, int16_t *o
     results[0] = uint32_t(uintptr_t(mask));
     return 1;
 }
-#endif

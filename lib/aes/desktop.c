@@ -40,14 +40,12 @@ VDI_SURFACE *aes_desktop_target(AESGLOBAL *global, OBJECT *tree, WORD object)
     return NULL;
 }
 
-#if !defined(__m68k__)
 VDI_SURFACE *aes_desktop_classic_target(AESGLOBAL *global, uint32_t tree, WORD start)
 {
     AES_DESKTOP_STATE *retained = desktop_state(global);
     return retained->surface && !aes_frames_suspended(global) &&
            aes_classic_desktop_contains(global,tree,start,retained->root) ? retained->surface : NULL;
 }
-#endif
 
 BOOL aes_desktop_detach_surface(AESGLOBAL *global)
 {
@@ -81,9 +79,7 @@ void aes_desktop_reset(AESGLOBAL *global)
 static WORD paint_desktop_tree(OBJECT *tree, WORD root, const GRECT *clip,
                                AESGLOBAL *global, VDI_SURFACE *target)
 {
-#if !defined(__m68k__)
     if (aes_classic_desktop_address(global)) return aes_classic_desktop_draw(global,target,root,clip);
-#endif
     return aes_objc_draw_surface(tree,root,clip,global,target);
 }
 
@@ -204,9 +200,7 @@ LONG aes_desktop_dispatch(AESGLOBAL *global)
     if (status < 0) result = status;
     else if ((status & 3) == 3) {
         if (!tree
-#if !defined(__m68k__)
             && !aes_classic_desktop_address(global)
-#endif
            ) {
             if (!aes_desktop_geometry(&full,FALSE,global)) result = EINVFN;
             else { fallback.ob_width = full.g_w; fallback.ob_height = full.g_h; tree = &fallback; }
@@ -235,14 +229,12 @@ static WORD set_desktop(OBJECT *tree, void *classic, WORD root, AESGLOBAL *globa
                 retained->root = tree || classic ? root : ROOT;
                 retained->installed = TRUE;
                 free_regions(&retained->regions);
-#if !defined(__m68k__)
                 {
                     AES_CLASSIC_TREES *trees = aes_classic_trees(global);
                     void *previous = trees->desktop;
                     trees->desktop = classic;
                     classic = previous;
                 }
-#endif
             }
             if (!mt_wind_update(END_UPDATE,global)) result = EACCDN;
         }
@@ -258,12 +250,10 @@ WORD aes_desktop_set(OBJECT *tree, WORD root, AESGLOBAL *global)
     return set_desktop(tree,NULL,root,global);
 }
 
-#if !defined(__m68k__)
 WORD aes_desktop_set_classic(void *classic, WORD root, AESGLOBAL *global)
 {
     return set_desktop(NULL,classic,root,global);
 }
-#endif
 
 WORD aes_desktop_get(OBJECT **tree, WORD *root, AESGLOBAL *global)
 {
@@ -280,9 +270,7 @@ WORD aes_desktop_get(OBJECT **tree, WORD *root, AESGLOBAL *global)
     }
     if (tree) {
         *tree = retained->tree;
-#if !defined(__m68k__)
         if (!*tree) *tree = (OBJECT *)(uintptr_t)aes_classic_desktop_address(global);
-#endif
     }
     if (root) *root = retained->root;
     return 1;

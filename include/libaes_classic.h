@@ -11,9 +11,8 @@
 extern "C" {
 #endif
 
-#if !defined(__m68k__)
-/* The emulator owns a zero-initialized, native AESGLOBAL for each guest
- * image. Only the public scalar fields are copied into classic AESGLOBAL. */
+/* The classic dispatcher owns a zero-initialized, native AESGLOBAL for each
+ * PRG image. Only the public scalar fields are copied into classic AESGLOBAL. */
 int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch);
 /* Release shared userspace state after the owning native PROCESS has exited.
  * The kernel has already released its endpoint and descriptors. */
@@ -33,6 +32,10 @@ typedef struct {
 typedef struct {
     libaes_classic_span ram[2];
     libaes_classic_span transient[4];
+#if defined(__m68k__)
+    /* Native PRGs use process mappings instead of a fixed guest arena. */
+    int (*access)(uint32_t address, uint32_t length, int write);
+#endif
 } libaes_classic_memory;
 
 /* Called by adapters providing the full FSLX envelope and callback ABI. */
@@ -114,7 +117,6 @@ int16_t mt_rsrc_fix_68k(const void *source, void *staged, uint8_t *roles,
  * return only an address of an assignable pointer slot. */
 int16_t mt_rsrc_addr_68k(const void *source, uint32_t length, uint32_t base,
                          int16_t type, int16_t index, uint32_t *value, int16_t slot_only);
-#endif
 
 #ifdef __cplusplus
 }

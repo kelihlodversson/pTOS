@@ -329,7 +329,6 @@ static void select_message_redraw(const struct gem_window *window, const CUIS_RE
     (void)aes_end_legacy_redraw(global);
 }
 
-#if !defined(__m68k__)
 BOOL aes_classic_draw_begin(AESGLOBAL *global, const GRECT *clip, WORD x, WORD y, AES_WINDOW_SCOPE *scope)
 {
     AES_APP_CONTEXT *app = aes_app_context(global);
@@ -368,7 +367,6 @@ failed:
     (void)release_update(app,session);
     return FALSE;
 }
-#endif
 
 #if CONF_WITH_AES_OPAQUE_MOVES
 void aes_note_window_redraw(const WORD message[8], AESGLOBAL *global)

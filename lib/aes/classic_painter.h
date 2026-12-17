@@ -10,7 +10,6 @@ struct vdi_surface;
 #ifdef __cplusplus
 extern "C" {
 #endif
-#if !defined(__m68k__)
 typedef struct {
     void *menu, *desktop;
     libaes_classic_userdef userdef;
@@ -43,7 +42,6 @@ WORD aes_classic_desktop_draw(AESGLOBAL *global, struct vdi_surface *target,
                               WORD root, const GRECT *clip);
 void *aes_temporary_alloc(LONG bytes, AESGLOBAL *global);
 WORD aes_resource_discard(void *memory);
-#endif
 typedef BOOL (*aes_popup_source)(void *context, WORD index, OBJECT *object);
 WORD aes_menu_popup_from(MENU *menu, WORD x, WORD y, MENU *result, AESGLOBAL *global,
                          aes_popup_source load, void *context);

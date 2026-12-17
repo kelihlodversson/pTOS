@@ -223,7 +223,6 @@ QUAD aes_exchange_clock(AESGLOBAL *exchange)
     return status < 0 ? status : (QUAD)milliseconds;
 }
 
-#if !defined(__m68k__)
 int16_t mt_appl_init_68k(AESGLOBAL *host_global, const AES_PRG_LAUNCH *launch)
 {
     if (!launch || !launch->command || !launch->tail || !launch->environment)
@@ -269,26 +268,20 @@ int32_t mt_appl_private_fd_68k(AESGLOBAL *global, int32_t after)
     }
     return next;
 }
-#endif
 
-#if !defined(__m68k__)
 AES_CLASSIC_TREES *aes_classic_trees(AESGLOBAL *global)
 {
     return &aes_app_context(global)->classic_trees;
 }
-#endif
 
 static void reset_adapters(AESGLOBAL *global)
 {
     aes_fslx_reset(global);
     aes_fnts_reset(global);
     aes_menu_reset(global); aes_windows_reset(global); aes_desktop_reset(global); aes_graphics_reset(global);
-#if !defined(__m68k__)
     aes_classic_trees_reset(global);
-#endif
 }
 
-#if !defined(__m68k__)
 int16_t mt_appl_abandon_68k(AESGLOBAL *global)
 {
     AES_APP_CONTEXT *app;
@@ -307,7 +300,6 @@ int16_t mt_appl_abandon_68k(AESGLOBAL *global)
     }
     return mt_appl_exit(global);
 }
-#endif
 
 short mt_appl_exit(AESGLOBAL *global)
 {
