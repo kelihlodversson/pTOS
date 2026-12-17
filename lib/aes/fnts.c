@@ -420,8 +420,10 @@ static BOOL layout(FNT_DIALOG *d)
     short button_gap = aes_selector_button_gap(width,button);
     short footer = 15;
     short height = footer+3; /* Reserve a full text row below the buttons. */
-    if (width < 38 || height*line+d->metrics.hbox > d->metrics.height) return FALSE;
+    short field_gap = 1;
+    if (width < 38 || height*line+field_gap+d->metrics.hbox > d->metrics.height) return FALSE;
     object(d,0,G_BOX,0,0,width,height,NULL);
+    d->tree[0].ob_height += field_gap;
     d->tree[0].ob_next = -1;
     d->tree[0].ob_head = 1;
     d->tree[0].ob_tail = OBJECT_COUNT-1;
@@ -440,6 +442,12 @@ static BOOL layout(FNT_DIALOG *d)
     for (short n = 0; n < 6; ++n) {
         object(d,FAMILIES+n,G_STRING,3,2+n,body-4,1,d->labels[n]);
         object(d,STYLES+n,G_STRING,right+1,2+n,body-4,1,d->labels[6+n]);
+        /* SELECTED inverts the entire string rectangle. Use only the
+         * character height so the first and last rows spare the frame. */
+        ++d->tree[FAMILIES+n].ob_y;
+        ++d->tree[STYLES+n].ob_y;
+        d->tree[FAMILIES+n].ob_height = d->metrics.hchar;
+        d->tree[STYLES+n].ob_height = d->metrics.hchar;
     }
     object(d,POINT_TITLE,G_STRING,2,8,body,1,"Size (pt)");
     object(d,RATIO_TITLE,G_STRING,right,8,body,1,"Width / height");
@@ -461,6 +469,8 @@ static BOOL layout(FNT_DIALOG *d)
     object(d,OPTION,G_BUTTON,4+2*button,footer+1,button,1,d->option_label);
     object(d,OK,G_BUTTON,width-2-2*button-button_gap,footer+1,button,1,"OK");
     object(d,CANCEL,G_BUTTON,width-2-button,footer+1,button,1,"Cancel");
+    for (short n = POINT; n < OBJECT_COUNT; ++n)
+        d->tree[n].ob_y += field_gap;
     d->tree[OK].ob_flags |= DEFAULT;
     return TRUE;
 }
