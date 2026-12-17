@@ -51,8 +51,7 @@ int main(int argc, char **argv)
         if ((events & MU_MESAG) && message[0] == WM_CLOSED) break;
         if ((events & MU_MESAG) && message[0] == AP_TERM) break;
         if (events & MU_KEYBD) {
-            if (!(key & 255))
-                record("FUNCTION KEY",(unsigned short)key,(unsigned short)modifiers);
+            record("KEY",(unsigned short)key,(unsigned short)modifiers);
             if ((key & 255) == 'q') break;
             if ((key & 255) == 'f') {
                 record("fault READY",me,window);

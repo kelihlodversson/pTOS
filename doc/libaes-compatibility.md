@@ -98,8 +98,9 @@ Entry points | Status | Semantics and outstanding extensions | Evidence
 The high byte of the AES keyboard word is the scan code. The x32 PS/2,
 USB HID and virtio-input keyboard drivers follow FreeMiNT and Eiffel by
 mapping PC F11 to Atari Help (0x62) and PC F12 to Atari Undo (0x61).
-Shift+F4 and Shift+F5 keep the Atari codes 0x57 and 0x58. AES reports the
-Shift state separately.
+Shift+F4 and Shift+F5 keep the Atari codes 0x57 and 0x58. The same drivers
+follow Hatari by mapping Page Up and Page Down to the Atari keypad
+parentheses (0x63 and 0x64). AES reports the Shift state separately.
 
 With `CONF_WITH_AES_OPAQUE_MOVES`, dragging a title bar previews the move using
 the retained CDIS window image at 70% opacity. The option defaults to enabled

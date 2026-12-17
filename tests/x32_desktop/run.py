@@ -518,16 +518,19 @@ def libaes_desktop(guest):
 
     first = launch(1)
     # Exercise physical PS/2 keys through the application's AES event wait.
-    for chord, scan, shifted in (("shift-f4", 0x57, True), ("shift-f5", 0x58, True),
-                                 ("shift-f11", 0x62, True), ("shift-f12", 0x61, True),
-                                 ("f11", 0x62, False), ("f12", 0x61, False)):
+    for chord, expected, shifted in (
+        ("shift-f4", 0x5700, True), ("shift-f5", 0x5800, True),
+        ("shift-f11", 0x6200, True), ("shift-f12", 0x6100, True),
+        ("f11", 0x6200, False), ("f12", 0x6100, False),
+        ("pgup", 0x6328, False), ("pgdn", 0x6429, False),
+    ):
         before = len(guest.text())
         guest.key(chord)
-        pattern = r"x32 desktop client FUNCTION KEY (\d+) (\d+)\r?\n"
+        pattern = r"x32 desktop client KEY (\d+) (\d+)\r?\n"
         text = guest.wait(pattern, after=before, regex=True)
         key, modifiers = map(int, re.search(pattern, text[before:]).groups())
-        assert key == scan << 8 and bool(modifiers & 3) == shifted, (chord, hex(key), modifiers)
-    print("x32 PS/2 function keys and Atari Help/Undo through AES: PASS", flush=True)
+        assert key == expected and bool(modifiers & 3) == shifted, (chord, hex(key), modifiers)
+    print("x32 PS/2 function keys and Atari keypad parentheses through AES: PASS", flush=True)
 
     # Launch another process while the first remains blocked for GEM input.
     second = launch(2)

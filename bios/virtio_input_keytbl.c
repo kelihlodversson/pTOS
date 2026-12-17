@@ -54,9 +54,11 @@ void virtio_input_keytbl_init(void)
      * literals since those macros aren't exported via ikbd.h). */
     virtio_input_keytbl[102] = 0x47;   /* KEY_HOME   -> KEY_HOME    */
     virtio_input_keytbl[103] = 0x48;   /* KEY_UP     -> KEY_UPARROW */
+    virtio_input_keytbl[104] = IKBD_KEY_KP_LPAREN;  /* KEY_PAGEUP */
     virtio_input_keytbl[105] = 0x4b;   /* KEY_LEFT   -> KEY_LTARROW */
     virtio_input_keytbl[106] = 0x4d;   /* KEY_RIGHT  -> KEY_RTARROW */
     virtio_input_keytbl[108] = 0x50;   /* KEY_DOWN   -> KEY_DNARROW */
+    virtio_input_keytbl[109] = IKBD_KEY_KP_RPAREN;  /* KEY_PAGEDOWN */
     virtio_input_keytbl[110] = 0x52;   /* KEY_INSERT -> KEY_INSERT  */
     virtio_input_keytbl[111] = 0x53;   /* KEY_DELETE -> KEY_DELETE  */
 

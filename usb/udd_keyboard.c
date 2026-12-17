@@ -87,7 +87,8 @@ static const UBYTE usb_keytbl[USB_KEYTBL_SIZE] =
     0, 0, 0,
     /* 0x49-0x52: Insert, Home, PageUp, Delete, End, PageDown,
      *            Right, Left, Down, Up */
-    82, 71, 73, 83, 79, 81, 77, 75, 80, 72,
+    82, 71, IKBD_KEY_KP_LPAREN, 83, 79, IKBD_KEY_KP_RPAREN,
+    77, 75, 80, 72,
     /* 0x53-0x65: NumLock, keypad and Application key -- unmapped
      * (the ST numeric keypad has its own separate scancodes not
      * reachable from a PC keyboard's keypad block) */
