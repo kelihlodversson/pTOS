@@ -190,11 +190,7 @@ $(LIBAES_OBJDIR)/directory_alias.o: lib/aes/directory_alias.c lib/aes/directory_
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LIBAES_ABI) $(LDSO_CLIENT_CFLAGS) -c $< -o $@
 
-$(LIBAES_OBJDIR)/aespb.o: lib/aes/aespb.c lib/aes/fslx.h aes/gemsuper.h aes/gemobjop.h aes/shared/gemformkey.h lib/aes/object_helpers.h lib/aes/resource_context.h $(LIBAES_CONTEXT_HEADERS) $(AUTOCONF_H)
-	@mkdir -p $(@D)
-	$(LDSO_CC) $(LIBAES_CFLAGS) -Iaes -Iaes/shared -c $< -o $@
-
-LIBAES_OBJECTS = $(LIBAES_OBJDIR)/fnts.o $(LIBAES_OBJDIR)/fnts_classic.o $(LIBAES_OBJDIR)/fslx_encoding.o $(LIBAES_OBJDIR)/fslx.o $(LIBAES_OBJDIR)/fslx_classic.o $(LIBAES_OBJDIR)/object_tree.o $(LIBAES_OBJDIR)/aespb.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
+LIBAES_OBJECTS = $(LIBAES_OBJDIR)/fnts.o $(LIBAES_OBJDIR)/fnts_classic.o $(LIBAES_OBJDIR)/fslx_encoding.o $(LIBAES_OBJDIR)/fslx.o $(LIBAES_OBJDIR)/fslx_classic.o $(LIBAES_OBJDIR)/object_tree.o $(LIBAES_OBJDIR)/vdi_binding.o $(LIBAES_OBJDIR)/string_helpers.o \
     $(LIBAES_OBJDIR)/directory_alias.o $(LIBAES_OBJDIR)/formatter.o $(LIBAES_OBJDIR)/startup.o \
     $(LIBAES_OBJDIR)/lifecycle.o $(LIBAES_OBJDIR)/shell_arguments.o $(LIBAES_OBJDIR)/children.o \
     $(LIBAES_OBJDIR)/shell_metadata.o $(LIBAES_OBJDIR)/shell_buffer.o $(LIBAES_OBJDIR)/shell.o \

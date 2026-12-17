@@ -1,8 +1,8 @@
 Native AES global-state and binding ABI (#953)
 ---------------------------------------------
 Native ELF clients use the mt_* functions declared by include/libaes.h
-with the canonical AESGLOBAL from include/aesglobal.h. OrthoTOS calls
-aes_prg() with the classic 68k parameter block and per-image startup record.
+with the canonical AESGLOBAL from include/aesglobal.h. ParaTOS dispatches the classic 68k parameter block and supplies the per-image
+startup record when initializing a libaes client.
 Classic wrappers,
 aes_global, gl_apid/gl_ap_version and public rectangle helpers are supplied by
 GEMlib's ptOS backend, linked into each caller from obj/gemlib/<arch>/libgem.a before
@@ -113,7 +113,7 @@ window, graphics, resource and lifecycle state. Explicit aliases share that
 private context; fresh contexts do not copy another global's public fields.
 For native ELF, the loader saves launch metadata before executable
 preinitializers and libaes reads it at context initialization. For classic
-PRGs, aes_prg() supplies the command, tail, environment and role of that
+PRGs, ParaTOS supplies the command, tail, environment and role of that
 image. Default classic shell launches inherit the PRG's captured environment.
 Default native shell launches inherit the live environ. SW_ENVIRON can
 supply an explicit environment in either case. Shell search work buffers

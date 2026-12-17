@@ -44,7 +44,7 @@ When binfmt redirects a classic m68k PRG, the kernel supplies the selected
 role to the OrthoTOS ELF interpreter. OrthoTOS enters the PRG using the
 classic basepage and register convention. Its per-image AES binding passes
 the qualified command, classic command tail, environment and role to
-aes_prg(). This record describes the PRG, including a staged Pexec image
+mt_appl_init_68k(). This record describes the PRG, including a staged Pexec image
 sharing its parent's address space.
 
     ENTRY_PROGRAM = 0

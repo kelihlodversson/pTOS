@@ -29,9 +29,6 @@ typedef struct font_face {
     unsigned char sizes[SIZE_LIMIT];
     char names[3][FNTS_NAME_BYTES];
     UTXT_FN display;
-#if defined(__m68k__)
-    short classic_display;
-#endif
     uintptr_t guest_code;
 } FACE;
 
@@ -349,9 +346,6 @@ short aes_fnts_add(FNT_DIALOG *dialog, uintptr_t address, AESGLOBAL *g, const FN
         f->mono = !!i->mono;
         f->outline = !!i->outline;
         f->display = i->display;
-#if defined(__m68k__)
-        f->classic_display = record.classic_display;
-#endif
         f->guest_code = record.guest_code;
         f->count = i->npts;
         if (i->npts) memcpy(f->sizes,i->pts,i->npts);
@@ -675,25 +669,6 @@ static void rows(FNT_DIALOG *d)
     d->tree[LARGER].ob_state = d->tree[SMALLER].ob_state;
 }
 
-#if defined(__m68k__)
-static void classic_font_display(UTXT_FN display, short x, short y, short *clip,
-                                 int32_t id, int32_t pt, int32_t ratio, char *sample)
-{
-    /* Classic MagiC uses two word-sized coordinates on the stack. The
-     * native compiler gives scalar short arguments long-sized slots. */
-    struct frame {
-        short x, y;
-        short *clip;
-        int32_t id, pt, ratio;
-        char *sample;
-    };
-    void (__attribute__((__cdecl__)) *invoke)(struct frame);
-    struct frame args = {x,y,clip,id,pt,ratio,sample};
-    memcpy(&invoke,&display,sizeof(invoke));
-    invoke(args);
-}
-#endif
-
 static BOOL preview(FNT_DIALOG *d, const FNTS_BRIDGE *bridge)
 {
     FACE *f = d->selected;
@@ -707,12 +682,7 @@ static BOOL preview(FNT_DIALOG *d, const FNTS_BRIDGE *bridge)
         char sample[sizeof(d->sample)];
         strcpy(sample,d->sample);
         if (f->display) {
-#if defined(__m68k__)
-            if (f->classic_display)
-                classic_font_display(f->display,x+3,baseline,clip,f->id,d->point,d->ratio,sample);
-            else
-#endif
-                f->display(x+3,baseline,clip,f->id,d->point,d->ratio,sample);
+            f->display(x+3,baseline,clip,f->id,d->point,d->ratio,sample);
             return TRUE;
         }
         return !bridge || !bridge->display ||

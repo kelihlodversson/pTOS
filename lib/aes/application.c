@@ -200,14 +200,9 @@ static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classi
     return global->ap_id;
 }
 
-short aes_appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg)
-{
-    return appl_init(global,prg,FALSE,FALSE);
-}
-
 short mt_appl_init(AESGLOBAL *global)
 {
-    return aes_appl_init(global,NULL);
+    return appl_init(global,NULL,FALSE,FALSE);
 }
 
 short aes_exchange_open(AESGLOBAL *exchange)
