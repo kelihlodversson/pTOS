@@ -55,8 +55,10 @@ LONG ext2_free_inode(COOKIE *inode)
     if (!desc)
         return EREAD;
     bitmap = bio.read(s->di,le2cpu32(desc->bg_inode_bitmap),info->s_blocksize);
-    if (!bitmap || !ext2_clear_bit(bit,bitmap->data))
+    if (!bitmap || !ext2_clear_bit(bit,bitmap->data)) {
+        bio.unlock(metadata);
         return EREAD;
+    }
     desc->bg_free_inodes_count = cpu2le16(le2cpu16(desc->bg_free_inodes_count) + 1);
     if (EXT2_ISDIR(le2cpu16(inode->in.i_mode)))
         desc->bg_used_dirs_count = cpu2le16(le2cpu16(desc->bg_used_dirs_count) - 1);
@@ -64,17 +66,22 @@ LONG ext2_free_inode(COOKIE *inode)
     bio_MARK_MODIFIED(&bio,bitmap);
     bio_MARK_MODIFIED(&bio,metadata);
     bio_MARK_MODIFIED(&bio,info->s_sb_unit);
+    bio.unlock(metadata);
     del_cookie(inode);
     return E_OK;
 }
 
-static ULONG directory_group(SI *s, ULONG preferred)
+static long directory_group(SI *s, ULONG preferred)
 {
     ULONG group, best = preferred, blocks = 0;
 
     for (group = 0; group < s->sbi.s_groups_count; group++) {
         const ext2_gd *desc = ext2_get_group_desc(s,group,NULL);
-        ULONG free = le2cpu16(desc->bg_free_blocks_count);
+        ULONG free;
+
+        if (!desc)
+            return EREAD;
+        free = le2cpu16(desc->bg_free_blocks_count);
         if (free > blocks && le2cpu16(desc->bg_free_inodes_count)) {
             best = group;
             blocks = free;
@@ -98,8 +105,15 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
     *error = ENOSPC;
     if (!free || !dir->in.i_links_count)
         goto fail;
-    if (EXT2_ISDIR(mode))
-        group = directory_group(s,group);
+    if (EXT2_ISDIR(mode)) {
+        long preferred = directory_group(s,group);
+
+        if (preferred < 0) {
+            *error = preferred;
+            goto fail;
+        }
+        group = preferred;
+    }
     for (visited = 0; visited < info->s_groups_count; visited++) {
         UNIT *metadata, *bitmap;
         ext2_gd *desc = ext2_get_group_desc(s,group,&metadata);
@@ -107,9 +121,14 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
         ULONG limit = MIN(info->s_inodes_count - start + 1,info->s_inodes_per_group);
         ULONG bit = info->s_first_ino > start ? info->s_first_ino - start : 0;
 
-        if (desc && le2cpu16(desc->bg_free_inodes_count)) {
+        if (!desc) {
+            *error = EREAD;
+            goto fail;
+        }
+        if (le2cpu16(desc->bg_free_inodes_count)) {
             bitmap = bio.read(s->di,le2cpu32(desc->bg_inode_bitmap),info->s_blocksize);
             if (!bitmap) {
+                bio.unlock(metadata);
                 *error = EREAD;
                 goto fail;
             }
@@ -124,6 +143,7 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
                 table = ext2_inode_block(s,start + bit,&offset);
                 if (!table) {
                     bio.unlock(bitmap);
+                    bio.unlock(metadata);
                     *error = EREAD;
                     goto fail;
                 }
@@ -140,6 +160,7 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
                 info->s_sb->s_free_inodes_count = cpu2le32(free - 1);
                 bio_MARK_MODIFIED(&bio,metadata);
                 bio_MARK_MODIFIED(&bio,info->s_sb_unit);
+                bio.unlock(metadata);
                 inode->s = s;
                 inode->inode = start + bit;
                 inode->dev = s->dev;
@@ -161,6 +182,7 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
                 return inode;
             }
         }
+        bio.unlock(metadata);
         if (++group == info->s_groups_count)
             group = 0;
     }

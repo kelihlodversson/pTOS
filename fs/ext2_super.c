@@ -113,6 +113,25 @@ static BOOL ext2_geometry(SI *s, const ext2_sb *sb)
     return TRUE;
 }
 
+ext2_gd *ext2_get_group_desc(SI *s, ULONG group, UNIT **held)
+{
+    ext2_si *info = &s->sbi;
+    ULONG block;
+    UNIT *u;
+
+    if (group >= info->s_groups_count)
+        return NULL;
+    block = info->s_first_data_block + 1 + (group >> info->s_desc_per_block_bits);
+    u = bio.read(s->di,block,info->s_blocksize);
+    if (!u)
+        return NULL;
+    if (held) {
+        bio.lock(u);
+        *held = u;
+    }
+    return (ext2_gd *)u->data + (group & info->s_desc_per_block_mask);
+}
+
 static BOOL ext2_groups_valid(SI *s)
 {
     ext2_si *info = &s->sbi;
@@ -120,14 +139,17 @@ static BOOL ext2_groups_valid(SI *s)
     ULONG start = info->s_first_data_block;
 
     for (group = 0; group < info->s_groups_count; group++) {
-        ext2_gd *desc = ext2_get_group_desc(s,group,NULL);
-        ULONG block_map = le2cpu32(desc->bg_block_bitmap);
-        ULONG inode_map = le2cpu32(desc->bg_inode_bitmap);
-        ULONG table = le2cpu32(desc->bg_inode_table);
+        const ext2_gd *desc = ext2_get_group_desc(s,group,NULL);
+        ULONG block_map, inode_map, table;
         ULONG last = MIN(info->s_blocks_count - start,info->s_blocks_per_group);
         ULONG end = start + last;
         ULONG first = start;
 
+        if (!desc)
+            return FALSE;
+        block_map = le2cpu32(desc->bg_block_bitmap);
+        inode_map = le2cpu32(desc->bg_inode_bitmap);
+        table = le2cpu32(desc->bg_inode_table);
         if (!(info->s_feature_ro_compat & EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER) ||
             ext2_group_sparse(group)) {
             ULONG backup = 1 + info->s_db_per_group;
@@ -153,14 +175,6 @@ static BOOL ext2_groups_valid(SI *s)
 void ext2_release_volume(SI *s)
 {
     ext2_si *info = &s->sbi;
-    ULONG i;
-
-    if (info->s_group_desc) {
-        for (i = 0; i < info->s_db_per_group && info->s_group_desc_units[i]; i++)
-            bio.rel_resident(info->s_group_desc_units[i]);
-        kfree(info->s_group_desc,info->s_group_desc_size);
-        info->s_group_desc = NULL;
-    }
     if (info->s_sb_unit) {
         bio.rel_resident(info->s_sb_unit);
         info->s_sb_unit = NULL;
@@ -176,7 +190,7 @@ static long ext2_mount_volume(ushort drive, BOOL readonly)
     ext2_si *info;
     UNIT *u;
     ext2_sb *sb;
-    ULONG size, block, offset, i;
+    ULONG size, block, offset;
     LONG rc = EMEDIUMTYPE;
 
     if (!di)
@@ -211,21 +225,6 @@ static long ext2_mount_volume(ushort drive, BOOL readonly)
     if (!info->s_sb_unit)
         goto fail;
     info->s_sb = (ext2_sb *)(info->s_sb_unit->data + (block ? 0 : 1024));
-    info->s_group_desc_size = info->s_db_per_group * 2 * sizeof(void *);
-    info->s_group_desc = kmalloc(info->s_group_desc_size);
-    if (!info->s_group_desc) {
-        rc = ENOMEM;
-        goto fail;
-    }
-    memset(info->s_group_desc,0,info->s_group_desc_size);
-    info->s_group_desc_units = (UNIT **)(info->s_group_desc + info->s_db_per_group);
-    for (i = 0; i < info->s_db_per_group; i++) {
-        u = bio.get_resident(di,block + 1 + i,info->s_blocksize);
-        if (!u)
-            goto fail;
-        info->s_group_desc[i] = (ext2_gd *)u->data;
-        info->s_group_desc_units[i] = u;
-    }
     if (!ext2_groups_valid(s))
         goto fail;
     rc = get_cookie(s,EXT2_ROOT_INO,&s->root);

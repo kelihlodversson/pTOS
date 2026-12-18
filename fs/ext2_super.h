@@ -31,32 +31,9 @@ long    read_ext2_sb_info   (ushort drv);
 
 void ext2_release_volume(SI *s);
 
-/* NOTE: ext2_get_group_desc does not modify the buffer cache
- */
-
-INLINE ext2_gd *
-ext2_get_group_desc (SI *s, register ulong group, UNIT **u)
-{
-    register ulong group_desc;
-    register ext2_gd *gd;
-
-    if (group >= s->sbi.s_groups_count)
-    {
-        ALERT (("ext2_get_group_desc: group (%lu) >= groups_count (%lu)",
-            group, (unsigned long)s->sbi.s_groups_count));
-
-        return NULL;
-    }
-
-    group_desc = group >> EXT2_DESC_PER_BLOCK_BITS (s);
-
-    if (u) *u = s->sbi.s_group_desc_units [group_desc];
-
-    gd  = s->sbi.s_group_desc [group_desc];
-    gd += group & EXT2_DESC_PER_BLOCK_MASK (s);
-
-    return gd;
-}
+/* A requested unit is locked on success. Otherwise use the descriptor only
+ * until the next BIO operation. */
+ext2_gd *ext2_get_group_desc(SI *s, ULONG group, UNIT **held);
 
 
 # endif /* _super_h */

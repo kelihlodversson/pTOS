@@ -45,17 +45,11 @@ BOOL ext2_group_sparse(ULONG group)
     return group == 0 || power_of(group,3) || power_of(group,5) || power_of(group,7);
 }
 
-BOOL ext2_data_block(SI *s, ULONG block)
+static BOOL group_data_block(const ext2_si *info, const ext2_gd *desc,
+                             ULONG group, ULONG start, ULONG block)
 {
-    const ext2_si *info = &s->sbi;
-    ULONG group, start, table;
-    const ext2_gd *desc;
+    ULONG table = le2cpu32(desc->bg_inode_table);
 
-    if (!block || block < info->s_first_data_block || block >= info->s_blocks_count)
-        return FALSE;
-    group = (block - info->s_first_data_block) / info->s_blocks_per_group;
-    start = info->s_first_data_block + group * info->s_blocks_per_group;
-    desc = ext2_get_group_desc(s,group,NULL);
     if (!(info->s_feature_ro_compat & EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER) ||
         ext2_group_sparse(group)) {
         ULONG backup = 1 + info->s_db_per_group;
@@ -64,10 +58,23 @@ BOOL ext2_data_block(SI *s, ULONG block)
         if (block - start < backup)
             return FALSE;
     }
-    table = le2cpu32(desc->bg_inode_table);
     return block != le2cpu32(desc->bg_block_bitmap) &&
            block != le2cpu32(desc->bg_inode_bitmap) &&
            (block < table || block - table >= info->s_itb_per_group);
+}
+
+BOOL ext2_data_block(SI *s, ULONG block)
+{
+    const ext2_si *info = &s->sbi;
+    ULONG group, start;
+    const ext2_gd *desc;
+
+    if (!block || block < info->s_first_data_block || block >= info->s_blocks_count)
+        return FALSE;
+    group = (block - info->s_first_data_block) / info->s_blocks_per_group;
+    start = info->s_first_data_block + group * info->s_blocks_per_group;
+    desc = ext2_get_group_desc(s,group,NULL);
+    return desc && group_data_block(info,desc,group,start,block);
 }
 
 LONG ext2_free_block(COOKIE *inode, ULONG block)
@@ -87,13 +94,16 @@ LONG ext2_free_block(COOKIE *inode, ULONG block)
     if (!desc)
         return EREAD;
     bitmap = bio.read(s->di,le2cpu32(desc->bg_block_bitmap),info->s_blocksize);
-    if (!bitmap || !ext2_clear_bit(bit,bitmap->data))
+    if (!bitmap || !ext2_clear_bit(bit,bitmap->data)) {
+        bio.unlock(metadata);
         return EREAD;
+    }
     desc->bg_free_blocks_count = cpu2le16(le2cpu16(desc->bg_free_blocks_count) + 1);
     info->s_sb->s_free_blocks_count = cpu2le32(le2cpu32(info->s_sb->s_free_blocks_count) + 1);
     bio_MARK_MODIFIED(&bio,bitmap);
     bio_MARK_MODIFIED(&bio,metadata);
     bio_MARK_MODIFIED(&bio,info->s_sb_unit);
+    bio.unlock(metadata);
     return E_OK;
 }
 
@@ -131,14 +141,20 @@ long ext2_new_block(COOKIE *inode, ULONG goal, long *error)
         ULONG start = info->s_first_data_block + group * info->s_blocks_per_group;
         ULONG limit = MIN(info->s_blocks_count - start,info->s_blocks_per_group);
 
-        if (desc && le2cpu16(desc->bg_free_blocks_count)) {
+        if (!desc) {
+            *error = EREAD;
+            return 0;
+        }
+        if (le2cpu16(desc->bg_free_blocks_count)) {
             bitmap = bio.read(s->di,le2cpu32(desc->bg_block_bitmap),info->s_blocksize);
             if (!bitmap) {
+                bio.unlock(metadata);
                 *error = EREAD;
                 return 0;
             }
             for (; offset < limit; offset++) {
-                if (ext2_test_bit(offset,bitmap->data) || !ext2_data_block(s,start + offset))
+                if (ext2_test_bit(offset,bitmap->data) ||
+                    !group_data_block(info,desc,group,start,start + offset))
                     continue;
                 ext2_set_bit(offset,bitmap->data);
                 desc->bg_free_blocks_count = cpu2le16(le2cpu16(desc->bg_free_blocks_count) - 1);
@@ -146,10 +162,12 @@ long ext2_new_block(COOKIE *inode, ULONG goal, long *error)
                 bio_MARK_MODIFIED(&bio,bitmap);
                 bio_MARK_MODIFIED(&bio,metadata);
                 bio_MARK_MODIFIED(&bio,info->s_sb_unit);
+                bio.unlock(metadata);
                 *error = E_OK;
                 return start + offset;
             }
         }
+        bio.unlock(metadata);
         offset = 0;
         if (++group == info->s_groups_count)
             group = 0;

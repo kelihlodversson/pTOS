@@ -215,6 +215,8 @@ UNIT *ext2_inode_block(SI *s, ULONG number, ULONG *offset)
     group = (number - 1) / info->s_inodes_per_group;
     address = (number - 1) % info->s_inodes_per_group * info->s_inode_size;
     desc = ext2_get_group_desc(s,group,NULL);
+    if (!desc)
+        return NULL;
     block = le2cpu32(desc->bg_inode_table) + (address >> info->s_blocksize_bits);
     *offset = address & info->s_blocksize_mask;
     return bio.read(s->di,block,info->s_blocksize);

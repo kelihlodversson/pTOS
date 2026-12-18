@@ -530,11 +530,8 @@ struct ext2_sb_info
     __u32   s_addr_per_block;   /* */
     __u32   s_addr_per_block_bits;  /* */
 
-    long    s_group_desc_size;  /* size of the ptr array */
-    ext2_gd **s_group_desc;     /* ptr array to our group blocks (resident) */
     ext2_sb *s_sb;          /* ptr to our superblock (resident) */
 
-    UNIT    **s_group_desc_units;   /* the units for the group descriptors blocks */
     UNIT    *s_sb_unit;     /* the unit for the superblock */
 
     __u32   s_dirty;        /* dirty flag for super block */
