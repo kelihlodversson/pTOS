@@ -76,7 +76,7 @@ static BOOL input_irqs = TRUE, input_bad_idle;
 static ULONG input_ticks, input_sleeps, poll_notifications;
 static UBYTE stream_input[32768], stream_output[32768];
 static BOOL release_held_pointer;
-static unsigned idle_keyboard_key;
+static unsigned idle_keyboard_key, keyboard_key_before_wait;
 static BOOL region_exit_on_output, notice_withdraw_on_copy;
 static void (*copy_from_user_hook)(void);
 static PD *mouse_release_owner;
@@ -108,7 +108,14 @@ void cuis_input_pointer_callback(PD *owner, UWORD channel, LONG a, LONG b, UQUAD
 }
 #endif
 
-void cuis_input_test_wait(ULONG events) { (void)events; }
+void cuis_input_test_wait(ULONG events)
+{
+    if (!events && keyboard_key_before_wait) {
+        (void)cuis_keyboard_physical(keyboard_key_before_wait,TRUE);
+        (void)cuis_keyboard_physical(keyboard_key_before_wait,FALSE);
+        keyboard_key_before_wait = 0;
+    }
+}
 BOOL ksched_block(BOOL (*ready)(void *), void *argument)
 {
     (void)ready;

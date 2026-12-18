@@ -329,6 +329,9 @@ LONG cuis_keyboard_read(FILEPTR *file, VADDR address, LONG bytes)
                 if (!record->state.bytes[0]) reader->delivered_caps = record->caps;
                 reader->head = (reader->head + 1) % KBD_QUEUE_CAPACITY;
                 reader->count--;
+                /* Retirement leaves queued records readable. Draining the
+                 * last record makes hangup visible to an independent poller. */
+                if (!reader->count && !reader->client) fpoll_notify();
                 done += record_size;
             }
         } else if (reader->client) result = EAGAIN;
