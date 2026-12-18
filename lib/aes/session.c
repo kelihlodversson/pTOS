@@ -39,13 +39,13 @@ LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_
 
 LONG aes_poll_wait_fds(LONG fd, LONG session, CUIS_POLL_REQUEST *request,
                        CUIS_POLL_RESULT *record, PTOS_BOUND_POLLFD *fds, ULONG count,
-                       UQUAD interval, UQUAD start, BOOL sample)
+                       UQUAD interval, UQUAD start, QUAD timeout)
 {
     if (interval > UINT32_MAX) {
         CUIS_POLL_REQUEST64 extended = {*request,interval,start};
-        return cuis_wait_sources(poll_call,fd,session,&extended.request,&extended,record,fds,count,sample ? 0 : -1);
+        return cuis_wait_sources(poll_call,fd,session,&extended.request,&extended,record,fds,count,timeout);
     }
     request->milliseconds = interval;
     request->timer_start = start;
-    return cuis_wait_merged(poll_call,fd,session,request,record,fds,count,sample ? 0 : -1);
+    return cuis_wait_merged(poll_call,fd,session,request,record,fds,count,timeout);
 }

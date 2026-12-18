@@ -2,7 +2,8 @@
 
 #include "usb.h"
 #include "usb_api.h"
-#include "ikbd.h"               /* for kbd_int() */
+#include "kbd.h"
+#include "ikbd.h"
 
 /*
  * USB HID boot-keyboard class driver.
@@ -89,11 +90,12 @@ static const UBYTE usb_keytbl[USB_KEYTBL_SIZE] =
      *            Right, Left, Down, Up */
     82, 71, IKBD_KEY_KP_LPAREN, 83, 79, IKBD_KEY_KP_RPAREN,
     77, 75, 80, 72,
-    /* 0x53-0x65: NumLock, keypad and Application key -- unmapped
-     * (the ST numeric keypad has its own separate scancodes not
-     * reachable from a PC keyboard's keypad block) */
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0
+    /* 0x53-0x58: NumLock, keypad divide/multiply/minus/plus and Enter */
+    0, 0x65, 0x66, 0x4a, 0x4e, 0x72,
+    /* 0x59-0x63: keypad 1–9, 0 and decimal */
+    0x6d, 0x6e, 0x6f, 0x6a, 0x6b, 0x6c, 0x67, 0x68, 0x69, 0x70, 0x71,
+    /* 0x64-0x65: Non-US backslash and Application key */
+    0, 0
 };
 
 /*
@@ -115,7 +117,39 @@ static const UBYTE usb_modtbl[8] =
     0,    /* bit 7: RGui   -> (none) */
 };
 
-#define KEY_RELEASED 0x80
+static void usb_modifier(unsigned bit, BOOL down)
+{
+    static const UBYTE extension[8] = {
+        0, 0, 0, KBD_LEFT_META, KBD_RIGHT_CONTROL, 0, KBD_RIGHT_ALT, KBD_RIGHT_META
+    };
+    UBYTE legacy = usb_modtbl[bit];
+    kbd_int_key(extension[bit] ? extension[bit] : legacy,down,legacy);
+}
+
+static void usb_key(UBYTE usage, BOOL down)
+{
+    UBYTE legacy = usage < USB_KEYTBL_SIZE ? usb_keytbl[usage] : 0;
+    unsigned key = legacy;
+
+    switch (usage) {
+    case 0x44: key = KBD_F11; break;
+    case 0x45: key = KBD_F12; break;
+    case 0x4b: key = KBD_PAGE_UP; break;
+    case 0x4d: key = KBD_END; break;
+    case 0x4e: key = KBD_PAGE_DOWN; break;
+    case 0x47: key = KBD_SCROLL_LOCK; break;
+    case 0x53: key = KBD_NUM_LOCK; break;
+    case 0x54: key = KBD_KP_DIVIDE; break;
+    case 0x55: key = KBD_KP_MULTIPLY; break;
+    case 0x58: key = KBD_KP_ENTER; break;
+    case 0x64: key = KBD_INTERNATIONAL_1; break;
+    case 0x65: key = KBD_MENU; break;
+    case 0x87: key = KBD_INTERNATIONAL_2; break;
+    case 0x88: key = KBD_INTERNATIONAL_3; break;
+    }
+    if (key) kbd_int_key(key,down,legacy);
+}
+
 
 static long keyboard_ioctl (struct uddif *u, short cmd, long arg)
 {
@@ -139,11 +173,9 @@ keyboard_disconnect (struct usb_device *dev)
         for (i = 0; i < 6; i++)
         {
             UBYTE key = kbd_data.keys[i];
-            if (key && key < USB_KEYTBL_SIZE)
+            if (key)
             {
-                UBYTE scancode = usb_keytbl[key];
-                if (scancode)
-                    kbd_int (scancode | KEY_RELEASED);
+                usb_key(key,FALSE);
             }
         }
 
@@ -151,9 +183,7 @@ keyboard_disconnect (struct usb_device *dev)
         {
             if (kbd_data.modifier & (1 << i))
             {
-                UBYTE scancode = usb_modtbl[i];
-                if (scancode)
-                    kbd_int (scancode | KEY_RELEASED);
+                usb_modifier(i,FALSE);
             }
         }
 
@@ -217,12 +247,10 @@ static void keyboard_report_complete(struct usb_async_int_msg *msg,
     {
         UBYTE key = kbd_data.keys[i];
 
-        if (key && key < USB_KEYTBL_SIZE &&
+        if (key &&
             !usb_keyboard_key_in(kbd_data.new_keys, key))
         {
-            UBYTE scancode = usb_keytbl[key];
-            if (scancode)
-                kbd_int (scancode | KEY_RELEASED);
+            usb_key(key,FALSE);
         }
     }
 
@@ -231,9 +259,7 @@ static void keyboard_report_complete(struct usb_async_int_msg *msg,
     {
         if ((changed_mod & (1 << i)) && !(kbd_data.new_modifier & (1 << i)))
         {
-            UBYTE scancode = usb_modtbl[i];
-            if (scancode)
-                kbd_int (scancode | KEY_RELEASED);
+            usb_modifier(i,FALSE);
         }
     }
 
@@ -241,9 +267,7 @@ static void keyboard_report_complete(struct usb_async_int_msg *msg,
     {
         if ((changed_mod & (1 << i)) && (kbd_data.new_modifier & (1 << i)))
         {
-            UBYTE scancode = usb_modtbl[i];
-            if (scancode)
-                kbd_int (scancode);
+            usb_modifier(i,TRUE);
         }
     }
 
@@ -251,12 +275,10 @@ static void keyboard_report_complete(struct usb_async_int_msg *msg,
     {
         UBYTE key = kbd_data.new_keys[i];
 
-        if (key && key < USB_KEYTBL_SIZE &&
+        if (key &&
             !usb_keyboard_key_in(kbd_data.keys, key))
         {
-            UBYTE scancode = usb_keytbl[key];
-            if (scancode)
-                kbd_int (scancode);
+            usb_key(key,TRUE);
         }
     }
 

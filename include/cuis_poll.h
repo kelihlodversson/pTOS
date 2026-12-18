@@ -55,7 +55,7 @@ typedef struct {
 typedef struct {
     UQUAD generation;
     ULONG events;
-    ULONG key;
+    ULONG reserved_key;
     LONG x, y;
     ULONG buttons, modifiers, clicks, reserved;
 } CUIS_POLL_RESULT;

@@ -96,6 +96,22 @@ def boot(arch, fastcall, typed_vectors, work):
             command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "wheel-up", "down": True}},
                                                        {"type": "btn", "data": {"button": "wheel-up", "down": False}}])
             command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": False}}])
+            wait(qemu, serial, lambda log: "CDIS native keyboard pointer check ready" in log)
+
+            def keyboard_edges(keys, down):
+                command(qemu, "input-send-event", events=[
+                    {"type": "key", "data": {"key": {"type": "qcode", "data": key}, "down": down}}
+                    for key in keys
+                ])
+
+            keyboard_edges(("alt", "right"), True)
+            time.sleep(0.45)  # Cross the former mouse-repeat deadline.
+            keyboard_edges(("insert", "home", "up", "kp_8"), True)
+            time.sleep(0.1)
+            keyboard_edges(("up", "kp_8", "home", "insert", "right", "alt"), False)
+            wait(qemu, serial, lambda log: "CDIS native keyboard preserved pointer: PASS" in log)
+            print("CDIS keyboard input and independent pointer state: PASS")
+            wait(qemu, serial, lambda log: "CDIS native VDI string input ready" in log)
             command(qemu, "send-key", keys=[{"type": "qcode", "data": "a"}])
             for role, colour in (("normal", "ff0000"), ("fault", "00ff00")):
                 wait(qemu, serial, lambda log:

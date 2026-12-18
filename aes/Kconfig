@@ -113,3 +113,11 @@ config CONF_WITH_CUIS_RECEIPT_TEST
     help
       Build the native publisher fault and recovery probe. It exercises
       the ordinary CUIS and GEMDOS entry points.
+
+config CONF_CUIS_GLOBAL_SHORTCUTS
+    bool "Allow applications to register global keyboard shortcuts"
+    depends on CONF_WITH_CUIS
+    default y
+    help
+      Allow CUIS sessions to register Ctrl or Meta chords on /dev/kbd.
+      Turn this off to reserve all keyboard input for the focused session.

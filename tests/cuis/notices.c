@@ -70,7 +70,7 @@ static int notice_checks(void)
     CHECK(cuis_pointer_packet(0, 0, 1, NULL, NULL));
     CHECK(focus_window == wb && window_front == wb && wa->notices == CUIS_NOTICE_ACTIVATE && !wa->pointer_count);
     CHECK(cuis_pointer_packet(0, 0, 0, NULL, NULL) && !pointer_activation_drag && !pointer_capture);
-    CHECK(cuis_keyboard_event(0x1234) && wb->key_count == 1 && !wa->key_count);
+    CHECK(tap_key(0x12) && focus_window == wb && focus == wb->client);
     damage_windows();
     CHECK(wa->notices == (CUIS_NOTICE_ACTIVATE | CUIS_NOTICE_REDRAW) && NP(sa) == CUIS_NOTICE_ACTIVATE);
     fixture_mailbox(sa)->full = TRUE;
@@ -80,7 +80,7 @@ static int notice_checks(void)
     CHECK(NP(sa) == CUIS_NOTICE_REDRAW);
     CHECK(PUB(sa, a, CUIS_NOTICE_REDRAW) == E_OK && !wa->notices);
     CHECK(cuis_window_service(CUIS_WINDOW_RAISE, a, 0, 0, 0, 0) == E_OK && focus_window == wa && window_front == wa);
-    CHECK(!wb->key_count && cuis_keyboard_event(0x5678) && wa->key_count == 1);
+    CHECK(tap_key(0x56) && focus == wa->client);
     CHECK(cuis_window_service(CUIS_WINDOW_LOWER, a, 0, 0, 0, 0) == E_OK && focus_window == wb && window_front == wb);
     run = &second;
     CHECK(cuis_display_lock(sb, 1, 1) == E_OK);

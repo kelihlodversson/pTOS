@@ -93,7 +93,7 @@ void x86_64_memtest_cuis_wait(ULONG events)
 {
     if (!cuis_input_watching) return;
     if ((events & CUIS_EVENT_POINTER) && !cuis_pointer_injections) cuis_pointer_armed = TRUE;
-    else if ((events & CUIS_EVENT_KEY) && !cuis_input_injections) cuis_input_armed = TRUE;
+    else if (!events && !cuis_input_injections) cuis_input_armed = TRUE;
 }
 void x86_64_memtest_cuis_tick(void)
 {
@@ -108,7 +108,7 @@ void x86_64_memtest_cuis_tick(void)
         WORD tail = ikbdiorec.tail;
         cuis_input_armed = FALSE;
         cuis_input_injections++;
-        /* Deliver through the real translated keyboard producer in an IRQ,
+        /* Deliver through the physical keyboard producer in an IRQ,
          * not a user-callable CUIS injection or a syscall polling hook. */
         kbd_int(0x25);
         kbd_int(0xa5);

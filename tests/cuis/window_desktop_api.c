@@ -116,6 +116,7 @@ static int background_event_checks(AESGLOBAL *global)
     CHECK(wait_calls == before+1 && !(background_state & 2));
     CHECK(!__builtin_memcmp(message,saved,sizeof(saved)) && key == 0 && clicks == 0);
     input_ready = CUIS_READY_INPUT; background_on_wait = 1; before = wait_calls;
+    queue_key(0x1e);
     CHECK(mt_evnt_multi_16(MU_MESAG|MU_TIMER|MU_KEYBD|MU_BUTTON|MU_M1|MU_M2,1,1,1,
         0,0,0,100,100,0,0,0,100,100,message,0,&x,&y,&buttons,&modifiers,&key,&clicks,global) ==
         (MU_TIMER|MU_KEYBD|MU_BUTTON|MU_M1|MU_M2));

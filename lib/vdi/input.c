@@ -7,18 +7,62 @@
 #include "console_query.h"
 #include "runtime.h"
 #include "cuisbind.h"
-#include "cuis_wait.h"
+#include "../kbd_input.h"
 
 static UQUAD input_gemdos(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
 {
     return dl_syscall(function,a,b,c,d,0,0);
 }
 
+/* VDI workstations share the implicit CUIS context in this process.
+ * Keep one reader so SAMPLE and REQUEST calls observe the same sequence. */
+static KBD_INPUT keyboard;
+static LONG keyboard_session = -1;
+
 static LONG input_wait(LONG session, CUIS_POLL_REQUEST *request,
-                       CUIS_POLL_RESULT *record, BOOL sample)
+                       CUIS_POLL_RESULT *record, BOOL sample, UWORD *key)
 {
+    PTOS_BOUND_POLLFD fds[2];
     LONG fd = cuis_native_call(CUIS_ENDPOINT_FD,session,CUIS_FD_ACQUIRE,0,0,0,0);
-    return cuis_wait(input_gemdos,fd,session,request,record,sample);
+    LONG result;
+
+    if (fd < 0) return fd;
+    if (keyboard_session != session) {
+        if (keyboard_session >= 0)
+            (void)input_gemdos(GEMDOS_FCLOSE32,keyboard.fd,0,0,0);
+        keyboard_session = -1;
+        result = kbd_input_open(&keyboard,input_gemdos,session);
+        if (result < 0) return result;
+        keyboard_session = session;
+    }
+    for (;;) {
+        AES_KEY_EVENT event;
+        UQUAD now;
+        QUAD timeout;
+        CUIS_POLL_REQUEST arm = *request;
+
+        result = kbd_input_clock(input_gemdos,fd,&now);
+        if (result < 0) return result;
+        timeout = sample ? 0 : kbd_input_timeout(&keyboard,now);
+        fds[1] = (PTOS_BOUND_POLLFD){{keyboard.fd,PTOS_POLLIN,0},0};
+        result = cuis_wait_merged(input_gemdos,fd,session,&arm,record,fds,2,timeout);
+        /* CUIS readiness can disappear before COMMIT. Recompute the
+         * remaining repeat delay without ending the REQUEST. */
+        if (result == EAGAIN && timeout > 0) continue;
+        if (result < 0) return result;
+        if (fds[1].pollfd.revents & (PTOS_POLLHUP | PTOS_POLLNVAL)) return EIHNDL;
+        if (fds[1].pollfd.revents || timeout >= 0) {
+            LONG read = kbd_input_clock(input_gemdos,fd,&now);
+            if (!read) read = kbd_input_read(&keyboard,input_gemdos,now);
+            if (read < 0 && read != EAGAIN) return read;
+            if (read == E_OK) kbd_input_repeat(&keyboard,now);
+            if (!(result & CUIS_READY_BUTTON) && kbd_input_next(&keyboard,FALSE,&event)) {
+                *key = event.logical;
+                return E_OK;
+            }
+        }
+        if (result || sample) return result;
+    }
 }
 
 static LONG input_session(void)
@@ -36,6 +80,7 @@ static int locator(struct screen *w, VDIPB *pb, BOOL sample)
 {
     LONG session, x, y, result;
     ULONG buttons, modifiers;
+    UWORD key = 0;
     CUIS_POLL_REQUEST request = {0};
     CUIS_POLL_RESULT record;
     if (pb->control[1] != 1 || !pb->ptsin || !pb->ptsout || !pb->intout) return EINVAL;
@@ -50,17 +95,24 @@ static int locator(struct screen *w, VDIPB *pb, BOOL sample)
         pb->control[2] = pb->control[4] = 1;
         return E_OK;
     }
-    request.events = CUIS_READY_KEY | CUIS_READY_BUTTON;
+    request.events = CUIS_READY_BUTTON;
     request.button_mask = 3;
     request.button_state = buttons & 3;
     request.clicks = request.invert = 1;
-    result = input_wait(session,&request,&record,sample);
+    result = input_wait(session,&request,&record,sample,&key);
     if (result < 0) return result;
-    if (result & (CUIS_READY_KEY | CUIS_READY_BUTTON)) {
+    if ((result & CUIS_READY_BUTTON) || key) {
         pb->intout[0] = result & CUIS_READY_BUTTON ? ((buttons ^ record.buttons) & 1 ? 0x20 : 0x21) :
-                        record.key & 255;
+                        key & 255;
         pb->control[4] = 1;
-        x = record.x; y = record.y;
+        if (result & CUIS_READY_BUTTON) {
+            x = record.x;
+            y = record.y;
+        } else {
+            result = cuis_native_call(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
+                                      (uintptr_t)&buttons,(uintptr_t)&modifiers,0);
+            if (result < 0) return result;
+        }
     }
     if (!sample || x != pb->ptsin[0] || y != pb->ptsin[1]) {
         pb->ptsout[0] = x; pb->ptsout[1] = y;
@@ -81,22 +133,20 @@ static int string_input(VDIPB *pb, BOOL sample)
     mask = count < 0 ? 0xffffU : 0xffU;
     if (count < 0) count = -count;
     for (i = 0; i < count; ++i) {
-        LONG key;
+        UWORD key = 0;
         if (session >= 0) {
             CUIS_POLL_REQUEST request = {0};
             CUIS_POLL_RESULT record;
-            LONG ready;
-            request.events = CUIS_READY_KEY;
-            ready = input_wait(session,&request,&record,sample);
-            if (ready <= 0 || !(ready & CUIS_READY_KEY)) return ready < 0 ? ready : E_OK;
-            key = record.key;
-        } else
-        {
+            LONG ready = input_wait(session,&request,&record,sample,&key);
+            if (!key) return ready < 0 ? ready : E_OK;
+        } else {
+            ULONG bios_key;
             if (sample && !Bconstat(2)) break;
-            key = Bconin(2);
+            bios_key = Bconin(2);
+            key = ((bios_key >> 8) & 0xff00) | (bios_key & 255);
         }
         if (!sample && (key & 255) == '\r') break;
-        pb->intout[i] = ((key >> 8 & 0xff00) | (key & 255)) & mask;
+        pb->intout[i] = key & mask;
         pb->control[4] = i + 1;
     }
     return E_OK;

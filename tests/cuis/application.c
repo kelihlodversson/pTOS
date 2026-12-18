@@ -9,6 +9,8 @@
 #include "process_identity.h"
 #include "../../lib/aes/native_bindings.h"
 #include "gemerror.h"
+#include "biosdefs.h"
+#include "../../lib/kbd_input.h"
 #include "fpoll_abi.h"
 #include "cuis_poll.h"
 #include "../../lib/aes/transport.h"
@@ -166,12 +168,28 @@ LONG aes_socket_receive(LONG fd, PTOS_SOCKET_RECORD *record, UBYTE header[PTOS_A
     return PTOS_AES_HEADER_SIZE + (flags & PTOS_MSG_FULLLEN ? length : copy);
 }
 static BOOL menu_test;
-static LONG input_ready, input_key = 0x001e0061, input_count = 2;
+static LONG input_ready, input_count = 2;
+#define MODEL_KBD_FD 89
+static KBD_STATE keyboard_records[16];
+static BOOL keyboard_overflow;
+static BOOL keyboard_dual_layout;
+static ULONG keyboard_caps;
+static UWORD keyboard_repeat_setting;
+static unsigned keyboard_head, keyboard_count;
+static void queue_key(unsigned scan)
+{
+    keyboard_head = 0;
+    keyboard_count = 2;
+    keyboard_records[0] = keyboard_records[1] = (KBD_STATE){0};
+    kbd_set(&keyboard_records[0],scan,TRUE);
+}
 static UQUAD input_arguments[5];
 static ULONG input_configuration, click_interval = 450;
 static CUIS_POLL_REQUEST pending_wait;
 static UQUAD extended_interval;
 static LONG pending_events;
+static BOOL lose_ready_commit;
+static QUAD last_poll_timeout;
 enum { REUSE_NONE, REUSE_UNREADY, REUSE_READABLE };
 static int reuse_on_yield, reused_descriptor;
 static BOOL reuse_before_poll, reuse_after_poll;
@@ -342,7 +360,7 @@ static LONG complete_poll(CUIS_POLL_RESULT *record)
     if (state_error) return state_error;
     __builtin_memset(record,0,sizeof(*record));
     record->generation = pending_wait.generation; record->events = pending_events;
-    record->key = input_key; record->clicks = input_count;
+    record->clicks = input_count;
     record->x = state_values[0]; record->y = state_values[1];
     record->buttons = state_values[2]; record->modifiers = state_values[3];
     pending_wait.generation = 0;
@@ -358,6 +376,11 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
             if (!pending_wait.generation || commit->generation != pending_wait.generation) {
                 if (reused_descriptor) rejected_commits++;
                 return (QUAD)EACCDN;
+            }
+            if (lose_ready_commit) {
+                lose_ready_commit = FALSE;
+                menu_ticks += 3;
+                return (QUAD)EAGAIN;
             }
             return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)commit->output);
         }
@@ -407,6 +430,25 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
         if (reused_descriptor) { reused_reads++; return (QUAD)EACCDN; }
         return (QUAD)complete_poll((CUIS_POLL_RESULT *)(uintptr_t)c);
     }
+    if (fn == GEMDOS_FOPEN32 && !__builtin_strcmp((const char *)(uintptr_t)a,KBD_PATH)) {
+        keyboard_head = 0;
+        keyboard_count = 1;
+        keyboard_records[0] = (KBD_STATE){0};
+        return MODEL_KBD_FD;
+    }
+    if (a == MODEL_KBD_FD && ((fn == GEMDOS_FCNTL32 && c == KBD_BIND_SESSION) || fn == GEMDOS_FCLOSE32))
+        return E_OK;
+    if (a == MODEL_KBD_FD && fn == GEMDOS_FCNTL32 && c == KBD_GET_CAPS) {
+        *(ULONG *)(uintptr_t)b = keyboard_caps;
+        return E_OK;
+    }
+    if (a == MODEL_KBD_FD && fn == GEMDOS_FREAD32) {
+        if (keyboard_overflow) { keyboard_overflow = FALSE; return (QUAD)EOVERFLOW; }
+        if (!keyboard_count) return (QUAD)EAGAIN;
+        *(KBD_STATE *)(uintptr_t)c = keyboard_records[keyboard_head++];
+        keyboard_count--;
+        return sizeof(KBD_STATE);
+    }
     if (fn == GEMDOS_FOPEN32 && !__builtin_strcmp((const char *)(uintptr_t)a,"V:/proc/self/status"))
         return proc_status_text ? 87 : (QUAD)EFILNF;
     if (fn == GEMDOS_FREAD32 && a == 87 && proc_status_text) {
@@ -443,9 +485,14 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     PTOS_BOUND_POLLFD *descriptor = (PTOS_BOUND_POLLFD *)(uintptr_t)a;
     ULONG remaining = extended_interval ? 1 : pending_wait.milliseconds;
     ULONG timeout = (pending_wait.events & CUIS_READY_TIMER) && !remaining ? 0 : 0xffffffffUL;
-    if (fn != GEMDOS_FPOLL_TIME64) return (UQUAD)(QUAD)EINVFN;
-    if (b != (PTOS_POLL_BINDINGS | ((model_application_fd || model_native_mailbox) ? 2U : 1U)))
-        return (QUAD)EINVAL;
+    unsigned count = b & ~PTOS_POLL_BINDINGS, key_ready = 0;
+    unsigned base = (model_application_fd || model_native_mailbox) ? 2 : 1;
+    if (fn != GEMDOS_FPOLL_TIME64) return aes_gemdos_call(fn,a,b,c);
+    last_poll_timeout = (QUAD)((c << 32) | (ULONG)d);
+    if (count == base+1 && descriptor[count-1].pollfd.fd == MODEL_KBD_FD) {
+        descriptor[count-1].pollfd.revents = keyboard_overflow ? PTOS_POLLERR : keyboard_count ? PTOS_POLLIN : 0;
+        key_ready = descriptor[count-1].pollfd.revents != 0;
+    } else if (count != base) return (QUAD)EINVAL;
     if (model_native_mailbox) {
         if (descriptor[1].pollfd.fd != MODEL_MESSAGE_FD || descriptor[1].binding != MODEL_MESSAGE_BINDING)
             return (QUAD)EINVAL;
@@ -455,11 +502,12 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
         if (descriptor[1].pollfd.fd != 123 || descriptor[1].pollfd.events != PTOS_POLLIN)
             return (QUAD)EINVAL;
         descriptor[1].pollfd.revents = PTOS_POLLIN;
-        if (descriptor->pollfd.fd == -1) return 1;
+        if (descriptor->pollfd.fd == -1) return 1 + key_ready;
     }
+    if (descriptor->pollfd.fd == -1) return key_ready;
     if (descriptor->pollfd.fd != MODEL_WAIT_FD ||
         descriptor->pollfd.events != PTOS_POLLIN || descriptor->binding != MODEL_BINDING ||
-        c != timeout || d != timeout)
+        ((c != timeout || d != timeout) && !(count == base+1 && !c)))
         return (QUAD)EINVAL;
     if (reuse_before_poll) {
         reused_descriptor = REUSE_UNREADY;
@@ -482,13 +530,13 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
     }
     pending_events = poll_ready(pending_wait.minimum,pending_wait.events,remaining);
     if (pending_events < 0) return (UQUAD)(QUAD)pending_events;
-    if (!pending_events) return model_application_fd ? 1 : (UQUAD)(QUAD)EACCDN;
+    if (!pending_events) return key_ready || model_application_fd ? key_ready + model_application_fd : (UQUAD)(QUAD)EACCDN;
     descriptor->pollfd.revents = PTOS_POLLIN;
     if (reuse_after_poll) {
         reused_descriptor = REUSE_READABLE;
         pending_wait.generation = 2;  /* A different live registration in the same slot. */
     }
-    return model_application_fd ? 2 : 1;
+    return 1 + model_application_fd + key_ready;
 }
 LONG aes_process_call(ULONG fn)
 {
@@ -528,6 +576,20 @@ static LONG lifecycle_work;
 static short lifecycle_packet[16] = { AC_CLOSE,0,0,0,0,0,0,0, AC_CLOSE,0,0,1,0,0,0,0 };
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
+    if (fn == CUIS_KEYMAP_LOOKUP) {
+        if (b == 6) return keyboard_dual_layout;
+        if (b == 0) {
+            if (a == 0x1e) return 'a';
+            if (a == 0x12) return 'e';
+            if (a == 0x1a) return 1;
+        }
+        if (a == 0x1e && b == 2) return 'A';
+        if (a == 0x1e && b == 3 && keyboard_dual_layout) return 'z';
+        if (a == 'e' && b == 7) return 0x88;
+        return 0;
+    }
+    if (fn == CUIS_KEY_REPEAT_CONFIG) return keyboard_repeat_setting;
+
     ULONG batch=~(ULONG)0;
     if (fn==CUIS_SHUTDOWN_BATCH) {
         batch=(ULONG)(b>>32);
@@ -860,8 +922,12 @@ static int child_message_checks(void)
      * and then discard a simultaneous key, button or timer result. */
     child_on_wait = (11L << 16) | 0x1234;
     child_publish_error = ENSMEM;
-    input_ready = CUIS_READY_KEY | CUIS_READY_BUTTON;
-    input_key = 0x001e0061; input_count = 2;
+    {
+        KBD_STATE state;
+        CHECK(mt_evnt_key_state(&state,&aes_global) == E_OK);
+    }
+    input_ready = CUIS_READY_BUTTON;
+    queue_key(0x1e); input_count = 2;
     {
         short key = 0, clicks = 0, sentinel[8] = { 99 };
         CHECK(evnt_multi(MU_MESAG|MU_KEYBD|MU_BUTTON|MU_TIMER,2,1,1,0,0,0,0,0,0,0,0,0,0,
@@ -873,7 +939,7 @@ static int child_message_checks(void)
     input_ready = 0;
     CHECK(evnt_multi(MU_MESAG|MU_TIMER,0,0,0,0,0,0,0,0,0,0,0,0,0,
                     message,0,NULL,NULL,NULL,NULL,NULL,NULL) == MU_TIMER && child_status);
-    input_ready = CUIS_READY_KEY;
+    queue_key(0x1e);
     {
         short key = 0;
         CHECK(evnt_multi(MU_MESAG|MU_KEYBD,0,0,0,0,0,0,0,0,0,0,0,0,0,
@@ -921,12 +987,13 @@ static int event_checks(void)
         PTOS_BOUND_POLLFD fds[2] = {{{0,0,0},0},{{123,PTOS_POLLIN,0},0}};
 
         model_application_fd = TRUE;
-        input_ready = CUIS_READY_KEY;
+        queue_key(0x1e);
         options.flags = AES_WAIT_IO | MU_KEYBD | MU_TIMER;
         before = wait_calls;
         CHECK(aes_wait_events(&options,&ready,NULL,&global,fds,2) == (LONG)options.flags);
         CHECK(wait_calls == before + 1 && ready.key == 0x1e61 && fds[1].pollfd.revents == PTOS_POLLIN);
         options.interval = 0x100000005LL;
+        queue_key(0x1e);
         CHECK(aes_wait_events(&options,&ready,NULL,&global,fds,2) == (LONG)options.flags);
         CHECK(wait_calls == before + 2 && extended_interval == (UQUAD)options.interval);
         options.flags = AES_WAIT_IO | MU_TIMER;
@@ -938,6 +1005,170 @@ static int event_checks(void)
     }
     return 0;
 }
+extern int32_t native_key_wait(uint32_t, const struct EVNT_MULTI_OPTS *,
+                               struct EVNT_MULTI_OUTPUT *, AESGLOBAL *) __asm__("mt_evnt_multi");
+
+static int keyboard_retry_checks(void)
+{
+    struct EVNT_MULTI_OPTS opts = {.milliseconds = 250};
+    struct EVNT_MULTI_OUTPUT out;
+    KBD_STATE visible;
+    ULONG start = (ULONG)menu_ticks & 0x7fffffffUL;
+
+    keyboard_repeat_setting = 0x0203;
+    queue_key(0x1e);
+    keyboard_count = 1; /* A stays held and schedules a finite repeat wait. */
+    CHECK(native_key_wait(MU_KEYBD,NULL,&out,&aes_global) == MU_KEYBD);
+    CHECK(out.key == 0x1e61);
+    lose_ready_commit = TRUE;
+    CHECK(native_key_wait(MU_KEYBD | MU_TIMER,&opts,&out,&aes_global) == MU_TIMER);
+    CHECK(!lose_ready_commit && pending_wait.timer_start == start && last_poll_timeout == 25);
+
+    keyboard_repeat_setting = 0;
+    keyboard_head = 0;
+    keyboard_count = 1;
+    keyboard_records[0] = (KBD_STATE){0};
+    CHECK(mt_evnt_key_state(&visible,&aes_global) == E_OK && !kbd_has_keys(&visible));
+    return 0;
+}
+
+static int extended_keyboard_checks(void)
+{
+    struct EVNT_MULTI_OUTPUT out;
+    struct EVNT_MULTI_OPTS opts = {0};
+    KBD_STATE visible, chord = {{KBD_GLOBAL}};
+    unsigned i;
+
+    /* Consume any final release left by the preceding legacy tests. */
+    CHECK(native_key_wait(MU_KEYBD | MU_TIMER,&opts,&out,&aes_global) == MU_TIMER);
+    keyboard_head = 0;
+    for (i = 0; i < 6; i++) {
+        keyboard_records[i] = (KBD_STATE){{(4u << i) | (i & 3)}};
+        kbd_set(&keyboard_records[i],7,TRUE);
+    }
+    keyboard_records[6] = (KBD_STATE){{KBD_CANCEL}};
+    kbd_set(&keyboard_records[6],7,TRUE); /* Malformed CANCEL must be ignored. */
+    keyboard_records[7] = (KBD_STATE){0};
+    kbd_set(&keyboard_records[7],0x1e,TRUE);
+    keyboard_records[8] = (KBD_STATE){{KBD_CANCEL}};
+    kbd_set(&chord,0x1d,TRUE);
+    kbd_set(&chord,0x19,TRUE);
+    keyboard_records[9] = chord;
+    keyboard_count = 10;
+    CHECK(native_key_wait(MU_KEYBD | MU_KEYBD_EXT,NULL,&out,&aes_global) == MU_KEYBD_EXT);
+    CHECK(out.keyboard.flags == AES_KEY_DOWN && out.keyboard.physical == 0x1e &&
+          out.keyboard.logical == 0x1e61 && !out.key);
+    CHECK(native_key_wait(MU_KEYBD_EXT,NULL,&out,&aes_global) == MU_KEYBD_EXT);
+    CHECK(out.keyboard.flags == AES_KEY_CANCEL && !out.keyboard.physical);
+    CHECK(native_key_wait(MU_KEYBD_EXT,NULL,&out,&aes_global) == MU_KEYBD_EXT);
+    CHECK(out.keyboard.flags == (AES_KEY_DOWN | AES_KEY_GLOBAL) && kbd_down(&out.keyboard.chord,0x19));
+
+    keyboard_head = 0;
+    keyboard_count = 5;
+    keyboard_overflow = TRUE;
+    keyboard_records[0] = (KBD_STATE){{KBD_CANCEL}};
+    keyboard_records[1] = (KBD_STATE){{KBD_GLOBAL | KBD_CANCEL}};
+    keyboard_records[2] = (KBD_STATE){0};
+    kbd_set(&keyboard_records[2],0x1e,TRUE);
+    keyboard_records[3] = chord;
+    keyboard_records[4] = (KBD_STATE){{KBD_GLOBAL}};
+    CHECK(native_key_wait(MU_KEYBD_EXT,NULL,&out,&aes_global) == MU_KEYBD_EXT);
+    CHECK(out.keyboard.flags == AES_KEY_CANCEL);
+    CHECK(mt_evnt_key_state(&visible,&aes_global) == E_OK && kbd_down(&visible,0x1e));
+    CHECK(native_key_wait(MU_KEYBD_EXT,NULL,&out,&aes_global) == MU_KEYBD_EXT);
+    CHECK(out.keyboard.flags == (AES_KEY_CANCEL | AES_KEY_GLOBAL) && kbd_down(&out.keyboard.chord,0x19));
+    keyboard_records[0] = (KBD_STATE){0};
+    keyboard_head = 0;
+    keyboard_count = 1;
+    CHECK(native_key_wait(MU_KEYBD_EXT | MU_TIMER,&opts,&out,&aes_global) == MU_TIMER);
+    CHECK(mt_evnt_key_state(&visible,&aes_global) == E_OK && !kbd_has_keys(&visible));
+    return 0;
+}
+
+static int classic_keyboard_checks(void)
+{
+    static KBD_INPUT input;
+    AES_KEY_EVENT event;
+
+    CHECK(kbd_input_open(&input,aes_gemdos_call4,0) == E_OK);
+    keyboard_caps = 1;
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_modifiers(&input) & MODE_CAPS);
+    queue_key(0x1e);
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1e41);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+    keyboard_caps = 0;
+
+    keyboard_head = 0;
+    keyboard_count = 4;
+    keyboard_records[0] = (KBD_STATE){0};
+    kbd_set(&keyboard_records[0],0x38,TRUE);
+    keyboard_records[1] = keyboard_records[2] = keyboard_records[0];
+    kbd_set(&keyboard_records[1],0x70,TRUE);
+    keyboard_records[3] = (KBD_STATE){0};
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0xb800);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+
+    keyboard_repeat_setting = 0x0101;
+    keyboard_head = 0;
+    keyboard_count = 3;
+    keyboard_records[0] = keyboard_records[1] = keyboard_records[2] = (KBD_STATE){0};
+    kbd_set(&keyboard_records[0],0x1a,TRUE);
+    kbd_set(&keyboard_records[2],0x12,TRUE);
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1288);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+    kbd_input_repeat(&input,4);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1288 &&
+          (event.flags & AES_KEY_REPEAT));
+    keyboard_repeat_setting = 0;
+    return 0;
+}
+
+static int keyboard_layout_checks(void)
+{
+    static KBD_INPUT input;
+    KBD_STATE left_shift = {0}, chord;
+    AES_KEY_EVENT event;
+
+    keyboard_dual_layout = TRUE;
+    CHECK(kbd_input_open(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    kbd_set(&left_shift,0x2a,TRUE);
+    chord = left_shift;
+    kbd_set(&chord,0x38,TRUE);
+
+    keyboard_head = 0;
+    keyboard_count = 5;
+    keyboard_records[0] = keyboard_records[1] = chord;
+    kbd_set(&keyboard_records[0],0x1d,TRUE);
+    keyboard_records[2] = keyboard_records[3] = keyboard_records[4] = (KBD_STATE){0};
+    kbd_set(&keyboard_records[3],0x1e,TRUE);
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1e61);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+
+    /* A shortcut cancel and restoration of both held modifiers do not
+     * complete a new layout-switch chord. */
+    keyboard_head = 0;
+    keyboard_count = 5;
+    keyboard_records[0] = (KBD_STATE){{KBD_CANCEL}};
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1e61);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+
+    keyboard_head = 0;
+    keyboard_count = 5;
+    keyboard_records[0] = left_shift;
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1e7a);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+    keyboard_dual_layout = FALSE;
+    return 0;
+}
+
 static int input_api_checks(void)
 {
     short x, y, buttons, mods, key, clicks, message[8] = { 0 };
@@ -945,10 +1176,10 @@ static int input_api_checks(void)
     ULONG before;
     global.ap_3resv = aes_global.ap_3resv;
     CHECK(mt_appl_init(&global) == 7);
-    input_ready = CUIS_READY_KEY;
-    CHECK(evnt_keybd() == 0x1e61 && mt_evnt_keybd(&global) == 0x1e61);
-    input_key = 0x00ff00ff;
-    CHECK((UWORD)evnt_keybd() == 0xffff); input_key = 0x001e0061;
+    queue_key(0x1e);
+    CHECK(evnt_keybd() == 0x1e61);
+    queue_key(0x1e);
+    CHECK(mt_evnt_keybd(&global) == 0x1e61);
     input_ready = CUIS_READY_BUTTON;
     CHECK(evnt_button(0x102, 3, 1, &x, &y, &buttons, &mods) == 2);
     CHECK(input_configuration == CUIS_READY_BUTTON && input_arguments[0] == 3 &&
@@ -961,6 +1192,7 @@ static int input_api_checks(void)
     CHECK(mt_evnt_mouse(0, 0, 0, 1, 1, NULL, NULL, NULL, NULL, &global) == 1);
     CHECK(evnt_dclick(4, 1) == 4 && mt_evnt_dclick(-1, 0, &global) == 4 && evnt_dclick(0, 1) == 0);
     input_ready = CUIS_READY_INPUT;
+    queue_key(0x1e);
     CHECK(appl_write(7, 16, message) == 1);
     before = wait_calls;
     CHECK(MULTI(63, 9, message) == 63 && wait_calls == before + 1 && waited_mask == (CUIS_READY_ALL & ~(CUIS_READY_SURFACE|CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE|CUIS_READY_BATCH)));
@@ -2460,7 +2692,8 @@ int main(void)
     CHECK(appl_write(7, 16, message) == 0 && evnt_mesag(result) == 0);
     failure = 0;
     CHECK(child_message_checks() == 0 && event_checks() == 0 && input_api_checks() == 0);
-    CHECK(native_wait_checks() == 0);
+    CHECK(native_wait_checks() == 0 && keyboard_retry_checks() == 0 && extended_keyboard_checks() == 0 &&
+          classic_keyboard_checks() == 0 && keyboard_layout_checks() == 0);
     CHECK(gem_window_checks(&other) == 0 && window_failures() == 0 && frame_failures() == 0 && frame_event_checks() == 0 && control_api_checks() == 0 && control_timer_checks() == 0 && move_api_checks() == 0 && arrow_api_checks() == 0 && slider_api_checks() == 0 && size_api_checks() == 0 && display_api_checks() == 0 && window_message_checks() == 0 && metadata_checks() == 0);
     CHECK(classic_message_redraw_checks() == 0);
     CHECK(window_desktop_api_checks(&other) == 0);

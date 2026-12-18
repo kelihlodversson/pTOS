@@ -10,6 +10,12 @@ extern void free(void *memory);
 #define CUIS_WINDOW_CONTENT 55UL
 #define CUIS_WINDOW_CORNER 57UL
 #include "../../aes/cuis_session.c"
+#include "../../aes/cuis_keyboard.c"
+
+void keyboard_stop_console_repeat(void) {}
+static BOOL caps_state;
+void keyboard_caps_transition(BOOL down) { if (down) caps_state = !caps_state; }
+BOOL keyboard_caps_state(void) { return caps_state; }
 
 void process_files_close_exact(PD *owner, PROCESS_FD descriptor, UQUAD generation)
 {
@@ -51,9 +57,11 @@ void vt52_console_mode(BOOL active)
     cdis_console_visible(active);
 }
 static PD first, second, third, fourth, fifth;
+UWORD kproc_effective_uid(PD *pd) { return pd == &first ? 0 : 1; }
 PD *run = &first;
 static union {
     CUIS_CLIENT client;
+    KEYBOARD_READER reader;
     CUIS_WINDOW window;
     CUIS_RECT clips[CUIS_CLIP_LIMIT];
 } pool[1024];
@@ -68,6 +76,7 @@ static BOOL input_irqs = TRUE, input_bad_idle;
 static ULONG input_ticks, input_sleeps, poll_notifications;
 static UBYTE stream_input[32768], stream_output[32768];
 static BOOL release_held_pointer;
+static unsigned idle_keyboard_key, keyboard_key_before_wait;
 static BOOL region_exit_on_output, notice_withdraw_on_copy;
 static void (*copy_from_user_hook)(void);
 static PD *mouse_release_owner;
@@ -99,7 +108,14 @@ void cuis_input_pointer_callback(PD *owner, UWORD channel, LONG a, LONG b, UQUAD
 }
 #endif
 
-void cuis_input_test_wait(ULONG events) { (void)events; }
+void cuis_input_test_wait(ULONG events)
+{
+    if (!events && keyboard_key_before_wait) {
+        (void)cuis_keyboard_physical(keyboard_key_before_wait,TRUE);
+        (void)cuis_keyboard_physical(keyboard_key_before_wait,FALSE);
+        keyboard_key_before_wait = 0;
+    }
+}
 BOOL ksched_block(BOOL (*ready)(void *), void *argument)
 {
     (void)ready;
@@ -144,6 +160,11 @@ void cuis_input_idle(void)
     input_irqs = TRUE;
     input_ticks++;
     input_sleeps++;
+    if (idle_keyboard_key) {
+        (void)cuis_keyboard_physical(idle_keyboard_key,TRUE);
+        (void)cuis_keyboard_physical(idle_keyboard_key,FALSE);
+        idle_keyboard_key = 0;
+    }
     if (release_held_pointer) {
         release_held_pointer = FALSE;
         cuis_pointer_packet((WORD)(210-pointer_x),(WORD)(210-pointer_y),0,NULL,NULL);

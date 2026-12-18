@@ -20,9 +20,15 @@ static int mouse_control_checks(void)
     CHECK(ML(a,1,1) == E_OK && ML(a,1,0) == E_OK && mouse_depth == 2 && focus_window == wb);
     CHECK(cuis_mouse_active() && !ca->windows);
     run = &second; clear_pointer_fixture(window); run = &first;
+    input_modifiers = 5;
+    CHECK(cuis_state_service(a,0x1000,0x1004,0x1008,0x100c) == E_OK && copied[3] == 5);
     CHECK(point_at(210,210,1) && focus_window == wb && !pointer_activation_drag);
     CHECK(ca->edge_count == 1 && !cb->edge_count && !wb->pointer_count);
-    CHECK(cuis_keyboard_event(0x1234) && wb->key_count == 1);
+    input_modifiers = 2;
+    CHECK(ca->button_edges[ca->edge_head].state == 5);
+    CHECK(cuis_state_service(a,0x1000,0x1004,0x1008,0x100c) == E_OK && copied[3] == 2);
+    input_modifiers = 0;
+    CHECK(tap_key(0x12) && focus_window == wb);
     run = &second;
     CHECK(ML(b,1,0) == EAGAIN && ML(b,0,0) == EACCDN);
     input_sleeps = 0;
@@ -58,15 +64,12 @@ static int mouse_control_checks(void)
     CHECK(cuis_keyboard_lock(1ULL<<32,1) == EINVAL && cuis_keyboard_lock(a,2) == EINVAL);
     CHECK(cuis_keyboard_lock(b,1) == EACCDN && cuis_keyboard_lock(a,0) == EACCDN);
     CHECK(cuis_keyboard_lock(a,1) == E_OK && cuis_keyboard_lock(a,1) == E_OK && keyboard_depth == 2);
-    CHECK(cuis_keyboard_event(0x1e0061) && ca->key_count == 1 && wb->key_count == 1 && focus_window == wb);
-    run = &second; CHECK(!check_key(b,0)); run = &first;
-    CHECK(!check_key(a,0x1e0061) && !ca->key_count);
+    CHECK(tap_key(0x1e) && focus == ca && focus_window == wb);
+    CHECK(focus == ca);
     CHECK(cuis_keyboard_lock(a,0) == E_OK && keyboard_depth == 1);
-    for (before = 0; before < CUIS_KEY_CAPACITY+1; before++) CHECK(cuis_keyboard_event(before));
-    CHECK(ca->key_count == CUIS_KEY_CAPACITY);
-    CHECK(cuis_keyboard_lock(a,0) == E_OK && !keyboard_owner && !ca->key_count && wb->key_count == 1);
-    CHECK(cuis_keyboard_lock(a,1) == E_OK && cuis_keyboard_event(0x2e0063));
-    CHECK(cuis_display_lock(a,0,0) == E_OK && !keyboard_owner && !ca->key_count && mouse_depth == 2);
+    CHECK(cuis_keyboard_lock(a,0) == E_OK && !keyboard_owner && focus_window == wb);
+    CHECK(cuis_keyboard_lock(a,1) == E_OK && tap_key(0x2e));
+    CHECK(cuis_display_lock(a,0,0) == E_OK && !keyboard_owner && mouse_depth == 2);
     CHECK(cuis_keyboard_lock(a,0) == EACCDN);
     own = cuis_window_service(CUIS_WINDOW_CREATE,0,0,100,100,0);
     CHECK(own >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,own,1,0,0,0) == E_OK);
@@ -113,7 +116,7 @@ static int mouse_control_checks(void)
     CHECK(ML(a,1,0) == E_OK); /* Acquiring one's own drag must not deadlock. */
     CHECK(ML(a,1,0) == E_OK);
     CHECK(cuis_display_lock(a,1,0) == E_OK && cuis_keyboard_lock(a,1) == E_OK);
-    CHECK(cuis_keyboard_event(0x1e0061) && keyboard_owner == ca);
+    CHECK(tap_key(0x1e) && keyboard_owner == ca);
     before = frees;
     CHECK(cuis_service(CUIS_SESSION_END,a) == E_OK && frees > before && !mouse_owner && !keyboard_owner && pointer_suppressed);
     CHECK(point_at(900,700,0) && !pointer_suppressed); /* Consumed orphan release. */

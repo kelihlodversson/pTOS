@@ -25,6 +25,7 @@
 #endif
 #include "tosvars.h"
 #include "virtio_input_keytbl.h"
+#include "kbd.h"
 #include "screen_mode.h"
 
 #if defined(MACHINE_VIRT_ARM)
@@ -251,22 +252,27 @@ static void virtio_input_handle_pointer(UWORD type, UWORD code, ULONG raw_value)
 
 static void virtio_input_handle_key(UWORD code, ULONG value)
 {
-    UBYTE scancode;
+    static const UBYTE extensions[] = {
+        [55] = KBD_KP_MULTIPLY,
+        [69] = KBD_NUM_LOCK,
+        [70] = KBD_SCROLL_LOCK,
+        [86] = KBD_INTERNATIONAL_1,
+        [87] = KBD_F11, [88] = KBD_F12,
+        [89] = KBD_INTERNATIONAL_2, [92] = KBD_INTERNATIONAL_3,
+        [96] = KBD_KP_ENTER, [97] = KBD_RIGHT_CONTROL,
+        [98] = KBD_KP_DIVIDE, [100] = KBD_RIGHT_ALT,
+        [104] = KBD_PAGE_UP, [107] = KBD_END, [109] = KBD_PAGE_DOWN,
+        [113] = KBD_MUTE, [114] = KBD_VOLUME_DOWN, [115] = KBD_VOLUME_UP,
+        [125] = KBD_LEFT_META, [126] = KBD_RIGHT_META, [127] = KBD_MENU,
+        [163] = KBD_NEXT, [164] = KBD_PLAY_PAUSE, [165] = KBD_PREVIOUS, [166] = KBD_STOP
+    };
+    unsigned key;
+    UBYTE legacy;
 
-    if (value == VIRTIO_INPUT_KEY_AUTOREPEAT)
-        return;   /* bios/ikbd.c's kb_timerc_int() already owns repeat timing */
-
-    if (code >= VIRTIO_INPUT_KEYTBL_SIZE || virtio_input_keytbl[code] == 0)
-    {
-        KDEBUG(("virtio_input: no scancode for evdev KEY code %u\n", code));
-        return;
-    }
-
-    scancode = virtio_input_keytbl[code];
-    if (value == 0)
-        scancode |= VIRTIO_INPUT_KEY_RELEASED;
-
-    kbd_int(scancode);
+    if (value > 1) return; /* Ignore host repeat and unknown EV_KEY values. */
+    legacy = code < VIRTIO_INPUT_KEYTBL_SIZE ? virtio_input_keytbl[code] : 0;
+    key = code < ARRAY_SIZE(extensions) ? extensions[code] : 0;
+    kbd_int_key(key ? key : legacy,value != 0,legacy);
 }
 
 /* Writes select/subsel, returns the "size" byte -- nonzero means the

@@ -3,6 +3,7 @@
 #include "cuis.h"
 #include "cuis_region.h"
 #include "cuis_input.h"
+#include "cuis_keyboard.h"
 #include "biosext.h"
 #include "../bios/vt52.h"
 #include "ksched.h"
@@ -38,7 +39,6 @@
 
 extern PD *run;
 
-#define CUIS_KEY_CAPACITY 16U
 #define CUIS_POINTER_CAPACITY 16U
 #define CUIS_WINDOW_LIMIT 256UL
 #define CUIS_BUTTON_HISTORY_CAPACITY (4U * CUIS_POINTER_CAPACITY)
@@ -90,8 +90,6 @@ typedef struct cuis_window {
     UWORD control_head, control_count;
     BOOL control_overflow;
     BOOL display_regions_valid;
-    ULONG keys[CUIS_KEY_CAPACITY];
-    UWORD key_head, key_count;
     CUIS_POINTER pointer[CUIS_POINTER_CAPACITY];
     UWORD pointer_head, pointer_count;
     BOOL pointer_overflow;
@@ -172,8 +170,6 @@ typedef struct cuis_client {
     CUIS_POINTER button_resume_edges[CUIS_POINTER_CAPACITY];
     UQUAD resume_sequence[CUIS_POINTER_CAPACITY];
     UWORD button_resume_head, button_resume_count;
-    ULONG keys[CUIS_KEY_CAPACITY];
-    UWORD key_head, key_count;
     UWORD surface_height, surface_events;
     struct cuis_client *surface_next;
     XFS_FILE *poll_file; /* Borrowed while the SFT owns this description. */
@@ -228,6 +224,7 @@ static CUIS_CLIENT *mouse_owner;
 static CUIS_CLIENT *keyboard_owner;
 static ULONG keyboard_depth;
 static void end_keyboard(void);
+static void update_keyboard_focus(void);
 static ULONG mouse_depth;
 static CUIS_CLIENT *display_owner;
 static ULONG display_depth, display_tid;
@@ -388,16 +385,15 @@ static void surface_choose(CUIS_CLIENT *client)
         for (window = window_front; window; window = window->znext) cancel_controls(window);
     if (surface_owner) {
         surface_owner->surface_events = 0;
-        if (changed && !keyboard_owner) surface_owner->key_head = surface_owner->key_count = 0;
     }
     surface_owner = client;
+    update_keyboard_focus();
 #if CONF_WITH_CDIS_SURFACES
     if (changed) menu_damage = TRUE;
 #endif
     surface_height = client ? client->surface_height : 0;
     if (client) {
         client->surface_events = CUIS_SURFACE_DIRTY;
-        if (changed && !keyboard_owner) client->key_head = client->key_count = 0;
         if (pointer_initialized && pointer_y < client->surface_height && !pointer_buttons)
             client->surface_events |= CUIS_SURFACE_POINTER;
     }
@@ -1197,26 +1193,32 @@ static void commit_initial_history(CUIS_CLIENT *client, CUIS_INPUT_WAIT *wait)
     wait->history_observed = FALSE;
 }
 
-/* IRQ keyboard delivery uses only the published focus pointer and its
- * resident bounded queue. Remove that pointer before a window can be freed. */
-static BOOL set_focus(CUIS_WINDOW *window)
+static void update_keyboard_focus(void)
+{
+    CUIS_CLIENT *client = keyboard_owner ? keyboard_owner :
+        focus_window ? focus_window->client :
+        windowless_focus ? windowless_focus : background_front ? background_front : surface_owner;
+
+    cuis_keyboard_focus(console_owner || (client && client->retired) ? NULL : client,
+                        console_owner != NULL);
+}
+
+static BOOL set_input_focus(CUIS_WINDOW *window, CUIS_CLIENT *windowless)
 {
     UQUAD flags = cuis_input_lock();
-    BOOL changed = focus_window != window || windowless_focus != NULL;
+    BOOL changed = focus_window != window || windowless_focus != windowless;
     if (changed) {
-        if (windowless_focus) windowless_focus->key_head = windowless_focus->key_count = 0;
-        windowless_focus = NULL;
+        windowless_focus = windowless;
         if (focus_window) {
             cancel_controls(focus_window);
-            focus_window->key_head = focus_window->key_count = 0;
             if ((!window || window->client != focus_window->client) && focus_window->client != mouse_owner) {
                 button_history_policy(focus_window->client);
                 focus_window->client->edge_count = 0;
                 focus_window->client->recent_count = 0;
             }
         }
-        if (window) window->key_head = window->key_count = 0;
         focus_window = window;
+        update_keyboard_focus();
         surface_focus_pending = TRUE;
         surface_focus();
         cuis_pointer_sync();
@@ -1225,26 +1227,9 @@ static BOOL set_focus(CUIS_WINDOW *window)
     return changed;
 }
 
-BOOL cuis_keyboard_event(ULONG key)
+static BOOL set_focus(CUIS_WINDOW *window)
 {
-    UQUAD flags = cuis_input_lock();
-    CUIS_WINDOW *window = focus_window;
-    CUIS_CLIENT *client = keyboard_owner ? keyboard_owner : window ? NULL :
-        windowless_focus ? windowless_focus : background_front ? background_front : surface_owner;
-    if (console_owner) { cuis_input_unlock(flags); return FALSE; }
-    if (client) {
-        if (client->key_count < CUIS_KEY_CAPACITY) {
-            client->keys[(client->key_head + client->key_count) % CUIS_KEY_CAPACITY] = key;
-            client->key_count++;
-        }
-    } else if (window && window->key_count < CUIS_KEY_CAPACITY) {
-        window->keys[(window->key_head + window->key_count) % CUIS_KEY_CAPACITY] = key;
-        window->key_count++;
-    }
-    cuis_input_unlock(flags);
-    if (client || window) fpoll_notify();
-    /* A full focused queue drops the newest key, never leaks it to BIOS. */
-    return client != NULL || window != NULL;
+    return set_input_focus(window, NULL);
 }
 
 /* All routing and topology commits use the same short IRQ exclusion.
@@ -1710,7 +1695,6 @@ static void background_remove(CUIS_CLIENT *client)
         background_capture = NULL; pointer_suppressed = pointer_buttons != 0;
     }
     if (active) {
-        if (keyboard_owner != client) client->key_head = client->key_count = 0;
         if (background_front) background_front->background_dirty = TRUE;
         else if (!console_owner) cdis_console_visible(TRUE);
     }
@@ -1745,6 +1729,21 @@ static CUIS_CLIENT *owned_client(UQUAD handle)
         if (client->owner==run && client->handle==handle && !client->retired) return client;
     return NULL;
 }
+
+/* Called with input IRQs excluded. Default open uses the implicit
+ * context, or an explicit context if the process has no default. */
+CUIS_CLIENT *cuis_keyboard_context(ULONG handle)
+{
+    CUIS_CLIENT *client;
+
+    if (handle != UINT32_MAX) return owned_client(handle);
+    client = *find_owner(run);
+    if (client) return client;
+    for (client = clients; client; client = client->next)
+        if (client->owner == run && !client->retired) return client;
+    return NULL;
+}
+
 
 static void clear_display_regions(CUIS_CLIENT *client)
 {
@@ -1848,12 +1847,10 @@ LONG cuis_background(UQUAD handle, UQUAD action)
         background_remove(client);
         client->background_registered = action != 0;
         if (action) {
-            if (background_front && keyboard_owner != background_front)
-                background_front->key_head = background_front->key_count = 0;
             client->background_next = background_front;
             background_front = client; client->background_dirty = TRUE;
-            if (keyboard_owner != client) client->key_head = client->key_count = 0;
         }
+        update_keyboard_focus();
         surface_focus_pending = TRUE; surface_focus();
         cuis_pointer_sync(); sample_input_waits();
     }
@@ -2261,8 +2258,8 @@ static BOOL mouse_available(void *argument)
 
 static void end_keyboard(void)
 {
-    if (keyboard_owner) keyboard_owner->key_head = keyboard_owner->key_count = 0;
     keyboard_owner = NULL; keyboard_depth = 0;
+    update_keyboard_focus();
 }
 
 LONG cuis_keyboard_lock(UQUAD handle, UQUAD acquire)
@@ -2279,9 +2276,7 @@ LONG cuis_keyboard_lock(UQUAD handle, UQUAD acquire)
         if (keyboard_depth == 0xffffffffUL) { cuis_input_unlock(flags); return ERANGE; }
         if (!keyboard_owner) {
             keyboard_owner = client;
-            client->key_head = client->key_count = 0;
-            if (focus_window && focus_window->client == client)
-                focus_window->key_head = focus_window->key_count = 0;
+            update_keyboard_focus();
         }
         keyboard_depth++;
     } else {
@@ -2426,6 +2421,8 @@ static void session_exit_client(CUIS_CLIENT *client)
         if (surface_owner == client) surface_fallback(client);
         if (mouse_owner == client) end_mouse();
         if (display_owner == client) release_display(client);
+        update_keyboard_focus();
+        cuis_keyboard_retire(client);
         cuis_input_unlock(flags);
         if (client->message_socket) {
             unix_socket_mailbox_retire(client->handle);
@@ -2479,15 +2476,14 @@ static void enter_console(PD *owner)
     CUIS_WINDOW *window;
 
     console_owner = owner;
+    update_keyboard_focus();
     pointer_capture = pointer_hover = NULL;
     pointer_activation_drag = pointer_control_drag = FALSE;
     surface_capture = background_capture = NULL;
     for (peer = clients; peer; peer = peer->next) {
-        peer->key_head = peer->key_count = 0;
         button_history_policy(peer);
         peer->edge_count = peer->recent_count = 0;
         for (window = peer->windows; window; window = window->next) {
-            window->key_head = window->key_count = 0;
             window->pointer_head = window->pointer_count = 0;
             cancel_controls(window);
         }
@@ -2528,6 +2524,7 @@ void cuis_process_exit(PD *owner)
     if (console_owner && console_owner == owner) {
         UQUAD flags = cuis_input_lock();
         console_owner = NULL;
+        update_keyboard_focus();
         vt52_console_mode(FALSE);
         if (!background_front) cdis_console_visible(TRUE);
         pointer_suppressed = pointer_buttons != 0;
@@ -2715,7 +2712,6 @@ LONG cuis_endpoint_start(UQUAD mode, UQUAD address)
     client->isolated_mouse = FALSE;
     client->pointer_style_set = FALSE; client->pointer_hidden = client->pointer_hide_depth = 0;
     client->surface_height = client->surface_events = 0; client->surface_next = NULL;
-    client->key_head = client->key_count = 0;
     memset(&client->input_filter, 0, sizeof(client->input_filter));
     client->owner = run;
 
@@ -3144,7 +3140,7 @@ static LONG peer_raise(CUIS_CLIENT *client, UQUAD handle)
             *tail = window_front; window_front = selected_windows;
             set_focus(selected_windows);
         } else {
-            if (windowless_focus != peer) { set_focus(NULL); windowless_focus = peer; }
+            set_input_focus(NULL, peer);
             surface_focus_pending = TRUE; surface_focus();
         }
         cancel_background_controls(); route_pointer(0); damage_windows();
@@ -3377,7 +3373,6 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
         window->managed_activation = (frame.flags & CUIS_WINDOW_ACTIVATE) != 0; window->notices = 0;
         window->redraw_sequence = window->activation_sequence = 0;
         window->redraw = FALSE;
-        window->key_head = window->key_count = 0;
         window->pointer_head = window->pointer_count = 0;
         window->pointer_overflow = FALSE;
         window->x = (LONG)a; window->y = (LONG)b;
@@ -3708,7 +3703,7 @@ LONG cuis_region_info(UQUAD handle, UQUAD index, UQUAD output)
 
 static BOOL window_ready(const CUIS_WINDOW *window, ULONG events)
 {
-    return window && (((events & CUIS_EVENT_KEY) && focus_window == window && window->key_count) ||
+    return window && (
         ((events & CUIS_EVENT_POINTER) && (window->pointer_count || window->pointer_overflow)) ||
         ((events & CUIS_EVENT_REDRAW) && window->redraw) ||
         ((events & CUIS_EVENT_CONTROL) && (window->control_overflow || (!mouse_owner && window->control_count))));
@@ -3858,7 +3853,6 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
 {
     CUIS_WINDOW *control;
     LONG result = 0;
-    CUIS_WINDOW *window = focus_window;
     if (wait->client->retired) return 0;
     if ((wait->events & CUIS_READY_TIMER) && fpoll_now() - wait->timer_deadline < (1ULL << 63))
         result |= CUIS_READY_TIMER;
@@ -3871,11 +3865,7 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
     if (wait->events & CUIS_READY_INPUT) {
         sample_input(wait->client, wait->input, FALSE);
         result |= wait->input->ready;
-        if ((wait->events & CUIS_READY_KEY) &&
-            (keyboard_owner ? (keyboard_owner == wait->client && wait->client->key_count) :
-             (window ? client_window(wait->client, window) && window->key_count :
-              (windowless_focus ? windowless_focus : background_front ? background_front : surface_owner) == wait->client && wait->client->key_count)))
-            result |= CUIS_READY_KEY;
+
     }
     if ((wait->events & CUIS_READY_MESSAGE) &&
         wait->client->message_socket && unix_socket_mailbox_ready(wait->client->handle))
@@ -3926,8 +3916,7 @@ static BOOL resume_adoption_invalid(CUIS_SESSION_WAIT_STATE *wait)
 static LONG session_input_error(CUIS_SESSION_WAIT_STATE *wait)
 {
     CUIS_CLIENT *client = wait->client;
-    if (wait->window && (wait->window->retired || !wait->window->visible ||
-        (wait->window_events == CUIS_EVENT_KEY && focus_window != wait->window))) return EACCDN;
+    if (wait->window && (wait->window->retired || !wait->window->visible)) return EACCDN;
     if (resume_adoption_invalid(wait)) return EAGAIN;
     if (!(wait->events & CUIS_READY_BUTTON)) return E_OK;
     if (client->history_exhausted || wait->input->history_read == BUTTON_HISTORY_GAP ||
@@ -4242,13 +4231,8 @@ static LONG endpoint_commit(FILEPTR *file, VADDR output, UQUAD generation)
         result = session_input_error(wait);
         if (!result && !ready) result = EAGAIN;
         if (!result) {
-            CUIS_WINDOW *key_window = focus_window;
-            BOOL local_key = keyboard_owner == client || !key_window;
-
             record.generation = wait->operation;
             record.events = ready;
-            if (ready & CUIS_READY_KEY)
-                record.key = local_key ? client->keys[client->key_head] : key_window->keys[key_window->key_head];
             if (ready & CUIS_READY_BUTTON) {
                 record.clicks = wait->input->count;
                 record.x = wait->input->x; record.y = wait->input->y;
@@ -4267,15 +4251,6 @@ static LONG endpoint_commit(FILEPTR *file, VADDR output, UQUAD generation)
                 if (wait->events & CUIS_READY_INPUT) {
                     if (commit_session_input(wait,ready))
                         panic("CUIS endpoint: admitted input changed after copy");
-                    if (ready & CUIS_READY_KEY) {
-                        if (local_key) {
-                            client->key_head = (client->key_head+1) % CUIS_KEY_CAPACITY;
-                            client->key_count--;
-                        } else {
-                            key_window->key_head = (key_window->key_head+1) % CUIS_KEY_CAPACITY;
-                            key_window->key_count--;
-                        }
-                    }
                     if ((ready & CUIS_READY_BUTTON) && wait->input->buttons == pointer_buttons &&
                         !client->edge_count && wait->input->count > client->recent_count) {
                         client->recent_buttons = pointer_buttons;
@@ -4316,7 +4291,7 @@ static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request, ULONG by
         request->clicks > 255 || request->invert > 1 ||
         (!request->window_events && request->window) || request->window > 0x7fffffffUL ||
         (request->window_events && ((request->events & ~CUIS_READY_TIMER) != CUIS_READY_CONTROL)) ||
-        (request->window_events & ~(CUIS_EVENT_KEY | CUIS_EVENT_POINTER | CUIS_EVENT_REDRAW | CUIS_EVENT_CONTROL)))
+        (request->window_events & ~(CUIS_EVENT_POINTER | CUIS_EVENT_REDRAW | CUIS_EVENT_CONTROL)))
         return EINVAL;
     for (i = 0; i < 2; i++)
         if (request->rect[i].leave > 1) return EINVAL;

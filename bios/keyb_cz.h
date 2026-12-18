@@ -139,7 +139,7 @@ static const UBYTE keytbl_cz_dead1[] = {
 };
 
 
-static const UBYTE * const keytbl_cz_dead[] = {
+static const UBYTE * const keytbl_cz_dead[DEADMAX - DEADMIN + 1] = {
     keytbl_cz_dead0,
     keytbl_cz_dead1,
 };

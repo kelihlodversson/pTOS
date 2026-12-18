@@ -71,7 +71,7 @@ static int background_checks(void)
     CHECK(background_front == ca && ca->background_dirty && cuis_background(b,2) == 0);
     CHECK(cuis_display_lock(b,0,0) == E_OK);
     run = &first;
-    CHECK(cuis_keyboard_event(0x1234) && ca->key_count == 1);
+    CHECK(tap_key(0x12) && focus == ca);
     CHECK(cuis_mouse_lock(a,1,0) == E_OK && cuis_display_lock(a,1,0) == E_OK);
     CHECK(cuis_display_lock(a,1,0) == E_OK);
     CHECK(cuis_surface_service(CUIS_SURFACE_BEGIN,a,25,0) > 0 && surface_painter == ca);
@@ -119,29 +119,27 @@ static int background_keyboard_checks(void)
             CHECK(cuis_display_lock(a,1,0) == E_OK && cuis_mouse_lock(a,1,0) == E_OK);
             CHECK(cuis_keyboard_lock(a,1) == E_OK);
         }
-        CHECK(cuis_keyboard_event(0x1e61) && cuis_keyboard_event(0x3062));
-        CHECK(!check_key(a,0x1e61) && ca->key_head && ca->key_count == 1);
+        CHECK(tap_key(0x1e) && tap_key(0x30));
         run = &second;
         if (grab == 1) {
             /* B cannot replace a desktop while A retains modal ownership. */
             CHECK(cuis_display_lock(b,1,0) == EAGAIN);
             run = &first;
-            CHECK(cuis_background(a,1) == E_OK && !check_key(a,0x3062));
-            CHECK(cuis_keyboard_event(0x2064) && !check_key(a,0x2064));
+            CHECK(cuis_background(a,1) == E_OK);
+            CHECK(tap_key(0x20));
             CHECK(cuis_keyboard_lock(a,0) == E_OK && cuis_mouse_lock(a,0,0) == E_OK);
-            CHECK(cuis_display_lock(a,0,0) == E_OK && cuis_keyboard_event(0x3062));
+            CHECK(cuis_display_lock(a,0,0) == E_OK && tap_key(0x30));
             run = &second;
         }
         CHECK(cuis_display_lock(b,1,0) == E_OK);
         if (grab == 2) {
             CHECK(cuis_mouse_lock(b,1,0) == E_OK);
-            CHECK(cuis_keyboard_lock(b,1) == E_OK && cuis_keyboard_event(0x2e63));
+            CHECK(cuis_keyboard_lock(b,1) == E_OK && tap_key(0x2e));
         }
         CHECK(cuis_background(b,1) == E_OK && background_front == cb && cb->background_next == ca);
-        CHECK(!ca->key_count && !ca->key_head);
-        if (grab == 2) CHECK(!check_key(b,0x2e63));
-        else CHECK(!cb->key_count);
-        CHECK(cuis_keyboard_event(0x1265) && !check_key(b,0x1265));
+        CHECK(focus == cb);
+
+        CHECK(tap_key(0x12));
         if (grab == 2) {
             CHECK(cuis_keyboard_lock(b,0) == E_OK && cuis_mouse_lock(b,0,0) == E_OK);
         }
@@ -152,11 +150,11 @@ static int background_keyboard_checks(void)
             CHECK(cuis_display_lock(b,0,0) == E_OK);
         }
         run = &first;
-        CHECK(background_front == ca && !check_key(a,0));
+        CHECK(background_front == ca && focus == ca);
 #if CONF_WITH_CDIS_SURFACES
         CHECK(!console_scanout_visible);
 #endif
-        CHECK(cuis_keyboard_event(0x2166) && !check_key(a,0x2166));
+        CHECK(tap_key(0x21));
         if (exiting) cuis_process_exit(&first);
         else {
             CHECK(cuis_display_lock(a,1,0) == E_OK && cuis_background(a,0) == E_OK);

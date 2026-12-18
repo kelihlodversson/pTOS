@@ -196,7 +196,7 @@ LONG aes_poll_wait(LONG fd, LONG session, CUIS_POLL_REQUEST *request, CUIS_POLL_
     }
     if (!tracking_mode || !mouse_nesting || nesting < 2 || gesture_at >= gesture_count || input_error)
         return EACCDN;
-    record->key = record->clicks = record->modifiers = 0;
+    record->reserved_key = record->clicks = record->modifiers = 0;
     record->x = gesture[gesture_at].x;
     record->y = gesture[gesture_at].y;
     record->buttons = gesture[gesture_at].buttons;

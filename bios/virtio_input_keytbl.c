@@ -34,13 +34,24 @@ void virtio_input_keytbl_init(void)
     for (i = 1; i <= VIRTIO_INPUT_KEYTBL_IDENTITY_MAX; i++)
         virtio_input_keytbl[i] = (UBYTE)i;
 
-    /* KEY_KPASTERISK (keypad *) is the one evdev code in the identity range
-     * above whose Atari scancode (0x37) has a special, non-key meaning:
-     * bios/ikbd.c reads it as "mouse button 3" and routes it to mousexvec()
-     * instead of normal key handling. The numeric keypad is out of scope for
-     * this driver, so drop this one code back to 0 (unmapped) rather than
-     * letting it fire a phantom middle-click. */
-    virtio_input_keytbl[55] = 0;
+    /* Atari keypad scancodes distinguish digits from navigation keys.
+     * The multiply key uses 0x66 because 0x37 denotes an IKBD middle-click. */
+    virtio_input_keytbl[55] = 0x66;   /* Multiply */
+    virtio_input_keytbl[71] = 0x67;   /* 7 */
+    virtio_input_keytbl[72] = 0x68;
+    virtio_input_keytbl[73] = 0x69;
+    virtio_input_keytbl[74] = 0x4a;   /* Minus */
+    virtio_input_keytbl[75] = 0x6a;   /* 4 */
+    virtio_input_keytbl[76] = 0x6b;
+    virtio_input_keytbl[77] = 0x6c;
+    virtio_input_keytbl[78] = 0x4e;   /* Plus */
+    virtio_input_keytbl[79] = 0x6d;   /* 1 */
+    virtio_input_keytbl[80] = 0x6e;
+    virtio_input_keytbl[81] = 0x6f;
+    virtio_input_keytbl[82] = 0x70;   /* 0 */
+    virtio_input_keytbl[83] = 0x71;   /* Decimal */
+    virtio_input_keytbl[96] = 0x72;   /* Enter */
+    virtio_input_keytbl[98] = 0x65;   /* Divide */
 
     /* Match the PS/2 and USB mappings for PC function keys. */
     virtio_input_keytbl[87] = IKBD_KEY_HELP;  /* KEY_F11 -> Help */
@@ -48,10 +59,7 @@ void virtio_input_keytbl_init(void)
 
     /* Navigation cluster: evdev numbers these from the AT "E0-prefixed"
      * extended set, which doesn't line up with the identity block above.
-     * Atari's IKBD has its own fixed codes for the same keys (see
-     * bios/ikbd.c's private KEY_HOME/KEY_UPARROW/KEY_LTARROW/KEY_RTARROW/
-     * KEY_DNARROW/KEY_INSERT/KEY_DELETE #defines -- duplicated here as
-     * literals since those macros aren't exported via ikbd.h). */
+     * Atari's IKBD has its own fixed scancodes for these keys. */
     virtio_input_keytbl[102] = 0x47;   /* KEY_HOME   -> KEY_HOME    */
     virtio_input_keytbl[103] = 0x48;   /* KEY_UP     -> KEY_UPARROW */
     virtio_input_keytbl[104] = IKBD_KEY_KP_LPAREN;  /* KEY_PAGEUP */
@@ -68,9 +76,8 @@ void virtio_input_keytbl_init(void)
     virtio_input_keytbl[97]  = 0x1d;   /* KEY_RIGHTCTRL -> KEY_CTRL */
     virtio_input_keytbl[100] = 0x38;   /* KEY_RIGHTALT  -> KEY_ALT  */
 
-    /* Out of scope for this driver (see design doc): numeric keypad,
-     * F13 and above, multimedia keys, Meta/Super. Left at 0 (unmapped, i.e.
-     * KDEBUG-logged and dropped by virtio_input.c, not "scancode 0"). */
+    /* Native-only keys such as Meta and media keys are mapped separately
+     * by virtio_input_handle_key(). */
 }
 
 #endif /* CONF_WITH_VIRTIO_INPUT */

@@ -11,7 +11,7 @@ int main(void)
             maps[table][scan] = (UBYTE)(scan+table*64);
             if (keyboard_map_lookup(scan,table) != maps[table][scan]) return 2;
         }
-    if (keyboard_map_lookup(128,0) != EINVAL || keyboard_map_lookup(0,3) != EINVAL ||
+    if (keyboard_map_lookup(128,0) != EINVAL || keyboard_map_lookup(0,14) != EINVAL ||
         keyboard_map_lookup(1ULL << 32,0) != EINVAL || keyboard_map_lookup(0,1ULL << 32) != EINVAL ||
         keyboard_map_lookup(~0ULL,0) != EINVAL) return 3;
     maps[1][46] = 'C';

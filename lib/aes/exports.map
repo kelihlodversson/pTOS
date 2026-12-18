@@ -24,6 +24,8 @@
         mt_evnt_mesag_16;
         mt_evnt_mouse;
         mt_evnt_multi;
+        mt_evnt_key_state;
+        mt_evnt_key_global;
         mt_evnt_multi_16;
         mt_evnt_prepare_68k;
         mt_evnt_timer;

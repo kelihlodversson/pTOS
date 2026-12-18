@@ -39,7 +39,7 @@ static UQUAD gemdos(ULONG function, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
         committed++;
         if (commit_result) return commit_result;
         out->generation = generation;
-        out->events = CUIS_READY_KEY | CUIS_READY_TIMER;
+        out->events = CUIS_READY_RECT1 | CUIS_READY_TIMER;
         return sizeof(*out);
     }
     assert(c == CUIS_FD_DISARM && *(const UQUAD *)(uintptr_t)b == generation);
@@ -66,7 +66,7 @@ static LONG wait_for(ULONG mask, QUAD timeout)
 
 int main(void)
 {
-    const ULONG mask = CUIS_READY_KEY | CUIS_READY_TIMER;
+    const ULONG mask = CUIS_READY_RECT1 | CUIS_READY_TIMER;
 
     gui_events = file_events = PTOS_POLLIN;
     assert(wait_for(mask,-1) == (LONG)mask && committed == 1 && !disarmed);

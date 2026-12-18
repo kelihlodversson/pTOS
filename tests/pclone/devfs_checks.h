@@ -71,6 +71,8 @@ static void test_device_nodes(void)
                      "direct console node respects read-only access");
     if (fd >= 0) (void)Fclose(fd);
     test_console_access();
+    ptest_assert_msg(Fopen("V:/dev/kbd", 0) < 0 && Fopen("V:/dev/kbd", 1) < 0,
+                     "only CUIS sessions can open the read-only keyboard stream");
     ptest_assert_msg(Fcreate("V:/dev/stray", 0) < 0 && Fdelete("V:/dev/null") < 0,
                      "only the kernel manages devfs nodes");
 
@@ -87,7 +89,9 @@ static void test_device_nodes(void)
             if (entry.type == DENT_T_CHR) {
                 ptest_assert_msg((info.mode & 0170000) == 0020000 && info.rdev,
                                  "character node reports mode and device number");
-                chars++;
+                if (!strcmp(name, "kbd"))
+                    ptest_assert_msg(!(info.mode & 0222), "keyboard node is read-only");
+                else chars++;
             } else if (entry.type == DENT_T_BLK) {
                 ptest_assert_msg((info.mode & 0170000) == 0060000 && info.rdev && info.blksize,
                                  "block node reports mode, device number and sector size");

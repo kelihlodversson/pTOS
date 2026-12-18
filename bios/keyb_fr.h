@@ -225,7 +225,7 @@ static const UBYTE keytbl_fr_dead1[] = {
     ' ', 0xb9, DEAD(1), 0xb9, 0
 };
 
-static const UBYTE * const keytbl_fr_dead[] = {
+static const UBYTE * const keytbl_fr_dead[DEADMAX - DEADMIN + 1] = {
     keytbl_fr_dead0,
     keytbl_fr_dead1,
 };

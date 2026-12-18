@@ -46,13 +46,13 @@ minus one imposes no deadline. The caller owns the `PTOS_POLLFD` array
 and keeps it valid until the wait returns. The implementation uses each
 input `fd` and `events` and writes `revents`. Nonzero `revents` contribute
 `MU_IO`. The first poll captures each descriptor binding. If a descriptor
-is closed and reused during the wait, it reports `PTOS_POLLNVAL`. The two
-internal slots are reserved for CUIS and the AES socket when messaging is
-requested.
+is closed and reused during the wait, it reports `PTOS_POLLNVAL`. The
+first internal slot is reserved for CUIS. Messaging and keyboard requests
+reserve a further slot each for the AES socket and keyboard stream.
 
 Mouse and modifier fields are reported on a successful event return.
 The key, click count and message fields are valid with `MU_KEYBD`,
-`MU_BUTTON` and `MU_MESAG` respectively. The message field describes
+`MU_BUTTON` and `MU_MESAG` respectively. The extended keyboard field is valid with `MU_KEYBD_EXT`. See [Keyboard input](keyboard.md). The message field describes
 the record without consuming it. The application can size a destination
 after the wait, then read the record without changing the prior result.
 

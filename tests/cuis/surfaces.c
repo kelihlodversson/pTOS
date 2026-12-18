@@ -11,9 +11,8 @@ static int surface_checks(void)
     CHECK(test_surface_install(b,20) == E_OK);
     CHECK((test_surface_work(b,TRUE) & (CUIS_SURFACE_OWNED|CUIS_SURFACE_DIRTY)) == 3);
     CHECK(cuis_surface_service(CUIS_SURFACE_STATUS,b,CUIS_SURFACE_PEEK,0) == CUIS_SURFACE_OWNED);
-    CHECK(!focus_window && cuis_keyboard_event(0x1e0061));
+    CHECK(!focus_window && tap_key(0x1e));
     CHECK(test_surface_install(b,20) == E_OK);
-    CHECK(!check_key(b,0x1e0061));
     CHECK(cuis_surface_service(CUIS_SURFACE_STATUS,b,3,0) == EINVAL);
     run = &first;
     CHECK(cuis_display_lock(a,1,1) == E_OK);

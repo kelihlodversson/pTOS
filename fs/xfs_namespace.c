@@ -1397,6 +1397,7 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create,
 {
     XFS_FILE *file;
     LONG rc;
+    BOOL process_private = FALSE;
 
     rc = process_files_change_admission(run);
     if (rc < 0)
@@ -1407,8 +1408,11 @@ static LONG xfs_open_path(const char *path, UWORD mode, UWORD attr, BOOL create,
 #if CONF_WITH_VOLUMEFS
     if (devfs_is_legacy_character(&file->fp.fc))
         mode = (mode & ~MODE_FAC) | (file->fp.flags & MODE_FAC);
+#if CONF_WITH_CUIS
+    process_private = devfs_is_keyboard(&file->fp.fc);
 #endif
-    rc = xfs_alloc_handle(file, mode, FALSE, 0, max_fd);
+#endif
+    rc = xfs_alloc_handle(file, mode, process_private, 0, max_fd);
     if (rc < 0) {
         XFS_CLEANUP_BEGIN(scope);
         xfs_close_file(file);

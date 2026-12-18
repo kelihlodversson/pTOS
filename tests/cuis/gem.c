@@ -188,7 +188,7 @@ static int endpoint_poll_checks(LONG primary, LONG extra)
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),1,0) < 0);
     GEM_TEST_CHECK(PROC(GEMDOS_FPOLL_TIME64,(uintptr_t)pollfds,3,0,0) == 2);
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == sizeof(record));
-    GEM_TEST_CHECK(record.generation == request.generation && (record.events & CUIS_READY_MESSAGE) && !record.key && !record.clicks);
+    GEM_TEST_CHECK(record.generation == request.generation && (record.events & CUIS_READY_MESSAGE) && !record.reserved_key && !record.clicks);
     GEM_TEST_CHECK(PROC(0x3f,other,sizeof(record),(uintptr_t)&record,0) == EAGAIN);
     {
         PTOS_SOCKET_RECORD head = {0};

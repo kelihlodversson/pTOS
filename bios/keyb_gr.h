@@ -154,7 +154,7 @@ static const UBYTE keytbl_gr_dead1[] = {
     DEAD(1), ':', 0
 };
 
-static const UBYTE * const keytbl_gr_dead[] = {
+static const UBYTE * const keytbl_gr_dead[DEADMAX - DEADMIN + 1] = {
     keytbl_gr_dead0,
     keytbl_gr_dead1,
 };

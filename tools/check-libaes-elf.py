@@ -68,6 +68,7 @@ def check(library, archive, clients):
             definitions.add(fields[2])
     native_only = {
         "mt_appl_abandon_68k", "mt_appl_init_68k", "mt_appl_peer_endpoint", "mt_appl_private_fd_68k",
+        "mt_evnt_key_global", "mt_evnt_key_state",
         "mt_evnt_prepare_68k", "mt_graf_surface_handle", "mt_graf_xor_begin", "mt_graf_xor_end",
         "mt_fslx_68k_direct", "mt_fslx_enable_68k", "mt_fnts_68k_direct", "mt_fnts_enable_68k",
         "mt_fnts_create", "mt_fnts_delete", "mt_fnts_open", "mt_fnts_close",

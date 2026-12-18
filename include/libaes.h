@@ -88,6 +88,8 @@ extern "C" {
 #define MU_MESAG 0x0010
 #define MU_TIMER 0x0020
 #define MU_IO 0x10000UL
+#define MU_KEYBD_EXT 0x20000UL
+#include "aes_key_event.h"
 #define AES_LEGACY_BYTES 0x10000UL /* Name of an opaque legacy stream fragment. */
 #define AES_LEGACY_BYTES 0x10000UL /* Name of an opaque legacy stream fragment. */
 
@@ -113,6 +115,7 @@ struct EVNT_MULTI_OPTS {
 struct EVNT_MULTI_OUTPUT {
     int16_t x, y, buttons, modifiers, key, clicks;
     struct AES_MESSAGE_INFO message;
+    AES_KEY_EVENT keyboard;
 };
 #ifndef MO_ENTER
 #define MO_ENTER 0
@@ -170,6 +173,8 @@ int32_t mt_appl_write(int16_t id, uint32_t name, const uint8_t *data, size_t siz
 int32_t mt_appl_read(uint8_t *data, size_t capacity, AESGLOBAL *global);
 int32_t mt_appl_broadcast(uint32_t name, const uint8_t *data, size_t size, AESGLOBAL *global);
 int32_t mt_evnt_mesag(struct AES_MESSAGE_INFO *message, AESGLOBAL *global);
+int32_t mt_evnt_key_state(KBD_STATE *state, AESGLOBAL *global);
+int32_t mt_evnt_key_global(const KBD_STATE *chord, int enable, AESGLOBAL *global);
 int32_t mt_evnt_multi(uint32_t flags, const struct EVNT_MULTI_OPTS *opts,
                      struct EVNT_MULTI_OUTPUT *out, AESGLOBAL *global);
 /* Classic trap adapters call these entry points independently of the
