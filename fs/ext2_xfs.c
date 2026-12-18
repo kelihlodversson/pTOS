@@ -510,6 +510,7 @@ static long _cdecl
 e_chown (fcookie *fc, int uid, int gid)
 {
     COOKIE *c = (COOKIE *) fc->index;
+    BOOL changed = FALSE;
 
     REQUIRE_EXT2_MEDIA(fc);
 
@@ -522,13 +523,17 @@ e_chown (fcookie *fc, int uid, int gid)
         return EACCES;
 
     if (uid != -1) {
+        changed = le2cpu16(c->in.i_uid) != uid || c->in.osd2.linux2.l_i_uid_high;
         c->in.i_uid = cpu2le16(uid);
         c->in.osd2.linux2.l_i_uid_high = 0;
     }
     if (gid != -1) {
+        changed = changed || le2cpu16(c->in.i_gid) != gid || c->in.osd2.linux2.l_i_gid_high;
         c->in.i_gid = cpu2le16(gid);
         c->in.osd2.linux2.l_i_gid_high = 0;
     }
+    if (changed)
+        ext2_clear_regular_setid(c);
 
     c->in.i_ctime = cpu2le32 (CURRENT_TIME);
 

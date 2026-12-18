@@ -94,7 +94,8 @@ LONG ext2_truncate(COOKIE *inode, ULONG size)
 
     if (!EXT2_ISREG(mode) && !EXT2_ISDIR(mode) && !EXT2_ISLNK(mode))
         return EACCES;
-    ext2_clear_write_privileges(inode);
+    if (p_geteuid())
+        ext2_clear_regular_setid(inode);
     if (EXT2_ISLNK(mode) && le2cpu32(inode->in.i_size) < sizeof(inode->in.i_block) &&
         le2cpu32(inode->in.i_blocks) <= (inode->in.i_file_acl ? blocksize >> 9 : 0)) {
         memset(inode->in.i_block,0,sizeof(inode->in.i_block));

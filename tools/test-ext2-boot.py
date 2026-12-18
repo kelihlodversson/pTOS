@@ -12,7 +12,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIVILEGE_FILES = ("PrivWrite", "PrivShrink", "PrivGrow", "PrivOpen")
+PRIVILEGE_FILES = ("PrivWrite", "PrivShrink", "PrivGrow", "PrivOpen", "PrivChown", "PrivChgrp")
 
 
 def checked(*args):
@@ -62,6 +62,8 @@ def make_ext2(work, blocksize, inode_size, revision):
             checked("debugfs", "-w", "-R", f"set_inode_field /{name} {change}", volume)
     for name in PRIVILEGE_FILES:
         checked("debugfs", "-w", "-R", f"set_inode_field /{name} mode 0106777", volume)
+    checked("debugfs", "-w", "-R", "set_inode_field /PrivChown uid 66536", volume)
+    checked("debugfs", "-w", "-R", "set_inode_field /PrivChgrp gid 66536", volume)
     padded_entries = (("/PADDED", 9, b"!"), ("/GapWrite.dat", 1, b"!" * 63),
                       ("/GapSize.dat", 1, b"!" * 63))
     for name, offset, padding in padded_entries:

@@ -244,7 +244,8 @@ static long _cdecl e_write(FILEPTR *f, const char *buf, long bytes)
     if (done) {
         if (pos > le2cpu32(c->in.i_size))
             c->in.i_size = cpu2le32(pos);
-        ext2_clear_write_privileges(c);
+        if (p_geteuid())
+            ext2_clear_regular_setid(c);
         c->in.i_ctime = c->in.i_mtime = cpu2le32(CURRENT_TIME);
         mark_inode_dirty(c);
         f->pos = pos;
@@ -336,7 +337,8 @@ long _cdecl ext2_ioctl(FILEPTR *f, UWORD command, void *buffer, ULONG size)
     rc = ext2_zero_gap(c,length);
     if (rc < 0)
         return rc;
-    ext2_clear_write_privileges(c);
+    if (p_geteuid())
+        ext2_clear_regular_setid(c);
     c->in.i_size = cpu2le32(length);
     c->in.i_ctime = c->in.i_mtime = cpu2le32(CURRENT_TIME);
     mark_inode_dirty(c);

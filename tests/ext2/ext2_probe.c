@@ -125,6 +125,14 @@ static int review_regressions(void)
     CHECK(file_privilege_probe() == 0);
     CHECK(Pseteuid(0) == 0 && Psetegid(0) == 0);
     CHECK(read_byte("D:\\WideUid.dat") == 'p' && read_byte("D:\\WideGid.dat") == 'p');
+    CHECK(stat64("D:\\PrivChown",&info) == 0 && info.st_uid == 66536UL && (info.st_mode & 06000) == 06000);
+    CHECK(Fchown("D:\\PrivChown",1000,-1) == 0);
+    CHECK(stat64("D:\\PrivChown",&info) == 0 && info.st_uid == 1000 && (info.st_mode & 06777) == 0777);
+    CHECK(stat64("D:\\PrivChgrp",&info) == 0 && info.st_gid == 66536UL && (info.st_mode & 06000) == 06000);
+    CHECK(Fchown("D:\\PrivChgrp",-1,1000) == 0);
+    CHECK(stat64("D:\\PrivChgrp",&info) == 0 && info.st_gid == 1000 && (info.st_mode & 06777) == 0777);
+    CHECK(Fchown("D:\\GROUPDIR",1000,-1) == 0);
+    CHECK(stat64("D:\\GROUPDIR",&info) == 0 && info.st_uid == 1000 && info.st_gid == 100000UL && (info.st_mode & 02000));
     return 0;
 }
 

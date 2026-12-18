@@ -301,11 +301,11 @@ LONG ext2_sync_inode(COOKIE *inode)
     return rc < 0 ? rc : xfs_bio_flush(inode->dev);
 }
 
-void ext2_clear_write_privileges(COOKIE *inode)
+void ext2_clear_regular_setid(COOKIE *inode)
 {
     unsigned mode = le2cpu16(inode->in.i_mode);
 
-    if (EXT2_ISREG(mode) && (mode & (S_ISUID | S_ISGID)) && p_geteuid()) {
+    if (EXT2_ISREG(mode) && (mode & (S_ISUID | S_ISGID))) {
         inode->in.i_mode = cpu2le16(mode & ~(S_ISUID | S_ISGID));
         mark_inode_dirty(inode);
     }
