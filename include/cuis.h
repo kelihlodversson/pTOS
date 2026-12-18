@@ -28,7 +28,8 @@
 #define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
 /* Optional sixth INPUT_STATE argument. The low nibble remains the BIOS
- * Shift, Control and Alternate state. Extended bits identify physical keys. */
+ * Shift, Control and Alternate state. The focused or capturing session can
+ * also read the extended physical modifier bits. */
 #define CUIS_INPUT_EXTENDED_MODIFIERS 1UL
 #define CUIS_MOD_LEGACY_MASK 0x0fUL
 #define CUIS_MOD_LEFT_ALT  0x100UL

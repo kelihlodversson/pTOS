@@ -348,6 +348,16 @@ static BOOL mapped_display(void)
 }
 #endif
 
+/* Preserve the routing decision while keyboard focus moves independently. */
+static CUIS_CLIENT *primary_capture_client(void)
+{
+    if (!(pointer_buttons & 1) || pointer_suppressed || pointer_legacy_drag) return NULL;
+    if (mouse_owner) return mouse_owner;
+    if (pointer_capture && !pointer_activation_drag && !pointer_control_drag)
+        return pointer_capture->client;
+    return NULL;
+}
+
 /* Resolve the current pointer form independently of scanout availability. */
 static const MFORM *pointer_presentation(BOOL *hidden)
 {
@@ -578,10 +588,7 @@ LONG cuis_tracking_preview(UQUAD session, UQUAD fd, UQUAD x, UQUAD y)
         clear_tracking_preview();
         result = E_OK;
     } else if (console_owner || console_process.file.owned || !cdis_console_ready() ||
-               !(pointer_buttons & 1) || pointer_suppressed || pointer_legacy_drag ||
-               (mouse_owner ? mouse_owner != client :
-                !pointer_capture || pointer_capture->client != client ||
-                pointer_activation_drag || pointer_control_drag)) {
+               primary_capture_client() != client) {
         result = EACCDN;
     } else {
         CDIS_IMAGE *old = tracking_preview.layer.image;
@@ -3304,6 +3311,13 @@ static CUIS_CLIENT *peer_lookup(UQUAD key, UQUAD handle, const char *label, ULON
     return selected;
 }
 
+static BOOL may_read_live_physical_modifiers(CUIS_CLIENT *client)
+{
+    return !console_owner && (primary_capture_client() == client ||
+        (pointer_buttons && (background_capture == client || surface_capture == client)) ||
+        (keyboard_owner ? keyboard_owner : peer_lookup(CUIS_PEER_ACTIVE,0,NULL,0)) == client);
+}
+
 /* Return one coherent record, including for label lookup and enumeration.
  * No peer pointer survives a user copy. */
 LONG cuis_peer_service(ULONG function, UQUAD session, UQUAD handle, UQUAD key, UQUAD address, UQUAD length)
@@ -3980,6 +3994,9 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
     CUIS_WINDOW *control;
     LONG result = 0;
     if (wait->client->retired) return 0;
+    /* Rearm from the released state before reading a subsequent gesture. */
+    if ((wait->events & CUIS_READY_CAPTURE_LOST) && wait->client->capture_lost)
+        return CUIS_READY_CAPTURE_LOST;
     if ((wait->events & CUIS_READY_TIMER) && fpoll_now() - wait->timer_deadline < (1ULL << 63))
         result |= CUIS_READY_TIMER;
     if (wait->window) {
@@ -3993,8 +4010,6 @@ static LONG session_ready(CUIS_SESSION_WAIT_STATE *wait)
         result |= wait->input->ready;
 
     }
-    if ((wait->events & CUIS_READY_CAPTURE_LOST) && wait->client->capture_lost)
-        result |= CUIS_READY_CAPTURE_LOST;
     if ((wait->events & CUIS_READY_MESSAGE) &&
         wait->client->message_socket && unix_socket_mailbox_ready(wait->client->handle))
         result |= CUIS_READY_MESSAGE;
@@ -4044,6 +4059,7 @@ static BOOL resume_adoption_invalid(CUIS_SESSION_WAIT_STATE *wait)
 static LONG session_input_error(CUIS_SESSION_WAIT_STATE *wait)
 {
     CUIS_CLIENT *client = wait->client;
+    if ((wait->events & CUIS_READY_CAPTURE_LOST) && client->capture_lost) return E_OK;
     if (wait->window && (wait->window->retired || !wait->window->visible)) return EACCDN;
     if (resume_adoption_invalid(wait)) return EAGAIN;
     if (!(wait->events & CUIS_READY_BUTTON)) return E_OK;
@@ -4371,14 +4387,16 @@ static LONG endpoint_commit(FILEPTR *file, VADDR output, UQUAD generation)
                 record.buttons = pointer_buttons;
                 record.modifiers = cuis_input_modifiers() | cuis_keyboard_pointer_modifiers();
             }
-            if (!wait->extended_modifiers) record.modifiers &= CUIS_MOD_LEGACY_MASK;
+            if (!wait->extended_modifiers ||
+                (!(ready & CUIS_READY_INPUT) && !may_read_live_physical_modifiers(client)))
+                record.modifiers &= CUIS_MOD_LEGACY_MASK;
             /* The pinned copy is bounded and cannot yield. No driver or
              * scheduler owner lock spans it. IRQ exclusion keeps the sampled
              * key, focus and history prefix exact until the dequeue. */
             if (!kproc_user_copy_write(&copy,&record)) result = EIMBA;
             else {
                 if (ready & CUIS_READY_CAPTURE_LOST) client->capture_lost = FALSE;
-                if (wait->events & CUIS_READY_INPUT) {
+                else if (wait->events & CUIS_READY_INPUT) {
                     if (commit_session_input(wait,ready))
                         panic("CUIS endpoint: admitted input changed after copy");
                     if ((ready & CUIS_READY_BUTTON) && wait->input->buttons == pointer_buttons &&
@@ -4583,7 +4601,8 @@ LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD mod
     sy = pointer_y;
     sb = pointer_buttons;
     sm = cuis_input_modifiers();
-    if (options == CUIS_INPUT_EXTENDED_MODIFIERS) sm |= cuis_keyboard_pointer_modifiers();
+    if (options == CUIS_INPUT_EXTENDED_MODIFIERS && may_read_live_physical_modifiers(client))
+        sm |= cuis_keyboard_pointer_modifiers();
     copied = kproc_copy_to_user(x, &sx, sizeof(sx)) && kproc_copy_to_user(y, &sy, sizeof(sy)) &&
              kproc_copy_to_user(buttons, &sb, sizeof(sb)) && kproc_copy_to_user(modifiers, &sm, sizeof(sm));
     cuis_input_unlock(flags);

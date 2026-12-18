@@ -430,6 +430,8 @@ static int composition_checks(void)
 static int tracking_preview_checks(void)
 {
     CUIS_POINTER_STATE event;
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT result;
     CUIS_WINDOW *tracked;
     CUIS_CLIENT *owner;
     LONG sa, sb, wa, wb;
@@ -478,10 +480,18 @@ static int tracking_preview_checks(void)
     CHECK(cuis_pointer_packet(5,0,1,NULL,NULL) && window_at(6,1)->client != owner);
     input_modifiers = 4;
     CHECK(cuis_state_service(sa,0x1000,0x1004,0x1008,0x100c,0) == E_OK && copied[3] == 4);
+    CHECK(cuis_keyboard_physical(KBD_LEFT_META,TRUE) == 1);
+    CHECK(cuis_state_service(sa,0x1000,0x1004,0x1008,0x100c,CUIS_INPUT_EXTENDED_MODIFIERS) == E_OK &&
+          copied[3] == (4|CUIS_MOD_META));
+    CHECK(cuis_keyboard_physical(KBD_LEFT_META,FALSE) == 1);
     CHECK(cuis_pointer_packet(1,0,1,NULL,NULL));
     input_modifiers = 2;
     CHECK(cuis_pointer_packet(0,0,0,NULL,NULL));
     CHECK(!tracking_preview.owner && !test_images[0].refs && !owner->capture_lost);
+    CHECK(cuis_keyboard_physical(KBD_LEFT_META,TRUE) == 1);
+    CHECK(cuis_state_service(sa,0x1000,0x1004,0x1008,0x100c,CUIS_INPUT_EXTENDED_MODIFIERS) == E_OK &&
+          copied[3] == 2);
+    CHECK(cuis_keyboard_physical(KBD_LEFT_META,FALSE) == 1);
     CHECK(cuis_tracking_preview(sa,0,0,0) == EACCDN);
     CHECK(!find_handle(sb)->edge_count);
     pass = 0;
@@ -513,6 +523,17 @@ static int tracking_preview_checks(void)
         CHECK(!pointer_capture && !tracking_preview.owner && !test_images[0].refs && pointer_suppressed);
         CHECK(cuis_tracking_preview(sa,0,0,0) == EACCDN);
         CHECK(cuis_pointer_packet(0,0,0,NULL,NULL) && !pointer_suppressed);
+        if (!pass) {
+            CHECK(cuis_window_service(CUIS_WINDOW_SHOW,wa,0,0,0,0) == E_OK);
+            CHECK(cuis_pointer_packet(0,0,1,NULL,NULL) && cuis_pointer_packet(0,0,0,NULL,NULL));
+            request.events = CUIS_READY_BUTTON | CUIS_READY_CAPTURE_LOST;
+            request.button_mask = 1; request.button_state = 1;
+            request.clicks = request.invert = 1;
+            CHECK(read_cuis_event(sa,&request,&result) == CUIS_READY_CAPTURE_LOST && owner->edge_count == 2);
+            request.generation = request.binding = request.initial_events = 0;
+            request.button_state = 0;
+            CHECK(read_cuis_event(sa,&request,&result) == CUIS_READY_BUTTON && result.buttons == 1);
+        }
     }
     cuis_process_exit(&second);
     input_modifiers = 0;

@@ -106,7 +106,7 @@ void cdis_image_release(CDIS_IMAGE *image)
 
     if (!image) return;
     irq = kowner_irq_save();
-    if (image->frame_pins) {
+    if (image->frame_pins && !image->deferred_references) {
         defer_reference(image);
         kowner_irq_restore(irq);
         return;
