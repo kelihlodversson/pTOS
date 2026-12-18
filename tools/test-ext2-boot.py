@@ -36,6 +36,8 @@ def make_ext2(work, blocksize, inode_size, revision):
     (seed / "APPENDONLY").mkdir()
     (seed / "PADDED").mkdir()
     (seed / "PADDED" / "KEEP").write_bytes(b"k")
+    (seed / "RenameFile").write_bytes(b"t")
+    (seed / "RenameDir").mkdir()
     # Keep the reserve within e2fsck's valid range while leaving precisely
     # one allocatable block for the rollback probe's ordinary account.
     with (seed / "filler").open("wb") as filler:
@@ -64,6 +66,8 @@ def make_ext2(work, blocksize, inode_size, revision):
         checked("debugfs", "-w", "-R", f"set_inode_field /{name} mode 0106777", volume)
     checked("debugfs", "-w", "-R", "set_inode_field /PrivChown uid 66536", volume)
     checked("debugfs", "-w", "-R", "set_inode_field /PrivChgrp gid 66536", volume)
+    for name in ("RenameFile", "RenameDir"):
+        checked("debugfs", "-w", "-R", f"set_inode_field /{name} ctime @946684800", volume)
     padded_entries = (("/PADDED", 9, b"!"), ("/GapWrite.dat", 1, b"!" * 63),
                       ("/GapSize.dat", 1, b"!" * 63))
     for name, offset, padding in padded_entries:

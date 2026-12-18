@@ -87,6 +87,10 @@ static BOOL valid_alias(WORD alias)
 const struct ptos_xfs_mount *xfs_block_mount(WORD device)
 {
 #if CONF_WITH_EXT2
+    /* A rescan can change the partition type before the old driver has
+     * released its BIO acquisition. Retire that driver before dispatch. */
+    if (xfs_bio_media_invalidated(device))
+        xfs_retire_block_mounts(device);
     if (ext2_partition(device))
         return ext2_mount();
 #else
@@ -1805,7 +1809,7 @@ void xfs_invalidate_block_drive(const struct ptos_xfs_mount *mount, WORD drive)
 
         if (!entry->cwd.mount)
             continue;
-        binding = xfs_alias(entry->drive);
+        binding = xfs_aliases[entry->drive];
         if ((binding.mount == mount && binding.device == drive) ||
             (entry->cwd.mount == mount && ptos_xfs_dir_cookie(&entry->cwd)->dev == drive))
             xfs_invalidate_cwd(entry);
@@ -1819,6 +1823,15 @@ void xfs_invalidate_block_drive(const struct ptos_xfs_mount *mount, WORD drive)
 void xfs_invalidate_fat_drive(WORD drive)
 {
     xfs_invalidate_block_drive(mint_fat_mount(),drive);
+}
+
+void xfs_retire_block_mounts(WORD drive)
+{
+#if CONF_WITH_EXT2
+    ext2_retire(drive);
+#endif
+    mint_fat_retire(drive);
+    xfs_invalidate_fat_drive(drive);
 }
 
 /* ------------------------------------------------------------------ */

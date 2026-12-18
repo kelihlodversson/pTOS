@@ -66,7 +66,7 @@ static int review_regressions(void)
     const char *path = "D:\\New readonly.dat";
     long fd, gap_size = 63, space[4];
     unsigned i;
-    struct stat64 info;
+    struct stat64 info, before_rename;
 
     fd = Fopen("D:\\Readme",0x10);
     CHECK(fd >= 0 && Fopen("D:\\hard link to Readme",0x402) == -36);
@@ -107,6 +107,13 @@ static int review_regressions(void)
     for (i = 1; i < 63; i++) CHECK(actual[i] == 0);
     CHECK(Fclose(fd) == 0);
     CHECK(Dcreate("D:\\Old") == 0 && Dcreate("D:\\New") == 0);
+    CHECK(stat64("D:\\RenameFile",&before_rename) == 0);
+    CHECK(Frename(0,"D:\\RenameFile","D:\\RenamedFile") == 0);
+    CHECK(stat64("D:\\RenamedFile",&info) == 0 && info.st_ctime > before_rename.st_ctime);
+    CHECK(stat64("D:\\RenameDir",&before_rename) == 0);
+    CHECK(Frename(0,"D:\\RenameDir","D:\\Old\\RenamedDir") == 0);
+    CHECK(stat64("D:\\Old\\RenamedDir",&info) == 0 && info.st_ctime > before_rename.st_ctime);
+    CHECK(Ddelete("D:\\Old\\RenamedDir") == 0);
     CHECK(Dcreate("D:\\Old\\Child") == 0);
     fd = Fcreate("D:\\New\\MARKER",0);
     CHECK(fd >= 0 && Fwrite(fd,1,"n") == 1 && Fclose(fd) == 0);

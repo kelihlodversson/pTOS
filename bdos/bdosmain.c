@@ -32,7 +32,6 @@
 #include "process_files.h"
 #include "../lib/pt-libc/include/mint/fopen.h"
 #include "xfs_namespace.h"
-#include "mint_fat.h"
 #include "directory.h"
 #include "xfs_namespace.h"
 #include "../lib/pt-libc/include/mint/dreadents.h"
@@ -617,8 +616,7 @@ LONG fs_media_changed(WORD drive)
 #endif
     if (drive < 0 || drive >= BLKDEVNUM)
         return EDRIVE;
-    mint_fat_retire(drive);
-    xfs_invalidate_fat_drive(drive);
+    xfs_retire_block_mounts(drive);
     if (!drvtbl[drive])
         return E_OK;
     if (drive < 0 || drive >= BLKDEVNUM || !drvtbl[drive])

@@ -40,8 +40,6 @@
     if (media < 0) return media; \
 } while (0)
 
-static void ext2_retire(WORD dev);
-
 static long _cdecl e_root       (int dev, fcookie *dir);
 
 static long _cdecl e_lookup     (fcookie *dir, const char *name, fcookie *fc);
@@ -1212,6 +1210,8 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     olddirc->in.i_ctime = olddirc->in.i_mtime = cpu2le32 (CURRENT_TIME);
     olddirc->in.i_flags = cpu2le32 (le2cpu32 (olddirc->in.i_flags) & ~EXT2_BTREE_FL);
     mark_inode_dirty (olddirc);
+    inode->in.i_ctime = olddirc->in.i_ctime;
+    mark_inode_dirty(inode);
 
     /* update directory cache */
     d_forget(olddirc,oldname);
@@ -1711,11 +1711,14 @@ out:
     return err;
 }
 
-static void ext2_retire(WORD dev)
+void ext2_retire(WORD dev)
 {
-    SI *s = super[dev];
+    SI *s;
 
+    if (dev < 0 || dev >= NUM_DRIVES || !(s = super[dev]))
+        return;
     super[dev] = NULL;
+    xfs_bio_media_lost(dev);
     d_inv_dir(dev);
     ext2_release_volume(s);
     ext2_retire_cookies(s);
@@ -1729,9 +1732,7 @@ static long _cdecl e_dskchng(int drive, int force)
 
     if (drive < 0 || drive >= NUM_DRIVES || !super[drive])
         return E_OK;
-    if (force)
-        xfs_bio_media_lost(drive);
-    rc = xfs_bio_check_media(drive);
+    rc = force ? E_CHNG : xfs_bio_check_media(drive);
     if (rc != E_CHNG)
         return rc;
     ext2_retire(drive);

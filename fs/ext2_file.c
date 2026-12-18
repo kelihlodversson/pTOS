@@ -158,14 +158,15 @@ e_close (FILEPTR *f, int pid)
     return E_OK;
 }
 
-static long ext2_read_at_cookie(COOKIE *c, ULONG offset, char *buf, LONG bytes)
+static long ext2_read_at_cookie(const fcookie *file, ULONG offset, char *buf, LONG bytes)
 {
+    COOKIE *c = (COOKIE *)file->index;
     SI *s = c->s;
     ULONG file_size = le2cpu32(c->in.i_size);
     ULONG blocksize = EXT2_BLOCK_SIZE(s);
     LONG done = 0;
 
-    if (!s->di || xfs_bio_check_media(s->dev) < 0)
+    if (ext2_media_status(file) < 0)
         return E_CHNG;
     if (offset >= file_size || bytes <= 0)
         return 0;
@@ -217,7 +218,7 @@ static long _cdecl e_write(FILEPTR *f, const char *buf, long bytes)
     ULONG pos = (f->flags & O_APPEND) ? le2cpu32(c->in.i_size) : (ULONG)f->pos;
     long done = 0, rc = E_OK;
 
-    if (!s->di || xfs_bio_check_media(s->dev) < 0)
+    if (ext2_media_status(&f->fc) < 0)
         return E_CHNG;
     if (s->s_flags & MS_RDONLY)
         return EROFS;
@@ -258,7 +259,7 @@ static long _cdecl e_write(FILEPTR *f, const char *buf, long bytes)
 static long _cdecl e_read(FILEPTR *f, char *buf, long bytes)
 {
     COOKIE *c = (COOKIE *)f->fc.index;
-    long rc = ext2_read_at_cookie(c,f->pos,buf,bytes);
+    long rc = ext2_read_at_cookie(&f->fc,f->pos,buf,bytes);
 
     if (rc > 0) {
         f->pos += rc;
@@ -275,7 +276,7 @@ static long _cdecl e_lseek(FILEPTR *f, long where, int whence)
     COOKIE *c = (COOKIE *)f->fc.index;
     QUAD position = where;
 
-    if (!c->s->di || xfs_bio_check_media(c->dev) < 0)
+    if (ext2_media_status(&f->fc) < 0)
         return E_CHNG;
     if (whence == SEEK_CUR)
         position += f->pos;
@@ -291,14 +292,14 @@ static long _cdecl e_lseek(FILEPTR *f, long where, int whence)
 
 long _cdecl ext2_read_at(const FILEPTR *f, ULONG offset, void *buffer, LONG count)
 {
-    return ext2_read_at_cookie((COOKIE *)f->fc.index,offset,buffer,count);
+    return ext2_read_at_cookie(&f->fc,offset,buffer,count);
 }
 
 long _cdecl ext2_backing_size(const FILEPTR *f, ULONG *size)
 {
     COOKIE *c = (COOKIE *)f->fc.index;
 
-    if (!c->s->di || xfs_bio_check_media(c->dev) < 0)
+    if (ext2_media_status(&f->fc) < 0)
         return E_CHNG;
     if (!EXT2_ISREG(le2cpu16(c->in.i_mode)) || (f->flags & O_RWMODE) == O_WRONLY)
         return EACCES;
@@ -326,7 +327,7 @@ long _cdecl ext2_ioctl(FILEPTR *f, UWORD command, void *buffer, ULONG size)
     memcpy(&length,buffer,sizeof(length));
     if (length < 0)
         return ERANGE;
-    if (!c->s->di || xfs_bio_check_media(c->dev) < 0)
+    if (ext2_media_status(&f->fc) < 0)
         return E_CHNG;
     if (c->s->s_flags & MS_RDONLY)
         return EROFS;
@@ -350,7 +351,7 @@ e_datime(FILEPTR *f, ushort *timeptr, int flag)
 {
     COOKIE *c = (COOKIE *)f->fc.index;
 
-    if (!c->s->di || xfs_bio_check_media(c->dev) < 0)
+    if (ext2_media_status(&f->fc) < 0)
         return E_CHNG;
     if (!flag) {
         xfs_dos_time(le2cpu32(c->in.i_mtime),0,&timeptr[1],&timeptr[0]);
