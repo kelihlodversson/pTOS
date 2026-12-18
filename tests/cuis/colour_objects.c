@@ -110,6 +110,42 @@ static int native_full_palette(short handle)
     variant.sel_data = selected; variant.sel_mask = mask;
     return full_palette_pixels(handle,&block);
 }
+
+static int colour_mask_pixels(short handle)
+{
+    OBJECT icon = { 0 }, backdrop = { 0 };
+    CICONBLK block = { 0 };
+    CICON variant = { 0 };
+    short data[4] = { 0 }, selected[4] = { -1, 0, 0, 0 };
+    short mask = (short)0xa000, selected_mask = 0x5000;
+    int white = pen_pixel(handle,0), green = pen_pixel(handle,3), red = pen_pixel(handle,2);
+
+    VERIFY(white >= 0 && green >= 0 && red >= 0 && green != white && green != red);
+    variant.num_planes = 4;
+    variant.col_data = data; variant.col_mask = &mask;
+    variant.sel_data = selected; variant.sel_mask = &selected_mask;
+    block.mainlist = &variant;
+    block.monoblk.ib_pmask = block.monoblk.ib_pdata = &mask;
+    block.monoblk.ib_ptext = "";
+    block.monoblk.ib_wicon = 16; block.monoblk.ib_hicon = 1;
+    icon.ob_next = icon.ob_head = icon.ob_tail = -1;
+    icon.ob_type = G_CICON; icon.ob_spec.ciconblk = &block;
+    icon.ob_x = icon.ob_y = 10; icon.ob_width = 16; icon.ob_height = 1;
+    backdrop.ob_next = backdrop.ob_head = backdrop.ob_tail = -1;
+    backdrop.ob_type = G_BOX; backdrop.ob_spec.index = 0x1173;
+    backdrop.ob_width = backdrop.ob_height = 100;
+
+    VERIFY(objc_draw(&backdrop,0,0,0,0,100,100) == 1);
+    VERIFY(objc_draw(&icon,0,0,0,0,100,100) == 1);
+    VERIFY(gem_probe_pixel(handle,10,10) == white && gem_probe_pixel(handle,11,10) == green);
+    VERIFY(gem_probe_pixel(handle,12,10) == white && gem_probe_pixel(handle,13,10) == green);
+    VERIFY(objc_draw(&backdrop,0,0,0,0,100,100) == 1);
+    VERIFY(objc_change(&icon,0,0,0,0,100,100,OS_SELECTED,1) == 1);
+    VERIFY(gem_probe_pixel(handle,10,10) == green && gem_probe_pixel(handle,11,10) == red);
+    VERIFY(gem_probe_pixel(handle,12,10) == green && gem_probe_pixel(handle,13,10) == red);
+    return 0;
+}
+
 int gem_colour_checks(short handle)
 {
     CICONBLK block = { 0 }, saved;
@@ -134,6 +170,7 @@ int gem_colour_checks(short handle)
     memcpy(data_saved,data,sizeof(data)); memcpy(selected_saved,selected,sizeof(selected));
     result = native_full_palette(handle); if (result) return result;
     result = colour_pixels(handle,&block); if (result) return result;
+    result = colour_mask_pixels(handle); if (result) return result;
     VERIFY(!memcmp(&saved,&block,sizeof(block)) && !memcmp(&low,&low_saved,sizeof(low)) &&
         !memcmp(&high,&high_saved,sizeof(high)) && !memcmp(data,data_saved,sizeof(data)) &&
         !memcmp(selected,selected_saved,sizeof(selected)));
