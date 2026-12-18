@@ -12,6 +12,7 @@
 #define KBD_UNREGISTER_GLOBAL 0x4b02
 #define KBD_BIND_SESSION 0x4b03 /* uint32_t CUIS session, before any stream I/O */
 #define KBD_GLOBAL_POLICY 0x4b04 /* privileged, uint32_t mask */
+#define KBD_GET_CAPS 0x4b05 /* uint32_t lock state of the last ordinary snapshot read */
 #define KBD_ALLOW_CTRL 0x01
 #define KBD_ALLOW_META 0x02
 

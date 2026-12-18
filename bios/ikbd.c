@@ -171,6 +171,21 @@ void bioskeys(void)
 }
 
 
+void keyboard_caps_transition(BOOL down)
+{
+#ifdef MACHINE_AMIGA
+    if (down) shifty |= MODE_CAPS;
+    else shifty &= ~MODE_CAPS;
+#else
+    if (down) shifty ^= MODE_CAPS;
+#endif
+}
+
+BOOL keyboard_caps_state(void)
+{
+    return (shifty & MODE_CAPS) != 0;
+}
+
 /*=== kbshift (bios) =====================================================*/
 
 LONG kbshift(WORD flag)
@@ -465,6 +480,7 @@ static BOOL handle_mouse_mode(WORD newkey)
 static WORD kb_initial;
 static WORD kb_repeat;
 static WORD kb_ticks;
+static BOOL kb_repeat_mouse_only;
 static struct {
     UBYTE shifty;           /* state of 'shifty' */
     UBYTE scancode;         /* actual scancode */
@@ -503,7 +519,7 @@ WORD kbrate(WORD initial, WORD repeat)
 
 void keyboard_stop_console_repeat(void)
 {
-    kb_ticks = 0;
+    if (!kb_repeat_mouse_only) kb_ticks = 0;
 }
 
 #if CONF_WITH_CUIS
@@ -564,7 +580,7 @@ static void do_key_repeat(void)
      * changing the modifier keys no longer stops key repeat, so when
      * they change, we must do the scancode conversion again
      */
-    if (shifty != kb_last.shifty) {
+    if (!kb_repeat_mouse_only && shifty != kb_last.shifty) {
         /* get actual last scancode because convert_scancode() can change it */
         kb_last.scancode = kb_last_actual;
         kb_last.ascii = convert_scancode(&kb_last.scancode);
@@ -586,6 +602,9 @@ static void do_key_repeat(void)
                     (UBYTE)mouse_packet[0],(UBYTE)mouse_packet[1],(UBYTE)mouse_packet[2]));
             call_mousevec(mouse_packet);
         }
+    } else if (kb_repeat_mouse_only) {
+        kb_ticks = 0;
+        return;
     } else push_ikbdiorec(kb_last_key());
 
     /* The key will repeat again until some key up */
@@ -787,6 +806,14 @@ static WORD convert_scancode(UBYTE *scancodeptr)
  * kbd_int : called by the interrupt routine for key events.
  */
 
+static void arm_mouse_repeat(UBYTE scancode)
+{
+    kb_ticks = kb_initial;
+    kb_repeat_mouse_only = TRUE;
+    kb_last.scancode = scancode;
+    kb_last_ikbdsys = kbdvecs.ikbdsys;
+}
+
 void kbd_int(UBYTE scancode)
 {
     kbd_int_key(scancode & ~KEY_RELEASED, !(scancode & KEY_RELEASED), scancode & ~KEY_RELEASED);
@@ -885,7 +912,9 @@ void kbd_int_key(unsigned key, BOOL down, UBYTE scancode_only)
             if (conterm & 1) {
                 keyclick(KEY_CAPS);
             }
-            shifty &= ~MODE_CAPS;       /* clear bit */
+#if !CONF_WITH_CUIS
+            keyboard_caps_transition(FALSE);
+#endif
             break;
 #endif
         case KEY_HOME:
@@ -929,10 +958,8 @@ void kbd_int_key(unsigned key, BOOL down, UBYTE scancode_only)
         if (conterm & 1) {
             keyclick(KEY_CAPS);
         }
-#ifdef MACHINE_AMIGA
-        shifty |= MODE_CAPS;    /* set bit */
-#else
-        shifty ^= MODE_CAPS;    /* toggle bit */
+#if !CONF_WITH_CUIS
+        keyboard_caps_transition(TRUE);
 #endif
         break;
     default:
@@ -949,17 +976,19 @@ void kbd_int_key(unsigned key, BOOL down, UBYTE scancode_only)
         /*
          * check if an arrow key was already down and, if so, send the appropriate mouse packet
          */
-        handle_mouse_mode(scancode);
+        if (handle_mouse_mode(scancode) && routed && !kb_ticks)
+            arm_mouse_repeat(kb_last_actual);
         return;
     }
 
     if (routed) {
-        /* Only BIOS modifier and physical mouse emulation bookkeeping
-         * applies in a GUI context. libaes owns all cooked key policy. */
-        kb_ticks = 0;
+        /* Pointer motion repeats independently of cooked console keys. */
         kb_altnum = -1;
         kb_dead = -1;
-        handle_mouse_mode(scancode);
+        if (arrowkey) kb_last_actual = scancode;
+        if (handle_mouse_mode(scancode) && arrowkey)
+            arm_mouse_repeat(scancode);
+        else if (!kb_repeat_mouse_only) kb_ticks = 0;
         return;
     }
 
@@ -985,6 +1014,7 @@ void kbd_int_key(unsigned key, BOOL down, UBYTE scancode_only)
     kb_ticks = kb_initial;
 
   push_value:
+    kb_repeat_mouse_only = FALSE;
     if (conterm & 1)
         keyclick(scancode);
 

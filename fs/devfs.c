@@ -399,6 +399,11 @@ BOOL devfs_is_legacy_character(const struct fcookie *cookie)
     return cookie->fs == &devfs_driver && cookie->aux >= DEV_CON && cookie->aux <= DEV_NULL;
 }
 
+BOOL devfs_is_keyboard(const fcookie *cookie)
+{
+    return cookie->fs == &devfs_driver && cookie->aux == DEV_KBD;
+}
+
 static DEVDRV * _cdecl device_getdev(fcookie *cookie, long *error)
 {
     *error = E_OK;

@@ -108,6 +108,8 @@ void kbd_init(void);
 /* called by ikbdvec to handle key events */
 void kbd_int(UBYTE scancode);
 void kbd_int_key(unsigned key, BOOL down, UBYTE legacy);
+void keyboard_caps_transition(BOOL down);
+BOOL keyboard_caps_state(void);
 void keyboard_stop_console_repeat(void);
 
 /* called by timer C int to handle key repeat */

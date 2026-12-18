@@ -12,9 +12,8 @@ Open `KBD_PATH` read-only after creating a CUIS session. The descriptor
 usually binds to the implicit session. Before reading or registering
 chords, an application can pass a `uint32_t` owned session handle to
 `KBD_BIND_SESSION`. Separate opens have separate queues. Use one reader
-thread per open file description, including when duplicating the descriptor.
-Another process cannot use an inherited description to read the owner's
-keyboard state.
+thread per open file description. The descriptor belongs to its opening
+process and is excluded from descriptor inheritance.
 
 Each `KBD_STATE` contains 32 bytes. Bit (n) is bit (nmod 8) in
 byte n / 8, numbered from the least significant bit. Byte zero
@@ -65,6 +64,12 @@ exclusions and suppression. The global snapshot contains only an active
 authorized chord, if any. Subsequent changes follow the four recovery
 records. Another overflow invalidates any unread remainder and restarts the
 sequence. Lost transient transitions cannot be reconstructed.
+
+After reading a record, a layout engine can use `KBD_GET_CAPS` to obtain
+the latched Caps Lock state captured with the most recently read ordinary
+snapshot. Pass a writable `uint32_t`. Reading a new snapshot replaces the
+previous value. This keeps layout translation ordered through focus changes
+and overflow, while the record itself continues to carry physical bits.
 
 ## Global shortcuts
 

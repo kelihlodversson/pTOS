@@ -9,6 +9,8 @@
 #include "process_identity.h"
 #include "../../lib/aes/native_bindings.h"
 #include "gemerror.h"
+#include "biosdefs.h"
+#include "../../lib/kbd_input.h"
 #include "fpoll_abi.h"
 #include "cuis_poll.h"
 #include "../../lib/aes/transport.h"
@@ -170,6 +172,8 @@ static LONG input_ready, input_count = 2;
 #define MODEL_KBD_FD 89
 static KBD_STATE keyboard_records[16];
 static BOOL keyboard_overflow;
+static ULONG keyboard_caps;
+static UWORD keyboard_repeat_setting;
 static unsigned keyboard_head, keyboard_count;
 static void queue_key(unsigned scan)
 {
@@ -426,6 +430,10 @@ UQUAD aes_gemdos_call(ULONG fn, UQUAD a, UQUAD b, UQUAD c)
     }
     if (a == MODEL_KBD_FD && ((fn == GEMDOS_FCNTL32 && c == KBD_BIND_SESSION) || fn == GEMDOS_FCLOSE32))
         return E_OK;
+    if (a == MODEL_KBD_FD && fn == GEMDOS_FCNTL32 && c == KBD_GET_CAPS) {
+        *(ULONG *)(uintptr_t)b = keyboard_caps;
+        return E_OK;
+    }
     if (a == MODEL_KBD_FD && fn == GEMDOS_FREAD32) {
         if (keyboard_overflow) { keyboard_overflow = FALSE; return (QUAD)EOVERFLOW; }
         if (!keyboard_count) return (QUAD)EAGAIN;
@@ -559,8 +567,17 @@ static LONG lifecycle_work;
 static short lifecycle_packet[16] = { AC_CLOSE,0,0,0,0,0,0,0, AC_CLOSE,0,0,1,0,0,0,0 };
 LONG cuis_call6(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD f)
 {
-    if (fn == CUIS_KEYMAP_LOOKUP) return a == 0x1e && b == 0 ? 'a' : 0;
-    if (fn == CUIS_KEY_REPEAT_CONFIG) return 0;
+    if (fn == CUIS_KEYMAP_LOOKUP) {
+        if (b == 0) {
+            if (a == 0x1e) return 'a';
+            if (a == 0x12) return 'e';
+            if (a == 0x1a) return 1;
+        }
+        if (a == 0x1e && b == 2) return 'A';
+        if (a == 'e' && b == 7) return 0x88;
+        return 0;
+    }
+    if (fn == CUIS_KEY_REPEAT_CONFIG) return keyboard_repeat_setting;
 
     ULONG batch=~(ULONG)0;
     if (fn==CUIS_SHUTDOWN_BATCH) {
@@ -1030,6 +1047,48 @@ static int extended_keyboard_checks(void)
     keyboard_count = 1;
     CHECK(native_key_wait(MU_KEYBD_EXT | MU_TIMER,&opts,&out,&aes_global) == MU_TIMER);
     CHECK(mt_evnt_key_state(&visible,&aes_global) == E_OK && !kbd_has_keys(&visible));
+    return 0;
+}
+
+static int classic_keyboard_checks(void)
+{
+    static KBD_INPUT input;
+    AES_KEY_EVENT event;
+
+    CHECK(kbd_input_open(&input,aes_gemdos_call4,0) == E_OK);
+    keyboard_caps = 1;
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_modifiers(&input) & MODE_CAPS);
+    queue_key(0x1e);
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1e41);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+    keyboard_caps = 0;
+
+    keyboard_head = 0;
+    keyboard_count = 4;
+    keyboard_records[0] = (KBD_STATE){0};
+    kbd_set(&keyboard_records[0],0x38,TRUE);
+    keyboard_records[1] = keyboard_records[2] = keyboard_records[0];
+    kbd_set(&keyboard_records[1],0x70,TRUE);
+    keyboard_records[3] = (KBD_STATE){0};
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0xb800);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+
+    keyboard_repeat_setting = 0x0101;
+    keyboard_head = 0;
+    keyboard_count = 3;
+    keyboard_records[0] = keyboard_records[1] = keyboard_records[2] = (KBD_STATE){0};
+    kbd_set(&keyboard_records[0],0x1a,TRUE);
+    kbd_set(&keyboard_records[2],0x12,TRUE);
+    CHECK(kbd_input_read(&input,aes_gemdos_call4,0) == E_OK);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1288);
+    CHECK(!kbd_input_next(&input,FALSE,&event));
+    kbd_input_repeat(&input,4);
+    CHECK(kbd_input_next(&input,FALSE,&event) && event.logical == 0x1288 &&
+          (event.flags & AES_KEY_REPEAT));
+    keyboard_repeat_setting = 0;
     return 0;
 }
 
@@ -2556,7 +2615,8 @@ int main(void)
     CHECK(appl_write(7, 16, message) == 0 && evnt_mesag(result) == 0);
     failure = 0;
     CHECK(child_message_checks() == 0 && event_checks() == 0 && input_api_checks() == 0);
-    CHECK(native_wait_checks() == 0 && extended_keyboard_checks() == 0);
+    CHECK(native_wait_checks() == 0 && extended_keyboard_checks() == 0 &&
+          classic_keyboard_checks() == 0);
     CHECK(gem_window_checks(&other) == 0 && window_failures() == 0 && frame_failures() == 0 && frame_event_checks() == 0 && control_api_checks() == 0 && control_timer_checks() == 0 && move_api_checks() == 0 && arrow_api_checks() == 0 && slider_api_checks() == 0 && size_api_checks() == 0 && display_api_checks() == 0 && window_message_checks() == 0 && metadata_checks() == 0);
     CHECK(classic_message_redraw_checks() == 0);
     CHECK(window_desktop_api_checks(&other) == 0);

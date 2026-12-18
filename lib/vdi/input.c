@@ -102,7 +102,14 @@ static int locator(struct screen *w, VDIPB *pb, BOOL sample)
         pb->intout[0] = result & CUIS_READY_BUTTON ? ((buttons ^ record.buttons) & 1 ? 0x20 : 0x21) :
                         key & 255;
         pb->control[4] = 1;
-        if (result & CUIS_READY_BUTTON) { x = record.x; y = record.y; }
+        if (result & CUIS_READY_BUTTON) {
+            x = record.x;
+            y = record.y;
+        } else {
+            result = cuis_native_call(CUIS_INPUT_STATE,session,(uintptr_t)&x,(uintptr_t)&y,
+                                      (uintptr_t)&buttons,(uintptr_t)&modifiers,0);
+            if (result < 0) return result;
+        }
     }
     if (!sample || x != pb->ptsin[0] || y != pb->ptsin[1]) {
         pb->ptsout[0] = x; pb->ptsout[1] = y;

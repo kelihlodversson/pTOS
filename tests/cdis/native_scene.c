@@ -304,6 +304,9 @@ int main(int argc, char **argv)
     in[0] = 4; in[1] = 2;  /* Sample the logical string device. */
     REQUIRE(vdi_call(&pb) == 0);
     c[0] = 31; c[3] = 1; in[0] = 1;
+    REQUIRE(vdi_call(&pb) == 0 && !c[4]); /* Instantiate the keyboard reader before injection. */
+    puts("CDIS native VDI string input ready");
+    fflush(stdout);
     for (step = 0; step < 300; step++) {
         REQUIRE(Fpoll(NULL,0,20) == 0);
         REQUIRE(vdi_call(&pb) == 0);

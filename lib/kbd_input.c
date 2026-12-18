@@ -144,7 +144,6 @@ static void ordinary_change(KBD_INPUT *input, const KBD_STATE *old, UQUAD now)
     unsigned key;
     UWORD mode;
 
-    if (kbd_down(state,0x3a) && !kbd_down(old,0x3a)) input->caps = !input->caps;
     mode = kbd_input_modifiers(input);
     if (input->dual && (mode & MODE_SCA) == (MODE_LSHIFT | MODE_ALT) &&
         (modifiers(old) & MODE_SCA) != (MODE_LSHIFT | MODE_ALT)) input->switched = !input->switched;
@@ -158,7 +157,7 @@ static void ordinary_change(KBD_INPUT *input, const KBD_STATE *old, UQUAD now)
         logical = translate(input,key,mode,FALSE);
         if ((key == 0x38 || key == KBD_RIGHT_ALT) && !(mode & MODE_ALT) && input->alt_number >= 0) {
             /* The classic Alt-numpad character commits on genuine Alt-up. */
-            logical = input->alt_number;
+            logical = 0xb800 | input->alt_number;
             input->alt_number = -1;
             input->repeating = 0;
         }
@@ -173,6 +172,8 @@ static void ordinary_change(KBD_INPUT *input, const KBD_STATE *old, UQUAD now)
         if (modifier_key(key)) continue;
         delay = logical ? repeat_config() >> 8 : 0;
         input->repeating = delay ? key : 0;
+        input->repeat_logical = logical;
+        input->repeat_mode = mode;
         input->repeat_at = now + delay * 4UL;
     }
 }
@@ -218,12 +219,20 @@ LONG kbd_input_read(KBD_INPUT *input, cuis_gemdos_call call, UQUAD now)
      * remaining records in the kernel queue, with its overflow contract. */
     for (n = 0; n < 64 && input->count <= KBD_INPUT_EVENTS - KBD_KEY_LIMIT; n++) {
         LONG bytes = (LONG)call(GEMDOS_FREAD32,input->fd,sizeof(record),(uintptr_t)&record,0);
-        if (bytes == sizeof(record)) consume(input,&record,now);
-        else if (bytes == EOVERFLOW) {
+        if (bytes == sizeof(record)) {
+            if (!record.bytes[0]) {
+                ULONG caps;
+                LONG result = (LONG)call(GEMDOS_FCNTL32,input->fd,(uintptr_t)&caps,KBD_GET_CAPS,0);
+                if (result < 0) return result;
+                input->caps = caps != 0;
+            }
+            consume(input,&record,now);
+        } else if (bytes == EOVERFLOW) {
             input->head = input->count = 0;
             cancel(input,0);
             input->state[1] = input->reported_chord;
             cancel(input,1);
+            if (!input->initialized) input->dual = lookup(0,6) > 0;
             input->initialized = TRUE;
             input->recovery = 4;
         } else return bytes == EAGAIN ? E_OK : bytes < 0 ? bytes : EIHNDL;
@@ -257,7 +266,11 @@ void kbd_input_repeat(KBD_INPUT *input, UQUAD now)
 
     if (!input->repeating || now - input->repeat_at >= (1ULL << 63) || input->count) return;
     mode = kbd_input_modifiers(input);
-    logical = translate(input,input->repeating,mode,FALSE);
+    if (mode != input->repeat_mode) {
+        input->repeat_logical = translate(input,input->repeating,mode,FALSE);
+        input->repeat_mode = mode;
+    }
+    logical = input->repeat_logical;
     interval = repeat_config() & 255;
     input->repeat_at = now + interval * 4UL;
     if (!interval) input->repeating = 0;

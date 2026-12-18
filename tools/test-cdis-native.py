@@ -96,6 +96,7 @@ def boot(arch, fastcall, typed_vectors, work):
             command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "wheel-up", "down": True}},
                                                        {"type": "btn", "data": {"button": "wheel-up", "down": False}}])
             command(qemu, "input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": False}}])
+            wait(qemu, serial, lambda log: "CDIS native VDI string input ready" in log)
             command(qemu, "send-key", keys=[{"type": "qcode", "data": "a"}])
             for role, colour in (("normal", "ff0000"), ("fault", "00ff00")):
                 wait(qemu, serial, lambda log:

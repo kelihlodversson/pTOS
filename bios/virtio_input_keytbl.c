@@ -42,6 +42,9 @@ void virtio_input_keytbl_init(void)
      * letting it fire a phantom middle-click. */
     virtio_input_keytbl[55] = 0;
 
+    virtio_input_keytbl[74] = 0x4a;   /* KEY_KPMINUS */
+    virtio_input_keytbl[78] = 0x4e;   /* KEY_KPPLUS */
+
     /* Match the PS/2 and USB mappings for PC function keys. */
     virtio_input_keytbl[87] = IKBD_KEY_HELP;  /* KEY_F11 -> Help */
     virtio_input_keytbl[88] = IKBD_KEY_UNDO;  /* KEY_F12 -> Undo */

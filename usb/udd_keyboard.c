@@ -140,6 +140,8 @@ static void usb_key(UBYTE usage, BOOL down)
     case 0x53: key = KBD_NUM_LOCK; break;
     case 0x54: key = KBD_KP_DIVIDE; legacy = 0x65; break;
     case 0x55: key = KBD_KP_MULTIPLY; legacy = 0x66; break;
+    case 0x56: key = legacy = 0x4a; break; /* Keypad minus */
+    case 0x57: key = legacy = 0x4e; break; /* Keypad plus */
     case 0x58: key = KBD_KP_ENTER; legacy = 0x72; break;
     case 0x64: key = KBD_INTERNATIONAL_1; break;
     case 0x65: key = KBD_MENU; break;

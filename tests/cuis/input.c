@@ -29,6 +29,23 @@ static int input_checks(void)
     CHECK(read_key(&a,&record) == 32 && !kbd_has_keys(&record));
     CHECK(read_key(&extra,&record) == 32 && !kbd_has_keys(&record));
 
+    /* The scheduler's controller can evaluate the admitted wait, while
+     * unrelated processes still cannot poll the reader themselves. */
+    a.flags &= ~GEMDOS_O_NDELAY;
+    run = &second;
+    CHECK(!keyboard_readable(&a) && cuis_keyboard_ready(&a,FS_READY_READ) == FS_READY_ERROR);
+    run = &first;
+    cancel_on_wait = 1;
+    CHECK(read_key(&a,&record) == EACCDN && !reader_of(&a)->reading);
+    idle_keyboard_key = 0x4a;
+    CHECK(read_key(&a,&record) == 32 && kbd_down(&record,0x4a));
+    CHECK(read_key(&a,&record) == 32 && !kbd_has_keys(&record));
+    a.flags |= GEMDOS_O_NDELAY;
+    CHECK(tap_key(0x4e));
+    CHECK(read_key(&a,&record) == 32 && kbd_down(&record,0x4e));
+    CHECK(read_key(&a,&record) == 32 && !kbd_has_keys(&record));
+    for (i = 0; i < 4; i++) CHECK(read_key(&extra,&record) == 32);
+
     input_irqs = FALSE;
     CHECK(cuis_keyboard_physical(1,TRUE) == 1 && !input_irqs);
     CHECK(cuis_keyboard_physical(1,TRUE) == -1);

@@ -15,6 +15,7 @@ typedef struct {
     unsigned recovery, head, count, repeating;
     BOOL initialized, global_armed, caps, switched, dual;
     int dead, alt_number;
+    UWORD repeat_logical, repeat_mode;
     UQUAD repeat_at;
     AES_KEY_EVENT events[KBD_INPUT_EVENTS];
 } KBD_INPUT;
