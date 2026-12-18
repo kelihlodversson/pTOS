@@ -164,7 +164,7 @@ e_root (int drv, fcookie *fc)
         s = NULL;
     }
 
-    DEBUG (("Ext2-FS [%c]: e_root enter (s = %p, mem = %li)", DriveToLetter(drv), s, memory));
+    DEBUG (("Ext2-FS [%c]: e_root enter (s = %p)", DriveToLetter(drv), s));
 
     if (!s)
     {
@@ -185,7 +185,7 @@ e_root (int drv, fcookie *fc)
     fc->aux = 0;
     fc->index = (long) s->root; s->root->links++;
 
-    DEBUG (("Ext2-FS [%c]: e_root leave ok (mem = %li)", DriveToLetter(drv), memory));
+    DEBUG (("Ext2-FS [%c]: e_root leave ok", DriveToLetter(drv)));
     return E_OK;
 }
 
@@ -735,6 +735,11 @@ static LONG ext2_check_empty(COOKIE *inode, ULONG parent_inode)
     return E_OK;
 }
 
+static BOOL ext2_dot_name(const char *name)
+{
+    return !strcmp(name,".") || !strcmp(name,"..");
+}
+
 static long _cdecl
 e_rmdir (fcookie *dir, const char *name)
 {
@@ -750,6 +755,9 @@ e_rmdir (fcookie *dir, const char *name)
     REQUIRE_EXT2_MEDIA(dir);
 
     DEBUG (("Ext2-FS [%c]: e_rmdir (%s)", DriveToLetter(dir->dev), name));
+
+    if (ext2_dot_name(name))
+        return EINVAL;
 
     if (namelen > EXT2_NAME_LEN)
         return ENAMETOOLONG;
@@ -1046,6 +1054,9 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
 
     DEBUG (("Ext2-FS [%c]: e_rename: #%li: %s -> #%li: %s", DriveToLetter(olddir->dev), olddirc->inode, oldname, newdirc->inode, newname));
 
+    if (ext2_dot_name(oldname) || ext2_dot_name(newname))
+        return EINVAL;
+
     /* check cross drives */
     if (olddir->dev != newdir->dev)
     {
@@ -1080,7 +1091,8 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
 
     bio.lock (old_u);
 
-    DEBUG (("olddentry->inode = %li <-> old_de->inode = %li", olddentry->inode, le2cpu32 (old_de->inode)));
+    DEBUG (("olddentry->inode = %lu <-> old_de->inode = %lu", olddentry->inode,
+            (unsigned long)le2cpu32(old_de->inode)));
 
     retval = get_cookie (s, olddentry->inode, &inode);
     if (retval)

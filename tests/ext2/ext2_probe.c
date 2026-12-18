@@ -52,6 +52,10 @@ static int review_regressions(void)
     fd = Fopen("D:\\Readme",0);
     CHECK(fd >= 0 && Fopen("D:\\hard link to Readme",0x432) == -36);
     CHECK(Fclose(fd) == 0);
+    CHECK(Ddelete("D:\\.") == -25 && Ddelete("D:\\..") == -25);
+    CHECK(Ddelete("D:\\GROUPDIR\\.") == -25 && Ddelete("D:\\GROUPDIR\\..") == -25);
+    CHECK(Frename(0,"D:\\GROUPDIR\\.","D:\\Replacement") == -25);
+    CHECK(Frename(0,"D:\\GROUPDIR","D:\\.") == -25);
     CHECK(Ddelete("D:\\APPENDONLY") < 0 && Fdelete("D:\\SPECIAL") == 0);
     fd = Fcreate("D:\\GROUPDIR\\Child",0);
     CHECK(fd >= 0 && Fclose(fd) == 0);

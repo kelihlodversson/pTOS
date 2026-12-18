@@ -107,7 +107,7 @@ e_open (FILEPTR *f)
     }
 
 
-    DEBUG (("Ext2-FS: e_open size: %li", c->i_size));
+    DEBUG (("Ext2-FS: e_open size: %lu", (unsigned long)le2cpu32(c->in.i_size)));
 
     f->pos = 0;
     f->next = c->open;
