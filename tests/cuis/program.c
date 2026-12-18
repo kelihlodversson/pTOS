@@ -1,3 +1,6 @@
+#include "portab.h"
+#include "kbd.h"
+#include "fpipe.h"
 #include "../x32_probe/exec.h"
 /* Real standard-ELF clients, with overlapping lifetimes in distinct spaces. */
 #include "config.h"
@@ -58,24 +61,25 @@ static int region_checks(LONG window)
 static int key_checks(LONG window)
 {
     CHECK(probe_window_raise(window) == E_OK);
-    CHECK(probe_event_wait(window,CUIS_EVENT_KEY,0) == 0);
-    CHECK(probe_event_wait(window,CUIS_EVENT_KEY,-2) == EINVAL);
-    CHECK(probe_event_wait(window,CUIS_EVENT_KEY,1) == 0);
-#if CONF_WITH_X86_64_MEMTEST
     {
-        LONG session=probe_session_open();
-        CUIS_POLL_REQUEST request = {0};
-        CUIS_POLL_RESULT event;
-        LONG fd;
-        CHECK(probe_event_wait(window,CUIS_EVENT_KEY,-1) == 1);
-        request.events = CUIS_READY_KEY;
-        fd = probe_arm(session,&request);
-        CHECK(fd >= 0 && probe_gemdos(0x3f,fd,sizeof(event),0,0) == EIMBA);
-        CHECK(probe_poll(fd,request.generation,&event) == CUIS_READY_KEY);
-        CHECK(((event.key >> 16)&255) == 0x25);
-        CHECK(probe_event_wait(window,CUIS_EVENT_KEY,0) == 0);
-    }
+        KBD_STATE state;
+        LONG fd = probe_gemdos(GEMDOS_FOPEN32,(uintptr_t)KBD_PATH,0,0,0);
+
+        CHECK(fd >= 0);
+        CHECK(probe_gemdos(GEMDOS_FREAD32,fd,sizeof(state)-1,(uintptr_t)&state,0) == EINVAL);
+        CHECK(probe_gemdos(GEMDOS_FREAD32,fd,sizeof(state),(uintptr_t)&state,0) == sizeof(state));
+        CHECK(!state.bytes[0] && !kbd_has_keys(&state));
+#if CONF_WITH_X86_64_MEMTEST
+        CHECK(probe_gemdos(GEMDOS_FREAD32,fd,sizeof(state),0,0) == EIMBA);
+        CHECK(probe_gemdos(GEMDOS_FREAD32,fd,sizeof(state),(uintptr_t)&state,0) == sizeof(state));
+        CHECK(!state.bytes[0] && kbd_down(&state,0x25));
+        CHECK(probe_gemdos(GEMDOS_FREAD32,fd,sizeof(state),(uintptr_t)&state,0) == sizeof(state));
+        CHECK(!state.bytes[0] && !kbd_has_keys(&state));
 #endif
+        CHECK(probe_gemdos(GEMDOS_FCNTL32,fd,GEMDOS_O_NDELAY,GEMDOS_F_SETFL,0) == E_OK);
+        CHECK(probe_gemdos(GEMDOS_FREAD32,fd,sizeof(state),(uintptr_t)&state,0) == EAGAIN);
+        CHECK(probe_gemdos(GEMDOS_FCLOSE32,fd,0,0,0) == E_OK);
+    }
     return 0;
 }
 static int pointer_checks(void)
@@ -88,7 +92,6 @@ static int pointer_checks(void)
     window=probe_window_create(x+1,y-1,10,10);
     CHECK(window >= 0 && probe_window_show(window) == E_OK);
     CHECK(probe_event_wait(window,CUIS_EVENT_POINTER,0) == 0);
-    CHECK(probe_event_wait(window,CUIS_EVENT_KEY,0) == EACCDN);
     CHECK(probe_event_wait(window,0,0) == EINVAL);
     CHECK(probe_event_wait(window,32,0) == EINVAL);
     CHECK(probe_event_wait(window,CUIS_EVENT_POINTER,-2) == EINVAL);
@@ -161,7 +164,7 @@ int main(int argc, char **argv, char **envp)
         CHECK(probe_packet_read(owner,NULL) == EACCDN);
         CHECK(probe_packet_write(owner, 0, 1, 2, 3, 4) == EACCDN);
         CHECK(probe_call6(CUIS_ENDPOINT_FD,owner,CUIS_FD_ACQUIRE,0,0,0,0) == EACCDN);
-        CHECK(probe_event_wait(parent_window, CUIS_EVENT_KEY, 0) == EACCDN);
+        CHECK(probe_event_wait(parent_window, CUIS_EVENT_POINTER, 0) == EACCDN);
         CHECK(probe_event_wait(parent_window, CUIS_EVENT_POINTER, 0) == EACCDN);
         CHECK(probe_call6(CUIS_INPUT_STATE,owner,0,0,0,0,0) == EACCDN);
     }

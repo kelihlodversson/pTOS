@@ -465,48 +465,12 @@ Focus QUERY remains available while display ownership is held. Managed
 activation is driven by the existing libaes window policy and trusted input.
 All kernel focus state remains under the external libaes configuration.
 
-Focused keyboard queues and atomic waits
----------------------------------------
-A CUIS endpoint advertises keyboard readiness through Fpoll_time64.
-Fread copies the event record and commits one key. An unsuccessful copy
-leaves the key queued. An optional window readiness mask can observe
-keyboard readiness without consuming a key.
-
-Each window has a fixed 16-key FIFO. The existing BIOS keyboard translation
-feeds the focused window through an IRQ-safe, allocation-free producer.
-Values retain the BIOS representation: translated character in the low
-word, scan code in bits 16-23, modifier state in the high byte. Interpretation
-belongs in libaes. There is no CUIS syscall for posting synthetic keyboard
-input. Consumed keys do not also enter the legacy BIOS input queue. A full
-focused queue drops the newest key and still consumes it, preventing overflow
-from exposing another application's input to legacy consumers. With no CUIS
-focus, normal BIOS input behavior is retained.
-
-Focus transfer clears both the old and newly focused window's queues;
-release, hide, destruction and exit cannot leave stale input for a later
-focus owner. Repeating a request for the already-focused front window keeps
-its queued input. Publication/removal of the focus pointer and queue updates
-use the selected interrupt backend, so keyboard IRQs cannot retain a pointer
-to a freed window. IRQ code neither traverses client lists nor allocates.
-
-READ validates and backs writable output memory before its short queue
-transaction, then rechecks focus. Copyout failure leaves the oldest key
-queued for retry. Empty reads do not inspect the output pointer. WAIT checks
-focus, queue and deadline with interrupts masked, then uses the x32 atomic
-STI/HLT/CLI sequence to sleep and recheck. Pending input cannot land between
-an empty check and sleep without waking the caller. Entry interrupt state
-is restored on return. Positive timeouts use the 200 Hz monotonic tick with
-a guard for the current partial tick, avoiding early expiry; deadlines use
-unsigned differences so counter wraparound is supported. A queued key takes
-priority over timeout at a wake boundary.
-
-An empty blocking wait while the caller owns a display update returns
-EACCDN; zero-time polls and already-pending input remain available. This
-prevents sleeping indefinitely with the drawing update held. Focus loss
-observed after wake returns EACCDN. Managed kernel tasks block only the caller and
-let another runnable client execute. Outside a managed group, waits retain
-the native IRQ sleep path. No legacy AES scheduler or userspace daemon is
-added; asynchronous public process-launch integration remains later work.
+Focused keyboard streams
+------------------------
+CUIS selects the input context. Open V:/dev/kbd for its ordered physical
+key snapshots, and poll that descriptor alongside the CUIS endpoint.
+Keyboard ABI, global shortcuts, focus exclusion and recovery are described
+in doc/keyboard.md. BIOS and terminal input have independent queues.
 
 All kernel input state, BIOS hooks and the selected interrupt/wait backend
 compile only with CONF_WITH_CUIS, selected by external CONF_WITH_LIBAES.
@@ -543,12 +507,11 @@ callers must resynchronize their gesture state after ERANGE. The per-session
 hit testing and focus redraw work. Creation beyond either limit returns
 ENSMEM. No userspace synthetic-input entry point is added.
 
-The descriptor's optional window mask accepts CUIS_EVENT_KEY (1),
-CUIS_EVENT_POINTER (2), CUIS_EVENT_REDRAW (4) and CUIS_EVENT_CONTROL (16)
-on a shown window. A key-only wait requires focus. A mixed wait can observe
-non-keyboard readiness in the background. Pointer overflow counts as
-pending. Redraw remains pending until its managed notice is published.
-Window waits advertise pending work for the separate window reads.
+The descriptor's optional window mask accepts CUIS_EVENT_POINTER (2),
+CUIS_EVENT_REDRAW (4) and CUIS_EVENT_CONTROL (16) on a shown window.
+Pointer overflow counts as pending. Redraw remains pending until its
+managed notice is published. Window waits advertise pending work for the
+separate window reads.
 
 Host tests exercise ownership, capture, enter/leave, coalescing, overflow,
 copyout failures, cancellation, legacy drags and global bounds. Kernel tests
@@ -1248,12 +1211,12 @@ also avoids the unnecessary zero-timer cooperative yield. Results include
 all requested sources ready at completion; unrequested key/count outputs are
 zero and optional scalar outputs may be NULL.
 
-CUIS_FD_ARM supplies button and rectangle filters for CUIS_READY_KEY=8,
-CUIS_READY_BUTTON=16, CUIS_READY_RECT1=32 and CUIS_READY_RECT2=64. The
-fixed-width request carries signed rectangle geometry, an inside/leave
-flag for each rectangle, unsigned 16-bit button mask/state, a click count
-from 0 to 255 and a canonical invert flag. The event record carries the
-native BIOS key encoding, click count and the input snapshot.
+CUIS_FD_ARM supplies filters for CUIS_READY_BUTTON=16, CUIS_READY_RECT1=32
+and CUIS_READY_RECT2=64. The fixed-width request carries signed rectangle
+geometry, an inside/leave flag for each rectangle, unsigned 16-bit button
+mask/state, a click count from 0 to 255 and a canonical invert flag. The
+event record carries click count and the pointer snapshot. Keyboard
+readiness comes from V:/dev/kbd.
 
 CUIS_INPUT_INTERVAL (46) queries or updates the global click interval.
 The arguments are (session, milliseconds, set, 0, 0, 0). Set is 0 or 1.
@@ -1571,16 +1534,16 @@ pixel changes, as with the existing object drawing adapters.
 form_do acquires nested display and mouse ownership, then explicit keyboard
 capture. It works without an application window and retains the prior window
 focus. Keyboard capture is distinct from BEG_MCTRL, which remains mouse-only.
-The initial capture discards stale keys belonging to the same application's
-focused window. Nested calls preserve the caller's lock levels; final release,
-process termination or fault reclaims capture and pending modal keys. Messages
+Keyboard focus changes follow the same cancellation and held-key exclusion
+rules as window focus. Nested calls preserve the caller's lock levels. Final
+release, process termination or fault reclaims capture. Messages
 remain queued while the modal loop waits for keyboard and button input.
 
 CUIS_KEYBOARD_LOCK (48): session, acquire (0/1). Returns zero or a negative
 error. Acquisition requires the caller to own both the full display lock and
-mouse control. The bounded session keyboard queue takes precedence over window
-focus until the final release; overflow drops new keys without forwarding them
-to BIOS. Releasing the underlying mouse/display ownership also clears capture.
+mouse control. Modal keyboard focus takes precedence over window focus until
+the final release. Releasing the underlying mouse/display ownership also
+clears capture.
 
 CUIS_DISPLAY_REDRAW (49): session, signed x, signed y, width, height. Returns
 zero or a negative error. Requires full display ownership and marks intersecting
@@ -2429,9 +2392,9 @@ removal or process exit falls back to the previous live registrant. Global
 window identifiers continue to exclude the background: wind_find returns 0
 there. Background clicks and mouse predicates belong to its owner, with drag
 capture preserved across windows/menu strips and sampled before release.
-Replacing the active background discards its outgoing owner's unread ordinary
-keys as well as the incoming owner's stale keys. Explicit keyboard-grab queues
-are preserved; modal display ownership continues to exclude foreign transfers.
+Replacing the active background transfers ordinary keyboard delivery when the
+background owns keyboard focus. Modal display ownership continues to exclude
+foreign transfers.
 
 Rendering runs in the owner's ordinary GEM event/message dispatch, using the
 original AES object painter over the desktop visible regions. Display

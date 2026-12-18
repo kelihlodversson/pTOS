@@ -152,6 +152,12 @@ static short client_from_pid(LONG session, short pid)
     }
 }
 
+static UQUAD keyboard_gemdos(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
+{
+    (void)d;
+    return aes_gemdos_call(fn,a,b,c);
+}
+
 static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classic_be_words, BOOL private)
 {
     AES_APP_CONTEXT *context;
@@ -171,6 +177,7 @@ static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classi
         context = (AES_APP_CONTEXT *)(uintptr_t)address;
         memset(context,0,sizeof(*context));
         context->search_after = -1;
+        context->keyboard.fd = -1;
         context->prg_message_redraw = prg != NULL;
         context->classic_be_words = classic_be_words;
         if (prg) aes_shell_init_prg(context,prg);
@@ -190,6 +197,7 @@ static short appl_init(AESGLOBAL *global, const AES_PRG_LAUNCH *prg, BOOL classi
             return -1;
         }
         context->session = handle;
+        (void)kbd_input_open(&context->keyboard,keyboard_gemdos,handle);
         global->ap_3resv = context;
     } else if (client_query(context->session,context->session,CUIS_PEER_BY_ENDPOINT,&identity) != E_OK ||
                identity.process_low != process.number_low || identity.process_high != process.number_high)
@@ -252,6 +260,8 @@ int32_t mt_appl_private_fd_68k(AESGLOBAL *global, int32_t after)
     if (!registered(global)) return EIHNDL;
     app = aes_app_context(global);
     if (app->wait_fd >= 0 && app->wait_fd > after) next = app->wait_fd;
+    fd = app->keyboard.fd;
+    if (fd >= 0 && fd > after && (next < 0 || fd < next)) next = fd;
     fd = app->message_fd;
     if (fd >= 0 && fd > after && (next < 0 || fd < next)) next = fd;
     fd = app->desktop.paint_fd;
@@ -288,7 +298,7 @@ int16_t mt_appl_abandon_68k(AESGLOBAL *global)
     if (app->session >= 0) {
         /* These descriptors belonged to the departed PROCESS. The same
          * numbers can now refer to open files in the caller's table. */
-        app->session = app->wait_fd = -1;
+        app->session = app->wait_fd = app->keyboard.fd = -1;
         for (i = 0; i < GEM_WINDOW_LIMIT; i++)
             app->windows.entries[i].backing.fd = -1;
         reset_adapters(global);
@@ -306,6 +316,10 @@ short mt_appl_exit(AESGLOBAL *global)
         LONG close = cuis_call6(CUIS_ENDPOINT_FD,context->session,CUIS_FD_RELEASE,0,0,0,0);
         if (close < 0 && close != EIHNDL) return 0;
         context->wait_fd = -1;
+        if (context->keyboard.fd >= 0) {
+            (void)aes_gemdos_call(GEMDOS_FCLOSE32,context->keyboard.fd,0,0);
+            context->keyboard.fd = -1;
+        }
         if (aes_session_close(context->session) != E_OK) return 0;
         context->session = -1;
         reset_adapters(global);

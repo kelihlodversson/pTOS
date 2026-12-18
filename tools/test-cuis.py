@@ -127,6 +127,8 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
     subprocess.run([str(work / "classic-rcfix")], check=True)
 
     def compile_native(command):
+        if "lib/aes/events.c" in command:
+            command.append("lib/kbd_input.c")
         if "lib/aes/objects.c" in command:
             command.append(object_tree)
         if any("_BINDINGS=" in str(arg) for arg in command) or any(str(arg).startswith("lib/aes/") and str(arg).endswith(".c") for arg in command):

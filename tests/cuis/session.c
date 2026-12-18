@@ -10,6 +10,9 @@ extern void free(void *memory);
 #define CUIS_WINDOW_CONTENT 55UL
 #define CUIS_WINDOW_CORNER 57UL
 #include "../../aes/cuis_session.c"
+#include "../../aes/cuis_keyboard.c"
+
+void keyboard_stop_console_repeat(void) {}
 
 void process_files_close_exact(PD *owner, PROCESS_FD descriptor, UQUAD generation)
 {
@@ -51,9 +54,11 @@ void vt52_console_mode(BOOL active)
     cdis_console_visible(active);
 }
 static PD first, second, third, fourth, fifth;
+UWORD kproc_effective_uid(PD *pd) { return pd == &first ? 0 : 1; }
 PD *run = &first;
 static union {
     CUIS_CLIENT client;
+    KEYBOARD_READER reader;
     CUIS_WINDOW window;
     CUIS_RECT clips[CUIS_CLIP_LIMIT];
 } pool[1024];
@@ -106,6 +111,11 @@ BOOL ksched_block(BOOL (*ready)(void *), void *argument)
     (void)argument;
     if (input_irqs) input_bad_idle = TRUE;
     return FALSE;
+}
+
+BOOL ksched_wait_ready(BOOL (*ready)(void *), void *argument)
+{
+    return ready(argument);
 }
 
 static ULONG cleanup_depth;

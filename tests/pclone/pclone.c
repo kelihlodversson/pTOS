@@ -1764,7 +1764,9 @@ static long group_cuis_wait(void)
         request.events=CUIS_READY_MESSAGE;
         request.minimum=1;
     } else {
-        request.events=group.mode==13?CUIS_READY_BUTTON:CUIS_READY_KEY;
+        request.events=group.mode==13?CUIS_READY_BUTTON:CUIS_READY_RECT1;
+        request.rect[0].x=-100; request.rect[0].y=-100;
+        request.rect[0].width=1; request.rect[0].height=1;
         if (group.mode==11 || group.mode==12) request.events|=CUIS_READY_TIMER;
         if (group.mode==12) request.milliseconds=100;
     }
@@ -1807,7 +1809,7 @@ static void group_target(void *arg)
         }
         if (group.mode==12 && rc==2) {
             group.wait_done=1; /* rejected legacy outcome: pending cancellation must win */
-            (void)native_session_wait(group.session,0,CUIS_READY_KEY,0,0,0,NULL);
+            (void)native_session_wait(group.session,0,CUIS_READY_RECT1,0,0,0,NULL);
             group.returned=1; /* pending cancellation must stop before new admission */
         }
         else if ((group.mode==8 || group.mode==9 || group.mode==10 || group.mode==11) && rc==-36L) group.wait_done=1;
@@ -1879,7 +1881,7 @@ static void group_killer(void *arg)
     if (!group.error && group.mode>=8 && group.mode<=11) {
         unsigned long start;
 
-        if (group.mode>=10 && native_session_wait(group.session,0,CUIS_READY_KEY|CUIS_READY_TIMER,0,0,0,NULL)!=-36L) group.error=1;
+        if (group.mode>=10 && native_session_wait(group.session,0,CUIS_READY_RECT1|CUIS_READY_TIMER,0,0,0,NULL)!=-36L) group.error=1;
         if (group.mode==8) {
             long closed=group_window(5,group.window,0,0,0,0);
             if (closed) { printf("group window close result=%ld window=%ld\r\n",closed,group.window);group.error=1; }

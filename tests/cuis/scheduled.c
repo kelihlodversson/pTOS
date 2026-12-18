@@ -1,6 +1,7 @@
 #include "../x32_probe/exec.h"
 /* Isolated native clients exercise scheduling through active byte streams. */
 #include "message_probe.h"
+#include "kbd.h"
 #include "gemerror.h"
 #include "../elf_client.h"
 #include <string.h>
@@ -77,9 +78,17 @@ int main(int argc, char **argv, char **envp)
     }
     window = probe_window_create_active(0,0,10,10); CHECK(window >= 0);
     if (first) {
+        KBD_STATE keyboard;
+        LONG key_fd;
         CHECK(probe_window_show(window) == E_OK);
+        key_fd = probe_gemdos(GEMDOS_FOPEN32,(uintptr_t)KBD_PATH,0,0,0);
+        CHECK(key_fd >= 0);
+        CHECK(probe_gemdos(GEMDOS_FREAD32,key_fd,sizeof(keyboard),(uintptr_t)&keyboard,0) == sizeof(keyboard));
+        CHECK(!keyboard.bytes[0] && !kbd_has_keys(&keyboard));
         CHECK(probe_packet_write(peer,session,65,0,0,0) == sizeof(packet));
-        CHECK(probe_event_wait(window,CUIS_EVENT_KEY,-1) == EACCDN);
+        CHECK(probe_gemdos(GEMDOS_FREAD32,key_fd,sizeof(keyboard),(uintptr_t)&keyboard,0) == sizeof(keyboard));
+        CHECK(keyboard.bytes[0] == KBD_CANCEL && !kbd_has_keys(&keyboard));
+        CHECK(probe_gemdos(GEMDOS_FCLOSE32,key_fd,0,0,0) == E_OK);
         CHECK(probe_packet_write(peer,session,66,0,0,0) == sizeof(packet));
     } else {
         CHECK(probe_packet_wait(session,-1) == CUIS_READY_MESSAGE);

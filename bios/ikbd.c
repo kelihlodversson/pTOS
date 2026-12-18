@@ -27,6 +27,7 @@
 #include "emutos.h"
 #if CONF_WITH_CUIS
 #include "../aes/cuis.h"
+#include "kbd.h"
 #endif
 #include "gemerror.h"
 #if CONF_WITH_PT_LOGIN && CONF_WITH_IKBD_CLOCK
@@ -133,8 +134,25 @@ WORD keyboard_shifted(WORD scancode)
 LONG keyboard_map_lookup(UQUAD scancode, UQUAD table)
 {
     const UBYTE *map;
-    if (scancode >= 128 || table > 2) return EINVAL;
-    map = table == 0 ? current_keytbl.norm : table == 1 ? current_keytbl.shft : current_keytbl.caps;
+    if (table == 6) return current_keytbl.features;
+    if (table >= 7 && table <= 13 && scancode <= 255) {
+        map = current_keytbl.dead ? current_keytbl.dead[table - 7] : NULL;
+        while (map && *map && *map != scancode) map += 2;
+        return map && *map ? map[1] : scancode;
+    }
+    if (scancode >= 128 || table > 5) return EINVAL;
+    switch (table) {
+    case 0: map = current_keytbl.norm; break;
+    case 1: map = current_keytbl.shft; break;
+    case 2: map = current_keytbl.caps; break;
+    case 3: map = current_keytbl.altnorm; break;
+    case 4: map = current_keytbl.altshft; break;
+    default: map = current_keytbl.altcaps; break;
+    }
+    if (table >= 3 && !(current_keytbl.features & DUAL_KEYBOARD)) {
+        while (map && *map && *map != scancode) map += 2;
+        return map && *map ? map[1] : EINVFN;
+    }
     return map ? map[scancode] : EINVFN;
 }
 #endif
@@ -171,9 +189,6 @@ static void push_ikbdiorec(ULONG value)
 {
     short tail;
 
-#if CONF_WITH_CUIS
-    if (cuis_keyboard_event(value)) return;
-#endif
     KDEBUG(("KBD iorec: Pushing value 0x%08lx\n", value));
 
     tail = ikbdiorec.tail + 4;
@@ -486,6 +501,18 @@ WORD kbrate(WORD initial, WORD repeat)
     return ret;
 }
 
+void keyboard_stop_console_repeat(void)
+{
+    kb_ticks = 0;
+}
+
+#if CONF_WITH_CUIS
+LONG keyboard_repeat_config(void)
+{
+    return (conterm & 2) ? (UWORD)kbrate(-1, -1) : 0;
+}
+#endif
+
 static void do_key_repeat(void)
 {
     if (kb_ticks > 0 && kbdvecs.ikbdsys != kb_last_ikbdsys)
@@ -762,9 +789,15 @@ static WORD convert_scancode(UBYTE *scancodeptr)
 
 void kbd_int(UBYTE scancode)
 {
+    kbd_int_key(scancode & ~KEY_RELEASED, !(scancode & KEY_RELEASED), scancode & ~KEY_RELEASED);
+}
+
+void kbd_int_key(unsigned key, BOOL down, UBYTE scancode_only)
+{
     WORD ascii = 0;
-    UBYTE scancode_only = scancode & ~KEY_RELEASED;  /* get rid of release bits */
+    UBYTE scancode = scancode_only | (down ? 0 : KEY_RELEASED);
     BOOL modifier, arrowkey = FALSE;
+    int routed = 0;
 
     KDEBUG(("================\n"));
     KDEBUG(("Key-scancode: 0x%02x, key-shift bits: 0x%02x\n", scancode, shifty));
@@ -798,6 +831,19 @@ void kbd_int(UBYTE scancode)
     }
 #endif
 
+#if CONF_WITH_CUIS
+    routed = cuis_keyboard_physical(key, down);
+    if (routed < 0) return; /* Hardware duplicate make or break. */
+    /* The BIOS still has one Ctrl bit and one Alt bit. */
+    if ((scancode_only == KEY_CTRL &&
+         cuis_keyboard_down(key == KEY_CTRL ? KBD_RIGHT_CONTROL : KEY_CTRL)) ||
+        (scancode_only == KEY_ALT &&
+         cuis_keyboard_down(key == KEY_ALT ? KBD_RIGHT_ALT : KEY_ALT))) return;
+#else
+    (void)key;
+#endif
+    if (!scancode_only) return;
+
     /*
      * check for possible mouse emulation key
      */
@@ -827,7 +873,7 @@ void kbd_int(UBYTE scancode)
             shifty &= ~MODE_ALT;        /* clear bit */
             if (mouse_packet[0])
                 kb_ticks = 0;           /* stop key repeat */
-            if (kb_altnum >= 0) {
+            if (!routed && kb_altnum >= 0) {
                 ascii = LOBYTE(kb_altnum);
                 kb_altnum = -1;
                 kb_ticks = 0;           /* stop key repeat */
@@ -903,6 +949,16 @@ void kbd_int(UBYTE scancode)
         /*
          * check if an arrow key was already down and, if so, send the appropriate mouse packet
          */
+        handle_mouse_mode(scancode);
+        return;
+    }
+
+    if (routed) {
+        /* Only BIOS modifier and physical mouse emulation bookkeeping
+         * applies in a GUI context. libaes owns all cooked key policy. */
+        kb_ticks = 0;
+        kb_altnum = -1;
+        kb_dead = -1;
         handle_mouse_mode(scancode);
         return;
     }

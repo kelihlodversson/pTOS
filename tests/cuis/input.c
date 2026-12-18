@@ -1,60 +1,109 @@
-/* A failed record copy preserves the focused FIFO. */
-static int check_key(LONG session, ULONG key)
+/* Exercise the real CUIS keyboard reader with pinned-copy fault injection. */
+static BOOL tap_key(unsigned key)
 {
-    CUIS_POLL_REQUEST request = {0};
-    CUIS_POLL_RESULT record;
+    BOOL consumed = cuis_keyboard_physical(key,TRUE) == 1;
+    (void)cuis_keyboard_physical(key,FALSE);
+    return consumed;
+}
 
-    request.events = CUIS_READY_KEY|CUIS_READY_TIMER;
-    CHECK(read_cuis_event(session,&request,&record) ==
-          (LONG)(CUIS_READY_TIMER|(key ? CUIS_READY_KEY : 0)));
-    CHECK(record.key == key);
-    return 0;
+static LONG read_key(FILEPTR *file, KBD_STATE *state)
+{
+    return cuis_keyboard_read(file,(uintptr_t)state,sizeof(*state));
 }
 
 static int input_checks(void)
 {
-    LONG a, b, session;
-    ULONG i;
-    CUIS_POLL_REQUEST request = {0};
-    CUIS_POLL_RESULT record;
+    FILEPTR a = {.flags = GEMDOS_O_NDELAY}, extra = {.flags = GEMDOS_O_NDELAY};
+    FILEPTR b = {.flags = GEMDOS_O_NDELAY};
+    LONG wa, wb, sa, sb;
+    unsigned i;
+    KBD_STATE record, chord = {0}, longer;
 
     run = &first;
-    CHECK(!cuis_keyboard_event(123));
-    session = cuis_service(CUIS_SESSION_START,0);
-    a = cuis_window_service(CUIS_WINDOW_CREATE,0,0,10,10,0);
-    CHECK(a >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,a,1,0,0,0) == E_OK);
-    CHECK(cuis_window_service(CUIS_WINDOW_SHOW,a,0,0,0,0) == E_OK);
-    CHECK(read_ready_events(session,CUIS_READY_KEY,0) == EAGAIN);
-    CHECK(cuis_keyboard_event(0));
-    request.events = CUIS_READY_KEY;
-    CHECK(read_cuis_event(session,&request,&record) == CUIS_READY_KEY && !record.key);
+    CHECK(keyboard_open(&a) == EACCDN);
+    sa = cuis_service(CUIS_SESSION_START,0);
+    wa = cuis_window_service(CUIS_WINDOW_CREATE,0,0,10,10,0);
+    CHECK(wa >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,wa,1,0,0,0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SHOW,wa,0,0,0,0) == E_OK);
+    CHECK(keyboard_open(&a) == E_OK && keyboard_open(&extra) == E_OK);
+    CHECK(read_key(&a,&record) == 32 && !kbd_has_keys(&record));
+    CHECK(read_key(&extra,&record) == 32 && !kbd_has_keys(&record));
 
     input_irqs = FALSE;
-    CHECK(cuis_keyboard_event(0xffffffffUL) && !input_irqs);
+    CHECK(cuis_keyboard_physical(1,TRUE) == 1 && !input_irqs);
+    CHECK(cuis_keyboard_physical(1,TRUE) == -1);
     input_irqs = TRUE;
-    CHECK(!check_key(session,0xffffffffUL));
-    for (i = 0; i < CUIS_KEY_CAPACITY+3; i++) CHECK(cuis_keyboard_event(i+1));
     fail_copy = TRUE;
-    CHECK(read_ready_events(session,CUIS_READY_KEY,0) == EIMBA);
+    CHECK(read_key(&a,&record) == EIMBA);
     fail_copy = FALSE;
-    for (i = 0; i < CUIS_KEY_CAPACITY; i++) CHECK(!check_key(session,i+1));
-    CHECK(!check_key(session,0));
+    CHECK(read_key(&a,&record) == 32 && record.bytes[1] == 2);
+    CHECK(read_key(&extra,&record) == 32 && record.bytes[1] == 2);
 
-    CHECK(cuis_input_interval(session,165,1,0,0,0) == 165);
-    CHECK(cuis_keyboard_event(123));
     run = &second;
-    b = cuis_service(CUIS_SESSION_START,0);
-    CHECK(cuis_input_interval(b,0,0,0,0,0) == 165);
-    CHECK(cuis_input_interval(b,450,1,0,0,0) == 450);
-    CHECK(cuis_endpoint_fd(session,CUIS_FD_ACQUIRE,0) == EACCDN);
-    a = cuis_window_service(CUIS_WINDOW_CREATE,0,0,10,10,0);
-    CHECK(a >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,a,1,0,0,0) == E_OK);
-    CHECK(cuis_window_service(CUIS_WINDOW_SHOW,a,0,0,0,0) == E_OK);
-    run = &first; CHECK(cuis_keyboard_event(456)); /* Route by focus, not interrupted PROCESS. */
-    run = &second; CHECK(!check_key(b,456));
-    cuis_process_exit(&second); run = &first;
-    CHECK(!check_key(session,0)); /* Focus loss discarded old keys. */
+    sb = cuis_service(CUIS_SESSION_START,0);
+    CHECK(sb > sa && keyboard_open(&b) == E_OK);
+    CHECK(read_key(&a,&record) == EACCDN);
+    CHECK(read_key(&b,&record) == 32 && !kbd_has_keys(&record));
+    wb = cuis_window_service(CUIS_WINDOW_CREATE,0,0,10,10,0);
+    CHECK(wb >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,wb,1,0,0,0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SHOW,wb,0,0,0,0) == E_OK);
+    CHECK(read_key(&b,&record) == 32 && !kbd_has_keys(&record));
+    CHECK(cuis_keyboard_physical(0x1d,TRUE) == 1);
+    CHECK(read_key(&b,&record) == 32 && !kbd_down(&record,1) && kbd_down(&record,0x1d));
+    CHECK(cuis_keyboard_physical(1,FALSE) == 1 && read_key(&b,&record) == EAGAIN);
+    CHECK(cuis_keyboard_physical(0x1d,FALSE) == 1);
+    CHECK(read_key(&b,&record) == 32 && !record.bytes[0] && !kbd_has_keys(&record));
+    run = &first;
+    CHECK(read_key(&a,&record) == 32 && record.bytes[0] == KBD_CANCEL);
+    CHECK(read_key(&a,&record) == EAGAIN);
+
+    kbd_set(&chord,0x1d,TRUE);
+    kbd_set(&chord,0x19,TRUE);
+    longer = chord;
+    kbd_set(&longer,0x2a,TRUE);
+    CHECK(registration(reader_of(&a),KBD_REGISTER_GLOBAL,&chord) == E_OK);
+    CHECK(registration(reader_of(&a),KBD_REGISTER_GLOBAL,&longer) == E_OK);
+    CHECK(registration(reader_of(&extra),KBD_REGISTER_GLOBAL,&chord) == EACCDN);
+    record = chord; record.bytes[0] = 4;
+    CHECK(registration(reader_of(&extra),KBD_REGISTER_GLOBAL,&record) == EINVAL);
+
+    CHECK(cuis_window_service(CUIS_WINDOW_RAISE,wa,0,0,0,0) == E_OK);
+    CHECK(read_key(&a,&record) == 32 && !kbd_has_keys(&record));
+    CHECK(cuis_keyboard_physical(0x1d,TRUE) == 1);
+    CHECK(cuis_keyboard_physical(0x19,TRUE) == 1);
+    CHECK(cuis_keyboard_physical(0x2a,TRUE) == 1);
+    CHECK(cuis_keyboard_physical(0x2a,FALSE) == 1);
+    CHECK(cuis_keyboard_physical(0x19,FALSE) == 1);
+    CHECK(cuis_keyboard_physical(0x1d,FALSE) == 1);
+    CHECK(read_key(&a,&record) == 32 && !record.bytes[0] && kbd_down(&record,0x1d));
+    CHECK(read_key(&a,&record) == 32 && record.bytes[0] == KBD_CANCEL && !kbd_has_keys(&record));
+    CHECK(read_key(&a,&record) == 32 && record.bytes[0] == KBD_GLOBAL && kbd_down(&record,0x19));
+    CHECK(read_key(&a,&record) == 32 && record.bytes[0] == (KBD_GLOBAL|KBD_CANCEL));
+    CHECK(read_key(&a,&record) == 32 && record.bytes[0] == KBD_GLOBAL && kbd_down(&record,0x2a));
+    CHECK(read_key(&a,&record) == 32 && record.bytes[0] == KBD_GLOBAL && !kbd_has_keys(&record));
+    CHECK(read_key(&a,&record) == EAGAIN);
+
+    for (i = 0; i <= KBD_QUEUE_CAPACITY; i++) {
+        CHECK(tap_key(7));
+        CHECK(read_key(&a,&record) == 32 && kbd_down(&record,7));
+        CHECK(read_key(&a,&record) == 32 && !kbd_has_keys(&record));
+    }
+    CHECK(cuis_keyboard_ready(&extra,0) == FS_READY_ERROR);
+    CHECK(cuis_keyboard_ready(&extra,FS_READY_READ) == FS_READY_ERROR);
+    CHECK(read_key(&extra,&record) == EOVERFLOW);
+    CHECK(read_key(&extra,&record) == 32 && record.bytes[0] == KBD_CANCEL);
+    for (i = 0; i <= KBD_QUEUE_CAPACITY; i++) CHECK(tap_key(7));
+    CHECK(read_key(&extra,&record) == EOVERFLOW);
+    CHECK(read_key(&extra,&record) == 32 && record.bytes[0] == KBD_CANCEL && !kbd_has_keys(&record));
+    CHECK(read_key(&extra,&record) == 32 && record.bytes[0] == (KBD_GLOBAL|KBD_CANCEL) && !kbd_has_keys(&record));
+    CHECK(read_key(&extra,&record) == 32 && !record.bytes[0] && !kbd_has_keys(&record));
+    CHECK(read_key(&extra,&record) == 32 && record.bytes[0] == KBD_GLOBAL && !kbd_has_keys(&record));
+    CHECK(read_key(&extra,&record) == EAGAIN);
+    CHECK(keyboard_close(&extra,0) == E_OK && keyboard_close(&a,0) == E_OK);
     cuis_process_exit(&first);
+    run = &second;
+    cuis_process_exit(&second);
+    CHECK(keyboard_close(&b,0) == E_OK);
     CHECK(allocations == frees && !input_bad_idle);
     return 0;
 }

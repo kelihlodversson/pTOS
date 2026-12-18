@@ -206,7 +206,7 @@ LIBAES_OBJECTS = $(LIBAES_OBJDIR)/fnts.o $(LIBAES_OBJDIR)/fnts_classic.o $(LIBAE
     $(LIBAES_OBJDIR)/gemedit.o $(LIBAES_FORM_OBJECTS) $(LIBAES_OBJDIR)/formbutton.o $(LIBAES_OBJDIR)/formkeys.o \
     $(LIBAES_OBJDIR)/gemformkey.o $(LIBAES_OBJDIR)/gemlayout.o $(LIBAES_OBJDIR)/layout.o $(LIBAES_RENDER_OBJECTS) \
     $(LIBAES_OBJDIR)/gemobjwalk.o $(LIBAES_OBJDIR)/draw_string.o $(LIBAES_OS_OBJECTS) $(LIBAES_OBJDIR)/draw.o \
-    $(LIBAES_OBJDIR)/gemwindows.o $(LIBAES_OBJDIR)/window_settings.o $(LIBAES_OBJDIR)/events.o \
+    $(LIBAES_OBJDIR)/gemwindows.o $(LIBAES_OBJDIR)/window_settings.o $(LIBAES_OBJDIR)/events.o $(LIBAES_OBJDIR)/kbd_input.o \
     $(LIBAES_OBJDIR)/application.o $(LIBAES_OBJDIR)/windows.o $(LIBAES_OBJDIR)/session.o $(LIBAES_OBJDIR)/transport.o \
     $(LIBAES_OBJDIR)/rectfunc.o $(LIBAES_OBJDIR)/objtree.o $(LIBAES_OBJDIR)/objects.o
 
@@ -483,3 +483,8 @@ $(LIBAES_OBJDIR)/formatter.o: util/doprintf.c include/doprintf.h $(AUTOCONF_H)
 # Conditional helper signatures and private call records must rebuild together.
 LIBAES_CALL_HEADERS = include/aescontext.h include/doprintf.h $(wildcard lib/aes/*_context.h) lib/aes/tracking.h lib/aes/animation.h
 $(LIBAES_OBJDIR)/alerts.o $(LIBAES_OBJDIR)/animations.o $(LIBAES_OBJDIR)/application.o $(LIBAES_OBJDIR)/children.o $(LIBAES_OBJDIR)/desktop.o $(LIBAES_OBJDIR)/draw.o $(LIBAES_OBJDIR)/draw_memory.o $(LIBAES_OBJDIR)/draw_string.o $(LIBAES_OBJDIR)/events.o $(LIBAES_OBJDIR)/form_resources.o $(LIBAES_OBJDIR)/formatter.o $(LIBAES_OBJDIR)/formbutton.o $(LIBAES_OBJDIR)/formkeys.o $(LIBAES_OBJDIR)/forms.o $(LIBAES_OBJDIR)/frames.o $(LIBAES_OBJDIR)/fsel.o $(LIBAES_OBJDIR)/fslx.o $(LIBAES_OBJDIR)/gemalert.o $(LIBAES_OBJDIR)/gemedit.o $(LIBAES_OBJDIR)/gemformanim.o $(LIBAES_OBJDIR)/gemformdo.o $(LIBAES_OBJDIR)/gemformerror.o $(LIBAES_OBJDIR)/gemformkey.o $(LIBAES_OBJDIR)/gemframe.o $(LIBAES_OBJDIR)/gemframegeom.o $(LIBAES_OBJDIR)/gemfslib.o $(LIBAES_OBJDIR)/gemgrtrack.o $(LIBAES_OBJDIR)/gemlayout.o $(LIBAES_OBJDIR)/gemmenubar.o $(LIBAES_OBJDIR)/gemmenuchange.o $(LIBAES_OBJDIR)/gemmenupopup.o $(LIBAES_OBJDIR)/gemmovegeom.o $(LIBAES_OBJDIR)/gemobjwalk.o $(LIBAES_OBJDIR)/gemshquery.o $(LIBAES_OBJDIR)/gemsizegeom.o $(LIBAES_OBJDIR)/gemslidegeom.o $(LIBAES_OBJDIR)/gemwindows.o $(LIBAES_OBJDIR)/graphics.o $(LIBAES_OBJDIR)/layout.o $(LIBAES_OBJDIR)/lifecycle.o $(LIBAES_OBJDIR)/menubar.o $(LIBAES_OBJDIR)/menus.o $(LIBAES_OBJDIR)/mforms.o $(LIBAES_OBJDIR)/objects.o $(LIBAES_OBJDIR)/objtree.o $(LIBAES_OBJDIR)/popup.o $(LIBAES_OBJDIR)/rectfunc.o $(LIBAES_OBJDIR)/selector_miscutil.o $(LIBAES_OBJDIR)/selector_optimize.o $(LIBAES_OBJDIR)/session.o $(LIBAES_OBJDIR)/shell.o $(LIBAES_OBJDIR)/shell_arguments.o $(LIBAES_OBJDIR)/shell_buffer.o $(LIBAES_OBJDIR)/shell_metadata.o $(LIBAES_OBJDIR)/startup.o $(LIBAES_OBJDIR)/tracking.o $(LIBAES_OBJDIR)/transport.o $(LIBAES_OBJDIR)/windows.o $(LIBAES_RENDER_OBJECTS) $(LIBAES_FORM_OBJECTS) $(LIBAES_RESOURCE_OBJECTS): $(LIBAES_CALL_HEADERS)
+
+
+$(LIBAES_OBJDIR)/kbd_input.o: lib/kbd_input.c lib/kbd_input.h include/kbd.h $(AUTOCONF_H)
+	@mkdir -p $(@D)
+	$(LDSO_CC) $(LIBAES_CFLAGS) -c $< -o $@

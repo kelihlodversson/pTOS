@@ -50,8 +50,7 @@ static int peer_checks(void)
     CHECK(cuis_window_service(CUIS_WINDOW_HIDE,first_window,0,0,0,0) == E_OK);
     CHECK(cuis_peer_service(CUIS_PEER_RAISE,first_handle,first_handle,0,0,0) == E_OK);
     CHECK(!focus_window && windowless_focus && windowless_focus->handle == (ULONG)first_handle);
-    CHECK(cuis_keyboard_event(0x1e0061));
-    CHECK(!check_key(first_handle,0x1e0061));
+    CHECK(tap_key(0x1e));
     CHECK(cuis_display_lock(first_handle,1,0) == E_OK);
     CHECK(cuis_background(first_handle,1) == E_OK);
     CHECK(test_surface_install(first_handle,20) == E_OK);
@@ -80,12 +79,9 @@ static int peer_checks(void)
     CHECK(surface_focus_pending && windowless_focus->handle == (ULONG)second_handle);
     CHECK(cuis_display_lock(first_handle,0,0) == E_OK);
     CHECK(surface_owner && surface_owner->handle == (ULONG)second_handle && !surface_focus_pending);
-    CHECK(cuis_keyboard_event(0x1e0061));
-    CHECK(cuis_keyboard_event(0x300062));
+    CHECK(tap_key(0x1e));
+    CHECK(tap_key(0x30));
     CHECK(cuis_peer_service(CUIS_PEER_RAISE,first_handle,second_handle,0,0,0) == E_OK);
-    run = &second;
-    CHECK(!check_key(second_handle,0x1e0061));
-    CHECK(!check_key(second_handle,0x300062));
     run = &first;
     region_exit_on_output = TRUE;
     CHECK(cuis_peer_service(CUIS_PEER_QUERY,first_handle,second_handle,CUIS_PEER_BY_ENDPOINT,0x20000,0) == EIMBA);

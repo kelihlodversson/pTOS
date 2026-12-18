@@ -16,6 +16,7 @@
 #include "io.h"
 #include "ps2.h"
 #include "ikbd.h"
+#include "kbd.h"
 #include "bios.h"  /* kbdvecs -- ikbd.h's call_mousevec() macro reads it */
 #if CONF_WITH_CUIS
 #include "../../../aes/cuis.h"
@@ -232,28 +233,36 @@ static void ps2_keyboard_data(UBYTE sc)
         return;
     }
 
-    /* Translate make and break to the same Atari key. */
-    if (extended) {
-        switch (sc & 0x7f) {
-        case 0x49:  /* Page Up */
-            sc = (sc & 0x80) | IKBD_KEY_KP_LPAREN;
-            break;
-        case 0x51:  /* Page Down */
-            sc = (sc & 0x80) | IKBD_KEY_KP_RPAREN;
-            break;
+    /* Keep PC-only identities distinct in the native bitmap while
+     * preserving the console's Atari mappings. */
+    {
+        unsigned key = sc & 0x7f;
+        UBYTE legacy = key;
+
+        if (extended) {
+            switch (key) {
+            case 0x1c: key = KBD_KP_ENTER; legacy = 0x72; break;
+            case 0x1d: key = KBD_RIGHT_CONTROL; break;
+            case 0x35: key = KBD_KP_DIVIDE; legacy = 0x65; break;
+            case 0x38: key = KBD_RIGHT_ALT; break;
+            case 0x49: key = KBD_PAGE_UP; legacy = IKBD_KEY_KP_LPAREN; break;
+            case 0x4f: key = KBD_END; break;
+            case 0x51: key = KBD_PAGE_DOWN; legacy = IKBD_KEY_KP_RPAREN; break;
+            case 0x5b: key = KBD_LEFT_META; legacy = 0; break;
+            case 0x5c: key = KBD_RIGHT_META; legacy = 0; break;
+            case 0x5d: key = KBD_MENU; legacy = 0; break;
+            }
+        } else {
+            switch (key) {
+            case 0x37: key = KBD_KP_MULTIPLY; legacy = 0x66; break;
+            case 0x45: key = KBD_NUM_LOCK; break;
+            case 0x46: key = KBD_SCROLL_LOCK; break;
+            case 0x57: key = KBD_F11; legacy = IKBD_KEY_HELP; break;
+            case 0x58: key = KBD_F12; legacy = IKBD_KEY_UNDO; break;
+            }
         }
-    } else {
-        /* Match FreeMiNT's USB driver and Eiffel's default mapping. */
-        switch (sc & 0x7f) {
-        case 0x57:  /* F11 */
-            sc = (sc & 0x80) | IKBD_KEY_HELP;
-            break;
-        case 0x58:  /* F12 */
-            sc = (sc & 0x80) | IKBD_KEY_UNDO;
-            break;
-        }
+        kbd_int_key(key,!(sc & 0x80),legacy);
     }
-    kbd_int(sc);
 }
 
 static void ps2_service(void)
