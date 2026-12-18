@@ -52,7 +52,7 @@ static LONG input_wait(LONG session, CUIS_POLL_REQUEST *request,
             LONG read = kbd_input_clock(input_gemdos,fd,&now);
             if (!read) read = kbd_input_read(&keyboard,input_gemdos,now);
             if (read < 0 && read != EAGAIN) return read;
-            if (read == E_OK && !sample) kbd_input_repeat(&keyboard,now);
+            if (read == E_OK) kbd_input_repeat(&keyboard,now);
             if (!(result & CUIS_READY_BUTTON) && kbd_input_next(&keyboard,FALSE,&event)) {
                 *key = event.logical;
                 return E_OK;
