@@ -81,6 +81,12 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_ENDPOINT_FD 97UL /* Query or acquire the GEMDOS wait descriptor. */
 #define CUIS_POINTER_UPDATE 99UL /* Session, operation, optional form. */
 #define CUIS_WINDOW_MOVE_PREVIEW 100UL /* Own window, x, y, state. */
+/* PRESENT takes a managed window, a SHOW/RAISE/LOWER operation and a focus
+ * policy. An unfocused managed window still requests activation on click. */
+#define CUIS_WINDOW_PRESENT 102UL
+#define CUIS_WINDOW_NO_ACTIVATE 1UL
+/* SHOW/RAISE only. Give a window focus within the already active session. */
+#define CUIS_WINDOW_ACTIVATE_IF_FOCUSED 2UL
 #define CUIS_MOVE_CANCEL  0UL
 #define CUIS_MOVE_DRAG    1UL
 #define CUIS_MOVE_RELEASE 2UL
