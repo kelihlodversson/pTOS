@@ -24,6 +24,10 @@ extension slots are reserved. The extension identities in [kbd.h](../include/kbd
 start at 128 for right Ctrl, right Alt and the two Meta keys. Further
 assignments cover PC function and navigation keys, keypad keys, locks,
 menu, media keys and international keys. Hardware support varies.
+On PS/2, the numeric keypad digits and decimal point use Atari identities
+`0x67`–`0x71`, independently of the dedicated navigation cluster.
+Alt with arrow keys, Insert or Home remains keyboard input. Pointer motion
+and button events come through the pointer input path.
 
 | Flags byte | Meaning |
 | --- | --- |

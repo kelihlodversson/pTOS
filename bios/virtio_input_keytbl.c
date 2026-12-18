@@ -51,10 +51,7 @@ void virtio_input_keytbl_init(void)
 
     /* Navigation cluster: evdev numbers these from the AT "E0-prefixed"
      * extended set, which doesn't line up with the identity block above.
-     * Atari's IKBD has its own fixed codes for the same keys (see
-     * bios/ikbd.c's private KEY_HOME/KEY_UPARROW/KEY_LTARROW/KEY_RTARROW/
-     * KEY_DNARROW/KEY_INSERT/KEY_DELETE #defines -- duplicated here as
-     * literals since those macros aren't exported via ikbd.h). */
+     * Atari's IKBD has its own fixed scancodes for these keys. */
     virtio_input_keytbl[102] = 0x47;   /* KEY_HOME   -> KEY_HOME    */
     virtio_input_keytbl[103] = 0x48;   /* KEY_UP     -> KEY_UPARROW */
     virtio_input_keytbl[104] = IKBD_KEY_KP_LPAREN;  /* KEY_PAGEUP */

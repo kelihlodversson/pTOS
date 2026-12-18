@@ -6,6 +6,8 @@
 #include "cdisbind.h"
 #include "cuisbind.h"
 #include "gemerror.h"
+#include "fpipe.h"
+#include "kbd.h"
 #include "libvdi_driver.h"
 #include "libvdi_surface.h"
 #include "pclone.h"
@@ -198,6 +200,41 @@ static int check_callback_watchdog(void)
 }
 #endif
 
+static int check_keyboard_pointer(VDIPB *pb, short x, short y)
+{
+    KBD_STATE state;
+    long fd = Fopen(KBD_PATH,GEMDOS_O_NDELAY);
+    unsigned seen = 0;
+    int step;
+
+    REQUIRE(fd >= 0);
+    puts("CDIS native keyboard pointer check ready");
+    fflush(stdout);
+    for (step = 0; step < 300; step++) {
+        long bytes;
+
+        REQUIRE(Fpoll(NULL,0,20) == 0);
+        REQUIRE(vdi_call(pb) == 0 && pb->ptsout[0] == x && pb->ptsout[1] == y && !pb->intout[0]);
+        while ((bytes = Fread(fd,sizeof(state),&state)) == sizeof(state)) {
+            REQUIRE(!state.bytes[0]);
+            if (kbd_down(&state,0x38)) {
+                if (kbd_down(&state,0x4d)) seen |= 1;
+                if (kbd_down(&state,0x52)) seen |= 2;
+                if (kbd_down(&state,0x47)) seen |= 4;
+            } else if (seen == 7 && !kbd_has_keys(&state)) {
+                REQUIRE(Fclose(fd) == 0);
+                puts("CDIS native keyboard preserved pointer: PASS");
+                fflush(stdout);
+                return 0;
+            }
+        }
+        REQUIRE(bytes == EAGAIN);
+    }
+    REQUIRE(Fclose(fd) == 0);
+    REQUIRE(step < 300);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     CDIS_DISPLAY display;
@@ -300,6 +337,7 @@ int main(int argc, char **argv)
         if (!(out[0] & 1)) break;
     }
     REQUIRE(step < 300);
+    REQUIRE(check_keyboard_pointer(&pb,coords[0],coords[1]) == 0);
     c[0] = 33; c[3] = 2;
     in[0] = 4; in[1] = 2;  /* Sample the logical string device. */
     REQUIRE(vdi_call(&pb) == 0);

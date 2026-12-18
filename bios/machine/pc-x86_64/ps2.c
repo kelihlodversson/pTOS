@@ -171,19 +171,16 @@ void x86_64_ps2_init(void)
  * Set 1 also has two "extended" prefix bytes ahead of keys with no place
  * in the original XT layout: 0xe0 for the dedicated arrow-key cluster,
  * Ins/Del/Home/End/PgUp/PgDn and right Ctrl/Alt, 0xe1 for Pause/Break
- * alone. bios/ikbd.c's own convert_scancode() indexes
- * current_keytbl.norm[] et al (its own comment: "128-byte direct
- * scancode lookup tables") with whatever kbd_int() is handed, so passing
- * either prefix through unfiltered is an out-of-bounds read there.
+ * alone. Decode those prefixes here before forwarding key transitions.
  *
  * The 0xe0 byte itself carries no key of its own, but the single byte
  * that follows it does: Set 1 reuses the same low byte for the dedicated
  * cluster as for the numpad-area/left-side key it sits next to (0xe0 0x48
  * for the physical Up arrow is the same 0x48 as numpad-8/KEY_UPARROW;
- * likewise 0x52/KEY_INSERT, 0x53/KEY_DELETE, 0x47/KEY_HOME, and so on),
- * so most extended keys can pass their low byte through to kbd_int().
- * Dedicated Page Up/Down follow Hatari's mapping to the Atari keypad
- * parentheses, while keypad 9/3 still use their unprefixed scan codes.
+ * likewise 0x52/KEY_INSERT, 0x53/KEY_DELETE, 0x47/KEY_HOME, and so on).
+ * Use the Atari keypad scancodes for the native identities of unprefixed
+ * digits and the decimal point. The BIOS console keeps its original
+ * mappings, including the Hatari-style keypad parentheses for Page Up/Down.
  *
  * 0xe1 has no such follow-on key: it only ever starts Pause/Break's own
  * fixed six-byte sequence (E1 1D 45 E1 9D C5), which this driver has no
@@ -257,6 +254,17 @@ static void ps2_keyboard_data(UBYTE sc)
             case 0x37: key = KBD_KP_MULTIPLY; legacy = 0x66; break;
             case 0x45: key = KBD_NUM_LOCK; break;
             case 0x46: key = KBD_SCROLL_LOCK; break;
+            case 0x47: key = 0x67; break; /* Keypad 7 */
+            case 0x48: key = 0x68; break;
+            case 0x49: key = 0x69; break;
+            case 0x4b: key = 0x6a; break; /* Keypad 4 */
+            case 0x4c: key = 0x6b; break;
+            case 0x4d: key = 0x6c; break;
+            case 0x4f: key = 0x6d; break; /* Keypad 1 */
+            case 0x50: key = 0x6e; break;
+            case 0x51: key = 0x6f; break;
+            case 0x52: key = 0x70; break; /* Keypad 0 */
+            case 0x53: key = 0x71; break; /* Keypad decimal point */
             case 0x57: key = KBD_F11; legacy = IKBD_KEY_HELP; break;
             case 0x58: key = KBD_F12; legacy = IKBD_KEY_UNDO; break;
             }

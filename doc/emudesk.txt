@@ -454,8 +454,6 @@ Omitted features
 1) Copy/move with rename
 Unlike Atari TOS 2/3/4, holding the Alt key down while doing a copy or
 move does NOT cause a rename prompt to be issued for each file concerned.
-This feature has been deliberately omitted since it conflicts with using
-the Alt-arrow key feature to move the cursor when no mouse is available.
 
 2) Folder print
 Unlike Atari TOS 2/3/4, pressing the '>' key at the desktop does NOT
