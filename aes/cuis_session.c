@@ -1449,7 +1449,7 @@ static BOOL route_pointer_to(ULONG changed, CUIS_CLIENT **routed)
     if (!pointer_capture && (changed & pointer_buttons)) {
         if (hit) {
             pointer_capture = hit;
-            if (hit->managed_activation && hit != window_front) {
+            if (hit->managed_activation && (hit != window_front || hit != focus_window)) {
                 raise_notice(hit,CUIS_NOTICE_ACTIVATE);
                 pointer_activation_drag = TRUE;
             } else {
@@ -3274,8 +3274,16 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
     CUIS_CLIENT *client;
     CUIS_WINDOW **link, **back, *window;
     UQUAD flags;
-    BOOL changed;
+    ULONG focus_policy = 0;
+    BOOL changed, activate;
 
+    if (function == CUIS_WINDOW_PRESENT) {
+        if ((b != CUIS_WINDOW_SHOW && b != CUIS_WINDOW_RAISE && b != CUIS_WINDOW_LOWER) ||
+            (c != CUIS_WINDOW_NO_ACTIVATE && c != CUIS_WINDOW_ACTIVATE_IF_FOCUSED) ||
+            (b == CUIS_WINDOW_LOWER && c == CUIS_WINDOW_ACTIVATE_IF_FOCUSED) || d || e) return EINVAL;
+        function = b;
+        focus_policy = c;
+    }
     if (!((function >= CUIS_WINDOW_CREATE && function <= CUIS_WINDOW_LOWER) || function == CUIS_FOCUS_QUERY
 #if CONF_WITH_CDIS_SURFACES
           || function == CUIS_WINDOW_SURFACE
@@ -3400,6 +3408,7 @@ create_done:
 #endif
     if (function == CUIS_FOCUS_QUERY) return focus_window == window ? 1 : 0;
     if (display_owner && !owns_display(client)) return EAGAIN;
+    if (focus_policy && !window->managed_activation) return EINVAL;
 #if CONF_WITH_CDIS_SURFACES
     if (window->overlay_tid) {
         if (window->overlay_tid != kthread_tid(ksched_exit_thread(run))) return EACCDN;
@@ -3529,38 +3538,34 @@ create_done:
         break;
 #endif
     case CUIS_WINDOW_SHOW:
-        if (window->visible) break;
+    case CUIS_WINDOW_RAISE:
+        if (function == CUIS_WINDOW_SHOW && window->visible) break;
+        if (function == CUIS_WINDOW_RAISE && !window->visible) return EINVAL;
         flags = cuis_input_lock();
+        activate = window->managed_activation &&
+            (!focus_policy || (focus_policy == CUIS_WINDOW_ACTIVATE_IF_FOCUSED &&
+                               peer_lookup(CUIS_PEER_ACTIVE,0,NULL,0) == client));
+        if (function == CUIS_WINDOW_RAISE) {
+            if (!focus_policy || activate) window->notices &= ~CUIS_NOTICE_ACTIVATE;
+            if (window == window_front) {
+                changed = activate && set_focus(window);
+                cuis_input_unlock(flags);
+                if (changed) damage_windows();
+                break;
+            }
+            unlink_visible(window);
+        }
         window->visible = TRUE;
         window->znext = window_front;
         window_front = window;
         cancel_background_controls();
-        if (window->managed_activation) set_focus(window);
+        if (activate) set_focus(window);
         route_pointer(0);
         cuis_input_unlock(flags);
         damage_windows();
         break;
     case CUIS_WINDOW_HIDE:
         hide_window(window);
-        break;
-    case CUIS_WINDOW_RAISE:
-        if (!window->visible) return EINVAL;
-        flags = cuis_input_lock();
-        window->notices &= ~CUIS_NOTICE_ACTIVATE;
-        if (window == window_front) {
-            changed = window->managed_activation && set_focus(window);
-            cuis_input_unlock(flags);
-            if (changed) damage_windows();
-            break;
-        }
-        unlink_visible(window);
-        window->znext = window_front;
-        window_front = window;
-        cancel_background_controls();
-        if (window->managed_activation) set_focus(window);
-        route_pointer(0);
-        cuis_input_unlock(flags);
-        damage_windows();
         break;
     case CUIS_WINDOW_LOWER:
         if (!window->visible) return EINVAL;
@@ -3570,7 +3575,7 @@ create_done:
         for (back = &window_front; *back; back = &(*back)->znext) ;
         *back = window;
         cancel_background_controls();
-        if (window->managed_activation && focus_window == window) set_focus(window_front);
+        if (!focus_policy && window->managed_activation && focus_window == window) set_focus(window_front);
         route_pointer(0);
         cuis_input_unlock(flags);
         damage_windows();

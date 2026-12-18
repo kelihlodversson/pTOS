@@ -11,6 +11,99 @@ static LONG read_key(FILEPTR *file, KBD_STATE *state)
     return cuis_keyboard_read(file,(uintptr_t)state,sizeof(*state));
 }
 
+static int nonactivating_window_checks(void)
+{
+    FILEPTR a = {.flags = GEMDOS_O_NDELAY}, b = {.flags = GEMDOS_O_NDELAY};
+    KBD_STATE record;
+    LONG sa, sb, wa, wb, dialog;
+    CUIS_WINDOW *shown;
+    BOOL windowless;
+
+    run = &first;
+    sa = cuis_service(CUIS_SESSION_START,0);
+    CHECK(sa >= 0 && keyboard_open(&a) == E_OK && read_key(&a,&record) == sizeof(record));
+    wa = cuis_window_service(CUIS_WINDOW_CREATE,0,0,30,30,0);
+    CHECK(wa >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,wa,1,0,0,0) == E_OK);
+    dialog = cuis_window_service(CUIS_WINDOW_CREATE,0,0,12,12,0);
+    CHECK(dialog >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,dialog,1,0,0,0) == E_OK);
+    run = &second;
+    sb = cuis_service(CUIS_SESSION_START,0);
+    CHECK(sb >= 0 && keyboard_open(&b) == E_OK && read_key(&b,&record) == sizeof(record));
+    wb = cuis_window_service(CUIS_WINDOW_CREATE,10,10,30,30,0);
+    CHECK(wb >= 0);
+    CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_SHOW,CUIS_WINDOW_NO_ACTIVATE,0,0) == EINVAL);
+    CHECK(cuis_window_service(CUIS_WINDOW_POLICY,wb,1,0,0,0) == E_OK);
+    shown = input_window(wb);
+    CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_HIDE,CUIS_WINDOW_NO_ACTIVATE,0,0) == EINVAL);
+    CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_SHOW,3,0,0) == EINVAL);
+
+    pointer_initialized = TRUE;
+    pointer_width = pointer_height = 200;
+    pointer_x = pointer_y = 0;
+    for (windowless = FALSE;; windowless = TRUE) {
+        run = &first;
+        if (windowless)
+            CHECK(cuis_peer_service(CUIS_PEER_RAISE,sa,sa,0,0,0) == E_OK);
+        else
+            CHECK(cuis_window_service(CUIS_WINDOW_SHOW,wa,0,0,0,0) == E_OK);
+        CHECK(read_key(&a,&record) == sizeof(record) && !record.bytes[0] && !kbd_has_keys(&record));
+        CHECK(cuis_keyboard_physical(0x2a,TRUE) == 1 && cuis_keyboard_physical(0x1e,TRUE) == 1);
+        if (!windowless) {
+            CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,dialog,CUIS_WINDOW_SHOW,CUIS_WINDOW_ACTIVATE_IF_FOCUSED,0,0) == E_OK);
+            CHECK(focus_window == input_window(dialog));
+            CHECK(cuis_window_service(CUIS_WINDOW_HIDE,dialog,0,0,0,0) == E_OK);
+        }
+        run = &second;
+        CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_SHOW,CUIS_WINDOW_NO_ACTIVATE,0,0) == E_OK);
+        CHECK(window_front == shown && focus == find_handle(sa));
+        CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_RAISE,CUIS_WINDOW_ACTIVATE_IF_FOCUSED,0,0) == E_OK);
+        CHECK(cuis_window_service(CUIS_WINDOW_HIDE,wb,0,0,0,0) == E_OK);
+        CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_SHOW,CUIS_WINDOW_ACTIVATE_IF_FOCUSED,0,0) == E_OK);
+        CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_LOWER,CUIS_WINDOW_NO_ACTIVATE,0,0) == E_OK);
+        CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_RAISE,CUIS_WINDOW_NO_ACTIVATE,0,0) == E_OK);
+        CHECK(window_front == shown && focus == find_handle(sa) && read_key(&b,&record) == EAGAIN);
+
+        run = &first;
+        CHECK(read_key(&a,&record) == sizeof(record) && !record.bytes[0] &&
+              kbd_down(&record,0x2a) && !kbd_down(&record,0x1e));
+        CHECK(read_key(&a,&record) == sizeof(record) && !record.bytes[0] &&
+              kbd_down(&record,0x2a) && kbd_down(&record,0x1e));
+        CHECK(cuis_pointer_packet(15-pointer_x,15-pointer_y,0,NULL,NULL));
+        CHECK(focus == find_handle(sa) && !(shown->notices & CUIS_NOTICE_ACTIVATE));
+        CHECK(cuis_pointer_packet(0,0,1,NULL,NULL) && pointer_activation_drag);
+        CHECK(focus == find_handle(sa) && (shown->notices & CUIS_NOTICE_ACTIVATE));
+        run = &second;
+        CHECK(read_key(&b,&record) == EAGAIN);
+        CHECK(cuis_window_service(CUIS_WINDOW_PRESENT,wb,CUIS_WINDOW_RAISE,CUIS_WINDOW_NO_ACTIVATE,0,0) == E_OK);
+        CHECK(shown->notices & CUIS_NOTICE_ACTIVATE);
+        CHECK(cuis_window_service(CUIS_WINDOW_RAISE,wb,0,0,0,0) == E_OK);
+        CHECK(cuis_pointer_packet(0,0,0,NULL,NULL) && !pointer_activation_drag && !shown->client->edge_count);
+        CHECK(read_key(&b,&record) == sizeof(record) && !record.bytes[0] && !kbd_has_keys(&record));
+        CHECK(cuis_keyboard_physical(0x1e,FALSE) == 1 && cuis_keyboard_physical(0x2a,FALSE) == 1);
+        CHECK(read_key(&b,&record) == EAGAIN);
+        CHECK(tap_key(0x1e));
+        CHECK(read_key(&b,&record) == sizeof(record) && !record.bytes[0] && kbd_down(&record,0x1e));
+        CHECK(read_key(&b,&record) == sizeof(record) && !record.bytes[0] && !kbd_has_keys(&record));
+        run = &first;
+        CHECK(read_key(&a,&record) == sizeof(record) && record.bytes[0] == KBD_CANCEL);
+        CHECK(read_key(&a,&record) == EAGAIN);
+        if (windowless) break;
+        CHECK(cuis_window_service(CUIS_WINDOW_HIDE,wa,0,0,0,0) == E_OK);
+        run = &second;
+        CHECK(cuis_window_service(CUIS_WINDOW_HIDE,wb,0,0,0,0) == E_OK);
+        CHECK(read_key(&b,&record) == sizeof(record) && record.bytes[0] == KBD_CANCEL);
+    }
+
+    run = &second;
+    CHECK(keyboard_close(&b,0) == E_OK);
+    cuis_process_exit(&second);
+    run = &first;
+    CHECK(keyboard_close(&a,0) == E_OK);
+    cuis_process_exit(&first);
+    CHECK(allocations == frees);
+    return 0;
+}
+
 static int input_checks(void)
 {
     FILEPTR a = {.flags = GEMDOS_O_NDELAY}, extra = {.flags = GEMDOS_O_NDELAY};

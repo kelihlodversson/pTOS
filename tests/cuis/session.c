@@ -455,6 +455,8 @@ int main(void)
     if (rc) return rc;
     rc = input_checks();
     if (rc) return rc;
+    rc = nonactivating_window_checks();
+    if (rc) return rc;
     rc = pointer_checks();
     if (rc) return rc;
     rc = window_limit_checks();
