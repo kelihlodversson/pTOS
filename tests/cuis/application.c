@@ -987,6 +987,8 @@ static int extended_keyboard_checks(void)
     KBD_STATE visible, chord = {{KBD_GLOBAL}};
     unsigned i;
 
+    /* Consume any final release left by the preceding legacy tests. */
+    CHECK(native_key_wait(MU_KEYBD | MU_TIMER,&opts,&out,&aes_global) == MU_TIMER);
     keyboard_head = 0;
     for (i = 0; i < 6; i++) {
         keyboard_records[i] = (KBD_STATE){{(4u << i) | (i & 3)}};
