@@ -101,15 +101,19 @@ LONG ext2_truncate(COOKIE *inode, ULONG size)
         for (i = 0; i < EXT2_N_BLOCKS; i++) {
             unsigned depth = i < EXT2_NDIR_BLOCKS ? 0 : i - EXT2_NDIR_BLOCKS + 1;
             rc = truncate_branch(inode,&inode->in.i_block[i],NULL,depth,keep > base ? keep - base : 0);
-            if (rc < 0)
+            if (rc < 0) {
+                s->failed = TRUE;
                 return rc;
+            }
             base += 1UL << (depth * EXT2_ADDR_PER_BLOCK_BITS(s));
         }
         if (partial) {
             long read_error = E_OK;
             UNIT *u = ext2_read(inode,keep - 1,&read_error);
-            if (read_error < 0)
+            if (read_error < 0) {
+                s->failed = TRUE;
                 return read_error;
+            }
             if (u) {
                 memset(u->data + partial,0,blocksize - partial);
                 bio_MARK_MODIFIED(&bio,u);

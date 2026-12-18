@@ -26,9 +26,8 @@
 # define _ialloc_h
 
 #include "ext2_internal.h"
-void    ext2_free_inode         (COOKIE *inode);
+LONG    ext2_free_inode         (COOKIE *inode);
 COOKIE *ext2_new_inode          (COOKIE *dir, long mode, long *err);
-void    ext2_check_inodes_bitmap    (SI * s);
 
 /* WARNING: all calls modifiy the buffer cache
  */

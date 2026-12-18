@@ -247,7 +247,8 @@ struct ext2_inode
             __u8    l_i_frag;   /* Fragment number */
             __u8    l_i_fsize;  /* Fragment size */
             __u16   i_pad1;
-            __u32   l_i_reserved2[2];
+            __u16   l_i_uid_high, l_i_gid_high;
+            __u32   l_i_reserved2;
         } linux2;
         struct {
             __u8    h_i_frag;   /* Fragment number */

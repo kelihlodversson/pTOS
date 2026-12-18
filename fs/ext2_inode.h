@@ -34,6 +34,7 @@ void ext2_retire_cookies(SI *s);
 
 /* these functions modifiy the buffer cache
  */
+UNIT *ext2_inode_block(SI *s, ULONG number, ULONG *offset);
 long    get_cookie      (SI *s, long inode, COOKIE **in);
 long    put_cookie      (COOKIE *c);
 void    rel_cookie      (COOKIE *c);
@@ -71,10 +72,8 @@ void    dump_inode_cache    (char *buf, long bufsize);
 
 void    ext2_delete_inode   (COOKIE *inode);
 
-long    ext2_bmap       (COOKIE *inode, long block);
 UNIT *  ext2_read       (COOKIE *inode, long block, long *err);
 
-long    ext2_getblk     (COOKIE *inode, long block, long *err, ushort clear_flag);
 UNIT *  ext2_bread      (COOKIE *inode, long block, long *err);
 
 

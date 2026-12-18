@@ -52,7 +52,7 @@ static BOOL ext2_geometry(SI *s, const ext2_sb *sb)
     info->s_inodes_per_group = le2cpu32(sb->s_inodes_per_group);
     info->s_r_blocks_count = le2cpu32(sb->s_r_blocks_count);
     if (info->s_first_data_block != (shift == 0) ||
-        info->s_blocks_count <= info->s_first_data_block ||
+        info->s_blocks_count <= info->s_first_data_block || info->s_blocks_count > INT32_MAX ||
         info->s_blocksize < s->di->pssize ||
         info->s_blocks_count > s->di->size / (info->s_blocksize / s->di->pssize) ||
         !info->s_blocks_per_group || info->s_blocks_per_group > info->s_blocksize * 8 ||

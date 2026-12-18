@@ -31,10 +31,15 @@ static int probe(void)
     char record[264], second_record[264];
     unsigned long index, a = 0, b = 0;
     long length = 2000;
+    unsigned short timestamp[2] = {(12 << 11) | (34 << 5), (46 << 9) | (2 << 5) | 3};
+    unsigned short read_timestamp[2];
 
     CHECK(read_byte("D:\\Readme") == 'a');
     CHECK(read_byte("D:\\README") == 'b');
     CHECK(read_byte("D:\\pre-existing symlink") == 'a');
+    CHECK(read_byte("D:\\block symlink") == 'a');
+    CHECK(read_byte("D:\\Extended.txt") == 'e');
+    CHECK(Fdelete("D:\\Extended.txt") == 0);
     CHECK(read_byte("V:\\PTEXT2\\Readme") == 'a');
     first = Dopendir("D:\\",0);
     second = Dopendir("D:\\",0);
@@ -52,6 +57,19 @@ static int probe(void)
         if (!strcmp(record + 4,"pre-existing symlink")) found++;
     }
     CHECK(a != 0 && a == b && found == 1 && rc == -49 && Dclosedir(first) == 0);
+    first = Dopendir("D:\\",1);
+    CHECK(first > 0);
+    found = 0;
+    while ((rc = Dreaddir(sizeof(record),first,record)) == 0) {
+        CHECK(strcmp(record,"Readme") && strcmp(record,"pre-existing symlink"));
+        if (!strcmp(record,"README")) found++;
+    }
+    CHECK(rc == -49 && found == 1 && Dclosedir(first) == 0);
+    CHECK(read_byte("E:\\Readme") == 'a');
+    CHECK(Fopen("E:\\Readme",1) == -13);
+    CHECK(Fcreate("E:\\should not exist",0) < 0 && Dcreate("E:\\blocked") < 0);
+    CHECK(Fdelete("E:\\Readme") == -13);
+    CHECK(Fopen("F:\\Readme",0) < 0);
     CHECK(Dfree(space,4) == 0 && space[0] > 0 && space[1] > space[0]);
     CHECK(Dcreate("D:\\New Directory") == 0);
     fd = Fcreate(path,0);
@@ -67,7 +85,10 @@ static int probe(void)
     CHECK(Fread(fd,3,actual) == 3 && !actual[0] && !actual[1] && actual[2] == 'X');
     CHECK(Fcntl(fd,(long)&length,FTRUNCATE_CMD) == 0);
     CHECK(Fseek(0,fd,2) == length);
+    CHECK(Fdatime(timestamp,fd,1) == 0 && Fdatime(read_timestamp,fd,0) == 0);
+    CHECK(!memcmp(timestamp,read_timestamp,sizeof(timestamp)));
     CHECK(Fclose(fd) == 0);
+    CHECK(Fchmod(path,0640) == 0);
     CHECK(Frename(0,path,renamed) == 0);
     CHECK(Ddelete("D:\\New Directory") == 0);
     CHECK(Flink(renamed,linked) == 0);

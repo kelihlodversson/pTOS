@@ -46,14 +46,10 @@ void    d_del_dir   (_DIR *dentry);
 void    d_inv_dir   (ushort dev);
 
 # ifdef EXT2FS_DEBUG
-void    d_verify_clean  (ushort dev, ulong parent);
-_DIR *  d_lookup_cookie (COOKIE *c, long *i);
-void    dump_dir_cache  (char *buf, long bufsize);
 # endif
 
 long    ext2_check_dir_entry    (const char *caller, COOKIE *dir, ext2_d2 *de, UNIT *u, ulong offset);
 _DIR *  ext2_search_entry   (COOKIE *dir, const char *name, long namelen);
-UNIT *  ext2_search_entry_i (COOKIE *dir, long inode, ext2_d2 **res_dir);
 UNIT *  ext2_find_entry     (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir);
 UNIT *  ext2_add_entry      (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir, long *err);
 long    ext2_delete_entry   (ext2_d2 *dir, UNIT *u);

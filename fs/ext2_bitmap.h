@@ -29,7 +29,6 @@
 # define _bitmap_h
 
 #include "ext2_internal.h"
-ulong   ext2_count_free (char *map, ulong numchars);
 
 
 /* Bitmap functions for the ext2 filesystem. */
@@ -76,55 +75,4 @@ ext2_test_bit (long nr, const void *addr)
     return ((mask & *ADDR) != 0);
 }
 
-INLINE long
-ext2_find_first_zero_bit (const void *vaddr, ulong size)
-{
-    const __u32 *p = vaddr, *addr = vaddr;
-    long res;
-    ulong tmp;
-
-    if (!size)
-        return 0;
-    tmp = size >> 5;
-
-    if ((size & 31UL))
-        tmp += 1;
-
-    while (*p++ == (ULONG)-1) {
-        if (--tmp == 0)
-            return (p - addr) << 5;
-    }
-    --p;
-    for (res = 0; res < 32L; res++) {
-        if (!ext2_test_bit(res, p))
-            break;
-    }
-    return (p - addr) * 32L + res;
-}
-
-INLINE long
-ext2_find_next_zero_bit (const void *vaddr, ulong size, ulong offset)
-{
-    const __u32 *addr = vaddr;
-    const __u32 *p = addr + (offset >> 5);
-    long bit = offset & 31L, res;
-
-    if (offset >= size)
-        return size;
-
-    if (bit)
-    {
-        /* Look for zero in first longword */
-        for (res = bit; res < 32L; res++)
-            if (!ext2_test_bit (res, p))
-                return (p - addr) * 32L + res;
-        p++;
-    }
-
-    /* No zero yet, search remaining full bytes for a zero */
-    res = ext2_find_first_zero_bit (p, size - 32UL * (p - addr));
-
-    return (p - addr) * 32L + res;
-}
-
-# endif /* _bitmap_h */
+#endif

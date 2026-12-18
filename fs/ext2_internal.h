@@ -25,13 +25,6 @@
 # ifndef _global_h
 # define _global_h
 
-/*
- * Define EXT2FS_DEBUG to produce debug messages
- */
-# if 0
-# define EXT2FS_DEBUG   1
-# endif
-
 #include "ext2_port.h"
 #include "ext2_disk.h"
 #define DEBUG(x) KDEBUG(x)
@@ -62,43 +55,12 @@ struct cookie
     ushort  rdev;       /* reserved */
 
     FILEPTR *open;      /* linked list of open file ptr (kernel alloc) */
-    char    *lastlookup;    /* last lookup fail cache (own alloc) */
-    long    lastlookupsize; /* size of the previous string (without '\0') */
 
     ext2_in in;     /* the inode itself */
 
-    ulong   i_size;     /* actual file len - only in xdd valid */
     ulong   i_block_group;
-    ulong   i_next_alloc_block;
     ulong   i_next_alloc_goal;
-    ulong   i_prealloc_block;
-    ulong   i_prealloc_count;
 };
-
-INLINE void
-clear_lastlookup (COOKIE *c)
-{
-    if (c->lastlookup)
-    {
-        kfree (c->lastlookup, c->lastlookupsize + 1);
-        c->lastlookup = NULL;
-    }
-}
-
-INLINE void
-update_lastlookup (COOKIE *c, const char *name, long namelen)
-{
-    if (c->lastlookup)
-        kfree (c->lastlookup, c->lastlookupsize + 1);
-
-    c->lastlookup = kmalloc (namelen + 1);
-    if (c->lastlookup)
-    {
-        strcpy (c->lastlookup, name);
-        c->lastlookupsize = namelen;
-    }
-}
-
 
 struct si
 {

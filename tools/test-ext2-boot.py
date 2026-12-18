@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,22 +16,44 @@ def checked(*args):
     return subprocess.run(args, check=True, capture_output=True, text=True).stdout
 
 
-def make_ext2(work, blocksize, inode_size):
+def make_ext2(work, blocksize, inode_size, revision):
     seed = work / "seed"
     seed.mkdir()
     (seed / "Readme").write_bytes(b"a")
     (seed / "README").write_bytes(b"b")
     (seed / "pre-existing symlink").symlink_to("Readme")
+    (seed / "block symlink").symlink_to("./" * 32 + "Readme")
+    (seed / "Extended.txt").write_bytes(b"e")
     os.link(seed / "Readme", seed / "hard link to Readme")
     volume = work / "ext2.img"
     with volume.open("wb") as image:
         image.truncate(64 << 20)
+    opts = ["-O", "none"] if not revision else []
     checked("mke2fs", "-q", "-F", "-t", "ext2", "-L", "PTEXT2", "-b", str(blocksize),
-            "-I", str(inode_size), "-d", seed, volume)
+            "-I", str(inode_size), "-d", seed, *opts, volume)
+    if revision:
+        checked("debugfs", "-w", "-R", "ea_set /Extended.txt user.ptos fixture", volume)
+    if not revision:
+        # A featureless 128-byte inode image uses the original layout.
+        # e2fsprogs releases disagree on whether mke2fs exposes -r.
+        with volume.open("r+b") as image:
+            image.seek(1024)
+            superblock = image.read(1024)
+            blocks, = struct.unpack_from("<I", superblock, 4)
+            first, = struct.unpack_from("<I", superblock, 20)
+            groups, = struct.unpack_from("<I", superblock, 32)
+            for block in range(first, blocks, groups):
+                image.seek(block * blocksize + 76)
+                image.write(b"\0" * 4)
     return volume
 
 
 def boot_command(args, work, disk, serial):
+    if args.target == "hatari":
+        return [os.environ.get("HATARI", "hatari"), "--tos", str(args.kernel), "--machine", "falcon",
+                "--cpulevel", "4", "--memsize", "14", "--dsp", "none", "--sound", "off",
+                "--mmu", "on", "--monitor", "vga", "--ide-master", str(disk), "--conout", "2",
+                "--fast-forward", "on", "--natfeats", "on", "--log-level", "warn"]
     if args.target == "x32":
         ovmf = Path(os.environ.get("OVMF_DIR", "/usr/share/OVMF"))
         variables = work / "vars.fd"
@@ -51,8 +74,15 @@ def boot_command(args, work, disk, serial):
     return cmd + ["-nic", "none", "-monitor", "none", "-display", "none", "-serial", f"file:{serial}"]
 
 
-def probe(args, work, blocksize, inode_size):
-    volume = make_ext2(work, blocksize, inode_size)
+def probe(args, work, blocksize, inode_size, revision):
+    volume = make_ext2(work, blocksize, inode_size, revision)
+    immutable = bytearray(volume.read_bytes())
+    struct.pack_into("<H", immutable, 1024 + 58, 2)  # EXT2_ERROR_FS forces read-only
+    immutable[1024 + 120:1024 + 136] = b"PTEXT2RO".ljust(16, b"\0")
+    unsupported = bytearray(immutable)
+    struct.pack_into("<I", unsupported, 1024 + 76, 1)  # dynamic revision
+    struct.pack_into("<I", unsupported, 1024 + 96, 0x40)  # extents are incompatible
+    volume_size = len(immutable)
     auto = work / "AUTO"
     auto.mkdir()
     shutil.copyfile(args.program, auto / "EXT2PROB.PRG")
@@ -69,38 +99,60 @@ def probe(args, work, blocksize, inode_size):
         image.seek(start)
         with volume.open("rb") as ext2:
             shutil.copyfileobj(ext2, image)
+        image.write(immutable)
+        image.write(unsupported)
         image.seek(462)
-        image.write(struct.pack("<4xB3xII", 0x83, start // 512, volume.stat().st_size // 512))
+        for index in range(3):
+            image.write(struct.pack("<4xB3xII", 0x83, (start + index * volume_size) // 512,
+                                    volume_size // 512))
 
     serial = work / "boot.log"
-    with subprocess.Popen(boot_command(args, work, disk, serial)) as machine:
-        try:
-            machine.wait(timeout=90)
-        except subprocess.TimeoutExpired:
-            machine.terminate()
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    with serial.open("wb") as stream:
+        terminal = stream if args.target == "hatari" else None
+        with subprocess.Popen(boot_command(args, work, disk, serial), env=env,
+                              stdout=terminal, stderr=terminal) as machine:
+            deadline = time.monotonic() + (180 if terminal else 60)
+            while machine.poll() is None and time.monotonic() < deadline:
+                output = serial.read_bytes()
+                if b"Native ext2: FAIL" in output or (terminal and b"System halted" in output):
+                    break
+                time.sleep(0.1)
+            if machine.poll() is None:
+                machine.terminate()
             machine.wait(timeout=10)
     result = serial.read_text(errors="replace") if serial.is_file() else ""
     if "Native ext2: PASS" not in result:
         raise SystemExit(result + "\nMissing native ext2 success marker")
     with disk.open("rb") as image, volume.open("wb") as ext2:
         image.seek(start)
-        shutil.copyfileobj(image, ext2)
+        ext2.write(image.read(volume_size))
+        if image.read(volume_size) != immutable or image.read(volume_size) != unsupported:
+            raise SystemExit("The read-only or unsupported partition was modified")
+    with volume.open("rb") as ext2:
+        ext2.seek(1024 + 58)
+        if ext2.read(2) != b"\x01\x00":
+            raise SystemExit("The volume was not clean after orderly shutdown")
     subprocess.run(["e2fsck", "-f", "-n", volume], check=True)
     if checked("debugfs", "-R", "cat Result.txt", volume) != "result":
         raise SystemExit("The host read a different result file")
-    print(f"Native ext2 {args.target}, {blocksize}-byte blocks, {inode_size}-byte inodes: PASS")
+    print(f"Native ext2 {args.target}, {blocksize}-byte blocks, {inode_size}-byte inodes, revision {revision}: PASS")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=("arm", "m68k", "x32"))
+    parser.add_argument("target", choices=("arm", "m68k", "x32", "hatari"))
     parser.add_argument("kernel", type=lambda path: Path(path).resolve(strict=True))
     parser.add_argument("program", type=lambda path: Path(path).resolve(strict=True))
     parser.add_argument("--blocks", choices=(1024, 2048, 4096), type=int, nargs="+", default=(1024, 2048, 4096))
+    parser.add_argument("--rev0", action="store_true", help="also test the original ext2 revision")
     args = parser.parse_args()
     for blocksize in args.blocks:
         with tempfile.TemporaryDirectory(prefix="ptos-ext2-") as directory:
-            probe(args, Path(directory), blocksize, 128 if blocksize == 1024 else 256)
+            probe(args, Path(directory), blocksize, 128 if blocksize == 1024 else 256, 1)
+    if args.rev0:
+        with tempfile.TemporaryDirectory(prefix="ptos-ext2-") as directory:
+            probe(args, Path(directory), 1024, 128, 0)
 
 
 if __name__ == "__main__":

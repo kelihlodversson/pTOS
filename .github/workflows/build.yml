@@ -191,6 +191,26 @@ jobs:
           make -C freemint-boot-rom -j2 COUNTRY=us UNIQUE=us
           python3 tools/test-xfs-bio-boot.py m68k "$work/ptos.elf" --freemint "$work/MINT000.PRG" "$work/INIT.TOS" freemint-boot-rom/ptos256us.img
 
+      - name: Exercise read-write ext2 through GEMDOS and check disk consistency
+        env:
+          TARGET: ${{ matrix.target }}
+          KERNEL: ${{ matrix.kernel }}
+        run: |
+          CONFIG_= python3 - <<'PYCONFIG'
+          import kconfiglib
+          conf = kconfiglib.Kconfig()
+          conf.load_config()
+          for option in ("CONF_WITH_EXT2", "CONF_WITH_SHUTDOWN", "CONF_WITH_REGRESSION_TESTS"):
+              conf.syms[option].set_value("y")
+              assert conf.syms[option].str_value == "y", option
+          for option in ("CONF_WITH_XFS_BIO_TEST", "CONF_WITH_XFS_TEST", "CONF_WITH_X86_64_MEMTEST"):
+              if option in conf.syms:
+                  conf.syms[option].set_value("n")
+          conf.write_config()
+          PYCONFIG
+          make -j2 all obj/ext2-probe.prg
+          python3 tools/test-ext2-boot.py "$TARGET" "$KERNEL" obj/ext2-probe.prg --rev0
+
   # Temporary: pin the build matrix until Ubuntu 26.04 compatibility is validated.
   elf-shared-core:
     name: x32 ELF shared-library metadata

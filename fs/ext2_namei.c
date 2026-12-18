@@ -215,376 +215,70 @@ d_inv_dir (ushort dev)
     }
 }
 
-# ifdef EXT2FS_DEBUG
-void
-d_verify_clean (ushort dev, ulong parent)
+long ext2_check_dir_entry(const char *caller, COOKIE *dir, ext2_d2 *entry, UNIT *unit, ulong offset)
 {
-    register long i;
+    size_t position = (UBYTE *)entry - unit->data;
+    unsigned length;
 
-    for (i = 0; i < CACHE_DIR_SIZE; i++)
-    {
-        _DIR *dentry = &(cache_dir [i]);
-
-        if ((dentry->dev == dev)
-            && (dentry->parent == parent))
-        {
-            if (dentry->name)
-            {
-                ALERT (("Ext2-FS [%c]: d_verify_clean: entry found for #%li (#%li: %s)!", DriveToLetter(dev), parent, dentry->inode, dentry->name));
-                d_del_dir (dentry);
-            }
-        }
-    }
+    UNUSED(caller);
+    UNUSED(offset);
+    if (position > unit->size || unit->size - position < 8)
+        return FALSE;
+    length = le2cpu16(entry->rec_len);
+    if (length < 8 || (length & 3) || length > unit->size - position ||
+        length < EXT2_DIR_REC_LEN(entry->name_len))
+        return FALSE;
+    if (!entry->inode)
+        return TRUE;
+    return entry->name_len && !memchr(entry->name,0,entry->name_len) &&
+           !memchr(entry->name,'/',entry->name_len) &&
+           (!dir || le2cpu32(entry->inode) <= dir->s->sbi.s_inodes_count);
 }
 
-_DIR *
-d_lookup_cookie (COOKIE *c, long *i)
+static BOOL ext2_match(long length, const char *name, const ext2_d2 *entry)
 {
-    ASSERT (((*i) >= 0));
-
-    while ((*i) < CACHE_DIR_SIZE)
-    {
-        _DIR *dentry = &(cache_dir [(*i)]);
-
-        (*i)++;
-
-        if ((dentry->dev == c->dev)
-            && (dentry->inode == c->inode))
-        {
-            if (dentry->name)
-                return dentry;
-        }
-    }
-
-    return NULL;
+    return entry->inode && length == entry->name_len && !memcmp(name,entry->name,length);
 }
 
-void
-dump_dir_cache (char *buf, long bufsize)
-{
-    char tmp [128 /*SPRINTF_MAX*/];
-    long len;
-    long i;
-
-    bufsize--;
-    if (bufsize <= 0)
-        return;
-
-    ksprintf (tmp, "\n\n--- directory cache ---\n");
-    len = MIN (strlen (tmp), bufsize);
-    strncpy (buf, tmp, len);
-    buf += len;
-    bufsize -= len;
-
-    for (i = 0; i < CACHE_DIR_SIZE; i++)
-    {
-        _DIR *d = &(cache_dir [i]);
-
-        ksprintf (tmp, "%3li: [%c] - #%06li", i, DriveToLetter(d->dev), d->inode);
-        len = MIN (strlen (tmp), bufsize);
-        strncpy (buf, tmp, len);
-        buf += len;
-        bufsize -= len;
-
-        ksprintf (tmp, " - #%06li - %4i - %s\n", d->parent, d->hash, d->name);
-        len = MIN (strlen (tmp), bufsize);
-        strncpy (buf, tmp, len);
-        buf += len;
-        bufsize -= len;
-
-        if (bufsize <= 0)
-            break;
-    }
-
-    *buf = '\0';
-}
-# endif
-
-long
-ext2_check_dir_entry (const char *caller, COOKIE *dir, ext2_d2 *de, UNIT *u, ulong offset)
-{
-    const char *error_msg = NULL;
-    register ushort rec_len = le2cpu16 (de->rec_len);
-
-    if (rec_len < EXT2_DIR_REC_LEN (1))
-        error_msg = "rec_len is smaller than minimal";
-    else if (rec_len % 4 != 0)
-        error_msg = "rec_len % 4 != 0";
-    else if (rec_len < EXT2_DIR_REC_LEN (de->name_len))
-        error_msg = "rec_len is too small for name_len";
-    else if (dir && (ulong)de - (ulong)u->data + rec_len > EXT2_BLOCK_SIZE(dir->s)) // ((char *)de - (char *)u->data) + rec_len > EXT2_BLOCK_SIZE(dir->s))
-        error_msg = "directory entry across blocks";
-    else if (dir && le2cpu32 (de->inode) > le2cpu32 (dir->s->sbi.s_sb->s_inodes_count))
-        error_msg = "inode out of bounds";
-
-    if (error_msg)
-    {
-        ALERT (("Ext2-FS: %s: bad entry in directory #%lu: %s - "
-            "offset=%lu, inode=%lu, rec_len=%d, name_len=%d",
-            caller, dir->inode, error_msg, offset,
-            le2cpu32 (de->inode), rec_len, de->name_len));
-
-        return 0;
-    }
-
-    return 1;
-}
-
-/* returns 1 for success, 0 for failure.
- *
- * `length <= EXT2_NAME_LEN' is guaranteed by caller.
- * `de != NULL' is guaranteed by caller.
- */
-
-INLINE long
-ext2_match (long length, const char *name, ext2_d2 *de)
-{
-    if (length != de->name_len)
-        return 0;
-
-    if (de->inode == 0)
-        return 0;
-
-    return !memcmp (name, de->name, length);
-}
-
-
-_DIR *
-ext2_search_entry (COOKIE *dir, const char *name, long namelen)
+UNIT *ext2_find_entry(COOKIE *dir, const char *name, long namelen, ext2_d2 **result)
 {
     SI *s = dir->s;
-    ulong size = le2cpu32 (dir->in.i_size);
+    ULONG blocksize = EXT2_BLOCK_SIZE(s), size = le2cpu32(dir->in.i_size);
+    ULONG block;
 
-    long block;
-    long offset;
-
-    _DIR *dentry;
-
-    DEBUG (("Ext2-FS [%c]: ext2_search_entry (%li, %s)", DriveToLetter(dir->dev), namelen, name));
-
-    if (namelen == 0)
+    *result = NULL;
+    if (!EXT2_ISDIR(le2cpu16(dir->in.i_mode)) || size % blocksize ||
+        namelen <= 0 || namelen > EXT2_NAME_LEN)
         return NULL;
-    /* 1. search in directory cache
-     */
-    dentry = d_lookup (dir, name);
-    if (dentry)
-        return dentry;
+    for (block = 0; block < size / blocksize; block++) {
+        UNIT *u = ext2_read(dir,block,NULL);
+        ULONG offset;
 
-    /* 2. check lastlookup fail cache
-     */
-    if (dir->lastlookup)
-    {
-        if ((namelen == dir->lastlookupsize)
-            && (strcmp (name, dir->lastlookup) == 0))
-        {
-            DEBUG (("ext2_search_entry: leave not found (lastlookup) (name = %s)", name));
+        if (!u)
             return NULL;
-        }
-    }
-
-    /* 3. search on disk
-     */
-    for (block = 0, offset = 0; offset < size; block++)
-    {
-        UNIT *u;
-        ext2_d2 *de;
-        char *upper;
-
-        u = ext2_read (dir, block, NULL);
-        if (!u)
-        {
-            DEBUG (("Ext2-FS: ext2_search_entry: ext2_read fail (%li)", block));
-            goto failure;
-        }
-
-        de = (ext2_d2 *) u->data;
-
-        upper = (char *) de + EXT2_BLOCK_SIZE (s);
-        while ((char *) de < upper)
-        {
-            /* this code is executed quadratically often
-             * do minimal checking `by hand'
-             */
-            long de_len;
-
-            if ((char *) de + namelen <= upper && ext2_match (namelen, name, de))
-            {
-                /* found a match -
-                 * just to be sure, do a full check
-                 */
-                if (!ext2_check_dir_entry ("ext2_search_entry", dir, de, u, offset))
-                    goto failure;
-
-                dentry = d_get_dir (dir, le2cpu32 (de->inode), de->name, de->name_len);
-                if (dentry)
-                {
-                    DEBUG (("Ext2-FS: ext2_search_entry: found (%i, %s)", dentry->namelen, dentry->name));
-                }
-                else
-                {
-                    DEBUG (("Ext2-FS: ext2_search_entry: found but d_get_dir fail?"));
-                }
-
-                return dentry;
+        for (offset = 0; offset < blocksize; ) {
+            ext2_d2 *entry = (ext2_d2 *)(u->data + offset);
+            if (!ext2_check_dir_entry("lookup",dir,entry,u,offset))
+                return NULL;
+            if (ext2_match(namelen,name,entry)) {
+                *result = entry;
+                return u;
             }
-
-            de_len = le2cpu16 (de->rec_len);
-            if (de_len <= 0)
-                goto failure;
-
-            offset += de_len;
-            de = (ext2_d2 *) ((char *) de + de_len);
+            offset += le2cpu16(entry->rec_len);
         }
     }
-
-failure:
-    /* 4. update lookup fail cache
-     */
-    update_lastlookup (dir, name, namelen);
-
-
-    DEBUG (("Ext2-FS [%c]: ext2_search_entry: leave not found", DriveToLetter(dir->dev)));
     return NULL;
 }
 
-UNIT *
-ext2_search_entry_i (COOKIE *dir, long inode, ext2_d2 **res_dir)
+_DIR *ext2_search_entry(COOKIE *dir, const char *name, long namelen)
 {
-    SI *s = dir->s;
-    ulong size = le2cpu32 (dir->in.i_size);
+    _DIR *cached = d_lookup(dir,name);
+    ext2_d2 *entry;
 
-    long block;
-    long offset;
-
-    DEBUG (("Ext2-FS [%c]: ext2_search_entry_i: #%li in #%li", DriveToLetter(dir->dev), inode, dir->inode));
-
-    for (block = 0, offset = 0; offset < size; block++)
-    {
-        UNIT *u;
-        ext2_d2 *de;
-        char *upper;
-
-        u = ext2_read (dir, block, NULL);
-        if (!u)
-        {
-            DEBUG (("Ext2-FS: ext2_search_entry_i: ext2_read fail (%li)", block));
-            goto failure;
-        }
-
-        de = (ext2_d2 *) u->data;
-
-        upper = (char *) de + EXT2_BLOCK_SIZE (s);
-        while ((char *) de < upper)
-        {
-            /* this code is executed quadratically often
-             * do minimal checking `by hand'
-             */
-            long de_len;
-
-            if (inode == le2cpu32 (de->inode))
-            {
-                /* found a match -
-                 * just to be sure, do a full check
-                 */
-                if (!ext2_check_dir_entry ("ext2_search_entry_i", dir, de, u, offset))
-                    goto failure;
-
-                DEBUG (("Ext2-FS: ext2_search_entry_i: found (%s)", de->name));
-
-                *res_dir = de;
-                return u;
-            }
-
-            de_len = le2cpu16 (de->rec_len);
-            if (de_len <= 0)
-                goto failure;
-
-            offset += de_len;
-            de = (ext2_d2 *) ((char *) de + de_len);
-        }
-    }
-
-failure:
-
-    DEBUG (("Ext2-FS [%c]: ext2_search_entry_i: leave not found", DriveToLetter(dir->dev)));
-    return NULL;
-}
-
-/*
- *  ext2_find_entry()
- *
- * finds an entry in the specified directory with the wanted name. It
- * returns the cache buffer in which the entry was found, and the entry
- * itself (as a parameter - res_dir). It does NOT read the inode of the
- * entry - you'll have to do that yourself if you want to.
- */
-UNIT *
-ext2_find_entry (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir)
-{
-    SI *s;
-    ulong size;
-
-    long block;
-    long offset;
-
-    DEBUG (("Ext2-FS [%c]: ext2_find_entry (%li, %s)", DriveToLetter(dir->dev), namelen, name));
-
-    *res_dir = NULL;
-    if (!dir)
-        return NULL;
-
-    if (namelen == 0)
-        return NULL;
-
-    s = dir->s;
-    size = le2cpu32 (dir->in.i_size);
-
-    for (block = 0, offset = 0; offset < size; block++)
-    {
-        UNIT *u;
-        ext2_d2 *de;
-        char *upper;
-
-        u = ext2_read (dir, block, NULL);
-        if (!u)
-        {
-            DEBUG (("Ext2-FS: ext2_find_entry: ext2_read fail (%li)", block));
-            goto failure;
-        }
-
-        de = (ext2_d2 *) u->data;
-
-        upper = (char *) de + EXT2_BLOCK_SIZE (s);
-        while ((char *) de < upper)
-        {
-            /* this code is executed quadratically often
-             * do minimal checking `by hand'
-             */
-            long de_len;
-
-            if ((char *) de + namelen <= upper && ext2_match (namelen, name, de))
-            {
-                /* found a match -
-                 * just to be sure, do a full check
-                 */
-                if (!ext2_check_dir_entry ("ext2_find_entry", dir, de, u, offset))
-                    goto failure;
-
-                *res_dir = de;
-                return u;
-            }
-
-            de_len = le2cpu16 (de->rec_len);
-            if (de_len <= 0)
-                goto failure;
-
-            offset += de_len;
-            de = (ext2_d2 *) ((char *) de + de_len);
-        }
-    }
-
-failure:
-    DEBUG (("Ext2-FS [%c]: ext2_find_entry: leave not found", DriveToLetter(dir->dev)));
+    if (cached)
+        return cached;
+    if (ext2_find_entry(dir,name,namelen,&entry))
+        return d_get_dir(dir,le2cpu32(entry->inode),entry->name,entry->name_len);
     return NULL;
 }
 
@@ -722,7 +416,6 @@ ext2_add_entry (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir, 
 
             bio_MARK_MODIFIED (&bio, u);
 
-            clear_lastlookup (dir);
 
             *res_dir = de;
             *err = E_OK;

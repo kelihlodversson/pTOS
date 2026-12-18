@@ -84,6 +84,8 @@ LONG ext2_free_block(COOKIE *inode, ULONG block)
     bit = adjusted % info->s_blocks_per_group;
     group = adjusted / info->s_blocks_per_group;
     desc = ext2_get_group_desc(s,group,&metadata);
+    if (!desc)
+        return EREAD;
     bitmap = bio.read(s->di,le2cpu32(desc->bg_block_bitmap),info->s_blocksize);
     if (!bitmap || !ext2_clear_bit(bit,bitmap->data))
         return EREAD;
@@ -119,7 +121,7 @@ long ext2_new_block(COOKIE *inode, ULONG goal, long *error)
         ULONG start = info->s_first_data_block + group * info->s_blocks_per_group;
         ULONG limit = MIN(info->s_blocks_count - start,info->s_blocks_per_group);
 
-        if (le2cpu16(desc->bg_free_blocks_count)) {
+        if (desc && le2cpu16(desc->bg_free_blocks_count)) {
             bitmap = bio.read(s->di,le2cpu32(desc->bg_block_bitmap),info->s_blocksize);
             if (!bitmap) {
                 *error = EREAD;

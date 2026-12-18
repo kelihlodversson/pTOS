@@ -452,6 +452,10 @@ static const XFS_DIRTBL_ENTRY *xfs_cwd_entry(PD *process, WORD drive)
  * tail. The disk-error boundary retires all CWDs on the physical drive. */
 static LONG xfs_check_cwd(const XFS_DIRREF *directory)
 {
+#if CONF_WITH_EXT2
+    if (directory->mount == ext2_mount())
+        return ext2_media_status(ptos_xfs_dir_cookie(directory));
+#endif
     return directory->mount == mint_fat_mount() ?
            mint_fat_check(ptos_xfs_dir_cookie(directory)) : E_OK;
 }
@@ -1782,9 +1786,8 @@ void xfs_proc_exit(PD *r)
     for (i = 0; i < NUMCURDIR; i++) xfs_dirtbl_release(slots[i]);
 }
 
-void xfs_invalidate_fat_drive(WORD drive)
+void xfs_invalidate_block_drive(const struct ptos_xfs_mount *mount, WORD drive)
 {
-    const struct ptos_xfs_mount *fat = mint_fat_mount();
     ULONG i;
     for (i = 1; i < XFS_MAX_CWD; i++) {
         XFS_DIRTBL_ENTRY *entry = &xfs_dirtbl[i];
@@ -1793,8 +1796,8 @@ void xfs_invalidate_fat_drive(WORD drive)
         if (!entry->cwd.mount)
             continue;
         binding = xfs_alias(entry->drive);
-        if ((binding.mount == fat && binding.device == drive) ||
-            (entry->cwd.mount == fat && ptos_xfs_dir_cookie(&entry->cwd)->dev == drive))
+        if ((binding.mount == mount && binding.device == drive) ||
+            (entry->cwd.mount == mount && ptos_xfs_dir_cookie(&entry->cwd)->dev == drive))
             xfs_invalidate_cwd(entry);
     }
 #if CONF_WITH_VOLUMEFS
@@ -1802,6 +1805,11 @@ void xfs_invalidate_fat_drive(WORD drive)
 #endif
 }
 
+
+void xfs_invalidate_fat_drive(WORD drive)
+{
+    xfs_invalidate_block_drive(mint_fat_mount(),drive);
+}
 
 /* ------------------------------------------------------------------ */
 /* handle-based dispatch (Fread/Fwrite/Fclose)                        */
@@ -1886,15 +1894,6 @@ typedef struct {
     LONG deferred;
 } DENT_STREAM;
 
-static LONG directory_media_status(const XFS_DIRREF *dir)
-{
-#if CONF_WITH_EXT2
-    if (dir->mount == ext2_mount())
-        return ext2_media_status(ptos_xfs_dir_cookie(dir));
-#endif
-    return dir->mount == mint_fat_mount() ? mint_fat_check(ptos_xfs_dir_cookie(dir)) : E_OK;
-}
-
 static long _cdecl dirfd_close(FILEPTR *fp, int pid)
 {
     DENT_STREAM *stream = (DENT_STREAM *)fp->devinfo;
@@ -1917,7 +1916,7 @@ static long _cdecl dirfd_seek(FILEPTR *fp, long offset, int whence)
         return EINVAL;
     rc = process_files_change_admission(run);
     if (rc < 0) return rc;
-    rc = directory_media_status(&stream->dir);
+    rc = xfs_check_cwd(&stream->dir);
     if (!rc) rc = xfs_rewinddir(&stream->dir);
     if (!rc) {
         if (stream->pending)
@@ -1970,7 +1969,7 @@ LONG xfs_fork_directory(const FS_HANDLE *handle, KPROC *target, FS_FILE_REFERENC
     copy->eof = source->eof;
     copy->indexed = source->indexed;
     copy->deferred = source->deferred;
-    if (!rc) rc = XFS_TRY(directory_media_status(&source->dir), &failure);
+    if (!rc) rc = XFS_TRY(xfs_check_cwd(&source->dir), &failure);
     original->io_busy = handle->slot->f_io_busy = FALSE;
     if (!rc && !kproc_live_pd(target))
         rc = EACCDN;
@@ -2033,7 +2032,7 @@ static LONG open_dir_fd(const char *path, UWORD mode, LONG max_fd)
 
 static LONG dirfd_record(DENT_STREAM *stream, ULONG flags)
 {
-    LONG rc = directory_media_status(&stream->dir);
+    LONG rc = xfs_check_cwd(&stream->dir);
     if (rc < 0 || stream->eof) return rc;
     rc = next_dent(&stream->dir, &stream->pending, stream->indexed, flags, flags >> 16);
     if (rc == ENMFIL) {
@@ -2041,7 +2040,7 @@ static LONG dirfd_record(DENT_STREAM *stream, ULONG flags)
         return 0;
     }
     if (rc > 0) {
-        LONG status = directory_media_status(&stream->dir);
+        LONG status = xfs_check_cwd(&stream->dir);
         if (status < 0) return status;
     }
     return rc;
@@ -2133,7 +2132,7 @@ static LONG stat_description(XFS_FILE *file, GEMDOS_STAT64 *out)
 {
     if (file->fp.dev == &dirfd_device) {
         DENT_STREAM *stream = (DENT_STREAM *)file->fp.devinfo;
-        LONG rc = directory_media_status(&stream->dir);
+        LONG rc = xfs_check_cwd(&stream->dir);
         return rc < 0 ? rc : xfs_stat_node(&stream->dir, out);
     }
     return xfs_file_stat64(file, out);

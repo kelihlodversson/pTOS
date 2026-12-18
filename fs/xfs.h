@@ -129,6 +129,7 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
 LONG xfs_alias_drive(WORD alias, WORD source);
 LONG xfs_unbind_drive(WORD alias);
 const struct ptos_xfs_mount *xfs_block_mount(WORD device);
+void xfs_invalidate_block_drive(const struct ptos_xfs_mount *mount, WORD drive);
 void xfs_register_sync_driver(FILESYS *driver);
 LONG xfs_sync_driver(FILESYS *driver);
 UWORD xfs_flags(const struct ptos_xfs_mount *);

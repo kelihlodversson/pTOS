@@ -43,16 +43,16 @@ static void _cdecl e_unselect   (FILEPTR *f, long proc, int mode);
 
 DEVDRV ext2_dev =
 {
-    open:       e_open,
-    write:      e_write,
-    read:       e_read,
-    lseek:      e_lseek,
-    datime:     e_datime,
-    close:      e_close,
-    select:     e_select,
-    unselect:   e_unselect,
-    writeb:     NULL,
-    readb:      NULL
+    .open =       e_open,
+    .write =      e_write,
+    .read =       e_read,
+    .lseek =      e_lseek,
+    .datime =     e_datime,
+    .close =      e_close,
+    .select =     e_select,
+    .unselect =   e_unselect,
+    .writeb =     NULL,
+    .readb =      NULL
 };
 
 
@@ -233,7 +233,7 @@ static long _cdecl e_read(FILEPTR *f, char *buf, long bytes)
 
     if (rc > 0) {
         f->pos += rc;
-        if (!(c->s->s_flags & (MS_RDONLY | MS_NOATIME)) && !IS_IMMUTABLE(c)) {
+        if (!(c->s->s_flags & (MS_RDONLY | MS_NOATIME)) && !(c->i_flags & MS_NOATIME) && !IS_IMMUTABLE(c)) {
             c->in.i_atime = cpu2le32(CURRENT_TIME);
             mark_inode_dirty(c);
         }

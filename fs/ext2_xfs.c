@@ -81,7 +81,7 @@ static long _cdecl e_sync       (void);
 
 FILESYS ext2_filesys =
 {
-    next:           NULL,
+    .next =           NULL,
 
     fsflags:
     /*
@@ -106,33 +106,33 @@ FILESYS ext2_filesys =
     FS_EXT_2        |
     FS_EXT_3        ,
 
-    root:           e_root,
-    lookup:         e_lookup,
-    creat:          e_creat,
-    getdev:         e_getdev,
-    getxattr:       e_getxattr,
-    chattr:         e_chattr,
-    chown:          e_chown,
-    chmode:         e_chmod,
-    mkdir:          e_mkdir,
-    rmdir:          e_rmdir,
-    remove:         e_remove,
-    rename:         e_rename,
-    opendir:        e_opendir,
-    readdir:        e_readdir,
-    rewinddir:      e_rewinddir,
-    closedir:       e_closedir,
-    pathconf:       e_pathconf,
-    dfree:          e_dfree,
-    writelabel:     e_wlabel,
-    readlabel:      e_rlabel,
-    symlink:        e_symlink,
-    readlink:       e_readlink,
-    hardlink:       e_hardlink,
-    dskchng:        e_dskchng,
-    release:        e_release,
-    dupcookie:      e_dupcookie,
-    sync:           e_sync,
+    .root =           e_root,
+    .lookup =         e_lookup,
+    .creat =          e_creat,
+    .getdev =         e_getdev,
+    .getxattr =       e_getxattr,
+    .chattr =         e_chattr,
+    .chown =          e_chown,
+    .chmode =         e_chmod,
+    .mkdir =          e_mkdir,
+    .rmdir =          e_rmdir,
+    .remove =         e_remove,
+    .rename =         e_rename,
+    .opendir =        e_opendir,
+    .readdir =        e_readdir,
+    .rewinddir =      e_rewinddir,
+    .closedir =       e_closedir,
+    .pathconf =       e_pathconf,
+    .dfree =          e_dfree,
+    .writelabel =     e_wlabel,
+    .readlabel =      e_rlabel,
+    .symlink =        e_symlink,
+    .readlink =       e_readlink,
+    .hardlink =       e_hardlink,
+    .dskchng =        e_dskchng,
+    .release =        e_release,
+    .dupcookie =      e_dupcookie,
+    .sync =           e_sync,
 
     /* FS_EXT_1 */
 
@@ -140,13 +140,13 @@ FILESYS ext2_filesys =
      */
 
     /* FS_EXT_3 */
-    stat64:         e_stat64,
-    res1:           0,
-    res2:           0,
-    res3:           0,
+    .stat64 =         e_stat64,
+    .res1 =           0,
+    .res2 =           0,
+    .res3 =           0,
 
-    lock: 0, sleepers: 0,
-    block: NULL, deblock: NULL
+    .lock = 0, sleepers: 0,
+    .block = NULL, deblock: NULL
 };
 
 
@@ -191,10 +191,10 @@ e_root (int drv, fcookie *fc)
 static long _cdecl
 e_lookup (fcookie *dir, const char *name, fcookie *fc)
 {
-    REQUIRE_EXT2_MEDIA(dir);
-    {
     COOKIE *c = (COOKIE *) dir->index;
     SI *s = ((COOKIE *)dir->index)->s;
+
+    REQUIRE_EXT2_MEDIA(dir);
 
     DEBUG (("Ext2-FS [%c]: e_lookup (%s)", DriveToLetter(dir->dev), name));
 
@@ -243,7 +243,6 @@ e_lookup (fcookie *dir, const char *name, fcookie *fc)
 
     DEBUG (("Ext2-FS [%c]: e_lookup: leave ok", DriveToLetter(dir->dev)));
     return E_OK;
-    }
 }
 
 static DEVDRV * _cdecl
@@ -261,10 +260,10 @@ e_getdev (fcookie *fc, long *devsp)
 static long _cdecl
 e_getxattr (fcookie *fc, XATTR *ptr)
 {
-    REQUIRE_EXT2_MEDIA(fc);
-    {
     COOKIE *c = (COOKIE *) fc->index;
     SI *s = ((COOKIE *)fc->index)->s;
+
+    REQUIRE_EXT2_MEDIA(fc);
 
     {
         register ushort mode;
@@ -334,9 +333,10 @@ e_getxattr (fcookie *fc, XATTR *ptr)
     ptr->dev    = c->dev;
     ptr->rdev   = c->rdev;
     ptr->nlink  = le2cpu16 (c->in.i_links_count);
-    ptr->uid    = le2cpu16 (c->in.i_uid);
-    ptr->gid    = le2cpu16 (c->in.i_gid);
-    ptr->size   = le2cpu32 (c->in.i_size);
+    ptr->uid    = c->in.osd2.linux2.l_i_uid_high ? 65534 : le2cpu16(c->in.i_uid);
+    ptr->gid    = c->in.osd2.linux2.l_i_gid_high ? 65534 : le2cpu16(c->in.i_gid);
+    ptr->size = EXT2_ISREG(le2cpu16(c->in.i_mode)) && c->in.i_size_high ?
+                (long)UINT32_MAX : (long)le2cpu32(c->in.i_size);
     ptr->blksize    = EXT2_BLOCK_SIZE (s);
     /* nblocks is measured in blksize */
     ptr->nblocks    = le2cpu32 (c->in.i_blocks) / (ptr->blksize >> 9);
@@ -347,16 +347,15 @@ e_getxattr (fcookie *fc, XATTR *ptr)
 
     DEBUG (("Ext2-FS [%c]: e_getxattr: #%li -> ok", DriveToLetter(fc->dev), c->inode));
     return E_OK;
-    }
 }
 
 static long _cdecl
 e_stat64 (fcookie *fc, STAT *ptr)
 {
-    REQUIRE_EXT2_MEDIA(fc);
-    {
     COOKIE *c = (COOKIE *) fc->index;
     SI *s = ((COOKIE *)fc->index)->s;
+
+    REQUIRE_EXT2_MEDIA(fc);
 
     ptr->dev = c->dev;
     ptr->ino = c->inode;
@@ -416,8 +415,8 @@ e_stat64 (fcookie *fc, STAT *ptr)
 # endif
     }
     ptr->nlink      = le2cpu16 (c->in.i_links_count);
-    ptr->uid        = le2cpu16 (c->in.i_uid);
-    ptr->gid        = le2cpu16 (c->in.i_gid);
+    ptr->uid = ((ULONG)le2cpu16(c->in.osd2.linux2.l_i_uid_high) << 16) | le2cpu16(c->in.i_uid);
+    ptr->gid = ((ULONG)le2cpu16(c->in.osd2.linux2.l_i_gid_high) << 16) | le2cpu16(c->in.i_gid);
     ptr->rdev       = c->rdev;
 
 
@@ -432,17 +431,23 @@ e_stat64 (fcookie *fc, STAT *ptr)
     ptr->ctime.time64 = le2cpu32(c->in.i_ctime);
     ptr->ctime.nanoseconds  = 0;
 
-    ptr->size       = le2cpu32 (c->in.i_size);
+    ptr->size = le2cpu32(c->in.i_size);
+    if (EXT2_ISREG(le2cpu16(c->in.i_mode)))
+    {
+        ULONG high = le2cpu32(c->in.i_size_high);
+        if (high > INT32_MAX)
+            return EOVERFLOW;
+        ptr->size |= (llong)high << 32;
+    }
     ptr->blocks     = le2cpu32 (c->in.i_blocks);
     ptr->blksize        = EXT2_BLOCK_SIZE (s);
-    ptr->flags      = 0;
-    ptr->gen        = 0;
+    ptr->flags = le2cpu32(c->in.i_flags);
+    ptr->gen = le2cpu32(c->in.i_version);
 
     bzero (ptr->res, sizeof (ptr->res));
 
     DEBUG (("Ext2-FS [%c]: e_stat: #%li -> ok", DriveToLetter(fc->dev), c->inode));
     return E_OK;
-    }
 }
 
 /* the only settable attribute is FA_RDONLY; if the bit is set,
@@ -451,10 +456,10 @@ e_stat64 (fcookie *fc, STAT *ptr)
 static long _cdecl
 e_chattr (fcookie *fc, int attr)
 {
-    REQUIRE_EXT2_MEDIA(fc);
-    {
     COOKIE *c = (COOKIE *) fc->index;
     ushort mode;
+
+    REQUIRE_EXT2_MEDIA(fc);
 
     DEBUG (("Ext2-FS [%c]: e_chattr: #%li, %x", DriveToLetter(fc->dev), c->inode, attr));
 
@@ -501,15 +506,14 @@ write:
 
     DEBUG (("Ext2-FS [%c]: e_chattr: done (%x), return E_OK", DriveToLetter(fc->dev), mode));
     return E_OK;
-    }
 }
 
 static long _cdecl
 e_chown (fcookie *fc, int uid, int gid)
 {
-    REQUIRE_EXT2_MEDIA(fc);
-    {
     COOKIE *c = (COOKIE *) fc->index;
+
+    REQUIRE_EXT2_MEDIA(fc);
 
     DEBUG (("Ext2-FS [%c]: e_chown", DriveToLetter(fc->dev)));
 
@@ -519,8 +523,14 @@ e_chown (fcookie *fc, int uid, int gid)
     if (IS_IMMUTABLE (c))
         return EACCES;
 
-    if (uid != -1) c->in.i_uid = cpu2le16 (uid);
-    if (gid != -1) c->in.i_gid = cpu2le16 (gid);
+    if (uid != -1) {
+        c->in.i_uid = cpu2le16(uid);
+        c->in.osd2.linux2.l_i_uid_high = 0;
+    }
+    if (gid != -1) {
+        c->in.i_gid = cpu2le16(gid);
+        c->in.osd2.linux2.l_i_gid_high = 0;
+    }
 
     c->in.i_ctime = cpu2le32 (CURRENT_TIME);
 
@@ -528,15 +538,14 @@ e_chown (fcookie *fc, int uid, int gid)
 
     bio_SYNC_DRV (&bio, c->s->di);
     return E_OK;
-    }
 }
 
 static long _cdecl
 e_chmod (fcookie *fc, unsigned mode)
 {
-    REQUIRE_EXT2_MEDIA(fc);
-    {
     COOKIE *c = (COOKIE *) fc->index;
+
+    REQUIRE_EXT2_MEDIA(fc);
 
     DEBUG (("Ext2-FS [%c]: e_chmod", DriveToLetter(fc->dev)));
 
@@ -553,14 +562,11 @@ e_chmod (fcookie *fc, unsigned mode)
 
     bio_SYNC_DRV (&bio, c->s->di);
     return E_OK;
-    }
 }
 
 static long _cdecl
 e_mkdir (fcookie *dir, const char *name, unsigned mode)
 {
-    REQUIRE_EXT2_MEDIA(dir);
-    {
     SI *s = ((COOKIE *)dir->index)->s;
     COOKIE *dirc = (COOKIE *) dir->index;
     COOKIE *inode;
@@ -568,6 +574,8 @@ e_mkdir (fcookie *dir, const char *name, unsigned mode)
     long namelen = strlen (name);
     long err = E_OK;
 
+
+    REQUIRE_EXT2_MEDIA(dir);
 
     DEBUG (("Ext2-FS [%c]: e_mkdir", DriveToLetter(dir->dev)));
 
@@ -674,7 +682,6 @@ out:
 
     DEBUG (("Ext2-FS [%c]: e_mkdir: leave (%li)", DriveToLetter(dir->dev), err));
     return err;
-    }
 }
 
 /* routine to check that the specified directory is empty (for rmdir)
@@ -746,8 +753,6 @@ empty_dir (COOKIE *inode)
 static long _cdecl
 e_rmdir (fcookie *dir, const char *name)
 {
-    REQUIRE_EXT2_MEDIA(dir);
-    {
     SI *s = ((COOKIE *)dir->index)->s;
     COOKIE *dirc = (COOKIE *) dir->index;
     COOKIE *inode;
@@ -757,6 +762,8 @@ e_rmdir (fcookie *dir, const char *name)
     long retval = E_OK;
 
 
+    REQUIRE_EXT2_MEDIA(dir);
+
     DEBUG (("Ext2-FS [%c]: e_rmdir (%s)", DriveToLetter(dir->dev), name));
 
     if (namelen > EXT2_NAME_LEN)
@@ -765,7 +772,7 @@ e_rmdir (fcookie *dir, const char *name)
     if (s->s_flags & MS_RDONLY)
         return EROFS;
 
-    if (IS_IMMUTABLE (dirc))
+    if (IS_IMMUTABLE(dirc) || IS_APPEND(dirc))
         return EACCES;
 
     dentry = ext2_search_entry (dirc, name, namelen);
@@ -839,9 +846,7 @@ e_rmdir (fcookie *dir, const char *name)
         if (dentry)
             d_del_dir (dentry);
 
-# ifdef EXT2FS_DEBUG
-        d_verify_clean (s->dev, inode->inode);
-# endif
+
     }
 
     if (le2cpu16 (inode->in.i_links_count) != 2)
@@ -865,20 +870,19 @@ out:
 
     DEBUG (("Ext2-FS [%c]: e_rmdir: leave (%li)", DriveToLetter(dir->dev), retval));
     return retval;
-    }
 }
 
 static long _cdecl
 e_creat (fcookie *dir, const char *name, unsigned mode, int attr, fcookie *fc)
 {
-    REQUIRE_EXT2_MEDIA(dir);
-    {
     COOKIE *dirc = (COOKIE *) dir->index;
     COOKIE *inode;
 
     long namelen = strlen (name);
     long err = EIO;
 
+
+    REQUIRE_EXT2_MEDIA(dir);
 
     DEBUG (("Ext2-FS [%c]: e_creat enter (%s)", DriveToLetter(dir->dev), name));
 
@@ -932,14 +936,11 @@ e_creat (fcookie *dir, const char *name, unsigned mode, int attr, fcookie *fc)
 
     DEBUG (("Ext2-FS [%c]: e_creat leave OK (#%li, uid = %i, gid = %i)", DriveToLetter(dir->dev), inode->inode, le2cpu16 (inode->in.i_uid), le2cpu16 (inode->in.i_gid)));
     return E_OK;
-    }
 }
 
 static long _cdecl
 e_remove (fcookie *dir, const char *name)
 {
-    REQUIRE_EXT2_MEDIA(dir);
-    {
     COOKIE *dirc = (COOKIE *) dir->index;
     COOKIE *inode;
 
@@ -949,6 +950,8 @@ e_remove (fcookie *dir, const char *name)
     long retval;
 
 
+    REQUIRE_EXT2_MEDIA(dir);
+
     DEBUG (("Ext2-FS [%c]: e_remove: enter (%s)", DriveToLetter(dir->dev), name));
 
     if (namelen > EXT2_NAME_LEN)
@@ -957,7 +960,7 @@ e_remove (fcookie *dir, const char *name)
     if (dirc->s->s_flags & MS_RDONLY)
         return EROFS;
 
-    if (IS_IMMUTABLE (dirc))
+    if (IS_IMMUTABLE(dirc) || IS_APPEND(dirc))
         return EACCES;
 
     dentry = ext2_search_entry (dirc, name, namelen);
@@ -1030,14 +1033,11 @@ out:
 
     DEBUG (("Ext2-FS [%c]: e_remove: leave (%li)", DriveToLetter(dir->dev), retval));
     return retval;
-    }
 }
 
 static long _cdecl
 e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
 {
-    REQUIRE_EXT2_MEDIA(olddir);
-    {
 # define PARENT_INO(buffer) \
     (((ext2_d2 *) ((char *) (buffer) + le2cpu16 (((ext2_d2 *) (buffer))->rec_len)))->inode)
 
@@ -1060,6 +1060,8 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     long retval = ENOENT;
 
 
+    REQUIRE_EXT2_MEDIA(olddir);
+
     DEBUG (("Ext2-FS [%c]: e_rename: #%li: %s -> #%li: %s", DriveToLetter(olddir->dev), olddirc->inode, oldname, newdirc->inode, newname));
 
     /* check cross drives */
@@ -1080,7 +1082,7 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     if (s->s_flags & MS_RDONLY)
         return EROFS;
 
-    if (IS_IMMUTABLE (olddirc) || !EXT2_ISDIR (le2cpu16 (olddirc->in.i_mode))
+    if (IS_APPEND(olddirc) || IS_IMMUTABLE (olddirc) || !EXT2_ISDIR (le2cpu16 (olddirc->in.i_mode))
         || IS_IMMUTABLE (newdirc) || !EXT2_ISDIR (le2cpu16 (newdirc->in.i_mode)))
     {
         return EACCES;
@@ -1129,9 +1131,17 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
 
         ASSERT ((check == newdirc));
 
-        for(;;)
+        {
+        ULONG hops = s->sbi.s_inodes_count;
+        for (;;)
         {
             _DIR *tmp;
+
+            if (!hops--) {
+                rel_cookie(check);
+                retval = ELOOP;
+                goto end_rename;
+            }
 
             if (check->inode == inode->inode)
             {
@@ -1171,6 +1181,8 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
             }
         }
 
+        }
+
         if (le2cpu16 (newdirc->in.i_links_count) >= EXT2_LINK_MAX)
         {
             retval = EMLINK;
@@ -1183,8 +1195,19 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
 
         bio.lock (dir_u);
 
-        if (le2cpu32 (PARENT_INO (dir_u->data)) != olddirc->inode)
-            goto end_rename;
+        {
+            ext2_d2 *dot = (ext2_d2 *)dir_u->data;
+            ULONG offset;
+            ext2_d2 *parent;
+            if (!ext2_check_dir_entry("rename",inode,dot,dir_u,0))
+                goto end_rename;
+            offset = le2cpu16(dot->rec_len);
+            parent = (ext2_d2 *)(dir_u->data + offset);
+            if (!ext2_check_dir_entry("rename",inode,parent,dir_u,offset) ||
+                parent->name_len != 2 || memcmp(parent->name,"..",2) ||
+                le2cpu32(parent->inode) != olddirc->inode)
+                goto end_rename;
+        }
     }
 
     tmpdentry = ext2_search_entry (newdirc, newname, strlen (newname));
@@ -1248,7 +1271,33 @@ end_rename:
 
     DEBUG (("Ext2-FS [%c]: e_rename: leave r = %li", DriveToLetter(olddir->dev), retval));
     return retval;
-    }
+}
+
+/* A DOS-compatible alias must still name the same case-sensitive entry
+ * after legacy callers uppercase it. Never synthesize a distinct name. */
+static BOOL ext2_short_name(const char *name)
+{
+    const char *p;
+
+    if (!xfs_short_component(name))
+        return FALSE;
+    for (p = name; *p; p++)
+        if (*p >= 'a' && *p <= 'z')
+            return FALSE;
+    return TRUE;
+}
+
+static long _cdecl ext2_component_names(fcookie *parent, fcookie *child,
+                                         const char *input, char *canonical, char *alias)
+{
+    UNUSED(parent);
+    UNUSED(child);
+    strcpy(canonical,input);
+    if (ext2_short_name(input))
+        strcpy(alias,input);
+    else
+        *alias = 0;
+    return E_OK;
 }
 
 typedef struct {
@@ -1316,7 +1365,7 @@ static long _cdecl e_readdir(DIR *dir, char *name, int capacity, fcookie *fc)
         memcpy(component,entry->name,entry->name_len);
         component[entry->name_len] = 0;
         if (short_name && strcmp(component,".") && strcmp(component,"..") &&
-            !xfs_short_component(component)) {
+            !ext2_short_name(component)) {
             cursor.offset = next;
             continue;
         }
@@ -1359,7 +1408,7 @@ static long _cdecl
 e_pathconf (fcookie *dir, int which)
 {
     REQUIRE_EXT2_MEDIA(dir);
-    {
+
     DEBUG (("Ext2-FS [%c]: e_pathconf (%i)", DriveToLetter(dir->dev), which));
 
     switch (which)
@@ -1400,15 +1449,14 @@ e_pathconf (fcookie *dir, int which)
 
     DEBUG (("Ext2-FS: e_pathconf: leave failure"));
     return ENOSYS;
-    }
 }
 
 static long _cdecl
 e_dfree (fcookie *dir, long *buffer)
 {
-    REQUIRE_EXT2_MEDIA(dir);
-    {
     SI *s = ((COOKIE *)dir->index)->s;
+
+    REQUIRE_EXT2_MEDIA(dir);
 
     DEBUG (("Ext2-FS [%c]: e_dfree", DriveToLetter(dir->dev)));
 
@@ -1427,16 +1475,16 @@ e_dfree (fcookie *dir, long *buffer)
     }
 
     return E_OK;
-    }
 }
 
 static long _cdecl e_wlabel(fcookie *dir, const char *name)
 {
     SI *s = ((COOKIE *)dir->index)->s;
     size_t length = strlen(name);
-    char *label = s->sbi.s_sb->s_volume_name;
+    char *label;
 
     REQUIRE_EXT2_MEDIA(dir);
+    label = s->sbi.s_sb->s_volume_name;
 
     if (s->s_flags & MS_RDONLY)
         return EROFS;
@@ -1451,10 +1499,11 @@ static long _cdecl e_wlabel(fcookie *dir, const char *name)
 static long _cdecl e_rlabel(fcookie *dir, char *name, int capacity)
 {
     SI *s = ((COOKIE *)dir->index)->s;
-    const char *label = s->sbi.s_sb->s_volume_name;
+    const char *label;
     size_t length = 0;
 
     REQUIRE_EXT2_MEDIA(dir);
+    label = s->sbi.s_sb->s_volume_name;
 
     while (length < sizeof(s->sbi.s_sb->s_volume_name) && label[length])
         length++;
@@ -1469,8 +1518,6 @@ static long _cdecl e_rlabel(fcookie *dir, char *name, int capacity)
 static long _cdecl
 e_symlink (fcookie *dir, const char *name, const char *to)
 {
-    REQUIRE_EXT2_MEDIA(dir);
-    {
     COOKIE *dirc = (COOKIE *) dir->index;
     COOKIE *inode;
     UNIT *u = NULL;
@@ -1480,6 +1527,8 @@ e_symlink (fcookie *dir, const char *name, const char *to)
     long tolen = strlen (to);
     long err;
 
+
+    REQUIRE_EXT2_MEDIA(dir);
 
     DEBUG (("Ext2-FS [%c]: e_symlink: enter (%s, %s)", DriveToLetter(dir->dev), name, to));
 
@@ -1492,7 +1541,7 @@ e_symlink (fcookie *dir, const char *name, const char *to)
     if (ext2_search_entry (dirc, name, namelen))
         return EEXIST;
 
-    if (tolen > EXT2_BLOCK_SIZE (dirc->s))
+    if (!tolen || tolen >= EXT2_BLOCK_SIZE (dirc->s))
         return EACCES;
 
     inode = ext2_new_inode (dirc, EXT2_IFLNK, &err);
@@ -1575,64 +1624,41 @@ out:
 
     DEBUG (("Ext2-FS [%c]: e_symlink: leave (%li)", DriveToLetter(dir->dev), err));
     return err;
+}
 
+static long _cdecl e_readlink(fcookie *fc, char *buf, int capacity)
+{
+    COOKIE *inode = (COOKIE *)fc->index;
+    SI *s = inode->s;
+    ULONG size = le2cpu32(inode->in.i_size);
+    ULONG ea_sectors = inode->in.i_file_acl ? EXT2_BLOCK_SIZE(s) >> 9 : 0;
+    const char *target;
+
+    REQUIRE_EXT2_MEDIA(fc);
+    if (!EXT2_ISLNK(le2cpu16(inode->in.i_mode)))
+        return EACCES;
+    if (capacity <= 0 || size >= (ULONG)capacity)
+        return ERANGE;
+    if (le2cpu32(inode->in.i_blocks) <= ea_sectors) {
+        if (size >= sizeof(inode->in.i_block))
+            return EREAD;
+        target = (const char *)inode->in.i_block;
+    } else {
+        UNIT *u;
+        if (size >= EXT2_BLOCK_SIZE(s) || !(u = ext2_read(inode,0,NULL)))
+            return EREAD;
+        target = (const char *)u->data;
     }
+    if (!size || memchr(target,0,size))
+        return EREAD;
+    memcpy(buf,target,size);
+    buf[size] = 0;
+    return E_OK;
 }
 
 static long _cdecl
-e_readlink (fcookie *fc, char *buf, int len)
-{
-    REQUIRE_EXT2_MEDIA(fc);
-    {
-    COOKIE *inode = (COOKIE *) fc->index;
-    char *link;
-    long i;
-
-    if (len > EXT2_BLOCK_SIZE (inode->s) - 1)
-        len = EXT2_BLOCK_SIZE (inode->s) - 1;
-
-    if (inode->in.i_blocks)
-    {
-        UNIT *u;
-        long err;
-
-        u = ext2_read (inode, 0, &err);
-        if (!u)
-            return err;
-
-        link = (char *)u->data;
-    }
-    else
-    {
-        link = (char *) inode->in.i_block;
-    }
-
-# if 1
-    i = le2cpu32 (inode->in.i_size) + 1;
-# else
-    /* paranoia check */
-    i = strlen (link);
-    if (i != le2cpu32 (inode->in.i_size))
-    {
-        ALERT (("Ext2-FS [%c]: e_readlink: bad inode (#%li -> %li != %li)", DriveToLetter(inode->dev), inode->inode, i, le2cpu32 (inode->in.i_size)));
-    }
-    i++;
-# endif
-
-    strncpy_f (buf, link, MIN (i, len));
-
-    if (i > len)
-        return EBADARG;
-
-    return E_OK;
-    }
-}
-
-long
 e_hardlink (fcookie *fromdir, const char *fromname, fcookie *todir, const char *toname)
 {
-    REQUIRE_EXT2_MEDIA(fromdir);
-    {
     COOKIE *fromdirc = (COOKIE *) fromdir->index;
     COOKIE *todirc = (COOKIE *) todir->index;
     COOKIE *inode;
@@ -1642,6 +1668,8 @@ e_hardlink (fcookie *fromdir, const char *fromname, fcookie *todir, const char *
     ushort i_mode;
     long err;
 
+
+    REQUIRE_EXT2_MEDIA(fromdir);
 
     DEBUG (("Ext2-FS [%c]: e_hardlink enter (%s -> %s)", DriveToLetter(fromdir->dev), fromname, toname));
 
@@ -1736,7 +1764,6 @@ out:
 
     DEBUG (("Ext2-FS [%c]: e_hardlink: leave (%li)", DriveToLetter(fromdir->dev), err));
     return err;
-    }
 }
 
 static void ext2_retire(WORD dev)
@@ -1747,6 +1774,7 @@ static void ext2_retire(WORD dev)
     d_inv_dir(dev);
     ext2_release_volume(s);
     ext2_retire_cookies(s);
+    xfs_invalidate_block_drive(ext2_mount(),dev);
     rel_cookie(s->root);
 }
 
@@ -1768,7 +1796,14 @@ static long _cdecl e_dskchng(int drive, int force)
 LONG ext2_media_status(const fcookie *cookie)
 {
     const COOKIE *c = (const COOKIE *)cookie->index;
-    return c->s->di ? xfs_bio_check_media(c->dev) : E_CHNG;
+    LONG rc;
+
+    if (!c->s->di)
+        return E_CHNG;
+    rc = xfs_bio_check_media(c->dev);
+    if (rc == E_CHNG)
+        ext2_retire(c->dev);
+    return rc;
 }
 
 static long _cdecl
@@ -1787,17 +1822,23 @@ static long _cdecl
 e_dupcookie (fcookie *dst, fcookie *src)
 {
     REQUIRE_EXT2_MEDIA(src);
-    {
+
     ((COOKIE *) src->index)->links++;
     *dst = *src;
 
     return E_OK;
-    }
 }
 
 static long _cdecl e_sync(void)
 {
-    return sync_cookies();
+    WORD drive;
+    LONG rc = sync_cookies();
+    if (rc < 0)
+        return rc;
+    for (drive = 0; drive < NUM_DRIVES; drive++)
+        if (super[drive] && super[drive]->failed)
+            return EWRITF;
+    return E_OK;
 }
 
 LONG ext2_shutdown(void)
@@ -1826,6 +1867,7 @@ static const struct ptos_xfs_extensions ext2_extensions = {
     .version = PTOS_XFS_EXT_VERSION,
     .size = sizeof(ext2_extensions),
     .clone_dir = ext2_clone_dir,
+    .component_names = ext2_component_names,
     .backing_size = ext2_backing_size,
     .read_at = ext2_read_at,
     .ioctl_spec = ext2_ioctl_spec,
