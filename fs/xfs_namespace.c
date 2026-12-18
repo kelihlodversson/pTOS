@@ -15,6 +15,9 @@
 #include "fpipe.h"
 #include "fs.h"
 #include "mint_fat.h"
+#if CONF_WITH_EXT2
+#include "ext2_xfs.h"
+#endif
 #include "xfs_bio_disk.h"
 #include "gemerror.h"
 #include "biosbind.h"
@@ -81,12 +84,23 @@ static BOOL valid_alias(WORD alias)
     return alias >= 0 && alias < BLKDEVNUM;
 }
 
+const struct ptos_xfs_mount *xfs_block_mount(WORD device)
+{
+#if CONF_WITH_EXT2
+    if (ext2_partition(device))
+        return ext2_mount();
+#else
+    UNUSED(device);
+#endif
+    return mint_fat_mount();
+}
+
 static XFS_ALIAS xfs_alias(WORD alias)
 {
     XFS_ALIAS binding = xfs_aliases[alias];
 
     if (!binding.mount && (drvbits & (1UL << alias))) {
-        binding.mount = mint_fat_mount();
+        binding.mount = xfs_block_mount(alias);
         binding.device = alias;
     }
     return binding;
@@ -145,6 +159,9 @@ LONG xfs_sync_providers(void)
 
     /* BIOS drives can use FAT without an explicit alias registration. */
     xfs_register_sync_driver(mint_fat_mount()->driver);
+#if CONF_WITH_EXT2
+    xfs_register_sync_driver(ext2_mount()->driver);
+#endif
     for (driver = sync_drivers; driver; driver = driver->next) {
         LONG rc = xfs_sync_driver(driver);
         if (first == E_OK && rc < 0)
@@ -258,6 +275,10 @@ static const struct ptos_xfs_mount *xfs_node_mount(const XFS_DIRREF *parent,
     fat = mint_fat_mount();
     if (target->fs == fat->driver && target->dev < XFS_BIO_DEVICE_COUNT)
         return fat;
+#if CONF_WITH_EXT2
+    if (target->fs == ext2_mount()->driver && target->dev < XFS_BIO_DEVICE_COUNT)
+        return ext2_mount();
+#endif
     for (alias = 0; alias < BLKDEVNUM; alias++) {
         const XFS_ALIAS *binding = &xfs_aliases[alias];
 
@@ -1562,6 +1583,42 @@ static LONG xfs_try_rename_target(const char *path, XFS_RESOLVED *target,
     return XFS_TRY(xfs_resolve_path(run, path, XFS_PARENT_PATH, FALSE, target), failure);
 }
 
+static LONG hardlink_node(XFS_RESOLVED *from, XFS_RESOLVED *to)
+{
+    fcookie *source = ptos_xfs_dir_cookie(&from->directory);
+    fcookie *dest = ptos_xfs_dir_cookie(&to->directory);
+    long rc;
+
+    if (!from->name[0] || !to->name[0])
+        return EACCDN;
+    if (source->fs != dest->fs || source->dev != dest->dev)
+        return ENSAME;
+    if (!source->fs->hardlink)
+        return EINVFN;
+    rc = xfs_access(&to->directory,XFS_ACCESS_WRITE | XFS_ACCESS_EXEC);
+    if (rc < 0)
+        return rc;
+    rc = source->fs->hardlink(source,from->name,dest,to->name);
+    return rc < INT32_MIN || rc > INT32_MAX ? EOVERFLOW : (LONG)rc;
+}
+
+LONG xfs_do_hardlink(const char *source, const char *dest)
+{
+    XFS_RESOLVED from = {0}, to = {0};
+    LONG rc = xfs_resolve_path(run,source,XFS_PARENT_PATH,FALSE,&from);
+
+    if (rc < 0)
+        return rc;
+    rc = XFS_GUARD(xfs_try_rename_target(dest,&to,&_xfs_failure),xfs_release_path(&from));
+    if (rc >= 0) {
+        rc = XFS_GUARD(XFS_TRY(hardlink_node(&from,&to),&_xfs_failure),
+                       xfs_release_path(&from); xfs_release_path(&to));
+        xfs_release_path(&to);
+    }
+    xfs_release_path(&from);
+    return rc;
+}
+
 LONG xfs_do_rename(const char *p1, const char *p2)
 {
     XFS_RESOLVED old = {0}, new = {0};
@@ -1831,6 +1888,10 @@ typedef struct {
 
 static LONG directory_media_status(const XFS_DIRREF *dir)
 {
+#if CONF_WITH_EXT2
+    if (dir->mount == ext2_mount())
+        return ext2_media_status(ptos_xfs_dir_cookie(dir));
+#endif
     return dir->mount == mint_fat_mount() ? mint_fat_check(ptos_xfs_dir_cookie(dir)) : E_OK;
 }
 

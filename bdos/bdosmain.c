@@ -800,7 +800,7 @@ restrt:
 
     if (fn == GEMDOS_FSTAT64 || fn == GEMDOS_FFSTAT64 || fn == GEMDOS_FFSTAT64_32)
         return gemdos_stat64(fn, pw);
-    if (fn == GEMDOS_FSYMLINK || fn == GEMDOS_FREADLINK)
+    if (fn == GEMDOS_FLINK || fn == GEMDOS_FSYMLINK || fn == GEMDOS_FREADLINK)
         return gemdos_symlink_call(fn, pw);
 
 #if CONF_WITH_NATIVE_ABI

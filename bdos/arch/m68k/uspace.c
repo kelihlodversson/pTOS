@@ -142,6 +142,7 @@ static WORD gemdos_call(SYSCALL_M68K_FRAME *f)
     case GEMDOS_PJOBCONTROL:
     case GEMDOS_TCLOCK_GETTIME64: required = 4; break;
     case GEMDOS_PSETPGRP: required = 3; break;
+    case GEMDOS_FLINK:
     case GEMDOS_FSYMLINK:
     case GEMDOS_FFSTAT64_32:
     case GEMDOS_TGETTIMEOFDAY:

@@ -15,6 +15,9 @@
  */
 
 #include "emutos.h"
+#if CONF_WITH_EXT2
+#include "ext2_xfs.h"
+#endif
 #include "fs.h"
 #include "process_files.h"
 #include "gemerror.h"
@@ -124,6 +127,10 @@ long xshutdown(LONG mode)
     (void)DISK_CALL((ofd_reap(), E_OK));
     {
         LONG rc = fs_sync();
+#if CONF_WITH_EXT2
+        if (!rc)
+            rc = ext2_shutdown();
+#endif
         if (rc < 0)
             kprintf("Shutdown: filesystem writeback error %ld\n", (long)rc);
     }

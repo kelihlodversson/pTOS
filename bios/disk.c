@@ -714,6 +714,10 @@ static const GPT_MAP gpt_map[] =
     .parttype = "BGM"},
     {.parttype_guid = {0xA2,0xA0,0xD0,0xEB,0xE5,0xB9,0x33,0x44,0x87,0xC0,0x68,0xB6,0xB7,0x26,0x99,0xC7},
     .parttype = "\0D\xE"},
+#if CONF_WITH_EXT2
+    {.parttype_guid = {0xAF,0x3D,0xC6,0x0F,0x83,0x84,0x72,0x47,0x8E,0x79,0x3D,0x69,0xD8,0x47,0x7D,0xE4},
+    .parttype = "LNX"},
+#endif
 };
 
 static BOOL map_gpt_to_atari(const GPT_ENTRY* gpt, char* pid)
@@ -876,14 +880,7 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
                 break;
             case 0x0b:
             case 0x0c:
-            case 0x83:      /* any Linux partition, including ext2 */
-                /*
-                 * note that FAT32 & Linux partitions occupy drive letters,
-                 * but are not yet accessible to EmuTOS.  however, we allow
-                 * access via XHDI for MiNT's benefit.
-                 */
-                KDEBUG((" %s partition: not yet supported\n",(type==0x83)?"Linux":"FAT32"));
-                FALLTHROUGH;
+            case 0x83:      /* Linux filesystem partition */
             case 0x01:
             case 0x04:
             case 0x06:
