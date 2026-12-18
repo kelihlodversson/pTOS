@@ -417,6 +417,10 @@ static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon
     }
     layout->extension = align_long(offset);
     if (!layout_add(&offset, 3L * sizeof(LONG))) return FALSE;
+    /* Strings and image data in RSHDR use 16-bit offsets. Keep the
+     * ordinary disk data before the pointer-addressed colour payload. */
+    layout->raw = align_long(offset);
+    if (!layout_add(&offset, disk->size)) return FALSE;
     layout->cicon_table = align_long(offset);
     if (!layout_add(&offset, (cicons->ciconblks + 1L) * sizeof(CICONBLK *))) return FALSE;
     layout->ciconblks = align_long(offset);
@@ -425,10 +429,8 @@ static BOOL layout_ordinary(const struct disk_rsc *disk, const struct disk_cicon
     if (!layout_add(&offset, cicons->cicons * sizeof(CICON))) return FALSE;
     layout->cicon_data = align_long(offset);
     if (!layout_add(&offset, cicons->data_size)) return FALSE;
-    layout->raw = align_long(offset);
-    if (!layout_add(&offset, disk->size)) return FALSE;
     layout->total = offset;
-    return layout->total <= 0xffffL;
+    return layout->total <= 0xffffL || (hdr->rsh_vrsn & NEW_FORMAT_RSC) != 0;
 }
 
 
@@ -727,8 +729,7 @@ static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct 
         || (layout.userblk > 0xffffL)
         || (layout.trindex > 0xffffL) || (layout.frstr > 0xffffL)
         || (layout.frimg > 0xffffL) || (layout.extension > 0xffffL)
-        || (layout.cicon_table > 0xffffL) || (layout.ciconblks > 0xffffL)
-        || (layout.cicons > 0xffffL) || (layout.raw + disk->hdr.rsh_string > 0xffffL)
+        || (layout.raw + disk->hdr.rsh_string > 0xffffL)
         || (layout.raw + disk->hdr.rsh_imdata > 0xffffL))
         goto fail;
     hdr->rsh_object = layout.object;
@@ -873,7 +874,8 @@ static BOOL materialize_rsc(AES_RESOURCE_PARAM AESGLOBAL *pglobal, const struct 
         if (!frimg[i]) goto fail;
     }
     pglobal->ap_rscmem = hdr;
-    pglobal->ap_rsclen = layout.total;
+    /* AESGLOBAL retains its 16-bit ABI. The extension records the full size. */
+    pglobal->ap_rsclen = layout.total > 0xffffL ? 0xffff : layout.total;
     pglobal->ap_ptree = trees;
     return TRUE;
 fail:
