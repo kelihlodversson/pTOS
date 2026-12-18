@@ -87,6 +87,10 @@ static int review_regressions(void)
     CHECK(fd >= 0 && Fwrite(fd,1,"t") == 1);
     CHECK(Fcntl(fd,(long)&gap_size,FTRUNCATE_CMD) == 0 && Fseek(0,fd,2) == gap_size);
     CHECK(Fclose(fd) == 0);
+    CHECK(Dcreate("D:\\SyncPolicy\\Sub") == 0);
+    fd = Fcreate("D:\\SyncPolicy\\Child",0);
+    CHECK(fd >= 0 && Fclose(fd) == 0);
+    CHECK(Fsymlink("Child","D:\\SyncPolicy\\Alias") == 0);
 
     CHECK(Ddelete("D:\\PADDED") == -83);
     CHECK(read_byte("D:\\PADDED\\KEEP") == 'k');
@@ -151,6 +155,7 @@ static int probe(void)
     long first, second, fd, rc, count, space[4];
     unsigned i, found = 0;
     char record[264], second_record[264];
+    char label[17];
     unsigned long index, a = 0, b = 0;
     long length = 2000;
     unsigned short timestamp[2] = {(12 << 11) | (34 << 5), (46 << 9) | (2 << 5) | 3};
@@ -164,6 +169,10 @@ static int probe(void)
     CHECK(read_byte("D:\\Extended.txt") == 'e');
     CHECK(Fdelete("D:\\Extended.txt") == 0);
     CHECK(read_byte("V:\\PTEXT2\\Readme") == 'a');
+    CHECK(Dpathconf("D:\\",9) == 16);
+    CHECK(Dwritelabel("D:\\","SIXTEEN-BYTE-TAG") == 0);
+    CHECK(Dreadlabel("D:\\",label,sizeof(label)) == 0 && !strcmp(label,"SIXTEEN-BYTE-TAG"));
+    CHECK(Dwritelabel("D:\\","PTEXT2") == 0);
     first = Dopendir("D:\\",0);
     second = Dopendir("D:\\",0);
     CHECK(first > 0 && second > 0);

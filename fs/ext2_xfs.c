@@ -498,10 +498,8 @@ write:
     c->in.i_ctime = cpu2le32 (CURRENT_TIME);
     mark_inode_dirty (c);
 
-    bio_SYNC_DRV (&bio, c->s->di);
-
-    DEBUG (("Ext2-FS [%c]: e_chattr: done (%x), return E_OK", DriveToLetter(fc->dev), mode));
-    return E_OK;
+    DEBUG (("Ext2-FS [%c]: e_chattr: set mode %x", DriveToLetter(fc->dev), mode));
+    return ext2_sync_inode(c);
 }
 
 static long _cdecl
@@ -537,8 +535,7 @@ e_chown (fcookie *fc, int uid, int gid)
 
     mark_inode_dirty (c);
 
-    bio_SYNC_DRV (&bio, c->s->di);
-    return E_OK;
+    return ext2_sync_inode(c);
 }
 
 static long _cdecl
@@ -561,7 +558,19 @@ e_chmod (fcookie *fc, unsigned mode)
 
     mark_inode_dirty (c);
 
-    bio_SYNC_DRV (&bio, c->s->di);
+    return ext2_sync_inode(c);
+}
+
+static BOOL ext2_dirsync(const COOKIE *dir)
+{
+    return (le2cpu32(dir->in.i_flags) & (EXT2_SYNC_FL | EXT2_DIRSYNC_FL)) != 0;
+}
+
+static LONG ext2_sync_names(COOKIE *dir, BOOL sync)
+{
+    if (sync || ext2_dirsync(dir))
+        return ext2_sync_volume(dir->s);
+    bio_SYNC_DRV(&bio,dir->s->di);
     return E_OK;
 }
 
@@ -695,7 +704,8 @@ out:
     /* release the cookie */
     rel_cookie (inode);
 
-    bio_SYNC_DRV (&bio, s->di);
+    if (err == E_OK)
+        err = ext2_sync_names(dirc,FALSE);
 
     DEBUG (("Ext2-FS [%c]: e_mkdir: leave (%li)", DriveToLetter(dir->dev), err));
     return err;
@@ -758,6 +768,7 @@ e_rmdir (fcookie *dir, const char *name)
     COOKIE *dirc = (COOKIE *) dir->index;
     COOKIE *inode;
     ULONG number;
+    BOOL sync;
 
     long namelen = strlen (name);
     long retval = E_OK;
@@ -852,9 +863,11 @@ e_rmdir (fcookie *dir, const char *name)
 
 out:
     /* release the cookie */
+    sync = ext2_dirsync(inode);
     rel_cookie (inode);
 
-    bio_SYNC_DRV (&bio, s->di);
+    if (retval == E_OK)
+        retval = ext2_sync_names(dirc,sync);
 
     DEBUG (("Ext2-FS [%c]: e_rmdir: leave (%li)", DriveToLetter(dir->dev), retval));
     return retval;
@@ -920,10 +933,13 @@ e_creat (fcookie *dir, const char *name, unsigned mode, int attr, fcookie *fc)
     /* update directory cache */
     d_get_dir(dirc,inode->inode,name,namelen);
 
+    err = ext2_sync_names(dirc,FALSE);
+    if (err < 0) {
+        rel_cookie(inode);
+        return err;
+    }
     *fc = *dir;
     fc->index = (long) inode;
-
-    bio_SYNC_DRV (&bio, inode->s->di);
 
     DEBUG (("Ext2-FS [%c]: e_creat leave OK (#%li, uid = %i, gid = %i)", DriveToLetter(dir->dev), inode->inode, le2cpu16 (inode->in.i_uid), le2cpu16 (inode->in.i_gid)));
     return E_OK;
@@ -936,6 +952,7 @@ e_remove (fcookie *dir, const char *name)
     COOKIE *inode;
 
     ULONG number;
+    BOOL sync;
 
     long namelen = strlen (name);
     long retval;
@@ -1010,9 +1027,11 @@ e_remove (fcookie *dir, const char *name)
 
 out:
     /* release cookie (also delete the inode if neccessary) */
+    sync = (inode->i_flags & MS_SYNCHRONOUS) != 0;
     rel_cookie (inode);
 
-    bio_SYNC_DRV (&bio, dirc->s->di);
+    if (retval == E_OK)
+        retval = ext2_sync_names(dirc,sync);
 
     DEBUG (("Ext2-FS [%c]: e_remove: leave (%li)", DriveToLetter(dir->dev), retval));
     return retval;
@@ -1033,6 +1052,7 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
 
     ext2_d2 *old_de;
     ext2_d2 *new_de, *parent = NULL;
+    BOOL sync = FALSE;
 
     long retval;
 
@@ -1217,6 +1237,7 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     d_forget(olddirc,oldname);
     d_get_dir(newdirc,inode->inode,newname,strlen(newname));
 
+    sync = ext2_dirsync(newdirc) || (inode->i_flags & MS_SYNCHRONOUS);
     retval = E_OK;
 
 end_rename:
@@ -1227,6 +1248,8 @@ end_rename:
     if (new_u) bio.unlock (new_u);
     if (dir_u) bio.unlock (dir_u);
 
+    if (retval == E_OK)
+        retval = ext2_sync_names(olddirc,sync);
     DEBUG (("Ext2-FS [%c]: e_rename: leave r = %li", DriveToLetter(olddir->dev), retval));
     return retval;
 }
@@ -1402,7 +1425,7 @@ e_pathconf (fcookie *dir, int which)
                         | DP_CTIME
                         | DP_MTIME
                     );
-        case DP_VOLNAMEMAX: return 0;
+        case DP_VOLNAMEMAX: return sizeof(((ext2_sb *)0)->s_volume_name);
     }
 
     DEBUG (("Ext2-FS: e_pathconf: leave failure"));
@@ -1567,7 +1590,8 @@ out:
     /* release the cookie */
     rel_cookie (inode);
 
-    bio_SYNC_DRV (&bio, dirc->s->di);
+    if (err == E_OK)
+        err = ext2_sync_names(dirc,FALSE);
 
     DEBUG (("Ext2-FS [%c]: e_symlink: leave (%li)", DriveToLetter(dir->dev), err));
     return err;
@@ -1614,6 +1638,7 @@ e_hardlink (fcookie *fromdir, const char *fromname, fcookie *todir, const char *
 
     ushort i_mode;
     long err;
+    BOOL sync;
 
 
     REQUIRE_EXT2_MEDIA(fromdir);
@@ -1703,9 +1728,11 @@ e_hardlink (fcookie *fromdir, const char *fromname, fcookie *todir, const char *
 
 out:
     /* release cookie */
+    sync = (inode->i_flags & MS_SYNCHRONOUS) != 0;
     rel_cookie (inode);
 
-    bio_SYNC_DRV (&bio, fromdirc->s->di);
+    if (err == E_OK)
+        err = ext2_sync_names(todirc,sync);
 
     DEBUG (("Ext2-FS [%c]: e_hardlink: leave (%li)", DriveToLetter(fromdir->dev), err));
     return err;

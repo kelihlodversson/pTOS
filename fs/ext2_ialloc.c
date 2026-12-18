@@ -97,6 +97,7 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
     COOKIE *inode = get_new_cookie();
     ULONG free = le2cpu32(info->s_sb->s_free_inodes_count);
     ULONG group = dir->i_block_group, visited;
+    ULONG inherited_flags = EXT2_NODUMP_FL | EXT2_NOATIME_FL;
     unsigned parent_mode = le2cpu16(dir->in.i_mode);
 
     *error = ENOMEM;
@@ -105,6 +106,8 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
     *error = ENOSPC;
     if (!free || !dir->in.i_links_count)
         goto fail;
+    if (EXT2_ISREG(mode) || EXT2_ISDIR(mode))
+        inherited_flags |= EXT2_SYNC_FL;
     if (EXT2_ISDIR(mode)) {
         long preferred = directory_group(s,group);
 
@@ -113,7 +116,9 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
             goto fail;
         }
         group = preferred;
+        inherited_flags |= EXT2_DIRSYNC_FL;
     }
+    inherited_flags &= le2cpu32(dir->in.i_flags);
     for (visited = 0; visited < info->s_groups_count; visited++) {
         UNIT *metadata, *bitmap;
         ext2_gd *desc = ext2_get_group_desc(s,group,&metadata);
@@ -168,6 +173,8 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
                 inode->in.i_version = cpu2le32(version + 1);
                 inode->in.i_mode = cpu2le16(mode);
                 inode->in.i_links_count = cpu2le16(1);
+                inode->in.i_flags = cpu2le32(inherited_flags);
+                ext2_load_inode_policy(inode);
                 inode->in.i_uid = cpu2le16(p_geteuid());
                 if (parent_mode & S_ISGID) {
                     inode->in.i_gid = dir->in.i_gid;

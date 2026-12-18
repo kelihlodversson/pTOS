@@ -222,11 +222,25 @@ UNIT *ext2_inode_block(SI *s, ULONG number, ULONG *offset)
     return bio.read(s->di,block,info->s_blocksize);
 }
 
+void ext2_load_inode_policy(COOKIE *inode)
+{
+    ULONG flags = le2cpu32(inode->in.i_flags);
+
+    if (flags & EXT2_SYNC_FL)
+        inode->i_flags |= MS_SYNCHRONOUS;
+    if (flags & EXT2_APPEND_FL)
+        inode->i_flags |= S_APPEND;
+    if (flags & EXT2_IMMUTABLE_FL)
+        inode->i_flags |= S_IMMUTABLE;
+    if (flags & EXT2_NOATIME_FL)
+        inode->i_flags |= MS_NOATIME;
+}
+
 long get_cookie(SI *s, long number, COOKIE **out)
 {
     COOKIE *c = cookie_lookup(number,s);
     UNIT *u;
-    ULONG offset, flags;
+    ULONG offset;
 
     if (c) {
         c->links++;
@@ -252,15 +266,7 @@ long get_cookie(SI *s, long number, COOKIE **out)
     c->dev = s->dev;
     c->rdev = s->rdev;
     c->i_block_group = (number - 1) / EXT2_INODES_PER_GROUP(s);
-    flags = le2cpu32(c->in.i_flags);
-    if (flags & EXT2_SYNC_FL)
-        c->i_flags |= MS_SYNCHRONOUS;
-    if (flags & EXT2_APPEND_FL)
-        c->i_flags |= S_APPEND;
-    if (flags & EXT2_IMMUTABLE_FL)
-        c->i_flags |= S_IMMUTABLE;
-    if (flags & EXT2_NOATIME_FL)
-        c->i_flags |= MS_NOATIME;
+    ext2_load_inode_policy(c);
     *out = c;
     return E_OK;
 }
@@ -313,20 +319,38 @@ void ext2_clear_regular_setid(COOKIE *inode)
     }
 }
 
-LONG sync_cookies(void)
+static LONG sync_volume_cookies(const SI *s)
 {
     LONG first = E_OK;
     unsigned i;
 
     for (i = 0; i < COOKIE_SIZE; i++) {
         COOKIE *c = &cookies[i];
-        if (c->inode && c->dirty && c->s->di) {
+        if (c->inode && c->dirty && c->s->di && (!s || c->s == s)) {
             LONG rc = c->s->di->valid ? SYNC_COOKIE(c) : E_CHNG;
             if (first == E_OK && rc < 0)
                 first = rc;
         }
     }
     return first;
+}
+
+LONG sync_cookies(void)
+{
+    return sync_volume_cookies(NULL);
+}
+
+LONG ext2_sync_volume(SI *s)
+{
+    LONG rc = sync_volume_cookies(s);
+
+    if (rc < 0)
+        return rc;
+    if (!s->di || !s->di->valid)
+        return E_CHNG;
+    if (s->failed)
+        return EWRITF;
+    return xfs_bio_flush(s->dev);
 }
 
 BOOL ext2_has_unlinked_inodes(const SI *s)

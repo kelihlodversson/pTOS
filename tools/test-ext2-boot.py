@@ -38,6 +38,7 @@ def make_ext2(work, blocksize, inode_size, revision):
     (seed / "PADDED" / "KEEP").write_bytes(b"k")
     (seed / "RenameFile").write_bytes(b"t")
     (seed / "RenameDir").mkdir()
+    (seed / "SyncPolicy").mkdir()
     # Keep the reserve within e2fsck's valid range while leaving precisely
     # one allocatable block for the rollback probe's ordinary account.
     with (seed / "filler").open("wb") as filler:
@@ -56,7 +57,8 @@ def make_ext2(work, blocksize, inode_size, revision):
     if revision:
         checked("debugfs", "-w", "-R", "ea_set /SPECIAL user.review " + "x" * 240, volume)
     for change in ("sif /GROUPDIR mode 0042777", "sif /GROUPDIR gid 100000",
-                   "sif /APPENDONLY flags 0x20", "sif /SyncFile.dat flags 0x8"):
+                   "sif /APPENDONLY flags 0x20", "sif /SyncFile.dat flags 0x8",
+                   "sif /SyncPolicy flags 0x100c8"):
         checked("debugfs", "-w", "-R", change, volume)
     for name, changes in (("WideUid.dat", ("uid 100000", "mode 0100600")),
                           ("WideGid.dat", ("gid 100000", "mode 0100040"))):
@@ -218,6 +220,11 @@ def probe(args, work, blocksize, inode_size, revision):
         mode = re.search(r"\bMode:\s+([0-7]+)", stat)
         if not mode or int(mode[1], 8) != 0o777:
             raise SystemExit(f"Incorrect on-disk mode after modifying {name}: {stat}")
+    for name, expected in (("Sub", 0x100c8), ("Child", 0xc8), ("Alias", 0xc0)):
+        stat = checked("debugfs", "-R", f"stat /SyncPolicy/{name}", volume)
+        flags = re.search(r"\bFlags:\s+(0x[0-9a-f]+)", stat)
+        if not flags or int(flags[1], 16) != expected:
+            raise SystemExit(f"Incorrect inherited flags on {name}: {stat}")
     print(f"Native ext2 {args.target}, {blocksize}-byte blocks, {inode_size}-byte inodes, revision {revision}: PASS")
 
 
