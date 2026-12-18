@@ -262,7 +262,8 @@ CICON *aes_render_cicon(PAINTER *aes_painter, CICONBLK *block)
     }
     return rs_cicon_best(block,aes_painter->colour_planes);
 }
-void aes_render_colourblit(PAINTER *aes_painter, const WORD *data, const GRECT *rect, WORD planes)
+void aes_render_colourblit(PAINTER *aes_painter, const WORD *data, const WORD *coverage,
+                           const GRECT *rect, WORD planes)
 {
     LONG left, right, top, bottom, x, y, word, stride, plane_words, start;
     WORD plane, previous, pen;
@@ -279,10 +280,13 @@ void aes_render_colourblit(PAINTER *aes_painter, const WORD *data, const GRECT *
             pen = -1;
             if (x < right) {
                 word = (y-rect->g_y)*stride+(x-rect->g_x)/16;
-                mask = 0x8000U >> ((x-rect->g_x)&15); index = 0;
-                for (plane = 0; plane < planes; plane++)
-                    if ((UWORD)data[word+plane*plane_words] & mask) index |= 1U << plane;
-                pen = colour_pen(aes_painter, index);
+                mask = 0x8000U >> ((x-rect->g_x)&15);
+                if ((UWORD)coverage[word] & mask) {
+                    index = 0;
+                    for (plane = 0; plane < planes; plane++)
+                        if ((UWORD)data[word+plane*plane_words] & mask) index |= 1U << plane;
+                    pen = colour_pen(aes_painter, index);
+                }
             }
             if (pen != previous) {
                 if (previous >= 0) {

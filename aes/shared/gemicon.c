@@ -142,7 +142,7 @@ void gr_gicon(AES_RENDER_PARAM WORD state, ICONBLK *ib, CICON *cicon)
 #if OB_RENDER_COLOUR_ICONS
     if (cicon)
     {
-        OB_RENDER_COLOUR_BLIT(pdata, pi, cicon->num_planes);
+        OB_RENDER_COLOUR_BLIT(pdata, pmask, pi, cicon->num_planes);
         if (state & SELECTED)
         {
             tmp = fgcol;

@@ -29,7 +29,8 @@ typedef struct painter {
 void aes_init_3d(PAINTER *aes_painter);
 WORD aes_sysvar_core(PAINTER *aes_painter, WORD mode, WORD which, WORD in1, WORD in2, WORD *out1, WORD *out2);
 CICON *aes_render_cicon(PAINTER *aes_painter, CICONBLK *block);
-void aes_render_colourblit(PAINTER *aes_painter, const WORD *data, const GRECT *rect, WORD planes);
+void aes_render_colourblit(PAINTER *aes_painter, const WORD *data, const WORD *coverage,
+                           const GRECT *rect, WORD planes);
 void *aes_render_alloc(PAINTER *aes_painter, LONG bytes);
 WORD aes_render_free(void *memory);
 void aes_edit_rect(PAINTER *aes_painter, OBJECT *tree, WORD object, GRECT *rect);
