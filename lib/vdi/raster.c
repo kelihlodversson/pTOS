@@ -79,32 +79,43 @@ static void default_palette_init(struct vdi_palette *palette)
     }
 }
 
+static struct {
+    unsigned char held, writable;
+} palette_lock __attribute__((aligned(2)));
+
+static void lock_palette(void)
+{
+    /* A 68030 cannot restart TAS on a lazy page. Make the page writable
+     * with an ordinary store to the adjacent byte before taking the lock. */
+    __atomic_store_n(&palette_lock.writable, 0, __ATOMIC_RELAXED);
+    while (__atomic_test_and_set(&palette_lock.held, __ATOMIC_ACQUIRE)) { }
+}
+
 void vdi_palette_init(struct vdi_palette *palette)
 {
     static struct vdi_palette initial;
-    static unsigned char lock;
     static int ready;
 
-    while (__atomic_test_and_set(&lock, __ATOMIC_ACQUIRE)) { }
+    lock_palette();
     if (ready) {
         __builtin_memcpy(palette, &initial, sizeof(initial));
-        __atomic_clear(&lock, __ATOMIC_RELEASE);
+        __atomic_clear(&palette_lock.held, __ATOMIC_RELEASE);
         return;
     }
-    __atomic_clear(&lock, __ATOMIC_RELEASE);
+    __atomic_clear(&palette_lock.held, __ATOMIC_RELEASE);
 
     /* The disk read can block. Publish only a complete starting palette,
      * and keep it separate from per-workstation vs_color changes. */
     default_palette_init(palette);
     boot_palette_load(palette);
-    while (__atomic_test_and_set(&lock, __ATOMIC_ACQUIRE)) { }
+    lock_palette();
     if (ready)
         __builtin_memcpy(palette, &initial, sizeof(initial));
     else {
         __builtin_memcpy(&initial, palette, sizeof(initial));
         ready = 1;
     }
-    __atomic_clear(&lock, __ATOMIC_RELEASE);
+    __atomic_clear(&palette_lock.held, __ATOMIC_RELEASE);
 }
 
 void vdi_palette_set(struct vdi_palette *palette, unsigned int pen, const short rgb[3])
