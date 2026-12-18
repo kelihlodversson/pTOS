@@ -4389,7 +4389,7 @@ static LONG endpoint_commit(FILEPTR *file, VADDR output, UQUAD generation)
                 record.modifiers = cuis_input_modifiers() | cuis_keyboard_pointer_modifiers();
             }
             if (!wait->extended_modifiers ||
-                (!(ready & CUIS_READY_INPUT) && !may_read_live_physical_modifiers(client)))
+                (!(ready & CUIS_READY_BUTTON) && !may_read_live_physical_modifiers(client)))
                 record.modifiers &= CUIS_MOD_LEGACY_MASK;
             /* The pinned copy is bounded and cannot yield. No driver or
              * scheduler owner lock spans it. IRQ exclusion keeps the sampled

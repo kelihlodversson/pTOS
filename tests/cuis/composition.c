@@ -485,6 +485,11 @@ static int tracking_preview_checks(void)
     CHECK(cuis_state_service(sa,0x1000,0x1004,0x1008,0x100c,CUIS_INPUT_EXTENDED_MODIFIERS) == E_OK &&
           copied[3] == (4|CUIS_MOD_META));
     CHECK(cuis_keyboard_physical(KBD_LEFT_META,FALSE) == 1);
+    CHECK(cuis_endpoint_fd(sa,CUIS_FD_ACQUIRE,0) >= 0);
+    request.events = CUIS_READY_RECT1;
+    request.flags = CUIS_POLL_EXTENDED_MODIFIERS;
+    request.rect[0] = (CUIS_POLL_RECT){6,1,1,1,TRUE};
+    CHECK(arm_endpoint(&request) == E_OK && !request.initial_events);
     CHECK(cuis_pointer_packet(1,0,1,NULL,NULL));
     input_modifiers = 2;
     CHECK(cuis_pointer_packet(0,0,0,NULL,NULL));
@@ -492,6 +497,8 @@ static int tracking_preview_checks(void)
     CHECK(cuis_keyboard_physical(KBD_LEFT_META,TRUE) == 1);
     CHECK(cuis_state_service(sa,0x1000,0x1004,0x1008,0x100c,CUIS_INPUT_EXTENDED_MODIFIERS) == E_OK &&
           copied[3] == 2);
+    CHECK(read_endpoint(&result) == CUIS_READY_RECT1 && result.modifiers == 2);
+    CHECK(cuis_endpoint_fd(sa,CUIS_FD_RELEASE,0) == E_OK);
     CHECK(cuis_keyboard_physical(KBD_LEFT_META,FALSE) == 1);
     CHECK(cuis_tracking_preview(sa,0,0,0) == EACCDN);
     CHECK(!find_handle(sb)->edge_count);
@@ -519,6 +526,7 @@ static int tracking_preview_checks(void)
         CHECK(cuis_tracking_preview(sa,0,0,0) == E_OK);
         if (!pass) {
             CHECK(cuis_endpoint_fd(sa,CUIS_FD_ACQUIRE,0) >= 0);
+            request = (CUIS_POLL_REQUEST){0};
             request.events = CUIS_READY_BUTTON | CUIS_READY_CAPTURE_LOST;
             request.button_mask = 1; request.button_state = 1;
             request.clicks = request.invert = 1;
