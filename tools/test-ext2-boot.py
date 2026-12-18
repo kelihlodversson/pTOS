@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run native GEMDOS ext2 tests and verify the resulting image with e2fsck."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -25,8 +26,10 @@ def make_ext2(work, blocksize, inode_size, revision):
     (seed / "block symlink").symlink_to("./" * 32 + "Readme")
     (seed / "Extended.txt").write_bytes(b"e")
     os.link(seed / "Readme", seed / "hard link to Readme")
-    for name in ("GapWrite.dat", "GapSize.dat", "WideUid.dat", "WideGid.dat"):
+    for name in ("GapWrite.dat", "GapSize.dat", "WideUid.dat", "WideGid.dat", "SyncFile.dat"):
         (seed / name).write_bytes(b"p")
+    (seed / "GROUPDIR").mkdir()
+    (seed / "APPENDONLY").mkdir()
     (seed / "PADDED").mkdir()
     (seed / "PADDED" / "KEEP").write_bytes(b"k")
     # Keep the reserve within e2fsck's valid range while leaving precisely
@@ -43,6 +46,12 @@ def make_ext2(work, blocksize, inode_size, revision):
             "-I", str(inode_size), "-d", seed, *opts, volume)
     if revision:
         checked("debugfs", "-w", "-R", "ea_set /Extended.txt user.ptos fixture", volume)
+    checked("debugfs", "-w", "-R", "mknod SPECIAL p", volume)
+    if revision:
+        checked("debugfs", "-w", "-R", "ea_set /SPECIAL user.review " + "x" * 240, volume)
+    for change in ("sif /GROUPDIR mode 0042777", "sif /GROUPDIR gid 100000",
+                   "sif /APPENDONLY flags 0x20", "sif /SyncFile.dat flags 0x8"):
+        checked("debugfs", "-w", "-R", change, volume)
     for name, changes in (("WideUid.dat", ("uid 100000", "mode 0100600")),
                           ("WideGid.dat", ("gid 100000", "mode 0100040"))):
         for change in changes:
@@ -76,7 +85,7 @@ def make_ext2(work, blocksize, inode_size, revision):
     return volume
 
 
-def boot_command(args, work, disk, serial):
+def boot_command(args, work, disk, serial, protected):
     if args.target == "hatari":
         return [os.environ.get("HATARI", "hatari"), "--tos", str(args.kernel), "--machine", "falcon",
                 "--cpulevel", "4", "--memsize", "14", "--dsp", "none", "--sound", "off",
@@ -94,9 +103,13 @@ def boot_command(args, work, disk, serial):
         machine = (["qemu-system-arm", "-M", "virt,highmem=off", "-cpu", "cortex-a7"]
                    if args.target == "arm" else ["qemu-system-m68k", "-M", "virt", "-cpu", "m68040"])
         cmd = machine + ["-kernel", str(args.kernel), "-m", "128",
-                         "-global", "virtio-mmio.force-legacy=false",
-                         "-drive", f"file={disk},format=raw,if=none,id=hd0",
-                         "-device", "virtio-blk-device,drive=hd0"]
+                         "-global", "virtio-mmio.force-legacy=false"]
+        # The virt machines scan automatically assigned MMIO slots in
+        # reverse order. Keep the four-partition boot disk first.
+        cmd += ["-drive", f"file={protected},format=raw,if=none,id=hdro,readonly=on",
+                "-device", "virtio-blk-device,drive=hdro",
+                "-drive", f"file={disk},format=raw,if=none,id=hd0",
+                "-device", "virtio-blk-device,drive=hd0"]
     if os.environ.get("QEMU_DATA_DIR"):
         cmd += ["-L", os.environ["QEMU_DATA_DIR"]]
     return cmd + ["-nic", "none", "-monitor", "none", "-display", "none", "-serial", f"file:{serial}"]
@@ -138,11 +151,25 @@ def probe(args, work, blocksize, inode_size, revision):
                                     volume_size // 512))
 
     print(f"Booting ext2 {args.target}, {blocksize}-byte blocks, revision {revision}", flush=True)
+    protected = before = None
+    if args.target in ("arm", "m68k"):
+        protected = work / "protected.img"
+        mbr = bytearray(512)
+        struct.pack_into("<4xB3xII", mbr, 446, 0x83, 2048, volume_size // 512)
+        mbr[510:512] = b"\x55\xaa"
+        with protected.open("wb") as image, volume.open("rb") as ext2:
+            image.write(mbr)
+            image.seek(2048 * 512)
+            shutil.copyfileobj(ext2, image)
+            image.seek(2048 * 512 + 1024 + 120)
+            image.write(b"PTEXT2WP".ljust(16,b"\0"))
+        with protected.open("rb") as image:
+            before = hashlib.file_digest(image, "sha256").digest()
     serial = work / "boot.log"
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     with serial.open("wb") as stream:
         terminal = stream if args.target == "hatari" else None
-        with subprocess.Popen(boot_command(args, work, disk, serial), env=env,
+        with subprocess.Popen(boot_command(args, work, disk, serial, protected), env=env,
                               stdout=terminal, stderr=terminal) as machine:
             deadline = time.monotonic() + (180 if terminal else 60)
             while machine.poll() is None and time.monotonic() < deadline:
@@ -156,6 +183,12 @@ def probe(args, work, blocksize, inode_size, revision):
     result = serial.read_text(errors="replace") if serial.is_file() else ""
     if "Native ext2: PASS" not in result:
         raise SystemExit(result + "\nMissing native ext2 success marker")
+    if protected:
+        if "Native ext2 hardware write protection: PASS" not in result:
+            raise SystemExit(result + "\nMissing hardware write-protection success marker")
+        with protected.open("rb") as image:
+            if hashlib.file_digest(image, "sha256").digest() != before:
+                raise SystemExit("The hardware write-protected disk was modified")
     with disk.open("rb") as image, volume.open("wb") as ext2:
         image.seek(start)
         ext2.write(image.read(volume_size))

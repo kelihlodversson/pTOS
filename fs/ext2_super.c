@@ -169,7 +169,7 @@ void ext2_release_volume(SI *s)
     s->di = NULL;
 }
 
-long read_ext2_sb_info(ushort drive)
+static long ext2_mount_volume(ushort drive, BOOL readonly)
 {
     DI *di = bio.get_di(drive);
     SI *s;
@@ -189,6 +189,8 @@ long read_ext2_sb_info(ushort drive)
     memset(s,0,sizeof(*s));
     s->di = di;
     s->dev = drive;
+    if (readonly)
+        s->s_flags |= MS_RDONLY;
     info = &s->sbi;
     size = MAX(di->pssize,1024);
     block = size == 1024;
@@ -241,6 +243,9 @@ long read_ext2_sb_info(ushort drive)
         sb->s_mnt_count = cpu2le16(le2cpu16(sb->s_mnt_count) + 1);
         rc = bio.write(info->s_sb_unit);
         if (rc < 0) {
+            /* Release the failed probe without queuing an attempted mount
+             * time update for writeback when the device is reacquired. */
+            xfs_bio_media_lost(drive);
             del_cookie(s->root);
             goto fail;
         }
@@ -253,4 +258,12 @@ fail:
     ext2_release_volume(s);
     kfree(s,sizeof(*s));
     return rc;
+}
+
+long read_ext2_sb_info(ushort drive)
+{
+    long rc = ext2_mount_volume(drive,FALSE);
+
+    /* Some transports report write protection only on the first write. */
+    return rc == EWRPRO ? ext2_mount_volume(drive,TRUE) : rc;
 }

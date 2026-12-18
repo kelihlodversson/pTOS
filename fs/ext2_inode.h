@@ -54,6 +54,7 @@ SYNC_COOKIE (COOKIE *c)
     return r;
 }
 
+LONG ext2_sync_inode(COOKIE *inode);
 LONG sync_cookies(void);
 
 INLINE void

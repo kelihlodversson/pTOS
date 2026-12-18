@@ -42,6 +42,7 @@
 #endif
 
 #define VIRTIO_BLK_DEVICE_ID  2
+#define VIRTIO_BLK_F_RO       (1UL << 5)
 
 #define VIRTIO_BLK_T_IN   0UL
 #define VIRTIO_BLK_T_OUT  1UL
@@ -79,6 +80,7 @@ static VIRTIO_BLK_STATUS_SLOT virtio_blk_status[DEVICES_PER_BUS] __attribute__((
  * so the queue's state is no longer trustworthy.  Refuse further I/O on
  * that unit rather than keep sharing it. */
 static BOOL virtio_blk_failed[DEVICES_PER_BUS];
+static BOOL virtio_blk_readonly[DEVICES_PER_BUS];
 
 static ULONG virtio_blk_read_capacity(ULONG base)
 {
@@ -193,6 +195,8 @@ void virtio_blk_init(void)
 
         virtio_blk_capacity[virtio_blk_count] = virtio_blk_read_capacity(base);
         virtio_blk_failed[virtio_blk_count] = FALSE;
+        virtio_blk_readonly[virtio_blk_count] =
+            (virtio_features_low(&virtio_blk_dev[virtio_blk_count]) & VIRTIO_BLK_F_RO) != 0;
         virtio_blk_connect_irq(slot, virtio_blk_count);
 
         KDEBUG(("virtio_blk_init: unit %d at slot %d (base 0x%08lx, %lu sectors)\n",
@@ -249,6 +253,9 @@ LONG virtio_blk_rw(WORD rw, LONG sector, WORD count, UBYTE *buf, WORD dev)
         return EUNDEV;
     if (virtio_blk_failed[dev])
         return EDRVNR;
+
+    if ((rw & RW_RW) && virtio_blk_readonly[dev])
+        return EWRPRO;
 
     hdr = &virtio_blk_hdr[dev];
     status = &virtio_blk_status[dev].value;

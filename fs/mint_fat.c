@@ -5481,7 +5481,7 @@ fatfs_open (FILEPTR *f)
     FILE *ptr;
 
     REQUIRE_MEDIA(&f->fc);
-    if (c->open && denyshare (c->open, f))
+    if (c->open && xfs_deny_share(c->open,f))
     {
         return EACCES;
     }

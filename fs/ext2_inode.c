@@ -291,6 +291,16 @@ void rel_cookie(COOKIE *c)
         ext2_delete_inode(c);
 }
 
+LONG ext2_sync_inode(COOKIE *inode)
+{
+    LONG rc;
+
+    if (!(inode->i_flags & MS_SYNCHRONOUS))
+        return E_OK;
+    rc = SYNC_COOKIE(inode);
+    return rc < 0 ? rc : xfs_bio_flush(inode->dev);
+}
+
 LONG sync_cookies(void)
 {
     LONG first = E_OK;
@@ -355,7 +365,9 @@ ext2_delete_inode (COOKIE *inode)
     inode->in.i_dtime = cpu2le32 (CURRENT_TIME);
     mark_inode_dirty (inode);
 
-    if (inode->in.i_blocks && ext2_truncate(inode,0) < 0) {
+    if (inode->in.i_blocks &&
+        (EXT2_ISREG(le2cpu16(inode->in.i_mode)) || EXT2_ISDIR(le2cpu16(inode->in.i_mode)) ||
+         EXT2_ISLNK(le2cpu16(inode->in.i_mode))) && ext2_truncate(inode,0) < 0) {
         inode->s->failed = TRUE;
         return;
     }

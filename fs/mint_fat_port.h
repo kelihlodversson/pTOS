@@ -137,18 +137,5 @@ static inline void unaligned_putl(char *destination, ULONG index)
 {
     memcpy(destination, &index, sizeof(index));
 }
-static inline BOOL share_conflict(int mode, int access)
-{
-    if (access == O_EXEC) access = O_RDONLY;
-    return mode == O_DENYRW || (mode == O_DENYW && access != O_RDONLY) ||
-           (mode == O_DENYR && access != O_WRONLY);
-}
-static inline BOOL denyshare(const FILEPTR *list,const FILEPTR *file)
-{
-    for (; list; list = list->next)
-        if (share_conflict(list->flags & O_SHMODE, file->flags & O_RWMODE) ||
-            share_conflict(file->flags & O_SHMODE, list->flags & O_RWMODE))
-            return TRUE;
-    return FALSE;
-}
+#include "xfs_share.h"
 #endif

@@ -3,6 +3,7 @@
 #include <mint/mintbind.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define CHECK(expr) do { if (!(expr)) { puts("ext2: FAIL at " #expr); return 1; } } while (0)
 #define FTRUNCATE_CMD 0x4604
@@ -43,6 +44,23 @@ static int review_regressions(void)
     const char *path = "D:\\New readonly.dat";
     long fd, gap_size = 63, space[4];
     unsigned i;
+    struct stat64 info;
+
+    fd = Fopen("D:\\Readme",0x10);
+    CHECK(fd >= 0 && Fopen("D:\\hard link to Readme",0x402) == -36);
+    CHECK(Fread(fd,1,actual) == 1 && actual[0] == 'a' && Fclose(fd) == 0);
+    fd = Fopen("D:\\Readme",0);
+    CHECK(fd >= 0 && Fopen("D:\\hard link to Readme",0x432) == -36);
+    CHECK(Fclose(fd) == 0);
+    CHECK(Ddelete("D:\\APPENDONLY") < 0 && Fdelete("D:\\SPECIAL") == 0);
+    fd = Fcreate("D:\\GROUPDIR\\Child",0);
+    CHECK(fd >= 0 && Fclose(fd) == 0);
+    CHECK(stat64("D:\\GROUPDIR\\Child",&info) == 0 && info.st_gid == 100000UL);
+    CHECK(Fdelete("D:\\GROUPDIR\\Child") == 0);
+    fd = Fopen("D:\\SyncFile.dat",0x402);
+    CHECK(fd >= 0 && Fwrite(fd,1,"t") == 1);
+    CHECK(Fcntl(fd,(long)&gap_size,FTRUNCATE_CMD) == 0 && Fseek(0,fd,2) == gap_size);
+    CHECK(Fclose(fd) == 0);
 
     CHECK(Ddelete("D:\\PADDED") == -83);
     CHECK(read_byte("D:\\PADDED\\KEEP") == 'k');
@@ -133,6 +151,11 @@ static int probe(void)
     CHECK(Fcreate("E:\\should not exist",0) < 0 && Dcreate("E:\\blocked") < 0);
     CHECK(Fdelete("E:\\Readme") == -13);
     CHECK(Fopen("F:\\Readme",0) < 0);
+    if (Drvmap() & (1UL << 6)) {
+        CHECK(read_byte("G:\\Readme") == 'a');
+        CHECK(Fopen("G:\\Readme",1) == -13 && Fdelete("G:\\Readme") == -13);
+        puts("Native ext2 hardware write protection: PASS");
+    }
     CHECK(Dfree(space,4) == 0 && space[0] > 0 && space[1] > space[0]);
     CHECK(Dcreate("D:\\New Directory") == 0);
     fd = Fcreate(path,0);

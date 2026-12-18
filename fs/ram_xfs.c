@@ -17,6 +17,7 @@
 #include "vfs_encoding.h"
 #include "vfs_path.h"
 #include "xfs.h"
+#include "xfs_share.h"
 #include "xfs_buffer.h"
 #if CONF_WITH_MMAP
 #include "kaspace.h"
@@ -507,27 +508,12 @@ static LONG resize_file(RAM_NODE *node, ULONG length)
     return E_OK;
 }
 
-static BOOL share_conflict(UWORD share, UWORD access)
-{
-    if (access == 3) access = RO_MODE; /* MiNT O_EXEC has read access. */
-    return share == 0x10 || (share == 0x20 && access != RO_MODE) ||
-           (share == 0x30 && access != WO_MODE);
-}
-
-static BOOL deny_share(const FILEPTR *opens, const FILEPTR *file)
-{
-    for (; opens; opens = opens->next)
-        if (share_conflict(opens->flags & MODE_FSM,file->flags & 3) ||
-            share_conflict(file->flags & MODE_FSM,opens->flags & 3)) return TRUE;
-    return FALSE;
-}
-
 static long _cdecl ram_open(FILEPTR *file)
 {
     RAM_NODE *node = ram_node(&file->fc);
     UWORD access = file->flags & MODE_FAC;
 
-    if (deny_share(node->opens,file)) return EACCDN;
+    if (xfs_deny_share(node->opens,file)) return EACCDN;
     if (file->flags & XFS_TRUNC) {
         LONG rc;
 

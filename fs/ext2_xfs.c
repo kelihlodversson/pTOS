@@ -768,7 +768,7 @@ e_rmdir (fcookie *dir, const char *name)
     if (retval)
         return retval;
 
-    if (IS_IMMUTABLE (inode))
+    if (IS_IMMUTABLE(inode) || IS_APPEND(inode))
     {
         retval = EACCES;
         goto out;

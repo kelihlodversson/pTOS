@@ -130,6 +130,9 @@ BOOL virtio_find_device(UWORD want_device_id, WORD nth, VIRTIO_DEV *dev, WORD *s
  * Must be called exactly once after a successful virtio_probe(). */
 BOOL virtio_setup_queue(VIRTIO_DEV *dev);
 
+/* Read host-advertised device feature bits 0 through 31. */
+ULONG virtio_features_low(const VIRTIO_DEV *dev);
+
 /* Writes one descriptor slot (LE-encoded). addr must already be the
  * physical address the device should DMA to/from -- on boards where the
  * kernel's own addresses are not physical addresses, the caller is

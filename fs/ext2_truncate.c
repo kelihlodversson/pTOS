@@ -123,5 +123,5 @@ LONG ext2_truncate(COOKIE *inode, ULONG size)
     inode->in.i_size = cpu2le32(size);
     inode->in.i_mtime = inode->in.i_ctime = cpu2le32(CURRENT_TIME);
     mark_inode_dirty(inode);
-    return E_OK;
+    return ext2_sync_inode(inode);
 }

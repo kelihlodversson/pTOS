@@ -148,7 +148,12 @@ COOKIE *ext2_new_inode(COOKIE *dir, long mode, long *error)
                 inode->in.i_mode = cpu2le16(mode);
                 inode->in.i_links_count = cpu2le16(1);
                 inode->in.i_uid = cpu2le16(p_geteuid());
-                inode->in.i_gid = parent_mode & S_ISGID ? dir->in.i_gid : cpu2le16(p_getegid());
+                if (parent_mode & S_ISGID) {
+                    inode->in.i_gid = dir->in.i_gid;
+                    inode->in.osd2.linux2.l_i_gid_high = dir->in.osd2.linux2.l_i_gid_high;
+                } else {
+                    inode->in.i_gid = cpu2le16(p_getegid());
+                }
                 inode->in.i_atime = inode->in.i_ctime = inode->in.i_mtime = cpu2le32(CURRENT_TIME);
                 mark_inode_dirty(inode);
                 cookie_install(inode);

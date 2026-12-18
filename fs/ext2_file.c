@@ -31,6 +31,7 @@
 #include "ext2_xfs.h"
 #include "ext2_inode.h"
 #include "ext2_truncate.h"
+#include "xfs_share.h"
 static long _cdecl e_open       (FILEPTR *f);
 static long _cdecl e_close      (FILEPTR *f, int pid);
 static long _cdecl e_write      (FILEPTR *f, const char *buf, long len);
@@ -89,6 +90,9 @@ e_open (FILEPTR *f)
         return EFBIG;
     }
 
+    if (xfs_deny_share(c->open,f))
+        return EACCES;
+
     if ((f->flags & O_TRUNC) && IS_APPEND(c))
         return EACCES;
 
@@ -100,7 +104,6 @@ e_open (FILEPTR *f)
         if (rc < 0)
             return rc;
 
-        bio_SYNC_DRV ((&bio), c->s->di);
     }
 
 
@@ -246,8 +249,10 @@ static long _cdecl e_write(FILEPTR *f, const char *buf, long bytes)
         c->in.i_ctime = c->in.i_mtime = cpu2le32(CURRENT_TIME);
         mark_inode_dirty(c);
         f->pos = pos;
+        rc = ext2_sync_inode(c);
+        return rc < 0 ? rc : done;
     }
-    return done ? done : rc;
+    return rc;
 }
 
 static long _cdecl e_read(FILEPTR *f, char *buf, long bytes)
@@ -335,7 +340,7 @@ long _cdecl ext2_ioctl(FILEPTR *f, UWORD command, void *buffer, ULONG size)
     c->in.i_size = cpu2le32(length);
     c->in.i_ctime = c->in.i_mtime = cpu2le32(CURRENT_TIME);
     mark_inode_dirty(c);
-    return E_OK;
+    return ext2_sync_inode(c);
 }
 
 static long _cdecl
@@ -356,7 +361,7 @@ e_datime(FILEPTR *f, ushort *timeptr, int flag)
     c->in.i_mtime = cpu2le32((ULONG)unixtime(timeptr[0],timeptr[1]));
     c->in.i_ctime = cpu2le32(CURRENT_TIME);
     mark_inode_dirty(c);
-    return E_OK;
+    return ext2_sync_inode(c);
 }
 
 static long _cdecl
