@@ -116,6 +116,13 @@ and ptLibc. The kernel console continues to use its built-in bitmap fonts.
 FreeType is used under its GPL licence option (version 2 or any later
 version, the same terms as ptOS; see lib/freetype/LICENSE.TXT).
 
+To set the initial userspace VDI palette, copy a 256-colour XaAES PA01
+palette file to GEMSYS\PALETTE.PAL on the boot drive. For example, copy
+XaAES's nvdi.pal to that path for icon sets authored with NVDI colours.
+libvdi reads it when a process first opens a screen workstation and uses
+the palette for that process's new workstations. A missing or invalid file
+leaves the built-in palette in use.
+
 The GDOS in libvdi answers '_FSM' from vq_gdos(). OrthoTOS forwards the
 legacy query to this library. vst_load_fonts() lists TrueType (*.TTF),
 OpenType (*.OTF) and TrueType collections (*.TTC) from GEMSYS\FONTS on
