@@ -11,7 +11,7 @@
 extern void *fopen(const char *, const char *);
 extern size_t fread(void *, size_t, size_t, void *);
 extern int fclose(void *);
-static UBYTE disk[65535] __attribute__((aligned(__alignof__(void *))));
+static UBYTE disk[96*1024] __attribute__((aligned(__alignof__(void *))));
 static UBYTE original[sizeof(disk)];
 static LONG disk_size, position;
 static int files, allocations, alloc_after = -1, reads, short_read, close_error, seek_error, graphics_error;
@@ -334,7 +334,7 @@ int main(int argc, char **argv)
         VERIFY(!mt_rsrc_rcfix(disk,&aes_global) && !allocations);
         /* Trailing extension data need not fit twice in the native image. */
         disk_long(extension+8,disk_size);
-        disk_size = sizeof(disk);
+        disk_size = 65535;
         disk_long(extension,disk_size);
         VERIFY(rsrc_load("GEMTEST.RSC") == 1 && rsrc_free() == 1 && !allocations);
         VERIFY(mt_rsrc_rcfix(disk,&aes_global) == 1 && rsrc_free() == 1 && !allocations);
@@ -344,6 +344,35 @@ int main(int argc, char **argv)
         disk_long(slot,2);
         VERIFY(rsrc_load("GEMTEST.RSC") == 0 && !allocations && !files);
         VERIFY(!mt_rsrc_rcfix(disk,&aes_global) && !allocations);
+        /* An extended file can store more than 64 KiB of colour pixels. */
+        {
+            const int words = 3*48, variants = 16, planes = 16;
+            const int first = second+38+words*4+12;
+            const int variant_size = 22+words*2*(planes+1);
+            CICON *variant;
+            int j;
+
+            disk_long(slot,0);
+            disk_size = first+variant_size*variants;
+            memset(disk+second,0,disk_size-second);
+            disk_word(second+22,48); disk_word(second+24,48);
+            disk_long(second+34,variants);
+            for (j = 0; j < variants; j++) {
+                const int header = first+j*variant_size;
+                disk_word(header,planes);
+                disk_long(header+18,j+1 < variants);
+            }
+            disk_word(disk_size-2,0xa55a);
+            disk_long(extension,disk_size);
+            VERIFY(rsrc_load("GEMTEST.RSC") == 1 && aes_global.ap_rsclen == 0xffff);
+            VERIFY(rsrc_gaddr(R_TREE,0,&address) == 1); tree = address;
+            colour = tree[5].ob_spec.ciconblk;
+            VERIFY(colour->monoblk.ib_wicon == 48 && colour->monoblk.ib_hicon == 48);
+            variant = colour->mainlist;
+            for (j = 1; j < variants && variant; j++) variant = variant->next_res;
+            VERIFY(variant && !variant->next_res && variant->col_mask[words-1] == (WORD)0xa55a);
+            VERIFY(rsrc_free() == 1 && !allocations && !files);
+        }
         memcpy(disk,original,sizeof(disk)); disk_size = size;
     }
     /* Failed reset releases retain ownership, but never remain selectable.

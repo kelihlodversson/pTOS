@@ -22,6 +22,7 @@ void aes_resource_fix(RESOURCE_CONTEXT *aes_resource);
 void *aes_resource_addr(RESOURCE_CONTEXT *aes_resource, UWORD type, UWORD index);
 void *aes_resource_sub(RESOURCE_CONTEXT *aes_resource, UWORD index, UWORD offset, UWORD size);
 void *aes_resource_alloc(LONG bytes, AES_RESOURCE_STATE *owner);
+void *aes_resource_image_alloc(LONG bytes, AES_RESOURCE_STATE *owner);
 /* Failed discard stays with the allocating context, including after its
  * native session has closed. Discard each allocation only once. */
 void *aes_temporary_alloc(LONG bytes, AESGLOBAL *global);

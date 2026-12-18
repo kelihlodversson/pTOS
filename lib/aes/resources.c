@@ -44,6 +44,10 @@ void *aes_resource_alloc(LONG bytes, AES_RESOURCE_STATE *owner)
 {
     return bytes > 65535 ? NULL : allocate(bytes,owner);
 }
+void *aes_resource_image_alloc(LONG bytes, AES_RESOURCE_STATE *owner)
+{
+    return allocate(bytes,owner);
+}
 WORD aes_resource_release(void *memory)
 {
     return (WORD)aes_memory_call(0x49,(uintptr_t)((RESOURCE_ALLOCATION *)memory-1));
