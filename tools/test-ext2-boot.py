@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+PRIVILEGE_FILES = ("PrivWrite", "PrivShrink", "PrivGrow", "PrivOpen")
 
 
 def checked(*args):
@@ -28,6 +30,8 @@ def make_ext2(work, blocksize, inode_size, revision):
     os.link(seed / "Readme", seed / "hard link to Readme")
     for name in ("GapWrite.dat", "GapSize.dat", "WideUid.dat", "WideGid.dat", "SyncFile.dat"):
         (seed / name).write_bytes(b"p")
+    for name in PRIVILEGE_FILES:
+        (seed / name).write_bytes(b"data")
     (seed / "GROUPDIR").mkdir()
     (seed / "APPENDONLY").mkdir()
     (seed / "PADDED").mkdir()
@@ -56,6 +60,8 @@ def make_ext2(work, blocksize, inode_size, revision):
                           ("WideGid.dat", ("gid 100000", "mode 0100040"))):
         for change in changes:
             checked("debugfs", "-w", "-R", f"set_inode_field /{name} {change}", volume)
+    for name in PRIVILEGE_FILES:
+        checked("debugfs", "-w", "-R", f"set_inode_field /{name} mode 0106777", volume)
     padded_entries = (("/PADDED", 9, b"!"), ("/GapWrite.dat", 1, b"!" * 63),
                       ("/GapSize.dat", 1, b"!" * 63))
     for name, offset, padding in padded_entries:
@@ -201,6 +207,11 @@ def probe(args, work, blocksize, inode_size, revision):
     subprocess.run(["e2fsck", "-f", "-n", volume], check=True)
     if checked("debugfs", "-R", "cat Result.txt", volume) != "result":
         raise SystemExit("The host read a different result file")
+    for name in PRIVILEGE_FILES:
+        stat = checked("debugfs", "-R", f"stat /{name}", volume)
+        mode = re.search(r"\bMode:\s+([0-7]+)", stat)
+        if not mode or int(mode[1], 8) != 0o777:
+            raise SystemExit(f"Incorrect on-disk mode after modifying {name}: {stat}")
     print(f"Native ext2 {args.target}, {blocksize}-byte blocks, {inode_size}-byte inodes, revision {revision}: PASS")
 
 

@@ -39,6 +39,28 @@ static int rollback_probe(void)
     return 0;
 }
 
+static int file_privilege_probe(void)
+{
+    static const char *names[] = {"D:\\PrivWrite", "D:\\PrivShrink", "D:\\PrivGrow", "D:\\PrivOpen"};
+    struct stat64 info;
+    long fd, shrunk = 2, grown = 63;
+    unsigned i;
+
+    for (i = 0; i < sizeof(names) / sizeof(*names); i++)
+        CHECK(stat64(names[i],&info) == 0 && (info.st_mode & 06000) == 06000);
+    fd = Fopen(names[0],2);
+    CHECK(fd >= 0 && Fwrite(fd,1,"w") == 1 && Fclose(fd) == 0);
+    fd = Fopen(names[1],2);
+    CHECK(fd >= 0 && Fcntl(fd,(long)&shrunk,FTRUNCATE_CMD) == 0 && Fclose(fd) == 0);
+    fd = Fopen(names[2],2);
+    CHECK(fd >= 0 && Fcntl(fd,(long)&grown,FTRUNCATE_CMD) == 0 && Fclose(fd) == 0);
+    fd = Fopen(names[3],0x402);
+    CHECK(fd >= 0 && Fseek(0,fd,2) == 0 && Fclose(fd) == 0);
+    for (i = 0; i < sizeof(names) / sizeof(*names); i++)
+        CHECK(stat64(names[i],&info) == 0 && (info.st_mode & 06777) == 0777);
+    return 0;
+}
+
 static int review_regressions(void)
 {
     const char *path = "D:\\New readonly.dat";
@@ -100,6 +122,7 @@ static int review_regressions(void)
     CHECK(Fopen("D:\\WideUid.dat",0) < 0 && Fopen("D:\\WideGid.dat",0) < 0);
     CHECK(Fchmod("D:\\WideUid.dat",0644) < 0 && Fattrib("D:\\WideUid.dat",1,1) < 0);
     CHECK(Dfree(space,5) == 0 && space[0] == 0);
+    CHECK(file_privilege_probe() == 0);
     CHECK(Pseteuid(0) == 0 && Psetegid(0) == 0);
     CHECK(read_byte("D:\\WideUid.dat") == 'p' && read_byte("D:\\WideGid.dat") == 'p');
     return 0;
