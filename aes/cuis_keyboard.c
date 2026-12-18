@@ -285,6 +285,7 @@ LONG cuis_keyboard_read(FILEPTR *file, VADDR address, LONG bytes)
     cuis_input_unlock(flags);
     while (done < bytes) {
         KPROC_USER_COPY copy = {0};
+        BOOL eof = FALSE;
 
         result = kproc_user_copy_begin(&copy, address + done, record_size, TRUE);
         if (result) break;
@@ -299,11 +300,12 @@ LONG cuis_keyboard_read(FILEPTR *file, VADDR address, LONG bytes)
                 reader->count--;
                 done += record_size;
             }
-        } else result = reader->client ? EAGAIN : EIHNDL;
+        } else if (reader->client) result = EAGAIN;
+        else eof = TRUE;
         cuis_input_unlock(flags);
         kproc_user_copy_end(&copy);
         if (result != EAGAIN) {
-            if (result || done == 0 || !keyboard_readable(file)) break;
+            if (result || eof || !keyboard_readable(file)) break;
         } else {
             if (done || (file->flags & GEMDOS_O_NDELAY)) break;
             if (ksched_cancellation_pending()) { result = EACCDN; break; }
