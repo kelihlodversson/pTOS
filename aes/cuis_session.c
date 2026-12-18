@@ -1305,7 +1305,8 @@ static BOOL set_input_focus(CUIS_WINDOW *window, CUIS_CLIENT *windowless)
         if (focus_window) {
             cancel_controls(focus_window);
             if ((!window || window->client != focus_window->client) && focus_window->client != mouse_owner &&
-                (!pointer_capture || pointer_capture->client != focus_window->client)) {
+                (!pointer_capture || pointer_capture->client != focus_window->client ||
+                 pointer_activation_drag || pointer_control_drag)) {
                 button_history_policy(focus_window->client);
                 focus_window->client->edge_count = 0;
                 focus_window->client->recent_count = 0;
@@ -4439,7 +4440,8 @@ static LONG validate_endpoint_request(const CUIS_POLL_REQUEST *request, ULONG by
         request->button_mask > 0xffff || request->button_state > 0xffff ||
         request->clicks > 255 || request->invert > 1 ||
         (!request->window_events && request->window) || request->window > 0x7fffffffUL ||
-        (request->window_events && ((request->events & ~CUIS_READY_TIMER) != CUIS_READY_CONTROL)) ||
+        (request->window_events &&
+         ((request->events & ~(CUIS_READY_TIMER|CUIS_READY_CAPTURE_LOST)) != CUIS_READY_CONTROL)) ||
         (request->window_events & ~(CUIS_EVENT_POINTER | CUIS_EVENT_REDRAW | CUIS_EVENT_CONTROL)))
         return EINVAL;
     for (i = 0; i < 2; i++)

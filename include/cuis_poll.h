@@ -34,7 +34,7 @@ typedef struct {
     ULONG milliseconds;        /* Original unsigned AES interval. */
     ULONG minimum;              /* Compatibility field from the byte queue. */
     ULONG window;              /* Exact native window if window_events is nonzero. */
-    ULONG window_events;       /* CUIS_EVENT_* when window is set. */
+    ULONG window_events;       /* CUIS_EVENT_* with CONTROL, optionally TIMER or CAPTURE_LOST. */
     ULONG button_mask, button_state, clicks, invert;
     CUIS_POLL_RECT rect[2];
     ULONG observer_count;
