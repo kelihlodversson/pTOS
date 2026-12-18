@@ -37,6 +37,16 @@
 # define CACHE_DIR_SIZE     (1UL << CACHE_DIR_HASHBITS)
 # define CACHE_DIR_HASHMASK (CACHE_DIR_SIZE - 1)
 
+typedef struct dir {
+    struct dir *next;
+    char *name;
+    ushort namelen;
+    ushort hash;
+    ulong parent;
+    ulong inode;
+    ushort dev;
+} _DIR;
+
 static _DIR cache_dir [CACHE_DIR_SIZE];
 static _DIR * dtable [CACHE_DIR_SIZE];
 
@@ -145,56 +155,35 @@ d_hash_remove  (register _DIR *dentry)
     }
 }
 
-_DIR *
-d_lookup (COOKIE *dir, const char *name)
+static void d_del_dir(_DIR *dentry)
 {
-    return d_hash_lookup (name, dir->inode, dir->dev);
-}
-
-_DIR *
-d_get_dir (COOKIE *dir, ulong inode, const char *name, long namelen)
-{
-    register long i;
-
-    for (i = 0; i < CACHE_DIR_SIZE; i++)
-    {
-        static long count = 0;
-        register _DIR *dentry;
-
-        count++;
-        if (count == CACHE_DIR_SIZE)
-            count = 0;
-
-        dentry = &(cache_dir [count]);
-
-        d_del_dir (dentry);
-
-        if (d_hash_setup (dentry, name, namelen))
-            return NULL;
-
-        d_hash_install (dentry);
-
-        dentry->parent = dir->inode;
-        dentry->inode = inode;
-        dentry->dev = dir->dev;
-
-        return dentry;
-    }
-
-    ALERT (("Ext2-FS: d_get_dir: no free _DIR found for %s", name));
-    return NULL;
-}
-
-void
-d_del_dir (_DIR *dentry)
-{
-    if (dentry->name)
-    {
-        d_hash_remove (dentry);
-
-        kfree (dentry->name, dentry->namelen + 1);
+    if (dentry->name) {
+        d_hash_remove(dentry);
+        kfree(dentry->name,dentry->namelen + 1);
         dentry->name = NULL;
     }
+}
+
+void d_forget(COOKIE *dir, const char *name)
+{
+    _DIR *entry = d_hash_lookup(name,dir->inode,dir->dev);
+
+    if (entry)
+        d_del_dir(entry);
+}
+
+void d_get_dir(COOKIE *dir, ulong inode, const char *name, long namelen)
+{
+    static unsigned count;
+    _DIR *entry = &cache_dir[count++ & CACHE_DIR_HASHMASK];
+
+    d_del_dir(entry);
+    if (d_hash_setup(entry,name,namelen))
+        return;
+    entry->parent = dir->inode;
+    entry->inode = inode;
+    entry->dev = dir->dev;
+    d_hash_install(entry);
 }
 
 void
@@ -240,53 +229,66 @@ static BOOL ext2_match(long length, const char *name, const ext2_d2 *entry)
     return entry->inode && length == entry->name_len && !memcmp(name,entry->name,length);
 }
 
-UNIT *ext2_find_entry(COOKIE *dir, const char *name, long namelen, ext2_d2 **result)
+long ext2_find_entry(COOKIE *dir, const char *name, long namelen, UNIT **unit, ext2_d2 **result)
 {
     SI *s = dir->s;
     ULONG blocksize = EXT2_BLOCK_SIZE(s), size = le2cpu32(dir->in.i_size);
     ULONG block;
 
-    *result = NULL;
-    if (!EXT2_ISDIR(le2cpu16(dir->in.i_mode)) || size % blocksize ||
-        namelen <= 0 || namelen > EXT2_NAME_LEN)
-        return NULL;
+    if (!EXT2_ISDIR(le2cpu16(dir->in.i_mode)))
+        return ENOTDIR;
+    if (namelen > EXT2_NAME_LEN)
+        return ENAMETOOLONG;
+    if (namelen <= 0)
+        return EINVAL;
+    if (!size || size % blocksize)
+        return EREAD;
     for (block = 0; block < size / blocksize; block++) {
-        UNIT *u = ext2_read(dir,block,NULL);
+        long rc;
+        UNIT *u = ext2_read(dir,block,&rc);
         ULONG offset;
 
         if (!u)
-            return NULL;
+            return rc < 0 ? rc : EREAD;
         for (offset = 0; offset < blocksize; ) {
             ext2_d2 *entry = (ext2_d2 *)(u->data + offset);
             if (!ext2_check_dir_entry("lookup",dir,entry,u,offset))
-                return NULL;
+                return EREAD;
             if (ext2_match(namelen,name,entry)) {
+                *unit = u;
                 *result = entry;
-                return u;
+                return E_OK;
             }
             offset += le2cpu16(entry->rec_len);
         }
     }
-    return NULL;
+    return ENOENT;
 }
 
-_DIR *ext2_search_entry(COOKIE *dir, const char *name, long namelen)
+long ext2_search_entry(COOKIE *dir, const char *name, long namelen, ULONG *inode)
 {
-    _DIR *cached = d_lookup(dir,name);
+    const _DIR *cached = d_hash_lookup(name,dir->inode,dir->dev);
     ext2_d2 *entry;
+    UNIT *unit;
+    long rc;
 
-    if (cached)
-        return cached;
-    if (ext2_find_entry(dir,name,namelen,&entry))
-        return d_get_dir(dir,le2cpu32(entry->inode),entry->name,entry->name_len);
-    return NULL;
+    if (cached) {
+        *inode = cached->inode;
+        return E_OK;
+    }
+    rc = ext2_find_entry(dir,name,namelen,&unit,&entry);
+    if (rc < 0)
+        return rc;
+    *inode = le2cpu32(entry->inode);
+    d_get_dir(dir,*inode,entry->name,entry->name_len);
+    return E_OK;
 }
 
 /*
  *  ext2_add_entry()
  *
- * adds a file entry to the specified directory, using the same
- * semantics as ext2_find_entry(). It returns NULL if it failed.
+ * Adds a file entry after the caller has confirmed the name is absent.
+ * Returns NULL and sets *err on failure.
  *
  * NOTE!! The inode part of 'de' is left at 0 - which means you
  * may not sleep between calling this and putting something into
@@ -299,7 +301,7 @@ ext2_add_entry (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir, 
     UNIT *u;
     ext2_d2 *de, *de1;
 
-    ulong offset;
+    ULONG blocksize, offset;
     ushort rec_len;
 
     *res_dir = NULL;
@@ -311,6 +313,7 @@ ext2_add_entry (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir, 
     }
 
     s = dir->s;
+    blocksize = EXT2_BLOCK_SIZE(s);
 
     if (namelen > EXT2_NAME_LEN)
     {
@@ -336,7 +339,8 @@ ext2_add_entry (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir, 
     u = ext2_read (dir, 0, err);
     if (!u)
     {
-        *err = ENOSPC;
+        if (*err == E_OK)
+            *err = EREAD;
         return NULL;
     }
 
@@ -346,43 +350,41 @@ ext2_add_entry (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir, 
 
     while (1)
     {
-        if ((unsigned long)de >= (unsigned long)u->data + EXT2_BLOCK_SIZE(s)) // ((char *) de >= EXT2_BLOCK_SIZE (s) + u->data)
+        if ((UBYTE *)de == u->data + blocksize)
         {
-            u = ext2_bread (dir, offset >> EXT2_BLOCK_SIZE_BITS (s), err);
-            if (!u)
-            {
-                *err = ENOSPC;
-                return NULL;
-            }
+            ULONG block = offset >> EXT2_BLOCK_SIZE_BITS(s);
 
-            if (le2cpu32 (dir->in.i_size) <= offset)
+            if (offset >= le2cpu32(dir->in.i_size))
             {
-                if (!dir->in.i_size)
-                {
-                    *err = ENOENT;
+                if (offset > INT32_MAX - blocksize) {
+                    *err = EFBIG;
                     return NULL;
                 }
-
-                DEBUG (("creating next block"));
-
+                u = ext2_bread(dir,block,err);
+                if (!u)
+                    return NULL;
                 de = (ext2_d2 *) u->data;
                 de->inode = 0;
-                de->rec_len = cpu2le16 (EXT2_BLOCK_SIZE (s));
-                dir->in.i_size = cpu2le32 (offset + EXT2_BLOCK_SIZE (s));
+                de->rec_len = cpu2le16(blocksize);
+                dir->in.i_size = cpu2le32(offset + blocksize);
                 dir->in.i_flags = cpu2le32 (le2cpu32 (dir->in.i_flags) & ~EXT2_BTREE_FL);
                 mark_inode_dirty (dir);
             }
             else
             {
-                DEBUG (("skipping to next block"));
-
+                u = ext2_read(dir,block,err);
+                if (!u) {
+                    if (*err == E_OK)
+                        *err = EREAD;
+                    return NULL;
+                }
                 de = (ext2_d2 *) u->data;
             }
         }
 
         if (!ext2_check_dir_entry ("ext2_add_entry", dir, de, u, offset))
         {
-            *err = ENOENT;
+            *err = EREAD;
             return NULL;
         }
 

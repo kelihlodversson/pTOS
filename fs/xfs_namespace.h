@@ -74,6 +74,7 @@ LONG xfs_handle_datime(const struct fs_handle *handle, UWORD *time, UWORD *date,
  * owned, so they don't leak.
  */
 void xfs_proc_exit(PD *r);
+void xfs_shutdown_cwds(void);
 
 /* Transactional inheritance: acquire all slots before publishing child CWD.
  * No driver callbacks or allocations. Failure leaves the child unchanged. */

@@ -1786,6 +1786,16 @@ void xfs_proc_exit(PD *r)
     for (i = 0; i < NUMCURDIR; i++) xfs_dirtbl_release(slots[i]);
 }
 
+void xfs_shutdown_cwds(void)
+{
+    WORD i;
+
+    /* No process can install another current directory after shutdown admission. */
+    for (i = 1; i < XFS_MAX_CWD; i++)
+        if (xfs_dirtbl[i].cwd.mount)
+            xfs_invalidate_cwd(&xfs_dirtbl[i]);
+}
+
 void xfs_invalidate_block_drive(const struct ptos_xfs_mount *mount, WORD drive)
 {
     ULONG i;

@@ -222,17 +222,14 @@ e_lookup (fcookie *dir, const char *name, fcookie *fc)
 
     /* 3 - normal entry */
     {
-        _DIR *dentry;
+        ULONG number;
         long ret;
 
-        dentry = ext2_search_entry (c, name, strlen (name));
-        if (!dentry)
-        {
-            DEBUG (("Ext2-FS [%c]: e_lookup: leave ENOENT", DriveToLetter(dir->dev)));
-            return ENOENT;
-        }
+        ret = ext2_search_entry(c,name,strlen(name),&number);
+        if (ret < 0)
+            return ret;
 
-        ret = get_cookie (s, dentry->inode, &c);
+        ret = get_cookie (s, number, &c);
         if (ret)
         {
             DEBUG (("Ext2-FS [%c]: e_lookup: leave ret = %li", DriveToLetter(dir->dev), ret));
@@ -565,6 +562,24 @@ e_chmod (fcookie *fc, unsigned mode)
     return E_OK;
 }
 
+static BOOL ext2_dot_name(const char *name)
+{
+    return !strcmp(name,".") || !strcmp(name,"..");
+}
+
+static long ext2_require_absent(COOKIE *dir, const char *name, long namelen)
+{
+    ULONG number;
+    long rc;
+
+    if (ext2_dot_name(name))
+        return EINVAL;
+    rc = ext2_search_entry(dir,name,namelen,&number);
+    if (rc == ENOENT)
+        return E_OK;
+    return rc == E_OK ? EEXIST : rc;
+}
+
 static long _cdecl
 e_mkdir (fcookie *dir, const char *name, unsigned mode)
 {
@@ -589,12 +604,13 @@ e_mkdir (fcookie *dir, const char *name, unsigned mode)
     if (le2cpu16 (dirc->in.i_links_count) >= EXT2_LINK_MAX)
         return EMLINK;
 
-    if (ext2_search_entry (dirc, name, namelen))
-        return EEXIST;
+    err = ext2_require_absent(dirc,name,namelen);
+    if (err < 0)
+        return err;
 
     inode = ext2_new_inode (dirc, EXT2_IFDIR, &err);
     if (!inode)
-        return EIO;
+        return err;
 
     inode->in.i_size = cpu2le32 (EXT2_BLOCK_SIZE (s));
     inode->in.i_blocks = 0;
@@ -607,10 +623,7 @@ e_mkdir (fcookie *dir, const char *name, unsigned mode)
 
         u = ext2_bread (inode, 0, &err);
         if (!u)
-        {
-            err = EIO;
             goto out_no_entry;
-        }
 
         de1 = (ext2_d2 *) u->data;
         de1->inode = cpu2le32 (inode->inode);
@@ -665,7 +678,7 @@ e_mkdir (fcookie *dir, const char *name, unsigned mode)
     mark_inode_dirty (dirc);
 
     /* update directory cache */
-    (void) d_get_dir (dirc, inode->inode, name, namelen);
+    d_get_dir(dirc,inode->inode,name,namelen);
 
     err = E_OK;
     goto out;
@@ -735,18 +748,13 @@ static LONG ext2_check_empty(COOKIE *inode, ULONG parent_inode)
     return E_OK;
 }
 
-static BOOL ext2_dot_name(const char *name)
-{
-    return !strcmp(name,".") || !strcmp(name,"..");
-}
-
 static long _cdecl
 e_rmdir (fcookie *dir, const char *name)
 {
     SI *s = ((COOKIE *)dir->index)->s;
     COOKIE *dirc = (COOKIE *) dir->index;
     COOKIE *inode;
-    _DIR *dentry;
+    ULONG number;
 
     long namelen = strlen (name);
     long retval = E_OK;
@@ -768,11 +776,11 @@ e_rmdir (fcookie *dir, const char *name)
     if (IS_IMMUTABLE(dirc) || IS_APPEND(dirc))
         return EACCES;
 
-    dentry = ext2_search_entry (dirc, name, namelen);
-    if (!dentry)
-        return ENOENT;
+    retval = ext2_search_entry(dirc,name,namelen,&number);
+    if (retval < 0)
+        return retval;
 
-    retval = get_cookie (s, dentry->inode, &inode);
+    retval = get_cookie (s, number, &inode);
     if (retval)
         return retval;
 
@@ -788,12 +796,6 @@ e_rmdir (fcookie *dir, const char *name)
         goto out;
     }
 
-    if (inode->inode != dentry->inode)
-    {
-        retval = EIO;
-        goto out;
-    }
-
     retval = ext2_check_empty(inode,dirc->inode);
     if (retval < 0)
         goto out;
@@ -803,12 +805,9 @@ e_rmdir (fcookie *dir, const char *name)
         ext2_d2 *de;
         UNIT *u;
 
-        u = ext2_find_entry (dirc, name, namelen, &de);
-        if (!u)
-        {
-            retval = ENOENT;
+        retval = ext2_find_entry(dirc,name,namelen,&u,&de);
+        if (retval < 0)
             goto out;
-        }
 
         if (le2cpu32 (de->inode) != inode->inode)
         {
@@ -826,16 +825,11 @@ e_rmdir (fcookie *dir, const char *name)
          */
 
         /* remove entry itself */
-        d_del_dir (dentry);
+        d_forget(dirc,name);
 
         /* and possible cached '.' and '..' entries */
-        dentry = d_lookup (inode, ".");
-        if (dentry)
-            d_del_dir (dentry);
-
-        dentry = d_lookup (inode, "..");
-        if (dentry)
-            d_del_dir (dentry);
+        d_forget(inode,".");
+        d_forget(inode,"..");
 
 
     }
@@ -883,8 +877,9 @@ e_creat (fcookie *dir, const char *name, unsigned mode, int attr, fcookie *fc)
     if (IS_IMMUTABLE (dirc))
         return EACCES;
 
-    if (ext2_search_entry (dirc, name, namelen))
-        return EEXIST;
+    err = ext2_require_absent(dirc,name,namelen);
+    if (err < 0)
+        return err;
 
     if (attr & FA_RDONLY)
         mode &= ~S_IWUGO;
@@ -920,7 +915,7 @@ e_creat (fcookie *dir, const char *name, unsigned mode, int attr, fcookie *fc)
     mark_inode_dirty (dirc);
 
     /* update directory cache */
-    (void) d_get_dir (dirc, inode->inode, name, strlen (name));
+    d_get_dir(dirc,inode->inode,name,namelen);
 
     *fc = *dir;
     fc->index = (long) inode;
@@ -937,7 +932,7 @@ e_remove (fcookie *dir, const char *name)
     COOKIE *dirc = (COOKIE *) dir->index;
     COOKIE *inode;
 
-    _DIR *dentry;
+    ULONG number;
 
     long namelen = strlen (name);
     long retval;
@@ -956,11 +951,11 @@ e_remove (fcookie *dir, const char *name)
     if (IS_IMMUTABLE(dirc) || IS_APPEND(dirc))
         return EACCES;
 
-    dentry = ext2_search_entry (dirc, name, namelen);
-    if (!dentry)
-        return ENOENT;
+    retval = ext2_search_entry(dirc,name,namelen,&number);
+    if (retval < 0)
+        return retval;
 
-    retval = get_cookie (dirc->s, dentry->inode, &inode);
+    retval = get_cookie (dirc->s, number, &inode);
     if (retval)
         return retval;
 
@@ -969,12 +964,6 @@ e_remove (fcookie *dir, const char *name)
         || IS_IMMUTABLE (inode))
     {
         retval = EACCES;
-        goto out;
-    }
-
-    if (dentry->inode != inode->inode)
-    {
-        retval = EIO;
         goto out;
     }
 
@@ -989,22 +978,20 @@ e_remove (fcookie *dir, const char *name)
         ext2_d2 *de;
         UNIT *u;
 
-        u = ext2_find_entry (dirc, name, namelen, &de);
-        if (!u)
-        {
-            retval = ENOENT;
+        retval = ext2_find_entry(dirc,name,namelen,&u,&de);
+        if (retval < 0)
+            goto out;
+        if (le2cpu32(de->inode) != number) {
+            retval = EREAD;
             goto out;
         }
 
         retval = ext2_delete_entry (de, u);
-        if (retval)
-        {
-            retval = EACCES;
+        if (retval < 0)
             goto out;
-        }
 
         /* update directory cache */
-        d_del_dir (dentry);
+        d_forget(dirc,name);
     }
 
     dirc->in.i_version = cpu2le32 (++event);
@@ -1037,9 +1024,6 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     COOKIE *newdirc = (COOKIE *) newdir->index;
     COOKIE *inode = NULL;
 
-    _DIR *olddentry;
-    _DIR *tmpdentry;
-
     UNIT *old_u = NULL;
     UNIT *new_u = NULL;
     UNIT *dir_u = NULL;
@@ -1047,7 +1031,7 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     ext2_d2 *old_de;
     ext2_d2 *new_de, *parent = NULL;
 
-    long retval = ENOENT;
+    long retval;
 
 
     REQUIRE_EXT2_MEDIA(olddir);
@@ -1081,20 +1065,13 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
         return EACCES;
     }
 
-    olddentry = ext2_search_entry (olddirc, oldname, strlen (oldname));
-    if (!olddentry)
-        goto end_rename;
-
-    old_u = ext2_find_entry (olddirc, oldname, strlen (oldname), &old_de);
-    if (!old_u)
+    retval = ext2_find_entry(olddirc,oldname,strlen(oldname),&old_u,&old_de);
+    if (retval < 0)
         goto end_rename;
 
     bio.lock (old_u);
 
-    DEBUG (("olddentry->inode = %lu <-> old_de->inode = %lu", olddentry->inode,
-            (unsigned long)le2cpu32(old_de->inode)));
-
-    retval = get_cookie (s, olddentry->inode, &inode);
+    retval = get_cookie(s,le2cpu32(old_de->inode),&inode);
     if (retval)
     {
         inode = NULL;
@@ -1129,7 +1106,7 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
         ULONG hops = s->sbi.s_inodes_count;
         for (;;)
         {
-            _DIR *tmp;
+            ULONG ancestor;
 
             if (!hops--) {
                 rel_cookie(check);
@@ -1153,26 +1130,14 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
                 break;
             }
 
-            tmp = ext2_search_entry (check, "..", 2);
-            if (!tmp)
-            {
-                DEBUG (("Ext2-FS [%c]: ext2_search_entry fail in e_rename", DriveToLetter(check->dev)));
-
-                rel_cookie (check);
-
-                retval = EACCES;
+            retval = ext2_search_entry(check,"..",2,&ancestor);
+            rel_cookie(check);
+            if (retval < 0)
                 goto end_rename;
-            }
 
-            rel_cookie (check);
-
-            retval = get_cookie (s, tmp->inode, &check);
+            retval = get_cookie(s,ancestor,&check);
             if (retval)
-            {
-                DEBUG (("Ext2-FS [%c]: get_cookie fail in e_rename", DriveToLetter(check->dev)));
-
                 goto end_rename;
-            }
         }
 
         }
@@ -1197,11 +1162,9 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
         }
     }
 
-    tmpdentry = ext2_search_entry(newdirc,newname,strlen(newname));
-    if (tmpdentry) {
-        retval = EEXIST;
+    retval = ext2_require_absent(newdirc,newname,strlen(newname));
+    if (retval < 0)
         goto end_rename;
-    }
 
     new_u = ext2_add_entry (newdirc, newname, strlen (newname), &new_de, &retval);
     if (!new_u)
@@ -1231,9 +1194,7 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
             newdirc->in.i_links_count = cpu2le16 (le2cpu16 (newdirc->in.i_links_count) + 1);
 
             parent->inode = cpu2le32(newdirc->inode);
-            tmpdentry = d_lookup(inode,"..");
-            if (tmpdentry)
-                d_del_dir(tmpdentry);
+            d_forget(inode,"..");
 
             bio_MARK_MODIFIED (&bio, dir_u);
             bio.unlock (dir_u); dir_u = NULL;
@@ -1248,8 +1209,8 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     mark_inode_dirty (olddirc);
 
     /* update directory cache */
-    d_del_dir (olddentry);
-    (void) d_get_dir (newdirc, inode->inode, newname, strlen (newname));
+    d_forget(olddirc,oldname);
+    d_get_dir(newdirc,inode->inode,newname,strlen(newname));
 
     retval = E_OK;
 
@@ -1521,8 +1482,9 @@ e_symlink (fcookie *dir, const char *name, const char *to)
     if (IS_IMMUTABLE (dirc))
         return EACCES;
 
-    if (ext2_search_entry (dirc, name, namelen))
-        return EEXIST;
+    err = ext2_require_absent(dirc,name,namelen);
+    if (err < 0)
+        return err;
 
     if (!tolen || tolen >= EXT2_BLOCK_SIZE (dirc->s))
         return EACCES;
@@ -1572,10 +1534,7 @@ e_symlink (fcookie *dir, const char *name, const char *to)
 
         u = ext2_add_entry (dirc, name, namelen, &de, &err);
         if (!u)
-        {
-            err = EACCES;
             goto out_no_entry;
-        }
 
         de->inode = cpu2le32 (inode->inode);
 
@@ -1589,7 +1548,7 @@ e_symlink (fcookie *dir, const char *name, const char *to)
     }
 
     /* update directory cache */
-    (void) d_get_dir (dirc, inode->inode, name, strlen (name));
+    d_get_dir(dirc,inode->inode,name,namelen);
 
     err = E_OK;
     goto out;
@@ -1646,7 +1605,7 @@ e_hardlink (fcookie *fromdir, const char *fromname, fcookie *todir, const char *
     COOKIE *todirc = (COOKIE *) todir->index;
     COOKIE *inode;
 
-    _DIR *dentry;
+    ULONG number;
 
     ushort i_mode;
     long err;
@@ -1662,11 +1621,11 @@ e_hardlink (fcookie *fromdir, const char *fromname, fcookie *todir, const char *
     if (IS_IMMUTABLE (todirc))
         return EACCES;
 
-    dentry = ext2_search_entry (fromdirc, fromname,  strlen (fromname));
-    if (!dentry)
-        return EACCES;
+    err = ext2_search_entry(fromdirc,fromname,strlen(fromname),&number);
+    if (err < 0)
+        return err;
 
-    err = get_cookie (fromdirc->s, dentry->inode, &inode);
+    err = get_cookie (fromdirc->s, number, &inode);
     if (err)
         return err;
 
@@ -1696,11 +1655,9 @@ e_hardlink (fcookie *fromdir, const char *fromname, fcookie *todir, const char *
         ext2_d2 *de;
         UNIT *u;
 
-        if (ext2_search_entry (todirc, toname, tonamelen))
-        {
-            err = EEXIST;
+        err = ext2_require_absent(todirc,toname,tonamelen);
+        if (err < 0)
             goto out;
-        }
 
         u = ext2_add_entry (todirc, toname, tonamelen, &de, &err);
         if (!u)
@@ -1834,7 +1791,7 @@ LONG ext2_shutdown(void)
         LONG rc;
         if (!s || (s->s_flags & MS_RDONLY) || s->failed)
             continue;
-        rc = xfs_bio_flush(drive);
+        rc = ext2_has_unlinked_inodes(s) ? EWRITF : xfs_bio_flush(drive);
         if (rc == E_OK) {
             s->sbi.s_sb->s_state = cpu2le16(EXT2_VALID_FS);
             s->sbi.s_sb->s_wtime = cpu2le32(CURRENT_TIME);

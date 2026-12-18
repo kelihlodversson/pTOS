@@ -194,6 +194,14 @@ static int probe(void)
     fd = Fcreate("D:\\Result.txt",0);
     CHECK(fd >= 0 && Fwrite(fd,6,"result") == 6 && Fclose(fd) == 0);
     CHECK(review_regressions() == 0);
+    CHECK(Dfree(space,4) == 0);
+    CHECK(Dcreate("D:\\ReapOnShutdown") == 0 && Dsetpath("D:\\ReapOnShutdown") == 0);
+    CHECK(Ddelete("D:\\ReapOnShutdown") == 0);
+    {
+        long after[4];
+
+        CHECK(Dfree(after,4) == 0 && after[0] == space[0] - 1);
+    }
     CHECK(Sync() == 0);
     return 0;
 }

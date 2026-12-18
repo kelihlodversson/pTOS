@@ -26,31 +26,17 @@
 # define _namei_h
 
 #include "ext2_internal.h"
-typedef struct dir  _DIR;   /* */
-struct dir
-{
-    _DIR    *next;      /* next in hash list */
-    char    *name;      /* name */
-    ushort  namelen;    /* size of name */
-    ushort  hash;       /* hash value of name */
-    ulong   parent;     /* parent inode */
-    ulong   inode;      /* inode number */
-    ushort  dev;        /* device */
-    ushort  res;        /* reserved */
-};
 
-
-_DIR *  d_lookup    (COOKIE *dir, const char *name);
-_DIR *  d_get_dir   (COOKIE *dir, ulong inode, const char *name, long namelen);
-void    d_del_dir   (_DIR *dentry);
+void    d_get_dir   (COOKIE *dir, ulong inode, const char *name, long namelen);
+void    d_forget    (COOKIE *dir, const char *name);
 void    d_inv_dir   (ushort dev);
 
 # ifdef EXT2FS_DEBUG
 # endif
 
 long    ext2_check_dir_entry    (const char *caller, COOKIE *dir, ext2_d2 *de, UNIT *u, ulong offset);
-_DIR *  ext2_search_entry   (COOKIE *dir, const char *name, long namelen);
-UNIT *  ext2_find_entry     (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir);
+long    ext2_search_entry   (COOKIE *dir, const char *name, long namelen, ULONG *inode);
+long    ext2_find_entry     (COOKIE *dir, const char *name, long namelen, UNIT **unit, ext2_d2 **res_dir);
 UNIT *  ext2_add_entry      (COOKIE *dir, const char *name, long namelen, ext2_d2 **res_dir, long *err);
 long    ext2_delete_entry   (ext2_d2 *dir, UNIT *u);
 

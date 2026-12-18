@@ -317,6 +317,19 @@ LONG sync_cookies(void)
     return first;
 }
 
+BOOL ext2_has_unlinked_inodes(const SI *s)
+{
+    unsigned i;
+
+    for (i = 0; i < COOKIE_SIZE; i++) {
+        const COOKIE *c = &cookies[i];
+
+        if (c->inode && c->s == s && !c->in.i_links_count)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /* Free the classic one-block xattr area or drop its sharing reference. */
 static LONG ext2_drop_xattr(COOKIE *inode)
 {

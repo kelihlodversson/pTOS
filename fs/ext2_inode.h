@@ -56,6 +56,7 @@ SYNC_COOKIE (COOKIE *c)
 
 LONG ext2_sync_inode(COOKIE *inode);
 LONG sync_cookies(void);
+BOOL ext2_has_unlinked_inodes(const SI *s);
 
 INLINE void
 mark_inode_dirty (COOKIE *c)
