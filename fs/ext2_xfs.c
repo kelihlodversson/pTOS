@@ -1147,7 +1147,7 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
 
         }
 
-        if (le2cpu16 (newdirc->in.i_links_count) >= EXT2_LINK_MAX)
+        if (newdirc != olddirc && le2cpu16 (newdirc->in.i_links_count) >= EXT2_LINK_MAX)
         {
             retval = EMLINK;
             goto end_rename;
