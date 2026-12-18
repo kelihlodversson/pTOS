@@ -106,9 +106,9 @@ def boot(arch, fastcall, typed_vectors, work):
 
             keyboard_edges(("alt", "right"), True)
             time.sleep(0.45)  # Cross the former mouse-repeat deadline.
-            keyboard_edges(("insert", "home"), True)
+            keyboard_edges(("insert", "home", "up", "kp_8"), True)
             time.sleep(0.1)
-            keyboard_edges(("home", "insert", "right", "alt"), False)
+            keyboard_edges(("up", "kp_8", "home", "insert", "right", "alt"), False)
             wait(qemu, serial, lambda log: "CDIS native keyboard preserved pointer: PASS" in log)
             print("CDIS keyboard input and independent pointer state: PASS")
             wait(qemu, serial, lambda log: "CDIS native VDI string input ready" in log)

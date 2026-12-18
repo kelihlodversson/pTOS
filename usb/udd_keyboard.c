@@ -3,7 +3,7 @@
 #include "usb.h"
 #include "usb_api.h"
 #include "kbd.h"
-#include "ikbd.h"               /* for kbd_int() */
+#include "ikbd.h"
 
 /*
  * USB HID boot-keyboard class driver.
@@ -90,11 +90,12 @@ static const UBYTE usb_keytbl[USB_KEYTBL_SIZE] =
      *            Right, Left, Down, Up */
     82, 71, IKBD_KEY_KP_LPAREN, 83, 79, IKBD_KEY_KP_RPAREN,
     77, 75, 80, 72,
-    /* 0x53-0x65: NumLock, keypad and Application key -- unmapped
-     * (the ST numeric keypad has its own separate scancodes not
-     * reachable from a PC keyboard's keypad block) */
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0
+    /* 0x53-0x58: NumLock, keypad divide/multiply/minus/plus and Enter */
+    0, 0x65, 0x66, 0x4a, 0x4e, 0x72,
+    /* 0x59-0x63: keypad 1–9, 0 and decimal */
+    0x6d, 0x6e, 0x6f, 0x6a, 0x6b, 0x6c, 0x67, 0x68, 0x69, 0x70, 0x71,
+    /* 0x64-0x65: Non-US backslash and Application key */
+    0, 0
 };
 
 /*
@@ -138,11 +139,9 @@ static void usb_key(UBYTE usage, BOOL down)
     case 0x4e: key = KBD_PAGE_DOWN; break;
     case 0x47: key = KBD_SCROLL_LOCK; break;
     case 0x53: key = KBD_NUM_LOCK; break;
-    case 0x54: key = KBD_KP_DIVIDE; legacy = 0x65; break;
-    case 0x55: key = KBD_KP_MULTIPLY; legacy = 0x66; break;
-    case 0x56: key = legacy = 0x4a; break; /* Keypad minus */
-    case 0x57: key = legacy = 0x4e; break; /* Keypad plus */
-    case 0x58: key = KBD_KP_ENTER; legacy = 0x72; break;
+    case 0x54: key = KBD_KP_DIVIDE; break;
+    case 0x55: key = KBD_KP_MULTIPLY; break;
+    case 0x58: key = KBD_KP_ENTER; break;
     case 0x64: key = KBD_INTERNATIONAL_1; break;
     case 0x65: key = KBD_MENU; break;
     case 0x87: key = KBD_INTERNATIONAL_2; break;

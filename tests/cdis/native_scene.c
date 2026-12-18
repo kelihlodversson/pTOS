@@ -221,7 +221,11 @@ static int check_keyboard_pointer(VDIPB *pb, short x, short y)
                 if (kbd_down(&state,0x4d)) seen |= 1;
                 if (kbd_down(&state,0x52)) seen |= 2;
                 if (kbd_down(&state,0x47)) seen |= 4;
-            } else if (seen == 7 && !kbd_has_keys(&state)) {
+                if (kbd_down(&state,0x68)) {
+                    if (kbd_down(&state,0x48)) seen |= 8;
+                    else if (seen & 8) seen |= 16;
+                }
+            } else if (seen == 31 && !kbd_has_keys(&state)) {
                 REQUIRE(Fclose(fd) == 0);
                 puts("CDIS native keyboard preserved pointer: PASS");
                 fflush(stdout);

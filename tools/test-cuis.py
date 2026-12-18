@@ -204,13 +204,17 @@ with tempfile.TemporaryDirectory(prefix="ptos-cuis-") as temp:
         command += ["-Wl,--gc-sections", "-o", str(work / "sessions")]
         compile_native(command)
         subprocess.run([str(work / "sessions")], check=True)
-    subprocess.run(shlex.split(os.environ.get("HOSTCC", "cc")) +
-                   ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
-                    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
-                    "-I" + str(hosted_cuis), "-Iinclude/arch/x86_64", "-Iinclude",
-                    "-Ibios/arch/x86_64", "-Ibios", "tests/cuis/ps2_keyboard.c",
-                    "-o", str(work / "ps2-keyboard")], check=True)
-    subprocess.run([str(work / "ps2-keyboard")], check=True)
+    for keyboard in ("ps2", "usb"):
+        program = str(work / f"{keyboard}-keyboard")
+        platform = ["-DMACHINE_RPI=1", "-DTARGET_RPI2=1", "-Wno-unused-parameter",
+                    "-Iinclude/arch/arm", "-Iinclude/machine/raspi"] if keyboard == "usb" else []
+        subprocess.run(shlex.split(os.environ.get("HOSTCC", "cc")) +
+                       ["-std=gnu90", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-builtin",
+                        "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                        "-I" + str(hosted_cuis), "-Iinclude/arch/x86_64", "-Iinclude",
+                        "-Ibios/arch/x86_64", "-Ibios"] + platform +
+                       [f"tests/cuis/{keyboard}_keyboard.c", "-o", program], check=True)
+        subprocess.run([program], check=True)
     # Compile the real loader, termination, scheduler and close wrapper. Use the
     # hosted setjmp ABI so an injected disk longjmp also works under ASan.
     rollback = work / "deferred-rollback"
