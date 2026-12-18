@@ -46,6 +46,9 @@ static LONG input_wait(LONG session, CUIS_POLL_REQUEST *request,
         timeout = sample ? 0 : kbd_input_timeout(&keyboard,now);
         fds[1] = (PTOS_BOUND_POLLFD){{keyboard.fd,PTOS_POLLIN,0},0};
         result = cuis_wait_merged(input_gemdos,fd,session,&arm,record,fds,2,timeout);
+        /* CUIS readiness can disappear before COMMIT. Recompute the
+         * remaining repeat delay without ending the REQUEST. */
+        if (result == EAGAIN && timeout > 0) continue;
         if (result < 0) return result;
         if (fds[1].pollfd.revents & (PTOS_POLLHUP | PTOS_POLLNVAL)) return EIHNDL;
         if (fds[1].pollfd.revents || timeout >= 0) {

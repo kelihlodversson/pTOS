@@ -161,6 +161,9 @@ static LONG event_once(const AES_WAIT_OPTIONS *opts, AES_WAIT_OUTPUT *out, WORD 
     ready = aes_poll_wait_fds(app->wait_fd,session,&request,&record,fds,count,
                              mask & CUIS_READY_TIMER ? (UQUAD)interval : 0,start,timeout);
     if (head && wait_for_display) fds[1].pollfd.events = PTOS_POLLIN;
+    /* A finite keyboard poll can lose CUIS readiness before COMMIT. Re-arm
+     * with the original caller timer and the current repeat deadline. */
+    if (ready == EAGAIN && timeout > 0) return EVENT_REARM;
     if (ready < 0) return ready;
     if ((ULONG)ready & ~wait_mask) return EINTRN;
     if (staged) ready |= CUIS_READY_MESSAGE;

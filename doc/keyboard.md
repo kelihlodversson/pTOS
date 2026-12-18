@@ -117,7 +117,10 @@ been reported.
 
 Within one ordinary snapshot, AES delivers releases first, then makes,
 in ascending physical key identity within each group. Translation uses
-the new snapshot's modifiers. Repeats translate using the current
+the new snapshot's modifiers. On dual-layout keyboards, pressing Left Shift
+or Alt while the other is already visible completes the layout shortcut.
+Releasing another modifier or restoring both keys together leaves the selected
+layout in effect. Repeats translate using the current
 modifiers and the console's Kbrate configuration, in 50 Hz units, while
 the most recent repeatable key is held. A focus reset or overflow stops
 repeat. Initial and recovery state is observable through
@@ -133,7 +136,8 @@ stream takes precedence. Legacy waits consume the same stream and filter
 it to traditional cooked keys and repeats. The classic AES trap layout
 and the `AES_LEGACY_API` source compatibility switch are unchanged.
 LibAES includes the keyboard descriptor in the GUI poll, with its repeat
-deadline and the caller's original timer. CUIS input-state queries and
+deadline and the caller's original timer. If CUIS readiness disappears before
+commit, the wait re-arms using those same deadlines. CUIS input-state queries and
 pointer events continue to report physical modifiers. When a pointer
 event and keyboard event arrive together, the shared GEM modifier output
 uses the pointer snapshot. The extended keyboard result carries its own

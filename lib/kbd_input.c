@@ -142,11 +142,15 @@ static void ordinary_change(KBD_INPUT *input, const KBD_STATE *old, UQUAD now)
 {
     const KBD_STATE *state = &input->state[0];
     unsigned key;
-    UWORD mode;
+    UWORD mode, old_mode;
 
     mode = kbd_input_modifiers(input);
+    old_mode = modifiers(old) & MODE_SCA;
+    /* Completing Left Shift+Alt takes a new make while the other modifier
+     * is already visible. Both modifiers can reappear together when
+     * shortcut suppression ends. A release can also reveal the chord. */
     if (input->dual && (mode & MODE_SCA) == (MODE_LSHIFT | MODE_ALT) &&
-        (modifiers(old) & MODE_SCA) != (MODE_LSHIFT | MODE_ALT)) input->switched = !input->switched;
+        (old_mode == MODE_LSHIFT || old_mode == MODE_ALT)) input->switched = !input->switched;
     /* Use the new snapshot's modifiers for all transitions. Deliver releases
      * first, then makes, in physical-key order within each group. */
     for (key = 1; key < KBD_KEY_LIMIT; key++) {
