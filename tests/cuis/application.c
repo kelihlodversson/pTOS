@@ -487,7 +487,7 @@ UQUAD aes_gemdos_call4(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d)
         descriptor[1].pollfd.revents = PTOS_POLLIN;
         if (descriptor->pollfd.fd == -1) return 1 + key_ready;
     }
-    if (descriptor->pollfd.fd == -1 && key_ready) return key_ready;
+    if (descriptor->pollfd.fd == -1) return key_ready;
     if (descriptor->pollfd.fd != MODEL_WAIT_FD ||
         descriptor->pollfd.events != PTOS_POLLIN || descriptor->binding != MODEL_BINDING ||
         ((c != timeout || d != timeout) && !(count == base+1 && !c && !d)))
