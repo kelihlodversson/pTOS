@@ -446,6 +446,8 @@ int main(void)
 #if CONF_WITH_CDIS_SURFACES
     rc = composition_checks();
     if (rc) return rc;
+    rc = tracking_preview_checks();
+    if (rc) return rc;
 #endif
     rc = visibility_checks();
     if (rc) return rc;

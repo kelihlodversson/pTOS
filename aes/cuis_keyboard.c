@@ -193,6 +193,14 @@ BOOL cuis_keyboard_down(unsigned key)
     return down;
 }
 
+ULONG cuis_keyboard_pointer_modifiers(void)
+{
+    return (kbd_down(&physical,0x38) ? CUIS_MOD_LEFT_ALT : 0) |
+           (kbd_down(&physical,KBD_RIGHT_ALT) ? CUIS_MOD_RIGHT_ALT : 0) |
+           (kbd_down(&physical,KBD_LEFT_META) || kbd_down(&physical,KBD_RIGHT_META) ? CUIS_MOD_META : 0) |
+           (keyboard_caps_state() ? CUIS_MOD_CAPS : 0);
+}
+
 void cuis_keyboard_retire(struct cuis_client *client)
 {
     KEYBOARD_READER *reader;

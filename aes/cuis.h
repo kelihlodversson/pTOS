@@ -30,6 +30,10 @@ LONG cuis_window_service(ULONG function, UQUAD a, UQUAD b, UQUAD c,
                          UQUAD d, UQUAD e);
 LONG cuis_pointer_style(UQUAD handle, UQUAD form, UQUAD hidden);
 LONG cuis_pointer_update(UQUAD handle, UQUAD operation, UQUAD form);
+LONG cuis_window_pointer_read(UQUAD window, UQUAD output);
+#if CONF_WITH_CDIS_SURFACES
+LONG cuis_tracking_preview(UQUAD session, UQUAD fd, UQUAD x, UQUAD y);
+#endif
 void cuis_pointer_sync(void);
 int cuis_keyboard_physical(unsigned key, BOOL down);
 BOOL cuis_keyboard_down(unsigned key);
@@ -45,7 +49,7 @@ LONG cuis_shutdown_batch(UQUAD session, UQUAD command, UQUAD a, UQUAD b, UQUAD c
 #if CONF_WITH_CUIS_OBSERVER_TEST
 ULONG cuis_observer_test_leases(void); /* Prototype ownership diagnostics only. */
 #endif
-LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD modifiers);
+LONG cuis_state_service(UQUAD handle, UQUAD x, UQUAD y, UQUAD buttons, UQUAD modifiers, UQUAD options);
 void cuis_process_exit(PD *owner);
 void cuis_process_started(PD *owner);
 LONG cuis_endpoint_fd(UQUAD session, UQUAD action, UQUAD output);
