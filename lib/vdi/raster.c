@@ -40,13 +40,82 @@ static void pixel_components(uint32_t pixel, short rgb[3])
         rgb[i] = (((pixel >> (16 - i * 8)) & 255) * 1000 + 127) / 255;
 }
 
-void vdi_palette_init(struct vdi_palette *palette)
+/* XaAES PA01 files contain 256 big-endian RGB triples in VDI pen order. */
+static void boot_palette_load(struct vdi_palette *palette)
+{
+    char path[] = "A:\\GEMSYS\\PALETTE.PAL";
+    unsigned char data[4 + 256*3*2 + 1], *p;
+    long drive, file, size;
+    unsigned int i, pen;
+    short rgb[3];
+
+    drive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0); /* S_GETLVAL(_bootdev) */
+    if (drive < 0 || drive >= 26) return;
+    path[0] += drive;
+    file = Fopen(path, 0x20a0);
+    if (file < 0) return;
+    size = Fread(file, sizeof(data), data);
+    if (Fclose(file) != 0 || size != (long)sizeof(data)-1 ||
+        __builtin_memcmp(data, "PA01", 4) != 0) return;
+
+    /* Reject the whole file if any component is outside the VDI range. */
+    for (p = data+4; p < data+size; p += 2)
+        if (((unsigned int)p[0] << 8) + p[1] > 1000) return;
+
+    p = data+4;
+    for (pen = 0; pen < 256; pen++) {
+        for (i = 0; i < 3; i++, p += 2)
+            rgb[i] = (p[0] << 8) + p[1];
+        vdi_palette_set(palette, pen, rgb);
+    }
+}
+
+static void default_palette_init(struct vdi_palette *palette)
 {
     unsigned int pen;
     for (pen = 0; pen < 256; pen++) {
         palette->pixels[pen] = default_pixel(vdi_palette_index(pen));
         pixel_components(palette->pixels[pen], palette->requested[pen]);
     }
+}
+
+static struct {
+    unsigned char held, writable;
+} palette_lock __attribute__((aligned(2)));
+
+static void lock_palette(void)
+{
+    /* A 68030 cannot restart TAS on a lazy page. Make the page writable
+     * with an ordinary store to the adjacent byte before taking the lock. */
+    __atomic_store_n(&palette_lock.writable, 0, __ATOMIC_RELAXED);
+    while (__atomic_test_and_set(&palette_lock.held, __ATOMIC_ACQUIRE)) { }
+}
+
+void vdi_palette_init(struct vdi_palette *palette)
+{
+    static struct vdi_palette initial;
+    static int ready;
+
+    lock_palette();
+    if (ready) {
+        __builtin_memcpy(palette, &initial, sizeof(initial));
+        __atomic_clear(&palette_lock.held, __ATOMIC_RELEASE);
+        return;
+    }
+    __atomic_clear(&palette_lock.held, __ATOMIC_RELEASE);
+
+    /* The disk read can block. Publish only a complete starting palette,
+     * and keep it separate from per-workstation vs_color changes. */
+    default_palette_init(palette);
+    boot_palette_load(palette);
+    lock_palette();
+    if (ready)
+        __builtin_memcpy(palette, &initial, sizeof(initial));
+    else {
+        __builtin_memcpy(&initial, palette, sizeof(initial));
+        ready = 1;
+    }
+    __atomic_clear(&palette_lock.held, __ATOMIC_RELEASE);
 }
 
 void vdi_palette_set(struct vdi_palette *palette, unsigned int pen, const short rgb[3])
