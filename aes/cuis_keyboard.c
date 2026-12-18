@@ -27,6 +27,7 @@ typedef struct keyboard_reader {
     struct keyboard_reader *next;
     struct cuis_client *client;
     PD *owner;
+    KPROC *process;
     unsigned head, count;
     ULONG reader_tid;
     BOOL overflow, started, reading;
@@ -57,6 +58,11 @@ static BOOL assigned_key(unsigned key)
 static KEYBOARD_READER *reader_of(const FILEPTR *file)
 {
     return (KEYBOARD_READER *)(uintptr_t)file->devinfo;
+}
+
+static BOOL owns_reader(const KEYBOARD_READER *reader)
+{
+    return reader->owner == run && kproc_live_pd(reader->process) == run;
 }
 
 /* Producers, overflow acknowledgement and dequeue run with input IRQs
@@ -202,6 +208,11 @@ static long _cdecl keyboard_open(FILEPTR *file)
     reader = kalloc(sizeof(*reader));
     if (!reader) return ENSMEM;
     memset(reader, 0, sizeof(*reader));
+    reader->process = kproc_retain(run);
+    if (!reader->process) {
+        kfree(reader);
+        return EACCDN;
+    }
     flags = cuis_input_lock();
     reader->client = cuis_keyboard_context(UINT32_MAX);
     if (!reader->client) result = EACCDN;
@@ -215,7 +226,10 @@ static long _cdecl keyboard_open(FILEPTR *file)
         publish(reader, reader->client == focus ? &ordinary : &(KBD_STATE){0});
     }
     cuis_input_unlock(flags);
-    if (result < 0) kfree(reader);
+    if (result < 0) {
+        kproc_release(reader->process);
+        kfree(reader);
+    }
     return result;
 }
 
@@ -230,6 +244,7 @@ static long _cdecl keyboard_close(FILEPTR *file, int pid)
     *link = reader->next;
     reader_count--;
     cuis_input_unlock(flags);
+    kproc_release(reader->process);
     kfree(reader);
     return E_OK;
 }
@@ -240,7 +255,7 @@ LONG cuis_keyboard_ready(const FILEPTR *file, UWORD events)
     UQUAD flags = cuis_input_lock();
     LONG result = 0;
 
-    if (reader->owner != run) result = FS_READY_ERROR;
+    if (!owns_reader(reader)) result = FS_READY_ERROR;
     else if (reader->overflow) result = FS_READY_ERROR;
     else if (reader->count) result = events & FS_READY_READ;
     else if (!reader->client) result = FS_READY_HANGUP;
@@ -276,7 +291,7 @@ LONG cuis_keyboard_read(FILEPTR *file, VADDR address, LONG bytes)
     if (!bytes) return 0;
     if (bytes < record_size || bytes % record_size) return EINVAL;
     flags = cuis_input_lock();
-    if (reader->owner != run || reader->reading || (reader->reader_tid && reader->reader_tid != tid)) {
+    if (!owns_reader(reader) || reader->reading || (reader->reader_tid && reader->reader_tid != tid)) {
         cuis_input_unlock(flags);
         return EACCDN;
     }
@@ -411,7 +426,7 @@ long _cdecl cuis_keyboard_ioctl(FILEPTR *file, UWORD command, void *data, ULONG 
     UQUAD flags = cuis_input_lock();
     LONG result = EACCDN;
 
-    if (reader->owner == run && reader->client) {
+    if (owns_reader(reader) && reader->client) {
         if (command == KBD_BIND_SESSION && bytes == sizeof(ULONG)) {
             struct cuis_client *client = cuis_keyboard_context(*(const ULONG *)data);
             if (!reader->started && client) {
